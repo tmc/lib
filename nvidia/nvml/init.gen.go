@@ -776,9 +776,9 @@ func registerFuncs() {
 	symdeviceGetFBCSessions = registerSym("nvmlDeviceGetFBCSessions")
 	symdeviceGetFBCStats = registerSym("nvmlDeviceGetFBCStats")
 	symdeviceGetFanControlPolicy = registerSym("nvmlDeviceGetFanControlPolicy_v2")
-	symdeviceGetFanSpeedV1 = registerSym("nvmlDeviceGetFanSpeed")
+	symdeviceGetFanSpeed = registerSym("nvmlDeviceGetFanSpeed")
 	symdeviceGetFanSpeedRPM = registerSym("nvmlDeviceGetFanSpeedRPM")
-	symdeviceGetFanSpeed = registerSym("nvmlDeviceGetFanSpeed_v2")
+	symdeviceGetFanSpeedV2 = registerSym("nvmlDeviceGetFanSpeed_v2")
 	symdeviceGetFieldValues = registerSym("nvmlDeviceGetFieldValues")
 	symdeviceGetGpcClkMinMaxVfOffset = registerSym("nvmlDeviceGetGpcClkMinMaxVfOffset")
 	symdeviceGetGpcClkVfOffset = registerSym("nvmlDeviceGetGpcClkVfOffset")
@@ -826,8 +826,8 @@ func registerFuncs() {
 	symdeviceGetMemoryAffinity = registerSym("nvmlDeviceGetMemoryAffinity")
 	symdeviceGetMemoryBusWidth = registerSym("nvmlDeviceGetMemoryBusWidth")
 	symdeviceGetMemoryErrorCounter = registerSym("nvmlDeviceGetMemoryErrorCounter")
-	symdeviceGetMemoryInfoV1 = registerSym("nvmlDeviceGetMemoryInfo")
-	symdeviceGetMemoryInfo = registerSym("nvmlDeviceGetMemoryInfo_v2")
+	symdeviceGetMemoryInfo = registerSym("nvmlDeviceGetMemoryInfo")
+	symdeviceGetMemoryInfoV2 = registerSym("nvmlDeviceGetMemoryInfo_v2")
 	symdeviceGetMemoryLimits = registerSym("nvmlDeviceGetMemoryLimits_v1")
 	symdeviceGetMigDeviceHandleByIndex = registerSym("nvmlDeviceGetMigDeviceHandleByIndex")
 	symdeviceGetMigMode = registerSym("nvmlDeviceGetMigMode")
@@ -882,9 +882,9 @@ func registerFuncs() {
 	symdeviceGetRemappedRows = registerSym("nvmlDeviceGetRemappedRows")
 	symdeviceGetRemappedRowsV2 = registerSym("nvmlDeviceGetRemappedRows_v2")
 	symdeviceGetRepairStatus = registerSym("nvmlDeviceGetRepairStatus")
-	symdeviceGetRetiredPagesV1 = registerSym("nvmlDeviceGetRetiredPages")
+	symdeviceGetRetiredPages = registerSym("nvmlDeviceGetRetiredPages")
 	symdeviceGetRetiredPagesPendingStatus = registerSym("nvmlDeviceGetRetiredPagesPendingStatus")
-	symdeviceGetRetiredPages = registerSym("nvmlDeviceGetRetiredPages_v2")
+	symdeviceGetRetiredPagesV2 = registerSym("nvmlDeviceGetRetiredPages_v2")
 	symdeviceGetRowRemapperHistogram = registerSym("nvmlDeviceGetRowRemapperHistogram")
 	symdeviceGetRunningProcessDetailList = registerSym("nvmlDeviceGetRunningProcessDetailList")
 	symdeviceGetSamples = registerSym("nvmlDeviceGetSamples")
@@ -975,8 +975,8 @@ func registerFuncs() {
 	symdeviceSetNvlinkBwModeAsync = registerSym("nvmlDeviceSetNvlinkBwModeAsync_v1")
 	symdeviceSetNvlinkNvleReady = registerSym("nvmlDeviceSetNvlinkNvleReady_v1")
 	symdeviceSetPersistenceMode = registerSym("nvmlDeviceSetPersistenceMode")
-	symdeviceSetPowerManagementLimitV1 = registerSym("nvmlDeviceSetPowerManagementLimit")
-	symdeviceSetPowerManagementLimit = registerSym("nvmlDeviceSetPowerManagementLimit_v2")
+	symdeviceSetPowerManagementLimit = registerSym("nvmlDeviceSetPowerManagementLimit")
+	symdeviceSetPowerManagementLimitV2 = registerSym("nvmlDeviceSetPowerManagementLimit_v2")
 	symdeviceSetPowerMizerMode = registerSym("nvmlDeviceSetPowerMizerMode_v1")
 	symdeviceSetRusdSettings = registerSym("nvmlDeviceSetRusdSettings_v1")
 	symdeviceSetTemperatureThreshold = registerSym("nvmlDeviceSetTemperatureThreshold")
@@ -1197,9 +1197,9 @@ func clearFuncs() {
 	symdeviceGetFBCSessions = 0
 	symdeviceGetFBCStats = 0
 	symdeviceGetFanControlPolicy = 0
-	symdeviceGetFanSpeedV1 = 0
-	symdeviceGetFanSpeedRPM = 0
 	symdeviceGetFanSpeed = 0
+	symdeviceGetFanSpeedRPM = 0
+	symdeviceGetFanSpeedV2 = 0
 	symdeviceGetFieldValues = 0
 	symdeviceGetGpcClkMinMaxVfOffset = 0
 	symdeviceGetGpcClkVfOffset = 0
@@ -1247,8 +1247,8 @@ func clearFuncs() {
 	symdeviceGetMemoryAffinity = 0
 	symdeviceGetMemoryBusWidth = 0
 	symdeviceGetMemoryErrorCounter = 0
-	symdeviceGetMemoryInfoV1 = 0
 	symdeviceGetMemoryInfo = 0
+	symdeviceGetMemoryInfoV2 = 0
 	symdeviceGetMemoryLimits = 0
 	symdeviceGetMigDeviceHandleByIndex = 0
 	symdeviceGetMigMode = 0
@@ -1303,9 +1303,9 @@ func clearFuncs() {
 	symdeviceGetRemappedRows = 0
 	symdeviceGetRemappedRowsV2 = 0
 	symdeviceGetRepairStatus = 0
-	symdeviceGetRetiredPagesV1 = 0
-	symdeviceGetRetiredPagesPendingStatus = 0
 	symdeviceGetRetiredPages = 0
+	symdeviceGetRetiredPagesPendingStatus = 0
+	symdeviceGetRetiredPagesV2 = 0
 	symdeviceGetRowRemapperHistogram = 0
 	symdeviceGetRunningProcessDetailList = 0
 	symdeviceGetSamples = 0
@@ -1396,8 +1396,8 @@ func clearFuncs() {
 	symdeviceSetNvlinkBwModeAsync = 0
 	symdeviceSetNvlinkNvleReady = 0
 	symdeviceSetPersistenceMode = 0
-	symdeviceSetPowerManagementLimitV1 = 0
 	symdeviceSetPowerManagementLimit = 0
+	symdeviceSetPowerManagementLimitV2 = 0
 	symdeviceSetPowerMizerMode = 0
 	symdeviceSetRusdSettings = 0
 	symdeviceSetTemperatureThreshold = 0
@@ -1932,8 +1932,8 @@ func HasDeviceGetFanControlPolicy() bool {
 	return Has("nvmlDeviceGetFanControlPolicy_v2")
 }
 
-// HasDeviceGetFanSpeedV1 reports whether nvmlDeviceGetFanSpeed resolved in the loaded library.
-func HasDeviceGetFanSpeedV1() bool {
+// HasDeviceGetFanSpeed reports whether nvmlDeviceGetFanSpeed resolved in the loaded library.
+func HasDeviceGetFanSpeed() bool {
 	return Has("nvmlDeviceGetFanSpeed")
 }
 
@@ -1942,8 +1942,8 @@ func HasDeviceGetFanSpeedRPM() bool {
 	return Has("nvmlDeviceGetFanSpeedRPM")
 }
 
-// HasDeviceGetFanSpeed reports whether nvmlDeviceGetFanSpeed_v2 resolved in the loaded library.
-func HasDeviceGetFanSpeed() bool {
+// HasDeviceGetFanSpeedV2 reports whether nvmlDeviceGetFanSpeed_v2 resolved in the loaded library.
+func HasDeviceGetFanSpeedV2() bool {
 	return Has("nvmlDeviceGetFanSpeed_v2")
 }
 
@@ -2182,13 +2182,13 @@ func HasDeviceGetMemoryErrorCounter() bool {
 	return Has("nvmlDeviceGetMemoryErrorCounter")
 }
 
-// HasDeviceGetMemoryInfoV1 reports whether nvmlDeviceGetMemoryInfo resolved in the loaded library.
-func HasDeviceGetMemoryInfoV1() bool {
+// HasDeviceGetMemoryInfo reports whether nvmlDeviceGetMemoryInfo resolved in the loaded library.
+func HasDeviceGetMemoryInfo() bool {
 	return Has("nvmlDeviceGetMemoryInfo")
 }
 
-// HasDeviceGetMemoryInfo reports whether nvmlDeviceGetMemoryInfo_v2 resolved in the loaded library.
-func HasDeviceGetMemoryInfo() bool {
+// HasDeviceGetMemoryInfoV2 reports whether nvmlDeviceGetMemoryInfo_v2 resolved in the loaded library.
+func HasDeviceGetMemoryInfoV2() bool {
 	return Has("nvmlDeviceGetMemoryInfo_v2")
 }
 
@@ -2462,8 +2462,8 @@ func HasDeviceGetRepairStatus() bool {
 	return Has("nvmlDeviceGetRepairStatus")
 }
 
-// HasDeviceGetRetiredPagesV1 reports whether nvmlDeviceGetRetiredPages resolved in the loaded library.
-func HasDeviceGetRetiredPagesV1() bool {
+// HasDeviceGetRetiredPages reports whether nvmlDeviceGetRetiredPages resolved in the loaded library.
+func HasDeviceGetRetiredPages() bool {
 	return Has("nvmlDeviceGetRetiredPages")
 }
 
@@ -2472,8 +2472,8 @@ func HasDeviceGetRetiredPagesPendingStatus() bool {
 	return Has("nvmlDeviceGetRetiredPagesPendingStatus")
 }
 
-// HasDeviceGetRetiredPages reports whether nvmlDeviceGetRetiredPages_v2 resolved in the loaded library.
-func HasDeviceGetRetiredPages() bool {
+// HasDeviceGetRetiredPagesV2 reports whether nvmlDeviceGetRetiredPages_v2 resolved in the loaded library.
+func HasDeviceGetRetiredPagesV2() bool {
 	return Has("nvmlDeviceGetRetiredPages_v2")
 }
 
@@ -2927,13 +2927,13 @@ func HasDeviceSetPersistenceMode() bool {
 	return Has("nvmlDeviceSetPersistenceMode")
 }
 
-// HasDeviceSetPowerManagementLimitV1 reports whether nvmlDeviceSetPowerManagementLimit resolved in the loaded library.
-func HasDeviceSetPowerManagementLimitV1() bool {
+// HasDeviceSetPowerManagementLimit reports whether nvmlDeviceSetPowerManagementLimit resolved in the loaded library.
+func HasDeviceSetPowerManagementLimit() bool {
 	return Has("nvmlDeviceSetPowerManagementLimit")
 }
 
-// HasDeviceSetPowerManagementLimit reports whether nvmlDeviceSetPowerManagementLimit_v2 resolved in the loaded library.
-func HasDeviceSetPowerManagementLimit() bool {
+// HasDeviceSetPowerManagementLimitV2 reports whether nvmlDeviceSetPowerManagementLimit_v2 resolved in the loaded library.
+func HasDeviceSetPowerManagementLimitV2() bool {
 	return Has("nvmlDeviceSetPowerManagementLimit_v2")
 }
 
@@ -3625,3 +3625,48 @@ func HasVgpuTypeGetNumDisplayHeads() bool {
 func HasVgpuTypeGetResolution() bool {
 	return Has("nvmlVgpuTypeGetResolution")
 }
+
+// HasDeviceGetAccountingStatsV1 reports whether nvmlDeviceGetAccountingStats resolved in the loaded library.
+func HasDeviceGetAccountingStatsV1() bool { return Has("nvmlDeviceGetAccountingStats") }
+
+// HasDeviceGetFanSpeedV1 reports whether nvmlDeviceGetFanSpeed resolved in the loaded library.
+func HasDeviceGetFanSpeedV1() bool { return Has("nvmlDeviceGetFanSpeed") }
+
+// HasDeviceGetGpuFabricInfoV1 reports whether nvmlDeviceGetGpuFabricInfo resolved in the loaded library.
+func HasDeviceGetGpuFabricInfoV1() bool { return Has("nvmlDeviceGetGpuFabricInfo") }
+
+// HasDeviceGetMemoryInfoV1 reports whether nvmlDeviceGetMemoryInfo resolved in the loaded library.
+func HasDeviceGetMemoryInfoV1() bool { return Has("nvmlDeviceGetMemoryInfo") }
+
+// HasDeviceGetNvLinkInfoV1 reports whether nvmlDeviceGetNvLinkInfo resolved in the loaded library.
+func HasDeviceGetNvLinkInfoV1() bool { return Has("nvmlDeviceGetNvLinkInfo") }
+
+// HasDeviceGetRemappedRowsV1 reports whether nvmlDeviceGetRemappedRows resolved in the loaded library.
+func HasDeviceGetRemappedRowsV1() bool { return Has("nvmlDeviceGetRemappedRows") }
+
+// HasDeviceGetRetiredPagesV1 reports whether nvmlDeviceGetRetiredPages resolved in the loaded library.
+func HasDeviceGetRetiredPagesV1() bool { return Has("nvmlDeviceGetRetiredPages") }
+
+// HasDeviceGetVgpuSchedulerLogV1 reports whether nvmlDeviceGetVgpuSchedulerLog resolved in the loaded library.
+func HasDeviceGetVgpuSchedulerLogV1() bool { return Has("nvmlDeviceGetVgpuSchedulerLog") }
+
+// HasDeviceGetVgpuSchedulerStateV1 reports whether nvmlDeviceGetVgpuSchedulerState resolved in the loaded library.
+func HasDeviceGetVgpuSchedulerStateV1() bool { return Has("nvmlDeviceGetVgpuSchedulerState") }
+
+// HasDeviceSetPowerManagementLimitV1 reports whether nvmlDeviceSetPowerManagementLimit resolved in the loaded library.
+func HasDeviceSetPowerManagementLimitV1() bool { return Has("nvmlDeviceSetPowerManagementLimit") }
+
+// HasDeviceSetVgpuSchedulerStateV1 reports whether nvmlDeviceSetVgpuSchedulerState resolved in the loaded library.
+func HasDeviceSetVgpuSchedulerStateV1() bool { return Has("nvmlDeviceSetVgpuSchedulerState") }
+
+// HasGpuInstanceGetVgpuSchedulerLogV1 reports whether nvmlGpuInstanceGetVgpuSchedulerLog resolved in the loaded library.
+func HasGpuInstanceGetVgpuSchedulerLogV1() bool { return Has("nvmlGpuInstanceGetVgpuSchedulerLog") }
+
+// HasGpuInstanceGetVgpuSchedulerStateV1 reports whether nvmlGpuInstanceGetVgpuSchedulerState resolved in the loaded library.
+func HasGpuInstanceGetVgpuSchedulerStateV1() bool { return Has("nvmlGpuInstanceGetVgpuSchedulerState") }
+
+// HasGpuInstanceSetVgpuSchedulerStateV1 reports whether nvmlGpuInstanceSetVgpuSchedulerState resolved in the loaded library.
+func HasGpuInstanceSetVgpuSchedulerStateV1() bool { return Has("nvmlGpuInstanceSetVgpuSchedulerState") }
+
+// HasSystemGetConfComputeSettingsV1 reports whether nvmlSystemGetConfComputeSettings resolved in the loaded library.
+func HasSystemGetConfComputeSettingsV1() bool { return Has("nvmlSystemGetConfComputeSettings") }

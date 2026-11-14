@@ -1,0 +1,132 @@
+pkg cublasmp, const ColMajor = 0
+pkg cublasmp, const ColMajor GridLayout
+pkg cublasmp, const ErrAllocationFailed = 2
+pkg cublasmp, const ErrAllocationFailed Result
+pkg cublasmp, const ErrArchitectureMismatch = 4
+pkg cublasmp, const ErrArchitectureMismatch Result
+pkg cublasmp, const ErrExecutionFailed = 5
+pkg cublasmp, const ErrExecutionFailed Result
+pkg cublasmp, const ErrInternalError = 6
+pkg cublasmp, const ErrInternalError Result
+pkg cublasmp, const ErrInvalidValue = 3
+pkg cublasmp, const ErrInvalidValue Result
+pkg cublasmp, const ErrNotInitialized = 1
+pkg cublasmp, const ErrNotInitialized Result
+pkg cublasmp, const ErrNotSupported = 7
+pkg cublasmp, const ErrNotSupported Result
+pkg cublasmp, const HeaderVersion = 1000
+pkg cublasmp, const HeaderVersion ideal-int
+pkg cublasmp, const HeaderVersionMajor = 0
+pkg cublasmp, const HeaderVersionMajor ideal-int
+pkg cublasmp, const HeaderVersionMinor = 10
+pkg cublasmp, const HeaderVersionMinor ideal-int
+pkg cublasmp, const HeaderVersionPatch = 0
+pkg cublasmp, const HeaderVersionPatch ideal-int
+pkg cublasmp, const RowMajor = 1
+pkg cublasmp, const RowMajor GridLayout
+pkg cublasmp, const Success = 0
+pkg cublasmp, const Success Result
+pkg cublasmp, func BindFailures() []BindFailure
+pkg cublasmp, func BufferDeregister(Grid, uintptr) error
+pkg cublasmp, func BufferRegister(Grid, uintptr, uint) error
+pkg cublasmp, func Close() error
+pkg cublasmp, func Complex128Scalar(complex128) Scalar
+pkg cublasmp, func Complex64Scalar(complex64) Scalar
+pkg cublasmp, func Create(driver.Stream) (Handle, error)
+pkg cublasmp, func Destroy(Handle) error
+pkg cublasmp, func Float16BitsScalar(uint16) Scalar
+pkg cublasmp, func Float32Scalar(float32) Scalar
+pkg cublasmp, func Float64Scalar(float64) Scalar
+pkg cublasmp, func Free(Grid, uintptr) error
+pkg cublasmp, func Gemm(Handle, cublas.Operation, cublas.Operation, int64, int64, int64, Scalar, uintptr, int64, int64, MatrixDescriptor, uintptr, int64, int64, MatrixDescriptor, Scalar, uintptr, int64, int64, MatrixDescriptor, cublas.ComputeType, uintptr, uint, unsafe.Pointer, uint) error
+pkg cublasmp, func GemmBufferSize(Handle, cublas.Operation, cublas.Operation, int64, int64, int64, Scalar, uintptr, int64, int64, MatrixDescriptor, uintptr, int64, int64, MatrixDescriptor, Scalar, uintptr, int64, int64, MatrixDescriptor, cublas.ComputeType) (uint, uint, error)
+pkg cublasmp, func GetStream(Handle) (driver.Stream, error)
+pkg cublasmp, func GetVersion() (int, error)
+pkg cublasmp, func GridCreate(int64, int64, GridLayout, nccl.Comm) (Grid, error)
+pkg cublasmp, func GridDestroy(Grid) error
+pkg cublasmp, func Has(string) bool
+pkg cublasmp, func HasBufferDeregister() bool
+pkg cublasmp, func HasBufferRegister() bool
+pkg cublasmp, func HasCreate() bool
+pkg cublasmp, func HasDestroy() bool
+pkg cublasmp, func HasFree() bool
+pkg cublasmp, func HasGemm() bool
+pkg cublasmp, func HasGemmBufferSize() bool
+pkg cublasmp, func HasGetStream() bool
+pkg cublasmp, func HasGetVersion() bool
+pkg cublasmp, func HasGridCreate() bool
+pkg cublasmp, func HasGridDestroy() bool
+pkg cublasmp, func HasMalloc() bool
+pkg cublasmp, func HasMatrixDescriptorCreate() bool
+pkg cublasmp, func HasMatrixDescriptorDestroy() bool
+pkg cublasmp, func HasMatrixDescriptorInit() bool
+pkg cublasmp, func HasSetStream() bool
+pkg cublasmp, func Int32Scalar(int32) Scalar
+pkg cublasmp, func Load(string) error
+pkg cublasmp, func Loaded() bool
+pkg cublasmp, func Malloc(Grid, uint) (uintptr, error)
+pkg cublasmp, func MatrixDescriptorCreate(int64, int64, int64, int64, int64, int64, int64, cublas.DataType, Grid) (MatrixDescriptor, error)
+pkg cublasmp, func MatrixDescriptorDestroy(MatrixDescriptor) error
+pkg cublasmp, func MatrixDescriptorInit(int64, int64, int64, int64, int64, int64, int64, cublas.DataType, Grid, MatrixDescriptor) error
+pkg cublasmp, func NewGrid(int64, int64, GridLayout, nccl.Comm) (Grid, error)
+pkg cublasmp, func NewHandle(driver.Stream) (Handle, error)
+pkg cublasmp, func NewMatrixDescriptor(int64, int64, int64, int64, int64, int64, int64, cublas.DataType, Grid) (MatrixDescriptor, error)
+pkg cublasmp, func Path() string
+pkg cublasmp, func SetStream(Handle, driver.Stream) error
+pkg cublasmp, method (*CallError) Error() string
+pkg cublasmp, method (*CallError) Unwrap() error
+pkg cublasmp, method (*Handle) Close() error
+pkg cublasmp, method (*LibraryConflictError) Error() string
+pkg cublasmp, method (*LibraryError) Error() string
+pkg cublasmp, method (*LibraryError) Unwrap() []error
+pkg cublasmp, method (*MatrixDescriptor) Close() error
+pkg cublasmp, method (*ScalarError) Error() string
+pkg cublasmp, method (*SymbolError) Error() string
+pkg cublasmp, method (*SymbolError) Unwrap() error
+pkg cublasmp, method (Grid) Deregister(uintptr) error
+pkg cublasmp, method (Grid) Destroy() error
+pkg cublasmp, method (Grid) Free(uintptr) error
+pkg cublasmp, method (Grid) Malloc(uint) (uintptr, error)
+pkg cublasmp, method (Grid) Register(uintptr, uint) error
+pkg cublasmp, method (GridLayout) String() string
+pkg cublasmp, method (Handle) Gemm(cublas.Operation, cublas.Operation, int64, int64, int64, Scalar, uintptr, int64, int64, MatrixDescriptor, uintptr, int64, int64, MatrixDescriptor, Scalar, uintptr, int64, int64, MatrixDescriptor, cublas.ComputeType, uintptr, uint, unsafe.Pointer, uint) error
+pkg cublasmp, method (Handle) GemmBufferSize(cublas.Operation, cublas.Operation, int64, int64, int64, Scalar, uintptr, int64, int64, MatrixDescriptor, uintptr, int64, int64, MatrixDescriptor, Scalar, uintptr, int64, int64, MatrixDescriptor, cublas.ComputeType) (uint, uint, error)
+pkg cublasmp, method (Handle) SetStream(driver.Stream) error
+pkg cublasmp, method (Handle) Stream() (driver.Stream, error)
+pkg cublasmp, method (MatrixDescriptor) Init(int64, int64, int64, int64, int64, int64, int64, cublas.DataType, Grid) error
+pkg cublasmp, method (Result) Code() int32
+pkg cublasmp, method (Result) Error() string
+pkg cublasmp, method (Result) String() string
+pkg cublasmp, type BindFailure struct
+pkg cublasmp, type BindFailure struct, Err error
+pkg cublasmp, type BindFailure struct, Symbol string
+pkg cublasmp, type CallError struct
+pkg cublasmp, type CallError struct, Func string
+pkg cublasmp, type CallError struct, Result Result
+pkg cublasmp, type Grid uintptr
+pkg cublasmp, type GridLayout int32
+pkg cublasmp, type Handle uintptr
+pkg cublasmp, type LibraryAttempt struct
+pkg cublasmp, type LibraryAttempt struct, Err error
+pkg cublasmp, type LibraryAttempt struct, Name string
+pkg cublasmp, type LibraryConflictError struct
+pkg cublasmp, type LibraryConflictError struct, Implicit bool
+pkg cublasmp, type LibraryConflictError struct, Loaded string
+pkg cublasmp, type LibraryConflictError struct, Requested string
+pkg cublasmp, type LibraryError struct
+pkg cublasmp, type LibraryError struct, Attempts []LibraryAttempt
+pkg cublasmp, type LibraryError struct, Env string
+pkg cublasmp, type LibraryError struct, Hint string
+pkg cublasmp, type LibraryError struct, Library string
+pkg cublasmp, type LibraryError struct, Path string
+pkg cublasmp, type MatrixDescriptor uintptr
+pkg cublasmp, type Result int32
+pkg cublasmp, type Scalar struct
+pkg cublasmp, type ScalarError struct
+pkg cublasmp, type ScalarError struct, Func string
+pkg cublasmp, type ScalarError struct, Kind string
+pkg cublasmp, type ScalarError struct, Param string
+pkg cublasmp, type ScalarError struct, Want string
+pkg cublasmp, type SymbolError struct
+pkg cublasmp, type SymbolError struct, Err error
+pkg cublasmp, type SymbolError struct, Symbol string

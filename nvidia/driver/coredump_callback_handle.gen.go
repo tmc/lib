@@ -10,6 +10,8 @@ package driver
 //
 // See also: [CoredumpRegisterCompleteCallback]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasCoredumpDeregisterCompleteCallback].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -28,6 +30,8 @@ func (c CoredumpCallbackHandle) DeregisterCompleteCallback() error {
 // Note: It is the caller’s responsibility to deregister callbacks before they go out of scope.
 //
 // See also: [CoredumpRegisterStartCallback]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasCoredumpDeregisterStartCallback].
 //
 // Errors:
 //   - [ErrInvalidValue]

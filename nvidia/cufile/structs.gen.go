@@ -205,6 +205,8 @@ type StatsLevel1 struct {
 }
 
 // StatsLevel2 represents level 2 Statistics: Includes Level 1 plus size histograms and detailed metrics.
+//
+// Its layout differs across the releases this package supports, and this type has the newest. The statistics getters select a verified native layout and normalize their results; fields absent from an older layout are zero.
 type StatsLevel2 struct {
 	Basic           StatsLevel1
 	ReadSizeKbHist  [32]uint64
@@ -246,6 +248,8 @@ type PerGpuStats struct {
 }
 
 // StatsLevel3 represents level 3 Statistics: Includes Level 2 plus per-GPU and subsystem statistics.
+//
+// Its layout differs across the releases this package supports, and this type has the newest. The statistics getters select a verified native layout and normalize their results; fields absent from an older layout are zero.
 type StatsLevel3 struct {
 	Detailed    StatsLevel2
 	NumGpus     uint32

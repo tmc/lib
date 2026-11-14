@@ -6,21 +6,21 @@ import "unsafe"
 
 // AddData wraps nvJitLinkAddData.
 //
-// Wraps nvJitLinkAddData, bound to the first of __nvJitLinkAddData_13_5, __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3, __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1, __nvJitLinkAddData_13_0 that the library exports, or else to nvJitLinkAddData in a library whose version was verified.
+// Wraps nvJitLinkAddData, bound to the first of __nvJitLinkAddData_13_5, __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3, __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1, __nvJitLinkAddData_13_0, __nvJitLinkAddData_12_9, __nvJitLinkAddData_12_8, __nvJitLinkAddData_12_6, __nvJitLinkAddData_12_5, __nvJitLinkAddData_12_4, __nvJitLinkAddData_12_3, __nvJitLinkAddData_12_2 that the library exports, or else to nvJitLinkAddData in a library whose version was verified.
 func (h Handle) AddData(inputType InputType, data unsafe.Pointer, size uint, name string) error {
 	return addData(h, inputType, data, size, name)
 }
 
 // AddFile wraps nvJitLinkAddFile.
 //
-// Wraps nvJitLinkAddFile, bound to the first of __nvJitLinkAddFile_13_5, __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3, __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1, __nvJitLinkAddFile_13_0 that the library exports, or else to nvJitLinkAddFile in a library whose version was verified.
+// Wraps nvJitLinkAddFile, bound to the first of __nvJitLinkAddFile_13_5, __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3, __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1, __nvJitLinkAddFile_13_0, __nvJitLinkAddFile_12_9, __nvJitLinkAddFile_12_8, __nvJitLinkAddFile_12_6, __nvJitLinkAddFile_12_5, __nvJitLinkAddFile_12_4, __nvJitLinkAddFile_12_3, __nvJitLinkAddFile_12_2 that the library exports, or else to nvJitLinkAddFile in a library whose version was verified.
 func (h Handle) AddFile(inputType InputType, fileName string) error {
 	return addFile(h, inputType, fileName)
 }
 
 // Complete wraps nvJitLinkComplete.
 //
-// Wraps nvJitLinkComplete, bound to the first of __nvJitLinkComplete_13_5, __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3, __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1, __nvJitLinkComplete_13_0 that the library exports, or else to nvJitLinkComplete in a library whose version was verified.
+// Wraps nvJitLinkComplete, bound to the first of __nvJitLinkComplete_13_5, __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3, __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1, __nvJitLinkComplete_13_0, __nvJitLinkComplete_12_9, __nvJitLinkComplete_12_8, __nvJitLinkComplete_12_6, __nvJitLinkComplete_12_5, __nvJitLinkComplete_12_4, __nvJitLinkComplete_12_3, __nvJitLinkComplete_12_2 that the library exports, or else to nvJitLinkComplete in a library whose version was verified.
 func (h Handle) Complete() error {
 	return complete(h)
 }
@@ -29,14 +29,14 @@ func (h Handle) Complete() error {
 //
 // It is not named Close because it takes a pointer to the handle.
 //
-// Wraps nvJitLinkDestroy, bound to the first of __nvJitLinkDestroy_13_5, __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3, __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1, __nvJitLinkDestroy_13_0 that the library exports, or else to nvJitLinkDestroy in a library whose version was verified.
+// Wraps nvJitLinkDestroy, bound to the first of __nvJitLinkDestroy_13_5, __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3, __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1, __nvJitLinkDestroy_13_0, __nvJitLinkDestroy_12_9, __nvJitLinkDestroy_12_8, __nvJitLinkDestroy_12_6, __nvJitLinkDestroy_12_5, __nvJitLinkDestroy_12_4, __nvJitLinkDestroy_12_3, __nvJitLinkDestroy_12_2 that the library exports, or else to nvJitLinkDestroy in a library whose version was verified.
 func (h *Handle) Destroy() error {
 	return destroy(h)
 }
 
 // ErrorLog wraps nvJitLinkGetErrorLog.
 //
-// Wraps nvJitLinkGetErrorLog, bound to the first of __nvJitLinkGetErrorLog_13_5, __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3, __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1, __nvJitLinkGetErrorLog_13_0 that the library exports, or else to nvJitLinkGetErrorLog in a library whose version was verified.
+// Wraps nvJitLinkGetErrorLog, bound to the first of __nvJitLinkGetErrorLog_13_5, __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3, __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1, __nvJitLinkGetErrorLog_13_0, __nvJitLinkGetErrorLog_12_9, __nvJitLinkGetErrorLog_12_8, __nvJitLinkGetErrorLog_12_6, __nvJitLinkGetErrorLog_12_5, __nvJitLinkGetErrorLog_12_4, __nvJitLinkGetErrorLog_12_3, __nvJitLinkGetErrorLog_12_2 that the library exports, or else to nvJitLinkGetErrorLog in a library whose version was verified.
 func (h Handle) ErrorLog() (string, error) {
 	return getErrorLog(h)
 }
@@ -46,14 +46,14 @@ func (h Handle) ErrorLog() (string, error) {
 // The size counts the terminating NUL that [Handle.ErrorLog] drops, so it is one more
 // than the length of that result.
 //
-// Wraps nvJitLinkGetErrorLogSize, bound to the first of __nvJitLinkGetErrorLogSize_13_5, __nvJitLinkGetErrorLogSize_13_4, __nvJitLinkGetErrorLogSize_13_3, __nvJitLinkGetErrorLogSize_13_2, __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0 that the library exports, or else to nvJitLinkGetErrorLogSize in a library whose version was verified.
+// Wraps nvJitLinkGetErrorLogSize, bound to the first of __nvJitLinkGetErrorLogSize_13_5, __nvJitLinkGetErrorLogSize_13_4, __nvJitLinkGetErrorLogSize_13_3, __nvJitLinkGetErrorLogSize_13_2, __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0, __nvJitLinkGetErrorLogSize_12_9, __nvJitLinkGetErrorLogSize_12_8, __nvJitLinkGetErrorLogSize_12_6, __nvJitLinkGetErrorLogSize_12_5, __nvJitLinkGetErrorLogSize_12_4, __nvJitLinkGetErrorLogSize_12_3, __nvJitLinkGetErrorLogSize_12_2 that the library exports, or else to nvJitLinkGetErrorLogSize in a library whose version was verified.
 func (h Handle) ErrorLogSize() (uint, error) {
 	return getErrorLogSize(h)
 }
 
 // InfoLog wraps nvJitLinkGetInfoLog.
 //
-// Wraps nvJitLinkGetInfoLog, bound to the first of __nvJitLinkGetInfoLog_13_5, __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3, __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1, __nvJitLinkGetInfoLog_13_0 that the library exports, or else to nvJitLinkGetInfoLog in a library whose version was verified.
+// Wraps nvJitLinkGetInfoLog, bound to the first of __nvJitLinkGetInfoLog_13_5, __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3, __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1, __nvJitLinkGetInfoLog_13_0, __nvJitLinkGetInfoLog_12_9, __nvJitLinkGetInfoLog_12_8, __nvJitLinkGetInfoLog_12_6, __nvJitLinkGetInfoLog_12_5, __nvJitLinkGetInfoLog_12_4, __nvJitLinkGetInfoLog_12_3, __nvJitLinkGetInfoLog_12_2 that the library exports, or else to nvJitLinkGetInfoLog in a library whose version was verified.
 func (h Handle) InfoLog() (string, error) {
 	return getInfoLog(h)
 }
@@ -63,21 +63,21 @@ func (h Handle) InfoLog() (string, error) {
 // The size counts the terminating NUL that [Handle.InfoLog] drops, so it is one more
 // than the length of that result.
 //
-// Wraps nvJitLinkGetInfoLogSize, bound to the first of __nvJitLinkGetInfoLogSize_13_5, __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3, __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1, __nvJitLinkGetInfoLogSize_13_0 that the library exports, or else to nvJitLinkGetInfoLogSize in a library whose version was verified.
+// Wraps nvJitLinkGetInfoLogSize, bound to the first of __nvJitLinkGetInfoLogSize_13_5, __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3, __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1, __nvJitLinkGetInfoLogSize_13_0, __nvJitLinkGetInfoLogSize_12_9, __nvJitLinkGetInfoLogSize_12_8, __nvJitLinkGetInfoLogSize_12_6, __nvJitLinkGetInfoLogSize_12_5, __nvJitLinkGetInfoLogSize_12_4, __nvJitLinkGetInfoLogSize_12_3, __nvJitLinkGetInfoLogSize_12_2 that the library exports, or else to nvJitLinkGetInfoLogSize in a library whose version was verified.
 func (h Handle) InfoLogSize() (uint, error) {
 	return getInfoLogSize(h)
 }
 
 // LinkedCubin wraps nvJitLinkGetLinkedCubin.
 //
-// Wraps nvJitLinkGetLinkedCubin, bound to the first of __nvJitLinkGetLinkedCubin_13_5, __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3, __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1, __nvJitLinkGetLinkedCubin_13_0 that the library exports, or else to nvJitLinkGetLinkedCubin in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedCubin, bound to the first of __nvJitLinkGetLinkedCubin_13_5, __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3, __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1, __nvJitLinkGetLinkedCubin_13_0, __nvJitLinkGetLinkedCubin_12_9, __nvJitLinkGetLinkedCubin_12_8, __nvJitLinkGetLinkedCubin_12_6, __nvJitLinkGetLinkedCubin_12_5, __nvJitLinkGetLinkedCubin_12_4, __nvJitLinkGetLinkedCubin_12_3, __nvJitLinkGetLinkedCubin_12_2 that the library exports, or else to nvJitLinkGetLinkedCubin in a library whose version was verified.
 func (h Handle) LinkedCubin() ([]byte, error) {
 	return getLinkedCubin(h)
 }
 
 // LinkedCubinSize wraps nvJitLinkGetLinkedCubinSize.
 //
-// Wraps nvJitLinkGetLinkedCubinSize, bound to the first of __nvJitLinkGetLinkedCubinSize_13_5, __nvJitLinkGetLinkedCubinSize_13_4, __nvJitLinkGetLinkedCubinSize_13_3, __nvJitLinkGetLinkedCubinSize_13_2, __nvJitLinkGetLinkedCubinSize_13_1, __nvJitLinkGetLinkedCubinSize_13_0 that the library exports, or else to nvJitLinkGetLinkedCubinSize in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedCubinSize, bound to the first of __nvJitLinkGetLinkedCubinSize_13_5, __nvJitLinkGetLinkedCubinSize_13_4, __nvJitLinkGetLinkedCubinSize_13_3, __nvJitLinkGetLinkedCubinSize_13_2, __nvJitLinkGetLinkedCubinSize_13_1, __nvJitLinkGetLinkedCubinSize_13_0, __nvJitLinkGetLinkedCubinSize_12_9, __nvJitLinkGetLinkedCubinSize_12_8, __nvJitLinkGetLinkedCubinSize_12_6, __nvJitLinkGetLinkedCubinSize_12_5, __nvJitLinkGetLinkedCubinSize_12_4, __nvJitLinkGetLinkedCubinSize_12_3, __nvJitLinkGetLinkedCubinSize_12_2 that the library exports, or else to nvJitLinkGetLinkedCubinSize in a library whose version was verified.
 func (h Handle) LinkedCubinSize() (uint, error) {
 	return getLinkedCubinSize(h)
 }
@@ -100,7 +100,7 @@ func (h Handle) LinkedLTOIRSize() (uint, error) {
 //
 // The result does not include the C string's terminating NUL.
 //
-// Wraps nvJitLinkGetLinkedPtx, bound to the first of __nvJitLinkGetLinkedPtx_13_5, __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3, __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1, __nvJitLinkGetLinkedPtx_13_0 that the library exports, or else to nvJitLinkGetLinkedPtx in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedPtx, bound to the first of __nvJitLinkGetLinkedPtx_13_5, __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3, __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1, __nvJitLinkGetLinkedPtx_13_0, __nvJitLinkGetLinkedPtx_12_9, __nvJitLinkGetLinkedPtx_12_8, __nvJitLinkGetLinkedPtx_12_6, __nvJitLinkGetLinkedPtx_12_5, __nvJitLinkGetLinkedPtx_12_4, __nvJitLinkGetLinkedPtx_12_3, __nvJitLinkGetLinkedPtx_12_2 that the library exports, or else to nvJitLinkGetLinkedPtx in a library whose version was verified.
 func (h Handle) LinkedPtx() ([]byte, error) {
 	return getLinkedPtx(h)
 }
@@ -110,7 +110,7 @@ func (h Handle) LinkedPtx() ([]byte, error) {
 // The size counts the terminating NUL that [Handle.LinkedPtx] drops, so it is one more
 // than the length of that result.
 //
-// Wraps nvJitLinkGetLinkedPtxSize, bound to the first of __nvJitLinkGetLinkedPtxSize_13_5, __nvJitLinkGetLinkedPtxSize_13_4, __nvJitLinkGetLinkedPtxSize_13_3, __nvJitLinkGetLinkedPtxSize_13_2, __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0 that the library exports, or else to nvJitLinkGetLinkedPtxSize in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedPtxSize, bound to the first of __nvJitLinkGetLinkedPtxSize_13_5, __nvJitLinkGetLinkedPtxSize_13_4, __nvJitLinkGetLinkedPtxSize_13_3, __nvJitLinkGetLinkedPtxSize_13_2, __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0, __nvJitLinkGetLinkedPtxSize_12_9, __nvJitLinkGetLinkedPtxSize_12_8, __nvJitLinkGetLinkedPtxSize_12_6, __nvJitLinkGetLinkedPtxSize_12_5, __nvJitLinkGetLinkedPtxSize_12_4, __nvJitLinkGetLinkedPtxSize_12_3, __nvJitLinkGetLinkedPtxSize_12_2 that the library exports, or else to nvJitLinkGetLinkedPtxSize in a library whose version was verified.
 func (h Handle) LinkedPtxSize() (uint, error) {
 	return getLinkedPtxSize(h)
 }

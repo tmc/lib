@@ -168,6 +168,8 @@ const (
 	HealthWatchCountV2 = 12
 	// HealthWatchCountV3 is DCGM_HEALTH_WATCH_COUNT_V3. For iterating through the dcgmHealthSystems_v3 enum.
 	HealthWatchCountV3 = 13
+	// HealthWatchCountV4 is DCGM_HEALTH_WATCH_COUNT_V4. For iterating through the dcgmHealthSystems_v4 enum.
+	HealthWatchCountV4 = 14
 	// HealthWatchMaxIncidentsV2 is DCGM_HEALTH_WATCH_MAX_INCIDENTS_V2.
 	HealthWatchMaxIncidentsV2 = GroupMaxEntitiesV2
 	// HealthWatchNvlinkErrorNumFields is DCGM_HEALTH_WATCH_NVLINK_ERROR_NUM_FIELDS. Number of nvlink error types: TODO: update with refactor of ampere-next nvlink APIs (JIRA DCGM-2628).
@@ -202,7 +204,7 @@ const (
 	MaxNumCpus = 8
 	// MaxNumCpuCores is DCGM_MAX_NUM_CPU_CORES. Max number of CPUs.
 	MaxNumCpuCores = 1024
-	// MaxNumHosts is DCGM_MAX_NUM_HOSTS. Maximum number of hosts in a multi-node diagnostic.
+	// MaxNumHosts is DCGM_MAX_NUM_HOSTS. Maximum number of hosts in a multi-node diagnostic (legacy).
 	MaxNumHosts = 72
 	// MaxNumSwitches is DCGM_MAX_NUM_SWITCHES. Max number of NvSwitches supported by DCGM.
 	MaxNumSwitches = 12
@@ -226,20 +228,28 @@ const (
 	MaxVgpuTypesPerPgpu = 32
 	// MaxXidInfo is DCGM_MAX_XID_INFO. Max number of XID info to store.
 	MaxXidInfo = 10
+	// MndiagMaxNumHosts is DCGM_MNDIAG_MAX_NUM_HOSTS. Maximum number of hosts for multi-node diagnostics (mndiag-specific). Sized to cover NVL576 (288 Grace CPUs) with headroom for future growth.
+	MndiagMaxNumHosts = 576
 	// MnDiagAuxDataLen is DCGM_MN_DIAG_AUX_DATA_LEN.
 	MnDiagAuxDataLen = 2048
 	// MnDiagResponseEntitiesMax is DCGM_MN_DIAG_RESPONSE_ENTITIES_MAX.
-	MnDiagResponseEntitiesMax = 1152
+	MnDiagResponseEntitiesMax = 9216
+	// MnDiagResponseEntitiesMaxV1 is DCGM_MN_DIAG_RESPONSE_ENTITIES_MAX_V1.
+	MnDiagResponseEntitiesMaxV1 = 1152
 	// MnDiagResponseEntitiesPerHostMax is DCGM_MN_DIAG_RESPONSE_ENTITIES_PER_HOST_MAX. The maximum number of entities per host.
 	MnDiagResponseEntitiesPerHostMax = 16
 	// MnDiagResponseErrorsMax is DCGM_MN_DIAG_RESPONSE_ERRORS_MAX.
 	MnDiagResponseErrorsMax = MnDiagTestRunErrorIndicesMax
 	// MnDiagResponseHostsMax is DCGM_MN_DIAG_RESPONSE_HOSTS_MAX. The maximum number of hosts that can be reported.
-	MnDiagResponseHostsMax = 72
+	MnDiagResponseHostsMax = 576
+	// MnDiagResponseHostsMaxV1 is DCGM_MN_DIAG_RESPONSE_HOSTS_MAX_V1.
+	MnDiagResponseHostsMaxV1 = 72
 	// MnDiagResponseInfoMax is DCGM_MN_DIAG_RESPONSE_INFO_MAX.
 	MnDiagResponseInfoMax = MnDiagTestRunInfoIndicesMax
 	// MnDiagResponseResultsMax is DCGM_MN_DIAG_RESPONSE_RESULTS_MAX. Maximum number of results that can be reported.
-	MnDiagResponseResultsMax = 4608
+	MnDiagResponseResultsMax = 36864
+	// MnDiagResponseResultsMaxV1 is DCGM_MN_DIAG_RESPONSE_RESULTS_MAX_V1.
+	MnDiagResponseResultsMaxV1 = 4608
 	// MnDiagResponseTestsMax is DCGM_MN_DIAG_RESPONSE_TESTS_MAX. The maximum number of tests that can be reported.
 	MnDiagResponseTestsMax = 4
 	// MnDiagTestRunErrorIndicesMax is DCGM_MN_DIAG_TEST_RUN_ERROR_INDICES_MAX. The maximum number of per-entity errors that can be reported.
@@ -278,6 +288,12 @@ const (
 	PolicyCondIdxMax = 7
 	// PolicyCondMax is DCGM_POLICY_COND_MAX.
 	PolicyCondMax = PolicyCondIdxMax
+	// PolicyMaxPath is DCGM_POLICY_MAX_PATH.
+	PolicyMaxPath = 4096
+	// PolicyMaxPolicies is DCGM_POLICY_MAX_POLICIES.
+	PolicyMaxPolicies = 1525
+	// PolicyMaxViolations is DCGM_POLICY_MAX_VIOLATIONS.
+	PolicyMaxViolations = 128
 	// PowerProfileArraySize is DCGM_POWER_PROFILE_ARRAY_SIZE. Power profile array size.
 	PowerProfileArraySize = 8
 	// PowerProfileMaskBitsPerElem is DCGM_POWER_PROFILE_MASK_BITS_PER_ELEM. Power profile bits per element.
@@ -292,7 +308,7 @@ const (
 	//
 	// This flag enables heartbeat mechanism for the diagnostic in cases where the host engine can stop the diagnostic if the client that triggered it has terminated.
 	//
-	// When using this flag, you have to call dcgmDiagSendHeartbeat at least once every 10 minutes (from another thread) to keep the diagnostic running.
+	// When using this flag, you have to call [Handle.DiagSendHeartbeat] at least once every 10 minutes (from another thread) to keep the diagnostic running.
 	RunFlagsEnableHeartbeat = 32
 	// RunFlagsFailEarly is DCGM_RUN_FLAGS_FAIL_EARLY. Enable fail early checks for the Targeted Stress, Targeted Power, SM Stress, and Diagnostic tests.
 	RunFlagsFailEarly = 16

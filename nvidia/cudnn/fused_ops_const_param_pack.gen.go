@@ -18,9 +18,9 @@ import (
 // Errors:
 //   - [ErrBadParam]: If either constPack, param, or isNULL is NULL; or if paramLabel is invalid.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetFusedOpsConstParamPackAttribute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f FusedOpsConstParamPack) Attribute(paramLabel FusedOpsConstParamLabel, param unsafe.Pointer) (int32, error) {
 	return getFusedOpsConstParamPackAttribute(f, paramLabel, param)
 }
@@ -32,13 +32,13 @@ func (f FusedOpsConstParamPack) Attribute(paramLabel FusedOpsConstParamLabel, pa
 // Errors:
 //   - [ErrInternalError]: The ops enum value is either not supported or is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If f is zero, Close returns nil. Otherwise Close sets f to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // f is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyFusedOpsConstParamPack.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f *FusedOpsConstParamPack) Close() error {
 	if *f == 0 {
 		return nil
@@ -52,7 +52,7 @@ func (f *FusedOpsConstParamPack) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [FusedOpsConstParamPack.Close] instead.
 func (f FusedOpsConstParamPack) Destroy() error { return (&f).Close() }
 
 // SetAttribute sets the descriptor pointed to by the param pointer input.
@@ -67,9 +67,9 @@ func (f FusedOpsConstParamPack) Destroy() error { return (&f).Close() }
 // Errors:
 //   - [ErrBadParam]: If constPack is NULL, or if paramLabel or the ops setting for constPack is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFusedOpsConstParamPackAttribute.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f FusedOpsConstParamPack) SetAttribute(paramLabel FusedOpsConstParamLabel, param unsafe.Pointer) error {
 	return setFusedOpsConstParamPackAttribute(f, paramLabel, param)
 }

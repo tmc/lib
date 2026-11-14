@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": "github.com/tmc/libgen/cmd/cufft-survey",
   "upstream_version": "12.5.0",
   "version_source": "explicit generator flag; not independently verified",
@@ -9,7 +9,9 @@
     "-header",
     "cufft.h",
     "-headers-dir",
-    "cuda-headers",
+    "${HEADERS_REPO}",
+    "-availability-history",
+    "cufft-macos.json",
     "-docs-dir",
     "docs",
     "-upstream-version",
@@ -19,37 +21,561 @@
   ],
   "inputs": [
     {
-      "path": "cuda_cudart/cuComplex.h",
-      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
-    },
-    {
-      "path": "cuda_cudart/driver_types.h",
-      "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
-    },
-    {
-      "path": "cuda_cudart/library_types.h",
-      "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
-    },
-    {
       "path": "cufft/cufft.h",
       "sha256": "c53c63486b71b84f8269d4248728d8d1de5a5866b9efcd0b25c8712e4d35858b"
     },
     {
-      "path": "math/cuComplex.h",
+      "path": "pinned/cuda_crt/cuda-13.0/history-source.json",
+      "sha256": "62809116a56feb085f02a47ec080b76b8831926682f3706f04915cbcf36b57e0"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.0/include/crt/host_defines.h",
+      "sha256": "61b41d1a8c439d26fe6652ad21d94ca9478a938f6722d9a4137390a700dc9de7"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.1/history-source.json",
+      "sha256": "91107d773965fa268c6086bb4f735741aed67a0c9d454d77c98b89d92f983433"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.1/include/crt/host_defines.h",
+      "sha256": "621264448ecc91d4756d79badc70e84adaf0655e63b6dc4135cc981a4aac65ef"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.2/history-source.json",
+      "sha256": "1817dd01d1a8898beb920973a515300a8b76668ffe57df0a1a3a1d56da4ae3d2"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.2/include/crt/host_defines.h",
+      "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.3/history-source.json",
+      "sha256": "0387e718b2a5ace8cc64240c4b923280f8ce0f0842d55cd9dc0b03f5dbab5de8"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.3/include/crt/host_defines.h",
+      "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.4/history-source.json",
+      "sha256": "0c85ed790907803ce81f6497910c49394d061a707f1c305274a5e3747bc635c2"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.4/include/crt/host_defines.h",
+      "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.5/history-source.json",
+      "sha256": "2fa0e551ab966ad8c4b6cdb9866909dcf1cda36b8a87de0ac3399a02a7195d89"
+    },
+    {
+      "path": "pinned/cuda_crt/cuda-13.5/include/crt/host_defines.h",
+      "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.2/history-source.json",
+      "sha256": "374fa38612e41e29ddd34e0ddf94cb98c9a04beb6927b854bfd5036d7f632a09"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.2/include/cufft.h",
+      "sha256": "2b239942b97890f39682c993256a3dae17f5cd0b452acc04eb9052e20d46cada"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.3/history-source.json",
+      "sha256": "f201a7cdf1d27eb6953005e572f71887336087013ea3a7b930fd5172603f57a5"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.3/include/cufft.h",
+      "sha256": "4a5d0a6dc065ed9de6d43a035a639c6843ebd44bcdf09d027625348ba35ae497"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.4/history-source.json",
+      "sha256": "6c1f58be3a826221fe633f9fb233af8d5f3d95917383ef3f7207a764d567eeab"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.4/include/cufft.h",
+      "sha256": "38f4eb6cddd8bc74761d94f2e0aaff6b36c5533f19197024993ff57aba35cb72"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.5/history-source.json",
+      "sha256": "aa71c72c36ebde0b79c3b75e9c79d0e03a14c8526034d16eaaca1195a772963c"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.5/include/cufft.h",
+      "sha256": "c5dc07b02ff92567f5432ae54de1a805f294b66b02150a5e85e839d3740a49a1"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.6/history-source.json",
+      "sha256": "1e2e736eb879ed5cec4aef63c625576690cbd1ab07d7f308ab9c06663483e22c"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.6/include/cufft.h",
+      "sha256": "b5198c3f818d9ab534dafcc5d32d922b5d4133c4d04cae6178c60b138d466091"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.8/history-source.json",
+      "sha256": "b82f6814fb7caa2999b365f06a2d3d636b9bfbdcebc243b649221ffe8f450716"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.8/include/cufft.h",
+      "sha256": "297d0c7cffef22b8215e1d27c5a2dfd4fc60da0882997f2c25a0a40db86d5a8a"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.9/history-source.json",
+      "sha256": "aa41eca94145ce1e9949a7e39304bc41158e5ac9b04463514acd6df84cb675fb"
+    },
+    {
+      "path": "pinned/cufft/cuda-12.9/include/cufft.h",
+      "sha256": "949742cc832e5f966d8626b0cc39d0faa978f17898443a61d257b5dc9c1eb1e1"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.0/history-source.json",
+      "sha256": "2fb552023420b80e0be2fcaf56ea5d5107cc622c941e13889b1aa1271dd51d2d"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.0/include/cufft.h",
+      "sha256": "ab33889d803d807d8112c9f79886b85ad836a754fe9a5c9ddc60681f30560413"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.1/history-source.json",
+      "sha256": "13eb045849154340700323b06596c4fe705d4a7501e2d2f0199a5b5492b8730d"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.1/include/cufft.h",
+      "sha256": "1e5cf895a896eb64aa41735882cfa9076f72cc152849f82376fb7e6ffd3492db"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.2/history-source.json",
+      "sha256": "f7e136c89c0541c97da1a0c8b318b71a3367c51369bf1233a1e1014812197ac8"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.2/include/cufft.h",
+      "sha256": "2e3521215451c8c96ac6f3c2bb87c3cacb2cd4f4cafcf0edd8a677a4fc1e94a9"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.3/history-source.json",
+      "sha256": "57a1983c2960e4b777fde00d4bd26a646847142970bfcc18da21dd5a97c56fd8"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.3/include/cufft.h",
+      "sha256": "9ac09a9a3e28bcbee893c6f82ee9f7819c83100c90c5eaf23abc35702e3cc35a"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.4/history-source.json",
+      "sha256": "e9b3b297d965ee0ccf44494cfc62986ec2b0653defdc56eac455f928fd8a81d5"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.4/include/cufft.h",
+      "sha256": "334d49c77101eec223d73266e145bd1432a784a233ddbac657166b43f223bbdd"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.5/history-source.json",
+      "sha256": "d07430fa7fe1cc8a4e40cc951ae2cdd1f9f613b3fb4926bf2f78c292f6ad3948"
+    },
+    {
+      "path": "pinned/cufft/cuda-13.5/include/cufft.h",
+      "sha256": "c53c63486b71b84f8269d4248728d8d1de5a5866b9efcd0b25c8712e4d35858b"
+    },
+    {
+      "path": "pinned/driver/cuda-12.2/history-source.json",
+      "sha256": "a396a399677ea9b88eb57918ebffb0d11d8983a7fb33d5c88de6b83776236177"
+    },
+    {
+      "path": "pinned/driver/cuda-12.2/include/cuComplex.h",
       "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
     },
     {
-      "path": "runtime/driver_types.h",
+      "path": "pinned/driver/cuda-12.2/include/driver_types.h",
+      "sha256": "11a2350b657ee83c73272f216ee858a0b649619817dd9a7527b908159b271d3c"
+    },
+    {
+      "path": "pinned/driver/cuda-12.2/include/library_types.h",
+      "sha256": "c89be82c5c39a01751aa442012121a5feb2db0c1a5c505bdb19a09e2f6d01f02"
+    },
+    {
+      "path": "pinned/driver/cuda-12.2/include/vector_types.h",
+      "sha256": "aee545469f118a8591f66aef2d75fd4b5e59489f7bc2a4e303c39108928acce4"
+    },
+    {
+      "path": "pinned/driver/cuda-12.3/history-source.json",
+      "sha256": "1fc9c1f6f49289d94128a599b2bcb69ca42fe9d458f107863a7db2e9bcae5c27"
+    },
+    {
+      "path": "pinned/driver/cuda-12.3/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-12.3/include/driver_types.h",
+      "sha256": "c51abdac0b2e2d6eee4294fb30db505d92bb522571bb8639e0bf502855d04ce7"
+    },
+    {
+      "path": "pinned/driver/cuda-12.3/include/library_types.h",
+      "sha256": "c89be82c5c39a01751aa442012121a5feb2db0c1a5c505bdb19a09e2f6d01f02"
+    },
+    {
+      "path": "pinned/driver/cuda-12.3/include/vector_types.h",
+      "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+    },
+    {
+      "path": "pinned/driver/cuda-12.4/history-source.json",
+      "sha256": "3e7732766fa0cbd97abd86001d4c4e1c609998897d29b3b20b0d4df645bf7bbd"
+    },
+    {
+      "path": "pinned/driver/cuda-12.4/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-12.4/include/driver_types.h",
+      "sha256": "e1e050d7437381fb36065c466861d53162ef9c97caac49cc9a5f737c58b40f20"
+    },
+    {
+      "path": "pinned/driver/cuda-12.4/include/library_types.h",
+      "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+    },
+    {
+      "path": "pinned/driver/cuda-12.4/include/vector_types.h",
+      "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+    },
+    {
+      "path": "pinned/driver/cuda-12.5/history-source.json",
+      "sha256": "bf4ad09a2fd0afd12128aac55a2f62ea4673da1c55ae39e16f03490e7af2cda4"
+    },
+    {
+      "path": "pinned/driver/cuda-12.5/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-12.5/include/driver_types.h",
+      "sha256": "b9bfeb4da6b40a21b3822d08edf8bd73c7774aeeb36ae24ec3a934183bb8946f"
+    },
+    {
+      "path": "pinned/driver/cuda-12.5/include/library_types.h",
+      "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+    },
+    {
+      "path": "pinned/driver/cuda-12.5/include/vector_types.h",
+      "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+    },
+    {
+      "path": "pinned/driver/cuda-12.6/history-source.json",
+      "sha256": "567584193035849b4791071db1343e04f13aa0fddacebaac9ea7c74497e44957"
+    },
+    {
+      "path": "pinned/driver/cuda-12.6/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-12.6/include/driver_types.h",
+      "sha256": "c67950a4315c9af376b9e9f224e7c0d88bcd7172d35f620449d5a0d9d87042a4"
+    },
+    {
+      "path": "pinned/driver/cuda-12.6/include/library_types.h",
+      "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+    },
+    {
+      "path": "pinned/driver/cuda-12.6/include/vector_types.h",
+      "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+    },
+    {
+      "path": "pinned/driver/cuda-12.8/history-source.json",
+      "sha256": "4a292919351a5b09c5a5d8d2840b52cecc76be913c2ebc6e50ac820c47ad39c8"
+    },
+    {
+      "path": "pinned/driver/cuda-12.8/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-12.8/include/driver_types.h",
+      "sha256": "98c35b888c20e44de4ed293af396024af9ca6267d0ddbc56bf76e4120cceb4d5"
+    },
+    {
+      "path": "pinned/driver/cuda-12.8/include/library_types.h",
+      "sha256": "8be185730f76c2f722c6cd9b4233a3e08feadba1d863f558e03a43bc75900a36"
+    },
+    {
+      "path": "pinned/driver/cuda-12.8/include/vector_types.h",
+      "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+    },
+    {
+      "path": "pinned/driver/cuda-12.9/history-source.json",
+      "sha256": "1ca881e24f1c3407d53956b532e27f2d6e6eebbb962c9d7ba6227d2035f9f882"
+    },
+    {
+      "path": "pinned/driver/cuda-12.9/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-12.9/include/driver_types.h",
+      "sha256": "537c2198bc3a320a66ac97623283f50bb61e1f25caa317c9994f3738a85b799b"
+    },
+    {
+      "path": "pinned/driver/cuda-12.9/include/library_types.h",
+      "sha256": "8be185730f76c2f722c6cd9b4233a3e08feadba1d863f558e03a43bc75900a36"
+    },
+    {
+      "path": "pinned/driver/cuda-12.9/include/vector_types.h",
+      "sha256": "cebf4881d9469e8b1d89b1324650dc83192028bbcac7fc5663dafeca9f50ed89"
+    },
+    {
+      "path": "pinned/driver/cuda-13.0/history-source.json",
+      "sha256": "b820adc5a8dcbe242147d48a2062f7a40131174067580b36fc1df4ea71f5c889"
+    },
+    {
+      "path": "pinned/driver/cuda-13.0/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-13.0/include/driver_types.h",
+      "sha256": "0bde4513292bbd80d4fa1d2ee0b605052246d5f128bb08ab69a442b942024517"
+    },
+    {
+      "path": "pinned/driver/cuda-13.0/include/library_types.h",
+      "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+    },
+    {
+      "path": "pinned/driver/cuda-13.0/include/vector_types.h",
+      "sha256": "f3638eceaf955e80e91f2f32a3fc41106653ea7145dc0c79923826a78b3c5486"
+    },
+    {
+      "path": "pinned/driver/cuda-13.1/history-source.json",
+      "sha256": "03b567aba35b0a0221d4ca19cbb98144261bcf3ebcca68968cd5dc3a3d77f862"
+    },
+    {
+      "path": "pinned/driver/cuda-13.1/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-13.1/include/driver_types.h",
+      "sha256": "4b941abff6719854c5d57af986e09de67c7ec27600176a8033b0da6d4c039487"
+    },
+    {
+      "path": "pinned/driver/cuda-13.1/include/library_types.h",
+      "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+    },
+    {
+      "path": "pinned/driver/cuda-13.1/include/vector_types.h",
+      "sha256": "f3638eceaf955e80e91f2f32a3fc41106653ea7145dc0c79923826a78b3c5486"
+    },
+    {
+      "path": "pinned/driver/cuda-13.2/history-source.json",
+      "sha256": "bbc88a7405a468002ac77ea9cd6157e7d9d8c68430eb98284a4575929fa10156"
+    },
+    {
+      "path": "pinned/driver/cuda-13.2/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-13.2/include/driver_types.h",
+      "sha256": "915f0a66b668944cf34f6e2c1f88b4507789ffdc7905c98ec792e7c184cd12f2"
+    },
+    {
+      "path": "pinned/driver/cuda-13.2/include/library_types.h",
+      "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+    },
+    {
+      "path": "pinned/driver/cuda-13.2/include/vector_types.h",
+      "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+    },
+    {
+      "path": "pinned/driver/cuda-13.3/history-source.json",
+      "sha256": "e187c47cf0d9ab87f277cabf88ba777d19401252e8d08287076bf738897681a9"
+    },
+    {
+      "path": "pinned/driver/cuda-13.3/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-13.3/include/driver_types.h",
+      "sha256": "b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"
+    },
+    {
+      "path": "pinned/driver/cuda-13.3/include/library_types.h",
+      "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+    },
+    {
+      "path": "pinned/driver/cuda-13.3/include/vector_types.h",
+      "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+    },
+    {
+      "path": "pinned/driver/cuda-13.4/history-source.json",
+      "sha256": "a40c0d2721bc77a9f56076138e52c5bd749149dc924381fd3dfa081a6d4b0de2"
+    },
+    {
+      "path": "pinned/driver/cuda-13.4/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-13.4/include/driver_types.h",
+      "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+    },
+    {
+      "path": "pinned/driver/cuda-13.4/include/library_types.h",
+      "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
+    },
+    {
+      "path": "pinned/driver/cuda-13.4/include/vector_types.h",
+      "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+    },
+    {
+      "path": "pinned/driver/cuda-13.5/history-source.json",
+      "sha256": "284d40920589ccc07107d8c4f83d54a1c25b8ba671dec75e96a9dd9e800eb14a"
+    },
+    {
+      "path": "pinned/driver/cuda-13.5/include/cuComplex.h",
+      "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+    },
+    {
+      "path": "pinned/driver/cuda-13.5/include/driver_types.h",
       "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
     },
     {
-      "path": "types/library_types.h",
+      "path": "pinned/driver/cuda-13.5/include/library_types.h",
       "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
+    },
+    {
+      "path": "pinned/driver/cuda-13.5/include/vector_types.h",
+      "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.2/history-source.json",
+      "sha256": "881f09f60f392cefd8996e49195d5580fb00681cf7f86347607423c8e1b2fba5"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.2/include/crt/host_defines.h",
+      "sha256": "d1090bb7dda0e8dc66541b4dad47d0ace039c44652bcc82f045ec48aa662af79"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.3/history-source.json",
+      "sha256": "d917d24d9d6a00dd960b2c0eb329f8715328a20ab80b193c0d156171072aeb87"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.3/include/crt/host_defines.h",
+      "sha256": "b023e847e9e015227c9b06f01dfbfd220481b09c8664b60e3925d2f71186df3f"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.4/history-source.json",
+      "sha256": "0671315052a871d3f0aadc039a608d1dc80a4db5060c4bda94d70e28135cc720"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.4/include/crt/host_defines.h",
+      "sha256": "6a0a5641be0adb97e138ffd1b2b22ecf52ffbcf782d8091b989635d908295ca7"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.5/history-source.json",
+      "sha256": "f96279dc00499cd0d54cef2160c0d77aa98858e3d254aa57c71d5becdd10ddd1"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.5/include/crt/host_defines.h",
+      "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.6/history-source.json",
+      "sha256": "69afb1eb1d06241051fd1ebff739e6e598d5fa92a410c830a6096720559a6d0a"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.6/include/crt/host_defines.h",
+      "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.8/history-source.json",
+      "sha256": "2c369f19289fbf2c1ac1b7b14da93852297c8a8807c278f1245828057b514b1d"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.8/include/crt/host_defines.h",
+      "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.9/history-source.json",
+      "sha256": "2f44f79a1c1e31def6aabff5e416b2562d110cfffc51bf4c7ae0f81aebb59a32"
+    },
+    {
+      "path": "pinned/nvvm/cuda-12.9/include/crt/host_defines.h",
+      "sha256": "00c193a6eb102e2c18fc33d22e48ddc1ec90990a4515875546865c660e875446"
+    },
+    {
+      "path": "pinned/nvvm/cuda-13.0/history-source.json",
+      "sha256": "fbec7e4bcb3ead8aaba06e75903359fdc770cefc7cb5ef4c104c32a19ef7b8d4"
+    },
+    {
+      "path": "pinned/nvvm/cuda-13.1/history-source.json",
+      "sha256": "d2ed695259fc728f7f5f68ef942a4e40ba517d9f52a421e25333b3d854a412bc"
+    },
+    {
+      "path": "pinned/nvvm/cuda-13.2/history-source.json",
+      "sha256": "fe63d50e296209eeb63821ca4d7ee457e67c9073798a9727b6f2cef6595c2f60"
+    },
+    {
+      "path": "pinned/nvvm/cuda-13.3/history-source.json",
+      "sha256": "7da12da22705128c17542f617c090e063c9716bebb256bd9cb3598ca46d7f766"
+    },
+    {
+      "path": "pinned/nvvm/cuda-13.4/history-source.json",
+      "sha256": "5cae9af086f4e1e3cd6d9de394191ec36c23a2caf24b025adc67f6b240776a8f"
+    },
+    {
+      "path": "pinned/nvvm/cuda-13.5/history-source.json",
+      "sha256": "f1eaa3d68e89d59595a0fd796beb57a9a82b70b3873f32fbcc614c1371c67050"
+    },
+    {
+      "path": "profiles/availability-history/cufft-macos.json",
+      "sha256": "97173840e206b7c98484955052f749716b085455827294a45745a954b2f1f0b2"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
     }
   ],
-  "source_hash": "e1c3518564b419e10b6c746d3b1c4ed7dbc91efdc6385c81b11566ed55d70cfe",
+  "source_hash": "750b1f00e952a8f41caff4a3775670635264549a29b25c3534baa4efb80d0d45",
   "limitations": [
-    "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
+    "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
     "cwd is recorded as . to avoid embedding the generator host path."
   ]

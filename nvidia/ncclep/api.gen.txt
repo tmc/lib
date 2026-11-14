@@ -1,0 +1,344 @@
+pkg ncclep, const APIVersion = 2
+pkg ncclep, const APIVersion ideal-int
+pkg ncclep, const AlgoHighThroughput = 1
+pkg ncclep, const AlgoHighThroughput Algorithm
+pkg ncclep, const AlgoLowLatency = 0
+pkg ncclep, const AlgoLowLatency Algorithm
+pkg ncclep, const Auto = 0
+pkg ncclep, const Auto ideal-int
+pkg ncclep, const BwdPass = 1
+pkg ncclep, const BwdPass PassDir
+pkg ncclep, const CombQuantNone = 0
+pkg ncclep, const CombQuantNone CombQuant
+pkg ncclep, const CombQuantNvfp4 = 1
+pkg ncclep, const CombQuantNvfp4 CombQuant
+pkg ncclep, const CombineConfigCurrentVersion = 2
+pkg ncclep, const CombineConfigCurrentVersion ideal-int
+pkg ncclep, const CombineConfigSize = 20
+pkg ncclep, const CombineConfigSize ideal-int
+pkg ncclep, const CombineConfigV1Size = 16
+pkg ncclep, const CombineConfigV1Size ideal-int
+pkg ncclep, const CombineConfigV2Size = 20
+pkg ncclep, const CombineConfigV2Size ideal-int
+pkg ncclep, const CombineInputsCurrentVersion = 2
+pkg ncclep, const CombineInputsCurrentVersion ideal-int
+pkg ncclep, const CombineInputsSize = 32
+pkg ncclep, const CombineInputsSize ideal-int
+pkg ncclep, const CombineInputsV1Size = 24
+pkg ncclep, const CombineInputsV1Size ideal-int
+pkg ncclep, const CombineInputsV2Size = 32
+pkg ncclep, const CombineInputsV2Size ideal-int
+pkg ncclep, const CombineOutputsCurrentVersion = 1
+pkg ncclep, const CombineOutputsCurrentVersion ideal-int
+pkg ncclep, const CombineOutputsSize = 24
+pkg ncclep, const CombineOutputsSize ideal-int
+pkg ncclep, const CombineOutputsV1Size = 24
+pkg ncclep, const CombineOutputsV1Size ideal-int
+pkg ncclep, const CompleteConfigCurrentVersion = 1
+pkg ncclep, const CompleteConfigCurrentVersion ideal-int
+pkg ncclep, const CompleteConfigSize = 8
+pkg ncclep, const CompleteConfigSize ideal-int
+pkg ncclep, const CompleteConfigV1Size = 8
+pkg ncclep, const CompleteConfigV1Size ideal-int
+pkg ncclep, const DispQuantDsFp8e3m4 = 2
+pkg ncclep, const DispQuantDsFp8e3m4 DispQuant
+pkg ncclep, const DispQuantFwd = 1
+pkg ncclep, const DispQuantFwd DispQuant
+pkg ncclep, const DispQuantNone = 0
+pkg ncclep, const DispQuantNone DispQuant
+pkg ncclep, const DispatchConfigCurrentVersion = 2
+pkg ncclep, const DispatchConfigCurrentVersion ideal-int
+pkg ncclep, const DispatchConfigSize = 24
+pkg ncclep, const DispatchConfigSize ideal-int
+pkg ncclep, const DispatchConfigV1Size = 20
+pkg ncclep, const DispatchConfigV1Size ideal-int
+pkg ncclep, const DispatchConfigV2Size = 24
+pkg ncclep, const DispatchConfigV2Size ideal-int
+pkg ncclep, const DispatchInputsCurrentVersion = 1
+pkg ncclep, const DispatchInputsCurrentVersion ideal-int
+pkg ncclep, const DispatchInputsSize = 32
+pkg ncclep, const DispatchInputsSize ideal-int
+pkg ncclep, const DispatchInputsV1Size = 32
+pkg ncclep, const DispatchInputsV1Size ideal-int
+pkg ncclep, const DispatchOutputsCurrentVersion = 1
+pkg ncclep, const DispatchOutputsCurrentVersion ideal-int
+pkg ncclep, const DispatchOutputsSize = 40
+pkg ncclep, const DispatchOutputsSize ideal-int
+pkg ncclep, const DispatchOutputsV1Size = 40
+pkg ncclep, const DispatchOutputsV1Size ideal-int
+pkg ncclep, const ExpertIdAuto = 0
+pkg ncclep, const ExpertIdAuto ExpertIdKind
+pkg ncclep, const ExpertIdGlobal = 2
+pkg ncclep, const ExpertIdGlobal ExpertIdKind
+pkg ncclep, const ExpertIdLocal = 1
+pkg ncclep, const ExpertIdLocal ExpertIdKind
+pkg ncclep, const FwdPass = 0
+pkg ncclep, const FwdPass PassDir
+pkg ncclep, const GroupConfigCurrentVersion = 2
+pkg ncclep, const GroupConfigCurrentVersion ideal-int
+pkg ncclep, const GroupConfigSize = 112
+pkg ncclep, const GroupConfigSize ideal-int
+pkg ncclep, const GroupConfigV1Size = 96
+pkg ncclep, const GroupConfigV1Size ideal-int
+pkg ncclep, const GroupConfigV2Size = 112
+pkg ncclep, const GroupConfigV2Size ideal-int
+pkg ncclep, const HandleConfigCurrentVersion = 1
+pkg ncclep, const HandleConfigCurrentVersion ideal-int
+pkg ncclep, const HandleConfigSize = 16
+pkg ncclep, const HandleConfigSize ideal-int
+pkg ncclep, const HandleConfigV1Size = 16
+pkg ncclep, const HandleConfigV1Size ideal-int
+pkg ncclep, const LayoutExpertMajor = 1
+pkg ncclep, const LayoutExpertMajor Layout
+pkg ncclep, const LayoutFlat = 3
+pkg ncclep, const LayoutFlat Layout
+pkg ncclep, const LayoutInfoCurrentVersion = 2
+pkg ncclep, const LayoutInfoCurrentVersion ideal-int
+pkg ncclep, const LayoutInfoSize = 48
+pkg ncclep, const LayoutInfoSize ideal-int
+pkg ncclep, const LayoutInfoV1Size = 40
+pkg ncclep, const LayoutInfoV1Size ideal-int
+pkg ncclep, const LayoutInfoV2Size = 48
+pkg ncclep, const LayoutInfoV2Size ideal-int
+pkg ncclep, const LayoutRankMajor = 2
+pkg ncclep, const LayoutRankMajor Layout
+pkg ncclep, const LayoutUnset = 0
+pkg ncclep, const LayoutUnset Layout
+pkg ncclep, const Magic = 3222274030
+pkg ncclep, const Magic ideal-int
+pkg ncclep, const Major = 0
+pkg ncclep, const Major ideal-int
+pkg ncclep, const Minor = 2
+pkg ncclep, const Minor ideal-int
+pkg ncclep, const OverflowAuto = 0
+pkg ncclep, const OverflowAuto OverflowPolicy
+pkg ncclep, const OverflowDrop = 2
+pkg ncclep, const OverflowDrop OverflowPolicy
+pkg ncclep, const OverflowTrap = 1
+pkg ncclep, const OverflowTrap OverflowPolicy
+pkg ncclep, const Patch = 0
+pkg ncclep, const Patch ideal-int
+pkg ncclep, const TensorAllocConfigCurrentVersion = 1
+pkg ncclep, const TensorAllocConfigCurrentVersion ideal-int
+pkg ncclep, const TensorAllocConfigSize = 8
+pkg ncclep, const TensorAllocConfigSize ideal-int
+pkg ncclep, const TensorAllocConfigV1Size = 8
+pkg ncclep, const TensorAllocConfigV1Size ideal-int
+pkg ncclep, const TensorCurrentVersion = 1
+pkg ncclep, const TensorCurrentVersion ideal-int
+pkg ncclep, const TensorMagic = 3405695742
+pkg ncclep, const TensorMagic ideal-int
+pkg ncclep, const TensorSize = 48
+pkg ncclep, const TensorSize ideal-int
+pkg ncclep, const TensorV1Size = 48
+pkg ncclep, const TensorV1Size ideal-int
+pkg ncclep, const VersionCode = 200
+pkg ncclep, const VersionCode ideal-int
+pkg ncclep, const ZeroCopyAuto = 0
+pkg ncclep, const ZeroCopyAuto ZeroCopyMode
+pkg ncclep, const ZeroCopyOff = 1
+pkg ncclep, const ZeroCopyOff ZeroCopyMode
+pkg ncclep, const ZeroCopyOn = 2
+pkg ncclep, const ZeroCopyOn ZeroCopyMode
+pkg ncclep, func BindFailures() []BindFailure
+pkg ncclep, func Close() error
+pkg ncclep, func Combine(Handle, *CombineInputs, *CombineOutputs, *CombineConfig, driver.Stream) error
+pkg ncclep, func Complete(Handle, *CompleteConfig, driver.Stream) error
+pkg ncclep, func CreateGroup(nccl.Comm, *GroupConfig) (Group, error)
+pkg ncclep, func CreateHandle(Group, Layout, *Tensor, *LayoutInfo, *HandleConfig, driver.Stream) (Handle, error)
+pkg ncclep, func Dispatch(Handle, *DispatchInputs, *DispatchOutputs, *LayoutInfo, *DispatchConfig, driver.Stream) error
+pkg ncclep, func ErrorClear(Group) error
+pkg ncclep, func GetAsyncError(Group) (int32, error)
+pkg ncclep, func GetVersion() (int32, error)
+pkg ncclep, func GroupDestroy(Group) error
+pkg ncclep, func HandleDestroy(Handle) error
+pkg ncclep, func HandleMemSize(Group, Layout, *HandleConfig, int32) (uint, error)
+pkg ncclep, func Has(string) bool
+pkg ncclep, func HasCombine() bool
+pkg ncclep, func HasComplete() bool
+pkg ncclep, func HasCreateGroup() bool
+pkg ncclep, func HasCreateHandle() bool
+pkg ncclep, func HasDispatch() bool
+pkg ncclep, func HasErrorClear() bool
+pkg ncclep, func HasGetAsyncError() bool
+pkg ncclep, func HasGetVersion() bool
+pkg ncclep, func HasGroupDestroy() bool
+pkg ncclep, func HasHandleDestroy() bool
+pkg ncclep, func HasHandleMemSize() bool
+pkg ncclep, func HasInitHandle() bool
+pkg ncclep, func HasMaskClean() bool
+pkg ncclep, func HasMaskQuery() bool
+pkg ncclep, func HasMaskUpdate() bool
+pkg ncclep, func HasTensorAlloc() bool
+pkg ncclep, func HasTensorDestroy() bool
+pkg ncclep, func HasUpdateHandle() bool
+pkg ncclep, func InitHandle(Group, Layout, *HandleConfig, int32, *Tensor) (Handle, error)
+pkg ncclep, func Load(string) error
+pkg ncclep, func Loaded() bool
+pkg ncclep, func MaskClean(Group, driver.Stream) error
+pkg ncclep, func MaskQuery(Group, nccl.Buffer, driver.Stream) error
+pkg ncclep, func MaskUpdate(Group, *int32, driver.Stream) error
+pkg ncclep, func NewCombineConfig() CombineConfig
+pkg ncclep, func NewCombineInputs() CombineInputs
+pkg ncclep, func NewCombineOutputs() CombineOutputs
+pkg ncclep, func NewCompleteConfig() CompleteConfig
+pkg ncclep, func NewDispatchConfig() DispatchConfig
+pkg ncclep, func NewDispatchInputs() DispatchInputs
+pkg ncclep, func NewDispatchOutputs() DispatchOutputs
+pkg ncclep, func NewGroup(nccl.Comm, *GroupConfig) (Group, error)
+pkg ncclep, func NewGroupConfig() GroupConfig
+pkg ncclep, func NewHandleConfig() HandleConfig
+pkg ncclep, func NewLayoutInfo() LayoutInfo
+pkg ncclep, func NewTensor() Tensor
+pkg ncclep, func NewTensorAllocConfig() TensorAllocConfig
+pkg ncclep, func Path() string
+pkg ncclep, func TensorAlloc(uint32, nccl.DataType, *uint, *TensorAllocConfig) (*Tensor, error)
+pkg ncclep, func TensorDestroy(*Tensor) error
+pkg ncclep, func UpdateHandle(Handle, *Tensor, *LayoutInfo, driver.Stream) error
+pkg ncclep, method (*Group) Close() error
+pkg ncclep, method (*Handle) Close() error
+pkg ncclep, method (*LibraryConflictError) Error() string
+pkg ncclep, method (*LibraryError) Error() string
+pkg ncclep, method (*LibraryError) Unwrap() []error
+pkg ncclep, method (*SymbolError) Error() string
+pkg ncclep, method (*SymbolError) Unwrap() error
+pkg ncclep, method (Algorithm) String() string
+pkg ncclep, method (CombQuant) String() string
+pkg ncclep, method (DispQuant) String() string
+pkg ncclep, method (ExpertIdKind) String() string
+pkg ncclep, method (Group) AsyncError() (int32, error)
+pkg ncclep, method (Group) CreateHandle(Layout, *Tensor, *LayoutInfo, *HandleConfig, driver.Stream) (Handle, error)
+pkg ncclep, method (Group) ErrorClear() error
+pkg ncclep, method (Group) InitHandle(Layout, *HandleConfig, int32, *Tensor) (Handle, error)
+pkg ncclep, method (Group) MaskClean(driver.Stream) error
+pkg ncclep, method (Group) MaskQuery(nccl.Buffer, driver.Stream) error
+pkg ncclep, method (Group) MaskUpdate(*int32, driver.Stream) error
+pkg ncclep, method (Group) MemSize(Layout, *HandleConfig, int32) (uint, error)
+pkg ncclep, method (Handle) Combine(*CombineInputs, *CombineOutputs, *CombineConfig, driver.Stream) error
+pkg ncclep, method (Handle) Complete(*CompleteConfig, driver.Stream) error
+pkg ncclep, method (Handle) Dispatch(*DispatchInputs, *DispatchOutputs, *LayoutInfo, *DispatchConfig, driver.Stream) error
+pkg ncclep, method (Handle) Update(*Tensor, *LayoutInfo, driver.Stream) error
+pkg ncclep, method (Layout) String() string
+pkg ncclep, method (OverflowPolicy) String() string
+pkg ncclep, method (PassDir) String() string
+pkg ncclep, method (ZeroCopyMode) String() string
+pkg ncclep, type Algorithm int32
+pkg ncclep, type AllocConfig struct
+pkg ncclep, type AllocConfig struct, AllocFn uintptr
+pkg ncclep, type AllocConfig struct, Context unsafe.Pointer
+pkg ncclep, type AllocConfig struct, FreeFn uintptr
+pkg ncclep, type BindFailure struct
+pkg ncclep, type BindFailure struct, Err error
+pkg ncclep, type BindFailure struct, Symbol string
+pkg ncclep, type CallError = nccl.CallError
+pkg ncclep, type CombQuant int32
+pkg ncclep, type CombineConfig struct
+pkg ncclep, type CombineConfig struct, Magic uint32
+pkg ncclep, type CombineConfig struct, PassDirection PassDir
+pkg ncclep, type CombineConfig struct, QuantRecipe CombQuant
+pkg ncclep, type CombineConfig struct, SendOnly uint32
+pkg ncclep, type CombineConfig struct, Size uint32
+pkg ncclep, type CombineInputs struct
+pkg ncclep, type CombineInputs struct, Magic uint32
+pkg ncclep, type CombineInputs struct, Scales *Tensor
+pkg ncclep, type CombineInputs struct, Size uint32
+pkg ncclep, type CombineInputs struct, Tokens *Tensor
+pkg ncclep, type CombineInputs struct, TopkWeights *Tensor
+pkg ncclep, type CombineOutputs struct
+pkg ncclep, type CombineOutputs struct, Magic uint32
+pkg ncclep, type CombineOutputs struct, Size uint32
+pkg ncclep, type CombineOutputs struct, Tokens *Tensor
+pkg ncclep, type CombineOutputs struct, TopkWeights *Tensor
+pkg ncclep, type CompleteConfig struct
+pkg ncclep, type CompleteConfig struct, Magic uint32
+pkg ncclep, type CompleteConfig struct, Size uint32
+pkg ncclep, type DispQuant int32
+pkg ncclep, type DispatchConfig struct
+pkg ncclep, type DispatchConfig struct, Magic uint32
+pkg ncclep, type DispatchConfig struct, PassDirection PassDir
+pkg ncclep, type DispatchConfig struct, QuantRecipe DispQuant
+pkg ncclep, type DispatchConfig struct, RoundScales uint32
+pkg ncclep, type DispatchConfig struct, SendOnly uint32
+pkg ncclep, type DispatchConfig struct, Size uint32
+pkg ncclep, type DispatchInputs struct
+pkg ncclep, type DispatchInputs struct, Magic uint32
+pkg ncclep, type DispatchInputs struct, Scales *Tensor
+pkg ncclep, type DispatchInputs struct, Size uint32
+pkg ncclep, type DispatchInputs struct, Tokens *Tensor
+pkg ncclep, type DispatchInputs struct, TopkWeights *Tensor
+pkg ncclep, type DispatchOutputs struct
+pkg ncclep, type DispatchOutputs struct, Magic uint32
+pkg ncclep, type DispatchOutputs struct, Scales *Tensor
+pkg ncclep, type DispatchOutputs struct, Size uint32
+pkg ncclep, type DispatchOutputs struct, Tokens *Tensor
+pkg ncclep, type DispatchOutputs struct, TopkIdx *Tensor
+pkg ncclep, type DispatchOutputs struct, TopkWeights *Tensor
+pkg ncclep, type ExpertIdKind int32
+pkg ncclep, type Group uintptr
+pkg ncclep, type GroupConfig struct
+pkg ncclep, type GroupConfig struct, Algorithm Algorithm
+pkg ncclep, type GroupConfig struct, Alloc AllocConfig
+pkg ncclep, type GroupConfig struct, EnableMask uint32
+pkg ncclep, type GroupConfig struct, Magic uint32
+pkg ncclep, type GroupConfig struct, MaxDispatchTokensPerRank uint32
+pkg ncclep, type GroupConfig struct, MaxNumSms uint32
+pkg ncclep, type GroupConfig struct, MaxRecvTokensPerRank uint32
+pkg ncclep, type GroupConfig struct, MaxTokenBytes uint32
+pkg ncclep, type GroupConfig struct, NumChannels uint32
+pkg ncclep, type GroupConfig struct, NumExperts uint32
+pkg ncclep, type GroupConfig struct, NumQpPerRank uint32
+pkg ncclep, type GroupConfig struct, NumTopk uint32
+pkg ncclep, type GroupConfig struct, OverflowPolicy OverflowPolicy
+pkg ncclep, type GroupConfig struct, PaddingV2 [4]uint8
+pkg ncclep, type GroupConfig struct, RdmaBufferSize uint
+pkg ncclep, type GroupConfig struct, Size uint32
+pkg ncclep, type GroupConfig struct, TimeoutNs uint64
+pkg ncclep, type GroupConfig struct, Version uint32
+pkg ncclep, type GroupConfig struct, ZeroCopy ZeroCopyMode
+pkg ncclep, type Handle uintptr
+pkg ncclep, type HandleConfig struct
+pkg ncclep, type HandleConfig struct, DispatchOutputPerExpertAlignment uint
+pkg ncclep, type HandleConfig struct, Magic uint32
+pkg ncclep, type HandleConfig struct, Size uint32
+pkg ncclep, type Layout int32
+pkg ncclep, type LayoutInfo struct
+pkg ncclep, type LayoutInfo struct, ExpertCounters *Tensor
+pkg ncclep, type LayoutInfo struct, ExpertOffsets *Tensor
+pkg ncclep, type LayoutInfo struct, Magic uint32
+pkg ncclep, type LayoutInfo struct, PaddingV2 [4]uint8
+pkg ncclep, type LayoutInfo struct, RecvTopkIdxKind ExpertIdKind
+pkg ncclep, type LayoutInfo struct, RecvTotalCounter *Tensor
+pkg ncclep, type LayoutInfo struct, Size uint32
+pkg ncclep, type LayoutInfo struct, SrcRankCounters *Tensor
+pkg ncclep, type LibraryAttempt struct
+pkg ncclep, type LibraryAttempt struct, Err error
+pkg ncclep, type LibraryAttempt struct, Name string
+pkg ncclep, type LibraryConflictError struct
+pkg ncclep, type LibraryConflictError struct, Implicit bool
+pkg ncclep, type LibraryConflictError struct, Loaded string
+pkg ncclep, type LibraryConflictError struct, Requested string
+pkg ncclep, type LibraryError struct
+pkg ncclep, type LibraryError struct, Attempts []LibraryAttempt
+pkg ncclep, type LibraryError struct, Env string
+pkg ncclep, type LibraryError struct, Hint string
+pkg ncclep, type LibraryError struct, Library string
+pkg ncclep, type LibraryError struct, Path string
+pkg ncclep, type OverflowPolicy int32
+pkg ncclep, type PassDir int32
+pkg ncclep, type Result = nccl.Result
+pkg ncclep, type SymbolError struct
+pkg ncclep, type SymbolError struct, Err error
+pkg ncclep, type SymbolError struct, Symbol string
+pkg ncclep, type Tensor struct
+pkg ncclep, type Tensor struct, Data nccl.Buffer
+pkg ncclep, type Tensor struct, Datatype nccl.DataType
+pkg ncclep, type Tensor struct, Magic uint32
+pkg ncclep, type Tensor struct, Ndim uint32
+pkg ncclep, type Tensor struct, Size uint32
+pkg ncclep, type Tensor struct, Sizes *uint
+pkg ncclep, type Tensor struct, WinHdl nccl.Window
+pkg ncclep, type Tensor struct, WinOffset uint64
+pkg ncclep, type TensorAllocConfig struct
+pkg ncclep, type TensorAllocConfig struct, Magic uint32
+pkg ncclep, type TensorAllocConfig struct, Size uint32
+pkg ncclep, type ZeroCopyMode int32

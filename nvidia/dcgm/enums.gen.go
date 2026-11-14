@@ -521,6 +521,8 @@ func (e WorkloadProfileAction) String() string {
 // PolicyConditionIdx is an enumeration for policy conditions.
 //
 // When used as part of [Policy] these have corresponding parameters to allow them to be switched on/off or set specific violation thresholds.
+//
+// Deprecated: Deprecated by NVIDIA. Use field-policy field IDs and comparison operators instead.
 type PolicyConditionIdx int32
 
 const (
@@ -557,6 +559,8 @@ func (e PolicyConditionIdx) String() string {
 // PolicyCondition represents bitmask enumeration for policy conditions.
 //
 // When used as part of [Policy] these have corresponding parameters to allow them to be switched on/off or set specific violation thresholds.
+//
+// Deprecated: Deprecated by NVIDIA. Use field-policy field IDs and comparison operators instead.
 type PolicyCondition int32
 
 const (
@@ -591,6 +595,8 @@ func (e PolicyCondition) String() string {
 }
 
 // PolicyMode is an enumeration for policy modes.
+//
+// Deprecated: Deprecated by NVIDIA. Use field-policy state and Cache Manager-driven evaluation instead.
 type PolicyMode int32
 
 const (
@@ -610,6 +616,8 @@ func (e PolicyMode) String() string {
 }
 
 // PolicyIsolation is an enumeration for policy isolation modes.
+//
+// Deprecated: Deprecated by NVIDIA. No field-policy equivalent is currently available.
 type PolicyIsolation int32
 
 const (
@@ -626,6 +634,8 @@ func (e PolicyIsolation) String() string {
 }
 
 // PolicyAction is an enumeration for policy actions.
+//
+// Deprecated: Deprecated by NVIDIA. No field-policy equivalent is currently available.
 type PolicyAction int32
 
 const (
@@ -645,6 +655,8 @@ func (e PolicyAction) String() string {
 }
 
 // PolicyValidation is an enumeration for policy validation actions.
+//
+// Deprecated: Deprecated by NVIDIA. Used by the legacy group-policy interface and the deprecated [Handle.ActionValidate].
 type PolicyValidation int32
 
 const (
@@ -673,6 +685,8 @@ func (e PolicyValidation) String() string {
 }
 
 // PolicyFailureResp is an enumeration for policy failure responses.
+//
+// Deprecated: Deprecated by NVIDIA. No field-policy equivalent is currently available.
 type PolicyFailureResp int32
 
 const (
@@ -686,6 +700,47 @@ func (e PolicyFailureResp) String() string {
 		return "PolicyFailureNone"
 	}
 	return fmt.Sprintf("PolicyFailureResp(%d)", e)
+}
+
+// PolicyState represents Enabled/disabled state for field-based policies.
+type PolicyState int32
+
+const (
+	PolicyStateDisabled PolicyState = 0 // Policy is disabled and will not trigger notifications
+	PolicyStateEnabled  PolicyState = 1 // Policy is active and will trigger notifications on violation
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e PolicyState) String() string {
+	switch e {
+	case PolicyStateDisabled:
+		return "PolicyStateDisabled"
+	case PolicyStateEnabled:
+		return "PolicyStateEnabled"
+	}
+	return fmt.Sprintf("PolicyState(%d)", e)
+}
+
+// PolicyChannel represents notification channels for field-based policy violations.
+type PolicyChannel int32
+
+const (
+	PolicyChannelConsole  PolicyChannel = 0x1 // Output to console (stdout)
+	PolicyChannelFile     PolicyChannel = 0x2 // Output to log file (JSON format)
+	PolicyChannelCallback PolicyChannel = 0x4 // Programmatic callback for application integration
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e PolicyChannel) String() string {
+	switch e {
+	case PolicyChannelConsole:
+		return "PolicyChannelConsole"
+	case PolicyChannelFile:
+		return "PolicyChannelFile"
+	case PolicyChannelCallback:
+		return "PolicyChannelCallback"
+	}
+	return fmt.Sprintf("PolicyChannel(%d)", e)
 }
 
 // HealthSystems represents systems structure used to enable or disable health watch systems.
@@ -705,6 +760,7 @@ const (
 	HealthWatchNvswitchNonfatal HealthSystems = 0x400      // Non-fatal errors in NvSwitch
 	HealthWatchNvswitchFatal    HealthSystems = 0x800      // Fatal errors in NvSwitch
 	HealthWatchConnectx         HealthSystems = 0x1000     // ConnectX device health
+	HealthWatchImex             HealthSystems = 0x2000     // IMEX daemon and domain health
 	HealthWatchAll              HealthSystems = 0xFFFFFFFF // All watches enabled
 )
 
@@ -737,6 +793,8 @@ func (e HealthSystems) String() string {
 		return "HealthWatchNvswitchFatal"
 	case HealthWatchConnectx:
 		return "HealthWatchConnectx"
+	case HealthWatchImex:
+		return "HealthWatchImex"
 	case HealthWatchAll:
 		return "HealthWatchAll"
 	}
@@ -1243,4 +1301,105 @@ func (e BindUnbindEventState) String() string {
 		return "DcgmBUEventStateSystemReinitializationCompleted"
 	}
 	return fmt.Sprintf("BindUnbindEventState(%d)", e)
+}
+
+// ErrorSeverity represents dcgmErrorSeverity_t.
+type ErrorSeverity int32
+
+const (
+	SeverityNone    ErrorSeverity = 0 // 0 NONE
+	SeverityMonitor ErrorSeverity = 1 // 1 Can perform workload, but needs to be monitored.
+	SeverityIsolate ErrorSeverity = 2 // 2 Cannot perform workload. GPU should be isolated.
+	SeverityUnknown ErrorSeverity = 3 // 3 This error code is not recognized
+	SeverityTriage  ErrorSeverity = 4 // 4 This error should be triaged
+	SeverityConfig  ErrorSeverity = 5 // 5 This error can be configured
+	SeverityReset   ErrorSeverity = 6 // 6 Drain and reset GPU
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e ErrorSeverity) String() string {
+	switch e {
+	case SeverityNone:
+		return "SeverityNone"
+	case SeverityMonitor:
+		return "SeverityMonitor"
+	case SeverityIsolate:
+		return "SeverityIsolate"
+	case SeverityUnknown:
+		return "SeverityUnknown"
+	case SeverityTriage:
+		return "SeverityTriage"
+	case SeverityConfig:
+		return "SeverityConfig"
+	case SeverityReset:
+		return "SeverityReset"
+	}
+	return fmt.Sprintf("ErrorSeverity(%d)", e)
+}
+
+// ErrorCategory represents dcgmErrorCategory_t.
+type ErrorCategory int32
+
+const (
+	CategoryNone             ErrorCategory = 0  // 0 NONE
+	CategoryPerfThreshold    ErrorCategory = 1  // 1 Performance Threshold
+	CategoryPerfViolation    ErrorCategory = 2  // 2 Performance Violation
+	CategorySoftwareConfig   ErrorCategory = 3  // 3 Software Configuration
+	CategorySoftwareLibrary  ErrorCategory = 4  // 4 Software Library
+	CategorySoftwareXid      ErrorCategory = 5  // 5 Software XID
+	CategorySoftwareCuda     ErrorCategory = 6  // 6 Software Cuda
+	CategorySoftwareEud      ErrorCategory = 7  // 7 Software EUD
+	CategorySoftwareOther    ErrorCategory = 8  // 8 Software Other
+	CategoryHardwareThermal  ErrorCategory = 9  // 9 Hardware Thermal
+	CategoryHardwareMemory   ErrorCategory = 10 // 10 Hardware Memory
+	CategoryHardwareNvlink   ErrorCategory = 11 // 11 Hardware NvLink
+	CategoryHardwareNvswitch ErrorCategory = 12 // 12 Hardware NvSwitch
+	CategoryHardwarePcie     ErrorCategory = 13 // 13 Hardware PCIe
+	CategoryHardwarePower    ErrorCategory = 14 // 14 Hardware Power
+	CategoryHardwareOther    ErrorCategory = 15 // 15 Hardware Other
+	CategoryInternalOther    ErrorCategory = 16 // 16 Internal Other
+	CategorySoftwareCpuSdc   ErrorCategory = 17 // 17 Software CPU SDC
+)
+
+// String returns the constant name, or a numeric representation for unknown values.
+func (e ErrorCategory) String() string {
+	switch e {
+	case CategoryNone:
+		return "CategoryNone"
+	case CategoryPerfThreshold:
+		return "CategoryPerfThreshold"
+	case CategoryPerfViolation:
+		return "CategoryPerfViolation"
+	case CategorySoftwareConfig:
+		return "CategorySoftwareConfig"
+	case CategorySoftwareLibrary:
+		return "CategorySoftwareLibrary"
+	case CategorySoftwareXid:
+		return "CategorySoftwareXid"
+	case CategorySoftwareCuda:
+		return "CategorySoftwareCuda"
+	case CategorySoftwareEud:
+		return "CategorySoftwareEud"
+	case CategorySoftwareOther:
+		return "CategorySoftwareOther"
+	case CategoryHardwareThermal:
+		return "CategoryHardwareThermal"
+	case CategoryHardwareMemory:
+		return "CategoryHardwareMemory"
+	case CategoryHardwareNvlink:
+		return "CategoryHardwareNvlink"
+	case CategoryHardwareNvswitch:
+		return "CategoryHardwareNvswitch"
+	case CategoryHardwarePcie:
+		return "CategoryHardwarePcie"
+	case CategoryHardwarePower:
+		return "CategoryHardwarePower"
+	case CategoryHardwareOther:
+		return "CategoryHardwareOther"
+	case CategoryInternalOther:
+		return "CategoryInternalOther"
+	case CategorySoftwareCpuSdc:
+		return "CategorySoftwareCpuSdc"
+	}
+	return fmt.Sprintf("ErrorCategory(%d)", e)
 }

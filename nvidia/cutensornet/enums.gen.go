@@ -290,7 +290,7 @@ func (e ContractionOptimizerInfoAttributes) String() string {
 
 // ContractionAutotunePreferenceAttributes lists all attributes of a [ContractionAutotunePreference] that are accessible.
 //
-// Deprecated: This type is deprecated.
+// Deprecated: Deprecated by NVIDIA.
 type ContractionAutotunePreferenceAttributes int32
 
 const (

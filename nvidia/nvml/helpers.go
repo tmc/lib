@@ -55,7 +55,7 @@ func gpmSupported(call func(*GpmSupport) error) (bool, error) {
 // FabricInfo returns version 3 fabric information. It preserves the fabric
 // status in the result, separately from the error returned by the query.
 func (d Device) FabricInfo() (GpuFabricInfoV, error) {
-	return fabricInfo(d.GpuFabricInfoV)
+	return fabricInfo(d.GpuFabricInfoVWithV3Buffer)
 }
 
 func fabricInfo(call func(*GpuFabricInfoV) error) (GpuFabricInfoV, error) {

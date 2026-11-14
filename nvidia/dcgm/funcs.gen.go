@@ -17,11 +17,22 @@ var (
 	fnDcgmFieldsGetEntityGroupString         func(FieldEntityGroup) string
 	symDcgmFieldsInit                        uintptr
 	symDcgmFieldsTerm                        uintptr
+	symActionValidate                        uintptr
+	symAttachDriver                          uintptr
+	symConfigEnforce                         uintptr
+	symConfigGet                             uintptr
+	symConfigSet                             uintptr
+	symConfigSetWorkloadPowerProfile         uintptr
 	symConnectV2                             uintptr
 	symConnectV3                             uintptr
+	symDetachDriver                          uintptr
+	symDiagSendHeartbeat                     uintptr
 	symDisconnect                            uintptr
 	symEntitiesGetLatestValues               uintptr
 	symEntityGetLatestValues                 uintptr
+	symErrorGetCategoryByCode                uintptr
+	fnErrorGetFormatMsgByCode                func(uint32) string
+	symErrorGetPriorityByCode                uintptr
 	symFieldGroupCreate                      uintptr
 	symFieldGroupDestroy                     uintptr
 	symFieldGroupGetAll                      uintptr
@@ -39,8 +50,11 @@ var (
 	symGetGpuStatus                          uintptr
 	symGetGroupTopology                      uintptr
 	symGetLatestValuesForFields              uintptr
+	symGetLatestValues                       uintptr
 	symGetNvLinkLinkStatus                   uintptr
 	symGetNvLinkP2PStatus                    uintptr
+	symGetPidInfo                            uintptr
+	symGetValuesSince                        uintptr
 	symGroupAddDevice                        uintptr
 	symGroupAddEntity                        uintptr
 	symGroupCreate                           uintptr
@@ -51,21 +65,43 @@ var (
 	symGroupRemoveEntity                     uintptr
 	symHealthCheck                           uintptr
 	symHealthGet                             uintptr
+	symHealthSet                             uintptr
 	symHostengineEnvironmentVariableInfo     uintptr
 	symHostengineIsHealthy                   uintptr
+	symHostengineSetLoggingSeverity          uintptr
 	symHostengineVersionInfo                 uintptr
 	symInit                                  uintptr
 	symIntrospectGetHostengineCpuUtilization uintptr
 	symIntrospectGetHostengineMemoryUsage    uintptr
+	symJobGetStats                           uintptr
+	symJobRemove                             uintptr
+	symJobRemoveAll                          uintptr
+	symJobStartStats                         uintptr
+	symJobStopStats                          uintptr
+	symModuleDenylist                        uintptr
 	symModuleGetStatuses                     uintptr
 	symModuleIdToName                        uintptr
+	symPolicyCreate                          uintptr
+	symPolicyDelete                          uintptr
+	symPolicyDisable                         uintptr
+	symPolicyEnable                          uintptr
 	symPolicyGet                             uintptr
+	symPolicyGetAll                          uintptr
+	symPolicyGetOne                          uintptr
+	symPolicyGetViolations                   uintptr
+	symPolicyImport                          uintptr
+	symPolicyModify                          uintptr
 	symPolicyRegisterV2                      uintptr
 	symPolicySet                             uintptr
 	symPolicyTrigger                         uintptr
 	symPolicyUnregister                      uintptr
 	symPowerProfileIdToName                  uintptr
 	symProfGetSupportedMetricGroups          uintptr
+	symProfPause                             uintptr
+	symProfResume                            uintptr
+	symRunDiagnostic                         uintptr
+	symRunMnDiagnostic                       uintptr
+	symSelectGpusByTopology                  uintptr
 	symShutdown                              uintptr
 	symStartEmbeddedV2                       uintptr
 	symStatusClear                           uintptr
@@ -73,11 +109,15 @@ var (
 	symStatusDestroy                         uintptr
 	symStatusGetCount                        uintptr
 	symStatusPopError                        uintptr
+	symStopDiagnostic                        uintptr
 	symStopEmbedded                          uintptr
+	symStopMnDiagnostic                      uintptr
 	symUnwatchFields                         uintptr
 	symUpdateAllFields                       uintptr
 	symVersionInfo                           uintptr
 	symWatchFields                           uintptr
+	symWatchJobFields                        uintptr
+	symWatchPidFields                        uintptr
 )
 
 // The ffiCall and ffiCallWidths funnels hand a call to github.com/tmc/lib/nvidia/internal/ffi.
@@ -134,6 +174,30 @@ func ffiCall4(fn uintptr, floatMask uint32, a0, a1, a2, a3 uintptr) (r1, rf uint
 	args[2] = a2
 	args[3] = a3
 	return ffi.CallFloat(fn, 4, &args, floatMask)
+}
+
+//go:uintptrescapes
+func ffiCall5(fn uintptr, floatMask uint32, a0, a1, a2, a3, a4 uintptr) (r1, rf uintptr) {
+	var args [ffi.MaxArgs]uintptr
+	args[0] = a0
+	args[1] = a1
+	args[2] = a2
+	args[3] = a3
+	args[4] = a4
+	return ffi.CallFloat(fn, 5, &args, floatMask)
+}
+
+//go:uintptrescapes
+func ffiCall7(fn uintptr, floatMask uint32, a0, a1, a2, a3, a4, a5, a6 uintptr) (r1, rf uintptr) {
+	var args [ffi.MaxArgs]uintptr
+	args[0] = a0
+	args[1] = a1
+	args[2] = a2
+	args[3] = a3
+	args[4] = a4
+	args[5] = a5
+	args[6] = a6
+	return ffi.CallFloat(fn, 7, &args, floatMask)
 }
 
 //go:uintptrescapes
@@ -206,6 +270,23 @@ func ffiCallWidths7(fn uintptr, floatMask uint32, widths uint64, a0, a1, a2, a3,
 	return ffi.CallFloatWidths(fn, 7, &args, floatMask, widths)
 }
 
+//go:uintptrescapes
+func ffiCallWidths11(fn uintptr, floatMask uint32, widths uint64, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr) (r1, rf uintptr) {
+	var args [ffi.MaxArgs]uintptr
+	args[0] = a0
+	args[1] = a1
+	args[2] = a2
+	args[3] = a3
+	args[4] = a4
+	args[5] = a5
+	args[6] = a6
+	args[7] = a7
+	args[8] = a8
+	args[9] = a9
+	args[10] = a10
+	return ffi.CallFloatWidths(fn, 11, &args, floatMask, widths)
+}
+
 // An outSlot pools the heap cells a wrapper passes to C for its outputs.
 //
 // A pointer passed through a positional call is moved to the heap, so the
@@ -251,6 +332,42 @@ func fnDcgmFieldsTerm() int32 {
 	return int32(r1)
 }
 
+// fnActionValidate calls dcgmActionValidate_v2.
+func fnActionValidate(a0 Handle, a1 *RunDiagV10, a2 *DiagResponse) Result {
+	r1, _ := ffiCall3(symActionValidate, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnAttachDriver calls dcgmAttachDriver.
+func fnAttachDriver(a0 Handle) Result {
+	r1, _ := ffiCall1(symAttachDriver, 0, uintptr(a0))
+	return Result(r1)
+}
+
+// fnConfigEnforce calls dcgmConfigEnforce.
+func fnConfigEnforce(a0 Handle, a1 GpuGrp, a2 StatusHandle) Result {
+	r1, _ := ffiCall3(symConfigEnforce, 0, uintptr(a0), uintptr(a1), uintptr(a2))
+	return Result(r1)
+}
+
+// fnConfigGet calls dcgmConfigGet.
+func fnConfigGet(a0 Handle, a1 GpuGrp, a2 ConfigType, a3 int32, a4 *Config, a5 StatusHandle) Result {
+	r1, _ := ffiCallWidths6(symConfigGet, 0, 0xf0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(unsafe.Pointer(a4)), uintptr(a5))
+	return Result(r1)
+}
+
+// fnConfigSet calls dcgmConfigSet.
+func fnConfigSet(a0 Handle, a1 GpuGrp, a2 *Config, a3 StatusHandle) Result {
+	r1, _ := ffiCall4(symConfigSet, 0, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)), uintptr(a3))
+	return Result(r1)
+}
+
+// fnConfigSetWorkloadPowerProfile calls dcgmConfigSetWorkloadPowerProfile.
+func fnConfigSetWorkloadPowerProfile(a0 Handle, a1 *WorkloadPowerProfile) Result {
+	r1, _ := ffiCall2(symConfigSetWorkloadPowerProfile, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fnConnectV2 calls dcgmConnect_v2.
 func fnConnectV2(a0 *byte, a1 *ConnectV2Params, a2 *Handle) Result {
 	r1, _ := ffiCall3(symConnectV2, 0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
@@ -260,6 +377,18 @@ func fnConnectV2(a0 *byte, a1 *ConnectV2Params, a2 *Handle) Result {
 // fnConnectV3 calls dcgmConnect_v3.
 func fnConnectV3(a0 *byte, a1 *ConnectV3Params, a2 *Handle) Result {
 	r1, _ := ffiCall3(symConnectV3, 0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnDetachDriver calls dcgmDetachDriver.
+func fnDetachDriver(a0 Handle) Result {
+	r1, _ := ffiCall1(symDetachDriver, 0, uintptr(a0))
+	return Result(r1)
+}
+
+// fnDiagSendHeartbeat calls dcgmDiagSendHeartbeat.
+func fnDiagSendHeartbeat(a0 Handle) Result {
+	r1, _ := ffiCall1(symDiagSendHeartbeat, 0, uintptr(a0))
 	return Result(r1)
 }
 
@@ -279,6 +408,18 @@ func fnEntitiesGetLatestValues(a0 Handle, a1 *GroupEntityPair, a2 uint32, a3 *ui
 func fnEntityGetLatestValues(a0 Handle, a1 FieldEntityGroup, a2 int32, a3 *uint16, a4 uint32, a5 *FieldValueV1) Result {
 	r1, _ := ffiCallWidths6(symEntityGetLatestValues, 0, 0x33c, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(unsafe.Pointer(a3)), uintptr(a4), uintptr(unsafe.Pointer(a5)))
 	return Result(r1)
+}
+
+// fnErrorGetCategoryByCode calls dcgmErrorGetCategoryByCode.
+func fnErrorGetCategoryByCode(a0 uint32) ErrorCategory {
+	r1, _ := ffiCallWidths1(symErrorGetCategoryByCode, 0, 0x3, uintptr(a0))
+	return ErrorCategory(r1)
+}
+
+// fnErrorGetPriorityByCode calls dcgmErrorGetPriorityByCode.
+func fnErrorGetPriorityByCode(a0 uint32) ErrorSeverity {
+	r1, _ := ffiCallWidths1(symErrorGetPriorityByCode, 0, 0x3, uintptr(a0))
+	return ErrorSeverity(r1)
 }
 
 // fnFieldGroupCreate calls dcgmFieldGroupCreate.
@@ -383,6 +524,12 @@ func fnGetLatestValuesForFields(a0 Handle, a1 int32, a2 *uint16, a3 uint32, a4 *
 	return Result(r1)
 }
 
+// fnGetLatestValues calls dcgmGetLatestValues_v2.
+func fnGetLatestValues(a0 Handle, a1 GpuGrp, a2 FieldGrp, a3 FieldValueEntityEnumerationF, a4 uintptr) Result {
+	r1, _ := ffiCall5(symGetLatestValues, 0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(a4))
+	return Result(r1)
+}
+
 // fnGetNvLinkLinkStatus calls dcgmGetNvLinkLinkStatus.
 func fnGetNvLinkLinkStatus(a0 Handle, a1 *NvLinkStatus) Result {
 	r1, _ := ffiCall2(symGetNvLinkLinkStatus, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
@@ -392,6 +539,18 @@ func fnGetNvLinkLinkStatus(a0 Handle, a1 *NvLinkStatus) Result {
 // fnGetNvLinkP2PStatus calls dcgmGetNvLinkP2PStatus.
 func fnGetNvLinkP2PStatus(a0 Handle, a1 *NvLinkP2PStatus) Result {
 	r1, _ := ffiCall2(symGetNvLinkP2PStatus, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fnGetPidInfo calls dcgmGetPidInfo.
+func fnGetPidInfo(a0 Handle, a1 GpuGrp, a2 *PidInfo) Result {
+	r1, _ := ffiCall3(symGetPidInfo, 0, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnGetValuesSince calls dcgmGetValuesSince_v2.
+func fnGetValuesSince(a0 Handle, a1 GpuGrp, a2 FieldGrp, a3 int64, a4 *int64, a5 FieldValueEntityEnumerationF, a6 uintptr) Result {
+	r1, _ := ffiCall7(symGetValuesSince, 0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(unsafe.Pointer(a4)), uintptr(a5), uintptr(a6))
 	return Result(r1)
 }
 
@@ -455,6 +614,12 @@ func fnHealthGet(a0 Handle, a1 GpuGrp, a2 *HealthSystems) Result {
 	return Result(r1)
 }
 
+// fnHealthSet calls dcgmHealthSet_v2.
+func fnHealthSet(a0 Handle, a1 *HealthSetParamsV2) Result {
+	r1, _ := ffiCall2(symHealthSet, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
 // fnHostengineEnvironmentVariableInfo calls dcgmHostengineEnvironmentVariableInfo.
 func fnHostengineEnvironmentVariableInfo(a0 Handle, a1 *EnvVarInfo) Result {
 	r1, _ := ffiCall2(symHostengineEnvironmentVariableInfo, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
@@ -464,6 +629,12 @@ func fnHostengineEnvironmentVariableInfo(a0 Handle, a1 *EnvVarInfo) Result {
 // fnHostengineIsHealthy calls dcgmHostengineIsHealthy.
 func fnHostengineIsHealthy(a0 Handle, a1 *HostengineHealth) Result {
 	r1, _ := ffiCall2(symHostengineIsHealthy, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fnHostengineSetLoggingSeverity calls dcgmHostengineSetLoggingSeverity.
+func fnHostengineSetLoggingSeverity(a0 Handle, a1 *SettingsSetLoggingSeverity) Result {
+	r1, _ := ffiCall2(symHostengineSetLoggingSeverity, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -491,6 +662,42 @@ func fnIntrospectGetHostengineMemoryUsage(a0 Handle, a1 *IntrospectMemory, a2 in
 	return Result(r1)
 }
 
+// fnJobGetStats calls dcgmJobGetStats.
+func fnJobGetStats(a0 Handle, a1 *JobID, a2 *JobInfo) Result {
+	r1, _ := ffiCall3(symJobGetStats, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnJobRemove calls dcgmJobRemove.
+func fnJobRemove(a0 Handle, a1 *JobID) Result {
+	r1, _ := ffiCall2(symJobRemove, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fnJobRemoveAll calls dcgmJobRemoveAll.
+func fnJobRemoveAll(a0 Handle) Result {
+	r1, _ := ffiCall1(symJobRemoveAll, 0, uintptr(a0))
+	return Result(r1)
+}
+
+// fnJobStartStats calls dcgmJobStartStats.
+func fnJobStartStats(a0 Handle, a1 GpuGrp, a2 *JobID) Result {
+	r1, _ := ffiCall3(symJobStartStats, 0, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnJobStopStats calls dcgmJobStopStats.
+func fnJobStopStats(a0 Handle, a1 *JobID) Result {
+	r1, _ := ffiCall2(symJobStopStats, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fnModuleDenylist calls dcgmModuleDenylist.
+func fnModuleDenylist(a0 Handle, a1 ModuleId) Result {
+	r1, _ := ffiCallWidths2(symModuleDenylist, 0, 0xc, uintptr(a0), uintptr(a1))
+	return Result(r1)
+}
+
 // fnModuleGetStatuses calls dcgmModuleGetStatuses.
 func fnModuleGetStatuses(a0 Handle, a1 *ModuleGetStatusesStruct) Result {
 	r1, _ := ffiCall2(symModuleGetStatuses, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
@@ -503,9 +710,63 @@ func fnModuleIdToName(a0 ModuleId, a1 *uintptr) Result {
 	return Result(r1)
 }
 
+// fnPolicyCreate calls dcgmPolicyCreate.
+func fnPolicyCreate(a0 Handle, a1 uint16, a2 *byte, a3 float64, a4 PolicyOperator, a5 *GroupEntityPair, a6 uint32, a7 uint32, a8 uint32, a9 uint32, a10 *uint64) Result {
+	r1, _ := ffiCallWidths11(symPolicyCreate, 0b1000, 0xff308, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)), uintptr(math.Float64bits(a3)), uintptr(a4), uintptr(unsafe.Pointer(a5)), uintptr(a6), uintptr(a7), uintptr(a8), uintptr(a9), uintptr(unsafe.Pointer(a10)))
+	return Result(r1)
+}
+
+// fnPolicyDelete calls dcgmPolicyDelete.
+func fnPolicyDelete(a0 Handle, a1 uint16, a2 uint64, a3 uint32) Result {
+	r1, _ := ffiCallWidths4(symPolicyDelete, 0, 0xc8, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3))
+	return Result(r1)
+}
+
+// fnPolicyDisable calls dcgmPolicyDisable.
+func fnPolicyDisable(a0 Handle, a1 uint16, a2 uint64) Result {
+	r1, _ := ffiCallWidths3(symPolicyDisable, 0, 0x8, uintptr(a0), uintptr(a1), uintptr(a2))
+	return Result(r1)
+}
+
+// fnPolicyEnable calls dcgmPolicyEnable.
+func fnPolicyEnable(a0 Handle, a1 uint16, a2 uint64) Result {
+	r1, _ := ffiCallWidths3(symPolicyEnable, 0, 0x8, uintptr(a0), uintptr(a1), uintptr(a2))
+	return Result(r1)
+}
+
 // fnPolicyGet calls dcgmPolicyGet.
 func fnPolicyGet(a0 Handle, a1 GpuGrp, a2 int32, a3 *Policy, a4 StatusHandle) Result {
 	r1, _ := ffiCallWidths5(symPolicyGet, 0, 0x30, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(unsafe.Pointer(a3)), uintptr(a4))
+	return Result(r1)
+}
+
+// fnPolicyGetAll calls dcgmPolicyGetAll.
+func fnPolicyGetAll(a0 Handle, a1 *PolicyInfo, a2 *uint32) Result {
+	r1, _ := ffiCall3(symPolicyGetAll, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnPolicyGetOne calls dcgmPolicyGetOne.
+func fnPolicyGetOne(a0 Handle, a1 uint16, a2 uint64, a3 *PolicyInfo) Result {
+	r1, _ := ffiCallWidths4(symPolicyGetOne, 0, 0x8, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(unsafe.Pointer(a3)))
+	return Result(r1)
+}
+
+// fnPolicyGetViolations calls dcgmPolicyGetViolations.
+func fnPolicyGetViolations(a0 Handle, a1 int64, a2 *FieldPolicyViolation, a3 *uint32) Result {
+	r1, _ := ffiCall4(symPolicyGetViolations, 0, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)))
+	return Result(r1)
+}
+
+// fnPolicyImport calls dcgmPolicyImport.
+func fnPolicyImport(a0 Handle, a1 *byte) Result {
+	r1, _ := ffiCall2(symPolicyImport, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fnPolicyModify calls dcgmPolicyModify.
+func fnPolicyModify(a0 Handle, a1 *PolicyInfo) Result {
+	r1, _ := ffiCall2(symPolicyModify, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -542,6 +803,36 @@ func fnPowerProfileIdToName(a0 PowerProfileType, a1 *uintptr) Result {
 // fnProfGetSupportedMetricGroups calls dcgmProfGetSupportedMetricGroups.
 func fnProfGetSupportedMetricGroups(a0 Handle, a1 *ProfGetMetricGroups) Result {
 	r1, _ := ffiCall2(symProfGetSupportedMetricGroups, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fnProfPause calls dcgmProfPause.
+func fnProfPause(a0 Handle) Result {
+	r1, _ := ffiCall1(symProfPause, 0, uintptr(a0))
+	return Result(r1)
+}
+
+// fnProfResume calls dcgmProfResume.
+func fnProfResume(a0 Handle) Result {
+	r1, _ := ffiCall1(symProfResume, 0, uintptr(a0))
+	return Result(r1)
+}
+
+// fnRunDiagnostic calls dcgmRunDiagnostic.
+func fnRunDiagnostic(a0 Handle, a1 GpuGrp, a2 DiagnosticLevel, a3 *DiagResponse) Result {
+	r1, _ := ffiCallWidths4(symRunDiagnostic, 0, 0x30, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(unsafe.Pointer(a3)))
+	return Result(r1)
+}
+
+// fnRunMnDiagnostic calls dcgmRunMnDiagnostic.
+func fnRunMnDiagnostic(a0 Handle, a1 *RunMnDiagV2, a2 *MnDiagResponseV2) Result {
+	r1, _ := ffiCall3(symRunMnDiagnostic, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
+// fnSelectGpusByTopology calls dcgmSelectGpusByTopology.
+func fnSelectGpusByTopology(a0 Handle, a1 uint64, a2 uint32, a3 *uint64, a4 uint64) Result {
+	r1, _ := ffiCallWidths5(symSelectGpusByTopology, 0, 0x30, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(unsafe.Pointer(a3)), uintptr(a4))
 	return Result(r1)
 }
 
@@ -587,9 +878,21 @@ func fnStatusPopError(a0 StatusHandle, a1 *ErrorInfo) Result {
 	return Result(r1)
 }
 
+// fnStopDiagnostic calls dcgmStopDiagnostic.
+func fnStopDiagnostic(a0 Handle) Result {
+	r1, _ := ffiCall1(symStopDiagnostic, 0, uintptr(a0))
+	return Result(r1)
+}
+
 // fnStopEmbedded calls dcgmStopEmbedded.
 func fnStopEmbedded(a0 Handle) Result {
 	r1, _ := ffiCall1(symStopEmbedded, 0, uintptr(a0))
+	return Result(r1)
+}
+
+// fnStopMnDiagnostic calls dcgmStopMnDiagnostic.
+func fnStopMnDiagnostic(a0 Handle) Result {
+	r1, _ := ffiCall1(symStopMnDiagnostic, 0, uintptr(a0))
 	return Result(r1)
 }
 
@@ -614,6 +917,18 @@ func fnVersionInfo(a0 *VersionInfoStruct) Result {
 // fnWatchFields calls dcgmWatchFields.
 func fnWatchFields(a0 Handle, a1 GpuGrp, a2 FieldGrp, a3 int64, a4 float64, a5 int32) Result {
 	r1, _ := ffiCallWidths6(symWatchFields, 0b10000, 0xc00, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(math.Float64bits(a4)), uintptr(a5))
+	return Result(r1)
+}
+
+// fnWatchJobFields calls dcgmWatchJobFields.
+func fnWatchJobFields(a0 Handle, a1 GpuGrp, a2 int64, a3 float64, a4 int32) Result {
+	r1, _ := ffiCallWidths5(symWatchJobFields, 0b1000, 0x300, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(math.Float64bits(a3)), uintptr(a4))
+	return Result(r1)
+}
+
+// fnWatchPidFields calls dcgmWatchPidFields.
+func fnWatchPidFields(a0 Handle, a1 GpuGrp, a2 int64, a3 float64, a4 int32) Result {
+	r1, _ := ffiCallWidths5(symWatchPidFields, 0b1000, 0x300, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(math.Float64bits(a3)), uintptr(a4))
 	return Result(r1)
 }
 
@@ -674,6 +989,145 @@ func DcgmFieldsTerm() (int32, error) {
 	return _result, nil
 }
 
+// ActionValidate Inform the action manager to perform a manual validation of a group of GPUs on the system
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - drd: IN: Contains the group id, test names, test parameters, struct version, and the validation that should be performed. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - response: OUT: Result of the validation process. Refer to [DiagResponse] for details. Note: It's a caller's responsibility to make sure the response is zero-initialized, except for the version field
+//
+// Wraps dcgmActionValidate_v2.
+func ActionValidate(pDcgmHandle Handle, drd *RunDiagV10, response *DiagResponse) error {
+	if err := checkLibSym("dcgmActionValidate_v2"); err != nil {
+		return err
+	}
+	return toError(fnActionValidate(pDcgmHandle, drd, response), "dcgmActionValidate_v2")
+}
+
+// AttachDriver attaches the driver to the DCGM.
+//
+// This API attaches NVML to DCGM. It does nothing if the driver is already attached. Use this to update
+// the driver without restarting DCGM. [Handle.DetachDriver]
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmAttachDriver.
+func AttachDriver(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmAttachDriver"); err != nil {
+		return err
+	}
+	return toError(fnAttachDriver(pDcgmHandle), "dcgmAttachDriver")
+}
+
+// ConfigEnforce is used to enforce previously set configuration for all the GPUs present in the group.
+//
+// This API provides a mechanism to the users to manually enforce the configuration at any point of
+// time. The configuration can only be enforced if it's already configured using the API [Handle.ConfigSet].
+//
+// If any of the properties can't be enforced for any of the GPUs in the group then the API returns
+// an error. The status handle statusHandle should be further evaluated to access error
+// attributes for the failed operations. Please refer to status management APIs at DCGMAPI_ST
+// to access the error attributes.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - statusHandle: IN/OUT: Resulting error status for multiple operations. Pass it as NULL if the detailed error information is not needed. Look at [NewStatusHandle] for details on creating status handle
+//
+// Wraps dcgmConfigEnforce.
+func ConfigEnforce(pDcgmHandle Handle, groupId GpuGrp, statusHandle StatusHandle) error {
+	if err := checkLibSym("dcgmConfigEnforce"); err != nil {
+		return err
+	}
+	return toError(fnConfigEnforce(pDcgmHandle, groupId, statusHandle), "dcgmConfigEnforce")
+}
+
+// ConfigGet is used to get configuration for all the GPUs present in the group.
+//
+// This API can get the most recent target or desired configuration set by [Handle.ConfigSet].
+// Set type as [ConfigTargetState] to get target configuration. The target configuration
+// properties are maintained by DCGM and are automatically enforced after a GPU reset or
+// reinitialization is completed.
+//
+// The method can also be used to get the actual configuration state for the GPUs in the group.
+// Set type as [ConfigCurrentState] to get the actually configuration state. Ideally, the
+// actual configuration state will be exact same as the target configuration state.
+//
+// If any of the property in the target configuration is unknown then the property value in the
+// output is populated as one of [Int32Blank], [Int64Blank], DCGM_FP64_BLANK or
+// DCGM_STR_BLANK based on the data type of the property.
+//
+// If any of the property in the current configuration state is not supported then the property
+// value in the output is populated as one of [Int32NotSupported], [Int64NotSupported],
+// DCGM_FP64_NOT_SUPPORTED or DCGM_STR_NOT_SUPPORTED based on the data type of the property.
+//
+// If any of the properties can't be fetched for any of the GPUs in the group then the API returns
+// an error. The status handle statusHandle should be further evaluated to access error
+// attributes for the failed operations. Please refer to status management APIs at DCGMAPI_ST
+// to access the error attributes.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group
+//   - type_: IN: Type of configuration values to be fetched
+//   - deviceConfigList: OUT: Pointer to memory to hold requested configuration corresponding to all the GPUs in the group (groupId). The size of the memory must be greater than or equal to hold output information for the number of GPUs present in the group (groupId)
+//   - statusHandle: IN/OUT: Resulting error status for multiple operations. Pass it as NULL if the detailed error information is not needed. Look at [NewStatusHandle] for details on creating status handle
+//
+// Wraps dcgmConfigGet.
+func ConfigGet(pDcgmHandle Handle, groupId GpuGrp, type_ ConfigType, deviceConfigList []Config, statusHandle StatusHandle) error {
+	if err := checkLibSym("dcgmConfigGet"); err != nil {
+		return err
+	}
+	if len(deviceConfigList) == 0 {
+		deviceConfigList = nil
+	}
+	return toError(fnConfigGet(pDcgmHandle, groupId, type_, int32(len(deviceConfigList)), unsafe.SliceData(deviceConfigList), statusHandle), "dcgmConfigGet")
+}
+
+// ConfigSet is used to set configuration for the group of one or more GPUs identified by groupId.
+//
+// The configuration settings specified in pDeviceConfig are applied to all the GPUs in the
+// group. Since DCGM group is a logical grouping of GPUs, the configuration settings stays intact
+// for the individual GPUs even after the group is destroyed.
+//
+// If the user wishes to ignore the configuration of one or more properties in the input
+// pDeviceConfig then the property should be specified as one of [Int32Blank],
+// [Int64Blank], DCGM_FP64_BLANK or DCGM_STR_BLANK based on the data type of the
+// property to be ignored.
+//
+// If any of the properties fail to be configured for any of the GPUs in the group then the API
+// returns an error. The status handle statusHandle should be further evaluated to access error
+// attributes for the failed operations. Please refer to status management APIs at DCGMAPI_ST
+// to access the error attributes.
+//
+// To find out valid supported clock values that can be passed to [Handle.ConfigSet], look at the device
+// attributes of a GPU in the group using the API [Handle.DeviceAttributes].
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group
+//   - pDeviceConfig: IN: Pointer to memory to hold desired configuration to be applied for all the GPU in the group represented by groupId. The caller must populate the version field of pDeviceConfig
+//   - statusHandle: IN/OUT: Resulting error status for multiple operations. Pass it as NULL if the detailed error information is not needed. Look at [NewStatusHandle] for details on creating status handle
+//
+// Wraps dcgmConfigSet.
+func ConfigSet(pDcgmHandle Handle, groupId GpuGrp, pDeviceConfig *Config, statusHandle StatusHandle) error {
+	if err := checkLibSym("dcgmConfigSet"); err != nil {
+		return err
+	}
+	return toError(fnConfigSet(pDcgmHandle, groupId, pDeviceConfig, statusHandle), "dcgmConfigSet")
+}
+
+// ConfigSetWorkloadPowerProfile is used to set, clear, or overwrite the workload power profile for all the GPUs present in a group.
+//
+// This API will return an error if the operation fails for any of the GPUs in the group.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - workloadPowerProfile: IN: Workload power profile describing the target group, requested mask, and action
+//
+// Wraps dcgmConfigSetWorkloadPowerProfile.
+func ConfigSetWorkloadPowerProfile(pDcgmHandle Handle, workloadPowerProfile *WorkloadPowerProfile) error {
+	if err := checkLibSym("dcgmConfigSetWorkloadPowerProfile"); err != nil {
+		return err
+	}
+	return toError(fnConfigSetWorkloadPowerProfile(pDcgmHandle, workloadPowerProfile), "dcgmConfigSetWorkloadPowerProfile")
+}
+
 // ConnectV2 is used to connect to a stand-alone host engine process.
 //
 // Remote host engines are started by running the nv-hostengine command.
@@ -724,9 +1178,41 @@ func ConnectV3(connectionString *byte, connectParams *ConnectV3Params) (Handle, 
 
 var slotConnectV3 outSlot[Handle]
 
+// DetachDriver detaches the driver from the DCGM.
+//
+// This API detaches NVML from DCGM. It does nothing if the driver is already detached. Use this to update
+// the driver without restarting DCGM. [Handle.AttachDriver]
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmDetachDriver.
+func DetachDriver(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmDetachDriver"); err != nil {
+		return err
+	}
+	return toError(fnDetachDriver(pDcgmHandle), "dcgmDetachDriver")
+}
+
+// DiagSendHeartbeat sends a diagnostic heartbeat to the DCGM.
+//
+// When [RunFlagsEnableHeartbeat] is used, the DCGM host engine will check the heartbeat from the DCGM client
+// during the diagnostic. If the heartbeat is not received within the timeout period (10 minutes), the
+// diagnostic will be terminated. This API should be called periodically during the diagnostic if
+// [RunFlagsEnableHeartbeat] is used.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmDiagSendHeartbeat.
+func DiagSendHeartbeat(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmDiagSendHeartbeat"); err != nil {
+		return err
+	}
+	return toError(fnDiagSendHeartbeat(pDcgmHandle), "dcgmDiagSendHeartbeat")
+}
+
 // Disconnect is used to disconnect from a stand-alone host engine process.
 //
-//   - pDcgmHandle: IN: DCGM Handle that came from [ConnectV2]
+//   - pDcgmHandle: IN: DCGM Handle that came from [Connect]
 //
 // Wraps dcgmDisconnect.
 func Disconnect(pDcgmHandle Handle) error {
@@ -772,6 +1258,39 @@ func EntityGetLatestValues(pDcgmHandle Handle, entityGroup FieldEntityGroup, ent
 		return err
 	}
 	return toError(fnEntityGetLatestValues(pDcgmHandle, entityGroup, entityId, fields, count, values), "dcgmEntityGetLatestValues")
+}
+
+// ErrorGetCategoryByCode wraps dcgmErrorGetCategoryByCode.
+// The error reports an unavailable library or symbol.
+func ErrorGetCategoryByCode(code uint32) (ErrorCategory, error) {
+	if err := checkLibSym("dcgmErrorGetCategoryByCode"); err != nil {
+		var zero ErrorCategory
+		return zero, err
+	}
+	_result := fnErrorGetCategoryByCode(code)
+	return _result, nil
+}
+
+// ErrorGetFormatMsgByCode wraps dcgmErrorGetFormatMsgByCode.
+// The error reports an unavailable library or symbol.
+func ErrorGetFormatMsgByCode(code uint32) (string, error) {
+	if err := checkLibSym("dcgmErrorGetFormatMsgByCode"); err != nil {
+		var zero string
+		return zero, err
+	}
+	_result := fnErrorGetFormatMsgByCode(code)
+	return _result, nil
+}
+
+// ErrorGetPriorityByCode wraps dcgmErrorGetPriorityByCode.
+// The error reports an unavailable library or symbol.
+func ErrorGetPriorityByCode(code uint32) (ErrorSeverity, error) {
+	if err := checkLibSym("dcgmErrorGetPriorityByCode"); err != nil {
+		var zero ErrorSeverity
+		return zero, err
+	}
+	_result := fnErrorGetPriorityByCode(code)
+	return _result, nil
 }
 
 // FieldGroupCreate is used to create a group of fields and return the handle
@@ -1102,6 +1621,24 @@ func GetNvLinkP2PStatus(dcgmHandle Handle, linkStatus *NvLinkP2PStatus) error {
 	return toError(fnGetNvLinkP2PStatus(dcgmHandle, linkStatus), "dcgmGetNvLinkP2PStatus")
 }
 
+// GetPidInfo gets information about all GPUs while the provided pid was running
+//
+// In order for this request to work, you must first call [Handle.WatchPidFields] to
+// make sure that DCGM is watching the appropriate field IDs that will be
+// populated in pidInfo
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - pidInfo: IN/OUT: Structure to return information about pid in. pidInfo->pid must be set to the pid in question. pidInfo->version should be set to dcgmPidInfo_version
+//
+// Wraps dcgmGetPidInfo.
+func GetPidInfo(pDcgmHandle Handle, groupId GpuGrp, pidInfo *PidInfo) error {
+	if err := checkLibSym("dcgmGetPidInfo"); err != nil {
+		return err
+	}
+	return toError(fnGetPidInfo(pDcgmHandle, groupId, pidInfo), "dcgmGetPidInfo")
+}
+
 // GroupAddDevice is used to add specified GPU Id to the group represented by groupId.
 //
 //   - pDcgmHandle: IN: DCGM Handle
@@ -1277,11 +1814,25 @@ func HealthGet(pDcgmHandle Handle, groupId GpuGrp, systems *HealthSystems) error
 	return toError(fnHealthGet(pDcgmHandle, groupId, systems), "dcgmHealthGet")
 }
 
+// HealthSet enables the DCGM health check system for the given systems defined in [HealthSystems]
+//
+// Since DCGM 2.0
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmHealthSet_v2.
+func HealthSet(pDcgmHandle Handle, params *HealthSetParamsV2) error {
+	if err := checkLibSym("dcgmHealthSet_v2"); err != nil {
+		return err
+	}
+	return toError(fnHealthSet(pDcgmHandle, params), "dcgmHealthSet_v2")
+}
+
 // HostengineEnvironmentVariableInfo is used to retrieve the value of an environment variable from the hostengine.
 //
 // Note: only CUDA_VISIBLE_DEVICES env is supported
 //
-//   - pDcgmHandle: IN: DCGM Handle that came from [ConnectV2]
+//   - pDcgmHandle: IN: DCGM Handle that came from [Connect]
 //   - pEnvVarInfo: IN/OUT: Pointer to a [EnvVarInfo] structure. - envVarName must be set to the name of the environment variable to query (input). - envVarValue will be filled with the value of the environment variable (output)
 //
 // Wraps dcgmHostengineEnvironmentVariableInfo.
@@ -1305,9 +1856,22 @@ func HostengineIsHealthy(pDcgmHandle Handle, heHealth *HostengineHealth) error {
 	return toError(fnHostengineIsHealthy(pDcgmHandle, heHealth), "dcgmHostengineIsHealthy")
 }
 
+// HostengineSetLoggingSeverity is used to set the logging severity on HostEngine for the specified logger
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - logging: IN: [SettingsSetLoggingSeverity] struct containing the target logger and severity
+//
+// Wraps dcgmHostengineSetLoggingSeverity.
+func HostengineSetLoggingSeverity(pDcgmHandle Handle, logging *SettingsSetLoggingSeverity) error {
+	if err := checkLibSym("dcgmHostengineSetLoggingSeverity"); err != nil {
+		return err
+	}
+	return toError(fnHostengineSetLoggingSeverity(pDcgmHandle, logging), "dcgmHostengineSetLoggingSeverity")
+}
+
 // HostengineVersionInfo is used to return information about the build environment of the hostengine.
 //
-//   - pDcgmHandle: IN: DCGM Handle that came from [ConnectV2]
+//   - pDcgmHandle: IN: DCGM Handle that came from [Connect]
 //   - pVersionInfo: OUT: Build environment information
 //
 // Wraps dcgmHostengineVersionInfo.
@@ -1320,7 +1884,7 @@ func HostengineVersionInfo(pDcgmHandle Handle, pVersionInfo *VersionInfoStruct) 
 
 // Init is used to initialize DCGM within this process.
 //
-// This must be called before [StartEmbeddedV2] or [ConnectV2]
+// This must be called before [StartEmbedded] or [Connect]
 // * @return
 //   - [Success] if DCGM has been properly initialized
 //   - [ErrInitError] if there was an error initializing the library
@@ -1363,6 +1927,97 @@ func IntrospectGetHostengineMemoryUsage(pDcgmHandle Handle, memoryInfo *Introspe
 	return toError(fnIntrospectGetHostengineMemoryUsage(pDcgmHandle, memoryInfo, waitIfNoData), "dcgmIntrospectGetHostengineMemoryUsage")
 }
 
+// JobGetStats gets stats for the job identified by DCGM generated job id.
+//
+// The stats can be retrieved at any point when the job is in process. If you want to reuse this jobId, call [Handle.JobRemove] after this call.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - jobId: IN: User provided string to represent the job
+//   - pJobInfo: IN/OUT: Structure to return information about the job. .version should be set to dcgmJobInfo_version before this call
+//
+// Wraps dcgmJobGetStats.
+func JobGetStats(pDcgmHandle Handle, jobId *JobID, pJobInfo *JobInfo) error {
+	if err := checkLibSym("dcgmJobGetStats"); err != nil {
+		return err
+	}
+	return toError(fnJobGetStats(pDcgmHandle, jobId, pJobInfo), "dcgmJobGetStats")
+}
+
+// JobRemove tells DCGM to stop tracking the job given by jobId.
+//
+// After this call, you will no longer be able to call [Handle.JobGetStats] on this jobId. However, you will be able to reuse jobId after this call.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - jobId: IN: User provided string to represent the job
+//
+// Wraps dcgmJobRemove.
+func JobRemove(pDcgmHandle Handle, jobId *JobID) error {
+	if err := checkLibSym("dcgmJobRemove"); err != nil {
+		return err
+	}
+	return toError(fnJobRemove(pDcgmHandle, jobId), "dcgmJobRemove")
+}
+
+// JobRemoveAll tells DCGM to stop tracking all jobs.
+//
+// After this call, you will no longer be able to call [Handle.JobGetStats] any jobs until you call [Handle.JobStartStats] again. You will be able to reuse any previously-used jobIds after this call.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmJobRemoveAll.
+func JobRemoveAll(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmJobRemoveAll"); err != nil {
+		return err
+	}
+	return toError(fnJobRemoveAll(pDcgmHandle), "dcgmJobRemoveAll")
+}
+
+// JobStartStats is used by the client to notify DCGM about the job to be started.
+//
+// Should be invoked as part of job prologue
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - jobId: IN: User provided string to represent the job
+//
+// Wraps dcgmJobStartStats.
+func JobStartStats(pDcgmHandle Handle, groupId GpuGrp, jobId *JobID) error {
+	if err := checkLibSym("dcgmJobStartStats"); err != nil {
+		return err
+	}
+	return toError(fnJobStartStats(pDcgmHandle, groupId, jobId), "dcgmJobStartStats")
+}
+
+// JobStopStats is used by the clients to notify DCGM to stop collecting stats for the job represented by job id.
+//
+// Should be invoked as part of job epilogue. The job Id remains available to view the stats at any point but cannot be used to start a new job. You must call [Handle.WatchJobFields] before this call to enable watching of job
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - jobId: IN: User provided string to represent the job
+//
+// Wraps dcgmJobStopStats.
+func JobStopStats(pDcgmHandle Handle, jobId *JobID) error {
+	if err := checkLibSym("dcgmJobStopStats"); err != nil {
+		return err
+	}
+	return toError(fnJobStopStats(pDcgmHandle, jobId), "dcgmJobStopStats")
+}
+
+// ModuleDenylist adds a module to the denylist.
+//
+// This module will be prevented from being loaded if it hasn't been loaded already. Modules are lazy-loaded as they are used by DCGM APIs, so it's important to call this API soon after the host engine has been started. You can also pass --denylist-modules to the nv-hostengine binary to make sure modules get add to the denylist immediately after the host engine starts up.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - moduleId: IN: ID of the module to denylist. Use [Handle.ModuleGetStatuses] to get a list of valid module IDs
+//
+// Wraps dcgmModuleDenylist.
+func ModuleDenylist(pDcgmHandle Handle, moduleId ModuleId) error {
+	if err := checkLibSym("dcgmModuleDenylist"); err != nil {
+		return err
+	}
+	return toError(fnModuleDenylist(pDcgmHandle, moduleId), "dcgmModuleDenylist")
+}
+
 // ModuleGetStatuses gets the status of all of the DCGM modules.
 //
 //   - pDcgmHandle: IN: DCGM Handle
@@ -1395,6 +2050,80 @@ func ModuleIdToName(id ModuleId) (uintptr, error) {
 
 var slotModuleIdToName outSlot[uintptr]
 
+// PolicyCreate creates a field-based policy that monitors a DCGM field against a threshold.
+//
+// This call blocks until the policy module responds. The module assigns policyId and
+// persists the policy when watch setup succeeds.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - fieldId: IN: DCGM field ID to monitor
+//   - name: IN: NUL-terminated policy display name
+//   - threshold: IN: Comparison threshold
+//   - policyOperator: IN: Comparison operator (see [PolicyOperator])
+//   - entities: IN: GPU entities to monitor; may be NULL when entityCount is 0
+//   - entityCount: IN: Number of valid entries in entities
+//   - channelMask: IN: Bitmask of notification channels (see [PolicyChannel])
+//   - enabled: IN: Non-zero to create the policy enabled; zero to create disabled
+//   - rateLimitSec: IN: Minimum seconds between notifications
+//   - policyId: OUT: Module-assigned policy identifier on success
+//
+// Wraps dcgmPolicyCreate.
+func PolicyCreate(pDcgmHandle Handle, fieldId uint16, name *byte, threshold float64, policyOperator PolicyOperator, entities *GroupEntityPair, entityCount uint32, channelMask uint32, enabled uint32, rateLimitSec uint32, policyId *uint64) error {
+	if err := checkLibSym("dcgmPolicyCreate"); err != nil {
+		return err
+	}
+	return toError(fnPolicyCreate(pDcgmHandle, fieldId, name, threshold, policyOperator, entities, entityCount, channelMask, enabled, rateLimitSec, policyId), "dcgmPolicyCreate")
+}
+
+// PolicyDelete Delete one field-based policy or all field-based policies.
+//
+// This call blocks until the policy module responds.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - fieldId: IN: Field ID of the policy to delete when deleteAll is 0
+//   - policyId: IN: Policy identifier to delete when deleteAll is 0
+//   - deleteAll: IN: Non-zero to delete all field-based policies; zero to delete one policy
+//
+// Wraps dcgmPolicyDelete.
+func PolicyDelete(pDcgmHandle Handle, fieldId uint16, policyId uint64, deleteAll uint32) error {
+	if err := checkLibSym("dcgmPolicyDelete"); err != nil {
+		return err
+	}
+	return toError(fnPolicyDelete(pDcgmHandle, fieldId, policyId, deleteAll), "dcgmPolicyDelete")
+}
+
+// PolicyDisable disables a field-based policy.
+//
+// This call blocks until the policy module responds and field watches are refreshed.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - fieldId: IN: Field ID of the policy to disable
+//   - policyId: IN: Policy identifier to disable
+//
+// Wraps dcgmPolicyDisable.
+func PolicyDisable(pDcgmHandle Handle, fieldId uint16, policyId uint64) error {
+	if err := checkLibSym("dcgmPolicyDisable"); err != nil {
+		return err
+	}
+	return toError(fnPolicyDisable(pDcgmHandle, fieldId, policyId), "dcgmPolicyDisable")
+}
+
+// PolicyEnable enables a field-based policy.
+//
+// This call blocks until the policy module responds and field watches are refreshed.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - fieldId: IN: Field ID of the policy to enable
+//   - policyId: IN: Policy identifier to enable
+//
+// Wraps dcgmPolicyEnable.
+func PolicyEnable(pDcgmHandle Handle, fieldId uint16, policyId uint64) error {
+	if err := checkLibSym("dcgmPolicyEnable"); err != nil {
+		return err
+	}
+	return toError(fnPolicyEnable(pDcgmHandle, fieldId, policyId), "dcgmPolicyEnable")
+}
+
 // PolicyGet gets the current violation policy inside the policy manager.
 //
 // Given a groupId, a number of policy structures are retrieved.
@@ -1406,11 +2135,93 @@ var slotModuleIdToName outSlot[uintptr]
 //   - statusHandle: IN/OUT: Resulting status for the operation. Pass it as NULL if the detailed error information for the operation is not needed. Refer to [NewStatusHandle] for details on creating a status handle
 //
 // Wraps dcgmPolicyGet.
+//
+// Deprecated: Use [Handle.PolicyGetOne] instead. For field-policy state, use [Handle.PolicyGetOne] or [Handle.PolicyGetAll].
 func PolicyGet(pDcgmHandle Handle, groupId GpuGrp, count int32, policy *Policy, statusHandle StatusHandle) error {
 	if err := checkLibSym("dcgmPolicyGet"); err != nil {
 		return err
 	}
 	return toError(fnPolicyGet(pDcgmHandle, groupId, count, policy, statusHandle), "dcgmPolicyGet")
+}
+
+// PolicyGetAll gets all registered field-based policies.
+//
+// This call blocks until the policy module responds. On [ErrInsufficientSize],
+// policies contains up to count entries and count is updated to the total available.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - policies: OUT: Array of policy records; may be NULL when count is 0
+//   - count: IN/OUT: On input, capacity of policies. On output, total policies available
+//
+// Wraps dcgmPolicyGetAll.
+func PolicyGetAll(pDcgmHandle Handle, policies *PolicyInfo, count *uint32) error {
+	if err := checkLibSym("dcgmPolicyGetAll"); err != nil {
+		return err
+	}
+	return toError(fnPolicyGetAll(pDcgmHandle, policies, count), "dcgmPolicyGetAll")
+}
+
+// PolicyGetOne gets one field-based policy by fieldId and policyId.
+//
+// This call blocks until the policy module responds.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - fieldId: IN: Field ID of the policy to retrieve
+//   - policyId: IN: Policy identifier to retrieve
+//   - policy: IN/OUT: Caller buffer; version must be dcgmPolicyInfo_version. Populated on success
+//
+// Wraps dcgmPolicyGetOne.
+func PolicyGetOne(pDcgmHandle Handle, fieldId uint16, policyId uint64, policy *PolicyInfo) error {
+	if err := checkLibSym("dcgmPolicyGetOne"); err != nil {
+		return err
+	}
+	return toError(fnPolicyGetOne(pDcgmHandle, fieldId, policyId, policy), "dcgmPolicyGetOne")
+}
+
+// PolicyGetViolations reads recent field-based policy violations.
+//
+//   - pDcgmHandle: IN: DCGM handle
+//   - sinceTimestamp: IN: Return violations at or after this timestamp (usec since 1970); 0 for all recent
+//   - violations: OUT: Caller-allocated array of [PolicyViolation]
+//   - count: IN/OUT: On input, capacity of violations; on output, total violations available
+//
+// Wraps dcgmPolicyGetViolations.
+func PolicyGetViolations(pDcgmHandle Handle, sinceTimestamp int64, violations *FieldPolicyViolation, count *uint32) error {
+	if err := checkLibSym("dcgmPolicyGetViolations"); err != nil {
+		return err
+	}
+	return toError(fnPolicyGetViolations(pDcgmHandle, sinceTimestamp, violations, count), "dcgmPolicyGetViolations")
+}
+
+// PolicyImport imports field-based policies from a YAML file.
+//
+// This call blocks until the policy module responds and field watches are refreshed.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - path: IN: NUL-terminated path to the YAML policy file
+//
+// Wraps dcgmPolicyImport.
+func PolicyImport(pDcgmHandle Handle, path *byte) error {
+	if err := checkLibSym("dcgmPolicyImport"); err != nil {
+		return err
+	}
+	return toError(fnPolicyImport(pDcgmHandle, path), "dcgmPolicyImport")
+}
+
+// PolicyModify modifies an existing field-based policy identified by policyId and fieldId.
+//
+// This call blocks until the policy module responds. Runtime fields such as
+// violationCount are preserved by the module.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - policy: IN: Policy configuration to apply; version must be dcgmPolicyInfo_version
+//
+// Wraps dcgmPolicyModify.
+func PolicyModify(pDcgmHandle Handle, policy *PolicyInfo) error {
+	if err := checkLibSym("dcgmPolicyModify"); err != nil {
+		return err
+	}
+	return toError(fnPolicyModify(pDcgmHandle, policy), "dcgmPolicyModify")
 }
 
 // PolicyRegisterV2 registers a function to be called when a specific policy condition (see [PolicyCondition]) has been violated.
@@ -1424,6 +2235,8 @@ func PolicyGet(pDcgmHandle Handle, groupId GpuGrp, count int32, policy *Policy, 
 //   - userData: IN: User data pointer to pass to the userData field of callback
 //
 // Wraps dcgmPolicyRegister_v2.
+//
+// Deprecated: Deprecated by NVIDIA. This group-policy callback API is being retired. Use the field-policy API: create a policy with [Handle.PolicyCreate] and register a callback with dcgmPolicyRegister_v3.
 func PolicyRegisterV2(pDcgmHandle Handle, groupId GpuGrp, condition PolicyCondition, callback FpRecvUpdates, userData uint64) error {
 	if err := checkLibSym("dcgmPolicyRegister_v2"); err != nil {
 		return err
@@ -1441,6 +2254,8 @@ func PolicyRegisterV2(pDcgmHandle Handle, groupId GpuGrp, condition PolicyCondit
 //   - statusHandle: IN/OUT: Resulting status for the operation. Pass it as NULL if the detailed error information is not needed. Refer to [NewStatusHandle] for details on creating a status handle
 //
 // Wraps dcgmPolicySet.
+//
+// Deprecated: Deprecated by NVIDIA. For threshold monitoring, use the field-policy APIs beginning with [Handle.PolicyCreate].
 func PolicySet(pDcgmHandle Handle, groupId GpuGrp, policy *Policy, statusHandle StatusHandle) error {
 	if err := checkLibSym("dcgmPolicySet"); err != nil {
 		return err
@@ -1452,13 +2267,11 @@ func PolicySet(pDcgmHandle Handle, groupId GpuGrp, policy *Policy, statusHandle 
 //
 // Callback functions will be called from a separate thread as the calling function.
 //
-// Note: The GPU monitoring and management agent must call this method periodically if the operation
-// mode is set to manual mode ([OperationModeManual]) during initialization
-// ([Init]).
-//
 //   - pDcgmHandle: IN: DCGM Handle
 //
 // Wraps dcgmPolicyTrigger.
+//
+// Deprecated: Deprecated by NVIDIA. Use field-policy callbacks, which evaluate Cache Manager updates automatically. Note: The GPU monitoring and management agent must call this method periodically if the operation mode is set to manual mode ([OperationModeManual]) during initialization ([Init]).
 func PolicyTrigger(pDcgmHandle Handle) error {
 	if err := checkLibSym("dcgmPolicyTrigger"); err != nil {
 		return err
@@ -1475,6 +2288,8 @@ func PolicyTrigger(pDcgmHandle Handle) error {
 //   - condition: IN: The set of conditions specified as an OR'd list (see [PolicyCondition]) for which to unregister a callback function
 //
 // Wraps dcgmPolicyUnregister.
+//
+// Deprecated: Use [Handle.PolicyUnregister] instead. This group-policy callback API is being retired. Use [Handle.PolicyUnregister] to unregister a field-policy callback registered with dcgmPolicyRegister_v3.
 func PolicyUnregister(pDcgmHandle Handle, groupId GpuGrp, condition PolicyCondition) error {
 	if err := checkLibSym("dcgmPolicyUnregister"); err != nil {
 		return err
@@ -1535,6 +2350,89 @@ func ProfGetSupportedMetricGroups(pDcgmHandle Handle, metricGroups *ProfGetMetri
 		return err
 	}
 	return toError(fnProfGetSupportedMetricGroups(pDcgmHandle, metricGroups), "dcgmProfGetSupportedMetricGroups")
+}
+
+// ProfPause Pause profiling activities in DCGM.
+//
+// This should be used when you are monitoring profiling fields from DCGM but want to be able to still run developer tools like nvprof, nsight systems, and nsight compute. Profiling fields start with DCGM_PROF_ and are in the field ID range 1001-1012.
+// Call this API before you launch one of those tools and [Handle.ProfResume] after the tool has completed.
+//
+// DCGM will save BLANK values while profiling is paused.
+//
+// Calling this while profiling activities are already paused is fine and will be treated as a no-op.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmProfPause.
+func ProfPause(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmProfPause"); err != nil {
+		return err
+	}
+	return toError(fnProfPause(pDcgmHandle), "dcgmProfPause")
+}
+
+// ProfResume resumes profiling activities in DCGM that were previously paused with [Handle.ProfPause].
+//
+// Call this API after you have completed running other NVIDIA developer tools to reenable DCGM
+// profiling metrics.
+//
+// DCGM will save BLANK values while profiling is paused.
+//
+// Calling this while profiling activities have already been resumed is fine and will be treated as a no-op.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmProfResume.
+func ProfResume(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmProfResume"); err != nil {
+		return err
+	}
+	return toError(fnProfResume(pDcgmHandle), "dcgmProfResume")
+}
+
+// RunDiagnostic Run a diagnostic on a group of GPUs
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - diagLevel: IN: Diagnostic level to run
+//   - diagResponse: IN/OUT: Result of running the DCGM diagnostic. .version should be set to dcgmDiagResponse_version before this call
+//
+// Wraps dcgmRunDiagnostic.
+func RunDiagnostic(pDcgmHandle Handle, groupId GpuGrp, diagLevel DiagnosticLevel, diagResponse *DiagResponse) error {
+	if err := checkLibSym("dcgmRunDiagnostic"); err != nil {
+		return err
+	}
+	return toError(fnRunDiagnostic(pDcgmHandle, groupId, diagLevel, diagResponse), "dcgmRunDiagnostic")
+}
+
+// RunMnDiagnostic Run a multi-node diagnostic test
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - drmnd: IN: Multi-node diagnostic parameters. See [RunMnDiagV2]
+//   - response: OUT: Result of running the multi-node diagnostic. See [MnDiagResponseV2]
+//
+// Wraps dcgmRunMnDiagnostic.
+func RunMnDiagnostic(pDcgmHandle Handle, drmnd *RunMnDiagV2, response *MnDiagResponseV2) error {
+	if err := checkLibSym("dcgmRunMnDiagnostic"); err != nil {
+		return err
+	}
+	return toError(fnRunMnDiagnostic(pDcgmHandle, drmnd, response), "dcgmRunMnDiagnostic")
+}
+
+// SelectGpusByTopology gets the best group of gpus from the specified bitmask according to topological proximity: cpuAffinity, NUMA node, and NVLink.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - inputGpuIds: IN: a bitmask of which GPUs DCGM should consider. If some of the GPUs on the system are already in use, they shouldn't be included in the bitmask. 0 means that all of the GPUs in the system should be considered
+//   - numGpus: IN: the number of GPUs that are desired from inputGpuIds. If this number is greater than the number of healthy GPUs in inputGpuIds, then less than numGpus gpus will be specified in outputGpuIds
+//   - outputGpuIds: OUT: a bitmask of numGpus or fewer GPUs from inputGpuIds that represent the best placement available from inputGpuIds
+//   - hintFlags: IN: a bitmask of DCGM_TOPO_HINT_F_ #defines of hints that should be taken into account when assigning outputGpuIds
+//
+// Wraps dcgmSelectGpusByTopology.
+func SelectGpusByTopology(pDcgmHandle Handle, inputGpuIds uint64, numGpus uint32, outputGpuIds *uint64, hintFlags uint64) error {
+	if err := checkLibSym("dcgmSelectGpusByTopology"); err != nil {
+		return err
+	}
+	return toError(fnSelectGpusByTopology(pDcgmHandle, inputGpuIds, numGpus, outputGpuIds, hintFlags), "dcgmSelectGpusByTopology")
 }
 
 // Shutdown is used to shut down DCGM.
@@ -1662,9 +2560,21 @@ func StatusPopError(statusHandle StatusHandle, pDcgmErrorInfo *ErrorInfo) error 
 	return toError(fnStatusPopError(statusHandle, pDcgmErrorInfo), "dcgmStatusPopError")
 }
 
-// StopEmbedded stops the embedded host engine within this process that was started with [StartEmbeddedV2]
+// StopDiagnostic stops a diagnostic if there is one currently running.
 //
-//   - pDcgmHandle: IN : DCGM Handle of the embedded host engine that came from [StartEmbeddedV2]
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmStopDiagnostic.
+func StopDiagnostic(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmStopDiagnostic"); err != nil {
+		return err
+	}
+	return toError(fnStopDiagnostic(pDcgmHandle), "dcgmStopDiagnostic")
+}
+
+// StopEmbedded stops the embedded host engine within this process that was started with [StartEmbedded]
+//
+//   - pDcgmHandle: IN : DCGM Handle of the embedded host engine that came from [StartEmbedded]
 //
 // Wraps dcgmStopEmbedded.
 func StopEmbedded(pDcgmHandle Handle) error {
@@ -1672,6 +2582,18 @@ func StopEmbedded(pDcgmHandle Handle) error {
 		return err
 	}
 	return toError(fnStopEmbedded(pDcgmHandle), "dcgmStopEmbedded")
+}
+
+// StopMnDiagnostic stops a multi-node diagnostic if there is one currently running.
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//
+// Wraps dcgmStopMnDiagnostic.
+func StopMnDiagnostic(pDcgmHandle Handle) error {
+	if err := checkLibSym("dcgmStopMnDiagnostic"); err != nil {
+		return err
+	}
+	return toError(fnStopMnDiagnostic(pDcgmHandle), "dcgmStopMnDiagnostic")
 }
 
 // UnwatchFields requests that DCGM stop recording updates for a given field collection.
@@ -1735,4 +2657,42 @@ func WatchFields(pDcgmHandle Handle, groupId GpuGrp, fieldGroupId FieldGrp, upda
 		return err
 	}
 	return toError(fnWatchFields(pDcgmHandle, groupId, fieldGroupId, updateFreq, maxKeepAge, maxKeepSamples), "dcgmWatchFields")
+}
+
+// WatchJobFields requests that DCGM start recording stats for fields that are queried with [Handle.JobGetStats]
+//
+// Note that the first update of the field will not occur until the next field update cycle.
+// To force a field update cycle, call [Handle.UpdateAllFields](1).
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - updateFreq: IN: How often to update this field in usec
+//   - maxKeepAge: IN: How long to keep data for this field in seconds
+//   - maxKeepSamples: IN: Maximum number of samples to keep. 0=no limit
+//
+// Wraps dcgmWatchJobFields.
+func WatchJobFields(pDcgmHandle Handle, groupId GpuGrp, updateFreq int64, maxKeepAge float64, maxKeepSamples int32) error {
+	if err := checkLibSym("dcgmWatchJobFields"); err != nil {
+		return err
+	}
+	return toError(fnWatchJobFields(pDcgmHandle, groupId, updateFreq, maxKeepAge, maxKeepSamples), "dcgmWatchJobFields")
+}
+
+// WatchPidFields requests that DCGM start recording stats for fields that can be queried with [Handle.PidInfo].
+//
+// Note that the first update of the field will not occur until the next field update cycle.
+// To force a field update cycle, call [Handle.UpdateAllFields](1).
+//
+//   - pDcgmHandle: IN: DCGM Handle
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - updateFreq: IN: How often to update this field in usec
+//   - maxKeepAge: IN: How long to keep data for this field in seconds
+//   - maxKeepSamples: IN: Maximum number of samples to keep. 0=no limit
+//
+// Wraps dcgmWatchPidFields.
+func WatchPidFields(pDcgmHandle Handle, groupId GpuGrp, updateFreq int64, maxKeepAge float64, maxKeepSamples int32) error {
+	if err := checkLibSym("dcgmWatchPidFields"); err != nil {
+		return err
+	}
+	return toError(fnWatchPidFields(pDcgmHandle, groupId, updateFreq, maxKeepAge, maxKeepSamples), "dcgmWatchPidFields")
 }

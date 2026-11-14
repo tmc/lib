@@ -1,0 +1,1958 @@
+pkg nvenc, const APIMajorVersion = 13
+pkg nvenc, const APIMajorVersion ideal-int
+pkg nvenc, const APIMinorVersion = 0
+pkg nvenc, const APIMinorVersion ideal-int
+pkg nvenc, const APIVersion = 13
+pkg nvenc, const APIVersion ideal-int
+pkg nvenc, const AV1PartSize16x16 = 3
+pkg nvenc, const AV1PartSize16x16 AV1PartSize
+pkg nvenc, const AV1PartSize32x32 = 4
+pkg nvenc, const AV1PartSize32x32 AV1PartSize
+pkg nvenc, const AV1PartSize4x4 = 1
+pkg nvenc, const AV1PartSize4x4 AV1PartSize
+pkg nvenc, const AV1PartSize64x64 = 5
+pkg nvenc, const AV1PartSize64x64 AV1PartSize
+pkg nvenc, const AV1PartSize8x8 = 2
+pkg nvenc, const AV1PartSize8x8 AV1PartSize
+pkg nvenc, const AV1PartSizeAutoselect = 0
+pkg nvenc, const AV1PartSizeAutoselect AV1PartSize
+pkg nvenc, const BframeRefModeDisabled = 0
+pkg nvenc, const BframeRefModeDisabled BframeRefMode
+pkg nvenc, const BframeRefModeEach = 1
+pkg nvenc, const BframeRefModeEach BframeRefMode
+pkg nvenc, const BframeRefModeMiddle = 2
+pkg nvenc, const BframeRefModeMiddle BframeRefMode
+pkg nvenc, const BitDepth10 = 10
+pkg nvenc, const BitDepth10 BitDepth
+pkg nvenc, const BitDepth8 = 8
+pkg nvenc, const BitDepth8 BitDepth
+pkg nvenc, const BitDepthInvalid = 0
+pkg nvenc, const BitDepthInvalid BitDepth
+pkg nvenc, const BufferFormatAbgr = 268435456
+pkg nvenc, const BufferFormatAbgr BufferFormat
+pkg nvenc, const BufferFormatAbgr10 = 536870912
+pkg nvenc, const BufferFormatAbgr10 BufferFormat
+pkg nvenc, const BufferFormatArgb = 16777216
+pkg nvenc, const BufferFormatArgb BufferFormat
+pkg nvenc, const BufferFormatArgb10 = 33554432
+pkg nvenc, const BufferFormatArgb10 BufferFormat
+pkg nvenc, const BufferFormatAyuv = 67108864
+pkg nvenc, const BufferFormatAyuv BufferFormat
+pkg nvenc, const BufferFormatIyuv = 256
+pkg nvenc, const BufferFormatIyuv BufferFormat
+pkg nvenc, const BufferFormatNV12 = 1
+pkg nvenc, const BufferFormatNV12 BufferFormat
+pkg nvenc, const BufferFormatNV16 = 1073741825
+pkg nvenc, const BufferFormatNV16 BufferFormat
+pkg nvenc, const BufferFormatP210 = 1073741826
+pkg nvenc, const BufferFormatP210 BufferFormat
+pkg nvenc, const BufferFormatU8 = 1073741824
+pkg nvenc, const BufferFormatU8 BufferFormat
+pkg nvenc, const BufferFormatUndefined = 0
+pkg nvenc, const BufferFormatUndefined BufferFormat
+pkg nvenc, const BufferFormatYV12 = 16
+pkg nvenc, const BufferFormatYV12 BufferFormat
+pkg nvenc, const BufferFormatYuv42010bit = 65536
+pkg nvenc, const BufferFormatYuv42010bit BufferFormat
+pkg nvenc, const BufferFormatYuv444 = 4096
+pkg nvenc, const BufferFormatYuv444 BufferFormat
+pkg nvenc, const BufferFormatYuv44410bit = 1048576
+pkg nvenc, const BufferFormatYuv44410bit BufferFormat
+pkg nvenc, const CapsAsyncEncodeSupport = 30
+pkg nvenc, const CapsAsyncEncodeSupport Caps
+pkg nvenc, const CapsDisableEncStateAdvance = 51
+pkg nvenc, const CapsDisableEncStateAdvance Caps
+pkg nvenc, const CapsDynamicQueryEncoderCapacity = 42
+pkg nvenc, const CapsDynamicQueryEncoderCapacity Caps
+pkg nvenc, const CapsExposedCount = 60
+pkg nvenc, const CapsExposedCount Caps
+pkg nvenc, const CapsHeightMin = 46
+pkg nvenc, const CapsHeightMin Caps
+pkg nvenc, const CapsLevelMin = 14
+pkg nvenc, const CapsLevelMin Caps
+pkg nvenc, const CapsNumEncoderEngines = 49
+pkg nvenc, const CapsNumEncoderEngines Caps
+pkg nvenc, const CapsNumMaxBframes = 0
+pkg nvenc, const CapsNumMaxBframes Caps
+pkg nvenc, const CapsNumMaxLtrFrames = 40
+pkg nvenc, const CapsNumMaxLtrFrames Caps
+pkg nvenc, const CapsNumMaxTemporalLayers = 10
+pkg nvenc, const CapsNumMaxTemporalLayers Caps
+pkg nvenc, const CapsOutputBlockStats = 53
+pkg nvenc, const CapsOutputBlockStats Caps
+pkg nvenc, const CapsOutputReconSurface = 52
+pkg nvenc, const CapsOutputReconSurface Caps
+pkg nvenc, const CapsOutputRowStats = 54
+pkg nvenc, const CapsOutputRowStats Caps
+pkg nvenc, const CapsParamVer = 1879113741
+pkg nvenc, const CapsParamVer ideal-int
+pkg nvenc, const CapsPreprocSupport = 29
+pkg nvenc, const CapsPreprocSupport Caps
+pkg nvenc, const CapsSeparateColourPlane = 15
+pkg nvenc, const CapsSeparateColourPlane Caps
+pkg nvenc, const CapsSingleSliceIntraRefresh = 50
+pkg nvenc, const CapsSingleSliceIntraRefresh Caps
+pkg nvenc, const CapsSupport10bitEncode = 39
+pkg nvenc, const CapsSupport10bitEncode Caps
+pkg nvenc, const CapsSupportAdaptiveTransform = 8
+pkg nvenc, const CapsSupportAdaptiveTransform Caps
+pkg nvenc, const CapsSupportAlphaLayerEncoding = 48
+pkg nvenc, const CapsSupportAlphaLayerEncoding Caps
+pkg nvenc, const CapsSupportBdirectMode = 6
+pkg nvenc, const CapsSupportBdirectMode Caps
+pkg nvenc, const CapsSupportBframeRefMode = 43
+pkg nvenc, const CapsSupportBframeRefMode Caps
+pkg nvenc, const CapsSupportCabac = 7
+pkg nvenc, const CapsSupportCabac Caps
+pkg nvenc, const CapsSupportConstrainedEncoding = 24
+pkg nvenc, const CapsSupportConstrainedEncoding Caps
+pkg nvenc, const CapsSupportCustomVbvBufSize = 26
+pkg nvenc, const CapsSupportCustomVbvBufSize Caps
+pkg nvenc, const CapsSupportDynBitrateChange = 20
+pkg nvenc, const CapsSupportDynBitrateChange Caps
+pkg nvenc, const CapsSupportDynForceConstqp = 21
+pkg nvenc, const CapsSupportDynForceConstqp Caps
+pkg nvenc, const CapsSupportDynRcmodeChange = 22
+pkg nvenc, const CapsSupportDynRcmodeChange Caps
+pkg nvenc, const CapsSupportDynResChange = 19
+pkg nvenc, const CapsSupportDynResChange Caps
+pkg nvenc, const CapsSupportDynamicSliceMode = 27
+pkg nvenc, const CapsSupportDynamicSliceMode Caps
+pkg nvenc, const CapsSupportEmphasisLevelMap = 44
+pkg nvenc, const CapsSupportEmphasisLevelMap Caps
+pkg nvenc, const CapsSupportFieldEncoding = 2
+pkg nvenc, const CapsSupportFieldEncoding Caps
+pkg nvenc, const CapsSupportFmo = 4
+pkg nvenc, const CapsSupportFmo Caps
+pkg nvenc, const CapsSupportHierarchicalBframes = 12
+pkg nvenc, const CapsSupportHierarchicalBframes Caps
+pkg nvenc, const CapsSupportHierarchicalPframes = 11
+pkg nvenc, const CapsSupportHierarchicalPframes Caps
+pkg nvenc, const CapsSupportIntraRefresh = 25
+pkg nvenc, const CapsSupportIntraRefresh Caps
+pkg nvenc, const CapsSupportLookahead = 37
+pkg nvenc, const CapsSupportLookahead Caps
+pkg nvenc, const CapsSupportLookaheadLevel = 56
+pkg nvenc, const CapsSupportLookaheadLevel Caps
+pkg nvenc, const CapsSupportLosslessEncode = 34
+pkg nvenc, const CapsSupportLosslessEncode Caps
+pkg nvenc, const CapsSupportMeonlyMode = 36
+pkg nvenc, const CapsSupportMeonlyMode Caps
+pkg nvenc, const CapsSupportMonochrome = 3
+pkg nvenc, const CapsSupportMonochrome Caps
+pkg nvenc, const CapsSupportMultipleRefFrames = 47
+pkg nvenc, const CapsSupportMultipleRefFrames Caps
+pkg nvenc, const CapsSupportMvhevcEncode = 58
+pkg nvenc, const CapsSupportMvhevcEncode Caps
+pkg nvenc, const CapsSupportQpelmv = 5
+pkg nvenc, const CapsSupportQpelmv Caps
+pkg nvenc, const CapsSupportRefPicInvalidation = 28
+pkg nvenc, const CapsSupportRefPicInvalidation Caps
+pkg nvenc, const CapsSupportSao = 35
+pkg nvenc, const CapsSupportSao Caps
+pkg nvenc, const CapsSupportStereoMvc = 9
+pkg nvenc, const CapsSupportStereoMvc Caps
+pkg nvenc, const CapsSupportSubframeReadback = 23
+pkg nvenc, const CapsSupportSubframeReadback Caps
+pkg nvenc, const CapsSupportTemporalAq = 38
+pkg nvenc, const CapsSupportTemporalAq Caps
+pkg nvenc, const CapsSupportTemporalFilter = 55
+pkg nvenc, const CapsSupportTemporalFilter Caps
+pkg nvenc, const CapsSupportTemporalSvc = 18
+pkg nvenc, const CapsSupportTemporalSvc Caps
+pkg nvenc, const CapsSupportUnidirectionalB = 57
+pkg nvenc, const CapsSupportUnidirectionalB Caps
+pkg nvenc, const CapsSupportWeightedPrediction = 41
+pkg nvenc, const CapsSupportWeightedPrediction Caps
+pkg nvenc, const CapsSupportYuv422Encode = 59
+pkg nvenc, const CapsSupportYuv422Encode Caps
+pkg nvenc, const CapsSupportYuv444Encode = 33
+pkg nvenc, const CapsSupportYuv444Encode Caps
+pkg nvenc, const CapsSupportedRatecontrolModes = 1
+pkg nvenc, const CapsSupportedRatecontrolModes Caps
+pkg nvenc, const CapsWidthMin = 45
+pkg nvenc, const CapsWidthMin Caps
+pkg nvenc, const ConfigVer = 4027121677
+pkg nvenc, const ConfigVer ideal-int
+pkg nvenc, const CreateBitstreamBufferVer = 1879113741
+pkg nvenc, const CreateBitstreamBufferVer ideal-int
+pkg nvenc, const CreateInputBufferVer = 1879179277
+pkg nvenc, const CreateInputBufferVer ideal-int
+pkg nvenc, const CreateMvBufferVer = 1879179277
+pkg nvenc, const CreateMvBufferVer ideal-int
+pkg nvenc, const DeviceTypeCuda = 1
+pkg nvenc, const DeviceTypeCuda DeviceType
+pkg nvenc, const DeviceTypeDirectx = 0
+pkg nvenc, const DeviceTypeDirectx DeviceType
+pkg nvenc, const DeviceTypeOpengl = 2
+pkg nvenc, const DeviceTypeOpengl DeviceType
+pkg nvenc, const EmphasisMapLevel0 = 0
+pkg nvenc, const EmphasisMapLevel0 EmphasisMapLevel
+pkg nvenc, const EmphasisMapLevel1 = 1
+pkg nvenc, const EmphasisMapLevel1 EmphasisMapLevel
+pkg nvenc, const EmphasisMapLevel2 = 2
+pkg nvenc, const EmphasisMapLevel2 EmphasisMapLevel
+pkg nvenc, const EmphasisMapLevel3 = 3
+pkg nvenc, const EmphasisMapLevel3 EmphasisMapLevel
+pkg nvenc, const EmphasisMapLevel4 = 4
+pkg nvenc, const EmphasisMapLevel4 EmphasisMapLevel
+pkg nvenc, const EmphasisMapLevel5 = 5
+pkg nvenc, const EmphasisMapLevel5 EmphasisMapLevel
+pkg nvenc, const EncodeOutParamsVer = 1879113741
+pkg nvenc, const EncodeOutParamsVer ideal-int
+pkg nvenc, const ErrDeviceNotExist = 5
+pkg nvenc, const ErrDeviceNotExist Status
+pkg nvenc, const ErrEncoderBusy = 18
+pkg nvenc, const ErrEncoderBusy Status
+pkg nvenc, const ErrEncoderNotInitialized = 11
+pkg nvenc, const ErrEncoderNotInitialized Status
+pkg nvenc, const ErrEventNotRegisterd = 19
+pkg nvenc, const ErrEventNotRegisterd Status
+pkg nvenc, const ErrGeneric = 20
+pkg nvenc, const ErrGeneric Status
+pkg nvenc, const ErrIncompatibleClientKey = 21
+pkg nvenc, const ErrIncompatibleClientKey Status
+pkg nvenc, const ErrInvalidCall = 9
+pkg nvenc, const ErrInvalidCall Status
+pkg nvenc, const ErrInvalidDevice = 4
+pkg nvenc, const ErrInvalidDevice Status
+pkg nvenc, const ErrInvalidEncoderdevice = 3
+pkg nvenc, const ErrInvalidEncoderdevice Status
+pkg nvenc, const ErrInvalidEvent = 7
+pkg nvenc, const ErrInvalidEvent Status
+pkg nvenc, const ErrInvalidParam = 8
+pkg nvenc, const ErrInvalidParam Status
+pkg nvenc, const ErrInvalidPtr = 6
+pkg nvenc, const ErrInvalidPtr Status
+pkg nvenc, const ErrInvalidVersion = 15
+pkg nvenc, const ErrInvalidVersion Status
+pkg nvenc, const ErrLockBusy = 13
+pkg nvenc, const ErrLockBusy Status
+pkg nvenc, const ErrMapFailed = 16
+pkg nvenc, const ErrMapFailed Status
+pkg nvenc, const ErrNeedMoreInput = 17
+pkg nvenc, const ErrNeedMoreInput Status
+pkg nvenc, const ErrNeedMoreOutput = 26
+pkg nvenc, const ErrNeedMoreOutput Status
+pkg nvenc, const ErrNoEncodeDevice = 1
+pkg nvenc, const ErrNoEncodeDevice Status
+pkg nvenc, const ErrNotEnoughBuffer = 14
+pkg nvenc, const ErrNotEnoughBuffer Status
+pkg nvenc, const ErrOutOfMemory = 10
+pkg nvenc, const ErrOutOfMemory Status
+pkg nvenc, const ErrResourceNotMapped = 25
+pkg nvenc, const ErrResourceNotMapped Status
+pkg nvenc, const ErrResourceNotRegistered = 24
+pkg nvenc, const ErrResourceNotRegistered Status
+pkg nvenc, const ErrResourceRegisterFailed = 23
+pkg nvenc, const ErrResourceRegisterFailed Status
+pkg nvenc, const ErrUnimplemented = 22
+pkg nvenc, const ErrUnimplemented Status
+pkg nvenc, const ErrUnsupportedDevice = 2
+pkg nvenc, const ErrUnsupportedDevice Status
+pkg nvenc, const ErrUnsupportedParam = 12
+pkg nvenc, const ErrUnsupportedParam Status
+pkg nvenc, const EventParamsVer = 1879179277
+pkg nvenc, const EventParamsVer ideal-int
+pkg nvenc, const FencePointD3d12Ver = 1879113741
+pkg nvenc, const FencePointD3d12Ver ideal-int
+pkg nvenc, const FunctionListVer = 1879179277
+pkg nvenc, const FunctionListVer ideal-int
+pkg nvenc, const H264AdaptiveTransformAutoselect = 0
+pkg nvenc, const H264AdaptiveTransformAutoselect H264AdaptiveTransformMode
+pkg nvenc, const H264AdaptiveTransformDisable = 1
+pkg nvenc, const H264AdaptiveTransformDisable H264AdaptiveTransformMode
+pkg nvenc, const H264AdaptiveTransformEnable = 2
+pkg nvenc, const H264AdaptiveTransformEnable H264AdaptiveTransformMode
+pkg nvenc, const H264BdirectModeAutoselect = 0
+pkg nvenc, const H264BdirectModeAutoselect H264BdirectMode
+pkg nvenc, const H264BdirectModeDisable = 1
+pkg nvenc, const H264BdirectModeDisable H264BdirectMode
+pkg nvenc, const H264BdirectModeSpatial = 3
+pkg nvenc, const H264BdirectModeSpatial H264BdirectMode
+pkg nvenc, const H264BdirectModeTemporal = 2
+pkg nvenc, const H264BdirectModeTemporal H264BdirectMode
+pkg nvenc, const H264EntropyCodingModeAutoselect = 0
+pkg nvenc, const H264EntropyCodingModeAutoselect H264EntropyCodingMode
+pkg nvenc, const H264EntropyCodingModeCabac = 1
+pkg nvenc, const H264EntropyCodingModeCabac H264EntropyCodingMode
+pkg nvenc, const H264EntropyCodingModeCavlc = 2
+pkg nvenc, const H264EntropyCodingModeCavlc H264EntropyCodingMode
+pkg nvenc, const H264FmoAutoselect = 0
+pkg nvenc, const H264FmoAutoselect H264FmoMode
+pkg nvenc, const H264FmoDisable = 2
+pkg nvenc, const H264FmoDisable H264FmoMode
+pkg nvenc, const H264FmoEnable = 1
+pkg nvenc, const H264FmoEnable H264FmoMode
+pkg nvenc, const HevcCusize16x16 = 2
+pkg nvenc, const HevcCusize16x16 HevcCusize
+pkg nvenc, const HevcCusize32x32 = 3
+pkg nvenc, const HevcCusize32x32 HevcCusize
+pkg nvenc, const HevcCusize64x64 = 4
+pkg nvenc, const HevcCusize64x64 HevcCusize
+pkg nvenc, const HevcCusize8x8 = 1
+pkg nvenc, const HevcCusize8x8 HevcCusize
+pkg nvenc, const HevcCusizeAutoselect = 0
+pkg nvenc, const HevcCusizeAutoselect HevcCusize
+pkg nvenc, const InfiniteGoplength = 4294967295
+pkg nvenc, const InfiniteGoplength ideal-int
+pkg nvenc, const InitializeParamsVer = 4026990605
+pkg nvenc, const InitializeParamsVer ideal-int
+pkg nvenc, const InputImage = 0
+pkg nvenc, const InputImage BufferUsage
+pkg nvenc, const InputResourceD3d12Ver = 1879113741
+pkg nvenc, const InputResourceD3d12Ver ideal-int
+pkg nvenc, const InputResourceTypeCudaarray = 2
+pkg nvenc, const InputResourceTypeCudaarray InputResourceType
+pkg nvenc, const InputResourceTypeCudadeviceptr = 1
+pkg nvenc, const InputResourceTypeCudadeviceptr InputResourceType
+pkg nvenc, const InputResourceTypeDirectx = 0
+pkg nvenc, const InputResourceTypeDirectx InputResourceType
+pkg nvenc, const InputResourceTypeOpenglTex = 3
+pkg nvenc, const InputResourceTypeOpenglTex InputResourceType
+pkg nvenc, const LevelAV12 = 0
+pkg nvenc, const LevelAV12 Level
+pkg nvenc, const LevelAV121 = 1
+pkg nvenc, const LevelAV121 Level
+pkg nvenc, const LevelAV122 = 2
+pkg nvenc, const LevelAV122 Level
+pkg nvenc, const LevelAV123 = 3
+pkg nvenc, const LevelAV123 Level
+pkg nvenc, const LevelAV13 = 4
+pkg nvenc, const LevelAV13 Level
+pkg nvenc, const LevelAV131 = 5
+pkg nvenc, const LevelAV131 Level
+pkg nvenc, const LevelAV132 = 6
+pkg nvenc, const LevelAV132 Level
+pkg nvenc, const LevelAV133 = 7
+pkg nvenc, const LevelAV133 Level
+pkg nvenc, const LevelAV14 = 8
+pkg nvenc, const LevelAV14 Level
+pkg nvenc, const LevelAV141 = 9
+pkg nvenc, const LevelAV141 Level
+pkg nvenc, const LevelAV142 = 10
+pkg nvenc, const LevelAV142 Level
+pkg nvenc, const LevelAV143 = 11
+pkg nvenc, const LevelAV143 Level
+pkg nvenc, const LevelAV15 = 12
+pkg nvenc, const LevelAV15 Level
+pkg nvenc, const LevelAV151 = 13
+pkg nvenc, const LevelAV151 Level
+pkg nvenc, const LevelAV152 = 14
+pkg nvenc, const LevelAV152 Level
+pkg nvenc, const LevelAV153 = 15
+pkg nvenc, const LevelAV153 Level
+pkg nvenc, const LevelAV16 = 16
+pkg nvenc, const LevelAV16 Level
+pkg nvenc, const LevelAV161 = 17
+pkg nvenc, const LevelAV161 Level
+pkg nvenc, const LevelAV162 = 18
+pkg nvenc, const LevelAV162 Level
+pkg nvenc, const LevelAV163 = 19
+pkg nvenc, const LevelAV163 Level
+pkg nvenc, const LevelAV17 = 20
+pkg nvenc, const LevelAV17 Level
+pkg nvenc, const LevelAV171 = 21
+pkg nvenc, const LevelAV171 Level
+pkg nvenc, const LevelAV172 = 22
+pkg nvenc, const LevelAV172 Level
+pkg nvenc, const LevelAV173 = 23
+pkg nvenc, const LevelAV173 Level
+pkg nvenc, const LevelAV1Autoselect = 24
+pkg nvenc, const LevelAV1Autoselect Level
+pkg nvenc, const LevelAutoselect = 0
+pkg nvenc, const LevelAutoselect Level
+pkg nvenc, const LevelH2641 = 10
+pkg nvenc, const LevelH2641 Level
+pkg nvenc, const LevelH26411 = 11
+pkg nvenc, const LevelH26411 Level
+pkg nvenc, const LevelH26412 = 12
+pkg nvenc, const LevelH26412 Level
+pkg nvenc, const LevelH26413 = 13
+pkg nvenc, const LevelH26413 Level
+pkg nvenc, const LevelH2641b = 9
+pkg nvenc, const LevelH2641b Level
+pkg nvenc, const LevelH2642 = 20
+pkg nvenc, const LevelH2642 Level
+pkg nvenc, const LevelH26421 = 21
+pkg nvenc, const LevelH26421 Level
+pkg nvenc, const LevelH26422 = 22
+pkg nvenc, const LevelH26422 Level
+pkg nvenc, const LevelH2643 = 30
+pkg nvenc, const LevelH2643 Level
+pkg nvenc, const LevelH26431 = 31
+pkg nvenc, const LevelH26431 Level
+pkg nvenc, const LevelH26432 = 32
+pkg nvenc, const LevelH26432 Level
+pkg nvenc, const LevelH2644 = 40
+pkg nvenc, const LevelH2644 Level
+pkg nvenc, const LevelH26441 = 41
+pkg nvenc, const LevelH26441 Level
+pkg nvenc, const LevelH26442 = 42
+pkg nvenc, const LevelH26442 Level
+pkg nvenc, const LevelH2645 = 50
+pkg nvenc, const LevelH2645 Level
+pkg nvenc, const LevelH26451 = 51
+pkg nvenc, const LevelH26451 Level
+pkg nvenc, const LevelH26452 = 52
+pkg nvenc, const LevelH26452 Level
+pkg nvenc, const LevelH26460 = 60
+pkg nvenc, const LevelH26460 Level
+pkg nvenc, const LevelH26461 = 61
+pkg nvenc, const LevelH26461 Level
+pkg nvenc, const LevelH26462 = 62
+pkg nvenc, const LevelH26462 Level
+pkg nvenc, const LevelHevc1 = 30
+pkg nvenc, const LevelHevc1 Level
+pkg nvenc, const LevelHevc2 = 60
+pkg nvenc, const LevelHevc2 Level
+pkg nvenc, const LevelHevc21 = 63
+pkg nvenc, const LevelHevc21 Level
+pkg nvenc, const LevelHevc3 = 90
+pkg nvenc, const LevelHevc3 Level
+pkg nvenc, const LevelHevc31 = 93
+pkg nvenc, const LevelHevc31 Level
+pkg nvenc, const LevelHevc4 = 120
+pkg nvenc, const LevelHevc4 Level
+pkg nvenc, const LevelHevc41 = 123
+pkg nvenc, const LevelHevc41 Level
+pkg nvenc, const LevelHevc5 = 150
+pkg nvenc, const LevelHevc5 Level
+pkg nvenc, const LevelHevc51 = 153
+pkg nvenc, const LevelHevc51 Level
+pkg nvenc, const LevelHevc52 = 156
+pkg nvenc, const LevelHevc52 Level
+pkg nvenc, const LevelHevc6 = 180
+pkg nvenc, const LevelHevc6 Level
+pkg nvenc, const LevelHevc61 = 183
+pkg nvenc, const LevelHevc61 Level
+pkg nvenc, const LevelHevc62 = 186
+pkg nvenc, const LevelHevc62 Level
+pkg nvenc, const LockBitstreamVer = 4026662925
+pkg nvenc, const LockBitstreamVer ideal-int
+pkg nvenc, const LockInputBufferVer = 1879113741
+pkg nvenc, const LockInputBufferVer ideal-int
+pkg nvenc, const LookaheadLevel0 = 0
+pkg nvenc, const LookaheadLevel0 LookaheadLevel
+pkg nvenc, const LookaheadLevel1 = 1
+pkg nvenc, const LookaheadLevel1 LookaheadLevel
+pkg nvenc, const LookaheadLevel2 = 2
+pkg nvenc, const LookaheadLevel2 LookaheadLevel
+pkg nvenc, const LookaheadLevel3 = 3
+pkg nvenc, const LookaheadLevel3 LookaheadLevel
+pkg nvenc, const LookaheadLevelAutoselect = 15
+pkg nvenc, const LookaheadLevelAutoselect LookaheadLevel
+pkg nvenc, const LookaheadPicParamsVer = 1879179277
+pkg nvenc, const LookaheadPicParamsVer ideal-int
+pkg nvenc, const MapInputResourceVer = 1879310349
+pkg nvenc, const MapInputResourceVer ideal-int
+pkg nvenc, const MaxSeqHdrLen = 512
+pkg nvenc, const MaxSeqHdrLen ideal-int
+pkg nvenc, const MaxTileColsAV1 = 64
+pkg nvenc, const MaxTileColsAV1 ideal-int
+pkg nvenc, const MaxTileRowsAV1 = 64
+pkg nvenc, const MaxTileRowsAV1 ideal-int
+pkg nvenc, const MemoryHeapAutoselect = 0
+pkg nvenc, const MemoryHeapAutoselect MemoryHeap
+pkg nvenc, const MemoryHeapSysmemCached = 2
+pkg nvenc, const MemoryHeapSysmemCached MemoryHeap
+pkg nvenc, const MemoryHeapSysmemUncached = 3
+pkg nvenc, const MemoryHeapSysmemUncached MemoryHeap
+pkg nvenc, const MemoryHeapVid = 1
+pkg nvenc, const MemoryHeapVid MemoryHeap
+pkg nvenc, const MeonlyParamsVer = 1879310349
+pkg nvenc, const MeonlyParamsVer ideal-int
+pkg nvenc, const MultiPassDisabled = 0
+pkg nvenc, const MultiPassDisabled MultiPass
+pkg nvenc, const MvPrecisionDefault = 0
+pkg nvenc, const MvPrecisionDefault MvPrecision
+pkg nvenc, const MvPrecisionFullPel = 1
+pkg nvenc, const MvPrecisionFullPel MvPrecision
+pkg nvenc, const MvPrecisionHalfPel = 2
+pkg nvenc, const MvPrecisionHalfPel MvPrecision
+pkg nvenc, const MvPrecisionQuarterPel = 3
+pkg nvenc, const MvPrecisionQuarterPel MvPrecision
+pkg nvenc, const NumRefFrames1 = 1
+pkg nvenc, const NumRefFrames1 NumRefFrames
+pkg nvenc, const NumRefFrames2 = 2
+pkg nvenc, const NumRefFrames2 NumRefFrames
+pkg nvenc, const NumRefFrames3 = 3
+pkg nvenc, const NumRefFrames3 NumRefFrames
+pkg nvenc, const NumRefFrames4 = 4
+pkg nvenc, const NumRefFrames4 NumRefFrames
+pkg nvenc, const NumRefFrames5 = 5
+pkg nvenc, const NumRefFrames5 NumRefFrames
+pkg nvenc, const NumRefFrames6 = 6
+pkg nvenc, const NumRefFrames6 NumRefFrames
+pkg nvenc, const NumRefFrames7 = 7
+pkg nvenc, const NumRefFrames7 NumRefFrames
+pkg nvenc, const NumRefFramesAutoselect = 0
+pkg nvenc, const NumRefFramesAutoselect NumRefFrames
+pkg nvenc, const OpenEncodeSessionExParamsVer = 1879113741
+pkg nvenc, const OpenEncodeSessionExParamsVer ideal-int
+pkg nvenc, const OutputBitstream = 2
+pkg nvenc, const OutputBitstream BufferUsage
+pkg nvenc, const OutputMotionVector = 1
+pkg nvenc, const OutputMotionVector BufferUsage
+pkg nvenc, const OutputRecon = 4
+pkg nvenc, const OutputRecon BufferUsage
+pkg nvenc, const OutputResourceD3d12Ver = 1879113741
+pkg nvenc, const OutputResourceD3d12Ver ideal-int
+pkg nvenc, const OutputStatsBlockLevel = 1
+pkg nvenc, const OutputStatsBlockLevel OutputStatsLevel
+pkg nvenc, const OutputStatsBlockVer = 1879113741
+pkg nvenc, const OutputStatsBlockVer ideal-int
+pkg nvenc, const OutputStatsNone = 0
+pkg nvenc, const OutputStatsNone OutputStatsLevel
+pkg nvenc, const OutputStatsRowLevel = 2
+pkg nvenc, const OutputStatsRowLevel OutputStatsLevel
+pkg nvenc, const OutputStatsRowVer = 1879113741
+pkg nvenc, const OutputStatsRowVer ideal-int
+pkg nvenc, const ParamsFrameFieldModeField = 2
+pkg nvenc, const ParamsFrameFieldModeField ParamsFrameFieldMode
+pkg nvenc, const ParamsFrameFieldModeFrame = 1
+pkg nvenc, const ParamsFrameFieldModeFrame ParamsFrameFieldMode
+pkg nvenc, const ParamsFrameFieldModeMbaff = 3
+pkg nvenc, const ParamsFrameFieldModeMbaff ParamsFrameFieldMode
+pkg nvenc, const ParamsRcCbr = 2
+pkg nvenc, const ParamsRcCbr ParamsRcMode
+pkg nvenc, const ParamsRcConstqp = 0
+pkg nvenc, const ParamsRcConstqp ParamsRcMode
+pkg nvenc, const ParamsRcVbr = 1
+pkg nvenc, const ParamsRcVbr ParamsRcMode
+pkg nvenc, const PicFlagDisableEncStateAdvance = 16
+pkg nvenc, const PicFlagDisableEncStateAdvance PicFlags
+pkg nvenc, const PicFlagEos = 8
+pkg nvenc, const PicFlagEos PicFlags
+pkg nvenc, const PicFlagForceidr = 2
+pkg nvenc, const PicFlagForceidr PicFlags
+pkg nvenc, const PicFlagForceintra = 1
+pkg nvenc, const PicFlagForceintra PicFlags
+pkg nvenc, const PicFlagOutputReconFrame = 32
+pkg nvenc, const PicFlagOutputReconFrame PicFlags
+pkg nvenc, const PicFlagOutputSpspps = 4
+pkg nvenc, const PicFlagOutputSpspps PicFlags
+pkg nvenc, const PicParamsMvcVer = 1879113741
+pkg nvenc, const PicParamsMvcVer ideal-int
+pkg nvenc, const PicParamsVer = 4026990605
+pkg nvenc, const PicParamsVer ideal-int
+pkg nvenc, const PicStructDisplayFieldBottomTop = 2
+pkg nvenc, const PicStructDisplayFieldBottomTop DisplayPicStruct
+pkg nvenc, const PicStructDisplayFieldTopBottom = 1
+pkg nvenc, const PicStructDisplayFieldTopBottom DisplayPicStruct
+pkg nvenc, const PicStructDisplayFrame = 0
+pkg nvenc, const PicStructDisplayFrame DisplayPicStruct
+pkg nvenc, const PicStructDisplayFrameDoubling = 3
+pkg nvenc, const PicStructDisplayFrameDoubling DisplayPicStruct
+pkg nvenc, const PicStructDisplayFrameTripling = 4
+pkg nvenc, const PicStructDisplayFrameTripling DisplayPicStruct
+pkg nvenc, const PicStructFieldBottomTop = 3
+pkg nvenc, const PicStructFieldBottomTop PicStruct
+pkg nvenc, const PicStructFieldTopBottom = 2
+pkg nvenc, const PicStructFieldTopBottom PicStruct
+pkg nvenc, const PicStructFrame = 1
+pkg nvenc, const PicStructFrame PicStruct
+pkg nvenc, const PicTypeB = 1
+pkg nvenc, const PicTypeB PicType
+pkg nvenc, const PicTypeBi = 4
+pkg nvenc, const PicTypeBi PicType
+pkg nvenc, const PicTypeI = 2
+pkg nvenc, const PicTypeI PicType
+pkg nvenc, const PicTypeIdr = 3
+pkg nvenc, const PicTypeIdr PicType
+pkg nvenc, const PicTypeIntraRefresh = 6
+pkg nvenc, const PicTypeIntraRefresh PicType
+pkg nvenc, const PicTypeNonrefP = 7
+pkg nvenc, const PicTypeNonrefP PicType
+pkg nvenc, const PicTypeP = 0
+pkg nvenc, const PicTypeP PicType
+pkg nvenc, const PicTypeSkipped = 5
+pkg nvenc, const PicTypeSkipped PicType
+pkg nvenc, const PicTypeSwitch = 8
+pkg nvenc, const PicTypeSwitch PicType
+pkg nvenc, const PicTypeUnknown = 255
+pkg nvenc, const PicTypeUnknown PicType
+pkg nvenc, const PresetConfigVer = 4026859533
+pkg nvenc, const PresetConfigVer ideal-int
+pkg nvenc, const QpMap = 3
+pkg nvenc, const QpMap QpMapMode
+pkg nvenc, const QpMapDelta = 2
+pkg nvenc, const QpMapDelta QpMapMode
+pkg nvenc, const QpMapDisabled = 0
+pkg nvenc, const QpMapDisabled QpMapMode
+pkg nvenc, const QpMapEmphasis = 1
+pkg nvenc, const QpMapEmphasis QpMapMode
+pkg nvenc, const RcParamsVer = 1879113741
+pkg nvenc, const RcParamsVer ideal-int
+pkg nvenc, const ReconfigureParamsVer = 4026662925
+pkg nvenc, const ReconfigureParamsVer ideal-int
+pkg nvenc, const RegisterResourceVer = 1879375885
+pkg nvenc, const RegisterResourceVer ideal-int
+pkg nvenc, const RestoreEncoderStateParamsVer = 1879179277
+pkg nvenc, const RestoreEncoderStateParamsVer ideal-int
+pkg nvenc, const SequenceParamPayloadVer = 1879113741
+pkg nvenc, const SequenceParamPayloadVer ideal-int
+pkg nvenc, const SplitAutoForcedMode = 1
+pkg nvenc, const SplitAutoForcedMode SplitEncodeMode
+pkg nvenc, const SplitAutoMode = 0
+pkg nvenc, const SplitAutoMode SplitEncodeMode
+pkg nvenc, const SplitDisableMode = 15
+pkg nvenc, const SplitDisableMode SplitEncodeMode
+pkg nvenc, const SplitFourForcedMode = 4
+pkg nvenc, const SplitFourForcedMode SplitEncodeMode
+pkg nvenc, const SplitThreeForcedMode = 3
+pkg nvenc, const SplitThreeForcedMode SplitEncodeMode
+pkg nvenc, const SplitTwoForcedMode = 2
+pkg nvenc, const SplitTwoForcedMode SplitEncodeMode
+pkg nvenc, const StatVer = 1879179277
+pkg nvenc, const StatVer ideal-int
+pkg nvenc, const StateRestoreEncode = 3
+pkg nvenc, const StateRestoreEncode StateRestoreType
+pkg nvenc, const StateRestoreFull = 1
+pkg nvenc, const StateRestoreFull StateRestoreType
+pkg nvenc, const StateRestoreRateControl = 2
+pkg nvenc, const StateRestoreRateControl StateRestoreType
+pkg nvenc, const StereoPackingModeCheckerboard = 1
+pkg nvenc, const StereoPackingModeCheckerboard StereoPackingMode
+pkg nvenc, const StereoPackingModeColinterleave = 2
+pkg nvenc, const StereoPackingModeColinterleave StereoPackingMode
+pkg nvenc, const StereoPackingModeFrameseq = 6
+pkg nvenc, const StereoPackingModeFrameseq StereoPackingMode
+pkg nvenc, const StereoPackingModeNone = 0
+pkg nvenc, const StereoPackingModeNone StereoPackingMode
+pkg nvenc, const StereoPackingModeRowinterleave = 3
+pkg nvenc, const StereoPackingModeRowinterleave StereoPackingMode
+pkg nvenc, const StereoPackingModeSidebyside = 4
+pkg nvenc, const StereoPackingModeSidebyside StereoPackingMode
+pkg nvenc, const StereoPackingModeTopbottom = 5
+pkg nvenc, const StereoPackingModeTopbottom StereoPackingMode
+pkg nvenc, const Success = 0
+pkg nvenc, const Success Status
+pkg nvenc, const TemporalFilterLevel0 = 0
+pkg nvenc, const TemporalFilterLevel0 TemporalFilterLevel
+pkg nvenc, const TemporalFilterLevel4 = 4
+pkg nvenc, const TemporalFilterLevel4 TemporalFilterLevel
+pkg nvenc, const TierAV10 = 0
+pkg nvenc, const TierAV10 Level
+pkg nvenc, const TierAV11 = 1
+pkg nvenc, const TierAV11 Level
+pkg nvenc, const TierHevcHigh = 1
+pkg nvenc, const TierHevcHigh Level
+pkg nvenc, const TierHevcMain = 0
+pkg nvenc, const TierHevcMain Level
+pkg nvenc, const TuningInfoCount = 6
+pkg nvenc, const TuningInfoCount TuningInfo
+pkg nvenc, const TuningInfoHighQuality = 1
+pkg nvenc, const TuningInfoHighQuality TuningInfo
+pkg nvenc, const TuningInfoLossless = 4
+pkg nvenc, const TuningInfoLossless TuningInfo
+pkg nvenc, const TuningInfoLowLatency = 2
+pkg nvenc, const TuningInfoLowLatency TuningInfo
+pkg nvenc, const TuningInfoUltraHighQuality = 5
+pkg nvenc, const TuningInfoUltraHighQuality TuningInfo
+pkg nvenc, const TuningInfoUltraLowLatency = 3
+pkg nvenc, const TuningInfoUltraLowLatency TuningInfo
+pkg nvenc, const TuningInfoUndefined = 0
+pkg nvenc, const TuningInfoUndefined TuningInfo
+pkg nvenc, const TwoPassFullResolution = 2
+pkg nvenc, const TwoPassFullResolution MultiPass
+pkg nvenc, const TwoPassQuarterResolution = 1
+pkg nvenc, const TwoPassQuarterResolution MultiPass
+pkg nvenc, const VuiColorPrimariesBt2020 = 9
+pkg nvenc, const VuiColorPrimariesBt2020 VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesBt470bg = 5
+pkg nvenc, const VuiColorPrimariesBt470bg VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesBt470m = 4
+pkg nvenc, const VuiColorPrimariesBt470m VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesBt709 = 1
+pkg nvenc, const VuiColorPrimariesBt709 VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesFilm = 8
+pkg nvenc, const VuiColorPrimariesFilm VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesJedecP22 = 22
+pkg nvenc, const VuiColorPrimariesJedecP22 VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesReserved = 3
+pkg nvenc, const VuiColorPrimariesReserved VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesSmpte170m = 6
+pkg nvenc, const VuiColorPrimariesSmpte170m VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesSmpte240m = 7
+pkg nvenc, const VuiColorPrimariesSmpte240m VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesSmpte428 = 10
+pkg nvenc, const VuiColorPrimariesSmpte428 VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesSmpte431 = 11
+pkg nvenc, const VuiColorPrimariesSmpte431 VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesSmpte432 = 12
+pkg nvenc, const VuiColorPrimariesSmpte432 VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesUndefined = 0
+pkg nvenc, const VuiColorPrimariesUndefined VuiColorPrimaries
+pkg nvenc, const VuiColorPrimariesUnspecified = 2
+pkg nvenc, const VuiColorPrimariesUnspecified VuiColorPrimaries
+pkg nvenc, const VuiMatrixCoeffsBt2020Cl = 10
+pkg nvenc, const VuiMatrixCoeffsBt2020Cl VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsBt2020Ncl = 9
+pkg nvenc, const VuiMatrixCoeffsBt2020Ncl VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsBt470bg = 5
+pkg nvenc, const VuiMatrixCoeffsBt470bg VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsBt709 = 1
+pkg nvenc, const VuiMatrixCoeffsBt709 VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsFcc = 4
+pkg nvenc, const VuiMatrixCoeffsFcc VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsReserved = 3
+pkg nvenc, const VuiMatrixCoeffsReserved VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsRgb = 0
+pkg nvenc, const VuiMatrixCoeffsRgb VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsSmpte170m = 6
+pkg nvenc, const VuiMatrixCoeffsSmpte170m VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsSmpte2085 = 11
+pkg nvenc, const VuiMatrixCoeffsSmpte2085 VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsSmpte240m = 7
+pkg nvenc, const VuiMatrixCoeffsSmpte240m VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsUnspecified = 2
+pkg nvenc, const VuiMatrixCoeffsUnspecified VuiMatrixCoeffs
+pkg nvenc, const VuiMatrixCoeffsYcgco = 8
+pkg nvenc, const VuiMatrixCoeffsYcgco VuiMatrixCoeffs
+pkg nvenc, const VuiTransferCharacteristicAribStdB67 = 18
+pkg nvenc, const VuiTransferCharacteristicAribStdB67 VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicBt1361Ecg = 12
+pkg nvenc, const VuiTransferCharacteristicBt1361Ecg VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicBt202010 = 14
+pkg nvenc, const VuiTransferCharacteristicBt202010 VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicBt202012 = 15
+pkg nvenc, const VuiTransferCharacteristicBt202012 VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicBt470bg = 5
+pkg nvenc, const VuiTransferCharacteristicBt470bg VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicBt470m = 4
+pkg nvenc, const VuiTransferCharacteristicBt470m VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicBt709 = 1
+pkg nvenc, const VuiTransferCharacteristicBt709 VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicIec6196624 = 11
+pkg nvenc, const VuiTransferCharacteristicIec6196624 VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicLinear = 8
+pkg nvenc, const VuiTransferCharacteristicLinear VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicLog = 9
+pkg nvenc, const VuiTransferCharacteristicLog VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicLogSqrt = 10
+pkg nvenc, const VuiTransferCharacteristicLogSqrt VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicReserved = 3
+pkg nvenc, const VuiTransferCharacteristicReserved VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicSmpte170m = 6
+pkg nvenc, const VuiTransferCharacteristicSmpte170m VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicSmpte2084 = 16
+pkg nvenc, const VuiTransferCharacteristicSmpte2084 VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicSmpte240m = 7
+pkg nvenc, const VuiTransferCharacteristicSmpte240m VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicSmpte428 = 17
+pkg nvenc, const VuiTransferCharacteristicSmpte428 VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicSrgb = 13
+pkg nvenc, const VuiTransferCharacteristicSrgb VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicUndefined = 0
+pkg nvenc, const VuiTransferCharacteristicUndefined VuiTransferCharacteristic
+pkg nvenc, const VuiTransferCharacteristicUnspecified = 2
+pkg nvenc, const VuiTransferCharacteristicUnspecified VuiTransferCharacteristic
+pkg nvenc, const VuiVideoFormatComponent = 0
+pkg nvenc, const VuiVideoFormatComponent VuiVideoFormat
+pkg nvenc, const VuiVideoFormatMac = 4
+pkg nvenc, const VuiVideoFormatMac VuiVideoFormat
+pkg nvenc, const VuiVideoFormatNtsc = 2
+pkg nvenc, const VuiVideoFormatNtsc VuiVideoFormat
+pkg nvenc, const VuiVideoFormatPal = 1
+pkg nvenc, const VuiVideoFormatPal VuiVideoFormat
+pkg nvenc, const VuiVideoFormatSecam = 3
+pkg nvenc, const VuiVideoFormatSecam VuiVideoFormat
+pkg nvenc, const VuiVideoFormatUnspecified = 5
+pkg nvenc, const VuiVideoFormatUnspecified VuiVideoFormat
+pkg nvenc, func Bind(*FunctionList) (*API, error)
+pkg nvenc, func BindFailures() []BindFailure
+pkg nvenc, func Close() error
+pkg nvenc, func CreateInstance(*FunctionList) (Status, error)
+pkg nvenc, func Err(Status) error
+pkg nvenc, func GetMaxSupportedVersion(*uint32) (Status, error)
+pkg nvenc, func Has(string) bool
+pkg nvenc, func Load(string) error
+pkg nvenc, func Loaded() bool
+pkg nvenc, func Path() string
+pkg nvenc, func Symbols() []string
+pkg nvenc, method (*ClockTimestampSet) CntDroppedFrames() uint32
+pkg nvenc, method (*ClockTimestampSet) CountingType() uint32
+pkg nvenc, method (*ClockTimestampSet) DiscontinuityFlag() uint32
+pkg nvenc, method (*ClockTimestampSet) HoursValue() uint32
+pkg nvenc, method (*ClockTimestampSet) MinutesValue() uint32
+pkg nvenc, method (*ClockTimestampSet) NFrames() uint32
+pkg nvenc, method (*ClockTimestampSet) Reserved2() uint32
+pkg nvenc, method (*ClockTimestampSet) SecondsValue() uint32
+pkg nvenc, method (*ClockTimestampSet) SetCntDroppedFrames(uint32)
+pkg nvenc, method (*ClockTimestampSet) SetCountingType(uint32)
+pkg nvenc, method (*ClockTimestampSet) SetDiscontinuityFlag(uint32)
+pkg nvenc, method (*ClockTimestampSet) SetHoursValue(uint32)
+pkg nvenc, method (*ClockTimestampSet) SetMinutesValue(uint32)
+pkg nvenc, method (*ClockTimestampSet) SetNFrames(uint32)
+pkg nvenc, method (*ClockTimestampSet) SetReserved2(uint32)
+pkg nvenc, method (*ClockTimestampSet) SetSecondsValue(uint32)
+pkg nvenc, method (*CodecConfig) Av1Config() *ConfigAV1
+pkg nvenc, method (*CodecConfig) H264Config() *ConfigH264
+pkg nvenc, method (*CodecConfig) H264MeOnlyConfig() *ConfigH264Meonly
+pkg nvenc, method (*CodecConfig) HevcConfig() *ConfigHevc
+pkg nvenc, method (*CodecConfig) HevcMeOnlyConfig() *ConfigHevcMeonly
+pkg nvenc, method (*CodecConfig) Reserved() *[320]uint32
+pkg nvenc, method (*CodecPicParams) Av1PicParams() *PicParamsAV1
+pkg nvenc, method (*CodecPicParams) H264PicParams() *PicParamsH264
+pkg nvenc, method (*CodecPicParams) HevcPicParams() *PicParamsHevc
+pkg nvenc, method (*CodecPicParams) Reserved() *[256]uint32
+pkg nvenc, method (*ConfigAV1) ChromaFormatIDC() uint32
+pkg nvenc, method (*ConfigAV1) DisableSeqHdr() uint32
+pkg nvenc, method (*ConfigAV1) EnableBitstreamPadding() uint32
+pkg nvenc, method (*ConfigAV1) EnableCustomTileConfig() uint32
+pkg nvenc, method (*ConfigAV1) EnableDecoderModelInfo() uint32
+pkg nvenc, method (*ConfigAV1) EnableFilmGrainParams() uint32
+pkg nvenc, method (*ConfigAV1) EnableFrameIdNumbers() uint32
+pkg nvenc, method (*ConfigAV1) EnableIntraRefresh() uint32
+pkg nvenc, method (*ConfigAV1) EnableLTR() uint32
+pkg nvenc, method (*ConfigAV1) EnableTemporalSVC() uint32
+pkg nvenc, method (*ConfigAV1) EnableTimingInfo() uint32
+pkg nvenc, method (*ConfigAV1) OutputAnnexBFormat() uint32
+pkg nvenc, method (*ConfigAV1) OutputMasteringDisplay() uint32
+pkg nvenc, method (*ConfigAV1) OutputMaxCll() uint32
+pkg nvenc, method (*ConfigAV1) RepeatSeqHdr() uint32
+pkg nvenc, method (*ConfigAV1) Reserved() uint32
+pkg nvenc, method (*ConfigAV1) Reserved4() uint32
+pkg nvenc, method (*ConfigAV1) SetChromaFormatIDC(uint32)
+pkg nvenc, method (*ConfigAV1) SetDisableSeqHdr(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableBitstreamPadding(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableCustomTileConfig(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableDecoderModelInfo(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableFilmGrainParams(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableFrameIdNumbers(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableIntraRefresh(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableLTR(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableTemporalSVC(uint32)
+pkg nvenc, method (*ConfigAV1) SetEnableTimingInfo(uint32)
+pkg nvenc, method (*ConfigAV1) SetOutputAnnexBFormat(uint32)
+pkg nvenc, method (*ConfigAV1) SetOutputMasteringDisplay(uint32)
+pkg nvenc, method (*ConfigAV1) SetOutputMaxCll(uint32)
+pkg nvenc, method (*ConfigAV1) SetRepeatSeqHdr(uint32)
+pkg nvenc, method (*ConfigAV1) SetReserved(uint32)
+pkg nvenc, method (*ConfigAV1) SetReserved4(uint32)
+pkg nvenc, method (*ConfigH264) DisableSPSPPS() uint32
+pkg nvenc, method (*ConfigH264) DisableSVCPrefixNalu() uint32
+pkg nvenc, method (*ConfigH264) EnableConstrainedEncoding() uint32
+pkg nvenc, method (*ConfigH264) EnableFillerDataInsertion() uint32
+pkg nvenc, method (*ConfigH264) EnableIntraRefresh() uint32
+pkg nvenc, method (*ConfigH264) EnableLTR() uint32
+pkg nvenc, method (*ConfigH264) EnableScalabilityInfoSEI() uint32
+pkg nvenc, method (*ConfigH264) EnableStereoMVC() uint32
+pkg nvenc, method (*ConfigH264) EnableTemporalSVC() uint32
+pkg nvenc, method (*ConfigH264) EnableTimeCode() uint32
+pkg nvenc, method (*ConfigH264) EnableVFR() uint32
+pkg nvenc, method (*ConfigH264) HierarchicalBFrames() uint32
+pkg nvenc, method (*ConfigH264) HierarchicalPFrames() uint32
+pkg nvenc, method (*ConfigH264) OutputAUD() uint32
+pkg nvenc, method (*ConfigH264) OutputBufferingPeriodSEI() uint32
+pkg nvenc, method (*ConfigH264) OutputFramePackingSEI() uint32
+pkg nvenc, method (*ConfigH264) OutputPictureTimingSEI() uint32
+pkg nvenc, method (*ConfigH264) OutputRecoveryPointSEI() uint32
+pkg nvenc, method (*ConfigH264) QpPrimeYZeroTransformBypassFlag() uint32
+pkg nvenc, method (*ConfigH264) RepeatSPSPPS() uint32
+pkg nvenc, method (*ConfigH264) ReservedBitFields() uint32
+pkg nvenc, method (*ConfigH264) SetDisableSPSPPS(uint32)
+pkg nvenc, method (*ConfigH264) SetDisableSVCPrefixNalu(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableConstrainedEncoding(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableFillerDataInsertion(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableIntraRefresh(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableLTR(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableScalabilityInfoSEI(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableStereoMVC(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableTemporalSVC(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableTimeCode(uint32)
+pkg nvenc, method (*ConfigH264) SetEnableVFR(uint32)
+pkg nvenc, method (*ConfigH264) SetHierarchicalBFrames(uint32)
+pkg nvenc, method (*ConfigH264) SetHierarchicalPFrames(uint32)
+pkg nvenc, method (*ConfigH264) SetOutputAUD(uint32)
+pkg nvenc, method (*ConfigH264) SetOutputBufferingPeriodSEI(uint32)
+pkg nvenc, method (*ConfigH264) SetOutputFramePackingSEI(uint32)
+pkg nvenc, method (*ConfigH264) SetOutputPictureTimingSEI(uint32)
+pkg nvenc, method (*ConfigH264) SetOutputRecoveryPointSEI(uint32)
+pkg nvenc, method (*ConfigH264) SetQpPrimeYZeroTransformBypassFlag(uint32)
+pkg nvenc, method (*ConfigH264) SetRepeatSPSPPS(uint32)
+pkg nvenc, method (*ConfigH264) SetReservedBitFields(uint32)
+pkg nvenc, method (*ConfigH264) SetSingleSliceIntraRefresh(uint32)
+pkg nvenc, method (*ConfigH264) SetUseConstrainedIntraPred(uint32)
+pkg nvenc, method (*ConfigH264) SingleSliceIntraRefresh() uint32
+pkg nvenc, method (*ConfigH264) UseConstrainedIntraPred() uint32
+pkg nvenc, method (*ConfigH264Meonly) BStereoEnable() uint32
+pkg nvenc, method (*ConfigH264Meonly) DisableIntraSearch() uint32
+pkg nvenc, method (*ConfigH264Meonly) DisablePartition16x16() uint32
+pkg nvenc, method (*ConfigH264Meonly) DisablePartition16x8() uint32
+pkg nvenc, method (*ConfigH264Meonly) DisablePartition8x16() uint32
+pkg nvenc, method (*ConfigH264Meonly) DisablePartition8x8() uint32
+pkg nvenc, method (*ConfigH264Meonly) Reserved() uint32
+pkg nvenc, method (*ConfigH264Meonly) SetBStereoEnable(uint32)
+pkg nvenc, method (*ConfigH264Meonly) SetDisableIntraSearch(uint32)
+pkg nvenc, method (*ConfigH264Meonly) SetDisablePartition16x16(uint32)
+pkg nvenc, method (*ConfigH264Meonly) SetDisablePartition16x8(uint32)
+pkg nvenc, method (*ConfigH264Meonly) SetDisablePartition8x16(uint32)
+pkg nvenc, method (*ConfigH264Meonly) SetDisablePartition8x8(uint32)
+pkg nvenc, method (*ConfigH264Meonly) SetReserved(uint32)
+pkg nvenc, method (*ConfigHevc) ChromaFormatIDC() uint32
+pkg nvenc, method (*ConfigHevc) DisableDeblockAcrossSliceBoundary() uint32
+pkg nvenc, method (*ConfigHevc) DisableSPSPPS() uint32
+pkg nvenc, method (*ConfigHevc) EnableAlphaLayerEncoding() uint32
+pkg nvenc, method (*ConfigHevc) EnableConstrainedEncoding() uint32
+pkg nvenc, method (*ConfigHevc) EnableFillerDataInsertion() uint32
+pkg nvenc, method (*ConfigHevc) EnableIntraRefresh() uint32
+pkg nvenc, method (*ConfigHevc) EnableLTR() uint32
+pkg nvenc, method (*ConfigHevc) EnableMVHEVC() uint32
+pkg nvenc, method (*ConfigHevc) EnableTemporalSVC() uint32
+pkg nvenc, method (*ConfigHevc) OutputAUD() uint32
+pkg nvenc, method (*ConfigHevc) OutputBufferingPeriodSEI() uint32
+pkg nvenc, method (*ConfigHevc) OutputHevc3DReferenceDisplayInfo() uint32
+pkg nvenc, method (*ConfigHevc) OutputMasteringDisplay() uint32
+pkg nvenc, method (*ConfigHevc) OutputMaxCll() uint32
+pkg nvenc, method (*ConfigHevc) OutputPictureTimingSEI() uint32
+pkg nvenc, method (*ConfigHevc) OutputRecoveryPointSEI() uint32
+pkg nvenc, method (*ConfigHevc) OutputTimeCodeSEI() uint32
+pkg nvenc, method (*ConfigHevc) RepeatSPSPPS() uint32
+pkg nvenc, method (*ConfigHevc) Reserved() uint32
+pkg nvenc, method (*ConfigHevc) Reserved3() uint32
+pkg nvenc, method (*ConfigHevc) SetChromaFormatIDC(uint32)
+pkg nvenc, method (*ConfigHevc) SetDisableDeblockAcrossSliceBoundary(uint32)
+pkg nvenc, method (*ConfigHevc) SetDisableSPSPPS(uint32)
+pkg nvenc, method (*ConfigHevc) SetEnableAlphaLayerEncoding(uint32)
+pkg nvenc, method (*ConfigHevc) SetEnableConstrainedEncoding(uint32)
+pkg nvenc, method (*ConfigHevc) SetEnableFillerDataInsertion(uint32)
+pkg nvenc, method (*ConfigHevc) SetEnableIntraRefresh(uint32)
+pkg nvenc, method (*ConfigHevc) SetEnableLTR(uint32)
+pkg nvenc, method (*ConfigHevc) SetEnableMVHEVC(uint32)
+pkg nvenc, method (*ConfigHevc) SetEnableTemporalSVC(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputAUD(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputBufferingPeriodSEI(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputHevc3DReferenceDisplayInfo(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputMasteringDisplay(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputMaxCll(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputPictureTimingSEI(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputRecoveryPointSEI(uint32)
+pkg nvenc, method (*ConfigHevc) SetOutputTimeCodeSEI(uint32)
+pkg nvenc, method (*ConfigHevc) SetRepeatSPSPPS(uint32)
+pkg nvenc, method (*ConfigHevc) SetReserved(uint32)
+pkg nvenc, method (*ConfigHevc) SetReserved3(uint32)
+pkg nvenc, method (*ConfigHevc) SetSingleSliceIntraRefresh(uint32)
+pkg nvenc, method (*ConfigHevc) SetUseConstrainedIntraPred(uint32)
+pkg nvenc, method (*ConfigHevc) SingleSliceIntraRefresh() uint32
+pkg nvenc, method (*ConfigHevc) UseConstrainedIntraPred() uint32
+pkg nvenc, method (*ExternalMeHint) Dir() int32
+pkg nvenc, method (*ExternalMeHint) LastOfMB() int32
+pkg nvenc, method (*ExternalMeHint) LastofPart() int32
+pkg nvenc, method (*ExternalMeHint) Mvx() int32
+pkg nvenc, method (*ExternalMeHint) Mvy() int32
+pkg nvenc, method (*ExternalMeHint) PartType() int32
+pkg nvenc, method (*ExternalMeHint) Refidx() int32
+pkg nvenc, method (*ExternalMeHint) SetDir(int32)
+pkg nvenc, method (*ExternalMeHint) SetLastOfMB(int32)
+pkg nvenc, method (*ExternalMeHint) SetLastofPart(int32)
+pkg nvenc, method (*ExternalMeHint) SetMvx(int32)
+pkg nvenc, method (*ExternalMeHint) SetMvy(int32)
+pkg nvenc, method (*ExternalMeHint) SetPartType(int32)
+pkg nvenc, method (*ExternalMeHint) SetRefidx(int32)
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) NumCandsPerBlk16x16() uint32
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) NumCandsPerBlk16x8() uint32
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) NumCandsPerBlk8x16() uint32
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) NumCandsPerBlk8x8() uint32
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) NumCandsPerSb() uint32
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) Reserved() uint32
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) SetNumCandsPerBlk16x16(uint32)
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) SetNumCandsPerBlk16x8(uint32)
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) SetNumCandsPerBlk8x16(uint32)
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) SetNumCandsPerBlk8x8(uint32)
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) SetNumCandsPerSb(uint32)
+pkg nvenc, method (*ExternalMeHintCountsPerBlocktype) SetReserved(uint32)
+pkg nvenc, method (*ExternalMeSbHint) Bi() int32
+pkg nvenc, method (*ExternalMeSbHint) CuSize() int32
+pkg nvenc, method (*ExternalMeSbHint) Direction() int32
+pkg nvenc, method (*ExternalMeSbHint) LastOfCu() int32
+pkg nvenc, method (*ExternalMeSbHint) LastOfSb() int32
+pkg nvenc, method (*ExternalMeSbHint) Mvx() int32
+pkg nvenc, method (*ExternalMeSbHint) Mvy() int32
+pkg nvenc, method (*ExternalMeSbHint) PartitionType() int32
+pkg nvenc, method (*ExternalMeSbHint) Refidx() int32
+pkg nvenc, method (*ExternalMeSbHint) Reserved0() int32
+pkg nvenc, method (*ExternalMeSbHint) Reserved1() int32
+pkg nvenc, method (*ExternalMeSbHint) SetBi(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetCuSize(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetDirection(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetLastOfCu(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetLastOfSb(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetMvx(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetMvy(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetPartitionType(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetRefidx(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetReserved0(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetReserved1(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetX8(int32)
+pkg nvenc, method (*ExternalMeSbHint) SetY8(int32)
+pkg nvenc, method (*ExternalMeSbHint) X8() int32
+pkg nvenc, method (*ExternalMeSbHint) Y8() int32
+pkg nvenc, method (*FencePointD3d12) BSignal() uint32
+pkg nvenc, method (*FencePointD3d12) BWait() uint32
+pkg nvenc, method (*FencePointD3d12) ReservedBitField() uint32
+pkg nvenc, method (*FencePointD3d12) SetBSignal(uint32)
+pkg nvenc, method (*FencePointD3d12) SetBWait(uint32)
+pkg nvenc, method (*FencePointD3d12) SetReservedBitField(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) ApplyGrain() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) ArCoeffLag() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) ArCoeffShiftMinus6() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) ChromaScalingFromLuma() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) ClipToRestrictedRange() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) GrainScaleShift() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) GrainScalingMinus8() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) NumCbPoints() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) NumCrPoints() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) NumYPoints() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) OverlapFlag() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) Reserved1() uint32
+pkg nvenc, method (*FilmGrainParamsAV1) SetApplyGrain(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetArCoeffLag(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetArCoeffShiftMinus6(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetChromaScalingFromLuma(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetClipToRestrictedRange(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetGrainScaleShift(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetGrainScalingMinus8(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetNumCbPoints(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetNumCrPoints(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetNumYPoints(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetOverlapFlag(uint32)
+pkg nvenc, method (*FilmGrainParamsAV1) SetReserved1(uint32)
+pkg nvenc, method (*Hevc3DReferenceDisplayInfo) RefViewingDistanceFlag() uint32
+pkg nvenc, method (*Hevc3DReferenceDisplayInfo) Reserved() uint32
+pkg nvenc, method (*Hevc3DReferenceDisplayInfo) SetRefViewingDistanceFlag(uint32)
+pkg nvenc, method (*Hevc3DReferenceDisplayInfo) SetReserved(uint32)
+pkg nvenc, method (*Hevc3DReferenceDisplayInfo) SetThreeDimensionalReferenceDisplaysExtensionFlag(uint32)
+pkg nvenc, method (*Hevc3DReferenceDisplayInfo) ThreeDimensionalReferenceDisplaysExtensionFlag() uint32
+pkg nvenc, method (*InitializeParams) EnableExternalMEHints() uint32
+pkg nvenc, method (*InitializeParams) EnableMEOnlyMode() uint32
+pkg nvenc, method (*InitializeParams) EnableOutputInVidmem() uint32
+pkg nvenc, method (*InitializeParams) EnableOutputStats() uint32
+pkg nvenc, method (*InitializeParams) EnableReconFrameOutput() uint32
+pkg nvenc, method (*InitializeParams) EnableSubFrameWrite() uint32
+pkg nvenc, method (*InitializeParams) EnableUniDirectionalB() uint32
+pkg nvenc, method (*InitializeParams) EnableWeightedPrediction() uint32
+pkg nvenc, method (*InitializeParams) ReportSliceOffsets() uint32
+pkg nvenc, method (*InitializeParams) ReservedBitFields() uint32
+pkg nvenc, method (*InitializeParams) SetEnableExternalMEHints(uint32)
+pkg nvenc, method (*InitializeParams) SetEnableMEOnlyMode(uint32)
+pkg nvenc, method (*InitializeParams) SetEnableOutputInVidmem(uint32)
+pkg nvenc, method (*InitializeParams) SetEnableOutputStats(uint32)
+pkg nvenc, method (*InitializeParams) SetEnableReconFrameOutput(uint32)
+pkg nvenc, method (*InitializeParams) SetEnableSubFrameWrite(uint32)
+pkg nvenc, method (*InitializeParams) SetEnableUniDirectionalB(uint32)
+pkg nvenc, method (*InitializeParams) SetEnableWeightedPrediction(uint32)
+pkg nvenc, method (*InitializeParams) SetReportSliceOffsets(uint32)
+pkg nvenc, method (*InitializeParams) SetReservedBitFields(uint32)
+pkg nvenc, method (*InitializeParams) SetSplitEncodeMode(uint32)
+pkg nvenc, method (*InitializeParams) SplitEncodeMode() uint32
+pkg nvenc, method (*LibraryConflictError) Error() string
+pkg nvenc, method (*LockBitstream) DoNotWait() uint32
+pkg nvenc, method (*LockBitstream) GetRCStats() uint32
+pkg nvenc, method (*LockBitstream) LtrFrame() uint32
+pkg nvenc, method (*LockBitstream) ReservedBitFields() uint32
+pkg nvenc, method (*LockBitstream) SetDoNotWait(uint32)
+pkg nvenc, method (*LockBitstream) SetGetRCStats(uint32)
+pkg nvenc, method (*LockBitstream) SetLtrFrame(uint32)
+pkg nvenc, method (*LockBitstream) SetReservedBitFields(uint32)
+pkg nvenc, method (*LockInputBuffer) DoNotWait() uint32
+pkg nvenc, method (*LockInputBuffer) ReservedBitFields() uint32
+pkg nvenc, method (*LockInputBuffer) SetDoNotWait(uint32)
+pkg nvenc, method (*LockInputBuffer) SetReservedBitFields(uint32)
+pkg nvenc, method (*PicParamsAV1) Arf2FrameFlag() uint32
+pkg nvenc, method (*PicParamsAV1) ArfFrameFlag() uint32
+pkg nvenc, method (*PicParamsAV1) BwdFrameFlag() uint32
+pkg nvenc, method (*PicParamsAV1) EnableCustomTileConfig() uint32
+pkg nvenc, method (*PicParamsAV1) ErrorResilientModeFlag() uint32
+pkg nvenc, method (*PicParamsAV1) FilmGrainParamsUpdate() uint32
+pkg nvenc, method (*PicParamsAV1) GoldenFrameFlag() uint32
+pkg nvenc, method (*PicParamsAV1) LtrMarkFrame() uint32
+pkg nvenc, method (*PicParamsAV1) LtrUseFrames() uint32
+pkg nvenc, method (*PicParamsAV1) OverlayFrameFlag() uint32
+pkg nvenc, method (*PicParamsAV1) ReservedBitFields() uint32
+pkg nvenc, method (*PicParamsAV1) SetArf2FrameFlag(uint32)
+pkg nvenc, method (*PicParamsAV1) SetArfFrameFlag(uint32)
+pkg nvenc, method (*PicParamsAV1) SetBwdFrameFlag(uint32)
+pkg nvenc, method (*PicParamsAV1) SetEnableCustomTileConfig(uint32)
+pkg nvenc, method (*PicParamsAV1) SetErrorResilientModeFlag(uint32)
+pkg nvenc, method (*PicParamsAV1) SetFilmGrainParamsUpdate(uint32)
+pkg nvenc, method (*PicParamsAV1) SetGoldenFrameFlag(uint32)
+pkg nvenc, method (*PicParamsAV1) SetLtrMarkFrame(uint32)
+pkg nvenc, method (*PicParamsAV1) SetLtrUseFrames(uint32)
+pkg nvenc, method (*PicParamsAV1) SetOverlayFrameFlag(uint32)
+pkg nvenc, method (*PicParamsAV1) SetReservedBitFields(uint32)
+pkg nvenc, method (*PicParamsAV1) SetShowExistingFrameFlag(uint32)
+pkg nvenc, method (*PicParamsAV1) SetTemporalConfigUpdate(uint32)
+pkg nvenc, method (*PicParamsAV1) SetTileConfigUpdate(uint32)
+pkg nvenc, method (*PicParamsAV1) ShowExistingFrameFlag() uint32
+pkg nvenc, method (*PicParamsAV1) TemporalConfigUpdate() uint32
+pkg nvenc, method (*PicParamsAV1) TileConfigUpdate() uint32
+pkg nvenc, method (*PicParamsH264) ConstrainedFrame() uint32
+pkg nvenc, method (*PicParamsH264) LtrMarkFrame() uint32
+pkg nvenc, method (*PicParamsH264) LtrUseFrames() uint32
+pkg nvenc, method (*PicParamsH264) ReservedBitFields() uint32
+pkg nvenc, method (*PicParamsH264) SetConstrainedFrame(uint32)
+pkg nvenc, method (*PicParamsH264) SetLtrMarkFrame(uint32)
+pkg nvenc, method (*PicParamsH264) SetLtrUseFrames(uint32)
+pkg nvenc, method (*PicParamsH264) SetReservedBitFields(uint32)
+pkg nvenc, method (*PicParamsH264) SetSliceModeDataUpdate(uint32)
+pkg nvenc, method (*PicParamsH264) SliceModeDataUpdate() uint32
+pkg nvenc, method (*PicParamsH264Ext) MvcPicParams() *PicParamsMvc
+pkg nvenc, method (*PicParamsH264Ext) Reserved1() *[32]uint32
+pkg nvenc, method (*PicParamsHevc) ConstrainedFrame() uint32
+pkg nvenc, method (*PicParamsHevc) LtrMarkFrame() uint32
+pkg nvenc, method (*PicParamsHevc) LtrUseFrames() uint32
+pkg nvenc, method (*PicParamsHevc) ReservedBitFields() uint32
+pkg nvenc, method (*PicParamsHevc) SetConstrainedFrame(uint32)
+pkg nvenc, method (*PicParamsHevc) SetLtrMarkFrame(uint32)
+pkg nvenc, method (*PicParamsHevc) SetLtrUseFrames(uint32)
+pkg nvenc, method (*PicParamsHevc) SetReservedBitFields(uint32)
+pkg nvenc, method (*PicParamsHevc) SetSliceModeDataUpdate(uint32)
+pkg nvenc, method (*PicParamsHevc) SetTemporalConfigUpdate(uint32)
+pkg nvenc, method (*PicParamsHevc) SliceModeDataUpdate() uint32
+pkg nvenc, method (*PicParamsHevc) TemporalConfigUpdate() uint32
+pkg nvenc, method (*RcParams) AqStrength() uint32
+pkg nvenc, method (*RcParams) DisableBadapt() uint32
+pkg nvenc, method (*RcParams) DisableIadapt() uint32
+pkg nvenc, method (*RcParams) EnableAQ() uint32
+pkg nvenc, method (*RcParams) EnableExtLookahead() uint32
+pkg nvenc, method (*RcParams) EnableInitialRCQP() uint32
+pkg nvenc, method (*RcParams) EnableLookahead() uint32
+pkg nvenc, method (*RcParams) EnableMaxQP() uint32
+pkg nvenc, method (*RcParams) EnableMinQP() uint32
+pkg nvenc, method (*RcParams) EnableNonRefP() uint32
+pkg nvenc, method (*RcParams) EnableTemporalAQ() uint32
+pkg nvenc, method (*RcParams) ReservedBitField1() uint32
+pkg nvenc, method (*RcParams) ReservedBitFields() uint32
+pkg nvenc, method (*RcParams) SetAqStrength(uint32)
+pkg nvenc, method (*RcParams) SetDisableBadapt(uint32)
+pkg nvenc, method (*RcParams) SetDisableIadapt(uint32)
+pkg nvenc, method (*RcParams) SetEnableAQ(uint32)
+pkg nvenc, method (*RcParams) SetEnableExtLookahead(uint32)
+pkg nvenc, method (*RcParams) SetEnableInitialRCQP(uint32)
+pkg nvenc, method (*RcParams) SetEnableLookahead(uint32)
+pkg nvenc, method (*RcParams) SetEnableMaxQP(uint32)
+pkg nvenc, method (*RcParams) SetEnableMinQP(uint32)
+pkg nvenc, method (*RcParams) SetEnableNonRefP(uint32)
+pkg nvenc, method (*RcParams) SetEnableTemporalAQ(uint32)
+pkg nvenc, method (*RcParams) SetReservedBitField1(uint32)
+pkg nvenc, method (*RcParams) SetReservedBitFields(uint32)
+pkg nvenc, method (*RcParams) SetStrictGOPTarget(uint32)
+pkg nvenc, method (*RcParams) SetZeroReorderDelay(uint32)
+pkg nvenc, method (*RcParams) StrictGOPTarget() uint32
+pkg nvenc, method (*RcParams) ZeroReorderDelay() uint32
+pkg nvenc, method (*ReconfigureParams) ForceIDR() uint32
+pkg nvenc, method (*ReconfigureParams) Reserved1() uint32
+pkg nvenc, method (*ReconfigureParams) ResetEncoder() uint32
+pkg nvenc, method (*ReconfigureParams) SetForceIDR(uint32)
+pkg nvenc, method (*ReconfigureParams) SetReserved1(uint32)
+pkg nvenc, method (*ReconfigureParams) SetResetEncoder(uint32)
+pkg nvenc, method (*Stat) LtrFrame() uint32
+pkg nvenc, method (*Stat) ReservedBitFields() uint32
+pkg nvenc, method (*Stat) SetLtrFrame(uint32)
+pkg nvenc, method (*Stat) SetReservedBitFields(uint32)
+pkg nvenc, method (*SymbolError) Error() string
+pkg nvenc, method (*SymbolError) Unwrap() error
+pkg nvenc, method (*VersionError) Error() string
+pkg nvenc, method (AV1PartSize) String() string
+pkg nvenc, method (BframeRefMode) String() string
+pkg nvenc, method (BitDepth) String() string
+pkg nvenc, method (BufferFormat) String() string
+pkg nvenc, method (BufferUsage) String() string
+pkg nvenc, method (Caps) String() string
+pkg nvenc, method (DeviceType) String() string
+pkg nvenc, method (DisplayPicStruct) String() string
+pkg nvenc, method (EmphasisMapLevel) String() string
+pkg nvenc, method (H264AdaptiveTransformMode) String() string
+pkg nvenc, method (H264BdirectMode) String() string
+pkg nvenc, method (H264EntropyCodingMode) String() string
+pkg nvenc, method (H264FmoMode) String() string
+pkg nvenc, method (HevcCusize) String() string
+pkg nvenc, method (InputResourceType) String() string
+pkg nvenc, method (Level) String() string
+pkg nvenc, method (LookaheadLevel) String() string
+pkg nvenc, method (MemoryHeap) String() string
+pkg nvenc, method (MultiPass) String() string
+pkg nvenc, method (MvPrecision) String() string
+pkg nvenc, method (NumRefFrames) String() string
+pkg nvenc, method (OutputStatsLevel) String() string
+pkg nvenc, method (ParamsFrameFieldMode) String() string
+pkg nvenc, method (ParamsRcMode) String() string
+pkg nvenc, method (PicFlags) String() string
+pkg nvenc, method (PicStruct) String() string
+pkg nvenc, method (PicType) String() string
+pkg nvenc, method (QpMapMode) String() string
+pkg nvenc, method (SplitEncodeMode) String() string
+pkg nvenc, method (StateRestoreType) String() string
+pkg nvenc, method (Status) Error() string
+pkg nvenc, method (Status) String() string
+pkg nvenc, method (StereoPackingMode) String() string
+pkg nvenc, method (TemporalFilterLevel) String() string
+pkg nvenc, method (TuningInfo) String() string
+pkg nvenc, method (VuiColorPrimaries) String() string
+pkg nvenc, method (VuiMatrixCoeffs) String() string
+pkg nvenc, method (VuiTransferCharacteristic) String() string
+pkg nvenc, method (VuiVideoFormat) String() string
+pkg nvenc, type API struct
+pkg nvenc, type API struct, NvEncCreateBitstreamBuffer func(unsafe.Pointer, *CreateBitstreamBuffer) Status
+pkg nvenc, type API struct, NvEncCreateInputBuffer func(unsafe.Pointer, *CreateInputBuffer) Status
+pkg nvenc, type API struct, NvEncCreateMVBuffer func(unsafe.Pointer, *CreateMvBuffer) Status
+pkg nvenc, type API struct, NvEncDestroyBitstreamBuffer func(unsafe.Pointer, uintptr) Status
+pkg nvenc, type API struct, NvEncDestroyEncoder func(unsafe.Pointer) Status
+pkg nvenc, type API struct, NvEncDestroyInputBuffer func(unsafe.Pointer, uintptr) Status
+pkg nvenc, type API struct, NvEncDestroyMVBuffer func(unsafe.Pointer, uintptr) Status
+pkg nvenc, type API struct, NvEncEncodePicture func(unsafe.Pointer, *PicParams) Status
+pkg nvenc, type API struct, NvEncGetEncodeCaps func(unsafe.Pointer, GUID, *CapsParam, *int32) Status
+pkg nvenc, type API struct, NvEncGetEncodeGUIDCount func(unsafe.Pointer, *uint32) Status
+pkg nvenc, type API struct, NvEncGetEncodeGUIDs func(unsafe.Pointer, *GUID, uint32, *uint32) Status
+pkg nvenc, type API struct, NvEncGetEncodePresetConfig func(unsafe.Pointer, GUID, GUID, *PresetConfig) Status
+pkg nvenc, type API struct, NvEncGetEncodePresetConfigEx func(unsafe.Pointer, GUID, GUID, TuningInfo, *PresetConfig) Status
+pkg nvenc, type API struct, NvEncGetEncodePresetCount func(unsafe.Pointer, GUID, *uint32) Status
+pkg nvenc, type API struct, NvEncGetEncodePresetGUIDs func(unsafe.Pointer, GUID, *GUID, uint32, *uint32) Status
+pkg nvenc, type API struct, NvEncGetEncodeProfileGUIDCount func(unsafe.Pointer, GUID, *uint32) Status
+pkg nvenc, type API struct, NvEncGetEncodeProfileGUIDs func(unsafe.Pointer, GUID, *GUID, uint32, *uint32) Status
+pkg nvenc, type API struct, NvEncGetEncodeStats func(unsafe.Pointer, *Stat) Status
+pkg nvenc, type API struct, NvEncGetInputFormatCount func(unsafe.Pointer, GUID, *uint32) Status
+pkg nvenc, type API struct, NvEncGetInputFormats func(unsafe.Pointer, GUID, *BufferFormat, uint32, *uint32) Status
+pkg nvenc, type API struct, NvEncGetLastErrorString func(unsafe.Pointer) unsafe.Pointer
+pkg nvenc, type API struct, NvEncGetSequenceParamEx func(unsafe.Pointer, *InitializeParams, *SequenceParamPayload) Status
+pkg nvenc, type API struct, NvEncGetSequenceParams func(unsafe.Pointer, *SequenceParamPayload) Status
+pkg nvenc, type API struct, NvEncInitializeEncoder func(unsafe.Pointer, *InitializeParams) Status
+pkg nvenc, type API struct, NvEncInvalidateRefFrames func(unsafe.Pointer, uint64) Status
+pkg nvenc, type API struct, NvEncLockBitstream func(unsafe.Pointer, *LockBitstream) Status
+pkg nvenc, type API struct, NvEncLockInputBuffer func(unsafe.Pointer, *LockInputBuffer) Status
+pkg nvenc, type API struct, NvEncLookaheadPicture func(unsafe.Pointer, *LookaheadPicParams) Status
+pkg nvenc, type API struct, NvEncMapInputResource func(unsafe.Pointer, *MapInputResource) Status
+pkg nvenc, type API struct, NvEncOpenEncodeSession func(unsafe.Pointer, uint32, *unsafe.Pointer) Status
+pkg nvenc, type API struct, NvEncOpenEncodeSessionEx func(*OpenEncodeSessionExParams, *unsafe.Pointer) Status
+pkg nvenc, type API struct, NvEncReconfigureEncoder func(unsafe.Pointer, *ReconfigureParams) Status
+pkg nvenc, type API struct, NvEncRegisterAsyncEvent func(unsafe.Pointer, *EventParams) Status
+pkg nvenc, type API struct, NvEncRegisterResource func(unsafe.Pointer, *RegisterResource) Status
+pkg nvenc, type API struct, NvEncRestoreEncoderState func(unsafe.Pointer, *RestoreEncoderStateParams) Status
+pkg nvenc, type API struct, NvEncRunMotionEstimationOnly func(unsafe.Pointer, *MeonlyParams) Status
+pkg nvenc, type API struct, NvEncSetIOCudaStreams func(unsafe.Pointer, uintptr, uintptr) Status
+pkg nvenc, type API struct, NvEncUnlockBitstream func(unsafe.Pointer, uintptr) Status
+pkg nvenc, type API struct, NvEncUnlockInputBuffer func(unsafe.Pointer, uintptr) Status
+pkg nvenc, type API struct, NvEncUnmapInputResource func(unsafe.Pointer, uintptr) Status
+pkg nvenc, type API struct, NvEncUnregisterAsyncEvent func(unsafe.Pointer, *EventParams) Status
+pkg nvenc, type API struct, NvEncUnregisterResource func(unsafe.Pointer, uintptr) Status
+pkg nvenc, type AV1PartSize int32
+pkg nvenc, type BframeRefMode int32
+pkg nvenc, type BindFailure struct
+pkg nvenc, type BindFailure struct, Err error
+pkg nvenc, type BindFailure struct, Symbol string
+pkg nvenc, type BitDepth int32
+pkg nvenc, type BufferFormat int32
+pkg nvenc, type BufferUsage int32
+pkg nvenc, type Caps int32
+pkg nvenc, type CapsParam struct
+pkg nvenc, type CapsParam struct, CapsToQuery Caps
+pkg nvenc, type CapsParam struct, Reserved [62]uint32
+pkg nvenc, type CapsParam struct, Version uint32
+pkg nvenc, type ChromaPoints struct
+pkg nvenc, type ChromaPoints struct, X uint16
+pkg nvenc, type ChromaPoints struct, Y uint16
+pkg nvenc, type ClockTimestampSet struct
+pkg nvenc, type ClockTimestampSet struct, TimeOffset uint32
+pkg nvenc, type CodecConfig struct
+pkg nvenc, type CodecConfig struct, Raw [1792]uint8
+pkg nvenc, type CodecPicParams struct
+pkg nvenc, type CodecPicParams struct, Raw [1544]uint8
+pkg nvenc, type Config struct
+pkg nvenc, type Config struct, EncodeCodecConfig CodecConfig
+pkg nvenc, type Config struct, FrameFieldMode ParamsFrameFieldMode
+pkg nvenc, type Config struct, FrameIntervalP int32
+pkg nvenc, type Config struct, GopLength uint32
+pkg nvenc, type Config struct, MonoChromeEncoding uint32
+pkg nvenc, type Config struct, MvPrecision MvPrecision
+pkg nvenc, type Config struct, ProfileGUID GUID
+pkg nvenc, type Config struct, RcParams RcParams
+pkg nvenc, type Config struct, Reserved [278]uint32
+pkg nvenc, type Config struct, Reserved2 [64]uintptr
+pkg nvenc, type Config struct, Version uint32
+pkg nvenc, type ConfigAV1 struct
+pkg nvenc, type ConfigAV1 struct, ChromaSamplePosition uint32
+pkg nvenc, type ConfigAV1 struct, ColorPrimaries VuiColorPrimaries
+pkg nvenc, type ConfigAV1 struct, ColorRange uint32
+pkg nvenc, type ConfigAV1 struct, FilmGrainParams uintptr
+pkg nvenc, type ConfigAV1 struct, IdrPeriod uint32
+pkg nvenc, type ConfigAV1 struct, InputBitDepth BitDepth
+pkg nvenc, type ConfigAV1 struct, IntraRefreshCnt uint32
+pkg nvenc, type ConfigAV1 struct, IntraRefreshPeriod uint32
+pkg nvenc, type ConfigAV1 struct, Level uint32
+pkg nvenc, type ConfigAV1 struct, LtrNumFrames uint32
+pkg nvenc, type ConfigAV1 struct, MatrixCoefficients VuiMatrixCoeffs
+pkg nvenc, type ConfigAV1 struct, MaxNumRefFramesInDPB uint32
+pkg nvenc, type ConfigAV1 struct, MaxPartSize AV1PartSize
+pkg nvenc, type ConfigAV1 struct, MaxTemporalLayersMinus1 uint32
+pkg nvenc, type ConfigAV1 struct, MinPartSize AV1PartSize
+pkg nvenc, type ConfigAV1 struct, NumBwdRefs NumRefFrames
+pkg nvenc, type ConfigAV1 struct, NumFwdRefs NumRefFrames
+pkg nvenc, type ConfigAV1 struct, NumTemporalLayers uint32
+pkg nvenc, type ConfigAV1 struct, NumTileColumns uint32
+pkg nvenc, type ConfigAV1 struct, NumTileRows uint32
+pkg nvenc, type ConfigAV1 struct, OutputBitDepth BitDepth
+pkg nvenc, type ConfigAV1 struct, Reserved1 [230]uint32
+pkg nvenc, type ConfigAV1 struct, Reserved2 uint32
+pkg nvenc, type ConfigAV1 struct, Reserved3 [62]uintptr
+pkg nvenc, type ConfigAV1 struct, TfLevel TemporalFilterLevel
+pkg nvenc, type ConfigAV1 struct, Tier uint32
+pkg nvenc, type ConfigAV1 struct, TileHeights uintptr
+pkg nvenc, type ConfigAV1 struct, TileWidths uintptr
+pkg nvenc, type ConfigAV1 struct, TransferCharacteristics VuiTransferCharacteristic
+pkg nvenc, type ConfigAV1 struct, UseBFramesAsRef BframeRefMode
+pkg nvenc, type ConfigH264 struct
+pkg nvenc, type ConfigH264 struct, AdaptiveTransformMode H264AdaptiveTransformMode
+pkg nvenc, type ConfigH264 struct, BdirectMode H264BdirectMode
+pkg nvenc, type ConfigH264 struct, ChromaFormatIDC uint32
+pkg nvenc, type ConfigH264 struct, DisableDeblockingFilterIDC uint32
+pkg nvenc, type ConfigH264 struct, EntropyCodingMode H264EntropyCodingMode
+pkg nvenc, type ConfigH264 struct, FmoMode H264FmoMode
+pkg nvenc, type ConfigH264 struct, H264VUIParameters ConfigH264VuiParameters
+pkg nvenc, type ConfigH264 struct, IdrPeriod uint32
+pkg nvenc, type ConfigH264 struct, InputBitDepth BitDepth
+pkg nvenc, type ConfigH264 struct, IntraRefreshCnt uint32
+pkg nvenc, type ConfigH264 struct, IntraRefreshPeriod uint32
+pkg nvenc, type ConfigH264 struct, Level uint32
+pkg nvenc, type ConfigH264 struct, LtrNumFrames uint32
+pkg nvenc, type ConfigH264 struct, LtrTrustMode uint32
+pkg nvenc, type ConfigH264 struct, MaxNumRefFrames uint32
+pkg nvenc, type ConfigH264 struct, MaxTemporalLayers uint32
+pkg nvenc, type ConfigH264 struct, NumRefL0 NumRefFrames
+pkg nvenc, type ConfigH264 struct, NumRefL1 NumRefFrames
+pkg nvenc, type ConfigH264 struct, NumTemporalLayers uint32
+pkg nvenc, type ConfigH264 struct, OutputBitDepth BitDepth
+pkg nvenc, type ConfigH264 struct, PpsId uint32
+pkg nvenc, type ConfigH264 struct, Reserved1 [264]uint32
+pkg nvenc, type ConfigH264 struct, Reserved2 [64]uintptr
+pkg nvenc, type ConfigH264 struct, SeparateColourPlaneFlag uint32
+pkg nvenc, type ConfigH264 struct, SliceMode uint32
+pkg nvenc, type ConfigH264 struct, SliceModeData uint32
+pkg nvenc, type ConfigH264 struct, SpsId uint32
+pkg nvenc, type ConfigH264 struct, StereoMode StereoPackingMode
+pkg nvenc, type ConfigH264 struct, TfLevel TemporalFilterLevel
+pkg nvenc, type ConfigH264 struct, UseBFramesAsRef BframeRefMode
+pkg nvenc, type ConfigH264Meonly struct
+pkg nvenc, type ConfigH264Meonly struct, Reserved1 [255]uint32
+pkg nvenc, type ConfigH264Meonly struct, Reserved2 [64]uintptr
+pkg nvenc, type ConfigH264VuiParameters struct
+pkg nvenc, type ConfigH264VuiParameters struct, BitstreamRestrictionFlag uint32
+pkg nvenc, type ConfigH264VuiParameters struct, ChromaSampleLocationBot uint32
+pkg nvenc, type ConfigH264VuiParameters struct, ChromaSampleLocationFlag uint32
+pkg nvenc, type ConfigH264VuiParameters struct, ChromaSampleLocationTop uint32
+pkg nvenc, type ConfigH264VuiParameters struct, ColourDescriptionPresentFlag uint32
+pkg nvenc, type ConfigH264VuiParameters struct, ColourMatrix VuiMatrixCoeffs
+pkg nvenc, type ConfigH264VuiParameters struct, ColourPrimaries VuiColorPrimaries
+pkg nvenc, type ConfigH264VuiParameters struct, NumUnitInTicks uint32
+pkg nvenc, type ConfigH264VuiParameters struct, OverscanInfo uint32
+pkg nvenc, type ConfigH264VuiParameters struct, OverscanInfoPresentFlag uint32
+pkg nvenc, type ConfigH264VuiParameters struct, Reserved [12]uint32
+pkg nvenc, type ConfigH264VuiParameters struct, TimeScale uint32
+pkg nvenc, type ConfigH264VuiParameters struct, TimingInfoPresentFlag uint32
+pkg nvenc, type ConfigH264VuiParameters struct, TransferCharacteristics VuiTransferCharacteristic
+pkg nvenc, type ConfigH264VuiParameters struct, VideoFormat VuiVideoFormat
+pkg nvenc, type ConfigH264VuiParameters struct, VideoFullRangeFlag uint32
+pkg nvenc, type ConfigH264VuiParameters struct, VideoSignalTypePresentFlag uint32
+pkg nvenc, type ConfigHevc struct
+pkg nvenc, type ConfigHevc struct, DisableDeblockingFilterIDC uint32
+pkg nvenc, type ConfigHevc struct, HevcVUIParameters ConfigH264VuiParameters
+pkg nvenc, type ConfigHevc struct, IdrPeriod uint32
+pkg nvenc, type ConfigHevc struct, InputBitDepth BitDepth
+pkg nvenc, type ConfigHevc struct, IntraRefreshCnt uint32
+pkg nvenc, type ConfigHevc struct, IntraRefreshPeriod uint32
+pkg nvenc, type ConfigHevc struct, Level uint32
+pkg nvenc, type ConfigHevc struct, LtrNumFrames uint32
+pkg nvenc, type ConfigHevc struct, LtrTrustMode uint32
+pkg nvenc, type ConfigHevc struct, MaxCUSize HevcCusize
+pkg nvenc, type ConfigHevc struct, MaxNumRefFramesInDPB uint32
+pkg nvenc, type ConfigHevc struct, MaxTemporalLayersMinus1 uint32
+pkg nvenc, type ConfigHevc struct, MinCUSize HevcCusize
+pkg nvenc, type ConfigHevc struct, NumRefL0 NumRefFrames
+pkg nvenc, type ConfigHevc struct, NumRefL1 NumRefFrames
+pkg nvenc, type ConfigHevc struct, NumTemporalLayers uint32
+pkg nvenc, type ConfigHevc struct, NumViews uint32
+pkg nvenc, type ConfigHevc struct, OutputBitDepth BitDepth
+pkg nvenc, type ConfigHevc struct, PpsId uint32
+pkg nvenc, type ConfigHevc struct, Reserved1 [208]uint32
+pkg nvenc, type ConfigHevc struct, Reserved2 [64]uintptr
+pkg nvenc, type ConfigHevc struct, SliceMode uint32
+pkg nvenc, type ConfigHevc struct, SliceModeData uint32
+pkg nvenc, type ConfigHevc struct, SpsId uint32
+pkg nvenc, type ConfigHevc struct, TfLevel TemporalFilterLevel
+pkg nvenc, type ConfigHevc struct, Tier uint32
+pkg nvenc, type ConfigHevc struct, UseBFramesAsRef BframeRefMode
+pkg nvenc, type ConfigHevc struct, VpsId uint32
+pkg nvenc, type ConfigHevcMeonly struct
+pkg nvenc, type ConfigHevcMeonly struct, Reserved [256]uint32
+pkg nvenc, type ConfigHevcMeonly struct, Reserved1 [64]uintptr
+pkg nvenc, type ContentLightLevel struct
+pkg nvenc, type ContentLightLevel struct, MaxContentLightLevel uint16
+pkg nvenc, type ContentLightLevel struct, MaxPicAverageLightLevel uint16
+pkg nvenc, type CreateBitstreamBuffer struct
+pkg nvenc, type CreateBitstreamBuffer struct, BitstreamBuffer uintptr
+pkg nvenc, type CreateBitstreamBuffer struct, BitstreamBufferPtr uintptr
+pkg nvenc, type CreateBitstreamBuffer struct, MemoryHeap MemoryHeap
+pkg nvenc, type CreateBitstreamBuffer struct, Reserved uint32
+pkg nvenc, type CreateBitstreamBuffer struct, Reserved1 [58]uint32
+pkg nvenc, type CreateBitstreamBuffer struct, Reserved2 [64]uintptr
+pkg nvenc, type CreateBitstreamBuffer struct, Size uint32
+pkg nvenc, type CreateBitstreamBuffer struct, Version uint32
+pkg nvenc, type CreateInputBuffer struct
+pkg nvenc, type CreateInputBuffer struct, BufferFmt BufferFormat
+pkg nvenc, type CreateInputBuffer struct, Height uint32
+pkg nvenc, type CreateInputBuffer struct, InputBuffer uintptr
+pkg nvenc, type CreateInputBuffer struct, MemoryHeap MemoryHeap
+pkg nvenc, type CreateInputBuffer struct, PSysMemBuffer uintptr
+pkg nvenc, type CreateInputBuffer struct, Reserved uint32
+pkg nvenc, type CreateInputBuffer struct, Reserved1 [58]uint32
+pkg nvenc, type CreateInputBuffer struct, Reserved2 [63]uintptr
+pkg nvenc, type CreateInputBuffer struct, Version uint32
+pkg nvenc, type CreateInputBuffer struct, Width uint32
+pkg nvenc, type CreateMvBuffer struct
+pkg nvenc, type CreateMvBuffer struct, MvBuffer uintptr
+pkg nvenc, type CreateMvBuffer struct, Reserved uint32
+pkg nvenc, type CreateMvBuffer struct, Reserved1 [254]uint32
+pkg nvenc, type CreateMvBuffer struct, Reserved2 [63]uintptr
+pkg nvenc, type CreateMvBuffer struct, Version uint32
+pkg nvenc, type DeviceType int32
+pkg nvenc, type DisplayPicStruct int32
+pkg nvenc, type EmphasisMapLevel int32
+pkg nvenc, type EncodeOutParams struct
+pkg nvenc, type EncodeOutParams struct, BitstreamSizeInBytes uint32
+pkg nvenc, type EncodeOutParams struct, Reserved [62]uint32
+pkg nvenc, type EncodeOutParams struct, Version uint32
+pkg nvenc, type EventParams struct
+pkg nvenc, type EventParams struct, CompletionEvent uintptr
+pkg nvenc, type EventParams struct, Reserved uint32
+pkg nvenc, type EventParams struct, Reserved1 [254]uint32
+pkg nvenc, type EventParams struct, Reserved2 [64]uintptr
+pkg nvenc, type EventParams struct, Version uint32
+pkg nvenc, type ExternalMeHint struct
+pkg nvenc, type ExternalMeHintCountsPerBlocktype struct
+pkg nvenc, type ExternalMeHintCountsPerBlocktype struct, Reserved1 [3]uint32
+pkg nvenc, type ExternalMeSbHint struct
+pkg nvenc, type FencePointD3d12 struct
+pkg nvenc, type FencePointD3d12 struct, PFence uintptr
+pkg nvenc, type FencePointD3d12 struct, Reserved uint32
+pkg nvenc, type FencePointD3d12 struct, Reserved1 [7]uint32
+pkg nvenc, type FencePointD3d12 struct, SignalValue uint64
+pkg nvenc, type FencePointD3d12 struct, Version uint32
+pkg nvenc, type FencePointD3d12 struct, WaitValue uint64
+pkg nvenc, type FilmGrainParamsAV1 struct
+pkg nvenc, type FilmGrainParamsAV1 struct, ArCoeffsCbPlus128 [25]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, ArCoeffsCrPlus128 [25]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, ArCoeffsYPlus128 [24]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, CbLumaMult uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, CbMult uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, CbOffset uint16
+pkg nvenc, type FilmGrainParamsAV1 struct, CrLumaMult uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, CrMult uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, CrOffset uint16
+pkg nvenc, type FilmGrainParamsAV1 struct, PointCbScaling [10]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, PointCbValue [10]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, PointCrScaling [10]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, PointCrValue [10]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, PointYScaling [14]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, PointYValue [14]uint8
+pkg nvenc, type FilmGrainParamsAV1 struct, Reserved2 [2]uint8
+pkg nvenc, type FunctionList struct
+pkg nvenc, type FunctionList struct, NvEncCreateBitstreamBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncCreateInputBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncCreateMVBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncDestroyBitstreamBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncDestroyEncoder uintptr
+pkg nvenc, type FunctionList struct, NvEncDestroyInputBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncDestroyMVBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncEncodePicture uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodeCaps uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodeGUIDCount uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodeGUIDs uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodePresetConfig uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodePresetConfigEx uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodePresetCount uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodePresetGUIDs uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodeProfileGUIDCount uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodeProfileGUIDs uintptr
+pkg nvenc, type FunctionList struct, NvEncGetEncodeStats uintptr
+pkg nvenc, type FunctionList struct, NvEncGetInputFormatCount uintptr
+pkg nvenc, type FunctionList struct, NvEncGetInputFormats uintptr
+pkg nvenc, type FunctionList struct, NvEncGetLastErrorString uintptr
+pkg nvenc, type FunctionList struct, NvEncGetSequenceParamEx uintptr
+pkg nvenc, type FunctionList struct, NvEncGetSequenceParams uintptr
+pkg nvenc, type FunctionList struct, NvEncInitializeEncoder uintptr
+pkg nvenc, type FunctionList struct, NvEncInvalidateRefFrames uintptr
+pkg nvenc, type FunctionList struct, NvEncLockBitstream uintptr
+pkg nvenc, type FunctionList struct, NvEncLockInputBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncLookaheadPicture uintptr
+pkg nvenc, type FunctionList struct, NvEncMapInputResource uintptr
+pkg nvenc, type FunctionList struct, NvEncOpenEncodeSession uintptr
+pkg nvenc, type FunctionList struct, NvEncOpenEncodeSessionEx uintptr
+pkg nvenc, type FunctionList struct, NvEncReconfigureEncoder uintptr
+pkg nvenc, type FunctionList struct, NvEncRegisterAsyncEvent uintptr
+pkg nvenc, type FunctionList struct, NvEncRegisterResource uintptr
+pkg nvenc, type FunctionList struct, NvEncRestoreEncoderState uintptr
+pkg nvenc, type FunctionList struct, NvEncRunMotionEstimationOnly uintptr
+pkg nvenc, type FunctionList struct, NvEncSetIOCudaStreams uintptr
+pkg nvenc, type FunctionList struct, NvEncUnlockBitstream uintptr
+pkg nvenc, type FunctionList struct, NvEncUnlockInputBuffer uintptr
+pkg nvenc, type FunctionList struct, NvEncUnmapInputResource uintptr
+pkg nvenc, type FunctionList struct, NvEncUnregisterAsyncEvent uintptr
+pkg nvenc, type FunctionList struct, NvEncUnregisterResource uintptr
+pkg nvenc, type FunctionList struct, Reserved uint32
+pkg nvenc, type FunctionList struct, Reserved1 uintptr
+pkg nvenc, type FunctionList struct, Reserved2 [275]uintptr
+pkg nvenc, type FunctionList struct, Version uint32
+pkg nvenc, type GUID struct
+pkg nvenc, type GUID struct, Data1 uint32
+pkg nvenc, type GUID struct, Data2 uint16
+pkg nvenc, type GUID struct, Data3 uint16
+pkg nvenc, type GUID struct, Data4 [8]uint8
+pkg nvenc, type H264AdaptiveTransformMode int32
+pkg nvenc, type H264BdirectMode int32
+pkg nvenc, type H264EntropyCodingMode int32
+pkg nvenc, type H264FmoMode int32
+pkg nvenc, type H264MvData struct
+pkg nvenc, type H264MvData struct, MbCost uint32
+pkg nvenc, type H264MvData struct, MbType uint8
+pkg nvenc, type H264MvData struct, Mv [4]Mvector
+pkg nvenc, type H264MvData struct, PartitionType uint8
+pkg nvenc, type H264MvData struct, Reserved uint16
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, AdditionalShiftPresentFlag [32]uint8
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, ExponentRefDisplayWidth [32]int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, ExponentRefViewingDistance [32]int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, LeftViewId [32]int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, MantissaRefDisplayWidth [32]int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, MantissaRefViewingDistance [32]int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, NumRefDisplaysMinus1 int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, NumSampleShiftPlus512 [32]int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, PrecRefDisplayWidth int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, PrecRefViewingDist int32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, Reserved2 [4]uint32
+pkg nvenc, type Hevc3DReferenceDisplayInfo struct, RightViewId [32]int32
+pkg nvenc, type HevcCusize int32
+pkg nvenc, type HevcMvData struct
+pkg nvenc, type HevcMvData struct, CuSize uint8
+pkg nvenc, type HevcMvData struct, CuType uint8
+pkg nvenc, type HevcMvData struct, LastCUInCTB uint8
+pkg nvenc, type HevcMvData struct, Mv [4]Mvector
+pkg nvenc, type HevcMvData struct, PartitionMode uint8
+pkg nvenc, type InitializeParams struct
+pkg nvenc, type InitializeParams struct, BufferFormat BufferFormat
+pkg nvenc, type InitializeParams struct, DarHeight uint32
+pkg nvenc, type InitializeParams struct, DarWidth uint32
+pkg nvenc, type InitializeParams struct, EnableEncodeAsync uint32
+pkg nvenc, type InitializeParams struct, EnablePTD uint32
+pkg nvenc, type InitializeParams struct, EncodeConfig uintptr
+pkg nvenc, type InitializeParams struct, EncodeGUID GUID
+pkg nvenc, type InitializeParams struct, EncodeHeight uint32
+pkg nvenc, type InitializeParams struct, EncodeWidth uint32
+pkg nvenc, type InitializeParams struct, FrameRateDen uint32
+pkg nvenc, type InitializeParams struct, FrameRateNum uint32
+pkg nvenc, type InitializeParams struct, MaxEncodeHeight uint32
+pkg nvenc, type InitializeParams struct, MaxEncodeWidth uint32
+pkg nvenc, type InitializeParams struct, MaxMEHintCountsPerBlock [2]ExternalMeHintCountsPerBlocktype
+pkg nvenc, type InitializeParams struct, NumStateBuffers uint32
+pkg nvenc, type InitializeParams struct, OutputStatsLevel OutputStatsLevel
+pkg nvenc, type InitializeParams struct, PresetGUID GUID
+pkg nvenc, type InitializeParams struct, PrivData uintptr
+pkg nvenc, type InitializeParams struct, PrivDataSize uint32
+pkg nvenc, type InitializeParams struct, Reserved uint32
+pkg nvenc, type InitializeParams struct, Reserved1 [284]uint32
+pkg nvenc, type InitializeParams struct, Reserved2 [64]uintptr
+pkg nvenc, type InitializeParams struct, TuningInfo TuningInfo
+pkg nvenc, type InitializeParams struct, Version uint32
+pkg nvenc, type InputResourceD3d12 struct
+pkg nvenc, type InputResourceD3d12 struct, InputFencePoint FencePointD3d12
+pkg nvenc, type InputResourceD3d12 struct, PInputBuffer uintptr
+pkg nvenc, type InputResourceD3d12 struct, Reserved uint32
+pkg nvenc, type InputResourceD3d12 struct, Reserved1 [16]uint32
+pkg nvenc, type InputResourceD3d12 struct, Reserved2 [16]uintptr
+pkg nvenc, type InputResourceD3d12 struct, Version uint32
+pkg nvenc, type InputResourceOpenglTex struct
+pkg nvenc, type InputResourceOpenglTex struct, Target uint32
+pkg nvenc, type InputResourceOpenglTex struct, Texture uint32
+pkg nvenc, type InputResourceType int32
+pkg nvenc, type Level int32
+pkg nvenc, type LibraryConflictError struct
+pkg nvenc, type LibraryConflictError struct, Loaded string
+pkg nvenc, type LibraryConflictError struct, Requested string
+pkg nvenc, type LockBitstream struct
+pkg nvenc, type LockBitstream struct, AlphaLayerSizeInBytes uint32
+pkg nvenc, type LockBitstream struct, AverageMVX int32
+pkg nvenc, type LockBitstream struct, AverageMVY int32
+pkg nvenc, type LockBitstream struct, BitstreamBufferPtr uintptr
+pkg nvenc, type LockBitstream struct, BitstreamSizeInBytes uint32
+pkg nvenc, type LockBitstream struct, FrameAvgQP uint32
+pkg nvenc, type LockBitstream struct, FrameIdx uint32
+pkg nvenc, type LockBitstream struct, FrameIdxDisplay uint32
+pkg nvenc, type LockBitstream struct, FrameSatd uint32
+pkg nvenc, type LockBitstream struct, HwEncodeStatus uint32
+pkg nvenc, type LockBitstream struct, InterMBCount uint32
+pkg nvenc, type LockBitstream struct, IntraMBCount uint32
+pkg nvenc, type LockBitstream struct, LtrFrameBitmap uint32
+pkg nvenc, type LockBitstream struct, LtrFrameIdx uint32
+pkg nvenc, type LockBitstream struct, NumSlices uint32
+pkg nvenc, type LockBitstream struct, OutputBitstream uintptr
+pkg nvenc, type LockBitstream struct, OutputDuration uint64
+pkg nvenc, type LockBitstream struct, OutputStatsPtr uintptr
+pkg nvenc, type LockBitstream struct, OutputStatsPtrSize uint32
+pkg nvenc, type LockBitstream struct, OutputTimeStamp uint64
+pkg nvenc, type LockBitstream struct, PictureStruct PicStruct
+pkg nvenc, type LockBitstream struct, PictureType PicType
+pkg nvenc, type LockBitstream struct, Reserved uint32
+pkg nvenc, type LockBitstream struct, Reserved1 [219]uint32
+pkg nvenc, type LockBitstream struct, Reserved2 [63]uintptr
+pkg nvenc, type LockBitstream struct, ReservedInternal [8]uint32
+pkg nvenc, type LockBitstream struct, SliceOffsets uintptr
+pkg nvenc, type LockBitstream struct, TemporalId uint32
+pkg nvenc, type LockBitstream struct, Version uint32
+pkg nvenc, type LockInputBuffer struct
+pkg nvenc, type LockInputBuffer struct, BufferDataPtr uintptr
+pkg nvenc, type LockInputBuffer struct, InputBuffer uintptr
+pkg nvenc, type LockInputBuffer struct, Pitch uint32
+pkg nvenc, type LockInputBuffer struct, Reserved1 [251]uint32
+pkg nvenc, type LockInputBuffer struct, Reserved2 [64]uintptr
+pkg nvenc, type LockInputBuffer struct, Version uint32
+pkg nvenc, type LookaheadLevel int32
+pkg nvenc, type LookaheadPicParams struct
+pkg nvenc, type LookaheadPicParams struct, InputBuffer uintptr
+pkg nvenc, type LookaheadPicParams struct, PictureType PicType
+pkg nvenc, type LookaheadPicParams struct, Reserved uint32
+pkg nvenc, type LookaheadPicParams struct, Reserved1 [63]uint32
+pkg nvenc, type LookaheadPicParams struct, Reserved2 [64]uintptr
+pkg nvenc, type LookaheadPicParams struct, Version uint32
+pkg nvenc, type MapInputResource struct
+pkg nvenc, type MapInputResource struct, InputResource uintptr
+pkg nvenc, type MapInputResource struct, MappedBufferFmt BufferFormat
+pkg nvenc, type MapInputResource struct, MappedResource uintptr
+pkg nvenc, type MapInputResource struct, RegisteredResource uintptr
+pkg nvenc, type MapInputResource struct, Reserved1 [251]uint32
+pkg nvenc, type MapInputResource struct, Reserved2 [63]uintptr
+pkg nvenc, type MapInputResource struct, SubResourceIndex uint32
+pkg nvenc, type MapInputResource struct, Version uint32
+pkg nvenc, type MasteringDisplayInfo struct
+pkg nvenc, type MasteringDisplayInfo struct, B ChromaPoints
+pkg nvenc, type MasteringDisplayInfo struct, G ChromaPoints
+pkg nvenc, type MasteringDisplayInfo struct, MaxLuma uint32
+pkg nvenc, type MasteringDisplayInfo struct, MinLuma uint32
+pkg nvenc, type MasteringDisplayInfo struct, R ChromaPoints
+pkg nvenc, type MasteringDisplayInfo struct, WhitePoint ChromaPoints
+pkg nvenc, type MemoryHeap int32
+pkg nvenc, type MeonlyParams struct
+pkg nvenc, type MeonlyParams struct, BufferFmt BufferFormat
+pkg nvenc, type MeonlyParams struct, CompletionEvent uintptr
+pkg nvenc, type MeonlyParams struct, InputBuffer uintptr
+pkg nvenc, type MeonlyParams struct, InputHeight uint32
+pkg nvenc, type MeonlyParams struct, InputWidth uint32
+pkg nvenc, type MeonlyParams struct, MeExternalHints uintptr
+pkg nvenc, type MeonlyParams struct, MeHintCountsPerBlock [2]ExternalMeHintCountsPerBlocktype
+pkg nvenc, type MeonlyParams struct, MvBuffer uintptr
+pkg nvenc, type MeonlyParams struct, ReferenceFrame uintptr
+pkg nvenc, type MeonlyParams struct, Reserved uint32
+pkg nvenc, type MeonlyParams struct, Reserved1 [241]uint32
+pkg nvenc, type MeonlyParams struct, Reserved2 uint32
+pkg nvenc, type MeonlyParams struct, Reserved3 [59]uintptr
+pkg nvenc, type MeonlyParams struct, Version uint32
+pkg nvenc, type MeonlyParams struct, ViewID uint32
+pkg nvenc, type MultiPass int32
+pkg nvenc, type MvPrecision int32
+pkg nvenc, type Mvector struct
+pkg nvenc, type Mvector struct, Mvx int16
+pkg nvenc, type Mvector struct, Mvy int16
+pkg nvenc, type NumRefFrames int32
+pkg nvenc, type OpenEncodeSessionExParams struct
+pkg nvenc, type OpenEncodeSessionExParams struct, ApiVersion uint32
+pkg nvenc, type OpenEncodeSessionExParams struct, Device uintptr
+pkg nvenc, type OpenEncodeSessionExParams struct, DeviceType DeviceType
+pkg nvenc, type OpenEncodeSessionExParams struct, Reserved uintptr
+pkg nvenc, type OpenEncodeSessionExParams struct, Reserved1 [253]uint32
+pkg nvenc, type OpenEncodeSessionExParams struct, Reserved2 [64]uintptr
+pkg nvenc, type OpenEncodeSessionExParams struct, Version uint32
+pkg nvenc, type OutputResourceD3d12 struct
+pkg nvenc, type OutputResourceD3d12 struct, OutputFencePoint FencePointD3d12
+pkg nvenc, type OutputResourceD3d12 struct, POutputBuffer uintptr
+pkg nvenc, type OutputResourceD3d12 struct, Reserved uint32
+pkg nvenc, type OutputResourceD3d12 struct, Reserved1 [16]uint32
+pkg nvenc, type OutputResourceD3d12 struct, Reserved2 [16]uintptr
+pkg nvenc, type OutputResourceD3d12 struct, Version uint32
+pkg nvenc, type OutputStatsBlock struct
+pkg nvenc, type OutputStatsBlock struct, Bitcount uint32
+pkg nvenc, type OutputStatsBlock struct, QP uint8
+pkg nvenc, type OutputStatsBlock struct, Reserved [3]uint8
+pkg nvenc, type OutputStatsBlock struct, Reserved1 [12]uint32
+pkg nvenc, type OutputStatsBlock struct, SatdCost uint32
+pkg nvenc, type OutputStatsBlock struct, Version uint32
+pkg nvenc, type OutputStatsLevel int32
+pkg nvenc, type OutputStatsRow struct
+pkg nvenc, type OutputStatsRow struct, Bitcount uint32
+pkg nvenc, type OutputStatsRow struct, QP uint8
+pkg nvenc, type OutputStatsRow struct, Reserved [3]uint8
+pkg nvenc, type OutputStatsRow struct, Reserved1 [12]uint32
+pkg nvenc, type OutputStatsRow struct, SatdCost uint32
+pkg nvenc, type OutputStatsRow struct, Version uint32
+pkg nvenc, type ParamsFrameFieldMode int32
+pkg nvenc, type ParamsRcMode int32
+pkg nvenc, type PicFlags int32
+pkg nvenc, type PicParams struct
+pkg nvenc, type PicParams struct, AlphaBuffer uintptr
+pkg nvenc, type PicParams struct, BufferFmt BufferFormat
+pkg nvenc, type PicParams struct, CodecPicParams CodecPicParams
+pkg nvenc, type PicParams struct, CompletionEvent uintptr
+pkg nvenc, type PicParams struct, EncodePicFlags uint32
+pkg nvenc, type PicParams struct, FrameIdx uint32
+pkg nvenc, type PicParams struct, InputBuffer uintptr
+pkg nvenc, type PicParams struct, InputDuration uint64
+pkg nvenc, type PicParams struct, InputHeight uint32
+pkg nvenc, type PicParams struct, InputPitch uint32
+pkg nvenc, type PicParams struct, InputTimeStamp uint64
+pkg nvenc, type PicParams struct, InputWidth uint32
+pkg nvenc, type PicParams struct, MeExternalHints uintptr
+pkg nvenc, type PicParams struct, MeExternalSbHints uintptr
+pkg nvenc, type PicParams struct, MeHintCountsPerBlock [2]ExternalMeHintCountsPerBlocktype
+pkg nvenc, type PicParams struct, MeHintRefPicDist [2]uint16
+pkg nvenc, type PicParams struct, MeSbHintsCount uint32
+pkg nvenc, type PicParams struct, OutputBitstream uintptr
+pkg nvenc, type PicParams struct, OutputReconBuffer uintptr
+pkg nvenc, type PicParams struct, PictureStruct PicStruct
+pkg nvenc, type PicParams struct, PictureType PicType
+pkg nvenc, type PicParams struct, QpDeltaMap uintptr
+pkg nvenc, type PicParams struct, QpDeltaMapSize uint32
+pkg nvenc, type PicParams struct, Reserved2 [7]uint32
+pkg nvenc, type PicParams struct, Reserved3 [284]uint32
+pkg nvenc, type PicParams struct, Reserved4 uint32
+pkg nvenc, type PicParams struct, Reserved5 [2]uintptr
+pkg nvenc, type PicParams struct, Reserved6 [57]uintptr
+pkg nvenc, type PicParams struct, ReservedBitFields uint32
+pkg nvenc, type PicParams struct, StateBufferIdx uint32
+pkg nvenc, type PicParams struct, Version uint32
+pkg nvenc, type PicParamsAV1 struct
+pkg nvenc, type PicParamsAV1 struct, DisplayPOCSyntax uint32
+pkg nvenc, type PicParamsAV1 struct, FilmGrainParams uintptr
+pkg nvenc, type PicParamsAV1 struct, ForceIntraRefreshWithFrameCnt uint32
+pkg nvenc, type PicParamsAV1 struct, LtrMarkFrameIdx uint32
+pkg nvenc, type PicParamsAV1 struct, LtrUseFrameBitmap uint32
+pkg nvenc, type PicParamsAV1 struct, NumTemporalLayers uint32
+pkg nvenc, type PicParamsAV1 struct, NumTileColumns uint32
+pkg nvenc, type PicParamsAV1 struct, NumTileRows uint32
+pkg nvenc, type PicParamsAV1 struct, ObuPayloadArray uintptr
+pkg nvenc, type PicParamsAV1 struct, ObuPayloadArrayCnt uint32
+pkg nvenc, type PicParamsAV1 struct, PMasteringDisplay uintptr
+pkg nvenc, type PicParamsAV1 struct, PMaxCll uintptr
+pkg nvenc, type PicParamsAV1 struct, RefPicFlag uint32
+pkg nvenc, type PicParamsAV1 struct, Reserved uint32
+pkg nvenc, type PicParamsAV1 struct, Reserved1 uint32
+pkg nvenc, type PicParamsAV1 struct, Reserved2 [242]uint32
+pkg nvenc, type PicParamsAV1 struct, Reserved3 [59]uintptr
+pkg nvenc, type PicParamsAV1 struct, Reserved4 uint32
+pkg nvenc, type PicParamsAV1 struct, TemporalId uint32
+pkg nvenc, type PicParamsAV1 struct, TileHeights uintptr
+pkg nvenc, type PicParamsAV1 struct, TileWidths uintptr
+pkg nvenc, type PicParamsH264 struct
+pkg nvenc, type PicParamsH264 struct, ColourPlaneId uint32
+pkg nvenc, type PicParamsH264 struct, DisplayPOCSyntax uint32
+pkg nvenc, type PicParamsH264 struct, ForceIntraRefreshWithFrameCnt uint32
+pkg nvenc, type PicParamsH264 struct, ForceIntraSliceCount uint32
+pkg nvenc, type PicParamsH264 struct, ForceIntraSliceIdx uintptr
+pkg nvenc, type PicParamsH264 struct, H264ExtPicParams PicParamsH264Ext
+pkg nvenc, type PicParamsH264 struct, LtrMarkFrameIdx uint32
+pkg nvenc, type PicParamsH264 struct, LtrUsageMode uint32
+pkg nvenc, type PicParamsH264 struct, LtrUseFrameBitmap uint32
+pkg nvenc, type PicParamsH264 struct, RefPicFlag uint32
+pkg nvenc, type PicParamsH264 struct, Reserved [202]uint32
+pkg nvenc, type PicParamsH264 struct, Reserved2 [61]uintptr
+pkg nvenc, type PicParamsH264 struct, Reserved3 uint32
+pkg nvenc, type PicParamsH264 struct, SeiPayloadArray uintptr
+pkg nvenc, type PicParamsH264 struct, SeiPayloadArrayCnt uint32
+pkg nvenc, type PicParamsH264 struct, SliceMode uint32
+pkg nvenc, type PicParamsH264 struct, SliceModeData uint32
+pkg nvenc, type PicParamsH264 struct, SliceTypeArrayCnt uint32
+pkg nvenc, type PicParamsH264 struct, SliceTypeData uintptr
+pkg nvenc, type PicParamsH264 struct, TimeCode TimeCode
+pkg nvenc, type PicParamsH264Ext struct
+pkg nvenc, type PicParamsH264Ext struct, Raw [128]uint8
+pkg nvenc, type PicParamsHevc struct
+pkg nvenc, type PicParamsHevc struct, DisplayPOCSyntax uint32
+pkg nvenc, type PicParamsHevc struct, ForceIntraRefreshWithFrameCnt uint32
+pkg nvenc, type PicParamsHevc struct, LtrMarkFrameIdx uint32
+pkg nvenc, type PicParamsHevc struct, LtrUsageMode uint32
+pkg nvenc, type PicParamsHevc struct, LtrUseFrameBitmap uint32
+pkg nvenc, type PicParamsHevc struct, NumTemporalLayers uint32
+pkg nvenc, type PicParamsHevc struct, P3DReferenceDisplayInfo uintptr
+pkg nvenc, type PicParamsHevc struct, PMasteringDisplay uintptr
+pkg nvenc, type PicParamsHevc struct, PMaxCll uintptr
+pkg nvenc, type PicParamsHevc struct, RefPicFlag uint32
+pkg nvenc, type PicParamsHevc struct, Reserved uint32
+pkg nvenc, type PicParamsHevc struct, Reserved1 uint32
+pkg nvenc, type PicParamsHevc struct, Reserved2 [234]uint32
+pkg nvenc, type PicParamsHevc struct, Reserved3 [58]uintptr
+pkg nvenc, type PicParamsHevc struct, SeiPayloadArray uintptr
+pkg nvenc, type PicParamsHevc struct, SeiPayloadArrayCnt uint32
+pkg nvenc, type PicParamsHevc struct, SliceMode uint32
+pkg nvenc, type PicParamsHevc struct, SliceModeData uint32
+pkg nvenc, type PicParamsHevc struct, SliceTypeArrayCnt uint32
+pkg nvenc, type PicParamsHevc struct, SliceTypeData uintptr
+pkg nvenc, type PicParamsHevc struct, TemporalId uint32
+pkg nvenc, type PicParamsHevc struct, TimeCode TimeCode
+pkg nvenc, type PicParamsHevc struct, ViewId uint32
+pkg nvenc, type PicParamsMvc struct
+pkg nvenc, type PicParamsMvc struct, PriorityID uint32
+pkg nvenc, type PicParamsMvc struct, Reserved1 [12]uint32
+pkg nvenc, type PicParamsMvc struct, Reserved2 [8]uintptr
+pkg nvenc, type PicParamsMvc struct, TemporalID uint32
+pkg nvenc, type PicParamsMvc struct, Version uint32
+pkg nvenc, type PicParamsMvc struct, ViewID uint32
+pkg nvenc, type PicStruct int32
+pkg nvenc, type PicType int32
+pkg nvenc, type PresetConfig struct
+pkg nvenc, type PresetConfig struct, PresetCfg Config
+pkg nvenc, type PresetConfig struct, Reserved uint32
+pkg nvenc, type PresetConfig struct, Reserved1 [256]uint32
+pkg nvenc, type PresetConfig struct, Reserved2 [64]uintptr
+pkg nvenc, type PresetConfig struct, Version uint32
+pkg nvenc, type Qp struct
+pkg nvenc, type Qp struct, QpInterB uint32
+pkg nvenc, type Qp struct, QpInterP uint32
+pkg nvenc, type Qp struct, QpIntra uint32
+pkg nvenc, type QpMapMode int32
+pkg nvenc, type RcParams struct
+pkg nvenc, type RcParams struct, AlphaLayerBitrateRatio uint32
+pkg nvenc, type RcParams struct, AverageBitRate uint32
+pkg nvenc, type RcParams struct, CbQPIndexOffset int8
+pkg nvenc, type RcParams struct, ConstQP Qp
+pkg nvenc, type RcParams struct, CrQPIndexOffset int8
+pkg nvenc, type RcParams struct, InitialRCQP Qp
+pkg nvenc, type RcParams struct, LookaheadDepth uint16
+pkg nvenc, type RcParams struct, LookaheadLevel LookaheadLevel
+pkg nvenc, type RcParams struct, LowDelayKeyFrameScale uint8
+pkg nvenc, type RcParams struct, MaxBitRate uint32
+pkg nvenc, type RcParams struct, MaxQP Qp
+pkg nvenc, type RcParams struct, MinQP Qp
+pkg nvenc, type RcParams struct, MultiPass MultiPass
+pkg nvenc, type RcParams struct, QpMapMode QpMapMode
+pkg nvenc, type RcParams struct, RateControlMode ParamsRcMode
+pkg nvenc, type RcParams struct, Reserved1 uint32
+pkg nvenc, type RcParams struct, Reserved2 uint16
+pkg nvenc, type RcParams struct, Reserved3 uint8
+pkg nvenc, type RcParams struct, TargetQuality uint8
+pkg nvenc, type RcParams struct, TargetQualityLSB uint8
+pkg nvenc, type RcParams struct, TemporalLayerQP [8]uint8
+pkg nvenc, type RcParams struct, TemporallayerIdxMask uint32
+pkg nvenc, type RcParams struct, UDcQPIndexOffset int8
+pkg nvenc, type RcParams struct, VDcQPIndexOffset int8
+pkg nvenc, type RcParams struct, VbvBufferSize uint32
+pkg nvenc, type RcParams struct, VbvInitialDelay uint32
+pkg nvenc, type RcParams struct, Version uint32
+pkg nvenc, type RcParams struct, ViewBitrateRatios [7]uint8
+pkg nvenc, type RcParams struct, YDcQPIndexOffset int8
+pkg nvenc, type ReconfigureParams struct
+pkg nvenc, type ReconfigureParams struct, ReInitEncodeParams InitializeParams
+pkg nvenc, type ReconfigureParams struct, Reserved uint32
+pkg nvenc, type ReconfigureParams struct, Reserved2 uint32
+pkg nvenc, type ReconfigureParams struct, Version uint32
+pkg nvenc, type Rect struct
+pkg nvenc, type Rect struct, Bottom uint32
+pkg nvenc, type Rect struct, Left uint32
+pkg nvenc, type Rect struct, Right uint32
+pkg nvenc, type Rect struct, Top uint32
+pkg nvenc, type RegisterResource struct
+pkg nvenc, type RegisterResource struct, BufferFormat BufferFormat
+pkg nvenc, type RegisterResource struct, BufferUsage BufferUsage
+pkg nvenc, type RegisterResource struct, ChromaOffset [2]uint32
+pkg nvenc, type RegisterResource struct, ChromaOffsetIn [2]uint32
+pkg nvenc, type RegisterResource struct, Height uint32
+pkg nvenc, type RegisterResource struct, PInputFencePoint uintptr
+pkg nvenc, type RegisterResource struct, Pitch uint32
+pkg nvenc, type RegisterResource struct, RegisteredResource uintptr
+pkg nvenc, type RegisterResource struct, Reserved1 [244]uint32
+pkg nvenc, type RegisterResource struct, Reserved2 [61]uintptr
+pkg nvenc, type RegisterResource struct, ResourceToRegister uintptr
+pkg nvenc, type RegisterResource struct, ResourceType InputResourceType
+pkg nvenc, type RegisterResource struct, SubResourceIndex uint32
+pkg nvenc, type RegisterResource struct, Version uint32
+pkg nvenc, type RegisterResource struct, Width uint32
+pkg nvenc, type RestoreEncoderStateParams struct
+pkg nvenc, type RestoreEncoderStateParams struct, BufferIdx uint32
+pkg nvenc, type RestoreEncoderStateParams struct, CompletionEvent uintptr
+pkg nvenc, type RestoreEncoderStateParams struct, OutputBitstream uintptr
+pkg nvenc, type RestoreEncoderStateParams struct, Reserved uint32
+pkg nvenc, type RestoreEncoderStateParams struct, Reserved1 [64]uint32
+pkg nvenc, type RestoreEncoderStateParams struct, Reserved2 [64]uintptr
+pkg nvenc, type RestoreEncoderStateParams struct, State StateRestoreType
+pkg nvenc, type RestoreEncoderStateParams struct, Version uint32
+pkg nvenc, type SeiPayload struct
+pkg nvenc, type SeiPayload struct, Payload uintptr
+pkg nvenc, type SeiPayload struct, PayloadSize uint32
+pkg nvenc, type SeiPayload struct, PayloadType uint32
+pkg nvenc, type SequenceParamPayload struct
+pkg nvenc, type SequenceParamPayload struct, InBufferSize uint32
+pkg nvenc, type SequenceParamPayload struct, OutSPSPPSPayloadSize uintptr
+pkg nvenc, type SequenceParamPayload struct, PpsId uint32
+pkg nvenc, type SequenceParamPayload struct, Reserved [250]uint32
+pkg nvenc, type SequenceParamPayload struct, Reserved2 [64]uintptr
+pkg nvenc, type SequenceParamPayload struct, SpsId uint32
+pkg nvenc, type SequenceParamPayload struct, SpsppsBuffer uintptr
+pkg nvenc, type SequenceParamPayload struct, Version uint32
+pkg nvenc, type SplitEncodeMode int32
+pkg nvenc, type Stat struct
+pkg nvenc, type Stat struct, AverageMVX int32
+pkg nvenc, type Stat struct, AverageMVY int32
+pkg nvenc, type Stat struct, BitStreamSize uint32
+pkg nvenc, type Stat struct, FrameAvgQP uint32
+pkg nvenc, type Stat struct, InterMBCount uint32
+pkg nvenc, type Stat struct, IntraMBCount uint32
+pkg nvenc, type Stat struct, LastValidByteOffset uint32
+pkg nvenc, type Stat struct, LtrFrameIdx uint32
+pkg nvenc, type Stat struct, OutputBitStream uintptr
+pkg nvenc, type Stat struct, PicIdx uint32
+pkg nvenc, type Stat struct, PicType uint32
+pkg nvenc, type Stat struct, Reserved uint32
+pkg nvenc, type Stat struct, Reserved1 [227]uint32
+pkg nvenc, type Stat struct, Reserved2 [64]uintptr
+pkg nvenc, type Stat struct, SliceOffsets [16]uint32
+pkg nvenc, type Stat struct, Version uint32
+pkg nvenc, type StateRestoreType int32
+pkg nvenc, type Status int32
+pkg nvenc, type StereoPackingMode int32
+pkg nvenc, type SymbolError struct
+pkg nvenc, type SymbolError struct, Err error
+pkg nvenc, type SymbolError struct, Symbol string
+pkg nvenc, type TemporalFilterLevel int32
+pkg nvenc, type TimeCode struct
+pkg nvenc, type TimeCode struct, ClockTimestamp [3]ClockTimestampSet
+pkg nvenc, type TimeCode struct, DisplayPicStruct DisplayPicStruct
+pkg nvenc, type TimeCode struct, SkipClockTimestampInsertion uint32
+pkg nvenc, type TuningInfo int32
+pkg nvenc, type VersionError struct
+pkg nvenc, type VersionError struct, Path string
+pkg nvenc, type VersionError struct, Required uint32
+pkg nvenc, type VersionError struct, Supported uint32
+pkg nvenc, type VuiColorPrimaries int32
+pkg nvenc, type VuiMatrixCoeffs int32
+pkg nvenc, type VuiTransferCharacteristic int32
+pkg nvenc, type VuiVideoFormat int32
+pkg nvenc, var AV1ProfileMainGUID GUID
+pkg nvenc, var CodecAV1GUID GUID
+pkg nvenc, var CodecH264GUID GUID
+pkg nvenc, var CodecHevcGUID GUID
+pkg nvenc, var CodecProfileAutoselectGUID GUID
+pkg nvenc, var H264ProfileBaselineGUID GUID
+pkg nvenc, var H264ProfileConstrainedHighGUID GUID
+pkg nvenc, var H264ProfileHigh10GUID GUID
+pkg nvenc, var H264ProfileHigh422GUID GUID
+pkg nvenc, var H264ProfileHigh444GUID GUID
+pkg nvenc, var H264ProfileHighGUID GUID
+pkg nvenc, var H264ProfileMainGUID GUID
+pkg nvenc, var H264ProfileProgressiveHighGUID GUID
+pkg nvenc, var H264ProfileStereoGUID GUID
+pkg nvenc, var HevcProfileFrextGUID GUID
+pkg nvenc, var HevcProfileMain10GUID GUID
+pkg nvenc, var HevcProfileMainGUID GUID
+pkg nvenc, var PresetP1GUID GUID
+pkg nvenc, var PresetP2GUID GUID
+pkg nvenc, var PresetP3GUID GUID
+pkg nvenc, var PresetP4GUID GUID
+pkg nvenc, var PresetP5GUID GUID
+pkg nvenc, var PresetP6GUID GUID
+pkg nvenc, var PresetP7GUID GUID

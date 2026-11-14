@@ -711,6 +711,8 @@ func DriverClose() error {
 //
 // This API is used to query what P2P modes are supported by cuFile for a certain filesystem or block device.
 //
+// Requires CUDA 13.1 or later; see [HasDriverGetP2PFlags].
+//
 //   - statusFlag: The filesystem/device status flag (for example, [LustreSupported])
 //   - p2pFlags: The P2P flags
 //
@@ -883,6 +885,8 @@ func DriverSetMaxPinnedMemSize(maxPinnedSize uint) error {
 // [P2PFlagNvfs] and [P2PFlagDmabuf] are not allowed to be set via this API (they are managed internally by the driver).
 // This API sets the P2P flags for a specific filesystem or block device. Currently, based on the platform, only [P2PFlagPciP2pdma] or [P2PFlagC2C] is allowed. If these flags are set, then the I/O will be attempted via P2PDMA mode (if the system supports it) instead of traditional NVFS mode.
 //
+// Requires CUDA 13.1 or later; see [HasDriverSetP2PFlags].
+//
 //   - statusFlag: The filesystem/device status flag (for example, [LustreSupported], [NvmeSupported], etc.)
 //   - p2pFlags: The P2P flags bitmask to set
 //
@@ -925,6 +929,8 @@ func DriverSetPollMode(poll bool, pollThresholdSize uint) error {
 }
 
 // ExportPCIeTopology wraps cuFileExportPCIeTopology.
+//
+// Requires CUDA 13.2 or later; see [HasExportPCIeTopology].
 func ExportPCIeTopology(filename *byte) error {
 	if err := checkLibSym("cuFileExportPCIeTopology"); err != nil {
 		return err
@@ -935,6 +941,8 @@ func ExportPCIeTopology(filename *byte) error {
 // GetBARSizeInKB gets the BAR size for a specific GPU in KB.
 //
 // This API is used to get the BAR size of the GPU passed in as a parameter.
+//
+// Requires CUDA 13.0 or later; see [HasGetBARSizeInKB].
 //
 //   - gpuIndex: GPU index to query
 //   - barSize: The BAR size in KB
@@ -967,6 +975,8 @@ var slotGetBARSizeInKB outSlot[uint]
 // If the driver is not opened yet, cuFileGetParameter*() returns the currently staged value for that parameter. Staged parameter values are cleared when the driver is opened.
 // These APIs are used to fetch configuration parameters in a programmatic way as opposed to reading the JSON file or environment variables.
 //
+// Requires CUDA 12.9 or later; see [HasGetParameterBool].
+//
 //   - param: The parameter to get
 //   - value: The location where the value will be stored
 //
@@ -991,6 +1001,8 @@ func GetParameterBool(param CUFileBoolConfigParameter) (bool, error) {
 var slotGetParameterBool outSlot[bool]
 
 // GetParameterGpuBounceBufferSlabArray wraps cuFileGetParameterGpuBounceBufferSlabArray.
+//
+// Requires CUDA 13.2 or later; see [HasGetParameterGpuBounceBufferSlabArray].
 func GetParameterGpuBounceBufferSlabArray(sizeValues *uint, countValues *uint, len_ int32) error {
 	if err := checkLibSym("cuFileGetParameterGpuBounceBufferSlabArray"); err != nil {
 		return err
@@ -1001,6 +1013,8 @@ func GetParameterGpuBounceBufferSlabArray(sizeValues *uint, countValues *uint, l
 // GetParameterMinMaxValue gets both the minimum and maximum settable values for a given size_t parameter in a single call.
 //
 // This API is used to get the range a certain size_t parameter supports. This can help applications decide what values they can assign to certain parameters.
+//
+// Requires CUDA 13.0 or later; see [HasGetParameterMinMaxValue].
 //
 //   - param: [CUFileSizeTConfigParameter] configuration parameter
 //   - minValue: The minimum value
@@ -1032,6 +1046,8 @@ var slotGetParameterMinMaxValue outSlot[struct {
 // sizeValues and countValues parameters are returned as a pair.
 // This API is used to query values of a POSIX pool array.
 //
+// Requires CUDA 13.0 or later; see [HasGetParameterPosixPoolSlabArray].
+//
 //   - sizeValues: Buffer to receive slab sizes in KB
 //   - countValues: Buffer to receive slab counts
 //   - len_: Buffer size (must match the actual parameter length)
@@ -1053,6 +1069,8 @@ func GetParameterPosixPoolSlabArray(sizeValues *uint, countValues *uint, len_ in
 // If the driver is open, cuFileGetParameter*() returns the current runtime value for the given parameter.
 // If the driver is not opened yet, cuFileGetParameter*() returns the currently staged value for that parameter. Staged parameter values are cleared when the driver is opened.
 // These APIs are used to fetch configuration parameters in a programmatic way as opposed to reading the JSON file or environment variables.
+//
+// Requires CUDA 12.9 or later; see [HasGetParameterSizeT].
 //
 //   - param: The parameter to get
 //   - value: The location where the value will be stored
@@ -1084,6 +1102,8 @@ var slotGetParameterSizeT outSlot[uint]
 // If the driver is not opened yet, cuFileGetParameter*() returns the currently staged value for that parameter. Staged parameter values are cleared when the driver is opened.
 // These APIs are used to fetch configuration parameters in a programmatic way as opposed to reading the JSON file or environment variables.
 //
+// Requires CUDA 12.9 or later; see [HasGetParameterString].
+//
 //   - param: The parameter to get
 //   - descStr: The location where the value will be stored
 //
@@ -1102,6 +1122,8 @@ func GetParameterString(param CUFileStringConfigParameter, descStr *byte, len_ i
 //
 // Level 1 provides basic I/O and operation counters including read and write operations, bytes transferred, bandwidth, latency, and batch operation statistics.
 //
+// Requires CUDA 13.0 or later; see [HasGetStatsL1].
+//
 //   - stats: Pointer to [StatsLevel1] structure to be filled
 //
 // Errors:
@@ -1116,7 +1138,7 @@ func GetStatsL1() (StatsLevel1, error) {
 	}
 	out := slotGetStatsL1.get()
 	defer slotGetStatsL1.put(out)
-	if err := toError(fnGetStatsL1(out), "cuFileGetStatsL1"); err != nil {
+	if err := toError(statsGetL1(out), "cuFileGetStatsL1"); err != nil {
 		var zero StatsLevel1
 		return zero, err
 	}
@@ -1128,6 +1150,8 @@ var slotGetStatsL1 outSlot[StatsLevel1]
 // GetStatsL2 gets Level 2 cuFile statistics.
 //
 // Level 2 includes all Level 1 statistics plus size histograms for read and write operations. The histograms track the distribution of I/O operation sizes, useful for analyzing I/O size patterns and optimization.
+//
+// Requires CUDA 13.0 or later; see [HasGetStatsL2].
 //
 //   - stats: Pointer to [StatsLevel2] structure to be filled
 //
@@ -1143,7 +1167,7 @@ func GetStatsL2() (StatsLevel2, error) {
 	}
 	out := slotGetStatsL2.get()
 	defer slotGetStatsL2.put(out)
-	if err := toError(fnGetStatsL2(out), "cuFileGetStatsL2"); err != nil {
+	if err := toError(statsGetL2(out), "cuFileGetStatsL2"); err != nil {
 		var zero StatsLevel2
 		return zero, err
 	}
@@ -1155,6 +1179,8 @@ var slotGetStatsL2 outSlot[StatsLevel2]
 // GetStatsL3 gets Level 3 cuFile statistics.
 //
 // Level 3 includes all Level 2 statistics plus per-GPU breakdown of operations, bandwidth, utilization, and buffer registration statistics. This level provides detailed analysis of which GPUs are being used, how operations are distributed across GPUs, and the type of I/O path used (P2P, NVFS, or POSIX). The per-GPU breakdown includes operation counts, bandwidth metrics, utilization percentages, and buffer registration statistics. This level has the highest performance overhead but provides the most detailed insights for performance analysis and debugging.
+//
+// Requires CUDA 13.0 or later; see [HasGetStatsL3].
 //
 //   - stats: Pointer to [StatsLevel3] structure to be filled
 //
@@ -1170,7 +1196,7 @@ func GetStatsL3() (StatsLevel3, error) {
 	}
 	out := slotGetStatsL3.get()
 	defer slotGetStatsL3.put(out)
-	if err := toError(fnGetStatsL3(out), "cuFileGetStatsL3"); err != nil {
+	if err := toError(statsGetL3(out), "cuFileGetStatsL3"); err != nil {
 		var zero StatsLevel3
 		return zero, err
 	}
@@ -1182,6 +1208,8 @@ var slotGetStatsL3 outSlot[StatsLevel3]
 // GetStatsLevel gets the current level of statistics collection for cuFile operations.
 //
 // Returns the currently configured stats level (0–3) in the provided pointer.
+//
+// Requires CUDA 13.0 or later; see [HasGetStatsLevel].
 //
 //   - level: The current statistics level
 //
@@ -1210,6 +1238,8 @@ var slotGetStatsLevel outSlot[int32]
 // The version is returned as (1000 * major + 10 * minor).
 // For example, cuFile 1.7.0 would be represented by 1070.
 // This API is used to obtain the current version of the cuFile library. It may be useful sometimes for an application to expect based on the version if any specific GDS feature is present or not.
+//
+// Requires CUDA 12.3 or later; see [HasGetVersion].
 //
 //   - version: Output. argument which would contain the version number in the above format upon successful completion
 //
@@ -1380,6 +1410,8 @@ func readAsync(fh Handle, bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, b
 }
 
 // readv wraps cuFileReadv.
+//
+// Requires CUDA 13.4 or later; see [HasReadv].
 // The error reports an unavailable library or symbol.
 func readv(fh Handle, iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
 	if err := checkLibSym("cuFileReadv"); err != nil {
@@ -1398,6 +1430,8 @@ func readv(fh Handle, iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (
 // Parameter precedence (highest to lowest) is: cuFileSetParameter*() (if set), then environment variable (if exists and set), then cufile.json.
 // These APIs are used to set configuration parameters in a programmatic way as opposed to relying on the JSON file or environment variables.
 //
+// Requires CUDA 12.9 or later; see [HasSetParameterBool].
+//
 //   - param: The parameter to set, based on parameter type
 //   - value: The source of the parameter value
 //
@@ -1414,6 +1448,8 @@ func SetParameterBool(param CUFileBoolConfigParameter, value bool) error {
 }
 
 // SetParameterGpuBounceBufferSlabArray wraps cuFileSetParameterGpuBounceBufferSlabArray.
+//
+// Requires CUDA 13.2 or later; see [HasSetParameterGpuBounceBufferSlabArray].
 func SetParameterGpuBounceBufferSlabArray(sizeValues *uint, countValues *uint, len_ int32) error {
 	if err := checkLibSym("cuFileSetParameterGpuBounceBufferSlabArray"); err != nil {
 		return err
@@ -1426,6 +1462,8 @@ func SetParameterGpuBounceBufferSlabArray(sizeValues *uint, countValues *uint, l
 // sizeValues and countValues parameters are treated as a pair.
 // Should be set before [DriverOpen] is called.
 // This API is used to set a POSIX pool array. The application can set it based on the I/O sizes it is going to be issuing and hence reduce memory fragmentation.
+//
+// Requires CUDA 13.0 or later; see [HasSetParameterPosixPoolSlabArray].
 //
 //   - sizeValues: Array of slab sizes in KB
 //   - countValues: Array of slab counts
@@ -1451,6 +1489,8 @@ func SetParameterPosixPoolSlabArray(sizeValues *uint, countValues *uint, len_ in
 // Parameter precedence (highest to lowest) is: cuFileSetParameter*() (if set), then environment variable (if exists and set), then cufile.json.
 // These APIs are used to set configuration parameters in a programmatic way as opposed to relying on the JSON file or environment variables.
 //
+// Requires CUDA 12.9 or later; see [HasSetParameterSizeT].
+//
 //   - param: The parameter to set, based on parameter type
 //   - value: The source of the parameter value
 //
@@ -1474,6 +1514,8 @@ func SetParameterSizeT(param CUFileSizeTConfigParameter, value uint) error {
 // Parameter precedence (highest to lowest) is: cuFileSetParameter*() (if set), then environment variable (if exists and set), then cufile.json.
 // These APIs are used to set configuration parameters in a programmatic way as opposed to relying on the JSON file or environment variables.
 //
+// Requires CUDA 12.9 or later; see [HasSetParameterString].
+//
 //   - param: The parameter to set, based on parameter type
 //   - descStr: The source of the parameter value
 //
@@ -1493,6 +1535,8 @@ func SetParameterString(param CUFileStringConfigParameter, descStr *byte) error 
 //
 // This overrides the cufile.json settings for stats. Higher stats levels may impact performance. Level 0 disables statistics collection. Changes to stats level take effect for future operations. Must be called before [StatsStart] to take effect.
 //
+// Requires CUDA 13.0 or later; see [HasSetStatsLevel].
+//
 //   - level: Statistics level (0 = disabled, 1 = basic, 2 = detailed, 3 = verbose)
 //
 // Errors:
@@ -1510,6 +1554,8 @@ func SetStatsLevel(level int32) error {
 //
 // This clears all accumulated statistics data across all levels. Can be called while statistics collection is active or stopped. Useful for measuring statistics over specific time periods or operation sets.
 //
+// Requires CUDA 13.0 or later; see [HasStatsReset].
+//
 // Errors:
 //   - [DriverNotInitialized]
 //
@@ -1525,6 +1571,8 @@ func StatsReset() error {
 //
 // The statistics level must be set with a level greater than 0 before calling this function. Statistics counters begin accumulating from this point and can be stopped and restarted without resetting counters unless [StatsReset] is called.
 //
+// Requires CUDA 13.0 or later; see [HasStatsStart].
+//
 // Errors:
 //   - [DriverNotInitialized]
 //
@@ -1539,6 +1587,8 @@ func StatsStart() error {
 // StatsStop stops collecting cuFile statistics.
 //
 // Accumulated statistics remain available for querying until reset or driver close. Statistics counters are preserved and can still be queried. Collection can be restarted with [StatsStart] to continue accumulating. Use [StatsReset] to clear all counters.
+//
+// Requires CUDA 13.0 or later; see [HasStatsStop].
 //
 // Errors:
 //   - [DriverNotInitialized]
@@ -1684,6 +1734,8 @@ func writeAsync(fh Handle, bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, 
 }
 
 // writev wraps cuFileWritev.
+//
+// Requires CUDA 13.4 or later; see [HasWritev].
 // The error reports an unavailable library or symbol.
 func writev(fh Handle, iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
 	if err := checkLibSym("cuFileWritev"); err != nil {

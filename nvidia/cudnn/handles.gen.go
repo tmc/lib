@@ -16,14 +16,14 @@ type TensorDescriptor uintptr
 //
 // [CreatePoolingDescriptor] is used to create one instance, and [PoolingDescriptor.Set] or [PoolingDescriptor.Set2D] must be used to initialize this instance.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type PoolingDescriptor uintptr
 
 // FilterDescriptor is a pointer to an opaque structure holding the description of a filter dataset.
 //
 // [CreateFilterDescriptor] is used to create one instance, and [FilterDescriptor.Set4D] or [FilterDescriptor.Set] must be used to initialize this instance.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type FilterDescriptor uintptr
 
 // LRNDescriptor is a pointer to an opaque structure holding the parameters of a local response normalization.
@@ -35,7 +35,7 @@ type LRNDescriptor uintptr
 //
 // [CreateActivationDescriptor] is used to create one instance, and [ActivationDescriptor.Set] must be used to initialize this instance.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type ActivationDescriptor uintptr
 
 // SpatialTransformerDescriptor is a pointer to an opaque structure holding the description of a spatial transformation operation. [CreateSpatialTransformerDescriptor] is used to create one instance, [SpatialTransformerDescriptor.Set] is used to initialize this instance, and [SpatialTransformerDescriptor.Close] is used to destroy this instance.
@@ -43,12 +43,12 @@ type SpatialTransformerDescriptor uintptr
 
 // OpTensorDescriptor is a pointer to an opaque structure holding the description of a Tensor Core operation, used as a parameter to [Handle.OpTensor]. [CreateOpTensorDescriptor] is used to create one instance, and [OpTensorDescriptor.Set] must be used to initialize this instance.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type OpTensorDescriptor uintptr
 
 // ReduceTensorDescriptor is a pointer to an opaque structure holding the description of a tensor reduction operation, used as a parameter to [Handle.ReduceTensor]. [CreateReduceTensorDescriptor] is used to create one instance, and [ReduceTensorDescriptor.Set] must be used to initialize this instance.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type ReduceTensorDescriptor uintptr
 
 // CTCLossDescriptor is a pointer to an opaque structure holding the description of a CTC loss operation.
@@ -60,7 +60,7 @@ type CTCLossDescriptor uintptr
 //
 // Use the [CreateTensorTransformDescriptor] function to create an instance of this descriptor, and [TensorTransformDescriptor.Close] function to destroy a previously created instance. These are the enumeration types in the cudnn_ops library.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type TensorTransformDescriptor uintptr
 
 // DropoutDescriptor is a pointer to an opaque structure holding the description of a dropout operation.
@@ -82,36 +82,36 @@ type RNNDataDescriptor uintptr
 //
 // The sequence data container is used to store fixed size vectors defined by the VECT dimension. Vectors are arranged in additional three dimensions: TIME, BATCH, and BEAM. The TIME dimension is used to bundle vectors into sequences of vectors. The actual sequences can be shorter than the TIME dimension, therefore, additional information is needed about each sequence length and how unused (padding) vectors should be saved. It is assumed that the sequence data container is fully packed. The TIME, BATCH, and BEAM dimensions can be in any order when vectors are traversed in the ascending order of addresses. Six data layouts (permutation of TIME, BATCH, and BEAM) are possible. The [SeqDataDescriptor] object holds the following parameters: Use the [CreateSeqDataDescriptor] function to create one instance of the sequence data descriptor object and [SeqDataDescriptor.Close] to delete a previously created descriptor. Use the [SeqDataDescriptor.Set] function to configure the descriptor. This descriptor is used by multihead attention API functions. These are the enumeration types in the cudnn_adv library.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type SeqDataDescriptor uintptr
 
 // AttnDescriptor is a pointer to an opaque structure holding parameters of the multihead attention layer, such as: Use the [CreateAttnDescriptor] function to create an instance of the attention descriptor object and [AttnDescriptor.Close] to delete the previously created descriptor. Use the [AttnDescriptor.Set] function to configure the descriptor.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type AttnDescriptor uintptr
 
 // ConvolutionDescriptor is a pointer to an opaque structure holding the description of a convolution operation.
 //
 // [CreateConvolutionDescriptor] is used to create one instance, and [ConvolutionDescriptor.Set] or [ConvolutionDescriptor.Set2D] must be used to initialize this instance.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type ConvolutionDescriptor uintptr
 
 // FusedOpsConstParamPack is a pointer to an opaque structure holding the description of the cudnnFusedOps constant parameters. Use the function [CreateFusedOpsConstParamPack] to create one instance of this structure, and the function [FusedOpsConstParamPack.Close] to destroy a previously-created descriptor.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type FusedOpsConstParamPack uintptr
 
 // FusedOpsVariantParamPack is a pointer to an opaque structure holding the description of the cudnnFusedOps variant parameters. Use the function [CreateFusedOpsVariantParamPack] to create one instance of this structure, and the function [FusedOpsVariantParamPack.Close] to destroy a previously-created descriptor. These are the enumeration types in the cudnn_cnn library.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type FusedOpsVariantParamPack uintptr
 
 // FusedOpsPlan is a pointer to an opaque structure holding the description of the cudnnFusedOpsPlan.
 //
 // This descriptor contains the plan information, including the problem type and size, which kernels should be run, and the internal workspace partition. Use the function [CreateFusedOpsPlan] to create one instance of this structure, and the function [FusedOpsPlan.Close] to destroy a previously-created descriptor.
 //
-// Deprecated: This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
+// Deprecated: Deprecated by NVIDIA. This opaque handle is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this opaque handle.
 type FusedOpsPlan uintptr
 
 // BackendDescriptor is an opaque handle for cudnnBackendDescriptor_t.

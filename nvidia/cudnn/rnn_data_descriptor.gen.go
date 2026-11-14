@@ -31,7 +31,7 @@ func (r *RNNDataDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [RNNDataDescriptor.Close] instead.
 func (r RNNDataDescriptor) Destroy() error { return (&r).Close() }
 
 // Get retrieves a previously created RNN data descriptor object.

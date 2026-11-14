@@ -31,9 +31,9 @@ import (
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Refer to the following for some examples of non-supported configurations: The dimensions n, c, h, and w of the input tensor and output tensor differ. The datatype of the input tensor and output tensor differs. The strides nStride, cStride, hStride, and wStride of the input tensor and the input differential tensor differ. The strides nStride, cStride, hStride, and wStride of the output tensor and the output differential tensor differ.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnActivationBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ActivationBackward(activationDesc ActivationDescriptor, alpha unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, dxDesc TensorDescriptor, dx driver.DevicePtr) error {
 	return activationBackward(h, activationDesc, alpha, yDesc, y, dyDesc, dy, xDesc, x, beta, dxDesc, dx)
 }
@@ -58,9 +58,9 @@ func (h Handle) ActivationBackward(activationDesc ActivationDescriptor, alpha un
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnActivationForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ActivationForward(activationDesc ActivationDescriptor, alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	return activationForward(h, activationDesc, alpha, xDesc, x, beta, yDesc, y)
 }
@@ -82,9 +82,9 @@ func (h Handle) ActivationForward(activationDesc ActivationDescriptor, alpha uns
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnAddTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) AddTensor(alpha unsafe.Pointer, aDesc TensorDescriptor, a driver.DevicePtr, beta unsafe.Pointer, cDesc TensorDescriptor, c driver.DevicePtr) error {
 	return addTensor(h, alpha, aDesc, a, beta, cDesc, c)
 }
@@ -119,9 +119,9 @@ func (h Handle) AddTensor(alpha unsafe.Pointer, aDesc TensorDescriptor, a driver
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alpha, beta, x, dy, dx, bnScale, resultBnScaleDiff, and resultBnBiasDiff is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). bnScaleBiasDiffDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) BatchNormalizationBackward(mode BatchNormMode, alphaDataDiff unsafe.Pointer, betaDataDiff unsafe.Pointer, alphaParamDiff unsafe.Pointer, betaParamDiff unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, dxDesc TensorDescriptor, dx driver.DevicePtr, dBnScaleBiasDesc TensorDescriptor, bnScale driver.DevicePtr, dBnScaleResult driver.DevicePtr, dBnBiasResult driver.DevicePtr, epsilon float64, savedMean driver.DevicePtr, savedInvVariance driver.DevicePtr) error {
 	return batchNormalizationBackward(h, mode, alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, xDesc, x, dyDesc, dy, dxDesc, dx, dBnScaleBiasDesc, bnScale, dBnScaleResult, dBnBiasResult, epsilon, savedMean, savedInvVariance)
 }
@@ -172,9 +172,9 @@ func (h Handle) BatchNormalizationBackward(mode BatchNormMode, alphaDataDiff uns
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, x, dy, dx, bnScale, resultBnScaleDiff, and resultBnBiasDiff is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for any pair of xDesc, dyDesc, and dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationBackwardEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) BatchNormalizationBackwardEx(mode BatchNormMode, bnOps BatchNormOps, alphaDataDiff unsafe.Pointer, betaDataDiff unsafe.Pointer, alphaParamDiff unsafe.Pointer, betaParamDiff unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, dyDesc TensorDescriptor, dyData driver.DevicePtr, dzDesc TensorDescriptor, dzData driver.DevicePtr, dxDesc TensorDescriptor, dxData driver.DevicePtr, dBnScaleBiasDesc TensorDescriptor, bnScaleData driver.DevicePtr, bnBiasData driver.DevicePtr, dBnScaleData driver.DevicePtr, dBnBiasData driver.DevicePtr, epsilon float64, savedMean driver.DevicePtr, savedInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, workSpace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int) error {
 	return batchNormalizationBackwardEx(h, mode, bnOps, alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, xDesc, xData, yDesc, yData, dyDesc, dyData, dzDesc, dzData, dxDesc, dxData, dBnScaleBiasDesc, bnScaleData, bnBiasData, dBnScaleData, dBnBiasData, epsilon, savedMean, savedInvVariance, activationDesc, workSpace, workSpaceSizeInBytes, reserveSpace, reserveSpaceSizeInBytes)
 }
@@ -197,9 +197,9 @@ func (h Handle) BatchNormalizationBackwardEx(mode BatchNormMode, bnOps BatchNorm
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetBatchNormalizationBackwardExWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) BatchNormalizationBackwardExWorkspaceSize(mode BatchNormMode, bnOps BatchNormOps, xDesc TensorDescriptor, yDesc TensorDescriptor, dyDesc TensorDescriptor, dzDesc TensorDescriptor, dxDesc TensorDescriptor, dBnScaleBiasDesc TensorDescriptor, activationDesc ActivationDescriptor) (int, error) {
 	return getBatchNormalizationBackwardExWorkspaceSize(h, mode, bnOps, xDesc, yDesc, dyDesc, dzDesc, dxDesc, dBnScaleBiasDesc, activationDesc)
 }
@@ -234,9 +234,9 @@ func (h Handle) BatchNormalizationBackwardExWorkspaceSize(mode BatchNormMode, bn
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, bnScale, bnBias, estimatedMean, and estimatedInvVariance is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported.) bnScaleBiasMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for xDesc, yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationForwardInference.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) BatchNormalizationForwardInference(mode BatchNormMode, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, yDesc TensorDescriptor, y driver.DevicePtr, bnScaleBiasMeanVarDesc TensorDescriptor, bnScale driver.DevicePtr, bnBias driver.DevicePtr, estimatedMean driver.DevicePtr, estimatedVariance driver.DevicePtr, epsilon float64) error {
 	return batchNormalizationForwardInference(h, mode, alpha, beta, xDesc, x, yDesc, y, bnScaleBiasMeanVarDesc, bnScale, bnBias, estimatedMean, estimatedVariance, epsilon)
 }
@@ -273,9 +273,9 @@ func (h Handle) BatchNormalizationForwardInference(mode BatchNormMode, alpha uns
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, bnScale, and bnBias is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported.) bnScaleBiasMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of resultSaveMean, resultSaveInvVariance pointers are NULL. Exactly one of resultRunningMean, resultRunningInvVariance pointers are NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for xDesc, yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationForwardTraining.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) BatchNormalizationForwardTraining(mode BatchNormMode, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, yDesc TensorDescriptor, y driver.DevicePtr, bnScaleBiasMeanVarDesc TensorDescriptor, bnScale driver.DevicePtr, bnBias driver.DevicePtr, exponentialAverageFactor float64, resultRunningMean driver.DevicePtr, resultRunningVariance driver.DevicePtr, epsilon float64, resultSaveMean driver.DevicePtr, resultSaveInvVariance driver.DevicePtr) error {
 	return batchNormalizationForwardTraining(h, mode, alpha, beta, xDesc, x, yDesc, y, bnScaleBiasMeanVarDesc, bnScale, bnBias, exponentialAverageFactor, resultRunningMean, resultRunningVariance, epsilon, resultSaveMean, resultSaveInvVariance)
 }
@@ -316,9 +316,9 @@ func (h Handle) BatchNormalizationForwardTraining(mode BatchNormMode, alpha unsa
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, bnScaleData, and bnBiasData is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the [4,5] range (only 4D and 5D tensors are supported.) bnScaleBiasMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of saveMean, saveInvVariance pointers are NULL. Exactly one of resultRunningMeanData, resultRunningInvVarianceData pointers are NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for xDesc and yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationForwardTrainingEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) BatchNormalizationForwardTrainingEx(mode BatchNormMode, bnOps BatchNormOps, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, zDesc TensorDescriptor, zData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, bnScaleBiasMeanVarDesc TensorDescriptor, bnScale driver.DevicePtr, bnBias driver.DevicePtr, exponentialAverageFactor float64, resultRunningMean driver.DevicePtr, resultRunningVariance driver.DevicePtr, epsilon float64, resultSaveMean driver.DevicePtr, resultSaveInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, workspace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int) error {
 	return batchNormalizationForwardTrainingEx(h, mode, bnOps, alpha, beta, xDesc, xData, zDesc, zData, yDesc, yData, bnScaleBiasMeanVarDesc, bnScale, bnBias, exponentialAverageFactor, resultRunningMean, resultRunningVariance, epsilon, resultSaveMean, resultSaveInvVariance, activationDesc, workspace, workSpaceSizeInBytes, reserveSpace, reserveSpaceSizeInBytes)
 }
@@ -339,9 +339,9 @@ func (h Handle) BatchNormalizationForwardTrainingEx(mode BatchNormMode, bnOps Ba
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc or dyDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetBatchNormalizationForwardTrainingExWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) BatchNormalizationForwardTrainingExWorkspaceSize(mode BatchNormMode, bnOps BatchNormOps, xDesc TensorDescriptor, zDesc TensorDescriptor, yDesc TensorDescriptor, bnScaleBiasMeanVarDesc TensorDescriptor, activationDesc ActivationDescriptor) (int, error) {
 	return getBatchNormalizationForwardTrainingExWorkspaceSize(h, mode, bnOps, xDesc, zDesc, yDesc, bnScaleBiasMeanVarDesc, activationDesc)
 }
@@ -359,9 +359,9 @@ func (h Handle) BatchNormalizationForwardTrainingExWorkspaceSize(mode BatchNormM
 //   - [ErrBadParam]: At least one of the following conditions are met: The xDesc tensor descriptor dimension is not within the [4,5] range (only 4D and 5D tensors are supported).
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetBatchNormalizationTrainingExReserveSpaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) BatchNormalizationTrainingExReserveSpaceSize(mode BatchNormMode, bnOps BatchNormOps, activationDesc ActivationDescriptor, xDesc TensorDescriptor) (int, error) {
 	return getBatchNormalizationTrainingExReserveSpaceSize(h, mode, bnOps, activationDesc, xDesc)
 }
@@ -412,6 +412,32 @@ func (h Handle) CTCLoss(probsDesc TensorDescriptor, probs driver.DevicePtr, host
 	return cTCLoss(h, probsDesc, probs, hostLabels, hostLabelLengths, hostInputLengths, costs, gradientsDesc, gradients, algo, ctcLossDesc, workspace, workSpaceSizeInBytes)
 }
 
+// CTCLossV1 returns the CTC costs and gradients, given the probabilities and labels.
+//
+// This function can have an inconsistent interface depending on the [LossNormalizationMode] chosen (bound to the [CTCLossDescriptor] with [CTCLossDescriptor.SetEx]). For the [LossNormalizationNone], this function has an inconsistent interface, for example, the probs input is probability normalized by softmax, but the gradients output is with respect to the unnormalized activation. However, for [LossNormalizationSoftmax], the function has a consistent interface; all values are normalized by softmax.
+//
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - probs: Input. Pointer to a previously initialized probabilities tensor. These input probabilities are normalized by softmax
+//   - hostLabels: Input. Pointer to a previously initialized labels list, in CPU memory
+//   - hostLabelLengths: Input. Pointer to a previously initialized lengths list in CPU memory, to walk the above labels list
+//   - hostInputLengths: Input. Pointer to a previously initialized list of the lengths of the timing steps in each batch, in CPU memory
+//   - costs: Output. Pointer to the computed costs of CTC
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
+//   - gradients: Output. Pointer to the computed gradients of CTC. These computed gradient outputs are with respect to the unnormalized activation
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm. For more information, refer to [CTCLossAlgo]
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor. For more information, refer to [CTCLossDescriptor]
+//   - workspace: Input. Pointer to GPU memory of a workspace needed to be able to execute the specified algorithm
+//
+// Errors:
+//   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc. The inputLengths do not agree with the first dimension of probsDesc. The workSpaceSizeInBytes is not sufficient. The labelLengths is greater than 255.
+//   - [ErrExecutionFailed]: The function failed to launch on the GPU.
+//   - [ErrNotSupported]: A compute or data type other than FLOAT was chosen, or an unknown algorithm type was chosen.
+//
+// Wraps cudnnCTCLoss.
+func (h Handle) CTCLossV1(probsDesc TensorDescriptor, probs driver.DevicePtr, hostLabels *int32, hostLabelLengths *int32, hostInputLengths *int32, costs driver.DevicePtr, gradientsDesc TensorDescriptor, gradients driver.DevicePtr, algo CTCLossAlgo, ctcLossDesc CTCLossDescriptor, workspace driver.DevicePtr, workSpaceSizeInBytes int) error {
+	return cTCLossV1(h, probsDesc, probs, hostLabels, hostLabelLengths, hostInputLengths, costs, gradientsDesc, gradients, algo, ctcLossDesc, workspace, workSpaceSizeInBytes)
+}
+
 // CTCLossV8 returns the CTC costs and gradients, given the probabilities and labels.
 //
 // Many CTC API functions were updated in version 8 with the _v8 suffix to support CUDA graphs. Label and input data is now passed in GPU memory.
@@ -460,6 +486,27 @@ func (h Handle) CTCLossWorkspaceSize(probsDesc TensorDescriptor, gradientsDesc T
 	return getCTCLossWorkspaceSize(h, probsDesc, gradientsDesc, labels, labelLengths, inputLengths, algo, ctcLossDesc)
 }
 
+// CTCLossWorkspaceSizeV1 returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLoss] with the specified algorithm.
+//
+// The workspace allocated will then be passed to the routine [Handle.CTCLoss].
+//
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
+//   - labels: Input. Pointer to a previously initialized labels list
+//   - labelLengths: Input. Pointer to a previously initialized lengths list, to walk the above labels list
+//   - inputLengths: Input. Pointer to a previously initialized list of the lengths of the timing steps in each batch
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor
+//
+// Errors:
+//   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc The inputLengths do not agree with the first dimension of probsDesc The workSpaceSizeInBytes is not sufficient The labelLengths is greater than 256
+//   - [ErrNotSupported]: A compute or data type other than FLOAT was chosen, or an unknown algorithm type was chosen.
+//
+// Wraps cudnnGetCTCLossWorkspaceSize.
+func (h Handle) CTCLossWorkspaceSizeV1(probsDesc TensorDescriptor, gradientsDesc TensorDescriptor, labels *int32, labelLengths *int32, inputLengths *int32, algo CTCLossAlgo, ctcLossDesc CTCLossDescriptor) (int, error) {
+	return getCTCLossWorkspaceSizeV1(h, probsDesc, gradientsDesc, labels, labelLengths, inputLengths, algo, ctcLossDesc)
+}
+
 // CTCLossWorkspaceSizeV8 returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLossV8] with the specified algorithm.
 //
 // The workspace allocated will then be passed to the routine [Handle.CTCLossV8].
@@ -502,7 +549,7 @@ func (h *Handle) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [Handle.Close] instead.
 func (h Handle) Destroy() error { return (&h).Close() }
 
 // ConvolutionBackwardBias computes the convolution function gradient with respect to the bias, which is the sum of every element belonging to the same feature map across all of the images of the input tensor.
@@ -522,9 +569,9 @@ func (h Handle) Destroy() error { return (&h).Close() }
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters n, height, or width of the output tensor is not 1. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors is different.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBackwardBias.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardBias(alpha unsafe.Pointer, dyDesc TensorDescriptor, dy driver.DevicePtr, beta unsafe.Pointer, dbDesc TensorDescriptor, db driver.DevicePtr) error {
 	return convolutionBackwardBias(h, alpha, dyDesc, dy, beta, dbDesc, db)
 }
@@ -566,9 +613,9 @@ func (h Handle) ConvolutionBackwardBias(alpha unsafe.Pointer, dyDesc TensorDescr
 //   - [ErrMappingError]: An error occurs during the texture binding of texture object creation associated with the filter data or the input differential tensor data.
 //   - [ErrNotSupported]: At least one of the following conditions are met: dyDesc or dxDesc have a negative tensor striding dyDesc, wDesc, or dxDesc has a number of dimensions that is not 4 or 5 The chosen algo does not support the parameters provided; refer to the above tables for an exhaustive list of parameters that support each algo. dyDesc or wDesc indicate an output channel count that isn’t a multiple of group count (if group count has been set in convDesc)
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBackwardData.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardData(alpha unsafe.Pointer, wDesc FilterDescriptor, w driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionBwdDataAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, beta unsafe.Pointer, dxDesc TensorDescriptor, dx driver.DevicePtr) error {
 	return convolutionBackwardData(h, alpha, wDesc, w, dyDesc, dy, convDesc, algo, workSpace, workSpaceSizeInBytes, beta, dxDesc, dx)
 }
@@ -583,9 +630,9 @@ func (h Handle) ConvolutionBackwardData(alpha unsafe.Pointer, wDesc FilterDescri
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, wDesc, dyDesc, convDesc, dxDesc, perfResults, or returnedAlgoCount is NULL. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filters are different. requestedAlgoCount is less than or equal to 0.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardDataAlgorithm_v7.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardDataAlgorithm(filterDesc FilterDescriptor, diffDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionBwdDataAlgoPerf, error) {
 	return getConvolutionBackwardDataAlgorithm(h, filterDesc, diffDesc, convDesc, gradDesc, requestedAlgoCount)
 }
@@ -597,9 +644,9 @@ func (h Handle) ConvolutionBackwardDataAlgorithm(filterDesc FilterDescriptor, di
 // Errors:
 //   - [ErrBadParam]: The provided handle is not allocated properly.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardDataAlgorithmMaxCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardDataAlgorithmMaxCount() (int32, error) {
 	return getConvolutionBackwardDataAlgorithmMaxCount(h)
 }
@@ -618,9 +665,9 @@ func (h Handle) ConvolutionBackwardDataAlgorithmMaxCount() (int32, error) {
 //   - [ErrBadParam]: At least one of the following conditions are met: The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different.
 //   - [ErrNotSupported]: The combination of the tensor descriptors, filter descriptor, and convolution descriptor is not supported for the specified algorithm.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardDataWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardDataWorkspaceSize(wDesc FilterDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, dxDesc TensorDescriptor, algo ConvolutionBwdDataAlgo) (int, error) {
 	return getConvolutionBackwardDataWorkspaceSize(h, wDesc, dyDesc, convDesc, dxDesc, algo)
 }
@@ -663,9 +710,9 @@ func (h Handle) ConvolutionBackwardDataWorkspaceSize(wDesc FilterDescriptor, dyD
 //   - [ErrMappingError]: An error occurs during the texture object creation associated with the filter data.
 //   - [ErrNotSupported]: At least one of the following conditions are met: xDesc or dyDesc have negative tensor striding xDesc, dyDesc`,` or “dwDesc has a number of dimensions that is not 4 or 5 The chosen algo does not support the parameters provided; see above for an exhaustive list of parameter support for each algo
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBackwardFilter.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardFilter(alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionBwdFilterAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, beta unsafe.Pointer, dwDesc FilterDescriptor, dw driver.DevicePtr) error {
 	return convolutionBackwardFilter(h, alpha, xDesc, x, dyDesc, dy, convDesc, algo, workSpace, workSpaceSizeInBytes, beta, dwDesc, dw)
 }
@@ -680,9 +727,9 @@ func (h Handle) ConvolutionBackwardFilter(alpha unsafe.Pointer, xDesc TensorDesc
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, dyDesc, convDesc, dwDesc, perfResults, or returnedAlgoCount is NULL. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different. requestedAlgoCount is less than or equal to 0.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardFilterAlgorithm_v7.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardFilterAlgorithm(srcDesc TensorDescriptor, diffDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc FilterDescriptor, requestedAlgoCount int) ([]ConvolutionBwdFilterAlgoPerf, error) {
 	return getConvolutionBackwardFilterAlgorithm(h, srcDesc, diffDesc, convDesc, gradDesc, requestedAlgoCount)
 }
@@ -694,9 +741,9 @@ func (h Handle) ConvolutionBackwardFilterAlgorithm(srcDesc TensorDescriptor, dif
 // Errors:
 //   - [ErrBadParam]: The provided handle is not allocated properly.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardFilterAlgorithmMaxCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardFilterAlgorithmMaxCount() (int32, error) {
 	return getConvolutionBackwardFilterAlgorithmMaxCount(h)
 }
@@ -714,9 +761,9 @@ func (h Handle) ConvolutionBackwardFilterAlgorithmMaxCount() (int32, error) {
 //   - [ErrBadParam]: At least one of the following conditions are met: The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different.
 //   - [ErrNotSupported]: The combination of the tensor descriptors, filter descriptor and convolution descriptor is not supported for the specified algorithm.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardFilterWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBackwardFilterWorkspaceSize(xDesc TensorDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc FilterDescriptor, algo ConvolutionBwdFilterAlgo) (int, error) {
 	return getConvolutionBackwardFilterWorkspaceSize(h, xDesc, dyDesc, convDesc, gradDesc, algo)
 }
@@ -769,9 +816,9 @@ func (h Handle) ConvolutionBackwardFilterWorkspaceSize(xDesc TensorDescriptor, d
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples of non-supported configurations include: The mode of activationDesc is not [ActivationRelu] or [ActivationIdentity]. The reluNanOpt of activationDesc is not [NotPropagateNan]. The second stride of biasDesc is not equal to 1. The first dimension of biasDesc is not equal to 1. The second dimension of biasDesc and the first dimension of filterDesc are not equal. The data type of biasDesc does not correspond to the data type of yDesc as listed in the above data type tables. zDesc and destDesc do not match.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBiasActivationForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionBiasActivationForward(alpha1 unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, w driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionFwdAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, alpha2 unsafe.Pointer, zDesc TensorDescriptor, z driver.DevicePtr, biasDesc TensorDescriptor, bias driver.DevicePtr, activationDesc ActivationDescriptor, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	return convolutionBiasActivationForward(h, alpha1, xDesc, x, wDesc, w, convDesc, algo, workSpace, workSpaceSizeInBytes, alpha2, zDesc, z, biasDesc, bias, activationDesc, yDesc, y)
 }
@@ -824,9 +871,9 @@ func (h Handle) ConvolutionBiasActivationForward(alpha1 unsafe.Pointer, xDesc Te
 //   - [ErrMappingError]: An error occurs during the texture object creation associated with the filter data.
 //   - [ErrNotSupported]: At least one of the following conditions are met: xDesc or yDesc have negative tensor striding xDesc, wDesc, or yDesc has a number of dimensions that is not 4 or 5 yDesc spatial sizes do not match with the expected size as determined by [ConvolutionDescriptor.ForwardOutputDims] The chosen algo does not support the parameters provided; see above for an exhaustive list of parameters supported for each algo
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionForward(alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, w driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionFwdAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	return convolutionForward(h, alpha, xDesc, x, wDesc, w, convDesc, algo, workSpace, workSpaceSizeInBytes, beta, yDesc, y)
 }
@@ -841,9 +888,9 @@ func (h Handle) ConvolutionForward(alpha unsafe.Pointer, xDesc TensorDescriptor,
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, wDesc, convDesc, yDesc, perfResults, or returnedAlgoCount is NULL. Either yDesc or wDesc have different dimensions from xDesc. The data types of tensors xDesc, yDesc, or wDesc are not all the same. The number of feature maps in xDesc and wDesc differs. The tensor xDesc has a dimension smaller than 3. requestedAlgoCount is less than or equal to 0.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionForwardAlgorithm_v7.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionForwardAlgorithm(srcDesc TensorDescriptor, filterDesc FilterDescriptor, convDesc ConvolutionDescriptor, destDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionFwdAlgoPerf, error) {
 	return getConvolutionForwardAlgorithm(h, srcDesc, filterDesc, convDesc, destDesc, requestedAlgoCount)
 }
@@ -855,9 +902,9 @@ func (h Handle) ConvolutionForwardAlgorithm(srcDesc TensorDescriptor, filterDesc
 // Errors:
 //   - [ErrBadParam]: The provided handle is not allocated properly.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionForwardAlgorithmMaxCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionForwardAlgorithmMaxCount() (int32, error) {
 	return getConvolutionForwardAlgorithmMaxCount(h)
 }
@@ -876,9 +923,9 @@ func (h Handle) ConvolutionForwardAlgorithmMaxCount() (int32, error) {
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, wDesc, convDesc, or yDesc is NULL. The tensor yDesc or wDesc are not of the same dimension as xDesc. The tensor xDesc, yDesc, or wDesc are not of the same data type. The numbers of feature maps of the tensor xDesc and wDesc differ. The tensor xDesc has a dimension smaller than 3.
 //   - [ErrNotSupported]: The combination of the tensor descriptors, filter descriptor, and convolution descriptor is not supported for the specified algorithm.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionForwardWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ConvolutionForwardWorkspaceSize(xDesc TensorDescriptor, wDesc FilterDescriptor, convDesc ConvolutionDescriptor, yDesc TensorDescriptor, algo ConvolutionFwdAlgo) (int, error) {
 	return getConvolutionForwardWorkspaceSize(h, xDesc, wDesc, convDesc, yDesc, algo)
 }
@@ -1005,9 +1052,9 @@ func (h Handle) DropoutGetStatesSize() (int, error) {
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly wDesc, dyDesc, or dxDesc is not allocated properly wDesc, dyDesc, or dxDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects The function was unable to deallocate necessary timing objects The function was unable to deallocate sample input, filters, and output
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardDataAlgorithm.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) FindConvolutionBackwardDataAlgorithm(wDesc FilterDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, dxDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionBwdDataAlgoPerf, error) {
 	return findConvolutionBackwardDataAlgorithm(h, wDesc, dyDesc, convDesc, dxDesc, requestedAlgoCount)
 }
@@ -1033,9 +1080,9 @@ func (h Handle) FindConvolutionBackwardDataAlgorithm(wDesc FilterDescriptor, dyD
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly wDesc, dyDesc, or dxDesc is not allocated properly wDesc, dyDesc, or dxDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects The function was unable to deallocate necessary timing objects The function was unable to deallocate sample input, filters, and output
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardDataAlgorithmEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) FindConvolutionBackwardDataAlgorithmEx(wDesc FilterDescriptor, w driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, convDesc ConvolutionDescriptor, dxDesc TensorDescriptor, dx driver.DevicePtr, requestedAlgoCount int, workSpace driver.DevicePtr, workSpaceSizeInBytes int) ([]ConvolutionBwdDataAlgoPerf, error) {
 	return findConvolutionBackwardDataAlgorithmEx(h, wDesc, w, dyDesc, dy, convDesc, dxDesc, dx, requestedAlgoCount, workSpace, workSpaceSizeInBytes)
 }
@@ -1057,9 +1104,9 @@ func (h Handle) FindConvolutionBackwardDataAlgorithmEx(wDesc FilterDescriptor, w
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardFilterAlgorithm.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) FindConvolutionBackwardFilterAlgorithm(xDesc TensorDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, dwDesc FilterDescriptor, requestedAlgoCount int) ([]ConvolutionBwdFilterAlgoPerf, error) {
 	return findConvolutionBackwardFilterAlgorithm(h, xDesc, dyDesc, convDesc, dwDesc, requestedAlgoCount)
 }
@@ -1084,9 +1131,9 @@ func (h Handle) FindConvolutionBackwardFilterAlgorithm(xDesc TensorDescriptor, d
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension x, dy, or dw is NIL Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardFilterAlgorithmEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) FindConvolutionBackwardFilterAlgorithmEx(xDesc TensorDescriptor, x driver.DevicePtr, dyDesc TensorDescriptor, y driver.DevicePtr, convDesc ConvolutionDescriptor, dwDesc FilterDescriptor, dw driver.DevicePtr, requestedAlgoCount int, workSpace driver.DevicePtr, workSpaceSizeInBytes int) ([]ConvolutionBwdFilterAlgoPerf, error) {
 	return findConvolutionBackwardFilterAlgorithmEx(h, xDesc, x, dyDesc, y, convDesc, dwDesc, dw, requestedAlgoCount, workSpace, workSpaceSizeInBytes)
 }
@@ -1108,9 +1155,9 @@ func (h Handle) FindConvolutionBackwardFilterAlgorithmEx(xDesc TensorDescriptor,
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionForwardAlgorithm.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) FindConvolutionForwardAlgorithm(xDesc TensorDescriptor, wDesc FilterDescriptor, convDesc ConvolutionDescriptor, yDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionFwdAlgoPerf, error) {
 	return findConvolutionForwardAlgorithm(h, xDesc, wDesc, convDesc, yDesc, requestedAlgoCount)
 }
@@ -1136,9 +1183,9 @@ func (h Handle) FindConvolutionForwardAlgorithm(xDesc TensorDescriptor, wDesc Fi
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension x, w, or y is NIL Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionForwardAlgorithmEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) FindConvolutionForwardAlgorithmEx(xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, w driver.DevicePtr, convDesc ConvolutionDescriptor, yDesc TensorDescriptor, y driver.DevicePtr, requestedAlgoCount int, workSpace driver.DevicePtr, workSpaceSizeInBytes int) ([]ConvolutionFwdAlgoPerf, error) {
 	return findConvolutionForwardAlgorithmEx(h, xDesc, x, wDesc, w, convDesc, yDesc, y, requestedAlgoCount, workSpace, workSpaceSizeInBytes)
 }
@@ -1167,9 +1214,9 @@ func (h Handle) FindConvolutionForwardAlgorithmEx(xDesc TensorDescriptor, x driv
 //   - [ErrBadParam]: If any of the input parameters is NULL or if the input tensor has more than 4 dimensions.
 //   - [ErrExecutionFailed]: Computing the folded descriptors failed.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetFoldedConvBackwardDataDescriptors.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) FoldedConvBackwardDataDescriptors(filterDesc FilterDescriptor, diffDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc TensorDescriptor, transformFormat TensorFormat, foldedFilterDesc FilterDescriptor, paddedDiffDesc TensorDescriptor, foldedConvDesc ConvolutionDescriptor, foldedGradDesc TensorDescriptor, filterFoldTransDesc TensorTransformDescriptor, diffPadTransDesc TensorTransformDescriptor, gradFoldTransDesc TensorTransformDescriptor, gradUnfoldTransDesc TensorTransformDescriptor) error {
 	return getFoldedConvBackwardDataDescriptors(h, filterDesc, diffDesc, convDesc, gradDesc, transformFormat, foldedFilterDesc, paddedDiffDesc, foldedConvDesc, foldedGradDesc, filterFoldTransDesc, diffPadTransDesc, gradFoldTransDesc, gradUnfoldTransDesc)
 }
@@ -1182,9 +1229,9 @@ func (h Handle) FoldedConvBackwardDataDescriptors(filterDesc FilterDescriptor, d
 // Errors:
 //   - [ErrBadParam]: If the type of [FusedOps] in the plan descriptor is unsupported.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnFusedOpsExecute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) FusedOpsExecute(plan FusedOpsPlan, varPack FusedOpsVariantParamPack) error {
 	return fusedOpsExecute(h, plan, varPack)
 }
@@ -1205,9 +1252,9 @@ func (h Handle) FusedOpsExecute(plan FusedOpsPlan, varPack FusedOpsVariantParamP
 //   - [ErrExecutionFailed]: The CUDA kernel execution was unsuccessful.
 //   - [ErrNotSupported]: Any of srcDesc, filterDesc, convDesc has dataType of [DataINT8], CUDNN_DATA_INT8x4, [DataINT8], or CUDNN_DATA_INT8x4 convDesc has groupCount larger than 1.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnIm2Col.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) Im2Col(xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, convDesc ConvolutionDescriptor, colBuffer driver.DevicePtr) error {
 	return im2Col(h, xDesc, x, wDesc, convDesc, colBuffer)
 }
@@ -1270,9 +1317,9 @@ func (h Handle) LRNCrossChannelForward(normDesc LRNDescriptor, lrnMode LRNMode, 
 // Errors:
 //   - [ErrBadParam]: If any of the inputs is NULL, or if the type of [FusedOps] in the constPack descriptor is unsupported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMakeFusedOpsPlan.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) MakeFusedOpsPlan(plan FusedOpsPlan, constPack FusedOpsConstParamPack) (int, error) {
 	return makeFusedOpsPlan(h, plan, constPack)
 }
@@ -1315,9 +1362,9 @@ func (h Handle) MakeFusedOpsPlan(plan FusedOpsPlan, constPack FusedOpsConstParam
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMultiHeadAttnBackwardData.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) MultiHeadAttnBackwardData(attnDesc AttnDescriptor, loWinIdx *int32, hiWinIdx *int32, devSeqLengthsDQDO driver.DevicePtr, devSeqLengthsDKDV driver.DevicePtr, doDesc SeqDataDescriptor, dout driver.DevicePtr, dqDesc SeqDataDescriptor, dqueries driver.DevicePtr, queries driver.DevicePtr, dkDesc SeqDataDescriptor, dkeys driver.DevicePtr, keys driver.DevicePtr, dvDesc SeqDataDescriptor, dvalues driver.DevicePtr, values driver.DevicePtr, weightSizeInBytes int, weights driver.DevicePtr, workSpaceSizeInBytes int, workSpace driver.DevicePtr, reserveSpaceSizeInBytes int, reserveSpace driver.DevicePtr) error {
 	return multiHeadAttnBackwardData(h, attnDesc, loWinIdx, hiWinIdx, devSeqLengthsDQDO, devSeqLengthsDKDV, doDesc, dout, dqDesc, dqueries, queries, dkDesc, dkeys, keys, dvDesc, dvalues, values, weightSizeInBytes, weights, workSpaceSizeInBytes, workSpace, reserveSpaceSizeInBytes, reserveSpace)
 }
@@ -1355,9 +1402,9 @@ func (h Handle) MultiHeadAttnBackwardData(attnDesc AttnDescriptor, loWinIdx *int
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMultiHeadAttnBackwardWeights.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) MultiHeadAttnBackwardWeights(attnDesc AttnDescriptor, addGrad WgradMode, qDesc SeqDataDescriptor, queries driver.DevicePtr, kDesc SeqDataDescriptor, keys driver.DevicePtr, vDesc SeqDataDescriptor, values driver.DevicePtr, doDesc SeqDataDescriptor, dout driver.DevicePtr, weightSizeInBytes int, weights driver.DevicePtr, dweights driver.DevicePtr, workSpaceSizeInBytes int, workSpace driver.DevicePtr, reserveSpaceSizeInBytes int, reserveSpace driver.DevicePtr) error {
 	return multiHeadAttnBackwardWeights(h, attnDesc, addGrad, qDesc, queries, kDesc, keys, vDesc, values, doDesc, dout, weightSizeInBytes, weights, dweights, workSpaceSizeInBytes, workSpace, reserveSpaceSizeInBytes, reserveSpace)
 }
@@ -1377,9 +1424,9 @@ func (h Handle) MultiHeadAttnBackwardWeights(attnDesc AttnDescriptor, addGrad Wg
 // Errors:
 //   - [ErrBadParam]: An invalid input argument was found.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetMultiHeadAttnBuffers.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) MultiHeadAttnBuffers(attnDesc AttnDescriptor) (int, int, int, error) {
 	return getMultiHeadAttnBuffers(h, attnDesc)
 }
@@ -1432,9 +1479,9 @@ func (h Handle) MultiHeadAttnBuffers(attnDesc AttnDescriptor) (int, int, int, er
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMultiHeadAttnForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) MultiHeadAttnForward(attnDesc AttnDescriptor, currIdx int32, loWinIdx *int32, hiWinIdx *int32, devSeqLengthsQO driver.DevicePtr, devSeqLengthsKV driver.DevicePtr, qDesc SeqDataDescriptor, queries driver.DevicePtr, residuals driver.DevicePtr, kDesc SeqDataDescriptor, keys driver.DevicePtr, vDesc SeqDataDescriptor, values driver.DevicePtr, oDesc SeqDataDescriptor, out driver.DevicePtr, weightSizeInBytes int, weights driver.DevicePtr, workSpaceSizeInBytes int, workSpace driver.DevicePtr, reserveSpaceSizeInBytes int, reserveSpace driver.DevicePtr) error {
 	return multiHeadAttnForward(h, attnDesc, currIdx, loWinIdx, hiWinIdx, devSeqLengthsQO, devSeqLengthsKV, qDesc, queries, residuals, kDesc, keys, vDesc, values, oDesc, out, weightSizeInBytes, weights, workSpaceSizeInBytes, workSpace, reserveSpaceSizeInBytes, reserveSpace)
 }
@@ -1457,9 +1504,9 @@ func (h Handle) MultiHeadAttnForward(attnDesc AttnDescriptor, currIdx int32, loW
 // Errors:
 //   - [ErrBadParam]: An invalid or incompatible input argument was encountered. For example, wKind did not have a valid value or weightSizeInBytes was too small.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetMultiHeadAttnWeights.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) MultiHeadAttnWeights(attnDesc AttnDescriptor, wKind MultiHeadAttnWeightKind, weightSizeInBytes int, weights driver.DevicePtr, wDesc TensorDescriptor) (uintptr, error) {
 	return getMultiHeadAttnWeights(h, attnDesc, wKind, weightSizeInBytes, weights, wDesc)
 }
@@ -1510,9 +1557,9 @@ func (h Handle) MultiHeadAttnWeights(attnDesc AttnDescriptor, wKind MultiHeadAtt
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, xData, dyData, dxData, normScaleData, dNormScaleData, and dNormBiasData is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dNormScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than zero. Dimensions or data types mismatch for any pair of xDesc, dyDesc, dxDesc, dNormScaleBiasDesc, or normMeanVarDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnNormalizationBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) NormalizationBackward(mode NormMode, normOps NormOps, algo NormAlgo, alphaDataDiff unsafe.Pointer, betaDataDiff unsafe.Pointer, alphaParamDiff unsafe.Pointer, betaParamDiff unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, dyDesc TensorDescriptor, dyData driver.DevicePtr, dzDesc TensorDescriptor, dzData driver.DevicePtr, dxDesc TensorDescriptor, dxData driver.DevicePtr, dNormScaleBiasDesc TensorDescriptor, normScaleData driver.DevicePtr, normBiasData driver.DevicePtr, dNormScaleData driver.DevicePtr, dNormBiasData driver.DevicePtr, epsilon float64, normMeanVarDesc TensorDescriptor, savedMean driver.DevicePtr, savedInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, workSpace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int, groupCnt int32) error {
 	return normalizationBackward(h, mode, normOps, algo, alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, xDesc, xData, yDesc, yData, dyDesc, dyData, dzDesc, dzData, dxDesc, dxData, dNormScaleBiasDesc, normScaleData, normBiasData, dNormScaleData, dNormBiasData, epsilon, normMeanVarDesc, savedMean, savedInvVariance, activationDesc, workSpace, workSpaceSizeInBytes, reserveSpace, reserveSpaceSizeInBytes, groupCnt)
 }
@@ -1537,9 +1584,9 @@ func (h Handle) NormalizationBackward(mode NormMode, normOps NormOps, algo NormA
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dNormScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetNormalizationBackwardWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) NormalizationBackwardWorkspaceSize(mode NormMode, normOps NormOps, algo NormAlgo, xDesc TensorDescriptor, yDesc TensorDescriptor, dyDesc TensorDescriptor, dzDesc TensorDescriptor, dxDesc TensorDescriptor, dNormScaleBiasDesc TensorDescriptor, activationDesc ActivationDescriptor, normMeanVarDesc TensorDescriptor, groupCnt int32) (int, error) {
 	return getNormalizationBackwardWorkspaceSize(h, mode, normOps, algo, xDesc, yDesc, dyDesc, dzDesc, dxDesc, dNormScaleBiasDesc, activationDesc, normMeanVarDesc, groupCnt)
 }
@@ -1577,9 +1624,9 @@ func (h Handle) NormalizationBackwardWorkspaceSize(mode NormMode, normOps NormOp
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, normScale, normBias, estimatedMean, and estimatedInvVariance is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). normScaleBiasDesc and normMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. epsilon value is less than zero. Dimensions or data types mismatch for xDesc and yDesc.
 //   - [ErrNotSupported]: A compute or data type other than what is supported was chosen, or an unknown algorithm type was chosen.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnNormalizationForwardInference.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) NormalizationForwardInference(mode NormMode, normOps NormOps, algo NormAlgo, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, normScaleBiasDesc TensorDescriptor, normScale driver.DevicePtr, normBias driver.DevicePtr, normMeanVarDesc TensorDescriptor, estimatedMean driver.DevicePtr, estimatedVariance driver.DevicePtr, zDesc TensorDescriptor, z driver.DevicePtr, activationDesc ActivationDescriptor, yDesc TensorDescriptor, y driver.DevicePtr, epsilon float64, groupCnt int32) error {
 	return normalizationForwardInference(h, mode, normOps, algo, alpha, beta, xDesc, x, normScaleBiasDesc, normScale, normBias, normMeanVarDesc, estimatedMean, estimatedVariance, zDesc, z, activationDesc, yDesc, y, epsilon, groupCnt)
 }
@@ -1628,9 +1675,9 @@ func (h Handle) NormalizationForwardInference(mode NormMode, normOps NormOps, al
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, xData, yData, normScale, and normBias is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the [4,5] range (only 4D and 5D tensors are supported). normScaleBiasDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel mode, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of resultSaveMean, resultSaveInvVariance pointers are NULL. Exactly one of resultRunningMean, resultRunningInvVariance pointers are NULL. epsilon value is less than zero. Dimensions or data types mismatch for xDesc or yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnNormalizationForwardTraining.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) NormalizationForwardTraining(mode NormMode, normOps NormOps, algo NormAlgo, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, normScaleBiasDesc TensorDescriptor, normScale driver.DevicePtr, normBias driver.DevicePtr, exponentialAverageFactor float64, normMeanVarDesc TensorDescriptor, resultRunningMean driver.DevicePtr, resultRunningVariance driver.DevicePtr, epsilon float64, resultSaveMean driver.DevicePtr, resultSaveInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, zDesc TensorDescriptor, zData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, workspace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int, groupCnt int32) error {
 	return normalizationForwardTraining(h, mode, normOps, algo, alpha, beta, xDesc, xData, normScaleBiasDesc, normScale, normBias, exponentialAverageFactor, normMeanVarDesc, resultRunningMean, resultRunningVariance, epsilon, resultSaveMean, resultSaveInvVariance, activationDesc, zDesc, zData, yDesc, yData, workspace, workSpaceSizeInBytes, reserveSpace, reserveSpaceSizeInBytes, groupCnt)
 }
@@ -1653,9 +1700,9 @@ func (h Handle) NormalizationForwardTraining(mode NormMode, normOps NormOps, alg
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or zDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). normScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc or yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetNormalizationForwardTrainingWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) NormalizationForwardTrainingWorkspaceSize(mode NormMode, normOps NormOps, algo NormAlgo, xDesc TensorDescriptor, zDesc TensorDescriptor, yDesc TensorDescriptor, normScaleBiasDesc TensorDescriptor, activationDesc ActivationDescriptor, normMeanVarDesc TensorDescriptor, groupCnt int32) (int, error) {
 	return getNormalizationForwardTrainingWorkspaceSize(h, mode, normOps, algo, xDesc, zDesc, yDesc, normScaleBiasDesc, activationDesc, normMeanVarDesc, groupCnt)
 }
@@ -1674,9 +1721,9 @@ func (h Handle) NormalizationForwardTrainingWorkspaceSize(mode NormMode, normOps
 //   - [ErrBadParam]: At least one of the following conditions are met: The xDesc tensor descriptor dimension is not within the [4,5] range (only 4D and 5D tensors are supported).
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetNormalizationTrainingReserveSpaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) NormalizationTrainingReserveSpaceSize(mode NormMode, normOps NormOps, algo NormAlgo, activationDesc ActivationDescriptor, xDesc TensorDescriptor, groupCnt int32) (int, error) {
 	return getNormalizationTrainingReserveSpaceSize(h, mode, normOps, algo, activationDesc, xDesc, groupCnt)
 }
@@ -1717,9 +1764,9 @@ func (h Handle) NormalizationTrainingReserveSpaceSize(mode NormMode, normOps Nor
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples include: The dimensions of the bias tensor and the output tensor dimensions are above 5. opTensorCompType is not set as stated above.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnOpTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) OpTensor(opTensorDesc OpTensorDescriptor, alpha1 unsafe.Pointer, aDesc TensorDescriptor, a driver.DevicePtr, alpha2 unsafe.Pointer, bDesc TensorDescriptor, b driver.DevicePtr, beta unsafe.Pointer, cDesc TensorDescriptor, c driver.DevicePtr) error {
 	return opTensor(h, opTensorDesc, alpha1, aDesc, a, alpha2, bDesc, b, beta, cDesc, c)
 }
@@ -1749,9 +1796,9 @@ func (h Handle) OpTensor(opTensorDesc OpTensorDescriptor, alpha1 unsafe.Pointer,
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples includes: The wStride of input tensor or output tensor is not 1.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnPoolingBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) PoolingBackward(poolingDesc PoolingDescriptor, alpha unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, dxDesc TensorDescriptor, dx driver.DevicePtr) error {
 	return poolingBackward(h, poolingDesc, alpha, yDesc, y, dyDesc, dy, xDesc, x, beta, dxDesc, dx)
 }
@@ -1778,9 +1825,9 @@ func (h Handle) PoolingBackward(poolingDesc PoolingDescriptor, alpha unsafe.Poin
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnPoolingForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) PoolingForward(poolingDesc PoolingDescriptor, alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	return poolingForward(h, poolingDesc, alpha, xDesc, x, beta, yDesc, y)
 }
@@ -1807,9 +1854,9 @@ func (h Handle) PoolingForward(poolingDesc PoolingDescriptor, alpha unsafe.Point
 //   - [ErrInternalError]: A stream blocking synchronization or a non-blocking stream query failed.
 //   - [ErrMappingError]: The device cannot access zero-copy memory to report kernel errors.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnQueryRuntimeError.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) QueryRuntimeError(mode ErrQueryMode, tag *RuntimeTag) (Result, error) {
 	return queryRuntimeError(h, mode, tag)
 }
@@ -2029,9 +2076,9 @@ func (h Handle) RNNWeightSpaceSize(rnnDesc RNNDescriptor) (int, error) {
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples include: The dimensions of the input tensor and the output tensor are above 8. reduceTensorCompType is not set as stated above.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnReduceTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ReduceTensor(reduceTensorDesc ReduceTensorDescriptor, indices driver.DevicePtr, indicesSizeInBytes int, workspace driver.DevicePtr, workspaceSizeInBytes int, alpha unsafe.Pointer, aDesc TensorDescriptor, A driver.DevicePtr, beta unsafe.Pointer, cDesc TensorDescriptor, C driver.DevicePtr) error {
 	return reduceTensor(h, reduceTensorDesc, indices, indicesSizeInBytes, workspace, workspaceSizeInBytes, alpha, aDesc, A, beta, cDesc, C)
 }
@@ -2043,9 +2090,9 @@ func (h Handle) ReduceTensor(reduceTensorDesc ReduceTensorDescriptor, indices dr
 //
 // A nil error means the index space size is returned successfully.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetReductionIndicesSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) ReductionIndicesSize(reduceTensorDesc ReduceTensorDescriptor, aDesc TensorDescriptor, cDesc TensorDescriptor) (int, error) {
 	return getReductionIndicesSize(h, reduceTensorDesc, aDesc, cDesc)
 }
@@ -2057,9 +2104,9 @@ func (h Handle) ReductionIndicesSize(reduceTensorDesc ReduceTensorDescriptor, aD
 //
 // A nil error means the workspace size is returned successfully.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetReductionWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) ReductionWorkspaceSize(reduceTensorDesc ReduceTensorDescriptor, aDesc TensorDescriptor, cDesc TensorDescriptor) (int, error) {
 	return getReductionWorkspaceSize(h, reduceTensorDesc, aDesc, cDesc)
 }
@@ -2085,9 +2132,9 @@ func (h Handle) ReductionWorkspaceSize(reduceTensorDesc ReduceTensorDescriptor, 
 //   - [ErrExecutionFailed]: Either the reordering of the filter data or of the biasData failed.
 //   - [ErrNotSupported]: Filter descriptor data type is not CUDNN_DATA_INT8x32; the filter descriptor tensor is not in a vectorized layout ( [TensorNchwVectC]).
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnReorderFilterAndBias.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ReorderFilterAndBias(filterDesc FilterDescriptor, reorderType ReorderType, filterData driver.DevicePtr, reorderedFilterData driver.DevicePtr, reorderBias int32, biasData driver.DevicePtr, reorderedBiasData driver.DevicePtr) error {
 	return reorderFilterAndBias(h, filterDesc, reorderType, filterData, reorderedFilterData, reorderBias, biasData, reorderedBiasData)
 }
@@ -2107,9 +2154,9 @@ func (h Handle) ReorderFilterAndBias(filterDesc FilterDescriptor, reorderType Re
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnScaleTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) ScaleTensor(yDesc TensorDescriptor, y driver.DevicePtr, alpha unsafe.Pointer) error {
 	return scaleTensor(h, yDesc, y, alpha)
 }
@@ -2327,9 +2374,9 @@ func (h Handle) Stream() (driver.Stream, error) {
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Also, in the folding and padding paths, any value other than A=1 and B=0 will result in a [ErrNotSupported].
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnTransformFilter.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) TransformFilter(transDesc TensorTransformDescriptor, alpha unsafe.Pointer, srcDesc FilterDescriptor, srcData driver.DevicePtr, beta unsafe.Pointer, destDesc FilterDescriptor, destData driver.DevicePtr) error {
 	return transformFilter(h, transDesc, alpha, srcDesc, srcData, beta, destDesc, destData)
 }
@@ -2352,9 +2399,9 @@ func (h Handle) TransformFilter(transDesc TensorTransformDescriptor, alpha unsaf
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnTransformTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) TransformTensor(alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	return transformTensor(h, alpha, xDesc, x, beta, yDesc, y)
 }
@@ -2381,9 +2428,9 @@ func (h Handle) TransformTensor(alpha unsafe.Pointer, xDesc TensorDescriptor, x 
 //   - [ErrExecutionFailed]: Function failed to launch on the GPU.
 //   - [ErrNotSupported]: Function does not support the provided configuration. Also, in the folding and padding paths, any value other than A=1 and B=0 will result in a [ErrNotSupported].
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnTransformTensorEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (h Handle) TransformTensorEx(transDesc TensorTransformDescriptor, alpha unsafe.Pointer, srcDesc TensorDescriptor, srcData driver.DevicePtr, beta unsafe.Pointer, destDesc TensorDescriptor, destData driver.DevicePtr) error {
 	return transformTensorEx(h, transDesc, alpha, srcDesc, srcData, beta, destDesc, destData)
 }

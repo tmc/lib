@@ -10,7 +10,7 @@ import (
 
 type fabricDevice interface {
 	UUID() (string, error)
-	GpuFabricInfoV(*nvml.GpuFabricInfoV) error
+	GpuFabricInfoVWithV3Buffer(*nvml.GpuFabricInfoV) error
 	TopologyCommonAncestor(nvml.Device, *nvml.GpuTopologyLevel) error
 }
 type fabricPeer struct {
@@ -121,7 +121,7 @@ func (r *NVMLFabricReader) Read(ctx context.Context) (*HealthSnapshot, error) {
 	source := HealthSource{ID: "nvml", Kind: "native", Version: r.version, State: "available"}
 	start := r.clock.NowMonotonic()
 	info := nvml.GpuFabricInfoV{Version: nvml.GpuFabricInfoV3Version}
-	err := r.device.GpuFabricInfoV(&info)
+	err := r.device.GpuFabricInfoVWithV3Buffer(&info)
 	end := r.clock.NowMonotonic()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

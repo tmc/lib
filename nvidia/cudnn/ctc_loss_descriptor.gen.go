@@ -22,7 +22,7 @@ func (c *CTCLossDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [CTCLossDescriptor.Close] instead.
 func (c CTCLossDescriptor) Destroy() error { return (&c).Close() }
 
 // Get returns the configuration of the passed CTC loss function descriptor.
@@ -42,9 +42,9 @@ func (c CTCLossDescriptor) Get() (CTCLossConfig, error) {
 // Errors:
 //   - [ErrBadParam]: Input ctcLossDesc descriptor passed is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Get] instead.
-//
 // Wraps cudnnGetCTCLossDescriptorEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0. Use [CTCLossDescriptor.Get] instead. This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Get] instead.
 func (c CTCLossDescriptor) GetEx() (DataType, LossNormalizationMode, NanPropagation, error) {
 	return getCTCLossDescriptorEx(c)
 }
@@ -71,9 +71,9 @@ func (c CTCLossDescriptor) Set(cfg CTCLossConfig) error {
 // Errors:
 //   - [ErrBadParam]: At least one of the input parameters passed is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Set] instead.
-//
 // Wraps cudnnSetCTCLossDescriptorEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0. Use [CTCLossDescriptor.Set] instead. This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Set] instead.
 func (c CTCLossDescriptor) SetEx(compType DataType, normMode LossNormalizationMode, gradMode NanPropagation) error {
 	return setCTCLossDescriptorEx(c, compType, normMode, gradMode)
 }

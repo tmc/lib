@@ -223,6 +223,14 @@ func (g Handle) PinBuffer(addr, size uintptr, p2pToken uint64, vaSpace uint32) (
 	})
 }
 
+// PinBufferV1 is the explicit version 1 name for PinBuffer.
+func (g Handle) PinBufferV1(addr, size uintptr, p2pToken uint64, vaSpace uint32) (MemHandle, error) {
+	return g.PinBuffer(addr, size, p2pToken, vaSpace)
+}
+
+// HasPinBufferV1 reports whether gdr_pin_buffer resolved in the loaded library.
+func HasPinBufferV1() bool { return HasPinBuffer() }
+
 // PinBufferV2 pins size bytes of GPU memory at addr with an explicit flag. It
 // aligns the pinning exactly as PinBuffer does.
 //
@@ -310,6 +318,14 @@ func (g Handle) Map(mh MemHandle, size uintptr) (MappedPtr, error) {
 		return fnMap(g, mh, out, uint(size))
 	})
 }
+
+// MapV1 is the explicit version 1 name for Map.
+func (g Handle) MapV1(mh MemHandle, size uintptr) (MappedPtr, error) {
+	return g.Map(mh, size)
+}
+
+// HasMapV1 reports whether gdr_map resolved in the loaded library.
+func HasMapV1() bool { return HasMap() }
 
 // MapV2 creates a user-space mapping and asks for a particular mapping type.
 //

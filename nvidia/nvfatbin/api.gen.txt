@@ -1,0 +1,118 @@
+# api-gen: {"schema":1,"package":"nvfatbin","scheme":"cuda","product":"CUDA","floor":"12.4","ceiling":"13.5","coverage":"complete","required_releases":["12.4","12.5","12.6","12.8","12.9","13.0","13.1","13.2","13.3","13.4","13.5"]}
+# release: {"release":"12.4","profile":"profiles/linux-x86_64/cuda-12.4.1/redistrib.json","component_version":"12.4.127","archive_sha256":"1278f5f6562ed1ae78c3c0bfa665033c986472858bf38ab31e7a1e3091efae0e","inputs":[{"path":"pinned/nvfatbin/cuda-12.4/include/nvFatbin.h","sha256":"e95550699f563acbc11f9d0636af1f97466df612c6afeb63788f4ec4931c6eab"},{"path":"profiles/linux-x86_64/cuda-12.4.1/redistrib.json","sha256":"a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"},{"path":"pinned/nvfatbin/cuda-12.4/history-source.json","sha256":"6801130633032a4ad1bea65c51960f65c171c6028edb1fd2b10c1a1840088343"}]}
+# release: {"release":"12.5","profile":"profiles/linux-x86_64/cuda-12.5.1/redistrib.json","component_version":"12.5.82","archive_sha256":"d04cc1a3ff99cd2022a10293beec12f3590344fe23ef3dc0eff5178a65a8c728","inputs":[{"path":"pinned/nvfatbin/cuda-12.5/include/nvFatbin.h","sha256":"23c1f6e81a9f1bb5593fd2f3bae98da694e97bdd52bb75f563dff5cbb6bf5ea6"},{"path":"profiles/linux-x86_64/cuda-12.5.1/redistrib.json","sha256":"0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"},{"path":"pinned/nvfatbin/cuda-12.5/history-source.json","sha256":"5377a2c2318685ef50ab320745da10aad0914a90b5e6d062d4a024a29d3cfa90"}]}
+# release: {"release":"12.6","profile":"profiles/linux-x86_64/cuda-12.6.3/redistrib.json","component_version":"12.6.77","archive_sha256":"a4046f5337656af57bb3861dd80207143dc928c3ff9a12670fb982f1e3e17ee5","inputs":[{"path":"pinned/nvfatbin/cuda-12.6/include/nvFatbin.h","sha256":"da2daec0dec3bcd15ebc0c71a490006be172a560f0b73458bd3bc0f50988d9ec"},{"path":"profiles/linux-x86_64/cuda-12.6.3/redistrib.json","sha256":"7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"},{"path":"pinned/nvfatbin/cuda-12.6/history-source.json","sha256":"ad5c0ea5ec6d70922ffb72744cef8396576bb451d3017f1d929ac346cce95c5b"}]}
+# release: {"release":"12.8","profile":"profiles/linux-x86_64/cuda-12.8.2/redistrib.json","component_version":"12.8.90","archive_sha256":"3a8d0609961af2034c7c7c209f5efcfb25c39095435dd23a827b7ca0e48b0f3d","inputs":[{"path":"pinned/nvfatbin/cuda-12.8/include/nvFatbin.h","sha256":"f632279f340e622de075e5f905914f87bd898d2a6aa704b504d2dc9be7db16c8"},{"path":"profiles/linux-x86_64/cuda-12.8.2/redistrib.json","sha256":"30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"},{"path":"pinned/nvfatbin/cuda-12.8/history-source.json","sha256":"e195fbaafa1b84006d74822db07c4008cf7ed0a7cbc54545f86b0f7998bee68f"}]}
+# release: {"release":"12.9","profile":"profiles/linux-x86_64/cuda-12.9.2/redistrib.json","component_version":"12.9.82","archive_sha256":"315be969a303437329bf72d7141babed024fc54f90a10aa748b03be8f826d57b","inputs":[{"path":"pinned/nvfatbin/cuda-12.9/include/nvFatbin.h","sha256":"fe725f030aad9e8bbc6a3c774769df4e2f70a8229ea09f22dd2fb03fd7153d68"},{"path":"profiles/linux-x86_64/cuda-12.9.2/redistrib.json","sha256":"38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"},{"path":"pinned/nvfatbin/cuda-12.9/history-source.json","sha256":"436b796135b9735b3227a1976cc79740a8866786da48c734bb551fc5909eeeae"}]}
+# release: {"release":"13.0","profile":"profiles/linux-x86_64/cuda-13.0.3/redistrib.json","component_version":"13.0.85","archive_sha256":"2f23e25c90517aefd0417304a6b428760373bac78a57d0137645b1bd326f754d","inputs":[{"path":"pinned/nvfatbin/cuda-13.0/include/nvFatbin.h","sha256":"fe725f030aad9e8bbc6a3c774769df4e2f70a8229ea09f22dd2fb03fd7153d68"},{"path":"profiles/linux-x86_64/cuda-13.0.3/redistrib.json","sha256":"8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"},{"path":"pinned/nvfatbin/cuda-13.0/history-source.json","sha256":"27d8566cb8ffab3a6ebff8f0f0e22eafcf3dad673c240af57c1628eb04e22576"}]}
+# release: {"release":"13.1","profile":"profiles/linux-x86_64/cuda-13.1.2/redistrib.json","component_version":"13.1.115","archive_sha256":"208ddde872520aaf9fe388cff6a92ece1de7c033a9fdd573dbbf9829829bfb51","inputs":[{"path":"pinned/nvfatbin/cuda-13.1/include/nvFatbin.h","sha256":"7a58f6ef1d7aefb52048c96b9fc352656b8d61d1d92329494b0a3223b706b7fe"},{"path":"profiles/linux-x86_64/cuda-13.1.2/redistrib.json","sha256":"fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"},{"path":"pinned/nvfatbin/cuda-13.1/history-source.json","sha256":"af4081810414538cc785864ba2304bf8483ed721cd073c8f33f7ffd4ae80c9e5"}]}
+# release: {"release":"13.2","profile":"profiles/linux-x86_64/cuda-13.2.2/redistrib.json","component_version":"13.2.86","archive_sha256":"ebb8159ba8ff4eb0804070b7a139c34fccd815651e4fd0e06151c1d0cff4a09d","inputs":[{"path":"pinned/nvfatbin/cuda-13.2/include/nvFatbin.h","sha256":"bdbad6592c2ac6ea2f48395a466a56b95c178341fe0343e957b53bd2f9c36cd0"},{"path":"profiles/linux-x86_64/cuda-13.2.2/redistrib.json","sha256":"4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"},{"path":"pinned/nvfatbin/cuda-13.2/history-source.json","sha256":"3f693059e60c1d383458b837c8500eeef75b2e6127231aeaf0e4b664f09f829f"}]}
+# release: {"release":"13.3","profile":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","component_version":"13.3.29","archive_sha256":"f3e933b61a26f7b1f8b053bac4a66193e115b006911e2e493623ca01ec8560d4","inputs":[{"path":"pinned/nvfatbin/cuda-13.3/include/nvFatbin.h","sha256":"d2844bdfe8a938fd7434e6209486f5b0a28002f816245be3847e1cb0f54602ad"},{"path":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","sha256":"58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"},{"path":"pinned/nvfatbin/cuda-13.3/history-source.json","sha256":"a86abdc592cdbf554f97aa2ff031546532316acd4e7ce8c6774d04d050ab6eeb"}]}
+# release: {"release":"13.4","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"13.4.49","archive_sha256":"83774b25cd54caefae9e9e1e9d7007d18589ee81a11565dc7cafcd12c6114dba","inputs":[{"path":"pinned/nvfatbin/cuda-13.4/include/nvFatbin.h","sha256":"9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"},{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/nvfatbin/cuda-13.4/history-source.json","sha256":"0632fe9bae777b6a6ad1b0e4cfeca64a126ebd868cc8b7ea3731cf8d122d3f56"}]}
+# release: {"release":"13.5","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"13.5.37","archive_sha256":"01fd609d8c55b8dc61dec3e658c423d0cc32a36b3d58f5baf981886bbdac85e0","inputs":[{"path":"pinned/nvfatbin/cuda-13.5/include/nvFatbin.h","sha256":"9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"},{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/nvfatbin/cuda-13.5/history-source.json","sha256":"e1e82135d7718cbf5e62dd7ab2a7a246570ea8a5a4c0afd114baab9787f55191"}]}
+pkg nvfatbin, const ErrCompressedSizeExceeded = 7 # c=NVFATBIN_ERROR_COMPRESSED_SIZE_EXCEEDED platform=darwin-arm64
+pkg nvfatbin, const ErrCompressedSizeExceeded Result # c=NVFATBIN_ERROR_COMPRESSED_SIZE_EXCEEDED platform=darwin-arm64
+pkg nvfatbin, const ErrCompressionFailed = 6 # c=NVFATBIN_ERROR_COMPRESSION_FAILED platform=darwin-arm64
+pkg nvfatbin, const ErrCompressionFailed Result # c=NVFATBIN_ERROR_COMPRESSION_FAILED platform=darwin-arm64
+pkg nvfatbin, const ErrElfArchMismatch = 2 # c=NVFATBIN_ERROR_ELF_ARCH_MISMATCH platform=darwin-arm64
+pkg nvfatbin, const ErrElfArchMismatch Result # c=NVFATBIN_ERROR_ELF_ARCH_MISMATCH platform=darwin-arm64
+pkg nvfatbin, const ErrElfSizeMismatch = 3 # c=NVFATBIN_ERROR_ELF_SIZE_MISMATCH platform=darwin-arm64
+pkg nvfatbin, const ErrElfSizeMismatch Result # c=NVFATBIN_ERROR_ELF_SIZE_MISMATCH platform=darwin-arm64
+pkg nvfatbin, const ErrEmptyInput = 11 # c=NVFATBIN_ERROR_EMPTY_INPUT platform=darwin-arm64
+pkg nvfatbin, const ErrEmptyInput Result # c=NVFATBIN_ERROR_EMPTY_INPUT platform=darwin-arm64
+pkg nvfatbin, const ErrIdentifierReuse = 16 # c=NVFATBIN_ERROR_IDENTIFIER_REUSE platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrIdentifierReuse Result # c=NVFATBIN_ERROR_IDENTIFIER_REUSE platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrInternal = 1 # c=NVFATBIN_ERROR_INTERNAL platform=darwin-arm64
+pkg nvfatbin, const ErrInternal Result # c=NVFATBIN_ERROR_INTERNAL platform=darwin-arm64
+pkg nvfatbin, const ErrInternalPtxOption = 17 # c=NVFATBIN_ERROR_INTERNAL_PTX_OPTION platform=darwin-arm64 since=12.6
+pkg nvfatbin, const ErrInternalPtxOption Result # c=NVFATBIN_ERROR_INTERNAL_PTX_OPTION platform=darwin-arm64 since=12.6
+pkg nvfatbin, const ErrInvalidArch = 9 # c=NVFATBIN_ERROR_INVALID_ARCH platform=darwin-arm64
+pkg nvfatbin, const ErrInvalidArch Result # c=NVFATBIN_ERROR_INVALID_ARCH platform=darwin-arm64
+pkg nvfatbin, const ErrInvalidIndex = 15 # c=NVFATBIN_ERROR_INVALID_INDEX platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrInvalidIndex Result # c=NVFATBIN_ERROR_INVALID_INDEX platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrInvalidNvvm = 10 # c=NVFATBIN_ERROR_INVALID_NVVM platform=darwin-arm64
+pkg nvfatbin, const ErrInvalidNvvm Result # c=NVFATBIN_ERROR_INVALID_NVVM platform=darwin-arm64
+pkg nvfatbin, const ErrMissingFatbin = 14 # c=NVFATBIN_ERROR_MISSING_FATBIN platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrMissingFatbin Result # c=NVFATBIN_ERROR_MISSING_FATBIN platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrMissingPtxArch = 12 # c=NVFATBIN_ERROR_MISSING_PTX_ARCH platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrMissingPtxArch Result # c=NVFATBIN_ERROR_MISSING_PTX_ARCH platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrMissingPtxVersion = 4 # c=NVFATBIN_ERROR_MISSING_PTX_VERSION platform=darwin-arm64
+pkg nvfatbin, const ErrMissingPtxVersion Result # c=NVFATBIN_ERROR_MISSING_PTX_VERSION platform=darwin-arm64
+pkg nvfatbin, const ErrNullPointer = 5 # c=NVFATBIN_ERROR_NULL_POINTER platform=darwin-arm64
+pkg nvfatbin, const ErrNullPointer Result # c=NVFATBIN_ERROR_NULL_POINTER platform=darwin-arm64
+pkg nvfatbin, const ErrPtxArchMismatch = 13 # c=NVFATBIN_ERROR_PTX_ARCH_MISMATCH platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrPtxArchMismatch Result # c=NVFATBIN_ERROR_PTX_ARCH_MISMATCH platform=darwin-arm64 since=12.5
+pkg nvfatbin, const ErrUnrecognizedOption = 8 # c=NVFATBIN_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64
+pkg nvfatbin, const ErrUnrecognizedOption Result # c=NVFATBIN_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64
+pkg nvfatbin, const Success = 0 # c=NVFATBIN_SUCCESS platform=darwin-arm64
+pkg nvfatbin, const Success Result # c=NVFATBIN_SUCCESS platform=darwin-arm64
+pkg nvfatbin, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64
+pkg nvfatbin, func Close() error # c=go:Close platform=darwin-arm64
+pkg nvfatbin, func Create(...string) (Handle, error) # c=nvFatbinCreate has=HasCreate platform=darwin-arm64
+pkg nvfatbin, func Has(string) bool # c=go:Has platform=darwin-arm64
+pkg nvfatbin, func HasAddCubin() bool # c=go:HasAddCubin platform=darwin-arm64
+pkg nvfatbin, func HasAddIndex() bool # c=go:HasAddIndex platform=darwin-arm64
+pkg nvfatbin, func HasAddLTOIR() bool # c=go:HasAddLTOIR platform=darwin-arm64
+pkg nvfatbin, func HasAddPTX() bool # c=go:HasAddPTX platform=darwin-arm64
+pkg nvfatbin, func HasAddReloc() bool # c=go:HasAddReloc platform=darwin-arm64
+pkg nvfatbin, func HasAddTileIR() bool # c=go:HasAddTileIR platform=darwin-arm64
+pkg nvfatbin, func HasCreate() bool # c=go:HasCreate platform=darwin-arm64
+pkg nvfatbin, func HasDestroy() bool # c=go:HasDestroy platform=darwin-arm64
+pkg nvfatbin, func HasGet() bool # c=go:HasGet platform=darwin-arm64
+pkg nvfatbin, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64
+pkg nvfatbin, func HasSize() bool # c=go:HasSize platform=darwin-arm64
+pkg nvfatbin, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64
+pkg nvfatbin, func Load(string) error # c=go:Load platform=darwin-arm64
+pkg nvfatbin, func Loaded() bool # c=go:Loaded platform=darwin-arm64
+pkg nvfatbin, func Path() string # c=go:Path platform=darwin-arm64
+pkg nvfatbin, func Version() (uint32, uint32, error) # c=nvFatbinVersion has=HasVersion platform=darwin-arm64
+pkg nvfatbin, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64
+pkg nvfatbin, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64
+pkg nvfatbin, method (*Handle) Destroy() error # c=nvFatbinDestroy has=HasDestroy platform=darwin-arm64
+pkg nvfatbin, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64
+pkg nvfatbin, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64
+pkg nvfatbin, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64
+pkg nvfatbin, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64
+pkg nvfatbin, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64
+pkg nvfatbin, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64
+pkg nvfatbin, method (Handle) AddCubin(unsafe.Pointer, uint, string, string) error # c=nvFatbinAddCubin has=HasAddCubin platform=darwin-arm64
+pkg nvfatbin, method (Handle) AddIndex(unsafe.Pointer, uint, string) error # c=nvFatbinAddIndex has=HasAddIndex platform=darwin-arm64 since=12.5
+pkg nvfatbin, method (Handle) AddLTOIR(unsafe.Pointer, uint, string, string, string) error # c=nvFatbinAddLTOIR has=HasAddLTOIR platform=darwin-arm64
+pkg nvfatbin, method (Handle) AddPTX(unsafe.Pointer, uint, string, string, string) error # c=nvFatbinAddPTX has=HasAddPTX platform=darwin-arm64
+pkg nvfatbin, method (Handle) AddPTXString(string, string, string, string) error # c=go:Handle.AddPTXString platform=darwin-arm64
+pkg nvfatbin, method (Handle) AddReloc(unsafe.Pointer, uint) error # c=nvFatbinAddReloc has=HasAddReloc platform=darwin-arm64 since=12.5
+pkg nvfatbin, method (Handle) AddTileIR(unsafe.Pointer, uint, string, string) error # c=nvFatbinAddTileIR has=HasAddTileIR platform=darwin-arm64 since=13.1
+pkg nvfatbin, method (Handle) Get() ([]uint8, error) # c=nvFatbinGet has=HasGet platform=darwin-arm64
+pkg nvfatbin, method (Handle) Size() (uint, error) # c=nvFatbinSize has=HasSize platform=darwin-arm64
+pkg nvfatbin, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64
+pkg nvfatbin, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64
+pkg nvfatbin, method (Result) String() string # c=go:Result.String platform=darwin-arm64
+pkg nvfatbin, type BindFailure struct # c=go:BindFailure platform=darwin-arm64
+pkg nvfatbin, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64
+pkg nvfatbin, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64
+pkg nvfatbin, type CallError struct # c=go:CallError platform=darwin-arm64
+pkg nvfatbin, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64
+pkg nvfatbin, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64
+pkg nvfatbin, type Handle uintptr # c=nvFatbinHandle platform=darwin-arm64
+pkg nvfatbin, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64
+pkg nvfatbin, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64
+pkg nvfatbin, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64
+pkg nvfatbin, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64
+pkg nvfatbin, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64
+pkg nvfatbin, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64
+pkg nvfatbin, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64
+pkg nvfatbin, type LibraryError struct # c=go:LibraryError platform=darwin-arm64
+pkg nvfatbin, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64
+pkg nvfatbin, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64
+pkg nvfatbin, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64
+pkg nvfatbin, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64
+pkg nvfatbin, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64
+pkg nvfatbin, type Result int32 # c=nvFatbinResult platform=darwin-arm64
+pkg nvfatbin, type SymbolError struct # c=go:SymbolError platform=darwin-arm64
+pkg nvfatbin, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64
+pkg nvfatbin, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64
+pkg nvfatbin, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64
+pkg nvfatbin, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64
+pkg nvfatbin, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64
+pkg nvfatbin, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64
+pkg nvfatbin, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64

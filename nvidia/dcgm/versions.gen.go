@@ -153,12 +153,16 @@ const (
 	MnDiagHostsVersion1 = 0x1000250
 	// MnDiagInfoVersion1 is dcgmMnDiagInfo_version1: the stamp for dcgmMnDiagInfo_v1, which is Go's [MnDiagInfo].
 	MnDiagInfoVersion1 = 0x1000210
-	// MnDiagResponseVersion1 is dcgmMnDiagResponse_version1: the stamp for dcgmMnDiagResponse_v1, which is Go's [MnDiagResponse].
+	// MnDiagResponseVersion1 is dcgmMnDiagResponse_version1: the stamp for dcgmMnDiagResponse_v1, which is Go's [MnDiagResponseV1].
 	MnDiagResponseVersion1 = 0x1087be0
+	// MnDiagResponseVersion2 is dcgmMnDiagResponse_version2: the stamp for dcgmMnDiagResponse_v2, which is Go's [MnDiagResponseV2].
+	MnDiagResponseVersion2 = 0x239d350
 	// MnDiagTestAuxDataVersion1 is dcgmMnDiagTestAuxData_version1: the stamp for dcgmMnDiagTestAuxData_v1, which is Go's [MnDiagTestAuxData].
 	MnDiagTestAuxDataVersion1 = 0x1000804
-	// MnDiagTestRunVersion1 is dcgmMnDiagTestRun_version1: the stamp for dcgmMnDiagTestRun_v1, which is Go's [MnDiagTestRun].
+	// MnDiagTestRunVersion1 is dcgmMnDiagTestRun_version1: the stamp for dcgmMnDiagTestRun_v1, which is Go's [MnDiagTestRunV1].
 	MnDiagTestRunVersion1 = 0x10011f4
+	// MnDiagTestRunVersion2 is dcgmMnDiagTestRun_version2: the stamp for dcgmMnDiagTestRun_v2, which is Go's [MnDiagTestRunV2].
+	MnDiagTestRunVersion2 = 0x20050f0
 	// ModuleGetStatusesStructVersion1 is dcgmModuleGetStatuses_version1: the stamp for dcgmModuleGetStatuses_v1, which is Go's [ModuleGetStatusesStruct].
 	ModuleGetStatusesStructVersion1 = 0x1000088
 	// ModulesReloadableVersion1 is dcgmModulesReloadable_version1: the stamp for dcgmModulesReloadable_v1, which is Go's [ModulesReloadable].
@@ -173,6 +177,10 @@ const (
 	PidInfoVersion2 = 0x2004528
 	// PolicyCallbackResponseVersion2 is dcgmPolicyCallbackResponse_version2: the stamp for dcgmPolicyCallbackResponse_v2, which is Go's [PolicyCallbackResponse].
 	PolicyCallbackResponseVersion2 = 0x2000020
+	// PolicyInfoVersion1 is dcgmPolicyInfo_version1: the stamp for dcgmPolicyInfo_v1, which is Go's [PolicyInfo].
+	PolicyInfoVersion1 = 0x1000258
+	// PolicySpecVersion1 is dcgmPolicySpec_version1: the stamp for dcgmPolicySpec_v1, which is Go's [PolicySpec].
+	PolicySpecVersion1 = 0x1000228
 	// PolicyViolationVersion1 is dcgmPolicyViolation_version1: the stamp for dcgmPolicyViolation_v1, which is Go's [PolicyViolation].
 	PolicyViolationVersion1 = 0x1000010
 	// PolicyVersion1 is dcgmPolicy_version1: the stamp for dcgmPolicy_v1, which is Go's [Policy].
@@ -187,8 +195,10 @@ const (
 	RunDiagVersion8 = 0x801c818
 	// RunDiagVersion9 is dcgmRunDiag_version9: the stamp for dcgmRunDiag_v9, which is Go's [RunDiagV9].
 	RunDiagVersion9 = 0x901cfe8
-	// RunMnDiagVersion1 is dcgmRunMnDiag_version1: the stamp for dcgmRunMnDiag_v1, which is Go's [RunMnDiag].
+	// RunMnDiagVersion1 is dcgmRunMnDiag_version1: the stamp for dcgmRunMnDiag_v1, which is Go's [RunMnDiagV1].
 	RunMnDiagVersion1 = 0x101e32c
+	// RunMnDiagVersion2 is dcgmRunMnDiag_version2: the stamp for dcgmRunMnDiag_v2, which is Go's [RunMnDiagV2].
+	RunMnDiagVersion2 = 0x203db2c
 	// RunningProcessVersion1 is dcgmRunningProcess_version1: the stamp for dcgmRunningProcess_v1, which is Go's [RunningProcess].
 	RunningProcessVersion1 = 0x1000010
 	// SettingsSetLoggingSeverityVersion1 is dcgmSettingsSetLoggingSeverity_version1: the stamp for dcgmSettingsSetLoggingSeverity_v1, which is Go's [SettingsSetLoggingSeverityV1].
@@ -317,12 +327,8 @@ const (
 	MnDiagHostsVersion = MnDiagHostsVersion1
 	// MnDiagInfoVersion is dcgmMnDiagInfo_version, which the pinned headers define as dcgmMnDiagInfo_version1.
 	MnDiagInfoVersion = MnDiagInfoVersion1
-	// MnDiagResponseVersion is dcgmMnDiagResponse_version, which the pinned headers define as dcgmMnDiagResponse_version1.
-	MnDiagResponseVersion = MnDiagResponseVersion1
 	// MnDiagTestAuxDataVersion is dcgmMnDiagTestAuxData_version, which the pinned headers define as dcgmMnDiagTestAuxData_version1.
 	MnDiagTestAuxDataVersion = MnDiagTestAuxDataVersion1
-	// MnDiagTestRunVersion is dcgmMnDiagTestRun_version, which the pinned headers define as dcgmMnDiagTestRun_version1.
-	MnDiagTestRunVersion = MnDiagTestRunVersion1
 	// ModuleGetStatusesStructVersion is dcgmModuleGetStatuses_version, which the pinned headers define as dcgmModuleGetStatuses_version1.
 	ModuleGetStatusesStructVersion = ModuleGetStatusesStructVersion1
 	// ModulesReloadableVersion is dcgmModulesReloadable_version, which the pinned headers define as dcgmModulesReloadable_version1.
@@ -333,14 +339,16 @@ const (
 	PidInfoVersion = PidInfoVersion2
 	// PolicyCallbackResponseVersion is dcgmPolicyCallbackResponse_version, which the pinned headers define as dcgmPolicyCallbackResponse_version2.
 	PolicyCallbackResponseVersion = PolicyCallbackResponseVersion2
+	// PolicyInfoVersion is dcgmPolicyInfo_version, which the pinned headers define as dcgmPolicyInfo_version1.
+	PolicyInfoVersion = PolicyInfoVersion1
+	// PolicySpecVersion is dcgmPolicySpec_version, which the pinned headers define as dcgmPolicySpec_version1.
+	PolicySpecVersion = PolicySpecVersion1
 	// PolicyViolationVersion is dcgmPolicyViolation_version, which the pinned headers define as dcgmPolicyViolation_version1.
 	PolicyViolationVersion = PolicyViolationVersion1
 	// PolicyVersion is dcgmPolicy_version, which the pinned headers define as dcgmPolicy_version1.
 	PolicyVersion = PolicyVersion1
 	// ProfGetMetricGroupsVersion is dcgmProfGetMetricGroups_version, which the pinned headers define as dcgmProfGetMetricGroups_version3.
 	ProfGetMetricGroupsVersion = ProfGetMetricGroupsVersion3
-	// RunMnDiagVersion is dcgmRunMnDiag_version, which the pinned headers define as dcgmRunMnDiag_version1.
-	RunMnDiagVersion = RunMnDiagVersion1
 	// RunningProcessVersion is dcgmRunningProcess_version, which the pinned headers define as dcgmRunningProcess_version1.
 	RunningProcessVersion = RunningProcessVersion1
 	// SettingsSetLoggingSeverityVersion is dcgmSettingsSetLoggingSeverity_version, which the pinned headers define as dcgmSettingsSetLoggingSeverity_version2.
@@ -356,3 +364,8 @@ const (
 	// WorkloadPowerProfileVersion is dcgmWorkloadPowerProfile_version, which the pinned headers define as dcgmWorkloadPowerProfile_version1.
 	WorkloadPowerProfileVersion = WorkloadPowerProfileVersion1
 )
+
+// Version macros in the pinned headers that have no constant here:
+//   - dcgmMnDiagResponse_version: DCGM 4.7 points it at a larger layout than earlier releases did, so only the numbered constants are generated
+//   - dcgmMnDiagTestRun_version: DCGM 4.7 points it at a larger layout than earlier releases did, so only the numbered constants are generated
+//   - dcgmRunMnDiag_version: DCGM 4.7 points it at a larger layout than earlier releases did, so only the numbered constants are generated

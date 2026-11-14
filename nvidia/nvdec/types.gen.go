@@ -20,8 +20,8 @@ const Success Result = 0
 func (r Result) String() string { return "Result(" + strconv.FormatInt(int64(r), 10) + ")" }
 
 // Error returns a message naming the result code. A Result of Success is
-// still an error value when returned as one; callers check for Success rather
-// than for a nil error from a raw entry point.
+// still an error value when returned directly as one. Entry points use [Err]
+// to return nil for Success.
 func (r Result) Error() string { return "nvdec: " + r.String() }
 
 // Err converts a Result to an error, returning nil for Success.

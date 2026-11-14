@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": "github.com/tmc/libgen/cmd/fabricmanager-survey",
   "upstream_version": "unrecorded",
   "version_source": "unrecorded",
@@ -9,23 +9,73 @@
     "-header",
     "nv_fm_agent.h",
     "-headers-dir",
-    "cuda-headers",
+    "${HEADERS_REPO}",
     "-output",
     "${OUTPUT_DIR}"
   ],
   "inputs": [
     {
-      "path": "nv_fm_agent.h",
+      "path": "fabricmanager/nv_fm_agent.h",
       "sha256": "782af92a96b8395f4bc28363574900b7aef3b400933197820edce2976e46d049"
     },
     {
-      "path": "nv_fm_types.h",
+      "path": "fabricmanager/nv_fm_types.h",
       "sha256": "dc65e0ee253c8a8bc0db81163ffe54b19a6a57597687b2bf600e5db35177dc12"
     }
   ],
-  "source_hash": "8593e98c13ff62fdee583ece6617e85d31fd52dbc67993ec6dd29c9da1c39882",
+  "external_inputs": [
+    {
+      "path": "external/1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001/__stddef_wchar_t.h",
+      "sha256": "1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001"
+    },
+    {
+      "path": "external/1e871643e931a1fe9ba76c2cc55dd32aa1a4b4cdf4584901b65b6203db321d2b/stddef.h",
+      "sha256": "1e871643e931a1fe9ba76c2cc55dd32aa1a4b4cdf4584901b65b6203db321d2b"
+    },
+    {
+      "path": "external/3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f/__stddef_max_align_t.h",
+      "sha256": "3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f"
+    },
+    {
+      "path": "external/48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3/stdbool.h",
+      "sha256": "48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3"
+    },
+    {
+      "path": "external/4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc/__stddef_header_macro.h",
+      "sha256": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc"
+    },
+    {
+      "path": "external/898b4465c5d3040d27e760e82983a751b1b0cae23ba280b18a1b81451841f9eb/__stddef_nullptr_t.h",
+      "sha256": "898b4465c5d3040d27e760e82983a751b1b0cae23ba280b18a1b81451841f9eb"
+    },
+    {
+      "path": "external/b1d71b08563ab3d2c22a1e4f8ddf4d9a1111c89e9404b859a45c307e8ebc6c69/__stddef_null.h",
+      "sha256": "b1d71b08563ab3d2c22a1e4f8ddf4d9a1111c89e9404b859a45c307e8ebc6c69"
+    },
+    {
+      "path": "external/b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43/__stddef_ptrdiff_t.h",
+      "sha256": "b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43"
+    },
+    {
+      "path": "external/bba07c327f8168f37b266a19aed625e0fa633a25cabef4f54f21faf3df5522b8/__stddef_unreachable.h",
+      "sha256": "bba07c327f8168f37b266a19aed625e0fa633a25cabef4f54f21faf3df5522b8"
+    },
+    {
+      "path": "external/d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad/__stddef_size_t.h",
+      "sha256": "d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad"
+    },
+    {
+      "path": "external/e5f0f4ff8ff5fc6a1cc8b535f5065f1728eadd2bf1e1401f021f803ec7b4222f/__stddef_offsetof.h",
+      "sha256": "e5f0f4ff8ff5fc6a1cc8b535f5065f1728eadd2bf1e1401f021f803ec7b4222f"
+    },
+    {
+      "path": "external/e8d92dad1b380f2f2130fd7aa446bcb4fc923f7062a41c7c35beb4913093a8f5/stddef.h",
+      "sha256": "e8d92dad1b380f2f2130fd7aa446bcb4fc923f7062a41c7c35beb4913093a8f5"
+    }
+  ],
+  "source_hash": "ef14b9e5439fdaa50b323c8bca4e277c82b58b1438eb002bd1eca8111eb5ecad",
   "limitations": [
-    "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
+    "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
     "cwd is recorded as . to avoid embedding the generator host path."
   ]

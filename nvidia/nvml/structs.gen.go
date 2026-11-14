@@ -30,7 +30,7 @@ type PciInfo struct {
 
 // EccErrorCounts represents detailed ECC error counts for a device.
 //
-// Deprecated: Different GPU families can have different memory error counters See [Device.MemoryErrorCounter].
+// Deprecated: Use [Device.MemoryErrorCounter] instead. Different GPU families can have different memory error counters See [Device.MemoryErrorCounter].
 type EccErrorCounts struct {
 	L1Cache      uint64
 	L2Cache      uint64
@@ -68,7 +68,7 @@ type MemoryV2 struct {
 
 // SetMemoryLimitsV1 describes the memory limits that can be set for the device.
 //
-// This structure holds the necessary information that can be used to set the soft and hard memory limits of a device. The softLimit is the amount of memory that is guaranteed before allocations may fail due to memory pressure. The hardLimit is the maximum amount of memory that can be allocated. This should be cross-referenced with [Device.MemoryInfo] while in that cgroup to see how much memory is actually available to allocate for the device. To clear the limits, set softLimit to 0, and hardLimit to [DeviceMemoryLimitMax]. Removing the cgroup will also clear any limits.
+// This structure holds the necessary information that can be used to set the soft and hard memory limits of a device. The softLimit is the amount of memory that is guaranteed before allocations may fail due to memory pressure. The hardLimit is the maximum amount of memory that can be allocated. This should be cross-referenced with [Device.MemoryInfoV2] while in that cgroup to see how much memory is actually available to allocate for the device. To clear the limits, set softLimit to 0, and hardLimit to [DeviceMemoryLimitMax]. Removing the cgroup will also clear any limits.
 type SetMemoryLimitsV1 struct {
 	NameSpace uintptr
 	SoftLimit uint64
@@ -77,7 +77,7 @@ type SetMemoryLimitsV1 struct {
 
 // GetMemoryLimitsV1 describes the current memory limits that are set for the device.
 //
-// This structure holds the necessary information that can be used to get the current soft and hard memory limits of a device. The softLimit is the amount of memory that is guaranteed before allocations may fail due to memory pressure. The hardLimit is the maximum amount of memory that can be allocated. This should be cross-referenced with [Device.MemoryInfo] while in that cgroup to see how much memory is actually available to allocate for the device. No limit is set when softLimit is 0 and hardLimit is [DeviceMemoryLimitMax].
+// This structure holds the necessary information that can be used to get the current soft and hard memory limits of a device. The softLimit is the amount of memory that is guaranteed before allocations may fail due to memory pressure. The hardLimit is the maximum amount of memory that can be allocated. This should be cross-referenced with [Device.MemoryInfoV2] while in that cgroup to see how much memory is actually available to allocate for the device. No limit is set when softLimit is 0 and hardLimit is [DeviceMemoryLimitMax].
 type GetMemoryLimitsV1 struct {
 	NameSpace   uintptr
 	SoftLimit   uint64
@@ -519,7 +519,8 @@ type EccSramErrorStatus struct {
 
 // PlatformInfoV1 stores platform information.
 //
-// Deprecated: The [PlatformInfoV1] will be deprecated in the subsequent releases. Use [PlatformInfo].
+// Note: NVIDIA plans to deprecate this type in a future release.
+// Use [PlatformInfo] instead.
 type PlatformInfoV1 struct {
 	Version                   uint32
 	IbGuid                    [16]uint8
@@ -1249,7 +1250,7 @@ type GpuFabricInfo struct {
 //
 // Version 2 adds the [GpuFabricInfoV2].version field to the start of the structure, and the [GpuFabricInfoV2].healthMask field to the end. This structure is not backwards-compatible with [GpuFabricInfo].
 //
-// Deprecated: [GpuFabricInfoV2] is deprecated and will be removed in a future release. Use [GpuFabricInfoV] instead.
+// Deprecated: Use [GpuFabricInfoV] instead. [GpuFabricInfoV2] is deprecated and will be removed in a future release.
 type GpuFabricInfoV2 struct {
 	Version     uint32
 	ClusterUuid [16]uint8
@@ -1261,7 +1262,7 @@ type GpuFabricInfoV2 struct {
 
 // GpuFabricInfoV represents GPU Fabric information (v3).
 //
-// Deprecated: [GpuFabricInfoV] is deprecated and will be removed in a future release. Use [GpuFabricInfoV4] instead.
+// Deprecated: Use [GpuFabricInfoV4] instead. [GpuFabricInfoV] is deprecated and will be removed in a future release.
 type GpuFabricInfoV struct {
 	Version       uint32
 	ClusterUuid   [16]uint8

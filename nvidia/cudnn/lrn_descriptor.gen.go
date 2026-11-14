@@ -22,7 +22,7 @@ func (l *LRNDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [LRNDescriptor.Close] instead.
 func (l LRNDescriptor) Destroy() error { return (&l).Close() }
 
 // Get retrieves values stored in the previously initialized LRN descriptor object.

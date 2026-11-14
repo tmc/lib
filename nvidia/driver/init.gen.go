@@ -671,14 +671,17 @@ func registerSymChain(c *symbolChain) uintptr {
 
 var (
 	chainCuCtxCreate                       = symbolChain{symbols: []string{"cuCtxCreate_v4", "cuCtxCreate_v2"}}
+	chainCuDeviceGetUuid                   = symbolChain{symbols: []string{"cuDeviceGetUuid_v2", "cuDeviceGetUuid"}}
 	chainCuEventElapsedTime                = symbolChain{symbols: []string{"cuEventElapsedTime_v2", "cuEventElapsedTime"}}
 	chainCuGraphAddDependencies            = symbolChain{symbols: []string{"cuGraphAddDependencies_v2", "cuGraphAddDependencies"}}
-	chainCuGraphAddNode                    = symbolChain{symbols: []string{"cuGraphAddNode_v3", "cuGraphAddNode_v2", "cuGraphAddNode"}}
+	chainCuGraphAddNode                    = symbolChain{symbols: []string{"cuGraphAddNode_v2", "cuGraphAddNode"}}
 	chainCuGraphGetEdges                   = symbolChain{symbols: []string{"cuGraphGetEdges_v2", "cuGraphGetEdges"}}
 	chainCuGraphNodeGetDependencies        = symbolChain{symbols: []string{"cuGraphNodeGetDependencies_v2", "cuGraphNodeGetDependencies"}}
 	chainCuGraphNodeGetDependentNodes      = symbolChain{symbols: []string{"cuGraphNodeGetDependentNodes_v2", "cuGraphNodeGetDependentNodes"}}
 	chainCuGraphNodeSetParams              = symbolChain{symbols: []string{"cuGraphNodeSetParams_v2", "cuGraphNodeSetParams"}}
 	chainCuGraphRemoveDependencies         = symbolChain{symbols: []string{"cuGraphRemoveDependencies_v2", "cuGraphRemoveDependencies"}}
+	chainCuMemcpy3DBatchAsync              = symbolChain{symbols: []string{"cuMemcpy3DBatchAsync_v2", "cuMemcpy3DBatchAsync"}}
+	chainCuMemcpyBatchAsync                = symbolChain{symbols: []string{"cuMemcpyBatchAsync_v2", "cuMemcpyBatchAsync"}}
 	chainCuStreamGetCaptureInfo            = symbolChain{symbols: []string{"cuStreamGetCaptureInfo_v3", "cuStreamGetCaptureInfo_v2"}}
 	chainCuStreamUpdateCaptureDependencies = symbolChain{symbols: []string{"cuStreamUpdateCaptureDependencies_v2", "cuStreamUpdateCaptureDependencies"}}
 )
@@ -686,6 +689,7 @@ var (
 // chains maps a C function name to its symbolChain.
 var chains = map[string]*symbolChain{
 	"cuCtxCreate":                       &chainCuCtxCreate,
+	"cuDeviceGetUuid":                   &chainCuDeviceGetUuid,
 	"cuEventElapsedTime":                &chainCuEventElapsedTime,
 	"cuGraphAddDependencies":            &chainCuGraphAddDependencies,
 	"cuGraphAddNode":                    &chainCuGraphAddNode,
@@ -694,6 +698,8 @@ var chains = map[string]*symbolChain{
 	"cuGraphNodeGetDependentNodes":      &chainCuGraphNodeGetDependentNodes,
 	"cuGraphNodeSetParams":              &chainCuGraphNodeSetParams,
 	"cuGraphRemoveDependencies":         &chainCuGraphRemoveDependencies,
+	"cuMemcpy3DBatchAsync":              &chainCuMemcpy3DBatchAsync,
+	"cuMemcpyBatchAsync":                &chainCuMemcpyBatchAsync,
 	"cuStreamGetCaptureInfo":            &chainCuStreamGetCaptureInfo,
 	"cuStreamUpdateCaptureDependencies": &chainCuStreamUpdateCaptureDependencies,
 }
@@ -744,6 +750,8 @@ func registerFuncs() {
 	symctxAttach = registerSym("cuCtxAttach")
 	symctxCreate = registerSymChain(&chainCuCtxCreate)
 	floorctxCreate = chainCuCtxCreate.bound == "cuCtxCreate_v2"
+	symctxCreateV2 = registerSym("cuCtxCreate_v2")
+	symctxCreateV3 = registerSym("cuCtxCreate_v3")
 	symctxCreateV4 = registerSym("cuCtxCreate_v4")
 	symctxDestroy = registerSym("cuCtxDestroy_v2")
 	symctxDetach = registerSym("cuCtxDetach")
@@ -802,7 +810,9 @@ func registerFuncs() {
 	symdeviceGetPCIBusId = registerSym("cuDeviceGetPCIBusId")
 	symdeviceGetProperties = registerSym("cuDeviceGetProperties")
 	symdeviceGetTexture1DLinearMaxWidth = registerSym("cuDeviceGetTexture1DLinearMaxWidth")
-	symdeviceGetUuid = registerSym("cuDeviceGetUuid_v2")
+	symdeviceGetUuid = registerSymChain(&chainCuDeviceGetUuid)
+	symdeviceGetUuidV1 = registerSym("cuDeviceGetUuid")
+	symdeviceGetUuidV2 = registerSym("cuDeviceGetUuid_v2")
 	symdeviceGraphMemTrim = registerSym("cuDeviceGraphMemTrim")
 	symdevicePrimaryCtxGetState = registerSym("cuDevicePrimaryCtxGetState")
 	symdevicePrimaryCtxRelease = registerSym("cuDevicePrimaryCtxRelease_v2")
@@ -846,6 +856,7 @@ func registerFuncs() {
 	symgraphAddChildGraphNode = registerSym("cuGraphAddChildGraphNode")
 	symgraphAddDependencies = registerSymChain(&chainCuGraphAddDependencies)
 	floorgraphAddDependencies = chainCuGraphAddDependencies.bound == "cuGraphAddDependencies"
+	symgraphAddDependenciesV1 = registerSym("cuGraphAddDependencies")
 	symgraphAddDependenciesV2 = registerSym("cuGraphAddDependencies_v2")
 	symgraphAddEmptyNode = registerSym("cuGraphAddEmptyNode")
 	symgraphAddEventRecordNode = registerSym("cuGraphAddEventRecordNode")
@@ -860,6 +871,7 @@ func registerFuncs() {
 	symgraphAddMemsetNode = registerSym("cuGraphAddMemsetNode")
 	symgraphAddNode = registerSymChain(&chainCuGraphAddNode)
 	floorgraphAddNode = chainCuGraphAddNode.bound == "cuGraphAddNode"
+	symgraphAddNodeV1 = registerSym("cuGraphAddNode")
 	symgraphAddNodeV2 = registerSym("cuGraphAddNode_v2")
 	symgraphAddNodeV3 = registerSym("cuGraphAddNode_v3")
 	symgraphBatchMemOpNodeGetParams = registerSym("cuGraphBatchMemOpNodeGetParams")
@@ -896,6 +908,7 @@ func registerFuncs() {
 	symgraphExternalSemaphoresWaitNodeSetParams = registerSym("cuGraphExternalSemaphoresWaitNodeSetParams")
 	symgraphGetEdges = registerSymChain(&chainCuGraphGetEdges)
 	floorgraphGetEdges = chainCuGraphGetEdges.bound == "cuGraphGetEdges"
+	symgraphGetEdgesV1 = registerSym("cuGraphGetEdges")
 	symgraphGetEdgesV2 = registerSym("cuGraphGetEdges_v2")
 	symgraphGetId = registerSym("cuGraphGetId")
 	symgraphGetNodes = registerSym("cuGraphGetNodes")
@@ -920,9 +933,11 @@ func registerFuncs() {
 	symgraphNodeGetContainingGraph = registerSym("cuGraphNodeGetContainingGraph")
 	symgraphNodeGetDependencies = registerSymChain(&chainCuGraphNodeGetDependencies)
 	floorgraphNodeGetDependencies = chainCuGraphNodeGetDependencies.bound == "cuGraphNodeGetDependencies"
+	symgraphNodeGetDependenciesV1 = registerSym("cuGraphNodeGetDependencies")
 	symgraphNodeGetDependenciesV2 = registerSym("cuGraphNodeGetDependencies_v2")
 	symgraphNodeGetDependentNodes = registerSymChain(&chainCuGraphNodeGetDependentNodes)
 	floorgraphNodeGetDependentNodes = chainCuGraphNodeGetDependentNodes.bound == "cuGraphNodeGetDependentNodes"
+	symgraphNodeGetDependentNodesV1 = registerSym("cuGraphNodeGetDependentNodes")
 	symgraphNodeGetDependentNodesV2 = registerSym("cuGraphNodeGetDependentNodes_v2")
 	symgraphNodeGetEnabled = registerSym("cuGraphNodeGetEnabled")
 	symgraphNodeGetLocalId = registerSym("cuGraphNodeGetLocalId")
@@ -936,6 +951,7 @@ func registerFuncs() {
 	symgraphReleaseUserObject = registerSym("cuGraphReleaseUserObject")
 	symgraphRemoveDependencies = registerSymChain(&chainCuGraphRemoveDependencies)
 	floorgraphRemoveDependencies = chainCuGraphRemoveDependencies.bound == "cuGraphRemoveDependencies"
+	symgraphRemoveDependenciesV1 = registerSym("cuGraphRemoveDependencies")
 	symgraphRemoveDependenciesV2 = registerSym("cuGraphRemoveDependencies_v2")
 	symgraphRetainUserObject = registerSym("cuGraphRetainUserObject")
 	symgraphUpload = registerSym("cuGraphUpload")
@@ -975,6 +991,7 @@ func registerFuncs() {
 	symlaunchGrid = registerSym("cuLaunchGrid")
 	symlaunchGridAsync = registerSym("cuLaunchGridAsync")
 	symlaunchHostFunc = registerSym("cuLaunchHostFunc")
+	symlaunchHostFuncV1 = registerSym("cuLaunchHostFunc")
 	symlaunchHostFuncV2 = registerSym("cuLaunchHostFunc_v2")
 	symlaunchKernel = registerSym("cuLaunchKernel")
 	symlaunchKernelEx = registerSym("cuLaunchKernelEx")
@@ -1012,7 +1029,9 @@ func registerFuncs() {
 	symlogsUnregisterCallback = registerSym("cuLogsUnregisterCallback")
 	symmemAddressFree = registerSym("cuMemAddressFree")
 	symmemAddressReserve = registerSym("cuMemAddressReserve")
-	symmemAdvise = registerSym("cuMemAdvise_v2")
+	symmemAdviseV2 = registerSym("cuMemAdvise_v2")
+	symmemAdvise = registerSym("cuMemAdvise")
+	symmemAdviseV1 = registerSym("cuMemAdvise")
 	symMemAlloc = registerSym("cuMemAlloc_v2")
 	symmemAllocAsync = registerSym("cuMemAllocAsync")
 	symmemAllocFromPoolAsync = registerSym("cuMemAllocFromPoolAsync")
@@ -1055,7 +1074,9 @@ func registerFuncs() {
 	symmemPoolSetAccess = registerSym("cuMemPoolSetAccess")
 	symmemPoolSetAttribute = registerSym("cuMemPoolSetAttribute")
 	symmemPoolTrimTo = registerSym("cuMemPoolTrimTo")
-	symmemPrefetchAsync = registerSym("cuMemPrefetchAsync_v2")
+	symmemPrefetchAsyncV2 = registerSym("cuMemPrefetchAsync_v2")
+	symmemPrefetchAsync = registerSym("cuMemPrefetchAsync")
+	symmemPrefetchAsyncV1 = registerSym("cuMemPrefetchAsync")
 	symmemPrefetchBatchAsync = registerSym("cuMemPrefetchBatchAsync")
 	symmemRangeGetAttribute = registerSym("cuMemRangeGetAttribute")
 	symmemRangeGetAttributes = registerSym("cuMemRangeGetAttributes")
@@ -1070,7 +1091,10 @@ func registerFuncs() {
 	symMemcpy2DUnaligned = registerSym("cuMemcpy2DUnaligned_v2")
 	symMemcpy3D = registerSym("cuMemcpy3D_v2")
 	symmemcpy3DAsync = registerSym("cuMemcpy3DAsync_v2")
-	symmemcpy3DBatchAsync = registerSym("cuMemcpy3DBatchAsync_v2")
+	symmemcpy3DBatchAsync = registerSymChain(&chainCuMemcpy3DBatchAsync)
+	floormemcpy3DBatchAsync = chainCuMemcpy3DBatchAsync.bound == "cuMemcpy3DBatchAsync"
+	symmemcpy3DBatchAsyncV1 = registerSym("cuMemcpy3DBatchAsync")
+	symmemcpy3DBatchAsyncV2 = registerSym("cuMemcpy3DBatchAsync_v2")
 	symMemcpy3DPeer = registerSym("cuMemcpy3DPeer")
 	symmemcpy3DPeerAsync = registerSym("cuMemcpy3DPeerAsync")
 	symmemcpy3DWithAttributesAsync = registerSym("cuMemcpy3DWithAttributesAsync")
@@ -1079,7 +1103,10 @@ func registerFuncs() {
 	symmemcpyAtoD = registerSym("cuMemcpyAtoD_v2")
 	symmemcpyAtoH = registerSym("cuMemcpyAtoH_v2")
 	symmemcpyAtoHAsync = registerSym("cuMemcpyAtoHAsync_v2")
-	symmemcpyBatchAsync = registerSym("cuMemcpyBatchAsync_v2")
+	symmemcpyBatchAsync = registerSymChain(&chainCuMemcpyBatchAsync)
+	floormemcpyBatchAsync = chainCuMemcpyBatchAsync.bound == "cuMemcpyBatchAsync"
+	symmemcpyBatchAsyncV1 = registerSym("cuMemcpyBatchAsync")
+	symmemcpyBatchAsyncV2 = registerSym("cuMemcpyBatchAsync_v2")
 	symmemcpyDtoA = registerSym("cuMemcpyDtoA_v2")
 	symmemcpyDtoD = registerSym("cuMemcpyDtoD_v2")
 	symmemcpyDtoDAsync = registerSym("cuMemcpyDtoDAsync_v2")
@@ -1161,8 +1188,10 @@ func registerFuncs() {
 	symstreamGetAttribute = registerSym("cuStreamGetAttribute")
 	symstreamGetCaptureInfo = registerSymChain(&chainCuStreamGetCaptureInfo)
 	floorstreamGetCaptureInfo = chainCuStreamGetCaptureInfo.bound == "cuStreamGetCaptureInfo_v2"
+	symstreamGetCaptureInfoV2 = registerSym("cuStreamGetCaptureInfo_v2")
 	symstreamGetCaptureInfoV3 = registerSym("cuStreamGetCaptureInfo_v3")
 	symstreamGetCtx = registerSym("cuStreamGetCtx")
+	symstreamGetCtxV1 = registerSym("cuStreamGetCtx")
 	symstreamGetCtxV2 = registerSym("cuStreamGetCtx_v2")
 	symstreamGetDevResource = registerSym("cuStreamGetDevResource")
 	symstreamGetDevice = registerSym("cuStreamGetDevice")
@@ -1176,6 +1205,7 @@ func registerFuncs() {
 	symstreamSynchronize = registerSym("cuStreamSynchronize")
 	symstreamUpdateCaptureDependencies = registerSymChain(&chainCuStreamUpdateCaptureDependencies)
 	floorstreamUpdateCaptureDependencies = chainCuStreamUpdateCaptureDependencies.bound == "cuStreamUpdateCaptureDependencies"
+	symstreamUpdateCaptureDependenciesV1 = registerSym("cuStreamUpdateCaptureDependencies")
 	symstreamUpdateCaptureDependenciesV2 = registerSym("cuStreamUpdateCaptureDependencies_v2")
 	symstreamWaitEvent = registerSym("cuStreamWaitEvent")
 	symstreamWaitValue32 = registerSym("cuStreamWaitValue32_v2")
@@ -1262,6 +1292,8 @@ func clearFuncs() {
 	chainCuCtxCreate.bound = ""
 	symctxCreate = 0
 	floorctxCreate = false
+	symctxCreateV2 = 0
+	symctxCreateV3 = 0
 	symctxCreateV4 = 0
 	symctxDestroy = 0
 	symctxDetach = 0
@@ -1320,7 +1352,10 @@ func clearFuncs() {
 	symdeviceGetPCIBusId = 0
 	symdeviceGetProperties = 0
 	symdeviceGetTexture1DLinearMaxWidth = 0
+	chainCuDeviceGetUuid.bound = ""
 	symdeviceGetUuid = 0
+	symdeviceGetUuidV1 = 0
+	symdeviceGetUuidV2 = 0
 	symdeviceGraphMemTrim = 0
 	symdevicePrimaryCtxGetState = 0
 	symdevicePrimaryCtxRelease = 0
@@ -1366,6 +1401,7 @@ func clearFuncs() {
 	chainCuGraphAddDependencies.bound = ""
 	symgraphAddDependencies = 0
 	floorgraphAddDependencies = false
+	symgraphAddDependenciesV1 = 0
 	symgraphAddDependenciesV2 = 0
 	symgraphAddEmptyNode = 0
 	symgraphAddEventRecordNode = 0
@@ -1381,6 +1417,7 @@ func clearFuncs() {
 	chainCuGraphAddNode.bound = ""
 	symgraphAddNode = 0
 	floorgraphAddNode = false
+	symgraphAddNodeV1 = 0
 	symgraphAddNodeV2 = 0
 	symgraphAddNodeV3 = 0
 	symgraphBatchMemOpNodeGetParams = 0
@@ -1418,6 +1455,7 @@ func clearFuncs() {
 	chainCuGraphGetEdges.bound = ""
 	symgraphGetEdges = 0
 	floorgraphGetEdges = false
+	symgraphGetEdgesV1 = 0
 	symgraphGetEdgesV2 = 0
 	symgraphGetId = 0
 	symgraphGetNodes = 0
@@ -1443,10 +1481,12 @@ func clearFuncs() {
 	chainCuGraphNodeGetDependencies.bound = ""
 	symgraphNodeGetDependencies = 0
 	floorgraphNodeGetDependencies = false
+	symgraphNodeGetDependenciesV1 = 0
 	symgraphNodeGetDependenciesV2 = 0
 	chainCuGraphNodeGetDependentNodes.bound = ""
 	symgraphNodeGetDependentNodes = 0
 	floorgraphNodeGetDependentNodes = false
+	symgraphNodeGetDependentNodesV1 = 0
 	symgraphNodeGetDependentNodesV2 = 0
 	symgraphNodeGetEnabled = 0
 	symgraphNodeGetLocalId = 0
@@ -1462,6 +1502,7 @@ func clearFuncs() {
 	chainCuGraphRemoveDependencies.bound = ""
 	symgraphRemoveDependencies = 0
 	floorgraphRemoveDependencies = false
+	symgraphRemoveDependenciesV1 = 0
 	symgraphRemoveDependenciesV2 = 0
 	symgraphRetainUserObject = 0
 	symgraphUpload = 0
@@ -1501,6 +1542,7 @@ func clearFuncs() {
 	symlaunchGrid = 0
 	symlaunchGridAsync = 0
 	symlaunchHostFunc = 0
+	symlaunchHostFuncV1 = 0
 	symlaunchHostFuncV2 = 0
 	symlaunchKernel = 0
 	symlaunchKernelEx = 0
@@ -1538,7 +1580,9 @@ func clearFuncs() {
 	symlogsUnregisterCallback = 0
 	symmemAddressFree = 0
 	symmemAddressReserve = 0
+	symmemAdviseV2 = 0
 	symmemAdvise = 0
+	symmemAdviseV1 = 0
 	symMemAlloc = 0
 	symmemAllocAsync = 0
 	symmemAllocFromPoolAsync = 0
@@ -1581,7 +1625,9 @@ func clearFuncs() {
 	symmemPoolSetAccess = 0
 	symmemPoolSetAttribute = 0
 	symmemPoolTrimTo = 0
+	symmemPrefetchAsyncV2 = 0
 	symmemPrefetchAsync = 0
+	symmemPrefetchAsyncV1 = 0
 	symmemPrefetchBatchAsync = 0
 	symmemRangeGetAttribute = 0
 	symmemRangeGetAttributes = 0
@@ -1596,7 +1642,11 @@ func clearFuncs() {
 	symMemcpy2DUnaligned = 0
 	symMemcpy3D = 0
 	symmemcpy3DAsync = 0
+	chainCuMemcpy3DBatchAsync.bound = ""
 	symmemcpy3DBatchAsync = 0
+	floormemcpy3DBatchAsync = false
+	symmemcpy3DBatchAsyncV1 = 0
+	symmemcpy3DBatchAsyncV2 = 0
 	symMemcpy3DPeer = 0
 	symmemcpy3DPeerAsync = 0
 	symmemcpy3DWithAttributesAsync = 0
@@ -1605,7 +1655,11 @@ func clearFuncs() {
 	symmemcpyAtoD = 0
 	symmemcpyAtoH = 0
 	symmemcpyAtoHAsync = 0
+	chainCuMemcpyBatchAsync.bound = ""
 	symmemcpyBatchAsync = 0
+	floormemcpyBatchAsync = false
+	symmemcpyBatchAsyncV1 = 0
+	symmemcpyBatchAsyncV2 = 0
 	symmemcpyDtoA = 0
 	symmemcpyDtoD = 0
 	symmemcpyDtoDAsync = 0
@@ -1688,8 +1742,10 @@ func clearFuncs() {
 	chainCuStreamGetCaptureInfo.bound = ""
 	symstreamGetCaptureInfo = 0
 	floorstreamGetCaptureInfo = false
+	symstreamGetCaptureInfoV2 = 0
 	symstreamGetCaptureInfoV3 = 0
 	symstreamGetCtx = 0
+	symstreamGetCtxV1 = 0
 	symstreamGetCtxV2 = 0
 	symstreamGetDevResource = 0
 	symstreamGetDevice = 0
@@ -1704,6 +1760,7 @@ func clearFuncs() {
 	chainCuStreamUpdateCaptureDependencies.bound = ""
 	symstreamUpdateCaptureDependencies = 0
 	floorstreamUpdateCaptureDependencies = false
+	symstreamUpdateCaptureDependenciesV1 = 0
 	symstreamUpdateCaptureDependenciesV2 = 0
 	symstreamWaitEvent = 0
 	symstreamWaitValue32 = 0
@@ -1895,6 +1952,16 @@ func HasCtxAttach() bool {
 // library exports. [BoundSymbol] reports which.
 func HasCtxCreate() bool {
 	return BoundSymbol("cuCtxCreate") != ""
+}
+
+// HasCtxCreateV2 reports whether cuCtxCreate_v2 resolved in the loaded library.
+func HasCtxCreateV2() bool {
+	return Has("cuCtxCreate_v2")
+}
+
+// HasCtxCreateV3 reports whether cuCtxCreate_v3 resolved in the loaded library.
+func HasCtxCreateV3() bool {
+	return Has("cuCtxCreate_v3")
 }
 
 // HasCtxCreateV4 reports whether cuCtxCreate_v4 resolved in the loaded library.
@@ -2187,8 +2254,21 @@ func HasDeviceGetTexture1DLinearMaxWidth() bool {
 	return Has("cuDeviceGetTexture1DLinearMaxWidth")
 }
 
-// HasDeviceGetUuid reports whether cuDeviceGetUuid_v2 resolved in the loaded library.
+// HasDeviceGetUuid reports whether cuDeviceGetUuid resolved in the loaded library.
+//
+// It resolves as the first of cuDeviceGetUuid_v2, cuDeviceGetUuid that the
+// library exports. [BoundSymbol] reports which.
 func HasDeviceGetUuid() bool {
+	return BoundSymbol("cuDeviceGetUuid") != ""
+}
+
+// HasDeviceGetUuidV1 reports whether cuDeviceGetUuid resolved in the loaded library.
+func HasDeviceGetUuidV1() bool {
+	return Has("cuDeviceGetUuid")
+}
+
+// HasDeviceGetUuidV2 reports whether cuDeviceGetUuid_v2 resolved in the loaded library.
+func HasDeviceGetUuidV2() bool {
 	return Has("cuDeviceGetUuid_v2")
 }
 
@@ -2409,6 +2489,11 @@ func HasGraphAddDependencies() bool {
 	return BoundSymbol("cuGraphAddDependencies") != ""
 }
 
+// HasGraphAddDependenciesV1 reports whether cuGraphAddDependencies resolved in the loaded library.
+func HasGraphAddDependenciesV1() bool {
+	return Has("cuGraphAddDependencies")
+}
+
 // HasGraphAddDependenciesV2 reports whether cuGraphAddDependencies_v2 resolved in the loaded library.
 func HasGraphAddDependenciesV2() bool {
 	return Has("cuGraphAddDependencies_v2")
@@ -2471,10 +2556,15 @@ func HasGraphAddMemsetNode() bool {
 
 // HasGraphAddNode reports whether cuGraphAddNode resolved in the loaded library.
 //
-// It resolves as the first of cuGraphAddNode_v3, cuGraphAddNode_v2,
-// cuGraphAddNode that the library exports. [BoundSymbol] reports which.
+// It resolves as the first of cuGraphAddNode_v2, cuGraphAddNode that the
+// library exports. [BoundSymbol] reports which.
 func HasGraphAddNode() bool {
 	return BoundSymbol("cuGraphAddNode") != ""
+}
+
+// HasGraphAddNodeV1 reports whether cuGraphAddNode resolved in the loaded library.
+func HasGraphAddNodeV1() bool {
+	return Has("cuGraphAddNode")
 }
 
 // HasGraphAddNodeV2 reports whether cuGraphAddNode_v2 resolved in the loaded library.
@@ -2655,6 +2745,11 @@ func HasGraphGetEdges() bool {
 	return BoundSymbol("cuGraphGetEdges") != ""
 }
 
+// HasGraphGetEdgesV1 reports whether cuGraphGetEdges resolved in the loaded library.
+func HasGraphGetEdgesV1() bool {
+	return Has("cuGraphGetEdges")
+}
+
 // HasGraphGetEdgesV2 reports whether cuGraphGetEdges_v2 resolved in the loaded library.
 func HasGraphGetEdgesV2() bool {
 	return Has("cuGraphGetEdges_v2")
@@ -2774,6 +2869,11 @@ func HasGraphNodeGetDependencies() bool {
 	return BoundSymbol("cuGraphNodeGetDependencies") != ""
 }
 
+// HasGraphNodeGetDependenciesV1 reports whether cuGraphNodeGetDependencies resolved in the loaded library.
+func HasGraphNodeGetDependenciesV1() bool {
+	return Has("cuGraphNodeGetDependencies")
+}
+
 // HasGraphNodeGetDependenciesV2 reports whether cuGraphNodeGetDependencies_v2 resolved in the loaded library.
 func HasGraphNodeGetDependenciesV2() bool {
 	return Has("cuGraphNodeGetDependencies_v2")
@@ -2786,6 +2886,11 @@ func HasGraphNodeGetDependenciesV2() bool {
 // reports which.
 func HasGraphNodeGetDependentNodes() bool {
 	return BoundSymbol("cuGraphNodeGetDependentNodes") != ""
+}
+
+// HasGraphNodeGetDependentNodesV1 reports whether cuGraphNodeGetDependentNodes resolved in the loaded library.
+func HasGraphNodeGetDependentNodesV1() bool {
+	return Has("cuGraphNodeGetDependentNodes")
 }
 
 // HasGraphNodeGetDependentNodesV2 reports whether cuGraphNodeGetDependentNodes_v2 resolved in the loaded library.
@@ -2854,6 +2959,11 @@ func HasGraphReleaseUserObject() bool {
 // reports which.
 func HasGraphRemoveDependencies() bool {
 	return BoundSymbol("cuGraphRemoveDependencies") != ""
+}
+
+// HasGraphRemoveDependenciesV1 reports whether cuGraphRemoveDependencies resolved in the loaded library.
+func HasGraphRemoveDependenciesV1() bool {
+	return Has("cuGraphRemoveDependencies")
 }
 
 // HasGraphRemoveDependenciesV2 reports whether cuGraphRemoveDependencies_v2 resolved in the loaded library.
@@ -3051,6 +3161,11 @@ func HasLaunchHostFunc() bool {
 	return Has("cuLaunchHostFunc")
 }
 
+// HasLaunchHostFuncV1 reports whether cuLaunchHostFunc resolved in the loaded library.
+func HasLaunchHostFuncV1() bool {
+	return Has("cuLaunchHostFunc")
+}
+
 // HasLaunchHostFuncV2 reports whether cuLaunchHostFunc_v2 resolved in the loaded library.
 func HasLaunchHostFuncV2() bool {
 	return Has("cuLaunchHostFunc_v2")
@@ -3236,9 +3351,19 @@ func HasMemAddressReserve() bool {
 	return Has("cuMemAddressReserve")
 }
 
-// HasMemAdvise reports whether cuMemAdvise_v2 resolved in the loaded library.
-func HasMemAdvise() bool {
+// HasMemAdviseV2 reports whether cuMemAdvise_v2 resolved in the loaded library.
+func HasMemAdviseV2() bool {
 	return Has("cuMemAdvise_v2")
+}
+
+// HasMemAdvise reports whether cuMemAdvise resolved in the loaded library.
+func HasMemAdvise() bool {
+	return Has("cuMemAdvise")
+}
+
+// HasMemAdviseV1 reports whether cuMemAdvise resolved in the loaded library.
+func HasMemAdviseV1() bool {
+	return Has("cuMemAdvise")
 }
 
 // HasMemAlloc reports whether cuMemAlloc_v2 resolved in the loaded library.
@@ -3451,9 +3576,19 @@ func HasMemPoolTrimTo() bool {
 	return Has("cuMemPoolTrimTo")
 }
 
-// HasMemPrefetchAsync reports whether cuMemPrefetchAsync_v2 resolved in the loaded library.
-func HasMemPrefetchAsync() bool {
+// HasMemPrefetchAsyncV2 reports whether cuMemPrefetchAsync_v2 resolved in the loaded library.
+func HasMemPrefetchAsyncV2() bool {
 	return Has("cuMemPrefetchAsync_v2")
+}
+
+// HasMemPrefetchAsync reports whether cuMemPrefetchAsync resolved in the loaded library.
+func HasMemPrefetchAsync() bool {
+	return Has("cuMemPrefetchAsync")
+}
+
+// HasMemPrefetchAsyncV1 reports whether cuMemPrefetchAsync resolved in the loaded library.
+func HasMemPrefetchAsyncV1() bool {
+	return Has("cuMemPrefetchAsync")
 }
 
 // HasMemPrefetchBatchAsync reports whether cuMemPrefetchBatchAsync resolved in the loaded library.
@@ -3526,8 +3661,22 @@ func HasMemcpy3DAsync() bool {
 	return Has("cuMemcpy3DAsync_v2")
 }
 
-// HasMemcpy3DBatchAsync reports whether cuMemcpy3DBatchAsync_v2 resolved in the loaded library.
+// HasMemcpy3DBatchAsync reports whether cuMemcpy3DBatchAsync resolved in the loaded library.
+//
+// It resolves as the first of cuMemcpy3DBatchAsync_v2,
+// cuMemcpy3DBatchAsync that the library exports. [BoundSymbol] reports
+// which.
 func HasMemcpy3DBatchAsync() bool {
+	return BoundSymbol("cuMemcpy3DBatchAsync") != ""
+}
+
+// HasMemcpy3DBatchAsyncV1 reports whether cuMemcpy3DBatchAsync resolved in the loaded library.
+func HasMemcpy3DBatchAsyncV1() bool {
+	return Has("cuMemcpy3DBatchAsync")
+}
+
+// HasMemcpy3DBatchAsyncV2 reports whether cuMemcpy3DBatchAsync_v2 resolved in the loaded library.
+func HasMemcpy3DBatchAsyncV2() bool {
 	return Has("cuMemcpy3DBatchAsync_v2")
 }
 
@@ -3571,8 +3720,21 @@ func HasMemcpyAtoHAsync() bool {
 	return Has("cuMemcpyAtoHAsync_v2")
 }
 
-// HasMemcpyBatchAsync reports whether cuMemcpyBatchAsync_v2 resolved in the loaded library.
+// HasMemcpyBatchAsync reports whether cuMemcpyBatchAsync resolved in the loaded library.
+//
+// It resolves as the first of cuMemcpyBatchAsync_v2, cuMemcpyBatchAsync
+// that the library exports. [BoundSymbol] reports which.
 func HasMemcpyBatchAsync() bool {
+	return BoundSymbol("cuMemcpyBatchAsync") != ""
+}
+
+// HasMemcpyBatchAsyncV1 reports whether cuMemcpyBatchAsync resolved in the loaded library.
+func HasMemcpyBatchAsyncV1() bool {
+	return Has("cuMemcpyBatchAsync")
+}
+
+// HasMemcpyBatchAsyncV2 reports whether cuMemcpyBatchAsync_v2 resolved in the loaded library.
+func HasMemcpyBatchAsyncV2() bool {
 	return Has("cuMemcpyBatchAsync_v2")
 }
 
@@ -3980,6 +4142,11 @@ func HasStreamGetCaptureInfo() bool {
 	return BoundSymbol("cuStreamGetCaptureInfo") != ""
 }
 
+// HasStreamGetCaptureInfoV2 reports whether cuStreamGetCaptureInfo_v2 resolved in the loaded library.
+func HasStreamGetCaptureInfoV2() bool {
+	return Has("cuStreamGetCaptureInfo_v2")
+}
+
 // HasStreamGetCaptureInfoV3 reports whether cuStreamGetCaptureInfo_v3 resolved in the loaded library.
 func HasStreamGetCaptureInfoV3() bool {
 	return Has("cuStreamGetCaptureInfo_v3")
@@ -3987,6 +4154,11 @@ func HasStreamGetCaptureInfoV3() bool {
 
 // HasStreamGetCtx reports whether cuStreamGetCtx resolved in the loaded library.
 func HasStreamGetCtx() bool {
+	return Has("cuStreamGetCtx")
+}
+
+// HasStreamGetCtxV1 reports whether cuStreamGetCtx resolved in the loaded library.
+func HasStreamGetCtxV1() bool {
 	return Has("cuStreamGetCtx")
 }
 
@@ -4052,6 +4224,11 @@ func HasStreamSynchronize() bool {
 // [BoundSymbol] reports which.
 func HasStreamUpdateCaptureDependencies() bool {
 	return BoundSymbol("cuStreamUpdateCaptureDependencies") != ""
+}
+
+// HasStreamUpdateCaptureDependenciesV1 reports whether cuStreamUpdateCaptureDependencies resolved in the loaded library.
+func HasStreamUpdateCaptureDependenciesV1() bool {
+	return Has("cuStreamUpdateCaptureDependencies")
 }
 
 // HasStreamUpdateCaptureDependenciesV2 reports whether cuStreamUpdateCaptureDependencies_v2 resolved in the loaded library.
@@ -4318,3 +4495,15 @@ func HasUserObjectRetain() bool {
 func HasWaitExternalSemaphoresAsync() bool {
 	return Has("cuWaitExternalSemaphoresAsync")
 }
+
+// HasCtxGetDeviceV1 reports whether cuCtxGetDevice resolved in the loaded library.
+func HasCtxGetDeviceV1() bool { return Has("cuCtxGetDevice") }
+
+// HasCtxSynchronizeV1 reports whether cuCtxSynchronize resolved in the loaded library.
+func HasCtxSynchronizeV1() bool { return Has("cuCtxSynchronize") }
+
+// HasMulticastBindAddrV1 reports whether cuMulticastBindAddr resolved in the loaded library.
+func HasMulticastBindAddrV1() bool { return Has("cuMulticastBindAddr") }
+
+// HasMulticastBindMemV1 reports whether cuMulticastBindMem resolved in the loaded library.
+func HasMulticastBindMemV1() bool { return Has("cuMulticastBindMem") }

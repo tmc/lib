@@ -806,6 +806,8 @@ func registerFuncs() {
 	symgetLTOIR = registerSym("nvrtcGetLTOIR")
 	symgetLTOIRSize = registerSym("nvrtcGetLTOIRSize")
 	symgetLoweredName = registerSym("nvrtcGetLoweredName")
+	symgetNVVM = registerSym("nvrtcGetNVVM")
+	symgetNVVMSize = registerSym("nvrtcGetNVVMSize")
 	symGetNumSupportedArchs = registerSym("nvrtcGetNumSupportedArchs")
 	symgetOptiXIR = registerSym("nvrtcGetOptiXIR")
 	symgetOptiXIRSize = registerSym("nvrtcGetOptiXIRSize")
@@ -839,6 +841,8 @@ func clearFuncs() {
 	symgetLTOIR = 0
 	symgetLTOIRSize = 0
 	symgetLoweredName = 0
+	symgetNVVM = 0
+	symgetNVVMSize = 0
 	symGetNumSupportedArchs = 0
 	symgetOptiXIR = 0
 	symgetOptiXIRSize = 0
@@ -912,6 +916,16 @@ func HasGetLTOIRSize() bool {
 // HasGetLoweredName reports whether nvrtcGetLoweredName resolved in the loaded library.
 func HasGetLoweredName() bool {
 	return Has("nvrtcGetLoweredName")
+}
+
+// HasGetNVVM reports whether nvrtcGetNVVM resolved in the loaded library.
+func HasGetNVVM() bool {
+	return Has("nvrtcGetNVVM")
+}
+
+// HasGetNVVMSize reports whether nvrtcGetNVVMSize resolved in the loaded library.
+func HasGetNVVMSize() bool {
+	return Has("nvrtcGetNVVMSize")
 }
 
 // HasGetNumSupportedArchs reports whether nvrtcGetNumSupportedArchs resolved in the loaded library.

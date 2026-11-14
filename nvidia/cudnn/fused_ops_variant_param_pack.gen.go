@@ -12,9 +12,9 @@ package cudnn
 // Errors:
 //   - [ErrBadParam]: If either varPack or ptr is NULL, or if paramLabel is set to invalid value.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetFusedOpsVariantParamPackAttribute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f FusedOpsVariantParamPack) Attribute(paramLabel FusedOpsVariantParamLabel, ptr uintptr) error {
 	return getFusedOpsVariantParamPackAttribute(f, paramLabel, ptr)
 }
@@ -25,13 +25,13 @@ func (f FusedOpsVariantParamPack) Attribute(paramLabel FusedOpsVariantParamLabel
 //
 // A nil error means the descriptor was successfully destroyed.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If f is zero, Close returns nil. Otherwise Close sets f to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // f is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyFusedOpsVariantParamPack.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f *FusedOpsVariantParamPack) Close() error {
 	if *f == 0 {
 		return nil
@@ -45,7 +45,7 @@ func (f *FusedOpsVariantParamPack) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [FusedOpsVariantParamPack.Close] instead.
 func (f FusedOpsVariantParamPack) Destroy() error { return (&f).Close() }
 
 // SetAttribute sets the variable parameter pack descriptor.
@@ -60,9 +60,9 @@ func (f FusedOpsVariantParamPack) Destroy() error { return (&f).Close() }
 // Errors:
 //   - [ErrBadParam]: If varPack is NULL or if paramLabel is set to an unsupported value.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFusedOpsVariantParamPackAttribute.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f FusedOpsVariantParamPack) SetAttribute(paramLabel FusedOpsVariantParamLabel, ptr uintptr) error {
 	return setFusedOpsVariantParamPackAttribute(f, paramLabel, ptr)
 }

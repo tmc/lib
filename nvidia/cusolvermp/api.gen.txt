@@ -1,0 +1,124 @@
+pkg cusolvermp, const C32F = 4
+pkg cusolvermp, const C32F cusolver.DataType
+pkg cusolvermp, const C64F = 5
+pkg cusolvermp, const C64F cusolver.DataType
+pkg cusolvermp, const GridMappingColMajor = 0
+pkg cusolvermp, const GridMappingColMajor GridMapping
+pkg cusolvermp, const GridMappingRowMajor = 1
+pkg cusolvermp, const GridMappingRowMajor GridMapping
+pkg cusolvermp, const OpC = 2
+pkg cusolvermp, const OpC cusolver.Operation
+pkg cusolvermp, const OpN = 0
+pkg cusolvermp, const OpN cusolver.Operation
+pkg cusolvermp, const OpT = 1
+pkg cusolvermp, const OpT cusolver.Operation
+pkg cusolvermp, const R32F = 0
+pkg cusolvermp, const R32F cusolver.DataType
+pkg cusolvermp, const R64F = 1
+pkg cusolvermp, const R64F cusolver.DataType
+pkg cusolvermp, func BindFailures() []BindFailure
+pkg cusolvermp, func BufferDeregister(Grid, DevicePtr) error
+pkg cusolvermp, func BufferRegister(Grid, DevicePtr, uint) error
+pkg cusolvermp, func Close() error
+pkg cusolvermp, func Create(int32, driver.Stream) (Handle, error)
+pkg cusolvermp, func CreateDeviceGrid(Handle, nccl.Comm, int32, int32, GridMapping) (Grid, error)
+pkg cusolvermp, func CreateMatrixDesc(Grid, cusolver.DataType, int64, int64, int64, int64, uint32, uint32, int64) (MatrixDescriptor, error)
+pkg cusolvermp, func Destroy(Handle) error
+pkg cusolvermp, func DestroyGrid(Grid) error
+pkg cusolvermp, func DestroyMatrixDesc(MatrixDescriptor) error
+pkg cusolvermp, func Free(Grid, DevicePtr) error
+pkg cusolvermp, func GetMathMode(Handle) (cusolver.MathMode, error)
+pkg cusolvermp, func GetStream(Handle) (driver.Stream, error)
+pkg cusolvermp, func GetVersion(Handle) (int32, error)
+pkg cusolvermp, func Getrf(Handle, int64, int64, DevicePtr, int64, int64, MatrixDescriptor, DevicePtr, cusolver.DataType, DevicePtr, uint, HostPtr, uint, DevicePtr) error
+pkg cusolvermp, func GetrfBufferSize(Handle, int64, int64, DevicePtr, int64, int64, MatrixDescriptor, DevicePtr, cusolver.DataType) (uint, uint, error)
+pkg cusolvermp, func Getrs(Handle, cusolver.Operation, int64, int64, DevicePtr, int64, int64, MatrixDescriptor, DevicePtr, DevicePtr, int64, int64, MatrixDescriptor, cusolver.DataType, DevicePtr, uint, HostPtr, uint, DevicePtr) error
+pkg cusolvermp, func GetrsBufferSize(Handle, cusolver.Operation, int64, int64, DevicePtr, int64, int64, MatrixDescriptor, DevicePtr, DevicePtr, int64, int64, MatrixDescriptor, cusolver.DataType) (uint, uint, error)
+pkg cusolvermp, func Has(string) bool
+pkg cusolvermp, func HasBufferDeregister() bool
+pkg cusolvermp, func HasBufferRegister() bool
+pkg cusolvermp, func HasCreate() bool
+pkg cusolvermp, func HasCreateDeviceGrid() bool
+pkg cusolvermp, func HasCreateMatrixDesc() bool
+pkg cusolvermp, func HasDestroy() bool
+pkg cusolvermp, func HasDestroyGrid() bool
+pkg cusolvermp, func HasDestroyMatrixDesc() bool
+pkg cusolvermp, func HasFree() bool
+pkg cusolvermp, func HasGetMathMode() bool
+pkg cusolvermp, func HasGetStream() bool
+pkg cusolvermp, func HasGetVersion() bool
+pkg cusolvermp, func HasGetrf() bool
+pkg cusolvermp, func HasGetrfBufferSize() bool
+pkg cusolvermp, func HasGetrs() bool
+pkg cusolvermp, func HasGetrsBufferSize() bool
+pkg cusolvermp, func HasLoggerForceDisable() bool
+pkg cusolvermp, func HasLoggerOpenFile() bool
+pkg cusolvermp, func HasLoggerSetLevel() bool
+pkg cusolvermp, func HasLoggerSetMask() bool
+pkg cusolvermp, func HasMalloc() bool
+pkg cusolvermp, func HasMatrixGatherD2H() bool
+pkg cusolvermp, func HasMatrixScatterH2D() bool
+pkg cusolvermp, func HasNUMROC() bool
+pkg cusolvermp, func HasSetMathMode() bool
+pkg cusolvermp, func HasSetStream() bool
+pkg cusolvermp, func Load(string) error
+pkg cusolvermp, func Loaded() bool
+pkg cusolvermp, func LoggerForceDisable() error
+pkg cusolvermp, func LoggerOpenFile(string) error
+pkg cusolvermp, func LoggerSetLevel(int32) error
+pkg cusolvermp, func LoggerSetMask(int32) error
+pkg cusolvermp, func Malloc(Grid, uint) (DevicePtr, error)
+pkg cusolvermp, func MatrixGatherD2H(Handle, int64, int64, DevicePtr, int64, int64, MatrixDescriptor, int32, HostPtr, int64) error
+pkg cusolvermp, func MatrixScatterH2D(Handle, int64, int64, DevicePtr, int64, int64, MatrixDescriptor, int32, HostPtr, int64) error
+pkg cusolvermp, func NUMROC(int64, int64, uint32, uint32, uint32) (int64, error)
+pkg cusolvermp, func NewHandle(int32, driver.Stream) (Handle, error)
+pkg cusolvermp, func Path() string
+pkg cusolvermp, func SetMathMode(Handle, cusolver.MathMode) error
+pkg cusolvermp, func SetStream(Handle, driver.Stream) error
+pkg cusolvermp, method (*Grid) Close() error
+pkg cusolvermp, method (*Handle) Close() error
+pkg cusolvermp, method (*LibraryConflictError) Error() string
+pkg cusolvermp, method (*LibraryError) Error() string
+pkg cusolvermp, method (*LibraryError) Unwrap() []error
+pkg cusolvermp, method (*MatrixDescriptor) Close() error
+pkg cusolvermp, method (*SymbolError) Error() string
+pkg cusolvermp, method (*SymbolError) Unwrap() error
+pkg cusolvermp, method (Grid) BufferDeregister(DevicePtr) error
+pkg cusolvermp, method (Grid) BufferRegister(DevicePtr, uint) error
+pkg cusolvermp, method (Grid) CreateMatrixDesc(cusolver.DataType, int64, int64, int64, int64, uint32, uint32, int64) (MatrixDescriptor, error)
+pkg cusolvermp, method (Grid) Free(DevicePtr) error
+pkg cusolvermp, method (Grid) Malloc(uint) (DevicePtr, error)
+pkg cusolvermp, method (GridMapping) String() string
+pkg cusolvermp, method (Handle) CreateDeviceGrid(nccl.Comm, int32, int32, GridMapping) (Grid, error)
+pkg cusolvermp, method (Handle) MathMode() (cusolver.MathMode, error)
+pkg cusolvermp, method (Handle) SetMathMode(cusolver.MathMode) error
+pkg cusolvermp, method (Handle) SetStream(driver.Stream) error
+pkg cusolvermp, method (Handle) Stream() (driver.Stream, error)
+pkg cusolvermp, method (Handle) Version() (int32, error)
+pkg cusolvermp, type BindFailure struct
+pkg cusolvermp, type BindFailure struct, Err error
+pkg cusolvermp, type BindFailure struct, Symbol string
+pkg cusolvermp, type CallError = cusolver.CallError
+pkg cusolvermp, type DevicePtr uintptr
+pkg cusolvermp, type Grid uintptr
+pkg cusolvermp, type GridMapping int32
+pkg cusolvermp, type Handle uintptr
+pkg cusolvermp, type HostPtr uintptr
+pkg cusolvermp, type LibraryAttempt struct
+pkg cusolvermp, type LibraryAttempt struct, Err error
+pkg cusolvermp, type LibraryAttempt struct, Name string
+pkg cusolvermp, type LibraryConflictError struct
+pkg cusolvermp, type LibraryConflictError struct, Implicit bool
+pkg cusolvermp, type LibraryConflictError struct, Loaded string
+pkg cusolvermp, type LibraryConflictError struct, Requested string
+pkg cusolvermp, type LibraryError struct
+pkg cusolvermp, type LibraryError struct, Attempts []LibraryAttempt
+pkg cusolvermp, type LibraryError struct, Env string
+pkg cusolvermp, type LibraryError struct, Hint string
+pkg cusolvermp, type LibraryError struct, Library string
+pkg cusolvermp, type LibraryError struct, Path string
+pkg cusolvermp, type MatrixDescriptor uintptr
+pkg cusolvermp, type Result = cusolver.Result
+pkg cusolvermp, type SymbolError struct
+pkg cusolvermp, type SymbolError struct, Err error
+pkg cusolvermp, type SymbolError struct, Symbol string

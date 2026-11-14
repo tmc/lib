@@ -102,67 +102,67 @@ func (s *outSlot[T]) put(p *T) {
 	s.pool.Put(p)
 }
 
-// fnaddData calls the first of __nvJitLinkAddData_13_5, __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3, __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1, __nvJitLinkAddData_13_0 that the library exports.
+// fnaddData calls the first of __nvJitLinkAddData_13_5, __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3, __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1, __nvJitLinkAddData_13_0, __nvJitLinkAddData_12_9, __nvJitLinkAddData_12_8, __nvJitLinkAddData_12_6, __nvJitLinkAddData_12_5, __nvJitLinkAddData_12_4, __nvJitLinkAddData_12_3, __nvJitLinkAddData_12_2 that the library exports.
 func fnaddData(a0 Handle, a1 InputType, a2 unsafe.Pointer, a3 uint, a4 *byte) Result {
 	r1, _ := ffiCallWidths5(symaddData, 0, 0xc, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(unsafe.Pointer(a4)))
 	return Result(r1)
 }
 
-// fnaddFile calls the first of __nvJitLinkAddFile_13_5, __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3, __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1, __nvJitLinkAddFile_13_0 that the library exports.
+// fnaddFile calls the first of __nvJitLinkAddFile_13_5, __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3, __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1, __nvJitLinkAddFile_13_0, __nvJitLinkAddFile_12_9, __nvJitLinkAddFile_12_8, __nvJitLinkAddFile_12_6, __nvJitLinkAddFile_12_5, __nvJitLinkAddFile_12_4, __nvJitLinkAddFile_12_3, __nvJitLinkAddFile_12_2 that the library exports.
 func fnaddFile(a0 Handle, a1 InputType, a2 *byte) Result {
 	r1, _ := ffiCallWidths3(symaddFile, 0, 0xc, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)))
 	return Result(r1)
 }
 
-// fncomplete calls the first of __nvJitLinkComplete_13_5, __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3, __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1, __nvJitLinkComplete_13_0 that the library exports.
+// fncomplete calls the first of __nvJitLinkComplete_13_5, __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3, __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1, __nvJitLinkComplete_13_0, __nvJitLinkComplete_12_9, __nvJitLinkComplete_12_8, __nvJitLinkComplete_12_6, __nvJitLinkComplete_12_5, __nvJitLinkComplete_12_4, __nvJitLinkComplete_12_3, __nvJitLinkComplete_12_2 that the library exports.
 func fncomplete(a0 Handle) Result {
 	r1, _ := ffiCall1(symcomplete, 0, uintptr(a0))
 	return Result(r1)
 }
 
-// fnCreate calls the first of __nvJitLinkCreate_13_5, __nvJitLinkCreate_13_4, __nvJitLinkCreate_13_3, __nvJitLinkCreate_13_2, __nvJitLinkCreate_13_1, __nvJitLinkCreate_13_0 that the library exports.
+// fnCreate calls the first of __nvJitLinkCreate_13_5, __nvJitLinkCreate_13_4, __nvJitLinkCreate_13_3, __nvJitLinkCreate_13_2, __nvJitLinkCreate_13_1, __nvJitLinkCreate_13_0, __nvJitLinkCreate_12_9, __nvJitLinkCreate_12_8, __nvJitLinkCreate_12_6, __nvJitLinkCreate_12_5, __nvJitLinkCreate_12_4, __nvJitLinkCreate_12_3, __nvJitLinkCreate_12_2 that the library exports.
 func fnCreate(a0 *Handle, a1 uint32, a2 **byte) Result {
 	r1, _ := ffiCallWidths3(symCreate, 0, 0xc, uintptr(unsafe.Pointer(a0)), uintptr(a1), uintptr(unsafe.Pointer(a2)))
 	return Result(r1)
 }
 
-// fndestroy calls the first of __nvJitLinkDestroy_13_5, __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3, __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1, __nvJitLinkDestroy_13_0 that the library exports.
+// fndestroy calls the first of __nvJitLinkDestroy_13_5, __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3, __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1, __nvJitLinkDestroy_13_0, __nvJitLinkDestroy_12_9, __nvJitLinkDestroy_12_8, __nvJitLinkDestroy_12_6, __nvJitLinkDestroy_12_5, __nvJitLinkDestroy_12_4, __nvJitLinkDestroy_12_3, __nvJitLinkDestroy_12_2 that the library exports.
 func fndestroy(a0 *Handle) Result {
 	r1, _ := ffiCall1(symdestroy, 0, uintptr(unsafe.Pointer(a0)))
 	return Result(r1)
 }
 
-// fngetErrorLog calls the first of __nvJitLinkGetErrorLog_13_5, __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3, __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1, __nvJitLinkGetErrorLog_13_0 that the library exports.
+// fngetErrorLog calls the first of __nvJitLinkGetErrorLog_13_5, __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3, __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1, __nvJitLinkGetErrorLog_13_0, __nvJitLinkGetErrorLog_12_9, __nvJitLinkGetErrorLog_12_8, __nvJitLinkGetErrorLog_12_6, __nvJitLinkGetErrorLog_12_5, __nvJitLinkGetErrorLog_12_4, __nvJitLinkGetErrorLog_12_3, __nvJitLinkGetErrorLog_12_2 that the library exports.
 func fngetErrorLog(a0 Handle, a1 *byte) Result {
 	r1, _ := ffiCall2(symgetErrorLog, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngetErrorLogSize calls the first of __nvJitLinkGetErrorLogSize_13_5, __nvJitLinkGetErrorLogSize_13_4, __nvJitLinkGetErrorLogSize_13_3, __nvJitLinkGetErrorLogSize_13_2, __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0 that the library exports.
+// fngetErrorLogSize calls the first of __nvJitLinkGetErrorLogSize_13_5, __nvJitLinkGetErrorLogSize_13_4, __nvJitLinkGetErrorLogSize_13_3, __nvJitLinkGetErrorLogSize_13_2, __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0, __nvJitLinkGetErrorLogSize_12_9, __nvJitLinkGetErrorLogSize_12_8, __nvJitLinkGetErrorLogSize_12_6, __nvJitLinkGetErrorLogSize_12_5, __nvJitLinkGetErrorLogSize_12_4, __nvJitLinkGetErrorLogSize_12_3, __nvJitLinkGetErrorLogSize_12_2 that the library exports.
 func fngetErrorLogSize(a0 Handle, a1 *uint) Result {
 	r1, _ := ffiCall2(symgetErrorLogSize, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngetInfoLog calls the first of __nvJitLinkGetInfoLog_13_5, __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3, __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1, __nvJitLinkGetInfoLog_13_0 that the library exports.
+// fngetInfoLog calls the first of __nvJitLinkGetInfoLog_13_5, __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3, __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1, __nvJitLinkGetInfoLog_13_0, __nvJitLinkGetInfoLog_12_9, __nvJitLinkGetInfoLog_12_8, __nvJitLinkGetInfoLog_12_6, __nvJitLinkGetInfoLog_12_5, __nvJitLinkGetInfoLog_12_4, __nvJitLinkGetInfoLog_12_3, __nvJitLinkGetInfoLog_12_2 that the library exports.
 func fngetInfoLog(a0 Handle, a1 *byte) Result {
 	r1, _ := ffiCall2(symgetInfoLog, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngetInfoLogSize calls the first of __nvJitLinkGetInfoLogSize_13_5, __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3, __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1, __nvJitLinkGetInfoLogSize_13_0 that the library exports.
+// fngetInfoLogSize calls the first of __nvJitLinkGetInfoLogSize_13_5, __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3, __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1, __nvJitLinkGetInfoLogSize_13_0, __nvJitLinkGetInfoLogSize_12_9, __nvJitLinkGetInfoLogSize_12_8, __nvJitLinkGetInfoLogSize_12_6, __nvJitLinkGetInfoLogSize_12_5, __nvJitLinkGetInfoLogSize_12_4, __nvJitLinkGetInfoLogSize_12_3, __nvJitLinkGetInfoLogSize_12_2 that the library exports.
 func fngetInfoLogSize(a0 Handle, a1 *uint) Result {
 	r1, _ := ffiCall2(symgetInfoLogSize, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngetLinkedCubin calls the first of __nvJitLinkGetLinkedCubin_13_5, __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3, __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1, __nvJitLinkGetLinkedCubin_13_0 that the library exports.
+// fngetLinkedCubin calls the first of __nvJitLinkGetLinkedCubin_13_5, __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3, __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1, __nvJitLinkGetLinkedCubin_13_0, __nvJitLinkGetLinkedCubin_12_9, __nvJitLinkGetLinkedCubin_12_8, __nvJitLinkGetLinkedCubin_12_6, __nvJitLinkGetLinkedCubin_12_5, __nvJitLinkGetLinkedCubin_12_4, __nvJitLinkGetLinkedCubin_12_3, __nvJitLinkGetLinkedCubin_12_2 that the library exports.
 func fngetLinkedCubin(a0 Handle, a1 unsafe.Pointer) Result {
 	r1, _ := ffiCall2(symgetLinkedCubin, 0, uintptr(a0), uintptr(a1))
 	return Result(r1)
 }
 
-// fngetLinkedCubinSize calls the first of __nvJitLinkGetLinkedCubinSize_13_5, __nvJitLinkGetLinkedCubinSize_13_4, __nvJitLinkGetLinkedCubinSize_13_3, __nvJitLinkGetLinkedCubinSize_13_2, __nvJitLinkGetLinkedCubinSize_13_1, __nvJitLinkGetLinkedCubinSize_13_0 that the library exports.
+// fngetLinkedCubinSize calls the first of __nvJitLinkGetLinkedCubinSize_13_5, __nvJitLinkGetLinkedCubinSize_13_4, __nvJitLinkGetLinkedCubinSize_13_3, __nvJitLinkGetLinkedCubinSize_13_2, __nvJitLinkGetLinkedCubinSize_13_1, __nvJitLinkGetLinkedCubinSize_13_0, __nvJitLinkGetLinkedCubinSize_12_9, __nvJitLinkGetLinkedCubinSize_12_8, __nvJitLinkGetLinkedCubinSize_12_6, __nvJitLinkGetLinkedCubinSize_12_5, __nvJitLinkGetLinkedCubinSize_12_4, __nvJitLinkGetLinkedCubinSize_12_3, __nvJitLinkGetLinkedCubinSize_12_2 that the library exports.
 func fngetLinkedCubinSize(a0 Handle, a1 *uint) Result {
 	r1, _ := ffiCall2(symgetLinkedCubinSize, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
@@ -180,13 +180,13 @@ func fngetLinkedLTOIRSize(a0 Handle, a1 *uint) Result {
 	return Result(r1)
 }
 
-// fngetLinkedPtx calls the first of __nvJitLinkGetLinkedPtx_13_5, __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3, __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1, __nvJitLinkGetLinkedPtx_13_0 that the library exports.
+// fngetLinkedPtx calls the first of __nvJitLinkGetLinkedPtx_13_5, __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3, __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1, __nvJitLinkGetLinkedPtx_13_0, __nvJitLinkGetLinkedPtx_12_9, __nvJitLinkGetLinkedPtx_12_8, __nvJitLinkGetLinkedPtx_12_6, __nvJitLinkGetLinkedPtx_12_5, __nvJitLinkGetLinkedPtx_12_4, __nvJitLinkGetLinkedPtx_12_3, __nvJitLinkGetLinkedPtx_12_2 that the library exports.
 func fngetLinkedPtx(a0 Handle, a1 *byte) Result {
 	r1, _ := ffiCall2(symgetLinkedPtx, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
-// fngetLinkedPtxSize calls the first of __nvJitLinkGetLinkedPtxSize_13_5, __nvJitLinkGetLinkedPtxSize_13_4, __nvJitLinkGetLinkedPtxSize_13_3, __nvJitLinkGetLinkedPtxSize_13_2, __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0 that the library exports.
+// fngetLinkedPtxSize calls the first of __nvJitLinkGetLinkedPtxSize_13_5, __nvJitLinkGetLinkedPtxSize_13_4, __nvJitLinkGetLinkedPtxSize_13_3, __nvJitLinkGetLinkedPtxSize_13_2, __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0, __nvJitLinkGetLinkedPtxSize_12_9, __nvJitLinkGetLinkedPtxSize_12_8, __nvJitLinkGetLinkedPtxSize_12_6, __nvJitLinkGetLinkedPtxSize_12_5, __nvJitLinkGetLinkedPtxSize_12_4, __nvJitLinkGetLinkedPtxSize_12_3, __nvJitLinkGetLinkedPtxSize_12_2 that the library exports.
 func fngetLinkedPtxSize(a0 Handle, a1 *uint) Result {
 	r1, _ := ffiCall2(symgetLinkedPtxSize, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
@@ -194,7 +194,7 @@ func fngetLinkedPtxSize(a0 Handle, a1 *uint) Result {
 
 // addData wraps nvJitLinkAddData.
 //
-// Wraps nvJitLinkAddData, bound to the first of __nvJitLinkAddData_13_5, __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3, __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1, __nvJitLinkAddData_13_0 that the library exports, or else to nvJitLinkAddData in a library whose version was verified.
+// Wraps nvJitLinkAddData, bound to the first of __nvJitLinkAddData_13_5, __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3, __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1, __nvJitLinkAddData_13_0, __nvJitLinkAddData_12_9, __nvJitLinkAddData_12_8, __nvJitLinkAddData_12_6, __nvJitLinkAddData_12_5, __nvJitLinkAddData_12_4, __nvJitLinkAddData_12_3, __nvJitLinkAddData_12_2 that the library exports, or else to nvJitLinkAddData in a library whose version was verified.
 func addData(handle Handle, inputType InputType, data unsafe.Pointer, size uint, name string) error {
 	if err := checkLibChain(&chainNvJitLinkAddData); err != nil {
 		return err
@@ -205,7 +205,7 @@ func addData(handle Handle, inputType InputType, data unsafe.Pointer, size uint,
 
 // addFile wraps nvJitLinkAddFile.
 //
-// Wraps nvJitLinkAddFile, bound to the first of __nvJitLinkAddFile_13_5, __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3, __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1, __nvJitLinkAddFile_13_0 that the library exports, or else to nvJitLinkAddFile in a library whose version was verified.
+// Wraps nvJitLinkAddFile, bound to the first of __nvJitLinkAddFile_13_5, __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3, __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1, __nvJitLinkAddFile_13_0, __nvJitLinkAddFile_12_9, __nvJitLinkAddFile_12_8, __nvJitLinkAddFile_12_6, __nvJitLinkAddFile_12_5, __nvJitLinkAddFile_12_4, __nvJitLinkAddFile_12_3, __nvJitLinkAddFile_12_2 that the library exports, or else to nvJitLinkAddFile in a library whose version was verified.
 func addFile(handle Handle, inputType InputType, fileName string) error {
 	if err := checkLibChain(&chainNvJitLinkAddFile); err != nil {
 		return err
@@ -216,7 +216,7 @@ func addFile(handle Handle, inputType InputType, fileName string) error {
 
 // complete wraps nvJitLinkComplete.
 //
-// Wraps nvJitLinkComplete, bound to the first of __nvJitLinkComplete_13_5, __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3, __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1, __nvJitLinkComplete_13_0 that the library exports, or else to nvJitLinkComplete in a library whose version was verified.
+// Wraps nvJitLinkComplete, bound to the first of __nvJitLinkComplete_13_5, __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3, __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1, __nvJitLinkComplete_13_0, __nvJitLinkComplete_12_9, __nvJitLinkComplete_12_8, __nvJitLinkComplete_12_6, __nvJitLinkComplete_12_5, __nvJitLinkComplete_12_4, __nvJitLinkComplete_12_3, __nvJitLinkComplete_12_2 that the library exports, or else to nvJitLinkComplete in a library whose version was verified.
 func complete(handle Handle) error {
 	if err := checkLibChain(&chainNvJitLinkComplete); err != nil {
 		return err
@@ -226,7 +226,7 @@ func complete(handle Handle) error {
 
 // Create wraps nvJitLinkCreate.
 //
-// Wraps nvJitLinkCreate, bound to the first of __nvJitLinkCreate_13_5, __nvJitLinkCreate_13_4, __nvJitLinkCreate_13_3, __nvJitLinkCreate_13_2, __nvJitLinkCreate_13_1, __nvJitLinkCreate_13_0 that the library exports, or else to nvJitLinkCreate in a library whose version was verified.
+// Wraps nvJitLinkCreate, bound to the first of __nvJitLinkCreate_13_5, __nvJitLinkCreate_13_4, __nvJitLinkCreate_13_3, __nvJitLinkCreate_13_2, __nvJitLinkCreate_13_1, __nvJitLinkCreate_13_0, __nvJitLinkCreate_12_9, __nvJitLinkCreate_12_8, __nvJitLinkCreate_12_6, __nvJitLinkCreate_12_5, __nvJitLinkCreate_12_4, __nvJitLinkCreate_12_3, __nvJitLinkCreate_12_2 that the library exports, or else to nvJitLinkCreate in a library whose version was verified.
 func Create(options ...string) (Handle, error) {
 	if err := checkLibChain(&chainNvJitLinkCreate); err != nil {
 		return 0, err
@@ -254,7 +254,7 @@ var slotCreate outSlot[Handle]
 
 // destroy wraps nvJitLinkDestroy.
 //
-// Wraps nvJitLinkDestroy, bound to the first of __nvJitLinkDestroy_13_5, __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3, __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1, __nvJitLinkDestroy_13_0 that the library exports, or else to nvJitLinkDestroy in a library whose version was verified.
+// Wraps nvJitLinkDestroy, bound to the first of __nvJitLinkDestroy_13_5, __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3, __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1, __nvJitLinkDestroy_13_0, __nvJitLinkDestroy_12_9, __nvJitLinkDestroy_12_8, __nvJitLinkDestroy_12_6, __nvJitLinkDestroy_12_5, __nvJitLinkDestroy_12_4, __nvJitLinkDestroy_12_3, __nvJitLinkDestroy_12_2 that the library exports, or else to nvJitLinkDestroy in a library whose version was verified.
 func destroy(handle *Handle) error {
 	if err := checkLibChain(&chainNvJitLinkDestroy); err != nil {
 		return err
@@ -264,7 +264,7 @@ func destroy(handle *Handle) error {
 
 // getErrorLog wraps nvJitLinkGetErrorLog.
 //
-// Wraps nvJitLinkGetErrorLog, bound to the first of __nvJitLinkGetErrorLog_13_5, __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3, __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1, __nvJitLinkGetErrorLog_13_0 that the library exports, or else to nvJitLinkGetErrorLog in a library whose version was verified.
+// Wraps nvJitLinkGetErrorLog, bound to the first of __nvJitLinkGetErrorLog_13_5, __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3, __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1, __nvJitLinkGetErrorLog_13_0, __nvJitLinkGetErrorLog_12_9, __nvJitLinkGetErrorLog_12_8, __nvJitLinkGetErrorLog_12_6, __nvJitLinkGetErrorLog_12_5, __nvJitLinkGetErrorLog_12_4, __nvJitLinkGetErrorLog_12_3, __nvJitLinkGetErrorLog_12_2 that the library exports, or else to nvJitLinkGetErrorLog in a library whose version was verified.
 func getErrorLog(handle Handle) (string, error) {
 	if err := checkLibChain(&chainNvJitLinkGetErrorLog); err != nil {
 		return "", err
@@ -291,7 +291,7 @@ func getErrorLog(handle Handle) (string, error) {
 // The size counts the terminating NUL that [Handle.ErrorLog] drops, so it is one more
 // than the length of that result.
 //
-// Wraps nvJitLinkGetErrorLogSize, bound to the first of __nvJitLinkGetErrorLogSize_13_5, __nvJitLinkGetErrorLogSize_13_4, __nvJitLinkGetErrorLogSize_13_3, __nvJitLinkGetErrorLogSize_13_2, __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0 that the library exports, or else to nvJitLinkGetErrorLogSize in a library whose version was verified.
+// Wraps nvJitLinkGetErrorLogSize, bound to the first of __nvJitLinkGetErrorLogSize_13_5, __nvJitLinkGetErrorLogSize_13_4, __nvJitLinkGetErrorLogSize_13_3, __nvJitLinkGetErrorLogSize_13_2, __nvJitLinkGetErrorLogSize_13_1, __nvJitLinkGetErrorLogSize_13_0, __nvJitLinkGetErrorLogSize_12_9, __nvJitLinkGetErrorLogSize_12_8, __nvJitLinkGetErrorLogSize_12_6, __nvJitLinkGetErrorLogSize_12_5, __nvJitLinkGetErrorLogSize_12_4, __nvJitLinkGetErrorLogSize_12_3, __nvJitLinkGetErrorLogSize_12_2 that the library exports, or else to nvJitLinkGetErrorLogSize in a library whose version was verified.
 func getErrorLogSize(handle Handle) (uint, error) {
 	if err := checkLibChain(&chainNvJitLinkGetErrorLogSize); err != nil {
 		var zero uint
@@ -310,7 +310,7 @@ var slotGetErrorLogSize outSlot[uint]
 
 // getInfoLog wraps nvJitLinkGetInfoLog.
 //
-// Wraps nvJitLinkGetInfoLog, bound to the first of __nvJitLinkGetInfoLog_13_5, __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3, __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1, __nvJitLinkGetInfoLog_13_0 that the library exports, or else to nvJitLinkGetInfoLog in a library whose version was verified.
+// Wraps nvJitLinkGetInfoLog, bound to the first of __nvJitLinkGetInfoLog_13_5, __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3, __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1, __nvJitLinkGetInfoLog_13_0, __nvJitLinkGetInfoLog_12_9, __nvJitLinkGetInfoLog_12_8, __nvJitLinkGetInfoLog_12_6, __nvJitLinkGetInfoLog_12_5, __nvJitLinkGetInfoLog_12_4, __nvJitLinkGetInfoLog_12_3, __nvJitLinkGetInfoLog_12_2 that the library exports, or else to nvJitLinkGetInfoLog in a library whose version was verified.
 func getInfoLog(handle Handle) (string, error) {
 	if err := checkLibChain(&chainNvJitLinkGetInfoLog); err != nil {
 		return "", err
@@ -337,7 +337,7 @@ func getInfoLog(handle Handle) (string, error) {
 // The size counts the terminating NUL that [Handle.InfoLog] drops, so it is one more
 // than the length of that result.
 //
-// Wraps nvJitLinkGetInfoLogSize, bound to the first of __nvJitLinkGetInfoLogSize_13_5, __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3, __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1, __nvJitLinkGetInfoLogSize_13_0 that the library exports, or else to nvJitLinkGetInfoLogSize in a library whose version was verified.
+// Wraps nvJitLinkGetInfoLogSize, bound to the first of __nvJitLinkGetInfoLogSize_13_5, __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3, __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1, __nvJitLinkGetInfoLogSize_13_0, __nvJitLinkGetInfoLogSize_12_9, __nvJitLinkGetInfoLogSize_12_8, __nvJitLinkGetInfoLogSize_12_6, __nvJitLinkGetInfoLogSize_12_5, __nvJitLinkGetInfoLogSize_12_4, __nvJitLinkGetInfoLogSize_12_3, __nvJitLinkGetInfoLogSize_12_2 that the library exports, or else to nvJitLinkGetInfoLogSize in a library whose version was verified.
 func getInfoLogSize(handle Handle) (uint, error) {
 	if err := checkLibChain(&chainNvJitLinkGetInfoLogSize); err != nil {
 		var zero uint
@@ -356,7 +356,7 @@ var slotGetInfoLogSize outSlot[uint]
 
 // getLinkedCubin wraps nvJitLinkGetLinkedCubin.
 //
-// Wraps nvJitLinkGetLinkedCubin, bound to the first of __nvJitLinkGetLinkedCubin_13_5, __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3, __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1, __nvJitLinkGetLinkedCubin_13_0 that the library exports, or else to nvJitLinkGetLinkedCubin in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedCubin, bound to the first of __nvJitLinkGetLinkedCubin_13_5, __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3, __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1, __nvJitLinkGetLinkedCubin_13_0, __nvJitLinkGetLinkedCubin_12_9, __nvJitLinkGetLinkedCubin_12_8, __nvJitLinkGetLinkedCubin_12_6, __nvJitLinkGetLinkedCubin_12_5, __nvJitLinkGetLinkedCubin_12_4, __nvJitLinkGetLinkedCubin_12_3, __nvJitLinkGetLinkedCubin_12_2 that the library exports, or else to nvJitLinkGetLinkedCubin in a library whose version was verified.
 func getLinkedCubin(handle Handle) ([]byte, error) {
 	if err := checkLibChain(&chainNvJitLinkGetLinkedCubin); err != nil {
 		return nil, err
@@ -377,7 +377,7 @@ func getLinkedCubin(handle Handle) ([]byte, error) {
 
 // getLinkedCubinSize wraps nvJitLinkGetLinkedCubinSize.
 //
-// Wraps nvJitLinkGetLinkedCubinSize, bound to the first of __nvJitLinkGetLinkedCubinSize_13_5, __nvJitLinkGetLinkedCubinSize_13_4, __nvJitLinkGetLinkedCubinSize_13_3, __nvJitLinkGetLinkedCubinSize_13_2, __nvJitLinkGetLinkedCubinSize_13_1, __nvJitLinkGetLinkedCubinSize_13_0 that the library exports, or else to nvJitLinkGetLinkedCubinSize in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedCubinSize, bound to the first of __nvJitLinkGetLinkedCubinSize_13_5, __nvJitLinkGetLinkedCubinSize_13_4, __nvJitLinkGetLinkedCubinSize_13_3, __nvJitLinkGetLinkedCubinSize_13_2, __nvJitLinkGetLinkedCubinSize_13_1, __nvJitLinkGetLinkedCubinSize_13_0, __nvJitLinkGetLinkedCubinSize_12_9, __nvJitLinkGetLinkedCubinSize_12_8, __nvJitLinkGetLinkedCubinSize_12_6, __nvJitLinkGetLinkedCubinSize_12_5, __nvJitLinkGetLinkedCubinSize_12_4, __nvJitLinkGetLinkedCubinSize_12_3, __nvJitLinkGetLinkedCubinSize_12_2 that the library exports, or else to nvJitLinkGetLinkedCubinSize in a library whose version was verified.
 func getLinkedCubinSize(handle Handle) (uint, error) {
 	if err := checkLibChain(&chainNvJitLinkGetLinkedCubinSize); err != nil {
 		var zero uint
@@ -427,7 +427,7 @@ var slotGetLinkedLTOIRSize outSlot[uint]
 //
 // The result does not include the C string's terminating NUL.
 //
-// Wraps nvJitLinkGetLinkedPtx, bound to the first of __nvJitLinkGetLinkedPtx_13_5, __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3, __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1, __nvJitLinkGetLinkedPtx_13_0 that the library exports, or else to nvJitLinkGetLinkedPtx in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedPtx, bound to the first of __nvJitLinkGetLinkedPtx_13_5, __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3, __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1, __nvJitLinkGetLinkedPtx_13_0, __nvJitLinkGetLinkedPtx_12_9, __nvJitLinkGetLinkedPtx_12_8, __nvJitLinkGetLinkedPtx_12_6, __nvJitLinkGetLinkedPtx_12_5, __nvJitLinkGetLinkedPtx_12_4, __nvJitLinkGetLinkedPtx_12_3, __nvJitLinkGetLinkedPtx_12_2 that the library exports, or else to nvJitLinkGetLinkedPtx in a library whose version was verified.
 func getLinkedPtx(handle Handle) ([]byte, error) {
 	if err := checkLibChain(&chainNvJitLinkGetLinkedPtx); err != nil {
 		return nil, err
@@ -454,7 +454,7 @@ func getLinkedPtx(handle Handle) ([]byte, error) {
 // The size counts the terminating NUL that [Handle.LinkedPtx] drops, so it is one more
 // than the length of that result.
 //
-// Wraps nvJitLinkGetLinkedPtxSize, bound to the first of __nvJitLinkGetLinkedPtxSize_13_5, __nvJitLinkGetLinkedPtxSize_13_4, __nvJitLinkGetLinkedPtxSize_13_3, __nvJitLinkGetLinkedPtxSize_13_2, __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0 that the library exports, or else to nvJitLinkGetLinkedPtxSize in a library whose version was verified.
+// Wraps nvJitLinkGetLinkedPtxSize, bound to the first of __nvJitLinkGetLinkedPtxSize_13_5, __nvJitLinkGetLinkedPtxSize_13_4, __nvJitLinkGetLinkedPtxSize_13_3, __nvJitLinkGetLinkedPtxSize_13_2, __nvJitLinkGetLinkedPtxSize_13_1, __nvJitLinkGetLinkedPtxSize_13_0, __nvJitLinkGetLinkedPtxSize_12_9, __nvJitLinkGetLinkedPtxSize_12_8, __nvJitLinkGetLinkedPtxSize_12_6, __nvJitLinkGetLinkedPtxSize_12_5, __nvJitLinkGetLinkedPtxSize_12_4, __nvJitLinkGetLinkedPtxSize_12_3, __nvJitLinkGetLinkedPtxSize_12_2 that the library exports, or else to nvJitLinkGetLinkedPtxSize in a library whose version was verified.
 func getLinkedPtxSize(handle Handle) (uint, error) {
 	if err := checkLibChain(&chainNvJitLinkGetLinkedPtxSize); err != nil {
 		var zero uint

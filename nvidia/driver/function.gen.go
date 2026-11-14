@@ -68,6 +68,8 @@ func (f Function) Module() (Module, error) {
 //
 // Returns in **name the function name associated with the function handle hfunc . The function name is returned as a null-terminated string. The returned name is only valid when the function handle is valid. If the module is unloaded or reloaded, one must call the API again to get the updated name. This API may return a mangled name if the function is not declared as having C linkage. If either **name or hfunc is NULL, [ErrInvalidValue] is returned.
 //
+// Requires CUDA 12.3 (driver r545) or later; see [HasFuncGetName].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -82,6 +84,8 @@ func (f Function) Name() (string, error) {
 //
 // See also: [Function.ParamInfo]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasFuncGetParamCount].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -95,6 +99,8 @@ func (f Function) ParamCount() (uint, error) {
 // Queries the kernel parameter at paramIndex into func's list of parameters, and returns in paramOffset and paramSize the offset and size, respectively, where the parameter will reside in the device-side parameter layout. This information can be used to update kernel node parameters from the device via cudaGraphKernelNodeSetParam() and cudaGraphKernelNodeUpdatesApply(). paramIndex must be less than the number of parameters that func takes. paramSize can be set to NULL if only the parameter offset is desired.
 //
 // See also: [Kernel.ParamInfo]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasFuncGetParamInfo].
 //
 //   - paramIndex: The parameter index to query
 //   - paramOffset: Returns the offset into the device-side parameter layout at which the parameter resides
@@ -114,6 +120,8 @@ func (f Function) ParamInfo(paramIndex uint) (paramOffset uint, paramSize uint, 
 //
 // See also: [Function.Load], [Module.EnumerateFunctions]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasFuncIsLoaded].
+//
 // Errors:
 //   - [ErrInvalidHandle]
 //   - [ErrInvalidValue]
@@ -128,6 +136,8 @@ func (f Function) IsLoaded() (FunctionLoadingState, error) {
 // Finalizes function loading for function. Calling this API with a fully loaded function has no effect.
 //
 // See also: [Module.EnumerateFunctions], [Function.IsLoaded]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasFuncLoad].
 //
 // Errors:
 //   - [ErrInvalidHandle]
@@ -185,9 +195,9 @@ func (f Function) SetAttribute(attrib FunctionAttribute, value int32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuFuncSetBlockShape.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) SetBlockShape(x int32, y int32, z int32) error {
 	return funcSetBlockShape(f, x, y, z)
 }
@@ -239,9 +249,9 @@ func (f Function) SetCacheConfig(config FuncCacheConfig) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuFuncSetSharedMemConfig.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) SetSharedMemConfig(config Sharedconfig) error {
 	return funcSetSharedMemConfig(f, config)
 }
@@ -261,9 +271,9 @@ func (f Function) SetSharedMemConfig(config Sharedconfig) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuFuncSetSharedSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) SetSharedSize(bytes uint32) error {
 	return funcSetSharedSize(f, bytes)
 }
@@ -466,9 +476,9 @@ func (f Function) MaxPotentialClusterSize(config *LaunchConfig) (int32, error) {
 //   - [ErrNotInitialized]
 //   - [ErrSharedObjectInitFailed]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuLaunch.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) Launch() error {
 	return launch(f)
 }
@@ -548,9 +558,9 @@ func (f Function) LaunchCooperativeKernel(gridDim Dim3, blockDim Dim3, sharedMem
 //   - [ErrNotInitialized]
 //   - [ErrSharedObjectInitFailed]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuLaunchGrid.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) LaunchGrid(gridWidth int32, gridHeight int32) error {
 	return launchGrid(f, gridWidth, gridHeight)
 }
@@ -583,9 +593,9 @@ func (f Function) LaunchGrid(gridWidth int32, gridHeight int32) error {
 //   - [ErrNotInitialized]
 //   - [ErrSharedObjectInitFailed]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuLaunchGridAsync.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) LaunchGridAsync(gridWidth int32, gridHeight int32, hStream Stream) error {
 	return launchGridAsync(f, gridWidth, gridHeight, hStream)
 }
@@ -736,9 +746,9 @@ func (f Function) LaunchKernelEx(config *LaunchConfig, kernelParams []unsafe.Poi
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) ParamSetSize(numbytes uint32) error {
 	return paramSetSize(f, numbytes)
 }
@@ -756,9 +766,9 @@ func (f Function) ParamSetSize(numbytes uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetTexRef.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) ParamSetTexRef(texunit int32, hTexRef TexRef) error {
 	return paramSetTexRef(f, texunit, hTexRef)
 }
@@ -778,9 +788,9 @@ func (f Function) ParamSetTexRef(texunit int32, hTexRef TexRef) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetf.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) ParamSetf(offset int32, value float32) error {
 	return paramSetf(f, offset, value)
 }
@@ -800,9 +810,9 @@ func (f Function) ParamSetf(offset int32, value float32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSeti.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) ParamSeti(offset int32, value uint32) error {
 	return paramSeti(f, offset, value)
 }
@@ -823,9 +833,9 @@ func (f Function) ParamSeti(offset int32, value uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetv.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (f Function) ParamSetv(offset int32, ptr unsafe.Pointer, numbytes uint32) error {
 	return paramSetv(f, offset, ptr, numbytes)
 }

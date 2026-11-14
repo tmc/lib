@@ -57,6 +57,7 @@
 //   - [Device.AccountingMode]: Queries the state of per process accounting mode.
 //   - [Device.AccountingPids]: Queries list of processes that can be queried for accounting stats.
 //   - [Device.AccountingStats]: Queries process’s accounting stats.
+//   - [Device.AccountingStatsV1]: Queries process’s accounting stats.
 //   - [Device.AccountingStatsV2]: Queries process’s accounting stats (v2).
 //   - [Device.ActiveVgpus]: Retrieve the active vGPU instances on a device.
 //   - [Device.AdaptiveClockInfoStatus]: Gets the device’s Adaptive Clock status.
@@ -113,9 +114,10 @@
 //   - [Device.FBCSessions]: Retrieves information about active frame buffer capture sessions on a target device.
 //   - [Device.FBCStats]: Retrieves the active frame buffer capture sessions statistics for a given device.
 //   - [Device.FanControlPolicy]: Gets current fan control policy.
-//   - [Device.FanSpeedV1]: Retrieves the intended operating speed of the device’s fan.
+//   - [Device.FanSpeed]: Retrieves the intended operating speed of the device’s fan.
 //   - [Device.FanSpeedRPM]: Retrieves the intended operating speed in rotations per minute (RPM) of the device’s specified fan.
-//   - [Device.FanSpeed]: Retrieves the intended operating speed of the device’s specified fan.
+//   - [Device.FanSpeedV1]: Retrieves the intended operating speed of the device’s fan.
+//   - [Device.FanSpeedV2]: Retrieves the intended operating speed of the device’s specified fan.
 //   - [Device.FieldValues]: Request values for a list of fields for a device.
 //   - [Device.GpcClkMinMaxVfOffset]: Retrieve the GPCCLK min max VF offset value.
 //   - [Device.GpcClkVfOffset]: Retrieve the GPCCLK VF offset value.
@@ -160,8 +162,9 @@
 //   - [Device.MemoryAffinity]: Retrieves an array of unsigned ints (sized to nodeSetSize) of bitmasks with the ideal memory affinity within node or socket for the device.
 //   - [Device.MemoryBusWidth]: Gets the device’s memory bus width.
 //   - [Device.MemoryErrorCounter]: Retrieves the requested memory error counter for the device.
-//   - [Device.MemoryInfoV1]: Retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
 //   - [Device.MemoryInfo]: Retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
+//   - [Device.MemoryInfoV1]: Retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
+//   - [Device.MemoryInfoV2]: Retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
 //   - [Device.MemoryLimits]: Get the memory limits of the device for the cgroup partition.
 //   - [Device.MigDeviceHandleByIndex]: Get MIG device handle for the given index under its parent NVML device.
 //   - [Device.MigMode]: Get MIG mode for the device.
@@ -177,6 +180,7 @@
 //   - [Device.NvLinkCapability]: Retrieves the requested capability from the device’s NvLink for the link specified Please refer to the [NvLinkCapability] structure for the specific caps that can be queried The return value should be treated as a boolean.
 //   - [Device.NvLinkErrorCounter]: Retrieves the specified error counter value Please refer to [NvLinkErrorCounter] for error counters that are available.
 //   - [Device.NvLinkInfo]: Query NVLINK information associated with this device.
+//   - [Device.NvLinkInfoV1]: Query NVLINK information associated with this device.
 //   - [Device.NvLinkInfoV3]: Query NVLINK information associated with this device.
 //   - [Device.NvLinkRemoteDeviceType]: Get the NVLink device type of the remote device connected over the given link.
 //   - [Device.NvLinkRemotePciInfo]: Retrieves the PCI information for the remote node on a NvLink link Note: pciSubSystemId is not filled in this function and is indeterminate.
@@ -208,11 +212,13 @@
 //   - [Device.ProcessUtilization]: Retrieves the current utilization and process ID.
 //   - [Device.ProcessesUtilizationInfo]: Retrieves the recent utilization and process ID for all running processes.
 //   - [Device.RemappedRows]: Get number of remapped rows.
+//   - [Device.RemappedRowsV1]: Get number of remapped rows.
 //   - [Device.RemappedRowsV2]: Get the status of row remapper.
 //   - [Device.RepairStatus]: Get the repair status for TPC/Channel repair.
-//   - [Device.RetiredPagesV1]: Returns the list of retired pages by source, including pages that are pending retirement The address information provided from this API is the hardware address of the page that was retired.
-//   - [Device.RetiredPagesPendingStatus]: Check if any pages are pending retirement and need a reboot to fully retire.
 //   - [Device.RetiredPages]: Returns the list of retired pages by source, including pages that are pending retirement The address information provided from this API is the hardware address of the page that was retired.
+//   - [Device.RetiredPagesPendingStatus]: Check if any pages are pending retirement and need a reboot to fully retire.
+//   - [Device.RetiredPagesV1]: Returns the list of retired pages by source, including pages that are pending retirement The address information provided from this API is the hardware address of the page that was retired.
+//   - [Device.RetiredPagesV2]: Returns the list of retired pages by source, including pages that are pending retirement The address information provided from this API is the hardware address of the page that was retired.
 //   - [Device.RowRemapperHistogram]: Get the row remapper histogram.
 //   - [Device.RunningProcessDetailList]: Get information about running processes on a device for input context.
 //   - [Device.Samples]: Gets recent samples for the GPU.
@@ -295,8 +301,9 @@
 //   - [Device.SetNvlinkBwMode]: Set the NvLink Reduced Bandwidth Mode for the device.
 //   - [Device.SetNvlinkBwModeAsync]: Set the NvLink Reduced Bandwidth Mode asynchronously for the device.
 //   - [Device.SetPersistenceMode]: Set the persistence mode for the device.
-//   - [Device.SetPowerManagementLimitV1]: Set new power limit of this device.
 //   - [Device.SetPowerManagementLimit]: Set new power limit of this device.
+//   - [Device.SetPowerManagementLimitV1]: Set new power limit of this device.
+//   - [Device.SetPowerManagementLimitV2]: Set new power limit of this device.
 //   - [Device.SetPowerMizerMode]: Sets the new power mizer mode.
 //   - [Device.SetRusdSettings]: Set Read-only user shared data (RUSD) settings for GPU.
 //   - [Device.SetTemperatureThreshold]: Sets the temperature threshold for the GPU with the specified threshold type in degrees C.
@@ -419,6 +426,7 @@
 //   - [SystemGetConfComputeGpusReadyState]: Get Conf Computing GPUs ready state.
 //   - [SystemGetConfComputeKeyRotationThresholdInfo]: Get Conf Computing key rotation threshold detail.
 //   - [SystemGetConfComputeSettings]: Get Conf Computing System Settings.
+//   - [SystemGetConfComputeSettingsV1]: Get Conf Computing System Settings.
 //   - [SystemGetConfComputeSettingsV2]: Get Conf Computing System Settings.
 //   - [SystemGetConfComputeState]: Get Conf Computing System State.
 //   - [SystemGetCudaDriverVersion]: Retrieves the version of the CUDA driver from the shared library.

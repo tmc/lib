@@ -8,6 +8,8 @@ package driver
 //
 // See also: [Library.KernelCount]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasLibraryEnumerateKernels].
+//
 //   - kernels: Buffer where the kernel handles are returned to
 //   - numKernels: Maximum number of kernel handles may be returned to the buffer
 //
@@ -67,6 +69,8 @@ func (l Library) Kernel(name string) (Kernel, error) {
 // KernelCount returns the number of kernels within a library.
 //
 // Returns the number of kernels in lib.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasLibraryGetKernelCount].
 //
 // Errors:
 //   - [ErrInvalidHandle]

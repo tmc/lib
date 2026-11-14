@@ -190,6 +190,7 @@ func loadLocked(path string) error {
 		clearFuncs()
 		return libErr
 	}
+	probeSpMVOpABI()
 	ready.Store(true)
 	return nil
 }
@@ -850,6 +851,7 @@ func registerFuncs() {
 
 // clearFuncs unbinds all function pointers.
 func clearFuncs() {
+	spMVOpEpoch = 0
 	symblockedEllGet = 0
 	symbsrSetStridedBatch = 0
 	symconstBlockedEllGet = 0
@@ -1439,12 +1441,12 @@ func HasSpMVOp() bool {
 
 // HasSpMVOpBufferSize reports whether cusparseSpMVOp_bufferSize resolved in the loaded library.
 func HasSpMVOpBufferSize() bool {
-	return Has("cusparseSpMVOp_bufferSize")
+	return Has("cusparseSpMVOp_bufferSize") && spMVOpEpoch != 0
 }
 
 // HasSpMVOpCreateDescr reports whether cusparseSpMVOp_createDescr resolved in the loaded library.
 func HasSpMVOpCreateDescr() bool {
-	return Has("cusparseSpMVOp_createDescr")
+	return Has("cusparseSpMVOp_createDescr") && spMVOpEpoch != 0
 }
 
 // HasSpMVOpCreatePlan reports whether cusparseSpMVOp_createPlan resolved in the loaded library.

@@ -34,7 +34,7 @@ type MonitorDevice interface {
 	ClockInfo(nvml.ClockType) (uint32, error)
 	PowerUsage() (uint32, error)
 	UtilizationRates() (nvml.Utilization, error)
-	MemoryInfo() (nvml.MemoryV2, error)
+	MemoryInfoV2() (nvml.MemoryV2, error)
 	CurrentClocksEventReasons() (uint64, error)
 }
 
@@ -311,7 +311,7 @@ func (m *Monitor) sampleOnce() {
 	}
 
 	var mem nvml.MemoryV2
-	r = m.read(fieldMemory, func() (err error) { mem, err = m.dev.MemoryInfo(); return err })
+	r = m.read(fieldMemory, func() (err error) { mem, err = m.dev.MemoryInfoV2(); return err })
 	s.MemoryUsedBytes = Field{Unavailable: r}
 	if r == "" {
 		s.MemoryUsedBytes.Value = mem.Used

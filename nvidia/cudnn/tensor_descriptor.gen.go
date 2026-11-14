@@ -24,7 +24,7 @@ func (t *TensorDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [TensorDescriptor.Close] instead.
 func (t TensorDescriptor) Destroy() error { return (&t).Close() }
 
 // DeriveBN derives a secondary tensor descriptor for the batch normalization scale, invVariance, bnBias, and bnScale subtensors from the layer’s x data descriptor.
@@ -39,9 +39,9 @@ func (t TensorDescriptor) Destroy() error { return (&t).Close() }
 // Errors:
 //   - [ErrBadParam]: Invalid batch normalization mode.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDeriveBNTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TensorDescriptor) DeriveBN(xDesc TensorDescriptor, mode BatchNormMode) error {
 	return deriveBNTensorDescriptor(t, xDesc, mode)
 }
@@ -60,9 +60,9 @@ func (t TensorDescriptor) DeriveBN(xDesc TensorDescriptor, mode BatchNormMode) e
 // Errors:
 //   - [ErrBadParam]: Invalid batch normalization mode.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDeriveNormTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TensorDescriptor) DeriveNorm(derivedNormMeanVarDesc TensorDescriptor, xDesc TensorDescriptor, mode NormMode, groupCnt int32) error {
 	return deriveNormTensorDescriptor(t, derivedNormMeanVarDesc, xDesc, mode, groupCnt)
 }

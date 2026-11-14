@@ -1,0 +1,96 @@
+pkg ncclm2n, const APIVersion = 2
+pkg ncclm2n, const APIVersion ideal-int
+pkg ncclm2n, const ApiMagic = 1295142450
+pkg ncclm2n, const ApiMagic ideal-int
+pkg ncclm2n, const Major = 0
+pkg ncclm2n, const Major ideal-int
+pkg ncclm2n, const MaxMeshDims = 2
+pkg ncclm2n, const MaxMeshDims ideal-int
+pkg ncclm2n, const MaxTensorDims = 3
+pkg ncclm2n, const MaxTensorDims ideal-int
+pkg ncclm2n, const MeshNdims = 2
+pkg ncclm2n, const MeshNdims ideal-int
+pkg ncclm2n, const Minor = 2
+pkg ncclm2n, const Minor ideal-int
+pkg ncclm2n, const Patch = 0
+pkg ncclm2n, const Patch ideal-int
+pkg ncclm2n, const Replicate = -1
+pkg ncclm2n, const Replicate int32
+pkg ncclm2n, const VersionCode = 200
+pkg ncclm2n, const VersionCode ideal-int
+pkg ncclm2n, func BindFailures() []BindFailure
+pkg ncclm2n, func Close() error
+pkg ncclm2n, func Finalize(Handle) error
+pkg ncclm2n, func GetLastError() (string, error)
+pkg ncclm2n, func GroupAbort() error
+pkg ncclm2n, func GroupEnd() error
+pkg ncclm2n, func GroupStart() error
+pkg ncclm2n, func Has(string) bool
+pkg ncclm2n, func HasFinalize() bool
+pkg ncclm2n, func HasGetLastError() bool
+pkg ncclm2n, func HasGroupAbort() bool
+pkg ncclm2n, func HasGroupEnd() bool
+pkg ncclm2n, func HasGroupStart() bool
+pkg ncclm2n, func HasInit() bool
+pkg ncclm2n, func HasReshard() bool
+pkg ncclm2n, func HasReshardWithWindow() bool
+pkg ncclm2n, func Init(*Config) (Handle, error)
+pkg ncclm2n, func Load(string) error
+pkg ncclm2n, func Loaded() bool
+pkg ncclm2n, func NewConfig() Config
+pkg ncclm2n, func NewDistTensor() DistTensor
+pkg ncclm2n, func NewHandle(*Config) (Handle, error)
+pkg ncclm2n, func NewMesh() Mesh
+pkg ncclm2n, func Path() string
+pkg ncclm2n, func Reshard(Handle, nccl.Comm, *DistTensor, *DistTensor, driver.Stream) error
+pkg ncclm2n, func ReshardWithWindow(Handle, nccl.Comm, nccl.Window, *DistTensor, *DistTensor, driver.Stream) error
+pkg ncclm2n, method (*LibraryConflictError) Error() string
+pkg ncclm2n, method (*LibraryError) Error() string
+pkg ncclm2n, method (*LibraryError) Unwrap() []error
+pkg ncclm2n, method (*SymbolError) Error() string
+pkg ncclm2n, method (*SymbolError) Unwrap() error
+pkg ncclm2n, method (Handle) Finalize() error
+pkg ncclm2n, method (Handle) Reshard(nccl.Comm, *DistTensor, *DistTensor, driver.Stream) error
+pkg ncclm2n, method (Handle) ReshardWithWindow(nccl.Comm, nccl.Window, *DistTensor, *DistTensor, driver.Stream) error
+pkg ncclm2n, type BindFailure struct
+pkg ncclm2n, type BindFailure struct, Err error
+pkg ncclm2n, type BindFailure struct, Symbol string
+pkg ncclm2n, type CallError = nccl.CallError
+pkg ncclm2n, type Config struct
+pkg ncclm2n, type Config struct, Magic uint32
+pkg ncclm2n, type Config struct, MaxCta int32
+pkg ncclm2n, type Config struct, Size uint
+pkg ncclm2n, type Config struct, Version uint32
+pkg ncclm2n, type DistTensor struct
+pkg ncclm2n, type DistTensor struct, DataPtr nccl.Buffer
+pkg ncclm2n, type DistTensor struct, Dtype nccl.DataType
+pkg ncclm2n, type DistTensor struct, LocalShape *uint
+pkg ncclm2n, type DistTensor struct, Mesh *Mesh
+pkg ncclm2n, type DistTensor struct, Ndims int32
+pkg ncclm2n, type DistTensor struct, Placements *int32
+pkg ncclm2n, type DistTensor struct, Size uint
+pkg ncclm2n, type DistTensor struct, Version uint32
+pkg ncclm2n, type Handle uintptr
+pkg ncclm2n, type LibraryAttempt struct
+pkg ncclm2n, type LibraryAttempt struct, Err error
+pkg ncclm2n, type LibraryAttempt struct, Name string
+pkg ncclm2n, type LibraryConflictError struct
+pkg ncclm2n, type LibraryConflictError struct, Implicit bool
+pkg ncclm2n, type LibraryConflictError struct, Loaded string
+pkg ncclm2n, type LibraryConflictError struct, Requested string
+pkg ncclm2n, type LibraryError struct
+pkg ncclm2n, type LibraryError struct, Attempts []LibraryAttempt
+pkg ncclm2n, type LibraryError struct, Env string
+pkg ncclm2n, type LibraryError struct, Hint string
+pkg ncclm2n, type LibraryError struct, Library string
+pkg ncclm2n, type LibraryError struct, Path string
+pkg ncclm2n, type Mesh struct
+pkg ncclm2n, type Mesh struct, Dims *int32
+pkg ncclm2n, type Mesh struct, Ndims int32
+pkg ncclm2n, type Mesh struct, Size uint
+pkg ncclm2n, type Mesh struct, StartRank int32
+pkg ncclm2n, type Mesh struct, Version uint32
+pkg ncclm2n, type Result = nccl.Result
+pkg ncclm2n, type SymbolError struct
+pkg ncclm2n, type SymbolError struct, Err error
+pkg ncclm2n, type SymbolError struct, Symbol string

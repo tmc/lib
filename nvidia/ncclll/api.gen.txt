@@ -1,0 +1,48 @@
+pkg ncclll, const LL = 0
+pkg ncclll, const LL LLSyncMode
+pkg ncclll, const LL128 = 1
+pkg ncclll, const LL128 LLSyncMode
+pkg ncclll, const Poison = 2
+pkg ncclll, const Poison LLSyncMode
+pkg ncclll, func BindFailures() []BindFailure
+pkg ncclll, func CalcMinReductionBufferSize(LLSyncMode, int32, int32, int32, int32, int32) (uint, error)
+pkg ncclll, func Close() error
+pkg ncclll, func Has(string) bool
+pkg ncclll, func HasCalcMinReductionBufferSize() bool
+pkg ncclll, func HasLLGetPoisonValue() bool
+pkg ncclll, func HasLLPoisonBuffer() bool
+pkg ncclll, func HasLLPoisonBufferAsync() bool
+pkg ncclll, func LLGetPoisonValue(nccl.DataType) (uint32, error)
+pkg ncclll, func LLPoisonBuffer(uintptr, uint, nccl.DataType) error
+pkg ncclll, func LLPoisonBufferAsync(uintptr, uint, nccl.DataType, driver.Stream) error
+pkg ncclll, func Load(string) error
+pkg ncclll, func Loaded() bool
+pkg ncclll, func Path() string
+pkg ncclll, method (*LibraryConflictError) Error() string
+pkg ncclll, method (*LibraryError) Error() string
+pkg ncclll, method (*LibraryError) Unwrap() []error
+pkg ncclll, method (*SymbolError) Error() string
+pkg ncclll, method (*SymbolError) Unwrap() error
+pkg ncclll, method (LLSyncMode) String() string
+pkg ncclll, type BindFailure struct
+pkg ncclll, type BindFailure struct, Err error
+pkg ncclll, type BindFailure struct, Symbol string
+pkg ncclll, type CallError = nccl.CallError
+pkg ncclll, type LLSyncMode int32
+pkg ncclll, type LibraryAttempt struct
+pkg ncclll, type LibraryAttempt struct, Err error
+pkg ncclll, type LibraryAttempt struct, Name string
+pkg ncclll, type LibraryConflictError struct
+pkg ncclll, type LibraryConflictError struct, Implicit bool
+pkg ncclll, type LibraryConflictError struct, Loaded string
+pkg ncclll, type LibraryConflictError struct, Requested string
+pkg ncclll, type LibraryError struct
+pkg ncclll, type LibraryError struct, Attempts []LibraryAttempt
+pkg ncclll, type LibraryError struct, Env string
+pkg ncclll, type LibraryError struct, Hint string
+pkg ncclll, type LibraryError struct, Library string
+pkg ncclll, type LibraryError struct, Path string
+pkg ncclll, type Result = nccl.Result
+pkg ncclll, type SymbolError struct
+pkg ncclll, type SymbolError struct, Err error
+pkg ncclll, type SymbolError struct, Symbol string

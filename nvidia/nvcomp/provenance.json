@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": "github.com/tmc/libgen/cmd/gen-nvcomp",
   "upstream_version": "unrecorded",
   "version_source": "unrecorded",
@@ -25,11 +25,157 @@
     {
       "path": "nvcomp/version.h",
       "sha256": "f017fbe17b7d72338064cb7d546fca361fb9f73e7a51cd5abe2a99a73ba036a8"
+    },
+    {
+      "path": "nvcomp_export.h",
+      "sha256": "ea87d6d4ef1452e689c778209480b14cb572dcfde2f679e7b26ac4bd7854b47a"
     }
   ],
-  "source_hash": "0a82b4582c806142b62bf55430ced28f98fe0d49f56e281d5733300a640755d0",
+  "external_inputs": [
+    {
+      "path": "external/0a5c0353c8410f5e502db7971d987ac83a9ec3148905f10984c78152f541de68/_uint8_t.h",
+      "sha256": "0a5c0353c8410f5e502db7971d987ac83a9ec3148905f10984c78152f541de68"
+    },
+    {
+      "path": "external/0b154b16a3945edff78f00321d90a662d522e197c08e7de3b68f0ea44ae0d042/_uintmax_t.h",
+      "sha256": "0b154b16a3945edff78f00321d90a662d522e197c08e7de3b68f0ea44ae0d042"
+    },
+    {
+      "path": "external/15b17b8590cd5bdcd4a15c43bc9e711871343422a5c2c74bf2251816f524e092/cuda_stream.h",
+      "sha256": "15b17b8590cd5bdcd4a15c43bc9e711871343422a5c2c74bf2251816f524e092"
+    },
+    {
+      "path": "external/1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001/__stddef_wchar_t.h",
+      "sha256": "1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001"
+    },
+    {
+      "path": "external/1e871643e931a1fe9ba76c2cc55dd32aa1a4b4cdf4584901b65b6203db321d2b/stddef.h",
+      "sha256": "1e871643e931a1fe9ba76c2cc55dd32aa1a4b4cdf4584901b65b6203db321d2b"
+    },
+    {
+      "path": "external/215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115/_intmax_t.h",
+      "sha256": "215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115"
+    },
+    {
+      "path": "external/3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f/__stddef_max_align_t.h",
+      "sha256": "3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f"
+    },
+    {
+      "path": "external/452bff9ae32655a49b65802e29b21c67a546be1446553f908ef9850a694746bd/_posix_availability.h",
+      "sha256": "452bff9ae32655a49b65802e29b21c67a546be1446553f908ef9850a694746bd"
+    },
+    {
+      "path": "external/48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3/stdbool.h",
+      "sha256": "48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3"
+    },
+    {
+      "path": "external/4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc/__stddef_header_macro.h",
+      "sha256": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc"
+    },
+    {
+      "path": "external/4f0bde85f9a41cc7d30fff22ebd7e8f4eb206a55a926eda012a2e7481e3524fa/_types.h",
+      "sha256": "4f0bde85f9a41cc7d30fff22ebd7e8f4eb206a55a926eda012a2e7481e3524fa"
+    },
+    {
+      "path": "external/4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a/_symbol_aliasing.h",
+      "sha256": "4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a"
+    },
+    {
+      "path": "external/607f6beede0251eb801e763493df26fd45d46eb951e4ff9cac17f1ac951b8cc0/_int8_t.h",
+      "sha256": "607f6beede0251eb801e763493df26fd45d46eb951e4ff9cac17f1ac951b8cc0"
+    },
+    {
+      "path": "external/741433612525badf767d48b1924d4c7ba564ccc5c1bab5cb7045c238850fa86b/_pthread_types.h",
+      "sha256": "741433612525badf767d48b1924d4c7ba564ccc5c1bab5cb7045c238850fa86b"
+    },
+    {
+      "path": "external/77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281/_int32_t.h",
+      "sha256": "77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281"
+    },
+    {
+      "path": "external/863c4f07045775002b63b7e616742d9f746e4a02da4441442d8fe1138bbd0ff9/_types.h",
+      "sha256": "863c4f07045775002b63b7e616742d9f746e4a02da4441442d8fe1138bbd0ff9"
+    },
+    {
+      "path": "external/898b4465c5d3040d27e760e82983a751b1b0cae23ba280b18a1b81451841f9eb/__stddef_nullptr_t.h",
+      "sha256": "898b4465c5d3040d27e760e82983a751b1b0cae23ba280b18a1b81451841f9eb"
+    },
+    {
+      "path": "external/951131475ec815813c8ff40d5e875029cd968334fd3a42d5a65fbe7851d1718c/_uint32_t.h",
+      "sha256": "951131475ec815813c8ff40d5e875029cd968334fd3a42d5a65fbe7851d1718c"
+    },
+    {
+      "path": "external/9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c/stdint.h",
+      "sha256": "9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c"
+    },
+    {
+      "path": "external/a2427b34e5e83996bd28d83cec920cf3b82a366af90e767234557bd11fa33a18/_int64_t.h",
+      "sha256": "a2427b34e5e83996bd28d83cec920cf3b82a366af90e767234557bd11fa33a18"
+    },
+    {
+      "path": "external/a5692cddb9c42d1b55ebcd6fa445b212c4b0c46db4583aaf3293ed6386d3d0d6/_uint64_t.h",
+      "sha256": "a5692cddb9c42d1b55ebcd6fa445b212c4b0c46db4583aaf3293ed6386d3d0d6"
+    },
+    {
+      "path": "external/ac1a889ee7e6f3025e01be9981d26751489b9e63e926035201cae07ab9e6576f/cdefs.h",
+      "sha256": "ac1a889ee7e6f3025e01be9981d26751489b9e63e926035201cae07ab9e6576f"
+    },
+    {
+      "path": "external/ac60d1e96ac17d789d1879b968d391dfbfa222f12213ba95f14592453eebe338/ptrcheck.h",
+      "sha256": "ac60d1e96ac17d789d1879b968d391dfbfa222f12213ba95f14592453eebe338"
+    },
+    {
+      "path": "external/adf29323b0ecb87cbc43ac3ff25c096de7a214ceb90007c2828616151c66ad37/_uint16_t.h",
+      "sha256": "adf29323b0ecb87cbc43ac3ff25c096de7a214ceb90007c2828616151c66ad37"
+    },
+    {
+      "path": "external/b1d71b08563ab3d2c22a1e4f8ddf4d9a1111c89e9404b859a45c307e8ebc6c69/__stddef_null.h",
+      "sha256": "b1d71b08563ab3d2c22a1e4f8ddf4d9a1111c89e9404b859a45c307e8ebc6c69"
+    },
+    {
+      "path": "external/b2a7ba9b9b2d357d75e59114874658f893b23ea6d1357815b027d8189075daba/_intptr_t.h",
+      "sha256": "b2a7ba9b9b2d357d75e59114874658f893b23ea6d1357815b027d8189075daba"
+    },
+    {
+      "path": "external/b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43/__stddef_ptrdiff_t.h",
+      "sha256": "b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43"
+    },
+    {
+      "path": "external/bba07c327f8168f37b266a19aed625e0fa633a25cabef4f54f21faf3df5522b8/__stddef_unreachable.h",
+      "sha256": "bba07c327f8168f37b266a19aed625e0fa633a25cabef4f54f21faf3df5522b8"
+    },
+    {
+      "path": "external/d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad/__stddef_size_t.h",
+      "sha256": "d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad"
+    },
+    {
+      "path": "external/e40d40ad59c6dc98577b2c7cfdba1121ebfee17b29e093cbd10b7936df496d8e/_int16_t.h",
+      "sha256": "e40d40ad59c6dc98577b2c7cfdba1121ebfee17b29e093cbd10b7936df496d8e"
+    },
+    {
+      "path": "external/e5f0f4ff8ff5fc6a1cc8b535f5065f1728eadd2bf1e1401f021f803ec7b4222f/__stddef_offsetof.h",
+      "sha256": "e5f0f4ff8ff5fc6a1cc8b535f5065f1728eadd2bf1e1401f021f803ec7b4222f"
+    },
+    {
+      "path": "external/e8d92dad1b380f2f2130fd7aa446bcb4fc923f7062a41c7c35beb4913093a8f5/stddef.h",
+      "sha256": "e8d92dad1b380f2f2130fd7aa446bcb4fc923f7062a41c7c35beb4913093a8f5"
+    },
+    {
+      "path": "external/f27264f8fdec9f164b4fc2b556f666ed7c5c0e5b88fd9f23db0b731ffa6cf864/_types.h",
+      "sha256": "f27264f8fdec9f164b4fc2b556f666ed7c5c0e5b88fd9f23db0b731ffa6cf864"
+    },
+    {
+      "path": "external/f435cf25e4f06dace9c1884c066392bafd204c6d71f16696e71acde5912bc81f/_uintptr_t.h",
+      "sha256": "f435cf25e4f06dace9c1884c066392bafd204c6d71f16696e71acde5912bc81f"
+    },
+    {
+      "path": "external/f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f/stdint.h",
+      "sha256": "f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f"
+    }
+  ],
+  "source_hash": "f5597ad628dbb3726263978fd6db0c0199621d4eab853ca512cecd3939cf05fe",
   "limitations": [
-    "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
+    "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
     "cwd is recorded as . to avoid embedding the generator host path."
   ]

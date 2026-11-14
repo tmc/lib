@@ -855,21 +855,21 @@ func registerSymChain(c *symbolChain) uintptr {
 }
 
 var (
-	chainNvJitLinkAddData            = symbolChain{symbols: []string{"__nvJitLinkAddData_13_5", "__nvJitLinkAddData_13_4", "__nvJitLinkAddData_13_3", "__nvJitLinkAddData_13_2", "__nvJitLinkAddData_13_1", "__nvJitLinkAddData_13_0"}, fallback: "nvJitLinkAddData"}
-	chainNvJitLinkAddFile            = symbolChain{symbols: []string{"__nvJitLinkAddFile_13_5", "__nvJitLinkAddFile_13_4", "__nvJitLinkAddFile_13_3", "__nvJitLinkAddFile_13_2", "__nvJitLinkAddFile_13_1", "__nvJitLinkAddFile_13_0"}, fallback: "nvJitLinkAddFile"}
-	chainNvJitLinkComplete           = symbolChain{symbols: []string{"__nvJitLinkComplete_13_5", "__nvJitLinkComplete_13_4", "__nvJitLinkComplete_13_3", "__nvJitLinkComplete_13_2", "__nvJitLinkComplete_13_1", "__nvJitLinkComplete_13_0"}, fallback: "nvJitLinkComplete"}
-	chainNvJitLinkCreate             = symbolChain{symbols: []string{"__nvJitLinkCreate_13_5", "__nvJitLinkCreate_13_4", "__nvJitLinkCreate_13_3", "__nvJitLinkCreate_13_2", "__nvJitLinkCreate_13_1", "__nvJitLinkCreate_13_0"}, fallback: "nvJitLinkCreate"}
-	chainNvJitLinkDestroy            = symbolChain{symbols: []string{"__nvJitLinkDestroy_13_5", "__nvJitLinkDestroy_13_4", "__nvJitLinkDestroy_13_3", "__nvJitLinkDestroy_13_2", "__nvJitLinkDestroy_13_1", "__nvJitLinkDestroy_13_0"}, fallback: "nvJitLinkDestroy"}
-	chainNvJitLinkGetErrorLog        = symbolChain{symbols: []string{"__nvJitLinkGetErrorLog_13_5", "__nvJitLinkGetErrorLog_13_4", "__nvJitLinkGetErrorLog_13_3", "__nvJitLinkGetErrorLog_13_2", "__nvJitLinkGetErrorLog_13_1", "__nvJitLinkGetErrorLog_13_0"}, fallback: "nvJitLinkGetErrorLog"}
-	chainNvJitLinkGetErrorLogSize    = symbolChain{symbols: []string{"__nvJitLinkGetErrorLogSize_13_5", "__nvJitLinkGetErrorLogSize_13_4", "__nvJitLinkGetErrorLogSize_13_3", "__nvJitLinkGetErrorLogSize_13_2", "__nvJitLinkGetErrorLogSize_13_1", "__nvJitLinkGetErrorLogSize_13_0"}, fallback: "nvJitLinkGetErrorLogSize"}
-	chainNvJitLinkGetInfoLog         = symbolChain{symbols: []string{"__nvJitLinkGetInfoLog_13_5", "__nvJitLinkGetInfoLog_13_4", "__nvJitLinkGetInfoLog_13_3", "__nvJitLinkGetInfoLog_13_2", "__nvJitLinkGetInfoLog_13_1", "__nvJitLinkGetInfoLog_13_0"}, fallback: "nvJitLinkGetInfoLog"}
-	chainNvJitLinkGetInfoLogSize     = symbolChain{symbols: []string{"__nvJitLinkGetInfoLogSize_13_5", "__nvJitLinkGetInfoLogSize_13_4", "__nvJitLinkGetInfoLogSize_13_3", "__nvJitLinkGetInfoLogSize_13_2", "__nvJitLinkGetInfoLogSize_13_1", "__nvJitLinkGetInfoLogSize_13_0"}, fallback: "nvJitLinkGetInfoLogSize"}
-	chainNvJitLinkGetLinkedCubin     = symbolChain{symbols: []string{"__nvJitLinkGetLinkedCubin_13_5", "__nvJitLinkGetLinkedCubin_13_4", "__nvJitLinkGetLinkedCubin_13_3", "__nvJitLinkGetLinkedCubin_13_2", "__nvJitLinkGetLinkedCubin_13_1", "__nvJitLinkGetLinkedCubin_13_0"}, fallback: "nvJitLinkGetLinkedCubin"}
-	chainNvJitLinkGetLinkedCubinSize = symbolChain{symbols: []string{"__nvJitLinkGetLinkedCubinSize_13_5", "__nvJitLinkGetLinkedCubinSize_13_4", "__nvJitLinkGetLinkedCubinSize_13_3", "__nvJitLinkGetLinkedCubinSize_13_2", "__nvJitLinkGetLinkedCubinSize_13_1", "__nvJitLinkGetLinkedCubinSize_13_0"}, fallback: "nvJitLinkGetLinkedCubinSize"}
+	chainNvJitLinkAddData            = symbolChain{symbols: []string{"__nvJitLinkAddData_13_5", "__nvJitLinkAddData_13_4", "__nvJitLinkAddData_13_3", "__nvJitLinkAddData_13_2", "__nvJitLinkAddData_13_1", "__nvJitLinkAddData_13_0", "__nvJitLinkAddData_12_9", "__nvJitLinkAddData_12_8", "__nvJitLinkAddData_12_6", "__nvJitLinkAddData_12_5", "__nvJitLinkAddData_12_4", "__nvJitLinkAddData_12_3", "__nvJitLinkAddData_12_2"}, fallback: "nvJitLinkAddData"}
+	chainNvJitLinkAddFile            = symbolChain{symbols: []string{"__nvJitLinkAddFile_13_5", "__nvJitLinkAddFile_13_4", "__nvJitLinkAddFile_13_3", "__nvJitLinkAddFile_13_2", "__nvJitLinkAddFile_13_1", "__nvJitLinkAddFile_13_0", "__nvJitLinkAddFile_12_9", "__nvJitLinkAddFile_12_8", "__nvJitLinkAddFile_12_6", "__nvJitLinkAddFile_12_5", "__nvJitLinkAddFile_12_4", "__nvJitLinkAddFile_12_3", "__nvJitLinkAddFile_12_2"}, fallback: "nvJitLinkAddFile"}
+	chainNvJitLinkComplete           = symbolChain{symbols: []string{"__nvJitLinkComplete_13_5", "__nvJitLinkComplete_13_4", "__nvJitLinkComplete_13_3", "__nvJitLinkComplete_13_2", "__nvJitLinkComplete_13_1", "__nvJitLinkComplete_13_0", "__nvJitLinkComplete_12_9", "__nvJitLinkComplete_12_8", "__nvJitLinkComplete_12_6", "__nvJitLinkComplete_12_5", "__nvJitLinkComplete_12_4", "__nvJitLinkComplete_12_3", "__nvJitLinkComplete_12_2"}, fallback: "nvJitLinkComplete"}
+	chainNvJitLinkCreate             = symbolChain{symbols: []string{"__nvJitLinkCreate_13_5", "__nvJitLinkCreate_13_4", "__nvJitLinkCreate_13_3", "__nvJitLinkCreate_13_2", "__nvJitLinkCreate_13_1", "__nvJitLinkCreate_13_0", "__nvJitLinkCreate_12_9", "__nvJitLinkCreate_12_8", "__nvJitLinkCreate_12_6", "__nvJitLinkCreate_12_5", "__nvJitLinkCreate_12_4", "__nvJitLinkCreate_12_3", "__nvJitLinkCreate_12_2"}, fallback: "nvJitLinkCreate"}
+	chainNvJitLinkDestroy            = symbolChain{symbols: []string{"__nvJitLinkDestroy_13_5", "__nvJitLinkDestroy_13_4", "__nvJitLinkDestroy_13_3", "__nvJitLinkDestroy_13_2", "__nvJitLinkDestroy_13_1", "__nvJitLinkDestroy_13_0", "__nvJitLinkDestroy_12_9", "__nvJitLinkDestroy_12_8", "__nvJitLinkDestroy_12_6", "__nvJitLinkDestroy_12_5", "__nvJitLinkDestroy_12_4", "__nvJitLinkDestroy_12_3", "__nvJitLinkDestroy_12_2"}, fallback: "nvJitLinkDestroy"}
+	chainNvJitLinkGetErrorLog        = symbolChain{symbols: []string{"__nvJitLinkGetErrorLog_13_5", "__nvJitLinkGetErrorLog_13_4", "__nvJitLinkGetErrorLog_13_3", "__nvJitLinkGetErrorLog_13_2", "__nvJitLinkGetErrorLog_13_1", "__nvJitLinkGetErrorLog_13_0", "__nvJitLinkGetErrorLog_12_9", "__nvJitLinkGetErrorLog_12_8", "__nvJitLinkGetErrorLog_12_6", "__nvJitLinkGetErrorLog_12_5", "__nvJitLinkGetErrorLog_12_4", "__nvJitLinkGetErrorLog_12_3", "__nvJitLinkGetErrorLog_12_2"}, fallback: "nvJitLinkGetErrorLog"}
+	chainNvJitLinkGetErrorLogSize    = symbolChain{symbols: []string{"__nvJitLinkGetErrorLogSize_13_5", "__nvJitLinkGetErrorLogSize_13_4", "__nvJitLinkGetErrorLogSize_13_3", "__nvJitLinkGetErrorLogSize_13_2", "__nvJitLinkGetErrorLogSize_13_1", "__nvJitLinkGetErrorLogSize_13_0", "__nvJitLinkGetErrorLogSize_12_9", "__nvJitLinkGetErrorLogSize_12_8", "__nvJitLinkGetErrorLogSize_12_6", "__nvJitLinkGetErrorLogSize_12_5", "__nvJitLinkGetErrorLogSize_12_4", "__nvJitLinkGetErrorLogSize_12_3", "__nvJitLinkGetErrorLogSize_12_2"}, fallback: "nvJitLinkGetErrorLogSize"}
+	chainNvJitLinkGetInfoLog         = symbolChain{symbols: []string{"__nvJitLinkGetInfoLog_13_5", "__nvJitLinkGetInfoLog_13_4", "__nvJitLinkGetInfoLog_13_3", "__nvJitLinkGetInfoLog_13_2", "__nvJitLinkGetInfoLog_13_1", "__nvJitLinkGetInfoLog_13_0", "__nvJitLinkGetInfoLog_12_9", "__nvJitLinkGetInfoLog_12_8", "__nvJitLinkGetInfoLog_12_6", "__nvJitLinkGetInfoLog_12_5", "__nvJitLinkGetInfoLog_12_4", "__nvJitLinkGetInfoLog_12_3", "__nvJitLinkGetInfoLog_12_2"}, fallback: "nvJitLinkGetInfoLog"}
+	chainNvJitLinkGetInfoLogSize     = symbolChain{symbols: []string{"__nvJitLinkGetInfoLogSize_13_5", "__nvJitLinkGetInfoLogSize_13_4", "__nvJitLinkGetInfoLogSize_13_3", "__nvJitLinkGetInfoLogSize_13_2", "__nvJitLinkGetInfoLogSize_13_1", "__nvJitLinkGetInfoLogSize_13_0", "__nvJitLinkGetInfoLogSize_12_9", "__nvJitLinkGetInfoLogSize_12_8", "__nvJitLinkGetInfoLogSize_12_6", "__nvJitLinkGetInfoLogSize_12_5", "__nvJitLinkGetInfoLogSize_12_4", "__nvJitLinkGetInfoLogSize_12_3", "__nvJitLinkGetInfoLogSize_12_2"}, fallback: "nvJitLinkGetInfoLogSize"}
+	chainNvJitLinkGetLinkedCubin     = symbolChain{symbols: []string{"__nvJitLinkGetLinkedCubin_13_5", "__nvJitLinkGetLinkedCubin_13_4", "__nvJitLinkGetLinkedCubin_13_3", "__nvJitLinkGetLinkedCubin_13_2", "__nvJitLinkGetLinkedCubin_13_1", "__nvJitLinkGetLinkedCubin_13_0", "__nvJitLinkGetLinkedCubin_12_9", "__nvJitLinkGetLinkedCubin_12_8", "__nvJitLinkGetLinkedCubin_12_6", "__nvJitLinkGetLinkedCubin_12_5", "__nvJitLinkGetLinkedCubin_12_4", "__nvJitLinkGetLinkedCubin_12_3", "__nvJitLinkGetLinkedCubin_12_2"}, fallback: "nvJitLinkGetLinkedCubin"}
+	chainNvJitLinkGetLinkedCubinSize = symbolChain{symbols: []string{"__nvJitLinkGetLinkedCubinSize_13_5", "__nvJitLinkGetLinkedCubinSize_13_4", "__nvJitLinkGetLinkedCubinSize_13_3", "__nvJitLinkGetLinkedCubinSize_13_2", "__nvJitLinkGetLinkedCubinSize_13_1", "__nvJitLinkGetLinkedCubinSize_13_0", "__nvJitLinkGetLinkedCubinSize_12_9", "__nvJitLinkGetLinkedCubinSize_12_8", "__nvJitLinkGetLinkedCubinSize_12_6", "__nvJitLinkGetLinkedCubinSize_12_5", "__nvJitLinkGetLinkedCubinSize_12_4", "__nvJitLinkGetLinkedCubinSize_12_3", "__nvJitLinkGetLinkedCubinSize_12_2"}, fallback: "nvJitLinkGetLinkedCubinSize"}
 	chainNvJitLinkGetLinkedLTOIR     = symbolChain{symbols: []string{"__nvJitLinkGetLinkedLTOIR_13_5", "__nvJitLinkGetLinkedLTOIR_13_4", "__nvJitLinkGetLinkedLTOIR_13_3", "__nvJitLinkGetLinkedLTOIR_13_2", "__nvJitLinkGetLinkedLTOIR_13_1", "__nvJitLinkGetLinkedLTOIR_13_0"}, fallback: "nvJitLinkGetLinkedLTOIR"}
 	chainNvJitLinkGetLinkedLTOIRSize = symbolChain{symbols: []string{"__nvJitLinkGetLinkedLTOIRSize_13_5", "__nvJitLinkGetLinkedLTOIRSize_13_4", "__nvJitLinkGetLinkedLTOIRSize_13_3", "__nvJitLinkGetLinkedLTOIRSize_13_2", "__nvJitLinkGetLinkedLTOIRSize_13_1", "__nvJitLinkGetLinkedLTOIRSize_13_0"}, fallback: "nvJitLinkGetLinkedLTOIRSize"}
-	chainNvJitLinkGetLinkedPtx       = symbolChain{symbols: []string{"__nvJitLinkGetLinkedPtx_13_5", "__nvJitLinkGetLinkedPtx_13_4", "__nvJitLinkGetLinkedPtx_13_3", "__nvJitLinkGetLinkedPtx_13_2", "__nvJitLinkGetLinkedPtx_13_1", "__nvJitLinkGetLinkedPtx_13_0"}, fallback: "nvJitLinkGetLinkedPtx"}
-	chainNvJitLinkGetLinkedPtxSize   = symbolChain{symbols: []string{"__nvJitLinkGetLinkedPtxSize_13_5", "__nvJitLinkGetLinkedPtxSize_13_4", "__nvJitLinkGetLinkedPtxSize_13_3", "__nvJitLinkGetLinkedPtxSize_13_2", "__nvJitLinkGetLinkedPtxSize_13_1", "__nvJitLinkGetLinkedPtxSize_13_0"}, fallback: "nvJitLinkGetLinkedPtxSize"}
+	chainNvJitLinkGetLinkedPtx       = symbolChain{symbols: []string{"__nvJitLinkGetLinkedPtx_13_5", "__nvJitLinkGetLinkedPtx_13_4", "__nvJitLinkGetLinkedPtx_13_3", "__nvJitLinkGetLinkedPtx_13_2", "__nvJitLinkGetLinkedPtx_13_1", "__nvJitLinkGetLinkedPtx_13_0", "__nvJitLinkGetLinkedPtx_12_9", "__nvJitLinkGetLinkedPtx_12_8", "__nvJitLinkGetLinkedPtx_12_6", "__nvJitLinkGetLinkedPtx_12_5", "__nvJitLinkGetLinkedPtx_12_4", "__nvJitLinkGetLinkedPtx_12_3", "__nvJitLinkGetLinkedPtx_12_2"}, fallback: "nvJitLinkGetLinkedPtx"}
+	chainNvJitLinkGetLinkedPtxSize   = symbolChain{symbols: []string{"__nvJitLinkGetLinkedPtxSize_13_5", "__nvJitLinkGetLinkedPtxSize_13_4", "__nvJitLinkGetLinkedPtxSize_13_3", "__nvJitLinkGetLinkedPtxSize_13_2", "__nvJitLinkGetLinkedPtxSize_13_1", "__nvJitLinkGetLinkedPtxSize_13_0", "__nvJitLinkGetLinkedPtxSize_12_9", "__nvJitLinkGetLinkedPtxSize_12_8", "__nvJitLinkGetLinkedPtxSize_12_6", "__nvJitLinkGetLinkedPtxSize_12_5", "__nvJitLinkGetLinkedPtxSize_12_4", "__nvJitLinkGetLinkedPtxSize_12_3", "__nvJitLinkGetLinkedPtxSize_12_2"}, fallback: "nvJitLinkGetLinkedPtxSize"}
 )
 
 // chains maps a C function name to its symbolChain.
@@ -1030,9 +1030,13 @@ func registerSymFallback(c *symbolChain) uintptr {
 // It resolves as the first of __nvJitLinkAddData_13_5,
 // __nvJitLinkAddData_13_4, __nvJitLinkAddData_13_3,
 // __nvJitLinkAddData_13_2, __nvJitLinkAddData_13_1,
-// __nvJitLinkAddData_13_0 that the library exports, or else as the
-// unversioned nvJitLinkAddData, which resolves only in a library whose
-// version was verified. [BoundSymbol] reports which.
+// __nvJitLinkAddData_13_0, __nvJitLinkAddData_12_9,
+// __nvJitLinkAddData_12_8, __nvJitLinkAddData_12_6,
+// __nvJitLinkAddData_12_5, __nvJitLinkAddData_12_4,
+// __nvJitLinkAddData_12_3, __nvJitLinkAddData_12_2 that the library
+// exports, or else as the unversioned nvJitLinkAddData, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
+// which.
 func HasAddData() bool {
 	return BoundSymbol("nvJitLinkAddData") != ""
 }
@@ -1042,9 +1046,13 @@ func HasAddData() bool {
 // It resolves as the first of __nvJitLinkAddFile_13_5,
 // __nvJitLinkAddFile_13_4, __nvJitLinkAddFile_13_3,
 // __nvJitLinkAddFile_13_2, __nvJitLinkAddFile_13_1,
-// __nvJitLinkAddFile_13_0 that the library exports, or else as the
-// unversioned nvJitLinkAddFile, which resolves only in a library whose
-// version was verified. [BoundSymbol] reports which.
+// __nvJitLinkAddFile_13_0, __nvJitLinkAddFile_12_9,
+// __nvJitLinkAddFile_12_8, __nvJitLinkAddFile_12_6,
+// __nvJitLinkAddFile_12_5, __nvJitLinkAddFile_12_4,
+// __nvJitLinkAddFile_12_3, __nvJitLinkAddFile_12_2 that the library
+// exports, or else as the unversioned nvJitLinkAddFile, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
+// which.
 func HasAddFile() bool {
 	return BoundSymbol("nvJitLinkAddFile") != ""
 }
@@ -1054,9 +1062,13 @@ func HasAddFile() bool {
 // It resolves as the first of __nvJitLinkComplete_13_5,
 // __nvJitLinkComplete_13_4, __nvJitLinkComplete_13_3,
 // __nvJitLinkComplete_13_2, __nvJitLinkComplete_13_1,
-// __nvJitLinkComplete_13_0 that the library exports, or else as the
-// unversioned nvJitLinkComplete, which resolves only in a library whose
-// version was verified. [BoundSymbol] reports which.
+// __nvJitLinkComplete_13_0, __nvJitLinkComplete_12_9,
+// __nvJitLinkComplete_12_8, __nvJitLinkComplete_12_6,
+// __nvJitLinkComplete_12_5, __nvJitLinkComplete_12_4,
+// __nvJitLinkComplete_12_3, __nvJitLinkComplete_12_2 that the library
+// exports, or else as the unversioned nvJitLinkComplete, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
+// which.
 func HasComplete() bool {
 	return BoundSymbol("nvJitLinkComplete") != ""
 }
@@ -1065,9 +1077,12 @@ func HasComplete() bool {
 //
 // It resolves as the first of __nvJitLinkCreate_13_5,
 // __nvJitLinkCreate_13_4, __nvJitLinkCreate_13_3, __nvJitLinkCreate_13_2,
-// __nvJitLinkCreate_13_1, __nvJitLinkCreate_13_0 that the library exports,
-// or else as the unversioned nvJitLinkCreate, which resolves only in a
-// library whose version was verified. [BoundSymbol] reports which.
+// __nvJitLinkCreate_13_1, __nvJitLinkCreate_13_0, __nvJitLinkCreate_12_9,
+// __nvJitLinkCreate_12_8, __nvJitLinkCreate_12_6, __nvJitLinkCreate_12_5,
+// __nvJitLinkCreate_12_4, __nvJitLinkCreate_12_3, __nvJitLinkCreate_12_2
+// that the library exports, or else as the unversioned nvJitLinkCreate,
+// which resolves only in a library whose version was verified.
+// [BoundSymbol] reports which.
 func HasCreate() bool {
 	return BoundSymbol("nvJitLinkCreate") != ""
 }
@@ -1077,9 +1092,13 @@ func HasCreate() bool {
 // It resolves as the first of __nvJitLinkDestroy_13_5,
 // __nvJitLinkDestroy_13_4, __nvJitLinkDestroy_13_3,
 // __nvJitLinkDestroy_13_2, __nvJitLinkDestroy_13_1,
-// __nvJitLinkDestroy_13_0 that the library exports, or else as the
-// unversioned nvJitLinkDestroy, which resolves only in a library whose
-// version was verified. [BoundSymbol] reports which.
+// __nvJitLinkDestroy_13_0, __nvJitLinkDestroy_12_9,
+// __nvJitLinkDestroy_12_8, __nvJitLinkDestroy_12_6,
+// __nvJitLinkDestroy_12_5, __nvJitLinkDestroy_12_4,
+// __nvJitLinkDestroy_12_3, __nvJitLinkDestroy_12_2 that the library
+// exports, or else as the unversioned nvJitLinkDestroy, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
+// which.
 func HasDestroy() bool {
 	return BoundSymbol("nvJitLinkDestroy") != ""
 }
@@ -1089,9 +1108,13 @@ func HasDestroy() bool {
 // It resolves as the first of __nvJitLinkGetErrorLog_13_5,
 // __nvJitLinkGetErrorLog_13_4, __nvJitLinkGetErrorLog_13_3,
 // __nvJitLinkGetErrorLog_13_2, __nvJitLinkGetErrorLog_13_1,
-// __nvJitLinkGetErrorLog_13_0 that the library exports, or else as the
-// unversioned nvJitLinkGetErrorLog, which resolves only in a library whose
-// version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetErrorLog_13_0, __nvJitLinkGetErrorLog_12_9,
+// __nvJitLinkGetErrorLog_12_8, __nvJitLinkGetErrorLog_12_6,
+// __nvJitLinkGetErrorLog_12_5, __nvJitLinkGetErrorLog_12_4,
+// __nvJitLinkGetErrorLog_12_3, __nvJitLinkGetErrorLog_12_2 that the
+// library exports, or else as the unversioned nvJitLinkGetErrorLog, which
+// resolves only in a library whose version was verified. [BoundSymbol]
+// reports which.
 func HasGetErrorLog() bool {
 	return BoundSymbol("nvJitLinkGetErrorLog") != ""
 }
@@ -1101,9 +1124,13 @@ func HasGetErrorLog() bool {
 // It resolves as the first of __nvJitLinkGetErrorLogSize_13_5,
 // __nvJitLinkGetErrorLogSize_13_4, __nvJitLinkGetErrorLogSize_13_3,
 // __nvJitLinkGetErrorLogSize_13_2, __nvJitLinkGetErrorLogSize_13_1,
-// __nvJitLinkGetErrorLogSize_13_0 that the library exports, or else as the
-// unversioned nvJitLinkGetErrorLogSize, which resolves only in a library
-// whose version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetErrorLogSize_13_0, __nvJitLinkGetErrorLogSize_12_9,
+// __nvJitLinkGetErrorLogSize_12_8, __nvJitLinkGetErrorLogSize_12_6,
+// __nvJitLinkGetErrorLogSize_12_5, __nvJitLinkGetErrorLogSize_12_4,
+// __nvJitLinkGetErrorLogSize_12_3, __nvJitLinkGetErrorLogSize_12_2 that
+// the library exports, or else as the unversioned
+// nvJitLinkGetErrorLogSize, which resolves only in a library whose version
+// was verified. [BoundSymbol] reports which.
 func HasGetErrorLogSize() bool {
 	return BoundSymbol("nvJitLinkGetErrorLogSize") != ""
 }
@@ -1113,9 +1140,13 @@ func HasGetErrorLogSize() bool {
 // It resolves as the first of __nvJitLinkGetInfoLog_13_5,
 // __nvJitLinkGetInfoLog_13_4, __nvJitLinkGetInfoLog_13_3,
 // __nvJitLinkGetInfoLog_13_2, __nvJitLinkGetInfoLog_13_1,
-// __nvJitLinkGetInfoLog_13_0 that the library exports, or else as the
-// unversioned nvJitLinkGetInfoLog, which resolves only in a library whose
-// version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetInfoLog_13_0, __nvJitLinkGetInfoLog_12_9,
+// __nvJitLinkGetInfoLog_12_8, __nvJitLinkGetInfoLog_12_6,
+// __nvJitLinkGetInfoLog_12_5, __nvJitLinkGetInfoLog_12_4,
+// __nvJitLinkGetInfoLog_12_3, __nvJitLinkGetInfoLog_12_2 that the library
+// exports, or else as the unversioned nvJitLinkGetInfoLog, which resolves
+// only in a library whose version was verified. [BoundSymbol] reports
+// which.
 func HasGetInfoLog() bool {
 	return BoundSymbol("nvJitLinkGetInfoLog") != ""
 }
@@ -1125,9 +1156,13 @@ func HasGetInfoLog() bool {
 // It resolves as the first of __nvJitLinkGetInfoLogSize_13_5,
 // __nvJitLinkGetInfoLogSize_13_4, __nvJitLinkGetInfoLogSize_13_3,
 // __nvJitLinkGetInfoLogSize_13_2, __nvJitLinkGetInfoLogSize_13_1,
-// __nvJitLinkGetInfoLogSize_13_0 that the library exports, or else as the
-// unversioned nvJitLinkGetInfoLogSize, which resolves only in a library
-// whose version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetInfoLogSize_13_0, __nvJitLinkGetInfoLogSize_12_9,
+// __nvJitLinkGetInfoLogSize_12_8, __nvJitLinkGetInfoLogSize_12_6,
+// __nvJitLinkGetInfoLogSize_12_5, __nvJitLinkGetInfoLogSize_12_4,
+// __nvJitLinkGetInfoLogSize_12_3, __nvJitLinkGetInfoLogSize_12_2 that the
+// library exports, or else as the unversioned nvJitLinkGetInfoLogSize,
+// which resolves only in a library whose version was verified.
+// [BoundSymbol] reports which.
 func HasGetInfoLogSize() bool {
 	return BoundSymbol("nvJitLinkGetInfoLogSize") != ""
 }
@@ -1137,9 +1172,13 @@ func HasGetInfoLogSize() bool {
 // It resolves as the first of __nvJitLinkGetLinkedCubin_13_5,
 // __nvJitLinkGetLinkedCubin_13_4, __nvJitLinkGetLinkedCubin_13_3,
 // __nvJitLinkGetLinkedCubin_13_2, __nvJitLinkGetLinkedCubin_13_1,
-// __nvJitLinkGetLinkedCubin_13_0 that the library exports, or else as the
-// unversioned nvJitLinkGetLinkedCubin, which resolves only in a library
-// whose version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetLinkedCubin_13_0, __nvJitLinkGetLinkedCubin_12_9,
+// __nvJitLinkGetLinkedCubin_12_8, __nvJitLinkGetLinkedCubin_12_6,
+// __nvJitLinkGetLinkedCubin_12_5, __nvJitLinkGetLinkedCubin_12_4,
+// __nvJitLinkGetLinkedCubin_12_3, __nvJitLinkGetLinkedCubin_12_2 that the
+// library exports, or else as the unversioned nvJitLinkGetLinkedCubin,
+// which resolves only in a library whose version was verified.
+// [BoundSymbol] reports which.
 func HasGetLinkedCubin() bool {
 	return BoundSymbol("nvJitLinkGetLinkedCubin") != ""
 }
@@ -1149,9 +1188,13 @@ func HasGetLinkedCubin() bool {
 // It resolves as the first of __nvJitLinkGetLinkedCubinSize_13_5,
 // __nvJitLinkGetLinkedCubinSize_13_4, __nvJitLinkGetLinkedCubinSize_13_3,
 // __nvJitLinkGetLinkedCubinSize_13_2, __nvJitLinkGetLinkedCubinSize_13_1,
-// __nvJitLinkGetLinkedCubinSize_13_0 that the library exports, or else as
-// the unversioned nvJitLinkGetLinkedCubinSize, which resolves only in a
-// library whose version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetLinkedCubinSize_13_0, __nvJitLinkGetLinkedCubinSize_12_9,
+// __nvJitLinkGetLinkedCubinSize_12_8, __nvJitLinkGetLinkedCubinSize_12_6,
+// __nvJitLinkGetLinkedCubinSize_12_5, __nvJitLinkGetLinkedCubinSize_12_4,
+// __nvJitLinkGetLinkedCubinSize_12_3, __nvJitLinkGetLinkedCubinSize_12_2
+// that the library exports, or else as the unversioned
+// nvJitLinkGetLinkedCubinSize, which resolves only in a library whose
+// version was verified. [BoundSymbol] reports which.
 func HasGetLinkedCubinSize() bool {
 	return BoundSymbol("nvJitLinkGetLinkedCubinSize") != ""
 }
@@ -1185,9 +1228,13 @@ func HasGetLinkedLTOIRSize() bool {
 // It resolves as the first of __nvJitLinkGetLinkedPtx_13_5,
 // __nvJitLinkGetLinkedPtx_13_4, __nvJitLinkGetLinkedPtx_13_3,
 // __nvJitLinkGetLinkedPtx_13_2, __nvJitLinkGetLinkedPtx_13_1,
-// __nvJitLinkGetLinkedPtx_13_0 that the library exports, or else as the
-// unversioned nvJitLinkGetLinkedPtx, which resolves only in a library
-// whose version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetLinkedPtx_13_0, __nvJitLinkGetLinkedPtx_12_9,
+// __nvJitLinkGetLinkedPtx_12_8, __nvJitLinkGetLinkedPtx_12_6,
+// __nvJitLinkGetLinkedPtx_12_5, __nvJitLinkGetLinkedPtx_12_4,
+// __nvJitLinkGetLinkedPtx_12_3, __nvJitLinkGetLinkedPtx_12_2 that the
+// library exports, or else as the unversioned nvJitLinkGetLinkedPtx, which
+// resolves only in a library whose version was verified. [BoundSymbol]
+// reports which.
 func HasGetLinkedPtx() bool {
 	return BoundSymbol("nvJitLinkGetLinkedPtx") != ""
 }
@@ -1197,9 +1244,13 @@ func HasGetLinkedPtx() bool {
 // It resolves as the first of __nvJitLinkGetLinkedPtxSize_13_5,
 // __nvJitLinkGetLinkedPtxSize_13_4, __nvJitLinkGetLinkedPtxSize_13_3,
 // __nvJitLinkGetLinkedPtxSize_13_2, __nvJitLinkGetLinkedPtxSize_13_1,
-// __nvJitLinkGetLinkedPtxSize_13_0 that the library exports, or else as
-// the unversioned nvJitLinkGetLinkedPtxSize, which resolves only in a
-// library whose version was verified. [BoundSymbol] reports which.
+// __nvJitLinkGetLinkedPtxSize_13_0, __nvJitLinkGetLinkedPtxSize_12_9,
+// __nvJitLinkGetLinkedPtxSize_12_8, __nvJitLinkGetLinkedPtxSize_12_6,
+// __nvJitLinkGetLinkedPtxSize_12_5, __nvJitLinkGetLinkedPtxSize_12_4,
+// __nvJitLinkGetLinkedPtxSize_12_3, __nvJitLinkGetLinkedPtxSize_12_2 that
+// the library exports, or else as the unversioned
+// nvJitLinkGetLinkedPtxSize, which resolves only in a library whose
+// version was verified. [BoundSymbol] reports which.
 func HasGetLinkedPtxSize() bool {
 	return BoundSymbol("nvJitLinkGetLinkedPtxSize") != ""
 }

@@ -131,7 +131,7 @@ func (s *nvmlSource) refresh(d *device) {
 	// A device without its own memory, such as GB10, reports
 	// nvml.ErrNotSupported or a total of 0. It shares the host's memory,
 	// so its figures are the host's: the total and available memory.
-	m, err := hd.MemoryInfo()
+	m, err := hd.MemoryInfoV2()
 	switch {
 	case err == nil && m.Total > 0:
 		d.memTotal = some(m.Total)
@@ -164,7 +164,7 @@ func (s *nvmlSource) refresh(d *device) {
 	}
 	d.pcieRx = get(hd.PcieThroughput(nvml.PcieUtilRxBytes))
 	d.pcieTx = get(hd.PcieThroughput(nvml.PcieUtilTxBytes))
-	d.fan = get(hd.FanSpeed(0))
+	d.fan = get(hd.FanSpeedV2(0))
 	d.temp = get(hd.Temperature(nvml.TemperatureGpu))
 	d.power = get(hd.PowerUsage())
 	d.powerMax = get(hd.EnforcedPowerLimit())

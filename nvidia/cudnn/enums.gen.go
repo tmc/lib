@@ -37,16 +37,16 @@ const (
 	DataInt32  DataType = 4 // The data is a 32-bit signed integer.
 	// DataInt8x4: The data is 32-bit elements each composed of 4 8-bit signed integers. This data type is only supported with the tensor format [TensorNchwVectC].
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	DataInt8x4 DataType = 5
 	DataUint8  DataType = 6 // The data is an 8-bit unsigned integer.
 	// DataUint8x4: The data is 32-bit elements each composed of 4 8-bit unsigned integers. This data type is only supported with the tensor format [TensorNchwVectC].
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	DataUint8x4 DataType = 7
 	// DataInt8x32: The data is 32-element vectors, each element being an 8-bit signed integer. This data type is only supported with the tensor format [TensorNchwVectC]. Moreover, this data type can only be used with algo 1, meaning, [ConvolutionFwdAlgoImplicitPrecompGemm]. For more information, refer to [ConvolutionFwdAlgo].
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Use [ConvolutionFwdAlgo] instead.
 	DataInt8x32         DataType = 8
 	DataBfloat16        DataType = 9  // The data is a 16-bit quantity, with 7 mantissa bits, 8 exponent bits, and 1 sign bit.
 	DataInt64           DataType = 10 // The data is a 64-bit signed integer.
@@ -143,17 +143,17 @@ func (e MathType) String() string {
 //
 // This enumerated type is used as a field for the [ActivationDescriptor] descriptor and [PoolingDescriptor] descriptor.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type NanPropagation int32
 
 const (
 	// NotPropagateNan: NAN numbers are not propagated.
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	NotPropagateNan NanPropagation = 0
 	// PropagateNan: NAN numbers are propagated.
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	PropagateNan NanPropagation = 1
 )
 
@@ -213,7 +213,7 @@ func (e TensorFormat) String() string {
 
 // ReduceTensorOp is an enumerated type used to indicate the Tensor Core operation to be used by the [Handle.ReduceTensor] routine. This enumerated type is used as a field for the [ReduceTensorDescriptor] descriptor.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type ReduceTensorOp int32
 
 const (
@@ -255,7 +255,7 @@ func (e ReduceTensorOp) String() string {
 
 // ActivationMode is an enumerated type used to select the neuron activation function used in [Handle.ActivationForward], [Handle.ActivationBackward], and [Handle.ConvolutionBiasActivationForward].
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type ActivationMode int32
 
 const (
@@ -320,7 +320,7 @@ func (e Severity) String() string {
 //
 // The filter used for the convolution can be applied in two different ways, corresponding mathematically to a convolution or to a cross-correlation. (A cross-correlation is equivalent to a convolution with its filter rotated by 180 degrees.).
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type ConvolutionMode int32
 
 const (
@@ -343,7 +343,7 @@ func (e ConvolutionMode) String() string {
 //
 // The reordering type can be set by [ConvolutionDescriptor.SetReorderType] and its status can be read by [ConvolutionDescriptor.ReorderType].
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type ReorderType int32
 
 const (
@@ -661,7 +661,8 @@ type BackendAttributeName int32
 const (
 	AttrPointwiseMode     BackendAttributeName = 0
 	AttrPointwiseMathPrec BackendAttributeName = 1
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrPointwiseNanPropagation     BackendAttributeName = 2
 	AttrPointwiseReluLowerClip      BackendAttributeName = 3
 	AttrPointwiseReluUpperClip      BackendAttributeName = 4
@@ -687,7 +688,8 @@ const (
 	AttrEnginecfgKnobChoices        BackendAttributeName = 302
 	AttrEnginecfgWorkspaceSize      BackendAttributeName = 303
 	AttrEnginecfgSharedMemoryUsed   BackendAttributeName = 304
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrExecutionPlanHandle                       BackendAttributeName = 400
 	AttrExecutionPlanEngineConfig                 BackendAttributeName = 401
 	AttrExecutionPlanWorkspaceSize                BackendAttributeName = 402
@@ -751,7 +753,8 @@ const (
 	AttrOperationBnFinalizeAccumCountDesc         BackendAttributeName = 794
 	AttrOperationBnFinalizeEpsilonDesc            BackendAttributeName = 795
 	AttrOperationBnFinalizeExpAverateFactorDesc   BackendAttributeName = 796
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrOperationgraphHandle                BackendAttributeName = 800
 	AttrOperationgraphOps                   BackendAttributeName = 801
 	AttrOperationgraphEngineGlobalCount     BackendAttributeName = 802
@@ -796,7 +799,8 @@ const (
 	AttrOperationMatmulBdesc                BackendAttributeName = 1521
 	AttrOperationMatmulCdesc                BackendAttributeName = 1522
 	AttrOperationMatmulDesc                 BackendAttributeName = 1523
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrOperationMatmulIrregularlyStridedBatchCount BackendAttributeName = 1524
 	AttrOperationMatmulGemmMOverrideDesc            BackendAttributeName = 1525
 	AttrOperationMatmulGemmNOverrideDesc            BackendAttributeName = 1526
@@ -830,17 +834,21 @@ const (
 	AttrOperationResampleFwdXdesc                   BackendAttributeName = 1710
 	AttrOperationResampleFwdYdesc                   BackendAttributeName = 1711
 	AttrOperationResampleFwdIdxdesc                 BackendAttributeName = 1712
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrOperationResampleFwdAlpha BackendAttributeName = 1713
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrOperationResampleFwdBeta    BackendAttributeName = 1714
 	AttrOperationResampleFwdDesc    BackendAttributeName = 1716
 	AttrOperationResampleBwdDxdesc  BackendAttributeName = 1720
 	AttrOperationResampleBwdDydesc  BackendAttributeName = 1721
 	AttrOperationResampleBwdIdxdesc BackendAttributeName = 1722
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrOperationResampleBwdAlpha BackendAttributeName = 1723
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	AttrOperationResampleBwdBeta                      BackendAttributeName = 1724
 	AttrOperationResampleBwdDesc                      BackendAttributeName = 1725
 	AttrOperationResampleBwdXdesc                     BackendAttributeName = 1726
@@ -1613,7 +1621,8 @@ const (
 	TypeConvolutionMode BackendAttributeType = 7
 	TypeHeurMode        BackendAttributeType = 8
 	TypeKnobType        BackendAttributeType = 9
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	TypeNanPropogation        BackendAttributeType = 10
 	TypeNumericalNote         BackendAttributeType = 11
 	TypeLayoutType            BackendAttributeType = 12
@@ -1946,53 +1955,68 @@ func (e BackendBehaviorNote) String() string {
 type BackendKnobType int32
 
 const (
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeSplitK   BackendKnobType = 0
 	KnobTypeSwizzle  BackendKnobType = 1
 	KnobTypeTileSize BackendKnobType = 2
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeUseTex BackendKnobType = 3
 	KnobTypeEdge   BackendKnobType = 4
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeKblock BackendKnobType = 5
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeLdga BackendKnobType = 6
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeLdgb BackendKnobType = 7
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeChunkK BackendKnobType = 8
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeSplitH BackendKnobType = 9
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeWinoTile      BackendKnobType = 10
 	KnobTypeMultiply      BackendKnobType = 11
 	KnobTypeSplitKBuf     BackendKnobType = 12
 	KnobTypeTilek         BackendKnobType = 13
 	KnobTypeStages        BackendKnobType = 14
 	KnobTypeReductionMode BackendKnobType = 15
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeCtaSplitKMode BackendKnobType = 16
 	KnobTypeSplitKSlc     BackendKnobType = 17
 	KnobTypeIdxMode       BackendKnobType = 18
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeSliced BackendKnobType = 19
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeSplitRs BackendKnobType = 20
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeSinglebuffer BackendKnobType = 21
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeLdgc      BackendKnobType = 22
 	KnobTypeSpecfilt  BackendKnobType = 23
 	KnobTypeKernelCfg BackendKnobType = 24
 	KnobTypeWorkspace BackendKnobType = 25
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeTileCga            BackendKnobType = 26
 	KnobTypeTileCgaM           BackendKnobType = 27
 	KnobTypeTileCgaN           BackendKnobType = 28
 	KnobTypeBlockSize          BackendKnobType = 29
 	KnobTypeOccupancy          BackendKnobType = 30
 	KnobTypeArraySizePerThread BackendKnobType = 31
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	KnobTypeNumCPerBlock BackendKnobType = 32
 	KnobTypeSplitCols    BackendKnobType = 33
 	KnobTypeTileRows     BackendKnobType = 34
@@ -2337,7 +2361,7 @@ func (e OpTensorOp) String() string {
 
 // ReduceTensorIndices is an enumerated type used to indicate whether indices are to be computed by the [Handle.ReduceTensor] routine. This enumerated type is used as a field for the [ReduceTensorDescriptor] descriptor.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type ReduceTensorIndices int32
 
 const (
@@ -2358,7 +2382,7 @@ func (e ReduceTensorIndices) String() string {
 
 // IndicesType is an enumerated type used to indicate the data type for the indices to be computed by the [Handle.ReduceTensor] routine. This enumerated type is used as a field for the [ReduceTensorDescriptor] descriptor.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type IndicesType int32
 
 const (
@@ -2426,7 +2450,7 @@ func (e SoftmaxMode) String() string {
 
 // PoolingMode is an enumerated type passed to [PoolingDescriptor.Set2D] to select the pooling method to be used by [Handle.PoolingForward] and [Handle.PoolingBackward].
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type PoolingMode int32
 
 const (
@@ -2485,7 +2509,7 @@ func (e DivNormMode) String() string {
 
 // BatchNormMode is an enumerated type used to specify the mode of operation in [Handle.BatchNormalizationForwardInference], [Handle.BatchNormalizationForwardTraining], [Handle.BatchNormalizationBackward], and [TensorDescriptor.DeriveBN] routines.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type BatchNormMode int32
 
 const (
@@ -2509,7 +2533,7 @@ func (e BatchNormMode) String() string {
 
 // BatchNormOps is an enumerated type used to specify the mode of operation in [Handle.BatchNormalizationForwardTrainingExWorkspaceSize], [Handle.BatchNormalizationForwardTrainingEx], [Handle.BatchNormalizationBackwardExWorkspaceSize], [Handle.BatchNormalizationBackwardEx], and [Handle.BatchNormalizationTrainingExReserveSpaceSize] functions.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type BatchNormOps int32
 
 const (
@@ -2533,7 +2557,7 @@ func (e BatchNormOps) String() string {
 
 // NormMode is an enumerated type used to specify the mode of operation in [Handle.NormalizationForwardInference], [Handle.NormalizationForwardTraining], [Handle.BatchNormalizationBackward], [Handle.NormalizationForwardTrainingWorkspaceSize], [Handle.NormalizationBackwardWorkspaceSize], and [Handle.NormalizationTrainingReserveSpaceSize] routines.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type NormMode int32
 
 const (
@@ -2554,7 +2578,7 @@ func (e NormMode) String() string {
 
 // NormAlgo is an enumerated type used to specify the algorithm to execute the normalization operation.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type NormAlgo int32
 
 const (
@@ -2575,7 +2599,7 @@ func (e NormAlgo) String() string {
 
 // NormOps is an enumerated type used to specify the mode of operation in [Handle.NormalizationForwardTrainingWorkspaceSize], [Handle.NormalizationForwardTraining], [Handle.NormalizationBackwardWorkspaceSize], [Handle.NormalizationBackward], and [Handle.NormalizationTrainingReserveSpaceSize] functions.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type NormOps int32
 
 const (
@@ -3029,7 +3053,7 @@ func (e LossNormalizationMode) String() string {
 
 // FusedOps is an enumerated type to select a specific sequence of computations to perform in the fused operations. Members and Descriptions [FusedScaleBiasActivationConvBnstats] = 0 On a per-channel basis, it performs these operations in this order: scale, add bias, activation, convolution, and generate batchNorm statistics. cudnnFusedOps_tCUDNN_FUSED_SCALE_BIAS_ACTIVATION_WGRAD = 1 On a per-channel basis, it performs these operations in this order: scale, add bias, activation, convolution backward weights, and generate batchNorm statistics. cudnnFusedOps_tCUDNN_FUSED_BN_FINALIZE_STATISTICS_TRAINING = 2 Computes the equivalent scale and bias from ySum, ySqSum, learned scale, and bias. Optionally, update running statistics and generate saved stats. [FusedBnFinalizeStatisticsInference] = 3 Computes the equivalent scale and bias from the learned running statistics and the learned scale and bias. [FusedConvScaleBiasAddActivation] = 4 On a per-channel basis, performs these operations in this order: convolution, scale, add bias, element-wise addition with another tensor, and activation. [FusedScaleBiasAddActivationGenBitmask] = 5 On a per-channel basis, performs these operations in this order: scale and bias on one tensor, scale and bias on a second tensor, element-wise addition of these two tensors, and on the resulting tensor performs activation and generates activation bit mask. [FusedDactivationForkDbatchnorm] = 6 On a per-channel basis, performs these operations in this order: backward activation, fork (meaning, write out gradient for the residual branch), and backward batch norm.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type FusedOps int32
 
 const (
@@ -3067,7 +3091,7 @@ func (e FusedOps) String() string {
 //
 // For more information, refer to [FusedOpsConstParamPack.SetAttribute]. Legend For Tables in [FusedOpsConstParamLabel] For the Attribute [FusedScaleBiasActivationConvBnstats] in [FusedOpsVariantParamLabel] Note As of cuDNN 7.6.0, if the following conditions in the table are met, then the fully fused fast path will be triggered. Otherwise, a slower partially fused path will be triggered. Conditions for Fully Fused Fast Path (Forward) for [FusedOpsConstParamLabel] For the attribute [FusedScaleBiasActivationWgrad] in [FusedOpsConstParamLabel] Note As of cuDNN 7.6.0, if the following conditions in the table are met, then the fully fused fast path will be triggered. Otherwise, a slower partially fused path will be triggered. Conditions for Fully Fused Fast Path (Backward) for [FusedOpsConstParamLabel] For the attribute [FusedBnFinalizeStatisticsTraining] in [FusedOpsConstParamLabel] For the attribute [FusedBnFinalizeStatisticsInference] in [FusedOpsConstParamLabel] The following operation performs the computation, where * denotes convolution operator: y=α₁(w*x)+α₂z+b For the attribute CUDNN_FUSED_CONVOLUTION_SCALE_BIAS_ADD_RELU in [FusedOpsConstParamLabel]
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Use [FusedOpsConstParamPack.SetAttribute] instead. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type FusedOpsConstParamLabel int32
 
 const (
@@ -3199,7 +3223,7 @@ func (e FusedOpsConstParamLabel) String() string {
 
 // FusedOpsPointerPlaceHolder is an enumerated type used to select the alignment type of the cudnnFusedOps descriptor pointer. Members and Descriptions [PtrNull] = 0 Indicates that the pointer to the tensor in the variantPack will be NULL. [PtrElemAligned] = 1 Indicates that the pointer to the tensor in the variantPack will not be NULL, and will have element alignment. [Ptr16BAligned] = 2 Indicates that the pointer to the tensor in the variantPack will not be NULL, and will have 16 byte alignment.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type FusedOpsPointerPlaceHolder int32
 
 const (
@@ -3225,7 +3249,7 @@ func (e FusedOpsPointerPlaceHolder) String() string {
 //
 // These buffer pointers can be changed in each iteration. Legend For Tables in [FusedOpsVariantParamLabel] For the Attribute [FusedScaleBiasActivationConvBnstats] in [FusedOpsConstParamLabel] Note For the attribute [FusedScaleBiasActivationWgrad] in [FusedOpsVariantParamLabel] Note For the attribute [FusedBnFinalizeStatisticsTraining] in [FusedOpsVariantParamLabel] Note For the attribute [FusedBnFinalizeStatisticsInference] in [FusedOpsVariantParamLabel] Note For the attribute [FusedBnFinalizeStatisticsInference] in [FusedOpsVariantParamLabel] Note.
 //
-// Deprecated: This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
+// Deprecated: Deprecated by NVIDIA. This enumerated type is deprecated and is currently only used by deprecated APIs. Consider using replacements for the deprecated APIs that use this enumerated type.
 type FusedOpsVariantParamLabel int32
 
 const (

@@ -20,13 +20,8 @@ func Example() {
 		EChromaFormat:   nvdec.ChromaFormat420,
 		NBitDepthMinus8: 0,
 	}
-	res, err := nvdec.GetDecoderCaps(&caps)
-	if err != nil {
+	if err := nvdec.GetDecoderCaps(&caps); err != nil {
 		fmt.Println("NVDEC unavailable:", err)
-		return
-	}
-	if res != nvdec.Success {
-		fmt.Println("caps:", res)
 		return
 	}
 	if caps.BIsSupported == 0 {

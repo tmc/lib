@@ -4,13 +4,13 @@ package cudnn
 
 // Close destroys a previously created activation descriptor object.
 //
-// Deprecated: This function is deprecated.
-//
 // If a is zero, Close returns nil. Otherwise Close sets a to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // a is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyActivationDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (a *ActivationDescriptor) Close() error {
 	if *a == 0 {
 		return nil
@@ -24,14 +24,14 @@ func (a *ActivationDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [ActivationDescriptor.Close] instead.
 func (a ActivationDescriptor) Destroy() error { return (&a).Close() }
 
 // Get queries a previously initialized generic activation descriptor object.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetActivationDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (a ActivationDescriptor) Get() (ActivationMode, NanPropagation, float64, error) {
 	return getActivationDescriptor(a)
 }
@@ -45,9 +45,9 @@ func (a ActivationDescriptor) Get() (ActivationMode, NanPropagation, float64, er
 // Errors:
 //   - [ErrBadParam]: mode or reluNanOpt has an invalid enumerant value.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetActivationDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (a ActivationDescriptor) Set(mode ActivationMode, reluNanOpt NanPropagation, coef float64) error {
 	return setActivationDescriptor(a, mode, reluNanOpt, coef)
 }
@@ -61,9 +61,9 @@ func (a ActivationDescriptor) Set(mode ActivationMode, reluNanOpt NanPropagation
 // Errors:
 //   - [ErrBadParam]: The activation descriptor is a NULL pointer.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetActivationDescriptorSwishBeta.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (a ActivationDescriptor) SetSwishBeta(swishBeta float64) error {
 	return setActivationDescriptorSwishBeta(a, swishBeta)
 }
@@ -75,9 +75,9 @@ func (a ActivationDescriptor) SetSwishBeta(swishBeta float64) error {
 // Errors:
 //   - [ErrBadParam]: At least one of activationDesc or swish_beta were NULL.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetActivationDescriptorSwishBeta.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (a ActivationDescriptor) SwishBeta() (float64, error) {
 	return getActivationDescriptorSwishBeta(a)
 }

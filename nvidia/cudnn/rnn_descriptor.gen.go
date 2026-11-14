@@ -39,7 +39,7 @@ func (r *RNNDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [RNNDescriptor.Close] instead.
 func (r RNNDescriptor) Destroy() error { return (&r).Close() }
 
 // Get retrieves RNN network parameters that were configured by [RNNDescriptor.Set].

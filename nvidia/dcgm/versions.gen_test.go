@@ -86,9 +86,11 @@ var versionedStructs = []versionedStruct{
 	{"dcgmMnDiagError_version1", MnDiagErrorVersion1, 1, unsafe.Sizeof(MnDiagError{})},                                                                   // 0x100021c
 	{"dcgmMnDiagHosts_version1", MnDiagHostsVersion1, 1, unsafe.Sizeof(MnDiagHosts{})},                                                                   // 0x1000250
 	{"dcgmMnDiagInfo_version1", MnDiagInfoVersion1, 1, unsafe.Sizeof(MnDiagInfo{})},                                                                      // 0x1000210
-	{"dcgmMnDiagResponse_version1", MnDiagResponseVersion1, 1, unsafe.Sizeof(MnDiagResponse{})},                                                          // 0x1087be0
+	{"dcgmMnDiagResponse_version1", MnDiagResponseVersion1, 1, unsafe.Sizeof(MnDiagResponseV1{})},                                                        // 0x1087be0
+	{"dcgmMnDiagResponse_version2", MnDiagResponseVersion2, 2, unsafe.Sizeof(MnDiagResponseV2{})},                                                        // 0x239d350
 	{"dcgmMnDiagTestAuxData_version1", MnDiagTestAuxDataVersion1, 1, unsafe.Sizeof(MnDiagTestAuxData{})},                                                 // 0x1000804
-	{"dcgmMnDiagTestRun_version1", MnDiagTestRunVersion1, 1, unsafe.Sizeof(MnDiagTestRun{})},                                                             // 0x10011f4
+	{"dcgmMnDiagTestRun_version1", MnDiagTestRunVersion1, 1, unsafe.Sizeof(MnDiagTestRunV1{})},                                                           // 0x10011f4
+	{"dcgmMnDiagTestRun_version2", MnDiagTestRunVersion2, 2, unsafe.Sizeof(MnDiagTestRunV2{})},                                                           // 0x20050f0
 	{"dcgmModuleGetStatuses_version1", ModuleGetStatusesStructVersion1, 1, unsafe.Sizeof(ModuleGetStatusesStruct{})},                                     // 0x1000088
 	{"dcgmModulesReloadable_version1", ModulesReloadableVersion1, 1, unsafe.Sizeof(ModulesReloadable{})},                                                 // 0x1000008
 	{"dcgmNvLinkP2PStatus_version1", NvLinkP2PStatusVersion1, 1, unsafe.Sizeof(NvLinkP2PStatus{})},                                                       // 0x1001088
@@ -96,6 +98,8 @@ var versionedStructs = []versionedStruct{
 	{"dcgmNvLinkStatus_version5", NvLinkStatusVersion5, 5, unsafe.Sizeof(NvLinkStatus{})},                                                                // 0x50042bc
 	{"dcgmPidInfo_version2", PidInfoVersion2, 2, unsafe.Sizeof(PidInfo{})},                                                                               // 0x2004528
 	{"dcgmPolicyCallbackResponse_version2", PolicyCallbackResponseVersion2, 2, unsafe.Sizeof(PolicyCallbackResponse{})},                                  // 0x2000020
+	{"dcgmPolicyInfo_version1", PolicyInfoVersion1, 1, unsafe.Sizeof(PolicyInfo{})},                                                                      // 0x1000258
+	{"dcgmPolicySpec_version1", PolicySpecVersion1, 1, unsafe.Sizeof(PolicySpec{})},                                                                      // 0x1000228
 	{"dcgmPolicyViolation_version1", PolicyViolationVersion1, 1, unsafe.Sizeof(PolicyViolation{})},                                                       // 0x1000010
 	{"dcgmPolicy_version1", PolicyVersion1, 1, unsafe.Sizeof(Policy{})},                                                                                  // 0x1000090
 	{"dcgmProfGetMetricGroups_version3", ProfGetMetricGroupsVersion3, 3, unsafe.Sizeof(ProfGetMetricGroups{})},                                           // 0x3000560
@@ -103,7 +107,8 @@ var versionedStructs = []versionedStruct{
 	{"dcgmRunDiag_version7", RunDiagVersion7, 7, unsafe.Sizeof(RunDiagV7{})},                                                                             // 0x70054d0
 	{"dcgmRunDiag_version8", RunDiagVersion8, 8, unsafe.Sizeof(RunDiagV8{})},                                                                             // 0x801c818
 	{"dcgmRunDiag_version9", RunDiagVersion9, 9, unsafe.Sizeof(RunDiagV9{})},                                                                             // 0x901cfe8
-	{"dcgmRunMnDiag_version1", RunMnDiagVersion1, 1, unsafe.Sizeof(RunMnDiag{})},                                                                         // 0x101e32c
+	{"dcgmRunMnDiag_version1", RunMnDiagVersion1, 1, unsafe.Sizeof(RunMnDiagV1{})},                                                                       // 0x101e32c
+	{"dcgmRunMnDiag_version2", RunMnDiagVersion2, 2, unsafe.Sizeof(RunMnDiagV2{})},                                                                       // 0x203db2c
 	{"dcgmRunningProcess_version1", RunningProcessVersion1, 1, unsafe.Sizeof(RunningProcess{})},                                                          // 0x1000010
 	{"dcgmSettingsSetLoggingSeverity_version1", SettingsSetLoggingSeverityVersion1, 1, unsafe.Sizeof(SettingsSetLoggingSeverityV1{})},                    // 0x1000008
 	{"dcgmSettingsSetLoggingSeverity_version2", SettingsSetLoggingSeverityVersion2, 2, unsafe.Sizeof(SettingsSetLoggingSeverity{})},                      // 0x200000c
@@ -139,7 +144,7 @@ func TestStructVersions(t *testing.T) {
 // being generated takes its stamp with it, and without a count that is a
 // silent loss of surface rather than a test failure.
 func TestStructVersionCoverage(t *testing.T) {
-	const want = 96
+	const want = 101
 	if got := len(versionedStructs); got != want {
 		t.Errorf("versioned structures = %d, want %d", got, want)
 	}

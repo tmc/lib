@@ -37,139 +37,139 @@ var (
 )
 
 // CreateDecoder wraps cuvidCreateDecoder.
-func CreateDecoder(phDecoder *Decoder, pdci *DecodeCreateInfo) (Result, error) {
+func CreateDecoder(phDecoder *Decoder, pdci *DecodeCreateInfo) error {
 	if err := checkLibSym("cuvidCreateDecoder"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCreateDecoder(phDecoder, pdci), nil
+	return Err(fnCreateDecoder(phDecoder, pdci))
 }
 
 // CreateVideoParser wraps cuvidCreateVideoParser.
-func CreateVideoParser(pObj *Parser, pParams *ParserParams) (Result, error) {
+func CreateVideoParser(pObj *Parser, pParams *ParserParams) error {
 	if err := checkLibSym("cuvidCreateVideoParser"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCreateVideoParser(pObj, pParams), nil
+	return Err(fnCreateVideoParser(pObj, pParams))
 }
 
 // CreateVideoSource wraps cuvidCreateVideoSource.
-func CreateVideoSource(pObj *Source, pszFileName unsafe.Pointer, pParams *SourceParams) (Result, error) {
+func CreateVideoSource(pObj *Source, pszFileName unsafe.Pointer, pParams *SourceParams) error {
 	if err := checkLibSym("cuvidCreateVideoSource"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCreateVideoSource(pObj, pszFileName, pParams), nil
+	return Err(fnCreateVideoSource(pObj, pszFileName, pParams))
 }
 
 // CreateVideoSourceW wraps cuvidCreateVideoSourceW.
-func CreateVideoSourceW(pObj *Source, pwszFileName unsafe.Pointer, pParams *SourceParams) (Result, error) {
+func CreateVideoSourceW(pObj *Source, pwszFileName unsafe.Pointer, pParams *SourceParams) error {
 	if err := checkLibSym("cuvidCreateVideoSourceW"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCreateVideoSourceW(pObj, pwszFileName, pParams), nil
+	return Err(fnCreateVideoSourceW(pObj, pwszFileName, pParams))
 }
 
 // CtxLock wraps cuvidCtxLock.
-func CtxLock(lck uintptr, reservedFlags uint32) (Result, error) {
+func CtxLock(lck uintptr, reservedFlags uint32) error {
 	if err := checkLibSym("cuvidCtxLock"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCtxLock(lck, reservedFlags), nil
+	return Err(fnCtxLock(lck, reservedFlags))
 }
 
 // CtxLockCreate wraps cuvidCtxLockCreate.
-func CtxLockCreate(pLock *uintptr, ctx uintptr) (Result, error) {
+func CtxLockCreate(pLock *uintptr, ctx uintptr) error {
 	if err := checkLibSym("cuvidCtxLockCreate"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCtxLockCreate(pLock, ctx), nil
+	return Err(fnCtxLockCreate(pLock, ctx))
 }
 
 // CtxLockDestroy wraps cuvidCtxLockDestroy.
-func CtxLockDestroy(lck uintptr) (Result, error) {
+func CtxLockDestroy(lck uintptr) error {
 	if err := checkLibSym("cuvidCtxLockDestroy"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCtxLockDestroy(lck), nil
+	return Err(fnCtxLockDestroy(lck))
 }
 
 // CtxUnlock wraps cuvidCtxUnlock.
-func CtxUnlock(lck uintptr, reservedFlags uint32) (Result, error) {
+func CtxUnlock(lck uintptr, reservedFlags uint32) error {
 	if err := checkLibSym("cuvidCtxUnlock"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnCtxUnlock(lck, reservedFlags), nil
+	return Err(fnCtxUnlock(lck, reservedFlags))
 }
 
 // DecodePicture wraps cuvidDecodePicture.
-func DecodePicture(hDecoder Decoder, pPicParams *PicParams) (Result, error) {
+func DecodePicture(hDecoder Decoder, pPicParams *PicParams) error {
 	if err := checkLibSym("cuvidDecodePicture"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnDecodePicture(hDecoder, pPicParams), nil
+	return Err(fnDecodePicture(hDecoder, pPicParams))
 }
 
 // DecodePictureAsync wraps cuvidDecodePictureAsync.
-func DecodePictureAsync(hDecoder Decoder, pPicParams *PicParams, strm uintptr) (Result, error) {
+func DecodePictureAsync(hDecoder Decoder, pPicParams *PicParams, strm uintptr) error {
 	if err := checkLibSym("cuvidDecodePictureAsync"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnDecodePictureAsync(hDecoder, pPicParams, strm), nil
+	return Err(fnDecodePictureAsync(hDecoder, pPicParams, strm))
 }
 
 // Destroy wraps cuvidDestroyDecoder.
-func (d Decoder) Destroy() (Result, error) {
+func (d Decoder) Destroy() error {
 	if err := checkLibSym("cuvidDestroyDecoder"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnDestroyDecoder(d), nil
+	return Err(fnDestroyDecoder(d))
 }
 
 // Destroy wraps cuvidDestroyVideoParser.
-func (p Parser) Destroy() (Result, error) {
+func (p Parser) Destroy() error {
 	if err := checkLibSym("cuvidDestroyVideoParser"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnDestroyVideoParser(p), nil
+	return Err(fnDestroyVideoParser(p))
 }
 
 // Destroy wraps cuvidDestroyVideoSource.
-func (s Source) Destroy() (Result, error) {
+func (s Source) Destroy() error {
 	if err := checkLibSym("cuvidDestroyVideoSource"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnDestroyVideoSource(s), nil
+	return Err(fnDestroyVideoSource(s))
 }
 
 // GetDecodeStatus wraps cuvidGetDecodeStatus.
-func GetDecodeStatus(hDecoder Decoder, nPicIdx int32, pDecodeStatus *DecodeStatusInfo) (Result, error) {
+func GetDecodeStatus(hDecoder Decoder, nPicIdx int32, pDecodeStatus *DecodeStatusInfo) error {
 	if err := checkLibSym("cuvidGetDecodeStatus"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnGetDecodeStatus(hDecoder, nPicIdx, pDecodeStatus), nil
+	return Err(fnGetDecodeStatus(hDecoder, nPicIdx, pDecodeStatus))
 }
 
 // GetDecoderCaps wraps cuvidGetDecoderCaps.
-func GetDecoderCaps(pdc *DecodeCaps) (Result, error) {
+func GetDecoderCaps(pdc *DecodeCaps) error {
 	if err := checkLibSym("cuvidGetDecoderCaps"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnGetDecoderCaps(pdc), nil
+	return Err(fnGetDecoderCaps(pdc))
 }
 
 // GetSourceAudioFormat wraps cuvidGetSourceAudioFormat.
-func GetSourceAudioFormat(obj Source, paudfmt *AudioFormat, flags uint32) (Result, error) {
+func GetSourceAudioFormat(obj Source, paudfmt *AudioFormat, flags uint32) error {
 	if err := checkLibSym("cuvidGetSourceAudioFormat"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnGetSourceAudioFormat(obj, paudfmt, flags), nil
+	return Err(fnGetSourceAudioFormat(obj, paudfmt, flags))
 }
 
 // GetSourceVideoFormat wraps cuvidGetSourceVideoFormat.
-func GetSourceVideoFormat(obj Source, pvidfmt *VideoFormat, flags uint32) (Result, error) {
+func GetSourceVideoFormat(obj Source, pvidfmt *VideoFormat, flags uint32) error {
 	if err := checkLibSym("cuvidGetSourceVideoFormat"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnGetSourceVideoFormat(obj, pvidfmt, flags), nil
+	return Err(fnGetSourceVideoFormat(obj, pvidfmt, flags))
 }
 
 // GetVideoSourceState wraps cuvidGetVideoSourceState.
@@ -181,51 +181,51 @@ func GetVideoSourceState(obj Source) (SourceState, error) {
 }
 
 // MapVideoFrame64 wraps cuvidMapVideoFrame64.
-func MapVideoFrame64(hDecoder Decoder, nPicIdx int32, pDevPtr *uint64, pPitch *uint32, pVPP *ProcParams) (Result, error) {
+func MapVideoFrame64(hDecoder Decoder, nPicIdx int32, pDevPtr *uint64, pPitch *uint32, pVPP *ProcParams) error {
 	if err := checkLibSym("cuvidMapVideoFrame64"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnMapVideoFrame64(hDecoder, nPicIdx, pDevPtr, pPitch, pVPP), nil
+	return Err(fnMapVideoFrame64(hDecoder, nPicIdx, pDevPtr, pPitch, pVPP))
 }
 
 // ParseVideoData wraps cuvidParseVideoData.
-func ParseVideoData(obj Parser, pPacket *SourceDataPacket) (Result, error) {
+func ParseVideoData(obj Parser, pPacket *SourceDataPacket) error {
 	if err := checkLibSym("cuvidParseVideoData"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnParseVideoData(obj, pPacket), nil
+	return Err(fnParseVideoData(obj, pPacket))
 }
 
 // ReconfigureDecoder wraps cuvidReconfigureDecoder.
-func ReconfigureDecoder(hDecoder Decoder, pDecReconfigParams *ReconfigureDecoderInfo) (Result, error) {
+func ReconfigureDecoder(hDecoder Decoder, pDecReconfigParams *ReconfigureDecoderInfo) error {
 	if err := checkLibSym("cuvidReconfigureDecoder"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnReconfigureDecoder(hDecoder, pDecReconfigParams), nil
+	return Err(fnReconfigureDecoder(hDecoder, pDecReconfigParams))
 }
 
 // RegisterDecodeSurfaces wraps cuvidRegisterDecodeSurfaces.
-func RegisterDecodeSurfaces(hDecoder Decoder, pDecSurfInfo *RegisterDecodeSurfacesInfo) (Result, error) {
+func RegisterDecodeSurfaces(hDecoder Decoder, pDecSurfInfo *RegisterDecodeSurfacesInfo) error {
 	if err := checkLibSym("cuvidRegisterDecodeSurfaces"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnRegisterDecodeSurfaces(hDecoder, pDecSurfInfo), nil
+	return Err(fnRegisterDecodeSurfaces(hDecoder, pDecSurfInfo))
 }
 
 // SetVideoSourceState wraps cuvidSetVideoSourceState.
-func SetVideoSourceState(obj Source, state SourceState) (Result, error) {
+func SetVideoSourceState(obj Source, state SourceState) error {
 	if err := checkLibSym("cuvidSetVideoSourceState"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnSetVideoSourceState(obj, state), nil
+	return Err(fnSetVideoSourceState(obj, state))
 }
 
 // UnmapVideoFrame64 wraps cuvidUnmapVideoFrame64.
-func UnmapVideoFrame64(hDecoder Decoder, devPtr uint64) (Result, error) {
+func UnmapVideoFrame64(hDecoder Decoder, devPtr uint64) error {
 	if err := checkLibSym("cuvidUnmapVideoFrame64"); err != nil {
-		return Result(0), err
+		return err
 	}
-	return fnUnmapVideoFrame64(hDecoder, devPtr), nil
+	return Err(fnUnmapVideoFrame64(hDecoder, devPtr))
 }
 
 var _ = unsafe.Sizeof(uintptr(0))

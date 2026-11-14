@@ -209,8 +209,8 @@ const (
 	FieldDevPcieRxThroughput FieldID = 201
 	// FieldDevPcieReplayTotal is DCGM_FI_DEV_PCIE_REPLAY_TOTAL.
 	FieldDevPcieReplayTotal FieldID = 202
-	// FieldDevGpuUtilRatio is DCGM_FI_DEV_GPU_UTIL_RATIO.
-	FieldDevGpuUtilRatio FieldID = 203
+	// FieldDevGpuUtil is DCGM_FI_DEV_GPU_UTIL.
+	FieldDevGpuUtil FieldID = 203
 	// FieldDevMemCopyUtil is DCGM_FI_DEV_MEM_COPY_UTIL.
 	FieldDevMemCopyUtil FieldID = 204
 	// FieldDevProcessAccountingStats is DCGM_FI_DEV_PROCESS_ACCOUNTING_STATS.
@@ -367,6 +367,8 @@ const (
 	FieldDevDiagStatus FieldID = 362
 	// FieldDevDiagNcclTestsResult is DCGM_FI_DEV_DIAG_NCCL_TESTS_RESULT.
 	FieldDevDiagNcclTestsResult FieldID = 363
+	// FieldDevDiagCpuSdcResult is DCGM_FI_DEV_DIAG_CPU_SDC_RESULT.
+	FieldDevDiagCpuSdcResult FieldID = 364
 	// FieldDevBankRemapAvailMax is DCGM_FI_DEV_BANK_REMAP_AVAIL_MAX.
 	FieldDevBankRemapAvailMax FieldID = 385
 	// FieldDevBankRemapAvailHigh is DCGM_FI_DEV_BANK_REMAP_AVAIL_HIGH.
@@ -667,8 +669,8 @@ const (
 	FieldDevPlatformModuleId FieldID = 577
 	// FieldDevNvlinkPprmOperRecovery is DCGM_FI_DEV_NVLINK_PPRM_OPER_RECOVERY.
 	FieldDevNvlinkPprmOperRecovery FieldID = 580
-	// FieldDevNvlinkPpcntRecoveryTimeSinceLast is DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_TIME_SINCE_LAST.
-	FieldDevNvlinkPpcntRecoveryTimeSinceLast FieldID = 581
+	// FieldDevNvlinkPpcntRecoverySinceLastSeconds is DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_SINCE_LAST_SECONDS.
+	FieldDevNvlinkPpcntRecoverySinceLastSeconds FieldID = 581
 	// FieldDevNvlinkPpcntRecoveryTimeBetweenLastTwo is DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_TIME_BETWEEN_LAST_TWO.
 	FieldDevNvlinkPpcntRecoveryTimeBetweenLastTwo FieldID = 582
 	// FieldDevNvlinkPpcntRecoverySuccessfulTotal is DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_SUCCESSFUL_TOTAL.
@@ -993,6 +995,364 @@ const (
 	FieldProfNvofaUtil0Ratio FieldID = 1033
 	// FieldProfNvofaUtil1Ratio is DCGM_FI_PROF_NVOFA_UTIL_1_RATIO.
 	FieldProfNvofaUtil1Ratio FieldID = 1034
+	// FieldProfC2CTxAllBytes is DCGM_FI_PROF_C2C_TX_ALL_BYTES.
+	FieldProfC2CTxAllBytes FieldID = 1076
+	// FieldProfC2CTxDataBytes is DCGM_FI_PROF_C2C_TX_DATA_BYTES.
+	FieldProfC2CTxDataBytes FieldID = 1077
+	// FieldProfC2CRxAllBytes is DCGM_FI_PROF_C2C_RX_ALL_BYTES.
+	FieldProfC2CRxAllBytes FieldID = 1078
+	// FieldProfC2CRxDataBytes is DCGM_FI_PROF_C2C_RX_DATA_BYTES.
+	FieldProfC2CRxDataBytes FieldID = 1079
+	// FieldProfHostmemCacheHit is DCGM_FI_PROF_HOSTMEM_CACHE_HIT.
+	FieldProfHostmemCacheHit FieldID = 1080
+	// FieldProfHostmemCacheMiss is DCGM_FI_PROF_HOSTMEM_CACHE_MISS.
+	FieldProfHostmemCacheMiss FieldID = 1081
+	// FieldProfPeermemCacheHit is DCGM_FI_PROF_PEERMEM_CACHE_HIT.
+	FieldProfPeermemCacheHit FieldID = 1082
+	// FieldProfPeermemCacheMiss is DCGM_FI_PROF_PEERMEM_CACHE_MISS.
+	FieldProfPeermemCacheMiss FieldID = 1083
+	// FieldProfSmCyclesElapsedTotal is DCGM_FI_PROF_SM_CYCLES_ELAPSED_TOTAL.
+	FieldProfSmCyclesElapsedTotal FieldID = 1084
+	// FieldProfSmCyclesActiveTotal is DCGM_FI_PROF_SM_CYCLES_ACTIVE_TOTAL.
+	FieldProfSmCyclesActiveTotal FieldID = 1085
+	// FieldProfMmaCyclesActiveTotal is DCGM_FI_PROF_MMA_CYCLES_ACTIVE_TOTAL.
+	FieldProfMmaCyclesActiveTotal FieldID = 1086
+	// FieldProfDmmaCyclesActiveTotal is DCGM_FI_PROF_DMMA_CYCLES_ACTIVE_TOTAL.
+	FieldProfDmmaCyclesActiveTotal FieldID = 1087
+	// FieldProfHmmaCyclesActiveTotal is DCGM_FI_PROF_HMMA_CYCLES_ACTIVE_TOTAL.
+	FieldProfHmmaCyclesActiveTotal FieldID = 1088
+	// FieldProfImmaCyclesActiveTotal is DCGM_FI_PROF_IMMA_CYCLES_ACTIVE_TOTAL.
+	FieldProfImmaCyclesActiveTotal FieldID = 1089
+	// FieldProfDfmaCyclesActiveTotal is DCGM_FI_PROF_DFMA_CYCLES_ACTIVE_TOTAL.
+	FieldProfDfmaCyclesActiveTotal FieldID = 1090
+	// FieldProfPcieTxBytesTotal is DCGM_FI_PROF_PCIE_TX_BYTES_TOTAL.
+	FieldProfPcieTxBytesTotal FieldID = 1091
+	// FieldProfPcieRxBytesTotal is DCGM_FI_PROF_PCIE_RX_BYTES_TOTAL.
+	FieldProfPcieRxBytesTotal FieldID = 1092
+	// FieldProfIntCyclesActiveTotal is DCGM_FI_PROF_INT_CYCLES_ACTIVE_TOTAL.
+	FieldProfIntCyclesActiveTotal FieldID = 1093
+	// FieldProfFP64CyclesActiveTotal is DCGM_FI_PROF_FP64_CYCLES_ACTIVE_TOTAL.
+	FieldProfFP64CyclesActiveTotal FieldID = 1094
+	// FieldProfFP32CyclesActiveTotal is DCGM_FI_PROF_FP32_CYCLES_ACTIVE_TOTAL.
+	FieldProfFP32CyclesActiveTotal FieldID = 1095
+	// FieldProfFP16CyclesActiveTotal is DCGM_FI_PROF_FP16_CYCLES_ACTIVE_TOTAL.
+	FieldProfFP16CyclesActiveTotal FieldID = 1096
+	// FieldDevCpuUtilRatio is DCGM_FI_DEV_CPU_UTIL_RATIO.
+	FieldDevCpuUtilRatio FieldID = 1100
+	// FieldDevCpuUtilUserRatio is DCGM_FI_DEV_CPU_UTIL_USER_RATIO.
+	FieldDevCpuUtilUserRatio FieldID = 1101
+	// FieldDevCpuUtilNiceRatio is DCGM_FI_DEV_CPU_UTIL_NICE_RATIO.
+	FieldDevCpuUtilNiceRatio FieldID = 1102
+	// FieldDevCpuUtilSysRatio is DCGM_FI_DEV_CPU_UTIL_SYS_RATIO.
+	FieldDevCpuUtilSysRatio FieldID = 1103
+	// FieldDevCpuUtilIrqRatio is DCGM_FI_DEV_CPU_UTIL_IRQ_RATIO.
+	FieldDevCpuUtilIrqRatio FieldID = 1104
+	// FieldDevCpuTempCelsius is DCGM_FI_DEV_CPU_TEMP_CELSIUS.
+	FieldDevCpuTempCelsius FieldID = 1110
+	// FieldDevCpuTempWarningCelsius is DCGM_FI_DEV_CPU_TEMP_WARNING_CELSIUS.
+	FieldDevCpuTempWarningCelsius FieldID = 1111
+	// FieldDevCpuTempCriticalCelsius is DCGM_FI_DEV_CPU_TEMP_CRITICAL_CELSIUS.
+	FieldDevCpuTempCriticalCelsius FieldID = 1112
+	// FieldDevCpuClockCurrent is DCGM_FI_DEV_CPU_CLOCK_CURRENT.
+	FieldDevCpuClockCurrent FieldID = 1120
+	// FieldDevCpuPowerWatts is DCGM_FI_DEV_CPU_POWER_WATTS.
+	FieldDevCpuPowerWatts FieldID = 1130
+	// FieldDevCpuPowerLimitWatts is DCGM_FI_DEV_CPU_POWER_LIMIT_WATTS.
+	FieldDevCpuPowerLimitWatts FieldID = 1131
+	// FieldDevSysioPowerWatts is DCGM_FI_DEV_SYSIO_POWER_WATTS.
+	FieldDevSysioPowerWatts FieldID = 1132
+	// FieldDevModulePowerWatts is DCGM_FI_DEV_MODULE_POWER_WATTS.
+	FieldDevModulePowerWatts FieldID = 1133
+	// FieldDevCpuVendor is DCGM_FI_DEV_CPU_VENDOR.
+	FieldDevCpuVendor FieldID = 1140
+	// FieldDevCpuModel is DCGM_FI_DEV_CPU_MODEL.
+	FieldDevCpuModel FieldID = 1141
+	// FieldDevNvlinkTxPacketTotal is DCGM_FI_DEV_NVLINK_TX_PACKET_TOTAL.
+	FieldDevNvlinkTxPacketTotal FieldID = 1200
+	// FieldDevNvlinkTxBytesTotal is DCGM_FI_DEV_NVLINK_TX_BYTES_TOTAL.
+	FieldDevNvlinkTxBytesTotal FieldID = 1201
+	// FieldDevNvlinkRxPacketTotal is DCGM_FI_DEV_NVLINK_RX_PACKET_TOTAL.
+	FieldDevNvlinkRxPacketTotal FieldID = 1202
+	// FieldDevNvlinkRxBytesTotal is DCGM_FI_DEV_NVLINK_RX_BYTES_TOTAL.
+	FieldDevNvlinkRxBytesTotal FieldID = 1203
+	// FieldDevNvlinkRxPacketMalformedTotal is DCGM_FI_DEV_NVLINK_RX_PACKET_MALFORMED_TOTAL.
+	FieldDevNvlinkRxPacketMalformedTotal FieldID = 1204
+	// FieldDevNvlinkRxPacketDroppedTotal is DCGM_FI_DEV_NVLINK_RX_PACKET_DROPPED_TOTAL.
+	FieldDevNvlinkRxPacketDroppedTotal FieldID = 1205
+	// FieldDevNvlinkRxErrorTotal is DCGM_FI_DEV_NVLINK_RX_ERROR_TOTAL.
+	FieldDevNvlinkRxErrorTotal FieldID = 1206
+	// FieldDevNvlinkRxRemoteErrorTotal is DCGM_FI_DEV_NVLINK_RX_REMOTE_ERROR_TOTAL.
+	FieldDevNvlinkRxRemoteErrorTotal FieldID = 1207
+	// FieldDevNvlinkRxGeneralErrorTotal is DCGM_FI_DEV_NVLINK_RX_GENERAL_ERROR_TOTAL.
+	FieldDevNvlinkRxGeneralErrorTotal FieldID = 1208
+	// FieldDevNvlinkIntegrityErrorTotal is DCGM_FI_DEV_NVLINK_INTEGRITY_ERROR_TOTAL.
+	FieldDevNvlinkIntegrityErrorTotal FieldID = 1209
+	// FieldDevNvlinkTxDiscardTotal is DCGM_FI_DEV_NVLINK_TX_DISCARD_TOTAL.
+	FieldDevNvlinkTxDiscardTotal FieldID = 1210
+	// FieldDevNvlinkRecoverySuccessfulTotal is DCGM_FI_DEV_NVLINK_RECOVERY_SUCCESSFUL_TOTAL.
+	FieldDevNvlinkRecoverySuccessfulTotal FieldID = 1211
+	// FieldDevNvlinkRecoveryFailedTotal is DCGM_FI_DEV_NVLINK_RECOVERY_FAILED_TOTAL.
+	FieldDevNvlinkRecoveryFailedTotal FieldID = 1212
+	// FieldDevNvlinkRecoveryEventTotal is DCGM_FI_DEV_NVLINK_RECOVERY_EVENT_TOTAL.
+	FieldDevNvlinkRecoveryEventTotal FieldID = 1213
+	// FieldDevNvlinkRxSymbolErrorTotal is DCGM_FI_DEV_NVLINK_RX_SYMBOL_ERROR_TOTAL.
+	FieldDevNvlinkRxSymbolErrorTotal FieldID = 1214
+	// FieldDevNvlinkSymbolBerRaw is DCGM_FI_DEV_NVLINK_SYMBOL_BER_RAW.
+	FieldDevNvlinkSymbolBerRaw FieldID = 1215
+	// FieldDevNvlinkSymbolBerRatio is DCGM_FI_DEV_NVLINK_SYMBOL_BER_RATIO.
+	FieldDevNvlinkSymbolBerRatio FieldID = 1216
+	// FieldDevNvlinkEffectiveBerRaw is DCGM_FI_DEV_NVLINK_EFFECTIVE_BER_RAW.
+	FieldDevNvlinkEffectiveBerRaw FieldID = 1217
+	// FieldDevNvlinkEffectiveBerRatio is DCGM_FI_DEV_NVLINK_EFFECTIVE_BER_RATIO.
+	FieldDevNvlinkEffectiveBerRatio FieldID = 1218
+	// FieldDevNvlinkEffectiveErrorTotal is DCGM_FI_DEV_NVLINK_EFFECTIVE_ERROR_TOTAL.
+	FieldDevNvlinkEffectiveErrorTotal FieldID = 1219
+	// FieldDevNvlinkEccErrorTotal is DCGM_FI_DEV_NVLINK_ECC_ERROR_TOTAL.
+	FieldDevNvlinkEccErrorTotal FieldID = 1220
+	// FieldDevFirstConnectxFieldId is DCGM_FI_DEV_FIRST_CONNECTX_FIELD_ID.
+	FieldDevFirstConnectxFieldId FieldID = 1300
+	// FieldDevConnectxHealth is DCGM_FI_DEV_CONNECTX_HEALTH.
+	FieldDevConnectxHealth FieldID = 1300
+	// FieldDevConnectxActivePcieLinkWidth is DCGM_FI_DEV_CONNECTX_ACTIVE_PCIE_LINK_WIDTH.
+	FieldDevConnectxActivePcieLinkWidth FieldID = 1301
+	// FieldDevConnectxActivePcieLinkSpeed is DCGM_FI_DEV_CONNECTX_ACTIVE_PCIE_LINK_SPEED.
+	FieldDevConnectxActivePcieLinkSpeed FieldID = 1302
+	// FieldDevConnectxExpectPcieLinkWidth is DCGM_FI_DEV_CONNECTX_EXPECT_PCIE_LINK_WIDTH.
+	FieldDevConnectxExpectPcieLinkWidth FieldID = 1303
+	// FieldDevConnectxExpectPcieLinkSpeed is DCGM_FI_DEV_CONNECTX_EXPECT_PCIE_LINK_SPEED.
+	FieldDevConnectxExpectPcieLinkSpeed FieldID = 1304
+	// FieldDevConnectxCorrectableErrorStatus is DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERROR_STATUS.
+	FieldDevConnectxCorrectableErrorStatus FieldID = 1305
+	// FieldDevConnectxCorrectableErrorMask is DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERROR_MASK.
+	FieldDevConnectxCorrectableErrorMask FieldID = 1306
+	// FieldDevConnectxUncorrectableErrorStatus is DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_STATUS.
+	FieldDevConnectxUncorrectableErrorStatus FieldID = 1307
+	// FieldDevConnectxUncorrectableErrorMask is DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_MASK.
+	FieldDevConnectxUncorrectableErrorMask FieldID = 1308
+	// FieldDevConnectxUncorrectableErrorSeverity is DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_SEVERITY.
+	FieldDevConnectxUncorrectableErrorSeverity FieldID = 1309
+	// FieldDevConnectxTempCelsius is DCGM_FI_DEV_CONNECTX_TEMP_CELSIUS.
+	FieldDevConnectxTempCelsius FieldID = 1310
+	// FieldDevLastConnectxFieldId is DCGM_FI_DEV_LAST_CONNECTX_FIELD_ID.
+	FieldDevLastConnectxFieldId FieldID = 1399
+	// FieldDevC2CLinkErrorTotal is DCGM_FI_DEV_C2C_LINK_ERROR_TOTAL.
+	FieldDevC2CLinkErrorTotal FieldID = 1400
+	// FieldDevC2CLinkReplayErrorTotal is DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_TOTAL.
+	FieldDevC2CLinkReplayErrorTotal FieldID = 1401
+	// FieldDevC2CLinkReplayErrorB2BTotal is DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_B2B_TOTAL.
+	FieldDevC2CLinkReplayErrorB2BTotal FieldID = 1402
+	// FieldDevC2CLinkPowerStatus is DCGM_FI_DEV_C2C_LINK_POWER_STATUS.
+	FieldDevC2CLinkPowerStatus FieldID = 1403
+	// FieldDevNvlinkFecHistory0Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_0_TOTAL.
+	FieldDevNvlinkFecHistory0Total FieldID = 1404
+	// FieldDevNvlinkFecHistory1Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_1_TOTAL.
+	FieldDevNvlinkFecHistory1Total FieldID = 1405
+	// FieldDevNvlinkFecHistory2Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_2_TOTAL.
+	FieldDevNvlinkFecHistory2Total FieldID = 1406
+	// FieldDevNvlinkFecHistory3Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_3_TOTAL.
+	FieldDevNvlinkFecHistory3Total FieldID = 1407
+	// FieldDevNvlinkFecHistory4Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_4_TOTAL.
+	FieldDevNvlinkFecHistory4Total FieldID = 1408
+	// FieldDevNvlinkFecHistory5Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_5_TOTAL.
+	FieldDevNvlinkFecHistory5Total FieldID = 1409
+	// FieldDevNvlinkFecHistory6Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_6_TOTAL.
+	FieldDevNvlinkFecHistory6Total FieldID = 1410
+	// FieldDevNvlinkFecHistory7Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_7_TOTAL.
+	FieldDevNvlinkFecHistory7Total FieldID = 1411
+	// FieldDevNvlinkFecHistory8Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_8_TOTAL.
+	FieldDevNvlinkFecHistory8Total FieldID = 1412
+	// FieldDevNvlinkFecHistory9Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_9_TOTAL.
+	FieldDevNvlinkFecHistory9Total FieldID = 1413
+	// FieldDevNvlinkFecHistory10Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_10_TOTAL.
+	FieldDevNvlinkFecHistory10Total FieldID = 1414
+	// FieldDevNvlinkFecHistory11Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_11_TOTAL.
+	FieldDevNvlinkFecHistory11Total FieldID = 1415
+	// FieldDevNvlinkFecHistory12Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_12_TOTAL.
+	FieldDevNvlinkFecHistory12Total FieldID = 1416
+	// FieldDevNvlinkFecHistory13Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_13_TOTAL.
+	FieldDevNvlinkFecHistory13Total FieldID = 1417
+	// FieldDevNvlinkFecHistory14Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_14_TOTAL.
+	FieldDevNvlinkFecHistory14Total FieldID = 1418
+	// FieldDevNvlinkFecHistory15Total is DCGM_FI_DEV_NVLINK_FEC_HISTORY_15_TOTAL.
+	FieldDevNvlinkFecHistory15Total FieldID = 1419
+	// FieldDevClocksEventReasonSwPowerCapNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_SW_POWER_CAP_NS.
+	FieldDevClocksEventReasonSwPowerCapNs FieldID = 1420
+	// FieldDevClocksEventReasonSyncBoostNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_SYNC_BOOST_NS.
+	FieldDevClocksEventReasonSyncBoostNs FieldID = 1421
+	// FieldDevClocksEventReasonSwThermSlowdownNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_SW_THERM_SLOWDOWN_NS.
+	FieldDevClocksEventReasonSwThermSlowdownNs FieldID = 1422
+	// FieldDevClocksEventReasonHwThermSlowdownNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_HW_THERM_SLOWDOWN_NS.
+	FieldDevClocksEventReasonHwThermSlowdownNs FieldID = 1423
+	// FieldDevClocksEventReasonHwPowerBrakeSlowdownNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_HW_POWER_BRAKE_SLOWDOWN_NS.
+	FieldDevClocksEventReasonHwPowerBrakeSlowdownNs FieldID = 1424
+	// FieldDevPwrSmoothingEnabled is DCGM_FI_DEV_PWR_SMOOTHING_ENABLED.
+	FieldDevPwrSmoothingEnabled FieldID = 1425
+	// FieldDevPwrSmoothingPrivLvl is DCGM_FI_DEV_PWR_SMOOTHING_PRIV_LVL.
+	FieldDevPwrSmoothingPrivLvl FieldID = 1426
+	// FieldDevPwrSmoothingImmRampDownEnabled is DCGM_FI_DEV_PWR_SMOOTHING_IMM_RAMP_DOWN_ENABLED.
+	FieldDevPwrSmoothingImmRampDownEnabled FieldID = 1427
+	// FieldDevPwrSmoothingAppliedTmpCeilWatts is DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_CEIL_WATTS.
+	FieldDevPwrSmoothingAppliedTmpCeilWatts FieldID = 1428
+	// FieldDevPwrSmoothingAppliedTmpFloorWatts is DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_FLOOR_WATTS.
+	FieldDevPwrSmoothingAppliedTmpFloorWatts FieldID = 1429
+	// FieldDevPwrSmoothingMaxPercentTmpFloorSetting is DCGM_FI_DEV_PWR_SMOOTHING_MAX_PERCENT_TMP_FLOOR_SETTING.
+	FieldDevPwrSmoothingMaxPercentTmpFloorSetting FieldID = 1430
+	// FieldDevPwrSmoothingMinPercentTmpFloorSetting is DCGM_FI_DEV_PWR_SMOOTHING_MIN_PERCENT_TMP_FLOOR_SETTING.
+	FieldDevPwrSmoothingMinPercentTmpFloorSetting FieldID = 1431
+	// FieldDevPwrSmoothingHwCircuitryPercentLifetimeRemaining is DCGM_FI_DEV_PWR_SMOOTHING_HW_CIRCUITRY_PERCENT_LIFETIME_REMAINING.
+	FieldDevPwrSmoothingHwCircuitryPercentLifetimeRemaining FieldID = 1432
+	// FieldDevPwrSmoothingMaxPresetProfiles is DCGM_FI_DEV_PWR_SMOOTHING_MAX_PRESET_PROFILES.
+	FieldDevPwrSmoothingMaxPresetProfiles FieldID = 1433
+	// FieldDevPwrSmoothingProfilePercentTmpFloor is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_PERCENT_TMP_FLOOR.
+	FieldDevPwrSmoothingProfilePercentTmpFloor FieldID = 1434
+	// FieldDevPwrSmoothingProfileRampUpRate is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_UP_RATE.
+	FieldDevPwrSmoothingProfileRampUpRate FieldID = 1435
+	// FieldDevPwrSmoothingProfileRampDownRate is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_DOWN_RATE.
+	FieldDevPwrSmoothingProfileRampDownRate FieldID = 1436
+	// FieldDevPwrSmoothingProfileRampDownHystVal is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_DOWN_HYST_VAL.
+	FieldDevPwrSmoothingProfileRampDownHystVal FieldID = 1437
+	// FieldDevPwrSmoothingActivePresetProfile is DCGM_FI_DEV_PWR_SMOOTHING_ACTIVE_PRESET_PROFILE.
+	FieldDevPwrSmoothingActivePresetProfile FieldID = 1438
+	// FieldDevPwrSmoothingAdminOverridePercentTmpFloor is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_PERCENT_TMP_FLOOR.
+	FieldDevPwrSmoothingAdminOverridePercentTmpFloor FieldID = 1439
+	// FieldDevPwrSmoothingAdminOverrideRampUpRate is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_UP_RATE.
+	FieldDevPwrSmoothingAdminOverrideRampUpRate FieldID = 1440
+	// FieldDevPwrSmoothingAdminOverrideRampDownRate is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_RATE.
+	FieldDevPwrSmoothingAdminOverrideRampDownRate FieldID = 1441
+	// FieldDevPwrSmoothingAdminOverrideRampDownHystVal is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_HYST_VAL.
+	FieldDevPwrSmoothingAdminOverrideRampDownHystVal FieldID = 1442
+	// FieldDevPcieCorrectableErrorTotal is DCGM_FI_DEV_PCIE_CORRECTABLE_ERROR_TOTAL.
+	FieldDevPcieCorrectableErrorTotal FieldID = 1501
+	// FieldImexDomainStatus is DCGM_FI_IMEX_DOMAIN_STATUS.
+	FieldImexDomainStatus FieldID = 1502
+	// FieldImexDaemonStatus is DCGM_FI_IMEX_DAEMON_STATUS.
+	FieldImexDaemonStatus FieldID = 1503
+	// FieldDevMemoryUnrepairable is DCGM_FI_DEV_MEMORY_UNREPAIRABLE.
+	FieldDevMemoryUnrepairable FieldID = 1507
+	// FieldDevNvlinkLinkStatus is DCGM_FI_DEV_NVLINK_LINK_STATUS.
+	FieldDevNvlinkLinkStatus FieldID = 1508
+	// FieldDevNvlinkPpcntIbpcTxWaitTotal is DCGM_FI_DEV_NVLINK_PPCNT_IBPC_TX_WAIT_TOTAL.
+	FieldDevNvlinkPpcntIbpcTxWaitTotal FieldID = 1509
+	// FieldDevGpuRecoveryAction is DCGM_FI_DEV_GPU_RECOVERY_ACTION.
+	FieldDevGpuRecoveryAction FieldID = 1523
+	// FieldDevNvswitchFirmwareVersion is DCGM_FI_DEV_NVSWITCH_FIRMWARE_VERSION.
+	FieldDevNvswitchFirmwareVersion FieldID = 1524
+	// FieldDevNvlinkCrcFlitErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_PER_LINK_TOTAL.
+	FieldDevNvlinkCrcFlitErrorPerLinkTotal FieldID = 1525
+	// FieldDevNvlinkCrcDataErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_CRC_DATA_ERROR_PER_LINK_TOTAL.
+	FieldDevNvlinkCrcDataErrorPerLinkTotal FieldID = 1526
+	// FieldDevNvlinkReplayErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_REPLAY_ERROR_PER_LINK_TOTAL.
+	FieldDevNvlinkReplayErrorPerLinkTotal FieldID = 1527
+	// FieldDevNvlinkRecoveryErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_RECOVERY_ERROR_PER_LINK_TOTAL.
+	FieldDevNvlinkRecoveryErrorPerLinkTotal FieldID = 1528
+	// FieldDevNvlinkThroughputPerLink is DCGM_FI_DEV_NVLINK_THROUGHPUT_PER_LINK.
+	FieldDevNvlinkThroughputPerLink FieldID = 1529
+	// FieldDevNvlinkTxThroughputPerLink is DCGM_FI_DEV_NVLINK_TX_THROUGHPUT_PER_LINK.
+	FieldDevNvlinkTxThroughputPerLink FieldID = 1530
+	// FieldDevNvlinkRxThroughputPerLink is DCGM_FI_DEV_NVLINK_RX_THROUGHPUT_PER_LINK.
+	FieldDevNvlinkRxThroughputPerLink FieldID = 1531
+	// FieldDevBAR1CapacityBytes is DCGM_FI_DEV_BAR1_CAPACITY_BYTES.
+	FieldDevBAR1CapacityBytes FieldID = 1600
+	// FieldDevBAR1UsedBytes is DCGM_FI_DEV_BAR1_USED_BYTES.
+	FieldDevBAR1UsedBytes FieldID = 1601
+	// FieldDevBAR1FreeBytes is DCGM_FI_DEV_BAR1_FREE_BYTES.
+	FieldDevBAR1FreeBytes FieldID = 1602
+	// FieldDevSmClockHertz is DCGM_FI_DEV_SM_CLOCK_HERTZ.
+	FieldDevSmClockHertz FieldID = 1603
+	// FieldDevMemoryClockHertz is DCGM_FI_DEV_MEMORY_CLOCK_HERTZ.
+	FieldDevMemoryClockHertz FieldID = 1604
+	// FieldDevVideoClockHertz is DCGM_FI_DEV_VIDEO_CLOCK_HERTZ.
+	FieldDevVideoClockHertz FieldID = 1605
+	// FieldDevSmAppClockHertz is DCGM_FI_DEV_SM_APP_CLOCK_HERTZ.
+	FieldDevSmAppClockHertz FieldID = 1606
+	// FieldDevMemoryAppClockHertz is DCGM_FI_DEV_MEMORY_APP_CLOCK_HERTZ.
+	FieldDevMemoryAppClockHertz FieldID = 1607
+	// FieldDevSmMaxClockHertz is DCGM_FI_DEV_SM_MAX_CLOCK_HERTZ.
+	FieldDevSmMaxClockHertz FieldID = 1608
+	// FieldDevMemoryMaxClockHertz is DCGM_FI_DEV_MEMORY_MAX_CLOCK_HERTZ.
+	FieldDevMemoryMaxClockHertz FieldID = 1609
+	// FieldDevVideoMaxClockHertz is DCGM_FI_DEV_VIDEO_MAX_CLOCK_HERTZ.
+	FieldDevVideoMaxClockHertz FieldID = 1610
+	// FieldDevGpuEnergyJoulesTotal is DCGM_FI_DEV_GPU_ENERGY_JOULES_TOTAL.
+	FieldDevGpuEnergyJoulesTotal FieldID = 1611
+	// FieldDevFanSpeedRatio is DCGM_FI_DEV_FAN_SPEED_RATIO.
+	FieldDevFanSpeedRatio FieldID = 1612
+	// FieldDevGpuUtilRatio is DCGM_FI_DEV_GPU_UTIL_RATIO.
+	FieldDevGpuUtilRatio FieldID = 1613
+	// FieldDevMemoryUtilRatio is DCGM_FI_DEV_MEMORY_UTIL_RATIO.
+	FieldDevMemoryUtilRatio FieldID = 1614
+	// FieldDevEncUtilRatio is DCGM_FI_DEV_ENC_UTIL_RATIO.
+	FieldDevEncUtilRatio FieldID = 1615
+	// FieldDevDecUtilRatio is DCGM_FI_DEV_DEC_UTIL_RATIO.
+	FieldDevDecUtilRatio FieldID = 1616
+	// FieldDevGpuPowerThrottleSecondsTotal is DCGM_FI_DEV_GPU_POWER_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuPowerThrottleSecondsTotal FieldID = 1617
+	// FieldDevGpuThermalThrottleSecondsTotal is DCGM_FI_DEV_GPU_THERMAL_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuThermalThrottleSecondsTotal FieldID = 1618
+	// FieldDevGpuSyncBoostThrottleSecondsTotal is DCGM_FI_DEV_GPU_SYNC_BOOST_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuSyncBoostThrottleSecondsTotal FieldID = 1619
+	// FieldDevGpuLimitThrottleSecondsTotal is DCGM_FI_DEV_GPU_LIMIT_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuLimitThrottleSecondsTotal FieldID = 1620
+	// FieldDevGpuLowUtilThrottleSecondsTotal is DCGM_FI_DEV_GPU_LOW_UTIL_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuLowUtilThrottleSecondsTotal FieldID = 1621
+	// FieldDevGpuReliabilityThrottleSecondsTotal is DCGM_FI_DEV_GPU_RELIABILITY_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuReliabilityThrottleSecondsTotal FieldID = 1622
+	// FieldDevGpuAppThrottleSecondsTotal is DCGM_FI_DEV_GPU_APP_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuAppThrottleSecondsTotal FieldID = 1623
+	// FieldDevGpuBaseThrottleSecondsTotal is DCGM_FI_DEV_GPU_BASE_THROTTLE_SECONDS_TOTAL.
+	FieldDevGpuBaseThrottleSecondsTotal FieldID = 1624
+	// FieldDevFbCapacityBytes is DCGM_FI_DEV_FB_CAPACITY_BYTES.
+	FieldDevFbCapacityBytes FieldID = 1625
+	// FieldDevFbFreeBytes is DCGM_FI_DEV_FB_FREE_BYTES.
+	FieldDevFbFreeBytes FieldID = 1626
+	// FieldDevFbUsedBytes is DCGM_FI_DEV_FB_USED_BYTES.
+	FieldDevFbUsedBytes FieldID = 1627
+	// FieldDevFbReservedBytes is DCGM_FI_DEV_FB_RESERVED_BYTES.
+	FieldDevFbReservedBytes FieldID = 1628
+	// FieldDevC2CMaxBandwidthBytesPerSecond is DCGM_FI_DEV_C2C_MAX_BANDWIDTH_BYTES_PER_SECOND.
+	FieldDevC2CMaxBandwidthBytesPerSecond FieldID = 1629
+	// FieldDevNvlinkThroughputL0BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L0_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL0BytesPerSecond FieldID = 1630
+	// FieldDevNvlinkThroughputL1BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L1_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL1BytesPerSecond FieldID = 1631
+	// FieldDevNvlinkThroughputL2BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L2_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL2BytesPerSecond FieldID = 1632
+	// FieldDevNvlinkThroughputL3BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L3_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL3BytesPerSecond FieldID = 1633
+	// FieldDevNvlinkThroughputL4BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L4_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL4BytesPerSecond FieldID = 1634
+	// FieldDevNvlinkThroughputL5BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L5_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL5BytesPerSecond FieldID = 1635
+	// FieldDevNvlinkThroughputL6BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L6_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL6BytesPerSecond FieldID = 1636
+	// FieldDevNvlinkThroughputL7BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L7_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL7BytesPerSecond FieldID = 1637
+	// FieldDevNvlinkThroughputL8BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L8_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL8BytesPerSecond FieldID = 1638
+	// FieldDevNvlinkThroughputL9BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L9_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL9BytesPerSecond FieldID = 1639
+	// FieldDevNvlinkThroughputL10BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L10_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL10BytesPerSecond FieldID = 1640
+	// FieldDevNvlinkThroughputL11BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L11_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL11BytesPerSecond FieldID = 1641
+	// FieldDevNvlinkThroughputL12BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L12_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL12BytesPerSecond FieldID = 1642
+	// FieldDevNvlinkThroughputL13BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L13_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL13BytesPerSecond FieldID = 1643
+	// FieldDevNvlinkThroughputL14BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L14_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL14BytesPerSecond FieldID = 1644
+	// FieldDevNvlinkThroughputL15BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L15_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL15BytesPerSecond FieldID = 1645
+	// FieldDevNvlinkThroughputL16BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L16_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL16BytesPerSecond FieldID = 1646
+	// FieldDevNvlinkThroughputL17BytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_L17_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputL17BytesPerSecond FieldID = 1647
+	// FieldDevNvlinkThroughputBytesPerSecond is DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND.
+	FieldDevNvlinkThroughputBytesPerSecond FieldID = 1648
+	// FieldDevVgpuFbUsedBytes is DCGM_FI_DEV_VGPU_FB_USED_BYTES.
+	FieldDevVgpuFbUsedBytes FieldID = 1649
+	// FieldDevNvlinkPpcntRecoveryLastGapSeconds is DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_LAST_GAP_SECONDS.
+	FieldDevNvlinkPpcntRecoveryLastGapSeconds FieldID = 1650
 	// FieldProfNvlinkL0TxBytes is DCGM_FI_PROF_NVLINK_L0_TX_BYTES.
 	FieldProfNvlinkL0TxBytes FieldID = 1040
 	// FieldProfNvlinkL0RxBytes is DCGM_FI_PROF_NVLINK_L0_RX_BYTES.
@@ -1065,262 +1425,6 @@ const (
 	FieldProfNvlinkL17TxBytes FieldID = 1074
 	// FieldProfNvlinkL17RxBytes is DCGM_FI_PROF_NVLINK_L17_RX_BYTES.
 	FieldProfNvlinkL17RxBytes FieldID = 1075
-	// FieldProfC2CTxAllBytes is DCGM_FI_PROF_C2C_TX_ALL_BYTES.
-	FieldProfC2CTxAllBytes FieldID = 1076
-	// FieldProfC2CTxDataBytes is DCGM_FI_PROF_C2C_TX_DATA_BYTES.
-	FieldProfC2CTxDataBytes FieldID = 1077
-	// FieldProfC2CRxAllBytes is DCGM_FI_PROF_C2C_RX_ALL_BYTES.
-	FieldProfC2CRxAllBytes FieldID = 1078
-	// FieldProfC2CRxDataBytes is DCGM_FI_PROF_C2C_RX_DATA_BYTES.
-	FieldProfC2CRxDataBytes FieldID = 1079
-	// FieldProfHostmemCacheHit is DCGM_FI_PROF_HOSTMEM_CACHE_HIT.
-	FieldProfHostmemCacheHit FieldID = 1080
-	// FieldProfHostmemCacheMiss is DCGM_FI_PROF_HOSTMEM_CACHE_MISS.
-	FieldProfHostmemCacheMiss FieldID = 1081
-	// FieldProfPeermemCacheHit is DCGM_FI_PROF_PEERMEM_CACHE_HIT.
-	FieldProfPeermemCacheHit FieldID = 1082
-	// FieldProfPeermemCacheMiss is DCGM_FI_PROF_PEERMEM_CACHE_MISS.
-	FieldProfPeermemCacheMiss FieldID = 1083
-	// FieldProfSmCyclesElapsedTotal is DCGM_FI_PROF_SM_CYCLES_ELAPSED_TOTAL.
-	FieldProfSmCyclesElapsedTotal FieldID = 1084
-	// FieldProfSmCyclesActiveTotal is DCGM_FI_PROF_SM_CYCLES_ACTIVE_TOTAL.
-	FieldProfSmCyclesActiveTotal FieldID = 1085
-	// FieldProfMmaCyclesActiveTotal is DCGM_FI_PROF_MMA_CYCLES_ACTIVE_TOTAL.
-	FieldProfMmaCyclesActiveTotal FieldID = 1086
-	// FieldProfDmmaCyclesActiveTotal is DCGM_FI_PROF_DMMA_CYCLES_ACTIVE_TOTAL.
-	FieldProfDmmaCyclesActiveTotal FieldID = 1087
-	// FieldProfHmmaCyclesActiveTotal is DCGM_FI_PROF_HMMA_CYCLES_ACTIVE_TOTAL.
-	FieldProfHmmaCyclesActiveTotal FieldID = 1088
-	// FieldProfImmaCyclesActiveTotal is DCGM_FI_PROF_IMMA_CYCLES_ACTIVE_TOTAL.
-	FieldProfImmaCyclesActiveTotal FieldID = 1089
-	// FieldProfDfmaCyclesActiveTotal is DCGM_FI_PROF_DFMA_CYCLES_ACTIVE_TOTAL.
-	FieldProfDfmaCyclesActiveTotal FieldID = 1090
-	// FieldProfPcieTxBytesTotal is DCGM_FI_PROF_PCIE_TX_BYTES_TOTAL.
-	FieldProfPcieTxBytesTotal FieldID = 1091
-	// FieldProfPcieRxBytesTotal is DCGM_FI_PROF_PCIE_RX_BYTES_TOTAL.
-	FieldProfPcieRxBytesTotal FieldID = 1092
-	// FieldProfIntCyclesActiveTotal is DCGM_FI_PROF_INT_CYCLES_ACTIVE_TOTAL.
-	FieldProfIntCyclesActiveTotal FieldID = 1093
-	// FieldProfFP64CyclesActiveTotal is DCGM_FI_PROF_FP64_CYCLES_ACTIVE_TOTAL.
-	FieldProfFP64CyclesActiveTotal FieldID = 1094
-	// FieldProfFP32CyclesActiveTotal is DCGM_FI_PROF_FP32_CYCLES_ACTIVE_TOTAL.
-	FieldProfFP32CyclesActiveTotal FieldID = 1095
-	// FieldProfFP16CyclesActiveTotal is DCGM_FI_PROF_FP16_CYCLES_ACTIVE_TOTAL.
-	FieldProfFP16CyclesActiveTotal FieldID = 1096
-	// FieldDevCpuUtilTotal is DCGM_FI_DEV_CPU_UTIL_TOTAL.
-	FieldDevCpuUtilTotal FieldID = 1100
-	// FieldDevCpuUtilUser is DCGM_FI_DEV_CPU_UTIL_USER.
-	FieldDevCpuUtilUser FieldID = 1101
-	// FieldDevCpuUtilNice is DCGM_FI_DEV_CPU_UTIL_NICE.
-	FieldDevCpuUtilNice FieldID = 1102
-	// FieldDevCpuUtilSys is DCGM_FI_DEV_CPU_UTIL_SYS.
-	FieldDevCpuUtilSys FieldID = 1103
-	// FieldDevCpuUtilIrq is DCGM_FI_DEV_CPU_UTIL_IRQ.
-	FieldDevCpuUtilIrq FieldID = 1104
-	// FieldDevCpuTempCelsius is DCGM_FI_DEV_CPU_TEMP_CELSIUS.
-	FieldDevCpuTempCelsius FieldID = 1110
-	// FieldDevCpuTempWarningCelsius is DCGM_FI_DEV_CPU_TEMP_WARNING_CELSIUS.
-	FieldDevCpuTempWarningCelsius FieldID = 1111
-	// FieldDevCpuTempCriticalCelsius is DCGM_FI_DEV_CPU_TEMP_CRITICAL_CELSIUS.
-	FieldDevCpuTempCriticalCelsius FieldID = 1112
-	// FieldDevCpuClockCurrent is DCGM_FI_DEV_CPU_CLOCK_CURRENT.
-	FieldDevCpuClockCurrent FieldID = 1120
-	// FieldDevCpuPowerWatts is DCGM_FI_DEV_CPU_POWER_WATTS.
-	FieldDevCpuPowerWatts FieldID = 1130
-	// FieldDevCpuPowerLimitWatts is DCGM_FI_DEV_CPU_POWER_LIMIT_WATTS.
-	FieldDevCpuPowerLimitWatts FieldID = 1131
-	// FieldDevSysioPowerUtilCurrent is DCGM_FI_DEV_SYSIO_POWER_UTIL_CURRENT.
-	FieldDevSysioPowerUtilCurrent FieldID = 1132
-	// FieldDevModulePowerUtilCurrent is DCGM_FI_DEV_MODULE_POWER_UTIL_CURRENT.
-	FieldDevModulePowerUtilCurrent FieldID = 1133
-	// FieldDevCpuVendor is DCGM_FI_DEV_CPU_VENDOR.
-	FieldDevCpuVendor FieldID = 1140
-	// FieldDevCpuModel is DCGM_FI_DEV_CPU_MODEL.
-	FieldDevCpuModel FieldID = 1141
-	// FieldDevNvlinkTxPacketTotal is DCGM_FI_DEV_NVLINK_TX_PACKET_TOTAL.
-	FieldDevNvlinkTxPacketTotal FieldID = 1200
-	// FieldDevNvlinkTxBytesTotal is DCGM_FI_DEV_NVLINK_TX_BYTES_TOTAL.
-	FieldDevNvlinkTxBytesTotal FieldID = 1201
-	// FieldDevNvlinkRxPacketTotal is DCGM_FI_DEV_NVLINK_RX_PACKET_TOTAL.
-	FieldDevNvlinkRxPacketTotal FieldID = 1202
-	// FieldDevNvlinkRxBytesTotal is DCGM_FI_DEV_NVLINK_RX_BYTES_TOTAL.
-	FieldDevNvlinkRxBytesTotal FieldID = 1203
-	// FieldDevNvlinkRxPacketMalformedTotal is DCGM_FI_DEV_NVLINK_RX_PACKET_MALFORMED_TOTAL.
-	FieldDevNvlinkRxPacketMalformedTotal FieldID = 1204
-	// FieldDevNvlinkRxPacketDroppedTotal is DCGM_FI_DEV_NVLINK_RX_PACKET_DROPPED_TOTAL.
-	FieldDevNvlinkRxPacketDroppedTotal FieldID = 1205
-	// FieldDevNvlinkRxErrorTotal is DCGM_FI_DEV_NVLINK_RX_ERROR_TOTAL.
-	FieldDevNvlinkRxErrorTotal FieldID = 1206
-	// FieldDevNvlinkRxRemoteErrorTotal is DCGM_FI_DEV_NVLINK_RX_REMOTE_ERROR_TOTAL.
-	FieldDevNvlinkRxRemoteErrorTotal FieldID = 1207
-	// FieldDevNvlinkRxGeneralErrorTotal is DCGM_FI_DEV_NVLINK_RX_GENERAL_ERROR_TOTAL.
-	FieldDevNvlinkRxGeneralErrorTotal FieldID = 1208
-	// FieldDevNvlinkIntegrityErrorTotal is DCGM_FI_DEV_NVLINK_INTEGRITY_ERROR_TOTAL.
-	FieldDevNvlinkIntegrityErrorTotal FieldID = 1209
-	// FieldDevNvlinkCountTxDiscards is DCGM_FI_DEV_NVLINK_COUNT_TX_DISCARDS.
-	FieldDevNvlinkCountTxDiscards FieldID = 1210
-	// FieldDevNvlinkRecoverySuccessfulTotal is DCGM_FI_DEV_NVLINK_RECOVERY_SUCCESSFUL_TOTAL.
-	FieldDevNvlinkRecoverySuccessfulTotal FieldID = 1211
-	// FieldDevNvlinkRecoveryFailedTotal is DCGM_FI_DEV_NVLINK_RECOVERY_FAILED_TOTAL.
-	FieldDevNvlinkRecoveryFailedTotal FieldID = 1212
-	// FieldDevNvlinkRecoveryEventTotal is DCGM_FI_DEV_NVLINK_RECOVERY_EVENT_TOTAL.
-	FieldDevNvlinkRecoveryEventTotal FieldID = 1213
-	// FieldDevNvlinkRxSymbolErrorTotal is DCGM_FI_DEV_NVLINK_RX_SYMBOL_ERROR_TOTAL.
-	FieldDevNvlinkRxSymbolErrorTotal FieldID = 1214
-	// FieldDevNvlinkSymbolBerRaw is DCGM_FI_DEV_NVLINK_SYMBOL_BER_RAW.
-	FieldDevNvlinkSymbolBerRaw FieldID = 1215
-	// FieldDevNvlinkSymbolBerRatio is DCGM_FI_DEV_NVLINK_SYMBOL_BER_RATIO.
-	FieldDevNvlinkSymbolBerRatio FieldID = 1216
-	// FieldDevNvlinkEffectiveBerRaw is DCGM_FI_DEV_NVLINK_EFFECTIVE_BER_RAW.
-	FieldDevNvlinkEffectiveBerRaw FieldID = 1217
-	// FieldDevNvlinkEffectiveBerRatio is DCGM_FI_DEV_NVLINK_EFFECTIVE_BER_RATIO.
-	FieldDevNvlinkEffectiveBerRatio FieldID = 1218
-	// FieldDevNvlinkEffectiveErrorTotal is DCGM_FI_DEV_NVLINK_EFFECTIVE_ERROR_TOTAL.
-	FieldDevNvlinkEffectiveErrorTotal FieldID = 1219
-	// FieldDevNvlinkEccErrorTotal is DCGM_FI_DEV_NVLINK_ECC_ERROR_TOTAL.
-	FieldDevNvlinkEccErrorTotal FieldID = 1220
-	// FieldDevFirstConnectxFieldId is DCGM_FI_DEV_FIRST_CONNECTX_FIELD_ID.
-	FieldDevFirstConnectxFieldId FieldID = 1300
-	// FieldDevConnectxHealth is DCGM_FI_DEV_CONNECTX_HEALTH.
-	FieldDevConnectxHealth FieldID = 1300
-	// FieldDevConnectxActivePcieLinkWidth is DCGM_FI_DEV_CONNECTX_ACTIVE_PCIE_LINK_WIDTH.
-	FieldDevConnectxActivePcieLinkWidth FieldID = 1301
-	// FieldDevConnectxActivePcieLinkSpeed is DCGM_FI_DEV_CONNECTX_ACTIVE_PCIE_LINK_SPEED.
-	FieldDevConnectxActivePcieLinkSpeed FieldID = 1302
-	// FieldDevConnectxExpectPcieLinkWidth is DCGM_FI_DEV_CONNECTX_EXPECT_PCIE_LINK_WIDTH.
-	FieldDevConnectxExpectPcieLinkWidth FieldID = 1303
-	// FieldDevConnectxExpectPcieLinkSpeed is DCGM_FI_DEV_CONNECTX_EXPECT_PCIE_LINK_SPEED.
-	FieldDevConnectxExpectPcieLinkSpeed FieldID = 1304
-	// FieldDevConnectxCorrectableErrStatus is DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERR_STATUS.
-	FieldDevConnectxCorrectableErrStatus FieldID = 1305
-	// FieldDevConnectxCorrectableErrMask is DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERR_MASK.
-	FieldDevConnectxCorrectableErrMask FieldID = 1306
-	// FieldDevConnectxUncorrectableErrorStatus is DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_STATUS.
-	FieldDevConnectxUncorrectableErrorStatus FieldID = 1307
-	// FieldDevConnectxUncorrectableErrorMask is DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_MASK.
-	FieldDevConnectxUncorrectableErrorMask FieldID = 1308
-	// FieldDevConnectxUncorrectableErrorSeverity is DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_SEVERITY.
-	FieldDevConnectxUncorrectableErrorSeverity FieldID = 1309
-	// FieldDevConnectxDeviceTemperature is DCGM_FI_DEV_CONNECTX_DEVICE_TEMPERATURE.
-	FieldDevConnectxDeviceTemperature FieldID = 1310
-	// FieldDevLastConnectxFieldId is DCGM_FI_DEV_LAST_CONNECTX_FIELD_ID.
-	FieldDevLastConnectxFieldId FieldID = 1399
-	// FieldDevC2CLinkErrorIntr is DCGM_FI_DEV_C2C_LINK_ERROR_INTR.
-	FieldDevC2CLinkErrorIntr FieldID = 1400
-	// FieldDevC2CLinkErrorReplay is DCGM_FI_DEV_C2C_LINK_ERROR_REPLAY.
-	FieldDevC2CLinkErrorReplay FieldID = 1401
-	// FieldDevC2CLinkErrorReplayB2B is DCGM_FI_DEV_C2C_LINK_ERROR_REPLAY_B2B.
-	FieldDevC2CLinkErrorReplayB2B FieldID = 1402
-	// FieldDevC2CLinkPowerState is DCGM_FI_DEV_C2C_LINK_POWER_STATE.
-	FieldDevC2CLinkPowerState FieldID = 1403
-	// FieldDevNvlinkCountFecHistory0 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_0.
-	FieldDevNvlinkCountFecHistory0 FieldID = 1404
-	// FieldDevNvlinkCountFecHistory1 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_1.
-	FieldDevNvlinkCountFecHistory1 FieldID = 1405
-	// FieldDevNvlinkCountFecHistory2 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_2.
-	FieldDevNvlinkCountFecHistory2 FieldID = 1406
-	// FieldDevNvlinkCountFecHistory3 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_3.
-	FieldDevNvlinkCountFecHistory3 FieldID = 1407
-	// FieldDevNvlinkCountFecHistory4 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_4.
-	FieldDevNvlinkCountFecHistory4 FieldID = 1408
-	// FieldDevNvlinkCountFecHistory5 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_5.
-	FieldDevNvlinkCountFecHistory5 FieldID = 1409
-	// FieldDevNvlinkCountFecHistory6 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_6.
-	FieldDevNvlinkCountFecHistory6 FieldID = 1410
-	// FieldDevNvlinkCountFecHistory7 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_7.
-	FieldDevNvlinkCountFecHistory7 FieldID = 1411
-	// FieldDevNvlinkCountFecHistory8 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_8.
-	FieldDevNvlinkCountFecHistory8 FieldID = 1412
-	// FieldDevNvlinkCountFecHistory9 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_9.
-	FieldDevNvlinkCountFecHistory9 FieldID = 1413
-	// FieldDevNvlinkCountFecHistory10 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_10.
-	FieldDevNvlinkCountFecHistory10 FieldID = 1414
-	// FieldDevNvlinkCountFecHistory11 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_11.
-	FieldDevNvlinkCountFecHistory11 FieldID = 1415
-	// FieldDevNvlinkCountFecHistory12 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_12.
-	FieldDevNvlinkCountFecHistory12 FieldID = 1416
-	// FieldDevNvlinkCountFecHistory13 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_13.
-	FieldDevNvlinkCountFecHistory13 FieldID = 1417
-	// FieldDevNvlinkCountFecHistory14 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_14.
-	FieldDevNvlinkCountFecHistory14 FieldID = 1418
-	// FieldDevNvlinkCountFecHistory15 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_15.
-	FieldDevNvlinkCountFecHistory15 FieldID = 1419
-	// FieldDevClocksEventReasonSwPowerCapNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_SW_POWER_CAP_NS.
-	FieldDevClocksEventReasonSwPowerCapNs FieldID = 1420
-	// FieldDevClocksEventReasonSyncBoostNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_SYNC_BOOST_NS.
-	FieldDevClocksEventReasonSyncBoostNs FieldID = 1421
-	// FieldDevClocksEventReasonSwThermSlowdownNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_SW_THERM_SLOWDOWN_NS.
-	FieldDevClocksEventReasonSwThermSlowdownNs FieldID = 1422
-	// FieldDevClocksEventReasonHwThermSlowdownNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_HW_THERM_SLOWDOWN_NS.
-	FieldDevClocksEventReasonHwThermSlowdownNs FieldID = 1423
-	// FieldDevClocksEventReasonHwPowerBrakeSlowdownNs is DCGM_FI_DEV_CLOCKS_EVENT_REASON_HW_POWER_BRAKE_SLOWDOWN_NS.
-	FieldDevClocksEventReasonHwPowerBrakeSlowdownNs FieldID = 1424
-	// FieldDevPwrSmoothingEnabled is DCGM_FI_DEV_PWR_SMOOTHING_ENABLED.
-	FieldDevPwrSmoothingEnabled FieldID = 1425
-	// FieldDevPwrSmoothingPrivLvl is DCGM_FI_DEV_PWR_SMOOTHING_PRIV_LVL.
-	FieldDevPwrSmoothingPrivLvl FieldID = 1426
-	// FieldDevPwrSmoothingImmRampDownEnabled is DCGM_FI_DEV_PWR_SMOOTHING_IMM_RAMP_DOWN_ENABLED.
-	FieldDevPwrSmoothingImmRampDownEnabled FieldID = 1427
-	// FieldDevPwrSmoothingAppliedTmpCeil is DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_CEIL.
-	FieldDevPwrSmoothingAppliedTmpCeil FieldID = 1428
-	// FieldDevPwrSmoothingAppliedTmpFloor is DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_FLOOR.
-	FieldDevPwrSmoothingAppliedTmpFloor FieldID = 1429
-	// FieldDevPwrSmoothingMaxPercentTmpFloorSetting is DCGM_FI_DEV_PWR_SMOOTHING_MAX_PERCENT_TMP_FLOOR_SETTING.
-	FieldDevPwrSmoothingMaxPercentTmpFloorSetting FieldID = 1430
-	// FieldDevPwrSmoothingMinPercentTmpFloorSetting is DCGM_FI_DEV_PWR_SMOOTHING_MIN_PERCENT_TMP_FLOOR_SETTING.
-	FieldDevPwrSmoothingMinPercentTmpFloorSetting FieldID = 1431
-	// FieldDevPwrSmoothingHwCircuitryPercentLifetimeRemaining is DCGM_FI_DEV_PWR_SMOOTHING_HW_CIRCUITRY_PERCENT_LIFETIME_REMAINING.
-	FieldDevPwrSmoothingHwCircuitryPercentLifetimeRemaining FieldID = 1432
-	// FieldDevPwrSmoothingMaxNumPresetProfiles is DCGM_FI_DEV_PWR_SMOOTHING_MAX_NUM_PRESET_PROFILES.
-	FieldDevPwrSmoothingMaxNumPresetProfiles FieldID = 1433
-	// FieldDevPwrSmoothingProfilePercentTmpFloor is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_PERCENT_TMP_FLOOR.
-	FieldDevPwrSmoothingProfilePercentTmpFloor FieldID = 1434
-	// FieldDevPwrSmoothingProfileRampUpRate is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_UP_RATE.
-	FieldDevPwrSmoothingProfileRampUpRate FieldID = 1435
-	// FieldDevPwrSmoothingProfileRampDownRate is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_DOWN_RATE.
-	FieldDevPwrSmoothingProfileRampDownRate FieldID = 1436
-	// FieldDevPwrSmoothingProfileRampDownHystVal is DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_DOWN_HYST_VAL.
-	FieldDevPwrSmoothingProfileRampDownHystVal FieldID = 1437
-	// FieldDevPwrSmoothingActivePresetProfile is DCGM_FI_DEV_PWR_SMOOTHING_ACTIVE_PRESET_PROFILE.
-	FieldDevPwrSmoothingActivePresetProfile FieldID = 1438
-	// FieldDevPwrSmoothingAdminOverridePercentTmpFloor is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_PERCENT_TMP_FLOOR.
-	FieldDevPwrSmoothingAdminOverridePercentTmpFloor FieldID = 1439
-	// FieldDevPwrSmoothingAdminOverrideRampUpRate is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_UP_RATE.
-	FieldDevPwrSmoothingAdminOverrideRampUpRate FieldID = 1440
-	// FieldDevPwrSmoothingAdminOverrideRampDownRate is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_RATE.
-	FieldDevPwrSmoothingAdminOverrideRampDownRate FieldID = 1441
-	// FieldDevPwrSmoothingAdminOverrideRampDownHystVal is DCGM_FI_DEV_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_HYST_VAL.
-	FieldDevPwrSmoothingAdminOverrideRampDownHystVal FieldID = 1442
-	// FieldDevPcieCorrectableErrorTotal is DCGM_FI_DEV_PCIE_CORRECTABLE_ERROR_TOTAL.
-	FieldDevPcieCorrectableErrorTotal FieldID = 1501
-	// FieldImexDomainStatus is DCGM_FI_IMEX_DOMAIN_STATUS.
-	FieldImexDomainStatus FieldID = 1502
-	// FieldImexDaemonStatus is DCGM_FI_IMEX_DAEMON_STATUS.
-	FieldImexDaemonStatus FieldID = 1503
-	// FieldDevMemoryUnrepairable is DCGM_FI_DEV_MEMORY_UNREPAIRABLE.
-	FieldDevMemoryUnrepairable FieldID = 1507
-	// FieldDevNvlinkGetState is DCGM_FI_DEV_NVLINK_GET_STATE.
-	FieldDevNvlinkGetState FieldID = 1508
-	// FieldDevNvlinkPpcntIbpcPortXmitWait is DCGM_FI_DEV_NVLINK_PPCNT_IBPC_PORT_XMIT_WAIT.
-	FieldDevNvlinkPpcntIbpcPortXmitWait FieldID = 1509
-	// FieldDevGpuRecoveryAction is DCGM_FI_DEV_GPU_RECOVERY_ACTION.
-	FieldDevGpuRecoveryAction FieldID = 1523
-	// FieldDevNvswitchFirmwareVersion is DCGM_FI_DEV_NVSWITCH_FIRMWARE_VERSION.
-	FieldDevNvswitchFirmwareVersion FieldID = 1524
-	// FieldDevNvlinkCrcFlitErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_PER_LINK_TOTAL.
-	FieldDevNvlinkCrcFlitErrorPerLinkTotal FieldID = 1525
-	// FieldDevNvlinkCrcDataErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_CRC_DATA_ERROR_PER_LINK_TOTAL.
-	FieldDevNvlinkCrcDataErrorPerLinkTotal FieldID = 1526
-	// FieldDevNvlinkReplayErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_REPLAY_ERROR_PER_LINK_TOTAL.
-	FieldDevNvlinkReplayErrorPerLinkTotal FieldID = 1527
-	// FieldDevNvlinkRecoveryErrorPerLinkTotal is DCGM_FI_DEV_NVLINK_RECOVERY_ERROR_PER_LINK_TOTAL.
-	FieldDevNvlinkRecoveryErrorPerLinkTotal FieldID = 1528
-	// FieldDevNvlinkThroughputPerLink is DCGM_FI_DEV_NVLINK_THROUGHPUT_PER_LINK.
-	FieldDevNvlinkThroughputPerLink FieldID = 1529
-	// FieldDevNvlinkTxThroughputPerLink is DCGM_FI_DEV_NVLINK_TX_THROUGHPUT_PER_LINK.
-	FieldDevNvlinkTxThroughputPerLink FieldID = 1530
-	// FieldDevNvlinkRxThroughputPerLink is DCGM_FI_DEV_NVLINK_RX_THROUGHPUT_PER_LINK.
-	FieldDevNvlinkRxThroughputPerLink FieldID = 1531
 	// FieldProfNvlinkTxBytesPerLink is DCGM_FI_PROF_NVLINK_TX_BYTES_PER_LINK.
 	FieldProfNvlinkTxBytesPerLink FieldID = 1532
 	// FieldProfNvlinkRxBytesPerLink is DCGM_FI_PROF_NVLINK_RX_BYTES_PER_LINK.
@@ -1765,10 +1869,6 @@ const (
 	//
 	// The header defines it as DCGM_FI_DEV_PCIE_REPLAY_TOTAL.
 	FieldDevPcieReplayCounter FieldID = 202
-	// FieldDevGpuUtil is DCGM_FI_DEV_GPU_UTIL.
-	//
-	// The header defines it as DCGM_FI_DEV_GPU_UTIL_RATIO.
-	FieldDevGpuUtil FieldID = 203
 	// FieldDevAccountingData is DCGM_FI_DEV_ACCOUNTING_DATA.
 	//
 	// The header defines it as DCGM_FI_DEV_PROCESS_ACCOUNTING_STATS.
@@ -2193,6 +2293,10 @@ const (
 	//
 	// The header defines it as DCGM_FI_DEV_VGPU_GPU_INSTANCE_ID.
 	FieldDevVgpuVmGpuInstanceId FieldID = 534
+	// FieldDevNvlinkPpcntRecoveryTimeSinceLast is DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_TIME_SINCE_LAST.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_SINCE_LAST_SECONDS.
+	FieldDevNvlinkPpcntRecoveryTimeSinceLast FieldID = 581
 	// FieldDevNvlinkPpcntRecoveryTotalSuccessfulEvents is DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_TOTAL_SUCCESSFUL_EVENTS.
 	//
 	// The header defines it as DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_SUCCESSFUL_TOTAL.
@@ -2501,6 +2605,26 @@ const (
 	//
 	// The header defines it as DCGM_FI_PROF_NVOFA_UTIL_1_RATIO.
 	FieldProfNvofa1Active FieldID = 1034
+	// FieldDevCpuUtilTotal is DCGM_FI_DEV_CPU_UTIL_TOTAL.
+	//
+	// The header defines it as DCGM_FI_DEV_CPU_UTIL_RATIO.
+	FieldDevCpuUtilTotal FieldID = 1100
+	// FieldDevCpuUtilUser is DCGM_FI_DEV_CPU_UTIL_USER.
+	//
+	// The header defines it as DCGM_FI_DEV_CPU_UTIL_USER_RATIO.
+	FieldDevCpuUtilUser FieldID = 1101
+	// FieldDevCpuUtilNice is DCGM_FI_DEV_CPU_UTIL_NICE.
+	//
+	// The header defines it as DCGM_FI_DEV_CPU_UTIL_NICE_RATIO.
+	FieldDevCpuUtilNice FieldID = 1102
+	// FieldDevCpuUtilSys is DCGM_FI_DEV_CPU_UTIL_SYS.
+	//
+	// The header defines it as DCGM_FI_DEV_CPU_UTIL_SYS_RATIO.
+	FieldDevCpuUtilSys FieldID = 1103
+	// FieldDevCpuUtilIrq is DCGM_FI_DEV_CPU_UTIL_IRQ.
+	//
+	// The header defines it as DCGM_FI_DEV_CPU_UTIL_IRQ_RATIO.
+	FieldDevCpuUtilIrq FieldID = 1104
 	// FieldDevCpuTempCurrent is DCGM_FI_DEV_CPU_TEMP_CURRENT.
 	//
 	// The header defines it as DCGM_FI_DEV_CPU_TEMP_CELSIUS.
@@ -2521,6 +2645,14 @@ const (
 	//
 	// The header defines it as DCGM_FI_DEV_CPU_POWER_LIMIT_WATTS.
 	FieldDevCpuPowerLimit FieldID = 1131
+	// FieldDevSysioPowerUtilCurrent is DCGM_FI_DEV_SYSIO_POWER_UTIL_CURRENT.
+	//
+	// The header defines it as DCGM_FI_DEV_SYSIO_POWER_WATTS.
+	FieldDevSysioPowerUtilCurrent FieldID = 1132
+	// FieldDevModulePowerUtilCurrent is DCGM_FI_DEV_MODULE_POWER_UTIL_CURRENT.
+	//
+	// The header defines it as DCGM_FI_DEV_MODULE_POWER_WATTS.
+	FieldDevModulePowerUtilCurrent FieldID = 1133
 	// FieldDevNvlinkCountTxPackets is DCGM_FI_DEV_NVLINK_COUNT_TX_PACKETS.
 	//
 	// The header defines it as DCGM_FI_DEV_NVLINK_TX_PACKET_TOTAL.
@@ -2561,6 +2693,10 @@ const (
 	//
 	// The header defines it as DCGM_FI_DEV_NVLINK_INTEGRITY_ERROR_TOTAL.
 	FieldDevNvlinkCountLocalLinkIntegrityErrors FieldID = 1209
+	// FieldDevNvlinkCountTxDiscards is DCGM_FI_DEV_NVLINK_COUNT_TX_DISCARDS.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_TX_DISCARD_TOTAL.
+	FieldDevNvlinkCountTxDiscards FieldID = 1210
 	// FieldDevNvlinkCountLinkRecoverySuccessfulEvents is DCGM_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS.
 	//
 	// The header defines it as DCGM_FI_DEV_NVLINK_RECOVERY_SUCCESSFUL_TOTAL.
@@ -2601,6 +2737,14 @@ const (
 	//
 	// The header defines it as DCGM_FI_DEV_NVLINK_ECC_ERROR_TOTAL.
 	FieldDevNvlinkEccDataErrorCountTotal FieldID = 1220
+	// FieldDevConnectxCorrectableErrStatus is DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERR_STATUS.
+	//
+	// The header defines it as DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERROR_STATUS.
+	FieldDevConnectxCorrectableErrStatus FieldID = 1305
+	// FieldDevConnectxCorrectableErrMask is DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERR_MASK.
+	//
+	// The header defines it as DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERROR_MASK.
+	FieldDevConnectxCorrectableErrMask FieldID = 1306
 	// FieldDevConnectxUncorrectableErrStatus is DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERR_STATUS.
 	//
 	// The header defines it as DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_STATUS.
@@ -2613,6 +2757,102 @@ const (
 	//
 	// The header defines it as DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_SEVERITY.
 	FieldDevConnectxUncorrectableErrSeverity FieldID = 1309
+	// FieldDevConnectxDeviceTemperature is DCGM_FI_DEV_CONNECTX_DEVICE_TEMPERATURE.
+	//
+	// The header defines it as DCGM_FI_DEV_CONNECTX_TEMP_CELSIUS.
+	FieldDevConnectxDeviceTemperature FieldID = 1310
+	// FieldDevC2CLinkErrorIntr is DCGM_FI_DEV_C2C_LINK_ERROR_INTR.
+	//
+	// The header defines it as DCGM_FI_DEV_C2C_LINK_ERROR_TOTAL.
+	FieldDevC2CLinkErrorIntr FieldID = 1400
+	// FieldDevC2CLinkErrorReplay is DCGM_FI_DEV_C2C_LINK_ERROR_REPLAY.
+	//
+	// The header defines it as DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_TOTAL.
+	FieldDevC2CLinkErrorReplay FieldID = 1401
+	// FieldDevC2CLinkErrorReplayB2B is DCGM_FI_DEV_C2C_LINK_ERROR_REPLAY_B2B.
+	//
+	// The header defines it as DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_B2B_TOTAL.
+	FieldDevC2CLinkErrorReplayB2B FieldID = 1402
+	// FieldDevC2CLinkPowerState is DCGM_FI_DEV_C2C_LINK_POWER_STATE.
+	//
+	// The header defines it as DCGM_FI_DEV_C2C_LINK_POWER_STATUS.
+	FieldDevC2CLinkPowerState FieldID = 1403
+	// FieldDevNvlinkCountFecHistory0 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_0.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_0_TOTAL.
+	FieldDevNvlinkCountFecHistory0 FieldID = 1404
+	// FieldDevNvlinkCountFecHistory1 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_1.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_1_TOTAL.
+	FieldDevNvlinkCountFecHistory1 FieldID = 1405
+	// FieldDevNvlinkCountFecHistory2 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_2.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_2_TOTAL.
+	FieldDevNvlinkCountFecHistory2 FieldID = 1406
+	// FieldDevNvlinkCountFecHistory3 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_3.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_3_TOTAL.
+	FieldDevNvlinkCountFecHistory3 FieldID = 1407
+	// FieldDevNvlinkCountFecHistory4 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_4.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_4_TOTAL.
+	FieldDevNvlinkCountFecHistory4 FieldID = 1408
+	// FieldDevNvlinkCountFecHistory5 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_5.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_5_TOTAL.
+	FieldDevNvlinkCountFecHistory5 FieldID = 1409
+	// FieldDevNvlinkCountFecHistory6 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_6.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_6_TOTAL.
+	FieldDevNvlinkCountFecHistory6 FieldID = 1410
+	// FieldDevNvlinkCountFecHistory7 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_7.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_7_TOTAL.
+	FieldDevNvlinkCountFecHistory7 FieldID = 1411
+	// FieldDevNvlinkCountFecHistory8 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_8.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_8_TOTAL.
+	FieldDevNvlinkCountFecHistory8 FieldID = 1412
+	// FieldDevNvlinkCountFecHistory9 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_9.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_9_TOTAL.
+	FieldDevNvlinkCountFecHistory9 FieldID = 1413
+	// FieldDevNvlinkCountFecHistory10 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_10.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_10_TOTAL.
+	FieldDevNvlinkCountFecHistory10 FieldID = 1414
+	// FieldDevNvlinkCountFecHistory11 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_11.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_11_TOTAL.
+	FieldDevNvlinkCountFecHistory11 FieldID = 1415
+	// FieldDevNvlinkCountFecHistory12 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_12.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_12_TOTAL.
+	FieldDevNvlinkCountFecHistory12 FieldID = 1416
+	// FieldDevNvlinkCountFecHistory13 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_13.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_13_TOTAL.
+	FieldDevNvlinkCountFecHistory13 FieldID = 1417
+	// FieldDevNvlinkCountFecHistory14 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_14.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_14_TOTAL.
+	FieldDevNvlinkCountFecHistory14 FieldID = 1418
+	// FieldDevNvlinkCountFecHistory15 is DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_15.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_FEC_HISTORY_15_TOTAL.
+	FieldDevNvlinkCountFecHistory15 FieldID = 1419
+	// FieldDevPwrSmoothingAppliedTmpCeil is DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_CEIL.
+	//
+	// The header defines it as DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_CEIL_WATTS.
+	FieldDevPwrSmoothingAppliedTmpCeil FieldID = 1428
+	// FieldDevPwrSmoothingAppliedTmpFloor is DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_FLOOR.
+	//
+	// The header defines it as DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_FLOOR_WATTS.
+	FieldDevPwrSmoothingAppliedTmpFloor FieldID = 1429
+	// FieldDevPwrSmoothingMaxNumPresetProfiles is DCGM_FI_DEV_PWR_SMOOTHING_MAX_NUM_PRESET_PROFILES.
+	//
+	// The header defines it as DCGM_FI_DEV_PWR_SMOOTHING_MAX_PRESET_PROFILES.
+	FieldDevPwrSmoothingMaxNumPresetProfiles FieldID = 1433
 	// FieldDevPcieCountCorrectableErrors is DCGM_FI_DEV_PCIE_COUNT_CORRECTABLE_ERRORS.
 	//
 	// The header defines it as DCGM_FI_DEV_PCIE_CORRECTABLE_ERROR_TOTAL.
@@ -2621,6 +2861,14 @@ const (
 	//
 	// The header defines it as DCGM_FI_DEV_MEMORY_UNREPAIRABLE.
 	FieldDevMemoryUnrepairableFlag FieldID = 1507
+	// FieldDevNvlinkGetState is DCGM_FI_DEV_NVLINK_GET_STATE.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_LINK_STATUS.
+	FieldDevNvlinkGetState FieldID = 1508
+	// FieldDevNvlinkPpcntIbpcPortXmitWait is DCGM_FI_DEV_NVLINK_PPCNT_IBPC_PORT_XMIT_WAIT.
+	//
+	// The header defines it as DCGM_FI_DEV_NVLINK_PPCNT_IBPC_TX_WAIT_TOTAL.
+	FieldDevNvlinkPpcntIbpcPortXmitWait FieldID = 1509
 	// FieldDevGetGpuRecoveryAction is DCGM_FI_DEV_GET_GPU_RECOVERY_ACTION.
 	//
 	// The header defines it as DCGM_FI_DEV_GPU_RECOVERY_ACTION.
@@ -2638,7 +2886,7 @@ const (
 	// FieldMaxNvswitchFields is DCGM_FI_MAX_NVSWITCH_FIELDS, which the header computes rather than assigns.
 	FieldMaxNvswitchFields uint16 = 200
 	// FieldMaxFields is DCGM_FI_MAX_FIELDS, which the header computes rather than assigns.
-	FieldMaxFields uint16 = 1534
+	FieldMaxFields uint16 = 1651
 )
 
 // fieldIDNames maps each id to its canonical header name, which is the first
@@ -2734,7 +2982,7 @@ var fieldIDNames = map[FieldID]string{
 	200:  "DCGM_FI_DEV_PCIE_TX_THROUGHPUT",
 	201:  "DCGM_FI_DEV_PCIE_RX_THROUGHPUT",
 	202:  "DCGM_FI_DEV_PCIE_REPLAY_TOTAL",
-	203:  "DCGM_FI_DEV_GPU_UTIL_RATIO",
+	203:  "DCGM_FI_DEV_GPU_UTIL",
 	204:  "DCGM_FI_DEV_MEM_COPY_UTIL",
 	205:  "DCGM_FI_DEV_PROCESS_ACCOUNTING_STATS",
 	206:  "DCGM_FI_DEV_ENC_UTIL",
@@ -2813,6 +3061,7 @@ var fieldIDNames = map[FieldID]string{
 	361:  "DCGM_FI_DEV_DIAG_NVBANDWIDTH_RESULT",
 	362:  "DCGM_FI_DEV_DIAG_STATUS",
 	363:  "DCGM_FI_DEV_DIAG_NCCL_TESTS_RESULT",
+	364:  "DCGM_FI_DEV_DIAG_CPU_SDC_RESULT",
 	385:  "DCGM_FI_DEV_BANK_REMAP_AVAIL_MAX",
 	386:  "DCGM_FI_DEV_BANK_REMAP_AVAIL_HIGH",
 	387:  "DCGM_FI_DEV_BANK_REMAP_AVAIL_PARTIAL",
@@ -2962,7 +3211,7 @@ var fieldIDNames = map[FieldID]string{
 	576:  "DCGM_FI_DEV_PLATFORM_PEER_TYPE",
 	577:  "DCGM_FI_DEV_PLATFORM_MODULE_ID",
 	580:  "DCGM_FI_DEV_NVLINK_PPRM_OPER_RECOVERY",
-	581:  "DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_TIME_SINCE_LAST",
+	581:  "DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_SINCE_LAST_SECONDS",
 	582:  "DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_TIME_BETWEEN_LAST_TWO",
 	583:  "DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_SUCCESSFUL_TOTAL",
 	584:  "DCGM_FI_DEV_NVLINK_PPCNT_PHYSICAL_RECOVERY_SUCCESSFUL_TOTAL",
@@ -3182,19 +3431,19 @@ var fieldIDNames = map[FieldID]string{
 	1094: "DCGM_FI_PROF_FP64_CYCLES_ACTIVE_TOTAL",
 	1095: "DCGM_FI_PROF_FP32_CYCLES_ACTIVE_TOTAL",
 	1096: "DCGM_FI_PROF_FP16_CYCLES_ACTIVE_TOTAL",
-	1100: "DCGM_FI_DEV_CPU_UTIL_TOTAL",
-	1101: "DCGM_FI_DEV_CPU_UTIL_USER",
-	1102: "DCGM_FI_DEV_CPU_UTIL_NICE",
-	1103: "DCGM_FI_DEV_CPU_UTIL_SYS",
-	1104: "DCGM_FI_DEV_CPU_UTIL_IRQ",
+	1100: "DCGM_FI_DEV_CPU_UTIL_RATIO",
+	1101: "DCGM_FI_DEV_CPU_UTIL_USER_RATIO",
+	1102: "DCGM_FI_DEV_CPU_UTIL_NICE_RATIO",
+	1103: "DCGM_FI_DEV_CPU_UTIL_SYS_RATIO",
+	1104: "DCGM_FI_DEV_CPU_UTIL_IRQ_RATIO",
 	1110: "DCGM_FI_DEV_CPU_TEMP_CELSIUS",
 	1111: "DCGM_FI_DEV_CPU_TEMP_WARNING_CELSIUS",
 	1112: "DCGM_FI_DEV_CPU_TEMP_CRITICAL_CELSIUS",
 	1120: "DCGM_FI_DEV_CPU_CLOCK_CURRENT",
 	1130: "DCGM_FI_DEV_CPU_POWER_WATTS",
 	1131: "DCGM_FI_DEV_CPU_POWER_LIMIT_WATTS",
-	1132: "DCGM_FI_DEV_SYSIO_POWER_UTIL_CURRENT",
-	1133: "DCGM_FI_DEV_MODULE_POWER_UTIL_CURRENT",
+	1132: "DCGM_FI_DEV_SYSIO_POWER_WATTS",
+	1133: "DCGM_FI_DEV_MODULE_POWER_WATTS",
 	1140: "DCGM_FI_DEV_CPU_VENDOR",
 	1141: "DCGM_FI_DEV_CPU_MODEL",
 	1200: "DCGM_FI_DEV_NVLINK_TX_PACKET_TOTAL",
@@ -3207,7 +3456,7 @@ var fieldIDNames = map[FieldID]string{
 	1207: "DCGM_FI_DEV_NVLINK_RX_REMOTE_ERROR_TOTAL",
 	1208: "DCGM_FI_DEV_NVLINK_RX_GENERAL_ERROR_TOTAL",
 	1209: "DCGM_FI_DEV_NVLINK_INTEGRITY_ERROR_TOTAL",
-	1210: "DCGM_FI_DEV_NVLINK_COUNT_TX_DISCARDS",
+	1210: "DCGM_FI_DEV_NVLINK_TX_DISCARD_TOTAL",
 	1211: "DCGM_FI_DEV_NVLINK_RECOVERY_SUCCESSFUL_TOTAL",
 	1212: "DCGM_FI_DEV_NVLINK_RECOVERY_FAILED_TOTAL",
 	1213: "DCGM_FI_DEV_NVLINK_RECOVERY_EVENT_TOTAL",
@@ -3223,33 +3472,33 @@ var fieldIDNames = map[FieldID]string{
 	1302: "DCGM_FI_DEV_CONNECTX_ACTIVE_PCIE_LINK_SPEED",
 	1303: "DCGM_FI_DEV_CONNECTX_EXPECT_PCIE_LINK_WIDTH",
 	1304: "DCGM_FI_DEV_CONNECTX_EXPECT_PCIE_LINK_SPEED",
-	1305: "DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERR_STATUS",
-	1306: "DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERR_MASK",
+	1305: "DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERROR_STATUS",
+	1306: "DCGM_FI_DEV_CONNECTX_CORRECTABLE_ERROR_MASK",
 	1307: "DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_STATUS",
 	1308: "DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_MASK",
 	1309: "DCGM_FI_DEV_CONNECTX_UNCORRECTABLE_ERROR_SEVERITY",
-	1310: "DCGM_FI_DEV_CONNECTX_DEVICE_TEMPERATURE",
+	1310: "DCGM_FI_DEV_CONNECTX_TEMP_CELSIUS",
 	1399: "DCGM_FI_DEV_LAST_CONNECTX_FIELD_ID",
-	1400: "DCGM_FI_DEV_C2C_LINK_ERROR_INTR",
-	1401: "DCGM_FI_DEV_C2C_LINK_ERROR_REPLAY",
-	1402: "DCGM_FI_DEV_C2C_LINK_ERROR_REPLAY_B2B",
-	1403: "DCGM_FI_DEV_C2C_LINK_POWER_STATE",
-	1404: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_0",
-	1405: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_1",
-	1406: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_2",
-	1407: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_3",
-	1408: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_4",
-	1409: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_5",
-	1410: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_6",
-	1411: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_7",
-	1412: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_8",
-	1413: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_9",
-	1414: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_10",
-	1415: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_11",
-	1416: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_12",
-	1417: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_13",
-	1418: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_14",
-	1419: "DCGM_FI_DEV_NVLINK_COUNT_FEC_HISTORY_15",
+	1400: "DCGM_FI_DEV_C2C_LINK_ERROR_TOTAL",
+	1401: "DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_TOTAL",
+	1402: "DCGM_FI_DEV_C2C_LINK_REPLAY_ERROR_B2B_TOTAL",
+	1403: "DCGM_FI_DEV_C2C_LINK_POWER_STATUS",
+	1404: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_0_TOTAL",
+	1405: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_1_TOTAL",
+	1406: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_2_TOTAL",
+	1407: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_3_TOTAL",
+	1408: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_4_TOTAL",
+	1409: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_5_TOTAL",
+	1410: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_6_TOTAL",
+	1411: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_7_TOTAL",
+	1412: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_8_TOTAL",
+	1413: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_9_TOTAL",
+	1414: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_10_TOTAL",
+	1415: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_11_TOTAL",
+	1416: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_12_TOTAL",
+	1417: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_13_TOTAL",
+	1418: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_14_TOTAL",
+	1419: "DCGM_FI_DEV_NVLINK_FEC_HISTORY_15_TOTAL",
 	1420: "DCGM_FI_DEV_CLOCKS_EVENT_REASON_SW_POWER_CAP_NS",
 	1421: "DCGM_FI_DEV_CLOCKS_EVENT_REASON_SYNC_BOOST_NS",
 	1422: "DCGM_FI_DEV_CLOCKS_EVENT_REASON_SW_THERM_SLOWDOWN_NS",
@@ -3258,12 +3507,12 @@ var fieldIDNames = map[FieldID]string{
 	1425: "DCGM_FI_DEV_PWR_SMOOTHING_ENABLED",
 	1426: "DCGM_FI_DEV_PWR_SMOOTHING_PRIV_LVL",
 	1427: "DCGM_FI_DEV_PWR_SMOOTHING_IMM_RAMP_DOWN_ENABLED",
-	1428: "DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_CEIL",
-	1429: "DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_FLOOR",
+	1428: "DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_CEIL_WATTS",
+	1429: "DCGM_FI_DEV_PWR_SMOOTHING_APPLIED_TMP_FLOOR_WATTS",
 	1430: "DCGM_FI_DEV_PWR_SMOOTHING_MAX_PERCENT_TMP_FLOOR_SETTING",
 	1431: "DCGM_FI_DEV_PWR_SMOOTHING_MIN_PERCENT_TMP_FLOOR_SETTING",
 	1432: "DCGM_FI_DEV_PWR_SMOOTHING_HW_CIRCUITRY_PERCENT_LIFETIME_REMAINING",
-	1433: "DCGM_FI_DEV_PWR_SMOOTHING_MAX_NUM_PRESET_PROFILES",
+	1433: "DCGM_FI_DEV_PWR_SMOOTHING_MAX_PRESET_PROFILES",
 	1434: "DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_PERCENT_TMP_FLOOR",
 	1435: "DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_UP_RATE",
 	1436: "DCGM_FI_DEV_PWR_SMOOTHING_PROFILE_RAMP_DOWN_RATE",
@@ -3277,8 +3526,8 @@ var fieldIDNames = map[FieldID]string{
 	1502: "DCGM_FI_IMEX_DOMAIN_STATUS",
 	1503: "DCGM_FI_IMEX_DAEMON_STATUS",
 	1507: "DCGM_FI_DEV_MEMORY_UNREPAIRABLE",
-	1508: "DCGM_FI_DEV_NVLINK_GET_STATE",
-	1509: "DCGM_FI_DEV_NVLINK_PPCNT_IBPC_PORT_XMIT_WAIT",
+	1508: "DCGM_FI_DEV_NVLINK_LINK_STATUS",
+	1509: "DCGM_FI_DEV_NVLINK_PPCNT_IBPC_TX_WAIT_TOTAL",
 	1523: "DCGM_FI_DEV_GPU_RECOVERY_ACTION",
 	1524: "DCGM_FI_DEV_NVSWITCH_FIRMWARE_VERSION",
 	1525: "DCGM_FI_DEV_NVLINK_CRC_FLIT_ERROR_PER_LINK_TOTAL",
@@ -3290,6 +3539,57 @@ var fieldIDNames = map[FieldID]string{
 	1531: "DCGM_FI_DEV_NVLINK_RX_THROUGHPUT_PER_LINK",
 	1532: "DCGM_FI_PROF_NVLINK_TX_BYTES_PER_LINK",
 	1533: "DCGM_FI_PROF_NVLINK_RX_BYTES_PER_LINK",
+	1600: "DCGM_FI_DEV_BAR1_CAPACITY_BYTES",
+	1601: "DCGM_FI_DEV_BAR1_USED_BYTES",
+	1602: "DCGM_FI_DEV_BAR1_FREE_BYTES",
+	1603: "DCGM_FI_DEV_SM_CLOCK_HERTZ",
+	1604: "DCGM_FI_DEV_MEMORY_CLOCK_HERTZ",
+	1605: "DCGM_FI_DEV_VIDEO_CLOCK_HERTZ",
+	1606: "DCGM_FI_DEV_SM_APP_CLOCK_HERTZ",
+	1607: "DCGM_FI_DEV_MEMORY_APP_CLOCK_HERTZ",
+	1608: "DCGM_FI_DEV_SM_MAX_CLOCK_HERTZ",
+	1609: "DCGM_FI_DEV_MEMORY_MAX_CLOCK_HERTZ",
+	1610: "DCGM_FI_DEV_VIDEO_MAX_CLOCK_HERTZ",
+	1611: "DCGM_FI_DEV_GPU_ENERGY_JOULES_TOTAL",
+	1612: "DCGM_FI_DEV_FAN_SPEED_RATIO",
+	1613: "DCGM_FI_DEV_GPU_UTIL_RATIO",
+	1614: "DCGM_FI_DEV_MEMORY_UTIL_RATIO",
+	1615: "DCGM_FI_DEV_ENC_UTIL_RATIO",
+	1616: "DCGM_FI_DEV_DEC_UTIL_RATIO",
+	1617: "DCGM_FI_DEV_GPU_POWER_THROTTLE_SECONDS_TOTAL",
+	1618: "DCGM_FI_DEV_GPU_THERMAL_THROTTLE_SECONDS_TOTAL",
+	1619: "DCGM_FI_DEV_GPU_SYNC_BOOST_THROTTLE_SECONDS_TOTAL",
+	1620: "DCGM_FI_DEV_GPU_LIMIT_THROTTLE_SECONDS_TOTAL",
+	1621: "DCGM_FI_DEV_GPU_LOW_UTIL_THROTTLE_SECONDS_TOTAL",
+	1622: "DCGM_FI_DEV_GPU_RELIABILITY_THROTTLE_SECONDS_TOTAL",
+	1623: "DCGM_FI_DEV_GPU_APP_THROTTLE_SECONDS_TOTAL",
+	1624: "DCGM_FI_DEV_GPU_BASE_THROTTLE_SECONDS_TOTAL",
+	1625: "DCGM_FI_DEV_FB_CAPACITY_BYTES",
+	1626: "DCGM_FI_DEV_FB_FREE_BYTES",
+	1627: "DCGM_FI_DEV_FB_USED_BYTES",
+	1628: "DCGM_FI_DEV_FB_RESERVED_BYTES",
+	1629: "DCGM_FI_DEV_C2C_MAX_BANDWIDTH_BYTES_PER_SECOND",
+	1630: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L0_BYTES_PER_SECOND",
+	1631: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L1_BYTES_PER_SECOND",
+	1632: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L2_BYTES_PER_SECOND",
+	1633: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L3_BYTES_PER_SECOND",
+	1634: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L4_BYTES_PER_SECOND",
+	1635: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L5_BYTES_PER_SECOND",
+	1636: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L6_BYTES_PER_SECOND",
+	1637: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L7_BYTES_PER_SECOND",
+	1638: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L8_BYTES_PER_SECOND",
+	1639: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L9_BYTES_PER_SECOND",
+	1640: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L10_BYTES_PER_SECOND",
+	1641: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L11_BYTES_PER_SECOND",
+	1642: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L12_BYTES_PER_SECOND",
+	1643: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L13_BYTES_PER_SECOND",
+	1644: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L14_BYTES_PER_SECOND",
+	1645: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L15_BYTES_PER_SECOND",
+	1646: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L16_BYTES_PER_SECOND",
+	1647: "DCGM_FI_DEV_NVLINK_THROUGHPUT_L17_BYTES_PER_SECOND",
+	1648: "DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND",
+	1649: "DCGM_FI_DEV_VGPU_FB_USED_BYTES",
+	1650: "DCGM_FI_DEV_NVLINK_PPCNT_RECOVERY_LAST_GAP_SECONDS",
 }
 
 // itoa formats a field id without pulling strconv into a generated file.

@@ -8,6 +8,8 @@ package driver
 // [CheckpointOperationHandle.Complete] will first synchronize on the streams returned by [CheckpointProcessCheckpoint] or [CheckpointProcessRestore]. The driver assumes that the application has completed copying the memory to or from custom storage once synchronization is done. None of the streams returned by [CheckpointProcessCheckpoint] or [CheckpointProcessRestore] should be in stream capture mode; any attempt to do so would result in [ErrStreamCaptureUnsupported]. Once the synchronization is done, [CheckpointOperationHandle.Complete] will unmap the GPU memory that was mapped on each GPU in a particular [CheckpointProcessCheckpoint] or [CheckpointProcessRestore] operation. [CheckpointOperationHandle.Complete] identifies the operation to be completed using handle. This handle is set by [CheckpointProcessCheckpoint] or [CheckpointProcessRestore].
 // When the call returns successfully, the target process will be in the [ProcessStateCheckpointed] state when completing a checkpoint operation or the [ProcessStateLocked] state when completing a restore operation.
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasCheckpointOperationComplete].
+//
 // Errors:
 //   - [ErrIllegalState]
 //   - [ErrInvalidValue]

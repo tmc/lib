@@ -8,6 +8,8 @@ package driver
 //
 // See also: [Module.Function], [Module.FunctionCount], [Function.IsLoaded], [Function.Load]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasModuleEnumerateFunctions].
+//
 //   - functions: Buffer where the function handles are returned to
 //   - numFunctions: Maximum number of function handles may be returned to the buffer
 //
@@ -44,6 +46,8 @@ func (m Module) Function(name string) (Function, error) {
 // FunctionCount returns the number of functions within a module.
 //
 // Returns the number of functions in mod.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasModuleGetFunctionCount].
 //
 // Errors:
 //   - [ErrInvalidHandle]
@@ -91,9 +95,9 @@ func (m Module) Global(name string) (dptr DevicePtr, bytes uint, err error) {
 //   - [ErrNotFound]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuModuleGetSurfRef.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (m Module) SurfRef(name *byte) (SurfRef, error) {
 	return moduleGetSurfRef(m, name)
 }
@@ -113,9 +117,9 @@ func (m Module) SurfRef(name *byte) (SurfRef, error) {
 //   - [ErrNotFound]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuModuleGetTexRef.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (m Module) TexRef(name *byte) (TexRef, error) {
 	return moduleGetTexRef(m, name)
 }

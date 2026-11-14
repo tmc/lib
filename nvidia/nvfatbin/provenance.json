@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": "github.com/tmc/libgen/cmd/nvfatbin-survey",
   "upstream_version": "unrecorded",
   "version_source": "unrecorded",
@@ -9,7 +9,9 @@
     "-header",
     "nvFatbin.h",
     "-headers-dir",
-    "cuda-headers",
+    "${HEADERS_REPO}",
+    "-availability-history",
+    "nvfatbin-macos.json",
     "-docs-dir",
     "docs",
     "-output",
@@ -17,13 +19,149 @@
   ],
   "inputs": [
     {
-      "path": "nvFatbin.h",
+      "path": "nvfatbin/nvFatbin.h",
       "sha256": "9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.4/history-source.json",
+      "sha256": "6801130633032a4ad1bea65c51960f65c171c6028edb1fd2b10c1a1840088343"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.4/include/nvFatbin.h",
+      "sha256": "e95550699f563acbc11f9d0636af1f97466df612c6afeb63788f4ec4931c6eab"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.5/history-source.json",
+      "sha256": "5377a2c2318685ef50ab320745da10aad0914a90b5e6d062d4a024a29d3cfa90"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.5/include/nvFatbin.h",
+      "sha256": "23c1f6e81a9f1bb5593fd2f3bae98da694e97bdd52bb75f563dff5cbb6bf5ea6"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.6/history-source.json",
+      "sha256": "ad5c0ea5ec6d70922ffb72744cef8396576bb451d3017f1d929ac346cce95c5b"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.6/include/nvFatbin.h",
+      "sha256": "da2daec0dec3bcd15ebc0c71a490006be172a560f0b73458bd3bc0f50988d9ec"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.8/history-source.json",
+      "sha256": "e195fbaafa1b84006d74822db07c4008cf7ed0a7cbc54545f86b0f7998bee68f"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.8/include/nvFatbin.h",
+      "sha256": "f632279f340e622de075e5f905914f87bd898d2a6aa704b504d2dc9be7db16c8"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.9/history-source.json",
+      "sha256": "436b796135b9735b3227a1976cc79740a8866786da48c734bb551fc5909eeeae"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-12.9/include/nvFatbin.h",
+      "sha256": "fe725f030aad9e8bbc6a3c774769df4e2f70a8229ea09f22dd2fb03fd7153d68"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.0/history-source.json",
+      "sha256": "27d8566cb8ffab3a6ebff8f0f0e22eafcf3dad673c240af57c1628eb04e22576"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.0/include/nvFatbin.h",
+      "sha256": "fe725f030aad9e8bbc6a3c774769df4e2f70a8229ea09f22dd2fb03fd7153d68"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.1/history-source.json",
+      "sha256": "af4081810414538cc785864ba2304bf8483ed721cd073c8f33f7ffd4ae80c9e5"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.1/include/nvFatbin.h",
+      "sha256": "7a58f6ef1d7aefb52048c96b9fc352656b8d61d1d92329494b0a3223b706b7fe"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.2/history-source.json",
+      "sha256": "3f693059e60c1d383458b837c8500eeef75b2e6127231aeaf0e4b664f09f829f"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.2/include/nvFatbin.h",
+      "sha256": "bdbad6592c2ac6ea2f48395a466a56b95c178341fe0343e957b53bd2f9c36cd0"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.3/history-source.json",
+      "sha256": "a86abdc592cdbf554f97aa2ff031546532316acd4e7ce8c6774d04d050ab6eeb"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.3/include/nvFatbin.h",
+      "sha256": "d2844bdfe8a938fd7434e6209486f5b0a28002f816245be3847e1cb0f54602ad"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.4/history-source.json",
+      "sha256": "0632fe9bae777b6a6ad1b0e4cfeca64a126ebd868cc8b7ea3731cf8d122d3f56"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.4/include/nvFatbin.h",
+      "sha256": "9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.5/history-source.json",
+      "sha256": "e1e82135d7718cbf5e62dd7ab2a7a246570ea8a5a4c0afd114baab9787f55191"
+    },
+    {
+      "path": "pinned/nvfatbin/cuda-13.5/include/nvFatbin.h",
+      "sha256": "9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"
+    },
+    {
+      "path": "profiles/availability-history/nvfatbin-macos.json",
+      "sha256": "474e5c079a061ee83bf10f3a365e058882d85932080473177157c39f1943a697"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
     }
   ],
-  "source_hash": "7160982c36ab73a4f7bc5d0cd2236ea7524381dc0424fc17a69d22ad8115055d",
+  "source_hash": "f9e950687a91395364472f941f81edb8889abe3a8b8f98ea4365f8e36cc99cd8",
   "limitations": [
-    "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
+    "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
     "cwd is recorded as . to avoid embedding the generator host path."
   ]

@@ -1,0 +1,565 @@
+pkg cudss, const BaseOne = 1
+pkg cudss, const BaseOne IndexBase
+pkg cudss, const BaseZero = 0
+pkg cudss, const BaseZero IndexBase
+pkg cudss, const C32F = 4
+pkg cudss, const C32F DataType
+pkg cudss, const C64F = 5
+pkg cudss, const C64F DataType
+pkg cudss, const ConfigDeterministicMode = 24
+pkg cudss, const ConfigDeterministicMode ConfigParam
+pkg cudss, const ConfigDeviceCount = 21
+pkg cudss, const ConfigDeviceCount ConfigParam
+pkg cudss, const ConfigDeviceIndices = 22
+pkg cudss, const ConfigDeviceIndices ConfigParam
+pkg cudss, const ConfigFactorizationAlg = 1
+pkg cudss, const ConfigFactorizationAlg ConfigParam
+pkg cudss, const ConfigHostNthreads = 14
+pkg cudss, const ConfigHostNthreads ConfigParam
+pkg cudss, const ConfigHybridDeviceMemoryLimit = 12
+pkg cudss, const ConfigHybridDeviceMemoryLimit ConfigParam
+pkg cudss, const ConfigHybridExecuteMode = 15
+pkg cudss, const ConfigHybridExecuteMode ConfigParam
+pkg cudss, const ConfigHybridMemoryMode = 11
+pkg cudss, const ConfigHybridMemoryMode ConfigParam
+pkg cudss, const ConfigIrNSteps = 5
+pkg cudss, const ConfigIrNSteps ConfigParam
+pkg cudss, const ConfigIrTol = 6
+pkg cudss, const ConfigIrTol ConfigParam
+pkg cudss, const ConfigMatchingAlg = 3
+pkg cudss, const ConfigMatchingAlg ConfigParam
+pkg cudss, const ConfigMaxLuNnz = 10
+pkg cudss, const ConfigMaxLuNnz ConfigParam
+pkg cudss, const ConfigNdNlevels = 17
+pkg cudss, const ConfigNdNlevels ConfigParam
+pkg cudss, const ConfigNdUbfactor = 25
+pkg cudss, const ConfigNdUbfactor ConfigParam
+pkg cudss, const ConfigPivotEpsilon = 9
+pkg cudss, const ConfigPivotEpsilon ConfigParam
+pkg cudss, const ConfigPivotEpsilonAlg = 16
+pkg cudss, const ConfigPivotEpsilonAlg ConfigParam
+pkg cudss, const ConfigPivotThreshold = 8
+pkg cudss, const ConfigPivotThreshold ConfigParam
+pkg cudss, const ConfigPivotType = 7
+pkg cudss, const ConfigPivotType ConfigParam
+pkg cudss, const ConfigReorderingAlg = 0
+pkg cudss, const ConfigReorderingAlg ConfigParam
+pkg cudss, const ConfigSchurMode = 23
+pkg cudss, const ConfigSchurMode ConfigParam
+pkg cudss, const ConfigSolveAlg = 2
+pkg cudss, const ConfigSolveAlg ConfigParam
+pkg cudss, const ConfigSolveMode = 4
+pkg cudss, const ConfigSolveMode ConfigParam
+pkg cudss, const ConfigUbatchIndex = 19
+pkg cudss, const ConfigUbatchIndex ConfigParam
+pkg cudss, const ConfigUbatchSize = 18
+pkg cudss, const ConfigUbatchSize ConfigParam
+pkg cudss, const ConfigUseCudaRegisterMemory = 13
+pkg cudss, const ConfigUseCudaRegisterMemory ConfigParam
+pkg cudss, const ConfigUseSuperpanels = 20
+pkg cudss, const ConfigUseSuperpanels ConfigParam
+pkg cudss, const DataCommDevice = 11
+pkg cudss, const DataCommDevice DataParam
+pkg cudss, const DataCommHost = 12
+pkg cudss, const DataCommHost DataParam
+pkg cudss, const DataDiag = 8
+pkg cudss, const DataDiag DataParam
+pkg cudss, const DataFlops = 26
+pkg cudss, const DataFlops DataParam
+pkg cudss, const DataHybridDeviceMemoryMin = 10
+pkg cudss, const DataHybridDeviceMemoryMin DataParam
+pkg cudss, const DataInertia = 3
+pkg cudss, const DataInertia DataParam
+pkg cudss, const DataInfo = 0
+pkg cudss, const DataInfo DataParam
+pkg cudss, const DataIrNSteps = 24
+pkg cudss, const DataIrNSteps DataParam
+pkg cudss, const DataLuNnz = 1
+pkg cudss, const DataLuNnz DataParam
+pkg cudss, const DataMemoryEstimates = 13
+pkg cudss, const DataMemoryEstimates DataParam
+pkg cudss, const DataNdPartitionTree = 22
+pkg cudss, const DataNdPartitionTree DataParam
+pkg cudss, const DataNpivots = 2
+pkg cudss, const DataNpivots DataParam
+pkg cudss, const DataNsuperpanels = 17
+pkg cudss, const DataNsuperpanels DataParam
+pkg cudss, const DataPermCol = 7
+pkg cudss, const DataPermCol DataParam
+pkg cudss, const DataPermMatching = 14
+pkg cudss, const DataPermMatching DataParam
+pkg cudss, const DataPermReorderCol = 5
+pkg cudss, const DataPermReorderCol DataParam
+pkg cudss, const DataPermReorderRow = 4
+pkg cudss, const DataPermReorderRow DataParam
+pkg cudss, const DataPermRow = 6
+pkg cudss, const DataPermRow DataParam
+pkg cudss, const DataScaleCol = 16
+pkg cudss, const DataScaleCol DataParam
+pkg cudss, const DataScaleRow = 15
+pkg cudss, const DataScaleRow DataParam
+pkg cudss, const DataSchurMatrix = 20
+pkg cudss, const DataSchurMatrix DataParam
+pkg cudss, const DataSchurShape = 19
+pkg cudss, const DataSchurShape DataParam
+pkg cudss, const DataTypeUnset = 1024
+pkg cudss, const DataTypeUnset DataType
+pkg cudss, const DataUbatchMask = 25
+pkg cudss, const DataUbatchMask DataParam
+pkg cudss, const DataUserHostInterrupt = 23
+pkg cudss, const DataUserHostInterrupt DataParam
+pkg cudss, const DataUserNdPartitionTree = 21
+pkg cudss, const DataUserNdPartitionTree DataParam
+pkg cudss, const DataUserPerm = 9
+pkg cudss, const DataUserPerm DataParam
+pkg cudss, const DataUserSchurIndices = 18
+pkg cudss, const DataUserSchurIndices DataParam
+pkg cudss, const ErrAllocFailed = 2
+pkg cudss, const ErrAllocFailed Result
+pkg cudss, const ErrExecutionFailed = 5
+pkg cudss, const ErrExecutionFailed Result
+pkg cudss, const ErrInternalError = 6
+pkg cudss, const ErrInternalError Result
+pkg cudss, const ErrInvalidValue = 3
+pkg cudss, const ErrInvalidValue Result
+pkg cudss, const ErrIrFailed = 7
+pkg cudss, const ErrIrFailed Result
+pkg cudss, const ErrNotInitialized = 1
+pkg cudss, const ErrNotInitialized Result
+pkg cudss, const ErrNotSupported = 4
+pkg cudss, const ErrNotSupported Result
+pkg cudss, const FactorizationAlgDefault = 0
+pkg cudss, const FactorizationAlgDefault FactorizationAlg
+pkg cudss, const FactorizationAlgGeneral = 2
+pkg cudss, const FactorizationAlgGeneral FactorizationAlg
+pkg cudss, const FactorizationAlgMultiblock = 1
+pkg cudss, const FactorizationAlgMultiblock FactorizationAlg
+pkg cudss, const LayoutColMajor = 0
+pkg cudss, const LayoutColMajor Layout
+pkg cudss, const LayoutRowMajor = 1
+pkg cudss, const LayoutRowMajor Layout
+pkg cudss, const MajorVersion = 0
+pkg cudss, const MajorVersion LibraryPropertyType
+pkg cudss, const MatchingAlgAuto = 6
+pkg cudss, const MatchingAlgAuto MatchingAlg
+pkg cudss, const MatchingAlgMaxDiagCount = 1
+pkg cudss, const MatchingAlgMaxDiagCount MatchingAlg
+pkg cudss, const MatchingAlgMaxDiagProduct = 5
+pkg cudss, const MatchingAlgMaxDiagProduct MatchingAlg
+pkg cudss, const MatchingAlgMaxDiagSum = 4
+pkg cudss, const MatchingAlgMaxDiagSum MatchingAlg
+pkg cudss, const MatchingAlgMaxMinDiag = 2
+pkg cudss, const MatchingAlgMaxMinDiag MatchingAlg
+pkg cudss, const MatchingAlgMaxMinDiagAlt = 3
+pkg cudss, const MatchingAlgMaxMinDiagAlt MatchingAlg
+pkg cudss, const MatchingAlgNone = 0
+pkg cudss, const MatchingAlgNone MatchingAlg
+pkg cudss, const MformatBatch = 4
+pkg cudss, const MformatBatch MatrixFormat
+pkg cudss, const MformatCsr = 2
+pkg cudss, const MformatCsr MatrixFormat
+pkg cudss, const MformatDense = 1
+pkg cudss, const MformatDense MatrixFormat
+pkg cudss, const MformatDistributed = 8
+pkg cudss, const MformatDistributed MatrixFormat
+pkg cudss, const MinorVersion = 1
+pkg cudss, const MinorVersion LibraryPropertyType
+pkg cudss, const MtypeGeneral = 0
+pkg cudss, const MtypeGeneral MatrixType
+pkg cudss, const MtypeHermitian = 2
+pkg cudss, const MtypeHermitian MatrixType
+pkg cudss, const MtypeHpd = 4
+pkg cudss, const MtypeHpd MatrixType
+pkg cudss, const MtypeSpd = 3
+pkg cudss, const MtypeSpd MatrixType
+pkg cudss, const MtypeSymmetric = 1
+pkg cudss, const MtypeSymmetric MatrixType
+pkg cudss, const MviewFull = 0
+pkg cudss, const MviewFull MatrixViewType
+pkg cudss, const MviewLower = 1
+pkg cudss, const MviewLower MatrixViewType
+pkg cudss, const MviewUpper = 2
+pkg cudss, const MviewUpper MatrixViewType
+pkg cudss, const PatchLevel = 2
+pkg cudss, const PatchLevel LibraryPropertyType
+pkg cudss, const PhaseAnalysis = 3
+pkg cudss, const PhaseAnalysis Phase
+pkg cudss, const PhaseFactorization = 4
+pkg cudss, const PhaseFactorization Phase
+pkg cudss, const PhaseRefactorization = 8
+pkg cudss, const PhaseRefactorization Phase
+pkg cudss, const PhaseReordering = 1
+pkg cudss, const PhaseReordering Phase
+pkg cudss, const PhaseSolve = 1008
+pkg cudss, const PhaseSolve Phase
+pkg cudss, const PhaseSolveBwd = 128
+pkg cudss, const PhaseSolveBwd Phase
+pkg cudss, const PhaseSolveBwdPerm = 256
+pkg cudss, const PhaseSolveBwdPerm Phase
+pkg cudss, const PhaseSolveDiag = 64
+pkg cudss, const PhaseSolveDiag Phase
+pkg cudss, const PhaseSolveFwd = 32
+pkg cudss, const PhaseSolveFwd Phase
+pkg cudss, const PhaseSolveFwdPerm = 16
+pkg cudss, const PhaseSolveFwdPerm Phase
+pkg cudss, const PhaseSolveRefinement = 512
+pkg cudss, const PhaseSolveRefinement Phase
+pkg cudss, const PhaseSymbolicFactorization = 2
+pkg cudss, const PhaseSymbolicFactorization Phase
+pkg cudss, const PivotAuto = 0
+pkg cudss, const PivotAuto PivotType
+pkg cudss, const PivotBunchKaufman = 6
+pkg cudss, const PivotBunchKaufman PivotType
+pkg cudss, const PivotDiagonal = 4
+pkg cudss, const PivotDiagonal PivotType
+pkg cudss, const PivotEpsilonAlgDefault = 0
+pkg cudss, const PivotEpsilonAlgDefault PivotEpsilonAlg
+pkg cudss, const PivotEpsilonAlgScaled = 1
+pkg cudss, const PivotEpsilonAlgScaled PivotEpsilonAlg
+pkg cudss, const PivotEpsilonAlgStatic = 2
+pkg cudss, const PivotEpsilonAlgStatic PivotEpsilonAlg
+pkg cudss, const PivotGlobalCol = 2
+pkg cudss, const PivotGlobalCol PivotType
+pkg cudss, const PivotGlobalRow = 3
+pkg cudss, const PivotGlobalRow PivotType
+pkg cudss, const PivotLocalBlock = 5
+pkg cudss, const PivotLocalBlock PivotType
+pkg cudss, const PivotNone = 1
+pkg cudss, const PivotNone PivotType
+pkg cudss, const R32F = 0
+pkg cudss, const R32F DataType
+pkg cudss, const R32I = 10
+pkg cudss, const R32I DataType
+pkg cudss, const R64F = 1
+pkg cudss, const R64F DataType
+pkg cudss, const R64F64F = 1026
+pkg cudss, const R64F64F DataType
+pkg cudss, const R64I = 24
+pkg cudss, const R64I DataType
+pkg cudss, const ReorderingAlgAmd = 3
+pkg cudss, const ReorderingAlgAmd ReorderingAlg
+pkg cudss, const ReorderingAlgBtfColamd = 1
+pkg cudss, const ReorderingAlgBtfColamd ReorderingAlg
+pkg cudss, const ReorderingAlgColamd = 2
+pkg cudss, const ReorderingAlgColamd ReorderingAlg
+pkg cudss, const ReorderingAlgDefault = 0
+pkg cudss, const ReorderingAlgDefault ReorderingAlg
+pkg cudss, const ReorderingAlgNestedDissection = 4
+pkg cudss, const ReorderingAlgNestedDissection ReorderingAlg
+pkg cudss, const ReorderingAlgNone = 5
+pkg cudss, const ReorderingAlgNone ReorderingAlg
+pkg cudss, const SolveAlgDefault = 0
+pkg cudss, const SolveAlgDefault SolveAlg
+pkg cudss, const SolveAlgGeneral = 1
+pkg cudss, const SolveAlgGeneral SolveAlg
+pkg cudss, const Success = 0
+pkg cudss, const Success Result
+pkg cudss, func BindFailures() []BindFailure
+pkg cudss, func Close() error
+pkg cudss, func ColPermutation[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func ColScaling[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func ConfigCreate() (Config, error)
+pkg cudss, func ConfigDestroy(Config) error
+pkg cudss, func Create() (Handle, error)
+pkg cudss, func CreateMg(int32, *int32) (Handle, error)
+pkg cudss, func DataArrayAt(Handle, Data, DataParam, uintptr, uintptr) (uintptr, error)
+pkg cudss, func DataArray[$0 ParamElement](Handle, Data, DataParam, []$0) (int, error)
+pkg cudss, func DataCreate(Handle) (Data, error)
+pkg cudss, func DataDestroy(Handle, Data) error
+pkg cudss, func Destroy(Handle) error
+pkg cudss, func Diagonal[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func Execute(Handle, Phase, Config, Data, Matrix, Matrix, Matrix) error
+pkg cudss, func GetDeviceMemHandler(Handle) (DeviceMemHandler, error)
+pkg cudss, func GetProperty(LibraryPropertyType) (int32, error)
+pkg cudss, func Has(string) bool
+pkg cudss, func HasConfigCreate() bool
+pkg cudss, func HasConfigDestroy() bool
+pkg cudss, func HasConfigGet() bool
+pkg cudss, func HasConfigSet() bool
+pkg cudss, func HasCreate() bool
+pkg cudss, func HasCreateMg() bool
+pkg cudss, func HasDataCreate() bool
+pkg cudss, func HasDataDestroy() bool
+pkg cudss, func HasDataGet() bool
+pkg cudss, func HasDataSet() bool
+pkg cudss, func HasDestroy() bool
+pkg cudss, func HasExecute() bool
+pkg cudss, func HasGetDeviceMemHandler() bool
+pkg cudss, func HasGetProperty() bool
+pkg cudss, func HasLoggerForceDisable() bool
+pkg cudss, func HasLoggerOpenFile() bool
+pkg cudss, func HasLoggerSetCallback() bool
+pkg cudss, func HasLoggerSetLevel() bool
+pkg cudss, func HasLoggerSetMask() bool
+pkg cudss, func HasMatrixCreateBatchCsr() bool
+pkg cudss, func HasMatrixCreateBatchDn() bool
+pkg cudss, func HasMatrixCreateCsr() bool
+pkg cudss, func HasMatrixCreateDn() bool
+pkg cudss, func HasMatrixDestroy() bool
+pkg cudss, func HasMatrixGetBatchCsr() bool
+pkg cudss, func HasMatrixGetBatchDn() bool
+pkg cudss, func HasMatrixGetCsr() bool
+pkg cudss, func HasMatrixGetDistributionRow1d() bool
+pkg cudss, func HasMatrixGetDn() bool
+pkg cudss, func HasMatrixGetFormat() bool
+pkg cudss, func HasMatrixSetBatchCsrPointers() bool
+pkg cudss, func HasMatrixSetBatchValues() bool
+pkg cudss, func HasMatrixSetCsrPointers() bool
+pkg cudss, func HasMatrixSetDistributionRow1d() bool
+pkg cudss, func HasMatrixSetValues() bool
+pkg cudss, func HasSetCommLayer() bool
+pkg cudss, func HasSetDeviceMemHandler() bool
+pkg cudss, func HasSetMgStreams() bool
+pkg cudss, func HasSetStream() bool
+pkg cudss, func HasSetThreadingLayer() bool
+pkg cudss, func Inertia[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func Load(string) error
+pkg cudss, func Loaded() bool
+pkg cudss, func LoggerForceDisable() error
+pkg cudss, func LoggerOpenFile(string) error
+pkg cudss, func LoggerSetCallback(uintptr) error
+pkg cudss, func LoggerSetLevel(int32) error
+pkg cudss, func LoggerSetMask(int32) error
+pkg cudss, func MatchingPermutation[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func MatrixCreateBatchCsr(int64, HostPtr, HostPtr, HostPtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, DataType, DataType, DataType, MatrixType, MatrixViewType, IndexBase) (Matrix, error)
+pkg cudss, func MatrixCreateBatchDn(int64, HostPtr, HostPtr, HostPtr, driver.DevicePtr, DataType, DataType, Layout) (Matrix, error)
+pkg cudss, func MatrixCreateCsr(int64, int64, int64, uintptr, uintptr, uintptr, uintptr, DataType, DataType, DataType, MatrixType, MatrixViewType, IndexBase) (Matrix, error)
+pkg cudss, func MatrixCreateDn(int64, int64, int64, uintptr, DataType, Layout) (Matrix, error)
+pkg cudss, func MatrixDestroy(Matrix) error
+pkg cudss, func MatrixGetBatchCsr(Matrix, *int64, *HostPtr, *HostPtr, *HostPtr, *driver.DevicePtr, *driver.DevicePtr, *driver.DevicePtr, *driver.DevicePtr, *DataType, *DataType, *DataType, *MatrixType, *MatrixViewType, *IndexBase) error
+pkg cudss, func MatrixGetBatchDn(Matrix, *int64, *HostPtr, *HostPtr, *HostPtr, *driver.DevicePtr, *DataType, *DataType, *Layout) error
+pkg cudss, func MatrixGetCsr(Matrix, *int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *uintptr, *DataType, *DataType, *DataType, *MatrixType, *MatrixViewType, *IndexBase) error
+pkg cudss, func MatrixGetDistributionRow1d(Matrix, *int64, *int64) error
+pkg cudss, func MatrixGetDn(Matrix, *int64, *int64, *int64, *uintptr, *DataType, *Layout) error
+pkg cudss, func MatrixGetFormat(Matrix) (int32, error)
+pkg cudss, func MatrixSetBatchCsrPointers(Matrix, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error
+pkg cudss, func MatrixSetBatchValues(Matrix, driver.DevicePtr) error
+pkg cudss, func MatrixSetCsrPointers(Matrix, uintptr, uintptr, uintptr, uintptr) error
+pkg cudss, func MatrixSetDistributionRow1d(Matrix, int64, int64) error
+pkg cudss, func MatrixSetValues(Matrix, uintptr) error
+pkg cudss, func NewConfig() (Config, error)
+pkg cudss, func NewCudssFp64mp2() *CudssFp64mp2
+pkg cudss, func NewData(Handle) (Data, error)
+pkg cudss, func NewHandle() (Handle, error)
+pkg cudss, func NewHandleMg(int32, *int32) (Handle, error)
+pkg cudss, func NewMatrixBatchCsr(int64, HostPtr, HostPtr, HostPtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, DataType, DataType, DataType, MatrixType, MatrixViewType, IndexBase) (Matrix, error)
+pkg cudss, func NewMatrixBatchDn(int64, HostPtr, HostPtr, HostPtr, driver.DevicePtr, DataType, DataType, Layout) (Matrix, error)
+pkg cudss, func NewMatrixCsr(int64, int64, int64, uintptr, uintptr, uintptr, uintptr, DataType, DataType, DataType, MatrixType, MatrixViewType, IndexBase) (Matrix, error)
+pkg cudss, func NewMatrixDn(int64, int64, int64, uintptr, DataType, Layout) (Matrix, error)
+pkg cudss, func PartitionTree[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func Path() string
+pkg cudss, func Pivots[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func ReorderColPermutation[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func ReorderRowPermutation[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func RowPermutation[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func RowScaling[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func SetCommLayer(Handle, string) error
+pkg cudss, func SetDataArrayAt(Handle, Data, DataParam, uintptr, uintptr) error
+pkg cudss, func SetDataArray[$0 ParamElement](Handle, Data, DataParam, []$0) error
+pkg cudss, func SetDeviceMemHandler(Handle, *DeviceMemHandler) error
+pkg cudss, func SetLogFunc(LogFunc) error
+pkg cudss, func SetMgStreams(Handle, *driver.Stream, int32) error
+pkg cudss, func SetStream(Handle, driver.Stream) error
+pkg cudss, func SetThreadingLayer(Handle, string) error
+pkg cudss, func SetUserPartitionTree[$0 ParamElement](Handle, Data, []$0) error
+pkg cudss, func SetUserPermutation[$0 ParamElement](Handle, Data, []$0) error
+pkg cudss, func SetUserSchurIndices[$0 ParamElement](Handle, Data, []$0) error
+pkg cudss, func Superpanels[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, func UserPermutation[$0 ParamElement](Handle, Data, []$0) (int, error)
+pkg cudss, method (*CallError) Error() string
+pkg cudss, method (*CallError) Unwrap() error
+pkg cudss, method (*Config) Close() error
+pkg cudss, method (*Handle) Close() error
+pkg cudss, method (*LibraryConflictError) Error() string
+pkg cudss, method (*LibraryError) Error() string
+pkg cudss, method (*LibraryError) Unwrap() []error
+pkg cudss, method (*Matrix) Close() error
+pkg cudss, method (*ParamSizeError) Error() string
+pkg cudss, method (*SymbolError) Error() string
+pkg cudss, method (*SymbolError) Unwrap() error
+pkg cudss, method (Config) DeterministicMode() (int32, error)
+pkg cudss, method (Config) DeviceCount() (int32, error)
+pkg cudss, method (Config) DeviceIndices([]int32) (int, error)
+pkg cudss, method (Config) FactorizationAlg() (FactorizationAlg, error)
+pkg cudss, method (Config) HostThreads() (int32, error)
+pkg cudss, method (Config) HybridDeviceMemoryLimit() (int64, error)
+pkg cudss, method (Config) HybridExecuteMode() (int32, error)
+pkg cudss, method (Config) HybridMemoryMode() (int32, error)
+pkg cudss, method (Config) IRSteps() (int32, error)
+pkg cudss, method (Config) IRTolerance() (float64, error)
+pkg cudss, method (Config) MatchingAlg() (MatchingAlg, error)
+pkg cudss, method (Config) MaxLUNonzeros() (int64, error)
+pkg cudss, method (Config) NestedDissectionLevels() (int32, error)
+pkg cudss, method (Config) NestedDissectionUnbalanceFactor() (int32, error)
+pkg cudss, method (Config) PivotEpsilon() (float64, error)
+pkg cudss, method (Config) PivotEpsilonAlg() (PivotEpsilonAlg, error)
+pkg cudss, method (Config) PivotThreshold() (float64, error)
+pkg cudss, method (Config) PivotType() (PivotType, error)
+pkg cudss, method (Config) ReorderingAlg() (ReorderingAlg, error)
+pkg cudss, method (Config) SchurMode() (int32, error)
+pkg cudss, method (Config) SetDeterministicMode(int32) error
+pkg cudss, method (Config) SetDeviceCount(int32) error
+pkg cudss, method (Config) SetDeviceIndices([]int32) error
+pkg cudss, method (Config) SetFactorizationAlg(FactorizationAlg) error
+pkg cudss, method (Config) SetHostThreads(int32) error
+pkg cudss, method (Config) SetHybridDeviceMemoryLimit(int64) error
+pkg cudss, method (Config) SetHybridExecuteMode(int32) error
+pkg cudss, method (Config) SetHybridMemoryMode(int32) error
+pkg cudss, method (Config) SetIRSteps(int32) error
+pkg cudss, method (Config) SetIRTolerance(float64) error
+pkg cudss, method (Config) SetMatchingAlg(MatchingAlg) error
+pkg cudss, method (Config) SetMaxLUNonzeros(int64) error
+pkg cudss, method (Config) SetNestedDissectionLevels(int32) error
+pkg cudss, method (Config) SetNestedDissectionUnbalanceFactor(int32) error
+pkg cudss, method (Config) SetPivotEpsilon(float64) error
+pkg cudss, method (Config) SetPivotEpsilonAlg(PivotEpsilonAlg) error
+pkg cudss, method (Config) SetPivotThreshold(float64) error
+pkg cudss, method (Config) SetPivotType(PivotType) error
+pkg cudss, method (Config) SetReorderingAlg(ReorderingAlg) error
+pkg cudss, method (Config) SetSchurMode(int32) error
+pkg cudss, method (Config) SetSolveAlg(SolveAlg) error
+pkg cudss, method (Config) SetSolveMode(int32) error
+pkg cudss, method (Config) SetUniformBatchIndex(int32) error
+pkg cudss, method (Config) SetUniformBatchSize(int32) error
+pkg cudss, method (Config) SetUseCUDARegisterMemory(int32) error
+pkg cudss, method (Config) SetUseSuperpanels(int32) error
+pkg cudss, method (Config) SolveAlg() (SolveAlg, error)
+pkg cudss, method (Config) SolveMode() (int32, error)
+pkg cudss, method (Config) UniformBatchIndex() (int32, error)
+pkg cudss, method (Config) UniformBatchSize() (int32, error)
+pkg cudss, method (Config) UseCUDARegisterMemory() (int32, error)
+pkg cudss, method (Config) UseSuperpanels() (int32, error)
+pkg cudss, method (ConfigParam) ParamType() string
+pkg cudss, method (ConfigParam) String() string
+pkg cudss, method (Data) Destroy(Handle) error
+pkg cudss, method (Data) Flops(Handle) (int64, error)
+pkg cudss, method (Data) HybridDeviceMemoryMin(Handle) (int64, error)
+pkg cudss, method (Data) IRSteps(Handle) (int32, error)
+pkg cudss, method (Data) Info(Handle) (int32, error)
+pkg cudss, method (Data) LUNonzeros(Handle) (int64, error)
+pkg cudss, method (Data) MemoryEstimates(Handle) ([16]int64, error)
+pkg cudss, method (Data) SchurShape(Handle) ([3]int64, error)
+pkg cudss, method (Data) SetSchurMatrix(Handle, Matrix) error
+pkg cudss, method (Data) SetUniformBatchMask(Handle, []int64) error
+pkg cudss, method (Data) SetUserHostInterrupt(Handle, uintptr) error
+pkg cudss, method (Data) UniformBatchMask(Handle, []int64) (int, error)
+pkg cudss, method (DataParam) ParamType() string
+pkg cudss, method (DataParam) String() string
+pkg cudss, method (DataType) String() string
+pkg cudss, method (FactorizationAlg) String() string
+pkg cudss, method (Handle) DeviceMemHandler() (DeviceMemHandler, error)
+pkg cudss, method (Handle) Execute(Phase, Config, Data, Matrix, Matrix, Matrix) error
+pkg cudss, method (Handle) SetCommLayer(string) error
+pkg cudss, method (Handle) SetDeviceMemHandler(*DeviceMemHandler) error
+pkg cudss, method (Handle) SetMgStreams(*driver.Stream, int32) error
+pkg cudss, method (Handle) SetStream(driver.Stream) error
+pkg cudss, method (Handle) SetThreadingLayer(string) error
+pkg cudss, method (IndexBase) String() string
+pkg cudss, method (Layout) String() string
+pkg cudss, method (MatchingAlg) String() string
+pkg cudss, method (Matrix) BatchCsr(*int64, *HostPtr, *HostPtr, *HostPtr, *driver.DevicePtr, *driver.DevicePtr, *driver.DevicePtr, *driver.DevicePtr, *DataType, *DataType, *DataType, *MatrixType, *MatrixViewType, *IndexBase) error
+pkg cudss, method (Matrix) BatchDn(*int64, *HostPtr, *HostPtr, *HostPtr, *driver.DevicePtr, *DataType, *DataType, *Layout) error
+pkg cudss, method (Matrix) Csr(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *uintptr, *DataType, *DataType, *DataType, *MatrixType, *MatrixViewType, *IndexBase) error
+pkg cudss, method (Matrix) DistributionRow1d(*int64, *int64) error
+pkg cudss, method (Matrix) Dn(*int64, *int64, *int64, *uintptr, *DataType, *Layout) error
+pkg cudss, method (Matrix) Format() (int32, error)
+pkg cudss, method (Matrix) SetBatchCsrPointers(driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error
+pkg cudss, method (Matrix) SetBatchValues(driver.DevicePtr) error
+pkg cudss, method (Matrix) SetCsrPointers(uintptr, uintptr, uintptr, uintptr) error
+pkg cudss, method (Matrix) SetDistributionRow1d(int64, int64) error
+pkg cudss, method (Matrix) SetValues(uintptr) error
+pkg cudss, method (MatrixFormat) String() string
+pkg cudss, method (MatrixType) String() string
+pkg cudss, method (MatrixViewType) String() string
+pkg cudss, method (Phase) String() string
+pkg cudss, method (PivotEpsilonAlg) String() string
+pkg cudss, method (PivotType) String() string
+pkg cudss, method (ReorderingAlg) String() string
+pkg cudss, method (Result) Code() int32
+pkg cudss, method (Result) Error() string
+pkg cudss, method (Result) String() string
+pkg cudss, method (SolveAlg) String() string
+pkg cudss, type BindFailure struct
+pkg cudss, type BindFailure struct, Err error
+pkg cudss, type BindFailure struct, Symbol string
+pkg cudss, type CallError struct
+pkg cudss, type CallError struct, Func string
+pkg cudss, type CallError struct, Result Result
+pkg cudss, type Config uintptr
+pkg cudss, type ConfigParam int32
+pkg cudss, type CudssFp64mp2 struct
+pkg cudss, type CudssFp64mp2 struct, Hi float64
+pkg cudss, type CudssFp64mp2 struct, Lo float64
+pkg cudss, type Data uintptr
+pkg cudss, type DataParam int32
+pkg cudss, type DataType int32
+pkg cudss, type DeviceMemHandler struct
+pkg cudss, type DeviceMemHandler struct, Ctx uintptr
+pkg cudss, type DeviceMemHandler struct, DeviceAlloc uintptr
+pkg cudss, type DeviceMemHandler struct, DeviceFree uintptr
+pkg cudss, type DeviceMemHandler struct, Name [64]uint8
+pkg cudss, type DistributedInterface struct
+pkg cudss, type DistributedInterface struct, CudssAllreduceDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssAllreduceHost uintptr
+pkg cudss, type DistributedInterface struct, CudssBcastDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssBcastHost uintptr
+pkg cudss, type DistributedInterface struct, CudssCommFreeDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssCommFreeHost uintptr
+pkg cudss, type DistributedInterface struct, CudssCommRankDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssCommRankHost uintptr
+pkg cudss, type DistributedInterface struct, CudssCommSizeDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssCommSizeHost uintptr
+pkg cudss, type DistributedInterface struct, CudssCommSplitDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssCommSplitHost uintptr
+pkg cudss, type DistributedInterface struct, CudssDistributedGetProperty uintptr
+pkg cudss, type DistributedInterface struct, CudssRecvDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssRecvHost uintptr
+pkg cudss, type DistributedInterface struct, CudssReduceDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssReduceHost uintptr
+pkg cudss, type DistributedInterface struct, CudssScattervDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssScattervHost uintptr
+pkg cudss, type DistributedInterface struct, CudssSendDevice uintptr
+pkg cudss, type DistributedInterface struct, CudssSendHost uintptr
+pkg cudss, type FactorizationAlg int32
+pkg cudss, type Handle uintptr
+pkg cudss, type HostPtr uintptr
+pkg cudss, type IndexBase int32
+pkg cudss, type Layout int32
+pkg cudss, type LibraryAttempt struct
+pkg cudss, type LibraryAttempt struct, Err error
+pkg cudss, type LibraryAttempt struct, Name string
+pkg cudss, type LibraryConflictError struct
+pkg cudss, type LibraryConflictError struct, Implicit bool
+pkg cudss, type LibraryConflictError struct, Loaded string
+pkg cudss, type LibraryConflictError struct, Requested string
+pkg cudss, type LibraryError struct
+pkg cudss, type LibraryError struct, Attempts []LibraryAttempt
+pkg cudss, type LibraryError struct, Env string
+pkg cudss, type LibraryError struct, Hint string
+pkg cudss, type LibraryError struct, Library string
+pkg cudss, type LibraryError struct, Path string
+pkg cudss, type LibraryPropertyType int32
+pkg cudss, type LogFunc func(int, string, string)
+pkg cudss, type MatchingAlg int32
+pkg cudss, type Matrix uintptr
+pkg cudss, type MatrixFormat int32
+pkg cudss, type MatrixType int32
+pkg cudss, type MatrixViewType int32
+pkg cudss, type ParamElement interface {}
+pkg cudss, type ParamSizeError struct
+pkg cudss, type ParamSizeError struct, Got uintptr
+pkg cudss, type ParamSizeError struct, Param string
+pkg cudss, type ParamSizeError struct, Want uintptr
+pkg cudss, type Phase int32
+pkg cudss, type PivotEpsilonAlg int32
+pkg cudss, type PivotType int32
+pkg cudss, type ReorderingAlg int32
+pkg cudss, type Result int32
+pkg cudss, type SolveAlg int32
+pkg cudss, type SymbolError struct
+pkg cudss, type SymbolError struct, Err error
+pkg cudss, type SymbolError struct, Symbol string
+pkg cudss, type ThreadingInterface struct
+pkg cudss, type ThreadingInterface struct, CudssGetMaxThreads uintptr
+pkg cudss, type ThreadingInterface struct, CudssParallelFor uintptr
+pkg cudss, type ThreadingInterface struct, CudssThreadingGetProperty uintptr

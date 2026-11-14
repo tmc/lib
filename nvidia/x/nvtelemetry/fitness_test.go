@@ -17,7 +17,7 @@ type fitFabric struct {
 }
 
 func (d *fitFabric) UUID() (string, error) { return d.uuid, nil }
-func (d *fitFabric) GpuFabricInfoV(p *nvml.GpuFabricInfoV) error {
+func (d *fitFabric) GpuFabricInfoVWithV3Buffer(p *nvml.GpuFabricInfoV) error {
 	p.State, p.Status = d.state, d.status
 	return d.err
 }

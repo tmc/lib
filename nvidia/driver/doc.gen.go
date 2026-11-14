@@ -57,6 +57,8 @@
 //
 //   - [CtxAttach]: Increment a context’s usage-count.
 //   - [NewContext]: Create a CUDA context.
+//   - [CtxCreateV2]: Create a CUDA context.
+//   - [CtxCreateV3]: Create a CUDA context.
 //   - [CtxCreateV4]: Create a CUDA context.
 //   - [Context.Close]: Destroy a CUDA context.
 //   - [Context.Detach]: Decrement a context’s usage-count.
@@ -68,6 +70,7 @@
 //   - [CtxGetCurrent]: Returns the CUDA context bound to the calling CPU thread.
 //   - [Context.DevResource]: Get context resources.
 //   - [CtxGetDevice]: Returns the device handle for the current context.
+//   - [CtxGetDeviceV1]: Returns the device handle for the current context.
 //   - [Context.DeviceV2]: Returns the device handle for the specified context.
 //   - [CtxGetExecAffinity]: Returns the execution affinity setting for the current context.
 //   - [CtxGetFlags]: Returns the flags for the current context.
@@ -85,6 +88,7 @@
 //   - [CtxSetLimit]: Set resource limits.
 //   - [CtxSetSharedMemConfig]: Sets the shared memory configuration for the current context.
 //   - [CtxSynchronize]: Block for the current context’s tasks to complete.
+//   - [CtxSynchronizeV1]: Block for the current context’s tasks to complete.
 //   - [Context.SynchronizeV2]: Block for the specified context’s tasks to complete.
 //   - [Context.WaitEvent]: Make a context wait on an event.
 //   - [NewGreenCtx]: Creates a green context with a specified set of resources.
@@ -135,6 +139,8 @@
 //   - [Device.Properties]: Returns properties for a selected device.
 //   - [Device.Texture1DLinearMaxWidth]: Returns the maximum number of elements allocatable in a 1D linear texture for a given texture element size.
 //   - [Device.Uuid]: Return an UUID for the device.
+//   - [Device.UuidV1]: Return an UUID for the device.
+//   - [Device.UuidV2]: Return an UUID for the device.
 //   - [Device.GraphMemTrim]: Free unused memory that was cached on the specified device for use with graphs back to the OS.
 //   - [Device.PrimaryCtxGetState]: Get the state of the primary context.
 //   - [Device.PrimaryCtxRelease]: Release the primary context on the GPU.
@@ -188,6 +194,7 @@
 //   - [Graph.AddBatchMemOpNode]: Creates a batch memory operation node and adds it to a graph.
 //   - [Graph.AddChildGraphNode]: Creates a child graph node and adds it to a graph.
 //   - [Graph.AddDependencies]: Adds dependency edges to a graph.
+//   - [Graph.AddDependenciesV1]: Adds dependency edges to a graph.
 //   - [Graph.AddDependenciesV2]: Adds dependency edges to a graph.
 //   - [Graph.AddEmptyNode]: Creates an empty node and adds it to a graph.
 //   - [Graph.AddEventRecordNode]: Creates an event record node and adds it to a graph.
@@ -201,6 +208,7 @@
 //   - [Graph.AddMemcpyNode]: Creates a memcpy node and adds it to a graph.
 //   - [Graph.AddMemsetNode]: Creates a memset node and adds it to a graph.
 //   - [Graph.AddNode]: Adds a node of arbitrary type to a graph.
+//   - [Graph.AddNodeV1]: Adds a node of arbitrary type to a graph.
 //   - [Graph.AddNodeV2]: Adds a node of arbitrary type to a graph.
 //   - [Graph.AddNodeV3]: Adds a node of arbitrary type to a graph.
 //   - [BatchMemOpNode.Params]: Returns a batch mem op node’s parameters.
@@ -236,6 +244,7 @@
 //   - [ExternalSemaphoresWaitNode.Params]: Returns an external semaphore wait node’s parameters.
 //   - [ExternalSemaphoresWaitNode.SetParams]: Sets an external semaphore wait node’s parameters.
 //   - [Graph.Edges]: Returns a graph’s dependency edges.
+//   - [Graph.EdgesV1]: Returns a graph’s dependency edges.
 //   - [Graph.EdgesV2]: Returns a graph’s dependency edges.
 //   - [Graph.Id]: Returns the id of a given graph.
 //   - [Graph.GetNodes]: Returns a graph’s nodes.
@@ -259,8 +268,10 @@
 //   - [GraphNode.FindInClone]: Finds a cloned version of a node.
 //   - [GraphNode.ContainingGraph]: Returns the graph that contains a given graph node.
 //   - [GraphNode.Dependencies]: Returns a node’s dependencies.
+//   - [GraphNode.DependenciesV1]: Returns a node’s dependencies.
 //   - [GraphNode.DependenciesV2]: Returns a node’s dependencies.
 //   - [GraphNode.DependentNodes]: Returns a node’s dependent nodes.
+//   - [GraphNode.DependentNodesV1]: Returns a node’s dependent nodes.
 //   - [GraphNode.DependentNodesV2]: Returns a node’s dependent nodes.
 //   - [GraphNode.Enabled]: Query whether a node in the given graphExec is enabled.
 //   - [GraphNode.LocalId]: Returns the local node id of a given graph node.
@@ -273,6 +284,7 @@
 //   - [GraphNode.SetParamsV2]: Update a graph node’s parameters.
 //   - [Graph.ReleaseUserObject]: Release a user object reference from a graph.
 //   - [Graph.RemoveDependencies]: Removes dependency edges from a graph.
+//   - [Graph.RemoveDependenciesV1]: Removes dependency edges from a graph.
 //   - [Graph.RemoveDependenciesV2]: Removes dependency edges from a graph.
 //   - [Graph.RetainUserObject]: Retain a reference to a user object from a graph.
 //   - [GraphExec.Upload]: Uploads an executable graph in a stream.
@@ -315,6 +327,7 @@
 //   - [Function.LaunchGrid]: Launches a CUDA function.
 //   - [Function.LaunchGridAsync]: Launches a CUDA function.
 //   - [Stream.LaunchHostFunc]: Enqueues a host function call in a stream.
+//   - [Stream.LaunchHostFuncV1]: Enqueues a host function call in a stream.
 //   - [Stream.LaunchHostFuncV2]: Enqueues a host function call in a stream.
 //   - [Function.LaunchKernel]: Launches a CUDA function [Function] or a CUDA kernel [Kernel].
 //   - [Function.LaunchKernelEx]: Launches a CUDA function [Function] or a CUDA kernel [Kernel] with launch-time configuration.
@@ -359,7 +372,9 @@
 //
 // # Memory Management
 //
+//   - [DevicePtr.MemAdviseV2]: Advise about the usage of a given memory range.
 //   - [DevicePtr.MemAdvise]: Advise about the usage of a given memory range.
+//   - [DevicePtr.MemAdviseV1]: Advise about the usage of a given memory range.
 //   - [MemAlloc]: Allocates device memory.
 //   - [Stream.MemAllocAsync]: Allocates memory with stream ordered semantics.
 //   - [MemoryPool.MemAllocFromPoolAsync]: Allocates memory from a specified pool with stream ordered semantics.
@@ -383,7 +398,9 @@
 //   - [MemHostGetFlags]: Passes back flags that were used for a pinned allocation.
 //   - [MemHostRegister]: Registers an existing host memory range for use by CUDA.
 //   - [MemHostUnregister]: Unregisters a memory range that was registered with [MemHostRegister].
+//   - [DevicePtr.MemPrefetchAsyncV2]: Prefetches memory to the specified destination location.
 //   - [DevicePtr.MemPrefetchAsync]: Prefetches memory to the specified destination location.
+//   - [DevicePtr.MemPrefetchAsyncV1]: Prefetches memory to the specified destination location.
 //   - [Stream.MemPrefetchBatchAsync]: Performs a batch of memory prefetches asynchronously.
 //   - [DevicePtr.MemRangeGetAttribute]: Query an attribute of a given memory range.
 //   - [DevicePtr.MemRangeGetAttributes]: Query attributes of a given memory range.
@@ -395,6 +412,8 @@
 //   - [Memcpy3D]: Copies memory for 3D arrays.
 //   - [Stream.Memcpy3DAsync]: Copies memory for 3D arrays.
 //   - [Stream.Memcpy3DBatchAsync]: Performs a batch of 3D memory copies asynchronously.
+//   - [Stream.Memcpy3DBatchAsyncV1]: Performs a batch of 3D memory copies asynchronously.
+//   - [Stream.Memcpy3DBatchAsyncV2]: Performs a batch of 3D memory copies asynchronously.
 //   - [Memcpy3DPeer]: Copies memory between contexts.
 //   - [Stream.Memcpy3DPeerAsync]: Copies memory between contexts asynchronously.
 //   - [Stream.Memcpy3DWithAttributesAsync]: Performs 3D memory copy with attributes asynchronously.
@@ -404,6 +423,8 @@
 //   - [Array.CopyToHost]: Copies memory from Array to Host.
 //   - [Array.CopyToHostAsync]: Copies memory from Array to Host.
 //   - [Stream.MemcpyBatchAsync]: Performs a batch of memory copies asynchronously.
+//   - [Stream.MemcpyBatchAsyncV1]: Performs a batch of memory copies asynchronously.
+//   - [Stream.MemcpyBatchAsyncV2]: Performs a batch of memory copies asynchronously.
 //   - [Array.CopyFromDevice]: Copies memory from Device to Array.
 //   - [DevicePtr.CopyFromDevice]: Copies memory from Device to Device.
 //   - [DevicePtr.CopyFromDeviceAsync]: Copies memory from Device to Device.
@@ -505,8 +526,10 @@
 //
 //   - [Device.MulticastAdd]: Associate a device to a multicast object.
 //   - [DevicePtr.MulticastBindAddr]: Bind a memory allocation represented by a virtual address to a multicast object.
+//   - [DevicePtr.MulticastBindAddrV1]: Bind a memory allocation represented by a virtual address to a multicast object.
 //   - [Device.MulticastBindAddrV2]: Bind a memory allocation represented by a virtual address to a multicast object.
 //   - [MulticastBindMem]: Bind a memory allocation represented by a handle to a multicast object.
+//   - [MulticastBindMemV1]: Bind a memory allocation represented by a handle to a multicast object.
 //   - [Device.MulticastBindMemV2]: Bind a memory allocation represented by a handle to a multicast object.
 //   - [MulticastCreate]: Create a generic allocation handle representing a multicast object described by the given properties.
 //   - [MulticastGetGranularity]: Calculates either the minimal or recommended granularity for multicast object.
@@ -538,8 +561,10 @@
 //   - [Stream.EndCaptureToCig]: Ends CIG capture on a stream.
 //   - [Stream.Attribute]: Queries stream attribute.
 //   - [Stream.CaptureInfo]: Query a stream’s capture state.
+//   - [Stream.CaptureInfoV2]: Query a stream’s capture state.
 //   - [Stream.CaptureInfoV3]: Query a stream’s capture state.
 //   - [Stream.Ctx]: Query the context associated with a stream.
+//   - [Stream.CtxV1]: Query the context associated with a stream.
 //   - [Stream.CtxV2]: Query the contexts associated with a stream.
 //   - [Stream.DevResource]: Get stream resources.
 //   - [Stream.Device]: Returns the device handle of the stream.
@@ -552,6 +577,7 @@
 //   - [Stream.SetAttribute]: Sets stream attribute.
 //   - [Stream.Synchronize]: Wait until a stream’s tasks are completed.
 //   - [Stream.UpdateCaptureDependencies]: Update the set of dependencies in a capturing stream.
+//   - [Stream.UpdateCaptureDependenciesV1]: Update the set of dependencies in a capturing stream.
 //   - [Stream.UpdateCaptureDependenciesV2]: Update the set of dependencies in a capturing stream.
 //   - [Stream.WaitEvent]: Make a compute stream wait on an event.
 //   - [Stream.WaitValue32]: Wait on a memory location.
@@ -620,9 +646,10 @@
 // prototype and reaches its last symbol, an older version with fewer
 // parameters, as its documentation describes.
 //
+//   - [Device.Uuid]: cuDeviceGetUuid_v2, cuDeviceGetUuid.
 //   - [Event.ElapsedTime]: cuEventElapsedTime_v2, cuEventElapsedTime.
 //   - [Graph.AddDependencies]: cuGraphAddDependencies_v2, cuGraphAddDependencies (shim).
-//   - [Graph.AddNode]: cuGraphAddNode_v3, cuGraphAddNode_v2, cuGraphAddNode (shim).
+//   - [Graph.AddNode]: cuGraphAddNode_v2, cuGraphAddNode (shim).
 //   - [Graph.Edges]: cuGraphGetEdges_v2, cuGraphGetEdges (shim).
 //   - [Graph.RemoveDependencies]: cuGraphRemoveDependencies_v2, cuGraphRemoveDependencies (shim).
 //   - [GraphNode.Dependencies]: cuGraphNodeGetDependencies_v2, cuGraphNodeGetDependencies (shim).
@@ -630,6 +657,8 @@
 //   - [GraphNode.SetParams]: cuGraphNodeSetParams_v2, cuGraphNodeSetParams.
 //   - [NewContext]: cuCtxCreate_v4, cuCtxCreate_v2 (shim).
 //   - [Stream.CaptureInfo]: cuStreamGetCaptureInfo_v3, cuStreamGetCaptureInfo_v2 (shim).
+//   - [Stream.Memcpy3DBatchAsync]: cuMemcpy3DBatchAsync_v2, cuMemcpy3DBatchAsync (shim).
+//   - [Stream.MemcpyBatchAsync]: cuMemcpyBatchAsync_v2, cuMemcpyBatchAsync (shim).
 //   - [Stream.UpdateCaptureDependencies]: cuStreamUpdateCaptureDependencies_v2, cuStreamUpdateCaptureDependencies (shim).
 //
 // [CUDA Driver API Documentation]: https://docs.nvidia.com/cuda/cuda-driver-api/

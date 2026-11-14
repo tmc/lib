@@ -63,6 +63,8 @@ func (e *EventSet) Close() error {
 //
 // See also: [EventSet.WaitV3], [EventSet.ContextInfo], [EventSet.ContextData]
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasEventSetGetContextCount].
+//
 //   - params: Parameters in which to return the number of context records
 //
 // A nil error means params has been set.
@@ -88,6 +90,8 @@ func (e EventSet) ContextCount() (EventSetGetContextCountV1, error) {
 // For Linux only.
 //
 // See also: [EventSet.WaitV3], [EventSet.ContextCount], [EventSet.ContextInfo]
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasEventSetGetContextData].
 //
 //   - params: Context index, optional data buffer, and buffer size
 //
@@ -116,6 +120,8 @@ func (e EventSet) ContextData(params *EventSetGetContextDataV1) error {
 //
 // See also: [EventSetGetContextInfoV1], [EventSet.ContextCount], [EventSet.ContextData]
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasEventSetGetContextInfo].
+//
 //   - params: Context index and returned context metadata
 //
 // A nil error means the context metadata has been returned.
@@ -141,6 +147,8 @@ func (e EventSet) ContextInfo(index uint32) (EventSetGetContextInfoV1, error) {
 // For Linux only.
 //
 // See also: [EventSetGetGpuOperationalEventContextLegacyXidV1], [EventSet.ContextInfo], [EventSet.ContextData]
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasEventSetGetGpuOperationalEventContextLegacyXid].
 //
 //   - params: Context index and returned legacy-Xid data
 //
@@ -169,6 +177,8 @@ func (e EventSet) GpuOperationalEventContextLegacyXid(index uint32) (EventSetGet
 // For Linux only.
 //
 // See also: [GpuOperationalEventConfigV1], [EventSet.WaitV3], [EventSet.Close]
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasEventSetRegisterGpuOperationalEvents].
 //
 //   - config: GPU Operational Event subscription configuration
 //
@@ -232,6 +242,8 @@ func (e EventSet) Wait(data *EventData, timeoutms uint32) error {
 // For Linux only.
 //
 // See also: [EventSetWaitV3], [Device.RegisterEvents], [EventSet.RegisterGpuOperationalEvents], [EventSet.ContextCount]
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasEventSetWaitV3].
 //
 //   - params: Wait parameters and returned event data
 //

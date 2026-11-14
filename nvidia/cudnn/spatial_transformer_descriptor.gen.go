@@ -22,7 +22,7 @@ func (s *SpatialTransformerDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [SpatialTransformerDescriptor.Close] instead.
 func (s SpatialTransformerDescriptor) Destroy() error { return (&s).Close() }
 
 // Set initializes a previously created generic spatial transformer descriptor object.

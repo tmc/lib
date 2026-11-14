@@ -42,42 +42,54 @@
 //   - [ActivityConfigureUnifiedMemoryCounter]: Set Unified Memory Counter configuration.
 //   - [ActivityDisable]: Disable collection of a specific kind of activity record.
 //   - [ActivityDisableContext]: Disable collection of a specific kind of activity record for a context.
+//   - [ActivityDisableV1]: Disable collection of a specific kind of activity record.
 //   - [Subscriber.ActivityDisableV2]: Disable collection of a specific kind of activity record for the subscriber.
 //   - [ActivityEnable]: Enable collection of a specific kind of activity record.
 //   - [ActivityEnableAllSyncRecords]: Enables collecting records for all synchronization operations.
 //   - [ActivityEnableAllocationSource]: Enables tracking the source library for memory allocation requests.
 //   - [ActivityEnableAndDump]: Enable collection of a specific kind of activity record.
+//   - [ActivityEnableAndDumpV1]: Enable collection of a specific kind of activity record.
 //   - [Subscriber.ActivityEnableAndDumpV2]: Enable collection of a specific kind of activity record.
 //   - [ActivityEnableContext]: Enable collection of a specific kind of activity record for a context.
 //   - [ActivityEnableCudaEventDeviceTimestamps]: Enable/Disable collecting device timestamp for [ActivityKindCudaEvent] record.
 //   - [ActivityEnableDeviceGraph]: Controls the collection of records for device launched graphs.
 //   - [ActivityEnableDriverApi]: Controls the collection of activity records for specific CUDA Driver APIs.
+//   - [ActivityEnableDriverApiV1]: Controls the collection of activity records for specific CUDA Driver APIs.
 //   - [Subscriber.ActivityEnableDriverApiV2]: Controls the collection of activity records for specific CUDA Driver APIs for a given subscriber.
 //   - [ActivityEnableHWTrace]: Enables CUDA kernel timestamp collection via Hardware Event System (HES).
 //   - [ActivityEnableLatencyTimestamps]: Controls the collection of queued and submitted timestamps for kernels.
 //   - [ActivityEnableLaunchAttributes]: Controls the collection of launch attributes for kernels.
 //   - [ActivityEnableRuntimeApi]: Controls the collection of activity records for specific CUDA Runtime APIs.
+//   - [ActivityEnableRuntimeApiV1]: Controls the collection of activity records for specific CUDA Runtime APIs.
 //   - [Subscriber.ActivityEnableRuntimeApiV2]: Controls the collection of activity records for specific CUDA Runtime APIs for a given subscriber.
+//   - [ActivityEnableV1]: Enable collection of a specific kind of activity record.
 //   - [Subscriber.ActivityEnableV2]: Enable collection of a specific kind of activity record for the subscriber.
 //   - [ActivityFlush]: Wait for all activity records to be delivered via the completion callback.
 //   - [ActivityFlushAll]: Request to deliver activity records via the buffer completion callback.
 //   - [ActivityFlushPeriod]: Sets the flush period for the worker thread.
 //   - [ActivityGetAttribute]: Read an activity API attribute.
+//   - [ActivityGetAttributeV1]: Read an activity API attribute.
 //   - [Subscriber.ActivityGetAttributeV2]: Read an activity API attribute.
 //   - [Subscriber.ActivityGetEnabledKinds]: Get the enabled activity kinds for a subscriber.
 //   - [ActivityGetNextRecord]: Iterate over the activity records in a buffer.
+//   - [ActivityGetNextRecordV1]: Iterate over the activity records in a buffer.
 //   - [Subscriber.ActivityGetNextRecordV2]: Iterate over the activity records in the supplied buffer.
 //   - [ActivityGetNumDroppedRecords]: Get the number of activity records that were dropped of insufficient buffer space.
+//   - [ActivityGetNumDroppedRecordsV1]: Get the number of activity records that were dropped of insufficient buffer space.
 //   - [Subscriber.ActivityGetNumDroppedRecordsV2]: Get the number of dropped activity records for a specific subscriber.
 //   - [ActivityGetStructSize]: Get the size of the activity struct for a given CUPTI version.
 //   - [ActivityPopExternalCorrelationId]: Pop an external correlation id for the calling thread.
+//   - [ActivityPopExternalCorrelationIdV1]: Pop an external correlation id for the calling thread.
 //   - [Subscriber.ActivityPopExternalCorrelationIdV2]: Pop an external correlation id for a specific subscriber.
 //   - [ActivityPushExternalCorrelationId]: Push an external correlation id for the calling thread.
+//   - [ActivityPushExternalCorrelationIdV1]: Push an external correlation id for the calling thread.
 //   - [Subscriber.ActivityPushExternalCorrelationIdV2]: Push an external correlation id for a specific subscriber.
 //   - [ActivityRegisterCallbacks]: Registers callback functions with CUPTI for activity buffer handling.
+//   - [ActivityRegisterCallbacksV1]: Registers callback functions with CUPTI for activity buffer handling.
 //   - [Subscriber.ActivityRegisterCallbacksV2]: Registers callback functions with CUPTI for activity buffer handling for the subscriber.
 //   - [ActivityRegisterTimestampCallback]: Registers callback function with CUPTI for providing timestamp.
 //   - [ActivitySetAttribute]: Write an activity API attribute.
+//   - [ActivitySetAttributeV1]: Write an activity API attribute.
 //   - [Subscriber.ActivitySetAttributeV2]: Write an activity API attribute.
 //
 // # Checkpoint API
@@ -130,6 +142,7 @@
 //   - [Subscriber.CallbackState]: Get the current enabled/disabled state of a callback for a specific domain and function ID.
 //   - [Subscriber.EnabledCallbacks]: Get the enabled callbacks for a subscriber.
 //   - [Subscribe]: Initialize a callback subscriber with a callback function and user data.
+//   - [SubscribeV1]: Initialize a callback subscriber with a callback function and user data.
 //   - [SubscribeV2]: Initialize a callback subscriber with a callback function and user data.
 //   - [SupportedDomains]: Get the available callback domains.
 //   - [Subscriber.Unsubscribe]: Unregister a callback subscriber.
@@ -186,6 +199,7 @@
 // # Timestamps
 //
 //   - [GetTimestamp]: Get the CUPTI timestamp.
+//   - [GetTimestampV1]: Get the CUPTI timestamp.
 //   - [Subscriber.TimestampV2]: Get the CUPTI timestamp.
 //
 // # Version Queries

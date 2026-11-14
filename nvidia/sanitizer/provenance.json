@@ -1,45 +1,146 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": "github.com/tmc/libgen/cmd/sanitizer-survey",
   "upstream_version": "13.5.25",
   "version_source": "explicit generator flag; not independently verified",
   "cwd": ".",
   "argv": [
     "sanitizer-survey",
+    "-availability-floor-metadata",
     "-headers-dir",
-    "cuda-headers",
+    "${HEADERS_REPO}",
     "-header",
     "sanitizer.h",
     "-upstream-version",
     "13.5.25",
     "-release-header",
-    "sanitizer.h",
+    "12.2=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "12.3=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "12.4=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "12.5=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "12.6=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "12.8=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "12.9=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "13.0=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "13.1=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "13.2=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "13.3=sanitizer.h",
     "-release-header",
-    "sanitizer.h",
+    "13.4=sanitizer.h",
     "-output",
     "${OUTPUT_DIR}"
   ],
   "inputs": [
+    {
+      "path": "driver/cuda.h",
+      "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.2/generated_cuda_runtime_api_meta.h",
+      "sha256": "f8719c2561284c738247916a2463b0cf26e255381dd648d9829b7fe0057fa77a"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.3/generated_cuda_runtime_api_meta.h",
+      "sha256": "1eb6a4cbf85a004b5ef8c1e8ef33295ff4f8b7f546832eacdd0b74856d4b17fc"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.4/generated_cuda_runtime_api_meta.h",
+      "sha256": "0fc09b00ddfe8cbb85d8a19fb011d71042d280bf762ab500883bee81613c07c3"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.5/generated_cuda_runtime_api_meta.h",
+      "sha256": "ac39de4dbaaf25b732863007653e23aef10c6c16ee66eead2ce6b356973e0b4b"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.6/generated_cuda_runtime_api_meta.h",
+      "sha256": "ac39de4dbaaf25b732863007653e23aef10c6c16ee66eead2ce6b356973e0b4b"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.8/generated_cuda_runtime_api_meta.h",
+      "sha256": "0aece2683c0ed8c877de96822c62aa8bbdcf41f60d9b3a77f3062b8402be7e78"
+    },
+    {
+      "path": "pinned/cupti/cuda-12.9/generated_cuda_runtime_api_meta.h",
+      "sha256": "7f70edac8505935751be24d3bc696cde2267dfd753ba0d99fe2c27a09d4c2ea3"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/history-source.json",
+      "sha256": "91bcc6d856749d08863fa909a6aae2b2b8c563f762b4868f6ab4054db8855729"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/generated_cuda_meta.h",
+      "sha256": "95600cf6bf45679aaad3995ac0147f5b815f3ad3e2d3f7d38f9ddcd3b91d4edf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "c0d16a9ec8f6e4159a196a1b65c7d5511ba4d9e1151beb0b379db9b66afa71fd"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_barrier.h",
+      "sha256": "6ca30067858dd7587fe00e1d671667dff39534a8c387b2d93022baef8fd92602"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_callbacks.h",
+      "sha256": "067250a3f50ed227a236ef1b4c8b4c87ca4c6023d9e57ee84ad633d3c99d3783"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_driver_cbid.h",
+      "sha256": "d21f3c223569b1959b45bf45ae57daddc525dc539ab2c7d6bbf66f30d780007f"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_memory.h",
+      "sha256": "a032751e8366f40035d7e93bfd790a5b64db44dbc12f88461e0d2c1dbae70b55"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_patching.h",
+      "sha256": "e22b15e0ab0966aa8d96bbcaf08f2daad855d2c1cfb86530e25ba6a51d190e3a"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_result.h",
+      "sha256": "0029185b66334640a5745b13f43bc6837f0200013133a0f90c3a95f958138964"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_runtime_cbid.h",
+      "sha256": "3cbfc4deb1004c08f366e2014364ab16b238c7dc4bca4a61e7d4a80485dec716"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.2/include/sanitizer_stream.h",
+      "sha256": "d9c944f6d11836b51cdd445cd70a279c2cc68ef69b59921a004cd08d341d6bfe"
+    },
     {
       "path": "pinned/sanitizer/cuda-12.2/sanitizer.h",
       "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
@@ -74,6 +175,74 @@
     },
     {
       "path": "pinned/sanitizer/cuda-12.2/sanitizer_stream.h",
+      "sha256": "d9c944f6d11836b51cdd445cd70a279c2cc68ef69b59921a004cd08d341d6bfe"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/history-source.json",
+      "sha256": "695c9f0881b8959f7390508ff3d879ac1ae21fb8912d71aff3e1a252e4cdcdd7"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/generated_cuda_meta.h",
+      "sha256": "5420ed6651290b30104234f97ce3a037dc016416d94c291f45e2758a33cfeb3c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "4a7c0c81231069a38009109979a7da857ca720cbfafd52784d1cfa8b393efa51"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_barrier.h",
+      "sha256": "6ca30067858dd7587fe00e1d671667dff39534a8c387b2d93022baef8fd92602"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_callbacks.h",
+      "sha256": "25efd79185cc32cc8b14d15a493137d0d5ef1315086ab0189c8d410645717ca2"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_driver_cbid.h",
+      "sha256": "dd653d324c91b8e5446e064fdaf0207ac85093122c714113651406c15774f0d7"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_memory.h",
+      "sha256": "a032751e8366f40035d7e93bfd790a5b64db44dbc12f88461e0d2c1dbae70b55"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_patching.h",
+      "sha256": "c078be9f8c680b03f7a5244d9175bdd894b79f11d8564ad13b7d57040a9b64fd"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_result.h",
+      "sha256": "0029185b66334640a5745b13f43bc6837f0200013133a0f90c3a95f958138964"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_runtime_cbid.h",
+      "sha256": "6ae362cfaa52c0e7018e94915dfb6bc1d5264c287db287c939e98b02f32d5e92"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.3/include/sanitizer_stream.h",
       "sha256": "d9c944f6d11836b51cdd445cd70a279c2cc68ef69b59921a004cd08d341d6bfe"
     },
     {
@@ -113,6 +282,74 @@
       "sha256": "d9c944f6d11836b51cdd445cd70a279c2cc68ef69b59921a004cd08d341d6bfe"
     },
     {
+      "path": "pinned/sanitizer/cuda-12.4/history-source.json",
+      "sha256": "eedd205d222c9efb4cb04981f6d50e01e79c62e4fe24080d86943703b0553e0f"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/generated_cuda_meta.h",
+      "sha256": "70c1a6398be30eab39e94edb4145e889c169830485b3375d4dc949dfea43303a"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "b7a3ed1a45d73ae84140969d3d264649caca39df07b49aff9652d0a731554c60"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_barrier.h",
+      "sha256": "6ca30067858dd7587fe00e1d671667dff39534a8c387b2d93022baef8fd92602"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_callbacks.h",
+      "sha256": "76bec6939f01f948d03c6ea8cbc22d36a7654fbccc01f6e4081e913f0f31b472"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_driver_cbid.h",
+      "sha256": "c1e194e915d1bb11cc94e50fa340597de280bd578a9403738b16c2df876cf599"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_memory.h",
+      "sha256": "a032751e8366f40035d7e93bfd790a5b64db44dbc12f88461e0d2c1dbae70b55"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_patching.h",
+      "sha256": "c078be9f8c680b03f7a5244d9175bdd894b79f11d8564ad13b7d57040a9b64fd"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_result.h",
+      "sha256": "0029185b66334640a5745b13f43bc6837f0200013133a0f90c3a95f958138964"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_runtime_cbid.h",
+      "sha256": "602d592a5341df24fb0287dd0b0a43b8d0577e657638dd008f6e3703e367ce63"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.4/include/sanitizer_stream.h",
+      "sha256": "d9c944f6d11836b51cdd445cd70a279c2cc68ef69b59921a004cd08d341d6bfe"
+    },
+    {
       "path": "pinned/sanitizer/cuda-12.4/sanitizer.h",
       "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
     },
@@ -149,6 +386,74 @@
       "sha256": "d9c944f6d11836b51cdd445cd70a279c2cc68ef69b59921a004cd08d341d6bfe"
     },
     {
+      "path": "pinned/sanitizer/cuda-12.5/history-source.json",
+      "sha256": "3167b99fed99e89bfe7b90daad8e9e9067d5215bf5a171885b65b1c3bd48d398"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/generated_cuda_meta.h",
+      "sha256": "70c1a6398be30eab39e94edb4145e889c169830485b3375d4dc949dfea43303a"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "b7a3ed1a45d73ae84140969d3d264649caca39df07b49aff9652d0a731554c60"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_barrier.h",
+      "sha256": "46f315dd8fc4aae4c65275f8056aa34995ab0536aeb3e3c5948e08023baed2dd"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_callbacks.h",
+      "sha256": "d59265d1d964f44e78c395d5cb0c5d6d4f10940a8e6201a9024b9b44ca1568bf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_driver_cbid.h",
+      "sha256": "fcea8429292a4c768d6d3c2283c967f16d856106fff3882b122984f2610a149a"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_memory.h",
+      "sha256": "d69d8c009a293c860c9ebd3574f8a4ceb3b93b0603a6924aaa8fb6db45452c30"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_patching.h",
+      "sha256": "9311b6d46949a41e1931bbcb79b5cef94e7e182ee464432ed2cf12ad5934a446"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_result.h",
+      "sha256": "036946cf6f95e01a17a2d2091ad2be43716013633b0193182b17481a8c350a4b"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_runtime_cbid.h",
+      "sha256": "602d592a5341df24fb0287dd0b0a43b8d0577e657638dd008f6e3703e367ce63"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.5/include/sanitizer_stream.h",
+      "sha256": "3c2ea08cec8accda60978f785f22339e10f5d819b099380f5eb4a1990c4eb28d"
+    },
+    {
       "path": "pinned/sanitizer/cuda-12.5/sanitizer.h",
       "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
     },
@@ -182,6 +487,74 @@
     },
     {
       "path": "pinned/sanitizer/cuda-12.5/sanitizer_stream.h",
+      "sha256": "3c2ea08cec8accda60978f785f22339e10f5d819b099380f5eb4a1990c4eb28d"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/history-source.json",
+      "sha256": "93d2fb544f4d289258b3d929825abe7f7d646baa1e0d5ae31de3e47a48f8f84b"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/generated_cuda_meta.h",
+      "sha256": "1980890e6faaa0f835bf3b211de00e74d60289bdb175870640253d3667780fc6"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "128600f806195da79bfd7925556dc8d6ff0bb01d203e64688428b9453cc6a463"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_barrier.h",
+      "sha256": "46f315dd8fc4aae4c65275f8056aa34995ab0536aeb3e3c5948e08023baed2dd"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_callbacks.h",
+      "sha256": "d59265d1d964f44e78c395d5cb0c5d6d4f10940a8e6201a9024b9b44ca1568bf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_driver_cbid.h",
+      "sha256": "d31f5daa650256a6b0247ceb9a7a63780f8aa8c357220ea7fb86e7eff3a20f47"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_memory.h",
+      "sha256": "d69d8c009a293c860c9ebd3574f8a4ceb3b93b0603a6924aaa8fb6db45452c30"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_patching.h",
+      "sha256": "9311b6d46949a41e1931bbcb79b5cef94e7e182ee464432ed2cf12ad5934a446"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_result.h",
+      "sha256": "036946cf6f95e01a17a2d2091ad2be43716013633b0193182b17481a8c350a4b"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_runtime_cbid.h",
+      "sha256": "8b99247e9cd4190dcf280791b1e4d9018ba3adc21beff3d0f7f7d60c729d4547"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.6/include/sanitizer_stream.h",
       "sha256": "3c2ea08cec8accda60978f785f22339e10f5d819b099380f5eb4a1990c4eb28d"
     },
     {
@@ -221,6 +594,74 @@
       "sha256": "3c2ea08cec8accda60978f785f22339e10f5d819b099380f5eb4a1990c4eb28d"
     },
     {
+      "path": "pinned/sanitizer/cuda-12.8/history-source.json",
+      "sha256": "46080579d4d41994069f50046285d662221d695fade22338a857161ddeb2568f"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/generated_cuda_meta.h",
+      "sha256": "558e96c40a90ccb3619435174d7c81f1ad418230b21f38d6a08fdc0cccfd6542"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "e6c246cdd13a3cc867a0e4153781bc6cafa1bea296024a4be234392f6ed9bb9d"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_barrier.h",
+      "sha256": "46f315dd8fc4aae4c65275f8056aa34995ab0536aeb3e3c5948e08023baed2dd"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_callbacks.h",
+      "sha256": "d59265d1d964f44e78c395d5cb0c5d6d4f10940a8e6201a9024b9b44ca1568bf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_driver_cbid.h",
+      "sha256": "93897a3b83c9231e9fd082ec2641b362ba2364e394e71fbc48c300f2ea125822"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_memory.h",
+      "sha256": "d69d8c009a293c860c9ebd3574f8a4ceb3b93b0603a6924aaa8fb6db45452c30"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_patching.h",
+      "sha256": "884980903f2a796393dfa14a238c693bc84b65af9d4c0cae4d7434c42d5f5dc0"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_result.h",
+      "sha256": "036946cf6f95e01a17a2d2091ad2be43716013633b0193182b17481a8c350a4b"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_runtime_cbid.h",
+      "sha256": "8b99247e9cd4190dcf280791b1e4d9018ba3adc21beff3d0f7f7d60c729d4547"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.8/include/sanitizer_stream.h",
+      "sha256": "3c2ea08cec8accda60978f785f22339e10f5d819b099380f5eb4a1990c4eb28d"
+    },
+    {
       "path": "pinned/sanitizer/cuda-12.8/sanitizer.h",
       "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
     },
@@ -257,6 +698,74 @@
       "sha256": "3c2ea08cec8accda60978f785f22339e10f5d819b099380f5eb4a1990c4eb28d"
     },
     {
+      "path": "pinned/sanitizer/cuda-12.9/history-source.json",
+      "sha256": "2c0d97779b52e4f1c173bd64dff87b350d3ca62bd2cacdfb7dd22faa2e35bddc"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/generated_cuda_meta.h",
+      "sha256": "9b2e2fa1fee51359f03f4f404609c4c6521040882af0fc5ab66d6679b78cc0db"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "c8920dae3489c97259e36d8dc9f9c64df17c605ede3d5d57ae9cc307c4d59e1e"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_barrier.h",
+      "sha256": "925cdb09dc957972ce451acd9e311f83275cf7c6089274194a0a75652561bf48"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_callbacks.h",
+      "sha256": "495b2790f24ffe340d7cc1d69683c4a1ac6cad611e62f059f464e50956650baf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_driver_cbid.h",
+      "sha256": "37d42f68617d1d4d7b39d70815d0ff0e58d317c03182ce7945c6c7efe0cdb59f"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_memory.h",
+      "sha256": "32d5684ff17d7e1c083dea19d20ab6a6e84a7585ff0e89e7102f47f7a2e70b16"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_patching.h",
+      "sha256": "66d6f509d440395c490331b571e04a69c83cfa339e7063e4024d0c2469ca9e48"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_result.h",
+      "sha256": "8ae49f03f525fdac50ed6db98273461dbf43a42624802e3a1317111567de9466"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_runtime_cbid.h",
+      "sha256": "de1b6752951037b3eca113b9352624d26c28dbe7fe19cce8739afaf323798a29"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-12.9/include/sanitizer_stream.h",
+      "sha256": "1e955cdd502a3cf494ec37134cb34a8b6e8c5a252d8787a03a9a10ed93e3493d"
+    },
+    {
       "path": "pinned/sanitizer/cuda-12.9/sanitizer.h",
       "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
     },
@@ -290,6 +799,74 @@
     },
     {
       "path": "pinned/sanitizer/cuda-12.9/sanitizer_stream.h",
+      "sha256": "1e955cdd502a3cf494ec37134cb34a8b6e8c5a252d8787a03a9a10ed93e3493d"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/history-source.json",
+      "sha256": "95ebd9ac5050cadaae25a829bc28a41fc0880d29edce37028f2d0fa0843351d0"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/generated_cuda_meta.h",
+      "sha256": "52885942872fae7843b12eec34755d1e2194d4ff510b6002d65dee3f6df041a7"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "7513031b80f2ad71cab4d4712f19b737054c558e64fe461346afd633fa7564ec"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_barrier.h",
+      "sha256": "925cdb09dc957972ce451acd9e311f83275cf7c6089274194a0a75652561bf48"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_callbacks.h",
+      "sha256": "495b2790f24ffe340d7cc1d69683c4a1ac6cad611e62f059f464e50956650baf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_driver_cbid.h",
+      "sha256": "33307619d44d5b2f9dc3d78505769b4522cbd5575a459bb9534e5d756ab649ed"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_memory.h",
+      "sha256": "32d5684ff17d7e1c083dea19d20ab6a6e84a7585ff0e89e7102f47f7a2e70b16"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_patching.h",
+      "sha256": "6d1ed7433123cf6f868ce65c82c9f593dcd57470a3770dc205d81c773701ca14"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_result.h",
+      "sha256": "8ae49f03f525fdac50ed6db98273461dbf43a42624802e3a1317111567de9466"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_runtime_cbid.h",
+      "sha256": "bec76bf5698cc44ee8d62cb29f483b8fdca4cb9f81127377bd7ff58ef0345cc2"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.0/include/sanitizer_stream.h",
       "sha256": "1e955cdd502a3cf494ec37134cb34a8b6e8c5a252d8787a03a9a10ed93e3493d"
     },
     {
@@ -329,6 +906,74 @@
       "sha256": "1e955cdd502a3cf494ec37134cb34a8b6e8c5a252d8787a03a9a10ed93e3493d"
     },
     {
+      "path": "pinned/sanitizer/cuda-13.1/history-source.json",
+      "sha256": "53ef60bee0393cd3eb4a3bee8583f33c7314f35671b5ad6682966a4354caf2b1"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/generated_cuda_meta.h",
+      "sha256": "8965962ea1c6b9ce57b0930bc84fcbb0a733f2d5efc2cf172f7228cec7ca2b11"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "59cf0612bd0a4e2b4b4d9b9fe166e5c5eac256b81afc192f248ed7fa248df683"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer.h",
+      "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_barrier.h",
+      "sha256": "925cdb09dc957972ce451acd9e311f83275cf7c6089274194a0a75652561bf48"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_callbacks.h",
+      "sha256": "41fb04aa6812f1455fa5b2460c10e9b5d086dab8d11849581715329886ef8fac"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_driver_cbid.h",
+      "sha256": "14da3aff9431a05a0bfad24b91b3a923d329136ed28bbdc7c8b13abdd3dd0645"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_memory.h",
+      "sha256": "32d5684ff17d7e1c083dea19d20ab6a6e84a7585ff0e89e7102f47f7a2e70b16"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_patching.h",
+      "sha256": "239ffe6ce3192528cc56a55da99aaa806b283935f0d80156921db6076414a8dd"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_result.h",
+      "sha256": "8ae49f03f525fdac50ed6db98273461dbf43a42624802e3a1317111567de9466"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_runtime_cbid.h",
+      "sha256": "629f74dff20aa8dc02d33dfd5a3876dab3245d301997cff97c3950833f67aa32"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.1/include/sanitizer_stream.h",
+      "sha256": "1e955cdd502a3cf494ec37134cb34a8b6e8c5a252d8787a03a9a10ed93e3493d"
+    },
+    {
       "path": "pinned/sanitizer/cuda-13.1/sanitizer.h",
       "sha256": "c08737d830082b56f4cbcfd78b8fb0d74c3aec6ac34b6a1c2d7001d06f5f778c"
     },
@@ -365,6 +1010,74 @@
       "sha256": "1e955cdd502a3cf494ec37134cb34a8b6e8c5a252d8787a03a9a10ed93e3493d"
     },
     {
+      "path": "pinned/sanitizer/cuda-13.2/history-source.json",
+      "sha256": "2405c87e1f7a56d69f58a0c3a22c70d2e0ed15703c10b8ce09cf1419a6c7d574"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/generated_cuda_meta.h",
+      "sha256": "8965962ea1c6b9ce57b0930bc84fcbb0a733f2d5efc2cf172f7228cec7ca2b11"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "73b5920aae5578813030c7725bfca5699e2e4aa0b5f63ae921763c9a37df17c1"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer.h",
+      "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_barrier.h",
+      "sha256": "19a7f8c87fb9d35b8bf57e8817492c70b1fbfd5b5e681befcdba127a641fcfbf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_callbacks.h",
+      "sha256": "7aa075ebf90bce89b709d467ad8f55126e35f034718d8bc14b81ee6747106117"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_driver_cbid.h",
+      "sha256": "14da3aff9431a05a0bfad24b91b3a923d329136ed28bbdc7c8b13abdd3dd0645"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_memory.h",
+      "sha256": "d09b60e86dd77b1853f04d109dfd82d90f0bd06b772c2327966f080676ec8c36"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_patching.h",
+      "sha256": "3431ced19cf438a4e4a8af83d0bdca0296f3cfbd43f46fc78a3345cc762a5138"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_result.h",
+      "sha256": "c4570f868f57ad19c9d17fcc3b2bcdfecb49f107bc25aa6c595a8ed95b463d95"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_runtime_cbid.h",
+      "sha256": "075ca15a2ff56bfd773d3517911837ded4db35115c34499cc5c37ecd0576f28a"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.2/include/sanitizer_stream.h",
+      "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
+    },
+    {
       "path": "pinned/sanitizer/cuda-13.2/sanitizer.h",
       "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
     },
@@ -398,6 +1111,74 @@
     },
     {
       "path": "pinned/sanitizer/cuda-13.2/sanitizer_stream.h",
+      "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/history-source.json",
+      "sha256": "2a8eae3623444d731f9be7c7368f26a3bc4d4a157f4571bdb9365b214fa4dd9c"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/generated_cuda_meta.h",
+      "sha256": "864cc984dd0c5a3fb07d9a6d5202f0394d25d1a82fd7538ce9719bdff2b3b1e6"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "73b5920aae5578813030c7725bfca5699e2e4aa0b5f63ae921763c9a37df17c1"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer.h",
+      "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_barrier.h",
+      "sha256": "19a7f8c87fb9d35b8bf57e8817492c70b1fbfd5b5e681befcdba127a641fcfbf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_callbacks.h",
+      "sha256": "627b37b97e88214d3878e17ab9e80f87407fcb67bedb9b250d9683f3a0e74019"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_driver_cbid.h",
+      "sha256": "ca5345d1fb7f00a574d13ccf524ef2e9029f4797e4ad64ae7f723477a06051b0"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_memory.h",
+      "sha256": "d09b60e86dd77b1853f04d109dfd82d90f0bd06b772c2327966f080676ec8c36"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_patching.h",
+      "sha256": "6992c4ad49305bc002ad17d3687ce948aaf0faaf4ab1e389c9dab020395c2ef7"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_result.h",
+      "sha256": "c4570f868f57ad19c9d17fcc3b2bcdfecb49f107bc25aa6c595a8ed95b463d95"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_runtime_cbid.h",
+      "sha256": "075ca15a2ff56bfd773d3517911837ded4db35115c34499cc5c37ecd0576f28a"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.3/include/sanitizer_stream.h",
       "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
     },
     {
@@ -437,6 +1218,74 @@
       "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
     },
     {
+      "path": "pinned/sanitizer/cuda-13.4/history-source.json",
+      "sha256": "b7f4d438c1a42e59c0ac6281f57b601f8abd4a2a2d607b7a48022ca6cc132764"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/generated_cuda_meta.h",
+      "sha256": "692fad3884ca3cde3ee55da2c7d83776b23b9fa566d5be83aeff92c489f42435"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "37129c292cd5c76cadde730d455d31d5bd02b5425f245803aea4ea2eb4e20c99"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer.h",
+      "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_barrier.h",
+      "sha256": "19a7f8c87fb9d35b8bf57e8817492c70b1fbfd5b5e681befcdba127a641fcfbf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_callbacks.h",
+      "sha256": "2ec7ffb2ab57d60eb598157ae328672b4194648096b792bb478b40b48d72f647"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_driver_cbid.h",
+      "sha256": "5fc200a2694167108c2aa810aa28faf2a4eb4e2a6249546493ca0f6f046927e5"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_memory.h",
+      "sha256": "d09b60e86dd77b1853f04d109dfd82d90f0bd06b772c2327966f080676ec8c36"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_patching.h",
+      "sha256": "c8f624394e45f942e53ffe7c37e0f0dcc59fd4074d68341e74845a6a34ff4c9d"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_result.h",
+      "sha256": "c4570f868f57ad19c9d17fcc3b2bcdfecb49f107bc25aa6c595a8ed95b463d95"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_runtime_cbid.h",
+      "sha256": "ab5720589fc34ec77170d2c00c90790038ecdd5a42c1286971437661faf6e6d4"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.4/include/sanitizer_stream.h",
+      "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
+    },
+    {
       "path": "pinned/sanitizer/cuda-13.4/sanitizer.h",
       "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
     },
@@ -471,6 +1320,130 @@
     {
       "path": "pinned/sanitizer/cuda-13.4/sanitizer_stream.h",
       "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/history-source.json",
+      "sha256": "6ed568687f333d6998a96a57add093eebc429252ce2368ed8d45ec2593ba437f"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/generated_cudaGL_meta.h",
+      "sha256": "75f77642e6917448db4ad38abda40b8b531dfeaae945087c3dfc99ce727c6d66"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/generated_cudaVDPAU_meta.h",
+      "sha256": "7c079db28431694de12000290160ce2ac6bd92072e430e2d7727fc9252e6fb79"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/generated_cuda_gl_interop_meta.h",
+      "sha256": "4483836263fb7409a044f423e9cd30323a051d4c4112a5398a34a2f2d76b0c87"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/generated_cuda_meta.h",
+      "sha256": "692fad3884ca3cde3ee55da2c7d83776b23b9fa566d5be83aeff92c489f42435"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/generated_cuda_profiler_api_meta.h",
+      "sha256": "e1cf470c82fdf901ee4999b28384f50fd3e1884eb01da17a9ee8e6cf4e9c1139"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/generated_cuda_runtime_api_meta.h",
+      "sha256": "37129c292cd5c76cadde730d455d31d5bd02b5425f245803aea4ea2eb4e20c99"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/generated_cuda_vdpau_interop_meta.h",
+      "sha256": "d8169b21ae90c12259ccf5c35d20c162a591a53b7acec786d3b1c445a70203c9"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer.h",
+      "sha256": "34f9100d71cc5cceafd67c5f297c6d8ca3c975f64e87d16aa0c19bea6c6bd515"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_barrier.h",
+      "sha256": "19a7f8c87fb9d35b8bf57e8817492c70b1fbfd5b5e681befcdba127a641fcfbf"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_callbacks.h",
+      "sha256": "3cd35b0eb828d0b923afc9cdf4e0cabfedb1304ea2f55d159f175394077f842e"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_driver_cbid.h",
+      "sha256": "c32adc78ee435124ac139abf4055b23bc4ef510e34e6506fa405f2345bd1d6c8"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_memory.h",
+      "sha256": "d09b60e86dd77b1853f04d109dfd82d90f0bd06b772c2327966f080676ec8c36"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_patching.h",
+      "sha256": "b9e9311e99a0b6501fe92209fbaded4d72e11ceb7e431937686c86a40ad649f6"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_result.h",
+      "sha256": "c4570f868f57ad19c9d17fcc3b2bcdfecb49f107bc25aa6c595a8ed95b463d95"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_runtime_cbid.h",
+      "sha256": "ccc119fb6b5886babeb7a9609bcf8f96bef2629ad32735fd97f6c98d7f121fb8"
+    },
+    {
+      "path": "pinned/sanitizer/cuda-13.5/include/sanitizer_stream.h",
+      "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
+    },
+    {
+      "path": "sanitizer/generated_cuda_runtime_api_meta.h",
+      "sha256": "37129c292cd5c76cadde730d455d31d5bd02b5425f245803aea4ea2eb4e20c99"
     },
     {
       "path": "sanitizer/sanitizer.h",
@@ -509,9 +1482,355 @@
       "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
     }
   ],
-  "source_hash": "6765a8d683f8c6a9e31ce9bb14723ca6f9c215d7040cba7a28eb122c18ab4407",
+  "external_inputs": [
+    {
+      "path": "external/052a6dbbec8e30623c2d33dd373992f6c5d0c57c57ed4949d2b48c4ab0976487/_pid_t.h",
+      "sha256": "052a6dbbec8e30623c2d33dd373992f6c5d0c57c57ed4949d2b48c4ab0976487"
+    },
+    {
+      "path": "external/09b1798034cf3b5217df3e415d6053df9c2e16b858036fc11888e63f4493f53f/signal.h",
+      "sha256": "09b1798034cf3b5217df3e415d6053df9c2e16b858036fc11888e63f4493f53f"
+    },
+    {
+      "path": "external/0a5c0353c8410f5e502db7971d987ac83a9ec3148905f10984c78152f541de68/_uint8_t.h",
+      "sha256": "0a5c0353c8410f5e502db7971d987ac83a9ec3148905f10984c78152f541de68"
+    },
+    {
+      "path": "external/0b154b16a3945edff78f00321d90a662d522e197c08e7de3b68f0ea44ae0d042/_uintmax_t.h",
+      "sha256": "0b154b16a3945edff78f00321d90a662d522e197c08e7de3b68f0ea44ae0d042"
+    },
+    {
+      "path": "external/17b8b91c92c4929111a4e854a38a04c3d07fe0da2a31f3692e1407db6a69de63/_ct_rune_t.h",
+      "sha256": "17b8b91c92c4929111a4e854a38a04c3d07fe0da2a31f3692e1407db6a69de63"
+    },
+    {
+      "path": "external/17eb7d38845502ce04aac3ab709dffeb4ec253781051b5d7894703e9786730de/_endian.h",
+      "sha256": "17eb7d38845502ce04aac3ab709dffeb4ec253781051b5d7894703e9786730de"
+    },
+    {
+      "path": "external/1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001/__stddef_wchar_t.h",
+      "sha256": "1900d4998aef3698b06399ed686db0c21e26509b08638a25734fb97ae89b1001"
+    },
+    {
+      "path": "external/196cba7a865c086bba457758d3b2605a4c1299c54a758366b7d420a585895f1d/_u_int32_t.h",
+      "sha256": "196cba7a865c086bba457758d3b2605a4c1299c54a758366b7d420a585895f1d"
+    },
+    {
+      "path": "external/1e871643e931a1fe9ba76c2cc55dd32aa1a4b4cdf4584901b65b6203db321d2b/stddef.h",
+      "sha256": "1e871643e931a1fe9ba76c2cc55dd32aa1a4b4cdf4584901b65b6203db321d2b"
+    },
+    {
+      "path": "external/215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115/_intmax_t.h",
+      "sha256": "215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115"
+    },
+    {
+      "path": "external/2ba48edd8a9a0445a2a642b4c2cb73cc14f2fb32208ea43ef29c496f7b01d0ba/_stdlib.h",
+      "sha256": "2ba48edd8a9a0445a2a642b4c2cb73cc14f2fb32208ea43ef29c496f7b01d0ba"
+    },
+    {
+      "path": "external/2bc87d34186fe6524fe89fa1e2d878462c6688134d03880b8bfa1486db297687/_sigaltstack.h",
+      "sha256": "2bc87d34186fe6524fe89fa1e2d878462c6688134d03880b8bfa1486db297687"
+    },
+    {
+      "path": "external/30e201a2bf77b2b09163250db64760f303903590904a3daabd9b96cbcba19b7e/_structs.h",
+      "sha256": "30e201a2bf77b2b09163250db64760f303903590904a3daabd9b96cbcba19b7e"
+    },
+    {
+      "path": "external/319fbc4555c1d39c95d8a5e3034956bfe8e0e1bd9142df95ab71ad3ac8bb1f54/signal.h",
+      "sha256": "319fbc4555c1d39c95d8a5e3034956bfe8e0e1bd9142df95ab71ad3ac8bb1f54"
+    },
+    {
+      "path": "external/36cd7e6c6ce34e125b4c52f005262d38eba8ef8486c7cac7adedcc5d37cc3b49/_rune_t.h",
+      "sha256": "36cd7e6c6ce34e125b4c52f005262d38eba8ef8486c7cac7adedcc5d37cc3b49"
+    },
+    {
+      "path": "external/37f9e1c8599a729e605477a5b6a77cea727fa66816e4585d0dd32e3ba377f450/endian.h",
+      "sha256": "37f9e1c8599a729e605477a5b6a77cea727fa66816e4585d0dd32e3ba377f450"
+    },
+    {
+      "path": "external/3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f/__stddef_max_align_t.h",
+      "sha256": "3c1e4de47f4f06b35e2c5890d670052e84f716760505ff51b022fc8b21a9400f"
+    },
+    {
+      "path": "external/3d9f049f5fac54421170fa34a845b244dce7b83a3c68ddd589909df759854700/_bounds.h",
+      "sha256": "3d9f049f5fac54421170fa34a845b244dce7b83a3c68ddd589909df759854700"
+    },
+    {
+      "path": "external/3e021525d2a711070e9c78ea2791e020ef6105c51121d8496d617f89a83d2f92/_null.h",
+      "sha256": "3e021525d2a711070e9c78ea2791e020ef6105c51121d8496d617f89a83d2f92"
+    },
+    {
+      "path": "external/3e1bcf6c23ad00e0fe2b5a4683e687299baf51cf26b0a4ebc73db6140378acc2/_size_t.h",
+      "sha256": "3e1bcf6c23ad00e0fe2b5a4683e687299baf51cf26b0a4ebc73db6140378acc2"
+    },
+    {
+      "path": "external/410350f04225bf139bd89f1a99418a55734e4ab2101bb93dc301f790a130f59c/_structs.h",
+      "sha256": "410350f04225bf139bd89f1a99418a55734e4ab2101bb93dc301f790a130f59c"
+    },
+    {
+      "path": "external/452bff9ae32655a49b65802e29b21c67a546be1446553f908ef9850a694746bd/_posix_availability.h",
+      "sha256": "452bff9ae32655a49b65802e29b21c67a546be1446553f908ef9850a694746bd"
+    },
+    {
+      "path": "external/48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3/stdbool.h",
+      "sha256": "48655faf4ebd4ca0af26a1ee8e3e16f8dc68385c9cd550ffb3629320681305b3"
+    },
+    {
+      "path": "external/488530aceccfa1f364f2850a5f2956e22436db8b12b33d2a41567c4ac9d60788/_endian.h",
+      "sha256": "488530aceccfa1f364f2850a5f2956e22436db8b12b33d2a41567c4ac9d60788"
+    },
+    {
+      "path": "external/4ba3d19759544b9f7bf424d2a16a518ff586e31ed968d525440e678cfbb07a5d/_dev_t.h",
+      "sha256": "4ba3d19759544b9f7bf424d2a16a518ff586e31ed968d525440e678cfbb07a5d"
+    },
+    {
+      "path": "external/4c15ffce0467946a20beaa2eb25eba2cbe1788c620aaeb2516c39436a88fe276/AvailabilityInternalLegacy.h",
+      "sha256": "4c15ffce0467946a20beaa2eb25eba2cbe1788c620aaeb2516c39436a88fe276"
+    },
+    {
+      "path": "external/4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc/__stddef_header_macro.h",
+      "sha256": "4cf46e8fbb809df048eecbbd63686fa741da27afa8db4245bd1f61c1fb1611dc"
+    },
+    {
+      "path": "external/4f0bde85f9a41cc7d30fff22ebd7e8f4eb206a55a926eda012a2e7481e3524fa/_types.h",
+      "sha256": "4f0bde85f9a41cc7d30fff22ebd7e8f4eb206a55a926eda012a2e7481e3524fa"
+    },
+    {
+      "path": "external/4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a/_symbol_aliasing.h",
+      "sha256": "4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a"
+    },
+    {
+      "path": "external/532c4b0f11274f6b10875db65e154e6cedaa20fdd189f5f40a8780c9a4c39449/_types.h",
+      "sha256": "532c4b0f11274f6b10875db65e154e6cedaa20fdd189f5f40a8780c9a4c39449"
+    },
+    {
+      "path": "external/5e956d0cffbf6d069d2cc9cee52686e1e7b73e3e2939cfb3fd3a7ca096bd8980/alloca.h",
+      "sha256": "5e956d0cffbf6d069d2cc9cee52686e1e7b73e3e2939cfb3fd3a7ca096bd8980"
+    },
+    {
+      "path": "external/607f6beede0251eb801e763493df26fd45d46eb951e4ff9cac17f1ac951b8cc0/_int8_t.h",
+      "sha256": "607f6beede0251eb801e763493df26fd45d46eb951e4ff9cac17f1ac951b8cc0"
+    },
+    {
+      "path": "external/60bd5d1363d89d52e5cfc95b83a35d392a8315835f9d60089d4e05b8f4d1cc68/endian.h",
+      "sha256": "60bd5d1363d89d52e5cfc95b83a35d392a8315835f9d60089d4e05b8f4d1cc68"
+    },
+    {
+      "path": "external/6af56aec1a82613dbd54b09d95eaf96fa7b9443a4cf4c7e9ba689f6de6047186/_mcontext.h",
+      "sha256": "6af56aec1a82613dbd54b09d95eaf96fa7b9443a4cf4c7e9ba689f6de6047186"
+    },
+    {
+      "path": "external/6dbadbee42ea5232d72416dd7f2d3e7c5de5b2015a395375aa06d7b966328738/AvailabilityVersions.h",
+      "sha256": "6dbadbee42ea5232d72416dd7f2d3e7c5de5b2015a395375aa06d7b966328738"
+    },
+    {
+      "path": "external/741433612525badf767d48b1924d4c7ba564ccc5c1bab5cb7045c238850fa86b/_pthread_types.h",
+      "sha256": "741433612525badf767d48b1924d4c7ba564ccc5c1bab5cb7045c238850fa86b"
+    },
+    {
+      "path": "external/7505dbbdf3ecca2b8e585871ad81c0e67a3cb63c97c47abe73fe262e071a3ebb/_u_int8_t.h",
+      "sha256": "7505dbbdf3ecca2b8e585871ad81c0e67a3cb63c97c47abe73fe262e071a3ebb"
+    },
+    {
+      "path": "external/76e7c59451d996fe674a6fc7e518366609a95875c9b9aec9fd590a3ac138dddd/types.h",
+      "sha256": "76e7c59451d996fe674a6fc7e518366609a95875c9b9aec9fd590a3ac138dddd"
+    },
+    {
+      "path": "external/77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281/_int32_t.h",
+      "sha256": "77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281"
+    },
+    {
+      "path": "external/7995a2df951dd1fdbd9fd4ec38900b79ef1797655ff239728fdbac56bb9bd7ff/stdlib.h",
+      "sha256": "7995a2df951dd1fdbd9fd4ec38900b79ef1797655ff239728fdbac56bb9bd7ff"
+    },
+    {
+      "path": "external/7c4261bde41387fc23aefe5dee1e6298ae6b6f5592bca51947fdd9736e0640a6/_mode_t.h",
+      "sha256": "7c4261bde41387fc23aefe5dee1e6298ae6b6f5592bca51947fdd9736e0640a6"
+    },
+    {
+      "path": "external/7c686aa04afa38a20a0163eccca9941aeb8328779884c2603d8a9a773896a677/_OSByteOrder.h",
+      "sha256": "7c686aa04afa38a20a0163eccca9941aeb8328779884c2603d8a9a773896a677"
+    },
+    {
+      "path": "external/7d16930e6b75f11ba203238faa5580d31d48fcd4230f2b3f604aaa5fd7e86b58/resource.h",
+      "sha256": "7d16930e6b75f11ba203238faa5580d31d48fcd4230f2b3f604aaa5fd7e86b58"
+    },
+    {
+      "path": "external/8161a109696d0e1111daa2f04b71e385d2510d2e83c47b8ce4d0a20b809085d0/AvailabilityInternal.h",
+      "sha256": "8161a109696d0e1111daa2f04b71e385d2510d2e83c47b8ce4d0a20b809085d0"
+    },
+    {
+      "path": "external/863c4f07045775002b63b7e616742d9f746e4a02da4441442d8fe1138bbd0ff9/_types.h",
+      "sha256": "863c4f07045775002b63b7e616742d9f746e4a02da4441442d8fe1138bbd0ff9"
+    },
+    {
+      "path": "external/8697850f0ec13e9082081e9b8dda8f94053970f3546e4a8d42738b16400eac91/__endian.h",
+      "sha256": "8697850f0ec13e9082081e9b8dda8f94053970f3546e4a8d42738b16400eac91"
+    },
+    {
+      "path": "external/898b4465c5d3040d27e760e82983a751b1b0cae23ba280b18a1b81451841f9eb/__stddef_nullptr_t.h",
+      "sha256": "898b4465c5d3040d27e760e82983a751b1b0cae23ba280b18a1b81451841f9eb"
+    },
+    {
+      "path": "external/951131475ec815813c8ff40d5e875029cd968334fd3a42d5a65fbe7851d1718c/_uint32_t.h",
+      "sha256": "951131475ec815813c8ff40d5e875029cd968334fd3a42d5a65fbe7851d1718c"
+    },
+    {
+      "path": "external/987973d4e4f0c84a929fb1288755637453d88bf1410b778f81b2550ea4ad211c/_pthread_attr_t.h",
+      "sha256": "987973d4e4f0c84a929fb1288755637453d88bf1410b778f81b2550ea4ad211c"
+    },
+    {
+      "path": "external/9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c/stdint.h",
+      "sha256": "9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c"
+    },
+    {
+      "path": "external/9d3425653d2a1623d785dee4601c3c00e05f4797d7e840b00f17d529f8c6c51e/_mcontext.h",
+      "sha256": "9d3425653d2a1623d785dee4601c3c00e05f4797d7e840b00f17d529f8c6c51e"
+    },
+    {
+      "path": "external/9dabbd8280c28416a5ba115355678d2540588df1a7251bd9b4a13e30c309a71b/_u_int16_t.h",
+      "sha256": "9dabbd8280c28416a5ba115355678d2540588df1a7251bd9b4a13e30c309a71b"
+    },
+    {
+      "path": "external/a2427b34e5e83996bd28d83cec920cf3b82a366af90e767234557bd11fa33a18/_int64_t.h",
+      "sha256": "a2427b34e5e83996bd28d83cec920cf3b82a366af90e767234557bd11fa33a18"
+    },
+    {
+      "path": "external/a5692cddb9c42d1b55ebcd6fa445b212c4b0c46db4583aaf3293ed6386d3d0d6/_uint64_t.h",
+      "sha256": "a5692cddb9c42d1b55ebcd6fa445b212c4b0c46db4583aaf3293ed6386d3d0d6"
+    },
+    {
+      "path": "external/ac1a889ee7e6f3025e01be9981d26751489b9e63e926035201cae07ab9e6576f/cdefs.h",
+      "sha256": "ac1a889ee7e6f3025e01be9981d26751489b9e63e926035201cae07ab9e6576f"
+    },
+    {
+      "path": "external/ac60d1e96ac17d789d1879b968d391dfbfa222f12213ba95f14592453eebe338/ptrcheck.h",
+      "sha256": "ac60d1e96ac17d789d1879b968d391dfbfa222f12213ba95f14592453eebe338"
+    },
+    {
+      "path": "external/ad37627745fd324a640fa93c5f9909250c036d577457090a1e72ee939cd7fc7b/_abort.h",
+      "sha256": "ad37627745fd324a640fa93c5f9909250c036d577457090a1e72ee939cd7fc7b"
+    },
+    {
+      "path": "external/adf29323b0ecb87cbc43ac3ff25c096de7a214ceb90007c2828616151c66ad37/_uint16_t.h",
+      "sha256": "adf29323b0ecb87cbc43ac3ff25c096de7a214ceb90007c2828616151c66ad37"
+    },
+    {
+      "path": "external/b1d71b08563ab3d2c22a1e4f8ddf4d9a1111c89e9404b859a45c307e8ebc6c69/__stddef_null.h",
+      "sha256": "b1d71b08563ab3d2c22a1e4f8ddf4d9a1111c89e9404b859a45c307e8ebc6c69"
+    },
+    {
+      "path": "external/b2a7ba9b9b2d357d75e59114874658f893b23ea6d1357815b027d8189075daba/_intptr_t.h",
+      "sha256": "b2a7ba9b9b2d357d75e59114874658f893b23ea6d1357815b027d8189075daba"
+    },
+    {
+      "path": "external/b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43/__stddef_ptrdiff_t.h",
+      "sha256": "b4178a57f3711b7013cba747a72a2f178c29fa9364e77d75b2159754072ced43"
+    },
+    {
+      "path": "external/b77f7dd6f592eba8b0d51c15c7b975472fdad50c12ea296f74f062cbf98dcbf7/wait.h",
+      "sha256": "b77f7dd6f592eba8b0d51c15c7b975472fdad50c12ea296f74f062cbf98dcbf7"
+    },
+    {
+      "path": "external/b9eccd5a3feb3a62e22e42936656c8822e7e3e8708d759b1512deee05f682f0d/types.h",
+      "sha256": "b9eccd5a3feb3a62e22e42936656c8822e7e3e8708d759b1512deee05f682f0d"
+    },
+    {
+      "path": "external/bba07c327f8168f37b266a19aed625e0fa633a25cabef4f54f21faf3df5522b8/__stddef_unreachable.h",
+      "sha256": "bba07c327f8168f37b266a19aed625e0fa633a25cabef4f54f21faf3df5522b8"
+    },
+    {
+      "path": "external/ca53f7051fd1d227700561e3748fa8080052ba46e65cd2ad6ea65aeaca42fe6e/_malloc.h",
+      "sha256": "ca53f7051fd1d227700561e3748fa8080052ba46e65cd2ad6ea65aeaca42fe6e"
+    },
+    {
+      "path": "external/d06817cfa17ae797b8ed1be7799ce8be1e3dac5362db10e2035975dd7142a198/_malloc_type.h",
+      "sha256": "d06817cfa17ae797b8ed1be7799ce8be1e3dac5362db10e2035975dd7142a198"
+    },
+    {
+      "path": "external/d096eee54a5acc2c3cd5cf71256d69198ada8f8d82cdb0a717bc8ed65650ad93/_u_int64_t.h",
+      "sha256": "d096eee54a5acc2c3cd5cf71256d69198ada8f8d82cdb0a717bc8ed65650ad93"
+    },
+    {
+      "path": "external/d2140a65a17943a857381757c0b73a920f35ade41dc9809437c168be457c276a/_uid_t.h",
+      "sha256": "d2140a65a17943a857381757c0b73a920f35ade41dc9809437c168be457c276a"
+    },
+    {
+      "path": "external/d39d74d343b5f3dc147525c5f4ba99c1ae9133bccc57eb6205a74d0ba99d92cb/Availability.h",
+      "sha256": "d39d74d343b5f3dc147525c5f4ba99c1ae9133bccc57eb6205a74d0ba99d92cb"
+    },
+    {
+      "path": "external/d3c4e809117b24467e9313cc348c0495aad8780cea6bf58177743b9be09c3591/_ptrcheck.h",
+      "sha256": "d3c4e809117b24467e9313cc348c0495aad8780cea6bf58177743b9be09c3591"
+    },
+    {
+      "path": "external/d67fecbd5fba1fc876b41b0a69ff080e3d47c9884f3ea4012f8a334ffda62681/_ucontext.h",
+      "sha256": "d67fecbd5fba1fc876b41b0a69ff080e3d47c9884f3ea4012f8a334ffda62681"
+    },
+    {
+      "path": "external/d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad/__stddef_size_t.h",
+      "sha256": "d86ddc0238da09b385846ebef814ffc50a44e40cf85d4e3793f485952b7e73ad"
+    },
+    {
+      "path": "external/de0bc923b92bd88f3bd8bcd38b20f8123277732d7d3309cb2a5bdc60bb4dd8c6/signal.h",
+      "sha256": "de0bc923b92bd88f3bd8bcd38b20f8123277732d7d3309cb2a5bdc60bb4dd8c6"
+    },
+    {
+      "path": "external/df99c73ecdbde1fcb3a4a22169871e036240452472b8ea70f287456d42593972/_sigset_t.h",
+      "sha256": "df99c73ecdbde1fcb3a4a22169871e036240452472b8ea70f287456d42593972"
+    },
+    {
+      "path": "external/e40d40ad59c6dc98577b2c7cfdba1121ebfee17b29e093cbd10b7936df496d8e/_int16_t.h",
+      "sha256": "e40d40ad59c6dc98577b2c7cfdba1121ebfee17b29e093cbd10b7936df496d8e"
+    },
+    {
+      "path": "external/e5f0f4ff8ff5fc6a1cc8b535f5065f1728eadd2bf1e1401f021f803ec7b4222f/__stddef_offsetof.h",
+      "sha256": "e5f0f4ff8ff5fc6a1cc8b535f5065f1728eadd2bf1e1401f021f803ec7b4222f"
+    },
+    {
+      "path": "external/e8d92dad1b380f2f2130fd7aa446bcb4fc923f7062a41c7c35beb4913093a8f5/stddef.h",
+      "sha256": "e8d92dad1b380f2f2130fd7aa446bcb4fc923f7062a41c7c35beb4913093a8f5"
+    },
+    {
+      "path": "external/efd9793f56c08917cf1ddf5108b78240ede88a5bbc8977d6fdaf1684b6b01c1c/appleapiopts.h",
+      "sha256": "efd9793f56c08917cf1ddf5108b78240ede88a5bbc8977d6fdaf1684b6b01c1c"
+    },
+    {
+      "path": "external/f0c3da0beecb5feb19ddede0ea9d5fbb9274e7b1de1b7cb91f64196ac1395008/_wchar_t.h",
+      "sha256": "f0c3da0beecb5feb19ddede0ea9d5fbb9274e7b1de1b7cb91f64196ac1395008"
+    },
+    {
+      "path": "external/f0febaef6f9ec75339ebdd896dab2a6d1a1934628d76098f165f1db1b4b74c14/_OSByteOrder.h",
+      "sha256": "f0febaef6f9ec75339ebdd896dab2a6d1a1934628d76098f165f1db1b4b74c14"
+    },
+    {
+      "path": "external/f27264f8fdec9f164b4fc2b556f666ed7c5c0e5b88fd9f23db0b731ffa6cf864/_types.h",
+      "sha256": "f27264f8fdec9f164b4fc2b556f666ed7c5c0e5b88fd9f23db0b731ffa6cf864"
+    },
+    {
+      "path": "external/f435cf25e4f06dace9c1884c066392bafd204c6d71f16696e71acde5912bc81f/_uintptr_t.h",
+      "sha256": "f435cf25e4f06dace9c1884c066392bafd204c6d71f16696e71acde5912bc81f"
+    },
+    {
+      "path": "external/f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f/stdint.h",
+      "sha256": "f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f"
+    },
+    {
+      "path": "external/f723018fec267200e915777897515b5d7ed20901bcb294873f94b1d835f9ae45/_timeval.h",
+      "sha256": "f723018fec267200e915777897515b5d7ed20901bcb294873f94b1d835f9ae45"
+    },
+    {
+      "path": "external/fb7255c9872e2a805c206796326e21d47146e22c93c09752126d7166bdaba5e5/_id_t.h",
+      "sha256": "fb7255c9872e2a805c206796326e21d47146e22c93c09752126d7166bdaba5e5"
+    },
+    {
+      "path": "external/fcb57b694d555b2a8646e35bc68cc6864deecbc8d5528cd40bf764b1ff14d3fd/_endian.h",
+      "sha256": "fcb57b694d555b2a8646e35bc68cc6864deecbc8d5528cd40bf764b1ff14d3fd"
+    }
+  ],
+  "source_hash": "075ab0c5ae5d86c3b76392b8cb2a75a7d2a335233bb3db8f696215e12bafbb65",
   "limitations": [
-    "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
+    "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
     "cwd is recorded as . to avoid embedding the generator host path."
   ]

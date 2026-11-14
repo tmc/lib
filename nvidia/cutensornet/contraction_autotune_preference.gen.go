@@ -8,18 +8,18 @@ import (
 
 // Attribute wraps cutensornetContractionAutotunePreferenceGetAttribute.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [NetworkAutotunePreference.Attribute] instead.
 func (c ContractionAutotunePreference) Attribute(handle Handle, attr ContractionAutotunePreferenceAttributes, buffer unsafe.Pointer, sizeInBytes uint) error {
 	return contractionAutotunePreferenceGetAttribute(handle, c, attr, buffer, sizeInBytes)
 }
 
 // Close wraps cutensornetDestroyContractionAutotunePreference.
 //
-// Deprecated: This function is deprecated.
-//
 // If c is zero, Close returns nil. Otherwise Close sets c to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // c is zeroed: a copy of it still refers to the released object.
+//
+// Deprecated: Use [NetworkAutotunePreference.Close] instead.
 func (c *ContractionAutotunePreference) Close() error {
 	if *c == 0 {
 		return nil
@@ -33,7 +33,7 @@ func (c *ContractionAutotunePreference) Close() error {
 
 // SetAttribute wraps cutensornetContractionAutotunePreferenceSetAttribute.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [NetworkAutotunePreference.SetAttribute] instead.
 func (c ContractionAutotunePreference) SetAttribute(handle Handle, attr ContractionAutotunePreferenceAttributes, buffer unsafe.Pointer, sizeInBytes uint) error {
 	return contractionAutotunePreferenceSetAttribute(handle, c, attr, buffer, sizeInBytes)
 }

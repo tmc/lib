@@ -1,0 +1,1441 @@
+pkg cublas, const AtomicsAllowed = 1
+pkg cublas, const AtomicsAllowed AtomicsMode
+pkg cublas, const AtomicsNotAllowed = 0
+pkg cublas, const AtomicsNotAllowed AtomicsMode
+pkg cublas, const C16BF = 15
+pkg cublas, const C16BF DataType
+pkg cublas, const C16F = 6
+pkg cublas, const C16F DataType
+pkg cublas, const C16I = 21
+pkg cublas, const C16I DataType
+pkg cublas, const C16U = 23
+pkg cublas, const C16U DataType
+pkg cublas, const C32F = 4
+pkg cublas, const C32F DataType
+pkg cublas, const C32I = 11
+pkg cublas, const C32I DataType
+pkg cublas, const C32U = 13
+pkg cublas, const C32U DataType
+pkg cublas, const C4I = 17
+pkg cublas, const C4I DataType
+pkg cublas, const C4U = 19
+pkg cublas, const C4U DataType
+pkg cublas, const C64F = 5
+pkg cublas, const C64F DataType
+pkg cublas, const C64I = 25
+pkg cublas, const C64I DataType
+pkg cublas, const C64U = 27
+pkg cublas, const C64U DataType
+pkg cublas, const C8I = 7
+pkg cublas, const C8I DataType
+pkg cublas, const C8U = 9
+pkg cublas, const C8U DataType
+pkg cublas, const Compute16F = 64
+pkg cublas, const Compute16F ComputeType
+pkg cublas, const Compute16FPedantic = 65
+pkg cublas, const Compute16FPedantic ComputeType
+pkg cublas, const Compute32F = 68
+pkg cublas, const Compute32F ComputeType
+pkg cublas, const Compute32FEmulated16bfx9 = 78
+pkg cublas, const Compute32FEmulated16bfx9 ComputeType
+pkg cublas, const Compute32FFast16BF = 75
+pkg cublas, const Compute32FFast16BF ComputeType
+pkg cublas, const Compute32FFast16F = 74
+pkg cublas, const Compute32FFast16F ComputeType
+pkg cublas, const Compute32FFastTF32 = 77
+pkg cublas, const Compute32FFastTF32 ComputeType
+pkg cublas, const Compute32FPedantic = 69
+pkg cublas, const Compute32FPedantic ComputeType
+pkg cublas, const Compute32I = 72
+pkg cublas, const Compute32I ComputeType
+pkg cublas, const Compute32IPedantic = 73
+pkg cublas, const Compute32IPedantic ComputeType
+pkg cublas, const Compute64F = 70
+pkg cublas, const Compute64F ComputeType
+pkg cublas, const Compute64FEmulatedFixedpoint = 79
+pkg cublas, const Compute64FEmulatedFixedpoint ComputeType
+pkg cublas, const Compute64FPedantic = 71
+pkg cublas, const Compute64FPedantic ComputeType
+pkg cublas, const DefaultMath = 0
+pkg cublas, const DefaultMath Math
+pkg cublas, const DiagNonUnit = 0
+pkg cublas, const DiagNonUnit DiagType
+pkg cublas, const DiagUnit = 1
+pkg cublas, const DiagUnit DiagType
+pkg cublas, const EmulationStrategyDefault = 0
+pkg cublas, const EmulationStrategyDefault EmulationStrategy
+pkg cublas, const EmulationStrategyEager = 2
+pkg cublas, const EmulationStrategyEager EmulationStrategy
+pkg cublas, const EmulationStrategyPerformant = 1
+pkg cublas, const EmulationStrategyPerformant EmulationStrategy
+pkg cublas, const ErrAllocFailed = 3
+pkg cublas, const ErrAllocFailed Result
+pkg cublas, const ErrArchMismatch = 8
+pkg cublas, const ErrArchMismatch Result
+pkg cublas, const ErrExecutionFailed = 13
+pkg cublas, const ErrExecutionFailed Result
+pkg cublas, const ErrInternalError = 14
+pkg cublas, const ErrInternalError Result
+pkg cublas, const ErrInvalidValue = 7
+pkg cublas, const ErrInvalidValue Result
+pkg cublas, const ErrLicenseError = 16
+pkg cublas, const ErrLicenseError Result
+pkg cublas, const ErrMappingError = 11
+pkg cublas, const ErrMappingError Result
+pkg cublas, const ErrNotInitialized = 1
+pkg cublas, const ErrNotInitialized Result
+pkg cublas, const ErrNotSupported = 15
+pkg cublas, const ErrNotSupported Result
+pkg cublas, const FP32EmulatedBf16x9Math = 4
+pkg cublas, const FP32EmulatedBf16x9Math Math
+pkg cublas, const FP64EmulatedFixedpointMath = 8
+pkg cublas, const FP64EmulatedFixedpointMath Math
+pkg cublas, const FillModeFull = 2
+pkg cublas, const FillModeFull FillMode
+pkg cublas, const FillModeLower = 0
+pkg cublas, const FillModeLower FillMode
+pkg cublas, const FillModeUpper = 1
+pkg cublas, const FillModeUpper FillMode
+pkg cublas, const GemmAlgo0 = 0
+pkg cublas, const GemmAlgo0 GemmAlgo
+pkg cublas, const GemmAlgo0TensorOp = 100
+pkg cublas, const GemmAlgo0TensorOp GemmAlgo
+pkg cublas, const GemmAlgo1 = 1
+pkg cublas, const GemmAlgo1 GemmAlgo
+pkg cublas, const GemmAlgo10 = 10
+pkg cublas, const GemmAlgo10 GemmAlgo
+pkg cublas, const GemmAlgo10TensorOp = 110
+pkg cublas, const GemmAlgo10TensorOp GemmAlgo
+pkg cublas, const GemmAlgo11 = 11
+pkg cublas, const GemmAlgo11 GemmAlgo
+pkg cublas, const GemmAlgo11TensorOp = 111
+pkg cublas, const GemmAlgo11TensorOp GemmAlgo
+pkg cublas, const GemmAlgo12 = 12
+pkg cublas, const GemmAlgo12 GemmAlgo
+pkg cublas, const GemmAlgo12TensorOp = 112
+pkg cublas, const GemmAlgo12TensorOp GemmAlgo
+pkg cublas, const GemmAlgo13 = 13
+pkg cublas, const GemmAlgo13 GemmAlgo
+pkg cublas, const GemmAlgo13TensorOp = 113
+pkg cublas, const GemmAlgo13TensorOp GemmAlgo
+pkg cublas, const GemmAlgo14 = 14
+pkg cublas, const GemmAlgo14 GemmAlgo
+pkg cublas, const GemmAlgo14TensorOp = 114
+pkg cublas, const GemmAlgo14TensorOp GemmAlgo
+pkg cublas, const GemmAlgo15 = 15
+pkg cublas, const GemmAlgo15 GemmAlgo
+pkg cublas, const GemmAlgo15TensorOp = 115
+pkg cublas, const GemmAlgo15TensorOp GemmAlgo
+pkg cublas, const GemmAlgo16 = 16
+pkg cublas, const GemmAlgo16 GemmAlgo
+pkg cublas, const GemmAlgo17 = 17
+pkg cublas, const GemmAlgo17 GemmAlgo
+pkg cublas, const GemmAlgo18 = 18
+pkg cublas, const GemmAlgo18 GemmAlgo
+pkg cublas, const GemmAlgo19 = 19
+pkg cublas, const GemmAlgo19 GemmAlgo
+pkg cublas, const GemmAlgo1TensorOp = 101
+pkg cublas, const GemmAlgo1TensorOp GemmAlgo
+pkg cublas, const GemmAlgo2 = 2
+pkg cublas, const GemmAlgo2 GemmAlgo
+pkg cublas, const GemmAlgo20 = 20
+pkg cublas, const GemmAlgo20 GemmAlgo
+pkg cublas, const GemmAlgo21 = 21
+pkg cublas, const GemmAlgo21 GemmAlgo
+pkg cublas, const GemmAlgo22 = 22
+pkg cublas, const GemmAlgo22 GemmAlgo
+pkg cublas, const GemmAlgo23 = 23
+pkg cublas, const GemmAlgo23 GemmAlgo
+pkg cublas, const GemmAlgo2TensorOp = 102
+pkg cublas, const GemmAlgo2TensorOp GemmAlgo
+pkg cublas, const GemmAlgo3 = 3
+pkg cublas, const GemmAlgo3 GemmAlgo
+pkg cublas, const GemmAlgo3TensorOp = 103
+pkg cublas, const GemmAlgo3TensorOp GemmAlgo
+pkg cublas, const GemmAlgo4 = 4
+pkg cublas, const GemmAlgo4 GemmAlgo
+pkg cublas, const GemmAlgo4TensorOp = 104
+pkg cublas, const GemmAlgo4TensorOp GemmAlgo
+pkg cublas, const GemmAlgo5 = 5
+pkg cublas, const GemmAlgo5 GemmAlgo
+pkg cublas, const GemmAlgo5TensorOp = 105
+pkg cublas, const GemmAlgo5TensorOp GemmAlgo
+pkg cublas, const GemmAlgo6 = 6
+pkg cublas, const GemmAlgo6 GemmAlgo
+pkg cublas, const GemmAlgo6TensorOp = 106
+pkg cublas, const GemmAlgo6TensorOp GemmAlgo
+pkg cublas, const GemmAlgo7 = 7
+pkg cublas, const GemmAlgo7 GemmAlgo
+pkg cublas, const GemmAlgo7TensorOp = 107
+pkg cublas, const GemmAlgo7TensorOp GemmAlgo
+pkg cublas, const GemmAlgo8 = 8
+pkg cublas, const GemmAlgo8 GemmAlgo
+pkg cublas, const GemmAlgo8TensorOp = 108
+pkg cublas, const GemmAlgo8TensorOp GemmAlgo
+pkg cublas, const GemmAlgo9 = 9
+pkg cublas, const GemmAlgo9 GemmAlgo
+pkg cublas, const GemmAlgo9TensorOp = 109
+pkg cublas, const GemmAlgo9TensorOp GemmAlgo
+pkg cublas, const GemmAutotune = 999
+pkg cublas, const GemmAutotune GemmAlgo
+pkg cublas, const GemmDefault = -1
+pkg cublas, const GemmDefault GemmAlgo
+pkg cublas, const GemmDefaultTensorOp = 99
+pkg cublas, const GemmDefaultTensorOp GemmAlgo
+pkg cublas, const GemmDfalt = -1
+pkg cublas, const GemmDfalt GemmAlgo
+pkg cublas, const GemmDfaltTensorOp = 99
+pkg cublas, const GemmDfaltTensorOp GemmAlgo
+pkg cublas, const MajorVersion = 0
+pkg cublas, const MajorVersion LibraryPropertyType
+pkg cublas, const MathDisallowReducedPrecisionReduction = 16
+pkg cublas, const MathDisallowReducedPrecisionReduction Math
+pkg cublas, const MinorVersion = 1
+pkg cublas, const MinorVersion LibraryPropertyType
+pkg cublas, const OpC = 2
+pkg cublas, const OpC Operation
+pkg cublas, const OpConjg = 3
+pkg cublas, const OpConjg Operation
+pkg cublas, const OpHermitan = 2
+pkg cublas, const OpHermitan Operation
+pkg cublas, const OpN = 0
+pkg cublas, const OpN Operation
+pkg cublas, const OpT = 1
+pkg cublas, const OpT Operation
+pkg cublas, const PatchLevel = 2
+pkg cublas, const PatchLevel LibraryPropertyType
+pkg cublas, const PedanticMath = 2
+pkg cublas, const PedanticMath Math
+pkg cublas, const PointerModeDevice = 1
+pkg cublas, const PointerModeDevice PointerMode
+pkg cublas, const PointerModeHost = 0
+pkg cublas, const PointerModeHost PointerMode
+pkg cublas, const R16BF = 14
+pkg cublas, const R16BF DataType
+pkg cublas, const R16F = 2
+pkg cublas, const R16F DataType
+pkg cublas, const R16I = 20
+pkg cublas, const R16I DataType
+pkg cublas, const R16U = 22
+pkg cublas, const R16U DataType
+pkg cublas, const R32F = 0
+pkg cublas, const R32F DataType
+pkg cublas, const R32I = 10
+pkg cublas, const R32I DataType
+pkg cublas, const R32U = 12
+pkg cublas, const R32U DataType
+pkg cublas, const R4F_E2M1 = 33
+pkg cublas, const R4F_E2M1 DataType
+pkg cublas, const R4I = 16
+pkg cublas, const R4I DataType
+pkg cublas, const R4U = 18
+pkg cublas, const R4U DataType
+pkg cublas, const R64F = 1
+pkg cublas, const R64F DataType
+pkg cublas, const R64I = 24
+pkg cublas, const R64I DataType
+pkg cublas, const R64U = 26
+pkg cublas, const R64U DataType
+pkg cublas, const R6F_E2M3 = 31
+pkg cublas, const R6F_E2M3 DataType
+pkg cublas, const R6F_E3M2 = 32
+pkg cublas, const R6F_E3M2 DataType
+pkg cublas, const R8FUe5m3 = 34
+pkg cublas, const R8FUe5m3 DataType
+pkg cublas, const R8F_E4M3 = 28
+pkg cublas, const R8F_E4M3 DataType
+pkg cublas, const R8F_E5M2 = 29
+pkg cublas, const R8F_E5M2 DataType
+pkg cublas, const R8F_UE4M3 = 28
+pkg cublas, const R8F_UE4M3 DataType
+pkg cublas, const R8F_UE8M0 = 30
+pkg cublas, const R8F_UE8M0 DataType
+pkg cublas, const R8I = 3
+pkg cublas, const R8I DataType
+pkg cublas, const R8U = 8
+pkg cublas, const R8U DataType
+pkg cublas, const SideLeft = 0
+pkg cublas, const SideLeft SideMode
+pkg cublas, const SideRight = 1
+pkg cublas, const SideRight SideMode
+pkg cublas, const Success = 0
+pkg cublas, const Success Result
+pkg cublas, const TF32TensorOpMath = 3
+pkg cublas, const TF32TensorOpMath Math
+pkg cublas, const TensorOpMath = 1
+pkg cublas, const TensorOpMath Math
+pkg cublas, const VerBuild = 20
+pkg cublas, const VerBuild ideal-int
+pkg cublas, const VerMajor = 13
+pkg cublas, const VerMajor ideal-int
+pkg cublas, const VerMinor = 10
+pkg cublas, const VerMinor ideal-int
+pkg cublas, const VerPatch = 0
+pkg cublas, const VerPatch ideal-int
+pkg cublas, const Version = 131000
+pkg cublas, const Version ideal-int
+pkg cublas, func BindFailures() []BindFailure
+pkg cublas, func Close() error
+pkg cublas, func Complex128Scalar(complex128) Scalar
+pkg cublas, func Complex64Scalar(complex64) Scalar
+pkg cublas, func Create() (Handle, error)
+pkg cublas, func DeviceScalar(driver.DevicePtr) Scalar
+pkg cublas, func Float16BitsScalar(uint16) Scalar
+pkg cublas, func Float32Scalar(float32) Scalar
+pkg cublas, func Float64Scalar(float64) Scalar
+pkg cublas, func GetLoggerCallback(*LogCallback) error
+pkg cublas, func GetMatrix(int32, int32, int32, driver.DevicePtr, int32, unsafe.Pointer, int32) error
+pkg cublas, func GetMatrix64(int64, int64, int64, driver.DevicePtr, int64, unsafe.Pointer, int64) error
+pkg cublas, func GetMatrixAsync(int32, int32, int32, driver.DevicePtr, int32, uintptr, int32, driver.Stream) error
+pkg cublas, func GetMatrixAsync64(int64, int64, int64, driver.DevicePtr, int64, uintptr, int64, driver.Stream) error
+pkg cublas, func GetProperty(LibraryPropertyType) (int32, error)
+pkg cublas, func GetVector(int32, int32, driver.DevicePtr, int32, unsafe.Pointer, int32) error
+pkg cublas, func GetVector64(int64, int64, driver.DevicePtr, int64, unsafe.Pointer, int64) error
+pkg cublas, func GetVectorAsync(int32, int32, driver.DevicePtr, int32, unsafe.Pointer, int32, driver.Stream) error
+pkg cublas, func GetVectorAsync64(int64, int64, driver.DevicePtr, int64, unsafe.Pointer, int64, driver.Stream) error
+pkg cublas, func Has(string) bool
+pkg cublas, func HasAsumEx() bool
+pkg cublas, func HasAsumEx64() bool
+pkg cublas, func HasAxpyEx() bool
+pkg cublas, func HasAxpyEx64() bool
+pkg cublas, func HasCaxpy() bool
+pkg cublas, func HasCaxpy64() bool
+pkg cublas, func HasCcopy() bool
+pkg cublas, func HasCcopy64() bool
+pkg cublas, func HasCdgmm() bool
+pkg cublas, func HasCdgmm64() bool
+pkg cublas, func HasCdotc() bool
+pkg cublas, func HasCdotc64() bool
+pkg cublas, func HasCdotu() bool
+pkg cublas, func HasCdotu64() bool
+pkg cublas, func HasCgbmv() bool
+pkg cublas, func HasCgbmv64() bool
+pkg cublas, func HasCgeam() bool
+pkg cublas, func HasCgeam64() bool
+pkg cublas, func HasCgelsBatched() bool
+pkg cublas, func HasCgemm() bool
+pkg cublas, func HasCgemm3m() bool
+pkg cublas, func HasCgemm3m64() bool
+pkg cublas, func HasCgemm3mBatched() bool
+pkg cublas, func HasCgemm3mBatched64() bool
+pkg cublas, func HasCgemm3mEx() bool
+pkg cublas, func HasCgemm3mEx64() bool
+pkg cublas, func HasCgemm3mStridedBatched() bool
+pkg cublas, func HasCgemm3mStridedBatched64() bool
+pkg cublas, func HasCgemm64() bool
+pkg cublas, func HasCgemmBatched() bool
+pkg cublas, func HasCgemmBatched64() bool
+pkg cublas, func HasCgemmEx() bool
+pkg cublas, func HasCgemmEx64() bool
+pkg cublas, func HasCgemmStridedBatched() bool
+pkg cublas, func HasCgemmStridedBatched64() bool
+pkg cublas, func HasCgemv() bool
+pkg cublas, func HasCgemv64() bool
+pkg cublas, func HasCgemvBatched() bool
+pkg cublas, func HasCgemvBatched64() bool
+pkg cublas, func HasCgemvStridedBatched() bool
+pkg cublas, func HasCgemvStridedBatched64() bool
+pkg cublas, func HasCgeqrfBatched() bool
+pkg cublas, func HasCgerc() bool
+pkg cublas, func HasCgerc64() bool
+pkg cublas, func HasCgeru() bool
+pkg cublas, func HasCgeru64() bool
+pkg cublas, func HasCgetrfBatched() bool
+pkg cublas, func HasCgetriBatched() bool
+pkg cublas, func HasCgetrsBatched() bool
+pkg cublas, func HasChbmv() bool
+pkg cublas, func HasChbmv64() bool
+pkg cublas, func HasChemm() bool
+pkg cublas, func HasChemm64() bool
+pkg cublas, func HasChemv() bool
+pkg cublas, func HasChemv64() bool
+pkg cublas, func HasCher() bool
+pkg cublas, func HasCher2() bool
+pkg cublas, func HasCher264() bool
+pkg cublas, func HasCher2k() bool
+pkg cublas, func HasCher2k64() bool
+pkg cublas, func HasCher64() bool
+pkg cublas, func HasCherk() bool
+pkg cublas, func HasCherk3mEx() bool
+pkg cublas, func HasCherk3mEx64() bool
+pkg cublas, func HasCherk64() bool
+pkg cublas, func HasCherkEx() bool
+pkg cublas, func HasCherkEx64() bool
+pkg cublas, func HasCherkx() bool
+pkg cublas, func HasCherkx64() bool
+pkg cublas, func HasChpmv() bool
+pkg cublas, func HasChpmv64() bool
+pkg cublas, func HasChpr() bool
+pkg cublas, func HasChpr2() bool
+pkg cublas, func HasChpr264() bool
+pkg cublas, func HasChpr64() bool
+pkg cublas, func HasCmatinvBatched() bool
+pkg cublas, func HasCopyEx() bool
+pkg cublas, func HasCopyEx64() bool
+pkg cublas, func HasCreate() bool
+pkg cublas, func HasCrot() bool
+pkg cublas, func HasCrot64() bool
+pkg cublas, func HasCrotg() bool
+pkg cublas, func HasCscal() bool
+pkg cublas, func HasCscal64() bool
+pkg cublas, func HasCsrot() bool
+pkg cublas, func HasCsrot64() bool
+pkg cublas, func HasCsscal() bool
+pkg cublas, func HasCsscal64() bool
+pkg cublas, func HasCswap() bool
+pkg cublas, func HasCswap64() bool
+pkg cublas, func HasCsymm() bool
+pkg cublas, func HasCsymm64() bool
+pkg cublas, func HasCsymv() bool
+pkg cublas, func HasCsymv64() bool
+pkg cublas, func HasCsyr() bool
+pkg cublas, func HasCsyr2() bool
+pkg cublas, func HasCsyr264() bool
+pkg cublas, func HasCsyr2k() bool
+pkg cublas, func HasCsyr2k64() bool
+pkg cublas, func HasCsyr64() bool
+pkg cublas, func HasCsyrk() bool
+pkg cublas, func HasCsyrk3mEx() bool
+pkg cublas, func HasCsyrk3mEx64() bool
+pkg cublas, func HasCsyrk64() bool
+pkg cublas, func HasCsyrkEx() bool
+pkg cublas, func HasCsyrkEx64() bool
+pkg cublas, func HasCsyrkx() bool
+pkg cublas, func HasCsyrkx64() bool
+pkg cublas, func HasCtbmv() bool
+pkg cublas, func HasCtbmv64() bool
+pkg cublas, func HasCtbsv() bool
+pkg cublas, func HasCtbsv64() bool
+pkg cublas, func HasCtpmv() bool
+pkg cublas, func HasCtpmv64() bool
+pkg cublas, func HasCtpsv() bool
+pkg cublas, func HasCtpsv64() bool
+pkg cublas, func HasCtpttr() bool
+pkg cublas, func HasCtrmm() bool
+pkg cublas, func HasCtrmm64() bool
+pkg cublas, func HasCtrmv() bool
+pkg cublas, func HasCtrmv64() bool
+pkg cublas, func HasCtrsm() bool
+pkg cublas, func HasCtrsm64() bool
+pkg cublas, func HasCtrsmBatched() bool
+pkg cublas, func HasCtrsmBatched64() bool
+pkg cublas, func HasCtrsv() bool
+pkg cublas, func HasCtrsv64() bool
+pkg cublas, func HasCtrttp() bool
+pkg cublas, func HasDasum() bool
+pkg cublas, func HasDasum64() bool
+pkg cublas, func HasDaxpy() bool
+pkg cublas, func HasDaxpy64() bool
+pkg cublas, func HasDcopy() bool
+pkg cublas, func HasDcopy64() bool
+pkg cublas, func HasDdgmm() bool
+pkg cublas, func HasDdgmm64() bool
+pkg cublas, func HasDdot() bool
+pkg cublas, func HasDdot64() bool
+pkg cublas, func HasDestroy() bool
+pkg cublas, func HasDgbmv() bool
+pkg cublas, func HasDgbmv64() bool
+pkg cublas, func HasDgeam() bool
+pkg cublas, func HasDgeam64() bool
+pkg cublas, func HasDgelsBatched() bool
+pkg cublas, func HasDgemm() bool
+pkg cublas, func HasDgemm64() bool
+pkg cublas, func HasDgemmBatched() bool
+pkg cublas, func HasDgemmBatched64() bool
+pkg cublas, func HasDgemmGroupedBatched() bool
+pkg cublas, func HasDgemmGroupedBatched64() bool
+pkg cublas, func HasDgemmStridedBatched() bool
+pkg cublas, func HasDgemmStridedBatched64() bool
+pkg cublas, func HasDgemv() bool
+pkg cublas, func HasDgemv64() bool
+pkg cublas, func HasDgemvBatched() bool
+pkg cublas, func HasDgemvBatched64() bool
+pkg cublas, func HasDgemvStridedBatched() bool
+pkg cublas, func HasDgemvStridedBatched64() bool
+pkg cublas, func HasDgeqrfBatched() bool
+pkg cublas, func HasDger() bool
+pkg cublas, func HasDger64() bool
+pkg cublas, func HasDgetrfBatched() bool
+pkg cublas, func HasDgetriBatched() bool
+pkg cublas, func HasDgetrsBatched() bool
+pkg cublas, func HasDmatinvBatched() bool
+pkg cublas, func HasDnrm2() bool
+pkg cublas, func HasDnrm264() bool
+pkg cublas, func HasDotEx() bool
+pkg cublas, func HasDotEx64() bool
+pkg cublas, func HasDotcEx() bool
+pkg cublas, func HasDotcEx64() bool
+pkg cublas, func HasDrot() bool
+pkg cublas, func HasDrot64() bool
+pkg cublas, func HasDrotg() bool
+pkg cublas, func HasDrotm() bool
+pkg cublas, func HasDrotm64() bool
+pkg cublas, func HasDrotmg() bool
+pkg cublas, func HasDsbmv() bool
+pkg cublas, func HasDsbmv64() bool
+pkg cublas, func HasDscal() bool
+pkg cublas, func HasDscal64() bool
+pkg cublas, func HasDspmv() bool
+pkg cublas, func HasDspmv64() bool
+pkg cublas, func HasDspr() bool
+pkg cublas, func HasDspr2() bool
+pkg cublas, func HasDspr264() bool
+pkg cublas, func HasDspr64() bool
+pkg cublas, func HasDswap() bool
+pkg cublas, func HasDswap64() bool
+pkg cublas, func HasDsymm() bool
+pkg cublas, func HasDsymm64() bool
+pkg cublas, func HasDsymv() bool
+pkg cublas, func HasDsymv64() bool
+pkg cublas, func HasDsyr() bool
+pkg cublas, func HasDsyr2() bool
+pkg cublas, func HasDsyr264() bool
+pkg cublas, func HasDsyr2k() bool
+pkg cublas, func HasDsyr2k64() bool
+pkg cublas, func HasDsyr64() bool
+pkg cublas, func HasDsyrk() bool
+pkg cublas, func HasDsyrk64() bool
+pkg cublas, func HasDsyrkx() bool
+pkg cublas, func HasDsyrkx64() bool
+pkg cublas, func HasDtbmv() bool
+pkg cublas, func HasDtbmv64() bool
+pkg cublas, func HasDtbsv() bool
+pkg cublas, func HasDtbsv64() bool
+pkg cublas, func HasDtpmv() bool
+pkg cublas, func HasDtpmv64() bool
+pkg cublas, func HasDtpsv() bool
+pkg cublas, func HasDtpsv64() bool
+pkg cublas, func HasDtpttr() bool
+pkg cublas, func HasDtrmm() bool
+pkg cublas, func HasDtrmm64() bool
+pkg cublas, func HasDtrmv() bool
+pkg cublas, func HasDtrmv64() bool
+pkg cublas, func HasDtrsm() bool
+pkg cublas, func HasDtrsm64() bool
+pkg cublas, func HasDtrsmBatched() bool
+pkg cublas, func HasDtrsmBatched64() bool
+pkg cublas, func HasDtrsv() bool
+pkg cublas, func HasDtrsv64() bool
+pkg cublas, func HasDtrttp() bool
+pkg cublas, func HasDzasum() bool
+pkg cublas, func HasDzasum64() bool
+pkg cublas, func HasDznrm2() bool
+pkg cublas, func HasDznrm264() bool
+pkg cublas, func HasGemmBatchedEx() bool
+pkg cublas, func HasGemmBatchedEx64() bool
+pkg cublas, func HasGemmEx() bool
+pkg cublas, func HasGemmEx64() bool
+pkg cublas, func HasGemmGroupedBatchedEx() bool
+pkg cublas, func HasGemmGroupedBatchedEx64() bool
+pkg cublas, func HasGemmStridedBatchedEx() bool
+pkg cublas, func HasGemmStridedBatchedEx64() bool
+pkg cublas, func HasGetAtomicsMode() bool
+pkg cublas, func HasGetEmulationSpecialValuesSupport() bool
+pkg cublas, func HasGetEmulationStrategy() bool
+pkg cublas, func HasGetFixedPointEmulationMantissaBitCountPointer() bool
+pkg cublas, func HasGetFixedPointEmulationMantissaBitOffset() bool
+pkg cublas, func HasGetFixedPointEmulationMantissaControl() bool
+pkg cublas, func HasGetFixedPointEmulationMaxMantissaBitCount() bool
+pkg cublas, func HasGetLoggerCallback() bool
+pkg cublas, func HasGetMathMode() bool
+pkg cublas, func HasGetMatrix() bool
+pkg cublas, func HasGetMatrix64() bool
+pkg cublas, func HasGetMatrixAsync() bool
+pkg cublas, func HasGetMatrixAsync64() bool
+pkg cublas, func HasGetPointerMode() bool
+pkg cublas, func HasGetProperty() bool
+pkg cublas, func HasGetSmCountTarget() bool
+pkg cublas, func HasGetStatusName() bool
+pkg cublas, func HasGetStatusString() bool
+pkg cublas, func HasGetStream() bool
+pkg cublas, func HasGetVector() bool
+pkg cublas, func HasGetVector64() bool
+pkg cublas, func HasGetVectorAsync() bool
+pkg cublas, func HasGetVectorAsync64() bool
+pkg cublas, func HasGetVersion() bool
+pkg cublas, func HasHSHgemvBatched() bool
+pkg cublas, func HasHSHgemvBatched64() bool
+pkg cublas, func HasHSHgemvStridedBatched() bool
+pkg cublas, func HasHSHgemvStridedBatched64() bool
+pkg cublas, func HasHSSgemvBatched() bool
+pkg cublas, func HasHSSgemvBatched64() bool
+pkg cublas, func HasHSSgemvStridedBatched() bool
+pkg cublas, func HasHSSgemvStridedBatched64() bool
+pkg cublas, func HasHgemm() bool
+pkg cublas, func HasHgemm64() bool
+pkg cublas, func HasHgemmBatched() bool
+pkg cublas, func HasHgemmBatched64() bool
+pkg cublas, func HasHgemmStridedBatched() bool
+pkg cublas, func HasHgemmStridedBatched64() bool
+pkg cublas, func HasIamaxEx() bool
+pkg cublas, func HasIamaxEx64() bool
+pkg cublas, func HasIaminEx() bool
+pkg cublas, func HasIaminEx64() bool
+pkg cublas, func HasIcamax() bool
+pkg cublas, func HasIcamax64() bool
+pkg cublas, func HasIcamin() bool
+pkg cublas, func HasIcamin64() bool
+pkg cublas, func HasIdamax() bool
+pkg cublas, func HasIdamax64() bool
+pkg cublas, func HasIdamin() bool
+pkg cublas, func HasIdamin64() bool
+pkg cublas, func HasIsamax() bool
+pkg cublas, func HasIsamax64() bool
+pkg cublas, func HasIsamin() bool
+pkg cublas, func HasIsamin64() bool
+pkg cublas, func HasIzamax() bool
+pkg cublas, func HasIzamax64() bool
+pkg cublas, func HasIzamin() bool
+pkg cublas, func HasIzamin64() bool
+pkg cublas, func HasLoggerConfigure() bool
+pkg cublas, func HasNrm2Ex() bool
+pkg cublas, func HasNrm2Ex64() bool
+pkg cublas, func HasRotEx() bool
+pkg cublas, func HasRotEx64() bool
+pkg cublas, func HasRotgEx() bool
+pkg cublas, func HasRotmEx() bool
+pkg cublas, func HasRotmEx64() bool
+pkg cublas, func HasRotmgEx() bool
+pkg cublas, func HasSasum() bool
+pkg cublas, func HasSasum64() bool
+pkg cublas, func HasSaxpy() bool
+pkg cublas, func HasSaxpy64() bool
+pkg cublas, func HasScalEx() bool
+pkg cublas, func HasScalEx64() bool
+pkg cublas, func HasScasum() bool
+pkg cublas, func HasScasum64() bool
+pkg cublas, func HasScnrm2() bool
+pkg cublas, func HasScnrm264() bool
+pkg cublas, func HasScopy() bool
+pkg cublas, func HasScopy64() bool
+pkg cublas, func HasSdgmm() bool
+pkg cublas, func HasSdgmm64() bool
+pkg cublas, func HasSdot() bool
+pkg cublas, func HasSdot64() bool
+pkg cublas, func HasSetAtomicsMode() bool
+pkg cublas, func HasSetEmulationSpecialValuesSupport() bool
+pkg cublas, func HasSetEmulationStrategy() bool
+pkg cublas, func HasSetFixedPointEmulationMantissaBitCountPointer() bool
+pkg cublas, func HasSetFixedPointEmulationMantissaBitOffset() bool
+pkg cublas, func HasSetFixedPointEmulationMantissaControl() bool
+pkg cublas, func HasSetFixedPointEmulationMaxMantissaBitCount() bool
+pkg cublas, func HasSetLoggerCallback() bool
+pkg cublas, func HasSetMathMode() bool
+pkg cublas, func HasSetMatrix() bool
+pkg cublas, func HasSetMatrix64() bool
+pkg cublas, func HasSetMatrixAsync() bool
+pkg cublas, func HasSetMatrixAsync64() bool
+pkg cublas, func HasSetPointerMode() bool
+pkg cublas, func HasSetSmCountTarget() bool
+pkg cublas, func HasSetStream() bool
+pkg cublas, func HasSetVector() bool
+pkg cublas, func HasSetVector64() bool
+pkg cublas, func HasSetVectorAsync() bool
+pkg cublas, func HasSetVectorAsync64() bool
+pkg cublas, func HasSetWorkspace() bool
+pkg cublas, func HasSgbmv() bool
+pkg cublas, func HasSgbmv64() bool
+pkg cublas, func HasSgeam() bool
+pkg cublas, func HasSgeam64() bool
+pkg cublas, func HasSgelsBatched() bool
+pkg cublas, func HasSgemm() bool
+pkg cublas, func HasSgemm64() bool
+pkg cublas, func HasSgemmBatched() bool
+pkg cublas, func HasSgemmBatched64() bool
+pkg cublas, func HasSgemmEx() bool
+pkg cublas, func HasSgemmEx64() bool
+pkg cublas, func HasSgemmGroupedBatched() bool
+pkg cublas, func HasSgemmGroupedBatched64() bool
+pkg cublas, func HasSgemmStridedBatched() bool
+pkg cublas, func HasSgemmStridedBatched64() bool
+pkg cublas, func HasSgemv() bool
+pkg cublas, func HasSgemv64() bool
+pkg cublas, func HasSgemvBatched() bool
+pkg cublas, func HasSgemvBatched64() bool
+pkg cublas, func HasSgemvStridedBatched() bool
+pkg cublas, func HasSgemvStridedBatched64() bool
+pkg cublas, func HasSgeqrfBatched() bool
+pkg cublas, func HasSger() bool
+pkg cublas, func HasSger64() bool
+pkg cublas, func HasSgetrfBatched() bool
+pkg cublas, func HasSgetriBatched() bool
+pkg cublas, func HasSgetrsBatched() bool
+pkg cublas, func HasSmatinvBatched() bool
+pkg cublas, func HasSnrm2() bool
+pkg cublas, func HasSnrm264() bool
+pkg cublas, func HasSrot() bool
+pkg cublas, func HasSrot64() bool
+pkg cublas, func HasSrotg() bool
+pkg cublas, func HasSrotm() bool
+pkg cublas, func HasSrotm64() bool
+pkg cublas, func HasSrotmg() bool
+pkg cublas, func HasSsbmv() bool
+pkg cublas, func HasSsbmv64() bool
+pkg cublas, func HasSscal() bool
+pkg cublas, func HasSscal64() bool
+pkg cublas, func HasSspmv() bool
+pkg cublas, func HasSspmv64() bool
+pkg cublas, func HasSspr() bool
+pkg cublas, func HasSspr2() bool
+pkg cublas, func HasSspr264() bool
+pkg cublas, func HasSspr64() bool
+pkg cublas, func HasSswap() bool
+pkg cublas, func HasSswap64() bool
+pkg cublas, func HasSsymm() bool
+pkg cublas, func HasSsymm64() bool
+pkg cublas, func HasSsymv() bool
+pkg cublas, func HasSsymv64() bool
+pkg cublas, func HasSsyr() bool
+pkg cublas, func HasSsyr2() bool
+pkg cublas, func HasSsyr264() bool
+pkg cublas, func HasSsyr2k() bool
+pkg cublas, func HasSsyr2k64() bool
+pkg cublas, func HasSsyr64() bool
+pkg cublas, func HasSsyrk() bool
+pkg cublas, func HasSsyrk64() bool
+pkg cublas, func HasSsyrkx() bool
+pkg cublas, func HasSsyrkx64() bool
+pkg cublas, func HasStbmv() bool
+pkg cublas, func HasStbmv64() bool
+pkg cublas, func HasStbsv() bool
+pkg cublas, func HasStbsv64() bool
+pkg cublas, func HasStpmv() bool
+pkg cublas, func HasStpmv64() bool
+pkg cublas, func HasStpsv() bool
+pkg cublas, func HasStpsv64() bool
+pkg cublas, func HasStpttr() bool
+pkg cublas, func HasStrmm() bool
+pkg cublas, func HasStrmm64() bool
+pkg cublas, func HasStrmv() bool
+pkg cublas, func HasStrmv64() bool
+pkg cublas, func HasStrsm() bool
+pkg cublas, func HasStrsm64() bool
+pkg cublas, func HasStrsmBatched() bool
+pkg cublas, func HasStrsmBatched64() bool
+pkg cublas, func HasStrsv() bool
+pkg cublas, func HasStrsv64() bool
+pkg cublas, func HasStrttp() bool
+pkg cublas, func HasSwapEx() bool
+pkg cublas, func HasSwapEx64() bool
+pkg cublas, func HasTSSgemvBatched() bool
+pkg cublas, func HasTSSgemvBatched64() bool
+pkg cublas, func HasTSSgemvStridedBatched() bool
+pkg cublas, func HasTSSgemvStridedBatched64() bool
+pkg cublas, func HasTSTgemvBatched() bool
+pkg cublas, func HasTSTgemvBatched64() bool
+pkg cublas, func HasTSTgemvStridedBatched() bool
+pkg cublas, func HasTSTgemvStridedBatched64() bool
+pkg cublas, func HasUint8gemmBias() bool
+pkg cublas, func HasZaxpy() bool
+pkg cublas, func HasZaxpy64() bool
+pkg cublas, func HasZcopy() bool
+pkg cublas, func HasZcopy64() bool
+pkg cublas, func HasZdgmm() bool
+pkg cublas, func HasZdgmm64() bool
+pkg cublas, func HasZdotc() bool
+pkg cublas, func HasZdotc64() bool
+pkg cublas, func HasZdotu() bool
+pkg cublas, func HasZdotu64() bool
+pkg cublas, func HasZdrot() bool
+pkg cublas, func HasZdrot64() bool
+pkg cublas, func HasZdscal() bool
+pkg cublas, func HasZdscal64() bool
+pkg cublas, func HasZgbmv() bool
+pkg cublas, func HasZgbmv64() bool
+pkg cublas, func HasZgeam() bool
+pkg cublas, func HasZgeam64() bool
+pkg cublas, func HasZgelsBatched() bool
+pkg cublas, func HasZgemm() bool
+pkg cublas, func HasZgemm3m() bool
+pkg cublas, func HasZgemm3m64() bool
+pkg cublas, func HasZgemm64() bool
+pkg cublas, func HasZgemmBatched() bool
+pkg cublas, func HasZgemmBatched64() bool
+pkg cublas, func HasZgemmStridedBatched() bool
+pkg cublas, func HasZgemmStridedBatched64() bool
+pkg cublas, func HasZgemv() bool
+pkg cublas, func HasZgemv64() bool
+pkg cublas, func HasZgemvBatched() bool
+pkg cublas, func HasZgemvBatched64() bool
+pkg cublas, func HasZgemvStridedBatched() bool
+pkg cublas, func HasZgemvStridedBatched64() bool
+pkg cublas, func HasZgeqrfBatched() bool
+pkg cublas, func HasZgerc() bool
+pkg cublas, func HasZgerc64() bool
+pkg cublas, func HasZgeru() bool
+pkg cublas, func HasZgeru64() bool
+pkg cublas, func HasZgetrfBatched() bool
+pkg cublas, func HasZgetriBatched() bool
+pkg cublas, func HasZgetrsBatched() bool
+pkg cublas, func HasZhbmv() bool
+pkg cublas, func HasZhbmv64() bool
+pkg cublas, func HasZhemm() bool
+pkg cublas, func HasZhemm64() bool
+pkg cublas, func HasZhemv() bool
+pkg cublas, func HasZhemv64() bool
+pkg cublas, func HasZher() bool
+pkg cublas, func HasZher2() bool
+pkg cublas, func HasZher264() bool
+pkg cublas, func HasZher2k() bool
+pkg cublas, func HasZher2k64() bool
+pkg cublas, func HasZher64() bool
+pkg cublas, func HasZherk() bool
+pkg cublas, func HasZherk64() bool
+pkg cublas, func HasZherkx() bool
+pkg cublas, func HasZherkx64() bool
+pkg cublas, func HasZhpmv() bool
+pkg cublas, func HasZhpmv64() bool
+pkg cublas, func HasZhpr() bool
+pkg cublas, func HasZhpr2() bool
+pkg cublas, func HasZhpr264() bool
+pkg cublas, func HasZhpr64() bool
+pkg cublas, func HasZmatinvBatched() bool
+pkg cublas, func HasZrot() bool
+pkg cublas, func HasZrot64() bool
+pkg cublas, func HasZrotg() bool
+pkg cublas, func HasZscal() bool
+pkg cublas, func HasZscal64() bool
+pkg cublas, func HasZswap() bool
+pkg cublas, func HasZswap64() bool
+pkg cublas, func HasZsymm() bool
+pkg cublas, func HasZsymm64() bool
+pkg cublas, func HasZsymv() bool
+pkg cublas, func HasZsymv64() bool
+pkg cublas, func HasZsyr() bool
+pkg cublas, func HasZsyr2() bool
+pkg cublas, func HasZsyr264() bool
+pkg cublas, func HasZsyr2k() bool
+pkg cublas, func HasZsyr2k64() bool
+pkg cublas, func HasZsyr64() bool
+pkg cublas, func HasZsyrk() bool
+pkg cublas, func HasZsyrk64() bool
+pkg cublas, func HasZsyrkx() bool
+pkg cublas, func HasZsyrkx64() bool
+pkg cublas, func HasZtbmv() bool
+pkg cublas, func HasZtbmv64() bool
+pkg cublas, func HasZtbsv() bool
+pkg cublas, func HasZtbsv64() bool
+pkg cublas, func HasZtpmv() bool
+pkg cublas, func HasZtpmv64() bool
+pkg cublas, func HasZtpsv() bool
+pkg cublas, func HasZtpsv64() bool
+pkg cublas, func HasZtpttr() bool
+pkg cublas, func HasZtrmm() bool
+pkg cublas, func HasZtrmm64() bool
+pkg cublas, func HasZtrmv() bool
+pkg cublas, func HasZtrmv64() bool
+pkg cublas, func HasZtrsm() bool
+pkg cublas, func HasZtrsm64() bool
+pkg cublas, func HasZtrsmBatched() bool
+pkg cublas, func HasZtrsmBatched64() bool
+pkg cublas, func HasZtrsv() bool
+pkg cublas, func HasZtrsv64() bool
+pkg cublas, func HasZtrttp() bool
+pkg cublas, func Int32Scalar(int32) Scalar
+pkg cublas, func Load(string) error
+pkg cublas, func Loaded() bool
+pkg cublas, func LoggerConfigure(int32, int32, int32, string) error
+pkg cublas, func Path() string
+pkg cublas, func SetLoggerCallback(LogCallback) error
+pkg cublas, func SetMatrix(int32, int32, int32, unsafe.Pointer, int32, driver.DevicePtr, int32) error
+pkg cublas, func SetMatrix64(int64, int64, int64, unsafe.Pointer, int64, driver.DevicePtr, int64) error
+pkg cublas, func SetMatrixAsync(int32, int32, int32, uintptr, int32, driver.DevicePtr, int32, driver.Stream) error
+pkg cublas, func SetMatrixAsync64(int64, int64, int64, uintptr, int64, driver.DevicePtr, int64, driver.Stream) error
+pkg cublas, func SetVector(int32, int32, unsafe.Pointer, int32, driver.DevicePtr, int32) error
+pkg cublas, func SetVector64(int64, int64, unsafe.Pointer, int64, driver.DevicePtr, int64) error
+pkg cublas, func SetVectorAsync(int32, int32, unsafe.Pointer, int32, driver.DevicePtr, int32, driver.Stream) error
+pkg cublas, func SetVectorAsync64(int64, int64, unsafe.Pointer, int64, driver.DevicePtr, int64, driver.Stream) error
+pkg cublas, method (*CallError) Error() string
+pkg cublas, method (*CallError) Unwrap() error
+pkg cublas, method (*Handle) Close() error
+pkg cublas, method (*LibraryConflictError) Error() string
+pkg cublas, method (*LibraryError) Error() string
+pkg cublas, method (*LibraryError) Unwrap() []error
+pkg cublas, method (*ScalarError) Error() string
+pkg cublas, method (*SymbolError) Error() string
+pkg cublas, method (*SymbolError) Unwrap() error
+pkg cublas, method (*VersionMismatchError) Error() string
+pkg cublas, method (AtomicsMode) String() string
+pkg cublas, method (ComputeType) String() string
+pkg cublas, method (DiagType) String() string
+pkg cublas, method (EmulationStrategy) String() string
+pkg cublas, method (FillMode) String() string
+pkg cublas, method (GemmAlgo) String() string
+pkg cublas, method (Handle) AsumEx(int32, driver.DevicePtr, DataType, int32, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) AsumEx64(int64, driver.DevicePtr, DataType, int64, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) AtomicsMode() (AtomicsMode, error)
+pkg cublas, method (Handle) AxpyEx(int32, Scalar, DataType, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, DataType) error
+pkg cublas, method (Handle) AxpyEx64(int64, Scalar, DataType, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, DataType) error
+pkg cublas, method (Handle) Caxpy(int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Caxpy64(int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ccopy(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ccopy64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cdgmm(SideMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cdgmm64(SideMode, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cdotc(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) (Complex64, error)
+pkg cublas, method (Handle) Cdotc64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) (Complex64, error)
+pkg cublas, method (Handle) Cdotu(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) (Complex64, error)
+pkg cublas, method (Handle) Cdotu64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) (Complex64, error)
+pkg cublas, method (Handle) Cgbmv(Operation, int32, int32, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgbmv64(Operation, int64, int64, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cgeam(Operation, Operation, int32, int32, *Complex64, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgeam64(Operation, Operation, int64, int64, *Complex64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) CgelsBatched(Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgemm(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgemm3m(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgemm3m64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cgemm3mBatched(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) Cgemm3mBatched64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) Cgemm3mEx(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, *Complex64, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) Cgemm3mEx64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, *Complex64, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) Cgemm3mStridedBatched(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *Complex64, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) Cgemm3mStridedBatched64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *Complex64, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) Cgemm64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) CgemmBatched(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) CgemmBatched64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) CgemmEx(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, *Complex64, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) CgemmEx64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, *Complex64, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) CgemmStridedBatched(Operation, Operation, int32, int32, int32, *Complex64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *Complex64, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) CgemmStridedBatched64(Operation, Operation, int64, int64, int64, *Complex64, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *Complex64, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) Cgemv(Operation, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgemv64(Operation, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) CgemvBatched(Operation, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) CgemvBatched64(Operation, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) CgemvStridedBatched(Operation, int32, int32, *Complex64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *Complex64, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) CgemvStridedBatched64(Operation, int64, int64, *Complex64, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *Complex64, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) CgeqrfBatched(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, int32) error
+pkg cublas, method (Handle) Cgerc(int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgerc64(int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cgeru(int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cgeru64(int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) CgetrfBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) CgetriBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) CgetrsBatched(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, *int32, int32) error
+pkg cublas, method (Handle) Chbmv(FillMode, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Chbmv64(FillMode, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Chemm(SideMode, FillMode, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Chemm64(SideMode, FillMode, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Chemv(FillMode, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Chemv64(FillMode, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cher(FillMode, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cher2(FillMode, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cher264(FillMode, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cher2k(FillMode, Operation, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cher2k64(FillMode, Operation, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cher64(FillMode, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cherk(FillMode, Operation, int32, int32, *float32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cherk3mEx(FillMode, Operation, int32, int32, *float32, driver.DevicePtr, DataType, int32, *float32, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) Cherk3mEx64(FillMode, Operation, int64, int64, *float32, driver.DevicePtr, DataType, int64, *float32, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) Cherk64(FillMode, Operation, int64, int64, *float32, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) CherkEx(FillMode, Operation, int32, int32, *float32, driver.DevicePtr, DataType, int32, *float32, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) CherkEx64(FillMode, Operation, int64, int64, *float32, driver.DevicePtr, DataType, int64, *float32, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) Cherkx(FillMode, Operation, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cherkx64(FillMode, Operation, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Chpmv(FillMode, int32, *Complex64, driver.DevicePtr, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Chpmv64(FillMode, int64, *Complex64, driver.DevicePtr, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Chpr(FillMode, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Chpr2(FillMode, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Chpr264(FillMode, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) Chpr64(FillMode, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) CmatinvBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) CopyEx(int32, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) CopyEx64(int64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) Crot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, *Complex64) error
+pkg cublas, method (Handle) Crot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, *Complex64) error
+pkg cublas, method (Handle) Crotg(*Complex64, *Complex64, *float32, *Complex64) error
+pkg cublas, method (Handle) Cscal(int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cscal64(int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Csrot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, *float32) error
+pkg cublas, method (Handle) Csrot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, *float32) error
+pkg cublas, method (Handle) Csscal(int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csscal64(int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Cswap(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Cswap64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Csymm(SideMode, FillMode, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csymm64(SideMode, FillMode, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Csymv(FillMode, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csymv64(FillMode, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Csyr(FillMode, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csyr2(FillMode, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csyr264(FillMode, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Csyr2k(FillMode, Operation, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csyr2k64(FillMode, Operation, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Csyr64(FillMode, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Csyrk(FillMode, Operation, int32, int32, *Complex64, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csyrk3mEx(FillMode, Operation, int32, int32, *Complex64, driver.DevicePtr, DataType, int32, *Complex64, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) Csyrk3mEx64(FillMode, Operation, int64, int64, *Complex64, driver.DevicePtr, DataType, int64, *Complex64, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) Csyrk64(FillMode, Operation, int64, int64, *Complex64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) CsyrkEx(FillMode, Operation, int32, int32, *Complex64, driver.DevicePtr, DataType, int32, *Complex64, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) CsyrkEx64(FillMode, Operation, int64, int64, *Complex64, driver.DevicePtr, DataType, int64, *Complex64, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) Csyrkx(FillMode, Operation, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Csyrkx64(FillMode, Operation, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctbmv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctbmv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctbsv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctbsv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctpmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctpmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctpsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctpsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctpttr(FillMode, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctrmm(SideMode, FillMode, Operation, DiagType, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctrmm64(SideMode, FillMode, Operation, DiagType, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctrmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctrmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctrsm(SideMode, FillMode, Operation, DiagType, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctrsm64(SideMode, FillMode, Operation, DiagType, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) CtrsmBatched(SideMode, FillMode, Operation, DiagType, int32, int32, *Complex64, driver.DevicePtr, int32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) CtrsmBatched64(SideMode, FillMode, Operation, DiagType, int64, int64, *Complex64, driver.DevicePtr, int64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) Ctrsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ctrsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ctrttp(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Dasum(int32, driver.DevicePtr, int32) (float64, error)
+pkg cublas, method (Handle) Dasum64(int64, driver.DevicePtr, int64) (float64, error)
+pkg cublas, method (Handle) Daxpy(int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Daxpy64(int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dcopy(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dcopy64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ddgmm(SideMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ddgmm64(SideMode, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ddot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) (float64, error)
+pkg cublas, method (Handle) Ddot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) (float64, error)
+pkg cublas, method (Handle) Dgbmv(Operation, int32, int32, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dgbmv64(Operation, int64, int64, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dgeam(Operation, Operation, int32, int32, *float64, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dgeam64(Operation, Operation, int64, int64, *float64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) DgelsBatched(Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dgemm(Operation, Operation, int32, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dgemm64(Operation, Operation, int64, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) DgemmBatched(Operation, Operation, int32, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) DgemmBatched64(Operation, Operation, int64, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) DgemmGroupedBatched(*Operation, *Operation, *int32, *int32, *int32, *float64, driver.DevicePtr, *int32, driver.DevicePtr, *int32, *float64, driver.DevicePtr, *int32, int32, *int32) error
+pkg cublas, method (Handle) DgemmGroupedBatched64(*Operation, *Operation, *int64, *int64, *int64, *float64, driver.DevicePtr, *int64, driver.DevicePtr, *int64, *float64, driver.DevicePtr, *int64, int64, *int64) error
+pkg cublas, method (Handle) DgemmStridedBatched(Operation, Operation, int32, int32, int32, *float64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float64, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) DgemmStridedBatched64(Operation, Operation, int64, int64, int64, *float64, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float64, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) Dgemv(Operation, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dgemv64(Operation, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) DgemvBatched(Operation, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) DgemvBatched64(Operation, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) DgemvStridedBatched(Operation, int32, int32, *float64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float64, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) DgemvStridedBatched64(Operation, int64, int64, *float64, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float64, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) DgeqrfBatched(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, int32) error
+pkg cublas, method (Handle) Dger(int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dger64(int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) DgetrfBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) DgetriBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) DgetrsBatched(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, *int32, int32) error
+pkg cublas, method (Handle) DmatinvBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dnrm2(int32, driver.DevicePtr, int32) (float64, error)
+pkg cublas, method (Handle) Dnrm264(int64, driver.DevicePtr, int64) (float64, error)
+pkg cublas, method (Handle) DotEx(int32, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) DotEx64(int64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) DotcEx(int32, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) DotcEx64(int64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) Drot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, *float64) error
+pkg cublas, method (Handle) Drot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, *float64) error
+pkg cublas, method (Handle) Drotg(*float64, *float64, *float64, *float64) error
+pkg cublas, method (Handle) Drotm(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64) error
+pkg cublas, method (Handle) Drotm64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64) error
+pkg cublas, method (Handle) Drotmg(*float64, *float64, *float64, *float64, *float64) error
+pkg cublas, method (Handle) Dsbmv(FillMode, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsbmv64(FillMode, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dscal(int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dscal64(int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dspmv(FillMode, int32, *float64, driver.DevicePtr, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dspmv64(FillMode, int64, *float64, driver.DevicePtr, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dspr(FillMode, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Dspr2(FillMode, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Dspr264(FillMode, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) Dspr64(FillMode, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) Dswap(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dswap64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dsymm(SideMode, FillMode, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsymm64(SideMode, FillMode, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dsymv(FillMode, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsymv64(FillMode, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dsyr(FillMode, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsyr2(FillMode, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsyr264(FillMode, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dsyr2k(FillMode, Operation, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsyr2k64(FillMode, Operation, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dsyr64(FillMode, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dsyrk(FillMode, Operation, int32, int32, *float64, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsyrk64(FillMode, Operation, int64, int64, *float64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dsyrkx(FillMode, Operation, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dsyrkx64(FillMode, Operation, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtbmv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtbmv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtbsv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtbsv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtpmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtpmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtpsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtpsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtpttr(FillMode, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtrmm(SideMode, FillMode, Operation, DiagType, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtrmm64(SideMode, FillMode, Operation, DiagType, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtrmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtrmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtrsm(SideMode, FillMode, Operation, DiagType, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtrsm64(SideMode, FillMode, Operation, DiagType, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) DtrsmBatched(SideMode, FillMode, Operation, DiagType, int32, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) DtrsmBatched64(SideMode, FillMode, Operation, DiagType, int64, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) Dtrsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Dtrsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Dtrttp(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Dzasum(int32, driver.DevicePtr, int32) (float64, error)
+pkg cublas, method (Handle) Dzasum64(int64, driver.DevicePtr, int64) (float64, error)
+pkg cublas, method (Handle) Dznrm2(int32, driver.DevicePtr, int32) (float64, error)
+pkg cublas, method (Handle) Dznrm264(int64, driver.DevicePtr, int64) (float64, error)
+pkg cublas, method (Handle) EmulationSpecialValuesSupport(*CudaEmulationSpecialValuesSupport) error
+pkg cublas, method (Handle) EmulationStrategy(*EmulationStrategy) error
+pkg cublas, method (Handle) FixedPointEmulationMantissaBitCountPointer(**int32) error
+pkg cublas, method (Handle) FixedPointEmulationMantissaBitOffset() (int32, error)
+pkg cublas, method (Handle) FixedPointEmulationMantissaControl(*CudaEmulationMantissaControl) error
+pkg cublas, method (Handle) FixedPointEmulationMaxMantissaBitCount() (int32, error)
+pkg cublas, method (Handle) GemmBatchedEx(Operation, Operation, int32, int32, int32, Scalar, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, Scalar, driver.DevicePtr, DataType, int32, int32, ComputeType, GemmAlgo) error
+pkg cublas, method (Handle) GemmBatchedEx64(Operation, Operation, int64, int64, int64, Scalar, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, Scalar, driver.DevicePtr, DataType, int64, int64, ComputeType, GemmAlgo) error
+pkg cublas, method (Handle) GemmEx(Operation, Operation, int32, int32, int32, Scalar, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, Scalar, driver.DevicePtr, DataType, int32, ComputeType, GemmAlgo) error
+pkg cublas, method (Handle) GemmEx64(Operation, Operation, int64, int64, int64, Scalar, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, Scalar, driver.DevicePtr, DataType, int64, ComputeType, GemmAlgo) error
+pkg cublas, method (Handle) GemmGroupedBatchedEx(*Operation, *Operation, *int32, *int32, *int32, unsafe.Pointer, driver.DevicePtr, DataType, *int32, driver.DevicePtr, DataType, *int32, unsafe.Pointer, driver.DevicePtr, DataType, *int32, int32, *int32, ComputeType) error
+pkg cublas, method (Handle) GemmGroupedBatchedEx64(*Operation, *Operation, *int64, *int64, *int64, unsafe.Pointer, driver.DevicePtr, DataType, *int64, driver.DevicePtr, DataType, *int64, unsafe.Pointer, driver.DevicePtr, DataType, *int64, int64, *int64, ComputeType) error
+pkg cublas, method (Handle) GemmStridedBatchedEx(Operation, Operation, int32, int32, int32, Scalar, driver.DevicePtr, DataType, int32, int64, driver.DevicePtr, DataType, int32, int64, Scalar, driver.DevicePtr, DataType, int32, int64, int32, ComputeType, GemmAlgo) error
+pkg cublas, method (Handle) GemmStridedBatchedEx64(Operation, Operation, int64, int64, int64, Scalar, driver.DevicePtr, DataType, int64, int64, driver.DevicePtr, DataType, int64, int64, Scalar, driver.DevicePtr, DataType, int64, int64, int64, ComputeType, GemmAlgo) error
+pkg cublas, method (Handle) HSHgemvBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) HSHgemvBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) HSHgemvStridedBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float32, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) HSHgemvStridedBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float32, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) HSSgemvBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) HSSgemvBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) HSSgemvStridedBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float32, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) HSSgemvStridedBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float32, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) Hgemm(Operation, Operation, int32, int32, int32, *Half, driver.DevicePtr, int32, driver.DevicePtr, int32, *Half, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Hgemm64(Operation, Operation, int64, int64, int64, *Half, driver.DevicePtr, int64, driver.DevicePtr, int64, *Half, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) HgemmBatched(Operation, Operation, int32, int32, int32, *Half, driver.DevicePtr, int32, driver.DevicePtr, int32, *Half, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) HgemmBatched64(Operation, Operation, int64, int64, int64, *Half, driver.DevicePtr, int64, driver.DevicePtr, int64, *Half, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) HgemmStridedBatched(Operation, Operation, int32, int32, int32, *Half, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *Half, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) HgemmStridedBatched64(Operation, Operation, int64, int64, int64, *Half, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *Half, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) IamaxEx(int32, driver.DevicePtr, DataType, int32) (int32, error)
+pkg cublas, method (Handle) IamaxEx64(int64, driver.DevicePtr, DataType, int64) (int64, error)
+pkg cublas, method (Handle) IaminEx(int32, driver.DevicePtr, DataType, int32) (int32, error)
+pkg cublas, method (Handle) IaminEx64(int64, driver.DevicePtr, DataType, int64) (int64, error)
+pkg cublas, method (Handle) Icamax(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Icamax64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) Icamin(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Icamin64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) Idamax(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Idamax64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) Idamin(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Idamin64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) Isamax(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Isamax64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) Isamin(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Isamin64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) Izamax(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Izamax64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) Izamin(int32, driver.DevicePtr, int32) (int32, error)
+pkg cublas, method (Handle) Izamin64(int64, driver.DevicePtr, int64) (int64, error)
+pkg cublas, method (Handle) MathMode() (Math, error)
+pkg cublas, method (Handle) Nrm2Ex(int32, driver.DevicePtr, DataType, int32, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) Nrm2Ex64(int64, driver.DevicePtr, DataType, int64, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) PointerMode() (PointerMode, error)
+pkg cublas, method (Handle) RotEx(int32, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, Scalar, Scalar, DataType, DataType) error
+pkg cublas, method (Handle) RotEx64(int64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, Scalar, Scalar, DataType, DataType) error
+pkg cublas, method (Handle) RotgEx(unsafe.Pointer, unsafe.Pointer, DataType, unsafe.Pointer, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) RotmEx(int32, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) RotmEx64(int64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) RotmgEx(unsafe.Pointer, DataType, unsafe.Pointer, DataType, unsafe.Pointer, DataType, Scalar, DataType, unsafe.Pointer, DataType, DataType) error
+pkg cublas, method (Handle) Sasum(int32, driver.DevicePtr, int32) (float32, error)
+pkg cublas, method (Handle) Sasum64(int64, driver.DevicePtr, int64) (float32, error)
+pkg cublas, method (Handle) Saxpy(int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Saxpy64(int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) ScalEx(int32, Scalar, DataType, driver.DevicePtr, DataType, int32, DataType) error
+pkg cublas, method (Handle) ScalEx64(int64, Scalar, DataType, driver.DevicePtr, DataType, int64, DataType) error
+pkg cublas, method (Handle) Scasum(int32, driver.DevicePtr, int32) (float32, error)
+pkg cublas, method (Handle) Scasum64(int64, driver.DevicePtr, int64) (float32, error)
+pkg cublas, method (Handle) Scnrm2(int32, driver.DevicePtr, int32) (float32, error)
+pkg cublas, method (Handle) Scnrm264(int64, driver.DevicePtr, int64) (float32, error)
+pkg cublas, method (Handle) Scopy(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Scopy64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Sdgmm(SideMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sdgmm64(SideMode, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Sdot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) (float32, error)
+pkg cublas, method (Handle) Sdot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) (float32, error)
+pkg cublas, method (Handle) SetAtomicsMode(AtomicsMode) error
+pkg cublas, method (Handle) SetEmulationSpecialValuesSupport(CudaEmulationSpecialValuesSupport) error
+pkg cublas, method (Handle) SetEmulationStrategy(EmulationStrategy) error
+pkg cublas, method (Handle) SetFixedPointEmulationMantissaBitCountPointer(*int32) error
+pkg cublas, method (Handle) SetFixedPointEmulationMantissaBitOffset(int32) error
+pkg cublas, method (Handle) SetFixedPointEmulationMantissaControl(CudaEmulationMantissaControl) error
+pkg cublas, method (Handle) SetFixedPointEmulationMaxMantissaBitCount(int32) error
+pkg cublas, method (Handle) SetMathMode(Math) error
+pkg cublas, method (Handle) SetPointerMode(PointerMode) error
+pkg cublas, method (Handle) SetSmCountTarget(int32) error
+pkg cublas, method (Handle) SetStream(driver.Stream) error
+pkg cublas, method (Handle) SetWorkspace(driver.DevicePtr, uint) error
+pkg cublas, method (Handle) Sgbmv(Operation, int32, int32, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sgbmv64(Operation, int64, int64, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Sgeam(Operation, Operation, int32, int32, *float32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sgeam64(Operation, Operation, int64, int64, *float32, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) SgelsBatched(Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sgemm(Operation, Operation, int32, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sgemm64(Operation, Operation, int64, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) SgemmBatched(Operation, Operation, int32, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) SgemmBatched64(Operation, Operation, int64, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) SgemmEx(Operation, Operation, int32, int32, int32, *float32, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32, *float32, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) SgemmEx64(Operation, Operation, int64, int64, int64, *float32, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64, *float32, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) SgemmGroupedBatched(*Operation, *Operation, *int32, *int32, *int32, *float32, driver.DevicePtr, *int32, driver.DevicePtr, *int32, *float32, driver.DevicePtr, *int32, int32, *int32) error
+pkg cublas, method (Handle) SgemmGroupedBatched64(*Operation, *Operation, *int64, *int64, *int64, *float32, driver.DevicePtr, *int64, driver.DevicePtr, *int64, *float32, driver.DevicePtr, *int64, int64, *int64) error
+pkg cublas, method (Handle) SgemmStridedBatched(Operation, Operation, int32, int32, int32, *float32, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float32, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) SgemmStridedBatched64(Operation, Operation, int64, int64, int64, *float32, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float32, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) Sgemv(Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sgemv64(Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) SgemvBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) SgemvBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) SgemvStridedBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float32, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) SgemvStridedBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float32, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) SgeqrfBatched(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, int32) error
+pkg cublas, method (Handle) Sger(int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sger64(int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) SgetrfBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) SgetriBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) SgetrsBatched(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, *int32, int32) error
+pkg cublas, method (Handle) SmCountTarget() (int32, error)
+pkg cublas, method (Handle) SmatinvBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Snrm2(int32, driver.DevicePtr, int32) (float32, error)
+pkg cublas, method (Handle) Snrm264(int64, driver.DevicePtr, int64) (float32, error)
+pkg cublas, method (Handle) Srot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, *float32) error
+pkg cublas, method (Handle) Srot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, *float32) error
+pkg cublas, method (Handle) Srotg(*float32, *float32, *float32, *float32) error
+pkg cublas, method (Handle) Srotm(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32) error
+pkg cublas, method (Handle) Srotm64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32) error
+pkg cublas, method (Handle) Srotmg(*float32, *float32, *float32, *float32, *float32) error
+pkg cublas, method (Handle) Ssbmv(FillMode, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssbmv64(FillMode, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Sscal(int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sscal64(int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Sspmv(FillMode, int32, *float32, driver.DevicePtr, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sspmv64(FillMode, int64, *float32, driver.DevicePtr, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Sspr(FillMode, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Sspr2(FillMode, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Sspr264(FillMode, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) Sspr64(FillMode, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) Sswap(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Sswap64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ssymm(SideMode, FillMode, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssymm64(SideMode, FillMode, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ssymv(FillMode, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssymv64(FillMode, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ssyr(FillMode, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssyr2(FillMode, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssyr264(FillMode, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ssyr2k(FillMode, Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssyr2k64(FillMode, Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ssyr64(FillMode, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ssyrk(FillMode, Operation, int32, int32, *float32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssyrk64(FillMode, Operation, int64, int64, *float32, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ssyrkx(FillMode, Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ssyrkx64(FillMode, Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Stbmv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Stbmv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Stbsv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Stbsv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Stpmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Stpmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Stpsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Stpsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Stpttr(FillMode, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Stream() (driver.Stream, error)
+pkg cublas, method (Handle) Strmm(SideMode, FillMode, Operation, DiagType, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Strmm64(SideMode, FillMode, Operation, DiagType, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Strmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Strmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Strsm(SideMode, FillMode, Operation, DiagType, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Strsm64(SideMode, FillMode, Operation, DiagType, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) StrsmBatched(SideMode, FillMode, Operation, DiagType, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) StrsmBatched64(SideMode, FillMode, Operation, DiagType, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) Strsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Strsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Strttp(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) SwapEx(int32, driver.DevicePtr, DataType, int32, driver.DevicePtr, DataType, int32) error
+pkg cublas, method (Handle) SwapEx64(int64, driver.DevicePtr, DataType, int64, driver.DevicePtr, DataType, int64) error
+pkg cublas, method (Handle) TSSgemvBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) TSSgemvBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) TSSgemvStridedBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float32, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) TSSgemvStridedBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float32, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) TSTgemvBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) TSTgemvBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, driver.DevicePtr, int64, *float32, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) TSTgemvStridedBatched(Operation, int32, int32, *float32, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *float32, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) TSTgemvStridedBatched64(Operation, int64, int64, *float32, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *float32, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) Uint8gemmBias(Operation, Operation, Operation, int32, int32, int32, driver.DevicePtr, int32, int32, driver.DevicePtr, int32, int32, driver.DevicePtr, int32, int32, int32, int32) error
+pkg cublas, method (Handle) Version() (int32, error)
+pkg cublas, method (Handle) Zaxpy(int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zaxpy64(int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zcopy(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zcopy64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zdgmm(SideMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zdgmm64(SideMode, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zdotc(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) (Complex128, error)
+pkg cublas, method (Handle) Zdotc64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) (Complex128, error)
+pkg cublas, method (Handle) Zdotu(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) (Complex128, error)
+pkg cublas, method (Handle) Zdotu64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) (Complex128, error)
+pkg cublas, method (Handle) Zdrot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, *float64) error
+pkg cublas, method (Handle) Zdrot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, *float64) error
+pkg cublas, method (Handle) Zdscal(int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zdscal64(int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zgbmv(Operation, int32, int32, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgbmv64(Operation, int64, int64, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zgeam(Operation, Operation, int32, int32, *Complex128, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgeam64(Operation, Operation, int64, int64, *Complex128, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) ZgelsBatched(Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgemm(Operation, Operation, int32, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgemm3m(Operation, Operation, int32, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgemm3m64(Operation, Operation, int64, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zgemm64(Operation, Operation, int64, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) ZgemmBatched(Operation, Operation, int32, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) ZgemmBatched64(Operation, Operation, int64, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) ZgemmStridedBatched(Operation, Operation, int32, int32, int32, *Complex128, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *Complex128, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) ZgemmStridedBatched64(Operation, Operation, int64, int64, int64, *Complex128, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *Complex128, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) Zgemv(Operation, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgemv64(Operation, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) ZgemvBatched(Operation, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) ZgemvBatched64(Operation, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) ZgemvStridedBatched(Operation, int32, int32, *Complex128, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *Complex128, driver.DevicePtr, int32, int64, int32) error
+pkg cublas, method (Handle) ZgemvStridedBatched64(Operation, int64, int64, *Complex128, driver.DevicePtr, int64, int64, driver.DevicePtr, int64, int64, *Complex128, driver.DevicePtr, int64, int64, int64) error
+pkg cublas, method (Handle) ZgeqrfBatched(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, int32) error
+pkg cublas, method (Handle) Zgerc(int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgerc64(int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zgeru(int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zgeru64(int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) ZgetrfBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) ZgetriBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) ZgetrsBatched(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, *int32, int32) error
+pkg cublas, method (Handle) Zhbmv(FillMode, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zhbmv64(FillMode, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zhemm(SideMode, FillMode, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zhemm64(SideMode, FillMode, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zhemv(FillMode, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zhemv64(FillMode, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zher(FillMode, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zher2(FillMode, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zher264(FillMode, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zher2k(FillMode, Operation, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zher2k64(FillMode, Operation, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zher64(FillMode, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zherk(FillMode, Operation, int32, int32, *float64, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zherk64(FillMode, Operation, int64, int64, *float64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zherkx(FillMode, Operation, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zherkx64(FillMode, Operation, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zhpmv(FillMode, int32, *Complex128, driver.DevicePtr, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zhpmv64(FillMode, int64, *Complex128, driver.DevicePtr, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zhpr(FillMode, int32, *float64, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Zhpr2(FillMode, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Handle) Zhpr264(FillMode, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) Zhpr64(FillMode, int64, *float64, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cublas, method (Handle) ZmatinvBatched(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zrot(int32, driver.DevicePtr, int32, driver.DevicePtr, int32, *float64, *Complex128) error
+pkg cublas, method (Handle) Zrot64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64, *float64, *Complex128) error
+pkg cublas, method (Handle) Zrotg(*Complex128, *Complex128, *float64, *Complex128) error
+pkg cublas, method (Handle) Zscal(int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zscal64(int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zswap(int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zswap64(int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zsymm(SideMode, FillMode, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zsymm64(SideMode, FillMode, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zsymv(FillMode, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zsymv64(FillMode, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zsyr(FillMode, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zsyr2(FillMode, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zsyr264(FillMode, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zsyr2k(FillMode, Operation, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zsyr2k64(FillMode, Operation, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zsyr64(FillMode, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zsyrk(FillMode, Operation, int32, int32, *Complex128, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zsyrk64(FillMode, Operation, int64, int64, *Complex128, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Zsyrkx(FillMode, Operation, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, *Complex128, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Zsyrkx64(FillMode, Operation, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, *Complex128, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztbmv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztbmv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztbsv(FillMode, Operation, DiagType, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztbsv64(FillMode, Operation, DiagType, int64, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztpmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztpmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztpsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztpsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztpttr(FillMode, int32, driver.DevicePtr, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztrmm(SideMode, FillMode, Operation, DiagType, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztrmm64(SideMode, FillMode, Operation, DiagType, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztrmv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztrmv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztrsm(SideMode, FillMode, Operation, DiagType, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztrsm64(SideMode, FillMode, Operation, DiagType, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) ZtrsmBatched(SideMode, FillMode, Operation, DiagType, int32, int32, *Complex128, driver.DevicePtr, int32, driver.DevicePtr, int32, int32) error
+pkg cublas, method (Handle) ZtrsmBatched64(SideMode, FillMode, Operation, DiagType, int64, int64, *Complex128, driver.DevicePtr, int64, driver.DevicePtr, int64, int64) error
+pkg cublas, method (Handle) Ztrsv(FillMode, Operation, DiagType, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cublas, method (Handle) Ztrsv64(FillMode, Operation, DiagType, int64, driver.DevicePtr, int64, driver.DevicePtr, int64) error
+pkg cublas, method (Handle) Ztrttp(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cublas, method (Math) String() string
+pkg cublas, method (Operation) String() string
+pkg cublas, method (PointerMode) String() string
+pkg cublas, method (Result) Code() int32
+pkg cublas, method (Result) Error() string
+pkg cublas, method (Result) String() string
+pkg cublas, method (SideMode) String() string
+pkg cublas, type AtomicsMode int32
+pkg cublas, type BFloat16 uint16
+pkg cublas, type BindFailure struct
+pkg cublas, type BindFailure struct, Err error
+pkg cublas, type BindFailure struct, Symbol string
+pkg cublas, type CallError struct
+pkg cublas, type CallError struct, Func string
+pkg cublas, type CallError struct, Result Result
+pkg cublas, type Complex128 struct
+pkg cublas, type Complex128 struct, X float64
+pkg cublas, type Complex128 struct, Y float64
+pkg cublas, type Complex64 struct
+pkg cublas, type Complex64 struct, X float32
+pkg cublas, type Complex64 struct, Y float32
+pkg cublas, type ComputeType int32
+pkg cublas, type CudaEmulationMantissaControl int32
+pkg cublas, type CudaEmulationSpecialValuesSupport int32
+pkg cublas, type DataType int32
+pkg cublas, type DiagType int32
+pkg cublas, type EmulationStrategy int32
+pkg cublas, type FillMode int32
+pkg cublas, type GemmAlgo int32
+pkg cublas, type Half uint16
+pkg cublas, type Handle uintptr
+pkg cublas, type LibraryAttempt struct
+pkg cublas, type LibraryAttempt struct, Err error
+pkg cublas, type LibraryAttempt struct, Name string
+pkg cublas, type LibraryConflictError struct
+pkg cublas, type LibraryConflictError struct, Implicit bool
+pkg cublas, type LibraryConflictError struct, Loaded string
+pkg cublas, type LibraryConflictError struct, Requested string
+pkg cublas, type LibraryError struct
+pkg cublas, type LibraryError struct, Attempts []LibraryAttempt
+pkg cublas, type LibraryError struct, Env string
+pkg cublas, type LibraryError struct, Hint string
+pkg cublas, type LibraryError struct, Library string
+pkg cublas, type LibraryError struct, Path string
+pkg cublas, type LibraryPropertyType int32
+pkg cublas, type LogCallback uintptr
+pkg cublas, type Math int32
+pkg cublas, type Operation int32
+pkg cublas, type PointerMode int32
+pkg cublas, type Result int32
+pkg cublas, type Scalar struct
+pkg cublas, type ScalarError struct
+pkg cublas, type ScalarError struct, Func string
+pkg cublas, type ScalarError struct, Kind string
+pkg cublas, type ScalarError struct, Param string
+pkg cublas, type ScalarError struct, Want string
+pkg cublas, type SideMode int32
+pkg cublas, type SymbolError struct
+pkg cublas, type SymbolError struct, Err error
+pkg cublas, type SymbolError struct, Symbol string
+pkg cublas, type VersionMismatchError struct
+pkg cublas, type VersionMismatchError struct, Got int
+pkg cublas, type VersionMismatchError struct, Path string
+pkg cublas, type VersionMismatchError struct, Raw int
+pkg cublas, type VersionMismatchError struct, Want int

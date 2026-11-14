@@ -8,13 +8,13 @@ package cudnn
 //
 // A nil error means either the plan descriptor is NULL or the descriptor was successfully destroyed.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If f is zero, Close returns nil. Otherwise Close sets f to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // f is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyFusedOpsPlan.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f *FusedOpsPlan) Close() error {
 	if *f == 0 {
 		return nil
@@ -28,5 +28,5 @@ func (f *FusedOpsPlan) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [FusedOpsPlan.Close] instead.
 func (f FusedOpsPlan) Destroy() error { return (&f).Close() }

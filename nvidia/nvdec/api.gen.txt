@@ -1,0 +1,1118 @@
+pkg nvdec, const AudioCodecAC3 = 3
+pkg nvdec, const AudioCodecAC3 AudioCodec
+pkg nvdec, const AudioCodecAac = 5
+pkg nvdec, const AudioCodecAac AudioCodec
+pkg nvdec, const AudioCodecLpcm = 4
+pkg nvdec, const AudioCodecLpcm AudioCodec
+pkg nvdec, const AudioCodecMP3 = 2
+pkg nvdec, const AudioCodecMP3 AudioCodec
+pkg nvdec, const AudioCodecMpeg1 = 0
+pkg nvdec, const AudioCodecMpeg1 AudioCodec
+pkg nvdec, const AudioCodecMpeg2 = 1
+pkg nvdec, const AudioCodecMpeg2 AudioCodec
+pkg nvdec, const ChromaFormat420 = 1
+pkg nvdec, const ChromaFormat420 ChromaFormat
+pkg nvdec, const ChromaFormat422 = 2
+pkg nvdec, const ChromaFormat422 ChromaFormat
+pkg nvdec, const ChromaFormat444 = 3
+pkg nvdec, const ChromaFormat444 ChromaFormat
+pkg nvdec, const ChromaFormatMonochrome = 0
+pkg nvdec, const ChromaFormatMonochrome ChromaFormat
+pkg nvdec, const CodecAV1 = 11
+pkg nvdec, const CodecAV1 Codec
+pkg nvdec, const CodecH264 = 4
+pkg nvdec, const CodecH264 Codec
+pkg nvdec, const CodecH264Mvc = 7
+pkg nvdec, const CodecH264Mvc Codec
+pkg nvdec, const CodecH264Svc = 6
+pkg nvdec, const CodecH264Svc Codec
+pkg nvdec, const CodecHevc = 8
+pkg nvdec, const CodecHevc Codec
+pkg nvdec, const CodecJpeg = 5
+pkg nvdec, const CodecJpeg Codec
+pkg nvdec, const CodecMpeg1 = 0
+pkg nvdec, const CodecMpeg1 Codec
+pkg nvdec, const CodecMpeg2 = 1
+pkg nvdec, const CodecMpeg2 Codec
+pkg nvdec, const CodecMpeg4 = 2
+pkg nvdec, const CodecMpeg4 Codec
+pkg nvdec, const CodecNV12 = 1314271538
+pkg nvdec, const CodecNV12 Codec
+pkg nvdec, const CodecNumCodecs = 12
+pkg nvdec, const CodecNumCodecs Codec
+pkg nvdec, const CodecUyvy = 1431918169
+pkg nvdec, const CodecUyvy Codec
+pkg nvdec, const CodecVC1 = 3
+pkg nvdec, const CodecVC1 Codec
+pkg nvdec, const CodecVP8 = 9
+pkg nvdec, const CodecVP8 Codec
+pkg nvdec, const CodecVP9 = 10
+pkg nvdec, const CodecVP9 Codec
+pkg nvdec, const CodecYV12 = 1498820914
+pkg nvdec, const CodecYV12 Codec
+pkg nvdec, const CodecYuv420 = 1230591318
+pkg nvdec, const CodecYuv420 Codec
+pkg nvdec, const CodecYuyv = 1498765654
+pkg nvdec, const CodecYuyv Codec
+pkg nvdec, const CreateFlagsDefault = 0
+pkg nvdec, const CreateFlagsDefault CreateFlags
+pkg nvdec, const CreateFlagsPreferCUDA = 1
+pkg nvdec, const CreateFlagsPreferCUDA CreateFlags
+pkg nvdec, const CreateFlagsPreferCUVID = 4
+pkg nvdec, const CreateFlagsPreferCUVID CreateFlags
+pkg nvdec, const CreateFlagsPreferDXVA = 2
+pkg nvdec, const CreateFlagsPreferDXVA CreateFlags
+pkg nvdec, const DecodeFeatureDecStats = 0
+pkg nvdec, const DecodeFeatureDecStats DecodeFeature
+pkg nvdec, const DecodeStatusError = 8
+pkg nvdec, const DecodeStatusError DecodeStatus
+pkg nvdec, const DecodeStatusErrorConcealed = 9
+pkg nvdec, const DecodeStatusErrorConcealed DecodeStatus
+pkg nvdec, const DecodeStatusInProgress = 1
+pkg nvdec, const DecodeStatusInProgress DecodeStatus
+pkg nvdec, const DecodeStatusInvalid = 0
+pkg nvdec, const DecodeStatusInvalid DecodeStatus
+pkg nvdec, const DecodeStatusSuccess = 2
+pkg nvdec, const DecodeStatusSuccess DecodeStatus
+pkg nvdec, const DeinterlaceModeAdaptive = 2
+pkg nvdec, const DeinterlaceModeAdaptive DeinterlaceMode
+pkg nvdec, const DeinterlaceModeBob = 1
+pkg nvdec, const DeinterlaceModeBob DeinterlaceMode
+pkg nvdec, const DeinterlaceModeWeave = 0
+pkg nvdec, const DeinterlaceModeWeave DeinterlaceMode
+pkg nvdec, const MaxClockTs = 3
+pkg nvdec, const MaxClockTs ideal-int
+pkg nvdec, const MaxRegisteredDecodeSurfaces = 32
+pkg nvdec, const MaxRegisteredDecodeSurfaces registeredDecodeSurfaceLimit
+pkg nvdec, const PacketFlagsDiscontinuity = 4
+pkg nvdec, const PacketFlagsDiscontinuity PacketFlags
+pkg nvdec, const PacketFlagsEndofpicture = 8
+pkg nvdec, const PacketFlagsEndofpicture PacketFlags
+pkg nvdec, const PacketFlagsEndofstream = 1
+pkg nvdec, const PacketFlagsEndofstream PacketFlags
+pkg nvdec, const PacketFlagsNotifyEos = 16
+pkg nvdec, const PacketFlagsNotifyEos PacketFlags
+pkg nvdec, const PacketFlagsTimestamp = 2
+pkg nvdec, const PacketFlagsTimestamp PacketFlags
+pkg nvdec, const SourceStateError = -1
+pkg nvdec, const SourceStateError SourceState
+pkg nvdec, const SourceStateStarted = 1
+pkg nvdec, const SourceStateStarted SourceState
+pkg nvdec, const SourceStateStopped = 0
+pkg nvdec, const SourceStateStopped SourceState
+pkg nvdec, const Success = 0
+pkg nvdec, const Success Result
+pkg nvdec, const SurfaceFormatNV12 = 0
+pkg nvdec, const SurfaceFormatNV12 SurfaceFormat
+pkg nvdec, const SurfaceFormatNV12Opaque = 6
+pkg nvdec, const SurfaceFormatNV12Opaque SurfaceFormat
+pkg nvdec, const SurfaceFormatNV16 = 4
+pkg nvdec, const SurfaceFormatNV16 SurfaceFormat
+pkg nvdec, const SurfaceFormatNV16Opaque = 10
+pkg nvdec, const SurfaceFormatNV16Opaque SurfaceFormat
+pkg nvdec, const SurfaceFormatP016 = 1
+pkg nvdec, const SurfaceFormatP016 SurfaceFormat
+pkg nvdec, const SurfaceFormatP016Opaque = 7
+pkg nvdec, const SurfaceFormatP016Opaque SurfaceFormat
+pkg nvdec, const SurfaceFormatP216 = 5
+pkg nvdec, const SurfaceFormatP216 SurfaceFormat
+pkg nvdec, const SurfaceFormatP216Opaque = 11
+pkg nvdec, const SurfaceFormatP216Opaque SurfaceFormat
+pkg nvdec, const SurfaceFormatYuv444 = 2
+pkg nvdec, const SurfaceFormatYuv444 SurfaceFormat
+pkg nvdec, const SurfaceFormatYuv44416Bit = 3
+pkg nvdec, const SurfaceFormatYuv44416Bit SurfaceFormat
+pkg nvdec, const SurfaceFormatYuv44416BitOpaque = 9
+pkg nvdec, const SurfaceFormatYuv44416BitOpaque SurfaceFormat
+pkg nvdec, const SurfaceFormatYuv444Opaque = 8
+pkg nvdec, const SurfaceFormatYuv444Opaque SurfaceFormat
+pkg nvdec, const VideoSourceFormatFlagsExtformatinfo = 256
+pkg nvdec, const VideoSourceFormatFlagsExtformatinfo VideoSourceFormatFlags
+pkg nvdec, func BindFailures() []BindFailure
+pkg nvdec, func Close() error
+pkg nvdec, func CreateDecoder(*Decoder, *DecodeCreateInfo) error
+pkg nvdec, func CreateVideoParser(*Parser, *ParserParams) error
+pkg nvdec, func CreateVideoSource(*Source, unsafe.Pointer, *SourceParams) error
+pkg nvdec, func CreateVideoSourceW(*Source, unsafe.Pointer, *SourceParams) error
+pkg nvdec, func CtxLock(uintptr, uint32) error
+pkg nvdec, func CtxLockCreate(*uintptr, uintptr) error
+pkg nvdec, func CtxLockDestroy(uintptr) error
+pkg nvdec, func CtxUnlock(uintptr, uint32) error
+pkg nvdec, func DecodePicture(Decoder, *PicParams) error
+pkg nvdec, func DecodePictureAsync(Decoder, *PicParams, uintptr) error
+pkg nvdec, func Err(Result) error
+pkg nvdec, func GetDecodeStatus(Decoder, int32, *DecodeStatusInfo) error
+pkg nvdec, func GetDecoderCaps(*DecodeCaps) error
+pkg nvdec, func GetSourceAudioFormat(Source, *AudioFormat, uint32) error
+pkg nvdec, func GetSourceVideoFormat(Source, *VideoFormat, uint32) error
+pkg nvdec, func GetVideoSourceState(Source) (SourceState, error)
+pkg nvdec, func Has(string) bool
+pkg nvdec, func Load(string) error
+pkg nvdec, func Loaded() bool
+pkg nvdec, func MapVideoFrame64(Decoder, int32, *uint64, *uint32, *ProcParams) error
+pkg nvdec, func ParseVideoData(Parser, *SourceDataPacket) error
+pkg nvdec, func Path() string
+pkg nvdec, func ReconfigureDecoder(Decoder, *ReconfigureDecoderInfo) error
+pkg nvdec, func RegisterDecodeSurfaces(Decoder, *RegisterDecodeSurfacesInfo) error
+pkg nvdec, func SetVideoSourceState(Source, SourceState) error
+pkg nvdec, func Symbols() []string
+pkg nvdec, func UnmapVideoFrame64(Decoder, uint64) error
+pkg nvdec, method (*AV1PicParams) AllowHighPrecisionMv() uint32
+pkg nvdec, method (*AV1PicParams) AllowIntrabc() uint32
+pkg nvdec, method (*AV1PicParams) AllowScreenContentTools() uint32
+pkg nvdec, method (*AV1PicParams) AllowWarpedMotion() uint32
+pkg nvdec, method (*AV1PicParams) ApplyGrain() uint32
+pkg nvdec, method (*AV1PicParams) ArCoeffLag() uint32
+pkg nvdec, method (*AV1PicParams) ArCoeffShiftMinus6() uint32
+pkg nvdec, method (*AV1PicParams) BitDepthMinus8() uint32
+pkg nvdec, method (*AV1PicParams) CdefBits() uint32
+pkg nvdec, method (*AV1PicParams) CdefDampingMinus3() uint32
+pkg nvdec, method (*AV1PicParams) ChromaScalingFromLuma() uint32
+pkg nvdec, method (*AV1PicParams) ClipToRestrictedRange() uint32
+pkg nvdec, method (*AV1PicParams) CodedDenom() uint32
+pkg nvdec, method (*AV1PicParams) CodedLossless() uint32
+pkg nvdec, method (*AV1PicParams) ContextUpdateTileId() uint32
+pkg nvdec, method (*AV1PicParams) DeltaLfMulti() uint32
+pkg nvdec, method (*AV1PicParams) DeltaLfPresent() uint32
+pkg nvdec, method (*AV1PicParams) DeltaLfRes() uint32
+pkg nvdec, method (*AV1PicParams) DeltaQPresent() uint32
+pkg nvdec, method (*AV1PicParams) DeltaQRes() uint32
+pkg nvdec, method (*AV1PicParams) DisableCdfUpdate() uint32
+pkg nvdec, method (*AV1PicParams) DisableFrameEndUpdateCdf() uint32
+pkg nvdec, method (*AV1PicParams) EnableCdef() uint32
+pkg nvdec, method (*AV1PicParams) EnableDualFilter() uint32
+pkg nvdec, method (*AV1PicParams) EnableFgs() uint32
+pkg nvdec, method (*AV1PicParams) EnableFilterIntra() uint32
+pkg nvdec, method (*AV1PicParams) EnableInterintraCompound() uint32
+pkg nvdec, method (*AV1PicParams) EnableIntraEdgeFilter() uint32
+pkg nvdec, method (*AV1PicParams) EnableJntComp() uint32
+pkg nvdec, method (*AV1PicParams) EnableMaskedCompound() uint32
+pkg nvdec, method (*AV1PicParams) EnableOrderHint() uint32
+pkg nvdec, method (*AV1PicParams) EnableRestoration() uint32
+pkg nvdec, method (*AV1PicParams) EnableSuperres() uint32
+pkg nvdec, method (*AV1PicParams) ForceIntegerMv() uint32
+pkg nvdec, method (*AV1PicParams) FrameType() uint32
+pkg nvdec, method (*AV1PicParams) GrainScaleShift() uint32
+pkg nvdec, method (*AV1PicParams) InterpFilter() uint32
+pkg nvdec, method (*AV1PicParams) LoopFilterDeltaEnabled() uint32
+pkg nvdec, method (*AV1PicParams) LoopFilterDeltaUpdate() uint32
+pkg nvdec, method (*AV1PicParams) MonoChrome() uint32
+pkg nvdec, method (*AV1PicParams) NumTileCols() uint32
+pkg nvdec, method (*AV1PicParams) NumTileRows() uint32
+pkg nvdec, method (*AV1PicParams) OrderHintBitsMinus1() uint32
+pkg nvdec, method (*AV1PicParams) OverlapFlag() uint32
+pkg nvdec, method (*AV1PicParams) Profile() uint32
+pkg nvdec, method (*AV1PicParams) ReducedTxSet() uint32
+pkg nvdec, method (*AV1PicParams) ReferenceMode() uint32
+pkg nvdec, method (*AV1PicParams) Reserved07bits() uint32
+pkg nvdec, method (*AV1PicParams) Reserved13bits() uint32
+pkg nvdec, method (*AV1PicParams) Reserved24bits() uint32
+pkg nvdec, method (*AV1PicParams) Reserved34bits() uint32
+pkg nvdec, method (*AV1PicParams) Reserved42bits() uint32
+pkg nvdec, method (*AV1PicParams) Reserved64bits() uint32
+pkg nvdec, method (*AV1PicParams) ScalingShiftMinus8() uint32
+pkg nvdec, method (*AV1PicParams) SegmentationEnabled() uint32
+pkg nvdec, method (*AV1PicParams) SegmentationTemporalUpdate() uint32
+pkg nvdec, method (*AV1PicParams) SegmentationUpdateData() uint32
+pkg nvdec, method (*AV1PicParams) SegmentationUpdateMap() uint32
+pkg nvdec, method (*AV1PicParams) SetAllowHighPrecisionMv(uint32)
+pkg nvdec, method (*AV1PicParams) SetAllowIntrabc(uint32)
+pkg nvdec, method (*AV1PicParams) SetAllowScreenContentTools(uint32)
+pkg nvdec, method (*AV1PicParams) SetAllowWarpedMotion(uint32)
+pkg nvdec, method (*AV1PicParams) SetApplyGrain(uint32)
+pkg nvdec, method (*AV1PicParams) SetArCoeffLag(uint32)
+pkg nvdec, method (*AV1PicParams) SetArCoeffShiftMinus6(uint32)
+pkg nvdec, method (*AV1PicParams) SetBitDepthMinus8(uint32)
+pkg nvdec, method (*AV1PicParams) SetCdefBits(uint32)
+pkg nvdec, method (*AV1PicParams) SetCdefDampingMinus3(uint32)
+pkg nvdec, method (*AV1PicParams) SetChromaScalingFromLuma(uint32)
+pkg nvdec, method (*AV1PicParams) SetClipToRestrictedRange(uint32)
+pkg nvdec, method (*AV1PicParams) SetCodedDenom(uint32)
+pkg nvdec, method (*AV1PicParams) SetCodedLossless(uint32)
+pkg nvdec, method (*AV1PicParams) SetContextUpdateTileId(uint32)
+pkg nvdec, method (*AV1PicParams) SetDeltaLfMulti(uint32)
+pkg nvdec, method (*AV1PicParams) SetDeltaLfPresent(uint32)
+pkg nvdec, method (*AV1PicParams) SetDeltaLfRes(uint32)
+pkg nvdec, method (*AV1PicParams) SetDeltaQPresent(uint32)
+pkg nvdec, method (*AV1PicParams) SetDeltaQRes(uint32)
+pkg nvdec, method (*AV1PicParams) SetDisableCdfUpdate(uint32)
+pkg nvdec, method (*AV1PicParams) SetDisableFrameEndUpdateCdf(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableCdef(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableDualFilter(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableFgs(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableFilterIntra(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableInterintraCompound(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableIntraEdgeFilter(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableJntComp(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableMaskedCompound(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableOrderHint(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableRestoration(uint32)
+pkg nvdec, method (*AV1PicParams) SetEnableSuperres(uint32)
+pkg nvdec, method (*AV1PicParams) SetForceIntegerMv(uint32)
+pkg nvdec, method (*AV1PicParams) SetFrameType(uint32)
+pkg nvdec, method (*AV1PicParams) SetGrainScaleShift(uint32)
+pkg nvdec, method (*AV1PicParams) SetInterpFilter(uint32)
+pkg nvdec, method (*AV1PicParams) SetLoopFilterDeltaEnabled(uint32)
+pkg nvdec, method (*AV1PicParams) SetLoopFilterDeltaUpdate(uint32)
+pkg nvdec, method (*AV1PicParams) SetMonoChrome(uint32)
+pkg nvdec, method (*AV1PicParams) SetNumTileCols(uint32)
+pkg nvdec, method (*AV1PicParams) SetNumTileRows(uint32)
+pkg nvdec, method (*AV1PicParams) SetOrderHintBitsMinus1(uint32)
+pkg nvdec, method (*AV1PicParams) SetOverlapFlag(uint32)
+pkg nvdec, method (*AV1PicParams) SetProfile(uint32)
+pkg nvdec, method (*AV1PicParams) SetReducedTxSet(uint32)
+pkg nvdec, method (*AV1PicParams) SetReferenceMode(uint32)
+pkg nvdec, method (*AV1PicParams) SetReserved07bits(uint32)
+pkg nvdec, method (*AV1PicParams) SetReserved13bits(uint32)
+pkg nvdec, method (*AV1PicParams) SetReserved24bits(uint32)
+pkg nvdec, method (*AV1PicParams) SetReserved34bits(uint32)
+pkg nvdec, method (*AV1PicParams) SetReserved42bits(uint32)
+pkg nvdec, method (*AV1PicParams) SetReserved64bits(uint32)
+pkg nvdec, method (*AV1PicParams) SetScalingShiftMinus8(uint32)
+pkg nvdec, method (*AV1PicParams) SetSegmentationEnabled(uint32)
+pkg nvdec, method (*AV1PicParams) SetSegmentationTemporalUpdate(uint32)
+pkg nvdec, method (*AV1PicParams) SetSegmentationUpdateData(uint32)
+pkg nvdec, method (*AV1PicParams) SetSegmentationUpdateMap(uint32)
+pkg nvdec, method (*AV1PicParams) SetShowFrame(uint32)
+pkg nvdec, method (*AV1PicParams) SetSkipMode(uint32)
+pkg nvdec, method (*AV1PicParams) SetSkipModeFrame0(uint32)
+pkg nvdec, method (*AV1PicParams) SetSkipModeFrame1(uint32)
+pkg nvdec, method (*AV1PicParams) SetSpatialLayerId(uint32)
+pkg nvdec, method (*AV1PicParams) SetSubsamplingX(uint32)
+pkg nvdec, method (*AV1PicParams) SetSubsamplingY(uint32)
+pkg nvdec, method (*AV1PicParams) SetSwitchableMotionMode(uint32)
+pkg nvdec, method (*AV1PicParams) SetTemporalLayerId(uint32)
+pkg nvdec, method (*AV1PicParams) SetTxMode(uint32)
+pkg nvdec, method (*AV1PicParams) SetUse128x128Superblock(uint32)
+pkg nvdec, method (*AV1PicParams) SetUseRefFrameMvs(uint32)
+pkg nvdec, method (*AV1PicParams) SetUseSuperres(uint32)
+pkg nvdec, method (*AV1PicParams) SetUsingQmatrix(uint32)
+pkg nvdec, method (*AV1PicParams) ShowFrame() uint32
+pkg nvdec, method (*AV1PicParams) SkipMode() uint32
+pkg nvdec, method (*AV1PicParams) SkipModeFrame0() uint32
+pkg nvdec, method (*AV1PicParams) SkipModeFrame1() uint32
+pkg nvdec, method (*AV1PicParams) SpatialLayerId() uint32
+pkg nvdec, method (*AV1PicParams) SubsamplingX() uint32
+pkg nvdec, method (*AV1PicParams) SubsamplingY() uint32
+pkg nvdec, method (*AV1PicParams) SwitchableMotionMode() uint32
+pkg nvdec, method (*AV1PicParams) TemporalLayerId() uint32
+pkg nvdec, method (*AV1PicParams) TxMode() uint32
+pkg nvdec, method (*AV1PicParams) Use128x128Superblock() uint32
+pkg nvdec, method (*AV1PicParams) UseRefFrameMvs() uint32
+pkg nvdec, method (*AV1PicParams) UseSuperres() uint32
+pkg nvdec, method (*AV1PicParams) UsingQmatrix() uint32
+pkg nvdec, method (*AV1PicParamsGlobalMotion) Invalid() uint32
+pkg nvdec, method (*AV1PicParamsGlobalMotion) Reserved5Bits() uint32
+pkg nvdec, method (*AV1PicParamsGlobalMotion) SetInvalid(uint32)
+pkg nvdec, method (*AV1PicParamsGlobalMotion) SetReserved5Bits(uint32)
+pkg nvdec, method (*AV1PicParamsGlobalMotion) SetWmtype(uint32)
+pkg nvdec, method (*AV1PicParamsGlobalMotion) Wmtype() uint32
+pkg nvdec, method (*DecodeStats) CuType() uint32
+pkg nvdec, method (*DecodeStats) QpInvalid() uint32
+pkg nvdec, method (*DecodeStats) Reserved1() uint32
+pkg nvdec, method (*DecodeStats) SetCuType(uint32)
+pkg nvdec, method (*DecodeStats) SetQpInvalid(uint32)
+pkg nvdec, method (*DecodeStats) SetReserved1(uint32)
+pkg nvdec, method (*DecodeStatsHeader) BIsMV1Valid() uint32
+pkg nvdec, method (*DecodeStatsHeader) BIsStatsPresent() uint32
+pkg nvdec, method (*DecodeStatsHeader) Reserved1() uint32
+pkg nvdec, method (*DecodeStatsHeader) SetBIsMV1Valid(uint32)
+pkg nvdec, method (*DecodeStatsHeader) SetBIsStatsPresent(uint32)
+pkg nvdec, method (*DecodeStatsHeader) SetReserved1(uint32)
+pkg nvdec, method (*H264PicParams) MbAdaptiveFrameFieldFlag() uint32
+pkg nvdec, method (*H264PicParams) Reserved1() uint32
+pkg nvdec, method (*H264PicParams) SetMbAdaptiveFrameFieldFlag(uint32)
+pkg nvdec, method (*H264PicParams) SetReserved1(uint32)
+pkg nvdec, method (*H264PicParamsAnon1) Mvcext() *H264MVCExt
+pkg nvdec, method (*H264PicParamsAnon1) Svcext() *H264SVCExt
+pkg nvdec, method (*H264PicParamsFmo) PMb2SliceGroupMap() *uintptr
+pkg nvdec, method (*H264PicParamsFmo) SliceGroupMapAddr() *uint64
+pkg nvdec, method (*LibraryConflictError) Error() string
+pkg nvdec, method (*OperatingPointInfoAnon1) Av1() *OperatingPointInfoAnon1Av1
+pkg nvdec, method (*OperatingPointInfoAnon1) CodecReserved() *[1024]uint8
+pkg nvdec, method (*ParserParams) BAnnexb() uint32
+pkg nvdec, method (*ParserParams) BMemoryOptimize() uint32
+pkg nvdec, method (*ParserParams) SetBAnnexb(uint32)
+pkg nvdec, method (*ParserParams) SetBMemoryOptimize(uint32)
+pkg nvdec, method (*ParserParams) SetUReserved(uint32)
+pkg nvdec, method (*ParserParams) UReserved() uint32
+pkg nvdec, method (*PicParamsCodecSpecific) Av1() *AV1PicParams
+pkg nvdec, method (*PicParamsCodecSpecific) CodecReserved() *[1024]uint32
+pkg nvdec, method (*PicParamsCodecSpecific) H264() *H264PicParams
+pkg nvdec, method (*PicParamsCodecSpecific) Hevc() *HEVCPicParams
+pkg nvdec, method (*PicParamsCodecSpecific) Jpeg() *JPEGPicParams
+pkg nvdec, method (*PicParamsCodecSpecific) Mpeg2() *MPEG2PicParams
+pkg nvdec, method (*PicParamsCodecSpecific) Mpeg4() *MPEG4PicParams
+pkg nvdec, method (*PicParamsCodecSpecific) Vc1() *VC1PicParams
+pkg nvdec, method (*PicParamsCodecSpecific) Vp8() *VP8PicParams
+pkg nvdec, method (*PicParamsCodecSpecific) Vp9() *VP9PicParams
+pkg nvdec, method (*SourceParams) BAnnexb() uint32
+pkg nvdec, method (*SourceParams) SetBAnnexb(uint32)
+pkg nvdec, method (*SourceParams) SetUReserved(uint32)
+pkg nvdec, method (*SourceParams) UReserved() uint32
+pkg nvdec, method (*SymbolError) Error() string
+pkg nvdec, method (*SymbolError) Unwrap() error
+pkg nvdec, method (*VP8PicParamsAnon1) Vp8FrameTag() *VP8PicParamsAnon1Vp8FrameTag
+pkg nvdec, method (*VP8PicParamsAnon1) WFrameTagFlags() *uint8
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) FrameType() uint32
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) Reserved2Bits() uint32
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) SetFrameType(uint32)
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) SetReserved2Bits(uint32)
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) SetShowFrame(uint32)
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) SetUpdateMbSegmentationData(uint32)
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) SetVersion(uint32)
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) ShowFrame() uint32
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) UpdateMbSegmentationData() uint32
+pkg nvdec, method (*VP8PicParamsAnon1Vp8FrameTag) Version() uint32
+pkg nvdec, method (*VP9PicParams) AllowHighPrecisionMv() uint32
+pkg nvdec, method (*VP9PicParams) ErrorResilient() uint32
+pkg nvdec, method (*VP9PicParams) FrameContextIdx() uint32
+pkg nvdec, method (*VP9PicParams) FrameParallelDecoding() uint32
+pkg nvdec, method (*VP9PicParams) FrameType() uint32
+pkg nvdec, method (*VP9PicParams) IntraOnly() uint32
+pkg nvdec, method (*VP9PicParams) Profile() uint32
+pkg nvdec, method (*VP9PicParams) RefreshEntropyProbs() uint32
+pkg nvdec, method (*VP9PicParams) Reserved2Bits() uint32
+pkg nvdec, method (*VP9PicParams) Reserved4Bits() uint32
+pkg nvdec, method (*VP9PicParams) SegmentEnabled() uint32
+pkg nvdec, method (*VP9PicParams) SegmentFeatureMode() uint32
+pkg nvdec, method (*VP9PicParams) SegmentMapTemporalUpdate() uint32
+pkg nvdec, method (*VP9PicParams) SegmentMapUpdate() uint32
+pkg nvdec, method (*VP9PicParams) SetAllowHighPrecisionMv(uint32)
+pkg nvdec, method (*VP9PicParams) SetErrorResilient(uint32)
+pkg nvdec, method (*VP9PicParams) SetFrameContextIdx(uint32)
+pkg nvdec, method (*VP9PicParams) SetFrameParallelDecoding(uint32)
+pkg nvdec, method (*VP9PicParams) SetFrameType(uint32)
+pkg nvdec, method (*VP9PicParams) SetIntraOnly(uint32)
+pkg nvdec, method (*VP9PicParams) SetProfile(uint32)
+pkg nvdec, method (*VP9PicParams) SetRefreshEntropyProbs(uint32)
+pkg nvdec, method (*VP9PicParams) SetReserved2Bits(uint32)
+pkg nvdec, method (*VP9PicParams) SetReserved4Bits(uint32)
+pkg nvdec, method (*VP9PicParams) SetSegmentEnabled(uint32)
+pkg nvdec, method (*VP9PicParams) SetSegmentFeatureMode(uint32)
+pkg nvdec, method (*VP9PicParams) SetSegmentMapTemporalUpdate(uint32)
+pkg nvdec, method (*VP9PicParams) SetSegmentMapUpdate(uint32)
+pkg nvdec, method (*VP9PicParams) SetShowFrame(uint32)
+pkg nvdec, method (*VP9PicParams) SetSubSamplingX(uint32)
+pkg nvdec, method (*VP9PicParams) SetSubSamplingY(uint32)
+pkg nvdec, method (*VP9PicParams) ShowFrame() uint32
+pkg nvdec, method (*VP9PicParams) SubSamplingX() uint32
+pkg nvdec, method (*VP9PicParams) SubSamplingY() uint32
+pkg nvdec, method (*VideoFormatExAnon1) Av1() *AV1SeqHdr
+pkg nvdec, method (*VideoFormatExAnon1) RawSeqhdrData() *[1024]uint8
+pkg nvdec, method (*VideoFormatVideoSignalDescription) ReservedZeroBits() uint32
+pkg nvdec, method (*VideoFormatVideoSignalDescription) SetReservedZeroBits(uint32)
+pkg nvdec, method (*VideoFormatVideoSignalDescription) SetVideoFormat(uint32)
+pkg nvdec, method (*VideoFormatVideoSignalDescription) SetVideoFullRangeFlag(uint32)
+pkg nvdec, method (*VideoFormatVideoSignalDescription) VideoFormat() uint32
+pkg nvdec, method (*VideoFormatVideoSignalDescription) VideoFullRangeFlag() uint32
+pkg nvdec, method (AudioCodec) String() string
+pkg nvdec, method (ChromaFormat) String() string
+pkg nvdec, method (Codec) String() string
+pkg nvdec, method (CreateFlags) String() string
+pkg nvdec, method (DecodeFeature) String() string
+pkg nvdec, method (DecodeStatus) String() string
+pkg nvdec, method (Decoder) Destroy() error
+pkg nvdec, method (DeinterlaceMode) String() string
+pkg nvdec, method (PacketFlags) String() string
+pkg nvdec, method (Parser) Destroy() error
+pkg nvdec, method (Result) Error() string
+pkg nvdec, method (Result) String() string
+pkg nvdec, method (Source) Destroy() error
+pkg nvdec, method (SourceState) String() string
+pkg nvdec, method (SurfaceFormat) String() string
+pkg nvdec, method (VideoSourceFormatFlags) String() string
+pkg nvdec, type AV1PicParams struct
+pkg nvdec, type AV1PicParams struct, ArCoeffsCb [25]int16
+pkg nvdec, type AV1PicParams struct, ArCoeffsCr [25]int16
+pkg nvdec, type AV1PicParams struct, ArCoeffsY [24]int16
+pkg nvdec, type AV1PicParams struct, BaseQindex uint8
+pkg nvdec, type AV1PicParams struct, CbLumaMult uint8
+pkg nvdec, type AV1PicParams struct, CbMult uint8
+pkg nvdec, type AV1PicParams struct, CbOffset int16
+pkg nvdec, type AV1PicParams struct, CdefUvStrength [8]uint8
+pkg nvdec, type AV1PicParams struct, CdefYStrength [8]uint8
+pkg nvdec, type AV1PicParams struct, CrLumaMult uint8
+pkg nvdec, type AV1PicParams struct, CrMult uint8
+pkg nvdec, type AV1PicParams struct, CrOffset int16
+pkg nvdec, type AV1PicParams struct, DecodePicIdx int32
+pkg nvdec, type AV1PicParams struct, FrameOffset uint32
+pkg nvdec, type AV1PicParams struct, GlobalMotion [7]AV1PicParamsGlobalMotion
+pkg nvdec, type AV1PicParams struct, Height uint32
+pkg nvdec, type AV1PicParams struct, LoopFilterLevel [2]uint8
+pkg nvdec, type AV1PicParams struct, LoopFilterLevelU uint8
+pkg nvdec, type AV1PicParams struct, LoopFilterLevelV uint8
+pkg nvdec, type AV1PicParams struct, LoopFilterModeDeltas [2]int8
+pkg nvdec, type AV1PicParams struct, LoopFilterRefDeltas [8]int8
+pkg nvdec, type AV1PicParams struct, LoopFilterSharpness uint8
+pkg nvdec, type AV1PicParams struct, LrType [3]uint8
+pkg nvdec, type AV1PicParams struct, LrUnitSize [3]uint8
+pkg nvdec, type AV1PicParams struct, NumCbPoints uint8
+pkg nvdec, type AV1PicParams struct, NumCrPoints uint8
+pkg nvdec, type AV1PicParams struct, NumYPoints uint8
+pkg nvdec, type AV1PicParams struct, PrimaryRefFrame uint8
+pkg nvdec, type AV1PicParams struct, QmU uint8
+pkg nvdec, type AV1PicParams struct, QmV uint8
+pkg nvdec, type AV1PicParams struct, QmY uint8
+pkg nvdec, type AV1PicParams struct, QpUAcDeltaQ int8
+pkg nvdec, type AV1PicParams struct, QpUDcDeltaQ int8
+pkg nvdec, type AV1PicParams struct, QpVAcDeltaQ int8
+pkg nvdec, type AV1PicParams struct, QpVDcDeltaQ int8
+pkg nvdec, type AV1PicParams struct, QpYDcDeltaQ int8
+pkg nvdec, type AV1PicParams struct, RandomSeed uint16
+pkg nvdec, type AV1PicParams struct, RefFrame [7]AV1PicParamsRefFrame
+pkg nvdec, type AV1PicParams struct, RefFrameMap [8]uint8
+pkg nvdec, type AV1PicParams struct, Reserved [7]int32
+pkg nvdec, type AV1PicParams struct, Reserved532bits [4]uint8
+pkg nvdec, type AV1PicParams struct, Reserved78bits uint8
+pkg nvdec, type AV1PicParams struct, ScalingPointsCb [10][2]uint8
+pkg nvdec, type AV1PicParams struct, ScalingPointsCr [10][2]uint8
+pkg nvdec, type AV1PicParams struct, ScalingPointsY [14][2]uint8
+pkg nvdec, type AV1PicParams struct, SegmentationFeatureData [8][8]int16
+pkg nvdec, type AV1PicParams struct, SegmentationFeatureMask [8]uint8
+pkg nvdec, type AV1PicParams struct, TileHeights [64]uint16
+pkg nvdec, type AV1PicParams struct, TileWidths [64]uint16
+pkg nvdec, type AV1PicParams struct, Width uint32
+pkg nvdec, type AV1PicParamsGlobalMotion struct
+pkg nvdec, type AV1PicParamsGlobalMotion struct, Reserved24Bits [3]int8
+pkg nvdec, type AV1PicParamsGlobalMotion struct, Wmmat [6]int32
+pkg nvdec, type AV1PicParamsRefFrame struct
+pkg nvdec, type AV1PicParamsRefFrame struct, Height uint32
+pkg nvdec, type AV1PicParamsRefFrame struct, Index uint8
+pkg nvdec, type AV1PicParamsRefFrame struct, Reserved24Bits [3]uint8
+pkg nvdec, type AV1PicParamsRefFrame struct, Width uint32
+pkg nvdec, type AV1SeqHdr struct
+pkg nvdec, type AV1SeqHdr struct, MaxHeight uint32
+pkg nvdec, type AV1SeqHdr struct, MaxWidth uint32
+pkg nvdec, type AV1SeqHdr struct, Reserved [1016]uint8
+pkg nvdec, type AudioCodec int32
+pkg nvdec, type AudioFormat struct
+pkg nvdec, type AudioFormat struct, Bitrate uint32
+pkg nvdec, type AudioFormat struct, Channels uint32
+pkg nvdec, type AudioFormat struct, Codec AudioCodec
+pkg nvdec, type AudioFormat struct, Reserved1 uint32
+pkg nvdec, type AudioFormat struct, Reserved2 uint32
+pkg nvdec, type AudioFormat struct, Samplespersec uint32
+pkg nvdec, type BindFailure struct
+pkg nvdec, type BindFailure struct, Err error
+pkg nvdec, type BindFailure struct, Symbol string
+pkg nvdec, type ChromaFormat int32
+pkg nvdec, type Codec int32
+pkg nvdec, type CreateFlags int32
+pkg nvdec, type DecodeCaps struct
+pkg nvdec, type DecodeCaps struct, BIsDecodeStatsSupported uint8
+pkg nvdec, type DecodeCaps struct, BIsHistogramSupported uint8
+pkg nvdec, type DecodeCaps struct, BIsSupported uint8
+pkg nvdec, type DecodeCaps struct, EChromaFormat ChromaFormat
+pkg nvdec, type DecodeCaps struct, ECodecType Codec
+pkg nvdec, type DecodeCaps struct, NBitDepthMinus8 uint32
+pkg nvdec, type DecodeCaps struct, NCounterBitDepth uint8
+pkg nvdec, type DecodeCaps struct, NMaxHeight uint32
+pkg nvdec, type DecodeCaps struct, NMaxHistogramBins uint16
+pkg nvdec, type DecodeCaps struct, NMaxMBCount uint32
+pkg nvdec, type DecodeCaps struct, NMaxWidth uint32
+pkg nvdec, type DecodeCaps struct, NMinHeight uint16
+pkg nvdec, type DecodeCaps struct, NMinWidth uint16
+pkg nvdec, type DecodeCaps struct, NNumNVDECs uint8
+pkg nvdec, type DecodeCaps struct, NOutputFormatMask uint16
+pkg nvdec, type DecodeCaps struct, Reserved1 [3]uint32
+pkg nvdec, type DecodeCaps struct, Reserved3 [9]uint32
+pkg nvdec, type DecodeCaps struct, Reserved4 [3]uint8
+pkg nvdec, type DecodeCreateInfo struct
+pkg nvdec, type DecodeCreateInfo struct, BitDepthMinus8 uint64
+pkg nvdec, type DecodeCreateInfo struct, ChromaFormat ChromaFormat
+pkg nvdec, type DecodeCreateInfo struct, CodecType Codec
+pkg nvdec, type DecodeCreateInfo struct, DeinterlaceMode DeinterlaceMode
+pkg nvdec, type DecodeCreateInfo struct, DisplayArea DecodeCreateInfoDisplayArea
+pkg nvdec, type DecodeCreateInfo struct, EnableDecodeFeatures uint64
+pkg nvdec, type DecodeCreateInfo struct, EnableHistogram uint64
+pkg nvdec, type DecodeCreateInfo struct, OutputFormat SurfaceFormat
+pkg nvdec, type DecodeCreateInfo struct, Reserved1 uint64
+pkg nvdec, type DecodeCreateInfo struct, Reserved2 [3]uint64
+pkg nvdec, type DecodeCreateInfo struct, TargetRect DecodeCreateInfoTargetRect
+pkg nvdec, type DecodeCreateInfo struct, UlCreationFlags uint64
+pkg nvdec, type DecodeCreateInfo struct, UlHeight uint64
+pkg nvdec, type DecodeCreateInfo struct, UlIntraDecodeOnly uint64
+pkg nvdec, type DecodeCreateInfo struct, UlMaxHeight uint64
+pkg nvdec, type DecodeCreateInfo struct, UlMaxWidth uint64
+pkg nvdec, type DecodeCreateInfo struct, UlNumDecodeSurfaces uint64
+pkg nvdec, type DecodeCreateInfo struct, UlNumOutputSurfaces uint64
+pkg nvdec, type DecodeCreateInfo struct, UlTargetHeight uint64
+pkg nvdec, type DecodeCreateInfo struct, UlTargetWidth uint64
+pkg nvdec, type DecodeCreateInfo struct, UlWidth uint64
+pkg nvdec, type DecodeCreateInfo struct, VidLock uintptr
+pkg nvdec, type DecodeCreateInfoDisplayArea struct
+pkg nvdec, type DecodeCreateInfoDisplayArea struct, Bottom int16
+pkg nvdec, type DecodeCreateInfoDisplayArea struct, Left int16
+pkg nvdec, type DecodeCreateInfoDisplayArea struct, Right int16
+pkg nvdec, type DecodeCreateInfoDisplayArea struct, Top int16
+pkg nvdec, type DecodeCreateInfoTargetRect struct
+pkg nvdec, type DecodeCreateInfoTargetRect struct, Bottom int16
+pkg nvdec, type DecodeCreateInfoTargetRect struct, Left int16
+pkg nvdec, type DecodeCreateInfoTargetRect struct, Right int16
+pkg nvdec, type DecodeCreateInfoTargetRect struct, Top int16
+pkg nvdec, type DecodeFeature int32
+pkg nvdec, type DecodeStats struct
+pkg nvdec, type DecodeStats struct, Mv0X int16
+pkg nvdec, type DecodeStats struct, Mv0Y int16
+pkg nvdec, type DecodeStats struct, Mv1X int16
+pkg nvdec, type DecodeStats struct, Mv1Y int16
+pkg nvdec, type DecodeStats struct, QpLuma uint8
+pkg nvdec, type DecodeStats struct, Reserved2 [2]uint8
+pkg nvdec, type DecodeStatsHeader struct
+pkg nvdec, type DecodeStatsHeader struct, MbCount uint32
+pkg nvdec, type DecodeStatsHeader struct, Reserved2 [3]uint8
+pkg nvdec, type DecodeStatsHeader struct, Reserved3 [5]uint32
+pkg nvdec, type DecodeStatsHeader struct, Size uint32
+pkg nvdec, type DecodeStatus int32
+pkg nvdec, type DecodeStatusInfo struct
+pkg nvdec, type DecodeStatusInfo struct, DecodeStatus DecodeStatus
+pkg nvdec, type DecodeStatusInfo struct, PReserved [8]uintptr
+pkg nvdec, type DecodeStatusInfo struct, Reserved [31]uint32
+pkg nvdec, type Decoder uintptr
+pkg nvdec, type DeinterlaceMode int32
+pkg nvdec, type H264DPBEntry struct
+pkg nvdec, type H264DPBEntry struct, FieldOrderCnt [2]int32
+pkg nvdec, type H264DPBEntry struct, FrameIdx int32
+pkg nvdec, type H264DPBEntry struct, IsLongTerm int32
+pkg nvdec, type H264DPBEntry struct, NotExisting int32
+pkg nvdec, type H264DPBEntry struct, PicIdx int32
+pkg nvdec, type H264DPBEntry struct, UsedForReference int32
+pkg nvdec, type H264MVCExt struct
+pkg nvdec, type H264MVCExt struct, InterViewFlag uint8
+pkg nvdec, type H264MVCExt struct, InterViewRefsL0 [16]int32
+pkg nvdec, type H264MVCExt struct, InterViewRefsL1 [16]int32
+pkg nvdec, type H264MVCExt struct, MVCReserved8Bits uint8
+pkg nvdec, type H264MVCExt struct, NumInterViewRefsL0 uint8
+pkg nvdec, type H264MVCExt struct, NumInterViewRefsL1 uint8
+pkg nvdec, type H264MVCExt struct, NumViewsMinus1 int32
+pkg nvdec, type H264MVCExt struct, ViewId int32
+pkg nvdec, type H264PicParams struct
+pkg nvdec, type H264PicParams struct, BitDepthChromaMinus8 uint8
+pkg nvdec, type H264PicParams struct, BitDepthLumaMinus8 uint8
+pkg nvdec, type H264PicParams struct, ChromaQpIndexOffset int32
+pkg nvdec, type H264PicParams struct, ConstrainedIntraPredFlag int32
+pkg nvdec, type H264PicParams struct, CurrFieldOrderCnt [2]int32
+pkg nvdec, type H264PicParams struct, DeblockingFilterControlPresentFlag int32
+pkg nvdec, type H264PicParams struct, DeltaPicOrderAlwaysZeroFlag int32
+pkg nvdec, type H264PicParams struct, Direct8x8InferenceFlag int32
+pkg nvdec, type H264PicParams struct, Dpb [16]H264DPBEntry
+pkg nvdec, type H264PicParams struct, EntropyCodingModeFlag int32
+pkg nvdec, type H264PicParams struct, Fmo H264PicParamsFmo
+pkg nvdec, type H264PicParams struct, FmoAsoEnable uint8
+pkg nvdec, type H264PicParams struct, FrameMbsOnlyFlag int32
+pkg nvdec, type H264PicParams struct, FrameNum int32
+pkg nvdec, type H264PicParams struct, H264PicParamsAnon1 H264PicParamsAnon1
+pkg nvdec, type H264PicParams struct, Log2MaxFrameNumMinus4 int32
+pkg nvdec, type H264PicParams struct, Log2MaxPicOrderCntLsbMinus4 int32
+pkg nvdec, type H264PicParams struct, MbaffFrameFlag int32
+pkg nvdec, type H264PicParams struct, NumRefFrames int32
+pkg nvdec, type H264PicParams struct, NumRefIdxL0ActiveMinus1 int32
+pkg nvdec, type H264PicParams struct, NumRefIdxL1ActiveMinus1 int32
+pkg nvdec, type H264PicParams struct, NumSliceGroupsMinus1 uint8
+pkg nvdec, type H264PicParams struct, PicInitQpMinus26 int32
+pkg nvdec, type H264PicParams struct, PicInitQsMinus26 int8
+pkg nvdec, type H264PicParams struct, PicOrderCntType int32
+pkg nvdec, type H264PicParams struct, PicOrderPresentFlag int32
+pkg nvdec, type H264PicParams struct, QpprimeYZeroTransformBypassFlag uint8
+pkg nvdec, type H264PicParams struct, RedundantPicCntPresentFlag int32
+pkg nvdec, type H264PicParams struct, RefPicFlag int32
+pkg nvdec, type H264PicParams struct, Reserved [11]uint32
+pkg nvdec, type H264PicParams struct, ResidualColourTransformFlag uint8
+pkg nvdec, type H264PicParams struct, SecondChromaQpIndexOffset int32
+pkg nvdec, type H264PicParams struct, SliceGroupChangeRateMinus1 uint32
+pkg nvdec, type H264PicParams struct, SliceGroupMapType uint8
+pkg nvdec, type H264PicParams struct, Transform8x8ModeFlag int32
+pkg nvdec, type H264PicParams struct, WeightScale4x4 [6][16]uint8
+pkg nvdec, type H264PicParams struct, WeightScale8x8 [2][64]uint8
+pkg nvdec, type H264PicParams struct, WeightedBipredIdc int32
+pkg nvdec, type H264PicParams struct, WeightedPredFlag int32
+pkg nvdec, type H264PicParamsAnon1 struct
+pkg nvdec, type H264PicParamsAnon1 struct, Raw [144]uint8
+pkg nvdec, type H264PicParamsFmo struct
+pkg nvdec, type H264PicParamsFmo struct, Raw [8]uint8
+pkg nvdec, type H264SVCExt struct
+pkg nvdec, type H264SVCExt struct, AdaptiveTcoeffLevelPredictionFlag uint8
+pkg nvdec, type H264SVCExt struct, BRefBaseLayer int32
+pkg nvdec, type H264SVCExt struct, ChromaPhaseXPlus1Flag uint8
+pkg nvdec, type H264SVCExt struct, ChromaPhaseYPlus1 uint8
+pkg nvdec, type H264SVCExt struct, ConstrainedIntraResamplingFlag uint8
+pkg nvdec, type H264SVCExt struct, DPBEntryValidFlag uint16
+pkg nvdec, type H264SVCExt struct, DQId uint8
+pkg nvdec, type H264SVCExt struct, DQIdMax uint8
+pkg nvdec, type H264SVCExt struct, DisableInterLayerDeblockingFilterIdc uint8
+pkg nvdec, type H264SVCExt struct, ExtendedSpatialScalabilityIdc uint8
+pkg nvdec, type H264SVCExt struct, InterLayerDeblockingFilterControlPresentFlag uint8
+pkg nvdec, type H264SVCExt struct, InterLayerSliceAlphaC0OffsetDiv2 int8
+pkg nvdec, type H264SVCExt struct, InterLayerSliceBetaOffsetDiv2 int8
+pkg nvdec, type H264SVCExt struct, LevelIdc uint8
+pkg nvdec, type H264SVCExt struct, PNextLayer uintptr
+pkg nvdec, type H264SVCExt struct, ProfileIdc uint8
+pkg nvdec, type H264SVCExt struct, RefLayerChromaPhaseXPlus1Flag uint8
+pkg nvdec, type H264SVCExt struct, RefLayerChromaPhaseYPlus1 uint8
+pkg nvdec, type H264SVCExt struct, Reserved16Bits uint16
+pkg nvdec, type H264SVCExt struct, Reserved8BitsA uint8
+pkg nvdec, type H264SVCExt struct, Reserved8BitsB uint8
+pkg nvdec, type H264SVCExt struct, ScaledRefLayerBottomOffset int16
+pkg nvdec, type H264SVCExt struct, ScaledRefLayerLeftOffset int16
+pkg nvdec, type H264SVCExt struct, ScaledRefLayerRightOffset int16
+pkg nvdec, type H264SVCExt struct, ScaledRefLayerTopOffset int16
+pkg nvdec, type H264SVCExt struct, SliceHeaderRestrictionFlag uint8
+pkg nvdec, type H264SVCExt struct, StoreRefBasePicFlag uint8
+pkg nvdec, type H264SVCExt struct, TcoeffLevelPredictionFlag uint8
+pkg nvdec, type HEVCPicParams struct
+pkg nvdec, type HEVCPicParams struct, AmpEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, BitDepthChromaMinus8 uint8
+pkg nvdec, type HEVCPicParams struct, BitDepthLumaMinus8 uint8
+pkg nvdec, type HEVCPicParams struct, CabacBypassAlignmentEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, CabacInitPresentFlag uint8
+pkg nvdec, type HEVCPicParams struct, CbQpOffsetList [6]int8
+pkg nvdec, type HEVCPicParams struct, ChromaQpOffsetListEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, ChromaQpOffsetListLenMinus1 uint8
+pkg nvdec, type HEVCPicParams struct, ColumnWidthMinus1 [21]uint16
+pkg nvdec, type HEVCPicParams struct, ConstrainedIntraPredFlag uint8
+pkg nvdec, type HEVCPicParams struct, CrQpOffsetList [6]int8
+pkg nvdec, type HEVCPicParams struct, CrossComponentPredictionEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, CuQpDeltaEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, CurrPicOrderCntVal int32
+pkg nvdec, type HEVCPicParams struct, DeblockingFilterOverrideEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, DefaultRefLayersActiveFlag uint8
+pkg nvdec, type HEVCPicParams struct, DependentSliceSegmentsEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, DiffCuChromaQpOffsetDepth uint8
+pkg nvdec, type HEVCPicParams struct, DiffCuQpDeltaDepth uint8
+pkg nvdec, type HEVCPicParams struct, EntropyCodingSyncEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, ExplicitRdpcmEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, ExtendedPrecisionProcessingFlag uint8
+pkg nvdec, type HEVCPicParams struct, HighPrecisionOffsetsEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, IdrPicFlag uint8
+pkg nvdec, type HEVCPicParams struct, ImplicitRdpcmEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, InitQpMinus26 int8
+pkg nvdec, type HEVCPicParams struct, IntraSmoothingDisabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, IrapPicFlag uint8
+pkg nvdec, type HEVCPicParams struct, IsLongTerm [16]uint8
+pkg nvdec, type HEVCPicParams struct, ListsModificationPresentFlag uint8
+pkg nvdec, type HEVCPicParams struct, Log2DiffMaxMinLumaCodingBlockSize uint8
+pkg nvdec, type HEVCPicParams struct, Log2DiffMaxMinPcmLumaCodingBlockSize uint8
+pkg nvdec, type HEVCPicParams struct, Log2DiffMaxMinTransformBlockSize uint8
+pkg nvdec, type HEVCPicParams struct, Log2MaxPicOrderCntLsbMinus4 uint8
+pkg nvdec, type HEVCPicParams struct, Log2MaxTransformSkipBlockSizeMinus2 uint8
+pkg nvdec, type HEVCPicParams struct, Log2MinLumaCodingBlockSizeMinus3 uint8
+pkg nvdec, type HEVCPicParams struct, Log2MinPcmLumaCodingBlockSizeMinus3 uint8
+pkg nvdec, type HEVCPicParams struct, Log2MinTransformBlockSizeMinus2 uint8
+pkg nvdec, type HEVCPicParams struct, Log2ParallelMergeLevelMinus2 uint8
+pkg nvdec, type HEVCPicParams struct, Log2SaoOffsetScaleChroma uint8
+pkg nvdec, type HEVCPicParams struct, Log2SaoOffsetScaleLuma uint8
+pkg nvdec, type HEVCPicParams struct, LongTermRefPicsPresentFlag uint8
+pkg nvdec, type HEVCPicParams struct, LoopFilterAcrossSlicesEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, LoopFilterAcrossTilesEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, MaxOneActiveRefLayerFlag uint8
+pkg nvdec, type HEVCPicParams struct, MaxTransformHierarchyDepthInter uint8
+pkg nvdec, type HEVCPicParams struct, MaxTransformHierarchyDepthIntra uint8
+pkg nvdec, type HEVCPicParams struct, MvHevcEnable uint8
+pkg nvdec, type HEVCPicParams struct, NuhLayerId uint8
+pkg nvdec, type HEVCPicParams struct, NumActiveRefLayerPics0 uint8
+pkg nvdec, type HEVCPicParams struct, NumActiveRefLayerPics1 uint8
+pkg nvdec, type HEVCPicParams struct, NumBitsForShortTermRPSInSlice int32
+pkg nvdec, type HEVCPicParams struct, NumDeltaPocsOfRefRpsIdx int32
+pkg nvdec, type HEVCPicParams struct, NumDirectRefLayers uint8
+pkg nvdec, type HEVCPicParams struct, NumExtraSliceHeaderBits uint8
+pkg nvdec, type HEVCPicParams struct, NumLongTermRefPicsSps uint8
+pkg nvdec, type HEVCPicParams struct, NumPocLtCurr int32
+pkg nvdec, type HEVCPicParams struct, NumPocStCurrAfter int32
+pkg nvdec, type HEVCPicParams struct, NumPocStCurrBefore int32
+pkg nvdec, type HEVCPicParams struct, NumPocTotalCurr int32
+pkg nvdec, type HEVCPicParams struct, NumRefIdxL0DefaultActiveMinus1 uint8
+pkg nvdec, type HEVCPicParams struct, NumRefIdxL1DefaultActiveMinus1 uint8
+pkg nvdec, type HEVCPicParams struct, NumShortTermRefPicSets uint8
+pkg nvdec, type HEVCPicParams struct, NumTileColumnsMinus1 uint8
+pkg nvdec, type HEVCPicParams struct, NumTileRowsMinus1 uint8
+pkg nvdec, type HEVCPicParams struct, OutputFlagPresentFlag uint8
+pkg nvdec, type HEVCPicParams struct, PcmEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, PcmLoopFilterDisabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, PcmSampleBitDepthChromaMinus1 uint8
+pkg nvdec, type HEVCPicParams struct, PcmSampleBitDepthLumaMinus1 uint8
+pkg nvdec, type HEVCPicParams struct, PersistentRiceAdaptationEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, PicHeightInLumaSamples int32
+pkg nvdec, type HEVCPicParams struct, PicOrderCntVal [16]int32
+pkg nvdec, type HEVCPicParams struct, PicWidthInLumaSamples int32
+pkg nvdec, type HEVCPicParams struct, PocLsbNotPresentFlag uint8
+pkg nvdec, type HEVCPicParams struct, PpsBetaOffsetDiv2 int8
+pkg nvdec, type HEVCPicParams struct, PpsCbQpOffset int8
+pkg nvdec, type HEVCPicParams struct, PpsCrQpOffset int8
+pkg nvdec, type HEVCPicParams struct, PpsDeblockingFilterDisabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, PpsRangeExtensionFlag uint8
+pkg nvdec, type HEVCPicParams struct, PpsSliceChromaQpOffsetsPresentFlag uint8
+pkg nvdec, type HEVCPicParams struct, PpsTcOffsetDiv2 int8
+pkg nvdec, type HEVCPicParams struct, RefPicIdx [16]int32
+pkg nvdec, type HEVCPicParams struct, RefPicSetInterLayer0 [8]uint8
+pkg nvdec, type HEVCPicParams struct, RefPicSetInterLayer1 [8]uint8
+pkg nvdec, type HEVCPicParams struct, RefPicSetLtCurr [8]uint8
+pkg nvdec, type HEVCPicParams struct, RefPicSetStCurrAfter [8]uint8
+pkg nvdec, type HEVCPicParams struct, RefPicSetStCurrBefore [8]uint8
+pkg nvdec, type HEVCPicParams struct, Reserved1 [2]uint8
+pkg nvdec, type HEVCPicParams struct, Reserved2 [2]uint8
+pkg nvdec, type HEVCPicParams struct, Reserved3 [8]uint32
+pkg nvdec, type HEVCPicParams struct, Reserved4 [12]uint32
+pkg nvdec, type HEVCPicParams struct, RowHeightMinus1 [21]uint16
+pkg nvdec, type HEVCPicParams struct, SampleAdaptiveOffsetEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, ScalingList16x16 [6][64]uint8
+pkg nvdec, type HEVCPicParams struct, ScalingList32x32 [2][64]uint8
+pkg nvdec, type HEVCPicParams struct, ScalingList4x4 [6][16]uint8
+pkg nvdec, type HEVCPicParams struct, ScalingList8x8 [6][64]uint8
+pkg nvdec, type HEVCPicParams struct, ScalingListDCCoeff16x16 [6]uint8
+pkg nvdec, type HEVCPicParams struct, ScalingListDCCoeff32x32 [2]uint8
+pkg nvdec, type HEVCPicParams struct, ScalingListEnableFlag uint8
+pkg nvdec, type HEVCPicParams struct, SeparateColourPlaneFlag uint8
+pkg nvdec, type HEVCPicParams struct, SignDataHidingEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, SliceSegmentHeaderExtensionPresentFlag uint8
+pkg nvdec, type HEVCPicParams struct, SpsRangeExtensionFlag uint8
+pkg nvdec, type HEVCPicParams struct, SpsTemporalMvpEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, StrongIntraSmoothingEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, TilesEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, TransformSkipContextEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, TransformSkipEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, TransformSkipRotationEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, TransquantBypassEnabledFlag uint8
+pkg nvdec, type HEVCPicParams struct, UniformSpacingFlag uint8
+pkg nvdec, type HEVCPicParams struct, WeightedBipredFlag uint8
+pkg nvdec, type HEVCPicParams struct, WeightedPredFlag uint8
+pkg nvdec, type JPEGPicParams struct
+pkg nvdec, type JPEGPicParams struct, BitDepth uint8
+pkg nvdec, type JPEGPicParams struct, BitsAc [4][16]uint8
+pkg nvdec, type JPEGPicParams struct, BitsDc [4][16]uint8
+pkg nvdec, type JPEGPicParams struct, ComponentIdentifier [4]uint8
+pkg nvdec, type JPEGPicParams struct, HasHuffman uint8
+pkg nvdec, type JPEGPicParams struct, HasQMatrix uint8
+pkg nvdec, type JPEGPicParams struct, NumComponents uint8
+pkg nvdec, type JPEGPicParams struct, QuantizationTableSelector [4]uint8
+pkg nvdec, type JPEGPicParams struct, Quantvals [4][64]uint16
+pkg nvdec, type JPEGPicParams struct, RestartInterval uint16
+pkg nvdec, type JPEGPicParams struct, ScanOffset [4]uint32
+pkg nvdec, type JPEGPicParams struct, ScanSize [4]uint32
+pkg nvdec, type JPEGPicParams struct, TableAc [4][256]uint8
+pkg nvdec, type JPEGPicParams struct, TableDc [4][256]uint8
+pkg nvdec, type LibraryConflictError struct
+pkg nvdec, type LibraryConflictError struct, Loaded string
+pkg nvdec, type LibraryConflictError struct, Requested string
+pkg nvdec, type MPEG2PicParams struct
+pkg nvdec, type MPEG2PicParams struct, AlternateScan int32
+pkg nvdec, type MPEG2PicParams struct, BackwardRefIdx int32
+pkg nvdec, type MPEG2PicParams struct, ConcealmentMotionVectors int32
+pkg nvdec, type MPEG2PicParams struct, FCode [2][2]int32
+pkg nvdec, type MPEG2PicParams struct, ForwardRefIdx int32
+pkg nvdec, type MPEG2PicParams struct, FramePredFrameDct int32
+pkg nvdec, type MPEG2PicParams struct, FullPelBackwardVector int32
+pkg nvdec, type MPEG2PicParams struct, FullPelForwardVector int32
+pkg nvdec, type MPEG2PicParams struct, IntraDcPrecision int32
+pkg nvdec, type MPEG2PicParams struct, IntraVlcFormat int32
+pkg nvdec, type MPEG2PicParams struct, PictureCodingType int32
+pkg nvdec, type MPEG2PicParams struct, QScaleType int32
+pkg nvdec, type MPEG2PicParams struct, QuantMatrixInter [64]uint8
+pkg nvdec, type MPEG2PicParams struct, QuantMatrixIntra [64]uint8
+pkg nvdec, type MPEG2PicParams struct, TopFieldFirst int32
+pkg nvdec, type MPEG4PicParams struct
+pkg nvdec, type MPEG4PicParams struct, AlternateVerticalScanFlag int32
+pkg nvdec, type MPEG4PicParams struct, BackwardRefIdx int32
+pkg nvdec, type MPEG4PicParams struct, DivxFlags int32
+pkg nvdec, type MPEG4PicParams struct, ForwardRefIdx int32
+pkg nvdec, type MPEG4PicParams struct, GmcEnabled int32
+pkg nvdec, type MPEG4PicParams struct, Interlaced int32
+pkg nvdec, type MPEG4PicParams struct, QuantMatrixInter [64]uint8
+pkg nvdec, type MPEG4PicParams struct, QuantMatrixIntra [64]uint8
+pkg nvdec, type MPEG4PicParams struct, QuantType int32
+pkg nvdec, type MPEG4PicParams struct, QuarterSample int32
+pkg nvdec, type MPEG4PicParams struct, ResyncMarkerDisable int32
+pkg nvdec, type MPEG4PicParams struct, ShortVideoHeader int32
+pkg nvdec, type MPEG4PicParams struct, TopFieldFirst int32
+pkg nvdec, type MPEG4PicParams struct, Trb [2]int32
+pkg nvdec, type MPEG4PicParams struct, Trd [2]int32
+pkg nvdec, type MPEG4PicParams struct, VideoObjectLayerHeight int32
+pkg nvdec, type MPEG4PicParams struct, VideoObjectLayerWidth int32
+pkg nvdec, type MPEG4PicParams struct, VopCoded int32
+pkg nvdec, type MPEG4PicParams struct, VopCodingType int32
+pkg nvdec, type MPEG4PicParams struct, VopFcodeBackward int32
+pkg nvdec, type MPEG4PicParams struct, VopFcodeForward int32
+pkg nvdec, type MPEG4PicParams struct, VopRoundingType int32
+pkg nvdec, type MPEG4PicParams struct, VopTimeIncrementBitcount int32
+pkg nvdec, type OperatingPointInfo struct
+pkg nvdec, type OperatingPointInfo struct, Codec Codec
+pkg nvdec, type OperatingPointInfo struct, OperatingPointInfoAnon1 OperatingPointInfoAnon1
+pkg nvdec, type OperatingPointInfoAnon1 struct
+pkg nvdec, type OperatingPointInfoAnon1 struct, Raw [1024]uint8
+pkg nvdec, type OperatingPointInfoAnon1Av1 struct
+pkg nvdec, type OperatingPointInfoAnon1Av1 struct, OperatingPointsCnt uint8
+pkg nvdec, type OperatingPointInfoAnon1Av1 struct, OperatingPointsIdc [32]uint16
+pkg nvdec, type OperatingPointInfoAnon1Av1 struct, Reserved24Bits [3]uint8
+pkg nvdec, type PacketFlags int32
+pkg nvdec, type Parser uintptr
+pkg nvdec, type ParserDispInfo struct
+pkg nvdec, type ParserDispInfo struct, PictureIndex int32
+pkg nvdec, type ParserDispInfo struct, ProgressiveFrame int32
+pkg nvdec, type ParserDispInfo struct, RepeatFirstField int32
+pkg nvdec, type ParserDispInfo struct, Timestamp int64
+pkg nvdec, type ParserDispInfo struct, TopFieldFirst int32
+pkg nvdec, type ParserParams struct
+pkg nvdec, type ParserParams struct, CodecType Codec
+pkg nvdec, type ParserParams struct, PExtVideoInfo uintptr
+pkg nvdec, type ParserParams struct, PUserData uintptr
+pkg nvdec, type ParserParams struct, PfnDecodePicture uintptr
+pkg nvdec, type ParserParams struct, PfnDisplayPicture uintptr
+pkg nvdec, type ParserParams struct, PfnGetOperatingPoint uintptr
+pkg nvdec, type ParserParams struct, PfnGetSEIMsg uintptr
+pkg nvdec, type ParserParams struct, PfnSequenceCallback uintptr
+pkg nvdec, type ParserParams struct, PvReserved2 [5]uintptr
+pkg nvdec, type ParserParams struct, UReserved1 [4]uint32
+pkg nvdec, type ParserParams struct, UlClockRate uint32
+pkg nvdec, type ParserParams struct, UlErrorThreshold uint32
+pkg nvdec, type ParserParams struct, UlMaxDisplayDelay uint32
+pkg nvdec, type ParserParams struct, UlMaxNumDecodeSurfaces uint32
+pkg nvdec, type PicParams struct
+pkg nvdec, type PicParams struct, BottomFieldFlag int32
+pkg nvdec, type PicParams struct, CodecSpecific PicParamsCodecSpecific
+pkg nvdec, type PicParams struct, CurrPicIdx int32
+pkg nvdec, type PicParams struct, FieldPicFlag int32
+pkg nvdec, type PicParams struct, FrameHeightInMbs int32
+pkg nvdec, type PicParams struct, IntraPicFlag int32
+pkg nvdec, type PicParams struct, NBitstreamDataLen uint32
+pkg nvdec, type PicParams struct, NNumSlices uint32
+pkg nvdec, type PicParams struct, PBitstreamData uintptr
+pkg nvdec, type PicParams struct, PSliceDataOffsets uintptr
+pkg nvdec, type PicParams struct, PicWidthInMbs int32
+pkg nvdec, type PicParams struct, RefPicFlag int32
+pkg nvdec, type PicParams struct, Reserved [28]uint32
+pkg nvdec, type PicParams struct, SecondField int32
+pkg nvdec, type PicParams struct, Timestamp int64
+pkg nvdec, type PicParamsCodecSpecific struct
+pkg nvdec, type PicParamsCodecSpecific struct, Raw [4096]uint8
+pkg nvdec, type ProcParams struct
+pkg nvdec, type ProcParams struct, HistogramDptr uintptr
+pkg nvdec, type ProcParams struct, OutputStream uintptr
+pkg nvdec, type ProcParams struct, PCuvidProcExt uintptr
+pkg nvdec, type ProcParams struct, ProgressiveFrame int32
+pkg nvdec, type ProcParams struct, RawInputDptr uint64
+pkg nvdec, type ProcParams struct, RawInputFormat uint32
+pkg nvdec, type ProcParams struct, RawInputPitch uint32
+pkg nvdec, type ProcParams struct, RawOutputDptr uint64
+pkg nvdec, type ProcParams struct, RawOutputPitch uint32
+pkg nvdec, type ProcParams struct, Reserved [46]uint32
+pkg nvdec, type ProcParams struct, Reserved1 uint32
+pkg nvdec, type ProcParams struct, ReservedFlags uint32
+pkg nvdec, type ProcParams struct, ReservedZero uint32
+pkg nvdec, type ProcParams struct, SecondField int32
+pkg nvdec, type ProcParams struct, TopFieldFirst int32
+pkg nvdec, type ProcParams struct, UnpairedField int32
+pkg nvdec, type ProcParamsExt struct
+pkg nvdec, type ProcParamsExt struct, DecodeStatsDptr uintptr
+pkg nvdec, type ProcParamsExt struct, DecodeStatsSize uint32
+pkg nvdec, type ProcParamsExt struct, Reserved1 [31]uint32
+pkg nvdec, type ProcParamsExt struct, ReservedPtr [15]uintptr
+pkg nvdec, type ReconfigureDecoderInfo struct
+pkg nvdec, type ReconfigureDecoderInfo struct, DisplayArea ReconfigureDecoderInfoDisplayArea
+pkg nvdec, type ReconfigureDecoderInfo struct, Reserved1 [12]uint32
+pkg nvdec, type ReconfigureDecoderInfo struct, Reserved2 [11]uint32
+pkg nvdec, type ReconfigureDecoderInfo struct, TargetRect ReconfigureDecoderInfoTargetRect
+pkg nvdec, type ReconfigureDecoderInfo struct, UlHeight uint32
+pkg nvdec, type ReconfigureDecoderInfo struct, UlNumDecodeSurfaces uint32
+pkg nvdec, type ReconfigureDecoderInfo struct, UlTargetHeight uint32
+pkg nvdec, type ReconfigureDecoderInfo struct, UlTargetWidth uint32
+pkg nvdec, type ReconfigureDecoderInfo struct, UlWidth uint32
+pkg nvdec, type ReconfigureDecoderInfoDisplayArea struct
+pkg nvdec, type ReconfigureDecoderInfoDisplayArea struct, Bottom int16
+pkg nvdec, type ReconfigureDecoderInfoDisplayArea struct, Left int16
+pkg nvdec, type ReconfigureDecoderInfoDisplayArea struct, Right int16
+pkg nvdec, type ReconfigureDecoderInfoDisplayArea struct, Top int16
+pkg nvdec, type ReconfigureDecoderInfoTargetRect struct
+pkg nvdec, type ReconfigureDecoderInfoTargetRect struct, Bottom int16
+pkg nvdec, type ReconfigureDecoderInfoTargetRect struct, Left int16
+pkg nvdec, type ReconfigureDecoderInfoTargetRect struct, Right int16
+pkg nvdec, type ReconfigureDecoderInfoTargetRect struct, Top int16
+pkg nvdec, type RegisterDecodeSurfacesInfo struct
+pkg nvdec, type RegisterDecodeSurfacesInfo struct, PDecodeStatsSurfaces uintptr
+pkg nvdec, type RegisterDecodeSurfacesInfo struct, PDecodeSurfaces uintptr
+pkg nvdec, type RegisterDecodeSurfacesInfo struct, PReserved [30]uintptr
+pkg nvdec, type RegisterDecodeSurfacesInfo struct, Reserved [31]uint32
+pkg nvdec, type RegisterDecodeSurfacesInfo struct, UlNumDecodeSurfaces uint32
+pkg nvdec, type Result int32
+pkg nvdec, type SEIAlternativeTransferCharacteristics struct
+pkg nvdec, type SEIAlternativeTransferCharacteristics struct, PreferredTransferCharacteristics uint8
+pkg nvdec, type SEIContentLightLevelInfo struct
+pkg nvdec, type SEIContentLightLevelInfo struct, MaxContentLightLevel uint16
+pkg nvdec, type SEIContentLightLevelInfo struct, MaxPicAverageLightLevel uint16
+pkg nvdec, type SEIContentLightLevelInfo struct, Reserved uint32
+pkg nvdec, type SEIMasteringDisplayInfo struct
+pkg nvdec, type SEIMasteringDisplayInfo struct, DisplayPrimariesX [3]uint16
+pkg nvdec, type SEIMasteringDisplayInfo struct, DisplayPrimariesY [3]uint16
+pkg nvdec, type SEIMasteringDisplayInfo struct, MaxDisplayMasteringLuminance uint32
+pkg nvdec, type SEIMasteringDisplayInfo struct, MinDisplayMasteringLuminance uint32
+pkg nvdec, type SEIMasteringDisplayInfo struct, WhitePointX uint16
+pkg nvdec, type SEIMasteringDisplayInfo struct, WhitePointY uint16
+pkg nvdec, type SEIMessage struct
+pkg nvdec, type SEIMessage struct, Reserved [3]uint8
+pkg nvdec, type SEIMessage struct, SeiMessageSize uint32
+pkg nvdec, type SEIMessage struct, SeiMessageType uint8
+pkg nvdec, type SEIMessageInfo struct
+pkg nvdec, type SEIMessageInfo struct, PSEIData uintptr
+pkg nvdec, type SEIMessageInfo struct, PSEIMessage uintptr
+pkg nvdec, type SEIMessageInfo struct, PicIdx uint32
+pkg nvdec, type SEIMessageInfo struct, SeiMessageCount uint32
+pkg nvdec, type Source uintptr
+pkg nvdec, type SourceDataPacket struct
+pkg nvdec, type SourceDataPacket struct, Flags uint64
+pkg nvdec, type SourceDataPacket struct, Payload uintptr
+pkg nvdec, type SourceDataPacket struct, PayloadSize uint64
+pkg nvdec, type SourceDataPacket struct, Timestamp int64
+pkg nvdec, type SourceParams struct
+pkg nvdec, type SourceParams struct, PUserData uintptr
+pkg nvdec, type SourceParams struct, PfnAudioDataHandler uintptr
+pkg nvdec, type SourceParams struct, PfnVideoDataHandler uintptr
+pkg nvdec, type SourceParams struct, PvReserved2 [8]uintptr
+pkg nvdec, type SourceParams struct, UReserved1 [6]uint32
+pkg nvdec, type SourceParams struct, UlClockRate uint32
+pkg nvdec, type SourceState int32
+pkg nvdec, type SurfaceFormat int32
+pkg nvdec, type SymbolError struct
+pkg nvdec, type SymbolError struct, Err error
+pkg nvdec, type SymbolError struct, Symbol string
+pkg nvdec, type TimeCode struct
+pkg nvdec, type TimeCode struct, NumClockTs uint8
+pkg nvdec, type TimeCode struct, TimeCodeSet [3]TimeCodeSet
+pkg nvdec, type TimeCodeMPEG2 struct
+pkg nvdec, type TimeCodeMPEG2 struct, DropFrameFlag uint8
+pkg nvdec, type TimeCodeMPEG2 struct, MarkerBit uint8
+pkg nvdec, type TimeCodeMPEG2 struct, TimeCodeHours uint8
+pkg nvdec, type TimeCodeMPEG2 struct, TimeCodeMinutes uint8
+pkg nvdec, type TimeCodeMPEG2 struct, TimeCodePictures uint8
+pkg nvdec, type TimeCodeMPEG2 struct, TimeCodeSeconds uint8
+pkg nvdec, type TimeCodeSet struct
+pkg nvdec, type TimeCodeSet struct, ClockTimestampFlag uint8
+pkg nvdec, type TimeCodeSet struct, CntDroppedFlag uint8
+pkg nvdec, type TimeCodeSet struct, CountingType uint8
+pkg nvdec, type TimeCodeSet struct, DiscontinuityFlag uint8
+pkg nvdec, type TimeCodeSet struct, FullTimestampFlag uint8
+pkg nvdec, type TimeCodeSet struct, HoursFlag uint8
+pkg nvdec, type TimeCodeSet struct, HoursValue uint8
+pkg nvdec, type TimeCodeSet struct, MinutesFlag uint8
+pkg nvdec, type TimeCodeSet struct, MinutesValue uint8
+pkg nvdec, type TimeCodeSet struct, NFrames uint16
+pkg nvdec, type TimeCodeSet struct, Reserved uint8
+pkg nvdec, type TimeCodeSet struct, SecondsFlag uint8
+pkg nvdec, type TimeCodeSet struct, SecondsValue uint8
+pkg nvdec, type TimeCodeSet struct, TimeOffsetLength uint8
+pkg nvdec, type TimeCodeSet struct, TimeOffsetValue uint32
+pkg nvdec, type TimeCodeSet struct, UnitsFieldBasedFlag uint8
+pkg nvdec, type VC1PicParams struct
+pkg nvdec, type VC1PicParams struct, BackwardRefIdx int32
+pkg nvdec, type VC1PicParams struct, Dquant int32
+pkg nvdec, type VC1PicParams struct, ExtendedDmv int32
+pkg nvdec, type VC1PicParams struct, ExtendedMv int32
+pkg nvdec, type VC1PicParams struct, Fastuvmc int32
+pkg nvdec, type VC1PicParams struct, Finterpflag int32
+pkg nvdec, type VC1PicParams struct, ForwardRefIdx int32
+pkg nvdec, type VC1PicParams struct, FrameHeight int32
+pkg nvdec, type VC1PicParams struct, FrameWidth int32
+pkg nvdec, type VC1PicParams struct, Interlace int32
+pkg nvdec, type VC1PicParams struct, IntraPicFlag int32
+pkg nvdec, type VC1PicParams struct, Loopfilter int32
+pkg nvdec, type VC1PicParams struct, Maxbframes int32
+pkg nvdec, type VC1PicParams struct, Multires int32
+pkg nvdec, type VC1PicParams struct, Overlap int32
+pkg nvdec, type VC1PicParams struct, PanscanFlag int32
+pkg nvdec, type VC1PicParams struct, Postprocflag int32
+pkg nvdec, type VC1PicParams struct, Profile int32
+pkg nvdec, type VC1PicParams struct, ProgressiveFcm int32
+pkg nvdec, type VC1PicParams struct, Psf int32
+pkg nvdec, type VC1PicParams struct, Pulldown int32
+pkg nvdec, type VC1PicParams struct, Quantizer int32
+pkg nvdec, type VC1PicParams struct, RangeMapuv int32
+pkg nvdec, type VC1PicParams struct, RangeMapuvFlag int32
+pkg nvdec, type VC1PicParams struct, RangeMapy int32
+pkg nvdec, type VC1PicParams struct, RangeMapyFlag int32
+pkg nvdec, type VC1PicParams struct, Rangered int32
+pkg nvdec, type VC1PicParams struct, Rangeredfrm int32
+pkg nvdec, type VC1PicParams struct, RefPicFlag int32
+pkg nvdec, type VC1PicParams struct, RefdistFlag int32
+pkg nvdec, type VC1PicParams struct, Syncmarker int32
+pkg nvdec, type VC1PicParams struct, Tfcntrflag int32
+pkg nvdec, type VC1PicParams struct, Vstransform int32
+pkg nvdec, type VP8PicParams struct
+pkg nvdec, type VP8PicParams struct, AltRefIdx uint8
+pkg nvdec, type VP8PicParams struct, FirstPartitionSize uint32
+pkg nvdec, type VP8PicParams struct, GoldenRefIdx uint8
+pkg nvdec, type VP8PicParams struct, Height int32
+pkg nvdec, type VP8PicParams struct, LastRefIdx uint8
+pkg nvdec, type VP8PicParams struct, Reserved1 [4]uint8
+pkg nvdec, type VP8PicParams struct, Reserved2 [3]uint32
+pkg nvdec, type VP8PicParams struct, VP8PicParamsAnon1 VP8PicParamsAnon1
+pkg nvdec, type VP8PicParams struct, Width int32
+pkg nvdec, type VP8PicParamsAnon1 struct
+pkg nvdec, type VP8PicParamsAnon1 struct, Raw [1]uint8
+pkg nvdec, type VP8PicParamsAnon1Vp8FrameTag struct
+pkg nvdec, type VP9PicParams struct
+pkg nvdec, type VP9PicParams struct, ActiveRefIdx [3]uint32
+pkg nvdec, type VP9PicParams struct, AltRefIdx uint8
+pkg nvdec, type VP9PicParams struct, BitDepthMinus8Chroma uint8
+pkg nvdec, type VP9PicParams struct, BitDepthMinus8Luma uint8
+pkg nvdec, type VP9PicParams struct, ColorSpace uint8
+pkg nvdec, type VP9PicParams struct, FrameTagSize uint32
+pkg nvdec, type VP9PicParams struct, GoldenRefIdx uint8
+pkg nvdec, type VP9PicParams struct, Height uint32
+pkg nvdec, type VP9PicParams struct, LastRefIdx uint8
+pkg nvdec, type VP9PicParams struct, Log2TileColumns uint8
+pkg nvdec, type VP9PicParams struct, Log2TileRows uint8
+pkg nvdec, type VP9PicParams struct, LoopFilterLevel uint8
+pkg nvdec, type VP9PicParams struct, LoopFilterSharpness uint8
+pkg nvdec, type VP9PicParams struct, MbModeLfDelta [2]uint32
+pkg nvdec, type VP9PicParams struct, MbRefLfDelta [4]uint32
+pkg nvdec, type VP9PicParams struct, MbSegmentTreeProbs [7]uint8
+pkg nvdec, type VP9PicParams struct, McompFilterType uint32
+pkg nvdec, type VP9PicParams struct, ModeRefLfEnabled uint8
+pkg nvdec, type VP9PicParams struct, OffsetToDctParts uint32
+pkg nvdec, type VP9PicParams struct, QpChAc int32
+pkg nvdec, type VP9PicParams struct, QpChDc int32
+pkg nvdec, type VP9PicParams struct, QpYAc int32
+pkg nvdec, type VP9PicParams struct, QpYDc int32
+pkg nvdec, type VP9PicParams struct, RefFrameSignBias [4]uint8
+pkg nvdec, type VP9PicParams struct, Reserved128Bits [4]uint32
+pkg nvdec, type VP9PicParams struct, Reserved16Bits uint16
+pkg nvdec, type VP9PicParams struct, ReservedSegment16Bits [2]uint8
+pkg nvdec, type VP9PicParams struct, ResetFrameContext uint32
+pkg nvdec, type VP9PicParams struct, SegmentFeatureData [8][4]int16
+pkg nvdec, type VP9PicParams struct, SegmentFeatureEnable [8][4]uint8
+pkg nvdec, type VP9PicParams struct, SegmentPredProbs [3]uint8
+pkg nvdec, type VP9PicParams struct, Width uint32
+pkg nvdec, type VideoFormat struct
+pkg nvdec, type VideoFormat struct, BitDepthChromaMinus8 uint8
+pkg nvdec, type VideoFormat struct, BitDepthLumaMinus8 uint8
+pkg nvdec, type VideoFormat struct, Bitrate uint32
+pkg nvdec, type VideoFormat struct, ChromaFormat ChromaFormat
+pkg nvdec, type VideoFormat struct, Codec Codec
+pkg nvdec, type VideoFormat struct, CodedHeight uint32
+pkg nvdec, type VideoFormat struct, CodedWidth uint32
+pkg nvdec, type VideoFormat struct, DisplayArea VideoFormatDisplayArea
+pkg nvdec, type VideoFormat struct, DisplayAspectRatio VideoFormatDisplayAspectRatio
+pkg nvdec, type VideoFormat struct, FrameRate VideoFormatFrameRate
+pkg nvdec, type VideoFormat struct, MinNumDecodeSurfaces uint8
+pkg nvdec, type VideoFormat struct, ProgressiveSequence uint8
+pkg nvdec, type VideoFormat struct, SeqhdrDataLength uint32
+pkg nvdec, type VideoFormat struct, VideoSignalDescription VideoFormatVideoSignalDescription
+pkg nvdec, type VideoFormatDisplayArea struct
+pkg nvdec, type VideoFormatDisplayArea struct, Bottom int32
+pkg nvdec, type VideoFormatDisplayArea struct, Left int32
+pkg nvdec, type VideoFormatDisplayArea struct, Right int32
+pkg nvdec, type VideoFormatDisplayArea struct, Top int32
+pkg nvdec, type VideoFormatDisplayAspectRatio struct
+pkg nvdec, type VideoFormatDisplayAspectRatio struct, X int32
+pkg nvdec, type VideoFormatDisplayAspectRatio struct, Y int32
+pkg nvdec, type VideoFormatEx struct
+pkg nvdec, type VideoFormatEx struct, Format VideoFormat
+pkg nvdec, type VideoFormatEx struct, VideoFormatExAnon1 VideoFormatExAnon1
+pkg nvdec, type VideoFormatExAnon1 struct
+pkg nvdec, type VideoFormatExAnon1 struct, Raw [1024]uint8
+pkg nvdec, type VideoFormatFrameRate struct
+pkg nvdec, type VideoFormatFrameRate struct, Denominator uint32
+pkg nvdec, type VideoFormatFrameRate struct, Numerator uint32
+pkg nvdec, type VideoFormatVideoSignalDescription struct
+pkg nvdec, type VideoFormatVideoSignalDescription struct, ColorPrimaries uint8
+pkg nvdec, type VideoFormatVideoSignalDescription struct, MatrixCoefficients uint8
+pkg nvdec, type VideoFormatVideoSignalDescription struct, TransferCharacteristics uint8
+pkg nvdec, type VideoSourceFormatFlags int32

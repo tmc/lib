@@ -66,7 +66,7 @@ func (b *BackendDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [BackendDescriptor.Close] instead.
 func (b BackendDescriptor) Destroy() error { return (&b).Close() }
 
 // Execute executes the given Engine Configuration Plan on the VariantPack and the finalized ExecutionPlan on the data.
@@ -113,9 +113,9 @@ func (b BackendDescriptor) Finalize() error {
 // Errors:
 //   - [ErrBadParam]: An invalid or inconsistent argument value is encountered. Some examples include: descriptor is a nullptr sizeInBytes is less than the size required by the descriptor type
 //
-// Deprecated: This function has been deprecated in cuDNN 9.2.
-//
 // Wraps cudnnBackendInitialize.
+//
+// Deprecated: Deprecated in cuDNN 9.2.
 func (b BackendDescriptor) Initialize() error {
 	return backendInitialize(b)
 }

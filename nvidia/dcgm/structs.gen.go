@@ -97,7 +97,7 @@ func (l *Link) SetSwitchId(v FieldEid) {
 
 // ConnectV2ParamsV1 represents connection options for [ConnectV2] (v1).
 //
-// Deprecated: This version is deprecated. use [ConnectV2Params].
+// Deprecated: Use [ConnectV2Params] instead.
 type ConnectV2ParamsV1 struct {
 	Version                uint32
 	PersistAfterDisconnect uint32
@@ -583,9 +583,7 @@ type WorkloadPowerProfile struct {
 	ProfileMask [8]uint32
 }
 
-// PolicyViolation represents remove from doxygen documentation.
-//
-// Define the structure that contains specific policy information.
+// PolicyViolation represents the structure that contains specific policy information.
 type PolicyViolation struct {
 	Version                 uint32
 	NotifyOnEccDbe          uint32
@@ -596,18 +594,24 @@ type PolicyViolation struct {
 // PolicyConditionParams is a structure for policy condition parameters.
 //
 // This structure contains a tag that represents the type of the value being passed as well as a "val" which is a union of the possible value types. For example, to pass a true boolean: tag = BOOL, val.boolean = 1.
+//
+// Deprecated: Use [PolicySpec] instead.
 type PolicyConditionParams struct {
 	Tag int32
 	Val [1]uint64
 }
 
 // PolicyViolationNotify fills when a user queries for policy violations.
+//
+// Deprecated: Use [PolicyViolation] instead.
 type PolicyViolationNotify struct {
 	GpuId             uint32
 	ViolationOccurred uint32
 }
 
 // Policy represents the structure that specifies a policy to be enforced for a GPU.
+//
+// Deprecated: Use [PolicySpec] instead.
 type Policy struct {
 	Version    uint32
 	Condition  PolicyCondition
@@ -665,11 +669,46 @@ type PolicyConditionXID struct {
 }
 
 // PolicyCallbackResponse represents the structure that is given to the callback function.
+//
+// Deprecated: Use [PolicyViolation] instead.
 type PolicyCallbackResponse struct {
 	Version   uint32
 	Condition PolicyCondition
 	Val       [2]uint64
 	GpuId     uint32
+}
+
+// PolicySpec represents field-based policy configuration accepted from callers.
+type PolicySpec struct {
+	Version        uint32
+	FieldId        uint16
+	Name           [256]byte
+	Threshold      float64
+	PolicyOperator PolicyOperator
+	Entities       [32]GroupEntityPair
+	EntityCount    uint32
+	ChannelMask    uint32
+	State          PolicyState
+	RateLimitSec   uint32
+}
+
+// PolicyInfo represents field-based policy readback state returned by the policy module.
+type PolicyInfo struct {
+	Version                uint32
+	PolicyId               uint64
+	FieldId                uint16
+	Name                   [256]byte
+	CurrentValue           float64
+	Threshold              float64
+	PolicyOperator         PolicyOperator
+	Entities               [32]GroupEntityPair
+	EntityCount            uint32
+	ChannelMask            uint32
+	State                  PolicyState
+	RateLimitSec           uint32
+	CreatedAt              int64
+	ViolationCount         uint32
+	LastTriggeredTimestamp int64
 }
 
 // FieldValueV1 is used to represent value for the field to be queried.
@@ -842,7 +881,7 @@ type HealthResponse struct {
 	Incidents     [1024]IncidentInfo
 }
 
-// HealthSetParamsV2 is a structure used to set health watches via the dcgmHealthSet_v2 API.
+// HealthSetParamsV2 is a structure used to set health watches via the [Handle.HealthSet] API.
 type HealthSetParamsV2 struct {
 	Version        uint32
 	GroupId        GpuGrp
@@ -1266,10 +1305,18 @@ type RunDiagV10 struct {
 	IgnoreErrorCodes    [512]byte
 }
 
-// RunMnDiag represents multi-node diagnostic parameters structure v1.
-type RunMnDiag struct {
+// RunMnDiagV1 represents multi-node diagnostic parameters structure v1.
+type RunMnDiagV1 struct {
 	Version   uint32
 	HostList  [72][256]byte
+	TestName  [256]byte
+	TestParms [100][1050]byte
+}
+
+// RunMnDiagV2 represents multi-node diagnostic parameters structure v2 Expanded hostList to support up to [MndiagMaxNumHosts] hosts.
+type RunMnDiagV2 struct {
+	Version   uint32
+	HostList  [576][256]byte
 	TestName  [256]byte
 	TestParms [100][1050]byte
 }
@@ -1289,8 +1336,8 @@ type MnDiagTestAuxData struct {
 	Data    [2048]byte
 }
 
-// MnDiagTestRun represents dcgmMnDiagTestRun_v1.
-type MnDiagTestRun struct {
+// MnDiagTestRunV1 represents dcgmMnDiagTestRun_v1.
+type MnDiagTestRunV1 struct {
 	Name          [32]byte
 	PluginName    [32]byte
 	Result        DiagResult
@@ -1304,6 +1351,23 @@ type MnDiagTestRun struct {
 	InfoIndices   [128]uint8
 	ResultIndices [1152]uint16
 	Unused3       [4]uint8
+	AuxData       MnDiagTestAuxData
+}
+
+// MnDiagTestRunV2 represents dcgmMnDiagTestRun_v2.
+type MnDiagTestRunV2 struct {
+	Name          [32]byte
+	PluginName    [32]byte
+	Result        DiagResult
+	NumErrors     uint8
+	NumInfo       uint8
+	CategoryIndex uint8
+	Unused1       uint8
+	NumResults    uint16
+	Unused2       [2]uint8
+	ErrorIndices  [32]uint8
+	InfoIndices   [128]uint8
+	ResultIndices [9216]uint16
 	AuxData       MnDiagTestAuxData
 }
 
@@ -1343,8 +1407,8 @@ type MnDiagEntityResult struct {
 	TestId uint32
 }
 
-// MnDiagResponse represents dcgmMnDiagResponse_v1.
-type MnDiagResponse struct {
+// MnDiagResponseV1 represents dcgmMnDiagResponse_v1.
+type MnDiagResponseV1 struct {
 	Version     uint32
 	NumHosts    uint8
 	NumTests    uint8
@@ -1354,11 +1418,29 @@ type MnDiagResponse struct {
 	NumResults  uint16
 	UnusedPad1  [2]byte
 	Hosts       [72]MnDiagHosts
-	Tests       [4]MnDiagTestRun
+	Tests       [4]MnDiagTestRunV1
 	Entities    [1152]MnDiagEntity
 	Errors      [32]MnDiagError
 	Info        [128]MnDiagInfo
 	Results     [4608]MnDiagEntityResult
+}
+
+// MnDiagResponseV2 represents dcgmMnDiagResponse_v2.
+type MnDiagResponseV2 struct {
+	Version     uint32
+	NumHosts    uint16
+	NumTests    uint8
+	UnusedPad1  byte
+	NumErrors   uint16
+	NumInfos    uint16
+	NumEntities uint16
+	NumResults  uint16
+	Hosts       [576]MnDiagHosts
+	Tests       [4]MnDiagTestRunV2
+	Entities    [9216]MnDiagEntity
+	Errors      [32]MnDiagError
+	Info        [128]MnDiagInfo
+	Results     [36864]MnDiagEntityResult
 }
 
 // TopoSchedHint represents @}.
@@ -1559,6 +1641,15 @@ type ModulesReloadable struct {
 	ModuleMask uint32
 }
 
+// ErrorMeta represents dcgm_error_meta_t.
+type ErrorMeta struct {
+	ErrorId    ErrorCode
+	MsgFormat  uintptr
+	Suggestion uintptr
+	Severity   int32
+	Category   int32
+}
+
 // AllFieldGroupV1 is an alias for AllFieldGroup.
 type AllFieldGroupV1 = AllFieldGroup
 
@@ -1706,14 +1797,8 @@ type MnDiagHostsV1 = MnDiagHosts
 // MnDiagInfoV1 is an alias for MnDiagInfo.
 type MnDiagInfoV1 = MnDiagInfo
 
-// MnDiagResponseV1 is an alias for MnDiagResponse.
-type MnDiagResponseV1 = MnDiagResponse
-
 // MnDiagTestAuxDataV1 is an alias for MnDiagTestAuxData.
 type MnDiagTestAuxDataV1 = MnDiagTestAuxData
-
-// MnDiagTestRunV1 is an alias for MnDiagTestRun.
-type MnDiagTestRunV1 = MnDiagTestRun
 
 // ModuleGetStatusesStructV1 is an alias for ModuleGetStatusesStruct.
 type ModuleGetStatusesStructV1 = ModuleGetStatusesStruct
@@ -1733,6 +1818,12 @@ type PidInfoV2 = PidInfo
 // PolicyCallbackResponseV2 is an alias for PolicyCallbackResponse.
 type PolicyCallbackResponseV2 = PolicyCallbackResponse
 
+// PolicyInfoV1 is an alias for PolicyInfo.
+type PolicyInfoV1 = PolicyInfo
+
+// PolicySpecV1 is an alias for PolicySpec.
+type PolicySpecV1 = PolicySpec
+
 // PolicyViolationV1 is an alias for PolicyViolation.
 type PolicyViolationV1 = PolicyViolation
 
@@ -1741,9 +1832,6 @@ type PolicyV1 = Policy
 
 // ProfGetMetricGroupsV3 is an alias for ProfGetMetricGroups.
 type ProfGetMetricGroupsV3 = ProfGetMetricGroups
-
-// RunMnDiagV1 is an alias for RunMnDiag.
-type RunMnDiagV1 = RunMnDiag
 
 // RunningProcessV1 is an alias for RunningProcess.
 type RunningProcessV1 = RunningProcess

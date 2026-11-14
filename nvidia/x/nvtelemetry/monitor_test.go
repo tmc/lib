@@ -89,8 +89,8 @@ func (d *fakeDevice) UtilizationRates() (nvml.Utilization, error) {
 	return d.util, err
 }
 
-func (d *fakeDevice) MemoryInfo() (nvml.MemoryV2, error) {
-	err := d.call("MemoryInfo")
+func (d *fakeDevice) MemoryInfoV2() (nvml.MemoryV2, error) {
+	err := d.call("MemoryInfoV2")
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return nvml.MemoryV2{Used: d.used}, err
@@ -208,7 +208,7 @@ func TestMonitorDrops(t *testing.T) {
 func TestMonitorUnsupported(t *testing.T) {
 	dev := newFakeDevice()
 	dev.errs["Temperature"] = nvml.ErrNotSupported
-	dev.errs["MemoryInfo"] = &nvml.SymbolError{Symbol: "nvmlDeviceGetMemoryInfo_v2"}
+	dev.errs["MemoryInfoV2"] = &nvml.SymbolError{Symbol: "nvmlDeviceGetMemoryInfo_v2"}
 	dev.errs["PowerUsage"] = nvml.ErrUnknown
 	clock := NewFakeClock(0, 0)
 	m := newMonitor(dev, MonitorConfig{Clock: clock}, manualTicker(nil))
@@ -240,7 +240,7 @@ func TestMonitorUnsupported(t *testing.T) {
 		}
 	}
 	// Unsupported is final and not asked again; a failed query is retried.
-	for name, want := range map[string]int{"Temperature": 1, "MemoryInfo": 1, "PowerUsage": 2, "ClockInfo(sm)": 2} {
+	for name, want := range map[string]int{"Temperature": 1, "MemoryInfoV2": 1, "PowerUsage": 2, "ClockInfo(sm)": 2} {
 		if got := dev.count(name); got != want {
 			t.Errorf("%s called %d times, want %d", name, got, want)
 		}

@@ -1,0 +1,3671 @@
+{
+  "schema": 1,
+  "kind": "availability-provisional",
+  "metadata": {
+    "schema": 1,
+    "package": "cufile",
+    "scheme": "cuda",
+    "product": "CUDA",
+    "floor": "12.2",
+    "ceiling": "13.5",
+    "coverage": "complete",
+    "required_releases": [
+      "12.2",
+      "12.3",
+      "12.4",
+      "12.5",
+      "12.6",
+      "12.8",
+      "12.9",
+      "13.0",
+      "13.1",
+      "13.2",
+      "13.3",
+      "13.4",
+      "13.5"
+    ]
+  },
+  "releases": [
+    {
+      "release": "12.2",
+      "profile": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "component_version": "1.7.2.10",
+      "archive_sha256": "60f9e442b09998d1937827b4f56982bfc22fa1c15ede9bc1261e9cc947a94087",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-12.2/include/cufile.h",
+          "sha256": "3801065e31aaa3174e12b789696b02bc739192f77f5c033f2f3f87780a8d5bc0"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+          "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+        },
+        {
+          "path": "pinned/cufile/cuda-12.2/history-source.json",
+          "sha256": "2e563a078caa69db44f7d96f2423954851958fbf1e695d97eee94c0b5d01a96a"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/cuda.h",
+          "sha256": "a2b4436404c3a9a4231d667c811f24e9ddac256ab3f30c7a486120550abd78d5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/history-source.json",
+          "sha256": "a396a399677ea9b88eb57918ebffb0d11d8983a7fb33d5c88de6b83776236177"
+        }
+      ]
+    },
+    {
+      "release": "12.3",
+      "profile": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "component_version": "1.8.1.2",
+      "archive_sha256": "3f71f3497a7a87dffc3e8c7dc06e128bb4d876eebd8719be94f366c62975035e",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-12.3/include/cufile.h",
+          "sha256": "6c5450197d560568677fc4d927ce0ee470a62c5d6399fa120ba5d83d491a66d0"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+          "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+        },
+        {
+          "path": "pinned/cufile/cuda-12.3/history-source.json",
+          "sha256": "1391fa7e74d9fde90b4470a90737b615aa9ef785a98def0d63cf1c7de46ee21d"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/cuda.h",
+          "sha256": "da37ad1f695dfebe30a9d0856c0eacb002b8eaa11e43bdd338feaed25a622cdb"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/history-source.json",
+          "sha256": "1fc9c1f6f49289d94128a599b2bcb69ca42fe9d458f107863a7db2e9bcae5c27"
+        }
+      ]
+    },
+    {
+      "release": "12.4",
+      "profile": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "component_version": "1.9.1.3",
+      "archive_sha256": "5bf067c142e0e78d6b5eb9904f0703a1f5f814a27c44cff596f54630582bb2a9",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-12.4/include/cufile.h",
+          "sha256": "6c5450197d560568677fc4d927ce0ee470a62c5d6399fa120ba5d83d491a66d0"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+          "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+        },
+        {
+          "path": "pinned/cufile/cuda-12.4/history-source.json",
+          "sha256": "e8a718a6c49f408c891eda6358742acb825197632e4a6864a27ba0633b2f4815"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/cuda.h",
+          "sha256": "dbd3ae3677ecf076f6b2a0971d42b2dd5b9d5f1ccdf34e74774a16fc2df7cac1"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/history-source.json",
+          "sha256": "3e7732766fa0cbd97abd86001d4c4e1c609998897d29b3b20b0d4df645bf7bbd"
+        }
+      ]
+    },
+    {
+      "release": "12.5",
+      "profile": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "component_version": "1.10.1.7",
+      "archive_sha256": "4198c85cabadd8f3744d0a84b88d8d80173fca0ab2216b49214be05c5e6155d5",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-12.5/include/cufile.h",
+          "sha256": "6c5450197d560568677fc4d927ce0ee470a62c5d6399fa120ba5d83d491a66d0"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+          "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+        },
+        {
+          "path": "pinned/cufile/cuda-12.5/history-source.json",
+          "sha256": "33e90dfe6b420a325c86d51674d61b40172669b905b0d2636fae90176e721daa"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/cuda.h",
+          "sha256": "52b817f04d0a2a436c544875a29c073bbd1554160330c9244020e4f9e04df13e"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/history-source.json",
+          "sha256": "bf4ad09a2fd0afd12128aac55a2f62ea4673da1c55ae39e16f03490e7af2cda4"
+        }
+      ]
+    },
+    {
+      "release": "12.6",
+      "profile": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "component_version": "1.11.1.6",
+      "archive_sha256": "99ee42e0ebf826f13cea9d15d63f54f225ddc42ff87be1427c58be9692ae25bc",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-12.6/include/cufile.h",
+          "sha256": "6c5450197d560568677fc4d927ce0ee470a62c5d6399fa120ba5d83d491a66d0"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+          "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+        },
+        {
+          "path": "pinned/cufile/cuda-12.6/history-source.json",
+          "sha256": "2dc4803228d885021c0b26d926fa078a70c3b012f66d1ee41a7f6ab9e39676b7"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/cuda.h",
+          "sha256": "7313ec1a0642c1a02736b6178136eaa9df5e048a8b9707e43ad2119c1c677bcb"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/history-source.json",
+          "sha256": "567584193035849b4791071db1343e04f13aa0fddacebaac9ea7c74497e44957"
+        }
+      ]
+    },
+    {
+      "release": "12.8",
+      "profile": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "component_version": "1.13.1.3",
+      "archive_sha256": "34a4bfe8fe98cb97e7631dfd29969284287f7cf8e19b372d49a4ee8f1e7ed797",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-12.8/include/cufile.h",
+          "sha256": "e5b34391964d385fea1db0c190dd3839fc05d3d04472b031c4f5bad47252cd7d"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+          "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+        },
+        {
+          "path": "pinned/cufile/cuda-12.8/history-source.json",
+          "sha256": "2f47e79d6359baed932ad8914551937edcdd88ab25f44b1206b65316eab4482c"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/cuda.h",
+          "sha256": "4568cc9e7a321e47707cd6403980f21ac2e2e55170500d0e0a3f54feb03a9acb"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/history-source.json",
+          "sha256": "4a292919351a5b09c5a5d8d2840b52cecc76be913c2ebc6e50ac820c47ad39c8"
+        }
+      ]
+    },
+    {
+      "release": "12.9",
+      "profile": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "component_version": "1.14.1.1",
+      "archive_sha256": "7ba9834b8dc2f8cdb1710a49f3de3f627bbcd4cc1f8a754019c66c8c80fdaee7",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-12.9/include/cufile.h",
+          "sha256": "0c476c3276075a395abe14395ec2ce0c8ef90d28d6155429c2155e299325b3f9"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+          "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+        },
+        {
+          "path": "pinned/cufile/cuda-12.9/history-source.json",
+          "sha256": "8d804a6424d3be8cee5fc5bb3e2fdabb24ab90ce62a0b79fda9b6a109db03675"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/cuda.h",
+          "sha256": "fda3285d055a9f05e40cd76352f9f073d0ab45d42fb5bb0db4bb33b0df506d28"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/history-source.json",
+          "sha256": "1ca881e24f1c3407d53956b532e27f2d6e6eebbb962c9d7ba6227d2035f9f882"
+        }
+      ]
+    },
+    {
+      "release": "13.0",
+      "profile": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "component_version": "1.15.1.6",
+      "archive_sha256": "2c1f544ab1b0e215590d943cbd1b0a192a066e9b7592e605c2e28b22e886688f",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-13.0/include/cufile.h",
+          "sha256": "43c5c3b738673f0c1dd6bab8c978d5c5382f848c3504a179268488b6b7bb309f"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+          "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+        },
+        {
+          "path": "pinned/cufile/cuda-13.0/history-source.json",
+          "sha256": "99bdd5ce8289390493c35513871277cb2125b4630255930ef22fdd8df96d28a7"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/cuda.h",
+          "sha256": "64025f81a9d6d2b10e9e11654f3523e5b046d01b883f0b9ca474e463274b80d4"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/history-source.json",
+          "sha256": "b820adc5a8dcbe242147d48a2062f7a40131174067580b36fc1df4ea71f5c889"
+        }
+      ]
+    },
+    {
+      "release": "13.1",
+      "profile": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "component_version": "1.16.1.26",
+      "archive_sha256": "f03d7d54aca5b94c679e6d6d078f3804e7115b77780981f73aa66fb208707084",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-13.1/include/cufile.h",
+          "sha256": "7d619664ed1a572c16b2369b243e2f9f46eb72b45180ec61c7d73753d8e23245"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+          "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+        },
+        {
+          "path": "pinned/cufile/cuda-13.1/history-source.json",
+          "sha256": "72f2975f89259e2677c048da64248918aa727751fb3cddf05e1b9c2cc852603d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/cuda.h",
+          "sha256": "756c5d0b68c4bf33d279419d5db479d63263abe80c1e476f8899f4b077215bf5"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/history-source.json",
+          "sha256": "03b567aba35b0a0221d4ca19cbb98144261bcf3ebcca68968cd5dc3a3d77f862"
+        }
+      ]
+    },
+    {
+      "release": "13.2",
+      "profile": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "component_version": "1.17.1.22",
+      "archive_sha256": "f34cf7f5c174a210647e06ac63f708e1b16eedcc30ff1396c4fa7a9da4ab010e",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-13.2/include/cufile.h",
+          "sha256": "1cffa2c536842568ddd361ca65c5f61a616f18844ce42071736a38e46e9cd791"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+          "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+        },
+        {
+          "path": "pinned/cufile/cuda-13.2/history-source.json",
+          "sha256": "2745546e04d6016c7a8b1459e8712ceaf05d5416a9178eb2ff1c98a1cc01fea8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/cuda.h",
+          "sha256": "673873a292718591d75ea3c2e65330b1f8f8278eac3c96b32245418fb0817851"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/history-source.json",
+          "sha256": "bbc88a7405a468002ac77ea9cd6157e7d9d8c68430eb98284a4575929fa10156"
+        }
+      ]
+    },
+    {
+      "release": "13.3",
+      "profile": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "component_version": "1.18.1.6",
+      "archive_sha256": "5c67df2f09fb5538bf1687e0ad03bbda438f816808049ff4975547b91a6a71a6",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-13.3/include/cufile.h",
+          "sha256": "1cffa2c536842568ddd361ca65c5f61a616f18844ce42071736a38e46e9cd791"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+          "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+        },
+        {
+          "path": "pinned/cufile/cuda-13.3/history-source.json",
+          "sha256": "507aece5a494b93a3071ba8f13f2b5719157ac3ec36f7b74982f8530212b8c6d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/cuda.h",
+          "sha256": "31df84e16179b6d97db4b3c0bae7697392a370b41983f4a8962f0e5a8069b577"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/history-source.json",
+          "sha256": "e187c47cf0d9ab87f277cabf88ba777d19401252e8d08287076bf738897681a9"
+        }
+      ]
+    },
+    {
+      "release": "13.4",
+      "profile": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "component_version": "1.19.0.109",
+      "archive_sha256": "2a595bc0e8e5d5d9b6b468dce508e8ce7e85056425b4e92cb0d060243a3cbd66",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-13.4/include/cufile.h",
+          "sha256": "4a4751e238ccb28f9197248d9887eea108d735fa7bd7ec08fad3e5dcb36fca46"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+          "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+        },
+        {
+          "path": "pinned/cufile/cuda-13.4/history-source.json",
+          "sha256": "086e87be099293b71ccb11f8a21a2f505012170fa116642ae6e5c376c6d209e4"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/cuda.h",
+          "sha256": "7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/history-source.json",
+          "sha256": "a40c0d2721bc77a9f56076138e52c5bd749149dc924381fd3dfa081a6d4b0de2"
+        }
+      ]
+    },
+    {
+      "release": "13.5",
+      "profile": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "component_version": "1.20.0.107",
+      "archive_sha256": "7451c8fab65b9760634fd8ea218ff8818aa5e41017eea728d6f64756fdee6766",
+      "inputs": [
+        {
+          "path": "pinned/cufile/cuda-13.5/include/cufile.h",
+          "sha256": "e9314020f95a8f806d1884b6ded4462ce2daba3fcde050925ab7afdf4e9c3674"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+          "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
+        },
+        {
+          "path": "pinned/cufile/cuda-13.5/history-source.json",
+          "sha256": "045c0d08721573cc8bc75657d39911c60c821f957a9bcab62478db4f9a96049c"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/cuda.h",
+          "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/history-source.json",
+          "sha256": "284d40920589ccc07107d8c4f83d54a1c25b8ba671dec75e96a9dd9e800eb14a"
+        }
+      ]
+    }
+  ],
+  "records": [
+    {
+      "declaration": "pkg cufile, const AllowCompatMode DriverControlFlags",
+      "fields": {
+        "c": "CU_FILE_ALLOW_COMPAT_MODE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const AsyncNotSupported OpError",
+      "fields": {
+        "c": "CU_FILE_ASYNC_NOT_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const BatchFull OpError",
+      "fields": {
+        "c": "CU_FILE_BATCH_FULL",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const BatchIoSupported FeatureFlags",
+      "fields": {
+        "c": "CU_FILE_BATCH_IO_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const BatchNocompatError OpError",
+      "fields": {
+        "c": "CU_FILE_BATCH_NOCOMPAT_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const BatchSubmitFailed OpError",
+      "fields": {
+        "c": "CU_FILE_BATCH_SUBMIT_FAILED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const BeegfsSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_BEEGFS_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CudaContextMismatch OpError",
+      "fields": {
+        "c": "CU_FILE_CUDA_CONTEXT_MISMATCH",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CudaDriverError OpError",
+      "fields": {
+        "c": "CU_FILE_CUDA_DRIVER_ERROR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CudaMemoryTypeInvalid OpError",
+      "fields": {
+        "c": "CU_FILE_CUDA_MEMORY_TYPE_INVALID",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CudaPointerInvalid OpError",
+      "fields": {
+        "c": "CU_FILE_CUDA_POINTER_INVALID",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CudaPointerRangeError OpError",
+      "fields": {
+        "c": "CU_FILE_CUDA_POINTER_RANGE_ERROR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileBatch BatchMode",
+      "fields": {
+        "c": "CUFILE_BATCH",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileC2C P2PFlags",
+      "fields": {
+        "c": "CUFILE_C2C",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileCanceled Status",
+      "fields": {
+        "c": "CUFILE_CANCELED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileComplete Status",
+      "fields": {
+        "c": "CUFILE_COMPLETE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileDmabuf P2PFlags",
+      "fields": {
+        "c": "CUFILE_DMABUF",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileFailed Status",
+      "fields": {
+        "c": "CUFILE_FAILED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileGpuUuidLen",
+      "fields": {
+        "c": "CUFILE_GPU_UUID_LEN",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileInvalid Status",
+      "fields": {
+        "c": "CUFILE_INVALID",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileNvfs P2PFlags",
+      "fields": {
+        "c": "CUFILE_NVFS",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileNvidiaPeermem P2PFlags",
+      "fields": {
+        "c": "CUFILE_NVIDIA_PEERMEM",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileP2pdma P2PFlags",
+      "fields": {
+        "c": "CUFILE_P2PDMA",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamEnvLogfilePath CUFileStringConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_ENV_LOGFILE_PATH",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamExecutionMaxIoQueueDepth CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_EXECUTION_MAX_IO_QUEUE_DEPTH",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamExecutionMaxIoThreads CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_EXECUTION_MAX_IO_THREADS",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamExecutionMaxRequestParallelism CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_EXECUTION_MAX_REQUEST_PARALLELISM",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamExecutionMinIoThresholdSizeKb CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_EXECUTION_MIN_IO_THRESHOLD_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamExecutionParallelIo CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_EXECUTION_PARALLEL_IO",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamForceCompatMode CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_FORCE_COMPAT_MODE",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamForceOdirectMode CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_FORCE_ODIRECT_MODE",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamFsMiscApiCheckAggressive CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_FS_MISC_API_CHECK_AGGRESSIVE",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamGdsFallbackIo CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_GDS_FALLBACK_IO",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamGpuBounceBufferSlabCount CUFileArrayConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_COUNT",
+        "platform": "linux-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamGpuBounceBufferSlabSizeKb CUFileArrayConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamLogDir CUFileStringConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_LOG_DIR",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamLoggingLevel CUFileStringConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_LOGGING_LEVEL",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPollthresholdSizeKb CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_POLLTHRESHOLD_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPosixPoolSlabCount CUFileArrayConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_POSIX_POOL_SLAB_COUNT",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPosixPoolSlabSizeKb CUFileArrayConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_POSIX_POOL_SLAB_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPreferIoUring CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PREFER_IO_URING",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamProfileNvtx CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROFILE_NVTX",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamProfileStats CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROFILE_STATS",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesAllowCompatMode CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_ALLOW_COMPAT_MODE",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesAllowSystemMemory CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_ALLOW_SYSTEM_MEMORY",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesBatchIoTimeoutMs CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_BATCH_IO_TIMEOUT_MS",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesIoBatchsize CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_IO_BATCHSIZE",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesMaxDeviceCacheSizeKb CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_MAX_DEVICE_CACHE_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesMaxDevicePinnedMemSizeKb CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_MAX_DEVICE_PINNED_MEM_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesMaxDirectIoSizeKb CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_MAX_DIRECT_IO_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesPerBufferCacheSizeKb CUFileSizeTConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_PER_BUFFER_CACHE_SIZE_KB",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesPosixIoMode CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_POSIX_IO_MODE",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamPropertiesUsePollMode CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_PROPERTIES_USE_POLL_MODE",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamRdmaTransport CUFileStringConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_RDMA_TRANSPORT",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamSkipTopologyDetection CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_SKIP_TOPOLOGY_DETECTION",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamStreamMemopsBypass CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_STREAM_MEMOPS_BYPASS",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileParamUsePcip2pdma CUFileBoolConfigParameter",
+      "fields": {
+        "c": "CUFILE_PARAM_USE_PCIP2PDMA",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufilePending Status",
+      "fields": {
+        "c": "CUFILE_PENDING",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileRead Opcode",
+      "fields": {
+        "c": "CUFILE_READ",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileTimeout Status",
+      "fields": {
+        "c": "CUFILE_TIMEOUT",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileWaiting Status",
+      "fields": {
+        "c": "CUFILE_WAITING",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileWrite Opcode",
+      "fields": {
+        "c": "CUFILE_WRITE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const CufileopBaseErr",
+      "fields": {
+        "c": "CUFILEOP_BASE_ERR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DeviceNotFound OpError",
+      "fields": {
+        "c": "CU_FILE_DEVICE_NOT_FOUND",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DeviceNotSupported OpError",
+      "fields": {
+        "c": "CU_FILE_DEVICE_NOT_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DioNotSet OpError",
+      "fields": {
+        "c": "CU_FILE_DIO_NOT_SET",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DriverAlreadyOpen OpError",
+      "fields": {
+        "c": "CU_FILE_DRIVER_ALREADY_OPEN",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DriverClosing OpError",
+      "fields": {
+        "c": "CU_FILE_DRIVER_CLOSING",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DriverInvalidProps OpError",
+      "fields": {
+        "c": "CU_FILE_DRIVER_INVALID_PROPS",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DriverNotInitialized OpError",
+      "fields": {
+        "c": "CU_FILE_DRIVER_NOT_INITIALIZED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DriverUnsupportedLimit OpError",
+      "fields": {
+        "c": "CU_FILE_DRIVER_UNSUPPORTED_LIMIT",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DriverVersionMismatch OpError",
+      "fields": {
+        "c": "CU_FILE_DRIVER_VERSION_MISMATCH",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DriverVersionReadError OpError",
+      "fields": {
+        "c": "CU_FILE_DRIVER_VERSION_READ_ERROR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const DynRoutingSupported FeatureFlags",
+      "fields": {
+        "c": "CU_FILE_DYN_ROUTING_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const FallbackIoMode DriverControlFlags",
+      "fields": {
+        "c": "CU_FILE_FALLBACK_IO_MODE",
+        "platform": "linux-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const GetnewfdFailed OpError",
+      "fields": {
+        "c": "CU_FILE_GETNEWFD_FAILED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const GpfsSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_GPFS_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const GpuMemoryPinningFailed OpError",
+      "fields": {
+        "c": "CU_FILE_GPU_MEMORY_PINNING_FAILED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const HandleAlreadyRegistered OpError",
+      "fields": {
+        "c": "CU_FILE_HANDLE_ALREADY_REGISTERED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const HandleNotRegistered OpError",
+      "fields": {
+        "c": "CU_FILE_HANDLE_NOT_REGISTERED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const HandleTypeOpaqueFd FileHandleType",
+      "fields": {
+        "c": "CU_FILE_HANDLE_TYPE_OPAQUE_FD",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const HandleTypeOpaqueWin32 FileHandleType",
+      "fields": {
+        "c": "CU_FILE_HANDLE_TYPE_OPAQUE_WIN32",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const HandleTypeUserspaceFs FileHandleType",
+      "fields": {
+        "c": "CU_FILE_HANDLE_TYPE_USERSPACE_FS",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const HashOprError OpError",
+      "fields": {
+        "c": "CU_FILE_HASH_OPR_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InternalBatchCancelError OpError",
+      "fields": {
+        "c": "CU_FILE_INTERNAL_BATCH_CANCEL_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InternalBatchGetstatusError OpError",
+      "fields": {
+        "c": "CU_FILE_INTERNAL_BATCH_GETSTATUS_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InternalBatchSetupError OpError",
+      "fields": {
+        "c": "CU_FILE_INTERNAL_BATCH_SETUP_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InternalBatchSubmitError OpError",
+      "fields": {
+        "c": "CU_FILE_INTERNAL_BATCH_SUBMIT_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InternalBufRegisterError OpError",
+      "fields": {
+        "c": "CU_FILE_INTERNAL_BUF_REGISTER_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InternalError OpError",
+      "fields": {
+        "c": "CU_FILE_INTERNAL_ERROR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InvalidContextError OpError",
+      "fields": {
+        "c": "CU_FILE_INVALID_CONTEXT_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InvalidFileOpenFlag OpError",
+      "fields": {
+        "c": "CU_FILE_INVALID_FILE_OPEN_FLAG",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InvalidFileType OpError",
+      "fields": {
+        "c": "CU_FILE_INVALID_FILE_TYPE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InvalidMappingRange OpError",
+      "fields": {
+        "c": "CU_FILE_INVALID_MAPPING_RANGE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InvalidMappingSize OpError",
+      "fields": {
+        "c": "CU_FILE_INVALID_MAPPING_SIZE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const InvalidValue OpError",
+      "fields": {
+        "c": "CU_FILE_INVALID_VALUE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const IoDisabled OpError",
+      "fields": {
+        "c": "CU_FILE_IO_DISABLED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const IoError OpError",
+      "fields": {
+        "c": "CU_FILE_IO_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const IoMaxError OpError",
+      "fields": {
+        "c": "CU_FILE_IO_MAX_ERROR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const IoNotSupported OpError",
+      "fields": {
+        "c": "CU_FILE_IO_NOT_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const LustreSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_LUSTRE_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const MaxTargetTypes DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_MAX_TARGET_TYPES",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const MemoryAlreadyRegistered OpError",
+      "fields": {
+        "c": "CU_FILE_MEMORY_ALREADY_REGISTERED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const MemoryNotRegistered OpError",
+      "fields": {
+        "c": "CU_FILE_MEMORY_NOT_REGISTERED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NfsSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_NFS_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NomemError OpError",
+      "fields": {
+        "c": "CU_FILE_NOMEM_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NvfsDriverError OpError",
+      "fields": {
+        "c": "CU_FILE_NVFS_DRIVER_ERROR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NvfsInternalDriverError OpError",
+      "fields": {
+        "c": "CU_FILE_NVFS_INTERNAL_DRIVER_ERROR",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NvfsSetupError OpError",
+      "fields": {
+        "c": "CU_FILE_NVFS_SETUP_ERROR",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NvmeP2PSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_NVME_P2P_SUPPORTED",
+        "platform": "linux-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NvmeSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_NVME_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NvmeofSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_NVMEOF_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const NvmeshSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_NVMESH_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const P2PFlagC2C P2PFlags",
+      "fields": {
+        "c": "go:P2PFlagC2C"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const P2PFlagDmabuf P2PFlags",
+      "fields": {
+        "c": "go:P2PFlagDmabuf"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const P2PFlagNvfs P2PFlags",
+      "fields": {
+        "c": "go:P2PFlagNvfs"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const P2PFlagPciP2pdma P2PFlags",
+      "fields": {
+        "c": "go:P2PFlagPciP2pdma"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const P2PSupported FeatureFlags",
+      "fields": {
+        "c": "CU_FILE_P2P_SUPPORTED",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const PanfsSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_PANFS_SUPPORTED",
+        "platform": "linux-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const ParallelIoSupported FeatureFlags",
+      "fields": {
+        "c": "CU_FILE_PARALLEL_IO_SUPPORTED",
+        "platform": "linux-arm64",
+        "since": "12.3"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const PermissionDenied OpError",
+      "fields": {
+        "c": "CU_FILE_PERMISSION_DENIED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const PlatformNotSupported OpError",
+      "fields": {
+        "c": "CU_FILE_PLATFORM_NOT_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const PosixIoMode DriverControlFlags",
+      "fields": {
+        "c": "CU_FILE_POSIX_IO_MODE",
+        "platform": "linux-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const RdmaErrBase",
+      "fields": {
+        "c": "CU_FILE_RDMA_ERR_BASE",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const RdmaRegister",
+      "fields": {
+        "c": "CU_FILE_RDMA_REGISTER",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const RdmaRelaxedOrdering",
+      "fields": {
+        "c": "go:RdmaRelaxedOrdering"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const RdmaResetToken",
+      "fields": {
+        "c": "go:RdmaResetToken"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const RdmaResetTokenFailed",
+      "fields": {
+        "c": "go:RdmaResetTokenFailed"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const RdmaSuccess",
+      "fields": {
+        "c": "CU_FILE_RDMA_SUCCESS",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const ScalefluxCsdSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_SCALEFLUX_CSD_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const ScatefsSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_SCATEFS_SUPPORTED",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const ScsiSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_SCSI_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const StreamFixedBufOffset",
+      "fields": {
+        "c": "CU_FILE_STREAM_FIXED_BUF_OFFSET",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const StreamFixedFileOffset",
+      "fields": {
+        "c": "CU_FILE_STREAM_FIXED_FILE_OFFSET",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const StreamFixedFileSize",
+      "fields": {
+        "c": "CU_FILE_STREAM_FIXED_FILE_SIZE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const StreamPageAlignedInputs",
+      "fields": {
+        "c": "CU_FILE_STREAM_PAGE_ALIGNED_INPUTS",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const StreamsSupported FeatureFlags",
+      "fields": {
+        "c": "CU_FILE_STREAMS_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const Success OpError",
+      "fields": {
+        "c": "CU_FILE_SUCCESS",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const UsePollMode DriverControlFlags",
+      "fields": {
+        "c": "CU_FILE_USE_POLL_MODE",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const VanillaPosixIoMode DriverControlFlags",
+      "fields": {
+        "c": "CU_FILE_VANILLA_POSIX_IO_MODE",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const VirtiofsSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_VIRTIOFS_SUPPORTED",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, const WekafsSupported DriverStatusFlags",
+      "fields": {
+        "c": "CU_FILE_WEKAFS_SUPPORTED",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func BatchIOSetUp(nr uint32) (BatchHandle, error)",
+      "fields": {
+        "c": "cuFileBatchIOSetUp",
+        "has": "HasBatchIOSetUp",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func BindFailures() []BindFailure",
+      "fields": {
+        "c": "go:BindFailures"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func BufDeregister(bufPtrBase uintptr) error",
+      "fields": {
+        "c": "cuFileBufDeregister",
+        "has": "HasBufDeregister",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func BufRegister(bufPtrBase uintptr, length uint, flags int32) error",
+      "fields": {
+        "c": "cuFileBufRegister",
+        "has": "HasBufRegister",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func Close() error",
+      "fields": {
+        "c": "go:Close"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverClose() error",
+      "fields": {
+        "c": "cuFileDriverClose_v2",
+        "has": "HasDriverClose",
+        "platform": "linux-arm64",
+        "variant": "2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverGetP2PFlags(statusFlag DriverStatusFlags) (P2PFlags, error)",
+      "fields": {
+        "c": "cuFileDriverGetP2PFlags",
+        "has": "HasDriverGetP2PFlags",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverGetProperties() (DrvProps, error)",
+      "fields": {
+        "c": "cuFileDriverGetProperties",
+        "has": "HasDriverGetProperties",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverOpen() error",
+      "fields": {
+        "c": "cuFileDriverOpen",
+        "has": "HasDriverOpen",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverSetMaxCacheSize(maxCacheSize uint) error",
+      "fields": {
+        "c": "cuFileDriverSetMaxCacheSize",
+        "has": "HasDriverSetMaxCacheSize",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverSetMaxDirectIOSize(maxDirectIoSize uint) error",
+      "fields": {
+        "c": "cuFileDriverSetMaxDirectIOSize",
+        "has": "HasDriverSetMaxDirectIOSize",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverSetMaxPinnedMemSize(maxPinnedSize uint) error",
+      "fields": {
+        "c": "cuFileDriverSetMaxPinnedMemSize",
+        "has": "HasDriverSetMaxPinnedMemSize",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverSetP2PFlags(statusFlag DriverStatusFlags, p2pFlags P2PFlags) error",
+      "fields": {
+        "c": "cuFileDriverSetP2PFlags",
+        "has": "HasDriverSetP2PFlags",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func DriverSetPollMode(poll bool, pollThresholdSize uint) error",
+      "fields": {
+        "c": "cuFileDriverSetPollMode",
+        "has": "HasDriverSetPollMode",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func ExportPCIeTopology(filename *byte) error",
+      "fields": {
+        "c": "cuFileExportPCIeTopology",
+        "has": "HasExportPCIeTopology",
+        "platform": "linux-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetBARSizeInKB(gpuIndex int32) (uint, error)",
+      "fields": {
+        "c": "cuFileGetBARSizeInKB",
+        "has": "HasGetBARSizeInKB",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetParameterBool(param CUFileBoolConfigParameter) (bool, error)",
+      "fields": {
+        "c": "cuFileGetParameterBool",
+        "has": "HasGetParameterBool",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetParameterGpuBounceBufferSlabArray(sizeValues *uint, countValues *uint, len_ int32) error",
+      "fields": {
+        "c": "cuFileGetParameterGpuBounceBufferSlabArray",
+        "has": "HasGetParameterGpuBounceBufferSlabArray",
+        "platform": "linux-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetParameterMinMaxValue(param CUFileSizeTConfigParameter) (uint, uint, error)",
+      "fields": {
+        "c": "cuFileGetParameterMinMaxValue",
+        "has": "HasGetParameterMinMaxValue",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetParameterPosixPoolSlabArray(sizeValues *uint, countValues *uint, len_ int32) error",
+      "fields": {
+        "c": "cuFileGetParameterPosixPoolSlabArray",
+        "has": "HasGetParameterPosixPoolSlabArray",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetParameterSizeT(param CUFileSizeTConfigParameter) (uint, error)",
+      "fields": {
+        "c": "cuFileGetParameterSizeT",
+        "has": "HasGetParameterSizeT",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetParameterString(param CUFileStringConfigParameter, descStr *byte, len_ int32) error",
+      "fields": {
+        "c": "cuFileGetParameterString",
+        "has": "HasGetParameterString",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetStatsL1() (StatsLevel1, error)",
+      "fields": {
+        "c": "cuFileGetStatsL1",
+        "has": "HasGetStatsL1",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetStatsL2() (StatsLevel2, error)",
+      "fields": {
+        "c": "cuFileGetStatsL2",
+        "has": "HasGetStatsL2",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetStatsL3() (StatsLevel3, error)",
+      "fields": {
+        "c": "cuFileGetStatsL3",
+        "has": "HasGetStatsL3",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetStatsLevel() (int32, error)",
+      "fields": {
+        "c": "cuFileGetStatsLevel",
+        "has": "HasGetStatsLevel",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func GetVersion() (int32, error)",
+      "fields": {
+        "c": "cuFileGetVersion",
+        "has": "HasGetVersion",
+        "platform": "linux-arm64",
+        "since": "12.3"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HandleRegister(descr *Descr) (Handle, error)",
+      "fields": {
+        "c": "cuFileHandleRegister",
+        "has": "HasHandleRegister",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func Has(symbol string) bool",
+      "fields": {
+        "c": "go:Has"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasBatchIOCancel() bool",
+      "fields": {
+        "c": "go:HasBatchIOCancel"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasBatchIODestroy() bool",
+      "fields": {
+        "c": "go:HasBatchIODestroy"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasBatchIOGetStatus() bool",
+      "fields": {
+        "c": "go:HasBatchIOGetStatus"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasBatchIOSetUp() bool",
+      "fields": {
+        "c": "go:HasBatchIOSetUp"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasBatchIOSubmit() bool",
+      "fields": {
+        "c": "go:HasBatchIOSubmit"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasBufDeregister() bool",
+      "fields": {
+        "c": "go:HasBufDeregister"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasBufRegister() bool",
+      "fields": {
+        "c": "go:HasBufRegister"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverClose() bool",
+      "fields": {
+        "c": "go:HasDriverClose"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverGetP2PFlags() bool",
+      "fields": {
+        "c": "go:HasDriverGetP2PFlags"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverGetProperties() bool",
+      "fields": {
+        "c": "go:HasDriverGetProperties"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverOpen() bool",
+      "fields": {
+        "c": "go:HasDriverOpen"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverSetMaxCacheSize() bool",
+      "fields": {
+        "c": "go:HasDriverSetMaxCacheSize"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverSetMaxDirectIOSize() bool",
+      "fields": {
+        "c": "go:HasDriverSetMaxDirectIOSize"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverSetMaxPinnedMemSize() bool",
+      "fields": {
+        "c": "go:HasDriverSetMaxPinnedMemSize"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverSetP2PFlags() bool",
+      "fields": {
+        "c": "go:HasDriverSetP2PFlags"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasDriverSetPollMode() bool",
+      "fields": {
+        "c": "go:HasDriverSetPollMode"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasExportPCIeTopology() bool",
+      "fields": {
+        "c": "go:HasExportPCIeTopology"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetBARSizeInKB() bool",
+      "fields": {
+        "c": "go:HasGetBARSizeInKB"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetParameterBool() bool",
+      "fields": {
+        "c": "go:HasGetParameterBool"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetParameterGpuBounceBufferSlabArray() bool",
+      "fields": {
+        "c": "go:HasGetParameterGpuBounceBufferSlabArray"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetParameterMinMaxValue() bool",
+      "fields": {
+        "c": "go:HasGetParameterMinMaxValue"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetParameterPosixPoolSlabArray() bool",
+      "fields": {
+        "c": "go:HasGetParameterPosixPoolSlabArray"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetParameterSizeT() bool",
+      "fields": {
+        "c": "go:HasGetParameterSizeT"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetParameterString() bool",
+      "fields": {
+        "c": "go:HasGetParameterString"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetStatsL1() bool",
+      "fields": {
+        "c": "go:HasGetStatsL1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetStatsL2() bool",
+      "fields": {
+        "c": "go:HasGetStatsL2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetStatsL3() bool",
+      "fields": {
+        "c": "go:HasGetStatsL3"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetStatsLevel() bool",
+      "fields": {
+        "c": "go:HasGetStatsLevel"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasGetVersion() bool",
+      "fields": {
+        "c": "go:HasGetVersion"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasHandleDeregister() bool",
+      "fields": {
+        "c": "go:HasHandleDeregister"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasHandleRegister() bool",
+      "fields": {
+        "c": "go:HasHandleRegister"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasRead() bool",
+      "fields": {
+        "c": "go:HasRead"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasReadAsync() bool",
+      "fields": {
+        "c": "go:HasReadAsync"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasReadv() bool",
+      "fields": {
+        "c": "go:HasReadv"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasSetParameterBool() bool",
+      "fields": {
+        "c": "go:HasSetParameterBool"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasSetParameterGpuBounceBufferSlabArray() bool",
+      "fields": {
+        "c": "go:HasSetParameterGpuBounceBufferSlabArray"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasSetParameterPosixPoolSlabArray() bool",
+      "fields": {
+        "c": "go:HasSetParameterPosixPoolSlabArray"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasSetParameterSizeT() bool",
+      "fields": {
+        "c": "go:HasSetParameterSizeT"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasSetParameterString() bool",
+      "fields": {
+        "c": "go:HasSetParameterString"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasSetStatsLevel() bool",
+      "fields": {
+        "c": "go:HasSetStatsLevel"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasStatsReset() bool",
+      "fields": {
+        "c": "go:HasStatsReset"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasStatsStart() bool",
+      "fields": {
+        "c": "go:HasStatsStart"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasStatsStop() bool",
+      "fields": {
+        "c": "go:HasStatsStop"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasStreamDeregister() bool",
+      "fields": {
+        "c": "go:HasStreamDeregister"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasStreamRegister() bool",
+      "fields": {
+        "c": "go:HasStreamRegister"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasUseCount() bool",
+      "fields": {
+        "c": "go:HasUseCount"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasWrite() bool",
+      "fields": {
+        "c": "go:HasWrite"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasWriteAsync() bool",
+      "fields": {
+        "c": "go:HasWriteAsync"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func HasWritev() bool",
+      "fields": {
+        "c": "go:HasWritev"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func Load(path string) error",
+      "fields": {
+        "c": "go:Load"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func Loaded() bool",
+      "fields": {
+        "c": "go:Loaded"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func Path() string",
+      "fields": {
+        "c": "go:Path"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func SetParameterBool(param CUFileBoolConfigParameter, value bool) error",
+      "fields": {
+        "c": "cuFileSetParameterBool",
+        "has": "HasSetParameterBool",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func SetParameterGpuBounceBufferSlabArray(sizeValues *uint, countValues *uint, len_ int32) error",
+      "fields": {
+        "c": "cuFileSetParameterGpuBounceBufferSlabArray",
+        "has": "HasSetParameterGpuBounceBufferSlabArray",
+        "platform": "linux-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func SetParameterPosixPoolSlabArray(sizeValues *uint, countValues *uint, len_ int32) error",
+      "fields": {
+        "c": "cuFileSetParameterPosixPoolSlabArray",
+        "has": "HasSetParameterPosixPoolSlabArray",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func SetParameterSizeT(param CUFileSizeTConfigParameter, value uint) error",
+      "fields": {
+        "c": "cuFileSetParameterSizeT",
+        "has": "HasSetParameterSizeT",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func SetParameterString(param CUFileStringConfigParameter, descStr *byte) error",
+      "fields": {
+        "c": "cuFileSetParameterString",
+        "has": "HasSetParameterString",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func SetStatsLevel(level int32) error",
+      "fields": {
+        "c": "cuFileSetStatsLevel",
+        "has": "HasSetStatsLevel",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func StatsReset() error",
+      "fields": {
+        "c": "cuFileStatsReset",
+        "has": "HasStatsReset",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func StatsStart() error",
+      "fields": {
+        "c": "cuFileStatsStart",
+        "has": "HasStatsStart",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func StatsStop() error",
+      "fields": {
+        "c": "cuFileStatsStop",
+        "has": "HasStatsStop",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func StreamDeregister(stream driver.Stream) error",
+      "fields": {
+        "c": "cuFileStreamDeregister",
+        "has": "HasStreamDeregister",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func StreamRegister(stream driver.Stream, flags uint32) error",
+      "fields": {
+        "c": "cuFileStreamRegister",
+        "has": "HasStreamRegister",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, func UseCount() (int, error)",
+      "fields": {
+        "c": "cuFileUseCount",
+        "has": "HasUseCount",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*CallError) Error() string",
+      "fields": {
+        "c": "go:CallError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*CallError) Unwrap() error",
+      "fields": {
+        "c": "go:CallError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*ErrnoError) Error() string",
+      "fields": {
+        "c": "go:ErrnoError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*ErrnoError) Unwrap() error",
+      "fields": {
+        "c": "go:ErrnoError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) Cookie() uintptr",
+      "fields": {
+        "c": "go:IOParams.Cookie"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) DevPtrBase() uintptr",
+      "fields": {
+        "c": "go:IOParams.DevPtrBase"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) Fh() Handle",
+      "fields": {
+        "c": "go:IOParams.Fh"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) Mode() BatchMode",
+      "fields": {
+        "c": "go:IOParams.Mode"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) Opcode() Opcode",
+      "fields": {
+        "c": "go:IOParams.Opcode"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) SetCookie(v uintptr)",
+      "fields": {
+        "c": "go:IOParams.SetCookie"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) SetDevPtrBase(v uintptr)",
+      "fields": {
+        "c": "go:IOParams.SetDevPtrBase"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) SetFh(v Handle)",
+      "fields": {
+        "c": "go:IOParams.SetFh"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) SetMode(v BatchMode)",
+      "fields": {
+        "c": "go:IOParams.SetMode"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) SetOpcode(v Opcode)",
+      "fields": {
+        "c": "go:IOParams.SetOpcode"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) SetSize(v uint)",
+      "fields": {
+        "c": "go:IOParams.SetSize"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*IOParams) Size() uint",
+      "fields": {
+        "c": "go:IOParams.Size"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*LibraryConflictError) Error() string",
+      "fields": {
+        "c": "go:LibraryConflictError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*LibraryError) Error() string",
+      "fields": {
+        "c": "go:LibraryError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*LibraryError) Unwrap() []error",
+      "fields": {
+        "c": "go:LibraryError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*SymbolError) Error() string",
+      "fields": {
+        "c": "go:SymbolError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (*SymbolError) Unwrap() error",
+      "fields": {
+        "c": "go:SymbolError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (BatchHandle) IOCancel() error",
+      "fields": {
+        "c": "cuFileBatchIOCancel",
+        "has": "HasBatchIOCancel",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (BatchHandle) IODestroy() error",
+      "fields": {
+        "c": "cuFileBatchIODestroy",
+        "has": "HasBatchIODestroy",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (BatchHandle) IOGetStatus(minNr uint32, nr *uint32, iocbp *IOEvents, timeout *Timespec) error",
+      "fields": {
+        "c": "cuFileBatchIOGetStatus",
+        "has": "HasBatchIOGetStatus",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (BatchHandle) IOSubmit(nr uint32, iocbp *IOParams, flags uint32) error",
+      "fields": {
+        "c": "cuFileBatchIOSubmit",
+        "has": "HasBatchIOSubmit",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (BatchMode) String() string",
+      "fields": {
+        "c": "go:BatchMode.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (CUFileArrayConfigParameter) String() string",
+      "fields": {
+        "c": "go:CUFileArrayConfigParameter.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (CUFileBoolConfigParameter) String() string",
+      "fields": {
+        "c": "go:CUFileBoolConfigParameter.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (CUFileSizeTConfigParameter) String() string",
+      "fields": {
+        "c": "go:CUFileSizeTConfigParameter.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (CUFileStringConfigParameter) String() string",
+      "fields": {
+        "c": "go:CUFileStringConfigParameter.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (DriverControlFlags) String() string",
+      "fields": {
+        "c": "go:DriverControlFlags.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (DriverStatusFlags) String() string",
+      "fields": {
+        "c": "go:DriverStatusFlags.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Error) Error() string",
+      "fields": {
+        "c": "go:Error.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (FeatureFlags) String() string",
+      "fields": {
+        "c": "go:FeatureFlags.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (FileHandleType) String() string",
+      "fields": {
+        "c": "go:FileHandleType.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Handle) Deregister() error",
+      "fields": {
+        "c": "cuFileHandleDeregister",
+        "has": "HasHandleDeregister",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Handle) Read(bufPtrBase uintptr, size uint, fileOffset int64, bufPtrOffset int64) (int64, error)",
+      "fields": {
+        "c": "cuFileRead",
+        "has": "HasRead",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Handle) ReadAsync(bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, bufPtrOffsetP *int64, bytesReadP *int64, stream driver.Stream) error",
+      "fields": {
+        "c": "cuFileReadAsync",
+        "has": "HasReadAsync",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Handle) Readv(iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error)",
+      "fields": {
+        "c": "cuFileReadv",
+        "has": "HasReadv",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Handle) Write(bufPtrBase uintptr, size uint, fileOffset int64, bufPtrOffset int64) (int64, error)",
+      "fields": {
+        "c": "cuFileWrite",
+        "has": "HasWrite",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Handle) WriteAsync(bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, bufPtrOffsetP *int64, bytesWrittenP *int64, stream driver.Stream) error",
+      "fields": {
+        "c": "cuFileWriteAsync",
+        "has": "HasWriteAsync",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Handle) Writev(iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error)",
+      "fields": {
+        "c": "cuFileWritev",
+        "has": "HasWritev",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (OpError) String() string",
+      "fields": {
+        "c": "go:OpError.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Opcode) String() string",
+      "fields": {
+        "c": "go:Opcode.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (P2PFlags) String() string",
+      "fields": {
+        "c": "go:P2PFlags.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, method (Status) String() string",
+      "fields": {
+        "c": "go:Status.String"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type BatchHandle uintptr",
+      "fields": {
+        "c": "CUfileBatchHandle_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type BatchMode int32",
+      "fields": {
+        "c": "CUfileBatchMode_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type BindFailure struct",
+      "fields": {
+        "c": "go:BindFailure"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type BindFailure struct, Err error",
+      "fields": {
+        "c": "go:BindFailure.Err"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type BindFailure struct, Symbol string",
+      "fields": {
+        "c": "go:BindFailure.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CUFileArrayConfigParameter int32",
+      "fields": {
+        "c": "CUFileArrayConfigParameter_t",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CUFileBoolConfigParameter int32",
+      "fields": {
+        "c": "CUFileBoolConfigParameter_t",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CUFileSizeTConfigParameter int32",
+      "fields": {
+        "c": "CUFileSizeTConfigParameter_t",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CUFileStringConfigParameter int32",
+      "fields": {
+        "c": "CUFileStringConfigParameter_t",
+        "platform": "linux-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CallError struct",
+      "fields": {
+        "c": "go:CallError"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CallError struct, Func string",
+      "fields": {
+        "c": "go:CallError.Func"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CallError struct, Result Error",
+      "fields": {
+        "c": "go:CallError.Result"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CudaResult int32",
+      "fields": {
+        "c": "go:CudaResult"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CufileRDMAInfo struct",
+      "fields": {
+        "c": "cufileRDMAInfo_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CufileRDMAInfo struct, DescLen int32",
+      "fields": {
+        "c": "cufileRDMAInfo_t.desc_len",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CufileRDMAInfo struct, DescStr uintptr",
+      "fields": {
+        "c": "cufileRDMAInfo_t.desc_str",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type CufileRDMAInfo struct, Version int32",
+      "fields": {
+        "c": "cufileRDMAInfo_t.version",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Descr struct",
+      "fields": {
+        "c": "CUfileDescr_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Descr struct, FsOps uintptr",
+      "fields": {
+        "c": "CUfileDescr_t.fs_ops",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Descr struct, Handle [1]uint64",
+      "fields": {
+        "c": "CUfileDescr_t.handle",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Descr struct, Type FileHandleType",
+      "fields": {
+        "c": "CUfileDescr_t.type",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DriverControlFlags int32",
+      "fields": {
+        "c": "CUfileDriverControlFlags_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DriverStatusFlags int32",
+      "fields": {
+        "c": "CUfileDriverStatusFlags_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct",
+      "fields": {
+        "c": "CUfileDrvProps_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct, Fflags uint32",
+      "fields": {
+        "c": "CUfileDrvProps_t.fflags",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct, MaxBatchIoSize uint32",
+      "fields": {
+        "c": "CUfileDrvProps_t.max_batch_io_size",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct, MaxBatchIoTimeoutMsecs uint32",
+      "fields": {
+        "c": "CUfileDrvProps_t.max_batch_io_timeout_msecs",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct, MaxDeviceCacheSize uint32",
+      "fields": {
+        "c": "CUfileDrvProps_t.max_device_cache_size",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct, MaxDevicePinnedMemSize uint32",
+      "fields": {
+        "c": "CUfileDrvProps_t.max_device_pinned_mem_size",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct, Nvfs [4]uint64",
+      "fields": {
+        "c": "CUfileDrvProps_t.nvfs",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type DrvProps struct, PerBufferCacheSize uint32",
+      "fields": {
+        "c": "CUfileDrvProps_t.per_buffer_cache_size",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type ErrnoError struct",
+      "fields": {
+        "c": "go:ErrnoError"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type ErrnoError struct, Errno syscall.Errno",
+      "fields": {
+        "c": "go:ErrnoError.Errno"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type ErrnoError struct, Func string",
+      "fields": {
+        "c": "go:ErrnoError.Func"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Error struct",
+      "fields": {
+        "c": "CUfileError_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Error struct, CuErr CudaResult",
+      "fields": {
+        "c": "CUfileError_t.cu_err",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Error struct, Err OpError",
+      "fields": {
+        "c": "CUfileError_t.err",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type FeatureFlags int32",
+      "fields": {
+        "c": "CUfileFeatureFlags_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type FileHandleType int32",
+      "fields": {
+        "c": "CUfileFileHandleType",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Handle uintptr",
+      "fields": {
+        "c": "CUfileHandle_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOEvents struct",
+      "fields": {
+        "c": "CUfileIOEvents_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOEvents struct, Cookie uintptr",
+      "fields": {
+        "c": "CUfileIOEvents_t.cookie",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOEvents struct, Ret uint",
+      "fields": {
+        "c": "CUfileIOEvents_t.ret",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOEvents struct, Status Status",
+      "fields": {
+        "c": "CUfileIOEvents_t.status",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOParams struct",
+      "fields": {
+        "c": "CUfileIOParams_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOParams struct, Data [8]uint64",
+      "fields": {
+        "c": "go:IOParams.Data"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOVec struct",
+      "fields": {
+        "c": "CUfileIOVec_t",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOVec struct, Base uintptr",
+      "fields": {
+        "c": "CUfileIOVec_t.base",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type IOVec struct, Len uint",
+      "fields": {
+        "c": "CUfileIOVec_t.len",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryAttempt struct",
+      "fields": {
+        "c": "go:LibraryAttempt"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryAttempt struct, Err error",
+      "fields": {
+        "c": "go:LibraryAttempt.Err"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryAttempt struct, Name string",
+      "fields": {
+        "c": "go:LibraryAttempt.Name"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryConflictError struct",
+      "fields": {
+        "c": "go:LibraryConflictError"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryConflictError struct, Implicit bool",
+      "fields": {
+        "c": "go:LibraryConflictError.Implicit"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryConflictError struct, Loaded string",
+      "fields": {
+        "c": "go:LibraryConflictError.Loaded"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryConflictError struct, Requested string",
+      "fields": {
+        "c": "go:LibraryConflictError.Requested"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryError struct",
+      "fields": {
+        "c": "go:LibraryError"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryError struct, Attempts []LibraryAttempt",
+      "fields": {
+        "c": "go:LibraryError.Attempts"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryError struct, Env string",
+      "fields": {
+        "c": "go:LibraryError.Env"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryError struct, Hint string",
+      "fields": {
+        "c": "go:LibraryError.Hint"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryError struct, Library string",
+      "fields": {
+        "c": "go:LibraryError.Library"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type LibraryError struct, Path string",
+      "fields": {
+        "c": "go:LibraryError.Path"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type OpCounter struct",
+      "fields": {
+        "c": "CUfileOpCounter_t",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type OpCounter struct, Err uint64",
+      "fields": {
+        "c": "CUfileOpCounter_t.err",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type OpCounter struct, Ok uint64",
+      "fields": {
+        "c": "CUfileOpCounter_t.ok",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type OpError int32",
+      "fields": {
+        "c": "CUfileOpError",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Opcode int32",
+      "fields": {
+        "c": "CUfileOpcode_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type P2PFlags int32",
+      "fields": {
+        "c": "CUfileP2PFlags_t",
+        "platform": "linux-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct",
+      "fields": {
+        "c": "CUfilePerGpuStats_t",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NDrReads uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_dr_reads",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NDrWrites uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_dr_writes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NInlineRegions uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_inline_regions",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NMmap uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_mmap",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NMmapErr uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_mmap_err",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NMmapFree uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_mmap_free",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NMmapOk uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_mmap_ok",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NNvfsReads uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_nvfs_reads",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NNvfsWrites uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_nvfs_writes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NP2pReads uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_p2p_reads",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NP2pWrites uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_p2p_writes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NPosixReads uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_posix_reads",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NPosixWrites uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_posix_writes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NReadsErr uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_reads_err",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NSparseRegions uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_sparse_regions",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NTotalReads uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_total_reads",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NTotalWrites uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_total_writes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NUnalignedReads uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_unaligned_reads",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NUnalignedWrites uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_unaligned_writes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, NWritesErr uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.n_writes_err",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, ReadBwBytesPerSec uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.read_bw_bytes_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, ReadBytes uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.read_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, ReadDurationUs uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.read_duration_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, ReadUtilization uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.read_utilization",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, RegBytes uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.reg_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, Uuid [16]byte",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.uuid",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, WriteBwBytesPerSec uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.write_bw_bytes_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, WriteDurationUs uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.write_duration_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, WriteUtilization uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.write_utilization",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type PerGpuStats struct, WritesBytes uint64",
+      "fields": {
+        "c": "CUfilePerGpuStats_t.writes_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct",
+      "fields": {
+        "c": "CUfileStatsLevel1_t",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchAioSubmitOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_aio_submit_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchCancelOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_cancel_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchCompleteOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_complete_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchCompleteOpsPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_complete_ops_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchCompletionLatAvgUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_completion_lat_avg_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchCompletionLatSumUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_completion_lat_sum_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchDestroyOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_destroy_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchEnqueuedOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_enqueued_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchIouringSubmitOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_iouring_submit_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchMixedIoSubmitOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_mixed_io_submit_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchNvfsSubmitOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_nvfs_submit_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchP2pSubmitOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_p2p_submit_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchPosixEnqueuedOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_posix_enqueued_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchPosixProcessedOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_posix_processed_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchProcessedOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_processed_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchReadBwBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_read_bw_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchReadBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_read_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchSetupOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_setup_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchSubmitLatAvgUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_submit_lat_avg_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchSubmitLatSumUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_submit_lat_sum_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchSubmitOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_submit_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchSubmitOpsPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_submit_ops_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchTotalSubmitOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_total_submit_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchWriteBwBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_write_bw_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BatchWriteBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.batch_write_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BufDeregisterOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.buf_deregister_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, BufRegisterOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.buf_register_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, HdlDeregisterOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.hdl_deregister_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, HdlRegisterOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.hdl_register_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, LastBatchReadBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.last_batch_read_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, LastBatchWriteBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.last_batch_write_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadBwBytesPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.read_bw_bytes_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.read_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadLatAvgUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.read_lat_avg_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadLatSumUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.read_lat_sum_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.read_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadOpsPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.read_ops_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadvBwBytesPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.readv_bw_bytes_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadvBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.readv_bytes",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadvLatAvgUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.readv_lat_avg_us",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadvLatSumUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.readv_lat_sum_us",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadvOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.readv_ops",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, ReadvOpsPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.readv_ops_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WriteBwBytesPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.write_bw_bytes_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WriteBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.write_bytes",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WriteLatAvgUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.write_lat_avg_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WriteLatSumUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.write_lat_sum_us",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WriteOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.write_ops",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WriteOpsPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.write_ops_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WritevBwBytesPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.writev_bw_bytes_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WritevBytes uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.writev_bytes",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WritevLatAvgUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.writev_lat_avg_us",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WritevLatSumUs uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.writev_lat_sum_us",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WritevOps OpCounter",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.writev_ops",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel1 struct, WritevOpsPerSec uint64",
+      "fields": {
+        "c": "CUfileStatsLevel1_t.writev_ops_per_sec",
+        "platform": "linux-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel2 struct",
+      "fields": {
+        "c": "CUfileStatsLevel2_t",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel2 struct, Basic StatsLevel1",
+      "fields": {
+        "c": "CUfileStatsLevel2_t.basic",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel2 struct, ReadSizeKbHist [32]uint64",
+      "fields": {
+        "c": "CUfileStatsLevel2_t.read_size_kb_hist",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel2 struct, WriteSizeKbHist [32]uint64",
+      "fields": {
+        "c": "CUfileStatsLevel2_t.write_size_kb_hist",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel3 struct",
+      "fields": {
+        "c": "CUfileStatsLevel3_t",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel3 struct, Detailed StatsLevel2",
+      "fields": {
+        "c": "CUfileStatsLevel3_t.detailed",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel3 struct, NumGpus uint32",
+      "fields": {
+        "c": "CUfileStatsLevel3_t.num_gpus",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type StatsLevel3 struct, PerGpuStats [16]PerGpuStats",
+      "fields": {
+        "c": "CUfileStatsLevel3_t.per_gpu_stats",
+        "platform": "linux-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Status int32",
+      "fields": {
+        "c": "CUfileStatus_t",
+        "platform": "linux-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type SymbolError struct",
+      "fields": {
+        "c": "go:SymbolError"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type SymbolError struct, Err error",
+      "fields": {
+        "c": "go:SymbolError.Err"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type SymbolError struct, Symbol string",
+      "fields": {
+        "c": "go:SymbolError.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Timespec struct",
+      "fields": {
+        "c": "go:Timespec"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Timespec struct, Nsec int64",
+      "fields": {
+        "c": "go:Timespec.Nsec"
+      }
+    },
+    {
+      "declaration": "pkg cufile, type Timespec struct, Sec int64",
+      "fields": {
+        "c": "go:Timespec.Sec"
+      }
+    }
+  ]
+}

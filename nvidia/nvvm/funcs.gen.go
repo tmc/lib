@@ -462,6 +462,8 @@ var slotIRVersion outSlot[struct {
 //
 // The valid arch strings are the ones supported by [Program.Compile].
 //
+// Requires CUDA 13.1 or later; see [HasLLVMVersion].
+//
 //   - arch (in): Architecture string
 //
 // Wraps nvvmLLVMVersion.

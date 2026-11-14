@@ -6,6 +6,8 @@ package nvml
 //
 // For Maxwell or newer fully supported devices.
 //
+// Requires CUDA 12.6 (driver r560) or later; see [HasVgpuTypeGetBAR1Info].
+//
 //   - bar1Info: Pointer to the vGPU type BAR1 information structure [VgpuTypeBar1Info]
 //
 // Errors:
@@ -81,6 +83,8 @@ func (v VgpuTypeId) DeviceID(deviceID *uint64, subsystemID *uint64) error {
 
 // FbReservation retrieves the static framebuffer reservation of the vGPU type in bytes.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasVgpuTypeGetFbReservation].
+//
 //   - fbReservation: Reference to return the framebuffer reservation
 //
 // Errors:
@@ -153,6 +157,8 @@ func (v VgpuTypeId) GpuInstanceProfileId() (uint32, error) {
 }
 
 // GspHeapSize retrieves the static GSP heap size of the vGPU type in bytes.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasVgpuTypeGetGspHeapSize].
 //
 //   - gspHeapSize: Reference to return the GSP heap size value
 //

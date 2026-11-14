@@ -1,29 +1,505 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": "github.com/tmc/libgen/cmd/nvrtc-survey",
-  "upstream_version": "unrecorded",
-  "version_source": "unrecorded",
+  "upstream_version": "13.5",
+  "version_source": "explicit generator flag; not independently verified",
   "cwd": ".",
   "argv": [
     "nvrtc-survey",
     "-header",
     "nvrtc.h",
     "-headers-dir",
-    "cuda-headers",
+    "${HEADERS_REPO}",
+    "-availability-history",
+    "nvrtc-macos.json",
+    "-availability-supplements",
+    "nvrtc-supplements.json",
     "-docs-dir",
     "docs",
+    "-upstream-version",
+    "13.5",
     "-output",
     "${OUTPUT_DIR}"
   ],
   "inputs": [
     {
-      "path": "nvrtc.h",
+      "path": "nvrtc/nvrtc.h",
       "sha256": "d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.2/history-source.json",
+      "sha256": "0b1df67dd3d1e67071d06a9046459068ef8e3efb28040f2e7a10a044666c8214"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.2/include/nvrtc.h",
+      "sha256": "16da88110bccc18283eeb7a2834a059b3656744082469a50b300e5db98c43739"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.3/history-source.json",
+      "sha256": "72d289c911dc01175da01371dfe1aeb36ed7471c7f1e64e3c0347d3ed50b13b8"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.3/include/nvrtc.h",
+      "sha256": "bf056f874d596a1105b458fad6439cb3cb7380f5ecf3d55885f1ecd727a880ee"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.4/history-source.json",
+      "sha256": "15c43cb4b2c4301922f5e875695859e1a89758e2673d73c0a64149527ebfca81"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.4/include/nvrtc.h",
+      "sha256": "2b75fd8b5e1caf1c5405501d5f2345216d0155851dc53a8ce937ce7df0d72fb5"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.5/history-source.json",
+      "sha256": "a623a34a247164f30df78813ccac35fdef014b4156c4590e04eaa72623412d1a"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.5/include/nvrtc.h",
+      "sha256": "2b75fd8b5e1caf1c5405501d5f2345216d0155851dc53a8ce937ce7df0d72fb5"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.6/history-source.json",
+      "sha256": "cb01e88104159089a2d64cfc7011e75e0e0efb5bb605e9a9484adcda383f75a2"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.6/include/nvrtc.h",
+      "sha256": "23b7aab548a1ae3d6f56d645f6e177174cedc5e5c71a698ebb30505344a47eb2"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.8/history-source.json",
+      "sha256": "c9d80ad8f52010e2f9ece4f3f569aabc3c960d77858ac1c0db9e026238685f31"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.8/include/nvrtc.h",
+      "sha256": "07389d2cf314fe749050767641a868f9514ee41c759048288c531e24f778504e"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.9/history-source.json",
+      "sha256": "e8bf071164f9aaf6b34c7854d8a1d0c7616e8bdefce937a222cfe04da8f86871"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-12.9/include/nvrtc.h",
+      "sha256": "8bb76fd77dd057d36576d6e91123412b3c44d5bba355d1e4f298906b193ea1be"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.0/history-source.json",
+      "sha256": "2e78bb33f6b9b8b0658279f85ffb5d17d418bfd477641c121fa0c1e9451f70e3"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.0/include/nvrtc.h",
+      "sha256": "9e4415b5ff5a2c58ec2b1a02eefcc743187c94ce48b00743c68092efe8c0f86e"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.1/history-source.json",
+      "sha256": "29097d13c4e58d577fb15f39a319b5e2d09d8e320f13ef68776c4f202c4c08bf"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.1/include/nvrtc.h",
+      "sha256": "c106a0ed8f2df2d4d3b759f07ed432b78a9ad1f8a97dc441f85126058f4975fa"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.2/history-source.json",
+      "sha256": "b90ad5ae6c0fb5ece33975d99ae41a0db93d0aaa9cfd8a9aeab6d02bf9833fcd"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.2/include/nvrtc.h",
+      "sha256": "7c84d86fdcb50843da7d1f6f95b805a9d6d5a388164f13b8672e3f25c0c111f4"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.3/history-source.json",
+      "sha256": "7b604d86ba783dcbe784d0a5c129cd8a8d75c8744ea5b095d756854c1ca38488"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.3/include/nvrtc.h",
+      "sha256": "8d0373dc86a2c68528ddd13247204c82df670636383a0fe7f31b791195181f9d"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.4/history-source.json",
+      "sha256": "4ade1222f7a3b7afea82d968f78c05cfad492078fb1e924a2d5514ffb4786db5"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.4/include/nvrtc.h",
+      "sha256": "0b8cbeb0b5a6ec2c835b03b4b6c8b8e9e8eae4f1cd95a1a652e6fc5cb1b3efed"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.5/history-source.json",
+      "sha256": "1133684583c1787a5ed1d69640b25064f47e239f6455398eb941597d531d8653"
+    },
+    {
+      "path": "pinned/nvrtc/cuda-13.5/include/nvrtc.h",
+      "sha256": "d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"
+    },
+    {
+      "path": "profiles/availability-history/nvrtc-macos.json",
+      "sha256": "7d0f29a057d0be09aac54f703adfe82ebc16c59ef3a7fafaa12112f1051fed0e"
+    },
+    {
+      "path": "profiles/availability-history/nvrtc-supplements.json",
+      "sha256": "5ad5965a5e90e4f243606a29a5abf89c461d3e231a1c5fbfc83364ac8f71ee8a"
+    },
+    {
+      "path": "profiles/availability-supplements/12.0.0-nvrtc.html",
+      "sha256": "a5981e7e2a8a8addda52d7f5c1c28aad4c9e0c1118a70fc8f403e5ce8a0f4a55"
+    },
+    {
+      "path": "profiles/availability-supplements/cuda-13.3-release-notes.html",
+      "sha256": "7e305d0e0a492e989325310fde1a6edbfd773e7799d66dc7a5bd44d4f65d0ace"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
     }
   ],
-  "source_hash": "3f7d28e8dc7d3c83ba3aa4a1784055eaee49dabe9bbc5118e663d836c4411da4",
+  "external_inputs": [
+    {
+      "path": "external/052a6dbbec8e30623c2d33dd373992f6c5d0c57c57ed4949d2b48c4ab0976487/_pid_t.h",
+      "sha256": "052a6dbbec8e30623c2d33dd373992f6c5d0c57c57ed4949d2b48c4ab0976487"
+    },
+    {
+      "path": "external/09b1798034cf3b5217df3e415d6053df9c2e16b858036fc11888e63f4493f53f/signal.h",
+      "sha256": "09b1798034cf3b5217df3e415d6053df9c2e16b858036fc11888e63f4493f53f"
+    },
+    {
+      "path": "external/0a5c0353c8410f5e502db7971d987ac83a9ec3148905f10984c78152f541de68/_uint8_t.h",
+      "sha256": "0a5c0353c8410f5e502db7971d987ac83a9ec3148905f10984c78152f541de68"
+    },
+    {
+      "path": "external/0b154b16a3945edff78f00321d90a662d522e197c08e7de3b68f0ea44ae0d042/_uintmax_t.h",
+      "sha256": "0b154b16a3945edff78f00321d90a662d522e197c08e7de3b68f0ea44ae0d042"
+    },
+    {
+      "path": "external/17b8b91c92c4929111a4e854a38a04c3d07fe0da2a31f3692e1407db6a69de63/_ct_rune_t.h",
+      "sha256": "17b8b91c92c4929111a4e854a38a04c3d07fe0da2a31f3692e1407db6a69de63"
+    },
+    {
+      "path": "external/17eb7d38845502ce04aac3ab709dffeb4ec253781051b5d7894703e9786730de/_endian.h",
+      "sha256": "17eb7d38845502ce04aac3ab709dffeb4ec253781051b5d7894703e9786730de"
+    },
+    {
+      "path": "external/196cba7a865c086bba457758d3b2605a4c1299c54a758366b7d420a585895f1d/_u_int32_t.h",
+      "sha256": "196cba7a865c086bba457758d3b2605a4c1299c54a758366b7d420a585895f1d"
+    },
+    {
+      "path": "external/215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115/_intmax_t.h",
+      "sha256": "215f90a4efdca4991735be55a1ff701964dde07d8b4a8382ec8ed41ecbf5f115"
+    },
+    {
+      "path": "external/2ba48edd8a9a0445a2a642b4c2cb73cc14f2fb32208ea43ef29c496f7b01d0ba/_stdlib.h",
+      "sha256": "2ba48edd8a9a0445a2a642b4c2cb73cc14f2fb32208ea43ef29c496f7b01d0ba"
+    },
+    {
+      "path": "external/2bc87d34186fe6524fe89fa1e2d878462c6688134d03880b8bfa1486db297687/_sigaltstack.h",
+      "sha256": "2bc87d34186fe6524fe89fa1e2d878462c6688134d03880b8bfa1486db297687"
+    },
+    {
+      "path": "external/30e201a2bf77b2b09163250db64760f303903590904a3daabd9b96cbcba19b7e/_structs.h",
+      "sha256": "30e201a2bf77b2b09163250db64760f303903590904a3daabd9b96cbcba19b7e"
+    },
+    {
+      "path": "external/319fbc4555c1d39c95d8a5e3034956bfe8e0e1bd9142df95ab71ad3ac8bb1f54/signal.h",
+      "sha256": "319fbc4555c1d39c95d8a5e3034956bfe8e0e1bd9142df95ab71ad3ac8bb1f54"
+    },
+    {
+      "path": "external/36cd7e6c6ce34e125b4c52f005262d38eba8ef8486c7cac7adedcc5d37cc3b49/_rune_t.h",
+      "sha256": "36cd7e6c6ce34e125b4c52f005262d38eba8ef8486c7cac7adedcc5d37cc3b49"
+    },
+    {
+      "path": "external/37f9e1c8599a729e605477a5b6a77cea727fa66816e4585d0dd32e3ba377f450/endian.h",
+      "sha256": "37f9e1c8599a729e605477a5b6a77cea727fa66816e4585d0dd32e3ba377f450"
+    },
+    {
+      "path": "external/3d9f049f5fac54421170fa34a845b244dce7b83a3c68ddd589909df759854700/_bounds.h",
+      "sha256": "3d9f049f5fac54421170fa34a845b244dce7b83a3c68ddd589909df759854700"
+    },
+    {
+      "path": "external/3e021525d2a711070e9c78ea2791e020ef6105c51121d8496d617f89a83d2f92/_null.h",
+      "sha256": "3e021525d2a711070e9c78ea2791e020ef6105c51121d8496d617f89a83d2f92"
+    },
+    {
+      "path": "external/3e1bcf6c23ad00e0fe2b5a4683e687299baf51cf26b0a4ebc73db6140378acc2/_size_t.h",
+      "sha256": "3e1bcf6c23ad00e0fe2b5a4683e687299baf51cf26b0a4ebc73db6140378acc2"
+    },
+    {
+      "path": "external/410350f04225bf139bd89f1a99418a55734e4ab2101bb93dc301f790a130f59c/_structs.h",
+      "sha256": "410350f04225bf139bd89f1a99418a55734e4ab2101bb93dc301f790a130f59c"
+    },
+    {
+      "path": "external/452bff9ae32655a49b65802e29b21c67a546be1446553f908ef9850a694746bd/_posix_availability.h",
+      "sha256": "452bff9ae32655a49b65802e29b21c67a546be1446553f908ef9850a694746bd"
+    },
+    {
+      "path": "external/488530aceccfa1f364f2850a5f2956e22436db8b12b33d2a41567c4ac9d60788/_endian.h",
+      "sha256": "488530aceccfa1f364f2850a5f2956e22436db8b12b33d2a41567c4ac9d60788"
+    },
+    {
+      "path": "external/4ba3d19759544b9f7bf424d2a16a518ff586e31ed968d525440e678cfbb07a5d/_dev_t.h",
+      "sha256": "4ba3d19759544b9f7bf424d2a16a518ff586e31ed968d525440e678cfbb07a5d"
+    },
+    {
+      "path": "external/4c15ffce0467946a20beaa2eb25eba2cbe1788c620aaeb2516c39436a88fe276/AvailabilityInternalLegacy.h",
+      "sha256": "4c15ffce0467946a20beaa2eb25eba2cbe1788c620aaeb2516c39436a88fe276"
+    },
+    {
+      "path": "external/4f0bde85f9a41cc7d30fff22ebd7e8f4eb206a55a926eda012a2e7481e3524fa/_types.h",
+      "sha256": "4f0bde85f9a41cc7d30fff22ebd7e8f4eb206a55a926eda012a2e7481e3524fa"
+    },
+    {
+      "path": "external/4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a/_symbol_aliasing.h",
+      "sha256": "4f4d5078589b64b735007e08840b4c4c487219ff543d2022c69f5e9ec25c3b9a"
+    },
+    {
+      "path": "external/532c4b0f11274f6b10875db65e154e6cedaa20fdd189f5f40a8780c9a4c39449/_types.h",
+      "sha256": "532c4b0f11274f6b10875db65e154e6cedaa20fdd189f5f40a8780c9a4c39449"
+    },
+    {
+      "path": "external/5e956d0cffbf6d069d2cc9cee52686e1e7b73e3e2939cfb3fd3a7ca096bd8980/alloca.h",
+      "sha256": "5e956d0cffbf6d069d2cc9cee52686e1e7b73e3e2939cfb3fd3a7ca096bd8980"
+    },
+    {
+      "path": "external/607f6beede0251eb801e763493df26fd45d46eb951e4ff9cac17f1ac951b8cc0/_int8_t.h",
+      "sha256": "607f6beede0251eb801e763493df26fd45d46eb951e4ff9cac17f1ac951b8cc0"
+    },
+    {
+      "path": "external/60bd5d1363d89d52e5cfc95b83a35d392a8315835f9d60089d4e05b8f4d1cc68/endian.h",
+      "sha256": "60bd5d1363d89d52e5cfc95b83a35d392a8315835f9d60089d4e05b8f4d1cc68"
+    },
+    {
+      "path": "external/6af56aec1a82613dbd54b09d95eaf96fa7b9443a4cf4c7e9ba689f6de6047186/_mcontext.h",
+      "sha256": "6af56aec1a82613dbd54b09d95eaf96fa7b9443a4cf4c7e9ba689f6de6047186"
+    },
+    {
+      "path": "external/6dbadbee42ea5232d72416dd7f2d3e7c5de5b2015a395375aa06d7b966328738/AvailabilityVersions.h",
+      "sha256": "6dbadbee42ea5232d72416dd7f2d3e7c5de5b2015a395375aa06d7b966328738"
+    },
+    {
+      "path": "external/741433612525badf767d48b1924d4c7ba564ccc5c1bab5cb7045c238850fa86b/_pthread_types.h",
+      "sha256": "741433612525badf767d48b1924d4c7ba564ccc5c1bab5cb7045c238850fa86b"
+    },
+    {
+      "path": "external/7505dbbdf3ecca2b8e585871ad81c0e67a3cb63c97c47abe73fe262e071a3ebb/_u_int8_t.h",
+      "sha256": "7505dbbdf3ecca2b8e585871ad81c0e67a3cb63c97c47abe73fe262e071a3ebb"
+    },
+    {
+      "path": "external/76e7c59451d996fe674a6fc7e518366609a95875c9b9aec9fd590a3ac138dddd/types.h",
+      "sha256": "76e7c59451d996fe674a6fc7e518366609a95875c9b9aec9fd590a3ac138dddd"
+    },
+    {
+      "path": "external/77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281/_int32_t.h",
+      "sha256": "77127195e57f1690402377ddd72e3dcda684ddf591346f08ef4772dddcbbc281"
+    },
+    {
+      "path": "external/7995a2df951dd1fdbd9fd4ec38900b79ef1797655ff239728fdbac56bb9bd7ff/stdlib.h",
+      "sha256": "7995a2df951dd1fdbd9fd4ec38900b79ef1797655ff239728fdbac56bb9bd7ff"
+    },
+    {
+      "path": "external/7c4261bde41387fc23aefe5dee1e6298ae6b6f5592bca51947fdd9736e0640a6/_mode_t.h",
+      "sha256": "7c4261bde41387fc23aefe5dee1e6298ae6b6f5592bca51947fdd9736e0640a6"
+    },
+    {
+      "path": "external/7c686aa04afa38a20a0163eccca9941aeb8328779884c2603d8a9a773896a677/_OSByteOrder.h",
+      "sha256": "7c686aa04afa38a20a0163eccca9941aeb8328779884c2603d8a9a773896a677"
+    },
+    {
+      "path": "external/7d16930e6b75f11ba203238faa5580d31d48fcd4230f2b3f604aaa5fd7e86b58/resource.h",
+      "sha256": "7d16930e6b75f11ba203238faa5580d31d48fcd4230f2b3f604aaa5fd7e86b58"
+    },
+    {
+      "path": "external/8161a109696d0e1111daa2f04b71e385d2510d2e83c47b8ce4d0a20b809085d0/AvailabilityInternal.h",
+      "sha256": "8161a109696d0e1111daa2f04b71e385d2510d2e83c47b8ce4d0a20b809085d0"
+    },
+    {
+      "path": "external/863c4f07045775002b63b7e616742d9f746e4a02da4441442d8fe1138bbd0ff9/_types.h",
+      "sha256": "863c4f07045775002b63b7e616742d9f746e4a02da4441442d8fe1138bbd0ff9"
+    },
+    {
+      "path": "external/8697850f0ec13e9082081e9b8dda8f94053970f3546e4a8d42738b16400eac91/__endian.h",
+      "sha256": "8697850f0ec13e9082081e9b8dda8f94053970f3546e4a8d42738b16400eac91"
+    },
+    {
+      "path": "external/951131475ec815813c8ff40d5e875029cd968334fd3a42d5a65fbe7851d1718c/_uint32_t.h",
+      "sha256": "951131475ec815813c8ff40d5e875029cd968334fd3a42d5a65fbe7851d1718c"
+    },
+    {
+      "path": "external/987973d4e4f0c84a929fb1288755637453d88bf1410b778f81b2550ea4ad211c/_pthread_attr_t.h",
+      "sha256": "987973d4e4f0c84a929fb1288755637453d88bf1410b778f81b2550ea4ad211c"
+    },
+    {
+      "path": "external/9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c/stdint.h",
+      "sha256": "9d070aad02d9f2ba1f2248d093b4194b62cf8d363778c737d1110f4736e5ed3c"
+    },
+    {
+      "path": "external/9d3425653d2a1623d785dee4601c3c00e05f4797d7e840b00f17d529f8c6c51e/_mcontext.h",
+      "sha256": "9d3425653d2a1623d785dee4601c3c00e05f4797d7e840b00f17d529f8c6c51e"
+    },
+    {
+      "path": "external/9dabbd8280c28416a5ba115355678d2540588df1a7251bd9b4a13e30c309a71b/_u_int16_t.h",
+      "sha256": "9dabbd8280c28416a5ba115355678d2540588df1a7251bd9b4a13e30c309a71b"
+    },
+    {
+      "path": "external/a2427b34e5e83996bd28d83cec920cf3b82a366af90e767234557bd11fa33a18/_int64_t.h",
+      "sha256": "a2427b34e5e83996bd28d83cec920cf3b82a366af90e767234557bd11fa33a18"
+    },
+    {
+      "path": "external/a5692cddb9c42d1b55ebcd6fa445b212c4b0c46db4583aaf3293ed6386d3d0d6/_uint64_t.h",
+      "sha256": "a5692cddb9c42d1b55ebcd6fa445b212c4b0c46db4583aaf3293ed6386d3d0d6"
+    },
+    {
+      "path": "external/ac1a889ee7e6f3025e01be9981d26751489b9e63e926035201cae07ab9e6576f/cdefs.h",
+      "sha256": "ac1a889ee7e6f3025e01be9981d26751489b9e63e926035201cae07ab9e6576f"
+    },
+    {
+      "path": "external/ac60d1e96ac17d789d1879b968d391dfbfa222f12213ba95f14592453eebe338/ptrcheck.h",
+      "sha256": "ac60d1e96ac17d789d1879b968d391dfbfa222f12213ba95f14592453eebe338"
+    },
+    {
+      "path": "external/ad37627745fd324a640fa93c5f9909250c036d577457090a1e72ee939cd7fc7b/_abort.h",
+      "sha256": "ad37627745fd324a640fa93c5f9909250c036d577457090a1e72ee939cd7fc7b"
+    },
+    {
+      "path": "external/adf29323b0ecb87cbc43ac3ff25c096de7a214ceb90007c2828616151c66ad37/_uint16_t.h",
+      "sha256": "adf29323b0ecb87cbc43ac3ff25c096de7a214ceb90007c2828616151c66ad37"
+    },
+    {
+      "path": "external/b2a7ba9b9b2d357d75e59114874658f893b23ea6d1357815b027d8189075daba/_intptr_t.h",
+      "sha256": "b2a7ba9b9b2d357d75e59114874658f893b23ea6d1357815b027d8189075daba"
+    },
+    {
+      "path": "external/b77f7dd6f592eba8b0d51c15c7b975472fdad50c12ea296f74f062cbf98dcbf7/wait.h",
+      "sha256": "b77f7dd6f592eba8b0d51c15c7b975472fdad50c12ea296f74f062cbf98dcbf7"
+    },
+    {
+      "path": "external/b9eccd5a3feb3a62e22e42936656c8822e7e3e8708d759b1512deee05f682f0d/types.h",
+      "sha256": "b9eccd5a3feb3a62e22e42936656c8822e7e3e8708d759b1512deee05f682f0d"
+    },
+    {
+      "path": "external/ca53f7051fd1d227700561e3748fa8080052ba46e65cd2ad6ea65aeaca42fe6e/_malloc.h",
+      "sha256": "ca53f7051fd1d227700561e3748fa8080052ba46e65cd2ad6ea65aeaca42fe6e"
+    },
+    {
+      "path": "external/d06817cfa17ae797b8ed1be7799ce8be1e3dac5362db10e2035975dd7142a198/_malloc_type.h",
+      "sha256": "d06817cfa17ae797b8ed1be7799ce8be1e3dac5362db10e2035975dd7142a198"
+    },
+    {
+      "path": "external/d096eee54a5acc2c3cd5cf71256d69198ada8f8d82cdb0a717bc8ed65650ad93/_u_int64_t.h",
+      "sha256": "d096eee54a5acc2c3cd5cf71256d69198ada8f8d82cdb0a717bc8ed65650ad93"
+    },
+    {
+      "path": "external/d2140a65a17943a857381757c0b73a920f35ade41dc9809437c168be457c276a/_uid_t.h",
+      "sha256": "d2140a65a17943a857381757c0b73a920f35ade41dc9809437c168be457c276a"
+    },
+    {
+      "path": "external/d39d74d343b5f3dc147525c5f4ba99c1ae9133bccc57eb6205a74d0ba99d92cb/Availability.h",
+      "sha256": "d39d74d343b5f3dc147525c5f4ba99c1ae9133bccc57eb6205a74d0ba99d92cb"
+    },
+    {
+      "path": "external/d3c4e809117b24467e9313cc348c0495aad8780cea6bf58177743b9be09c3591/_ptrcheck.h",
+      "sha256": "d3c4e809117b24467e9313cc348c0495aad8780cea6bf58177743b9be09c3591"
+    },
+    {
+      "path": "external/d67fecbd5fba1fc876b41b0a69ff080e3d47c9884f3ea4012f8a334ffda62681/_ucontext.h",
+      "sha256": "d67fecbd5fba1fc876b41b0a69ff080e3d47c9884f3ea4012f8a334ffda62681"
+    },
+    {
+      "path": "external/de0bc923b92bd88f3bd8bcd38b20f8123277732d7d3309cb2a5bdc60bb4dd8c6/signal.h",
+      "sha256": "de0bc923b92bd88f3bd8bcd38b20f8123277732d7d3309cb2a5bdc60bb4dd8c6"
+    },
+    {
+      "path": "external/df99c73ecdbde1fcb3a4a22169871e036240452472b8ea70f287456d42593972/_sigset_t.h",
+      "sha256": "df99c73ecdbde1fcb3a4a22169871e036240452472b8ea70f287456d42593972"
+    },
+    {
+      "path": "external/e40d40ad59c6dc98577b2c7cfdba1121ebfee17b29e093cbd10b7936df496d8e/_int16_t.h",
+      "sha256": "e40d40ad59c6dc98577b2c7cfdba1121ebfee17b29e093cbd10b7936df496d8e"
+    },
+    {
+      "path": "external/efd9793f56c08917cf1ddf5108b78240ede88a5bbc8977d6fdaf1684b6b01c1c/appleapiopts.h",
+      "sha256": "efd9793f56c08917cf1ddf5108b78240ede88a5bbc8977d6fdaf1684b6b01c1c"
+    },
+    {
+      "path": "external/f0c3da0beecb5feb19ddede0ea9d5fbb9274e7b1de1b7cb91f64196ac1395008/_wchar_t.h",
+      "sha256": "f0c3da0beecb5feb19ddede0ea9d5fbb9274e7b1de1b7cb91f64196ac1395008"
+    },
+    {
+      "path": "external/f0febaef6f9ec75339ebdd896dab2a6d1a1934628d76098f165f1db1b4b74c14/_OSByteOrder.h",
+      "sha256": "f0febaef6f9ec75339ebdd896dab2a6d1a1934628d76098f165f1db1b4b74c14"
+    },
+    {
+      "path": "external/f27264f8fdec9f164b4fc2b556f666ed7c5c0e5b88fd9f23db0b731ffa6cf864/_types.h",
+      "sha256": "f27264f8fdec9f164b4fc2b556f666ed7c5c0e5b88fd9f23db0b731ffa6cf864"
+    },
+    {
+      "path": "external/f435cf25e4f06dace9c1884c066392bafd204c6d71f16696e71acde5912bc81f/_uintptr_t.h",
+      "sha256": "f435cf25e4f06dace9c1884c066392bafd204c6d71f16696e71acde5912bc81f"
+    },
+    {
+      "path": "external/f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f/stdint.h",
+      "sha256": "f43783466c93f77a6464274ebf18f9e4cc46f0d90770ddee2993c6cf39f7514f"
+    },
+    {
+      "path": "external/f723018fec267200e915777897515b5d7ed20901bcb294873f94b1d835f9ae45/_timeval.h",
+      "sha256": "f723018fec267200e915777897515b5d7ed20901bcb294873f94b1d835f9ae45"
+    },
+    {
+      "path": "external/fb7255c9872e2a805c206796326e21d47146e22c93c09752126d7166bdaba5e5/_id_t.h",
+      "sha256": "fb7255c9872e2a805c206796326e21d47146e22c93c09752126d7166bdaba5e5"
+    },
+    {
+      "path": "external/fcb57b694d555b2a8646e35bc68cc6864deecbc8d5528cd40bf764b1ff14d3fd/_endian.h",
+      "sha256": "fcb57b694d555b2a8646e35bc68cc6864deecbc8d5528cd40bf764b1ff14d3fd"
+    }
+  ],
+  "source_hash": "89e1ab9a062ed5920a87e5bb587bc3c5955dc4238740d1a7f6b32aa950314ecd",
   "limitations": [
-    "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
+    "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
     "cwd is recorded as . to avoid embedding the generator host path."
   ]

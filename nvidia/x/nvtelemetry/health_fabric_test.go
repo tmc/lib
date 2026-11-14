@@ -16,7 +16,7 @@ type fixtureFabric struct {
 }
 
 func (d *fixtureFabric) UUID() (string, error) { return d.uuid, nil }
-func (d *fixtureFabric) GpuFabricInfoV(p *nvml.GpuFabricInfoV) error {
+func (d *fixtureFabric) GpuFabricInfoVWithV3Buffer(p *nvml.GpuFabricInfoV) error {
 	p.State = nvml.GpuFabricState(3)
 	p.HealthMask = 0x1234
 	p.HealthSummary = 2

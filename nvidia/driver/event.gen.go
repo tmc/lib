@@ -72,7 +72,9 @@ func (e Event) ElapsedTime(hEnd Event) (float32, error) {
 //   - [ErrNotReady]
 //   - [ErrUnknown]
 //
-// Wraps cuEventElapsedTime.
+// Wraps cuEventElapsedTime_v1, bound as cuEventElapsedTime.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
 func (e Event) ElapsedTimeV1(hEnd Event) (float32, error) {
 	return eventElapsedTimeV1(e, hEnd)
 }
@@ -84,6 +86,8 @@ func (e Event) ElapsedTimeV1(hEnd Event) (float32, error) {
 // If [Event.Record] has not been called on either event then [ErrInvalidHandle] is returned. If [Event.Record] has been called on both events but one or both of them has not yet been completed (that is, [Event.Query] would return [ErrNotReady] on at least one of the events), [ErrNotReady] is returned. If either event was created with the [EventDisableTiming] flag, then this function will return [ErrInvalidHandle].
 //
 // See also: [NewEvent], [Event.Record], [Event.Query], [Event.Synchronize], [Event.Close], cudaEventElapsedTime
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasEventElapsedTimeV2].
 //
 //   - hEnd: Ending event
 //

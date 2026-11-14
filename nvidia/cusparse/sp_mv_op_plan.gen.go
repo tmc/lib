@@ -56,6 +56,8 @@ package cusparse
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.1 or later; see [HasSpMVOpDestroyPlan].
+//
 // Wraps cusparseSpMVOpDestroyPlan, bound as cusparseSpMVOp_destroyPlan.
 func (s SpMVOpPlan) MVOpDestroyPlan() error {
 	return spMVOpDestroyPlan(s)

@@ -4,6 +4,8 @@ package driver
 
 // Close unregisters a log message callback.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasLogsUnregisterCallback].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //

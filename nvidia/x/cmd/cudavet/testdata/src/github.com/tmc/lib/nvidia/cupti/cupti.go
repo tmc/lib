@@ -5,9 +5,9 @@ import "github.com/tmc/lib/nvidia/driver"
 
 type EventGroup uintptr
 
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupCreate.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func NewEventGroup(context driver.Context, flags uint32) (EventGroup, error) { return 0, nil }
 
 type RangeProfilerEnableParams struct{}

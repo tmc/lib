@@ -1026,20 +1026,40 @@ func fnspMVOp(a0 Handle, a1 SpMVOpPlan, a2 unsafe.Pointer, a3 unsafe.Pointer, a4
 	return Result(r1)
 }
 
-// fnspMVOpBufferSize calls cusparseSpMVOp_bufferSize.
+// fnspMVOpBufferSize calls cusparseSpMVOp_bufferSize, or cusparseSpMVOp_bufferSize when spMVOpEpoch == 1 is set.
 func fnspMVOpBufferSize(a0 Handle, a1 Operation, a2 ConstSpMatDescr, a3 ConstDnVecDescr, a4 DnVecDescr, a5 DnVecDescr, a6 DataType, a7 SpMVOpAlg, a8 *uint) Result {
+	if !(spMVOpEpoch != 0) {
+		return ErrNotSupported
+	}
+	if spMVOpEpoch == 1 {
+		if a7 != 0 {
+			return ErrNotSupported
+		}
+		r1, _ := ffiCallWidths8(symspMVOpBufferSize, 0, 0x300c, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(a4), uintptr(a5), uintptr(a6), uintptr(unsafe.Pointer(a8)))
+		return Result(r1)
+	}
 	r1, _ := ffiCallWidths9(symspMVOpBufferSize, 0, 0xf00c, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3), uintptr(a4), uintptr(a5), uintptr(a6), uintptr(a7), uintptr(unsafe.Pointer(a8)))
 	return Result(r1)
 }
 
-// fnspMVOpCreateDescr calls cusparseSpMVOp_createDescr.
+// fnspMVOpCreateDescr calls cusparseSpMVOp_createDescr, or cusparseSpMVOp_createDescr when spMVOpEpoch == 1 is set.
 func fnspMVOpCreateDescr(a0 Handle, a1 *SpMVOpDescr, a2 Operation, a3 ConstSpMatDescr, a4 ConstDnVecDescr, a5 DnVecDescr, a6 DnVecDescr, a7 DataType, a8 SpMVOpAlg, a9 uintptr) Result {
+	if !(spMVOpEpoch != 0) {
+		return ErrNotSupported
+	}
+	if spMVOpEpoch == 1 {
+		if a8 != 0 {
+			return ErrNotSupported
+		}
+		r1, _ := ffiCallWidths9(symspMVOpCreateDescr, 0, 0xc030, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4), uintptr(a5), uintptr(a6), uintptr(a7), uintptr(a9))
+		return Result(r1)
+	}
 	r1, _ := ffiCallWidths10(symspMVOpCreateDescr, 0, 0x3c030, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4), uintptr(a5), uintptr(a6), uintptr(a7), uintptr(a8), uintptr(a9))
 	return Result(r1)
 }
 
 // fnspMVOpCreatePlan calls cusparseSpMVOp_createPlan.
-func fnspMVOpCreatePlan(a0 Handle, a1 SpMVOpDescr, a2 *SpMVOpPlan, a3 unsafe.Pointer, a4 uint) Result {
+func fnspMVOpCreatePlan(a0 Handle, a1 SpMVOpDescr, a2 *SpMVOpPlan, a3 uintptr, a4 uint) Result {
 	r1, _ := ffiCall5(symspMVOpCreatePlan, 0, uintptr(a0), uintptr(a1), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(a4))
 	return Result(r1)
 }
@@ -3701,9 +3721,9 @@ func spGEMMWorkEstimation(handle Handle, opA Operation, opB Operation, alpha Sca
 // The kinds of alpha and beta must match computeType; a host [Scalar] of
 // another kind is a *[ScalarError].
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseCompute, bound as cusparseSpGEMMreuse_compute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func spGEMMreuseCompute(handle Handle, opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstSpMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SpGEMMAlg, spgemmDescr SpGEMMDescr) error {
 	if err := checkLibSym("cusparseSpGEMMreuse_compute"); err != nil {
 		return err
@@ -3758,9 +3778,9 @@ func spGEMMreuseCompute(handle Handle, opA Operation, opB Operation, alpha Scala
 //
 // Please visit cuSPARSE Library Samples - cusparseSpGEMMreuse for a code example.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseCopy, bound as cusparseSpGEMMreuse_copy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func spGEMMreuseCopy(handle Handle, opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize5 *uint, externalBuffer5 driver.DevicePtr) error {
 	if err := checkLibSym("cusparseSpGEMMreuse_copy"); err != nil {
 		return err
@@ -3807,9 +3827,9 @@ func spGEMMreuseCopy(handle Handle, opA Operation, opB Operation, matA ConstSpMa
 //
 // Please visit cuSPARSE Library Samples - cusparseSpGEMMreuse for a code example.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseNnz, bound as cusparseSpGEMMreuse_nnz.
+//
+// Deprecated: Deprecated by NVIDIA.
 func spGEMMreuseNnz(handle Handle, opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize2 *uint, externalBuffer2 driver.DevicePtr, bufferSize3 *uint, externalBuffer3 driver.DevicePtr, bufferSize4 *uint, externalBuffer4 driver.DevicePtr) error {
 	if err := checkLibSym("cusparseSpGEMMreuse_nnz"); err != nil {
 		return err
@@ -3856,9 +3876,9 @@ func spGEMMreuseNnz(handle Handle, opA Operation, opB Operation, matA ConstSpMat
 //
 // Please visit cuSPARSE Library Samples - cusparseSpGEMMreuse for a code example.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseWorkEstimation, bound as cusparseSpGEMMreuse_workEstimation.
+//
+// Deprecated: Deprecated by NVIDIA.
 func spGEMMreuseWorkEstimation(handle Handle, opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize1 *uint, externalBuffer1 driver.DevicePtr) error {
 	if err := checkLibSym("cusparseSpGEMMreuse_workEstimation"); err != nil {
 		return err
@@ -4394,6 +4414,8 @@ var slotSpMVBufferSize outSlot[uint]
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.1 or later; see [HasSpMVOp].
+//
 //   - handle: Handle to the cuSPARSE library context
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
 //   - alpha: α scalar used for multiplication of type computeType. Its kind must match the compute type. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
@@ -4413,6 +4435,8 @@ func spMVOp(handle Handle, plan SpMVOpPlan, alpha Scalar, beta Scalar, vecX Cons
 }
 
 // spMVOpBufferSize returns the workspace size for [Handle.SpMVOp].
+//
+// Requires CUDA 13.1 or later; see [HasSpMVOpBufferSize].
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
@@ -4495,6 +4519,8 @@ var slotSpMVOpBufferSize outSlot[uint]
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.1 or later; see [HasSpMVOpCreateDescr].
+//
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
 //   - matA: Sparse matrix A
@@ -4576,11 +4602,13 @@ var slotSpMVOpCreateDescr outSlot[SpMVOpDescr]
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.1 or later; see [HasSpMVOpCreatePlan].
+//
 //   - handle: Handle to the cuSPARSE library context
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
 //
 // Wraps cusparseSpMVOpCreatePlan, bound as cusparseSpMVOp_createPlan.
-func spMVOpCreatePlan(handle Handle, desc SpMVOpDescr, code unsafe.Pointer, codeSize uint) (SpMVOpPlan, error) {
+func spMVOpCreatePlan(handle Handle, desc SpMVOpDescr, code uintptr, codeSize uint) (SpMVOpPlan, error) {
 	if err := checkLibSym("cusparseSpMVOp_createPlan"); err != nil {
 		var zero SpMVOpPlan
 		return zero, err
@@ -4650,6 +4678,8 @@ var slotSpMVOpCreatePlan outSlot[SpMVOpPlan]
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.1 or later; see [HasSpMVOpDestroyDescr].
+//
 // Wraps cusparseSpMVOpDestroyDescr, bound as cusparseSpMVOp_destroyDescr.
 func spMVOpDestroyDescr(desc SpMVOpDescr) error {
 	if err := checkLibSym("cusparseSpMVOp_destroyDescr"); err != nil {
@@ -4711,6 +4741,8 @@ func spMVOpDestroyDescr(desc SpMVOpDescr) error {
 //   - It supports CUDA graph capture optimizations.
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
+//
+// Requires CUDA 13.1 or later; see [HasSpMVOpDestroyPlan].
 //
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
 //
@@ -4775,6 +4807,8 @@ func spMVOpDestroyPlan(plan SpMVOpPlan) error {
 //   - It supports CUDA graph capture optimizations.
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
+//
+// Requires CUDA 13.1 or later; see [HasSpMVOpSetGlobalUserData].
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
@@ -4864,6 +4898,8 @@ func spMVOpSetGlobalUserData(handle Handle, plan SpMVOpPlan, globalDataName *byt
 //   - Hardware Memory Compression
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMV] CSR and [Handle.SpMV] COO for a code example.
+//
+// Requires CUDA 12.4 or later; see [HasSpMVPreprocess].
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - opA: Operation op(A)
@@ -5432,6 +5468,8 @@ func spSMSolve(handle Handle, opA Operation, opB Operation, alpha Scalar, matA C
 //   - [SpsmUpdateDiagonal]: Updates the diagonal part of the matrix with diagonal values stored in newValues array. That is, newValues has the new diagonal values only
 //
 // Please visit cuSPARSE Library Samples - cusparseSpSM CSR and cuSPARSE Library Samples - cusparseSpSM COO for code examples.
+//
+// Requires CUDA 12.4 or later; see [HasSpSMUpdateMatrix].
 //
 //   - handle: Handle to the cuSPARSE library context
 //   - spsmDescr: Opaque descriptor for storing internal data used across the three steps

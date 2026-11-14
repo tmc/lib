@@ -1,0 +1,85 @@
+{
+  "policy": "exact caller-selected record tag; no retry or runtime inference",
+  "functions": [
+    {
+      "c_function": "nvmlDeviceGetVgpuTypeSupportedPlacements",
+      "function_since": "12.4",
+      "caller_selected_records": [
+        "nvmlVgpuPlacementList_v1_t",
+        "nvmlVgpuPlacementList_v2_t"
+      ]
+    },
+    {
+      "c_function": "nvmlDeviceGetVgpuTypeCreatablePlacements",
+      "function_since": "12.4",
+      "caller_selected_records": [
+        "nvmlVgpuPlacementList_v1_t",
+        "nvmlVgpuPlacementList_v2_t"
+      ]
+    },
+    {
+      "c_function": "nvmlDeviceGetGpuFabricInfoV",
+      "function_since": "12.4",
+      "caller_selected_records": [
+        "nvmlGpuFabricInfo_v2_t",
+        "nvmlGpuFabricInfo_v3_t"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "c_record": "nvmlVgpuPlacementList_v1_t",
+      "stamp": 16777240,
+      "payload_since": "12.4",
+      "size": 24,
+      "measured_offsets": {
+        "count": 8,
+        "placementIds": 16,
+        "placementSize": 4,
+        "version": 0
+      }
+    },
+    {
+      "c_record": "nvmlVgpuPlacementList_v2_t",
+      "stamp": 33554464,
+      "payload_since": "12.8",
+      "size": 32,
+      "measured_offsets": {
+        "count": 8,
+        "mode": 24,
+        "placementIds": 16,
+        "placementSize": 4,
+        "version": 0
+      }
+    },
+    {
+      "c_record": "nvmlGpuFabricInfo_v2_t",
+      "stamp": 33554468,
+      "payload_since": "12.4",
+      "size": 36,
+      "measured_offsets": {
+        "cliqueId": 24,
+        "clusterUuid": 4,
+        "healthMask": 32,
+        "state": 28,
+        "status": 20,
+        "version": 0
+      }
+    },
+    {
+      "c_record": "nvmlGpuFabricInfo_v3_t",
+      "stamp": 50331688,
+      "payload_since": "13.0",
+      "size": 40,
+      "measured_offsets": {
+        "cliqueId": 24,
+        "clusterUuid": 4,
+        "healthMask": 32,
+        "healthSummary": 36,
+        "state": 28,
+        "status": 20,
+        "version": 0
+      }
+    }
+  ]
+}

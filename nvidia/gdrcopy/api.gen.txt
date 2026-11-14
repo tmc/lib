@@ -1,0 +1,139 @@
+pkg gdrcopy, const AttrSupportPinFlagForcePcie = 2
+pkg gdrcopy, const AttrSupportPinFlagForcePcie Attr
+pkg gdrcopy, const AttrUsePersistentMapping = 1
+pkg gdrcopy, const AttrUsePersistentMapping Attr
+pkg gdrcopy, const AttrUsingDmaBufMmap = 3
+pkg gdrcopy, const AttrUsingDmaBufMmap Attr
+pkg gdrcopy, const GPUPageMask = 18446744073709486080
+pkg gdrcopy, const GPUPageMask uintptr
+pkg gdrcopy, const GPUPageShift = 16
+pkg gdrcopy, const GPUPageShift ideal-int
+pkg gdrcopy, const GPUPageSize = 65536
+pkg gdrcopy, const GPUPageSize uintptr
+pkg gdrcopy, const HeaderVersionMajor = 2
+pkg gdrcopy, const HeaderVersionMajor ideal-int
+pkg gdrcopy, const HeaderVersionMinor = 6
+pkg gdrcopy, const HeaderVersionMinor ideal-int
+pkg gdrcopy, const MapFlagDefault = 0
+pkg gdrcopy, const MapFlagDefault MapFlags
+pkg gdrcopy, const MapFlagReqCacheMapping = 2
+pkg gdrcopy, const MapFlagReqCacheMapping MapFlags
+pkg gdrcopy, const MapFlagReqDeviceMapping = 3
+pkg gdrcopy, const MapFlagReqDeviceMapping MapFlags
+pkg gdrcopy, const MapFlagReqWcMapping = 1
+pkg gdrcopy, const MapFlagReqWcMapping MapFlags
+pkg gdrcopy, const MappingTypeCaching = 2
+pkg gdrcopy, const MappingTypeCaching MappingType
+pkg gdrcopy, const MappingTypeDevice = 3
+pkg gdrcopy, const MappingTypeDevice MappingType
+pkg gdrcopy, const MappingTypeNone = 0
+pkg gdrcopy, const MappingTypeNone MappingType
+pkg gdrcopy, const MappingTypeWc = 1
+pkg gdrcopy, const MappingTypeWc MappingType
+pkg gdrcopy, const MinimumDriverVersionMajor = 2
+pkg gdrcopy, const MinimumDriverVersionMajor ideal-int
+pkg gdrcopy, const MinimumDriverVersionMinor = 0
+pkg gdrcopy, const MinimumDriverVersionMinor ideal-int
+pkg gdrcopy, const PinFlagDefault = 0
+pkg gdrcopy, const PinFlagDefault PinFlags
+pkg gdrcopy, const PinFlagForcePcie = 1
+pkg gdrcopy, const PinFlagForcePcie PinFlags
+pkg gdrcopy, func BindFailures() []BindFailure
+pkg gdrcopy, func Close() error
+pkg gdrcopy, func Has(string) bool
+pkg gdrcopy, func HasClose() bool
+pkg gdrcopy, func HasCopyFromMapping() bool
+pkg gdrcopy, func HasCopyToMapping() bool
+pkg gdrcopy, func HasDriverGetVersion() bool
+pkg gdrcopy, func HasGetAttribute() bool
+pkg gdrcopy, func HasGetCallbackFlag() bool
+pkg gdrcopy, func HasGetInfoV2() bool
+pkg gdrcopy, func HasGetMappingTypeString() bool
+pkg gdrcopy, func HasMap() bool
+pkg gdrcopy, func HasMapV1() bool
+pkg gdrcopy, func HasMapV2() bool
+pkg gdrcopy, func HasOpen() bool
+pkg gdrcopy, func HasPinBuffer() bool
+pkg gdrcopy, func HasPinBufferV1() bool
+pkg gdrcopy, func HasPinBufferV2() bool
+pkg gdrcopy, func HasRuntimeGetVersion() bool
+pkg gdrcopy, func HasUnmap() bool
+pkg gdrcopy, func HasUnpinBuffer() bool
+pkg gdrcopy, func Load(string) error
+pkg gdrcopy, func Loaded() bool
+pkg gdrcopy, func MappingTypeString(MappingType) (string, error)
+pkg gdrcopy, func Open() (Handle, error)
+pkg gdrcopy, func Path() string
+pkg gdrcopy, func RuntimeGetVersion() (int32, int32, error)
+pkg gdrcopy, method (*Error) Error() string
+pkg gdrcopy, method (*Error) Unwrap() error
+pkg gdrcopy, method (*LibraryConflictError) Error() string
+pkg gdrcopy, method (*LibraryError) Error() string
+pkg gdrcopy, method (*LibraryError) Unwrap() []error
+pkg gdrcopy, method (*SymbolError) Error() string
+pkg gdrcopy, method (*SymbolError) Unwrap() error
+pkg gdrcopy, method (Attr) String() string
+pkg gdrcopy, method (Handle) Close() error
+pkg gdrcopy, method (Handle) DriverGetVersion() (int32, int32, error)
+pkg gdrcopy, method (Handle) GetAttribute(Attr) (int32, error)
+pkg gdrcopy, method (Handle) GetCallbackFlag(MemHandle) (bool, error)
+pkg gdrcopy, method (Handle) GetInfoV2(MemHandle) (Info, error)
+pkg gdrcopy, method (Handle) Map(MemHandle, uintptr) (MappedPtr, error)
+pkg gdrcopy, method (Handle) MapV1(MemHandle, uintptr) (MappedPtr, error)
+pkg gdrcopy, method (Handle) MapV2(MemHandle, uintptr, MapFlags) (MappedPtr, error)
+pkg gdrcopy, method (Handle) PinBuffer(uintptr, uintptr, uint64, uint32) (MemHandle, error)
+pkg gdrcopy, method (Handle) PinBufferV1(uintptr, uintptr, uint64, uint32) (MemHandle, error)
+pkg gdrcopy, method (Handle) PinBufferV2(uintptr, uintptr, PinFlags) (MemHandle, error)
+pkg gdrcopy, method (Handle) Unmap(MemHandle, MappedPtr, uintptr) error
+pkg gdrcopy, method (Handle) UnpinBuffer(MemHandle) error
+pkg gdrcopy, method (Info) Mapped() bool
+pkg gdrcopy, method (Info) Offset(uintptr) (uintptr, bool)
+pkg gdrcopy, method (Info) WCMapping() bool
+pkg gdrcopy, method (MapFlags) String() string
+pkg gdrcopy, method (MappingType) String() string
+pkg gdrcopy, method (MemHandle) CopyFromMapping([]uint8, MappedPtr) error
+pkg gdrcopy, method (MemHandle) CopyToMapping(MappedPtr, []uint8) error
+pkg gdrcopy, method (PinFlags) String() string
+pkg gdrcopy, type Attr int32
+pkg gdrcopy, type BindFailure struct
+pkg gdrcopy, type BindFailure struct, Err error
+pkg gdrcopy, type BindFailure struct, Symbol string
+pkg gdrcopy, type Error struct
+pkg gdrcopy, type Error struct, Err syscall.Errno
+pkg gdrcopy, type Error struct, Op string
+pkg gdrcopy, type Handle uintptr
+pkg gdrcopy, type Info struct
+pkg gdrcopy, type Info struct, CyclesPerMs uint32
+pkg gdrcopy, type Info struct, MappedSize uint64
+pkg gdrcopy, type Info struct, MappingType MappingType
+pkg gdrcopy, type Info struct, PageSize uint32
+pkg gdrcopy, type Info struct, TmCycles uint64
+pkg gdrcopy, type Info struct, Va uint64
+pkg gdrcopy, type LibraryAttempt struct
+pkg gdrcopy, type LibraryAttempt struct, Err error
+pkg gdrcopy, type LibraryAttempt struct, Name string
+pkg gdrcopy, type LibraryConflictError struct
+pkg gdrcopy, type LibraryConflictError struct, Implicit bool
+pkg gdrcopy, type LibraryConflictError struct, Loaded string
+pkg gdrcopy, type LibraryConflictError struct, Requested string
+pkg gdrcopy, type LibraryError struct
+pkg gdrcopy, type LibraryError struct, Attempts []LibraryAttempt
+pkg gdrcopy, type LibraryError struct, Env string
+pkg gdrcopy, type LibraryError struct, Hint string
+pkg gdrcopy, type LibraryError struct, Library string
+pkg gdrcopy, type LibraryError struct, Path string
+pkg gdrcopy, type MapFlags int32
+pkg gdrcopy, type MappedPtr uintptr
+pkg gdrcopy, type MappingType int32
+pkg gdrcopy, type MemHandle uint64
+pkg gdrcopy, type PinFlags int32
+pkg gdrcopy, type SymbolError struct
+pkg gdrcopy, type SymbolError struct, Err error
+pkg gdrcopy, type SymbolError struct, Symbol string
+pkg gdrcopy, var ErrCopyRange error
+pkg gdrcopy, var ErrHandle error
+pkg gdrcopy, var ErrMapped error
+pkg gdrcopy, var ErrMemHandle error
+pkg gdrcopy, var ErrNotMapped error
+pkg gdrcopy, var ErrOpen error
+pkg gdrcopy, var ErrUnmapRange error

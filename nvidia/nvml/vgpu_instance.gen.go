@@ -437,9 +437,9 @@ func (v VgpuInstance) LicenseInfo(licenseInfo *VgpuLicenseInfo) error {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Use [VgpuInstance.LicenseInfo].
-//
 // Wraps [nvmlVgpuInstanceGetLicenseStatus].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [VgpuInstance.LicenseInfo] instead.
 //
 // [nvmlVgpuInstanceGetLicenseStatus]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv432nvmlVgpuInstanceGetLicenseStatus18nvmlVgpuInstance_tPj
 func (v VgpuInstance) LicenseStatus(licensed *uint32) error {
@@ -498,6 +498,8 @@ func (v VgpuInstance) Metadata(vgpuMetadata *VgpuMetadata, bufferSize *uint32) e
 //
 // When in vGPU heterogeneous mode, this function returns a valid placement ID as pPlacement->placementId else [InvalidVgpuPlacementId] is returned. pPlacement->version is the version number of the structure [VgpuPlacementId], the caller should set the correct version number to get placement id of the vGPU instance vgpuInstance.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasVgpuInstanceGetPlacementId].
+//
 //   - pPlacement: Pointer to vGPU placement ID structure [VgpuPlacementId]
 //
 // A nil error means information is successfully retrieved.
@@ -519,6 +521,8 @@ func (v VgpuInstance) PlacementId(pPlacement *VgpuPlacementId) error {
 //
 // This size represents the maximum in-memory data size utilized by a vGPU instance during standard operation. This measurement is exclusive of frame buffer (FB) data size assigned to the vGPU instance.
 // For Maxwell or newer fully supported devices.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasVgpuInstanceGetRuntimeStateSize].
 //
 //   - pState: Pointer to the vGPU runtime state’s structure [VgpuRuntimeState]
 //

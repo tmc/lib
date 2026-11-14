@@ -25,6 +25,8 @@ func (g GraphNode) FindInClone(hClonedGraph Graph) (GraphNode, error) {
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphNodeGetContainingGraph].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -55,12 +57,37 @@ func (g GraphNode) Dependencies(dependencies *GraphNode, edgeData *GraphEdgeData
 	return graphNodeGetDependencies(g, dependencies, edgeData, numDependencies)
 }
 
+// DependenciesV1 returns a node’s dependencies.
+//
+// Returns a list of node's dependencies. dependencies may be NULL, in which case this function will return the number of dependencies in numDependencies. Otherwise, numDependencies entries will be filled in. If numDependencies is higher than the actual number of dependencies, the remaining entries in dependencies will be set to NULL, and the number of nodes actually obtained will be returned in numDependencies.
+// Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependencies must be as well.
+//
+// See also: [GraphNode.DependentNodes], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+//   - dependencies: Pointer to return the dependencies
+//   - numDependencies: See description
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrNotInitialized]
+//
+// Wraps cuGraphNodeGetDependencies_v1, bound as cuGraphNodeGetDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (g GraphNode) DependenciesV1(dependencies *GraphNode, numDependencies *uint) error {
+	return graphNodeGetDependenciesV1(g, dependencies, numDependencies)
+}
+
 // DependenciesV2 returns a node’s dependencies.
 //
 // Returns a list of node's dependencies. dependencies may be NULL, in which case this function will return the number of dependencies in numDependencies. Otherwise, numDependencies entries will be filled in. If numDependencies is higher than the actual number of dependencies, the remaining entries in dependencies will be set to NULL, and the number of nodes actually obtained will be returned in numDependencies.
 // Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependencies must be as well.
 //
 // See also: [GraphNode.DependentNodes], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphNodeGetDependenciesV2].
 //
 //   - dependencies: Pointer to return the dependencies
 //   - edgeData: Optional array to return edge data for each dependency
@@ -99,12 +126,37 @@ func (g GraphNode) DependentNodes(dependentNodes *GraphNode, edgeData *GraphEdge
 	return graphNodeGetDependentNodes(g, dependentNodes, edgeData, numDependentNodes)
 }
 
+// DependentNodesV1 returns a node’s dependent nodes.
+//
+// Returns a list of node's dependent nodes. dependentNodes may be NULL, in which case this function will return the number of dependent nodes in numDependentNodes. Otherwise, numDependentNodes entries will be filled in. If numDependentNodes is higher than the actual number of dependent nodes, the remaining entries in dependentNodes will be set to NULL, and the number of nodes actually obtained will be returned in numDependentNodes.
+// Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependentNodes must be as well.
+//
+// See also: [GraphNode.Dependencies], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+//   - dependentNodes: Pointer to return the dependent nodes
+//   - numDependentNodes: See description
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrNotInitialized]
+//
+// Wraps cuGraphNodeGetDependentNodes_v1, bound as cuGraphNodeGetDependentNodes.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (g GraphNode) DependentNodesV1(dependentNodes *GraphNode, numDependentNodes *uint) error {
+	return graphNodeGetDependentNodesV1(g, dependentNodes, numDependentNodes)
+}
+
 // DependentNodesV2 returns a node’s dependent nodes.
 //
 // Returns a list of node's dependent nodes. dependentNodes may be NULL, in which case this function will return the number of dependent nodes in numDependentNodes. Otherwise, numDependentNodes entries will be filled in. If numDependentNodes is higher than the actual number of dependent nodes, the remaining entries in dependentNodes will be set to NULL, and the number of nodes actually obtained will be returned in numDependentNodes.
 // Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependentNodes must be as well.
 //
 // See also: [GraphNode.Dependencies], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphNodeGetDependentNodesV2].
 //
 //   - dependentNodes: Pointer to return the dependent nodes
 //   - edgeData: Optional pointer to return edge data for dependent nodes
@@ -149,6 +201,8 @@ func (g GraphNode) Enabled(hGraphExec GraphExec) (uint32, error) {
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphNodeGetLocalId].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -165,6 +219,8 @@ func (g GraphNode) LocalId() (uint32, error) {
 //
 // See also: [GraphNode.SetParams], [Graph.AddNode], [GraphExec.NodeSetParams]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasGraphNodeGetParams].
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidValue]
@@ -178,6 +234,8 @@ func (g GraphNode) Params() (GraphNodeParams, error) {
 // ToolsId returns an id used by tools to identify a given node.
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [Graph.Id] [GraphExec.Id]
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphNodeGetToolsId].
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -271,6 +329,8 @@ func (g GraphNode) SetParamsV1(nodeParams *GraphNodeParams) error {
 // For kernel nodes, if both the kernel node’s [Function] and ctx are non-NULL, the underlying device context of ctx must match the device context that the [Function] was loaded into; otherwise the call returns [ErrInvalidContext].
 //
 // See also: [Graph.AddNodeV3], [GraphNode.Params], [GraphExec.NodeSetParams]
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasGraphNodeSetParamsV2].
 //
 //   - nodeParams: Parameters to copy
 //

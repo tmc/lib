@@ -18,7 +18,7 @@ func (steadyGPU) Temperature(nvml.TemperatureSensors) (uint32, error) { return 6
 func (steadyGPU) ClockInfo(nvml.ClockType) (uint32, error)            { return 1890, nil }
 func (steadyGPU) PowerUsage() (uint32, error)                         { return 70000, nil }
 func (steadyGPU) UtilizationRates() (nvml.Utilization, error)         { return nvml.Utilization{Gpu: 99}, nil }
-func (steadyGPU) MemoryInfo() (nvml.MemoryV2, error)                  { return nvml.MemoryV2{}, nvml.ErrNotSupported }
+func (steadyGPU) MemoryInfoV2() (nvml.MemoryV2, error)                { return nvml.MemoryV2{}, nvml.ErrNotSupported }
 func (steadyGPU) CurrentClocksEventReasons() (uint64, error)          { return 0, nil }
 
 // TestGPUMonitorGroups serves 2500 steps of 10 ms and checks that step

@@ -45,6 +45,7 @@
 // # CTC Loss
 //
 //   - [Handle.CTCLoss]: returns the CTC costs and gradients, given the probabilities and labels.
+//   - [Handle.CTCLossV1]: returns the CTC costs and gradients, given the probabilities and labels.
 //   - [Handle.CTCLossV8]: returns the CTC costs and gradients, given the probabilities and labels.
 //
 // # Convolution
@@ -176,6 +177,7 @@
 //   - [CTCLossDescriptor.GetEx]: returns the configuration of the passed CTC loss function descriptor.
 //   - [CTCLossDescriptor.Get]: returns the configuration of the passed CTC loss function descriptor.
 //   - [Handle.CTCLossWorkspaceSize]: returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLoss] with the specified algorithm.
+//   - [Handle.CTCLossWorkspaceSizeV1]: returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLoss] with the specified algorithm.
 //   - [Handle.CTCLossWorkspaceSizeV8]: returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLossV8] with the specified algorithm.
 //   - [GetCallback]: queries the internal states of cuDNN error reporting functionality.
 //   - [ConvolutionDescriptor.Get2D]: queries a previously initialized 2D convolution descriptor object.

@@ -13,11 +13,13 @@ func TestErrorCodeNames(t *testing.T) {
 		{0, "DCGM_FR_OK"},
 		{101, "DCGM_FR_XID_ERROR"},
 		{109, "DCGM_FR_SXID_ERROR"},
-		{133, "DCGM_FR_ERROR_SENTINEL"},
+		{133, "DCGM_FR_CPU_SDC_TEST_FAILED"},
+		{142, "DCGM_FR_GPU_RECOVERY_IMEX_DOMAIN"},
+		{143, "DCGM_FR_ERROR_SENTINEL"},
 		{10, "DCGM_FR_CLOCKS_EVENT_THERMAL"},
 		{12, "DCGM_FR_CLOCKS_EVENT_POWER"},
 		{43, "DCGM_FR_CLOCKS_EVENT_VIOLATION"},
-		{134, "ErrorCode(134)"},
+		{144, "ErrorCode(144)"},
 		{1<<32 - 1, "ErrorCode(4294967295)"},
 	} {
 		if got := tt.code.String(); got != tt.want {

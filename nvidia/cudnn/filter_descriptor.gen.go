@@ -6,13 +6,13 @@ package cudnn
 //
 // This function destroys a filter object.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If f is zero, Close returns nil. Otherwise Close sets f to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // f is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyFilterDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f *FilterDescriptor) Close() error {
 	if *f == 0 {
 		return nil
@@ -26,7 +26,7 @@ func (f *FilterDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [FilterDescriptor.Close] instead.
 func (f FilterDescriptor) Destroy() error { return (&f).Close() }
 
 // Get queries a previously initialized FilterNd descriptor object.
@@ -38,9 +38,9 @@ func (f FilterDescriptor) Destroy() error { return (&f).Close() }
 // Errors:
 //   - [ErrBadParam]: The parameter nbDimsRequested is negative.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetFilterNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f FilterDescriptor) Get(nbDimsRequested int) (DataType, TensorFormat, []int32, error) {
 	return getFilterNdDescriptor(f, nbDimsRequested)
 }
@@ -49,9 +49,9 @@ func (f FilterDescriptor) Get(nbDimsRequested int) (DataType, TensorFormat, []in
 //
 // This function queries the parameters of the previously initialized Filter4d descriptor object.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetFilter4dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f FilterDescriptor) Get4D() (Filter4DConfig, error) {
 	return getFilter4dDescriptor(f)
 }
@@ -69,9 +69,9 @@ func (f FilterDescriptor) Get4D() (Filter4DConfig, error) {
 //   - [ErrBadParam]: At least one of the elements of the array filterDimA is negative or dataType or format has an invalid enumerant value.
 //   - [ErrNotSupported]: The parameter nbDims exceeds CUDNN_DIM_MAX.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFilterNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f FilterDescriptor) Set(dataType DataType, format TensorFormat, filterDimA []int32) error {
 	return setFilterNdDescriptor(f, dataType, format, filterDimA)
 }
@@ -91,9 +91,9 @@ func (f FilterDescriptor) Set(dataType DataType, format TensorFormat, filterDimA
 // Errors:
 //   - [ErrBadParam]: At least one of the parameters k, c, h, w is negative or dataType or format has an invalid enumerant value.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFilter4dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f FilterDescriptor) Set4D(dataType DataType, format TensorFormat, k int32, c int32, h int32, w int32) error {
 	return setFilter4dDescriptor(f, dataType, format, k, c, h, w)
 }
@@ -107,9 +107,9 @@ func (f FilterDescriptor) Set4D(dataType DataType, format TensorFormat, k int32,
 // Errors:
 //   - [ErrBadParam]: filerDesc is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetFilterSizeInBytes.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (f FilterDescriptor) Size() (int, error) {
 	return getFilterSizeInBytes(f)
 }

@@ -1,0 +1,411 @@
+pkg cutensor, const AlgoDefault = -1
+pkg cutensor, const AlgoDefault AlgoT
+pkg cutensor, const AlgoDefaultPatient = -6
+pkg cutensor, const AlgoDefaultPatient AlgoT
+pkg cutensor, const AlgoGett = -4
+pkg cutensor, const AlgoGett AlgoT
+pkg cutensor, const AlgoTgett = -3
+pkg cutensor, const AlgoTgett AlgoT
+pkg cutensor, const AlgoTtgt = -2
+pkg cutensor, const AlgoTtgt AlgoT
+pkg cutensor, const AutotuneModeIncremental = 1
+pkg cutensor, const AutotuneModeIncremental AutotunemodeT
+pkg cutensor, const AutotuneModeNone = 0
+pkg cutensor, const AutotuneModeNone AutotunemodeT
+pkg cutensor, const C16BF = 15
+pkg cutensor, const C16BF DataType
+pkg cutensor, const C16F = 6
+pkg cutensor, const C16F DataType
+pkg cutensor, const C16I = 21
+pkg cutensor, const C16I DataType
+pkg cutensor, const C16U = 23
+pkg cutensor, const C16U DataType
+pkg cutensor, const C32F = 4
+pkg cutensor, const C32F DataType
+pkg cutensor, const C32I = 11
+pkg cutensor, const C32I DataType
+pkg cutensor, const C32U = 13
+pkg cutensor, const C32U DataType
+pkg cutensor, const C4I = 17
+pkg cutensor, const C4I DataType
+pkg cutensor, const C4U = 19
+pkg cutensor, const C4U DataType
+pkg cutensor, const C64F = 5
+pkg cutensor, const C64F DataType
+pkg cutensor, const C64I = 25
+pkg cutensor, const C64I DataType
+pkg cutensor, const C64U = 27
+pkg cutensor, const C64U DataType
+pkg cutensor, const C8I = 7
+pkg cutensor, const C8I DataType
+pkg cutensor, const C8U = 9
+pkg cutensor, const C8U DataType
+pkg cutensor, const CacheModeNone = 0
+pkg cutensor, const CacheModeNone CachemodeT
+pkg cutensor, const CacheModePedantic = 1
+pkg cutensor, const CacheModePedantic CachemodeT
+pkg cutensor, const ErrAllocFailed = 3
+pkg cutensor, const ErrAllocFailed Result
+pkg cutensor, const ErrArchMismatch = 8
+pkg cutensor, const ErrArchMismatch Result
+pkg cutensor, const ErrCublasError = 17
+pkg cutensor, const ErrCublasError Result
+pkg cutensor, const ErrCudaError = 18
+pkg cutensor, const ErrCudaError Result
+pkg cutensor, const ErrExecutionFailed = 13
+pkg cutensor, const ErrExecutionFailed Result
+pkg cutensor, const ErrInsufficientDriver = 20
+pkg cutensor, const ErrInsufficientDriver Result
+pkg cutensor, const ErrInsufficientWorkspace = 19
+pkg cutensor, const ErrInsufficientWorkspace Result
+pkg cutensor, const ErrInternalError = 14
+pkg cutensor, const ErrInternalError Result
+pkg cutensor, const ErrInvalidValue = 7
+pkg cutensor, const ErrInvalidValue Result
+pkg cutensor, const ErrIoError = 21
+pkg cutensor, const ErrIoError Result
+pkg cutensor, const ErrLicenseError = 16
+pkg cutensor, const ErrLicenseError Result
+pkg cutensor, const ErrMappingError = 11
+pkg cutensor, const ErrMappingError Result
+pkg cutensor, const ErrNotInitialized = 1
+pkg cutensor, const ErrNotInitialized Result
+pkg cutensor, const ErrNotSupported = 15
+pkg cutensor, const ErrNotSupported Result
+pkg cutensor, const JitModeDefault = 1
+pkg cutensor, const JitModeDefault JitmodeT
+pkg cutensor, const JitModeNone = 0
+pkg cutensor, const JitModeNone JitmodeT
+pkg cutensor, const Major = 2
+pkg cutensor, const Major ideal-int
+pkg cutensor, const Minor = 7
+pkg cutensor, const Minor ideal-int
+pkg cutensor, const OpAbs = 24
+pkg cutensor, const OpAbs OperatorT
+pkg cutensor, const OpAcos = 32
+pkg cutensor, const OpAcos OperatorT
+pkg cutensor, const OpAcosh = 35
+pkg cutensor, const OpAcosh OperatorT
+pkg cutensor, const OpAdd = 3
+pkg cutensor, const OpAdd OperatorT
+pkg cutensor, const OpAsin = 31
+pkg cutensor, const OpAsin OperatorT
+pkg cutensor, const OpAsinh = 34
+pkg cutensor, const OpAsinh OperatorT
+pkg cutensor, const OpAtan = 33
+pkg cutensor, const OpAtan OperatorT
+pkg cutensor, const OpAtanh = 36
+pkg cutensor, const OpAtanh OperatorT
+pkg cutensor, const OpCeil = 37
+pkg cutensor, const OpCeil OperatorT
+pkg cutensor, const OpConj = 9
+pkg cutensor, const OpConj OperatorT
+pkg cutensor, const OpCos = 27
+pkg cutensor, const OpCos OperatorT
+pkg cutensor, const OpCosh = 30
+pkg cutensor, const OpCosh OperatorT
+pkg cutensor, const OpExp = 22
+pkg cutensor, const OpExp OperatorT
+pkg cutensor, const OpFloor = 38
+pkg cutensor, const OpFloor OperatorT
+pkg cutensor, const OpIdentity = 1
+pkg cutensor, const OpIdentity OperatorT
+pkg cutensor, const OpLog = 23
+pkg cutensor, const OpLog OperatorT
+pkg cutensor, const OpMax = 6
+pkg cutensor, const OpMax OperatorT
+pkg cutensor, const OpMin = 7
+pkg cutensor, const OpMin OperatorT
+pkg cutensor, const OpMish = 39
+pkg cutensor, const OpMish OperatorT
+pkg cutensor, const OpMul = 5
+pkg cutensor, const OpMul OperatorT
+pkg cutensor, const OpNeg = 25
+pkg cutensor, const OpNeg OperatorT
+pkg cutensor, const OpRcp = 10
+pkg cutensor, const OpRcp OperatorT
+pkg cutensor, const OpRelu = 8
+pkg cutensor, const OpRelu OperatorT
+pkg cutensor, const OpSigmoid = 11
+pkg cutensor, const OpSigmoid OperatorT
+pkg cutensor, const OpSin = 26
+pkg cutensor, const OpSin OperatorT
+pkg cutensor, const OpSinh = 29
+pkg cutensor, const OpSinh OperatorT
+pkg cutensor, const OpSoftPlus = 41
+pkg cutensor, const OpSoftPlus OperatorT
+pkg cutensor, const OpSoftSign = 42
+pkg cutensor, const OpSoftSign OperatorT
+pkg cutensor, const OpSqrt = 2
+pkg cutensor, const OpSqrt OperatorT
+pkg cutensor, const OpSwish = 40
+pkg cutensor, const OpSwish OperatorT
+pkg cutensor, const OpTan = 28
+pkg cutensor, const OpTan OperatorT
+pkg cutensor, const OpTanh = 12
+pkg cutensor, const OpTanh OperatorT
+pkg cutensor, const OpUnknown = 126
+pkg cutensor, const OpUnknown OperatorT
+pkg cutensor, const OperationDescriptorBlocksparseReproducible = 14
+pkg cutensor, const OperationDescriptorBlocksparseReproducible OperationdescriptorattributeT
+pkg cutensor, const OperationDescriptorFlops = 2
+pkg cutensor, const OperationDescriptorFlops OperationdescriptorattributeT
+pkg cutensor, const OperationDescriptorMovedBytes = 3
+pkg cutensor, const OperationDescriptorMovedBytes OperationdescriptorattributeT
+pkg cutensor, const OperationDescriptorPaddingLeft = 4
+pkg cutensor, const OperationDescriptorPaddingLeft OperationdescriptorattributeT
+pkg cutensor, const OperationDescriptorPaddingRight = 5
+pkg cutensor, const OperationDescriptorPaddingRight OperationdescriptorattributeT
+pkg cutensor, const OperationDescriptorPaddingValue = 6
+pkg cutensor, const OperationDescriptorPaddingValue OperationdescriptorattributeT
+pkg cutensor, const OperationDescriptorScalarType = 1
+pkg cutensor, const OperationDescriptorScalarType OperationdescriptorattributeT
+pkg cutensor, const OperationDescriptorTag = 0
+pkg cutensor, const OperationDescriptorTag OperationdescriptorattributeT
+pkg cutensor, const Patch = 0
+pkg cutensor, const Patch ideal-int
+pkg cutensor, const PlanPreferenceAlgo = 3
+pkg cutensor, const PlanPreferenceAlgo PlanpreferenceattributeT
+pkg cutensor, const PlanPreferenceAutotuneMode = 0
+pkg cutensor, const PlanPreferenceAutotuneMode PlanpreferenceattributeT
+pkg cutensor, const PlanPreferenceCacheMode = 1
+pkg cutensor, const PlanPreferenceCacheMode PlanpreferenceattributeT
+pkg cutensor, const PlanPreferenceGpuArch = 6
+pkg cutensor, const PlanPreferenceGpuArch PlanpreferenceattributeT
+pkg cutensor, const PlanPreferenceIncrementalCount = 2
+pkg cutensor, const PlanPreferenceIncrementalCount PlanpreferenceattributeT
+pkg cutensor, const PlanPreferenceJit = 5
+pkg cutensor, const PlanPreferenceJit PlanpreferenceattributeT
+pkg cutensor, const PlanPreferenceKernelRank = 4
+pkg cutensor, const PlanPreferenceKernelRank PlanpreferenceattributeT
+pkg cutensor, const PlanRequiredWorkspace = 0
+pkg cutensor, const PlanRequiredWorkspace PlanattributeT
+pkg cutensor, const R16BF = 14
+pkg cutensor, const R16BF DataType
+pkg cutensor, const R16F = 2
+pkg cutensor, const R16F DataType
+pkg cutensor, const R16I = 20
+pkg cutensor, const R16I DataType
+pkg cutensor, const R16U = 22
+pkg cutensor, const R16U DataType
+pkg cutensor, const R32F = 0
+pkg cutensor, const R32F DataType
+pkg cutensor, const R32I = 10
+pkg cutensor, const R32I DataType
+pkg cutensor, const R32U = 12
+pkg cutensor, const R32U DataType
+pkg cutensor, const R4F_E2M1 = 33
+pkg cutensor, const R4F_E2M1 DataType
+pkg cutensor, const R4I = 16
+pkg cutensor, const R4I DataType
+pkg cutensor, const R4U = 18
+pkg cutensor, const R4U DataType
+pkg cutensor, const R64F = 1
+pkg cutensor, const R64F DataType
+pkg cutensor, const R64I = 24
+pkg cutensor, const R64I DataType
+pkg cutensor, const R64U = 26
+pkg cutensor, const R64U DataType
+pkg cutensor, const R6F_E2M3 = 31
+pkg cutensor, const R6F_E2M3 DataType
+pkg cutensor, const R6F_E3M2 = 32
+pkg cutensor, const R6F_E3M2 DataType
+pkg cutensor, const R8FUe5m3 = 34
+pkg cutensor, const R8FUe5m3 DataType
+pkg cutensor, const R8F_E4M3 = 28
+pkg cutensor, const R8F_E4M3 DataType
+pkg cutensor, const R8F_E5M2 = 29
+pkg cutensor, const R8F_E5M2 DataType
+pkg cutensor, const R8F_UE4M3 = 28
+pkg cutensor, const R8F_UE4M3 DataType
+pkg cutensor, const R8F_UE8M0 = 30
+pkg cutensor, const R8F_UE8M0 DataType
+pkg cutensor, const R8I = 3
+pkg cutensor, const R8I DataType
+pkg cutensor, const R8U = 8
+pkg cutensor, const R8U DataType
+pkg cutensor, const Success = 0
+pkg cutensor, const Success Result
+pkg cutensor, const Version = 20700
+pkg cutensor, const Version ideal-int
+pkg cutensor, const WorkspaceDefault = 2
+pkg cutensor, const WorkspaceDefault WorksizepreferenceT
+pkg cutensor, const WorkspaceMax = 3
+pkg cutensor, const WorkspaceMax WorksizepreferenceT
+pkg cutensor, const WorkspaceMin = 1
+pkg cutensor, const WorkspaceMin WorksizepreferenceT
+pkg cutensor, func BindFailures() []BindFailure
+pkg cutensor, func Close() error
+pkg cutensor, func Complex128Scalar(complex128) Scalar
+pkg cutensor, func Complex64Scalar(complex64) Scalar
+pkg cutensor, func ComputeDesc16BF() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDesc16F() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDesc32F() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDesc3XTF32() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDesc4X16F() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDesc64F() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDesc8XInt8() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDesc9X16BF() (ComputeDescriptor, error)
+pkg cutensor, func ComputeDescTF32() (ComputeDescriptor, error)
+pkg cutensor, func Create() (Handle, error)
+pkg cutensor, func Float32Scalar(float32) Scalar
+pkg cutensor, func Float64Scalar(float64) Scalar
+pkg cutensor, func GetCudartVersion() (uint, error)
+pkg cutensor, func GetVersion() (uint, error)
+pkg cutensor, func Has(string) bool
+pkg cutensor, func HasComputeDesc16BF() bool
+pkg cutensor, func HasComputeDesc16F() bool
+pkg cutensor, func HasComputeDesc32F() bool
+pkg cutensor, func HasComputeDesc3XTF32() bool
+pkg cutensor, func HasComputeDesc4X16F() bool
+pkg cutensor, func HasComputeDesc64F() bool
+pkg cutensor, func HasComputeDesc8XInt8() bool
+pkg cutensor, func HasComputeDesc9X16BF() bool
+pkg cutensor, func HasComputeDescTF32() bool
+pkg cutensor, func HasContract() bool
+pkg cutensor, func HasContractTrinary() bool
+pkg cutensor, func HasCreate() bool
+pkg cutensor, func HasCreateContraction() bool
+pkg cutensor, func HasCreateContractionTrinary() bool
+pkg cutensor, func HasCreateElementwiseBinary() bool
+pkg cutensor, func HasCreateElementwiseTrinary() bool
+pkg cutensor, func HasCreatePermutation() bool
+pkg cutensor, func HasCreatePlan() bool
+pkg cutensor, func HasCreatePlanPreference() bool
+pkg cutensor, func HasCreateReduction() bool
+pkg cutensor, func HasCreateTensorDescriptor() bool
+pkg cutensor, func HasDestroy() bool
+pkg cutensor, func HasDestroyOperationDescriptor() bool
+pkg cutensor, func HasDestroyPlan() bool
+pkg cutensor, func HasDestroyPlanPreference() bool
+pkg cutensor, func HasDestroyTensorDescriptor() bool
+pkg cutensor, func HasElementwiseBinaryExecute() bool
+pkg cutensor, func HasElementwiseTrinaryExecute() bool
+pkg cutensor, func HasEstimateWorkspaceSize() bool
+pkg cutensor, func HasGetCudartVersion() bool
+pkg cutensor, func HasGetErrorString() bool
+pkg cutensor, func HasGetVersion() bool
+pkg cutensor, func HasHandleReadPlanCacheFromFile() bool
+pkg cutensor, func HasHandleResizePlanCache() bool
+pkg cutensor, func HasHandleWritePlanCacheToFile() bool
+pkg cutensor, func HasLoggerForceDisable() bool
+pkg cutensor, func HasLoggerOpenFile() bool
+pkg cutensor, func HasLoggerSetCallback() bool
+pkg cutensor, func HasLoggerSetFile() bool
+pkg cutensor, func HasLoggerSetLevel() bool
+pkg cutensor, func HasLoggerSetMask() bool
+pkg cutensor, func HasOperationDescriptorGetAttribute() bool
+pkg cutensor, func HasOperationDescriptorSetAttribute() bool
+pkg cutensor, func HasPermute() bool
+pkg cutensor, func HasPlanGetAttribute() bool
+pkg cutensor, func HasPlanPreferenceGetAttribute() bool
+pkg cutensor, func HasPlanPreferenceSetAttribute() bool
+pkg cutensor, func HasReadKernelCacheFromFile() bool
+pkg cutensor, func HasReduce() bool
+pkg cutensor, func HasWriteKernelCacheToFile() bool
+pkg cutensor, func Int32Scalar(int32) Scalar
+pkg cutensor, func Load(string) error
+pkg cutensor, func Loaded() bool
+pkg cutensor, func LoggerForceDisable() error
+pkg cutensor, func LoggerOpenFile(*uint8) error
+pkg cutensor, func LoggerSetCallback(uintptr) error
+pkg cutensor, func LoggerSetFile(uintptr) error
+pkg cutensor, func LoggerSetLevel(int32) error
+pkg cutensor, func LoggerSetMask(int32) error
+pkg cutensor, func Path() string
+pkg cutensor, method (*CallError) Error() string
+pkg cutensor, method (*CallError) Unwrap() error
+pkg cutensor, method (*Handle) Close() error
+pkg cutensor, method (*LibraryConflictError) Error() string
+pkg cutensor, method (*LibraryError) Error() string
+pkg cutensor, method (*LibraryError) Unwrap() []error
+pkg cutensor, method (*OperationDescriptor) Close() error
+pkg cutensor, method (*Plan) Close() error
+pkg cutensor, method (*PlanPreference) Close() error
+pkg cutensor, method (*ScalarError) Error() string
+pkg cutensor, method (*SymbolError) Error() string
+pkg cutensor, method (*SymbolError) Unwrap() error
+pkg cutensor, method (*TensorDescriptor) Close() error
+pkg cutensor, method (AlgoT) String() string
+pkg cutensor, method (AutotunemodeT) String() string
+pkg cutensor, method (CachemodeT) String() string
+pkg cutensor, method (Handle) Contract(Plan, Scalar, driver.DevicePtr, driver.DevicePtr, Scalar, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, uint64, driver.Stream) error
+pkg cutensor, method (Handle) ContractTrinary(Plan, Scalar, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, Scalar, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, uint64, driver.Stream) error
+pkg cutensor, method (Handle) CreateContraction(TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, ComputeDescriptor) (OperationDescriptor, error)
+pkg cutensor, method (Handle) CreateContractionTrinary(TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, ComputeDescriptor) (OperationDescriptor, error)
+pkg cutensor, method (Handle) CreateElementwiseBinary(TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, ComputeDescriptor) (OperationDescriptor, error)
+pkg cutensor, method (Handle) CreateElementwiseTrinary(TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, OperatorT, ComputeDescriptor) (OperationDescriptor, error)
+pkg cutensor, method (Handle) CreatePermutation(TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, ComputeDescriptor) (OperationDescriptor, error)
+pkg cutensor, method (Handle) CreatePlan(OperationDescriptor, PlanPreference, uint64) (Plan, error)
+pkg cutensor, method (Handle) CreatePlanPreference(AlgoT, JitmodeT) (PlanPreference, error)
+pkg cutensor, method (Handle) CreateReduction(TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, TensorDescriptor, []int32, OperatorT, ComputeDescriptor) (OperationDescriptor, error)
+pkg cutensor, method (Handle) CreateTensorDescriptor([]int64, []int64, DataType, uint32) (TensorDescriptor, error)
+pkg cutensor, method (Handle) ElementwiseBinaryExecute(Plan, Scalar, driver.DevicePtr, Scalar, driver.DevicePtr, driver.DevicePtr, driver.Stream) error
+pkg cutensor, method (Handle) ElementwiseTrinaryExecute(Plan, Scalar, driver.DevicePtr, Scalar, driver.DevicePtr, Scalar, driver.DevicePtr, driver.DevicePtr, driver.Stream) error
+pkg cutensor, method (Handle) EstimateWorkspaceSize(OperationDescriptor, PlanPreference, WorksizepreferenceT) (uint64, error)
+pkg cutensor, method (Handle) Permute(Plan, Scalar, driver.DevicePtr, driver.DevicePtr, driver.Stream) error
+pkg cutensor, method (Handle) ReadKernelCacheFromFile(*uint8) error
+pkg cutensor, method (Handle) ReadPlanCacheFromFile(*uint8) (uint32, error)
+pkg cutensor, method (Handle) Reduce(Plan, Scalar, driver.DevicePtr, Scalar, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, uint64, driver.Stream) error
+pkg cutensor, method (Handle) ResizePlanCache(uint32) error
+pkg cutensor, method (Handle) WriteKernelCacheToFile(*uint8) error
+pkg cutensor, method (Handle) WritePlanCacheToFile(*uint8) error
+pkg cutensor, method (JitmodeT) String() string
+pkg cutensor, method (OperationDescriptor) Attribute(Handle, OperationdescriptorattributeT, unsafe.Pointer, uint) error
+pkg cutensor, method (OperationDescriptor) SetAttribute(Handle, OperationdescriptorattributeT, unsafe.Pointer, uint) error
+pkg cutensor, method (OperationdescriptorattributeT) String() string
+pkg cutensor, method (OperatorT) String() string
+pkg cutensor, method (Plan) Attribute(Handle, PlanattributeT, unsafe.Pointer, uint) error
+pkg cutensor, method (PlanPreference) Attribute(Handle, PlanpreferenceattributeT, unsafe.Pointer, uint) error
+pkg cutensor, method (PlanPreference) SetAttribute(Handle, PlanpreferenceattributeT, unsafe.Pointer, uint) error
+pkg cutensor, method (PlanattributeT) String() string
+pkg cutensor, method (PlanpreferenceattributeT) String() string
+pkg cutensor, method (Result) Code() int32
+pkg cutensor, method (Result) Error() string
+pkg cutensor, method (Result) String() string
+pkg cutensor, method (WorksizepreferenceT) String() string
+pkg cutensor, type AlgoT int32
+pkg cutensor, type AutotunemodeT int32
+pkg cutensor, type BindFailure struct
+pkg cutensor, type BindFailure struct, Err error
+pkg cutensor, type BindFailure struct, Symbol string
+pkg cutensor, type CachemodeT int32
+pkg cutensor, type CallError struct
+pkg cutensor, type CallError struct, Func string
+pkg cutensor, type CallError struct, Result Result
+pkg cutensor, type ComputeDescriptor uintptr
+pkg cutensor, type DataType int32
+pkg cutensor, type Handle uintptr
+pkg cutensor, type JitmodeT int32
+pkg cutensor, type LibraryAttempt struct
+pkg cutensor, type LibraryAttempt struct, Err error
+pkg cutensor, type LibraryAttempt struct, Name string
+pkg cutensor, type LibraryConflictError struct
+pkg cutensor, type LibraryConflictError struct, Implicit bool
+pkg cutensor, type LibraryConflictError struct, Loaded string
+pkg cutensor, type LibraryConflictError struct, Requested string
+pkg cutensor, type LibraryError struct
+pkg cutensor, type LibraryError struct, Attempts []LibraryAttempt
+pkg cutensor, type LibraryError struct, Env string
+pkg cutensor, type LibraryError struct, Hint string
+pkg cutensor, type LibraryError struct, Library string
+pkg cutensor, type LibraryError struct, Path string
+pkg cutensor, type OperationDescriptor uintptr
+pkg cutensor, type OperationdescriptorattributeT int32
+pkg cutensor, type OperatorT int32
+pkg cutensor, type Plan uintptr
+pkg cutensor, type PlanPreference uintptr
+pkg cutensor, type PlanattributeT int32
+pkg cutensor, type PlanpreferenceattributeT int32
+pkg cutensor, type Result int32
+pkg cutensor, type Scalar struct
+pkg cutensor, type ScalarError struct
+pkg cutensor, type ScalarError struct, Func string
+pkg cutensor, type ScalarError struct, Kind string
+pkg cutensor, type ScalarError struct, Param string
+pkg cutensor, type ScalarError struct, Want string
+pkg cutensor, type SymbolError struct
+pkg cutensor, type SymbolError struct, Err error
+pkg cutensor, type SymbolError struct, Symbol string
+pkg cutensor, type TensorDescriptor uintptr
+pkg cutensor, type WorksizepreferenceT int32

@@ -11,6 +11,8 @@ package driver
 //
 // See also: [NewGreenCtx], [Context.Close]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxDestroy].
+//
 // Errors:
 //   - [ErrContextIsDestroyed]
 //   - [ErrDeinitialized]
@@ -39,6 +41,8 @@ func (g *GreenCtx) Close() error {
 //
 // See also: [DevResourceGenerateDesc]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxGetDevResource].
+//
 //   - type_: Type of resource to retrieve
 //
 // Errors:
@@ -59,6 +63,8 @@ func (g GreenCtx) DevResource(type_ DevResourceType) (DevResource, error) {
 //
 // See also: [NewGreenCtx], [GreenCtx.Close], [Context.Id]
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasGreenCtxGetId].
+//
 // Errors:
 //   - [ErrContextIsDestroyed]
 //   - [ErrDeinitialized]
@@ -78,6 +84,8 @@ func (g GreenCtx) Id() (uint64, error) {
 // Note: The API will return [ErrStreamCaptureUnsupported] if the specified green context hCtx has a stream in the capture mode. In such a case, the call will invalidate all the conflicting captures.
 //
 // See also: [GreenCtx.WaitEvent], [Event.Record], [Context.RecordEvent], [Context.WaitEvent]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxRecordEvent].
 //
 //   - hEvent: Event to record
 //
@@ -105,6 +113,8 @@ func (g GreenCtx) RecordEvent(hEvent Event) error {
 //
 // See also: [Stream.Close], [NewGreenCtx] [NewStream], [Stream.Priority], [CtxGetStreamPriorityRange], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreateWithPriority
 //
+// Requires CUDA 12.5 (driver r555) or later; see [HasGreenCtxStreamCreate].
+//
 //   - flags: Flags for stream creation. [StreamNonBlocking] must be specified
 //   - priority: Stream priority. Lower numbers represent higher priorities. See [CtxGetStreamPriorityRange] for more information about meaningful stream priorities that can be passed
 //
@@ -129,6 +139,8 @@ func (g GreenCtx) StreamCreate(flags StreamFlags, priority int32) (Stream, error
 // Note: The API will return [ErrStreamCaptureUnsupported] and invalidate the capture if the specified event hEvent is part of an ongoing capture sequence or if the specified green context hCtx has a stream in the capture mode.
 //
 // See also: [GreenCtx.RecordEvent], [Stream.WaitEvent], [Context.RecordEvent], [Context.WaitEvent]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxWaitEvent].
 //
 //   - hEvent: Event to wait on
 //
@@ -155,6 +167,8 @@ func (g GreenCtx) WaitEvent(hEvent Event) error {
 //   - [GreenCtxDefaultStream] : Creates a default stream to use inside the green context.
 //
 // See also: [GreenCtx.Close], [CtxFromGreenCtx], [Context.SetCurrent], [Context.PushCurrent], [DevResourceGenerateDesc], [Device.PrimaryCtxRetain], [NewContext]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxCreate].
 //
 //   - desc: Descriptor generated via [DevResourceGenerateDesc] which contains the set of resources to be used
 //   - dev: Device on which to create the green context

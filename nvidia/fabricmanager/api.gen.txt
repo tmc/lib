@@ -1,0 +1,193 @@
+pkg fabricmanager, const ErrBadparam = -1
+pkg fabricmanager, const ErrBadparam Result
+pkg fabricmanager, const ErrConnectionNotValid = -9
+pkg fabricmanager, const ErrConnectionNotValid Result
+pkg fabricmanager, const ErrGenericError = -2
+pkg fabricmanager, const ErrGenericError Result
+pkg fabricmanager, const ErrInUse = -7
+pkg fabricmanager, const ErrInUse Result
+pkg fabricmanager, const ErrNotConfigured = -8
+pkg fabricmanager, const ErrNotConfigured Result
+pkg fabricmanager, const ErrNotReady = -22
+pkg fabricmanager, const ErrNotReady Result
+pkg fabricmanager, const ErrNotSupported = -3
+pkg fabricmanager, const ErrNotSupported Result
+pkg fabricmanager, const ErrNvlinkError = -10
+pkg fabricmanager, const ErrNvlinkError Result
+pkg fabricmanager, const ErrPartitionExists = -16
+pkg fabricmanager, const ErrPartitionExists Result
+pkg fabricmanager, const ErrPartitionIdInUse = -17
+pkg fabricmanager, const ErrPartitionIdInUse Result
+pkg fabricmanager, const ErrPartitionIdNameMismatch = -21
+pkg fabricmanager, const ErrPartitionIdNameMismatch Result
+pkg fabricmanager, const ErrPartitionIdNotInUse = -18
+pkg fabricmanager, const ErrPartitionIdNotInUse Result
+pkg fabricmanager, const ErrPartitionInsufficientTrunks = -26
+pkg fabricmanager, const ErrPartitionInsufficientTrunks Result
+pkg fabricmanager, const ErrPartitionMissingSwitches = -27
+pkg fabricmanager, const ErrPartitionMissingSwitches Result
+pkg fabricmanager, const ErrPartitionMiswiredTrunks = -25
+pkg fabricmanager, const ErrPartitionMiswiredTrunks Result
+pkg fabricmanager, const ErrPartitionNameInUse = -19
+pkg fabricmanager, const ErrPartitionNameInUse Result
+pkg fabricmanager, const ErrPartitionNameNotInUse = -20
+pkg fabricmanager, const ErrPartitionNameNotInUse Result
+pkg fabricmanager, const ErrPartitionNetworkConfigError = -28
+pkg fabricmanager, const ErrPartitionNetworkConfigError Result
+pkg fabricmanager, const ErrPartitionRouteProgrammingError = -29
+pkg fabricmanager, const ErrPartitionRouteProgrammingError Result
+pkg fabricmanager, const ErrResourceBad = -11
+pkg fabricmanager, const ErrResourceBad Result
+pkg fabricmanager, const ErrResourceExhausted = -14
+pkg fabricmanager, const ErrResourceExhausted Result
+pkg fabricmanager, const ErrResourceInUse = -12
+pkg fabricmanager, const ErrResourceInUse Result
+pkg fabricmanager, const ErrResourceNotInUse = -13
+pkg fabricmanager, const ErrResourceNotInUse Result
+pkg fabricmanager, const ErrResourceNotReady = -15
+pkg fabricmanager, const ErrResourceNotReady Result
+pkg fabricmanager, const ErrResourceUsedInAnotherPartition = -24
+pkg fabricmanager, const ErrResourceUsedInAnotherPartition Result
+pkg fabricmanager, const ErrResourceUsedInThisPartition = -23
+pkg fabricmanager, const ErrResourceUsedInThisPartition Result
+pkg fabricmanager, const ErrTimeout = -5
+pkg fabricmanager, const ErrTimeout Result
+pkg fabricmanager, const ErrUninitialized = -4
+pkg fabricmanager, const ErrUninitialized Result
+pkg fabricmanager, const ErrVersionMismatch = -6
+pkg fabricmanager, const ErrVersionMismatch Result
+pkg fabricmanager, const NvFmApiAddrTypeInet = 1
+pkg fabricmanager, const NvFmApiAddrTypeInet NvFmApiAddrTypes
+pkg fabricmanager, const NvFmApiAddrTypeUnix = 2
+pkg fabricmanager, const NvFmApiAddrTypeUnix NvFmApiAddrTypes
+pkg fabricmanager, const NvFmApiAddrTypeUnknown = 0
+pkg fabricmanager, const NvFmApiAddrTypeUnknown NvFmApiAddrTypes
+pkg fabricmanager, const NvFmApiAddrTypeVsock = 3
+pkg fabricmanager, const NvFmApiAddrTypeVsock NvFmApiAddrTypes
+pkg fabricmanager, const Success = 0
+pkg fabricmanager, const Success Result
+pkg fabricmanager, func BindFailures() []BindFailure
+pkg fabricmanager, func Close() error
+pkg fabricmanager, func Connect(*ConnectParams) (Handle, error)
+pkg fabricmanager, func Has(string) bool
+pkg fabricmanager, func HasActivateFabricPartition() bool
+pkg fabricmanager, func HasActivateFabricPartitionWithVFs() bool
+pkg fabricmanager, func HasConnect() bool
+pkg fabricmanager, func HasDeactivateFabricPartition() bool
+pkg fabricmanager, func HasDisconnect() bool
+pkg fabricmanager, func HasGetNvlinkFailedDevices() bool
+pkg fabricmanager, func HasGetSupportedFabricPartitions() bool
+pkg fabricmanager, func HasGetUnsupportedFabricPartitions() bool
+pkg fabricmanager, func HasLibInit() bool
+pkg fabricmanager, func HasLibShutdown() bool
+pkg fabricmanager, func HasSetActivatedFabricPartitions() bool
+pkg fabricmanager, func LibInit() error
+pkg fabricmanager, func LibShutdown() error
+pkg fabricmanager, func Load(string) error
+pkg fabricmanager, func Loaded() bool
+pkg fabricmanager, func Path() string
+pkg fabricmanager, method (*CallError) Error() string
+pkg fabricmanager, method (*CallError) Unwrap() error
+pkg fabricmanager, method (*LibraryConflictError) Error() string
+pkg fabricmanager, method (*LibraryError) Error() string
+pkg fabricmanager, method (*LibraryError) Unwrap() []error
+pkg fabricmanager, method (*SymbolError) Error() string
+pkg fabricmanager, method (*SymbolError) Unwrap() error
+pkg fabricmanager, method (Handle) ActivateFabricPartition(uint32) error
+pkg fabricmanager, method (Handle) ActivateFabricPartitionWithVFs(uint32, *PciDevice, uint32) error
+pkg fabricmanager, method (Handle) DeactivateFabricPartition(uint32) error
+pkg fabricmanager, method (Handle) Disconnect() error
+pkg fabricmanager, method (Handle) NvlinkFailedDevices(*NvlinkFailedDevices) error
+pkg fabricmanager, method (Handle) SetActivatedFabricPartitions(*ActivatedFabricPartitionList) error
+pkg fabricmanager, method (Handle) SupportedFabricPartitions(*FabricPartitionList) error
+pkg fabricmanager, method (Handle) UnsupportedFabricPartitions(*UnsupportedFabricPartitionList) error
+pkg fabricmanager, method (NvFmApiAddrTypes) String() string
+pkg fabricmanager, method (Result) Code() int32
+pkg fabricmanager, method (Result) Error() string
+pkg fabricmanager, method (Result) String() string
+pkg fabricmanager, type ActivatedFabricPartitionList struct
+pkg fabricmanager, type ActivatedFabricPartitionList struct, NumPartitions uint32
+pkg fabricmanager, type ActivatedFabricPartitionList struct, PartitionIds [64]uint32
+pkg fabricmanager, type ActivatedFabricPartitionList struct, Version uint32
+pkg fabricmanager, type ActivatedFabricPartitionListV1 = ActivatedFabricPartitionList
+pkg fabricmanager, type BindFailure struct
+pkg fabricmanager, type BindFailure struct, Err error
+pkg fabricmanager, type BindFailure struct, Symbol string
+pkg fabricmanager, type CallError struct
+pkg fabricmanager, type CallError struct, Func string
+pkg fabricmanager, type CallError struct, Result Result
+pkg fabricmanager, type ConnectParams struct
+pkg fabricmanager, type ConnectParams struct, AddressInfo [256]uint8
+pkg fabricmanager, type ConnectParams struct, AddressIsUnixSocket uint32
+pkg fabricmanager, type ConnectParams struct, AddressType NvFmApiAddrTypes
+pkg fabricmanager, type ConnectParams struct, TimeoutMs uint32
+pkg fabricmanager, type ConnectParams struct, Version uint32
+pkg fabricmanager, type ConnectParamsV1 struct
+pkg fabricmanager, type ConnectParamsV1 struct, AddressInfo [256]uint8
+pkg fabricmanager, type ConnectParamsV1 struct, AddressIsUnixSocket uint32
+pkg fabricmanager, type ConnectParamsV1 struct, TimeoutMs uint32
+pkg fabricmanager, type ConnectParamsV1 struct, Version uint32
+pkg fabricmanager, type ConnectParamsV2 = ConnectParams
+pkg fabricmanager, type FabricPartitionGpuInfo struct
+pkg fabricmanager, type FabricPartitionGpuInfo struct, MaxNumNvLinks uint32
+pkg fabricmanager, type FabricPartitionGpuInfo struct, NumNvLinksAvailable uint32
+pkg fabricmanager, type FabricPartitionGpuInfo struct, NvlinkLineRateMBps uint32
+pkg fabricmanager, type FabricPartitionGpuInfo struct, PciBusId [32]uint8
+pkg fabricmanager, type FabricPartitionGpuInfo struct, PhysicalId uint32
+pkg fabricmanager, type FabricPartitionGpuInfo struct, Uuid [80]uint8
+pkg fabricmanager, type FabricPartitionInfo struct
+pkg fabricmanager, type FabricPartitionInfo struct, GpuInfo [16]FabricPartitionGpuInfo
+pkg fabricmanager, type FabricPartitionInfo struct, IsActive uint32
+pkg fabricmanager, type FabricPartitionInfo struct, NumGpus uint32
+pkg fabricmanager, type FabricPartitionInfo struct, PartitionId uint32
+pkg fabricmanager, type FabricPartitionList struct
+pkg fabricmanager, type FabricPartitionList struct, MaxNumPartitions uint32
+pkg fabricmanager, type FabricPartitionList struct, NumPartitions uint32
+pkg fabricmanager, type FabricPartitionList struct, PartitionInfo [64]FabricPartitionInfo
+pkg fabricmanager, type FabricPartitionList struct, Version uint32
+pkg fabricmanager, type FabricPartitionListV2 = FabricPartitionList
+pkg fabricmanager, type Handle uintptr
+pkg fabricmanager, type LibraryAttempt struct
+pkg fabricmanager, type LibraryAttempt struct, Err error
+pkg fabricmanager, type LibraryAttempt struct, Name string
+pkg fabricmanager, type LibraryConflictError struct
+pkg fabricmanager, type LibraryConflictError struct, Implicit bool
+pkg fabricmanager, type LibraryConflictError struct, Loaded string
+pkg fabricmanager, type LibraryConflictError struct, Requested string
+pkg fabricmanager, type LibraryError struct
+pkg fabricmanager, type LibraryError struct, Attempts []LibraryAttempt
+pkg fabricmanager, type LibraryError struct, Env string
+pkg fabricmanager, type LibraryError struct, Hint string
+pkg fabricmanager, type LibraryError struct, Library string
+pkg fabricmanager, type LibraryError struct, Path string
+pkg fabricmanager, type NvFmApiAddrTypes int32
+pkg fabricmanager, type NvlinkFailedDeviceInfo struct
+pkg fabricmanager, type NvlinkFailedDeviceInfo struct, NumPorts uint32
+pkg fabricmanager, type NvlinkFailedDeviceInfo struct, PciBusId [32]uint8
+pkg fabricmanager, type NvlinkFailedDeviceInfo struct, PortNum [64]uint32
+pkg fabricmanager, type NvlinkFailedDeviceInfo struct, Uuid [80]uint8
+pkg fabricmanager, type NvlinkFailedDevices struct
+pkg fabricmanager, type NvlinkFailedDevices struct, GpuInfo [16]NvlinkFailedDeviceInfo
+pkg fabricmanager, type NvlinkFailedDevices struct, NumGpus uint32
+pkg fabricmanager, type NvlinkFailedDevices struct, NumSwitches uint32
+pkg fabricmanager, type NvlinkFailedDevices struct, SwitchInfo [12]NvlinkFailedDeviceInfo
+pkg fabricmanager, type NvlinkFailedDevices struct, Version uint32
+pkg fabricmanager, type NvlinkFailedDevicesV1 = NvlinkFailedDevices
+pkg fabricmanager, type PciDevice struct
+pkg fabricmanager, type PciDevice struct, Bus uint32
+pkg fabricmanager, type PciDevice struct, Device uint32
+pkg fabricmanager, type PciDevice struct, Domain uint32
+pkg fabricmanager, type PciDevice struct, Function uint32
+pkg fabricmanager, type Result int32
+pkg fabricmanager, type SymbolError struct
+pkg fabricmanager, type SymbolError struct, Err error
+pkg fabricmanager, type SymbolError struct, Symbol string
+pkg fabricmanager, type UnsupportedFabricPartitionInfo struct
+pkg fabricmanager, type UnsupportedFabricPartitionInfo struct, GpuPhysicalIds [16]uint32
+pkg fabricmanager, type UnsupportedFabricPartitionInfo struct, NumGpus uint32
+pkg fabricmanager, type UnsupportedFabricPartitionInfo struct, PartitionId uint32
+pkg fabricmanager, type UnsupportedFabricPartitionList struct
+pkg fabricmanager, type UnsupportedFabricPartitionList struct, NumPartitions uint32
+pkg fabricmanager, type UnsupportedFabricPartitionList struct, PartitionInfo [64]UnsupportedFabricPartitionInfo
+pkg fabricmanager, type UnsupportedFabricPartitionList struct, Version uint32
+pkg fabricmanager, type UnsupportedFabricPartitionListV1 = UnsupportedFabricPartitionList

@@ -14,9 +14,9 @@ package driver
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuSurfRefGetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (s SurfRef) Array() (Array, error) {
 	return surfRefGetArray(s)
 }
@@ -36,9 +36,9 @@ func (s SurfRef) Array() (Array, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuSurfRefSetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (s SurfRef) SetArray(hArray Array, flags uint32) error {
 	return surfRefSetArray(s, hArray, flags)
 }

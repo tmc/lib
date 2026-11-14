@@ -1,0 +1,1138 @@
+pkg cusolver, const Alg0 = 0
+pkg cusolver, const Alg0 AlgMode
+pkg cusolver, const Alg1 = 1
+pkg cusolver, const Alg1 AlgMode
+pkg cusolver, const Alg2 = 2
+pkg cusolver, const Alg2 AlgMode
+pkg cusolver, const AllowNonDeterministicResults = 2
+pkg cusolver, const AllowNonDeterministicResults DeterministicMode
+pkg cusolver, const C16BF = 1216
+pkg cusolver, const C16BF PrecType
+pkg cusolver, const C16F = 1215
+pkg cusolver, const C16F PrecType
+pkg cusolver, const C32F = 1214
+pkg cusolver, const C32F PrecType
+pkg cusolver, const C64F = 1213
+pkg cusolver, const C64F PrecType
+pkg cusolver, const C8I = 1211
+pkg cusolver, const C8I PrecType
+pkg cusolver, const C8U = 1212
+pkg cusolver, const C8U PrecType
+pkg cusolver, const CAp = 1218
+pkg cusolver, const CAp PrecType
+pkg cusolver, const CTF32 = 1217
+pkg cusolver, const CTF32 PrecType
+pkg cusolver, const CublasDirectBackward = 1
+pkg cusolver, const CublasDirectBackward DirectMode
+pkg cusolver, const CublasDirectForward = 0
+pkg cusolver, const CublasDirectForward DirectMode
+pkg cusolver, const CublasStorevColumnwise = 0
+pkg cusolver, const CublasStorevColumnwise StorevMode
+pkg cusolver, const CublasStorevRowwise = 1
+pkg cusolver, const CublasStorevRowwise StorevMode
+pkg cusolver, const CusolverdnGeev = 6
+pkg cusolver, const CusolverdnGeev Function
+pkg cusolver, const CusolverdnGeqrf = 3
+pkg cusolver, const CusolverdnGeqrf Function
+pkg cusolver, const CusolverdnGesvd = 5
+pkg cusolver, const CusolverdnGesvd Function
+pkg cusolver, const CusolverdnGetrf = 0
+pkg cusolver, const CusolverdnGetrf Function
+pkg cusolver, const CusolverdnPotrf = 1
+pkg cusolver, const CusolverdnPotrf Function
+pkg cusolver, const CusolverdnSyevbatched = 2
+pkg cusolver, const CusolverdnSyevbatched Function
+pkg cusolver, const CusolverdnSyevd = 4
+pkg cusolver, const CusolverdnSyevd Function
+pkg cusolver, const DefaultMath = 1
+pkg cusolver, const DefaultMath MathMode
+pkg cusolver, const DeterministicResults = 1
+pkg cusolver, const DeterministicResults DeterministicMode
+pkg cusolver, const DiagNonUnit = 0
+pkg cusolver, const DiagNonUnit DiagType
+pkg cusolver, const DiagUnit = 1
+pkg cusolver, const DiagUnit DiagType
+pkg cusolver, const EigCompI = 11
+pkg cusolver, const EigCompI EigComp
+pkg cusolver, const EigCompN = 10
+pkg cusolver, const EigCompN EigComp
+pkg cusolver, const EigCompV = 12
+pkg cusolver, const EigCompV EigComp
+pkg cusolver, const EigModeNovector = 0
+pkg cusolver, const EigModeNovector EigMode
+pkg cusolver, const EigModeVector = 1
+pkg cusolver, const EigModeVector EigMode
+pkg cusolver, const EigRangeAll = 1001
+pkg cusolver, const EigRangeAll EigRange
+pkg cusolver, const EigRangeI = 1002
+pkg cusolver, const EigRangeI EigRange
+pkg cusolver, const EigRangeV = 1003
+pkg cusolver, const EigRangeV EigRange
+pkg cusolver, const EigType1 = 1
+pkg cusolver, const EigType1 EigType
+pkg cusolver, const EigType2 = 2
+pkg cusolver, const EigType2 EigType
+pkg cusolver, const EigType3 = 3
+pkg cusolver, const EigType3 EigType
+pkg cusolver, const EmulationMantissaControlDynamic = 0
+pkg cusolver, const EmulationMantissaControlDynamic EmulationMantissaControl
+pkg cusolver, const EmulationMantissaControlFixed = 1
+pkg cusolver, const EmulationMantissaControlFixed EmulationMantissaControl
+pkg cusolver, const EmulationSpecialValuesSupportDefault = 65535
+pkg cusolver, const EmulationSpecialValuesSupportDefault EmulationSpecialValuesSupport
+pkg cusolver, const EmulationSpecialValuesSupportInfinity = 1
+pkg cusolver, const EmulationSpecialValuesSupportInfinity EmulationSpecialValuesSupport
+pkg cusolver, const EmulationSpecialValuesSupportNan = 2
+pkg cusolver, const EmulationSpecialValuesSupportNan EmulationSpecialValuesSupport
+pkg cusolver, const EmulationSpecialValuesSupportNone = 0
+pkg cusolver, const EmulationSpecialValuesSupportNone EmulationSpecialValuesSupport
+pkg cusolver, const EmulationStrategyDefault = 0
+pkg cusolver, const EmulationStrategyDefault EmulationStrategy
+pkg cusolver, const EmulationStrategyEager = 2
+pkg cusolver, const EmulationStrategyEager EmulationStrategy
+pkg cusolver, const EmulationStrategyPerformant = 1
+pkg cusolver, const EmulationStrategyPerformant EmulationStrategy
+pkg cusolver, const ErrAllocFailed = 2
+pkg cusolver, const ErrAllocFailed Result
+pkg cusolver, const ErrArchMismatch = 4
+pkg cusolver, const ErrArchMismatch Result
+pkg cusolver, const ErrExecutionFailed = 6
+pkg cusolver, const ErrExecutionFailed Result
+pkg cusolver, const ErrInternalError = 7
+pkg cusolver, const ErrInternalError Result
+pkg cusolver, const ErrInvalidLicense = 11
+pkg cusolver, const ErrInvalidLicense Result
+pkg cusolver, const ErrInvalidValue = 3
+pkg cusolver, const ErrInvalidValue Result
+pkg cusolver, const ErrInvalidWorkspace = 31
+pkg cusolver, const ErrInvalidWorkspace Result
+pkg cusolver, const ErrIrsInfosNotDestroyed = 26
+pkg cusolver, const ErrIrsInfosNotDestroyed Result
+pkg cusolver, const ErrIrsInfosNotInitialized = 25
+pkg cusolver, const ErrIrsInfosNotInitialized Result
+pkg cusolver, const ErrIrsInternalError = 20
+pkg cusolver, const ErrIrsInternalError Result
+pkg cusolver, const ErrIrsMatrixSingular = 30
+pkg cusolver, const ErrIrsMatrixSingular Result
+pkg cusolver, const ErrIrsNotSupported = 21
+pkg cusolver, const ErrIrsNotSupported Result
+pkg cusolver, const ErrIrsNrhsNotSupportedForRefineGmres = 23
+pkg cusolver, const ErrIrsNrhsNotSupportedForRefineGmres Result
+pkg cusolver, const ErrIrsOutOfRange = 22
+pkg cusolver, const ErrIrsOutOfRange Result
+pkg cusolver, const ErrIrsParamsInvalid = 13
+pkg cusolver, const ErrIrsParamsInvalid Result
+pkg cusolver, const ErrIrsParamsInvalidMaxiter = 16
+pkg cusolver, const ErrIrsParamsInvalidMaxiter Result
+pkg cusolver, const ErrIrsParamsInvalidPrec = 14
+pkg cusolver, const ErrIrsParamsInvalidPrec Result
+pkg cusolver, const ErrIrsParamsInvalidRefine = 15
+pkg cusolver, const ErrIrsParamsInvalidRefine Result
+pkg cusolver, const ErrIrsParamsNotInitialized = 12
+pkg cusolver, const ErrIrsParamsNotInitialized Result
+pkg cusolver, const ErrMappingError = 5
+pkg cusolver, const ErrMappingError Result
+pkg cusolver, const ErrMatrixTypeNotSupported = 8
+pkg cusolver, const ErrMatrixTypeNotSupported Result
+pkg cusolver, const ErrNotInitialized = 1
+pkg cusolver, const ErrNotInitialized Result
+pkg cusolver, const ErrNotSupported = 9
+pkg cusolver, const ErrNotSupported Result
+pkg cusolver, const ErrZeroPivot = 10
+pkg cusolver, const ErrZeroPivot Result
+pkg cusolver, const FP32EmulatedBf16x9Math = 2
+pkg cusolver, const FP32EmulatedBf16x9Math MathMode
+pkg cusolver, const FP32FP64EmulatedMath = 6
+pkg cusolver, const FP32FP64EmulatedMath MathMode
+pkg cusolver, const FP64EmulatedFixedpointMath = 4
+pkg cusolver, const FP64EmulatedFixedpointMath MathMode
+pkg cusolver, const FillModeFull = 2
+pkg cusolver, const FillModeFull FillMode
+pkg cusolver, const FillModeLower = 0
+pkg cusolver, const FillModeLower FillMode
+pkg cusolver, const FillModeUpper = 1
+pkg cusolver, const FillModeUpper FillMode
+pkg cusolver, const FroNorm = 107
+pkg cusolver, const FroNorm Norm
+pkg cusolver, const InfNorm = 104
+pkg cusolver, const InfNorm Norm
+pkg cusolver, const IrsRefineClassical = 1102
+pkg cusolver, const IrsRefineClassical IRSRefinement
+pkg cusolver, const IrsRefineClassicalGmres = 1103
+pkg cusolver, const IrsRefineClassicalGmres IRSRefinement
+pkg cusolver, const IrsRefineGmres = 1104
+pkg cusolver, const IrsRefineGmres IRSRefinement
+pkg cusolver, const IrsRefineGmresGmres = 1105
+pkg cusolver, const IrsRefineGmresGmres IRSRefinement
+pkg cusolver, const IrsRefineGmresNopcond = 1106
+pkg cusolver, const IrsRefineGmresNopcond IRSRefinement
+pkg cusolver, const IrsRefineNone = 1101
+pkg cusolver, const IrsRefineNone IRSRefinement
+pkg cusolver, const IrsRefineNotSet = 1100
+pkg cusolver, const IrsRefineNotSet IRSRefinement
+pkg cusolver, const MajorVersion = 0
+pkg cusolver, const MajorVersion LibraryPropertyType
+pkg cusolver, const MaxNorm = 105
+pkg cusolver, const MaxNorm Norm
+pkg cusolver, const MinorVersion = 1
+pkg cusolver, const MinorVersion LibraryPropertyType
+pkg cusolver, const OneNorm = 106
+pkg cusolver, const OneNorm Norm
+pkg cusolver, const OpC = 2
+pkg cusolver, const OpC Operation
+pkg cusolver, const OpConjg = 3
+pkg cusolver, const OpConjg Operation
+pkg cusolver, const OpHermitan = 2
+pkg cusolver, const OpHermitan Operation
+pkg cusolver, const OpN = 0
+pkg cusolver, const OpN Operation
+pkg cusolver, const OpT = 1
+pkg cusolver, const OpT Operation
+pkg cusolver, const PatchLevel = 2
+pkg cusolver, const PatchLevel LibraryPropertyType
+pkg cusolver, const PrecDd = 1150
+pkg cusolver, const PrecDd IRSRefinement
+pkg cusolver, const PrecSht = 1152
+pkg cusolver, const PrecSht IRSRefinement
+pkg cusolver, const PrecSs = 1151
+pkg cusolver, const PrecSs IRSRefinement
+pkg cusolver, const R16BF = 1206
+pkg cusolver, const R16BF PrecType
+pkg cusolver, const R16F = 1205
+pkg cusolver, const R16F PrecType
+pkg cusolver, const R32F = 1204
+pkg cusolver, const R32F PrecType
+pkg cusolver, const R64F = 1203
+pkg cusolver, const R64F PrecType
+pkg cusolver, const R8I = 1201
+pkg cusolver, const R8I PrecType
+pkg cusolver, const R8U = 1202
+pkg cusolver, const R8U PrecType
+pkg cusolver, const RAp = 1208
+pkg cusolver, const RAp PrecType
+pkg cusolver, const RTF32 = 1207
+pkg cusolver, const RTF32 PrecType
+pkg cusolver, const SideLeft = 0
+pkg cusolver, const SideLeft SideMode
+pkg cusolver, const SideRight = 1
+pkg cusolver, const SideRight SideMode
+pkg cusolver, const Success = 0
+pkg cusolver, const Success Result
+pkg cusolver, const VerBuild = 2
+pkg cusolver, const VerBuild ideal-int
+pkg cusolver, const VerMajor = 12
+pkg cusolver, const VerMajor ideal-int
+pkg cusolver, const VerMinor = 4
+pkg cusolver, const VerMinor ideal-int
+pkg cusolver, const VerPatch = 1
+pkg cusolver, const VerPatch ideal-int
+pkg cusolver, const Version = 12401
+pkg cusolver, const Version ideal-int
+pkg cusolver, func BindFailures() []BindFailure
+pkg cusolver, func Close() error
+pkg cusolver, func Create() (Handle, error)
+pkg cusolver, func CreateGesvdjInfo() (GesvdjInfo, error)
+pkg cusolver, func CreateParams() (Params, error)
+pkg cusolver, func CreateSyevjInfo() (SyevjInfo, error)
+pkg cusolver, func GetProperty(LibraryPropertyType) (int32, error)
+pkg cusolver, func GetVersion() (int32, error)
+pkg cusolver, func Has(string) bool
+pkg cusolver, func HasCCgels() bool
+pkg cusolver, func HasCCgelsBufferSize() bool
+pkg cusolver, func HasCCgesv() bool
+pkg cusolver, func HasCCgesvBufferSize() bool
+pkg cusolver, func HasCEgels() bool
+pkg cusolver, func HasCEgelsBufferSize() bool
+pkg cusolver, func HasCEgesv() bool
+pkg cusolver, func HasCEgesvBufferSize() bool
+pkg cusolver, func HasCKgels() bool
+pkg cusolver, func HasCKgelsBufferSize() bool
+pkg cusolver, func HasCKgesv() bool
+pkg cusolver, func HasCKgesvBufferSize() bool
+pkg cusolver, func HasCYgels() bool
+pkg cusolver, func HasCYgelsBufferSize() bool
+pkg cusolver, func HasCYgesv() bool
+pkg cusolver, func HasCYgesvBufferSize() bool
+pkg cusolver, func HasCgebrd() bool
+pkg cusolver, func HasCgebrdBufferSize() bool
+pkg cusolver, func HasCgeqrf() bool
+pkg cusolver, func HasCgeqrfBufferSize() bool
+pkg cusolver, func HasCgesvd() bool
+pkg cusolver, func HasCgesvdBufferSize() bool
+pkg cusolver, func HasCgesvdaStridedBatched() bool
+pkg cusolver, func HasCgesvdaStridedBatchedBufferSize() bool
+pkg cusolver, func HasCgesvdj() bool
+pkg cusolver, func HasCgesvdjBatched() bool
+pkg cusolver, func HasCgesvdjBatchedBufferSize() bool
+pkg cusolver, func HasCgesvdjBufferSize() bool
+pkg cusolver, func HasCgetrf() bool
+pkg cusolver, func HasCgetrfBufferSize() bool
+pkg cusolver, func HasCgetrs() bool
+pkg cusolver, func HasCheevd() bool
+pkg cusolver, func HasCheevdBufferSize() bool
+pkg cusolver, func HasCheevdx() bool
+pkg cusolver, func HasCheevdxBufferSize() bool
+pkg cusolver, func HasCheevj() bool
+pkg cusolver, func HasCheevjBatched() bool
+pkg cusolver, func HasCheevjBatchedBufferSize() bool
+pkg cusolver, func HasCheevjBufferSize() bool
+pkg cusolver, func HasChegvd() bool
+pkg cusolver, func HasChegvdBufferSize() bool
+pkg cusolver, func HasChegvdx() bool
+pkg cusolver, func HasChegvdxBufferSize() bool
+pkg cusolver, func HasChegvj() bool
+pkg cusolver, func HasChegvjBufferSize() bool
+pkg cusolver, func HasChetrd() bool
+pkg cusolver, func HasChetrdBufferSize() bool
+pkg cusolver, func HasClaswp() bool
+pkg cusolver, func HasClauum() bool
+pkg cusolver, func HasClauumBufferSize() bool
+pkg cusolver, func HasCpotrf() bool
+pkg cusolver, func HasCpotrfBatched() bool
+pkg cusolver, func HasCpotrfBufferSize() bool
+pkg cusolver, func HasCpotri() bool
+pkg cusolver, func HasCpotriBufferSize() bool
+pkg cusolver, func HasCpotrs() bool
+pkg cusolver, func HasCpotrsBatched() bool
+pkg cusolver, func HasCreate() bool
+pkg cusolver, func HasCreateGesvdjInfo() bool
+pkg cusolver, func HasCreateParams() bool
+pkg cusolver, func HasCreateSyevjInfo() bool
+pkg cusolver, func HasCsytrf() bool
+pkg cusolver, func HasCsytrfBufferSize() bool
+pkg cusolver, func HasCsytri() bool
+pkg cusolver, func HasCsytriBufferSize() bool
+pkg cusolver, func HasCungbr() bool
+pkg cusolver, func HasCungbrBufferSize() bool
+pkg cusolver, func HasCungqr() bool
+pkg cusolver, func HasCungqrBufferSize() bool
+pkg cusolver, func HasCungtr() bool
+pkg cusolver, func HasCungtrBufferSize() bool
+pkg cusolver, func HasCunmqr() bool
+pkg cusolver, func HasCunmqrBufferSize() bool
+pkg cusolver, func HasCunmtr() bool
+pkg cusolver, func HasCunmtrBufferSize() bool
+pkg cusolver, func HasDBgels() bool
+pkg cusolver, func HasDBgelsBufferSize() bool
+pkg cusolver, func HasDBgesv() bool
+pkg cusolver, func HasDBgesvBufferSize() bool
+pkg cusolver, func HasDDgels() bool
+pkg cusolver, func HasDDgelsBufferSize() bool
+pkg cusolver, func HasDDgesv() bool
+pkg cusolver, func HasDDgesvBufferSize() bool
+pkg cusolver, func HasDHgels() bool
+pkg cusolver, func HasDHgelsBufferSize() bool
+pkg cusolver, func HasDHgesv() bool
+pkg cusolver, func HasDHgesvBufferSize() bool
+pkg cusolver, func HasDSgels() bool
+pkg cusolver, func HasDSgelsBufferSize() bool
+pkg cusolver, func HasDSgesv() bool
+pkg cusolver, func HasDSgesvBufferSize() bool
+pkg cusolver, func HasDXgels() bool
+pkg cusolver, func HasDXgelsBufferSize() bool
+pkg cusolver, func HasDXgesv() bool
+pkg cusolver, func HasDXgesvBufferSize() bool
+pkg cusolver, func HasDestroy() bool
+pkg cusolver, func HasDestroyGesvdjInfo() bool
+pkg cusolver, func HasDestroyParams() bool
+pkg cusolver, func HasDestroySyevjInfo() bool
+pkg cusolver, func HasDgebrd() bool
+pkg cusolver, func HasDgebrdBufferSize() bool
+pkg cusolver, func HasDgeqrf() bool
+pkg cusolver, func HasDgeqrfBufferSize() bool
+pkg cusolver, func HasDgesvd() bool
+pkg cusolver, func HasDgesvdBufferSize() bool
+pkg cusolver, func HasDgesvdaStridedBatched() bool
+pkg cusolver, func HasDgesvdaStridedBatchedBufferSize() bool
+pkg cusolver, func HasDgesvdj() bool
+pkg cusolver, func HasDgesvdjBatched() bool
+pkg cusolver, func HasDgesvdjBatchedBufferSize() bool
+pkg cusolver, func HasDgesvdjBufferSize() bool
+pkg cusolver, func HasDgetrf() bool
+pkg cusolver, func HasDgetrfBufferSize() bool
+pkg cusolver, func HasDgetrs() bool
+pkg cusolver, func HasDlaswp() bool
+pkg cusolver, func HasDlauum() bool
+pkg cusolver, func HasDlauumBufferSize() bool
+pkg cusolver, func HasDorgbr() bool
+pkg cusolver, func HasDorgbrBufferSize() bool
+pkg cusolver, func HasDorgqr() bool
+pkg cusolver, func HasDorgqrBufferSize() bool
+pkg cusolver, func HasDorgtr() bool
+pkg cusolver, func HasDorgtrBufferSize() bool
+pkg cusolver, func HasDormqr() bool
+pkg cusolver, func HasDormqrBufferSize() bool
+pkg cusolver, func HasDormtr() bool
+pkg cusolver, func HasDormtrBufferSize() bool
+pkg cusolver, func HasDpotrf() bool
+pkg cusolver, func HasDpotrfBatched() bool
+pkg cusolver, func HasDpotrfBufferSize() bool
+pkg cusolver, func HasDpotri() bool
+pkg cusolver, func HasDpotriBufferSize() bool
+pkg cusolver, func HasDpotrs() bool
+pkg cusolver, func HasDpotrsBatched() bool
+pkg cusolver, func HasDsyevd() bool
+pkg cusolver, func HasDsyevdBufferSize() bool
+pkg cusolver, func HasDsyevdx() bool
+pkg cusolver, func HasDsyevdxBufferSize() bool
+pkg cusolver, func HasDsyevj() bool
+pkg cusolver, func HasDsyevjBatched() bool
+pkg cusolver, func HasDsyevjBatchedBufferSize() bool
+pkg cusolver, func HasDsyevjBufferSize() bool
+pkg cusolver, func HasDsygvd() bool
+pkg cusolver, func HasDsygvdBufferSize() bool
+pkg cusolver, func HasDsygvdx() bool
+pkg cusolver, func HasDsygvdxBufferSize() bool
+pkg cusolver, func HasDsygvj() bool
+pkg cusolver, func HasDsygvjBufferSize() bool
+pkg cusolver, func HasDsytrd() bool
+pkg cusolver, func HasDsytrdBufferSize() bool
+pkg cusolver, func HasDsytrf() bool
+pkg cusolver, func HasDsytrfBufferSize() bool
+pkg cusolver, func HasDsytri() bool
+pkg cusolver, func HasDsytriBufferSize() bool
+pkg cusolver, func HasGetDeterministicMode() bool
+pkg cusolver, func HasGetEmulationSpecialValuesSupport() bool
+pkg cusolver, func HasGetEmulationStrategy() bool
+pkg cusolver, func HasGetFixedPointEmulationMantissaBitOffset() bool
+pkg cusolver, func HasGetFixedPointEmulationMantissaControl() bool
+pkg cusolver, func HasGetFixedPointEmulationMaxMantissaBitCount() bool
+pkg cusolver, func HasGetMathMode() bool
+pkg cusolver, func HasGetProperty() bool
+pkg cusolver, func HasGetStream() bool
+pkg cusolver, func HasGetVersion() bool
+pkg cusolver, func HasIRSInfosCreate() bool
+pkg cusolver, func HasIRSInfosDestroy() bool
+pkg cusolver, func HasIRSInfosGetMaxIters() bool
+pkg cusolver, func HasIRSInfosGetNiters() bool
+pkg cusolver, func HasIRSInfosGetOuterNiters() bool
+pkg cusolver, func HasIRSInfosGetResidualHistory() bool
+pkg cusolver, func HasIRSInfosRequestResidual() bool
+pkg cusolver, func HasIRSParamsCreate() bool
+pkg cusolver, func HasIRSParamsDestroy() bool
+pkg cusolver, func HasIRSParamsDisableFallback() bool
+pkg cusolver, func HasIRSParamsEnableFallback() bool
+pkg cusolver, func HasIRSParamsGetMaxIters() bool
+pkg cusolver, func HasIRSParamsSetMaxIters() bool
+pkg cusolver, func HasIRSParamsSetMaxItersInner() bool
+pkg cusolver, func HasIRSParamsSetRefinementSolver() bool
+pkg cusolver, func HasIRSParamsSetSolverLowestPrecision() bool
+pkg cusolver, func HasIRSParamsSetSolverMainPrecision() bool
+pkg cusolver, func HasIRSParamsSetSolverPrecisions() bool
+pkg cusolver, func HasIRSParamsSetTol() bool
+pkg cusolver, func HasIRSParamsSetTolInner() bool
+pkg cusolver, func HasIRSXgels() bool
+pkg cusolver, func HasIRSXgelsBufferSize() bool
+pkg cusolver, func HasIRSXgesv() bool
+pkg cusolver, func HasIRSXgesvBufferSize() bool
+pkg cusolver, func HasLoggerForceDisable() bool
+pkg cusolver, func HasLoggerOpenFile() bool
+pkg cusolver, func HasLoggerSetCallback() bool
+pkg cusolver, func HasLoggerSetFile() bool
+pkg cusolver, func HasLoggerSetLevel() bool
+pkg cusolver, func HasLoggerSetMask() bool
+pkg cusolver, func HasSBgels() bool
+pkg cusolver, func HasSBgelsBufferSize() bool
+pkg cusolver, func HasSBgesv() bool
+pkg cusolver, func HasSBgesvBufferSize() bool
+pkg cusolver, func HasSHgels() bool
+pkg cusolver, func HasSHgelsBufferSize() bool
+pkg cusolver, func HasSHgesv() bool
+pkg cusolver, func HasSHgesvBufferSize() bool
+pkg cusolver, func HasSSgels() bool
+pkg cusolver, func HasSSgelsBufferSize() bool
+pkg cusolver, func HasSSgesv() bool
+pkg cusolver, func HasSSgesvBufferSize() bool
+pkg cusolver, func HasSXgels() bool
+pkg cusolver, func HasSXgelsBufferSize() bool
+pkg cusolver, func HasSXgesv() bool
+pkg cusolver, func HasSXgesvBufferSize() bool
+pkg cusolver, func HasSetAdvOptions() bool
+pkg cusolver, func HasSetDeterministicMode() bool
+pkg cusolver, func HasSetEmulationSpecialValuesSupport() bool
+pkg cusolver, func HasSetEmulationStrategy() bool
+pkg cusolver, func HasSetFixedPointEmulationMantissaBitOffset() bool
+pkg cusolver, func HasSetFixedPointEmulationMantissaControl() bool
+pkg cusolver, func HasSetFixedPointEmulationMaxMantissaBitCount() bool
+pkg cusolver, func HasSetMathMode() bool
+pkg cusolver, func HasSetStream() bool
+pkg cusolver, func HasSgebrd() bool
+pkg cusolver, func HasSgebrdBufferSize() bool
+pkg cusolver, func HasSgeqrf() bool
+pkg cusolver, func HasSgeqrfBufferSize() bool
+pkg cusolver, func HasSgesvd() bool
+pkg cusolver, func HasSgesvdBufferSize() bool
+pkg cusolver, func HasSgesvdaStridedBatched() bool
+pkg cusolver, func HasSgesvdaStridedBatchedBufferSize() bool
+pkg cusolver, func HasSgesvdj() bool
+pkg cusolver, func HasSgesvdjBatched() bool
+pkg cusolver, func HasSgesvdjBatchedBufferSize() bool
+pkg cusolver, func HasSgesvdjBufferSize() bool
+pkg cusolver, func HasSgetrf() bool
+pkg cusolver, func HasSgetrfBufferSize() bool
+pkg cusolver, func HasSgetrs() bool
+pkg cusolver, func HasSlaswp() bool
+pkg cusolver, func HasSlauum() bool
+pkg cusolver, func HasSlauumBufferSize() bool
+pkg cusolver, func HasSorgbr() bool
+pkg cusolver, func HasSorgbrBufferSize() bool
+pkg cusolver, func HasSorgqr() bool
+pkg cusolver, func HasSorgqrBufferSize() bool
+pkg cusolver, func HasSorgtr() bool
+pkg cusolver, func HasSorgtrBufferSize() bool
+pkg cusolver, func HasSormqr() bool
+pkg cusolver, func HasSormqrBufferSize() bool
+pkg cusolver, func HasSormtr() bool
+pkg cusolver, func HasSormtrBufferSize() bool
+pkg cusolver, func HasSpotrf() bool
+pkg cusolver, func HasSpotrfBatched() bool
+pkg cusolver, func HasSpotrfBufferSize() bool
+pkg cusolver, func HasSpotri() bool
+pkg cusolver, func HasSpotriBufferSize() bool
+pkg cusolver, func HasSpotrs() bool
+pkg cusolver, func HasSpotrsBatched() bool
+pkg cusolver, func HasSsyevd() bool
+pkg cusolver, func HasSsyevdBufferSize() bool
+pkg cusolver, func HasSsyevdx() bool
+pkg cusolver, func HasSsyevdxBufferSize() bool
+pkg cusolver, func HasSsyevj() bool
+pkg cusolver, func HasSsyevjBatched() bool
+pkg cusolver, func HasSsyevjBatchedBufferSize() bool
+pkg cusolver, func HasSsyevjBufferSize() bool
+pkg cusolver, func HasSsygvd() bool
+pkg cusolver, func HasSsygvdBufferSize() bool
+pkg cusolver, func HasSsygvdx() bool
+pkg cusolver, func HasSsygvdxBufferSize() bool
+pkg cusolver, func HasSsygvj() bool
+pkg cusolver, func HasSsygvjBufferSize() bool
+pkg cusolver, func HasSsytrd() bool
+pkg cusolver, func HasSsytrdBufferSize() bool
+pkg cusolver, func HasSsytrf() bool
+pkg cusolver, func HasSsytrfBufferSize() bool
+pkg cusolver, func HasSsytri() bool
+pkg cusolver, func HasSsytriBufferSize() bool
+pkg cusolver, func HasXgeev() bool
+pkg cusolver, func HasXgeevBufferSize() bool
+pkg cusolver, func HasXgeqrf() bool
+pkg cusolver, func HasXgeqrfBufferSize() bool
+pkg cusolver, func HasXgesvd() bool
+pkg cusolver, func HasXgesvdBufferSize() bool
+pkg cusolver, func HasXgesvdjGetResidual() bool
+pkg cusolver, func HasXgesvdjGetSweeps() bool
+pkg cusolver, func HasXgesvdjSetMaxSweeps() bool
+pkg cusolver, func HasXgesvdjSetSortEig() bool
+pkg cusolver, func HasXgesvdjSetTolerance() bool
+pkg cusolver, func HasXgesvdp() bool
+pkg cusolver, func HasXgesvdpBufferSize() bool
+pkg cusolver, func HasXgesvdr() bool
+pkg cusolver, func HasXgesvdrBufferSize() bool
+pkg cusolver, func HasXgetrf() bool
+pkg cusolver, func HasXgetrfBufferSize() bool
+pkg cusolver, func HasXgetrs() bool
+pkg cusolver, func HasXhetrf() bool
+pkg cusolver, func HasXhetrfBufferSize() bool
+pkg cusolver, func HasXhetrs() bool
+pkg cusolver, func HasXhetrsBufferSize() bool
+pkg cusolver, func HasXlarft() bool
+pkg cusolver, func HasXlarftBufferSize() bool
+pkg cusolver, func HasXpolar() bool
+pkg cusolver, func HasXpolarBufferSize() bool
+pkg cusolver, func HasXpotrf() bool
+pkg cusolver, func HasXpotrfBufferSize() bool
+pkg cusolver, func HasXpotrs() bool
+pkg cusolver, func HasXstedc() bool
+pkg cusolver, func HasXstedcBufferSize() bool
+pkg cusolver, func HasXsyevBatched() bool
+pkg cusolver, func HasXsyevBatchedBufferSize() bool
+pkg cusolver, func HasXsyevd() bool
+pkg cusolver, func HasXsyevdBufferSize() bool
+pkg cusolver, func HasXsyevdx() bool
+pkg cusolver, func HasXsyevdxBufferSize() bool
+pkg cusolver, func HasXsyevjGetResidual() bool
+pkg cusolver, func HasXsyevjGetSweeps() bool
+pkg cusolver, func HasXsyevjSetMaxSweeps() bool
+pkg cusolver, func HasXsyevjSetSortEig() bool
+pkg cusolver, func HasXsyevjSetTolerance() bool
+pkg cusolver, func HasXsygvStridedBatched() bool
+pkg cusolver, func HasXsygvStridedBatchedBufferSize() bool
+pkg cusolver, func HasXsygvd() bool
+pkg cusolver, func HasXsygvdBufferSize() bool
+pkg cusolver, func HasXsygvdx() bool
+pkg cusolver, func HasXsygvdxBufferSize() bool
+pkg cusolver, func HasXsytrf() bool
+pkg cusolver, func HasXsytrfBufferSize() bool
+pkg cusolver, func HasXsytrs() bool
+pkg cusolver, func HasXsytrsBufferSize() bool
+pkg cusolver, func HasXtrtri() bool
+pkg cusolver, func HasXtrtriBufferSize() bool
+pkg cusolver, func HasZCgels() bool
+pkg cusolver, func HasZCgelsBufferSize() bool
+pkg cusolver, func HasZCgesv() bool
+pkg cusolver, func HasZCgesvBufferSize() bool
+pkg cusolver, func HasZEgels() bool
+pkg cusolver, func HasZEgelsBufferSize() bool
+pkg cusolver, func HasZEgesv() bool
+pkg cusolver, func HasZEgesvBufferSize() bool
+pkg cusolver, func HasZKgels() bool
+pkg cusolver, func HasZKgelsBufferSize() bool
+pkg cusolver, func HasZKgesv() bool
+pkg cusolver, func HasZKgesvBufferSize() bool
+pkg cusolver, func HasZYgels() bool
+pkg cusolver, func HasZYgelsBufferSize() bool
+pkg cusolver, func HasZYgesv() bool
+pkg cusolver, func HasZYgesvBufferSize() bool
+pkg cusolver, func HasZZgels() bool
+pkg cusolver, func HasZZgelsBufferSize() bool
+pkg cusolver, func HasZZgesv() bool
+pkg cusolver, func HasZZgesvBufferSize() bool
+pkg cusolver, func HasZgebrd() bool
+pkg cusolver, func HasZgebrdBufferSize() bool
+pkg cusolver, func HasZgeqrf() bool
+pkg cusolver, func HasZgeqrfBufferSize() bool
+pkg cusolver, func HasZgesvd() bool
+pkg cusolver, func HasZgesvdBufferSize() bool
+pkg cusolver, func HasZgesvdaStridedBatched() bool
+pkg cusolver, func HasZgesvdaStridedBatchedBufferSize() bool
+pkg cusolver, func HasZgesvdj() bool
+pkg cusolver, func HasZgesvdjBatched() bool
+pkg cusolver, func HasZgesvdjBatchedBufferSize() bool
+pkg cusolver, func HasZgesvdjBufferSize() bool
+pkg cusolver, func HasZgetrf() bool
+pkg cusolver, func HasZgetrfBufferSize() bool
+pkg cusolver, func HasZgetrs() bool
+pkg cusolver, func HasZheevd() bool
+pkg cusolver, func HasZheevdBufferSize() bool
+pkg cusolver, func HasZheevdx() bool
+pkg cusolver, func HasZheevdxBufferSize() bool
+pkg cusolver, func HasZheevj() bool
+pkg cusolver, func HasZheevjBatched() bool
+pkg cusolver, func HasZheevjBatchedBufferSize() bool
+pkg cusolver, func HasZheevjBufferSize() bool
+pkg cusolver, func HasZhegvd() bool
+pkg cusolver, func HasZhegvdBufferSize() bool
+pkg cusolver, func HasZhegvdx() bool
+pkg cusolver, func HasZhegvdxBufferSize() bool
+pkg cusolver, func HasZhegvj() bool
+pkg cusolver, func HasZhegvjBufferSize() bool
+pkg cusolver, func HasZhetrd() bool
+pkg cusolver, func HasZhetrdBufferSize() bool
+pkg cusolver, func HasZlaswp() bool
+pkg cusolver, func HasZlauum() bool
+pkg cusolver, func HasZlauumBufferSize() bool
+pkg cusolver, func HasZpotrf() bool
+pkg cusolver, func HasZpotrfBatched() bool
+pkg cusolver, func HasZpotrfBufferSize() bool
+pkg cusolver, func HasZpotri() bool
+pkg cusolver, func HasZpotriBufferSize() bool
+pkg cusolver, func HasZpotrs() bool
+pkg cusolver, func HasZpotrsBatched() bool
+pkg cusolver, func HasZsytrf() bool
+pkg cusolver, func HasZsytrfBufferSize() bool
+pkg cusolver, func HasZsytri() bool
+pkg cusolver, func HasZsytriBufferSize() bool
+pkg cusolver, func HasZungbr() bool
+pkg cusolver, func HasZungbrBufferSize() bool
+pkg cusolver, func HasZungqr() bool
+pkg cusolver, func HasZungqrBufferSize() bool
+pkg cusolver, func HasZungtr() bool
+pkg cusolver, func HasZungtrBufferSize() bool
+pkg cusolver, func HasZunmqr() bool
+pkg cusolver, func HasZunmqrBufferSize() bool
+pkg cusolver, func HasZunmtr() bool
+pkg cusolver, func HasZunmtrBufferSize() bool
+pkg cusolver, func Load(string) error
+pkg cusolver, func Loaded() bool
+pkg cusolver, func LoggerForceDisable() error
+pkg cusolver, func LoggerOpenFile(*uint8) error
+pkg cusolver, func LoggerSetCallback(LoggerCallback) error
+pkg cusolver, func LoggerSetFile(*FILE) error
+pkg cusolver, func LoggerSetLevel(int32) error
+pkg cusolver, func LoggerSetMask(int32) error
+pkg cusolver, func NewIRSInfos() (IRSInfos, error)
+pkg cusolver, func NewIRSParams() (IRSParams, error)
+pkg cusolver, func Path() string
+pkg cusolver, method (*CallError) Error() string
+pkg cusolver, method (*CallError) Unwrap() error
+pkg cusolver, method (*GesvdjInfo) Close() error
+pkg cusolver, method (*Handle) Close() error
+pkg cusolver, method (*IRSInfos) Close() error
+pkg cusolver, method (*IRSParams) Close() error
+pkg cusolver, method (*LibraryConflictError) Error() string
+pkg cusolver, method (*LibraryError) Error() string
+pkg cusolver, method (*LibraryError) Unwrap() []error
+pkg cusolver, method (*Params) Close() error
+pkg cusolver, method (*SyevjInfo) Close() error
+pkg cusolver, method (*SymbolError) Error() string
+pkg cusolver, method (*SymbolError) Unwrap() error
+pkg cusolver, method (*VersionMismatchError) Error() string
+pkg cusolver, method (AlgMode) String() string
+pkg cusolver, method (DeterministicMode) String() string
+pkg cusolver, method (DiagType) String() string
+pkg cusolver, method (DirectMode) String() string
+pkg cusolver, method (EigComp) String() string
+pkg cusolver, method (EigMode) String() string
+pkg cusolver, method (EigRange) String() string
+pkg cusolver, method (EigType) String() string
+pkg cusolver, method (EmulationMantissaControl) String() string
+pkg cusolver, method (EmulationSpecialValuesSupport) String() string
+pkg cusolver, method (EmulationStrategy) String() string
+pkg cusolver, method (FillMode) String() string
+pkg cusolver, method (Function) String() string
+pkg cusolver, method (GesvdjInfo) XgesvdjSetMaxSweeps(int32) error
+pkg cusolver, method (GesvdjInfo) XgesvdjSetSortEig(int32) error
+pkg cusolver, method (GesvdjInfo) XgesvdjSetTolerance(float64) error
+pkg cusolver, method (Handle) CCgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CCgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) CCgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CCgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) CEgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CEgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) CEgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CEgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) CKgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CKgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) CKgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CKgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) CYgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CYgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) CYgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) CYgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) Cgebrd(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CgebrdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) Cgeqrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CgeqrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Cgesvd(int8, int8, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) CgesvdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) CgesvdaStridedBatched(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, driver.DevicePtr, *float64, int32) error
+pkg cusolver, method (Handle) CgesvdaStridedBatchedBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *int32, int32) error
+pkg cusolver, method (Handle) Cgesvdj(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo) error
+pkg cusolver, method (Handle) CgesvdjBatched(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) CgesvdjBatchedBufferSize(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) CgesvdjBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo) error
+pkg cusolver, method (Handle) Cgetrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) CgetrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Cgetrs(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) Cheevd(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CheevdBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Cheevdx(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float32, float32, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CheevdxBufferSize(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float32, float32, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Cheevj(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) CheevjBatched(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo, int32) error
+pkg cusolver, method (Handle) CheevjBatchedBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo, int32) error
+pkg cusolver, method (Handle) CheevjBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Chegvd(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ChegvdBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Chegvdx(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float32, float32, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ChegvdxBufferSize(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float32, float32, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Chegvj(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) ChegvjBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Chetrd(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ChetrdBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Claswp(int32, driver.DevicePtr, int32, int32, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Clauum(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ClauumBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Cpotrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CpotrfBatched(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) CpotrfBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Cpotri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CpotriBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Cpotrs(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CpotrsBatched(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Csytrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CsytrfBufferSize(int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Csytri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CsytriBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Cungbr(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CungbrBufferSize(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Cungqr(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CungqrBufferSize(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Cungtr(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CungtrBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Cunmqr(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CunmqrBufferSize(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Cunmtr(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) CunmtrBufferSize(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) DBgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DBgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DBgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DBgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DDgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DDgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DDgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DDgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DHgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DHgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DHgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DHgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DSgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DSgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DSgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DSgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DXgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DXgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DXgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) DXgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) DeterministicMode() (DeterministicMode, error)
+pkg cusolver, method (Handle) Dgebrd(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DgebrdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) Dgeqrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DgeqrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dgesvd(int8, int8, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) DgesvdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) DgesvdaStridedBatched(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, driver.DevicePtr, *float64, int32) error
+pkg cusolver, method (Handle) DgesvdaStridedBatchedBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *int32, int32) error
+pkg cusolver, method (Handle) Dgesvdj(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo) error
+pkg cusolver, method (Handle) DgesvdjBatched(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) DgesvdjBatchedBufferSize(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) DgesvdjBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo) error
+pkg cusolver, method (Handle) Dgetrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) DgetrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dgetrs(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) Dlaswp(int32, driver.DevicePtr, int32, int32, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Dlauum(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DlauumBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dorgbr(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DorgbrBufferSize(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Dorgqr(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DorgqrBufferSize(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Dorgtr(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DorgtrBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Dormqr(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DormqrBufferSize(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dormtr(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DormtrBufferSize(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dpotrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DpotrfBatched(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) DpotrfBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dpotri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DpotriBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dpotrs(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DpotrsBatched(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Dsyevd(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DsyevdBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Dsyevdx(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float64, float64, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DsyevdxBufferSize(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float64, float64, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Dsyevj(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) DsyevjBatched(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo, int32) error
+pkg cusolver, method (Handle) DsyevjBatchedBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo, int32) error
+pkg cusolver, method (Handle) DsyevjBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Dsygvd(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DsygvdBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Dsygvdx(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float64, float64, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DsygvdxBufferSize(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float64, float64, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Dsygvj(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) DsygvjBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Dsytrd(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DsytrdBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Dsytrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DsytrfBufferSize(int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Dsytri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) DsytriBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) EmulationSpecialValuesSupport() (EmulationSpecialValuesSupport, error)
+pkg cusolver, method (Handle) EmulationStrategy() (EmulationStrategy, error)
+pkg cusolver, method (Handle) FixedPointEmulationMantissaBitOffset() (int32, error)
+pkg cusolver, method (Handle) FixedPointEmulationMantissaControl() (EmulationMantissaControl, error)
+pkg cusolver, method (Handle) FixedPointEmulationMaxMantissaBitCount() (int32, error)
+pkg cusolver, method (Handle) IRSXgels(IRSParams, IRSInfos, CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) IRSXgelsBufferSize(IRSParams, CusolverInt, CusolverInt, CusolverInt) (uint, error)
+pkg cusolver, method (Handle) IRSXgesv(IRSParams, IRSInfos, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) IRSXgesvBufferSize(IRSParams, CusolverInt, CusolverInt) (uint, error)
+pkg cusolver, method (Handle) MathMode() (MathMode, error)
+pkg cusolver, method (Handle) SBgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SBgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SBgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SBgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SHgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SHgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SHgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SHgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SSgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SSgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SSgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SSgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SXgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SXgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SXgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) SXgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) SetDeterministicMode(DeterministicMode) error
+pkg cusolver, method (Handle) SetEmulationSpecialValuesSupport(EmulationSpecialValuesSupport) error
+pkg cusolver, method (Handle) SetEmulationStrategy(EmulationStrategy) error
+pkg cusolver, method (Handle) SetFixedPointEmulationMantissaBitOffset(int32) error
+pkg cusolver, method (Handle) SetFixedPointEmulationMantissaControl(EmulationMantissaControl) error
+pkg cusolver, method (Handle) SetFixedPointEmulationMaxMantissaBitCount(int32) error
+pkg cusolver, method (Handle) SetMathMode(MathMode) error
+pkg cusolver, method (Handle) SetStream(driver.Stream) error
+pkg cusolver, method (Handle) Sgebrd(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SgebrdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) Sgeqrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SgeqrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Sgesvd(int8, int8, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) SgesvdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) SgesvdaStridedBatched(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, driver.DevicePtr, *float64, int32) error
+pkg cusolver, method (Handle) SgesvdaStridedBatchedBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *int32, int32) error
+pkg cusolver, method (Handle) Sgesvdj(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo) error
+pkg cusolver, method (Handle) SgesvdjBatched(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) SgesvdjBatchedBufferSize(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) SgesvdjBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo) error
+pkg cusolver, method (Handle) Sgetrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) SgetrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Sgetrs(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) Slaswp(int32, driver.DevicePtr, int32, int32, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Slauum(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SlauumBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Sorgbr(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SorgbrBufferSize(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Sorgqr(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SorgqrBufferSize(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Sorgtr(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SorgtrBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Sormqr(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SormqrBufferSize(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Sormtr(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SormtrBufferSize(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Spotrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SpotrfBatched(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) SpotrfBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Spotri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SpotriBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Spotrs(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SpotrsBatched(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Ssyevd(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SsyevdBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Ssyevdx(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float32, float32, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SsyevdxBufferSize(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float32, float32, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Ssyevj(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) SsyevjBatched(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo, int32) error
+pkg cusolver, method (Handle) SsyevjBatchedBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo, int32) error
+pkg cusolver, method (Handle) SsyevjBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Ssygvd(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SsygvdBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Ssygvdx(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float32, float32, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SsygvdxBufferSize(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float32, float32, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Ssygvj(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) SsygvjBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Ssytrd(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SsytrdBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Ssytrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SsytrfBufferSize(int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Ssytri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) SsytriBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Stream() (driver.Stream, error)
+pkg cusolver, method (Handle) Xgeev(Params, EigMode, EigMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XgeevBufferSize(Params, EigMode, EigMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xgeqrf(Params, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XgeqrfBufferSize(Params, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xgesvd(Params, int8, int8, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XgesvdBufferSize(Params, int8, int8, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) XgesvdjGetResidual(GesvdjInfo) (float64, error)
+pkg cusolver, method (Handle) XgesvdjGetSweeps(GesvdjInfo) (int32, error)
+pkg cusolver, method (Handle) Xgesvdp(Params, EigMode, int32, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr, *float64) error
+pkg cusolver, method (Handle) XgesvdpBufferSize(Params, EigMode, int32, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xgesvdr(Params, int8, int8, int64, int64, int64, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XgesvdrBufferSize(Params, int8, int8, int64, int64, int64, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xgetrf(Params, int64, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XgetrfBufferSize(Params, int64, int64, DataType, driver.DevicePtr, int64, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xgetrs(Params, Operation, int64, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cusolver, method (Handle) Xhetrf(Params, FillMode, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XhetrfBufferSize(Params, FillMode, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, *uint, *uint) error
+pkg cusolver, method (Handle) Xhetrs(Params, FillMode, int64, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, int64, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XhetrsBufferSize(Params, FillMode, int64, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, int64, *uint, *uint) error
+pkg cusolver, method (Handle) Xlarft(Params, DirectMode, StorevMode, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint) error
+pkg cusolver, method (Handle) XlarftBufferSize(Params, DirectMode, StorevMode, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xpolar(Params, FillMode, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) XpolarBufferSize(Params, FillMode, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, *uint, *uint) error
+pkg cusolver, method (Handle) Xpotrf(Params, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XpotrfBufferSize(Params, FillMode, int64, DataType, driver.DevicePtr, int64, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xpotrs(Params, FillMode, int64, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr) error
+pkg cusolver, method (Handle) Xstedc(Params, EigComp, int64, DataType, driver.DevicePtr, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XstedcBufferSize(Params, EigComp, int64, DataType, driver.DevicePtr, driver.DevicePtr, DataType, driver.DevicePtr, int64, DataType, *uint, *uint) error
+pkg cusolver, method (Handle) XsyevBatched(Params, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr, int64) error
+pkg cusolver, method (Handle) XsyevBatchedBufferSize(Params, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, *uint, *uint, int64) error
+pkg cusolver, method (Handle) Xsyevd(Params, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XsyevdBufferSize(Params, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xsyevdx(Params, EigMode, EigRange, FillMode, int64, DataType, driver.DevicePtr, int64, unsafe.Pointer, unsafe.Pointer, int64, int64, *int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XsyevdxBufferSize(Params, EigMode, EigRange, FillMode, int64, DataType, driver.DevicePtr, int64, unsafe.Pointer, unsafe.Pointer, int64, int64, DataType, driver.DevicePtr, DataType) (int64, uint, uint, error)
+pkg cusolver, method (Handle) XsyevjGetResidual(SyevjInfo) (float64, error)
+pkg cusolver, method (Handle) XsyevjGetSweeps(SyevjInfo) (int32, error)
+pkg cusolver, method (Handle) XsygvStridedBatched(Params, EigType, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, int64, DataType, driver.DevicePtr, int64, int64, DataType, driver.DevicePtr, int64, DataType, int64, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XsygvStridedBatchedBufferSize(Params, EigType, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, int64, DataType, driver.DevicePtr, int64, int64, DataType, driver.DevicePtr, int64, DataType, int64, *uint, *uint) error
+pkg cusolver, method (Handle) Xsygvd(Params, EigType, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XsygvdBufferSize(Params, EigType, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, DataType) (uint, uint, error)
+pkg cusolver, method (Handle) Xsygvdx(Params, EigType, EigMode, EigRange, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, unsafe.Pointer, unsafe.Pointer, int64, int64, *int64, DataType, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XsygvdxBufferSize(Params, EigType, EigMode, FillMode, int64, DataType, driver.DevicePtr, int64, DataType, driver.DevicePtr, int64, unsafe.Pointer, unsafe.Pointer, int64, int64, DataType, driver.DevicePtr, DataType) (int64, uint, uint, error)
+pkg cusolver, method (Handle) Xsytrf(Params, FillMode, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XsytrfBufferSize(Params, FillMode, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, *uint, *uint) error
+pkg cusolver, method (Handle) Xsytrs(FillMode, int64, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, int64, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XsytrsBufferSize(FillMode, int64, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, DataType, driver.DevicePtr, int64) (uint, uint, error)
+pkg cusolver, method (Handle) Xtrtri(FillMode, DiagType, int64, DataType, driver.DevicePtr, int64, driver.DevicePtr, uint, uintptr, uint, driver.DevicePtr) error
+pkg cusolver, method (Handle) XtrtriBufferSize(FillMode, DiagType, int64, DataType, driver.DevicePtr, int64) (uint, uint, error)
+pkg cusolver, method (Handle) ZCgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZCgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZCgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZCgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZEgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZEgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZEgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZEgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZKgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZKgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZKgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZKgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZYgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZYgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZYgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZYgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZZgels(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZZgelsBufferSize(CusolverInt, CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) ZZgesv(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, uint, *CusolverInt, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZZgesvBufferSize(CusolverInt, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr, driver.DevicePtr, CusolverInt, driver.DevicePtr, CusolverInt, driver.DevicePtr) (uint, error)
+pkg cusolver, method (Handle) Zgebrd(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZgebrdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) Zgeqrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZgeqrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Zgesvd(int8, int8, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZgesvdBufferSize(int32, int32) (int32, error)
+pkg cusolver, method (Handle) ZgesvdaStridedBatched(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, driver.DevicePtr, *float64, int32) error
+pkg cusolver, method (Handle) ZgesvdaStridedBatchedBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, int64, driver.DevicePtr, int64, driver.DevicePtr, int32, int64, driver.DevicePtr, int32, int64, *int32, int32) error
+pkg cusolver, method (Handle) Zgesvdj(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo) error
+pkg cusolver, method (Handle) ZgesvdjBatched(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) ZgesvdjBatchedBufferSize(EigMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo, int32) error
+pkg cusolver, method (Handle) ZgesvdjBufferSize(EigMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, *int32, GesvdjInfo) error
+pkg cusolver, method (Handle) Zgetrf(int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZgetrfBufferSize(int32, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Zgetrs(Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) Zheevd(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZheevdBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Zheevdx(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float64, float64, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZheevdxBufferSize(EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, float64, float64, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Zheevj(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) ZheevjBatched(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo, int32) error
+pkg cusolver, method (Handle) ZheevjBatchedBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo, int32) error
+pkg cusolver, method (Handle) ZheevjBufferSize(EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Zhegvd(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZhegvdBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Zhegvdx(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float64, float64, int32, int32, *int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZhegvdxBufferSize(EigType, EigMode, EigRange, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, float64, float64, int32, int32, driver.DevicePtr) (int32, int32, error)
+pkg cusolver, method (Handle) Zhegvj(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, SyevjInfo) error
+pkg cusolver, method (Handle) ZhegvjBufferSize(EigType, EigMode, FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, *int32, SyevjInfo) error
+pkg cusolver, method (Handle) Zhetrd(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZhetrdBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Zlaswp(int32, driver.DevicePtr, int32, int32, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Zlauum(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZlauumBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Zpotrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZpotrfBatched(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) ZpotrfBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Zpotri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZpotriBufferSize(FillMode, int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Zpotrs(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZpotrsBatched(FillMode, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr, int32) error
+pkg cusolver, method (Handle) Zsytrf(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZsytrfBufferSize(int32, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Zsytri(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZsytriBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Zungbr(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZungbrBufferSize(SideMode, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Zungqr(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZungqrBufferSize(int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Zungtr(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZungtrBufferSize(FillMode, int32, driver.DevicePtr, int32, driver.DevicePtr) (int32, error)
+pkg cusolver, method (Handle) Zunmqr(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZunmqrBufferSize(SideMode, Operation, int32, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (Handle) Zunmtr(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, int32, driver.DevicePtr) error
+pkg cusolver, method (Handle) ZunmtrBufferSize(SideMode, FillMode, Operation, int32, int32, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr, int32) (int32, error)
+pkg cusolver, method (IRSInfos) MaxIters() (CusolverInt, error)
+pkg cusolver, method (IRSInfos) Niters() (CusolverInt, error)
+pkg cusolver, method (IRSInfos) OuterNiters() (CusolverInt, error)
+pkg cusolver, method (IRSInfos) RequestResidual() error
+pkg cusolver, method (IRSInfos) ResidualHistory(*uintptr) error
+pkg cusolver, method (IRSParams) DisableFallback() error
+pkg cusolver, method (IRSParams) EnableFallback() error
+pkg cusolver, method (IRSParams) MaxIters() (CusolverInt, error)
+pkg cusolver, method (IRSParams) SetMaxIters(CusolverInt) error
+pkg cusolver, method (IRSParams) SetMaxItersInner(CusolverInt) error
+pkg cusolver, method (IRSParams) SetRefinementSolver(IRSRefinement) error
+pkg cusolver, method (IRSParams) SetSolverLowestPrecision(PrecType) error
+pkg cusolver, method (IRSParams) SetSolverMainPrecision(PrecType) error
+pkg cusolver, method (IRSParams) SetSolverPrecisions(PrecType, PrecType) error
+pkg cusolver, method (IRSParams) SetTol(float64) error
+pkg cusolver, method (IRSParams) SetTolInner(float64) error
+pkg cusolver, method (IRSRefinement) String() string
+pkg cusolver, method (MathMode) String() string
+pkg cusolver, method (Norm) String() string
+pkg cusolver, method (Operation) String() string
+pkg cusolver, method (Params) SetAdvOptions(Function, AlgMode) error
+pkg cusolver, method (PrecType) String() string
+pkg cusolver, method (Result) Code() int32
+pkg cusolver, method (Result) Error() string
+pkg cusolver, method (Result) String() string
+pkg cusolver, method (SideMode) String() string
+pkg cusolver, method (StorevMode) String() string
+pkg cusolver, method (SyevjInfo) XsyevjSetMaxSweeps(int32) error
+pkg cusolver, method (SyevjInfo) XsyevjSetSortEig(int32) error
+pkg cusolver, method (SyevjInfo) XsyevjSetTolerance(float64) error
+pkg cusolver, type AlgMode int32
+pkg cusolver, type BindFailure struct
+pkg cusolver, type BindFailure struct, Err error
+pkg cusolver, type BindFailure struct, Symbol string
+pkg cusolver, type CallError struct
+pkg cusolver, type CallError struct, Func string
+pkg cusolver, type CallError struct, Result Result
+pkg cusolver, type Complex128 struct
+pkg cusolver, type Complex128 struct, X float64
+pkg cusolver, type Complex128 struct, Y float64
+pkg cusolver, type Complex64 struct
+pkg cusolver, type Complex64 struct, X float32
+pkg cusolver, type Complex64 struct, Y float32
+pkg cusolver, type CusolverInt int32
+pkg cusolver, type DataType int32
+pkg cusolver, type DeterministicMode int32
+pkg cusolver, type DiagType int32
+pkg cusolver, type DirectMode int32
+pkg cusolver, type EigComp int32
+pkg cusolver, type EigMode int32
+pkg cusolver, type EigRange int32
+pkg cusolver, type EigType int32
+pkg cusolver, type EmulationMantissaControl int32
+pkg cusolver, type EmulationSpecialValuesSupport int32
+pkg cusolver, type EmulationStrategy int32
+pkg cusolver, type FILE uintptr
+pkg cusolver, type FillMode int32
+pkg cusolver, type Function int32
+pkg cusolver, type GesvdjInfo uintptr
+pkg cusolver, type Handle uintptr
+pkg cusolver, type IRSInfos uintptr
+pkg cusolver, type IRSParams uintptr
+pkg cusolver, type IRSRefinement int32
+pkg cusolver, type LibraryAttempt struct
+pkg cusolver, type LibraryAttempt struct, Err error
+pkg cusolver, type LibraryAttempt struct, Name string
+pkg cusolver, type LibraryConflictError struct
+pkg cusolver, type LibraryConflictError struct, Implicit bool
+pkg cusolver, type LibraryConflictError struct, Loaded string
+pkg cusolver, type LibraryConflictError struct, Requested string
+pkg cusolver, type LibraryError struct
+pkg cusolver, type LibraryError struct, Attempts []LibraryAttempt
+pkg cusolver, type LibraryError struct, Env string
+pkg cusolver, type LibraryError struct, Hint string
+pkg cusolver, type LibraryError struct, Library string
+pkg cusolver, type LibraryError struct, Path string
+pkg cusolver, type LibraryPropertyType int32
+pkg cusolver, type LoggerCallback uintptr
+pkg cusolver, type MathMode int32
+pkg cusolver, type Norm int32
+pkg cusolver, type Operation int32
+pkg cusolver, type Params uintptr
+pkg cusolver, type PrecType int32
+pkg cusolver, type Result int32
+pkg cusolver, type SideMode int32
+pkg cusolver, type StorevMode int32
+pkg cusolver, type SyevjInfo uintptr
+pkg cusolver, type SymbolError struct
+pkg cusolver, type SymbolError struct, Err error
+pkg cusolver, type SymbolError struct, Symbol string
+pkg cusolver, type VersionMismatchError struct
+pkg cusolver, type VersionMismatchError struct, Got int
+pkg cusolver, type VersionMismatchError struct, Path string
+pkg cusolver, type VersionMismatchError struct, Raw int
+pkg cusolver, type VersionMismatchError struct, Want int

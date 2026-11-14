@@ -4,13 +4,13 @@ package cudnn
 
 // Close deletes a tensor pointwise math descriptor object.
 //
-// Deprecated: This function is deprecated.
-//
 // If o is zero, Close returns nil. Otherwise Close sets o to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // o is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyOpTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (o *OpTensorDescriptor) Close() error {
 	if *o == 0 {
 		return nil
@@ -24,7 +24,7 @@ func (o *OpTensorDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [OpTensorDescriptor.Close] instead.
 func (o OpTensorDescriptor) Destroy() error { return (&o).Close() }
 
 // Get returns the configuration of the passed tensor pointwise math descriptor.
@@ -32,9 +32,9 @@ func (o OpTensorDescriptor) Destroy() error { return (&o).Close() }
 // Errors:
 //   - [ErrBadParam]: Input tensor pointwise math descriptor passed is invalid.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetOpTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (o OpTensorDescriptor) Get() (OpTensorOp, DataType, NanPropagation, error) {
 	return getOpTensorDescriptor(o)
 }
@@ -48,9 +48,9 @@ func (o OpTensorDescriptor) Get() (OpTensorOp, DataType, NanPropagation, error) 
 // Errors:
 //   - [ErrBadParam]: At least one of the input parameters passed is invalid.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetOpTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (o OpTensorDescriptor) Set(opTensorOp OpTensorOp, opTensorCompType DataType, opTensorNanOpt NanPropagation) error {
 	return setOpTensorDescriptor(o, opTensorOp, opTensorCompType, opTensorNanOpt)
 }

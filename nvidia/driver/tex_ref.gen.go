@@ -14,13 +14,13 @@ package driver
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // If t is zero, Close returns nil. Otherwise Close sets t to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // t is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cuTexRefDestroy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t *TexRef) Close() error {
 	if *t == 0 {
 		return nil
@@ -44,9 +44,9 @@ func (t *TexRef) Close() error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetAddress, bound as cuTexRefGetAddress_v2.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) Address() (DevicePtr, error) {
 	return texRefGetAddress(t)
 }
@@ -65,9 +65,9 @@ func (t TexRef) Address() (DevicePtr, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetAddressMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) AddressMode(dim int32) (AddressMode, error) {
 	return texRefGetAddressMode(t, dim)
 }
@@ -84,9 +84,9 @@ func (t TexRef) AddressMode(dim int32) (AddressMode, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) Array() (Array, error) {
 	return texRefGetArray(t)
 }
@@ -103,9 +103,9 @@ func (t TexRef) Array() (Array, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetBorderColor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) BorderColor() (float32, error) {
 	return texRefGetBorderColor(t)
 }
@@ -122,9 +122,9 @@ func (t TexRef) BorderColor() (float32, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) FilterMode() (FilterMode, error) {
 	return texRefGetFilterMode(t)
 }
@@ -141,9 +141,9 @@ func (t TexRef) FilterMode() (FilterMode, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetFlags.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) Flags() (uint32, error) {
 	return texRefGetFlags(t)
 }
@@ -163,9 +163,9 @@ func (t TexRef) Flags() (uint32, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetFormat.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) Format() (pFormat ArrayFormat, pNumChannels int32, err error) {
 	return texRefGetFormat(t)
 }
@@ -182,9 +182,9 @@ func (t TexRef) Format() (pFormat ArrayFormat, pNumChannels int32, err error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMaxAnisotropy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) MaxAnisotropy() (int32, error) {
 	return texRefGetMaxAnisotropy(t)
 }
@@ -201,9 +201,9 @@ func (t TexRef) MaxAnisotropy() (int32, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmapFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) MipmapFilterMode() (FilterMode, error) {
 	return texRefGetMipmapFilterMode(t)
 }
@@ -220,9 +220,9 @@ func (t TexRef) MipmapFilterMode() (FilterMode, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmapLevelBias.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) MipmapLevelBias() (float32, error) {
 	return texRefGetMipmapLevelBias(t)
 }
@@ -242,9 +242,9 @@ func (t TexRef) MipmapLevelBias() (float32, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmapLevelClamp.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) MipmapLevelClamp() (pminMipmapLevelClamp float32, pmaxMipmapLevelClamp float32, err error) {
 	return texRefGetMipmapLevelClamp(t)
 }
@@ -261,9 +261,9 @@ func (t TexRef) MipmapLevelClamp() (pminMipmapLevelClamp float32, pmaxMipmapLeve
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmappedArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) MipmappedArray() (MipmappedArray, error) {
 	return texRefGetMipmappedArray(t)
 }
@@ -286,9 +286,9 @@ func (t TexRef) MipmappedArray() (MipmappedArray, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetAddress, bound as cuTexRefSetAddress_v2.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetAddress(dptr DevicePtr, bytes uint) (uint, error) {
 	return texRefSetAddress(t, dptr, bytes)
 }
@@ -314,9 +314,9 @@ func (t TexRef) SetAddress(dptr DevicePtr, bytes uint) (uint, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetAddress2D, bound as cuTexRefSetAddress2D_v3.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetAddress2D(desc *ArrayDescriptor, dptr DevicePtr, pitch uint) error {
 	return texRefSetAddress2D(t, desc, dptr, pitch)
 }
@@ -338,9 +338,9 @@ func (t TexRef) SetAddress2D(desc *ArrayDescriptor, dptr DevicePtr, pitch uint) 
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetAddressMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetAddressMode(dim int32, am AddressMode) error {
 	return texRefSetAddressMode(t, dim, am)
 }
@@ -360,9 +360,9 @@ func (t TexRef) SetAddressMode(dim int32, am AddressMode) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetArray(hArray Array, flags uint32) error {
 	return texRefSetArray(t, hArray, flags)
 }
@@ -380,9 +380,9 @@ func (t TexRef) SetArray(hArray Array, flags uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetBorderColor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetBorderColor() (float32, error) {
 	return texRefSetBorderColor(t)
 }
@@ -403,9 +403,9 @@ func (t TexRef) SetBorderColor() (float32, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetFilterMode(fm FilterMode) error {
 	return texRefSetFilterMode(t, fm)
 }
@@ -427,9 +427,9 @@ func (t TexRef) SetFilterMode(fm FilterMode) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetFlags.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetFlags(flags uint32) error {
 	return texRefSetFlags(t, flags)
 }
@@ -449,9 +449,9 @@ func (t TexRef) SetFlags(flags uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetFormat.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetFormat(fmt ArrayFormat, numPackedComponents int32) error {
 	return texRefSetFormat(t, fmt, numPackedComponents)
 }
@@ -471,9 +471,9 @@ func (t TexRef) SetFormat(fmt ArrayFormat, numPackedComponents int32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMaxAnisotropy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetMaxAnisotropy(maxAniso uint32) error {
 	return texRefSetMaxAnisotropy(t, maxAniso)
 }
@@ -494,9 +494,9 @@ func (t TexRef) SetMaxAnisotropy(maxAniso uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmapFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetMipmapFilterMode(fm FilterMode) error {
 	return texRefSetMipmapFilterMode(t, fm)
 }
@@ -516,9 +516,9 @@ func (t TexRef) SetMipmapFilterMode(fm FilterMode) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmapLevelBias.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetMipmapLevelBias(bias float32) error {
 	return texRefSetMipmapLevelBias(t, bias)
 }
@@ -539,9 +539,9 @@ func (t TexRef) SetMipmapLevelBias(bias float32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmapLevelClamp.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetMipmapLevelClamp(minMipmapLevelClamp float32, maxMipmapLevelClamp float32) error {
 	return texRefSetMipmapLevelClamp(t, minMipmapLevelClamp, maxMipmapLevelClamp)
 }
@@ -561,9 +561,9 @@ func (t TexRef) SetMipmapLevelClamp(minMipmapLevelClamp float32, maxMipmapLevelC
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmappedArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (t TexRef) SetMipmappedArray(hMipmappedArray MipmappedArray, flags uint32) error {
 	return texRefSetMipmappedArray(t, hMipmappedArray, flags)
 }
@@ -580,9 +580,9 @@ func (t TexRef) SetMipmappedArray(hMipmappedArray MipmappedArray, flags uint32) 
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefCreate.
+//
+// Deprecated: Deprecated by NVIDIA.
 func NewTexRef() (TexRef, error) {
 	return texRefCreate()
 }

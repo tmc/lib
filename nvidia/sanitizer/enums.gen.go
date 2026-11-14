@@ -883,20 +883,28 @@ const (
 	DriverCBIDCuNvtxGetInjectionInitializer                        DriverAPICBID = 872
 	DriverCBIDSize                                                 DriverAPICBID = 873
 	DriverCBIDForceInt                                             DriverAPICBID = 0x7fffffff
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridScheduleCreate in CUDA 13.4 and left slot 823 allocated, as DriverCBIDReserved823. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleCreate DriverAPICBID = 823
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridWorkerGridCreate in CUDA 13.4 and left slot 824 allocated, as DriverCBIDReserved824. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridWorkerGridCreate DriverAPICBID = 824
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridWorksetCreate in CUDA 13.4 and left slot 825 allocated, as DriverCBIDReserved825. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridWorksetCreate DriverAPICBID = 825
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridCreate in CUDA 13.4 and left slot 826 allocated, as DriverCBIDReserved826. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridCreate DriverAPICBID = 826
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridScheduleFinalize in CUDA 13.4 and left slot 827 allocated, as DriverCBIDReserved827. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleFinalize DriverAPICBID = 827
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridScheduleLaunch in CUDA 13.4 and left slot 828 allocated, as DriverCBIDReserved828. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleLaunch DriverAPICBID = 828
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridScheduleLaunch_ptsz in CUDA 13.4 and left slot 829 allocated, as DriverCBIDReserved829. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleLaunchPtsz DriverAPICBID = 829
+	//
 	// Deprecated: NVIDIA withdrew the API behind SANITIZER_CBID_DRIVER_API_cuSubgridScheduleDestroy in CUDA 13.4 and left slot 830 allocated, as DriverCBIDReserved830. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleDestroy DriverAPICBID = 830
 )
@@ -3173,10 +3181,13 @@ const (
 	RuntimeCBIDCuda566                                                RuntimeAPICBID = 566
 	RuntimeCBIDSize                                                   RuntimeAPICBID = 567
 	RuntimeCBIDForceInt                                               RuntimeAPICBID = 0x7fffffff
+	//
 	// Deprecated: Use RuntimeCBIDCuda559. CUDA 13.5 renamed SANITIZER_CBID_RUNTIME_API_reserved559; the value is unchanged.
 	RuntimeCBIDReserved559 = RuntimeCBIDCuda559
+	//
 	// Deprecated: Use RuntimeCBIDCuda560. CUDA 13.5 renamed SANITIZER_CBID_RUNTIME_API_reserved560; the value is unchanged.
 	RuntimeCBIDReserved560 = RuntimeCBIDCuda560
+	//
 	// Deprecated: Use RuntimeCBIDCuda561. CUDA 13.5 renamed SANITIZER_CBID_RUNTIME_API_reserved561; the value is unchanged.
 	RuntimeCBIDReserved561 = RuntimeCBIDCuda561
 	// RuntimeCBIDCudaBindSurfaceToArray is SANITIZER_CBID_RUNTIME_API_cudaBindSurfaceToArray, which only CUDA 12 declares.

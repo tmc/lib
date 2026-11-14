@@ -26,7 +26,7 @@ func (d *DropoutDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [DropoutDescriptor.Close] instead.
 func (d DropoutDescriptor) Destroy() error { return (&d).Close() }
 
 // Get queries the fields of a previously initialized dropout descriptor.

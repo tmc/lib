@@ -7,6 +7,8 @@ package nvml
 // An array of active vGPU instances is returned in the caller-supplied buffer pointed at by pVgpuInstanceInfo->vgpuInstances. The array element count is passed in pVgpuInstanceInfo->vgpuCount, and pVgpuInstanceInfo->vgpuCount is used to return the number of vGPU instances written to the buffer.
 // If the supplied buffer is not large enough to accommodate the vGPU instance array, the function returns [ErrInsufficientSize], with the element count of [VgpuInstance] array required in pVgpuInstanceInfo->vgpuCount. To query the number of active vGPU instances, call this function with pVgpuInstanceInfo->vgpuCount = 0 and pVgpuInstanceInfo->vgpuTypeIds = NULL. The code will return [ErrInsufficientSize], or [Success] if no vGPU Types are active.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetActiveVgpus].
+//
 //   - pVgpuInstanceInfo: Pointer to the vGPU instance information structure [ActiveVgpuInstanceInfo]
 //
 // Errors:
@@ -192,6 +194,8 @@ func (g GpuInstance) ComputeInstances(profileId uint32, computeInstances *Comput
 // To determine the creatable vGPUs for a GPU Instance, invoke this function with pVgpus->vgpuCount set to 0 and pVgpus->vgpuTypeIds as NULL. This will result in [ErrInsufficientSize] being returned, along with the count value in pVgpus->vgpuCount.
 // The creatable vGPU types may differ over time, as there may be restrictions on what type of vGPUs can concurrently run on the device.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetCreatableVgpus].
+//
 //   - pVgpus: Pointer to the caller-provided structure of [VgpuTypeIdInfo]
 //
 // Errors:
@@ -277,6 +281,8 @@ func (g GpuInstance) Info() (GpuInstanceInfo, error) {
 // When in heterogeneous mode, a vGPU can concurrently host timesliced vGPUs with differing framebuffer sizes.
 // API would return an appropriate error code upon unsuccessful activation. For example, the heterogeneous mode set will fail with error [ErrInUse] if any vGPU instance is active within the GPU instance. The caller of this API is expected to shutdown the vGPU VMs and retry setting the mode. On successful return, the function updates the vGPU heterogeneous mode with the user provided pHeterogeneousMode->mode. pHeterogeneousMode->version is the version number of the structure [VgpuHeterogeneousMode], the caller should set the correct version number to set the vGPU heterogeneous mode.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceSetVgpuHeterogeneousMode].
+//
 //   - pHeterogeneousMode: Pointer to the caller-provided structure of [VgpuHeterogeneousMode]
 //
 // Errors:
@@ -300,6 +306,8 @@ func (g GpuInstance) SetVgpuHeterogeneousMode(pHeterogeneousMode *VgpuHeterogene
 // Scheduler state and params will be allowed to set only when no VM is running within the GPU instance. In [VgpuSchedulerState], IFF enableARRMode is enabled then provide the avgFactor and frequency as input. If enableARRMode is disabled then provide timeslice as input.
 // The scheduler state change won’t persist across module load/unload and GPU Instance creation/deletion.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceSetVgpuSchedulerState].
+//
 //   - pScheduler: Pointer to the caller-provided structure of [VgpuSchedulerState]
 //
 // Errors:
@@ -309,13 +317,39 @@ func (g GpuInstance) SetVgpuHeterogeneousMode(pHeterogeneousMode *VgpuHeterogene
 //   - [ErrResetRequired]: If setting the state failed with fatal error, reboot is required
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [GpuInstance.SetVgpuSchedulerStateV2] instead.
-//
 // Wraps [nvmlGpuInstanceSetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [GpuInstance.SetVgpuSchedulerStateV2] instead.
 //
 // [nvmlGpuInstanceSetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv436nvmlGpuInstanceSetVgpuSchedulerState17nvmlGpuInstance_tP24nvmlVgpuSchedulerState_t
 func (g GpuInstance) SetVgpuSchedulerState(pScheduler *VgpuSchedulerState) error {
 	return gpuInstanceSetVgpuSchedulerState(g, pScheduler)
+}
+
+// SetVgpuSchedulerStateV1 sets vGPU scheduler state for the given GPU instance
+//
+// For Blackwell &tm GB20x; or newer fully supported devices.
+// Scheduler state and params will be allowed to set only when no VM is running within the GPU instance. In [VgpuSchedulerState], IFF enableARRMode is enabled then provide the avgFactor and frequency as input. If enableARRMode is disabled then provide timeslice as input.
+// The scheduler state change won’t persist across module load/unload and GPU Instance creation/deletion.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceSetVgpuSchedulerStateV1].
+//
+//   - pScheduler: Pointer to the caller-provided structure of [VgpuSchedulerState]
+//
+// Errors:
+//   - [ErrArgumentVersionMismatch]: If the version of pScheduler is invalid
+//   - [ErrInvalidArgument]: If gpuInstance is NULL or invalid, or pScheduler is NULL or GPU Instance Id is invalid
+//   - [ErrNotSupported]: If not on a vGPU host or an unsupported GPU or if any vGPU instance exists
+//   - [ErrResetRequired]: If setting the state failed with fatal error, reboot is required
+//   - [ErrUnknown]: On any unexpected error
+//
+// Wraps [nvmlGpuInstanceSetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [GpuInstance.SetVgpuSchedulerStateV2] instead.
+//
+// [nvmlGpuInstanceSetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv436nvmlGpuInstanceSetVgpuSchedulerState17nvmlGpuInstance_tP24nvmlVgpuSchedulerState_t
+func (g GpuInstance) SetVgpuSchedulerStateV1(pScheduler *VgpuSchedulerState) error {
+	return gpuInstanceSetVgpuSchedulerStateV1(g, pScheduler)
 }
 
 // SetVgpuSchedulerStateV2 sets vGPU scheduler state for the given GPU instance.
@@ -323,6 +357,8 @@ func (g GpuInstance) SetVgpuSchedulerState(pScheduler *VgpuSchedulerState) error
 // For Blackwell &tm GB20x; or newer fully supported devices.
 // Scheduler state and params will be allowed to set only when no VM is running within the GPU instance.
 // The scheduler state change won’t persist across module load/unload and GPU Instance creation/deletion.
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasGpuInstanceSetVgpuSchedulerStateV2].
 //
 //   - pSchedulerState: Pointer to the caller-provided structure of [VgpuSchedulerStateV2]
 //
@@ -344,6 +380,8 @@ func (g GpuInstance) SetVgpuSchedulerStateV2(pSchedulerState *VgpuSchedulerState
 // When in heterogeneous mode, a vGPU can concurrently host timesliced vGPUs with differing framebuffer sizes.
 // On successful return, the function returns pHeterogeneousMode->mode with the current vGPU heterogeneous mode. pHeterogeneousMode->version is the version number of the structure [VgpuHeterogeneousMode], the caller should set the correct version number to retrieve the vGPU heterogeneous mode. pHeterogeneousMode->mode can either be [FeatureEnabled] or [FeatureDisabled].
 // For Blackwell &tm GB20x; or newer fully supported devices.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetVgpuHeterogeneousMode].
 //
 //   - pHeterogeneousMode: Pointer to the caller-provided structure of [VgpuHeterogeneousMode]
 //
@@ -367,6 +405,8 @@ func (g GpuInstance) VgpuHeterogeneousMode(pHeterogeneousMode *VgpuHeterogeneous
 // To get the entire logs, call the function atleast 5 times a second.
 // For Blackwell &tm GB20x; or newer fully supported devices.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetVgpuSchedulerLog].
+//
 //   - pSchedulerLogInfo: Reference in which pSchedulerLogInfo is written
 //
 // A nil error means vGPU scheduler logs are successfully obtained.
@@ -378,13 +418,41 @@ func (g GpuInstance) VgpuHeterogeneousMode(pHeterogeneousMode *VgpuHeterogeneous
 //   - [ErrUninitialized]: If library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [GpuInstance.VgpuSchedulerLogV2] instead.
-//
 // Wraps [nvmlGpuInstanceGetVgpuSchedulerLog].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [GpuInstance.VgpuSchedulerLogV2] instead.
 //
 // [nvmlGpuInstanceGetVgpuSchedulerLog]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv434nvmlGpuInstanceGetVgpuSchedulerLog17nvmlGpuInstance_tP26nvmlVgpuSchedulerLogInfo_t
 func (g GpuInstance) VgpuSchedulerLog(pSchedulerLogInfo *VgpuSchedulerLogInfo) error {
 	return gpuInstanceGetVgpuSchedulerLog(g, pSchedulerLogInfo)
+}
+
+// VgpuSchedulerLogV1 returns the vGPU scheduler logs for the given GPU instance.
+//
+// pSchedulerLogInfo points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
+// To get the entire logs, call the function atleast 5 times a second.
+// For Blackwell &tm GB20x; or newer fully supported devices.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetVgpuSchedulerLogV1].
+//
+//   - pSchedulerLogInfo: Reference in which pSchedulerLogInfo is written
+//
+// A nil error means vGPU scheduler logs are successfully obtained.
+//
+// Errors:
+//   - [ErrArgumentVersionMismatch]: If the version of pSchedulerLogInfo is invalid
+//   - [ErrInvalidArgument]: If gpuInstance is NULL or invalid, or pSchedulerLogInfo is NULL or GPU Instance Id is invalid
+//   - [ErrNotSupported]: If not on a vGPU host or an unsupported GPU
+//   - [ErrUninitialized]: If library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlGpuInstanceGetVgpuSchedulerLog].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [GpuInstance.VgpuSchedulerLogV2] instead.
+//
+// [nvmlGpuInstanceGetVgpuSchedulerLog]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv434nvmlGpuInstanceGetVgpuSchedulerLog17nvmlGpuInstance_tP26nvmlVgpuSchedulerLogInfo_t
+func (g GpuInstance) VgpuSchedulerLogV1(pSchedulerLogInfo *VgpuSchedulerLogInfo) error {
+	return gpuInstanceGetVgpuSchedulerLogV1(g, pSchedulerLogInfo)
 }
 
 // VgpuSchedulerLogV2 returns the vGPU scheduler logs for the given GPU instance.
@@ -392,6 +460,8 @@ func (g GpuInstance) VgpuSchedulerLog(pSchedulerLogInfo *VgpuSchedulerLogInfo) e
 // pSchedulerLogInfo points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
 // To get the entire logs, call the function atleast 5 times a second.
 // For Blackwell &tm GB20x; or newer fully supported devices.
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasGpuInstanceGetVgpuSchedulerLogV2].
 //
 //   - pSchedulerLogInfo: Reference in which pSchedulerLogInfo is written
 //
@@ -415,6 +485,8 @@ func (g GpuInstance) VgpuSchedulerLogV2(pSchedulerLogInfo *VgpuSchedulerLogInfoV
 // The information returned in [VgpuSchedulerStateInfo] is not relevant if the BEST EFFORT policy is set.
 // For Blackwell &tm GB20x; or newer fully supported devices.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetVgpuSchedulerState].
+//
 //   - pSchedulerStateInfo: Reference in which pSchedulerStateInfo is returned
 //
 // A nil error means vGPU scheduler state is successfully obtained.
@@ -426,19 +498,48 @@ func (g GpuInstance) VgpuSchedulerLogV2(pSchedulerLogInfo *VgpuSchedulerLogInfoV
 //   - [ErrUninitialized]: If library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [GpuInstance.VgpuSchedulerStateV2] instead.
-//
 // Wraps [nvmlGpuInstanceGetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [GpuInstance.VgpuSchedulerStateV2] instead.
 //
 // [nvmlGpuInstanceGetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv436nvmlGpuInstanceGetVgpuSchedulerState17nvmlGpuInstance_tP28nvmlVgpuSchedulerStateInfo_t
 func (g GpuInstance) VgpuSchedulerState(pSchedulerStateInfo *VgpuSchedulerStateInfo) error {
 	return gpuInstanceGetVgpuSchedulerState(g, pSchedulerStateInfo)
 }
 
+// VgpuSchedulerStateV1 returns the vGPU scheduler state for the given GPU instance.
+//
+// The information returned in [VgpuSchedulerStateInfo] is not relevant if the BEST EFFORT policy is set.
+// For Blackwell &tm GB20x; or newer fully supported devices.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetVgpuSchedulerStateV1].
+//
+//   - pSchedulerStateInfo: Reference in which pSchedulerStateInfo is returned
+//
+// A nil error means vGPU scheduler state is successfully obtained.
+//
+// Errors:
+//   - [ErrArgumentVersionMismatch]: If the version of pSchedulerStateInfo is invalid
+//   - [ErrInvalidArgument]: If gpuInstance is NULL or invalid, or pSchedulerStateInfo is NULL or GPU Instance Id is invalid
+//   - [ErrNotSupported]: If not on a vGPU host or an unsupported GPU
+//   - [ErrUninitialized]: If library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlGpuInstanceGetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [GpuInstance.VgpuSchedulerStateV2] instead.
+//
+// [nvmlGpuInstanceGetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpu.html#_CPPv436nvmlGpuInstanceGetVgpuSchedulerState17nvmlGpuInstance_tP28nvmlVgpuSchedulerStateInfo_t
+func (g GpuInstance) VgpuSchedulerStateV1(pSchedulerStateInfo *VgpuSchedulerStateInfo) error {
+	return gpuInstanceGetVgpuSchedulerStateV1(g, pSchedulerStateInfo)
+}
+
 // VgpuSchedulerStateV2 returns the vGPU scheduler state for the given GPU instance.
 //
 // The information returned in [VgpuSchedulerStateInfoV2] is not relevant if the BEST EFFORT policy is set.
 // For Blackwell &tm GB20x; or newer fully supported devices.
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasGpuInstanceGetVgpuSchedulerStateV2].
 //
 //   - pSchedulerStateInfo: Reference in which pSchedulerStateInfo is returned
 //
@@ -461,6 +562,8 @@ func (g GpuInstance) VgpuSchedulerStateV2(pSchedulerStateInfo *VgpuSchedulerStat
 //
 // For Blackwell &tm GB20x; or newer fully supported devices.
 // An array of creatable vGPU placement IDs for the vGPU type ID indicated by pCreatablePlacementInfo->vgpuTypeId is returned in the caller-supplied buffer of pCreatablePlacementInfo->placementIds. Memory needed for the placementIds array should be allocated based on maximum instances of a vGPU type per GPU instance which can be queried via [VgpuTypeGetMaxInstancesPerGpuInstance]. If the provided count by the caller is insufficient, the function will return [ErrInsufficientSize] along with the number of required entries in pCreatablePlacementInfo->count. The caller should then reallocate a buffer with the size of pCreatablePlacementInfo->count * sizeof(pCreatablePlacementInfo->placementIds) and invoke the function again. The creatable vGPU placement IDs may differ over time, as there may be restrictions on what type of vGPU the vGPU instance is running.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasGpuInstanceGetVgpuTypeCreatablePlacements].
 //
 //   - pCreatablePlacementInfo: Pointer to the list of vGPU creatable placement structure [VgpuCreatablePlacementInfo]
 //

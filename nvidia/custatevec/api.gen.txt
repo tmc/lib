@@ -1,0 +1,309 @@
+pkg custatevec, const BitOrdering = "little-endian: index bit 0 is the least significant bit"
+pkg custatevec, const BitOrdering ideal-string
+pkg custatevec, const C16BF = 15
+pkg custatevec, const C16BF DataType
+pkg custatevec, const C16F = 6
+pkg custatevec, const C16F DataType
+pkg custatevec, const C16I = 21
+pkg custatevec, const C16I DataType
+pkg custatevec, const C16U = 23
+pkg custatevec, const C16U DataType
+pkg custatevec, const C32F = 4
+pkg custatevec, const C32F DataType
+pkg custatevec, const C32I = 11
+pkg custatevec, const C32I DataType
+pkg custatevec, const C32U = 13
+pkg custatevec, const C32U DataType
+pkg custatevec, const C4I = 17
+pkg custatevec, const C4I DataType
+pkg custatevec, const C4U = 19
+pkg custatevec, const C4U DataType
+pkg custatevec, const C64F = 5
+pkg custatevec, const C64F DataType
+pkg custatevec, const C64I = 25
+pkg custatevec, const C64I DataType
+pkg custatevec, const C64U = 27
+pkg custatevec, const C64U DataType
+pkg custatevec, const C8I = 7
+pkg custatevec, const C8I DataType
+pkg custatevec, const C8U = 9
+pkg custatevec, const C8U DataType
+pkg custatevec, const CollapseNone = 0
+pkg custatevec, const CollapseNone CollapseOp
+pkg custatevec, const CollapseNormalizeAndZero = 1
+pkg custatevec, const CollapseNormalizeAndZero CollapseOp
+pkg custatevec, const CollapseReset = 2
+pkg custatevec, const CollapseReset CollapseOp
+pkg custatevec, const CommunicatorTypeExternal = 0
+pkg custatevec, const CommunicatorTypeExternal CommunicatorType
+pkg custatevec, const CommunicatorTypeMpich = 2
+pkg custatevec, const CommunicatorTypeMpich CommunicatorType
+pkg custatevec, const CommunicatorTypeOpenmpi = 1
+pkg custatevec, const CommunicatorTypeOpenmpi CommunicatorType
+pkg custatevec, const Compute32F = 4
+pkg custatevec, const Compute32F ComputeType
+pkg custatevec, const Compute64F = 16
+pkg custatevec, const Compute64F ComputeType
+pkg custatevec, const ComputeDefault = 0
+pkg custatevec, const ComputeDefault ComputeType
+pkg custatevec, const ComputeTF32 = 4096
+pkg custatevec, const ComputeTF32 ComputeType
+pkg custatevec, const DataTransferTypeNone = 0
+pkg custatevec, const DataTransferTypeNone DataTransferType
+pkg custatevec, const DataTransferTypeRecv = 2
+pkg custatevec, const DataTransferTypeRecv DataTransferType
+pkg custatevec, const DataTransferTypeSend = 1
+pkg custatevec, const DataTransferTypeSend DataTransferType
+pkg custatevec, const DataTransferTypeSendRecv = 3
+pkg custatevec, const DataTransferTypeSendRecv DataTransferType
+pkg custatevec, const ErrAllocFailed = 2
+pkg custatevec, const ErrAllocFailed Result
+pkg custatevec, const ErrAlreadyInitialized = 15
+pkg custatevec, const ErrAlreadyInitialized Result
+pkg custatevec, const ErrArchMismatch = 4
+pkg custatevec, const ErrArchMismatch Result
+pkg custatevec, const ErrCommunicatorError = 12
+pkg custatevec, const ErrCommunicatorError Result
+pkg custatevec, const ErrCudaError = 18
+pkg custatevec, const ErrCudaError Result
+pkg custatevec, const ErrDeviceAllocatorError = 11
+pkg custatevec, const ErrDeviceAllocatorError Result
+pkg custatevec, const ErrExecutionFailed = 5
+pkg custatevec, const ErrExecutionFailed Result
+pkg custatevec, const ErrInsufficientWorkspace = 8
+pkg custatevec, const ErrInsufficientWorkspace Result
+pkg custatevec, const ErrInternalError = 6
+pkg custatevec, const ErrInternalError Result
+pkg custatevec, const ErrInvalidConfiguration = 14
+pkg custatevec, const ErrInvalidConfiguration Result
+pkg custatevec, const ErrInvalidValue = 3
+pkg custatevec, const ErrInvalidValue Result
+pkg custatevec, const ErrInvalidWire = 16
+pkg custatevec, const ErrInvalidWire Result
+pkg custatevec, const ErrLoadingLibraryFailed = 13
+pkg custatevec, const ErrLoadingLibraryFailed Result
+pkg custatevec, const ErrMaxValue = 21
+pkg custatevec, const ErrMaxValue Result
+pkg custatevec, const ErrNoDeviceAllocator = 10
+pkg custatevec, const ErrNoDeviceAllocator Result
+pkg custatevec, const ErrNotInitialized = 1
+pkg custatevec, const ErrNotInitialized Result
+pkg custatevec, const ErrNotSupported = 7
+pkg custatevec, const ErrNotSupported Result
+pkg custatevec, const ErrNumericalError = 19
+pkg custatevec, const ErrNumericalError Result
+pkg custatevec, const ErrResourcesNotAccessible = 20
+pkg custatevec, const ErrResourcesNotAccessible Result
+pkg custatevec, const ErrSamplerNotPreprocessed = 9
+pkg custatevec, const ErrSamplerNotPreprocessed Result
+pkg custatevec, const ErrSystemError = 17
+pkg custatevec, const ErrSystemError Result
+pkg custatevec, const MajorVersion = 0
+pkg custatevec, const MajorVersion PropertyType
+pkg custatevec, const MatrixLayoutCol = 0
+pkg custatevec, const MatrixLayoutCol MatrixLayout
+pkg custatevec, const MatrixLayoutRow = 1
+pkg custatevec, const MatrixLayoutRow MatrixLayout
+pkg custatevec, const MinorVersion = 1
+pkg custatevec, const MinorVersion PropertyType
+pkg custatevec, const PatchLevel = 2
+pkg custatevec, const PatchLevel PropertyType
+pkg custatevec, const R16BF = 14
+pkg custatevec, const R16BF DataType
+pkg custatevec, const R16F = 2
+pkg custatevec, const R16F DataType
+pkg custatevec, const R16I = 20
+pkg custatevec, const R16I DataType
+pkg custatevec, const R16U = 22
+pkg custatevec, const R16U DataType
+pkg custatevec, const R32F = 0
+pkg custatevec, const R32F DataType
+pkg custatevec, const R32I = 10
+pkg custatevec, const R32I DataType
+pkg custatevec, const R32U = 12
+pkg custatevec, const R32U DataType
+pkg custatevec, const R4F_E2M1 = 33
+pkg custatevec, const R4F_E2M1 DataType
+pkg custatevec, const R4I = 16
+pkg custatevec, const R4I DataType
+pkg custatevec, const R4U = 18
+pkg custatevec, const R4U DataType
+pkg custatevec, const R64F = 1
+pkg custatevec, const R64F DataType
+pkg custatevec, const R64I = 24
+pkg custatevec, const R64I DataType
+pkg custatevec, const R64U = 26
+pkg custatevec, const R64U DataType
+pkg custatevec, const R6F_E2M3 = 31
+pkg custatevec, const R6F_E2M3 DataType
+pkg custatevec, const R6F_E3M2 = 32
+pkg custatevec, const R6F_E3M2 DataType
+pkg custatevec, const R8FUe5m3 = 34
+pkg custatevec, const R8FUe5m3 DataType
+pkg custatevec, const R8F_E4M3 = 28
+pkg custatevec, const R8F_E4M3 DataType
+pkg custatevec, const R8F_E5M2 = 29
+pkg custatevec, const R8F_E5M2 DataType
+pkg custatevec, const R8F_UE4M3 = 28
+pkg custatevec, const R8F_UE4M3 DataType
+pkg custatevec, const R8F_UE8M0 = 30
+pkg custatevec, const R8F_UE8M0 DataType
+pkg custatevec, const R8I = 3
+pkg custatevec, const R8I DataType
+pkg custatevec, const R8U = 8
+pkg custatevec, const R8U DataType
+pkg custatevec, const StateVectorTypeGhz = 2
+pkg custatevec, const StateVectorTypeGhz StateVectorType
+pkg custatevec, const StateVectorTypeUniform = 1
+pkg custatevec, const StateVectorTypeUniform StateVectorType
+pkg custatevec, const StateVectorTypeW = 3
+pkg custatevec, const StateVectorTypeW StateVectorType
+pkg custatevec, const StateVectorTypeZero = 0
+pkg custatevec, const StateVectorTypeZero StateVectorType
+pkg custatevec, const Success = 0
+pkg custatevec, const Success Result
+pkg custatevec, func AlignedComplex128(int) []Complex128
+pkg custatevec, func BindFailures() []BindFailure
+pkg custatevec, func Close() error
+pkg custatevec, func Create() (Handle, error)
+pkg custatevec, func GetProperty(PropertyType) (int32, error)
+pkg custatevec, func GetVersion() (uint, error)
+pkg custatevec, func Has(string) bool
+pkg custatevec, func HasAbs2SumArray() bool
+pkg custatevec, func HasApplyMatrix() bool
+pkg custatevec, func HasApplyMatrixGetWorkspaceSize() bool
+pkg custatevec, func HasCommunicatorCreate() bool
+pkg custatevec, func HasCommunicatorDestroy() bool
+pkg custatevec, func HasComputeExpectation() bool
+pkg custatevec, func HasComputeExpectationGetWorkspaceSize() bool
+pkg custatevec, func HasCreate() bool
+pkg custatevec, func HasDestroy() bool
+pkg custatevec, func HasDistIndexBitSwapSchedulerCreate() bool
+pkg custatevec, func HasDistIndexBitSwapSchedulerDestroy() bool
+pkg custatevec, func HasDistIndexBitSwapSchedulerGetParameters() bool
+pkg custatevec, func HasDistIndexBitSwapSchedulerSetIndexBitSwaps() bool
+pkg custatevec, func HasGetDefaultWorkspaceSize() bool
+pkg custatevec, func HasGetErrorName() bool
+pkg custatevec, func HasGetErrorString() bool
+pkg custatevec, func HasGetProperty() bool
+pkg custatevec, func HasGetStream() bool
+pkg custatevec, func HasGetVersion() bool
+pkg custatevec, func HasInitializeStateVector() bool
+pkg custatevec, func HasMeasureOnZBasis() bool
+pkg custatevec, func HasSVSwapWorkerCreate() bool
+pkg custatevec, func HasSVSwapWorkerCreateWithSemaphore() bool
+pkg custatevec, func HasSVSwapWorkerDestroy() bool
+pkg custatevec, func HasSVSwapWorkerExecute() bool
+pkg custatevec, func HasSVSwapWorkerSetExtraWorkspace() bool
+pkg custatevec, func HasSVSwapWorkerSetParameters() bool
+pkg custatevec, func HasSVSwapWorkerSetSubSVsP2P() bool
+pkg custatevec, func HasSVSwapWorkerSetSubSVsP2PWithSemaphores() bool
+pkg custatevec, func HasSVSwapWorkerSetTransferWorkspace() bool
+pkg custatevec, func HasSetStream() bool
+pkg custatevec, func HasSetWorkspace() bool
+pkg custatevec, func Load(string) error
+pkg custatevec, func Loaded() bool
+pkg custatevec, func MakeComplex128(complex128) Complex128
+pkg custatevec, func MakeComplex64(complex64) Complex64
+pkg custatevec, func NewCommunicator(Handle, CommunicatorType, *uint8) (Communicator, error)
+pkg custatevec, func NewDistIndexBitSwapScheduler(Handle, uint32, uint32) (DistIndexBitSwapScheduler, error)
+pkg custatevec, func NewSVSwapWorker(Handle, Communicator, uintptr, int32, driver.Event, DataType, driver.Stream) (SVSwapWorker, uint, uint, error)
+pkg custatevec, func NewSVSwapWorkerWithSemaphore(Handle, Communicator, uintptr, int32, uintptr, DataType, driver.Stream) (SVSwapWorker, uint, uint, error)
+pkg custatevec, func Path() string
+pkg custatevec, method (*CallError) Error() string
+pkg custatevec, method (*CallError) Unwrap() error
+pkg custatevec, method (*Handle) Close() error
+pkg custatevec, method (*LibraryConflictError) Error() string
+pkg custatevec, method (*LibraryError) Error() string
+pkg custatevec, method (*LibraryError) Unwrap() []error
+pkg custatevec, method (*SymbolError) Error() string
+pkg custatevec, method (*SymbolError) Unwrap() error
+pkg custatevec, method (CollapseOp) String() string
+pkg custatevec, method (Communicator) Destroy(Handle) error
+pkg custatevec, method (CommunicatorType) String() string
+pkg custatevec, method (Complex128) Complex() complex128
+pkg custatevec, method (Complex64) Complex() complex64
+pkg custatevec, method (ComputeType) String() string
+pkg custatevec, method (DataTransferType) String() string
+pkg custatevec, method (DistIndexBitSwapScheduler) Destroy(Handle) error
+pkg custatevec, method (DistIndexBitSwapScheduler) Parameters(Handle, int32, int32, *SVSwapParameters) error
+pkg custatevec, method (DistIndexBitSwapScheduler) SetIndexBitSwaps(Handle, *Int2, uint32, *int32, *int32, uint32) (uint32, error)
+pkg custatevec, method (Handle) Abs2SumArray(uintptr, DataType, uint32, uintptr, *int32, uint32, *int32, *int32, uint32) error
+pkg custatevec, method (Handle) ApplyMatrix(uintptr, DataType, uint32, uintptr, DataType, MatrixLayout, int32, *int32, uint32, *int32, *int32, uint32, ComputeType, uintptr, uint) error
+pkg custatevec, method (Handle) ApplyMatrixGetWorkspaceSize(DataType, uint32, uintptr, DataType, MatrixLayout, int32, uint32, uint32, ComputeType) (uint, error)
+pkg custatevec, method (Handle) ComputeExpectation(uintptr, DataType, uint32, unsafe.Pointer, DataType, *float64, uintptr, DataType, MatrixLayout, *int32, uint32, ComputeType, uintptr, uint) error
+pkg custatevec, method (Handle) ComputeExpectationGetWorkspaceSize(DataType, uint32, uintptr, DataType, MatrixLayout, uint32, ComputeType) (uint, error)
+pkg custatevec, method (Handle) DefaultWorkspaceSize() (uint, error)
+pkg custatevec, method (Handle) InitializeStateVector(uintptr, DataType, uint32, StateVectorType) error
+pkg custatevec, method (Handle) MeasureOnZBasis(uintptr, DataType, uint32, *int32, uint32, float64, CollapseOp) (int32, error)
+pkg custatevec, method (Handle) SetStream(driver.Stream) error
+pkg custatevec, method (Handle) SetWorkspace(uintptr, uint) error
+pkg custatevec, method (Handle) Stream() (driver.Stream, error)
+pkg custatevec, method (MatrixLayout) String() string
+pkg custatevec, method (Result) Code() int32
+pkg custatevec, method (Result) Error() string
+pkg custatevec, method (Result) String() string
+pkg custatevec, method (SVSwapWorker) Destroy(Handle) error
+pkg custatevec, method (SVSwapWorker) Execute(Handle, Index, Index) error
+pkg custatevec, method (SVSwapWorker) SetExtraWorkspace(Handle, uintptr, uint) error
+pkg custatevec, method (SVSwapWorker) SetParameters(Handle, *SVSwapParameters, int32) error
+pkg custatevec, method (SVSwapWorker) SetSubSVsP2P(Handle, *uintptr, *int32, *driver.Event, uint32) error
+pkg custatevec, method (SVSwapWorker) SetSubSVsP2PWithSemaphores(Handle, *uintptr, *int32, *uintptr, uint32) error
+pkg custatevec, method (SVSwapWorker) SetTransferWorkspace(Handle, uintptr, uint) error
+pkg custatevec, method (StateVectorType) String() string
+pkg custatevec, type BindFailure struct
+pkg custatevec, type BindFailure struct, Err error
+pkg custatevec, type BindFailure struct, Symbol string
+pkg custatevec, type CallError struct
+pkg custatevec, type CallError struct, Func string
+pkg custatevec, type CallError struct, Result Result
+pkg custatevec, type CollapseOp int32
+pkg custatevec, type Communicator uintptr
+pkg custatevec, type CommunicatorType int32
+pkg custatevec, type Complex128 struct
+pkg custatevec, type Complex128 struct, X float64
+pkg custatevec, type Complex128 struct, Y float64
+pkg custatevec, type Complex64 struct
+pkg custatevec, type Complex64 struct, X float32
+pkg custatevec, type Complex64 struct, Y float32
+pkg custatevec, type ComputeType int32
+pkg custatevec, type DataTransferType int32
+pkg custatevec, type DataType int32
+pkg custatevec, type DistIndexBitSwapScheduler uintptr
+pkg custatevec, type Handle uintptr
+pkg custatevec, type Index int64
+pkg custatevec, type Int2 struct
+pkg custatevec, type Int2 struct, X int32
+pkg custatevec, type Int2 struct, Y int32
+pkg custatevec, type LibraryAttempt struct
+pkg custatevec, type LibraryAttempt struct, Err error
+pkg custatevec, type LibraryAttempt struct, Name string
+pkg custatevec, type LibraryConflictError struct
+pkg custatevec, type LibraryConflictError struct, Implicit bool
+pkg custatevec, type LibraryConflictError struct, Loaded string
+pkg custatevec, type LibraryConflictError struct, Requested string
+pkg custatevec, type LibraryError struct
+pkg custatevec, type LibraryError struct, Attempts []LibraryAttempt
+pkg custatevec, type LibraryError struct, Env string
+pkg custatevec, type LibraryError struct, Hint string
+pkg custatevec, type LibraryError struct, Library string
+pkg custatevec, type LibraryError struct, Path string
+pkg custatevec, type MatrixLayout int32
+pkg custatevec, type PropertyType int32
+pkg custatevec, type Result int32
+pkg custatevec, type SVSwapParameters struct
+pkg custatevec, type SVSwapParameters struct, DataTransferType DataTransferType
+pkg custatevec, type SVSwapParameters struct, DstSegmentMaskString [48]int32
+pkg custatevec, type SVSwapParameters struct, DstSubSVIndex int32
+pkg custatevec, type SVSwapParameters struct, NSegmentBits uint32
+pkg custatevec, type SVSwapParameters struct, OrgSegmentMaskString [48]int32
+pkg custatevec, type SVSwapParameters struct, OrgSubSVIndex int32
+pkg custatevec, type SVSwapParameters struct, SegmentMaskLen uint32
+pkg custatevec, type SVSwapParameters struct, SegmentMaskOrdering [48]int32
+pkg custatevec, type SVSwapParameters struct, SwapBatchIndex int32
+pkg custatevec, type SVSwapParameters struct, TransferSize Index
+pkg custatevec, type SVSwapWorker uintptr
+pkg custatevec, type StateVectorType int32
+pkg custatevec, type SymbolError struct
+pkg custatevec, type SymbolError struct, Err error
+pkg custatevec, type SymbolError struct, Symbol string

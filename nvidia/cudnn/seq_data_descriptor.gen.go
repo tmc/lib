@@ -11,13 +11,13 @@ import (
 // This function destroys the sequence data descriptor object and releases its memory. The seqDataDesc argument can be NULL. Invoking [SeqDataDescriptor.Close] with a NULL argument is a no operation (NOP).
 // The [SeqDataDescriptor.Close] function is not able to detect if the seqDataDesc argument holds a valid address. Undefined behavior will occur in case of passing an invalid pointer, not returned by the [CreateSeqDataDescriptor] function, or in the double deletion scenario of a valid address.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If s is zero, Close returns nil. Otherwise Close sets s to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // s is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroySeqDataDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (s *SeqDataDescriptor) Close() error {
 	if *s == 0 {
 		return nil
@@ -31,7 +31,7 @@ func (s *SeqDataDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [SeqDataDescriptor.Close] instead.
 func (s SeqDataDescriptor) Destroy() error { return (&s).Close() }
 
 // Get retrieves settings from a previously created sequence data descriptor.
@@ -51,9 +51,9 @@ func (s SeqDataDescriptor) Destroy() error { return (&s).Close() }
 //   - [ErrBadParam]: An invalid input argument was found.
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetSeqDataDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (s SeqDataDescriptor) Get(nbDimsRequested int, seqLengthSizeRequested int, paddingFill unsafe.Pointer) (DataType, []int32, []SeqDataAxis, []int32, error) {
 	return getSeqDataDescriptor(s, nbDimsRequested, seqLengthSizeRequested, paddingFill)
 }
@@ -92,9 +92,9 @@ func (s SeqDataDescriptor) Get(nbDimsRequested int, seqLengthSizeRequested int, 
 //   - [ErrBadParam]: An invalid input argument was found. Some examples include: seqDataDesc=NULL dateType was not a valid type of [DataType] nbDims was negative or zero seqLengthArraySize did not match the expected length some elements of seqLengthArray[] were invalid
 //   - [ErrNotSupported]: An unsupported input argument was encountered. Some examples include: nbDims is not equal to 4 paddingFill is not NULL
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetSeqDataDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (s SeqDataDescriptor) Set(dataType DataType, dimA []int32, axes []SeqDataAxis, seqLengthArray []int32, paddingFill unsafe.Pointer) error {
 	return setSeqDataDescriptor(s, dataType, dimA, axes, seqLengthArray, paddingFill)
 }

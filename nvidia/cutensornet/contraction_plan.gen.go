@@ -4,11 +4,11 @@ package cutensornet
 
 // Close wraps cutensornetDestroyContractionPlan.
 //
-// Deprecated: This function is deprecated.
-//
 // If c is zero, Close returns nil. Otherwise Close sets c to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // c is zeroed: a copy of it still refers to the released object.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (c *ContractionPlan) Close() error {
 	if *c == 0 {
 		return nil

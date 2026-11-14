@@ -13,6 +13,8 @@ import (
 // kinds can be disabled by calling this function multiple times. By
 // default all activity kinds are disabled for collection.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - kind: The kind of activity record to stop collecting
 //   - pActivityConfig: The activity config. It can be NULL
 //
@@ -31,6 +33,8 @@ func (s Subscriber) ActivityDisableV2(kind ActivityKind, pActivityConfig *Activi
 // In general, the behavior of this API is similar to the API [Subscriber.ActivityEnableV2] i.e. it enables the collection of a specific kind of activity record. Additionally, this API can help in dumping the records for activities which happened in the past before enabling the corresponding activity kind. The API allows to get records for the current resource allocations done in CUDA For [ActivityKindDevice], existing device records are dumped For [ActivityKindContext], existing context records are dumped For [ActivityKindStream], existing stream records are dumped For [ActivityKind] NVLINK, existing NVLINK records are dumped For [ActivityKindPcie], existing PCIE records are dumped For other activities, the behavior is similar to the API [ActivityEnable]
 // Device records are emitted in CUPTI on CUDA driver initialization. Those records can only be retrieved by the user if CUPTI is attached before CUDA initialization. Context and stream records are emitted on context and stream creation. The use case of the API is to provide the records for CUDA resources (contexts/streams/devices) that are currently active if user late attaches CUPTI.
 // Before calling this function, the user must register buffer callbacks to get the activity records by calling [Subscriber.ActivityRegisterCallbacksV2]. If the user does not register the buffers and calls API [Subscriber.ActivityEnableAndDumpV2], then CUPTI will enable the activity kind but not provide any records for that activity kind.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - kind: The kind of activity record to collect
 //   - activityConfig: The activity config. It can be NULL
@@ -54,6 +58,8 @@ func (s Subscriber) ActivityEnableAndDumpV2(kind ActivityKind, activityConfig *A
 //
 // Note: If cbid-level filtering is only needed at enable time and does not change thereafter, the [ActivityApiCbidOptions] allowlist/denylist passed through [Subscriber.ActivityEnableV2] is a simpler alternative to calling this API per cbid.
 //
+// Requires CUDA 13.3 or later.
+//
 //   - cbid: callback id of the CUDA Driver API
 //   - enable: is a boolean, denoting whether to enable or disable the collection
 //
@@ -74,6 +80,8 @@ func (s Subscriber) ActivityEnableDriverApiV2(cbid uint32, enable uint8) error {
 //
 // Note: If cbid-level filtering is only needed at enable time and does not change thereafter, the [ActivityApiCbidOptions] allowlist/denylist passed through [Subscriber.ActivityEnableV2] is a simpler alternative to calling this API per cbid.
 //
+// Requires CUDA 13.3 or later.
+//
 //   - cbid: callback id of the CUDA Runtime API
 //   - enable: is a boolean, denoting whether to enable or disable the collection
 //
@@ -91,6 +99,8 @@ func (s Subscriber) ActivityEnableRuntimeApiV2(cbid uint32, enable uint8) error 
 // Enable collection of a specific kind of activity record. Multiple
 // kinds can be enabled by calling this function multiple times. By
 // default all activity kinds are disabled for collection.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - kind: The kind of activity record to collect
 //   - pActivityConfig: The activity config. It can be NULL
@@ -112,6 +122,8 @@ func (s Subscriber) ActivityEnableV2(kind ActivityKind, pActivityConfig *Activit
 //
 // Read an activity API attribute and return it in *value.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - attr: The attribute to read
 //   - valueSize: Size of buffer pointed by the value, and returns the number of bytes written to value
 //   - value: Returns the value of the attribute
@@ -130,6 +142,8 @@ func (s Subscriber) ActivityGetAttributeV2(attr ActivityAttribute, valueSize *ui
 //
 // Note: If the provided buffer size is not sufficient to store all the enabled activity kinds, we populate the buffer with as much as we can, but return the true value of the number of enabled activity kinds.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - buffer: The buffer to store the enabled activity kinds. If NULL, the number of enabled activity kinds is returned in enabledKindsCount
 //   - bufferSize: The size of the buffer. If NULL, only the number of enabled activity kinds is returned in enabledKindsCount. If NULL and buffer is not NULL, [ErrInvalidParameter] is returned
 //   - enabledKindsCount: The number of enabled activity kinds. If NULL, [ErrInvalidParameter] is returned
@@ -145,6 +159,8 @@ func (s Subscriber) ActivityGetEnabledKinds(buffer *ActivityKind, bufferSize *ui
 // ActivityGetNextRecordV2 iterates over the activity records in the supplied buffer.
 //
 // This function is similar to [ActivityGetNextRecord] and accepts a subscriber handle. It should be used instead of [ActivityGetNextRecord] when using subscriber-aware V2 APIs.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - buffer: The buffer containing activity records
 //   - validBufferSizeBytes: The number of valid bytes in the buffer
@@ -167,6 +183,8 @@ func (s Subscriber) ActivityGetNextRecordV2(buffer *uint8, validBufferSizeBytes 
 //
 // Note: This API resets the subscriber’s dropped record count to 0 after reading.
 //
+// Requires CUDA 13.3 or later.
+//
 //   - context: CUDA context (reserved for future use)
 //   - streamId: Stream ID (reserved for future use)
 //   - dropped: Returns the number of dropped records
@@ -183,6 +201,8 @@ func (s Subscriber) ActivityGetNumDroppedRecordsV2(context driver.Context, strea
 //
 // Subscriber aware V2 version of [ActivityPopExternalCorrelationId].
 // This allows each subscriber to maintain its own external correlation context.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - kind: The kind of external API to pop correlation for
 //   - lastId: Returns the last external correlation id popped, can be NULL
@@ -201,6 +221,8 @@ func (s Subscriber) ActivityPopExternalCorrelationIdV2(kind ExternalCorrelationK
 // Subscriber aware V2 version of [ActivityPushExternalCorrelationId].
 // This allows each subscriber to maintain its own external correlation context.
 //
+// Requires CUDA 13.3 or later.
+//
 //   - kind: The kind of external API activities should be correlated with
 //   - id: External correlation id
 //
@@ -217,6 +239,8 @@ func (s Subscriber) ActivityPushExternalCorrelationIdV2(kind ExternalCorrelation
 // This function registers two callback functions to be used in asynchronous buffer handling. If registered, activity record buffers are handled using asynchronous requested/completed callbacks from CUPTI.
 // Registering these callbacks prevents the client from using CUPTI’s blocking enqueue/dequeue functions.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - funcBufferRequested: callback which is invoked when an empty buffer is requested by CUPTI (see [BuffersCallbackRequestFuncV2])
 //   - funcBufferCompleted: callback which is invoked when a buffer containing activity records is available from CUPTI (see [BuffersCallbackCompleteFuncV2])
 //
@@ -231,6 +255,8 @@ func (s Subscriber) ActivityRegisterCallbacksV2(funcBufferRequested uintptr, fun
 // ActivitySetAttributeV2 writes an activity API attribute.
 //
 // In case of multiple subscribers, use [Subscriber.ActivitySetAttributeV2] to write the attribute for the subscriber.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - attr: The attribute to write
 //   - valueSize: The size, in bytes, of the value
@@ -327,6 +353,8 @@ func (s Subscriber) EnableDomain(enable uint32, domain CallbackDomain) error {
 //
 // Note: If the provided buffer size is not sufficient to store all the enabled callbacks, we populate the buffer with as much as we can, but return the true value of the number of enabled callbacks.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - domain: The domain of the callbacks to get. If NULL, [ErrInvalidParameter] is returned
 //   - buffer: The buffer to store the enabled callbacks. If NULL, the number of enabled callbacks is returned in enabledCallbacksCount
 //   - bufferSize: The size of the buffer. If NULL, only the number of enabled callbacks is returned in enabledCallbacksCount. If NULL and buffer is not NULL, [ErrInvalidParameter] is returned
@@ -344,6 +372,8 @@ func (s Subscriber) EnabledCallbacks(domain CallbackDomain, buffer *uint32, buff
 //
 // If a subscriber registers a particular timestamp callback, this API will use that callback to get the timestamp. In CUDA 13.3, this API falls back to [GetTimestamp]. In CUDA 13.4 and later, this API provides the timestamp callback registered by the requesting subscriber.
 // Returns a timestamp normalized to correspond with the start and end timestamps reported in the CUPTI activity records. The timestamp is reported in nanoseconds.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - timestamp: Returns the CUPTI timestamp
 //

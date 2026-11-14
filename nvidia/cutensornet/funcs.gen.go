@@ -672,7 +672,7 @@ func fnworkspaceSetMemory(a0 Handle, a1 WorkspaceDescriptor, a2 Memspace, a3 Wor
 
 // contractSlices wraps cutensornetContractSlices.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.NetworkContract] instead.
 func contractSlices(handle Handle, plan ContractionPlan, rawDataIn *uintptr, rawDataOut uintptr, accumulateOutput int32, workDesc WorkspaceDescriptor, sliceGroup SliceGroup, stream driver.Stream) error {
 	if err := checkLibSym("cutensornetContractSlices"); err != nil {
 		return err
@@ -682,7 +682,7 @@ func contractSlices(handle Handle, plan ContractionPlan, rawDataIn *uintptr, raw
 
 // contractionAutotune wraps cutensornetContractionAutotune.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.NetworkAutotuneContraction] instead.
 func contractionAutotune(handle Handle, plan ContractionPlan, rawDataIn *uintptr, rawDataOut uintptr, workDesc WorkspaceDescriptor, pref ContractionAutotunePreference, stream driver.Stream) error {
 	if err := checkLibSym("cutensornetContractionAutotune"); err != nil {
 		return err
@@ -692,7 +692,7 @@ func contractionAutotune(handle Handle, plan ContractionPlan, rawDataIn *uintptr
 
 // contractionAutotunePreferenceGetAttribute wraps cutensornetContractionAutotunePreferenceGetAttribute.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [NetworkAutotunePreference.Attribute] instead.
 func contractionAutotunePreferenceGetAttribute(handle Handle, autotunePreference ContractionAutotunePreference, attr ContractionAutotunePreferenceAttributes, buffer unsafe.Pointer, sizeInBytes uint) error {
 	if err := checkLibSym("cutensornetContractionAutotunePreferenceGetAttribute"); err != nil {
 		return err
@@ -702,7 +702,7 @@ func contractionAutotunePreferenceGetAttribute(handle Handle, autotunePreference
 
 // contractionAutotunePreferenceSetAttribute wraps cutensornetContractionAutotunePreferenceSetAttribute.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [NetworkAutotunePreference.SetAttribute] instead.
 func contractionAutotunePreferenceSetAttribute(handle Handle, autotunePreference ContractionAutotunePreference, attr ContractionAutotunePreferenceAttributes, buffer unsafe.Pointer, sizeInBytes uint) error {
 	if err := checkLibSym("cutensornetContractionAutotunePreferenceSetAttribute"); err != nil {
 		return err
@@ -794,7 +794,7 @@ var slotCreate outSlot[Handle]
 
 // createContractionAutotunePreference wraps cutensornetCreateContractionAutotunePreference.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.CreateNetworkAutotunePreference] instead.
 func createContractionAutotunePreference(handle Handle) (ContractionAutotunePreference, error) {
 	if err := checkLibSym("cutensornetCreateContractionAutotunePreference"); err != nil {
 		var zero ContractionAutotunePreference
@@ -864,7 +864,7 @@ var slotCreateContractionOptimizerInfoFromPackedData outSlot[ContractionOptimize
 
 // createContractionPlan wraps cutensornetCreateContractionPlan.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.NetworkPrepareContraction] instead.
 func createContractionPlan(handle Handle, networkDesc NetworkDescriptor, optimizerInfo ContractionOptimizerInfo, workDesc WorkspaceDescriptor) (ContractionPlan, error) {
 	if err := checkLibSym("cutensornetCreateContractionPlan"); err != nil {
 		var zero ContractionPlan
@@ -917,7 +917,7 @@ var slotCreateNetworkAutotunePreference outSlot[NetworkAutotunePreference]
 
 // createNetworkDescriptor wraps cutensornetCreateNetworkDescriptor.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.CreateNetwork] instead.
 func createNetworkDescriptor(handle Handle, numInputs int32, numModesIn *int32, extentsIn []unsafe.Pointer, stridesIn []unsafe.Pointer, modesIn []unsafe.Pointer, qualifiersIn *TensorQualifiers, numModesOut int32, extentsOut *int64, stridesOut *int64, modesOut *int32, dataType DataType, computeType ComputeType) (NetworkDescriptor, error) {
 	if err := checkLibSym("cutensornetCreateNetworkDescriptor"); err != nil {
 		var zero NetworkDescriptor
@@ -1012,7 +1012,7 @@ func destroy(handle Handle) error {
 
 // destroyContractionAutotunePreference wraps cutensornetDestroyContractionAutotunePreference.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [NetworkAutotunePreference.Close] instead.
 func destroyContractionAutotunePreference(autotunePreference ContractionAutotunePreference) error {
 	if err := checkLibSym("cutensornetDestroyContractionAutotunePreference"); err != nil {
 		return err
@@ -1038,7 +1038,7 @@ func destroyContractionOptimizerInfo(optimizerInfo ContractionOptimizerInfo) err
 
 // destroyContractionPlan wraps cutensornetDestroyContractionPlan.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Deprecated by NVIDIA.
 func destroyContractionPlan(plan ContractionPlan) error {
 	if err := checkLibSym("cutensornetDestroyContractionPlan"); err != nil {
 		return err
@@ -1064,7 +1064,7 @@ func destroyNetworkAutotunePreference(autotunePreference NetworkAutotunePreferen
 
 // destroyNetworkDescriptor wraps cutensornetDestroyNetworkDescriptor.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [NetworkDescriptor.Destroy] instead.
 func destroyNetworkDescriptor(networkDesc NetworkDescriptor) error {
 	if err := checkLibSym("cutensornetDestroyNetworkDescriptor"); err != nil {
 		return err
@@ -1176,7 +1176,7 @@ var slotGetOutputTensorDescriptor outSlot[TensorDescriptor]
 
 // getOutputTensorDetails wraps cutensornetGetOutputTensorDetails.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.OutputTensorDescriptor] instead.
 func getOutputTensorDetails(handle Handle, networkDesc NetworkDescriptor, numModes *int32, dataSize *uint, modeLabels *int32, extents *int64, strides *int64) error {
 	if err := checkLibSym("cutensornetGetOutputTensorDetails"); err != nil {
 		return err

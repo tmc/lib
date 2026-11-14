@@ -6,13 +6,13 @@ package cudnn
 //
 // When the input pointer is NULL, this function performs no destroy operation.
 //
-// Deprecated: This function is deprecated.
-//
 // If r is zero, Close returns nil. Otherwise Close sets r to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // r is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyReduceTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (r *ReduceTensorDescriptor) Close() error {
 	if *r == 0 {
 		return nil
@@ -26,7 +26,7 @@ func (r *ReduceTensorDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [ReduceTensorDescriptor.Close] instead.
 func (r ReduceTensorDescriptor) Destroy() error { return (&r).Close() }
 
 // Get queries a previously initialized reduce tensor descriptor object.
@@ -34,9 +34,9 @@ func (r ReduceTensorDescriptor) Destroy() error { return (&r).Close() }
 // Errors:
 //   - [ErrBadParam]: reduceTensorDesc is NULL.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetReduceTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (r ReduceTensorDescriptor) Get() (ReduceTensorConfig, error) {
 	return getReduceTensorDescriptor(r)
 }
@@ -52,9 +52,9 @@ func (r ReduceTensorDescriptor) Get() (ReduceTensorConfig, error) {
 // Errors:
 //   - [ErrBadParam]: reduceTensorDesc is NULL ( reduceTensorOp, reduceTensorCompType, reduceTensorNanOpt, reduceTensorIndices or reduceTensorIndicesType has an invalid enumerant value).
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetReduceTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (r ReduceTensorDescriptor) Set(reduceTensorOp ReduceTensorOp, reduceTensorCompType DataType, reduceTensorNanOpt NanPropagation, reduceTensorIndices ReduceTensorIndices, reduceTensorIndicesType IndicesType) error {
 	return setReduceTensorDescriptor(r, reduceTensorOp, reduceTensorCompType, reduceTensorNanOpt, reduceTensorIndices, reduceTensorIndicesType)
 }

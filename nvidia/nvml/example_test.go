@@ -58,9 +58,9 @@ func ExampleDevice_ComputeRunningProcesses() {
 	}
 }
 
-// ExampleDevice_GpuFabricInfoV queries a device's NVLink fabric state. The
-// caller stamps Version with the layout it was compiled against.
-func ExampleDevice_GpuFabricInfoV() {
+// ExampleDevice_GpuFabricInfoVWithV3Buffer queries a device's NVLink fabric
+// state. The caller stamps Version with the layout it was compiled against.
+func ExampleDevice_GpuFabricInfoVWithV3Buffer() {
 	if err := nvml.Init(); err != nil {
 		fmt.Println("NVML unavailable:", err)
 		return
@@ -73,7 +73,7 @@ func ExampleDevice_GpuFabricInfoV() {
 		return
 	}
 	info := nvml.GpuFabricInfoV{Version: nvml.GpuFabricInfoV3Version}
-	if err := dev.GpuFabricInfoV(&info); err != nil {
+	if err := dev.GpuFabricInfoVWithV3Buffer(&info); err != nil {
 		fmt.Println("fabric info:", err)
 		return
 	}

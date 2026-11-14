@@ -1,0 +1,338 @@
+pkg nvjpeg2k, const BackendDefault = 0
+pkg nvjpeg2k, const BackendDefault Backend
+pkg nvjpeg2k, const ColorspaceGray = 2
+pkg nvjpeg2k, const ColorspaceGray ColorSpace
+pkg nvjpeg2k, const ColorspaceNotSupported = -1
+pkg nvjpeg2k, const ColorspaceNotSupported ColorSpace
+pkg nvjpeg2k, const ColorspaceSrgb = 1
+pkg nvjpeg2k, const ColorspaceSrgb ColorSpace
+pkg nvjpeg2k, const ColorspaceSycc = 3
+pkg nvjpeg2k, const ColorspaceSycc ColorSpace
+pkg nvjpeg2k, const ColorspaceUnknown = 0
+pkg nvjpeg2k, const ColorspaceUnknown ColorSpace
+pkg nvjpeg2k, const Cprl = 4
+pkg nvjpeg2k, const Cprl ProgOrder
+pkg nvjpeg2k, const ErrAllocatorFailure = 5
+pkg nvjpeg2k, const ErrAllocatorFailure Result
+pkg nvjpeg2k, const ErrArchMismatch = 7
+pkg nvjpeg2k, const ErrArchMismatch Result
+pkg nvjpeg2k, const ErrBadJpeg = 3
+pkg nvjpeg2k, const ErrBadJpeg Result
+pkg nvjpeg2k, const ErrExecutionFailed = 6
+pkg nvjpeg2k, const ErrExecutionFailed Result
+pkg nvjpeg2k, const ErrImplementationNotSupported = 9
+pkg nvjpeg2k, const ErrImplementationNotSupported Result
+pkg nvjpeg2k, const ErrInternalError = 8
+pkg nvjpeg2k, const ErrInternalError Result
+pkg nvjpeg2k, const ErrInvalidParameter = 2
+pkg nvjpeg2k, const ErrInvalidParameter Result
+pkg nvjpeg2k, const ErrJpegNotSupported = 4
+pkg nvjpeg2k, const ErrJpegNotSupported Result
+pkg nvjpeg2k, const ErrNotInitialized = 1
+pkg nvjpeg2k, const ErrNotInitialized Result
+pkg nvjpeg2k, const FP16 = 3
+pkg nvjpeg2k, const FP16 ImageType
+pkg nvjpeg2k, const FP32 = 4
+pkg nvjpeg2k, const FP32 ImageType
+pkg nvjpeg2k, const FormatInterleaved = 1
+pkg nvjpeg2k, const FormatInterleaved ImageFormat
+pkg nvjpeg2k, const FormatPlanar = 0
+pkg nvjpeg2k, const FormatPlanar ImageFormat
+pkg nvjpeg2k, const HeaderVersionBuild = 51
+pkg nvjpeg2k, const HeaderVersionBuild ideal-int
+pkg nvjpeg2k, const HeaderVersionMajor = 0
+pkg nvjpeg2k, const HeaderVersionMajor ideal-int
+pkg nvjpeg2k, const HeaderVersionMinor = 11
+pkg nvjpeg2k, const HeaderVersionMinor ideal-int
+pkg nvjpeg2k, const HeaderVersionPatch = 0
+pkg nvjpeg2k, const HeaderVersionPatch ideal-int
+pkg nvjpeg2k, const Int16 = 2
+pkg nvjpeg2k, const Int16 ImageType
+pkg nvjpeg2k, const Lrcp = 0
+pkg nvjpeg2k, const Lrcp ProgOrder
+pkg nvjpeg2k, const MajorVersion = 0
+pkg nvjpeg2k, const MajorVersion LibraryPropertyType
+pkg nvjpeg2k, const MaxResolutions = 33
+pkg nvjpeg2k, const MaxResolutions ideal-int
+pkg nvjpeg2k, const MinorVersion = 1
+pkg nvjpeg2k, const MinorVersion LibraryPropertyType
+pkg nvjpeg2k, const NltNone = 0
+pkg nvjpeg2k, const NltNone NLTType
+pkg nvjpeg2k, const NltType3 = 3
+pkg nvjpeg2k, const NltType3 NLTType
+pkg nvjpeg2k, const PatchLevel = 2
+pkg nvjpeg2k, const PatchLevel LibraryPropertyType
+pkg nvjpeg2k, const Pcrl = 3
+pkg nvjpeg2k, const Pcrl ProgOrder
+pkg nvjpeg2k, const QualityTypeQFactor = 2
+pkg nvjpeg2k, const QualityTypeQFactor QualityType
+pkg nvjpeg2k, const QualityTypeQuantizationStep = 1
+pkg nvjpeg2k, const QualityTypeQuantizationStep QualityType
+pkg nvjpeg2k, const QualityTypeTargetPsnr = 0
+pkg nvjpeg2k, const QualityTypeTargetPsnr QualityType
+pkg nvjpeg2k, const Rlcp = 1
+pkg nvjpeg2k, const Rlcp ProgOrder
+pkg nvjpeg2k, const Rpcl = 2
+pkg nvjpeg2k, const Rpcl ProgOrder
+pkg nvjpeg2k, const StreamJ2K = 0
+pkg nvjpeg2k, const StreamJ2K BitstreamType
+pkg nvjpeg2k, const StreamJP2 = 1
+pkg nvjpeg2k, const StreamJP2 BitstreamType
+pkg nvjpeg2k, const Success = 0
+pkg nvjpeg2k, const Success Result
+pkg nvjpeg2k, const Uint16 = 1
+pkg nvjpeg2k, const Uint16 ImageType
+pkg nvjpeg2k, const Uint8 = 0
+pkg nvjpeg2k, const Uint8 ImageType
+pkg nvjpeg2k, func BindFailures() []BindFailure
+pkg nvjpeg2k, func Close() error
+pkg nvjpeg2k, func Create(Backend, *DeviceAllocator, *PinnedAllocator) (Handle, error)
+pkg nvjpeg2k, func CreateSimple() (Handle, error)
+pkg nvjpeg2k, func CreateV2(Backend, *DeviceAllocatorV2, *PinnedAllocatorV2) (Handle, error)
+pkg nvjpeg2k, func Decode(Handle, DecodeState, Bitstream, *Image, driver.Stream) error
+pkg nvjpeg2k, func DecodeImage(Handle, DecodeState, Bitstream, DecodeParams, *Image, driver.Stream) error
+pkg nvjpeg2k, func DecodeParamsCreate() (DecodeParams, error)
+pkg nvjpeg2k, func DecodeParamsDestroy(DecodeParams) error
+pkg nvjpeg2k, func DecodeParamsSetDecodeArea(DecodeParams, uint32, uint32, uint32, uint32) error
+pkg nvjpeg2k, func DecodeParamsSetOutputFormat(DecodeParams, ImageFormat) error
+pkg nvjpeg2k, func DecodeParamsSetRGBOutput(DecodeParams, int32) error
+pkg nvjpeg2k, func DecodeStateCreate(Handle) (DecodeState, error)
+pkg nvjpeg2k, func DecodeStateDestroy(DecodeState) error
+pkg nvjpeg2k, func DecodeTile(Handle, DecodeState, Bitstream, DecodeParams, uint32, uint32, *Image, driver.Stream) error
+pkg nvjpeg2k, func Destroy(Handle) error
+pkg nvjpeg2k, func GetCudartProperty(LibraryPropertyType) (int32, error)
+pkg nvjpeg2k, func GetDeviceMemoryPadding(Handle) (uint, error)
+pkg nvjpeg2k, func GetPinnedMemoryPadding(Handle) (uint, error)
+pkg nvjpeg2k, func GetProperty(LibraryPropertyType) (int32, error)
+pkg nvjpeg2k, func Has(string) bool
+pkg nvjpeg2k, func HasCreate() bool
+pkg nvjpeg2k, func HasCreateSimple() bool
+pkg nvjpeg2k, func HasCreateV2() bool
+pkg nvjpeg2k, func HasDecode() bool
+pkg nvjpeg2k, func HasDecodeImage() bool
+pkg nvjpeg2k, func HasDecodeParamsCreate() bool
+pkg nvjpeg2k, func HasDecodeParamsDestroy() bool
+pkg nvjpeg2k, func HasDecodeParamsSetDecodeArea() bool
+pkg nvjpeg2k, func HasDecodeParamsSetOutputFormat() bool
+pkg nvjpeg2k, func HasDecodeParamsSetRGBOutput() bool
+pkg nvjpeg2k, func HasDecodeStateCreate() bool
+pkg nvjpeg2k, func HasDecodeStateDestroy() bool
+pkg nvjpeg2k, func HasDecodeTile() bool
+pkg nvjpeg2k, func HasDestroy() bool
+pkg nvjpeg2k, func HasGetCudartProperty() bool
+pkg nvjpeg2k, func HasGetDeviceMemoryPadding() bool
+pkg nvjpeg2k, func HasGetPinnedMemoryPadding() bool
+pkg nvjpeg2k, func HasGetProperty() bool
+pkg nvjpeg2k, func HasSetDeviceMemoryPadding() bool
+pkg nvjpeg2k, func HasSetPinnedMemoryPadding() bool
+pkg nvjpeg2k, func HasStreamCreate() bool
+pkg nvjpeg2k, func HasStreamDestroy() bool
+pkg nvjpeg2k, func HasStreamGetColorSpace() bool
+pkg nvjpeg2k, func HasStreamGetComponentNLTInfo() bool
+pkg nvjpeg2k, func HasStreamGetImageComponentInfo() bool
+pkg nvjpeg2k, func HasStreamGetImageInfo() bool
+pkg nvjpeg2k, func HasStreamGetResolutionComponentDim() bool
+pkg nvjpeg2k, func HasStreamGetResolutionsInTile() bool
+pkg nvjpeg2k, func HasStreamGetTileComponentDim() bool
+pkg nvjpeg2k, func HasStreamParse() bool
+pkg nvjpeg2k, func HasStreamParseFile() bool
+pkg nvjpeg2k, func LayoutOf(Bitstream, ImageType, ImageFormat) (*Layout, error)
+pkg nvjpeg2k, func LayoutOfTile(Bitstream, uint32, ImageType, ImageFormat) (*Layout, error)
+pkg nvjpeg2k, func Load(string) error
+pkg nvjpeg2k, func Loaded() bool
+pkg nvjpeg2k, func NewBitstream() (Bitstream, error)
+pkg nvjpeg2k, func NewDecodeParams() (DecodeParams, error)
+pkg nvjpeg2k, func NewDecodeState(Handle) (DecodeState, error)
+pkg nvjpeg2k, func NewHandle() (Handle, error)
+pkg nvjpeg2k, func NewHandleWithAllocators(Backend, *DeviceAllocator, *PinnedAllocator) (Handle, error)
+pkg nvjpeg2k, func NewHandleWithAllocatorsV2(Backend, *DeviceAllocatorV2, *PinnedAllocatorV2) (Handle, error)
+pkg nvjpeg2k, func NewParams() (*Params, error)
+pkg nvjpeg2k, func Path() string
+pkg nvjpeg2k, func SetDeviceMemoryPadding(uint, Handle) error
+pkg nvjpeg2k, func SetPinnedMemoryPadding(uint, Handle) error
+pkg nvjpeg2k, func StreamCreate() (Bitstream, error)
+pkg nvjpeg2k, func StreamDestroy(Bitstream) error
+pkg nvjpeg2k, func StreamGetColorSpace(Bitstream) (ColorSpace, error)
+pkg nvjpeg2k, func StreamGetComponentNLTInfo(Bitstream, uint32) (NLTInfo, error)
+pkg nvjpeg2k, func StreamGetImageComponentInfo(Bitstream, uint32) (ImageComponentInfo, error)
+pkg nvjpeg2k, func StreamGetImageInfo(Bitstream) (ImageInfo, error)
+pkg nvjpeg2k, func StreamGetResolutionComponentDim(Bitstream, uint32, uint32, uint32) (uint32, uint32, error)
+pkg nvjpeg2k, func StreamGetResolutionsInTile(Bitstream, uint32) (uint32, error)
+pkg nvjpeg2k, func StreamGetTileComponentDim(Bitstream, uint32, uint32) (uint32, uint32, error)
+pkg nvjpeg2k, func StreamParseFile(Handle, string, Bitstream) error
+pkg nvjpeg2k, method (*Bitstream) Close() error
+pkg nvjpeg2k, method (*CallError) Error() string
+pkg nvjpeg2k, method (*CallError) Unwrap() error
+pkg nvjpeg2k, method (*DecodeParams) Close() error
+pkg nvjpeg2k, method (*DecodeState) Close() error
+pkg nvjpeg2k, method (*Destination) Buffers() []DeviceBuffer
+pkg nvjpeg2k, method (*Destination) Layout() *Layout
+pkg nvjpeg2k, method (*Handle) Close() error
+pkg nvjpeg2k, method (*Layout) Bind(...DeviceBuffer) (*Destination, error)
+pkg nvjpeg2k, method (*Layout) Buffers() []BufferRequirement
+pkg nvjpeg2k, method (*LibraryConflictError) Error() string
+pkg nvjpeg2k, method (*LibraryError) Error() string
+pkg nvjpeg2k, method (*LibraryError) Unwrap() []error
+pkg nvjpeg2k, method (*Params) Destroy() error
+pkg nvjpeg2k, method (*Params) Handle() DecodeParams
+pkg nvjpeg2k, method (*Params) OutputFormat() ImageFormat
+pkg nvjpeg2k, method (*Params) RGBOutput() bool
+pkg nvjpeg2k, method (*Params) SetDecodeArea(uint32, uint32, uint32, uint32) error
+pkg nvjpeg2k, method (*Params) SetOutputFormat(ImageFormat) error
+pkg nvjpeg2k, method (*Params) SetRGBOutput(bool) error
+pkg nvjpeg2k, method (*SymbolError) Error() string
+pkg nvjpeg2k, method (*SymbolError) Unwrap() error
+pkg nvjpeg2k, method (Backend) String() string
+pkg nvjpeg2k, method (Bitstream) ColorSpace() (ColorSpace, error)
+pkg nvjpeg2k, method (Bitstream) ComponentInfo(uint32) (ImageComponentInfo, error)
+pkg nvjpeg2k, method (Bitstream) ComponentNLTInfo(uint32) (NLTInfo, error)
+pkg nvjpeg2k, method (Bitstream) ImageInfo() (ImageInfo, error)
+pkg nvjpeg2k, method (Bitstream) ResolutionComponentDim(uint32, uint32, uint32) (uint32, uint32, error)
+pkg nvjpeg2k, method (Bitstream) ResolutionsInTile(uint32) (uint32, error)
+pkg nvjpeg2k, method (Bitstream) TileComponentDim(uint32, uint32) (uint32, uint32, error)
+pkg nvjpeg2k, method (BitstreamType) String() string
+pkg nvjpeg2k, method (ColorSpace) String() string
+pkg nvjpeg2k, method (DecodeParams) SetDecodeArea(uint32, uint32, uint32, uint32) error
+pkg nvjpeg2k, method (DecodeParams) SetOutputFormat(ImageFormat) error
+pkg nvjpeg2k, method (DecodeParams) SetRGBOutput(int32) error
+pkg nvjpeg2k, method (Handle) Decode(DecodeState, Bitstream, *Image, driver.Stream) error
+pkg nvjpeg2k, method (Handle) DecodeImage(DecodeState, Bitstream, DecodeParams, *Image, driver.Stream) error
+pkg nvjpeg2k, method (Handle) DecodeInto(DecodeState, Bitstream, *Params, *Destination, driver.Stream) error
+pkg nvjpeg2k, method (Handle) DecodeTile(DecodeState, Bitstream, DecodeParams, uint32, uint32, *Image, driver.Stream) error
+pkg nvjpeg2k, method (Handle) DecodeTileInto(DecodeState, Bitstream, *Params, uint32, uint32, *Destination, driver.Stream) error
+pkg nvjpeg2k, method (Handle) DeviceMemoryPadding() (uint, error)
+pkg nvjpeg2k, method (Handle) Parse([]uint8, Bitstream) error
+pkg nvjpeg2k, method (Handle) ParseFile(string, Bitstream) error
+pkg nvjpeg2k, method (Handle) PinnedMemoryPadding() (uint, error)
+pkg nvjpeg2k, method (Handle) SetDeviceMemoryPadding(uint) error
+pkg nvjpeg2k, method (Handle) SetPinnedMemoryPadding(uint) error
+pkg nvjpeg2k, method (ImageFormat) String() string
+pkg nvjpeg2k, method (ImageType) BytesPerSample() int
+pkg nvjpeg2k, method (ImageType) String() string
+pkg nvjpeg2k, method (LibraryPropertyType) String() string
+pkg nvjpeg2k, method (NLTType) String() string
+pkg nvjpeg2k, method (ProgOrder) String() string
+pkg nvjpeg2k, method (QualityType) String() string
+pkg nvjpeg2k, method (Result) Code() int32
+pkg nvjpeg2k, method (Result) Error() string
+pkg nvjpeg2k, method (Result) String() string
+pkg nvjpeg2k, type Backend int32
+pkg nvjpeg2k, type BindFailure struct
+pkg nvjpeg2k, type BindFailure struct, Err error
+pkg nvjpeg2k, type BindFailure struct, Symbol string
+pkg nvjpeg2k, type Bitstream uintptr
+pkg nvjpeg2k, type BitstreamType int32
+pkg nvjpeg2k, type BufferRequirement struct
+pkg nvjpeg2k, type BufferRequirement struct, MinPitchInBytes int
+pkg nvjpeg2k, type BufferRequirement struct, MinSizeInBytes int
+pkg nvjpeg2k, type BufferRequirement struct, Rows int
+pkg nvjpeg2k, type CallError struct
+pkg nvjpeg2k, type CallError struct, Func string
+pkg nvjpeg2k, type CallError struct, Result Result
+pkg nvjpeg2k, type ColorSpace int32
+pkg nvjpeg2k, type ComponentLayout struct
+pkg nvjpeg2k, type ComponentLayout struct, Height uint32
+pkg nvjpeg2k, type ComponentLayout struct, NLT NLTType
+pkg nvjpeg2k, type ComponentLayout struct, NLTBitDepth uint8
+pkg nvjpeg2k, type ComponentLayout struct, Precision uint8
+pkg nvjpeg2k, type ComponentLayout struct, Signed bool
+pkg nvjpeg2k, type ComponentLayout struct, Width uint32
+pkg nvjpeg2k, type DecodeParams uintptr
+pkg nvjpeg2k, type DecodeState uintptr
+pkg nvjpeg2k, type Destination struct
+pkg nvjpeg2k, type DeviceAllocator struct
+pkg nvjpeg2k, type DeviceAllocator struct, DeviceFree uintptr
+pkg nvjpeg2k, type DeviceAllocator struct, DeviceMalloc uintptr
+pkg nvjpeg2k, type DeviceAllocatorV2 struct
+pkg nvjpeg2k, type DeviceAllocatorV2 struct, DeviceCtx uintptr
+pkg nvjpeg2k, type DeviceAllocatorV2 struct, DeviceFree uintptr
+pkg nvjpeg2k, type DeviceAllocatorV2 struct, DeviceMalloc uintptr
+pkg nvjpeg2k, type DeviceBuffer struct
+pkg nvjpeg2k, type DeviceBuffer struct, PitchInBytes int
+pkg nvjpeg2k, type DeviceBuffer struct, Ptr uintptr
+pkg nvjpeg2k, type DeviceBuffer struct, SizeInBytes int
+pkg nvjpeg2k, type EncodeConfig struct
+pkg nvjpeg2k, type EncodeConfig struct, CodeBlockH uint32
+pkg nvjpeg2k, type EncodeConfig struct, CodeBlockW uint32
+pkg nvjpeg2k, type EncodeConfig struct, ColorSpace ColorSpace
+pkg nvjpeg2k, type EncodeConfig struct, EnableEPHMarker uint32
+pkg nvjpeg2k, type EncodeConfig struct, EnableSOPMarker uint32
+pkg nvjpeg2k, type EncodeConfig struct, EnableTiling uint32
+pkg nvjpeg2k, type EncodeConfig struct, EncodeModes uint32
+pkg nvjpeg2k, type EncodeConfig struct, ImageCompInfo *ImageComponentInfo
+pkg nvjpeg2k, type EncodeConfig struct, ImageHeight uint32
+pkg nvjpeg2k, type EncodeConfig struct, ImageWidth uint32
+pkg nvjpeg2k, type EncodeConfig struct, Irreversible uint32
+pkg nvjpeg2k, type EncodeConfig struct, MctMode uint32
+pkg nvjpeg2k, type EncodeConfig struct, NumComponents uint32
+pkg nvjpeg2k, type EncodeConfig struct, NumLayers uint32
+pkg nvjpeg2k, type EncodeConfig struct, NumPrecinctsInit uint32
+pkg nvjpeg2k, type EncodeConfig struct, NumResolutions uint32
+pkg nvjpeg2k, type EncodeConfig struct, PrecinctHeight [33]uint32
+pkg nvjpeg2k, type EncodeConfig struct, PrecinctWidth [33]uint32
+pkg nvjpeg2k, type EncodeConfig struct, ProgOrder ProgOrder
+pkg nvjpeg2k, type EncodeConfig struct, Rsiz uint16
+pkg nvjpeg2k, type EncodeConfig struct, StreamType BitstreamType
+pkg nvjpeg2k, type EncodeConfig struct, TileHeight uint32
+pkg nvjpeg2k, type EncodeConfig struct, TileWidth uint32
+pkg nvjpeg2k, type Handle uintptr
+pkg nvjpeg2k, type Image struct
+pkg nvjpeg2k, type Image struct, NumComponents uint32
+pkg nvjpeg2k, type Image struct, PitchInBytes *uint
+pkg nvjpeg2k, type Image struct, PixelData *uintptr
+pkg nvjpeg2k, type Image struct, PixelType ImageType
+pkg nvjpeg2k, type ImageComponentInfo struct
+pkg nvjpeg2k, type ImageComponentInfo struct, ComponentHeight uint32
+pkg nvjpeg2k, type ImageComponentInfo struct, ComponentWidth uint32
+pkg nvjpeg2k, type ImageComponentInfo struct, Precision uint8
+pkg nvjpeg2k, type ImageComponentInfo struct, Sgn uint8
+pkg nvjpeg2k, type ImageFormat int32
+pkg nvjpeg2k, type ImageInfo struct
+pkg nvjpeg2k, type ImageInfo struct, ImageHeight uint32
+pkg nvjpeg2k, type ImageInfo struct, ImageWidth uint32
+pkg nvjpeg2k, type ImageInfo struct, NumComponents uint32
+pkg nvjpeg2k, type ImageInfo struct, NumTilesX uint32
+pkg nvjpeg2k, type ImageInfo struct, NumTilesY uint32
+pkg nvjpeg2k, type ImageInfo struct, TileHeight uint32
+pkg nvjpeg2k, type ImageInfo struct, TileWidth uint32
+pkg nvjpeg2k, type ImageType int32
+pkg nvjpeg2k, type Layout struct
+pkg nvjpeg2k, type Layout struct, Components []ComponentLayout
+pkg nvjpeg2k, type Layout struct, Format ImageFormat
+pkg nvjpeg2k, type Layout struct, Info ImageInfo
+pkg nvjpeg2k, type Layout struct, NLTKnown bool
+pkg nvjpeg2k, type Layout struct, PixelType ImageType
+pkg nvjpeg2k, type Layout struct, Tile bool
+pkg nvjpeg2k, type Layout struct, TileID uint32
+pkg nvjpeg2k, type LibraryAttempt struct
+pkg nvjpeg2k, type LibraryAttempt struct, Err error
+pkg nvjpeg2k, type LibraryAttempt struct, Name string
+pkg nvjpeg2k, type LibraryConflictError struct
+pkg nvjpeg2k, type LibraryConflictError struct, Implicit bool
+pkg nvjpeg2k, type LibraryConflictError struct, Loaded string
+pkg nvjpeg2k, type LibraryConflictError struct, Requested string
+pkg nvjpeg2k, type LibraryError struct
+pkg nvjpeg2k, type LibraryError struct, Attempts []LibraryAttempt
+pkg nvjpeg2k, type LibraryError struct, Env string
+pkg nvjpeg2k, type LibraryError struct, Hint string
+pkg nvjpeg2k, type LibraryError struct, Library string
+pkg nvjpeg2k, type LibraryError struct, Path string
+pkg nvjpeg2k, type LibraryPropertyType int32
+pkg nvjpeg2k, type NLTInfo struct
+pkg nvjpeg2k, type NLTInfo struct, BitDepth uint8
+pkg nvjpeg2k, type NLTInfo struct, Type NLTType
+pkg nvjpeg2k, type NLTType int32
+pkg nvjpeg2k, type Params struct
+pkg nvjpeg2k, type PinnedAllocator struct
+pkg nvjpeg2k, type PinnedAllocator struct, PinnedFree uintptr
+pkg nvjpeg2k, type PinnedAllocator struct, PinnedMalloc uintptr
+pkg nvjpeg2k, type PinnedAllocatorV2 struct
+pkg nvjpeg2k, type PinnedAllocatorV2 struct, PinnedCtx uintptr
+pkg nvjpeg2k, type PinnedAllocatorV2 struct, PinnedFree uintptr
+pkg nvjpeg2k, type PinnedAllocatorV2 struct, PinnedMalloc uintptr
+pkg nvjpeg2k, type ProgOrder int32
+pkg nvjpeg2k, type QualityType int32
+pkg nvjpeg2k, type Result int32
+pkg nvjpeg2k, type SymbolError struct
+pkg nvjpeg2k, type SymbolError struct, Err error
+pkg nvjpeg2k, type SymbolError struct, Symbol string

@@ -1,0 +1,1802 @@
+{
+  "schema": 1,
+  "kind": "availability-provisional",
+  "metadata": {
+    "schema": 1,
+    "package": "cufft",
+    "scheme": "cuda",
+    "product": "CUDA",
+    "floor": "12.2",
+    "ceiling": "13.5",
+    "coverage": "complete",
+    "required_releases": [
+      "12.2",
+      "12.3",
+      "12.4",
+      "12.5",
+      "12.6",
+      "12.8",
+      "12.9",
+      "13.0",
+      "13.1",
+      "13.2",
+      "13.3",
+      "13.4",
+      "13.5"
+    ]
+  },
+  "releases": [
+    {
+      "release": "12.2",
+      "profile": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "component_version": "11.0.8.103",
+      "archive_sha256": "b146efb8bb500ee82519a7783b55c68c36f2c350a61cbba7d7b642ddc0d68bcb",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-12.2/include/cufft.h",
+          "sha256": "2b239942b97890f39682c993256a3dae17f5cd0b452acc04eb9052e20d46cada"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+          "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+        },
+        {
+          "path": "pinned/cufft/cuda-12.2/history-source.json",
+          "sha256": "374fa38612e41e29ddd34e0ddf94cb98c9a04beb6927b854bfd5036d7f632a09"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/driver_types.h",
+          "sha256": "11a2350b657ee83c73272f216ee858a0b649619817dd9a7527b908159b271d3c"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/library_types.h",
+          "sha256": "c89be82c5c39a01751aa442012121a5feb2db0c1a5c505bdb19a09e2f6d01f02"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/vector_types.h",
+          "sha256": "aee545469f118a8591f66aef2d75fd4b5e59489f7bc2a4e303c39108928acce4"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/history-source.json",
+          "sha256": "a396a399677ea9b88eb57918ebffb0d11d8983a7fb33d5c88de6b83776236177"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.2/history-source.json",
+          "sha256": "881f09f60f392cefd8996e49195d5580fb00681cf7f86347607423c8e1b2fba5"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.2/include/crt/host_defines.h",
+          "sha256": "d1090bb7dda0e8dc66541b4dad47d0ace039c44652bcc82f045ec48aa662af79"
+        }
+      ]
+    },
+    {
+      "release": "12.3",
+      "profile": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "component_version": "11.0.12.1",
+      "archive_sha256": "db057e20e123124fa43e71c97276a8bb02bb14dcdd467e901f542217ca603a48",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-12.3/include/cufft.h",
+          "sha256": "4a5d0a6dc065ed9de6d43a035a639c6843ebd44bcdf09d027625348ba35ae497"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+          "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+        },
+        {
+          "path": "pinned/cufft/cuda-12.3/history-source.json",
+          "sha256": "f201a7cdf1d27eb6953005e572f71887336087013ea3a7b930fd5172603f57a5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/driver_types.h",
+          "sha256": "c51abdac0b2e2d6eee4294fb30db505d92bb522571bb8639e0bf502855d04ce7"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/library_types.h",
+          "sha256": "c89be82c5c39a01751aa442012121a5feb2db0c1a5c505bdb19a09e2f6d01f02"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/history-source.json",
+          "sha256": "1fc9c1f6f49289d94128a599b2bcb69ca42fe9d458f107863a7db2e9bcae5c27"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.3/history-source.json",
+          "sha256": "d917d24d9d6a00dd960b2c0eb329f8715328a20ab80b193c0d156171072aeb87"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.3/include/crt/host_defines.h",
+          "sha256": "b023e847e9e015227c9b06f01dfbfd220481b09c8664b60e3925d2f71186df3f"
+        }
+      ]
+    },
+    {
+      "release": "12.4",
+      "profile": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "component_version": "11.2.1.3",
+      "archive_sha256": "0963b4b57fb7fe9217e97b494159ff4719f1abdc407b2dc215d71bae0576bb02",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-12.4/include/cufft.h",
+          "sha256": "38f4eb6cddd8bc74761d94f2e0aaff6b36c5533f19197024993ff57aba35cb72"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+          "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+        },
+        {
+          "path": "pinned/cufft/cuda-12.4/history-source.json",
+          "sha256": "6c1f58be3a826221fe633f9fb233af8d5f3d95917383ef3f7207a764d567eeab"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/driver_types.h",
+          "sha256": "e1e050d7437381fb36065c466861d53162ef9c97caac49cc9a5f737c58b40f20"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/library_types.h",
+          "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/history-source.json",
+          "sha256": "3e7732766fa0cbd97abd86001d4c4e1c609998897d29b3b20b0d4df645bf7bbd"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.4/history-source.json",
+          "sha256": "0671315052a871d3f0aadc039a608d1dc80a4db5060c4bda94d70e28135cc720"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.4/include/crt/host_defines.h",
+          "sha256": "6a0a5641be0adb97e138ffd1b2b22ecf52ffbcf782d8091b989635d908295ca7"
+        }
+      ]
+    },
+    {
+      "release": "12.5",
+      "profile": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "component_version": "11.2.3.61",
+      "archive_sha256": "c69cc32712f2396aaf497894945572e8c3e2668b89614e1a56c2d8e3cece4e54",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-12.5/include/cufft.h",
+          "sha256": "c5dc07b02ff92567f5432ae54de1a805f294b66b02150a5e85e839d3740a49a1"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+          "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+        },
+        {
+          "path": "pinned/cufft/cuda-12.5/history-source.json",
+          "sha256": "aa71c72c36ebde0b79c3b75e9c79d0e03a14c8526034d16eaaca1195a772963c"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/driver_types.h",
+          "sha256": "b9bfeb4da6b40a21b3822d08edf8bd73c7774aeeb36ae24ec3a934183bb8946f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/library_types.h",
+          "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/history-source.json",
+          "sha256": "bf4ad09a2fd0afd12128aac55a2f62ea4673da1c55ae39e16f03490e7af2cda4"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.5/history-source.json",
+          "sha256": "f96279dc00499cd0d54cef2160c0d77aa98858e3d254aa57c71d5becdd10ddd1"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.5/include/crt/host_defines.h",
+          "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+        }
+      ]
+    },
+    {
+      "release": "12.6",
+      "profile": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "component_version": "11.3.0.4",
+      "archive_sha256": "63a046d51a45388e10612c3fd423bb7fa5127496aa9bb3951a609e8b9d996852",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-12.6/include/cufft.h",
+          "sha256": "b5198c3f818d9ab534dafcc5d32d922b5d4133c4d04cae6178c60b138d466091"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+          "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+        },
+        {
+          "path": "pinned/cufft/cuda-12.6/history-source.json",
+          "sha256": "1e2e736eb879ed5cec4aef63c625576690cbd1ab07d7f308ab9c06663483e22c"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/driver_types.h",
+          "sha256": "c67950a4315c9af376b9e9f224e7c0d88bcd7172d35f620449d5a0d9d87042a4"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/library_types.h",
+          "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/history-source.json",
+          "sha256": "567584193035849b4791071db1343e04f13aa0fddacebaac9ea7c74497e44957"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.6/history-source.json",
+          "sha256": "69afb1eb1d06241051fd1ebff739e6e598d5fa92a410c830a6096720559a6d0a"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.6/include/crt/host_defines.h",
+          "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+        }
+      ]
+    },
+    {
+      "release": "12.8",
+      "profile": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "component_version": "11.3.3.83",
+      "archive_sha256": "126fe08fc0df07a7420c2da05a2ae72ea19660fff79bf06de16520d1f915cb83",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-12.8/include/cufft.h",
+          "sha256": "297d0c7cffef22b8215e1d27c5a2dfd4fc60da0882997f2c25a0a40db86d5a8a"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+          "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+        },
+        {
+          "path": "pinned/cufft/cuda-12.8/history-source.json",
+          "sha256": "b82f6814fb7caa2999b365f06a2d3d636b9bfbdcebc243b649221ffe8f450716"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/driver_types.h",
+          "sha256": "98c35b888c20e44de4ed293af396024af9ca6267d0ddbc56bf76e4120cceb4d5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/library_types.h",
+          "sha256": "8be185730f76c2f722c6cd9b4233a3e08feadba1d863f558e03a43bc75900a36"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/history-source.json",
+          "sha256": "4a292919351a5b09c5a5d8d2840b52cecc76be913c2ebc6e50ac820c47ad39c8"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.8/history-source.json",
+          "sha256": "2c369f19289fbf2c1ac1b7b14da93852297c8a8807c278f1245828057b514b1d"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.8/include/crt/host_defines.h",
+          "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+        }
+      ]
+    },
+    {
+      "release": "12.9",
+      "profile": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "component_version": "11.4.1.4",
+      "archive_sha256": "b0e65af59b0c2f6c8ed9f5552a9b375890855b7926ae2c0404d15dcf2565bda4",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-12.9/include/cufft.h",
+          "sha256": "949742cc832e5f966d8626b0cc39d0faa978f17898443a61d257b5dc9c1eb1e1"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+          "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+        },
+        {
+          "path": "pinned/cufft/cuda-12.9/history-source.json",
+          "sha256": "aa41eca94145ce1e9949a7e39304bc41158e5ac9b04463514acd6df84cb675fb"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/driver_types.h",
+          "sha256": "537c2198bc3a320a66ac97623283f50bb61e1f25caa317c9994f3738a85b799b"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/library_types.h",
+          "sha256": "8be185730f76c2f722c6cd9b4233a3e08feadba1d863f558e03a43bc75900a36"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/vector_types.h",
+          "sha256": "cebf4881d9469e8b1d89b1324650dc83192028bbcac7fc5663dafeca9f50ed89"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/history-source.json",
+          "sha256": "1ca881e24f1c3407d53956b532e27f2d6e6eebbb962c9d7ba6227d2035f9f882"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.9/history-source.json",
+          "sha256": "2f44f79a1c1e31def6aabff5e416b2562d110cfffc51bf4c7ae0f81aebb59a32"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.9/include/crt/host_defines.h",
+          "sha256": "00c193a6eb102e2c18fc33d22e48ddc1ec90990a4515875546865c660e875446"
+        }
+      ]
+    },
+    {
+      "release": "13.0",
+      "profile": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "component_version": "12.0.0.61",
+      "archive_sha256": "5cdef1238c270f8f148da18587fdba8b9478c596e40f5490bba2b15c94915dd9",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-13.0/include/cufft.h",
+          "sha256": "ab33889d803d807d8112c9f79886b85ad836a754fe9a5c9ddc60681f30560413"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+          "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+        },
+        {
+          "path": "pinned/cufft/cuda-13.0/history-source.json",
+          "sha256": "2fb552023420b80e0be2fcaf56ea5d5107cc622c941e13889b1aa1271dd51d2d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/driver_types.h",
+          "sha256": "0bde4513292bbd80d4fa1d2ee0b605052246d5f128bb08ab69a442b942024517"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/vector_types.h",
+          "sha256": "f3638eceaf955e80e91f2f32a3fc41106653ea7145dc0c79923826a78b3c5486"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/history-source.json",
+          "sha256": "b820adc5a8dcbe242147d48a2062f7a40131174067580b36fc1df4ea71f5c889"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.0/history-source.json",
+          "sha256": "fbec7e4bcb3ead8aaba06e75903359fdc770cefc7cb5ef4c104c32a19ef7b8d4"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.0/history-source.json",
+          "sha256": "62809116a56feb085f02a47ec080b76b8831926682f3706f04915cbcf36b57e0"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.0/include/crt/host_defines.h",
+          "sha256": "61b41d1a8c439d26fe6652ad21d94ca9478a938f6722d9a4137390a700dc9de7"
+        }
+      ]
+    },
+    {
+      "release": "13.1",
+      "profile": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "component_version": "12.1.0.78",
+      "archive_sha256": "336732ded69b9f7f5cdca3e7e942732f1446933f2dccaf563c84b5caf058ad75",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-13.1/include/cufft.h",
+          "sha256": "1e5cf895a896eb64aa41735882cfa9076f72cc152849f82376fb7e6ffd3492db"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+          "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+        },
+        {
+          "path": "pinned/cufft/cuda-13.1/history-source.json",
+          "sha256": "13eb045849154340700323b06596c4fe705d4a7501e2d2f0199a5b5492b8730d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/driver_types.h",
+          "sha256": "4b941abff6719854c5d57af986e09de67c7ec27600176a8033b0da6d4c039487"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/vector_types.h",
+          "sha256": "f3638eceaf955e80e91f2f32a3fc41106653ea7145dc0c79923826a78b3c5486"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/history-source.json",
+          "sha256": "03b567aba35b0a0221d4ca19cbb98144261bcf3ebcca68968cd5dc3a3d77f862"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.1/history-source.json",
+          "sha256": "d2ed695259fc728f7f5f68ef942a4e40ba517d9f52a421e25333b3d854a412bc"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.1/history-source.json",
+          "sha256": "91107d773965fa268c6086bb4f735741aed67a0c9d454d77c98b89d92f983433"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.1/include/crt/host_defines.h",
+          "sha256": "621264448ecc91d4756d79badc70e84adaf0655e63b6dc4135cc981a4aac65ef"
+        }
+      ]
+    },
+    {
+      "release": "13.2",
+      "profile": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "component_version": "12.2.0.57",
+      "archive_sha256": "2bc1d6a45ee85bb2ab79bb3d534a924d121988179b7c5ffbf7a4bae2579d1f17",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-13.2/include/cufft.h",
+          "sha256": "2e3521215451c8c96ac6f3c2bb87c3cacb2cd4f4cafcf0edd8a677a4fc1e94a9"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+          "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+        },
+        {
+          "path": "pinned/cufft/cuda-13.2/history-source.json",
+          "sha256": "f7e136c89c0541c97da1a0c8b318b71a3367c51369bf1233a1e1014812197ac8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/driver_types.h",
+          "sha256": "915f0a66b668944cf34f6e2c1f88b4507789ffdc7905c98ec792e7c184cd12f2"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/history-source.json",
+          "sha256": "bbc88a7405a468002ac77ea9cd6157e7d9d8c68430eb98284a4575929fa10156"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.2/history-source.json",
+          "sha256": "fe63d50e296209eeb63821ca4d7ee457e67c9073798a9727b6f2cef6595c2f60"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.2/history-source.json",
+          "sha256": "1817dd01d1a8898beb920973a515300a8b76668ffe57df0a1a3a1d56da4ae3d2"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.2/include/crt/host_defines.h",
+          "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+        }
+      ]
+    },
+    {
+      "release": "13.3",
+      "profile": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "component_version": "12.3.0.29",
+      "archive_sha256": "b2404952a5d630fbbc13e12d36975ef87a9c05c71c321c2cb5b3820789e47462",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-13.3/include/cufft.h",
+          "sha256": "9ac09a9a3e28bcbee893c6f82ee9f7819c83100c90c5eaf23abc35702e3cc35a"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+          "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+        },
+        {
+          "path": "pinned/cufft/cuda-13.3/history-source.json",
+          "sha256": "57a1983c2960e4b777fde00d4bd26a646847142970bfcc18da21dd5a97c56fd8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/driver_types.h",
+          "sha256": "b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/history-source.json",
+          "sha256": "e187c47cf0d9ab87f277cabf88ba777d19401252e8d08287076bf738897681a9"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.3/history-source.json",
+          "sha256": "7da12da22705128c17542f617c090e063c9716bebb256bd9cb3598ca46d7f766"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.3/history-source.json",
+          "sha256": "0387e718b2a5ace8cc64240c4b923280f8ce0f0842d55cd9dc0b03f5dbab5de8"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.3/include/crt/host_defines.h",
+          "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+        }
+      ]
+    },
+    {
+      "release": "13.4",
+      "profile": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "component_version": "12.4.0.34",
+      "archive_sha256": "8c55942458475fb06f0b8592d3080a0cf3d488aa25273771f4dbb674771c14fd",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-13.4/include/cufft.h",
+          "sha256": "334d49c77101eec223d73266e145bd1432a784a233ddbac657166b43f223bbdd"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+          "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+        },
+        {
+          "path": "pinned/cufft/cuda-13.4/history-source.json",
+          "sha256": "e9b3b297d965ee0ccf44494cfc62986ec2b0653defdc56eac455f928fd8a81d5"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/driver_types.h",
+          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/library_types.h",
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/history-source.json",
+          "sha256": "a40c0d2721bc77a9f56076138e52c5bd749149dc924381fd3dfa081a6d4b0de2"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.4/history-source.json",
+          "sha256": "5cae9af086f4e1e3cd6d9de394191ec36c23a2caf24b025adc67f6b240776a8f"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.4/history-source.json",
+          "sha256": "0c85ed790907803ce81f6497910c49394d061a707f1c305274a5e3747bc635c2"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.4/include/crt/host_defines.h",
+          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+        }
+      ]
+    },
+    {
+      "release": "13.5",
+      "profile": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "component_version": "12.5.0.14",
+      "archive_sha256": "a1d046fc32fec7c2484baad25b22252b0fff770cd698968bd826da51c22a0a01",
+      "inputs": [
+        {
+          "path": "pinned/cufft/cuda-13.5/include/cufft.h",
+          "sha256": "c53c63486b71b84f8269d4248728d8d1de5a5866b9efcd0b25c8712e4d35858b"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+          "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
+        },
+        {
+          "path": "pinned/cufft/cuda-13.5/history-source.json",
+          "sha256": "d07430fa7fe1cc8a4e40cc951ae2cdd1f9f613b3fb4926bf2f78c292f6ad3948"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/driver_types.h",
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/library_types.h",
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/history-source.json",
+          "sha256": "284d40920589ccc07107d8c4f83d54a1c25b8ba671dec75e96a9dd9e800eb14a"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.5/history-source.json",
+          "sha256": "f1eaa3d68e89d59595a0fd796beb57a9a82b70b3873f32fbcc614c1371c67050"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.5/history-source.json",
+          "sha256": "2fa0e551ab966ad8c4b6cdb9866909dcf1cda36b8a87de0ac3399a02a7195d89"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.5/include/crt/host_defines.h",
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
+        }
+      ]
+    }
+  ],
+  "records": [
+    {
+      "declaration": "pkg cufft, const C2C Type",
+      "fields": {
+        "c": "CUFFT_C2C",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const C2R Type",
+      "fields": {
+        "c": "CUFFT_C2R",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const CompatibilityFftwPadding Compatibility",
+      "fields": {
+        "c": "CUFFT_COMPATIBILITY_FFTW_PADDING",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const D2Z Type",
+      "fields": {
+        "c": "CUFFT_D2Z",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrAllocFailed Result",
+      "fields": {
+        "c": "CUFFT_ALLOC_FAILED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrExecFailed Result",
+      "fields": {
+        "c": "CUFFT_EXEC_FAILED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrInternalError Result",
+      "fields": {
+        "c": "CUFFT_INTERNAL_ERROR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrInvalidDevice Result",
+      "fields": {
+        "c": "CUFFT_INVALID_DEVICE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrInvalidPlan Result",
+      "fields": {
+        "c": "CUFFT_INVALID_PLAN",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrInvalidSize Result",
+      "fields": {
+        "c": "CUFFT_INVALID_SIZE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrInvalidType Result",
+      "fields": {
+        "c": "CUFFT_INVALID_TYPE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrInvalidValue Result",
+      "fields": {
+        "c": "CUFFT_INVALID_VALUE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrMissingDependency Result",
+      "fields": {
+        "c": "CUFFT_MISSING_DEPENDENCY",
+        "platform": "darwin-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrNoWorkspace Result",
+      "fields": {
+        "c": "CUFFT_NO_WORKSPACE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrNotImplemented Result",
+      "fields": {
+        "c": "CUFFT_NOT_IMPLEMENTED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrNotSupported Result",
+      "fields": {
+        "c": "CUFFT_NOT_SUPPORTED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrNvjitlinkFailure Result",
+      "fields": {
+        "c": "CUFFT_NVJITLINK_FAILURE",
+        "platform": "darwin-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrNvrtcFailure Result",
+      "fields": {
+        "c": "CUFFT_NVRTC_FAILURE",
+        "platform": "darwin-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrNvshmemFailure Result",
+      "fields": {
+        "c": "CUFFT_NVSHMEM_FAILURE",
+        "platform": "darwin-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrSetupFailed Result",
+      "fields": {
+        "c": "CUFFT_SETUP_FAILED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const ErrUnalignedData Result",
+      "fields": {
+        "c": "CUFFT_UNALIGNED_DATA",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const Forward Direction",
+      "fields": {
+        "c": "go:Forward"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const Inverse Direction",
+      "fields": {
+        "c": "go:Inverse"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const MajorVersion LibraryPropertyType",
+      "fields": {
+        "c": "go:MajorVersion"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const MinorVersion LibraryPropertyType",
+      "fields": {
+        "c": "go:MinorVersion"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const NvfftPlanPropertyInt64BluesteinOnly Property",
+      "fields": {
+        "c": "NVFFT_PLAN_PROPERTY_INT64_BLUESTEIN_ONLY",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const NvfftPlanPropertyInt64DisableFma Property",
+      "fields": {
+        "c": "NVFFT_PLAN_PROPERTY_INT64_DISABLE_FMA",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const NvfftPlanPropertyInt64MaxNumHostThreads Property",
+      "fields": {
+        "c": "NVFFT_PLAN_PROPERTY_INT64_MAX_NUM_HOST_THREADS",
+        "platform": "darwin-arm64",
+        "since": "12.5"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const NvfftPlanPropertyInt64PatientJit Property",
+      "fields": {
+        "c": "NVFFT_PLAN_PROPERTY_INT64_PATIENT_JIT",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const PatchLevel LibraryPropertyType",
+      "fields": {
+        "c": "go:PatchLevel"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const R2C Type",
+      "fields": {
+        "c": "CUFFT_R2C",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const Success Result",
+      "fields": {
+        "c": "CUFFT_SUCCESS",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const Z2D Type",
+      "fields": {
+        "c": "CUFFT_Z2D",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, const Z2Z Type",
+      "fields": {
+        "c": "CUFFT_Z2Z",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func BindFailures() []BindFailure",
+      "fields": {
+        "c": "go:BindFailures"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Close() error",
+      "fields": {
+        "c": "go:Close"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Create() (Handle, error)",
+      "fields": {
+        "c": "cufftCreate",
+        "has": "HasCreate",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Estimate1d(nx int32, type_ Type, batch int32) (uint, error)",
+      "fields": {
+        "c": "cufftEstimate1d",
+        "has": "HasEstimate1d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Estimate2d(nx int32, ny int32, type_ Type) (uint, error)",
+      "fields": {
+        "c": "cufftEstimate2d",
+        "has": "HasEstimate2d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Estimate3d(nx int32, ny int32, nz int32, type_ Type) (uint, error)",
+      "fields": {
+        "c": "cufftEstimate3d",
+        "has": "HasEstimate3d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func EstimateMany(rank int32, n *int32, inembed *int32, istride int32, idist int32, onembed *int32, ostride int32, odist int32, type_ Type, batch int32) (uint, error)",
+      "fields": {
+        "c": "cufftEstimateMany",
+        "has": "HasEstimateMany",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func GetProperty(type_ LibraryPropertyType) (int32, error)",
+      "fields": {
+        "c": "cufftGetProperty",
+        "has": "HasGetProperty",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func GetVersion() (int32, error)",
+      "fields": {
+        "c": "cufftGetVersion",
+        "has": "HasGetVersion",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Has(symbol string) bool",
+      "fields": {
+        "c": "go:Has"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasCreate() bool",
+      "fields": {
+        "c": "go:HasCreate"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasDestroy() bool",
+      "fields": {
+        "c": "go:HasDestroy"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasEstimate1d() bool",
+      "fields": {
+        "c": "go:HasEstimate1d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasEstimate2d() bool",
+      "fields": {
+        "c": "go:HasEstimate2d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasEstimate3d() bool",
+      "fields": {
+        "c": "go:HasEstimate3d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasEstimateMany() bool",
+      "fields": {
+        "c": "go:HasEstimateMany"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasExecC2C() bool",
+      "fields": {
+        "c": "go:HasExecC2C"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasExecC2R() bool",
+      "fields": {
+        "c": "go:HasExecC2R"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasExecD2Z() bool",
+      "fields": {
+        "c": "go:HasExecD2Z"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasExecR2C() bool",
+      "fields": {
+        "c": "go:HasExecR2C"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasExecZ2D() bool",
+      "fields": {
+        "c": "go:HasExecZ2D"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasExecZ2Z() bool",
+      "fields": {
+        "c": "go:HasExecZ2Z"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetPlanPropertyInt64() bool",
+      "fields": {
+        "c": "go:HasGetPlanPropertyInt64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetProperty() bool",
+      "fields": {
+        "c": "go:HasGetProperty"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetSize() bool",
+      "fields": {
+        "c": "go:HasGetSize"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetSize1d() bool",
+      "fields": {
+        "c": "go:HasGetSize1d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetSize2d() bool",
+      "fields": {
+        "c": "go:HasGetSize2d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetSize3d() bool",
+      "fields": {
+        "c": "go:HasGetSize3d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetSizeMany() bool",
+      "fields": {
+        "c": "go:HasGetSizeMany"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetSizeMany64() bool",
+      "fields": {
+        "c": "go:HasGetSizeMany64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasGetVersion() bool",
+      "fields": {
+        "c": "go:HasGetVersion"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasMakePlan1d() bool",
+      "fields": {
+        "c": "go:HasMakePlan1d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasMakePlan2d() bool",
+      "fields": {
+        "c": "go:HasMakePlan2d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasMakePlan3d() bool",
+      "fields": {
+        "c": "go:HasMakePlan3d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasMakePlanMany() bool",
+      "fields": {
+        "c": "go:HasMakePlanMany"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasMakePlanMany64() bool",
+      "fields": {
+        "c": "go:HasMakePlanMany64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasPlan1d() bool",
+      "fields": {
+        "c": "go:HasPlan1d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasPlan2d() bool",
+      "fields": {
+        "c": "go:HasPlan2d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasPlan3d() bool",
+      "fields": {
+        "c": "go:HasPlan3d"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasPlanMany() bool",
+      "fields": {
+        "c": "go:HasPlanMany"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasResetPlanProperty() bool",
+      "fields": {
+        "c": "go:HasResetPlanProperty"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasSetAutoAllocation() bool",
+      "fields": {
+        "c": "go:HasSetAutoAllocation"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasSetPlanPropertyInt64() bool",
+      "fields": {
+        "c": "go:HasSetPlanPropertyInt64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasSetStream() bool",
+      "fields": {
+        "c": "go:HasSetStream"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func HasSetWorkArea() bool",
+      "fields": {
+        "c": "go:HasSetWorkArea"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Load(path string) error",
+      "fields": {
+        "c": "go:Load"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Loaded() bool",
+      "fields": {
+        "c": "go:Loaded"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Path() string",
+      "fields": {
+        "c": "go:Path"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Plan1d(nx int32, type_ Type, batch int32) (Handle, error)",
+      "fields": {
+        "c": "cufftPlan1d",
+        "has": "HasPlan1d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Plan2d(nx int32, ny int32, type_ Type) (Handle, error)",
+      "fields": {
+        "c": "cufftPlan2d",
+        "has": "HasPlan2d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func Plan3d(nx int32, ny int32, nz int32, type_ Type) (Handle, error)",
+      "fields": {
+        "c": "cufftPlan3d",
+        "has": "HasPlan3d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, func PlanMany(rank int32, n *int32, inembed *int32, istride int32, idist int32, onembed *int32, ostride int32, odist int32, type_ Type, batch int32) (Handle, error)",
+      "fields": {
+        "c": "cufftPlanMany",
+        "has": "HasPlanMany",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*CallError) Error() string",
+      "fields": {
+        "c": "go:CallError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*CallError) Unwrap() error",
+      "fields": {
+        "c": "go:CallError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*LibraryConflictError) Error() string",
+      "fields": {
+        "c": "go:LibraryConflictError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*LibraryError) Error() string",
+      "fields": {
+        "c": "go:LibraryError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*LibraryError) Unwrap() []error",
+      "fields": {
+        "c": "go:LibraryError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*SymbolError) Error() string",
+      "fields": {
+        "c": "go:SymbolError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*SymbolError) Unwrap() error",
+      "fields": {
+        "c": "go:SymbolError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (*VersionMismatchError) Error() string",
+      "fields": {
+        "c": "go:VersionMismatchError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Compatibility) String() string",
+      "fields": {
+        "c": "go:Compatibility.String"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Direction) String() string",
+      "fields": {
+        "c": "go:Direction.String"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) Destroy() error",
+      "fields": {
+        "c": "cufftDestroy",
+        "has": "HasDestroy",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) ExecC2C(idata driver.DevicePtr, odata driver.DevicePtr, direction Direction) error",
+      "fields": {
+        "c": "cufftExecC2C",
+        "has": "HasExecC2C",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) ExecC2R(idata driver.DevicePtr, odata driver.DevicePtr) error",
+      "fields": {
+        "c": "cufftExecC2R",
+        "has": "HasExecC2R",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) ExecD2Z(idata driver.DevicePtr, odata driver.DevicePtr) error",
+      "fields": {
+        "c": "cufftExecD2Z",
+        "has": "HasExecD2Z",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) ExecR2C(idata driver.DevicePtr, odata driver.DevicePtr) error",
+      "fields": {
+        "c": "cufftExecR2C",
+        "has": "HasExecR2C",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) ExecZ2D(idata driver.DevicePtr, odata driver.DevicePtr) error",
+      "fields": {
+        "c": "cufftExecZ2D",
+        "has": "HasExecZ2D",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) ExecZ2Z(idata driver.DevicePtr, odata driver.DevicePtr, direction Direction) error",
+      "fields": {
+        "c": "cufftExecZ2Z",
+        "has": "HasExecZ2Z",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) MakePlan1d(nx int32, type_ Type, batch int32) (uint, error)",
+      "fields": {
+        "c": "cufftMakePlan1d",
+        "has": "HasMakePlan1d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) MakePlan2d(nx int32, ny int32, type_ Type) (uint, error)",
+      "fields": {
+        "c": "cufftMakePlan2d",
+        "has": "HasMakePlan2d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) MakePlan3d(nx int32, ny int32, nz int32, type_ Type) (uint, error)",
+      "fields": {
+        "c": "cufftMakePlan3d",
+        "has": "HasMakePlan3d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) MakePlanMany(rank int32, n *int32, inembed *int32, istride int32, idist int32, onembed *int32, ostride int32, odist int32, type_ Type, batch int32) (uint, error)",
+      "fields": {
+        "c": "cufftMakePlanMany",
+        "has": "HasMakePlanMany",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) MakePlanMany64(rank int32, n *int64, inembed *int64, istride int64, idist int64, onembed *int64, ostride int64, odist int64, type_ Type, batch int64) (uint, error)",
+      "fields": {
+        "c": "cufftMakePlanMany64",
+        "has": "HasMakePlanMany64",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) PlanPropertyInt64(property Property) (int64, error)",
+      "fields": {
+        "c": "cufftGetPlanPropertyInt64",
+        "has": "HasGetPlanPropertyInt64",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) ResetPlanProperty(property Property) error",
+      "fields": {
+        "c": "cufftResetPlanProperty",
+        "has": "HasResetPlanProperty",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) SetAutoAllocation(autoAllocate int32) error",
+      "fields": {
+        "c": "cufftSetAutoAllocation",
+        "has": "HasSetAutoAllocation",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) SetPlanPropertyInt64(property Property, inputValueInt int64) error",
+      "fields": {
+        "c": "cufftSetPlanPropertyInt64",
+        "has": "HasSetPlanPropertyInt64",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) SetStream(stream driver.Stream) error",
+      "fields": {
+        "c": "cufftSetStream",
+        "has": "HasSetStream",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) SetWorkArea(workArea driver.DevicePtr) error",
+      "fields": {
+        "c": "cufftSetWorkArea",
+        "has": "HasSetWorkArea",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) Size() (uint, error)",
+      "fields": {
+        "c": "cufftGetSize",
+        "has": "HasGetSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) Size1d(nx int32, type_ Type, batch int32) (uint, error)",
+      "fields": {
+        "c": "cufftGetSize1d",
+        "has": "HasGetSize1d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) Size2d(nx int32, ny int32, type_ Type) (uint, error)",
+      "fields": {
+        "c": "cufftGetSize2d",
+        "has": "HasGetSize2d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) Size3d(nx int32, ny int32, nz int32, type_ Type) (uint, error)",
+      "fields": {
+        "c": "cufftGetSize3d",
+        "has": "HasGetSize3d",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) SizeMany(rank int32, n *int32, inembed *int32, istride int32, idist int32, onembed *int32, ostride int32, odist int32, type_ Type, batch int32) (uint, error)",
+      "fields": {
+        "c": "cufftGetSizeMany",
+        "has": "HasGetSizeMany",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Handle) SizeMany64(rank int32, n *int64, inembed *int64, istride int64, idist int64, onembed *int64, ostride int64, odist int64, type_ Type, batch int64) (uint, error)",
+      "fields": {
+        "c": "cufftGetSizeMany64",
+        "has": "HasGetSizeMany64",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Property) String() string",
+      "fields": {
+        "c": "go:Property.String"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Result) Code() int32",
+      "fields": {
+        "c": "go:Result.Code"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Result) Error() string",
+      "fields": {
+        "c": "go:Result.Error"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Result) String() string",
+      "fields": {
+        "c": "go:Result.String"
+      }
+    },
+    {
+      "declaration": "pkg cufft, method (Type) String() string",
+      "fields": {
+        "c": "go:Type.String"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type BindFailure struct",
+      "fields": {
+        "c": "go:BindFailure"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type BindFailure struct, Err error",
+      "fields": {
+        "c": "go:BindFailure.Err"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type BindFailure struct, Symbol string",
+      "fields": {
+        "c": "go:BindFailure.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type CallError struct",
+      "fields": {
+        "c": "go:CallError"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type CallError struct, Func string",
+      "fields": {
+        "c": "go:CallError.Func"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type CallError struct, Result Result",
+      "fields": {
+        "c": "go:CallError.Result"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Compatibility int32",
+      "fields": {
+        "c": "cufftCompatibility",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Complex struct",
+      "fields": {
+        "c": "cufftComplex",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Complex struct, X float32",
+      "fields": {
+        "c": "go:Complex.X"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Complex struct, Y float32",
+      "fields": {
+        "c": "go:Complex.Y"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Direction int32",
+      "fields": {
+        "c": "go:Direction"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type DoubleComplex struct",
+      "fields": {
+        "c": "cufftDoubleComplex",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type DoubleComplex struct, X float64",
+      "fields": {
+        "c": "go:DoubleComplex.X"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type DoubleComplex struct, Y float64",
+      "fields": {
+        "c": "go:DoubleComplex.Y"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type DoubleReal float64",
+      "fields": {
+        "c": "cufftDoubleReal",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Handle int32",
+      "fields": {
+        "c": "cufftHandle",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryAttempt struct",
+      "fields": {
+        "c": "go:LibraryAttempt"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryAttempt struct, Err error",
+      "fields": {
+        "c": "go:LibraryAttempt.Err"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryAttempt struct, Name string",
+      "fields": {
+        "c": "go:LibraryAttempt.Name"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryConflictError struct",
+      "fields": {
+        "c": "go:LibraryConflictError"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryConflictError struct, Implicit bool",
+      "fields": {
+        "c": "go:LibraryConflictError.Implicit"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryConflictError struct, Loaded string",
+      "fields": {
+        "c": "go:LibraryConflictError.Loaded"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryConflictError struct, Requested string",
+      "fields": {
+        "c": "go:LibraryConflictError.Requested"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryError struct",
+      "fields": {
+        "c": "go:LibraryError"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryError struct, Attempts []LibraryAttempt",
+      "fields": {
+        "c": "go:LibraryError.Attempts"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryError struct, Env string",
+      "fields": {
+        "c": "go:LibraryError.Env"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryError struct, Hint string",
+      "fields": {
+        "c": "go:LibraryError.Hint"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryError struct, Library string",
+      "fields": {
+        "c": "go:LibraryError.Library"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryError struct, Path string",
+      "fields": {
+        "c": "go:LibraryError.Path"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type LibraryPropertyType int32",
+      "fields": {
+        "c": "go:LibraryPropertyType"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Property int32",
+      "fields": {
+        "c": "cufftProperty",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Real float32",
+      "fields": {
+        "c": "cufftReal",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Result int32",
+      "fields": {
+        "c": "cufftResult",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type SymbolError struct",
+      "fields": {
+        "c": "go:SymbolError"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type SymbolError struct, Err error",
+      "fields": {
+        "c": "go:SymbolError.Err"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type SymbolError struct, Symbol string",
+      "fields": {
+        "c": "go:SymbolError.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type Type int32",
+      "fields": {
+        "c": "cufftType",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type VersionMismatchError struct",
+      "fields": {
+        "c": "go:VersionMismatchError"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type VersionMismatchError struct, Got int",
+      "fields": {
+        "c": "go:VersionMismatchError.Got"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type VersionMismatchError struct, Path string",
+      "fields": {
+        "c": "go:VersionMismatchError.Path"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type VersionMismatchError struct, Raw int",
+      "fields": {
+        "c": "go:VersionMismatchError.Raw"
+      }
+    },
+    {
+      "declaration": "pkg cufft, type VersionMismatchError struct, Want int",
+      "fields": {
+        "c": "go:VersionMismatchError.Want"
+      }
+    }
+  ]
+}

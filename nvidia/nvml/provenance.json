@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generator": "github.com/tmc/libgen/cmd/nvml-survey",
   "upstream_version": "13.5",
   "version_source": "explicit generator flag; not independently verified",
@@ -7,35 +7,13 @@
   "argv": [
     "nvml-survey",
     "-headers-dir",
-    "cuda-headers",
+    "${HEADERS_REPO}",
     "-header",
     "nvml.h",
     "-upstream-version",
     "13.5",
-    "-floor-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
-    "-history-header",
-    "nvml.h",
+    "-availability-history",
+    "nvml-macos.json",
     "-docs-dir",
     "docs",
     "-output",
@@ -43,61 +21,181 @@
   ],
   "inputs": [
     {
-      "path": "cuda-12.2/nvml.h",
+      "path": "pinned/nvml/cuda-12.2/history-source.json",
+      "sha256": "b58cee7f162e4282c87ce8538caa2780bc9fb4bf347f9dab7db2280dd323efe1"
+    },
+    {
+      "path": "pinned/nvml/cuda-12.2/include/nvml.h",
       "sha256": "6e912f0a3c01a72b339b4f572f61b1af43c32d4feb58f4667892c91857e81710"
     },
     {
-      "path": "cuda-12.3/nvml.h",
+      "path": "pinned/nvml/cuda-12.3/history-source.json",
+      "sha256": "20f96e6e775941f99049b1bd8bbccd9370a915d41990065fc568f0392b5c9efc"
+    },
+    {
+      "path": "pinned/nvml/cuda-12.3/include/nvml.h",
       "sha256": "929a6b8c3bce0897f447e0a4c075105504ac9127a651887b8f823912e11c2021"
     },
     {
-      "path": "cuda-12.4/nvml.h",
+      "path": "pinned/nvml/cuda-12.4/history-source.json",
+      "sha256": "e5cea11aba9a648f31f2b17f7149b238d19f5961d18a3135f8ff19176c89307a"
+    },
+    {
+      "path": "pinned/nvml/cuda-12.4/include/nvml.h",
       "sha256": "899f3c7d6d5ead655d32d0bca566ecf1a32039067ccf45400f4341db9a18b04f"
     },
     {
-      "path": "cuda-12.5/nvml.h",
+      "path": "pinned/nvml/cuda-12.5/history-source.json",
+      "sha256": "6bd218bfd714840e41687aafe56a1359739856aaac0af964a25c7f0ca89471f1"
+    },
+    {
+      "path": "pinned/nvml/cuda-12.5/include/nvml.h",
       "sha256": "b392329391d2d129942832af5ecae029b8cbd5775b356d35cfe697a699a912b6"
     },
     {
-      "path": "cuda-12.6/nvml.h",
+      "path": "pinned/nvml/cuda-12.6/history-source.json",
+      "sha256": "3d753a60f73c37483d305b5bfe15d038196a231ea891770c2ada742daa8cce0e"
+    },
+    {
+      "path": "pinned/nvml/cuda-12.6/include/nvml.h",
       "sha256": "2ec2431ac69cf205ecf6cd2bf24d0402997975505d574cee5aec6a85a4c520c9"
     },
     {
-      "path": "cuda-12.8/nvml.h",
+      "path": "pinned/nvml/cuda-12.8/history-source.json",
+      "sha256": "00df8051b1c01ab56bb7fb9b5c7bc16cb0da5cb543cd0643836d21e2fd361a6a"
+    },
+    {
+      "path": "pinned/nvml/cuda-12.8/include/nvml.h",
       "sha256": "2469cfaa1c2497412848b66bafc57782540536df4dd39d1ab59c519722fe8b60"
     },
     {
-      "path": "cuda-12.9/nvml.h",
+      "path": "pinned/nvml/cuda-12.9/history-source.json",
+      "sha256": "0cbd693d9a530248bc3b541d1844b6a9f40be98ec9d64cf2d5d0104fa392e9d0"
+    },
+    {
+      "path": "pinned/nvml/cuda-12.9/include/nvml.h",
       "sha256": "5a9ed049520b02354b74280f3a1e83b27292cf9f7958beb227461c0bc8676b99"
     },
     {
-      "path": "cuda-13.0/nvml.h",
+      "path": "pinned/nvml/cuda-13.0/history-source.json",
+      "sha256": "c45198f268bb33c4b92ef0c4a55339b093c64731b35e3160ab3aff02a06c38c4"
+    },
+    {
+      "path": "pinned/nvml/cuda-13.0/include/nvml.h",
       "sha256": "28b51fbd44df16adf1e58229778414a4d1e7e05fdd4a74526ef0affb75f18416"
     },
     {
-      "path": "cuda-13.1/nvml.h",
+      "path": "pinned/nvml/cuda-13.1/history-source.json",
+      "sha256": "711977bd526542e493ead99087f1bf86c995e3371257cfd2a2c3989d6a29137c"
+    },
+    {
+      "path": "pinned/nvml/cuda-13.1/include/nvml.h",
       "sha256": "479555455599b07c7344225a4ff3d8bda4cb4572c431b9cd1c226b281eb07811"
     },
     {
-      "path": "cuda-13.2/nvml.h",
+      "path": "pinned/nvml/cuda-13.2/history-source.json",
+      "sha256": "1f9f89947e0b9363abdf01705f122f35fda59c34698e7919c5ea872bb5a2519f"
+    },
+    {
+      "path": "pinned/nvml/cuda-13.2/include/nvml.h",
       "sha256": "c3fa30735a7148b9c1019b6b10032001a8833e18a5a891c3ff793db98255829a"
     },
     {
-      "path": "cuda-13.3/nvml.h",
+      "path": "pinned/nvml/cuda-13.3/history-source.json",
+      "sha256": "19da12c7a4bd457a020bb9c081ae44e19b3aca6aa401eef4d4cbb858dfc3a53c"
+    },
+    {
+      "path": "pinned/nvml/cuda-13.3/include/nvml.h",
       "sha256": "31a26e3ce6f0b98a76cea38a3cf28aa112a20cfb37e9057786c768712d6a487f"
     },
     {
-      "path": "cuda-13.4/nvml.h",
+      "path": "pinned/nvml/cuda-13.4/history-source.json",
+      "sha256": "2ca18c44502db84c13996c388198679c9981ee677f49b2e6dc665be61354160a"
+    },
+    {
+      "path": "pinned/nvml/cuda-13.4/include/nvml.h",
       "sha256": "ae2454abb55e01556b684cccc0df88190af176357ddc5568a045c2ad5f5e263d"
     },
     {
-      "path": "cuda-13.5/nvml.h",
+      "path": "pinned/nvml/cuda-13.5/history-source.json",
+      "sha256": "92f1e60fe281f42dcc1ffd7bc19158d5b50672349eadd3c015c85bb008939bc9"
+    },
+    {
+      "path": "pinned/nvml/cuda-13.5/include/nvml.h",
       "sha256": "2b404c6e6e22d0098031a15352d888a3ab92238cad9980e962907795662c4be7"
+    },
+    {
+      "path": "pinned/nvml/cuda-13.5/nvml.h",
+      "sha256": "2b404c6e6e22d0098031a15352d888a3ab92238cad9980e962907795662c4be7"
+    },
+    {
+      "path": "profiles/availability-history/nvml-macos.json",
+      "sha256": "f9d168e804bc5fcaa53e532d4c9c79ac4e458e281b5dafca60743134afa21679"
+    },
+    {
+      "path": "profiles/driver-branches/release-notes-13.4.html",
+      "sha256": "2df1be07fe39a9f57a0d4dd1b99e12efe28bf13e3b6984a69b18247714741510"
+    },
+    {
+      "path": "profiles/driver-branches/release-notes-13.5.html",
+      "sha256": "ad6659640c0ce3153dcca0e4cf87731eccf298ac88751df20848df23c99dff52"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+    },
+    {
+      "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
     }
   ],
-  "source_hash": "98cf5c7d9a56c413b64ffc4e26948a097c17ffdc84082f9d1a04b7ea72bd5628",
+  "source_hash": "8d47e9267c1daf226c39699119c71b56c6cfa879267ac512c699bb9a62563a8a",
   "limitations": [
-    "Hash covers listed explicit header roots only, not transitive includes, docs, generator sources, toolchain or runtime compatibility.",
+    "Hash covers observed parser inputs and listed explicit roots; external input digests do not pin the compiler, SDK, docs, generator sources or runtime compatibility.",
     "argv records portable argument names; host-specific paths are intentionally redacted.",
     "cwd is recorded as . to avoid embedding the generator host path."
   ]

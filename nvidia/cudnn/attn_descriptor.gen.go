@@ -7,13 +7,13 @@ package cudnn
 // This function destroys the attention descriptor object and releases its memory. The attnDesc argument can be NULL. Invoking [AttnDescriptor.Close] with a NULL argument is a no operation (NOP).
 // The [AttnDescriptor.Close] function is not able to detect if the attnDesc argument holds a valid address. Undefined behavior will occur in case of passing an invalid pointer, not returned by the [CreateAttnDescriptor] function, or in the double deletion scenario of a valid address.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If a is zero, Close returns nil. Otherwise Close sets a to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // a is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyAttnDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (a *AttnDescriptor) Close() error {
 	if *a == 0 {
 		return nil
@@ -27,7 +27,7 @@ func (a *AttnDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [AttnDescriptor.Close] instead.
 func (a AttnDescriptor) Destroy() error { return (&a).Close() }
 
 // Get retrieves settings from the previously created attention descriptor.
@@ -39,9 +39,9 @@ func (a AttnDescriptor) Destroy() error { return (&a).Close() }
 // Errors:
 //   - [ErrBadParam]: An invalid input argument was found.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetAttnDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (a AttnDescriptor) Get() (AttnConfig, error) {
 	return getAttnDescriptor(a)
 }
@@ -110,9 +110,9 @@ func (a AttnDescriptor) Get() (AttnConfig, error) {
 //   - [ErrBadParam]: An invalid input argument was encountered. Some examples include: post projection Q and K sizes were not equal dataType, computePrec, or mathType were invalid one or more of the following arguments were either negative or zero: nHeads, qSize, kSize, vSize, qoMaxSeqLength, kvMaxSeqLength, maxBatchSize, maxBeamSize one or more of the following arguments were negative: qProjSize, kProjSize, vProjSize, smScaler
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetAttnDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (a AttnDescriptor) Set(attnMode uint32, nHeads int32, smScaler float64, dataType DataType, computePrec DataType, mathType MathType, attnDropoutDesc DropoutDescriptor, postDropoutDesc DropoutDescriptor, qSize int32, kSize int32, vSize int32, qProjSize int32, kProjSize int32, vProjSize int32, oProjSize int32, qoMaxSeqLength int32, kvMaxSeqLength int32, maxBatchSize int32, maxBeamSize int32) error {
 	return setAttnDescriptor(a, attnMode, nHeads, smScaler, dataType, computePrec, mathType, attnDropoutDesc, postDropoutDesc, qSize, kSize, vSize, qProjSize, kProjSize, vProjSize, oProjSize, qoMaxSeqLength, kvMaxSeqLength, maxBatchSize, maxBeamSize)
 }

@@ -2471,3 +2471,49 @@ func HasSupportedDomains() bool {
 func HasUnsubscribe() bool {
 	return Has("cuptiUnsubscribe")
 }
+
+// HasActivityDisableV1 reports whether cuptiActivityDisable resolved in the loaded library.
+func HasActivityDisableV1() bool { return Has("cuptiActivityDisable") }
+
+// HasActivityEnableAndDumpV1 reports whether cuptiActivityEnableAndDump resolved in the loaded library.
+func HasActivityEnableAndDumpV1() bool { return Has("cuptiActivityEnableAndDump") }
+
+// HasActivityEnableDriverApiV1 reports whether cuptiActivityEnableDriverApi resolved in the loaded library.
+func HasActivityEnableDriverApiV1() bool { return Has("cuptiActivityEnableDriverApi") }
+
+// HasActivityEnableRuntimeApiV1 reports whether cuptiActivityEnableRuntimeApi resolved in the loaded library.
+func HasActivityEnableRuntimeApiV1() bool { return Has("cuptiActivityEnableRuntimeApi") }
+
+// HasActivityEnableV1 reports whether cuptiActivityEnable resolved in the loaded library.
+func HasActivityEnableV1() bool { return Has("cuptiActivityEnable") }
+
+// HasActivityGetAttributeV1 reports whether cuptiActivityGetAttribute resolved in the loaded library.
+func HasActivityGetAttributeV1() bool { return Has("cuptiActivityGetAttribute") }
+
+// HasActivityGetNextRecordV1 reports whether cuptiActivityGetNextRecord resolved in the loaded library.
+func HasActivityGetNextRecordV1() bool { return Has("cuptiActivityGetNextRecord") }
+
+// HasActivityGetNumDroppedRecordsV1 reports whether cuptiActivityGetNumDroppedRecords resolved in the loaded library.
+func HasActivityGetNumDroppedRecordsV1() bool { return Has("cuptiActivityGetNumDroppedRecords") }
+
+// HasActivityPopExternalCorrelationIdV1 reports whether cuptiActivityPopExternalCorrelationId resolved in the loaded library.
+func HasActivityPopExternalCorrelationIdV1() bool {
+	return Has("cuptiActivityPopExternalCorrelationId")
+}
+
+// HasActivityPushExternalCorrelationIdV1 reports whether cuptiActivityPushExternalCorrelationId resolved in the loaded library.
+func HasActivityPushExternalCorrelationIdV1() bool {
+	return Has("cuptiActivityPushExternalCorrelationId")
+}
+
+// HasActivityRegisterCallbacksV1 reports whether cuptiActivityRegisterCallbacks resolved in the loaded library.
+func HasActivityRegisterCallbacksV1() bool { return Has("cuptiActivityRegisterCallbacks") }
+
+// HasActivitySetAttributeV1 reports whether cuptiActivitySetAttribute resolved in the loaded library.
+func HasActivitySetAttributeV1() bool { return Has("cuptiActivitySetAttribute") }
+
+// HasGetTimestampV1 reports whether cuptiGetTimestamp resolved in the loaded library.
+func HasGetTimestampV1() bool { return Has("cuptiGetTimestamp") }
+
+// HasSubscribeV1 reports whether cuptiSubscribe resolved in the loaded library.
+func HasSubscribeV1() bool { return Has("cuptiSubscribe") }

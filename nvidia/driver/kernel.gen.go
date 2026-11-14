@@ -68,6 +68,8 @@ func (k Kernel) Function() (Function, error) {
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Kernel]
 //
+// Requires CUDA 12.5 (driver r555) or later; see [HasKernelGetLibrary].
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidHandle]
@@ -84,6 +86,8 @@ func (k Kernel) Library() (Library, error) {
 //
 // Returns in **name the function name associated with the kernel handle hfunc . The function name is returned as a null-terminated string. The returned name is only valid when the kernel handle is valid. If the library is unloaded or reloaded, one must call the API again to get the updated name. This API may return a mangled name if the function is not declared as having C linkage. If either **name or hfunc is NULL, [ErrInvalidValue] is returned.
 //
+// Requires CUDA 12.3 (driver r545) or later; see [HasKernelGetName].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -98,6 +102,8 @@ func (k Kernel) Name() (string, error) {
 //
 // See also: [Kernel.ParamInfo]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasKernelGetParamCount].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //
@@ -111,6 +117,8 @@ func (k Kernel) ParamCount() (uint, error) {
 // Queries the kernel parameter at paramIndex into kernel's list of parameters, and returns in paramOffset and paramSize the offset and size, respectively, where the parameter will reside in the device-side parameter layout. This information can be used to update kernel node parameters from the device via cudaGraphKernelNodeSetParam() and cudaGraphKernelNodeUpdatesApply(). paramIndex must be less than the number of parameters that kernel takes. paramSize can be set to NULL if only the parameter offset is desired.
 //
 // See also: [Function.ParamInfo]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasKernelGetParamInfo].
 //
 //   - paramIndex: The parameter index to query
 //   - paramOffset: Returns the offset into the device-side parameter layout at which the parameter resides

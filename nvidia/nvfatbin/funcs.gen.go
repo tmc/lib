@@ -199,6 +199,8 @@ func addCubin(handle Handle, code unsafe.Pointer, size uint, arch string, identi
 
 // addIndex [Handle.AddIndex] adds an index file to the fatbinary.
 //
+// Requires CUDA 12.5 or later; see [HasAddIndex].
+//
 //   - handle (in): nvFatbin handle
 //   - code (in): The index
 //   - size (in): The size of the index
@@ -255,6 +257,8 @@ func addPTX(handle Handle, code unsafe.Pointer, size uint, arch string, identifi
 
 // addReloc [Handle.AddReloc] adds relocatable PTX entries from a host object to the fatbinary.
 //
+// Requires CUDA 12.5 or later; see [HasAddReloc].
+//
 //   - handle (in): nvFatbin handle
 //   - code (in): The host object image
 //   - size (in): The size of the host object image code
@@ -268,6 +272,8 @@ func addReloc(handle Handle, code unsafe.Pointer, size uint) error {
 }
 
 // addTileIR [Handle.AddTileIR] adds Tile IR to the fatbinary.
+//
+// Requires CUDA 13.1 or later; see [HasAddTileIR].
 //
 //   - handle (in): nvFatbin handle
 //   - code (in): The Tile IR

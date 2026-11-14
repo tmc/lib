@@ -1,0 +1,4888 @@
+{
+  "schema": 1,
+  "kind": "availability-provisional",
+  "metadata": {
+    "schema": 1,
+    "package": "cusparse",
+    "scheme": "cuda",
+    "product": "CUDA",
+    "floor": "12.2",
+    "ceiling": "13.5",
+    "coverage": "complete",
+    "required_releases": [
+      "12.2",
+      "12.3",
+      "12.4",
+      "12.5",
+      "12.6",
+      "12.8",
+      "12.9",
+      "13.0",
+      "13.1",
+      "13.2",
+      "13.3",
+      "13.4",
+      "13.5"
+    ]
+  },
+  "releases": [
+    {
+      "release": "12.2",
+      "profile": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "component_version": "12.1.2.141",
+      "archive_sha256": "042d635487006837e08ebe0c307ee1ccfa026209d0ce2c64183581626c79ff3b",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+          "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.2/history-source.json",
+          "sha256": "d773b6969f7ac135d23d68d5167edd51ba30bc979d9c49bd85efb4cece6c3083"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.2/include/cusparse.h",
+          "sha256": "083be382aedd98bcdf8a6ce8965e82d8947fe9faf69b40fece0578b2908b86e4"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/history-source.json",
+          "sha256": "a396a399677ea9b88eb57918ebffb0d11d8983a7fb33d5c88de6b83776236177"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/texture_types.h",
+          "sha256": "705a90eac0b8cbbf50e98c632d263f6e49f032028900ec0f74a0c044b3c5ac32"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/driver_types.h",
+          "sha256": "11a2350b657ee83c73272f216ee858a0b649619817dd9a7527b908159b271d3c"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/cuda_device_runtime_api.h",
+          "sha256": "fcea648fe258425024f579e8aa8ed5601dadf8c585d950ba3bb7baea1a101e61"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/cuda_runtime_api.h",
+          "sha256": "49d360d8974a1e46dd759fa8ed7161520b3ecc24bb6c4469cfcb5d62b1e10ab7"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/surface_types.h",
+          "sha256": "0e2efae9cc9152a34de0990e9d8337b5e16aaf0319d3685730307f47fdbfbf3e"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/vector_types.h",
+          "sha256": "aee545469f118a8591f66aef2d75fd4b5e59489f7bc2a4e303c39108928acce4"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/library_types.h",
+          "sha256": "c89be82c5c39a01751aa442012121a5feb2db0c1a5c505bdb19a09e2f6d01f02"
+        },
+        {
+          "path": "pinned/driver/cuda-12.2/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.2/history-source.json",
+          "sha256": "881f09f60f392cefd8996e49195d5580fb00681cf7f86347607423c8e1b2fba5"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.2/include/crt/host_defines.h",
+          "sha256": "d1090bb7dda0e8dc66541b4dad47d0ace039c44652bcc82f045ec48aa662af79"
+        }
+      ]
+    },
+    {
+      "release": "12.3",
+      "profile": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "component_version": "12.2.0.103",
+      "archive_sha256": "2705bea3c1ae1f0eeb5850a32b9af58bd9d3ecacca6cd2a557236e11a1c46efa",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+          "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.3/history-source.json",
+          "sha256": "784c607031cde6200fc7614583476dbfb6e7820de13b4e6164572f7c0a6ef5da"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.3/include/cusparse.h",
+          "sha256": "0ee7530256b1b3905ce1db3fef46ac909381b7d75247747c0eafe6a65fdbebef"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/history-source.json",
+          "sha256": "1fc9c1f6f49289d94128a599b2bcb69ca42fe9d458f107863a7db2e9bcae5c27"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/texture_types.h",
+          "sha256": "705a90eac0b8cbbf50e98c632d263f6e49f032028900ec0f74a0c044b3c5ac32"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/driver_types.h",
+          "sha256": "c51abdac0b2e2d6eee4294fb30db505d92bb522571bb8639e0bf502855d04ce7"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/cuda_device_runtime_api.h",
+          "sha256": "3fc5c60016cb37af29daa2de767401c89364a2c5c9ae1079a362197c41487499"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/cuda_runtime_api.h",
+          "sha256": "16d091ad0784608b870303cdb222f87660750f922fc99770fd1204b0d9eb32fa"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/surface_types.h",
+          "sha256": "0e2efae9cc9152a34de0990e9d8337b5e16aaf0319d3685730307f47fdbfbf3e"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/library_types.h",
+          "sha256": "c89be82c5c39a01751aa442012121a5feb2db0c1a5c505bdb19a09e2f6d01f02"
+        },
+        {
+          "path": "pinned/driver/cuda-12.3/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.3/history-source.json",
+          "sha256": "d917d24d9d6a00dd960b2c0eb329f8715328a20ab80b193c0d156171072aeb87"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.3/include/crt/host_defines.h",
+          "sha256": "b023e847e9e015227c9b06f01dfbfd220481b09c8664b60e3925d2f71186df3f"
+        }
+      ]
+    },
+    {
+      "release": "12.4",
+      "profile": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "component_version": "12.3.1.170",
+      "archive_sha256": "21b7e5c3afd8c3e761471c644b8bbf36cd528dd0f9d274becbeb09b79dd9bec5",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+          "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.4/history-source.json",
+          "sha256": "a573052f483ca56438e66f80d633254c2a6f0f93f40470dbe3bed4f429059143"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.4/include/cusparse.h",
+          "sha256": "83e8f2695e6705d9c213139540e77b95fe25301a11dcabeb8a23475285cd817c"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/history-source.json",
+          "sha256": "3e7732766fa0cbd97abd86001d4c4e1c609998897d29b3b20b0d4df645bf7bbd"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/driver_types.h",
+          "sha256": "e1e050d7437381fb36065c466861d53162ef9c97caac49cc9a5f737c58b40f20"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/cuda_device_runtime_api.h",
+          "sha256": "6c885fbac8ab5dee7ea2c3933c020b0e1ea963c316d6179fc99bd30ff23382a3"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/cuda_runtime_api.h",
+          "sha256": "ed8b3dcafff6b6b1445726ed6e1f9424a9c3286f1f1d6bd48d25f872064609c9"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/library_types.h",
+          "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.4/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.4/history-source.json",
+          "sha256": "0671315052a871d3f0aadc039a608d1dc80a4db5060c4bda94d70e28135cc720"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.4/include/crt/host_defines.h",
+          "sha256": "6a0a5641be0adb97e138ffd1b2b22ecf52ffbcf782d8091b989635d908295ca7"
+        }
+      ]
+    },
+    {
+      "release": "12.5",
+      "profile": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "component_version": "12.5.1.3",
+      "archive_sha256": "2b1c4295f7c5d57b986268086ee3e05b599afcc6fe303ccacf393cda2a7b1aff",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+          "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.5/history-source.json",
+          "sha256": "11339c65af20d9e32268e0ac3e0c7a5238003f06c4783b8724df7e30dc2dff16"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.5/include/cusparse.h",
+          "sha256": "6adbb7d3416788fc13fcfae11347309fdc33d6ff9505dddf7a113bcc5b49ed32"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/history-source.json",
+          "sha256": "bf4ad09a2fd0afd12128aac55a2f62ea4673da1c55ae39e16f03490e7af2cda4"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/driver_types.h",
+          "sha256": "b9bfeb4da6b40a21b3822d08edf8bd73c7774aeeb36ae24ec3a934183bb8946f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/cuda_device_runtime_api.h",
+          "sha256": "db54847c47a8891c7b9b46444b5680d7f5a3963698c6de1683c99ffd422fcd3a"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/cuda_runtime_api.h",
+          "sha256": "05abb5c7a3d6b0ea728cca4a898c4c34baba7ddf3d604bb06169473a14702961"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/library_types.h",
+          "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.5/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.5/history-source.json",
+          "sha256": "f96279dc00499cd0d54cef2160c0d77aa98858e3d254aa57c71d5becdd10ddd1"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.5/include/crt/host_defines.h",
+          "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+        }
+      ]
+    },
+    {
+      "release": "12.6",
+      "profile": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "component_version": "12.5.4.2",
+      "archive_sha256": "a9ad797756a7bb9a92bf8a63768dec837af38064ee8be3c32e21382e03604bd8",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+          "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.6/history-source.json",
+          "sha256": "136a2219085247ecb9acd7488db31c7d4fa0c1e201d8827858cc6ebb6d801492"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.6/include/cusparse.h",
+          "sha256": "ab66272aa2968a058442f56db72a4551f9e16a87fe127d6c17888cecf0423083"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/history-source.json",
+          "sha256": "567584193035849b4791071db1343e04f13aa0fddacebaac9ea7c74497e44957"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/driver_types.h",
+          "sha256": "c67950a4315c9af376b9e9f224e7c0d88bcd7172d35f620449d5a0d9d87042a4"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/cuda_device_runtime_api.h",
+          "sha256": "db54847c47a8891c7b9b46444b5680d7f5a3963698c6de1683c99ffd422fcd3a"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/cuda_runtime_api.h",
+          "sha256": "487fe8d3561aa7399596f0787497df29a6b5d33ab69e90f2c4914b07ba0da17f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/library_types.h",
+          "sha256": "a7aef8e9a09dfc0ff556580a4612c90a1cde678b4dedee07047d879bb8438db5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.6/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.6/history-source.json",
+          "sha256": "69afb1eb1d06241051fd1ebff739e6e598d5fa92a410c830a6096720559a6d0a"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.6/include/crt/host_defines.h",
+          "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+        }
+      ]
+    },
+    {
+      "release": "12.8",
+      "profile": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "component_version": "12.5.8.93",
+      "archive_sha256": "aa535ceb56690518c89257d985b13d505f951e4bba7591dbfaa179fc2fff329e",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+          "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.8/history-source.json",
+          "sha256": "075cb015f52e58482152f792176ec06ae889079f846539fc6169ceeea26350c9"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.8/include/cusparse.h",
+          "sha256": "f0c0c32b3fba778ac5aaeca30fe83ec9665b109083f7b42ae3f0afe6087b7ee9"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/history-source.json",
+          "sha256": "4a292919351a5b09c5a5d8d2840b52cecc76be913c2ebc6e50ac820c47ad39c8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/driver_types.h",
+          "sha256": "98c35b888c20e44de4ed293af396024af9ca6267d0ddbc56bf76e4120cceb4d5"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/cuda_device_runtime_api.h",
+          "sha256": "e7897ae906f07ab5f4c0f2a8242db2eea09d18ff27bf5fc681d98c57c034c789"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/cuda_runtime_api.h",
+          "sha256": "116852112153fef5797986694c112ee04be036d13dae19873f9d375e72061c8b"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/vector_types.h",
+          "sha256": "e82278caddca0fbcd055f9b5361ae0a8d618103108656c1a8af945c75da784d8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/library_types.h",
+          "sha256": "8be185730f76c2f722c6cd9b4233a3e08feadba1d863f558e03a43bc75900a36"
+        },
+        {
+          "path": "pinned/driver/cuda-12.8/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.8/history-source.json",
+          "sha256": "2c369f19289fbf2c1ac1b7b14da93852297c8a8807c278f1245828057b514b1d"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.8/include/crt/host_defines.h",
+          "sha256": "7c353fd1c41db48bc474cd33645298d0e6e83003443201cb6e589f3da94f18b9"
+        }
+      ]
+    },
+    {
+      "release": "12.9",
+      "profile": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "component_version": "12.5.10.65",
+      "archive_sha256": "a83415dcd3e1183afe363d4740f9f0309cfe560c6c08016c2a61468304f4b848",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+          "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.9/history-source.json",
+          "sha256": "1fd674cd64d5baede2405633bcb1a8c97da961ab0f44cd2ec67252b3d2503f1f"
+        },
+        {
+          "path": "pinned/cusparse/cuda-12.9/include/cusparse.h",
+          "sha256": "8b25f5a9f8f87429077301568df9b35d74d80f44eb3701c1d54e5884f77b62c3"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/history-source.json",
+          "sha256": "1ca881e24f1c3407d53956b532e27f2d6e6eebbb962c9d7ba6227d2035f9f882"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/driver_types.h",
+          "sha256": "537c2198bc3a320a66ac97623283f50bb61e1f25caa317c9994f3738a85b799b"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/cuda_device_runtime_api.h",
+          "sha256": "c5a8f03766272be3c7801b8c8ffc4b9c5411e7fb0d85d7b2c713cb5cc170b021"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/cuda_runtime_api.h",
+          "sha256": "e88147ea668332c16fba1614f159c105973cec9993870e09a4217dd7c17c8f02"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/vector_types.h",
+          "sha256": "cebf4881d9469e8b1d89b1324650dc83192028bbcac7fc5663dafeca9f50ed89"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/library_types.h",
+          "sha256": "8be185730f76c2f722c6cd9b4233a3e08feadba1d863f558e03a43bc75900a36"
+        },
+        {
+          "path": "pinned/driver/cuda-12.9/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.9/history-source.json",
+          "sha256": "2f44f79a1c1e31def6aabff5e416b2562d110cfffc51bf4c7ae0f81aebb59a32"
+        },
+        {
+          "path": "pinned/nvvm/cuda-12.9/include/crt/host_defines.h",
+          "sha256": "00c193a6eb102e2c18fc33d22e48ddc1ec90990a4515875546865c660e875446"
+        }
+      ]
+    },
+    {
+      "release": "13.0",
+      "profile": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "component_version": "12.6.3.3",
+      "archive_sha256": "b9de356c3478329e2589d91284f2a685a36f041060f3cb897441ab46a480a30a",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+          "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.0/history-source.json",
+          "sha256": "9124a95f9eb88f5bd2672419220bb81aef9a23a922dd9570cb57ff5ecbbc7e18"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.0/include/cusparse.h",
+          "sha256": "23f0be6da496494dfc2368cbdca0f3c4b192b8e4fcaaf012760d4a50d5060522"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/history-source.json",
+          "sha256": "b820adc5a8dcbe242147d48a2062f7a40131174067580b36fc1df4ea71f5c889"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/driver_types.h",
+          "sha256": "0bde4513292bbd80d4fa1d2ee0b605052246d5f128bb08ab69a442b942024517"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/cuda_device_runtime_api.h",
+          "sha256": "d3110e08d9dbe604058dfae1d5c54c58b9385ce54b32b941b79b850eadc4765f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/cuda_runtime_api.h",
+          "sha256": "3f91d3f84f1aafb17cccc475803f9c489b6474f2a3bf0fbc75a5380821c966e0"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/vector_types.h",
+          "sha256": "f3638eceaf955e80e91f2f32a3fc41106653ea7145dc0c79923826a78b3c5486"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.0/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.0/history-source.json",
+          "sha256": "fbec7e4bcb3ead8aaba06e75903359fdc770cefc7cb5ef4c104c32a19ef7b8d4"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.0/history-source.json",
+          "sha256": "62809116a56feb085f02a47ec080b76b8831926682f3706f04915cbcf36b57e0"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.0/include/crt/host_defines.h",
+          "sha256": "61b41d1a8c439d26fe6652ad21d94ca9478a938f6722d9a4137390a700dc9de7"
+        }
+      ]
+    },
+    {
+      "release": "13.1",
+      "profile": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "component_version": "12.7.3.1",
+      "archive_sha256": "ad050ba0a2c43d7ad5e21b500459d9c7efa05d10ca870c0cc3413107ac4a8e73",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+          "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.1/history-source.json",
+          "sha256": "94dc2f766cc9778732594a37cae37f5c9fa571b4f93e1bd49560d1c4609b927b"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.1/include/cusparse.h",
+          "sha256": "6d4e8fddaf3f34cf1d054513894a68d34d43511761749829eaf9c773bc22b43f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/history-source.json",
+          "sha256": "03b567aba35b0a0221d4ca19cbb98144261bcf3ebcca68968cd5dc3a3d77f862"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/driver_types.h",
+          "sha256": "4b941abff6719854c5d57af986e09de67c7ec27600176a8033b0da6d4c039487"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/cuda_device_runtime_api.h",
+          "sha256": "d3110e08d9dbe604058dfae1d5c54c58b9385ce54b32b941b79b850eadc4765f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/cuda_runtime_api.h",
+          "sha256": "8b8a86cab3470a0673de17332ac8a71dc8197964e4f931f1e0fe4ced09eaa5c3"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/vector_types.h",
+          "sha256": "f3638eceaf955e80e91f2f32a3fc41106653ea7145dc0c79923826a78b3c5486"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.1/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.1/history-source.json",
+          "sha256": "d2ed695259fc728f7f5f68ef942a4e40ba517d9f52a421e25333b3d854a412bc"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.1/history-source.json",
+          "sha256": "91107d773965fa268c6086bb4f735741aed67a0c9d454d77c98b89d92f983433"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.1/include/crt/host_defines.h",
+          "sha256": "621264448ecc91d4756d79badc70e84adaf0655e63b6dc4135cc981a4aac65ef"
+        }
+      ]
+    },
+    {
+      "release": "13.2",
+      "profile": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "component_version": "12.7.10.12",
+      "archive_sha256": "4ec34b152aef761ed707b95b890886c5b38c2310374093f1c16d4d7663787021",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+          "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.2/history-source.json",
+          "sha256": "d69cd908ada2ced02602fef4202496060f6e81ae4d904ad175426ffe4143e67d"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.2/include/cusparse.h",
+          "sha256": "79f735fa5cb5fae9d0bb3a135e909623e2b8c665400f5eceed1e0eec277815fc"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/history-source.json",
+          "sha256": "bbc88a7405a468002ac77ea9cd6157e7d9d8c68430eb98284a4575929fa10156"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/driver_types.h",
+          "sha256": "915f0a66b668944cf34f6e2c1f88b4507789ffdc7905c98ec792e7c184cd12f2"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/cuda_device_runtime_api.h",
+          "sha256": "d3110e08d9dbe604058dfae1d5c54c58b9385ce54b32b941b79b850eadc4765f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/cuda_runtime_api.h",
+          "sha256": "42da3b0dc8fe60bf8730a9f8689668df9f44e5f955ce31ed9b05bb1ef7a3a342"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.2/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.2/history-source.json",
+          "sha256": "fe63d50e296209eeb63821ca4d7ee457e67c9073798a9727b6f2cef6595c2f60"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.2/history-source.json",
+          "sha256": "1817dd01d1a8898beb920973a515300a8b76668ffe57df0a1a3a1d56da4ae3d2"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.2/include/crt/host_defines.h",
+          "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+        }
+      ]
+    },
+    {
+      "release": "13.3",
+      "profile": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "component_version": "12.8.2.51",
+      "archive_sha256": "291ed8fe182ef19774363ea8194a760098fd24ffd39dae06145f06b5f237d2e2",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+          "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.3/history-source.json",
+          "sha256": "65108f8135688e2d33f5035236779967dc9d0873b27cfb726f61012eb3e8e5b3"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.3/include/cusparse.h",
+          "sha256": "76c4ca9c08a101291c987776a42c03fa436202ac9fe970a02280452c8d1ee222"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/history-source.json",
+          "sha256": "e187c47cf0d9ab87f277cabf88ba777d19401252e8d08287076bf738897681a9"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/driver_types.h",
+          "sha256": "b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/cuda_device_runtime_api.h",
+          "sha256": "0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/cuda_runtime_api.h",
+          "sha256": "a848e416776a49904e8bace4bd377c0c5b379461e6bb2fb8accb7e6162c3a96d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/library_types.h",
+          "sha256": "7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"
+        },
+        {
+          "path": "pinned/driver/cuda-13.3/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.3/history-source.json",
+          "sha256": "7da12da22705128c17542f617c090e063c9716bebb256bd9cb3598ca46d7f766"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.3/history-source.json",
+          "sha256": "0387e718b2a5ace8cc64240c4b923280f8ce0f0842d55cd9dc0b03f5dbab5de8"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.3/include/crt/host_defines.h",
+          "sha256": "dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"
+        }
+      ]
+    },
+    {
+      "release": "13.4",
+      "profile": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "component_version": "12.8.6.49",
+      "archive_sha256": "a6b0e29003dac4aec7507dcfc100383cad53c77164e9cafb0dac7ae42ba9b2bd",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+          "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.4/history-source.json",
+          "sha256": "21c08c31774126ff2356b43e65135b804b2016caa82f653e6d02f524c6fabc20"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.4/include/cusparse.h",
+          "sha256": "65749b43a6acd035d3923e718f9a8f18d49d1e76d35dad85ea5331d1a851073b"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/history-source.json",
+          "sha256": "a40c0d2721bc77a9f56076138e52c5bd749149dc924381fd3dfa081a6d4b0de2"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/driver_types.h",
+          "sha256": "601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/cuda_device_runtime_api.h",
+          "sha256": "0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/cuda_runtime_api.h",
+          "sha256": "2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/library_types.h",
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.4/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.4/history-source.json",
+          "sha256": "5cae9af086f4e1e3cd6d9de394191ec36c23a2caf24b025adc67f6b240776a8f"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.4/history-source.json",
+          "sha256": "0c85ed790907803ce81f6497910c49394d061a707f1c305274a5e3747bc635c2"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.4/include/crt/host_defines.h",
+          "sha256": "11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"
+        }
+      ]
+    },
+    {
+      "release": "13.5",
+      "profile": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "component_version": "12.9.4.2",
+      "archive_sha256": "bc90a058028deb92f5c22f60d68a82bb6bb6ecff7bdb480591c99fe81d4cef2c",
+      "inputs": [
+        {
+          "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+          "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.5/history-source.json",
+          "sha256": "9fcd4b031e10c0220afbef52dd95ae7bbd86efa4c726d5f520d24bae885011c6"
+        },
+        {
+          "path": "pinned/cusparse/cuda-13.5/include/cusparse.h",
+          "sha256": "dda2149ec59c37df146525a925d03210256bbbfe637ac029ed42b059256f2481"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/history-source.json",
+          "sha256": "284d40920589ccc07107d8c4f83d54a1c25b8ba671dec75e96a9dd9e800eb14a"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/builtin_types.h",
+          "sha256": "2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/cuComplex.h",
+          "sha256": "5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/texture_types.h",
+          "sha256": "ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/driver_types.h",
+          "sha256": "ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/cuda_device_runtime_api.h",
+          "sha256": "0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/cuda_runtime_api.h",
+          "sha256": "f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/surface_types.h",
+          "sha256": "5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/vector_types.h",
+          "sha256": "ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/library_types.h",
+          "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
+        },
+        {
+          "path": "pinned/driver/cuda-13.5/include/device_types.h",
+          "sha256": "d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"
+        },
+        {
+          "path": "pinned/nvvm/cuda-13.5/history-source.json",
+          "sha256": "f1eaa3d68e89d59595a0fd796beb57a9a82b70b3873f32fbcc614c1371c67050"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.5/history-source.json",
+          "sha256": "2fa0e551ab966ad8c4b6cdb9866909dcf1cda36b8a87de0ac3399a02a7195d89"
+        },
+        {
+          "path": "pinned/cuda_crt/cuda-13.5/include/crt/host_defines.h",
+          "sha256": "263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"
+        }
+      ]
+    }
+  ],
+  "records": [
+    {
+      "declaration": "pkg cusparse, const ActionNumeric Action",
+      "fields": {
+        "c": "CUSPARSE_ACTION_NUMERIC",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ActionSymbolic Action",
+      "fields": {
+        "c": "CUSPARSE_ACTION_SYMBOLIC",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C16BF DataType",
+      "fields": {
+        "c": "CUDA_C_16BF",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C16F DataType",
+      "fields": {
+        "c": "CUDA_C_16F",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C16I DataType",
+      "fields": {
+        "c": "CUDA_C_16I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C16U DataType",
+      "fields": {
+        "c": "CUDA_C_16U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C32F DataType",
+      "fields": {
+        "c": "CUDA_C_32F",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C32I DataType",
+      "fields": {
+        "c": "CUDA_C_32I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C32U DataType",
+      "fields": {
+        "c": "CUDA_C_32U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C4I DataType",
+      "fields": {
+        "c": "CUDA_C_4I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C4U DataType",
+      "fields": {
+        "c": "CUDA_C_4U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C64F DataType",
+      "fields": {
+        "c": "CUDA_C_64F",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C64I DataType",
+      "fields": {
+        "c": "CUDA_C_64I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C64U DataType",
+      "fields": {
+        "c": "CUDA_C_64U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C8I DataType",
+      "fields": {
+        "c": "CUDA_C_8I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const C8U DataType",
+      "fields": {
+        "c": "CUDA_C_8U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ColorALG0 ColorAlg",
+      "fields": {
+        "c": "CUSPARSE_COLOR_ALG0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ColorALG1 ColorAlg",
+      "fields": {
+        "c": "CUSPARSE_COLOR_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Csr2cscALG1 Csr2CscAlg",
+      "fields": {
+        "c": "CUSPARSE_CSR2CSC_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Csr2cscAlgDefault Csr2CscAlg",
+      "fields": {
+        "c": "CUSPARSE_CSR2CSC_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const DensetosparseAlgDefault DenseToSparseAlg",
+      "fields": {
+        "c": "CUSPARSE_DENSETOSPARSE_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const DiagTypeNonUnit DiagType",
+      "fields": {
+        "c": "CUSPARSE_DIAG_TYPE_NON_UNIT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const DiagTypeUnit DiagType",
+      "fields": {
+        "c": "CUSPARSE_DIAG_TYPE_UNIT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const DirectionColumn Direction",
+      "fields": {
+        "c": "CUSPARSE_DIRECTION_COLUMN",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const DirectionRow Direction",
+      "fields": {
+        "c": "CUSPARSE_DIRECTION_ROW",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrAllocFailed Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_ALLOC_FAILED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrArchMismatch Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_ARCH_MISMATCH",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrExecutionFailed Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_EXECUTION_FAILED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrInsufficientResources Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_INSUFFICIENT_RESOURCES",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrInternalError Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_INTERNAL_ERROR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrInvalidValue Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_INVALID_VALUE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrMappingError Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_MAPPING_ERROR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrMatrixTypeNotSupported Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_MATRIX_TYPE_NOT_SUPPORTED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrNotInitialized Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_NOT_INITIALIZED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrNotSupported Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_NOT_SUPPORTED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ErrZeroPivot Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_ZERO_PIVOT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FillModeLower FillMode",
+      "fields": {
+        "c": "CUSPARSE_FILL_MODE_LOWER",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FillModeUpper FillMode",
+      "fields": {
+        "c": "CUSPARSE_FILL_MODE_UPPER",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FormatBlockedEll Format",
+      "fields": {
+        "c": "CUSPARSE_FORMAT_BLOCKED_ELL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FormatBsr Format",
+      "fields": {
+        "c": "CUSPARSE_FORMAT_BSR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FormatCoo Format",
+      "fields": {
+        "c": "CUSPARSE_FORMAT_COO",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FormatCsc Format",
+      "fields": {
+        "c": "CUSPARSE_FORMAT_CSC",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FormatCsr Format",
+      "fields": {
+        "c": "CUSPARSE_FORMAT_CSR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const FormatSlicedEllpack Format",
+      "fields": {
+        "c": "CUSPARSE_FORMAT_SLICED_ELLPACK",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const General SymmetryType",
+      "fields": {
+        "c": "CUSPARSE_GENERAL",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Hermitian SymmetryType",
+      "fields": {
+        "c": "CUSPARSE_HERMITIAN",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Index16U IndexType",
+      "fields": {
+        "c": "CUSPARSE_INDEX_16U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Index32I IndexType",
+      "fields": {
+        "c": "CUSPARSE_INDEX_32I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Index64I IndexType",
+      "fields": {
+        "c": "CUSPARSE_INDEX_64I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const IndexBaseOne IndexBase",
+      "fields": {
+        "c": "CUSPARSE_INDEX_BASE_ONE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const IndexBaseZero IndexBase",
+      "fields": {
+        "c": "CUSPARSE_INDEX_BASE_ZERO",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const MajorVersion LibraryPropertyType",
+      "fields": {
+        "c": "MAJOR_VERSION",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const MatrixTypeGeneral MatrixType",
+      "fields": {
+        "c": "CUSPARSE_MATRIX_TYPE_GENERAL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const MatrixTypeHermitian MatrixType",
+      "fields": {
+        "c": "CUSPARSE_MATRIX_TYPE_HERMITIAN",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const MatrixTypeSymmetric MatrixType",
+      "fields": {
+        "c": "CUSPARSE_MATRIX_TYPE_SYMMETRIC",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const MatrixTypeTriangular MatrixType",
+      "fields": {
+        "c": "CUSPARSE_MATRIX_TYPE_TRIANGULAR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const MinorVersion LibraryPropertyType",
+      "fields": {
+        "c": "MINOR_VERSION",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const OperationConjugateTranspose Operation",
+      "fields": {
+        "c": "CUSPARSE_OPERATION_CONJUGATE_TRANSPOSE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const OperationNonTranspose Operation",
+      "fields": {
+        "c": "CUSPARSE_OPERATION_NON_TRANSPOSE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const OperationTranspose Operation",
+      "fields": {
+        "c": "CUSPARSE_OPERATION_TRANSPOSE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const OrderCol Order",
+      "fields": {
+        "c": "CUSPARSE_ORDER_COL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const OrderRow Order",
+      "fields": {
+        "c": "CUSPARSE_ORDER_ROW",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ParamAlg ApiParam",
+      "fields": {
+        "c": "CUSPARSE_PARAM_ALG",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ParamBuffer ApiParam",
+      "fields": {
+        "c": "CUSPARSE_PARAM_BUFFER",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const ParamOp ApiParam",
+      "fields": {
+        "c": "CUSPARSE_PARAM_OP",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const PatchLevel LibraryPropertyType",
+      "fields": {
+        "c": "PATCH_LEVEL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const PointerModeDevice PointerMode",
+      "fields": {
+        "c": "CUSPARSE_POINTER_MODE_DEVICE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const PointerModeHost PointerMode",
+      "fields": {
+        "c": "CUSPARSE_POINTER_MODE_HOST",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R16BF DataType",
+      "fields": {
+        "c": "CUDA_R_16BF",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R16F DataType",
+      "fields": {
+        "c": "CUDA_R_16F",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R16I DataType",
+      "fields": {
+        "c": "CUDA_R_16I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R16U DataType",
+      "fields": {
+        "c": "CUDA_R_16U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R32F DataType",
+      "fields": {
+        "c": "CUDA_R_32F",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R32I DataType",
+      "fields": {
+        "c": "CUDA_R_32I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R32U DataType",
+      "fields": {
+        "c": "CUDA_R_32U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R4F_E2M1 DataType",
+      "fields": {
+        "c": "CUDA_R_4F_E2M1",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R4I DataType",
+      "fields": {
+        "c": "CUDA_R_4I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R4U DataType",
+      "fields": {
+        "c": "CUDA_R_4U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R64F DataType",
+      "fields": {
+        "c": "CUDA_R_64F",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R64I DataType",
+      "fields": {
+        "c": "CUDA_R_64I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R64U DataType",
+      "fields": {
+        "c": "CUDA_R_64U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R6F_E2M3 DataType",
+      "fields": {
+        "c": "CUDA_R_6F_E2M3",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R6F_E3M2 DataType",
+      "fields": {
+        "c": "CUDA_R_6F_E3M2",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R8FUe5m3 DataType",
+      "fields": {
+        "c": "CUDA_R_8F_UE5M3",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R8F_E4M3 DataType",
+      "fields": {
+        "c": "CUDA_R_8F_E4M3",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R8F_E5M2 DataType",
+      "fields": {
+        "c": "CUDA_R_8F_E5M2",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R8F_UE4M3 DataType",
+      "fields": {
+        "c": "CUDA_R_8F_UE4M3",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R8F_UE8M0 DataType",
+      "fields": {
+        "c": "CUDA_R_8F_UE8M0",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R8I DataType",
+      "fields": {
+        "c": "CUDA_R_8I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const R8U DataType",
+      "fields": {
+        "c": "CUDA_R_8U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SddmmAlgDefault SDDMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SDDMM_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SolvePolicyNoLevel SolvePolicy",
+      "fields": {
+        "c": "CUSPARSE_SOLVE_POLICY_NO_LEVEL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SolvePolicyUseLevel SolvePolicy",
+      "fields": {
+        "c": "CUSPARSE_SOLVE_POLICY_USE_LEVEL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SparsetodenseAlgDefault SparseToDenseAlg",
+      "fields": {
+        "c": "CUSPARSE_SPARSETODENSE_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgeamALG1 SpGEAMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEAM_ALG1",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgeamAlgDefault SpGEAMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEAM_ALG_DEFAULT",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgemmALG1 SpGEMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEMM_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgemmALG2 SpGEMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEMM_ALG2",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgemmALG3 SpGEMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEMM_ALG3",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgemmCsrAlgDeterminitic SpGEMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEMM_CSR_ALG_DETERMINITIC",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgemmCsrAlgNondeterminitic SpGEMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEMM_CSR_ALG_NONDETERMINITIC",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpgemmDefault SpGEMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPGEMM_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmatConvertAlgDefault SpMatConvertAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMAT_CONVERT_ALG_DEFAULT",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmatDiagType SpMatAttribute",
+      "fields": {
+        "c": "CUSPARSE_SPMAT_DIAG_TYPE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmatFillMode SpMatAttribute",
+      "fields": {
+        "c": "CUSPARSE_SPMAT_FILL_MODE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmatStorage SpMatAttribute",
+      "fields": {
+        "c": "CUSPARSE_SPMAT_STORAGE",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmatSymmetryType SpMatAttribute",
+      "fields": {
+        "c": "CUSPARSE_SPMAT_SYMMETRY_TYPE",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmAlgDefault SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmBlockedEllALG1 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_BLOCKED_ELL_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmBsrALG1 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_BSR_ALG1",
+        "platform": "darwin-arm64",
+        "since": "12.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmCooALG1 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_COO_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmCooALG2 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_COO_ALG2",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmCooALG3 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_COO_ALG3",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmCooALG4 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_COO_ALG4",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmCsrALG1 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_CSR_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmCsrALG2 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_CSR_ALG2",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmCsrALG3 SpMMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_CSR_ALG3",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmmOpAlgDefault SpMMOpAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMM_OP_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvAlgDefault SpMVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMV_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvBsrALG1 SpMVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMV_BSR_ALG1",
+        "platform": "darwin-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvCooALG1 SpMVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMV_COO_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvCooALG2 SpMVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMV_COO_ALG2",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvCsrALG1 SpMVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMV_CSR_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvCsrALG2 SpMVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMV_CSR_ALG2",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvSellALG1 SpMVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMV_SELL_ALG1",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvopALG1 SpMVOpAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMVOP_ALG1",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvopALG2 SpMVOpAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMVOP_ALG2",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpmvopAlgDefault SpMVOpAlg",
+      "fields": {
+        "c": "CUSPARSE_SPMVOP_ALG_DEFAULT",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsmAlgDefault SpSMAlg",
+      "fields": {
+        "c": "CUSPARSE_SPSM_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsmUpdateDiagonal SpSMUpdate",
+      "fields": {
+        "c": "CUSPARSE_SPSM_UPDATE_DIAGONAL",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsmUpdateGeneral SpSMUpdate",
+      "fields": {
+        "c": "CUSPARSE_SPSM_UPDATE_GENERAL",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsvALG1 SpSVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPSV_ALG1",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsvALG2 SpSVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPSV_ALG2",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsvAlgDefault SpSVAlg",
+      "fields": {
+        "c": "CUSPARSE_SPSV_ALG_DEFAULT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsvUpdateDiagonal SpSVUpdate",
+      "fields": {
+        "c": "CUSPARSE_SPSV_UPDATE_DIAGONAL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const SpsvUpdateGeneral SpSVUpdate",
+      "fields": {
+        "c": "CUSPARSE_SPSV_UPDATE_GENERAL",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const StoreFull SpMatStorage",
+      "fields": {
+        "c": "CUSPARSE_STORE_FULL",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const StoreLower SpMatStorage",
+      "fields": {
+        "c": "CUSPARSE_STORE_LOWER",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const StoreUpper SpMatStorage",
+      "fields": {
+        "c": "CUSPARSE_STORE_UPPER",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Success Result",
+      "fields": {
+        "c": "CUSPARSE_STATUS_SUCCESS",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Symmetric SymmetryType",
+      "fields": {
+        "c": "CUSPARSE_SYMMETRIC",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const VerBuild",
+      "fields": {
+        "c": "CUSPARSE_VER_BUILD",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const VerMajor",
+      "fields": {
+        "c": "CUSPARSE_VER_MAJOR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const VerMinor",
+      "fields": {
+        "c": "CUSPARSE_VER_MINOR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const VerPatch",
+      "fields": {
+        "c": "CUSPARSE_VER_PATCH",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, const Version",
+      "fields": {
+        "c": "go:Version"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func BindFailures() []BindFailure",
+      "fields": {
+        "c": "go:BindFailures"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Close() error",
+      "fields": {
+        "c": "go:Close"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Complex128Scalar(x complex128) Scalar",
+      "fields": {
+        "c": "go:Complex128Scalar"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Complex64Scalar(x complex64) Scalar",
+      "fields": {
+        "c": "go:Complex64Scalar"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Create() (Handle, error)",
+      "fields": {
+        "c": "cusparseCreate",
+        "has": "HasCreate",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateBlockedEll(rows int64, cols int64, ellBlockSize int64, ellCols int64, ellColInd driver.DevicePtr, ellValue driver.DevicePtr, ellIdxType IndexType, idxBase IndexBase, valueType DataType) (SpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateBlockedEll",
+        "has": "HasCreateBlockedEll",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateBsr(brows int64, bcols int64, bnnz int64, rowBlockSize int64, colBlockSize int64, bsrRowOffsets driver.DevicePtr, bsrColInd driver.DevicePtr, bsrValues driver.DevicePtr, bsrRowOffsetsType IndexType, bsrColIndType IndexType, idxBase IndexBase, valueType DataType, order Order) (SpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateBsr",
+        "has": "HasCreateBsr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstBlockedEll(rows int64, cols int64, ellBlockSize int64, ellCols int64, ellColInd driver.DevicePtr, ellValue driver.DevicePtr, ellIdxType IndexType, idxBase IndexBase, valueType DataType) (ConstSpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstBlockedEll",
+        "has": "HasCreateConstBlockedEll",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstBsr(brows int64, bcols int64, bnnz int64, rowBlockDim int64, colBlockDim int64, bsrRowOffsets driver.DevicePtr, bsrColInd driver.DevicePtr, bsrValues driver.DevicePtr, bsrRowOffsetsType IndexType, bsrColIndType IndexType, idxBase IndexBase, valueType DataType, order Order) (ConstSpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstBsr",
+        "has": "HasCreateConstBsr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstCoo(rows int64, cols int64, nnz int64, cooRowInd driver.DevicePtr, cooColInd driver.DevicePtr, cooValues driver.DevicePtr, cooIdxType IndexType, idxBase IndexBase, valueType DataType) (ConstSpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstCoo",
+        "has": "HasCreateConstCoo",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstCsc(rows int64, cols int64, nnz int64, cscColOffsets driver.DevicePtr, cscRowInd driver.DevicePtr, cscValues driver.DevicePtr, cscColOffsetsType IndexType, cscRowIndType IndexType, idxBase IndexBase, valueType DataType) (ConstSpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstCsc",
+        "has": "HasCreateConstCsc",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstCsr(rows int64, cols int64, nnz int64, csrRowOffsets driver.DevicePtr, csrColInd driver.DevicePtr, csrValues driver.DevicePtr, csrRowOffsetsType IndexType, csrColIndType IndexType, idxBase IndexBase, valueType DataType) (ConstSpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstCsr",
+        "has": "HasCreateConstCsr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstDnMat(rows int64, cols int64, ld int64, values driver.DevicePtr, valueType DataType, order Order) (ConstDnMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstDnMat",
+        "has": "HasCreateConstDnMat",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstDnVec(size int64, values driver.DevicePtr, valueType DataType) (ConstDnVecDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstDnVec",
+        "has": "HasCreateConstDnVec",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstSlicedEll(rows int64, cols int64, nnz int64, sellValuesSize int64, sliceSize int64, sellSliceOffsets driver.DevicePtr, sellColInd driver.DevicePtr, sellValues driver.DevicePtr, sellSliceOffsetsType IndexType, sellColIndType IndexType, idxBase IndexBase, valueType DataType) (ConstSpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstSlicedEll",
+        "has": "HasCreateConstSlicedEll",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateConstSpVec(size int64, nnz int64, indices driver.DevicePtr, values driver.DevicePtr, idxType IndexType, idxBase IndexBase, valueType DataType) (ConstSpVecDescr, error)",
+      "fields": {
+        "c": "cusparseCreateConstSpVec",
+        "has": "HasCreateConstSpVec",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateCoo(rows int64, cols int64, nnz int64, cooRowInd driver.DevicePtr, cooColInd driver.DevicePtr, cooValues driver.DevicePtr, cooIdxType IndexType, idxBase IndexBase, valueType DataType) (SpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateCoo",
+        "has": "HasCreateCoo",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateCsc(rows int64, cols int64, nnz int64, cscColOffsets driver.DevicePtr, cscRowInd driver.DevicePtr, cscValues driver.DevicePtr, cscColOffsetsType IndexType, cscRowIndType IndexType, idxBase IndexBase, valueType DataType) (SpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateCsc",
+        "has": "HasCreateCsc",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateCsr(rows int64, cols int64, nnz int64, csrRowOffsets driver.DevicePtr, csrColInd driver.DevicePtr, csrValues driver.DevicePtr, csrRowOffsetsType IndexType, csrColIndType IndexType, idxBase IndexBase, valueType DataType) (SpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateCsr",
+        "has": "HasCreateCsr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateDnMat(rows int64, cols int64, ld int64, values driver.DevicePtr, valueType DataType, order Order) (DnMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateDnMat",
+        "has": "HasCreateDnMat",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateDnVec(size int64, values driver.DevicePtr, valueType DataType) (DnVecDescr, error)",
+      "fields": {
+        "c": "cusparseCreateDnVec",
+        "has": "HasCreateDnVec",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateSlicedEll(rows int64, cols int64, nnz int64, sellValuesSize int64, sliceSize int64, sellSliceOffsets driver.DevicePtr, sellColInd driver.DevicePtr, sellValues driver.DevicePtr, sellSliceOffsetsType IndexType, sellColIndType IndexType, idxBase IndexBase, valueType DataType) (SpMatDescr, error)",
+      "fields": {
+        "c": "cusparseCreateSlicedEll",
+        "has": "HasCreateSlicedEll",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func CreateSpVec(size int64, nnz int64, indices driver.DevicePtr, values driver.DevicePtr, idxType IndexType, idxBase IndexBase, valueType DataType) (SpVecDescr, error)",
+      "fields": {
+        "c": "cusparseCreateSpVec",
+        "has": "HasCreateSpVec",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func DeviceScalar(p driver.DevicePtr) Scalar",
+      "fields": {
+        "c": "go:DeviceScalar"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Float32Scalar(x float32) Scalar",
+      "fields": {
+        "c": "go:Float32Scalar"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Float64Scalar(x float64) Scalar",
+      "fields": {
+        "c": "go:Float64Scalar"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func GetErrorName(status Result) (string, error)",
+      "fields": {
+        "c": "cusparseGetErrorName",
+        "has": "HasGetErrorName",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func GetErrorString(status Result) (string, error)",
+      "fields": {
+        "c": "cusparseGetErrorString",
+        "has": "HasGetErrorString",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func GetProperty(type_ LibraryPropertyType) (int32, error)",
+      "fields": {
+        "c": "cusparseGetProperty",
+        "has": "HasGetProperty",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Has(symbol string) bool",
+      "fields": {
+        "c": "go:Has"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasBlockedEllGet() bool",
+      "fields": {
+        "c": "go:HasBlockedEllGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasBsrSetStridedBatch() bool",
+      "fields": {
+        "c": "go:HasBsrSetStridedBatch"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstBlockedEllGet() bool",
+      "fields": {
+        "c": "go:HasConstBlockedEllGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstCooGet() bool",
+      "fields": {
+        "c": "go:HasConstCooGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstCscGet() bool",
+      "fields": {
+        "c": "go:HasConstCscGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstCsrGet() bool",
+      "fields": {
+        "c": "go:HasConstCsrGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstDnMatGet() bool",
+      "fields": {
+        "c": "go:HasConstDnMatGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstDnMatGetValues() bool",
+      "fields": {
+        "c": "go:HasConstDnMatGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstDnVecGet() bool",
+      "fields": {
+        "c": "go:HasConstDnVecGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstDnVecGetValues() bool",
+      "fields": {
+        "c": "go:HasConstDnVecGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstSpMatGetValues() bool",
+      "fields": {
+        "c": "go:HasConstSpMatGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstSpVecGet() bool",
+      "fields": {
+        "c": "go:HasConstSpVecGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasConstSpVecGetValues() bool",
+      "fields": {
+        "c": "go:HasConstSpVecGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCooGet() bool",
+      "fields": {
+        "c": "go:HasCooGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCooSetPointers() bool",
+      "fields": {
+        "c": "go:HasCooSetPointers"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCooSetStridedBatch() bool",
+      "fields": {
+        "c": "go:HasCooSetStridedBatch"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreate() bool",
+      "fields": {
+        "c": "go:HasCreate"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateBlockedEll() bool",
+      "fields": {
+        "c": "go:HasCreateBlockedEll"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateBsr() bool",
+      "fields": {
+        "c": "go:HasCreateBsr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstBlockedEll() bool",
+      "fields": {
+        "c": "go:HasCreateConstBlockedEll"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstBsr() bool",
+      "fields": {
+        "c": "go:HasCreateConstBsr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstCoo() bool",
+      "fields": {
+        "c": "go:HasCreateConstCoo"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstCsc() bool",
+      "fields": {
+        "c": "go:HasCreateConstCsc"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstCsr() bool",
+      "fields": {
+        "c": "go:HasCreateConstCsr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstDnMat() bool",
+      "fields": {
+        "c": "go:HasCreateConstDnMat"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstDnVec() bool",
+      "fields": {
+        "c": "go:HasCreateConstDnVec"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstSlicedEll() bool",
+      "fields": {
+        "c": "go:HasCreateConstSlicedEll"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateConstSpVec() bool",
+      "fields": {
+        "c": "go:HasCreateConstSpVec"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateCoo() bool",
+      "fields": {
+        "c": "go:HasCreateCoo"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateCsc() bool",
+      "fields": {
+        "c": "go:HasCreateCsc"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateCsr() bool",
+      "fields": {
+        "c": "go:HasCreateCsr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateDnMat() bool",
+      "fields": {
+        "c": "go:HasCreateDnMat"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateDnVec() bool",
+      "fields": {
+        "c": "go:HasCreateDnVec"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateSlicedEll() bool",
+      "fields": {
+        "c": "go:HasCreateSlicedEll"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCreateSpVec() bool",
+      "fields": {
+        "c": "go:HasCreateSpVec"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCscGet() bool",
+      "fields": {
+        "c": "go:HasCscGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCscSetPointers() bool",
+      "fields": {
+        "c": "go:HasCscSetPointers"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCsrGet() bool",
+      "fields": {
+        "c": "go:HasCsrGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCsrSetPointers() bool",
+      "fields": {
+        "c": "go:HasCsrSetPointers"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasCsrSetStridedBatch() bool",
+      "fields": {
+        "c": "go:HasCsrSetStridedBatch"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDenseToSparseAnalysis() bool",
+      "fields": {
+        "c": "go:HasDenseToSparseAnalysis"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDenseToSparseBufferSize() bool",
+      "fields": {
+        "c": "go:HasDenseToSparseBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDenseToSparseConvert() bool",
+      "fields": {
+        "c": "go:HasDenseToSparseConvert"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDestroy() bool",
+      "fields": {
+        "c": "go:HasDestroy"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDestroyDnMat() bool",
+      "fields": {
+        "c": "go:HasDestroyDnMat"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDestroyDnVec() bool",
+      "fields": {
+        "c": "go:HasDestroyDnVec"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDestroySpMat() bool",
+      "fields": {
+        "c": "go:HasDestroySpMat"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDestroySpVec() bool",
+      "fields": {
+        "c": "go:HasDestroySpVec"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnMatGet() bool",
+      "fields": {
+        "c": "go:HasDnMatGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnMatGetStridedBatch() bool",
+      "fields": {
+        "c": "go:HasDnMatGetStridedBatch"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnMatGetValues() bool",
+      "fields": {
+        "c": "go:HasDnMatGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnMatSetStridedBatch() bool",
+      "fields": {
+        "c": "go:HasDnMatSetStridedBatch"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnMatSetValues() bool",
+      "fields": {
+        "c": "go:HasDnMatSetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnVecGet() bool",
+      "fields": {
+        "c": "go:HasDnVecGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnVecGetValues() bool",
+      "fields": {
+        "c": "go:HasDnVecGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasDnVecSetValues() bool",
+      "fields": {
+        "c": "go:HasDnVecSetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasGather() bool",
+      "fields": {
+        "c": "go:HasGather"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasGetErrorName() bool",
+      "fields": {
+        "c": "go:HasGetErrorName"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasGetErrorString() bool",
+      "fields": {
+        "c": "go:HasGetErrorString"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasGetPointerMode() bool",
+      "fields": {
+        "c": "go:HasGetPointerMode"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasGetProperty() bool",
+      "fields": {
+        "c": "go:HasGetProperty"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasGetStream() bool",
+      "fields": {
+        "c": "go:HasGetStream"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasGetVersion() bool",
+      "fields": {
+        "c": "go:HasGetVersion"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasLoggerForceDisable() bool",
+      "fields": {
+        "c": "go:HasLoggerForceDisable"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasLoggerOpenFile() bool",
+      "fields": {
+        "c": "go:HasLoggerOpenFile"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasLoggerSetCallback() bool",
+      "fields": {
+        "c": "go:HasLoggerSetCallback"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasLoggerSetFile() bool",
+      "fields": {
+        "c": "go:HasLoggerSetFile"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasLoggerSetLevel() bool",
+      "fields": {
+        "c": "go:HasLoggerSetLevel"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasLoggerSetMask() bool",
+      "fields": {
+        "c": "go:HasLoggerSetMask"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSDDMM() bool",
+      "fields": {
+        "c": "go:HasSDDMM"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSDDMMBufferSize() bool",
+      "fields": {
+        "c": "go:HasSDDMMBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSDDMMPreprocess() bool",
+      "fields": {
+        "c": "go:HasSDDMMPreprocess"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasScatter() bool",
+      "fields": {
+        "c": "go:HasScatter"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSetPointerMode() bool",
+      "fields": {
+        "c": "go:HasSetPointerMode"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSetStream() bool",
+      "fields": {
+        "c": "go:HasSetStream"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMCompute() bool",
+      "fields": {
+        "c": "go:HasSpGEMMCompute"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMCopy() bool",
+      "fields": {
+        "c": "go:HasSpGEMMCopy"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMCreateDescr() bool",
+      "fields": {
+        "c": "go:HasSpGEMMCreateDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMDestroyDescr() bool",
+      "fields": {
+        "c": "go:HasSpGEMMDestroyDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMEstimateMemory() bool",
+      "fields": {
+        "c": "go:HasSpGEMMEstimateMemory"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMGetNumProducts() bool",
+      "fields": {
+        "c": "go:HasSpGEMMGetNumProducts"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMWorkEstimation() bool",
+      "fields": {
+        "c": "go:HasSpGEMMWorkEstimation"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMreuseCompute() bool",
+      "fields": {
+        "c": "go:HasSpGEMMreuseCompute"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMreuseCopy() bool",
+      "fields": {
+        "c": "go:HasSpGEMMreuseCopy"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMreuseNnz() bool",
+      "fields": {
+        "c": "go:HasSpGEMMreuseNnz"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpGEMMreuseWorkEstimation() bool",
+      "fields": {
+        "c": "go:HasSpGEMMreuseWorkEstimation"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMM() bool",
+      "fields": {
+        "c": "go:HasSpMM"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMMBufferSize() bool",
+      "fields": {
+        "c": "go:HasSpMMBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMMPreprocess() bool",
+      "fields": {
+        "c": "go:HasSpMMPreprocess"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMV() bool",
+      "fields": {
+        "c": "go:HasSpMV"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVBufferSize() bool",
+      "fields": {
+        "c": "go:HasSpMVBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOp() bool",
+      "fields": {
+        "c": "go:HasSpMVOp"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpBufferSize() bool",
+      "fields": {
+        "c": "go:HasSpMVOpBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpBufferSizeWithAlgorithm() bool",
+      "fields": {
+        "c": "cusparseSpMVOp_bufferSize",
+        "has": "HasSpMVOpBufferSizeWithAlgorithm",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpCreateDescr() bool",
+      "fields": {
+        "c": "go:HasSpMVOpCreateDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpCreateDescrWithAlgorithm() bool",
+      "fields": {
+        "c": "cusparseSpMVOp_createDescr",
+        "has": "HasSpMVOpCreateDescrWithAlgorithm",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpCreatePlan() bool",
+      "fields": {
+        "c": "go:HasSpMVOpCreatePlan"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpDestroyDescr() bool",
+      "fields": {
+        "c": "go:HasSpMVOpDestroyDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpDestroyPlan() bool",
+      "fields": {
+        "c": "go:HasSpMVOpDestroyPlan"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVOpSetGlobalUserData() bool",
+      "fields": {
+        "c": "go:HasSpMVOpSetGlobalUserData"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMVPreprocess() bool",
+      "fields": {
+        "c": "go:HasSpMVPreprocess"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatGetAttribute() bool",
+      "fields": {
+        "c": "go:HasSpMatGetAttribute"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatGetFormat() bool",
+      "fields": {
+        "c": "go:HasSpMatGetFormat"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatGetIndexBase() bool",
+      "fields": {
+        "c": "go:HasSpMatGetIndexBase"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatGetSize() bool",
+      "fields": {
+        "c": "go:HasSpMatGetSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatGetStridedBatch() bool",
+      "fields": {
+        "c": "go:HasSpMatGetStridedBatch"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatGetValues() bool",
+      "fields": {
+        "c": "go:HasSpMatGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatSetAttribute() bool",
+      "fields": {
+        "c": "go:HasSpMatSetAttribute"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpMatSetValues() bool",
+      "fields": {
+        "c": "go:HasSpMatSetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSMAnalysis() bool",
+      "fields": {
+        "c": "go:HasSpSMAnalysis"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSMBufferSize() bool",
+      "fields": {
+        "c": "go:HasSpSMBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSMCreateDescr() bool",
+      "fields": {
+        "c": "go:HasSpSMCreateDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSMDestroyDescr() bool",
+      "fields": {
+        "c": "go:HasSpSMDestroyDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSMSolve() bool",
+      "fields": {
+        "c": "go:HasSpSMSolve"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSMUpdateMatrix() bool",
+      "fields": {
+        "c": "go:HasSpSMUpdateMatrix"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSVAnalysis() bool",
+      "fields": {
+        "c": "go:HasSpSVAnalysis"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSVBufferSize() bool",
+      "fields": {
+        "c": "go:HasSpSVBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSVCreateDescr() bool",
+      "fields": {
+        "c": "go:HasSpSVCreateDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSVDestroyDescr() bool",
+      "fields": {
+        "c": "go:HasSpSVDestroyDescr"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSVSolve() bool",
+      "fields": {
+        "c": "go:HasSpSVSolve"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpSVUpdateMatrix() bool",
+      "fields": {
+        "c": "go:HasSpSVUpdateMatrix"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpVecGet() bool",
+      "fields": {
+        "c": "go:HasSpVecGet"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpVecGetIndexBase() bool",
+      "fields": {
+        "c": "go:HasSpVecGetIndexBase"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpVecGetValues() bool",
+      "fields": {
+        "c": "go:HasSpVecGetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSpVecSetValues() bool",
+      "fields": {
+        "c": "go:HasSpVecSetValues"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSparseToDense() bool",
+      "fields": {
+        "c": "go:HasSparseToDense"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func HasSparseToDenseBufferSize() bool",
+      "fields": {
+        "c": "go:HasSparseToDenseBufferSize"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Int32Scalar(x int32) Scalar",
+      "fields": {
+        "c": "go:Int32Scalar"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Load(path string) error",
+      "fields": {
+        "c": "go:Load"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Loaded() bool",
+      "fields": {
+        "c": "go:Loaded"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func LoggerForceDisable() error",
+      "fields": {
+        "c": "cusparseLoggerForceDisable",
+        "has": "HasLoggerForceDisable",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func LoggerOpenFile(logFile *byte) error",
+      "fields": {
+        "c": "cusparseLoggerOpenFile",
+        "has": "HasLoggerOpenFile",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func LoggerSetCallback(callback LoggerCallback) error",
+      "fields": {
+        "c": "cusparseLoggerSetCallback",
+        "has": "HasLoggerSetCallback",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func LoggerSetFile(file *FILE) error",
+      "fields": {
+        "c": "cusparseLoggerSetFile",
+        "has": "HasLoggerSetFile",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func LoggerSetLevel(level int32) error",
+      "fields": {
+        "c": "cusparseLoggerSetLevel",
+        "has": "HasLoggerSetLevel",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func LoggerSetMask(mask int32) error",
+      "fields": {
+        "c": "cusparseLoggerSetMask",
+        "has": "HasLoggerSetMask",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func Path() string",
+      "fields": {
+        "c": "go:Path"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func SpGEMMCreateDescr() (SpGEMMDescr, error)",
+      "fields": {
+        "c": "cusparseSpGEMM_createDescr",
+        "has": "HasSpGEMMCreateDescr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func SpSMCreateDescr() (SpSMDescr, error)",
+      "fields": {
+        "c": "cusparseSpSM_createDescr",
+        "has": "HasSpSMCreateDescr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, func SpSVCreateDescr() (SpSVDescr, error)",
+      "fields": {
+        "c": "cusparseSpSV_createDescr",
+        "has": "HasSpSVCreateDescr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*CallError) Error() string",
+      "fields": {
+        "c": "go:CallError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*CallError) Unwrap() error",
+      "fields": {
+        "c": "go:CallError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*ConstDnMatDescr) Close() error",
+      "fields": {
+        "c": "cusparseDestroyDnMat",
+        "has": "HasDestroyDnMat",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*ConstDnVecDescr) Close() error",
+      "fields": {
+        "c": "cusparseDestroyDnVec",
+        "has": "HasDestroyDnVec",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*ConstSpMatDescr) Close() error",
+      "fields": {
+        "c": "cusparseDestroySpMat",
+        "has": "HasDestroySpMat",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*ConstSpVecDescr) Close() error",
+      "fields": {
+        "c": "cusparseDestroySpVec",
+        "has": "HasDestroySpVec",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*Handle) Close() error",
+      "fields": {
+        "c": "cusparseDestroy",
+        "has": "HasDestroy",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*LibraryConflictError) Error() string",
+      "fields": {
+        "c": "go:LibraryConflictError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*LibraryError) Error() string",
+      "fields": {
+        "c": "go:LibraryError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*LibraryError) Unwrap() []error",
+      "fields": {
+        "c": "go:LibraryError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*ScalarError) Error() string",
+      "fields": {
+        "c": "go:ScalarError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*SymbolError) Error() string",
+      "fields": {
+        "c": "go:SymbolError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*SymbolError) Unwrap() error",
+      "fields": {
+        "c": "go:SymbolError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (*VersionMismatchError) Error() string",
+      "fields": {
+        "c": "go:VersionMismatchError.Error"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Action) String() string",
+      "fields": {
+        "c": "go:Action.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ApiParam) String() string",
+      "fields": {
+        "c": "go:ApiParam.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ColorAlg) String() string",
+      "fields": {
+        "c": "go:ColorAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstDnMatDescr) DnMatGet(rows *int64, cols *int64, ld *int64, values *uintptr, type_ *DataType, order *Order) error",
+      "fields": {
+        "c": "cusparseConstDnMatGet",
+        "has": "HasConstDnMatGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstDnMatDescr) DnMatGetStridedBatch() (batchCount int32, batchStride int64, err error)",
+      "fields": {
+        "c": "cusparseDnMatGetStridedBatch",
+        "has": "HasDnMatGetStridedBatch",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstDnMatDescr) DnMatGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseConstDnMatGetValues",
+        "has": "HasConstDnMatGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstDnVecDescr) DnVecGet(size *int64, values *uintptr, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseConstDnVecGet",
+        "has": "HasConstDnVecGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstDnVecDescr) DnVecGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseConstDnVecGetValues",
+        "has": "HasConstDnVecGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) BlockedEllGet(rows *int64, cols *int64, ellBlockSize *int64, ellCols *int64, ellColInd *uintptr, ellValue *uintptr, ellIdxType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseConstBlockedEllGet",
+        "has": "HasConstBlockedEllGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) CooGet(rows *int64, cols *int64, nnz *int64, cooRowInd *uintptr, cooColInd *uintptr, cooValues *uintptr, idxType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseConstCooGet",
+        "has": "HasConstCooGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) CscGet(rows *int64, cols *int64, nnz *int64, cscColOffsets *uintptr, cscRowInd *uintptr, cscValues *uintptr, cscColOffsetsType *IndexType, cscRowIndType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseConstCscGet",
+        "has": "HasConstCscGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) CsrGet(rows *int64, cols *int64, nnz *int64, csrRowOffsets *uintptr, csrColInd *uintptr, csrValues *uintptr, csrRowOffsetsType *IndexType, csrColIndType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseConstCsrGet",
+        "has": "HasConstCsrGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) SpMatGetAttribute(attribute SpMatAttribute, data unsafe.Pointer, dataSize uint) error",
+      "fields": {
+        "c": "cusparseSpMatGetAttribute",
+        "has": "HasSpMatGetAttribute",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) SpMatGetFormat() (Format, error)",
+      "fields": {
+        "c": "cusparseSpMatGetFormat",
+        "has": "HasSpMatGetFormat",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) SpMatGetIndexBase() (IndexBase, error)",
+      "fields": {
+        "c": "cusparseSpMatGetIndexBase",
+        "has": "HasSpMatGetIndexBase",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) SpMatGetSize() (rows int64, cols int64, nnz int64, err error)",
+      "fields": {
+        "c": "cusparseSpMatGetSize",
+        "has": "HasSpMatGetSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) SpMatGetStridedBatch() (int32, error)",
+      "fields": {
+        "c": "cusparseSpMatGetStridedBatch",
+        "has": "HasSpMatGetStridedBatch",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpMatDescr) SpMatGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseConstSpMatGetValues",
+        "has": "HasConstSpMatGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpVecDescr) SpVecGet(size *int64, nnz *int64, indices *uintptr, values *uintptr, idxType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseConstSpVecGet",
+        "has": "HasConstSpVecGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpVecDescr) SpVecGetIndexBase() (IndexBase, error)",
+      "fields": {
+        "c": "cusparseSpVecGetIndexBase",
+        "has": "HasSpVecGetIndexBase",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (ConstSpVecDescr) SpVecGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseConstSpVecGetValues",
+        "has": "HasConstSpVecGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Csr2CscAlg) String() string",
+      "fields": {
+        "c": "go:Csr2CscAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DenseToSparseAlg) String() string",
+      "fields": {
+        "c": "go:DenseToSparseAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DiagType) String() string",
+      "fields": {
+        "c": "go:DiagType.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Direction) String() string",
+      "fields": {
+        "c": "go:Direction.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DnMatDescr) MatGet(rows *int64, cols *int64, ld *int64, values *uintptr, type_ *DataType, order *Order) error",
+      "fields": {
+        "c": "cusparseDnMatGet",
+        "has": "HasDnMatGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DnMatDescr) MatGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseDnMatGetValues",
+        "has": "HasDnMatGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DnMatDescr) MatSetStridedBatch(batchCount int32, batchStride int64) error",
+      "fields": {
+        "c": "cusparseDnMatSetStridedBatch",
+        "has": "HasDnMatSetStridedBatch",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DnMatDescr) MatSetValues(values driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseDnMatSetValues",
+        "has": "HasDnMatSetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DnVecDescr) VecGet(size *int64, values *uintptr, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseDnVecGet",
+        "has": "HasDnVecGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DnVecDescr) VecGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseDnVecGetValues",
+        "has": "HasDnVecGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (DnVecDescr) VecSetValues(values driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseDnVecSetValues",
+        "has": "HasDnVecSetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (FillMode) String() string",
+      "fields": {
+        "c": "go:FillMode.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Format) String() string",
+      "fields": {
+        "c": "go:Format.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) DenseToSparseAnalysis(matA ConstDnMatDescr, matB SpMatDescr, alg DenseToSparseAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseDenseToSparse_analysis",
+        "has": "HasDenseToSparseAnalysis",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) DenseToSparseBufferSize(matA ConstDnMatDescr, matB SpMatDescr, alg DenseToSparseAlg) (uint, error)",
+      "fields": {
+        "c": "cusparseDenseToSparse_bufferSize",
+        "has": "HasDenseToSparseBufferSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) DenseToSparseConvert(matA ConstDnMatDescr, matB SpMatDescr, alg DenseToSparseAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseDenseToSparse_convert",
+        "has": "HasDenseToSparseConvert",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) Gather(vecY ConstDnVecDescr, vecX SpVecDescr) error",
+      "fields": {
+        "c": "cusparseGather",
+        "has": "HasGather",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) PointerMode() (PointerMode, error)",
+      "fields": {
+        "c": "cusparseGetPointerMode",
+        "has": "HasGetPointerMode",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SDDMM(opA Operation, opB Operation, alpha Scalar, matA ConstDnMatDescr, matB ConstDnMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SDDMMAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSDDMM",
+        "has": "HasSDDMM",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SDDMMBufferSize(opA Operation, opB Operation, alpha Scalar, matA ConstDnMatDescr, matB ConstDnMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SDDMMAlg) (uint, error)",
+      "fields": {
+        "c": "cusparseSDDMM_bufferSize",
+        "has": "HasSDDMMBufferSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SDDMMPreprocess(opA Operation, opB Operation, alpha Scalar, matA ConstDnMatDescr, matB ConstDnMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SDDMMAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSDDMM_preprocess",
+        "has": "HasSDDMMPreprocess",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) Scatter(vecX ConstSpVecDescr, vecY DnVecDescr) error",
+      "fields": {
+        "c": "cusparseScatter",
+        "has": "HasScatter",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SetPointerMode(mode PointerMode) error",
+      "fields": {
+        "c": "cusparseSetPointerMode",
+        "has": "HasSetPointerMode",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SetStream(streamId driver.Stream) error",
+      "fields": {
+        "c": "cusparseSetStream",
+        "has": "HasSetStream",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMCompute(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstSpMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize2 *uint, externalBuffer2 driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpGEMM_compute",
+        "has": "HasSpGEMMCompute",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMCopy(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstSpMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SpGEMMAlg, spgemmDescr SpGEMMDescr) error",
+      "fields": {
+        "c": "cusparseSpGEMM_copy",
+        "has": "HasSpGEMMCopy",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMEstimateMemory(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstSpMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, chunkFraction float32, bufferSize3 *uint, externalBuffer3 driver.DevicePtr, bufferSize2 *uint) error",
+      "fields": {
+        "c": "cusparseSpGEMM_estimateMemory",
+        "has": "HasSpGEMMEstimateMemory",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMWorkEstimation(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstSpMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize1 *uint, externalBuffer1 driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpGEMM_workEstimation",
+        "has": "HasSpGEMMWorkEstimation",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMreuseCompute(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstSpMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SpGEMMAlg, spgemmDescr SpGEMMDescr) error",
+      "fields": {
+        "c": "cusparseSpGEMMreuse_compute",
+        "deprecated": "unknown",
+        "has": "HasSpGEMMreuseCompute",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMreuseCopy(opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize5 *uint, externalBuffer5 driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpGEMMreuse_copy",
+        "deprecated": "unknown",
+        "has": "HasSpGEMMreuseCopy",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMreuseNnz(opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize2 *uint, externalBuffer2 driver.DevicePtr, bufferSize3 *uint, externalBuffer3 driver.DevicePtr, bufferSize4 *uint, externalBuffer4 driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpGEMMreuse_nnz",
+        "deprecated": "unknown",
+        "has": "HasSpGEMMreuseNnz",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpGEMMreuseWorkEstimation(opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize1 *uint, externalBuffer1 driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpGEMMreuse_workEstimation",
+        "deprecated": "unknown",
+        "has": "HasSpGEMMreuseWorkEstimation",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMM(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstDnMatDescr, beta Scalar, matC DnMatDescr, computeType DataType, alg SpMMAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpMM",
+        "has": "HasSpMM",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMMBufferSize(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstDnMatDescr, beta Scalar, matC DnMatDescr, computeType DataType, alg SpMMAlg) (uint, error)",
+      "fields": {
+        "c": "cusparseSpMM_bufferSize",
+        "has": "HasSpMMBufferSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMMPreprocess(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstDnMatDescr, beta Scalar, matC DnMatDescr, computeType DataType, alg SpMMAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpMM_preprocess",
+        "has": "HasSpMMPreprocess",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMV(opA Operation, alpha Scalar, matA ConstSpMatDescr, vecX ConstDnVecDescr, beta Scalar, vecY DnVecDescr, computeType DataType, alg SpMVAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpMV",
+        "has": "HasSpMV",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVBufferSize(opA Operation, alpha Scalar, matA ConstSpMatDescr, vecX ConstDnVecDescr, beta Scalar, vecY DnVecDescr, computeType DataType, alg SpMVAlg) (uint, error)",
+      "fields": {
+        "c": "cusparseSpMV_bufferSize",
+        "has": "HasSpMVBufferSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVOp(plan SpMVOpPlan, alpha Scalar, beta Scalar, vecX ConstDnVecDescr, vecY ConstDnVecDescr, vecZ DnVecDescr) error",
+      "fields": {
+        "c": "cusparseSpMVOp",
+        "has": "HasSpMVOp",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVOpBufferSize(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType) (uint, error)",
+      "fields": {
+        "c": "cusparseSpMVOp_bufferSize",
+        "has": "HasSpMVOpBufferSize",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVOpBufferSizeWithAlgorithm(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType, alg SpMVOpAlg) (uint, error)",
+      "fields": {
+        "c": "cusparseSpMVOp_bufferSize",
+        "has": "HasSpMVOpBufferSizeWithAlgorithm",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVOpCreateDescr(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType, buffer driver.DevicePtr) (SpMVOpDescr, error)",
+      "fields": {
+        "c": "cusparseSpMVOp_createDescr",
+        "has": "HasSpMVOpCreateDescr",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVOpCreateDescrWithAlgorithm(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType, alg SpMVOpAlg, buffer driver.DevicePtr) (SpMVOpDescr, error)",
+      "fields": {
+        "c": "cusparseSpMVOp_createDescr",
+        "has": "HasSpMVOpCreateDescrWithAlgorithm",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVOpCreatePlan(desc SpMVOpDescr, code uintptr, codeSize uint) (SpMVOpPlan, error)",
+      "fields": {
+        "c": "cusparseSpMVOp_createPlan",
+        "has": "HasSpMVOpCreatePlan",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVOpSetGlobalUserData(plan SpMVOpPlan, globalDataName *byte, inputData uintptr, dataSize uint) error",
+      "fields": {
+        "c": "cusparseSpMVOp_setGlobalUserData",
+        "has": "HasSpMVOpSetGlobalUserData",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpMVPreprocess(opA Operation, alpha Scalar, matA ConstSpMatDescr, vecX ConstDnVecDescr, beta Scalar, vecY DnVecDescr, computeType DataType, alg SpMVAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpMV_preprocess",
+        "has": "HasSpMVPreprocess",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSMAnalysis(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstDnMatDescr, matC DnMatDescr, computeType DataType, alg SpSMAlg, spsmDescr SpSMDescr, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpSM_analysis",
+        "has": "HasSpSMAnalysis",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSMBufferSize(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstDnMatDescr, matC DnMatDescr, computeType DataType, alg SpSMAlg, spsmDescr SpSMDescr) (uint, error)",
+      "fields": {
+        "c": "cusparseSpSM_bufferSize",
+        "has": "HasSpSMBufferSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSMSolve(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstDnMatDescr, matC DnMatDescr, computeType DataType, alg SpSMAlg, spsmDescr SpSMDescr) error",
+      "fields": {
+        "c": "cusparseSpSM_solve",
+        "has": "HasSpSMSolve",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSMUpdateMatrix(spsmDescr SpSMDescr, newValues driver.DevicePtr, updatePart SpSMUpdate) error",
+      "fields": {
+        "c": "cusparseSpSM_updateMatrix",
+        "has": "HasSpSMUpdateMatrix",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSVAnalysis(opA Operation, alpha Scalar, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, computeType DataType, alg SpSVAlg, spsvDescr SpSVDescr, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpSV_analysis",
+        "has": "HasSpSVAnalysis",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSVBufferSize(opA Operation, alpha Scalar, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, computeType DataType, alg SpSVAlg, spsvDescr SpSVDescr) (uint, error)",
+      "fields": {
+        "c": "cusparseSpSV_bufferSize",
+        "has": "HasSpSVBufferSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSVSolve(opA Operation, alpha Scalar, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, computeType DataType, alg SpSVAlg, spsvDescr SpSVDescr) error",
+      "fields": {
+        "c": "cusparseSpSV_solve",
+        "has": "HasSpSVSolve",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SpSVUpdateMatrix(spsvDescr SpSVDescr, newValues driver.DevicePtr, updatePart SpSVUpdate) error",
+      "fields": {
+        "c": "cusparseSpSV_updateMatrix",
+        "has": "HasSpSVUpdateMatrix",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SparseToDense(matA ConstSpMatDescr, matB DnMatDescr, alg SparseToDenseAlg, externalBuffer driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSparseToDense",
+        "has": "HasSparseToDense",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) SparseToDenseBufferSize(matA ConstSpMatDescr, matB DnMatDescr, alg SparseToDenseAlg) (uint, error)",
+      "fields": {
+        "c": "cusparseSparseToDense_bufferSize",
+        "has": "HasSparseToDenseBufferSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) Stream() (driver.Stream, error)",
+      "fields": {
+        "c": "cusparseGetStream",
+        "has": "HasGetStream",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Handle) Version() (int32, error)",
+      "fields": {
+        "c": "cusparseGetVersion",
+        "has": "HasGetVersion",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (IndexBase) String() string",
+      "fields": {
+        "c": "go:IndexBase.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (IndexType) String() string",
+      "fields": {
+        "c": "go:IndexType.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (MatrixType) String() string",
+      "fields": {
+        "c": "go:MatrixType.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Operation) String() string",
+      "fields": {
+        "c": "go:Operation.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Order) String() string",
+      "fields": {
+        "c": "go:Order.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (PointerMode) String() string",
+      "fields": {
+        "c": "go:PointerMode.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Result) Code() int32",
+      "fields": {
+        "c": "go:Result.Code"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Result) Error() string",
+      "fields": {
+        "c": "go:Result.Error"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (Result) String() string",
+      "fields": {
+        "c": "go:Result.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SDDMMAlg) String() string",
+      "fields": {
+        "c": "go:SDDMMAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SolvePolicy) String() string",
+      "fields": {
+        "c": "go:SolvePolicy.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpGEAMAlg) String() string",
+      "fields": {
+        "c": "go:SpGEAMAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpGEMMAlg) String() string",
+      "fields": {
+        "c": "go:SpGEMMAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpGEMMDescr) GEMMDestroyDescr() error",
+      "fields": {
+        "c": "cusparseSpGEMM_destroyDescr",
+        "has": "HasSpGEMMDestroyDescr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpGEMMDescr) GEMMGetNumProducts(numProds *int64) error",
+      "fields": {
+        "c": "cusparseSpGEMM_getNumProducts",
+        "has": "HasSpGEMMGetNumProducts",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMMAlg) String() string",
+      "fields": {
+        "c": "go:SpMMAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMMOpAlg) String() string",
+      "fields": {
+        "c": "go:SpMMOpAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMVAlg) String() string",
+      "fields": {
+        "c": "go:SpMVAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMVOpAlg) String() string",
+      "fields": {
+        "c": "go:SpMVOpAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMVOpDescr) MVOpDestroyDescr() error",
+      "fields": {
+        "c": "cusparseSpMVOp_destroyDescr",
+        "has": "HasSpMVOpDestroyDescr",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMVOpPlan) MVOpDestroyPlan() error",
+      "fields": {
+        "c": "cusparseSpMVOp_destroyPlan",
+        "has": "HasSpMVOpDestroyPlan",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatAttribute) String() string",
+      "fields": {
+        "c": "go:SpMatAttribute.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatConvertAlg) String() string",
+      "fields": {
+        "c": "go:SpMatConvertAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) BlockedEllGet(rows *int64, cols *int64, ellBlockSize *int64, ellCols *int64, ellColInd *uintptr, ellValue *uintptr, ellIdxType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseBlockedEllGet",
+        "has": "HasBlockedEllGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) BsrSetStridedBatch(batchCount int32, offsetsBatchStride int64, columnsBatchStride int64, valuesBatchStride int64) error",
+      "fields": {
+        "c": "cusparseBsrSetStridedBatch",
+        "has": "HasBsrSetStridedBatch",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CooGet(rows *int64, cols *int64, nnz *int64, cooRowInd *uintptr, cooColInd *uintptr, cooValues *uintptr, idxType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseCooGet",
+        "has": "HasCooGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CooSetPointers(cooRows driver.DevicePtr, cooColumns driver.DevicePtr, cooValues driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseCooSetPointers",
+        "has": "HasCooSetPointers",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CooSetStridedBatch(batchCount int32, batchStride int64) error",
+      "fields": {
+        "c": "cusparseCooSetStridedBatch",
+        "has": "HasCooSetStridedBatch",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CscGet(rows *int64, cols *int64, nnz *int64, cscColOffsets *uintptr, cscRowInd *uintptr, cscValues *uintptr, cscColOffsetsType *IndexType, cscRowIndType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseCscGet",
+        "has": "HasCscGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CscSetPointers(cscColOffsets driver.DevicePtr, cscRowInd driver.DevicePtr, cscValues driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseCscSetPointers",
+        "has": "HasCscSetPointers",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CsrGet(rows *int64, cols *int64, nnz *int64, csrRowOffsets *uintptr, csrColInd *uintptr, csrValues *uintptr, csrRowOffsetsType *IndexType, csrColIndType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseCsrGet",
+        "has": "HasCsrGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CsrSetPointers(csrRowOffsets driver.DevicePtr, csrColInd driver.DevicePtr, csrValues driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseCsrSetPointers",
+        "has": "HasCsrSetPointers",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) CsrSetStridedBatch(batchCount int32, offsetsBatchStride int64, columnsValuesBatchStride int64) error",
+      "fields": {
+        "c": "cusparseCsrSetStridedBatch",
+        "has": "HasCsrSetStridedBatch",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) MatGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseSpMatGetValues",
+        "has": "HasSpMatGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) MatSetAttribute(attribute SpMatAttribute, data unsafe.Pointer, dataSize uint) error",
+      "fields": {
+        "c": "cusparseSpMatSetAttribute",
+        "has": "HasSpMatSetAttribute",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatDescr) MatSetValues(values driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpMatSetValues",
+        "has": "HasSpMatSetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpMatStorage) String() string",
+      "fields": {
+        "c": "go:SpMatStorage.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpSMAlg) String() string",
+      "fields": {
+        "c": "go:SpSMAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpSMDescr) SMDestroyDescr() error",
+      "fields": {
+        "c": "cusparseSpSM_destroyDescr",
+        "has": "HasSpSMDestroyDescr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpSMUpdate) String() string",
+      "fields": {
+        "c": "go:SpSMUpdate.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpSVAlg) String() string",
+      "fields": {
+        "c": "go:SpSVAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpSVDescr) SVDestroyDescr() error",
+      "fields": {
+        "c": "cusparseSpSV_destroyDescr",
+        "has": "HasSpSVDestroyDescr",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpSVUpdate) String() string",
+      "fields": {
+        "c": "go:SpSVUpdate.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpVecDescr) VecGet(size *int64, nnz *int64, indices *uintptr, values *uintptr, idxType *IndexType, idxBase *IndexBase, valueType *DataType) error",
+      "fields": {
+        "c": "cusparseSpVecGet",
+        "has": "HasSpVecGet",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpVecDescr) VecGetValues(values *uintptr) error",
+      "fields": {
+        "c": "cusparseSpVecGetValues",
+        "has": "HasSpVecGetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SpVecDescr) VecSetValues(values driver.DevicePtr) error",
+      "fields": {
+        "c": "cusparseSpVecSetValues",
+        "has": "HasSpVecSetValues",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SparseToDenseAlg) String() string",
+      "fields": {
+        "c": "go:SparseToDenseAlg.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, method (SymmetryType) String() string",
+      "fields": {
+        "c": "go:SymmetryType.String"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Action int32",
+      "fields": {
+        "c": "cusparseAction_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ApiParam int32",
+      "fields": {
+        "c": "cusparseApiParam_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type BindFailure struct",
+      "fields": {
+        "c": "go:BindFailure"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type BindFailure struct, Err error",
+      "fields": {
+        "c": "go:BindFailure.Err"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type BindFailure struct, Symbol string",
+      "fields": {
+        "c": "go:BindFailure.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Bsric02Info uintptr",
+      "fields": {
+        "c": "bsric02Info_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Bsrilu02Info uintptr",
+      "fields": {
+        "c": "bsrilu02Info_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Bsrsm2Info uintptr",
+      "fields": {
+        "c": "bsrsm2Info_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Bsrsv2Info uintptr",
+      "fields": {
+        "c": "bsrsv2Info_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type CallError struct",
+      "fields": {
+        "c": "go:CallError"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type CallError struct, Func string",
+      "fields": {
+        "c": "go:CallError.Func"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type CallError struct, Result Result",
+      "fields": {
+        "c": "go:CallError.Result"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ColorAlg int32",
+      "fields": {
+        "c": "cusparseColorAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ColorInfo uintptr",
+      "fields": {
+        "c": "cusparseColorInfo_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ConstDnMatDescr uintptr",
+      "fields": {
+        "c": "cusparseConstDnMatDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ConstDnVecDescr uintptr",
+      "fields": {
+        "c": "cusparseConstDnVecDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ConstSpMatDescr uintptr",
+      "fields": {
+        "c": "cusparseConstSpMatDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ConstSpVecDescr uintptr",
+      "fields": {
+        "c": "cusparseConstSpVecDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Csr2CscAlg int32",
+      "fields": {
+        "c": "cusparseCsr2CscAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Csric02Info uintptr",
+      "fields": {
+        "c": "csric02Info_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Csrilu02Info uintptr",
+      "fields": {
+        "c": "csrilu02Info_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Csru2csrInfo uintptr",
+      "fields": {
+        "c": "csru2csrInfo_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type DataType int32",
+      "fields": {
+        "c": "cudaDataType_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type DenseToSparseAlg int32",
+      "fields": {
+        "c": "cusparseDenseToSparseAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type DiagType int32",
+      "fields": {
+        "c": "cusparseDiagType_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Direction int32",
+      "fields": {
+        "c": "cusparseDirection_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type DnMatDescr uintptr",
+      "fields": {
+        "c": "cusparseDnMatDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type DnVecDescr uintptr",
+      "fields": {
+        "c": "cusparseDnVecDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type FILE uintptr",
+      "fields": {
+        "c": "go:FILE"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type FillMode int32",
+      "fields": {
+        "c": "cusparseFillMode_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Format int32",
+      "fields": {
+        "c": "cusparseFormat_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Handle uintptr",
+      "fields": {
+        "c": "cusparseHandle_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type IndexBase int32",
+      "fields": {
+        "c": "cusparseIndexBase_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type IndexType int32",
+      "fields": {
+        "c": "cusparseIndexType_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryAttempt struct",
+      "fields": {
+        "c": "go:LibraryAttempt"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryAttempt struct, Err error",
+      "fields": {
+        "c": "go:LibraryAttempt.Err"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryAttempt struct, Name string",
+      "fields": {
+        "c": "go:LibraryAttempt.Name"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryConflictError struct",
+      "fields": {
+        "c": "go:LibraryConflictError"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryConflictError struct, Implicit bool",
+      "fields": {
+        "c": "go:LibraryConflictError.Implicit"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryConflictError struct, Loaded string",
+      "fields": {
+        "c": "go:LibraryConflictError.Loaded"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryConflictError struct, Requested string",
+      "fields": {
+        "c": "go:LibraryConflictError.Requested"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryError struct",
+      "fields": {
+        "c": "go:LibraryError"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryError struct, Attempts []LibraryAttempt",
+      "fields": {
+        "c": "go:LibraryError.Attempts"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryError struct, Env string",
+      "fields": {
+        "c": "go:LibraryError.Env"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryError struct, Hint string",
+      "fields": {
+        "c": "go:LibraryError.Hint"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryError struct, Library string",
+      "fields": {
+        "c": "go:LibraryError.Library"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryError struct, Path string",
+      "fields": {
+        "c": "go:LibraryError.Path"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LibraryPropertyType int32",
+      "fields": {
+        "c": "libraryPropertyType_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type LoggerCallback uintptr",
+      "fields": {
+        "c": "go:LoggerCallback"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type MatDescr uintptr",
+      "fields": {
+        "c": "cusparseMatDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type MatrixType int32",
+      "fields": {
+        "c": "cusparseMatrixType_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Operation int32",
+      "fields": {
+        "c": "cusparseOperation_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Order int32",
+      "fields": {
+        "c": "cusparseOrder_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type PointerMode int32",
+      "fields": {
+        "c": "cusparsePointerMode_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type PruneInfo uintptr",
+      "fields": {
+        "c": "pruneInfo_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Result int32",
+      "fields": {
+        "c": "cusparseStatus_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SDDMMAlg int32",
+      "fields": {
+        "c": "cusparseSDDMMAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type Scalar struct",
+      "fields": {
+        "c": "go:Scalar"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ScalarError struct",
+      "fields": {
+        "c": "go:ScalarError"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ScalarError struct, Func string",
+      "fields": {
+        "c": "go:ScalarError.Func"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ScalarError struct, Kind string",
+      "fields": {
+        "c": "go:ScalarError.Kind"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ScalarError struct, Param string",
+      "fields": {
+        "c": "go:ScalarError.Param"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type ScalarError struct, Want string",
+      "fields": {
+        "c": "go:ScalarError.Want"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SolvePolicy int32",
+      "fields": {
+        "c": "cusparseSolvePolicy_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpGEAMAlg int32",
+      "fields": {
+        "c": "cusparseSpGEAMAlg_t",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpGEAMDescr uintptr",
+      "fields": {
+        "c": "cusparseSpGEAMDescr_t",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpGEMMAlg int32",
+      "fields": {
+        "c": "cusparseSpGEMMAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpGEMMDescr uintptr",
+      "fields": {
+        "c": "cusparseSpGEMMDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMMAlg int32",
+      "fields": {
+        "c": "cusparseSpMMAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMMOpAlg int32",
+      "fields": {
+        "c": "cusparseSpMMOpAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMMOpPlan uintptr",
+      "fields": {
+        "c": "cusparseSpMMOpPlan_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMVAlg int32",
+      "fields": {
+        "c": "cusparseSpMVAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMVDescr uintptr",
+      "fields": {
+        "c": "cusparseSpMVDescr_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMVOpAlg int32",
+      "fields": {
+        "c": "cusparseSpMVOpAlg_t",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMVOpDescr uintptr",
+      "fields": {
+        "c": "cusparseSpMVOpDescr_t",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMVOpPlan uintptr",
+      "fields": {
+        "c": "cusparseSpMVOpPlan_t",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatAttribute int32",
+      "fields": {
+        "c": "cusparseSpMatAttribute_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatConvertAlg int32",
+      "fields": {
+        "c": "cusparseSpMatConvertAlg_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatConvertDescr uintptr",
+      "fields": {
+        "c": "cusparseSpMatConvertDescr_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatDescr uintptr",
+      "fields": {
+        "c": "cusparseSpMatDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatPointers struct",
+      "fields": {
+        "c": "cusparseSpMatPointers_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatPointers struct, Data [8]uint64",
+      "fields": {
+        "c": "cusparseSpMatPointers_t.data",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatPointers struct, Format Format",
+      "fields": {
+        "c": "cusparseSpMatPointers_t.format",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatSizes struct",
+      "fields": {
+        "c": "cusparseSpMatSizes_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatSizes struct, Data [8]uint64",
+      "fields": {
+        "c": "cusparseSpMatSizes_t.data",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatSizes struct, Format Format",
+      "fields": {
+        "c": "cusparseSpMatSizes_t.format",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpMatStorage int32",
+      "fields": {
+        "c": "cusparseSpMatStorage_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpSMAlg int32",
+      "fields": {
+        "c": "cusparseSpSMAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpSMDescr uintptr",
+      "fields": {
+        "c": "cusparseSpSMDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpSMUpdate int32",
+      "fields": {
+        "c": "cusparseSpSMUpdate_t",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpSVAlg int32",
+      "fields": {
+        "c": "cusparseSpSVAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpSVDescr uintptr",
+      "fields": {
+        "c": "cusparseSpSVDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpSVUpdate int32",
+      "fields": {
+        "c": "cusparseSpSVUpdate_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SpVecDescr uintptr",
+      "fields": {
+        "c": "cusparseSpVecDescr_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SparseToDenseAlg int32",
+      "fields": {
+        "c": "cusparseSparseToDenseAlg_t",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SymbolError struct",
+      "fields": {
+        "c": "go:SymbolError"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SymbolError struct, Err error",
+      "fields": {
+        "c": "go:SymbolError.Err"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SymbolError struct, Symbol string",
+      "fields": {
+        "c": "go:SymbolError.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type SymmetryType int32",
+      "fields": {
+        "c": "cusparseSymmetryType_t",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type VersionMismatchError struct",
+      "fields": {
+        "c": "go:VersionMismatchError"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type VersionMismatchError struct, Got int",
+      "fields": {
+        "c": "go:VersionMismatchError.Got"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type VersionMismatchError struct, Path string",
+      "fields": {
+        "c": "go:VersionMismatchError.Path"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type VersionMismatchError struct, Raw int",
+      "fields": {
+        "c": "go:VersionMismatchError.Raw"
+      }
+    },
+    {
+      "declaration": "pkg cusparse, type VersionMismatchError struct, Want int",
+      "fields": {
+        "c": "go:VersionMismatchError.Want"
+      }
+    }
+  ]
+}

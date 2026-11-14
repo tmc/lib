@@ -53,6 +53,8 @@ func (d Device) Attribute(attrib DeviceAttribute) (int32, error) {
 //
 // Retrieves the number of fabric cliques that the device is part of.
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetCliqueCount].
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidValue]
@@ -68,6 +70,8 @@ func (d Device) CliqueCount() (uint, error) {
 // CliqueInfo retrieves fabric clique information.
 //
 // Returns the fabric clique information for the cliques that the device is a part of. User must specify the size of the cliqueInfo array in count. The same parameter count will return the actual number of entries updated in the cliqueInfo array.
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetCliqueInfo].
 //
 //   - cliqueInfo: Array to store the fabric clique information
 //   - count: Input: Size of the cliqueInfo array. Output: Number of entries updated in the cliqueInfo array
@@ -110,6 +114,8 @@ func (d Device) DefaultMemPool() (MemoryPool, error) {
 //
 // See also: [DevResourceGenerateDesc]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetDevResource].
+//
 //   - type_: Type of resource to retrieve
 //
 // Errors:
@@ -148,6 +154,8 @@ func (d Device) ExecAffinitySupport(type_ ExecAffinityType) (int32, error) {
 // FabricClusterUuid retrieves the fabric cluster UUID.
 //
 // Retrieves the fabric cluster UUID for the given device.
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetFabricClusterUuid].
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -190,6 +198,8 @@ func (d Device) GraphMemAttribute(attr GraphmemAttribute, value unsafe.Pointer) 
 // Returns [ErrInvalidValue] if *capabilities or *operations is NULL, if count is 0, or if any of *operations is not valid.
 //
 // See also: [Device.Attribute], [Device.P2PAtomicCapabilities], cudaDeviceGeHostAtomicCapabilities
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetHostAtomicCapabilities].
 //
 //   - operations: Requested operations
 //   - count: Count of requested operations and size of capabilities
@@ -300,6 +310,8 @@ func (d Device) NvSciSyncAttributes(nvSciSyncAttrList unsafe.Pointer, flags int3
 //
 // See also: [Device.P2PAttribute], cudaDeviceGetP2PAttribute, cudaDeviceGetP2PAtomicCapabilities
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetP2PAtomicCapabilities].
+//
 //   - operations: Requested operations
 //   - count: Count of requested operations and size of capabilities
 //   - dstDevice: The destination device of the target link
@@ -383,9 +395,9 @@ func (d Device) PCIBusId() (string, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function was deprecated as of CUDA 5.0 and replaced by [Device.Attribute].
-//
 // Wraps cuDeviceGetProperties.
+//
+// Deprecated: Deprecated in CUDA 5.0. This function was deprecated as of CUDA 5.0 and replaced by [Device.Attribute].
 func (d Device) Properties() (Devprop, error) {
 	return deviceGetProperties(d)
 }
@@ -423,9 +435,45 @@ func (d Device) Texture1DLinearMaxWidth(format ArrayFormat, numChannels uint32) 
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Wraps cuDeviceGetUuid, bound as cuDeviceGetUuid_v2.
+// Wraps cuDeviceGetUuid, bound to the first of cuDeviceGetUuid_v2, cuDeviceGetUuid that the library exports.
 func (d Device) Uuid() (Uuid, error) {
 	return deviceGetUuid(d)
+}
+
+// UuidV1 returns an UUID for the device.
+//
+// Returns 16-octets identifying the device dev in the structure pointed by the uuid. If the device is in MIG mode, returns its MIG UUID which uniquely identifies the subscribed MIG compute instance.
+//
+// See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Luid], [DeviceGet], [Device.TotalMem], cudaGetDeviceProperties
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuDeviceGetUuid_v1, bound as cuDeviceGetUuid.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (d Device) UuidV1() (Uuid, error) {
+	return deviceGetUuidV1(d)
+}
+
+// UuidV2 returns an UUID for the device.
+//
+// Returns 16-octets identifying the device dev in the structure pointed by the uuid. If the device is in MIG mode, returns its MIG UUID which uniquely identifies the subscribed MIG compute instance.
+//
+// See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Luid], [DeviceGet], [Device.TotalMem], cudaGetDeviceProperties
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuDeviceGetUuid, bound as cuDeviceGetUuid_v2.
+func (d Device) UuidV2() (Uuid, error) {
+	return deviceGetUuidV2(d)
 }
 
 // GraphMemTrim frees unused memory that was cached on the specified device for use with graphs back to the OS.
@@ -564,6 +612,8 @@ func (d Device) PrimaryCtxSetFlags(flags CtxFlags) error {
 //
 // See also: [Device.UnregisterAsyncNotification]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceRegisterAsyncNotification].
+//
 //   - callbackFunc: The function to register as a callback (see [AsyncCallback])
 //   - userData: A generic pointer to user data. This is passed into the callback function
 //
@@ -638,6 +688,8 @@ func (d Device) TotalMem() (uint, error) {
 //
 // See also: [Device.RegisterAsyncNotification]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceUnregisterAsyncNotification].
+//
 //   - callback: The callback instance to unregister from receiving async notifications
 //
 // Errors:
@@ -660,6 +712,8 @@ func (d Device) UnregisterAsyncNotification(callback AsyncCallbackHandle) error 
 // This call may fail with [ErrInvalidDevice] if the device specified by dev does not belong to the same clique as the other devices previously added to this multicast logical endpoint.
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointAddDevice].
 //
 //   - leId: Logical endpoint id representing a multicast logical endpoint
 //
@@ -687,6 +741,8 @@ func (d Device) LogicalEndpointAdd(leId LogicalEndpointId) error {
 // Note that this call will return [ErrOutOfMemory] if there are insufficient resources required to perform the bind. This call may also return [ErrSystemNotReady] if the necessary system software is not initialized or running. This call may return [ErrIllegalState] if the system configuration is in an illegal state. In such cases, to continue using logical endpoints, verify that the system configuration is in a valid state and all required driver daemons are running properly.
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointBindAddr].
 //
 //   - leId: Logical endpoint to which memory will be associated
 //   - offset: Offset into the logical endpoint space
@@ -722,6 +778,8 @@ func (d Device) LogicalEndpointBindAddr(leId LogicalEndpointId, offset uint64, p
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointBindMem].
+//
 //   - leId: Logical endpoint to which memory will be associated
 //   - offset: Offset into the logical endpoint space
 //   - memHandle: Handle representing a memory allocation
@@ -751,6 +809,8 @@ func (d Device) LogicalEndpointBindMem(leId LogicalEndpointId, offset uint64, me
 // Note: The offset must correspond to a value specified during a bind call. The size must either match the bind call of the offset or be the combined size of multiple bind calls. The size + offset must fully enclose all bindings that are covered.
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointUnbind].
 //
 //   - leId: Logical endpoint id representing a logical endpoint
 //   - offset: Offset into the logical endpoint
@@ -806,6 +866,8 @@ func (d Device) MulticastAdd(mcHandle uint64) error {
 //
 // See also: [MulticastCreate], [Device.MulticastAdd], [MemCreate]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasMulticastBindAddrV2].
+//
 //   - mcHandle: Handle representing a multicast object
 //   - mcOffset: Offset into multicast va range for attachment
 //   - memptr: Virtual address of the memory allocation
@@ -840,6 +902,8 @@ func (d Device) MulticastBindAddrV2(mcHandle uint64, mcOffset uint, memptr Devic
 // This call may return [ErrIllegalState] if the system configuration is in an illegal state. In such cases, to continue using multicast, verify that the system configuration is in a valid state and all required driver daemons are running properly.
 //
 // See also: [MulticastCreate], [Device.MulticastAdd], [MemCreate]
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasMulticastBindMemV2].
 //
 //   - mcHandle: Handle representing a multicast object
 //   - mcOffset: Offset into the multicast object for attachment

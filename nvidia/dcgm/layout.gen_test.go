@@ -1455,6 +1455,93 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(PolicyCallbackResponse{}.GpuId); got != 24 {
 		t.Errorf("offsetof(PolicyCallbackResponse.GpuId) = %d, want 24", got)
 	}
+	if got := unsafe.Sizeof(PolicySpec{}); got != 552 {
+		t.Errorf("sizeof(PolicySpec) = %d, want 552", got)
+	}
+	if got := unsafe.Alignof(PolicySpec{}); got != 8 {
+		t.Errorf("alignof(PolicySpec) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.Version); got != 0 {
+		t.Errorf("offsetof(PolicySpec.Version) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.FieldId); got != 4 {
+		t.Errorf("offsetof(PolicySpec.FieldId) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.Name); got != 6 {
+		t.Errorf("offsetof(PolicySpec.Name) = %d, want 6", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.Threshold); got != 264 {
+		t.Errorf("offsetof(PolicySpec.Threshold) = %d, want 264", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.PolicyOperator); got != 272 {
+		t.Errorf("offsetof(PolicySpec.PolicyOperator) = %d, want 272", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.Entities); got != 276 {
+		t.Errorf("offsetof(PolicySpec.Entities) = %d, want 276", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.EntityCount); got != 532 {
+		t.Errorf("offsetof(PolicySpec.EntityCount) = %d, want 532", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.ChannelMask); got != 536 {
+		t.Errorf("offsetof(PolicySpec.ChannelMask) = %d, want 536", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.State); got != 540 {
+		t.Errorf("offsetof(PolicySpec.State) = %d, want 540", got)
+	}
+	if got := unsafe.Offsetof(PolicySpec{}.RateLimitSec); got != 544 {
+		t.Errorf("offsetof(PolicySpec.RateLimitSec) = %d, want 544", got)
+	}
+	if got := unsafe.Sizeof(PolicyInfo{}); got != 600 {
+		t.Errorf("sizeof(PolicyInfo) = %d, want 600", got)
+	}
+	if got := unsafe.Alignof(PolicyInfo{}); got != 8 {
+		t.Errorf("alignof(PolicyInfo) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.Version); got != 0 {
+		t.Errorf("offsetof(PolicyInfo.Version) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.PolicyId); got != 8 {
+		t.Errorf("offsetof(PolicyInfo.PolicyId) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.FieldId); got != 16 {
+		t.Errorf("offsetof(PolicyInfo.FieldId) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.Name); got != 18 {
+		t.Errorf("offsetof(PolicyInfo.Name) = %d, want 18", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.CurrentValue); got != 280 {
+		t.Errorf("offsetof(PolicyInfo.CurrentValue) = %d, want 280", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.Threshold); got != 288 {
+		t.Errorf("offsetof(PolicyInfo.Threshold) = %d, want 288", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.PolicyOperator); got != 296 {
+		t.Errorf("offsetof(PolicyInfo.PolicyOperator) = %d, want 296", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.Entities); got != 300 {
+		t.Errorf("offsetof(PolicyInfo.Entities) = %d, want 300", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.EntityCount); got != 556 {
+		t.Errorf("offsetof(PolicyInfo.EntityCount) = %d, want 556", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.ChannelMask); got != 560 {
+		t.Errorf("offsetof(PolicyInfo.ChannelMask) = %d, want 560", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.State); got != 564 {
+		t.Errorf("offsetof(PolicyInfo.State) = %d, want 564", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.RateLimitSec); got != 568 {
+		t.Errorf("offsetof(PolicyInfo.RateLimitSec) = %d, want 568", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.CreatedAt); got != 576 {
+		t.Errorf("offsetof(PolicyInfo.CreatedAt) = %d, want 576", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.ViolationCount); got != 584 {
+		t.Errorf("offsetof(PolicyInfo.ViolationCount) = %d, want 584", got)
+	}
+	if got := unsafe.Offsetof(PolicyInfo{}.LastTriggeredTimestamp); got != 592 {
+		t.Errorf("offsetof(PolicyInfo.LastTriggeredTimestamp) = %d, want 592", got)
+	}
 	if got := unsafe.Sizeof(FieldValueV1{}); got != 4120 {
 		t.Errorf("sizeof(FieldValueV1) = %d, want 4120", got)
 	}
@@ -2805,23 +2892,41 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(RunDiagV10{}.IgnoreErrorCodes); got != 118760 {
 		t.Errorf("offsetof(RunDiagV10.IgnoreErrorCodes) = %d, want 118760", got)
 	}
-	if got := unsafe.Sizeof(RunMnDiag{}); got != 123692 {
-		t.Errorf("sizeof(RunMnDiag) = %d, want 123692", got)
+	if got := unsafe.Sizeof(RunMnDiagV1{}); got != 123692 {
+		t.Errorf("sizeof(RunMnDiagV1) = %d, want 123692", got)
 	}
-	if got := unsafe.Alignof(RunMnDiag{}); got != 4 {
-		t.Errorf("alignof(RunMnDiag) = %d, want 4", got)
+	if got := unsafe.Alignof(RunMnDiagV1{}); got != 4 {
+		t.Errorf("alignof(RunMnDiagV1) = %d, want 4", got)
 	}
-	if got := unsafe.Offsetof(RunMnDiag{}.Version); got != 0 {
-		t.Errorf("offsetof(RunMnDiag.Version) = %d, want 0", got)
+	if got := unsafe.Offsetof(RunMnDiagV1{}.Version); got != 0 {
+		t.Errorf("offsetof(RunMnDiagV1.Version) = %d, want 0", got)
 	}
-	if got := unsafe.Offsetof(RunMnDiag{}.HostList); got != 4 {
-		t.Errorf("offsetof(RunMnDiag.HostList) = %d, want 4", got)
+	if got := unsafe.Offsetof(RunMnDiagV1{}.HostList); got != 4 {
+		t.Errorf("offsetof(RunMnDiagV1.HostList) = %d, want 4", got)
 	}
-	if got := unsafe.Offsetof(RunMnDiag{}.TestName); got != 18436 {
-		t.Errorf("offsetof(RunMnDiag.TestName) = %d, want 18436", got)
+	if got := unsafe.Offsetof(RunMnDiagV1{}.TestName); got != 18436 {
+		t.Errorf("offsetof(RunMnDiagV1.TestName) = %d, want 18436", got)
 	}
-	if got := unsafe.Offsetof(RunMnDiag{}.TestParms); got != 18692 {
-		t.Errorf("offsetof(RunMnDiag.TestParms) = %d, want 18692", got)
+	if got := unsafe.Offsetof(RunMnDiagV1{}.TestParms); got != 18692 {
+		t.Errorf("offsetof(RunMnDiagV1.TestParms) = %d, want 18692", got)
+	}
+	if got := unsafe.Sizeof(RunMnDiagV2{}); got != 252716 {
+		t.Errorf("sizeof(RunMnDiagV2) = %d, want 252716", got)
+	}
+	if got := unsafe.Alignof(RunMnDiagV2{}); got != 4 {
+		t.Errorf("alignof(RunMnDiagV2) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(RunMnDiagV2{}.Version); got != 0 {
+		t.Errorf("offsetof(RunMnDiagV2.Version) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(RunMnDiagV2{}.HostList); got != 4 {
+		t.Errorf("offsetof(RunMnDiagV2.HostList) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(RunMnDiagV2{}.TestName); got != 147460 {
+		t.Errorf("offsetof(RunMnDiagV2.TestName) = %d, want 147460", got)
+	}
+	if got := unsafe.Offsetof(RunMnDiagV2{}.TestParms); got != 147716 {
+		t.Errorf("offsetof(RunMnDiagV2.TestParms) = %d, want 147716", got)
 	}
 	if got := unsafe.Sizeof(MnDiagHosts{}); got != 592 {
 		t.Errorf("sizeof(MnDiagHosts) = %d, want 592", got)
@@ -2856,53 +2961,98 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(MnDiagTestAuxData{}.Data); got != 4 {
 		t.Errorf("offsetof(MnDiagTestAuxData.Data) = %d, want 4", got)
 	}
-	if got := unsafe.Sizeof(MnDiagTestRun{}); got != 4596 {
-		t.Errorf("sizeof(MnDiagTestRun) = %d, want 4596", got)
+	if got := unsafe.Sizeof(MnDiagTestRunV1{}); got != 4596 {
+		t.Errorf("sizeof(MnDiagTestRunV1) = %d, want 4596", got)
 	}
-	if got := unsafe.Alignof(MnDiagTestRun{}); got != 4 {
-		t.Errorf("alignof(MnDiagTestRun) = %d, want 4", got)
+	if got := unsafe.Alignof(MnDiagTestRunV1{}); got != 4 {
+		t.Errorf("alignof(MnDiagTestRunV1) = %d, want 4", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.Name); got != 0 {
-		t.Errorf("offsetof(MnDiagTestRun.Name) = %d, want 0", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.Name); got != 0 {
+		t.Errorf("offsetof(MnDiagTestRunV1.Name) = %d, want 0", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.PluginName); got != 32 {
-		t.Errorf("offsetof(MnDiagTestRun.PluginName) = %d, want 32", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.PluginName); got != 32 {
+		t.Errorf("offsetof(MnDiagTestRunV1.PluginName) = %d, want 32", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.Result); got != 64 {
-		t.Errorf("offsetof(MnDiagTestRun.Result) = %d, want 64", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.Result); got != 64 {
+		t.Errorf("offsetof(MnDiagTestRunV1.Result) = %d, want 64", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.NumErrors); got != 68 {
-		t.Errorf("offsetof(MnDiagTestRun.NumErrors) = %d, want 68", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.NumErrors); got != 68 {
+		t.Errorf("offsetof(MnDiagTestRunV1.NumErrors) = %d, want 68", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.NumInfo); got != 69 {
-		t.Errorf("offsetof(MnDiagTestRun.NumInfo) = %d, want 69", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.NumInfo); got != 69 {
+		t.Errorf("offsetof(MnDiagTestRunV1.NumInfo) = %d, want 69", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.CategoryIndex); got != 70 {
-		t.Errorf("offsetof(MnDiagTestRun.CategoryIndex) = %d, want 70", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.CategoryIndex); got != 70 {
+		t.Errorf("offsetof(MnDiagTestRunV1.CategoryIndex) = %d, want 70", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.Unused1); got != 71 {
-		t.Errorf("offsetof(MnDiagTestRun.Unused1) = %d, want 71", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.Unused1); got != 71 {
+		t.Errorf("offsetof(MnDiagTestRunV1.Unused1) = %d, want 71", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.NumResults); got != 72 {
-		t.Errorf("offsetof(MnDiagTestRun.NumResults) = %d, want 72", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.NumResults); got != 72 {
+		t.Errorf("offsetof(MnDiagTestRunV1.NumResults) = %d, want 72", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.Unused2); got != 74 {
-		t.Errorf("offsetof(MnDiagTestRun.Unused2) = %d, want 74", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.Unused2); got != 74 {
+		t.Errorf("offsetof(MnDiagTestRunV1.Unused2) = %d, want 74", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.ErrorIndices); got != 76 {
-		t.Errorf("offsetof(MnDiagTestRun.ErrorIndices) = %d, want 76", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.ErrorIndices); got != 76 {
+		t.Errorf("offsetof(MnDiagTestRunV1.ErrorIndices) = %d, want 76", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.InfoIndices); got != 108 {
-		t.Errorf("offsetof(MnDiagTestRun.InfoIndices) = %d, want 108", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.InfoIndices); got != 108 {
+		t.Errorf("offsetof(MnDiagTestRunV1.InfoIndices) = %d, want 108", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.ResultIndices); got != 236 {
-		t.Errorf("offsetof(MnDiagTestRun.ResultIndices) = %d, want 236", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.ResultIndices); got != 236 {
+		t.Errorf("offsetof(MnDiagTestRunV1.ResultIndices) = %d, want 236", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.Unused3); got != 2540 {
-		t.Errorf("offsetof(MnDiagTestRun.Unused3) = %d, want 2540", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.Unused3); got != 2540 {
+		t.Errorf("offsetof(MnDiagTestRunV1.Unused3) = %d, want 2540", got)
 	}
-	if got := unsafe.Offsetof(MnDiagTestRun{}.AuxData); got != 2544 {
-		t.Errorf("offsetof(MnDiagTestRun.AuxData) = %d, want 2544", got)
+	if got := unsafe.Offsetof(MnDiagTestRunV1{}.AuxData); got != 2544 {
+		t.Errorf("offsetof(MnDiagTestRunV1.AuxData) = %d, want 2544", got)
+	}
+	if got := unsafe.Sizeof(MnDiagTestRunV2{}); got != 20720 {
+		t.Errorf("sizeof(MnDiagTestRunV2) = %d, want 20720", got)
+	}
+	if got := unsafe.Alignof(MnDiagTestRunV2{}); got != 4 {
+		t.Errorf("alignof(MnDiagTestRunV2) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.Name); got != 0 {
+		t.Errorf("offsetof(MnDiagTestRunV2.Name) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.PluginName); got != 32 {
+		t.Errorf("offsetof(MnDiagTestRunV2.PluginName) = %d, want 32", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.Result); got != 64 {
+		t.Errorf("offsetof(MnDiagTestRunV2.Result) = %d, want 64", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.NumErrors); got != 68 {
+		t.Errorf("offsetof(MnDiagTestRunV2.NumErrors) = %d, want 68", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.NumInfo); got != 69 {
+		t.Errorf("offsetof(MnDiagTestRunV2.NumInfo) = %d, want 69", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.CategoryIndex); got != 70 {
+		t.Errorf("offsetof(MnDiagTestRunV2.CategoryIndex) = %d, want 70", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.Unused1); got != 71 {
+		t.Errorf("offsetof(MnDiagTestRunV2.Unused1) = %d, want 71", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.NumResults); got != 72 {
+		t.Errorf("offsetof(MnDiagTestRunV2.NumResults) = %d, want 72", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.Unused2); got != 74 {
+		t.Errorf("offsetof(MnDiagTestRunV2.Unused2) = %d, want 74", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.ErrorIndices); got != 76 {
+		t.Errorf("offsetof(MnDiagTestRunV2.ErrorIndices) = %d, want 76", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.InfoIndices); got != 108 {
+		t.Errorf("offsetof(MnDiagTestRunV2.InfoIndices) = %d, want 108", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.ResultIndices); got != 236 {
+		t.Errorf("offsetof(MnDiagTestRunV2.ResultIndices) = %d, want 236", got)
+	}
+	if got := unsafe.Offsetof(MnDiagTestRunV2{}.AuxData); got != 18668 {
+		t.Errorf("offsetof(MnDiagTestRunV2.AuxData) = %d, want 18668", got)
 	}
 	if got := unsafe.Sizeof(MnDiagEntity{}); got != 276 {
 		t.Errorf("sizeof(MnDiagEntity) = %d, want 276", got)
@@ -2988,53 +3138,101 @@ func TestGeneratedLayouts(t *testing.T) {
 	if got := unsafe.Offsetof(MnDiagEntityResult{}.TestId); got != 16 {
 		t.Errorf("offsetof(MnDiagEntityResult.TestId) = %d, want 16", got)
 	}
-	if got := unsafe.Sizeof(MnDiagResponse{}); got != 556000 {
-		t.Errorf("sizeof(MnDiagResponse) = %d, want 556000", got)
+	if got := unsafe.Sizeof(MnDiagResponseV1{}); got != 556000 {
+		t.Errorf("sizeof(MnDiagResponseV1) = %d, want 556000", got)
 	}
-	if got := unsafe.Alignof(MnDiagResponse{}); got != 4 {
-		t.Errorf("alignof(MnDiagResponse) = %d, want 4", got)
+	if got := unsafe.Alignof(MnDiagResponseV1{}); got != 4 {
+		t.Errorf("alignof(MnDiagResponseV1) = %d, want 4", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.Version); got != 0 {
-		t.Errorf("offsetof(MnDiagResponse.Version) = %d, want 0", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.Version); got != 0 {
+		t.Errorf("offsetof(MnDiagResponseV1.Version) = %d, want 0", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.NumHosts); got != 4 {
-		t.Errorf("offsetof(MnDiagResponse.NumHosts) = %d, want 4", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.NumHosts); got != 4 {
+		t.Errorf("offsetof(MnDiagResponseV1.NumHosts) = %d, want 4", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.NumTests); got != 5 {
-		t.Errorf("offsetof(MnDiagResponse.NumTests) = %d, want 5", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.NumTests); got != 5 {
+		t.Errorf("offsetof(MnDiagResponseV1.NumTests) = %d, want 5", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.NumErrors); got != 6 {
-		t.Errorf("offsetof(MnDiagResponse.NumErrors) = %d, want 6", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.NumErrors); got != 6 {
+		t.Errorf("offsetof(MnDiagResponseV1.NumErrors) = %d, want 6", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.NumInfos); got != 8 {
-		t.Errorf("offsetof(MnDiagResponse.NumInfos) = %d, want 8", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.NumInfos); got != 8 {
+		t.Errorf("offsetof(MnDiagResponseV1.NumInfos) = %d, want 8", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.NumEntities); got != 10 {
-		t.Errorf("offsetof(MnDiagResponse.NumEntities) = %d, want 10", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.NumEntities); got != 10 {
+		t.Errorf("offsetof(MnDiagResponseV1.NumEntities) = %d, want 10", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.NumResults); got != 12 {
-		t.Errorf("offsetof(MnDiagResponse.NumResults) = %d, want 12", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.NumResults); got != 12 {
+		t.Errorf("offsetof(MnDiagResponseV1.NumResults) = %d, want 12", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.UnusedPad1); got != 14 {
-		t.Errorf("offsetof(MnDiagResponse.UnusedPad1) = %d, want 14", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.UnusedPad1); got != 14 {
+		t.Errorf("offsetof(MnDiagResponseV1.UnusedPad1) = %d, want 14", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.Hosts); got != 16 {
-		t.Errorf("offsetof(MnDiagResponse.Hosts) = %d, want 16", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.Hosts); got != 16 {
+		t.Errorf("offsetof(MnDiagResponseV1.Hosts) = %d, want 16", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.Tests); got != 42640 {
-		t.Errorf("offsetof(MnDiagResponse.Tests) = %d, want 42640", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.Tests); got != 42640 {
+		t.Errorf("offsetof(MnDiagResponseV1.Tests) = %d, want 42640", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.Entities); got != 61024 {
-		t.Errorf("offsetof(MnDiagResponse.Entities) = %d, want 61024", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.Entities); got != 61024 {
+		t.Errorf("offsetof(MnDiagResponseV1.Entities) = %d, want 61024", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.Errors); got != 378976 {
-		t.Errorf("offsetof(MnDiagResponse.Errors) = %d, want 378976", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.Errors); got != 378976 {
+		t.Errorf("offsetof(MnDiagResponseV1.Errors) = %d, want 378976", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.Info); got != 396256 {
-		t.Errorf("offsetof(MnDiagResponse.Info) = %d, want 396256", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.Info); got != 396256 {
+		t.Errorf("offsetof(MnDiagResponseV1.Info) = %d, want 396256", got)
 	}
-	if got := unsafe.Offsetof(MnDiagResponse{}.Results); got != 463840 {
-		t.Errorf("offsetof(MnDiagResponse.Results) = %d, want 463840", got)
+	if got := unsafe.Offsetof(MnDiagResponseV1{}.Results); got != 463840 {
+		t.Errorf("offsetof(MnDiagResponseV1.Results) = %d, want 463840", got)
+	}
+	if got := unsafe.Sizeof(MnDiagResponseV2{}); got != 3789648 {
+		t.Errorf("sizeof(MnDiagResponseV2) = %d, want 3789648", got)
+	}
+	if got := unsafe.Alignof(MnDiagResponseV2{}); got != 4 {
+		t.Errorf("alignof(MnDiagResponseV2) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.Version); got != 0 {
+		t.Errorf("offsetof(MnDiagResponseV2.Version) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.NumHosts); got != 4 {
+		t.Errorf("offsetof(MnDiagResponseV2.NumHosts) = %d, want 4", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.NumTests); got != 6 {
+		t.Errorf("offsetof(MnDiagResponseV2.NumTests) = %d, want 6", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.UnusedPad1); got != 7 {
+		t.Errorf("offsetof(MnDiagResponseV2.UnusedPad1) = %d, want 7", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.NumErrors); got != 8 {
+		t.Errorf("offsetof(MnDiagResponseV2.NumErrors) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.NumInfos); got != 10 {
+		t.Errorf("offsetof(MnDiagResponseV2.NumInfos) = %d, want 10", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.NumEntities); got != 12 {
+		t.Errorf("offsetof(MnDiagResponseV2.NumEntities) = %d, want 12", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.NumResults); got != 14 {
+		t.Errorf("offsetof(MnDiagResponseV2.NumResults) = %d, want 14", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.Hosts); got != 16 {
+		t.Errorf("offsetof(MnDiagResponseV2.Hosts) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.Tests); got != 341008 {
+		t.Errorf("offsetof(MnDiagResponseV2.Tests) = %d, want 341008", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.Entities); got != 423888 {
+		t.Errorf("offsetof(MnDiagResponseV2.Entities) = %d, want 423888", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.Errors); got != 2967504 {
+		t.Errorf("offsetof(MnDiagResponseV2.Errors) = %d, want 2967504", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.Info); got != 2984784 {
+		t.Errorf("offsetof(MnDiagResponseV2.Info) = %d, want 2984784", got)
+	}
+	if got := unsafe.Offsetof(MnDiagResponseV2{}.Results); got != 3052368 {
+		t.Errorf("offsetof(MnDiagResponseV2.Results) = %d, want 3052368", got)
 	}
 	if got := unsafe.Sizeof(TopoSchedHint{}); got != 32 {
 		t.Errorf("sizeof(TopoSchedHint) = %d, want 32", got)
@@ -3449,6 +3647,27 @@ func TestGeneratedLayouts(t *testing.T) {
 	}
 	if got := unsafe.Offsetof(ModulesReloadable{}.ModuleMask); got != 4 {
 		t.Errorf("offsetof(ModulesReloadable.ModuleMask) = %d, want 4", got)
+	}
+	if got := unsafe.Sizeof(ErrorMeta{}); got != 32 {
+		t.Errorf("sizeof(ErrorMeta) = %d, want 32", got)
+	}
+	if got := unsafe.Alignof(ErrorMeta{}); got != 8 {
+		t.Errorf("alignof(ErrorMeta) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(ErrorMeta{}.ErrorId); got != 0 {
+		t.Errorf("offsetof(ErrorMeta.ErrorId) = %d, want 0", got)
+	}
+	if got := unsafe.Offsetof(ErrorMeta{}.MsgFormat); got != 8 {
+		t.Errorf("offsetof(ErrorMeta.MsgFormat) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(ErrorMeta{}.Suggestion); got != 16 {
+		t.Errorf("offsetof(ErrorMeta.Suggestion) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(ErrorMeta{}.Severity); got != 24 {
+		t.Errorf("offsetof(ErrorMeta.Severity) = %d, want 24", got)
+	}
+	if got := unsafe.Offsetof(ErrorMeta{}.Category); got != 28 {
+		t.Errorf("offsetof(ErrorMeta.Category) = %d, want 28", got)
 	}
 }
 

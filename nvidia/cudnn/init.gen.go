@@ -2126,3 +2126,9 @@ func HasTransformTensor() bool {
 func HasTransformTensorEx() bool {
 	return Has("cudnnTransformTensorEx")
 }
+
+// HasCTCLossV1 reports whether cudnnCTCLoss resolved in the loaded library.
+func HasCTCLossV1() bool { return Has("cudnnCTCLoss") }
+
+// HasGetCTCLossWorkspaceSizeV1 reports whether cudnnGetCTCLossWorkspaceSize resolved in the loaded library.
+func HasGetCTCLossWorkspaceSizeV1() bool { return Has("cudnnGetCTCLossWorkspaceSize") }

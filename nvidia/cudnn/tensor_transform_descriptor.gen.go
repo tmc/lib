@@ -4,13 +4,13 @@ package cudnn
 
 // Close destroys a previously created tensor transform descriptor.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If t is zero, Close returns nil. Otherwise Close sets t to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // t is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyTensorTransformDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (t *TensorTransformDescriptor) Close() error {
 	if *t == 0 {
 		return nil
@@ -24,7 +24,7 @@ func (t *TensorTransformDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [TensorTransformDescriptor.Close] instead.
 func (t TensorTransformDescriptor) Destroy() error { return (&t).Close() }
 
 // Get returns the values stored in a previously initialized tensor transform descriptor.
@@ -38,9 +38,9 @@ func (t TensorTransformDescriptor) Destroy() error { return (&t).Close() }
 // Errors:
 //   - [ErrBadParam]: If transformDesc is NULL or if nbDimsRequested is less than 3 or greater than CUDNN_DIM_MAX.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetTensorTransformDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (t TensorTransformDescriptor) Get(nbDimsRequested int) (TensorTransformConfig, error) {
 	return getTensorTransformDescriptor(t, nbDimsRequested)
 }
@@ -60,9 +60,9 @@ func (t TensorTransformDescriptor) Get(nbDimsRequested int) (TensorTransformConf
 //   - [ErrExecutionFailed]: Function failed to launch on the GPU.
 //   - [ErrNotSupported]: If the provided configuration is not 4D.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnInitTransformDest.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (t TensorTransformDescriptor) InitTransformDest(srcDesc TensorDescriptor, destDesc TensorDescriptor) (int, error) {
 	return initTransformDest(t, srcDesc, destDesc)
 }
@@ -84,9 +84,9 @@ func (t TensorTransformDescriptor) InitTransformDest(srcDesc TensorDescriptor, d
 //   - [ErrBadParam]: The parameter transformDesc is NULL, or if direction is invalid, or nbDims is <= 2.
 //   - [ErrNotSupported]: If the dimension size requested is larger than maximum dimension size supported (meaning, one of the nbDims is larger than CUDNN_DIM_MAX), or if destFromat is something other than NCHW or NHWC.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetTensorTransformDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (t TensorTransformDescriptor) Set(nbDims uint32, destFormat TensorFormat, padBeforeA *int32, padAfterA *int32, foldA *uint32, direction FoldingDirection) error {
 	return setTensorTransformDescriptor(t, nbDims, destFormat, padBeforeA, padAfterA, foldA, direction)
 }

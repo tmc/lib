@@ -125,6 +125,8 @@ func (h Handle) ReadAsync(bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, b
 }
 
 // Readv wraps cuFileReadv.
+//
+// Requires CUDA 13.4 or later; see [HasReadv].
 func (h Handle) Readv(iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
 	return readv(h, iov, iovcnt, fileOffset, flags)
 }
@@ -190,6 +192,8 @@ func (h Handle) WriteAsync(bufPtrBase uintptr, sizeP *uint, fileOffsetP *int64, 
 }
 
 // Writev wraps cuFileWritev.
+//
+// Requires CUDA 13.4 or later; see [HasWritev].
 func (h Handle) Writev(iov *IOVec, iovcnt uint, fileOffset int64, flags uint32) (int64, error) {
 	return writev(h, iov, iovcnt, fileOffset, flags)
 }

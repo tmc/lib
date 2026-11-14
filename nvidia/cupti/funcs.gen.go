@@ -1618,9 +1618,9 @@ func fnunsubscribe(a0 Subscriber) Result {
 //   - [ErrInvalidParameter]: if config is NULL or any parameter in the config structures is not a valid value
 //   - [ErrNotSupported]: Indicates that the system/device does not support the unified memory counters
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the PC Sampling API, starting with [PCSamplingEnable].
-//
 // Wraps cuptiActivityConfigurePCSampling.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the PC Sampling API, starting with [PCSamplingEnable].
 func ActivityConfigurePCSampling(ctx driver.Context, config *ActivityPCSamplingConfig) error {
 	if err := checkLibSym("cuptiActivityConfigurePCSampling"); err != nil {
 		return err
@@ -1662,9 +1662,10 @@ func ActivityConfigureUnifiedMemoryCounter(config *ActivityUnifiedMemoryCounterC
 //   - [ErrInvalidKind]: if the activity kind is not supported
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityDisableV2].
-//
 // Wraps cuptiActivityDisable.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityDisableV2] instead.
 func ActivityDisable(kind ActivityKind) error {
 	if err := checkLibSym("cuptiActivityDisable"); err != nil {
 		return err
@@ -1693,11 +1694,31 @@ func ActivityDisableContext(context driver.Context, kind ActivityKind) error {
 	return toError(fnActivityDisableContext(context, kind), "cuptiActivityDisableContext")
 }
 
+// ActivityDisableV1 disables collection of a specific kind of activity record.
+//
+// Multiple kinds can be disabled by calling this function multiple times. By default all activity kinds are disabled for collection.
+//
+//   - kind: The kind of activity record to stop collecting
+//
+// Errors:
+//   - [ErrInvalidKind]: if the activity kind is not supported
+//   - [ErrNotInitialized]
+//
+// Wraps cuptiActivityDisable.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityDisableV2] instead.
+func ActivityDisableV1(kind ActivityKind) error {
+	return ActivityDisable(kind)
+}
+
 // activityDisableV2 disables collection of a specific kind of activity record for the subscriber.
 //
 // Disable collection of a specific kind of activity record. Multiple
 // kinds can be disabled by calling this function multiple times. By
 // default all activity kinds are disabled for collection.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - subscriber: The subscriber handle
 //   - kind: The kind of activity record to stop collecting
@@ -1726,9 +1747,10 @@ func activityDisableV2(subscriber Subscriber, kind ActivityKind, pActivityConfig
 //   - [ErrNotCompatible]: if the activity kind cannot be enabled
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityEnableV2].
-//
 // Wraps cuptiActivityEnable.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableV2] instead.
 func ActivityEnable(kind ActivityKind) error {
 	if err := checkLibSym("cuptiActivityEnable"); err != nil {
 		return err
@@ -1741,14 +1763,17 @@ func ActivityEnable(kind ActivityKind) error {
 // CUPTI provides CUDA event query and stream query records via [ActivityKindSynchronization]. Using this API, CUPTI client can disable to record CUDA event query and stream query records for queries for which the operations have not yet been completed on the CUDA event/stream.
 // By default, the record is generated for all CUDA events and stream irrespective of whether the operations have been completed on the CUDA event/stream.
 //
+// Requires CUDA 12.8 or later.
+//
 //   - enable: is a boolean, denoting whether to enable or disable the collection of all CUDA event query and stream query records
 //
 // Errors:
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrEnableAllSyncRecords], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityEnableAllSyncRecords.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrEnableAllSyncRecords], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityEnableAllSyncRecords(enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableAllSyncRecords"); err != nil {
 		return err
@@ -1760,14 +1785,17 @@ func ActivityEnableAllSyncRecords(enable uint8) error {
 //
 // This API is used to control whether or not we track the source library of memory allocation requests. Default value is 0, i.e. it is not tracked. The activity kind [ActivityKindMemory2] needs to be enabled, and if this flag is set, we get the full path of the shared object responsible for the GPU memory allocation request in the member source in the [ActivityMemory4] records. Also note that this feature adds runtime overhead.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - enable: is a boolean, denoting whether the source library of the memory allocation request needs to be tracked
 //
 // Errors:
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrEnableAllocationSourceTracking], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityEnableAllocationSource.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrEnableAllocationSourceTracking], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityEnableAllocationSource(enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableAllocationSource"); err != nil {
 		return err
@@ -1790,14 +1818,38 @@ func ActivityEnableAllocationSource(enable uint8) error {
 //   - [ErrNotInitialized]
 //   - [ErrUnknown]: if buffer is not initialized.
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityEnableAndDumpV2].
-//
 // Wraps cuptiActivityEnableAndDump.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableAndDumpV2] instead.
 func ActivityEnableAndDump(kind ActivityKind) error {
 	if err := checkLibSym("cuptiActivityEnableAndDump"); err != nil {
 		return err
 	}
 	return toError(fnActivityEnableAndDump(kind), "cuptiActivityEnableAndDump")
+}
+
+// ActivityEnableAndDumpV1 enables collection of a specific kind of activity record.
+//
+// For certain activity kinds it dumps existing records.
+// In general, the behavior of this API is similar to the API [ActivityEnable] i.e. it enables the collection of a specific kind of activity record. Additionally, this API can help in dumping the records for activities which happened in the past before enabling the corresponding activity kind. The API allows to get records for the current resource allocations done in CUDA For [ActivityKindDevice], existing device records are dumped For [ActivityKindContext], existing context records are dumped For [ActivityKindStream], existing stream records are dumped For [ActivityKind] NVLINK, existing NVLINK records are dumped For [ActivityKindPcie], existing PCIE records are dumped For other activities, the behavior is similar to the API [ActivityEnable]
+// Device records are emitted in CUPTI on CUDA driver initialization. Those records can only be retrieved by the user if CUPTI is attached before CUDA initialization. Context and stream records are emitted on context and stream creation. The use case of the API is to provide the records for CUDA resources (contexts/streams/devices) that are currently active if user late attaches CUPTI.
+// Before calling this function, the user must register buffer callbacks to get the activity records by calling [ActivityRegisterCallbacks]. If the user does not register the buffers and calls API [ActivityEnableAndDump], then CUPTI will enable the activity kind but not provide any records for that activity kind.
+//
+//   - kind: The kind of activity record to collect
+//
+// Errors:
+//   - [ErrInvalidKind]: if the activity kind is not supported
+//   - [ErrNotCompatible]: if the activity kind cannot be enabled
+//   - [ErrNotInitialized]
+//   - [ErrUnknown]: if buffer is not initialized.
+//
+// Wraps cuptiActivityEnableAndDump.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableAndDumpV2] instead.
+func ActivityEnableAndDumpV1(kind ActivityKind) error {
+	return ActivityEnableAndDump(kind)
 }
 
 // activityEnableAndDumpV2 enables collection of a specific kind of activity record.
@@ -1806,6 +1858,8 @@ func ActivityEnableAndDump(kind ActivityKind) error {
 // In general, the behavior of this API is similar to the API [Subscriber.ActivityEnableV2] i.e. it enables the collection of a specific kind of activity record. Additionally, this API can help in dumping the records for activities which happened in the past before enabling the corresponding activity kind. The API allows to get records for the current resource allocations done in CUDA For [ActivityKindDevice], existing device records are dumped For [ActivityKindContext], existing context records are dumped For [ActivityKindStream], existing stream records are dumped For [ActivityKind] NVLINK, existing NVLINK records are dumped For [ActivityKindPcie], existing PCIE records are dumped For other activities, the behavior is similar to the API [ActivityEnable]
 // Device records are emitted in CUPTI on CUDA driver initialization. Those records can only be retrieved by the user if CUPTI is attached before CUDA initialization. Context and stream records are emitted on context and stream creation. The use case of the API is to provide the records for CUDA resources (contexts/streams/devices) that are currently active if user late attaches CUPTI.
 // Before calling this function, the user must register buffer callbacks to get the activity records by calling [Subscriber.ActivityRegisterCallbacksV2]. If the user does not register the buffers and calls API [Subscriber.ActivityEnableAndDumpV2], then CUPTI will enable the activity kind but not provide any records for that activity kind.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - subscriber: The subscriber handle
 //   - kind: The kind of activity record to collect
@@ -1853,14 +1907,17 @@ func ActivityEnableContext(context driver.Context, kind ActivityKind) error {
 //
 // CUPTI provides device timestamps via ‘deviceTimestamp’ field in [ActivityKindCudaEvent] records. Using this API, CUPTI client can enable or disable the collection of CUDA event device timestamps. By default, the collection of CUDA event device timestamps is disabled.
 //
+// Requires CUDA 13.0 or later.
+//
 //   - enable: is a boolean, denoting whether to enable or disable the collection of CUDA event device timestamps
 //
 // Errors:
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrEnableCudaEventDeviceTimestamps], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityEnableCudaEventDeviceTimestamps.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrEnableCudaEventDeviceTimestamps], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityEnableCudaEventDeviceTimestamps(enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableCudaEventDeviceTimestamps"); err != nil {
 		return err
@@ -1872,14 +1929,17 @@ func ActivityEnableCudaEventDeviceTimestamps(enable uint8) error {
 //
 // This API is used to control the collection of records for device launched graphs. Default value is 0, i.e. these records are not collected. If the kind [ActivityKindGraphTrace] is selected, then [ActivityKindDeviceGraphTrace] records will also be emitted for device graphs. This applies for both Hardware Event System (HES) and SW instrumentation method. Otherwise records for device graphs will be collected at node granularity and the field ‘isDeviceLaunched’ for memcpy, memset and kernel records will be set for device graph nodes. This collection is done only if Hardware Event System (HES) is enabled. This API needs to be called before initialization of CUDA and this setting should not be changed during the profiling session.
 //
+// Requires CUDA 12.3 or later.
+//
 //   - enable: is a boolean, denoting whether these records should be collected
 //
 // Errors:
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrEnableDeviceGraphTrace], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityEnableDeviceGraph.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrEnableDeviceGraphTrace], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityEnableDeviceGraph(enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableDeviceGraph"); err != nil {
 		return err
@@ -1893,20 +1953,45 @@ func ActivityEnableDeviceGraph(enable uint8) error {
 //
 // Note: Activity kind [ActivityKindDriver] overrides the settings done by this API if it is called after the API.
 //
+// Requires CUDA 12.5 or later.
+//
 //   - cbid: callback id of the CUDA Driver API. This can be found in the header cupti_driver_cbid.h
 //   - enable: is a boolean, denoting whether to enable or disable the collection
 //
 // Errors:
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityEnableDriverApiV2].
-//
 // Wraps cuptiActivityEnableDriverApi.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableDriverApiV2] instead.
 func ActivityEnableDriverApi(cbid uint32, enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableDriverApi"); err != nil {
 		return err
 	}
 	return toError(fnActivityEnableDriverApi(cbid, enable), "cuptiActivityEnableDriverApi")
+}
+
+// ActivityEnableDriverApiV1 controls the collection of activity records for specific CUDA Driver APIs.
+//
+// Activity kind [ActivityKindDriver] controls the collection of either all CUDA Driver APIs or none. API [ActivityEnableDriverApi] can be used for fine-grained control, it allows enabling/disabling tracing of a specific set of CUDA Driver APIs. To disable collection of a small set of CUDA Driver APIs, user can first enable the collection of all Driver APIs using the activity kind [ActivityKindDriver] and call this API to disable specific Driver APIs. And to enable the collection of a small set of CUDA Driver APIs, user can call this API without using the activity kind [ActivityKindDriver].
+//
+// Note: Activity kind [ActivityKindDriver] overrides the settings done by this API if it is called after the API.
+//
+// Requires CUDA 12.5 or later.
+//
+//   - cbid: callback id of the CUDA Driver API. This can be found in the header cupti_driver_cbid.h
+//   - enable: is a boolean, denoting whether to enable or disable the collection
+//
+// Errors:
+//   - [ErrNotInitialized]
+//
+// Wraps cuptiActivityEnableDriverApi.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableDriverApiV2] instead.
+func ActivityEnableDriverApiV1(cbid uint32, enable uint8) error {
+	return ActivityEnableDriverApi(cbid, enable)
 }
 
 // activityEnableDriverApiV2 controls the collection of activity records for specific CUDA Driver APIs for a given subscriber.
@@ -1916,6 +2001,8 @@ func ActivityEnableDriverApi(cbid uint32, enable uint8) error {
 // Note: This API is supported with user-defined activity records (see [Subscriber.ActivityEnableV2] with [ActivityConfig].fieldSelection). When using user-defined records, the activity kind must first be registered via [Subscriber.ActivityEnableV2] before calling this API to control per-cbid collection. Support for cbid filtering with user-defined records requires CUPTI_API_VERSION 130400 or later.
 //
 // Note: If cbid-level filtering is only needed at enable time and does not change thereafter, the [ActivityApiCbidOptions] allowlist/denylist passed through [Subscriber.ActivityEnableV2] is a simpler alternative to calling this API per cbid.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - subscriber: Handle to the subscriber. Must have been previously created via [SubscribeV2]
 //   - cbid: callback id of the CUDA Driver API
@@ -1941,6 +2028,8 @@ func activityEnableDriverApiV2(subscriber Subscriber, cbid uint32, enable uint8)
 //
 // Note: This feature is only available on NVIDIA Blackwell architecture and later.
 //
+// Requires CUDA 12.8 or later.
+//
 //   - enable: is a boolean flag to enable (true) HES-based timestamp collection
 //
 // Errors:
@@ -1953,9 +2042,10 @@ func activityEnableDriverApiV2(subscriber Subscriber, cbid uint32, enable uint8)
 //   - [ErrVirtualizedDeviceNotSupported]
 //   - [ErrWslDeviceNotSupported]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrEnableHes], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityEnableHWTrace.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrEnableHes], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityEnableHWTrace(enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableHWTrace"); err != nil {
 		return err
@@ -1973,9 +2063,10 @@ func ActivityEnableHWTrace(enable uint8) error {
 // Errors:
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrEnableKernelLatencyTimestamps], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityEnableLatencyTimestamps.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrEnableKernelLatencyTimestamps], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityEnableLatencyTimestamps(enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableLatencyTimestamps"); err != nil {
 		return err
@@ -1989,9 +2080,10 @@ func ActivityEnableLatencyTimestamps(enable uint8) error {
 //
 //   - enable: is a boolean denoting whether these launch attributes should be collected
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrEnableKernelLaunchAttributes], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityEnableLaunchAttributes.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrEnableKernelLaunchAttributes], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityEnableLaunchAttributes(enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableLaunchAttributes"); err != nil {
 		return err
@@ -2005,20 +2097,45 @@ func ActivityEnableLaunchAttributes(enable uint8) error {
 //
 // Note: Activity kind [ActivityKindRuntime] overrides the settings done by this API if it is called after the API.
 //
+// Requires CUDA 12.5 or later.
+//
 //   - cbid: callback id of the CUDA Runtime API. This can be found in the header cupti_runtime_cbid.h
 //   - enable: is a boolean, denoting whether to enable or disable the collection
 //
 // Errors:
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityEnableRuntimeApiV2].
-//
 // Wraps cuptiActivityEnableRuntimeApi.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableRuntimeApiV2] instead.
 func ActivityEnableRuntimeApi(cbid uint32, enable uint8) error {
 	if err := checkLibSym("cuptiActivityEnableRuntimeApi"); err != nil {
 		return err
 	}
 	return toError(fnActivityEnableRuntimeApi(cbid, enable), "cuptiActivityEnableRuntimeApi")
+}
+
+// ActivityEnableRuntimeApiV1 controls the collection of activity records for specific CUDA Runtime APIs.
+//
+// Activity kind [ActivityKindRuntime] controls the collection of either all CUDA Runtime APIs or none. API [ActivityEnableRuntimeApi] can be used for fine-grained control, it allows enabling/disabling tracing of a specific set of CUDA Runtime APIs. To disable collection of a small set of CUDA Runtime APIs, user can first enable the collection of all Runtime APIs using the activity kind [ActivityKindRuntime] and call this API to disable specific Runtime APIs. And to enable the collection of a small set of CUDA Runtime APIs, user can call this API without using the activity kind [ActivityKindRuntime].
+//
+// Note: Activity kind [ActivityKindRuntime] overrides the settings done by this API if it is called after the API.
+//
+// Requires CUDA 12.5 or later.
+//
+//   - cbid: callback id of the CUDA Runtime API. This can be found in the header cupti_runtime_cbid.h
+//   - enable: is a boolean, denoting whether to enable or disable the collection
+//
+// Errors:
+//   - [ErrNotInitialized]
+//
+// Wraps cuptiActivityEnableRuntimeApi.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableRuntimeApiV2] instead.
+func ActivityEnableRuntimeApiV1(cbid uint32, enable uint8) error {
+	return ActivityEnableRuntimeApi(cbid, enable)
 }
 
 // activityEnableRuntimeApiV2 controls the collection of activity records for specific CUDA Runtime APIs for a given subscriber.
@@ -2028,6 +2145,8 @@ func ActivityEnableRuntimeApi(cbid uint32, enable uint8) error {
 // Note: This API is supported with user-defined activity records (see [Subscriber.ActivityEnableV2] with [ActivityConfig].fieldSelection). When using user-defined records, the activity kind must first be registered via [Subscriber.ActivityEnableV2] before calling this API to control per-cbid collection. Support for cbid filtering with user-defined records requires CUPTI_API_VERSION 130400 or later.
 //
 // Note: If cbid-level filtering is only needed at enable time and does not change thereafter, the [ActivityApiCbidOptions] allowlist/denylist passed through [Subscriber.ActivityEnableV2] is a simpler alternative to calling this API per cbid.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - subscriber: Handle to the subscriber. Must have been previously created via [SubscribeV2]
 //   - cbid: callback id of the CUDA Runtime API
@@ -2045,11 +2164,32 @@ func activityEnableRuntimeApiV2(subscriber Subscriber, cbid uint32, enable uint8
 	return toError(fnactivityEnableRuntimeApiV2(subscriber, cbid, enable), "cuptiActivityEnableRuntimeApi_v2")
 }
 
+// ActivityEnableV1 enables collection of a specific kind of activity record.
+//
+// Multiple kinds can be enabled by calling this function multiple times. By default all activity kinds are disabled for collection.
+//
+//   - kind: The kind of activity record to collect
+//
+// Errors:
+//   - [ErrInvalidKind]: if the activity kind is not supported
+//   - [ErrNotCompatible]: if the activity kind cannot be enabled
+//   - [ErrNotInitialized]
+//
+// Wraps cuptiActivityEnable.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityEnableV2] instead.
+func ActivityEnableV1(kind ActivityKind) error {
+	return ActivityEnable(kind)
+}
+
 // activityEnableV2 enables collection of a specific kind of activity record for the subscriber.
 //
 // Enable collection of a specific kind of activity record. Multiple
 // kinds can be enabled by calling this function multiple times. By
 // default all activity kinds are disabled for collection.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - subscriber: The subscriber handle
 //   - kind: The kind of activity record to collect
@@ -2083,9 +2223,9 @@ func activityEnableV2(subscriber Subscriber, kind ActivityKind, pActivityConfig 
 //   - [ErrNotInitialized]
 //   - [ErrUnknown]: an internal error occurred
 //
-// Deprecated: This method is deprecated CONTEXT and STREAMID will be ignored. Use [ActivityFlushAll] to flush all data. Calling restrictions are the same as for [ActivityFlushAll].
-//
 // Wraps cuptiActivityFlush.
+//
+// Deprecated: Use [ActivityFlushAll] instead. This method is deprecated CONTEXT and STREAMID will be ignored. Use [ActivityFlushAll] to flush all data. Calling restrictions are the same as for [ActivityFlushAll].
 func ActivityFlush(context driver.Context, streamId uint32, flag uint32) error {
 	if err := checkLibSym("cuptiActivityFlush"); err != nil {
 		return err
@@ -2154,14 +2294,36 @@ func ActivityFlushPeriod(time uint32) error {
 //   - [ErrNotInitialized]
 //   - [ErrParameterSizeNotSufficient]: Indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityGetAttributeV2].
-//
 // Wraps cuptiActivityGetAttribute.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityGetAttributeV2] instead.
 func ActivityGetAttribute(attr ActivityAttribute, valueSize *uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiActivityGetAttribute"); err != nil {
 		return err
 	}
 	return toError(fnActivityGetAttribute(attr, valueSize, value), "cuptiActivityGetAttribute")
+}
+
+// ActivityGetAttributeV1 reads an activity API attribute.
+//
+// Read an activity API attribute and return it in *value. In case of multiple subscribers, use [Subscriber.ActivityGetAttributeV2] to read the attribute for the subscriber.
+//
+//   - attr: The attribute to read
+//   - valueSize: Size of buffer pointed by the value, and returns the number of bytes written to value
+//   - value: Returns the value of the attribute
+//
+// Errors:
+//   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attr is not an activity attribute
+//   - [ErrNotInitialized]
+//   - [ErrParameterSizeNotSufficient]: Indicates that the value buffer is too small to hold the attribute value.
+//
+// Wraps cuptiActivityGetAttribute.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityGetAttributeV2] instead.
+func ActivityGetAttributeV1(attr ActivityAttribute, valueSize *uint, value unsafe.Pointer) error {
+	return ActivityGetAttribute(attr, valueSize, value)
 }
 
 // activityGetAttributeV2 reads an activity API attribute.
@@ -2170,6 +2332,8 @@ func ActivityGetAttribute(attr ActivityAttribute, valueSize *uint, value unsafe.
 // can be used to read the attribute for the subscriber.
 //
 // Read an activity API attribute and return it in *value.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - subscriber: The subscriber handle
 //   - attr: The attribute to read
@@ -2192,6 +2356,8 @@ func activityGetAttributeV2(subscriber Subscriber, attr ActivityAttribute, value
 // activityGetEnabledKinds gets the enabled activity kinds for a subscriber.
 //
 // Note: If the provided buffer size is not sufficient to store all the enabled activity kinds, we populate the buffer with as much as we can, but return the true value of the number of enabled activity kinds.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - subscriber: The subscriber handle. If NULL, the union of activity kinds enabled across all subscribers is returned
 //   - buffer: The buffer to store the enabled activity kinds. If NULL, the number of enabled activity kinds is returned in enabledKindsCount
@@ -2232,9 +2398,10 @@ var slotActivityGetEnabledKinds outSlot[uint32]
 //   - [ErrMaxLimitReached]: if no more records in the buffer
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityGetNextRecordV2].
-//
 // Wraps cuptiActivityGetNextRecord.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityGetNextRecordV2] instead.
 func ActivityGetNextRecord(buffer *uint8, validBufferSizeBytes uint, record **Activity) error {
 	if err := checkLibSym("cuptiActivityGetNextRecord"); err != nil {
 		return err
@@ -2242,9 +2409,33 @@ func ActivityGetNextRecord(buffer *uint8, validBufferSizeBytes uint, record **Ac
 	return toError(fnActivityGetNextRecord(buffer, validBufferSizeBytes, record), "cuptiActivityGetNextRecord")
 }
 
+// ActivityGetNextRecordV1 iterates over the activity records in a buffer.
+//
+// This is a helper function to iterate over the activity records in a buffer. A buffer of activity records is typically obtained by receiving a [BuffersCallbackCompleteFunc] callback. Stop iterating the buffer when an error occurs.
+//
+//   - buffer: The buffer containing activity records
+//   - validBufferSizeBytes: The number of valid bytes in the buffer
+//   - record: Inputs the previous record returned by [ActivityGetNextRecord] and returns the next activity record from the buffer. If input value is NULL, returns the first activity record in the buffer. Records of certain kinds like [ActivityKindConcurrentKernel] may contain invalid (0) timestamps, indicating that no timing information could be collected for lack of device memory
+//
+// Errors:
+//   - [ErrInvalidKind]: if activity record is either incomplete or invalid
+//   - [ErrInvalidParameter]: if buffer is NULL.
+//   - [ErrMaxLimitReached]: if no more records in the buffer
+//   - [ErrNotInitialized]
+//
+// Wraps cuptiActivityGetNextRecord.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityGetNextRecordV2] instead.
+func ActivityGetNextRecordV1(buffer *uint8, validBufferSizeBytes uint, record **Activity) error {
+	return ActivityGetNextRecord(buffer, validBufferSizeBytes, record)
+}
+
 // activityGetNextRecordV2 iterates over the activity records in the supplied buffer.
 //
 // This function is similar to [ActivityGetNextRecord] and accepts a subscriber handle. It should be used instead of [ActivityGetNextRecord] when using subscriber-aware V2 APIs.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - subscriber: Handle to the subscriber whose record layout should be used
 //   - buffer: The buffer containing activity records
@@ -2277,9 +2468,10 @@ func activityGetNextRecordV2(subscriber Subscriber, buffer *uint8, validBufferSi
 //   - [ErrInvalidParameter]: if dropped is NULL
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityGetNumDroppedRecordsV2].
-//
 // Wraps cuptiActivityGetNumDroppedRecords.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityGetNumDroppedRecordsV2] instead.
 func ActivityGetNumDroppedRecords(context driver.Context, streamId uint32) (uint, error) {
 	if err := checkLibSym("cuptiActivityGetNumDroppedRecords"); err != nil {
 		var zero uint
@@ -2296,11 +2488,33 @@ func ActivityGetNumDroppedRecords(context driver.Context, streamId uint32) (uint
 
 var slotActivityGetNumDroppedRecords outSlot[uint]
 
+// ActivityGetNumDroppedRecordsV1 gets the number of activity records that were dropped of insufficient buffer space.
+//
+// Get the number of records that were dropped because of insufficient buffer space. The dropped count includes records that could not be recorded because CUPTI did not have activity buffer space available for the record (because the [BuffersCallbackRequestFunc] callback did not return an empty buffer of sufficient size) and also CDP records that could not be record because the device-size buffer was full (size is controlled by the [ActivityAttrDeviceBufferSizeCdp] attribute). The dropped count maintained for the queue is reset to zero when this function is called.
+//
+//   - context: The context, or NULL to get dropped count from global queue
+//   - streamId: The stream ID
+//   - dropped: The number of records that were dropped since the last call to this function
+//
+// Errors:
+//   - [ErrInvalidParameter]: if dropped is NULL
+//   - [ErrNotInitialized]
+//
+// Wraps cuptiActivityGetNumDroppedRecords.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityGetNumDroppedRecordsV2] instead.
+func ActivityGetNumDroppedRecordsV1(context driver.Context, streamId uint32) (uint, error) {
+	return ActivityGetNumDroppedRecords(context, streamId)
+}
+
 // activityGetNumDroppedRecordsV2 gets the number of dropped activity records for a specific subscriber.
 //
 // This is the per-subscriber version of [ActivityGetNumDroppedRecords].
 //
 // Note: This API resets the subscriber’s dropped record count to 0 after reading.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - subscriber: The subscriber handle
 //   - context: CUDA context (reserved for future use)
@@ -2330,6 +2544,8 @@ var slotActivityGetNumDroppedRecordsV2 outSlot[uint]
 // ActivityGetStructSize gets the size of the activity struct for a given CUPTI version.
 //
 // This API is applicable only for predefined activity structs.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - activityKind: The activity kind to get the size for
 //   - version: The version of the CUPTI API. If 0, returns size for current version. If non-zero, returns size for the specified version. The version format is xxyyzz, e.g., 130000 for CUPTI 13.0, 130100 for CUPTI 13.1. The version of CUPTI can be queried using [GetVersion] API. Only versions >= 130000 are supported
@@ -2368,9 +2584,10 @@ var slotActivityGetStructSize outSlot[uint]
 //   - [ErrInvalidParameter]: The external API kind is invalid.
 //   - [ErrQueueEmpty]: No external id is currently associated with kind.
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityPopExternalCorrelationIdV2].
-//
 // Wraps cuptiActivityPopExternalCorrelationId.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityPopExternalCorrelationIdV2] instead.
 func ActivityPopExternalCorrelationId(kind ExternalCorrelationKind) (uint64, error) {
 	if err := checkLibSym("cuptiActivityPopExternalCorrelationId"); err != nil {
 		var zero uint64
@@ -2387,10 +2604,31 @@ func ActivityPopExternalCorrelationId(kind ExternalCorrelationKind) (uint64, err
 
 var slotActivityPopExternalCorrelationId outSlot[uint64]
 
+// ActivityPopExternalCorrelationIdV1 pops an external correlation id for the calling thread.
+//
+// This function notifies CUPTI that the calling thread is leaving an external API region.
+//
+//   - kind: The kind of external API activities should be correlated with
+//   - lastId: If the function returns successful, contains the last external correlation id for this kind, can be NULL
+//
+// Errors:
+//   - [ErrInvalidParameter]: The external API kind is invalid.
+//   - [ErrQueueEmpty]: No external id is currently associated with kind.
+//
+// Wraps cuptiActivityPopExternalCorrelationId.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityPopExternalCorrelationIdV2] instead.
+func ActivityPopExternalCorrelationIdV1(kind ExternalCorrelationKind) (uint64, error) {
+	return ActivityPopExternalCorrelationId(kind)
+}
+
 // activityPopExternalCorrelationIdV2 pops an external correlation id for a specific subscriber.
 //
 // Subscriber aware V2 version of [ActivityPopExternalCorrelationId].
 // This allows each subscriber to maintain its own external correlation context.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - subscriber: The subscriber handle
 //   - kind: The kind of external API to pop correlation for
@@ -2427,9 +2665,10 @@ var slotActivityPopExternalCorrelationIdV2 outSlot[uint64]
 // Errors:
 //   - [ErrInvalidParameter]: The external API kind is invalid
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityPushExternalCorrelationIdV2].
-//
 // Wraps cuptiActivityPushExternalCorrelationId.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityPushExternalCorrelationIdV2] instead.
 func ActivityPushExternalCorrelationId(kind ExternalCorrelationKind, id uint64) error {
 	if err := checkLibSym("cuptiActivityPushExternalCorrelationId"); err != nil {
 		return err
@@ -2437,10 +2676,30 @@ func ActivityPushExternalCorrelationId(kind ExternalCorrelationKind, id uint64) 
 	return toError(fnActivityPushExternalCorrelationId(kind, id), "cuptiActivityPushExternalCorrelationId")
 }
 
+// ActivityPushExternalCorrelationIdV1 pushes an external correlation id for the calling thread.
+//
+// This function notifies CUPTI that the calling thread is entering an external API region. When a CUPTI activity API record is created while within an external API region and [ActivityKindExternalCorrelation] is enabled, the activity API record will be preceded by a [ActivityExternalCorrelation] record for each [ExternalCorrelationKind].
+//
+//   - kind: The kind of external API activities should be correlated with
+//   - id: External correlation id
+//
+// Errors:
+//   - [ErrInvalidParameter]: The external API kind is invalid
+//
+// Wraps cuptiActivityPushExternalCorrelationId.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityPushExternalCorrelationIdV2] instead.
+func ActivityPushExternalCorrelationIdV1(kind ExternalCorrelationKind, id uint64) error {
+	return ActivityPushExternalCorrelationId(kind, id)
+}
+
 // activityPushExternalCorrelationIdV2 pushes an external correlation id for a specific subscriber.
 //
 // Subscriber aware V2 version of [ActivityPushExternalCorrelationId].
 // This allows each subscriber to maintain its own external correlation context.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - subscriber: The subscriber handle
 //   - kind: The kind of external API activities should be correlated with
@@ -2468,9 +2727,10 @@ func activityPushExternalCorrelationIdV2(subscriber Subscriber, kind ExternalCor
 // Errors:
 //   - [ErrInvalidParameter]: if either funcBufferRequested or funcBufferCompleted is NULL
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivityRegisterCallbacksV2].
-//
 // Wraps cuptiActivityRegisterCallbacks.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityRegisterCallbacksV2] instead.
 func ActivityRegisterCallbacks(funcBufferRequested uintptr, funcBufferCompleted uintptr) error {
 	if err := checkLibSym("cuptiActivityRegisterCallbacks"); err != nil {
 		return err
@@ -2478,10 +2738,31 @@ func ActivityRegisterCallbacks(funcBufferRequested uintptr, funcBufferCompleted 
 	return toError(fnActivityRegisterCallbacks(funcBufferRequested, funcBufferCompleted), "cuptiActivityRegisterCallbacks")
 }
 
+// ActivityRegisterCallbacksV1 registers callback functions with CUPTI for activity buffer handling.
+//
+// This function registers two callback functions to be used in asynchronous buffer handling. If registered, activity record buffers are handled using asynchronous requested/completed callbacks from CUPTI.
+// Registering these callbacks prevents the client from using CUPTI’s blocking enqueue/dequeue functions.
+//
+//   - funcBufferRequested: callback which is invoked when an empty buffer is requested by CUPTI (see [BuffersCallbackRequestFunc])
+//   - funcBufferCompleted: callback which is invoked when a buffer containing activity records is available from CUPTI (see [BuffersCallbackCompleteFunc])
+//
+// Errors:
+//   - [ErrInvalidParameter]: if either funcBufferRequested or funcBufferCompleted is NULL
+//
+// Wraps cuptiActivityRegisterCallbacks.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivityRegisterCallbacksV2] instead.
+func ActivityRegisterCallbacksV1(funcBufferRequested uintptr, funcBufferCompleted uintptr) error {
+	return ActivityRegisterCallbacks(funcBufferRequested, funcBufferCompleted)
+}
+
 // activityRegisterCallbacksV2 registers callback functions with CUPTI for activity buffer handling for the subscriber.
 //
 // This function registers two callback functions to be used in asynchronous buffer handling. If registered, activity record buffers are handled using asynchronous requested/completed callbacks from CUPTI.
 // Registering these callbacks prevents the client from using CUPTI’s blocking enqueue/dequeue functions.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - subscriber: The subscriber handle
 //   - funcBufferRequested: callback which is invoked when an empty buffer is requested by CUPTI (see [BuffersCallbackRequestFuncV2])
@@ -2511,9 +2792,10 @@ func activityRegisterCallbacksV2(subscriber Subscriber, funcBufferRequested uint
 //   - [ErrInvalidParameter]: if funcTimestamp is NULL
 //   - [ErrNotInitialized]
 //
-// Deprecated: This API will be deprecated in a future release. In CUDA 13.4 and later, the corresponding V2 activity attribute is [ActivityAttrTimestampCallback], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivityRegisterTimestampCallback.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// In CUDA 13.4 and later, the corresponding V2 activity attribute is [ActivityAttrTimestampCallback], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func ActivityRegisterTimestampCallback(funcTimestamp uintptr) error {
 	if err := checkLibSym("cuptiActivityRegisterTimestampCallback"); err != nil {
 		return err
@@ -2535,9 +2817,10 @@ func ActivityRegisterTimestampCallback(funcTimestamp uintptr) error {
 //   - [ErrNotSupported]: if multiple subscribers are not allowed.
 //   - [ErrParameterSizeNotSufficient]: Indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiActivitySetAttribute.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivitySetAttributeV2] instead.
 func ActivitySetAttribute(attr ActivityAttribute, valueSize *uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiActivitySetAttribute"); err != nil {
 		return err
@@ -2545,9 +2828,33 @@ func ActivitySetAttribute(attr ActivityAttribute, valueSize *uint, value unsafe.
 	return toError(fnActivitySetAttribute(attr, valueSize, value), "cuptiActivitySetAttribute")
 }
 
+// ActivitySetAttributeV1 writes an activity API attribute.
+//
+// In case of multiple subscribers, use [Subscriber.ActivitySetAttributeV2] to write the attribute for the subscriber.
+//
+//   - attr: The attribute to write
+//   - valueSize: The size, in bytes, of the value
+//   - value: The attribute value to write
+//
+// Errors:
+//   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attr is not an activity attribute
+//   - [ErrNotInitialized]
+//   - [ErrNotSupported]: if multiple subscribers are not allowed.
+//   - [ErrParameterSizeNotSufficient]: Indicates that the value buffer is too small to hold the attribute value.
+//
+// Wraps cuptiActivitySetAttribute.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.ActivitySetAttributeV2] instead.
+func ActivitySetAttributeV1(attr ActivityAttribute, valueSize *uint, value unsafe.Pointer) error {
+	return ActivitySetAttribute(attr, valueSize, value)
+}
+
 // activitySetAttributeV2 writes an activity API attribute.
 //
 // In case of multiple subscribers, use [Subscriber.ActivitySetAttributeV2] to write the attribute for the subscriber.
+//
+// Requires CUDA 13.2 or later.
 //
 //   - subscriber: The subscriber handle
 //   - attr: The attribute to write
@@ -2650,6 +2957,8 @@ func CheckpointSave(handle *Checkpoint) error {
 // devices or platforms where clock-control state is unavailable or access is
 // restricted.
 //
+// Requires CUDA 13.4 or later.
+//
 //   - ctx: A valid CUDA context on the device whose clock status should be queried
 //   - pStatus: Returns the device clock-control status
 //
@@ -2688,6 +2997,8 @@ func ClockControlGetStatus(ctx driver.Context, pStatus *ClockControlStatus) erro
 // To skip clock locking entirely, do not call this API -- passing an
 // uninitialized or zero-valued mode returns [ErrInvalidParameter].
 //
+// Requires CUDA 13.4 or later.
+//
 //   - ctx: A valid CUDA context on the device whose clocks should be locked
 //   - mode: Clock control mode (see [ClockControlMode])
 //
@@ -2714,6 +3025,8 @@ func ClockControlLock(ctx driver.Context, mode ClockControlMode) error {
 //
 // Intended to be called AFTER the profiling session is disabled (e.g.,
 // after [RangeProfilerDisable]).
+//
+// Requires CUDA 13.4 or later.
 //
 // Errors:
 //   - [ErrNotSupported]: Clock control is not supported on this platform
@@ -2773,9 +3086,9 @@ var slotComputeCapabilitySupported outSlot[int32]
 //   - [ErrInvalidDevice]
 //   - [ErrInvalidParameter]: if arraySizeBytes or domainArray are NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiDeviceEnumEventDomains.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func DeviceEnumEventDomains(device Device, arraySizeBytes *uint, domainArray *uint32) error {
 	if err := checkLibSym("cuptiDeviceEnumEventDomains"); err != nil {
 		return err
@@ -2801,9 +3114,9 @@ func DeviceEnumEventDomains(device Device, arraySizeBytes *uint, domainArray *ui
 //   - [ErrInvalidDevice]
 //   - [ErrInvalidParameter]: if arraySizeBytes or metricArray are NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiDeviceEnumMetrics.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func DeviceEnumMetrics(device Device, arraySizeBytes *uint, metricArray *uint32) error {
 	if err := checkLibSym("cuptiDeviceEnumMetrics"); err != nil {
 		return err
@@ -2826,9 +3139,9 @@ func DeviceEnumMetrics(device Device, arraySizeBytes *uint, metricArray *uint32)
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not a device attribute
 //   - [ErrParameterSizeNotSufficient]: For non-c-string attribute values, indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiDeviceGetAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func DeviceGetAttribute(device Device, attrib DeviceAttribute, valueSize *uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiDeviceGetAttribute"); err != nil {
 		return err
@@ -2864,9 +3177,9 @@ func DeviceGetChipName(pParams *DeviceGetChipNameParams) error {
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not an event domain attribute
 //   - [ErrParameterSizeNotSufficient]: For non-c-string attribute values, indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiDeviceGetEventDomainAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func DeviceGetEventDomainAttribute(device Device, eventDomain uint32, attrib EventDomainAttribute, valueSize *uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiDeviceGetEventDomainAttribute"); err != nil {
 		return err
@@ -2886,9 +3199,9 @@ func DeviceGetEventDomainAttribute(device Device, eventDomain uint32, attrib Eve
 //   - [ErrInvalidDevice]
 //   - [ErrInvalidParameter]: if numDomains is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiDeviceGetNumEventDomains.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func DeviceGetNumEventDomains(device Device) (uint32, error) {
 	if err := checkLibSym("cuptiDeviceGetNumEventDomains"); err != nil {
 		var zero uint32
@@ -2917,9 +3230,9 @@ var slotDeviceGetNumEventDomains outSlot[uint32]
 //   - [ErrInvalidDevice]
 //   - [ErrInvalidParameter]: if numMetrics is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiDeviceGetNumMetrics.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func DeviceGetNumMetrics(device Device) (uint32, error) {
 	if err := checkLibSym("cuptiDeviceGetNumMetrics"); err != nil {
 		var zero uint32
@@ -2994,9 +3307,9 @@ func DeviceVirtualizationMode(dev Device, mode *VirtualizationMode) error {
 //
 //   - context: The context
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiDisableKernelReplayMode.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func DisableKernelReplayMode(context driver.Context) error {
 	if err := checkLibSym("cuptiDisableKernelReplayMode"); err != nil {
 		return err
@@ -3082,9 +3395,9 @@ func enableDomain(enable uint32, subscriber Subscriber, domain CallbackDomain) e
 //
 //   - context: The context
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEnableKernelReplayMode.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EnableKernelReplayMode(context driver.Context) error {
 	if err := checkLibSym("cuptiEnableKernelReplayMode"); err != nil {
 		return err
@@ -3129,9 +3442,9 @@ func EnumEventDomains(arraySizeBytes *uint, domainArray *uint32) error {
 // Errors:
 //   - [ErrInvalidParameter]: if arraySizeBytes or metricArray are NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEnumMetrics.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EnumMetrics(arraySizeBytes *uint, metricArray *uint32) error {
 	if err := checkLibSym("cuptiEnumMetrics"); err != nil {
 		return err
@@ -3157,9 +3470,9 @@ func EnumMetrics(arraySizeBytes *uint, metricArray *uint32) error {
 //   - [ErrInvalidEventDomainId]
 //   - [ErrInvalidParameter]: if arraySizeBytes or eventArray are NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventDomainEnumEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventDomainEnumEvents(eventDomain uint32, arraySizeBytes *uint, eventArray *uint32) error {
 	if err := checkLibSym("cuptiEventDomainEnumEvents"); err != nil {
 		return err
@@ -3205,9 +3518,9 @@ func EventDomainGetAttribute(eventDomain uint32, attrib EventDomainAttribute, va
 //   - [ErrInvalidEventDomainId]
 //   - [ErrInvalidParameter]: if numEvents is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventDomainGetNumEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventDomainGetNumEvents(eventDomain uint32) (uint32, error) {
 	if err := checkLibSym("cuptiEventDomainGetNumEvents"); err != nil {
 		var zero uint32
@@ -3242,9 +3555,9 @@ var slotEventDomainGetNumEvents outSlot[uint32]
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not an event attribute
 //   - [ErrParameterSizeNotSufficient]: For non-c-string attribute values, indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGetAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventGetAttribute(event uint32, attrib EventAttribute, valueSize *uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiEventGetAttribute"); err != nil {
 		return err
@@ -3266,9 +3579,9 @@ func EventGetAttribute(event uint32, attrib EventAttribute, valueSize *uint, val
 //   - [ErrInvalidEventName]: if unable to find an event with name eventName. In this case the result is undefined
 //   - [ErrInvalidParameter]: if eventName or event are NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGetIdFromName.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventGetIdFromName(device Device, eventName string) (uint32, error) {
 	if err := checkLibSym("cuptiEventGetIdFromName"); err != nil {
 		var zero uint32
@@ -3307,9 +3620,9 @@ var slotEventGetIdFromName outSlot[uint32]
 //   - [ErrMaxLimitReached]: if eventGroup is full
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupAddEvent.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupAddEvent(eventGroup EventGroup, event uint32) error {
 	if err := checkLibSym("cuptiEventGroupAddEvent"); err != nil {
 		return err
@@ -3331,9 +3644,9 @@ func eventGroupAddEvent(eventGroup EventGroup, event uint32) error {
 //   - [ErrOutOfMemory]
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupCreate.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupCreate(context driver.Context, flags uint32) (EventGroup, error) {
 	if err := checkLibSym("cuptiEventGroupCreate"); err != nil {
 		var zero EventGroup
@@ -3362,9 +3675,9 @@ var slotEventGroupCreate outSlot[EventGroup]
 //   - [ErrInvalidOperation]: if the event group is enabled
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupDestroy.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupDestroy(eventGroup EventGroup) error {
 	if err := checkLibSym("cuptiEventGroupDestroy"); err != nil {
 		return err
@@ -3384,9 +3697,9 @@ func eventGroupDestroy(eventGroup EventGroup) error {
 //   - [ErrHardware]
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupDisable.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupDisable(eventGroup EventGroup) error {
 	if err := checkLibSym("cuptiEventGroupDisable"); err != nil {
 		return err
@@ -3410,9 +3723,9 @@ func eventGroupDisable(eventGroup EventGroup) error {
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //   - [ErrHardwareBusy]: if another client is profiling and hardware is busy
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupEnable.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupEnable(eventGroup EventGroup) error {
 	if err := checkLibSym("cuptiEventGroupEnable"); err != nil {
 		return err
@@ -3440,9 +3753,9 @@ func eventGroupEnable(eventGroup EventGroup) error {
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not an eventgroup attribute
 //   - [ErrParameterSizeNotSufficient]: For non-c-string attribute values, indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupGetAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupGetAttribute(eventGroup EventGroup, attrib EventGroupAttribute, valueSize *uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiEventGroupGetAttribute"); err != nil {
 		return err
@@ -3499,9 +3812,9 @@ func eventGroupGetAttribute(eventGroup EventGroup, attrib EventGroupAttribute, v
 //   - [ErrInvalidParameter]: if eventGroup, eventValueBufferSizeBytes, eventValueBuffer, eventIdArraySizeBytes, eventIdArray or numEventIdsRead is NULL
 //   - [ErrParameterSizeNotSufficient]: if size of eventValueBuffer or eventIdArray is not sufficient
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupReadAllEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupReadAllEvents(eventGroup EventGroup, flags ReadEventFlags, eventValueBuffer []uint64, eventIdArray []uint32) (int, error) {
 	if err := checkLibSym("cuptiEventGroupReadAllEvents"); err != nil {
 		var zero int
@@ -3570,9 +3883,9 @@ var slotEventGroupReadAllEvents outSlot[struct {
 //   - [ErrInvalidParameter]: if eventGroup, eventValueBufferSizeBytes or eventValueBuffer is NULL
 //   - [ErrParameterSizeNotSufficient]: if size of eventValueBuffer is not sufficient
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupReadEvent.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupReadEvent(eventGroup EventGroup, flags ReadEventFlags, event uint32, eventValueBufferSizeBytes *uint, eventValueBuffer *uint64) error {
 	if err := checkLibSym("cuptiEventGroupReadEvent"); err != nil {
 		return err
@@ -3592,9 +3905,9 @@ func eventGroupReadEvent(eventGroup EventGroup, flags ReadEventFlags, event uint
 //   - [ErrInvalidOperation]: if eventGroup is enabled
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupRemoveAllEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupRemoveAllEvents(eventGroup EventGroup) error {
 	if err := checkLibSym("cuptiEventGroupRemoveAllEvents"); err != nil {
 		return err
@@ -3616,9 +3929,9 @@ func eventGroupRemoveAllEvents(eventGroup EventGroup) error {
 //   - [ErrInvalidOperation]: if eventGroup is enabled
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupRemoveEvent.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupRemoveEvent(eventGroup EventGroup, event uint32) error {
 	if err := checkLibSym("cuptiEventGroupRemoveEvent"); err != nil {
 		return err
@@ -3644,9 +3957,9 @@ func eventGroupRemoveEvent(eventGroup EventGroup, event uint32) error {
 //   - [ErrHardware]
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupResetAllEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupResetAllEvents(eventGroup EventGroup) error {
 	if err := checkLibSym("cuptiEventGroupResetAllEvents"); err != nil {
 		return err
@@ -3666,9 +3979,9 @@ func eventGroupResetAllEvents(eventGroup EventGroup) error {
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not an event group attribute, or if attrib is not a writable attribute
 //   - [ErrParameterSizeNotSufficient]: Indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupSetAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func eventGroupSetAttribute(eventGroup EventGroup, attrib EventGroupAttribute, valueSize uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiEventGroupSetAttribute"); err != nil {
 		return err
@@ -3689,9 +4002,9 @@ func eventGroupSetAttribute(eventGroup EventGroup, attrib EventGroupAttribute, v
 //   - [ErrHardware]
 //   - [ErrInvalidParameter]: if eventGroupSet is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupSetDisable.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventGroupSetDisable(eventGroupSet *EventGroupSet) error {
 	if err := checkLibSym("cuptiEventGroupSetDisable"); err != nil {
 		return err
@@ -3714,9 +4027,9 @@ func EventGroupSetDisable(eventGroupSet *EventGroupSet) error {
 //   - [ErrInvalidParameter]: if eventGroupSet is NULL
 //   - [ErrHardwareBusy]: if other client is profiling and hardware is busy
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupSetEnable.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventGroupSetEnable(eventGroupSet *EventGroupSet) error {
 	if err := checkLibSym("cuptiEventGroupSetEnable"); err != nil {
 		return err
@@ -3752,9 +4065,9 @@ func EventGroupSetEnable(eventGroupSet *EventGroupSet) error {
 //   - [ErrInvalidEventId]
 //   - [ErrInvalidParameter]: if eventIdArray or eventGroupPasses is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupSetsCreate.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventGroupSetsCreate(context driver.Context, eventIdArraySizeBytes uint, eventIdArray *uint32) (eventGroupPasses *EventGroupSets, err error) {
 	if err := checkLibSym("cuptiEventGroupSetsCreate"); err != nil {
 		return *new(*EventGroupSets), err
@@ -3780,9 +4093,9 @@ var slotEventGroupSetsCreate outSlot[struct{ out0 *EventGroupSets }]
 //   - [ErrInvalidOperation]: if any of the event groups contained in the sets is enabled
 //   - [ErrInvalidParameter]: if eventGroupSets is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupSetsDestroy.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func EventGroupSetsDestroy(eventGroupSets *EventGroupSets) error {
 	if err := checkLibSym("cuptiEventGroupSetsDestroy"); err != nil {
 		return err
@@ -3935,6 +4248,8 @@ func GetCubinCrc(pParams *GetCubinCrcParams) error {
 // Returns the unique ID of the CUDA event. The ID matches the eventId
 // field reported in [ActivityCudaEvent3] activity records.
 //
+// Requires CUDA 13.4 or later.
+//
 //   - event: The CUDA event
 //   - pEventId: Returns the unique ID of the event
 //
@@ -3996,6 +4311,8 @@ var slotGetDeviceId outSlot[uint32]
 //
 // Note: If the provided buffer size is not sufficient to store all the enabled callbacks, we populate the buffer with as much as we can, but return the true value of the number of enabled callbacks.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - subscriber: The subscriber handle. If NULL, the union of callbacks (for that domain) enabled across all subscribers is returned
 //   - domain: The domain of the callbacks to get. If NULL, [ErrInvalidParameter] is returned
 //   - buffer: The buffer to store the enabled callbacks. If NULL, the number of enabled callbacks is returned in enabledCallbacksCount
@@ -4025,6 +4342,8 @@ var slotGetEnabledCallbacks outSlot[uint32]
 // GetGraphExecId gets the unique ID of executable graph.
 //
 // Returns the unique ID of executable CUDA graph.
+//
+// Requires CUDA 12.3 or later.
 //
 //   - graphExec: The executable graph
 //   - pId: Returns the unique ID of the executable graph
@@ -4129,9 +4448,9 @@ func GetLastError() error {
 // Errors:
 //   - [ErrInvalidParameter]: if numDomains is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiGetNumEventDomains.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func GetNumEventDomains() (uint32, error) {
 	if err := checkLibSym("cuptiGetNumEventDomains"); err != nil {
 		var zero uint32
@@ -4158,9 +4477,9 @@ var slotGetNumEventDomains outSlot[uint32]
 // Errors:
 //   - [ErrInvalidParameter]: if numMetrics is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiGetNumMetrics.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func GetNumMetrics() (uint32, error) {
 	if err := checkLibSym("cuptiGetNumMetrics"); err != nil {
 		var zero uint32
@@ -4209,9 +4528,9 @@ func GetSassToSourceCorrelation(pParams *GetSassToSourceCorrelationParams) error
 //   - [ErrInvalidStream]: if unable to get stream ID, or if context is non-NULL and stream does not belong to the context
 //   - [ErrNotInitialized]
 //
-// Deprecated: This method is deprecated as of CUDA 8.0. Use method [GetStreamIdEx] instead.
-//
 // Wraps cuptiGetStreamId.
+//
+// Deprecated: Deprecated in CUDA 8.0. Use method [GetStreamIdEx] instead.
 func GetStreamId(context driver.Context, stream driver.Stream) (uint32, error) {
 	if err := checkLibSym("cuptiGetStreamId"); err != nil {
 		var zero uint32
@@ -4268,9 +4587,10 @@ var slotGetStreamIdEx outSlot[uint32]
 // Errors:
 //   - [ErrInvalidParameter]: if type is NULL
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrThreadIdType], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiGetThreadIdType.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrThreadIdType], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func GetThreadIdType(type_ *ActivityThreadIdType) error {
 	if err := checkLibSym("cuptiGetThreadIdType"); err != nil {
 		return err
@@ -4287,9 +4607,10 @@ func GetThreadIdType(type_ *ActivityThreadIdType) error {
 // Errors:
 //   - [ErrInvalidParameter]: if timestamp is NULL
 //
-// Deprecated: This API will be deprecated in a future release. In CUDA 13.4 and later, the corresponding V2 API is [Subscriber.TimestampV2].
-//
 // Wraps cuptiGetTimestamp.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.TimestampV2] instead.
 func GetTimestamp() (uint64, error) {
 	if err := checkLibSym("cuptiGetTimestamp"); err != nil {
 		var zero uint64
@@ -4306,10 +4627,29 @@ func GetTimestamp() (uint64, error) {
 
 var slotGetTimestamp outSlot[uint64]
 
+// GetTimestampV1 gets the CUPTI timestamp.
+//
+// Returns a timestamp normalized to correspond with the start and end timestamps reported in the CUPTI activity records. The timestamp is reported in nanoseconds.
+//
+//   - timestamp: Returns the CUPTI timestamp
+//
+// Errors:
+//   - [ErrInvalidParameter]: if timestamp is NULL
+//
+// Wraps cuptiGetTimestamp.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [Subscriber.TimestampV2] instead.
+func GetTimestampV1() (uint64, error) {
+	return GetTimestamp()
+}
+
 // getTimestampV2 gets the CUPTI timestamp.
 //
 // If a subscriber registers a particular timestamp callback, this API will use that callback to get the timestamp. In CUDA 13.3, this API falls back to [GetTimestamp]. In CUDA 13.4 and later, this API provides the timestamp callback registered by the requesting subscriber.
 // Returns a timestamp normalized to correspond with the start and end timestamps reported in the CUPTI activity records. The timestamp is reported in nanoseconds.
+//
+// Requires CUDA 13.3 or later.
 //
 //   - subscriber: The subscriber handle
 //   - timestamp: Returns the CUPTI timestamp
@@ -4363,6 +4703,8 @@ func GetVersion() (uint32, error) {
 //
 // This API returns true if a CUPTI library is already loaded by another CUPTI user by using any CUPTI API. This API returns false when CUPTI is finalized and there is no CUPTI currently loaded and active. Can be used to determine if it is safe to unload your CUPTI based tool. Note that this API itself does not load the CUPTI library, it merely checks if a CUPTI library is already loaded by another CUPTI user.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - isRunning: Returns whether the tracing session is still running
 //
 // Errors:
@@ -4396,9 +4738,9 @@ var slotIsTracingSessionRunning outSlot[uint8]
 //   - updateFunc: The update function pointer (see [KernelReplayUpdateFunc])
 //   - customData: Pointer to any custom data
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiKernelReplaySubscribeUpdate.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func KernelReplaySubscribeUpdate(updateFunc uintptr, customData uintptr) error {
 	if err := checkLibSym("cuptiKernelReplaySubscribeUpdate"); err != nil {
 		return err
@@ -4428,9 +4770,9 @@ func KernelReplaySubscribeUpdate(updateFunc uintptr, customData uintptr) error {
 //   - [ErrInvalidMetricId]
 //   - [ErrInvalidParameter]: if metricIdArray or eventGroupPasses is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricCreateEventGroupSets.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricCreateEventGroupSets(context driver.Context, metricIdArraySizeBytes uint, metricIdArray *uint32) (eventGroupPasses *EventGroupSets, err error) {
 	if err := checkLibSym("cuptiMetricCreateEventGroupSets"); err != nil {
 		return *new(*EventGroupSets), err
@@ -4461,9 +4803,9 @@ var slotMetricCreateEventGroupSets outSlot[struct{ out0 *EventGroupSets }]
 //   - [ErrInvalidMetricId]
 //   - [ErrInvalidParameter]: if eventIdArraySizeBytes or eventIdArray are NULL.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricEnumEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricEnumEvents(metric uint32, eventIdArraySizeBytes *uint, eventIdArray *uint32) error {
 	if err := checkLibSym("cuptiMetricEnumEvents"); err != nil {
 		return err
@@ -4487,9 +4829,9 @@ func MetricEnumEvents(metric uint32, eventIdArraySizeBytes *uint, eventIdArray *
 //   - [ErrInvalidMetricId]
 //   - [ErrInvalidParameter]: if propIdArraySizeBytes or propIdArray are NULL.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricEnumProperties.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricEnumProperties(metric uint32, propIdArraySizeBytes *uint, propIdArray *MetricPropertyID) error {
 	if err := checkLibSym("cuptiMetricEnumProperties"); err != nil {
 		return err
@@ -4515,9 +4857,9 @@ func MetricEnumProperties(metric uint32, propIdArraySizeBytes *uint, propIdArray
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not a metric attribute
 //   - [ErrParameterSizeNotSufficient]: For non-c-string attribute values, indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricGetAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricGetAttribute(metric uint32, attrib MetricAttribute, valueSize *uint, value unsafe.Pointer) error {
 	if err := checkLibSym("cuptiMetricGetAttribute"); err != nil {
 		return err
@@ -4539,9 +4881,9 @@ func MetricGetAttribute(metric uint32, attrib MetricAttribute, valueSize *uint, 
 //   - [ErrInvalidMetricName]: if unable to find a metric with name metricName. In this case the result is undefined
 //   - [ErrInvalidParameter]: if metricName or metric are NULL.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricGetIdFromName.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricGetIdFromName(device Device, metricName string) (uint32, error) {
 	if err := checkLibSym("cuptiMetricGetIdFromName"); err != nil {
 		var zero uint32
@@ -4572,9 +4914,9 @@ var slotMetricGetIdFromName outSlot[uint32]
 //   - [ErrInvalidMetricId]
 //   - [ErrInvalidParameter]: if numEvents is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricGetNumEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricGetNumEvents(metric uint32) (uint32, error) {
 	if err := checkLibSym("cuptiMetricGetNumEvents"); err != nil {
 		var zero uint32
@@ -4604,9 +4946,9 @@ var slotMetricGetNumEvents outSlot[uint32]
 //   - [ErrInvalidMetricId]
 //   - [ErrInvalidParameter]: if numProp is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricGetNumProperties.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricGetNumProperties(metric uint32) (uint32, error) {
 	if err := checkLibSym("cuptiMetricGetNumProperties"); err != nil {
 		var zero uint32
@@ -4644,9 +4986,9 @@ var slotMetricGetNumProperties outSlot[uint32]
 //   - [ErrNotInitialized]
 //   - [ErrInvalidMetricId]
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricGetRequiredEventGroupSets.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricGetRequiredEventGroupSets(context driver.Context, metric uint32) (eventGroupSets *EventGroupSets, err error) {
 	if err := checkLibSym("cuptiMetricGetRequiredEventGroupSets"); err != nil {
 		return *new(*EventGroupSets), err
@@ -4698,9 +5040,9 @@ var slotMetricGetRequiredEventGroupSets outSlot[struct{ out0 *EventGroupSets }]
 //   - [ErrInvalidMetricValue]: if the computed metric value cannot be represented in the metric's value type. For example, if the metric value type is unsigned and the computed metric value is negative
 //   - [ErrInvalidParameter]: if metricValue, eventIdArray or eventValueArray is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricGetValue.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricGetValue(device Device, metric uint32, eventIdArray []uint32, eventValueArray []uint64, timeDuration uint64) ([1]uint64, error) {
 	if err := checkLibSym("cuptiMetricGetValue"); err != nil {
 		var zero [1]uint64
@@ -4761,9 +5103,9 @@ var slotMetricGetValue outSlot[[1]uint64]
 //   - [ErrNotCompatible]: if the computed metric value cannot be represented in the metric's value type. For example, if the metric value type is unsigned and the computed metric value is negative
 //   - [ErrInvalidParameter]: if metricValue, eventIdArray or eventValueArray is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiMetricGetValue2.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func MetricGetValue2(metric uint32, eventIdArray []uint32, eventValueArray []uint64, propIdArray []MetricPropertyID, propValueArray []uint64) ([1]uint64, error) {
 	if err := checkLibSym("cuptiMetricGetValue2"); err != nil {
 		var zero [1]uint64
@@ -4960,6 +5302,8 @@ func PCSamplingStop(pParams *PCSamplingStopParams) error {
 //
 // Each sample is distinguished by the start and end time stamp.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [PmSamplingCounterDataGetSampleInfoParams]
 //
 // Errors:
@@ -4975,6 +5319,8 @@ func PmSamplingCounterDataGetSampleInfo(pParams *PmSamplingCounterDataGetSampleI
 }
 
 // PmSamplingCounterDataImageInitialize initializes the counter data to CUPTI record format for storing the metric data.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [PmSamplingCounterDataImageInitializeParams]
 //
@@ -4992,6 +5338,8 @@ func PmSamplingCounterDataImageInitialize(pParams *PmSamplingCounterDataImageIni
 }
 
 // PmSamplingDecodeData decodes the metrics data stored in the hardware buffer to the counter data image.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [PmSamplingDecodeDataParams]
 //
@@ -5011,6 +5359,8 @@ func PmSamplingDecodeData(pParams *PmSamplingDecodeDataParams) error {
 
 // PmSamplingDisable disables PM sampling on the CUDA device and destroys the PM sampling object.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [PmSamplingDisableParams]
 //
 // Errors:
@@ -5026,6 +5376,8 @@ func PmSamplingDisable(pParams *PmSamplingDisableParams) error {
 }
 
 // PmSamplingEnable creates a PM sampling object and enables PM sampling on the CUDA device.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [PmSamplingEnableParams]
 //
@@ -5048,6 +5400,8 @@ func PmSamplingEnable(pParams *PmSamplingEnableParams) error {
 //
 // Note: This API may fail, if any profiling or sampling session is active on the specified device.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [PmSamplingGetCounterAvailabilityParams]
 //
 // Errors:
@@ -5064,6 +5418,8 @@ func PmSamplingGetCounterAvailability(pParams *PmSamplingGetCounterAvailabilityP
 }
 
 // PmSamplingGetCounterDataInfo gets the counter data info like number of samples, number of populated samples and number of completed samples in a counter data image.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [PmSamplingGetCounterDataInfoParams]
 //
@@ -5083,6 +5439,8 @@ func PmSamplingGetCounterDataInfo(pParams *PmSamplingGetCounterDataInfoParams) e
 //
 // User need to allocate the memory for the counter data image based on the size returned by this API.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [PmSamplingGetCounterDataSizeParams]
 //
 // Errors:
@@ -5099,6 +5457,8 @@ func PmSamplingGetCounterDataSize(pParams *PmSamplingGetCounterDataSizeParams) e
 }
 
 // PmSamplingSetConfig sets the configuration for PM sampling like sampling interval, HW buffer size, trigger mode and the config image which has scheduling info for metric collection.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [PmSamplingSetConfigParams]
 //
@@ -5118,6 +5478,8 @@ func PmSamplingSetConfig(pParams *PmSamplingSetConfigParams) error {
 //
 // The GPU will start collecting the metrics data periodically based on trigger type and sampling interval passed in [PmSamplingSetConfigParams]. The collected data will be stored in the hardware buffer.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [PmSamplingStartParams]
 //
 // Errors:
@@ -5136,6 +5498,8 @@ func PmSamplingStart(pParams *PmSamplingStartParams) error {
 // PmSamplingStop stops the PM sampling.
 //
 // The GPU will stop collecting the metrics data.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [PmSamplingStopParams]
 //
@@ -5158,9 +5522,9 @@ func PmSamplingStop(pParams *PmSamplingStopParams) error {
 // for multipass collection of the metrics configurations.
 // It's a no-op in case of [KernelReplay].
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerBeginPass.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerBeginPass(pParams *ProfilerBeginPassParams) error {
 	if err := checkLibSym("cuptiProfilerBeginPass"); err != nil {
 		return err
@@ -5173,9 +5537,9 @@ func ProfilerBeginPass(pParams *ProfilerBeginPassParams) error {
 // Although, it doesn't start the profiling but GPU resources needed for profiling are allocated.
 // Outside of a session, the GPU will return to its normal operating state.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerBeginSession.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerBeginSession(pParams *ProfilerBeginSessionParams) error {
 	if err := checkLibSym("cuptiProfilerBeginSession"); err != nil {
 		return err
@@ -5187,9 +5551,9 @@ func ProfilerBeginSession(pParams *ProfilerBeginSessionParams) error {
 //
 // Use these APIs to calculate the allocation size and initialize counterData image scratch buffer.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerCounterDataImageCalculateScratchBufferSize.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerCounterDataImageCalculateScratchBufferSize(pParams *ProfilerCounterDataImageCalculateScratchBufferSizeParams) error {
 	if err := checkLibSym("cuptiProfilerCounterDataImageCalculateScratchBufferSize"); err != nil {
 		return err
@@ -5203,9 +5567,9 @@ func ProfilerCounterDataImageCalculateScratchBufferSize(pParams *ProfilerCounter
 // CounterDataPrefix contains meta data about the metrics that will be stored in counterDataImage.
 // Use these APIs to calculate the allocation size and initialize counterData image.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerCounterDataImageCalculateSize.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerCounterDataImageCalculateSize(pParams *ProfilerCounterDataImageCalculateSizeParams) error {
 	if err := checkLibSym("cuptiProfilerCounterDataImageCalculateSize"); err != nil {
 		return err
@@ -5257,9 +5621,9 @@ func ProfilerDeviceSupported(pParams *ProfilerDeviceSupportedParams) error {
 // In [AutoRange], these APIs are used to enable/disable profiling for the kernels to be executed in
 // a profiling session.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerDisableProfiling.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerDisableProfiling(pParams *ProfilerDisableProfilingParams) error {
 	if err := checkLibSym("cuptiProfilerDisableProfiling"); err != nil {
 		return err
@@ -5272,9 +5636,9 @@ func ProfilerDisableProfiling(pParams *ProfilerDisableProfilingParams) error {
 // In [AutoRange], these APIs are used to enable/disable profiling for the kernels to be executed in
 // a profiling session.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerEnableProfiling.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerEnableProfiling(pParams *ProfilerEnableProfilingParams) error {
 	if err := checkLibSym("cuptiProfilerEnableProfiling"); err != nil {
 		return err
@@ -5289,9 +5653,9 @@ func ProfilerEnableProfiling(pParams *ProfilerEnableProfilingParams) error {
 // Its a no-op in case of [KernelReplay].
 // Returns information for next pass.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerEndPass.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerEndPass(pParams *ProfilerEndPassParams) error {
 	if err := checkLibSym("cuptiProfilerEndPass"); err != nil {
 		return err
@@ -5304,9 +5668,9 @@ func ProfilerEndPass(pParams *ProfilerEndPassParams) error {
 // Frees up the GPU resources acquired for profiling.
 // Outside of a session, the GPU will return to it's normal operating state.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerEndSession.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerEndSession(pParams *ProfilerEndSessionParams) error {
 	if err := checkLibSym("cuptiProfilerEndSession"); err != nil {
 		return err
@@ -5319,9 +5683,9 @@ func ProfilerEndSession(pParams *ProfilerEndSessionParams) error {
 // Flush Counter data API to ensure every pass is decoded into the counterDataImage passed at beginSession.
 // This will cause the CPU/GPU sync to collect all the undecoded pass.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerFlushCounterData.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerFlushCounterData(pParams *ProfilerFlushCounterDataParams) error {
 	if err := checkLibSym("cuptiProfilerFlushCounterData"); err != nil {
 		return err
@@ -5351,6 +5715,8 @@ func ProfilerGetCounterAvailability(pParams *ProfilerGetCounterAvailabilityParam
 //   - [ProfilerHostGetSinglePassSets] API can be used to get the single pass sets supported for a chip.
 //   - [ProfilerHostGetMetricsInSinglePassSet] API can be used to get the metrics supported for a single pass set.
 //
+// Requires CUDA 12.6 or later.
+//
 // Parameters:
 //   - pParams: A pointer to [ProfilerHostConfigAddMetricsParams]
 //
@@ -5369,6 +5735,8 @@ func ProfilerHostConfigAddMetrics(pParams *ProfilerHostConfigAddMetricsParams) e
 
 // ProfilerHostDeinitialize deinitializes and destroys the profiler host object ([ProfilerHost]).
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [ProfilerHostDeinitializeParams]
 //
 // Errors:
@@ -5384,6 +5752,8 @@ func ProfilerHostDeinitialize(pParams *ProfilerHostDeinitializeParams) error {
 }
 
 // ProfilerHostEvaluateToGpuValues evaluates the metric values for the range index stored in the counter data.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [ProfilerHostEvaluateToGpuValuesParams]
 //
@@ -5401,6 +5771,8 @@ func ProfilerHostEvaluateToGpuValues(pParams *ProfilerHostEvaluateToGpuValuesPar
 }
 
 // ProfilerHostGetBaseMetrics gets the list of supported base metrics for the chip.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [ProfilerHostGetBaseMetricsParams]
 //
@@ -5420,6 +5792,8 @@ func ProfilerHostGetBaseMetrics(pParams *ProfilerHostGetBaseMetricsParams) error
 //
 // User will pass the allocated buffer to store the config image.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [ProfilerHostGetConfigImageParams]
 //
 // Errors:
@@ -5437,6 +5811,8 @@ func ProfilerHostGetConfigImage(pParams *ProfilerHostGetConfigImageParams) error
 // ProfilerHostGetConfigImageSize gets the size of the config image for the metrics added to the profiler host object.
 //
 // Users need to allocate the buffer for storing the config image.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [ProfilerHostGetConfigImageSizeParams]
 //
@@ -5457,6 +5833,8 @@ func ProfilerHostGetConfigImageSize(pParams *ProfilerHostGetConfigImageSizeParam
 // While this represents a theoretical upper limit, practical constraints may prevent reaching this threshold for a specific set of metrics. Furthermore, the maximum achievable value is contingent upon the characteristics and architecture of the chip in question.
 // Use [ProfilerHostGetNumOfPasses] API for getting the actual number of passes required for the for collecting the profiling data for the scheduled metrics in a config image.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [ProfilerHostGetMaxNumHardwareMetricsPerPassParams]
 //
 // Errors:
@@ -5472,6 +5850,8 @@ func ProfilerHostGetMaxNumHardwareMetricsPerPass(pParams *ProfilerHostGetMaxNumH
 }
 
 // ProfilerHostGetMetricProperties gets the properties of the metric.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [ProfilerHostGetMetricPropertiesParams]
 //
@@ -5502,6 +5882,8 @@ func ProfilerHostGetMetricProperties(pParams *ProfilerHostGetMetricPropertiesPar
 //   - Set pParams->metricsBufferSize = allocated buffer size for metrics
 //   - Call the function again to populate the buffers
 //
+// Requires CUDA 13.2 or later.
+//
 // Parameters:
 //   - pParams: A pointer to [ProfilerHostGetMetricsInSinglePassSetParams]
 //
@@ -5518,6 +5900,8 @@ func ProfilerHostGetMetricsInSinglePassSet(pParams *ProfilerHostGetMetricsInSing
 }
 
 // ProfilerHostGetNumOfPasses gets the number of passes required for profiling the scheduled metrics in the config image.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [ProfilerHostGetNumOfPassesParams]
 //
@@ -5537,6 +5921,8 @@ func ProfilerHostGetNumOfPasses(pParams *ProfilerHostGetNumOfPassesParams) error
 //
 // In Range profiler, for Auto range mode the range name will be numeric value assigned to the kernel based on execution order. For user range mode, the name of range will be based on the range name provided by the user using Push range API.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [ProfilerHostGetRangeNameParams]
 //
 // Errors:
@@ -5555,6 +5941,8 @@ func ProfilerHostGetRangeName(pParams *ProfilerHostGetRangeNameParams) error {
 //
 // Profiling data for the metrics in a single pass metric set can be collected in a single pass.
 //
+// Requires CUDA 13.2 or later.
+//
 //   - pParams: A pointer to [ProfilerHostGetSinglePassSetsParams] when ppSinglePassSets is NULL, the function will return the number of single pass metric sets and the caller needs to allocate the buffer for the single pass metric sets using the number of single pass metric sets. (i.e. ppSinglePassSets)
 //
 // Errors:
@@ -5570,6 +5958,8 @@ func ProfilerHostGetSinglePassSets(pParams *ProfilerHostGetSinglePassSetsParams)
 }
 
 // ProfilerHostGetSubMetrics gets the list of supported sub-metrics for the metric.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [ProfilerHostGetSubMetricsParams]
 //
@@ -5588,6 +5978,8 @@ func ProfilerHostGetSubMetrics(pParams *ProfilerHostGetSubMetricsParams) error {
 
 // ProfilerHostGetSupportedChips gets the list of supported chips.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [ProfilerHostGetSupportedChipsParams]
 //
 // Errors:
@@ -5603,6 +5995,8 @@ func ProfilerHostGetSupportedChips(pParams *ProfilerHostGetSupportedChipsParams)
 }
 
 // ProfilerHostInitialize creates and initializes the profiler host object ([ProfilerHost]).
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [ProfilerHostInitializeParams]
 //
@@ -5634,6 +6028,8 @@ func ProfilerHostInitialize(pParams *ProfilerHostInitializeParams) error {
 // Note: This API is only required when profiling on Green Contexts. For profiling on regular
 // CUDA contexts that have access to all device resources, this API is not needed.
 //
+// Requires CUDA 13.3 or later.
+//
 //   - pParams: A pointer to [ProfilerHostSetDevicePartitionInfoParams]
 //
 // Errors:
@@ -5655,9 +6051,9 @@ func ProfilerHostSetDevicePartitionInfo(pParams *ProfilerHostSetDevicePartitionI
 // Errors:
 //   - [ErrNotInitialized]: if CUPTI could not dynamically load the nvperf* libraries. Ensure libnvperf_host.so and libnvperf_target.so, shipped alongside libcupti.so, are discoverable by the dynamic linker.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. For legacy target profiling, use [RangeProfilerEnable] and the related Range Profiling APIs from cupti_range_profiler.h. PM Sampling still uses this initialization entry point.
-//
 // Wraps cuptiProfilerInitialize.
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [RangeProfilerEnable] instead. This function is deprecated as of CUDA 13.0 and will be removed in the future. For legacy target profiling, use [RangeProfilerEnable] and the related Range Profiling APIs from cupti_range_profiler.h. PM Sampling still uses this initialization entry point.
 func ProfilerInitialize(pParams *ProfilerInitializeParams) error {
 	if err := checkLibSym("cuptiProfilerInitialize"); err != nil {
 		return err
@@ -5669,9 +6065,9 @@ func ProfilerInitialize(pParams *ProfilerInitializeParams) error {
 //
 // Asynchronous call to query if the submitted pass to GPU is collected.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerIsPassCollected.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerIsPassCollected(pParams *ProfilerIsPassCollectedParams) error {
 	if err := checkLibSym("cuptiProfilerIsPassCollected"); err != nil {
 		return err
@@ -5686,9 +6082,9 @@ func ProfilerIsPassCollected(pParams *ProfilerIsPassCollectedParams) error {
 // Counter data is collected per unique range-stack. Identified by a string label passsed by the user.
 // It's an invalid operation in case of [AutoRange].
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerPopRange.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerPopRange(pParams *ProfilerPopRangeParams) error {
 	if err := checkLibSym("cuptiProfilerPopRange"); err != nil {
 		return err
@@ -5703,9 +6099,9 @@ func ProfilerPopRange(pParams *ProfilerPopRangeParams) error {
 // Counter data is collected per unique range-stack. Identified by a string label passsed by the user.
 // It's an invalid operation in case of [AutoRange].
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerPushRange.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerPushRange(pParams *ProfilerPushRangeParams) error {
 	if err := checkLibSym("cuptiProfilerPushRange"); err != nil {
 		return err
@@ -5718,9 +6114,9 @@ func ProfilerPushRange(pParams *ProfilerPushRangeParams) error {
 // Use these APIs to set the config to profile in a session. It can be used for advanced cases such as where multiple
 // configurations are collected into a single CounterData Image on the need basis, without restarting the session.
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerSetConfig.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerSetConfig(pParams *ProfilerSetConfigParams) error {
 	if err := checkLibSym("cuptiProfilerSetConfig"); err != nil {
 		return err
@@ -5732,9 +6128,9 @@ func ProfilerSetConfig(pParams *ProfilerSetConfigParams) error {
 //
 // previous6.8. CUPTI Profiler Host API next6.10. CUPTI Range Profiling API
 //
-// Deprecated: This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
-//
 // Wraps cuptiProfilerUnsetConfig.
+//
+// Deprecated: Deprecated in CUDA 13.0. This function is deprecated as of CUDA 13.0 and will be removed in the future. It is recommended to use the Range Profiling API from the header cupti_range_profiler.h.
 func ProfilerUnsetConfig(pParams *ProfilerUnsetConfigParams) error {
 	if err := checkLibSym("cuptiProfilerUnsetConfig"); err != nil {
 		return err
@@ -5743,6 +6139,8 @@ func ProfilerUnsetConfig(pParams *ProfilerUnsetConfigParams) error {
 }
 
 // RangeProfilerCounterDataGetRangeInfo gets the range name for the given range index.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [RangeProfilerCounterDataGetRangeInfoParams]
 //
@@ -5759,6 +6157,8 @@ func RangeProfilerCounterDataGetRangeInfo(pParams *RangeProfilerCounterDataGetRa
 }
 
 // RangeProfilerCounterDataImageInitialize initializes the counter data image with the profiling data for the ranges profiled.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [RangeProfilerCounterDataImageInitializeParams]
 //
@@ -5780,6 +6180,8 @@ func RangeProfilerCounterDataImageInitialize(pParams *RangeProfilerCounterDataIm
 // This API should be called after [RangeProfilerStop]. The counter data image will be updated with the profiling data for the ranges profiled.
 // For the cases where the number of ranges counter data image can store is less than the number of ranges profiled (= maxRangesPerPass in SetConfig API), the counter data image will report dropped ranges.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [RangeProfilerDecodeDataParams]
 //
 // Errors:
@@ -5797,6 +6199,8 @@ func RangeProfilerDecodeData(pParams *RangeProfilerDecodeDataParams) error {
 
 // RangeProfilerDisable disables the range profiler on the CUDA context and destroys the range profiler object.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [RangeProfilerDisableParams]
 //
 // Errors:
@@ -5811,6 +6215,8 @@ func RangeProfilerDisable(pParams *RangeProfilerDisableParams) error {
 }
 
 // RangeProfilerEnable creates a range profiler object and enables range profiling on the CUDA context.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [RangeProfilerEnableParams]
 //
@@ -5830,6 +6236,8 @@ func RangeProfilerEnable(pParams *RangeProfilerEnableParams) error {
 
 // RangeProfilerGetCounterDataInfo gets the number of ranges stored in the counter data image.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [RangeProfilerGetCounterDataInfoParams]
 //
 // Errors:
@@ -5845,6 +6253,8 @@ func RangeProfilerGetCounterDataInfo(pParams *RangeProfilerGetCounterDataInfoPar
 }
 
 // RangeProfilerGetCounterDataSize gets the size of the counter data image required to store the profiling data for the ranges profiled.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [RangeProfilerGetCounterDataSizeParams]
 //
@@ -5882,6 +6292,8 @@ func RangeProfilerGetCounterDataSize(pParams *RangeProfilerGetCounterDataSizePar
 // Set devicePartitionInfoSize to the allocated buffer size. The function populates the buffer
 // with the device partition information.
 //
+// Requires CUDA 13.3 or later.
+//
 //   - pParams: A pointer to [RangeProfilerGetDevicePartitionInfoParams]
 //
 // Errors:
@@ -5899,6 +6311,8 @@ func RangeProfilerGetDevicePartitionInfo(pParams *RangeProfilerGetDevicePartitio
 // RangeProfilerPopRange pops the current range to the Range Profiler.
 //
 // The number of pop range API call should be same as number of push ranges in the same order.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [RangeProfilerPopRangeParams]
 //
@@ -5919,6 +6333,8 @@ func RangeProfilerPopRange(pParams *RangeProfilerPopRangeParams) error {
 //
 // For nested ranges, this API should be called again for the innermost range. For profiling the nested range, users need to set the values for minNestingLevel and numNestingLevels in the SetConfig API.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [RangeProfilerPushRangeParams]
 //
 // Errors:
@@ -5936,6 +6352,8 @@ func RangeProfilerPushRange(pParams *RangeProfilerPushRangeParams) error {
 
 // RangeProfilerSetConfig sets the configuration for range profiler like maximum number of ranges per pass, number of nesting levels, range and replays mode and the config image which has scheduling info for metric collection.
 //
+// Requires CUDA 12.6 or later.
+//
 //   - pParams: A pointer to [RangeProfilerSetConfigParams]
 //
 // Errors:
@@ -5950,6 +6368,8 @@ func RangeProfilerSetConfig(pParams *RangeProfilerSetConfigParams) error {
 }
 
 // RangeProfilerStart starts the range profiler.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [RangeProfilerStartParams]
 //
@@ -5967,6 +6387,8 @@ func RangeProfilerStart(pParams *RangeProfilerStartParams) error {
 }
 
 // RangeProfilerStop stops the range profiler.
+//
+// Requires CUDA 12.6 or later.
 //
 //   - pParams: A pointer to [RangeProfilerStopParams]
 //
@@ -6183,9 +6605,9 @@ func SassMetricsUnsetConfig(pParams *SassMetricsUnsetConfigParams) error {
 //   - [ErrInvalidOperation]: if called when replay mode is enabled
 //   - [ErrNotSupported]: if mode is not supported on the device
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiSetEventCollectionMode.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func SetEventCollectionMode(context driver.Context, mode EventCollectionMode) error {
 	if err := checkLibSym("cuptiSetEventCollectionMode"); err != nil {
 		return err
@@ -6200,9 +6622,10 @@ func SetEventCollectionMode(context driver.Context, mode EventCollectionMode) er
 // Errors:
 //   - [ErrNotSupported]: if type is not supported on the platform
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 activity attribute is [ActivityAttrThreadIdType], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
-//
 // Wraps cuptiSetThreadIdType.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// The corresponding V2 activity attribute is [ActivityAttrThreadIdType], which can be queried or modified via [Subscriber.ActivityGetAttributeV2] and [Subscriber.ActivitySetAttributeV2].
 func SetThreadIdType(type_ ActivityThreadIdType) error {
 	if err := checkLibSym("cuptiSetThreadIdType"); err != nil {
 		return err
@@ -6229,9 +6652,10 @@ func SetThreadIdType(type_ ActivityThreadIdType) error {
 //   - [ErrMultipleSubscribersNotSupported]: if there is already a CUPTI subscriber, or if the application is launched with NVIDIA tools like Nsight Systems, Nsight Compute, cuda-gdb and cuda-memcheck.
 //   - [ErrNotInitialized]: if unable to initialize CUPTI
 //
-// Deprecated: This API will be deprecated in a future release. The corresponding V2 API is [SubscribeV2].
-//
 // Wraps cuptiSubscribe.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [SubscribeV2] instead.
 func Subscribe(callback uintptr, userdata uintptr) (Subscriber, error) {
 	if err := checkLibSym("cuptiSubscribe"); err != nil {
 		var zero Subscriber
@@ -6248,6 +6672,33 @@ func Subscribe(callback uintptr, userdata uintptr) (Subscriber, error) {
 
 var slotSubscribe outSlot[Subscriber]
 
+// SubscribeV1 initializes a callback subscriber with a callback function and user data.
+//
+// Initializes a callback subscriber with a callback function and (optionally) a pointer to user data. The returned subscriber handle can be used to enable and disable the callback for specific domains and callback IDs.
+//
+// Note: Only a single subscriber can be registered at a time. To ensure that no other CUPTI client interrupts the profiling session, it’s the responsibility of all the CUPTI clients to call this function before starting the profling session. In case profiling session is already started by another CUPTI client, this function returns the error code [ErrMultipleSubscribersNotSupported]. Note that this function returns the same error when application is launched using NVIDIA tools like Nsight Systems, Nsight Compute, cuda-gdb and cuda-memcheck.
+//
+// Note: This function does not enable any callbacks.
+//
+// Note: Thread-safety: this function is thread safe.
+//
+//   - subscriber: Returns handle to initialize subscriber
+//   - callback: The callback function (see [CallbackFunc])
+//   - userdata: A pointer to user data. This data will be passed to the callback function via the userdata parameter
+//
+// Errors:
+//   - [ErrInvalidParameter]: if subscriber is NULL
+//   - [ErrMultipleSubscribersNotSupported]: if there is already a CUPTI subscriber, or if the application is launched with NVIDIA tools like Nsight Systems, Nsight Compute, cuda-gdb and cuda-memcheck.
+//   - [ErrNotInitialized]: if unable to initialize CUPTI
+//
+// Wraps cuptiSubscribe.
+//
+// Note: NVIDIA plans to deprecate this function in a future release.
+// Use [SubscribeV2] instead.
+func SubscribeV1(callback uintptr, userdata uintptr) (Subscriber, error) {
+	return Subscribe(callback, userdata)
+}
+
 // SubscribeV2 initializes a callback subscriber with a callback function and user data.
 //
 // Initializes a callback subscriber with a callback function and (optionally) a pointer to user data. The returned subscriber handle can be used to enable and disable the callback for specific domains and callback IDs.
@@ -6257,6 +6708,8 @@ var slotSubscribe outSlot[Subscriber]
 // Note: This function does not enable any callbacks.
 //
 // Note: Thread-safety: this function is thread safe.
+//
+// Requires CUDA 13.0 or later.
 //
 //   - subscriber: Returns handle to initialize subscriber
 //   - callback: The callback function (see [CallbackFunc])

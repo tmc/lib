@@ -167,6 +167,8 @@ func (g GraphExec) Flags() (uint64, error) {
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphExecGetId].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //

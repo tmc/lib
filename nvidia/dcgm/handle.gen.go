@@ -2,6 +2,16 @@
 
 package dcgm
 
+// ActionValidate Inform the action manager to perform a manual validation of a group of GPUs on the system
+//
+//   - drd: IN: Contains the group id, test names, test parameters, struct version, and the validation that should be performed. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - response: OUT: Result of the validation process. Refer to [DiagResponse] for details. Note: It's a caller's responsibility to make sure the response is zero-initialized, except for the version field
+//
+// Wraps dcgmActionValidate_v2.
+func (h Handle) ActionValidate(drd *RunDiagV10, response *DiagResponse) error {
+	return ActionValidate(h, drd, response)
+}
+
 // AllDevices is used to get identifiers corresponding to all the devices on the system.
 //
 // The identifier represents DCGM GPU Id corresponding to each GPU on the system and is immutable during the lifespan of the engine. The list should be queried again if the engine is restarted.
@@ -30,6 +40,107 @@ func (h Handle) AllSupportedDevices(gpuIdList *uint32) (int32, error) {
 	return GetAllSupportedDevices(h, gpuIdList)
 }
 
+// AttachDriver attaches the driver to the DCGM.
+//
+// This API attaches NVML to DCGM. It does nothing if the driver is already attached. Use this to update
+// the driver without restarting DCGM. [Handle.DetachDriver]
+//
+// Wraps dcgmAttachDriver.
+func (h Handle) AttachDriver() error {
+	return AttachDriver(h)
+}
+
+// ConfigEnforce is used to enforce previously set configuration for all the GPUs present in the group.
+//
+// This API provides a mechanism to the users to manually enforce the configuration at any point of
+// time. The configuration can only be enforced if it's already configured using the API [Handle.ConfigSet].
+//
+// If any of the properties can't be enforced for any of the GPUs in the group then the API returns
+// an error. The status handle statusHandle should be further evaluated to access error
+// attributes for the failed operations. Please refer to status management APIs at DCGMAPI_ST
+// to access the error attributes.
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - statusHandle: IN/OUT: Resulting error status for multiple operations. Pass it as NULL if the detailed error information is not needed. Look at [NewStatusHandle] for details on creating status handle
+//
+// Wraps dcgmConfigEnforce.
+func (h Handle) ConfigEnforce(groupId GpuGrp, statusHandle StatusHandle) error {
+	return ConfigEnforce(h, groupId, statusHandle)
+}
+
+// ConfigGet is used to get configuration for all the GPUs present in the group.
+//
+// This API can get the most recent target or desired configuration set by [Handle.ConfigSet].
+// Set type as [ConfigTargetState] to get target configuration. The target configuration
+// properties are maintained by DCGM and are automatically enforced after a GPU reset or
+// reinitialization is completed.
+//
+// The method can also be used to get the actual configuration state for the GPUs in the group.
+// Set type as [ConfigCurrentState] to get the actually configuration state. Ideally, the
+// actual configuration state will be exact same as the target configuration state.
+//
+// If any of the property in the target configuration is unknown then the property value in the
+// output is populated as one of [Int32Blank], [Int64Blank], DCGM_FP64_BLANK or
+// DCGM_STR_BLANK based on the data type of the property.
+//
+// If any of the property in the current configuration state is not supported then the property
+// value in the output is populated as one of [Int32NotSupported], [Int64NotSupported],
+// DCGM_FP64_NOT_SUPPORTED or DCGM_STR_NOT_SUPPORTED based on the data type of the property.
+//
+// If any of the properties can't be fetched for any of the GPUs in the group then the API returns
+// an error. The status handle statusHandle should be further evaluated to access error
+// attributes for the failed operations. Please refer to status management APIs at DCGMAPI_ST
+// to access the error attributes.
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group
+//   - type_: IN: Type of configuration values to be fetched
+//   - deviceConfigList: OUT: Pointer to memory to hold requested configuration corresponding to all the GPUs in the group (groupId). The size of the memory must be greater than or equal to hold output information for the number of GPUs present in the group (groupId)
+//   - statusHandle: IN/OUT: Resulting error status for multiple operations. Pass it as NULL if the detailed error information is not needed. Look at [NewStatusHandle] for details on creating status handle
+//
+// Wraps dcgmConfigGet.
+func (h Handle) ConfigGet(groupId GpuGrp, type_ ConfigType, deviceConfigList []Config, statusHandle StatusHandle) error {
+	return ConfigGet(h, groupId, type_, deviceConfigList, statusHandle)
+}
+
+// ConfigSet is used to set configuration for the group of one or more GPUs identified by groupId.
+//
+// The configuration settings specified in pDeviceConfig are applied to all the GPUs in the
+// group. Since DCGM group is a logical grouping of GPUs, the configuration settings stays intact
+// for the individual GPUs even after the group is destroyed.
+//
+// If the user wishes to ignore the configuration of one or more properties in the input
+// pDeviceConfig then the property should be specified as one of [Int32Blank],
+// [Int64Blank], DCGM_FP64_BLANK or DCGM_STR_BLANK based on the data type of the
+// property to be ignored.
+//
+// If any of the properties fail to be configured for any of the GPUs in the group then the API
+// returns an error. The status handle statusHandle should be further evaluated to access error
+// attributes for the failed operations. Please refer to status management APIs at DCGMAPI_ST
+// to access the error attributes.
+//
+// To find out valid supported clock values that can be passed to [Handle.ConfigSet], look at the device
+// attributes of a GPU in the group using the API [Handle.DeviceAttributes].
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group
+//   - pDeviceConfig: IN: Pointer to memory to hold desired configuration to be applied for all the GPU in the group represented by groupId. The caller must populate the version field of pDeviceConfig
+//   - statusHandle: IN/OUT: Resulting error status for multiple operations. Pass it as NULL if the detailed error information is not needed. Look at [NewStatusHandle] for details on creating status handle
+//
+// Wraps dcgmConfigSet.
+func (h Handle) ConfigSet(groupId GpuGrp, pDeviceConfig *Config, statusHandle StatusHandle) error {
+	return ConfigSet(h, groupId, pDeviceConfig, statusHandle)
+}
+
+// ConfigSetWorkloadPowerProfile is used to set, clear, or overwrite the workload power profile for all the GPUs present in a group.
+//
+// This API will return an error if the operation fails for any of the GPUs in the group.
+//
+//   - workloadPowerProfile: IN: Workload power profile describing the target group, requested mask, and action
+//
+// Wraps dcgmConfigSetWorkloadPowerProfile.
+func (h Handle) ConfigSetWorkloadPowerProfile(workloadPowerProfile *WorkloadPowerProfile) error {
+	return ConfigSetWorkloadPowerProfile(h, workloadPowerProfile)
+}
+
 // CpuHierarchyV2 List supported CPUs and their cores present on the system
 //
 // This and other CPU APIs only support datacenter NVIDIA CPUs.
@@ -39,6 +150,16 @@ func (h Handle) AllSupportedDevices(gpuIdList *uint32) (int32, error) {
 // Wraps dcgmGetCpuHierarchy_v2.
 func (h Handle) CpuHierarchyV2(cpuHierarchy *CpuHierarchy) error {
 	return GetCpuHierarchyV2(h, cpuHierarchy)
+}
+
+// DetachDriver detaches the driver from the DCGM.
+//
+// This API detaches NVML from DCGM. It does nothing if the driver is already detached. Use this to update
+// the driver without restarting DCGM. [Handle.AttachDriver]
+//
+// Wraps dcgmDetachDriver.
+func (h Handle) DetachDriver() error {
+	return DetachDriver(h)
 }
 
 // DeviceAttributes gets device attributes corresponding to the gpuId.
@@ -72,6 +193,18 @@ func (h Handle) DeviceTopology(gpuId uint32, pDcgmDeviceTopology *DeviceTopology
 // Wraps dcgmGetDeviceWorkloadPowerProfileInfo.
 func (h Handle) DeviceWorkloadPowerProfileInfo(gpuId uint32, profilesInfo *WorkloadPowerProfileProfilesInfo, profilesStatus *DeviceWorkloadPowerProfilesStatus) error {
 	return GetDeviceWorkloadPowerProfileInfo(h, gpuId, profilesInfo, profilesStatus)
+}
+
+// DiagSendHeartbeat sends a diagnostic heartbeat to the DCGM.
+//
+// When [RunFlagsEnableHeartbeat] is used, the DCGM host engine will check the heartbeat from the DCGM client
+// during the diagnostic. If the heartbeat is not received within the timeout period (10 minutes), the
+// diagnostic will be terminated. This API should be called periodically during the diagnostic if
+// [RunFlagsEnableHeartbeat] is used.
+//
+// Wraps dcgmDiagSendHeartbeat.
+func (h Handle) DiagSendHeartbeat() error {
+	return DiagSendHeartbeat(h)
 }
 
 // Disconnect is used to disconnect from a stand-alone host engine process.
@@ -329,6 +462,15 @@ func (h Handle) HealthGet(groupId GpuGrp, systems *HealthSystems) error {
 	return HealthGet(h, groupId, systems)
 }
 
+// HealthSet enables the DCGM health check system for the given systems defined in [HealthSystems]
+//
+// # Since DCGM 2.0
+//
+// Wraps dcgmHealthSet_v2.
+func (h Handle) HealthSet(params *HealthSetParamsV2) error {
+	return HealthSet(h, params)
+}
+
 // HostengineEnvironmentVariableInfo is used to retrieve the value of an environment variable from the hostengine.
 //
 // Note: only CUDA_VISIBLE_DEVICES env is supported
@@ -347,6 +489,15 @@ func (h Handle) HostengineEnvironmentVariableInfo(pEnvVarInfo *EnvVarInfo) error
 // Wraps dcgmHostengineIsHealthy.
 func (h Handle) HostengineIsHealthy(heHealth *HostengineHealth) error {
 	return HostengineIsHealthy(h, heHealth)
+}
+
+// HostengineSetLoggingSeverity is used to set the logging severity on HostEngine for the specified logger
+//
+//   - logging: IN: [SettingsSetLoggingSeverity] struct containing the target logger and severity
+//
+// Wraps dcgmHostengineSetLoggingSeverity.
+func (h Handle) HostengineSetLoggingSeverity(logging *SettingsSetLoggingSeverity) error {
+	return HostengineSetLoggingSeverity(h, logging)
 }
 
 // HostengineVersionInfo is used to return information about the build environment of the hostengine.
@@ -380,6 +531,61 @@ func (h Handle) IntrospectGetHostengineMemoryUsage(memoryInfo *IntrospectMemory,
 	return IntrospectGetHostengineMemoryUsage(h, memoryInfo, waitIfNoData)
 }
 
+// JobGetStats gets stats for the job identified by DCGM generated job id.
+//
+// The stats can be retrieved at any point when the job is in process. If you want to reuse this jobId, call [Handle.JobRemove] after this call.
+//
+//   - jobId: IN: User provided string to represent the job
+//   - pJobInfo: IN/OUT: Structure to return information about the job. .version should be set to dcgmJobInfo_version before this call
+//
+// Wraps dcgmJobGetStats.
+func (h Handle) JobGetStats(jobId *JobID, pJobInfo *JobInfo) error {
+	return JobGetStats(h, jobId, pJobInfo)
+}
+
+// JobRemove tells DCGM to stop tracking the job given by jobId.
+//
+// After this call, you will no longer be able to call [Handle.JobGetStats] on this jobId. However, you will be able to reuse jobId after this call.
+//
+//   - jobId: IN: User provided string to represent the job
+//
+// Wraps dcgmJobRemove.
+func (h Handle) JobRemove(jobId *JobID) error {
+	return JobRemove(h, jobId)
+}
+
+// JobRemoveAll tells DCGM to stop tracking all jobs.
+//
+// After this call, you will no longer be able to call [Handle.JobGetStats] any jobs until you call [Handle.JobStartStats] again. You will be able to reuse any previously-used jobIds after this call.
+//
+// Wraps dcgmJobRemoveAll.
+func (h Handle) JobRemoveAll() error {
+	return JobRemoveAll(h)
+}
+
+// JobStartStats is used by the client to notify DCGM about the job to be started.
+//
+// Should be invoked as part of job prologue
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - jobId: IN: User provided string to represent the job
+//
+// Wraps dcgmJobStartStats.
+func (h Handle) JobStartStats(groupId GpuGrp, jobId *JobID) error {
+	return JobStartStats(h, groupId, jobId)
+}
+
+// JobStopStats is used by the clients to notify DCGM to stop collecting stats for the job represented by job id.
+//
+// Should be invoked as part of job epilogue. The job Id remains available to view the stats at any point but cannot be used to start a new job. You must call [Handle.WatchJobFields] before this call to enable watching of job
+//
+//   - jobId: IN: User provided string to represent the job
+//
+// Wraps dcgmJobStopStats.
+func (h Handle) JobStopStats(jobId *JobID) error {
+	return JobStopStats(h, jobId)
+}
+
 // LatestValuesForFields requests latest cached field value for a GPU
 //
 //   - gpuId: IN: Gpu ID representing the GPU for which the fields are being requested
@@ -390,6 +596,17 @@ func (h Handle) IntrospectGetHostengineMemoryUsage(memoryInfo *IntrospectMemory,
 // Wraps dcgmGetLatestValuesForFields.
 func (h Handle) LatestValuesForFields(gpuId int32, fields *uint16, count uint32, values *FieldValueV1) error {
 	return GetLatestValuesForFields(h, gpuId, fields, count, values)
+}
+
+// ModuleDenylist adds a module to the denylist.
+//
+// This module will be prevented from being loaded if it hasn't been loaded already. Modules are lazy-loaded as they are used by DCGM APIs, so it's important to call this API soon after the host engine has been started. You can also pass --denylist-modules to the nv-hostengine binary to make sure modules get add to the denylist immediately after the host engine starts up.
+//
+//   - moduleId: IN: ID of the module to denylist. Use [Handle.ModuleGetStatuses] to get a list of valid module IDs
+//
+// Wraps dcgmModuleDenylist.
+func (h Handle) ModuleDenylist(moduleId ModuleId) error {
+	return ModuleDenylist(h, moduleId)
 }
 
 // ModuleGetStatuses gets the status of all of the DCGM modules.
@@ -423,6 +640,78 @@ func (h Handle) NvLinkP2PStatus(linkStatus *NvLinkP2PStatus) error {
 	return GetNvLinkP2PStatus(h, linkStatus)
 }
 
+// PidInfo gets information about all GPUs while the provided pid was running
+//
+// In order for this request to work, you must first call [Handle.WatchPidFields] to
+// make sure that DCGM is watching the appropriate field IDs that will be
+// populated in pidInfo
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - pidInfo: IN/OUT: Structure to return information about pid in. pidInfo->pid must be set to the pid in question. pidInfo->version should be set to dcgmPidInfo_version
+//
+// Wraps dcgmGetPidInfo.
+func (h Handle) PidInfo(groupId GpuGrp, pidInfo *PidInfo) error {
+	return GetPidInfo(h, groupId, pidInfo)
+}
+
+// PolicyCreate creates a field-based policy that monitors a DCGM field against a threshold.
+//
+// This call blocks until the policy module responds. The module assigns policyId and
+// persists the policy when watch setup succeeds.
+//
+//   - fieldId: IN: DCGM field ID to monitor
+//   - name: IN: NUL-terminated policy display name
+//   - threshold: IN: Comparison threshold
+//   - policyOperator: IN: Comparison operator (see [PolicyOperator])
+//   - entities: IN: GPU entities to monitor; may be NULL when entityCount is 0
+//   - entityCount: IN: Number of valid entries in entities
+//   - channelMask: IN: Bitmask of notification channels (see [PolicyChannel])
+//   - enabled: IN: Non-zero to create the policy enabled; zero to create disabled
+//   - rateLimitSec: IN: Minimum seconds between notifications
+//   - policyId: OUT: Module-assigned policy identifier on success
+//
+// Wraps dcgmPolicyCreate.
+func (h Handle) PolicyCreate(fieldId uint16, name *byte, threshold float64, policyOperator PolicyOperator, entities *GroupEntityPair, entityCount uint32, channelMask uint32, enabled uint32, rateLimitSec uint32, policyId *uint64) error {
+	return PolicyCreate(h, fieldId, name, threshold, policyOperator, entities, entityCount, channelMask, enabled, rateLimitSec, policyId)
+}
+
+// PolicyDelete Delete one field-based policy or all field-based policies.
+//
+// This call blocks until the policy module responds.
+//
+//   - fieldId: IN: Field ID of the policy to delete when deleteAll is 0
+//   - policyId: IN: Policy identifier to delete when deleteAll is 0
+//   - deleteAll: IN: Non-zero to delete all field-based policies; zero to delete one policy
+//
+// Wraps dcgmPolicyDelete.
+func (h Handle) PolicyDelete(fieldId uint16, policyId uint64, deleteAll uint32) error {
+	return PolicyDelete(h, fieldId, policyId, deleteAll)
+}
+
+// PolicyDisable disables a field-based policy.
+//
+// This call blocks until the policy module responds and field watches are refreshed.
+//
+//   - fieldId: IN: Field ID of the policy to disable
+//   - policyId: IN: Policy identifier to disable
+//
+// Wraps dcgmPolicyDisable.
+func (h Handle) PolicyDisable(fieldId uint16, policyId uint64) error {
+	return PolicyDisable(h, fieldId, policyId)
+}
+
+// PolicyEnable enables a field-based policy.
+//
+// This call blocks until the policy module responds and field watches are refreshed.
+//
+//   - fieldId: IN: Field ID of the policy to enable
+//   - policyId: IN: Policy identifier to enable
+//
+// Wraps dcgmPolicyEnable.
+func (h Handle) PolicyEnable(fieldId uint16, policyId uint64) error {
+	return PolicyEnable(h, fieldId, policyId)
+}
+
 // PolicyGet gets the current violation policy inside the policy manager.
 //
 // Given a groupId, a number of policy structures are retrieved.
@@ -433,8 +722,70 @@ func (h Handle) NvLinkP2PStatus(linkStatus *NvLinkP2PStatus) error {
 //   - statusHandle: IN/OUT: Resulting status for the operation. Pass it as NULL if the detailed error information for the operation is not needed. Refer to [NewStatusHandle] for details on creating a status handle
 //
 // Wraps dcgmPolicyGet.
+//
+// Deprecated: Use [Handle.PolicyGetOne] instead. For field-policy state, use [Handle.PolicyGetOne] or [Handle.PolicyGetAll].
 func (h Handle) PolicyGet(groupId GpuGrp, count int32, policy *Policy, statusHandle StatusHandle) error {
 	return PolicyGet(h, groupId, count, policy, statusHandle)
+}
+
+// PolicyGetAll gets all registered field-based policies.
+//
+// This call blocks until the policy module responds. On [ErrInsufficientSize],
+// policies contains up to count entries and count is updated to the total available.
+//
+//   - policies: OUT: Array of policy records; may be NULL when count is 0
+//   - count: IN/OUT: On input, capacity of policies. On output, total policies available
+//
+// Wraps dcgmPolicyGetAll.
+func (h Handle) PolicyGetAll(policies *PolicyInfo, count *uint32) error {
+	return PolicyGetAll(h, policies, count)
+}
+
+// PolicyGetOne gets one field-based policy by fieldId and policyId.
+//
+// This call blocks until the policy module responds.
+//
+//   - fieldId: IN: Field ID of the policy to retrieve
+//   - policyId: IN: Policy identifier to retrieve
+//   - policy: IN/OUT: Caller buffer; version must be dcgmPolicyInfo_version. Populated on success
+//
+// Wraps dcgmPolicyGetOne.
+func (h Handle) PolicyGetOne(fieldId uint16, policyId uint64, policy *PolicyInfo) error {
+	return PolicyGetOne(h, fieldId, policyId, policy)
+}
+
+// PolicyGetViolations reads recent field-based policy violations.
+//
+//   - sinceTimestamp: IN: Return violations at or after this timestamp (usec since 1970); 0 for all recent
+//   - violations: OUT: Caller-allocated array of [PolicyViolation]
+//   - count: IN/OUT: On input, capacity of violations; on output, total violations available
+//
+// Wraps dcgmPolicyGetViolations.
+func (h Handle) PolicyGetViolations(sinceTimestamp int64, violations *FieldPolicyViolation, count *uint32) error {
+	return PolicyGetViolations(h, sinceTimestamp, violations, count)
+}
+
+// PolicyImport imports field-based policies from a YAML file.
+//
+// This call blocks until the policy module responds and field watches are refreshed.
+//
+//   - path: IN: NUL-terminated path to the YAML policy file
+//
+// Wraps dcgmPolicyImport.
+func (h Handle) PolicyImport(path *byte) error {
+	return PolicyImport(h, path)
+}
+
+// PolicyModify modifies an existing field-based policy identified by policyId and fieldId.
+//
+// This call blocks until the policy module responds. Runtime fields such as
+// violationCount are preserved by the module.
+//
+//   - policy: IN: Policy configuration to apply; version must be dcgmPolicyInfo_version
+//
+// Wraps dcgmPolicyModify.
+func (h Handle) PolicyModify(policy *PolicyInfo) error {
+	return PolicyModify(h, policy)
 }
 
 // PolicyRegisterV2 registers a function to be called when a specific policy condition (see [PolicyCondition]) has been violated.
@@ -447,6 +798,8 @@ func (h Handle) PolicyGet(groupId GpuGrp, count int32, policy *Policy, statusHan
 //   - userData: IN: User data pointer to pass to the userData field of callback
 //
 // Wraps dcgmPolicyRegister_v2.
+//
+// Deprecated: Deprecated by NVIDIA. This group-policy callback API is being retired. Use the field-policy API: create a policy with [Handle.PolicyCreate] and register a callback with dcgmPolicyRegister_v3.
 func (h Handle) PolicyRegisterV2(groupId GpuGrp, condition PolicyCondition, callback FpRecvUpdates, userData uint64) error {
 	return PolicyRegisterV2(h, groupId, condition, callback, userData)
 }
@@ -460,6 +813,8 @@ func (h Handle) PolicyRegisterV2(groupId GpuGrp, condition PolicyCondition, call
 //   - statusHandle: IN/OUT: Resulting status for the operation. Pass it as NULL if the detailed error information is not needed. Refer to [NewStatusHandle] for details on creating a status handle
 //
 // Wraps dcgmPolicySet.
+//
+// Deprecated: Deprecated by NVIDIA. For threshold monitoring, use the field-policy APIs beginning with [Handle.PolicyCreate].
 func (h Handle) PolicySet(groupId GpuGrp, policy *Policy, statusHandle StatusHandle) error {
 	return PolicySet(h, groupId, policy, statusHandle)
 }
@@ -468,11 +823,9 @@ func (h Handle) PolicySet(groupId GpuGrp, policy *Policy, statusHandle StatusHan
 //
 // Callback functions will be called from a separate thread as the calling function.
 //
-// Note: The GPU monitoring and management agent must call this method periodically if the operation
-// mode is set to manual mode ([OperationModeManual]) during initialization
-// ([Init]).
-//
 // Wraps dcgmPolicyTrigger.
+//
+// Deprecated: Deprecated by NVIDIA. Use field-policy callbacks, which evaluate Cache Manager updates automatically. Note: The GPU monitoring and management agent must call this method periodically if the operation mode is set to manual mode ([OperationModeManual]) during initialization ([Init]).
 func (h Handle) PolicyTrigger() error {
 	return PolicyTrigger(h)
 }
@@ -485,6 +838,8 @@ func (h Handle) PolicyTrigger() error {
 //   - condition: IN: The set of conditions specified as an OR'd list (see [PolicyCondition]) for which to unregister a callback function
 //
 // Wraps dcgmPolicyUnregister.
+//
+// Deprecated: Use [Handle.PolicyUnregister] instead. This group-policy callback API is being retired. Use [Handle.PolicyUnregister] to unregister a field-policy callback registered with dcgmPolicyRegister_v3.
 func (h Handle) PolicyUnregister(groupId GpuGrp, condition PolicyCondition) error {
 	return PolicyUnregister(h, groupId, condition)
 }
@@ -521,11 +876,86 @@ func (h Handle) ProfGetSupportedMetricGroups(metricGroups *ProfGetMetricGroups) 
 	return ProfGetSupportedMetricGroups(h, metricGroups)
 }
 
-// StopEmbedded stops the embedded host engine within this process that was started with [StartEmbeddedV2]
+// ProfPause Pause profiling activities in DCGM.
+//
+// This should be used when you are monitoring profiling fields from DCGM but want to be able to still run developer tools like nvprof, nsight systems, and nsight compute. Profiling fields start with DCGM_PROF_ and are in the field ID range 1001-1012.
+// Call this API before you launch one of those tools and [Handle.ProfResume] after the tool has completed.
+//
+// DCGM will save BLANK values while profiling is paused.
+//
+// Calling this while profiling activities are already paused is fine and will be treated as a no-op.
+//
+// Wraps dcgmProfPause.
+func (h Handle) ProfPause() error {
+	return ProfPause(h)
+}
+
+// ProfResume resumes profiling activities in DCGM that were previously paused with [Handle.ProfPause].
+//
+// Call this API after you have completed running other NVIDIA developer tools to reenable DCGM
+// profiling metrics.
+//
+// DCGM will save BLANK values while profiling is paused.
+//
+// Calling this while profiling activities have already been resumed is fine and will be treated as a no-op.
+//
+// Wraps dcgmProfResume.
+func (h Handle) ProfResume() error {
+	return ProfResume(h)
+}
+
+// RunDiagnostic Run a diagnostic on a group of GPUs
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - diagLevel: IN: Diagnostic level to run
+//   - diagResponse: IN/OUT: Result of running the DCGM diagnostic. .version should be set to dcgmDiagResponse_version before this call
+//
+// Wraps dcgmRunDiagnostic.
+func (h Handle) RunDiagnostic(groupId GpuGrp, diagLevel DiagnosticLevel, diagResponse *DiagResponse) error {
+	return RunDiagnostic(h, groupId, diagLevel, diagResponse)
+}
+
+// RunMnDiagnostic Run a multi-node diagnostic test
+//
+//   - drmnd: IN: Multi-node diagnostic parameters. See [RunMnDiagV2]
+//   - response: OUT: Result of running the multi-node diagnostic. See [MnDiagResponseV2]
+//
+// Wraps dcgmRunMnDiagnostic.
+func (h Handle) RunMnDiagnostic(drmnd *RunMnDiagV2, response *MnDiagResponseV2) error {
+	return RunMnDiagnostic(h, drmnd, response)
+}
+
+// SelectGpusByTopology gets the best group of gpus from the specified bitmask according to topological proximity: cpuAffinity, NUMA node, and NVLink.
+//
+//   - inputGpuIds: IN: a bitmask of which GPUs DCGM should consider. If some of the GPUs on the system are already in use, they shouldn't be included in the bitmask. 0 means that all of the GPUs in the system should be considered
+//   - numGpus: IN: the number of GPUs that are desired from inputGpuIds. If this number is greater than the number of healthy GPUs in inputGpuIds, then less than numGpus gpus will be specified in outputGpuIds
+//   - outputGpuIds: OUT: a bitmask of numGpus or fewer GPUs from inputGpuIds that represent the best placement available from inputGpuIds
+//   - hintFlags: IN: a bitmask of DCGM_TOPO_HINT_F_ #defines of hints that should be taken into account when assigning outputGpuIds
+//
+// Wraps dcgmSelectGpusByTopology.
+func (h Handle) SelectGpusByTopology(inputGpuIds uint64, numGpus uint32, outputGpuIds *uint64, hintFlags uint64) error {
+	return SelectGpusByTopology(h, inputGpuIds, numGpus, outputGpuIds, hintFlags)
+}
+
+// StopDiagnostic stops a diagnostic if there is one currently running.
+//
+// Wraps dcgmStopDiagnostic.
+func (h Handle) StopDiagnostic() error {
+	return StopDiagnostic(h)
+}
+
+// StopEmbedded stops the embedded host engine within this process that was started with [StartEmbedded]
 //
 // Wraps dcgmStopEmbedded.
 func (h Handle) StopEmbedded() error {
 	return StopEmbedded(h)
+}
+
+// StopMnDiagnostic stops a multi-node diagnostic if there is one currently running.
+//
+// Wraps dcgmStopMnDiagnostic.
+func (h Handle) StopMnDiagnostic() error {
+	return StopMnDiagnostic(h)
 }
 
 // UnwatchFields requests that DCGM stop recording updates for a given field collection.
@@ -565,4 +995,34 @@ func (h Handle) UpdateAllFields(waitForUpdate int32) error {
 // Wraps dcgmWatchFields.
 func (h Handle) WatchFields(groupId GpuGrp, fieldGroupId FieldGrp, updateFreq int64, maxKeepAge float64, maxKeepSamples int32) error {
 	return WatchFields(h, groupId, fieldGroupId, updateFreq, maxKeepAge, maxKeepSamples)
+}
+
+// WatchJobFields requests that DCGM start recording stats for fields that are queried with [Handle.JobGetStats]
+//
+// Note that the first update of the field will not occur until the next field update cycle.
+// To force a field update cycle, call [Handle.UpdateAllFields](1).
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - updateFreq: IN: How often to update this field in usec
+//   - maxKeepAge: IN: How long to keep data for this field in seconds
+//   - maxKeepSamples: IN: Maximum number of samples to keep. 0=no limit
+//
+// Wraps dcgmWatchJobFields.
+func (h Handle) WatchJobFields(groupId GpuGrp, updateFreq int64, maxKeepAge float64, maxKeepSamples int32) error {
+	return WatchJobFields(h, groupId, updateFreq, maxKeepAge, maxKeepSamples)
+}
+
+// WatchPidFields requests that DCGM start recording stats for fields that can be queried with [Handle.PidInfo].
+//
+// Note that the first update of the field will not occur until the next field update cycle.
+// To force a field update cycle, call [Handle.UpdateAllFields](1).
+//
+//   - groupId: IN: Group ID representing collection of one or more GPUs. Look at [Handle.GroupCreate] for details on creating the group. Alternatively, pass in the group id as [GroupAllGPUs] to perform operation on all the GPUs
+//   - updateFreq: IN: How often to update this field in usec
+//   - maxKeepAge: IN: How long to keep data for this field in seconds
+//   - maxKeepSamples: IN: Maximum number of samples to keep. 0=no limit
+//
+// Wraps dcgmWatchPidFields.
+func (h Handle) WatchPidFields(groupId GpuGrp, updateFreq int64, maxKeepAge float64, maxKeepSamples int32) error {
+	return WatchPidFields(h, groupId, updateFreq, maxKeepAge, maxKeepSamples)
 }

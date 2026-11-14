@@ -1,0 +1,302 @@
+pkg nvshmem, const CmpEq = 0
+pkg nvshmem, const CmpEq CmpType
+pkg nvshmem, const CmpGe = 5
+pkg nvshmem, const CmpGe CmpType
+pkg nvshmem, const CmpGt = 2
+pkg nvshmem, const CmpGt CmpType
+pkg nvshmem, const CmpLe = 3
+pkg nvshmem, const CmpLe CmpType
+pkg nvshmem, const CmpLt = 4
+pkg nvshmem, const CmpLt CmpType
+pkg nvshmem, const CmpNe = 1
+pkg nvshmem, const CmpNe CmpType
+pkg nvshmem, const CmpSentinel = 2147483647
+pkg nvshmem, const CmpSentinel CmpType
+pkg nvshmem, const ErrorCollectiveLaunchFailed = 6
+pkg nvshmem, const ErrorCollectiveLaunchFailed Status
+pkg nvshmem, const ErrorGPUNotSelected = 5
+pkg nvshmem, const ErrorGPUNotSelected Status
+pkg nvshmem, const ErrorInternal = 7
+pkg nvshmem, const ErrorInternal Status
+pkg nvshmem, const ErrorInvalidValue = 1
+pkg nvshmem, const ErrorInvalidValue Status
+pkg nvshmem, const ErrorNotSupported = 3
+pkg nvshmem, const ErrorNotSupported Status
+pkg nvshmem, const ErrorOutOfMemory = 2
+pkg nvshmem, const ErrorOutOfMemory Status
+pkg nvshmem, const ErrorSymmetry = 4
+pkg nvshmem, const ErrorSymmetry Status
+pkg nvshmem, const FlagMPIComm = 2
+pkg nvshmem, const FlagMPIComm InitFlags
+pkg nvshmem, const FlagSHMEM = 4
+pkg nvshmem, const FlagSHMEM InitFlags
+pkg nvshmem, const FlagThreadPES = 1
+pkg nvshmem, const FlagThreadPES InitFlags
+pkg nvshmem, const FlagUniqueID = 8
+pkg nvshmem, const FlagUniqueID InitFlags
+pkg nvshmem, const MaxNameLen = 256
+pkg nvshmem, const MaxNameLen ideal-int
+pkg nvshmem, const SignalAdd = 10
+pkg nvshmem, const SignalAdd SignalOp
+pkg nvshmem, const SignalSet = 9
+pkg nvshmem, const SignalSet SignalOp
+pkg nvshmem, const StatusFullMpg = 4
+pkg nvshmem, const StatusFullMpg InitStatus
+pkg nvshmem, const StatusInvalid = 2147483647
+pkg nvshmem, const StatusInvalid InitStatus
+pkg nvshmem, const StatusIsBootstrapped = 1
+pkg nvshmem, const StatusIsBootstrapped InitStatus
+pkg nvshmem, const StatusIsInitialized = 2
+pkg nvshmem, const StatusIsInitialized InitStatus
+pkg nvshmem, const StatusLimitedMpg = 3
+pkg nvshmem, const StatusLimitedMpg InitStatus
+pkg nvshmem, const StatusNotInitialized = 0
+pkg nvshmem, const StatusNotInitialized InitStatus
+pkg nvshmem, const Success = 0
+pkg nvshmem, const Success Status
+pkg nvshmem, const TeamInvalid = -1
+pkg nvshmem, const TeamInvalid Team
+pkg nvshmem, const TeamMCShared = 6
+pkg nvshmem, const TeamMCShared Team
+pkg nvshmem, const TeamNode = 2
+pkg nvshmem, const TeamNode Team
+pkg nvshmem, const TeamSameMyPENode = 3
+pkg nvshmem, const TeamSameMyPENode Team
+pkg nvshmem, const TeamShared = 1
+pkg nvshmem, const TeamShared Team
+pkg nvshmem, const TeamWorld = 0
+pkg nvshmem, const TeamWorld Team
+pkg nvshmem, const ThreadFunneled = 1
+pkg nvshmem, const ThreadFunneled ThreadSupport
+pkg nvshmem, const ThreadMultiple = 3
+pkg nvshmem, const ThreadMultiple ThreadSupport
+pkg nvshmem, const ThreadSerialized = 2
+pkg nvshmem, const ThreadSerialized ThreadSupport
+pkg nvshmem, const ThreadSingle = 0
+pkg nvshmem, const ThreadSingle ThreadSupport
+pkg nvshmem, const ThreadTypeSentinel = 2147483647
+pkg nvshmem, const ThreadTypeSentinel ThreadSupport
+pkg nvshmem, func Align(uint, uint) (uintptr, error)
+pkg nvshmem, func AllToAllMem(Team, uintptr, uintptr, uint) error
+pkg nvshmem, func AllToAllMemOnStream(Team, uintptr, uintptr, uint, driver.Stream) error
+pkg nvshmem, func Barrier(Team) error
+pkg nvshmem, func BarrierAll() error
+pkg nvshmem, func BarrierAllOnStream(driver.Stream) error
+pkg nvshmem, func BarrierOnStream(Team, driver.Stream) error
+pkg nvshmem, func BindFailures() []BindFailure
+pkg nvshmem, func BroadcastMem(Team, uintptr, uintptr, uint, int32) error
+pkg nvshmem, func BroadcastMemOnStream(Team, uintptr, uintptr, uint, int32, driver.Stream) error
+pkg nvshmem, func BufferRegister(uintptr, uint) error
+pkg nvshmem, func BufferRegisterSymmetric(uintptr, uint, int32) (uintptr, error)
+pkg nvshmem, func BufferRegisterSymmetricAt(uintptr, uint, uintptr, int32) (uintptr, error)
+pkg nvshmem, func BufferUnregister(uintptr) error
+pkg nvshmem, func BufferUnregisterAll() error
+pkg nvshmem, func BufferUnregisterSymmetric(uintptr, uint) error
+pkg nvshmem, func CULibraryFinalize(driver.Library) error
+pkg nvshmem, func CULibraryInit(driver.Library) error
+pkg nvshmem, func CUModuleFinalize(driver.Module) error
+pkg nvshmem, func CUModuleInit(driver.Module) error
+pkg nvshmem, func Calloc(uint, uint) (uintptr, error)
+pkg nvshmem, func Close() error
+pkg nvshmem, func FCollectMem(Team, uintptr, uintptr, uint) error
+pkg nvshmem, func FCollectMemOnStream(Team, uintptr, uintptr, uint, driver.Stream) error
+pkg nvshmem, func Fence() error
+pkg nvshmem, func Finalize() error
+pkg nvshmem, func Flush() error
+pkg nvshmem, func FlushOnStream(driver.Stream) error
+pkg nvshmem, func Free(uintptr) error
+pkg nvshmem, func GetMem(uintptr, uintptr, uint, int32) error
+pkg nvshmem, func GetMemNBI(uintptr, uintptr, uint, int32) error
+pkg nvshmem, func GetMemNBIOnStream(uintptr, uintptr, uint, int32, driver.Stream) error
+pkg nvshmem, func GetMemOnStream(uintptr, uintptr, uint, int32, driver.Stream) error
+pkg nvshmem, func GetUniqueID() (UniqueID, error)
+pkg nvshmem, func GlobalExit(int32) error
+pkg nvshmem, func Has(string) bool
+pkg nvshmem, func HasAlign() bool
+pkg nvshmem, func HasAllToAllMem() bool
+pkg nvshmem, func HasAllToAllMemOnStream() bool
+pkg nvshmem, func HasBarrier() bool
+pkg nvshmem, func HasBarrierAll() bool
+pkg nvshmem, func HasBarrierAllOnStream() bool
+pkg nvshmem, func HasBarrierOnStream() bool
+pkg nvshmem, func HasBroadcastMem() bool
+pkg nvshmem, func HasBroadcastMemOnStream() bool
+pkg nvshmem, func HasBufferRegister() bool
+pkg nvshmem, func HasBufferRegisterSymmetric() bool
+pkg nvshmem, func HasBufferRegisterSymmetricAt() bool
+pkg nvshmem, func HasBufferUnregister() bool
+pkg nvshmem, func HasBufferUnregisterAll() bool
+pkg nvshmem, func HasBufferUnregisterSymmetric() bool
+pkg nvshmem, func HasCULibraryFinalize() bool
+pkg nvshmem, func HasCULibraryInit() bool
+pkg nvshmem, func HasCUModuleFinalize() bool
+pkg nvshmem, func HasCUModuleInit() bool
+pkg nvshmem, func HasCalloc() bool
+pkg nvshmem, func HasFCollectMem() bool
+pkg nvshmem, func HasFCollectMemOnStream() bool
+pkg nvshmem, func HasFence() bool
+pkg nvshmem, func HasFlush() bool
+pkg nvshmem, func HasFlushOnStream() bool
+pkg nvshmem, func HasFree() bool
+pkg nvshmem, func HasGetMem() bool
+pkg nvshmem, func HasGetMemNBI() bool
+pkg nvshmem, func HasGetMemNBIOnStream() bool
+pkg nvshmem, func HasGetMemOnStream() bool
+pkg nvshmem, func HasGetUniqueID() bool
+pkg nvshmem, func HasGlobalExit() bool
+pkg nvshmem, func HasHostlibFinalize() bool
+pkg nvshmem, func HasHostlibInitAttr() bool
+pkg nvshmem, func HasInfoGetNameRaw() bool
+pkg nvshmem, func HasInfoGetVersionRaw() bool
+pkg nvshmem, func HasMalloc() bool
+pkg nvshmem, func HasMulticastPtr() bool
+pkg nvshmem, func HasMyPE() bool
+pkg nvshmem, func HasNPEs() bool
+pkg nvshmem, func HasPtr() bool
+pkg nvshmem, func HasPutMem() bool
+pkg nvshmem, func HasPutMemNBI() bool
+pkg nvshmem, func HasPutMemNBIOnStream() bool
+pkg nvshmem, func HasPutMemOnStream() bool
+pkg nvshmem, func HasPutMemSignalNBIOnStream() bool
+pkg nvshmem, func HasPutMemSignalOnStream() bool
+pkg nvshmem, func HasQueryInitStatus() bool
+pkg nvshmem, func HasQueryThreadRaw() bool
+pkg nvshmem, func HasQuiet() bool
+pkg nvshmem, func HasQuietOnStream() bool
+pkg nvshmem, func HasSetAttrMPICommArgs() bool
+pkg nvshmem, func HasSetAttrUniqueIDArgs() bool
+pkg nvshmem, func HasSignalFetch() bool
+pkg nvshmem, func HasSignalOpOnStream() bool
+pkg nvshmem, func HasSignalWaitUntilOnStream() bool
+pkg nvshmem, func HasSyncAll() bool
+pkg nvshmem, func HasSyncAllOnStream() bool
+pkg nvshmem, func HasTeamDestroy() bool
+pkg nvshmem, func HasTeamGetConfig() bool
+pkg nvshmem, func HasTeamGetUniqueID() bool
+pkg nvshmem, func HasTeamInit() bool
+pkg nvshmem, func HasTeamMyPE() bool
+pkg nvshmem, func HasTeamNPEs() bool
+pkg nvshmem, func HasTeamSplit2D() bool
+pkg nvshmem, func HasTeamSplitStrided() bool
+pkg nvshmem, func HasTeamSync() bool
+pkg nvshmem, func HasTeamSyncOnStream() bool
+pkg nvshmem, func HasTeamTranslatePE() bool
+pkg nvshmem, func HasVendorGetVersionInfoRaw() bool
+pkg nvshmem, func HostlibInit(InitFlags, *InitAttr) error
+pkg nvshmem, func InfoGetVersion() (int, int, error)
+pkg nvshmem, func InitWithMPIComm(unsafe.Pointer) error
+pkg nvshmem, func InitWithUniqueID(int, int, *UniqueID) error
+pkg nvshmem, func Initialized() bool
+pkg nvshmem, func Load(string) error
+pkg nvshmem, func Loaded() bool
+pkg nvshmem, func Malloc(uint) (uintptr, error)
+pkg nvshmem, func MulticastPtr(Team, uintptr) (uintptr, error)
+pkg nvshmem, func MyPE() (int32, error)
+pkg nvshmem, func NPEs() (int32, error)
+pkg nvshmem, func Name() (string, error)
+pkg nvshmem, func NewInitAttr() InitAttr
+pkg nvshmem, func NewTeamConfig() TeamConfig
+pkg nvshmem, func NewUniqueID() (UniqueID, error)
+pkg nvshmem, func NewUniqueIDValue() UniqueID
+pkg nvshmem, func Path() string
+pkg nvshmem, func Ptr(uintptr, int32) (uintptr, error)
+pkg nvshmem, func PutMem(uintptr, uintptr, uint, int32) error
+pkg nvshmem, func PutMemNBI(uintptr, uintptr, uint, int32) error
+pkg nvshmem, func PutMemNBIOnStream(uintptr, uintptr, uint, int32, driver.Stream) error
+pkg nvshmem, func PutMemOnStream(uintptr, uintptr, uint, int32, driver.Stream) error
+pkg nvshmem, func PutMemSignalNBIOnStream(uintptr, uintptr, uint, uintptr, uint64, SignalOp, int32, driver.Stream) error
+pkg nvshmem, func PutMemSignalOnStream(uintptr, uintptr, uint, uintptr, uint64, SignalOp, int32, driver.Stream) error
+pkg nvshmem, func QueryInitStatus() (InitStatus, error)
+pkg nvshmem, func QueryThread() (ThreadSupport, error)
+pkg nvshmem, func Quiet() error
+pkg nvshmem, func QuietOnStream(driver.Stream) error
+pkg nvshmem, func SetAttrMPICommArgs(unsafe.Pointer, *InitAttr) error
+pkg nvshmem, func SetAttrUniqueIDArgs(int32, int32, *UniqueID, *InitAttr) error
+pkg nvshmem, func SignalFetch(uintptr) (uint64, error)
+pkg nvshmem, func SignalOpOnStream(uintptr, uint64, SignalOp, int32, driver.Stream) error
+pkg nvshmem, func SignalWaitUntilOnStream(uintptr, CmpType, uint64, driver.Stream) error
+pkg nvshmem, func Symbols() []string
+pkg nvshmem, func SyncAll() error
+pkg nvshmem, func SyncAllOnStream(driver.Stream) error
+pkg nvshmem, func TeamDestroy(Team) error
+pkg nvshmem, func TeamGetConfig(Team, *TeamConfig) error
+pkg nvshmem, func TeamGetUniqueID() (uint64, error)
+pkg nvshmem, func TeamInit(*Team, *TeamConfig, int, int32, int32) error
+pkg nvshmem, func TeamMyPE(Team) (int32, error)
+pkg nvshmem, func TeamNPEs(Team) (int32, error)
+pkg nvshmem, func TeamSplit2D(Team, int32, *TeamConfig, int, *Team, *TeamConfig, int, *Team) error
+pkg nvshmem, func TeamSplitStrided(Team, int32, int32, int32, *TeamConfig, int) (Team, error)
+pkg nvshmem, func TeamSync(Team) error
+pkg nvshmem, func TeamSyncOnStream(Team, driver.Stream) error
+pkg nvshmem, func TeamTranslatePE(Team, int32, Team) (int32, error)
+pkg nvshmem, func VendorVersion() (int, int, int, error)
+pkg nvshmem, method (*CallError) Error() string
+pkg nvshmem, method (*CallError) Unwrap() error
+pkg nvshmem, method (*LibraryConflictError) Error() string
+pkg nvshmem, method (*LibraryError) Error() string
+pkg nvshmem, method (*LibraryError) Unwrap() []error
+pkg nvshmem, method (*SymbolError) Error() string
+pkg nvshmem, method (*SymbolError) Unwrap() error
+pkg nvshmem, method (CmpType) String() string
+pkg nvshmem, method (InitFlags) String() string
+pkg nvshmem, method (InitStatus) String() string
+pkg nvshmem, method (SignalOp) String() string
+pkg nvshmem, method (Status) Error() string
+pkg nvshmem, method (Status) String() string
+pkg nvshmem, method (ThreadSupport) String() string
+pkg nvshmem, type BindFailure struct
+pkg nvshmem, type BindFailure struct, Err error
+pkg nvshmem, type BindFailure struct, Symbol string
+pkg nvshmem, type CallError struct
+pkg nvshmem, type CallError struct, Func string
+pkg nvshmem, type CallError struct, Result Status
+pkg nvshmem, type CmpType int32
+pkg nvshmem, type InitArgs struct
+pkg nvshmem, type InitArgs struct, CUDADeviceID int32
+pkg nvshmem, type InitArgs struct, Content [92]uint8
+pkg nvshmem, type InitArgs struct, UIDArgs UniqueIDArgs
+pkg nvshmem, type InitArgs struct, Version int32
+pkg nvshmem, type InitArgsV2 = InitArgs
+pkg nvshmem, type InitAttr struct
+pkg nvshmem, type InitAttr struct, Args InitArgs
+pkg nvshmem, type InitAttr struct, MPIComm uintptr
+pkg nvshmem, type InitAttr struct, Version int32
+pkg nvshmem, type InitAttrV2 = InitAttr
+pkg nvshmem, type InitFlags int32
+pkg nvshmem, type InitStatus int32
+pkg nvshmem, type LibraryAttempt struct
+pkg nvshmem, type LibraryAttempt struct, Err error
+pkg nvshmem, type LibraryAttempt struct, Name string
+pkg nvshmem, type LibraryConflictError struct
+pkg nvshmem, type LibraryConflictError struct, Implicit bool
+pkg nvshmem, type LibraryConflictError struct, Loaded string
+pkg nvshmem, type LibraryConflictError struct, Requested string
+pkg nvshmem, type LibraryError struct
+pkg nvshmem, type LibraryError struct, Attempts []LibraryAttempt
+pkg nvshmem, type LibraryError struct, Env string
+pkg nvshmem, type LibraryError struct, Hint string
+pkg nvshmem, type LibraryError struct, Library string
+pkg nvshmem, type LibraryError struct, Path string
+pkg nvshmem, type SignalOp int32
+pkg nvshmem, type Status int32
+pkg nvshmem, type SymbolError struct
+pkg nvshmem, type SymbolError struct, Err error
+pkg nvshmem, type SymbolError struct, Symbol string
+pkg nvshmem, type Team int32
+pkg nvshmem, type TeamConfig struct
+pkg nvshmem, type TeamConfig struct, NumContexts int32
+pkg nvshmem, type TeamConfig struct, Padding [48]uint8
+pkg nvshmem, type TeamConfig struct, UniqueID uint64
+pkg nvshmem, type TeamConfig struct, Version int32
+pkg nvshmem, type TeamConfigV2 = TeamConfig
+pkg nvshmem, type ThreadSupport int32
+pkg nvshmem, type UniqueID struct
+pkg nvshmem, type UniqueID struct, Internal [124]uint8
+pkg nvshmem, type UniqueID struct, Version int32
+pkg nvshmem, type UniqueIDArgs struct
+pkg nvshmem, type UniqueIDArgs struct, ID uintptr
+pkg nvshmem, type UniqueIDArgs struct, MyRank int32
+pkg nvshmem, type UniqueIDArgs struct, NRanks int32
+pkg nvshmem, type UniqueIDArgs struct, Version int32
+pkg nvshmem, type UniqueIDArgsV1 = UniqueIDArgs
+pkg nvshmem, type UniqueIDV1 = UniqueID

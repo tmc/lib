@@ -2,24 +2,30 @@ package dcgm
 
 import "testing"
 
-// TestGpuUtilRatioIsPercentField pins FieldDevGpuUtilRatio to field 203.
+// TestGpuUtilFields pins the two GPU utilization fields to their DCGM 4.7
+// meanings.
 //
-// The pinned DCGM 4.6.1 headers name field 203 DCGM_FI_DEV_GPU_UTIL_RATIO,
-// and field 203 reports GPU utilization as a percentage from 0 to 100.
-// DCGM 4.7.0-2 renames 203 back to DCGM_FI_DEV_GPU_UTIL and gives the
-// _RATIO name to a new field, 1613, that reports a fraction from 0.0 to 1.0.
-// Regenerating fields.gen.go from 4.7 headers would therefore move
-// FieldDevGpuUtilRatio to 1613 and silently divide every reading a caller
-// takes through it by 100. If this test fails after a regeneration, callers
-// must be audited for the change of units before the new value is kept.
-func TestGpuUtilRatioIsPercentField(t *testing.T) {
-	if FieldDevGpuUtilRatio != 203 {
-		t.Errorf("FieldDevGpuUtilRatio = %d, want 203 (percent 0-100)", FieldDevGpuUtilRatio)
-	}
-	if FieldDevGpuUtil != FieldDevGpuUtilRatio {
-		t.Errorf("FieldDevGpuUtil = %d, want FieldDevGpuUtilRatio (%d)", FieldDevGpuUtil, FieldDevGpuUtilRatio)
-	}
-	if got, want := FieldDevGpuUtilRatio.String(), "DCGM_FI_DEV_GPU_UTIL_RATIO"; got != want {
-		t.Errorf("FieldDevGpuUtilRatio.String() = %q, want %q", got, want)
+// DCGM 4.6.1 named field 203, a percentage from 0 to 100,
+// DCGM_FI_DEV_GPU_UTIL_RATIO. DCGM 4.7 names 203 DCGM_FI_DEV_GPU_UTIL again
+// and gives the _RATIO name to field 1613, a fraction from 0 to 1. So
+// FieldDevGpuUtilRatio moved from 203 to 1613 and its readings shrank by a
+// factor of 100. A caller that wants the percentage reads FieldDevGpuUtil.
+// If this test fails after a regeneration, audit the callers for a change of
+// units before keeping the new value.
+func TestGpuUtilFields(t *testing.T) {
+	for _, tt := range []struct {
+		field FieldID
+		id    FieldID
+		name  string
+	}{
+		{FieldDevGpuUtil, 203, "DCGM_FI_DEV_GPU_UTIL"},
+		{FieldDevGpuUtilRatio, 1613, "DCGM_FI_DEV_GPU_UTIL_RATIO"},
+	} {
+		if tt.field != tt.id {
+			t.Errorf("%s = %d, want %d", tt.name, tt.field, tt.id)
+		}
+		if got := tt.field.String(); got != tt.name {
+			t.Errorf("FieldID(%d).String() = %q, want %q", tt.field, got, tt.name)
+		}
 	}
 }

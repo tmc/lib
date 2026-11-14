@@ -96,9 +96,9 @@ func NewDeviceByPciBusId(pciBusId string) (Device, error) {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Since more than one GPU can exist on a single board this function is deprecated in favor of [NewDeviceByUUID].
-//
 // Wraps [nvmlDeviceGetHandleBySerial].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [NewDeviceByUUID] instead. Since more than one GPU can exist on a single board this function is deprecated in favor of [NewDeviceByUUID].
 //
 // [nvmlDeviceGetHandleBySerial]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv427nvmlDeviceGetHandleBySerialPKcP12nvmlDevice_t
 func NewDeviceBySerial(serial *byte) (Device, error) {
@@ -138,6 +138,8 @@ func NewDeviceByUUID(uuid string) (Device, error) {
 // See UUID for more information on the UUID struct. The caller must set the appropriate version prior to calling this API.
 // For all products.
 // This API causes NVML to initialize the target GPU NVML may initialize additional GPUs as it searches for the target GPU
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasDeviceGetHandleByUUIDV].
 //
 //   - uuid: The UUID of the target GPU or MIG instance
 //   - device: Reference in which to return the device handle or MIG device handle
@@ -316,6 +318,41 @@ func (d Device) AccountingStats(pid uint32, stats *AccountingStats) error {
 	return deviceGetAccountingStats(d, pid, stats)
 }
 
+// AccountingStatsV1 queries process’s accounting stats.
+//
+// For Kepler or newer fully supported devices.
+// Accounting stats capture GPU utilization and other statistics across the lifetime of a process. Accounting stats can be queried during life time of the process and after its termination. The time field in [AccountingStats] is reported as 0 during the lifetime of the process and updated to actual running time after its termination. Accounting stats are kept in a circular buffer, newly created processes overwrite information about old processes.
+// See [AccountingStats] for description of each returned metric. List of processes that can be queried can be retrieved from [Device.AccountingPids].
+//
+// Note: Accounting Mode needs to be on. See [Device.AccountingMode].
+//
+// Note: Only compute and graphics applications stats can be queried. Monitoring applications stats can’t be queried since they don’t contribute to GPU utilization.
+//
+// Note: In case of pid collision stats of only the latest process (that terminated last) will be reported
+//
+// Warning: On Kepler devices per process statistics are accurate only if there’s one process running on a GPU.
+//
+// See also: [Device.AccountingBufferSize]
+//
+//   - pid: Process Id of the target process to query stats for
+//   - stats: Reference in which to return the process’s accounting stats
+//
+// A nil error means stats have been successfully retrieved.
+//
+// Errors:
+//   - [ErrInvalidArgument]: if device is invalid or stats are NULL
+//   - [ErrNotFound]: if process stats were not found
+//   - [ErrNotSupported]: if device doesn’t support this feature or accounting mode is disabled or on vGPU host.
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetAccountingStats].
+//
+// [nvmlDeviceGetAccountingStats]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlAccountingStats.html#_CPPv428nvmlDeviceGetAccountingStats12nvmlDevice_tjP21nvmlAccountingStats_t
+func (d Device) AccountingStatsV1(pid uint32, stats *AccountingStats) error {
+	return deviceGetAccountingStatsV1(d, pid, stats)
+}
+
 // AccountingStatsV2 queries process’s accounting stats (v2).
 //
 // For Kepler or newer fully supported devices.
@@ -331,6 +368,8 @@ func (d Device) AccountingStats(pid uint32, stats *AccountingStats) error {
 // Warning: On Kepler devices per process statistics are accurate only if there’s one process running on a GPU.
 //
 // See also: [Device.AccountingBufferSize]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasDeviceGetAccountingStatsV2].
 //
 //   - stats: Reference in which to return the process’s accounting stats (v2)
 //
@@ -419,6 +458,8 @@ func (d Device) AdaptiveClockInfoStatus() (uint32, error) {
 //
 // See also: [Device.SetAdaptiveTgpMode]
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetAdaptiveTgpModeInfo].
+//
 //   - info: Reference in which to return the Adaptive TGP Mode information
 //
 // A nil error means info has been populated.
@@ -446,6 +487,8 @@ func (d Device) AdaptiveTgpModeInfo() (AdaptiveTgpModeInfoV1, error) {
 //
 // For Turing or newer fully supported devices. Supported on Linux only.
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetAddressingMode].
+//
 //   - mode: Pointer to addressing mode of the device
 //
 // A nil error means mode is retrieved successfully.
@@ -464,9 +507,9 @@ func (d Device) AddressingMode() (DeviceAddressingMode, error) {
 
 // ApplicationsClock returns the device's applications clock of the given type, in MHz.
 //
-// Deprecated: Applications clocks are deprecated and will be removed in CUDA 14.0.
-//
 // Wraps [nvmlDeviceGetApplicationsClock].
+//
+// Deprecated: Deprecated in CUDA 13.0 and removed in CUDA 14.0. Applications clocks are deprecated and will be removed in CUDA 14.0.
 //
 // [nvmlDeviceGetApplicationsClock]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv430nvmlDeviceGetApplicationsClock12nvmlDevice_t15nvmlClockType_tPj
 func (d Device) ApplicationsClock(clockType ClockType) (uint32, error) {
@@ -565,6 +608,8 @@ func (d Device) BAR1MemoryInfo() (BAR1Memory, error) {
 //
 // For all products with an inforom.
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasDeviceGetBBXTimeData].
+//
 //   - timeData: Reference in which to return the cumulative number of seconds the GPU has had the driver loaded
 //
 // A nil error means timeData has been set.
@@ -585,6 +630,8 @@ func (d Device) BBXTimeData(timeData *BBXTimeDataV1) error {
 // BankRemapperStatus gets bank remapper status.
 //
 // RUBIN_OR_NEWER%
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetBankRemapperStatus].
 //
 //   - pBankRemapperStatus: Reference to nvmlEccBankRemapperStatus_t
 //
@@ -714,6 +761,8 @@ func (d Device) BusType() (BusType, error) {
 
 // C2cModeInfoV retrieves the Device’s C2C Mode information.
 //
+// Requires CUDA 12.3 (driver r545) or later; see [HasDeviceGetC2cModeInfoV].
+//
 //   - c2cModeInfo: Output struct containing the device’s C2C Mode info
 //
 // A nil error means C2C Mode Infor query is successful.
@@ -732,6 +781,8 @@ func (d Device) C2cModeInfoV(c2cModeInfo *C2cModeInfoV1) error {
 }
 
 // Capabilities wraps nvmlDeviceGetCapabilities.
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasDeviceGetCapabilities].
 //
 //   - caps: Returns GPU's capabilities
 func (d Device) Capabilities() (DeviceCapabilities, error) {
@@ -903,6 +954,8 @@ func (d Device) ClockInfo(type_ ClockType) (uint32, error) {
 // For Maxwell or newer fully supported devices.
 //
 // Note: [Device.GpcClkVfOffset], [Device.MemClkVfOffset], [Device.GpcClkMinMaxVfOffset] and [Device.MemClkMinMaxVfOffset] will be deprecated in a future release. Use [Device.ClockOffsets] instead.
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasDeviceGetClockOffsets].
 //
 //   - info: Structure specifying the clock type (input) and the pstate (input) retrieved clock offset value (output), min clock offset (output) and max clock offset (output)
 //
@@ -1109,6 +1162,8 @@ func (d Device) ConfComputeProtectedMemoryUsage() (Memory, error) {
 // Returns a cooler’s control signal characteristics. The possible types are restricted, Variable and Toggle. See [CoolerControl] for details on available signal types. Returns objects that cooler cools. Targets may be GPU, Memory, Power Supply or All of these. See [CoolerTarget] for details on available targets.
 // For Maxwell or newer fully supported devices.
 // For all discrete products with dedicated fans.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetCoolerInfo].
 //
 //   - coolerInfo: Structure specifying the cooler’s control signal characteristics (out) and the target that cooler cools (out)
 //
@@ -1339,6 +1394,8 @@ func (d Device) CurrPcieLinkWidth() (uint32, error) {
 // Example:
 // nvclock=324, nvclockmin=324, nvclockmax=324, nvclockeditable=0, memclock=324, memclockmin=324, memclockmax=324, memclockeditable=0, memtransferrate=648, memtransferratemin=648, memtransferratemax=648, memtransferrateeditable=0 ;
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetCurrentClockFreqs].
+//
 //   - currentClockFreqs: Reference in which to return the performance level string
 //
 // A nil error means currentClockFreqs has been set.
@@ -1386,9 +1443,9 @@ func (d Device) CurrentClocksEventReasons() (uint64, error) {
 
 // CurrentClocksThrottleReasons stores the reasons the device's clocks are currently throttled in clocksThrottleReasons.
 //
-// Deprecated: Use [Device.CurrentClocksEventReasons] instead.
-//
 // Wraps [nvmlDeviceGetCurrentClocksThrottleReasons].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.CurrentClocksEventReasons] instead.
 //
 // [nvmlDeviceGetCurrentClocksThrottleReasons]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv441nvmlDeviceGetCurrentClocksThrottleReasons12nvmlDevice_tPy
 func (d Device) CurrentClocksThrottleReasons(clocksThrottleReasons *uint64) error {
@@ -1422,9 +1479,9 @@ func (d Device) DecoderUtilization() (uint32, uint32, error) {
 
 // DefaultApplicationsClock returns the device's default applications clock of the given type, in MHz.
 //
-// Deprecated: Applications clocks are deprecated and will be removed in CUDA 14.0.
-//
 // Wraps [nvmlDeviceGetDefaultApplicationsClock].
+//
+// Deprecated: Deprecated in CUDA 13.0 and removed in CUDA 14.0. Applications clocks are deprecated and will be removed in CUDA 14.0.
 //
 // [nvmlDeviceGetDefaultApplicationsClock]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv437nvmlDeviceGetDefaultApplicationsClock12nvmlDevice_t15nvmlClockType_tPj
 func (d Device) DefaultApplicationsClock(clockType ClockType) (uint32, error) {
@@ -1485,9 +1542,9 @@ func (d Device) DefaultEccMode(defaultMode *EnableState) error {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps [nvmlDeviceGetDetailedEccErrors].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.MemoryErrorCounter] instead.
 //
 // [nvmlDeviceGetDetailedEccErrors]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv430nvmlDeviceGetDetailedEccErrors12nvmlDevice_t21nvmlMemoryErrorType_t20nvmlEccCounterType_tP20nvmlEccErrorCounts_t
 func (d Device) DetailedEccErrors(errorType MemoryErrorType, counterType EccCounterType) (EccErrorCounts, error) {
@@ -1551,6 +1608,8 @@ func (d Device) DisplayMode() (EnableState, error) {
 //
 // See also: [Device.SetDramEncryptionMode]
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetDramEncryptionMode].
+//
 //   - current: Reference in which to return the current DRAM Encryption mode
 //   - pending: Reference in which to return the pending DRAM Encryption mode
 //
@@ -1598,12 +1657,14 @@ func (d Device) DriverModel(current *DriverModel, pending *DriverModel) error {
 	return deviceGetDriverModel(d, current, pending)
 }
 
-// DriverModelV1 wraps [nvmlDeviceGetDriverModel].
+// DriverModelV1 wraps nvmlDeviceGetDriverModel_v1.
 //
 //   - current: Reference in which to return the current driver model
 //   - pending: Reference in which to return the pending driver model
 //
-// [nvmlDeviceGetDriverModel]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv427nvmlDeviceGetDriverModel_v212nvmlDevice_tP17nvmlDriverModel_tP17nvmlDriverModel_t
+// Wraps nvmlDeviceGetDriverModel_v1, bound as nvmlDeviceGetDriverModel.
+//
+// Deprecated: NVIDIA removed this function in CUDA 12.5.
 func (d Device) DriverModelV1(current *DriverModel, pending *DriverModel) error {
 	return deviceGetDriverModelV1(d, current, pending)
 }
@@ -1615,6 +1676,8 @@ func (d Device) DriverModelV1(current *DriverModel, pending *DriverModel) error 
 // See [DriverModel] for details on available driver models.
 //
 // See also: nvmlDeviceSetDriverModel_v2()
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasDeviceGetDriverModelV2].
 //
 //   - current: Reference in which to return the current driver model
 //   - pending: Reference in which to return the pending driver model
@@ -1911,29 +1974,28 @@ func (d Device) FanControlPolicy(fan uint32) (FanControlPolicy, error) {
 	return deviceGetFanControlPolicy(d, fan)
 }
 
-// FanSpeed retrieves the intended operating speed of the device’s specified fan.
+// FanSpeed retrieves the intended operating speed of the device’s fan.
 //
 // Note: The reported speed is the intended fan speed. If the fan is physically blocked and unable to spin, the output will not match the actual fan speed.
 // For all discrete products with dedicated fans.
 // The fan speed is expressed as a percentage of the product’s maximum noise tolerance fan speed. This value may exceed 100% in certain cases.
 //
-//   - fan: The index of the target fan, zero indexed
 //   - speed: Reference in which to return the fan speed percentage
 //
 // A nil error means speed has been set.
 //
 // Errors:
 //   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
-//   - [ErrInvalidArgument]: if device is invalid, fan is not an acceptable index, or speed is NULL
-//   - [ErrNotSupported]: if the device does not have a fan or is newer than Maxwell
+//   - [ErrInvalidArgument]: if device is invalid or speed is NULL
+//   - [ErrNotSupported]: if the device does not have a fan
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Wraps [nvmlDeviceGetFanSpeed_v2].
+// Wraps [nvmlDeviceGetFanSpeed].
 //
-// [nvmlDeviceGetFanSpeed_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv424nvmlDeviceGetFanSpeed_v212nvmlDevice_tjPj
-func (d Device) FanSpeed(fan uint32) (uint32, error) {
-	return deviceGetFanSpeed(d, fan)
+// [nvmlDeviceGetFanSpeed]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv421nvmlDeviceGetFanSpeed12nvmlDevice_tPj
+func (d Device) FanSpeed() (uint32, error) {
+	return deviceGetFanSpeed(d)
 }
 
 // FanSpeedRPM retrieves the intended operating speed in rotations per minute (RPM) of the device’s specified fan.
@@ -1942,6 +2004,8 @@ func (d Device) FanSpeed(fan uint32) (uint32, error) {
 // For all discrete products with dedicated fans.
 //
 // Note: The reported speed is the intended fan speed. If the fan is physically blocked and unable to spin, the output will not match the actual fan speed.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetFanSpeedRPM].
 //
 //   - fanSpeed: Structure specifying the index of the target fan (input) and retrieved fan speed value (output)
 //
@@ -1982,6 +2046,31 @@ func (d Device) FanSpeedV1() (uint32, error) {
 	return deviceGetFanSpeedV1(d)
 }
 
+// FanSpeedV2 retrieves the intended operating speed of the device’s specified fan.
+//
+// Note: The reported speed is the intended fan speed. If the fan is physically blocked and unable to spin, the output will not match the actual fan speed.
+// For all discrete products with dedicated fans.
+// The fan speed is expressed as a percentage of the product’s maximum noise tolerance fan speed. This value may exceed 100% in certain cases.
+//
+//   - fan: The index of the target fan, zero indexed
+//   - speed: Reference in which to return the fan speed percentage
+//
+// A nil error means speed has been set.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid, fan is not an acceptable index, or speed is NULL
+//   - [ErrNotSupported]: if the device does not have a fan or is newer than Maxwell
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetFanSpeed_v2].
+//
+// [nvmlDeviceGetFanSpeed_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv424nvmlDeviceGetFanSpeed_v212nvmlDevice_tjPj
+func (d Device) FanSpeedV2(fan uint32) (uint32, error) {
+	return deviceGetFanSpeedV2(d, fan)
+}
+
 // FieldValues requests values for a list of fields for a device.
 //
 // This API allows multiple fields to be queried at once. If any of the underlying fieldIds are populated by the same driver call, the results for those field IDs will be populated from a single call rather than making a driver call for each fieldId.
@@ -2018,9 +2107,9 @@ func (d Device) FieldValues(valuesCount int32, values *FieldValue) error {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Freezing NVLINK utilization counters is no longer supported.
-//
 // Wraps [nvmlDeviceFreezeNvLinkUtilizationCounter].
+//
+// Deprecated: Deprecated in CUDA 13.0. Freezing NVLINK utilization counters is no longer supported.
 //
 // [nvmlDeviceFreezeNvLinkUtilizationCounter]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv440nvmlDeviceFreezeNvLinkUtilizationCounter12nvmlDevice_tjj17nvmlEnableState_t
 func (d Device) FreezeNvLinkUtilizationCounter(link uint32, counter uint32, freeze EnableState) error {
@@ -2148,9 +2237,9 @@ func (d Device) GpmSetStreamingEnabled(state uint32) error {
 // Errors:
 //   - [ErrNotSupported]: If device doesn’t support gpu fabric
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.GpuFabricInfoV] instead.
-//
 // Wraps [nvmlDeviceGetGpuFabricInfo].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.GpuFabricInfoV] instead.
 //
 // [nvmlDeviceGetGpuFabricInfo]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv426nvmlDeviceGetGpuFabricInfo12nvmlDevice_tP19nvmlGpuFabricInfo_t
 func (d Device) GpuFabricInfo(gpuFabricInfo *GpuFabricInfo) error {
@@ -2163,7 +2252,9 @@ func (d Device) GpuFabricInfo(gpuFabricInfo *GpuFabricInfo) error {
 //
 // For Hopper or newer fully supported devices.
 //
-// Note: The caller must set the [GpuFabricInfoV].version field to the appropriate version prior to calling this function.
+// Note: The caller must set the [GpuFabricInfoV2].version field to the appropriate version prior to calling this function.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetGpuFabricInfoV].
 //
 //   - gpuFabricInfo: Information about GPU fabric state
 //
@@ -2172,9 +2263,30 @@ func (d Device) GpuFabricInfo(gpuFabricInfo *GpuFabricInfo) error {
 //
 // Wraps [nvmlDeviceGetGpuFabricInfoV].
 //
+// Note: This plain method uses the floor V2 payload. Version must be GpuFabricInfoV2Version. Newer V3 payloads use GpuFabricInfoVWithV3Buffer. No version retries are performed.
+//
 // [nvmlDeviceGetGpuFabricInfoV]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv427nvmlDeviceGetGpuFabricInfoV12nvmlDevice_tP20nvmlGpuFabricInfoV_t
-func (d Device) GpuFabricInfoV(gpuFabricInfo *GpuFabricInfoV) error {
+func (d Device) GpuFabricInfoV(gpuFabricInfo *GpuFabricInfoV2) error {
 	return deviceGetGpuFabricInfoV(d, gpuFabricInfo)
+}
+
+// GpuFabricInfoV1 gets fabric information associated with the device.
+//
+// For Hopper or newer fully supported devices.
+// On Hopper + NVSwitch systems, GPU is registered with the NVIDIA Fabric Manager Upon successful registration, the GPU is added to the NVLink fabric to enable peer-to-peer communication. This API reports the current state of the GPU in the NVLink fabric along with other useful information.
+//
+//   - gpuFabricInfo: Information about GPU fabric state
+//
+// Errors:
+//   - [ErrNotSupported]: If device doesn’t support gpu fabric
+//
+// Wraps [nvmlDeviceGetGpuFabricInfo].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.GpuFabricInfoV] instead.
+//
+// [nvmlDeviceGetGpuFabricInfo]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv426nvmlDeviceGetGpuFabricInfo12nvmlDevice_tP19nvmlGpuFabricInfo_t
+func (d Device) GpuFabricInfoV1(gpuFabricInfo *GpuFabricInfo) error {
+	return deviceGetGpuFabricInfoV1(d, gpuFabricInfo)
 }
 
 // GpuFabricInfoV4 retrieves GPU fabric information including per-type clique assignments.
@@ -2183,6 +2295,8 @@ func (d Device) GpuFabricInfoV(gpuFabricInfo *GpuFabricInfoV) error {
 // On Hopper systems, the driver reports Unicast Pointer and Multicast Pointer cliques. On Blackwell and Rubin, Unicast Logical Endpoint and Multicast Logical Endpoint are additionally reported.
 //
 // For Hopper or newer fully supported devices.
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetGpuFabricInfoV4].
 //
 //   - gpuFabricInfo: Information about GPU fabric state including per-type cliques
 //
@@ -2291,6 +2405,8 @@ func (d Device) GpuInstanceProfileInfo(profile uint32) (GpuInstanceProfileInfo, 
 // For Ampere or newer fully supported devices. Supported on Linux only.
 //
 // Note: The caller must set the [GpuInstanceProfileInfoV2].version field to the appropriate version prior to calling this function.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetGpuInstanceProfileInfoByIdV].
 //
 //   - profileId: One of the profile IDs
 //   - info: Returns detailed profile information
@@ -2421,6 +2537,8 @@ func (d Device) GpuOperationMode(current *GpuOperationMode, pending *GpuOperatio
 }
 
 // GpuUptime wraps nvmlDeviceGetGpuUptime_v1.
+//
+// Requires CUDA 13.5 (driver r620) or later; see [HasDeviceGetGpuUptime].
 //
 //   - uptime: Reference in which to return the GPU uptime
 func (d Device) GpuUptime(uptime *GpuUptimeV1) error {
@@ -2587,6 +2705,8 @@ func (d Device) HostVgpuMode(pHostVgpuMode *HostVgpuMode) error {
 // Retrieves the hostname string for the GPU device that was set using [Device.SetHostname].
 //
 // See also: [Device.SetHostname]
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetHostname].
 //
 //   - hostname: Reference to the caller-provided [HostnameV1] struct to return the hostname
 //
@@ -2786,6 +2906,8 @@ func (d Device) JpgUtilization() (uint32, uint32, error) {
 //
 // See also: [Device.InforomVersion]
 //
+// Requires CUDA 12.3 (driver r545) or later; see [HasDeviceGetLastBBXFlushTime].
+//
 //   - timestamp: The start timestamp of the last BBX Flush
 //   - durationUs: The duration (us) of the last BBX Flush
 //
@@ -2805,6 +2927,8 @@ func (d Device) LastBBXFlushTime(timestamp *uint64, durationUs *uint) error {
 }
 
 // LockNvlinkRemapTable wraps nvmlDeviceLockNvlinkRemapTable_v1.
+//
+// Requires CUDA 13.5 (driver r620) or later; see [HasDeviceLockNvlinkRemapTable].
 //
 //   - remapTableLockInfo: in,out Reference to [NvlinkLockRemapTableV1] struct
 func (d Device) LockNvlinkRemapTable() (NvlinkLockRemapTableV1, error) {
@@ -2864,6 +2988,8 @@ func (d Device) MPSComputeRunningProcesses(buf []ProcessInfo) ([]ProcessInfo, er
 }
 
 // MarginTemperature retrieves the thermal margin temperature (distance to nearest slowdown threshold).
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetMarginTemperature].
 //
 //   - marginTempInfo: Versioned structure in which to return the temperature reading
 //
@@ -3122,7 +3248,77 @@ func (d Device) MemoryErrorCounter(errorType MemoryErrorType, counterType EccCou
 
 // MemoryInfo retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
 //
-// [Device.MemoryInfo] accounts separately for reserved memory and includes it in the used memory amount.
+// The reserved amount is supported on version 2 only.
+// For all products.
+// Enabling ECC reduces the amount of total available memory, due to the extra required parity bits. Under WDDM most device memory is allocated and managed on startup by Windows.
+// Under Linux and Windows TCC, the reported amount of used memory is equal to the sum of memory allocated by all active channels on the device.
+// See [MemoryV2] for details on available memory info.
+//
+// Note: In MIG mode, if device handle is provided, the API returns aggregate information, only if the caller has appropriate privileges. Per-instance information can be queried by using specific MIG device handles.
+//
+// Note: [Device.MemoryInfoV2] adds additional memory information.
+//
+// Note: On systems where GPUs are NUMA nodes, the accuracy of FB memory utilization provided by this API depends on the memory accounting of the operating system. This is because FB memory is managed by the operating system instead of the NVIDIA GPU driver. Typically, pages allocated from FB memory are not released even after the process terminates to enhance performance. In scenarios where the operating system is under memory pressure, it may resort to utilizing FB memory. Such actions can result in discrepancies in the accuracy of memory reporting.
+//
+// Note: On certain SOC platforms, the integrated GPU (iGPU) does not use a dedicated framebuffer but instead shares memory with the system. As a result, [ErrNotSupported] will be returned in this case.
+//
+//   - memory: Reference in which to return the memory information
+//
+// A nil error means memory has been populated.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid or memory is NULL
+//   - [ErrNotSupported]: if video memory is unsupported on the device
+//   - [ErrNoPermission]: if the user doesn’t have permission to perform this operation
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetMemoryInfo].
+//
+// [nvmlDeviceGetMemoryInfo]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv423nvmlDeviceGetMemoryInfo12nvmlDevice_tP12nvmlMemory_t
+func (d Device) MemoryInfo() (Memory, error) {
+	return deviceGetMemoryInfo(d)
+}
+
+// MemoryInfoV1 retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
+//
+// The reserved amount is supported on version 2 only.
+// For all products.
+// Enabling ECC reduces the amount of total available memory, due to the extra required parity bits. Under WDDM most device memory is allocated and managed on startup by Windows.
+// Under Linux and Windows TCC, the reported amount of used memory is equal to the sum of memory allocated by all active channels on the device.
+// See [MemoryV2] for details on available memory info.
+//
+// Note: In MIG mode, if device handle is provided, the API returns aggregate information, only if the caller has appropriate privileges. Per-instance information can be queried by using specific MIG device handles.
+//
+// Note: [Device.MemoryInfoV2] adds additional memory information.
+//
+// Note: On systems where GPUs are NUMA nodes, the accuracy of FB memory utilization provided by this API depends on the memory accounting of the operating system. This is because FB memory is managed by the operating system instead of the NVIDIA GPU driver. Typically, pages allocated from FB memory are not released even after the process terminates to enhance performance. In scenarios where the operating system is under memory pressure, it may resort to utilizing FB memory. Such actions can result in discrepancies in the accuracy of memory reporting.
+//
+// Note: On certain SOC platforms, the integrated GPU (iGPU) does not use a dedicated framebuffer but instead shares memory with the system. As a result, [ErrNotSupported] will be returned in this case.
+//
+//   - memory: Reference in which to return the memory information
+//
+// A nil error means memory has been populated.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid or memory is NULL
+//   - [ErrNotSupported]: if video memory is unsupported on the device
+//   - [ErrNoPermission]: if the user doesn’t have permission to perform this operation
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetMemoryInfo].
+//
+// [nvmlDeviceGetMemoryInfo]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv423nvmlDeviceGetMemoryInfo12nvmlDevice_tP12nvmlMemory_t
+func (d Device) MemoryInfoV1() (Memory, error) {
+	return deviceGetMemoryInfoV1(d)
+}
+
+// MemoryInfoV2 retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
+//
+// [Device.MemoryInfoV2] accounts separately for reserved memory and includes it in the used memory amount.
 // For all products.
 // Enabling ECC reduces the amount of total available memory, due to the extra required parity bits. Under WDDM most device memory is allocated and managed on startup by Windows.
 // Under Linux and Windows TCC, the reported amount of used memory is equal to the sum of memory allocated by all active channels on the device.
@@ -3148,43 +3344,8 @@ func (d Device) MemoryErrorCounter(errorType MemoryErrorType, counterType EccCou
 // Wraps [nvmlDeviceGetMemoryInfo_v2].
 //
 // [nvmlDeviceGetMemoryInfo_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv426nvmlDeviceGetMemoryInfo_v212nvmlDevice_tP15nvmlMemory_v2_t
-func (d Device) MemoryInfo() (MemoryV2, error) {
-	return deviceGetMemoryInfo(d)
-}
-
-// MemoryInfoV1 retrieves the amount of used, free, reserved and total memory available on the device, in bytes.
-//
-// The reserved amount is supported on version 2 only.
-// For all products.
-// Enabling ECC reduces the amount of total available memory, due to the extra required parity bits. Under WDDM most device memory is allocated and managed on startup by Windows.
-// Under Linux and Windows TCC, the reported amount of used memory is equal to the sum of memory allocated by all active channels on the device.
-// See [MemoryV2] for details on available memory info.
-//
-// Note: In MIG mode, if device handle is provided, the API returns aggregate information, only if the caller has appropriate privileges. Per-instance information can be queried by using specific MIG device handles.
-//
-// Note: [Device.MemoryInfo] adds additional memory information.
-//
-// Note: On systems where GPUs are NUMA nodes, the accuracy of FB memory utilization provided by this API depends on the memory accounting of the operating system. This is because FB memory is managed by the operating system instead of the NVIDIA GPU driver. Typically, pages allocated from FB memory are not released even after the process terminates to enhance performance. In scenarios where the operating system is under memory pressure, it may resort to utilizing FB memory. Such actions can result in discrepancies in the accuracy of memory reporting.
-//
-// Note: On certain SOC platforms, the integrated GPU (iGPU) does not use a dedicated framebuffer but instead shares memory with the system. As a result, [ErrNotSupported] will be returned in this case.
-//
-//   - memory: Reference in which to return the memory information
-//
-// A nil error means memory has been populated.
-//
-// Errors:
-//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
-//   - [ErrInvalidArgument]: if device is invalid or memory is NULL
-//   - [ErrNotSupported]: if video memory is unsupported on the device
-//   - [ErrNoPermission]: if the user doesn’t have permission to perform this operation
-//   - [ErrUninitialized]: if the library has not been successfully initialized
-//   - [ErrUnknown]: on any unexpected error
-//
-// Wraps [nvmlDeviceGetMemoryInfo].
-//
-// [nvmlDeviceGetMemoryInfo]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv423nvmlDeviceGetMemoryInfo12nvmlDevice_tP12nvmlMemory_t
-func (d Device) MemoryInfoV1() (Memory, error) {
-	return deviceGetMemoryInfoV1(d)
+func (d Device) MemoryInfoV2() (MemoryV2, error) {
+	return deviceGetMemoryInfoV2(d)
 }
 
 // MemoryLimits gets the memory limits of the device for the cgroup partition.
@@ -3193,6 +3354,8 @@ func (d Device) MemoryInfoV1() (Memory, error) {
 // For all products. For Linux only.
 //
 // Note: MIG handles are not supported
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetMemoryLimits].
 //
 //   - limits: A pointer to [GetMemoryLimitsV1]
 //
@@ -3437,6 +3600,8 @@ func (d Device) NumGpuCores() (uint32, error) {
 //
 // This only applies to platforms where the GPUs are NUMA nodes.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetNumaNodeId].
+//
 //   - node: NUMA node ID of the device
 //
 // A nil error means the NUMA node is retrieved successfully.
@@ -3500,6 +3665,8 @@ func (d Device) NvLinkErrorCounter(link uint32, counter NvLinkErrorCounter) (uin
 
 // NvLinkInfo queries NVLINK information associated with this device.
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetNvLinkInfo].
+//
 //   - info: Reference to [NvLinkInfo]
 //
 // A nil error means query is success.
@@ -3519,7 +3686,32 @@ func (d Device) NvLinkInfo() (NvLinkInfo, error) {
 	return deviceGetNvLinkInfo(d)
 }
 
+// NvLinkInfoV1 queries NVLINK information associated with this device.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetNvLinkInfoV1].
+//
+//   - info: Reference to [NvLinkInfo]
+//
+// A nil error means query is success.
+//
+// Errors:
+//   - [ErrArgumentVersionMismatch]: if the version is invalid/unsupported
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid, or info is NULL
+//   - [ErrNotSupported]: if the device does not support this feature
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetNvLinkInfo].
+//
+// [nvmlDeviceGetNvLinkInfo]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv423nvmlDeviceGetNvLinkInfo12nvmlDevice_tP16nvmlNvLinkInfo_t
+func (d Device) NvLinkInfoV1() (NvLinkInfo, error) {
+	return deviceGetNvLinkInfoV1(d)
+}
+
 // NvLinkInfoV3 queries NVLINK information associated with this device.
+//
+// Requires CUDA 13.5 (driver r620) or later; see [HasDeviceGetNvLinkInfoV3].
 //
 //   - info: Reference to [NvLinkInfo]
 //
@@ -3612,6 +3804,8 @@ func (d Device) NvLinkState(link uint32) (EnableState, error) {
 //
 // %RUBIN_OR_NEWER%
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetNvLinkTelemetrySamples].
+//
 //   - samples: Request/response batch (see [NvlinkTelemetrySamplesV1])
 //
 // A nil error means the call succeeded.
@@ -3646,9 +3840,9 @@ func (d Device) NvLinkTelemetrySamples(telemetryCount uint32, telemetrySamples u
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Getting utilization counter control is no longer supported.
-//
 // Wraps [nvmlDeviceGetNvLinkUtilizationControl].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [NvLinkUtilizationControl] instead. Getting utilization counter control is no longer supported.
 //
 // [nvmlDeviceGetNvLinkUtilizationControl]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv437nvmlDeviceGetNvLinkUtilizationControl12nvmlDevice_tjjP30nvmlNvLinkUtilizationControl_t
 func (d Device) NvLinkUtilizationControl(link uint32, counter uint32, control *NvLinkUtilizationControl) error {
@@ -3673,9 +3867,9 @@ func (d Device) NvLinkUtilizationControl(link uint32, counter uint32, control *N
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Use [Device.FieldValues] with NVML_FI_DEV_NVLINK_THROUGHPUT_* as field values instead.
-//
 // Wraps [nvmlDeviceGetNvLinkUtilizationCounter].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.FieldValues] instead. Use [Device.FieldValues] with NVML_FI_DEV_NVLINK_THROUGHPUT_* as field values instead.
 //
 // [nvmlDeviceGetNvLinkUtilizationCounter]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv437nvmlDeviceGetNvLinkUtilizationCounter12nvmlDevice_tjjPyPy
 func (d Device) NvLinkUtilizationCounter(link uint32, counter uint32, rxcounter *uint64, txcounter *uint64) error {
@@ -3708,6 +3902,8 @@ func (d Device) NvLinkVersion(link uint32) (uint32, error) {
 //
 // For Blackwell or newer fully supported devices.
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetNvlinkBwMode].
+//
 //   - getBwMode: Reference to [NvlinkGetBwMode]
 //
 // Errors:
@@ -3724,12 +3920,16 @@ func (d Device) NvlinkBwMode(getBwMode *NvlinkGetBwMode) error {
 
 // NvlinkNvlePrivateInfo wraps nvmlDeviceGetNvlinkNvlePrivateInfo_v1.
 //
+// Requires CUDA 13.5 (driver r620) or later; see [HasDeviceGetNvlinkNvlePrivateInfo].
+//
 //   - privateInfo: out Reference to [NvlinkNvlePrivateInfoV1] struct
 func (d Device) NvlinkNvlePrivateInfo() (NvlinkNvlePrivateInfoV1, error) {
 	return deviceGetNvlinkNvlePrivateInfo(d)
 }
 
 // NvlinkRemapTableInfo wraps nvmlDeviceGetNvlinkRemapTableInfo_v1.
+//
+// Requires CUDA 13.5 (driver r620) or later; see [HasDeviceGetNvlinkRemapTableInfo].
 //
 //   - remapTableInfo: out Reference to [NvlinkGetRemapTableInfoV1] struct
 func (d Device) NvlinkRemapTableInfo() (NvlinkGetRemapTableInfoV1, error) {
@@ -3739,6 +3939,8 @@ func (d Device) NvlinkRemapTableInfo() (NvlinkGetRemapTableInfoV1, error) {
 // NvlinkSupportedBwModes gets the supported NvLink Reduced Bandwidth Modes of the device.
 //
 // For Blackwell or newer fully supported devices.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetNvlinkSupportedBwModes].
 //
 //   - supportedBwMode: Reference to [NvlinkSupportedBwModes]
 //
@@ -3848,6 +4050,8 @@ func (d Device) PciInfo() (PciInfo, error) {
 // For all products.
 // See [PciInfoExt] for details on the available PCI info.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetPciInfoExt].
+//
 //   - pci: Reference in which to return the PCI info
 //
 // A nil error means pci has been populated.
@@ -3955,6 +4159,8 @@ func (d Device) PcieThroughput(counter PcieUtilCounter) (uint32, error) {
 // For Pascal or newer fully supported devices.
 // See [Pdi] for more information on the struct.
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetPdi].
+//
 //   - pdi: Reference to the caller-provided structure to return the GPU PDI
 //
 // A nil error means pdi has been set.
@@ -3978,6 +4184,8 @@ func (d Device) Pdi() (Pdi, error) {
 //
 // See [PerfMetricsSamplesV1] for more information on the struct.
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDevicePerfMetricsGetSamples].
+//
 //   - samples: Reference to [PerfMetricsSamplesV1]
 //
 // Errors:
@@ -4000,6 +4208,8 @@ func (d Device) PerfMetricsGetSamples() (PerfMetricsSamplesV1, error) {
 // Token Value “perf” unsigned int - the Performance level “nvclock” unsigned int - the GPU clocks (in MHz) for the perf level “nvclockmin” unsigned int - the GPU clocks min (in MHz) for the perf level “nvclockmax” unsigned int - the GPU clocks max (in MHz) for the perf level “nvclockeditable” unsigned int - if the GPU clock domain is editable for the perf level “memclock” unsigned int - the memory clocks (in MHz) for the perf level “memclockmin” unsigned int - the memory clocks min (in MHz) for the perf level “memclockmax” unsigned int - the memory clocks max (in MHz) for the perf level “memclockeditable” unsigned int - if the memory clock domain is editable for the perf level “memtransferrate” unsigned int - the memory transfer rate (in MHz) for the perf level “memtransferratemin” unsigned int - the memory transfer rate min (in MHz) for the perf level “memtransferratemax” unsigned int - the memory transfer rate max (in MHz) for the perf level “memtransferrateeditable” unsigned int - if the memory transfer rate is editable for the perf level
 // Example:
 // perf=0, nvclock=324, nvclockmin=324, nvclockmax=324, nvclockeditable=0, memclock=324, memclockmin=324, memclockmax=324, memclockeditable=0, memtransferrate=648, memtransferratemin=648, memtransferratemax=648, memtransferrateeditable=0 ; perf=1, nvclock=324, nvclockmin=324, nvclockmax=640, nvclockeditable=0, memclock=810, memclockmin=810, memclockmax=810, memclockeditable=0, memtransferrate=1620, memtransferrate=1620, memtransferrate=1620, memtransferrateeditable=0 ;
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetPerformanceModes].
 //
 //   - perfModes: Reference in which to return the performance level string
 //
@@ -4094,6 +4304,8 @@ func (d Device) PgpuMetadataString(pgpuMetadata *byte, bufferSize *uint32) error
 //
 // For Blackwell or newer fully supported devices.
 // See [PlatformInfo] for more information on the struct.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetPlatformInfo].
 //
 //   - platformInfo: Pointer to the caller-provided structure of [PlatformInfo]
 //
@@ -4207,9 +4419,9 @@ func (d Device) PowerManagementLimitConstraints(minLimit *uint32, maxLimit *uint
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: This API has been deprecated.
-//
 // Wraps [nvmlDeviceGetPowerManagementMode].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [EnableState] instead.
 //
 // [nvmlDeviceGetPowerManagementMode]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv432nvmlDeviceGetPowerManagementMode12nvmlDevice_tP17nvmlEnableState_t
 func (d Device) PowerManagementMode() (EnableState, error) {
@@ -4220,6 +4432,8 @@ func (d Device) PowerManagementMode() (EnableState, error) {
 //
 // PowerMizerMode provides a hint to the driver as to how to manage the performance of the GPU.
 // For Maxwell or newer fully supported devices.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetPowerMizerMode].
 //
 //   - powerMizerMode: Reference in which to return the power mizer mode
 //
@@ -4246,6 +4460,8 @@ func (d Device) PowerMizerMode(powerMizerMode *DevicePowerMizerModesV1) error {
 // The API only sets the active preset profile based on the input profileId, and ignores the other parameters of the structure. Requires root/admin permissions.
 // For Blackwell or newer fully supported devices.
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDevicePowerSmoothingActivatePresetProfile].
+//
 //   - profile: Reference to [PowerSmoothingProfile]. Note that only profile->profileId is used and the rest of the structure is ignored
 //
 // A nil error means the Desired Profile was successfully set.
@@ -4268,6 +4484,8 @@ func (d Device) PowerSmoothingActivatePresetProfile(profile *PowerSmoothingProfi
 // For Blackwell or newer fully supported devices.
 // See [EnableState] for details on allowed states
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDevicePowerSmoothingSetState].
+//
 //   - state: Reference to [PowerSmoothingState]
 //
 // A nil error means the feature state was successfully set.
@@ -4289,6 +4507,8 @@ func (d Device) PowerSmoothingSetState(state *PowerSmoothingState) error {
 // Requires root/admin permissions.
 // For Blackwell or newer fully supported devices.
 // [PowerSmoothingProfileParamPercentTmpFloor] expects a value as a percentage from 00.00-100.00% [PowerSmoothingProfileParamRampUpRate] expects a value in W/s [PowerSmoothingProfileParamRampDownRate] expects a value in W/s [PowerSmoothingProfileParamRampDownHysteresis] expects a value in ms
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDevicePowerSmoothingUpdatePresetProfileParam].
 //
 //   - profile: Reference to [PowerSmoothingProfile] struct
 //
@@ -4343,9 +4563,9 @@ func (d Device) PowerSource() (PowerSource, error) {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Use [Device.PerformanceState].
-//
 // Wraps [nvmlDeviceGetPowerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.PerformanceState] instead.
 //
 // [nvmlDeviceGetPowerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv423nvmlDeviceGetPowerState12nvmlDevice_tP13nvmlPstates_t
 func (d Device) PowerState() (Pstates, error) {
@@ -4440,6 +4660,8 @@ func (d Device) ProcessUtilization(lastSeenTimeStamp uint64, buf []ProcessUtiliz
 //
 // Note: On MIG-enabled GPUs, querying process utilization is not currently supported.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetProcessesUtilizationInfo].
+//
 //   - procesesUtilInfo: Pointer to the caller-provided structure of [ProcessesUtilizationInfo]
 //
 // A nil error means procesesUtilInfo->procUtilArray has been populated.
@@ -4466,6 +4688,8 @@ func (d Device) ProcessesUtilizationInfo(procesesUtilInfo *ProcessesUtilizationI
 // For Blackwell or newer fully supported devices.
 // Supported on Linux only.
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasDeviceReadPRMCounters].
+//
 //   - counterList: Structure holding the input parameters as well as the retrieved counter values
 //
 // Errors:
@@ -4486,6 +4710,8 @@ func (d Device) ReadPRMCounters(counterList *PRMCounterListV1) error {
 // The input is assumed to be in TLV format in network byte order.
 // For Blackwell or newer fully supported devices.
 // Supported on Linux only.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceReadWritePRM].
 //
 //   - buffer: Structure holding the input data in TLV format as well as the PRM register contents in TLV format (in the case of a successful read operation). Note: the input data and any returned data shall be in network byte order
 //
@@ -4553,11 +4779,37 @@ func (d Device) RemappedRows() (uint32, uint32, uint32, uint32, error) {
 	return deviceGetRemappedRows(d)
 }
 
+// RemappedRowsV1 gets number of remapped rows.
+//
+// The number of rows reported will be based on the cause of the remapping. isPending indicates whether or not there are pending remappings. A reset will be required to actually remap the row. failureOccurred will be set if a row remapping ever failed in the past. A pending remapping won’t affect future work on the GPU since error-containment and dynamic page blacklisting will take care of that.
+// For Ampere or newer fully supported devices.
+//
+// Note: On MIG-enabled GPUs with active instances, querying the number of remapped rows is not supported
+//
+//   - corrRows: Reference for number of rows remapped due to correctable errors
+//   - uncRows: Reference for number of rows remapped due to uncorrectable errors
+//   - isPending: Reference for whether or not remappings are pending
+//   - failureOccurred: Reference that is set when a remapping has failed in the past
+//
+// Errors:
+//   - [ErrInvalidArgument]: If corrRows, uncRows, isPending or failureOccurred is invalid
+//   - [ErrNotSupported]: If MIG is enabled or if the device doesn’t support this feature
+//   - [ErrUnknown]: Unexpected error
+//
+// Wraps [nvmlDeviceGetRemappedRows].
+//
+// [nvmlDeviceGetRemappedRows]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv425nvmlDeviceGetRemappedRows12nvmlDevice_tPjPjPjPj
+func (d Device) RemappedRowsV1() (uint32, uint32, uint32, uint32, error) {
+	return deviceGetRemappedRowsV1(d)
+}
+
 // RemappedRowsV2 gets the status of row remapper.
 //
 // For Ampere or newer fully supported devices.
 //
 // Note: On MIG-enabled GPUs with active instances, querying the number of remapped rows is not supported
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasDeviceGetRemappedRowsV2].
 //
 //   - info: Reference for [RemappedRowsInfoV2]
 //
@@ -4576,6 +4828,8 @@ func (d Device) RemappedRowsV2() (RemappedRowsInfoV2, error) {
 // RepairStatus gets the repair status for TPC/Channel repair.
 //
 // For Ampere or newer fully supported devices.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetRepairStatus].
 //
 //   - repairStatus: Reference to [RepairStatus]
 //
@@ -4597,9 +4851,9 @@ func (d Device) RepairStatus() (RepairStatus, error) {
 //
 // Please use [Device.ResetMemoryLockedClocks] for Memory Clocks and [Device.ResetGpuLockedClocks] for Graphics Clocks.
 //
-// Deprecated: Applications clocks are deprecated and will be removed in CUDA 14.0.
-//
 // Wraps [nvmlDeviceResetApplicationsClocks].
+//
+// Deprecated: Deprecated in CUDA 13.0 and removed in CUDA 14.0. Use [Device.ResetMemoryLockedClocks] instead. Applications clocks are deprecated and will be removed in CUDA 14.0.
 //
 // [nvmlDeviceResetApplicationsClocks]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceCommands.html#_CPPv433nvmlDeviceResetApplicationsClocks12nvmlDevice_t
 func (d Device) ResetApplicationsClocks() error {
@@ -4688,9 +4942,9 @@ func (d Device) ResetNvLinkErrorCounters(link uint32) error {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Resetting NVLINK utilization counters is no longer supported.
-//
 // Wraps [nvmlDeviceResetNvLinkUtilizationCounter].
+//
+// Deprecated: Deprecated in CUDA 13.0. Resetting NVLINK utilization counters is no longer supported.
 //
 // [nvmlDeviceResetNvLinkUtilizationCounter]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv439nvmlDeviceResetNvLinkUtilizationCounter12nvmlDevice_tjj
 func (d Device) ResetNvLinkUtilizationCounter(link uint32, counter uint32) error {
@@ -4702,12 +4956,9 @@ func (d Device) ResetNvLinkUtilizationCounter(link uint32, counter uint32) error
 // Note that this does not match the virtual address used in CUDA, but will match the address information in Xid 63
 // For Kepler or newer fully supported devices.
 //
-// Note: [Device.RetiredPages] adds an additional timestamps parameter to return the time of each page’s retirement. This is supported for Pascal and newer architecture.
-//
 //   - cause: Filter page addresses by cause of retirement
 //   - pageCount: Reference in which to provide the addresses buffer size, and to return the number of retired pages that match cause Set to 0 to query the size without allocating an addresses buffer
 //   - addresses: Buffer to write the page addresses into
-//   - timestamps: Buffer to write the timestamps of page retirement, additional for _v2
 //
 // A nil error means pageCount was populated and addresses was filled.
 //
@@ -4719,30 +4970,11 @@ func (d Device) ResetNvLinkUtilizationCounter(link uint32, counter uint32) error
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Wraps [nvmlDeviceGetRetiredPages_v2].
+// Wraps [nvmlDeviceGetRetiredPages].
 //
-// The returned slices are grown together until they hold all retired pages.
-//
-// [nvmlDeviceGetRetiredPages_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv428nvmlDeviceGetRetiredPages_v212nvmlDevice_t25nvmlPageRetirementCause_tPjPyPy
-func (d Device) RetiredPages(cause PageRetirementCause) (addresses, timestamps []uint64, err error) {
-	addresses, timestamps = nil, nil
-	var p1, p2 *uint64
-	var count uint32
-	for {
-		n := count
-		err := deviceGetRetiredPages(d, cause, &n, p1, p2)
-		if err == nil && n <= count {
-			return addresses[:n], timestamps[:n], nil
-		}
-		if err != nil && !errors.Is(err, ErrInsufficientSize) {
-			return nil, nil, err
-		}
-		count = n + n/2 + 4
-		addresses = make([]uint64, count)
-		timestamps = make([]uint64, count)
-		p1 = &addresses[0]
-		p2 = &timestamps[0]
-	}
+// [nvmlDeviceGetRetiredPages]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv425nvmlDeviceGetRetiredPages12nvmlDevice_t25nvmlPageRetirementCause_tPjPy
+func (d Device) RetiredPages(cause PageRetirementCause, pageCount *uint32, addresses *uint64) error {
+	return deviceGetRetiredPages(d, cause, pageCount, addresses)
 }
 
 // RetiredPagesPendingStatus checks if any pages are pending retirement and need a reboot to fully retire.
@@ -4791,6 +5023,54 @@ func (d Device) RetiredPagesPendingStatus(isPending *EnableState) error {
 // [nvmlDeviceGetRetiredPages]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv425nvmlDeviceGetRetiredPages12nvmlDevice_t25nvmlPageRetirementCause_tPjPy
 func (d Device) RetiredPagesV1(cause PageRetirementCause, pageCount *uint32, addresses *uint64) error {
 	return deviceGetRetiredPagesV1(d, cause, pageCount, addresses)
+}
+
+// RetiredPagesV2 returns the list of retired pages by source, including pages that are pending retirement The address information provided from this API is the hardware address of the page that was retired.
+//
+// Note that this does not match the virtual address used in CUDA, but will match the address information in Xid 63
+// For Kepler or newer fully supported devices.
+//
+// Note: [Device.RetiredPagesV2] adds an additional timestamps parameter to return the time of each page’s retirement. This is supported for Pascal and newer architecture.
+//
+//   - cause: Filter page addresses by cause of retirement
+//   - pageCount: Reference in which to provide the addresses buffer size, and to return the number of retired pages that match cause Set to 0 to query the size without allocating an addresses buffer
+//   - addresses: Buffer to write the page addresses into
+//   - timestamps: Buffer to write the timestamps of page retirement, additional for _v2
+//
+// A nil error means pageCount was populated and addresses was filled.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInsufficientSize]: if pageCount indicates the buffer is not large enough to store all the matching page addresses. pageCount is set to the needed size.
+//   - [ErrInvalidArgument]: if device is invalid, pageCount is NULL, cause is invalid, or addresses is NULL
+//   - [ErrNotSupported]: if the device doesn’t support this feature
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceGetRetiredPages_v2].
+//
+// The returned slices are grown together until they hold all retired pages.
+//
+// [nvmlDeviceGetRetiredPages_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv428nvmlDeviceGetRetiredPages_v212nvmlDevice_t25nvmlPageRetirementCause_tPjPyPy
+func (d Device) RetiredPagesV2(cause PageRetirementCause) (addresses, timestamps []uint64, err error) {
+	addresses, timestamps = nil, nil
+	var p1, p2 *uint64
+	var count uint32
+	for {
+		n := count
+		err := deviceGetRetiredPagesV2(d, cause, &n, p1, p2)
+		if err == nil && n <= count {
+			return addresses[:n], timestamps[:n], nil
+		}
+		if err != nil && !errors.Is(err, ErrInsufficientSize) {
+			return nil, nil, err
+		}
+		count = n + n/2 + 4
+		addresses = make([]uint64, count)
+		timestamps = make([]uint64, count)
+		p1 = &addresses[0]
+		p2 = &timestamps[0]
+	}
 }
 
 // RowRemapperHistogram gets the row remapper histogram.
@@ -4985,6 +5265,8 @@ func (d Device) SetAccountingMode(mode EnableState) error {
 //
 // See also: [Device.AdaptiveTgpModeInfo]
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceSetAdaptiveTgpMode].
+//
 //   - mode: [FeatureEnabled] or [FeatureDisabled]
 //
 // A nil error means the request was accepted.
@@ -5008,9 +5290,9 @@ func (d Device) SetAdaptiveTgpMode(mode EnableState) error {
 //
 // Please use [Device.SetMemoryLockedClocks] for Memory Clocks and [Device.SetGpuLockedClocks] for Graphics Clocks.
 //
-// Deprecated: Applications clocks are deprecated and will be removed in CUDA 14.0.
-//
 // Wraps [nvmlDeviceSetApplicationsClocks].
+//
+// Deprecated: Deprecated in CUDA 13.0 and removed in CUDA 14.0. Use [Device.SetMemoryLockedClocks] instead. Applications clocks are deprecated and will be removed in CUDA 14.0.
 //
 // [nvmlDeviceSetApplicationsClocks]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceCommands.html#_CPPv431nvmlDeviceSetApplicationsClocks12nvmlDevice_tjj
 func (d Device) SetApplicationsClocks(memClockMHz uint32, graphicsClockMHz uint32) error {
@@ -5046,6 +5328,8 @@ func (d Device) SetAutoBoostedClocksEnabled(enabled EnableState) error {
 //
 // For Maxwell or newer fully supported devices.
 // Requires privileged user.
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasDeviceSetClockOffsets].
 //
 //   - info: Structure specifying the clock type (input), the pstate (input) and clock offset value (input)
 //
@@ -5192,6 +5476,8 @@ func (d Device) SetDefaultFanSpeed(fan uint32) error {
 //
 // See also: [Device.DramEncryptionMode]
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceSetDramEncryptionMode].
+//
 //   - dramEncryption: The target DRAM Encryption mode
 //
 // A nil error means the DRAM Encryption mode was set.
@@ -5337,9 +5623,9 @@ func (d Device) SetFanSpeed(fan uint32, speed uint32) error {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.SetClockOffsets] instead.
-//
 // Wraps [nvmlDeviceSetGpcClkVfOffset].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.SetClockOffsets] instead.
 //
 // [nvmlDeviceSetGpcClkVfOffset]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceCommands.html#_CPPv427nvmlDeviceSetGpcClkVfOffset12nvmlDevice_ti
 func (d Device) SetGpcClkVfOffset(offset int32) error {
@@ -5413,6 +5699,8 @@ func (d Device) SetGpuOperationMode(mode GpuOperationMode) error {
 //
 // See also: [Device.Hostname]
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceSetHostname].
+//
 //   - hostname: Reference to the caller-provided [HostnameV1] struct containing the hostname
 //
 // A nil error means the hostname was set successfully.
@@ -5448,9 +5736,9 @@ func (d Device) SetHostname(hostname *HostnameV1) error {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.SetClockOffsets] instead.
-//
 // Wraps [nvmlDeviceSetMemClkVfOffset].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.SetClockOffsets] instead.
 //
 // [nvmlDeviceSetMemClkVfOffset]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceCommands.html#_CPPv427nvmlDeviceSetMemClkVfOffset12nvmlDevice_ti
 func (d Device) SetMemClkVfOffset(offset int32) error {
@@ -5463,6 +5751,8 @@ func (d Device) SetMemClkVfOffset(offset int32) error {
 // For all products. For Linux only. Requires root/admin permissions.
 //
 // Note: MIG handles are not supported
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceSetMemoryLimits].
 //
 //   - limits: A pointer to [SetMemoryLimitsV1] where the limits can be set
 //
@@ -5576,9 +5866,9 @@ func (d Device) SetNvLinkDeviceLowPowerThreshold(info *NvLinkPowerThres) error {
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Deprecated: Setting utilization counter control is no longer supported.
-//
 // Wraps [nvmlDeviceSetNvLinkUtilizationControl].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [NvLinkUtilizationControl] instead. Setting utilization counter control is no longer supported.
 //
 // [nvmlDeviceSetNvLinkUtilizationControl]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__NvLink.html#_CPPv437nvmlDeviceSetNvLinkUtilizationControl12nvmlDevice_tjjP30nvmlNvLinkUtilizationControl_tj
 func (d Device) SetNvLinkUtilizationControl(link uint32, counter uint32, control *NvLinkUtilizationControl, reset uint32) error {
@@ -5588,6 +5878,8 @@ func (d Device) SetNvLinkUtilizationControl(link uint32, counter uint32, control
 // SetNvlinkBwMode sets the NvLink Reduced Bandwidth Mode for the device.
 //
 // For Blackwell or newer fully supported devices.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceSetNvlinkBwMode].
 //
 //   - setBwMode: Reference to [NvlinkSetBwMode]
 //
@@ -5613,6 +5905,8 @@ func (d Device) SetNvlinkBwMode(setBwMode *NvlinkSetBwMode) error {
 //
 // See also: [Device.GpuFabricInfoV]
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceSetNvlinkBwModeAsync].
+//
 //   - setBwModeAsync: Reference to [NvlinkSetBwModeAsyncV1]
 //
 // A nil error means the Bandwidth mode was successfully set.
@@ -5630,6 +5924,8 @@ func (d Device) SetNvlinkBwModeAsync(bSetBest uint32, bwMode uint32) (NvlinkSetB
 }
 
 // SetNvlinkNvleReady wraps nvmlDeviceSetNvlinkNvleReady_v1.
+//
+// Requires CUDA 13.5 (driver r620) or later; see [HasDeviceSetNvlinkNvleReady].
 //
 //   - setNvleReady: in Reference to [NvlinkSetNvleReadyV1] struct
 func (d Device) SetNvlinkNvleReady(setNvleReady *NvlinkSetNvleReadyV1) error {
@@ -5669,29 +5965,27 @@ func (d Device) SetPersistenceMode(mode EnableState) error {
 //
 // For Kepler or newer fully supported devices. Requires root/admin permissions.
 // See [Device.PowerManagementLimitConstraints] to check the allowed ranges of values.
-// See [PowerValueV2] for more information on the struct.
-// This API replaces [Device.SetPowerManagementLimit]. It can be used as a drop-in replacement for the older version.
 //
 // Note: Limit is not persistent across reboots or driver unloads. Enable persistent mode to prevent driver from unloading when no application is using the device.
 //
-// See also: [FieldDevPowerAverage], [FieldDevPowerInstant], [FieldDevPowerMinLimit], [FieldDevPowerMaxLimit], [FieldDevPowerCurrentLimit]
+// See also: [Device.PowerManagementLimitConstraints], [Device.PowerManagementDefaultLimit]
 //
-//   - powerValue: Power management limit in milliwatts to set
+//   - limit: Power management limit in milliwatts to set
 //
 // A nil error means limit has been set.
 //
 // Errors:
 //   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
-//   - [ErrInvalidArgument]: if device is invalid or powerValue is NULL or contains invalid values
+//   - [ErrInvalidArgument]: if device is invalid or defaultLimit is out of range
 //   - [ErrNotSupported]: if the device does not support this feature
 //   - [ErrUninitialized]: if the library has not been successfully initialized
 //   - [ErrUnknown]: on any unexpected error
 //
-// Wraps [nvmlDeviceSetPowerManagementLimit_v2].
+// Wraps [nvmlDeviceSetPowerManagementLimit].
 //
-// [nvmlDeviceSetPowerManagementLimit_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv436nvmlDeviceSetPowerManagementLimit_v212nvmlDevice_tP19nvmlPowerValue_v2_t
-func (d Device) SetPowerManagementLimit(powerValue *PowerValueV2) error {
-	return deviceSetPowerManagementLimit(d, powerValue)
+// [nvmlDeviceSetPowerManagementLimit]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceCommands.html#_CPPv433nvmlDeviceSetPowerManagementLimit12nvmlDevice_tj
+func (d Device) SetPowerManagementLimit(limit uint32) error {
+	return deviceSetPowerManagementLimit(d, limit)
 }
 
 // SetPowerManagementLimitV1 sets new power limit of this device.
@@ -5721,9 +6015,40 @@ func (d Device) SetPowerManagementLimitV1(limit uint32) error {
 	return deviceSetPowerManagementLimitV1(d, limit)
 }
 
+// SetPowerManagementLimitV2 sets new power limit of this device.
+//
+// For Kepler or newer fully supported devices. Requires root/admin permissions.
+// See [Device.PowerManagementLimitConstraints] to check the allowed ranges of values.
+// See [PowerValueV2] for more information on the struct.
+// This API replaces [Device.SetPowerManagementLimit]. It can be used as a drop-in replacement for the older version.
+//
+// Note: Limit is not persistent across reboots or driver unloads. Enable persistent mode to prevent driver from unloading when no application is using the device.
+//
+// See also: [FieldDevPowerAverage], [FieldDevPowerInstant], [FieldDevPowerMinLimit], [FieldDevPowerMaxLimit], [FieldDevPowerCurrentLimit]
+//
+//   - powerValue: Power management limit in milliwatts to set
+//
+// A nil error means limit has been set.
+//
+// Errors:
+//   - [ErrGpuIsLost]: if the target GPU has fallen off the bus or is otherwise inaccessible
+//   - [ErrInvalidArgument]: if device is invalid or powerValue is NULL or contains invalid values
+//   - [ErrNotSupported]: if the device does not support this feature
+//   - [ErrUninitialized]: if the library has not been successfully initialized
+//   - [ErrUnknown]: on any unexpected error
+//
+// Wraps [nvmlDeviceSetPowerManagementLimit_v2].
+//
+// [nvmlDeviceSetPowerManagementLimit_v2]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv436nvmlDeviceSetPowerManagementLimit_v212nvmlDevice_tP19nvmlPowerValue_v2_t
+func (d Device) SetPowerManagementLimitV2(powerValue *PowerValueV2) error {
+	return deviceSetPowerManagementLimitV2(d, powerValue)
+}
+
 // SetPowerMizerMode sets the new power mizer mode.
 //
 // For Maxwell or newer fully supported devices.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceSetPowerMizerMode].
 //
 //   - powerMizerMode: Reference in which to set the power mizer mode
 //
@@ -5746,6 +6071,8 @@ func (d Device) SetPowerMizerMode(powerMizerMode *DevicePowerMizerModesV1) error
 // SetRusdSettings sets Read-only user shared data (RUSD) settings for GPU.
 //
 // Requires root/admin permissions.
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasDeviceSetRusdSettings].
 //
 //   - settings: Reference to [RusdSettingsV1] struct
 //
@@ -5792,6 +6119,8 @@ func (d Device) SetTemperatureThreshold(thresholdType TemperatureThresholds, tem
 //
 // Refer to the [DeviceVgpuCapability] structure for the specific capabilities that can be set. See [EnableState] for available state.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceSetVgpuCapabilities].
+//
 //   - capability: Specifies the [DeviceVgpuCapability] to be set
 //   - state: The target capability mode
 //
@@ -5812,6 +6141,8 @@ func (d Device) SetVgpuCapabilities(capability DeviceVgpuCapability, state Enabl
 //
 // When in heterogeneous mode, a vGPU can concurrently host timesliced vGPUs with differing framebuffer sizes.
 // API would return an appropriate error code upon unsuccessful activation. For example, the heterogeneous mode set will fail with error [ErrInUse] if any vGPU instance is active on the device. The caller of this API is expected to shutdown the vGPU VMs and retry setting the mode. On KVM platform, setting heterogeneous mode is allowed, if no MDEV device is created on the device, else will fail with same error [ErrInUse]. On successful return, the function updates the vGPU heterogeneous mode with the user provided pHeterogeneousMode->mode. pHeterogeneousMode->version is the version number of the structure [VgpuHeterogeneousMode], the caller should set the correct version number to set the vGPU heterogeneous mode.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceSetVgpuHeterogeneousMode].
 //
 //   - pHeterogeneousMode: Pointer to the caller-provided structure of [VgpuHeterogeneousMode]
 //
@@ -5846,19 +6177,45 @@ func (d Device) SetVgpuHeterogeneousMode(pHeterogeneousMode *VgpuHeterogeneousMo
 //   - [ErrResetRequired]: If setting pSchedulerState failed with fatal error, reboot is required to overcome from this error.
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.SetVgpuSchedulerStateV2] instead.
-//
 // Wraps [nvmlDeviceSetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.SetVgpuSchedulerStateV2] instead.
 //
 // [nvmlDeviceSetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv431nvmlDeviceSetVgpuSchedulerState12nvmlDevice_tP27nvmlVgpuSchedulerSetState_t
 func (d Device) SetVgpuSchedulerState(pSchedulerState *VgpuSchedulerSetState) error {
 	return deviceSetVgpuSchedulerState(d, pSchedulerState)
 }
 
+// SetVgpuSchedulerStateV1 sets the vGPU scheduler state.
+//
+// For Pascal or newer fully supported devices.
+// The scheduler state change won’t persist across module load/unload. Scheduler state and params will be allowed to set only when no VM is running. In [VgpuSchedulerSetState], IFF enableARRMode is enabled then provide avgFactorForARR and frequency as input. If enableARRMode is disabled then provide timeslice as input.
+//
+//   - pSchedulerState: vGPU pSchedulerState to set
+//
+// A nil error means vGPU scheduler state has been successfully set.
+//
+// Errors:
+//   - [ErrInvalidArgument]: If pSchedulerState is NULL or device is invalid
+//   - [ErrNotSupported]: If MIG is enabled or device not in vGPU host mode or if any vGPU instance currently exists on the device
+//   - [ErrResetRequired]: If setting pSchedulerState failed with fatal error, reboot is required to overcome from this error.
+//   - [ErrUnknown]: On any unexpected error
+//
+// Wraps [nvmlDeviceSetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.SetVgpuSchedulerStateV2] instead.
+//
+// [nvmlDeviceSetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv431nvmlDeviceSetVgpuSchedulerState12nvmlDevice_tP27nvmlVgpuSchedulerSetState_t
+func (d Device) SetVgpuSchedulerStateV1(pSchedulerState *VgpuSchedulerSetState) error {
+	return deviceSetVgpuSchedulerStateV1(d, pSchedulerState)
+}
+
 // SetVgpuSchedulerStateV2 sets the vGPU scheduler state.
 //
 // For Pascal or newer fully supported devices.
 // The scheduler state change won’t persist across module load/unload. Scheduler state and params will be allowed to set only when no VM is running.
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasDeviceSetVgpuSchedulerStateV2].
 //
 //   - pSchedulerState: vGPU pSchedulerState to set
 //
@@ -5901,6 +6258,8 @@ func (d Device) SetVirtualizationMode(virtualMode GpuVirtualizationMode) error {
 
 // SetupNvlinkNvleEncryptionKey wraps nvmlDeviceSetupNvlinkNvleEncryptionKey_v1.
 //
+// Requires CUDA 13.5 (driver r620) or later; see [HasDeviceSetupNvlinkNvleEncryptionKey].
+//
 //   - encryptionKey: in Reference to [NvlinkSetupNvleEncryptionKeyV1] struct
 func (d Device) SetupNvlinkNvleEncryptionKey(encryptionKey *NvlinkSetupNvleEncryptionKeyV1) error {
 	return deviceSetupNvlinkNvleEncryptionKey(d, encryptionKey)
@@ -5910,6 +6269,8 @@ func (d Device) SetupNvlinkNvleEncryptionKey(encryptionKey *NvlinkSetupNvleEncry
 //
 // For Ampere or newer fully supported devices. Requires root/admin permissions.
 // See [EccSramErrorStatus] for more information on the struct.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetSramEccErrorStatus].
 //
 //   - status: Returns SRAM ECC error status
 //
@@ -5941,6 +6302,8 @@ func (d Device) SramEccErrorStatus(status *EccSramErrorStatus) error {
 // On successful return of the second query, the function updates errorCounts->entries with all unique errors. This may fail if errorCounts->entryCount is smaller than the actual number of unique errors. This can happen in cases like new errors occur since the previous query of errorCounts->entryCount. No matter the query succeeds or not, the latest number of unique errors will be returned in errorCounts->entryCount.
 //
 // Note: The query is only supported when ECC mode is enabled.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetSramUniqueUncorrectedEccErrorCounts].
 //
 //   - errorCounts: Pointer to caller-supplied array which returns the unique error count entries
 //
@@ -5988,9 +6351,9 @@ func (d Device) SupportedClocksEventReasons() (uint64, error) {
 
 // SupportedClocksThrottleReasons stores the clocks throttle reasons the device supports in supportedClocksThrottleReasons.
 //
-// Deprecated: Use [Device.SupportedClocksEventReasons] instead.
-//
 // Wraps [nvmlDeviceGetSupportedClocksThrottleReasons].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.SupportedClocksEventReasons] instead.
 //
 // [nvmlDeviceGetSupportedClocksThrottleReasons]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv443nvmlDeviceGetSupportedClocksThrottleReasons12nvmlDevice_tPy
 func (d Device) SupportedClocksThrottleReasons(supportedClocksThrottleReasons *uint64) error {
@@ -6182,7 +6545,7 @@ func (d Device) SupportedVgpus(buf []VgpuTypeId) ([]VgpuTypeId, error) {
 
 // TargetFanSpeed retrieves the intended target speed of the device’s specified fan.
 //
-// Normally, the driver dynamically adjusts the fan based on the needs of the GPU. But when user set fan speed using [Device.SetFanSpeed], the driver will attempt to make the fan achieve the setting in [Device.SetFanSpeed]. The actual current speed of the fan is reported in [Device.FanSpeed].
+// Normally, the driver dynamically adjusts the fan based on the needs of the GPU. But when user set fan speed using [Device.SetFanSpeed], the driver will attempt to make the fan achieve the setting in [Device.SetFanSpeed]. The actual current speed of the fan is reported in [Device.FanSpeedV2].
 // For all discrete products with dedicated fans.
 // The fan speed is expressed as a percentage of the product’s maximum noise tolerance fan speed. This value may exceed 100% in certain cases.
 //
@@ -6207,9 +6570,9 @@ func (d Device) TargetFanSpeed(fan uint32) (uint32, error) {
 
 // Temperature returns the temperature of the given sensor, in degrees Celsius.
 //
-// Deprecated: Use [Device.TemperatureV] instead.
-//
 // Wraps [nvmlDeviceGetTemperature].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.TemperatureV] instead.
 //
 // [nvmlDeviceGetTemperature]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv424nvmlDeviceGetTemperature12nvmlDevice_t24nvmlTemperatureSensors_tPj
 func (d Device) Temperature(sensorType TemperatureSensors) (uint32, error) {
@@ -6246,6 +6609,8 @@ func (d Device) TemperatureThreshold(thresholdType TemperatureThresholds) (uint3
 // TemperatureV retrieves the current temperature readings (in degrees C) for the given device.
 //
 // For all products.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceGetTemperatureV].
 //
 //   - temperature: Structure specifying the sensor type (input) and retrieved temperature value (output)
 //
@@ -6432,6 +6797,8 @@ func (d Device) UUID() (string, error) {
 //
 // For Hopper or newer fully supported devices.
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasDeviceGetUnrepairableMemoryFlag].
+//
 //   - unrepairableMemoryStatus: Reference to [UnrepairableMemoryStatusV1]
 //
 // Errors:
@@ -6548,6 +6915,8 @@ func (d Device) VgpuCapabilities(capability DeviceVgpuCapability) (uint32, error
 //
 // Warning: This operation may result in a temporary loss of GPU functionality and should be used with caution.
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasDeviceVgpuForceGspUnload].
+//
 // A nil error means GSP reset completed successfully.
 //
 // Errors:
@@ -6568,6 +6937,8 @@ func (d Device) VgpuForceGspUnload() error {
 //
 // When in heterogeneous mode, a vGPU can concurrently host timesliced vGPUs with differing framebuffer sizes.
 // On successful return, the function returns pHeterogeneousMode->mode with the current vGPU heterogeneous mode. pHeterogeneousMode->version is the version number of the structure [VgpuHeterogeneousMode], the caller should set the correct version number to retrieve the vGPU heterogeneous mode. pHeterogeneousMode->mode can either be [FeatureEnabled] or [FeatureDisabled].
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetVgpuHeterogeneousMode].
 //
 //   - pHeterogeneousMode: Pointer to the caller-provided structure of [VgpuHeterogeneousMode]
 //
@@ -6592,6 +6963,8 @@ func (d Device) VgpuHeterogeneousMode(pHeterogeneousMode *VgpuHeterogeneousMode)
 // To read utilization values, first determine the size of buffer required to hold the samples by invoking the function with vgpuUtilInfo->vgpuUtilArray set to NULL. The function will return [ErrInsufficientSize], with the current vGPU instance count in vgpuUtilInfo->vgpuInstanceCount, or [Success] if the current vGPU instance count is zero. The caller should allocate a buffer of size vgpuUtilInfo->vgpuInstanceCount * sizeof(nvmlVgpuInstanceUtilizationInfo_t). Invoke the function again with the allocated buffer passed in vgpuUtilInfo->vgpuUtilArray, and vgpuUtilInfo->vgpuInstanceCount set to the number of entries the buffer is sized for.
 // On successful return, the function updates vgpuUtilInfo->vgpuInstanceCount with the number of vGPU utilization sample structures that were actually written. This may differ from a previously read value as vGPU instances are created or destroyed.
 // vgpuUtilInfo->lastSeenTimeStamp represents the CPU timestamp in microseconds at which utilization samples were last read. Set it to 0 to read utilization based on all the samples maintained by the driver’s internal sample buffer. Set vgpuUtilInfo->lastSeenTimeStamp to a timeStamp retrieved from a previous query to read utilization since the previous query.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetVgpuInstancesUtilizationInfo].
 //
 //   - vgpuUtilInfo: Pointer to the caller-provided structure of [VgpuInstancesUtilizationInfo]
 //
@@ -6695,6 +7068,8 @@ func (d Device) VgpuProcessUtilization(lastSeenTimeStamp uint64, buf []VgpuProce
 // On successful return, the function updates vgpuProcUtilInfo->vgpuProcessCount with the number of vGPU sub process utilization sample structures that were actually written. This may differ from a previously read value depending on the number of processes that are active in any given sample period.
 // vgpuProcUtilInfo->lastSeenTimeStamp represents the CPU timestamp in microseconds at which utilization samples were last read. Set it to 0 to read utilization based on all the samples maintained by the driver’s internal sample buffer. Set vgpuProcUtilInfo->lastSeenTimeStamp to a timeStamp retrieved from a previous query to read utilization since the previous query.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetVgpuProcessesUtilizationInfo].
+//
 //   - vgpuProcUtilInfo: Pointer to the caller-provided structure of [VgpuProcessesUtilizationInfo]
 //
 // A nil error means utilization samples are successfully retrieved.
@@ -6752,13 +7127,37 @@ func (d Device) VgpuSchedulerCapabilities(pCapabilities *VgpuSchedulerCapabiliti
 //   - [ErrNotSupported]: If MIG is enabled or device not in vGPU host mode
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.VgpuSchedulerLogV2] instead.
-//
 // Wraps [nvmlDeviceGetVgpuSchedulerLog].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.VgpuSchedulerLogV2] instead.
 //
 // [nvmlDeviceGetVgpuSchedulerLog]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv429nvmlDeviceGetVgpuSchedulerLog12nvmlDevice_tP22nvmlVgpuSchedulerLog_t
 func (d Device) VgpuSchedulerLog(pSchedulerLog *VgpuSchedulerLog) error {
 	return deviceGetVgpuSchedulerLog(d, pSchedulerLog)
+}
+
+// VgpuSchedulerLogV1 returns the vGPU Software scheduler logs.
+//
+// pSchedulerLog points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
+// To get the entire logs, call the function atleast 5 times a second.
+// For Pascal or newer fully supported devices.
+//
+//   - pSchedulerLog: Reference in which pSchedulerLog is written
+//
+// A nil error means vGPU scheduler logs were successfully obtained.
+//
+// Errors:
+//   - [ErrInvalidArgument]: If pSchedulerLog is NULL or device is invalid
+//   - [ErrNotSupported]: If MIG is enabled or device not in vGPU host mode
+//   - [ErrUnknown]: On any unexpected error
+//
+// Wraps [nvmlDeviceGetVgpuSchedulerLog].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.VgpuSchedulerLogV2] instead.
+//
+// [nvmlDeviceGetVgpuSchedulerLog]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv429nvmlDeviceGetVgpuSchedulerLog12nvmlDevice_tP22nvmlVgpuSchedulerLog_t
+func (d Device) VgpuSchedulerLogV1(pSchedulerLog *VgpuSchedulerLog) error {
+	return deviceGetVgpuSchedulerLogV1(d, pSchedulerLog)
 }
 
 // VgpuSchedulerLogV2 returns the vGPU Software scheduler logs for the device.
@@ -6766,6 +7165,8 @@ func (d Device) VgpuSchedulerLog(pSchedulerLog *VgpuSchedulerLog) error {
 // pSchedulerLogInfo points to a caller-allocated structure to contain the logs. The number of elements returned will never exceed [SchedulerSwMaxLogEntries].
 // To get the entire logs, call the function atleast 5 times a second.
 // For Pascal or newer fully supported devices.
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasDeviceGetVgpuSchedulerLogV2].
 //
 //   - pSchedulerLogInfo: Reference in which pSchedulerLogInfo is written
 //
@@ -6797,19 +7198,44 @@ func (d Device) VgpuSchedulerLogV2(pSchedulerLogInfo *VgpuSchedulerLogInfoV2) er
 //   - [ErrNotSupported]: If MIG is enabled or device not in vGPU host mode
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Will be deprecated in a future release. Use [Device.VgpuSchedulerStateV2] instead.
-//
 // Wraps [nvmlDeviceGetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.VgpuSchedulerStateV2] instead.
 //
 // [nvmlDeviceGetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv431nvmlDeviceGetVgpuSchedulerState12nvmlDevice_tP27nvmlVgpuSchedulerGetState_t
 func (d Device) VgpuSchedulerState(pSchedulerState *VgpuSchedulerGetState) error {
 	return deviceGetVgpuSchedulerState(d, pSchedulerState)
 }
 
+// VgpuSchedulerStateV1 returns the vGPU scheduler state.
+//
+// The information returned in [VgpuSchedulerGetState] is not relevant if the BEST EFFORT policy is set.
+// For Pascal or newer fully supported devices.
+//
+//   - pSchedulerState: Reference in which pSchedulerState is returned
+//
+// A nil error means vGPU scheduler state is successfully obtained.
+//
+// Errors:
+//   - [ErrInvalidArgument]: If pSchedulerState is NULL or device is invalid
+//   - [ErrNotSupported]: If MIG is enabled or device not in vGPU host mode
+//   - [ErrUnknown]: On any unexpected error
+//
+// Wraps [nvmlDeviceGetVgpuSchedulerState].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.VgpuSchedulerStateV2] instead.
+//
+// [nvmlDeviceGetVgpuSchedulerState]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVgpuMigration.html#_CPPv431nvmlDeviceGetVgpuSchedulerState12nvmlDevice_tP27nvmlVgpuSchedulerGetState_t
+func (d Device) VgpuSchedulerStateV1(pSchedulerState *VgpuSchedulerGetState) error {
+	return deviceGetVgpuSchedulerStateV1(d, pSchedulerState)
+}
+
 // VgpuSchedulerStateV2 returns the vGPU scheduler state.
 //
 // The information returned in [VgpuSchedulerStateInfoV2] is not relevant if the BEST EFFORT policy is set.
 // For Pascal or newer fully supported devices.
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasDeviceGetVgpuSchedulerStateV2].
 //
 //   - pSchedulerStateInfo: Reference in which pSchedulerStateInfo is returned
 //
@@ -6829,11 +7255,13 @@ func (d Device) VgpuSchedulerStateV2(pSchedulerStateInfo *VgpuSchedulerStateInfo
 
 // VgpuTypeCreatablePlacements queries the creatable vGPU placement ID of the vGPU type.
 //
-// An array of creatable vGPU placement IDs for the vGPU type ID indicated by vgpuTypeId is returned in the caller-supplied buffer of pPlacementList->placementIds. Memory needed for the placementIds array should be allocated based on maximum instances of a vGPU type which can be queried via [VgpuTypeId.MaxInstances]. If the provided count by the caller is insufficient, the function will return [ErrInsufficientSize] along with the number of required entries in pPlacementList->count. The caller should then reallocate a buffer with the size of pPlacementList->count * sizeof(pPlacementList->placementIds) and invoke the function again.
+// The caller supplies placement array storage sized for the maximum vGPU type instances, obtained through [VgpuTypeId.MaxInstances].
 // The creatable vGPU placement IDs may differ over time, as there may be restrictions on what type of vGPU the vGPU instance is running.
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetVgpuTypeCreatablePlacements].
+//
 //   - vgpuTypeId: Handle to vGPU type. The vGPU type ID
-//   - pPlacementList: Pointer to the list of vGPU placement structure [VgpuPlacementList]
+//   - pPlacementList: Pointer to the list of vGPU placement structure [VgpuPlacementListV1]
 //
 // Errors:
 //   - [ErrArgumentVersionMismatch]: If the version of pPlacementList is invalid
@@ -6845,22 +7273,25 @@ func (d Device) VgpuSchedulerStateV2(pSchedulerStateInfo *VgpuSchedulerStateInfo
 //
 // Wraps [nvmlDeviceGetVgpuTypeCreatablePlacements].
 //
+// Note: This plain method uses the floor V1 payload. Version must be VgpuPlacementListV1Version. PlacementIds must be non-nil and Count at least the device/type maximum instance count. Newer payloads use the corresponding WithV2Buffer method. No version retries are performed.
+//
 // [nvmlDeviceGetVgpuTypeCreatablePlacements]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVirtualGpuQueries.html#_CPPv440nvmlDeviceGetVgpuTypeCreatablePlacements12nvmlDevice_t16nvmlVgpuTypeId_tP23nvmlVgpuPlacementList_t
-func (d Device) VgpuTypeCreatablePlacements(vgpuTypeId VgpuTypeId, pPlacementList *VgpuPlacementList) error {
+func (d Device) VgpuTypeCreatablePlacements(vgpuTypeId VgpuTypeId, pPlacementList *VgpuPlacementListV1) error {
 	return deviceGetVgpuTypeCreatablePlacements(d, vgpuTypeId, pPlacementList)
 }
 
 // VgpuTypeSupportedPlacements queries the supported vGPU placement ID of the vGPU type.
 //
-// The function returns an array of supported vGPU placement IDs for the specified vGPU type ID in the buffer provided by the caller at pPlacementList->placementIds. The required memory for the placementIds array must be allocated based on the maximum number of vGPU type instances, which is retrievable through [VgpuTypeId.MaxInstances]. If the provided count by the caller is insufficient, the function will return [ErrInsufficientSize] along with the number of required entries in pPlacementList->count. The caller should then reallocate a buffer with the size of pPlacementList->count * sizeof(pPlacementList->placementIds) and invoke the function again.
-// To obtain a list of homogeneous placement IDs, the caller needs to set pPlacementList->mode to [VgpuPgpuHomogeneousMode]. For heterogeneous placement IDs, pPlacementList->mode should be set to [VgpuPgpuHeterogeneousMode]. By default, a list of heterogeneous placement IDs is returned.
+// The caller supplies placement array storage sized for the maximum vGPU type instances, obtained through [VgpuTypeId.MaxInstances].
+
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetVgpuTypeSupportedPlacements].
 //
 //   - vgpuTypeId: Handle to vGPU type. The vGPU type ID
-//   - pPlacementList: Pointer to the vGPU placement structure [VgpuPlacementList]
+//   - pPlacementList: Pointer to the vGPU placement structure [VgpuPlacementListV1]
 //
 // Errors:
 //   - [ErrArgumentVersionMismatch]: If the version of pPlacementList is invalid
-//   - [ErrInsufficientSize]: If the buffer is small, element count is returned in pPlacementList->count
+//   - [ErrInsufficientSize]: if Count is below the device/type maximum instance count. The V1 record is unchanged on errors.
 //   - [ErrInvalidArgument]: If device or vgpuTypeId is invalid or pPlacementList is NULL
 //   - [ErrNotSupported]: If device or vgpuTypeId isn’t supported
 //   - [ErrNoPermission]: If user doesn’t have permission to perform the operation
@@ -6869,8 +7300,10 @@ func (d Device) VgpuTypeCreatablePlacements(vgpuTypeId VgpuTypeId, pPlacementLis
 //
 // Wraps [nvmlDeviceGetVgpuTypeSupportedPlacements].
 //
+// Note: This plain method uses the floor V1 payload. Version must be VgpuPlacementListV1Version. PlacementIds must be non-nil and Count at least the device/type maximum instance count. Newer payloads use the corresponding WithV2Buffer method. No version retries are performed.
+//
 // [nvmlDeviceGetVgpuTypeSupportedPlacements]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlVirtualGpuQueries.html#_CPPv440nvmlDeviceGetVgpuTypeSupportedPlacements12nvmlDevice_t16nvmlVgpuTypeId_tP23nvmlVgpuPlacementList_t
-func (d Device) VgpuTypeSupportedPlacements(vgpuTypeId VgpuTypeId, pPlacementList *VgpuPlacementList) error {
+func (d Device) VgpuTypeSupportedPlacements(vgpuTypeId VgpuTypeId, pPlacementList *VgpuPlacementListV1) error {
 	return deviceGetVgpuTypeSupportedPlacements(d, vgpuTypeId, pPlacementList)
 }
 
@@ -6933,9 +7366,9 @@ func (d Device) VgpuUtilization(lastSeenTimeStamp uint64, buf []VgpuInstanceUtil
 // Translations are as follows:
 // [PerfPolicyPower] -> [FieldDevClocksEventReasonSwPowerCap] [PerfPolicyThermal] -> [FieldDevClocksEventReasonSwThermSlowdown] [PerfPolicySyncBoost] -> [FieldDevClocksEventReasonSyncBoost] [PerfPolicyBoardLimit] -> [FieldDevPerfPolicyBoardLimit] [PerfPolicyLowUtilization] -> [FieldDevPerfPolicyLowUtilization] [PerfPolicyReliability] -> [FieldDevPerfPolicyReliability] [PerfPolicyTotalAppClocks] -> DEPRECATED, Do not use [PerfPolicyTotalBaseClocks] -> [FieldDevPerfPolicyTotalBaseClocks]
 //
-// Deprecated: Use [Device.FieldValues] to query this data.
-//
 // Wraps [nvmlDeviceGetViolationStatus].
+//
+// Deprecated: Deprecated in CUDA 13.0. Use [Device.FieldValues] instead. Use [Device.FieldValues] to query this data.
 //
 // [nvmlDeviceGetViolationStatus]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html#_CPPv428nvmlDeviceGetViolationStatus12nvmlDevice_t20nvmlPerfPolicyType_tP19nvmlViolationTime_t
 func (d Device) ViolationStatus(perfPolicyType PerfPolicyType, violTime *ViolationTime) error {
@@ -6967,6 +7400,8 @@ func (d Device) VirtualizationMode(pVirtualMode *GpuVirtualizationMode) error {
 //
 // For Blackwell or newer fully supported devices. See [WorkloadPowerProfileRequestedProfiles] for more information on the struct. Clear one or more performance profiles be using the input bitmask requestedProfilesMask, where each bit set corresponds to a supported bit from the perfProfilesMask. These profiles will be removed from the existing list of currently requested profiles. Requires root/admin permissions.
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceWorkloadPowerProfileClearRequestedProfiles].
+//
 //   - requestedProfiles: Reference to struct [WorkloadPowerProfileRequestedProfiles]
 //
 // Errors:
@@ -6977,9 +7412,9 @@ func (d Device) VirtualizationMode(pVirtualMode *GpuVirtualizationMode) error {
 //   - [ErrUninitialized]: If the library has not been successfully initialized
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Use [Device.WorkloadPowerProfileUpdateProfiles] instead.
-//
 // Wraps [nvmlDeviceWorkloadPowerProfileClearRequestedProfiles].
+//
+// Deprecated: Deprecated in CUDA 13.1. Use [Device.WorkloadPowerProfileUpdateProfiles] instead.
 //
 // [nvmlDeviceWorkloadPowerProfileClearRequestedProfiles]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlPowerProfiles.html#_CPPv452nvmlDeviceWorkloadPowerProfileClearRequestedProfiles12nvmlDevice_tP43nvmlWorkloadPowerProfileRequestedProfiles_t
 func (d Device) WorkloadPowerProfileClearRequestedProfiles(requestedProfiles *WorkloadPowerProfileRequestedProfiles) error {
@@ -6989,6 +7424,8 @@ func (d Device) WorkloadPowerProfileClearRequestedProfiles(requestedProfiles *Wo
 // WorkloadPowerProfileGetCurrentProfiles gets Current Performance Profiles.
 //
 // For Blackwell or newer fully supported devices. See [WorkloadPowerProfileCurrentProfiles] for more information on the struct. This API returns a stuct which contains the current perfProfilesMask, requestedProfilesMask and enforcedProfilesMask. Each bit set in each bitmasks indicates the profile is supported, currently requested or currently engaged, respectively.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceWorkloadPowerProfileGetCurrentProfiles].
 //
 //   - currentProfiles: Reference to struct [WorkloadPowerProfileCurrentProfiles]
 //
@@ -7010,6 +7447,8 @@ func (d Device) WorkloadPowerProfileGetCurrentProfiles(currentProfiles *Workload
 // WorkloadPowerProfileGetProfilesInfo gets Performance Profiles Information.
 //
 // For Blackwell or newer fully supported devices. See [WorkloadPowerProfileProfilesInfo] for more information on the struct. The mask perfProfilesMask is bitmask of all supported mode indices where the mode is supported if the index is 1. Each supported mode will have a corresponding entry in the perfProfile array which will contain the profileId, the priority of this mode, where the lower the value, the higher the priority, and a conflictingMask, where each bit set in the mask corresponds to a different profile which cannot be used in conjunction with the given profile.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceWorkloadPowerProfileGetProfilesInfo].
 //
 //   - profilesInfo: Reference to struct [WorkloadPowerProfileProfilesInfo]
 //
@@ -7033,6 +7472,8 @@ func (d Device) WorkloadPowerProfileGetProfilesInfo(profilesInfo *WorkloadPowerP
 //
 // For Blackwell or newer fully supported devices. See [WorkloadPowerProfileRequestedProfiles] for more information on the struct. Request one or more performance profiles be activated using the input bitmask requestedProfilesMask, where each bit set corresponds to a supported bit from the perfProfilesMask. These profiles will be added to existing list of currently requested profiles. Requires root/admin permissions.
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasDeviceWorkloadPowerProfileSetRequestedProfiles].
+//
 //   - requestedProfiles: Reference to struct [WorkloadPowerProfileRequestedProfiles]
 //
 // Errors:
@@ -7043,9 +7484,9 @@ func (d Device) WorkloadPowerProfileGetProfilesInfo(profilesInfo *WorkloadPowerP
 //   - [ErrUninitialized]: If the library has not been successfully initialized
 //   - [ErrUnknown]: On any unexpected error
 //
-// Deprecated: Use [Device.WorkloadPowerProfileUpdateProfiles] instead.
-//
 // Wraps [nvmlDeviceWorkloadPowerProfileSetRequestedProfiles].
+//
+// Deprecated: Deprecated in CUDA 13.1. Use [Device.WorkloadPowerProfileUpdateProfiles] instead.
 //
 // [nvmlDeviceWorkloadPowerProfileSetRequestedProfiles]: https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlPowerProfiles.html#_CPPv450nvmlDeviceWorkloadPowerProfileSetRequestedProfiles12nvmlDevice_tP43nvmlWorkloadPowerProfileRequestedProfiles_t
 func (d Device) WorkloadPowerProfileSetRequestedProfiles(requestedProfiles *WorkloadPowerProfileRequestedProfiles) error {
@@ -7055,6 +7496,8 @@ func (d Device) WorkloadPowerProfileSetRequestedProfiles(requestedProfiles *Work
 // WorkloadPowerProfileUpdateProfiles updates Requested Performance Profiles.
 //
 // For Blackwell or newer fully supported devices. See [WorkloadPowerProfileUpdateProfilesV1] for more information on the struct. Update the requested performance profiles using the input bitmask updateProfilesMask, where each bit set corresponds to a supported bit from the perfProfilesMask. The operation parameter specifies the operation to perform, see [PowerProfileOperation] for more information. Requires root/admin permissions or access to the NVIDIA WPPS capability.
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasDeviceWorkloadPowerProfileUpdateProfiles].
 //
 //   - updateProfiles: Reference to struct [WorkloadPowerProfileUpdateProfilesV1]
 //

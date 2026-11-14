@@ -18,7 +18,7 @@ func (fakeGPU) Temperature(nvml.TemperatureSensors) (uint32, error) { return 60,
 func (fakeGPU) ClockInfo(nvml.ClockType) (uint32, error)            { return 1890, nil }
 func (fakeGPU) PowerUsage() (uint32, error)                         { return 70000, nil }
 func (fakeGPU) UtilizationRates() (nvml.Utilization, error)         { return nvml.Utilization{Gpu: 99}, nil }
-func (fakeGPU) MemoryInfo() (nvml.MemoryV2, error)                  { return nvml.MemoryV2{}, nvml.ErrNotSupported }
+func (fakeGPU) MemoryInfoV2() (nvml.MemoryV2, error)                { return nvml.MemoryV2{}, nvml.ErrNotSupported }
 func (fakeGPU) CurrentClocksEventReasons() (uint64, error) {
 	return nvml.ClocksEventReasonSwPowerCap, nil
 }

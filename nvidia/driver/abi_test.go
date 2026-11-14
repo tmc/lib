@@ -418,14 +418,14 @@ func testABI(t *testing.T, path string) {
 			want: []uint64{0x8000000000000777, uint64(math.Float32bits(0.5)), uint64(math.Float32bits(-1e30))},
 		},
 		{
-			name:   "MemAdvise",
-			call:   func() error { return abiPtr.MemAdvise(abiSize, MemAdvise(-2), loc) },
+			name:   "MemAdviseV2",
+			call:   func() error { return abiPtr.MemAdviseV2(abiSize, MemAdvise(-2), loc) },
 			want:   []uint64{uint64(abiPtr), uint64(abiSize), 0xfffffffe, 1, i64(-7)},
 			purego: true,
 		},
 		{
-			name:   "MemPrefetchAsync",
-			call:   func() error { return abiPtr.MemPrefetchAsync(abiSize, loc, 0x80000001, abiStream) },
+			name:   "MemPrefetchAsyncV2",
+			call:   func() error { return abiPtr.MemPrefetchAsyncV2(abiSize, loc, 0x80000001, abiStream) },
 			want:   []uint64{uint64(abiPtr), uint64(abiSize), 1, i64(-7), 0x80000001, uint64(abiStream)},
 			purego: true,
 		},

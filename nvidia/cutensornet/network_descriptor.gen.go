@@ -12,10 +12,10 @@ func (n NetworkDescriptor) Destroy() error {
 
 // DestroyDescriptor wraps cutensornetDestroyNetworkDescriptor.
 //
-// Deprecated: This function is deprecated.
-//
 // It is not named Close because NetworkDescriptor has another release
 // method, Destroy.
+//
+// Deprecated: Use [NetworkDescriptor.Destroy] instead.
 func (n NetworkDescriptor) DestroyDescriptor() error {
 	return destroyNetworkDescriptor(n)
 }

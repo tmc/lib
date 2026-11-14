@@ -1,0 +1,540 @@
+pkg cutensornet, const C16BF = 15
+pkg cutensornet, const C16BF DataType
+pkg cutensornet, const C16F = 6
+pkg cutensornet, const C16F DataType
+pkg cutensornet, const C16I = 21
+pkg cutensornet, const C16I DataType
+pkg cutensornet, const C16U = 23
+pkg cutensornet, const C16U DataType
+pkg cutensornet, const C32F = 4
+pkg cutensornet, const C32F DataType
+pkg cutensornet, const C32I = 11
+pkg cutensornet, const C32I DataType
+pkg cutensornet, const C32U = 13
+pkg cutensornet, const C32U DataType
+pkg cutensornet, const C4I = 17
+pkg cutensornet, const C4I DataType
+pkg cutensornet, const C4U = 19
+pkg cutensornet, const C4U DataType
+pkg cutensornet, const C64F = 5
+pkg cutensornet, const C64F DataType
+pkg cutensornet, const C64I = 25
+pkg cutensornet, const C64I DataType
+pkg cutensornet, const C64U = 27
+pkg cutensornet, const C64U DataType
+pkg cutensornet, const C8I = 7
+pkg cutensornet, const C8I DataType
+pkg cutensornet, const C8U = 9
+pkg cutensornet, const C8U DataType
+pkg cutensornet, const Compute16BF = 1024
+pkg cutensornet, const Compute16BF ComputeType
+pkg cutensornet, const Compute16F = 1
+pkg cutensornet, const Compute16F ComputeType
+pkg cutensornet, const Compute32F = 4
+pkg cutensornet, const Compute32F ComputeType
+pkg cutensornet, const Compute32I = 512
+pkg cutensornet, const Compute32I ComputeType
+pkg cutensornet, const Compute32U = 128
+pkg cutensornet, const Compute32U ComputeType
+pkg cutensornet, const Compute3xtf32 = 8192
+pkg cutensornet, const Compute3xtf32 ComputeType
+pkg cutensornet, const Compute64F = 16
+pkg cutensornet, const Compute64F ComputeType
+pkg cutensornet, const Compute8I = 256
+pkg cutensornet, const Compute8I ComputeType
+pkg cutensornet, const Compute8U = 64
+pkg cutensornet, const Compute8U ComputeType
+pkg cutensornet, const ComputeTF32 = 4096
+pkg cutensornet, const ComputeTF32 ComputeType
+pkg cutensornet, const ContractionAutotuneIntermediateModes = 1
+pkg cutensornet, const ContractionAutotuneIntermediateModes ContractionAutotunePreferenceAttributes
+pkg cutensornet, const ContractionAutotuneMaxIterations = 0
+pkg cutensornet, const ContractionAutotuneMaxIterations ContractionAutotunePreferenceAttributes
+pkg cutensornet, const ContractionOptimizerConfigCacheReuseNruns = 62
+pkg cutensornet, const ContractionOptimizerConfigCacheReuseNruns ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigCostFunctionObjective = 61
+pkg cutensornet, const ContractionOptimizerConfigCostFunctionObjective ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigGpuArch = 64
+pkg cutensornet, const ContractionOptimizerConfigGpuArch ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigGraphAlgorithm = 2
+pkg cutensornet, const ContractionOptimizerConfigGraphAlgorithm ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigGraphCutoffSize = 1
+pkg cutensornet, const ContractionOptimizerConfigGraphCutoffSize ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigGraphImbalanceFactor = 3
+pkg cutensornet, const ContractionOptimizerConfigGraphImbalanceFactor ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigGraphNumCuts = 5
+pkg cutensornet, const ContractionOptimizerConfigGraphNumCuts ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigGraphNumIterations = 4
+pkg cutensornet, const ContractionOptimizerConfigGraphNumIterations ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigGraphNumPartitions = 0
+pkg cutensornet, const ContractionOptimizerConfigGraphNumPartitions ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigHyperNumSamples = 30
+pkg cutensornet, const ContractionOptimizerConfigHyperNumSamples ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigHyperNumThreads = 31
+pkg cutensornet, const ContractionOptimizerConfigHyperNumThreads ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigReconfigNumIterations = 10
+pkg cutensornet, const ContractionOptimizerConfigReconfigNumIterations ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigReconfigNumLeaves = 11
+pkg cutensornet, const ContractionOptimizerConfigReconfigNumLeaves ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSeed = 60
+pkg cutensornet, const ContractionOptimizerConfigSeed ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSimplificationDisableDr = 40
+pkg cutensornet, const ContractionOptimizerConfigSimplificationDisableDr ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSlicerDisableSlicing = 20
+pkg cutensornet, const ContractionOptimizerConfigSlicerDisableSlicing ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSlicerMemoryFactor = 22
+pkg cutensornet, const ContractionOptimizerConfigSlicerMemoryFactor ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSlicerMemoryModel = 21
+pkg cutensornet, const ContractionOptimizerConfigSlicerMemoryModel ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSlicerMinSlices = 23
+pkg cutensornet, const ContractionOptimizerConfigSlicerMinSlices ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSlicerSliceFactor = 24
+pkg cutensornet, const ContractionOptimizerConfigSlicerSliceFactor ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerConfigSmartOption = 63
+pkg cutensornet, const ContractionOptimizerConfigSmartOption ContractionOptimizerConfigAttributes
+pkg cutensornet, const ContractionOptimizerInfoEffectiveFlopsEst = 22
+pkg cutensornet, const ContractionOptimizerInfoEffectiveFlopsEst ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoFlopCount = 21
+pkg cutensornet, const ContractionOptimizerInfoFlopCount ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoIntermediateModes = 30
+pkg cutensornet, const ContractionOptimizerInfoIntermediateModes ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoLargestTensor = 24
+pkg cutensornet, const ContractionOptimizerInfoLargestTensor ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoNumIntermediateModes = 31
+pkg cutensornet, const ContractionOptimizerInfoNumIntermediateModes ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoNumSlicedModes = 11
+pkg cutensornet, const ContractionOptimizerInfoNumSlicedModes ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoNumSlices = 10
+pkg cutensornet, const ContractionOptimizerInfoNumSlices ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoPath = 0
+pkg cutensornet, const ContractionOptimizerInfoPath ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoPhase1FlopCount = 20
+pkg cutensornet, const ContractionOptimizerInfoPhase1FlopCount ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoRuntimeEst = 23
+pkg cutensornet, const ContractionOptimizerInfoRuntimeEst ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoSlicedExtent = 13
+pkg cutensornet, const ContractionOptimizerInfoSlicedExtent ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoSlicedMode = 12
+pkg cutensornet, const ContractionOptimizerInfoSlicedMode ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoSlicingConfig = 14
+pkg cutensornet, const ContractionOptimizerInfoSlicingConfig ContractionOptimizerInfoAttributes
+pkg cutensornet, const ContractionOptimizerInfoSlicingOverhead = 15
+pkg cutensornet, const ContractionOptimizerInfoSlicingOverhead ContractionOptimizerInfoAttributes
+pkg cutensornet, const ErrAllHyperSamplesFailed = 24
+pkg cutensornet, const ErrAllHyperSamplesFailed Result
+pkg cutensornet, const ErrAllocFailed = 3
+pkg cutensornet, const ErrAllocFailed Result
+pkg cutensornet, const ErrArchMismatch = 8
+pkg cutensornet, const ErrArchMismatch Result
+pkg cutensornet, const ErrCublasError = 17
+pkg cutensornet, const ErrCublasError Result
+pkg cutensornet, const ErrCudaError = 18
+pkg cutensornet, const ErrCudaError Result
+pkg cutensornet, const ErrCusolverError = 25
+pkg cutensornet, const ErrCusolverError Result
+pkg cutensornet, const ErrCutensorVersionMismatch = 22
+pkg cutensornet, const ErrCutensorVersionMismatch Result
+pkg cutensornet, const ErrDeviceAllocatorError = 26
+pkg cutensornet, const ErrDeviceAllocatorError Result
+pkg cutensornet, const ErrDistributedFailure = 27
+pkg cutensornet, const ErrDistributedFailure Result
+pkg cutensornet, const ErrExecutionFailed = 13
+pkg cutensornet, const ErrExecutionFailed Result
+pkg cutensornet, const ErrInsufficientDriver = 20
+pkg cutensornet, const ErrInsufficientDriver Result
+pkg cutensornet, const ErrInsufficientWorkspace = 19
+pkg cutensornet, const ErrInsufficientWorkspace Result
+pkg cutensornet, const ErrInternalError = 14
+pkg cutensornet, const ErrInternalError Result
+pkg cutensornet, const ErrInterrupted = 28
+pkg cutensornet, const ErrInterrupted Result
+pkg cutensornet, const ErrInvalidValue = 7
+pkg cutensornet, const ErrInvalidValue Result
+pkg cutensornet, const ErrIoError = 21
+pkg cutensornet, const ErrIoError Result
+pkg cutensornet, const ErrLicenseError = 16
+pkg cutensornet, const ErrLicenseError Result
+pkg cutensornet, const ErrMappingError = 11
+pkg cutensornet, const ErrMappingError Result
+pkg cutensornet, const ErrNoDeviceAllocator = 23
+pkg cutensornet, const ErrNoDeviceAllocator Result
+pkg cutensornet, const ErrNotInitialized = 1
+pkg cutensornet, const ErrNotInitialized Result
+pkg cutensornet, const ErrNotSupported = 15
+pkg cutensornet, const ErrNotSupported Result
+pkg cutensornet, const GraphAlgoKway = 1
+pkg cutensornet, const GraphAlgoKway GraphAlgo
+pkg cutensornet, const GraphAlgoRb = 0
+pkg cutensornet, const GraphAlgoRb GraphAlgo
+pkg cutensornet, const MemoryModelCutensor = 1
+pkg cutensornet, const MemoryModelCutensor MemoryModel
+pkg cutensornet, const MemoryModelHeuristic = 0
+pkg cutensornet, const MemoryModelHeuristic MemoryModel
+pkg cutensornet, const MemspaceDevice = 0
+pkg cutensornet, const MemspaceDevice Memspace
+pkg cutensornet, const MemspaceHost = 1
+pkg cutensornet, const MemspaceHost Memspace
+pkg cutensornet, const NetworkAutotuneIntermediateModes = 1
+pkg cutensornet, const NetworkAutotuneIntermediateModes NetworkAutotunePreferenceAttributes
+pkg cutensornet, const NetworkAutotuneMaxIterations = 0
+pkg cutensornet, const NetworkAutotuneMaxIterations NetworkAutotunePreferenceAttributes
+pkg cutensornet, const NetworkComputeType = 30
+pkg cutensornet, const NetworkComputeType NetworkAttributes
+pkg cutensornet, const NetworkInputTensorsConjugated = 11
+pkg cutensornet, const NetworkInputTensorsConjugated NetworkAttributes
+pkg cutensornet, const NetworkInputTensorsConstant = 1
+pkg cutensornet, const NetworkInputTensorsConstant NetworkAttributes
+pkg cutensornet, const NetworkInputTensorsNumConjugated = 10
+pkg cutensornet, const NetworkInputTensorsNumConjugated NetworkAttributes
+pkg cutensornet, const NetworkInputTensorsNumConstant = 0
+pkg cutensornet, const NetworkInputTensorsNumConstant NetworkAttributes
+pkg cutensornet, const NetworkInputTensorsNumRequireGrad = 20
+pkg cutensornet, const NetworkInputTensorsNumRequireGrad NetworkAttributes
+pkg cutensornet, const NetworkInputTensorsRequireGrad = 21
+pkg cutensornet, const NetworkInputTensorsRequireGrad NetworkAttributes
+pkg cutensornet, const OptimizerCostFlops = 0
+pkg cutensornet, const OptimizerCostFlops OptimizerCost
+pkg cutensornet, const OptimizerCostTime = 1
+pkg cutensornet, const OptimizerCostTime OptimizerCost
+pkg cutensornet, const R16BF = 14
+pkg cutensornet, const R16BF DataType
+pkg cutensornet, const R16F = 2
+pkg cutensornet, const R16F DataType
+pkg cutensornet, const R16I = 20
+pkg cutensornet, const R16I DataType
+pkg cutensornet, const R16U = 22
+pkg cutensornet, const R16U DataType
+pkg cutensornet, const R32F = 0
+pkg cutensornet, const R32F DataType
+pkg cutensornet, const R32I = 10
+pkg cutensornet, const R32I DataType
+pkg cutensornet, const R32U = 12
+pkg cutensornet, const R32U DataType
+pkg cutensornet, const R4F_E2M1 = 33
+pkg cutensornet, const R4F_E2M1 DataType
+pkg cutensornet, const R4I = 16
+pkg cutensornet, const R4I DataType
+pkg cutensornet, const R4U = 18
+pkg cutensornet, const R4U DataType
+pkg cutensornet, const R64F = 1
+pkg cutensornet, const R64F DataType
+pkg cutensornet, const R64I = 24
+pkg cutensornet, const R64I DataType
+pkg cutensornet, const R64U = 26
+pkg cutensornet, const R64U DataType
+pkg cutensornet, const R6F_E2M3 = 31
+pkg cutensornet, const R6F_E2M3 DataType
+pkg cutensornet, const R6F_E3M2 = 32
+pkg cutensornet, const R6F_E3M2 DataType
+pkg cutensornet, const R8FUe5m3 = 34
+pkg cutensornet, const R8FUe5m3 DataType
+pkg cutensornet, const R8F_E4M3 = 28
+pkg cutensornet, const R8F_E4M3 DataType
+pkg cutensornet, const R8F_E5M2 = 29
+pkg cutensornet, const R8F_E5M2 DataType
+pkg cutensornet, const R8F_UE4M3 = 28
+pkg cutensornet, const R8F_UE4M3 DataType
+pkg cutensornet, const R8F_UE8M0 = 30
+pkg cutensornet, const R8F_UE8M0 DataType
+pkg cutensornet, const R8I = 3
+pkg cutensornet, const R8I DataType
+pkg cutensornet, const R8U = 8
+pkg cutensornet, const R8U DataType
+pkg cutensornet, const SmartOptionDisabled = 0
+pkg cutensornet, const SmartOptionDisabled SmartOption
+pkg cutensornet, const SmartOptionEnabled = 1
+pkg cutensornet, const SmartOptionEnabled SmartOption
+pkg cutensornet, const Success = 0
+pkg cutensornet, const Success Result
+pkg cutensornet, const WorksizePrefMax = 2
+pkg cutensornet, const WorksizePrefMax WorksizePref
+pkg cutensornet, const WorksizePrefMin = 0
+pkg cutensornet, const WorksizePrefMin WorksizePref
+pkg cutensornet, const WorksizePrefRecommended = 1
+pkg cutensornet, const WorksizePrefRecommended WorksizePref
+pkg cutensornet, const WorkspaceCache = 1
+pkg cutensornet, const WorkspaceCache WorkspaceKind
+pkg cutensornet, const WorkspaceScratch = 0
+pkg cutensornet, const WorkspaceScratch WorkspaceKind
+pkg cutensornet, func BindFailures() []BindFailure
+pkg cutensornet, func Close() error
+pkg cutensornet, func Create() (Handle, error)
+pkg cutensornet, func ElementSize(DataType) (int, bool)
+pkg cutensornet, func GetCudartVersion() (uint, error)
+pkg cutensornet, func GetVersion() (uint, error)
+pkg cutensornet, func Has(string) bool
+pkg cutensornet, func HasContractSlices() bool
+pkg cutensornet, func HasContractionAutotune() bool
+pkg cutensornet, func HasContractionAutotunePreferenceGetAttribute() bool
+pkg cutensornet, func HasContractionAutotunePreferenceSetAttribute() bool
+pkg cutensornet, func HasContractionOptimize() bool
+pkg cutensornet, func HasContractionOptimizerConfigGetAttribute() bool
+pkg cutensornet, func HasContractionOptimizerConfigSetAttribute() bool
+pkg cutensornet, func HasContractionOptimizerInfoGetAttribute() bool
+pkg cutensornet, func HasContractionOptimizerInfoGetPackedSize() bool
+pkg cutensornet, func HasContractionOptimizerInfoPackData() bool
+pkg cutensornet, func HasContractionOptimizerInfoSetAttribute() bool
+pkg cutensornet, func HasCreate() bool
+pkg cutensornet, func HasCreateContractionAutotunePreference() bool
+pkg cutensornet, func HasCreateContractionOptimizerConfig() bool
+pkg cutensornet, func HasCreateContractionOptimizerInfo() bool
+pkg cutensornet, func HasCreateContractionOptimizerInfoFromPackedData() bool
+pkg cutensornet, func HasCreateContractionPlan() bool
+pkg cutensornet, func HasCreateNetwork() bool
+pkg cutensornet, func HasCreateNetworkAutotunePreference() bool
+pkg cutensornet, func HasCreateNetworkDescriptor() bool
+pkg cutensornet, func HasCreateSliceGroupFromIDRange() bool
+pkg cutensornet, func HasCreateSliceGroupFromIDs() bool
+pkg cutensornet, func HasCreateTensorDescriptor() bool
+pkg cutensornet, func HasCreateWorkspaceDescriptor() bool
+pkg cutensornet, func HasDestroy() bool
+pkg cutensornet, func HasDestroyContractionAutotunePreference() bool
+pkg cutensornet, func HasDestroyContractionOptimizerConfig() bool
+pkg cutensornet, func HasDestroyContractionOptimizerInfo() bool
+pkg cutensornet, func HasDestroyContractionPlan() bool
+pkg cutensornet, func HasDestroyNetwork() bool
+pkg cutensornet, func HasDestroyNetworkAutotunePreference() bool
+pkg cutensornet, func HasDestroyNetworkDescriptor() bool
+pkg cutensornet, func HasDestroySliceGroup() bool
+pkg cutensornet, func HasDestroyTensorDescriptor() bool
+pkg cutensornet, func HasDestroyWorkspaceDescriptor() bool
+pkg cutensornet, func HasDistributedGetNumRanks() bool
+pkg cutensornet, func HasDistributedGetProcRank() bool
+pkg cutensornet, func HasDistributedResetConfiguration() bool
+pkg cutensornet, func HasDistributedSynchronize() bool
+pkg cutensornet, func HasGetCudartVersion() bool
+pkg cutensornet, func HasGetErrorString() bool
+pkg cutensornet, func HasGetOutputTensorDescriptor() bool
+pkg cutensornet, func HasGetOutputTensorDetails() bool
+pkg cutensornet, func HasGetTensorDetails() bool
+pkg cutensornet, func HasGetVersion() bool
+pkg cutensornet, func HasLoggerForceDisable() bool
+pkg cutensornet, func HasLoggerOpenFile() bool
+pkg cutensornet, func HasLoggerSetLevel() bool
+pkg cutensornet, func HasLoggerSetMask() bool
+pkg cutensornet, func HasNetworkAppendTensor() bool
+pkg cutensornet, func HasNetworkAutotuneContraction() bool
+pkg cutensornet, func HasNetworkAutotunePreferenceGetAttribute() bool
+pkg cutensornet, func HasNetworkAutotunePreferenceSetAttribute() bool
+pkg cutensornet, func HasNetworkContract() bool
+pkg cutensornet, func HasNetworkGetAttribute() bool
+pkg cutensornet, func HasNetworkPrepareContraction() bool
+pkg cutensornet, func HasNetworkSetAttribute() bool
+pkg cutensornet, func HasNetworkSetInputTensorMemory() bool
+pkg cutensornet, func HasNetworkSetOptimizerInfo() bool
+pkg cutensornet, func HasNetworkSetOutputTensor() bool
+pkg cutensornet, func HasNetworkSetOutputTensorMemory() bool
+pkg cutensornet, func HasUpdateContractionOptimizerInfoFromPackedData() bool
+pkg cutensornet, func HasWorkspaceComputeContractionSizes() bool
+pkg cutensornet, func HasWorkspaceGetMemory() bool
+pkg cutensornet, func HasWorkspaceGetMemorySize() bool
+pkg cutensornet, func HasWorkspacePurgeCache() bool
+pkg cutensornet, func HasWorkspaceSetMemory() bool
+pkg cutensornet, func Load(string) error
+pkg cutensornet, func Loaded() bool
+pkg cutensornet, func LoggerForceDisable() error
+pkg cutensornet, func LoggerOpenFile(string) error
+pkg cutensornet, func LoggerSetLevel(int32) error
+pkg cutensornet, func LoggerSetMask(int32) error
+pkg cutensornet, func Path() string
+pkg cutensornet, method (*CallError) Error() string
+pkg cutensornet, method (*CallError) Unwrap() error
+pkg cutensornet, method (*ContractionAutotunePreference) Close() error
+pkg cutensornet, method (*ContractionOptimizerConfig) Close() error
+pkg cutensornet, method (*ContractionOptimizerInfo) Close() error
+pkg cutensornet, method (*ContractionPlan) Close() error
+pkg cutensornet, method (*Handle) Close() error
+pkg cutensornet, method (*LibraryConflictError) Error() string
+pkg cutensornet, method (*LibraryError) Error() string
+pkg cutensornet, method (*LibraryError) Unwrap() []error
+pkg cutensornet, method (*Network) Close() error
+pkg cutensornet, method (*Network) DataType() DataType
+pkg cutensornet, method (*Network) Descriptor() NetworkDescriptor
+pkg cutensornet, method (*Network) Int32(NetworkAttributes) (int32, error)
+pkg cutensornet, method (*Network) NumInputs() int
+pkg cutensornet, method (*Network) SetInt32(NetworkAttributes, int32) error
+pkg cutensornet, method (*NetworkAutotunePreference) Close() error
+pkg cutensornet, method (*Plan) Autotune([]uintptr, uintptr, ContractionAutotunePreference, driver.Stream) error
+pkg cutensornet, method (*Plan) Close() error
+pkg cutensornet, method (*Plan) Contract([]uintptr, uintptr, bool, SliceGroup, driver.Stream) error
+pkg cutensornet, method (*Plan) Plan() ContractionPlan
+pkg cutensornet, method (*SliceGroup) Close() error
+pkg cutensornet, method (*SymbolError) Error() string
+pkg cutensornet, method (*SymbolError) Unwrap() error
+pkg cutensornet, method (*TensorDescriptor) Close() error
+pkg cutensornet, method (*Workspace) Close() error
+pkg cutensornet, method (*Workspace) ComputeContractionSizes(*Network, ContractionOptimizerInfo) error
+pkg cutensornet, method (*Workspace) Descriptor() WorkspaceDescriptor
+pkg cutensornet, method (*Workspace) NewPlan(*Network, ContractionOptimizerInfo) (*Plan, error)
+pkg cutensornet, method (*Workspace) Provide(Memspace, WorkspaceKind, uintptr, int64, func()) error
+pkg cutensornet, method (*Workspace) PurgeCache(Memspace) error
+pkg cutensornet, method (*Workspace) Size(WorksizePref, Memspace, WorkspaceKind) (int64, error)
+pkg cutensornet, method (*WorkspaceDescriptor) Close() error
+pkg cutensornet, method (ComputeType) String() string
+pkg cutensornet, method (ContractionAutotunePreference) Attribute(Handle, ContractionAutotunePreferenceAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (ContractionAutotunePreference) Int32(Handle, ContractionAutotunePreferenceAttributes) (int32, error)
+pkg cutensornet, method (ContractionAutotunePreference) SetAttribute(Handle, ContractionAutotunePreferenceAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (ContractionAutotunePreference) SetInt32(Handle, ContractionAutotunePreferenceAttributes, int32) error
+pkg cutensornet, method (ContractionAutotunePreferenceAttributes) String() string
+pkg cutensornet, method (ContractionOptimizerConfig) Attribute(Handle, ContractionOptimizerConfigAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (ContractionOptimizerConfig) Int32(Handle, ContractionOptimizerConfigAttributes) (int32, error)
+pkg cutensornet, method (ContractionOptimizerConfig) SetAttribute(Handle, ContractionOptimizerConfigAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (ContractionOptimizerConfig) SetInt32(Handle, ContractionOptimizerConfigAttributes, int32) error
+pkg cutensornet, method (ContractionOptimizerConfigAttributes) String() string
+pkg cutensornet, method (ContractionOptimizerInfo) Attribute(Handle, ContractionOptimizerInfoAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (ContractionOptimizerInfo) Float64(Handle, ContractionOptimizerInfoAttributes) (float64, error)
+pkg cutensornet, method (ContractionOptimizerInfo) Int32(Handle, ContractionOptimizerInfoAttributes) (int32, error)
+pkg cutensornet, method (ContractionOptimizerInfo) Int64(Handle, ContractionOptimizerInfoAttributes) (int64, error)
+pkg cutensornet, method (ContractionOptimizerInfo) PackData(Handle, unsafe.Pointer, uint) error
+pkg cutensornet, method (ContractionOptimizerInfo) PackedSize(Handle) (uint, error)
+pkg cutensornet, method (ContractionOptimizerInfo) SetAttribute(Handle, ContractionOptimizerInfoAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (ContractionOptimizerInfo) SetInt64(Handle, ContractionOptimizerInfoAttributes, int64) error
+pkg cutensornet, method (ContractionOptimizerInfoAttributes) String() string
+pkg cutensornet, method (GraphAlgo) String() string
+pkg cutensornet, method (Handle) ContractSlices(ContractionPlan, *uintptr, uintptr, int32, WorkspaceDescriptor, SliceGroup, driver.Stream) error
+pkg cutensornet, method (Handle) ContractionAutotune(ContractionPlan, *uintptr, uintptr, WorkspaceDescriptor, ContractionAutotunePreference, driver.Stream) error
+pkg cutensornet, method (Handle) ContractionOptimize(NetworkDescriptor, ContractionOptimizerConfig, uint64, ContractionOptimizerInfo) error
+pkg cutensornet, method (Handle) CreateContractionAutotunePreference() (ContractionAutotunePreference, error)
+pkg cutensornet, method (Handle) CreateContractionOptimizerConfig() (ContractionOptimizerConfig, error)
+pkg cutensornet, method (Handle) CreateContractionOptimizerInfo(NetworkDescriptor) (ContractionOptimizerInfo, error)
+pkg cutensornet, method (Handle) CreateContractionOptimizerInfoFromPackedData(NetworkDescriptor, unsafe.Pointer, uint) (ContractionOptimizerInfo, error)
+pkg cutensornet, method (Handle) CreateContractionPlan(NetworkDescriptor, ContractionOptimizerInfo, WorkspaceDescriptor) (ContractionPlan, error)
+pkg cutensornet, method (Handle) CreateNetwork() (NetworkDescriptor, error)
+pkg cutensornet, method (Handle) CreateNetworkAutotunePreference() (NetworkAutotunePreference, error)
+pkg cutensornet, method (Handle) CreateNetworkDescriptor(int32, *int32, []unsafe.Pointer, []unsafe.Pointer, []unsafe.Pointer, *TensorQualifiers, int32, *int64, *int64, *int32, DataType, ComputeType) (NetworkDescriptor, error)
+pkg cutensornet, method (Handle) CreateSliceGroupFromIDRange(int64, int64, int64) (SliceGroup, error)
+pkg cutensornet, method (Handle) CreateSliceGroupFromIDs(*int64, *int64) (SliceGroup, error)
+pkg cutensornet, method (Handle) CreateTensorDescriptor(int32, *int64, *int64, *int32, DataType) (TensorDescriptor, error)
+pkg cutensornet, method (Handle) CreateWorkspaceDescriptor() (WorkspaceDescriptor, error)
+pkg cutensornet, method (Handle) DistributedGetNumRanks() (int32, error)
+pkg cutensornet, method (Handle) DistributedGetProcRank() (int32, error)
+pkg cutensornet, method (Handle) DistributedResetConfiguration(unsafe.Pointer, uint) error
+pkg cutensornet, method (Handle) DistributedSynchronize() error
+pkg cutensornet, method (Handle) NetworkAppendTensor(NetworkDescriptor, int32, *int64, *int32, *TensorQualifiers, DataType) (int64, error)
+pkg cutensornet, method (Handle) NetworkAutotuneContraction(NetworkDescriptor, WorkspaceDescriptor, NetworkAutotunePreference, driver.Stream) error
+pkg cutensornet, method (Handle) NetworkContract(NetworkDescriptor, int32, WorkspaceDescriptor, SliceGroup, driver.Stream) error
+pkg cutensornet, method (Handle) NetworkGetAttribute(NetworkDescriptor, NetworkAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (Handle) NetworkPrepareContraction(NetworkDescriptor, WorkspaceDescriptor) error
+pkg cutensornet, method (Handle) NetworkSetAttribute(NetworkDescriptor, NetworkAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (Handle) NetworkSetInputTensorMemory(NetworkDescriptor, int64, uintptr, *int64) error
+pkg cutensornet, method (Handle) NetworkSetOptimizerInfo(NetworkDescriptor, ContractionOptimizerInfo) error
+pkg cutensornet, method (Handle) NetworkSetOutputTensor(NetworkDescriptor, int32, *int32, DataType) error
+pkg cutensornet, method (Handle) NetworkSetOutputTensorMemory(NetworkDescriptor, uintptr, *int64) error
+pkg cutensornet, method (Handle) NewNetwork([]Tensor, *Tensor, DataType, ComputeType) (*Network, error)
+pkg cutensornet, method (Handle) NewWorkspace() (*Workspace, error)
+pkg cutensornet, method (Handle) OutputTensorDescriptor(NetworkDescriptor) (TensorDescriptor, error)
+pkg cutensornet, method (Handle) OutputTensorDetails(NetworkDescriptor, *int32, *uint, *int32, *int64, *int64) error
+pkg cutensornet, method (Handle) TensorDetails(TensorDescriptor, *int32, *uint, *int32, *int64, *int64) error
+pkg cutensornet, method (Handle) UpdateContractionOptimizerInfoFromPackedData(unsafe.Pointer, uint, ContractionOptimizerInfo) error
+pkg cutensornet, method (Handle) WorkspaceComputeContractionSizes(NetworkDescriptor, ContractionOptimizerInfo, WorkspaceDescriptor) error
+pkg cutensornet, method (Handle) WorkspaceGetMemory(WorkspaceDescriptor, Memspace, WorkspaceKind, *uintptr, *int64) error
+pkg cutensornet, method (Handle) WorkspaceGetMemorySize(WorkspaceDescriptor, WorksizePref, Memspace, WorkspaceKind) (int64, error)
+pkg cutensornet, method (Handle) WorkspacePurgeCache(WorkspaceDescriptor, Memspace) error
+pkg cutensornet, method (Handle) WorkspaceSetMemory(WorkspaceDescriptor, Memspace, WorkspaceKind, uintptr, int64) error
+pkg cutensornet, method (MemoryModel) String() string
+pkg cutensornet, method (Memspace) String() string
+pkg cutensornet, method (NetworkAttributes) String() string
+pkg cutensornet, method (NetworkAutotunePreference) Attribute(Handle, NetworkAutotunePreferenceAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (NetworkAutotunePreference) Int32(Handle, NetworkAutotunePreferenceAttributes) (int32, error)
+pkg cutensornet, method (NetworkAutotunePreference) SetAttribute(Handle, NetworkAutotunePreferenceAttributes, unsafe.Pointer, uint) error
+pkg cutensornet, method (NetworkAutotunePreference) SetInt32(Handle, NetworkAutotunePreferenceAttributes, int32) error
+pkg cutensornet, method (NetworkAutotunePreferenceAttributes) String() string
+pkg cutensornet, method (NetworkDescriptor) Destroy() error
+pkg cutensornet, method (NetworkDescriptor) DestroyDescriptor() error
+pkg cutensornet, method (OptimizerCost) String() string
+pkg cutensornet, method (Result) Code() int32
+pkg cutensornet, method (Result) Error() string
+pkg cutensornet, method (Result) String() string
+pkg cutensornet, method (SmartOption) String() string
+pkg cutensornet, method (WorksizePref) String() string
+pkg cutensornet, method (WorkspaceKind) String() string
+pkg cutensornet, type BindFailure struct
+pkg cutensornet, type BindFailure struct, Err error
+pkg cutensornet, type BindFailure struct, Symbol string
+pkg cutensornet, type CallError struct
+pkg cutensornet, type CallError struct, Func string
+pkg cutensornet, type CallError struct, Result Result
+pkg cutensornet, type ComputeType int32
+pkg cutensornet, type ContractionAutotunePreference uintptr
+pkg cutensornet, type ContractionAutotunePreferenceAttributes int32
+pkg cutensornet, type ContractionOptimizerConfig uintptr
+pkg cutensornet, type ContractionOptimizerConfigAttributes int32
+pkg cutensornet, type ContractionOptimizerInfo uintptr
+pkg cutensornet, type ContractionOptimizerInfoAttributes int32
+pkg cutensornet, type ContractionPath struct
+pkg cutensornet, type ContractionPath struct, Data uintptr
+pkg cutensornet, type ContractionPath struct, NumContractions int32
+pkg cutensornet, type ContractionPlan uintptr
+pkg cutensornet, type DataType int32
+pkg cutensornet, type GraphAlgo int32
+pkg cutensornet, type Handle uintptr
+pkg cutensornet, type LibraryAttempt struct
+pkg cutensornet, type LibraryAttempt struct, Err error
+pkg cutensornet, type LibraryAttempt struct, Name string
+pkg cutensornet, type LibraryConflictError struct
+pkg cutensornet, type LibraryConflictError struct, Implicit bool
+pkg cutensornet, type LibraryConflictError struct, Loaded string
+pkg cutensornet, type LibraryConflictError struct, Requested string
+pkg cutensornet, type LibraryError struct
+pkg cutensornet, type LibraryError struct, Attempts []LibraryAttempt
+pkg cutensornet, type LibraryError struct, Env string
+pkg cutensornet, type LibraryError struct, Hint string
+pkg cutensornet, type LibraryError struct, Library string
+pkg cutensornet, type LibraryError struct, Path string
+pkg cutensornet, type LoggerCallback uintptr
+pkg cutensornet, type LoggerCallbackData uintptr
+pkg cutensornet, type MemoryModel int32
+pkg cutensornet, type Memspace int32
+pkg cutensornet, type Network struct
+pkg cutensornet, type NetworkAttributes int32
+pkg cutensornet, type NetworkAutotunePreference uintptr
+pkg cutensornet, type NetworkAutotunePreferenceAttributes int32
+pkg cutensornet, type NetworkDescriptor uintptr
+pkg cutensornet, type NetworkOperator uintptr
+pkg cutensornet, type NodePair struct
+pkg cutensornet, type NodePair struct, First int32
+pkg cutensornet, type NodePair struct, Second int32
+pkg cutensornet, type OptimizerCost int32
+pkg cutensornet, type Plan struct
+pkg cutensornet, type Result int32
+pkg cutensornet, type SliceGroup uintptr
+pkg cutensornet, type SliceInfoPair struct
+pkg cutensornet, type SliceInfoPair struct, SlicedExtent int64
+pkg cutensornet, type SliceInfoPair struct, SlicedMode int32
+pkg cutensornet, type SlicingConfig struct
+pkg cutensornet, type SlicingConfig struct, Data uintptr
+pkg cutensornet, type SlicingConfig struct, NumSlicedModes uint32
+pkg cutensornet, type SmartOption int32
+pkg cutensornet, type State uintptr
+pkg cutensornet, type StateAccessor uintptr
+pkg cutensornet, type StateExpectation uintptr
+pkg cutensornet, type StateMarginal uintptr
+pkg cutensornet, type StateProjectionMPS uintptr
+pkg cutensornet, type StateSampler uintptr
+pkg cutensornet, type SymbolError struct
+pkg cutensornet, type SymbolError struct, Err error
+pkg cutensornet, type SymbolError struct, Symbol string
+pkg cutensornet, type Tensor struct
+pkg cutensornet, type Tensor struct, Extents []int64
+pkg cutensornet, type Tensor struct, Modes []int32
+pkg cutensornet, type Tensor struct, Qualifiers TensorQualifiers
+pkg cutensornet, type Tensor struct, Strides []int64
+pkg cutensornet, type TensorDescriptor uintptr
+pkg cutensornet, type TensorIDList struct
+pkg cutensornet, type TensorIDList struct, Data uintptr
+pkg cutensornet, type TensorIDList struct, NumTensors int32
+pkg cutensornet, type TensorQualifiers struct
+pkg cutensornet, type TensorQualifiers struct, IsConjugate int32
+pkg cutensornet, type TensorQualifiers struct, IsConstant int32
+pkg cutensornet, type TensorQualifiers struct, RequiresGradient int32
+pkg cutensornet, type TensorSVDConfig uintptr
+pkg cutensornet, type TensorSVDInfo uintptr
+pkg cutensornet, type WorksizePref int32
+pkg cutensornet, type Workspace struct
+pkg cutensornet, type WorkspaceDescriptor uintptr
+pkg cutensornet, type WorkspaceKind int32
+pkg cutensornet, var ErrNetworkClosed error
+pkg cutensornet, var ErrNetworkInUse error
+pkg cutensornet, var ErrPlanClosed error
+pkg cutensornet, var ErrWorkspaceClosed error
+pkg cutensornet, var ErrWorkspaceInUse error

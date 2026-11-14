@@ -18,6 +18,8 @@ func (h Handle) AddCubin(code unsafe.Pointer, size uint, arch string, identifier
 
 // AddIndex adds an index file to the fatbinary.
 //
+// Requires CUDA 12.5 or later; see [HasAddIndex].
+//
 //   - code (in): The index
 //   - size (in): The size of the index
 //   - identifier (in): Name of the index, useful when extracting the fatbin with tools like cuobjdump
@@ -55,6 +57,8 @@ func (h Handle) AddPTX(code unsafe.Pointer, size uint, arch string, identifier s
 
 // AddReloc adds relocatable PTX entries from a host object to the fatbinary.
 //
+// Requires CUDA 12.5 or later; see [HasAddReloc].
+//
 //   - code (in): The host object image
 //   - size (in): The size of the host object image code
 //
@@ -64,6 +68,8 @@ func (h Handle) AddReloc(code unsafe.Pointer, size uint) error {
 }
 
 // AddTileIR adds Tile IR to the fatbinary.
+//
+// Requires CUDA 13.1 or later; see [HasAddTileIR].
 //
 //   - code (in): The Tile IR
 //   - size (in): The size of the Tile IR

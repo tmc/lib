@@ -83,7 +83,7 @@ func prepareMemoryProbe(report *probeReport, dev *cuda.Device, pointer driver.De
 			if options.Advice == "read-mostly" {
 				advice = driver.MemAdviseSetReadMostly
 			}
-			err := pointer.MemAdvise(bytes, advice, driver.MemLocation{Type: driver.MemLocationTypeDevice, Id: int32(dev.Ordinal())})
+			err := pointer.MemAdviseV2(bytes, advice, driver.MemLocation{Type: driver.MemLocationTypeDevice, Id: int32(dev.Ordinal())})
 			request := memoryRequest{Operation: "advice_" + options.Advice, Location: "device", Result: memoryDriverResult(err)}
 			if err != nil {
 				request.Error = err.Error()
@@ -95,7 +95,7 @@ func prepareMemoryProbe(report *probeReport, dev *cuda.Device, pointer driver.De
 			if options.Prefetch == "host" {
 				location = driver.MemLocation{Type: driver.MemLocationTypeHost}
 			}
-			err := pointer.MemPrefetchAsync(bytes, location, 0, 0)
+			err := pointer.MemPrefetchAsyncV2(bytes, location, 0, 0)
 			request := memoryRequest{Operation: "prefetch_request", Location: options.Prefetch, Result: memoryDriverResult(err)}
 			if err != nil {
 				request.Error = err.Error()

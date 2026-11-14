@@ -1,0 +1,192 @@
+pkg nvcomp, const BitshuffleLsbFirst = 2
+pkg nvcomp, const BitshuffleLsbFirst BitshuffleMode
+pkg nvcomp, const BitshuffleMsbFirst = 1
+pkg nvcomp, const BitshuffleMsbFirst BitshuffleMode
+pkg nvcomp, const BitshuffleNone = 0
+pkg nvcomp, const BitshuffleNone BitshuffleMode
+pkg nvcomp, const CompressionMaxAllowedChunkSize = 16777216
+pkg nvcomp, const CompressionMaxAllowedChunkSize ideal-int
+pkg nvcomp, const DataTypeBits = 255
+pkg nvcomp, const DataTypeBits DataType
+pkg nvcomp, const DataTypeChar = 0
+pkg nvcomp, const DataTypeChar DataType
+pkg nvcomp, const DataTypeFloat16 = 9
+pkg nvcomp, const DataTypeFloat16 DataType
+pkg nvcomp, const DataTypeFloat8E4M3 = 10
+pkg nvcomp, const DataTypeFloat8E4M3 DataType
+pkg nvcomp, const DataTypeInt = 4
+pkg nvcomp, const DataTypeInt DataType
+pkg nvcomp, const DataTypeLonglong = 6
+pkg nvcomp, const DataTypeLonglong DataType
+pkg nvcomp, const DataTypeShort = 2
+pkg nvcomp, const DataTypeShort DataType
+pkg nvcomp, const DataTypeUchar = 1
+pkg nvcomp, const DataTypeUchar DataType
+pkg nvcomp, const DataTypeUint = 5
+pkg nvcomp, const DataTypeUint DataType
+pkg nvcomp, const DataTypeUlonglong = 7
+pkg nvcomp, const DataTypeUlonglong DataType
+pkg nvcomp, const DataTypeUshort = 3
+pkg nvcomp, const DataTypeUshort DataType
+pkg nvcomp, const DecompressBackendCuda = 2
+pkg nvcomp, const DecompressBackendCuda DecompressBackend
+pkg nvcomp, const DecompressBackendDefault = 0
+pkg nvcomp, const DecompressBackendDefault DecompressBackend
+pkg nvcomp, const DecompressBackendHardware = 1
+pkg nvcomp, const DecompressBackendHardware DecompressBackend
+pkg nvcomp, const DecompressionMaxAllowedChunkSize = 4294967295
+pkg nvcomp, const DecompressionMaxAllowedChunkSize ideal-int
+pkg nvcomp, const ErrAlignment = 17
+pkg nvcomp, const ErrAlignment Result
+pkg nvcomp, const ErrBadChecksum = 13
+pkg nvcomp, const ErrBadChecksum Result
+pkg nvcomp, const ErrBatchSizeTooLarge = 21
+pkg nvcomp, const ErrBatchSizeTooLarge Result
+pkg nvcomp, const ErrCannotCompress = 19
+pkg nvcomp, const ErrCannotCompress Result
+pkg nvcomp, const ErrCannotDecompress = 12
+pkg nvcomp, const ErrCannotDecompress Result
+pkg nvcomp, const ErrCannotVerifyChecksums = 14
+pkg nvcomp, const ErrCannotVerifyChecksums Result
+pkg nvcomp, const ErrChunkSizeTooLarge = 18
+pkg nvcomp, const ErrChunkSizeTooLarge Result
+pkg nvcomp, const ErrCudaError = 1000
+pkg nvcomp, const ErrCudaError Result
+pkg nvcomp, const ErrInternal = 10000
+pkg nvcomp, const ErrInternal Result
+pkg nvcomp, const ErrInvalidValue = 10
+pkg nvcomp, const ErrInvalidValue Result
+pkg nvcomp, const ErrNotSupported = 11
+pkg nvcomp, const ErrNotSupported Result
+pkg nvcomp, const ErrOutputBufferAlignmentTooSmall = 24
+pkg nvcomp, const ErrOutputBufferAlignmentTooSmall Result
+pkg nvcomp, const ErrOutputBufferTooSmall = 15
+pkg nvcomp, const ErrOutputBufferTooSmall Result
+pkg nvcomp, const ErrSubChunkCountTooLarge = 22
+pkg nvcomp, const ErrSubChunkCountTooLarge Result
+pkg nvcomp, const ErrSubChunkCountTooSmall = 23
+pkg nvcomp, const ErrSubChunkCountTooSmall Result
+pkg nvcomp, const ErrWrongHeaderLength = 16
+pkg nvcomp, const ErrWrongHeaderLength Result
+pkg nvcomp, const ErrWrongInputLength = 20
+pkg nvcomp, const ErrWrongInputLength Result
+pkg nvcomp, const HeaderVersionBuild = 16
+pkg nvcomp, const HeaderVersionBuild ideal-int
+pkg nvcomp, const HeaderVersionMajor = 5
+pkg nvcomp, const HeaderVersionMajor ideal-int
+pkg nvcomp, const HeaderVersionMinor = 3
+pkg nvcomp, const HeaderVersionMinor ideal-int
+pkg nvcomp, const HeaderVersionPatch = 0
+pkg nvcomp, const HeaderVersionPatch ideal-int
+pkg nvcomp, const RequiredCompressionAlignment = 4
+pkg nvcomp, const RequiredCompressionAlignment ideal-int
+pkg nvcomp, const RequiredDecompressionAlignment = 1
+pkg nvcomp, const RequiredDecompressionAlignment ideal-int
+pkg nvcomp, const SizeofDevicePointer = 8
+pkg nvcomp, const SizeofDevicePointer ideal-int
+pkg nvcomp, const SizeofDeviceSize = 8
+pkg nvcomp, const SizeofDeviceSize ideal-int
+pkg nvcomp, const SizeofDeviceStatus = 4
+pkg nvcomp, const SizeofDeviceStatus ideal-int
+pkg nvcomp, const Success = 0
+pkg nvcomp, const Success Result
+pkg nvcomp, func BindFailures() []BindFailure
+pkg nvcomp, func CheckStatuses([]Result) error
+pkg nvcomp, func Close() error
+pkg nvcomp, func CompressAsync(DevicePointerArray, DeviceSizeArray, uint, uint, DeviceBuffer, uint, DevicePointerArray, DeviceSizeArray, CompressOpts, DeviceStatusArray, driver.Stream) error
+pkg nvcomp, func CompressGetMaxOutputChunkSize(uint, CompressOpts) (uint, error)
+pkg nvcomp, func CompressGetRequiredAlignments(CompressOpts) (AlignmentRequirements, error)
+pkg nvcomp, func CompressGetTempSizeAsync(uint, uint, CompressOpts, uint) (uint, error)
+pkg nvcomp, func CompressGetTempSizeSync(DevicePointerArray, DeviceSizeArray, uint, uint, CompressOpts, uint, driver.Stream) (uint, error)
+pkg nvcomp, func DecompressAsync(DevicePointerArray, DeviceSizeArray, DeviceSizeArray, DeviceSizeArray, uint, DeviceBuffer, uint, DevicePointerArray, DecompressOpts, DeviceStatusArray, driver.Stream) error
+pkg nvcomp, func DecompressGetRequiredAlignments(DecompressOpts) (AlignmentRequirements, error)
+pkg nvcomp, func DecompressGetTempSizeAsync(uint, uint, DecompressOpts, uint) (uint, error)
+pkg nvcomp, func DecompressGetTempSizeSync(DevicePointerArray, DeviceSizeArray, uint, uint, uint, DecompressOpts, DeviceStatusArray, driver.Stream) (uint, error)
+pkg nvcomp, func GetDecompressSizeAsync(DevicePointerArray, DeviceSizeArray, DeviceSizeArray, uint, driver.Stream) error
+pkg nvcomp, func GetProperties() (Properties, error)
+pkg nvcomp, func GetStatusString(Result) (string, error)
+pkg nvcomp, func Has(string) bool
+pkg nvcomp, func HasCompressAsync() bool
+pkg nvcomp, func HasCompressGetMaxOutputChunkSize() bool
+pkg nvcomp, func HasCompressGetRequiredAlignments() bool
+pkg nvcomp, func HasCompressGetTempSizeAsync() bool
+pkg nvcomp, func HasCompressGetTempSizeSync() bool
+pkg nvcomp, func HasDecompressAsync() bool
+pkg nvcomp, func HasDecompressGetRequiredAlignments() bool
+pkg nvcomp, func HasDecompressGetTempSizeAsync() bool
+pkg nvcomp, func HasDecompressGetTempSizeSync() bool
+pkg nvcomp, func HasGetDecompressSizeAsync() bool
+pkg nvcomp, func HasGetProperties() bool
+pkg nvcomp, func HasGetStatusString() bool
+pkg nvcomp, func Load(string) error
+pkg nvcomp, func Loaded() bool
+pkg nvcomp, func Path() string
+pkg nvcomp, method (*CallError) Error() string
+pkg nvcomp, method (*CallError) Unwrap() error
+pkg nvcomp, method (*ChunkError) Error() string
+pkg nvcomp, method (*ChunkError) Unwrap() error
+pkg nvcomp, method (*LibraryConflictError) Error() string
+pkg nvcomp, method (*LibraryError) Error() string
+pkg nvcomp, method (*LibraryError) Unwrap() []error
+pkg nvcomp, method (*SymbolError) Error() string
+pkg nvcomp, method (*SymbolError) Unwrap() error
+pkg nvcomp, method (BitshuffleMode) String() string
+pkg nvcomp, method (DataType) String() string
+pkg nvcomp, method (DecompressBackend) String() string
+pkg nvcomp, method (Properties) SemanticVersion() (int, int, int)
+pkg nvcomp, method (Properties) String() string
+pkg nvcomp, method (Result) Code() int32
+pkg nvcomp, method (Result) Error() string
+pkg nvcomp, method (Result) String() string
+pkg nvcomp, type AlignmentRequirements struct
+pkg nvcomp, type AlignmentRequirements struct, Input uint
+pkg nvcomp, type AlignmentRequirements struct, Output uint
+pkg nvcomp, type AlignmentRequirements struct, Temp uint
+pkg nvcomp, type BindFailure struct
+pkg nvcomp, type BindFailure struct, Err error
+pkg nvcomp, type BindFailure struct, Symbol string
+pkg nvcomp, type BitshuffleMode int32
+pkg nvcomp, type CallError struct
+pkg nvcomp, type CallError struct, Func string
+pkg nvcomp, type CallError struct, Result Result
+pkg nvcomp, type ChunkError struct
+pkg nvcomp, type ChunkError struct, Chunk int
+pkg nvcomp, type ChunkError struct, Chunks int
+pkg nvcomp, type ChunkError struct, Failed int
+pkg nvcomp, type ChunkError struct, Result Result
+pkg nvcomp, type CompressOpts struct
+pkg nvcomp, type CompressOpts struct, BitshuffleMode BitshuffleMode
+pkg nvcomp, type CompressOpts struct, DataType DataType
+pkg nvcomp, type CompressOpts struct, Reserved [56]uint8
+pkg nvcomp, type DataType int32
+pkg nvcomp, type DecompressBackend int32
+pkg nvcomp, type DecompressOpts struct
+pkg nvcomp, type DecompressOpts struct, Backend DecompressBackend
+pkg nvcomp, type DecompressOpts struct, BitshuffleMode BitshuffleMode
+pkg nvcomp, type DecompressOpts struct, DataType DataType
+pkg nvcomp, type DecompressOpts struct, Reserved [48]uint8
+pkg nvcomp, type DecompressOpts struct, SortBeforeHwDecompress int32
+pkg nvcomp, type DeviceBuffer uintptr
+pkg nvcomp, type DevicePointerArray uintptr
+pkg nvcomp, type DeviceSizeArray uintptr
+pkg nvcomp, type DeviceStatusArray uintptr
+pkg nvcomp, type LibraryAttempt struct
+pkg nvcomp, type LibraryAttempt struct, Err error
+pkg nvcomp, type LibraryAttempt struct, Name string
+pkg nvcomp, type LibraryConflictError struct
+pkg nvcomp, type LibraryConflictError struct, Implicit bool
+pkg nvcomp, type LibraryConflictError struct, Loaded string
+pkg nvcomp, type LibraryConflictError struct, Requested string
+pkg nvcomp, type LibraryError struct
+pkg nvcomp, type LibraryError struct, Attempts []LibraryAttempt
+pkg nvcomp, type LibraryError struct, Env string
+pkg nvcomp, type LibraryError struct, Hint string
+pkg nvcomp, type LibraryError struct, Library string
+pkg nvcomp, type LibraryError struct, Path string
+pkg nvcomp, type Properties struct
+pkg nvcomp, type Properties struct, CudartVersion uint32
+pkg nvcomp, type Properties struct, Version uint32
+pkg nvcomp, type Result int32
+pkg nvcomp, type SymbolError struct
+pkg nvcomp, type SymbolError struct, Err error
+pkg nvcomp, type SymbolError struct, Symbol string

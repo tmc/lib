@@ -54,12 +54,12 @@ const (
 	CtxSchedBlockingSync CtxFlags = 0x04 // Set blocking synchronization as default scheduling
 	// CtxBlockingSync: Set blocking synchronization as default scheduling
 	//
-	// Deprecated: This flag was deprecated as of CUDA 4.0 and was replaced with [CtxSchedBlockingSync].
+	// Deprecated: Deprecated in CUDA 4.0. This flag was deprecated as of CUDA 4.0 and was replaced with [CtxSchedBlockingSync].
 	CtxBlockingSync CtxFlags = 0x04
 	CtxSchedMask    CtxFlags = 0x07
 	// CtxMapHost: All contexts as of CUDA 3.2 behave as though the flag is enabled.
 	//
-	// Deprecated: This flag was deprecated as of CUDA 11.0 and it no longer has any effect.
+	// Deprecated: Deprecated in CUDA 11.0. This flag was deprecated as of CUDA 11.0 and it no longer has any effect.
 	CtxMapHost            CtxFlags = 0x08
 	CtxLmemResizeToMax    CtxFlags = 0x10 // Keep local memory allocation after launch
 	CtxCoredumpEnable     CtxFlags = 0x20 // Trigger coredumps from exceptions in this context
@@ -864,20 +864,22 @@ const (
 	DevAttrMaxGridDimY             DeviceAttribute = 6 // Maximum grid dimension Y
 	DevAttrMaxGridDimZ             DeviceAttribute = 7 // Maximum grid dimension Z
 	DevAttrMaxSharedMemoryPerBlock DeviceAttribute = 8 // Maximum shared memory available per block in bytes
-	// Deprecated: Use [DevAttrMaxSharedMemoryPerBlock].
+	//
+	// Deprecated: Use [DevAttrMaxSharedMemoryPerBlock] instead.
 	DevAttrSharedMemoryPerBlock DeviceAttribute = 8
 	// DevAttrTotalConstantMemory: Memory available on device for __constant__ variables in a CUDA C kernel in bytes
 	DevAttrTotalConstantMemory  DeviceAttribute = 9
 	DevAttrWarpSize             DeviceAttribute = 10 // Warp size in threads
 	DevAttrMaxPitch             DeviceAttribute = 11 // Maximum pitch in bytes allowed by memory copies
 	DevAttrMaxRegistersPerBlock DeviceAttribute = 12 // Maximum number of 32-bit registers available per block
-	// Deprecated: Use [DevAttrMaxRegistersPerBlock].
+	//
+	// Deprecated: Use [DevAttrMaxRegistersPerBlock] instead.
 	DevAttrRegistersPerBlock DeviceAttribute = 12
 	DevAttrClockRate         DeviceAttribute = 13 // Typical clock frequency in kilohertz
 	DevAttrTextureAlignment  DeviceAttribute = 14 // Alignment requirement for textures
 	// DevAttrGpuOverlap: Device can possibly copy memory and execute a kernel concurrently.
 	//
-	// Deprecated: Use instead [DevAttrAsyncEngineCount].
+	// Deprecated: Use [DevAttrAsyncEngineCount] instead.
 	DevAttrGpuOverlap                    DeviceAttribute = 15
 	DevAttrMultiprocessorCount           DeviceAttribute = 16 // Number of multiprocessors on device
 	DevAttrKernelExecTimeout             DeviceAttribute = 17 // Specifies whether there is a run time limit on kernels
@@ -893,11 +895,14 @@ const (
 	DevAttrMaximumTexture2dLayeredWidth  DeviceAttribute = 27 // Maximum 2D layered texture width
 	DevAttrMaximumTexture2dLayeredHeight DeviceAttribute = 28 // Maximum 2D layered texture height
 	DevAttrMaximumTexture2dLayeredLayers DeviceAttribute = 29 // Maximum layers in a 2D layered texture
-	// Deprecated: Use [DevAttrMaximumTexture2dLayeredWidth].
+	//
+	// Deprecated: Use [DevAttrMaximumTexture2dLayeredWidth] instead.
 	DevAttrMaximumTexture2dArrayWidth DeviceAttribute = 27
-	// Deprecated: Use [DevAttrMaximumTexture2dLayeredHeight].
+	//
+	// Deprecated: Use [DevAttrMaximumTexture2dLayeredHeight] instead.
 	DevAttrMaximumTexture2dArrayHeight DeviceAttribute = 28
-	// Deprecated: Use [DevAttrMaximumTexture2dLayeredLayers].
+	//
+	// Deprecated: Use [DevAttrMaximumTexture2dLayeredLayers] instead.
 	DevAttrMaximumTexture2dArrayNumslices DeviceAttribute = 29
 	DevAttrSurfaceAlignment               DeviceAttribute = 30 // Alignment requirement for surfaces
 	DevAttrConcurrentKernels              DeviceAttribute = 31 // Device can possibly execute multiple kernels concurrently
@@ -913,7 +918,8 @@ const (
 	DevAttrUnifiedAddressing              DeviceAttribute = 41 // Device shares a unified address space with the host
 	DevAttrMaximumTexture1dLayeredWidth   DeviceAttribute = 42 // Maximum 1D layered texture width
 	DevAttrMaximumTexture1dLayeredLayers  DeviceAttribute = 43 // Maximum layers in a 1D layered texture
-	// Deprecated: Do not use.
+	//
+	// Deprecated: Deprecated by NVIDIA. Do not use.
 	DevAttrCanTex2dGather DeviceAttribute = 44
 	// DevAttrMaximumTexture2dGatherWidth: Maximum 2D texture width if CUDA_ARRAY3D_TEXTURE_GATHER is set
 	DevAttrMaximumTexture2dGatherWidth DeviceAttribute = 45
@@ -941,7 +947,8 @@ const (
 	DevAttrMaximumSurfacecubemapWidth         DeviceAttribute = 66 // Maximum cubemap surface width
 	DevAttrMaximumSurfacecubemapLayeredWidth  DeviceAttribute = 67 // Maximum cubemap layered surface width
 	DevAttrMaximumSurfacecubemapLayeredLayers DeviceAttribute = 68 // Maximum layers in a cubemap layered surface
-	// Deprecated: Do not use. Use cudaDeviceGetTexture1DLinearMaxWidth() or [Device.Texture1DLinearMaxWidth] instead.
+	//
+	// Deprecated: Deprecated by NVIDIA. Do not use. Use cudaDeviceGetTexture1DLinearMaxWidth() or [Device.Texture1DLinearMaxWidth] instead.
 	DevAttrMaximumTexture1dLinearWidth      DeviceAttribute = 69
 	DevAttrMaximumTexture2dLinearWidth      DeviceAttribute = 70 // Maximum 2D linear texture width
 	DevAttrMaximumTexture2dLinearHeight     DeviceAttribute = 71 // Maximum 2D linear texture height
@@ -973,19 +980,20 @@ const (
 	DevAttrCanUseHostPointerForRegisteredMem DeviceAttribute = 91
 	// DevAttrCanUseStreamMemOpsV1: [Stream.BatchMemOp] and related APIs are supported.
 	//
-	// Deprecated: This constant is deprecated along with v1 MemOps API.
+	// Deprecated: Deprecated by NVIDIA. This constant is deprecated along with v1 MemOps API.
 	DevAttrCanUseStreamMemOpsV1 DeviceAttribute = 92
 	// DevAttrCanUse64BitStreamMemOpsV1: 64-bit operations are supported in [Stream.BatchMemOp] and related APIs.
 	//
-	// Deprecated: This constant is deprecated along with v1 MemOps API.
+	// Deprecated: Deprecated by NVIDIA. This constant is deprecated along with v1 MemOps API.
 	DevAttrCanUse64BitStreamMemOpsV1 DeviceAttribute = 93
 	// DevAttrCanUseStreamWaitValueNorV1: [StreamWaitValueNor] is supported.
 	//
-	// Deprecated: This constant is deprecated along with v1 MemOps API.
+	// Deprecated: Deprecated by NVIDIA. This constant is deprecated along with v1 MemOps API.
 	DevAttrCanUseStreamWaitValueNorV1 DeviceAttribute = 94
 	// DevAttrCooperativeLaunch: Device supports launching cooperative kernels via [Function.LaunchCooperativeKernel]
 	DevAttrCooperativeLaunch DeviceAttribute = 95
-	// Deprecated: [LaunchCooperativeKernelMultiDevice] is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA. [LaunchCooperativeKernelMultiDevice] is deprecated.
 	DevAttrCooperativeMultiDeviceLaunch DeviceAttribute = 96
 	// DevAttrMaxSharedMemoryPerBlockOptin: Maximum optin shared memory per block. That is shared memory that is available for dynamic allocation or static allocation (including architecture specific static shared memory) on this device but is not guaranteed to be portable.
 	DevAttrMaxSharedMemoryPerBlockOptin DeviceAttribute = 97
@@ -996,7 +1004,8 @@ const (
 	DevAttrPageableMemoryAccessUsesHostPageTables DeviceAttribute = 100 // Device accesses pageable memory via the host's page tables.
 	// DevAttrDirectManagedMemAccessFromHost: The host can directly access managed memory on the device without migration.
 	DevAttrDirectManagedMemAccessFromHost DeviceAttribute = 101
-	// Deprecated: Use [DevAttrVirtualMemoryManagementSupported].
+	//
+	// Deprecated: Use [DevAttrVirtualMemoryManagementSupported] instead.
 	DevAttrVirtualAddressManagementSupported DeviceAttribute = 102
 	// DevAttrVirtualMemoryManagementSupported: Device supports virtual memory management APIs like [DevicePtr.MemAddressReserve], [MemCreate], [DevicePtr.MemMap] and related APIs
 	DevAttrVirtualMemoryManagementSupported DeviceAttribute = 102
@@ -1630,7 +1639,7 @@ func (e FuncCacheConfig) String() string {
 
 // Sharedconfig represents shared memory configurations.
 //
-// Deprecated: This type is deprecated.
+// Deprecated: Deprecated by NVIDIA.
 type Sharedconfig int32
 
 const (
@@ -1832,7 +1841,8 @@ const (
 	JITGenerateLineInfo JITOption = 13
 	// JITCacheMode: Specifies whether to enable caching explicitly (-dlcm). Choice is based on supplied CUjit_cacheMode_enum. Option type: unsigned int for enumerated type CUjit_cacheMode_enum. Applies to: compiler only
 	JITCacheMode JITOption = 14
-	// Deprecated: This jit option is deprecated and should not be used.
+	//
+	// Deprecated: Deprecated by NVIDIA. This jit option is deprecated and should not be used.
 	JITNewSM3XOpt  JITOption = 15
 	JITFastCompile JITOption = 16 // This jit option is used for internal purpose only.
 	// JITGlobalSymbolNames: Array of device symbol names that will be relocated to the corresponding host addresses stored in [JITGlobalSymbolAddresses]. Must contain [JITGlobalSymbolCount] entries. When loading a device module, driver will relocate all encountered unresolved symbols to the host addresses. It is only allowed to register symbols that correspond to unresolved global variables. It is illegal to register the same device symbol at multiple addresses. Option type: const char ** Applies to: dynamic linker only
@@ -1843,47 +1853,47 @@ const (
 	JITGlobalSymbolCount JITOption = 19
 	// JITLto: Enable link-time optimization (-dlto) for device code (Disabled by default). This option is not supported on 32-bit platforms. Option type: int. Applies to: compiler and linker. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITLto JITOption = 20
 	// JITFtz: Control single-precision denormals (-ftz) support (0: false, default). 1 : flushes denormal values to zero 0 : preserves denormal values Option type: int. Applies to: link-time optimization specified with [JITLto]. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITFtz JITOption = 21
 	// JITPrecDiv: Control single-precision floating-point division and reciprocals (-prec-div) support (1: true, default). 1 : Enables the IEEE round-to-nearest mode 0 : Enables the fast approximation mode Option type: int. Applies to: link-time optimization specified with [JITLto]. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITPrecDiv JITOption = 22
 	// JITPrecSqrt: Control single-precision floating-point square root (-prec-sqrt) support (1: true, default). 1 : Enables the IEEE round-to-nearest mode 0 : Enables the fast approximation mode Option type: int. Applies to: link-time optimization specified with [JITLto]. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITPrecSqrt JITOption = 23
 	// JITFma: Enable/Disable the contraction of floating-point multiplies and adds/subtracts into floating-point multiply-add (-fma) operations (1: Enable, default; 0: Disable). Option type: int. Applies to: link-time optimization specified with [JITLto]. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITFma JITOption = 24
 	// JITReferencedKernelNames: Array of kernel names that should be preserved at link time while others can be removed. Must contain [JITReferencedKernelCount] entries. Note that kernel names can be mangled by the compiler in which case the mangled name needs to be specified. Wildcard "*" can be used to represent zero or more characters instead of specifying the full or mangled name. It is important to note that the wildcard "*" is also added implicitly. For example, specifying "foo" will match "foobaz", "barfoo", "barfoobaz" and thus preserve all kernels with those names. This can be avoided by providing a more specific name like "barfoobaz". Option type: const char ** Applies to: dynamic linker only. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITReferencedKernelNames JITOption = 25
 	// JITReferencedKernelCount: Number of entries in [JITReferencedKernelNames] array. Option type: unsigned int. Applies to: dynamic linker only. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITReferencedKernelCount JITOption = 26
 	// JITReferencedVariableNames: Array of variable names (__device__ and/or __constant__) that should be preserved at link time while others can be removed. Must contain [JITReferencedVariableCount] entries. Note that variable names can be mangled by the compiler in which case the mangled name needs to be specified. Wildcard "*" can be used to represent zero or more characters instead of specifying the full or mangled name. It is important to note that the wildcard "*" is also added implicitly. For example, specifying "foo" will match "foobaz", "barfoo", "barfoobaz" and thus preserve all variables with those names. This can be avoided by providing a more specific name like "barfoobaz". Option type: const char ** Applies to: link-time optimization specified with [JITLto]. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITReferencedVariableNames JITOption = 27
 	// JITReferencedVariableCount: Number of entries in [JITReferencedVariableNames] array. Option type: unsigned int. Applies to: link-time optimization specified with [JITLto]. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITReferencedVariableCount JITOption = 28
 	// JITOptimizeUnusedDeviceVariables: This option serves as a hint to enable the JIT compiler/linker to remove constant (__constant__) and device (__device__) variables unreferenced in device code (Disabled by default). Note that host references to constant and device variables using APIs like [Module.Global] with this option specified may result in undefined behavior unless the variables are explicitly specified using [JITReferencedVariableNames]. Option type: int. Applies to: link-time optimization specified with [JITLto]. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITOptimizeUnusedDeviceVariables JITOption = 29
 	// JITPositionIndependentCode: Generate position independent code (0: false). This option is no longer functional and specifying this option doesn't take any effect and is ignored. Option type: int. Applies to: compiler only
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JITPositionIndependentCode JITOption = 30
 	// JITMinCtaPerSm: This option hints to the JIT compiler the minimum number of CTAs from the kernel’s grid to be mapped to a SM. This option is ignored when used together with [JITMaxRegisters] or [JITThreadsPerBlock]. Optimizations based on this option need [JITMaxThreadsPerBlock] to be specified as well. For kernels already using PTX directive .minnctapersm, this option will be ignored by default. Use [JITOverrideDirectiveValues] to let this option take precedence over the PTX directive. Option type: unsigned int. Applies to: compiler only
 	JITMinCtaPerSm JITOption = 31
@@ -2160,7 +2170,7 @@ const (
 	JitInputLibrary JitInputType = 4
 	// JitInputNvvm: High-level intermediate code for link-time optimization. Applicable options: NVVM compiler options, PTX compiler options. Only valid with LTO-IR compiled with toolkits prior to CUDA 12.0
 	//
-	// Deprecated: This constant is deprecated.
+	// Deprecated: Deprecated by NVIDIA.
 	JitInputNvvm     JitInputType = 5
 	JitNumInputTypes JitInputType = 6
 )
@@ -2910,6 +2920,7 @@ const (
 	DeviceP2PAttributePerformanceRank       DeviceP2pattribute = 0x01
 	DeviceP2PAttributeAccessSupported       DeviceP2pattribute = 0x02 // P2P Access is enable
 	DeviceP2PAttributeNativeAtomicSupported DeviceP2pattribute = 0x03 // All CUDA-valid atomic operation over the link are supported
+	//
 	// Deprecated: Use [DeviceP2PAttributeCudaArrayAccessSupported] instead.
 	DeviceP2PAttributeAccessAccessSupported    DeviceP2pattribute = 0x04
 	DeviceP2PAttributeCudaArrayAccessSupported DeviceP2pattribute = 0x04 // Accessing CUDA arrays over the link supported
@@ -4600,7 +4611,9 @@ const (
 	NvscisyncAttrWait                            = 0x2
 )
 
-// Deprecated: use Array3dLayered.
+// Array3d2darray is an alias for [Array3dLayered].
+//
+// Deprecated: Use [Array3dLayered] instead.
 const (
 	Array3d2darray = 0x01
 )

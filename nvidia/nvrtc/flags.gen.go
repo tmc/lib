@@ -9,38 +9,70 @@ import (
 
 // Standard compiler flag constants accepted by NVRTC.
 const (
-	FlagGpuArchitecture               = "--gpu-architecture"
-	FlagStd                           = "-std"
-	FlagUseFastMath                   = "--use_fast_math"
-	FlagFtz                           = "-ftz"
-	FlagPrecDiv                       = "-prec-div"
-	FlagPrecSqrt                      = "-prec-sqrt"
-	FlagFmad                          = "-fmad"
+	// FlagGpuArchitecture selects --gpu-architecture.
+	FlagGpuArchitecture = "--gpu-architecture"
+	// FlagStd selects -std.
+	FlagStd = "-std"
+	// FlagUseFastMath selects --use_fast_math.
+	FlagUseFastMath = "--use_fast_math"
+	// FlagFtz selects -ftz.
+	FlagFtz = "-ftz"
+	// FlagPrecDiv selects -prec-div.
+	FlagPrecDiv = "-prec-div"
+	// FlagPrecSqrt selects -prec-sqrt.
+	FlagPrecSqrt = "-prec-sqrt"
+	// FlagFmad selects -fmad.
+	FlagFmad = "-fmad"
+	// FlagDeviceAsDefaultExecutionSpace selects --device-as-default-execution-space.
 	FlagDeviceAsDefaultExecutionSpace = "--device-as-default-execution-space"
-	FlagDeviceDebug                   = "--device-debug"
-	FlagGenerateLineInfo              = "--generate-line-info"
-	FlagRelocatableDeviceCode         = "--relocatable-device-code"
-	FlagMaxrregcount                  = "--maxrregcount"
-	FlagExtraDeviceVectorization      = "--extra-device-vectorization"
-	FlagDisableWarnings               = "-w"
-	FlagWarningAsError                = "--warning-as-error"
-	FlagIncludePath                   = "--include-path"
-	FlagDefineMacro                   = "-D"
-	FlagUndefineMacro                 = "-U"
-	FlagPreInclude                    = "--pre-include"
-	FlagDLTO                          = "-dlto"
-	FlagTileOnly                      = "--tile-only"
-	FlagEnableTile                    = "--enable-tile"
-	FlagOptiXIR                       = "--optix-ir"
-	FlagPCH                           = "-pch"
-	FlagCreatePCH                     = "--create-pch"
-	FlagUsePCH                        = "--use-pch"
-	FlagOfastCompile                  = "--Ofast-compile"
-	FlagRandomSeed                    = "--frandom-seed"
-	FlagExtensibleWholeProgram        = "--extensible-whole-program"
-	FlagDeviceStackProtector          = "--device-stack-protector"
-	FlagTime                          = "--time"
-	FlagNoCache                       = "--no-cache"
+	// FlagDeviceDebug selects --device-debug.
+	FlagDeviceDebug = "--device-debug"
+	// FlagGenerateLineInfo selects --generate-line-info.
+	FlagGenerateLineInfo = "--generate-line-info"
+	// FlagRelocatableDeviceCode selects --relocatable-device-code.
+	FlagRelocatableDeviceCode = "--relocatable-device-code"
+	// FlagMaxrregcount selects --maxrregcount.
+	FlagMaxrregcount = "--maxrregcount"
+	// FlagExtraDeviceVectorization selects --extra-device-vectorization.
+	FlagExtraDeviceVectorization = "--extra-device-vectorization"
+	// FlagDisableWarnings selects -w.
+	FlagDisableWarnings = "-w"
+	// FlagWarningAsError selects --warning-as-error.
+	FlagWarningAsError = "--warning-as-error"
+	// FlagIncludePath selects --include-path.
+	FlagIncludePath = "--include-path"
+	// FlagDefineMacro selects -D.
+	FlagDefineMacro = "-D"
+	// FlagUndefineMacro selects -U.
+	FlagUndefineMacro = "-U"
+	// FlagPreInclude selects --pre-include.
+	FlagPreInclude = "--pre-include"
+	// FlagDLTO selects -dlto.
+	FlagDLTO = "-dlto"
+	// FlagTileOnly selects --tile-only.
+	FlagTileOnly = "--tile-only"
+	// FlagEnableTile selects --enable-tile.
+	FlagEnableTile = "--enable-tile"
+	// FlagOptiXIR selects --optix-ir.
+	FlagOptiXIR = "--optix-ir"
+	// FlagPCH selects -pch.
+	FlagPCH = "-pch"
+	// FlagCreatePCH selects --create-pch.
+	FlagCreatePCH = "--create-pch"
+	// FlagUsePCH selects --use-pch.
+	FlagUsePCH = "--use-pch"
+	// FlagOfastCompile selects --Ofast-compile.
+	FlagOfastCompile = "--Ofast-compile"
+	// FlagRandomSeed selects --frandom-seed.
+	FlagRandomSeed = "--frandom-seed"
+	// FlagExtensibleWholeProgram selects --extensible-whole-program.
+	FlagExtensibleWholeProgram = "--extensible-whole-program"
+	// FlagDeviceStackProtector selects --device-stack-protector.
+	FlagDeviceStackProtector = "--device-stack-protector"
+	// FlagTime selects --time.
+	FlagTime = "--time"
+	// FlagNoCache selects --no-cache.
+	FlagNoCache = "--no-cache"
 )
 
 // C++ language standards accepted by NVRTC -std flag.
@@ -50,6 +82,7 @@ const (
 	StdCXX14 = "c++14"
 	StdCXX17 = "c++17"
 	StdCXX20 = "c++20"
+	// StdCXX23 selects -std=c++23.
 	StdCXX23 = "c++23"
 )
 
@@ -75,11 +108,12 @@ func SmArch(major, minor int) string {
 
 // OptionDef describes a compiler option recognized by NVRTC.
 type OptionDef struct {
-	Name    string
-	Short   string
-	Arity   string // "bare" or "value"
-	Default string
-	Values  []string
+	Name      string
+	Short     string
+	Arity     string // "bare" or "value"
+	Default   string
+	Values    []string
+	Separator string
 }
 
 // SupportedOptions records all compiler options recognized by NVRTC.
@@ -98,7 +132,7 @@ var SupportedOptions = []OptionDef{
 	{Name: "--maxrregcount", Short: "-maxrregcount", Arity: "value", Default: ""},
 	{Name: "--extra-device-vectorization", Short: "-extra-device-vectorization", Arity: "bare", Default: ""},
 	{Name: "-w", Short: "--disable-warnings", Arity: "bare", Default: ""},
-	{Name: "--warning-as-error", Short: "-Werror", Arity: "bare", Default: ""},
+	{Name: "--warning-as-error", Short: "-Werror", Arity: "value", Default: "", Separator: ",", Values: []string{"all-warnings", "conversion"}},
 	{Name: "--include-path", Short: "-I", Arity: "value", Default: ""},
 	{Name: "-D", Short: "--define-macro", Arity: "value", Default: ""},
 	{Name: "-U", Short: "--undefine-macro", Arity: "value", Default: ""},
@@ -127,7 +161,7 @@ func findOption(name string) (OptionDef, bool) {
 	return OptionDef{}, false
 }
 
-// ValidateOption checks if flag is a recognized NVRTC option and validates its value if constrained.
+// ValidateOption checks the spelling and value of a recognized NVRTC option.
 func ValidateOption(flag string) error {
 	if flag == "" {
 		return fmt.Errorf("nvrtc: empty option")
@@ -154,16 +188,25 @@ func ValidateOption(flag string) error {
 	if opt.Arity == "value" && !hasVal {
 		return fmt.Errorf("nvrtc: option %q requires an argument (=value)", name)
 	}
+	if opt.Arity == "value" && hasVal && val == "" {
+		return fmt.Errorf("nvrtc: option %q requires a nonempty argument", name)
+	}
 	if len(opt.Values) > 0 {
-		found := false
-		for _, v := range opt.Values {
-			if v == val {
-				found = true
-				break
-			}
+		values := []string{val}
+		if opt.Separator != "" {
+			values = strings.Split(val, opt.Separator)
 		}
-		if !found {
-			return fmt.Errorf("nvrtc: invalid value %q for option %q (allowed: %s)", val, name, strings.Join(opt.Values, ", "))
+		for _, value := range values {
+			found := false
+			for _, v := range opt.Values {
+				if v == value {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("nvrtc: invalid value %q for option %q (allowed: %s)", value, name, strings.Join(opt.Values, ", "))
+			}
 		}
 	}
 	if name == "--gpu-architecture" || name == "-arch" {

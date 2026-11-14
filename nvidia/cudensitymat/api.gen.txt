@@ -1,0 +1,314 @@
+pkg cudensitymat, const C16BF = 15
+pkg cudensitymat, const C16BF DataType
+pkg cudensitymat, const C16F = 6
+pkg cudensitymat, const C16F DataType
+pkg cudensitymat, const C16I = 21
+pkg cudensitymat, const C16I DataType
+pkg cudensitymat, const C16U = 23
+pkg cudensitymat, const C16U DataType
+pkg cudensitymat, const C32F = 4
+pkg cudensitymat, const C32F DataType
+pkg cudensitymat, const C32I = 11
+pkg cudensitymat, const C32I DataType
+pkg cudensitymat, const C32U = 13
+pkg cudensitymat, const C32U DataType
+pkg cudensitymat, const C4I = 17
+pkg cudensitymat, const C4I DataType
+pkg cudensitymat, const C4U = 19
+pkg cudensitymat, const C4U DataType
+pkg cudensitymat, const C64F = 5
+pkg cudensitymat, const C64F DataType
+pkg cudensitymat, const C64I = 25
+pkg cudensitymat, const C64I DataType
+pkg cudensitymat, const C64U = 27
+pkg cudensitymat, const C64U DataType
+pkg cudensitymat, const C8I = 7
+pkg cudensitymat, const C8I DataType
+pkg cudensitymat, const C8U = 9
+pkg cudensitymat, const C8U DataType
+pkg cudensitymat, const CallbackDeviceCpu = 0
+pkg cudensitymat, const CallbackDeviceCpu CallbackDevice
+pkg cudensitymat, const CallbackDeviceGpu = 1
+pkg cudensitymat, const CallbackDeviceGpu CallbackDevice
+pkg cudensitymat, const Compute32F = 4
+pkg cudensitymat, const Compute32F ComputeType
+pkg cudensitymat, const Compute64F = 16
+pkg cudensitymat, const Compute64F ComputeType
+pkg cudensitymat, const DifferentiationDirBackward = 1
+pkg cudensitymat, const DifferentiationDirBackward DifferentiationDir
+pkg cudensitymat, const DistributedProviderMpi = 1
+pkg cudensitymat, const DistributedProviderMpi DistributedProvider
+pkg cudensitymat, const DistributedProviderNccl = 2
+pkg cudensitymat, const DistributedProviderNccl DistributedProvider
+pkg cudensitymat, const DistributedProviderNone = 0
+pkg cudensitymat, const DistributedProviderNone DistributedProvider
+pkg cudensitymat, const ErrAllocFailed = 3
+pkg cudensitymat, const ErrAllocFailed Result
+pkg cudensitymat, const ErrArchMismatch = 8
+pkg cudensitymat, const ErrArchMismatch Result
+pkg cudensitymat, const ErrCallbackError = 16
+pkg cudensitymat, const ErrCallbackError Result
+pkg cudensitymat, const ErrCublasError = 17
+pkg cudensitymat, const ErrCublasError Result
+pkg cudensitymat, const ErrCudaError = 18
+pkg cudensitymat, const ErrCudaError Result
+pkg cudensitymat, const ErrCusolverError = 25
+pkg cudensitymat, const ErrCusolverError Result
+pkg cudensitymat, const ErrCutensorError = 24
+pkg cudensitymat, const ErrCutensorError Result
+pkg cudensitymat, const ErrCutensorVersionMismatch = 22
+pkg cudensitymat, const ErrCutensorVersionMismatch Result
+pkg cudensitymat, const ErrCutensornetError = 29
+pkg cudensitymat, const ErrCutensornetError Result
+pkg cudensitymat, const ErrDeviceAllocatorError = 26
+pkg cudensitymat, const ErrDeviceAllocatorError Result
+pkg cudensitymat, const ErrDistributedFailure = 27
+pkg cudensitymat, const ErrDistributedFailure Result
+pkg cudensitymat, const ErrExecutionFailed = 13
+pkg cudensitymat, const ErrExecutionFailed Result
+pkg cudensitymat, const ErrInsufficientDriver = 20
+pkg cudensitymat, const ErrInsufficientDriver Result
+pkg cudensitymat, const ErrInsufficientWorkspace = 19
+pkg cudensitymat, const ErrInsufficientWorkspace Result
+pkg cudensitymat, const ErrInternalError = 14
+pkg cudensitymat, const ErrInternalError Result
+pkg cudensitymat, const ErrInterrupted = 28
+pkg cudensitymat, const ErrInterrupted Result
+pkg cudensitymat, const ErrInvalidValue = 7
+pkg cudensitymat, const ErrInvalidValue Result
+pkg cudensitymat, const ErrIoError = 21
+pkg cudensitymat, const ErrIoError Result
+pkg cudensitymat, const ErrNoDeviceAllocator = 23
+pkg cudensitymat, const ErrNoDeviceAllocator Result
+pkg cudensitymat, const ErrNotInitialized = 1
+pkg cudensitymat, const ErrNotInitialized Result
+pkg cudensitymat, const ErrNotSupported = 15
+pkg cudensitymat, const ErrNotSupported Result
+pkg cudensitymat, const MemspaceDevice = 0
+pkg cudensitymat, const MemspaceDevice Memspace
+pkg cudensitymat, const MemspaceHost = 1
+pkg cudensitymat, const MemspaceHost Memspace
+pkg cudensitymat, const OperatorSparsityMultidiagonal = 1
+pkg cudensitymat, const OperatorSparsityMultidiagonal ElementaryOperatorSparsity
+pkg cudensitymat, const OperatorSparsityNone = 0
+pkg cudensitymat, const OperatorSparsityNone ElementaryOperatorSparsity
+pkg cudensitymat, const R16BF = 14
+pkg cudensitymat, const R16BF DataType
+pkg cudensitymat, const R16F = 2
+pkg cudensitymat, const R16F DataType
+pkg cudensitymat, const R16I = 20
+pkg cudensitymat, const R16I DataType
+pkg cudensitymat, const R16U = 22
+pkg cudensitymat, const R16U DataType
+pkg cudensitymat, const R32F = 0
+pkg cudensitymat, const R32F DataType
+pkg cudensitymat, const R32I = 10
+pkg cudensitymat, const R32I DataType
+pkg cudensitymat, const R32U = 12
+pkg cudensitymat, const R32U DataType
+pkg cudensitymat, const R4F_E2M1 = 33
+pkg cudensitymat, const R4F_E2M1 DataType
+pkg cudensitymat, const R4I = 16
+pkg cudensitymat, const R4I DataType
+pkg cudensitymat, const R4U = 18
+pkg cudensitymat, const R4U DataType
+pkg cudensitymat, const R64F = 1
+pkg cudensitymat, const R64F DataType
+pkg cudensitymat, const R64I = 24
+pkg cudensitymat, const R64I DataType
+pkg cudensitymat, const R64U = 26
+pkg cudensitymat, const R64U DataType
+pkg cudensitymat, const R6F_E2M3 = 31
+pkg cudensitymat, const R6F_E2M3 DataType
+pkg cudensitymat, const R6F_E3M2 = 32
+pkg cudensitymat, const R6F_E3M2 DataType
+pkg cudensitymat, const R8FUe5m3 = 34
+pkg cudensitymat, const R8FUe5m3 DataType
+pkg cudensitymat, const R8F_E4M3 = 28
+pkg cudensitymat, const R8F_E4M3 DataType
+pkg cudensitymat, const R8F_E5M2 = 29
+pkg cudensitymat, const R8F_E5M2 DataType
+pkg cudensitymat, const R8F_UE4M3 = 28
+pkg cudensitymat, const R8F_UE4M3 DataType
+pkg cudensitymat, const R8F_UE8M0 = 30
+pkg cudensitymat, const R8F_UE8M0 DataType
+pkg cudensitymat, const R8I = 3
+pkg cudensitymat, const R8I DataType
+pkg cudensitymat, const R8U = 8
+pkg cudensitymat, const R8U DataType
+pkg cudensitymat, const StatePurityMixed = 1
+pkg cudensitymat, const StatePurityMixed StatePurity
+pkg cudensitymat, const StatePurityPure = 0
+pkg cudensitymat, const StatePurityPure StatePurity
+pkg cudensitymat, const Success = 0
+pkg cudensitymat, const Success Result
+pkg cudensitymat, const WorkspaceScratch = 0
+pkg cudensitymat, const WorkspaceScratch WorkspaceKind
+pkg cudensitymat, func BindFailures() []BindFailure
+pkg cudensitymat, func Close() error
+pkg cudensitymat, func Create() (Handle, error)
+pkg cudensitymat, func GetVersion() (uint, error)
+pkg cudensitymat, func Has(string) bool
+pkg cudensitymat, func HasCreate() bool
+pkg cudensitymat, func HasCreateElementaryOperator() bool
+pkg cudensitymat, func HasCreateExpectation() bool
+pkg cudensitymat, func HasCreateOperator() bool
+pkg cudensitymat, func HasCreateOperatorTerm() bool
+pkg cudensitymat, func HasCreateState() bool
+pkg cudensitymat, func HasCreateWorkspace() bool
+pkg cudensitymat, func HasDestroy() bool
+pkg cudensitymat, func HasDestroyElementaryOperator() bool
+pkg cudensitymat, func HasDestroyExpectation() bool
+pkg cudensitymat, func HasDestroyOperator() bool
+pkg cudensitymat, func HasDestroyOperatorTerm() bool
+pkg cudensitymat, func HasDestroyState() bool
+pkg cudensitymat, func HasDestroyWorkspace() bool
+pkg cudensitymat, func HasElementaryOperatorAttachBuffer() bool
+pkg cudensitymat, func HasExpectationCompute() bool
+pkg cudensitymat, func HasExpectationPrepare() bool
+pkg cudensitymat, func HasGetNumRanks() bool
+pkg cudensitymat, func HasGetProcRank() bool
+pkg cudensitymat, func HasGetVersion() bool
+pkg cudensitymat, func HasOperatorAppendTerm() bool
+pkg cudensitymat, func HasOperatorComputeAction() bool
+pkg cudensitymat, func HasOperatorPrepareAction() bool
+pkg cudensitymat, func HasOperatorTermAppendElementaryProduct() bool
+pkg cudensitymat, func HasResetDistributedConfiguration() bool
+pkg cudensitymat, func HasResetRandomSeed() bool
+pkg cudensitymat, func HasStateAttachComponentStorage() bool
+pkg cudensitymat, func HasStateComputeAccumulation() bool
+pkg cudensitymat, func HasStateComputeInnerProduct() bool
+pkg cudensitymat, func HasStateComputeNorm() bool
+pkg cudensitymat, func HasStateComputeScaling() bool
+pkg cudensitymat, func HasStateComputeTrace() bool
+pkg cudensitymat, func HasStateGetComponentInfo() bool
+pkg cudensitymat, func HasStateGetComponentNumModes() bool
+pkg cudensitymat, func HasStateGetComponentStorageSize() bool
+pkg cudensitymat, func HasStateGetNumComponents() bool
+pkg cudensitymat, func HasStateInitializeZero() bool
+pkg cudensitymat, func HasWorkspaceGetMemory() bool
+pkg cudensitymat, func HasWorkspaceGetMemorySize() bool
+pkg cudensitymat, func HasWorkspaceSetMemory() bool
+pkg cudensitymat, func Load(string) error
+pkg cudensitymat, func Loaded() bool
+pkg cudensitymat, func Path() string
+pkg cudensitymat, method (*CallError) Error() string
+pkg cudensitymat, method (*CallError) Unwrap() error
+pkg cudensitymat, method (*ElementaryOperator) Close() error
+pkg cudensitymat, method (*Expectation) Close() error
+pkg cudensitymat, method (*Handle) Close() error
+pkg cudensitymat, method (*LibraryConflictError) Error() string
+pkg cudensitymat, method (*LibraryError) Error() string
+pkg cudensitymat, method (*LibraryError) Unwrap() []error
+pkg cudensitymat, method (*Operator) Close() error
+pkg cudensitymat, method (*OperatorTerm) Close() error
+pkg cudensitymat, method (*State) Close() error
+pkg cudensitymat, method (*SymbolError) Error() string
+pkg cudensitymat, method (*SymbolError) Unwrap() error
+pkg cudensitymat, method (*WorkspaceDescriptor) Close() error
+pkg cudensitymat, method (CallbackDevice) String() string
+pkg cudensitymat, method (ComputeType) String() string
+pkg cudensitymat, method (DifferentiationDir) String() string
+pkg cudensitymat, method (DistributedProvider) String() string
+pkg cudensitymat, method (ElementaryOperator) AttachBuffer(Handle, uintptr, uint) error
+pkg cudensitymat, method (ElementaryOperatorSparsity) String() string
+pkg cudensitymat, method (Expectation) Compute(Handle, float64, int64, int32, *float64, State, uintptr, WorkspaceDescriptor, driver.Stream) error
+pkg cudensitymat, method (Expectation) Prepare(Handle, State, ComputeType, uint, WorkspaceDescriptor, driver.Stream) error
+pkg cudensitymat, method (Handle) CreateElementaryOperator(int32, *int64, ElementaryOperatorSparsity, int32, *int32, DataType, uintptr, WrappedTensorCallback, WrappedTensorGradientCallback) (ElementaryOperator, error)
+pkg cudensitymat, method (Handle) CreateExpectation(Operator) (Expectation, error)
+pkg cudensitymat, method (Handle) CreateOperator(int32, *int64) (Operator, error)
+pkg cudensitymat, method (Handle) CreateOperatorTerm(int32, *int64) (OperatorTerm, error)
+pkg cudensitymat, method (Handle) CreateState(StatePurity, int32, *int64, int64, DataType) (State, error)
+pkg cudensitymat, method (Handle) CreateWorkspace() (WorkspaceDescriptor, error)
+pkg cudensitymat, method (Handle) NumRanks() (int32, error)
+pkg cudensitymat, method (Handle) ProcRank() (int32, error)
+pkg cudensitymat, method (Handle) ResetDistributedConfiguration(DistributedProvider, unsafe.Pointer, uint) error
+pkg cudensitymat, method (Handle) ResetRandomSeed(int32) error
+pkg cudensitymat, method (Handle) WorkspaceGetMemory(WorkspaceDescriptor, Memspace, WorkspaceKind) (uintptr, uint, error)
+pkg cudensitymat, method (Handle) WorkspaceGetMemorySize(WorkspaceDescriptor, Memspace, WorkspaceKind) (uint, error)
+pkg cudensitymat, method (Handle) WorkspaceSetMemory(WorkspaceDescriptor, Memspace, WorkspaceKind, uintptr, uint) error
+pkg cudensitymat, method (Memspace) String() string
+pkg cudensitymat, method (Operator) AppendTerm(Handle, OperatorTerm, int32, Complex128, WrappedScalarCallback, WrappedScalarGradientCallback) error
+pkg cudensitymat, method (Operator) ComputeAction(Handle, float64, int64, int32, *float64, State, State, WorkspaceDescriptor, driver.Stream) error
+pkg cudensitymat, method (Operator) PrepareAction(Handle, State, State, ComputeType, uint, WorkspaceDescriptor, driver.Stream) error
+pkg cudensitymat, method (OperatorTerm) AppendElementaryProduct(Handle, int32, *ElementaryOperator, *int32, *int32, Complex128, WrappedScalarCallback, WrappedScalarGradientCallback) error
+pkg cudensitymat, method (Result) Code() int32
+pkg cudensitymat, method (Result) Error() string
+pkg cudensitymat, method (Result) String() string
+pkg cudensitymat, method (State) AttachComponentStorage(Handle, int32, *uintptr, *uint) error
+pkg cudensitymat, method (State) ComponentInfo(Handle, int32, *int32, *int32, *int64, *int64) error
+pkg cudensitymat, method (State) ComponentNumModes(Handle, int32) (int32, int32, int32, error)
+pkg cudensitymat, method (State) ComponentStorageSize(Handle, int32, *uint) error
+pkg cudensitymat, method (State) ComputeAccumulation(Handle, State, uintptr, driver.Stream) error
+pkg cudensitymat, method (State) ComputeInnerProduct(Handle, State, uintptr, driver.Stream) error
+pkg cudensitymat, method (State) ComputeNorm(Handle, uintptr, driver.Stream) error
+pkg cudensitymat, method (State) ComputeScaling(Handle, uintptr, driver.Stream) error
+pkg cudensitymat, method (State) ComputeTrace(Handle, uintptr, driver.Stream) error
+pkg cudensitymat, method (State) InitializeZero(Handle, driver.Stream) error
+pkg cudensitymat, method (State) NumComponents(Handle) (int32, error)
+pkg cudensitymat, method (StatePurity) String() string
+pkg cudensitymat, method (WorkspaceKind) String() string
+pkg cudensitymat, type BindFailure struct
+pkg cudensitymat, type BindFailure struct, Err error
+pkg cudensitymat, type BindFailure struct, Symbol string
+pkg cudensitymat, type CallError struct
+pkg cudensitymat, type CallError struct, Func string
+pkg cudensitymat, type CallError struct, Result Result
+pkg cudensitymat, type CallbackDevice int32
+pkg cudensitymat, type Complex128 struct
+pkg cudensitymat, type Complex128 struct, X float64
+pkg cudensitymat, type Complex128 struct, Y float64
+pkg cudensitymat, type ComputeType int32
+pkg cudensitymat, type DataType int32
+pkg cudensitymat, type DifferentiationDir int32
+pkg cudensitymat, type DistributedProvider int32
+pkg cudensitymat, type ElementaryOperator uintptr
+pkg cudensitymat, type ElementaryOperatorSparsity int32
+pkg cudensitymat, type Expectation uintptr
+pkg cudensitymat, type Handle uintptr
+pkg cudensitymat, type LibraryAttempt struct
+pkg cudensitymat, type LibraryAttempt struct, Err error
+pkg cudensitymat, type LibraryAttempt struct, Name string
+pkg cudensitymat, type LibraryConflictError struct
+pkg cudensitymat, type LibraryConflictError struct, Implicit bool
+pkg cudensitymat, type LibraryConflictError struct, Loaded string
+pkg cudensitymat, type LibraryConflictError struct, Requested string
+pkg cudensitymat, type LibraryError struct
+pkg cudensitymat, type LibraryError struct, Attempts []LibraryAttempt
+pkg cudensitymat, type LibraryError struct, Env string
+pkg cudensitymat, type LibraryError struct, Hint string
+pkg cudensitymat, type LibraryError struct, Library string
+pkg cudensitymat, type LibraryError struct, Path string
+pkg cudensitymat, type Memspace int32
+pkg cudensitymat, type Operator uintptr
+pkg cudensitymat, type OperatorTerm uintptr
+pkg cudensitymat, type Result int32
+pkg cudensitymat, type State uintptr
+pkg cudensitymat, type StatePurity int32
+pkg cudensitymat, type SymbolError struct
+pkg cudensitymat, type SymbolError struct, Err error
+pkg cudensitymat, type SymbolError struct, Symbol string
+pkg cudensitymat, type WorkspaceDescriptor uintptr
+pkg cudensitymat, type WorkspaceKind int32
+pkg cudensitymat, type WrappedScalarCallback struct
+pkg cudensitymat, type WrappedScalarCallback struct, Callback uintptr
+pkg cudensitymat, type WrappedScalarCallback struct, Device CallbackDevice
+pkg cudensitymat, type WrappedScalarCallback struct, Wrapper uintptr
+pkg cudensitymat, type WrappedScalarGradientCallback struct
+pkg cudensitymat, type WrappedScalarGradientCallback struct, Callback uintptr
+pkg cudensitymat, type WrappedScalarGradientCallback struct, Device CallbackDevice
+pkg cudensitymat, type WrappedScalarGradientCallback struct, Direction DifferentiationDir
+pkg cudensitymat, type WrappedScalarGradientCallback struct, Wrapper uintptr
+pkg cudensitymat, type WrappedTensorCallback struct
+pkg cudensitymat, type WrappedTensorCallback struct, Callback uintptr
+pkg cudensitymat, type WrappedTensorCallback struct, Device CallbackDevice
+pkg cudensitymat, type WrappedTensorCallback struct, Wrapper uintptr
+pkg cudensitymat, type WrappedTensorGradientCallback struct
+pkg cudensitymat, type WrappedTensorGradientCallback struct, Callback uintptr
+pkg cudensitymat, type WrappedTensorGradientCallback struct, Device CallbackDevice
+pkg cudensitymat, type WrappedTensorGradientCallback struct, Direction DifferentiationDir
+pkg cudensitymat, type WrappedTensorGradientCallback struct, Wrapper uintptr
+pkg cudensitymat, var ScalarCallbackNone WrappedScalarCallback
+pkg cudensitymat, var ScalarGradientCallbackNone WrappedScalarGradientCallback
+pkg cudensitymat, var TensorCallbackNone WrappedTensorCallback
+pkg cudensitymat, var TensorGradientCallbackNone WrappedTensorGradientCallback

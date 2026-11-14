@@ -4,13 +4,13 @@ package cudnn
 
 // Close destroys a previously created pooling descriptor object.
 //
-// Deprecated: This function is deprecated.
-//
 // If p is zero, Close returns nil. Otherwise Close sets p to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // p is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyPoolingDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (p *PoolingDescriptor) Close() error {
 	if *p == 0 {
 		return nil
@@ -24,7 +24,7 @@ func (p *PoolingDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [PoolingDescriptor.Close] instead.
 func (p PoolingDescriptor) Destroy() error { return (&p).Close() }
 
 // ForwardOutputDim2D provides the output dimensions of a tensor after Pooling2d has been applied.
@@ -36,9 +36,9 @@ func (p PoolingDescriptor) Destroy() error { return (&p).Close() }
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: poolingDesc has not been initialized. poolingDesc or inputDesc has an invalid number of dimensions (2 and 4 respectively are required).
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPooling2dForwardOutputDim.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (p PoolingDescriptor) ForwardOutputDim2D(inputTensorDesc TensorDescriptor) (int32, int32, int32, int32, error) {
 	return getPooling2dForwardOutputDim(p, inputTensorDesc)
 }
@@ -54,9 +54,9 @@ func (p PoolingDescriptor) ForwardOutputDim2D(inputTensorDesc TensorDescriptor) 
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: poolingDesc has not been initialized. The value of nbDims is inconsistent with the dimensionality of poolingDesc and inputDesc.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPoolingNdForwardOutputDim.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (p PoolingDescriptor) ForwardOutputDims(inputTensorDesc TensorDescriptor, nbDims int) ([]int32, error) {
 	return getPoolingNdForwardOutputDim(p, inputTensorDesc, nbDims)
 }
@@ -68,18 +68,18 @@ func (p PoolingDescriptor) ForwardOutputDims(inputTensorDesc TensorDescriptor, n
 // Errors:
 //   - [ErrNotSupported]: The parameter nbDimsRequested is greater than CUDNN_DIM_MAX.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPoolingNdDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (p PoolingDescriptor) Get(nbDimsRequested int) (PoolingConfig, error) {
 	return getPoolingNdDescriptor(p, nbDimsRequested)
 }
 
 // Get2D queries a previously created Pooling2d descriptor object.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPooling2dDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (p PoolingDescriptor) Get2D() (Pooling2DConfig, error) {
 	return getPooling2dDescriptor(p)
 }
@@ -96,9 +96,9 @@ func (p PoolingDescriptor) Get2D() (Pooling2DConfig, error) {
 //   - [ErrBadParam]: Either nbDims, or at least one of the elements of the arrays windowDimA or strideA is negative, or mode or maxpoolingNanOpt has an invalid enumerate value.
 //   - [ErrNotSupported]: If ( nbDims > CUDNN_DIM_MAX-2).
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetPoolingNdDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (p PoolingDescriptor) Set(mode PoolingMode, maxpoolingNanOpt NanPropagation, windowDimA []int32, paddingA []int32, strideA []int32) error {
 	return setPoolingNdDescriptor(p, mode, maxpoolingNanOpt, windowDimA, paddingA, strideA)
 }
@@ -117,9 +117,9 @@ func (p PoolingDescriptor) Set(mode PoolingMode, maxpoolingNanOpt NanPropagation
 // Errors:
 //   - [ErrBadParam]: At least one of the parameters windowHeight, windowWidth, verticalStride, horizontalStride is negative or mode or maxpoolingNanOpt has an invalid enumerate value.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetPooling2dDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (p PoolingDescriptor) Set2D(mode PoolingMode, maxpoolingNanOpt NanPropagation, windowHeight int32, windowWidth int32, verticalPadding int32, horizontalPadding int32, verticalStride int32, horizontalStride int32) error {
 	return setPooling2dDescriptor(p, mode, maxpoolingNanOpt, windowHeight, windowWidth, verticalPadding, horizontalPadding, verticalStride, horizontalStride)
 }

@@ -70,12 +70,35 @@ func (g Graph) AddDependencies(from *GraphNode, to *GraphNode, edgeData *GraphEd
 	return graphAddDependencies(g, from, to, edgeData, numDependencies)
 }
 
+// AddDependenciesV1 adds dependency edges to a graph.
+//
+// The number of dependencies to be added is defined by numDependencies Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
+// If numDependencies is 0, elements in from and to will be ignored. Specifying an existing dependency will return an error.
+//
+// See also: [Graph.RemoveDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+//   - from: Array of nodes that provide the dependencies
+//   - to: Array of dependent nodes
+//   - numDependencies: Number of dependencies to be added
+//
+// Errors:
+//   - [ErrInvalidValue]
+//
+// Wraps cuGraphAddDependencies_v1, bound as cuGraphAddDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (g Graph) AddDependenciesV1(from *GraphNode, to *GraphNode, numDependencies uint) error {
+	return graphAddDependenciesV1(g, from, to, numDependencies)
+}
+
 // AddDependenciesV2 adds dependency edges to a graph.
 //
 // The number of dependencies to be added is defined by numDependencies Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
 // If numDependencies is 0, elements in from and to will be ignored. Specifying an existing dependency will return an error.
 //
 // See also: [Graph.RemoveDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphAddDependenciesV2].
 //
 //   - from: Array of nodes that provide the dependencies
 //   - to: Array of dependent nodes
@@ -381,10 +404,9 @@ func (g Graph) AddMemsetNode(dependencies *GraphNode, numDependencies uint, mems
 // Creates a new node in hGraph described by nodeParams with numDependencies dependencies specified via dependencies. numDependencies may be 0. dependencies may be null if numDependencies is 0. dependencies may not have any duplicate entries.
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
-// For kernel nodes, if both the kernel node’s [Function] and ctx are non-NULL, the underlying device context of ctx must match the device context that the [Function] was loaded into; otherwise the call returns [ErrInvalidContext].
 // A handle to the new node will be returned.
 //
-// See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
+// See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
 //
 //   - dependencies: Dependencies of the node
 //   - dependencyData: Optional edge data for the dependencies. If NULL, the data is assumed to be default (zeroed) for all dependencies
@@ -396,9 +418,34 @@ func (g Graph) AddMemsetNode(dependencies *GraphNode, numDependencies uint, mems
 //   - [ErrInvalidValue]
 //   - [ErrNotSupported]
 //
-// Wraps cuGraphAddNode, bound to the first of cuGraphAddNode_v3, cuGraphAddNode_v2, cuGraphAddNode that the library exports. On libraries without cuGraphAddNode_v3 or cuGraphAddNode_v2, it calls cuGraphAddNode; a non-nil dependencyData returns [ErrNotSupported].
+// Wraps cuGraphAddNode, bound to the first of cuGraphAddNode_v2, cuGraphAddNode that the library exports. On libraries without cuGraphAddNode_v2, it calls cuGraphAddNode; a non-nil dependencyData returns [ErrNotSupported].
 func (g Graph) AddNode(dependencies *GraphNode, dependencyData *GraphEdgeData, numDependencies uint, nodeParams *GraphNodeParams) (GraphNode, error) {
 	return graphAddNode(g, dependencies, dependencyData, numDependencies, nodeParams)
+}
+
+// AddNodeV1 adds a node of arbitrary type to a graph.
+//
+// Creates a new node in hGraph described by nodeParams with numDependencies dependencies specified via dependencies. numDependencies may be 0. dependencies may be null if numDependencies is 0. dependencies may not have any duplicate entries.
+// nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
+// Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
+// A handle to the new node will be returned.
+//
+// See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
+//
+//   - dependencies: Dependencies of the node
+//   - numDependencies: Number of dependencies
+//   - nodeParams: Specification of the node
+//
+// Errors:
+//   - [ErrInvalidContext]
+//   - [ErrInvalidValue]
+//   - [ErrNotSupported]
+//
+// Wraps cuGraphAddNode_v1, bound as cuGraphAddNode.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (g Graph) AddNodeV1(dependencies *GraphNode, numDependencies uint, nodeParams *GraphNodeParams) (GraphNode, error) {
+	return graphAddNodeV1(g, dependencies, numDependencies, nodeParams)
 }
 
 // AddNodeV2 adds a node of arbitrary type to a graph.
@@ -409,6 +456,8 @@ func (g Graph) AddNode(dependencies *GraphNode, dependencyData *GraphEdgeData, n
 // A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphAddNodeV2].
 //
 //   - dependencies: Dependencies of the node
 //   - dependencyData: Optional edge data for the dependencies. If NULL, the data is assumed to be default (zeroed) for all dependencies
@@ -434,6 +483,8 @@ func (g Graph) AddNodeV2(dependencies *GraphNode, dependencyData *GraphEdgeData,
 // A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasGraphAddNodeV3].
 //
 //   - dependencies: Dependencies of the node
 //   - dependencyData: Optional edge data for the dependencies. If NULL, the data is assumed to be default (zeroed) for all dependencies
@@ -476,6 +527,8 @@ func (g Graph) Clone() (Graph, error) {
 // Handles can only be set from the context with which they are associated.
 //
 // See also: [Graph.AddNode]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphConditionalHandleCreate].
 //
 //   - ctx: Context for the handle and associated conditional node
 //   - defaultLaunchValue: Optional initial value for the conditional variable. Applied at the beginning of each graph execution if CU_GRAPH_COND_ASSIGN_DEFAULT is set in flags
@@ -547,11 +600,36 @@ func (g Graph) Edges(from *GraphNode, to *GraphNode, edgeData *GraphEdgeData, nu
 	return graphGetEdges(g, from, to, edgeData, numEdges)
 }
 
+// EdgesV1 returns a graph’s dependency edges.
+//
+// Returns a list of hGraph's dependency edges. Edges are returned via corresponding indices in from, to and edgeData; that is, the node in toi has a dependency on the node in fromi with data edgeDatai. from and to may both be NULL, in which case this function only returns the number of edges in numEdges. Otherwise, numEdges entries will be filled in. If numEdges is higher than the actual number of edges, the remaining entries in from and to will be set to NULL, and the number of edges actually returned will be written to numEdges. edgeData may alone be NULL, in which case the edges must all have default (zeroed) edge data. Attempting a lossy query via NULL edgeData will result in [ErrLossyQuery]. If edgeData is non-NULL then from and to must be as well.
+//
+// See also: [Graph.GetNodes], [Graph.RootNodes], [Graph.AddDependencies], [Graph.RemoveDependencies], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+//   - from: Location to return edge endpoints
+//   - to: Location to return edge endpoints
+//   - numEdges: See description
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrNotInitialized]
+//
+// Wraps cuGraphGetEdges_v1, bound as cuGraphGetEdges.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (g Graph) EdgesV1(from *GraphNode, to *GraphNode, numEdges *uint) error {
+	return graphGetEdgesV1(g, from, to, numEdges)
+}
+
 // EdgesV2 returns a graph’s dependency edges.
 //
 // Returns a list of hGraph's dependency edges. Edges are returned via corresponding indices in from, to and edgeData; that is, the node in toi has a dependency on the node in fromi with data edgeDatai. from and to may both be NULL, in which case this function only returns the number of edges in numEdges. Otherwise, numEdges entries will be filled in. If numEdges is higher than the actual number of edges, the remaining entries in from and to will be set to NULL, and the number of edges actually returned will be written to numEdges. edgeData may alone be NULL, in which case the edges must all have default (zeroed) edge data. Attempting a lossy query via NULL edgeData will result in [ErrLossyQuery]. If edgeData is non-NULL then from and to must be as well.
 //
 // See also: [Graph.GetNodes], [Graph.RootNodes], [Graph.AddDependencies], [Graph.RemoveDependencies], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphGetEdgesV2].
 //
 //   - from: Location to return edge endpoints
 //   - to: Location to return edge endpoints
@@ -574,6 +652,8 @@ func (g Graph) EdgesV2(from *GraphNode, to *GraphNode, edgeData *GraphEdgeData, 
 // Returns the id of hGraph. The result will match that referenced by [Graph.DebugDotPrint].
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [GraphExec.Id]
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphGetId].
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -733,6 +813,28 @@ func (g Graph) RemoveDependencies(from *GraphNode, to *GraphNode, edgeData *Grap
 	return graphRemoveDependencies(g, from, to, edgeData, numDependencies)
 }
 
+// RemoveDependenciesV1 removes dependency edges from a graph.
+//
+// The number of dependencies to be removed is defined by numDependencies. Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
+// If numDependencies is 0, elements in from and to will be ignored. Specifying an edge that does not exist in the graph, with data matching edgeData, results in an error. edgeData is nullable, which is equivalent to passing default (zeroed) data for each edge.
+// Dependencies cannot be removed from graphs which contain allocation or free nodes. Any attempt to do so will return an error.
+//
+// See also: [Graph.AddDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+//   - from: Array of nodes that provide the dependencies
+//   - to: Array of dependent nodes
+//   - numDependencies: Number of dependencies to be removed
+//
+// Errors:
+//   - [ErrInvalidValue]
+//
+// Wraps cuGraphRemoveDependencies_v1, bound as cuGraphRemoveDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (g Graph) RemoveDependenciesV1(from *GraphNode, to *GraphNode, numDependencies uint) error {
+	return graphRemoveDependenciesV1(g, from, to, numDependencies)
+}
+
 // RemoveDependenciesV2 removes dependency edges from a graph.
 //
 // The number of dependencies to be removed is defined by numDependencies. Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
@@ -740,6 +842,8 @@ func (g Graph) RemoveDependencies(from *GraphNode, to *GraphNode, edgeData *Grap
 // Dependencies cannot be removed from graphs which contain allocation or free nodes. Any attempt to do so will return an error.
 //
 // See also: [Graph.AddDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphRemoveDependenciesV2].
 //
 //   - from: Array of nodes that provide the dependencies
 //   - to: Array of dependent nodes

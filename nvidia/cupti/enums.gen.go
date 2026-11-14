@@ -1674,7 +1674,7 @@ func (e EnvironmentClocksThrottleReason) String() string {
 
 // ActivityUnifiedMemoryCounterScope represents scope of the unified memory counter.
 //
-// Deprecated: This type is deprecated in CUDA 7.0.
+// Deprecated: Deprecated in CUDA 7.0.
 type ActivityUnifiedMemoryCounterScope int32
 
 const (
@@ -5058,8 +5058,10 @@ const (
 	ActivityAttrHesBufferSize        ActivityAttribute = 24
 	ActivityAttrCount                ActivityAttribute = 25
 	ActivityAttrDeviceBufferForceInt ActivityAttribute = 0x7fffffff
+	//
 	// Deprecated: Use ActivityAttrEnableMultiSubscriberGraphTrace. CUDA 13.3 renamed CUPTI_ACTIVITY_ATTR_ENABLE_MULTI_SUBSCRIBER_GRAPH_LEVEL_TRACE; the value is unchanged.
 	ActivityAttrEnableMultiSubscriberGraphLevelTrace = ActivityAttrEnableMultiSubscriberGraphTrace
+	//
 	// Deprecated: Use ActivityAttrEnableCigMode. CUDA 13.3 renamed CUPTI_ACTIVITY_ATTR_CIG_MODE; the value is unchanged.
 	ActivityAttrCigMode = ActivityAttrEnableCigMode
 )
@@ -6065,226 +6067,337 @@ const (
 	DriverCBIDCuda876                                              DriverTraceCBID = 876
 	DriverCBIDSize                                                 DriverTraceCBID = 877
 	DriverCBIDForceInt                                             DriverTraceCBID = 0x7fffffff
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreCreate in CUDA 13.3 and left slot 786 allocated, as DriverCBIDCuda786. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuSemaphoreCreate DriverTraceCBID = 786
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreExport in CUDA 13.3 and left slot 787 allocated, as DriverCBIDCuda787. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuSemaphoreExport DriverTraceCBID = 787
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSemaphoreDestroy in CUDA 13.3 and left slot 788 allocated, as DriverCBIDCuda788. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuSemaphoreDestroy DriverTraceCBID = 788
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMultiKernelCooperativeDomainCreate in CUDA 13.3 and left slot 793 allocated, as DriverCBIDCuda793. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuMultiKernelCooperativeDomainCreate DriverTraceCBID = 793
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMultiKernelCooperativeDomainDestroy in CUDA 13.3 and left slot 794 allocated, as DriverCBIDCuda794. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuMultiKernelCooperativeDomainDestroy DriverTraceCBID = 794
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuDriverGetGpuCodeIsaVersion in CUDA 13.3 and left slot 806 allocated, as DriverCBIDCuda806. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.0.
 	DriverCBIDCuDriverGetGpuCodeIsaVersion DriverTraceCBID = 806
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphCreateWithArguments in CUDA 13.3 and left slot 817 allocated, as DriverCBIDCuda817. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuGraphCreateWithArguments DriverTraceCBID = 817
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphNodeAddRelocation in CUDA 13.3 and left slot 818 allocated, as DriverCBIDCuda818. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuGraphNodeAddRelocation DriverTraceCBID = 818
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuGraphLaunchWithArguments in CUDA 13.3 and left slot 819 allocated, as DriverCBIDCuda819. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuGraphLaunchWithArguments DriverTraceCBID = 819
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleCreate in CUDA 13.3 and left slot 823 allocated, as DriverCBIDCuda823. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleCreate DriverTraceCBID = 823
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridWorkerGridCreate in CUDA 13.3 and left slot 824 allocated, as DriverCBIDCuda824. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridWorkerGridCreate DriverTraceCBID = 824
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridWorksetCreate in CUDA 13.3 and left slot 825 allocated, as DriverCBIDCuda825. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridWorksetCreate DriverTraceCBID = 825
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridCreate in CUDA 13.3 and left slot 826 allocated, as DriverCBIDCuda826. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridCreate DriverTraceCBID = 826
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleFinalize in CUDA 13.3 and left slot 827 allocated, as DriverCBIDCuda827. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleFinalize DriverTraceCBID = 827
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleLaunch in CUDA 13.3 and left slot 828 allocated, as DriverCBIDCuda828. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleLaunch DriverTraceCBID = 828
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleLaunch_ptsz in CUDA 13.3 and left slot 829 allocated, as DriverCBIDCuda829. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleLaunchPtsz DriverTraceCBID = 829
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSubgridScheduleDestroy in CUDA 13.3 and left slot 830 allocated, as DriverCBIDCuda830. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuSubgridScheduleDestroy DriverTraceCBID = 830
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuFuncGetDeviceCodeInfo in CUDA 13.3 and left slot 833 allocated, as DriverCBIDCuda833. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuFuncGetDeviceCodeInfo DriverTraceCBID = 833
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuKernelGetDeviceCodeInfo in CUDA 13.3 and left slot 834 allocated, as DriverCBIDCuda834. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 13.1.
 	DriverCBIDCuKernelGetDeviceCodeInfo DriverTraceCBID = 834
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64ModuleGetGlobal in CUDA 13.5 and left slot 25 allocated, as DriverCBIDCuda25. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64ModuleGetGlobal DriverTraceCBID = 25
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemGetInfo in CUDA 13.5 and left slot 28 allocated, as DriverCBIDCuda28. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemGetInfo DriverTraceCBID = 28
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemAlloc in CUDA 13.5 and left slot 30 allocated, as DriverCBIDCuda30. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemAlloc DriverTraceCBID = 30
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemAllocPitch in CUDA 13.5 and left slot 32 allocated, as DriverCBIDCuda32. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemAllocPitch DriverTraceCBID = 32
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemFree in CUDA 13.5 and left slot 34 allocated, as DriverCBIDCuda34. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemFree DriverTraceCBID = 34
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemGetAddressRange in CUDA 13.5 and left slot 36 allocated, as DriverCBIDCuda36. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemGetAddressRange DriverTraceCBID = 36
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemHostGetDevicePointer in CUDA 13.5 and left slot 41 allocated, as DriverCBIDCuda41. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemHostGetDevicePointer DriverTraceCBID = 41
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyHtoD in CUDA 13.5 and left slot 44 allocated, as DriverCBIDCuda44. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyHtoD DriverTraceCBID = 44
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoH in CUDA 13.5 and left slot 46 allocated, as DriverCBIDCuda46. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyDtoH DriverTraceCBID = 46
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoD in CUDA 13.5 and left slot 48 allocated, as DriverCBIDCuda48. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyDtoD DriverTraceCBID = 48
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoA in CUDA 13.5 and left slot 50 allocated, as DriverCBIDCuda50. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyDtoA DriverTraceCBID = 50
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyAtoD in CUDA 13.5 and left slot 52 allocated, as DriverCBIDCuda52. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyAtoD DriverTraceCBID = 52
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy3D in CUDA 13.5 and left slot 59 allocated, as DriverCBIDCuda59. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64Memcpy3D DriverTraceCBID = 59
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyHtoDAsync in CUDA 13.5 and left slot 61 allocated, as DriverCBIDCuda61. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyHtoDAsync DriverTraceCBID = 61
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoHAsync in CUDA 13.5 and left slot 63 allocated, as DriverCBIDCuda63. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyDtoHAsync DriverTraceCBID = 63
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemcpyDtoDAsync in CUDA 13.5 and left slot 65 allocated, as DriverCBIDCuda65. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemcpyDtoDAsync DriverTraceCBID = 65
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy3DAsync in CUDA 13.5 and left slot 70 allocated, as DriverCBIDCuda70. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64Memcpy3DAsync DriverTraceCBID = 70
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD8 in CUDA 13.5 and left slot 72 allocated, as DriverCBIDCuda72. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD8 DriverTraceCBID = 72
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD16 in CUDA 13.5 and left slot 74 allocated, as DriverCBIDCuda74. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD16 DriverTraceCBID = 74
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD32 in CUDA 13.5 and left slot 76 allocated, as DriverCBIDCuda76. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD32 DriverTraceCBID = 76
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D8 in CUDA 13.5 and left slot 78 allocated, as DriverCBIDCuda78. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD2D8 DriverTraceCBID = 78
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D16 in CUDA 13.5 and left slot 80 allocated, as DriverCBIDCuda80. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD2D16 DriverTraceCBID = 80
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D32 in CUDA 13.5 and left slot 82 allocated, as DriverCBIDCuda82. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD2D32 DriverTraceCBID = 82
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64TexRefSetAddress in CUDA 13.5 and left slot 96 allocated, as DriverCBIDCuda96. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64TexRefSetAddress DriverTraceCBID = 96
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64TexRefSetAddress2D in CUDA 13.5 and left slot 98 allocated, as DriverCBIDCuda98. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64TexRefSetAddress2D DriverTraceCBID = 98
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64TexRefGetAddress in CUDA 13.5 and left slot 104 allocated, as DriverCBIDCuda104. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64TexRefGetAddress DriverTraceCBID = 104
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64GraphicsResourceGetMappedPointer in CUDA 13.5 and left slot 131 allocated, as DriverCBIDCuda131. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64GraphicsResourceGetMappedPointer DriverTraceCBID = 131
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefCreate in CUDA 13.5 and left slot 191 allocated, as DriverCBIDCuda191. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuSurfRefCreate DriverTraceCBID = 191
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefDestroy in CUDA 13.5 and left slot 192 allocated, as DriverCBIDCuda192. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuSurfRefDestroy DriverTraceCBID = 192
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefSetFormat in CUDA 13.5 and left slot 193 allocated, as DriverCBIDCuda193. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuSurfRefSetFormat DriverTraceCBID = 193
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuSurfRefGetFormat in CUDA 13.5 and left slot 195 allocated, as DriverCBIDCuda195. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuSurfRefGetFormat DriverTraceCBID = 195
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64DeviceTotalMem in CUDA 13.5 and left slot 197 allocated, as DriverCBIDCuda197. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64DeviceTotalMem DriverTraceCBID = 197
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetMappedPointer in CUDA 13.5 and left slot 198 allocated, as DriverCBIDCuda198. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D10ResourceGetMappedPointer DriverTraceCBID = 198
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetMappedSize in CUDA 13.5 and left slot 199 allocated, as DriverCBIDCuda199. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D10ResourceGetMappedSize DriverTraceCBID = 199
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetMappedPitch in CUDA 13.5 and left slot 200 allocated, as DriverCBIDCuda200. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D10ResourceGetMappedPitch DriverTraceCBID = 200
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D10ResourceGetSurfaceDimensions in CUDA 13.5 and left slot 201 allocated, as DriverCBIDCuda201. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D10ResourceGetSurfaceDimensions DriverTraceCBID = 201
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetSurfaceDimensions in CUDA 13.5 and left slot 202 allocated, as DriverCBIDCuda202. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D9ResourceGetSurfaceDimensions DriverTraceCBID = 202
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetMappedPointer in CUDA 13.5 and left slot 203 allocated, as DriverCBIDCuda203. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D9ResourceGetMappedPointer DriverTraceCBID = 203
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetMappedSize in CUDA 13.5 and left slot 204 allocated, as DriverCBIDCuda204. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D9ResourceGetMappedSize DriverTraceCBID = 204
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9ResourceGetMappedPitch in CUDA 13.5 and left slot 205 allocated, as DriverCBIDCuda205. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D9ResourceGetMappedPitch DriverTraceCBID = 205
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64D3D9MapVertexBuffer in CUDA 13.5 and left slot 206 allocated, as DriverCBIDCuda206. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64D3D9MapVertexBuffer DriverTraceCBID = 206
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64GLMapBufferObject in CUDA 13.5 and left slot 207 allocated, as DriverCBIDCuda207. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64GLMapBufferObject DriverTraceCBID = 207
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64GLMapBufferObjectAsync in CUDA 13.5 and left slot 208 allocated, as DriverCBIDCuda208. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64GLMapBufferObjectAsync DriverTraceCBID = 208
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemHostAlloc in CUDA 13.5 and left slot 215 allocated, as DriverCBIDCuda215. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemHostAlloc DriverTraceCBID = 215
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD8Async in CUDA 13.5 and left slot 217 allocated, as DriverCBIDCuda217. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD8Async DriverTraceCBID = 217
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD16Async in CUDA 13.5 and left slot 219 allocated, as DriverCBIDCuda219. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD16Async DriverTraceCBID = 219
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD32Async in CUDA 13.5 and left slot 221 allocated, as DriverCBIDCuda221. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD32Async DriverTraceCBID = 221
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D8Async in CUDA 13.5 and left slot 223 allocated, as DriverCBIDCuda223. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD2D8Async DriverTraceCBID = 223
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D16Async in CUDA 13.5 and left slot 225 allocated, as DriverCBIDCuda225. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD2D16Async DriverTraceCBID = 225
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64MemsetD2D32Async in CUDA 13.5 and left slot 227 allocated, as DriverCBIDCuda227. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64MemsetD2D32Async DriverTraceCBID = 227
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64ArrayCreate in CUDA 13.5 and left slot 228 allocated, as DriverCBIDCuda228. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64ArrayCreate DriverTraceCBID = 228
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64ArrayGetDescriptor in CUDA 13.5 and left slot 229 allocated, as DriverCBIDCuda229. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64ArrayGetDescriptor DriverTraceCBID = 229
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Array3DCreate in CUDA 13.5 and left slot 230 allocated, as DriverCBIDCuda230. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64Array3DCreate DriverTraceCBID = 230
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Array3DGetDescriptor in CUDA 13.5 and left slot 231 allocated, as DriverCBIDCuda231. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64Array3DGetDescriptor DriverTraceCBID = 231
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy2D in CUDA 13.5 and left slot 232 allocated, as DriverCBIDCuda232. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64Memcpy2D DriverTraceCBID = 232
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy2DUnaligned in CUDA 13.5 and left slot 233 allocated, as DriverCBIDCuda233. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64Memcpy2DUnaligned DriverTraceCBID = 233
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cu64Memcpy2DAsync in CUDA 13.5 and left slot 234 allocated, as DriverCBIDCuda234. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCu64Memcpy2DAsync DriverTraceCBID = 234
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemcpy_v2 in CUDA 13.5 and left slot 248 allocated, as DriverCBIDCuda248. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuMemcpyV2 DriverTraceCBID = 248
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemHostAlloc_v2 in CUDA 13.5 and left slot 271 allocated, as DriverCBIDCuda271. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuMemHostAllocV2 DriverTraceCBID = 271
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemPeerRegister in CUDA 13.5 and left slot 315 allocated, as DriverCBIDCuda315. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuMemPeerRegister DriverTraceCBID = 315
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemPeerUnregister in CUDA 13.5 and left slot 316 allocated, as DriverCBIDCuda316. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuMemPeerUnregister DriverTraceCBID = 316
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuMemPeerGetDevicePointer in CUDA 13.5 and left slot 317 allocated, as DriverCBIDCuda317. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuMemPeerGetDevicePointer DriverTraceCBID = 317
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuCompilePtx in CUDA 13.5 and left slot 375 allocated, as DriverCBIDCuda375. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuCompilePtx DriverTraceCBID = 375
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuBinaryFree in CUDA 13.5 and left slot 376 allocated, as DriverCBIDCuda376. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuBinaryFree DriverTraceCBID = 376
+	//
 	// Deprecated: Use DriverCBIDCuda464. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved464; the value is unchanged.
 	DriverCBIDReserved464 = DriverCBIDCuda464
+	//
 	// Deprecated: Use DriverCBIDCuda465. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved465; the value is unchanged.
 	DriverCBIDReserved465 = DriverCBIDCuda465
+	//
 	// Deprecated: Use DriverCBIDCuda469. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved469; the value is unchanged.
 	DriverCBIDReserved469 = DriverCBIDCuda469
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuStreamSetFlags in CUDA 13.5 and left slot 559 allocated, as DriverCBIDCuda559. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuStreamSetFlags DriverTraceCBID = 559
+	//
 	// Deprecated: NVIDIA withdrew the API behind CUPTI_DRIVER_TRACE_CBID_cuStreamSetFlags_ptsz in CUDA 13.5 and left slot 560 allocated, as DriverCBIDCuda560. The value has not moved and still identifies the same call on a driver that implements it, so the name is kept for code built against CUDA 12.2.
 	DriverCBIDCuStreamSetFlagsPtsz DriverTraceCBID = 560
+	//
 	// Deprecated: Use DriverCBIDCuda786. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved786; the value is unchanged.
 	DriverCBIDReserved786 = DriverCBIDCuda786
+	//
 	// Deprecated: Use DriverCBIDCuda787. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved787; the value is unchanged.
 	DriverCBIDReserved787 = DriverCBIDCuda787
+	//
 	// Deprecated: Use DriverCBIDCuda788. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved788; the value is unchanged.
 	DriverCBIDReserved788 = DriverCBIDCuda788
+	//
 	// Deprecated: Use DriverCBIDCuda793. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved793; the value is unchanged.
 	DriverCBIDReserved793 = DriverCBIDCuda793
+	//
 	// Deprecated: Use DriverCBIDCuda794. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved794; the value is unchanged.
 	DriverCBIDReserved794 = DriverCBIDCuda794
+	//
 	// Deprecated: Use DriverCBIDCuda806. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved806; the value is unchanged.
 	DriverCBIDReserved806 = DriverCBIDCuda806
+	//
 	// Deprecated: Use DriverCBIDCuda817. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved817; the value is unchanged.
 	DriverCBIDReserved817 = DriverCBIDCuda817
+	//
 	// Deprecated: Use DriverCBIDCuda818. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved818; the value is unchanged.
 	DriverCBIDReserved818 = DriverCBIDCuda818
+	//
 	// Deprecated: Use DriverCBIDCuda819. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved819; the value is unchanged.
 	DriverCBIDReserved819 = DriverCBIDCuda819
+	//
 	// Deprecated: Use DriverCBIDCuda823. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved823; the value is unchanged.
 	DriverCBIDReserved823 = DriverCBIDCuda823
+	//
 	// Deprecated: Use DriverCBIDCuda824. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved824; the value is unchanged.
 	DriverCBIDReserved824 = DriverCBIDCuda824
+	//
 	// Deprecated: Use DriverCBIDCuda825. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved825; the value is unchanged.
 	DriverCBIDReserved825 = DriverCBIDCuda825
+	//
 	// Deprecated: Use DriverCBIDCuda826. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved826; the value is unchanged.
 	DriverCBIDReserved826 = DriverCBIDCuda826
+	//
 	// Deprecated: Use DriverCBIDCuda827. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved827; the value is unchanged.
 	DriverCBIDReserved827 = DriverCBIDCuda827
+	//
 	// Deprecated: Use DriverCBIDCuda828. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved828; the value is unchanged.
 	DriverCBIDReserved828 = DriverCBIDCuda828
+	//
 	// Deprecated: Use DriverCBIDCuda829. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved829; the value is unchanged.
 	DriverCBIDReserved829 = DriverCBIDCuda829
+	//
 	// Deprecated: Use DriverCBIDCuda830. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved830; the value is unchanged.
 	DriverCBIDReserved830 = DriverCBIDCuda830
+	//
 	// Deprecated: Use DriverCBIDCuda833. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved833; the value is unchanged.
 	DriverCBIDReserved833 = DriverCBIDCuda833
+	//
 	// Deprecated: Use DriverCBIDCuda834. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved834; the value is unchanged.
 	DriverCBIDReserved834 = DriverCBIDCuda834
+	//
 	// Deprecated: Use DriverCBIDCuda862. CUDA 13.5 renamed CUPTI_DRIVER_TRACE_CBID_reserved862; the value is unchanged.
 	DriverCBIDReserved862 = DriverCBIDCuda862
+	//
 	// Deprecated: Use DriverCBIDCuda464. CUDA 13.3 renamed CUPTI_DRIVER_TRACE_CBID_cuNVNbufferGetPointer; the value is unchanged.
 	DriverCBIDCuNVNbufferGetPointer = DriverCBIDCuda464
+	//
 	// Deprecated: Use DriverCBIDCuda465. CUDA 13.3 renamed CUPTI_DRIVER_TRACE_CBID_cuNVNtextureGetArray; the value is unchanged.
 	DriverCBIDCuNVNtextureGetArray = DriverCBIDCuda465
+	//
 	// Deprecated: Use DriverCBIDCuda469. CUDA 13.3 renamed CUPTI_DRIVER_TRACE_CBID_cuEventCreateFromNVNSync; the value is unchanged.
 	DriverCBIDCuEventCreateFromNVNSync = DriverCBIDCuda469
 )
@@ -8627,16 +8740,22 @@ const (
 	RuntimeCBIDCuda566                                                     RuntimeTraceCBID = 566
 	RuntimeCBIDSize                                                        RuntimeTraceCBID = 567
 	RuntimeCBIDForceInt                                                    RuntimeTraceCBID = 0x7fffffff
+	//
 	// Deprecated: Use RuntimeCBIDCuda531. CUDA 13.4 renamed CUPTI_RUNTIME_TRACE_CBID_cuda531_v13010; the value is unchanged.
 	RuntimeCBIDCuda531V13010 = RuntimeCBIDCuda531
+	//
 	// Deprecated: Use RuntimeCBIDCuda532. CUDA 13.4 renamed CUPTI_RUNTIME_TRACE_CBID_cuda532_v13010; the value is unchanged.
 	RuntimeCBIDCuda532V13010 = RuntimeCBIDCuda532
+	//
 	// Deprecated: Use RuntimeCBIDCuda545. CUDA 13.4 renamed CUPTI_RUNTIME_TRACE_CBID_cuda545_v13010; the value is unchanged.
 	RuntimeCBIDCuda545V13010 = RuntimeCBIDCuda545
+	//
 	// Deprecated: Use RuntimeCBIDCuda546. CUDA 13.4 renamed CUPTI_RUNTIME_TRACE_CBID_cuda546_v13010; the value is unchanged.
 	RuntimeCBIDCuda546V13010 = RuntimeCBIDCuda546
+	//
 	// Deprecated: Use RuntimeCBIDCuda547. CUDA 13.4 renamed CUPTI_RUNTIME_TRACE_CBID_cuda547_v13010; the value is unchanged.
 	RuntimeCBIDCuda547V13010 = RuntimeCBIDCuda547
+	//
 	// Deprecated: Use RuntimeCBIDCuda553. CUDA 13.4 renamed CUPTI_RUNTIME_TRACE_CBID_cuda553_v13020; the value is unchanged.
 	RuntimeCBIDCuda553V13020 = RuntimeCBIDCuda553
 	// CUDA 12 only. The callback ID value is unchanged.

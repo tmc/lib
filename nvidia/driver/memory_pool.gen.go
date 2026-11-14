@@ -239,6 +239,8 @@ func (m MemoryPool) MemAllocFromPoolAsyncBytes(bytesize uint, hStream Stream) (D
 //
 // See also: [Device.DefaultMemPool], [Device.MemPool], [MemGetMemPool], [NewMemoryPool], [MemoryPool.Close], [MemoryPool.MemAllocFromPoolAsync]
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemSetMemPool].
+//
 // Errors:
 //   - [ErrInvalidValue]
 //   - [ErrNotSupported]

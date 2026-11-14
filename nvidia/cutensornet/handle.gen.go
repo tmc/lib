@@ -25,14 +25,14 @@ func (h *Handle) Close() error {
 
 // ContractSlices wraps cutensornetContractSlices.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.NetworkContract] instead.
 func (h Handle) ContractSlices(plan ContractionPlan, rawDataIn *uintptr, rawDataOut uintptr, accumulateOutput int32, workDesc WorkspaceDescriptor, sliceGroup SliceGroup, stream driver.Stream) error {
 	return contractSlices(h, plan, rawDataIn, rawDataOut, accumulateOutput, workDesc, sliceGroup, stream)
 }
 
 // ContractionAutotune wraps cutensornetContractionAutotune.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.NetworkAutotuneContraction] instead.
 func (h Handle) ContractionAutotune(plan ContractionPlan, rawDataIn *uintptr, rawDataOut uintptr, workDesc WorkspaceDescriptor, pref ContractionAutotunePreference, stream driver.Stream) error {
 	return contractionAutotune(h, plan, rawDataIn, rawDataOut, workDesc, pref, stream)
 }
@@ -44,7 +44,7 @@ func (h Handle) ContractionOptimize(networkDesc NetworkDescriptor, optimizerConf
 
 // CreateContractionAutotunePreference wraps cutensornetCreateContractionAutotunePreference.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.CreateNetworkAutotunePreference] instead.
 func (h Handle) CreateContractionAutotunePreference() (ContractionAutotunePreference, error) {
 	return createContractionAutotunePreference(h)
 }
@@ -66,7 +66,7 @@ func (h Handle) CreateContractionOptimizerInfoFromPackedData(networkDesc Network
 
 // CreateContractionPlan wraps cutensornetCreateContractionPlan.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.NetworkPrepareContraction] instead.
 func (h Handle) CreateContractionPlan(networkDesc NetworkDescriptor, optimizerInfo ContractionOptimizerInfo, workDesc WorkspaceDescriptor) (ContractionPlan, error) {
 	return createContractionPlan(h, networkDesc, optimizerInfo, workDesc)
 }
@@ -83,7 +83,7 @@ func (h Handle) CreateNetworkAutotunePreference() (NetworkAutotunePreference, er
 
 // CreateNetworkDescriptor wraps cutensornetCreateNetworkDescriptor.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.CreateNetwork] instead.
 func (h Handle) CreateNetworkDescriptor(numInputs int32, numModesIn *int32, extentsIn []unsafe.Pointer, stridesIn []unsafe.Pointer, modesIn []unsafe.Pointer, qualifiersIn *TensorQualifiers, numModesOut int32, extentsOut *int64, stridesOut *int64, modesOut *int32, dataType DataType, computeType ComputeType) (NetworkDescriptor, error) {
 	return createNetworkDescriptor(h, numInputs, numModesIn, extentsIn, stridesIn, modesIn, qualifiersIn, numModesOut, extentsOut, stridesOut, modesOut, dataType, computeType)
 }
@@ -185,7 +185,7 @@ func (h Handle) OutputTensorDescriptor(networkDesc NetworkDescriptor) (TensorDes
 
 // OutputTensorDetails wraps cutensornetGetOutputTensorDetails.
 //
-// Deprecated: This function is deprecated.
+// Deprecated: Use [Handle.OutputTensorDescriptor] instead.
 func (h Handle) OutputTensorDetails(networkDesc NetworkDescriptor, numModes *int32, dataSize *uint, modeLabels *int32, extents *int64, strides *int64) error {
 	return getOutputTensorDetails(h, networkDesc, numModes, dataSize, modeLabels, extents, strides)
 }

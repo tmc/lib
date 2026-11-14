@@ -1,0 +1,587 @@
+pkg nccl, const Avg = 4
+pkg nccl, const Avg RedOp
+pkg nccl, const Bfloat16 = 9
+pkg nccl, const Bfloat16 DataType
+pkg nccl, const Cft = 1
+pkg nccl, const Cft CftCap
+pkg nccl, const CftMultimem = 2
+pkg nccl, const CftMultimem CftCap
+pkg nccl, const CftNone = 0
+pkg nccl, const CftNone CftCap
+pkg nccl, const CftTeamFlat = 0
+pkg nccl, const CftTeamFlat CftTeamMode
+pkg nccl, const CftTeamHierLsa = 2
+pkg nccl, const CftTeamHierLsa CftTeamMode
+pkg nccl, const CftTeamHierMultimem = 1
+pkg nccl, const CftTeamHierMultimem CftTeamMode
+pkg nccl, const Char = 0
+pkg nccl, const Char DataType
+pkg nccl, const Double = 8
+pkg nccl, const Double DataType
+pkg nccl, const ErrInProgress = 7
+pkg nccl, const ErrInProgress Result
+pkg nccl, const ErrInternalError = 3
+pkg nccl, const ErrInternalError Result
+pkg nccl, const ErrInvalidArgument = 4
+pkg nccl, const ErrInvalidArgument Result
+pkg nccl, const ErrInvalidUsage = 5
+pkg nccl, const ErrInvalidUsage Result
+pkg nccl, const ErrNumResults = 9
+pkg nccl, const ErrNumResults Result
+pkg nccl, const ErrRemoteError = 6
+pkg nccl, const ErrRemoteError Result
+pkg nccl, const ErrSystemError = 2
+pkg nccl, const ErrSystemError Result
+pkg nccl, const ErrTimeout = 8
+pkg nccl, const ErrTimeout Result
+pkg nccl, const ErrUnhandledCudaError = 1
+pkg nccl, const ErrUnhandledCudaError Result
+pkg nccl, const Float = 7
+pkg nccl, const Float DataType
+pkg nccl, const Float16 = 6
+pkg nccl, const Float16 DataType
+pkg nccl, const Float32 = 7
+pkg nccl, const Float32 DataType
+pkg nccl, const Float64 = 8
+pkg nccl, const Float64 DataType
+pkg nccl, const Float8e4m3 = 10
+pkg nccl, const Float8e4m3 DataType
+pkg nccl, const Float8e5m2 = 11
+pkg nccl, const Float8e5m2 DataType
+pkg nccl, const GinConnectionCustomStride = 3
+pkg nccl, const GinConnectionCustomStride GinConnectionType
+pkg nccl, const GinConnectionFull = 1
+pkg nccl, const GinConnectionFull GinConnectionType
+pkg nccl, const GinConnectionNone = 0
+pkg nccl, const GinConnectionNone GinConnectionType
+pkg nccl, const GinConnectionRail = 2
+pkg nccl, const GinConnectionRail GinConnectionType
+pkg nccl, const GinMaxTypes = 6
+pkg nccl, const GinMaxTypes GinType
+pkg nccl, const GinTypeEfaGda = 5
+pkg nccl, const GinTypeEfaGda GinType
+pkg nccl, const GinTypeGdaki = 3
+pkg nccl, const GinTypeGdaki GinType
+pkg nccl, const GinTypeGpi = 4
+pkg nccl, const GinTypeGpi GinType
+pkg nccl, const GinTypeNone = 0
+pkg nccl, const GinTypeNone GinType
+pkg nccl, const GinTypeProxy = 2
+pkg nccl, const GinTypeProxy GinType
+pkg nccl, const Half = 6
+pkg nccl, const Half DataType
+pkg nccl, const HostCftDefault = -2147483648
+pkg nccl, const HostCftDefault HostCftMode
+pkg nccl, const HostCftDisable = 2
+pkg nccl, const HostCftDisable HostCftMode
+pkg nccl, const HostCftEnable = 1
+pkg nccl, const HostCftEnable HostCftMode
+pkg nccl, const HostCftFallback = 3
+pkg nccl, const HostCftFallback HostCftMode
+pkg nccl, const Int = 2
+pkg nccl, const Int DataType
+pkg nccl, const Int32 = 2
+pkg nccl, const Int32 DataType
+pkg nccl, const Int64 = 4
+pkg nccl, const Int64 DataType
+pkg nccl, const Int8 = 0
+pkg nccl, const Int8 DataType
+pkg nccl, const Max = 2
+pkg nccl, const Max RedOp
+pkg nccl, const MaxRedOp = 2147483647
+pkg nccl, const MaxRedOp RedOp
+pkg nccl, const Min = 3
+pkg nccl, const Min RedOp
+pkg nccl, const NumOps = 5
+pkg nccl, const NumOps RedOp
+pkg nccl, const NumTypes = 12
+pkg nccl, const NumTypes DataType
+pkg nccl, const Prod = 1
+pkg nccl, const Prod RedOp
+pkg nccl, const ScalarDevice = 0
+pkg nccl, const ScalarDevice ScalarResidence
+pkg nccl, const ScalarHostImmediate = 1
+pkg nccl, const ScalarHostImmediate ScalarResidence
+pkg nccl, const StatGpuMemPersist = 2
+pkg nccl, const StatGpuMemPersist CommMemStat
+pkg nccl, const StatGpuMemSuspend = 0
+pkg nccl, const StatGpuMemSuspend CommMemStat
+pkg nccl, const StatGpuMemSuspended = 1
+pkg nccl, const StatGpuMemSuspended CommMemStat
+pkg nccl, const StatGpuMemTotal = 3
+pkg nccl, const StatGpuMemTotal CommMemStat
+pkg nccl, const Success = 0
+pkg nccl, const Success Result
+pkg nccl, const Sum = 0
+pkg nccl, const Sum RedOp
+pkg nccl, const Uint32 = 3
+pkg nccl, const Uint32 DataType
+pkg nccl, const Uint64 = 5
+pkg nccl, const Uint64 DataType
+pkg nccl, const Uint8 = 1
+pkg nccl, const Uint8 DataType
+pkg nccl, const WinCollSymmetric = 1
+pkg nccl, const WinCollSymmetric WinFlags
+pkg nccl, const WinDefault = 0
+pkg nccl, const WinDefault WinFlags
+pkg nccl, const WinRequiredAlignment = 4096
+pkg nccl, const WinRequiredAlignment ideal-int
+pkg nccl, const WinStrictOrdering = 2
+pkg nccl, const WinStrictOrdering WinFlags
+pkg nccl, func BindFailures() []BindFailure
+pkg nccl, func CftBarrierCreateRequirement(Team, int32, *CftBarrierHandle, *DevResourceRequirements) error
+pkg nccl, func Close() error
+pkg nccl, func CommInitAll(*Comm, int32, *int32) error
+pkg nccl, func CommInitRank(int32, UniqueId, int32) (Comm, error)
+pkg nccl, func CommInitRankConfig(int32, UniqueId, int32, *Config) (Comm, error)
+pkg nccl, func CommInitRankScalable(int32, int32, int32, *UniqueId, *Config) (Comm, error)
+pkg nccl, func GetUniqueId() (UniqueId, error)
+pkg nccl, func GetVersion() (int32, error)
+pkg nccl, func GroupEnd() error
+pkg nccl, func GroupSimulateEnd(*SimInfo) error
+pkg nccl, func GroupStart() error
+pkg nccl, func Has(string) bool
+pkg nccl, func HasAllGather() bool
+pkg nccl, func HasAllGatherConfig() bool
+pkg nccl, func HasAllReduce() bool
+pkg nccl, func HasAllReduceConfig() bool
+pkg nccl, func HasAlltoAll() bool
+pkg nccl, func HasAlltoAllConfig() bool
+pkg nccl, func HasBroadcast() bool
+pkg nccl, func HasBroadcastConfig() bool
+pkg nccl, func HasCftBarrierCreateRequirement() bool
+pkg nccl, func HasCommAbort() bool
+pkg nccl, func HasCommCount() bool
+pkg nccl, func HasCommCuDevice() bool
+pkg nccl, func HasCommDeregister() bool
+pkg nccl, func HasCommDestroy() bool
+pkg nccl, func HasCommFinalize() bool
+pkg nccl, func HasCommGetAsyncError() bool
+pkg nccl, func HasCommGetUniqueId() bool
+pkg nccl, func HasCommGrow() bool
+pkg nccl, func HasCommInitAll() bool
+pkg nccl, func HasCommInitRank() bool
+pkg nccl, func HasCommInitRankConfig() bool
+pkg nccl, func HasCommInitRankScalable() bool
+pkg nccl, func HasCommMemStats() bool
+pkg nccl, func HasCommQueryProperties() bool
+pkg nccl, func HasCommRegister() bool
+pkg nccl, func HasCommResume() bool
+pkg nccl, func HasCommRevoke() bool
+pkg nccl, func HasCommShrink() bool
+pkg nccl, func HasCommSplit() bool
+pkg nccl, func HasCommSuspend() bool
+pkg nccl, func HasCommUserRank() bool
+pkg nccl, func HasCommWindowDeregister() bool
+pkg nccl, func HasCommWindowRegister() bool
+pkg nccl, func HasDevCommCreate() bool
+pkg nccl, func HasDevCommDestroy() bool
+pkg nccl, func HasGather() bool
+pkg nccl, func HasGatherConfig() bool
+pkg nccl, func HasGetCftDeviceLeInfo() bool
+pkg nccl, func HasGetErrorString() bool
+pkg nccl, func HasGetLastError() bool
+pkg nccl, func HasGetLsaDevicePointer() bool
+pkg nccl, func HasGetLsaMultimemDevicePointer() bool
+pkg nccl, func HasGetMultimemDeviceLeInfo() bool
+pkg nccl, func HasGetMultimemDevicePointer() bool
+pkg nccl, func HasGetPeerDeviceLeInfo() bool
+pkg nccl, func HasGetPeerDevicePointer() bool
+pkg nccl, func HasGetUniqueId() bool
+pkg nccl, func HasGetVersion() bool
+pkg nccl, func HasGinBarrierCreateRequirement() bool
+pkg nccl, func HasGroupEnd() bool
+pkg nccl, func HasGroupSimulateEnd() bool
+pkg nccl, func HasGroupStart() bool
+pkg nccl, func HasLLA2ACalcSlots() bool
+pkg nccl, func HasLLA2ACreateRequirement() bool
+pkg nccl, func HasLsaBarrierCreateRequirement() bool
+pkg nccl, func HasMemAlloc() bool
+pkg nccl, func HasMemFree() bool
+pkg nccl, func HasParamBind() bool
+pkg nccl, func HasParamDumpAll() bool
+pkg nccl, func HasParamGet() bool
+pkg nccl, func HasParamGetAllParameterKeys() bool
+pkg nccl, func HasParamGetI16() bool
+pkg nccl, func HasParamGetI32() bool
+pkg nccl, func HasParamGetI64() bool
+pkg nccl, func HasParamGetI8() bool
+pkg nccl, func HasParamGetParameter() bool
+pkg nccl, func HasParamGetStr() bool
+pkg nccl, func HasParamGetU16() bool
+pkg nccl, func HasParamGetU32() bool
+pkg nccl, func HasParamGetU64() bool
+pkg nccl, func HasParamGetU8() bool
+pkg nccl, func HasPutSignal() bool
+pkg nccl, func HasRecv() bool
+pkg nccl, func HasRedOpCreatePreMulSum() bool
+pkg nccl, func HasRedOpDestroy() bool
+pkg nccl, func HasReduce() bool
+pkg nccl, func HasReduceConfig() bool
+pkg nccl, func HasReduceScatter() bool
+pkg nccl, func HasReduceScatterConfig() bool
+pkg nccl, func HasScatter() bool
+pkg nccl, func HasScatterConfig() bool
+pkg nccl, func HasSend() bool
+pkg nccl, func HasSignal() bool
+pkg nccl, func HasTeamCft() bool
+pkg nccl, func HasTeamCftMultimem() bool
+pkg nccl, func HasTeamLsa() bool
+pkg nccl, func HasTeamRail() bool
+pkg nccl, func HasTeamRankToLsa() bool
+pkg nccl, func HasTeamRankToWorld() bool
+pkg nccl, func HasTeamWorld() bool
+pkg nccl, func HasWaitSignal() bool
+pkg nccl, func HasWinGetUserPtr() bool
+pkg nccl, func InitAll([]int32) ([]Comm, error)
+pkg nccl, func LLA2ACalcSlots(int32, int32) (int32, error)
+pkg nccl, func LLA2ACreateRequirement(int32, int32, *LLA2AHandle, *DevResourceRequirements) error
+pkg nccl, func Load(string) error
+pkg nccl, func Loaded() bool
+pkg nccl, func LsaBarrierCreateRequirement(Team, int32, *LsaBarrierHandle, *DevResourceRequirements) error
+pkg nccl, func MemAlloc(uint) (driver.DevicePtr, error)
+pkg nccl, func MemFree(driver.DevicePtr) error
+pkg nccl, func NewCommProperties() CommProperties
+pkg nccl, func NewConfig() Config
+pkg nccl, func NewDevCommRequirements() DevCommRequirements
+pkg nccl, func NewSimInfo() SimInfo
+pkg nccl, func ParamBind(string) (ParamHandle, error)
+pkg nccl, func ParamDumpAll() error
+pkg nccl, func ParamGetAllParameterKeys() ([]string, error)
+pkg nccl, func ParamGetParameter(string) (string, error)
+pkg nccl, func Path() string
+pkg nccl, method (*CallError) Error() string
+pkg nccl, method (*CallError) Unwrap() error
+pkg nccl, method (*LibraryConflictError) Error() string
+pkg nccl, method (*LibraryError) Error() string
+pkg nccl, method (*LibraryError) Unwrap() []error
+pkg nccl, method (*SymbolError) Error() string
+pkg nccl, method (*SymbolError) Unwrap() error
+pkg nccl, method (CftCap) String() string
+pkg nccl, method (CftTeamMode) String() string
+pkg nccl, method (Comm) Abort() error
+pkg nccl, method (Comm) AllGather(driver.DevicePtr, driver.DevicePtr, uint, DataType, driver.Stream) error
+pkg nccl, method (Comm) AllGatherConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) AllReduce(driver.DevicePtr, driver.DevicePtr, uint, DataType, RedOp, driver.Stream) error
+pkg nccl, method (Comm) AllReduceConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, RedOp, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) AlltoAll(driver.DevicePtr, driver.DevicePtr, uint, DataType, driver.Stream) error
+pkg nccl, method (Comm) AlltoAllConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) AsyncError() (Result, error)
+pkg nccl, method (Comm) Broadcast(driver.DevicePtr, driver.DevicePtr, uint, DataType, int32, driver.Stream) error
+pkg nccl, method (Comm) BroadcastConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, int32, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) Count() (int32, error)
+pkg nccl, method (Comm) CuDevice() (int32, error)
+pkg nccl, method (Comm) Deregister(Registration) error
+pkg nccl, method (Comm) Destroy() error
+pkg nccl, method (Comm) DevCommCreate(*DevCommRequirements, *DevComm) error
+pkg nccl, method (Comm) DevCommDestroy(*DevComm) error
+pkg nccl, method (Comm) Finalize() error
+pkg nccl, method (Comm) Gather(driver.DevicePtr, driver.DevicePtr, uint, DataType, int32, driver.Stream) error
+pkg nccl, method (Comm) GatherConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, int32, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) GinBarrierCreateRequirement(Team, int32, *GinBarrierHandle, *DevResourceRequirements) error
+pkg nccl, method (Comm) Grow(int32, *UniqueId, int32, *Comm, *Config) error
+pkg nccl, method (Comm) LastError() (string, error)
+pkg nccl, method (Comm) MemStats(CommMemStat) (uint64, error)
+pkg nccl, method (Comm) QueryProperties(*CommProperties) error
+pkg nccl, method (Comm) Recv(driver.DevicePtr, uint, DataType, int32, driver.Stream) error
+pkg nccl, method (Comm) RedOpCreatePreMulSum(Buffer, DataType, ScalarResidence) (RedOp, error)
+pkg nccl, method (Comm) RedOpDestroy(RedOp) error
+pkg nccl, method (Comm) Reduce(driver.DevicePtr, driver.DevicePtr, uint, DataType, RedOp, int32, driver.Stream) error
+pkg nccl, method (Comm) ReduceConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, RedOp, int32, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) ReduceScatter(driver.DevicePtr, driver.DevicePtr, uint, DataType, RedOp, driver.Stream) error
+pkg nccl, method (Comm) ReduceScatterConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, RedOp, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) Register(driver.DevicePtr, uint) (Registration, error)
+pkg nccl, method (Comm) Resume() error
+pkg nccl, method (Comm) Revoke(int32) error
+pkg nccl, method (Comm) Scatter(driver.DevicePtr, driver.DevicePtr, uint, DataType, int32, driver.Stream) error
+pkg nccl, method (Comm) ScatterConfig(driver.DevicePtr, driver.DevicePtr, uint, DataType, int32, driver.Stream, *CollConfig) error
+pkg nccl, method (Comm) Send(driver.DevicePtr, uint, DataType, int32, driver.Stream) error
+pkg nccl, method (Comm) Shrink(*int32, int32, *Comm, *Config, int32) error
+pkg nccl, method (Comm) Signal(int32, int32, int32, uint32, driver.Stream) error
+pkg nccl, method (Comm) Split(int32, int32, *Comm, *Config) error
+pkg nccl, method (Comm) Suspend(int32) error
+pkg nccl, method (Comm) TeamCft(CftTeamMode) (Team, error)
+pkg nccl, method (Comm) TeamCftMultimem() (Team, error)
+pkg nccl, method (Comm) TeamLsa() (Team, error)
+pkg nccl, method (Comm) TeamRail() (Team, error)
+pkg nccl, method (Comm) TeamRankToLsa(Team, int32) (int32, error)
+pkg nccl, method (Comm) TeamRankToWorld(Team, int32) (int32, error)
+pkg nccl, method (Comm) TeamWorld() (Team, error)
+pkg nccl, method (Comm) UniqueId() (UniqueId, error)
+pkg nccl, method (Comm) UserRank() (int32, error)
+pkg nccl, method (Comm) WaitSignal(int32, *WaitSignalDesc, driver.Stream) error
+pkg nccl, method (Comm) WinGetUserPtr(Window) (driver.DevicePtr, error)
+pkg nccl, method (Comm) WindowDeregister(Window) error
+pkg nccl, method (Comm) WindowRegister(driver.DevicePtr, uint, *Window, WinFlags) error
+pkg nccl, method (CommMemStat) String() string
+pkg nccl, method (DataType) String() string
+pkg nccl, method (GinConnectionType) String() string
+pkg nccl, method (GinType) String() string
+pkg nccl, method (HostCftMode) String() string
+pkg nccl, method (ParamHandle) Get(unsafe.Pointer, int32, *int32) error
+pkg nccl, method (ParamHandle) I16() (int16, error)
+pkg nccl, method (ParamHandle) I32() (int32, error)
+pkg nccl, method (ParamHandle) I64() (int64, error)
+pkg nccl, method (ParamHandle) I8() (int8, error)
+pkg nccl, method (ParamHandle) Str() (string, error)
+pkg nccl, method (ParamHandle) U16() (uint16, error)
+pkg nccl, method (ParamHandle) U32() (uint32, error)
+pkg nccl, method (ParamHandle) U64() (uint64, error)
+pkg nccl, method (ParamHandle) U8() (uint8, error)
+pkg nccl, method (RedOp) String() string
+pkg nccl, method (Result) Code() int32
+pkg nccl, method (Result) Error() string
+pkg nccl, method (Result) String() string
+pkg nccl, method (ScalarResidence) String() string
+pkg nccl, method (Window) CftDeviceLeInfo(uint, int32, Team) (CftLeId, uint, error)
+pkg nccl, method (Window) LsaDevicePointer(uint, int32) (driver.DevicePtr, error)
+pkg nccl, method (Window) LsaMultimemDevicePointer(uint) (driver.DevicePtr, error)
+pkg nccl, method (Window) MultimemDeviceLeInfo(uint) (CftLeId, uint, error)
+pkg nccl, method (Window) MultimemDevicePointer(uint, MultimemHandle) (driver.DevicePtr, error)
+pkg nccl, method (Window) PeerDeviceLeInfo(uint, int32) (CftLeId, uint, error)
+pkg nccl, method (Window) PeerDevicePointer(uint, int32) (driver.DevicePtr, error)
+pkg nccl, method (Window) PutSignal(driver.DevicePtr, uint, DataType, int32, uint, int32, int32, uint32, Comm, driver.Stream) error
+pkg nccl, type BindFailure struct
+pkg nccl, type BindFailure struct, Err error
+pkg nccl, type BindFailure struct, Symbol string
+pkg nccl, type Buffer uintptr
+pkg nccl, type CPtr uintptr
+pkg nccl, type CString uintptr
+pkg nccl, type CallError struct
+pkg nccl, type CallError struct, Func string
+pkg nccl, type CallError struct, Result Result
+pkg nccl, type CftBarrierHandle struct
+pkg nccl, type CftBarrierHandle struct, BufHandle DevResourceHandle
+pkg nccl, type CftBarrierHandle struct, NBarriers int32
+pkg nccl, type CftCap int32
+pkg nccl, type CftLeId uint32
+pkg nccl, type CftTeamMode int32
+pkg nccl, type CollConfig struct
+pkg nccl, type CollConfig struct, AlgSelection uintptr
+pkg nccl, type CollConfig struct, CTAPolicy int32
+pkg nccl, type CollConfig struct, CgaClusterSize int32
+pkg nccl, type CollConfig struct, Ext uintptr
+pkg nccl, type CollConfig struct, ForceAlgSelection int32
+pkg nccl, type CollConfig struct, Magic uint32
+pkg nccl, type CollConfig struct, MaxCTAs int32
+pkg nccl, type CollConfig struct, MinCTAs int32
+pkg nccl, type CollConfig struct, NvlsCTAs int32
+pkg nccl, type CollConfig struct, Size uint
+pkg nccl, type CollConfig struct, UserProfilerTag uint64
+pkg nccl, type CollConfig struct, Version uint32
+pkg nccl, type Comm uintptr
+pkg nccl, type CommMemStat int32
+pkg nccl, type CommProperties struct
+pkg nccl, type CommProperties struct, CommHash uint64
+pkg nccl, type CommProperties struct, CudaDev int32
+pkg nccl, type CommProperties struct, DevCommRuntimeVersionSize uint
+pkg nccl, type CommProperties struct, DeviceApiSupport bool
+pkg nccl, type CommProperties struct, GinConnectionType GinConnectionType
+pkg nccl, type CommProperties struct, GinMinStride int32
+pkg nccl, type CommProperties struct, GinSupport [64]bool
+pkg nccl, type CommProperties struct, GinType GinType
+pkg nccl, type CommProperties struct, HostRmaSupport bool
+pkg nccl, type CommProperties struct, Magic uint32
+pkg nccl, type CommProperties struct, MultimemSupport bool
+pkg nccl, type CommProperties struct, NLsaTeams int32
+pkg nccl, type CommProperties struct, NRanks int32
+pkg nccl, type CommProperties struct, NvmlDev int32
+pkg nccl, type CommProperties struct, RailedGinType GinType
+pkg nccl, type CommProperties struct, Rank int32
+pkg nccl, type CommProperties struct, Size uint
+pkg nccl, type CommProperties struct, Version uint32
+pkg nccl, type Config struct
+pkg nccl, type Config struct, Blocking int32
+pkg nccl, type Config struct, CTAPolicy int32
+pkg nccl, type Config struct, CgaClusterSize int32
+pkg nccl, type Config struct, CollnetEnable int32
+pkg nccl, type Config struct, CommName CString
+pkg nccl, type Config struct, GraphStreamOrdering int32
+pkg nccl, type Config struct, GraphUsageMode int32
+pkg nccl, type Config struct, HostCftMode int32
+pkg nccl, type Config struct, LaunchOrderImplicit int32
+pkg nccl, type Config struct, Magic uint32
+pkg nccl, type Config struct, MaxCTAs int32
+pkg nccl, type Config struct, MaxP2pPeers int32
+pkg nccl, type Config struct, MinCTAs int32
+pkg nccl, type Config struct, NChannelsPerNetPeer int32
+pkg nccl, type Config struct, NetName CString
+pkg nccl, type Config struct, NumRmaCtx int32
+pkg nccl, type Config struct, NumRmaSig int32
+pkg nccl, type Config struct, NvlinkCentricSched int32
+pkg nccl, type Config struct, NvlsCTAs int32
+pkg nccl, type Config struct, RmaEagerInit int32
+pkg nccl, type Config struct, ShrinkShare int32
+pkg nccl, type Config struct, Size uint
+pkg nccl, type Config struct, SplitShare int32
+pkg nccl, type Config struct, TrafficClass int32
+pkg nccl, type Config struct, Version uint32
+pkg nccl, type ConfigExt struct
+pkg nccl, type ConfigExt struct, Key [2]uint32
+pkg nccl, type ConfigExt struct, Next uintptr
+pkg nccl, type ConfigExt struct, Val [1]uint64
+pkg nccl, type DataType int32
+pkg nccl, type DevComm struct
+pkg nccl, type DevComm struct, AbortFlag CPtr
+pkg nccl, type DevComm struct, BackendIndex uint8
+pkg nccl, type DevComm struct, CftBarrier CftBarrierHandle
+pkg nccl, type DevComm struct, CftMultimemBarrier CftBarrierHandle
+pkg nccl, type DevComm struct, CftMultimemRank int32
+pkg nccl, type DevComm struct, CftMultimemSize int32
+pkg nccl, type DevComm struct, CftMultimemSizeRcp32 uint32
+pkg nccl, type DevComm struct, CftRank int32
+pkg nccl, type DevComm struct, CftSize int32
+pkg nccl, type DevComm struct, GinConnectionCount uint8
+pkg nccl, type DevComm struct, GinConnectionStride int32
+pkg nccl, type DevComm struct, GinConnectionStrideRcp32 uint32
+pkg nccl, type DevComm struct, GinContextCount uint32
+pkg nccl, type DevComm struct, GinContextStride int32
+pkg nccl, type DevComm struct, GinCounterCount int32
+pkg nccl, type DevComm struct, GinHandles [4]CPtr
+pkg nccl, type DevComm struct, GinNetDeviceTypes [4]uint8
+pkg nccl, type DevComm struct, GinSignalCount int32
+pkg nccl, type DevComm struct, GinSignalShadows CPtr
+pkg nccl, type DevComm struct, GinStrongLegacySignals bool
+pkg nccl, type DevComm struct, HybridDenseGinBarrier GinBarrierHandle
+pkg nccl, type DevComm struct, HybridLsaBarrier LsaBarrierHandle
+pkg nccl, type DevComm struct, HybridRailGinBarrier GinBarrierHandle
+pkg nccl, type DevComm struct, LsaBarrier LsaBarrierHandle
+pkg nccl, type DevComm struct, LsaMultimem MultimemHandle
+pkg nccl, type DevComm struct, LsaRank int32
+pkg nccl, type DevComm struct, LsaSize int32
+pkg nccl, type DevComm struct, LsaSizeRcp32 uint32
+pkg nccl, type DevComm struct, Magic uint32
+pkg nccl, type DevComm struct, McLeId CftLeId
+pkg nccl, type DevComm struct, NRanks int32
+pkg nccl, type DevComm struct, NRanksRcp32 uint32
+pkg nccl, type DevComm struct, RailGinBarrier GinBarrierHandle
+pkg nccl, type DevComm struct, Rank int32
+pkg nccl, type DevComm struct, ResourceWindow Window
+pkg nccl, type DevComm struct, ResourceWindowInlined ResourcewindowVidmem
+pkg nccl, type DevComm struct, UcLeId CftLeId
+pkg nccl, type DevComm struct, Version uint32
+pkg nccl, type DevComm struct, WindowTable CPtr
+pkg nccl, type DevComm struct, WorldGinBarrier GinBarrierHandle
+pkg nccl, type DevCommRequirements struct
+pkg nccl, type DevCommRequirements struct, BarrierCount int32
+pkg nccl, type DevCommRequirements struct, CftBarrierCount int32
+pkg nccl, type DevCommRequirements struct, CftCaps int32
+pkg nccl, type DevCommRequirements struct, GinConnectionType GinConnectionType
+pkg nccl, type DevCommRequirements struct, GinContextCount int32
+pkg nccl, type DevCommRequirements struct, GinCounterCount int32
+pkg nccl, type DevCommRequirements struct, GinCustomStride int32
+pkg nccl, type DevCommRequirements struct, GinExclusiveContexts bool
+pkg nccl, type DevCommRequirements struct, GinForceEnable bool
+pkg nccl, type DevCommRequirements struct, GinQueueDepth int32
+pkg nccl, type DevCommRequirements struct, GinSignalCount int32
+pkg nccl, type DevCommRequirements struct, GinStrongSignalsRequired bool
+pkg nccl, type DevCommRequirements struct, GinTrafficClass int32
+pkg nccl, type DevCommRequirements struct, GinType GinType
+pkg nccl, type DevCommRequirements struct, GinVaSignalsRequired bool
+pkg nccl, type DevCommRequirements struct, LsaBarrierCount int32
+pkg nccl, type DevCommRequirements struct, LsaLLA2ABlockCount int32
+pkg nccl, type DevCommRequirements struct, LsaLLA2ASlotCount int32
+pkg nccl, type DevCommRequirements struct, LsaMultimem bool
+pkg nccl, type DevCommRequirements struct, Magic uint32
+pkg nccl, type DevCommRequirements struct, RailGinBarrierCount int32
+pkg nccl, type DevCommRequirements struct, ResourceRequirementsList *DevResourceRequirements
+pkg nccl, type DevCommRequirements struct, Size uint
+pkg nccl, type DevCommRequirements struct, TeamRequirementsList *TeamRequirements
+pkg nccl, type DevCommRequirements struct, UseRuntimeVersion bool
+pkg nccl, type DevCommRequirements struct, Version uint32
+pkg nccl, type DevCommRequirements struct, WorldGinBarrierCount int32
+pkg nccl, type DevCommWindowTable uintptr
+pkg nccl, type DevResourceHandle uint32
+pkg nccl, type DevResourceRequirements struct
+pkg nccl, type DevResourceRequirements struct, BufferAlign uint
+pkg nccl, type DevResourceRequirements struct, BufferSize uint
+pkg nccl, type DevResourceRequirements struct, GinCounterCount int32
+pkg nccl, type DevResourceRequirements struct, GinSignalCount int32
+pkg nccl, type DevResourceRequirements struct, Next *DevResourceRequirements
+pkg nccl, type DevResourceRequirements struct, OutBufferHandle *DevResourceHandle
+pkg nccl, type DevResourceRequirements struct, OutGinCounterStart *GinCounter
+pkg nccl, type DevResourceRequirements struct, OutGinSignalStart *GinSignal
+pkg nccl, type GinBarrierHandle struct
+pkg nccl, type GinBarrierHandle struct, Signal0 GinSignal
+pkg nccl, type GinBarrierHandle struct, Unused DevResourceHandle
+pkg nccl, type GinConnectionType int32
+pkg nccl, type GinCounter uint32
+pkg nccl, type GinRequest struct
+pkg nccl, type GinRequest struct, Opaque [2]uint64
+pkg nccl, type GinSignal uint32
+pkg nccl, type GinType int32
+pkg nccl, type GinWindow uintptr
+pkg nccl, type HostCftMode int32
+pkg nccl, type LLA2AHandle struct
+pkg nccl, type LLA2AHandle struct, BufHandle DevResourceHandle
+pkg nccl, type LLA2AHandle struct, NSlots uint32
+pkg nccl, type LibraryAttempt struct
+pkg nccl, type LibraryAttempt struct, Err error
+pkg nccl, type LibraryAttempt struct, Name string
+pkg nccl, type LibraryConflictError struct
+pkg nccl, type LibraryConflictError struct, Implicit bool
+pkg nccl, type LibraryConflictError struct, Loaded string
+pkg nccl, type LibraryConflictError struct, Requested string
+pkg nccl, type LibraryError struct
+pkg nccl, type LibraryError struct, Attempts []LibraryAttempt
+pkg nccl, type LibraryError struct, Env string
+pkg nccl, type LibraryError struct, Hint string
+pkg nccl, type LibraryError struct, Library string
+pkg nccl, type LibraryError struct, Path string
+pkg nccl, type LsaBarrierHandle struct
+pkg nccl, type LsaBarrierHandle struct, BufHandle DevResourceHandle
+pkg nccl, type LsaBarrierHandle struct, NBarriers int32
+pkg nccl, type MemLocationType int32
+pkg nccl, type MultimemHandle struct
+pkg nccl, type MultimemHandle struct, McBasePtr Buffer
+pkg nccl, type ParamHandle uintptr
+pkg nccl, type RedOp int32
+pkg nccl, type Registration uintptr
+pkg nccl, type ResourcewindowVidmem struct
+pkg nccl, type ResourcewindowVidmem struct, LsaFlatBase uintptr
+pkg nccl, type ResourcewindowVidmem struct, McOffset4K uint32
+pkg nccl, type ResourcewindowVidmem struct, Stride4G uint32
+pkg nccl, type Result int32
+pkg nccl, type ScalarResidence int32
+pkg nccl, type SegmentWindow struct
+pkg nccl, type SegmentWindow struct, GinWins [4]uintptr
+pkg nccl, type SegmentWindow struct, MemType MemLocationType
+pkg nccl, type SegmentWindow struct, SegmentSize uint
+pkg nccl, type SimInfo struct
+pkg nccl, type SimInfo struct, EstimatedTime float32
+pkg nccl, type SimInfo struct, Magic uint32
+pkg nccl, type SimInfo struct, Size uint
+pkg nccl, type SimInfo struct, Version uint32
+pkg nccl, type SymbolError struct
+pkg nccl, type SymbolError struct, Err error
+pkg nccl, type SymbolError struct, Symbol string
+pkg nccl, type Team struct
+pkg nccl, type Team struct, NRanks int32
+pkg nccl, type Team struct, Rank int32
+pkg nccl, type Team struct, Stride int32
+pkg nccl, type TeamRequirements struct
+pkg nccl, type TeamRequirements struct, Multimem bool
+pkg nccl, type TeamRequirements struct, Next *TeamRequirements
+pkg nccl, type TeamRequirements struct, OutMultimemHandle *MultimemHandle
+pkg nccl, type TeamRequirements struct, Team Team
+pkg nccl, type UniqueId struct
+pkg nccl, type UniqueId struct, Internal [128]uint8
+pkg nccl, type WaitSignalDesc struct
+pkg nccl, type WaitSignalDesc struct, Ctx int32
+pkg nccl, type WaitSignalDesc struct, OpCnt int32
+pkg nccl, type WaitSignalDesc struct, Peer int32
+pkg nccl, type WaitSignalDesc struct, SigIdx int32
+pkg nccl, type WinFlags int32
+pkg nccl, type Window uintptr
+pkg nccl, type WindowVidmem struct
+pkg nccl, type WindowVidmem struct, CftFlatRank int32
+pkg nccl, type WindowVidmem struct, GinMultiSegmentWins uintptr
+pkg nccl, type WindowVidmem struct, GinOffset4K uint32
+pkg nccl, type WindowVidmem struct, GinWinsDefaultBackend [4]GinWindow
+pkg nccl, type WindowVidmem struct, LsaFlatBase Buffer
+pkg nccl, type WindowVidmem struct, LsaRank int32
+pkg nccl, type WindowVidmem struct, McOffset4K uint32
+pkg nccl, type WindowVidmem struct, NumSegments int32
+pkg nccl, type WindowVidmem struct, Stride4G uint32
+pkg nccl, type WindowVidmem struct, WinHost Buffer
+pkg nccl, type WindowVidmem struct, WorldRank int32

@@ -1,0 +1,2514 @@
+pkg cudnn, const ActivationClippedRelu = 3
+pkg cudnn, const ActivationClippedRelu ActivationMode
+pkg cudnn, const ActivationElu = 4
+pkg cudnn, const ActivationElu ActivationMode
+pkg cudnn, const ActivationIdentity = 5
+pkg cudnn, const ActivationIdentity ActivationMode
+pkg cudnn, const ActivationRelu = 1
+pkg cudnn, const ActivationRelu ActivationMode
+pkg cudnn, const ActivationSigmoid = 0
+pkg cudnn, const ActivationSigmoid ActivationMode
+pkg cudnn, const ActivationSwish = 6
+pkg cudnn, const ActivationSwish ActivationMode
+pkg cudnn, const ActivationTanh = 2
+pkg cudnn, const ActivationTanh ActivationMode
+pkg cudnn, const AdaLayerNorm = 5
+pkg cudnn, const AdaLayerNorm BackendNormMode
+pkg cudnn, const AttnDisableProjBiases = 0
+pkg cudnn, const AttnDisableProjBiases ideal-int
+pkg cudnn, const AttnEnableProjBiases = 2
+pkg cudnn, const AttnEnableProjBiases ideal-int
+pkg cudnn, const AttnQuerymapAllToOne = 0
+pkg cudnn, const AttnQuerymapAllToOne ideal-int
+pkg cudnn, const AttnQuerymapOneToOne = 1
+pkg cudnn, const AttnQuerymapOneToOne ideal-int
+pkg cudnn, const AttnWkindCount = 8
+pkg cudnn, const AttnWkindCount ideal-int
+pkg cudnn, const AttrConvolutionCompType = 100
+pkg cudnn, const AttrConvolutionCompType BackendAttributeName
+pkg cudnn, const AttrConvolutionConvMode = 101
+pkg cudnn, const AttrConvolutionConvMode BackendAttributeName
+pkg cudnn, const AttrConvolutionDilations = 102
+pkg cudnn, const AttrConvolutionDilations BackendAttributeName
+pkg cudnn, const AttrConvolutionFilterStrides = 103
+pkg cudnn, const AttrConvolutionFilterStrides BackendAttributeName
+pkg cudnn, const AttrConvolutionPostPaddings = 104
+pkg cudnn, const AttrConvolutionPostPaddings BackendAttributeName
+pkg cudnn, const AttrConvolutionPrePaddings = 105
+pkg cudnn, const AttrConvolutionPrePaddings BackendAttributeName
+pkg cudnn, const AttrConvolutionSpatialDims = 106
+pkg cudnn, const AttrConvolutionSpatialDims BackendAttributeName
+pkg cudnn, const AttrDevicepropDeviceId = 2700
+pkg cudnn, const AttrDevicepropDeviceId BackendAttributeName
+pkg cudnn, const AttrDevicepropHandle = 2701
+pkg cudnn, const AttrDevicepropHandle BackendAttributeName
+pkg cudnn, const AttrDevicepropJsonRepresentation = 2702
+pkg cudnn, const AttrDevicepropJsonRepresentation BackendAttributeName
+pkg cudnn, const AttrEngineBehaviorNote = 1305
+pkg cudnn, const AttrEngineBehaviorNote BackendAttributeName
+pkg cudnn, const AttrEngineDeviceprop = 1307
+pkg cudnn, const AttrEngineDeviceprop BackendAttributeName
+pkg cudnn, const AttrEngineDisableClusterCooperative = 1308
+pkg cudnn, const AttrEngineDisableClusterCooperative BackendAttributeName
+pkg cudnn, const AttrEngineGlobalIndex = 1301
+pkg cudnn, const AttrEngineGlobalIndex BackendAttributeName
+pkg cudnn, const AttrEngineKnobInfo = 1302
+pkg cudnn, const AttrEngineKnobInfo BackendAttributeName
+pkg cudnn, const AttrEngineLayoutInfo = 1304
+pkg cudnn, const AttrEngineLayoutInfo BackendAttributeName
+pkg cudnn, const AttrEngineNumericalNote = 1303
+pkg cudnn, const AttrEngineNumericalNote BackendAttributeName
+pkg cudnn, const AttrEngineOperationGraph = 1300
+pkg cudnn, const AttrEngineOperationGraph BackendAttributeName
+pkg cudnn, const AttrEngineSmCountTarget = 1306
+pkg cudnn, const AttrEngineSmCountTarget BackendAttributeName
+pkg cudnn, const AttrEnginecfgEngine = 300
+pkg cudnn, const AttrEnginecfgEngine BackendAttributeName
+pkg cudnn, const AttrEnginecfgIntermediateInfo = 301
+pkg cudnn, const AttrEnginecfgIntermediateInfo BackendAttributeName
+pkg cudnn, const AttrEnginecfgKnobChoices = 302
+pkg cudnn, const AttrEnginecfgKnobChoices BackendAttributeName
+pkg cudnn, const AttrEnginecfgSharedMemoryUsed = 304
+pkg cudnn, const AttrEnginecfgSharedMemoryUsed BackendAttributeName
+pkg cudnn, const AttrEnginecfgWorkspaceSize = 303
+pkg cudnn, const AttrEnginecfgWorkspaceSize BackendAttributeName
+pkg cudnn, const AttrEngineheurDeviceprop = 204
+pkg cudnn, const AttrEngineheurDeviceprop BackendAttributeName
+pkg cudnn, const AttrEngineheurMode = 200
+pkg cudnn, const AttrEngineheurMode BackendAttributeName
+pkg cudnn, const AttrEngineheurOperationGraph = 201
+pkg cudnn, const AttrEngineheurOperationGraph BackendAttributeName
+pkg cudnn, const AttrEngineheurResults = 202
+pkg cudnn, const AttrEngineheurResults BackendAttributeName
+pkg cudnn, const AttrEngineheurSmCountTarget = 203
+pkg cudnn, const AttrEngineheurSmCountTarget BackendAttributeName
+pkg cudnn, const AttrExecutionPlanComputedIntermediateUids = 403
+pkg cudnn, const AttrExecutionPlanComputedIntermediateUids BackendAttributeName
+pkg cudnn, const AttrExecutionPlanDeviceprop = 407
+pkg cudnn, const AttrExecutionPlanDeviceprop BackendAttributeName
+pkg cudnn, const AttrExecutionPlanEngineConfig = 401
+pkg cudnn, const AttrExecutionPlanEngineConfig BackendAttributeName
+pkg cudnn, const AttrExecutionPlanHandle = 400
+pkg cudnn, const AttrExecutionPlanHandle BackendAttributeName
+pkg cudnn, const AttrExecutionPlanJsonRepresentation = 405
+pkg cudnn, const AttrExecutionPlanJsonRepresentation BackendAttributeName
+pkg cudnn, const AttrExecutionPlanKernelCache = 406
+pkg cudnn, const AttrExecutionPlanKernelCache BackendAttributeName
+pkg cudnn, const AttrExecutionPlanRunOnlyIntermediateUids = 404
+pkg cudnn, const AttrExecutionPlanRunOnlyIntermediateUids BackendAttributeName
+pkg cudnn, const AttrExecutionPlanWorkspaceSize = 402
+pkg cudnn, const AttrExecutionPlanWorkspaceSize BackendAttributeName
+pkg cudnn, const AttrIntermediateInfoDependentAttributes = 503
+pkg cudnn, const AttrIntermediateInfoDependentAttributes BackendAttributeName
+pkg cudnn, const AttrIntermediateInfoDependentDataUids = 502
+pkg cudnn, const AttrIntermediateInfoDependentDataUids BackendAttributeName
+pkg cudnn, const AttrIntermediateInfoSize = 501
+pkg cudnn, const AttrIntermediateInfoSize BackendAttributeName
+pkg cudnn, const AttrIntermediateInfoUniqueId = 500
+pkg cudnn, const AttrIntermediateInfoUniqueId BackendAttributeName
+pkg cudnn, const AttrKernelCacheIsEnginecfgKernelCached = 2401
+pkg cudnn, const AttrKernelCacheIsEnginecfgKernelCached BackendAttributeName
+pkg cudnn, const AttrKernelCacheJsonRepresentation = 2402
+pkg cudnn, const AttrKernelCacheJsonRepresentation BackendAttributeName
+pkg cudnn, const AttrKernelCacheOperationGraph = 2400
+pkg cudnn, const AttrKernelCacheOperationGraph BackendAttributeName
+pkg cudnn, const AttrKnobChoiceKnobType = 600
+pkg cudnn, const AttrKnobChoiceKnobType BackendAttributeName
+pkg cudnn, const AttrKnobChoiceKnobValue = 601
+pkg cudnn, const AttrKnobChoiceKnobValue BackendAttributeName
+pkg cudnn, const AttrKnobInfoMaximumValue = 1201
+pkg cudnn, const AttrKnobInfoMaximumValue BackendAttributeName
+pkg cudnn, const AttrKnobInfoMinimumValue = 1202
+pkg cudnn, const AttrKnobInfoMinimumValue BackendAttributeName
+pkg cudnn, const AttrKnobInfoStride = 1203
+pkg cudnn, const AttrKnobInfoStride BackendAttributeName
+pkg cudnn, const AttrKnobInfoType = 1200
+pkg cudnn, const AttrKnobInfoType BackendAttributeName
+pkg cudnn, const AttrLayoutInfoTensorUid = 1100
+pkg cudnn, const AttrLayoutInfoTensorUid BackendAttributeName
+pkg cudnn, const AttrLayoutInfoTypes = 1101
+pkg cudnn, const AttrLayoutInfoTypes BackendAttributeName
+pkg cudnn, const AttrMatmulCompType = 1500
+pkg cudnn, const AttrMatmulCompType BackendAttributeName
+pkg cudnn, const AttrMatmulPaddingValue = 1503
+pkg cudnn, const AttrMatmulPaddingValue BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleDequantizeBlockSize = 2604
+pkg cudnn, const AttrOperationBlockScaleDequantizeBlockSize BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleDequantizeMathPrec = 2603
+pkg cudnn, const AttrOperationBlockScaleDequantizeMathPrec BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleDequantizeNegScale = 2605
+pkg cudnn, const AttrOperationBlockScaleDequantizeNegScale BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleDequantizeScaleDesc = 2601
+pkg cudnn, const AttrOperationBlockScaleDequantizeScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleDequantizeXdesc = 2600
+pkg cudnn, const AttrOperationBlockScaleDequantizeXdesc BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleDequantizeYdesc = 2602
+pkg cudnn, const AttrOperationBlockScaleDequantizeYdesc BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleQuantizeBlockSize = 2504
+pkg cudnn, const AttrOperationBlockScaleQuantizeBlockSize BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleQuantizeMathPrec = 2503
+pkg cudnn, const AttrOperationBlockScaleQuantizeMathPrec BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleQuantizeScaleDesc = 2502
+pkg cudnn, const AttrOperationBlockScaleQuantizeScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleQuantizeXdesc = 2500
+pkg cudnn, const AttrOperationBlockScaleQuantizeXdesc BackendAttributeName
+pkg cudnn, const AttrOperationBlockScaleQuantizeYdesc = 2501
+pkg cudnn, const AttrOperationBlockScaleQuantizeYdesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsBnScaleDesc = 1623
+pkg cudnn, const AttrOperationBnBwdWeightsBnScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsDbnBiasDesc = 1627
+pkg cudnn, const AttrOperationBnBwdWeightsDbnBiasDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsDbnScaleDesc = 1626
+pkg cudnn, const AttrOperationBnBwdWeightsDbnScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsDyDesc = 1625
+pkg cudnn, const AttrOperationBnBwdWeightsDyDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsEqBias = 1630
+pkg cudnn, const AttrOperationBnBwdWeightsEqBias BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsEqDyScaleDesc = 1628
+pkg cudnn, const AttrOperationBnBwdWeightsEqDyScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsEqXScaleDesc = 1629
+pkg cudnn, const AttrOperationBnBwdWeightsEqXScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsInvstdDesc = 1622
+pkg cudnn, const AttrOperationBnBwdWeightsInvstdDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsMathPrec = 1620
+pkg cudnn, const AttrOperationBnBwdWeightsMathPrec BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsMeanDesc = 1621
+pkg cudnn, const AttrOperationBnBwdWeightsMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnBwdWeightsXDesc = 1624
+pkg cudnn, const AttrOperationBnBwdWeightsXDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeAccumCountDesc = 794
+pkg cudnn, const AttrOperationBnFinalizeAccumCountDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeBiasDesc = 785
+pkg cudnn, const AttrOperationBnFinalizeBiasDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeEpsilonDesc = 795
+pkg cudnn, const AttrOperationBnFinalizeEpsilonDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeEqBiasDesc = 793
+pkg cudnn, const AttrOperationBnFinalizeEqBiasDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeEqScaleDesc = 792
+pkg cudnn, const AttrOperationBnFinalizeEqScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeExpAverateFactorDesc = 796
+pkg cudnn, const AttrOperationBnFinalizeExpAverateFactorDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeMathPrec = 781
+pkg cudnn, const AttrOperationBnFinalizeMathPrec BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizePrevRunningMeanDesc = 786
+pkg cudnn, const AttrOperationBnFinalizePrevRunningMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizePrevRunningVarDesc = 787
+pkg cudnn, const AttrOperationBnFinalizePrevRunningVarDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeSavedInvStdDesc = 791
+pkg cudnn, const AttrOperationBnFinalizeSavedInvStdDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeSavedMeanDesc = 790
+pkg cudnn, const AttrOperationBnFinalizeSavedMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeScaleDesc = 784
+pkg cudnn, const AttrOperationBnFinalizeScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeStatsMode = 780
+pkg cudnn, const AttrOperationBnFinalizeStatsMode BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeUpdatedRunningMeanDesc = 788
+pkg cudnn, const AttrOperationBnFinalizeUpdatedRunningMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeUpdatedRunningVarDesc = 789
+pkg cudnn, const AttrOperationBnFinalizeUpdatedRunningVarDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeYSqSumDesc = 783
+pkg cudnn, const AttrOperationBnFinalizeYSqSumDesc BackendAttributeName
+pkg cudnn, const AttrOperationBnFinalizeYSumDesc = 782
+pkg cudnn, const AttrOperationBnFinalizeYSumDesc BackendAttributeName
+pkg cudnn, const AttrOperationConcatAxis = 1800
+pkg cudnn, const AttrOperationConcatAxis BackendAttributeName
+pkg cudnn, const AttrOperationConcatInplaceIndex = 1802
+pkg cudnn, const AttrOperationConcatInplaceIndex BackendAttributeName
+pkg cudnn, const AttrOperationConcatInputDescs = 1801
+pkg cudnn, const AttrOperationConcatInputDescs BackendAttributeName
+pkg cudnn, const AttrOperationConcatOutputDesc = 1803
+pkg cudnn, const AttrOperationConcatOutputDesc BackendAttributeName
+pkg cudnn, const AttrOperationContractBandMatrixAxis = 2274
+pkg cudnn, const AttrOperationContractBandMatrixAxis BackendAttributeName
+pkg cudnn, const AttrOperationContractBandMatrixLowerBandwidth = 2272
+pkg cudnn, const AttrOperationContractBandMatrixLowerBandwidth BackendAttributeName
+pkg cudnn, const AttrOperationContractBandMatrixPadValue = 2275
+pkg cudnn, const AttrOperationContractBandMatrixPadValue BackendAttributeName
+pkg cudnn, const AttrOperationContractBandMatrixUpperBandwidth = 2273
+pkg cudnn, const AttrOperationContractBandMatrixUpperBandwidth BackendAttributeName
+pkg cudnn, const AttrOperationContractBandMatrixXdesc = 2270
+pkg cudnn, const AttrOperationContractBandMatrixXdesc BackendAttributeName
+pkg cudnn, const AttrOperationContractBandMatrixYdesc = 2271
+pkg cudnn, const AttrOperationContractBandMatrixYdesc BackendAttributeName
+pkg cudnn, const AttrOperationContractBandMaxTokenValue = 2276
+pkg cudnn, const AttrOperationContractBandMaxTokenValue BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdDataAlpha = 706
+pkg cudnn, const AttrOperationConvolutionBwdDataAlpha BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdDataBeta = 707
+pkg cudnn, const AttrOperationConvolutionBwdDataBeta BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdDataConvDesc = 708
+pkg cudnn, const AttrOperationConvolutionBwdDataConvDesc BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdDataDx = 710
+pkg cudnn, const AttrOperationConvolutionBwdDataDx BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdDataDy = 711
+pkg cudnn, const AttrOperationConvolutionBwdDataDy BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdDataW = 709
+pkg cudnn, const AttrOperationConvolutionBwdDataW BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdFilterAlpha = 712
+pkg cudnn, const AttrOperationConvolutionBwdFilterAlpha BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdFilterBeta = 713
+pkg cudnn, const AttrOperationConvolutionBwdFilterBeta BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdFilterConvDesc = 714
+pkg cudnn, const AttrOperationConvolutionBwdFilterConvDesc BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdFilterDw = 715
+pkg cudnn, const AttrOperationConvolutionBwdFilterDw BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdFilterDy = 717
+pkg cudnn, const AttrOperationConvolutionBwdFilterDy BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionBwdFilterX = 716
+pkg cudnn, const AttrOperationConvolutionBwdFilterX BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionForwardAlpha = 700
+pkg cudnn, const AttrOperationConvolutionForwardAlpha BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionForwardBeta = 701
+pkg cudnn, const AttrOperationConvolutionForwardBeta BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionForwardConvDesc = 702
+pkg cudnn, const AttrOperationConvolutionForwardConvDesc BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionForwardW = 703
+pkg cudnn, const AttrOperationConvolutionForwardW BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionForwardX = 704
+pkg cudnn, const AttrOperationConvolutionForwardX BackendAttributeName
+pkg cudnn, const AttrOperationConvolutionForwardY = 705
+pkg cudnn, const AttrOperationConvolutionForwardY BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskBdesc = 3005
+pkg cudnn, const AttrOperationDiagonalBandMaskBdesc BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskComparisonMode = 3007
+pkg cudnn, const AttrOperationDiagonalBandMaskComparisonMode BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskLeftBoundDesc = 3003
+pkg cudnn, const AttrOperationDiagonalBandMaskLeftBoundDesc BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskSeqLenKvdesc = 3001
+pkg cudnn, const AttrOperationDiagonalBandMaskSeqLenKvdesc BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskSeqLenQdesc = 3002
+pkg cudnn, const AttrOperationDiagonalBandMaskSeqLenQdesc BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskShiftRightBoundDesc = 3004
+pkg cudnn, const AttrOperationDiagonalBandMaskShiftRightBoundDesc BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskXdesc = 3000
+pkg cudnn, const AttrOperationDiagonalBandMaskXdesc BackendAttributeName
+pkg cudnn, const AttrOperationDiagonalBandMaskYdesc = 3006
+pkg cudnn, const AttrOperationDiagonalBandMaskYdesc BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixAxis = 2254
+pkg cudnn, const AttrOperationExpandBandMatrixAxis BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixKvTokenOffsetDesc = 2256
+pkg cudnn, const AttrOperationExpandBandMatrixKvTokenOffsetDesc BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixLowerBandwidth = 2252
+pkg cudnn, const AttrOperationExpandBandMatrixLowerBandwidth BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixPadValue = 2255
+pkg cudnn, const AttrOperationExpandBandMatrixPadValue BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixSpeculativeMaskDesc = 2257
+pkg cudnn, const AttrOperationExpandBandMatrixSpeculativeMaskDesc BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixUpperBandwidth = 2253
+pkg cudnn, const AttrOperationExpandBandMatrixUpperBandwidth BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixXdesc = 2250
+pkg cudnn, const AttrOperationExpandBandMatrixXdesc BackendAttributeName
+pkg cudnn, const AttrOperationExpandBandMatrixYdesc = 2251
+pkg cudnn, const AttrOperationExpandBandMatrixYdesc BackendAttributeName
+pkg cudnn, const AttrOperationGenstatsMathPrec = 771
+pkg cudnn, const AttrOperationGenstatsMathPrec BackendAttributeName
+pkg cudnn, const AttrOperationGenstatsMode = 770
+pkg cudnn, const AttrOperationGenstatsMode BackendAttributeName
+pkg cudnn, const AttrOperationGenstatsSqsumdesc = 774
+pkg cudnn, const AttrOperationGenstatsSqsumdesc BackendAttributeName
+pkg cudnn, const AttrOperationGenstatsSumdesc = 773
+pkg cudnn, const AttrOperationGenstatsSumdesc BackendAttributeName
+pkg cudnn, const AttrOperationGenstatsXdesc = 772
+pkg cudnn, const AttrOperationGenstatsXdesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulAdesc = 1520
+pkg cudnn, const AttrOperationMatmulAdesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulBdesc = 1521
+pkg cudnn, const AttrOperationMatmulBdesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulCdesc = 1522
+pkg cudnn, const AttrOperationMatmulCdesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulDesc = 1523
+pkg cudnn, const AttrOperationMatmulDesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulGemmKOverrideDesc = 1527
+pkg cudnn, const AttrOperationMatmulGemmKOverrideDesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulGemmMOverrideDesc = 1525
+pkg cudnn, const AttrOperationMatmulGemmMOverrideDesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulGemmNOverrideDesc = 1526
+pkg cudnn, const AttrOperationMatmulGemmNOverrideDesc BackendAttributeName
+pkg cudnn, const AttrOperationMatmulIrregularlyStridedBatchCount = 1524
+pkg cudnn, const AttrOperationMatmulIrregularlyStridedBatchCount BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulFirstTokenOffsetDesc = 2904
+pkg cudnn, const AttrOperationMoeGroupedMatmulFirstTokenOffsetDesc BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulMathPrec = 2901
+pkg cudnn, const AttrOperationMoeGroupedMatmulMathPrec BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulMode = 2900
+pkg cudnn, const AttrOperationMoeGroupedMatmulMode BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulOutputDesc = 2905
+pkg cudnn, const AttrOperationMoeGroupedMatmulOutputDesc BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulTokenDesc = 2902
+pkg cudnn, const AttrOperationMoeGroupedMatmulTokenDesc BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulTokenIndexDesc = 2906
+pkg cudnn, const AttrOperationMoeGroupedMatmulTokenIndexDesc BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulTokenKsDesc = 2907
+pkg cudnn, const AttrOperationMoeGroupedMatmulTokenKsDesc BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulTopK = 2908
+pkg cudnn, const AttrOperationMoeGroupedMatmulTopK BackendAttributeName
+pkg cudnn, const AttrOperationMoeGroupedMatmulWeightDesc = 2903
+pkg cudnn, const AttrOperationMoeGroupedMatmulWeightDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdDbiasDesc = 2108
+pkg cudnn, const AttrOperationNormBwdDbiasDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdDscaleDesc = 2107
+pkg cudnn, const AttrOperationNormBwdDscaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdDxdesc = 2109
+pkg cudnn, const AttrOperationNormBwdDxdesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdDydesc = 2104
+pkg cudnn, const AttrOperationNormBwdDydesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdEpsilonDesc = 2106
+pkg cudnn, const AttrOperationNormBwdEpsilonDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdInvVarianceDesc = 2103
+pkg cudnn, const AttrOperationNormBwdInvVarianceDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdMeanDesc = 2102
+pkg cudnn, const AttrOperationNormBwdMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdMode = 2100
+pkg cudnn, const AttrOperationNormBwdMode BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdPeerStatDescs = 2110
+pkg cudnn, const AttrOperationNormBwdPeerStatDescs BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdScaleDesc = 2105
+pkg cudnn, const AttrOperationNormBwdScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormBwdXdesc = 2101
+pkg cudnn, const AttrOperationNormBwdXdesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdBiasDesc = 2006
+pkg cudnn, const AttrOperationNormFwdBiasDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdEpsilonDesc = 2007
+pkg cudnn, const AttrOperationNormFwdEpsilonDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdExpAvgFactorDesc = 2008
+pkg cudnn, const AttrOperationNormFwdExpAvgFactorDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdInputRunningMeanDesc = 2009
+pkg cudnn, const AttrOperationNormFwdInputRunningMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdInputRunningVarDesc = 2010
+pkg cudnn, const AttrOperationNormFwdInputRunningVarDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdInvVarianceDesc = 2004
+pkg cudnn, const AttrOperationNormFwdInvVarianceDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdMeanDesc = 2003
+pkg cudnn, const AttrOperationNormFwdMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdMode = 2000
+pkg cudnn, const AttrOperationNormFwdMode BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdOutputRunningMeanDesc = 2011
+pkg cudnn, const AttrOperationNormFwdOutputRunningMeanDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdOutputRunningVarDesc = 2012
+pkg cudnn, const AttrOperationNormFwdOutputRunningVarDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdPeerStatDescs = 2014
+pkg cudnn, const AttrOperationNormFwdPeerStatDescs BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdPhase = 2001
+pkg cudnn, const AttrOperationNormFwdPhase BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdScaleDesc = 2005
+pkg cudnn, const AttrOperationNormFwdScaleDesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdXdesc = 2002
+pkg cudnn, const AttrOperationNormFwdXdesc BackendAttributeName
+pkg cudnn, const AttrOperationNormFwdYdesc = 2013
+pkg cudnn, const AttrOperationNormFwdYdesc BackendAttributeName
+pkg cudnn, const AttrOperationPagedCacheLoadContainerDesc = 1950
+pkg cudnn, const AttrOperationPagedCacheLoadContainerDesc BackendAttributeName
+pkg cudnn, const AttrOperationPagedCacheLoadPageTableDesc = 1953
+pkg cudnn, const AttrOperationPagedCacheLoadPageTableDesc BackendAttributeName
+pkg cudnn, const AttrOperationPagedCacheLoadSequenceDesc = 1952
+pkg cudnn, const AttrOperationPagedCacheLoadSequenceDesc BackendAttributeName
+pkg cudnn, const AttrOperationPagedCacheLoadYdesc = 1951
+pkg cudnn, const AttrOperationPagedCacheLoadYdesc BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseAlpha1 = 754
+pkg cudnn, const AttrOperationPointwiseAlpha1 BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseAlpha2 = 755
+pkg cudnn, const AttrOperationPointwiseAlpha2 BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseBdesc = 752
+pkg cudnn, const AttrOperationPointwiseBdesc BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseDxdesc = 756
+pkg cudnn, const AttrOperationPointwiseDxdesc BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseDydesc = 757
+pkg cudnn, const AttrOperationPointwiseDydesc BackendAttributeName
+pkg cudnn, const AttrOperationPointwisePwDescriptor = 750
+pkg cudnn, const AttrOperationPointwisePwDescriptor BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseTdesc = 758
+pkg cudnn, const AttrOperationPointwiseTdesc BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseXdesc = 751
+pkg cudnn, const AttrOperationPointwiseXdesc BackendAttributeName
+pkg cudnn, const AttrOperationPointwiseYdesc = 753
+pkg cudnn, const AttrOperationPointwiseYdesc BackendAttributeName
+pkg cudnn, const AttrOperationReductionDesc = 1612
+pkg cudnn, const AttrOperationReductionDesc BackendAttributeName
+pkg cudnn, const AttrOperationReductionXdesc = 1610
+pkg cudnn, const AttrOperationReductionXdesc BackendAttributeName
+pkg cudnn, const AttrOperationReductionYdesc = 1611
+pkg cudnn, const AttrOperationReductionYdesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdAlpha = 1723
+pkg cudnn, const AttrOperationResampleBwdAlpha BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdBeta = 1724
+pkg cudnn, const AttrOperationResampleBwdBeta BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdDesc = 1725
+pkg cudnn, const AttrOperationResampleBwdDesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdDxdesc = 1720
+pkg cudnn, const AttrOperationResampleBwdDxdesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdDydesc = 1721
+pkg cudnn, const AttrOperationResampleBwdDydesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdIdxdesc = 1722
+pkg cudnn, const AttrOperationResampleBwdIdxdesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdXdesc = 1726
+pkg cudnn, const AttrOperationResampleBwdXdesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleBwdYdesc = 1727
+pkg cudnn, const AttrOperationResampleBwdYdesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleFwdAlpha = 1713
+pkg cudnn, const AttrOperationResampleFwdAlpha BackendAttributeName
+pkg cudnn, const AttrOperationResampleFwdBeta = 1714
+pkg cudnn, const AttrOperationResampleFwdBeta BackendAttributeName
+pkg cudnn, const AttrOperationResampleFwdDesc = 1716
+pkg cudnn, const AttrOperationResampleFwdDesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleFwdIdxdesc = 1712
+pkg cudnn, const AttrOperationResampleFwdIdxdesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleFwdXdesc = 1710
+pkg cudnn, const AttrOperationResampleFwdXdesc BackendAttributeName
+pkg cudnn, const AttrOperationResampleFwdYdesc = 1711
+pkg cudnn, const AttrOperationResampleFwdYdesc BackendAttributeName
+pkg cudnn, const AttrOperationReshapeXdesc = 2200
+pkg cudnn, const AttrOperationReshapeXdesc BackendAttributeName
+pkg cudnn, const AttrOperationReshapeYdesc = 2201
+pkg cudnn, const AttrOperationReshapeYdesc BackendAttributeName
+pkg cudnn, const AttrOperationRngDesc = 2312
+pkg cudnn, const AttrOperationRngDesc BackendAttributeName
+pkg cudnn, const AttrOperationRngOffsetDesc = 2313
+pkg cudnn, const AttrOperationRngOffsetDesc BackendAttributeName
+pkg cudnn, const AttrOperationRngSeed = 2311
+pkg cudnn, const AttrOperationRngSeed BackendAttributeName
+pkg cudnn, const AttrOperationRngYdesc = 2310
+pkg cudnn, const AttrOperationRngYdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdDkdesc = 2860
+pkg cudnn, const AttrOperationSdpaBwdDkdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdDoddesc = 2862
+pkg cudnn, const AttrOperationSdpaBwdDoddesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdDqdesc = 2859
+pkg cudnn, const AttrOperationSdpaBwdDqdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdDvdesc = 2861
+pkg cudnn, const AttrOperationSdpaBwdDvdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdKdesc = 2852
+pkg cudnn, const AttrOperationSdpaBwdKdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdOdesc = 2854
+pkg cudnn, const AttrOperationSdpaBwdOdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdQdesc = 2851
+pkg cudnn, const AttrOperationSdpaBwdQdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdScaledesc = 2856
+pkg cudnn, const AttrOperationSdpaBwdScaledesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdSeqLenKvdesc = 2858
+pkg cudnn, const AttrOperationSdpaBwdSeqLenKvdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdSeqLenQdesc = 2857
+pkg cudnn, const AttrOperationSdpaBwdSeqLenQdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdStatsdesc = 2855
+pkg cudnn, const AttrOperationSdpaBwdStatsdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaBwdVdesc = 2853
+pkg cudnn, const AttrOperationSdpaBwdVdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdBlockMaskDesc = 2806
+pkg cudnn, const AttrOperationSdpaFwdBlockMaskDesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdKdesc = 2801
+pkg cudnn, const AttrOperationSdpaFwdKdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdOdesc = 2803
+pkg cudnn, const AttrOperationSdpaFwdOdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdPageTableKdesc = 2807
+pkg cudnn, const AttrOperationSdpaFwdPageTableKdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdPageTableVdesc = 2808
+pkg cudnn, const AttrOperationSdpaFwdPageTableVdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdQdesc = 2800
+pkg cudnn, const AttrOperationSdpaFwdQdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdScaledesc = 2805
+pkg cudnn, const AttrOperationSdpaFwdScaledesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdSeqLenKvdesc = 2810
+pkg cudnn, const AttrOperationSdpaFwdSeqLenKvdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdSeqLenQdesc = 2809
+pkg cudnn, const AttrOperationSdpaFwdSeqLenQdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdStatsdesc = 2804
+pkg cudnn, const AttrOperationSdpaFwdStatsdesc BackendAttributeName
+pkg cudnn, const AttrOperationSdpaFwdVdesc = 2802
+pkg cudnn, const AttrOperationSdpaFwdVdesc BackendAttributeName
+pkg cudnn, const AttrOperationSignalFlagdesc = 1901
+pkg cudnn, const AttrOperationSignalFlagdesc BackendAttributeName
+pkg cudnn, const AttrOperationSignalMode = 1900
+pkg cudnn, const AttrOperationSignalMode BackendAttributeName
+pkg cudnn, const AttrOperationSignalValue = 1902
+pkg cudnn, const AttrOperationSignalValue BackendAttributeName
+pkg cudnn, const AttrOperationSignalXdesc = 1903
+pkg cudnn, const AttrOperationSignalXdesc BackendAttributeName
+pkg cudnn, const AttrOperationSignalYdesc = 1904
+pkg cudnn, const AttrOperationSignalYdesc BackendAttributeName
+pkg cudnn, const AttrOperationSoftmaxMaxDesc = 3103
+pkg cudnn, const AttrOperationSoftmaxMaxDesc BackendAttributeName
+pkg cudnn, const AttrOperationSoftmaxSinkDesc = 3105
+pkg cudnn, const AttrOperationSoftmaxSinkDesc BackendAttributeName
+pkg cudnn, const AttrOperationSoftmaxStatsDesc = 3102
+pkg cudnn, const AttrOperationSoftmaxStatsDesc BackendAttributeName
+pkg cudnn, const AttrOperationSoftmaxSumExpDesc = 3104
+pkg cudnn, const AttrOperationSoftmaxSumExpDesc BackendAttributeName
+pkg cudnn, const AttrOperationSoftmaxXdesc = 3100
+pkg cudnn, const AttrOperationSoftmaxXdesc BackendAttributeName
+pkg cudnn, const AttrOperationSoftmaxYdesc = 3101
+pkg cudnn, const AttrOperationSoftmaxYdesc BackendAttributeName
+pkg cudnn, const AttrOperationgraphEngineGlobalCount = 802
+pkg cudnn, const AttrOperationgraphEngineGlobalCount BackendAttributeName
+pkg cudnn, const AttrOperationgraphHandle = 800
+pkg cudnn, const AttrOperationgraphHandle BackendAttributeName
+pkg cudnn, const AttrOperationgraphIsDynamicShapeEnabled = 803
+pkg cudnn, const AttrOperationgraphIsDynamicShapeEnabled BackendAttributeName
+pkg cudnn, const AttrOperationgraphIsSameTopology = 804
+pkg cudnn, const AttrOperationgraphIsSameTopology BackendAttributeName
+pkg cudnn, const AttrOperationgraphOps = 801
+pkg cudnn, const AttrOperationgraphOps BackendAttributeName
+pkg cudnn, const AttrPointwiseAxis = 9
+pkg cudnn, const AttrPointwiseAxis BackendAttributeName
+pkg cudnn, const AttrPointwiseEluAlpha = 6
+pkg cudnn, const AttrPointwiseEluAlpha BackendAttributeName
+pkg cudnn, const AttrPointwiseMathPrec = 1
+pkg cudnn, const AttrPointwiseMathPrec BackendAttributeName
+pkg cudnn, const AttrPointwiseMode = 0
+pkg cudnn, const AttrPointwiseMode BackendAttributeName
+pkg cudnn, const AttrPointwiseNanPropagation = 2
+pkg cudnn, const AttrPointwiseNanPropagation BackendAttributeName
+pkg cudnn, const AttrPointwiseReluLowerClip = 3
+pkg cudnn, const AttrPointwiseReluLowerClip BackendAttributeName
+pkg cudnn, const AttrPointwiseReluLowerClipSlope = 5
+pkg cudnn, const AttrPointwiseReluLowerClipSlope BackendAttributeName
+pkg cudnn, const AttrPointwiseReluUpperClip = 4
+pkg cudnn, const AttrPointwiseReluUpperClip BackendAttributeName
+pkg cudnn, const AttrPointwiseSoftplusBeta = 7
+pkg cudnn, const AttrPointwiseSoftplusBeta BackendAttributeName
+pkg cudnn, const AttrPointwiseSwishBeta = 8
+pkg cudnn, const AttrPointwiseSwishBeta BackendAttributeName
+pkg cudnn, const AttrReductionCompType = 1601
+pkg cudnn, const AttrReductionCompType BackendAttributeName
+pkg cudnn, const AttrReductionIsDeterministic = 1602
+pkg cudnn, const AttrReductionIsDeterministic BackendAttributeName
+pkg cudnn, const AttrReductionOperator = 1600
+pkg cudnn, const AttrReductionOperator BackendAttributeName
+pkg cudnn, const AttrResampleCompType = 1701
+pkg cudnn, const AttrResampleCompType BackendAttributeName
+pkg cudnn, const AttrResampleMode = 1700
+pkg cudnn, const AttrResampleMode BackendAttributeName
+pkg cudnn, const AttrResampleNanPropagation = 1707
+pkg cudnn, const AttrResampleNanPropagation BackendAttributeName
+pkg cudnn, const AttrResamplePaddingMode = 1708
+pkg cudnn, const AttrResamplePaddingMode BackendAttributeName
+pkg cudnn, const AttrResamplePostPaddings = 1703
+pkg cudnn, const AttrResamplePostPaddings BackendAttributeName
+pkg cudnn, const AttrResamplePrePaddings = 1704
+pkg cudnn, const AttrResamplePrePaddings BackendAttributeName
+pkg cudnn, const AttrResampleSpatialDims = 1702
+pkg cudnn, const AttrResampleSpatialDims BackendAttributeName
+pkg cudnn, const AttrResampleStrides = 1705
+pkg cudnn, const AttrResampleStrides BackendAttributeName
+pkg cudnn, const AttrResampleWindowDims = 1706
+pkg cudnn, const AttrResampleWindowDims BackendAttributeName
+pkg cudnn, const AttrRngBernoulliDistProbability = 2305
+pkg cudnn, const AttrRngBernoulliDistProbability BackendAttributeName
+pkg cudnn, const AttrRngDistribution = 2300
+pkg cudnn, const AttrRngDistribution BackendAttributeName
+pkg cudnn, const AttrRngNormalDistMean = 2301
+pkg cudnn, const AttrRngNormalDistMean BackendAttributeName
+pkg cudnn, const AttrRngNormalDistStandardDeviation = 2302
+pkg cudnn, const AttrRngNormalDistStandardDeviation BackendAttributeName
+pkg cudnn, const AttrRngUniformDistMaximum = 2303
+pkg cudnn, const AttrRngUniformDistMaximum BackendAttributeName
+pkg cudnn, const AttrRngUniformDistMinimum = 2304
+pkg cudnn, const AttrRngUniformDistMinimum BackendAttributeName
+pkg cudnn, const AttrTensorByteAlignment = 900
+pkg cudnn, const AttrTensorByteAlignment BackendAttributeName
+pkg cudnn, const AttrTensorDataType = 901
+pkg cudnn, const AttrTensorDataType BackendAttributeName
+pkg cudnn, const AttrTensorDimensions = 902
+pkg cudnn, const AttrTensorDimensions BackendAttributeName
+pkg cudnn, const AttrTensorIsByValue = 908
+pkg cudnn, const AttrTensorIsByValue BackendAttributeName
+pkg cudnn, const AttrTensorIsVirtual = 907
+pkg cudnn, const AttrTensorIsVirtual BackendAttributeName
+pkg cudnn, const AttrTensorRaggedOffsetDesc = 913
+pkg cudnn, const AttrTensorRaggedOffsetDesc BackendAttributeName
+pkg cudnn, const AttrTensorReorderingMode = 909
+pkg cudnn, const AttrTensorReorderingMode BackendAttributeName
+pkg cudnn, const AttrTensorStrides = 903
+pkg cudnn, const AttrTensorStrides BackendAttributeName
+pkg cudnn, const AttrTensorUniqueId = 906
+pkg cudnn, const AttrTensorUniqueId BackendAttributeName
+pkg cudnn, const AttrTensorVectorCount = 904
+pkg cudnn, const AttrTensorVectorCount BackendAttributeName
+pkg cudnn, const AttrTensorVectorizedDimension = 905
+pkg cudnn, const AttrTensorVectorizedDimension BackendAttributeName
+pkg cudnn, const AttrVariantPackDataPointers = 1001
+pkg cudnn, const AttrVariantPackDataPointers BackendAttributeName
+pkg cudnn, const AttrVariantPackIntermediates = 1002
+pkg cudnn, const AttrVariantPackIntermediates BackendAttributeName
+pkg cudnn, const AttrVariantPackOverrideShapes = 1011
+pkg cudnn, const AttrVariantPackOverrideShapes BackendAttributeName
+pkg cudnn, const AttrVariantPackOverrideStrides = 1012
+pkg cudnn, const AttrVariantPackOverrideStrides BackendAttributeName
+pkg cudnn, const AttrVariantPackOverrideUniqueIds = 1010
+pkg cudnn, const AttrVariantPackOverrideUniqueIds BackendAttributeName
+pkg cudnn, const AttrVariantPackUniqueIds = 1000
+pkg cudnn, const AttrVariantPackUniqueIds BackendAttributeName
+pkg cudnn, const AttrVariantPackWorkspace = 1003
+pkg cudnn, const AttrVariantPackWorkspace BackendAttributeName
+pkg cudnn, const BackendConvolutionDescriptor = 1
+pkg cudnn, const BackendConvolutionDescriptor BackendDescriptorType
+pkg cudnn, const BackendDevicepropDescriptor = 38
+pkg cudnn, const BackendDevicepropDescriptor BackendDescriptorType
+pkg cudnn, const BackendEngineDescriptor = 2
+pkg cudnn, const BackendEngineDescriptor BackendDescriptorType
+pkg cudnn, const BackendEnginecfgDescriptor = 3
+pkg cudnn, const BackendEnginecfgDescriptor BackendDescriptorType
+pkg cudnn, const BackendEngineheurDescriptor = 4
+pkg cudnn, const BackendEngineheurDescriptor BackendDescriptorType
+pkg cudnn, const BackendExecutionPlanDescriptor = 5
+pkg cudnn, const BackendExecutionPlanDescriptor BackendDescriptorType
+pkg cudnn, const BackendIntermediateInfoDescriptor = 6
+pkg cudnn, const BackendIntermediateInfoDescriptor BackendDescriptorType
+pkg cudnn, const BackendKernelCacheDescriptor = 34
+pkg cudnn, const BackendKernelCacheDescriptor BackendDescriptorType
+pkg cudnn, const BackendKnobChoiceDescriptor = 7
+pkg cudnn, const BackendKnobChoiceDescriptor BackendDescriptorType
+pkg cudnn, const BackendKnobInfoDescriptor = 8
+pkg cudnn, const BackendKnobInfoDescriptor BackendDescriptorType
+pkg cudnn, const BackendLayoutInfoDescriptor = 9
+pkg cudnn, const BackendLayoutInfoDescriptor BackendDescriptorType
+pkg cudnn, const BackendMatmulDescriptor = 18
+pkg cudnn, const BackendMatmulDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationBlockScaleDequantizeDescriptor = 37
+pkg cudnn, const BackendOperationBlockScaleDequantizeDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationBlockScaleQuantizeDescriptor = 36
+pkg cudnn, const BackendOperationBlockScaleQuantizeDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationBnBwdWeightsDescriptor = 23
+pkg cudnn, const BackendOperationBnBwdWeightsDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationBnFinalizeStatisticsDescriptor = 20
+pkg cudnn, const BackendOperationBnFinalizeStatisticsDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationConcatDescriptor = 27
+pkg cudnn, const BackendOperationConcatDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationContractBandMatrixDescriptor = 40
+pkg cudnn, const BackendOperationContractBandMatrixDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationConvolutionBackwardDataDescriptor = 12
+pkg cudnn, const BackendOperationConvolutionBackwardDataDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationConvolutionBackwardFilterDescriptor = 11
+pkg cudnn, const BackendOperationConvolutionBackwardFilterDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationConvolutionForwardDescriptor = 10
+pkg cudnn, const BackendOperationConvolutionForwardDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationDiagonalBandMaskDescriptor = 44
+pkg cudnn, const BackendOperationDiagonalBandMaskDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationExpandBandMatrixDescriptor = 39
+pkg cudnn, const BackendOperationExpandBandMatrixDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationGenStatsDescriptor = 14
+pkg cudnn, const BackendOperationGenStatsDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationMatmulDescriptor = 19
+pkg cudnn, const BackendOperationMatmulDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationMoeGroupedMatmulDescriptor = 42
+pkg cudnn, const BackendOperationMoeGroupedMatmulDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationNormBackwardDescriptor = 30
+pkg cudnn, const BackendOperationNormBackwardDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationNormForwardDescriptor = 29
+pkg cudnn, const BackendOperationNormForwardDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationPagedCacheLoadDescriptor = 35
+pkg cudnn, const BackendOperationPagedCacheLoadDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationPointwiseDescriptor = 13
+pkg cudnn, const BackendOperationPointwiseDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationReductionDescriptor = 22
+pkg cudnn, const BackendOperationReductionDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationResampleBwdDescriptor = 26
+pkg cudnn, const BackendOperationResampleBwdDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationResampleFwdDescriptor = 25
+pkg cudnn, const BackendOperationResampleFwdDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationReshapeDescriptor = 31
+pkg cudnn, const BackendOperationReshapeDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationRngDescriptor = 33
+pkg cudnn, const BackendOperationRngDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationSdpaBwdDescriptor = 43
+pkg cudnn, const BackendOperationSdpaBwdDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationSdpaFwdDescriptor = 41
+pkg cudnn, const BackendOperationSdpaFwdDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationSignalDescriptor = 28
+pkg cudnn, const BackendOperationSignalDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationSoftmaxDescriptor = 45
+pkg cudnn, const BackendOperationSoftmaxDescriptor BackendDescriptorType
+pkg cudnn, const BackendOperationgraphDescriptor = 15
+pkg cudnn, const BackendOperationgraphDescriptor BackendDescriptorType
+pkg cudnn, const BackendPointwiseDescriptor = 0
+pkg cudnn, const BackendPointwiseDescriptor BackendDescriptorType
+pkg cudnn, const BackendReductionDescriptor = 21
+pkg cudnn, const BackendReductionDescriptor BackendDescriptorType
+pkg cudnn, const BackendResampleDescriptor = 24
+pkg cudnn, const BackendResampleDescriptor BackendDescriptorType
+pkg cudnn, const BackendRngDescriptor = 32
+pkg cudnn, const BackendRngDescriptor BackendDescriptorType
+pkg cudnn, const BackendTensorDescriptor = 17
+pkg cudnn, const BackendTensorDescriptor BackendDescriptorType
+pkg cudnn, const BackendVariantPackDescriptor = 16
+pkg cudnn, const BackendVariantPackDescriptor BackendDescriptorType
+pkg cudnn, const BatchNorm = 2
+pkg cudnn, const BatchNorm BackendNormMode
+pkg cudnn, const BatchnormOpsBn = 0
+pkg cudnn, const BatchnormOpsBn BatchNormOps
+pkg cudnn, const BatchnormOpsBnActivation = 1
+pkg cudnn, const BatchnormOpsBnActivation BatchNormOps
+pkg cudnn, const BatchnormOpsBnAddActivation = 2
+pkg cudnn, const BatchnormOpsBnAddActivation BatchNormOps
+pkg cudnn, const BatchnormPerActivation = 0
+pkg cudnn, const BatchnormPerActivation BatchNormMode
+pkg cudnn, const BatchnormSpatial = 1
+pkg cudnn, const BatchnormSpatial BatchNormMode
+pkg cudnn, const BatchnormSpatialPersistent = 2
+pkg cudnn, const BatchnormSpatialPersistent BatchNormMode
+pkg cudnn, const BehaviorNoteCublasltDependency = 4
+pkg cudnn, const BehaviorNoteCublasltDependency BackendBehaviorNote
+pkg cudnn, const BehaviorNoteRequiresBiasInt8x32Reorder = 2
+pkg cudnn, const BehaviorNoteRequiresBiasInt8x32Reorder BackendBehaviorNote
+pkg cudnn, const BehaviorNoteRequiresFilterInt8x32Reorder = 1
+pkg cudnn, const BehaviorNoteRequiresFilterInt8x32Reorder BackendBehaviorNote
+pkg cudnn, const BehaviorNoteRuntimeCompilation = 0
+pkg cudnn, const BehaviorNoteRuntimeCompilation BackendBehaviorNote
+pkg cudnn, const BehaviorNoteSupportsCudaGraphNativeApi = 3
+pkg cudnn, const BehaviorNoteSupportsCudaGraphNativeApi BackendBehaviorNote
+pkg cudnn, const BehaviorNoteTypeCount = 5
+pkg cudnn, const BehaviorNoteTypeCount BackendBehaviorNote
+pkg cudnn, const Bidirectional = 1
+pkg cudnn, const Bidirectional DirectionMode
+pkg cudnn, const BnFinalizeStatisticsInference = 1
+pkg cudnn, const BnFinalizeStatisticsInference BnFinalizeStatsMode
+pkg cudnn, const BnFinalizeStatisticsTraining = 0
+pkg cudnn, const BnFinalizeStatisticsTraining BnFinalizeStatsMode
+pkg cudnn, const BnMinEpsilon = 0
+pkg cudnn, const BnMinEpsilon ideal-float
+pkg cudnn, const Convolution = 0
+pkg cudnn, const Convolution ConvolutionMode
+pkg cudnn, const ConvolutionBwdDataAlgo0 = 0
+pkg cudnn, const ConvolutionBwdDataAlgo0 ConvolutionBwdDataAlgo
+pkg cudnn, const ConvolutionBwdDataAlgo1 = 1
+pkg cudnn, const ConvolutionBwdDataAlgo1 ConvolutionBwdDataAlgo
+pkg cudnn, const ConvolutionBwdDataAlgoCount = 6
+pkg cudnn, const ConvolutionBwdDataAlgoCount ConvolutionBwdDataAlgo
+pkg cudnn, const ConvolutionBwdDataAlgoFft = 2
+pkg cudnn, const ConvolutionBwdDataAlgoFft ConvolutionBwdDataAlgo
+pkg cudnn, const ConvolutionBwdDataAlgoFftTiling = 3
+pkg cudnn, const ConvolutionBwdDataAlgoFftTiling ConvolutionBwdDataAlgo
+pkg cudnn, const ConvolutionBwdDataAlgoWinograd = 4
+pkg cudnn, const ConvolutionBwdDataAlgoWinograd ConvolutionBwdDataAlgo
+pkg cudnn, const ConvolutionBwdDataAlgoWinogradNonfused = 5
+pkg cudnn, const ConvolutionBwdDataAlgoWinogradNonfused ConvolutionBwdDataAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgo0 = 0
+pkg cudnn, const ConvolutionBwdFilterAlgo0 ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgo1 = 1
+pkg cudnn, const ConvolutionBwdFilterAlgo1 ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgo3 = 3
+pkg cudnn, const ConvolutionBwdFilterAlgo3 ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgoCount = 7
+pkg cudnn, const ConvolutionBwdFilterAlgoCount ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgoFft = 2
+pkg cudnn, const ConvolutionBwdFilterAlgoFft ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgoFftTiling = 6
+pkg cudnn, const ConvolutionBwdFilterAlgoFftTiling ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgoWinograd = 4
+pkg cudnn, const ConvolutionBwdFilterAlgoWinograd ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionBwdFilterAlgoWinogradNonfused = 5
+pkg cudnn, const ConvolutionBwdFilterAlgoWinogradNonfused ConvolutionBwdFilterAlgo
+pkg cudnn, const ConvolutionFwdAlgoCount = 8
+pkg cudnn, const ConvolutionFwdAlgoCount ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoDirect = 3
+pkg cudnn, const ConvolutionFwdAlgoDirect ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoFft = 4
+pkg cudnn, const ConvolutionFwdAlgoFft ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoFftTiling = 5
+pkg cudnn, const ConvolutionFwdAlgoFftTiling ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoGemm = 2
+pkg cudnn, const ConvolutionFwdAlgoGemm ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoImplicitGemm = 0
+pkg cudnn, const ConvolutionFwdAlgoImplicitGemm ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoImplicitPrecompGemm = 1
+pkg cudnn, const ConvolutionFwdAlgoImplicitPrecompGemm ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoWinograd = 6
+pkg cudnn, const ConvolutionFwdAlgoWinograd ConvolutionFwdAlgo
+pkg cudnn, const ConvolutionFwdAlgoWinogradNonfused = 7
+pkg cudnn, const ConvolutionFwdAlgoWinogradNonfused ConvolutionFwdAlgo
+pkg cudnn, const CrossCorrelation = 1
+pkg cudnn, const CrossCorrelation ConvolutionMode
+pkg cudnn, const CtcLossAlgoDeterministic = 0
+pkg cudnn, const CtcLossAlgoDeterministic CTCLossAlgo
+pkg cudnn, const CtcLossAlgoNonDeterministic = 1
+pkg cudnn, const CtcLossAlgoNonDeterministic CTCLossAlgo
+pkg cudnn, const CtcSkipOobGradients = 1
+pkg cudnn, const CtcSkipOobGradients CTCGradMode
+pkg cudnn, const CtcZeroOobGradients = 0
+pkg cudnn, const CtcZeroOobGradients CTCGradMode
+pkg cudnn, const DataBfloat16 = 9
+pkg cudnn, const DataBfloat16 DataType
+pkg cudnn, const DataBoolean = 11
+pkg cudnn, const DataBoolean DataType
+pkg cudnn, const DataComplexFP32 = 20
+pkg cudnn, const DataComplexFP32 DataType
+pkg cudnn, const DataComplexFP64 = 21
+pkg cudnn, const DataComplexFP64 DataType
+pkg cudnn, const DataDouble = 1
+pkg cudnn, const DataDouble DataType
+pkg cudnn, const DataFP4E2M1 = 16
+pkg cudnn, const DataFP4E2M1 DataType
+pkg cudnn, const DataFP8E4M3 = 12
+pkg cudnn, const DataFP8E4M3 DataType
+pkg cudnn, const DataFP8E5M2 = 13
+pkg cudnn, const DataFP8E5M2 DataType
+pkg cudnn, const DataFP8E8M0 = 15
+pkg cudnn, const DataFP8E8M0 DataType
+pkg cudnn, const DataFastFloatForFP8 = 14
+pkg cudnn, const DataFastFloatForFP8 DataType
+pkg cudnn, const DataFloat = 0
+pkg cudnn, const DataFloat DataType
+pkg cudnn, const DataHalf = 2
+pkg cudnn, const DataHalf DataType
+pkg cudnn, const DataINT4 = 17
+pkg cudnn, const DataINT4 DataType
+pkg cudnn, const DataINT8 = 3
+pkg cudnn, const DataINT8 DataType
+pkg cudnn, const DataInt32 = 4
+pkg cudnn, const DataInt32 DataType
+pkg cudnn, const DataInt64 = 10
+pkg cudnn, const DataInt64 DataType
+pkg cudnn, const DataInt8x32 = 8
+pkg cudnn, const DataInt8x32 DataType
+pkg cudnn, const DataInt8x4 = 5
+pkg cudnn, const DataInt8x4 DataType
+pkg cudnn, const DataUint32 = 19
+pkg cudnn, const DataUint32 DataType
+pkg cudnn, const DataUint4 = 18
+pkg cudnn, const DataUint4 DataType
+pkg cudnn, const DataUint8 = 6
+pkg cudnn, const DataUint8 DataType
+pkg cudnn, const DataUint8x4 = 7
+pkg cudnn, const DataUint8x4 DataType
+pkg cudnn, const DefaultMath = 0
+pkg cudnn, const DefaultMath MathType
+pkg cudnn, const DefaultReorder = 0
+pkg cudnn, const DefaultReorder ReorderType
+pkg cudnn, const Deterministic = 1
+pkg cudnn, const Deterministic Determinism
+pkg cudnn, const DimMax = 8
+pkg cudnn, const DimMax ideal-int
+pkg cudnn, const DivnormPrecomputedMeans = 0
+pkg cudnn, const DivnormPrecomputedMeans DivNormMode
+pkg cudnn, const EdgeValPad = 2
+pkg cudnn, const EdgeValPad PaddingMode
+pkg cudnn, const ErrAllocFailed = 4003
+pkg cudnn, const ErrAllocFailed Result
+pkg cudnn, const ErrArchMismatch = 3007
+pkg cudnn, const ErrArchMismatch Result
+pkg cudnn, const ErrBadParam = 2000
+pkg cudnn, const ErrBadParam Result
+pkg cudnn, const ErrBadParamAttributeType = 2010
+pkg cudnn, const ErrBadParamAttributeType Result
+pkg cudnn, const ErrBadParamCudaGraphMismatch = 2011
+pkg cudnn, const ErrBadParamCudaGraphMismatch Result
+pkg cudnn, const ErrBadParamDescriptorType = 2012
+pkg cudnn, const ErrBadParamDescriptorType Result
+pkg cudnn, const ErrBadParamDuplicatedEntries = 2009
+pkg cudnn, const ErrBadParamDuplicatedEntries Result
+pkg cudnn, const ErrBadParamMisalignedPointer = 2003
+pkg cudnn, const ErrBadParamMisalignedPointer Result
+pkg cudnn, const ErrBadParamNotFinalized = 2004
+pkg cudnn, const ErrBadParamNotFinalized Result
+pkg cudnn, const ErrBadParamNullPointer = 2002
+pkg cudnn, const ErrBadParamNullPointer Result
+pkg cudnn, const ErrBadParamOutOfBound = 2005
+pkg cudnn, const ErrBadParamOutOfBound Result
+pkg cudnn, const ErrBadParamShapeMismatch = 2008
+pkg cudnn, const ErrBadParamShapeMismatch Result
+pkg cudnn, const ErrBadParamSizeInsufficient = 2006
+pkg cudnn, const ErrBadParamSizeInsufficient Result
+pkg cudnn, const ErrBadParamStreamMismatch = 2007
+pkg cudnn, const ErrBadParamStreamMismatch Result
+pkg cudnn, const ErrDeprecated = 1004
+pkg cudnn, const ErrDeprecated Result
+pkg cudnn, const ErrExecutionFailed = 5000
+pkg cudnn, const ErrExecutionFailed Result
+pkg cudnn, const ErrExecutionFailedCublas = 5002
+pkg cudnn, const ErrExecutionFailedCublas Result
+pkg cudnn, const ErrExecutionFailedCudaDriver = 5001
+pkg cudnn, const ErrExecutionFailedCudaDriver Result
+pkg cudnn, const ErrExecutionFailedCudart = 5003
+pkg cudnn, const ErrExecutionFailedCudart Result
+pkg cudnn, const ErrExecutionFailedCurand = 5004
+pkg cudnn, const ErrExecutionFailedCurand Result
+pkg cudnn, const ErrInternalError = 4000
+pkg cudnn, const ErrInternalError Result
+pkg cudnn, const ErrInternalErrorBadLaunchParam = 4005
+pkg cudnn, const ErrInternalErrorBadLaunchParam Result
+pkg cudnn, const ErrInternalErrorCompilationFailed = 4001
+pkg cudnn, const ErrInternalErrorCompilationFailed Result
+pkg cudnn, const ErrInternalErrorDeviceAllocationFailed = 4004
+pkg cudnn, const ErrInternalErrorDeviceAllocationFailed Result
+pkg cudnn, const ErrInternalErrorHostAllocationFailed = 4003
+pkg cudnn, const ErrInternalErrorHostAllocationFailed Result
+pkg cudnn, const ErrInternalErrorTextureCreationFailed = 4006
+pkg cudnn, const ErrInternalErrorTextureCreationFailed Result
+pkg cudnn, const ErrInternalErrorUnexpectedValue = 4002
+pkg cudnn, const ErrInternalErrorUnexpectedValue Result
+pkg cudnn, const ErrInvalidValue = 2001
+pkg cudnn, const ErrInvalidValue Result
+pkg cudnn, const ErrLicenseError = 1005
+pkg cudnn, const ErrLicenseError Result
+pkg cudnn, const ErrMappingError = 4006
+pkg cudnn, const ErrMappingError Result
+pkg cudnn, const ErrNotInitialized = 1001
+pkg cudnn, const ErrNotInitialized Result
+pkg cudnn, const ErrNotSupported = 3000
+pkg cudnn, const ErrNotSupported Result
+pkg cudnn, const ErrNotSupportedArchMismatch = 3007
+pkg cudnn, const ErrNotSupportedArchMismatch Result
+pkg cudnn, const ErrNotSupportedBadLaunchParam = 3012
+pkg cudnn, const ErrNotSupportedBadLaunchParam Result
+pkg cudnn, const ErrNotSupportedCudaGraphNativeApi = 3013
+pkg cudnn, const ErrNotSupportedCudaGraphNativeApi Result
+pkg cudnn, const ErrNotSupportedDataType = 3003
+pkg cudnn, const ErrNotSupportedDataType Result
+pkg cudnn, const ErrNotSupportedGraphPattern = 3001
+pkg cudnn, const ErrNotSupportedGraphPattern Result
+pkg cudnn, const ErrNotSupportedIncompatibleCudaDriver = 3005
+pkg cudnn, const ErrNotSupportedIncompatibleCudaDriver Result
+pkg cudnn, const ErrNotSupportedIncompatibleCudart = 3006
+pkg cudnn, const ErrNotSupportedIncompatibleCudart Result
+pkg cudnn, const ErrNotSupportedInvalidDynamicShape = 3014
+pkg cudnn, const ErrNotSupportedInvalidDynamicShape Result
+pkg cudnn, const ErrNotSupportedLayout = 3004
+pkg cudnn, const ErrNotSupportedLayout Result
+pkg cudnn, const ErrNotSupportedPadding = 3011
+pkg cudnn, const ErrNotSupportedPadding Result
+pkg cudnn, const ErrNotSupportedRuntimePrerequisiteMissing = 3008
+pkg cudnn, const ErrNotSupportedRuntimePrerequisiteMissing Result
+pkg cudnn, const ErrNotSupportedShape = 3002
+pkg cudnn, const ErrNotSupportedShape Result
+pkg cudnn, const ErrNotSupportedSharedMemoryInsufficient = 3010
+pkg cudnn, const ErrNotSupportedSharedMemoryInsufficient Result
+pkg cudnn, const ErrNotSupportedSublibraryUnavailable = 3009
+pkg cudnn, const ErrNotSupportedSublibraryUnavailable Result
+pkg cudnn, const ErrRuntimeFpOverflow = 1007
+pkg cudnn, const ErrRuntimeFpOverflow Result
+pkg cudnn, const ErrRuntimeInProgress = 1006
+pkg cudnn, const ErrRuntimeInProgress Result
+pkg cudnn, const ErrRuntimePrerequisiteMissing = 3008
+pkg cudnn, const ErrRuntimePrerequisiteMissing Result
+pkg cudnn, const ErrSerializationVersionMismatch = 1003
+pkg cudnn, const ErrSerializationVersionMismatch Result
+pkg cudnn, const ErrSublibraryLoadingFailed = 1008
+pkg cudnn, const ErrSublibraryLoadingFailed Result
+pkg cudnn, const ErrSublibraryVersionMismatch = 1002
+pkg cudnn, const ErrSublibraryVersionMismatch Result
+pkg cudnn, const ErrVersionMismatch = 1002
+pkg cudnn, const ErrVersionMismatch Result
+pkg cudnn, const ErrqueryBlocking = 2
+pkg cudnn, const ErrqueryBlocking ErrQueryMode
+pkg cudnn, const ErrqueryNonblocking = 1
+pkg cudnn, const ErrqueryNonblocking ErrQueryMode
+pkg cudnn, const ErrqueryRawcode = 0
+pkg cudnn, const ErrqueryRawcode ErrQueryMode
+pkg cudnn, const FmaMath = 3
+pkg cudnn, const FmaMath MathType
+pkg cudnn, const FusedBnFinalizeStatisticsInference = 3
+pkg cudnn, const FusedBnFinalizeStatisticsInference FusedOps
+pkg cudnn, const FusedBnFinalizeStatisticsTraining = 2
+pkg cudnn, const FusedBnFinalizeStatisticsTraining FusedOps
+pkg cudnn, const FusedConvScaleBiasAddActivation = 4
+pkg cudnn, const FusedConvScaleBiasAddActivation FusedOps
+pkg cudnn, const FusedDactivationForkDbatchnorm = 6
+pkg cudnn, const FusedDactivationForkDbatchnorm FusedOps
+pkg cudnn, const FusedScaleBiasActivationConvBnstats = 0
+pkg cudnn, const FusedScaleBiasActivationConvBnstats FusedOps
+pkg cudnn, const FusedScaleBiasActivationWgrad = 1
+pkg cudnn, const FusedScaleBiasActivationWgrad FusedOps
+pkg cudnn, const FusedScaleBiasAddActivationGenBitmask = 5
+pkg cudnn, const FusedScaleBiasAddActivationGenBitmask FusedOps
+pkg cudnn, const FwdModeInference = 0
+pkg cudnn, const FwdModeInference ForwardMode
+pkg cudnn, const FwdModeTraining = 1
+pkg cudnn, const FwdModeTraining ForwardMode
+pkg cudnn, const GenstatsSumSqsum = 0
+pkg cudnn, const GenstatsSumSqsum GenStatsMode
+pkg cudnn, const GroupNorm = 3
+pkg cudnn, const GroupNorm BackendNormMode
+pkg cudnn, const Gru = 3
+pkg cudnn, const Gru RNNMode
+pkg cudnn, const HeurModeA = 3
+pkg cudnn, const HeurModeA BackendHeurMode
+pkg cudnn, const HeurModeB = 1
+pkg cudnn, const HeurModeB BackendHeurMode
+pkg cudnn, const HeurModeFallback = 2
+pkg cudnn, const HeurModeFallback BackendHeurMode
+pkg cudnn, const HeurModeInstant = 0
+pkg cudnn, const HeurModeInstant BackendHeurMode
+pkg cudnn, const HeurModesCount = 4
+pkg cudnn, const HeurModesCount BackendHeurMode
+pkg cudnn, const InstanceNorm = 1
+pkg cudnn, const InstanceNorm BackendNormMode
+pkg cudnn, const KnobTypeArraySizePerThread = 31
+pkg cudnn, const KnobTypeArraySizePerThread BackendKnobType
+pkg cudnn, const KnobTypeBlockSize = 29
+pkg cudnn, const KnobTypeBlockSize BackendKnobType
+pkg cudnn, const KnobTypeChunkK = 8
+pkg cudnn, const KnobTypeChunkK BackendKnobType
+pkg cudnn, const KnobTypeCounts = 44
+pkg cudnn, const KnobTypeCounts BackendKnobType
+pkg cudnn, const KnobTypeCtaCount = 37
+pkg cudnn, const KnobTypeCtaCount BackendKnobType
+pkg cudnn, const KnobTypeCtaSplitKMode = 16
+pkg cudnn, const KnobTypeCtaSplitKMode BackendKnobType
+pkg cudnn, const KnobTypeEdge = 4
+pkg cudnn, const KnobTypeEdge BackendKnobType
+pkg cudnn, const KnobTypeIdxMode = 18
+pkg cudnn, const KnobTypeIdxMode BackendKnobType
+pkg cudnn, const KnobTypeKblock = 5
+pkg cudnn, const KnobTypeKblock BackendKnobType
+pkg cudnn, const KnobTypeKernelCfg = 24
+pkg cudnn, const KnobTypeKernelCfg BackendKnobType
+pkg cudnn, const KnobTypeLdga = 6
+pkg cudnn, const KnobTypeLdga BackendKnobType
+pkg cudnn, const KnobTypeLdgb = 7
+pkg cudnn, const KnobTypeLdgb BackendKnobType
+pkg cudnn, const KnobTypeLdgc = 22
+pkg cudnn, const KnobTypeLdgc BackendKnobType
+pkg cudnn, const KnobTypeLoadSize = 36
+pkg cudnn, const KnobTypeLoadSize BackendKnobType
+pkg cudnn, const KnobTypeMultiply = 11
+pkg cudnn, const KnobTypeMultiply BackendKnobType
+pkg cudnn, const KnobTypeNumCPerBlock = 32
+pkg cudnn, const KnobTypeNumCPerBlock BackendKnobType
+pkg cudnn, const KnobTypeOccupancy = 30
+pkg cudnn, const KnobTypeOccupancy BackendKnobType
+pkg cudnn, const KnobTypeReductionMode = 15
+pkg cudnn, const KnobTypeReductionMode BackendKnobType
+pkg cudnn, const KnobTypeSinglebuffer = 21
+pkg cudnn, const KnobTypeSinglebuffer BackendKnobType
+pkg cudnn, const KnobTypeSliced = 19
+pkg cudnn, const KnobTypeSliced BackendKnobType
+pkg cudnn, const KnobTypeSpecfilt = 23
+pkg cudnn, const KnobTypeSpecfilt BackendKnobType
+pkg cudnn, const KnobTypeSplitCols = 33
+pkg cudnn, const KnobTypeSplitCols BackendKnobType
+pkg cudnn, const KnobTypeSplitH = 9
+pkg cudnn, const KnobTypeSplitH BackendKnobType
+pkg cudnn, const KnobTypeSplitK = 0
+pkg cudnn, const KnobTypeSplitK BackendKnobType
+pkg cudnn, const KnobTypeSplitKBuf = 12
+pkg cudnn, const KnobTypeSplitKBuf BackendKnobType
+pkg cudnn, const KnobTypeSplitKSlc = 17
+pkg cudnn, const KnobTypeSplitKSlc BackendKnobType
+pkg cudnn, const KnobTypeSplitPSlc = 39
+pkg cudnn, const KnobTypeSplitPSlc BackendKnobType
+pkg cudnn, const KnobTypeSplitRs = 20
+pkg cudnn, const KnobTypeSplitRs BackendKnobType
+pkg cudnn, const KnobTypeStages = 14
+pkg cudnn, const KnobTypeStages BackendKnobType
+pkg cudnn, const KnobTypeStreamK = 38
+pkg cudnn, const KnobTypeStreamK BackendKnobType
+pkg cudnn, const KnobTypeSwapAb = 43
+pkg cudnn, const KnobTypeSwapAb BackendKnobType
+pkg cudnn, const KnobTypeSwizzle = 1
+pkg cudnn, const KnobTypeSwizzle BackendKnobType
+pkg cudnn, const KnobTypeTileCga = 26
+pkg cudnn, const KnobTypeTileCga BackendKnobType
+pkg cudnn, const KnobTypeTileCgaM = 27
+pkg cudnn, const KnobTypeTileCgaM BackendKnobType
+pkg cudnn, const KnobTypeTileCgaN = 28
+pkg cudnn, const KnobTypeTileCgaN BackendKnobType
+pkg cudnn, const KnobTypeTileCols = 35
+pkg cudnn, const KnobTypeTileCols BackendKnobType
+pkg cudnn, const KnobTypeTileM = 40
+pkg cudnn, const KnobTypeTileM BackendKnobType
+pkg cudnn, const KnobTypeTileN = 41
+pkg cudnn, const KnobTypeTileN BackendKnobType
+pkg cudnn, const KnobTypeTileRows = 34
+pkg cudnn, const KnobTypeTileRows BackendKnobType
+pkg cudnn, const KnobTypeTileSize = 2
+pkg cudnn, const KnobTypeTileSize BackendKnobType
+pkg cudnn, const KnobTypeTilek = 13
+pkg cudnn, const KnobTypeTilek BackendKnobType
+pkg cudnn, const KnobTypeUseTex = 3
+pkg cudnn, const KnobTypeUseTex BackendKnobType
+pkg cudnn, const KnobTypeWarpSpecCfg = 42
+pkg cudnn, const KnobTypeWarpSpecCfg BackendKnobType
+pkg cudnn, const KnobTypeWinoTile = 10
+pkg cudnn, const KnobTypeWinoTile BackendKnobType
+pkg cudnn, const KnobTypeWorkspace = 25
+pkg cudnn, const KnobTypeWorkspace BackendKnobType
+pkg cudnn, const LayerNorm = 0
+pkg cudnn, const LayerNorm BackendNormMode
+pkg cudnn, const LayoutTypeCount = 4
+pkg cudnn, const LayoutTypeCount BackendLayoutType
+pkg cudnn, const LayoutTypePreferredNchw = 0
+pkg cudnn, const LayoutTypePreferredNchw BackendLayoutType
+pkg cudnn, const LayoutTypePreferredNhwc = 1
+pkg cudnn, const LayoutTypePreferredNhwc BackendLayoutType
+pkg cudnn, const LayoutTypePreferredPad4ck = 2
+pkg cudnn, const LayoutTypePreferredPad4ck BackendLayoutType
+pkg cudnn, const LayoutTypePreferredPad8ck = 3
+pkg cudnn, const LayoutTypePreferredPad8ck BackendLayoutType
+pkg cudnn, const LinearInput = 0
+pkg cudnn, const LinearInput RNNInputMode
+pkg cudnn, const LossNormalizationNone = 0
+pkg cudnn, const LossNormalizationNone LossNormalizationMode
+pkg cudnn, const LossNormalizationSoftmax = 1
+pkg cudnn, const LossNormalizationSoftmax LossNormalizationMode
+pkg cudnn, const LrnCrossChannelDIM1 = 0
+pkg cudnn, const LrnCrossChannelDIM1 LRNMode
+pkg cudnn, const LrnMaxN = 16
+pkg cudnn, const LrnMaxN ideal-int
+pkg cudnn, const LrnMinBeta = 0.01  // 1/100
+pkg cudnn, const LrnMinBeta ideal-float
+pkg cudnn, const LrnMinK = 1e-05  // 1/100000
+pkg cudnn, const LrnMinK ideal-float
+pkg cudnn, const LrnMinN = 1
+pkg cudnn, const LrnMinN ideal-int
+pkg cudnn, const Lstm = 2
+pkg cudnn, const Lstm RNNMode
+pkg cudnn, const MajorVersion = 0
+pkg cudnn, const MajorVersion LibraryPropertyType
+pkg cudnn, const MaxSmMajorNumber = 12
+pkg cudnn, const MaxSmMajorNumber ideal-int
+pkg cudnn, const MaxSmMinorNumber = 1
+pkg cudnn, const MaxSmMinorNumber ideal-int
+pkg cudnn, const MhAttnKBiases = 5
+pkg cudnn, const MhAttnKBiases MultiHeadAttnWeightKind
+pkg cudnn, const MhAttnKWeights = 1
+pkg cudnn, const MhAttnKWeights MultiHeadAttnWeightKind
+pkg cudnn, const MhAttnOBiases = 7
+pkg cudnn, const MhAttnOBiases MultiHeadAttnWeightKind
+pkg cudnn, const MhAttnOWeights = 3
+pkg cudnn, const MhAttnOWeights MultiHeadAttnWeightKind
+pkg cudnn, const MhAttnQBiases = 4
+pkg cudnn, const MhAttnQBiases MultiHeadAttnWeightKind
+pkg cudnn, const MhAttnQWeights = 0
+pkg cudnn, const MhAttnQWeights MultiHeadAttnWeightKind
+pkg cudnn, const MhAttnVBiases = 6
+pkg cudnn, const MhAttnVBiases MultiHeadAttnWeightKind
+pkg cudnn, const MhAttnVWeights = 2
+pkg cudnn, const MhAttnVWeights MultiHeadAttnWeightKind
+pkg cudnn, const MinorVersion = 1
+pkg cudnn, const MinorVersion LibraryPropertyType
+pkg cudnn, const MoeGroupedMatmulModeGather = 1
+pkg cudnn, const MoeGroupedMatmulModeGather MoeGroupedMatmulMode
+pkg cudnn, const MoeGroupedMatmulModeNone = 0
+pkg cudnn, const MoeGroupedMatmulModeNone MoeGroupedMatmulMode
+pkg cudnn, const MoeGroupedMatmulModeScatter = 2
+pkg cudnn, const MoeGroupedMatmulModeScatter MoeGroupedMatmulMode
+pkg cudnn, const N16bitIndices = 2
+pkg cudnn, const N16bitIndices IndicesType
+pkg cudnn, const N32bitIndices = 0
+pkg cudnn, const N32bitIndices IndicesType
+pkg cudnn, const N64bitIndices = 1
+pkg cudnn, const N64bitIndices IndicesType
+pkg cudnn, const N8BITIndices = 3
+pkg cudnn, const N8BITIndices IndicesType
+pkg cudnn, const NegInfPad = 1
+pkg cudnn, const NegInfPad PaddingMode
+pkg cudnn, const NoReorder = 1
+pkg cudnn, const NoReorder ReorderType
+pkg cudnn, const NonDeterministic = 0
+pkg cudnn, const NonDeterministic Determinism
+pkg cudnn, const NormAlgoPersist = 1
+pkg cudnn, const NormAlgoPersist NormAlgo
+pkg cudnn, const NormAlgoStandard = 0
+pkg cudnn, const NormAlgoStandard NormAlgo
+pkg cudnn, const NormFwdInference = 0
+pkg cudnn, const NormFwdInference BackendNormFwdPhase
+pkg cudnn, const NormFwdTraining = 1
+pkg cudnn, const NormFwdTraining BackendNormFwdPhase
+pkg cudnn, const NormOpsNorm = 0
+pkg cudnn, const NormOpsNorm NormOps
+pkg cudnn, const NormOpsNormActivation = 1
+pkg cudnn, const NormOpsNormActivation NormOps
+pkg cudnn, const NormOpsNormAddActivation = 2
+pkg cudnn, const NormOpsNormAddActivation NormOps
+pkg cudnn, const NormPerActivation = 0
+pkg cudnn, const NormPerActivation NormMode
+pkg cudnn, const NormPerChannel = 1
+pkg cudnn, const NormPerChannel NormMode
+pkg cudnn, const NotPropagateNan = 0
+pkg cudnn, const NotPropagateNan NanPropagation
+pkg cudnn, const NumericalNoteDownConvertInputs = 1
+pkg cudnn, const NumericalNoteDownConvertInputs BackendNumericalNote
+pkg cudnn, const NumericalNoteFft = 3
+pkg cudnn, const NumericalNoteFft BackendNumericalNote
+pkg cudnn, const NumericalNoteNondeterministic = 4
+pkg cudnn, const NumericalNoteNondeterministic BackendNumericalNote
+pkg cudnn, const NumericalNoteReducedPrecisionReduction = 2
+pkg cudnn, const NumericalNoteReducedPrecisionReduction BackendNumericalNote
+pkg cudnn, const NumericalNoteStrictNanProp = 9
+pkg cudnn, const NumericalNoteStrictNanProp BackendNumericalNote
+pkg cudnn, const NumericalNoteTensorCore = 0
+pkg cudnn, const NumericalNoteTensorCore BackendNumericalNote
+pkg cudnn, const NumericalNoteTypeCount = 10
+pkg cudnn, const NumericalNoteTypeCount BackendNumericalNote
+pkg cudnn, const NumericalNoteWinograd = 5
+pkg cudnn, const NumericalNoteWinograd BackendNumericalNote
+pkg cudnn, const NumericalNoteWinogradTile13x13 = 8
+pkg cudnn, const NumericalNoteWinogradTile13x13 BackendNumericalNote
+pkg cudnn, const NumericalNoteWinogradTile4x4 = 6
+pkg cudnn, const NumericalNoteWinogradTile4x4 BackendNumericalNote
+pkg cudnn, const NumericalNoteWinogradTile6x6 = 7
+pkg cudnn, const NumericalNoteWinogradTile6x6 BackendNumericalNote
+pkg cudnn, const OpTensorAdd = 0
+pkg cudnn, const OpTensorAdd OpTensorOp
+pkg cudnn, const OpTensorMax = 3
+pkg cudnn, const OpTensorMax OpTensorOp
+pkg cudnn, const OpTensorMin = 2
+pkg cudnn, const OpTensorMin OpTensorOp
+pkg cudnn, const OpTensorMul = 1
+pkg cudnn, const OpTensorMul OpTensorOp
+pkg cudnn, const OpTensorNot = 5
+pkg cudnn, const OpTensorNot OpTensorOp
+pkg cudnn, const OpTensorSqrt = 4
+pkg cudnn, const OpTensorSqrt OpTensorOp
+pkg cudnn, const ParamActivationBitmaskDesc = 31
+pkg cudnn, const ParamActivationBitmaskDesc FusedOpsConstParamLabel
+pkg cudnn, const ParamActivationBitmaskPlaceholder = 32
+pkg cudnn, const ParamActivationBitmaskPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamActivationDesc = 6
+pkg cudnn, const ParamActivationDesc FusedOpsConstParamLabel
+pkg cudnn, const ParamBnBiasPlaceholder = 21
+pkg cudnn, const ParamBnBiasPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnDbiasPlaceholder = 38
+pkg cudnn, const ParamBnDbiasPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnDscalePlaceholder = 37
+pkg cudnn, const ParamBnDscalePlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnEqbiasPlaceholder = 5
+pkg cudnn, const ParamBnEqbiasPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnEqscalePlaceholder = 4
+pkg cudnn, const ParamBnEqscalePlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnEqscalebiasDesc = 3
+pkg cudnn, const ParamBnEqscalebiasDesc FusedOpsConstParamLabel
+pkg cudnn, const ParamBnMode = 2
+pkg cudnn, const ParamBnMode FusedOpsConstParamLabel
+pkg cudnn, const ParamBnRunningMeanPlaceholder = 24
+pkg cudnn, const ParamBnRunningMeanPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnRunningVarPlaceholder = 25
+pkg cudnn, const ParamBnRunningVarPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnSavedInvstdPlaceholder = 23
+pkg cudnn, const ParamBnSavedInvstdPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnSavedMeanPlaceholder = 22
+pkg cudnn, const ParamBnSavedMeanPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnScalePlaceholder = 20
+pkg cudnn, const ParamBnScalePlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnScalebiasMeanvarDesc = 19
+pkg cudnn, const ParamBnScalebiasMeanvarDesc FusedOpsConstParamLabel
+pkg cudnn, const ParamBnZEqbiasPlaceholder = 30
+pkg cudnn, const ParamBnZEqbiasPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnZEqscalePlaceholder = 29
+pkg cudnn, const ParamBnZEqscalePlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamBnZEqscalebiasDesc = 28
+pkg cudnn, const ParamBnZEqscalebiasDesc FusedOpsConstParamLabel
+pkg cudnn, const ParamConvDesc = 7
+pkg cudnn, const ParamConvDesc FusedOpsConstParamLabel
+pkg cudnn, const ParamDwdataPlaceholder = 11
+pkg cudnn, const ParamDwdataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamDwdesc = 10
+pkg cudnn, const ParamDwdesc FusedOpsConstParamLabel
+pkg cudnn, const ParamDxdataPlaceholder = 34
+pkg cudnn, const ParamDxdataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamDxdesc = 33
+pkg cudnn, const ParamDxdesc FusedOpsConstParamLabel
+pkg cudnn, const ParamDydataPlaceholder = 15
+pkg cudnn, const ParamDydataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamDydesc = 14
+pkg cudnn, const ParamDydesc FusedOpsConstParamLabel
+pkg cudnn, const ParamDzdataPlaceholder = 36
+pkg cudnn, const ParamDzdataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamDzdesc = 35
+pkg cudnn, const ParamDzdesc FusedOpsConstParamLabel
+pkg cudnn, const ParamWdataPlaceholder = 9
+pkg cudnn, const ParamWdataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamWdesc = 8
+pkg cudnn, const ParamWdesc FusedOpsConstParamLabel
+pkg cudnn, const ParamXdataPlaceholder = 1
+pkg cudnn, const ParamXdataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamXdesc = 0
+pkg cudnn, const ParamXdesc FusedOpsConstParamLabel
+pkg cudnn, const ParamYdataPlaceholder = 13
+pkg cudnn, const ParamYdataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamYdesc = 12
+pkg cudnn, const ParamYdesc FusedOpsConstParamLabel
+pkg cudnn, const ParamYsqsumPlaceholder = 18
+pkg cudnn, const ParamYsqsumPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamYstatsDesc = 16
+pkg cudnn, const ParamYstatsDesc FusedOpsConstParamLabel
+pkg cudnn, const ParamYsumPlaceholder = 17
+pkg cudnn, const ParamYsumPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamZdataPlaceholder = 27
+pkg cudnn, const ParamZdataPlaceholder FusedOpsConstParamLabel
+pkg cudnn, const ParamZdesc = 26
+pkg cudnn, const ParamZdesc FusedOpsConstParamLabel
+pkg cudnn, const PatchLevel = 2
+pkg cudnn, const PatchLevel LibraryPropertyType
+pkg cudnn, const PointwiseAbs = 10
+pkg cudnn, const PointwiseAbs PointwiseMode
+pkg cudnn, const PointwiseAdd = 0
+pkg cudnn, const PointwiseAdd PointwiseMode
+pkg cudnn, const PointwiseAddSquare = 5
+pkg cudnn, const PointwiseAddSquare PointwiseMode
+pkg cudnn, const PointwiseAtan2 = 23
+pkg cudnn, const PointwiseAtan2 PointwiseMode
+pkg cudnn, const PointwiseBinarySelect = 601
+pkg cudnn, const PointwiseBinarySelect PointwiseMode
+pkg cudnn, const PointwiseCeil = 11
+pkg cudnn, const PointwiseCeil PointwiseMode
+pkg cudnn, const PointwiseCmpEq = 300
+pkg cudnn, const PointwiseCmpEq PointwiseMode
+pkg cudnn, const PointwiseCmpGe = 303
+pkg cudnn, const PointwiseCmpGe PointwiseMode
+pkg cudnn, const PointwiseCmpGt = 302
+pkg cudnn, const PointwiseCmpGt PointwiseMode
+pkg cudnn, const PointwiseCmpLe = 305
+pkg cudnn, const PointwiseCmpLe PointwiseMode
+pkg cudnn, const PointwiseCmpLt = 304
+pkg cudnn, const PointwiseCmpLt PointwiseMode
+pkg cudnn, const PointwiseCmpNeq = 301
+pkg cudnn, const PointwiseCmpNeq PointwiseMode
+pkg cudnn, const PointwiseCos = 12
+pkg cudnn, const PointwiseCos PointwiseMode
+pkg cudnn, const PointwiseDiv = 6
+pkg cudnn, const PointwiseDiv PointwiseMode
+pkg cudnn, const PointwiseEluBwd = 203
+pkg cudnn, const PointwiseEluBwd PointwiseMode
+pkg cudnn, const PointwiseEluFwd = 103
+pkg cudnn, const PointwiseEluFwd PointwiseMode
+pkg cudnn, const PointwiseErf = 20
+pkg cudnn, const PointwiseErf PointwiseMode
+pkg cudnn, const PointwiseExp = 13
+pkg cudnn, const PointwiseExp PointwiseMode
+pkg cudnn, const PointwiseFloor = 14
+pkg cudnn, const PointwiseFloor PointwiseMode
+pkg cudnn, const PointwiseGeluApproxTanhBwd = 207
+pkg cudnn, const PointwiseGeluApproxTanhBwd PointwiseMode
+pkg cudnn, const PointwiseGeluApproxTanhFwd = 107
+pkg cudnn, const PointwiseGeluApproxTanhFwd PointwiseMode
+pkg cudnn, const PointwiseGeluBwd = 204
+pkg cudnn, const PointwiseGeluBwd PointwiseMode
+pkg cudnn, const PointwiseGeluFwd = 104
+pkg cudnn, const PointwiseGeluFwd PointwiseMode
+pkg cudnn, const PointwiseGenIndex = 501
+pkg cudnn, const PointwiseGenIndex PointwiseMode
+pkg cudnn, const PointwiseIdentity = 21
+pkg cudnn, const PointwiseIdentity PointwiseMode
+pkg cudnn, const PointwiseLog = 15
+pkg cudnn, const PointwiseLog PointwiseMode
+pkg cudnn, const PointwiseLogicalAnd = 400
+pkg cudnn, const PointwiseLogicalAnd PointwiseMode
+pkg cudnn, const PointwiseLogicalNot = 402
+pkg cudnn, const PointwiseLogicalNot PointwiseMode
+pkg cudnn, const PointwiseLogicalOr = 401
+pkg cudnn, const PointwiseLogicalOr PointwiseMode
+pkg cudnn, const PointwiseMax = 3
+pkg cudnn, const PointwiseMax PointwiseMode
+pkg cudnn, const PointwiseMin = 2
+pkg cudnn, const PointwiseMin PointwiseMode
+pkg cudnn, const PointwiseMod = 7
+pkg cudnn, const PointwiseMod PointwiseMode
+pkg cudnn, const PointwiseMul = 1
+pkg cudnn, const PointwiseMul PointwiseMode
+pkg cudnn, const PointwiseNeg = 16
+pkg cudnn, const PointwiseNeg PointwiseMode
+pkg cudnn, const PointwisePow = 8
+pkg cudnn, const PointwisePow PointwiseMode
+pkg cudnn, const PointwiseReciprocal = 22
+pkg cudnn, const PointwiseReciprocal PointwiseMode
+pkg cudnn, const PointwiseReluBwd = 200
+pkg cudnn, const PointwiseReluBwd PointwiseMode
+pkg cudnn, const PointwiseReluFwd = 100
+pkg cudnn, const PointwiseReluFwd PointwiseMode
+pkg cudnn, const PointwiseRsqrt = 17
+pkg cudnn, const PointwiseRsqrt PointwiseMode
+pkg cudnn, const PointwiseSigmoidBwd = 202
+pkg cudnn, const PointwiseSigmoidBwd PointwiseMode
+pkg cudnn, const PointwiseSigmoidFwd = 102
+pkg cudnn, const PointwiseSigmoidFwd PointwiseMode
+pkg cudnn, const PointwiseSin = 18
+pkg cudnn, const PointwiseSin PointwiseMode
+pkg cudnn, const PointwiseSoftplusBwd = 205
+pkg cudnn, const PointwiseSoftplusBwd PointwiseMode
+pkg cudnn, const PointwiseSoftplusFwd = 105
+pkg cudnn, const PointwiseSoftplusFwd PointwiseMode
+pkg cudnn, const PointwiseSqrt = 4
+pkg cudnn, const PointwiseSqrt PointwiseMode
+pkg cudnn, const PointwiseSub = 9
+pkg cudnn, const PointwiseSub PointwiseMode
+pkg cudnn, const PointwiseSwishBwd = 206
+pkg cudnn, const PointwiseSwishBwd PointwiseMode
+pkg cudnn, const PointwiseSwishFwd = 106
+pkg cudnn, const PointwiseSwishFwd PointwiseMode
+pkg cudnn, const PointwiseTan = 19
+pkg cudnn, const PointwiseTan PointwiseMode
+pkg cudnn, const PointwiseTanhBwd = 201
+pkg cudnn, const PointwiseTanhBwd PointwiseMode
+pkg cudnn, const PointwiseTanhFwd = 101
+pkg cudnn, const PointwiseTanhFwd PointwiseMode
+pkg cudnn, const PoolingAverageCountExcludePadding = 2
+pkg cudnn, const PoolingAverageCountExcludePadding PoolingMode
+pkg cudnn, const PoolingAverageCountIncludePadding = 1
+pkg cudnn, const PoolingAverageCountIncludePadding PoolingMode
+pkg cudnn, const PoolingMax = 0
+pkg cudnn, const PoolingMax PoolingMode
+pkg cudnn, const PoolingMaxDeterministic = 3
+pkg cudnn, const PoolingMaxDeterministic PoolingMode
+pkg cudnn, const PropagateNan = 1
+pkg cudnn, const PropagateNan NanPropagation
+pkg cudnn, const Ptr16BAligned = 2
+pkg cudnn, const Ptr16BAligned FusedOpsPointerPlaceHolder
+pkg cudnn, const PtrActivationBitmask = 19
+pkg cudnn, const PtrActivationBitmask FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnBias = 11
+pkg cudnn, const PtrBnBias FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnDbias = 23
+pkg cudnn, const PtrBnDbias FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnDscale = 22
+pkg cudnn, const PtrBnDscale FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnEqbias = 2
+pkg cudnn, const PtrBnEqbias FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnEqscale = 1
+pkg cudnn, const PtrBnEqscale FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnRunningMean = 14
+pkg cudnn, const PtrBnRunningMean FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnRunningVar = 15
+pkg cudnn, const PtrBnRunningVar FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnSavedInvstd = 13
+pkg cudnn, const PtrBnSavedInvstd FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnSavedMean = 12
+pkg cudnn, const PtrBnSavedMean FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnScale = 10
+pkg cudnn, const PtrBnScale FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnZEqbias = 18
+pkg cudnn, const PtrBnZEqbias FusedOpsVariantParamLabel
+pkg cudnn, const PtrBnZEqscale = 17
+pkg cudnn, const PtrBnZEqscale FusedOpsVariantParamLabel
+pkg cudnn, const PtrDwdata = 4
+pkg cudnn, const PtrDwdata FusedOpsVariantParamLabel
+pkg cudnn, const PtrDxdata = 20
+pkg cudnn, const PtrDxdata FusedOpsVariantParamLabel
+pkg cudnn, const PtrDydata = 6
+pkg cudnn, const PtrDydata FusedOpsVariantParamLabel
+pkg cudnn, const PtrDzdata = 21
+pkg cudnn, const PtrDzdata FusedOpsVariantParamLabel
+pkg cudnn, const PtrElemAligned = 1
+pkg cudnn, const PtrElemAligned FusedOpsPointerPlaceHolder
+pkg cudnn, const PtrNull = 0
+pkg cudnn, const PtrNull FusedOpsPointerPlaceHolder
+pkg cudnn, const PtrWdata = 3
+pkg cudnn, const PtrWdata FusedOpsVariantParamLabel
+pkg cudnn, const PtrWorkspace = 9
+pkg cudnn, const PtrWorkspace FusedOpsVariantParamLabel
+pkg cudnn, const PtrXdata = 0
+pkg cudnn, const PtrXdata FusedOpsVariantParamLabel
+pkg cudnn, const PtrYdata = 5
+pkg cudnn, const PtrYdata FusedOpsVariantParamLabel
+pkg cudnn, const PtrYsqsum = 8
+pkg cudnn, const PtrYsqsum FusedOpsVariantParamLabel
+pkg cudnn, const PtrYsum = 7
+pkg cudnn, const PtrYsum FusedOpsVariantParamLabel
+pkg cudnn, const PtrZdata = 16
+pkg cudnn, const PtrZdata FusedOpsVariantParamLabel
+pkg cudnn, const ReduceTensorAdd = 0
+pkg cudnn, const ReduceTensorAdd ReduceTensorOp
+pkg cudnn, const ReduceTensorAmax = 4
+pkg cudnn, const ReduceTensorAmax ReduceTensorOp
+pkg cudnn, const ReduceTensorAvg = 5
+pkg cudnn, const ReduceTensorAvg ReduceTensorOp
+pkg cudnn, const ReduceTensorFlattenedIndices = 1
+pkg cudnn, const ReduceTensorFlattenedIndices ReduceTensorIndices
+pkg cudnn, const ReduceTensorMax = 3
+pkg cudnn, const ReduceTensorMax ReduceTensorOp
+pkg cudnn, const ReduceTensorMin = 2
+pkg cudnn, const ReduceTensorMin ReduceTensorOp
+pkg cudnn, const ReduceTensorMul = 1
+pkg cudnn, const ReduceTensorMul ReduceTensorOp
+pkg cudnn, const ReduceTensorMulNoZeros = 8
+pkg cudnn, const ReduceTensorMulNoZeros ReduceTensorOp
+pkg cudnn, const ReduceTensorNoIndices = 0
+pkg cudnn, const ReduceTensorNoIndices ReduceTensorIndices
+pkg cudnn, const ReduceTensorNorm1 = 6
+pkg cudnn, const ReduceTensorNorm1 ReduceTensorOp
+pkg cudnn, const ReduceTensorNorm2 = 7
+pkg cudnn, const ReduceTensorNorm2 ReduceTensorOp
+pkg cudnn, const ResampleAvgpool = 2
+pkg cudnn, const ResampleAvgpool ResampleMode
+pkg cudnn, const ResampleAvgpoolExcludePadding = 4
+pkg cudnn, const ResampleAvgpoolExcludePadding ResampleMode
+pkg cudnn, const ResampleAvgpoolIncludePadding = 2
+pkg cudnn, const ResampleAvgpoolIncludePadding ResampleMode
+pkg cudnn, const ResampleBilinear = 1
+pkg cudnn, const ResampleBilinear ResampleMode
+pkg cudnn, const ResampleMaxpool = 3
+pkg cudnn, const ResampleMaxpool ResampleMode
+pkg cudnn, const ResampleNearest = 0
+pkg cudnn, const ResampleNearest ResampleMode
+pkg cudnn, const RmsNorm = 4
+pkg cudnn, const RmsNorm BackendNormMode
+pkg cudnn, const RngDistributionBernoulli = 0
+pkg cudnn, const RngDistributionBernoulli RngDistribution
+pkg cudnn, const RngDistributionNormal = 2
+pkg cudnn, const RngDistributionNormal RngDistribution
+pkg cudnn, const RngDistributionUniform = 1
+pkg cudnn, const RngDistributionUniform RngDistribution
+pkg cudnn, const RnnAlgoCount = 4
+pkg cudnn, const RnnAlgoCount RNNAlgo
+pkg cudnn, const RnnAlgoPersistDynamic = 2
+pkg cudnn, const RnnAlgoPersistDynamic RNNAlgo
+pkg cudnn, const RnnAlgoPersistStatic = 1
+pkg cudnn, const RnnAlgoPersistStatic RNNAlgo
+pkg cudnn, const RnnAlgoPersistStaticSmallH = 3
+pkg cudnn, const RnnAlgoPersistStaticSmallH RNNAlgo
+pkg cudnn, const RnnAlgoStandard = 0
+pkg cudnn, const RnnAlgoStandard RNNAlgo
+pkg cudnn, const RnnClipMinmax = 1
+pkg cudnn, const RnnClipMinmax RNNClipMode
+pkg cudnn, const RnnClipNone = 0
+pkg cudnn, const RnnClipNone RNNClipMode
+pkg cudnn, const RnnDataLayoutBatchMajorUnpacked = 2
+pkg cudnn, const RnnDataLayoutBatchMajorUnpacked RNNDataLayout
+pkg cudnn, const RnnDataLayoutSeqMajorPacked = 1
+pkg cudnn, const RnnDataLayoutSeqMajorPacked RNNDataLayout
+pkg cudnn, const RnnDataLayoutSeqMajorUnpacked = 0
+pkg cudnn, const RnnDataLayoutSeqMajorUnpacked RNNDataLayout
+pkg cudnn, const RnnDoubleBias = 2
+pkg cudnn, const RnnDoubleBias RNNBiasMode
+pkg cudnn, const RnnNoBias = 0
+pkg cudnn, const RnnNoBias RNNBiasMode
+pkg cudnn, const RnnPaddedIoDisabled = 0
+pkg cudnn, const RnnPaddedIoDisabled ideal-int
+pkg cudnn, const RnnPaddedIoEnabled = 1
+pkg cudnn, const RnnPaddedIoEnabled ideal-int
+pkg cudnn, const RnnRelu = 0
+pkg cudnn, const RnnRelu RNNMode
+pkg cudnn, const RnnSingleInpBias = 1
+pkg cudnn, const RnnSingleInpBias RNNBiasMode
+pkg cudnn, const RnnSingleRecBias = 3
+pkg cudnn, const RnnSingleRecBias RNNBiasMode
+pkg cudnn, const RnnTanh = 1
+pkg cudnn, const RnnTanh RNNMode
+pkg cudnn, const SamplerBilinear = 0
+pkg cudnn, const SamplerBilinear SamplerType
+pkg cudnn, const ScalarDoubleBnEpsilon = 103
+pkg cudnn, const ScalarDoubleBnEpsilon FusedOpsVariantParamLabel
+pkg cudnn, const ScalarDoubleBnExpAvgFactor = 102
+pkg cudnn, const ScalarDoubleBnExpAvgFactor FusedOpsVariantParamLabel
+pkg cudnn, const ScalarInt64TBnAccumulationCount = 101
+pkg cudnn, const ScalarInt64TBnAccumulationCount FusedOpsVariantParamLabel
+pkg cudnn, const ScalarSizeTWorkspaceSizeInBytes = 100
+pkg cudnn, const ScalarSizeTWorkspaceSizeInBytes FusedOpsVariantParamLabel
+pkg cudnn, const SeqdataBatchDim = 1
+pkg cudnn, const SeqdataBatchDim SeqDataAxis
+pkg cudnn, const SeqdataBeamDim = 2
+pkg cudnn, const SeqdataBeamDim SeqDataAxis
+pkg cudnn, const SeqdataDimCount = 4
+pkg cudnn, const SeqdataDimCount ideal-int
+pkg cudnn, const SeqdataTimeDim = 0
+pkg cudnn, const SeqdataTimeDim SeqDataAxis
+pkg cudnn, const SeqdataVectDim = 3
+pkg cudnn, const SeqdataVectDim SeqDataAxis
+pkg cudnn, const SevError = 1
+pkg cudnn, const SevError Severity
+pkg cudnn, const SevErrorEn = 2
+pkg cudnn, const SevErrorEn ideal-int
+pkg cudnn, const SevFatal = 0
+pkg cudnn, const SevFatal Severity
+pkg cudnn, const SevInfo = 3
+pkg cudnn, const SevInfo Severity
+pkg cudnn, const SevInfoEn = 8
+pkg cudnn, const SevInfoEn ideal-int
+pkg cudnn, const SevWarning = 2
+pkg cudnn, const SevWarning Severity
+pkg cudnn, const SevWarningEn = 4
+pkg cudnn, const SevWarningEn ideal-int
+pkg cudnn, const SignalSet = 0
+pkg cudnn, const SignalSet SignalMode
+pkg cudnn, const SignalWait = 1
+pkg cudnn, const SignalWait SignalMode
+pkg cudnn, const SkipInput = 1
+pkg cudnn, const SkipInput RNNInputMode
+pkg cudnn, const SoftmaxAccurate = 1
+pkg cudnn, const SoftmaxAccurate SoftmaxAlgorithm
+pkg cudnn, const SoftmaxFast = 0
+pkg cudnn, const SoftmaxFast SoftmaxAlgorithm
+pkg cudnn, const SoftmaxLog = 2
+pkg cudnn, const SoftmaxLog SoftmaxAlgorithm
+pkg cudnn, const SoftmaxModeChannel = 1
+pkg cudnn, const SoftmaxModeChannel SoftmaxMode
+pkg cudnn, const SoftmaxModeInstance = 0
+pkg cudnn, const SoftmaxModeInstance SoftmaxMode
+pkg cudnn, const Success = 0
+pkg cudnn, const Success Result
+pkg cudnn, const TensorNchw = 0
+pkg cudnn, const TensorNchw TensorFormat
+pkg cudnn, const TensorNchwVectC = 2
+pkg cudnn, const TensorNchwVectC TensorFormat
+pkg cudnn, const TensorNhwc = 1
+pkg cudnn, const TensorNhwc TensorFormat
+pkg cudnn, const TensorOpMath = 1
+pkg cudnn, const TensorOpMath MathType
+pkg cudnn, const TensorOpMathAllowConversion = 2
+pkg cudnn, const TensorOpMathAllowConversion MathType
+pkg cudnn, const TensorReorderingF16x16 = 2
+pkg cudnn, const TensorReorderingF16x16 BackendTensorReordering
+pkg cudnn, const TensorReorderingF8128x4 = 3
+pkg cudnn, const TensorReorderingF8128x4 BackendTensorReordering
+pkg cudnn, const TensorReorderingInt8x32 = 1
+pkg cudnn, const TensorReorderingInt8x32 BackendTensorReordering
+pkg cudnn, const TensorReorderingNone = 0
+pkg cudnn, const TensorReorderingNone BackendTensorReordering
+pkg cudnn, const TransformFold = 0
+pkg cudnn, const TransformFold FoldingDirection
+pkg cudnn, const TransformUnfold = 1
+pkg cudnn, const TransformUnfold FoldingDirection
+pkg cudnn, const TypeAttribName = 13
+pkg cudnn, const TypeAttribName BackendAttributeType
+pkg cudnn, const TypeBackendDescriptor = 15
+pkg cudnn, const TypeBackendDescriptor BackendAttributeType
+pkg cudnn, const TypeBehaviorNote = 19
+pkg cudnn, const TypeBehaviorNote BackendAttributeType
+pkg cudnn, const TypeBnFinalizeStatsMode = 17
+pkg cudnn, const TypeBnFinalizeStatsMode BackendAttributeType
+pkg cudnn, const TypeBoolean = 2
+pkg cudnn, const TypeBoolean BackendAttributeType
+pkg cudnn, const TypeChar = 24
+pkg cudnn, const TypeChar BackendAttributeType
+pkg cudnn, const TypeConvolutionMode = 7
+pkg cudnn, const TypeConvolutionMode BackendAttributeType
+pkg cudnn, const TypeDataType = 1
+pkg cudnn, const TypeDataType BackendAttributeType
+pkg cudnn, const TypeDouble = 5
+pkg cudnn, const TypeDouble BackendAttributeType
+pkg cudnn, const TypeFloat = 4
+pkg cudnn, const TypeFloat BackendAttributeType
+pkg cudnn, const TypeFraction = 26
+pkg cudnn, const TypeFraction BackendAttributeType
+pkg cudnn, const TypeGenstatsMode = 16
+pkg cudnn, const TypeGenstatsMode BackendAttributeType
+pkg cudnn, const TypeHandle = 0
+pkg cudnn, const TypeHandle BackendAttributeType
+pkg cudnn, const TypeHeurMode = 8
+pkg cudnn, const TypeHeurMode BackendAttributeType
+pkg cudnn, const TypeInt32 = 23
+pkg cudnn, const TypeInt32 BackendAttributeType
+pkg cudnn, const TypeInt64 = 3
+pkg cudnn, const TypeInt64 BackendAttributeType
+pkg cudnn, const TypeKnobType = 9
+pkg cudnn, const TypeKnobType BackendAttributeType
+pkg cudnn, const TypeLayoutType = 12
+pkg cudnn, const TypeLayoutType BackendAttributeType
+pkg cudnn, const TypeMoeGroupedMatmulMode = 30
+pkg cudnn, const TypeMoeGroupedMatmulMode BackendAttributeType
+pkg cudnn, const TypeNanPropogation = 10
+pkg cudnn, const TypeNanPropogation BackendAttributeType
+pkg cudnn, const TypeNormFwdPhase = 28
+pkg cudnn, const TypeNormFwdPhase BackendAttributeType
+pkg cudnn, const TypeNormMode = 27
+pkg cudnn, const TypeNormMode BackendAttributeType
+pkg cudnn, const TypeNumericalNote = 11
+pkg cudnn, const TypeNumericalNote BackendAttributeType
+pkg cudnn, const TypePaddingMode = 22
+pkg cudnn, const TypePaddingMode BackendAttributeType
+pkg cudnn, const TypePointwiseMode = 14
+pkg cudnn, const TypePointwiseMode BackendAttributeType
+pkg cudnn, const TypeReductionOperatorType = 18
+pkg cudnn, const TypeReductionOperatorType BackendAttributeType
+pkg cudnn, const TypeResampleMode = 21
+pkg cudnn, const TypeResampleMode BackendAttributeType
+pkg cudnn, const TypeRngDistribution = 29
+pkg cudnn, const TypeRngDistribution BackendAttributeType
+pkg cudnn, const TypeSignalMode = 25
+pkg cudnn, const TypeSignalMode BackendAttributeType
+pkg cudnn, const TypeTensorReorderingMode = 20
+pkg cudnn, const TypeTensorReorderingMode BackendAttributeType
+pkg cudnn, const TypeVoidPtr = 6
+pkg cudnn, const TypeVoidPtr BackendAttributeType
+pkg cudnn, const Unidirectional = 0
+pkg cudnn, const Unidirectional DirectionMode
+pkg cudnn, const WgradModeAdd = 0
+pkg cudnn, const WgradModeAdd WgradMode
+pkg cudnn, const WgradModeSet = 1
+pkg cudnn, const WgradModeSet WgradMode
+pkg cudnn, const ZeroPad = 0
+pkg cudnn, const ZeroPad PaddingMode
+pkg cudnn, func AdvVersionCheck() error
+pkg cudnn, func BindFailures() []BindFailure
+pkg cudnn, func Close() error
+pkg cudnn, func CnnVersionCheck() error
+pkg cudnn, func Create() (Handle, error)
+pkg cudnn, func CreateActivationDescriptor() (ActivationDescriptor, error)
+pkg cudnn, func CreateAttnDescriptor() (AttnDescriptor, error)
+pkg cudnn, func CreateCTCLossDescriptor() (CTCLossDescriptor, error)
+pkg cudnn, func CreateConvolutionDescriptor() (ConvolutionDescriptor, error)
+pkg cudnn, func CreateDropoutDescriptor() (DropoutDescriptor, error)
+pkg cudnn, func CreateFilterDescriptor() (FilterDescriptor, error)
+pkg cudnn, func CreateFusedOpsConstParamPack(FusedOps) (FusedOpsConstParamPack, error)
+pkg cudnn, func CreateFusedOpsPlan(FusedOps) (FusedOpsPlan, error)
+pkg cudnn, func CreateFusedOpsVariantParamPack(FusedOps) (FusedOpsVariantParamPack, error)
+pkg cudnn, func CreateLRNDescriptor() (LRNDescriptor, error)
+pkg cudnn, func CreateOpTensorDescriptor() (OpTensorDescriptor, error)
+pkg cudnn, func CreatePoolingDescriptor() (PoolingDescriptor, error)
+pkg cudnn, func CreateRNNDataDescriptor() (RNNDataDescriptor, error)
+pkg cudnn, func CreateRNNDescriptor() (RNNDescriptor, error)
+pkg cudnn, func CreateReduceTensorDescriptor() (ReduceTensorDescriptor, error)
+pkg cudnn, func CreateSeqDataDescriptor() (SeqDataDescriptor, error)
+pkg cudnn, func CreateSpatialTransformerDescriptor() (SpatialTransformerDescriptor, error)
+pkg cudnn, func CreateTensorDescriptor() (TensorDescriptor, error)
+pkg cudnn, func CreateTensorTransformDescriptor() (TensorTransformDescriptor, error)
+pkg cudnn, func FullErrorCode(Result, int32) Result
+pkg cudnn, func GetCallback(unsafe.Pointer) (uint32, uintptr, error)
+pkg cudnn, func GetCudartVersion() (uint, error)
+pkg cudnn, func GetLastErrorString(*uint8, uint) error
+pkg cudnn, func GetMaxDeviceVersion() (uint, error)
+pkg cudnn, func GetProperty(LibraryPropertyType) (int32, error)
+pkg cudnn, func GetVersion() (uint, error)
+pkg cudnn, func GraphVersionCheck() error
+pkg cudnn, func Has(string) bool
+pkg cudnn, func HasActivationBackward() bool
+pkg cudnn, func HasActivationForward() bool
+pkg cudnn, func HasAddTensor() bool
+pkg cudnn, func HasAdvVersionCheck() bool
+pkg cudnn, func HasBackendCreateDescriptor() bool
+pkg cudnn, func HasBackendDestroyDescriptor() bool
+pkg cudnn, func HasBackendExecute() bool
+pkg cudnn, func HasBackendFinalize() bool
+pkg cudnn, func HasBackendGetAttribute() bool
+pkg cudnn, func HasBackendInitialize() bool
+pkg cudnn, func HasBackendPopulateCudaGraph() bool
+pkg cudnn, func HasBackendSetAttribute() bool
+pkg cudnn, func HasBackendUpdateCudaGraph() bool
+pkg cudnn, func HasBatchNormalizationBackward() bool
+pkg cudnn, func HasBatchNormalizationBackwardEx() bool
+pkg cudnn, func HasBatchNormalizationForwardInference() bool
+pkg cudnn, func HasBatchNormalizationForwardTraining() bool
+pkg cudnn, func HasBatchNormalizationForwardTrainingEx() bool
+pkg cudnn, func HasBuildRNNDynamic() bool
+pkg cudnn, func HasCTCLoss() bool
+pkg cudnn, func HasCTCLossV1() bool
+pkg cudnn, func HasCTCLossV8() bool
+pkg cudnn, func HasCnnVersionCheck() bool
+pkg cudnn, func HasConvolutionBackwardBias() bool
+pkg cudnn, func HasConvolutionBackwardData() bool
+pkg cudnn, func HasConvolutionBackwardFilter() bool
+pkg cudnn, func HasConvolutionBiasActivationForward() bool
+pkg cudnn, func HasConvolutionForward() bool
+pkg cudnn, func HasCreate() bool
+pkg cudnn, func HasCreateActivationDescriptor() bool
+pkg cudnn, func HasCreateAttnDescriptor() bool
+pkg cudnn, func HasCreateCTCLossDescriptor() bool
+pkg cudnn, func HasCreateConvolutionDescriptor() bool
+pkg cudnn, func HasCreateDropoutDescriptor() bool
+pkg cudnn, func HasCreateFilterDescriptor() bool
+pkg cudnn, func HasCreateFusedOpsConstParamPack() bool
+pkg cudnn, func HasCreateFusedOpsPlan() bool
+pkg cudnn, func HasCreateFusedOpsVariantParamPack() bool
+pkg cudnn, func HasCreateLRNDescriptor() bool
+pkg cudnn, func HasCreateOpTensorDescriptor() bool
+pkg cudnn, func HasCreatePoolingDescriptor() bool
+pkg cudnn, func HasCreateRNNDataDescriptor() bool
+pkg cudnn, func HasCreateRNNDescriptor() bool
+pkg cudnn, func HasCreateReduceTensorDescriptor() bool
+pkg cudnn, func HasCreateSeqDataDescriptor() bool
+pkg cudnn, func HasCreateSpatialTransformerDescriptor() bool
+pkg cudnn, func HasCreateTensorDescriptor() bool
+pkg cudnn, func HasCreateTensorTransformDescriptor() bool
+pkg cudnn, func HasDeriveBNTensorDescriptor() bool
+pkg cudnn, func HasDeriveNormTensorDescriptor() bool
+pkg cudnn, func HasDestroy() bool
+pkg cudnn, func HasDestroyActivationDescriptor() bool
+pkg cudnn, func HasDestroyAttnDescriptor() bool
+pkg cudnn, func HasDestroyCTCLossDescriptor() bool
+pkg cudnn, func HasDestroyConvolutionDescriptor() bool
+pkg cudnn, func HasDestroyDropoutDescriptor() bool
+pkg cudnn, func HasDestroyFilterDescriptor() bool
+pkg cudnn, func HasDestroyFusedOpsConstParamPack() bool
+pkg cudnn, func HasDestroyFusedOpsPlan() bool
+pkg cudnn, func HasDestroyFusedOpsVariantParamPack() bool
+pkg cudnn, func HasDestroyLRNDescriptor() bool
+pkg cudnn, func HasDestroyOpTensorDescriptor() bool
+pkg cudnn, func HasDestroyPoolingDescriptor() bool
+pkg cudnn, func HasDestroyRNNDataDescriptor() bool
+pkg cudnn, func HasDestroyRNNDescriptor() bool
+pkg cudnn, func HasDestroyReduceTensorDescriptor() bool
+pkg cudnn, func HasDestroySeqDataDescriptor() bool
+pkg cudnn, func HasDestroySpatialTransformerDescriptor() bool
+pkg cudnn, func HasDestroyTensorDescriptor() bool
+pkg cudnn, func HasDestroyTensorTransformDescriptor() bool
+pkg cudnn, func HasDivisiveNormalizationBackward() bool
+pkg cudnn, func HasDivisiveNormalizationForward() bool
+pkg cudnn, func HasDropoutBackward() bool
+pkg cudnn, func HasDropoutForward() bool
+pkg cudnn, func HasDropoutGetReserveSpaceSize() bool
+pkg cudnn, func HasDropoutGetStatesSize() bool
+pkg cudnn, func HasFindConvolutionBackwardDataAlgorithm() bool
+pkg cudnn, func HasFindConvolutionBackwardDataAlgorithmEx() bool
+pkg cudnn, func HasFindConvolutionBackwardFilterAlgorithm() bool
+pkg cudnn, func HasFindConvolutionBackwardFilterAlgorithmEx() bool
+pkg cudnn, func HasFindConvolutionForwardAlgorithm() bool
+pkg cudnn, func HasFindConvolutionForwardAlgorithmEx() bool
+pkg cudnn, func HasFusedOpsExecute() bool
+pkg cudnn, func HasGetActivationDescriptor() bool
+pkg cudnn, func HasGetActivationDescriptorSwishBeta() bool
+pkg cudnn, func HasGetAttnDescriptor() bool
+pkg cudnn, func HasGetBatchNormalizationBackwardExWorkspaceSize() bool
+pkg cudnn, func HasGetBatchNormalizationForwardTrainingExWorkspaceSize() bool
+pkg cudnn, func HasGetBatchNormalizationTrainingExReserveSpaceSize() bool
+pkg cudnn, func HasGetCTCLossDescriptor() bool
+pkg cudnn, func HasGetCTCLossDescriptorEx() bool
+pkg cudnn, func HasGetCTCLossWorkspaceSize() bool
+pkg cudnn, func HasGetCTCLossWorkspaceSizeV1() bool
+pkg cudnn, func HasGetCTCLossWorkspaceSizeV8() bool
+pkg cudnn, func HasGetCallback() bool
+pkg cudnn, func HasGetConvolution2dDescriptor() bool
+pkg cudnn, func HasGetConvolution2dForwardOutputDim() bool
+pkg cudnn, func HasGetConvolutionBackwardDataAlgorithm() bool
+pkg cudnn, func HasGetConvolutionBackwardDataAlgorithmMaxCount() bool
+pkg cudnn, func HasGetConvolutionBackwardDataWorkspaceSize() bool
+pkg cudnn, func HasGetConvolutionBackwardFilterAlgorithm() bool
+pkg cudnn, func HasGetConvolutionBackwardFilterAlgorithmMaxCount() bool
+pkg cudnn, func HasGetConvolutionBackwardFilterWorkspaceSize() bool
+pkg cudnn, func HasGetConvolutionForwardAlgorithm() bool
+pkg cudnn, func HasGetConvolutionForwardAlgorithmMaxCount() bool
+pkg cudnn, func HasGetConvolutionForwardWorkspaceSize() bool
+pkg cudnn, func HasGetConvolutionGroupCount() bool
+pkg cudnn, func HasGetConvolutionMathType() bool
+pkg cudnn, func HasGetConvolutionNdDescriptor() bool
+pkg cudnn, func HasGetConvolutionNdForwardOutputDim() bool
+pkg cudnn, func HasGetConvolutionReorderType() bool
+pkg cudnn, func HasGetCudartVersion() bool
+pkg cudnn, func HasGetDropoutDescriptor() bool
+pkg cudnn, func HasGetErrorString() bool
+pkg cudnn, func HasGetFilter4dDescriptor() bool
+pkg cudnn, func HasGetFilterNdDescriptor() bool
+pkg cudnn, func HasGetFilterSizeInBytes() bool
+pkg cudnn, func HasGetFoldedConvBackwardDataDescriptors() bool
+pkg cudnn, func HasGetFusedOpsConstParamPackAttribute() bool
+pkg cudnn, func HasGetFusedOpsVariantParamPackAttribute() bool
+pkg cudnn, func HasGetLRNDescriptor() bool
+pkg cudnn, func HasGetLastErrorString() bool
+pkg cudnn, func HasGetMaxDeviceVersion() bool
+pkg cudnn, func HasGetMultiHeadAttnBuffers() bool
+pkg cudnn, func HasGetMultiHeadAttnWeights() bool
+pkg cudnn, func HasGetNormalizationBackwardWorkspaceSize() bool
+pkg cudnn, func HasGetNormalizationForwardTrainingWorkspaceSize() bool
+pkg cudnn, func HasGetNormalizationTrainingReserveSpaceSize() bool
+pkg cudnn, func HasGetOpTensorDescriptor() bool
+pkg cudnn, func HasGetPooling2dDescriptor() bool
+pkg cudnn, func HasGetPooling2dForwardOutputDim() bool
+pkg cudnn, func HasGetPoolingNdDescriptor() bool
+pkg cudnn, func HasGetPoolingNdForwardOutputDim() bool
+pkg cudnn, func HasGetProperty() bool
+pkg cudnn, func HasGetRNNDataDescriptor() bool
+pkg cudnn, func HasGetRNNDescriptor() bool
+pkg cudnn, func HasGetRNNTempSpaceSizes() bool
+pkg cudnn, func HasGetRNNWeightParams() bool
+pkg cudnn, func HasGetRNNWeightSpaceSize() bool
+pkg cudnn, func HasGetReduceTensorDescriptor() bool
+pkg cudnn, func HasGetReductionIndicesSize() bool
+pkg cudnn, func HasGetReductionWorkspaceSize() bool
+pkg cudnn, func HasGetSeqDataDescriptor() bool
+pkg cudnn, func HasGetStream() bool
+pkg cudnn, func HasGetTensor4dDescriptor() bool
+pkg cudnn, func HasGetTensorNdDescriptor() bool
+pkg cudnn, func HasGetTensorSizeInBytes() bool
+pkg cudnn, func HasGetTensorTransformDescriptor() bool
+pkg cudnn, func HasGetVersion() bool
+pkg cudnn, func HasGraphVersionCheck() bool
+pkg cudnn, func HasIm2Col() bool
+pkg cudnn, func HasInitTransformDest() bool
+pkg cudnn, func HasLRNCrossChannelBackward() bool
+pkg cudnn, func HasLRNCrossChannelForward() bool
+pkg cudnn, func HasMakeFusedOpsPlan() bool
+pkg cudnn, func HasMultiHeadAttnBackwardData() bool
+pkg cudnn, func HasMultiHeadAttnBackwardWeights() bool
+pkg cudnn, func HasMultiHeadAttnForward() bool
+pkg cudnn, func HasNormalizationBackward() bool
+pkg cudnn, func HasNormalizationForwardInference() bool
+pkg cudnn, func HasNormalizationForwardTraining() bool
+pkg cudnn, func HasOpTensor() bool
+pkg cudnn, func HasOpsVersionCheck() bool
+pkg cudnn, func HasPoolingBackward() bool
+pkg cudnn, func HasPoolingForward() bool
+pkg cudnn, func HasQueryRuntimeError() bool
+pkg cudnn, func HasRNNBackwardData() bool
+pkg cudnn, func HasRNNBackwardWeights() bool
+pkg cudnn, func HasRNNForward() bool
+pkg cudnn, func HasRNNGetClip() bool
+pkg cudnn, func HasRNNSetClip() bool
+pkg cudnn, func HasReduceTensor() bool
+pkg cudnn, func HasReorderFilterAndBias() bool
+pkg cudnn, func HasRestoreDropoutDescriptor() bool
+pkg cudnn, func HasScaleTensor() bool
+pkg cudnn, func HasSetActivationDescriptor() bool
+pkg cudnn, func HasSetActivationDescriptorSwishBeta() bool
+pkg cudnn, func HasSetAttnDescriptor() bool
+pkg cudnn, func HasSetCTCLossDescriptor() bool
+pkg cudnn, func HasSetCTCLossDescriptorEx() bool
+pkg cudnn, func HasSetCallback() bool
+pkg cudnn, func HasSetConvolution2dDescriptor() bool
+pkg cudnn, func HasSetConvolutionGroupCount() bool
+pkg cudnn, func HasSetConvolutionMathType() bool
+pkg cudnn, func HasSetConvolutionNdDescriptor() bool
+pkg cudnn, func HasSetConvolutionReorderType() bool
+pkg cudnn, func HasSetDropoutDescriptor() bool
+pkg cudnn, func HasSetFilter4dDescriptor() bool
+pkg cudnn, func HasSetFilterNdDescriptor() bool
+pkg cudnn, func HasSetFusedOpsConstParamPackAttribute() bool
+pkg cudnn, func HasSetFusedOpsVariantParamPackAttribute() bool
+pkg cudnn, func HasSetLRNDescriptor() bool
+pkg cudnn, func HasSetOpTensorDescriptor() bool
+pkg cudnn, func HasSetPooling2dDescriptor() bool
+pkg cudnn, func HasSetPoolingNdDescriptor() bool
+pkg cudnn, func HasSetRNNDataDescriptor() bool
+pkg cudnn, func HasSetRNNDescriptor() bool
+pkg cudnn, func HasSetReduceTensorDescriptor() bool
+pkg cudnn, func HasSetSeqDataDescriptor() bool
+pkg cudnn, func HasSetSpatialTransformerNdDescriptor() bool
+pkg cudnn, func HasSetStream() bool
+pkg cudnn, func HasSetTensor() bool
+pkg cudnn, func HasSetTensor4dDescriptor() bool
+pkg cudnn, func HasSetTensor4dDescriptorEx() bool
+pkg cudnn, func HasSetTensorNdDescriptor() bool
+pkg cudnn, func HasSetTensorNdDescriptorEx() bool
+pkg cudnn, func HasSetTensorTransformDescriptor() bool
+pkg cudnn, func HasSoftmaxBackward() bool
+pkg cudnn, func HasSoftmaxForward() bool
+pkg cudnn, func HasSpatialTfGridGeneratorBackward() bool
+pkg cudnn, func HasSpatialTfGridGeneratorForward() bool
+pkg cudnn, func HasSpatialTfSamplerBackward() bool
+pkg cudnn, func HasSpatialTfSamplerForward() bool
+pkg cudnn, func HasTransformFilter() bool
+pkg cudnn, func HasTransformTensor() bool
+pkg cudnn, func HasTransformTensorEx() bool
+pkg cudnn, func Load(string) error
+pkg cudnn, func Loaded() bool
+pkg cudnn, func NewBackendDescriptor(BackendDescriptorType) (BackendDescriptor, error)
+pkg cudnn, func OpsVersionCheck() error
+pkg cudnn, func Path() string
+pkg cudnn, func SetCallback(uint32, uintptr, uintptr) error
+pkg cudnn, method (*ActivationDescriptor) Close() error
+pkg cudnn, method (*AttnDescriptor) Close() error
+pkg cudnn, method (*BackendDescriptor) Close() error
+pkg cudnn, method (*CTCLossDescriptor) Close() error
+pkg cudnn, method (*CallError) Error() string
+pkg cudnn, method (*CallError) Unwrap() error
+pkg cudnn, method (*ConvolutionDescriptor) Close() error
+pkg cudnn, method (*DropoutDescriptor) Close() error
+pkg cudnn, method (*FilterDescriptor) Close() error
+pkg cudnn, method (*FusedOpsConstParamPack) Close() error
+pkg cudnn, method (*FusedOpsPlan) Close() error
+pkg cudnn, method (*FusedOpsVariantParamPack) Close() error
+pkg cudnn, method (*Handle) Close() error
+pkg cudnn, method (*LRNDescriptor) Close() error
+pkg cudnn, method (*LibraryConflictError) Error() string
+pkg cudnn, method (*LibraryError) Error() string
+pkg cudnn, method (*LibraryError) Unwrap() []error
+pkg cudnn, method (*OpTensorDescriptor) Close() error
+pkg cudnn, method (*PoolingDescriptor) Close() error
+pkg cudnn, method (*RNNDataDescriptor) Close() error
+pkg cudnn, method (*RNNDescriptor) Close() error
+pkg cudnn, method (*ReduceTensorDescriptor) Close() error
+pkg cudnn, method (*SeqDataDescriptor) Close() error
+pkg cudnn, method (*SpatialTransformerDescriptor) Close() error
+pkg cudnn, method (*SymbolError) Error() string
+pkg cudnn, method (*SymbolError) Unwrap() error
+pkg cudnn, method (*TensorDescriptor) Close() error
+pkg cudnn, method (*TensorTransformDescriptor) Close() error
+pkg cudnn, method (ActivationDescriptor) Destroy() error
+pkg cudnn, method (ActivationDescriptor) Get() (ActivationMode, NanPropagation, float64, error)
+pkg cudnn, method (ActivationDescriptor) Set(ActivationMode, NanPropagation, float64) error
+pkg cudnn, method (ActivationDescriptor) SetSwishBeta(float64) error
+pkg cudnn, method (ActivationDescriptor) SwishBeta() (float64, error)
+pkg cudnn, method (ActivationMode) String() string
+pkg cudnn, method (AttnDescriptor) Destroy() error
+pkg cudnn, method (AttnDescriptor) Get() (AttnConfig, error)
+pkg cudnn, method (AttnDescriptor) Set(uint32, int32, float64, DataType, DataType, MathType, DropoutDescriptor, DropoutDescriptor, int32, int32, int32, int32, int32, int32, int32, int32, int32, int32, int32) error
+pkg cudnn, method (BackendAttributeName) String() string
+pkg cudnn, method (BackendAttributeType) String() string
+pkg cudnn, method (BackendBehaviorNote) String() string
+pkg cudnn, method (BackendDescriptor) Attribute(BackendAttributeName, BackendAttributeType, int64, unsafe.Pointer) (int64, error)
+pkg cudnn, method (BackendDescriptor) Destroy() error
+pkg cudnn, method (BackendDescriptor) Execute(Handle, BackendDescriptor) error
+pkg cudnn, method (BackendDescriptor) Finalize() error
+pkg cudnn, method (BackendDescriptor) Initialize() error
+pkg cudnn, method (BackendDescriptor) PopulateCudaGraph(Handle, BackendDescriptor, Graph) error
+pkg cudnn, method (BackendDescriptor) SetAttribute(BackendAttributeName, BackendAttributeType, int64, unsafe.Pointer) error
+pkg cudnn, method (BackendDescriptor) UpdateCudaGraph(Handle, BackendDescriptor, Graph) error
+pkg cudnn, method (BackendDescriptorType) String() string
+pkg cudnn, method (BackendHeurMode) String() string
+pkg cudnn, method (BackendKnobType) String() string
+pkg cudnn, method (BackendLayoutType) String() string
+pkg cudnn, method (BackendNormFwdPhase) String() string
+pkg cudnn, method (BackendNormMode) String() string
+pkg cudnn, method (BackendNumericalNote) String() string
+pkg cudnn, method (BackendTensorReordering) String() string
+pkg cudnn, method (BatchNormMode) String() string
+pkg cudnn, method (BatchNormOps) String() string
+pkg cudnn, method (BnFinalizeStatsMode) String() string
+pkg cudnn, method (CTCGradMode) String() string
+pkg cudnn, method (CTCLossAlgo) String() string
+pkg cudnn, method (CTCLossDescriptor) Destroy() error
+pkg cudnn, method (CTCLossDescriptor) Get() (CTCLossConfig, error)
+pkg cudnn, method (CTCLossDescriptor) GetEx() (DataType, LossNormalizationMode, NanPropagation, error)
+pkg cudnn, method (CTCLossDescriptor) Set(CTCLossConfig) error
+pkg cudnn, method (CTCLossDescriptor) SetEx(DataType, LossNormalizationMode, NanPropagation) error
+pkg cudnn, method (ConvolutionBwdDataAlgo) String() string
+pkg cudnn, method (ConvolutionBwdFilterAlgo) String() string
+pkg cudnn, method (ConvolutionDescriptor) Destroy() error
+pkg cudnn, method (ConvolutionDescriptor) ForwardOutputDim2D(TensorDescriptor, FilterDescriptor) (int32, int32, int32, int32, error)
+pkg cudnn, method (ConvolutionDescriptor) ForwardOutputDims(TensorDescriptor, FilterDescriptor, int) ([]int32, error)
+pkg cudnn, method (ConvolutionDescriptor) Get(int) (ConvolutionConfig, error)
+pkg cudnn, method (ConvolutionDescriptor) Get2D() (Convolution2DConfig, error)
+pkg cudnn, method (ConvolutionDescriptor) GroupCount() (int32, error)
+pkg cudnn, method (ConvolutionDescriptor) MathType() (MathType, error)
+pkg cudnn, method (ConvolutionDescriptor) ReorderType() (ReorderType, error)
+pkg cudnn, method (ConvolutionDescriptor) Set([]int32, []int32, []int32, ConvolutionMode, DataType) error
+pkg cudnn, method (ConvolutionDescriptor) Set2D(int32, int32, int32, int32, int32, int32, ConvolutionMode, DataType) error
+pkg cudnn, method (ConvolutionDescriptor) SetGroupCount(int32) error
+pkg cudnn, method (ConvolutionDescriptor) SetMathType(MathType) error
+pkg cudnn, method (ConvolutionDescriptor) SetReorderType(ReorderType) error
+pkg cudnn, method (ConvolutionFwdAlgo) String() string
+pkg cudnn, method (ConvolutionMode) String() string
+pkg cudnn, method (DataType) String() string
+pkg cudnn, method (Determinism) String() string
+pkg cudnn, method (DirectionMode) String() string
+pkg cudnn, method (DivNormMode) String() string
+pkg cudnn, method (DropoutDescriptor) Destroy() error
+pkg cudnn, method (DropoutDescriptor) Get(Handle) (float32, uintptr, uint64, error)
+pkg cudnn, method (DropoutDescriptor) Restore(Handle, float32, driver.DevicePtr, int, uint64) error
+pkg cudnn, method (DropoutDescriptor) Set(Handle, float32, driver.DevicePtr, int, uint64) error
+pkg cudnn, method (ErrQueryMode) String() string
+pkg cudnn, method (FilterDescriptor) Destroy() error
+pkg cudnn, method (FilterDescriptor) Get(int) (DataType, TensorFormat, []int32, error)
+pkg cudnn, method (FilterDescriptor) Get4D() (Filter4DConfig, error)
+pkg cudnn, method (FilterDescriptor) Set(DataType, TensorFormat, []int32) error
+pkg cudnn, method (FilterDescriptor) Set4D(DataType, TensorFormat, int32, int32, int32, int32) error
+pkg cudnn, method (FilterDescriptor) Size() (int, error)
+pkg cudnn, method (FoldingDirection) String() string
+pkg cudnn, method (ForwardMode) String() string
+pkg cudnn, method (FusedOps) String() string
+pkg cudnn, method (FusedOpsConstParamLabel) String() string
+pkg cudnn, method (FusedOpsConstParamPack) Attribute(FusedOpsConstParamLabel, unsafe.Pointer) (int32, error)
+pkg cudnn, method (FusedOpsConstParamPack) Destroy() error
+pkg cudnn, method (FusedOpsConstParamPack) SetAttribute(FusedOpsConstParamLabel, unsafe.Pointer) error
+pkg cudnn, method (FusedOpsPlan) Destroy() error
+pkg cudnn, method (FusedOpsPointerPlaceHolder) String() string
+pkg cudnn, method (FusedOpsVariantParamLabel) String() string
+pkg cudnn, method (FusedOpsVariantParamPack) Attribute(FusedOpsVariantParamLabel, uintptr) error
+pkg cudnn, method (FusedOpsVariantParamPack) Destroy() error
+pkg cudnn, method (FusedOpsVariantParamPack) SetAttribute(FusedOpsVariantParamLabel, uintptr) error
+pkg cudnn, method (GenStatsMode) String() string
+pkg cudnn, method (Handle) ActivationBackward(ActivationDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) ActivationForward(ActivationDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) AddTensor(unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) BatchNormalizationBackward(BatchNormMode, unsafe.Pointer, unsafe.Pointer, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, float64, driver.DevicePtr, driver.DevicePtr) error
+pkg cudnn, method (Handle) BatchNormalizationBackwardEx(BatchNormMode, BatchNormOps, unsafe.Pointer, unsafe.Pointer, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, float64, driver.DevicePtr, driver.DevicePtr, ActivationDescriptor, driver.DevicePtr, int, driver.DevicePtr, int) error
+pkg cudnn, method (Handle) BatchNormalizationBackwardExWorkspaceSize(BatchNormMode, BatchNormOps, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, ActivationDescriptor) (int, error)
+pkg cudnn, method (Handle) BatchNormalizationForwardInference(BatchNormMode, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, float64) error
+pkg cudnn, method (Handle) BatchNormalizationForwardTraining(BatchNormMode, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, float64, driver.DevicePtr, driver.DevicePtr, float64, driver.DevicePtr, driver.DevicePtr) error
+pkg cudnn, method (Handle) BatchNormalizationForwardTrainingEx(BatchNormMode, BatchNormOps, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, float64, driver.DevicePtr, driver.DevicePtr, float64, driver.DevicePtr, driver.DevicePtr, ActivationDescriptor, driver.DevicePtr, int, driver.DevicePtr, int) error
+pkg cudnn, method (Handle) BatchNormalizationForwardTrainingExWorkspaceSize(BatchNormMode, BatchNormOps, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, ActivationDescriptor) (int, error)
+pkg cudnn, method (Handle) BatchNormalizationTrainingExReserveSpaceSize(BatchNormMode, BatchNormOps, ActivationDescriptor, TensorDescriptor) (int, error)
+pkg cudnn, method (Handle) BuildRNNDynamic(RNNDescriptor, int32) error
+pkg cudnn, method (Handle) CTCLoss(TensorDescriptor, driver.DevicePtr, *int32, *int32, *int32, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, CTCLossAlgo, CTCLossDescriptor, driver.DevicePtr, int) error
+pkg cudnn, method (Handle) CTCLossV1(TensorDescriptor, driver.DevicePtr, *int32, *int32, *int32, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, CTCLossAlgo, CTCLossDescriptor, driver.DevicePtr, int) error
+pkg cudnn, method (Handle) CTCLossV8(CTCLossAlgo, CTCLossDescriptor, TensorDescriptor, driver.DevicePtr, *int32, *int32, *int32, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, int, driver.DevicePtr) error
+pkg cudnn, method (Handle) CTCLossWorkspaceSize(TensorDescriptor, TensorDescriptor, *int32, *int32, *int32, CTCLossAlgo, CTCLossDescriptor) (int, error)
+pkg cudnn, method (Handle) CTCLossWorkspaceSizeV1(TensorDescriptor, TensorDescriptor, *int32, *int32, *int32, CTCLossAlgo, CTCLossDescriptor) (int, error)
+pkg cudnn, method (Handle) CTCLossWorkspaceSizeV8(CTCLossAlgo, CTCLossDescriptor, TensorDescriptor, TensorDescriptor) (int, error)
+pkg cudnn, method (Handle) ConvolutionBackwardBias(unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) ConvolutionBackwardData(unsafe.Pointer, FilterDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, ConvolutionDescriptor, ConvolutionBwdDataAlgo, driver.DevicePtr, int, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) ConvolutionBackwardDataAlgorithm(FilterDescriptor, TensorDescriptor, ConvolutionDescriptor, TensorDescriptor, int) ([]ConvolutionBwdDataAlgoPerf, error)
+pkg cudnn, method (Handle) ConvolutionBackwardDataAlgorithmMaxCount() (int32, error)
+pkg cudnn, method (Handle) ConvolutionBackwardDataWorkspaceSize(FilterDescriptor, TensorDescriptor, ConvolutionDescriptor, TensorDescriptor, ConvolutionBwdDataAlgo) (int, error)
+pkg cudnn, method (Handle) ConvolutionBackwardFilter(unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, ConvolutionDescriptor, ConvolutionBwdFilterAlgo, driver.DevicePtr, int, unsafe.Pointer, FilterDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) ConvolutionBackwardFilterAlgorithm(TensorDescriptor, TensorDescriptor, ConvolutionDescriptor, FilterDescriptor, int) ([]ConvolutionBwdFilterAlgoPerf, error)
+pkg cudnn, method (Handle) ConvolutionBackwardFilterAlgorithmMaxCount() (int32, error)
+pkg cudnn, method (Handle) ConvolutionBackwardFilterWorkspaceSize(TensorDescriptor, TensorDescriptor, ConvolutionDescriptor, FilterDescriptor, ConvolutionBwdFilterAlgo) (int, error)
+pkg cudnn, method (Handle) ConvolutionBiasActivationForward(unsafe.Pointer, TensorDescriptor, driver.DevicePtr, FilterDescriptor, driver.DevicePtr, ConvolutionDescriptor, ConvolutionFwdAlgo, driver.DevicePtr, int, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, ActivationDescriptor, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) ConvolutionForward(unsafe.Pointer, TensorDescriptor, driver.DevicePtr, FilterDescriptor, driver.DevicePtr, ConvolutionDescriptor, ConvolutionFwdAlgo, driver.DevicePtr, int, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) ConvolutionForwardAlgorithm(TensorDescriptor, FilterDescriptor, ConvolutionDescriptor, TensorDescriptor, int) ([]ConvolutionFwdAlgoPerf, error)
+pkg cudnn, method (Handle) ConvolutionForwardAlgorithmMaxCount() (int32, error)
+pkg cudnn, method (Handle) ConvolutionForwardWorkspaceSize(TensorDescriptor, FilterDescriptor, ConvolutionDescriptor, TensorDescriptor, ConvolutionFwdAlgo) (int, error)
+pkg cudnn, method (Handle) Destroy() error
+pkg cudnn, method (Handle) DivisiveNormalizationBackward(LRNDescriptor, DivNormMode, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, driver.DevicePtr) error
+pkg cudnn, method (Handle) DivisiveNormalizationForward(LRNDescriptor, DivNormMode, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) DropoutBackward(DropoutDescriptor, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, int) error
+pkg cudnn, method (Handle) DropoutForward(DropoutDescriptor, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, int) error
+pkg cudnn, method (Handle) DropoutGetStatesSize() (int, error)
+pkg cudnn, method (Handle) FindConvolutionBackwardDataAlgorithm(FilterDescriptor, TensorDescriptor, ConvolutionDescriptor, TensorDescriptor, int) ([]ConvolutionBwdDataAlgoPerf, error)
+pkg cudnn, method (Handle) FindConvolutionBackwardDataAlgorithmEx(FilterDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, ConvolutionDescriptor, TensorDescriptor, driver.DevicePtr, int, driver.DevicePtr, int) ([]ConvolutionBwdDataAlgoPerf, error)
+pkg cudnn, method (Handle) FindConvolutionBackwardFilterAlgorithm(TensorDescriptor, TensorDescriptor, ConvolutionDescriptor, FilterDescriptor, int) ([]ConvolutionBwdFilterAlgoPerf, error)
+pkg cudnn, method (Handle) FindConvolutionBackwardFilterAlgorithmEx(TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, ConvolutionDescriptor, FilterDescriptor, driver.DevicePtr, int, driver.DevicePtr, int) ([]ConvolutionBwdFilterAlgoPerf, error)
+pkg cudnn, method (Handle) FindConvolutionForwardAlgorithm(TensorDescriptor, FilterDescriptor, ConvolutionDescriptor, TensorDescriptor, int) ([]ConvolutionFwdAlgoPerf, error)
+pkg cudnn, method (Handle) FindConvolutionForwardAlgorithmEx(TensorDescriptor, driver.DevicePtr, FilterDescriptor, driver.DevicePtr, ConvolutionDescriptor, TensorDescriptor, driver.DevicePtr, int, driver.DevicePtr, int) ([]ConvolutionFwdAlgoPerf, error)
+pkg cudnn, method (Handle) FoldedConvBackwardDataDescriptors(FilterDescriptor, TensorDescriptor, ConvolutionDescriptor, TensorDescriptor, TensorFormat, FilterDescriptor, TensorDescriptor, ConvolutionDescriptor, TensorDescriptor, TensorTransformDescriptor, TensorTransformDescriptor, TensorTransformDescriptor, TensorTransformDescriptor) error
+pkg cudnn, method (Handle) FusedOpsExecute(FusedOpsPlan, FusedOpsVariantParamPack) error
+pkg cudnn, method (Handle) Im2Col(TensorDescriptor, driver.DevicePtr, FilterDescriptor, ConvolutionDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) LRNCrossChannelBackward(LRNDescriptor, LRNMode, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) LRNCrossChannelForward(LRNDescriptor, LRNMode, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) MakeFusedOpsPlan(FusedOpsPlan, FusedOpsConstParamPack) (int, error)
+pkg cudnn, method (Handle) MultiHeadAttnBackwardData(AttnDescriptor, *int32, *int32, driver.DevicePtr, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr) error
+pkg cudnn, method (Handle) MultiHeadAttnBackwardWeights(AttnDescriptor, WgradMode, SeqDataDescriptor, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, int, driver.DevicePtr, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr) error
+pkg cudnn, method (Handle) MultiHeadAttnBuffers(AttnDescriptor) (int, int, int, error)
+pkg cudnn, method (Handle) MultiHeadAttnForward(AttnDescriptor, int32, *int32, *int32, driver.DevicePtr, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, SeqDataDescriptor, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr) error
+pkg cudnn, method (Handle) MultiHeadAttnWeights(AttnDescriptor, MultiHeadAttnWeightKind, int, driver.DevicePtr, TensorDescriptor) (uintptr, error)
+pkg cudnn, method (Handle) NormalizationBackward(NormMode, NormOps, NormAlgo, unsafe.Pointer, unsafe.Pointer, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, float64, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, ActivationDescriptor, driver.DevicePtr, int, driver.DevicePtr, int, int32) error
+pkg cudnn, method (Handle) NormalizationBackwardWorkspaceSize(NormMode, NormOps, NormAlgo, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, ActivationDescriptor, TensorDescriptor, int32) (int, error)
+pkg cudnn, method (Handle) NormalizationForwardInference(NormMode, NormOps, NormAlgo, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, ActivationDescriptor, TensorDescriptor, driver.DevicePtr, float64, int32) error
+pkg cudnn, method (Handle) NormalizationForwardTraining(NormMode, NormOps, NormAlgo, unsafe.Pointer, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, float64, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, float64, driver.DevicePtr, driver.DevicePtr, ActivationDescriptor, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, int, driver.DevicePtr, int, int32) error
+pkg cudnn, method (Handle) NormalizationForwardTrainingWorkspaceSize(NormMode, NormOps, NormAlgo, TensorDescriptor, TensorDescriptor, TensorDescriptor, TensorDescriptor, ActivationDescriptor, TensorDescriptor, int32) (int, error)
+pkg cudnn, method (Handle) NormalizationTrainingReserveSpaceSize(NormMode, NormOps, NormAlgo, ActivationDescriptor, TensorDescriptor, int32) (int, error)
+pkg cudnn, method (Handle) OpTensor(OpTensorDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) PoolingBackward(PoolingDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) PoolingForward(PoolingDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) QueryRuntimeError(ErrQueryMode, *RuntimeTag) (Result, error)
+pkg cudnn, method (Handle) RNNBackwardData(RNNDescriptor, driver.DevicePtr, RNNDataDescriptor, driver.DevicePtr, driver.DevicePtr, RNNDataDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr) error
+pkg cudnn, method (Handle) RNNBackwardWeights(RNNDescriptor, WgradMode, driver.DevicePtr, RNNDataDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, RNNDataDescriptor, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr) error
+pkg cudnn, method (Handle) RNNForward(RNNDescriptor, ForwardMode, driver.DevicePtr, RNNDataDescriptor, driver.DevicePtr, RNNDataDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr, int, driver.DevicePtr) error
+pkg cudnn, method (Handle) RNNTempSpaceSizes(RNNDescriptor, ForwardMode, RNNDataDescriptor) (int, int, error)
+pkg cudnn, method (Handle) RNNWeightParams(RNNDescriptor, int32, int, driver.DevicePtr, int32, TensorDescriptor, TensorDescriptor) (uintptr, uintptr, error)
+pkg cudnn, method (Handle) RNNWeightSpaceSize(RNNDescriptor) (int, error)
+pkg cudnn, method (Handle) ReduceTensor(ReduceTensorDescriptor, driver.DevicePtr, int, driver.DevicePtr, int, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) ReductionIndicesSize(ReduceTensorDescriptor, TensorDescriptor, TensorDescriptor) (int, error)
+pkg cudnn, method (Handle) ReductionWorkspaceSize(ReduceTensorDescriptor, TensorDescriptor, TensorDescriptor) (int, error)
+pkg cudnn, method (Handle) ReorderFilterAndBias(FilterDescriptor, ReorderType, driver.DevicePtr, driver.DevicePtr, int32, driver.DevicePtr, driver.DevicePtr) error
+pkg cudnn, method (Handle) ScaleTensor(TensorDescriptor, driver.DevicePtr, unsafe.Pointer) error
+pkg cudnn, method (Handle) SetStream(driver.Stream) error
+pkg cudnn, method (Handle) SetTensor(TensorDescriptor, driver.DevicePtr, unsafe.Pointer) error
+pkg cudnn, method (Handle) SoftmaxBackward(SoftmaxAlgorithm, SoftmaxMode, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) SoftmaxForward(SoftmaxAlgorithm, SoftmaxMode, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) SpatialTfGridGeneratorBackward(SpatialTransformerDescriptor, driver.DevicePtr, driver.DevicePtr) error
+pkg cudnn, method (Handle) SpatialTfGridGeneratorForward(SpatialTransformerDescriptor, driver.DevicePtr, driver.DevicePtr) error
+pkg cudnn, method (Handle) SpatialTfSamplerBackward(SpatialTransformerDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, unsafe.Pointer, driver.DevicePtr) error
+pkg cudnn, method (Handle) SpatialTfSamplerForward(SpatialTransformerDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) Stream() (driver.Stream, error)
+pkg cudnn, method (Handle) TransformFilter(TensorTransformDescriptor, unsafe.Pointer, FilterDescriptor, driver.DevicePtr, unsafe.Pointer, FilterDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) TransformTensor(unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (Handle) TransformTensorEx(TensorTransformDescriptor, unsafe.Pointer, TensorDescriptor, driver.DevicePtr, unsafe.Pointer, TensorDescriptor, driver.DevicePtr) error
+pkg cudnn, method (IndicesType) String() string
+pkg cudnn, method (LRNDescriptor) Destroy() error
+pkg cudnn, method (LRNDescriptor) Get() (uint32, float64, float64, float64, error)
+pkg cudnn, method (LRNDescriptor) Set(uint32, float64, float64, float64) error
+pkg cudnn, method (LRNMode) String() string
+pkg cudnn, method (LossNormalizationMode) String() string
+pkg cudnn, method (MathType) String() string
+pkg cudnn, method (MoeGroupedMatmulMode) String() string
+pkg cudnn, method (MultiHeadAttnWeightKind) String() string
+pkg cudnn, method (NanPropagation) String() string
+pkg cudnn, method (NormAlgo) String() string
+pkg cudnn, method (NormMode) String() string
+pkg cudnn, method (NormOps) String() string
+pkg cudnn, method (OpTensorDescriptor) Destroy() error
+pkg cudnn, method (OpTensorDescriptor) Get() (OpTensorOp, DataType, NanPropagation, error)
+pkg cudnn, method (OpTensorDescriptor) Set(OpTensorOp, DataType, NanPropagation) error
+pkg cudnn, method (OpTensorOp) String() string
+pkg cudnn, method (PaddingMode) String() string
+pkg cudnn, method (PointwiseMode) String() string
+pkg cudnn, method (PoolingDescriptor) Destroy() error
+pkg cudnn, method (PoolingDescriptor) ForwardOutputDim2D(TensorDescriptor) (int32, int32, int32, int32, error)
+pkg cudnn, method (PoolingDescriptor) ForwardOutputDims(TensorDescriptor, int) ([]int32, error)
+pkg cudnn, method (PoolingDescriptor) Get(int) (PoolingConfig, error)
+pkg cudnn, method (PoolingDescriptor) Get2D() (Pooling2DConfig, error)
+pkg cudnn, method (PoolingDescriptor) Set(PoolingMode, NanPropagation, []int32, []int32, []int32) error
+pkg cudnn, method (PoolingDescriptor) Set2D(PoolingMode, NanPropagation, int32, int32, int32, int32, int32, int32) error
+pkg cudnn, method (PoolingMode) String() string
+pkg cudnn, method (RNNAlgo) String() string
+pkg cudnn, method (RNNBiasMode) String() string
+pkg cudnn, method (RNNClipMode) String() string
+pkg cudnn, method (RNNDataDescriptor) Destroy() error
+pkg cudnn, method (RNNDataDescriptor) Get(int, unsafe.Pointer) (RNNDataConfig, error)
+pkg cudnn, method (RNNDataDescriptor) Set(DataType, RNNDataLayout, int32, int32, []int32, unsafe.Pointer) error
+pkg cudnn, method (RNNDataLayout) String() string
+pkg cudnn, method (RNNDescriptor) Clip() (RNNClipMode, float64, float64, error)
+pkg cudnn, method (RNNDescriptor) Destroy() error
+pkg cudnn, method (RNNDescriptor) Get() (RNNConfig, error)
+pkg cudnn, method (RNNDescriptor) Set(RNNAlgo, RNNMode, RNNBiasMode, DirectionMode, RNNInputMode, DataType, DataType, MathType, int32, int32, int32, int32, DropoutDescriptor, uint32) error
+pkg cudnn, method (RNNDescriptor) SetClip(RNNClipMode, float64, float64) error
+pkg cudnn, method (RNNInputMode) String() string
+pkg cudnn, method (RNNMode) String() string
+pkg cudnn, method (ReduceTensorDescriptor) Destroy() error
+pkg cudnn, method (ReduceTensorDescriptor) Get() (ReduceTensorConfig, error)
+pkg cudnn, method (ReduceTensorDescriptor) Set(ReduceTensorOp, DataType, NanPropagation, ReduceTensorIndices, IndicesType) error
+pkg cudnn, method (ReduceTensorIndices) String() string
+pkg cudnn, method (ReduceTensorOp) String() string
+pkg cudnn, method (ReorderType) String() string
+pkg cudnn, method (ResampleMode) String() string
+pkg cudnn, method (Result) Category() Result
+pkg cudnn, method (Result) Code() int32
+pkg cudnn, method (Result) Error() string
+pkg cudnn, method (Result) SpecificError() int32
+pkg cudnn, method (Result) String() string
+pkg cudnn, method (RngDistribution) String() string
+pkg cudnn, method (SamplerType) String() string
+pkg cudnn, method (SeqDataAxis) String() string
+pkg cudnn, method (SeqDataDescriptor) Destroy() error
+pkg cudnn, method (SeqDataDescriptor) Get(int, int, unsafe.Pointer) (DataType, []int32, []SeqDataAxis, []int32, error)
+pkg cudnn, method (SeqDataDescriptor) Set(DataType, []int32, []SeqDataAxis, []int32, unsafe.Pointer) error
+pkg cudnn, method (Severity) String() string
+pkg cudnn, method (SignalMode) String() string
+pkg cudnn, method (SoftmaxAlgorithm) String() string
+pkg cudnn, method (SoftmaxMode) String() string
+pkg cudnn, method (SpatialTransformerDescriptor) Destroy() error
+pkg cudnn, method (SpatialTransformerDescriptor) Set(SamplerType, DataType, []int32) error
+pkg cudnn, method (TensorDescriptor) DeriveBN(TensorDescriptor, BatchNormMode) error
+pkg cudnn, method (TensorDescriptor) DeriveNorm(TensorDescriptor, TensorDescriptor, NormMode, int32) error
+pkg cudnn, method (TensorDescriptor) Destroy() error
+pkg cudnn, method (TensorDescriptor) DropoutGetReserveSpaceSize() (int, error)
+pkg cudnn, method (TensorDescriptor) Get(int) (DataType, []int32, []int32, error)
+pkg cudnn, method (TensorDescriptor) Get4D() (Tensor4DConfig, error)
+pkg cudnn, method (TensorDescriptor) Set(DataType, []int32, []int32) error
+pkg cudnn, method (TensorDescriptor) Set4D(TensorFormat, DataType, int32, int32, int32, int32) error
+pkg cudnn, method (TensorDescriptor) Set4DEx(DataType, int32, int32, int32, int32, int32, int32, int32, int32) error
+pkg cudnn, method (TensorDescriptor) SetEx(TensorFormat, DataType, []int32) error
+pkg cudnn, method (TensorDescriptor) Size() (int, error)
+pkg cudnn, method (TensorFormat) String() string
+pkg cudnn, method (TensorTransformDescriptor) Destroy() error
+pkg cudnn, method (TensorTransformDescriptor) Get(int) (TensorTransformConfig, error)
+pkg cudnn, method (TensorTransformDescriptor) InitTransformDest(TensorDescriptor, TensorDescriptor) (int, error)
+pkg cudnn, method (TensorTransformDescriptor) Set(uint32, TensorFormat, *int32, *int32, *uint32, FoldingDirection) error
+pkg cudnn, method (WgradMode) String() string
+pkg cudnn, type ActivationDescriptor uintptr
+pkg cudnn, type ActivationMode int32
+pkg cudnn, type AttnConfig struct
+pkg cudnn, type AttnConfig struct, AttnDropoutDesc DropoutDescriptor
+pkg cudnn, type AttnConfig struct, AttnMode uint32
+pkg cudnn, type AttnConfig struct, ComputePrec DataType
+pkg cudnn, type AttnConfig struct, DataType DataType
+pkg cudnn, type AttnConfig struct, KProjSize int32
+pkg cudnn, type AttnConfig struct, KSize int32
+pkg cudnn, type AttnConfig struct, KvMaxSeqLength int32
+pkg cudnn, type AttnConfig struct, MathType MathType
+pkg cudnn, type AttnConfig struct, MaxBatchSize int32
+pkg cudnn, type AttnConfig struct, MaxBeamSize int32
+pkg cudnn, type AttnConfig struct, NHeads int32
+pkg cudnn, type AttnConfig struct, OProjSize int32
+pkg cudnn, type AttnConfig struct, PostDropoutDesc DropoutDescriptor
+pkg cudnn, type AttnConfig struct, QProjSize int32
+pkg cudnn, type AttnConfig struct, QSize int32
+pkg cudnn, type AttnConfig struct, QoMaxSeqLength int32
+pkg cudnn, type AttnConfig struct, SmScaler float64
+pkg cudnn, type AttnConfig struct, VProjSize int32
+pkg cudnn, type AttnConfig struct, VSize int32
+pkg cudnn, type AttnDescriptor uintptr
+pkg cudnn, type BackendAttributeName int32
+pkg cudnn, type BackendAttributeType int32
+pkg cudnn, type BackendBehaviorNote int32
+pkg cudnn, type BackendDescriptor uintptr
+pkg cudnn, type BackendDescriptorType int32
+pkg cudnn, type BackendHeurMode int32
+pkg cudnn, type BackendKnobType int32
+pkg cudnn, type BackendLayoutType int32
+pkg cudnn, type BackendNormFwdPhase int32
+pkg cudnn, type BackendNormMode int32
+pkg cudnn, type BackendNumericalNote int32
+pkg cudnn, type BackendTensorReordering int32
+pkg cudnn, type BatchNormMode int32
+pkg cudnn, type BatchNormOps int32
+pkg cudnn, type BindFailure struct
+pkg cudnn, type BindFailure struct, Err error
+pkg cudnn, type BindFailure struct, Symbol string
+pkg cudnn, type BnFinalizeStatsMode int32
+pkg cudnn, type CTCGradMode int32
+pkg cudnn, type CTCLossAlgo int32
+pkg cudnn, type CTCLossConfig struct
+pkg cudnn, type CTCLossConfig struct, CTCGradMode CTCGradMode
+pkg cudnn, type CTCLossConfig struct, CompType DataType
+pkg cudnn, type CTCLossConfig struct, MaxLabelLength int32
+pkg cudnn, type CTCLossConfig struct, NormMode LossNormalizationMode
+pkg cudnn, type CTCLossDescriptor uintptr
+pkg cudnn, type CallError struct
+pkg cudnn, type CallError struct, Func string
+pkg cudnn, type CallError struct, Result Result
+pkg cudnn, type Callback func(Severity, uintptr, uintptr, uintptr)
+pkg cudnn, type Convolution2DConfig struct
+pkg cudnn, type Convolution2DConfig struct, ComputeType DataType
+pkg cudnn, type Convolution2DConfig struct, DilationH int32
+pkg cudnn, type Convolution2DConfig struct, DilationW int32
+pkg cudnn, type Convolution2DConfig struct, Mode ConvolutionMode
+pkg cudnn, type Convolution2DConfig struct, PadH int32
+pkg cudnn, type Convolution2DConfig struct, PadW int32
+pkg cudnn, type Convolution2DConfig struct, U int32
+pkg cudnn, type Convolution2DConfig struct, V int32
+pkg cudnn, type ConvolutionBwdDataAlgo int32
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct, Algo ConvolutionBwdDataAlgo
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct, Determinism Determinism
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct, MathType MathType
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct, Memory uint
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct, Reserved [3]int32
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct, Status Result
+pkg cudnn, type ConvolutionBwdDataAlgoPerf struct, Time float32
+pkg cudnn, type ConvolutionBwdFilterAlgo int32
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct, Algo ConvolutionBwdFilterAlgo
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct, Determinism Determinism
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct, MathType MathType
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct, Memory uint
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct, Reserved [3]int32
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct, Status Result
+pkg cudnn, type ConvolutionBwdFilterAlgoPerf struct, Time float32
+pkg cudnn, type ConvolutionConfig struct
+pkg cudnn, type ConvolutionConfig struct, ComputeType DataType
+pkg cudnn, type ConvolutionConfig struct, DilationA []int32
+pkg cudnn, type ConvolutionConfig struct, Mode ConvolutionMode
+pkg cudnn, type ConvolutionConfig struct, PadA []int32
+pkg cudnn, type ConvolutionConfig struct, StrideA []int32
+pkg cudnn, type ConvolutionDescriptor uintptr
+pkg cudnn, type ConvolutionFwdAlgo int32
+pkg cudnn, type ConvolutionFwdAlgoPerf struct
+pkg cudnn, type ConvolutionFwdAlgoPerf struct, Algo ConvolutionFwdAlgo
+pkg cudnn, type ConvolutionFwdAlgoPerf struct, Determinism Determinism
+pkg cudnn, type ConvolutionFwdAlgoPerf struct, MathType MathType
+pkg cudnn, type ConvolutionFwdAlgoPerf struct, Memory uint
+pkg cudnn, type ConvolutionFwdAlgoPerf struct, Reserved [3]int32
+pkg cudnn, type ConvolutionFwdAlgoPerf struct, Status Result
+pkg cudnn, type ConvolutionFwdAlgoPerf struct, Time float32
+pkg cudnn, type ConvolutionMode int32
+pkg cudnn, type DataType int32
+pkg cudnn, type Debug struct
+pkg cudnn, type Debug struct, CudaDeviceId int32
+pkg cudnn, type Debug struct, CudnnStatus Result
+pkg cudnn, type Debug struct, CudnnVersion uint32
+pkg cudnn, type Debug struct, Handle Handle
+pkg cudnn, type Debug struct, Pid uint64
+pkg cudnn, type Debug struct, Reserved [15]int32
+pkg cudnn, type Debug struct, Stream driver.Stream
+pkg cudnn, type Debug struct, Tid uint64
+pkg cudnn, type Debug struct, TimeDelta uint32
+pkg cudnn, type Debug struct, TimeSec uint32
+pkg cudnn, type Debug struct, TimeUsec uint32
+pkg cudnn, type Determinism int32
+pkg cudnn, type DirectionMode int32
+pkg cudnn, type DivNormMode int32
+pkg cudnn, type DropoutDescriptor uintptr
+pkg cudnn, type ErrQueryMode int32
+pkg cudnn, type Filter4DConfig struct
+pkg cudnn, type Filter4DConfig struct, C int32
+pkg cudnn, type Filter4DConfig struct, DataType DataType
+pkg cudnn, type Filter4DConfig struct, Format TensorFormat
+pkg cudnn, type Filter4DConfig struct, H int32
+pkg cudnn, type Filter4DConfig struct, K int32
+pkg cudnn, type Filter4DConfig struct, W int32
+pkg cudnn, type FilterDescriptor uintptr
+pkg cudnn, type FoldingDirection int32
+pkg cudnn, type ForwardMode int32
+pkg cudnn, type Fraction struct
+pkg cudnn, type Fraction struct, Denominator int64
+pkg cudnn, type Fraction struct, Numerator int64
+pkg cudnn, type FusedOps int32
+pkg cudnn, type FusedOpsConstParamLabel int32
+pkg cudnn, type FusedOpsConstParamPack uintptr
+pkg cudnn, type FusedOpsPlan uintptr
+pkg cudnn, type FusedOpsPointerPlaceHolder int32
+pkg cudnn, type FusedOpsVariantParamLabel int32
+pkg cudnn, type FusedOpsVariantParamPack uintptr
+pkg cudnn, type GenStatsMode int32
+pkg cudnn, type Graph uintptr
+pkg cudnn, type Handle uintptr
+pkg cudnn, type IndicesType int32
+pkg cudnn, type LRNDescriptor uintptr
+pkg cudnn, type LRNMode int32
+pkg cudnn, type LibraryAttempt struct
+pkg cudnn, type LibraryAttempt struct, Err error
+pkg cudnn, type LibraryAttempt struct, Name string
+pkg cudnn, type LibraryConflictError struct
+pkg cudnn, type LibraryConflictError struct, Implicit bool
+pkg cudnn, type LibraryConflictError struct, Loaded string
+pkg cudnn, type LibraryConflictError struct, Requested string
+pkg cudnn, type LibraryError struct
+pkg cudnn, type LibraryError struct, Attempts []LibraryAttempt
+pkg cudnn, type LibraryError struct, Env string
+pkg cudnn, type LibraryError struct, Hint string
+pkg cudnn, type LibraryError struct, Library string
+pkg cudnn, type LibraryError struct, Path string
+pkg cudnn, type LibraryPropertyType int32
+pkg cudnn, type LossNormalizationMode int32
+pkg cudnn, type MathType int32
+pkg cudnn, type MoeGroupedMatmulMode int32
+pkg cudnn, type MultiHeadAttnWeightKind int32
+pkg cudnn, type NanPropagation int32
+pkg cudnn, type NormAlgo int32
+pkg cudnn, type NormMode int32
+pkg cudnn, type NormOps int32
+pkg cudnn, type OpTensorDescriptor uintptr
+pkg cudnn, type OpTensorOp int32
+pkg cudnn, type PaddingMode int32
+pkg cudnn, type PointwiseMode int32
+pkg cudnn, type Pooling2DConfig struct
+pkg cudnn, type Pooling2DConfig struct, HorizontalPadding int32
+pkg cudnn, type Pooling2DConfig struct, HorizontalStride int32
+pkg cudnn, type Pooling2DConfig struct, MaxpoolingNanOpt NanPropagation
+pkg cudnn, type Pooling2DConfig struct, Mode PoolingMode
+pkg cudnn, type Pooling2DConfig struct, VerticalPadding int32
+pkg cudnn, type Pooling2DConfig struct, VerticalStride int32
+pkg cudnn, type Pooling2DConfig struct, WindowHeight int32
+pkg cudnn, type Pooling2DConfig struct, WindowWidth int32
+pkg cudnn, type PoolingConfig struct
+pkg cudnn, type PoolingConfig struct, MaxpoolingNanOpt NanPropagation
+pkg cudnn, type PoolingConfig struct, Mode PoolingMode
+pkg cudnn, type PoolingConfig struct, PaddingA []int32
+pkg cudnn, type PoolingConfig struct, StrideA []int32
+pkg cudnn, type PoolingConfig struct, WindowDimA []int32
+pkg cudnn, type PoolingDescriptor uintptr
+pkg cudnn, type PoolingMode int32
+pkg cudnn, type RNNAlgo int32
+pkg cudnn, type RNNBiasMode int32
+pkg cudnn, type RNNClipMode int32
+pkg cudnn, type RNNConfig struct
+pkg cudnn, type RNNConfig struct, Algo RNNAlgo
+pkg cudnn, type RNNConfig struct, AuxFlags uint32
+pkg cudnn, type RNNConfig struct, BiasMode RNNBiasMode
+pkg cudnn, type RNNConfig struct, CellMode RNNMode
+pkg cudnn, type RNNConfig struct, DataType DataType
+pkg cudnn, type RNNConfig struct, DirMode DirectionMode
+pkg cudnn, type RNNConfig struct, DropoutDesc DropoutDescriptor
+pkg cudnn, type RNNConfig struct, HiddenSize int32
+pkg cudnn, type RNNConfig struct, InputMode RNNInputMode
+pkg cudnn, type RNNConfig struct, InputSize int32
+pkg cudnn, type RNNConfig struct, MathPrec DataType
+pkg cudnn, type RNNConfig struct, MathType MathType
+pkg cudnn, type RNNConfig struct, NumLayers int32
+pkg cudnn, type RNNConfig struct, ProjSize int32
+pkg cudnn, type RNNDataConfig struct
+pkg cudnn, type RNNDataConfig struct, BatchSize int32
+pkg cudnn, type RNNDataConfig struct, DataType DataType
+pkg cudnn, type RNNDataConfig struct, Layout RNNDataLayout
+pkg cudnn, type RNNDataConfig struct, MaxSeqLength int32
+pkg cudnn, type RNNDataConfig struct, SeqLengthArray []int32
+pkg cudnn, type RNNDataConfig struct, VectorSize int32
+pkg cudnn, type RNNDataDescriptor uintptr
+pkg cudnn, type RNNDataLayout int32
+pkg cudnn, type RNNDescriptor uintptr
+pkg cudnn, type RNNInputMode int32
+pkg cudnn, type RNNMode int32
+pkg cudnn, type ReduceTensorConfig struct
+pkg cudnn, type ReduceTensorConfig struct, ReduceTensorCompType DataType
+pkg cudnn, type ReduceTensorConfig struct, ReduceTensorIndices ReduceTensorIndices
+pkg cudnn, type ReduceTensorConfig struct, ReduceTensorIndicesType IndicesType
+pkg cudnn, type ReduceTensorConfig struct, ReduceTensorNanOpt NanPropagation
+pkg cudnn, type ReduceTensorConfig struct, ReduceTensorOp ReduceTensorOp
+pkg cudnn, type ReduceTensorDescriptor uintptr
+pkg cudnn, type ReduceTensorIndices int32
+pkg cudnn, type ReduceTensorOp int32
+pkg cudnn, type ReorderType int32
+pkg cudnn, type ResampleMode int32
+pkg cudnn, type Result int32
+pkg cudnn, type RngDistribution int32
+pkg cudnn, type RuntimeTag uintptr
+pkg cudnn, type SamplerType int32
+pkg cudnn, type SeqDataAxis int32
+pkg cudnn, type SeqDataDescriptor uintptr
+pkg cudnn, type Severity int32
+pkg cudnn, type SignalMode int32
+pkg cudnn, type SoftmaxAlgorithm int32
+pkg cudnn, type SoftmaxMode int32
+pkg cudnn, type SpatialTransformerDescriptor uintptr
+pkg cudnn, type SymbolError struct
+pkg cudnn, type SymbolError struct, Err error
+pkg cudnn, type SymbolError struct, Symbol string
+pkg cudnn, type Tensor4DConfig struct
+pkg cudnn, type Tensor4DConfig struct, C int32
+pkg cudnn, type Tensor4DConfig struct, CStride int32
+pkg cudnn, type Tensor4DConfig struct, DataType DataType
+pkg cudnn, type Tensor4DConfig struct, H int32
+pkg cudnn, type Tensor4DConfig struct, HStride int32
+pkg cudnn, type Tensor4DConfig struct, N int32
+pkg cudnn, type Tensor4DConfig struct, NStride int32
+pkg cudnn, type Tensor4DConfig struct, W int32
+pkg cudnn, type Tensor4DConfig struct, WStride int32
+pkg cudnn, type TensorDescriptor uintptr
+pkg cudnn, type TensorFormat int32
+pkg cudnn, type TensorTransformConfig struct
+pkg cudnn, type TensorTransformConfig struct, DestFormat TensorFormat
+pkg cudnn, type TensorTransformConfig struct, Direction FoldingDirection
+pkg cudnn, type TensorTransformConfig struct, FoldA []uint32
+pkg cudnn, type TensorTransformConfig struct, PadAfterA []int32
+pkg cudnn, type TensorTransformConfig struct, PadBeforeA []int32
+pkg cudnn, type TensorTransformDescriptor uintptr
+pkg cudnn, type WgradMode int32

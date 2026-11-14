@@ -2321,9 +2321,9 @@ func fntransformTensorEx(a0 Handle, a1 TensorTransformDescriptor, a2 unsafe.Poin
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Refer to the following for some examples of non-supported configurations: The dimensions n, c, h, and w of the input tensor and output tensor differ. The datatype of the input tensor and output tensor differs. The strides nStride, cStride, hStride, and wStride of the input tensor and the input differential tensor differ. The strides nStride, cStride, hStride, and wStride of the output tensor and the output differential tensor differ.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnActivationBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func activationBackward(handle Handle, activationDesc ActivationDescriptor, alpha unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, dxDesc TensorDescriptor, dx driver.DevicePtr) error {
 	if err := checkLibSym("cudnnActivationBackward"); err != nil {
 		return err
@@ -2352,9 +2352,9 @@ func activationBackward(handle Handle, activationDesc ActivationDescriptor, alph
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnActivationForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func activationForward(handle Handle, activationDesc ActivationDescriptor, alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	if err := checkLibSym("cudnnActivationForward"); err != nil {
 		return err
@@ -2380,9 +2380,9 @@ func activationForward(handle Handle, activationDesc ActivationDescriptor, alpha
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnAddTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func addTensor(handle Handle, alpha unsafe.Pointer, aDesc TensorDescriptor, a driver.DevicePtr, beta unsafe.Pointer, cDesc TensorDescriptor, c driver.DevicePtr) error {
 	if err := checkLibSym("cudnnAddTensor"); err != nil {
 		return err
@@ -2539,9 +2539,9 @@ var slotBackendGetAttribute outSlot[struct{ v0 int64 }]
 // Errors:
 //   - [ErrBadParam]: An invalid or inconsistent argument value is encountered. Some examples include: descriptor is a nullptr sizeInBytes is less than the size required by the descriptor type
 //
-// Deprecated: This function has been deprecated in cuDNN 9.2.
-//
 // Wraps cudnnBackendInitialize.
+//
+// Deprecated: Deprecated in cuDNN 9.2.
 func backendInitialize(descriptor BackendDescriptor) error {
 	if err := checkLibSym("cudnnBackendInitialize"); err != nil {
 		return err
@@ -2621,9 +2621,9 @@ func backendUpdateCudaGraph(handle Handle, executionPlan BackendDescriptor, vari
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alpha, beta, x, dy, dx, bnScale, resultBnScaleDiff, and resultBnBiasDiff is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). bnScaleBiasDiffDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func batchNormalizationBackward(handle Handle, mode BatchNormMode, alphaDataDiff unsafe.Pointer, betaDataDiff unsafe.Pointer, alphaParamDiff unsafe.Pointer, betaParamDiff unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, dxDesc TensorDescriptor, dx driver.DevicePtr, dBnScaleBiasDesc TensorDescriptor, bnScale driver.DevicePtr, dBnScaleResult driver.DevicePtr, dBnBiasResult driver.DevicePtr, epsilon float64, savedMean driver.DevicePtr, savedInvVariance driver.DevicePtr) error {
 	if err := checkLibSym("cudnnBatchNormalizationBackward"); err != nil {
 		return err
@@ -2678,9 +2678,9 @@ func batchNormalizationBackward(handle Handle, mode BatchNormMode, alphaDataDiff
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, x, dy, dx, bnScale, resultBnScaleDiff, and resultBnBiasDiff is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for any pair of xDesc, dyDesc, and dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationBackwardEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func batchNormalizationBackwardEx(handle Handle, mode BatchNormMode, bnOps BatchNormOps, alphaDataDiff unsafe.Pointer, betaDataDiff unsafe.Pointer, alphaParamDiff unsafe.Pointer, betaParamDiff unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, dyDesc TensorDescriptor, dyData driver.DevicePtr, dzDesc TensorDescriptor, dzData driver.DevicePtr, dxDesc TensorDescriptor, dxData driver.DevicePtr, dBnScaleBiasDesc TensorDescriptor, bnScaleData driver.DevicePtr, bnBiasData driver.DevicePtr, dBnScaleData driver.DevicePtr, dBnBiasData driver.DevicePtr, epsilon float64, savedMean driver.DevicePtr, savedInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, workSpace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int) error {
 	if err := checkLibSym("cudnnBatchNormalizationBackwardEx"); err != nil {
 		return err
@@ -2722,9 +2722,9 @@ func batchNormalizationBackwardEx(handle Handle, mode BatchNormMode, bnOps Batch
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, bnScale, bnBias, estimatedMean, and estimatedInvVariance is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported.) bnScaleBiasMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for xDesc, yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationForwardInference.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func batchNormalizationForwardInference(handle Handle, mode BatchNormMode, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, yDesc TensorDescriptor, y driver.DevicePtr, bnScaleBiasMeanVarDesc TensorDescriptor, bnScale driver.DevicePtr, bnBias driver.DevicePtr, estimatedMean driver.DevicePtr, estimatedVariance driver.DevicePtr, epsilon float64) error {
 	if err := checkLibSym("cudnnBatchNormalizationForwardInference"); err != nil {
 		return err
@@ -2765,9 +2765,9 @@ func batchNormalizationForwardInference(handle Handle, mode BatchNormMode, alpha
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, bnScale, and bnBias is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported.) bnScaleBiasMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of resultSaveMean, resultSaveInvVariance pointers are NULL. Exactly one of resultRunningMean, resultRunningInvVariance pointers are NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for xDesc, yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationForwardTraining.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func batchNormalizationForwardTraining(handle Handle, mode BatchNormMode, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, yDesc TensorDescriptor, y driver.DevicePtr, bnScaleBiasMeanVarDesc TensorDescriptor, bnScale driver.DevicePtr, bnBias driver.DevicePtr, exponentialAverageFactor float64, resultRunningMean driver.DevicePtr, resultRunningVariance driver.DevicePtr, epsilon float64, resultSaveMean driver.DevicePtr, resultSaveInvVariance driver.DevicePtr) error {
 	if err := checkLibSym("cudnnBatchNormalizationForwardTraining"); err != nil {
 		return err
@@ -2812,9 +2812,9 @@ func batchNormalizationForwardTraining(handle Handle, mode BatchNormMode, alpha 
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, bnScaleData, and bnBiasData is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the [4,5] range (only 4D and 5D tensors are supported.) bnScaleBiasMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of saveMean, saveInvVariance pointers are NULL. Exactly one of resultRunningMeanData, resultRunningInvVarianceData pointers are NULL. epsilon value is less than CUDNN_BN_MIN_EPSILON. Dimensions or data types mismatch for xDesc and yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnBatchNormalizationForwardTrainingEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func batchNormalizationForwardTrainingEx(handle Handle, mode BatchNormMode, bnOps BatchNormOps, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, zDesc TensorDescriptor, zData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, bnScaleBiasMeanVarDesc TensorDescriptor, bnScale driver.DevicePtr, bnBias driver.DevicePtr, exponentialAverageFactor float64, resultRunningMean driver.DevicePtr, resultRunningVariance driver.DevicePtr, epsilon float64, resultSaveMean driver.DevicePtr, resultSaveInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, workspace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int) error {
 	if err := checkLibSym("cudnnBatchNormalizationForwardTrainingEx"); err != nil {
 		return err
@@ -2880,6 +2880,33 @@ func cTCLoss(handle Handle, probsDesc TensorDescriptor, probs driver.DevicePtr, 
 		return err
 	}
 	return nil
+}
+
+// cTCLossV1 returns the CTC costs and gradients, given the probabilities and labels.
+//
+// This function can have an inconsistent interface depending on the [LossNormalizationMode] chosen (bound to the [CTCLossDescriptor] with [CTCLossDescriptor.SetEx]). For the [LossNormalizationNone], this function has an inconsistent interface, for example, the probs input is probability normalized by softmax, but the gradients output is with respect to the unnormalized activation. However, for [LossNormalizationSoftmax], the function has a consistent interface; all values are normalized by softmax.
+//
+//   - handle: Input. Handle to a previously created cuDNN context. For more information, refer to [Handle]
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor. For more information, refer to [TensorDescriptor]
+//   - probs: Input. Pointer to a previously initialized probabilities tensor. These input probabilities are normalized by softmax
+//   - hostLabels: Input. Pointer to a previously initialized labels list, in CPU memory
+//   - hostLabelLengths: Input. Pointer to a previously initialized lengths list in CPU memory, to walk the above labels list
+//   - hostInputLengths: Input. Pointer to a previously initialized list of the lengths of the timing steps in each batch, in CPU memory
+//   - costs: Output. Pointer to the computed costs of CTC
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
+//   - gradients: Output. Pointer to the computed gradients of CTC. These computed gradient outputs are with respect to the unnormalized activation
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm. For more information, refer to [CTCLossAlgo]
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor. For more information, refer to [CTCLossDescriptor]
+//   - workspace: Input. Pointer to GPU memory of a workspace needed to be able to execute the specified algorithm
+//
+// Errors:
+//   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc. The inputLengths do not agree with the first dimension of probsDesc. The workSpaceSizeInBytes is not sufficient. The labelLengths is greater than 255.
+//   - [ErrExecutionFailed]: The function failed to launch on the GPU.
+//   - [ErrNotSupported]: A compute or data type other than FLOAT was chosen, or an unknown algorithm type was chosen.
+//
+// Wraps cudnnCTCLoss.
+func cTCLossV1(handle Handle, probsDesc TensorDescriptor, probs driver.DevicePtr, hostLabels *int32, hostLabelLengths *int32, hostInputLengths *int32, costs driver.DevicePtr, gradientsDesc TensorDescriptor, gradients driver.DevicePtr, algo CTCLossAlgo, ctcLossDesc CTCLossDescriptor, workspace driver.DevicePtr, workSpaceSizeInBytes int) error {
+	return cTCLoss(handle, probsDesc, probs, hostLabels, hostLabelLengths, hostInputLengths, costs, gradientsDesc, gradients, algo, ctcLossDesc, workspace, workSpaceSizeInBytes)
 }
 
 // cTCLossV8 returns the CTC costs and gradients, given the probabilities and labels.
@@ -2953,9 +2980,9 @@ func CnnVersionCheck() error {
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters n, height, or width of the output tensor is not 1. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors is different.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBackwardBias.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func convolutionBackwardBias(handle Handle, alpha unsafe.Pointer, dyDesc TensorDescriptor, dy driver.DevicePtr, beta unsafe.Pointer, dbDesc TensorDescriptor, db driver.DevicePtr) error {
 	if err := checkLibSym("cudnnConvolutionBackwardBias"); err != nil {
 		return err
@@ -3001,9 +3028,9 @@ func convolutionBackwardBias(handle Handle, alpha unsafe.Pointer, dyDesc TensorD
 //   - [ErrMappingError]: An error occurs during the texture binding of texture object creation associated with the filter data or the input differential tensor data.
 //   - [ErrNotSupported]: At least one of the following conditions are met: dyDesc or dxDesc have a negative tensor striding dyDesc, wDesc, or dxDesc has a number of dimensions that is not 4 or 5 The chosen algo does not support the parameters provided; refer to the above tables for an exhaustive list of parameters that support each algo. dyDesc or wDesc indicate an output channel count that isn’t a multiple of group count (if group count has been set in convDesc)
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBackwardData.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func convolutionBackwardData(handle Handle, alpha unsafe.Pointer, wDesc FilterDescriptor, w driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionBwdDataAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, beta unsafe.Pointer, dxDesc TensorDescriptor, dx driver.DevicePtr) error {
 	if err := checkLibSym("cudnnConvolutionBackwardData"); err != nil {
 		return err
@@ -3053,9 +3080,9 @@ func convolutionBackwardData(handle Handle, alpha unsafe.Pointer, wDesc FilterDe
 //   - [ErrMappingError]: An error occurs during the texture object creation associated with the filter data.
 //   - [ErrNotSupported]: At least one of the following conditions are met: xDesc or dyDesc have negative tensor striding xDesc, dyDesc`,` or “dwDesc has a number of dimensions that is not 4 or 5 The chosen algo does not support the parameters provided; see above for an exhaustive list of parameter support for each algo
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBackwardFilter.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func convolutionBackwardFilter(handle Handle, alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionBwdFilterAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, beta unsafe.Pointer, dwDesc FilterDescriptor, dw driver.DevicePtr) error {
 	if err := checkLibSym("cudnnConvolutionBackwardFilter"); err != nil {
 		return err
@@ -3115,9 +3142,9 @@ func convolutionBackwardFilter(handle Handle, alpha unsafe.Pointer, xDesc Tensor
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples of non-supported configurations include: The mode of activationDesc is not [ActivationRelu] or [ActivationIdentity]. The reluNanOpt of activationDesc is not [NotPropagateNan]. The second stride of biasDesc is not equal to 1. The first dimension of biasDesc is not equal to 1. The second dimension of biasDesc and the first dimension of filterDesc are not equal. The data type of biasDesc does not correspond to the data type of yDesc as listed in the above data type tables. zDesc and destDesc do not match.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionBiasActivationForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func convolutionBiasActivationForward(handle Handle, alpha1 unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, w driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionFwdAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, alpha2 unsafe.Pointer, zDesc TensorDescriptor, z driver.DevicePtr, biasDesc TensorDescriptor, bias driver.DevicePtr, activationDesc ActivationDescriptor, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	if err := checkLibSym("cudnnConvolutionBiasActivationForward"); err != nil {
 		return err
@@ -3177,9 +3204,9 @@ func convolutionBiasActivationForward(handle Handle, alpha1 unsafe.Pointer, xDes
 //   - [ErrMappingError]: An error occurs during the texture object creation associated with the filter data.
 //   - [ErrNotSupported]: At least one of the following conditions are met: xDesc or yDesc have negative tensor striding xDesc, wDesc, or yDesc has a number of dimensions that is not 4 or 5 yDesc spatial sizes do not match with the expected size as determined by [ConvolutionDescriptor.ForwardOutputDims] The chosen algo does not support the parameters provided; see above for an exhaustive list of parameters supported for each algo
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnConvolutionForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func convolutionForward(handle Handle, alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, w driver.DevicePtr, convDesc ConvolutionDescriptor, algo ConvolutionFwdAlgo, workSpace driver.DevicePtr, workSpaceSizeInBytes int, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	if err := checkLibSym("cudnnConvolutionForward"); err != nil {
 		return err
@@ -3231,9 +3258,9 @@ var slotCreate outSlot[Handle]
 // Errors:
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnCreateActivationDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func CreateActivationDescriptor() (ActivationDescriptor, error) {
 	if err := checkLibSym("cudnnCreateActivationDescriptor"); err != nil {
 		var zero ActivationDescriptor
@@ -3261,9 +3288,9 @@ var slotCreateActivationDescriptor outSlot[ActivationDescriptor]
 //   - [ErrAllocFailed]: The memory allocation failed.
 //   - [ErrBadParam]: An invalid input argument was encountered ( attnDesc=NULL).
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateAttnDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateAttnDescriptor() (AttnDescriptor, error) {
 	if err := checkLibSym("cudnnCreateAttnDescriptor"); err != nil {
 		var zero AttnDescriptor
@@ -3310,9 +3337,9 @@ var slotCreateCTCLossDescriptor outSlot[CTCLossDescriptor]
 // Errors:
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateConvolutionDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateConvolutionDescriptor() (ConvolutionDescriptor, error) {
 	if err := checkLibSym("cudnnCreateConvolutionDescriptor"); err != nil {
 		var zero ConvolutionDescriptor
@@ -3360,9 +3387,9 @@ var slotCreateDropoutDescriptor outSlot[DropoutDescriptor]
 // Errors:
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateFilterDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateFilterDescriptor() (FilterDescriptor, error) {
 	if err := checkLibSym("cudnnCreateFilterDescriptor"); err != nil {
 		var zero FilterDescriptor
@@ -3391,9 +3418,9 @@ var slotCreateFilterDescriptor outSlot[FilterDescriptor]
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //   - [ErrBadParam]: If either constPack or ops is NULL.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateFusedOpsConstParamPack.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateFusedOpsConstParamPack(ops FusedOps) (FusedOpsConstParamPack, error) {
 	if err := checkLibSym("cudnnCreateFusedOpsConstParamPack"); err != nil {
 		var zero FusedOpsConstParamPack
@@ -3422,9 +3449,9 @@ var slotCreateFusedOpsConstParamPack outSlot[FusedOpsConstParamPack]
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //   - [ErrBadParam]: If either the input *plan is NULL or the ops input is not a valid cudnnFusedOp enum.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateFusedOpsPlan.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateFusedOpsPlan(ops FusedOps) (FusedOpsPlan, error) {
 	if err := checkLibSym("cudnnCreateFusedOpsPlan"); err != nil {
 		var zero FusedOpsPlan
@@ -3451,9 +3478,9 @@ var slotCreateFusedOpsPlan outSlot[FusedOpsPlan]
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //   - [ErrBadParam]: If any input is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateFusedOpsVariantParamPack.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateFusedOpsVariantParamPack(ops FusedOps) (FusedOpsVariantParamPack, error) {
 	if err := checkLibSym("cudnnCreateFusedOpsVariantParamPack"); err != nil {
 		var zero FusedOpsVariantParamPack
@@ -3500,9 +3527,9 @@ var slotCreateLRNDescriptor outSlot[LRNDescriptor]
 //   - [ErrAllocFailed]: Memory allocation for this tensor pointwise math descriptor failed.
 //   - [ErrBadParam]: Tensor pointwise math descriptor passed to the function is invalid.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnCreateOpTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func CreateOpTensorDescriptor() (OpTensorDescriptor, error) {
 	if err := checkLibSym("cudnnCreateOpTensorDescriptor"); err != nil {
 		var zero OpTensorDescriptor
@@ -3524,9 +3551,9 @@ var slotCreateOpTensorDescriptor outSlot[OpTensorDescriptor]
 // Errors:
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnCreatePoolingDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func CreatePoolingDescriptor() (PoolingDescriptor, error) {
 	if err := checkLibSym("cudnnCreatePoolingDescriptor"); err != nil {
 		var zero PoolingDescriptor
@@ -3597,9 +3624,9 @@ var slotCreateRNNDescriptor outSlot[RNNDescriptor]
 //   - [ErrAllocFailed]: The resources could not be allocated.
 //   - [ErrBadParam]: reduceTensorDesc is a NULL pointer.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnCreateReduceTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func CreateReduceTensorDescriptor() (ReduceTensorDescriptor, error) {
 	if err := checkLibSym("cudnnCreateReduceTensorDescriptor"); err != nil {
 		var zero ReduceTensorDescriptor
@@ -3627,9 +3654,9 @@ var slotCreateReduceTensorDescriptor outSlot[ReduceTensorDescriptor]
 //   - [ErrAllocFailed]: The memory allocation failed.
 //   - [ErrBadParam]: An invalid input argument was encountered ( seqDataDesc=NULL).
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateSeqDataDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateSeqDataDescriptor() (SeqDataDescriptor, error) {
 	if err := checkLibSym("cudnnCreateSeqDataDescriptor"); err != nil {
 		var zero SeqDataDescriptor
@@ -3703,9 +3730,9 @@ var slotCreateTensorDescriptor outSlot[TensorDescriptor]
 //   - [ErrAllocFailed]: The memory allocation failed.
 //   - [ErrBadParam]: The transformDesc is NULL.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnCreateTensorTransformDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func CreateTensorTransformDescriptor() (TensorTransformDescriptor, error) {
 	if err := checkLibSym("cudnnCreateTensorTransformDescriptor"); err != nil {
 		var zero TensorTransformDescriptor
@@ -3735,9 +3762,9 @@ var slotCreateTensorTransformDescriptor outSlot[TensorTransformDescriptor]
 // Errors:
 //   - [ErrBadParam]: Invalid batch normalization mode.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDeriveBNTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func deriveBNTensorDescriptor(derivedBnDesc TensorDescriptor, xDesc TensorDescriptor, mode BatchNormMode) error {
 	if err := checkLibSym("cudnnDeriveBNTensorDescriptor"); err != nil {
 		return err
@@ -3760,9 +3787,9 @@ func deriveBNTensorDescriptor(derivedBnDesc TensorDescriptor, xDesc TensorDescri
 // Errors:
 //   - [ErrBadParam]: Invalid batch normalization mode.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDeriveNormTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func deriveNormTensorDescriptor(derivedNormScaleBiasDesc TensorDescriptor, derivedNormMeanVarDesc TensorDescriptor, xDesc TensorDescriptor, mode NormMode, groupCnt int32) error {
 	if err := checkLibSym("cudnnDeriveNormTensorDescriptor"); err != nil {
 		return err
@@ -3788,9 +3815,9 @@ func destroy(handle Handle) error {
 
 // destroyActivationDescriptor destroys a previously created activation descriptor object.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDestroyActivationDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func destroyActivationDescriptor(activationDesc ActivationDescriptor) error {
 	if err := checkLibSym("cudnnDestroyActivationDescriptor"); err != nil {
 		return err
@@ -3805,9 +3832,9 @@ func destroyActivationDescriptor(activationDesc ActivationDescriptor) error {
 //
 //   - attnDesc: Input. Pointer to the attention descriptor object to be destroyed
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroyAttnDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroyAttnDescriptor(attnDesc AttnDescriptor) error {
 	if err := checkLibSym("cudnnDestroyAttnDescriptor"); err != nil {
 		return err
@@ -3831,9 +3858,9 @@ func destroyCTCLossDescriptor(ctcLossDesc CTCLossDescriptor) error {
 //
 // This function destroys a previously created convolution descriptor object.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroyConvolutionDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroyConvolutionDescriptor(convDesc ConvolutionDescriptor) error {
 	if err := checkLibSym("cudnnDestroyConvolutionDescriptor"); err != nil {
 		return err
@@ -3855,9 +3882,9 @@ func destroyDropoutDescriptor(dropoutDesc DropoutDescriptor) error {
 //
 // This function destroys a filter object.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroyFilterDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroyFilterDescriptor(filterDesc FilterDescriptor) error {
 	if err := checkLibSym("cudnnDestroyFilterDescriptor"); err != nil {
 		return err
@@ -3874,9 +3901,9 @@ func destroyFilterDescriptor(filterDesc FilterDescriptor) error {
 // Errors:
 //   - [ErrInternalError]: The ops enum value is either not supported or is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroyFusedOpsConstParamPack.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroyFusedOpsConstParamPack(constPack FusedOpsConstParamPack) error {
 	if err := checkLibSym("cudnnDestroyFusedOpsConstParamPack"); err != nil {
 		return err
@@ -3892,9 +3919,9 @@ func destroyFusedOpsConstParamPack(constPack FusedOpsConstParamPack) error {
 //
 // A nil error means either the plan descriptor is NULL or the descriptor was successfully destroyed.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroyFusedOpsPlan.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroyFusedOpsPlan(plan FusedOpsPlan) error {
 	if err := checkLibSym("cudnnDestroyFusedOpsPlan"); err != nil {
 		return err
@@ -3910,9 +3937,9 @@ func destroyFusedOpsPlan(plan FusedOpsPlan) error {
 //
 // A nil error means the descriptor was successfully destroyed.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroyFusedOpsVariantParamPack.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroyFusedOpsVariantParamPack(varPack FusedOpsVariantParamPack) error {
 	if err := checkLibSym("cudnnDestroyFusedOpsVariantParamPack"); err != nil {
 		return err
@@ -3934,9 +3961,9 @@ func destroyLRNDescriptor(lrnDesc LRNDescriptor) error {
 //
 //   - opTensorDesc: Input. Pointer to the structure holding the description of the tensor pointwise math to be deleted
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDestroyOpTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func destroyOpTensorDescriptor(opTensorDesc OpTensorDescriptor) error {
 	if err := checkLibSym("cudnnDestroyOpTensorDescriptor"); err != nil {
 		return err
@@ -3946,9 +3973,9 @@ func destroyOpTensorDescriptor(opTensorDesc OpTensorDescriptor) error {
 
 // destroyPoolingDescriptor destroys a previously created pooling descriptor object.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDestroyPoolingDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func destroyPoolingDescriptor(poolingDesc PoolingDescriptor) error {
 	if err := checkLibSym("cudnnDestroyPoolingDescriptor"); err != nil {
 		return err
@@ -3992,9 +4019,9 @@ func destroyRNNDescriptor(rnnDesc RNNDescriptor) error {
 //
 // When the input pointer is NULL, this function performs no destroy operation.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnDestroyReduceTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func destroyReduceTensorDescriptor(reduceTensorDesc ReduceTensorDescriptor) error {
 	if err := checkLibSym("cudnnDestroyReduceTensorDescriptor"); err != nil {
 		return err
@@ -4009,9 +4036,9 @@ func destroyReduceTensorDescriptor(reduceTensorDesc ReduceTensorDescriptor) erro
 //
 //   - seqDataDesc: Input. Pointer to the sequence data descriptor object to be destroyed
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroySeqDataDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroySeqDataDescriptor(seqDataDesc SeqDataDescriptor) error {
 	if err := checkLibSym("cudnnDestroySeqDataDescriptor"); err != nil {
 		return err
@@ -4047,9 +4074,9 @@ func destroyTensorDescriptor(tensorDesc TensorDescriptor) error {
 //
 //   - transformDesc: Input. The tensor transform descriptor to be destroyed
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnDestroyTensorTransformDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func destroyTensorTransformDescriptor(transformDesc TensorTransformDescriptor) error {
 	if err := checkLibSym("cudnnDestroyTensorTransformDescriptor"); err != nil {
 		return err
@@ -4235,9 +4262,9 @@ var slotDropoutGetStatesSize outSlot[struct{ v0 uint }]
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly wDesc, dyDesc, or dxDesc is not allocated properly wDesc, dyDesc, or dxDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects The function was unable to deallocate necessary timing objects The function was unable to deallocate sample input, filters, and output
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardDataAlgorithm.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func findConvolutionBackwardDataAlgorithm(handle Handle, wDesc FilterDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, dxDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionBwdDataAlgoPerf, error) {
 	if err := checkLibSym("cudnnFindConvolutionBackwardDataAlgorithm"); err != nil {
 		return *new([]ConvolutionBwdDataAlgoPerf), err
@@ -4275,9 +4302,9 @@ var slotFindConvolutionBackwardDataAlgorithm outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly wDesc, dyDesc, or dxDesc is not allocated properly wDesc, dyDesc, or dxDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects The function was unable to deallocate necessary timing objects The function was unable to deallocate sample input, filters, and output
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardDataAlgorithmEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func findConvolutionBackwardDataAlgorithmEx(handle Handle, wDesc FilterDescriptor, w driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, convDesc ConvolutionDescriptor, dxDesc TensorDescriptor, dx driver.DevicePtr, requestedAlgoCount int, workSpace driver.DevicePtr, workSpaceSizeInBytes int) ([]ConvolutionBwdDataAlgoPerf, error) {
 	if err := checkLibSym("cudnnFindConvolutionBackwardDataAlgorithmEx"); err != nil {
 		return *new([]ConvolutionBwdDataAlgoPerf), err
@@ -4311,9 +4338,9 @@ var slotFindConvolutionBackwardDataAlgorithmEx outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardFilterAlgorithm.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func findConvolutionBackwardFilterAlgorithm(handle Handle, xDesc TensorDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, dwDesc FilterDescriptor, requestedAlgoCount int) ([]ConvolutionBwdFilterAlgoPerf, error) {
 	if err := checkLibSym("cudnnFindConvolutionBackwardFilterAlgorithm"); err != nil {
 		return *new([]ConvolutionBwdFilterAlgoPerf), err
@@ -4350,9 +4377,9 @@ var slotFindConvolutionBackwardFilterAlgorithm outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension x, dy, or dw is NIL Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionBackwardFilterAlgorithmEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func findConvolutionBackwardFilterAlgorithmEx(handle Handle, xDesc TensorDescriptor, x driver.DevicePtr, dyDesc TensorDescriptor, y driver.DevicePtr, convDesc ConvolutionDescriptor, dwDesc FilterDescriptor, dw driver.DevicePtr, requestedAlgoCount int, workSpace driver.DevicePtr, workSpaceSizeInBytes int) ([]ConvolutionBwdFilterAlgoPerf, error) {
 	if err := checkLibSym("cudnnFindConvolutionBackwardFilterAlgorithmEx"); err != nil {
 		return *new([]ConvolutionBwdFilterAlgoPerf), err
@@ -4386,9 +4413,9 @@ var slotFindConvolutionBackwardFilterAlgorithmEx outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionForwardAlgorithm.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func findConvolutionForwardAlgorithm(handle Handle, xDesc TensorDescriptor, wDesc FilterDescriptor, convDesc ConvolutionDescriptor, yDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionFwdAlgoPerf, error) {
 	if err := checkLibSym("cudnnFindConvolutionForwardAlgorithm"); err != nil {
 		return *new([]ConvolutionFwdAlgoPerf), err
@@ -4426,9 +4453,9 @@ var slotFindConvolutionForwardAlgorithm outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: handle is not allocated properly xDesc, dyDesc, or dwDesc are not allocated properly xDesc, dyDesc, or dwDesc has fewer than 1 dimension x, w, or y is NIL Either returnedCount or perfResults is NIL requestedCount is less than 1
 //   - [ErrInternalError]: At least one of the following conditions are met: The function was unable to allocate necessary timing objects. The function was unable to deallocate necessary timing objects. The function was unable to deallocate sample input, filters, and output.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnFindConvolutionForwardAlgorithmEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func findConvolutionForwardAlgorithmEx(handle Handle, xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, w driver.DevicePtr, convDesc ConvolutionDescriptor, yDesc TensorDescriptor, y driver.DevicePtr, requestedAlgoCount int, workSpace driver.DevicePtr, workSpaceSizeInBytes int) ([]ConvolutionFwdAlgoPerf, error) {
 	if err := checkLibSym("cudnnFindConvolutionForwardAlgorithmEx"); err != nil {
 		return *new([]ConvolutionFwdAlgoPerf), err
@@ -4453,9 +4480,9 @@ var slotFindConvolutionForwardAlgorithmEx outSlot[struct{ v0 int32 }]
 // Errors:
 //   - [ErrBadParam]: If the type of [FusedOps] in the plan descriptor is unsupported.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnFusedOpsExecute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func fusedOpsExecute(handle Handle, plan FusedOpsPlan, varPack FusedOpsVariantParamPack) error {
 	if err := checkLibSym("cudnnFusedOpsExecute"); err != nil {
 		return err
@@ -4467,9 +4494,9 @@ func fusedOpsExecute(handle Handle, plan FusedOpsPlan, varPack FusedOpsVariantPa
 //
 //   - activationDesc: Input. Handle to a previously created activation descriptor
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetActivationDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getActivationDescriptor(activationDesc ActivationDescriptor) (ActivationMode, NanPropagation, float64, error) {
 	if err := checkLibSym("cudnnGetActivationDescriptor"); err != nil {
 		return *new(ActivationMode), *new(NanPropagation), 0, err
@@ -4497,9 +4524,9 @@ var slotGetActivationDescriptor outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: At least one of activationDesc or swish_beta were NULL.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetActivationDescriptorSwishBeta.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getActivationDescriptorSwishBeta(activationDesc ActivationDescriptor) (float64, error) {
 	if err := checkLibSym("cudnnGetActivationDescriptorSwishBeta"); err != nil {
 		return 0, err
@@ -4516,25 +4543,44 @@ var slotGetActivationDescriptorSwishBeta outSlot[struct{ v0 float64 }]
 
 // AttnConfig holds the settings [AttnDescriptor.Get] reports.
 type AttnConfig struct {
-	AttnMode        uint32
-	NHeads          int32
-	SmScaler        float64
-	DataType        DataType
-	ComputePrec     DataType
-	MathType        MathType
+	// Pointer to the storage for binary attention flags.
+	AttnMode uint32
+	// Pointer to the storage for the number of attention heads.
+	NHeads int32
+	// Pointer to the storage for the softmax smoothing/sharpening coefficient.
+	SmScaler float64
+	// Data type for attention weights, sequence data inputs, and outputs.
+	DataType DataType
+	// Pointer to the storage for the compute precision.
+	ComputePrec DataType
+	// NVIDIA Tensor Core settings.
+	MathType MathType
+	// Descriptor of the dropout operation applied to the softmax output.
 	AttnDropoutDesc DropoutDescriptor
+	// Descriptor of the dropout operation applied to the multihead attention output.
 	PostDropoutDesc DropoutDescriptor
-	QSize           int32
-	KSize           int32
-	VSize           int32
-	QProjSize       int32
-	KProjSize       int32
-	VProjSize       int32
-	OProjSize       int32
-	QoMaxSeqLength  int32
-	KvMaxSeqLength  int32
-	MaxBatchSize    int32
-	MaxBeamSize     int32
+	// Q, K, and V embedding vector lengths.
+	QSize int32
+	// Q, K, and V embedding vector lengths.
+	KSize int32
+	// Q, K, and V embedding vector lengths.
+	VSize int32
+	// Q, K, and V embedding vector lengths after input projections.
+	QProjSize int32
+	// Q, K, and V embedding vector lengths after input projections.
+	KProjSize int32
+	// Q, K, and V embedding vector lengths after input projections.
+	VProjSize int32
+	// Pointer to store the output vector length after projection.
+	OProjSize int32
+	// Largest sequence length expected in sequence data descriptors related to Q, O, dQ, dO inputs and outputs.
+	QoMaxSeqLength int32
+	// Largest sequence length expected in sequence data descriptors related to K, V, dK, dV inputs and outputs.
+	KvMaxSeqLength int32
+	// Largest batch size expected in the [SeqDataDescriptor] container.
+	MaxBatchSize int32
+	// Largest beam size expected in the [SeqDataDescriptor] container.
+	MaxBeamSize int32
 }
 
 // getAttnDescriptor retrieves settings from the previously created attention descriptor.
@@ -4548,9 +4594,9 @@ type AttnConfig struct {
 // Errors:
 //   - [ErrBadParam]: An invalid input argument was found.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetAttnDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getAttnDescriptor(attnDesc AttnDescriptor) (AttnConfig, error) {
 	if err := checkLibSym("cudnnGetAttnDescriptor"); err != nil {
 		return AttnConfig{}, err
@@ -4624,9 +4670,9 @@ var slotGetAttnDescriptor outSlot[struct {
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetBatchNormalizationBackwardExWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getBatchNormalizationBackwardExWorkspaceSize(handle Handle, mode BatchNormMode, bnOps BatchNormOps, xDesc TensorDescriptor, yDesc TensorDescriptor, dyDesc TensorDescriptor, dzDesc TensorDescriptor, dxDesc TensorDescriptor, dBnScaleBiasDesc TensorDescriptor, activationDesc ActivationDescriptor) (int, error) {
 	if err := checkLibSym("cudnnGetBatchNormalizationBackwardExWorkspaceSize"); err != nil {
 		return 0, err
@@ -4658,9 +4704,9 @@ var slotGetBatchNormalizationBackwardExWorkspaceSize outSlot[struct{ v0 uint }]
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dBnScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for spatial, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc or dyDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetBatchNormalizationForwardTrainingExWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getBatchNormalizationForwardTrainingExWorkspaceSize(handle Handle, mode BatchNormMode, bnOps BatchNormOps, xDesc TensorDescriptor, zDesc TensorDescriptor, yDesc TensorDescriptor, bnScaleBiasMeanVarDesc TensorDescriptor, activationDesc ActivationDescriptor) (int, error) {
 	if err := checkLibSym("cudnnGetBatchNormalizationForwardTrainingExWorkspaceSize"); err != nil {
 		return 0, err
@@ -4689,9 +4735,9 @@ var slotGetBatchNormalizationForwardTrainingExWorkspaceSize outSlot[struct{ v0 u
 //   - [ErrBadParam]: At least one of the following conditions are met: The xDesc tensor descriptor dimension is not within the [4,5] range (only 4D and 5D tensors are supported).
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetBatchNormalizationTrainingExReserveSpaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getBatchNormalizationTrainingExReserveSpaceSize(handle Handle, mode BatchNormMode, bnOps BatchNormOps, activationDesc ActivationDescriptor, xDesc TensorDescriptor) (int, error) {
 	if err := checkLibSym("cudnnGetBatchNormalizationTrainingExReserveSpaceSize"); err != nil {
 		return 0, err
@@ -4715,9 +4761,9 @@ var slotGetBatchNormalizationTrainingExReserveSpaceSize outSlot[struct{ v0 uint 
 // Errors:
 //   - [ErrBadParam]: Input ctcLossDesc descriptor passed is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Get] instead.
-//
 // Wraps cudnnGetCTCLossDescriptorEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0. Use [CTCLossDescriptor.Get] instead. This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Get] instead.
 func getCTCLossDescriptorEx(ctcLossDesc CTCLossDescriptor) (DataType, LossNormalizationMode, NanPropagation, error) {
 	if err := checkLibSym("cudnnGetCTCLossDescriptorEx"); err != nil {
 		return *new(DataType), *new(LossNormalizationMode), *new(NanPropagation), err
@@ -4738,9 +4784,13 @@ var slotGetCTCLossDescriptorEx outSlot[struct {
 
 // CTCLossConfig holds the settings [CTCLossDescriptor.Get] reports.
 type CTCLossConfig struct {
-	CompType       DataType
-	NormMode       LossNormalizationMode
-	CTCGradMode    CTCGradMode
+	// Compute type associated with this CTC loss function descriptor.
+	CompType DataType
+	// Input normalization type for this CTC loss function descriptor. For more information, refer to [LossNormalizationMode].
+	NormMode LossNormalizationMode
+	// The gradient mode for handling OOB samples for this CTC loss function descriptor. Refer to [CTCLossDescriptor.Set] for more information.
+	CTCGradMode CTCGradMode
+	// The max label length for this CTC loss function descriptor.
 	MaxLabelLength int32
 }
 
@@ -4808,6 +4858,29 @@ func getCTCLossWorkspaceSize(handle Handle, probsDesc TensorDescriptor, gradient
 
 var slotGetCTCLossWorkspaceSize outSlot[struct{ v0 uint }]
 
+// getCTCLossWorkspaceSizeV1 returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLoss] with the specified algorithm.
+//
+// The workspace allocated will then be passed to the routine [Handle.CTCLoss].
+//
+//   - handle: Input. Handle to a previously created cuDNN context
+//   - probsDesc: Input. Handle to the previously initialized probabilities tensor descriptor
+//   - gradientsDesc: Input. Handle to a previously initialized gradient tensor descriptor
+//   - labels: Input. Pointer to a previously initialized labels list
+//   - labelLengths: Input. Pointer to a previously initialized lengths list, to walk the above labels list
+//   - inputLengths: Input. Pointer to a previously initialized list of the lengths of the timing steps in each batch
+//   - algo: Input. Enumerant that specifies the chosen CTC loss algorithm
+//   - ctcLossDesc: Input. Handle to the previously initialized CTC loss descriptor
+//   - sizeInBytes: Output. Amount of GPU memory needed as workspace to be able to execute the CTC loss computation with the specified algo
+//
+// Errors:
+//   - [ErrBadParam]: At least one of the following conditions are met: The dimensions of probsDesc do not match the dimensions of gradientsDesc The inputLengths do not agree with the first dimension of probsDesc The workSpaceSizeInBytes is not sufficient The labelLengths is greater than 256
+//   - [ErrNotSupported]: A compute or data type other than FLOAT was chosen, or an unknown algorithm type was chosen.
+//
+// Wraps cudnnGetCTCLossWorkspaceSize.
+func getCTCLossWorkspaceSizeV1(handle Handle, probsDesc TensorDescriptor, gradientsDesc TensorDescriptor, labels *int32, labelLengths *int32, inputLengths *int32, algo CTCLossAlgo, ctcLossDesc CTCLossDescriptor) (int, error) {
+	return getCTCLossWorkspaceSize(handle, probsDesc, gradientsDesc, labels, labelLengths, inputLengths, algo, ctcLossDesc)
+}
+
 // getCTCLossWorkspaceSizeV8 returns the amount of GPU memory workspace the user needs to allocate to be able to call [Handle.CTCLossV8] with the specified algorithm.
 //
 // The workspace allocated will then be passed to the routine [Handle.CTCLossV8].
@@ -4866,13 +4939,21 @@ var slotGetCallback outSlot[struct {
 
 // Convolution2DConfig holds the settings [ConvolutionDescriptor.Get2D] reports.
 type Convolution2DConfig struct {
-	PadH        int32
-	PadW        int32
-	U           int32
-	V           int32
-	DilationH   int32
-	DilationW   int32
-	Mode        ConvolutionMode
+	// Zero-padding height: number of rows of zeros implicitly concatenated onto the top and onto the bottom of input images.
+	PadH int32
+	// Zero-padding width: number of columns of zeros implicitly concatenated onto the left and onto the right of input images.
+	PadW int32
+	// Vertical filter stride.
+	U int32
+	// Horizontal filter stride.
+	V int32
+	// Filter height dilation.
+	DilationH int32
+	// Filter width dilation.
+	DilationW int32
+	// Convolution mode.
+	Mode ConvolutionMode
+	// Compute precision.
 	ComputeType DataType
 }
 
@@ -4885,9 +4966,9 @@ type Convolution2DConfig struct {
 // Errors:
 //   - [ErrBadParam]: The parameter convDesc is NIL.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolution2dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolution2dDescriptor(convDesc ConvolutionDescriptor) (Convolution2DConfig, error) {
 	if err := checkLibSym("cudnnGetConvolution2dDescriptor"); err != nil {
 		return Convolution2DConfig{}, err
@@ -4932,9 +5013,9 @@ var slotGetConvolution2dDescriptor outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: One or more of the descriptors has not been created correctly or there is a mismatch between the feature maps of inputTensorDesc and filterDesc.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolution2dForwardOutputDim.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolution2dForwardOutputDim(convDesc ConvolutionDescriptor, inputTensorDesc TensorDescriptor, filterDesc FilterDescriptor) (int32, int32, int32, int32, error) {
 	if err := checkLibSym("cudnnGetConvolution2dForwardOutputDim"); err != nil {
 		return 0, 0, 0, 0, err
@@ -4963,9 +5044,9 @@ var slotGetConvolution2dForwardOutputDim outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: The provided handle is not allocated properly.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardDataAlgorithmMaxCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionBackwardDataAlgorithmMaxCount(handle Handle) (int32, error) {
 	if err := checkLibSym("cudnnGetConvolutionBackwardDataAlgorithmMaxCount"); err != nil {
 		return 0, err
@@ -4991,9 +5072,9 @@ var slotGetConvolutionBackwardDataAlgorithmMaxCount outSlot[struct{ v0 int32 }]
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, wDesc, dyDesc, convDesc, dxDesc, perfResults, or returnedAlgoCount is NULL. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filters are different. requestedAlgoCount is less than or equal to 0.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardDataAlgorithm_v7.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionBackwardDataAlgorithm(handle Handle, filterDesc FilterDescriptor, diffDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionBwdDataAlgoPerf, error) {
 	if err := checkLibSym("cudnnGetConvolutionBackwardDataAlgorithm_v7"); err != nil {
 		return *new([]ConvolutionBwdDataAlgoPerf), err
@@ -5024,9 +5105,9 @@ var slotGetConvolutionBackwardDataAlgorithm outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different.
 //   - [ErrNotSupported]: The combination of the tensor descriptors, filter descriptor, and convolution descriptor is not supported for the specified algorithm.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardDataWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionBackwardDataWorkspaceSize(handle Handle, wDesc FilterDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, dxDesc TensorDescriptor, algo ConvolutionBwdDataAlgo) (int, error) {
 	if err := checkLibSym("cudnnGetConvolutionBackwardDataWorkspaceSize"); err != nil {
 		return 0, err
@@ -5050,9 +5131,9 @@ var slotGetConvolutionBackwardDataWorkspaceSize outSlot[struct{ v0 uint }]
 // Errors:
 //   - [ErrBadParam]: The provided handle is not allocated properly.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardFilterAlgorithmMaxCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionBackwardFilterAlgorithmMaxCount(handle Handle) (int32, error) {
 	if err := checkLibSym("cudnnGetConvolutionBackwardFilterAlgorithmMaxCount"); err != nil {
 		return 0, err
@@ -5078,9 +5159,9 @@ var slotGetConvolutionBackwardFilterAlgorithmMaxCount outSlot[struct{ v0 int32 }
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, dyDesc, convDesc, dwDesc, perfResults, or returnedAlgoCount is NULL. The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different. requestedAlgoCount is less than or equal to 0.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardFilterAlgorithm_v7.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionBackwardFilterAlgorithm(handle Handle, srcDesc TensorDescriptor, diffDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc FilterDescriptor, requestedAlgoCount int) ([]ConvolutionBwdFilterAlgoPerf, error) {
 	if err := checkLibSym("cudnnGetConvolutionBackwardFilterAlgorithm_v7"); err != nil {
 		return *new([]ConvolutionBwdFilterAlgoPerf), err
@@ -5110,9 +5191,9 @@ var slotGetConvolutionBackwardFilterAlgorithm outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: The numbers of feature maps of the input tensor and output tensor differ. The dataType of the two tensor descriptors or the filter are different.
 //   - [ErrNotSupported]: The combination of the tensor descriptors, filter descriptor and convolution descriptor is not supported for the specified algorithm.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionBackwardFilterWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionBackwardFilterWorkspaceSize(handle Handle, xDesc TensorDescriptor, dyDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc FilterDescriptor, algo ConvolutionBwdFilterAlgo) (int, error) {
 	if err := checkLibSym("cudnnGetConvolutionBackwardFilterWorkspaceSize"); err != nil {
 		return 0, err
@@ -5136,9 +5217,9 @@ var slotGetConvolutionBackwardFilterWorkspaceSize outSlot[struct{ v0 uint }]
 // Errors:
 //   - [ErrBadParam]: The provided handle is not allocated properly.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionForwardAlgorithmMaxCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionForwardAlgorithmMaxCount(handle Handle) (int32, error) {
 	if err := checkLibSym("cudnnGetConvolutionForwardAlgorithmMaxCount"); err != nil {
 		return 0, err
@@ -5164,9 +5245,9 @@ var slotGetConvolutionForwardAlgorithmMaxCount outSlot[struct{ v0 int32 }]
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, wDesc, convDesc, yDesc, perfResults, or returnedAlgoCount is NULL. Either yDesc or wDesc have different dimensions from xDesc. The data types of tensors xDesc, yDesc, or wDesc are not all the same. The number of feature maps in xDesc and wDesc differs. The tensor xDesc has a dimension smaller than 3. requestedAlgoCount is less than or equal to 0.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionForwardAlgorithm_v7.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionForwardAlgorithm(handle Handle, srcDesc TensorDescriptor, filterDesc FilterDescriptor, convDesc ConvolutionDescriptor, destDesc TensorDescriptor, requestedAlgoCount int) ([]ConvolutionFwdAlgoPerf, error) {
 	if err := checkLibSym("cudnnGetConvolutionForwardAlgorithm_v7"); err != nil {
 		return *new([]ConvolutionFwdAlgoPerf), err
@@ -5197,9 +5278,9 @@ var slotGetConvolutionForwardAlgorithm outSlot[struct{ v0 int32 }]
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters handle, xDesc, wDesc, convDesc, or yDesc is NULL. The tensor yDesc or wDesc are not of the same dimension as xDesc. The tensor xDesc, yDesc, or wDesc are not of the same data type. The numbers of feature maps of the tensor xDesc and wDesc differ. The tensor xDesc has a dimension smaller than 3.
 //   - [ErrNotSupported]: The combination of the tensor descriptors, filter descriptor, and convolution descriptor is not supported for the specified algorithm.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionForwardWorkspaceSize.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionForwardWorkspaceSize(handle Handle, xDesc TensorDescriptor, wDesc FilterDescriptor, convDesc ConvolutionDescriptor, yDesc TensorDescriptor, algo ConvolutionFwdAlgo) (int, error) {
 	if err := checkLibSym("cudnnGetConvolutionForwardWorkspaceSize"); err != nil {
 		return 0, err
@@ -5223,9 +5304,9 @@ var slotGetConvolutionForwardWorkspaceSize outSlot[struct{ v0 uint }]
 // Errors:
 //   - [ErrBadParam]: An invalid convolution descriptor was provided.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionGroupCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionGroupCount(convDesc ConvolutionDescriptor) (int32, error) {
 	if err := checkLibSym("cudnnGetConvolutionGroupCount"); err != nil {
 		return 0, err
@@ -5249,9 +5330,9 @@ var slotGetConvolutionGroupCount outSlot[struct{ v0 int32 }]
 // Errors:
 //   - [ErrBadParam]: An invalid convolution descriptor was provided.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionMathType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionMathType(convDesc ConvolutionDescriptor) (MathType, error) {
 	if err := checkLibSym("cudnnGetConvolutionMathType"); err != nil {
 		return *new(MathType), err
@@ -5268,10 +5349,15 @@ var slotGetConvolutionMathType outSlot[struct{ v0 MathType }]
 
 // ConvolutionConfig holds the settings [ConvolutionDescriptor.Get] reports.
 type ConvolutionConfig struct {
-	PadA        []int32
-	StrideA     []int32
-	DilationA   []int32
-	Mode        ConvolutionMode
+	// Array of dimension of at least arrayLengthRequested that will be filled with the padding parameters from the provided convolution descriptor.
+	PadA []int32
+	// Array of dimension of at least arrayLengthRequested that will be filled with the filter stride from the provided convolution descriptor.
+	StrideA []int32
+	// Array of dimension of at least arrayLengthRequested that will be filled with the dilation parameters from the provided convolution descriptor.
+	DilationA []int32
+	// Convolution mode of the provided descriptor.
+	Mode ConvolutionMode
+	// Datatype of the provided descriptor.
 	ComputeType DataType
 }
 
@@ -5286,9 +5372,9 @@ type ConvolutionConfig struct {
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. The arrayLengthRequest is negative.
 //   - [ErrNotSupported]: The arrayLengthRequested is greater than CUDNN_DIM_MAX-2.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionNdDescriptor(convDesc ConvolutionDescriptor, arrayLengthRequested int) (ConvolutionConfig, error) {
 	if err := checkLibSym("cudnnGetConvolutionNdDescriptor"); err != nil {
 		return ConvolutionConfig{}, err
@@ -5332,9 +5418,9 @@ var slotGetConvolutionNdDescriptor outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters convDesc, inputTensorDesc, and filterDesc is NIL. The dimension of the filter descriptor filterDesc is different from the dimension of input tensor descriptor inputTensorDesc. The dimension of the convolution descriptor is different from the dimension of input tensor descriptor inputTensorDesc-2. The features map of the filter descriptor filterDesc is different from the one of input tensor descriptor inputTensorDesc. The size of the dilated filter filterDesc is larger than the padded sizes of the input tensor. The dimension nbDims of the output array is negative or greater than the dimension of input tensor descriptor inputTensorDesc.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionNdForwardOutputDim.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionNdForwardOutputDim(convDesc ConvolutionDescriptor, inputTensorDesc TensorDescriptor, filterDesc FilterDescriptor, nbDims int) ([]int32, error) {
 	if err := checkLibSym("cudnnGetConvolutionNdForwardOutputDim"); err != nil {
 		return *new([]int32), err
@@ -5357,9 +5443,9 @@ func getConvolutionNdForwardOutputDim(convDesc ConvolutionDescriptor, inputTenso
 // Errors:
 //   - [ErrBadParam]: One of the inputs to this function is not valid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionReorderType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getConvolutionReorderType(convDesc ConvolutionDescriptor) (ReorderType, error) {
 	if err := checkLibSym("cudnnGetConvolutionReorderType"); err != nil {
 		return *new(ReorderType), err
@@ -5421,11 +5507,16 @@ var slotGetDropoutDescriptor outSlot[struct {
 // Filter4DConfig holds the settings [FilterDescriptor.Get4D] reports.
 type Filter4DConfig struct {
 	DataType DataType
-	Format   TensorFormat
-	K        int32
-	C        int32
-	H        int32
-	W        int32
+	// Type of format.
+	Format TensorFormat
+	// Number of output feature maps.
+	K int32
+	// Number of input feature maps.
+	C int32
+	// Height of each filter.
+	H int32
+	// Width of each filter.
+	W int32
 }
 
 // getFilter4dDescriptor queries the parameters of the previously initialized Filter4d descriptor object.
@@ -5434,9 +5525,9 @@ type Filter4DConfig struct {
 //
 //   - filterDesc: Input. Handle to a previously created filter descriptor
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetFilter4dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getFilter4dDescriptor(filterDesc FilterDescriptor) (Filter4DConfig, error) {
 	if err := checkLibSym("cudnnGetFilter4dDescriptor"); err != nil {
 		return Filter4DConfig{}, err
@@ -5474,9 +5565,9 @@ var slotGetFilter4dDescriptor outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: The parameter nbDimsRequested is negative.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetFilterNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getFilterNdDescriptor(filterDesc FilterDescriptor, nbDimsRequested int) (DataType, TensorFormat, []int32, error) {
 	if err := checkLibSym("cudnnGetFilterNdDescriptor"); err != nil {
 		return *new(DataType), *new(TensorFormat), *new([]int32), err
@@ -5507,9 +5598,9 @@ var slotGetFilterNdDescriptor outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: filerDesc is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetFilterSizeInBytes.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getFilterSizeInBytes(filterDesc FilterDescriptor) (int, error) {
 	if err := checkLibSym("cudnnGetFilterSizeInBytes"); err != nil {
 		return 0, err
@@ -5549,9 +5640,9 @@ var slotGetFilterSizeInBytes outSlot[struct{ v0 uint }]
 //   - [ErrBadParam]: If any of the input parameters is NULL or if the input tensor has more than 4 dimensions.
 //   - [ErrExecutionFailed]: Computing the folded descriptors failed.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetFoldedConvBackwardDataDescriptors.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getFoldedConvBackwardDataDescriptors(handle Handle, filterDesc FilterDescriptor, diffDesc TensorDescriptor, convDesc ConvolutionDescriptor, gradDesc TensorDescriptor, transformFormat TensorFormat, foldedFilterDesc FilterDescriptor, paddedDiffDesc TensorDescriptor, foldedConvDesc ConvolutionDescriptor, foldedGradDesc TensorDescriptor, filterFoldTransDesc TensorTransformDescriptor, diffPadTransDesc TensorTransformDescriptor, gradFoldTransDesc TensorTransformDescriptor, gradUnfoldTransDesc TensorTransformDescriptor) error {
 	if err := checkLibSym("cudnnGetFoldedConvBackwardDataDescriptors"); err != nil {
 		return err
@@ -5572,9 +5663,9 @@ func getFoldedConvBackwardDataDescriptors(handle Handle, filterDesc FilterDescri
 // Errors:
 //   - [ErrBadParam]: If either constPack, param, or isNULL is NULL; or if paramLabel is invalid.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetFusedOpsConstParamPackAttribute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getFusedOpsConstParamPackAttribute(constPack FusedOpsConstParamPack, paramLabel FusedOpsConstParamLabel, param unsafe.Pointer) (int32, error) {
 	if err := checkLibSym("cudnnGetFusedOpsConstParamPackAttribute"); err != nil {
 		return 0, err
@@ -5600,9 +5691,9 @@ var slotGetFusedOpsConstParamPackAttribute outSlot[struct{ v0 int32 }]
 // Errors:
 //   - [ErrBadParam]: If either varPack or ptr is NULL, or if paramLabel is set to invalid value.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetFusedOpsVariantParamPackAttribute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getFusedOpsVariantParamPackAttribute(varPack FusedOpsVariantParamPack, paramLabel FusedOpsVariantParamLabel, ptr uintptr) error {
 	if err := checkLibSym("cudnnGetFusedOpsVariantParamPackAttribute"); err != nil {
 		return err
@@ -5684,9 +5775,9 @@ func GetMaxDeviceVersion() (uint, error) {
 // Errors:
 //   - [ErrBadParam]: An invalid input argument was found.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetMultiHeadAttnBuffers.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getMultiHeadAttnBuffers(handle Handle, attnDesc AttnDescriptor) (int, int, int, error) {
 	if err := checkLibSym("cudnnGetMultiHeadAttnBuffers"); err != nil {
 		return 0, 0, 0, err
@@ -5724,9 +5815,9 @@ var slotGetMultiHeadAttnBuffers outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: An invalid or incompatible input argument was encountered. For example, wKind did not have a valid value or weightSizeInBytes was too small.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetMultiHeadAttnWeights.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getMultiHeadAttnWeights(handle Handle, attnDesc AttnDescriptor, wKind MultiHeadAttnWeightKind, weightSizeInBytes int, weights driver.DevicePtr, wDesc TensorDescriptor) (uintptr, error) {
 	if err := checkLibSym("cudnnGetMultiHeadAttnWeights"); err != nil {
 		return 0, err
@@ -5762,9 +5853,9 @@ var slotGetMultiHeadAttnWeights outSlot[struct{ v0 uintptr }]
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dNormScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc, dyDesc, or dxDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetNormalizationBackwardWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getNormalizationBackwardWorkspaceSize(handle Handle, mode NormMode, normOps NormOps, algo NormAlgo, xDesc TensorDescriptor, yDesc TensorDescriptor, dyDesc TensorDescriptor, dzDesc TensorDescriptor, dxDesc TensorDescriptor, dNormScaleBiasDesc TensorDescriptor, activationDesc ActivationDescriptor, normMeanVarDesc TensorDescriptor, groupCnt int32) (int, error) {
 	if err := checkLibSym("cudnnGetNormalizationBackwardWorkspaceSize"); err != nil {
 		return 0, err
@@ -5798,9 +5889,9 @@ var slotGetNormalizationBackwardWorkspaceSize outSlot[struct{ v0 uint }]
 //   - [ErrBadParam]: At least one of the following conditions are met: Number of xDesc, yDesc, or zDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). normScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Dimensions or data types mismatch for any pair of xDesc or yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetNormalizationForwardTrainingWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getNormalizationForwardTrainingWorkspaceSize(handle Handle, mode NormMode, normOps NormOps, algo NormAlgo, xDesc TensorDescriptor, zDesc TensorDescriptor, yDesc TensorDescriptor, normScaleBiasDesc TensorDescriptor, activationDesc ActivationDescriptor, normMeanVarDesc TensorDescriptor, groupCnt int32) (int, error) {
 	if err := checkLibSym("cudnnGetNormalizationForwardTrainingWorkspaceSize"); err != nil {
 		return 0, err
@@ -5830,9 +5921,9 @@ var slotGetNormalizationForwardTrainingWorkspaceSize outSlot[struct{ v0 uint }]
 //   - [ErrBadParam]: At least one of the following conditions are met: The xDesc tensor descriptor dimension is not within the [4,5] range (only 4D and 5D tensors are supported).
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetNormalizationTrainingReserveSpaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getNormalizationTrainingReserveSpaceSize(handle Handle, mode NormMode, normOps NormOps, algo NormAlgo, activationDesc ActivationDescriptor, xDesc TensorDescriptor, groupCnt int32) (int, error) {
 	if err := checkLibSym("cudnnGetNormalizationTrainingReserveSpaceSize"); err != nil {
 		return 0, err
@@ -5854,9 +5945,9 @@ var slotGetNormalizationTrainingReserveSpaceSize outSlot[struct{ v0 uint }]
 // Errors:
 //   - [ErrBadParam]: Input tensor pointwise math descriptor passed is invalid.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetOpTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getOpTensorDescriptor(opTensorDesc OpTensorDescriptor) (OpTensorOp, DataType, NanPropagation, error) {
 	if err := checkLibSym("cudnnGetOpTensorDescriptor"); err != nil {
 		return *new(OpTensorOp), *new(DataType), *new(NanPropagation), err
@@ -5877,23 +5968,31 @@ var slotGetOpTensorDescriptor outSlot[struct {
 
 // Pooling2DConfig holds the settings [PoolingDescriptor.Get2D] reports.
 type Pooling2DConfig struct {
-	Mode              PoolingMode
-	MaxpoolingNanOpt  NanPropagation
-	WindowHeight      int32
-	WindowWidth       int32
-	VerticalPadding   int32
+	// Enumerant to specify the pooling mode.
+	Mode PoolingMode
+	// Enumerant to specify the Nan propagation mode.
+	MaxpoolingNanOpt NanPropagation
+	// Height of the pooling window.
+	WindowHeight int32
+	// Width of the pooling window.
+	WindowWidth int32
+	// Size of vertical padding.
+	VerticalPadding int32
+	// Size of horizontal padding.
 	HorizontalPadding int32
-	VerticalStride    int32
-	HorizontalStride  int32
+	// Pooling vertical stride.
+	VerticalStride int32
+	// Pooling horizontal stride.
+	HorizontalStride int32
 }
 
 // getPooling2dDescriptor queries a previously created Pooling2d descriptor object.
 //
 //   - poolingDesc: Input. Handle to a previously created pooling descriptor
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPooling2dDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getPooling2dDescriptor(poolingDesc PoolingDescriptor) (Pooling2DConfig, error) {
 	if err := checkLibSym("cudnnGetPooling2dDescriptor"); err != nil {
 		return Pooling2DConfig{}, err
@@ -5937,9 +6036,9 @@ var slotGetPooling2dDescriptor outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: poolingDesc has not been initialized. poolingDesc or inputDesc has an invalid number of dimensions (2 and 4 respectively are required).
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPooling2dForwardOutputDim.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getPooling2dForwardOutputDim(poolingDesc PoolingDescriptor, inputTensorDesc TensorDescriptor) (int32, int32, int32, int32, error) {
 	if err := checkLibSym("cudnnGetPooling2dForwardOutputDim"); err != nil {
 		return 0, 0, 0, 0, err
@@ -5961,11 +6060,16 @@ var slotGetPooling2dForwardOutputDim outSlot[struct {
 
 // PoolingConfig holds the settings [PoolingDescriptor.Get] reports.
 type PoolingConfig struct {
-	Mode             PoolingMode
+	// Enumerant to specify the pooling mode.
+	Mode PoolingMode
+	// Input. Enumerant to specify the Nan propagation mode.
 	MaxpoolingNanOpt NanPropagation
-	WindowDimA       []int32
-	PaddingA         []int32
-	StrideA          []int32
+	// Array of dimension of at least nbDimsRequested that will be filled with the window parameters from the provided pooling descriptor.
+	WindowDimA []int32
+	// Array of dimension of at least nbDimsRequested that will be filled with the padding parameters from the provided pooling descriptor.
+	PaddingA []int32
+	// Array of dimension at least nbDimsRequested that will be filled with the stride parameters from the provided pooling descriptor.
+	StrideA []int32
 }
 
 // getPoolingNdDescriptor queries a previously initialized generic PoolingNd descriptor object.
@@ -5976,9 +6080,9 @@ type PoolingConfig struct {
 // Errors:
 //   - [ErrNotSupported]: The parameter nbDimsRequested is greater than CUDNN_DIM_MAX.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPoolingNdDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getPoolingNdDescriptor(poolingDesc PoolingDescriptor, nbDimsRequested int) (PoolingConfig, error) {
 	if err := checkLibSym("cudnnGetPoolingNdDescriptor"); err != nil {
 		return PoolingConfig{}, err
@@ -6018,9 +6122,9 @@ var slotGetPoolingNdDescriptor outSlot[struct {
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: poolingDesc has not been initialized. The value of nbDims is inconsistent with the dimensionality of poolingDesc and inputDesc.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetPoolingNdForwardOutputDim.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getPoolingNdForwardOutputDim(poolingDesc PoolingDescriptor, inputTensorDesc TensorDescriptor, nbDims int) ([]int32, error) {
 	if err := checkLibSym("cudnnGetPoolingNdForwardOutputDim"); err != nil {
 		return *new([]int32), err
@@ -6060,11 +6164,17 @@ var slotGetProperty outSlot[int32]
 
 // RNNDataConfig holds the settings [RNNDataDescriptor.Get] reports.
 type RNNDataConfig struct {
-	DataType       DataType
-	Layout         RNNDataLayout
-	MaxSeqLength   int32
-	BatchSize      int32
-	VectorSize     int32
+	// Pointer to the host memory location to store the datatype of the RNN data tensor.
+	DataType DataType
+	// Pointer to the host memory location to store the memory layout of the RNN data tensor.
+	Layout RNNDataLayout
+	// The maximum sequence length within this RNN data tensor, including the padding vectors.
+	MaxSeqLength int32
+	// The number of sequences within the mini-batch.
+	BatchSize int32
+	// The vector length (meaning, embedding size) of the input or output tensor at each time-step.
+	VectorSize int32
+	// Pointer to the host memory location to store the integer array describing the length (meaning, number of timesteps) of each sequence. This is allowed to be a NULL pointer if arrayLengthRequested is 0.
 	SeqLengthArray []int32
 }
 
@@ -6110,20 +6220,34 @@ var slotGetRNNDataDescriptor outSlot[struct {
 
 // RNNConfig holds the settings [RNNDescriptor.Get] reports.
 type RNNConfig struct {
-	Algo        RNNAlgo
-	CellMode    RNNMode
-	BiasMode    RNNBiasMode
-	DirMode     DirectionMode
-	InputMode   RNNInputMode
-	DataType    DataType
-	MathPrec    DataType
-	MathType    MathType
-	InputSize   int32
-	HiddenSize  int32
-	ProjSize    int32
-	NumLayers   int32
+	// Pointer to where RNN algorithm type should be stored.
+	Algo RNNAlgo
+	// Pointer to where RNN cell type should be saved.
+	CellMode RNNMode
+	// Pointer to where RNN bias mode [RNNBiasMode] should be saved.
+	BiasMode RNNBiasMode
+	// Pointer to where RNN unidirectional/bidirectional mode should be saved.
+	DirMode DirectionMode
+	// Pointer to where the mode of the first RNN layer should be saved.
+	InputMode RNNInputMode
+	// Pointer to where the data type of RNN weights/biases should be stored.
+	DataType DataType
+	// Pointer to where the math precision type should be stored.
+	MathPrec DataType
+	// Pointer to where the preferred option for Tensor Cores are saved.
+	MathType MathType
+	// Pointer to where the RNN input vector size is stored.
+	InputSize int32
+	// Pointer to where the size of the hidden state should be stored (the same value is used in every RNN layer).
+	HiddenSize int32
+	// Pointer to where the LSTM cell output size after the recurrent projection is stored.
+	ProjSize int32
+	// Pointer to where the number of RNN layers should be stored.
+	NumLayers int32
+	// Pointer to where the handle to a previously configured dropout descriptor should be stored.
 	DropoutDesc DropoutDescriptor
-	AuxFlags    uint32
+	// Pointer to miscellaneous RNN options (flags) that do not require passing additional numerical values to configure.
+	AuxFlags uint32
 }
 
 // getRNNDescriptor retrieves RNN network parameters that were configured by [RNNDescriptor.Set].
@@ -6280,10 +6404,15 @@ var slotGetRNNWeightSpaceSize outSlot[struct{ v0 uint }]
 
 // ReduceTensorConfig holds the settings [ReduceTensorDescriptor.Get] reports.
 type ReduceTensorConfig struct {
-	ReduceTensorOp          ReduceTensorOp
-	ReduceTensorCompType    DataType
-	ReduceTensorNanOpt      NanPropagation
-	ReduceTensorIndices     ReduceTensorIndices
+	// Enumerant to specify the reduced tensor operation.
+	ReduceTensorOp ReduceTensorOp
+	// Enumerant to specify the computation datatype of the reduction.
+	ReduceTensorCompType DataType
+	// Input. Enumerant to specify the Nan propagation mode.
+	ReduceTensorNanOpt NanPropagation
+	// Enumerant to specify the reduced tensor indices.
+	ReduceTensorIndices ReduceTensorIndices
+	// Enumerant to specify the reduced tensor indices type.
 	ReduceTensorIndicesType IndicesType
 }
 
@@ -6294,9 +6423,9 @@ type ReduceTensorConfig struct {
 // Errors:
 //   - [ErrBadParam]: reduceTensorDesc is NULL.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetReduceTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getReduceTensorDescriptor(reduceTensorDesc ReduceTensorDescriptor) (ReduceTensorConfig, error) {
 	if err := checkLibSym("cudnnGetReduceTensorDescriptor"); err != nil {
 		return ReduceTensorConfig{}, err
@@ -6331,9 +6460,9 @@ var slotGetReduceTensorDescriptor outSlot[struct {
 //
 // A nil error means the index space size is returned successfully.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetReductionIndicesSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getReductionIndicesSize(handle Handle, reduceTensorDesc ReduceTensorDescriptor, aDesc TensorDescriptor, cDesc TensorDescriptor) (int, error) {
 	if err := checkLibSym("cudnnGetReductionIndicesSize"); err != nil {
 		return 0, err
@@ -6356,9 +6485,9 @@ var slotGetReductionIndicesSize outSlot[struct{ v0 uint }]
 //
 // A nil error means the workspace size is returned successfully.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnGetReductionWorkspaceSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func getReductionWorkspaceSize(handle Handle, reduceTensorDesc ReduceTensorDescriptor, aDesc TensorDescriptor, cDesc TensorDescriptor) (int, error) {
 	if err := checkLibSym("cudnnGetReductionWorkspaceSize"); err != nil {
 		return 0, err
@@ -6391,9 +6520,9 @@ var slotGetReductionWorkspaceSize outSlot[struct{ v0 uint }]
 //   - [ErrBadParam]: An invalid input argument was found.
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetSeqDataDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getSeqDataDescriptor(seqDataDesc SeqDataDescriptor, nbDimsRequested int, seqLengthSizeRequested int, paddingFill unsafe.Pointer) (DataType, []int32, []SeqDataAxis, []int32, error) {
 	if err := checkLibSym("cudnnGetSeqDataDescriptor"); err != nil {
 		return *new(DataType), *new([]int32), *new([]SeqDataAxis), *new([]int32), err
@@ -6446,14 +6575,22 @@ var slotGetStream outSlot[driver.Stream]
 // Tensor4DConfig holds the settings [TensorDescriptor.Get4D] reports.
 type Tensor4DConfig struct {
 	DataType DataType
-	N        int32
-	C        int32
-	H        int32
-	W        int32
-	NStride  int32
-	CStride  int32
-	HStride  int32
-	WStride  int32
+	// Number of images.
+	N int32
+	// Number of feature maps per image.
+	C int32
+	// Height of each feature map.
+	H int32
+	// Width of each feature map.
+	W int32
+	// Stride between two consecutive images.
+	NStride int32
+	// Stride between two consecutive feature maps.
+	CStride int32
+	// Stride between two consecutive rows.
+	HStride int32
+	// Stride between two consecutive columns.
+	WStride int32
 }
 
 // getTensor4dDescriptor queries the parameters of the previously initialized Tensor4d descriptor object.
@@ -6552,11 +6689,16 @@ var slotGetTensorSizeInBytes outSlot[struct{ v0 uint }]
 
 // TensorTransformConfig holds the settings [TensorTransformDescriptor.Get] reports.
 type TensorTransformConfig struct {
+	// The transform format that will be returned.
 	DestFormat TensorFormat
+	// An array filled with the amount of padding to add before each dimension. The dimension of this padBeforeA[] parameter is equal to nbDimsRequested.
 	PadBeforeA []int32
-	PadAfterA  []int32
-	FoldA      []uint32
-	Direction  FoldingDirection
+	// An array filled with the amount of padding to add after each dimension. The dimension of this padBeforeA[] parameter is equal to nbDimsRequested.
+	PadAfterA []int32
+	// An array that was filled with the folding parameters for each spatial dimension. The dimension of this foldA[] array is nbDimsRequested-2.
+	FoldA []uint32
+	// The setting that selects folding or unfolding. For more information, refer to [FoldingDirection].
+	Direction FoldingDirection
 }
 
 // getTensorTransformDescriptor returns the values stored in a previously initialized tensor transform descriptor.
@@ -6571,9 +6713,9 @@ type TensorTransformConfig struct {
 // Errors:
 //   - [ErrBadParam]: If transformDesc is NULL or if nbDimsRequested is less than 3 or greater than CUDNN_DIM_MAX.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetTensorTransformDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func getTensorTransformDescriptor(transformDesc TensorTransformDescriptor, nbDimsRequested int) (TensorTransformConfig, error) {
 	if err := checkLibSym("cudnnGetTensorTransformDescriptor"); err != nil {
 		return TensorTransformConfig{}, err
@@ -6651,9 +6793,9 @@ func GraphVersionCheck() error {
 //   - [ErrExecutionFailed]: The CUDA kernel execution was unsuccessful.
 //   - [ErrNotSupported]: Any of srcDesc, filterDesc, convDesc has dataType of [DataINT8], CUDNN_DATA_INT8x4, [DataINT8], or CUDNN_DATA_INT8x4 convDesc has groupCount larger than 1.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnIm2Col.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func im2Col(handle Handle, xDesc TensorDescriptor, x driver.DevicePtr, wDesc FilterDescriptor, convDesc ConvolutionDescriptor, colBuffer driver.DevicePtr) error {
 	if err := checkLibSym("cudnnIm2Col"); err != nil {
 		return err
@@ -6677,9 +6819,9 @@ func im2Col(handle Handle, xDesc TensorDescriptor, x driver.DevicePtr, wDesc Fil
 //   - [ErrExecutionFailed]: Function failed to launch on the GPU.
 //   - [ErrNotSupported]: If the provided configuration is not 4D.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnInitTransformDest.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func initTransformDest(transformDesc TensorTransformDescriptor, srcDesc TensorDescriptor, destDesc TensorDescriptor) (int, error) {
 	if err := checkLibSym("cudnnInitTransformDest"); err != nil {
 		return 0, err
@@ -6761,9 +6903,9 @@ func lRNCrossChannelForward(handle Handle, normDesc LRNDescriptor, lrnMode LRNMo
 // Errors:
 //   - [ErrBadParam]: If any of the inputs is NULL, or if the type of [FusedOps] in the constPack descriptor is unsupported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMakeFusedOpsPlan.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func makeFusedOpsPlan(handle Handle, plan FusedOpsPlan, constPack FusedOpsConstParamPack) (int, error) {
 	if err := checkLibSym("cudnnMakeFusedOpsPlan"); err != nil {
 		return 0, err
@@ -6817,9 +6959,9 @@ var slotMakeFusedOpsPlan outSlot[struct{ v0 uint }]
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMultiHeadAttnBackwardData.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func multiHeadAttnBackwardData(handle Handle, attnDesc AttnDescriptor, loWinIdx *int32, hiWinIdx *int32, devSeqLengthsDQDO driver.DevicePtr, devSeqLengthsDKDV driver.DevicePtr, doDesc SeqDataDescriptor, dout driver.DevicePtr, dqDesc SeqDataDescriptor, dqueries driver.DevicePtr, queries driver.DevicePtr, dkDesc SeqDataDescriptor, dkeys driver.DevicePtr, keys driver.DevicePtr, dvDesc SeqDataDescriptor, dvalues driver.DevicePtr, values driver.DevicePtr, weightSizeInBytes int, weights driver.DevicePtr, workSpaceSizeInBytes int, workSpace driver.DevicePtr, reserveSpaceSizeInBytes int, reserveSpace driver.DevicePtr) error {
 	if err := checkLibSym("cudnnMultiHeadAttnBackwardData"); err != nil {
 		return err
@@ -6864,9 +7006,9 @@ func multiHeadAttnBackwardData(handle Handle, attnDesc AttnDescriptor, loWinIdx 
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMultiHeadAttnBackwardWeights.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func multiHeadAttnBackwardWeights(handle Handle, attnDesc AttnDescriptor, addGrad WgradMode, qDesc SeqDataDescriptor, queries driver.DevicePtr, kDesc SeqDataDescriptor, keys driver.DevicePtr, vDesc SeqDataDescriptor, values driver.DevicePtr, doDesc SeqDataDescriptor, dout driver.DevicePtr, weightSizeInBytes int, weights driver.DevicePtr, dweights driver.DevicePtr, workSpaceSizeInBytes int, workSpace driver.DevicePtr, reserveSpaceSizeInBytes int, reserveSpace driver.DevicePtr) error {
 	if err := checkLibSym("cudnnMultiHeadAttnBackwardWeights"); err != nil {
 		return err
@@ -6926,9 +7068,9 @@ func multiHeadAttnBackwardWeights(handle Handle, attnDesc AttnDescriptor, addGra
 //   - [ErrInternalError]: An inconsistent internal state was encountered.
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnMultiHeadAttnForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func multiHeadAttnForward(handle Handle, attnDesc AttnDescriptor, currIdx int32, loWinIdx *int32, hiWinIdx *int32, devSeqLengthsQO driver.DevicePtr, devSeqLengthsKV driver.DevicePtr, qDesc SeqDataDescriptor, queries driver.DevicePtr, residuals driver.DevicePtr, kDesc SeqDataDescriptor, keys driver.DevicePtr, vDesc SeqDataDescriptor, values driver.DevicePtr, oDesc SeqDataDescriptor, out driver.DevicePtr, weightSizeInBytes int, weights driver.DevicePtr, workSpaceSizeInBytes int, workSpace driver.DevicePtr, reserveSpaceSizeInBytes int, reserveSpace driver.DevicePtr) error {
 	if err := checkLibSym("cudnnMultiHeadAttnForward"); err != nil {
 		return err
@@ -6986,9 +7128,9 @@ func multiHeadAttnForward(handle Handle, attnDesc AttnDescriptor, currIdx int32,
 //   - [ErrBadParam]: At least one of the following conditions are met: Any of the pointers alphaDataDiff, betaDataDiff, alphaParamDiff, betaParamDiff, xData, dyData, dxData, normScaleData, dNormScaleData, and dNormBiasData is NULL. The number of xDesc, yDesc, or dxDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). dNormScaleBiasDesc dimensions not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of savedMean, savedInvVariance pointers is NULL. epsilon value is less than zero. Dimensions or data types mismatch for any pair of xDesc, dyDesc, dxDesc, dNormScaleBiasDesc, or normMeanVarDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnNormalizationBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func normalizationBackward(handle Handle, mode NormMode, normOps NormOps, algo NormAlgo, alphaDataDiff unsafe.Pointer, betaDataDiff unsafe.Pointer, alphaParamDiff unsafe.Pointer, betaParamDiff unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, dyDesc TensorDescriptor, dyData driver.DevicePtr, dzDesc TensorDescriptor, dzData driver.DevicePtr, dxDesc TensorDescriptor, dxData driver.DevicePtr, dNormScaleBiasDesc TensorDescriptor, normScaleData driver.DevicePtr, normBiasData driver.DevicePtr, dNormScaleData driver.DevicePtr, dNormBiasData driver.DevicePtr, epsilon float64, normMeanVarDesc TensorDescriptor, savedMean driver.DevicePtr, savedInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, workSpace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int, groupCnt int32) error {
 	if err := checkLibSym("cudnnNormalizationBackward"); err != nil {
 		return err
@@ -7033,9 +7175,9 @@ func normalizationBackward(handle Handle, mode NormMode, normOps NormOps, algo N
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, x, y, normScale, normBias, estimatedMean, and estimatedInvVariance is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the range of [4,5] (only 4D and 5D tensors are supported). normScaleBiasDesc and normMeanVarDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. epsilon value is less than zero. Dimensions or data types mismatch for xDesc and yDesc.
 //   - [ErrNotSupported]: A compute or data type other than what is supported was chosen, or an unknown algorithm type was chosen.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnNormalizationForwardInference.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func normalizationForwardInference(handle Handle, mode NormMode, normOps NormOps, algo NormAlgo, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, normScaleBiasDesc TensorDescriptor, normScale driver.DevicePtr, normBias driver.DevicePtr, normMeanVarDesc TensorDescriptor, estimatedMean driver.DevicePtr, estimatedVariance driver.DevicePtr, zDesc TensorDescriptor, z driver.DevicePtr, activationDesc ActivationDescriptor, yDesc TensorDescriptor, y driver.DevicePtr, epsilon float64, groupCnt int32) error {
 	if err := checkLibSym("cudnnNormalizationForwardInference"); err != nil {
 		return err
@@ -7088,9 +7230,9 @@ func normalizationForwardInference(handle Handle, mode NormMode, normOps NormOps
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the pointers alpha, beta, xData, yData, normScale, and normBias is NULL. The number of xDesc or yDesc tensor descriptor dimensions is not within the [4,5] range (only 4D and 5D tensors are supported). normScaleBiasDesc dimensions are not 1xCx1x1 for 4D and 1xCx1x1x1 for 5D for per-channel mode, and are not 1xCxHxW for 4D and 1xCxDxHxW for 5D for per-activation mode. Exactly one of resultSaveMean, resultSaveInvVariance pointers are NULL. Exactly one of resultRunningMean, resultRunningInvVariance pointers are NULL. epsilon value is less than zero. Dimensions or data types mismatch for xDesc or yDesc.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnNormalizationForwardTraining.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func normalizationForwardTraining(handle Handle, mode NormMode, normOps NormOps, algo NormAlgo, alpha unsafe.Pointer, beta unsafe.Pointer, xDesc TensorDescriptor, xData driver.DevicePtr, normScaleBiasDesc TensorDescriptor, normScale driver.DevicePtr, normBias driver.DevicePtr, exponentialAverageFactor float64, normMeanVarDesc TensorDescriptor, resultRunningMean driver.DevicePtr, resultRunningVariance driver.DevicePtr, epsilon float64, resultSaveMean driver.DevicePtr, resultSaveInvVariance driver.DevicePtr, activationDesc ActivationDescriptor, zDesc TensorDescriptor, zData driver.DevicePtr, yDesc TensorDescriptor, yData driver.DevicePtr, workspace driver.DevicePtr, workSpaceSizeInBytes int, reserveSpace driver.DevicePtr, reserveSpaceSizeInBytes int, groupCnt int32) error {
 	if err := checkLibSym("cudnnNormalizationForwardTraining"); err != nil {
 		return err
@@ -7138,9 +7280,9 @@ func normalizationForwardTraining(handle Handle, mode NormMode, normOps NormOps,
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples include: The dimensions of the bias tensor and the output tensor dimensions are above 5. opTensorCompType is not set as stated above.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnOpTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func opTensor(handle Handle, opTensorDesc OpTensorDescriptor, alpha1 unsafe.Pointer, aDesc TensorDescriptor, a driver.DevicePtr, alpha2 unsafe.Pointer, bDesc TensorDescriptor, b driver.DevicePtr, beta unsafe.Pointer, cDesc TensorDescriptor, c driver.DevicePtr) error {
 	if err := checkLibSym("cudnnOpTensor"); err != nil {
 		return err
@@ -7193,9 +7335,9 @@ func OpsVersionCheck() error {
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples includes: The wStride of input tensor or output tensor is not 1.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnPoolingBackward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func poolingBackward(handle Handle, poolingDesc PoolingDescriptor, alpha unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr, dyDesc TensorDescriptor, dy driver.DevicePtr, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, dxDesc TensorDescriptor, dx driver.DevicePtr) error {
 	if err := checkLibSym("cudnnPoolingBackward"); err != nil {
 		return err
@@ -7226,9 +7368,9 @@ func poolingBackward(handle Handle, poolingDesc PoolingDescriptor, alpha unsafe.
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnPoolingForward.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func poolingForward(handle Handle, poolingDesc PoolingDescriptor, alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	if err := checkLibSym("cudnnPoolingForward"); err != nil {
 		return err
@@ -7259,9 +7401,9 @@ func poolingForward(handle Handle, poolingDesc PoolingDescriptor, alpha unsafe.P
 //   - [ErrInternalError]: A stream blocking synchronization or a non-blocking stream query failed.
 //   - [ErrMappingError]: The device cannot access zero-copy memory to report kernel errors.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnQueryRuntimeError.
+//
+// Deprecated: Deprecated by NVIDIA.
 func queryRuntimeError(handle Handle, mode ErrQueryMode, tag *RuntimeTag) (Result, error) {
 	if err := checkLibSym("cudnnQueryRuntimeError"); err != nil {
 		return *new(Result), err
@@ -7507,9 +7649,9 @@ func rNNSetClip(rnnDesc RNNDescriptor, clipMode RNNClipMode, lclip float64, rcli
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Some examples include: The dimensions of the input tensor and the output tensor are above 8. reduceTensorCompType is not set as stated above.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnReduceTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func reduceTensor(handle Handle, reduceTensorDesc ReduceTensorDescriptor, indices driver.DevicePtr, indicesSizeInBytes int, workspace driver.DevicePtr, workspaceSizeInBytes int, alpha unsafe.Pointer, aDesc TensorDescriptor, A driver.DevicePtr, beta unsafe.Pointer, cDesc TensorDescriptor, C driver.DevicePtr) error {
 	if err := checkLibSym("cudnnReduceTensor"); err != nil {
 		return err
@@ -7542,9 +7684,9 @@ func reduceTensor(handle Handle, reduceTensorDesc ReduceTensorDescriptor, indice
 //   - [ErrExecutionFailed]: Either the reordering of the filter data or of the biasData failed.
 //   - [ErrNotSupported]: Filter descriptor data type is not CUDNN_DATA_INT8x32; the filter descriptor tensor is not in a vectorized layout ( [TensorNchwVectC]).
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnReorderFilterAndBias.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func reorderFilterAndBias(handle Handle, filterDesc FilterDescriptor, reorderType ReorderType, filterData driver.DevicePtr, reorderedFilterData driver.DevicePtr, reorderBias int32, biasData driver.DevicePtr, reorderedBiasData driver.DevicePtr) error {
 	if err := checkLibSym("cudnnReorderFilterAndBias"); err != nil {
 		return err
@@ -7591,9 +7733,9 @@ func restoreDropoutDescriptor(dropoutDesc DropoutDescriptor, handle Handle, drop
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnScaleTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func scaleTensor(handle Handle, yDesc TensorDescriptor, y driver.DevicePtr, alpha unsafe.Pointer) error {
 	if err := checkLibSym("cudnnScaleTensor"); err != nil {
 		return err
@@ -7611,9 +7753,9 @@ func scaleTensor(handle Handle, yDesc TensorDescriptor, y driver.DevicePtr, alph
 // Errors:
 //   - [ErrBadParam]: mode or reluNanOpt has an invalid enumerant value.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetActivationDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func setActivationDescriptor(activationDesc ActivationDescriptor, mode ActivationMode, reluNanOpt NanPropagation, coef float64) error {
 	if err := checkLibSym("cudnnSetActivationDescriptor"); err != nil {
 		return err
@@ -7631,9 +7773,9 @@ func setActivationDescriptor(activationDesc ActivationDescriptor, mode Activatio
 // Errors:
 //   - [ErrBadParam]: The activation descriptor is a NULL pointer.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetActivationDescriptorSwishBeta.
+//
+// Deprecated: Deprecated by NVIDIA.
 func setActivationDescriptorSwishBeta(activationDesc ActivationDescriptor, swishBeta float64) error {
 	if err := checkLibSym("cudnnSetActivationDescriptorSwishBeta"); err != nil {
 		return err
@@ -7706,9 +7848,9 @@ func setActivationDescriptorSwishBeta(activationDesc ActivationDescriptor, swish
 //   - [ErrBadParam]: An invalid input argument was encountered. Some examples include: post projection Q and K sizes were not equal dataType, computePrec, or mathType were invalid one or more of the following arguments were either negative or zero: nHeads, qSize, kSize, vSize, qoMaxSeqLength, kvMaxSeqLength, maxBatchSize, maxBeamSize one or more of the following arguments were negative: qProjSize, kProjSize, vProjSize, smScaler
 //   - [ErrNotSupported]: A requested option or a combination of input arguments is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetAttnDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setAttnDescriptor(attnDesc AttnDescriptor, attnMode uint32, nHeads int32, smScaler float64, dataType DataType, computePrec DataType, mathType MathType, attnDropoutDesc DropoutDescriptor, postDropoutDesc DropoutDescriptor, qSize int32, kSize int32, vSize int32, qProjSize int32, kProjSize int32, vProjSize int32, oProjSize int32, qoMaxSeqLength int32, kvMaxSeqLength int32, maxBatchSize int32, maxBeamSize int32) error {
 	if err := checkLibSym("cudnnSetAttnDescriptor"); err != nil {
 		return err
@@ -7729,9 +7871,9 @@ func setAttnDescriptor(attnDesc AttnDescriptor, attnMode uint32, nHeads int32, s
 // Errors:
 //   - [ErrBadParam]: At least one of the input parameters passed is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Set] instead.
-//
 // Wraps cudnnSetCTCLossDescriptorEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0. Use [CTCLossDescriptor.Set] instead. This function has been deprecated in cuDNN 9.0; use [CTCLossDescriptor.Set] instead.
 func setCTCLossDescriptorEx(ctcLossDesc CTCLossDescriptor, compType DataType, normMode LossNormalizationMode, gradMode NanPropagation) error {
 	if err := checkLibSym("cudnnSetCTCLossDescriptorEx"); err != nil {
 		return err
@@ -7790,9 +7932,9 @@ func SetCallback(mask uint32, udata uintptr, fptr uintptr) error {
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. One of the parameters pad_h, pad_w is strictly negative. One of the parameters u, v is negative or zero. One of the parameters dilation_h, dilation_w is negative or zero. The parameter mode has an invalid enumerant value.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolution2dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setConvolution2dDescriptor(convDesc ConvolutionDescriptor, padH int32, padW int32, u int32, v int32, dilationH int32, dilationW int32, mode ConvolutionMode, computeType DataType) error {
 	if err := checkLibSym("cudnnSetConvolution2dDescriptor"); err != nil {
 		return err
@@ -7809,9 +7951,9 @@ func setConvolution2dDescriptor(convDesc ConvolutionDescriptor, padH int32, padW
 // Errors:
 //   - [ErrBadParam]: An invalid convolution descriptor was provided.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionGroupCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setConvolutionGroupCount(convDesc ConvolutionDescriptor, groupCount int32) error {
 	if err := checkLibSym("cudnnSetConvolutionGroupCount"); err != nil {
 		return err
@@ -7828,9 +7970,9 @@ func setConvolutionGroupCount(convDesc ConvolutionDescriptor, groupCount int32) 
 // Errors:
 //   - [ErrBadParam]: Either an invalid convolution descriptor was provided or an invalid math type was specified.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionMathType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setConvolutionMathType(convDesc ConvolutionDescriptor, mathType MathType) error {
 	if err := checkLibSym("cudnnSetConvolutionMathType"); err != nil {
 		return err
@@ -7854,9 +7996,9 @@ func setConvolutionMathType(convDesc ConvolutionDescriptor, mathType MathType) e
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. The arrayLengthRequest is negative. The enumerant mode has an invalid value. The enumerant datatype has an invalid value. One of the elements of padA is strictly negative. One of the elements of strideA is negative or zero. One of the elements of dilationA is negative or zero.
 //   - [ErrNotSupported]: At least one of the following conditions are met: The arrayLengthRequest is greater than CUDNN_DIM_MAX.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setConvolutionNdDescriptor(convDesc ConvolutionDescriptor, padA []int32, filterStrideA []int32, dilationA []int32, mode ConvolutionMode, computeType DataType) error {
 	if err := checkLibSym("cudnnSetConvolutionNdDescriptor"); err != nil {
 		return err
@@ -7885,9 +8027,9 @@ func setConvolutionNdDescriptor(convDesc ConvolutionDescriptor, padA []int32, fi
 // Errors:
 //   - [ErrBadParam]: The reorder type supplied is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionReorderType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setConvolutionReorderType(convDesc ConvolutionDescriptor, reorderType ReorderType) error {
 	if err := checkLibSym("cudnnSetConvolutionReorderType"); err != nil {
 		return err
@@ -7940,9 +8082,9 @@ func setDropoutDescriptor(dropoutDesc DropoutDescriptor, handle Handle, dropout 
 // Errors:
 //   - [ErrBadParam]: At least one of the parameters k, c, h, w is negative or dataType or format has an invalid enumerant value.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFilter4dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setFilter4dDescriptor(filterDesc FilterDescriptor, dataType DataType, format TensorFormat, k int32, c int32, h int32, w int32) error {
 	if err := checkLibSym("cudnnSetFilter4dDescriptor"); err != nil {
 		return err
@@ -7964,9 +8106,9 @@ func setFilter4dDescriptor(filterDesc FilterDescriptor, dataType DataType, forma
 //   - [ErrBadParam]: At least one of the elements of the array filterDimA is negative or dataType or format has an invalid enumerant value.
 //   - [ErrNotSupported]: The parameter nbDims exceeds CUDNN_DIM_MAX.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFilterNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setFilterNdDescriptor(filterDesc FilterDescriptor, dataType DataType, format TensorFormat, filterDimA []int32) error {
 	if err := checkLibSym("cudnnSetFilterNdDescriptor"); err != nil {
 		return err
@@ -7990,9 +8132,9 @@ func setFilterNdDescriptor(filterDesc FilterDescriptor, dataType DataType, forma
 // Errors:
 //   - [ErrBadParam]: If constPack is NULL, or if paramLabel or the ops setting for constPack is invalid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFusedOpsConstParamPackAttribute.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setFusedOpsConstParamPackAttribute(constPack FusedOpsConstParamPack, paramLabel FusedOpsConstParamLabel, param unsafe.Pointer) error {
 	if err := checkLibSym("cudnnSetFusedOpsConstParamPackAttribute"); err != nil {
 		return err
@@ -8013,9 +8155,9 @@ func setFusedOpsConstParamPackAttribute(constPack FusedOpsConstParamPack, paramL
 // Errors:
 //   - [ErrBadParam]: If varPack is NULL or if paramLabel is set to an unsupported value.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetFusedOpsVariantParamPackAttribute.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setFusedOpsVariantParamPackAttribute(varPack FusedOpsVariantParamPack, paramLabel FusedOpsVariantParamLabel, ptr uintptr) error {
 	if err := checkLibSym("cudnnSetFusedOpsVariantParamPackAttribute"); err != nil {
 		return err
@@ -8052,9 +8194,9 @@ func setLRNDescriptor(normDesc LRNDescriptor, lrnN uint32, lrnAlpha float64, lrn
 // Errors:
 //   - [ErrBadParam]: At least one of the input parameters passed is invalid.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetOpTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func setOpTensorDescriptor(opTensorDesc OpTensorDescriptor, opTensorOp OpTensorOp, opTensorCompType DataType, opTensorNanOpt NanPropagation) error {
 	if err := checkLibSym("cudnnSetOpTensorDescriptor"); err != nil {
 		return err
@@ -8077,9 +8219,9 @@ func setOpTensorDescriptor(opTensorDesc OpTensorDescriptor, opTensorOp OpTensorO
 // Errors:
 //   - [ErrBadParam]: At least one of the parameters windowHeight, windowWidth, verticalStride, horizontalStride is negative or mode or maxpoolingNanOpt has an invalid enumerate value.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetPooling2dDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func setPooling2dDescriptor(poolingDesc PoolingDescriptor, mode PoolingMode, maxpoolingNanOpt NanPropagation, windowHeight int32, windowWidth int32, verticalPadding int32, horizontalPadding int32, verticalStride int32, horizontalStride int32) error {
 	if err := checkLibSym("cudnnSetPooling2dDescriptor"); err != nil {
 		return err
@@ -8100,9 +8242,9 @@ func setPooling2dDescriptor(poolingDesc PoolingDescriptor, mode PoolingMode, max
 //   - [ErrBadParam]: Either nbDims, or at least one of the elements of the arrays windowDimA or strideA is negative, or mode or maxpoolingNanOpt has an invalid enumerate value.
 //   - [ErrNotSupported]: If ( nbDims > CUDNN_DIM_MAX-2).
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetPoolingNdDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func setPoolingNdDescriptor(poolingDesc PoolingDescriptor, mode PoolingMode, maxpoolingNanOpt NanPropagation, windowDimA []int32, paddingA []int32, strideA []int32) error {
 	if err := checkLibSym("cudnnSetPoolingNdDescriptor"); err != nil {
 		return err
@@ -8193,9 +8335,9 @@ func setRNNDescriptor(rnnDesc RNNDescriptor, algo RNNAlgo, cellMode RNNMode, bia
 // Errors:
 //   - [ErrBadParam]: reduceTensorDesc is NULL ( reduceTensorOp, reduceTensorCompType, reduceTensorNanOpt, reduceTensorIndices or reduceTensorIndicesType has an invalid enumerant value).
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cudnnSetReduceTensorDescriptor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func setReduceTensorDescriptor(reduceTensorDesc ReduceTensorDescriptor, reduceTensorOp ReduceTensorOp, reduceTensorCompType DataType, reduceTensorNanOpt NanPropagation, reduceTensorIndices ReduceTensorIndices, reduceTensorIndicesType IndicesType) error {
 	if err := checkLibSym("cudnnSetReduceTensorDescriptor"); err != nil {
 		return err
@@ -8238,9 +8380,9 @@ func setReduceTensorDescriptor(reduceTensorDesc ReduceTensorDescriptor, reduceTe
 //   - [ErrBadParam]: An invalid input argument was found. Some examples include: seqDataDesc=NULL dateType was not a valid type of [DataType] nbDims was negative or zero seqLengthArraySize did not match the expected length some elements of seqLengthArray[] were invalid
 //   - [ErrNotSupported]: An unsupported input argument was encountered. Some examples include: nbDims is not equal to 4 paddingFill is not NULL
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetSeqDataDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setSeqDataDescriptor(seqDataDesc SeqDataDescriptor, dataType DataType, dimA []int32, axes []SeqDataAxis, seqLengthArray []int32, paddingFill unsafe.Pointer) error {
 	if err := checkLibSym("cudnnSetSeqDataDescriptor"); err != nil {
 		return err
@@ -8442,9 +8584,9 @@ func setTensorNdDescriptorEx(tensorDesc TensorDescriptor, format TensorFormat, d
 //   - [ErrBadParam]: The parameter transformDesc is NULL, or if direction is invalid, or nbDims is <= 2.
 //   - [ErrNotSupported]: If the dimension size requested is larger than maximum dimension size supported (meaning, one of the nbDims is larger than CUDNN_DIM_MAX), or if destFromat is something other than NCHW or NHWC.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetTensorTransformDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func setTensorTransformDescriptor(transformDesc TensorTransformDescriptor, nbDims uint32, destFormat TensorFormat, padBeforeA *int32, padAfterA *int32, foldA *uint32, direction FoldingDirection) error {
 	if err := checkLibSym("cudnnSetTensorTransformDescriptor"); err != nil {
 		return err
@@ -8638,9 +8780,9 @@ func spatialTfSamplerForward(handle Handle, stDesc SpatialTransformerDescriptor,
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration. Also, in the folding and padding paths, any value other than A=1 and B=0 will result in a [ErrNotSupported].
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnTransformFilter.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func transformFilter(handle Handle, transDesc TensorTransformDescriptor, alpha unsafe.Pointer, srcDesc FilterDescriptor, srcData driver.DevicePtr, beta unsafe.Pointer, destDesc FilterDescriptor, destData driver.DevicePtr) error {
 	if err := checkLibSym("cudnnTransformFilter"); err != nil {
 		return err
@@ -8667,9 +8809,9 @@ func transformFilter(handle Handle, transDesc TensorTransformDescriptor, alpha u
 //   - [ErrExecutionFailed]: The function failed to launch on the GPU.
 //   - [ErrNotSupported]: The function does not support the provided configuration.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnTransformTensor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func transformTensor(handle Handle, alpha unsafe.Pointer, xDesc TensorDescriptor, x driver.DevicePtr, beta unsafe.Pointer, yDesc TensorDescriptor, y driver.DevicePtr) error {
 	if err := checkLibSym("cudnnTransformTensor"); err != nil {
 		return err
@@ -8700,9 +8842,9 @@ func transformTensor(handle Handle, alpha unsafe.Pointer, xDesc TensorDescriptor
 //   - [ErrExecutionFailed]: Function failed to launch on the GPU.
 //   - [ErrNotSupported]: Function does not support the provided configuration. Also, in the folding and padding paths, any value other than A=1 and B=0 will result in a [ErrNotSupported].
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnTransformTensorEx.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func transformTensorEx(handle Handle, transDesc TensorTransformDescriptor, alpha unsafe.Pointer, srcDesc TensorDescriptor, srcData driver.DevicePtr, beta unsafe.Pointer, destDesc TensorDescriptor, destData driver.DevicePtr) error {
 	if err := checkLibSym("cudnnTransformTensorEx"); err != nil {
 		return err

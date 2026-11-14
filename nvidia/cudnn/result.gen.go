@@ -64,17 +64,23 @@ const (
 	ErrExecutionFailedCublas                  Result = 5002
 	ErrExecutionFailedCudart                  Result = 5003
 	ErrExecutionFailedCurand                  Result = 5004
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	ErrAllocFailed Result = ErrInternalErrorHostAllocationFailed
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	ErrInvalidValue Result = 2001
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	ErrArchMismatch Result = ErrNotSupportedArchMismatch
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	ErrMappingError Result = ErrInternalErrorTextureCreationFailed
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	ErrRuntimePrerequisiteMissing Result = ErrNotSupportedRuntimePrerequisiteMissing
-	// Deprecated: This constant is deprecated.
+	//
+	// Deprecated: Deprecated by NVIDIA.
 	ErrVersionMismatch Result = ErrSublibraryVersionMismatch
 )
 

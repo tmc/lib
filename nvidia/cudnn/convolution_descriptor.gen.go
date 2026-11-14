@@ -6,13 +6,13 @@ package cudnn
 //
 // This function destroys a previously created convolution descriptor object.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // If c is zero, Close returns nil. Otherwise Close sets c to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // c is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cudnnDestroyConvolutionDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c *ConvolutionDescriptor) Close() error {
 	if *c == 0 {
 		return nil
@@ -26,7 +26,7 @@ func (c *ConvolutionDescriptor) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [ConvolutionDescriptor.Close] instead.
 func (c ConvolutionDescriptor) Destroy() error { return (&c).Close() }
 
 // ForwardOutputDim2D returns the dimensions of the resulting 4D tensor of a 2D convolution, given the convolution descriptor, the input tensor descriptor and the filter descriptor.
@@ -40,9 +40,9 @@ func (c ConvolutionDescriptor) Destroy() error { return (&c).Close() }
 // Errors:
 //   - [ErrBadParam]: One or more of the descriptors has not been created correctly or there is a mismatch between the feature maps of inputTensorDesc and filterDesc.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolution2dForwardOutputDim.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) ForwardOutputDim2D(inputTensorDesc TensorDescriptor, filterDesc FilterDescriptor) (int32, int32, int32, int32, error) {
 	return getConvolution2dForwardOutputDim(c, inputTensorDesc, filterDesc)
 }
@@ -62,9 +62,9 @@ func (c ConvolutionDescriptor) ForwardOutputDim2D(inputTensorDesc TensorDescript
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: One of the parameters convDesc, inputTensorDesc, and filterDesc is NIL. The dimension of the filter descriptor filterDesc is different from the dimension of input tensor descriptor inputTensorDesc. The dimension of the convolution descriptor is different from the dimension of input tensor descriptor inputTensorDesc-2. The features map of the filter descriptor filterDesc is different from the one of input tensor descriptor inputTensorDesc. The size of the dilated filter filterDesc is larger than the padded sizes of the input tensor. The dimension nbDims of the output array is negative or greater than the dimension of input tensor descriptor inputTensorDesc.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionNdForwardOutputDim.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) ForwardOutputDims(inputTensorDesc TensorDescriptor, filterDesc FilterDescriptor, nbDims int) ([]int32, error) {
 	return getConvolutionNdForwardOutputDim(c, inputTensorDesc, filterDesc, nbDims)
 }
@@ -79,9 +79,9 @@ func (c ConvolutionDescriptor) ForwardOutputDims(inputTensorDesc TensorDescripto
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. The arrayLengthRequest is negative.
 //   - [ErrNotSupported]: The arrayLengthRequested is greater than CUDNN_DIM_MAX-2.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) Get(arrayLengthRequested int) (ConvolutionConfig, error) {
 	return getConvolutionNdDescriptor(c, arrayLengthRequested)
 }
@@ -93,9 +93,9 @@ func (c ConvolutionDescriptor) Get(arrayLengthRequested int) (ConvolutionConfig,
 // Errors:
 //   - [ErrBadParam]: The parameter convDesc is NIL.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolution2dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) Get2D() (Convolution2DConfig, error) {
 	return getConvolution2dDescriptor(c)
 }
@@ -109,9 +109,9 @@ func (c ConvolutionDescriptor) Get2D() (Convolution2DConfig, error) {
 // Errors:
 //   - [ErrBadParam]: An invalid convolution descriptor was provided.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionGroupCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) GroupCount() (int32, error) {
 	return getConvolutionGroupCount(c)
 }
@@ -125,9 +125,9 @@ func (c ConvolutionDescriptor) GroupCount() (int32, error) {
 // Errors:
 //   - [ErrBadParam]: An invalid convolution descriptor was provided.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionMathType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) MathType() (MathType, error) {
 	return getConvolutionMathType(c)
 }
@@ -141,9 +141,9 @@ func (c ConvolutionDescriptor) MathType() (MathType, error) {
 // Errors:
 //   - [ErrBadParam]: One of the inputs to this function is not valid.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnGetConvolutionReorderType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) ReorderType() (ReorderType, error) {
 	return getConvolutionReorderType(c)
 }
@@ -163,9 +163,9 @@ func (c ConvolutionDescriptor) ReorderType() (ReorderType, error) {
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. The arrayLengthRequest is negative. The enumerant mode has an invalid value. The enumerant datatype has an invalid value. One of the elements of padA is strictly negative. One of the elements of strideA is negative or zero. One of the elements of dilationA is negative or zero.
 //   - [ErrNotSupported]: At least one of the following conditions are met: The arrayLengthRequest is greater than CUDNN_DIM_MAX.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionNdDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) Set(padA []int32, filterStrideA []int32, dilationA []int32, mode ConvolutionMode, computeType DataType) error {
 	return setConvolutionNdDescriptor(c, padA, filterStrideA, dilationA, mode, computeType)
 }
@@ -186,9 +186,9 @@ func (c ConvolutionDescriptor) Set(padA []int32, filterStrideA []int32, dilation
 // Errors:
 //   - [ErrBadParam]: At least one of the following conditions are met: The descriptor convDesc is NIL. One of the parameters pad_h, pad_w is strictly negative. One of the parameters u, v is negative or zero. One of the parameters dilation_h, dilation_w is negative or zero. The parameter mode has an invalid enumerant value.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolution2dDescriptor.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) Set2D(padH int32, padW int32, u int32, v int32, dilationH int32, dilationW int32, mode ConvolutionMode, computeType DataType) error {
 	return setConvolution2dDescriptor(c, padH, padW, u, v, dilationH, dilationW, mode, computeType)
 }
@@ -202,9 +202,9 @@ func (c ConvolutionDescriptor) Set2D(padH int32, padW int32, u int32, v int32, d
 // Errors:
 //   - [ErrBadParam]: An invalid convolution descriptor was provided.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionGroupCount.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) SetGroupCount(groupCount int32) error {
 	return setConvolutionGroupCount(c, groupCount)
 }
@@ -218,9 +218,9 @@ func (c ConvolutionDescriptor) SetGroupCount(groupCount int32) error {
 // Errors:
 //   - [ErrBadParam]: Either an invalid convolution descriptor was provided or an invalid math type was specified.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionMathType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) SetMathType(mathType MathType) error {
 	return setConvolutionMathType(c, mathType)
 }
@@ -236,9 +236,9 @@ func (c ConvolutionDescriptor) SetMathType(mathType MathType) error {
 // Errors:
 //   - [ErrBadParam]: The reorder type supplied is not supported.
 //
-// Deprecated: This function has been deprecated in cuDNN 9.0.
-//
 // Wraps cudnnSetConvolutionReorderType.
+//
+// Deprecated: Deprecated in cuDNN 9.0.
 func (c ConvolutionDescriptor) SetReorderType(reorderType ReorderType) error {
 	return setConvolutionReorderType(c, reorderType)
 }

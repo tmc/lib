@@ -673,6 +673,7 @@ func registerFuncs() {
 	symwrite = registerSym("cuFileWrite")
 	symwriteAsync = registerSym("cuFileWriteAsync")
 	symwritev = registerSym("cuFileWritev")
+	initStatsVersion()
 }
 
 // clearFuncs unbinds all function pointers.
@@ -726,6 +727,7 @@ func clearFuncs() {
 	symwrite = 0
 	symwriteAsync = 0
 	symwritev = 0
+	resetStatsVersion()
 }
 
 // HasBatchIOCancel reports whether cuFileBatchIOCancel resolved in the loaded library.

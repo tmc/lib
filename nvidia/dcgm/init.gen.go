@@ -625,11 +625,22 @@ func registerFuncs() {
 	register(&fnDcgmFieldsGetEntityGroupString, "DcgmFieldsGetEntityGroupString")
 	symDcgmFieldsInit = registerSym("DcgmFieldsInit")
 	symDcgmFieldsTerm = registerSym("DcgmFieldsTerm")
+	symActionValidate = registerSym("dcgmActionValidate_v2")
+	symAttachDriver = registerSym("dcgmAttachDriver")
+	symConfigEnforce = registerSym("dcgmConfigEnforce")
+	symConfigGet = registerSym("dcgmConfigGet")
+	symConfigSet = registerSym("dcgmConfigSet")
+	symConfigSetWorkloadPowerProfile = registerSym("dcgmConfigSetWorkloadPowerProfile")
 	symConnectV2 = registerSym("dcgmConnect_v2")
 	symConnectV3 = registerSym("dcgmConnect_v3")
+	symDetachDriver = registerSym("dcgmDetachDriver")
+	symDiagSendHeartbeat = registerSym("dcgmDiagSendHeartbeat")
 	symDisconnect = registerSym("dcgmDisconnect")
 	symEntitiesGetLatestValues = registerSym("dcgmEntitiesGetLatestValues")
 	symEntityGetLatestValues = registerSym("dcgmEntityGetLatestValues")
+	symErrorGetCategoryByCode = registerSym("dcgmErrorGetCategoryByCode")
+	register(&fnErrorGetFormatMsgByCode, "dcgmErrorGetFormatMsgByCode")
+	symErrorGetPriorityByCode = registerSym("dcgmErrorGetPriorityByCode")
 	symFieldGroupCreate = registerSym("dcgmFieldGroupCreate")
 	symFieldGroupDestroy = registerSym("dcgmFieldGroupDestroy")
 	symFieldGroupGetAll = registerSym("dcgmFieldGroupGetAll")
@@ -647,8 +658,11 @@ func registerFuncs() {
 	symGetGpuStatus = registerSym("dcgmGetGpuStatus")
 	symGetGroupTopology = registerSym("dcgmGetGroupTopology")
 	symGetLatestValuesForFields = registerSym("dcgmGetLatestValuesForFields")
+	symGetLatestValues = registerSym("dcgmGetLatestValues_v2")
 	symGetNvLinkLinkStatus = registerSym("dcgmGetNvLinkLinkStatus")
 	symGetNvLinkP2PStatus = registerSym("dcgmGetNvLinkP2PStatus")
+	symGetPidInfo = registerSym("dcgmGetPidInfo")
+	symGetValuesSince = registerSym("dcgmGetValuesSince_v2")
 	symGroupAddDevice = registerSym("dcgmGroupAddDevice")
 	symGroupAddEntity = registerSym("dcgmGroupAddEntity")
 	symGroupCreate = registerSym("dcgmGroupCreate")
@@ -659,21 +673,43 @@ func registerFuncs() {
 	symGroupRemoveEntity = registerSym("dcgmGroupRemoveEntity")
 	symHealthCheck = registerSym("dcgmHealthCheck")
 	symHealthGet = registerSym("dcgmHealthGet")
+	symHealthSet = registerSym("dcgmHealthSet_v2")
 	symHostengineEnvironmentVariableInfo = registerSym("dcgmHostengineEnvironmentVariableInfo")
 	symHostengineIsHealthy = registerSym("dcgmHostengineIsHealthy")
+	symHostengineSetLoggingSeverity = registerSym("dcgmHostengineSetLoggingSeverity")
 	symHostengineVersionInfo = registerSym("dcgmHostengineVersionInfo")
 	symInit = registerSym("dcgmInit")
 	symIntrospectGetHostengineCpuUtilization = registerSym("dcgmIntrospectGetHostengineCpuUtilization")
 	symIntrospectGetHostengineMemoryUsage = registerSym("dcgmIntrospectGetHostengineMemoryUsage")
+	symJobGetStats = registerSym("dcgmJobGetStats")
+	symJobRemove = registerSym("dcgmJobRemove")
+	symJobRemoveAll = registerSym("dcgmJobRemoveAll")
+	symJobStartStats = registerSym("dcgmJobStartStats")
+	symJobStopStats = registerSym("dcgmJobStopStats")
+	symModuleDenylist = registerSym("dcgmModuleDenylist")
 	symModuleGetStatuses = registerSym("dcgmModuleGetStatuses")
 	symModuleIdToName = registerSym("dcgmModuleIdToName")
+	symPolicyCreate = registerSym("dcgmPolicyCreate")
+	symPolicyDelete = registerSym("dcgmPolicyDelete")
+	symPolicyDisable = registerSym("dcgmPolicyDisable")
+	symPolicyEnable = registerSym("dcgmPolicyEnable")
 	symPolicyGet = registerSym("dcgmPolicyGet")
+	symPolicyGetAll = registerSym("dcgmPolicyGetAll")
+	symPolicyGetOne = registerSym("dcgmPolicyGetOne")
+	symPolicyGetViolations = registerSym("dcgmPolicyGetViolations")
+	symPolicyImport = registerSym("dcgmPolicyImport")
+	symPolicyModify = registerSym("dcgmPolicyModify")
 	symPolicyRegisterV2 = registerSym("dcgmPolicyRegister_v2")
 	symPolicySet = registerSym("dcgmPolicySet")
 	symPolicyTrigger = registerSym("dcgmPolicyTrigger")
 	symPolicyUnregister = registerSym("dcgmPolicyUnregister")
 	symPowerProfileIdToName = registerSym("dcgmPowerProfileIdToName")
 	symProfGetSupportedMetricGroups = registerSym("dcgmProfGetSupportedMetricGroups")
+	symProfPause = registerSym("dcgmProfPause")
+	symProfResume = registerSym("dcgmProfResume")
+	symRunDiagnostic = registerSym("dcgmRunDiagnostic")
+	symRunMnDiagnostic = registerSym("dcgmRunMnDiagnostic")
+	symSelectGpusByTopology = registerSym("dcgmSelectGpusByTopology")
 	symShutdown = registerSym("dcgmShutdown")
 	symStartEmbeddedV2 = registerSym("dcgmStartEmbedded_v2")
 	symStatusClear = registerSym("dcgmStatusClear")
@@ -681,11 +717,15 @@ func registerFuncs() {
 	symStatusDestroy = registerSym("dcgmStatusDestroy")
 	symStatusGetCount = registerSym("dcgmStatusGetCount")
 	symStatusPopError = registerSym("dcgmStatusPopError")
+	symStopDiagnostic = registerSym("dcgmStopDiagnostic")
 	symStopEmbedded = registerSym("dcgmStopEmbedded")
+	symStopMnDiagnostic = registerSym("dcgmStopMnDiagnostic")
 	symUnwatchFields = registerSym("dcgmUnwatchFields")
 	symUpdateAllFields = registerSym("dcgmUpdateAllFields")
 	symVersionInfo = registerSym("dcgmVersionInfo")
 	symWatchFields = registerSym("dcgmWatchFields")
+	symWatchJobFields = registerSym("dcgmWatchJobFields")
+	symWatchPidFields = registerSym("dcgmWatchPidFields")
 }
 
 // clearFuncs unbinds all function pointers.
@@ -696,11 +736,22 @@ func clearFuncs() {
 	fnDcgmFieldsGetEntityGroupString = nil
 	symDcgmFieldsInit = 0
 	symDcgmFieldsTerm = 0
+	symActionValidate = 0
+	symAttachDriver = 0
+	symConfigEnforce = 0
+	symConfigGet = 0
+	symConfigSet = 0
+	symConfigSetWorkloadPowerProfile = 0
 	symConnectV2 = 0
 	symConnectV3 = 0
+	symDetachDriver = 0
+	symDiagSendHeartbeat = 0
 	symDisconnect = 0
 	symEntitiesGetLatestValues = 0
 	symEntityGetLatestValues = 0
+	symErrorGetCategoryByCode = 0
+	fnErrorGetFormatMsgByCode = nil
+	symErrorGetPriorityByCode = 0
 	symFieldGroupCreate = 0
 	symFieldGroupDestroy = 0
 	symFieldGroupGetAll = 0
@@ -718,8 +769,11 @@ func clearFuncs() {
 	symGetGpuStatus = 0
 	symGetGroupTopology = 0
 	symGetLatestValuesForFields = 0
+	symGetLatestValues = 0
 	symGetNvLinkLinkStatus = 0
 	symGetNvLinkP2PStatus = 0
+	symGetPidInfo = 0
+	symGetValuesSince = 0
 	symGroupAddDevice = 0
 	symGroupAddEntity = 0
 	symGroupCreate = 0
@@ -730,21 +784,43 @@ func clearFuncs() {
 	symGroupRemoveEntity = 0
 	symHealthCheck = 0
 	symHealthGet = 0
+	symHealthSet = 0
 	symHostengineEnvironmentVariableInfo = 0
 	symHostengineIsHealthy = 0
+	symHostengineSetLoggingSeverity = 0
 	symHostengineVersionInfo = 0
 	symInit = 0
 	symIntrospectGetHostengineCpuUtilization = 0
 	symIntrospectGetHostengineMemoryUsage = 0
+	symJobGetStats = 0
+	symJobRemove = 0
+	symJobRemoveAll = 0
+	symJobStartStats = 0
+	symJobStopStats = 0
+	symModuleDenylist = 0
 	symModuleGetStatuses = 0
 	symModuleIdToName = 0
+	symPolicyCreate = 0
+	symPolicyDelete = 0
+	symPolicyDisable = 0
+	symPolicyEnable = 0
 	symPolicyGet = 0
+	symPolicyGetAll = 0
+	symPolicyGetOne = 0
+	symPolicyGetViolations = 0
+	symPolicyImport = 0
+	symPolicyModify = 0
 	symPolicyRegisterV2 = 0
 	symPolicySet = 0
 	symPolicyTrigger = 0
 	symPolicyUnregister = 0
 	symPowerProfileIdToName = 0
 	symProfGetSupportedMetricGroups = 0
+	symProfPause = 0
+	symProfResume = 0
+	symRunDiagnostic = 0
+	symRunMnDiagnostic = 0
+	symSelectGpusByTopology = 0
 	symShutdown = 0
 	symStartEmbeddedV2 = 0
 	symStatusClear = 0
@@ -752,11 +828,15 @@ func clearFuncs() {
 	symStatusDestroy = 0
 	symStatusGetCount = 0
 	symStatusPopError = 0
+	symStopDiagnostic = 0
 	symStopEmbedded = 0
+	symStopMnDiagnostic = 0
 	symUnwatchFields = 0
 	symUpdateAllFields = 0
 	symVersionInfo = 0
 	symWatchFields = 0
+	symWatchJobFields = 0
+	symWatchPidFields = 0
 }
 
 // HasErrorString reports whether errorString resolved in the loaded library.
@@ -789,6 +869,36 @@ func HasDcgmFieldsTerm() bool {
 	return Has("DcgmFieldsTerm")
 }
 
+// HasActionValidate reports whether dcgmActionValidate_v2 resolved in the loaded library.
+func HasActionValidate() bool {
+	return Has("dcgmActionValidate_v2")
+}
+
+// HasAttachDriver reports whether dcgmAttachDriver resolved in the loaded library.
+func HasAttachDriver() bool {
+	return Has("dcgmAttachDriver")
+}
+
+// HasConfigEnforce reports whether dcgmConfigEnforce resolved in the loaded library.
+func HasConfigEnforce() bool {
+	return Has("dcgmConfigEnforce")
+}
+
+// HasConfigGet reports whether dcgmConfigGet resolved in the loaded library.
+func HasConfigGet() bool {
+	return Has("dcgmConfigGet")
+}
+
+// HasConfigSet reports whether dcgmConfigSet resolved in the loaded library.
+func HasConfigSet() bool {
+	return Has("dcgmConfigSet")
+}
+
+// HasConfigSetWorkloadPowerProfile reports whether dcgmConfigSetWorkloadPowerProfile resolved in the loaded library.
+func HasConfigSetWorkloadPowerProfile() bool {
+	return Has("dcgmConfigSetWorkloadPowerProfile")
+}
+
 // HasConnectV2 reports whether dcgmConnect_v2 resolved in the loaded library.
 func HasConnectV2() bool {
 	return Has("dcgmConnect_v2")
@@ -797,6 +907,16 @@ func HasConnectV2() bool {
 // HasConnectV3 reports whether dcgmConnect_v3 resolved in the loaded library.
 func HasConnectV3() bool {
 	return Has("dcgmConnect_v3")
+}
+
+// HasDetachDriver reports whether dcgmDetachDriver resolved in the loaded library.
+func HasDetachDriver() bool {
+	return Has("dcgmDetachDriver")
+}
+
+// HasDiagSendHeartbeat reports whether dcgmDiagSendHeartbeat resolved in the loaded library.
+func HasDiagSendHeartbeat() bool {
+	return Has("dcgmDiagSendHeartbeat")
 }
 
 // HasDisconnect reports whether dcgmDisconnect resolved in the loaded library.
@@ -812,6 +932,21 @@ func HasEntitiesGetLatestValues() bool {
 // HasEntityGetLatestValues reports whether dcgmEntityGetLatestValues resolved in the loaded library.
 func HasEntityGetLatestValues() bool {
 	return Has("dcgmEntityGetLatestValues")
+}
+
+// HasErrorGetCategoryByCode reports whether dcgmErrorGetCategoryByCode resolved in the loaded library.
+func HasErrorGetCategoryByCode() bool {
+	return Has("dcgmErrorGetCategoryByCode")
+}
+
+// HasErrorGetFormatMsgByCode reports whether dcgmErrorGetFormatMsgByCode resolved in the loaded library.
+func HasErrorGetFormatMsgByCode() bool {
+	return Has("dcgmErrorGetFormatMsgByCode")
+}
+
+// HasErrorGetPriorityByCode reports whether dcgmErrorGetPriorityByCode resolved in the loaded library.
+func HasErrorGetPriorityByCode() bool {
+	return Has("dcgmErrorGetPriorityByCode")
 }
 
 // HasFieldGroupCreate reports whether dcgmFieldGroupCreate resolved in the loaded library.
@@ -899,6 +1034,11 @@ func HasGetLatestValuesForFields() bool {
 	return Has("dcgmGetLatestValuesForFields")
 }
 
+// HasGetLatestValues reports whether dcgmGetLatestValues_v2 resolved in the loaded library.
+func HasGetLatestValues() bool {
+	return Has("dcgmGetLatestValues_v2")
+}
+
 // HasGetNvLinkLinkStatus reports whether dcgmGetNvLinkLinkStatus resolved in the loaded library.
 func HasGetNvLinkLinkStatus() bool {
 	return Has("dcgmGetNvLinkLinkStatus")
@@ -907,6 +1047,16 @@ func HasGetNvLinkLinkStatus() bool {
 // HasGetNvLinkP2PStatus reports whether dcgmGetNvLinkP2PStatus resolved in the loaded library.
 func HasGetNvLinkP2PStatus() bool {
 	return Has("dcgmGetNvLinkP2PStatus")
+}
+
+// HasGetPidInfo reports whether dcgmGetPidInfo resolved in the loaded library.
+func HasGetPidInfo() bool {
+	return Has("dcgmGetPidInfo")
+}
+
+// HasGetValuesSince reports whether dcgmGetValuesSince_v2 resolved in the loaded library.
+func HasGetValuesSince() bool {
+	return Has("dcgmGetValuesSince_v2")
 }
 
 // HasGroupAddDevice reports whether dcgmGroupAddDevice resolved in the loaded library.
@@ -959,6 +1109,11 @@ func HasHealthGet() bool {
 	return Has("dcgmHealthGet")
 }
 
+// HasHealthSet reports whether dcgmHealthSet_v2 resolved in the loaded library.
+func HasHealthSet() bool {
+	return Has("dcgmHealthSet_v2")
+}
+
 // HasHostengineEnvironmentVariableInfo reports whether dcgmHostengineEnvironmentVariableInfo resolved in the loaded library.
 func HasHostengineEnvironmentVariableInfo() bool {
 	return Has("dcgmHostengineEnvironmentVariableInfo")
@@ -967,6 +1122,11 @@ func HasHostengineEnvironmentVariableInfo() bool {
 // HasHostengineIsHealthy reports whether dcgmHostengineIsHealthy resolved in the loaded library.
 func HasHostengineIsHealthy() bool {
 	return Has("dcgmHostengineIsHealthy")
+}
+
+// HasHostengineSetLoggingSeverity reports whether dcgmHostengineSetLoggingSeverity resolved in the loaded library.
+func HasHostengineSetLoggingSeverity() bool {
+	return Has("dcgmHostengineSetLoggingSeverity")
 }
 
 // HasHostengineVersionInfo reports whether dcgmHostengineVersionInfo resolved in the loaded library.
@@ -989,6 +1149,36 @@ func HasIntrospectGetHostengineMemoryUsage() bool {
 	return Has("dcgmIntrospectGetHostengineMemoryUsage")
 }
 
+// HasJobGetStats reports whether dcgmJobGetStats resolved in the loaded library.
+func HasJobGetStats() bool {
+	return Has("dcgmJobGetStats")
+}
+
+// HasJobRemove reports whether dcgmJobRemove resolved in the loaded library.
+func HasJobRemove() bool {
+	return Has("dcgmJobRemove")
+}
+
+// HasJobRemoveAll reports whether dcgmJobRemoveAll resolved in the loaded library.
+func HasJobRemoveAll() bool {
+	return Has("dcgmJobRemoveAll")
+}
+
+// HasJobStartStats reports whether dcgmJobStartStats resolved in the loaded library.
+func HasJobStartStats() bool {
+	return Has("dcgmJobStartStats")
+}
+
+// HasJobStopStats reports whether dcgmJobStopStats resolved in the loaded library.
+func HasJobStopStats() bool {
+	return Has("dcgmJobStopStats")
+}
+
+// HasModuleDenylist reports whether dcgmModuleDenylist resolved in the loaded library.
+func HasModuleDenylist() bool {
+	return Has("dcgmModuleDenylist")
+}
+
 // HasModuleGetStatuses reports whether dcgmModuleGetStatuses resolved in the loaded library.
 func HasModuleGetStatuses() bool {
 	return Has("dcgmModuleGetStatuses")
@@ -999,9 +1189,54 @@ func HasModuleIdToName() bool {
 	return Has("dcgmModuleIdToName")
 }
 
+// HasPolicyCreate reports whether dcgmPolicyCreate resolved in the loaded library.
+func HasPolicyCreate() bool {
+	return Has("dcgmPolicyCreate")
+}
+
+// HasPolicyDelete reports whether dcgmPolicyDelete resolved in the loaded library.
+func HasPolicyDelete() bool {
+	return Has("dcgmPolicyDelete")
+}
+
+// HasPolicyDisable reports whether dcgmPolicyDisable resolved in the loaded library.
+func HasPolicyDisable() bool {
+	return Has("dcgmPolicyDisable")
+}
+
+// HasPolicyEnable reports whether dcgmPolicyEnable resolved in the loaded library.
+func HasPolicyEnable() bool {
+	return Has("dcgmPolicyEnable")
+}
+
 // HasPolicyGet reports whether dcgmPolicyGet resolved in the loaded library.
 func HasPolicyGet() bool {
 	return Has("dcgmPolicyGet")
+}
+
+// HasPolicyGetAll reports whether dcgmPolicyGetAll resolved in the loaded library.
+func HasPolicyGetAll() bool {
+	return Has("dcgmPolicyGetAll")
+}
+
+// HasPolicyGetOne reports whether dcgmPolicyGetOne resolved in the loaded library.
+func HasPolicyGetOne() bool {
+	return Has("dcgmPolicyGetOne")
+}
+
+// HasPolicyGetViolations reports whether dcgmPolicyGetViolations resolved in the loaded library.
+func HasPolicyGetViolations() bool {
+	return Has("dcgmPolicyGetViolations")
+}
+
+// HasPolicyImport reports whether dcgmPolicyImport resolved in the loaded library.
+func HasPolicyImport() bool {
+	return Has("dcgmPolicyImport")
+}
+
+// HasPolicyModify reports whether dcgmPolicyModify resolved in the loaded library.
+func HasPolicyModify() bool {
+	return Has("dcgmPolicyModify")
 }
 
 // HasPolicyRegisterV2 reports whether dcgmPolicyRegister_v2 resolved in the loaded library.
@@ -1032,6 +1267,31 @@ func HasPowerProfileIdToName() bool {
 // HasProfGetSupportedMetricGroups reports whether dcgmProfGetSupportedMetricGroups resolved in the loaded library.
 func HasProfGetSupportedMetricGroups() bool {
 	return Has("dcgmProfGetSupportedMetricGroups")
+}
+
+// HasProfPause reports whether dcgmProfPause resolved in the loaded library.
+func HasProfPause() bool {
+	return Has("dcgmProfPause")
+}
+
+// HasProfResume reports whether dcgmProfResume resolved in the loaded library.
+func HasProfResume() bool {
+	return Has("dcgmProfResume")
+}
+
+// HasRunDiagnostic reports whether dcgmRunDiagnostic resolved in the loaded library.
+func HasRunDiagnostic() bool {
+	return Has("dcgmRunDiagnostic")
+}
+
+// HasRunMnDiagnostic reports whether dcgmRunMnDiagnostic resolved in the loaded library.
+func HasRunMnDiagnostic() bool {
+	return Has("dcgmRunMnDiagnostic")
+}
+
+// HasSelectGpusByTopology reports whether dcgmSelectGpusByTopology resolved in the loaded library.
+func HasSelectGpusByTopology() bool {
+	return Has("dcgmSelectGpusByTopology")
 }
 
 // HasShutdown reports whether dcgmShutdown resolved in the loaded library.
@@ -1069,9 +1329,19 @@ func HasStatusPopError() bool {
 	return Has("dcgmStatusPopError")
 }
 
+// HasStopDiagnostic reports whether dcgmStopDiagnostic resolved in the loaded library.
+func HasStopDiagnostic() bool {
+	return Has("dcgmStopDiagnostic")
+}
+
 // HasStopEmbedded reports whether dcgmStopEmbedded resolved in the loaded library.
 func HasStopEmbedded() bool {
 	return Has("dcgmStopEmbedded")
+}
+
+// HasStopMnDiagnostic reports whether dcgmStopMnDiagnostic resolved in the loaded library.
+func HasStopMnDiagnostic() bool {
+	return Has("dcgmStopMnDiagnostic")
 }
 
 // HasUnwatchFields reports whether dcgmUnwatchFields resolved in the loaded library.
@@ -1092,4 +1362,14 @@ func HasVersionInfo() bool {
 // HasWatchFields reports whether dcgmWatchFields resolved in the loaded library.
 func HasWatchFields() bool {
 	return Has("dcgmWatchFields")
+}
+
+// HasWatchJobFields reports whether dcgmWatchJobFields resolved in the loaded library.
+func HasWatchJobFields() bool {
+	return Has("dcgmWatchJobFields")
+}
+
+// HasWatchPidFields reports whether dcgmWatchPidFields resolved in the loaded library.
+func HasWatchPidFields() bool {
+	return Has("dcgmWatchPidFields")
 }

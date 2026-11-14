@@ -4,7 +4,6 @@ package cusparse
 
 import (
 	"github.com/tmc/lib/nvidia/driver"
-	"unsafe"
 )
 
 // Close releases CPU-side resources used by the cuSPARSE library.
@@ -676,9 +675,9 @@ func (h Handle) SpGEMMWorkEstimation(opA Operation, opB Operation, alpha Scalar,
 // The kinds of alpha and beta must match computeType; a host [Scalar] of
 // another kind is a *[ScalarError].
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseCompute, bound as cusparseSpGEMMreuse_compute.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) SpGEMMreuseCompute(opA Operation, opB Operation, alpha Scalar, matA ConstSpMatDescr, matB ConstSpMatDescr, beta Scalar, matC SpMatDescr, computeType DataType, alg SpGEMMAlg, spgemmDescr SpGEMMDescr) error {
 	return spGEMMreuseCompute(h, opA, opB, alpha, matA, matB, beta, matC, computeType, alg, spgemmDescr)
 }
@@ -722,9 +721,9 @@ func (h Handle) SpGEMMreuseCompute(opA Operation, opB Operation, alpha Scalar, m
 //
 // Please visit cuSPARSE Library Samples - cusparseSpGEMMreuse for a code example.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseCopy, bound as cusparseSpGEMMreuse_copy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) SpGEMMreuseCopy(opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize5 *uint, externalBuffer5 driver.DevicePtr) error {
 	return spGEMMreuseCopy(h, opA, opB, matA, matB, matC, alg, spgemmDescr, bufferSize5, externalBuffer5)
 }
@@ -768,9 +767,9 @@ func (h Handle) SpGEMMreuseCopy(opA Operation, opB Operation, matA ConstSpMatDes
 //
 // Please visit cuSPARSE Library Samples - cusparseSpGEMMreuse for a code example.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseNnz, bound as cusparseSpGEMMreuse_nnz.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) SpGEMMreuseNnz(opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize2 *uint, externalBuffer2 driver.DevicePtr, bufferSize3 *uint, externalBuffer3 driver.DevicePtr, bufferSize4 *uint, externalBuffer4 driver.DevicePtr) error {
 	return spGEMMreuseNnz(h, opA, opB, matA, matB, matC, alg, spgemmDescr, bufferSize2, externalBuffer2, bufferSize3, externalBuffer3, bufferSize4, externalBuffer4)
 }
@@ -814,9 +813,9 @@ func (h Handle) SpGEMMreuseNnz(opA Operation, opB Operation, matA ConstSpMatDesc
 //
 // Please visit cuSPARSE Library Samples - cusparseSpGEMMreuse for a code example.
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cusparseSpGEMMreuseWorkEstimation, bound as cusparseSpGEMMreuse_workEstimation.
+//
+// Deprecated: Deprecated by NVIDIA.
 func (h Handle) SpGEMMreuseWorkEstimation(opA Operation, opB Operation, matA ConstSpMatDescr, matB ConstSpMatDescr, matC SpMatDescr, alg SpGEMMAlg, spgemmDescr SpGEMMDescr, bufferSize1 *uint, externalBuffer1 driver.DevicePtr) error {
 	return spGEMMreuseWorkEstimation(h, opA, opB, matA, matB, matC, alg, spgemmDescr, bufferSize1, externalBuffer1)
 }
@@ -1267,6 +1266,8 @@ func (h Handle) SpMVBufferSize(opA Operation, alpha Scalar, matA ConstSpMatDescr
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.1 or later; see [HasSpMVOp].
+//
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
 //   - alpha: α scalar used for multiplication of type computeType. Its kind must match the compute type. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
 //   - beta: β scalar used for multiplication of type computeType. Its kind must match the compute type. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
@@ -1279,7 +1280,9 @@ func (h Handle) SpMVOp(plan SpMVOpPlan, alpha Scalar, beta Scalar, vecX ConstDnV
 	return spMVOp(h, plan, alpha, beta, vecX, vecY, vecZ)
 }
 
-// SpMVOpBufferSize returns the workspace size for [Handle.SpMVOp].
+// SpMVOpBufferSizeWithAlgorithm returns the workspace size for [Handle.SpMVOp].
+//
+// Requires CUDA 13.3 or later with a qualified runtime component; see [HasSpMVOpBufferSizeWithAlgorithm].
 //
 //   - opA: Operation op(A)
 //   - matA: Sparse matrix A
@@ -1291,11 +1294,17 @@ func (h Handle) SpMVOp(plan SpMVOpPlan, alpha Scalar, beta Scalar, vecX ConstDnV
 //   - bufferSize: Workspace size
 //
 // Wraps cusparseSpMVOpBufferSize, bound as cusparseSpMVOp_bufferSize.
-func (h Handle) SpMVOpBufferSize(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType, alg SpMVOpAlg) (uint, error) {
+func (h Handle) SpMVOpBufferSizeWithAlgorithm(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType, alg SpMVOpAlg) (uint, error) {
+	if err := checkLib(); err != nil {
+		return 0, err
+	}
+	if spMVOpEpoch != 2 {
+		return 0, toError(ErrNotSupported, "SpMVOpBufferSizeWithAlgorithm")
+	}
 	return spMVOpBufferSize(h, opA, matA, vecX, vecY, vecZ, computeType, alg)
 }
 
-// SpMVOpCreateDescr is only available if macro CUSPARSE_ENABLE_EXPERIMENTAL_API is defined.
+// SpMVOpCreateDescrWithAlgorithm is only available if macro CUSPARSE_ENABLE_EXPERIMENTAL_API is defined.
 //
 // It performs the multiplication of a sparse matrix matA and a dense vector vecX.
 // This function is experimental.
@@ -1328,10 +1337,10 @@ func (h Handle) SpMVOpBufferSize(opA Operation, matA ConstSpMatDescr, vecX Const
 // [Handle.SpMVOp] supports the following algorithms:
 //   - [SpmvopAlgDefault]: Default algorithm; currently equivalent to [SpmvopALG1].
 //   - [SpmvopALG1]: Deterministic algorithm. Supports updating the values of matA between calls to [Handle.SpMVOp] without rebuilding the descriptor or the execution plan, either in-place or via [SpMatDescr.CsrSetPointers].
-//   - [SpmvopALG2]: Alternative deterministic algorithm. Compared to [SpmvopALG1], it may offer higher performance at the cost of significantly more buffer usage and more expensive preprocessing in [Handle.SpMVOpCreateDescr]. Does not support updating the values of matA between calls without rebuilding the descriptor and the execution plan.
+//   - [SpmvopALG2]: Alternative deterministic algorithm. Compared to [SpmvopALG1], it may offer higher performance at the cost of significantly more buffer usage and more expensive preprocessing in [Handle.SpMVOpCreateDescrWithAlgorithm]. Does not support updating the values of matA between calls without rebuilding the descriptor and the execution plan.
 //
-// The function [Handle.SpMVOpBufferSize] returns the size of the workspace needed by [Handle.SpMVOpCreateDescr] and [Handle.SpMVOp]. Currently, it accepts NULL for vecX, vecY and vecZ.
-// The function [Handle.SpMVOpCreateDescr] prepares the internal data represented by the descriptor which is needed by [Handle.SpMVOpCreatePlan] and [Handle.SpMVOp]. The passed-in device buffer must remain valid and unmodified until the associated descriptor is destroyed. It supports passing dummy vecX, vecY and vecZ objects, as long as their data type attributes are valid. Other attributes are ignored during the descriptor creation. If epilogueLTOBuffer is NULL or epilogueLTOBufferSize is 0, the built-in default epilogue will be employed without Link-Time-Optimization (LTO):
+// The function [Handle.SpMVOpBufferSize] returns the size of the workspace needed by [Handle.SpMVOpCreateDescrWithAlgorithm] and [Handle.SpMVOp]. Currently, it accepts NULL for vecX, vecY and vecZ.
+// The function [Handle.SpMVOpCreateDescrWithAlgorithm] prepares the internal data represented by the descriptor which is needed by [Handle.SpMVOpCreatePlan] and [Handle.SpMVOp]. The passed-in device buffer must remain valid and unmodified until the associated descriptor is destroyed. It supports passing dummy vecX, vecY and vecZ objects, as long as their data type attributes are valid. Other attributes are ignored during the descriptor creation. If epilogueLTOBuffer is NULL or epilogueLTOBufferSize is 0, the built-in default epilogue will be employed without Link-Time-Optimization (LTO):
 //
 //	__device__ <computetype> spmv_op_epilogue(int64_t row, <computetype> value) { return value; }
 //
@@ -1349,6 +1358,8 @@ func (h Handle) SpMVOpBufferSize(opA Operation, matA ConstSpMatDescr, vecX Const
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.3 or later with a qualified runtime component; see [HasSpMVOpCreateDescrWithAlgorithm].
+//
 //   - opA: Operation op(A)
 //   - matA: Sparse matrix A
 //   - vecX: Dense vector X
@@ -1359,7 +1370,13 @@ func (h Handle) SpMVOpBufferSize(opA Operation, matA ConstSpMatDescr, vecX Const
 //   - buffer: Pointer to a workspace buffer of at least bufferSize bytes
 //
 // Wraps cusparseSpMVOpCreateDescr, bound as cusparseSpMVOp_createDescr.
-func (h Handle) SpMVOpCreateDescr(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType, alg SpMVOpAlg, buffer driver.DevicePtr) (SpMVOpDescr, error) {
+func (h Handle) SpMVOpCreateDescrWithAlgorithm(opA Operation, matA ConstSpMatDescr, vecX ConstDnVecDescr, vecY DnVecDescr, vecZ DnVecDescr, computeType DataType, alg SpMVOpAlg, buffer driver.DevicePtr) (SpMVOpDescr, error) {
+	if err := checkLib(); err != nil {
+		return 0, err
+	}
+	if spMVOpEpoch != 2 {
+		return 0, toError(ErrNotSupported, "SpMVOpCreateDescrWithAlgorithm")
+	}
 	return spMVOpCreateDescr(h, opA, matA, vecX, vecY, vecZ, computeType, alg, buffer)
 }
 
@@ -1417,10 +1434,12 @@ func (h Handle) SpMVOpCreateDescr(opA Operation, matA ConstSpMatDescr, vecX Cons
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
 //
+// Requires CUDA 13.1 or later; see [HasSpMVOpCreatePlan].
+//
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
 //
 // Wraps cusparseSpMVOpCreatePlan, bound as cusparseSpMVOp_createPlan.
-func (h Handle) SpMVOpCreatePlan(desc SpMVOpDescr, code unsafe.Pointer, codeSize uint) (SpMVOpPlan, error) {
+func (h Handle) SpMVOpCreatePlan(desc SpMVOpDescr, code uintptr, codeSize uint) (SpMVOpPlan, error) {
 	return spMVOpCreatePlan(h, desc, code, codeSize)
 }
 
@@ -1477,6 +1496,8 @@ func (h Handle) SpMVOpCreatePlan(desc SpMVOpDescr, code unsafe.Pointer, codeSize
 //   - It supports CUDA graph capture optimizations.
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMVOp] for a code example.
+//
+// Requires CUDA 13.1 or later; see [HasSpMVOpSetGlobalUserData].
 //
 //   - plan: Opaque descriptor for storing the multiplication execution plan, namely all the information necessary to execute [Handle.SpMVOp]
 //
@@ -1562,6 +1583,8 @@ func (h Handle) SpMVOpSetGlobalUserData(plan SpMVOpPlan, globalDataName *byte, i
 //   - Hardware Memory Compression
 //
 // Please visit cuSPARSE Library Samples - [Handle.SpMV] CSR and [Handle.SpMV] COO for a code example.
+//
+// Requires CUDA 12.4 or later; see [HasSpMVPreprocess].
 //
 //   - opA: Operation op(A)
 //   - alpha: α scalar used for multiplication of type computeType. Its kind must match computeType; a host [Scalar] of another kind is a *[ScalarError]. It holds a host value or, under [Handle.SetPointerMode] with [PointerModeDevice], a device address made with [DeviceScalar].
@@ -1788,6 +1811,8 @@ func (h Handle) SpSMSolve(opA Operation, opB Operation, alpha Scalar, matA Const
 //   - [SpsmUpdateDiagonal]: Updates the diagonal part of the matrix with diagonal values stored in newValues array. That is, newValues has the new diagonal values only
 //
 // Please visit cuSPARSE Library Samples - cusparseSpSM CSR and cuSPARSE Library Samples - cusparseSpSM COO for code examples.
+//
+// Requires CUDA 12.4 or later; see [HasSpSMUpdateMatrix].
 //
 //   - spsmDescr: Opaque descriptor for storing internal data used across the three steps
 //

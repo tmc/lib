@@ -21,9 +21,9 @@ import (
 //   - [ErrOutOfMemory]
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupCreate.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func NewEventGroup(context driver.Context, flags uint32) (EventGroup, error) {
 	return eventGroupCreate(context, flags)
 }
@@ -48,9 +48,9 @@ func NewEventGroup(context driver.Context, flags uint32) (EventGroup, error) {
 //   - [ErrMaxLimitReached]: if eventGroup is full
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupAddEvent.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) AddEvent(event uint32) error {
 	return eventGroupAddEvent(e, event)
 }
@@ -74,9 +74,9 @@ func (e EventGroup) AddEvent(event uint32) error {
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not an eventgroup attribute
 //   - [ErrParameterSizeNotSufficient]: For non-c-string attribute values, indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupGetAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) Attribute(attrib EventGroupAttribute, valueSize *uint, value unsafe.Pointer) error {
 	return eventGroupGetAttribute(e, attrib, valueSize, value)
 }
@@ -91,13 +91,13 @@ func (e EventGroup) Attribute(attrib EventGroupAttribute, valueSize *uint, value
 //   - [ErrInvalidOperation]: if the event group is enabled
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // If e is zero, Close returns nil. Otherwise Close sets e to zero
 // when the call succeeds and leaves it unchanged when it fails. Only
 // e is zeroed: a copy of it still refers to the released object.
 //
 // Wraps cuptiEventGroupDestroy.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e *EventGroup) Close() error {
 	if *e == 0 {
 		return nil
@@ -111,7 +111,7 @@ func (e *EventGroup) Close() error {
 
 // Destroy calls Close.
 //
-// Deprecated: use Close.
+// Deprecated: Use [EventGroup.Close] instead.
 func (e EventGroup) Destroy() error { return (&e).Close() }
 
 // Disable disables an event group.
@@ -124,9 +124,9 @@ func (e EventGroup) Destroy() error { return (&e).Close() }
 //   - [ErrHardware]
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupDisable.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) Disable() error {
 	return eventGroupDisable(e)
 }
@@ -145,9 +145,9 @@ func (e EventGroup) Disable() error {
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //   - [ErrHardwareBusy]: if another client is profiling and hardware is busy
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupEnable.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) Enable() error {
 	return eventGroupEnable(e)
 }
@@ -200,9 +200,9 @@ func (e EventGroup) Enable() error {
 //   - [ErrInvalidParameter]: if eventGroup, eventValueBufferSizeBytes, eventValueBuffer, eventIdArraySizeBytes, eventIdArray or numEventIdsRead is NULL
 //   - [ErrParameterSizeNotSufficient]: if size of eventValueBuffer or eventIdArray is not sufficient
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupReadAllEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) ReadAllEvents(flags ReadEventFlags, eventValueBuffer []uint64, eventIdArray []uint32) (int, error) {
 	return eventGroupReadAllEvents(e, flags, eventValueBuffer, eventIdArray)
 }
@@ -246,9 +246,9 @@ func (e EventGroup) ReadAllEvents(flags ReadEventFlags, eventValueBuffer []uint6
 //   - [ErrInvalidParameter]: if eventGroup, eventValueBufferSizeBytes or eventValueBuffer is NULL
 //   - [ErrParameterSizeNotSufficient]: if size of eventValueBuffer is not sufficient
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupReadEvent.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) ReadEvent(flags ReadEventFlags, event uint32, eventValueBufferSizeBytes *uint, eventValueBuffer *uint64) error {
 	return eventGroupReadEvent(e, flags, event, eventValueBufferSizeBytes, eventValueBuffer)
 }
@@ -263,9 +263,9 @@ func (e EventGroup) ReadEvent(flags ReadEventFlags, event uint32, eventValueBuff
 //   - [ErrInvalidOperation]: if eventGroup is enabled
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupRemoveAllEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) RemoveAllEvents() error {
 	return eventGroupRemoveAllEvents(e)
 }
@@ -283,9 +283,9 @@ func (e EventGroup) RemoveAllEvents() error {
 //   - [ErrInvalidOperation]: if eventGroup is enabled
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupRemoveEvent.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) RemoveEvent(event uint32) error {
 	return eventGroupRemoveEvent(e, event)
 }
@@ -306,9 +306,9 @@ func (e EventGroup) RemoveEvent(event uint32) error {
 //   - [ErrHardware]
 //   - [ErrInvalidParameter]: if eventGroup is NULL
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupResetAllEvents.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) ResetAllEvents() error {
 	return eventGroupResetAllEvents(e)
 }
@@ -324,9 +324,9 @@ func (e EventGroup) ResetAllEvents() error {
 //   - [ErrInvalidParameter]: if valueSize or value is NULL, or if attrib is not an event group attribute, or if attrib is not a writable attribute
 //   - [ErrParameterSizeNotSufficient]: Indicates that the value buffer is too small to hold the attribute value.
 //
-// Deprecated: Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
-//
 // Wraps cuptiEventGroupSetAttribute.
+//
+// Deprecated: Deprecated by NVIDIA. Unsupported since CUDA 13.0, where it always returns [ErrLegacyProfilerNotSupported]; use the range profiler API, starting with [RangeProfilerEnable].
 func (e EventGroup) SetAttribute(attrib EventGroupAttribute, valueSize uint, value unsafe.Pointer) error {
 	return eventGroupSetAttribute(e, attrib, valueSize, value)
 }

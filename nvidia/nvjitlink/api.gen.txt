@@ -1,0 +1,197 @@
+# api-gen: {"schema":1,"package":"nvjitlink","scheme":"cuda","product":"CUDA","floor":"12.2","ceiling":"13.5","coverage":"incomplete","required_releases":null,"reason":"existing floor/history binding inputs; release chronology and SDK availability completeness are not qualified"}
+# release: {"release":"12.2","source_status":"released","profile":"profiles/linux-x86_64/cuda-12.2.2/redistrib.json","component_version":"12.2.140","archive_sha256":"1d6339ea90dc0d68e8e3d819c92ca1b3b1a0fab4837587d546a3289c152e5337","inputs":[{"path":"pinned/nvjitlink/cuda-12.2/history-source.json","sha256":"c828c05b3419f2000e8d5fef4ebb4c822ec1c3dd5013d7685a24e6752a414a65"},{"path":"profiles/linux-x86_64/cuda-12.2.2/redistrib.json","sha256":"aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"},{"path":"pinned/nvjitlink/cuda-12.2/include/nvJitLink.h","sha256":"fa970bf544e88476ad0f638e076fc3af27dd06dca42e0a63c32ec9f356e891bc"},{"path":"pinned/nvjitlink/cuda-12.2/nvJitLink.h","sha256":"fa970bf544e88476ad0f638e076fc3af27dd06dca42e0a63c32ec9f356e891bc"}]}
+# release: {"release":"12.3","source_status":"released","profile":"profiles/linux-x86_64/cuda-12.3.2/redistrib.json","component_version":"12.3.101","archive_sha256":"c66ebf27cf9bcfc584918c98eb7683ea2f5ab68c9c95c361ccb9e27d0520df13","inputs":[{"path":"pinned/nvjitlink/cuda-12.3/history-source.json","sha256":"11c959b0e75d40e9e52932003279889ece87cfb24e1278202ecc4f47f374767c"},{"path":"profiles/linux-x86_64/cuda-12.3.2/redistrib.json","sha256":"674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"},{"path":"pinned/nvjitlink/cuda-12.3/include/nvJitLink.h","sha256":"bef8d55ef6d47c8964e2b5b611e5aa0a54457620917bc04e1e9055385d48d698"},{"path":"pinned/nvjitlink/cuda-12.3/nvJitLink.h","sha256":"bef8d55ef6d47c8964e2b5b611e5aa0a54457620917bc04e1e9055385d48d698"}]}
+# release: {"release":"12.4","source_status":"released","profile":"profiles/linux-x86_64/cuda-12.4.1/redistrib.json","component_version":"12.4.127","archive_sha256":"0e0ec59ee56d3dfa29c66bd4e225b1a6330d42b36545ab4377880009d42b675c","inputs":[{"path":"pinned/nvjitlink/cuda-12.4/history-source.json","sha256":"992f36bf2b02c8a872e4e894d2ded35ed754b5ccf7652fb4c71fc91c5b25287a"},{"path":"profiles/linux-x86_64/cuda-12.4.1/redistrib.json","sha256":"a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"},{"path":"pinned/nvjitlink/cuda-12.4/include/nvJitLink.h","sha256":"e8fd8ab530570c33ac6f1222d0dafd3adf3f7e1f57bec48068385a1252702d05"},{"path":"pinned/nvjitlink/cuda-12.4/nvJitLink.h","sha256":"e8fd8ab530570c33ac6f1222d0dafd3adf3f7e1f57bec48068385a1252702d05"}]}
+# release: {"release":"12.5","source_status":"released","profile":"profiles/linux-x86_64/cuda-12.5.1/redistrib.json","component_version":"12.5.82","archive_sha256":"cbe265b0b2db1e99468191d9cab896bf94a532dfb41827f17ed8e91d0ea0b5dd","inputs":[{"path":"pinned/nvjitlink/cuda-12.5/history-source.json","sha256":"5c2ae56f07a534c1e274597ecdff034e2bd34c81c16ad443e998b82c3c6de0f3"},{"path":"profiles/linux-x86_64/cuda-12.5.1/redistrib.json","sha256":"0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"},{"path":"pinned/nvjitlink/cuda-12.5/include/nvJitLink.h","sha256":"832c2370349cc0f72b57132e758a668397779687db52b98ccfd17e1dcd1d395a"},{"path":"pinned/nvjitlink/cuda-12.5/nvJitLink.h","sha256":"832c2370349cc0f72b57132e758a668397779687db52b98ccfd17e1dcd1d395a"}]}
+# release: {"release":"12.6","source_status":"released","profile":"profiles/linux-x86_64/cuda-12.6.3/redistrib.json","component_version":"12.6.85","archive_sha256":"1055077ce594fad6fd86d23604c60c64b673cdc8dd01fae7e0cbec633c35930d","inputs":[{"path":"pinned/nvjitlink/cuda-12.6/history-source.json","sha256":"fba9b767779eb5b8fa6ffca165ca7697ca936524fe944c9e8d4a796cdd017a7c"},{"path":"profiles/linux-x86_64/cuda-12.6.3/redistrib.json","sha256":"7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"},{"path":"pinned/nvjitlink/cuda-12.6/include/nvJitLink.h","sha256":"1c192d3588ccf356583977dc873018ae8658c1a41ba93f52ce7e04b4ce6e8628"},{"path":"pinned/nvjitlink/cuda-12.6/nvJitLink.h","sha256":"1c192d3588ccf356583977dc873018ae8658c1a41ba93f52ce7e04b4ce6e8628"}]}
+# release: {"release":"12.8","source_status":"released","profile":"profiles/linux-x86_64/cuda-12.8.2/redistrib.json","component_version":"12.8.93","archive_sha256":"29220664ad272c513d3213133ace6d6590303e46b42a17b05bc2bee90e54a888","inputs":[{"path":"pinned/nvjitlink/cuda-12.8/history-source.json","sha256":"7939dfc1092060e242281996da6fd11853b735d6ce1dc0215af87b61249ae858"},{"path":"profiles/linux-x86_64/cuda-12.8.2/redistrib.json","sha256":"30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"},{"path":"pinned/nvjitlink/cuda-12.8/include/nvJitLink.h","sha256":"56fd83865a6ec2cb2ed9e6e3448537edc96c4a081cf7a17b5fe03bed44e377f7"},{"path":"pinned/nvjitlink/cuda-12.8/nvJitLink.h","sha256":"56fd83865a6ec2cb2ed9e6e3448537edc96c4a081cf7a17b5fe03bed44e377f7"}]}
+# release: {"release":"12.9","source_status":"released","profile":"profiles/linux-x86_64/cuda-12.9.2/redistrib.json","component_version":"12.9.86","archive_sha256":"392cac3144b52ba14900bc7259ea6405ae6da88a8c704eab9bbbcc9ba4824b07","inputs":[{"path":"pinned/nvjitlink/cuda-12.9/history-source.json","sha256":"c98960405da5fbfe47cbc751b95d5956854d2c8d6fef3ddb78bb2ee4fdda68a1"},{"path":"profiles/linux-x86_64/cuda-12.9.2/redistrib.json","sha256":"38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"},{"path":"pinned/nvjitlink/cuda-12.9/include/nvJitLink.h","sha256":"e3a22bdd2f5be96970f396fade6b1f3131ac3671a209205b5db89f8cb82b718b"},{"path":"pinned/nvjitlink/cuda-12.9/nvJitLink.h","sha256":"e3a22bdd2f5be96970f396fade6b1f3131ac3671a209205b5db89f8cb82b718b"}]}
+# release: {"release":"13.4","source_status":"released","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"13.4.52","archive_sha256":"564b6f0c17b119e3f37930aec8d30a2373f39cad3ac1d4c4cae57976734c8c25","inputs":[{"path":"pinned/nvjitlink/cuda-13.4/history-source.json","sha256":"7695e935906def662e8f9eaf853c14d803600fd686d963cd29ed7df159f0aaab"},{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/nvjitlink/cuda-13.4/include/nvJitLink.h","sha256":"4837ebb7294c5956360b940d747ff5f46067cfe855dc00bbd2d9d736bbc8faa5"},{"path":"pinned/nvjitlink/cuda-13.4/include/nvJitLink.h","sha256":"4837ebb7294c5956360b940d747ff5f46067cfe855dc00bbd2d9d736bbc8faa5"}]}
+# release: {"release":"13.5","source_status":"released","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"13.5.37","archive_sha256":"0b864b178368f295f01d80a4744013833fe0a6beeb67e5390dcda1070dd91cdf","inputs":[{"path":"pinned/nvjitlink/cuda-13.5/history-source.json","sha256":"b68cba145eca1e018712619defc0ac239cca9aa6ec2b298b54860335e31fc191"},{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/nvjitlink/cuda-13.5/include/nvJitLink.h","sha256":"3726aae592e0a91c53f826009da53a8bafb16dffc413884803e600630f347e72"},{"path":"pinned/nvjitlink/cuda-13.5/include/nvJitLink.h","sha256":"3726aae592e0a91c53f826009da53a8bafb16dffc413884803e600630f347e72"}]}
+pkg nvjitlink, const ErrArchMismatch = 13 # c=NVJITLINK_ERROR_ARCH_MISMATCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrArchMismatch Result # c=NVJITLINK_ERROR_ARCH_MISMATCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrFinalize = 9 # c=NVJITLINK_ERROR_FINALIZE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrFinalize Result # c=NVJITLINK_ERROR_FINALIZE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrIncompatibleOptions = 11 # c=NVJITLINK_ERROR_INCOMPATIBLE_OPTIONS platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrIncompatibleOptions Result # c=NVJITLINK_ERROR_INCOMPATIBLE_OPTIONS platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrIncorrectInputType = 12 # c=NVJITLINK_ERROR_INCORRECT_INPUT_TYPE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrIncorrectInputType Result # c=NVJITLINK_ERROR_INCORRECT_INPUT_TYPE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrInternal = 6 # c=NVJITLINK_ERROR_INTERNAL platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrInternal Result # c=NVJITLINK_ERROR_INTERNAL platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrInvalidInput = 3 # c=NVJITLINK_ERROR_INVALID_INPUT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrInvalidInput Result # c=NVJITLINK_ERROR_INVALID_INPUT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrLtoNotEnabled = 18 # c=NVJITLINK_ERROR_LTO_NOT_ENABLED platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrLtoNotEnabled Result # c=NVJITLINK_ERROR_LTO_NOT_ENABLED platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrMissingArch = 2 # c=NVJITLINK_ERROR_MISSING_ARCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrMissingArch Result # c=NVJITLINK_ERROR_MISSING_ARCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrMissingFatbin = 15 # c=NVJITLINK_ERROR_MISSING_FATBIN platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrMissingFatbin Result # c=NVJITLINK_ERROR_MISSING_FATBIN platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrNullInput = 10 # c=NVJITLINK_ERROR_NULL_INPUT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrNullInput Result # c=NVJITLINK_ERROR_NULL_INPUT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrNvvmCompile = 5 # c=NVJITLINK_ERROR_NVVM_COMPILE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrNvvmCompile Result # c=NVJITLINK_ERROR_NVVM_COMPILE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrOutdatedLibrary = 14 # c=NVJITLINK_ERROR_OUTDATED_LIBRARY platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrOutdatedLibrary Result # c=NVJITLINK_ERROR_OUTDATED_LIBRARY platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrPtxCompile = 4 # c=NVJITLINK_ERROR_PTX_COMPILE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrPtxCompile Result # c=NVJITLINK_ERROR_PTX_COMPILE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrThreadpool = 7 # c=NVJITLINK_ERROR_THREADPOOL platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrThreadpool Result # c=NVJITLINK_ERROR_THREADPOOL platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnrecognizedArch = 16 # c=NVJITLINK_ERROR_UNRECOGNIZED_ARCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnrecognizedArch Result # c=NVJITLINK_ERROR_UNRECOGNIZED_ARCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnrecognizedInput = 8 # c=NVJITLINK_ERROR_UNRECOGNIZED_INPUT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnrecognizedInput Result # c=NVJITLINK_ERROR_UNRECOGNIZED_INPUT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnrecognizedOption = 1 # c=NVJITLINK_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnrecognizedOption Result # c=NVJITLINK_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnsupportedArch = 17 # c=NVJITLINK_ERROR_UNSUPPORTED_ARCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const ErrUnsupportedArch Result # c=NVJITLINK_ERROR_UNSUPPORTED_ARCH platform=darwin-arm64 since=unknown
+pkg nvjitlink, const FlagArch = "-arch" # c=go:FlagArch platform=darwin-arm64
+pkg nvjitlink, const FlagArch ideal-string # c=go:FlagArch platform=darwin-arm64
+pkg nvjitlink, const FlagDeviceStackProtector = "-device-stack-protector" # c=go:FlagDeviceStackProtector platform=darwin-arm64
+pkg nvjitlink, const FlagDeviceStackProtector ideal-string # c=go:FlagDeviceStackProtector platform=darwin-arm64
+pkg nvjitlink, const FlagFma = "-fma" # c=go:FlagFma platform=darwin-arm64
+pkg nvjitlink, const FlagFma ideal-string # c=go:FlagFma platform=darwin-arm64
+pkg nvjitlink, const FlagFtz = "-ftz" # c=go:FlagFtz platform=darwin-arm64
+pkg nvjitlink, const FlagFtz ideal-string # c=go:FlagFtz platform=darwin-arm64
+pkg nvjitlink, const FlagG = "-g" # c=go:FlagG platform=darwin-arm64
+pkg nvjitlink, const FlagG ideal-string # c=go:FlagG platform=darwin-arm64
+pkg nvjitlink, const FlagJumpTableDensity = "-jump-table-density" # c=go:FlagJumpTableDensity platform=darwin-arm64
+pkg nvjitlink, const FlagJumpTableDensity ideal-string # c=go:FlagJumpTableDensity platform=darwin-arm64
+pkg nvjitlink, const FlagKernelsUsed = "-kernels-used" # c=go:FlagKernelsUsed platform=darwin-arm64
+pkg nvjitlink, const FlagKernelsUsed ideal-string # c=go:FlagKernelsUsed platform=darwin-arm64
+pkg nvjitlink, const FlagLTO = "-lto" # c=go:FlagLTO platform=darwin-arm64
+pkg nvjitlink, const FlagLTO ideal-string # c=go:FlagLTO platform=darwin-arm64
+pkg nvjitlink, const FlagLineinfo = "-lineinfo" # c=go:FlagLineinfo platform=darwin-arm64
+pkg nvjitlink, const FlagLineinfo ideal-string # c=go:FlagLineinfo platform=darwin-arm64
+pkg nvjitlink, const FlagMaxrregcount = "-maxrregcount" # c=go:FlagMaxrregcount platform=darwin-arm64
+pkg nvjitlink, const FlagMaxrregcount ideal-string # c=go:FlagMaxrregcount platform=darwin-arm64
+pkg nvjitlink, const FlagNoCache = "-no-cache" # c=go:FlagNoCache platform=darwin-arm64
+pkg nvjitlink, const FlagNoCache ideal-string # c=go:FlagNoCache platform=darwin-arm64
+pkg nvjitlink, const FlagO0 = "-O0" # c=go:FlagO0 platform=darwin-arm64
+pkg nvjitlink, const FlagO0 ideal-string # c=go:FlagO0 platform=darwin-arm64
+pkg nvjitlink, const FlagO3 = "-O3" # c=go:FlagO3 platform=darwin-arm64
+pkg nvjitlink, const FlagO3 ideal-string # c=go:FlagO3 platform=darwin-arm64
+pkg nvjitlink, const FlagOptimizeUnusedVariables = "-optimize-unused-variables" # c=go:FlagOptimizeUnusedVariables platform=darwin-arm64
+pkg nvjitlink, const FlagOptimizeUnusedVariables ideal-string # c=go:FlagOptimizeUnusedVariables platform=darwin-arm64
+pkg nvjitlink, const FlagPTX = "-ptx" # c=go:FlagPTX platform=darwin-arm64
+pkg nvjitlink, const FlagPTX ideal-string # c=go:FlagPTX platform=darwin-arm64
+pkg nvjitlink, const FlagPrecDiv = "-prec-div" # c=go:FlagPrecDiv platform=darwin-arm64
+pkg nvjitlink, const FlagPrecDiv ideal-string # c=go:FlagPrecDiv platform=darwin-arm64
+pkg nvjitlink, const FlagPrecSqrt = "-prec-sqrt" # c=go:FlagPrecSqrt platform=darwin-arm64
+pkg nvjitlink, const FlagPrecSqrt ideal-string # c=go:FlagPrecSqrt platform=darwin-arm64
+pkg nvjitlink, const FlagR = "-r" # c=go:FlagR platform=darwin-arm64
+pkg nvjitlink, const FlagR ideal-string # c=go:FlagR platform=darwin-arm64
+pkg nvjitlink, const FlagSplitCompile = "-split-compile" # c=go:FlagSplitCompile platform=darwin-arm64
+pkg nvjitlink, const FlagSplitCompile ideal-string # c=go:FlagSplitCompile platform=darwin-arm64
+pkg nvjitlink, const FlagSplitCompileExtended = "-split-compile-extended" # c=go:FlagSplitCompileExtended platform=darwin-arm64
+pkg nvjitlink, const FlagSplitCompileExtended ideal-string # c=go:FlagSplitCompileExtended platform=darwin-arm64
+pkg nvjitlink, const FlagTime = "-time" # c=go:FlagTime platform=darwin-arm64
+pkg nvjitlink, const FlagTime ideal-string # c=go:FlagTime platform=darwin-arm64
+pkg nvjitlink, const FlagVariablesUsed = "-variables-used" # c=go:FlagVariablesUsed platform=darwin-arm64
+pkg nvjitlink, const FlagVariablesUsed ideal-string # c=go:FlagVariablesUsed platform=darwin-arm64
+pkg nvjitlink, const FlagVerbose = "-verbose" # c=go:FlagVerbose platform=darwin-arm64
+pkg nvjitlink, const FlagVerbose ideal-string # c=go:FlagVerbose platform=darwin-arm64
+pkg nvjitlink, const FlagXPTXAS = "-Xptxas" # c=go:FlagXPTXAS platform=darwin-arm64
+pkg nvjitlink, const FlagXPTXAS ideal-string # c=go:FlagXPTXAS platform=darwin-arm64
+pkg nvjitlink, const InputAny = 10 # c=NVJITLINK_INPUT_ANY platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputAny InputType # c=NVJITLINK_INPUT_ANY platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputCubin = 1 # c=NVJITLINK_INPUT_CUBIN platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputCubin InputType # c=NVJITLINK_INPUT_CUBIN platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputFatbin = 4 # c=NVJITLINK_INPUT_FATBIN platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputFatbin InputType # c=NVJITLINK_INPUT_FATBIN platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputIndex = 7 # c=NVJITLINK_INPUT_INDEX platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputIndex InputType # c=NVJITLINK_INPUT_INDEX platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputLibrary = 6 # c=NVJITLINK_INPUT_LIBRARY platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputLibrary InputType # c=NVJITLINK_INPUT_LIBRARY platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputLtoir = 3 # c=NVJITLINK_INPUT_LTOIR platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputLtoir InputType # c=NVJITLINK_INPUT_LTOIR platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputNone = 0 # c=NVJITLINK_INPUT_NONE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputNone InputType # c=NVJITLINK_INPUT_NONE platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputObject = 5 # c=NVJITLINK_INPUT_OBJECT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputObject InputType # c=NVJITLINK_INPUT_OBJECT platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputPtx = 2 # c=NVJITLINK_INPUT_PTX platform=darwin-arm64 since=unknown
+pkg nvjitlink, const InputPtx InputType # c=NVJITLINK_INPUT_PTX platform=darwin-arm64 since=unknown
+pkg nvjitlink, const Success = 0 # c=NVJITLINK_SUCCESS platform=darwin-arm64 since=unknown
+pkg nvjitlink, const Success Result # c=NVJITLINK_SUCCESS platform=darwin-arm64 since=unknown
+pkg nvjitlink, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64
+pkg nvjitlink, func BoundSymbol(string) string # c=go:BoundSymbol platform=darwin-arm64
+pkg nvjitlink, func Close() error # c=go:Close platform=darwin-arm64
+pkg nvjitlink, func CompilePTX([]uint8, string, ...string) ([]uint8, string, error) # c=go:CompilePTX platform=darwin-arm64
+pkg nvjitlink, func Create(...string) (Handle, error) # c=__nvJitLinkCreate_13_5 has=HasCreate platform=darwin-arm64 since=unknown
+pkg nvjitlink, func Has(string) bool # c=go:Has platform=darwin-arm64
+pkg nvjitlink, func HasAddData() bool # c=go:HasAddData platform=darwin-arm64
+pkg nvjitlink, func HasAddFile() bool # c=go:HasAddFile platform=darwin-arm64
+pkg nvjitlink, func HasComplete() bool # c=go:HasComplete platform=darwin-arm64
+pkg nvjitlink, func HasCreate() bool # c=go:HasCreate platform=darwin-arm64
+pkg nvjitlink, func HasDestroy() bool # c=go:HasDestroy platform=darwin-arm64
+pkg nvjitlink, func HasGetErrorLog() bool # c=go:HasGetErrorLog platform=darwin-arm64
+pkg nvjitlink, func HasGetErrorLogSize() bool # c=go:HasGetErrorLogSize platform=darwin-arm64
+pkg nvjitlink, func HasGetInfoLog() bool # c=go:HasGetInfoLog platform=darwin-arm64
+pkg nvjitlink, func HasGetInfoLogSize() bool # c=go:HasGetInfoLogSize platform=darwin-arm64
+pkg nvjitlink, func HasGetLinkedCubin() bool # c=go:HasGetLinkedCubin platform=darwin-arm64
+pkg nvjitlink, func HasGetLinkedCubinSize() bool # c=go:HasGetLinkedCubinSize platform=darwin-arm64
+pkg nvjitlink, func HasGetLinkedLTOIR() bool # c=go:HasGetLinkedLTOIR platform=darwin-arm64
+pkg nvjitlink, func HasGetLinkedLTOIRSize() bool # c=go:HasGetLinkedLTOIRSize platform=darwin-arm64
+pkg nvjitlink, func HasGetLinkedPtx() bool # c=go:HasGetLinkedPtx platform=darwin-arm64
+pkg nvjitlink, func HasGetLinkedPtxSize() bool # c=go:HasGetLinkedPtxSize platform=darwin-arm64
+pkg nvjitlink, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64
+pkg nvjitlink, func Load(string) error # c=go:Load platform=darwin-arm64
+pkg nvjitlink, func Loaded() bool # c=go:Loaded platform=darwin-arm64
+pkg nvjitlink, func Path() string # c=go:Path platform=darwin-arm64
+pkg nvjitlink, func ValidateOption(string) error # c=go:ValidateOption platform=darwin-arm64
+pkg nvjitlink, func Version() (uint32, uint32, error) # c=nvJitLinkVersion has=HasVersion platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64
+pkg nvjitlink, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64
+pkg nvjitlink, method (*Handle) Destroy() error # c=__nvJitLinkDestroy_13_5 has=HasDestroy platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64
+pkg nvjitlink, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64
+pkg nvjitlink, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64
+pkg nvjitlink, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64
+pkg nvjitlink, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64
+pkg nvjitlink, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64
+pkg nvjitlink, method (Handle) AddData(InputType, unsafe.Pointer, uint, string) error # c=__nvJitLinkAddData_13_5 has=HasAddData platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) AddFile(InputType, string) error # c=__nvJitLinkAddFile_13_5 has=HasAddFile platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) Complete() error # c=__nvJitLinkComplete_13_5 has=HasComplete platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) ErrorLog() (string, error) # c=__nvJitLinkGetErrorLog_13_5 has=HasGetErrorLog platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) ErrorLogSize() (uint, error) # c=__nvJitLinkGetErrorLogSize_13_5 has=HasGetErrorLogSize platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) InfoLog() (string, error) # c=__nvJitLinkGetInfoLog_13_5 has=HasGetInfoLog platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) InfoLogSize() (uint, error) # c=__nvJitLinkGetInfoLogSize_13_5 has=HasGetInfoLogSize platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) LinkedCubin() ([]uint8, error) # c=__nvJitLinkGetLinkedCubin_13_5 has=HasGetLinkedCubin platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) LinkedCubinSize() (uint, error) # c=__nvJitLinkGetLinkedCubinSize_13_5 has=HasGetLinkedCubinSize platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) LinkedLTOIR(uintptr) error # c=__nvJitLinkGetLinkedLTOIR_13_5 has=HasGetLinkedLTOIR platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) LinkedLTOIRSize() (uint, error) # c=__nvJitLinkGetLinkedLTOIRSize_13_5 has=HasGetLinkedLTOIRSize platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) LinkedPtx() ([]uint8, error) # c=__nvJitLinkGetLinkedPtx_13_5 has=HasGetLinkedPtx platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (Handle) LinkedPtxSize() (uint, error) # c=__nvJitLinkGetLinkedPtxSize_13_5 has=HasGetLinkedPtxSize platform=darwin-arm64 since=unknown
+pkg nvjitlink, method (InputType) String() string # c=go:InputType.String platform=darwin-arm64
+pkg nvjitlink, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64
+pkg nvjitlink, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64
+pkg nvjitlink, method (Result) String() string # c=go:Result.String platform=darwin-arm64
+pkg nvjitlink, type BindFailure struct # c=go:BindFailure platform=darwin-arm64
+pkg nvjitlink, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64
+pkg nvjitlink, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64
+pkg nvjitlink, type CallError struct # c=go:CallError platform=darwin-arm64
+pkg nvjitlink, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64
+pkg nvjitlink, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64
+pkg nvjitlink, type Handle uintptr # c=nvJitLinkHandle platform=darwin-arm64 since=unknown
+pkg nvjitlink, type InputType int32 # c=nvJitLinkInputType platform=darwin-arm64 since=unknown
+pkg nvjitlink, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64
+pkg nvjitlink, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64
+pkg nvjitlink, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64
+pkg nvjitlink, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64
+pkg nvjitlink, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64
+pkg nvjitlink, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64
+pkg nvjitlink, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64
+pkg nvjitlink, type LibraryError struct # c=go:LibraryError platform=darwin-arm64
+pkg nvjitlink, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64
+pkg nvjitlink, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64
+pkg nvjitlink, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64
+pkg nvjitlink, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64
+pkg nvjitlink, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64
+pkg nvjitlink, type Result int32 # c=nvJitLinkResult platform=darwin-arm64 since=unknown
+pkg nvjitlink, type SymbolError struct # c=go:SymbolError platform=darwin-arm64
+pkg nvjitlink, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64
+pkg nvjitlink, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64
+pkg nvjitlink, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64
+pkg nvjitlink, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64
+pkg nvjitlink, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64
+pkg nvjitlink, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64
+pkg nvjitlink, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64

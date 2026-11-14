@@ -1,0 +1,4173 @@
+{
+  "schema": 1,
+  "kind": "availability-provisional",
+  "metadata": {
+    "schema": 1,
+    "package": "nvrtc",
+    "scheme": "cuda",
+    "product": "CUDA",
+    "floor": "12.2",
+    "ceiling": "13.5",
+    "coverage": "complete",
+    "required_releases": [
+      "12.2",
+      "12.3",
+      "12.4",
+      "12.5",
+      "12.6",
+      "12.8",
+      "12.9",
+      "13.0",
+      "13.1",
+      "13.2",
+      "13.3",
+      "13.4",
+      "13.5"
+    ]
+  },
+  "releases": [
+    {
+      "release": "12.2",
+      "profile": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+      "component_version": "12.2.140",
+      "archive_sha256": "d13903b5785f9c2157bec4c0d48f2217bfd9079dae5e9873901e4723a83a31d4",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-12.2/include/nvrtc.h",
+          "sha256": "16da88110bccc18283eeb7a2834a059b3656744082469a50b300e5db98c43739"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.2.2/redistrib.json",
+          "sha256": "aefc31bbb863bc166bb70155021414ab6dd4193684d38fd618b55dd42deb715d"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-12.2/history-source.json",
+          "sha256": "0b1df67dd3d1e67071d06a9046459068ef8e3efb28040f2e7a10a044666c8214"
+        },
+        {
+          "path": "profiles/availability-supplements/12.0.0-nvrtc.html",
+          "sha256": "a5981e7e2a8a8addda52d7f5c1c28aad4c9e0c1118a70fc8f403e5ce8a0f4a55"
+        }
+      ]
+    },
+    {
+      "release": "12.3",
+      "profile": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+      "component_version": "12.3.107",
+      "archive_sha256": "bc9d2f9d8f8847f76cc936f61d66f55ea4a898294e1799e2a63480b553b60e0b",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-12.3/include/nvrtc.h",
+          "sha256": "bf056f874d596a1105b458fad6439cb3cb7380f5ecf3d55885f1ecd727a880ee"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.3.2/redistrib.json",
+          "sha256": "674ad441b1c2dc6613911a2a54fcb3c2058f61a368465804c4fc34547b53c2c4"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-12.3/history-source.json",
+          "sha256": "72d289c911dc01175da01371dfe1aeb36ed7471c7f1e64e3c0347d3ed50b13b8"
+        }
+      ]
+    },
+    {
+      "release": "12.4",
+      "profile": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+      "component_version": "12.4.127",
+      "archive_sha256": "b5e7a984fcf05d3123684d7926e595306d31fbf99f9b19e9a0d268a02fc75827",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-12.4/include/nvrtc.h",
+          "sha256": "2b75fd8b5e1caf1c5405501d5f2345216d0155851dc53a8ce937ce7df0d72fb5"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.4.1/redistrib.json",
+          "sha256": "a6b496714ee29cf3a4fbcba060638baa46be0f0cf2871586f6ada24409295cf8"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-12.4/history-source.json",
+          "sha256": "15c43cb4b2c4301922f5e875695859e1a89758e2673d73c0a64149527ebfca81"
+        }
+      ]
+    },
+    {
+      "release": "12.5",
+      "profile": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+      "component_version": "12.5.82",
+      "archive_sha256": "6745275167fd1c84f95cab9117066a7c41178cd26d4615ae685cb1b777b456b1",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-12.5/include/nvrtc.h",
+          "sha256": "2b75fd8b5e1caf1c5405501d5f2345216d0155851dc53a8ce937ce7df0d72fb5"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.5.1/redistrib.json",
+          "sha256": "0158f4ab034802866d3947971d88387ee76370093ce03a435c201fe8158623e1"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-12.5/history-source.json",
+          "sha256": "a623a34a247164f30df78813ccac35fdef014b4156c4590e04eaa72623412d1a"
+        }
+      ]
+    },
+    {
+      "release": "12.6",
+      "profile": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+      "component_version": "12.6.85",
+      "archive_sha256": "a4289ba86f0deeccf4e1d94c58559eae4c8184fcb6eaade8fcab45584e6cf402",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-12.6/include/nvrtc.h",
+          "sha256": "23b7aab548a1ae3d6f56d645f6e177174cedc5e5c71a698ebb30505344a47eb2"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.6.3/redistrib.json",
+          "sha256": "7d05c09fbf0e07b0f7208405bbe6aa4c1b1eb21d0f5135137f0e37a14cbfa33d"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-12.6/history-source.json",
+          "sha256": "cb01e88104159089a2d64cfc7011e75e0e0efb5bb605e9a9484adcda383f75a2"
+        }
+      ]
+    },
+    {
+      "release": "12.8",
+      "profile": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+      "component_version": "12.8.93",
+      "archive_sha256": "992f5e4d95cb499f41e442245efa877dbd60c711451afe680a26700d61eb3843",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-12.8/include/nvrtc.h",
+          "sha256": "07389d2cf314fe749050767641a868f9514ee41c759048288c531e24f778504e"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.8.2/redistrib.json",
+          "sha256": "30b0ce39902dcd254a92744ea5e5c030c679ad83b3180c1d6c713b3cdd4a8985"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-12.8/history-source.json",
+          "sha256": "c9d80ad8f52010e2f9ece4f3f569aabc3c960d77858ac1c0db9e026238685f31"
+        }
+      ]
+    },
+    {
+      "release": "12.9",
+      "profile": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+      "component_version": "12.9.86",
+      "archive_sha256": "82913658363892dbc0f2638b070476234476e06e084fed60db861cb7e161a6af",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-12.9/include/nvrtc.h",
+          "sha256": "8bb76fd77dd057d36576d6e91123412b3c44d5bba355d1e4f298906b193ea1be"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-12.9.2/redistrib.json",
+          "sha256": "38d2418ac07e671ec0952fd1ac27add5481446c1435b1155a20eb130359d4cba"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-12.9/history-source.json",
+          "sha256": "e8bf071164f9aaf6b34c7854d8a1d0c7616e8bdefce937a222cfe04da8f86871"
+        }
+      ]
+    },
+    {
+      "release": "13.0",
+      "profile": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+      "component_version": "13.0.88",
+      "archive_sha256": "00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-13.0/include/nvrtc.h",
+          "sha256": "9e4415b5ff5a2c58ec2b1a02eefcc743187c94ce48b00743c68092efe8c0f86e"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.0.3/redistrib.json",
+          "sha256": "8758506a929014420db8a9f4275cf520851c5e296f8d41ae019c6331929f2971"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-13.0/history-source.json",
+          "sha256": "2e78bb33f6b9b8b0658279f85ffb5d17d418bfd477641c121fa0c1e9451f70e3"
+        }
+      ]
+    },
+    {
+      "release": "13.1",
+      "profile": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+      "component_version": "13.1.115",
+      "archive_sha256": "86077f16674ccea3e621ade9678887a37aca8f7500091aee4cabb1915e0c527b",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-13.1/include/nvrtc.h",
+          "sha256": "c106a0ed8f2df2d4d3b759f07ed432b78a9ad1f8a97dc441f85126058f4975fa"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.1.2/redistrib.json",
+          "sha256": "fbf4114c8399c8a6b38d8728972ed7b27568afb8f2dcba283937d0ce6fe553a5"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-13.1/history-source.json",
+          "sha256": "29097d13c4e58d577fb15f39a319b5e2d09d8e320f13ef68776c4f202c4c08bf"
+        }
+      ]
+    },
+    {
+      "release": "13.2",
+      "profile": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+      "component_version": "13.2.86",
+      "archive_sha256": "6e0661e31a43c22ad030637adeb881822249ffb2a14a19691828f117f5ab2de9",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-13.2/include/nvrtc.h",
+          "sha256": "7c84d86fdcb50843da7d1f6f95b805a9d6d5a388164f13b8672e3f25c0c111f4"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.2.2/redistrib.json",
+          "sha256": "4075146bb60a333e41727d8909b98b10c598b7b1da0ef05cc6bd0ca6f89bc5c5"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-13.2/history-source.json",
+          "sha256": "b90ad5ae6c0fb5ece33975d99ae41a0db93d0aaa9cfd8a9aeab6d02bf9833fcd"
+        }
+      ]
+    },
+    {
+      "release": "13.3",
+      "profile": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+      "component_version": "13.3.33",
+      "archive_sha256": "9e8f78278215babd1236b137252424ca7912c185bd093201f5d97f7dd763b74a",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-13.3/include/nvrtc.h",
+          "sha256": "8d0373dc86a2c68528ddd13247204c82df670636383a0fe7f31b791195181f9d"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.3.1/redistrib.json",
+          "sha256": "58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-13.3/history-source.json",
+          "sha256": "7b604d86ba783dcbe784d0a5c129cd8a8d75c8744ea5b095d756854c1ca38488"
+        },
+        {
+          "path": "profiles/availability-supplements/cuda-13.3-release-notes.html",
+          "sha256": "7e305d0e0a492e989325310fde1a6edbfd773e7799d66dc7a5bd44d4f65d0ace"
+        }
+      ]
+    },
+    {
+      "release": "13.4",
+      "profile": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+      "component_version": "13.4.59",
+      "archive_sha256": "fe5de48fa0eb8aaf3f72cb2a86f913c727bf684f9d59072d359285dde32de783",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-13.4/include/nvrtc.h",
+          "sha256": "0b8cbeb0b5a6ec2c835b03b4b6c8b8e9e8eae4f1cd95a1a652e6fc5cb1b3efed"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.4.1/redistrib.json",
+          "sha256": "ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-13.4/history-source.json",
+          "sha256": "4ade1222f7a3b7afea82d968f78c05cfad492078fb1e924a2d5514ffb4786db5"
+        }
+      ]
+    },
+    {
+      "release": "13.5",
+      "profile": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+      "component_version": "13.5.37",
+      "archive_sha256": "aa4df05e6d97304a1443af87690f20a7a38b0fef4169d34cf30c860ba5ee28fa",
+      "inputs": [
+        {
+          "path": "pinned/nvrtc/cuda-13.5/include/nvrtc.h",
+          "sha256": "d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"
+        },
+        {
+          "path": "profiles/linux-x86_64/cuda-13.5.0/redistrib.json",
+          "sha256": "401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"
+        },
+        {
+          "path": "pinned/nvrtc/cuda-13.5/history-source.json",
+          "sha256": "1133684583c1787a5ed1d69640b25064f47e239f6455398eb941597d531d8653"
+        }
+      ]
+    }
+  ],
+  "records": [
+    {
+      "declaration": "pkg nvrtc, const ErrBuiltinOperationFailure Result",
+      "fields": {
+        "c": "NVRTC_ERROR_BUILTIN_OPERATION_FAILURE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrBusy Result",
+      "fields": {
+        "c": "NVRTC_ERROR_BUSY",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrCancelled Result",
+      "fields": {
+        "c": "NVRTC_ERROR_CANCELLED",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrCompilation Result",
+      "fields": {
+        "c": "NVRTC_ERROR_COMPILATION",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrInternalError Result",
+      "fields": {
+        "c": "NVRTC_ERROR_INTERNAL_ERROR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrInvalidInput Result",
+      "fields": {
+        "c": "NVRTC_ERROR_INVALID_INPUT",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrInvalidOption Result",
+      "fields": {
+        "c": "NVRTC_ERROR_INVALID_OPTION",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrInvalidProgram Result",
+      "fields": {
+        "c": "NVRTC_ERROR_INVALID_PROGRAM",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrNameExpressionNotValid Result",
+      "fields": {
+        "c": "NVRTC_ERROR_NAME_EXPRESSION_NOT_VALID",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrNoLoweredNamesBeforeCompilation Result",
+      "fields": {
+        "c": "NVRTC_ERROR_NO_LOWERED_NAMES_BEFORE_COMPILATION",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrNoNameExpressionsAfterCompilation Result",
+      "fields": {
+        "c": "NVRTC_ERROR_NO_NAME_EXPRESSIONS_AFTER_COMPILATION",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrNoPchCreateAttempted Result",
+      "fields": {
+        "c": "NVRTC_ERROR_NO_PCH_CREATE_ATTEMPTED",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrOutOfMemory Result",
+      "fields": {
+        "c": "NVRTC_ERROR_OUT_OF_MEMORY",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrPchCreate Result",
+      "fields": {
+        "c": "NVRTC_ERROR_PCH_CREATE",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrPchCreateHeapExhausted Result",
+      "fields": {
+        "c": "NVRTC_ERROR_PCH_CREATE_HEAP_EXHAUSTED",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrProgramCreationFailure Result",
+      "fields": {
+        "c": "NVRTC_ERROR_PROGRAM_CREATION_FAILURE",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrTimeFileWriteFailed Result",
+      "fields": {
+        "c": "NVRTC_ERROR_TIME_FILE_WRITE_FAILED",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const ErrTimeTraceFileWriteFailed Result",
+      "fields": {
+        "c": "NVRTC_ERROR_TIME_TRACE_FILE_WRITE_FAILED",
+        "platform": "darwin-arm64",
+        "since": "13.0"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const InstallHeadersForceOverwrite uint32",
+      "fields": {
+        "c": "go:InstallHeadersForceOverwrite"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const InstallHeadersNoWait uint32",
+      "fields": {
+        "c": "go:InstallHeadersNoWait"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const InstallHeadersSkipIfExists uint32",
+      "fields": {
+        "c": "go:InstallHeadersSkipIfExists"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, const Success Result",
+      "fields": {
+        "c": "NVRTC_SUCCESS",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func BindFailures() []BindFailure",
+      "fields": {
+        "c": "go:BindFailures"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func Close() error",
+      "fields": {
+        "c": "go:Close"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func CreateProgram(src string, name string, headers ...Header) (Program, error)",
+      "fields": {
+        "c": "nvrtcCreateProgram",
+        "has": "HasCreateProgram",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func GetBundledHeadersInfo() (BundledHeadersInfo, error)",
+      "fields": {
+        "c": "nvrtcGetBundledHeadersInfo",
+        "has": "HasGetBundledHeadersInfo",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func GetNumSupportedArchs() (int32, error)",
+      "fields": {
+        "c": "nvrtcGetNumSupportedArchs",
+        "has": "HasGetNumSupportedArchs",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func GetPCHHeapSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetPCHHeapSize",
+        "has": "HasGetPCHHeapSize",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func GetSupportedArchs(supportedArchs *int32) error",
+      "fields": {
+        "c": "nvrtcGetSupportedArchs",
+        "has": "HasGetSupportedArchs",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func Has(symbol string) bool",
+      "fields": {
+        "c": "go:Has"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasAddNameExpression() bool",
+      "fields": {
+        "c": "go:HasAddNameExpression"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasCompileProgram() bool",
+      "fields": {
+        "c": "go:HasCompileProgram"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasCreateProgram() bool",
+      "fields": {
+        "c": "go:HasCreateProgram"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasDestroyProgram() bool",
+      "fields": {
+        "c": "go:HasDestroyProgram"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetBundledHeadersInfo() bool",
+      "fields": {
+        "c": "go:HasGetBundledHeadersInfo"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetCUBIN() bool",
+      "fields": {
+        "c": "go:HasGetCUBIN"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetCUBINSize() bool",
+      "fields": {
+        "c": "go:HasGetCUBINSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetErrorString() bool",
+      "fields": {
+        "c": "go:HasGetErrorString"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetLTOIR() bool",
+      "fields": {
+        "c": "go:HasGetLTOIR"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetLTOIRSize() bool",
+      "fields": {
+        "c": "go:HasGetLTOIRSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetLoweredName() bool",
+      "fields": {
+        "c": "go:HasGetLoweredName"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetNVVM() bool",
+      "fields": {
+        "c": "go:HasGetNVVM"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetNVVMSize() bool",
+      "fields": {
+        "c": "go:HasGetNVVMSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetNumSupportedArchs() bool",
+      "fields": {
+        "c": "go:HasGetNumSupportedArchs"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetOptiXIR() bool",
+      "fields": {
+        "c": "go:HasGetOptiXIR"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetOptiXIRSize() bool",
+      "fields": {
+        "c": "go:HasGetOptiXIRSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetPCHCreateStatus() bool",
+      "fields": {
+        "c": "go:HasGetPCHCreateStatus"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetPCHHeapSize() bool",
+      "fields": {
+        "c": "go:HasGetPCHHeapSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetPCHHeapSizeRequired() bool",
+      "fields": {
+        "c": "go:HasGetPCHHeapSizeRequired"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetPTX() bool",
+      "fields": {
+        "c": "go:HasGetPTX"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetPTXSize() bool",
+      "fields": {
+        "c": "go:HasGetPTXSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetProgramLog() bool",
+      "fields": {
+        "c": "go:HasGetProgramLog"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetProgramLogSize() bool",
+      "fields": {
+        "c": "go:HasGetProgramLogSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetSupportedArchs() bool",
+      "fields": {
+        "c": "go:HasGetSupportedArchs"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetTileIR() bool",
+      "fields": {
+        "c": "go:HasGetTileIR"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasGetTileIRSize() bool",
+      "fields": {
+        "c": "go:HasGetTileIRSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasInstallBundledHeaders() bool",
+      "fields": {
+        "c": "go:HasInstallBundledHeaders"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasRemoveBundledHeaders() bool",
+      "fields": {
+        "c": "go:HasRemoveBundledHeaders"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasSetFlowCallback() bool",
+      "fields": {
+        "c": "go:HasSetFlowCallback"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasSetPCHHeapSize() bool",
+      "fields": {
+        "c": "go:HasSetPCHHeapSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func HasVersion() bool",
+      "fields": {
+        "c": "go:HasVersion"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func InstallBundledHeaders(installPath string, flags uint32) error",
+      "fields": {
+        "c": "nvrtcInstallBundledHeaders",
+        "has": "HasInstallBundledHeaders",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func Load(path string) error",
+      "fields": {
+        "c": "go:Load"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func Loaded() bool",
+      "fields": {
+        "c": "go:Loaded"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func Path() string",
+      "fields": {
+        "c": "go:Path"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func RemoveBundledHeaders(installPath string) error",
+      "fields": {
+        "c": "nvrtcRemoveBundledHeaders",
+        "has": "HasRemoveBundledHeaders",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func SetPCHHeapSize(size uint) error",
+      "fields": {
+        "c": "nvrtcSetPCHHeapSize",
+        "has": "HasSetPCHHeapSize",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, func Version() (major int32, minor int32, err error)",
+      "fields": {
+        "c": "nvrtcVersion",
+        "has": "HasVersion",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*CallError) Error() string",
+      "fields": {
+        "c": "go:CallError.Error"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*CallError) Unwrap() error",
+      "fields": {
+        "c": "go:CallError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*LibraryConflictError) Error() string",
+      "fields": {
+        "c": "go:LibraryConflictError.Error"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*LibraryError) Error() string",
+      "fields": {
+        "c": "go:LibraryError.Error"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*LibraryError) Unwrap() []error",
+      "fields": {
+        "c": "go:LibraryError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*Program) Destroy() error",
+      "fields": {
+        "c": "nvrtcDestroyProgram",
+        "has": "HasDestroyProgram",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*SymbolError) Error() string",
+      "fields": {
+        "c": "go:SymbolError.Error"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*SymbolError) Unwrap() error",
+      "fields": {
+        "c": "go:SymbolError.Unwrap"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (*VersionMismatchError) Error() string",
+      "fields": {
+        "c": "go:VersionMismatchError.Error"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) AddNameExpression(nameExpression *byte) error",
+      "fields": {
+        "c": "nvrtcAddNameExpression",
+        "has": "HasAddNameExpression",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) CUBIN() ([]byte, error)",
+      "fields": {
+        "c": "nvrtcGetCUBIN",
+        "has": "HasGetCUBIN",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) CUBINSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetCUBINSize",
+        "has": "HasGetCUBINSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) Compile(options ...string) error",
+      "fields": {
+        "c": "nvrtcCompileProgram",
+        "has": "HasCompileProgram",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) LTOIR() ([]byte, error)",
+      "fields": {
+        "c": "nvrtcGetLTOIR",
+        "has": "HasGetLTOIR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) LTOIRSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetLTOIRSize",
+        "has": "HasGetLTOIRSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) Log() (string, error)",
+      "fields": {
+        "c": "nvrtcGetProgramLog",
+        "has": "HasGetProgramLog",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) LogSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetProgramLogSize",
+        "has": "HasGetProgramLogSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) LoweredName(nameExpression *byte, loweredName **byte) error",
+      "fields": {
+        "c": "nvrtcGetLoweredName",
+        "has": "HasGetLoweredName",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) NVVM() ([]byte, error)",
+      "fields": {
+        "c": "nvrtcGetNVVM",
+        "deprecated": "12.0",
+        "has": "HasGetNVVM",
+        "platform": "darwin-arm64",
+        "removed": "13.0",
+        "unavailable": "13.0..*",
+        "use": "Program.LTOIR"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) NVVMSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetNVVMSize",
+        "deprecated": "12.0",
+        "has": "HasGetNVVMSize",
+        "platform": "darwin-arm64",
+        "removed": "13.0",
+        "unavailable": "13.0..*",
+        "use": "Program.LTOIRSize"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) OptiXIR() ([]byte, error)",
+      "fields": {
+        "c": "nvrtcGetOptiXIR",
+        "has": "HasGetOptiXIR",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) OptiXIRSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetOptiXIRSize",
+        "has": "HasGetOptiXIRSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) PCHCreateStatus() error",
+      "fields": {
+        "c": "nvrtcGetPCHCreateStatus",
+        "has": "HasGetPCHCreateStatus",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) PCHHeapSizeRequired() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetPCHHeapSizeRequired",
+        "has": "HasGetPCHHeapSizeRequired",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) PTX() ([]byte, error)",
+      "fields": {
+        "c": "nvrtcGetPTX",
+        "has": "HasGetPTX",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) PTXSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetPTXSize",
+        "has": "HasGetPTXSize",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) SetFlowCallback(callback uintptr, payload uintptr) error",
+      "fields": {
+        "c": "nvrtcSetFlowCallback",
+        "has": "HasSetFlowCallback",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) TileIR() ([]byte, error)",
+      "fields": {
+        "c": "nvrtcGetTileIR",
+        "has": "HasGetTileIR",
+        "platform": "darwin-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Program) TileIRSize() (uint, error)",
+      "fields": {
+        "c": "nvrtcGetTileIRSize",
+        "has": "HasGetTileIRSize",
+        "platform": "darwin-arm64",
+        "since": "13.2"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Result) Code() int32",
+      "fields": {
+        "c": "go:Result.Code"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Result) Error() string",
+      "fields": {
+        "c": "go:Result.Error"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, method (Result) String() string",
+      "fields": {
+        "c": "go:Result.String"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --Ofast-compile",
+      "fields": {
+        "alias": "-Ofc",
+        "arity": "value",
+        "c": "option:--Ofast-compile",
+        "platform": "darwin-arm64",
+        "since": "12.9",
+        "values": "0|max|mid|min"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --Ofast-compile=0",
+      "fields": {
+        "c": "value:--Ofast-compile=0",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --Ofast-compile=max",
+      "fields": {
+        "c": "value:--Ofast-compile=max",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --Ofast-compile=mid",
+      "fields": {
+        "c": "value:--Ofast-compile=mid",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --Ofast-compile=min",
+      "fields": {
+        "c": "value:--Ofast-compile=min",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --Wconversion",
+      "fields": {
+        "alias": "-Wconversion",
+        "arity": "bare",
+        "c": "option:--Wconversion",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --Wreorder",
+      "fields": {
+        "alias": "-Wreorder",
+        "arity": "bare",
+        "c": "option:--Wreorder",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --brief-diagnostics",
+      "fields": {
+        "alias": "-brief-diag",
+        "arity": "value",
+        "c": "option:--brief-diagnostics",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --brief-diagnostics=false",
+      "fields": {
+        "c": "value:--brief-diagnostics=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --brief-diagnostics=true",
+      "fields": {
+        "c": "value:--brief-diagnostics=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --builtin-initializer-list",
+      "fields": {
+        "alias": "-builtin-initializer-list",
+        "arity": "value",
+        "c": "option:--builtin-initializer-list",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --builtin-initializer-list=false",
+      "fields": {
+        "c": "value:--builtin-initializer-list=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --builtin-initializer-list=true",
+      "fields": {
+        "c": "value:--builtin-initializer-list=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --builtin-move-forward",
+      "fields": {
+        "alias": "-builtin-move-forward",
+        "arity": "value",
+        "c": "option:--builtin-move-forward",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --builtin-move-forward=false",
+      "fields": {
+        "c": "value:--builtin-move-forward=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --builtin-move-forward=true",
+      "fields": {
+        "c": "value:--builtin-move-forward=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --create-pch",
+      "fields": {
+        "alias": "-create-pch",
+        "arity": "value",
+        "c": "option:--create-pch",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --default-tile",
+      "fields": {
+        "arity": "bare",
+        "c": "option:--default-tile",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --define-macro",
+      "fields": {
+        "alias": "-D",
+        "arity": "value",
+        "c": "option:--define-macro",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-as-default-execution-space",
+      "fields": {
+        "alias": "-default-device",
+        "arity": "bare",
+        "c": "option:--device-as-default-execution-space",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-c",
+      "fields": {
+        "alias": "-dc",
+        "arity": "bare",
+        "c": "option:--device-c",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-debug",
+      "fields": {
+        "alias": "-G",
+        "arity": "bare",
+        "c": "option:--device-debug",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-float128",
+      "fields": {
+        "alias": "-device-float128",
+        "arity": "bare",
+        "c": "option:--device-float128",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-int128",
+      "fields": {
+        "alias": "-device-int128",
+        "arity": "bare",
+        "c": "option:--device-int128",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-stack-protector",
+      "fields": {
+        "alias": "-device-stack-protector",
+        "arity": "value",
+        "c": "option:--device-stack-protector",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "since": "12.6",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-stack-protector=false",
+      "fields": {
+        "c": "value:--device-stack-protector=false",
+        "platform": "darwin-arm64",
+        "since": "12.6"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-stack-protector=true",
+      "fields": {
+        "c": "value:--device-stack-protector=true",
+        "platform": "darwin-arm64",
+        "since": "12.6"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --device-w",
+      "fields": {
+        "alias": "-dw",
+        "arity": "bare",
+        "c": "option:--device-w",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --diag-error",
+      "fields": {
+        "alias": "-diag-error",
+        "arity": "value",
+        "c": "option:--diag-error",
+        "platform": "darwin-arm64",
+        "separator": ","
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --diag-suppress",
+      "fields": {
+        "alias": "-diag-suppress",
+        "arity": "value",
+        "c": "option:--diag-suppress",
+        "platform": "darwin-arm64",
+        "separator": ","
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --diag-warn",
+      "fields": {
+        "alias": "-diag-warn",
+        "arity": "value",
+        "c": "option:--diag-warn",
+        "platform": "darwin-arm64",
+        "separator": ","
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --diagnose-implicit-tile-var",
+      "fields": {
+        "alias": "-diagnose-implicit-tile-var",
+        "arity": "bare",
+        "c": "option:--diagnose-implicit-tile-var",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --disable-warnings",
+      "fields": {
+        "alias": "-w",
+        "arity": "bare",
+        "c": "option:--disable-warnings",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --display-error-number",
+      "fields": {
+        "alias": "-err-no",
+        "arity": "bare",
+        "c": "option:--display-error-number",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --dlink-time-opt",
+      "fields": {
+        "alias": "-dlto",
+        "arity": "bare",
+        "c": "option:--dlink-time-opt",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --dopt",
+      "fields": {
+        "alias": "-dopt",
+        "arity": "value",
+        "c": "option:--dopt",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --enable-tile",
+      "fields": {
+        "alias": "-enable-tile",
+        "arity": "bare",
+        "c": "option:--enable-tile",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --extensible-whole-program",
+      "fields": {
+        "alias": "-ewp",
+        "arity": "bare",
+        "c": "option:--extensible-whole-program",
+        "default": "false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --extra-device-vectorization",
+      "fields": {
+        "alias": "-extra-device-vectorization",
+        "arity": "bare",
+        "c": "option:--extra-device-vectorization",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --fdevice-syntax-only",
+      "fields": {
+        "alias": "-fdevice-syntax-only",
+        "arity": "bare",
+        "c": "option:--fdevice-syntax-only",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --fdevice-time-trace",
+      "fields": {
+        "alias": "-fdevice-time-trace",
+        "arity": "value",
+        "c": "option:--fdevice-time-trace",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --ffinite-math-only",
+      "fields": {
+        "alias": "-ffinite-math-only",
+        "arity": "bare",
+        "c": "option:--ffinite-math-only",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --fmad",
+      "fields": {
+        "alias": "-fmad",
+        "arity": "value",
+        "c": "option:--fmad",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --fmad=false",
+      "fields": {
+        "c": "value:--fmad=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --fmad=true",
+      "fields": {
+        "c": "value:--fmad=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --fmax-errors",
+      "fields": {
+        "alias": "-fmax-errors",
+        "arity": "value",
+        "c": "option:--fmax-errors",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --fno-signed-zeros",
+      "fields": {
+        "alias": "-fno-signed-zeros",
+        "arity": "bare",
+        "c": "option:--fno-signed-zeros",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --frandom-seed",
+      "fields": {
+        "alias": "-frandom-seed",
+        "arity": "bare",
+        "c": "option:--frandom-seed",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --ftz",
+      "fields": {
+        "alias": "-ftz",
+        "arity": "value",
+        "c": "option:--ftz",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --ftz=false",
+      "fields": {
+        "c": "value:--ftz=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --ftz=true",
+      "fields": {
+        "c": "value:--ftz=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gen-opt-lto",
+      "fields": {
+        "alias": "-gen-opt-lto",
+        "arity": "bare",
+        "c": "option:--gen-opt-lto",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --generate-line-info",
+      "fields": {
+        "alias": "-lineinfo",
+        "arity": "bare",
+        "c": "option:--generate-line-info",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture",
+      "fields": {
+        "alias": "-arch",
+        "arity": "value",
+        "c": "option:--gpu-architecture",
+        "default": "compute_75",
+        "platform": "darwin-arm64",
+        "values": "compute_100|compute_100a|compute_100f|compute_101|compute_101a|compute_101f|compute_103|compute_103a|compute_103f|compute_120|compute_120a|compute_120f|compute_121|compute_121a|compute_121f|compute_75|compute_80|compute_86|compute_87|compute_89|compute_90|compute_90a|sm_100|sm_100a|sm_100f|sm_101|sm_101a|sm_101f|sm_103|sm_103a|sm_103f|sm_120|sm_120a|sm_120f|sm_121|sm_121a|sm_121f|sm_75|sm_80|sm_86|sm_87|sm_89|sm_90|sm_90a"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_100",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_100",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_100a",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_100a",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_100f",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_100f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_101",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_101",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_101a",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_101a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_101f",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_101f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_103",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_103",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_103a",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_103a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_103f",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_103f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_120",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_120",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_120a",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_120a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_120f",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_120f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_121",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_121",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_121a",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_121a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_121f",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_121f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_50",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_50",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_52",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_52",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_53",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_53",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_60",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_60",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_61",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_61",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_62",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_62",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_70",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_70",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_72",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_72",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_75",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_75",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_80",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_80",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_86",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_86",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_87",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_87",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_89",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_89",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_90",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_90",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=compute_90a",
+      "fields": {
+        "c": "value:--gpu-architecture=compute_90a",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_100",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_100",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_100a",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_100a",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_100f",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_100f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_101",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_101",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_101a",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_101a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_101f",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_101f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_103",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_103",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_103a",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_103a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_103f",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_103f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_120",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_120",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_120a",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_120a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_120f",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_120f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_121",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_121",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_121a",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_121a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_121f",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_121f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_50",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_50",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_52",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_52",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_53",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_53",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_60",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_60",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_61",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_61",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_62",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_62",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_70",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_70",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_72",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_72",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_75",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_75",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_80",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_80",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_86",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_86",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_87",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_87",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_89",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_89",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_90",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_90",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --gpu-architecture=sm_90a",
+      "fields": {
+        "c": "value:--gpu-architecture=sm_90a",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --include-path",
+      "fields": {
+        "alias": "-I",
+        "arity": "value",
+        "c": "option:--include-path",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --instantiate-templates-in-pch",
+      "fields": {
+        "alias": "-instantiate-templates-in-pch",
+        "arity": "value",
+        "c": "option:--instantiate-templates-in-pch",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "since": "12.8",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --instantiate-templates-in-pch=false",
+      "fields": {
+        "c": "value:--instantiate-templates-in-pch=false",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --instantiate-templates-in-pch=true",
+      "fields": {
+        "c": "value:--instantiate-templates-in-pch=true",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --jump-table-density",
+      "fields": {
+        "alias": "-jtd",
+        "arity": "value",
+        "c": "option:--jump-table-density",
+        "platform": "darwin-arm64",
+        "since": "12.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --maxrregcount",
+      "fields": {
+        "alias": "-maxrregcount",
+        "arity": "value",
+        "c": "option:--maxrregcount",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --minimal",
+      "fields": {
+        "alias": "-minimal",
+        "arity": "bare",
+        "c": "option:--minimal",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --modify-stack-limit",
+      "fields": {
+        "alias": "-modify-stack-limit",
+        "arity": "value",
+        "c": "option:--modify-stack-limit",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --modify-stack-limit=false",
+      "fields": {
+        "c": "value:--modify-stack-limit=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --modify-stack-limit=true",
+      "fields": {
+        "c": "value:--modify-stack-limit=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --no-cache",
+      "fields": {
+        "alias": "-no-cache",
+        "arity": "bare",
+        "c": "option:--no-cache",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --no-display-error-number",
+      "fields": {
+        "alias": "-no-err-no",
+        "arity": "bare",
+        "c": "option:--no-display-error-number",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --no-source-include",
+      "fields": {
+        "alias": "-no-source-include",
+        "arity": "bare",
+        "c": "option:--no-source-include",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --optimization-info",
+      "fields": {
+        "alias": "-opt-info",
+        "arity": "value",
+        "c": "option:--optimization-info",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --optix-ir",
+      "fields": {
+        "alias": "-optix-ir",
+        "arity": "bare",
+        "c": "option:--optix-ir",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch",
+      "fields": {
+        "alias": "-pch",
+        "arity": "bare",
+        "c": "option:--pch",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch-dir",
+      "fields": {
+        "alias": "-pch-dir",
+        "arity": "value",
+        "c": "option:--pch-dir",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch-messages",
+      "fields": {
+        "alias": "-pch-messages",
+        "arity": "value",
+        "c": "option:--pch-messages",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "since": "12.8",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch-messages=false",
+      "fields": {
+        "c": "value:--pch-messages=false",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch-messages=true",
+      "fields": {
+        "c": "value:--pch-messages=true",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch-verbose",
+      "fields": {
+        "alias": "-pch-verbose",
+        "arity": "value",
+        "c": "option:--pch-verbose",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "since": "12.8",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch-verbose=false",
+      "fields": {
+        "c": "value:--pch-verbose=false",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pch-verbose=true",
+      "fields": {
+        "c": "value:--pch-verbose=true",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --pre-include",
+      "fields": {
+        "alias": "-include",
+        "arity": "value",
+        "c": "option:--pre-include",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --prec-div",
+      "fields": {
+        "alias": "-prec-div",
+        "arity": "value",
+        "c": "option:--prec-div",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --prec-div=false",
+      "fields": {
+        "c": "value:--prec-div=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --prec-div=true",
+      "fields": {
+        "c": "value:--prec-div=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --prec-sqrt",
+      "fields": {
+        "alias": "-prec-sqrt",
+        "arity": "value",
+        "c": "option:--prec-sqrt",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --prec-sqrt=false",
+      "fields": {
+        "c": "value:--prec-sqrt=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --prec-sqrt=true",
+      "fields": {
+        "c": "value:--prec-sqrt=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --ptxas-options",
+      "fields": {
+        "alias": "-Xptxas",
+        "arity": "value",
+        "c": "option:--ptxas-options",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --relocatable-device-code",
+      "fields": {
+        "alias": "-rdc",
+        "arity": "value",
+        "c": "option:--relocatable-device-code",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --relocatable-device-code=false",
+      "fields": {
+        "c": "value:--relocatable-device-code=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --relocatable-device-code=true",
+      "fields": {
+        "c": "value:--relocatable-device-code=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --restrict",
+      "fields": {
+        "alias": "-restrict",
+        "arity": "bare",
+        "c": "option:--restrict",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --simt-only",
+      "fields": {
+        "alias": "-simt-only",
+        "arity": "bare",
+        "c": "option:--simt-only",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --split-compile",
+      "fields": {
+        "alias": "-split-compile",
+        "arity": "value",
+        "c": "option:--split-compile",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --std",
+      "fields": {
+        "alias": "-std",
+        "arity": "value",
+        "c": "option:--std",
+        "default": "c++17",
+        "platform": "darwin-arm64",
+        "values": "c++03|c++11|c++14|c++17|c++20|c++23"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --std=c++03",
+      "fields": {
+        "c": "value:--std=c++03",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --std=c++11",
+      "fields": {
+        "c": "value:--std=c++11",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --std=c++14",
+      "fields": {
+        "c": "value:--std=c++14",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --std=c++17",
+      "fields": {
+        "c": "value:--std=c++17",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --std=c++20",
+      "fields": {
+        "c": "value:--std=c++20",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --std=c++23",
+      "fields": {
+        "c": "value:--std=c++23",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --tile-only",
+      "fields": {
+        "alias": "-tile-only",
+        "arity": "bare",
+        "c": "option:--tile-only",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --tile-preview",
+      "fields": {
+        "alias": "-tile-preview",
+        "arity": "value",
+        "c": "option:--tile-preview",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --time",
+      "fields": {
+        "alias": "-time",
+        "arity": "value",
+        "c": "option:--time",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --undefine-macro",
+      "fields": {
+        "alias": "-U",
+        "arity": "value",
+        "c": "option:--undefine-macro",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --use-bundled-headers",
+      "fields": {
+        "arity": "value",
+        "c": "option:--use-bundled-headers",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --use-pch",
+      "fields": {
+        "alias": "-use-pch",
+        "arity": "value",
+        "c": "option:--use-pch",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --use_fast_math",
+      "fields": {
+        "alias": "-use_fast_math",
+        "arity": "bare",
+        "c": "option:--use_fast_math",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --utf-8",
+      "fields": {
+        "alias": "-utf-8",
+        "arity": "bare",
+        "c": "option:--utf-8",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --warning-as-error",
+      "fields": {
+        "alias": "-Werror",
+        "arity": "value",
+        "c": "option:--warning-as-error",
+        "platform": "darwin-arm64",
+        "separator": ",",
+        "since": "13.1",
+        "values": "all-warnings|conversion|deprecated-declarations|reorder"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --warning-as-error=all-warnings",
+      "fields": {
+        "c": "value:--warning-as-error=all-warnings",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --warning-as-error=conversion",
+      "fields": {
+        "c": "value:--warning-as-error=conversion",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --warning-as-error=deprecated-declarations",
+      "fields": {
+        "c": "value:--warning-as-error=deprecated-declarations",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option --warning-as-error=reorder",
+      "fields": {
+        "c": "value:--warning-as-error=reorder",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -D",
+      "fields": {
+        "alias": "--define-macro",
+        "arity": "value",
+        "c": "option:-D",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -G",
+      "fields": {
+        "alias": "--device-debug",
+        "arity": "bare",
+        "c": "option:-G",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -I",
+      "fields": {
+        "alias": "--include-path",
+        "arity": "value",
+        "c": "option:-I",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Ofc",
+      "fields": {
+        "alias": "--Ofast-compile",
+        "arity": "value",
+        "c": "option:-Ofc",
+        "platform": "darwin-arm64",
+        "since": "12.9",
+        "values": "0|max|mid|min"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Ofc=0",
+      "fields": {
+        "c": "value:-Ofc=0",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Ofc=max",
+      "fields": {
+        "c": "value:-Ofc=max",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Ofc=mid",
+      "fields": {
+        "c": "value:-Ofc=mid",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Ofc=min",
+      "fields": {
+        "c": "value:-Ofc=min",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -U",
+      "fields": {
+        "alias": "--undefine-macro",
+        "arity": "value",
+        "c": "option:-U",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Wconversion",
+      "fields": {
+        "alias": "--Wconversion",
+        "arity": "bare",
+        "c": "option:-Wconversion",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Werror",
+      "fields": {
+        "alias": "--warning-as-error",
+        "arity": "value",
+        "c": "option:-Werror",
+        "platform": "darwin-arm64",
+        "separator": ",",
+        "since": "13.1",
+        "values": "all-warnings|conversion|deprecated-declarations|reorder"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Werror=all-warnings",
+      "fields": {
+        "c": "value:-Werror=all-warnings",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Werror=conversion",
+      "fields": {
+        "c": "value:-Werror=conversion",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Werror=deprecated-declarations",
+      "fields": {
+        "c": "value:-Werror=deprecated-declarations",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Werror=reorder",
+      "fields": {
+        "c": "value:-Werror=reorder",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Wreorder",
+      "fields": {
+        "alias": "--Wreorder",
+        "arity": "bare",
+        "c": "option:-Wreorder",
+        "platform": "darwin-arm64",
+        "since": "13.1"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -Xptxas",
+      "fields": {
+        "alias": "--ptxas-options",
+        "arity": "value",
+        "c": "option:-Xptxas",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch",
+      "fields": {
+        "alias": "--gpu-architecture",
+        "arity": "value",
+        "c": "option:-arch",
+        "default": "compute_75",
+        "platform": "darwin-arm64",
+        "values": "compute_100|compute_100a|compute_100f|compute_101|compute_101a|compute_101f|compute_103|compute_103a|compute_103f|compute_120|compute_120a|compute_120f|compute_121|compute_121a|compute_121f|compute_75|compute_80|compute_86|compute_87|compute_89|compute_90|compute_90a|sm_100|sm_100a|sm_100f|sm_101|sm_101a|sm_101f|sm_103|sm_103a|sm_103f|sm_120|sm_120a|sm_120f|sm_121|sm_121a|sm_121f|sm_75|sm_80|sm_86|sm_87|sm_89|sm_90|sm_90a"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_100",
+      "fields": {
+        "c": "value:-arch=compute_100",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_100a",
+      "fields": {
+        "c": "value:-arch=compute_100a",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_100f",
+      "fields": {
+        "c": "value:-arch=compute_100f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_101",
+      "fields": {
+        "c": "value:-arch=compute_101",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_101a",
+      "fields": {
+        "c": "value:-arch=compute_101a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_101f",
+      "fields": {
+        "c": "value:-arch=compute_101f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_103",
+      "fields": {
+        "c": "value:-arch=compute_103",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_103a",
+      "fields": {
+        "c": "value:-arch=compute_103a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_103f",
+      "fields": {
+        "c": "value:-arch=compute_103f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_120",
+      "fields": {
+        "c": "value:-arch=compute_120",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_120a",
+      "fields": {
+        "c": "value:-arch=compute_120a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_120f",
+      "fields": {
+        "c": "value:-arch=compute_120f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_121",
+      "fields": {
+        "c": "value:-arch=compute_121",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_121a",
+      "fields": {
+        "c": "value:-arch=compute_121a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_121f",
+      "fields": {
+        "c": "value:-arch=compute_121f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_50",
+      "fields": {
+        "c": "value:-arch=compute_50",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_52",
+      "fields": {
+        "c": "value:-arch=compute_52",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_53",
+      "fields": {
+        "c": "value:-arch=compute_53",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_60",
+      "fields": {
+        "c": "value:-arch=compute_60",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_61",
+      "fields": {
+        "c": "value:-arch=compute_61",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_62",
+      "fields": {
+        "c": "value:-arch=compute_62",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_70",
+      "fields": {
+        "c": "value:-arch=compute_70",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_72",
+      "fields": {
+        "c": "value:-arch=compute_72",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_75",
+      "fields": {
+        "c": "value:-arch=compute_75",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_80",
+      "fields": {
+        "c": "value:-arch=compute_80",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_86",
+      "fields": {
+        "c": "value:-arch=compute_86",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_87",
+      "fields": {
+        "c": "value:-arch=compute_87",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_89",
+      "fields": {
+        "c": "value:-arch=compute_89",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_90",
+      "fields": {
+        "c": "value:-arch=compute_90",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=compute_90a",
+      "fields": {
+        "c": "value:-arch=compute_90a",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_100",
+      "fields": {
+        "c": "value:-arch=sm_100",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_100a",
+      "fields": {
+        "c": "value:-arch=sm_100a",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_100f",
+      "fields": {
+        "c": "value:-arch=sm_100f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_101",
+      "fields": {
+        "c": "value:-arch=sm_101",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_101a",
+      "fields": {
+        "c": "value:-arch=sm_101a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_101f",
+      "fields": {
+        "c": "value:-arch=sm_101f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_103",
+      "fields": {
+        "c": "value:-arch=sm_103",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_103a",
+      "fields": {
+        "c": "value:-arch=sm_103a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_103f",
+      "fields": {
+        "c": "value:-arch=sm_103f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_120",
+      "fields": {
+        "c": "value:-arch=sm_120",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_120a",
+      "fields": {
+        "c": "value:-arch=sm_120a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_120f",
+      "fields": {
+        "c": "value:-arch=sm_120f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_121",
+      "fields": {
+        "c": "value:-arch=sm_121",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_121a",
+      "fields": {
+        "c": "value:-arch=sm_121a",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_121f",
+      "fields": {
+        "c": "value:-arch=sm_121f",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_50",
+      "fields": {
+        "c": "value:-arch=sm_50",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_52",
+      "fields": {
+        "c": "value:-arch=sm_52",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_53",
+      "fields": {
+        "c": "value:-arch=sm_53",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_60",
+      "fields": {
+        "c": "value:-arch=sm_60",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_61",
+      "fields": {
+        "c": "value:-arch=sm_61",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_62",
+      "fields": {
+        "c": "value:-arch=sm_62",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_70",
+      "fields": {
+        "c": "value:-arch=sm_70",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_72",
+      "fields": {
+        "c": "value:-arch=sm_72",
+        "dropped-docs": "13.0",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_75",
+      "fields": {
+        "c": "value:-arch=sm_75",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_80",
+      "fields": {
+        "c": "value:-arch=sm_80",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_86",
+      "fields": {
+        "c": "value:-arch=sm_86",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_87",
+      "fields": {
+        "c": "value:-arch=sm_87",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_89",
+      "fields": {
+        "c": "value:-arch=sm_89",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_90",
+      "fields": {
+        "c": "value:-arch=sm_90",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -arch=sm_90a",
+      "fields": {
+        "c": "value:-arch=sm_90a",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -brief-diag",
+      "fields": {
+        "alias": "--brief-diagnostics",
+        "arity": "value",
+        "c": "option:-brief-diag",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -brief-diag=false",
+      "fields": {
+        "c": "value:-brief-diag=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -brief-diag=true",
+      "fields": {
+        "c": "value:-brief-diag=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -builtin-initializer-list",
+      "fields": {
+        "alias": "--builtin-initializer-list",
+        "arity": "value",
+        "c": "option:-builtin-initializer-list",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -builtin-initializer-list=false",
+      "fields": {
+        "c": "value:-builtin-initializer-list=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -builtin-initializer-list=true",
+      "fields": {
+        "c": "value:-builtin-initializer-list=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -builtin-move-forward",
+      "fields": {
+        "alias": "--builtin-move-forward",
+        "arity": "value",
+        "c": "option:-builtin-move-forward",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -builtin-move-forward=false",
+      "fields": {
+        "c": "value:-builtin-move-forward=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -builtin-move-forward=true",
+      "fields": {
+        "c": "value:-builtin-move-forward=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -create-pch",
+      "fields": {
+        "alias": "--create-pch",
+        "arity": "value",
+        "c": "option:-create-pch",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -dc",
+      "fields": {
+        "alias": "--device-c",
+        "arity": "bare",
+        "c": "option:-dc",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -default-device",
+      "fields": {
+        "alias": "--device-as-default-execution-space",
+        "arity": "bare",
+        "c": "option:-default-device",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -device-float128",
+      "fields": {
+        "alias": "--device-float128",
+        "arity": "bare",
+        "c": "option:-device-float128",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -device-int128",
+      "fields": {
+        "alias": "--device-int128",
+        "arity": "bare",
+        "c": "option:-device-int128",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -device-stack-protector",
+      "fields": {
+        "alias": "--device-stack-protector",
+        "arity": "value",
+        "c": "option:-device-stack-protector",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "since": "12.6",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -device-stack-protector=false",
+      "fields": {
+        "c": "value:-device-stack-protector=false",
+        "platform": "darwin-arm64",
+        "since": "12.6"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -device-stack-protector=true",
+      "fields": {
+        "c": "value:-device-stack-protector=true",
+        "platform": "darwin-arm64",
+        "since": "12.6"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -diag-error",
+      "fields": {
+        "alias": "--diag-error",
+        "arity": "value",
+        "c": "option:-diag-error",
+        "platform": "darwin-arm64",
+        "separator": ","
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -diag-suppress",
+      "fields": {
+        "alias": "--diag-suppress",
+        "arity": "value",
+        "c": "option:-diag-suppress",
+        "platform": "darwin-arm64",
+        "separator": ","
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -diag-warn",
+      "fields": {
+        "alias": "--diag-warn",
+        "arity": "value",
+        "c": "option:-diag-warn",
+        "platform": "darwin-arm64",
+        "separator": ","
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -diagnose-implicit-tile-var",
+      "fields": {
+        "alias": "--diagnose-implicit-tile-var",
+        "arity": "bare",
+        "c": "option:-diagnose-implicit-tile-var",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -dlto",
+      "fields": {
+        "alias": "--dlink-time-opt",
+        "arity": "bare",
+        "c": "option:-dlto",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -dopt",
+      "fields": {
+        "alias": "--dopt",
+        "arity": "value",
+        "c": "option:-dopt",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -dw",
+      "fields": {
+        "alias": "--device-w",
+        "arity": "bare",
+        "c": "option:-dw",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -enable-tile",
+      "fields": {
+        "alias": "--enable-tile",
+        "arity": "bare",
+        "c": "option:-enable-tile",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -err-no",
+      "fields": {
+        "alias": "--display-error-number",
+        "arity": "bare",
+        "c": "option:-err-no",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -ewp",
+      "fields": {
+        "alias": "--extensible-whole-program",
+        "arity": "bare",
+        "c": "option:-ewp",
+        "default": "false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -extra-device-vectorization",
+      "fields": {
+        "alias": "--extra-device-vectorization",
+        "arity": "bare",
+        "c": "option:-extra-device-vectorization",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -fdevice-syntax-only",
+      "fields": {
+        "alias": "--fdevice-syntax-only",
+        "arity": "bare",
+        "c": "option:-fdevice-syntax-only",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -fdevice-time-trace",
+      "fields": {
+        "alias": "--fdevice-time-trace",
+        "arity": "value",
+        "c": "option:-fdevice-time-trace",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -ffinite-math-only",
+      "fields": {
+        "alias": "--ffinite-math-only",
+        "arity": "bare",
+        "c": "option:-ffinite-math-only",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -fmad",
+      "fields": {
+        "alias": "--fmad",
+        "arity": "value",
+        "c": "option:-fmad",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -fmad=false",
+      "fields": {
+        "c": "value:-fmad=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -fmad=true",
+      "fields": {
+        "c": "value:-fmad=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -fmax-errors",
+      "fields": {
+        "alias": "--fmax-errors",
+        "arity": "value",
+        "c": "option:-fmax-errors",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -fno-signed-zeros",
+      "fields": {
+        "alias": "--fno-signed-zeros",
+        "arity": "bare",
+        "c": "option:-fno-signed-zeros",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -frandom-seed",
+      "fields": {
+        "alias": "--frandom-seed",
+        "arity": "bare",
+        "c": "option:-frandom-seed",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -ftz",
+      "fields": {
+        "alias": "--ftz",
+        "arity": "value",
+        "c": "option:-ftz",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -ftz=false",
+      "fields": {
+        "c": "value:-ftz=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -ftz=true",
+      "fields": {
+        "c": "value:-ftz=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -gen-opt-lto",
+      "fields": {
+        "alias": "--gen-opt-lto",
+        "arity": "bare",
+        "c": "option:-gen-opt-lto",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -include",
+      "fields": {
+        "alias": "--pre-include",
+        "arity": "value",
+        "c": "option:-include",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -instantiate-templates-in-pch",
+      "fields": {
+        "alias": "--instantiate-templates-in-pch",
+        "arity": "value",
+        "c": "option:-instantiate-templates-in-pch",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "since": "12.8",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -instantiate-templates-in-pch=false",
+      "fields": {
+        "c": "value:-instantiate-templates-in-pch=false",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -instantiate-templates-in-pch=true",
+      "fields": {
+        "c": "value:-instantiate-templates-in-pch=true",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -jtd",
+      "fields": {
+        "alias": "--jump-table-density",
+        "arity": "value",
+        "c": "option:-jtd",
+        "platform": "darwin-arm64",
+        "since": "12.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -lineinfo",
+      "fields": {
+        "alias": "--generate-line-info",
+        "arity": "bare",
+        "c": "option:-lineinfo",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -maxrregcount",
+      "fields": {
+        "alias": "--maxrregcount",
+        "arity": "value",
+        "c": "option:-maxrregcount",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -minimal",
+      "fields": {
+        "alias": "--minimal",
+        "arity": "bare",
+        "c": "option:-minimal",
+        "platform": "darwin-arm64",
+        "since": "12.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -modify-stack-limit",
+      "fields": {
+        "alias": "--modify-stack-limit",
+        "arity": "value",
+        "c": "option:-modify-stack-limit",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -modify-stack-limit=false",
+      "fields": {
+        "c": "value:-modify-stack-limit=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -modify-stack-limit=true",
+      "fields": {
+        "c": "value:-modify-stack-limit=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -no-cache",
+      "fields": {
+        "alias": "--no-cache",
+        "arity": "bare",
+        "c": "option:-no-cache",
+        "platform": "darwin-arm64",
+        "since": "12.9"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -no-err-no",
+      "fields": {
+        "alias": "--no-display-error-number",
+        "arity": "bare",
+        "c": "option:-no-err-no",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -no-source-include",
+      "fields": {
+        "alias": "--no-source-include",
+        "arity": "bare",
+        "c": "option:-no-source-include",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -opt-info",
+      "fields": {
+        "alias": "--optimization-info",
+        "arity": "value",
+        "c": "option:-opt-info",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -optix-ir",
+      "fields": {
+        "alias": "--optix-ir",
+        "arity": "bare",
+        "c": "option:-optix-ir",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch",
+      "fields": {
+        "alias": "--pch",
+        "arity": "bare",
+        "c": "option:-pch",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch-dir",
+      "fields": {
+        "alias": "--pch-dir",
+        "arity": "value",
+        "c": "option:-pch-dir",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch-messages",
+      "fields": {
+        "alias": "--pch-messages",
+        "arity": "value",
+        "c": "option:-pch-messages",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "since": "12.8",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch-messages=false",
+      "fields": {
+        "c": "value:-pch-messages=false",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch-messages=true",
+      "fields": {
+        "c": "value:-pch-messages=true",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch-verbose",
+      "fields": {
+        "alias": "--pch-verbose",
+        "arity": "value",
+        "c": "option:-pch-verbose",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "since": "12.8",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch-verbose=false",
+      "fields": {
+        "c": "value:-pch-verbose=false",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -pch-verbose=true",
+      "fields": {
+        "c": "value:-pch-verbose=true",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -prec-div",
+      "fields": {
+        "alias": "--prec-div",
+        "arity": "value",
+        "c": "option:-prec-div",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -prec-div=false",
+      "fields": {
+        "c": "value:-prec-div=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -prec-div=true",
+      "fields": {
+        "c": "value:-prec-div=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -prec-sqrt",
+      "fields": {
+        "alias": "--prec-sqrt",
+        "arity": "value",
+        "c": "option:-prec-sqrt",
+        "default": "true",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -prec-sqrt=false",
+      "fields": {
+        "c": "value:-prec-sqrt=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -prec-sqrt=true",
+      "fields": {
+        "c": "value:-prec-sqrt=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -rdc",
+      "fields": {
+        "alias": "--relocatable-device-code",
+        "arity": "value",
+        "c": "option:-rdc",
+        "default": "false",
+        "platform": "darwin-arm64",
+        "values": "false|true"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -rdc=false",
+      "fields": {
+        "c": "value:-rdc=false",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -rdc=true",
+      "fields": {
+        "c": "value:-rdc=true",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -restrict",
+      "fields": {
+        "alias": "--restrict",
+        "arity": "bare",
+        "c": "option:-restrict",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -simt-only",
+      "fields": {
+        "alias": "--simt-only",
+        "arity": "bare",
+        "c": "option:-simt-only",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -split-compile",
+      "fields": {
+        "alias": "--split-compile",
+        "arity": "value",
+        "c": "option:-split-compile",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -std",
+      "fields": {
+        "alias": "--std",
+        "arity": "value",
+        "c": "option:-std",
+        "default": "c++17",
+        "platform": "darwin-arm64",
+        "values": "c++03|c++11|c++14|c++17|c++20|c++23"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -std=c++03",
+      "fields": {
+        "c": "value:-std=c++03",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -std=c++11",
+      "fields": {
+        "c": "value:-std=c++11",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -std=c++14",
+      "fields": {
+        "c": "value:-std=c++14",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -std=c++17",
+      "fields": {
+        "c": "value:-std=c++17",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -std=c++20",
+      "fields": {
+        "c": "value:-std=c++20",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -std=c++23",
+      "fields": {
+        "c": "value:-std=c++23",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -tile-only",
+      "fields": {
+        "alias": "--tile-only",
+        "arity": "bare",
+        "c": "option:-tile-only",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -tile-preview",
+      "fields": {
+        "alias": "--tile-preview",
+        "arity": "value",
+        "c": "option:-tile-preview",
+        "platform": "darwin-arm64",
+        "since": "13.5"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -time",
+      "fields": {
+        "alias": "--time",
+        "arity": "value",
+        "c": "option:-time",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -use-pch",
+      "fields": {
+        "alias": "--use-pch",
+        "arity": "value",
+        "c": "option:-use-pch",
+        "platform": "darwin-arm64",
+        "since": "12.8"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -use_fast_math",
+      "fields": {
+        "alias": "--use_fast_math",
+        "arity": "bare",
+        "c": "option:-use_fast_math",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -utf-8",
+      "fields": {
+        "alias": "--utf-8",
+        "arity": "bare",
+        "c": "option:-utf-8",
+        "platform": "darwin-arm64",
+        "since": "13.4"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, option -w",
+      "fields": {
+        "alias": "--disable-warnings",
+        "arity": "bare",
+        "c": "option:-w",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BindFailure struct",
+      "fields": {
+        "c": "go:BindFailure"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BindFailure struct, Err error",
+      "fields": {
+        "c": "go:BindFailure.Err"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BindFailure struct, Symbol string",
+      "fields": {
+        "c": "go:BindFailure.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BundledHeadersInfo struct",
+      "fields": {
+        "c": "nvrtcBundledHeadersInfo",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BundledHeadersInfo struct, Available int32",
+      "fields": {
+        "c": "nvrtcBundledHeadersInfo.available",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BundledHeadersInfo struct, CompressedSize uint",
+      "fields": {
+        "c": "nvrtcBundledHeadersInfo.compressedSize",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMajor int32",
+      "fields": {
+        "c": "nvrtcBundledHeadersInfo.cudaVersionMajor",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMinor int32",
+      "fields": {
+        "c": "nvrtcBundledHeadersInfo.cudaVersionMinor",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BundledHeadersInfo struct, NumFiles uint32",
+      "fields": {
+        "c": "nvrtcBundledHeadersInfo.numFiles",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type BundledHeadersInfo struct, UncompressedSize uint",
+      "fields": {
+        "c": "nvrtcBundledHeadersInfo.uncompressedSize",
+        "platform": "darwin-arm64",
+        "since": "13.3"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type CallError struct",
+      "fields": {
+        "c": "go:CallError"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type CallError struct, Func string",
+      "fields": {
+        "c": "go:CallError.Func"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type CallError struct, Result Result",
+      "fields": {
+        "c": "go:CallError.Result"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type Header struct",
+      "fields": {
+        "c": "go:Header"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type Header struct, Name string",
+      "fields": {
+        "c": "go:Header.Name"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type Header struct, Source string",
+      "fields": {
+        "c": "go:Header.Source"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryAttempt struct",
+      "fields": {
+        "c": "go:LibraryAttempt"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryAttempt struct, Err error",
+      "fields": {
+        "c": "go:LibraryAttempt.Err"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryAttempt struct, Name string",
+      "fields": {
+        "c": "go:LibraryAttempt.Name"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryConflictError struct",
+      "fields": {
+        "c": "go:LibraryConflictError"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryConflictError struct, Implicit bool",
+      "fields": {
+        "c": "go:LibraryConflictError.Implicit"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryConflictError struct, Loaded string",
+      "fields": {
+        "c": "go:LibraryConflictError.Loaded"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryConflictError struct, Requested string",
+      "fields": {
+        "c": "go:LibraryConflictError.Requested"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryError struct",
+      "fields": {
+        "c": "go:LibraryError"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryError struct, Attempts []LibraryAttempt",
+      "fields": {
+        "c": "go:LibraryError.Attempts"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryError struct, Env string",
+      "fields": {
+        "c": "go:LibraryError.Env"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryError struct, Hint string",
+      "fields": {
+        "c": "go:LibraryError.Hint"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryError struct, Library string",
+      "fields": {
+        "c": "go:LibraryError.Library"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type LibraryError struct, Path string",
+      "fields": {
+        "c": "go:LibraryError.Path"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type Program uintptr",
+      "fields": {
+        "c": "nvrtcProgram",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type Result int32",
+      "fields": {
+        "c": "nvrtcResult",
+        "platform": "darwin-arm64"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type SymbolError struct",
+      "fields": {
+        "c": "go:SymbolError"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type SymbolError struct, Err error",
+      "fields": {
+        "c": "go:SymbolError.Err"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type SymbolError struct, Symbol string",
+      "fields": {
+        "c": "go:SymbolError.Symbol"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type VersionMismatchError struct",
+      "fields": {
+        "c": "go:VersionMismatchError"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type VersionMismatchError struct, Got int",
+      "fields": {
+        "c": "go:VersionMismatchError.Got"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type VersionMismatchError struct, Path string",
+      "fields": {
+        "c": "go:VersionMismatchError.Path"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type VersionMismatchError struct, Raw int",
+      "fields": {
+        "c": "go:VersionMismatchError.Raw"
+      }
+    },
+    {
+      "declaration": "pkg nvrtc, type VersionMismatchError struct, Want int",
+      "fields": {
+        "c": "go:VersionMismatchError.Want"
+      }
+    }
+  ]
+}

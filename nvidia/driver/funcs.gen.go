@@ -95,6 +95,8 @@ var (
 	symctxAttach                                          uintptr
 	symctxCreate                                          uintptr
 	floorctxCreate                                        bool // symctxCreate is cuCtxCreate_v2
+	symctxCreateV2                                        uintptr
+	symctxCreateV3                                        uintptr
 	symctxCreateV4                                        uintptr
 	symctxDestroy                                         uintptr
 	symctxDetach                                          uintptr
@@ -154,6 +156,8 @@ var (
 	symdeviceGetProperties                                uintptr
 	symdeviceGetTexture1DLinearMaxWidth                   uintptr
 	symdeviceGetUuid                                      uintptr
+	symdeviceGetUuidV1                                    uintptr
+	symdeviceGetUuidV2                                    uintptr
 	symdeviceGraphMemTrim                                 uintptr
 	symdevicePrimaryCtxGetState                           uintptr
 	symdevicePrimaryCtxRelease                            uintptr
@@ -197,6 +201,7 @@ var (
 	symgraphAddChildGraphNode                             uintptr
 	symgraphAddDependencies                               uintptr
 	floorgraphAddDependencies                             bool // symgraphAddDependencies is cuGraphAddDependencies
+	symgraphAddDependenciesV1                             uintptr
 	symgraphAddDependenciesV2                             uintptr
 	symgraphAddEmptyNode                                  uintptr
 	symgraphAddEventRecordNode                            uintptr
@@ -211,6 +216,7 @@ var (
 	symgraphAddMemsetNode                                 uintptr
 	symgraphAddNode                                       uintptr
 	floorgraphAddNode                                     bool // symgraphAddNode is cuGraphAddNode
+	symgraphAddNodeV1                                     uintptr
 	symgraphAddNodeV2                                     uintptr
 	symgraphAddNodeV3                                     uintptr
 	symgraphBatchMemOpNodeGetParams                       uintptr
@@ -247,6 +253,7 @@ var (
 	symgraphExternalSemaphoresWaitNodeSetParams           uintptr
 	symgraphGetEdges                                      uintptr
 	floorgraphGetEdges                                    bool // symgraphGetEdges is cuGraphGetEdges
+	symgraphGetEdgesV1                                    uintptr
 	symgraphGetEdgesV2                                    uintptr
 	symgraphGetId                                         uintptr
 	symgraphGetNodes                                      uintptr
@@ -271,9 +278,11 @@ var (
 	symgraphNodeGetContainingGraph                        uintptr
 	symgraphNodeGetDependencies                           uintptr
 	floorgraphNodeGetDependencies                         bool // symgraphNodeGetDependencies is cuGraphNodeGetDependencies
+	symgraphNodeGetDependenciesV1                         uintptr
 	symgraphNodeGetDependenciesV2                         uintptr
 	symgraphNodeGetDependentNodes                         uintptr
 	floorgraphNodeGetDependentNodes                       bool // symgraphNodeGetDependentNodes is cuGraphNodeGetDependentNodes
+	symgraphNodeGetDependentNodesV1                       uintptr
 	symgraphNodeGetDependentNodesV2                       uintptr
 	symgraphNodeGetEnabled                                uintptr
 	symgraphNodeGetLocalId                                uintptr
@@ -287,6 +296,7 @@ var (
 	symgraphReleaseUserObject                             uintptr
 	symgraphRemoveDependencies                            uintptr
 	floorgraphRemoveDependencies                          bool // symgraphRemoveDependencies is cuGraphRemoveDependencies
+	symgraphRemoveDependenciesV1                          uintptr
 	symgraphRemoveDependenciesV2                          uintptr
 	symgraphRetainUserObject                              uintptr
 	symgraphUpload                                        uintptr
@@ -326,6 +336,7 @@ var (
 	symlaunchGrid                                         uintptr
 	symlaunchGridAsync                                    uintptr
 	symlaunchHostFunc                                     uintptr
+	symlaunchHostFuncV1                                   uintptr
 	symlaunchHostFuncV2                                   uintptr
 	symlaunchKernel                                       uintptr
 	symlaunchKernelEx                                     uintptr
@@ -363,7 +374,9 @@ var (
 	symlogsUnregisterCallback                             uintptr
 	symmemAddressFree                                     uintptr
 	symmemAddressReserve                                  uintptr
+	symmemAdviseV2                                        uintptr
 	symmemAdvise                                          uintptr
+	symmemAdviseV1                                        uintptr
 	symMemAlloc                                           uintptr
 	symmemAllocAsync                                      uintptr
 	symmemAllocFromPoolAsync                              uintptr
@@ -406,7 +419,9 @@ var (
 	symmemPoolSetAccess                                   uintptr
 	symmemPoolSetAttribute                                uintptr
 	symmemPoolTrimTo                                      uintptr
+	symmemPrefetchAsyncV2                                 uintptr
 	symmemPrefetchAsync                                   uintptr
+	symmemPrefetchAsyncV1                                 uintptr
 	symmemPrefetchBatchAsync                              uintptr
 	symmemRangeGetAttribute                               uintptr
 	symmemRangeGetAttributes                              uintptr
@@ -422,6 +437,9 @@ var (
 	symMemcpy3D                                           uintptr
 	symmemcpy3DAsync                                      uintptr
 	symmemcpy3DBatchAsync                                 uintptr
+	floormemcpy3DBatchAsync                               bool // symmemcpy3DBatchAsync is cuMemcpy3DBatchAsync
+	symmemcpy3DBatchAsyncV1                               uintptr
+	symmemcpy3DBatchAsyncV2                               uintptr
 	symMemcpy3DPeer                                       uintptr
 	symmemcpy3DPeerAsync                                  uintptr
 	symmemcpy3DWithAttributesAsync                        uintptr
@@ -431,6 +449,9 @@ var (
 	symmemcpyAtoH                                         uintptr
 	symmemcpyAtoHAsync                                    uintptr
 	symmemcpyBatchAsync                                   uintptr
+	floormemcpyBatchAsync                                 bool // symmemcpyBatchAsync is cuMemcpyBatchAsync
+	symmemcpyBatchAsyncV1                                 uintptr
+	symmemcpyBatchAsyncV2                                 uintptr
 	symmemcpyDtoA                                         uintptr
 	symmemcpyDtoD                                         uintptr
 	symmemcpyDtoDAsync                                    uintptr
@@ -512,8 +533,10 @@ var (
 	symstreamGetAttribute                                 uintptr
 	symstreamGetCaptureInfo                               uintptr
 	floorstreamGetCaptureInfo                             bool // symstreamGetCaptureInfo is cuStreamGetCaptureInfo_v2
+	symstreamGetCaptureInfoV2                             uintptr
 	symstreamGetCaptureInfoV3                             uintptr
 	symstreamGetCtx                                       uintptr
+	symstreamGetCtxV1                                     uintptr
 	symstreamGetCtxV2                                     uintptr
 	symstreamGetDevResource                               uintptr
 	symstreamGetDevice                                    uintptr
@@ -527,6 +550,7 @@ var (
 	symstreamSynchronize                                  uintptr
 	symstreamUpdateCaptureDependencies                    uintptr
 	floorstreamUpdateCaptureDependencies                  bool // symstreamUpdateCaptureDependencies is cuStreamUpdateCaptureDependencies
+	symstreamUpdateCaptureDependenciesV1                  uintptr
 	symstreamUpdateCaptureDependenciesV2                  uintptr
 	symstreamWaitEvent                                    uintptr
 	symstreamWaitValue32                                  uintptr
@@ -686,6 +710,21 @@ func ffiCall8(fn uintptr, floatMask uint32, a0, a1, a2, a3, a4, a5, a6, a7 uintp
 	args[6] = a6
 	args[7] = a7
 	return ffi.CallFloat(fn, 8, &args, floatMask)
+}
+
+//go:uintptrescapes
+func ffiCall9(fn uintptr, floatMask uint32, a0, a1, a2, a3, a4, a5, a6, a7, a8 uintptr) (r1, rf uintptr) {
+	var args [ffi.MaxArgs]uintptr
+	args[0] = a0
+	args[1] = a1
+	args[2] = a2
+	args[3] = a3
+	args[4] = a4
+	args[5] = a5
+	args[6] = a6
+	args[7] = a7
+	args[8] = a8
+	return ffi.CallFloat(fn, 9, &args, floatMask)
 }
 
 //go:uintptrescapes
@@ -1044,6 +1083,18 @@ func fnctxCreate(a0 *Context, a1 *CtxCreateParams, a2 uint32, a3 Device) Result 
 	return Result(r1)
 }
 
+// fnctxCreateV2 calls cuCtxCreate_v2.
+func fnctxCreateV2(a0 *Context, a1 uint32, a2 Device) Result {
+	r1, _ := ffiCallWidths3(symctxCreateV2, 0, 0x3c, uintptr(unsafe.Pointer(a0)), uintptr(a1), uintptr(a2))
+	return Result(r1)
+}
+
+// fnctxCreateV3 calls cuCtxCreate_v3.
+func fnctxCreateV3(a0 *Context, a1 *ExecAffinityParam, a2 int32, a3 uint32, a4 Device) Result {
+	r1, _ := ffiCallWidths5(symctxCreateV3, 0, 0x3f0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3), uintptr(a4))
+	return Result(r1)
+}
+
 // fnctxCreateV4 calls cuCtxCreate_v4.
 func fnctxCreateV4(a0 *Context, a1 *CtxCreateParams, a2 uint32, a3 Device) Result {
 	r1, _ := ffiCallWidths4(symctxCreateV4, 0, 0xf0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3))
@@ -1392,9 +1443,21 @@ func fndeviceGetTexture1DLinearMaxWidth(a0 *uint, a1 ArrayFormat, a2 uint32, a3 
 	return Result(r1)
 }
 
-// fndeviceGetUuid calls cuDeviceGetUuid_v2.
+// fndeviceGetUuid calls the first of cuDeviceGetUuid_v2, cuDeviceGetUuid that the library exports.
 func fndeviceGetUuid(a0 *Uuid, a1 Device) Result {
 	r1, _ := ffiCallWidths2(symdeviceGetUuid, 0, 0xc, uintptr(unsafe.Pointer(a0)), uintptr(a1))
+	return Result(r1)
+}
+
+// fndeviceGetUuidV1 calls cuDeviceGetUuid.
+func fndeviceGetUuidV1(a0 *Uuid, a1 Device) Result {
+	r1, _ := ffiCallWidths2(symdeviceGetUuidV1, 0, 0xc, uintptr(unsafe.Pointer(a0)), uintptr(a1))
+	return Result(r1)
+}
+
+// fndeviceGetUuidV2 calls cuDeviceGetUuid_v2.
+func fndeviceGetUuidV2(a0 *Uuid, a1 Device) Result {
+	r1, _ := ffiCallWidths2(symdeviceGetUuidV2, 0, 0xc, uintptr(unsafe.Pointer(a0)), uintptr(a1))
 	return Result(r1)
 }
 
@@ -1657,6 +1720,12 @@ func fngraphAddDependencies(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 *GraphEdg
 	return Result(r1)
 }
 
+// fngraphAddDependenciesV1 calls cuGraphAddDependencies.
+func fngraphAddDependenciesV1(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 uint) Result {
+	r1, _ := ffiCall4(symgraphAddDependenciesV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3))
+	return Result(r1)
+}
+
 // fngraphAddDependenciesV2 calls cuGraphAddDependencies_v2.
 func fngraphAddDependenciesV2(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 *GraphEdgeData, a4 uint) Result {
 	r1, _ := ffiCall5(symgraphAddDependenciesV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(a4))
@@ -1729,7 +1798,7 @@ func fngraphAddMemsetNode(a0 *GraphNode, a1 Graph, a2 *GraphNode, a3 uint, a4 *M
 	return Result(r1)
 }
 
-// fngraphAddNode calls the first of cuGraphAddNode_v3, cuGraphAddNode_v2 that the library exports, or cuGraphAddNode when floorgraphAddNode is set.
+// fngraphAddNode calls cuGraphAddNode_v2, or cuGraphAddNode when floorgraphAddNode is set.
 func fngraphAddNode(a0 *GraphNode, a1 Graph, a2 *GraphNode, a3 *GraphEdgeData, a4 uint, a5 *GraphNodeParams) Result {
 	if floorgraphAddNode {
 		if a3 != nil {
@@ -1739,6 +1808,12 @@ func fngraphAddNode(a0 *GraphNode, a1 Graph, a2 *GraphNode, a3 *GraphEdgeData, a
 		return Result(r1)
 	}
 	r1, _ := ffiCall6(symgraphAddNode, 0, uintptr(unsafe.Pointer(a0)), uintptr(a1), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(a4), uintptr(unsafe.Pointer(a5)))
+	return Result(r1)
+}
+
+// fngraphAddNodeV1 calls cuGraphAddNode.
+func fngraphAddNodeV1(a0 *GraphNode, a1 Graph, a2 *GraphNode, a3 uint, a4 *GraphNodeParams) Result {
+	r1, _ := ffiCall5(symgraphAddNodeV1, 0, uintptr(unsafe.Pointer(a0)), uintptr(a1), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(unsafe.Pointer(a4)))
 	return Result(r1)
 }
 
@@ -1959,6 +2034,12 @@ func fngraphGetEdges(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 *GraphEdgeData, 
 	return Result(r1)
 }
 
+// fngraphGetEdgesV1 calls cuGraphGetEdges.
+func fngraphGetEdgesV1(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 *uint) Result {
+	r1, _ := ffiCall4(symgraphGetEdgesV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)))
+	return Result(r1)
+}
+
 // fngraphGetEdgesV2 calls cuGraphGetEdges_v2.
 func fngraphGetEdgesV2(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 *GraphEdgeData, a4 *uint) Result {
 	r1, _ := ffiCall5(symgraphGetEdgesV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(unsafe.Pointer(a4)))
@@ -2104,6 +2185,12 @@ func fngraphNodeGetDependencies(a0 GraphNode, a1 *GraphNode, a2 *GraphEdgeData, 
 	return Result(r1)
 }
 
+// fngraphNodeGetDependenciesV1 calls cuGraphNodeGetDependencies.
+func fngraphNodeGetDependenciesV1(a0 GraphNode, a1 *GraphNode, a2 *uint) Result {
+	r1, _ := ffiCall3(symgraphNodeGetDependenciesV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
+	return Result(r1)
+}
+
 // fngraphNodeGetDependenciesV2 calls cuGraphNodeGetDependencies_v2.
 func fngraphNodeGetDependenciesV2(a0 GraphNode, a1 *GraphNode, a2 *GraphEdgeData, a3 *uint) Result {
 	r1, _ := ffiCall4(symgraphNodeGetDependenciesV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)))
@@ -2120,6 +2207,12 @@ func fngraphNodeGetDependentNodes(a0 GraphNode, a1 *GraphNode, a2 *GraphEdgeData
 		return Result(r1)
 	}
 	r1, _ := ffiCall4(symgraphNodeGetDependentNodes, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)))
+	return Result(r1)
+}
+
+// fngraphNodeGetDependentNodesV1 calls cuGraphNodeGetDependentNodes.
+func fngraphNodeGetDependentNodesV1(a0 GraphNode, a1 *GraphNode, a2 *uint) Result {
+	r1, _ := ffiCall3(symgraphNodeGetDependentNodesV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)))
 	return Result(r1)
 }
 
@@ -2199,6 +2292,12 @@ func fngraphRemoveDependencies(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 *Graph
 		return Result(r1)
 	}
 	r1, _ := ffiCall5(symgraphRemoveDependencies, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(a4))
+	return Result(r1)
+}
+
+// fngraphRemoveDependenciesV1 calls cuGraphRemoveDependencies.
+func fngraphRemoveDependenciesV1(a0 Graph, a1 *GraphNode, a2 *GraphNode, a3 uint) Result {
+	r1, _ := ffiCall4(symgraphRemoveDependenciesV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3))
 	return Result(r1)
 }
 
@@ -2424,6 +2523,12 @@ func fnlaunchHostFunc(a0 Stream, a1 uintptr, a2 uintptr) Result {
 	return Result(r1)
 }
 
+// fnlaunchHostFuncV1 calls cuLaunchHostFunc.
+func fnlaunchHostFuncV1(a0 Stream, a1 uintptr, a2 uintptr) Result {
+	r1, _ := ffiCall3(symlaunchHostFuncV1, 0, uintptr(a0), uintptr(a1), uintptr(a2))
+	return Result(r1)
+}
+
 // fnlaunchHostFuncV2 calls cuLaunchHostFunc_v2.
 func fnlaunchHostFuncV2(a0 Stream, a1 uintptr, a2 uintptr, a3 uint32) Result {
 	r1, _ := ffiCallWidths4(symlaunchHostFuncV2, 0, 0xc0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3))
@@ -2646,9 +2751,21 @@ func fnmemAddressReserve(a0 *DevicePtr, a1 uint, a2 uint, a3 DevicePtr, a4 uint6
 	return Result(r1)
 }
 
-// fnmemAdvise calls cuMemAdvise_v2.
-func fnmemAdvise(a0 DevicePtr, a1 uint, a2 MemAdvise, a3 MemLocation) Result {
-	r1, _ := ffiCallWidths4(symmemAdvise, 0, 0x30, uintptr(a0), uintptr(a1), uintptr(a2), *(*uintptr)(unsafe.Pointer(&a3)))
+// fnmemAdviseV2 calls cuMemAdvise_v2.
+func fnmemAdviseV2(a0 DevicePtr, a1 uint, a2 MemAdvise, a3 MemLocation) Result {
+	r1, _ := ffiCallWidths4(symmemAdviseV2, 0, 0x30, uintptr(a0), uintptr(a1), uintptr(a2), *(*uintptr)(unsafe.Pointer(&a3)))
+	return Result(r1)
+}
+
+// fnmemAdvise calls cuMemAdvise.
+func fnmemAdvise(a0 DevicePtr, a1 uint, a2 MemAdvise, a3 Device) Result {
+	r1, _ := ffiCallWidths4(symmemAdvise, 0, 0xf0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3))
+	return Result(r1)
+}
+
+// fnmemAdviseV1 calls cuMemAdvise.
+func fnmemAdviseV1(a0 DevicePtr, a1 uint, a2 MemAdvise, a3 Device) Result {
+	r1, _ := ffiCallWidths4(symmemAdviseV1, 0, 0xf0, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3))
 	return Result(r1)
 }
 
@@ -2904,9 +3021,21 @@ func fnmemPoolTrimTo(a0 MemoryPool, a1 uint) Result {
 	return Result(r1)
 }
 
-// fnmemPrefetchAsync calls cuMemPrefetchAsync_v2.
-func fnmemPrefetchAsync(a0 DevicePtr, a1 uint, a2 MemLocation, a3 uint32, a4 Stream) Result {
-	r1, _ := ffiCallWidths5(symmemPrefetchAsync, 0, 0xc0, uintptr(a0), uintptr(a1), *(*uintptr)(unsafe.Pointer(&a2)), uintptr(a3), uintptr(a4))
+// fnmemPrefetchAsyncV2 calls cuMemPrefetchAsync_v2.
+func fnmemPrefetchAsyncV2(a0 DevicePtr, a1 uint, a2 MemLocation, a3 uint32, a4 Stream) Result {
+	r1, _ := ffiCallWidths5(symmemPrefetchAsyncV2, 0, 0xc0, uintptr(a0), uintptr(a1), *(*uintptr)(unsafe.Pointer(&a2)), uintptr(a3), uintptr(a4))
+	return Result(r1)
+}
+
+// fnmemPrefetchAsync calls cuMemPrefetchAsync.
+func fnmemPrefetchAsync(a0 DevicePtr, a1 uint, a2 Device, a3 Stream) Result {
+	r1, _ := ffiCallWidths4(symmemPrefetchAsync, 0, 0x30, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3))
+	return Result(r1)
+}
+
+// fnmemPrefetchAsyncV1 calls cuMemPrefetchAsync.
+func fnmemPrefetchAsyncV1(a0 DevicePtr, a1 uint, a2 Device, a3 Stream) Result {
+	r1, _ := ffiCallWidths4(symmemPrefetchAsyncV1, 0, 0x30, uintptr(a0), uintptr(a1), uintptr(a2), uintptr(a3))
 	return Result(r1)
 }
 
@@ -2994,9 +3123,29 @@ func fnmemcpy3DAsync(a0 *Memcpy3d, a1 Stream) Result {
 	return Result(r1)
 }
 
-// fnmemcpy3DBatchAsync calls cuMemcpy3DBatchAsync_v2.
+// fnmemcpy3DBatchAsync calls cuMemcpy3DBatchAsync_v2, or cuMemcpy3DBatchAsync when floormemcpy3DBatchAsync is set.
 func fnmemcpy3DBatchAsync(a0 uint, a1 *Memcpy3dBatchOp, a2 uint64, a3 Stream) Result {
+	if floormemcpy3DBatchAsync {
+		cells := scratchmemcpy3DBatchAsync.get()
+		defer scratchmemcpy3DBatchAsync.put(cells)
+		r1, _ := ffiCall5(symmemcpy3DBatchAsync, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(&cells[0])), uintptr(a2), uintptr(a3))
+		return Result(r1)
+	}
 	r1, _ := ffiCall4(symmemcpy3DBatchAsync, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3))
+	return Result(r1)
+}
+
+var scratchmemcpy3DBatchAsync outSlot[[1]uint64]
+
+// fnmemcpy3DBatchAsyncV1 calls cuMemcpy3DBatchAsync.
+func fnmemcpy3DBatchAsyncV1(a0 uint, a1 *Memcpy3dBatchOp, a2 *uint, a3 uint64, a4 Stream) Result {
+	r1, _ := ffiCall5(symmemcpy3DBatchAsyncV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(a4))
+	return Result(r1)
+}
+
+// fnmemcpy3DBatchAsyncV2 calls cuMemcpy3DBatchAsync_v2.
+func fnmemcpy3DBatchAsyncV2(a0 uint, a1 *Memcpy3dBatchOp, a2 uint64, a3 Stream) Result {
+	r1, _ := ffiCall4(symmemcpy3DBatchAsyncV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3))
 	return Result(r1)
 }
 
@@ -3048,9 +3197,29 @@ func fnmemcpyAtoHAsync(a0 unsafe.Pointer, a1 Array, a2 uint, a3 uint, a4 Stream)
 	return Result(r1)
 }
 
-// fnmemcpyBatchAsync calls cuMemcpyBatchAsync_v2.
+// fnmemcpyBatchAsync calls cuMemcpyBatchAsync_v2, or cuMemcpyBatchAsync when floormemcpyBatchAsync is set.
 func fnmemcpyBatchAsync(a0 *DevicePtr, a1 *DevicePtr, a2 *uint, a3 uint, a4 *MemcpyAttributes, a5 *uint, a6 uint, a7 Stream) Result {
+	if floormemcpyBatchAsync {
+		cells := scratchmemcpyBatchAsync.get()
+		defer scratchmemcpyBatchAsync.put(cells)
+		r1, _ := ffiCall9(symmemcpyBatchAsync, 0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(unsafe.Pointer(a4)), uintptr(unsafe.Pointer(a5)), uintptr(a6), uintptr(unsafe.Pointer(&cells[0])), uintptr(a7))
+		return Result(r1)
+	}
 	r1, _ := ffiCall8(symmemcpyBatchAsync, 0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(unsafe.Pointer(a4)), uintptr(unsafe.Pointer(a5)), uintptr(a6), uintptr(a7))
+	return Result(r1)
+}
+
+var scratchmemcpyBatchAsync outSlot[[1]uint64]
+
+// fnmemcpyBatchAsyncV1 calls cuMemcpyBatchAsync.
+func fnmemcpyBatchAsyncV1(a0 *DevicePtr, a1 *DevicePtr, a2 *uint, a3 uint, a4 *MemcpyAttributes, a5 *uint, a6 uint, a7 *uint, a8 Stream) Result {
+	r1, _ := ffiCall9(symmemcpyBatchAsyncV1, 0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(unsafe.Pointer(a4)), uintptr(unsafe.Pointer(a5)), uintptr(a6), uintptr(unsafe.Pointer(a7)), uintptr(a8))
+	return Result(r1)
+}
+
+// fnmemcpyBatchAsyncV2 calls cuMemcpyBatchAsync_v2.
+func fnmemcpyBatchAsyncV2(a0 *DevicePtr, a1 *DevicePtr, a2 *uint, a3 uint, a4 *MemcpyAttributes, a5 *uint, a6 uint, a7 Stream) Result {
+	r1, _ := ffiCall8(symmemcpyBatchAsyncV2, 0, uintptr(unsafe.Pointer(a0)), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(unsafe.Pointer(a4)), uintptr(unsafe.Pointer(a5)), uintptr(a6), uintptr(a7))
 	return Result(r1)
 }
 
@@ -3541,6 +3710,12 @@ func fnstreamGetCaptureInfo(a0 Stream, a1 *StreamCaptureStatus, a2 *uint64, a3 *
 	return Result(r1)
 }
 
+// fnstreamGetCaptureInfoV2 calls cuStreamGetCaptureInfo_v2.
+func fnstreamGetCaptureInfoV2(a0 Stream, a1 *StreamCaptureStatus, a2 *uint64, a3 *Graph, a4 **GraphNode, a5 *uint) Result {
+	r1, _ := ffiCall6(symstreamGetCaptureInfoV2, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(unsafe.Pointer(a4)), uintptr(unsafe.Pointer(a5)))
+	return Result(r1)
+}
+
 // fnstreamGetCaptureInfoV3 calls cuStreamGetCaptureInfo_v3.
 func fnstreamGetCaptureInfoV3(a0 Stream, a1 *StreamCaptureStatus, a2 *uint64, a3 *Graph, a4 **GraphNode, a5 **GraphEdgeData, a6 *uint) Result {
 	r1, _ := ffiCall7(symstreamGetCaptureInfoV3, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(unsafe.Pointer(a3)), uintptr(unsafe.Pointer(a4)), uintptr(unsafe.Pointer(a5)), uintptr(unsafe.Pointer(a6)))
@@ -3550,6 +3725,12 @@ func fnstreamGetCaptureInfoV3(a0 Stream, a1 *StreamCaptureStatus, a2 *uint64, a3
 // fnstreamGetCtx calls cuStreamGetCtx.
 func fnstreamGetCtx(a0 Stream, a1 *Context) Result {
 	r1, _ := ffiCall2(symstreamGetCtx, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
+	return Result(r1)
+}
+
+// fnstreamGetCtxV1 calls cuStreamGetCtx.
+func fnstreamGetCtxV1(a0 Stream, a1 *Context) Result {
+	r1, _ := ffiCall2(symstreamGetCtxV1, 0, uintptr(a0), uintptr(unsafe.Pointer(a1)))
 	return Result(r1)
 }
 
@@ -3629,6 +3810,12 @@ func fnstreamUpdateCaptureDependencies(a0 Stream, a1 *GraphNode, a2 *GraphEdgeDa
 		return Result(r1)
 	}
 	r1, _ := ffiCallWidths5(symstreamUpdateCaptureDependencies, 0, 0x300, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(unsafe.Pointer(a2)), uintptr(a3), uintptr(a4))
+	return Result(r1)
+}
+
+// fnstreamUpdateCaptureDependenciesV1 calls cuStreamUpdateCaptureDependencies.
+func fnstreamUpdateCaptureDependenciesV1(a0 Stream, a1 *GraphNode, a2 uint, a3 uint32) Result {
+	r1, _ := ffiCallWidths4(symstreamUpdateCaptureDependenciesV1, 0, 0xc0, uintptr(a0), uintptr(unsafe.Pointer(a1)), uintptr(a2), uintptr(a3))
 	return Result(r1)
 }
 
@@ -4227,6 +4414,8 @@ var slotArrayGetSparseProperties outSlot[ArraySparseProperties]
 // [CheckpointOperationHandle.Complete] will first synchronize on the streams returned by [CheckpointProcessCheckpoint] or [CheckpointProcessRestore]. The driver assumes that the application has completed copying the memory to or from custom storage once synchronization is done. None of the streams returned by [CheckpointProcessCheckpoint] or [CheckpointProcessRestore] should be in stream capture mode; any attempt to do so would result in [ErrStreamCaptureUnsupported]. Once the synchronization is done, [CheckpointOperationHandle.Complete] will unmap the GPU memory that was mapped on each GPU in a particular [CheckpointProcessCheckpoint] or [CheckpointProcessRestore] operation. [CheckpointOperationHandle.Complete] identifies the operation to be completed using handle. This handle is set by [CheckpointProcessCheckpoint] or [CheckpointProcessRestore].
 // When the call returns successfully, the target process will be in the [ProcessStateCheckpointed] state when completing a checkpoint operation or the [ProcessStateLocked] state when completing a restore operation.
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasCheckpointOperationComplete].
+//
 //   - handle: [CheckpointCustomStorageInfo].handle set by a prior [CheckpointProcessCheckpoint] or [CheckpointProcessRestore] call
 //
 // Errors:
@@ -4254,6 +4443,8 @@ func checkpointOperationComplete(handle CheckpointOperationHandle) error {
 // When checkpointing to custom storage, the application is expected to retain primary contexts of all the devices used by the process to be checkpointed. Otherwise [CheckpointProcessCheckpoint] will return [ErrInvalidContext]. Unlike other checkpoint operations, checkpointing to custom storage requires [Init] to have been called before execution. Checkpointing the calling process’s GPU memory to custom storage is not supported. Upon successful return, the target process will be in the [ProcessStateCheckpointing] state.
 // When [CheckpointCheckpointArgs].customStorageInfo_out is NULL, the GPU memory contents will be brought into host memory by [CheckpointProcessCheckpoint]. The application is not expected to copy the GPU memory contents. The application is also not expected to call [CheckpointOperationHandle.Complete]. Upon successful return, the target process will be in the [ProcessStateCheckpointed] state.
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasCheckpointProcessCheckpoint].
+//
 //   - pid: The process ID of the CUDA process
 //   - args: Optional checkpoint operation arguments
 //
@@ -4275,6 +4466,8 @@ func CheckpointProcessCheckpoint(pid int32, args *CheckpointCheckpointArgs) erro
 // CheckpointProcessGetRestoreThreadId returns the restore thread ID for a CUDA process.
 //
 // Returns the thread ID of the CUDA restore thread for the process specified by pid.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasCheckpointProcessGetRestoreThreadId].
 //
 //   - pid: The process ID of the CUDA process
 //
@@ -4303,6 +4496,8 @@ var slotCheckpointProcessGetRestoreThreadId outSlot[int32]
 // CheckpointProcessGetState returns the process state of a CUDA process.
 //
 // Returns the current state of the CUDA process specified by pid.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasCheckpointProcessGetState].
 //
 //   - pid: The process ID of the CUDA process
 //
@@ -4333,6 +4528,8 @@ var slotCheckpointProcessGetState outSlot[ProcessState]
 // Lock the CUDA process specified by pid which will block further CUDA API calls. Process must be in the RUNNING state in order to lock.
 // Upon successful return the process will be in the LOCKED state.
 // If timeoutMs is specified and the timeout is reached the process will be left in the RUNNING state upon return.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasCheckpointProcessLock].
 //
 //   - pid: The process ID of the CUDA process
 //   - args: Optional lock operation arguments
@@ -4371,6 +4568,8 @@ func CheckpointProcessLock(pid int32, args *CheckpointLockArgs) error {
 //
 // See also: [Init]
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasCheckpointProcessRestore].
+//
 //   - pid: The process ID of the CUDA process
 //   - args: Optional restore operation arguments
 //
@@ -4393,6 +4592,8 @@ func CheckpointProcessRestore(pid int32, args *CheckpointRestoreArgs) error {
 //
 // Unlocks a process specified by pid allowing it to resume making CUDA API calls. Process must be in the LOCKED state.
 // Upon successful return the process will be in the RUNNING state.
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasCheckpointProcessUnlock].
 //
 //   - pid: The process ID of the CUDA process
 //   - args: Optional unlock operation arguments
@@ -4419,6 +4620,8 @@ func CheckpointProcessUnlock(pid int32, args *CheckpointUnlockArgs) error {
 //
 // See also: [CoredumpRegisterCompleteCallback]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasCoredumpDeregisterCompleteCallback].
+//
 //   - callback: The callback handle to deregister
 //
 // Errors:
@@ -4439,6 +4642,8 @@ func coredumpDeregisterCompleteCallback(callback CoredumpCallbackHandle) error {
 // Note: It is the caller’s responsibility to deregister callbacks before they go out of scope.
 //
 // See also: [CoredumpRegisterStartCallback]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasCoredumpDeregisterStartCallback].
 //
 //   - callback: The callback handle to deregister
 //
@@ -4526,6 +4731,8 @@ func CoredumpGetAttributeGlobal(attrib CoredumpSettings, value unsafe.Pointer, s
 //
 // See also: [CoredumpCallbackHandle.DeregisterCompleteCallback], [CoredumpRegisterStartCallback]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasCoredumpRegisterCompleteCallback].
+//
 //   - callback: The callback function to register (see [CoredumpStatusCallback])
 //   - userData: User data pointer to pass to the callback
 //
@@ -4557,6 +4764,8 @@ var slotCoredumpRegisterCompleteCallback outSlot[CoredumpCallbackHandle]
 // Note: Callbacks execute synchronously during the coredump process and will block coredump progress while running.
 //
 // See also: [CoredumpCallbackHandle.DeregisterStartCallback], [CoredumpRegisterCompleteCallback]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasCoredumpRegisterStartCallback].
 //
 //   - callback: The callback function to register (see [CoredumpStatusCallback])
 //   - userData: User data pointer to pass to the callback
@@ -4672,9 +4881,9 @@ func CoredumpSetAttributeGlobal(attrib CoredumpSettings, value unsafe.Pointer, s
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated and should not be used.
-//
 // Wraps cuCtxAttach.
+//
+// Deprecated: Deprecated by NVIDIA. This function is deprecated and should not be used.
 func ctxAttach(flags uint32) (Context, error) {
 	if err := checkLibSym("cuCtxAttach"); err != nil {
 		var zero Context
@@ -4748,6 +4957,124 @@ func ctxCreate(ctxCreateParams *CtxCreateParams, flags CtxFlags, dev Device) (Co
 
 var slotCtxCreate outSlot[Context]
 
+// ctxCreateV2 creates a CUDA context.
+//
+// Creates a new CUDA context and associates it with the calling thread. The flags parameter is described below. The context is created with a usage count of 1 and the caller of [NewContext] must call [Context.Close] when done using the context. If a context is already current to the thread, it is supplanted by the newly created context and may be restored by a subsequent call to [CtxPopCurrent].
+// A regular CUDA context can be created by setting ctxCreateParams to NULL.
+// A CUDA context can be created with execution affinity. The type and the amount of execution resource the context can use is limited by paramsArray and numExecAffinityParams in execAffinity. The paramsArray is an array of [ExecAffinityParam] and the numExecAffinityParams describes the size of the paramsArray. If two [ExecAffinityParam] in the array have the same type, the latter execution affinity parameter overrides the former execution affinity parameter. The supported execution affinity types are:
+//   - [ExecAffinityTypeSmCount] limits the portion of SMs that the context can use. The portion of SMs is specified as the number of SMs via [ExecAffinitySmCount]. This limit will be internally rounded up to the next hardware-supported amount. Hence, it is imperative to query the actual execution affinity of the context via [CtxGetExecAffinity] after context creation. Currently, this attribute is only supported under Volta+ MPS.
+//
+// A CUDA context can be created in CIG(CUDA in Graphics) mode by setting cigParams. Data from graphics client is shared with CUDA via the sharedData in cigParams. Support for D3D12 graphics client can be determined using [Device.Attribute] with [DevAttrD3d12CigSupported]. sharedData is a ID3D12CommandQueue handle. Support for Vulkan graphics client can be determined using [Device.Attribute] with [DevAttrVulkanCigSupported]. sharedData is a Nvidia specific data blob populated by calling vkGetExternalComputeQueueDataNV(). execAffinityParams and cigParams are mutually exclusive and cannot both be non-NULL. Setting both to non-NULL values will result in undefined behavior. If both execAffinityParams and cigParams are NULL, the context will be created as a regular CUDA context.
+// The three LSBs of the flags parameter can be used to control how the OS thread, which owns the CUDA context at the time of an API call, interacts with the OS scheduler when waiting for results from the GPU. Only one of the scheduling flags can be set when creating a context.
+//   - [CtxSchedSpin]: Instruct CUDA to actively spin when waiting for results from the GPU. This can decrease latency when waiting for the GPU, but may lower the performance of CPU threads if they are performing work in parallel with the CUDA thread.
+//   - [CtxSchedYield]: Instruct CUDA to yield its thread when waiting for results from the GPU. This can increase latency when waiting for the GPU, but can increase the performance of CPU threads performing work in parallel with the GPU.
+//   - [CtxSchedBlockingSync]: Instruct CUDA to block the CPU thread on a synchronization primitive when waiting for the GPU to finish work.
+//   - [CtxBlockingSync]: Instruct CUDA to block the CPU thread on a synchronization primitive when waiting for the GPU to finish work. Deprecated: This flag was deprecated as of CUDA 4.0 and was replaced with [CtxSchedBlockingSync].
+//   - [CtxSchedAuto]: The default value if the flags parameter is zero, uses a heuristic based on the number of active CUDA contexts in the process C and the number of logical processors in the system P. If C > P, then CUDA will yield to other OS threads when waiting for the GPU ( [CtxSchedYield]), otherwise CUDA will not yield while waiting for results and actively spin on the processor ( [CtxSchedSpin]). Additionally, on Tegra devices, [CtxSchedAuto] uses a heuristic based on the power profile of the platform and may choose [CtxSchedBlockingSync] for low-powered devices.
+//   - [CtxMapHost]: Instruct CUDA to support mapped pinned allocations. This flag must be set in order to allocate pinned host memory that is accessible to the GPU.
+//   - [CtxLmemResizeToMax]: Instruct CUDA to not reduce local memory after resizing local memory for a kernel. This can prevent thrashing by local memory allocations when launching many kernels with high local memory usage at the cost of potentially increased memory usage. Deprecated: This flag is deprecated and the behavior enabled by this flag is now the default and cannot be disabled. Instead, the per-thread stack size can be controlled with [CtxSetLimit].
+//   - [CtxCoredumpEnable]: If GPU coredumps have not been enabled globally with [CoredumpSetAttributeGlobal] or environment variables, this flag can be set during context creation to instruct CUDA to create a coredump if this context raises an exception during execution. These environment variables are described in the CUDA-GDB user guide under the “GPU core dump support” section. The initial attributes will be taken from the global attributes at the time of context creation. The other attributes that control coredump output can be modified by calling [CoredumpSetAttribute] from the created context after it becomes current. This flag is not supported when CUDA context is created in CIG(CUDA in Graphics) mode.
+//   - [CtxUserCoredumpEnable]: If user-triggered GPU coredumps have not been enabled globally with [CoredumpSetAttributeGlobal] or environment variables, this flag can be set during context creation to instruct CUDA to create a coredump if data is written to a certain pipe that is present in the OS space. These environment variables are described in the CUDA-GDB user guide under the “GPU core dump support” section. It is important to note that the pipe name must be set with [CoredumpSetAttributeGlobal] before creating the context if this flag is used. Setting this flag implies that [CtxCoredumpEnable] is set. The initial attributes will be taken from the global attributes at the time of context creation. The other attributes that control coredump output can be modified by calling [CoredumpSetAttribute] from the created context after it becomes current. Setting this flag on any context creation is equivalent to setting the [CoredumpEnableUserTrigger] attribute to true globally. This flag is not supported when CUDA context is created in CIG(CUDA in Graphics) mode.
+//   - [CtxSyncMemops]: Ensures that synchronous memory operations initiated on this context will always synchronize. See further documentation in the section titled “API Synchronization behavior” to learn more about cases when synchronous memory operations can exhibit asynchronous behavior.
+//
+// Context creation will fail with [ErrUnknown] if the compute mode of the device is [ComputemodeProhibited]. The function [Device.Attribute] can be used with [DevAttrComputeMode] to determine the compute mode of the device. The nvidia-smi tool can be used to set the compute mode for * devices. Documentation for nvidia-smi can be obtained by passing a -h option to it.
+// Context creation will fail with [ErrInvalidValue] if invalid parameter was passed by client to create the CUDA context.
+// Context creation in CIG mode will fail with [ErrNotSupported] if CIG is not supported by the device or the driver.
+//
+// See also: [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CoredumpSetAttributeGlobal], [CoredumpSetAttribute], [CtxSynchronize] [CtxGetExecAffinity]
+//
+//   - flags: Context creation flags
+//   - dev: Device to create context on
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//   - [ErrNotSupported]
+//   - [ErrOutOfMemory]
+//   - [ErrUnknown]
+//
+// Wraps cuCtxCreate_v2.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func ctxCreateV2(flags CtxFlags, dev Device) (Context, error) {
+	if err := checkLibSym("cuCtxCreate_v2"); err != nil {
+		var zero Context
+		return zero, err
+	}
+	out := slotCtxCreateV2.get()
+	defer slotCtxCreateV2.put(out)
+	if err := toError(fnctxCreateV2(out, uint32(flags), dev), "cuCtxCreate_v2"); err != nil {
+		var zero Context
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotCtxCreateV2 outSlot[Context]
+
+// ctxCreateV3 creates a CUDA context.
+//
+// Creates a new CUDA context and associates it with the calling thread. The flags parameter is described below. The context is created with a usage count of 1 and the caller of [NewContext] must call [Context.Close] when done using the context. If a context is already current to the thread, it is supplanted by the newly created context and may be restored by a subsequent call to [CtxPopCurrent].
+// A regular CUDA context can be created by setting ctxCreateParams to NULL.
+// A CUDA context can be created with execution affinity. The type and the amount of execution resource the context can use is limited by paramsArray and numExecAffinityParams in execAffinity. The paramsArray is an array of [ExecAffinityParam] and the numExecAffinityParams describes the size of the paramsArray. If two [ExecAffinityParam] in the array have the same type, the latter execution affinity parameter overrides the former execution affinity parameter. The supported execution affinity types are:
+//   - [ExecAffinityTypeSmCount] limits the portion of SMs that the context can use. The portion of SMs is specified as the number of SMs via [ExecAffinitySmCount]. This limit will be internally rounded up to the next hardware-supported amount. Hence, it is imperative to query the actual execution affinity of the context via [CtxGetExecAffinity] after context creation. Currently, this attribute is only supported under Volta+ MPS.
+//
+// A CUDA context can be created in CIG(CUDA in Graphics) mode by setting cigParams. Data from graphics client is shared with CUDA via the sharedData in cigParams. Support for D3D12 graphics client can be determined using [Device.Attribute] with [DevAttrD3d12CigSupported]. sharedData is a ID3D12CommandQueue handle. Support for Vulkan graphics client can be determined using [Device.Attribute] with [DevAttrVulkanCigSupported]. sharedData is a Nvidia specific data blob populated by calling vkGetExternalComputeQueueDataNV(). execAffinityParams and cigParams are mutually exclusive and cannot both be non-NULL. Setting both to non-NULL values will result in undefined behavior. If both execAffinityParams and cigParams are NULL, the context will be created as a regular CUDA context.
+// The three LSBs of the flags parameter can be used to control how the OS thread, which owns the CUDA context at the time of an API call, interacts with the OS scheduler when waiting for results from the GPU. Only one of the scheduling flags can be set when creating a context.
+//   - [CtxSchedSpin]: Instruct CUDA to actively spin when waiting for results from the GPU. This can decrease latency when waiting for the GPU, but may lower the performance of CPU threads if they are performing work in parallel with the CUDA thread.
+//   - [CtxSchedYield]: Instruct CUDA to yield its thread when waiting for results from the GPU. This can increase latency when waiting for the GPU, but can increase the performance of CPU threads performing work in parallel with the GPU.
+//   - [CtxSchedBlockingSync]: Instruct CUDA to block the CPU thread on a synchronization primitive when waiting for the GPU to finish work.
+//   - [CtxBlockingSync]: Instruct CUDA to block the CPU thread on a synchronization primitive when waiting for the GPU to finish work. Deprecated: This flag was deprecated as of CUDA 4.0 and was replaced with [CtxSchedBlockingSync].
+//   - [CtxSchedAuto]: The default value if the flags parameter is zero, uses a heuristic based on the number of active CUDA contexts in the process C and the number of logical processors in the system P. If C > P, then CUDA will yield to other OS threads when waiting for the GPU ( [CtxSchedYield]), otherwise CUDA will not yield while waiting for results and actively spin on the processor ( [CtxSchedSpin]). Additionally, on Tegra devices, [CtxSchedAuto] uses a heuristic based on the power profile of the platform and may choose [CtxSchedBlockingSync] for low-powered devices.
+//   - [CtxMapHost]: Instruct CUDA to support mapped pinned allocations. This flag must be set in order to allocate pinned host memory that is accessible to the GPU.
+//   - [CtxLmemResizeToMax]: Instruct CUDA to not reduce local memory after resizing local memory for a kernel. This can prevent thrashing by local memory allocations when launching many kernels with high local memory usage at the cost of potentially increased memory usage. Deprecated: This flag is deprecated and the behavior enabled by this flag is now the default and cannot be disabled. Instead, the per-thread stack size can be controlled with [CtxSetLimit].
+//   - [CtxCoredumpEnable]: If GPU coredumps have not been enabled globally with [CoredumpSetAttributeGlobal] or environment variables, this flag can be set during context creation to instruct CUDA to create a coredump if this context raises an exception during execution. These environment variables are described in the CUDA-GDB user guide under the “GPU core dump support” section. The initial attributes will be taken from the global attributes at the time of context creation. The other attributes that control coredump output can be modified by calling [CoredumpSetAttribute] from the created context after it becomes current. This flag is not supported when CUDA context is created in CIG(CUDA in Graphics) mode.
+//   - [CtxUserCoredumpEnable]: If user-triggered GPU coredumps have not been enabled globally with [CoredumpSetAttributeGlobal] or environment variables, this flag can be set during context creation to instruct CUDA to create a coredump if data is written to a certain pipe that is present in the OS space. These environment variables are described in the CUDA-GDB user guide under the “GPU core dump support” section. It is important to note that the pipe name must be set with [CoredumpSetAttributeGlobal] before creating the context if this flag is used. Setting this flag implies that [CtxCoredumpEnable] is set. The initial attributes will be taken from the global attributes at the time of context creation. The other attributes that control coredump output can be modified by calling [CoredumpSetAttribute] from the created context after it becomes current. Setting this flag on any context creation is equivalent to setting the [CoredumpEnableUserTrigger] attribute to true globally. This flag is not supported when CUDA context is created in CIG(CUDA in Graphics) mode.
+//   - [CtxSyncMemops]: Ensures that synchronous memory operations initiated on this context will always synchronize. See further documentation in the section titled “API Synchronization behavior” to learn more about cases when synchronous memory operations can exhibit asynchronous behavior.
+//
+// Context creation will fail with [ErrUnknown] if the compute mode of the device is [ComputemodeProhibited]. The function [Device.Attribute] can be used with [DevAttrComputeMode] to determine the compute mode of the device. The nvidia-smi tool can be used to set the compute mode for * devices. Documentation for nvidia-smi can be obtained by passing a -h option to it.
+// Context creation will fail with [ErrInvalidValue] if invalid parameter was passed by client to create the CUDA context.
+// Context creation in CIG mode will fail with [ErrNotSupported] if CIG is not supported by the device or the driver.
+//
+// See also: [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CoredumpSetAttributeGlobal], [CoredumpSetAttribute], [CtxSynchronize] [CtxGetExecAffinity]
+//
+//   - paramsArray: Execution affinity parameters
+//   - numParams: Number of execution affinity parameters
+//   - flags: Context creation flags
+//   - dev: Device to create context on
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//   - [ErrNotSupported]
+//   - [ErrOutOfMemory]
+//   - [ErrUnknown]
+//
+// Wraps cuCtxCreate_v3.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func ctxCreateV3(paramsArray *ExecAffinityParam, numParams int32, flags CtxFlags, dev Device) (Context, error) {
+	if err := checkLibSym("cuCtxCreate_v3"); err != nil {
+		var zero Context
+		return zero, err
+	}
+	out := slotCtxCreateV3.get()
+	defer slotCtxCreateV3.put(out)
+	if err := toError(fnctxCreateV3(out, paramsArray, numParams, uint32(flags), dev), "cuCtxCreate_v3"); err != nil {
+		var zero Context
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotCtxCreateV3 outSlot[Context]
+
 // ctxCreateV4 creates a CUDA context.
 //
 // Creates a new CUDA context and associates it with the calling thread. The flags parameter is described below. The context is created with a usage count of 1 and the caller of [NewContext] must call [Context.Close] when done using the context. If a context is already current to the thread, it is supplanted by the newly created context and may be restored by a subsequent call to [CtxPopCurrent].
@@ -4773,6 +5100,8 @@ var slotCtxCreate outSlot[Context]
 // Context creation in CIG mode will fail with [ErrNotSupported] if CIG is not supported by the device or the driver.
 //
 // See also: [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CoredumpSetAttributeGlobal], [CoredumpSetAttribute], [CtxSynchronize] [CtxGetExecAffinity]
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasCtxCreateV4].
 //
 //   - ctxCreateParams: Context creation parameters. Can be NULL to create a regular CUDA context. See [CtxCreateParams] for details
 //   - flags: Context creation flags
@@ -4844,9 +5173,9 @@ func ctxDestroy(ctx Context) error {
 //   - [ErrInvalidContext]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated and should not be used.
-//
 // Wraps cuCtxDetach.
+//
+// Deprecated: Deprecated by NVIDIA. This function is deprecated and should not be used.
 func ctxDetach(ctx Context) error {
 	if err := checkLibSym("cuCtxDetach"); err != nil {
 		return err
@@ -4921,6 +5250,8 @@ func ctxEnablePeerAccess(peerContext Context, flags uint32) error {
 // This call does not create a new independent context and does not change the underlying context lifetime. The validity of the returned pContext is tied to hCtx, and no additional destruction or release is required beyond correctly managing hCtx with the green context APIs. Destroying pContext via [Context.Close] is undefined behavior.
 //
 // See also: [NewGreenCtx]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasCtxFromGreenCtx].
 //
 //   - hCtx: Green context to convert
 //
@@ -5048,6 +5379,8 @@ var slotCtxGetCurrent outSlot[Context]
 //
 // See also: [DevResourceGenerateDesc]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasCtxGetDevResource].
+//
 //   - hCtx: Context to get resource for
 //   - type_: Type of resource to retrieve
 //
@@ -5104,11 +5437,32 @@ func CtxGetDevice() (Device, error) {
 
 var slotCtxGetDevice outSlot[Device]
 
+// CtxGetDeviceV1 returns the device handle for the current context.
+//
+// Returns the handle of the current context’s device.
+//
+// See also: [NewContext], [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], [CtxSynchronize], cudaGetDevice
+//
+//   - device: Returned device handle for the current context
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuCtxGetDevice.
+func CtxGetDeviceV1() (Device, error) {
+	return CtxGetDevice()
+}
+
 // ctxGetDeviceV2 returns the device handle for the specified context.
 //
 // Returns the handle of the specified context’s device. If the specified context is NULL, the API will return the current context’s device.
 //
 // See also: [CtxGetCurrent], [CtxPopCurrent], [Context.PushCurrent]
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasCtxGetDeviceV2].
 //
 //   - ctx: Context for which to obtain the device
 //
@@ -5281,9 +5635,9 @@ var slotCtxGetLimit outSlot[uint]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuCtxGetSharedMemConfig.
+//
+// Deprecated: Deprecated by NVIDIA.
 func CtxGetSharedMemConfig() (Sharedconfig, error) {
 	if err := checkLibSym("cuCtxGetSharedMemConfig"); err != nil {
 		var zero Sharedconfig
@@ -5390,6 +5744,8 @@ func ctxPushCurrent(ctx Context) error {
 // Note: The API will return [ErrStreamCaptureUnsupported] if the specified context hCtx has a stream in the capture mode. In such a case, the call will invalidate all the conflicting captures.
 //
 // See also: [Context.WaitEvent], [GreenCtx.RecordEvent], [GreenCtx.WaitEvent], [Event.Record]
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasCtxRecordEvent].
 //
 //   - hCtx: Context to record event for
 //   - hEvent: Event to record
@@ -5552,9 +5908,9 @@ func CtxSetLimit(limit Limit, value uint) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuCtxSetSharedMemConfig.
+//
+// Deprecated: Deprecated by NVIDIA.
 func CtxSetSharedMemConfig(config Sharedconfig) error {
 	if err := checkLibSym("cuCtxSetSharedMemConfig"); err != nil {
 		return err
@@ -5582,6 +5938,23 @@ func CtxSynchronize() error {
 	return toError(fnCtxSynchronize(), "cuCtxSynchronize")
 }
 
+// CtxSynchronizeV1 blocks for the current context’s tasks to complete.
+//
+// Blocks until the current context has completed all preceding requested tasks. If the current context is the primary context, green contexts that have been created will also be synchronized. [CtxSynchronize] returns an error if one of the preceding tasks failed. If the context was created with the [CtxSchedBlockingSync] flag, the CPU thread will block until the GPU context has finished its work.
+//
+// See also: [NewContext], [Context.Close], [Context.ApiVersion], [CtxGetCacheConfig], [CtxGetDevice], [CtxGetFlags], [CtxGetLimit], [CtxPopCurrent], [Context.PushCurrent], [CtxSetCacheConfig], [CtxSetLimit], cudaDeviceSynchronize
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrNotInitialized]
+//   - [ErrStreamCaptureUnsupported]
+//
+// Wraps cuCtxSynchronize.
+func CtxSynchronizeV1() error {
+	return CtxSynchronize()
+}
+
 // ctxSynchronizeV2 blocks for the specified context’s tasks to complete.
 //
 // Blocks until the specified context has completed all preceding requested tasks. If the specified context is the primary context, green contexts that have been created will also be synchronized. The API returns an error if one of the preceding tasks failed.
@@ -5589,6 +5962,8 @@ func CtxSynchronize() error {
 // If the specified context is NULL, the API will operate on the current context.
 //
 // See also: [CtxGetCurrent], [CtxPopCurrent], [Context.PushCurrent], [NewGreenCtx], [CtxFromGreenCtx], cudaDeviceSynchronize
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasCtxSynchronizeV2].
 //
 //   - ctx: Context to synchronize
 //
@@ -5616,6 +5991,8 @@ func ctxSynchronizeV2(ctx Context) error {
 // Note: The API will return [ErrStreamCaptureUnsupported] and invalidate the capture if the specified event hEvent is part of an ongoing capture sequence or if the specified context hCtx has a stream in the capture mode.
 //
 // See also: [Context.RecordEvent], [GreenCtx.RecordEvent], [GreenCtx.WaitEvent], [Stream.WaitEvent]
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasCtxWaitEvent].
 //
 //   - hCtx: Context to wait
 //   - hEvent: Event to wait on
@@ -5687,6 +6064,8 @@ func destroyExternalSemaphore(extSem ExternalSemaphore) error {
 //
 // See also: [DevSmResourceSplitByCount]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDevResourceGenerateDesc].
+//
 //   - resources: Array of resources to be included in the descriptor
 //   - nbResources: Number of resources passed in resources
 //
@@ -5736,6 +6115,8 @@ var slotDevResourceGenerateDesc outSlot[DevResourceDesc]
 //
 // See also: [GreenCtx.DevResource], [Context.DevResource], [Device.DevResource]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasDevSmResourceSplit].
+//
 //   - result: Output array of [DevResource] resources. Can be NULL, alongside an smCount of 0, for discovery purpose
 //   - nbGroups: Specifies the number of groups in result and groupParams
 //   - input: Input SM resource to be split. Must be a valid [DevResourceTypeSm] resource
@@ -5776,6 +6157,8 @@ func DevSmResourceSplit(result *DevResource, nbGroups uint32, input *DevResource
 // Note: The API is not supported on 32-bit platforms.
 //
 // See also: [GreenCtx.DevResource], [Context.DevResource], [Device.DevResource]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasDevSmResourceSplitByCount].
 //
 //   - result: Output array of [DevResource] resources. Can be NULL to query the number of groups
 //   - nbGroups: This is a pointer, specifying the number of groups that would be or should be created as described below
@@ -5944,6 +6327,8 @@ var slotDeviceGetByPCIBusId outSlot[Device]
 //
 // Retrieves the number of fabric cliques that the device is part of.
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetCliqueCount].
+//
 //   - dev: Device for which the number of fabric cliques is requested
 //
 // Errors:
@@ -5973,6 +6358,8 @@ var slotDeviceGetCliqueCount outSlot[uint]
 // deviceGetCliqueInfo retrieves fabric clique information.
 //
 // Returns the fabric clique information for the cliques that the device is a part of. User must specify the size of the cliqueInfo array in count. The same parameter count will return the actual number of entries updated in the cliqueInfo array.
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetCliqueInfo].
 //
 //   - cliqueInfo: Array to store the fabric clique information
 //   - count: Input: Size of the cliqueInfo array. Output: Number of entries updated in the cliqueInfo array
@@ -6058,6 +6445,8 @@ var slotDeviceGetDefaultMemPool outSlot[MemoryPool]
 //
 // See also: [DevResourceGenerateDesc]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceGetDevResource].
+//
 //   - device: Device to get resource for
 //   - type_: Type of resource to retrieve
 //
@@ -6123,6 +6512,8 @@ var slotDeviceGetExecAffinitySupport outSlot[int32]
 //
 // Retrieves the fabric cluster UUID for the given device.
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasDeviceGetFabricClusterUuid].
+//
 //   - dev: Device for which the fabric cluster UUID is requested
 //
 // Errors:
@@ -6182,6 +6573,8 @@ func deviceGetGraphMemAttribute(device Device, attr GraphmemAttribute, value uns
 // Returns [ErrInvalidValue] if *capabilities or *operations is NULL, if count is 0, or if any of *operations is not valid.
 //
 // See also: [Device.Attribute], [Device.P2PAtomicCapabilities], cudaDeviceGeHostAtomicCapabilities
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetHostAtomicCapabilities].
 //
 //   - operations: Requested operations
 //   - count: Count of requested operations and size of capabilities
@@ -6349,6 +6742,8 @@ func deviceGetNvSciSyncAttributes(nvSciSyncAttrList unsafe.Pointer, dev Device, 
 //
 // See also: [Device.P2PAttribute], cudaDeviceGetP2PAttribute, cudaDeviceGetP2PAtomicCapabilities
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasDeviceGetP2PAtomicCapabilities].
+//
 //   - operations: Requested operations
 //   - count: Count of requested operations and size of capabilities
 //   - srcDevice: The source device of the target link
@@ -6475,9 +6870,9 @@ func deviceGetPCIBusId(dev Device) (string, error) {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function was deprecated as of CUDA 5.0 and replaced by [Device.Attribute].
-//
 // Wraps cuDeviceGetProperties.
+//
+// Deprecated: Deprecated in CUDA 5.0. This function was deprecated as of CUDA 5.0 and replaced by [Device.Attribute].
 func deviceGetProperties(dev Device) (Devprop, error) {
 	if err := checkLibSym("cuDeviceGetProperties"); err != nil {
 		var zero Devprop
@@ -6542,15 +6937,15 @@ var slotDeviceGetTexture1DLinearMaxWidth outSlot[uint]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Wraps cuDeviceGetUuid, bound as cuDeviceGetUuid_v2.
+// Wraps cuDeviceGetUuid, bound to the first of cuDeviceGetUuid_v2, cuDeviceGetUuid that the library exports.
 func deviceGetUuid(dev Device) (Uuid, error) {
-	if err := checkLibSym("cuDeviceGetUuid_v2"); err != nil {
+	if err := checkLibChain(&chainCuDeviceGetUuid); err != nil {
 		var zero Uuid
 		return zero, err
 	}
 	out := slotDeviceGetUuid.get()
 	defer slotDeviceGetUuid.put(out)
-	if err := toError(fndeviceGetUuid(out, dev), "cuDeviceGetUuid_v2"); err != nil {
+	if err := toError(fndeviceGetUuid(out, dev), chainCuDeviceGetUuid.bound); err != nil {
 		var zero Uuid
 		return zero, err
 	}
@@ -6558,6 +6953,70 @@ func deviceGetUuid(dev Device) (Uuid, error) {
 }
 
 var slotDeviceGetUuid outSlot[Uuid]
+
+// deviceGetUuidV1 returns an UUID for the device.
+//
+// Returns 16-octets identifying the device dev in the structure pointed by the uuid. If the device is in MIG mode, returns its MIG UUID which uniquely identifies the subscribed MIG compute instance.
+//
+// See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Luid], [DeviceGet], [Device.TotalMem], cudaGetDeviceProperties
+//
+//   - dev: Device to get identifier string for
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuDeviceGetUuid_v1, bound as cuDeviceGetUuid.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func deviceGetUuidV1(dev Device) (Uuid, error) {
+	if err := checkLibSym("cuDeviceGetUuid"); err != nil {
+		var zero Uuid
+		return zero, err
+	}
+	out := slotDeviceGetUuidV1.get()
+	defer slotDeviceGetUuidV1.put(out)
+	if err := toError(fndeviceGetUuidV1(out, dev), "cuDeviceGetUuid"); err != nil {
+		var zero Uuid
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetUuidV1 outSlot[Uuid]
+
+// deviceGetUuidV2 returns an UUID for the device.
+//
+// Returns 16-octets identifying the device dev in the structure pointed by the uuid. If the device is in MIG mode, returns its MIG UUID which uniquely identifies the subscribed MIG compute instance.
+//
+// See also: [Device.Attribute], [DeviceGetCount], [Device.Name], [Device.Luid], [DeviceGet], [Device.TotalMem], cudaGetDeviceProperties
+//
+//   - dev: Device to get identifier string for
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuDeviceGetUuid, bound as cuDeviceGetUuid_v2.
+func deviceGetUuidV2(dev Device) (Uuid, error) {
+	if err := checkLibSym("cuDeviceGetUuid_v2"); err != nil {
+		var zero Uuid
+		return zero, err
+	}
+	out := slotDeviceGetUuidV2.get()
+	defer slotDeviceGetUuidV2.put(out)
+	if err := toError(fndeviceGetUuidV2(out, dev), "cuDeviceGetUuid_v2"); err != nil {
+		var zero Uuid
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotDeviceGetUuidV2 outSlot[Uuid]
 
 // deviceGraphMemTrim frees unused memory that was cached on the specified device for use with graphs back to the OS.
 //
@@ -6742,6 +7201,8 @@ func devicePrimaryCtxSetFlags(dev Device, flags CtxFlags) error {
 //
 // See also: [Device.UnregisterAsyncNotification]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceRegisterAsyncNotification].
+//
 //   - device: The device on which to register the callback
 //   - callbackFunc: The function to register as a callback (see [AsyncCallback])
 //   - userData: A generic pointer to user data. This is passed into the callback function
@@ -6849,6 +7310,8 @@ var slotDeviceTotalMem outSlot[uint]
 // Unregisters callback so that the corresponding callback function will stop receiving async notifications.
 //
 // See also: [Device.RegisterAsyncNotification]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasDeviceUnregisterAsyncNotification].
 //
 //   - device: The device from which to remove callback
 //   - callback: The callback instance to unregister from receiving async notifications
@@ -7007,7 +7470,9 @@ var slotEventElapsedTime outSlot[float32]
 //   - [ErrNotReady]
 //   - [ErrUnknown]
 //
-// Wraps cuEventElapsedTime.
+// Wraps cuEventElapsedTime_v1, bound as cuEventElapsedTime.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
 func eventElapsedTimeV1(hStart Event, hEnd Event) (float32, error) {
 	if err := checkLibSym("cuEventElapsedTime"); err != nil {
 		var zero float32
@@ -7031,6 +7496,8 @@ var slotEventElapsedTimeV1 outSlot[float32]
 // If [Event.Record] has not been called on either event then [ErrInvalidHandle] is returned. If [Event.Record] has been called on both events but one or both of them has not yet been completed (that is, [Event.Query] would return [ErrNotReady] on at least one of the events), [ErrNotReady] is returned. If either event was created with the [EventDisableTiming] flag, then this function will return [ErrInvalidHandle].
 //
 // See also: [NewEvent], [Event.Record], [Event.Query], [Event.Synchronize], [Event.Close], cudaEventElapsedTime
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasEventElapsedTimeV2].
 //
 //   - hStart: Starting event
 //   - hEnd: Ending event
@@ -7291,6 +7758,8 @@ var slotExternalMemoryGetMappedMipmappedArray outSlot[MipmappedArray]
 // 4. This API is only available on platforms that support logical endpoints.
 // It returns [ErrNotSupported] on all other configurations.
 //
+// Requires CUDA 13.5 (driver r620) or later; see [HasFabricCpyBatchAsync].
+//
 //   - numOps: Total number of copy operations
 //   - opList: Array of size numOps containing the copy operations
 //   - flags: Flags for future use, must be zero
@@ -7421,6 +7890,8 @@ var slotFuncGetModule outSlot[Module]
 //
 // Returns in **name the function name associated with the function handle hfunc . The function name is returned as a null-terminated string. The returned name is only valid when the function handle is valid. If the module is unloaded or reloaded, one must call the API again to get the updated name. This API may return a mangled name if the function is not declared as having C linkage. If either **name or hfunc is NULL, [ErrInvalidValue] is returned.
 //
+// Requires CUDA 12.3 (driver r545) or later; see [HasFuncGetName].
+//
 //   - name: The returned name of the function
 //   - hfunc: The function handle to retrieve the name for
 //
@@ -7445,6 +7916,8 @@ func funcGetName(hfunc Function) (string, error) {
 // Queries the number of kernel parameters used by func and returns it.
 //
 // See also: [Function.ParamInfo]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasFuncGetParamCount].
 //
 //   - func_: The function to query
 //
@@ -7473,6 +7946,8 @@ var slotFuncGetParamCount outSlot[uint]
 // Queries the kernel parameter at paramIndex into func's list of parameters, and returns in paramOffset and paramSize the offset and size, respectively, where the parameter will reside in the device-side parameter layout. This information can be used to update kernel node parameters from the device via cudaGraphKernelNodeSetParam() and cudaGraphKernelNodeUpdatesApply(). paramIndex must be less than the number of parameters that func takes. paramSize can be set to NULL if only the parameter offset is desired.
 //
 // See also: [Kernel.ParamInfo]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasFuncGetParamInfo].
 //
 //   - func_: The function to query
 //   - paramIndex: The parameter index to query
@@ -7506,6 +7981,8 @@ var slotFuncGetParamInfo outSlot[struct {
 //
 // See also: [Function.Load], [Module.EnumerateFunctions]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasFuncIsLoaded].
+//
 //   - function: the function to check
 //
 // Errors:
@@ -7534,6 +8011,8 @@ var slotFuncIsLoaded outSlot[FunctionLoadingState]
 // Finalizes function loading for function. Calling this API with a fully loaded function has no effect.
 //
 // See also: [Module.EnumerateFunctions], [Function.IsLoaded]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasFuncLoad].
 //
 //   - function: the function to load
 //
@@ -7601,9 +8080,9 @@ func funcSetAttribute(hfunc Function, attrib FunctionAttribute, value int32) err
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuFuncSetBlockShape.
+//
+// Deprecated: Deprecated by NVIDIA.
 func funcSetBlockShape(hfunc Function, x int32, y int32, z int32) error {
 	if err := checkLibSym("cuFuncSetBlockShape"); err != nil {
 		return err
@@ -7663,9 +8142,9 @@ func funcSetCacheConfig(hfunc Function, config FuncCacheConfig) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuFuncSetSharedMemConfig.
+//
+// Deprecated: Deprecated by NVIDIA.
 func funcSetSharedMemConfig(hfunc Function, config Sharedconfig) error {
 	if err := checkLibSym("cuFuncSetSharedMemConfig"); err != nil {
 		return err
@@ -7689,9 +8168,9 @@ func funcSetSharedMemConfig(hfunc Function, config Sharedconfig) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuFuncSetSharedSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func funcSetSharedSize(hfunc Function, bytes uint32) error {
 	if err := checkLibSym("cuFuncSetSharedSize"); err != nil {
 		return err
@@ -7852,12 +8331,39 @@ func graphAddDependencies(hGraph Graph, from *GraphNode, to *GraphNode, edgeData
 	return toError(fngraphAddDependencies(hGraph, from, to, edgeData, numDependencies), chainCuGraphAddDependencies.bound)
 }
 
+// graphAddDependenciesV1 adds dependency edges to a graph.
+//
+// The number of dependencies to be added is defined by numDependencies Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
+// If numDependencies is 0, elements in from and to will be ignored. Specifying an existing dependency will return an error.
+//
+// See also: [Graph.RemoveDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+//   - hGraph: Graph to which dependencies are added
+//   - from: Array of nodes that provide the dependencies
+//   - to: Array of dependent nodes
+//   - numDependencies: Number of dependencies to be added
+//
+// Errors:
+//   - [ErrInvalidValue]
+//
+// Wraps cuGraphAddDependencies_v1, bound as cuGraphAddDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func graphAddDependenciesV1(hGraph Graph, from *GraphNode, to *GraphNode, numDependencies uint) error {
+	if err := checkLibSym("cuGraphAddDependencies"); err != nil {
+		return err
+	}
+	return toError(fngraphAddDependenciesV1(hGraph, from, to, numDependencies), "cuGraphAddDependencies")
+}
+
 // graphAddDependenciesV2 adds dependency edges to a graph.
 //
 // The number of dependencies to be added is defined by numDependencies Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
 // If numDependencies is 0, elements in from and to will be ignored. Specifying an existing dependency will return an error.
 //
 // See also: [Graph.RemoveDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphAddDependenciesV2].
 //
 //   - hGraph: Graph to which dependencies are added
 //   - from: Array of nodes that provide the dependencies
@@ -8300,10 +8806,9 @@ var slotGraphAddMemsetNode outSlot[GraphNode]
 // Creates a new node in hGraph described by nodeParams with numDependencies dependencies specified via dependencies. numDependencies may be 0. dependencies may be null if numDependencies is 0. dependencies may not have any duplicate entries.
 // nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
 // Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
-// For kernel nodes, if both the kernel node’s [Function] and ctx are non-NULL, the underlying device context of ctx must match the device context that the [Function] was loaded into; otherwise the call returns [ErrInvalidContext].
 // A handle to the new node will be returned.
 //
-// See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
+// See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
 //
 //   - hGraph: Graph to which to add the node
 //   - dependencies: Dependencies of the node
@@ -8316,7 +8821,7 @@ var slotGraphAddMemsetNode outSlot[GraphNode]
 //   - [ErrInvalidValue]
 //   - [ErrNotSupported]
 //
-// Wraps cuGraphAddNode, bound to the first of cuGraphAddNode_v3, cuGraphAddNode_v2, cuGraphAddNode that the library exports. On libraries without cuGraphAddNode_v3 or cuGraphAddNode_v2, it calls cuGraphAddNode; a non-nil dependencyData returns [ErrNotSupported].
+// Wraps cuGraphAddNode, bound to the first of cuGraphAddNode_v2, cuGraphAddNode that the library exports. On libraries without cuGraphAddNode_v2, it calls cuGraphAddNode; a non-nil dependencyData returns [ErrNotSupported].
 func graphAddNode(hGraph Graph, dependencies *GraphNode, dependencyData *GraphEdgeData, numDependencies uint, nodeParams *GraphNodeParams) (GraphNode, error) {
 	if err := checkLibChain(&chainCuGraphAddNode); err != nil {
 		var zero GraphNode
@@ -8333,6 +8838,44 @@ func graphAddNode(hGraph Graph, dependencies *GraphNode, dependencyData *GraphEd
 
 var slotGraphAddNode outSlot[GraphNode]
 
+// graphAddNodeV1 adds a node of arbitrary type to a graph.
+//
+// Creates a new node in hGraph described by nodeParams with numDependencies dependencies specified via dependencies. numDependencies may be 0. dependencies may be null if numDependencies is 0. dependencies may not have any duplicate entries.
+// nodeParams is a tagged union. The node type should be specified in the type field, and type-specific parameters in the corresponding union member. All unused bytes - that is, reserved0 and all bytes past the utilized union member - must be set to zero. It is recommended to use brace initialization or memset to ensure all bytes are initialized.
+// Note that for some node types, nodeParams may contain “out parameters” which are modified during the call, such as nodeParams->alloc.dptr.
+// A handle to the new node will be returned.
+//
+// See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
+//
+//   - hGraph: Graph to which to add the node
+//   - dependencies: Dependencies of the node
+//   - numDependencies: Number of dependencies
+//   - nodeParams: Specification of the node
+//
+// Errors:
+//   - [ErrInvalidContext]
+//   - [ErrInvalidValue]
+//   - [ErrNotSupported]
+//
+// Wraps cuGraphAddNode_v1, bound as cuGraphAddNode.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func graphAddNodeV1(hGraph Graph, dependencies *GraphNode, numDependencies uint, nodeParams *GraphNodeParams) (GraphNode, error) {
+	if err := checkLibSym("cuGraphAddNode"); err != nil {
+		var zero GraphNode
+		return zero, err
+	}
+	out := slotGraphAddNodeV1.get()
+	defer slotGraphAddNodeV1.put(out)
+	if err := toError(fngraphAddNodeV1(out, hGraph, dependencies, numDependencies, nodeParams), "cuGraphAddNode"); err != nil {
+		var zero GraphNode
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotGraphAddNodeV1 outSlot[GraphNode]
+
 // graphAddNodeV2 adds a node of arbitrary type to a graph.
 //
 // Creates a new node in hGraph described by nodeParams with numDependencies dependencies specified via dependencies. numDependencies may be 0. dependencies may be null if numDependencies is 0. dependencies may not have any duplicate entries.
@@ -8341,6 +8884,8 @@ var slotGraphAddNode outSlot[GraphNode]
 // A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParams], [GraphExec.NodeSetParams]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphAddNodeV2].
 //
 //   - hGraph: Graph to which to add the node
 //   - dependencies: Dependencies of the node
@@ -8379,6 +8924,8 @@ var slotGraphAddNodeV2 outSlot[GraphNode]
 // A handle to the new node will be returned.
 //
 // See also: [NewGraph], [GraphNode.SetParamsV2], [GraphExec.NodeSetParams]
+//
+// Requires CUDA 13.4 (driver r615) or later; see [HasGraphAddNodeV3].
 //
 //   - hGraph: Graph to which to add the node
 //   - dependencies: Dependencies of the node
@@ -8532,6 +9079,8 @@ var slotGraphClone outSlot[Graph]
 // Handles can only be set from the context with which they are associated.
 //
 // See also: [Graph.AddNode]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphConditionalHandleCreate].
 //
 //   - hGraph: Graph which will contain the conditional node using this handle
 //   - ctx: Context for the handle and associated conditional node
@@ -8955,6 +9504,8 @@ var slotGraphExecGetFlags outSlot[uint64]
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphExecGetId].
+//
 //   - hGraphExec: Graph to query
 //
 // Errors:
@@ -9292,11 +9843,40 @@ func graphGetEdges(hGraph Graph, from *GraphNode, to *GraphNode, edgeData *Graph
 	return toError(fngraphGetEdges(hGraph, from, to, edgeData, numEdges), chainCuGraphGetEdges.bound)
 }
 
+// graphGetEdgesV1 returns a graph’s dependency edges.
+//
+// Returns a list of hGraph's dependency edges. Edges are returned via corresponding indices in from, to and edgeData; that is, the node in toi has a dependency on the node in fromi with data edgeDatai. from and to may both be NULL, in which case this function only returns the number of edges in numEdges. Otherwise, numEdges entries will be filled in. If numEdges is higher than the actual number of edges, the remaining entries in from and to will be set to NULL, and the number of edges actually returned will be written to numEdges. edgeData may alone be NULL, in which case the edges must all have default (zeroed) edge data. Attempting a lossy query via NULL edgeData will result in [ErrLossyQuery]. If edgeData is non-NULL then from and to must be as well.
+//
+// See also: [Graph.GetNodes], [Graph.RootNodes], [Graph.AddDependencies], [Graph.RemoveDependencies], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+//   - hGraph: Graph to get the edges from
+//   - from: Location to return edge endpoints
+//   - to: Location to return edge endpoints
+//   - numEdges: See description
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrNotInitialized]
+//
+// Wraps cuGraphGetEdges_v1, bound as cuGraphGetEdges.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func graphGetEdgesV1(hGraph Graph, from *GraphNode, to *GraphNode, numEdges *uint) error {
+	if err := checkLibSym("cuGraphGetEdges"); err != nil {
+		return err
+	}
+	return toError(fngraphGetEdgesV1(hGraph, from, to, numEdges), "cuGraphGetEdges")
+}
+
 // graphGetEdgesV2 returns a graph’s dependency edges.
 //
 // Returns a list of hGraph's dependency edges. Edges are returned via corresponding indices in from, to and edgeData; that is, the node in toi has a dependency on the node in fromi with data edgeDatai. from and to may both be NULL, in which case this function only returns the number of edges in numEdges. Otherwise, numEdges entries will be filled in. If numEdges is higher than the actual number of edges, the remaining entries in from and to will be set to NULL, and the number of edges actually returned will be written to numEdges. edgeData may alone be NULL, in which case the edges must all have default (zeroed) edge data. Attempting a lossy query via NULL edgeData will result in [ErrLossyQuery]. If edgeData is non-NULL then from and to must be as well.
 //
 // See also: [Graph.GetNodes], [Graph.RootNodes], [Graph.AddDependencies], [Graph.RemoveDependencies], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphGetEdgesV2].
 //
 //   - hGraph: Graph to get the edges from
 //   - from: Location to return edge endpoints
@@ -9323,6 +9903,8 @@ func graphGetEdgesV2(hGraph Graph, from *GraphNode, to *GraphNode, edgeData *Gra
 // Returns the id of hGraph. The result will match that referenced by [Graph.DebugDotPrint].
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [GraphNode.ToolsId] [GraphExec.Id]
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphGetId].
 //
 //   - hGraph: Graph to query
 //
@@ -9882,6 +10464,8 @@ var slotGraphNodeFindInClone outSlot[GraphNode]
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.LocalId] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphNodeGetContainingGraph].
+//
 //   - hNode: Node to query
 //
 // Errors:
@@ -9930,12 +10514,41 @@ func graphNodeGetDependencies(hNode GraphNode, dependencies *GraphNode, edgeData
 	return toError(fngraphNodeGetDependencies(hNode, dependencies, edgeData, numDependencies), chainCuGraphNodeGetDependencies.bound)
 }
 
+// graphNodeGetDependenciesV1 returns a node’s dependencies.
+//
+// Returns a list of node's dependencies. dependencies may be NULL, in which case this function will return the number of dependencies in numDependencies. Otherwise, numDependencies entries will be filled in. If numDependencies is higher than the actual number of dependencies, the remaining entries in dependencies will be set to NULL, and the number of nodes actually obtained will be returned in numDependencies.
+// Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependencies must be as well.
+//
+// See also: [GraphNode.DependentNodes], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+//   - hNode: Node to query
+//   - dependencies: Pointer to return the dependencies
+//   - numDependencies: See description
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrNotInitialized]
+//
+// Wraps cuGraphNodeGetDependencies_v1, bound as cuGraphNodeGetDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func graphNodeGetDependenciesV1(hNode GraphNode, dependencies *GraphNode, numDependencies *uint) error {
+	if err := checkLibSym("cuGraphNodeGetDependencies"); err != nil {
+		return err
+	}
+	return toError(fngraphNodeGetDependenciesV1(hNode, dependencies, numDependencies), "cuGraphNodeGetDependencies")
+}
+
 // graphNodeGetDependenciesV2 returns a node’s dependencies.
 //
 // Returns a list of node's dependencies. dependencies may be NULL, in which case this function will return the number of dependencies in numDependencies. Otherwise, numDependencies entries will be filled in. If numDependencies is higher than the actual number of dependencies, the remaining entries in dependencies will be set to NULL, and the number of nodes actually obtained will be returned in numDependencies.
 // Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependencies must be as well.
 //
 // See also: [GraphNode.DependentNodes], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphNodeGetDependenciesV2].
 //
 //   - hNode: Node to query
 //   - dependencies: Pointer to return the dependencies
@@ -9982,12 +10595,41 @@ func graphNodeGetDependentNodes(hNode GraphNode, dependentNodes *GraphNode, edge
 	return toError(fngraphNodeGetDependentNodes(hNode, dependentNodes, edgeData, numDependentNodes), chainCuGraphNodeGetDependentNodes.bound)
 }
 
+// graphNodeGetDependentNodesV1 returns a node’s dependent nodes.
+//
+// Returns a list of node's dependent nodes. dependentNodes may be NULL, in which case this function will return the number of dependent nodes in numDependentNodes. Otherwise, numDependentNodes entries will be filled in. If numDependentNodes is higher than the actual number of dependent nodes, the remaining entries in dependentNodes will be set to NULL, and the number of nodes actually obtained will be returned in numDependentNodes.
+// Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependentNodes must be as well.
+//
+// See also: [GraphNode.Dependencies], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+//   - hNode: Node to query
+//   - dependentNodes: Pointer to return the dependent nodes
+//   - numDependentNodes: See description
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrNotInitialized]
+//
+// Wraps cuGraphNodeGetDependentNodes_v1, bound as cuGraphNodeGetDependentNodes.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func graphNodeGetDependentNodesV1(hNode GraphNode, dependentNodes *GraphNode, numDependentNodes *uint) error {
+	if err := checkLibSym("cuGraphNodeGetDependentNodes"); err != nil {
+		return err
+	}
+	return toError(fngraphNodeGetDependentNodesV1(hNode, dependentNodes, numDependentNodes), "cuGraphNodeGetDependentNodes")
+}
+
 // graphNodeGetDependentNodesV2 returns a node’s dependent nodes.
 //
 // Returns a list of node's dependent nodes. dependentNodes may be NULL, in which case this function will return the number of dependent nodes in numDependentNodes. Otherwise, numDependentNodes entries will be filled in. If numDependentNodes is higher than the actual number of dependent nodes, the remaining entries in dependentNodes will be set to NULL, and the number of nodes actually obtained will be returned in numDependentNodes.
 // Note that if an edge has non-zero (non-default) edge data and edgeData is NULL, this API will return [ErrLossyQuery]. If edgeData is non-NULL, then dependentNodes must be as well.
 //
 // See also: [GraphNode.Dependencies], [Graph.GetNodes], [Graph.RootNodes], [Graph.Edges], [Graph.AddDependencies], [Graph.RemoveDependencies]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphNodeGetDependentNodesV2].
 //
 //   - hNode: Node to query
 //   - dependentNodes: Pointer to return the dependent nodes
@@ -10049,6 +10691,8 @@ var slotGraphNodeGetEnabled outSlot[uint32]
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.ToolsId] [Graph.Id] [GraphExec.Id]
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphNodeGetLocalId].
+//
 //   - hNode: Node to query
 //
 // Errors:
@@ -10079,6 +10723,8 @@ var slotGraphNodeGetLocalId outSlot[uint32]
 //
 // See also: [GraphNode.SetParams], [Graph.AddNode], [GraphExec.NodeSetParams]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasGraphNodeGetParams].
+//
 //   - hNode: Node to get the parameters for
 //
 // Errors:
@@ -10106,6 +10752,8 @@ var slotGraphNodeGetParams outSlot[GraphNodeParams]
 // graphNodeGetToolsId returns an id used by tools to identify a given node.
 //
 // See also: [Graph.GetNodes], [Graph.DebugDotPrint] [GraphNode.ContainingGraph] [GraphNode.LocalId] [Graph.Id] [GraphExec.Id]
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasGraphNodeGetToolsId].
 //
 //   - hNode: Node to query
 //
@@ -10240,6 +10888,8 @@ func graphNodeSetParamsV1(hNode GraphNode, nodeParams *GraphNodeParams) error {
 //
 // See also: [Graph.AddNodeV3], [GraphNode.Params], [GraphExec.NodeSetParams]
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasGraphNodeSetParamsV2].
+//
 //   - hNode: Node to set the parameters for
 //   - nodeParams: Parameters to copy
 //
@@ -10303,6 +10953,32 @@ func graphRemoveDependencies(hGraph Graph, from *GraphNode, to *GraphNode, edgeD
 	return toError(fngraphRemoveDependencies(hGraph, from, to, edgeData, numDependencies), chainCuGraphRemoveDependencies.bound)
 }
 
+// graphRemoveDependenciesV1 removes dependency edges from a graph.
+//
+// The number of dependencies to be removed is defined by numDependencies. Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
+// If numDependencies is 0, elements in from and to will be ignored. Specifying an edge that does not exist in the graph, with data matching edgeData, results in an error. edgeData is nullable, which is equivalent to passing default (zeroed) data for each edge.
+// Dependencies cannot be removed from graphs which contain allocation or free nodes. Any attempt to do so will return an error.
+//
+// See also: [Graph.AddDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+//   - hGraph: Graph from which to remove dependencies
+//   - from: Array of nodes that provide the dependencies
+//   - to: Array of dependent nodes
+//   - numDependencies: Number of dependencies to be removed
+//
+// Errors:
+//   - [ErrInvalidValue]
+//
+// Wraps cuGraphRemoveDependencies_v1, bound as cuGraphRemoveDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func graphRemoveDependenciesV1(hGraph Graph, from *GraphNode, to *GraphNode, numDependencies uint) error {
+	if err := checkLibSym("cuGraphRemoveDependencies"); err != nil {
+		return err
+	}
+	return toError(fngraphRemoveDependenciesV1(hGraph, from, to, numDependencies), "cuGraphRemoveDependencies")
+}
+
 // graphRemoveDependenciesV2 removes dependency edges from a graph.
 //
 // The number of dependencies to be removed is defined by numDependencies. Elements in from and to at corresponding indices define a dependency. Each node in from and to must belong to hGraph.
@@ -10310,6 +10986,8 @@ func graphRemoveDependencies(hGraph Graph, from *GraphNode, to *GraphNode, edgeD
 // Dependencies cannot be removed from graphs which contain allocation or free nodes. Any attempt to do so will return an error.
 //
 // See also: [Graph.AddDependencies], [Graph.Edges], [GraphNode.Dependencies], [GraphNode.DependentNodes]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasGraphRemoveDependenciesV2].
 //
 //   - hGraph: Graph from which to remove dependencies
 //   - from: Array of nodes that provide the dependencies
@@ -10615,6 +11293,8 @@ func graphicsUnregisterResource(resource GraphicsResource) error {
 //
 // See also: [GreenCtx.Close], [CtxFromGreenCtx], [Context.SetCurrent], [Context.PushCurrent], [DevResourceGenerateDesc], [Device.PrimaryCtxRetain], [NewContext]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxCreate].
+//
 //   - desc: Descriptor generated via [DevResourceGenerateDesc] which contains the set of resources to be used
 //   - dev: Device on which to create the green context
 //   - flags: One of the supported green context creation flags
@@ -10653,6 +11333,8 @@ var slotGreenCtxCreate outSlot[GreenCtx]
 //
 // See also: [NewGreenCtx], [Context.Close]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxDestroy].
+//
 //   - hCtx: Green context to be destroyed
 //
 // Errors:
@@ -10674,6 +11356,8 @@ func greenCtxDestroy(hCtx GreenCtx) error {
 // # Get the type resources available to the green context represented by hCtx
 //
 // See also: [DevResourceGenerateDesc]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxGetDevResource].
 //
 //   - hCtx: Green context to get resource for
 //   - type_: Type of resource to retrieve
@@ -10707,6 +11391,8 @@ var slotGreenCtxGetDevResource outSlot[DevResource]
 // Returns the unique Id which is associated with a given green context. The Id is unique for the life of the program for this instance of CUDA. If green context is supplied as NULL and the current context is set to a green context, the Id of the current green context is returned.
 //
 // See also: [NewGreenCtx], [GreenCtx.Close], [Context.Id]
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasGreenCtxGetId].
 //
 //   - greenCtx: Green context for which to obtain the Id
 //
@@ -10742,6 +11428,8 @@ var slotGreenCtxGetId outSlot[uint64]
 //
 // See also: [GreenCtx.WaitEvent], [Event.Record], [Context.RecordEvent], [Context.WaitEvent]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxRecordEvent].
+//
 //   - hCtx: Green context to record event for
 //   - hEvent: Event to record
 //
@@ -10771,6 +11459,8 @@ func greenCtxRecordEvent(hCtx GreenCtx, hEvent Event) error {
 // Note: In the current implementation, only compute kernels launched in priority streams are affected by the stream’s priority. Stream priorities have no effect on host-to-device and device-to-host memory operations.
 //
 // See also: [Stream.Close], [NewGreenCtx] [NewStream], [Stream.Priority], [CtxGetStreamPriorityRange], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreateWithPriority
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasGreenCtxStreamCreate].
 //
 //   - greenCtx: Green context for which to create the stream for
 //   - flags: Flags for stream creation. [StreamNonBlocking] must be specified
@@ -10809,6 +11499,8 @@ var slotGreenCtxStreamCreate outSlot[Stream]
 // Note: The API will return [ErrStreamCaptureUnsupported] and invalidate the capture if the specified event hEvent is part of an ongoing capture sequence or if the specified green context hCtx has a stream in the capture mode.
 //
 // See also: [GreenCtx.RecordEvent], [Stream.WaitEvent], [Context.RecordEvent], [Context.WaitEvent]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasGreenCtxWaitEvent].
 //
 //   - hCtx: Green context to wait
 //   - hEvent: Event to wait on
@@ -11196,6 +11888,8 @@ var slotKernelGetFunction outSlot[Function]
 //
 // See also: [LibraryLoadData], [LibraryLoadFromFile], [Library.Close], [Library.Kernel]
 //
+// Requires CUDA 12.5 (driver r555) or later; see [HasKernelGetLibrary].
+//
 //   - kernel: Kernel to retrieve library handle
 //
 // Errors:
@@ -11226,6 +11920,8 @@ var slotKernelGetLibrary outSlot[Library]
 //
 // Returns in **name the function name associated with the kernel handle hfunc . The function name is returned as a null-terminated string. The returned name is only valid when the kernel handle is valid. If the library is unloaded or reloaded, one must call the API again to get the updated name. This API may return a mangled name if the function is not declared as having C linkage. If either **name or hfunc is NULL, [ErrInvalidValue] is returned.
 //
+// Requires CUDA 12.3 (driver r545) or later; see [HasKernelGetName].
+//
 //   - name: The returned name of the function
 //   - hfunc: The function handle to retrieve the name for
 //
@@ -11250,6 +11946,8 @@ func kernelGetName(hfunc Kernel) (string, error) {
 // Queries the number of kernel parameters used by kernel and returns it.
 //
 // See also: [Kernel.ParamInfo]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasKernelGetParamCount].
 //
 //   - kernel: The kernel to query
 //
@@ -11278,6 +11976,8 @@ var slotKernelGetParamCount outSlot[uint]
 // Queries the kernel parameter at paramIndex into kernel's list of parameters, and returns in paramOffset and paramSize the offset and size, respectively, where the parameter will reside in the device-side parameter layout. This information can be used to update kernel node parameters from the device via cudaGraphKernelNodeSetParam() and cudaGraphKernelNodeUpdatesApply(). paramIndex must be less than the number of parameters that kernel takes. paramSize can be set to NULL if only the parameter offset is desired.
 //
 // See also: [Function.ParamInfo]
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasKernelGetParamInfo].
 //
 //   - kernel: The kernel to query
 //   - paramIndex: The parameter index to query
@@ -11401,9 +12101,9 @@ func kernelSetCacheConfig(kernel Kernel, config FuncCacheConfig, dev Device) err
 //   - [ErrNotInitialized]
 //   - [ErrSharedObjectInitFailed]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuLaunch.
+//
+// Deprecated: Deprecated by NVIDIA.
 func launch(f Function) error {
 	if err := checkLibSym("cuLaunch"); err != nil {
 		return err
@@ -11511,9 +12211,9 @@ func launchCooperativeKernel(f Function, gridDimX uint32, gridDimY uint32, gridD
 //   - [ErrNotInitialized]
 //   - [ErrSharedObjectInitFailed]
 //
-// Deprecated: This function is deprecated as of CUDA 11.3.
-//
 // Wraps cuLaunchCooperativeKernelMultiDevice.
+//
+// Deprecated: Deprecated in CUDA 11.3. Use [LaunchCooperativeKernelMultiDevice] instead.
 func LaunchCooperativeKernelMultiDevice(launchParamsList *LaunchParams, numDevices uint32, flags uint32) error {
 	if err := checkLibSym("cuLaunchCooperativeKernelMultiDevice"); err != nil {
 		return err
@@ -11544,9 +12244,9 @@ func LaunchCooperativeKernelMultiDevice(launchParamsList *LaunchParams, numDevic
 //   - [ErrNotInitialized]
 //   - [ErrSharedObjectInitFailed]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuLaunchGrid.
+//
+// Deprecated: Deprecated by NVIDIA.
 func launchGrid(f Function, gridWidth int32, gridHeight int32) error {
 	if err := checkLibSym("cuLaunchGrid"); err != nil {
 		return err
@@ -11583,9 +12283,9 @@ func launchGrid(f Function, gridWidth int32, gridHeight int32) error {
 //   - [ErrNotInitialized]
 //   - [ErrSharedObjectInitFailed]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuLaunchGridAsync.
+//
+// Deprecated: Deprecated by NVIDIA.
 func launchGridAsync(f Function, gridWidth int32, gridHeight int32, hStream Stream) error {
 	if err := checkLibSym("cuLaunchGridAsync"); err != nil {
 		return err
@@ -11628,6 +12328,41 @@ func launchHostFunc(hStream Stream, fn uintptr, userData uintptr) error {
 	return toError(fnlaunchHostFunc(hStream, fn, userData), "cuLaunchHostFunc")
 }
 
+// launchHostFuncV1 enqueues a host function call in a stream.
+//
+// Enqueues a host function to run in a stream. The function will be called after currently enqueued work and will block work added after it.
+// The host function must not make any CUDA API calls. Attempting to use a CUDA API may result in [ErrNotPermitted], but this is not required. The host function must not perform any synchronization that may depend on outstanding CUDA work not mandated to run earlier. Host functions without a mandated order (such as in independent streams) execute in undefined order and may be serialized.
+// For the purposes of Unified Memory, execution makes a number of guarantees:
+//   - The stream is considered idle for the duration of the function’s execution. Thus, for example, the function may always use memory attached to the stream it was enqueued in.
+//   - The start of execution of the function has the same effect as synchronizing an event recorded in the same stream immediately prior to the function. It thus synchronizes streams which have been “joined” prior to the function.
+//   - Adding device work to any stream does not have the effect of making the stream active until all preceding host functions and stream callbacks have executed. Thus, for example, a function might use global attached memory even if work has been added to another stream, if the work has been ordered behind the function call with an event.
+//   - Completion of the function does not cause a stream to become active except as described above. The stream will remain idle if no device work follows the function, and will remain idle across consecutive host functions or stream callbacks without device work in between. Thus, for example, stream synchronization can be done by signaling from a host function at the end of the stream.
+//
+// Note that, in contrast to [Stream.AddCallback], the function will not be called in the event of an error in the CUDA context.
+//
+// Note: This function uses standard default stream semantics.
+//
+// See also: [NewStream], [Stream.Query], [Stream.Synchronize], [Stream.WaitEvent], [Stream.Close], [MemAllocManaged], [Stream.AttachMemAsync], [Stream.AddCallback]
+//
+//   - hStream: Stream to enqueue function call in
+//   - fn: The function to call once preceding stream operations are complete (see [HostFn])
+//   - userData: User-specified data to be passed to the function
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrInvalidHandle]
+//   - [ErrNotInitialized]
+//   - [ErrNotSupported]
+//
+// Wraps cuLaunchHostFunc.
+func launchHostFuncV1(hStream Stream, fn uintptr, userData uintptr) error {
+	if err := checkLibSym("cuLaunchHostFunc"); err != nil {
+		return err
+	}
+	return toError(fnlaunchHostFuncV1(hStream, fn, userData), "cuLaunchHostFunc")
+}
+
 // launchHostFuncV2 enqueues a host function call in a stream.
 //
 // Enqueues a host function to run in a stream. The function will be called after currently enqueued work and will block work added after it.
@@ -11643,6 +12378,8 @@ func launchHostFunc(hStream Stream, fn uintptr, userData uintptr) error {
 // Note: This function uses standard default stream semantics.
 //
 // See also: [NewStream], [Stream.Query], [Stream.Synchronize], [Stream.WaitEvent], [Stream.Close], [MemAllocManaged], [Stream.AttachMemAsync], [Stream.AddCallback]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasLaunchHostFuncV2].
 //
 //   - hStream: Stream to enqueue function call in
 //   - fn: The function to call once preceding stream operations are complete (see [HostFn])
@@ -11808,6 +12545,8 @@ func launchKernelEx(config *LaunchConfig, f Function, kernelParams []unsafe.Poin
 //
 // See also: [Library.KernelCount]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasLibraryEnumerateKernels].
+//
 //   - kernels: Buffer where the kernel handles are returned to
 //   - numKernels: Maximum number of kernel handles may be returned to the buffer
 //   - lib: Library to query from
@@ -11898,6 +12637,8 @@ var slotLibraryGetKernel outSlot[Kernel]
 // libraryGetKernelCount returns the number of kernels within a library.
 //
 // Returns the number of kernels in lib.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasLibraryGetKernelCount].
 //
 //   - lib: Library to query
 //
@@ -12327,6 +13068,8 @@ func linkDestroy(state LinkState) error {
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointAddDevice].
+//
 //   - leId: Logical endpoint id representing a multicast logical endpoint
 //   - dev: Device that will be associated with the multicast logical endpoint
 //
@@ -12357,6 +13100,8 @@ func logicalEndpointAddDevice(leId LogicalEndpointId, dev Device) error {
 // Note that this call will return [ErrOutOfMemory] if there are insufficient resources required to perform the bind. This call may also return [ErrSystemNotReady] if the necessary system software is not initialized or running. This call may return [ErrIllegalState] if the system configuration is in an illegal state. In such cases, to continue using logical endpoints, verify that the system configuration is in a valid state and all required driver daemons are running properly.
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointBindAddr].
 //
 //   - leId: Logical endpoint to which memory will be associated
 //   - dev: Device on which the memory will be bound to the logical endpoint
@@ -12396,6 +13141,8 @@ func logicalEndpointBindAddr(leId LogicalEndpointId, dev Device, offset uint64, 
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointBindMem].
+//
 //   - leId: Logical endpoint to which memory will be associated
 //   - dev: Device on which the memory will be bound to the logical endpoint
 //   - offset: Offset into the logical endpoint space
@@ -12431,6 +13178,8 @@ func logicalEndpointBindMem(leId LogicalEndpointId, dev Device, offset uint64, m
 //
 // See also: [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointCreate].
+//
 //   - leId: Logical endpoint id that will be associated with the newly created logical endpoint
 //   - prop: Properties of the logical endpoint to create
 //
@@ -12456,6 +13205,8 @@ func LogicalEndpointCreate(leId LogicalEndpointId, prop *LogicalEndpointProp) er
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointDestroy].
+//
 //   - leId: Logical endpoint id of the logical endpoint to be destroyed
 //
 // Errors:
@@ -12478,6 +13229,8 @@ func LogicalEndpointDestroy(leId LogicalEndpointId) error {
 // Given a logical endpoint id leId, create a shareable handle handle that can be used to share the logical endpoint with other processes. The recipient process can convert the shareable handle back into a logical endpoint id using [LogicalEndpointImport]. The implementation of what this handle is and how it can be transfered is defined by the requested handle type in handletype.
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointExport].
 //
 //   - handle: Pointer to the location in which to store the requested handle type
 //   - leId: Logical endpoint id of logical endpoint
@@ -12504,6 +13257,8 @@ func LogicalEndpointExport(handle uintptr, leId LogicalEndpointId, handleType Lo
 // The bindAlignment can be used as a multiple for size and bind offset values. The maxSize is the maximum size of the logical endpoint. If maxSize is less than [LogicalEndpointProp]:size the user must adjust the request to the smaller value.
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointQuery]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointGetLimits].
 //
 //   - bindAlignment: Minimum alignment granularity of the proposed logical endpoint
 //   - maxSize: Maximum size of the logical endpoint
@@ -12543,6 +13298,8 @@ var slotLogicalEndpointGetLimits outSlot[struct {
 //
 // See also: [LogicalEndpointCreate], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointIdRelease].
+//
 //   - baseLeId: First logical endpoint id to be released back to the system
 //   - count: Number of logical endpoint ids to release back to the system
 //
@@ -12567,6 +13324,8 @@ func LogicalEndpointIdRelease(baseLeId LogicalEndpointId, count uint32) error {
 // Reserves a range of logical endpoint ids starting at *baseLeId and extending for count. The reserved ids can be used to create or import logical endpoints via [LogicalEndpointCreate] or [LogicalEndpointImport] respectively.
 //
 // See also: [LogicalEndpointCreate], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointIdReserve].
 //
 //   - count: The number of logical endpoint ids to reserve
 //
@@ -12602,6 +13361,8 @@ var slotLogicalEndpointIdReserve outSlot[LogicalEndpointId]
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointImport].
+//
 //   - leId: Logical endpoint id that will be used to access the exported logical endpoint
 //   - handle: Shareable handle representing the logical endpoint that is to be imported
 //   - handleType: Handle type of the exported handle
@@ -12631,6 +13392,8 @@ func LogicalEndpointImport(leId LogicalEndpointId, handle uintptr, handleType Lo
 // This API may return [ErrIllegalState] if no devices are found on which this logical endpoint can be accessed.
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [Device.LogicalEndpointUnbind], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointQuery].
 //
 //   - leId: First logical endpoint ID to be queried
 //   - count: Number of logical endpoints IDs to be queried
@@ -12670,6 +13433,8 @@ var slotLogicalEndpointQuery outSlot[int32]
 //
 // See also: [LogicalEndpointCreate], [LogicalEndpointIdReserve], [LogicalEndpointIdRelease], [Device.LogicalEndpointAdd], [LogicalEndpointDestroy], [Device.LogicalEndpointBindAddr], [Device.LogicalEndpointBindMem], [LogicalEndpointExport], [LogicalEndpointImport], [LogicalEndpointGetLimits], [LogicalEndpointQuery]
 //
+// Requires CUDA 13.3 (driver r610) or later; see [HasLogicalEndpointUnbind].
+//
 //   - leId: Logical endpoint id representing a logical endpoint
 //   - dev: Device on which the memory is bound to the logical endpoint
 //   - offset: Offset into the logical endpoint
@@ -12694,6 +13459,8 @@ func logicalEndpointUnbind(leId LogicalEndpointId, dev Device, offset uint64, si
 }
 
 // LogsCurrent sets log iterator to point to the end of log buffer, where the next message would be written.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasLogsCurrent].
 //
 //   - flags: Reserved for future use, must be 0
 //
@@ -12725,6 +13492,8 @@ var slotLogsCurrent outSlot[uint32]
 //
 // Note: The driver reserves limited memory for storing logs. The oldest logs may be overwritten and become unrecoverable. An indication will appear in the destination outupt if the logs have been truncated. Call dump after each failed API to mitigate this risk.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasLogsDumpToFile].
+//
 //   - iterator: Optional auto-advancing iterator specifying the starting log to read. NULL value dumps all logs
 //   - pathToFile: Path to output file for dumping logs
 //   - flags: Reserved for future use, must be 0
@@ -12751,6 +13520,8 @@ func LogsDumpToFile(iterator *uint32, pathToFile string, flags uint32) error {
 //
 // Note: If the provided value in *size is not large enough to hold all buffered messages, a message will be added at the head of the buffer indicating this. The driver then computes the number of messages it is able to store in buffer and writes it out. The final message in buffer will always be the most recent log message as of when the API is called.
 //
+// Requires CUDA 12.9 (driver r575) or later; see [HasLogsDumpToMemory].
+//
 //   - iterator: Optional auto-advancing iterator specifying the starting log to read. NULL value dumps all logs
 //   - buffer: Pointer to dump logs
 //   - size: See description
@@ -12768,6 +13539,8 @@ func LogsDumpToMemory(iterator *uint32, buffer *byte, size *uint, flags uint32) 
 }
 
 // LogsRegisterCallback registers a callback function to receive error log messages.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasLogsRegisterCallback].
 //
 //   - callbackFunc: The function to register as a callback (see [LogsCallback])
 //   - userData: A generic pointer to user data. This is passed into the callback function
@@ -12793,6 +13566,8 @@ func LogsRegisterCallback(callbackFunc uintptr, userData uintptr) (LogsCallbackH
 var slotLogsRegisterCallback outSlot[LogsCallbackHandle]
 
 // logsUnregisterCallback unregisters a log message callback.
+//
+// Requires CUDA 12.9 (driver r575) or later; see [HasLogsUnregisterCallback].
 //
 //   - callback: The callback instance to unregister from receiving log messages
 //
@@ -12867,7 +13642,7 @@ func memAddressReserve(size uint, alignment uint, addr DevicePtr, flags uint64) 
 
 var slotMemAddressReserve outSlot[DevicePtr]
 
-// memAdvise advises about the usage of a given memory range.
+// memAdviseV2 advises about the usage of a given memory range.
 //
 // Advise the Unified Memory subsystem about the usage pattern for the memory range starting at devPtr with a size of count bytes. The start address and end address of the memory range will be rounded down and rounded up respectively to be aligned to CPU page size before the advice is applied. The memory range must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables. The memory range could also refer to system-allocated pageable memory provided it represents a valid, host-accessible region of memory and all additional constraints imposed by advice as outlined below are also satisfied. Specifying an invalid system-allocated pageable memory range results in an error being returned.
 // The advice parameter can take the following values:
@@ -12895,11 +13670,85 @@ var slotMemAddressReserve outSlot[DevicePtr]
 //   - [ErrNotSupported]
 //
 // Wraps cuMemAdvise, bound as cuMemAdvise_v2.
-func memAdvise(devPtr DevicePtr, count uint, advice MemAdvise, location MemLocation) error {
+func memAdviseV2(devPtr DevicePtr, count uint, advice MemAdvise, location MemLocation) error {
 	if err := checkLibSym("cuMemAdvise_v2"); err != nil {
 		return err
 	}
-	return toError(fnmemAdvise(devPtr, count, advice, location), "cuMemAdvise_v2")
+	return toError(fnmemAdviseV2(devPtr, count, advice, location), "cuMemAdvise_v2")
+}
+
+// memAdvise advises about the usage of a given memory range.
+//
+// Advise the Unified Memory subsystem about the usage pattern for the memory range starting at devPtr with a size of count bytes. The start address and end address of the memory range will be rounded down and rounded up respectively to be aligned to CPU page size before the advice is applied. The memory range must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables. The memory range could also refer to system-allocated pageable memory provided it represents a valid, host-accessible region of memory and all additional constraints imposed by advice as outlined below are also satisfied. Specifying an invalid system-allocated pageable memory range results in an error being returned.
+// The advice parameter can take the following values:
+//   - [MemAdviseSetReadMostly]: This implies that the data is mostly going to be read from and only occasionally written to. Any read accesses from any processor to this region will create a read-only copy of at least the accessed pages in that processor’s memory. Additionally, if [DevicePtr.MemPrefetchAsync] is called on this region, it will create a read-only copy of the data on the destination processor. If the target location for [DevicePtr.MemPrefetchAsync] is a host NUMA node and a read-only copy already exists on another host NUMA node, that copy will be migrated to the targeted host NUMA node. If any processor writes to this region, all copies of the corresponding page will be invalidated except for the one where the write occurred. If the writing processor is the CPU and the preferred location of the page is a host NUMA node, then the page will also be migrated to that host NUMA node. The location argument is ignored for this advice. Note that for a page to be read-duplicated, the accessing processor must either be the CPU or a GPU that has a non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Also, if a context is created on a device that does not have the device attribute [DevAttrConcurrentManagedAccess] set, then read-duplication will not occur until all such contexts are destroyed. If the memory region refers to valid system-allocated pageable memory, then the accessing device must have a non-zero value for the device attribute [DevAttrPageableMemoryAccess] for a read-only copy to be created on that device. Note however that if the accessing device also has a non-zero value for the device attribute [DevAttrPageableMemoryAccessUsesHostPageTables], then setting this advice will not create a read-only copy when that device accesses this memory region.
+//   - [MemAdviseUnsetReadMostly]: Undoes the effect of [MemAdviseSetReadMostly] and also prevents the Unified Memory driver from attempting heuristic read-duplication on the memory range. Any read-duplicated copies of the data will be collapsed into a single copy. The location for the collapsed copy will be the preferred location if the page has a preferred location and one of the read-duplicated copies was resident at that location. Otherwise, the location chosen is arbitrary. Note: The location argument is ignored for this advice.
+//   - [MemAdviseSetPreferredLocation]: This advice sets the preferred location for the data to be the memory belonging to location. When [MemLocation].type is [MemLocationTypeHost], [MemLocation].id is ignored and the preferred location is set to be host memory. To set the preferred location to a specific host NUMA node, applications must set [MemLocation].type to [MemLocationTypeHostNuma] and [MemLocation].id must specify the NUMA ID of the host NUMA node. If [MemLocation].type is set to [MemLocationTypeHostNumaCurrent], [MemLocation].id will be ignored and the the host NUMA node closest to the calling thread’s CPU will be used as the preferred location. If [MemLocation].type is a [MemLocationTypeDevice], then [MemLocation].id must be a valid device ordinal and the device must have a non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. A [MemLocation].type of [MemLocationTypeDeviceLocalityDomain] is unsupported. Setting the preferred location does not cause data to migrate to that location immediately. Instead, it guides the migration policy when a fault occurs on that memory region. If the data is already in its preferred location and the faulting processor can establish a mapping without requiring the data to be migrated, then data migration will be avoided. On the other hand, if the data is not in its preferred location or if a direct mapping cannot be established, then it will be migrated to the processor accessing it. It is important to note that setting the preferred location does not prevent data prefetching done using [DevicePtr.MemPrefetchAsync]. Having a preferred location can override the page thrash detection and resolution logic in the Unified Memory driver. Normally, if a page is detected to be constantly thrashing between for example host and device memory, the page may eventually be pinned to host memory by the Unified Memory driver. But if the preferred location is set as device memory, then the page will continue to thrash indefinitely. If [MemAdviseSetReadMostly] is also set on this memory region or any subset of it, then the policies associated with that advice will override the policies of this advice, unless read accesses from location will not result in a read-only copy being created on that procesor as outlined in description for the advice [MemAdviseSetReadMostly]. If the memory region refers to valid system-allocated pageable memory, and [MemLocation].type is [MemLocationTypeDevice] then [MemLocation].id must be a valid device that has a non-zero alue for the device attribute [DevAttrPageableMemoryAccess].
+//   - [MemAdviseUnsetPreferredLocation]: Undoes the effect of [MemAdviseSetPreferredLocation] and changes the preferred location to none. The location argument is ignored for this advice.
+//   - [MemAdviseSetAccessedBy]: This advice implies that the data will be accessed by processor location. The [MemLocation].type must be either [MemLocationTypeDevice] with [MemLocation].id representing a valid device ordinal or [MemLocationTypeHost] and [MemLocation].id will be ignored. All other location types are invalid. If [MemLocation].id is a GPU, then the device attribute [DevAttrConcurrentManagedAccess] must be non-zero. This advice does not cause data migration and has no impact on the location of the data per se. Instead, it causes the data to always be mapped in the specified processor’s page tables, as long as the location of the data permits a mapping to be established. If the data gets migrated for any reason, the mappings are updated accordingly. This advice is recommended in scenarios where data locality is not important, but avoiding faults is. Consider for example a system containing multiple GPUs with peer-to-peer access enabled, where the data located on one GPU is occasionally accessed by peer GPUs. In such scenarios, migrating data over to the other GPUs is not as important because the accesses are infrequent and the overhead of migration may be too high. But preventing faults can still help improve performance, and so having a mapping set up in advance is useful. Note that on CPU access of this data, the data may be migrated to host memory because the CPU typically cannot access device memory directly. Any GPU that had the [MemAdviseSetAccessedBy] flag set for this data will now have its mapping updated to point to the page in host memory. If [MemAdviseSetReadMostly] is also set on this memory region or any subset of it, then the policies associated with that advice will override the policies of this advice. Additionally, if the preferred location of this memory region or any subset of it is also location, then the policies associated with [MemAdviseSetPreferredLocation] will override the policies of this advice. If the memory region refers to valid system-allocated pageable memory, and [MemLocation].type is [MemLocationTypeDevice] then device in [MemLocation].id must have a non-zero value for the device attribute [DevAttrPageableMemoryAccess]. Additionally, if [MemLocation].id has a non-zero value for the device attribute [DevAttrPageableMemoryAccessUsesHostPageTables], then this call has no effect.
+//   - [MemAdviseUnsetAccessedBy]: Undoes the effect of [MemAdviseSetAccessedBy]. Any mappings to the data from location may be removed at any time causing accesses to result in non-fatal page faults. If the memory region refers to valid system-allocated pageable memory, and [MemLocation].type is [MemLocationTypeDevice] then device in [MemLocation].id must have a non-zero value for the device attribute [DevAttrPageableMemoryAccess]. Additionally, if [MemLocation].id has a non-zero value for the device attribute [DevAttrPageableMemoryAccessUsesHostPageTables], then this call has no effect.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: This function uses standard default stream semantics.
+//
+// See also: [DevicePtr.Memcpy], [DevicePtr.CopyFromPeer], [DevicePtr.MemcpyAsync], [Stream.Memcpy3DPeerAsync], [DevicePtr.MemPrefetchAsync], cudaMemAdvise
+//
+//   - devPtr: Pointer to memory to set the advice for
+//   - count: Size in bytes of the memory range
+//   - advice: Advice to be applied for the specified memory range
+//   - device: Device to apply the advice for
+//
+// Errors:
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotSupported]
+//
+// Wraps cuMemAdvise_v1, bound as cuMemAdvise.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func memAdvise(devPtr DevicePtr, count uint, advice MemAdvise, device Device) error {
+	if err := checkLibSym("cuMemAdvise"); err != nil {
+		return err
+	}
+	return toError(fnmemAdvise(devPtr, count, advice, device), "cuMemAdvise")
+}
+
+// memAdviseV1 advises about the usage of a given memory range.
+//
+// Advise the Unified Memory subsystem about the usage pattern for the memory range starting at devPtr with a size of count bytes. The start address and end address of the memory range will be rounded down and rounded up respectively to be aligned to CPU page size before the advice is applied. The memory range must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables. The memory range could also refer to system-allocated pageable memory provided it represents a valid, host-accessible region of memory and all additional constraints imposed by advice as outlined below are also satisfied. Specifying an invalid system-allocated pageable memory range results in an error being returned.
+// The advice parameter can take the following values:
+//   - [MemAdviseSetReadMostly]: This implies that the data is mostly going to be read from and only occasionally written to. Any read accesses from any processor to this region will create a read-only copy of at least the accessed pages in that processor’s memory. Additionally, if [DevicePtr.MemPrefetchAsync] is called on this region, it will create a read-only copy of the data on the destination processor. If the target location for [DevicePtr.MemPrefetchAsync] is a host NUMA node and a read-only copy already exists on another host NUMA node, that copy will be migrated to the targeted host NUMA node. If any processor writes to this region, all copies of the corresponding page will be invalidated except for the one where the write occurred. If the writing processor is the CPU and the preferred location of the page is a host NUMA node, then the page will also be migrated to that host NUMA node. The location argument is ignored for this advice. Note that for a page to be read-duplicated, the accessing processor must either be the CPU or a GPU that has a non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Also, if a context is created on a device that does not have the device attribute [DevAttrConcurrentManagedAccess] set, then read-duplication will not occur until all such contexts are destroyed. If the memory region refers to valid system-allocated pageable memory, then the accessing device must have a non-zero value for the device attribute [DevAttrPageableMemoryAccess] for a read-only copy to be created on that device. Note however that if the accessing device also has a non-zero value for the device attribute [DevAttrPageableMemoryAccessUsesHostPageTables], then setting this advice will not create a read-only copy when that device accesses this memory region.
+//   - [MemAdviseUnsetReadMostly]: Undoes the effect of [MemAdviseSetReadMostly] and also prevents the Unified Memory driver from attempting heuristic read-duplication on the memory range. Any read-duplicated copies of the data will be collapsed into a single copy. The location for the collapsed copy will be the preferred location if the page has a preferred location and one of the read-duplicated copies was resident at that location. Otherwise, the location chosen is arbitrary. Note: The location argument is ignored for this advice.
+//   - [MemAdviseSetPreferredLocation]: This advice sets the preferred location for the data to be the memory belonging to location. When [MemLocation].type is [MemLocationTypeHost], [MemLocation].id is ignored and the preferred location is set to be host memory. To set the preferred location to a specific host NUMA node, applications must set [MemLocation].type to [MemLocationTypeHostNuma] and [MemLocation].id must specify the NUMA ID of the host NUMA node. If [MemLocation].type is set to [MemLocationTypeHostNumaCurrent], [MemLocation].id will be ignored and the the host NUMA node closest to the calling thread’s CPU will be used as the preferred location. If [MemLocation].type is a [MemLocationTypeDevice], then [MemLocation].id must be a valid device ordinal and the device must have a non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. A [MemLocation].type of [MemLocationTypeDeviceLocalityDomain] is unsupported. Setting the preferred location does not cause data to migrate to that location immediately. Instead, it guides the migration policy when a fault occurs on that memory region. If the data is already in its preferred location and the faulting processor can establish a mapping without requiring the data to be migrated, then data migration will be avoided. On the other hand, if the data is not in its preferred location or if a direct mapping cannot be established, then it will be migrated to the processor accessing it. It is important to note that setting the preferred location does not prevent data prefetching done using [DevicePtr.MemPrefetchAsync]. Having a preferred location can override the page thrash detection and resolution logic in the Unified Memory driver. Normally, if a page is detected to be constantly thrashing between for example host and device memory, the page may eventually be pinned to host memory by the Unified Memory driver. But if the preferred location is set as device memory, then the page will continue to thrash indefinitely. If [MemAdviseSetReadMostly] is also set on this memory region or any subset of it, then the policies associated with that advice will override the policies of this advice, unless read accesses from location will not result in a read-only copy being created on that procesor as outlined in description for the advice [MemAdviseSetReadMostly]. If the memory region refers to valid system-allocated pageable memory, and [MemLocation].type is [MemLocationTypeDevice] then [MemLocation].id must be a valid device that has a non-zero alue for the device attribute [DevAttrPageableMemoryAccess].
+//   - [MemAdviseUnsetPreferredLocation]: Undoes the effect of [MemAdviseSetPreferredLocation] and changes the preferred location to none. The location argument is ignored for this advice.
+//   - [MemAdviseSetAccessedBy]: This advice implies that the data will be accessed by processor location. The [MemLocation].type must be either [MemLocationTypeDevice] with [MemLocation].id representing a valid device ordinal or [MemLocationTypeHost] and [MemLocation].id will be ignored. All other location types are invalid. If [MemLocation].id is a GPU, then the device attribute [DevAttrConcurrentManagedAccess] must be non-zero. This advice does not cause data migration and has no impact on the location of the data per se. Instead, it causes the data to always be mapped in the specified processor’s page tables, as long as the location of the data permits a mapping to be established. If the data gets migrated for any reason, the mappings are updated accordingly. This advice is recommended in scenarios where data locality is not important, but avoiding faults is. Consider for example a system containing multiple GPUs with peer-to-peer access enabled, where the data located on one GPU is occasionally accessed by peer GPUs. In such scenarios, migrating data over to the other GPUs is not as important because the accesses are infrequent and the overhead of migration may be too high. But preventing faults can still help improve performance, and so having a mapping set up in advance is useful. Note that on CPU access of this data, the data may be migrated to host memory because the CPU typically cannot access device memory directly. Any GPU that had the [MemAdviseSetAccessedBy] flag set for this data will now have its mapping updated to point to the page in host memory. If [MemAdviseSetReadMostly] is also set on this memory region or any subset of it, then the policies associated with that advice will override the policies of this advice. Additionally, if the preferred location of this memory region or any subset of it is also location, then the policies associated with [MemAdviseSetPreferredLocation] will override the policies of this advice. If the memory region refers to valid system-allocated pageable memory, and [MemLocation].type is [MemLocationTypeDevice] then device in [MemLocation].id must have a non-zero value for the device attribute [DevAttrPageableMemoryAccess]. Additionally, if [MemLocation].id has a non-zero value for the device attribute [DevAttrPageableMemoryAccessUsesHostPageTables], then this call has no effect.
+//   - [MemAdviseUnsetAccessedBy]: Undoes the effect of [MemAdviseSetAccessedBy]. Any mappings to the data from location may be removed at any time causing accesses to result in non-fatal page faults. If the memory region refers to valid system-allocated pageable memory, and [MemLocation].type is [MemLocationTypeDevice] then device in [MemLocation].id must have a non-zero value for the device attribute [DevAttrPageableMemoryAccess]. Additionally, if [MemLocation].id has a non-zero value for the device attribute [DevAttrPageableMemoryAccessUsesHostPageTables], then this call has no effect.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: This function uses standard default stream semantics.
+//
+// See also: [DevicePtr.Memcpy], [DevicePtr.CopyFromPeer], [DevicePtr.MemcpyAsync], [Stream.Memcpy3DPeerAsync], [DevicePtr.MemPrefetchAsync], cudaMemAdvise
+//
+//   - devPtr: Pointer to memory to set the advice for
+//   - count: Size in bytes of the memory range
+//   - advice: Advice to be applied for the specified memory range
+//   - device: Device to apply the advice for
+//
+// Errors:
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotSupported]
+//
+// Wraps cuMemAdvise_v1, bound as cuMemAdvise.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func memAdviseV1(devPtr DevicePtr, count uint, advice MemAdvise, device Device) error {
+	if err := checkLibSym("cuMemAdvise"); err != nil {
+		return err
+	}
+	return toError(fnmemAdviseV1(devPtr, count, advice, device), "cuMemAdvise")
 }
 
 // MemAlloc allocates device memory.
@@ -13177,6 +14026,8 @@ var slotMemAllocPitch outSlot[struct {
 //
 // See also: [MemAlloc], [NewMemoryPool], [MemoryPool.MemAllocFromPoolAsync]
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemBatchDecompressAsync].
+//
 //   - paramsArray: The array of structures describing the independent decompression operations
 //   - count: The number of entries in paramsArray array
 //   - flags: Must be 0
@@ -13255,6 +14106,8 @@ var slotMemCreate outSlot[uint64]
 // Calling [Stream.MemDiscardAndPrefetchBatchAsync] is semantically equivalent to calling [Stream.MemDiscardBatchAsync] followed by [Stream.MemPrefetchBatchAsync], but is more optimal. For more details on what discarding and prefetching imply, please refer to [Stream.MemDiscardBatchAsync] and [Stream.MemPrefetchBatchAsync] respectively. Note that any reads, writes or prefetches to any part of the memory range that occur simultaneously with this combined discard+prefetch operation result in undefined behavior.
 // Performs memory discard and prefetch on address ranges specified in dptrs and sizes. Both arrays must be of the same length as specified by count. Each memory range specified must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables or it may also refer to system-allocated memory when all devices have a non-zero value for [DevAttrPageableMemoryAccess]. Every operation in the batch has to be associated with a valid location to prefetch the address range to and specified in the prefetchLocs array. Each entry in this array can apply to more than one operation. This can be done by specifying in the prefetchLocIdxs array, the index of the first operation that the corresponding entry in the prefetchLocs array applies to. Both prefetchLocs and prefetchLocIdxs must be of the same length as specified by numPrefetchLocs. For example, if a batch has 10 operations listed in dptrs/sizes, the first 6 of which are to be prefetched to one location and the remaining 4 are to be prefetched to another, then numPrefetchLocs will be 2, prefetchLocIdxs will be {0, 6} and prefetchLocs will contain the two set of locations. Note the first entry in prefetchLocIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numPrefetchLocs must be lesser than or equal to count.
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemDiscardAndPrefetchBatchAsync].
+//
 //   - dptrs: Array of pointers to be discarded
 //   - sizes: Array of sizes for memory discard operations
 //   - count: Size of dptrs and sizes arrays
@@ -13277,6 +14130,8 @@ func memDiscardAndPrefetchBatchAsync(dptrs *DevicePtr, sizes *uint, count uint, 
 // Performs a batch of memory discards. The batch as a whole executes in stream order but operations within a batch are not guaranteed to execute in any specific order. All devices in the system must have a non-zero value for the device attribute [DevAttrConcurrentManagedAccess] otherwise the API will return an error.
 // Discarding a memory range informs the driver that the contents of that range are no longer useful. Discarding memory ranges allows the driver to optimize certain data migrations and can also help reduce memory pressure. This operation can be undone on any part of the range by either writing to it or prefetching it via [DevicePtr.MemPrefetchAsync] or [Stream.MemPrefetchBatchAsync]. Reading from a discarded range, without a subsequent write or prefetch to that part of the range, will return an indeterminate value. Note that any reads, writes or prefetches to any part of the memory range that occur simultaneously with the discard operation result in undefined behavior.
 // Performs memory discard on address ranges specified in dptrs and sizes. Both arrays must be of the same length as specified by count. Each memory range specified must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables or it may also refer to system-allocated memory when all devices have a non-zero value for [DevAttrPageableMemoryAccess].
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemDiscardBatchAsync].
 //
 //   - dptrs: Array of pointers to be discarded
 //   - sizes: Array of sizes for memory discard operations
@@ -13524,6 +14379,8 @@ var slotMemGetAllocationPropertiesFromHandle outSlot[MemAllocationProp]
 //
 // See also: [Stream.MemAllocAsync], [MemoryPool.TrimTo], [MemoryPool.Attribute], [MemoryPool.SetAttribute], [MemoryPool.SetAccess], [MemGetMemPool], [NewMemoryPool]
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemGetDefaultMemPool].
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidDevice]
@@ -13626,6 +14483,8 @@ var slotMemGetInfo outSlot[struct {
 //
 // All devices on the system must have non-zero value of device attribute [DevAttrConcurrentManagedAccess]. If not, this call returns [ErrNotSupported].
 //
+// Requires CUDA 13.4 (driver r615) or later; see [HasMemGetLocationInfo].
+//
 //   - ptr: Starting address of the memory range to query
 //   - size: Size in bytes of the memory range to query
 //   - summaryGranularity: Granularity in bytes at which to summarize location information
@@ -13650,6 +14509,8 @@ func memGetLocationInfo(ptr DevicePtr, size uint, summaryGranularity uint, sampl
 // Returns the last pool provided to [MemoryPool.MemSetMemPool] or [Device.SetMemPool] for this location and allocation type or the location’s default memory pool if [MemoryPool.MemSetMemPool] or [Device.SetMemPool] for that allocType and location has never been called. By default the current mempool of a location is the default mempool for a device. Otherwise the returned pool must have been set with [Device.SetMemPool].
 //
 // See also: [Device.DefaultMemPool], [NewMemoryPool], [Device.SetMemPool], [MemoryPool.MemSetMemPool]
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemGetMemPool].
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -14273,7 +15134,7 @@ func memPoolTrimTo(pool MemoryPool, minBytesToKeep uint) error {
 	return toError(fnmemPoolTrimTo(pool, minBytesToKeep), "cuMemPoolTrimTo")
 }
 
-// memPrefetchAsync prefetches memory to the specified destination location.
+// memPrefetchAsyncV2 prefetches memory to the specified destination location.
 //
 // devPtr is the base device pointer of the memory to be prefetched and location specifies the destination location. count specifies the number of bytes to copy. hStream is the stream in which the operation is enqueued. The memory range must refer to managed memory allocated via [MemAllocManaged], via cuMemAllocFromPool from a managed memory pool or declared via managed variables.
 // Specifying [MemLocationTypeDevice] for [MemLocation].type will prefetch memory to GPU specified by device ordinal [MemLocation].id which must have non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Additionally, hStream must be associated with a device that has a non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Specifying [MemLocationTypeHost] as [MemLocation].type will prefetch data to host memory. Applications can request prefetching memory to a specific host NUMA node by specifying [MemLocationTypeHostNuma] for [MemLocation].type and a valid host NUMA node id in [MemLocation].id Users can also request prefetching memory to the host NUMA node closest to the current thread’s CPU by specifying [MemLocationTypeHostNumaCurrent] for [MemLocation].type. Note when [MemLocation].type is etiher [MemLocationTypeHost] OR [MemLocationTypeHostNumaCurrent], [MemLocation].id will be ignored. Prefetching to [MemLocationTypeDeviceLocalityDomain] locations is not supported.
@@ -14304,11 +15165,89 @@ func memPoolTrimTo(pool MemoryPool, minBytesToKeep uint) error {
 //   - [ErrNotSupported]
 //
 // Wraps cuMemPrefetchAsync, bound as cuMemPrefetchAsync_v2.
-func memPrefetchAsync(devPtr DevicePtr, count uint, location MemLocation, flags uint32, hStream Stream) error {
+func memPrefetchAsyncV2(devPtr DevicePtr, count uint, location MemLocation, flags uint32, hStream Stream) error {
 	if err := checkLibSym("cuMemPrefetchAsync_v2"); err != nil {
 		return err
 	}
-	return toError(fnmemPrefetchAsync(devPtr, count, location, flags, hStream), "cuMemPrefetchAsync_v2")
+	return toError(fnmemPrefetchAsyncV2(devPtr, count, location, flags, hStream), "cuMemPrefetchAsync_v2")
+}
+
+// memPrefetchAsync prefetches memory to the specified destination location.
+//
+// devPtr is the base device pointer of the memory to be prefetched and location specifies the destination location. count specifies the number of bytes to copy. hStream is the stream in which the operation is enqueued. The memory range must refer to managed memory allocated via [MemAllocManaged], via cuMemAllocFromPool from a managed memory pool or declared via managed variables.
+// Specifying [MemLocationTypeDevice] for [MemLocation].type will prefetch memory to GPU specified by device ordinal [MemLocation].id which must have non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Additionally, hStream must be associated with a device that has a non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Specifying [MemLocationTypeHost] as [MemLocation].type will prefetch data to host memory. Applications can request prefetching memory to a specific host NUMA node by specifying [MemLocationTypeHostNuma] for [MemLocation].type and a valid host NUMA node id in [MemLocation].id Users can also request prefetching memory to the host NUMA node closest to the current thread’s CPU by specifying [MemLocationTypeHostNumaCurrent] for [MemLocation].type. Note when [MemLocation].type is etiher [MemLocationTypeHost] OR [MemLocationTypeHostNumaCurrent], [MemLocation].id will be ignored. Prefetching to [MemLocationTypeDeviceLocalityDomain] locations is not supported.
+// The start address and end address of the memory range will be rounded down and rounded up respectively to be aligned to CPU page size before the prefetch operation is enqueued in the stream.
+// If no physical memory has been allocated for this region, then this memory region will be populated and mapped on the destination device. If there’s insufficient memory to prefetch the desired region, the Unified Memory driver may evict pages from other [MemAllocManaged] allocations to host memory in order to make room. Device memory allocated using [MemAlloc] or [NewArray] will not be evicted.
+// By default, any mappings to the previous location of the migrated pages are removed and mappings for the new location are only setup on the destination location. The exact behavior however also depends on the settings applied to this memory range via [DevicePtr.MemAdvise] as described below:
+// If [MemAdviseSetReadMostly] was set on any subset of this memory range, then that subset will create a read-only copy of the pages on destination location. If however the destination location is a host NUMA node, then any pages of that subset that are already in another host NUMA node will be transferred to the destination.
+// If [MemAdviseSetPreferredLocation] was called on any subset of this memory range, then the pages will be migrated to location even if location is not the preferred location of any pages in the memory range.
+// If [MemAdviseSetAccessedBy] was called on any subset of this memory range, then mappings to those pages from all the appropriate processors are updated to refer to the new location if establishing such a mapping is possible. Otherwise, those mappings are cleared.
+// Note that this API is not required for functionality and only serves to improve performance by allowing the application to migrate data to a suitable location before it is accessed. Memory accesses to this range are always coherent and are allowed even when the data is actively being migrated.
+// Note that this function is asynchronous with respect to the host and all work on other devices.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: This function uses standard default stream semantics.
+//
+// See also: [DevicePtr.Memcpy], [DevicePtr.CopyFromPeer], [DevicePtr.MemcpyAsync], [Stream.Memcpy3DPeerAsync], [DevicePtr.MemAdvise], cudaMemPrefetchAsync
+//
+//   - devPtr: Pointer to be prefetched
+//   - count: Size in bytes
+//   - dstDevice: Destination device to prefetch to
+//   - hStream: Stream to enqueue prefetch operation
+//
+// Errors:
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotSupported]
+//
+// Wraps cuMemPrefetchAsync_v1, bound as cuMemPrefetchAsync.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func memPrefetchAsync(devPtr DevicePtr, count uint, dstDevice Device, hStream Stream) error {
+	if err := checkLibSym("cuMemPrefetchAsync"); err != nil {
+		return err
+	}
+	return toError(fnmemPrefetchAsync(devPtr, count, dstDevice, hStream), "cuMemPrefetchAsync")
+}
+
+// memPrefetchAsyncV1 prefetches memory to the specified destination location.
+//
+// devPtr is the base device pointer of the memory to be prefetched and location specifies the destination location. count specifies the number of bytes to copy. hStream is the stream in which the operation is enqueued. The memory range must refer to managed memory allocated via [MemAllocManaged], via cuMemAllocFromPool from a managed memory pool or declared via managed variables.
+// Specifying [MemLocationTypeDevice] for [MemLocation].type will prefetch memory to GPU specified by device ordinal [MemLocation].id which must have non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Additionally, hStream must be associated with a device that has a non-zero value for the device attribute [DevAttrConcurrentManagedAccess]. Specifying [MemLocationTypeHost] as [MemLocation].type will prefetch data to host memory. Applications can request prefetching memory to a specific host NUMA node by specifying [MemLocationTypeHostNuma] for [MemLocation].type and a valid host NUMA node id in [MemLocation].id Users can also request prefetching memory to the host NUMA node closest to the current thread’s CPU by specifying [MemLocationTypeHostNumaCurrent] for [MemLocation].type. Note when [MemLocation].type is etiher [MemLocationTypeHost] OR [MemLocationTypeHostNumaCurrent], [MemLocation].id will be ignored. Prefetching to [MemLocationTypeDeviceLocalityDomain] locations is not supported.
+// The start address and end address of the memory range will be rounded down and rounded up respectively to be aligned to CPU page size before the prefetch operation is enqueued in the stream.
+// If no physical memory has been allocated for this region, then this memory region will be populated and mapped on the destination device. If there’s insufficient memory to prefetch the desired region, the Unified Memory driver may evict pages from other [MemAllocManaged] allocations to host memory in order to make room. Device memory allocated using [MemAlloc] or [NewArray] will not be evicted.
+// By default, any mappings to the previous location of the migrated pages are removed and mappings for the new location are only setup on the destination location. The exact behavior however also depends on the settings applied to this memory range via [DevicePtr.MemAdvise] as described below:
+// If [MemAdviseSetReadMostly] was set on any subset of this memory range, then that subset will create a read-only copy of the pages on destination location. If however the destination location is a host NUMA node, then any pages of that subset that are already in another host NUMA node will be transferred to the destination.
+// If [MemAdviseSetPreferredLocation] was called on any subset of this memory range, then the pages will be migrated to location even if location is not the preferred location of any pages in the memory range.
+// If [MemAdviseSetAccessedBy] was called on any subset of this memory range, then mappings to those pages from all the appropriate processors are updated to refer to the new location if establishing such a mapping is possible. Otherwise, those mappings are cleared.
+// Note that this API is not required for functionality and only serves to improve performance by allowing the application to migrate data to a suitable location before it is accessed. Memory accesses to this range are always coherent and are allowed even when the data is actively being migrated.
+// Note that this function is asynchronous with respect to the host and all work on other devices.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: This function uses standard default stream semantics.
+//
+// See also: [DevicePtr.Memcpy], [DevicePtr.CopyFromPeer], [DevicePtr.MemcpyAsync], [Stream.Memcpy3DPeerAsync], [DevicePtr.MemAdvise], cudaMemPrefetchAsync
+//
+//   - devPtr: Pointer to be prefetched
+//   - count: Size in bytes
+//   - dstDevice: Destination device to prefetch to
+//   - hStream: Stream to enqueue prefetch operation
+//
+// Errors:
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrNotSupported]
+//
+// Wraps cuMemPrefetchAsync_v1, bound as cuMemPrefetchAsync.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func memPrefetchAsyncV1(devPtr DevicePtr, count uint, dstDevice Device, hStream Stream) error {
+	if err := checkLibSym("cuMemPrefetchAsync"); err != nil {
+		return err
+	}
+	return toError(fnmemPrefetchAsyncV1(devPtr, count, dstDevice, hStream), "cuMemPrefetchAsync")
 }
 
 // memPrefetchBatchAsync performs a batch of memory prefetches asynchronously.
@@ -14316,6 +15255,8 @@ func memPrefetchAsync(devPtr DevicePtr, count uint, location MemLocation, flags 
 // Performs a batch of memory prefetches. The batch as a whole executes in stream order but operations within a batch are not guaranteed to execute in any specific order. All devices in the system must have a non-zero value for the device attribute [DevAttrConcurrentManagedAccess] otherwise the API will return an error.
 // The semantics of the individual prefetch operations are as described in [DevicePtr.MemPrefetchAsync].
 // Performs memory prefetch on address ranges specified in dptrs and sizes. Both arrays must be of the same length as specified by count. Each memory range specified must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables or it may also refer to system-allocated memory when all devices have a non-zero value for [DevAttrPageableMemoryAccess]. The prefetch location for every operation in the batch is specified in the prefetchLocs array. Each entry in this array can apply to more than one operation. This can be done by specifying in the prefetchLocIdxs array, the index of the first prefetch operation that the corresponding entry in the prefetchLocs array applies to. Both prefetchLocs and prefetchLocIdxs must be of the same length as specified by numPrefetchLocs. For example, if a batch has 10 prefetches listed in dptrs/sizes, the first 4 of which are to be prefetched to one location and the remaining 6 are to be prefetched to another, then numPrefetchLocs will be 2, prefetchLocIdxs will be {0, 4} and prefetchLocs will contain the two locations. Note the first entry in prefetchLocIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numPrefetchLocs must be lesser than or equal to count.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemPrefetchBatchAsync].
 //
 //   - dptrs: Array of pointers to be prefetched
 //   - sizes: Array of sizes for memory prefetch operations
@@ -14499,6 +15440,8 @@ func memSetAccess(ptr DevicePtr, size uint, desc *MemAccessDesc, count uint) err
 // Note: Use [MemoryPool.MemAllocFromPoolAsync] to specify asynchronous allocations from a device different than the one the stream runs on.
 //
 // See also: [Device.DefaultMemPool], [Device.MemPool], [MemGetMemPool], [NewMemoryPool], [MemoryPool.Close], [MemoryPool.MemAllocFromPoolAsync]
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemSetMemPool].
 //
 // Errors:
 //   - [ErrInvalidValue]
@@ -14897,6 +15840,85 @@ func memcpy3DAsync(pCopy *Memcpy3d, hStream Stream) error {
 //
 // Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpy3DBatchAsync].
+//
+//   - numOps: Total number of memcpy operations
+//   - opList: Array of size numOps containing the actual memcpy operations
+//   - flags: Flags for future use, must be zero now
+//   - hStream: The stream to enqueue the operations in. Must not be default NULL stream
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpy3DBatchAsync, bound to the first of cuMemcpy3DBatchAsync_v2, cuMemcpy3DBatchAsync that the library exports. On libraries without cuMemcpy3DBatchAsync_v2, it calls cuMemcpy3DBatchAsync, discarding its failIdx.
+func memcpy3DBatchAsync(numOps uint, opList *Memcpy3dBatchOp, flags uint64, hStream Stream) error {
+	if err := checkLibChain(&chainCuMemcpy3DBatchAsync); err != nil {
+		return err
+	}
+	return toError(fnmemcpy3DBatchAsync(numOps, opList, flags, hStream), chainCuMemcpy3DBatchAsync.bound)
+}
+
+// memcpy3DBatchAsyncV1 performs a batch of 3D memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. Note that this means specifying any dependent copies within a batch will result in undefined behavior.
+// Performs memory copies as specified in the opList array. The length of this array is specified in numOps. Each entry in this array describes a copy operation. This includes among other things, the source and destination operands for the copy as specified in [Memcpy3dBatchOp].src and [Memcpy3dBatchOp].dst respectively. The source and destination operands of a copy can either be a pointer or a CUDA array. The width, height and depth of a copy is specified in [Memcpy3dBatchOp].extent. The width, height and depth of a copy are specified in elements and must not be zero. For pointer-to-pointer copies, the element size is considered to be 1. For pointer to CUDA array or vice versa copies, the element size is determined by the CUDA array. For CUDA array to CUDA array copies, the element size of the two CUDA arrays must match.
+// For a given operand, if [Memcpy3DOperand].type is specified as [MemcpyOperandTypePointer], then [Memcpy3DOperand].op.ptr will be used. The [Memcpy3DOperand].op.ptr.ptr field must contain the pointer where the copy should begin. The [Memcpy3DOperand].op.ptr.rowLength field specifies the length of each row in elements and must either be zero or be greater than or equal to the width of the copy specified in [Memcpy3dBatchOp].extent.width. The [Memcpy3DOperand].op.ptr.layerHeight field specifies the height of each layer and must either be zero or be greater than or equal to the height of the copy specified in [Memcpy3dBatchOp].extent.height. When either of these values is zero, that aspect of the operand is considered to be tightly packed according to the copy extent. For managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true, the [Memcpy3DOperand].op.ptr.locHint field can be used to hint the location of the operand.
+// If an operand’s type is specified as [MemcpyOperandTypeArray], then [Memcpy3DOperand].op.array will be used. The [Memcpy3DOperand].op.array.array field specifies the CUDA array and [Memcpy3DOperand].op.array.offset specifies the 3D offset into that array where the copy begins.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcopy operation in opList must have a valid srcAccessOrder setting, otherwise this API will return [ErrInvalidValue].
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpy3DBatchAsyncV1].
+//
+//   - numOps: Total number of memcpy operations
+//   - opList: Array of size numOps containing the actual memcpy operations
+//   - flags: Flags for future use, must be zero now
+//   - hStream: The stream to enqueue the operations in. Must not be default NULL stream
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpy3DBatchAsync_v1, bound as cuMemcpy3DBatchAsync.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func memcpy3DBatchAsyncV1(numOps uint, opList *Memcpy3dBatchOp, flags uint64, hStream Stream) (uint, error) {
+	if err := checkLibSym("cuMemcpy3DBatchAsync"); err != nil {
+		var zero uint
+		return zero, err
+	}
+	out := slotMemcpy3DBatchAsyncV1.get()
+	defer slotMemcpy3DBatchAsyncV1.put(out)
+	if err := toError(fnmemcpy3DBatchAsyncV1(numOps, opList, out, flags, hStream), "cuMemcpy3DBatchAsync"); err != nil {
+		var zero uint
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotMemcpy3DBatchAsyncV1 outSlot[uint]
+
+// memcpy3DBatchAsyncV2 performs a batch of 3D memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. Note that this means specifying any dependent copies within a batch will result in undefined behavior.
+// Performs memory copies as specified in the opList array. The length of this array is specified in numOps. Each entry in this array describes a copy operation. This includes among other things, the source and destination operands for the copy as specified in [Memcpy3dBatchOp].src and [Memcpy3dBatchOp].dst respectively. The source and destination operands of a copy can either be a pointer or a CUDA array. The width, height and depth of a copy is specified in [Memcpy3dBatchOp].extent. The width, height and depth of a copy are specified in elements and must not be zero. For pointer-to-pointer copies, the element size is considered to be 1. For pointer to CUDA array or vice versa copies, the element size is determined by the CUDA array. For CUDA array to CUDA array copies, the element size of the two CUDA arrays must match.
+// For a given operand, if [Memcpy3DOperand].type is specified as [MemcpyOperandTypePointer], then [Memcpy3DOperand].op.ptr will be used. The [Memcpy3DOperand].op.ptr.ptr field must contain the pointer where the copy should begin. The [Memcpy3DOperand].op.ptr.rowLength field specifies the length of each row in elements and must either be zero or be greater than or equal to the width of the copy specified in [Memcpy3dBatchOp].extent.width. The [Memcpy3DOperand].op.ptr.layerHeight field specifies the height of each layer and must either be zero or be greater than or equal to the height of the copy specified in [Memcpy3dBatchOp].extent.height. When either of these values is zero, that aspect of the operand is considered to be tightly packed according to the copy extent. For managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true, the [Memcpy3DOperand].op.ptr.locHint field can be used to hint the location of the operand.
+// If an operand’s type is specified as [MemcpyOperandTypeArray], then [Memcpy3DOperand].op.array will be used. The [Memcpy3DOperand].op.array.array field specifies the CUDA array and [Memcpy3DOperand].op.array.offset specifies the 3D offset into that array where the copy begins.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcopy operation in opList must have a valid srcAccessOrder setting, otherwise this API will return [ErrInvalidValue].
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemcpy3DBatchAsyncV2].
+//
 //   - numOps: Total number of memcpy operations
 //   - opList: Array of size numOps containing the actual memcpy operations
 //   - flags: Flags for future use, must be zero now
@@ -14908,11 +15930,11 @@ func memcpy3DAsync(pCopy *Memcpy3d, hStream Stream) error {
 //   - [ErrNotInitialized]
 //
 // Wraps cuMemcpy3DBatchAsync, bound as cuMemcpy3DBatchAsync_v2.
-func memcpy3DBatchAsync(numOps uint, opList *Memcpy3dBatchOp, flags uint64, hStream Stream) error {
+func memcpy3DBatchAsyncV2(numOps uint, opList *Memcpy3dBatchOp, flags uint64, hStream Stream) error {
 	if err := checkLibSym("cuMemcpy3DBatchAsync_v2"); err != nil {
 		return err
 	}
-	return toError(fnmemcpy3DBatchAsync(numOps, opList, flags, hStream), "cuMemcpy3DBatchAsync_v2")
+	return toError(fnmemcpy3DBatchAsyncV2(numOps, opList, flags, hStream), "cuMemcpy3DBatchAsync_v2")
 }
 
 // Memcpy3DPeer copies memory between contexts.
@@ -14976,6 +15998,8 @@ func memcpy3DPeerAsync(pCopy *Memcpy3dPeer, hStream Stream) error {
 // Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
 //
 // See also: [Stream.Memcpy3DBatchAsync]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasMemcpy3DWithAttributesAsync].
 //
 //   - op: Operation to perform
 //   - flags: Flags for the copy, must be zero now
@@ -15160,6 +16184,85 @@ func memcpyAtoHAsync(dstHost unsafe.Pointer, srcArray Array, srcOffset uint, byt
 //
 // Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpyBatchAsync].
+//
+//   - dsts: Array of destination pointers
+//   - srcs: Array of memcpy source pointers
+//   - sizes: Array of sizes for memcpy operations
+//   - count: Size of dsts, srcs and sizes arrays
+//   - attrs: Array of memcpy attributes
+//   - attrsIdxs: Array of indices to specify which copies each entry in the attrs array applies to. The attributes specified in attrsk will be applied to copies starting from attrsIdxsk through attrsIdxs[k+1] - 1. Also attrs[numAttrs-1] will apply to copies starting from attrsIdxs[numAttrs-1] through count - 1
+//   - numAttrs: Size of attrs and attrsIdxs arrays
+//   - hStream: The stream to enqueue the operations in. Must not be legacy NULL stream
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpyBatchAsync, bound to the first of cuMemcpyBatchAsync_v2, cuMemcpyBatchAsync that the library exports. On libraries without cuMemcpyBatchAsync_v2, it calls cuMemcpyBatchAsync, discarding its failIdx.
+func memcpyBatchAsync(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint, hStream Stream) error {
+	if err := checkLibChain(&chainCuMemcpyBatchAsync); err != nil {
+		return err
+	}
+	return toError(fnmemcpyBatchAsync(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, hStream), chainCuMemcpyBatchAsync.bound)
+}
+
+// memcpyBatchAsyncV1 performs a batch of memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. This API only supports pointer-to-pointer copies. For copies involving CUDA arrays, please see [Stream.Memcpy3DBatchAsync].
+// Performs memory copies from source buffers specified in srcs to destination buffers specified in dsts. The size of each copy is specified in sizes. All three arrays must be of the same length as specified by count. Since there are no ordering guarantees for copies within a batch, specifying any dependent copies within a batch will result in undefined behavior.
+// Every copy in the batch has to be associated with a set of attributes specified in the attrs array. Each entry in this array can apply to more than one copy. This can be done by specifying in the attrsIdxs array, the index of the first copy that the corresponding entry in the attrs array applies to. Both attrs and attrsIdxs must be of the same length as specified by numAttrs. For example, if a batch has 10 copies listed in dst/src/sizes, the first 6 of which have one set of attributes and the remaining 4 another, then numAttrs will be 2, attrsIdxs will be {0, 6} and attrs will contains the two sets of attributes. Note that the first entry in attrsIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numAttrs must be lesser than or equal to count.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcpy operation in the batch must have a valid [MemcpyAttributes] corresponding to it including the appropriate srcAccessOrder setting, otherwise the API will return [ErrInvalidValue].
+// The [MemcpyAttributes].srcLocHint and [MemcpyAttributes].dstLocHint allows applications to specify hint locations for operands of a copy when the operand doesn’t have a fixed location. That is, these hints are only applicable for managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true. For other cases, these hints are ignored.
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpyBatchAsyncV1].
+//
+//   - dsts: Array of destination pointers
+//   - srcs: Array of memcpy source pointers
+//   - sizes: Array of sizes for memcpy operations
+//   - count: Size of dsts, srcs and sizes arrays
+//   - attrs: Array of memcpy attributes
+//   - attrsIdxs: Array of indices to specify which copies each entry in the attrs array applies to. The attributes specified in attrsk will be applied to copies starting from attrsIdxsk through attrsIdxs[k+1] - 1. Also attrs[numAttrs-1] will apply to copies starting from attrsIdxs[numAttrs-1] through count - 1
+//   - numAttrs: Size of attrs and attrsIdxs arrays
+//   - failIdx: Pointer to a location to return the index of the copy where a failure was encountered. The value will be SIZE_MAX if the error doesn't pertain to any specific copy
+//   - hStream: The stream to enqueue the operations in. Must not be legacy NULL stream
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpyBatchAsync_v1, bound as cuMemcpyBatchAsync.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func memcpyBatchAsyncV1(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint, failIdx *uint, hStream Stream) error {
+	if err := checkLibSym("cuMemcpyBatchAsync"); err != nil {
+		return err
+	}
+	return toError(fnmemcpyBatchAsyncV1(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, failIdx, hStream), "cuMemcpyBatchAsync")
+}
+
+// memcpyBatchAsyncV2 performs a batch of memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. This API only supports pointer-to-pointer copies. For copies involving CUDA arrays, please see [Stream.Memcpy3DBatchAsync].
+// Performs memory copies from source buffers specified in srcs to destination buffers specified in dsts. The size of each copy is specified in sizes. All three arrays must be of the same length as specified by count. Since there are no ordering guarantees for copies within a batch, specifying any dependent copies within a batch will result in undefined behavior.
+// Every copy in the batch has to be associated with a set of attributes specified in the attrs array. Each entry in this array can apply to more than one copy. This can be done by specifying in the attrsIdxs array, the index of the first copy that the corresponding entry in the attrs array applies to. Both attrs and attrsIdxs must be of the same length as specified by numAttrs. For example, if a batch has 10 copies listed in dst/src/sizes, the first 6 of which have one set of attributes and the remaining 4 another, then numAttrs will be 2, attrsIdxs will be {0, 6} and attrs will contains the two sets of attributes. Note that the first entry in attrsIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numAttrs must be lesser than or equal to count.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcpy operation in the batch must have a valid [MemcpyAttributes] corresponding to it including the appropriate srcAccessOrder setting, otherwise the API will return [ErrInvalidValue].
+// The [MemcpyAttributes].srcLocHint and [MemcpyAttributes].dstLocHint allows applications to specify hint locations for operands of a copy when the operand doesn’t have a fixed location. That is, these hints are only applicable for managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true. For other cases, these hints are ignored.
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemcpyBatchAsyncV2].
+//
 //   - dsts: Array of destination pointers
 //   - srcs: Array of memcpy source pointers
 //   - sizes: Array of sizes for memcpy operations
@@ -15175,11 +16278,11 @@ func memcpyAtoHAsync(dstHost unsafe.Pointer, srcArray Array, srcOffset uint, byt
 //   - [ErrNotInitialized]
 //
 // Wraps cuMemcpyBatchAsync, bound as cuMemcpyBatchAsync_v2.
-func memcpyBatchAsync(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint, hStream Stream) error {
+func memcpyBatchAsyncV2(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint, hStream Stream) error {
 	if err := checkLibSym("cuMemcpyBatchAsync_v2"); err != nil {
 		return err
 	}
-	return toError(fnmemcpyBatchAsync(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, hStream), "cuMemcpyBatchAsync_v2")
+	return toError(fnmemcpyBatchAsyncV2(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, hStream), "cuMemcpyBatchAsync_v2")
 }
 
 // memcpyDtoA copies memory from Device to Array.
@@ -15529,6 +16632,8 @@ func memcpyPeerAsync(dstDevice DevicePtr, dstContext Context, srcDevice DevicePt
 // Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
 //
 // See also: [Stream.MemcpyBatchAsync]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasMemcpyWithAttributesAsync].
 //
 //   - dst: Destination device pointer
 //   - src: Source device pointer
@@ -16057,6 +17162,8 @@ var slotMipmappedArrayGetSparseProperties outSlot[ArraySparseProperties]
 //
 // See also: [Module.Function], [Module.FunctionCount], [Function.IsLoaded], [Function.Load]
 //
+// Requires CUDA 12.4 (driver r550) or later; see [HasModuleEnumerateFunctions].
+//
 //   - functions: Buffer where the function handles are returned to
 //   - numFunctions: Maximum number of function handles may be returned to the buffer
 //   - mod: Module to query from
@@ -16109,6 +17216,8 @@ var slotModuleGetFunction outSlot[Function]
 // moduleGetFunctionCount returns the number of functions within a module.
 //
 // Returns the number of functions in mod.
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasModuleGetFunctionCount].
 //
 //   - mod: Module to query
 //
@@ -16212,9 +17321,9 @@ var slotModuleGetLoadingMode outSlot[ModuleLoadingMode]
 //   - [ErrNotFound]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuModuleGetSurfRef.
+//
+// Deprecated: Deprecated by NVIDIA.
 func moduleGetSurfRef(hmod Module, name *byte) (SurfRef, error) {
 	if err := checkLibSym("cuModuleGetSurfRef"); err != nil {
 		var zero SurfRef
@@ -16247,9 +17356,9 @@ var slotModuleGetSurfRef outSlot[SurfRef]
 //   - [ErrNotFound]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuModuleGetTexRef.
+//
+// Deprecated: Deprecated by NVIDIA.
 func moduleGetTexRef(hmod Module, name *byte) (TexRef, error) {
 	if err := checkLibSym("cuModuleGetTexRef"); err != nil {
 		var zero TexRef
@@ -16524,6 +17633,41 @@ func multicastBindAddr(mcHandle uint64, mcOffset uint, memptr DevicePtr, size ui
 	return toError(fnmulticastBindAddr(mcHandle, mcOffset, memptr, size, flags), "cuMulticastBindAddr")
 }
 
+// multicastBindAddrV1 binds a memory allocation represented by a virtual address to a multicast object.
+//
+// Binds a memory allocation specified by its mapped address memptr to a multicast object represented by mcHandle. The memory must have been allocated via [MemCreate] or cudaMallocAsync. The intended size of the bind, the offset in the multicast range mcOffset and memptr must be a multiple of the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum]. For best performance however, size, mcOffset and memptr should be aligned to the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityRecommended].
+// The size cannot be larger than the size of the allocated memory. Similarly the size + mcOffset cannot be larger than the total size of the multicast object.
+// On systems with Rubin+ (SM_107+) GPUs, memptr may be aligned to 256 instead of the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum] or [MulticastGranularityRecommended]. In such a case the size + memptr cannot be larger than the size of the allocated memory. Similarly the size + mcOffset + the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum] cannot be larger than the size of the than the size of the multicast object. The next available mcOffset for the next bind will be mcOffset + size + the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum]
+// Also note that the ability to accept a memptr that is not aligned to the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum] or [MulticastGranularityRecommended] is limited by HW resources and may result in error [ErrMulticastResourceFull]
+// The memory allocation must have beeen created on one of the devices that was added to the multicast team via [Device.MulticastAdd]. Externally shareable as well as imported multicast objects can be bound only to externally shareable memory. Note that this call will return [ErrOutOfMemory] if there are insufficient resources required to perform the bind. This call may also return [ErrSystemNotReady] if the necessary system software is not initialized or running.
+// This call may fail if the devices added via [Device.MulticastAdd] do not belong to the same clique.
+// This call may return [ErrIllegalState] if the system configuration is in an illegal state. In such cases, to continue using multicast, verify that the system configuration is in a valid state and all required driver daemons are running properly.
+//
+// See also: [MulticastCreate], [Device.MulticastAdd], [MemCreate], [Device.MulticastBindAddrV2]
+//
+//   - mcHandle: Handle representing a multicast object
+//   - mcOffset: Offset into multicast va range for attachment
+//   - memptr: Virtual address of the memory allocation
+//   - size: Size of memory that will be bound to the multicast object
+//   - flags: Flags for future use, must be zero now
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrIllegalState]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrMulticastResourceFull]
+//   - [ErrNotInitialized]
+//   - [ErrNotPermitted]
+//   - [ErrNotSupported]
+//   - [ErrOutOfMemory]
+//   - [ErrSystemNotReady]
+//
+// Wraps cuMulticastBindAddr.
+func multicastBindAddrV1(mcHandle uint64, mcOffset uint, memptr DevicePtr, size uint, flags uint64) error {
+	return multicastBindAddr(mcHandle, mcOffset, memptr, size, flags)
+}
+
 // multicastBindAddrV2 binds a memory allocation represented by a virtual address to a multicast object.
 //
 // Binds a memory allocation specified by its mapped address memptr to a multicast object represented by mcHandle. The binding will be applicable for the device dev. The memory must have been allocated via [MemCreate] or cudaMallocAsync. The intended size of the bind, the offset in the multicast range mcOffset and memptr must be a multiple of the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum]. For best performance however, size, mcOffset and memptr should be aligned to the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityRecommended].
@@ -16535,6 +17679,8 @@ func multicastBindAddr(mcHandle uint64, mcOffset uint, memptr DevicePtr, size ui
 // This call may return [ErrIllegalState] if the system configuration is in an illegal state. In such cases, to continue using multicast, verify that the system configuration is in a valid state and all required driver daemons are running properly.
 //
 // See also: [MulticastCreate], [Device.MulticastAdd], [MemCreate]
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasMulticastBindAddrV2].
 //
 //   - mcHandle: Handle representing a multicast object
 //   - dev: The device that for which the multicast memory binding will be applicable
@@ -16602,6 +17748,42 @@ func MulticastBindMem(mcHandle uint64, mcOffset uint, memHandle uint64, memOffse
 	return toError(fnMulticastBindMem(mcHandle, mcOffset, memHandle, memOffset, size, flags), "cuMulticastBindMem")
 }
 
+// MulticastBindMemV1 binds a memory allocation represented by a handle to a multicast object.
+//
+// Binds a memory allocation specified by memHandle and created via [MemCreate] to a multicast object represented by mcHandle and created via [MulticastCreate]. The intended size of the bind, the offset in the multicast range mcOffset as well as the offset in the memory memOffset must be a multiple of the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum]. For best performance however, size, mcOffset and memOffset should be aligned to the granularity of the memory allocation(see [MemGetAllocationGranularity]) or to the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityRecommended].
+// The size + memOffset cannot be larger than the size of the allocated memory. Similarly the size + mcOffset cannot be larger than the size of the multicast object.
+// On systems with Rubin+ (SM_107+) GPUs, memOffset may be aligned to 256 instead of the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum] or [MulticastGranularityRecommended]. In such a case the size + memOffset cannot be larger than the size of the allocated memory. Similarly the size + mcOffset + the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum] cannot be larger than the size of the than the size of the multicast object. The next available mcOffset for the next bind will be mcOffset + size + the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum].
+// Also note that the ability to accept a memOffset that is not aligned to the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum] or [MulticastGranularityRecommended] is limited by HW resources and may result in error [ErrMulticastResourceFull]
+// The memory allocation must have beeen created on one of the devices that was added to the multicast team via [Device.MulticastAdd]. Externally shareable as well as imported multicast objects can be bound only to externally shareable memory. Note that this call will return [ErrOutOfMemory] if there are insufficient resources required to perform the bind. This call may also return [ErrSystemNotReady] if the necessary system software is not initialized or running.
+// This call may fail if the devices added via [Device.MulticastAdd] do not belong to the same clique.
+// This call may return [ErrIllegalState] if the system configuration is in an illegal state. In such cases, to continue using multicast, verify that the system configuration is in a valid state and all required driver daemons are running properly.
+//
+// See also: [MulticastCreate], [Device.MulticastAdd], [MemCreate], [Device.MulticastBindMemV2]
+//
+//   - mcHandle: Handle representing a multicast object
+//   - mcOffset: Offset into the multicast object for attachment
+//   - memHandle: Handle representing a memory allocation
+//   - memOffset: Offset into the memory for attachment
+//   - size: Size of the memory that will be bound to the multicast object
+//   - flags: Flags for future use, must be zero for now
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrIllegalState]
+//   - [ErrInvalidDevice]
+//   - [ErrInvalidValue]
+//   - [ErrMulticastResourceFull]
+//   - [ErrNotInitialized]
+//   - [ErrNotPermitted]
+//   - [ErrNotSupported]
+//   - [ErrOutOfMemory]
+//   - [ErrSystemNotReady]
+//
+// Wraps cuMulticastBindMem.
+func MulticastBindMemV1(mcHandle uint64, mcOffset uint, memHandle uint64, memOffset uint, size uint, flags uint64) error {
+	return MulticastBindMem(mcHandle, mcOffset, memHandle, memOffset, size, flags)
+}
+
 // multicastBindMemV2 binds a memory allocation represented by a handle to a multicast object.
 //
 // Binds a memory allocation specified by memHandle and created via [MemCreate] to a multicast object represented by mcHandle and created via [MulticastCreate]. The binding will be applicable for the device dev. The intended size of the bind, the offset in the multicast range mcOffset as well as the offset in the memory memOffset must be a multiple of the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityMinimum]. For best performance however, size, mcOffset and memOffset should be aligned to the granularity of the memory allocation(see [MemGetAllocationGranularity]) or to the value returned by [MulticastGetGranularity] with the flag [MulticastGranularityRecommended].
@@ -16613,6 +17795,8 @@ func MulticastBindMem(mcHandle uint64, mcOffset uint, memHandle uint64, memOffse
 // This call may return [ErrIllegalState] if the system configuration is in an illegal state. In such cases, to continue using multicast, verify that the system configuration is in a valid state and all required driver daemons are running properly.
 //
 // See also: [MulticastCreate], [Device.MulticastAdd], [MemCreate]
+//
+// Requires CUDA 13.1 (driver r590) or later; see [HasMulticastBindMemV2].
 //
 //   - mcHandle: Handle representing a multicast object
 //   - dev: The device that for which the multicast memory binding will be applicable
@@ -17030,9 +18214,9 @@ var slotOccupancyMaxPotentialClusterSize outSlot[int32]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetSize.
+//
+// Deprecated: Deprecated by NVIDIA.
 func paramSetSize(hfunc Function, numbytes uint32) error {
 	if err := checkLibSym("cuParamSetSize"); err != nil {
 		return err
@@ -17054,9 +18238,9 @@ func paramSetSize(hfunc Function, numbytes uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetTexRef.
+//
+// Deprecated: Deprecated by NVIDIA.
 func paramSetTexRef(hfunc Function, texunit int32, hTexRef TexRef) error {
 	if err := checkLibSym("cuParamSetTexRef"); err != nil {
 		return err
@@ -17080,9 +18264,9 @@ func paramSetTexRef(hfunc Function, texunit int32, hTexRef TexRef) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetf.
+//
+// Deprecated: Deprecated by NVIDIA.
 func paramSetf(hfunc Function, offset int32, value float32) error {
 	if err := checkLibSym("cuParamSetf"); err != nil {
 		return err
@@ -17106,9 +18290,9 @@ func paramSetf(hfunc Function, offset int32, value float32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSeti.
+//
+// Deprecated: Deprecated by NVIDIA.
 func paramSeti(hfunc Function, offset int32, value uint32) error {
 	if err := checkLibSym("cuParamSeti"); err != nil {
 		return err
@@ -17133,9 +18317,9 @@ func paramSeti(hfunc Function, offset int32, value uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuParamSetv.
+//
+// Deprecated: Deprecated by NVIDIA.
 func paramSetv(hfunc Function, offset int32, ptr unsafe.Pointer, numbytes uint32) error {
 	if err := checkLibSym("cuParamSetv"); err != nil {
 		return err
@@ -17484,6 +18668,8 @@ func streamBeginCapture(hStream Stream, mode StreamCaptureMode) error {
 //
 // See also: [Stream.EndCaptureToCig], [Stream.BeginCapture], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasStreamBeginCaptureToCig].
+//
 //   - hStream: Stream in which to initiate capture to CIG
 //   - streamCigCaptureParams: CIG capture parameters
 //
@@ -17511,6 +18697,8 @@ func streamBeginCaptureToCig(hStream Stream, streamCigCaptureParams *StreamCigCa
 // Note: Kernels captured using this API must not use texture and surface references. Reading or writing through any texture or surface reference is undefined behavior. This restriction does not apply to texture and surface objects.
 //
 // See also: [Stream.BeginCapture], [NewStream], [Stream.IsCapturing], [Stream.EndCapture], [ThreadExchangeStreamCaptureMode], [Graph.AddNode]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasStreamBeginCaptureToGraph].
 //
 //   - hStream: Stream in which to initiate capture
 //   - hGraph: Graph to capture into
@@ -17545,6 +18733,8 @@ func streamBeginCaptureToGraph(hStream Stream, hGraph Graph, dependencies *Graph
 // Note: Any user objects associated with graph will be released prior to the recapture.
 //
 // See also: [NewStream], [Stream.BeginCapture], [Stream.IsCapturing], [Stream.EndCapture], [ThreadExchangeStreamCaptureMode]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasStreamBeginRecaptureToGraph].
 //
 //   - hStream: Stream in which to initiate capture
 //   - mode: Controls the interaction of this capture sequence with other API calls that are potentially unsafe. For more details see [ThreadExchangeStreamCaptureMode]
@@ -17723,6 +18913,8 @@ var slotStreamEndCapture outSlot[Graph]
 //
 // See also: [Stream.BeginCaptureToCig]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasStreamEndCaptureToCig].
+//
 //   - hStream: Stream to end CIG capture
 //
 // Errors:
@@ -17799,6 +18991,40 @@ func streamGetCaptureInfo(hStream Stream, captureStatusOut *StreamCaptureStatus,
 	return toError(fnstreamGetCaptureInfo(hStream, captureStatusOut, idOut, graphOut, dependenciesOut, edgeDataOut, numDependenciesOut), chainCuStreamGetCaptureInfo.bound)
 }
 
+// streamGetCaptureInfoV2 queries a stream’s capture state.
+//
+// Query stream state related to stream capture.
+// If called on CU_STREAM_LEGACY (the “null stream”) while a stream not created with [StreamNonBlocking] is capturing, returns [ErrStreamCaptureImplicit].
+// Valid data (other than capture status) is returned only if both of the following are true:
+//   - the call returns [Success]
+//   - the returned capture status is [StreamCaptureStatusActive]
+//
+// If edgeData_out is non-NULL then dependenciesOut must be as well. If dependenciesOut is non-NULL and edgeData_out is NULL, but there is non-zero edge data for one or more of the current stream dependencies, the call will return [ErrLossyQuery].
+//
+// See also: [Stream.BeginCapture], [Stream.IsCapturing], [Stream.UpdateCaptureDependencies]
+//
+//   - hStream: The stream to query
+//   - captureStatusOut: Location to return the capture status of the stream; required
+//   - idOut: Optional location to return an id for the capture sequence, which is unique over the lifetime of the process
+//   - graphOut: Optional location to return the graph being captured into. All operations other than destroy and node removal are permitted on the graph while the capture sequence is in progress. This API does not transfer ownership of the graph, which is transferred or destroyed at [Stream.EndCapture]. Note that the graph handle may be invalidated before end of capture for certain errors. Nodes that are or become unreachable from the original stream at [Stream.EndCapture] due to direct actions on the graph do not trigger [ErrStreamCaptureUnjoined]
+//   - dependenciesOut: Optional location to store a pointer to an array of nodes. The next node to be captured in the stream will depend on this set of nodes, absent operations such as event wait which modify this set. The array pointer is valid until the next API call which operates on the stream or until the capture is terminated. The node handles may be copied out and are valid until they or the graph is destroyed. The driver-owned array may also be passed directly to APIs that operate on the graph (not the stream) without copying
+//   - numDependenciesOut: Optional location to store the size of the array returned in dependenciesOut
+//
+// Errors:
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrStreamCaptureImplicit]
+//
+// Wraps cuStreamGetCaptureInfo_v2.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func streamGetCaptureInfoV2(hStream Stream, captureStatusOut *StreamCaptureStatus, idOut *uint64, graphOut *Graph, dependenciesOut **GraphNode, numDependenciesOut *uint) error {
+	if err := checkLibSym("cuStreamGetCaptureInfo_v2"); err != nil {
+		return err
+	}
+	return toError(fnstreamGetCaptureInfoV2(hStream, captureStatusOut, idOut, graphOut, dependenciesOut, numDependenciesOut), "cuStreamGetCaptureInfo_v2")
+}
+
 // streamGetCaptureInfoV3 queries a stream’s capture state.
 //
 // Query stream state related to stream capture.
@@ -17810,6 +19036,8 @@ func streamGetCaptureInfo(hStream Stream, captureStatusOut *StreamCaptureStatus,
 // If edgeDataOut is non-NULL then dependenciesOut must be as well. If dependenciesOut is non-NULL and edgeDataOut is NULL, but there is non-zero edge data for one or more of the current stream dependencies, the call will return [ErrLossyQuery].
 //
 // See also: [Stream.BeginCapture], [Stream.IsCapturing], [Stream.UpdateCaptureDependencies]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasStreamGetCaptureInfoV3].
 //
 //   - hStream: The stream to query
 //   - captureStatusOut: Location to return the capture status of the stream; required
@@ -17868,6 +19096,42 @@ func streamGetCtx(hStream Stream) (Context, error) {
 
 var slotStreamGetCtx outSlot[Context]
 
+// streamGetCtxV1 queries the context associated with a stream.
+//
+// Returns the CUDA context that the stream is associated with.
+// If the stream was created via the API [GreenCtx.StreamCreate], the returned context is equivalent to the one returned by [CtxFromGreenCtx] on the green context associated with the stream at creation time.
+// The stream handle hStream can refer to any of the following:
+//   - a stream created via any of the CUDA driver APIs such as [NewStream] and [StreamCreateWithPriority], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. The returned context is the context that was active in the calling thread when the stream was created. Passing an invalid handle will result in undefined behavior.
+//   - any of the special streams such as the NULL stream, CU_STREAM_LEGACY and CU_STREAM_PER_THREAD. The runtime API equivalents of these are also accepted, which are NULL, cudaStreamLegacy and cudaStreamPerThread respectively. Specifying any of the special handles will return the context current to the calling thread. If no context is current to the calling thread, [ErrInvalidContext] is returned.
+//
+// See also: [Stream.Close], [StreamCreateWithPriority], [Stream.Priority], [Stream.Flags], [Stream.Device] [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
+//
+//   - hStream: Handle to the stream to be queried
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrInvalidHandle]
+//   - [ErrNotInitialized]
+//   - [ErrNotSupported]
+//
+// Wraps cuStreamGetCtx.
+func streamGetCtxV1(hStream Stream) (Context, error) {
+	if err := checkLibSym("cuStreamGetCtx"); err != nil {
+		var zero Context
+		return zero, err
+	}
+	out := slotStreamGetCtxV1.get()
+	defer slotStreamGetCtxV1.put(out)
+	if err := toError(fnstreamGetCtxV1(hStream, out), "cuStreamGetCtx"); err != nil {
+		var zero Context
+		return zero, err
+	}
+	return *out, nil
+}
+
+var slotStreamGetCtxV1 outSlot[Context]
+
 // streamGetCtxV2 queries the contexts associated with a stream.
 //
 // Returns the contexts that the stream is associated with.
@@ -17878,6 +19142,8 @@ var slotStreamGetCtx outSlot[Context]
 //   - any of the special streams such as the NULL stream, CU_STREAM_LEGACY and CU_STREAM_PER_THREAD. The runtime API equivalents of these are also accepted, which are NULL, cudaStreamLegacy and cudaStreamPerThread respectively. If any of the special handles are specified, the API will operate on the context current to the calling thread. If a green context (that was converted via [CtxFromGreenCtx] before setting it current) is current to the calling thread, the API will return the green context in pGreenCtx and the primary context of the associated device in pCtx. If a regular context is current, the API returns the regular context in pCtx and NULL in pGreenCtx. Note that specifying CU_STREAM_PER_THREAD or cudaStreamPerThread will return [ErrInvalidHandle] if a green context is current to the calling thread. If no context is current to the calling thread, [ErrInvalidContext] is returned.
 //
 // See also: [Stream.Close], [NewStream] [StreamCreateWithPriority], [GreenCtx.StreamCreate], [Stream.Priority], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasStreamGetCtxV2].
 //
 //   - hStream: Handle to the stream to be queried
 //   - pCtx: Returned regular context associated with the stream
@@ -17915,6 +19181,8 @@ var slotStreamGetCtxV2 outSlot[struct {
 //
 // See also: [NewGreenCtx], [GreenCtx.StreamCreate], [NewStream], [DevSmResourceSplitByCount], [DevResourceGenerateDesc], cudaStreamGetDevResource
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasStreamGetDevResource].
+//
 //   - hStream: Stream to get resource for
 //   - type_: Type of resource to retrieve
 //
@@ -17947,6 +19215,8 @@ var slotStreamGetDevResource outSlot[DevResource]
 // # Returns the device handle of the stream
 //
 // See also: [Stream.Close], [NewStream], [GreenCtx.StreamCreate], [Stream.Flags]
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasStreamGetDevice].
 //
 //   - hStream: Handle to the stream to be queried
 //
@@ -18018,6 +19288,8 @@ var slotStreamGetFlags outSlot[uint32]
 // Passing an invalid handle will result in undefined behavior.
 //
 // See also: [Stream.Close], [NewStream], [StreamCreateWithPriority], [Stream.Ctx], [GreenCtx.StreamCreate], [Stream.Priority], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasStreamGetGreenCtx].
 //
 //   - hStream: Handle to the stream to be queried
 //
@@ -18241,6 +19513,34 @@ func streamUpdateCaptureDependencies(hStream Stream, dependencies *GraphNode, de
 	return toError(fnstreamUpdateCaptureDependencies(hStream, dependencies, dependencyData, numDependencies, uint32(flags)), chainCuStreamUpdateCaptureDependencies.bound)
 }
 
+// streamUpdateCaptureDependenciesV1 updates the set of dependencies in a capturing stream.
+//
+// Modifies the dependency set of a capturing stream. The dependency set is the set of nodes that the next captured node in the stream will depend on along with the edge data for those dependencies.
+// Valid flags are [StreamAddCaptureDependencies] and [StreamSetCaptureDependencies]. These control whether the set passed to the API is added to the existing set or replaces it. A flags value of 0 defaults to [StreamAddCaptureDependencies].
+// Nodes that are removed from the dependency set via this API do not result in [ErrStreamCaptureUnjoined] if they are unreachable from the stream at [Stream.EndCapture].
+// Returns [ErrIllegalState] if the stream is not capturing.
+//
+// See also: [Stream.BeginCapture], [Stream.CaptureInfo]
+//
+//   - hStream: The stream to update
+//   - dependencies: The set of dependencies to add
+//   - numDependencies: The size of the dependencies array
+//   - flags: See above
+//
+// Errors:
+//   - [ErrIllegalState]
+//   - [ErrInvalidValue]
+//
+// Wraps cuStreamUpdateCaptureDependencies_v1, bound as cuStreamUpdateCaptureDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func streamUpdateCaptureDependenciesV1(hStream Stream, dependencies *GraphNode, numDependencies uint, flags StreamupdatecapturedependenciesFlags) error {
+	if err := checkLibSym("cuStreamUpdateCaptureDependencies"); err != nil {
+		return err
+	}
+	return toError(fnstreamUpdateCaptureDependenciesV1(hStream, dependencies, numDependencies, uint32(flags)), "cuStreamUpdateCaptureDependencies")
+}
+
 // streamUpdateCaptureDependenciesV2 updates the set of dependencies in a capturing stream.
 //
 // Modifies the dependency set of a capturing stream. The dependency set is the set of nodes that the next captured node in the stream will depend on along with the edge data for those dependencies.
@@ -18249,6 +19549,8 @@ func streamUpdateCaptureDependencies(hStream Stream, dependencies *GraphNode, de
 // Returns [ErrIllegalState] if the stream is not capturing.
 //
 // See also: [Stream.BeginCapture], [Stream.CaptureInfo]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasStreamUpdateCaptureDependenciesV2].
 //
 //   - hStream: The stream to update
 //   - dependencies: The set of dependencies to add
@@ -18497,9 +19799,9 @@ var slotSurfObjectGetResourceDesc outSlot[ResourceDesc]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuSurfRefGetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func surfRefGetArray(hSurfRef SurfRef) (Array, error) {
 	if err := checkLibSym("cuSurfRefGetArray"); err != nil {
 		var zero Array
@@ -18532,9 +19834,9 @@ var slotSurfRefGetArray outSlot[Array]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuSurfRefSetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func surfRefSetArray(hSurfRef SurfRef, hArray Array, flags uint32) error {
 	if err := checkLibSym("cuSurfRefSetArray"); err != nil {
 		return err
@@ -18673,6 +19975,8 @@ func TensorMapEncodeIm2col(tensorMap *TensorMap, tensorDataType TensorMapDataTyp
 // Note that [TensorMapFloatOobFillNanRequestZeroFma] can only be used when tensorDataType represents a floating-point data type, and when tensorDataType is not [TensorMapDataType16U4Align8b], [TensorMapDataType16U4Align16b], and [TensorMapDataType16U6Align16b].
 //
 // See also: [TensorMapEncodeTiled], [TensorMapEncodeIm2col], [TensorMapReplaceAddress]
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasTensorMapEncodeIm2colWide].
 //
 //   - tensorMap: Tensor map object to create
 //   - tensorDataType: Tensor data type
@@ -18842,6 +20146,8 @@ func TensorMapReplaceAddress(tensorMap *TensorMap, globalAddress DevicePtr) erro
 // On architectures where allocation-class selection has no effect, all three
 // requests succeed without changing tensorMap and report
 // [TensorMapAllocClassSmall].
+//
+// Requires CUDA 13.5 (driver r620) or later; see [HasTensorMapSetAllocationClass].
 //
 //   - tensorMap: Tensor map to modify in place
 //   - allocClass: Requested allocation class
@@ -19047,9 +20353,9 @@ var slotTexObjectGetTextureDesc outSlot[TextureDesc]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefCreate.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefCreate() (TexRef, error) {
 	if err := checkLibSym("cuTexRefCreate"); err != nil {
 		var zero TexRef
@@ -19080,9 +20386,9 @@ var slotTexRefCreate outSlot[TexRef]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefDestroy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefDestroy(hTexRef TexRef) error {
 	if err := checkLibSym("cuTexRefDestroy"); err != nil {
 		return err
@@ -19104,9 +20410,9 @@ func texRefDestroy(hTexRef TexRef) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetAddress, bound as cuTexRefGetAddress_v2.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetAddress(hTexRef TexRef) (DevicePtr, error) {
 	if err := checkLibSym("cuTexRefGetAddress_v2"); err != nil {
 		var zero DevicePtr
@@ -19138,9 +20444,9 @@ var slotTexRefGetAddress outSlot[DevicePtr]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetAddressMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetAddressMode(hTexRef TexRef, dim int32) (AddressMode, error) {
 	if err := checkLibSym("cuTexRefGetAddressMode"); err != nil {
 		var zero AddressMode
@@ -19171,9 +20477,9 @@ var slotTexRefGetAddressMode outSlot[AddressMode]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetArray(hTexRef TexRef) (Array, error) {
 	if err := checkLibSym("cuTexRefGetArray"); err != nil {
 		var zero Array
@@ -19204,9 +20510,9 @@ var slotTexRefGetArray outSlot[Array]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetBorderColor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetBorderColor(hTexRef TexRef) (float32, error) {
 	if err := checkLibSym("cuTexRefGetBorderColor"); err != nil {
 		var zero float32
@@ -19237,9 +20543,9 @@ var slotTexRefGetBorderColor outSlot[float32]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetFilterMode(hTexRef TexRef) (FilterMode, error) {
 	if err := checkLibSym("cuTexRefGetFilterMode"); err != nil {
 		var zero FilterMode
@@ -19270,9 +20576,9 @@ var slotTexRefGetFilterMode outSlot[FilterMode]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetFlags.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetFlags(hTexRef TexRef) (uint32, error) {
 	if err := checkLibSym("cuTexRefGetFlags"); err != nil {
 		var zero uint32
@@ -19305,9 +20611,9 @@ var slotTexRefGetFlags outSlot[uint32]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetFormat.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetFormat(hTexRef TexRef) (pFormat ArrayFormat, pNumChannels int32, err error) {
 	if err := checkLibSym("cuTexRefGetFormat"); err != nil {
 		return 0, 0, err
@@ -19339,9 +20645,9 @@ var slotTexRefGetFormat outSlot[struct {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMaxAnisotropy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetMaxAnisotropy(hTexRef TexRef) (int32, error) {
 	if err := checkLibSym("cuTexRefGetMaxAnisotropy"); err != nil {
 		var zero int32
@@ -19372,9 +20678,9 @@ var slotTexRefGetMaxAnisotropy outSlot[int32]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmapFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetMipmapFilterMode(hTexRef TexRef) (FilterMode, error) {
 	if err := checkLibSym("cuTexRefGetMipmapFilterMode"); err != nil {
 		var zero FilterMode
@@ -19405,9 +20711,9 @@ var slotTexRefGetMipmapFilterMode outSlot[FilterMode]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmapLevelBias.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetMipmapLevelBias(hTexRef TexRef) (float32, error) {
 	if err := checkLibSym("cuTexRefGetMipmapLevelBias"); err != nil {
 		var zero float32
@@ -19440,9 +20746,9 @@ var slotTexRefGetMipmapLevelBias outSlot[float32]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmapLevelClamp.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetMipmapLevelClamp(hTexRef TexRef) (pminMipmapLevelClamp float32, pmaxMipmapLevelClamp float32, err error) {
 	if err := checkLibSym("cuTexRefGetMipmapLevelClamp"); err != nil {
 		return 0, 0, err
@@ -19474,9 +20780,9 @@ var slotTexRefGetMipmapLevelClamp outSlot[struct {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefGetMipmappedArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefGetMipmappedArray(hTexRef TexRef) (MipmappedArray, error) {
 	if err := checkLibSym("cuTexRefGetMipmappedArray"); err != nil {
 		var zero MipmappedArray
@@ -19512,9 +20818,9 @@ var slotTexRefGetMipmappedArray outSlot[MipmappedArray]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetAddress, bound as cuTexRefSetAddress_v2.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetAddress(hTexRef TexRef, dptr DevicePtr, bytes uint) (uint, error) {
 	if err := checkLibSym("cuTexRefSetAddress_v2"); err != nil {
 		var zero uint
@@ -19553,9 +20859,9 @@ var slotTexRefSetAddress outSlot[uint]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetAddress2D, bound as cuTexRefSetAddress2D_v3.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetAddress2D(hTexRef TexRef, desc *ArrayDescriptor, dptr DevicePtr, pitch uint) error {
 	if err := checkLibSym("cuTexRefSetAddress2D_v3"); err != nil {
 		return err
@@ -19581,9 +20887,9 @@ func texRefSetAddress2D(hTexRef TexRef, desc *ArrayDescriptor, dptr DevicePtr, p
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetAddressMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetAddressMode(hTexRef TexRef, dim int32, am AddressMode) error {
 	if err := checkLibSym("cuTexRefSetAddressMode"); err != nil {
 		return err
@@ -19607,9 +20913,9 @@ func texRefSetAddressMode(hTexRef TexRef, dim int32, am AddressMode) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetArray(hTexRef TexRef, hArray Array, flags uint32) error {
 	if err := checkLibSym("cuTexRefSetArray"); err != nil {
 		return err
@@ -19632,9 +20938,9 @@ func texRefSetArray(hTexRef TexRef, hArray Array, flags uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetBorderColor.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetBorderColor(hTexRef TexRef) (float32, error) {
 	if err := checkLibSym("cuTexRefSetBorderColor"); err != nil {
 		var zero float32
@@ -19668,9 +20974,9 @@ var slotTexRefSetBorderColor outSlot[float32]
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetFilterMode(hTexRef TexRef, fm FilterMode) error {
 	if err := checkLibSym("cuTexRefSetFilterMode"); err != nil {
 		return err
@@ -19696,9 +21002,9 @@ func texRefSetFilterMode(hTexRef TexRef, fm FilterMode) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetFlags.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetFlags(hTexRef TexRef, flags uint32) error {
 	if err := checkLibSym("cuTexRefSetFlags"); err != nil {
 		return err
@@ -19722,9 +21028,9 @@ func texRefSetFlags(hTexRef TexRef, flags uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetFormat.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetFormat(hTexRef TexRef, fmt ArrayFormat, numPackedComponents int32) error {
 	if err := checkLibSym("cuTexRefSetFormat"); err != nil {
 		return err
@@ -19748,9 +21054,9 @@ func texRefSetFormat(hTexRef TexRef, fmt ArrayFormat, numPackedComponents int32)
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMaxAnisotropy.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetMaxAnisotropy(hTexRef TexRef, maxAniso uint32) error {
 	if err := checkLibSym("cuTexRefSetMaxAnisotropy"); err != nil {
 		return err
@@ -19775,9 +21081,9 @@ func texRefSetMaxAnisotropy(hTexRef TexRef, maxAniso uint32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmapFilterMode.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetMipmapFilterMode(hTexRef TexRef, fm FilterMode) error {
 	if err := checkLibSym("cuTexRefSetMipmapFilterMode"); err != nil {
 		return err
@@ -19801,9 +21107,9 @@ func texRefSetMipmapFilterMode(hTexRef TexRef, fm FilterMode) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmapLevelBias.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetMipmapLevelBias(hTexRef TexRef, bias float32) error {
 	if err := checkLibSym("cuTexRefSetMipmapLevelBias"); err != nil {
 		return err
@@ -19828,9 +21134,9 @@ func texRefSetMipmapLevelBias(hTexRef TexRef, bias float32) error {
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmapLevelClamp.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetMipmapLevelClamp(hTexRef TexRef, minMipmapLevelClamp float32, maxMipmapLevelClamp float32) error {
 	if err := checkLibSym("cuTexRefSetMipmapLevelClamp"); err != nil {
 		return err
@@ -19854,9 +21160,9 @@ func texRefSetMipmapLevelClamp(hTexRef TexRef, minMipmapLevelClamp float32, maxM
 //   - [ErrInvalidValue]
 //   - [ErrNotInitialized]
 //
-// Deprecated: This function is deprecated.
-//
 // Wraps cuTexRefSetMipmappedArray.
+//
+// Deprecated: Deprecated by NVIDIA.
 func texRefSetMipmappedArray(hTexRef TexRef, hMipmappedArray MipmappedArray, flags uint32) error {
 	if err := checkLibSym("cuTexRefSetMipmappedArray"); err != nil {
 		return err

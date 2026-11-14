@@ -759,6 +759,8 @@ func execZ2Z(plan Handle, idata driver.DevicePtr, odata driver.DevicePtr, direct
 //
 // The value for the property, which is a signed long long integer, is set in the address space pointed by propertyValueInt64.
 //
+// Requires CUDA 12.4 or later; see [HasGetPlanPropertyInt64].
+//
 //   - plan: [Handle] returned by [Create]
 //   - property: The property identifier, of type [Property]
 //
@@ -1459,6 +1461,8 @@ var slotPlanMany outSlot[Handle]
 
 // resetPlanProperty resets the value of the property identified by the key property, associated with the cuFFT plan plan, to its default value.
 //
+// Requires CUDA 12.4 or later; see [HasResetPlanProperty].
+//
 //   - plan: [Handle] returned by [Create]
 //   - property: The property identifier, of type [Property]
 //
@@ -1501,6 +1505,8 @@ func setAutoAllocation(plan Handle, autoAllocate int32) error {
 // setPlanPropertyInt64 associates a cuFFT plan with a property identified by the key property.
 //
 // The value for the property is given by value propertyValueInt64, which is a signed long long integer.
+//
+// Requires CUDA 12.4 or later; see [HasSetPlanPropertyInt64].
 //
 //   - plan: [Handle] returned by [Create]
 //   - property: The property identifier, of type [Property]

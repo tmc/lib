@@ -130,6 +130,8 @@ func (s Stream) BeginCapture(mode StreamCaptureMode) error {
 //
 // See also: [Stream.EndCaptureToCig], [Stream.BeginCapture], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasStreamBeginCaptureToCig].
+//
 //   - streamCigCaptureParams: CIG capture parameters
 //
 // Errors:
@@ -153,6 +155,8 @@ func (s Stream) BeginCaptureToCig(streamCigCaptureParams *StreamCigCaptureParams
 // Note: Kernels captured using this API must not use texture and surface references. Reading or writing through any texture or surface reference is undefined behavior. This restriction does not apply to texture and surface objects.
 //
 // See also: [Stream.BeginCapture], [NewStream], [Stream.IsCapturing], [Stream.EndCapture], [ThreadExchangeStreamCaptureMode], [Graph.AddNode]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasStreamBeginCaptureToGraph].
 //
 //   - hGraph: Graph to capture into
 //   - dependencies: Dependencies of the first node captured in the stream. Can be NULL if numDependencies is 0
@@ -183,6 +187,8 @@ func (s Stream) BeginCaptureToGraph(hGraph Graph, dependencies *GraphNode, depen
 // Note: Any user objects associated with graph will be released prior to the recapture.
 //
 // See also: [NewStream], [Stream.BeginCapture], [Stream.IsCapturing], [Stream.EndCapture], [ThreadExchangeStreamCaptureMode]
+//
+// Requires CUDA 13.3 (driver r610) or later; see [HasStreamBeginRecaptureToGraph].
 //
 //   - mode: Controls the interaction of this capture sequence with other API calls that are potentially unsafe. For more details see [ThreadExchangeStreamCaptureMode]
 //   - hGraph: Existing CUDA graph to be captured into
@@ -270,6 +276,8 @@ func (s Stream) EndCapture() (Graph, error) {
 //
 // See also: [Stream.BeginCaptureToCig]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasStreamEndCaptureToCig].
+//
 // Errors:
 //   - [ErrDeinitialized]
 //   - [ErrInvalidValue]
@@ -325,6 +333,36 @@ func (s Stream) CaptureInfo(captureStatusOut *StreamCaptureStatus, idOut *uint64
 	return streamGetCaptureInfo(s, captureStatusOut, idOut, graphOut, dependenciesOut, edgeDataOut, numDependenciesOut)
 }
 
+// CaptureInfoV2 queries a stream’s capture state.
+//
+// Query stream state related to stream capture.
+// If called on CU_STREAM_LEGACY (the “null stream”) while a stream not created with [StreamNonBlocking] is capturing, returns [ErrStreamCaptureImplicit].
+// Valid data (other than capture status) is returned only if both of the following are true:
+//   - the call returns [Success]
+//   - the returned capture status is [StreamCaptureStatusActive]
+//
+// If edgeData_out is non-NULL then dependenciesOut must be as well. If dependenciesOut is non-NULL and edgeData_out is NULL, but there is non-zero edge data for one or more of the current stream dependencies, the call will return [ErrLossyQuery].
+//
+// See also: [Stream.BeginCapture], [Stream.IsCapturing], [Stream.UpdateCaptureDependencies]
+//
+//   - captureStatusOut: Location to return the capture status of the stream; required
+//   - idOut: Optional location to return an id for the capture sequence, which is unique over the lifetime of the process
+//   - graphOut: Optional location to return the graph being captured into. All operations other than destroy and node removal are permitted on the graph while the capture sequence is in progress. This API does not transfer ownership of the graph, which is transferred or destroyed at [Stream.EndCapture]. Note that the graph handle may be invalidated before end of capture for certain errors. Nodes that are or become unreachable from the original stream at [Stream.EndCapture] due to direct actions on the graph do not trigger [ErrStreamCaptureUnjoined]
+//   - dependenciesOut: Optional location to store a pointer to an array of nodes. The next node to be captured in the stream will depend on this set of nodes, absent operations such as event wait which modify this set. The array pointer is valid until the next API call which operates on the stream or until the capture is terminated. The node handles may be copied out and are valid until they or the graph is destroyed. The driver-owned array may also be passed directly to APIs that operate on the graph (not the stream) without copying
+//   - numDependenciesOut: Optional location to store the size of the array returned in dependenciesOut
+//
+// Errors:
+//   - [ErrInvalidValue]
+//   - [ErrLossyQuery]
+//   - [ErrStreamCaptureImplicit]
+//
+// Wraps cuStreamGetCaptureInfo_v2.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (s Stream) CaptureInfoV2(captureStatusOut *StreamCaptureStatus, idOut *uint64, graphOut *Graph, dependenciesOut **GraphNode, numDependenciesOut *uint) error {
+	return streamGetCaptureInfoV2(s, captureStatusOut, idOut, graphOut, dependenciesOut, numDependenciesOut)
+}
+
 // CaptureInfoV3 queries a stream’s capture state.
 //
 // Query stream state related to stream capture.
@@ -336,6 +374,8 @@ func (s Stream) CaptureInfo(captureStatusOut *StreamCaptureStatus, idOut *uint64
 // If edgeDataOut is non-NULL then dependenciesOut must be as well. If dependenciesOut is non-NULL and edgeDataOut is NULL, but there is non-zero edge data for one or more of the current stream dependencies, the call will return [ErrLossyQuery].
 //
 // See also: [Stream.BeginCapture], [Stream.IsCapturing], [Stream.UpdateCaptureDependencies]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasStreamGetCaptureInfoV3].
 //
 //   - captureStatusOut: Location to return the capture status of the stream; required
 //   - idOut: Optional location to return an id for the capture sequence, which is unique over the lifetime of the process
@@ -376,6 +416,28 @@ func (s Stream) Ctx() (Context, error) {
 	return streamGetCtx(s)
 }
 
+// CtxV1 queries the context associated with a stream.
+//
+// Returns the CUDA context that the stream is associated with.
+// If the stream was created via the API [GreenCtx.StreamCreate], the returned context is equivalent to the one returned by [CtxFromGreenCtx] on the green context associated with the stream at creation time.
+// The stream handle hStream can refer to any of the following:
+//   - a stream created via any of the CUDA driver APIs such as [NewStream] and [StreamCreateWithPriority], or their runtime API equivalents such as cudaStreamCreate, cudaStreamCreateWithFlags and cudaStreamCreateWithPriority. The returned context is the context that was active in the calling thread when the stream was created. Passing an invalid handle will result in undefined behavior.
+//   - any of the special streams such as the NULL stream, CU_STREAM_LEGACY and CU_STREAM_PER_THREAD. The runtime API equivalents of these are also accepted, which are NULL, cudaStreamLegacy and cudaStreamPerThread respectively. Specifying any of the special handles will return the context current to the calling thread. If no context is current to the calling thread, [ErrInvalidContext] is returned.
+//
+// See also: [Stream.Close], [StreamCreateWithPriority], [Stream.Priority], [Stream.Flags], [Stream.Device] [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrInvalidHandle]
+//   - [ErrNotInitialized]
+//   - [ErrNotSupported]
+//
+// Wraps cuStreamGetCtx.
+func (s Stream) CtxV1() (Context, error) {
+	return streamGetCtxV1(s)
+}
+
 // CtxV2 queries the contexts associated with a stream.
 //
 // Returns the contexts that the stream is associated with.
@@ -386,6 +448,8 @@ func (s Stream) Ctx() (Context, error) {
 //   - any of the special streams such as the NULL stream, CU_STREAM_LEGACY and CU_STREAM_PER_THREAD. The runtime API equivalents of these are also accepted, which are NULL, cudaStreamLegacy and cudaStreamPerThread respectively. If any of the special handles are specified, the API will operate on the context current to the calling thread. If a green context (that was converted via [CtxFromGreenCtx] before setting it current) is current to the calling thread, the API will return the green context in pGreenCtx and the primary context of the associated device in pCtx. If a regular context is current, the API returns the regular context in pCtx and NULL in pGreenCtx. Note that specifying CU_STREAM_PER_THREAD or cudaStreamPerThread will return [ErrInvalidHandle] if a green context is current to the calling thread. If no context is current to the calling thread, [ErrInvalidContext] is returned.
 //
 // See also: [Stream.Close], [NewStream] [StreamCreateWithPriority], [GreenCtx.StreamCreate], [Stream.Priority], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
+//
+// Requires CUDA 12.5 (driver r555) or later; see [HasStreamGetCtxV2].
 //
 //   - pCtx: Returned regular context associated with the stream
 //   - pGreenCtx: Returned green context if the stream is associated with a green context or NULL if not
@@ -409,6 +473,8 @@ func (s Stream) CtxV2() (pCtx Context, pGreenCtx GreenCtx, err error) {
 //
 // See also: [NewGreenCtx], [GreenCtx.StreamCreate], [NewStream], [DevSmResourceSplitByCount], [DevResourceGenerateDesc], cudaStreamGetDevResource
 //
+// Requires CUDA 13.1 (driver r590) or later; see [HasStreamGetDevResource].
+//
 //   - type_: Type of resource to retrieve
 //
 // Errors:
@@ -428,6 +494,8 @@ func (s Stream) DevResource(type_ DevResourceType) (DevResource, error) {
 // # Returns the device handle of the stream
 //
 // See also: [Stream.Close], [NewStream], [GreenCtx.StreamCreate], [Stream.Flags]
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasStreamGetDevice].
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -471,6 +539,8 @@ func (s Stream) Flags() (uint32, error) {
 // Passing an invalid handle will result in undefined behavior.
 //
 // See also: [Stream.Close], [NewStream], [StreamCreateWithPriority], [Stream.Ctx], [GreenCtx.StreamCreate], [Stream.Priority], [Stream.Flags], [Stream.Device], [Stream.WaitEvent], [Stream.Query], [Stream.Synchronize], [Stream.AddCallback], cudaStreamCreate, cudaStreamCreateWithFlags
+//
+// Requires CUDA 12.4 (driver r550) or later; see [HasStreamGetGreenCtx].
 //
 // Errors:
 //   - [ErrDeinitialized]
@@ -621,6 +691,30 @@ func (s Stream) UpdateCaptureDependencies(dependencies *GraphNode, dependencyDat
 	return streamUpdateCaptureDependencies(s, dependencies, dependencyData, numDependencies, flags)
 }
 
+// UpdateCaptureDependenciesV1 updates the set of dependencies in a capturing stream.
+//
+// Modifies the dependency set of a capturing stream. The dependency set is the set of nodes that the next captured node in the stream will depend on along with the edge data for those dependencies.
+// Valid flags are [StreamAddCaptureDependencies] and [StreamSetCaptureDependencies]. These control whether the set passed to the API is added to the existing set or replaces it. A flags value of 0 defaults to [StreamAddCaptureDependencies].
+// Nodes that are removed from the dependency set via this API do not result in [ErrStreamCaptureUnjoined] if they are unreachable from the stream at [Stream.EndCapture].
+// Returns [ErrIllegalState] if the stream is not capturing.
+//
+// See also: [Stream.BeginCapture], [Stream.CaptureInfo]
+//
+//   - dependencies: The set of dependencies to add
+//   - numDependencies: The size of the dependencies array
+//   - flags: See above
+//
+// Errors:
+//   - [ErrIllegalState]
+//   - [ErrInvalidValue]
+//
+// Wraps cuStreamUpdateCaptureDependencies_v1, bound as cuStreamUpdateCaptureDependencies.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (s Stream) UpdateCaptureDependenciesV1(dependencies *GraphNode, numDependencies uint, flags StreamupdatecapturedependenciesFlags) error {
+	return streamUpdateCaptureDependenciesV1(s, dependencies, numDependencies, flags)
+}
+
 // UpdateCaptureDependenciesV2 updates the set of dependencies in a capturing stream.
 //
 // Modifies the dependency set of a capturing stream. The dependency set is the set of nodes that the next captured node in the stream will depend on along with the edge data for those dependencies.
@@ -629,6 +723,8 @@ func (s Stream) UpdateCaptureDependencies(dependencies *GraphNode, dependencyDat
 // Returns [ErrIllegalState] if the stream is not capturing.
 //
 // See also: [Stream.BeginCapture], [Stream.CaptureInfo]
+//
+// Requires CUDA 12.3 (driver r545) or later; see [HasStreamUpdateCaptureDependenciesV2].
 //
 //   - dependencies: The set of dependencies to add
 //   - dependencyData: Optional array of data associated with each dependency
@@ -806,6 +902,8 @@ func (s Stream) WriteValue64(addr DevicePtr, value uint64, flags Streamwritevalu
 // 4. This API is only available on platforms that support logical endpoints.
 // It returns [ErrNotSupported] on all other configurations.
 //
+// Requires CUDA 13.5 (driver r620) or later; see [HasFabricCpyBatchAsync].
+//
 //   - numOps: Total number of copy operations
 //   - opList: Array of size numOps containing the copy operations
 //   - flags: Flags for future use, must be zero
@@ -902,6 +1000,37 @@ func (s Stream) LaunchHostFunc(fn uintptr, userData uintptr) error {
 	return launchHostFunc(s, fn, userData)
 }
 
+// LaunchHostFuncV1 enqueues a host function call in a stream.
+//
+// Enqueues a host function to run in a stream. The function will be called after currently enqueued work and will block work added after it.
+// The host function must not make any CUDA API calls. Attempting to use a CUDA API may result in [ErrNotPermitted], but this is not required. The host function must not perform any synchronization that may depend on outstanding CUDA work not mandated to run earlier. Host functions without a mandated order (such as in independent streams) execute in undefined order and may be serialized.
+// For the purposes of Unified Memory, execution makes a number of guarantees:
+//   - The stream is considered idle for the duration of the function’s execution. Thus, for example, the function may always use memory attached to the stream it was enqueued in.
+//   - The start of execution of the function has the same effect as synchronizing an event recorded in the same stream immediately prior to the function. It thus synchronizes streams which have been “joined” prior to the function.
+//   - Adding device work to any stream does not have the effect of making the stream active until all preceding host functions and stream callbacks have executed. Thus, for example, a function might use global attached memory even if work has been added to another stream, if the work has been ordered behind the function call with an event.
+//   - Completion of the function does not cause a stream to become active except as described above. The stream will remain idle if no device work follows the function, and will remain idle across consecutive host functions or stream callbacks without device work in between. Thus, for example, stream synchronization can be done by signaling from a host function at the end of the stream.
+//
+// Note that, in contrast to [Stream.AddCallback], the function will not be called in the event of an error in the CUDA context.
+//
+// Note: This function uses standard default stream semantics.
+//
+// See also: [NewStream], [Stream.Query], [Stream.Synchronize], [Stream.WaitEvent], [Stream.Close], [MemAllocManaged], [Stream.AttachMemAsync], [Stream.AddCallback]
+//
+//   - fn: The function to call once preceding stream operations are complete (see [HostFn])
+//   - userData: User-specified data to be passed to the function
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidContext]
+//   - [ErrInvalidHandle]
+//   - [ErrNotInitialized]
+//   - [ErrNotSupported]
+//
+// Wraps cuLaunchHostFunc.
+func (s Stream) LaunchHostFuncV1(fn uintptr, userData uintptr) error {
+	return launchHostFuncV1(s, fn, userData)
+}
+
 // LaunchHostFuncV2 enqueues a host function call in a stream.
 //
 // Enqueues a host function to run in a stream. The function will be called after currently enqueued work and will block work added after it.
@@ -917,6 +1046,8 @@ func (s Stream) LaunchHostFunc(fn uintptr, userData uintptr) error {
 // Note: This function uses standard default stream semantics.
 //
 // See also: [NewStream], [Stream.Query], [Stream.Synchronize], [Stream.WaitEvent], [Stream.Close], [MemAllocManaged], [Stream.AttachMemAsync], [Stream.AddCallback]
+//
+// Requires CUDA 13.2 (driver r595) or later; see [HasLaunchHostFuncV2].
 //
 //   - fn: The function to call once preceding stream operations are complete (see [HostFn])
 //   - userData: User-specified data to be passed to the function
@@ -991,6 +1122,8 @@ func (s Stream) MemAllocAsyncBytes(bytesize uint) (DevicePtr, error) {
 //
 // See also: [MemAlloc], [NewMemoryPool], [MemoryPool.MemAllocFromPoolAsync]
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemBatchDecompressAsync].
+//
 //   - paramsArray: The array of structures describing the independent decompression operations
 //   - count: The number of entries in paramsArray array
 //   - flags: Must be 0
@@ -1013,6 +1146,8 @@ func (s Stream) MemBatchDecompressAsync(paramsArray *MemDecompressParams, count 
 // Calling [Stream.MemDiscardAndPrefetchBatchAsync] is semantically equivalent to calling [Stream.MemDiscardBatchAsync] followed by [Stream.MemPrefetchBatchAsync], but is more optimal. For more details on what discarding and prefetching imply, please refer to [Stream.MemDiscardBatchAsync] and [Stream.MemPrefetchBatchAsync] respectively. Note that any reads, writes or prefetches to any part of the memory range that occur simultaneously with this combined discard+prefetch operation result in undefined behavior.
 // Performs memory discard and prefetch on address ranges specified in dptrs and sizes. Both arrays must be of the same length as specified by count. Each memory range specified must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables or it may also refer to system-allocated memory when all devices have a non-zero value for [DevAttrPageableMemoryAccess]. Every operation in the batch has to be associated with a valid location to prefetch the address range to and specified in the prefetchLocs array. Each entry in this array can apply to more than one operation. This can be done by specifying in the prefetchLocIdxs array, the index of the first operation that the corresponding entry in the prefetchLocs array applies to. Both prefetchLocs and prefetchLocIdxs must be of the same length as specified by numPrefetchLocs. For example, if a batch has 10 operations listed in dptrs/sizes, the first 6 of which are to be prefetched to one location and the remaining 4 are to be prefetched to another, then numPrefetchLocs will be 2, prefetchLocIdxs will be {0, 6} and prefetchLocs will contain the two set of locations. Note the first entry in prefetchLocIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numPrefetchLocs must be lesser than or equal to count.
 //
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemDiscardAndPrefetchBatchAsync].
+//
 //   - dptrs: Array of pointers to be discarded
 //   - sizes: Array of sizes for memory discard operations
 //   - count: Size of dptrs and sizes arrays
@@ -1031,6 +1166,8 @@ func (s Stream) MemDiscardAndPrefetchBatchAsync(dptrs *DevicePtr, sizes *uint, c
 // Performs a batch of memory discards. The batch as a whole executes in stream order but operations within a batch are not guaranteed to execute in any specific order. All devices in the system must have a non-zero value for the device attribute [DevAttrConcurrentManagedAccess] otherwise the API will return an error.
 // Discarding a memory range informs the driver that the contents of that range are no longer useful. Discarding memory ranges allows the driver to optimize certain data migrations and can also help reduce memory pressure. This operation can be undone on any part of the range by either writing to it or prefetching it via [DevicePtr.MemPrefetchAsync] or [Stream.MemPrefetchBatchAsync]. Reading from a discarded range, without a subsequent write or prefetch to that part of the range, will return an indeterminate value. Note that any reads, writes or prefetches to any part of the memory range that occur simultaneously with the discard operation result in undefined behavior.
 // Performs memory discard on address ranges specified in dptrs and sizes. Both arrays must be of the same length as specified by count. Each memory range specified must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables or it may also refer to system-allocated memory when all devices have a non-zero value for [DevAttrPageableMemoryAccess].
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemDiscardBatchAsync].
 //
 //   - dptrs: Array of pointers to be discarded
 //   - sizes: Array of sizes for memory discard operations
@@ -1079,6 +1216,8 @@ func (s Stream) MemMapArrayAsync(mapInfoList *ArrayMapInfo, count uint32) error 
 // Performs a batch of memory prefetches. The batch as a whole executes in stream order but operations within a batch are not guaranteed to execute in any specific order. All devices in the system must have a non-zero value for the device attribute [DevAttrConcurrentManagedAccess] otherwise the API will return an error.
 // The semantics of the individual prefetch operations are as described in [DevicePtr.MemPrefetchAsync].
 // Performs memory prefetch on address ranges specified in dptrs and sizes. Both arrays must be of the same length as specified by count. Each memory range specified must refer to managed memory allocated via [MemAllocManaged] or declared via managed variables or it may also refer to system-allocated memory when all devices have a non-zero value for [DevAttrPageableMemoryAccess]. The prefetch location for every operation in the batch is specified in the prefetchLocs array. Each entry in this array can apply to more than one operation. This can be done by specifying in the prefetchLocIdxs array, the index of the first prefetch operation that the corresponding entry in the prefetchLocs array applies to. Both prefetchLocs and prefetchLocIdxs must be of the same length as specified by numPrefetchLocs. For example, if a batch has 10 prefetches listed in dptrs/sizes, the first 4 of which are to be prefetched to one location and the remaining 6 are to be prefetched to another, then numPrefetchLocs will be 2, prefetchLocIdxs will be {0, 4} and prefetchLocs will contain the two locations. Note the first entry in prefetchLocIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numPrefetchLocs must be lesser than or equal to count.
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemPrefetchBatchAsync].
 //
 //   - dptrs: Array of pointers to be prefetched
 //   - sizes: Array of sizes for memory prefetch operations
@@ -1231,6 +1370,68 @@ func (s Stream) Memcpy3DAsync(pCopy *Memcpy3d) error {
 //
 // Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpy3DBatchAsync].
+//
+//   - numOps: Total number of memcpy operations
+//   - opList: Array of size numOps containing the actual memcpy operations
+//   - flags: Flags for future use, must be zero now
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpy3DBatchAsync, bound to the first of cuMemcpy3DBatchAsync_v2, cuMemcpy3DBatchAsync that the library exports. On libraries without cuMemcpy3DBatchAsync_v2, it calls cuMemcpy3DBatchAsync, discarding its failIdx.
+func (s Stream) Memcpy3DBatchAsync(numOps uint, opList *Memcpy3dBatchOp, flags uint64) error {
+	return memcpy3DBatchAsync(numOps, opList, flags, s)
+}
+
+// Memcpy3DBatchAsyncV1 performs a batch of 3D memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. Note that this means specifying any dependent copies within a batch will result in undefined behavior.
+// Performs memory copies as specified in the opList array. The length of this array is specified in numOps. Each entry in this array describes a copy operation. This includes among other things, the source and destination operands for the copy as specified in [Memcpy3dBatchOp].src and [Memcpy3dBatchOp].dst respectively. The source and destination operands of a copy can either be a pointer or a CUDA array. The width, height and depth of a copy is specified in [Memcpy3dBatchOp].extent. The width, height and depth of a copy are specified in elements and must not be zero. For pointer-to-pointer copies, the element size is considered to be 1. For pointer to CUDA array or vice versa copies, the element size is determined by the CUDA array. For CUDA array to CUDA array copies, the element size of the two CUDA arrays must match.
+// For a given operand, if [Memcpy3DOperand].type is specified as [MemcpyOperandTypePointer], then [Memcpy3DOperand].op.ptr will be used. The [Memcpy3DOperand].op.ptr.ptr field must contain the pointer where the copy should begin. The [Memcpy3DOperand].op.ptr.rowLength field specifies the length of each row in elements and must either be zero or be greater than or equal to the width of the copy specified in [Memcpy3dBatchOp].extent.width. The [Memcpy3DOperand].op.ptr.layerHeight field specifies the height of each layer and must either be zero or be greater than or equal to the height of the copy specified in [Memcpy3dBatchOp].extent.height. When either of these values is zero, that aspect of the operand is considered to be tightly packed according to the copy extent. For managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true, the [Memcpy3DOperand].op.ptr.locHint field can be used to hint the location of the operand.
+// If an operand’s type is specified as [MemcpyOperandTypeArray], then [Memcpy3DOperand].op.array will be used. The [Memcpy3DOperand].op.array.array field specifies the CUDA array and [Memcpy3DOperand].op.array.offset specifies the 3D offset into that array where the copy begins.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcopy operation in opList must have a valid srcAccessOrder setting, otherwise this API will return [ErrInvalidValue].
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpy3DBatchAsyncV1].
+//
+//   - numOps: Total number of memcpy operations
+//   - opList: Array of size numOps containing the actual memcpy operations
+//   - flags: Flags for future use, must be zero now
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpy3DBatchAsync_v1, bound as cuMemcpy3DBatchAsync.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (s Stream) Memcpy3DBatchAsyncV1(numOps uint, opList *Memcpy3dBatchOp, flags uint64) (uint, error) {
+	return memcpy3DBatchAsyncV1(numOps, opList, flags, s)
+}
+
+// Memcpy3DBatchAsyncV2 performs a batch of 3D memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. Note that this means specifying any dependent copies within a batch will result in undefined behavior.
+// Performs memory copies as specified in the opList array. The length of this array is specified in numOps. Each entry in this array describes a copy operation. This includes among other things, the source and destination operands for the copy as specified in [Memcpy3dBatchOp].src and [Memcpy3dBatchOp].dst respectively. The source and destination operands of a copy can either be a pointer or a CUDA array. The width, height and depth of a copy is specified in [Memcpy3dBatchOp].extent. The width, height and depth of a copy are specified in elements and must not be zero. For pointer-to-pointer copies, the element size is considered to be 1. For pointer to CUDA array or vice versa copies, the element size is determined by the CUDA array. For CUDA array to CUDA array copies, the element size of the two CUDA arrays must match.
+// For a given operand, if [Memcpy3DOperand].type is specified as [MemcpyOperandTypePointer], then [Memcpy3DOperand].op.ptr will be used. The [Memcpy3DOperand].op.ptr.ptr field must contain the pointer where the copy should begin. The [Memcpy3DOperand].op.ptr.rowLength field specifies the length of each row in elements and must either be zero or be greater than or equal to the width of the copy specified in [Memcpy3dBatchOp].extent.width. The [Memcpy3DOperand].op.ptr.layerHeight field specifies the height of each layer and must either be zero or be greater than or equal to the height of the copy specified in [Memcpy3dBatchOp].extent.height. When either of these values is zero, that aspect of the operand is considered to be tightly packed according to the copy extent. For managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true, the [Memcpy3DOperand].op.ptr.locHint field can be used to hint the location of the operand.
+// If an operand’s type is specified as [MemcpyOperandTypeArray], then [Memcpy3DOperand].op.array will be used. The [Memcpy3DOperand].op.array.array field specifies the CUDA array and [Memcpy3DOperand].op.array.offset specifies the 3D offset into that array where the copy begins.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcopy operation in opList must have a valid srcAccessOrder setting, otherwise this API will return [ErrInvalidValue].
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemcpy3DBatchAsyncV2].
+//
 //   - numOps: Total number of memcpy operations
 //   - opList: Array of size numOps containing the actual memcpy operations
 //   - flags: Flags for future use, must be zero now
@@ -1241,8 +1442,8 @@ func (s Stream) Memcpy3DAsync(pCopy *Memcpy3d) error {
 //   - [ErrNotInitialized]
 //
 // Wraps cuMemcpy3DBatchAsync, bound as cuMemcpy3DBatchAsync_v2.
-func (s Stream) Memcpy3DBatchAsync(numOps uint, opList *Memcpy3dBatchOp, flags uint64) error {
-	return memcpy3DBatchAsync(numOps, opList, flags, s)
+func (s Stream) Memcpy3DBatchAsyncV2(numOps uint, opList *Memcpy3dBatchOp, flags uint64) error {
+	return memcpy3DBatchAsyncV2(numOps, opList, flags, s)
 }
 
 // Memcpy3DPeerAsync copies memory between contexts asynchronously.
@@ -1279,6 +1480,8 @@ func (s Stream) Memcpy3DPeerAsync(pCopy *Memcpy3dPeer) error {
 //
 // See also: [Stream.Memcpy3DBatchAsync]
 //
+// Requires CUDA 13.2 (driver r595) or later; see [HasMemcpy3DWithAttributesAsync].
+//
 //   - op: Operation to perform
 //   - flags: Flags for the copy, must be zero now
 //
@@ -1305,6 +1508,77 @@ func (s Stream) Memcpy3DWithAttributesAsync(op *Memcpy3dBatchOp, flags uint64) e
 //
 // Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
 //
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpyBatchAsync].
+//
+//   - dsts: Array of destination pointers
+//   - srcs: Array of memcpy source pointers
+//   - sizes: Array of sizes for memcpy operations
+//   - count: Size of dsts, srcs and sizes arrays
+//   - attrs: Array of memcpy attributes
+//   - attrsIdxs: Array of indices to specify which copies each entry in the attrs array applies to. The attributes specified in attrsk will be applied to copies starting from attrsIdxsk through attrsIdxs[k+1] - 1. Also attrs[numAttrs-1] will apply to copies starting from attrsIdxs[numAttrs-1] through count - 1
+//   - numAttrs: Size of attrs and attrsIdxs arrays
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpyBatchAsync, bound to the first of cuMemcpyBatchAsync_v2, cuMemcpyBatchAsync that the library exports. On libraries without cuMemcpyBatchAsync_v2, it calls cuMemcpyBatchAsync, discarding its failIdx.
+func (s Stream) MemcpyBatchAsync(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint) error {
+	return memcpyBatchAsync(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, s)
+}
+
+// MemcpyBatchAsyncV1 performs a batch of memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. This API only supports pointer-to-pointer copies. For copies involving CUDA arrays, please see [Stream.Memcpy3DBatchAsync].
+// Performs memory copies from source buffers specified in srcs to destination buffers specified in dsts. The size of each copy is specified in sizes. All three arrays must be of the same length as specified by count. Since there are no ordering guarantees for copies within a batch, specifying any dependent copies within a batch will result in undefined behavior.
+// Every copy in the batch has to be associated with a set of attributes specified in the attrs array. Each entry in this array can apply to more than one copy. This can be done by specifying in the attrsIdxs array, the index of the first copy that the corresponding entry in the attrs array applies to. Both attrs and attrsIdxs must be of the same length as specified by numAttrs. For example, if a batch has 10 copies listed in dst/src/sizes, the first 6 of which have one set of attributes and the remaining 4 another, then numAttrs will be 2, attrsIdxs will be {0, 6} and attrs will contains the two sets of attributes. Note that the first entry in attrsIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numAttrs must be lesser than or equal to count.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcpy operation in the batch must have a valid [MemcpyAttributes] corresponding to it including the appropriate srcAccessOrder setting, otherwise the API will return [ErrInvalidValue].
+// The [MemcpyAttributes].srcLocHint and [MemcpyAttributes].dstLocHint allows applications to specify hint locations for operands of a copy when the operand doesn’t have a fixed location. That is, these hints are only applicable for managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true. For other cases, these hints are ignored.
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 12.8 (driver r570) or later; see [HasMemcpyBatchAsyncV1].
+//
+//   - dsts: Array of destination pointers
+//   - srcs: Array of memcpy source pointers
+//   - sizes: Array of sizes for memcpy operations
+//   - count: Size of dsts, srcs and sizes arrays
+//   - attrs: Array of memcpy attributes
+//   - attrsIdxs: Array of indices to specify which copies each entry in the attrs array applies to. The attributes specified in attrsk will be applied to copies starting from attrsIdxsk through attrsIdxs[k+1] - 1. Also attrs[numAttrs-1] will apply to copies starting from attrsIdxs[numAttrs-1] through count - 1
+//   - numAttrs: Size of attrs and attrsIdxs arrays
+//   - failIdx: Pointer to a location to return the index of the copy where a failure was encountered. The value will be SIZE_MAX if the error doesn't pertain to any specific copy
+//
+// Errors:
+//   - [ErrDeinitialized]
+//   - [ErrInvalidValue]
+//   - [ErrNotInitialized]
+//
+// Wraps cuMemcpyBatchAsync_v1, bound as cuMemcpyBatchAsync.
+//
+// Deprecated: NVIDIA removed this function in CUDA 13.0.
+func (s Stream) MemcpyBatchAsyncV1(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint, failIdx *uint) error {
+	return memcpyBatchAsyncV1(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, failIdx, s)
+}
+
+// MemcpyBatchAsyncV2 performs a batch of memory copies asynchronously.
+//
+// Performs a batch of memory copies. The batch as a whole executes in stream order but copies within a batch are not guaranteed to execute in any specific order. This API only supports pointer-to-pointer copies. For copies involving CUDA arrays, please see [Stream.Memcpy3DBatchAsync].
+// Performs memory copies from source buffers specified in srcs to destination buffers specified in dsts. The size of each copy is specified in sizes. All three arrays must be of the same length as specified by count. Since there are no ordering guarantees for copies within a batch, specifying any dependent copies within a batch will result in undefined behavior.
+// Every copy in the batch has to be associated with a set of attributes specified in the attrs array. Each entry in this array can apply to more than one copy. This can be done by specifying in the attrsIdxs array, the index of the first copy that the corresponding entry in the attrs array applies to. Both attrs and attrsIdxs must be of the same length as specified by numAttrs. For example, if a batch has 10 copies listed in dst/src/sizes, the first 6 of which have one set of attributes and the remaining 4 another, then numAttrs will be 2, attrsIdxs will be {0, 6} and attrs will contains the two sets of attributes. Note that the first entry in attrsIdxs must always be 0. Also, each entry must be greater than the previous entry and the last entry should be less than count. Furthermore, numAttrs must be lesser than or equal to count.
+// The [MemcpyAttributes].srcAccessOrder indicates the source access ordering to be observed for copies associated with the attribute. If the source access order is set to [MemcpySrcAccessOrderStream], then the source will be accessed in stream order. If the source access order is set to [MemcpySrcAccessOrderDuringApiCall] then it indicates that access to the source pointer can be out of stream order and all accesses must be complete before the API call returns. This flag is suited for ephemeral sources (ex., stack variables) when it’s known that no prior operations in the stream can be accessing the memory and also that the lifetime of the memory is limited to the scope that the source variable was declared in. Specifying this flag allows the driver to optimize the copy and removes the need for the user to synchronize the stream after the API call. If the source access order is set to [MemcpySrcAccessOrderAny] then it indicates that access to the source pointer can be out of stream order and the accesses can happen even after the API call returns. This flag is suited for host pointers allocated outside CUDA (ex., via malloc) when it’s known that no prior operations in the stream can be accessing the memory. Specifying this flag allows the driver to optimize the copy on certain platforms. Each memcpy operation in the batch must have a valid [MemcpyAttributes] corresponding to it including the appropriate srcAccessOrder setting, otherwise the API will return [ErrInvalidValue].
+// The [MemcpyAttributes].srcLocHint and [MemcpyAttributes].dstLocHint allows applications to specify hint locations for operands of a copy when the operand doesn’t have a fixed location. That is, these hints are only applicable for managed memory pointers on devices where [DevAttrConcurrentManagedAccess] is true or system-allocated pageable memory on devices where [DevAttrPageableMemoryAccess] is true. For other cases, these hints are ignored.
+// The [MemcpyAttributes].flags field can be used to specify certain flags for copies. Setting the [MemcpyFlagPreferOverlapWithCompute] flag indicates that the associated copies should preferably overlap with any compute work. Note that this flag is a hint and can be ignored depending on the platform and other parameters of the copy.
+//
+// Note: This function exhibits asynchronous behavior for most use cases.
+//
+// Note: Memory regions requested must be either entirely registered with CUDA, or in the case of host pageable transfers, not registered at all. Memory regions spanning over allocations that are both registered and not registered with CUDA are not supported and will return [ErrInvalidValue].
+//
+// Requires CUDA 13.0 (driver r580) or later; see [HasMemcpyBatchAsyncV2].
+//
 //   - dsts: Array of destination pointers
 //   - srcs: Array of memcpy source pointers
 //   - sizes: Array of sizes for memcpy operations
@@ -1319,8 +1593,8 @@ func (s Stream) Memcpy3DWithAttributesAsync(op *Memcpy3dBatchOp, flags uint64) e
 //   - [ErrNotInitialized]
 //
 // Wraps cuMemcpyBatchAsync, bound as cuMemcpyBatchAsync_v2.
-func (s Stream) MemcpyBatchAsync(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint) error {
-	return memcpyBatchAsync(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, s)
+func (s Stream) MemcpyBatchAsyncV2(dsts *DevicePtr, srcs *DevicePtr, sizes *uint, count uint, attrs *MemcpyAttributes, attrsIdxs *uint, numAttrs uint) error {
+	return memcpyBatchAsyncV2(dsts, srcs, sizes, count, attrs, attrsIdxs, numAttrs, s)
 }
 
 // SignalExternalSemaphoresAsync signals a set of external semaphore objects.

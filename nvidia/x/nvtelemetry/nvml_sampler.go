@@ -217,7 +217,7 @@ func NewNVMLSampler(clock Clock, devices ...nvml.Device) (*NVMLSampler, error) {
 		assessField(MetricGPUUtilization, utilErr)
 		assessField(MetricMemoryUtilization, utilErr)
 
-		_, memErr := d.MemoryInfo()
+		_, memErr := d.MemoryInfoV2()
 		assessField(MetricMemoryUsedBytes, memErr)
 		assessField(MetricMemoryTotalBytes, memErr)
 
@@ -334,7 +334,7 @@ func (s *NVMLSampler) Sample(ctx context.Context) ([]Reading, error) {
 
 		// Memory info (shared NVML query)
 		qStart = s.clock.NowMonotonic()
-		mem, memErr := d.MemoryInfo()
+		mem, memErr := d.MemoryInfoV2()
 		qEnd = s.clock.NowMonotonic()
 		addReadingWithBounds(MetricMemoryUsedBytes, UnitBytes, float64(mem.Used), mem.Used, true, memErr, qStart, qEnd)
 		addReadingWithBounds(MetricMemoryTotalBytes, UnitBytes, float64(mem.Total), mem.Total, true, memErr, qStart, qEnd)

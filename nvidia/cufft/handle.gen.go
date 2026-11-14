@@ -327,6 +327,8 @@ func (h Handle) MakePlanMany64(rank int32, n *int64, inembed *int64, istride int
 //
 // The value for the property, which is a signed long long integer, is set in the address space pointed by propertyValueInt64.
 //
+// Requires CUDA 12.4 or later; see [HasGetPlanPropertyInt64].
+//
 //   - property: The property identifier, of type [Property]
 //
 // A nil error means cuFFT successfully retrieved the property value.
@@ -342,6 +344,8 @@ func (h Handle) PlanPropertyInt64(property Property) (int64, error) {
 }
 
 // ResetPlanProperty resets the value of the property identified by the key property, associated with the cuFFT plan plan, to its default value.
+//
+// Requires CUDA 12.4 or later; see [HasResetPlanProperty].
 //
 //   - property: The property identifier, of type [Property]
 //
@@ -377,6 +381,8 @@ func (h Handle) SetAutoAllocation(autoAllocate int32) error {
 // SetPlanPropertyInt64 associates a cuFFT plan with a property identified by the key property.
 //
 // The value for the property is given by value propertyValueInt64, which is a signed long long integer.
+//
+// Requires CUDA 12.4 or later; see [HasSetPlanPropertyInt64].
 //
 //   - property: The property identifier, of type [Property]
 //

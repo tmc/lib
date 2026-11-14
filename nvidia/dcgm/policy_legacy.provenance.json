@@ -1,15 +1,4 @@
 {
-  "generator": "github.com/tmc/libgen/cmd/gen-dcgm#policy-legacy",
-  "cwd": ".",
-  "argv": [
-    "gen-dcgm",
-    "-headers",
-    "headers",
-    "-target",
-    "x86_64-unknown-linux-gnu",
-    "-output",
-    "${OUTPUT_DIR}"
-  ],
   "tag": "v2.4.7",
   "commit": "0fb66990409818236a5fec5e9a795456351579b9",
   "target": "x86_64-unknown-linux-gnu",

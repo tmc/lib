@@ -21,7 +21,8 @@ const (
 	ErrInvalidArgument Result = 2 // A supplied argument is invalid
 	ErrNotSupported    Result = 3 // The requested operation is not available on target device
 	ErrNoPermission    Result = 4 // The current user does not have permission for operation
-	// Deprecated: Multiple initializations are now allowed through ref counting.
+	//
+	// Deprecated: Deprecated by NVIDIA. Multiple initializations are now allowed through ref counting.
 	ErrAlreadyInitialized      Result = 5
 	ErrNotFound                Result = 6   // A query to find an object was unsuccessful
 	ErrInsufficientSize        Result = 7   // An input argument is not large enough

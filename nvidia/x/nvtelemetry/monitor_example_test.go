@@ -25,7 +25,7 @@ func (l4) PowerUsage() (uint32, error) { return 71500, nil }
 func (l4) UtilizationRates() (nvml.Utilization, error) {
 	return nvml.Utilization{Gpu: 97, Memory: 40}, nil
 }
-func (l4) MemoryInfo() (nvml.MemoryV2, error) { return nvml.MemoryV2{}, nvml.ErrNotSupported }
+func (l4) MemoryInfoV2() (nvml.MemoryV2, error) { return nvml.MemoryV2{}, nvml.ErrNotSupported }
 func (l4) CurrentClocksEventReasons() (uint64, error) {
 	return nvml.ClocksEventReasonSwPowerCap, nil
 }
