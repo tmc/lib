@@ -210,6 +210,10 @@ type harnessResult struct {
 	EnableCalls       uint   `json:"enable_calls"`
 	ConfiguredReasons uint64 `json:"configured_reasons"`
 
+	// pcsampling-before-module only: whether the producer folded the
+	// stub's sample before the module loaded.
+	DrainedBeforeLoad bool `json:"drained_before_load"`
+
 	// module-resolve only: calls the stub's driver and runtime fakes took.
 	ResolverCalls int `json:"resolver_calls"`
 
@@ -4461,6 +4465,32 @@ func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
 			}
 		})
 	}
+
+	// The drain thread can fold a sample before the load callback binds
+	// its module's CRC. The row must still name the module once it loads.
+	t.Run("sample folded before its module loads", func(t *testing.T) {
+		res, status, captures := runBuilt(t, bin, env, "pcsampling-before-module")
+		c := only(t, captures)
+		if !status.Exited() || status.ExitStatus() != 0 {
+			t.Fatalf("status=%v", status)
+		}
+		if !res.DrainedBeforeLoad {
+			t.Fatalf("harness did not fold the sample before the module loaded: %+v", res)
+		}
+		if len(c.failures) != 0 {
+			t.Fatalf("unexpected failures: %v", c.failures)
+		}
+		if len(c.pcSamples) != 2 {
+			t.Fatalf("pcSamples=%+v, want 1 pcsample + 1 pcsampling summary", c.pcSamples)
+		}
+		sample, summary := c.pcSamples[0], c.pcSamples[1]
+		if sample.Kind != "pcsample" || sample.ModuleID != 22 || sample.Offset != 0x80 || sample.Samples != 7 {
+			t.Fatalf("sample=%+v, want module 22", sample)
+		}
+		if summary.Kind != "pcsampling" || summary.Folded != 7 || summary.Distinct != 1 || summary.Written != 1 {
+			t.Fatalf("summary=%+v", summary)
+		}
+	})
 
 	// CUPTI counts samples it attributes to no user kernel. They are not
 	// user samples and not lost ones: the totals record says how many

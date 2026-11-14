@@ -1131,6 +1131,8 @@ static int pcsampling_stub_started;
 static atomic_int pcsampling_stub_launched;
 static size_t pcsampling_stub_emitted_pcs;
 static CUpti_PCSamplingData *pcsampling_stub_output_buf;
+static atomic_uint pcsampling_stub_getdata_calls;
+static atomic_uint pcsampling_stub_emit_call;
 
 void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reasons, int only_not_issued) {
 	pcsampling_stub_mode = 1;
@@ -1145,6 +1147,18 @@ void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reason
 	atomic_store(&pcsampling_stub_launched, 0);
 	pcsampling_stub_emitted_pcs = 0;
 	pcsampling_stub_output_buf = NULL;
+	atomic_store(&pcsampling_stub_getdata_calls, 0);
+	atomic_store(&pcsampling_stub_emit_call, 0);
+}
+
+int cudaprof_test_pcsampling_wait_drained(unsigned timeout_ms) {
+	for (unsigned waited = 0; waited <= timeout_ms; waited++) {
+		unsigned emit = atomic_load(&pcsampling_stub_emit_call);
+		if (emit != 0 && atomic_load(&pcsampling_stub_getdata_calls) > emit) return 1;
+		struct timespec ts = {0, 1000000L};
+		nanosleep(&ts, NULL);
+	}
+	return 0;
 }
 
 unsigned cudaprof_test_pcsampling_enable_calls(void) {
@@ -1286,8 +1300,10 @@ CUptiResult cuptiPCSamplingGetData(CUpti_PCSamplingGetDataParams *pParams) {
 	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (pParams == NULL || pParams->pcSamplingData == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
 	CUpti_PCSamplingData *d = (CUpti_PCSamplingData *)pParams->pcSamplingData;
+	unsigned call = atomic_fetch_add(&pcsampling_stub_getdata_calls, 1) + 1;
 	if (pcsampling_stub_started && atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
 		pcsampling_stub_write_sample(d);
+		atomic_store(&pcsampling_stub_emit_call, call);
 		return CUPTI_SUCCESS;
 	}
 	d->totalNumPcs = 0;

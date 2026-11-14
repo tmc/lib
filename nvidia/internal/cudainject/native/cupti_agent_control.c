@@ -1941,6 +1941,29 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	/* pcsampling-before-module starts sampling at context creation and waits
+	   until the producer's drain thread has folded the stub's sample before
+	   the module it belongs to loads: the order a periodic drain can take,
+	   forced rather than left to scheduling. */
+	if (strcmp(scenario, "pcsampling-before-module") == 0) {
+		static const char image[16] = "\x7f" "ELF-test-cubin";
+		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
+		int fired = 0;
+
+		cudaprof_test_configure_pcsampling(0, 4, 0);
+		fired += cudaprof_test_create_context(ctx);
+		fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		int drained = cudaprof_test_pcsampling_wait_drained(30000);
+		fired += cudaprof_test_load_module(22, image, sizeof image);
+		fired += cudaprof_test_activate_context(ctx, CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent);
+		fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
+		int offered = cudaprof_test_offer_kernel(2);
+		printf("{\"scenario\":\"pcsampling-before-module\",\"offered\":%d,\"fired\":%d,\"enable_calls\":%u,\"configured_reasons\":%zu,\"drained_before_load\":%s}\n",
+			offered, fired, cudaprof_test_pcsampling_enable_calls(), cudaprof_test_pcsampling_configured_reasons(), drained ? "true" : "false");
+		fflush(stdout);
+		return 0;
+	}
+
 	/* pcsampling-range creates the context before the range opens, as a
 	   target that initializes CUDA and then calls cuProfilerStart does, and
 	   launches inside the range. It reports how many kernel records the

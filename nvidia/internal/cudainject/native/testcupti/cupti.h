@@ -55,6 +55,11 @@ int cudaprof_test_offer_kernel(uint32_t correlation);
 void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reasons, int only_not_issued);
 unsigned cudaprof_test_pcsampling_enable_calls(void);
 size_t cudaprof_test_pcsampling_configured_reasons(void);
+/* cudaprof_test_pcsampling_wait_drained waits up to timeout_ms for the
+   producer to call cuptiPCSamplingGetData again after the call that handed
+   it the stub's sample, and reports whether it did. The producer drains from
+   one thread, so the later call means the earlier sample has been folded. */
+int cudaprof_test_pcsampling_wait_drained(unsigned timeout_ms);
 int cudaprof_test_create_context(CUcontext ctx);
 int cudaprof_test_activate_context(CUcontext ctx, unsigned cbid);
 int cudaprof_test_launch_context(CUcontext ctx, unsigned domain, unsigned cbid);

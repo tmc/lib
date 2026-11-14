@@ -6125,7 +6125,7 @@ static struct pc_row {
 	uint64_t offset;
 	uint64_t samples;
 	uint64_t reasons[PCSAMPLE_MAX_REASONS];
-	uint32_t module_id;
+	uint64_t crc;
 } pc_table[PCSAMPLE_SLOTS];
 static unsigned pc_table_used;
 static struct { uint64_t crc; uint32_t id; } module_crcs[MODULE_CRC_SLOTS];
@@ -6157,9 +6157,23 @@ static void bind_module_crc(const void *cubin, size_t size, uint32_t id) {
 	pthread_mutex_unlock(&pcsampling_mu);
 }
 
+/* module_for_crc returns the module id bound to crc, or 0 when no load has
+   bound it. The caller holds pcsampling_mu. */
+static uint32_t module_for_crc(uint64_t crc) {
+	for (unsigned i = 0; i < module_crc_count; i++) {
+		if (module_crcs[i].crc == crc) return module_crcs[i].id;
+	}
+	return 0;
+}
+
+/* emit_pc_row names the row's module when it writes the row, not when the
+   row was folded: the drain thread can fold a sample before the load
+   callback that binds its CRC has run, and an id taken at fold time would
+   then read 0 for a module the journal does hold. The caller holds
+   pcsampling_mu. */
 static int emit_pc_row(const struct pc_row *row) {
 	char payload[MAX_PAYLOAD];
-	int n = snprintf(payload, sizeof(payload), "{\"kind\":\"pcsample\",\"module_id\":%" PRIu32 ",\"pc_offset\":%" PRIu64 ",\"pc_samples\":%" PRIu64 ",\"pc_function\":\"", row->module_id, row->offset, row->samples);
+	int n = snprintf(payload, sizeof(payload), "{\"kind\":\"pcsample\",\"module_id\":%" PRIu32 ",\"pc_offset\":%" PRIu64 ",\"pc_samples\":%" PRIu64 ",\"pc_function\":\"", module_for_crc(row->crc), row->offset, row->samples);
 	if (n < 0 || (size_t)n >= sizeof(payload)) { (void)payload_overflow("pcsample"); return -1; }
 	if ((n = append_escaped(payload, sizeof(payload), n, row->name, "pc sample function")) < 0) return -1;
 	int w = snprintf(payload + n, sizeof(payload) - (size_t)n, "\",\"pc_reasons\":{");
@@ -6221,10 +6235,6 @@ static int pcsampling_fold(uint64_t crc, const char *name, uint64_t offset, uint
 	h ^= offset; h *= 1099511628211ull;
 	h ^= crc; h *= 1099511628211ull;
 	pthread_mutex_lock(&pcsampling_mu);
-	uint32_t id = 0;
-	for (unsigned i = 0; i < module_crc_count; i++) {
-		if (module_crcs[i].crc == crc) { id = module_crcs[i].id; break; }
-	}
 	unsigned flush_threshold = pc_table_limit;
 	if (flush_threshold == PCSAMPLE_SLOTS && !pcsampling_no_flush) {
 		flush_threshold = (PCSAMPLE_SLOTS * 3) / 4;
@@ -6246,7 +6256,7 @@ static int pcsampling_fold(uint64_t crc, const char *name, uint64_t offset, uint
 			}
 			memcpy(row->name, name, strlen(name) + 1);
 			row->offset = offset;
-			row->module_id = id;
+			row->crc = crc;
 			row->samples = samples;
 			for (size_t k = 0; k < pcsampling_reason_count && k < PCSAMPLE_MAX_REASONS; k++) {
 				row->reasons[k] = reasons[k];
@@ -6255,7 +6265,7 @@ static int pcsampling_fold(uint64_t crc, const char *name, uint64_t offset, uint
 			pthread_mutex_unlock(&pcsampling_mu);
 			return 1;
 		}
-		if (row->offset == offset && row->module_id == id && strcmp(row->name, name) == 0) {
+		if (row->offset == offset && row->crc == crc && strcmp(row->name, name) == 0) {
 			row->samples += samples;
 			for (size_t k = 0; k < pcsampling_reason_count && k < PCSAMPLE_MAX_REASONS; k++) {
 				row->reasons[k] += reasons[k];
