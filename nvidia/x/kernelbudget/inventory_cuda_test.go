@@ -1094,9 +1094,19 @@ func cudaUnitsE() []unit {
 
 	return []unit{
 		{
-			name:   "cudaoptim/adamw",
-			archs:  allArchs, // WithDeviceArch
-			source: includeHeaderE(goConst("nvidia/x/cudaoptim", "kernelSource"), "cudablock.cuh", cudablock.Header),
+			name:  "cudaoptim/adamw",
+			archs: allArchs, // WithDeviceArch
+			// NewAdamW (adamw.go) gives the program two in-memory
+			// headers: cudablock.cuh and cudaoptim_layout.h, the
+			// layoutHeader devlayout generates (layout.gen.go).
+			source: func() (string, error) {
+				layout, err := goConst("nvidia/x/cudaoptim", "layoutHeader")()
+				if err != nil {
+					return "", err
+				}
+				src := includeHeaderE(goConst("nvidia/x/cudaoptim", "kernelSource"), "cudablock.cuh", cudablock.Header)
+				return includeHeaderE(src, "cudaoptim_layout.h", layout)()
+			},
 			// blockThreads = 256 (cudaoptim/kernels.go:4), launched with no
 			// dynamic shared memory (cudaoptim/adamw.go:303).
 			kernels: []kernel{
