@@ -850,6 +850,40 @@ func miscUnits() []unit {
 		harness("axpby", "axpbyBaseline"),
 		harness("relu_axpby", "reluAxpbyBaseline"),
 		harness("rsqrt_scale", "rsqrtScaleBaseline"),
+		litmusUnit(),
+	}
+}
+
+// litmusUnit is the program cudalitmus.Run (cudalitmus.go) builds: the
+// embedded litmus.cu, compiled with nvcc -std=c++17 -O2 -arch=native, so
+// for the device's plain sm_XY. Its arms are template instances, each
+// launched by the program's launch with cudaLaunchCooperativeKernel and
+// no dynamic shared memory: mp<P, CF, WAIT> with MP_THREADS (256)
+// threads, and sblb<LB, F> with 32*SB_WARPS (256).
+func litmusUnit() unit {
+	const launcher = "nvidia/x/cudalitmus/litmus.cu launch"
+	// Publish: FENCE_BAR 0, BAR_FENCE 1, NO_BAR 2. Fence: NONE 0, SC 1,
+	// ACQ_REL 2, ACQUIRE 3. The arms table, in order.
+	mp := [][3]int{
+		{0, 1, 1}, {0, 2, 1}, {0, 3, 1}, {0, 0, 1},
+		{1, 1, 1}, {1, 2, 1}, {1, 3, 1}, {1, 0, 1},
+		{2, 1, 1}, {2, 2, 1}, {2, 3, 1},
+		{1, 1, 0},
+	}
+	sblb := [][2]int{{0, 0}, {0, 2}, {0, 1}, {1, 0}, {1, 2}, {1, 1}}
+	var kernels []kernel
+	for _, a := range mp {
+		kernels = append(kernels, kernel{entry: fmt.Sprintf("_Z2mpILi%dELi%dELb%dEEvPjS0_S0_Py", a[0], a[1], a[2]), block: 256, launcher: launcher})
+	}
+	for _, a := range sblb {
+		kernels = append(kernels, kernel{entry: fmt.Sprintf("_Z4sblbILb%dELi%dEEvPjS0_S0_S0_S0_", a[0], a[1]), block: 256, launcher: launcher})
+	}
+	return unit{
+		name:    "cudalitmus/litmus",
+		archs:   []string{"sm_90", "sm_100", "sm_121"},
+		flags:   []string{"-std=c++17", "-O2"},
+		source:  readFile("nvidia/x/cudalitmus/litmus.cu"),
+		kernels: kernels,
 	}
 }
 
@@ -898,6 +932,7 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/cudaprof/probe.go":               {n: 1, units: []string{"cudaprof/probe"}},
 	"nvidia/x/cmd/cudaprof/view.go":                {n: 3, skip: "not a kernel: in comments, strings and a regexp that classify user source, not compiled"},
 
+	"nvidia/x/cudalitmus/litmus.cu":                   {n: 2, units: []string{"cudalitmus/litmus"}},
 	"nvidia/x/cuptipmsampling/dutycycle/dutycycle.go": {n: 1, units: []string{"dutycycle/duty_mma"}},
 	"nvidia/x/examples/cuptibench/kernels.cu":         {n: 3, skip: "test-only: embedded and compiled only by cuptibench/benchmark_test.go; the directory has no non-test Go file"},
 	"nvidia/x/examples/ptx-sass-trace/kernels.cu":     {n: 9, units: []string{"ptx-sass-trace/kernels"}},
