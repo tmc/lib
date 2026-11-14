@@ -201,27 +201,33 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 	// Each lane of a group runs its parts one after another on its own
 	// share. Two lanes at once take as long as the slower, or as long
 	// as their DRAM traffic takes at the bandwidth the device sustains
-	// for the two, whichever is longer.
+	// for the two, whichever is longer. A lane beside FMAs, or of FMAs
+	// beside DRAM traffic, runs at the share of its alone rate the
+	// device kept for it.
 	for _, g := range f.Groups {
 		var slowest, dram float64
-		for _, lane := range g.Lanes {
+		for j, lane := range g.Lanes {
 			var t float64
 			for _, i := range lane {
 				t += times[i]
 				p := f.Parts[i]
-				if len(g.Lanes) == 1 {
+				if len(g.Lanes) == 1 || p.DRAMBytes == 0 {
 					continue
 				}
 				if c, d := compute[i], p.DRAMBytes/p.AloneDRAM; c > d {
-					// The pair record is of two launches bound by DRAM.
-					return estimate{}, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s; %s records two DRAM-bound launches, and no record holds compute beside DRAM traffic",
-						ErrUnknown, p.Kernel, c, d, g.Name, FactDRAMPair)
+					// The records beside DRAM traffic are of launches
+					// bound by DRAM and of FMAs that move no bytes.
+					return estimate{}, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s; the records beside DRAM traffic hold DRAM-bound launches and FMAs that move no bytes",
+						ErrUnknown, p.Kernel, c, d, g.Name)
 				}
 				dram += p.DRAMBytes
 			}
+			if g.Beside != nil {
+				t /= g.Beside[j]
+			}
 			slowest = max(slowest, t)
 		}
-		if len(g.Lanes) > 1 {
+		if len(g.Lanes) > 1 && g.Beside == nil {
 			if g.DRAM <= 0 {
 				return estimate{}, fmt.Errorf("%w: no %s record for %s on %s", ErrUnknown, FactDRAMPair, g.Name, m.Product)
 			}

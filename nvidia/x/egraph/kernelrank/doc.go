@@ -44,27 +44,38 @@
 //
 // A launch confined to some SMs ([Launch.SMs]), as a green context
 // confines it, moves its DRAM bytes at the bandwidth the device recorded
-// for one launch alone on that many SMs ([FactDRAMAlone]). Bandwidth does
+// for one launch alone on that many SMs: [FactDRAMReadAlone] for a launch
+// that writes nothing, [FactDRAMAlone] for one that writes. Bandwidth does
 // not grow in proportion to SMs, so the whole-device rate scaled by the
 // share is never used for it: without a usable record for the count, a
 // confined launch that moves DRAM bytes is declined. The record is of a
 // launch that reaches every SM of its share, and one that reaches fewer
 // is declined too. Its other work scales with the SMs it reaches, as
-// before. A launch that is not confined is priced as it always was.
+// before. A launch that is not confined is priced as it always was. The
+// DRAM bandwidths one candidate reads must come from one run of a probe:
+// runs differ by more than the effects their arms measure, so a
+// candidate whose records come from two is declined.
 //
 // Launches that share a [Launch.Overlap] name run at the same time, each
-// confined to its own SMs, as stages on separate green contexts do. Each
-// is priced on its own share, and the group takes as long as the slowest
-// of them or as long as their DRAM bytes take at the bandwidth the device
-// sustains for the two at once ([FactDRAMPair]), whichever is longer.
-// That bandwidth is a device record for the pair's split of SMs, never
-// the single-launch rate divided: without a usable record for the split
-// the candidate is declined, and so is a group of more than two. The
-// record is of two DRAM-bound launches, so a group is priced only when
-// each of its launches moves DRAM bytes, none meant to hit in L2, and is
-// bound by them on its own share; FLOPs or L2 traffic beside DRAM traffic
-// have no record and are declined. Every launch of a group still pays the
-// launch floor, as if the launches did not overlap at their ends.
+// confined to its own SMs, as stages on separate green contexts do, the
+// first launch on the device's first SMs. Each is priced on its own
+// share. A group of two launches that each move DRAM bytes, none meant
+// to hit in L2, and are bound by them takes as long as the slower or as
+// long as their DRAM bytes take at the bandwidth the device sustains for
+// the two at once ([FactDRAMPair]), whichever is longer. That bandwidth
+// is a device record for the pair's split of SMs, never the single-launch
+// rate divided. A group of one such launch and one that does scalar
+// FLOPs and moves no bytes takes as long as the slower side at the share
+// of its alone rate the device kept for it beside the other
+// ([FactDRAMBesideFMA], [FactFMABesideDRAM]); those records are of a copy
+// beside a chain of dependent FMAs, and are used for any DRAM-bound
+// launch beside any scalar FLOPs. Without a usable record for the split
+// and, on an equal split, the order, the candidate is declined, and so
+// is a group of more than two, and every other work beside DRAM traffic:
+// L2 traffic, tensor-core work, frame traffic, a launch bound by its
+// FLOPs that moves DRAM bytes, and FLOPs beside FLOPs. Every launch of a
+// group still pays the launch floor, as if the launches did not overlap
+// at their ends.
 //
 // # Staged candidates
 //
@@ -73,12 +84,14 @@
 // segment i of microbatch t-i on every segment that has one, each pool a
 // lane that runs its segments' launches one after another, and each step
 // does one microbatch's share of their work. A step on one pool is
-// priced as confined launches alone are, and a step on two as a pair is,
-// so a staging is priced only where every step maps to a record: the
-// alone record for each pool's SMs, and the pair record for every two
-// pools that run at once. A step that runs three or more pools at once
-// is declined, as is a step of two whose launches are not all
-// DRAM-bound. A staging of one microbatch runs no two pools at once.
+// priced as confined launches alone are, and a step on two as a group of
+// two is, the lower-numbered pool on the device's first SMs, so a staging
+// is priced only where every step maps to a record: the alone record for
+// each pool's SMs, and the pair or beside records for every two pools
+// that run at once. A step that runs three or more pools at once is
+// declined, as is a step of two that a group of two would be declined
+// for, or whose pool runs DRAM traffic and FLOPs in one step. A staging
+// of one microbatch runs no two pools at once.
 //
 // The steps are priced as if every pool waited for the others at each
 // step, which the staging's orderings allow; a pipeline that does not
@@ -86,7 +99,8 @@
 // record measures that. The price errs both ways, by amounts no record
 // gives: a pipeline that does not wait may finish sooner, and the pair
 // record holds the two sides' sum, not each side's share, so a step
-// whose sides differ in size is priced too short. The staging's waits on another pool follow by
+// whose sides differ in size is priced too short. The staging's waits on
+// another pool follow by
 // [EventWait] and are priced, at a boundary that includes submission
 // gaps, only from the device's record of that kind, each as if it did
 // not overlap the work beside it. A staging is a span from the first
@@ -95,17 +109,33 @@
 // it, and a staged and an unstaged candidate of one decision share that
 // boundary.
 //
-// The GB10's bandwidth facts come from the bwprobe owned-slice record,
-// whose copies touch each counted byte once within reach of L2: one copy
-// alone on 8, 16, 24 and 48 SMs (230.4 to 220.6 bytes per ns) and two at
-// once on 8+40, 16+32 and 24+24 (217.8 to 218.6). Two DRAM-bound copies
-// at once move 0.99 of what one moves alone on all 48 SMs, so splitting
-// them to run at once, or staged over two or more microbatches, never
-// ranks faster. (Staged over one, they run one after another on 24 SMs
-// each, priced 1% under the whole device: alone on 24 reads 1% above
-// alone on 48, inside the record's A/A spread.) Every other count and
-// split is declined, among them alone on 32 and 40 SMs, which the
-// earlier record measured and this one did not.
+// The GB10's bandwidth facts come from two bwprobe records, whose copies
+// touch each counted byte once within reach of L2. The owned-slice
+// record holds one copy alone on 8, 16, 24 and 48 SMs (230.4 to 220.6
+// bytes per ns) and two at once on 8+40, 16+32 and 24+24 (217.8 to
+// 218.6). Two DRAM-bound copies at once move 0.99 of what one moves alone
+// on all 48 SMs, so splitting them to run at once, or staged over two or
+// more microbatches, never ranks faster. (Staged over one, they run one
+// after another on 24 SMs each, priced 1% under the whole device: alone
+// on 24 reads 1% above alone on 48, inside the record's A/A spread.)
+// The mix record, testdata/gb10-mix.json, holds one copy alone on 32 and
+// 40 SMs (219.2 and 218.0), a read-only stream alone on 8 to 48 (233.6
+// to 237.3, flat), and a copy beside a chain of dependent FMAs on 8+40,
+// 16+32 and 24+24 in both orders: the copy keeps 0.983 to 0.995 of its
+// alone rate and the FMAs 0.9994 to 0.9999. Its run reads 1 to 2.4%
+// below the owned-slice one, so the copy splits 8+40 and 16+32, whose
+// larger side is in the mix record only, are declined. Its absolute FMA
+// rates are not facts: its chain runs in other blocks than the kernels
+// it would price.
+//
+// Against the cudaplan two-stage record (testdata/gb10-twostage.json),
+// a memory stage of read-only streams staged beside a compute stage of
+// dependent FMAs, with the compute stage priced from the record's own
+// time alone on 48 SMs, every arm is priced within 0.1 to 4.0% of its time
+// and its ratio to the arm on 48 SMs within 0.8 to 4.4%. The error is the
+// memory stage's: the stream's record prices it at 0.92 to 0.94 of the
+// record's time for it alone, and priced at that time instead every arm
+// is within 0.8%.
 //
 // # What is not modelled
 //
@@ -136,8 +166,10 @@
 //   - Launches that reach different shares of the device, or that
 //     overlap, unless each records its own work ([Launch.Work]); work
 //     stated for the whole candidate cannot be divided among them.
-//   - Overlapping launches that are not both bound by DRAM: one with L2
-//     traffic or bound by its FLOPs beside another's DRAM traffic.
+//   - Overlapping launches other than two bound by DRAM or one bound by
+//     DRAM beside scalar FLOPs that move no bytes: L2 traffic, tensor-core
+//     work or frame traffic beside DRAM traffic, a launch bound by its
+//     FLOPs that moves DRAM bytes, and FLOPs beside FLOPs.
 //   - Three or more pools at once, and a pipeline that runs without
 //     waiting at each step. Instruction-cache capacity shared by pools
 //     that split a group of SMs is not recorded per pool either.

@@ -91,6 +91,22 @@ const (
 	// priced by it and by nothing else: bandwidth does not grow in
 	// proportion to SMs, and a count with no entry is unknown.
 	FactDRAMAlone = "dram_bytes_per_ns_alone:"
+
+	// FactDRAMReadAlone, followed by an SM count k, is [FactDRAMAlone]
+	// for a launch that only reads: bytes read per nanosecond by one
+	// read-only stream alone on k SMs. A confined launch that writes
+	// nothing is priced by it, not by the copy's rate.
+	FactDRAMReadAlone = "dram_read_bytes_per_ns_alone:"
+
+	// FactDRAMBesideFMA, followed by d+f, names the share of its alone
+	// rate a DRAM-bound launch on d SMs kept while a chain of dependent
+	// scalar FMAs ran on f others, and FactFMABesideDRAM, followed by
+	// f+d, the share the FMAs kept. Each is a ratio within one process
+	// of a probe, so it carries no drift between runs. An equal split
+	// adds ":dram-first" or ":fma-first", naming the side that took the
+	// device's first SMs. The records are of a copy beside the chain.
+	FactDRAMBesideFMA = "dram_of_alone_beside_fma:"
+	FactFMABesideDRAM = "fma_of_alone_beside_dram:"
 )
 
 // DeviceFacts are the device numbers a model divides by, each with its
@@ -124,8 +140,15 @@ type DeviceFacts struct {
 	DRAMPairs map[[2]int]Fact
 
 	// DRAMAlone holds the device's record of [FactDRAMAlone], keyed by
-	// SM count.
-	DRAMAlone map[int]Fact
+	// SM count, and DRAMReadAlone that of [FactDRAMReadAlone].
+	DRAMAlone     map[int]Fact
+	DRAMReadAlone map[int]Fact
+
+	// DRAMBesideFMA and FMABesideDRAM hold the device's record of
+	// [FactDRAMBesideFMA] and [FactFMABesideDRAM], keyed by the name
+	// after the prefix.
+	DRAMBesideFMA map[string]Fact
+	FMABesideDRAM map[string]Fact
 }
 
 // LookupDeviceFacts collects what the tree and the record say about dev.
@@ -151,11 +174,17 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 			}
 			f.DRAMPairs[split] = fact
 		}
-		if k, ok := aloneSMs(name); ok && k > 0 {
-			if f.DRAMAlone == nil {
-				f.DRAMAlone = make(map[int]Fact)
-			}
-			f.DRAMAlone[k] = fact
+		if k, ok := aloneSMs(name, FactDRAMAlone); ok && k > 0 {
+			f.DRAMAlone = add(f.DRAMAlone, k, fact)
+		}
+		if k, ok := aloneSMs(name, FactDRAMReadAlone); ok && k > 0 {
+			f.DRAMReadAlone = add(f.DRAMReadAlone, k, fact)
+		}
+		if key, ok := besideSplit(name, FactDRAMBesideFMA); ok && key != "" {
+			f.DRAMBesideFMA = add(f.DRAMBesideFMA, key, fact)
+		}
+		if key, ok := besideSplit(name, FactFMABesideDRAM); ok && key != "" {
+			f.FMABesideDRAM = add(f.FMABesideDRAM, key, fact)
 		}
 	}
 	// The record's own SM count stands unless the table holds one on a
@@ -201,15 +230,64 @@ func pairSplit(name string) (split [2]int, ok bool) {
 	return split, true
 }
 
-// aloneSMs returns the SM count a [FactDRAMAlone] name carries. ok is
-// false for a name of another fact; a name of this fact whose count is
-// not a positive decimal number returns 0 and true.
-func aloneSMs(name string) (k int, ok bool) {
-	s, ok := strings.CutPrefix(name, FactDRAMAlone)
+// add sets m[k] to f, making m if it is nil.
+func add[K comparable](m map[K]Fact, k K, f Fact) map[K]Fact {
+	if m == nil {
+		m = make(map[K]Fact)
+	}
+	m[k] = f
+	return m
+}
+
+// aloneSMs returns the SM count a name of the fact prefix names
+// ([FactDRAMAlone] or [FactDRAMReadAlone]) carries. ok is false for a
+// name of another fact; a name of this fact whose count is not a
+// positive decimal number returns 0 and true.
+func aloneSMs(name, prefix string) (k int, ok bool) {
+	s, ok := strings.CutPrefix(name, prefix)
 	if !ok {
 		return 0, false
 	}
 	return count(s), true
+}
+
+// besideSplit returns what follows prefix ([FactDRAMBesideFMA] or
+// [FactFMABesideDRAM]) in name. ok is false for a name of another fact;
+// a name of this fact that is not two positive counts, with an order
+// suffix exactly when they are equal, returns "" and true.
+func besideSplit(name, prefix string) (key string, ok bool) {
+	s, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return "", false
+	}
+	split, order, _ := strings.Cut(s, ":")
+	a, b, found := strings.Cut(split, "+")
+	x, y := count(a), count(b)
+	switch {
+	case !found || x == 0 || y == 0:
+		return "", true
+	case x == y && order != "dram-first" && order != "fma-first":
+		return "", true
+	case x != y && order != "":
+		return "", true
+	}
+	return s, true
+}
+
+// besideKey returns the key of [DeviceFacts.DRAMBesideFMA] (or, with the
+// counts the other way round, of FMABesideDRAM) for a side on own SMs
+// beside one on other SMs, the DRAM side first on the device when
+// dramFirst is set.
+func besideKey(own, other int, dramFirst bool) string {
+	key := fmt.Sprintf("%d+%d", own, other)
+	switch {
+	case own != other:
+	case dramFirst:
+		key += ":dram-first"
+	default:
+		key += ":fma-first"
+	}
+	return key
 }
 
 // count returns the positive decimal number s spells without a sign or

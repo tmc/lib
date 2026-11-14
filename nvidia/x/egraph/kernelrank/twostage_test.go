@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -15,12 +13,13 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
 
-// The two-stage record is nvidia/x/cudaplan/testdata/gb10-twostage.json
-// at 59ef05f51 on work/subgpu-twostage: TestTwoStage of package cudaplan
-// at 716d01ea6 on one GB10, a memory stage (two read streams of 256 MiB
-// and a slice) beside a compute stage (two steps of dependent FMAs),
-// each on its own pool of whole 8-SM units, against all five steps one
-// after another on 48 SMs. The constants below are read from it.
+// The two-stage record, testdata/gb10-twostage.json, is the same bytes
+// as nvidia/x/cudaplan/testdata/gb10-twostage.json at 59ef05f51: what
+// TestTwoStage of package cudaplan at 716d01ea6 measured on one GB10, a
+// memory stage (two read streams of 256 MiB and a slice) beside a
+// compute stage (two steps of dependent FMAs), each on its own pool of
+// whole 8-SM units, against all five steps one after another on 48 SMs.
+// The constants below are read from it.
 const (
 	twoStageSHA256 = "3c4e232b115a1badd60001792d99929156c6d4d4615e07bc3225f4ec26b61450"
 
@@ -37,11 +36,57 @@ const (
 // per microbatch, median over 12 processes.
 var twoStageComputeMs = map[int]float64{8: 14.8749, 16: 7.4458, 24: 4.9710, 32: 3.7325, 40: 2.9885, 48: 2.4926}
 
-var twoStageRecord = flag.String("kernelrank.twostage", "", "cudaplan two-stage record, to check the constants the calibration reads from it")
+// twoStage is what the tests read of the record.
+type twoStage struct {
+	Workload struct {
+		ComputeElements int `json:"compute_elements"`
+		ComputeFMAs     int `json:"compute_fmas"`
+		MemoryStepBytes int `json:"memory_step_bytes"`
+	}
+	Characterization struct {
+		ComputeMs []struct {
+			SMs   int
+			Value struct{ Median float64 }
+		} `json:"compute_ms"`
+		MemoryMs []struct {
+			SMs   int
+			Value struct{ Median float64 }
+		} `json:"memory_ms"`
+	}
+	Ratios []struct {
+		Arm          string
+		Of           string
+		Microbatches int
+		Ratio        struct{ Median, Min, Max float64 }
+		Verdict      string
+	}
+	Rows []struct {
+		Arm      string
+		DeviceMs struct{ Median float64 } `json:"device_ms"`
+	}
+}
+
+// readTwoStage reads the record after checking its digest.
+func readTwoStage(t *testing.T) twoStage {
+	t.Helper()
+	b, err := os.ReadFile("testdata/gb10-twostage.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != twoStageSHA256 {
+		t.Fatalf("record sha256 %x, want %s", sum, twoStageSHA256)
+	}
+	var r twoStage
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
 
 // twoStageModel returns a strict model on the GB10's own record whose
 // scalar rate is the compute stage's on all 48 SMs, char/comp/48 over
 // its FLOPs: the record's characterization, not a fit to its ratios.
+// Its DRAM bytes are priced by the device's records alone.
 func twoStageModel(t *testing.T) (kernelrank.Decision, *kernelrank.Model) {
 	dev := gb10Device(t)
 	d := kernelrank.Decision{Device: dev, Boundary: kernelrank.Boundary{Kind: kernelrank.DeviceSpan}}
@@ -64,14 +109,46 @@ func computeStep(i, count, sms int) kernelrank.Launch {
 }
 
 // memoryStep is one memory step's launch: reads of 256 MiB of side input
-// once. The chain each step adds to and the slice step are left out:
-// how the stage's bytes divide between DRAM and L2 is not in the record.
+// once, and no writes, so it is priced by the read-only stream's record.
+// The chain each step adds to and the slice step are left out: how the
+// stage's bytes divide between DRAM and L2 is not in the record.
 func memoryStep(i, count, sms int) kernelrank.Launch {
+	return memoryStepScaled(i, count, sms, 1)
+}
+
+// memoryStepScaled is memoryStep with its bytes scaled by f, to price the
+// stage at another rate than the stream's record.
+func memoryStepScaled(i, count, sms int, f float64) kernelrank.Launch {
 	zero := 0
-	const side = 256 << 20
+	bytes := int64(math.Round(float64(count) * (256 << 20) * f))
 	return kernelrank.Launch{Kernel: fmt.Sprintf("m%d", i), Count: count, Grid: [3]uint32{8192, 1, 1}, Block: [3]uint32{256, 1, 1},
 		Registers: &zero, StaticShared: &zero, FrameBytes: &zero, SMs: sms,
-		Work: &kernelrank.Work{ReadBytes: int64(count) * side, WorkingSetBytes: int64(count) * side, Access: kernelrank.Sweep, Derivation: "two-stage record workload: side input read once"}}
+		Work: &kernelrank.Work{ReadBytes: bytes, WorkingSetBytes: bytes, Access: kernelrank.Sweep, Derivation: "two-stage record workload: side input read once"}}
+}
+
+// twoStageArm returns the record's arm of b microbatches with the memory
+// stage on mem SMs and the compute stage on comp: staged when both are
+// below 48, the temporal arm on all 48 otherwise. The pool that took the
+// device's first SMs in the record has the lower number. The memory
+// steps' bytes are scaled by f.
+func twoStageArm(name string, mem, comp, b int, memFirst bool, f float64) kernelrank.Candidate {
+	c := kernelrank.Candidate{Name: name,
+		Launches: []kernelrank.Launch{memoryStepScaled(0, b, mem, f), memoryStepScaled(1, b, mem, f), computeStep(0, b, comp), computeStep(1, b, comp)}}
+	if mem < 48 {
+		memPool, compPool := 0, 1
+		if !memFirst {
+			memPool, compPool = 1, 0
+		}
+		c.Staging = &kernelrank.Staging{Microbatches: b, Segments: []kernelrank.Segment{{Pool: memPool, Launches: []int{0, 1}}, {Pool: compPool, Launches: []int{2, 3}}}}
+		c.Launches[2].Follows = kernelrank.EventWait
+	}
+	for _, l := range c.Launches {
+		c.Work.ReadBytes += l.Work.ReadBytes
+		c.Work.WorkingSetBytes += l.Work.WorkingSetBytes
+		c.Work.ScalarFLOPs += l.Work.ScalarFLOPs
+	}
+	c.Work.Access, c.Work.Derivation = kernelrank.Sweep, "sum"
+	return c
 }
 
 // TestTwoStageCompute prices the compute stage alone on each pool the
@@ -94,85 +171,139 @@ func TestTwoStageCompute(t *testing.T) {
 	}
 }
 
-// TestTwoStageStagings checks that kernelrank declines every staged arm
-// of the record, by the record each lacks. In every step after the first
-// but one, a compute lane runs beside the memory lane, and no device
-// record holds compute beside DRAM traffic: the bwprobe arm that measured
-// it was withdrawn. The swapped arms put the memory stage on 40 or 32
-// SMs, which have no alone record. Pricing them would take a fact of
-// compute beside DRAM traffic that is not the record being matched.
-func TestTwoStageStagings(t *testing.T) {
-	d, m := twoStageModel(t)
-	arm := func(mem, comp, b int) kernelrank.Candidate {
-		c := kernelrank.Candidate{Name: fmt.Sprintf("m%d+c%d/%d", mem, comp, b),
-			Launches: []kernelrank.Launch{memoryStep(0, b, mem), memoryStep(1, b, mem), computeStep(0, b, comp), computeStep(1, b, comp)},
-			Staging:  &kernelrank.Staging{Microbatches: b, Segments: []kernelrank.Segment{{Pool: 0, Launches: []int{0, 1}}, {Pool: 1, Launches: []int{2, 3}}}}}
-		c.Launches[2].Follows = kernelrank.EventWait
-		for _, l := range c.Launches {
-			c.Work.ReadBytes += l.Work.ReadBytes
-			c.Work.WorkingSetBytes += l.Work.WorkingSetBytes
-			c.Work.ScalarFLOPs += l.Work.ScalarFLOPs
-		}
-		c.Work.Derivation = "sum"
-		return c
+// TestTwoStageMemory prices the memory stage alone on each pool the
+// record characterized, from the read-only stream's record of the mix
+// run. The stream reads in the memory steps' pattern but in other blocks
+// (one of 1024 threads per SM against several of 256), and the price
+// leaves out the chain and slice traffic. It runs 7% fast: priced at
+// 0.924 to 0.933 of the record. This test holds that miss, so a change
+// that moves it is seen.
+func TestTwoStageMemory(t *testing.T) {
+	r := readTwoStage(t)
+	if len(r.Characterization.MemoryMs) != 6 {
+		t.Fatalf("%d memory counts in the record, want 6", len(r.Characterization.MemoryMs))
 	}
-	for _, b := range []int{2, 4} {
-		for _, tt := range []struct {
-			mem, comp int
-			reason    string
-		}{
-			{8, 40, "c0 moves no DRAM bytes in staging step 2 of 3"},
-			{16, 32, "c0 moves no DRAM bytes in staging step 2 of 3"},
-			{24, 24, "c0 moves no DRAM bytes in staging step 2 of 3"},
-			{40, 8, "m0 is confined to 40 SMs, and dram_bytes_per_ns_alone:40 of NVIDIA GB10 is not recorded"},
-			{32, 16, "m0 is confined to 32 SMs, and dram_bytes_per_ns_alone:32 of NVIDIA GB10 is not recorded"},
-		} {
-			c := arm(tt.mem, tt.comp, b)
-			reason := tt.reason
-			if b == 4 {
-				reason = strings.Replace(reason, "step 2 of 3", "step 2 of 5", 1)
-			}
-			_, err := m.Predict(d, c)
-			if !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), reason) {
-				t.Errorf("%s: %v, want ErrUnknown naming %q", c.Name, err, reason)
-			}
-			if tt.mem < 32 && !strings.Contains(fmt.Sprint(err), "no record holds compute beside DRAM traffic") {
-				t.Errorf("%s: %v, want it declined for want of compute beside DRAM traffic", c.Name, err)
-			}
+	for k, miss := range memoryMiss(t, r) {
+		if miss < 1/0.94 || miss > 1/0.92 {
+			t.Errorf("char/mem/%d: record over price %.4f, want the price 0.92 to 0.94 of the record", k, miss)
 		}
 	}
 }
 
-// TestTwoStageRecord checks the constants above against the record named
-// by -kernelrank.twostage.
+// memoryMiss returns, for each SM count the record characterized, its
+// time for the memory stage alone over the price from the stream's
+// record.
+func memoryMiss(t *testing.T, r twoStage) map[int]float64 {
+	t.Helper()
+	d, m := twoStageModel(t)
+	miss := make(map[int]float64)
+	for _, x := range r.Characterization.MemoryMs {
+		c := kernelrank.Candidate{Name: fmt.Sprintf("char/mem/%d", x.SMs), Launches: []kernelrank.Launch{memoryStep(0, 1, x.SMs), memoryStep(1, 1, x.SMs)}}
+		c.Work = kernelrank.Work{ReadBytes: 2 << 28, WorkingSetBytes: 2 << 28, Access: kernelrank.Sweep, Derivation: "sum"}
+		ns, err := m.Predict(d, c)
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		miss[x.SMs] = x.Value.Median * 1e6 / ns
+	}
+	return miss
+}
+
+// TestTwoStageStagings prices every staged arm of the record and its
+// temporal arm, all five steps one after another on 48 SMs, and checks
+// each against what the record measured.
+//
+// A step runs the memory lane, the compute lane, or both: then it takes
+// the slower at the share of its alone rate the mix record kept for it
+// beside the other (fma_of_alone_beside_dram, dram_of_alone_beside_fma).
+// The memory lane is priced by the read-only stream's record and the
+// compute lane by char/comp/48, each from one run. The mix record's
+// beside shares are of a copy, not of the read-only stream; with these
+// arms the compute lane is the slower in every step that runs both, so
+// the stream's share would have to fall below 0.76 to change a price.
+//
+// Priced so, every arm's time is within 5% of the record and its ratio
+// to the temporal arm within 5%, on the side of 1 the record's verdict
+// names. Those bounds were set after the comparison was first run. The
+// error is the memory stage's: priced again with the stage at the
+// record's own time alone on its pool (char/mem, as the compute stage
+// is priced from char/comp), every arm is within 1%, the record's A/A
+// spread. That bound too was set after the comparison.
+func TestTwoStageStagings(t *testing.T) {
+	d, m := twoStageModel(t)
+	r := readTwoStage(t)
+	measured := make(map[string]float64)
+	for _, row := range r.Rows {
+		measured[row.Arm] = row.DeviceMs.Median
+	}
+	miss := memoryMiss(t, r)
+	type arm struct {
+		name, of, verdict string
+		mem, comp, b      int
+		memFirst          bool
+		ratio             float64 // the record's, to its temporal arm
+	}
+	var arms []arm
+	for _, b := range []int{2, 4} {
+		arms = append(arms, arm{name: fmt.Sprintf("temporal/%d", b), mem: 48, comp: 48, b: b, memFirst: true})
+	}
+	for _, x := range r.Ratios {
+		// spatial/m<mem>+c<comp>/<b> took the first SMs for memory,
+		// swapped/c<comp>+m<mem>/<b> for compute.
+		a := arm{name: x.Arm, of: x.Of, verdict: x.Verdict, memFirst: strings.HasPrefix(x.Arm, "spatial/"), ratio: x.Ratio.Median}
+		format, p, q := "spatial/m%d+c%d/%d", &a.mem, &a.comp
+		if !a.memFirst {
+			format, p, q = "swapped/c%d+m%d/%d", &a.comp, &a.mem
+		}
+		if _, err := fmt.Sscanf(x.Arm, format, p, q, &a.b); err != nil || a.b != x.Microbatches {
+			t.Fatalf("arm %q: %v", x.Arm, err)
+		}
+		arms = append(arms, a)
+	}
+	if len(arms) != 12 {
+		t.Fatalf("%d arms, want 2 temporal and 10 staged", len(arms))
+	}
+	price := func(a arm, f float64) float64 {
+		ns, err := m.Predict(d, twoStageArm(a.name, a.mem, a.comp, a.b, a.memFirst, f))
+		if err != nil {
+			t.Fatalf("%s: %v", a.name, err)
+		}
+		return ns / 1e6
+	}
+	temporal := make(map[string]float64)
+	for _, a := range arms {
+		got, want := price(a, 1), measured[a.name]
+		fixed := price(a, miss[a.mem])
+		t.Logf("%-18s priced %8.4f ms (%.4f of the record %8.4f); at char/mem %8.4f (%.4f)", a.name, got, got/want, want, fixed, fixed/want)
+		if math.Abs(got/want-1) > 0.05 {
+			t.Errorf("%s: priced %.4f ms, record %.4f ms (%.4f)", a.name, got, want, got/want)
+		}
+		if math.Abs(fixed/want-1) > 0.01 {
+			t.Errorf("%s: priced %.4f ms with the memory stage at char/mem, record %.4f ms (%.4f)", a.name, fixed, want, fixed/want)
+		}
+		if a.of == "" {
+			temporal[a.name] = got
+			continue
+		}
+		ratio := got / temporal[a.of]
+		t.Logf("%-18s ratio  %8.4f to %s (%.4f of the record %.4f, %s)", a.name, ratio, a.of, ratio/a.ratio, a.ratio, a.verdict)
+		if math.Abs(ratio/a.ratio-1) > 0.05 {
+			t.Errorf("%s: ratio %.4f to %s, record %.4f", a.name, ratio, a.of, a.ratio)
+		}
+		if (a.verdict == "faster" && ratio >= 1) || (a.verdict == "slower" && ratio <= 1) {
+			t.Errorf("%s: ratio %.4f, record %s", a.name, ratio, a.verdict)
+		}
+	}
+}
+
+// TestTwoStageRecord checks the constants above against the record.
 func TestTwoStageRecord(t *testing.T) {
-	if *twoStageRecord == "" {
-		t.Skip("NOT CHECKED: -kernelrank.twostage is not set; the constants stand as read from the record")
-	}
-	b, err := os.ReadFile(*twoStageRecord)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != twoStageSHA256 {
-		t.Fatalf("record sha256 %x, want %s", sum, twoStageSHA256)
-	}
-	var r struct {
-		Workload struct {
-			ComputeElements int `json:"compute_elements"`
-			ComputeFMAs     int `json:"compute_fmas"`
-		}
-		Characterization struct {
-			ComputeMs []struct {
-				SMs   int
-				Value struct{ Median float64 }
-			} `json:"compute_ms"`
-		}
-	}
-	if err := json.Unmarshal(b, &r); err != nil {
-		t.Fatal(err)
-	}
+	r := readTwoStage(t)
 	if got := r.Workload.ComputeElements * r.Workload.ComputeFMAs * 2; got != twoStageComputeFLOPs {
 		t.Errorf("compute step FLOPs %d, constant %d", got, twoStageComputeFLOPs)
+	}
+	if r.Workload.MemoryStepBytes != 256<<20 {
+		t.Errorf("memory step bytes %d, want %d", r.Workload.MemoryStepBytes, 256<<20)
 	}
 	if len(r.Characterization.ComputeMs) != len(twoStageComputeMs) {
 		t.Errorf("%d compute counts in the record, %d here", len(r.Characterization.ComputeMs), len(twoStageComputeMs))

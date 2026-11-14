@@ -275,11 +275,12 @@ func TestRankStructuralBeamPriced(t *testing.T) {
 
 // TestRankStructuralBeamPricedGB10 ranks a plan of two DRAM-bound steps
 // and every staging of it over two pools of whole 8-SM units of the
-// GB10's 48 SMs, the units of the bwprobe owned-slice record, on that
-// record alone. Only 24+24 has an alone record for both pools and a pair
-// record: it ranks, 0.2% to 1.0% slower than the whole device at 2 to 8
-// microbatches. 8+40 and 16+32 are declined for want of alone records at
-// 40 and 32 SMs, and every other split by the record it lacks.
+// GB10's 48 SMs, the units of the bwprobe records, on the GB10's record.
+// Only 24+24 has alone and pair records of one run: it ranks, 0.2% to
+// 1.0% slower than the whole device at 2 to 8 microbatches. 8+40 and
+// 16+32 are declined because their alone records at 40 and 32 SMs are of
+// another run than the rest, and every other split by the record it
+// lacks.
 func TestRankStructuralBeamPricedGB10(t *testing.T) {
 	dev := gb10Device(t)
 	m := &kernelrank.Model{Product: dev.Product,
@@ -316,17 +317,14 @@ func TestRankStructuralBeamPricedGB10(t *testing.T) {
 	for _, r := range declined {
 		a, b := r.Candidate.Staging.Segments[0].Groups*8, r.Candidate.Staging.Segments[1].Groups*8
 		reason := r.Reason()
-		var want string
-		switch {
-		case a == 40 || b == 40:
-			want = "dram_bytes_per_ns_alone:40 of NVIDIA GB10 is not recorded"
-		case a == 32 || b == 32:
-			want = "dram_bytes_per_ns_alone:32 of NVIDIA GB10 is not recorded"
-		default:
-			want = fmt.Sprintf("dram_bytes_per_ns_pair:%d+%d of NVIDIA GB10 is not recorded", min(a, b), max(a, b))
+		want := []string{fmt.Sprintf("dram_bytes_per_ns_pair:%d+%d of NVIDIA GB10 is not recorded", min(a, b), max(a, b))}
+		if k := max(a, b); k == 32 || k == 40 {
+			want = []string{fmt.Sprintf("dram_bytes_per_ns_alone:%d ", k), "of NVIDIA GB10 come from different runs"}
 		}
-		if !strings.Contains(reason, want) || !strings.Contains(reason, "no record") {
-			t.Errorf("%s (%d+%d): declined %q, want it naming %s", r.Candidate.Name, a, b, reason, want)
+		for _, w := range append(want, "no record") {
+			if !strings.Contains(reason, w) {
+				t.Errorf("%s (%d+%d): declined %q, want it naming %q", r.Candidate.Name, a, b, reason, w)
+			}
 		}
 	}
 }

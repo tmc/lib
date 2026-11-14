@@ -36,7 +36,8 @@ var (
 
 // stagedCase returns a decision on the GB10 with only the given
 // bandwidth facts, a model admitting unverified facts, and two builders
-// over a region of n steps, each a copy reading 1e6 bytes once. whole
+// over a region of n steps, each a copy of 1e6 bytes, half read and half
+// written, once. whole
 // runs the steps one after another on the whole device, confined to all
 // 48 SMs so that it is priced by the same kind of record as the stages;
 // staged runs them under a staging of b microbatches.
@@ -45,7 +46,7 @@ func stagedCase(t *testing.T, n int, facts map[string]kernelrank.Fact) (kernelra
 	dev := gb10Device(t)
 	all := make(map[string]kernelrank.Fact)
 	for k, f := range dev.Facts {
-		if !strings.HasPrefix(k, kernelrank.FactDRAMPair) && !strings.HasPrefix(k, kernelrank.FactDRAMAlone) {
+		if !bandwidthFact(k) {
 			all[k] = f
 		}
 	}
@@ -60,11 +61,11 @@ func stagedCase(t *testing.T, n int, facts map[string]kernelrank.Fact) (kernelra
 		Launch:      kernelrank.Rate{NsPerUnit: 0, Basis: kernelrank.CorpusFit, Note: "invented"}}
 	zero := 0
 	launch := func(i, count, sms int) kernelrank.Launch {
-		w := kernelrank.Work{ReadBytes: 1e6, WorkingSetBytes: 1e6, Derivation: "invented"}
+		w := kernelrank.Work{ReadBytes: 5e5, WriteBytes: 5e5, WorkingSetBytes: 1e6, Derivation: "invented"}
 		return kernelrank.Launch{Kernel: fmt.Sprintf("step%d", i), Count: count, Grid: [3]uint32{48, 1, 1}, Block: [3]uint32{128, 1, 1},
 			Registers: &zero, StaticShared: &zero, FrameBytes: &zero, Work: &w, SMs: sms}
 	}
-	total := kernelrank.Work{ReadBytes: int64(n) * 1e6, WorkingSetBytes: int64(n) * 1e6, Derivation: "invented"}
+	total := kernelrank.Work{ReadBytes: int64(n) * 5e5, WriteBytes: int64(n) * 5e5, WorkingSetBytes: int64(n) * 1e6, Derivation: "invented"}
 	whole := func() kernelrank.Candidate {
 		c := kernelrank.Candidate{Name: "whole", Work: total}
 		for i := range n {
@@ -189,12 +190,12 @@ func TestStagedDeclines(t *testing.T) {
 			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) {
 				*c.Launches[1].Work = kernelrank.Work{ScalarFLOPs: 1e7, Derivation: "invented"}
 			},
-			err: kernelrank.ErrUnknown, reason: "step1 moves no DRAM bytes in staging step 2 of 3; dram_bytes_per_ns_pair:24+24 records two DRAM-bound launches, and no record holds compute beside DRAM traffic"},
+			err: kernelrank.ErrUnknown, reason: "pools of 24 and 24 SMs run at once in staging step 2 of 3, and dram_of_alone_beside_fma:24+24:dram-first of NVIDIA GB10 is not recorded"},
 		{name: "bound by FLOPs", facts: saturating, n: 2, b: 2, segs: two,
 			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[1].Work.ScalarFLOPs = 1e8 },
 			err:  kernelrank.ErrUnknown, reason: "step1 is bound by its FLOPs (200000 ns against 12500 ns of DRAM traffic) in staging step 2 of 3"},
 		{name: "L2 traffic beside DRAM", facts: saturating, n: 2, b: 2, segs: two,
-			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[1].Work.ReadBytes = 4e6 },
+			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[1].Work.ReadBytes = 3.5e6 },
 			err:  kernelrank.ErrUnknown, reason: "no record holds L2 traffic beside DRAM traffic"},
 		// One microbatch runs no two pools at once: FLOPs are priced.
 		{name: "FLOPs in one microbatch", facts: saturating, n: 2, b: 1, segs: two,
@@ -284,7 +285,8 @@ func TestStagedEventWait(t *testing.T) {
 // 48, so splitting them buys no bandwidth: with two or more microbatches
 // the staging is slower, by at most 1.3%, and with one it runs the
 // copies one after another on 24 SMs each, within 1% of the whole
-// device. Splits whose sides have no alone record are declined.
+// device. A split whose sides were measured in different runs, or that
+// has no pair record, is declined.
 func TestStagedGB10(t *testing.T) {
 	d, m, cand := copies(t)
 	whole := cand("", 48, 48)
@@ -332,8 +334,8 @@ func TestStagedGB10(t *testing.T) {
 		a, c   int
 		reason string
 	}{
-		{8, 40, "copy1 is confined to 40 SMs, and dram_bytes_per_ns_alone:40 of NVIDIA GB10 is not recorded"},
-		{16, 32, "copy1 is confined to 32 SMs, and dram_bytes_per_ns_alone:32 of NVIDIA GB10 is not recorded"},
+		{8, 40, "dram_bytes_per_ns_alone:8 and dram_bytes_per_ns_alone:40 of NVIDIA GB10 come from different runs (cded67cf and 1a920c02)"},
+		{16, 32, "dram_bytes_per_ns_alone:16 and dram_bytes_per_ns_alone:32 of NVIDIA GB10 come from different runs (cded67cf and 1a920c02)"},
 		{8, 16, "dram_bytes_per_ns_pair:8+16 of NVIDIA GB10 is not recorded"},
 	} {
 		if _, err := m.Predict(d, stage(2, tt.a, tt.c)); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), tt.reason) {

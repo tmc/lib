@@ -18,6 +18,17 @@ func synthetic2(bytesPerNs float64) kernelrank.Fact {
 		Note: "SYNTHETIC: invented for this test; no device was measured"}
 }
 
+// bandwidthFact reports whether k names a device fact of DRAM bandwidth
+// or of a share of it beside FMAs: the facts a synthetic case replaces.
+func bandwidthFact(k string) bool {
+	for _, prefix := range []string{kernelrank.FactDRAMPair, kernelrank.FactDRAMAlone, kernelrank.FactDRAMReadAlone, kernelrank.FactDRAMBesideFMA, kernelrank.FactFMABesideDRAM} {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // linearAlone is DRAM bandwidth alone on 12 and 24 of the GB10's 48 SMs
 // in proportion to the SMs, at the 100 bytes per ns the models here use
 // for the whole device. It is SYNTHETIC, like synthetic2.
@@ -29,8 +40,8 @@ var linearAlone = map[string]kernelrank.Fact{
 // overlapCase returns a decision on dev with linearAlone and the given
 // facts added, a model whose DRAM rate is 100 bytes per ns, and a
 // function building a candidate of two launches of 24 blocks that each
-// read 1e6 bytes once. sms and overlap set each launch's confinement
-// and group.
+// copy 1e6 bytes once, half read and half written. sms and overlap set
+// each launch's confinement and group.
 func overlapCase(t *testing.T, facts map[string]kernelrank.Fact) (kernelrank.Decision, *kernelrank.Model, func(sms int, overlap string) kernelrank.Candidate) {
 	t.Helper()
 	dev := gb10Device(t)
@@ -38,7 +49,7 @@ func overlapCase(t *testing.T, facts map[string]kernelrank.Fact) (kernelrank.Dec
 	// price against synthetic ones.
 	all := make(map[string]kernelrank.Fact)
 	for k, f := range dev.Facts {
-		if !strings.HasPrefix(k, kernelrank.FactDRAMPair) && !strings.HasPrefix(k, kernelrank.FactDRAMAlone) {
+		if !bandwidthFact(k) {
 			all[k] = f
 		}
 	}
@@ -57,10 +68,11 @@ func overlapCase(t *testing.T, facts map[string]kernelrank.Fact) (kernelrank.Dec
 	cand := func(sms int, overlap string) kernelrank.Candidate {
 		var c kernelrank.Candidate
 		for _, k := range []string{"stage0", "stage1"} {
-			w := kernelrank.Work{ReadBytes: 1e6, WorkingSetBytes: 1e6, Derivation: "invented"}
+			w := kernelrank.Work{ReadBytes: 5e5, WriteBytes: 5e5, WorkingSetBytes: 1e6, Derivation: "invented"}
 			c.Launches = append(c.Launches, kernelrank.Launch{Kernel: k, Count: 1, Grid: [3]uint32{24, 1, 1}, Block: [3]uint32{128, 1, 1},
 				Registers: &zero, StaticShared: &zero, FrameBytes: &zero, Work: &w, SMs: sms, Overlap: overlap})
 			c.Work.ReadBytes += w.ReadBytes
+			c.Work.WriteBytes += w.WriteBytes
 			c.Work.WorkingSetBytes += w.WorkingSetBytes
 		}
 		c.Name, c.Work.Derivation = "pair "+overlap, "invented"
@@ -148,17 +160,17 @@ func TestOverlapDeclines(t *testing.T) {
 				c.Launches[2].Kernel, c.Launches[2].Work = "stage2", &w
 			}, err: kernelrank.ErrUnknown, reason: "only for pairs"},
 		{name: "synthetic under a strict model", facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200)}, strict: true,
-			err: kernelrank.ErrUnknown, reason: "dram_bytes_per_ns_pair:24+24 of NVIDIA GB10 is unverified"},
+			err: kernelrank.ErrUnknown, reason: "dram_bytes_per_ns_alone:24 of NVIDIA GB10 is unverified"},
 		// The pair record is of two DRAM-bound copies. Beside one,
 		// traffic meant to hit in L2 and FLOPs are other arms.
 		{name: "L2 traffic beside DRAM", facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200)},
-			edit: func(c *kernelrank.Candidate) { c.Launches[1].Work.ReadBytes = 4e6 },
-			err:  kernelrank.ErrUnknown, reason: "stage1 moves 3000000 bytes served by L2 in overlap \"stages\"; dram_bytes_per_ns_pair:24+24 records two DRAM-bound launches, and no record holds L2 traffic beside DRAM traffic"},
+			edit: func(c *kernelrank.Candidate) { c.Launches[1].Work.ReadBytes = 3.5e6 },
+			err:  kernelrank.ErrUnknown, reason: "stage1 moves 3000000 bytes served by L2 in overlap \"stages\"; no record holds L2 traffic beside DRAM traffic"},
 		{name: "FLOPs beside DRAM", facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200)},
 			edit: func(c *kernelrank.Candidate) {
 				*c.Launches[1].Work = kernelrank.Work{ScalarFLOPs: 1e7, Derivation: "invented"}
 			},
-			err: kernelrank.ErrUnknown, reason: "stage1 moves no DRAM bytes in overlap \"stages\"; dram_bytes_per_ns_pair:24+24 records two DRAM-bound launches, and no record holds compute beside DRAM traffic"},
+			err: kernelrank.ErrUnknown, reason: "launches on 24 and 24 SMs overlap in \"stages\", and dram_of_alone_beside_fma:24+24:dram-first of NVIDIA GB10 is not recorded"},
 		// 1e7 FLOPs on 24 of 48 SMs take 20000 ns, its 1e6 bytes
 		// 20000 ns at 50 bytes per ns: one more FLOP binds it.
 		{name: "bound by FLOPs", facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200)},
@@ -275,11 +287,11 @@ func TestOverlapValidate(t *testing.T) {
 // and never at the whole-device rate scaled by the SMs.
 //
 // Two launches each fill the GB10's 48 SMs when unconfined: one does
-// 1e7 scalar FLOPs (10000 ns), the other reads 1e6 bytes (10000 ns at
+// 1e7 scalar FLOPs (10000 ns), the other copies 1e6 bytes (10000 ns at
 // 100 bytes per ns), so in sequence they take 20000 ns. Split, the
-// FLOPs run on 36 SMs beside the copy on 12. The device's pair record
-// is of two DRAM-bound launches, so the split is declined: no record
-// holds compute beside DRAM traffic. The copy alone on 12 SMs is priced
+// FLOPs run on 36 SMs beside the copy on 12, a split for which the GB10
+// has no record of FMAs beside DRAM traffic, so it is declined. The copy
+// alone on 12 SMs is priced
 // by the alone record. Every bandwidth here is SYNTHETIC: no device was
 // measured.
 func TestConfinedAlone(t *testing.T) {
@@ -297,9 +309,9 @@ func TestConfinedAlone(t *testing.T) {
 	cand := func(name string, fmaSMs, copySMs int) kernelrank.Candidate {
 		c := kernelrank.Candidate{Name: name, Launches: []kernelrank.Launch{
 			launch("fma", fmaSMs, kernelrank.Work{ScalarFLOPs: 1e7}),
-			launch("copy", copySMs, kernelrank.Work{ReadBytes: 1e6, WorkingSetBytes: 1e6}),
+			launch("copy", copySMs, kernelrank.Work{ReadBytes: 5e5, WriteBytes: 5e5, WorkingSetBytes: 1e6}),
 		}}
-		c.Work = kernelrank.Work{ScalarFLOPs: 1e7, ReadBytes: 1e6, WorkingSetBytes: 1e6, Derivation: "invented"}
+		c.Work = kernelrank.Work{ScalarFLOPs: 1e7, ReadBytes: 5e5, WriteBytes: 5e5, WorkingSetBytes: 1e6, Derivation: "invented"}
 		return c
 	}
 	sequence, split := cand("sequence", 0, 0), cand("split", 36, 12)
@@ -328,8 +340,8 @@ func TestConfinedAlone(t *testing.T) {
 			if p, err := m.Price(d, sequence); err != nil || p.Ns != 20000 {
 				t.Errorf("sequence: %v, %v; want 20000 ns", p, err)
 			}
-			if _, err := m.Predict(d, split); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), "fma moves no DRAM bytes in overlap \"split\"; dram_bytes_per_ns_pair:12+36 records two DRAM-bound launches, and no record holds compute beside DRAM traffic") {
-				t.Errorf("FLOPs beside a copy: %v, want ErrUnknown: no record of compute beside DRAM traffic", err)
+			if _, err := m.Predict(d, split); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), "dram_of_alone_beside_fma:12+36 of NVIDIA GB10 is not recorded") {
+				t.Errorf("FLOPs beside a copy: %v, want ErrUnknown naming dram_of_alone_beside_fma:12+36", err)
 			}
 
 			// No record for the copy's share: declined by name, with

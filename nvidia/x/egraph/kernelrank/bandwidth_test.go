@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -16,8 +17,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
 
-// gb10Bandwidth lists the DRAM bandwidth facts the GB10 record holds:
-// the arms of the bwprobe owned-slice record that a launch confined to a
+// gb10Bandwidth lists the DRAM bandwidth facts the GB10 record holds
+// from the bwprobe owned-slice record: the arms that a copy confined to a
 // green context, or a pair of them, is priced by.
 var gb10Bandwidth = []string{
 	kernelrank.FactDRAMAlone + "8",
@@ -29,6 +30,44 @@ var gb10Bandwidth = []string{
 	kernelrank.FactDRAMPair + "24+24",
 }
 
+// gb10Mix lists the facts the GB10 record holds from the bwprobe mix
+// record, testdata/gb10-mix.json: a copy alone on 32 and 40 SMs, a
+// read-only stream alone, and the share of its alone rate each side of a
+// copy beside a chain of dependent FMAs kept, in both orders. The mix
+// record's absolute FMA rates and its absolute rates beside FMAs are not
+// facts here: its chain runs in other blocks than the two-stage compute
+// stage, and the run reads 1 to 2.4% below the owned-slice one.
+var gb10Mix = []string{
+	kernelrank.FactDRAMAlone + "32",
+	kernelrank.FactDRAMAlone + "40",
+	kernelrank.FactDRAMReadAlone + "8",
+	kernelrank.FactDRAMReadAlone + "16",
+	kernelrank.FactDRAMReadAlone + "24",
+	kernelrank.FactDRAMReadAlone + "32",
+	kernelrank.FactDRAMReadAlone + "40",
+	kernelrank.FactDRAMReadAlone + "48",
+	kernelrank.FactDRAMBesideFMA + "8+40",
+	kernelrank.FactDRAMBesideFMA + "16+32",
+	kernelrank.FactDRAMBesideFMA + "24+24:dram-first",
+	kernelrank.FactDRAMBesideFMA + "24+24:fma-first",
+	kernelrank.FactDRAMBesideFMA + "32+16",
+	kernelrank.FactDRAMBesideFMA + "40+8",
+	kernelrank.FactFMABesideDRAM + "8+40",
+	kernelrank.FactFMABesideDRAM + "16+32",
+	kernelrank.FactFMABesideDRAM + "24+24:dram-first",
+	kernelrank.FactFMABesideDRAM + "24+24:fma-first",
+	kernelrank.FactFMABesideDRAM + "32+16",
+	kernelrank.FactFMABesideDRAM + "40+8",
+}
+
+// The mix record's digest, the same bytes as
+// nvidia/x/cudaprobe/bwprobe/testdata/gb10-mix.json at b187fd91c, and
+// that of the raw samples it was computed from.
+const (
+	mixRecordSHA256 = "5479bf6cc2dd901fb959fa8c1f0d74753ff6991aaa23a5f64be8d9b4bfcf6f55"
+	mixRawSHA256    = "1a920c025c86b2ec5b10233ad47df81c020aa30fb859cafea0569add66aa7f3e"
+)
+
 // bwRecordSHA256 is the digest of the record the facts were read from,
 // nvidia/x/cudaprobe/bwprobe/testdata/gb10-owned.json at 2d7db66a0.
 const bwRecordSHA256 = "a5cac3785e52adc782205bf19ffd1438a57ef6b4421a096a1e0f2d1ef03dc1d0"
@@ -38,22 +77,27 @@ const bwRecordSHA256 = "a5cac3785e52adc782205bf19ffd1438a57ef6b4421a096a1e0f2d1e
 var bwRecord = flag.String("kernelrank.bwrecord", "", "bwprobe owned-slice record, to recompute the GB10 bandwidth facts")
 
 // TestBandwidthFacts checks that the GB10 holds the bandwidth facts of
-// the owned-slice record and no others, each measured and citing its raw
-// samples.
+// the owned-slice and mix records and no others, each measured and
+// citing its record's raw samples.
 func TestBandwidthFacts(t *testing.T) {
 	var names []string
 	for k, f := range gb10Device(t).Facts {
-		if !strings.HasPrefix(k, kernelrank.FactDRAMPair) && !strings.HasPrefix(k, kernelrank.FactDRAMAlone) {
+		if !bandwidthFact(k) {
 			continue
 		}
 		names = append(names, k)
-		if f.Basis != kernelrank.Measured || !strings.Contains(f.Source, "bwprobe at 20a235b49") || !strings.Contains(f.Source, "gb10-owned.json at 2d7db66a0") ||
-			f.SourceSHA256 != "cded67cfeb62c1231cb268189896714c2124e4bdd940617e570905583e3e22bc" {
+		switch {
+		case slices.Contains(gb10Mix, k):
+			if f.Basis != kernelrank.Measured || !strings.Contains(f.Source, "bwprobe at f688564f1") || !strings.Contains(f.Source, "gb10-mix.json at b187fd91c") || f.SourceSHA256 != mixRawSHA256 {
+				t.Errorf("%s: %+v does not cite the mix record's raw samples", k, f)
+			}
+		case f.Basis != kernelrank.Measured || !strings.Contains(f.Source, "bwprobe at 20a235b49") || !strings.Contains(f.Source, "gb10-owned.json at 2d7db66a0") ||
+			f.SourceSHA256 != "cded67cfeb62c1231cb268189896714c2124e4bdd940617e570905583e3e22bc":
 			t.Errorf("%s: %+v does not cite the owned-slice record's raw samples", k, f)
 		}
 	}
 	slices.Sort(names)
-	want := slices.Sorted(slices.Values(gb10Bandwidth))
+	want := slices.Sorted(slices.Values(slices.Concat(gb10Bandwidth, gb10Mix)))
 	if !slices.Equal(names, want) {
 		t.Errorf("GB10 bandwidth facts %q, want %q", names, want)
 	}
@@ -121,6 +165,90 @@ func TestBandwidthFactsRecord(t *testing.T) {
 	}
 }
 
+// TestMixFacts recomputes every GB10 fact of the mix record from its copy
+// in testdata, after checking the copy's digest. A pair arm's first side
+// took the device's first SMs, as the record's sms_seen shows.
+func TestMixFacts(t *testing.T) {
+	b, err := os.ReadFile("testdata/gb10-mix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != mixRecordSHA256 {
+		t.Fatalf("record sha256 %x, want %s", sum, mixRecordSHA256)
+	}
+	type spread struct{ Median float64 }
+	var r struct {
+		Rows []struct {
+			Arm   string
+			Parts []struct {
+				Work    string
+				SMs     int
+				Rate    spread
+				OfAlone spread `json:"of_alone"`
+				SMsSeen []int  `json:"sms_seen"`
+			}
+		}
+		Provenance struct {
+			Raw       string
+			RawSHA256 string `json:"raw_sha256"`
+		}
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	want := make(map[string]float64)
+	for _, row := range r.Rows {
+		if k, ok := strings.CutPrefix(row.Arm, "alone/20ms/stream"); ok {
+			want[kernelrank.FactDRAMReadAlone+k] = row.Parts[0].Rate.Median / 1e9
+		}
+		if k, ok := strings.CutPrefix(row.Arm, "alone/20ms/owned"); ok && (k == "32" || k == "40") {
+			want[kernelrank.FactDRAMAlone+k] = row.Parts[0].Rate.Median / 1e9
+		}
+		if !strings.HasPrefix(row.Arm, "pair/20ms/") {
+			continue
+		}
+		if len(row.Parts) != 2 || row.Parts[0].SMsSeen[0] != 0 || row.Parts[1].SMsSeen[0] != row.Parts[0].SMs {
+			t.Fatalf("%s: sides do not take the first SMs and the rest in order", row.Arm)
+		}
+		first := row.Parts[0].Work
+		for i, p := range row.Parts {
+			key := fmt.Sprintf("%d+%d", p.SMs, row.Parts[1-i].SMs)
+			if p.SMs == row.Parts[1-i].SMs {
+				key += map[string]string{"owned": ":dram-first", "dep": ":fma-first"}[first]
+			}
+			switch p.Work {
+			case "owned":
+				want[kernelrank.FactDRAMBesideFMA+key] = p.OfAlone.Median
+			case "dep":
+				want[kernelrank.FactFMABesideDRAM+key] = p.OfAlone.Median
+			default:
+				t.Fatalf("%s: side of work %q", row.Arm, p.Work)
+			}
+		}
+	}
+	got := slices.Sorted(maps.Keys(want))
+	if !slices.Equal(got, slices.Sorted(slices.Values(gb10Mix))) {
+		t.Errorf("record gives %q", got)
+	}
+	if r.Provenance.RawSHA256 != mixRawSHA256 {
+		t.Errorf("record's raw samples %s, want %s", r.Provenance.RawSHA256, mixRawSHA256)
+	}
+	facts := gb10Device(t).Facts
+	for name, v := range want {
+		f := facts[name]
+		tol := 0.005 // rates, to the hundredth
+		if strings.HasPrefix(name, kernelrank.FactDRAMBesideFMA) || strings.HasPrefix(name, kernelrank.FactFMABesideDRAM) {
+			tol = 5e-5 // shares, to the ten-thousandth
+		}
+		if math.Abs(f.Value-v) > tol {
+			t.Errorf("%s = %g, record gives %.5f", name, f.Value, v)
+		}
+		if f.SourceSHA256 != r.Provenance.RawSHA256 || !strings.Contains(f.Source, r.Provenance.Raw) {
+			t.Errorf("%s cites %s %s, record's raw samples are %s %s", name, f.Source, f.SourceSHA256, r.Provenance.Raw, r.Provenance.RawSHA256)
+		}
+	}
+}
+
 // copies returns a decision on the GB10's own record, a model that
 // admits only device records, and a function building a candidate of
 // one copy per entry of sms, each reading and writing 5e8 bytes once,
@@ -175,11 +303,13 @@ func TestBandwidthSplit(t *testing.T) {
 }
 
 // TestBandwidthWithdrawn checks that what the withdrawn record measured
-// and the owned-slice record did not is declined, each by the name of
-// the record it lacks: one copy alone on 32 or 40 SMs, copies limited by
-// their grid rather than a green context, the splits that need those
-// counts, an L2-resident copy or FLOPs beside a DRAM copy, and three or
-// more copies at once.
+// and the owned-slice and mix records did not is declined, each by the
+// name of the record it lacks: copies limited by their grid rather than
+// a green context, a split with no pair record, an L2-resident copy or
+// FLOPs on a split with no record beside a DRAM copy, and three or more
+// copies at once. The splits 8+40 and 16+32 are declined too: their pair
+// and smaller side are of the owned-slice run and their larger side of
+// the mix run, which read 1 to 2.4% apart, more than a pair effect.
 func TestBandwidthWithdrawn(t *testing.T) {
 	d, m, cand := copies(t)
 	thin := func(blocks uint32) func(*kernelrank.Candidate) {
@@ -199,17 +329,15 @@ func TestBandwidthWithdrawn(t *testing.T) {
 		edit    func(*kernelrank.Candidate)
 		reason  string
 	}{
-		{"alone on 32", "", []int{32}, nil, "copy0 is confined to 32 SMs, and dram_bytes_per_ns_alone:32 of NVIDIA GB10 is not recorded"},
-		{"alone on 40", "", []int{40}, nil, "copy0 is confined to 40 SMs, and dram_bytes_per_ns_alone:40 of NVIDIA GB10 is not recorded"},
 		// The grid arms ran a copy on all SMs with too few blocks to
 		// reach more than 1, 2 or 4 of them.
 		{"grid on 4", "", []int{4}, nil, "dram_bytes_per_ns_alone:4 of NVIDIA GB10 is not recorded"},
 		{"grid of 4 blocks", "", []int{8}, thin(4), "4 blocks on 8 SMs; dram_bytes_per_ns_alone:8 is for a launch that reaches all of them"},
-		{"split 16+32", "split", []int{16, 32}, nil, "copy1 is confined to 32 SMs, and dram_bytes_per_ns_alone:32 of NVIDIA GB10 is not recorded"},
-		{"split 8+40", "split", []int{8, 40}, nil, "copy1 is confined to 40 SMs, and dram_bytes_per_ns_alone:40 of NVIDIA GB10 is not recorded"},
-		{"split 8+32", "split", []int{8, 32}, nil, "dram_bytes_per_ns_pair:8+32 of NVIDIA GB10 is not recorded"},
+		{"split 16+32", "split", []int{16, 32}, nil, "dram_bytes_per_ns_alone:16 and dram_bytes_per_ns_alone:32 of NVIDIA GB10 come from different runs (cded67cf and 1a920c02)"},
+		{"split 8+40", "split", []int{8, 40}, nil, "dram_bytes_per_ns_alone:8 and dram_bytes_per_ns_alone:40 of NVIDIA GB10 come from different runs (cded67cf and 1a920c02)"},
+		{"split 8+16", "split", []int{8, 16}, nil, "dram_bytes_per_ns_pair:8+16 of NVIDIA GB10 is not recorded"},
 		{"L2 copy beside DRAM", "split", []int{24, 24}, cached, "no record holds L2 traffic beside DRAM traffic"},
-		{"FLOPs beside DRAM", "split", []int{24, 24}, fma, "no record holds compute beside DRAM traffic"},
+		{"FLOPs beside DRAM on 8+16", "split", []int{8, 16}, fma, "dram_of_alone_beside_fma:8+16 of NVIDIA GB10 is not recorded"},
 		{"three streams", "split", []int{16, 16, 16}, nil, "3 launches overlap in \"split\", and a device records DRAM bandwidth only for pairs"},
 		{"six streams", "split", []int{8, 8, 8, 8, 8, 8}, nil, "6 launches overlap in \"split\", and a device records DRAM bandwidth only for pairs"},
 	}
@@ -226,9 +354,37 @@ func TestBandwidthWithdrawn(t *testing.T) {
 	}
 	// The counts the record holds are priced, alone and in the pairs
 	// whose sides it holds.
-	for _, sms := range [][]int{{8}, {16}, {24}, {48}} {
+	for _, sms := range [][]int{{8}, {16}, {24}, {32}, {40}, {48}} {
 		if _, err := m.Predict(d, cand("", sms...)); err != nil {
 			t.Errorf("copy alone on %v: %v", sms, err)
+		}
+	}
+}
+
+// TestBandwidthBesideFMA prices a copy on 24 SMs beside FMAs on the
+// other 24 on the GB10's record. The copy takes 1e9 bytes over
+// dram_bytes_per_ns_alone:24 alone; beside the FMAs it keeps the share
+// of that rate the mix record holds for its order on the device. The
+// FMAs, 1e7 of them at an invented rate, are the faster side.
+func TestBandwidthBesideFMA(t *testing.T) {
+	d, m, cand := copies(t)
+	m.Scalar = kernelrank.Rate{NsPerUnit: 0.001, Basis: kernelrank.CorpusFit, Note: "invented"}
+	for _, tt := range []struct {
+		fma   int     // the launch that does FMAs
+		share float64 // the copy's, beside them
+	}{
+		{1, 0.9920}, // dram_of_alone_beside_fma:24+24:dram-first
+		{0, 0.9896}, // dram_of_alone_beside_fma:24+24:fma-first
+	} {
+		c := cand("split", 24, 24)
+		*c.Launches[tt.fma].Work = kernelrank.Work{ScalarFLOPs: 1e7, Derivation: "invented"}
+		p, err := m.Price(d, c)
+		if err != nil {
+			t.Errorf("FMAs on launch %d: %v", tt.fma, err)
+			continue
+		}
+		if want := 1e9 / 222.78 / tt.share; math.Abs(p.Ns-want) > 1e-6*want {
+			t.Errorf("FMAs on launch %d: %v, want %g ns", tt.fma, p, want)
 		}
 	}
 }

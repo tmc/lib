@@ -170,6 +170,8 @@ type Staging struct {
 type Segment struct {
 	// Pool identifies the segment's pool of SMs. Segments with one
 	// Pool share it, as the first and last segments of a pipeline may.
+	// Pools take the device's SMs in the order of their numbers, the
+	// lowest the first SMs.
 	Pool int `json:"pool"`
 
 	// Launches are indices into the candidate's launches, in the order
@@ -247,8 +249,9 @@ type Launch struct {
 	// Overlap names a group of launches that run at the same time, each
 	// on its own SMs: a launch on one stage's pool beside a launch on
 	// another's. Every launch of a group states its SMs, the groups'
-	// SMs are disjoint, and all run the same Count. Empty means the
-	// launch runs alone.
+	// SMs are disjoint, and all run the same Count. The group's launches
+	// take the device's SMs in their order in the candidate, the first
+	// launch the first SMs. Empty means the launch runs alone.
 	Overlap string `json:"overlap,omitempty"`
 }
 
@@ -548,8 +551,15 @@ func (d Decision) Validate() error {
 		if split, ok := pairSplit(name); ok && (split[0] == 0 || f.Value <= 0) {
 			return fail("device fact %q: %g bytes per ns; the name needs two positive SM counts, smaller first, and the value must be positive", name, f.Value)
 		}
-		if k, ok := aloneSMs(name); ok && (k == 0 || f.Value <= 0) {
-			return fail("device fact %q: %g bytes per ns; the name needs a positive SM count, and the value must be positive", name, f.Value)
+		for _, prefix := range []string{FactDRAMAlone, FactDRAMReadAlone} {
+			if k, ok := aloneSMs(name, prefix); ok && (k == 0 || f.Value <= 0) {
+				return fail("device fact %q: %g bytes per ns; the name needs a positive SM count, and the value must be positive", name, f.Value)
+			}
+		}
+		for _, prefix := range []string{FactDRAMBesideFMA, FactFMABesideDRAM} {
+			if key, ok := besideSplit(name, prefix); ok && (key == "" || f.Value <= 0) {
+				return fail("device fact %q: %g of alone; the name needs two positive SM counts, an equal pair followed by :dram-first or :fma-first, and the value must be positive", name, f.Value)
+			}
 		}
 	}
 	switch d.Provenance.Custody {
