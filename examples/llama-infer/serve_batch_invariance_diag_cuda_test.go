@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,7 +100,7 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCompileEngine: %v", err)
 	}
-	const slots = 16
+	const slots = 24
 	mgr, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{
 		"serve.slots": slots, "serve.max_active": slots, "serve.prefix_cache": false,
 	}})
@@ -163,7 +164,12 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 		}
 		return r
 	}
-	for slot := 0; slot < 8; slot++ {
+	// Slots 0..7 hold the fixed arms' prompts and 13..18 the offset arms';
+	// dummy rows use 9..12 and 19..23 and so never touch a prompt's history.
+	for slot := 0; slot < 19; slot++ {
+		if slot >= 8 && slot < 13 {
+			continue
+		}
 		for lo := 0; lo < 160; lo += 40 {
 			if _, err := s.run(context.Background(), prompt(slot, lo, lo+40), nil); err != nil {
 				t.Fatalf("history slot %d: %v", slot, err)
@@ -188,7 +194,7 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 		off    int // row index of the first prompt row
 		p0, p1 int // prompt positions [p0, p1)
 	}
-	out175 := func(a arm) []int { return []int{a.off + 175 - a.p0} }
+	outRow := func(a arm) []int { return []int{a.off + 167 - a.p0} }
 	type opRec struct {
 		key, name string
 		layer     int
@@ -196,12 +202,18 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 		k, v      []uint16            // A's layer K/V for positions 160..191 after rope-store
 	}
 
+	type posRows struct {
+		p0, n, off int
+		d          rowsData
+	}
+	qkv0 := map[string]posRows{} // forced layer-0 qkv output by arm, from position p0
+
 	// runArm runs a's step op by op. With ref nil it records A. Otherwise it
 	// compares each op's output with ref's and, if forced, first overwrites
 	// every input with ref's values from before the op.
 	runArm := func(a arm, ref []opRec, forced bool) ([]opRec, []string) {
 		t.Helper()
-		sh, err := s.layout(a.rows, out175(a))
+		sh, err := s.layout(a.rows, outRow(a))
 		if err != nil {
 			t.Fatalf("%s layout: %v", a.name, err)
 		}
@@ -309,6 +321,18 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 					want = r.out[bn].sub(a.p0-160, n, bufs[bn].stride)
 				}
 				d := got.maxDiff(want)
+				if forced && op.name == "qkv" && layer == 0 {
+					st := bufs["qkv"].stride
+					qkv0[a.name] = posRows{p0: a.p0, n: n, off: a.off, d: got}
+					var pos, mod8 []int
+					for r := 0; r < n; r++ {
+						if got.sub(r, 1, st).maxDiff(want.sub(r, 1, st)) != 0 {
+							pos = append(pos, a.p0+r)
+							mod8 = append(mod8, (a.off+r)%8)
+						}
+					}
+					t.Logf("ROWS %s offset=%d forced L00 qkv: %d of %d rows differ from A; positions %v; step row mod 8 %v", a.name, a.off, len(pos), n, pos, mod8)
+				}
 				if op.name == "rope-store" {
 					d = max(d,
 						rowsData{h: gk}.maxDiff(rowsData{h: r.k[(a.p0-160)*kvDim : (a.p1-160)*kvDim]}),
@@ -351,7 +375,7 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 	A := arm{name: "A", slot: 1, rows: prompt(1, 160, 192), off: 0, p0: 160, p1: 192}
 	ref, _ := runArm(A, nil, false)
 	// Tie: the same step through step.run on slot 2.
-	if _, err := s.run(context.Background(), prompt(2, 160, 192), out175(A)); err != nil {
+	if _, err := s.run(context.Background(), prompt(2, 160, 192), outRow(A)); err != nil {
 		t.Fatal(err)
 	}
 	tie := make([]float32, vocab)
@@ -366,6 +390,23 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 		{name: "E", slot: 5, rows: append(dummies(10, 8), prompt(5, 160, 184)...), off: 8, p0: 160, p1: 184},
 		{name: "I", slot: 6, rows: append(prompt(6, 160, 192), dummies(11, 16)...), off: 0, p0: 160, p1: 192},
 		{name: "G", slot: 7, rows: append(dummies(12, 1), prompt(7, 160, 192)...), off: 1, p0: 160, p1: 192},
+	}
+	// LLAMA_BATCH_DIAG_OFFSETS adds arms O<k>: k dummy rows, then 32-k
+	// prompt rows from position 160, so M stays 32.
+	if v := os.Getenv("LLAMA_BATCH_DIAG_OFFSETS"); v != "" {
+		offsets := strings.Split(v, ",")
+		if len(offsets) > 5 {
+			t.Fatalf("at most 5 offsets, got %d", len(offsets))
+		}
+		for i, f := range offsets {
+			var k int
+			if _, err := fmt.Sscan(f, &k); err != nil || k < 1 || k > 31 {
+				t.Fatalf("bad offset %q", f)
+			}
+			slot := 13 + i
+			arms = append(arms, arm{name: fmt.Sprintf("O%d", k), slot: slot,
+				rows: append(dummies(19+i, k), prompt(slot, 160, 192-k)...), off: k, p0: 160, p1: 192 - k})
+		}
 	}
 	for _, a := range arms {
 		for _, forced := range []bool{false, true} {
@@ -403,6 +444,32 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 					t.Logf("OP %s %s %s", a.name, mode, line)
 				}
 			}
+		}
+	}
+	// Pairwise forced layer-0 qkv between arms, over their common positions.
+	var names []string
+	for nm := range qkv0 {
+		names = append(names, nm)
+	}
+	slices.Sort(names)
+	for i, x := range names {
+		for _, y := range names[i+1:] {
+			a, b := qkv0[x], qkv0[y]
+			n := min(a.n, b.n)
+			st := bufs["qkv"].stride
+			// The group model: rows differ iff the arms put the position in
+			// different 8-row groups of the step.
+			var diff, model []int
+			for r := 0; r < n; r++ {
+				if a.d.sub(r, 1, st).maxDiff(b.d.sub(r, 1, st)) != 0 {
+					diff = append(diff, 160+r)
+				}
+				if (a.off+r)/8 != (b.off+r)/8 {
+					model = append(model, 160+r)
+				}
+			}
+			t.Logf("PAIR %s(off %d) vs %s(off %d) forced L00 qkv positions 160..%d: maxDiff=%g differ=%v groupModel=%v match=%v", x, a.off, y, b.off, 160+n-1,
+				a.d.sub(0, n, st).maxDiff(b.d.sub(0, n, st)), diff, model, slices.Equal(diff, model))
 		}
 	}
 }
