@@ -24,6 +24,7 @@ type probeVM struct {
 	selectedCookies          map[uint64]uint64
 	selectedPointers         map[uint64]uint64
 	pidtgid                  uint64
+	cpu                      uint64
 	helpers                  []int32
 	mapPointers              map[uint64]struct {
 		fd  uint64
@@ -228,6 +229,8 @@ func (v *probeVM) run(code []byte) Event {
 				}
 			case 5:
 				result = 100
+			case 8:
+				result = v.cpu
 			case 35:
 				result = 0x4000
 			case 14:
@@ -683,6 +686,44 @@ func TestProgramSelectedBeforeObservation(t *testing.T) {
 					}
 				} else if len(v.record) != 0 || v.userReads != 0 || v.registerReads != 0 {
 					t.Fatalf("unselected task was observed: record%d user%d regs%d", len(v.record), v.userReads, v.registerReads)
+				}
+			})
+		}
+	}
+}
+
+func TestProgramCPUFilter(t *testing.T) {
+	tests := []struct {
+		name   string
+		filter bool
+		cpu    uint64
+		want   bool
+	}{
+		{"unfiltered", false, 4, true},
+		{"own CPU", true, 3, true},
+		{"other CPU", true, 4, false},
+		{"CPU zero is not unfiltered", true, 0, false},
+	}
+	for name, abi := range testABIs() {
+		for _, tt := range tests {
+			t.Run(name+"/"+tt.name, func(t *testing.T) {
+				v := newProbeVM(t)
+				v.allowNoRecord = true
+				v.cpu = tt.cpu
+				var args [11]uint64
+				v.registers(abi, args, 0)
+				e := v.run(testProgram(Config{Tag: 9, cpuFilter: tt.filter, cpu: 3}, abi))
+				if got := len(v.record) != 0; got != tt.want {
+					t.Fatalf("recorded %v, want %v (helpers %v)", got, tt.want, v.helpers)
+				}
+				if tt.want {
+					if e.Tag != 9 {
+						t.Fatalf("event %+v", e)
+					}
+					return
+				}
+				if len(v.helpers) != 1 || v.helpers[0] != 8 || v.userReads != 0 || v.registerReads != 0 {
+					t.Fatalf("other CPU observed: helpers %v user%d regs%d", v.helpers, v.userReads, v.registerReads)
 				}
 			})
 		}

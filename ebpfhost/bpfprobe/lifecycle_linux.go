@@ -46,7 +46,7 @@ func (b *linuxSystemBackend) attachLifecycle(tag uint64, exit bool, cpu int) (_ 
 	if err != nil {
 		return nil, err
 	}
-	c := Config{Tag: tag, ProcessGeneration: true, lifecycle: true, lifecycleExit: exit, selectedProcesses: true, selectionFD: int(b.selectionFile.Fd()), generationOffset: b.probe.TaskStartOffset, execOffset: b.probe.TaskExecOffset, execSize: b.probe.TaskExecSize, processLeaderOffset: b.probe.TaskGroupLeaderOffset, signalOffset: b.probe.TaskSignalOffset, signalLiveOffset: b.probe.SignalLiveOffset}
+	c := Config{Tag: tag, ProcessGeneration: true, lifecycle: true, lifecycleExit: exit, selectedProcesses: true, selectionFD: int(b.selectionFile.Fd()), generationOffset: b.probe.TaskStartOffset, execOffset: b.probe.TaskExecOffset, execSize: b.probe.TaskExecSize, processLeaderOffset: b.probe.TaskGroupLeaderOffset, signalOffset: b.probe.TaskSignalOffset, signalLiveOffset: b.probe.SignalLiveOffset, cpuFilter: true, cpu: uint32(cpu)}
 	p := &Probe{}
 	defer func() {
 		if err != nil {

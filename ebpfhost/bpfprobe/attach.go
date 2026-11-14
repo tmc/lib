@@ -31,6 +31,11 @@ type Config struct {
 	signalOffset, signalLiveOffset uint32
 	selectedProcesses              bool
 	selectionFD                    int
+	// cpuFilter makes the program return before any observation unless it
+	// runs on cpu. Every per-CPU perf event on a uprobe or tracepoint runs its
+	// program on each hit, whichever CPU the event was opened for.
+	cpuFilter bool
+	cpu       uint32
 	// UserStack captures up to eight user instruction addresses in a bounded
 	// 1024-entry stack map. Symbols and Go goroutine identities are not inferred.
 	UserStack bool

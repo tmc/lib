@@ -111,6 +111,13 @@ func validateSystemConfig(c SystemConfig) (SystemConfig, error) {
 // AttachSystemGroup creates an empty owner on Linux amd64 or arm64. Kernel
 // privileges and readable BTF are required. Unlike Attach, Add requires PID=0
 // and opens perf events with pid=-1 on each explicitly configured CPU.
+//
+// The kernel runs every such event's program on each hit, whatever CPU the
+// event was opened for, so each program first compares
+// bpf_get_smp_processor_id with its own CPU and returns on a mismatch. Each
+// hit is then recorded once, by the event for the CPU it ran on. Upstream
+// Linux 6.6 and later could instead attach one uprobe_multi link per image;
+// the per-CPU form is kept because it works on older kernels.
 func AttachSystemGroup(config SystemConfig) (*SystemGroup, error) {
 	return attachSystemGroup(config, newSystemBackend)
 }

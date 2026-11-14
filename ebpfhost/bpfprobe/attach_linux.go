@@ -277,6 +277,9 @@ func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD in
 }
 
 func attachAt(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD, pid, cpu int) (err error) {
+	if cpu >= 0 {
+		c.cpuFilter, c.cpu = true, uint32(cpu)
+	}
 	p.program, _, err = bpfload.Load(bpfload.ProgramSpec{Type: 2, Instructions: programConfig(c, ringFD, countFD, outputFD, depthFD, stackFD)})
 	if err != nil {
 		return err

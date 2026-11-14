@@ -93,6 +93,10 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	}
 	emit(0xb7, 9, 0, 0, 0) // output acquisition flags survive helper calls
 	emit(0xbf, 6, 1, 0, 0) // preserve pt_regs
+	if c.cpuFilter {
+		emit(0x85, 0, 0, 0, 8) // bpf_get_smp_processor_id
+		jump(0x55, 0, 0, int32(c.cpu), "exit")
+	}
 	if c.selectedProcesses {
 		// Preserve the verifier's task_struct pointer type. probe_read_kernel
 		// would turn group_leader into an untyped scalar and cannot be used here.
