@@ -1,12 +1,12 @@
 package cudamega
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
@@ -28,19 +28,28 @@ const epochLogWords = 32
 // epochEmuHooks as the CTA runs it; the 2 ms only adds a second witness.
 //
 // and, if leave is set, raises the leave bit and logs the wait for both
-// CTAs to leave. Every wait is bounded; a failed one sets the abort word
-// so that no CTA is left waiting.
+// CTAs to leave. Every wait is bounded, the waits for progress by time; a
+// failed one sets the abort word so that no CTA is left waiting, and ends
+// the pauses.
 //
 // bg_acked runs the role in every CTA, with ack word acks[blockIdx.x].
 const bgEpochKernels = `
-__device__ unsigned int bg_wait_progress(const unsigned int* progress, unsigned int n) {
-    unsigned int p = 0u;
-    for (unsigned long long spin = 0ull; spin < (1ull << 22); ++spin) {
-        p = cudamega_load_acquire_yield(progress);
-        if (p >= n) break;
+// bg_wait_progress waits up to 30 s for progress to reach n and returns
+// it. If acks is not null, it also stops once both role CTAs have left,
+// their acks holding the leave bit, since no block can follow. The bound
+// is time, not polls: a poll on the host emulator yields its thread, which
+// a loaded host can stretch to a millisecond.
+__device__ unsigned int bg_wait_progress(const unsigned int* progress, unsigned int n, const unsigned int* acks) {
+    const unsigned long long until = cudamega_now_ns() + 30000000000ull;
+    for (;;) {
+        // Read the acks first: a CTA counts its last block before it
+        // acknowledges leaving.
+        const bool left = acks != nullptr &&
+            (cudamega_load_acquire_yield(acks + 0) & cudamega_load_acquire_yield(acks + 1) & CUDAMEGA_YIELD_LEAVE) != 0u;
+        const unsigned int p = cudamega_load_acquire_yield(progress);
+        if (p >= n || left || cudamega_now_ns() >= until) return p;
         __nanosleep(100);
     }
-    return p;
 }
 
 __global__ void bg_epoch(const unsigned int* pad, unsigned int* progress, unsigned int* yield, unsigned int* abort,
@@ -50,7 +59,7 @@ __global__ void bg_epoch(const unsigned int* pad, unsigned int* progress, unsign
     if (blockIdx.x == 0u) {
         if (threadIdx.x != 0u) return;
         constexpr unsigned long long SPINS = 1ull << 22;
-        log[0] = bg_wait_progress(progress, 2u);
+        log[0] = bg_wait_progress(progress, 2u, nullptr);
         unsigned int* l = log + 1;
         for (unsigned int k = 0u; k < pauses; ++k, l += 9) {
             const unsigned long long window = 2000000ull;
@@ -66,8 +75,8 @@ __global__ void bg_epoch(const unsigned int* pad, unsigned int* progress, unsign
             l[5] = cudamega_wait_acks(acks, 2u, w, abort, SPINS);
             l[6] = cudamega_load_acquire_yield(acks + 0);
             l[7] = cudamega_load_acquire_yield(acks + 1);
-            l[8] = bg_wait_progress(progress, l[4] + 2u);
-            if (l[0] != 0u || l[5] != 0u) {
+            l[8] = bg_wait_progress(progress, l[4] + 2u, acks);
+            if (l[0] != 0u || l[5] != 0u || l[8] < l[4] + 2u) {
                 atomicExch(abort, 7u);
                 break;
             }
@@ -156,7 +165,8 @@ func runEpochHostEmu(t *testing.T, src string) [3]epochRun {
 	for i := range pad {
 		pad[i] = 0x3f803f80
 	}
-	res, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+	ctx := testdeadline.Context(t)
+	res, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
 		Source: fmt.Sprintf("constexpr unsigned int epochLogWords = %d;\n#define EPOCH_LOG %d\n", epochLogWords, epochLogWords) +
 			epochEmuHooks + src + bgEpochKernels,
 		Launch: launch,
@@ -172,7 +182,7 @@ func runEpochHostEmu(t *testing.T, src string) [3]epochRun {
 		},
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	var runs [3]epochRun
 	progress, yield, abort := leU32(res["progress"]), leU32(res["yield"]), leU32(res["abort"])
