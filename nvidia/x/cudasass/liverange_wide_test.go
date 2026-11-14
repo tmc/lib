@@ -27,9 +27,9 @@ var wideFixtures = []struct {
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
 	// testdata/liverange/convert.cu, recorded by gen.sh with nvdisasm 13.5,
 	// the last with -ftz=true.
-	{"testdata/liverange/convert.sm_90.wide.sass", 688},
-	{"testdata/liverange/convert.sm_121a.wide.sass", 738},
-	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 741},
+	{"testdata/liverange/convert.sm_90.wide.sass", 792},
+	{"testdata/liverange/convert.sm_121a.wide.sass", 1006},
+	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 1009},
 	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
 	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 102},
@@ -101,7 +101,7 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE", "R2P"} {
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE", "R2P", "CGAERRBAR"} {
 		if seen[op] == 0 {
 			t.Errorf("no fixture compares %s", op)
 		}
@@ -275,4 +275,48 @@ func readBeforeDefined(insts []cudasass.Instruction, r cudasass.Register) bool {
 		}
 	}
 	return false
+}
+
+// TestCGAERRBAROrdersMemory checks that CGAERRBAR, which __threadfence
+// lowers to after MEMBAR.SC.GPU and ERRBAR, keeps a fence edge from every
+// load or store before it in its block and to every one after, in
+// convert.cu's fence_probe, so that no reordering moves memory across it.
+func TestCGAERRBAROrdersMemory(t *testing.T) {
+	data, err := os.ReadFile("testdata/liverange/convert.sm_121a.wide.sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := cudasass.ParseString(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, edges := 0, 0
+	for _, b := range cudasass.BasicBlocks(d.Function("fence_probe")) {
+		deps, err := cudasass.Dependencies(b, cudasass.SM121a)
+		if err != nil {
+			continue
+		}
+		for n, inst := range b.Instructions {
+			if inst.Opcode != "CGAERRBAR" {
+				continue
+			}
+			seen++
+			for m, other := range b.Instructions {
+				c, ok := cudasass.Classify(other.Opcode)
+				if m == n || !ok || !(c.Loads || c.Stores) {
+					continue
+				}
+				from, to := min(m, n), max(m, n)
+				if !slices.ContainsFunc(deps, func(e cudasass.Edge) bool {
+					return e.From == from && e.To == to && e.Kind == cudasass.Fence
+				}) {
+					t.Errorf("%#x %s %s: no fence edge with CGAERRBAR at %#x", other.Address, other.Opcode, other.Operands, inst.Address)
+				}
+				edges++
+			}
+		}
+	}
+	if seen == 0 || edges == 0 {
+		t.Errorf("checked %d CGAERRBAR against %d memory instructions, want both nonzero", seen, edges)
+	}
 }

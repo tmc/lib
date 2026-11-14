@@ -463,6 +463,7 @@ var opcodeClasses = map[string]OpcodeClass{
 	"DEPBAR":        {Fence: true},                                      // DEPBAR.LE SB0, 0x0 waits for copy groups; SB0 is a scoreboard, not a register
 	"ENDCOLLECTIVE": {Branch: true},                                     // closes the WARPSYNC.COLLECTIVE region of a divergent vote; control continues after it
 	"R2P":           {predMask: true},                                   // R2P PR, R2, 0x6 writes P1 and P2 from bits 1 and 2 of R2
+	"CGAERRBAR":     {Fence: true},                                      // after MEMBAR.SC.GPU and ERRBAR in __threadfence; names no register
 }
 
 // opcodeModifiers lists, for some opcodes of [opcodeClasses], every
@@ -510,6 +511,7 @@ var opcodeModifiers = map[string]string{
 	"DEPBAR":        "LE",
 	"ENDCOLLECTIVE": "",
 	"R2P":           "",
+	"CGAERRBAR":     "",
 }
 
 // Classify returns the class of an opcode, and false if it is not in the

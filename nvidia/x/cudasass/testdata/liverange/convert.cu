@@ -1,7 +1,8 @@
 // The witness for DefsUses of the conversion, warp-vote and shared-memory
 // opcodes the wait census met in our kernels: F2FP, F2F, F2I, I2F, I2FP,
 // FRND, IABS, FLO, BREV, IDP, VOTE, REDUX, MATCH, ATOMS, LDGSTS, DEPBAR, R2P,
-// and the WARPSYNC.COLLECTIVE and ENDCOLLECTIVE of a vote in divergent code.
+// CGAERRBAR, and the WARPSYNC.COLLECTIVE and ENDCOLLECTIVE of a vote in
+// divergent code.
 // Each kernel keeps its results live across a loop, so that nvdisasm's life
 // ranges show which registers each opcode writes and reads.
 #include <cuda_bf16.h>
@@ -109,4 +110,14 @@ extern "C" __global__ void bits_probe(float *out, const unsigned *in, const floa
 			c += 1.0f;
 	}
 	out[threadIdx.x] = a + b + c;
+}
+
+extern "C" __global__ void fence_probe(unsigned *flag, unsigned *data, int n)
+{
+	for (int i = 0; i < n; i++) {
+		data[threadIdx.x + i * blockDim.x] = i;
+		__threadfence();
+		if (threadIdx.x == 0)
+			atomicAdd(flag, 1u);
+	}
 }
