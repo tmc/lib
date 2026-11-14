@@ -71,27 +71,34 @@ func ClassGroups(groupSMs [][]int, classes [][]int) ([][]int, error) {
 	return sets, nil
 }
 
-// splitGroups splits dev's SMs into up to max groups of g's granule with
-// g's flags, and fails unless each holds a granule. It also returns the
-// device's SM count.
-func splitGroups(dev driver.Device, g Granularity, max int) ([]driver.DevResource, int, error) {
+// splitGroups splits the SMs of parent, such as the device's SM resource, into up to
+// max groups of g's granule with g's flags, and fails unless each holds a
+// granule.
+func splitGroups(parent driver.DevResource, g Granularity, max int) ([]driver.DevResource, error) {
+	groups := make([]driver.DevResource, max)
+	n := uint32(max)
+	if err := driver.DevSmResourceSplitByCount(&groups[0], &n, &parent, nil, splitFlags(g), uint32(g.Granule())); err != nil {
+		return nil, fmt.Errorf("cudagreen: split %d SMs into %d groups of %d: %w", parent.Sm().SmCount, max, g.Granule(), err)
+	}
+	groups = groups[:n]
+	for i := range groups {
+		if c := int(groups[i].Sm().SmCount); c != g.Granule() {
+			return nil, fmt.Errorf("cudagreen: group %d holds %d SMs, want %d", i, c, g.Granule())
+		}
+	}
+	return groups, nil
+}
+
+// deviceGroups splits dev's SMs as [splitGroups] does, into groups of
+// g's granule. It also returns the device's SM count.
+func deviceGroups(dev driver.Device, g Granularity) ([]driver.DevResource, int, error) {
 	root, err := dev.DevResource(driver.DevResourceTypeSm)
 	if err != nil {
 		return nil, 0, fmt.Errorf("cudagreen: device sm resource: %w", err)
 	}
 	total := int(root.Sm().SmCount)
-	groups := make([]driver.DevResource, max)
-	n := uint32(max)
-	if err := driver.DevSmResourceSplitByCount(&groups[0], &n, &root, nil, splitFlags(g), uint32(g.Granule())); err != nil {
-		return nil, 0, fmt.Errorf("cudagreen: split %d SMs into %d groups of %d: %w", total, max, g.Granule(), err)
-	}
-	groups = groups[:n]
-	for i := range groups {
-		if c := int(groups[i].Sm().SmCount); c != g.Granule() {
-			return nil, 0, fmt.Errorf("cudagreen: group %d holds %d SMs, want %d", i, c, g.Granule())
-		}
-	}
-	return groups, total, nil
+	groups, err := splitGroups(root, g, total/g.Granule())
+	return groups, total, err
 }
 
 // OpenGroups creates one green context, with a non-blocking stream, for
@@ -114,11 +121,7 @@ func OpenGroups(dev driver.Device, g Granularity, sets [][]int) (*Partitions, er
 	if err := Supported(); err != nil {
 		return nil, err
 	}
-	total, _, err := DeviceGranularity(dev)
-	if err != nil {
-		return nil, err
-	}
-	groups, total, err := splitGroups(dev, g, total/g.Granule())
+	groups, total, err := deviceGroups(dev, g)
 	if err != nil {
 		return nil, err
 	}
@@ -139,11 +142,7 @@ func OpenGroups(dev driver.Device, g Granularity, sets [][]int) (*Partitions, er
 // SMs [SMProbePTX] ran on in a green context of that group alone, in
 // ascending order. The driver does not report them.
 func GroupSMs(dev driver.Device, g Granularity) ([][]int, error) {
-	total, _, err := DeviceGranularity(dev)
-	if err != nil {
-		return nil, err
-	}
-	groups, _, err := splitGroups(dev, g, total/g.Granule())
+	groups, _, err := deviceGroups(dev, g)
 	if err != nil {
 		return nil, err
 	}

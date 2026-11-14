@@ -286,3 +286,42 @@ func TestNativeOpenDomainsGraph(t *testing.T) {
 		t.Logf("finding, not checked: %v", err)
 	})
 }
+
+// TestNativeDomainGroups records whether the driver splits a locality
+// domain's SMs into groups, as it splits the device's: the nested split
+// that would let [ClassGroups] map classes within a domain. Driver 13050
+// on the GB10 refuses it with CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION,
+// for domain 0 whole and for an 8-SM partition of it, with
+// cuDevSmResourceSplitByCount and cuDevSmResourceSplit alike, and the
+// package documents the fallback. The test fails if the split is accepted
+// or refused for another reason, so that the documentation is revisited.
+// It runs only with CUDA_GREEN_NATIVE=1 and an inherited GPU lock.
+func TestNativeDomainGroups(t *testing.T) {
+	dev, arch, _, g := nativeDevice(t)
+	if err := SupportedDomains(); err != nil {
+		t.Skipf("driver cannot split by locality domain: %v", err)
+	}
+	for _, spec := range []DomainSpec{{Domain: 0}, {Domain: 0, SMs: 8}} {
+		t.Run(fmt.Sprintf("sms=%d", spec.SMs), func(t *testing.T) {
+			total, params, groups, err := splitDomains(dev, []DomainSpec{spec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := domainPlan(total, params, groups); err != nil {
+				t.Fatal(err)
+			}
+			parent := groups[0]
+			n := int(parent.Sm().SmCount)
+			t.Logf("%s domain %d: %d SMs, resource %+v; splitting into groups of %d", arch, spec.Domain, n, parent.Sm(), g.Granule())
+			sub, err := splitGroups(parent, g, n/g.Granule())
+			switch {
+			case err == nil:
+				t.Errorf("driver split domain %d's %d SMs into %d groups of %d; the documented refusal is stale", spec.Domain, n, len(sub), g.Granule())
+			case errors.Is(err, driver.ErrInvalidResourceConfiguration):
+				t.Logf("refused, as documented: %v", err)
+			default:
+				t.Errorf("nested split: %v, want CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION", err)
+			}
+		})
+	}
+}

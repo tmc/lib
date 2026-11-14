@@ -136,27 +136,38 @@ func DomainSMs(dev driver.Device, specs []DomainSpec) ([]int, error) {
 // On a device with one domain, domain 0 is the whole device. The caller
 // must have called [driver.Init].
 func OpenDomains(dev driver.Device, specs []DomainSpec) (*Partitions, error) {
-	params, err := DomainGroupParams(specs)
+	total, params, groups, err := splitDomains(dev, specs)
 	if err != nil {
 		return nil, err
-	}
-	if err := SupportedDomains(); err != nil {
-		return nil, err
-	}
-	root, err := dev.DevResource(driver.DevResourceTypeSm)
-	if err != nil {
-		return nil, fmt.Errorf("cudagreen: device sm resource: %w", err)
-	}
-	total := int(root.Sm().SmCount)
-	groups := make([]driver.DevResource, len(params))
-	if err := driver.DevSmResourceSplit(&groups[0], uint32(len(groups)), &root, nil, 0, &params[0]); err != nil {
-		return nil, fmt.Errorf("cudagreen: split %d SMs by locality domain: %w", total, err)
 	}
 	plan, sets, err := domainPlan(total, params, groups)
 	if err != nil {
 		return nil, err
 	}
 	return newPartitions(dev, plan, groups, sets)
+}
+
+// splitDomains splits dev's SMs into one group per spec with
+// cuDevSmResourceSplit. It also returns the device's SM count and the
+// group parameters, with the counts the driver wrote back.
+func splitDomains(dev driver.Device, specs []DomainSpec) (int, []driver.CuDevSmResourceGroupParams, []driver.DevResource, error) {
+	params, err := DomainGroupParams(specs)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	if err := SupportedDomains(); err != nil {
+		return 0, nil, nil, err
+	}
+	root, err := dev.DevResource(driver.DevResourceTypeSm)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("cudagreen: device sm resource: %w", err)
+	}
+	total := int(root.Sm().SmCount)
+	groups := make([]driver.DevResource, len(params))
+	if err := driver.DevSmResourceSplit(&groups[0], uint32(len(groups)), &root, nil, 0, &params[0]); err != nil {
+		return 0, nil, nil, fmt.Errorf("cudagreen: split %d SMs by locality domain: %w", total, err)
+	}
+	return total, params, groups, nil
 }
 
 // domainPlan returns the plan and group sets for the groups a domain

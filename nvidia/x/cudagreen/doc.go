@@ -115,6 +115,19 @@
 // they are not the instruction-cache classes [ClassGroups] takes, which
 // the caller measures.
 //
+// A domain is therefore not a kind of class. Domains enter where the
+// driver splits the device, when a partition opens; classes enter where
+// measured SM sets are mapped onto groups, and [ClassGroups] stays a
+// function of those sets. The two do not nest: driver 13050 on the GB10
+// refuses to split a group that cuDevSmResourceSplit returned, by count or
+// by group parameters, with CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION. To
+// take one class within one domain, intersect instead: map the classes
+// onto the device's groups with [GroupSMs] and [ClassGroups], keep the
+// groups whose SMs all lie in the SMs a [Partitions.Verify] of an
+// [OpenDomains] partition of the whole domain ran on, and open them with
+// [OpenGroups]. That SM list is an observation, not the driver's choice,
+// so such a partition is local to the domain only as far as Verify shows.
+//
 // Supplemental SMs, those a domain has beyond
 // DevAttrLocalityDomainMultiprocessorCount, are best-effort capacity. A
 // partition opened with [DomainSpec].Supplemental holds them, and a kernel
