@@ -66,6 +66,16 @@
 // of a region within a stated bound, and [Plan.MicrobatchOffsets] gives the
 // rows and argument offsets of one microbatch's launch.
 //
+// [PlanKernel.Launch] gives a step's entry point and launch shape, and
+// [PlanKernel.Work] its work as
+// [github.com/tmc/lib/nvidia/x/egraph/kernelrank] prices it: global loads
+// and stores counted in sectors as the emitted source issues them, the
+// working set, and FP32 operations. Work is derived for skinny gemm and row
+// kernels; other kinds are refused with [ErrNotDescribed]. [Plan.Describe]
+// adds the registers, static shared memory, stack frame and text size
+// that [CubinResources] reads from the cubin the plan was compiled to,
+// giving each step's launch as a kernelrank candidate states it.
+//
 // Higher-level model compilation, qualification, TileIR lowering, and
 // speculative decoding live in sibling packages built on cudalower:
 //
