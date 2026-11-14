@@ -66,7 +66,7 @@ type Facts struct {
 
 // A job is the work of one child process.
 type job struct {
-	Mode     string // "facts", "run", "check" or "owned"
+	Mode     string // "facts", "run", "check", "owned" or "mix"
 	Dir      string
 	Out      string
 	Process  int
@@ -351,6 +351,8 @@ func TestChild(t *testing.T) {
 		runCheck(t, dev, j)
 	case "owned":
 		runOwned(t, dev, j)
+	case "mix":
+		runMix(t, dev, j)
 	default:
 		t.Fatalf("unknown mode %q", j.Mode)
 	}

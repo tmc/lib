@@ -1,0 +1,77 @@
+Preregistration: read-only DRAM streaming, owned copy at 32 and 40 SMs, and DRAM beside dependent FMA (TestMix)
+
+Why. A cost model reproduces cudaplan's measured two-stage pipeline (cudaplan testdata/gb10-twostage.json)
+but lacks three facts: the DRAM rate of its memory stage's access pattern alone, the owned copy alone at
+32 and 40 SMs, and each side's rate when a DRAM launch and a dependent-FMA launch share the device. They
+are measured here apart from the pipeline, so the pipeline record does not price itself. GB10 has no DRAM
+byte counter (owned-prereg.txt), so validity comes from design plus controls, as in gb10-owned.json.
+
+Kernels. mix.cu, a source apart from kernel.cu and owned.cu so the earlier records keep their digests.
+ bw_stream  read only. Matched source: cudaplan twostage_native_test.go, twoMemPTX at 716d01ea6 on
+            work/subgpu-twostage. There each thread issues LOADS=8 independent ld.global.v4.f32 (default
+            cache operator) at a stride of 16*2^21 bytes = 32 MiB, consecutive threads 16 bytes apart, so
+            a warp reads 512 contiguous bytes at each of 8 addresses 32 MiB apart. bw_stream issues the
+            same per lane: 8 ld.global.v4 (default cache operator), 32 MiB apart, a warp 512 contiguous
+            bytes at each; a chunk is 4 KiB read. Not matched: there 256-thread blocks several to an SM
+            each read once and exit; here one block of 1024 threads per SM loops until a deadline.
+            No-repeat argument: block b owns a slice of 8 regions of 32 MiB at b*256 MiB + j*32 MiB, which
+            no other block or launch touches; per round warp w reads column (i+w) mod 65536 (512 bytes) of
+            every region, warps in step behind a barrier, so a block returns to an address only after
+            reading its whole 256 MiB slice, 10.7 L2 sizes (the two-stage step reads 256 MiB once).
+ bw_owned   as committed in owned.cu (gb10-owned.json): copy, slices of 4 L2 sizes of src and of dst.
+ bw_dep     registers only. Matched source: twoCompPTX at the same commit, whose loop is 16 dependent
+            fma.rn.f32 x, x, 0.5, 1.0 then a counter step and branch. bw_dep runs one such chain per lane,
+            16 to a loop step, 64 steps to a chunk (32768 FMAs per warp chunk). Rate unit: FMAs per ns
+            over all lanes. Not matched: block shape, as above.
+ Memory check of bw_dep's loop, fixed now: the parent runs cuobjdump -sass on the run's mix.cubin,
+ keeps the listing (mix.sass), and counts memory instructions (opcodes LD*, ST*, ATOM*, RED*, SU*, TEX*,
+ TLD*, CCTL*) in the shortest backward-branch span of bw_dep that holds an FFMA. Control: the same count
+ over bw_stream's innermost loop that holds an LDG must be nonzero, so the count can fire.
+
+Arms, 12 fresh processes, each arm twice in mirrored order after one untimed run of each, 20 ms window
+unless named; pools are units of 8 SMs; a launch takes the first k units, a pair's second launch the rest:
+ alone/20ms/stream<k>, alone/400ms/stream<k>, once/once/stream<k>   k = 8, 16, 24, 32, 40, 48
+ cached/20ms/stream<k>   k = 8, 16: 64 columns of each region (256 KiB a block, 2 and 4 MiB in all,
+                         under half the 24 MiB L2), stride still 32 MiB. Negative control.
+ alone/20ms/owned<k>     k = 8, 16, 24, 32, 40, 48 (8 and 48 are the anchors; 16, 24 the pair denominators)
+ alone/20ms/dep<k>       k = 8, 16, 24, 32, 40
+ pair/20ms/owned<k>+dep<48-k>, pair/20ms/dep<k>+owned<48-k>   k = 8, 16, 24 (DRAM on the small pool,
+                         and DRAM on the large pool)
+ aa/20ms/stream16, aa/20ms/owned24, aa/20ms/dep24   A/A over the alone arm of the same launch
+Same retry/discard rule as before: a run is retried up to 3 times if a block started late, moved, counted
+nothing, ran outside its pool, or a pair's launches saw two deadlines or shared an SM. SMs seen are recorded
+per launch; other compute processes are recorded before and after. Sized for one lock hold (expected about
+3 minutes); the test stops a minute before the lock's limit.
+
+Rules, decided first (constants in mix.go; JudgeMix applies them; medians over processes unless named):
+ S0 stream instrument: cached/20ms/stream<k> >= 1.5 x once/once/stream<k> at k = 8 and 16. If either
+    fails, no stream value is a fact.
+ S1 per k: alone/400ms within 5% of alone/20ms, and alone/20ms <= 1.10 x once. A k that fails is no fact.
+ fact stream<k> = alone/20ms/stream<k> where S0 and S1(k) hold.
+ S2 shape: most over least of the stream facts <= 1.10 reads "flat", else "not flat" (a fact either way).
+ A1 owned anchors: alone/20ms/owned<k> over gb10-owned.json owned/alone/20ms/<k> within [0.975, 1.025] at
+    k = 8 and 48 (the earlier A/A band was 0.988 to 1.025). If either fails, no owned value of this run
+    is a fact.
+ fact owned<k> = alone/20ms/owned<k> where A1 holds (new facts: 32 and 40).
+ F0 dep instrument: every process's aa/20ms/dep24 over alone/20ms/dep24 within [0.98, 1.02], and the loop
+    check finds 0 memory instructions (with the control nonzero). If either fails, no dep value is a fact.
+ fact dep<k> = alone/20ms/dep<k> where F0 holds.
+ F1 shape: rate per SM at each k within 2% of that at 8 SMs reads "proportional", else "not proportional".
+ P per pair side: no fact if the pair's overlap median is under 0.99, or the side's instrument failed
+    (A1 for owned, F0 for dep). Otherwise, with r the side's per-process ratio to its alone arm at the same
+    SMs and [lo, hi] its work's A/A range (aa/20ms/owned24 or aa/20ms/dep24): "unaffected" if median r in
+    [lo, hi]; "slowed" if max r < lo; "faster" if min r > hi; "unresolved" otherwise.
+
+Predictions, from gb10-owned.json and cudaplan gb10-twostage.json:
+ stream: flat ("flat" by S2), each fact in [200, 245] bytes read per ns. Basis: the two-stage memory stage
+    reads 512 MiB of side input plus about 45 MB of chain and slice traffic per microbatch in 2.45 to
+    2.47 ms at 8 to 48 SMs (217 to 238 bytes per ns), and the owned copy is flat at 220 to 230.
+ owned: 32 and 40 SMs in [219, 225] bytes per ns (between 24 and 48 SMs in gb10-owned.json); A1 holds.
+ dep: proportional to SMs ("proportional" by F1), about 304.5 FMAs per ns per SM (the two-stage compute
+    stage at 8 SMs: 2 x 1474560 x 12288 FMAs in 14.875 ms), within 10%.
+ pairs: every side "unaffected", in both orientations.
+
+Supersession: if A1 holds, alone/20ms/owned32 and owned40 supersede gb10.json alone/green/dram/32 and
+alone/green/dram/40. Nothing else of gb10.json is superseded: its pair/fma+dram arms ran bw_fma (eight
+independent chains) beside bw_copy and stay withdrawn; the pairs here are new facts, not replacements.
+The stream and dep values are new facts with no counterpart in gb10.json.
