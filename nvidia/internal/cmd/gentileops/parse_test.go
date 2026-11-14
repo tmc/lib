@@ -92,3 +92,22 @@ def CudaTile_FToIOp : CudaTileArithOpDef<"ftoi", "13.1", []> {
 		})
 	}
 }
+
+// The predicate of assume is an attribute interface in cuda-tile v13.5.0
+// Ops.td:374, and the writer serializes it before the operand.
+func TestParseAttributeInterface(t *testing.T) {
+	const src = `
+def CudaTile_AssumeOp : CudaTileMiscOpDef<"assume", "13.1", []> {
+  let arguments = (ins CudaTileArg<AnyType, "The value to attach the predicate to.", "13.1">:$value,
+                       CudaTileArg<CudaTile_AssumePredicateAttrInterface, "The predicate to attach to the value.", "13.1">:$predicate);
+}
+`
+	ops, err := parseOps([]byte(src), map[string]uint32{"CudaTile_AssumeOp": 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := ops[0].Args
+	if len(args) != 2 || args[0].Kind != ArgOperand || args[1].Name != "predicate" || args[1].Kind != ArgAttribute {
+		t.Fatalf("arguments = %+v, want an operand and the attribute predicate", args)
+	}
+}

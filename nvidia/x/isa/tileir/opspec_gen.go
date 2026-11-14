@@ -71,8 +71,8 @@ var opSpecs = map[string]opSpec{
 	"cuda_tile.assume": {
 		Opcode: 0x06, Since: BytecodeVersion{Major: 13, Minor: 1},
 		NumResults: 1, VariadicResults: false,
-		Operands: []operandKind{operandPlain, operandPlain}, EncodeOperandCount: false, AttrSegments: false,
-		Attributes: nil,
+		Operands: []operandKind{operandPlain}, EncodeOperandCount: false, AttrSegments: false,
+		Attributes: []attrSpec{{Name: "predicate", Optional: false, Unit: false, Since: BytecodeVersion{Major: 13, Minor: 1}}},
 		Flags:      nil,
 		NumRegions: 0,
 	},

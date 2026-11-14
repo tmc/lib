@@ -390,7 +390,10 @@ func classify(typ string) ArgKind {
 		return ArgVariadicOperand
 	case strings.HasPrefix(typ, "Optional<"):
 		return ArgOptionalOperand
-	case strings.HasSuffix(typ, "Attr"), strings.Contains(typ, "Attr<"):
+	case strings.HasSuffix(typ, "Attr"), strings.HasSuffix(typ, "AttrInterface"), strings.Contains(typ, "Attr<"):
+		// An attribute interface, as assume's predicate is, holds an
+		// attribute that implements it: the writer serializes it
+		// self-contained, before the operands.
 		return ArgAttribute
 	default:
 		return ArgOperand
