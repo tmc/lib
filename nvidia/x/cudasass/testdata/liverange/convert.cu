@@ -1,6 +1,7 @@
 // The witness for DefsUses of the conversion, warp-vote and shared-memory
 // opcodes the wait census met in our kernels: F2FP, F2F, F2I, I2F, I2FP,
-// FRND, IABS, FLO, BREV, IDP, VOTE, REDUX, MATCH, ATOMS, LDGSTS and DEPBAR.
+// FRND, IABS, FLO, BREV, IDP, VOTE, REDUX, MATCH, ATOMS, LDGSTS, DEPBAR, and
+// the WARPSYNC.COLLECTIVE and ENDCOLLECTIVE of a vote in divergent code.
 // Each kernel keeps its results live across a loop, so that nvdisasm's life
 // ranges show which registers each opcode writes and reads.
 #include <cuda_bf16.h>

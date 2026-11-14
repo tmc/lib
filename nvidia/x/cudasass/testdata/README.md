@@ -206,10 +206,11 @@ convert.sm_121a.ftz.wide.sass are convert.cu recorded the same way, the
 last built with -ftz=true. Their kernels hold the opcodes the wait census
 next met outside the covered subset in our kernels: F2FP, F2F, F2I, I2F,
 I2FP, FRND, IABS, FLO, BREV, IDP.4A, VOTE, MATCH, REDUX, ATOMS, LDGSTS,
-LDGDEPBAR and DEPBAR.LE. Each is covered only with the modifiers these
-listings show. HMMA stays outside the subset: covering it would also let
-the reordering model move tensor instructions. They were recorded on the same host as defsuses.cu, with the same
-commands.
+LDGDEPBAR, DEPBAR.LE, and the WARPSYNC.COLLECTIVE and ENDCOLLECTIVE
+around a vote in divergent code. Each is covered only with the modifiers
+these listings show. HMMA stays outside the subset: covering it would also
+let the reordering model move tensor instructions. They were recorded on
+the same host as defsuses.cu, with the same commands.
 
 liverange/batchargmax.sm_121a.wide.sass is BatchArgmax, from
 examples/llama-infer/forward.cu, as NVRTC built it for a Llama-3.2-1B f32

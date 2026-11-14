@@ -1,6 +1,7 @@
 package cudasass_test
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -100,15 +101,14 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 }
 
 // TestClassifyRefusesUnseenModifiers checks that an opcode covered only
-// with listed modifiers is refused with any other: WARPSYNC.COLLECTIVE
-// names a branch target, and the others are forms no witness holds.
+// with listed modifiers is refused with any other, forms no witness holds.
 func TestClassifyRefusesUnseenModifiers(t *testing.T) {
-	for _, op := range []string{"WARPSYNC.COLLECTIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64"} {
+	for _, op := range []string{"WARPSYNC.EXCLUSIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64"} {
 		if _, ok := cudasass.Classify(op); ok {
 			t.Errorf("Classify(%q) = true, want false", op)
 		}
 	}
-	for _, op := range []string{"WARPSYNC.ALL", "LEA.HI.X.SX32", "FSETP.GTU.FTZ.AND", "MUFU.RSQ64H", "BREAK.RELIABLE", "BREAK"} {
+	for _, op := range []string{"WARPSYNC.ALL", "WARPSYNC.COLLECTIVE", "LEA.HI.X.SX32", "FSETP.GTU.FTZ.AND", "MUFU.RSQ64H", "BREAK.RELIABLE", "BREAK"} {
 		if _, ok := cudasass.Classify(op); !ok {
 			t.Errorf("Classify(%q) = false, want true", op)
 		}
@@ -124,4 +124,41 @@ func regSet(rs []cudasass.Register) string {
 	}
 	slices.Sort(s)
 	return strings.Join(slices.Compact(s), " ")
+}
+
+// TestCollectiveRegionEndsBlocks checks that WARPSYNC.COLLECTIVE and
+// ENDCOLLECTIVE, which open and close the region a divergent vote runs in,
+// each end a basic block in convert.cu's listings, so that no reordering
+// moves an instruction into or out of the region.
+func TestCollectiveRegionEndsBlocks(t *testing.T) {
+	seen := map[string]int{}
+	for _, path := range []string{"testdata/liverange/convert.sm_90.wide.sass", "testdata/liverange/convert.sm_121a.wide.sass"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := cudasass.ParseString(string(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fn := range d.Functions {
+			for _, b := range cudasass.BasicBlocks(fn) {
+				for n, inst := range b.Instructions {
+					op := inst.Opcode
+					if op != "WARPSYNC.COLLECTIVE" && op != "ENDCOLLECTIVE" {
+						continue
+					}
+					seen[op]++
+					if n != len(b.Instructions)-1 {
+						t.Errorf("%s %s %#x %s: instruction %d of a %d-instruction block, want the last", path, fn.Name, inst.Address, op, n, len(b.Instructions))
+					}
+				}
+			}
+		}
+	}
+	for _, op := range []string{"WARPSYNC.COLLECTIVE", "ENDCOLLECTIVE"} {
+		if seen[op] == 0 {
+			t.Errorf("no listing holds %s", op)
+		}
+	}
 }

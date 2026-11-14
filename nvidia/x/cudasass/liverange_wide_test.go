@@ -27,9 +27,9 @@ var wideFixtures = []struct {
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
 	// testdata/liverange/convert.cu, recorded by gen.sh with nvdisasm 13.5,
 	// the last with -ftz=true.
-	{"testdata/liverange/convert.sm_90.wide.sass", 642},
-	{"testdata/liverange/convert.sm_121a.wide.sass", 698},
-	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 701},
+	{"testdata/liverange/convert.sm_90.wide.sass", 652},
+	{"testdata/liverange/convert.sm_121a.wide.sass", 700},
+	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 703},
 	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
 	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 102},
@@ -96,7 +96,7 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR"} {
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE"} {
 		if seen[op] == 0 {
 			t.Errorf("no fixture compares %s", op)
 		}
@@ -120,6 +120,7 @@ var wideForms = []struct {
 	{"IMAD.HI.U32 without a carry-out", regexp.MustCompile(`^IMAD\.HI\.U32 R\d+, R\d+, R\d+, R\d+$`)},
 	{"SEL.64", regexp.MustCompile(`^SEL\.64 `)},
 	{"USEL.64", regexp.MustCompile(`^USEL\.64 `)},
+	{"WARPSYNC.COLLECTIVE", regexp.MustCompile(`^WARPSYNC\.COLLECTIVE `)},
 }
 
 type wideKey struct {

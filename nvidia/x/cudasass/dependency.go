@@ -443,65 +443,70 @@ var opcodeClasses = map[string]OpcodeClass{
 	// The opcodes below are covered on the witness of
 	// testdata/liverange/convert.cu's wide life ranges, with the
 	// modifiers [opcodeModifiers] lists.
-	"F2FP":      {Defs: 1},                                          // F2FP.BF16.F32.PACK_AB Rd, Ra, Rb; F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C Rd, Ra, Rb, RZ
-	"F2F":       {Defs: 1, width: convert},                          // F2F.F64.F32 Rd, Ra writes Rd:Rd+1; F2F.F32.F64 Rd, Ra reads Ra:Ra+1
-	"F2I":       {Defs: 1},                                          // F2I.U32.TRUNC.NTZ Rd, Ra
-	"I2F":       {Defs: 1, width: convert},                          // I2F.S16 Rd, Ra; I2F.U64 Rd, Ra reads Ra:Ra+1
-	"I2FP":      {Defs: 1},                                          // I2FP.F32.S32 Rd, Ra
-	"FRND":      {Defs: 1},                                          // FRND.FLOOR Rd, Ra
-	"IABS":      {Defs: 1},                                          // IABS Rd, Ra
-	"FLO":       {Defs: 1},                                          // FLO.U32.SH Rd, Ra
-	"BREV":      {Defs: 1},                                          // BREV Rd, Ra
-	"IDP4A":     {Defs: 1},                                          // IDP.4A.S8.S8 Rd, Ra, Rb, Rc
-	"VOTE":      {Defs: 1},                                          // VOTE.ANY R6, PT, P2 writes R6, and PT is a sink; VOTE.ALL P1, P1 writes P1
-	"MATCH":     {Defs: 1},                                          // MATCH.ANY Rd, Ra
-	"REDUX":     {Defs: 1},                                          // REDUX.SUM.S32 URd, Ra
-	"ATOMS":     {Defs: 1, Loads: true, Stores: true, width: sized}, // ATOMS.MAX RZ, [R9+UR6], R24
-	"LDGSTS":    {Loads: true, Stores: true, width: sized},          // LDGSTS.E.BYPASS.128 [R32], desc[UR10][R6.64] copies global to shared, naming no destination register
-	"LDGDEPBAR": {Fence: true},                                      // commits the LDGSTS before it as one group
-	"DEPBAR":    {Fence: true},                                      // DEPBAR.LE SB0, 0x0 waits for copy groups; SB0 is a scoreboard, not a register
+	"F2FP":          {Defs: 1},                                          // F2FP.BF16.F32.PACK_AB Rd, Ra, Rb; F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C Rd, Ra, Rb, RZ
+	"F2F":           {Defs: 1, width: convert},                          // F2F.F64.F32 Rd, Ra writes Rd:Rd+1; F2F.F32.F64 Rd, Ra reads Ra:Ra+1
+	"F2I":           {Defs: 1},                                          // F2I.U32.TRUNC.NTZ Rd, Ra
+	"I2F":           {Defs: 1, width: convert},                          // I2F.S16 Rd, Ra; I2F.U64 Rd, Ra reads Ra:Ra+1
+	"I2FP":          {Defs: 1},                                          // I2FP.F32.S32 Rd, Ra
+	"FRND":          {Defs: 1},                                          // FRND.FLOOR Rd, Ra
+	"IABS":          {Defs: 1},                                          // IABS Rd, Ra
+	"FLO":           {Defs: 1},                                          // FLO.U32.SH Rd, Ra
+	"BREV":          {Defs: 1},                                          // BREV Rd, Ra
+	"IDP4A":         {Defs: 1},                                          // IDP.4A.S8.S8 Rd, Ra, Rb, Rc
+	"VOTE":          {Defs: 1},                                          // VOTE.ANY R6, PT, P2 writes R6, and PT is a sink; VOTE.ALL P1, P1 writes P1
+	"MATCH":         {Defs: 1},                                          // MATCH.ANY Rd, Ra
+	"REDUX":         {Defs: 1},                                          // REDUX.SUM.S32 URd, Ra
+	"ATOMS":         {Defs: 1, Loads: true, Stores: true, width: sized}, // ATOMS.MAX RZ, [R9+UR6], R24
+	"LDGSTS":        {Loads: true, Stores: true, width: sized},          // LDGSTS.E.BYPASS.128 [R32], desc[UR10][R6.64] copies global to shared, naming no destination register
+	"LDGDEPBAR":     {Fence: true},                                      // commits the LDGSTS before it as one group
+	"DEPBAR":        {Fence: true},                                      // DEPBAR.LE SB0, 0x0 waits for copy groups; SB0 is a scoreboard, not a register
+	"ENDCOLLECTIVE": {Branch: true},                                     // closes the WARPSYNC.COLLECTIVE region of a divergent vote; control continues after it
 }
 
 // opcodeModifiers lists, for some opcodes of [opcodeClasses], every
 // modifier their entry covers. An instruction with any other modifier is
 // outside the covered subset: a modifier can change an operand's width or
 // make the instruction a branch, as WARPSYNC.COLLECTIVE Rm, `(target) is,
-// and an entry must not cover a form nobody has looked at.
+// and an entry must not cover a form nobody has looked at. [Classify] makes
+// WARPSYNC.COLLECTIVE a branch: it opens the region a divergent vote runs
+// in, the region ends at ENDCOLLECTIVE, and the target is where the region
+// rejoins. Control falls through it, as nvdisasm's -bbcfg graph shows.
 var opcodeModifiers = map[string]string{
-	"LEA":       "HI X SX32",
-	"ULEA":      "HI X SX32",
-	"FSETP":     "F LT EQ LE GT NE GE NUM NAN LTU EQU LEU GTU NEU GEU T AND OR XOR FTZ",
-	"FSEL":      "",
-	"FMNMX":     "FTZ NAN",
-	"MUFU":      "COS SIN EX2 LG2 RCP RSQ SQRT TANH RCP64H RSQ64H",
-	"FCHK":      "",
-	"HADD2":     "F32 SAT",
-	"VIMNMX":    "S32 U32",
-	"UVIMNMX":   "S32 U32",
-	"IMNMX":     "S64 U64",
-	"USHF":      "L R U32 S32 U64 HI",
-	"R2UR":      "",
-	"WARPSYNC":  "ALL",
-	"BREAK":     "RELIABLE",
-	"USEL":      "64",
-	"CCTL":      "IVALL",
-	"F2FP":      "BF16 F16 F32 PACK_AB SATFINITE E4M3 PACK_AB_MERGE_C UNPACK_B",
-	"F2F":       "F32 F64 BF16",
-	"F2I":       "FTZ U32 TRUNC NTZ FLOOR",
-	"I2F":       "S16 U16 F16 U32 RP U64",
-	"I2FP":      "F32 S32 U32",
-	"FRND":      "FTZ FLOOR TRUNC CEIL",
-	"IABS":      "",
-	"FLO":       "U32 SH",
-	"BREV":      "",
-	"IDP4A":     "4A S8",
-	"VOTE":      "ANY ALL",
-	"MATCH":     "ANY",
-	"REDUX":     "SUM S32 MAX OR",
-	"ATOMS":     "MAX POPC INC 32 ADD EXCH MIN S32 CAS 64",
-	"LDGSTS":    "E BYPASS 128",
-	"LDGDEPBAR": "",
-	"DEPBAR":    "LE",
+	"LEA":           "HI X SX32",
+	"ULEA":          "HI X SX32",
+	"FSETP":         "F LT EQ LE GT NE GE NUM NAN LTU EQU LEU GTU NEU GEU T AND OR XOR FTZ",
+	"FSEL":          "",
+	"FMNMX":         "FTZ NAN",
+	"MUFU":          "COS SIN EX2 LG2 RCP RSQ SQRT TANH RCP64H RSQ64H",
+	"FCHK":          "",
+	"HADD2":         "F32 SAT",
+	"VIMNMX":        "S32 U32",
+	"UVIMNMX":       "S32 U32",
+	"IMNMX":         "S64 U64",
+	"USHF":          "L R U32 S32 U64 HI",
+	"R2UR":          "",
+	"WARPSYNC":      "ALL COLLECTIVE",
+	"BREAK":         "RELIABLE",
+	"USEL":          "64",
+	"CCTL":          "IVALL",
+	"F2FP":          "BF16 F16 F32 PACK_AB SATFINITE E4M3 PACK_AB_MERGE_C UNPACK_B",
+	"F2F":           "F32 F64 BF16",
+	"F2I":           "FTZ U32 TRUNC NTZ FLOOR",
+	"I2F":           "S16 U16 F16 U32 RP U64",
+	"I2FP":          "F32 S32 U32",
+	"FRND":          "FTZ FLOOR TRUNC CEIL",
+	"IABS":          "",
+	"FLO":           "U32 SH",
+	"BREV":          "",
+	"IDP4A":         "4A S8",
+	"VOTE":          "ANY ALL",
+	"MATCH":         "ANY",
+	"REDUX":         "SUM S32 MAX OR",
+	"ATOMS":         "MAX POPC INC 32 ADD EXCH MIN S32 CAS 64",
+	"LDGSTS":        "E BYPASS 128",
+	"LDGDEPBAR":     "",
+	"DEPBAR":        "LE",
+	"ENDCOLLECTIVE": "",
 }
 
 // Classify returns the class of an opcode, and false if it is not in the
@@ -519,6 +524,9 @@ func Classify(opcode string) (OpcodeClass, bool) {
 				return OpcodeClass{}, false
 			}
 		}
+	}
+	if base == "WARPSYNC" && strings.Contains(strings.ToUpper(opcode), ".COLLECTIVE") {
+		c.Branch = true
 	}
 	return c, true
 }
