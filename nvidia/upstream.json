@@ -9592,8 +9592,8 @@
               "go",
               "run",
               "./cmd/gen-dcgm",
-              "-headers",
-              "cmd/gen-dcgm/headers",
+              "-upstream-version",
+              "1:4.7.0-2",
               "-target",
               "x86_64-unknown-linux-gnu",
               "-output",
@@ -9602,21 +9602,21 @@
             "cwd": "${LIBGEN_REPO}",
             "generator_repository": {
               "url": "https://github.com/tmc/libgen.git",
-              "base_commit": "3a6edfba56a9717093f7dbd176608413789f123e",
-              "source_state": "Tracked base commit archive plus the two uncommitted generator source changes listed below; unrelated worktree changes excluded.",
-              "patch_sha256": "57788bb295b284c476b0e159d0428de37b4501855a4a661e71becb4767992c4a"
+              "commit": "dc31b472c9189a6a1429a194e82489978e38767f",
+              "tree": "6b3406119ab0d39b8476bb555a6cac750cd1edf7",
+              "note": "The diagnostic codes come from the main gen-dcgm run; no separate invocation exists. The record previously named -headers cmd/gen-dcgm/headers on base 3a6edfba with an uncommitted generator patch; that directory is gone and the generator source is committed. Reproduced 2026-11-14 at libgen dc31b472 (local main, unpublished at recording) with and without -allow-api-removal: both outputs byte for byte, matching the argv error_codes.provenance.json records."
             },
             "generator_sources": [
               {
                 "path": "cmd/gen-dcgm/diagnostic_codes.go",
-                "sha256": "fd56efcfb0c8fca98b32cb07d4d9779eee49f1c79cbecbbdd95943aaf3f3a67e"
+                "sha256": "e3dd0a89a212023be5d00f285c1136beea4ee4813f064c6758390ffafe001337"
               },
               {
                 "path": "cmd/gen-dcgm/diagnostic_codes_test.go",
-                "sha256": "a6c178aa8522a8513023b336097369718c3b3528e7b362f89bca03b85be7bca5"
+                "sha256": "12fba98fcbad66190e58dc4b4e1d4357be7ae313dc8a6da7290fb041e7208866"
               }
             ],
-            "comparison": "Full owning generator executed in isolated source snapshot; only these auxiliary outputs incorporated. error_codes.gen.go byte-identical to existing integrated file. Historical API generation and loader records above are unchanged. Both auxiliary files reproduce byte-identically in a second owning-generator execution.",
+            "comparison": "Main gen-dcgm run at the recorded generator commit; only these auxiliary outputs are attributed to this recipe. Both reproduce byte-identically in two runs.",
             "outputs": [
               {
                 "path": "nvidia/dcgm/error_codes.gen.go",
@@ -9630,11 +9630,9 @@
               }
             ],
             "toolchain": {
-              "go": "go version go1.27.0 darwin/arm64",
-              "clang": "Apple clang version 21.0.0 (clang-2100.1.1.101)"
+              "go": "go version go1.27.0 darwin/arm64"
             },
             "limitations": [
-              "Generator patch is uncommitted; no clean published generator revision claimed.",
               "Input hashes and host generation do not establish DCGM runtime, native ABI or cross-host qualification."
             ]
           },
