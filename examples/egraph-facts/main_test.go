@@ -100,7 +100,7 @@ func TestLlamaThroughEgcompile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := exec.Command(egcompile, "-facts", factsPath, "-format", "json", "-m", "1,16").Output()
+	out, err := exec.Command(egcompile, "-facts", factsPath, "-device", "NVIDIA H200", "-format", "json", "-m", "1,16").Output()
 	if err != nil {
 		t.Fatalf("egcompile -facts: %v", err)
 	}
