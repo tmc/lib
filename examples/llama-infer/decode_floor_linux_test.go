@@ -202,3 +202,84 @@ func launchSyncTime(t *testing.T, step *serveStep) time.Duration {
 	sort.Slice(ds, func(i, j int) bool { return ds[i] < ds[j] })
 	return ds[len(ds)/2]
 }
+
+// TestDecodeFloorOps attributes the decode step's device time to its op
+// names at 1 and 4 rows, as opDeviceTimes measures them, against the
+// step's graph time. A repeat of the 1-row arm is the null control.
+// Run it with LLAMA_DECODE_FLOOR=1.
+func TestDecodeFloorOps(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" || os.Getenv("LLAMA_DECODE_FLOOR") == "" {
+		t.Skip("LLAMA_MODEL_PATH or LLAMA_DECODE_FLOOR is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const slots, ctxLen, rounds = 16, 300, 8
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+	prompt := make([]serveRow, ctxLen)
+	for i := range prompt {
+		prompt[i] = serveRow{token: int32(1000 + i), pos: i}
+	}
+	for slot := range 4 {
+		for i := range prompt {
+			prompt[i].slot = slot
+		}
+		if _, err := step.run(context.Background(), prompt, []int{ctxLen - 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arms := []struct {
+		name string
+		rows int
+	}{{"b1", 1}, {"b1-aa", 1}, {"b4", 4}}
+	opNs := make([]map[string][]float64, len(arms))
+	graphNs := make([][]float64, len(arms))
+	var names []string
+	for r := range rounds {
+		for k := range arms {
+			ai := (k + r) % len(arms)
+			rows := make([]serveRow, arms[ai].rows)
+			outs := make([]int, len(rows))
+			for i := range rows {
+				rows[i] = serveRow{token: 1234, slot: i, pos: ctxLen}
+				outs[i] = i
+			}
+			ot := opDeviceTimes(t, step, rows, outs)
+			if opNs[ai] == nil {
+				opNs[ai] = map[string][]float64{}
+			}
+			for _, n := range ot.names {
+				opNs[ai][n] = append(opNs[ai][n], float64(ot.totals[n]))
+				if !slices.Contains(names, n) {
+					names = append(names, n)
+				}
+			}
+			graphNs[ai] = append(graphNs[ai], float64(graphTime(t, step, rows)))
+		}
+	}
+	total := func(ai int) float64 {
+		s := 0.0
+		for _, xs := range opNs[ai] {
+			s += medianOf(xs)
+		}
+		return s
+	}
+	for ai, a := range arms {
+		g := medianOf(graphNs[ai])
+		t.Logf("%s: graph %.1f us, eager op sum %.1f us (%.3fx)", a.name, g/1e3, total(ai)/1e3, total(ai)/g)
+	}
+	t.Logf("%-18s %10s %10s %10s %10s", "op", "b1 us", "b1-aa us", "b4 us", "b1-b4 us")
+	for _, n := range names {
+		b1, aa, b4 := medianOf(opNs[0][n]), medianOf(opNs[1][n]), medianOf(opNs[2][n])
+		t.Logf("%-18s %10.1f %10.1f %10.1f %10.1f", n, b1/1e3, aa/1e3, b4/1e3, (b1-b4)/1e3)
+	}
+}

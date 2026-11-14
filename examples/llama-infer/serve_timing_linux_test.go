@@ -230,17 +230,46 @@ func TestServePlanTimes(t *testing.T) {
 	}
 }
 
-// opTimes runs one step over rows to set up its inputs, then reports the
-// device time of each op name: its launches, a pass over all layers at a
-// time so that as in a step each layer's weights come from memory rather
-// than the L2 cache, are captured reps times into one graph, and a replay
-// of the graph is timed with events. Timing launches from the host instead
-// measures the host's launch rate, not the kernels.
+// opTimes reports the device time of each op name of rows' step, as
+// opDeviceTimes measures it.
 //
 // An op run alone at full load can run at lower clocks than in a step: on
 // an L4 at its power limit, prefill gate-up reads up to 1.5x its time in a
 // step. The report marks the multiplies wide enough to be compute-bound.
 func opTimes(t *testing.T, step *serveStep, rows []serveRow, outs []int) {
+	t.Helper()
+	ot := opDeviceTimes(t, step, rows, outs)
+	sh, names, totals, sum := ot.shape, ot.names, ot.totals, ot.sum
+	// The width of each multiply, by op name.
+	gemmRows := map[string]int{"qkv": sh.rows, "o": sh.rows, "gate-up": sh.rows, "down": sh.rows, "lm-head": sh.outputs}
+	t.Logf("ops for %d rows (%d outputs), device time in a graph, total %v:", len(rows), len(outs), sum)
+	for _, n := range names {
+		launch := float64(totals[n].Nanoseconds()) / 1000 / float64(ot.launches[n])
+		note := ""
+		if gemmRows[n] > 64 {
+			note = "  compute-bound GEMM: device clock-sensitive; use nsys or step wall"
+		}
+		t.Logf("  %-17s %8.3f ms %5.1f%% %7.2f us/launch%s", n, float64(totals[n].Microseconds())/1000, 100*float64(totals[n])/float64(sum), launch, note)
+	}
+}
+
+// An opDeviceTime is the device time of each op name of a step, from
+// opDeviceTimes.
+type opDeviceTime struct {
+	shape    serveShape
+	names    []string // in launch order
+	totals   map[string]time.Duration
+	launches map[string]int
+	sum      time.Duration
+}
+
+// opDeviceTimes runs one step over rows to set up its inputs, then returns
+// the device time of each op name: its launches, a pass over all layers at
+// a time so that as in a step each layer's weights come from memory rather
+// than the L2 cache, are captured reps times into one graph, and a replay
+// of the graph is timed with events. Timing launches from the host instead
+// measures the host's launch rate, not the kernels.
+func opDeviceTimes(t *testing.T, step *serveStep, rows []serveRow, outs []int) opDeviceTime {
 	t.Helper()
 	if _, err := step.run(context.Background(), rows, outs); err != nil {
 		t.Fatal(err)
@@ -252,11 +281,13 @@ func opTimes(t *testing.T, step *serveStep, rows []serveRow, outs []int) {
 	const reps = 5
 	var names []string
 	byName := map[string][]serveOp{}
+	launches := map[string]int{}
 	for _, op := range step.ops(sh) {
 		if byName[op.name] == nil {
 			names = append(names, op.name)
 		}
 		byName[op.name] = append(byName[op.name], op)
+		launches[op.name]++
 	}
 	start, err := step.dev.NewEvent()
 	if err != nil {
@@ -278,17 +309,7 @@ func opTimes(t *testing.T, step *serveStep, rows []serveRow, outs []int) {
 		totals[n] = d / reps
 		sum += totals[n]
 	}
-	// The width of each multiply, by op name.
-	gemmRows := map[string]int{"qkv": sh.rows, "o": sh.rows, "gate-up": sh.rows, "down": sh.rows, "lm-head": sh.outputs}
-	t.Logf("ops for %d rows (%d outputs), device time in a graph, total %v:", len(rows), len(outs), sum)
-	for _, n := range names {
-		launch := float64(totals[n].Nanoseconds()) / 1000 / float64(len(byName[n]))
-		note := ""
-		if gemmRows[n] > 64 {
-			note = "  compute-bound GEMM: device clock-sensitive; use nsys or step wall"
-		}
-		t.Logf("  %-17s %8.3f ms %5.1f%% %7.2f us/launch%s", n, float64(totals[n].Microseconds())/1000, 100*float64(totals[n])/float64(sum), launch, note)
-	}
+	return opDeviceTime{shape: sh, names: names, totals: totals, launches: launches, sum: sum}
 }
 
 // opGraphTime captures reps passes of ops into one graph, replays it once to
