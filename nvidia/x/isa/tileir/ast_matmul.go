@@ -4,6 +4,7 @@ package tileir
 func matmulOps() []astOp {
 	return []astOp{
 		{name: "mmaf", check: checkMmaf},
+		{name: "mmai", check: checkMmai},
 	}
 }
 
@@ -15,24 +16,9 @@ func checkMmaf(name string, result Type, operands, returns []Type) error {
 	if err != nil {
 		return err
 	}
-	rank := len(tile.Shape)
-	if len(operands) != 3 || !typeEqual(result, operands[2]) || rank != 2 && rank != 3 {
-		return astUnsupported("mmaf accumulator type or arity")
-	}
-	a, aok := operands[0].(*TileType)
-	b, bok := operands[1].(*TileType)
-	if !aok || !bok || len(a.Shape) != rank || len(b.Shape) != rank || !typeEqual(a.ElementType, b.ElementType) {
-		return astUnsupported("mmaf tile shape or element type")
-	}
-	as, bs, cs := a.Shape, b.Shape, tile.Shape
-	if rank == 3 {
-		if as[0] != cs[0] || bs[0] != cs[0] {
-			return astUnsupported("mmaf batch extents differ")
-		}
-		as, bs, cs = as[1:], bs[1:], cs[1:]
-	}
-	if as[1] != bs[0] || as[0] != cs[0] || bs[1] != cs[1] {
-		return astUnsupported("mmaf tile shape or element type")
+	a, _, err := matrixShapes("mmaf", tile, operands)
+	if err != nil {
+		return err
 	}
 	// NVIDIA Ops.td:1489-1534 requires equal input element types and
 	// enumerates the accumulator/result types for each input type.
@@ -48,6 +34,49 @@ func checkMmaf(name string, result Type, operands, returns []Type) error {
 	}
 	if !supported {
 		return astUnsupported("mmaf input/accumulator element type combination")
+	}
+	return nil
+}
+
+// matrixShapes checks that operands are the tiles of a matrix product
+// with the accumulator and result tile: M x K, K x N and M x N, or B x M x K,
+// B x K x N and B x M x N. It returns the tiles of the two matrices.
+func matrixShapes(name string, tile *TileType, operands []Type) (a, b *TileType, err error) {
+	rank := len(tile.Shape)
+	if len(operands) != 3 || !typeEqual(tile, operands[2]) || rank != 2 && rank != 3 {
+		return nil, nil, astUnsupported("%s accumulator type or arity", name)
+	}
+	a, aok := operands[0].(*TileType)
+	b, bok := operands[1].(*TileType)
+	if !aok || !bok || len(a.Shape) != rank || len(b.Shape) != rank || !typeEqual(a.ElementType, b.ElementType) {
+		return nil, nil, astUnsupported("%s tile shape or element type", name)
+	}
+	as, bs, cs := a.Shape, b.Shape, tile.Shape
+	if rank == 3 {
+		if as[0] != cs[0] || bs[0] != cs[0] {
+			return nil, nil, astUnsupported("%s batch extents differ", name)
+		}
+		as, bs, cs = as[1:], bs[1:], cs[1:]
+	}
+	if as[1] != bs[0] || as[0] != cs[0] || bs[1] != cs[1] {
+		return nil, nil, astUnsupported("%s tile shape or element type", name)
+	}
+	return a, b, nil
+}
+
+// checkMmai checks mmai: int8 matrices multiplied into an int32
+// accumulator and result (Ops.td:1729-1783).
+func checkMmai(name string, result Type, operands, returns []Type) error {
+	tile, err := numericResult(result)
+	if err != nil {
+		return err
+	}
+	a, _, err := matrixShapes("mmai", tile, operands)
+	if err != nil {
+		return err
+	}
+	if a.ElementType.Kind() != KindInt8 || tile.ElementType.Kind() != KindInt32 {
+		return astUnsupported("mmai input/accumulator element type combination")
 	}
 	return nil
 }

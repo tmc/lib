@@ -181,3 +181,55 @@ func TestEvalMmaf(t *testing.T) {
 		t.Errorf("f16 into f32: got %v, %v, want %v", got, err, wantH)
 	}
 }
+
+// TestEvalMmai interprets mmai on int8 operands read as signed or
+// unsigned, into an int32 accumulator that wraps around.
+func TestEvalMmai(t *testing.T) {
+	type B = tilebuild.Builder
+	mma := func(lhs, rhs bool, acc int32, shape []int64) func(b *B, x, y string) string {
+		return func(b *B, x, y string) string {
+			n := int64(1)
+			ones := make([]int64, len(shape))
+			for i, d := range shape {
+				n *= d
+				ones[i] = 1
+			}
+			a := b.Reshape(x, tileir.NewTile(shape, tileir.Int8))
+			c := b.Reshape(y, tileir.NewTile(shape, tileir.Int8))
+			k := b.Const("acc", tileir.Int32, uint64(uint32(acc)), nil)
+			accT := b.Broadcast(b.Reshape(k, tileir.NewTile(ones, tileir.Int32)), tileir.NewTile(shape, tileir.Int32))
+			return b.Reshape(b.MmaI(a, c, accT, lhs, rhs, tileir.NewTile(shape, tileir.Int32)), tileir.NewTile([]int64{n}, tileir.Int32))
+		}
+	}
+	// x = [[1 -2] [3 -4]] and y = [[5 6] [-7 -128]]. Read as unsigned, -2
+	// is 254, -4 is 252 and -7 is 249 and -128 is 128.
+	x, y := []int8{1, -2, 3, -4}, []int8{5, 6, -7, -128}
+	tests := []struct {
+		name     string
+		lhs, rhs bool
+		acc      int32
+		want     []int32
+	}{
+		{"signed", true, true, 10, []int32{1*5 + -2*-7 + 10, 1*6 + -2*-128 + 10, 3*5 + -4*-7 + 10, 3*6 + -4*-128 + 10}},
+		{"unsigned", false, false, 10, []int32{1*5 + 254*249 + 10, 1*6 + 254*128 + 10, 3*5 + 252*249 + 10, 3*6 + 252*128 + 10}},
+		{"unsigned lhs", false, true, 0, []int32{1*5 + 254*-7, 1*6 + 254*-128, 3*5 + 252*-7, 3*6 + 252*-128}},
+		{"signed lhs", true, false, 0, []int32{1*5 + -2*249, 1*6 + -2*128, 3*5 + -4*249, 3*6 + -4*128}},
+		{"wrap", true, true, math.MaxInt32, []int32{math.MinInt32 + 1*5 + -2*-7 - 1, math.MinInt32 + 1*6 + -2*-128 - 1, math.MinInt32 + 3*5 + -4*-7 - 1, math.MinInt32 + 3*6 + -4*-128 - 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := evalTyped(t, tileir.Int8, tileir.Int32, x, y, tt.want, mma(tt.lhs, tt.rhs, tt.acc, []int64{2, 2}))
+			if err != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %v, %v, want %v", got, err, tt.want)
+			}
+		})
+	}
+	// Two matrices: the second batch is y*x, signed.
+	x8 := []int8{1, 2, 3, 4, 5, 6, 7, 8}
+	y8 := []int8{5, 6, 7, 8, 1, 2, 3, 4}
+	want8 := []int32{19, 22, 43, 50, 23, 34, 31, 46}
+	got, err := evalTyped(t, tileir.Int8, tileir.Int32, x8, y8, want8, mma(true, true, 0, []int64{2, 2, 2}))
+	if err != nil || !reflect.DeepEqual(got, want8) {
+		t.Errorf("rank 3: got %v, %v, want %v", got, err, want8)
+	}
+}

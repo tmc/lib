@@ -151,6 +151,8 @@ var astEnums = map[string][]string{
 	"rounding":                  {"nearest_even", "zero", "negative_inf", "positive_inf", "approx", "full", "nearest_int_to_zero", "nearest_away"},
 	"overflow":                  {"none", "no_signed_wrap", "no_unsigned_wrap", "no_wrap"},
 	"signedness":                {"unsigned", "signed"},
+	"signedness_lhs":            {"unsigned", "signed"},
+	"signedness_rhs":            {"unsigned", "signed"},
 	"comparison_predicate":      {"equal", "not_equal", "less_than", "less_than_or_equal", "greater_than", "greater_than_or_equal"},
 	"comparison_ordering":       {"unordered", "ordered"},
 	"memory_ordering_semantics": {"weak", "relaxed", "acquire", "release", "acq_rel"},
