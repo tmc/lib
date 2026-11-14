@@ -65,4 +65,23 @@
 // [ComputeStagedPlanSignature]. The cost model prices launches one at a
 // time, so [RankStructuralBeam] declines every staged candidate with
 // [ErrNoConcurrencyFact] rather than ranking it.
+//
+// [RankStructuralBeamPriced] instead prices every candidate, staged or
+// not, with one kernelrank model, through [KernelrankCandidate]. A plan
+// and its staging do not state what a kernelrank candidate needs, so the
+// caller's [Describer] must supply it, and a candidate it leaves anything
+// out of is declined with [ErrNotDescribed]:
+//
+//   - The SMs of each pool. A staging counts a pool's share in SM groups
+//     and names no device; how many SMs a group holds is the device's,
+//     and the SMs are what the pool's green context reported.
+//   - Each launch's work, split as kernelrank prices it: bytes read and
+//     written, the working set, and FLOPs on tensor cores (with their
+//     precision) apart from the rest. [cudalower.PlanKernel.Workload]
+//     gives one byte count and one FLOP count, which is not that split.
+//   - Each launch's geometry and compiled resources: grid, block,
+//     registers, static shared memory and frame bytes, as the compiled
+//     kernel has them. A plan records none of them.
+//
+// Nothing in this package describes the production kernels yet.
 package qualify

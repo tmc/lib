@@ -53,7 +53,8 @@ func StagedCandidates(c StructuralBeamCandidate, lo, hi int, space cudalower.Sta
 // broken by signature. A staged candidate is declined with the reason
 // [ErrNoConcurrencyFact] instead of being ranked: it is never given a time
 // and never ties with a priced one. A candidate whose time is not positive
-// is declined as unpriced.
+// is declined as unpriced. [RankStructuralBeamPriced] ranks staged
+// candidates where a kernelrank model has the records to.
 func RankStructuralBeam(beam []StructuralBeamCandidate) (ranked []StructuralBeamCandidate, declined []RejectedBeamCandidate) {
 	for _, c := range beam {
 		switch {
