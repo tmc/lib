@@ -33,6 +33,10 @@ type BlockQ8_0 struct {
 }
 
 // BlockQ8_1 stores a normalized 32-element row block with fp16 d and s.
+//
+// S is d*sum(q), computed after quantizing. ggml, the egraph root package
+// and ds4-min store sum(v) before quantizing in the same field, so blocks
+// from those producers and from this package cannot be mixed.
 type BlockQ8_1 struct {
 	D      uint16
 	S      uint16
@@ -119,6 +123,9 @@ func RMSNormQ8_1(input, weight []float32, rows, cols int, epsilon float32, weigh
 
 // RMSNormQ8_1Source emits the fused CUDA kernel for the declared fixture.
 // It includes cuda_fp16.h; NVRTC supplies size_t and the math functions.
+// The kernel rms_quant_q8_1 stores s as d*sum(q), after quantizing, as
+// BlockQ8_1 documents; ggml, the egraph root package and ds4-min store
+// sum(v) before quantizing, so their blocks cannot be mixed with these.
 func RMSNormQ8_1Source() string {
 	return `#include <cuda_fp16.h>
 struct Q8_1 { __half d, s; signed char q[32]; };
