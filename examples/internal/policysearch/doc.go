@@ -14,6 +14,13 @@
 // by its GPUTheta encoding; run per cell, its per-cell best is the
 // hand-tuned bar.
 //
+// TwoLevelSearch splits the space in two. The outer level is a Structure,
+// a restart-only choice such as unified mixed steps, a green-context split
+// or a node's role split. The inner level is the live policy that
+// structure admits, such as its chunk, step planner target or role-switch
+// thresholds. GPUStructures and NodeStructures build both levels, and
+// OuterOnly and Flat give the single-level spaces that ablate them.
+//
 // Under open-loop arrivals, optionally with a concurrency cap, goodput is
 // a rate: PoissonGoodput runs a goodput.Ladder, the definition shared with
 // servebench's hardware ladder, against the simulator, and RateEvaluator

@@ -36,3 +36,21 @@ func Example() {
 	// Output:
 	// roles=1P/1D/0M
 }
+
+func ExampleTwoLevelSearch() {
+	m := pdsim.DefaultL4Llama1BCostModel()
+	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
+	sim := &policysearch.Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo}
+	structs, err := policysearch.GPUStructures(m, slo.ITLP99)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cells := []policysearch.Cell{{Name: "var/c16", Requests: pdsim.VarWorkloadPointSet(1, 1), Concurrency: 16}}
+	res, err := policysearch.TwoLevelSearch(sim, structs, cells)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Best().Name)
+	// Output:
+	// mixed | planner itl<=13.5ms
+}

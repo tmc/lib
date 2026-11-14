@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
+	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/pdsim"
 	"github.com/tmc/lib/nvidia/x/goodput"
 )
@@ -42,6 +44,11 @@ type Candidate struct {
 	// MaxStepRows, if positive, replaces the cost model's cap on rows
 	// per step for this candidate.
 	MaxStepRows int
+	// Planner, if set, replaces the simulator's step planner for this
+	// candidate; BurstCoalesce, if positive, its burst coalescing window.
+	// Both apply to single-GPU unified steps only.
+	Planner       *continuousbatch.StepPlanner
+	BurstCoalesce time.Duration
 }
 
 // A Score is one candidate's result in one cell.
@@ -89,6 +96,12 @@ func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
 	// others run lockstep.
 	_, static := c.Policy.(*pdsim.StaticPolicy)
 	cfg.PerGPUClocks = s.Config.PerGPUClocks && c.Router != nil && static
+	if c.Planner != nil {
+		cfg.Planner = c.Planner
+	}
+	if c.BurstCoalesce > 0 {
+		cfg.BurstCoalesce = c.BurstCoalesce
+	}
 	if c.MaxStepRows > 0 {
 		if cfg.Model == nil {
 			cfg.Model = pdsim.DefaultL4Llama1BCostModel()
@@ -137,22 +150,29 @@ func Search(eval Evaluator, cands []Candidate, cells []Cell) (*Result, error) {
 	if len(cells) == 0 {
 		return nil, errors.New("search: no cells")
 	}
-	r := &Result{
-		Candidates: cands,
-		Cells:      cells,
-		Scores:     make([][]Score, len(cands)),
-		CellBest:   make([]int, len(cells)),
-		Regret:     make([]float64, len(cands)),
-	}
+	scores := make([][]Score, len(cands))
 	for i, c := range cands {
-		r.Scores[i] = make([]Score, len(cells))
+		scores[i] = make([]Score, len(cells))
 		for j, cell := range cells {
 			sc, err := eval.Evaluate(c, cell)
 			if err != nil {
 				return nil, fmt.Errorf("search: evaluate %s in %s: %w", c.Name, cell.Name, err)
 			}
-			r.Scores[i][j] = sc
+			scores[i][j] = sc
 		}
+	}
+	return extract(cands, cells, scores), nil
+}
+
+// extract builds a Result from a scored matrix: the per-cell best, each
+// candidate's regret, and the extracted choice.
+func extract(cands []Candidate, cells []Cell, scores [][]Score) *Result {
+	r := &Result{
+		Candidates: cands,
+		Cells:      cells,
+		Scores:     scores,
+		CellBest:   make([]int, len(cells)),
+		Regret:     make([]float64, len(cands)),
 	}
 	for j := range cells {
 		for i := range cands {
@@ -177,7 +197,7 @@ func Search(eval Evaluator, cands []Candidate, cells []Cell) (*Result, error) {
 			r.Best = i
 		}
 	}
-	return r, nil
+	return r
 }
 
 // Table formats the goodput matrix under slo, one row per candidate,
