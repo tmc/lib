@@ -793,7 +793,7 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/egraph/cudalower/mma_cfg6_source.go":      {n: 1, units: []string{"cudalower/mma-cfg6-hand-m8192", "cudalower/mma-cfg6-stage3-m256", "cudalower/mma-cfg12-m32", "cudalower/mma-cfg20-m1", "cudalower/mma-cfg21-m8", "cudalower/mma-cfg22-m16"}},
 	"nvidia/x/egraph/cudalower/align.go":                {n: 2, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
 	"nvidia/x/egraph/cudalower/attention.go":            {n: 5, units: []string{"cudalower/qwen3moe-layer-h200-m8", "cudalower/attn-fp8-h200-q2"}},
-	"nvidia/x/egraph/cudalower/attention_decode.go":     {n: 1, skip: "not built by any non-test code path: no non-test code constructs a cudalower.DecodeAttention, and qualify.QualifyDecodeAttention, which takes one, has no non-test caller (grep across the repo)"},
+	"nvidia/x/egraph/cudalower/attention_decode.go":     {n: 1, skip: "not built by any non-test code path: the only non-test code that constructs a cudalower.DecodeAttention is internal/dattnbench, which writes its source to .cu files and compiles none; qualify.QualifyDecodeAttention, which takes one, has no non-test caller (grep across the repo)"},
 	"nvidia/x/egraph/cudalower/attention_mla.go":        {n: 2, skip: "not built by any non-test code path: no non-test code constructs a cudalower.MLAPagedAttention; model lowers MLA to tcgen05.TCGen05MLAPagedAttention (grep across the repo)"},
 	"nvidia/x/egraph/cudalower/attention_mtp.go":        {n: 2, units: []string{"cudalower/llama1b-prefill-mtp-attn"}},
 	"nvidia/x/egraph/cudalower/attention_prefill.go":    {n: 1, units: []string{"cudalower/llama1b-prefill-flash"}},
@@ -820,4 +820,7 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/egraph/cudalower/umma.go":                 {n: 2, units: []string{"cudalower/llama1b-post-m1-sm100a"}},
 	"nvidia/x/egraph/cudalower/warpspec.go":             {n: 1, units: []string{"cudalower/llama8b-layer-h200-m128"}},
 	"nvidia/x/egraph/cudalower/wgmma.go":                {n: 1, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
+
+	// dattnbench writes benchmark sources for an nvcc build outside the tree.
+	"nvidia/x/egraph/cudalower/internal/dattnbench/main.go": {n: 1, skip: "not built by any non-test code path: dattnbench writes .cu files (its l2flush kernel, the generated DecodeAttention and the hand-written ServeAttention) and compiles none; the benchmark builds them with nvcc outside the tree"},
 }
