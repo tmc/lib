@@ -439,3 +439,76 @@ func TestVerifyScanBodyTokens(t *testing.T) {
 		})
 	}
 }
+
+// TestVerifyViewKinds checks that a strided view and a gather/scatter
+// view are views of their tensor view as a partition view is: a store
+// through one that a load through another view of the same tensor does
+// not wait for is an unsynchronized read, a load before a store that the
+// store does not wait for an unsynchronized write, and a chain of tokens
+// is none.
+func TestVerifyViewKinds(t *testing.T) {
+	const tv = "!cuda_tile.tensor_view<?x16xf32, strides=[?,1]>"
+	const pv = "!cuda_tile.partition_view<tile=(4x2), padding_value = zero, " + tv + ">"
+	views := []struct {
+		name, make, typ string
+		index           string
+	}{
+		{"strided", "make_strided_view", "!cuda_tile.strided_view<tile=(4x2), traversal_strides=[2,4], padding_value = zero, " + tv + ">", "%i, %i"},
+		{"gather_scatter", "make_gather_scatter_view", "!cuda_tile.gather_scatter_view<tile=(4x2), padding_value = zero, " + tv + ", sparse_dim=0>", "%rows, %j"},
+	}
+	const weak = ", {memory_ordering_semantics = weak}"
+	for _, v := range views {
+		prog := func(body string) string {
+			return `cuda_tile.module @m {
+  cuda_tile.entry @k(%p: !cuda_tile.tile<ptr<f32>>, %n: !cuda_tile.tile<i64>, %i: !cuda_tile.tile<i32>, %j: !cuda_tile.tile<i64>, %rows: !cuda_tile.tile<4xi64>) {
+    %tok0 = cuda_tile.make_token : !cuda_tile.token
+    %tview = cuda_tile.make_tensor_view %p, %n, %n : ` + tv + `
+    %b = cuda_tile.make_partition_view %tview : ` + pv + `
+    %g = cuda_tile.` + v.make + ` %tview : ` + v.typ + `
+    %x, %tok1 = cuda_tile.load_view_tko %b, %i, %i, %tok0` + weak + ` : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)
+` + body + `    cuda_tile.return
+  }
+}`
+		}
+		hazards := func(body string) []tileir.HazardKind {
+			t.Helper()
+			mod, err := tileir.ParseString(prog(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found, shapes := mod.Verify()
+			if len(shapes) != 0 {
+				t.Errorf("%s: shape errors: %v", v.name, shapes)
+			}
+			var kinds []tileir.HazardKind
+			for _, h := range found {
+				if h.Kind == tileir.HazardUnsynchronizedRead || h.Kind == tileir.HazardUnsynchronizedWrite {
+					kinds = append(kinds, h.Kind)
+				} else if !strings.Contains(h.Message, `"%tok`) {
+					t.Errorf("%s: hazard on a value that is not a token: %v", v.name, h)
+				}
+			}
+			return kinds
+		}
+		store := "    %tok2 = cuda_tile.store_view_tko %x, %g, " + v.index + ", %tok1" + weak + " : !cuda_tile.token\n"
+		load := func(tok string) string {
+			return "    %y, %tok3 = cuda_tile.load_view_tko %b, %i, %i, " + tok + weak + " : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)\n"
+		}
+		if got := hazards(store + load("%tok2")); len(got) != 0 {
+			t.Errorf("%s: load after the store, chained: hazards %v", v.name, got)
+		}
+		// The load waits for the load that made %x, not for the store.
+		if got := hazards(store + load("%tok1")); len(got) != 1 || got[0] != tileir.HazardUnsynchronizedRead {
+			t.Errorf("%s: load of what the store writes, off its chain: hazards %v, want one unsynchronized read", v.name, got)
+		}
+		// A store through the view that the earlier load through the
+		// partition view does not precede on the chain.
+		after := "    %tok2 = cuda_tile.store_view_tko %x, %g, " + v.index + ", %tok0" + weak + " : !cuda_tile.token\n"
+		if got := hazards(after); len(got) != 1 || got[0] != tileir.HazardUnsynchronizedWrite {
+			t.Errorf("%s: store off the chain of an earlier load: hazards %v, want one unsynchronized write", v.name, got)
+		}
+		if got := hazards(store); len(got) != 0 {
+			t.Errorf("%s: store after the load, chained: hazards %v", v.name, got)
+		}
+	}
+}

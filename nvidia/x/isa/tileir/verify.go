@@ -234,7 +234,8 @@ func (f *Function) VerifyTokens() []TokenHazard {
 		}
 
 		// A view is made without touching memory.
-		if cleanOp == "make_tensor_view" || cleanOp == "make_partition_view" {
+		switch cleanOp {
+		case "make_tensor_view", "make_partition_view", "make_strided_view", "make_gather_scatter_view":
 			if len(op.Operands) > 0 {
 				for _, r := range op.Results {
 					viewBase[r] = base(op.Operands[0])
