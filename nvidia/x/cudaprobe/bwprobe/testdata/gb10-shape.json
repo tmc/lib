@@ -1,0 +1,3070 @@
+{
+	"version": 1,
+	"scope": "one device's measurement: valid only for the device, driver and probe revision it names",
+	"device": {
+		"name": "NVIDIA GB10",
+		"compute_capability": "12.1",
+		"sms": 48,
+		"l2_bytes": 25165824
+	},
+	"conditions": {
+		"cuda_driver": 13050,
+		"kernel_driver": "580.173.02",
+		"nvrtc": "13.0",
+		"platform": "linux/arm64",
+		"processes": 12,
+		"reps": 2,
+		"lead_ns": 2000000,
+		"window_ns": 20000000,
+		"other_compute_processes": 0
+	},
+	"green": {
+		"granule": 2,
+		"groups": 24,
+		"unit_sms": 8,
+		"ignore_coscheduling": true,
+		"pools": "the device's SMs are split once into all 24 groups of 2 SMs that cuDevSmResourceSplitByCount returns (flag ignore SM coscheduling); unit u is groups [u*4, (u+1)*4) in the driver's order; an arm on k units takes the first k, as the two-stage characterization arms do; sms_seen records which SMs each launch ran on and blocks_per_sm how many blocks ran on each"
+	},
+	"preregistered_sha256": "3887edcbfc3c769fe3edf048bf9df2df08d0990d380d7b5f3a46319688488650",
+	"preregistered_at": "nvidia/x/cudaprobe/bwprobe/testdata/shape-prereg.txt",
+	"method": "every launch is a grid of blocks_per_sm blocks per SM of its green context, all resident at once, running until a deadline 2000000 ns after the first block starts plus the window (once arms stop after one pass over each slice); a run counts only if every block started before the window opened, stayed on one SM, counted work, and the blocks ran exactly blocks_per_sm to each SM of the pool and on no other; every arm runs twice in each fresh process in mirrored order (forward then backward in even processes, the reverse in odd ones), after one untimed run of each arm; a run is discarded and retried up to 3 times; at each SM count the mix, wide and narrow arms are adjacent in the order; a ratio is taken within each process; the buffer holds pseudo-random words written on the device by bw_owned_fill; NVRTC compiles mix.cu and shape.cu (with BW_SHAPE_BLOCKS=6) once per run",
+	"two_stage_step": {
+		"ptx_sha256": "ffee7181f6b4e43edfcba472f9340a9d7a9c69ae3d9bd5d6eab2f6c08609d7ba",
+		"source": "cudaplan twostage_native_test.go twoMemPTX(target, 0, 8) at 716d01ea6 on work/subgpu-twostage (the revision of gb10-twostage.json), target sm_121a",
+		"threads": 256,
+		"grid_blocks": 8192,
+		"registers": 40,
+		"local_bytes": 0,
+		"blocks_per_sm": 6,
+		"max_threads_per_sm": 1536,
+		"max_blocks_per_sm": 24,
+		"registers_per_sm": 65536
+	},
+	"shapes": [
+		{
+			"shape": "mix",
+			"kernel": "bw_stream",
+			"threads": 1024,
+			"blocks_per_sm": 1,
+			"registers": 64,
+			"local_bytes": 0,
+			"occupancy": 1,
+			"loop_loads": 8,
+			"group": 1,
+			"slice_bytes": 268435456,
+			"cached_slice_bytes": 0,
+			"stride_bytes": 33554432,
+			"rate_unit": "bytes read per second",
+			"method": "bw_stream of mix.cu, the gb10-mix.json stream: one block of 1024 threads per SM; block b owns 8 regions of the full stride at b*8*stride; each lane loads 8 words of 16 bytes (ld.global.v4, default cache operator) 33554432 bytes apart, the 32 lanes of a warp 512 contiguous bytes at each; the block's warps read adjacent columns of 512 bytes of each region each round and advance together behind a barrier, so a block returns to an address only after reading its whole slice"
+		},
+		{
+			"shape": "wide",
+			"kernel": "bw_shape_wide",
+			"threads": 1024,
+			"blocks_per_sm": 1,
+			"registers": 56,
+			"local_bytes": 0,
+			"occupancy": 1,
+			"loop_loads": 8,
+			"group": 2,
+			"slice_bytes": 134217728,
+			"cached_slice_bytes": 65536,
+			"stride_bytes": 33554432,
+			"rate_unit": "bytes read per second",
+			"method": "bw_shape_wide: one block of 1024 threads per SM; blocks 2i and 2i+1 share 8 regions at i*8*stride, each 32768 columns of each; cached arms put every block side by side in 16 columns; each lane loads 8 words of 16 bytes (ld.global.v4, default cache operator) 33554432 bytes apart, the 32 lanes of a warp 512 contiguous bytes at each; the block's warps read adjacent columns of 512 bytes of each region each round and advance together behind a barrier, so a block returns to an address only after reading its whole slice"
+		},
+		{
+			"shape": "narrow",
+			"kernel": "bw_shape_narrow",
+			"threads": 256,
+			"blocks_per_sm": 6,
+			"registers": 40,
+			"local_bytes": 0,
+			"occupancy": 6,
+			"loop_loads": 8,
+			"group": 2,
+			"slice_bytes": 134217728,
+			"cached_slice_bytes": 65536,
+			"stride_bytes": 33554432,
+			"rate_unit": "bytes read per second",
+			"method": "bw_shape_narrow, the same body as bw_shape_wide under __launch_bounds__(256, 6): 6 blocks of 256 threads per SM; the slices as bw_shape_wide's; each lane loads 8 words of 16 bytes (ld.global.v4, default cache operator) 33554432 bytes apart, the 32 lanes of a warp 512 contiguous bytes at each; the block's warps read adjacent columns of 512 bytes of each region each round and advance together behind a barrier, so a block returns to an address only after reading its whole slice"
+		}
+	],
+	"matched": [
+		"threads per block: 256, the two-stage memory step's",
+		"blocks resident per SM: 6, what cuOccupancyMaxActiveBlocksPerMultiprocessor reports for the two-stage step's PTX at 256 threads on this device (two_stage_step), and every counted run held exactly that many on each SM",
+		"per lane: 8 independent 16-byte loads with the default cache operator, 32 MiB apart; per warp: 512 contiguous bytes at each load; per block: the 8 warps read 4 KiB contiguous at each of the 8 addresses",
+		"pools: green contexts of the first k units of 4 driver groups (8 SMs), k = 1 to 6, as the two-stage characterization arms char/mem/\u003ck\u003e"
+	],
+	"not_matched": [
+		"fixed work against a deadline: a two-stage step is 8192 blocks that each read once and exit, so blocks retire and launch in waves of k*6 and the step ends with a partial wave; here k*6 blocks stay resident and loop until the deadline",
+		"which addresses resident blocks read: in the two-stage step the resident blocks are neighbours in the grid and read neighbouring 4 KiB tiles of each 32 MiB region; here each block owns a 128 MiB slice and blocks 2i, 2i+1 share regions 256 MiB from the next pair",
+		"traffic beside the side input: the two-stage step also reads and writes 4 bytes per thread of its chain and stamps a header with atomics; here only the stream is read",
+		"alignment: the two-stage side input starts 256 bytes past a 512-byte boundary; here every column is 512-byte aligned",
+		"compiler: the two-stage step is PTX the driver compiles at load; here NVRTC compiles CUDA C++ with the same loads",
+		"the barrier: the shape kernels wait at a barrier each round so a block's warps advance together, which the two-stage step does not"
+	],
+	"rows": [
+		{
+			"arm": "alone/20ms/mix/8",
+			"role": "alone",
+			"shape": "mix",
+			"sms": 8,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 239240644603.50012,
+				"min": 232815781794.94498,
+				"max": 240543583168.38507
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/wide/8",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 8,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 236671210093.26767,
+				"min": 234491428897.21674,
+				"max": 240404035038.18048
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/narrow/8",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 8,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 238080238234.48398,
+				"min": 234271802294.4245,
+				"max": 240272602848.11826
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "aa/20ms/narrow/8",
+			"role": "aa",
+			"shape": "narrow",
+			"sms": 8,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 239315733595.33783,
+				"min": 236091640293.23383,
+				"max": 240231093021.88367
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/20ms/mix/16",
+			"role": "alone",
+			"shape": "mix",
+			"sms": 16,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 237181357849.70706,
+				"min": 233475821919.36475,
+				"max": 237891067473.7096
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/wide/16",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 16,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 236056763218.04498,
+				"min": 231767133706.99283,
+				"max": 238012452949.7021
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/narrow/16",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 16,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 238492792250.623,
+				"min": 235266219625.95142,
+				"max": 239194778279.8629
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/20ms/mix/24",
+			"role": "alone",
+			"shape": "mix",
+			"sms": 24,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 236843727108.489,
+				"min": 229969625300.56924,
+				"max": 237748647492.18542
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/wide/24",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 24,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 236301473473.91895,
+				"min": 230683240972.83893,
+				"max": 237364280902.63388
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/narrow/24",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 24,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 236600828989.41846,
+				"min": 233522667829.78918,
+				"max": 237357006654.16995
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/20ms/mix/32",
+			"role": "alone",
+			"shape": "mix",
+			"sms": 32,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 236274671523.97235,
+				"min": 231907162177.18768,
+				"max": 236733432909.22028
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/wide/32",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 32,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 236530836102.279,
+				"min": 234441986412.49628,
+				"max": 237261883943.4073
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/narrow/32",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 32,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 234193059595.5147,
+				"min": 231499612178.9999,
+				"max": 234616693717.92688
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/20ms/mix/40",
+			"role": "alone",
+			"shape": "mix",
+			"sms": 40,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 234947360868.76028,
+				"min": 232596992272.72504,
+				"max": 236077997481.24072
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/wide/40",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 40,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 233681410044.6372,
+				"min": 229409344146.1037,
+				"max": 236008637004.08002
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/narrow/40",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 40,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 231024475623.52783,
+				"min": 223982255338.67157,
+				"max": 232703776356.25302
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/20ms/mix/48",
+			"role": "alone",
+			"shape": "mix",
+			"sms": 48,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 233644130363.95398,
+				"min": 229682260579.5862,
+				"max": 234126640055.59506
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/wide/48",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 48,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 233504212921.38602,
+				"min": 231253630648.7498,
+				"max": 234681822377.1547
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/20ms/narrow/48",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 48,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 231196964204.53302,
+				"min": 227326294813.92212,
+				"max": 231955276656.8853
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "aa/20ms/narrow/48",
+			"role": "aa",
+			"shape": "narrow",
+			"sms": 48,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 230395274885.44098,
+				"min": 226278577393.73203,
+				"max": 231886850193.8877
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/400ms/wide/8",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 8,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 239506647951.1725,
+				"min": 236592097141.13354,
+				"max": 240252811043.62543
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/400ms/narrow/8",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 8,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 239233101892.37646,
+				"min": 238668126100.79617,
+				"max": 240356784077.88397
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/400ms/wide/16",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 16,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 236863280475.87463,
+				"min": 235573544522.1875,
+				"max": 237777116954.8523
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/400ms/narrow/16",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 16,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 237578763046.849,
+				"min": 235969617066.85638,
+				"max": 238416767461.9467
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/400ms/wide/24",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 24,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 236198090556.72833,
+				"min": 235138395562.60358,
+				"max": 236868790416.81744
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/400ms/narrow/24",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 24,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 235569028311.58862,
+				"min": 234982243368.74292,
+				"max": 236569988751.948
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/400ms/wide/32",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 32,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 235850742970.3525,
+				"min": 234260082442.3871,
+				"max": 237035549102.33392
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/400ms/narrow/32",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 32,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 233245097892.28867,
+				"min": 232352549260.3225,
+				"max": 233972122226.57562
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/400ms/wide/40",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 40,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 235235385048.5954,
+				"min": 234234203813.7422,
+				"max": 236266583562.56302
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/400ms/narrow/40",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 40,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 231807917125.70544,
+				"min": 230612652780.35077,
+				"max": 232216245431.25763
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "alone/400ms/wide/48",
+			"role": "alone",
+			"shape": "wide",
+			"sms": 48,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 233401363906.35516,
+				"min": 231202685158.48254,
+				"max": 234496635514.57678
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "alone/400ms/narrow/48",
+			"role": "alone",
+			"shape": "narrow",
+			"sms": 48,
+			"window_ns": 400000000,
+			"rate": {
+				"median": 230923773537.3896,
+				"min": 228675178260.6606,
+				"max": 231617622265.8089
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "once/once/wide/8",
+			"role": "once",
+			"shape": "wide",
+			"sms": 8,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 238866780622.71564,
+				"min": 234377349676.8068,
+				"max": 240282539435.14886
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "once/once/narrow/8",
+			"role": "once",
+			"shape": "narrow",
+			"sms": 8,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 239200747662.54715,
+				"min": 237047120687.28394,
+				"max": 240623481861.99695
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "once/once/wide/16",
+			"role": "once",
+			"shape": "wide",
+			"sms": 16,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 237063910040.58588,
+				"min": 230945540710.45322,
+				"max": 238008826257.7168
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "once/once/narrow/16",
+			"role": "once",
+			"shape": "narrow",
+			"sms": 16,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 236946043443.15686,
+				"min": 235929931049.96484,
+				"max": 239138338572.2761
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "once/once/wide/24",
+			"role": "once",
+			"shape": "wide",
+			"sms": 24,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 236950492986.40106,
+				"min": 233831263631.68524,
+				"max": 237619181623.44977
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "once/once/narrow/24",
+			"role": "once",
+			"shape": "narrow",
+			"sms": 24,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 235898568685.74463,
+				"min": 234062182276.31815,
+				"max": 237117096451.24792
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "once/once/wide/32",
+			"role": "once",
+			"shape": "wide",
+			"sms": 32,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 236747914141.47327,
+				"min": 233191915244.5127,
+				"max": 237116136669.8616
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "once/once/narrow/32",
+			"role": "once",
+			"shape": "narrow",
+			"sms": 32,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 234015483584.39343,
+				"min": 232376393932.977,
+				"max": 234698098569.00403
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "once/once/wide/40",
+			"role": "once",
+			"shape": "wide",
+			"sms": 40,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 235372044609.9347,
+				"min": 229738298675.34558,
+				"max": 236467671257.28778
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "once/once/narrow/40",
+			"role": "once",
+			"shape": "narrow",
+			"sms": 40,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 231434835614.0898,
+				"min": 230051737273.2241,
+				"max": 232208720563.7793
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "once/once/wide/48",
+			"role": "once",
+			"shape": "wide",
+			"sms": 48,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 233096866054.36856,
+				"min": 231281833945.26086,
+				"max": 234126680471.98572
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "once/once/narrow/48",
+			"role": "once",
+			"shape": "narrow",
+			"sms": 48,
+			"window_ns": 2000000000,
+			"rate": {
+				"median": 229904724589.56738,
+				"min": 228376202033.19537,
+				"max": 230927683931.37524
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "cached/20ms/wide/8",
+			"role": "cached",
+			"shape": "wide",
+			"sms": 8,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 1420544798132.1567,
+				"min": 1420497650336.0322,
+				"max": 1420871700594.7207
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "cached/20ms/narrow/8",
+			"role": "cached",
+			"shape": "narrow",
+			"sms": 8,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 578429876060.6119,
+				"min": 574447818530.481,
+				"max": 583722213511.0833
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		},
+		{
+			"arm": "cached/20ms/wide/16",
+			"role": "cached",
+			"shape": "wide",
+			"sms": 16,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 2841165628293.5376,
+				"min": 2841075075444.074,
+				"max": 2841304205646.6807
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				1,
+				1
+			]
+		},
+		{
+			"arm": "cached/20ms/narrow/16",
+			"role": "cached",
+			"shape": "narrow",
+			"sms": 16,
+			"window_ns": 20000000,
+			"rate": {
+				"median": 1032747427996.7405,
+				"min": 1023499775697.7147,
+				"max": 1036651353757.9629
+			},
+			"n": 12,
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"blocks_per_sm": [
+				6,
+				6
+			]
+		}
+	],
+	"aa": [
+		{
+			"arm": "aa/20ms/narrow/8",
+			"of": "alone/20ms/narrow/8",
+			"n": 12,
+			"ratio": {
+				"median": 1.0049494476640979,
+				"min": 0.9911310116811642,
+				"max": 1.0133498060396824
+			}
+		},
+		{
+			"arm": "aa/20ms/narrow/48",
+			"of": "alone/20ms/narrow/48",
+			"n": 12,
+			"ratio": {
+				"median": 0.9995696048136593,
+				"min": 0.9787330987710247,
+				"max": 1.019779297664895
+			}
+		}
+	],
+	"ratios": [
+		{
+			"of": "narrow/mix",
+			"sms": 8,
+			"n": 12,
+			"ratio": {
+				"median": 0.998310981350206,
+				"min": 0.9891757221031067,
+				"max": 1.012497262068885
+			}
+		},
+		{
+			"of": "narrow/mix",
+			"sms": 16,
+			"n": 12,
+			"ratio": {
+				"median": 1.0049600612124288,
+				"min": 0.9943987063700406,
+				"max": 1.0206321686080293
+			}
+		},
+		{
+			"of": "narrow/mix",
+			"sms": 24,
+			"n": 12,
+			"ratio": {
+				"median": 0.9988903831588434,
+				"min": 0.9822250107120583,
+				"max": 1.0273145894909923
+			}
+		},
+		{
+			"of": "narrow/mix",
+			"sms": 32,
+			"n": 12,
+			"ratio": {
+				"median": 0.9913358109064749,
+				"min": 0.9799836348796358,
+				"max": 1.0097626319315889
+			}
+		},
+		{
+			"of": "narrow/mix",
+			"sms": 40,
+			"n": 12,
+			"ratio": {
+				"median": 0.9829650886647441,
+				"min": 0.9516286178223897,
+				"max": 0.9987508473769303
+			}
+		},
+		{
+			"of": "narrow/mix",
+			"sms": 48,
+			"n": 12,
+			"ratio": {
+				"median": 0.9907841325814284,
+				"min": 0.9722671900488103,
+				"max": 1.000744830122869
+			}
+		},
+		{
+			"of": "narrow/wide",
+			"sms": 8,
+			"n": 12,
+			"ratio": {
+				"median": 1.0011358020776466,
+				"min": 0.9927220512040232,
+				"max": 1.0142630854499863
+			}
+		},
+		{
+			"of": "narrow/wide",
+			"sms": 16,
+			"n": 12,
+			"ratio": {
+				"median": 1.0091341302705206,
+				"min": 0.9939713938609932,
+				"max": 1.0320478769101935
+			}
+		},
+		{
+			"of": "narrow/wide",
+			"sms": 24,
+			"n": 12,
+			"ratio": {
+				"median": 1.000957842117463,
+				"min": 0.9852470034267045,
+				"max": 1.0261533275165227
+			}
+		},
+		{
+			"of": "narrow/wide",
+			"sms": 32,
+			"n": 12,
+			"ratio": {
+				"median": 0.9902670017350429,
+				"min": 0.9789313469484152,
+				"max": 0.9932411044965426
+			}
+		},
+		{
+			"of": "narrow/wide",
+			"sms": 40,
+			"n": 12,
+			"ratio": {
+				"median": 0.9872995489166191,
+				"min": 0.9563749739563528,
+				"max": 1.008699660745956
+			}
+		},
+		{
+			"of": "narrow/wide",
+			"sms": 48,
+			"n": 12,
+			"ratio": {
+				"median": 0.9893155839472714,
+				"min": 0.972132394317856,
+				"max": 0.9986111136334259
+			}
+		},
+		{
+			"of": "wide/mix",
+			"sms": 8,
+			"n": 12,
+			"ratio": {
+				"median": 0.9989365796112453,
+				"min": 0.9806625371417146,
+				"max": 1.0136311149781252
+			}
+		},
+		{
+			"of": "wide/mix",
+			"sms": 16,
+			"n": 12,
+			"ratio": {
+				"median": 0.9955489317207207,
+				"min": 0.9758332976618,
+				"max": 1.0194308386754674
+			}
+		},
+		{
+			"of": "wide/mix",
+			"sms": 24,
+			"n": 12,
+			"ratio": {
+				"median": 0.9973944807683297,
+				"min": 0.9739804078554393,
+				"max": 1.032154923035596
+			}
+		},
+		{
+			"of": "wide/mix",
+			"sms": 32,
+			"n": 12,
+			"ratio": {
+				"median": 1.001944228930755,
+				"min": 0.991154274647602,
+				"max": 1.0189205606923026
+			}
+		},
+		{
+			"of": "wide/mix",
+			"sms": 40,
+			"n": 12,
+			"ratio": {
+				"median": 0.9978762729666685,
+				"min": 0.9739354976699752,
+				"max": 1.0117285204829738
+			}
+		},
+		{
+			"of": "wide/mix",
+			"sms": 48,
+			"n": 12,
+			"ratio": {
+				"median": 1.0022607045349186,
+				"min": 0.9902189262048952,
+				"max": 1.010598957886291
+			}
+		}
+	],
+	"order": [
+		{
+			"of": "narrow/mix",
+			"n": 36,
+			"even": {
+				"median": 0.9949516864328668,
+				"min": 0.9516286178223897,
+				"max": 1.01581719769564
+			},
+			"odd": {
+				"median": 0.9943451286570009,
+				"min": 0.9692366852286659,
+				"max": 1.0273145894909923
+			}
+		},
+		{
+			"of": "narrow/wide",
+			"n": 36,
+			"even": {
+				"median": 0.9936775895644341,
+				"min": 0.9563749739563528,
+				"max": 1.0320478769101935
+			},
+			"odd": {
+				"median": 0.9954771016802847,
+				"min": 0.9657169579355199,
+				"max": 1.0186864979431904
+			}
+		},
+		{
+			"of": "wide/mix",
+			"n": 36,
+			"even": {
+				"median": 0.9984730715348029,
+				"min": 0.9739354976699752,
+				"max": 1.0189205606923026
+			},
+			"odd": {
+				"median": 0.999881217804875,
+				"min": 0.9814191739006095,
+				"max": 1.032154923035596
+			}
+		}
+	],
+	"prior_mix_sha256": "5479bf6cc2dd901fb959fa8c1f0d74753ff6991aaa23a5f64be8d9b4bfcf6f55",
+	"verdicts": [
+		{
+			"rule": "A",
+			"arm": "alone/20ms/mix/8",
+			"value": 1.0105711734363407,
+			"verdict": "holds"
+		},
+		{
+			"rule": "A",
+			"arm": "alone/20ms/mix/48",
+			"value": 1.0001606024653953,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/mix/8",
+			"value": 239240644603.50012,
+			"verdict": "fact"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/mix/16",
+			"value": 237181357849.70706,
+			"verdict": "fact"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/mix/24",
+			"value": 236843727108.489,
+			"verdict": "fact"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/mix/32",
+			"value": 236274671523.97235,
+			"verdict": "fact"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/mix/40",
+			"value": 234947360868.76028,
+			"verdict": "fact"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/mix/48",
+			"value": 233644130363.95398,
+			"verdict": "fact"
+		},
+		{
+			"rule": "K wide",
+			"arm": "bw_shape_wide",
+			"value": 0,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C0 wide",
+			"arm": "cached/20ms/wide/8",
+			"value": 5.947016970835611,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C0 wide",
+			"arm": "cached/20ms/wide/16",
+			"value": 11.984808770795706,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/wide/8",
+			"value": 1.011980493346814,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/wide/8",
+			"value": 0.9908083889952206,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/wide/8",
+			"value": 236671210093.26767,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/wide/16",
+			"value": 1.0034166242340816,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/wide/16",
+			"value": 0.9957515809877241,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/wide/16",
+			"value": 236056763218.04498,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/wide/24",
+			"value": 0.9995624956727067,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/wide/24",
+			"value": 0.9972609488830253,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/wide/24",
+			"value": 236301473473.91895,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/wide/32",
+			"value": 0.997124716831287,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/wide/32",
+			"value": 0.9990830836251231,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/wide/32",
+			"value": 236530836102.279,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/wide/40",
+			"value": 1.0066499727285168,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/wide/40",
+			"value": 0.9928171819720594,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/wide/40",
+			"value": 233681410044.6372,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/wide/48",
+			"value": 0.9995595410731819,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/wide/48",
+			"value": 1.0017475433021157,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/wide/48",
+			"value": 233504212921.38602,
+			"verdict": "fact"
+		},
+		{
+			"rule": "K narrow",
+			"arm": "bw_shape_narrow",
+			"value": 0,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C0 narrow",
+			"arm": "cached/20ms/narrow/8",
+			"value": 2.418177542139763,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C0 narrow",
+			"arm": "cached/20ms/narrow/16",
+			"value": 4.358576378780073,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/narrow/8",
+			"value": 1.0048423324272595,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/narrow/8",
+			"value": 0.9953156106784251,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/narrow/8",
+			"value": 238080238234.48398,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/narrow/16",
+			"value": 0.9961674766136602,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/narrow/16",
+			"value": 1.0065278524384274,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/narrow/16",
+			"value": 238492792250.623,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/narrow/24",
+			"value": 0.9956390656692248,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/narrow/24",
+			"value": 1.0029769587309763,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/narrow/24",
+			"value": 236600828989.41846,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/narrow/32",
+			"value": 0.9959522211936455,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/narrow/32",
+			"value": 1.0007588216318055,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/narrow/32",
+			"value": 234193059595.5147,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/narrow/40",
+			"value": 1.0033911623435705,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/narrow/40",
+			"value": 0.9982268875406197,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/narrow/40",
+			"value": 231024475623.52783,
+			"verdict": "fact"
+		},
+		{
+			"rule": "C1 window",
+			"arm": "alone/20ms/narrow/48",
+			"value": 0.9988183639517786,
+			"verdict": "holds"
+		},
+		{
+			"rule": "C1 once",
+			"arm": "alone/20ms/narrow/48",
+			"value": 1.0056207614579151,
+			"verdict": "holds"
+		},
+		{
+			"rule": "fact",
+			"arm": "alone/20ms/narrow/48",
+			"value": 231196964204.53302,
+			"verdict": "fact"
+		},
+		{
+			"rule": "AA",
+			"arm": "aa/20ms/narrow/8",
+			"value": 1.0049494476640979,
+			"verdict": "holds"
+		},
+		{
+			"rule": "AA",
+			"arm": "aa/20ms/narrow/48",
+			"value": 0.9995696048136593,
+			"verdict": "holds"
+		},
+		{
+			"rule": "O",
+			"arm": "narrow/mix",
+			"value": 0.0006065577758659346,
+			"verdict": "holds"
+		},
+		{
+			"rule": "O",
+			"arm": "narrow/wide",
+			"value": 0.00179951211585061,
+			"verdict": "holds"
+		},
+		{
+			"rule": "O",
+			"arm": "wide/mix",
+			"value": 0.0014081462700721303,
+			"verdict": "holds"
+		},
+		{
+			"rule": "R narrow/mix",
+			"arm": "8",
+			"value": 0.998310981350206,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/mix",
+			"arm": "16",
+			"value": 1.0049600612124288,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/mix",
+			"arm": "24",
+			"value": 0.9988903831588434,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/mix",
+			"arm": "32",
+			"value": 0.9913358109064749,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/mix",
+			"arm": "40",
+			"value": 0.9829650886647441,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/mix",
+			"arm": "48",
+			"value": 0.9907841325814284,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/wide",
+			"arm": "8",
+			"value": 1.0011358020776466,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/wide",
+			"arm": "16",
+			"value": 1.0091341302705206,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/wide",
+			"arm": "24",
+			"value": 1.000957842117463,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/wide",
+			"arm": "32",
+			"value": 0.9902670017350429,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/wide",
+			"arm": "40",
+			"value": 0.9872995489166191,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R narrow/wide",
+			"arm": "48",
+			"value": 0.9893155839472714,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R wide/mix",
+			"arm": "8",
+			"value": 0.9989365796112453,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R wide/mix",
+			"arm": "16",
+			"value": 0.9955489317207207,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R wide/mix",
+			"arm": "24",
+			"value": 0.9973944807683297,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R wide/mix",
+			"arm": "32",
+			"value": 1.001944228930755,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R wide/mix",
+			"arm": "40",
+			"value": 0.9978762729666685,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "R wide/mix",
+			"arm": "48",
+			"value": 1.0022607045349186,
+			"verdict": "refutes"
+		},
+		{
+			"rule": "H",
+			"arm": "narrow/mix",
+			"value": 0,
+			"verdict": "refuted"
+		}
+	],
+	"host": {
+		"before": "host-before.txt",
+		"after": "host-after.txt",
+		"before_sha256": "ce5cd9e7deaa2cbceabc8dddcff4cf5f6dce6fe06f151c8d910b2c6abc95d051",
+		"after_sha256": "f236ae04117ce6bd70c3431775830b3b81ab31c2ce8f8c94a80838b70b2c27d0",
+		"other_compute_present": false
+	},
+	"not_measured": [
+		"DRAM bytes by a device counter: this device exposes none",
+		"L2 bytes served to the once arms from earlier runs, bounded by the L2 size",
+		"the two-stage step's own access order, waves and chain traffic (not_matched); the two-stage memory stage itself is not rerun here",
+		"any shape beside another launch",
+		"any other device"
+	],
+	"deviations": [],
+	"provenance": {
+		"commit": "10a7ead1a6",
+		"date": "2026-11-14T11:12:41Z",
+		"raw": "samples.jsonl",
+		"raw_sha256": "fdca58e8e052203ee3258c714f0b427c362e2cf11684fb81f0220c91ad667913",
+		"source_sha256": "30068d78275e4e721829cd736dcdcf2d57841223b2b2ee52cbf1602ac07c7d4d",
+		"cubin_sha256": "d20dc2652f5c9a60668e24959d091caca23c0cd6c32b1525613a2214e1f65c28"
+	},
+	"mix_source_sha256": "4a8f90c3606623ede1d62a2260a243ccb7f289d58b42463d5327ccee52d971b3",
+	"mix_cubin_sha256": "5e4f550f1ebf5579a02b86e6e6afe7e0799f0c5f0784716e98a9214ec38721e6",
+	"fill_source_sha256": "21ccd1d522c91410c645d1d551b578fcfc05a96d72083b99c2499310223735f6"
+}

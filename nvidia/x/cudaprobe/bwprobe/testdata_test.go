@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaprobe/bwprobe"
@@ -163,4 +164,64 @@ func TestGB10Mix(t *testing.T) {
 		}
 	}
 	t.Logf("testdata/gb10-mix.json sha256 %x", sha256.Sum256(data))
+}
+
+// TestGB10Shape checks the committed shape record: it decodes, it names
+// the sources and the preregistration this package holds, its verdicts are
+// what JudgeShape gives against testdata/gb10-mix.json, and a record with
+// one median moved no longer matches its verdicts.
+func TestGB10Shape(t *testing.T) {
+	data, err := os.ReadFile("testdata/gb10-shape.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := bwprobe.DecodeShape(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Provenance.SourceSHA256 != bwprobe.ShapeSourceSHA256() || s.MixSourceSHA256 != bwprobe.MixSourceSHA256() || s.FillSourceSHA256 != bwprobe.OwnedSourceSHA256() {
+		t.Errorf("record measured sources %s, %s and %s; package holds %s, %s and %s: run the probe again",
+			s.Provenance.SourceSHA256, s.MixSourceSHA256, s.FillSourceSHA256, bwprobe.ShapeSourceSHA256(), bwprobe.MixSourceSHA256(), bwprobe.OwnedSourceSHA256())
+	}
+	for _, f := range []struct{ path, want string }{
+		{"testdata/shape-prereg.txt", s.Preregistered},
+		{"testdata/gb10-mix.json", s.PriorSHA256},
+		{"testdata/twostage-mem.ptx", s.TwoStage.PTXSHA256},
+	} {
+		b, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != f.want {
+			t.Errorf("record names %s as %s, testdata holds %s", f.path, f.want, got)
+		}
+	}
+	prior, err := os.ReadFile("testdata/gb10-mix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := bwprobe.DecodeMix(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bwprobe.JudgeShape(s, m); !reflect.DeepEqual(got, s.Verdicts) {
+		t.Errorf("JudgeShape gives\n%v\nrecord holds\n%v", got, s.Verdicts)
+	}
+	// The check can fail: move the reported ratio at 48 SMs into the
+	// other band and the recomputed verdicts must differ.
+	moved := s
+	moved.Ratios = slices.Clone(s.Ratios)
+	for i, r := range moved.Ratios {
+		if r.Of == bwprobe.RatioNarrowMix && r.SMs == s.Device.SMs {
+			v := 0.93
+			if bwprobe.ShapeBand(r.Ratio.Median) == "accounts" {
+				v = 1.0
+			}
+			moved.Ratios[i].Ratio = bwprobe.Spread{Median: v, Min: v, Max: v}
+		}
+	}
+	if reflect.DeepEqual(bwprobe.JudgeShape(moved, m), s.Verdicts) {
+		t.Error("a record with its 48-SM ratio moved still matches its verdicts")
+	}
+	t.Logf("testdata/gb10-shape.json sha256 %x", sha256.Sum256(data))
 }
