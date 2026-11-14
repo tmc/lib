@@ -700,7 +700,7 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 		} else if bfn.IsPrivate {
 			bfn.BodyDecodeError = astUnsupported("private function")
 		} else {
-			bfn.Operations, bfn.BodyDecodeError = decodeASTBody(body, typeTable, constants, sig, version)
+			bfn.Operations, bfn.BodyDecodeError = decodeASTBody(body, typeTable, constants, strTable, sig, version)
 			if bfn.BodyDecodeError == nil && hasMemoryOps(bfn.Operations) && !bfn.IsEntry {
 				return nil, astUnsupported("memory route requires kernel entry")
 			}

@@ -73,7 +73,7 @@ func TestASTVectorMalformedCompleteBody(t *testing.T) {
 	} {
 		body := bytes.Clone(bm.Functions[0].BodyBytes)
 		mutate(body)
-		if ops, err := decodeASTBody(body, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version); ops != nil || err == nil {
+		if ops, err := decodeASTBody(body, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version); ops != nil || err == nil {
 			t.Fatal("malformed complete vector body published")
 		}
 	}

@@ -631,7 +631,7 @@ func TestViewMalformedBody(t *testing.T) {
 			if bytes.Equal(b, good) {
 				t.Fatal("mutation changes nothing")
 			}
-			if ops, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version); err == nil {
+			if ops, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version); err == nil {
 				t.Fatalf("decoded %d operations from a mutated body", len(ops))
 			}
 		})
@@ -639,7 +639,7 @@ func TestViewMalformedBody(t *testing.T) {
 	// The token bit clear and the token operand gone is a well-formed
 	// frame; it is refused only because the chain is then broken.
 	b := slices.Concat(good[:17], []byte{0}, good[18:26], good[27:])
-	if _, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version); err == nil || !strings.Contains(err.Error(), "broken memory predecessor token") {
+	if _, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version); err == nil || !strings.Contains(err.Error(), "broken memory predecessor token") {
 		t.Fatalf("tokenless load: %v", err)
 	}
 }

@@ -241,7 +241,7 @@ func TestFlowBytecodeLayout(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				b := bytes.Clone(got)
 				b[tt.off] = tt.b
-				ops, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version)
+				ops, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version)
 				if ops != nil || err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("decode = %v, want %q", err, tt.want)
 				}

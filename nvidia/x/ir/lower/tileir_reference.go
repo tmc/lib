@@ -3,6 +3,7 @@ package lower
 import (
 	"fmt"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"io"
 	"math"
 )
 
@@ -202,10 +203,19 @@ func EvalGrid(mod *tileir.Module, grid [3]int, bufs map[string][]float32) error 
 // encoding, so a NaN loaded from an f16 or bf16 buffer, or stored into
 // one, loses its payload.
 func EvalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any) error {
+	return EvalBuffersTo(nil, mod, grid, bufs)
+}
+
+// EvalBuffersTo is like [EvalBuffers], and writes what the module's
+// print_tko operations print to w, one write for each operation, the
+// blocks in order. A nil w discards it. A device prints the elements of
+// a tile in an order it does not define; the interpreter prints them in
+// row-major order, one application of the format for each element.
+func EvalBuffersTo(w io.Writer, mod *tileir.Module, grid [3]int, bufs map[string]any) error {
 	for _, n := range grid {
 		if n <= 0 {
 			return fmt.Errorf("tileirlower: grid %v", grid)
 		}
 	}
-	return evalBuffers(mod, grid, bufs)
+	return evalBuffers(mod, grid, bufs, w)
 }

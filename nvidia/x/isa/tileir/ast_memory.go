@@ -338,6 +338,13 @@ func (c *memoryChain) block(ops []*Operation) error {
 			}
 			c.current = op.Results[len(op.Results)-1]
 			c.lastStore = memoryStore(op.OpCode)
+		case "cuda_tile.print_tko":
+			// A print follows the chain without being a memory access: it
+			// is not a store, and the last access may precede it.
+			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
+				return astUnsupported("broken memory predecessor token")
+			}
+			c.current = op.Results[len(op.Results)-1]
 		case "cuda_tile.for":
 			if err := c.loop(op, op.Operands[3:], 1); err != nil {
 				return err

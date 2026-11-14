@@ -166,7 +166,7 @@ func TestASTMemoryMalformedFrames(t *testing.T) {
 		{0x3d, 6, 7, 28, 0, 0, 3},       // truncated optional groups
 		{0x3d, 2, 6, 7, 28, 0},          // invented result count
 	} {
-		ops, err := decodeASTBody(body, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version)
+		ops, err := decodeASTBody(body, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version)
 		if err == nil || ops != nil {
 			t.Fatalf("malformed memory body published: %x", body)
 		}
@@ -186,7 +186,7 @@ func TestASTMemoryMalformedFrames(t *testing.T) {
 	} {
 		body := bytes.Clone(bm.Functions[0].BodyBytes)
 		mutate(body)
-		if ops, err := decodeASTBody(body, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version); err == nil || ops != nil {
+		if ops, err := decodeASTBody(body, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version); err == nil || ops != nil {
 			t.Fatal("mutated complete frame published")
 		}
 	}

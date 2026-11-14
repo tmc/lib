@@ -3,6 +3,7 @@ package lower
 import (
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -60,12 +61,12 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 	for name, buf := range bufs {
 		typed[name] = buf
 	}
-	return evalBuffers(mod, grid, typed)
+	return evalBuffers(mod, grid, typed, nil)
 }
 
 // evalBuffers is evalModule for buffers of any element type; see
 // [EvalBuffers] and newBuffer.
-func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any) error {
+func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any, out io.Writer) error {
 	stripped, err := stripComments(mod)
 	if err != nil {
 		return err
@@ -93,7 +94,7 @@ func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any) error {
 	if !ok || len(sig.Inputs) != len(params) {
 		return errors.New("tileirlower: decoded signature disagrees with parameters")
 	}
-	in := &interp{grid: grid}
+	in := &interp{grid: grid, out: out}
 	for i, p := range params {
 		name := strings.TrimPrefix(p.Name, "%")
 		data, ok := bufs[name]
@@ -164,7 +165,8 @@ func (v *tileValue) kind() tileir.TypeKind {
 type interp struct {
 	params []*tileValue
 	bufs   []*buffer
-	grid   [3]int // the blocks along each dimension of the launch
+	grid   [3]int    // the blocks along each dimension of the launch
+	out    io.Writer // where print_tko writes, or nil for nowhere
 }
 
 func elements(t *tileir.TileType) int {
@@ -363,6 +365,7 @@ func stepOps() []stepOp {
 		compareSteps(),
 		shapeSteps(),
 		matmulSteps(),
+		utilitySteps(),
 		controlSteps(),
 	)
 }

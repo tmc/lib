@@ -86,6 +86,7 @@ func astBodyOps() []astOp {
 		compareOps(),
 		shapeOps(),
 		packOps(),
+		utilityOps(),
 		matmulOps(),
 		controlOps(),
 	)
@@ -423,7 +424,7 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 				return nil, astUnsupported("token %s must have exactly one consumer", name)
 			}
 		}
-		bfn.Operations, err = decodeASTBody(bfn.BodyBytes, bm.Types, bm.Constants, sig, version)
+		bfn.Operations, err = decodeASTBody(bfn.BodyBytes, bm.Types, bm.Constants, bm.Strings, sig, version)
 		if err != nil {
 			return nil, err
 		}
@@ -789,12 +790,27 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 			}
 			continue
 		}
-		if strings.HasPrefix(value, "\"") || strings.HasSuffix(value, "\"") {
+		quoted := strings.HasPrefix(value, "\"") || strings.HasSuffix(value, "\"")
+		if quoted {
 			var err error
 			value, err = strconv.Unquote(value)
 			if err != nil {
 				return nil, astUnsupported("invalid quoted attribute %s", a.Name)
 			}
+		}
+		if astStringAttrs[a.Name] {
+			if !quoted {
+				return nil, astUnsupported("attribute %s must be a quoted string", a.Name)
+			}
+			body = appendVarInt(body, uint64(registerString(&bm.Strings, value)))
+			continue
+		}
+		if a.Name == "predicate" {
+			var err error
+			if body, err = encodePredicate(body, value); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if astIntAttrs[a.Name] {
 			var err error
@@ -907,7 +923,7 @@ func (c *astCursor) uint() (uint64, error) {
 	return value, nil
 }
 
-func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type, version BytecodeVersion) ([]*Operation, error) {
+func decodeASTBody(body []byte, types []Type, constants [][]byte, strs []string, signature Type, version BytecodeVersion) ([]*Operation, error) {
 	if !astVersion(version) {
 		return nil, astUnsupported("body version %s", version)
 	}
@@ -927,6 +943,7 @@ func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type
 		c:         astCursor{data: body},
 		types:     types,
 		constants: constants,
+		strings:   strs,
 		version:   version,
 		returns:   sig.Results,
 		values:    append([]Type(nil), sig.Inputs...),
@@ -969,6 +986,7 @@ type astDecoder struct {
 	c         astCursor
 	types     []Type
 	constants [][]byte
+	strings   []string
 	version   BytecodeVersion
 	returns   []Type
 	values    []Type
@@ -1189,6 +1207,22 @@ func (d *astDecoder) op() (*Operation, error) {
 					attrs = append(attrs, a.Name)
 				}
 			}
+			continue
+		}
+		if astStringAttrs[a.Name] {
+			index, err := c.uint()
+			if err != nil || index >= uint64(len(d.strings)) {
+				return nil, fmt.Errorf("tileir: invalid string index for %s", a.Name)
+			}
+			attrs = append(attrs, a.Name+" = "+strconv.Quote(d.strings[index]))
+			continue
+		}
+		if a.Name == "predicate" {
+			text, err := d.predicate()
+			if err != nil {
+				return nil, err
+			}
+			attrs = append(attrs, a.Name+" = "+text)
 			continue
 		}
 		if astIntAttrs[a.Name] {

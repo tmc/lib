@@ -166,7 +166,7 @@ func TestRegionMemoryDecodeTokens(t *testing.T) {
 	b[23] = 1   // its init value,
 	b[29] = tok // its block argument
 	b[52] = 11  // and its continued value become tokens
-	ops, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Functions[0].Signature, bm.Version)
+	ops, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version)
 	if want := "token value 7 must have exactly one consumer"; ops != nil || err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("decode = %v, want %q", err, want)
 	}
