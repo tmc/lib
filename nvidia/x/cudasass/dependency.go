@@ -455,6 +455,8 @@ var opcodeClasses = map[string]OpcodeClass{
 	"BREV":          {Defs: 1},                                          // BREV Rd, Ra
 	"IDP4A":         {Defs: 1},                                          // IDP.4A.S8.S8 Rd, Ra, Rb, Rc
 	"VOTE":          {Defs: 1},                                          // VOTE.ANY R6, PT, P2 writes R6, and PT is a sink; VOTE.ALL P1, P1 writes P1
+	"VOTEU":         {Defs: 1},                                          // VOTEU.ANY UR14, UPT, PT writes UR14, the active mask of a warp-aggregated atomic
+	"UPOPC":         {Defs: 1},                                          // UPOPC UR12, UR14
 	"MATCH":         {Defs: 1},                                          // MATCH.ANY Rd, Ra
 	"REDUX":         {Defs: 1},                                          // REDUX.SUM.S32 URd, Ra
 	"ATOMS":         {Defs: 1, Loads: true, Stores: true, width: sized}, // ATOMS.MAX RZ, [R9+UR6], R24
@@ -503,6 +505,8 @@ var opcodeModifiers = map[string]string{
 	"BREV":          "",
 	"IDP4A":         "4A S8",
 	"VOTE":          "ANY ALL",
+	"VOTEU":         "ANY",
+	"UPOPC":         "",
 	"MATCH":         "ANY",
 	"REDUX":         "SUM S32 MAX OR",
 	"ATOMS":         "MAX POPC INC 32 ADD EXCH MIN S32 CAS 64",

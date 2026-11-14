@@ -27,12 +27,12 @@ var wideFixtures = []struct {
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
 	// testdata/liverange/convert.cu, recorded by gen.sh with nvdisasm 13.5,
 	// the last with -ftz=true.
-	{"testdata/liverange/convert.sm_90.wide.sass", 792},
-	{"testdata/liverange/convert.sm_121a.wide.sass", 1006},
-	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 1009},
+	{"testdata/liverange/convert.sm_90.wide.sass", 846},
+	{"testdata/liverange/convert.sm_121a.wide.sass", 947},
+	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 950},
 	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
-	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 102},
+	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 103},
 }
 
 // TestDefsUsesAgreesWithWideLifeRanges checks DefsUses instruction by
@@ -101,7 +101,7 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE", "R2P", "CGAERRBAR"} {
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE", "R2P", "CGAERRBAR", "VOTEU", "UPOPC"} {
 		if seen[op] == 0 {
 			t.Errorf("no fixture compares %s", op)
 		}

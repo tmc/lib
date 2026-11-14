@@ -205,9 +205,9 @@ liverange/convert.sm_90.wide.sass, convert.sm_121a.wide.sass and
 convert.sm_121a.ftz.wide.sass are convert.cu recorded the same way, the
 last built with -ftz=true. Their kernels hold the opcodes the wait census
 next met outside the covered subset in our kernels: F2FP, F2F, F2I, I2F,
-I2FP, FRND, IABS, FLO, BREV, IDP.4A, VOTE, MATCH, REDUX, ATOMS, LDGSTS,
-LDGDEPBAR, DEPBAR.LE, R2P, CGAERRBAR, and the WARPSYNC.COLLECTIVE and
-ENDCOLLECTIVE around a vote in divergent code. Each is covered only with
+I2FP, FRND, IABS, FLO, BREV, IDP.4A, VOTE, VOTEU, UPOPC, MATCH, REDUX,
+ATOMS, LDGSTS, LDGDEPBAR, DEPBAR.LE, R2P, CGAERRBAR, and the
+WARPSYNC.COLLECTIVE and ENDCOLLECTIVE around a vote in divergent code. Each is covered only with
 the modifiers these listings show. nvdisasm marks no predicate R2P PR
 writes, so TestR2PDefinesItsMaskPredicates checks those against how
 bits_probe reads them. HMMA stays outside the subset: covering it would also
