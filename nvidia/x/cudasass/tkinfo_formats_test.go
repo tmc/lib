@@ -2,6 +2,7 @@ package cudasass_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -11,8 +12,10 @@ import (
 // Fixtures holding the .note.nv.tkinfo section of real images byte for
 // byte; see testdata/README.md.
 const (
-	ptxas127Fixture = "testdata/tkinfo-ptxas-12.7-finalizer-sm120.cubin.hex"
-	ptxas129Fixture = "testdata/tkinfo-ptxas-12.9-finalizer-loaded-cc121.cubin.hex"
+	nvjetFixture         = "testdata/tkinfo-nvjet-127-sm121.cubin.hex"
+	nvjetUnpaddedFixture = "testdata/tkinfo-nvjet-unpadded-sm121.cubin.hex"
+	ptxas127Fixture      = "testdata/tkinfo-ptxas-12.7-finalizer-sm120.cubin.hex"
+	ptxas129Fixture      = "testdata/tkinfo-ptxas-12.9-finalizer-loaded-cc121.cubin.hex"
 )
 
 func TestReadToolchainsDescriptorVersions(t *testing.T) {
@@ -21,6 +24,8 @@ func TestReadToolchainsDescriptorVersions(t *testing.T) {
 		fixture string
 		want    []cudasass.Toolchain
 	}{
+		{nvjetFixture, []cudasass.Toolchain{{Tool: "cublas", Version: "12.x", Count: 1}}},
+		{nvjetUnpaddedFixture, []cudasass.Toolchain{{Tool: "cublas", Version: "12.x", Count: 1}}},
 		{ptxas127Fixture, []cudasass.Toolchain{finalizer, {Tool: "ptxas", Version: "Cuda compilation tools, release 12.7, V12.7.0", Count: 1}}},
 		{ptxas129Fixture, []cudasass.Toolchain{finalizer, {Tool: "ptxas", Version: "Cuda compilation tools, release 12.9, V12.9.0", Count: 1}}},
 	}
@@ -67,6 +72,27 @@ func TestReadTargetDescriptorVersions(t *testing.T) {
 	}
 }
 
+// TestReadTargetNvjet checks that an nvjet kernel's target stays unread.
+// Its notes, written by cuBLAS, record no -arch option, and nothing else in
+// the image names the feature-set suffix for that producer.
+func TestReadTargetNvjet(t *testing.T) {
+	for _, fixture := range []string{nvjetFixture, nvjetUnpaddedFixture} {
+		t.Run(fixture, func(t *testing.T) {
+			b := readHexFixture(t, fixture)
+			if b == nil {
+				t.Fatal("missing fixture")
+			}
+			got, err := cudasass.ReadTarget(bytes.NewReader(b))
+			if !errors.Is(err, cudasass.ErrNoTargetOption) {
+				t.Fatalf("ReadTarget = %v, %v; want ErrNoTargetOption", got, err)
+			}
+			if !strings.Contains(err.Error(), "notes by cublas 12.x") {
+				t.Errorf("error %q does not name the notes' tool", err)
+			}
+		})
+	}
+}
+
 // TestTKInfoUnknownVersion refuses a version word not measured.
 func TestTKInfoUnknownVersion(t *testing.T) {
 	b := readHexFixture(t, ptxas127Fixture)
@@ -80,5 +106,23 @@ func TestTKInfoUnknownVersion(t *testing.T) {
 	b[i+12] = 128
 	if _, err := cudasass.ReadToolchains(bytes.NewReader(b)); err == nil || !strings.Contains(err.Error(), "descriptor version 128") {
 		t.Errorf("version 128: err = %v", err)
+	}
+}
+
+// TestNoteUnpaddedOnlyAtEnd accepts an unpadded descriptor only where it
+// ends exactly at the section's end.
+func TestNoteUnpaddedOnlyAtEnd(t *testing.T) {
+	b := readHexFixture(t, nvjetUnpaddedFixture)
+	if b == nil {
+		t.Fatal("missing fixture")
+	}
+	i := bytes.Index(b, []byte("NVIDIA Corp\x00"))
+	if i < 12 || b[i-8] != 0x6a {
+		t.Fatal("fixture note's descsz is not 0x6a")
+	}
+	// One byte longer would run past the section.
+	b[i-8] = 0x6b
+	if got, err := cudasass.ReadToolchains(bytes.NewReader(b)); err != nil || len(got) != 0 {
+		t.Errorf("descsz past the section: ReadToolchains = %v, %v; want no stamp", got, err)
 	}
 }

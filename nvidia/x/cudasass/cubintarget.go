@@ -80,7 +80,8 @@ var ErrNoTargetOption = errors.New("cudasass: no -arch option in .note.nv.tkinfo
 // 13.5 writes the same e_flags for sm_103, sm_103f and sm_103a. The suffix
 // is read from the "-arch sm_XYs" option ptxas records in the
 // .note.nv.tkinfo note. ReadTarget returns an error wrapping
-// [ErrNoTargetOption] if no note records that option, and an error if
+// [ErrNoTargetOption], naming the tools whose notes carry no option, if no
+// note records that option, and an error if
 // two notes record different targets.
 //
 // The header's SM may be later than the option's. A CUDA 13.5 driver on a
@@ -101,7 +102,7 @@ func ReadTarget(r io.ReaderAt) (Target, error) {
 		return Target{}, fmt.Errorf("cudasass: read target: %w", err)
 	}
 	defer f.Close()
-	var opts []string
+	var opts, noArch []string // -arch options; tools whose notes have none
 	for _, sec := range f.Sections {
 		if sec.Type != elf.SHT_NOTE {
 			continue
@@ -125,11 +126,20 @@ func ReadTarget(r io.ReaderAt) (Target, error) {
 			}
 			if opt := archOption(options); opt != "" {
 				opts = append(opts, opt)
+				continue
 			}
+			tc, err := parseTKInfo(desc, f.ByteOrder)
+			if err != nil {
+				return Target{}, fmt.Errorf("cudasass: %s: %w", sec.Name, err)
+			}
+			noArch = append(noArch, tc.Tool+" "+tc.Version)
 		}
 	}
 	if len(opts) == 0 {
-		return Target{}, fmt.Errorf("cudasass: read target of sm_%d image: %w", sm, ErrNoTargetOption)
+		if len(noArch) == 0 {
+			return Target{}, fmt.Errorf("cudasass: read target of sm_%d image: no .note.nv.tkinfo note: %w", sm, ErrNoTargetOption)
+		}
+		return Target{}, fmt.Errorf("cudasass: read target of sm_%d image: notes by %s: %w", sm, strings.Join(noArch, ", "), ErrNoTargetOption)
 	}
 	t, err := ParseTarget(opts[0])
 	if err != nil {

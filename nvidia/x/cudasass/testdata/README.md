@@ -308,6 +308,10 @@ image's e_ident, e_machine, e_version and e_flags:
   compute capability 12.1 device: a finalizer 13.4 note with no -arch option and a ptxas
   12.9 note with version word 129 and -arch sm_120. e_flags is as loaded
   (SM 121; see the loaded-image target fixtures).
+- tkinfo-nvjet-127-sm121.cubin.hex and tkinfo-nvjet-unpadded-sm121.cubin.hex:
+  two nvjet kernels from the same capture. The notes are written by "cublas"
+  "12.x", carry version word 127 and no -arch option. In the second the
+  descriptor is 0x6a bytes and ends unpadded at the section's end.
 - tkinfo-ptxas-12.7-finalizer-sm120.cubin.hex: ELF 1263 of
   libcublas.so.13.10.0.20 (cuobjdump -xelf): a finalizer 13.4 note and a
   ptxas 12.7 note with version word 127 and -arch sm_120.

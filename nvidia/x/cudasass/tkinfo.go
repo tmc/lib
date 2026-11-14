@@ -39,8 +39,8 @@ func (t Toolchain) String() string {
 // tki_toolBranch, tki_toolOptions. See testdata/nvdisasm-13.0-sm121.json.
 //
 // The version word is 2 in every note CUDA 13 tools write. Notes from CUDA
-// 12.7 and 12.9 development builds of ptxas carry 127 and 129, with the same
-// six fields.
+// 12.7 and 12.9 development builds of ptxas carry 127 and 129, and the notes
+// in cuBLAS 13.10's nvjet kernels carry 127; all have the same six fields.
 // Those three values were measured on the 9345 notes of every ELF image in
 // cuBLAS and cuBLASLt 13.10 and in two serving captures; any other value is
 // refused.
@@ -144,7 +144,9 @@ func checkEVersion(r io.ReaderAt) error {
 }
 
 // nextNote splits one ELF note off the front of b, returning the remainder.
-// Note names and descriptors are each padded to a four-byte boundary.
+// Note names and descriptors are each padded to a four-byte boundary, except
+// that the last descriptor in a section may end unpadded at the section's
+// end, as cuBLAS's nvjet kernels write it.
 func nextNote(b []byte, order binary.ByteOrder) (name string, typ uint32, desc, rest []byte, err error) {
 	const hdr = 12
 	if len(b) < hdr {
@@ -156,7 +158,10 @@ func nextNote(b []byte, order binary.ByteOrder) (name string, typ uint32, desc, 
 	nameEnd := hdr + (namesz+3)&^3
 	descEnd := nameEnd + (descsz+3)&^3
 	if descEnd > uint64(len(b)) {
-		return "", 0, nil, nil, errors.New("truncated note")
+		if nameEnd+descsz != uint64(len(b)) {
+			return "", 0, nil, nil, errors.New("truncated note")
+		}
+		descEnd = nameEnd + descsz
 	}
 	name = strings.TrimRight(string(b[hdr:hdr+namesz]), "\x00")
 	return name, typ, b[nameEnd : nameEnd+descsz], b[descEnd:], nil
