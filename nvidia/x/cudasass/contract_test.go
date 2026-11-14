@@ -69,6 +69,15 @@ func TestContractDerived(t *testing.T) {
 			[]cudasass.Clause{cudasass.ClauseAlignment, cudasass.ClauseAccess, cudasass.ClauseAsync}},
 		{"indirect branch", func(c *cudasass.Contract) { c.Effects, c.Err = nil, errors.New("indirect branch") },
 			[]cudasass.Clause{cudasass.ClauseAlignment, cudasass.ClauseAccess, cudasass.ClauseAsync}},
+		{"bounded and counted waits", func(c *cudasass.Contract) {
+			c.Waits = []cudasass.Wait{{Class: cudasass.WaitBounded}, {Class: cudasass.WaitBoundedNoCause}, {Class: cudasass.WaitCounted}}
+		}, nil},
+		{"unbounded wait", func(c *cudasass.Contract) {
+			c.Waits = []cudasass.Wait{{Class: cudasass.WaitBounded}, {Function: "k", Address: 0x30, Class: cudasass.WaitUnbounded, Reason: "no deadline"}}
+		}, []cudasass.Clause{cudasass.ClauseWaits}},
+		{"unclassified wait", func(c *cudasass.Contract) {
+			c.Waits = []cudasass.Wait{{Function: "k", Address: 0x30, Class: cudasass.WaitUnclassified, Reason: "mbarrier"}}
+		}, []cudasass.Clause{cudasass.ClauseWaits}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := full()
@@ -91,6 +100,47 @@ func TestContractDerived(t *testing.T) {
 			}
 			if ok, why := c.Derived(cudasass.ClauseAsync); tt.name == "missing wait" && (ok || !strings.HasPrefix(why, "missing wait")) {
 				t.Errorf("async = %v, %q; want a missing wait", ok, why)
+			}
+		})
+	}
+}
+
+// TestContractWaits reads the waits clause from bounded.cu's cubin, as
+// nvcc compiled it, and from its mutant, whose bounded kernel lost its
+// deadline compare (see testdata/README.md).
+func TestContractWaits(t *testing.T) {
+	for _, tt := range []struct {
+		cubin, listing string
+		kernel         string
+		derived        bool
+	}{
+		{"bounded.sm_121a.cubin.hex", "bounded.sm_121a.sass", "bounded", true},
+		{"bounded.sm_121a.cubin.hex", "bounded.sm_121a.sass", "bounded_nocause", true},
+		{"bounded.sm_121a.cubin.hex", "bounded.sm_121a.sass", "counted", true},
+		{"bounded.sm_121a.cubin.hex", "bounded.sm_121a.sass", "cta_barrier", true},
+		{"bounded.sm_121a.cubin.hex", "bounded.sm_121a.sass", "unbounded", false},
+		{"bounded.mutant.sm_121a.cubin.hex", "bounded.mutant.sm_121a.sass", "bounded", false},
+	} {
+		t.Run(tt.cubin+"/"+tt.kernel, func(t *testing.T) {
+			im := readCubin(t, "testdata/waits/"+tt.cubin)
+			listing, err := os.ReadFile("testdata/waits/" + tt.listing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := cudasass.ParseString(string(listing))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := im.Contract(d.Function(tt.kernel), tt.kernel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ok, why := c.Derived(cudasass.ClauseWaits)
+			if ok != tt.derived {
+				t.Errorf("waits derived = %v (%s), want %v; waits %+v", ok, why, tt.derived, c.Waits)
+			}
+			if !ok && !strings.Contains(why, tt.kernel+" 0x70 unbounded") && !strings.Contains(why, tt.kernel+" 0xb0 unbounded") {
+				t.Errorf("waits reason %q does not name the unbounded wait", why)
 			}
 		})
 	}

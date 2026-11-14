@@ -233,6 +233,12 @@ waits/mutate.py overwrote two instructions of bounded: the UISETP that
 compares %globaltimer with the deadline became the cubin's own NOP, and
 the back edge BRA.U !UP0 became BRA.U, taken always. The two listings
 differ in those two lines alone.
+waits/bounded.sm_121a.cubin.hex (SHA-256
+178a1fe37150be42442edde4e50380ea43f3868b9e9d77d104e1477f5bf00c24) and
+waits/bounded.mutant.sm_121a.cubin.hex (SHA-256
+dd626bf220c9e651d1a6db65339b9fb7876b8836f56362d4565b4cca3cea6795) are
+the two cubins, xxd -p encoded; TestContractWaits derives the waits clause
+from them.
 
 # Effect fixtures
 

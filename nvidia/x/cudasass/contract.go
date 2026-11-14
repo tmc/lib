@@ -18,10 +18,11 @@ const (
 	ClauseAlignment               // the alignment each pointer parameter needs
 	ClauseAccess                  // what each pointer parameter is read or written through
 	ClauseAsync                   // every asynchronous copy waited for before use
+	ClauseWaits                   // every device-side wait ends: a deadline or a spin count
 )
 
 // Clauses lists every clause, in order.
-var Clauses = []Clause{ClauseTarget, ClauseResources, ClauseAlignment, ClauseAccess, ClauseAsync}
+var Clauses = []Clause{ClauseTarget, ClauseResources, ClauseAlignment, ClauseAccess, ClauseAsync, ClauseWaits}
 
 func (c Clause) String() string {
 	switch c {
@@ -35,6 +36,8 @@ func (c Clause) String() string {
 		return "access"
 	case ClauseAsync:
 		return "async"
+	case ClauseWaits:
+		return "waits"
 	}
 	return fmt.Sprintf("Clause(%d)", int(c))
 }
@@ -62,6 +65,11 @@ type Contract struct {
 
 	// MaxGPR is the highest general register the instructions name, or -1.
 	MaxGPR int
+
+	// Waits are the kernel's device-side waits other than CTA-local
+	// barriers ([CFG.Waits]). A kernel whose control flow graph cannot
+	// be built has one unclassified wait saying why.
+	Waits []Wait
 
 	targetErr error
 }
@@ -97,6 +105,15 @@ func (im *CubinImage) Contract(fn *Function, kernel string) (*Contract, error) {
 		c.MaxGPR = max(c.MaxGPR, maxGPR(inst))
 	}
 	c.Effects, c.Err = ExtractEffects(fn, c.Layout)
+	if g, err := NewCFG(fn); err != nil {
+		c.Waits = []Wait{{Function: fn.Name, Class: WaitUnclassified, Reason: err.Error()}}
+	} else {
+		for _, w := range g.Waits() {
+			if w.Class != WaitLocal {
+				c.Waits = append(c.Waits, w)
+			}
+		}
+	}
 	return c, nil
 }
 
@@ -127,6 +144,9 @@ func maxGPR(inst Instruction) int {
 // global access resolves to a parameter or a module global: one access
 // through a pointer loaded from memory leaves the parameter it came from
 // unknown. Async is derived when extraction found every copy waited for.
+// Waits is derived when no wait is unbounded or unclassified: an unbounded
+// wait, like a missing copy wait, is a defect in the kernel, and the
+// contract does not hold for it.
 func (c *Contract) Derived(cl Clause) (bool, string) {
 	switch cl {
 	case ClauseTarget:
@@ -160,6 +180,17 @@ func (c *Contract) Derived(cl Clause) (bool, string) {
 			return false, "missing wait: " + c.Err.Error()
 		case c.Err != nil:
 			return false, c.Err.Error()
+		}
+		return true, ""
+	case ClauseWaits:
+		var bad []Wait
+		for _, w := range c.Waits {
+			if w.Class == WaitUnbounded || w.Class == WaitUnclassified {
+				bad = append(bad, w)
+			}
+		}
+		if len(bad) > 0 {
+			return false, (&WaitError{bad}).Error()
 		}
 		return true, ""
 	}
