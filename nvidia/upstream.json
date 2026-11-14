@@ -9547,7 +9547,7 @@
           },
           {
             "path": "nvidia/dcgm/policy_legacy.provenance.json",
-            "sha256": "3270c6f271be2b6056eac66a95ada682fff913427898f0338a27e820a0a99af9"
+            "sha256": "4871319e52d2af5f2ee324b498db2d56b37896dd4d6647fbf107bd09b4cf6a0f"
           },
           {
             "path": "nvidia/dcgm/provenance.gen.go",
@@ -9656,7 +9656,7 @@
               "url": "https://github.com/tmc/libgen.git",
               "commit": "329ce92911cc661660ca59c7deef3c410f53f499",
               "tree": "6b54cbcb64f83eb8b9f924ba9fa05d1240115d6c",
-              "note": "libgen 329ce929 (main, 2026-11-08) ports parked 5104be3e without vendoring NVIDIA's proprietary datacenter-gpu-manager-4-dev 1:4.7.0-2 headers: gen-dcgm fetches the pinned .deb into os.UserCacheDir()/libgen/gen-dcgm/4.7.0-2 (or -cache DIR; -headers DIR also accepted) and checks it and every extracted file against cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt. Extraction needs zstd. Reproduced 2026-11-08: both .gen.go outputs byte for byte against 5104be3e; field_policy_v3.provenance.json records SHA256SUMS.txt in place of the vendored README.md, otherwise identical. Restamped 2026-11-11: policy_legacy.provenance.json and field_policy_v3.provenance.json gain generator, cwd and argv (lib 88aaf0286), which libgen 34b0e690 (branch work/dcgm-provenance-argv, not yet on main) emits; regenerating both recipes at 34b0e690 reproduces every dcgm output byte for byte. The commits recorded here predate it and omit those three fields."
+              "note": "libgen 329ce929 (main, 2026-11-08) ports parked 5104be3e without vendoring NVIDIA's proprietary datacenter-gpu-manager-4-dev 1:4.7.0-2 headers: gen-dcgm fetches the pinned .deb into os.UserCacheDir()/libgen/gen-dcgm/4.7.0-2 (or -cache DIR; -headers DIR also accepted) and checks it and every extracted file against cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt. Extraction needs zstd. Reproduced 2026-11-08: both .gen.go outputs byte for byte against 5104be3e; field_policy_v3.provenance.json records SHA256SUMS.txt in place of the vendored README.md, otherwise identical. Restamped 2026-11-11: policy_legacy.provenance.json and field_policy_v3.provenance.json gain generator, cwd and argv (lib 88aaf0286), which libgen 34b0e690 (branch work/dcgm-provenance-argv, not yet on main) emits; regenerating both recipes at 34b0e690 reproduces every dcgm output byte for byte. The commits recorded here predate it and omit those three fields. The 2026-11-13 regeneration at libgen ba416f3d, which does not contain 34b0e690, dropped them from policy_legacy.provenance.json again; they are restored by hand, byte for byte as before."
             }
           }
         }
