@@ -11,15 +11,22 @@ import (
 
 // Units of a rate.
 const (
-	BytesPerSecond = "bytes per second" // read plus written
-	FLOPPerSecond  = "flop per second"
+	BytesPerSecond     = "bytes per second" // read plus written
+	ReadBytesPerSecond = "bytes read per second"
+	FLOPPerSecond      = "flop per second"
+	FMAPerSecond       = "fma per second" // multiply-adds, over all lanes
 )
 
 // PerUnit returns what one counted chunk of the work is worth, and the
 // unit of its rate.
 func PerUnit(work string) (float64, string) {
-	if work == WorkFMA {
+	switch work {
+	case WorkFMA:
 		return ChunkFLOPs, FLOPPerSecond
+	case WorkStream:
+		return ChunkBytes, ReadBytesPerSecond
+	case WorkDep:
+		return DepChunkFMAs, FMAPerSecond
 	}
 	return 2 * ChunkBytes, BytesPerSecond
 }

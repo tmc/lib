@@ -50,10 +50,14 @@ type Arm struct {
 	Pool     []int  `json:"pool,omitempty"`
 	WindowNS uint64 `json:"window_ns,omitempty"`
 
-	// Owned arms only: the chunks of each block's slice, and the passes
-	// over it before a block stops, 0 for until the deadline.
+	// Owned and mix arms only: the chunks of each block's slice (for
+	// bw_stream, the columns of each region of it), and the passes over
+	// it before a block stops, 0 for until the deadline.
 	SliceChunks uint64 `json:"slice_chunks,omitempty"`
 	Passes      uint64 `json:"passes,omitempty"`
+
+	// Stream arms only: the bytes between a lane's loads.
+	StrideBytes uint64 `json:"stride_bytes,omitempty"`
 }
 
 // AloneName returns the name of the alone arm of p.
