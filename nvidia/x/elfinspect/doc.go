@@ -13,6 +13,7 @@
 // [debug/elf.NewFile] rejects, and [Arch] reads the SM its header records.
 // [NVInfoRecords] splits a .nv.info section into its EIATTR records, and
 // [Kernels] decodes each entry point's required and maximum CTA shape,
-// register ceiling and count, static shared memory and parameter layout.
+// register ceiling and count, stack frame, static shared memory and
+// parameter layout.
 // Tests check both against cuobjdump -elf for cubins in testdata/cuobjdump.
 package elfinspect

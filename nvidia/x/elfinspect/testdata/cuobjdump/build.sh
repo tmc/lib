@@ -10,6 +10,7 @@ for sm in 90a 100a 121a; do
 	ptxas -arch=sm_$sm -o $out/reqntid_sm$sm.cubin $out/reqntid_sm$sm.ptx
 	rm $out/reqntid_sm$sm.ptx
 done
+nvcc -cubin -arch=sm_121a -o $out/frame_sm121a.cubin frame.cu
 for c in $out/*.cubin; do
 	cuobjdump -elf $c > ${c%.cubin}.elf.txt
 done

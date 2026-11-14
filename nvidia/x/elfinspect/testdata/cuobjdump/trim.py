@@ -2,7 +2,7 @@
 # and each .text.<k> header with its lmem/smem line; hex-encode each cubin.
 import re, sys, pathlib
 src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-for name in ["kernels_sm90a", "kernels_sm121a", "reqntid_sm90a", "reqntid_sm121a"]:
+for name in ["kernels_sm90a", "kernels_sm121a", "reqntid_sm90a", "reqntid_sm121a", "frame_sm121a"]:
     lines = (src / f"{name}.elf.txt").read_text().splitlines()
     start = next(i for i, l in enumerate(lines) if l.endswith("-bit ELF") or "-bit ELF:" in l)
     end = lines.index("", start)

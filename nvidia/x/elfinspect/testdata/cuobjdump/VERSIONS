@@ -2,3 +2,4 @@ image: nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016
 nvcc: Cuda compilation tools, release 13.5, V13.5.37
 ptxas: Cuda compilation tools, release 13.5, V13.5.37
 cuobjdump: Cuda compilation tools, release 13.5, V13.5.37
+frame_sm121a: built with the same nvcc release outside the image

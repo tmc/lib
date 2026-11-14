@@ -50,6 +50,7 @@ var (
 	cuobjdumpField = regexp.MustCompile(`(\w+)\s*:\s*(0x[0-9a-f]+)`)
 	cuobjdumpText  = regexp.MustCompile(`(?m)^\.text\.(\S+)$`)
 	cuobjdumpRegs  = regexp.MustCompile(`function: (\S+)\(0x[0-9a-f]+\)\tregister count: (\d+)`)
+	cuobjdumpFrame = regexp.MustCompile(`function: (\S+)\(0x[0-9a-f]+\)\tframe size: (0x[0-9a-f]+)`)
 )
 
 // parseCuobjdump returns the SM and kernels cuobjdump -elf output reports,
@@ -83,7 +84,7 @@ func parseCuobjdump(t *testing.T, text string) (int, []Kernel) {
 	}
 	// cuobjdump prints the .text sections after the .nv.info ones.
 	for _, m := range cuobjdumpText.FindAllStringSubmatch(text, -1) {
-		ks = append(ks, Kernel{Name: m[1]})
+		ks = append(ks, Kernel{Name: m[1], FrameBytes: -1})
 	}
 	inTable := false
 	sc := bufio.NewScanner(strings.NewReader(text))
@@ -125,6 +126,11 @@ func parseCuobjdump(t *testing.T, text string) (int, []Kernel) {
 			if m := cuobjdumpRegs.FindStringSubmatch(val); m != nil && attr == "EIATTR_REGCOUNT" {
 				if k := byName(m[1]); k != nil {
 					k.Registers, _ = strconv.Atoi(m[2])
+				}
+			}
+			if m := cuobjdumpFrame.FindStringSubmatch(val); m != nil && attr == "EIATTR_FRAME_SIZE" {
+				if k := byName(m[1]); k != nil {
+					k.FrameBytes = hexes(m[2])[0]
 				}
 			}
 			continue
@@ -206,12 +212,13 @@ func TestParseCuobjdumpSeesEveryAttribute(t *testing.T) {
 			seen["maxntid"] = seen["maxntid"] || k.MaxNTID[0] > 0
 			seen["maxreg"] = seen["maxreg"] || k.MaxReg > 0 && k.MaxReg < 255
 			seen["registers"] = seen["registers"] || k.Registers > 0
+			seen["frame"] = seen["frame"] || k.FrameBytes > 0
 			seen["shared"] = seen["shared"] || k.SharedBytes > 0
 			seen["params"] = seen["params"] || len(k.Params) > 2
 			seen["parambytes"] = seen["parambytes"] || k.ParamBytes > 0
 		}
 	}
-	for _, a := range []string{"reqntid", "maxntid", "maxreg", "registers", "shared", "params", "parambytes"} {
+	for _, a := range []string{"reqntid", "maxntid", "maxreg", "registers", "frame", "shared", "params", "parambytes"} {
 		if !seen[a] {
 			t.Errorf("no fixture kernel sets %s", a)
 		}

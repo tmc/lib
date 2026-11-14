@@ -148,6 +148,7 @@ func TestKernelsTileiras(t *testing.T) {
 				Name:        tt.name,
 				ReqNTID:     tt.reqNTID,
 				MaxReg:      255,
+				FrameBytes:  -1, // this cubin has no module .nv.info
 				SharedBytes: 48,
 				ParamBytes:  24,
 				Params:      []Param{{0, 0, 8}, {1, 8, 8}, {2, 16, 8}},
@@ -159,8 +160,8 @@ func TestKernelsTileiras(t *testing.T) {
 	}
 }
 
-// TestKernelsNVCC reads a cubin nvcc wrote. The register counts and static
-// shared sizes are the ones cuobjdump -res-usage reports (see
+// TestKernelsNVCC reads a cubin nvcc wrote. The register counts, static
+// shared sizes and stack frames (none) are the ones cuobjdump -res-usage reports (see
 // x/cudaoccupancy's TestInspectCubin), and every parameter list must fill
 // exactly the parameter bytes the cubin declares.
 func TestKernelsNVCC(t *testing.T) {
@@ -201,8 +202,8 @@ func TestKernelsNVCC(t *testing.T) {
 			t.Errorf("kernel %s missing", name)
 			continue
 		}
-		if k.Registers != w[0] || k.SharedBytes != w[1] {
-			t.Errorf("%s: registers %d shared %d, want %d %d", name, k.Registers, k.SharedBytes, w[0], w[1])
+		if k.Registers != w[0] || k.SharedBytes != w[1] || k.FrameBytes != 0 {
+			t.Errorf("%s: registers %d shared %d frame %d, want %d %d 0", name, k.Registers, k.SharedBytes, k.FrameBytes, w[0], w[1])
 		}
 		if k.ParamBytes == 0 || len(k.Params) == 0 {
 			t.Errorf("%s: no parameters decoded: %+v", name, k)

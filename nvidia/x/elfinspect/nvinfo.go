@@ -23,6 +23,7 @@ const (
 const (
 	AttrMaxThreads     = 0x05 // EIATTR_MAX_THREADS: maximum CTA shape, three uint32
 	AttrReqNTID        = 0x10 // EIATTR_REQNTID: required CTA shape, three uint32
+	AttrFrameSize      = 0x11 // EIATTR_FRAME_SIZE: per-thread stack frame bytes, in .nv.info
 	AttrKParamInfo     = 0x17 // EIATTR_KPARAM_INFO: one kernel parameter
 	AttrCBankParamSize = 0x19 // EIATTR_CBANK_PARAM_SIZE: parameter bytes
 	AttrMaxRegCount    = 0x1b // EIATTR_MAXREG_COUNT: register ceiling
@@ -84,6 +85,7 @@ type Kernel struct {
 
 	MaxReg      int     // register ceiling (EIATTR_MAXREG_COUNT); 0 when absent
 	Registers   int     // registers per thread (EIATTR_REGCOUNT); 0 when absent
+	FrameBytes  int     // per-thread stack frame (EIATTR_FRAME_SIZE); -1 when absent
 	SharedBytes int     // static shared memory: the size of .nv.shared.<name>
 	ParamBytes  int     // parameter bytes (EIATTR_CBANK_PARAM_SIZE); 0 when absent
 	Params      []Param // parameters (EIATTR_KPARAM_INFO), in ordinal order
@@ -103,7 +105,7 @@ func Kernels(f *elf.File) ([]Kernel, error) {
 	byName := make(map[string]*Kernel)
 	for _, s := range f.Sections {
 		if name, ok := strings.CutPrefix(s.Name, ".text."); ok && name != "" && !strings.HasPrefix(name, "$__internal_") {
-			ks = append(ks, Kernel{Name: name})
+			ks = append(ks, Kernel{Name: name, FrameBytes: -1})
 		}
 	}
 	for i := range ks {
@@ -140,19 +142,34 @@ func Kernels(f *elf.File) ([]Kernel, error) {
 			return nil, fmt.Errorf("elfinspect: read symbols: %w", err)
 		}
 		for _, r := range recs {
-			if r.Attr != AttrRegCount || r.Format != FormatSVal {
+			attr := ""
+			switch {
+			case r.Format != FormatSVal:
+				continue
+			case r.Attr == AttrRegCount:
+				attr = "EIATTR_REGCOUNT"
+			case r.Attr == AttrFrameSize:
+				attr = "EIATTR_FRAME_SIZE"
+			default:
 				continue
 			}
 			if len(r.Value) != 8 {
-				return nil, fmt.Errorf("elfinspect: .nv.info: %w: EIATTR_REGCOUNT of %d bytes", ErrNVInfo, len(r.Value))
+				return nil, fmt.Errorf("elfinspect: .nv.info: %w: %s of %d bytes", ErrNVInfo, attr, len(r.Value))
 			}
 			// debug/elf omits the null symbol, so ELF index n is syms[n-1].
 			idx := binary.LittleEndian.Uint32(r.Value)
 			if idx == 0 || int(idx) > len(syms) {
-				return nil, fmt.Errorf("elfinspect: .nv.info: %w: EIATTR_REGCOUNT symbol %d of %d", ErrNVInfo, idx, len(syms))
+				return nil, fmt.Errorf("elfinspect: .nv.info: %w: %s symbol %d of %d", ErrNVInfo, attr, idx, len(syms))
 			}
-			if k := byName[syms[idx-1].Name]; k != nil {
-				k.Registers = int(binary.LittleEndian.Uint32(r.Value[4:]))
+			k := byName[syms[idx-1].Name]
+			if k == nil {
+				continue
+			}
+			v := int(binary.LittleEndian.Uint32(r.Value[4:]))
+			if r.Attr == AttrRegCount {
+				k.Registers = v
+			} else {
+				k.FrameBytes = v
 			}
 		}
 	}
