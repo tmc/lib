@@ -497,7 +497,7 @@ var opcodeModifiers = map[string]string{
 	"F2FP":          "BF16 F16 F32 PACK_AB SATFINITE E4M3 PACK_AB_MERGE_C UNPACK_B",
 	"F2F":           "F32 F64 BF16",
 	"F2I":           "FTZ U32 TRUNC NTZ FLOOR",
-	"I2F":           "S16 U16 F16 U32 RP U64",
+	"I2F":           "S16 U16 F16 U32 RP U64 F64 S64",
 	"I2FP":          "F32 S32 U32",
 	"FRND":          "FTZ FLOOR TRUNC CEIL",
 	"IABS":          "",

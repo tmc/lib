@@ -27,9 +27,9 @@ var wideFixtures = []struct {
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
 	// testdata/liverange/convert.cu, recorded by gen.sh with nvdisasm 13.5,
 	// the last with -ftz=true.
-	{"testdata/liverange/convert.sm_90.wide.sass", 846},
-	{"testdata/liverange/convert.sm_121a.wide.sass", 947},
-	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 950},
+	{"testdata/liverange/convert.sm_90.wide.sass", 885},
+	{"testdata/liverange/convert.sm_121a.wide.sass", 987},
+	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 990},
 	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
 	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 103},
@@ -126,6 +126,7 @@ var wideForms = []struct {
 	{"SEL.64", regexp.MustCompile(`^SEL\.64 `)},
 	{"USEL.64", regexp.MustCompile(`^USEL\.64 `)},
 	{"WARPSYNC.COLLECTIVE", regexp.MustCompile(`^WARPSYNC\.COLLECTIVE `)},
+	{"I2F.F64.S64", regexp.MustCompile(`^I2F\.F64\.S64 `)},
 }
 
 type wideKey struct {

@@ -124,3 +124,15 @@ extern "C" __global__ void fence_probe(unsigned *flag, unsigned *data, unsigned 
 		atomicAdd(count, 1ULL);
 	}
 }
+
+extern "C" __global__ void wide_probe(double *out, const long long *in, unsigned mask, int n)
+{
+	double acc = 0;
+	unsigned bits = 0;
+	for (int i = threadIdx.x; i < n; i += blockDim.x) {
+		acc += (double)in[i];
+		bits += __popc(mask >> (i & 7));
+		mask = mask * 3u + 1u;
+	}
+	out[threadIdx.x] = acc + bits;
+}
