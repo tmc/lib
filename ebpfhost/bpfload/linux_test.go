@@ -7,7 +7,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"unsafe"
 )
 
 func TestClosedMap(t *testing.T) {
@@ -140,5 +142,60 @@ func TestNativeLoad(t *testing.T) {
 			t.Fatal("readonly map permitted update")
 		}
 		t.Logf("pinned map open/info/read passed; existing pin replacement and readonly update refused")
+	}
+}
+
+func TestLoadRetriesEAGAIN(t *testing.T) {
+	tests := []struct {
+		name     string
+		failures int // leading errors before the load succeeds; -1 never succeeds
+		err      error
+		calls    int
+		wantErr  error
+	}{
+		{"success", 0, nil, 1, nil},
+		{"transient", 2, syscall.EAGAIN, 3, nil},
+		{"last attempt", loadAttempts - 1, syscall.EAGAIN, loadAttempts, nil},
+		{"persistent", -1, syscall.EAGAIN, loadAttempts, syscall.EAGAIN},
+		{"other refusal", -1, syscall.EINVAL, 1, syscall.EINVAL},
+	}
+	defer func(old func(uintptr, unsafe.Pointer, uintptr) (int, error)) { loadCall = old }(loadCall)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			loadCall = func(command uintptr, attr unsafe.Pointer, size uintptr) (int, error) {
+				calls++
+				if command != 5 {
+					t.Fatalf("command %d, want BPF_PROG_LOAD", command)
+				}
+				if tt.failures < 0 || calls <= tt.failures {
+					return -1, tt.err
+				}
+				f, err := os.Open("/dev/null")
+				if err != nil {
+					t.Fatal(err)
+				}
+				fd, err := syscall.Dup(int(f.Fd()))
+				f.Close()
+				return fd, err
+			}
+			o, _, err := Load(ProgramSpec{Type: 1, Instructions: make([]byte, 8)})
+			if calls != tt.calls {
+				t.Errorf("calls = %d, want %d", calls, tt.calls)
+			}
+			if tt.wantErr == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := o.Close(); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var load *LoadError
+			if !errors.As(err, &load) || !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want LoadError wrapping %v", err, tt.wantErr)
+			}
+		})
 	}
 }

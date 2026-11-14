@@ -33,8 +33,17 @@ func logText(b []byte) string {
 	return string(b)
 }
 
+// loadAttempts bounds how many times Load issues BPF_PROG_LOAD.
+const loadAttempts = 4
+
+// loadCall issues BPF_PROG_LOAD; tests replace it to inject errors.
+var loadCall = call
+
 // Load loads a program and returns its owned descriptor and verifier log.
-// It does not attach the program or retry a refused load.
+// It does not attach the program. The verifier abandons a load with EAGAIN
+// when a signal is pending, which Go's runtime preemption makes routine, so
+// Load retries EAGAIN, up to 4 attempts in all; it returns the last EAGAIN
+// after that. Every other refusal is returned without retry.
 func Load(spec ProgramSpec) (*Object, string, error) {
 	s, err := validateSpec(spec)
 	if err != nil {
@@ -51,7 +60,14 @@ func Load(spec ProgramSpec) (*Object, string, error) {
 		Name                        [16]byte
 		IfIndex, ExpectedAttachType uint32
 	}{Type: s.Type, Count: uint32(len(s.Instructions) / 8), Instructions: pointer(s.Instructions), License: pointer(license), LogLevel: 1, LogSize: uint32(len(log)), LogBuffer: pointer(log), ExpectedAttachType: s.ExpectedAttachType}
-	fd, err := call(5, unsafe.Pointer(&attr), unsafe.Sizeof(attr))
+	var fd int
+	for range loadAttempts {
+		clear(log)
+		fd, err = loadCall(5, unsafe.Pointer(&attr), unsafe.Sizeof(attr))
+		if !errors.Is(err, syscall.EAGAIN) {
+			break
+		}
+	}
 	runtime.KeepAlive(s.Instructions)
 	runtime.KeepAlive(license)
 	runtime.KeepAlive(log)
