@@ -239,6 +239,13 @@ waits/bounded.mutant.sm_121a.cubin.hex (SHA-256
 dd626bf220c9e651d1a6db65339b9fb7876b8836f56362d4565b4cca3cea6795) are
 the two cubins, xxd -p encoded; TestContractWaits derives the waits clause
 from them.
+waits/abortpoll.sm_121a.sass is abortpoll.cu, the serve megakernel's
+grid-barrier loop cut down, recorded as bounded.cu was but on a
+linux/arm64 host with CUDA 13.5 (V13.5.37) installed, not in the image.
+In both kernels the compiler folds the every-64th-poll read of the abort
+word into one exit predicate, set false or from that read; with the
+deadline deleted, no exit depends on the spin count alone, and
+TestWaitsAbortPoll holds the wait to unbounded, not counted.
 
 # Effect fixtures
 

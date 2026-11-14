@@ -1,0 +1,196 @@
+	.target	sm_121a
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.grid_sync_nodeadline --------------------------
+	.section	.text.grid_sync_nodeadline,"ax",@progbits
+	.align	128
+        .global         grid_sync_nodeadline
+        .type           grid_sync_nodeadline,@function
+        .size           grid_sync_nodeadline,(.L_x_17 - grid_sync_nodeadline)
+        .other          grid_sync_nodeadline,@"STO_CUDA_ENTRY STV_DEFAULT"
+grid_sync_nodeadline:
+.text.grid_sync_nodeadline:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   S2R R11, SR_TID.X ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   BSSY B0, `(.L_x_0) ;
+        /*0040*/                   HFMA2 R9, -RZ, RZ, 0, 0 ;
+        /*0050*/                   ISETP.NE.U32.AND P0, PT, R11, RZ, PT ;
+        /*0060*/               @P0 BRA `(.L_x_1) ;
+        /*0070*/                   MOV.64 R4, 0x1 ;
+        /*0080*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0090*/                   ATOMG.E.ADD.64.STRONG.GPU PT, R4, desc[UR4][R2.64], R4 ;
+        /*00a0*/                   LDG.E.64.STRONG.SYS R6, desc[UR4][R2.64] ;
+        /*00b0*/                   UMOV.64 UR6, 0xffffffff ;
+        /*00c0*/                   LOP3.LUT R6, R6, R4, RZ, 0x3c, !PT ;
+        /*00d0*/                   LOP3.LUT R7, R7, R5, RZ, 0x3c, !PT ;
+        /*00e0*/                   ISETP.GT.U64.AND P0, PT, R6, UR6, PT ;
+        /*00f0*/               @P0 BRA `(.L_x_1) ;
+        /*0100*/                   HFMA2 R0, -RZ, RZ, 0, 5.9604644775390625e-08 ;
+        /*0110*/                   MOV R9, RZ ;
+.L_x_4:
+        /*0120*/                   LOP3.LUT P0, RZ, R0, 0x3f, RZ, 0xc0, !PT ;
+        /*0130*/                   BSSY.RECONVERGENT B1, `(.L_x_2) ;
+        /*0140*/                   PLOP3.LUT P1, PT, PT, PT, PT, 0x8, 0x80 ;
+        /*0150*/               @P0 BRA `(.L_x_3) ;
+        /*0160*/                   LDC.64 R6, c[0x0][0x388] ;
+        /*0170*/                   LDG.E.STRONG.SYS R9, desc[UR4][R6.64] ;
+        /*0180*/                   ISETP.NE.U32.AND P1, PT, R9, RZ, PT ;
+.L_x_3:
+        /*0190*/                   NOP ;
+        /*01a0*/                   BSYNC.RECONVERGENT B1 ;
+.L_x_2:
+        /*01b0*/               @P1 BRA `(.L_x_1) ;
+        /*01c0*/                   NANOSLEEP 0x20 ;
+        /*01d0*/                   LDG.E.64.STRONG.SYS R6, desc[UR4][R2.64] ;
+        /*01e0*/                   UMOV.64 UR6, 0x100000000 ;
+        /*01f0*/                   IADD R0, R0, 0x1 ;
+        /*0200*/                   LOP3.LUT R6, R6, R4, RZ, 0x3c, !PT ;
+        /*0210*/                   LOP3.LUT R7, R7, R5, RZ, 0x3c, !PT ;
+        /*0220*/                   ISETP.GE.U64.AND P0, PT, R6, UR6, PT ;
+        /*0230*/              @!P0 BRA `(.L_x_4) ;
+.L_x_1:
+        /*0240*/                   BSYNC B0 ;
+.L_x_0:
+        /*0250*/                   LDC.64 R2, c[0x0][0x390] ;
+        /*0260*/                   IMAD.WIDE.U32 R2, R11, 0x4, R2 ;
+        /*0270*/                   STG.E desc[UR4][R2.64], R9 ;
+.L_x_14:
+        /*0280*/                   EXIT ;
+.L_x_5:
+        /*0290*/                   BRA `(.L_x_5);
+        /*02a0*/                   NOP;
+        /*02b0*/                   NOP;
+        /*02c0*/                   NOP;
+        /*02d0*/                   NOP;
+        /*02e0*/                   NOP;
+        /*02f0*/                   NOP;
+        /*0300*/                   NOP;
+        /*0310*/                   NOP;
+        /*0320*/                   NOP;
+        /*0330*/                   NOP;
+        /*0340*/                   NOP;
+        /*0350*/                   NOP;
+        /*0360*/                   NOP;
+        /*0370*/                   NOP;
+.L_x_17:
+
+
+//--------------------- .text.grid_sync           --------------------------
+	.section	.text.grid_sync,"ax",@progbits
+	.align	128
+        .global         grid_sync
+        .type           grid_sync,@function
+        .size           grid_sync,(.L_x_16 - grid_sync)
+        .other          grid_sync,@"STO_CUDA_ENTRY STV_DEFAULT"
+grid_sync:
+.text.grid_sync:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   S2R R0, SR_TID.X ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   BSSY B0, `(.L_x_6) ;
+        /*0040*/                   HFMA2 R9, -RZ, RZ, 0, 0 ;
+        /*0050*/                   LDCU.64 UR8, c[0x0][0x390] ;
+        /*0060*/                   ISETP.NE.U32.AND P0, PT, R0, RZ, PT ;
+        /*0070*/               @P0 BRA `(.L_x_7) ;
+        /*0080*/                   MOV.64 R6, 0x1 ;
+        /*0090*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*00a0*/                   ATOMG.E.ADD.64.STRONG.GPU PT, R6, desc[UR4][R2.64], R6 ;
+        /*00b0*/                   MOV R5, RZ ;
+        /*00c0*/                   MOV R4, R7 ;
+        /*00d0*/                   CS2R R10, SR_GLOBALTIMERLO ;
+        /*00e0*/                   LDG.E.STRONG.SYS R6, desc[UR4][R2.64+0x4] ;
+        /*00f0*/                   MOV R7, RZ ;
+        /*0100*/                   ISETP.NE.U64.AND P0, PT, R6, R4, PT ;
+        /*0110*/               @P0 BRA `(.L_x_7) ;
+        /*0120*/                   HFMA2 R9, -RZ, RZ, 0, 0 ;
+        /*0130*/                   MOV R8, 0x1 ;
+.L_x_11:
+        /*0140*/                   LOP3.LUT P0, RZ, R8, 0x3f, RZ, 0xc0, !PT ;
+        /*0150*/                   YIELD ;
+        /*0160*/                   BSSY.RECONVERGENT B1, `(.L_x_8) ;
+        /*0170*/                   PLOP3.LUT P1, PT, PT, PT, PT, 0x8, 0x80 ;
+        /*0180*/               @P0 BRA `(.L_x_9) ;
+        /*0190*/                   LDC.64 R6, c[0x0][0x388] ;
+        /*01a0*/                   LDG.E.STRONG.SYS R9, desc[UR4][R6.64] ;
+        /*01b0*/                   ISETP.NE.U32.AND P1, PT, R9, RZ, PT ;
+.L_x_9:
+        /*01c0*/                   NOP ;
+        /*01d0*/                   BSYNC.RECONVERGENT B1 ;
+.L_x_8:
+        /*01e0*/               @P1 BRA `(.L_x_7) ;
+        /*01f0*/                   CS2UR UR6, SR_GLOBALTIMERLO ;
+        /*0200*/                   IADD.64 R6, -R10, UR6 ;
+        /*0210*/                   ISETP.GT.U64.AND P0, PT, R6, UR8, PT ;
+        /*0220*/               @P0 BRA `(.L_x_10) ;
+        /*0230*/                   NANOSLEEP 0x20 ;
+        /*0240*/                   LDG.E.STRONG.SYS R6, desc[UR4][R2.64+0x4] ;
+        /*0250*/                   HFMA2 R7, -RZ, RZ, 0, 0 ;
+        /*0260*/                   IADD R8, R8, 0x1 ;
+        /*0270*/                   ISETP.NE.U64.AND P0, PT, R6, R4, PT ;
+        /*0280*/              @!P0 BRA `(.L_x_11) ;
+        /*0290*/                   BRA `(.L_x_7) ;
+.L_x_10:
+        /*02a0*/                   BSSY B1, `(.L_x_12) ;
+        /*02b0*/                   MOV R10, 0x2d0 ;
+        /*02c0*/                   CALL.REL.NOINC `($grid_sync$_Z11record_stopPjPyj) ;
+        /*02d0*/                   BSYNC B1 ;
+.L_x_12:
+        /*02e0*/                   LDC.64 R2, c[0x0][0x388] ;
+        /*02f0*/                   LDG.E.STRONG.SYS R9, desc[UR4][R2.64] ;
+.L_x_7:
+        /*0300*/                   BSYNC B0 ;
+.L_x_6:
+        /*0310*/                   LDC.64 R2, c[0x0][0x398] ;
+        /*0320*/                   IMAD.WIDE.U32 R2, R0, 0x4, R2 ;
+        /*0330*/                   STG.E desc[UR4][R2.64], R9 ;
+.L_x_15:
+        /*0340*/                   EXIT ;
+        .type           $grid_sync$_Z11record_stopPjPyj,@function
+        .size           $grid_sync$_Z11record_stopPjPyj,(.L_x_16 - $grid_sync$_Z11record_stopPjPyj)
+$grid_sync$_Z11record_stopPjPyj:
+        /*0350*/                   LDC.64 R2, c[0x0][0x388] ;
+        /*0360*/                   HFMA2 R13, -RZ, RZ, 0, 1.78813934326171875e-07 ;
+        /*0370*/                   MOV R12, RZ ;
+        /*0380*/                   YIELD ;
+        /*0390*/                   ATOMG.E.CAS.STRONG.GPU PT, R8, [R2], R12, R13 ;
+        /*03a0*/                   LDC.64 R6, c[0x0][0x358] ;
+        /*03b0*/                   HFMA2 R9, -RZ, RZ, 0, 0 ;
+        /*03c0*/                   ISETP.NE.U32.AND P0, PT, R8, RZ, PT ;
+        /*03d0*/                   MOV R8, R10 ;
+        /*03e0*/               @P0 RET.REL.NODEC R8 `(grid_sync) ;
+        /*03f0*/                   R2UR UR6, R6.reuse ;
+        /*0400*/                   R2UR UR7, R7.reuse ;
+        /*0410*/                   R2UR UR10, R6 ;
+        /*0420*/                   R2UR UR11, R7 ;
+        /*0430*/                   MOV R9, R4 ;
+        /*0440*/                   LDC.64 R4, c[0x0][0x380] ;
+        /*0450*/                   STG.E.STRONG.SYS desc[UR6][R2.64+0x4], R9 ;
+        /*0460*/                   LDG.E.STRONG.SYS R5, desc[UR10][R4.64] ;
+        /*0470*/                   MOV R6, R10 ;
+        /*0480*/                   MOV R7, 0x0 ;
+        /*0490*/                   STG.E.STRONG.SYS desc[UR6][R2.64+0x8], R5 ;
+        /*04a0*/                   RET.REL.NODEC R6 `(grid_sync) ;
+.L_x_13:
+        /*04b0*/                   BRA `(.L_x_13);
+        /*04c0*/                   NOP;
+        /*04d0*/                   NOP;
+        /*04e0*/                   NOP;
+        /*04f0*/                   NOP;
+        /*0500*/                   NOP;
+        /*0510*/                   NOP;
+        /*0520*/                   NOP;
+        /*0530*/                   NOP;
+        /*0540*/                   NOP;
+        /*0550*/                   NOP;
+        /*0560*/                   NOP;
+        /*0570*/                   NOP;
+.L_x_16:
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4

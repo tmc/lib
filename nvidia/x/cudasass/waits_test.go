@@ -566,3 +566,43 @@ k:
 .L_x_296:
         /*0240*/                   BRA ` + "`" + `(.L_x_296);
 `
+
+// TestWaitsAbortPoll classifies the serve megakernel's grid-barrier loop,
+// as abortpoll.cu cuts it down. The loop reads the abort word only when a
+// spin count says so; with the deadline deleted, that count gates a load
+// but ends nothing, so the wait is unbounded, not counted.
+func TestWaitsAbortPoll(t *testing.T) {
+	listing, err := os.ReadFile("testdata/waits/abortpoll.sm_121a.sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := cudasass.ParseString(string(listing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		function string
+		want     cudasass.WaitClass
+	}{
+		{"grid_sync", cudasass.WaitBounded},
+		{"grid_sync_nodeadline", cudasass.WaitUnbounded},
+	} {
+		fn := d.Function(tt.function)
+		if fn == nil {
+			t.Fatalf("listing has no function %s", tt.function)
+		}
+		g, err := cudasass.NewCFG(fn)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.function, err)
+		}
+		var got []cudasass.Wait
+		for _, w := range g.Waits() {
+			if w.Class != cudasass.WaitLocal {
+				got = append(got, w)
+			}
+		}
+		if len(got) != 1 || got[0].Class != tt.want {
+			t.Errorf("%s: waits %+v, want one %v wait", tt.function, got, tt.want)
+		}
+	}
+}

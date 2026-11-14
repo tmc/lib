@@ -251,6 +251,7 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		"testdata/waits/call.sm_121a.bbcfg.dot":           "seed of FuzzDOTGraphs in dot_test.go",
 		"testdata/waits/bounded.cu":                       "CUDA source of the wait-class fixture, not a disassembly",
 		"testdata/waits/mutate.py":                        "rewrites the bounded fixture's cubin into its deadline mutant",
+		"testdata/waits/abortpoll.cu":                     "CUDA source of the abort-poll wait fixture, not a disassembly",
 		"testdata/waits/bounded.sm_121a.cubin.hex":        "cubin of the wait-class fixture, read by TestContractWaits",
 		"testdata/waits/bounded.mutant.sm_121a.cubin.hex": "cubin of the deadline mutant, read by TestContractWaits",
 		"testdata/liverange/defsuses.sm_121a.bbcfg.dot":   "seed of FuzzDOTGraphs in dot_test.go",
