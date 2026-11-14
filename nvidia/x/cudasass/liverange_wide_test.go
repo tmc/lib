@@ -21,13 +21,18 @@ var wideFixtures = []struct {
 	compared int
 }{
 	// testdata/liverange/defsuses.cu, recorded by gen.sh with nvdisasm 13.5.
-	{"testdata/liverange/defsuses.sm_90.wide.sass", 853},
-	{"testdata/liverange/defsuses.sm_121a.wide.sass", 807},
+	{"testdata/liverange/defsuses.sm_90.wide.sass", 859},
+	{"testdata/liverange/defsuses.sm_121a.wide.sass", 812},
 	// BatchArgmax from a Llama-3.2-1B serving capture; see testdata/README.md.
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
+	// testdata/liverange/convert.cu, recorded by gen.sh with nvdisasm 13.5,
+	// the last with -ftz=true.
+	{"testdata/liverange/convert.sm_90.wide.sass", 642},
+	{"testdata/liverange/convert.sm_121a.wide.sass", 698},
+	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 701},
 	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
-	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 98},
+	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 102},
 }
 
 // TestDefsUsesAgreesWithWideLifeRanges checks DefsUses instruction by
@@ -91,7 +96,7 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL"} {
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR"} {
 		if seen[op] == 0 {
 			t.Errorf("no fixture compares %s", op)
 		}

@@ -4,10 +4,11 @@
 # counts, inside the CUDA image the mnemonic controls use (see
 # ../mnemonics/gen.sh). defsuses.cu is recorded in wide mode instead, which
 # marks each register an instruction reads or writes, with nvdisasm's
-# basic-block control flow graph of its sm_121a build, and so is
-# tcgen05.cta1.sm_100a.ptx from ../../../cudalowering/testdata, assembled
-# for sm_100a. Nothing is launched. The .sass files are byte-exact nvdisasm
-# output; do not edit them.
+# basic-block control flow graph of its sm_121a build. convert.cu is
+# recorded in wide mode too, its sm_121a build again with -ftz=true, and so
+# is tcgen05.cta1.sm_100a.ptx from ../../../cudalowering/testdata,
+# assembled for sm_100a. Nothing is launched. The .sass files are
+# byte-exact nvdisasm output; do not edit them.
 set -e
 IMAGE=nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
 : "${PLATFORM:=linux/arm64}"
@@ -20,6 +21,12 @@ for cu in *.cu; do
 	for arch in $ARCHS; do
 		nvcc -cubin -arch="$arch" -o "/tmp/k.cubin" "$cu"
 		case $cu in
+		convert.cu)
+			nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.wide.sass"
+			if [ "$arch" = sm_121a ]; then
+				nvcc -cubin -arch="$arch" -ftz=true -o /tmp/k.cubin "$cu"
+				nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.ftz.wide.sass"
+			fi ;;
 		defsuses.cu)
 			nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.wide.sass"
 			if [ "$arch" = sm_121a ]; then

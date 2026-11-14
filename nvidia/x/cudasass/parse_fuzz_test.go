@@ -244,6 +244,7 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		"testdata/mnemonics/gen.sh":                       "records the mnemonic controls",
 		"testdata/liverange/cs2r.cu":                      "CUDA source of the CS2R life-range witness, not a disassembly",
 		"testdata/liverange/defsuses.cu":                  "CUDA source of the wide life-range witness, not a disassembly",
+		"testdata/liverange/convert.cu":                   "CUDA source of the conversion life-range witness, not a disassembly",
 		"testdata/liverange/gen.sh":                       "records the life-range witnesses",
 		"testdata/waits/spin.cu":                          "CUDA source of the spin-wait fixture, not a disassembly",
 		"testdata/waits/gen.sh":                           "records the spin-wait fixtures",

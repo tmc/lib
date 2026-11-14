@@ -342,6 +342,7 @@ const (
 	pairs64              // as pairs, but only with a .64 modifier: IADD.64, MOV.64
 	counter              // CS2R, CS2UR: the destination is a pair unless .32
 	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs; with .HI, the addend alone
+	convert              // F2F.F64.F32, I2F.U64: the destination has the first of two types' width, the source the last's
 )
 
 // opcodeClasses covers the instruction subset observed in the sm_121a
@@ -438,6 +439,27 @@ var opcodeClasses = map[string]OpcodeClass{
 	"BREAK":    {},                                         // @P0 BREAK.RELIABLE P1, B1 reads P0 and P1; B1 is a convergence barrier, not a register
 	"USEL":     {Defs: 1, width: pairs64},                  // USEL URd, URZ, 0x1, !UP0; USEL.64 URd, URa, URb, !UP0 selects pairs
 	"CCTL":     {Fence: true},                              // CCTL.IVALL, after the load of ld.acquire.gpu, invalidates L1 and names no register
+
+	// The opcodes below are covered on the witness of
+	// testdata/liverange/convert.cu's wide life ranges, with the
+	// modifiers [opcodeModifiers] lists.
+	"F2FP":      {Defs: 1},                                          // F2FP.BF16.F32.PACK_AB Rd, Ra, Rb; F2FP.SATFINITE.E4M3.F32.PACK_AB_MERGE_C Rd, Ra, Rb, RZ
+	"F2F":       {Defs: 1, width: convert},                          // F2F.F64.F32 Rd, Ra writes Rd:Rd+1; F2F.F32.F64 Rd, Ra reads Ra:Ra+1
+	"F2I":       {Defs: 1},                                          // F2I.U32.TRUNC.NTZ Rd, Ra
+	"I2F":       {Defs: 1, width: convert},                          // I2F.S16 Rd, Ra; I2F.U64 Rd, Ra reads Ra:Ra+1
+	"I2FP":      {Defs: 1},                                          // I2FP.F32.S32 Rd, Ra
+	"FRND":      {Defs: 1},                                          // FRND.FLOOR Rd, Ra
+	"IABS":      {Defs: 1},                                          // IABS Rd, Ra
+	"FLO":       {Defs: 1},                                          // FLO.U32.SH Rd, Ra
+	"BREV":      {Defs: 1},                                          // BREV Rd, Ra
+	"IDP4A":     {Defs: 1},                                          // IDP.4A.S8.S8 Rd, Ra, Rb, Rc
+	"VOTE":      {Defs: 1},                                          // VOTE.ANY R6, PT, P2 writes R6, and PT is a sink; VOTE.ALL P1, P1 writes P1
+	"MATCH":     {Defs: 1},                                          // MATCH.ANY Rd, Ra
+	"REDUX":     {Defs: 1},                                          // REDUX.SUM.S32 URd, Ra
+	"ATOMS":     {Defs: 1, Loads: true, Stores: true, width: sized}, // ATOMS.MAX RZ, [R9+UR6], R24
+	"LDGSTS":    {Loads: true, Stores: true, width: sized},          // LDGSTS.E.BYPASS.128 [R32], desc[UR10][R6.64] copies global to shared, naming no destination register
+	"LDGDEPBAR": {Fence: true},                                      // commits the LDGSTS before it as one group
+	"DEPBAR":    {Fence: true},                                      // DEPBAR.LE SB0, 0x0 waits for copy groups; SB0 is a scoreboard, not a register
 }
 
 // opcodeModifiers lists, for some opcodes of [opcodeClasses], every
@@ -446,23 +468,40 @@ var opcodeClasses = map[string]OpcodeClass{
 // make the instruction a branch, as WARPSYNC.COLLECTIVE Rm, `(target) is,
 // and an entry must not cover a form nobody has looked at.
 var opcodeModifiers = map[string]string{
-	"LEA":      "HI X SX32",
-	"ULEA":     "HI X SX32",
-	"FSETP":    "F LT EQ LE GT NE GE NUM NAN LTU EQU LEU GTU NEU GEU T AND OR XOR FTZ",
-	"FSEL":     "",
-	"FMNMX":    "FTZ NAN",
-	"MUFU":     "COS SIN EX2 LG2 RCP RSQ SQRT TANH RCP64H RSQ64H",
-	"FCHK":     "",
-	"HADD2":    "F32 SAT",
-	"VIMNMX":   "S32 U32",
-	"UVIMNMX":  "S32 U32",
-	"IMNMX":    "S64 U64",
-	"USHF":     "L R U32 S32 U64 HI",
-	"R2UR":     "",
-	"WARPSYNC": "ALL",
-	"BREAK":    "RELIABLE",
-	"USEL":     "64",
-	"CCTL":     "IVALL",
+	"LEA":       "HI X SX32",
+	"ULEA":      "HI X SX32",
+	"FSETP":     "F LT EQ LE GT NE GE NUM NAN LTU EQU LEU GTU NEU GEU T AND OR XOR FTZ",
+	"FSEL":      "",
+	"FMNMX":     "FTZ NAN",
+	"MUFU":      "COS SIN EX2 LG2 RCP RSQ SQRT TANH RCP64H RSQ64H",
+	"FCHK":      "",
+	"HADD2":     "F32 SAT",
+	"VIMNMX":    "S32 U32",
+	"UVIMNMX":   "S32 U32",
+	"IMNMX":     "S64 U64",
+	"USHF":      "L R U32 S32 U64 HI",
+	"R2UR":      "",
+	"WARPSYNC":  "ALL",
+	"BREAK":     "RELIABLE",
+	"USEL":      "64",
+	"CCTL":      "IVALL",
+	"F2FP":      "BF16 F16 F32 PACK_AB SATFINITE E4M3 PACK_AB_MERGE_C UNPACK_B",
+	"F2F":       "F32 F64 BF16",
+	"F2I":       "FTZ U32 TRUNC NTZ FLOOR",
+	"I2F":       "S16 U16 F16 U32 RP U64",
+	"I2FP":      "F32 S32 U32",
+	"FRND":      "FTZ FLOOR TRUNC CEIL",
+	"IABS":      "",
+	"FLO":       "U32 SH",
+	"BREV":      "",
+	"IDP4A":     "4A S8",
+	"VOTE":      "ANY ALL",
+	"MATCH":     "ANY",
+	"REDUX":     "SUM S32 MAX OR",
+	"ATOMS":     "MAX POPC INC 32 ADD EXCH MIN S32 CAS 64",
+	"LDGSTS":    "E BYPASS 128",
+	"LDGDEPBAR": "",
+	"DEPBAR":    "LE",
 }
 
 // Classify returns the class of an opcode, and false if it is not in the
@@ -597,6 +636,22 @@ func regWidth(class OpcodeClass, opcode string, n, total int) int {
 	case counter:
 		if n == 0 && !strings.Contains(opcode, ".32") {
 			return 2
+		}
+	case convert:
+		var types []int
+		for _, m := range strings.Split(opcode, ".")[1:] {
+			switch m {
+			case "F16", "BF16", "F32", "U16", "S16", "U32", "S32":
+				types = append(types, 1)
+			case "F64", "U64", "S64":
+				types = append(types, 2)
+			}
+		}
+		switch {
+		case len(types) == 2:
+			return types[min(n, 1)]
+		case len(types) == 1 && n > 0:
+			return types[0]
 		}
 	}
 	return 1

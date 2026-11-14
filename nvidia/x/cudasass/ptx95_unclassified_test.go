@@ -9,7 +9,7 @@ import (
 // Recognition elsewhere (for example SM100 instruction summaries) must not
 // silently authorize their use by the reordering legality model.
 func TestPTX95UnverifiedOpcodesStayUnclassified(t *testing.T) {
-	for _, opcode := range []string{"HMUL2", "DMMA", "OMMA", "QSPC", "UTMACMDFLUSH", "DEPBAR", "ELECT"} {
+	for _, opcode := range []string{"HMUL2", "DMMA", "OMMA", "QSPC", "UTMACMDFLUSH", "DEPBAR.GT", "ELECT"} {
 		if _, ok := cudasass.Classify(opcode); ok {
 			t.Errorf("%s classified without a qualified operand-effect fixture", opcode)
 		}
@@ -20,4 +20,6 @@ func TestPTX95UnverifiedOpcodesStayUnclassified(t *testing.T) {
 	// TestDefsUsesAgreesWithLifeRanges. MUFU and HADD2 are, on the
 	// per-instruction witness of TestDefsUsesAgreesWithWideLifeRanges, and
 	// so is USEL, met in a subroutine the wait classifier follows.
+	// DEPBAR is covered only as DEPBAR.LE, on the witness of
+	// testdata/liverange/convert.cu.
 }

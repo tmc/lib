@@ -285,8 +285,8 @@ func TestWaits(t *testing.T) {
 		{"subroutine that exits", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "@P1 EXIT", 1), []cudasass.Wait{{
 			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it can leave the function",
 		}}},
-		{"loop with an uncovered call", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "F2I.FTZ.U32.TRUNC.NTZ R12, R2", 1), []cudasass.Wait{{
-			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it has F2I.FTZ.U32.TRUNC.NTZ, outside the covered subset",
+		{"loop with an uncovered call", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "F2I.FTZ.U64.TRUNC R12, R2", 1), []cudasass.Wait{{
+			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it has F2I.FTZ.U64.TRUNC, outside the covered subset",
 		}}},
 		// A loop inside the subroutine is not a spin count of the loop
 		// that calls it.
