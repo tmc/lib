@@ -1503,6 +1503,7 @@ var loadCalls = map[string]callCount{
 	"afmoe_decode_gpu.go":             {2, 2},
 	"afmoe_route_native_test.go":      {2, 2},
 	"afmoe_bucket_native_test.go":     {2, 2},
+	"trainserve_cuda.go":              {2, 2},
 }
 
 // TestCallErrorsReleased checks that every module compile and load in the

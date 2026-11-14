@@ -104,16 +104,17 @@ func newCUDATrainerFromSource(dev *cuda.Device, s *trainServe, src string) (_ *c
 	cm, err := nvrtcx.Compile(src, nvrtcx.WithName("llama_train.cu"), nvrtcx.WithDeviceArch(dev),
 		nvrtcx.WithNameExpressions(cudaTrainerKernels...))
 	if err != nil {
-		return nil, fmt.Errorf("cuda trainer: compile: %w", err)
+		return nil, fmt.Errorf("cuda trainer: compile: %w", releaseErrorOwner(err))
 	}
 	c := &cudaTrainer{s: s, dev: dev, k: make(map[string]*cuda.Kernel)}
 	defer func() {
 		if err != nil {
-			c.Close()
+			err = errors.Join(err, c.Close())
 		}
 	}()
-	if c.mod, err = cm.LoadModule(dev); err != nil {
-		return nil, fmt.Errorf("cuda trainer: load: %w", err)
+	c.mod, err = cm.LoadModule(dev)
+	if err != nil {
+		return nil, fmt.Errorf("cuda trainer: load: %w", releaseErrorOwner(err))
 	}
 	for _, n := range cudaTrainerKernels {
 		lowered, ok := cm.LoweredName(n)
