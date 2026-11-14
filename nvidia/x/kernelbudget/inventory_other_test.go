@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cuptipmsampling/dutycycle"
+	"github.com/tmc/lib/nvidia/x/devlayout"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/moonep"
 	"github.com/tmc/lib/nvidia/x/mxfp4"
@@ -851,6 +852,46 @@ func miscUnits() []unit {
 		harness("relu_axpby", "reluAxpbyBaseline"),
 		harness("rsqrt_scale", "rsqrtScaleBaseline"),
 		litmusUnit(),
+		devlayoutUnit(),
+	}
+}
+
+// devlayoutProgram is the NVRTC program name Spec.VerifyDevice gives:
+// checkKernel+".cu" (device.go).
+const devlayoutProgram = "devlayout_check.cu"
+
+// devlayoutUnit is the layout check Spec.VerifyDevice (device.go) compiles
+// for the device and launches as one thread with no dynamic shared memory.
+// Its text is generated per spec and differs only in the structs and the
+// stores; the unit is the spec of devlayout's own device test,
+// testdata/all.devlayout, whose check source devlayout's TestGolden holds
+// in testdata/all.check.golden, with the spec's Header as the
+// devlayout_check.h the caller gives.
+func devlayoutUnit() unit {
+	const dir = "nvidia/x/devlayout"
+	return unit{
+		name:   "devlayout/check",
+		archs:  allArchs, // WithDeviceArch
+		source: readFile(dir + "/testdata/all.check.golden"),
+		nvrtc: &nvrtcProgram{
+			name: devlayoutProgram,
+			headers: func() (map[string]string, error) {
+				src, err := readFile(dir + "/testdata/all.devlayout")()
+				if err != nil {
+					return nil, err
+				}
+				spec, err := devlayout.Parse("all.devlayout", []byte(src))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]string{"devlayout_check.h": spec.Header()}, nil
+			},
+			options: shippedOptions(&goPackage{dir: dir, goos: "linux"}, "device.go", "Spec.VerifyDevice", devlayoutProgram),
+		},
+		kernels: []kernel{
+			// k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, ...).
+			{entry: "devlayout_check", block: 1, launcher: dir + "/device.go Spec.VerifyDevice"},
+		},
 	}
 }
 
@@ -934,6 +975,7 @@ var miscSites = map[string]site{
 
 	"nvidia/x/cudalitmus/litmus.cu":                   {n: 2, units: []string{"cudalitmus/litmus"}},
 	"nvidia/x/cuptipmsampling/dutycycle/dutycycle.go": {n: 1, units: []string{"dutycycle/duty_mma"}},
+	"nvidia/x/devlayout/check.go":                     {n: 1, units: []string{"devlayout/check"}},
 	"nvidia/x/examples/cuptibench/kernels.cu":         {n: 3, skip: "test-only: embedded and compiled only by cuptibench/benchmark_test.go; the directory has no non-test Go file"},
 	"nvidia/x/examples/ptx-sass-trace/kernels.cu":     {n: 9, units: []string{"ptx-sass-trace/kernels"}},
 
