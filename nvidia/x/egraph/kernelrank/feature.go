@@ -47,11 +47,11 @@ type Part struct {
 	Scalar     float64
 
 	// AloneDRAM is, for a part of one launch confined to some SMs, the
-	// DRAM bandwidth the device recorded for one launch alone on that
-	// many ([FactDRAMAlone], or [FactDRAMReadAlone] for a launch that
-	// writes nothing), in bytes per nanosecond. Its DRAM bytes are
-	// priced at it, not at the device rate scaled by coverage. It is 0
-	// for a part that is not confined or moves no DRAM bytes.
+	// DRAM bandwidth the device's records give one launch alone on that
+	// many with the part's reads and writes, in bytes per nanosecond
+	// (see the package documentation). Its DRAM bytes are priced at it,
+	// not at the device rate scaled by coverage. It is 0 for a part that
+	// is not confined or moves no DRAM bytes.
 	AloneDRAM float64
 }
 
@@ -360,6 +360,10 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		}
 		f.Parts = []Part{p}
 	default:
+		// A candidate with a confined launch that reads more than it
+		// writes is priced by the read-only stream's record; its
+		// copies are then priced from the same run.
+		stream := slices.ContainsFunc(c.Launches, func(l Launch) bool { return l.SMs > 0 && l.Work.ReadBytes > l.Work.WriteBytes })
 		for i, l := range c.Launches {
 			if usable(dev.MemoryBytes.Basis, allowUnverified) && float64(l.Work.WorkingSetBytes) > dev.MemoryBytes.Value {
 				return f, fmt.Errorf("%w: %s: working set %d bytes exceeds device memory", ErrIllegal, l.Kernel, l.Work.WorkingSetBytes)
@@ -373,25 +377,11 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			}
 			p.Kernel, p.Coverage, p.LocalBytes = l.Kernel, f.Launches[i].Coverage, local[i]
 			if l.SMs > 0 && p.DRAMBytes > 0 {
-				// A stream that only reads moves more bytes per
-				// second than a copy; each has its own record.
-				name, fact := aloneName(l.SMs), dev.DRAMAlone[l.SMs]
-				if l.Work.WriteBytes == 0 {
-					name, fact = FactDRAMReadAlone+fmt.Sprint(l.SMs), dev.DRAMReadAlone[l.SMs]
-				}
-				// The record is of a launch on every SM of its
-				// share; one that reaches fewer is not that launch.
-				if l.blocks() < l.SMs {
-					return f, fmt.Errorf("%w: %s: %d blocks on %d SMs; %s is for a launch that reaches all of them", ErrUnknown, l.Kernel, l.blocks(), l.SMs, name)
-				}
-				if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
-					return f, fmt.Errorf("%w: %s is confined to %d SMs, and %s of %s is %s", ErrUnknown, l.Kernel, l.SMs, name, dev.Product, orNone(fact.Basis))
-				}
-				if err := bandwidth(name, fact); err != nil {
+				rate, err := aloneRate(dev, l, stream, allowUnverified, rests, bandwidth)
+				if err != nil {
 					return f, err
 				}
-				rests(name, fact)
-				p.AloneDRAM = fact.Value
+				p.AloneDRAM = rate
 			}
 			f.Parts = append(f.Parts, p)
 		}
@@ -568,6 +558,61 @@ func stagingSteps(dev DeviceFacts, c Candidate, parts []Part, allowUnverified bo
 // confined reports whether any of c's launches is confined to some SMs.
 func confined(c Candidate) bool {
 	return slices.ContainsFunc(c.Launches, func(l Launch) bool { return l.SMs > 0 })
+}
+
+// aloneRate returns the DRAM bandwidth, in bytes per nanosecond, of l, a
+// launch confined to l.SMs SMs that moves DRAM bytes. A stream that only
+// reads moves more bytes per second than a copy, and each has its own
+// record: a launch that writes nothing is priced by [FactDRAMReadAlone],
+// one that writes as much as it reads or more by [FactDRAMAlone]. A
+// launch that writes W bytes and reads R > W is priced as a copy of W
+// and a read-only stream of R-W, in 2W/copy + (R-W)/read. In a candidate
+// priced by the stream (stream is set), a copy's rate is the stream's
+// times [FactDRAMCopyOfStream], so that both come from one run.
+func aloneRate(dev DeviceFacts, l Launch, stream, allowUnverified bool, rests func(string, Fact), bandwidth func(string, Fact) error) (float64, error) {
+	k := l.SMs
+	fact := func(name string, m map[int]Fact) (Fact, error) {
+		f := m[k]
+		// The record is of a launch on every SM of its share; one
+		// that reaches fewer is not that launch.
+		if l.blocks() < k {
+			return f, fmt.Errorf("%w: %s: %d blocks on %d SMs; %s is for a launch that reaches all of them", ErrUnknown, l.Kernel, l.blocks(), k, name)
+		}
+		if !usable(f.Basis, allowUnverified) || f.Value <= 0 {
+			return f, fmt.Errorf("%w: %s is confined to %d SMs, and %s of %s is %s", ErrUnknown, l.Kernel, k, name, dev.Product, orNone(f.Basis))
+		}
+		rests(name, f)
+		return f, nil
+	}
+	r, w := float64(l.Work.ReadBytes), float64(l.Work.WriteBytes)
+	if !stream {
+		name := aloneName(k)
+		copy, err := fact(name, dev.DRAMAlone)
+		if err != nil {
+			return 0, err
+		}
+		return copy.Value, bandwidth(name, copy)
+	}
+	name := FactDRAMReadAlone + fmt.Sprint(k)
+	read, err := fact(name, dev.DRAMReadAlone)
+	if err != nil {
+		return 0, err
+	}
+	if err := bandwidth(name, read); err != nil {
+		return 0, err
+	}
+	if w == 0 {
+		return read.Value, nil
+	}
+	ratio, err := fact(FactDRAMCopyOfStream+fmt.Sprint(k), dev.DRAMCopyOfStream)
+	if err != nil {
+		return 0, err
+	}
+	copy := read.Value * ratio.Value
+	if w >= r {
+		return copy, nil
+	}
+	return (r + w) / (2*w/copy + (r-w)/read.Value), nil
 }
 
 // aloneName returns the [FactDRAMAlone] name for k SMs.

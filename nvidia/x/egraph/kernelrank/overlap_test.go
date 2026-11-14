@@ -21,7 +21,7 @@ func synthetic2(bytesPerNs float64) kernelrank.Fact {
 // bandwidthFact reports whether k names a device fact of DRAM bandwidth
 // or of a share of it beside FMAs: the facts a synthetic case replaces.
 func bandwidthFact(k string) bool {
-	for _, prefix := range []string{kernelrank.FactDRAMPair, kernelrank.FactDRAMAlone, kernelrank.FactDRAMReadAlone, kernelrank.FactDRAMBesideFMA, kernelrank.FactFMABesideDRAM} {
+	for _, prefix := range []string{kernelrank.FactDRAMPair, kernelrank.FactDRAMAlone, kernelrank.FactDRAMReadAlone, kernelrank.FactDRAMCopyOfStream, kernelrank.FactDRAMBesideFMA, kernelrank.FactFMABesideDRAM} {
 		if strings.HasPrefix(k, prefix) {
 			return true
 		}
@@ -164,7 +164,7 @@ func TestOverlapDeclines(t *testing.T) {
 		// The pair record is of two DRAM-bound copies. Beside one,
 		// traffic meant to hit in L2 and FLOPs are other arms.
 		{name: "L2 traffic beside DRAM", facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200)},
-			edit: func(c *kernelrank.Candidate) { c.Launches[1].Work.ReadBytes = 3.5e6 },
+			edit: func(c *kernelrank.Candidate) { c.Launches[1].Work.ReadBytes, c.Launches[1].Work.WriteBytes = 2e6, 2e6 },
 			err:  kernelrank.ErrUnknown, reason: "stage1 moves 3000000 bytes served by L2 in overlap \"stages\"; no record holds L2 traffic beside DRAM traffic"},
 		{name: "FLOPs beside DRAM", facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200)},
 			edit: func(c *kernelrank.Candidate) {

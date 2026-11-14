@@ -45,7 +45,15 @@
 // A launch confined to some SMs ([Launch.SMs]), as a green context
 // confines it, moves its DRAM bytes at the bandwidth the device recorded
 // for one launch alone on that many SMs: [FactDRAMReadAlone] for a launch
-// that writes nothing, [FactDRAMAlone] for one that writes. Bandwidth does
+// that writes nothing, [FactDRAMAlone] for a copy, which writes as much
+// as it reads. One that writes W bytes and reads R > W is a copy of W and
+// a read-only stream of R-W. In a candidate with such a launch or one
+// that writes nothing, a copy's rate is the stream's times
+// [FactDRAMCopyOfStream], from the same run, so that the candidate's
+// rates come from one run; a candidate of copies only keeps
+// [FactDRAMAlone]. That two directions add in time is an assumption: the
+// records hold read-only streams and copies, and no other proportion.
+// Bandwidth does
 // not grow in proportion to SMs, so the whole-device rate scaled by the
 // share is never used for it: without a usable record for the count, a
 // confined launch that moves DRAM bytes is declined. The record is of a

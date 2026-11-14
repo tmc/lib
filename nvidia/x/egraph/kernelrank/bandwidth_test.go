@@ -32,7 +32,8 @@ var gb10Bandwidth = []string{
 
 // gb10Mix lists the facts the GB10 record holds from the bwprobe mix
 // record, testdata/gb10-mix.json: a copy alone on 32 and 40 SMs, a
-// read-only stream alone, and the share of its alone rate each side of a
+// read-only stream alone, a copy's rate over the stream's alone on each
+// count, and the share of its alone rate each side of a
 // copy beside a chain of dependent FMAs kept, in both orders. The mix
 // record's absolute FMA rates and its absolute rates beside FMAs are not
 // facts here: its chain runs in other blocks than the two-stage compute
@@ -46,6 +47,12 @@ var gb10Mix = []string{
 	kernelrank.FactDRAMReadAlone + "32",
 	kernelrank.FactDRAMReadAlone + "40",
 	kernelrank.FactDRAMReadAlone + "48",
+	kernelrank.FactDRAMCopyOfStream + "8",
+	kernelrank.FactDRAMCopyOfStream + "16",
+	kernelrank.FactDRAMCopyOfStream + "24",
+	kernelrank.FactDRAMCopyOfStream + "32",
+	kernelrank.FactDRAMCopyOfStream + "40",
+	kernelrank.FactDRAMCopyOfStream + "48",
 	kernelrank.FactDRAMBesideFMA + "8+40",
 	kernelrank.FactDRAMBesideFMA + "16+32",
 	kernelrank.FactDRAMBesideFMA + "24+24:dram-first",
@@ -136,7 +143,11 @@ func TestBandwidthFactsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := make(map[string]float64)
+	alone := make(map[string]float64)
 	for _, row := range r.Rows {
+		if k, ok := strings.CutPrefix(row.Arm, "alone/20ms/"); ok {
+			alone[k] = row.Parts[0].Rate.Median
+		}
 		if k, ok := strings.CutPrefix(row.Arm, "owned/alone/20ms/"); ok {
 			want[kernelrank.FactDRAMAlone+k] = row.Parts[0].Rate.Median / 1e9
 		}
@@ -197,7 +208,11 @@ func TestMixFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := make(map[string]float64)
+	alone := make(map[string]float64)
 	for _, row := range r.Rows {
+		if k, ok := strings.CutPrefix(row.Arm, "alone/20ms/"); ok {
+			alone[k] = row.Parts[0].Rate.Median
+		}
 		if k, ok := strings.CutPrefix(row.Arm, "alone/20ms/stream"); ok {
 			want[kernelrank.FactDRAMReadAlone+k] = row.Parts[0].Rate.Median / 1e9
 		}
@@ -226,6 +241,9 @@ func TestMixFacts(t *testing.T) {
 			}
 		}
 	}
+	for _, k := range []string{"8", "16", "24", "32", "40", "48"} {
+		want[kernelrank.FactDRAMCopyOfStream+k] = alone["owned"+k] / alone["stream"+k]
+	}
 	got := slices.Sorted(maps.Keys(want))
 	if !slices.Equal(got, slices.Sorted(slices.Values(gb10Mix))) {
 		t.Errorf("record gives %q", got)
@@ -237,8 +255,8 @@ func TestMixFacts(t *testing.T) {
 	for name, v := range want {
 		f := facts[name]
 		tol := 0.005 // rates, to the hundredth
-		if strings.HasPrefix(name, kernelrank.FactDRAMBesideFMA) || strings.HasPrefix(name, kernelrank.FactFMABesideDRAM) {
-			tol = 5e-5 // shares, to the ten-thousandth
+		if strings.HasPrefix(name, kernelrank.FactDRAMBesideFMA) || strings.HasPrefix(name, kernelrank.FactFMABesideDRAM) || strings.HasPrefix(name, kernelrank.FactDRAMCopyOfStream) {
+			tol = 5e-5 // shares and ratios, to the ten-thousandth
 		}
 		if math.Abs(f.Value-v) > tol {
 			t.Errorf("%s = %g, record gives %.5f", name, f.Value, v)
@@ -386,5 +404,58 @@ func TestBandwidthBesideFMA(t *testing.T) {
 		if want := 1e9 / 222.78 / tt.share; math.Abs(p.Ns-want) > 1e-6*want {
 			t.Errorf("FMAs on launch %d: %v, want %g ns", tt.fma, p, want)
 		}
+	}
+}
+
+// totalWork returns the work of ls together.
+func totalWork(ls []kernelrank.Launch) kernelrank.Work {
+	w := kernelrank.Work{Access: kernelrank.Sweep, Derivation: "sum"}
+	for _, l := range ls {
+		w.ReadBytes += l.Work.ReadBytes
+		w.WriteBytes += l.Work.WriteBytes
+		w.WorkingSetBytes += l.Work.WorkingSetBytes
+		w.ScalarFLOPs += l.Work.ScalarFLOPs
+	}
+	return w
+}
+
+// TestBandwidthDirection prices launches confined to 24 SMs that read
+// and write in other proportions than a copy, on the GB10's record. One
+// that reads 3e8 bytes and writes 1e8 is a copy of 1e8 and a read-only
+// stream of 2e8: 2e8/(234.17*0.9397) + 2e8/234.17 ns. A copy beside a
+// read-only launch in one candidate is priced at the stream's rate times
+// the copy's ratio to it in the same run, 234.17*0.9397; a copy alone
+// keeps the owned-slice record, 222.78.
+func TestBandwidthDirection(t *testing.T) {
+	d, m, _ := copies(t)
+	zero := 0
+	launch := func(name string, r, w int64) kernelrank.Launch {
+		return kernelrank.Launch{Kernel: name, Count: 1, Grid: [3]uint32{48, 1, 1}, Block: [3]uint32{1024, 1, 1},
+			Registers: &zero, StaticShared: &zero, FrameBytes: &zero, SMs: 24,
+			Work: &kernelrank.Work{ReadBytes: r, WriteBytes: w, WorkingSetBytes: r + w, Access: kernelrank.Sweep, Derivation: "invented"}}
+	}
+	const read, ratio, copy = 234.17, 0.9397, 222.78
+	tests := []struct {
+		name     string
+		launches []kernelrank.Launch
+		want     float64 // ns
+	}{
+		{"read only", []kernelrank.Launch{launch("r", 4e8, 0)}, 4e8 / read},
+		{"copy", []kernelrank.Launch{launch("c", 2e8, 2e8)}, 4e8 / copy},
+		{"reads three times its writes", []kernelrank.Launch{launch("m", 3e8, 1e8)}, 2e8/(read*ratio) + 2e8/read},
+		{"copy after a read-only launch", []kernelrank.Launch{launch("r", 4e8, 0), launch("c", 2e8, 2e8)}, 4e8/read + 4e8/(read*ratio)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := kernelrank.Candidate{Name: tt.name, Launches: tt.launches}
+			c.Work = totalWork(c.Launches)
+			got, err := m.Predict(d, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if math.Abs(got/tt.want-1) > 1e-4 {
+				t.Errorf("priced %.1f ns, want %.1f", got, tt.want)
+			}
+		})
 	}
 }

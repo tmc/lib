@@ -551,9 +551,9 @@ func (d Decision) Validate() error {
 		if split, ok := pairSplit(name); ok && (split[0] == 0 || f.Value <= 0) {
 			return fail("device fact %q: %g bytes per ns; the name needs two positive SM counts, smaller first, and the value must be positive", name, f.Value)
 		}
-		for _, prefix := range []string{FactDRAMAlone, FactDRAMReadAlone} {
+		for _, prefix := range []string{FactDRAMAlone, FactDRAMReadAlone, FactDRAMCopyOfStream} {
 			if k, ok := aloneSMs(name, prefix); ok && (k == 0 || f.Value <= 0) {
-				return fail("device fact %q: %g bytes per ns; the name needs a positive SM count, and the value must be positive", name, f.Value)
+				return fail("device fact %q: %g; the name needs a positive SM count, and the value must be positive", name, f.Value)
 			}
 		}
 		for _, prefix := range []string{FactDRAMBesideFMA, FactFMABesideDRAM} {

@@ -98,6 +98,13 @@ const (
 	// nothing is priced by it, not by the copy's rate.
 	FactDRAMReadAlone = "dram_read_bytes_per_ns_alone:"
 
+	// FactDRAMCopyOfStream, followed by an SM count k, names a copy's
+	// [FactDRAMAlone] rate over a read-only stream's [FactDRAMReadAlone]
+	// rate, both alone on k SMs in the processes of one run. It prices
+	// a copy in a candidate whose other DRAM bytes are priced by the
+	// stream, so that the candidate's rates come from one run.
+	FactDRAMCopyOfStream = "dram_copy_of_stream_alone:"
+
 	// FactDRAMBesideFMA, followed by d+f, names the share of its alone
 	// rate a DRAM-bound launch on d SMs kept while a chain of dependent
 	// scalar FMAs ran on f others, and FactFMABesideDRAM, followed by
@@ -140,9 +147,11 @@ type DeviceFacts struct {
 	DRAMPairs map[[2]int]Fact
 
 	// DRAMAlone holds the device's record of [FactDRAMAlone], keyed by
-	// SM count, and DRAMReadAlone that of [FactDRAMReadAlone].
-	DRAMAlone     map[int]Fact
-	DRAMReadAlone map[int]Fact
+	// SM count, DRAMReadAlone that of [FactDRAMReadAlone], and
+	// DRAMCopyOfStream that of [FactDRAMCopyOfStream].
+	DRAMAlone        map[int]Fact
+	DRAMReadAlone    map[int]Fact
+	DRAMCopyOfStream map[int]Fact
 
 	// DRAMBesideFMA and FMABesideDRAM hold the device's record of
 	// [FactDRAMBesideFMA] and [FactFMABesideDRAM], keyed by the name
@@ -179,6 +188,9 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 		}
 		if k, ok := aloneSMs(name, FactDRAMReadAlone); ok && k > 0 {
 			f.DRAMReadAlone = add(f.DRAMReadAlone, k, fact)
+		}
+		if k, ok := aloneSMs(name, FactDRAMCopyOfStream); ok && k > 0 {
+			f.DRAMCopyOfStream = add(f.DRAMCopyOfStream, k, fact)
 		}
 		if key, ok := besideSplit(name, FactDRAMBesideFMA); ok && key != "" {
 			f.DRAMBesideFMA = add(f.DRAMBesideFMA, key, fact)
@@ -240,7 +252,7 @@ func add[K comparable](m map[K]Fact, k K, f Fact) map[K]Fact {
 }
 
 // aloneSMs returns the SM count a name of the fact prefix names
-// ([FactDRAMAlone] or [FactDRAMReadAlone]) carries. ok is false for a
+// ([FactDRAMAlone], [FactDRAMReadAlone] or [FactDRAMCopyOfStream]) carries. ok is false for a
 // name of another fact; a name of this fact whose count is not a
 // positive decimal number returns 0 and true.
 func aloneSMs(name, prefix string) (k int, ok bool) {

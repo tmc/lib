@@ -195,8 +195,10 @@ func TestStagedDeclines(t *testing.T) {
 			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[1].Work.ScalarFLOPs = 1e8 },
 			err:  kernelrank.ErrUnknown, reason: "step1 is bound by its FLOPs (200000 ns against 12500 ns of DRAM traffic) in staging step 2 of 3"},
 		{name: "L2 traffic beside DRAM", facts: saturating, n: 2, b: 2, segs: two,
-			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[1].Work.ReadBytes = 3.5e6 },
-			err:  kernelrank.ErrUnknown, reason: "no record holds L2 traffic beside DRAM traffic"},
+			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) {
+				c.Launches[1].Work.ReadBytes, c.Launches[1].Work.WriteBytes = 2e6, 2e6
+			},
+			err: kernelrank.ErrUnknown, reason: "no record holds L2 traffic beside DRAM traffic"},
 		// One microbatch runs no two pools at once: FLOPs are priced.
 		{name: "FLOPs in one microbatch", facts: saturating, n: 2, b: 1, segs: two,
 			edit: func(_ *kernelrank.Decision, c *kernelrank.Candidate) {
