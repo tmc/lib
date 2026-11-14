@@ -61,7 +61,7 @@ func maxAbsLogitDiff(a, b []float32) float32 {
 // (-serve-prefix-cache=true) against -serve-prefix-cache=false across:
 //  1. Sequential 7-prompt shared-prefix workload (prefix_cache_hit_rate > 0.75);
 //  2. Two prompts sharing a prefix in the same step (PrefillBatch);
-//  3. Multi-step chunked prefill (serve.prompt_rows_per_step = 40 < 144);
+//  3. Multi-step chunked prefill (serve.prompt_rows_per_step = 32 < 144);
 //  4. LRU eviction pressure (capacity = 12 blocks < 18 workload blocks);
 //  5. Non-LIFO sequence slot allocation (slot != 0); and
 //  6. Corrupted-hash / remapped-slot GPU mutant and corrupted KV pool slot
@@ -376,9 +376,21 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 
 	t.Run("ChunkedPrefillAcrossSteps", func(t *testing.T) {
 		// 192-token prompts (128 system + 64 suffix) queued while a live anchor
-		// sequence is decoding with serve.prompt_rows_per_step=40 (< 144), so
-		// uncached prefill spans 5 mixed steps (40+40+40+40+32) and warm cached
-		// prefill spans 2 mixed steps (128 cached + 40 + 24).
+		// sequence is decoding with serve.prompt_rows_per_step=32 (< 144), so
+		// uncached prefill spans 6 mixed steps of 32 rows and warm cached
+		// prefill spans 2 (128 cached + 32 + 32).
+		//
+		// A row's logits depend on how its step partitions the rows: the
+		// padded row count picks the GEMM plans, and the chunk start places
+		// the attention tiles. The chunk size divides the 128-token prefix so
+		// that both arms run the suffix in the same steps and the comparison
+		// is exact. With 40-row chunks the arms split the suffix differently
+		// (120/160 against 128/168) and differ by about 0.03 with no cache
+		// defect.
+		const chunkRows = 32
+		if len(systemPrefix)%chunkRows != 0 {
+			t.Fatalf("chunk size %d does not divide the %d-token prefix", chunkRows, len(systemPrefix))
+		}
 		chunkPrompts := make([][]int32, 3)
 		for i := range chunkPrompts {
 			sfx := make([]int32, 64)
@@ -391,7 +403,7 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 		runChunked := func(enablePrefixCache bool) (logitsOut [][]float32, toksOut [][]int32, stepCounts []int, hits, total uint64) {
 			backend, _ := newConfiguredBackend(t, 8, map[string]any{
 				"serve.prefix_cache":         enablePrefixCache,
-				"serve.prompt_rows_per_step": 40,
+				"serve.prompt_rows_per_step": chunkRows,
 			})
 			defer backend.Close()
 			if backend.step.fp8 {
@@ -401,7 +413,7 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 			}
 
 			// Keep a short anchor sequence decoding so StartPrefill queues into
-			// mixed steps bounded by serve.prompt_rows_per_step=40.
+			// mixed steps bounded by serve.prompt_rows_per_step.
 			anchor := &continuousbatch.State{
 				ID:             "chunk-anchor",
 				PromptTokenIDs: []int32{int32(eng.mCfg.BOSTokenID), 701, 702, 703},
@@ -475,11 +487,11 @@ func TestServePrefixCacheExactParity(t *testing.T) {
 		wantLogits, wantToks, wantSteps, _, _ := runChunked(false)
 		gotLogits, gotToks, gotSteps, hits, total := runChunked(true)
 		t.Logf("chunked prefill step counts: uncached=%v cached=%v (hits=%d total=%d)", wantSteps, gotSteps, hits, total)
-		if !reflect.DeepEqual(wantSteps, []int{5, 5, 5}) {
-			t.Fatalf("uncached chunked step counts = %v, want [5 5 5]", wantSteps)
+		if !reflect.DeepEqual(wantSteps, []int{6, 6, 6}) {
+			t.Fatalf("uncached chunked step counts = %v, want [6 6 6]", wantSteps)
 		}
-		if !reflect.DeepEqual(gotSteps, []int{5, 2, 2}) {
-			t.Fatalf("cached chunked step counts = %v, want [5 2 2]", gotSteps)
+		if !reflect.DeepEqual(gotSteps, []int{6, 2, 2}) {
+			t.Fatalf("cached chunked step counts = %v, want [6 2 2]", gotSteps)
 		}
 		if hits != 2*128 || total != 4+3*192 {
 			t.Fatalf("chunked prefill counters = (%d, %d), want (%d, %d)", hits, total, 2*128, 4+3*192)
