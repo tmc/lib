@@ -50,6 +50,24 @@ func (b *Builder) MinF(lhs, rhs string, ty tileir.Type) string {
 	return res
 }
 
+// MaxFNaN emits cuda_tile.maxf with propagate_nan: the result is a NaN
+// if either operand is, and otherwise the greater of them, with +0
+// greater than -0. It is the maximum of IEEE 754-2019, and Go's max.
+func (b *Builder) MaxFNaN(lhs, rhs string, ty tileir.Type) string {
+	res := b.Name("maxf")
+	b.Emit([]string{res}, "maxf", []string{lhs, rhs}, "{propagate_nan}", ty)
+	return res
+}
+
+// MinFNaN emits cuda_tile.minf with propagate_nan: the result is a NaN
+// if either operand is, and otherwise the lesser of them, with -0 less
+// than +0. It is the minimum of IEEE 754-2019, and Go's min.
+func (b *Builder) MinFNaN(lhs, rhs string, ty tileir.Type) string {
+	res := b.Name("minf")
+	b.Emit([]string{res}, "minf", []string{lhs, rhs}, "{propagate_nan}", ty)
+	return res
+}
+
 // CombineF32 emits combine ("addf" or "maxf") of lhs and rhs.
 func (b *Builder) CombineF32(combine, lhs, rhs string, ty tileir.Type) string {
 	if combine == "maxf" {

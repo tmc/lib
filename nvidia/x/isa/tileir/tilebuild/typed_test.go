@@ -29,6 +29,8 @@ func TestTypedOpTable(t *testing.T) {
 		{"DivI/signed", tileir.Int32, "cuda_tile.divi %", func(b *tilebuild.Builder, x string) { b.DivI(x, x, true, tile(tileir.Int32)) }},
 		{"DivI/unsigned", tileir.Int32, "signedness = unsigned", func(b *tilebuild.Builder, x string) { b.DivI(x, x, false, tile(tileir.Int32)) }},
 		{"DivI/rounding", tileir.Int32, "rounding = zero", func(b *tilebuild.Builder, x string) { b.DivI(x, x, true, tile(tileir.Int32)) }},
+		{"MaxFNaN", tileir.Float32, "propagate_nan", func(b *tilebuild.Builder, x string) { b.MaxFNaN(x, x, tile(tileir.Float32)) }},
+		{"MinFNaN", tileir.Float64, "propagate_nan", func(b *tilebuild.Builder, x string) { b.MinFNaN(x, x, tile(tileir.Float64)) }},
 		{"MaxI", tileir.Int8, "cuda_tile.maxi %", func(b *tilebuild.Builder, x string) { b.MaxI(x, x, true, tile(tileir.Int8)) }},
 		{"MinI", tileir.Int8, "cuda_tile.mini %", func(b *tilebuild.Builder, x string) { b.MinI(x, x, false, tile(tileir.Int8)) }},
 		{"NegI", tileir.Int16, "cuda_tile.negi %", func(b *tilebuild.Builder, x string) { b.NegI(x, tile(tileir.Int16)) }},
