@@ -17,13 +17,12 @@ var update = flag.Bool("update", false, "rewrite testdata/census from generateQw
 // generateQwenMegakernels returns for each plan it is given, so that
 // nvidia/x/kernelbudget, which cannot import this package, compiles what
 // OptimizeAndCompileQwen compiles. The text depends only on the plan: it
-// embeds plan.String(), and the plan's fused_rope_store_kv and
-// fused_swiglu_gemv choose the RoPE and the GateUp and DownAdd variants.
-// The configuration is not read.
+// embeds plan.String(), and the plan's fused_swiglu_gemv chooses the
+// GateUp variant. The configuration is not read.
 //
 // fused.cu is the plan OptimizeAndCompileQwen extracts, the only one the
 // program compiles; unfused.cu is the plan of the same layer with no
-// rewrite applied, which holds the three baseline variants.
+// rewrite applied, which holds the baseline GateUp.
 func TestCensusSources(t *testing.T) {
 	tests := []struct {
 		file         string

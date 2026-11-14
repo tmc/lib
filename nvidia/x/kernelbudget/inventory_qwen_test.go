@@ -43,7 +43,7 @@ func qwenUnit(name, file string) unit {
 	}
 }
 
-// qwenTrigFrame is the RoPE kernel's frame, in both variants and on every
+// qwenTrigFrame is the RoPE kernel's frame, in both units and on every
 // target: the slow path of the cosf and sinf of pos*freq. Past
 // |x| >= 105615 (FSETP.GE ... 105615 in the SASS) each reduces its
 // argument by Payne-Hanek: it multiplies the mantissa by the words of 2/pi
@@ -61,9 +61,9 @@ func qwenUnits() []unit {
 		// The plan OptimizeAndCompileQwen extracts: fused RoPE and
 		// SwiGLU. It is the only text the program compiles.
 		qwenUnit("fused", "fused.cu"),
-		// The same layer with no rewrite applied: the baseline RoPE,
-		// GateUp and DownAdd variants, which generateQwenMegakernels
-		// emits when the plan does not fuse them.
+		// The same layer with no rewrite applied: the baseline GateUp,
+		// which generateQwenMegakernels emits when the plan does not
+		// fuse SwiGLU.
 		qwenUnit("unfused", "unfused.cu"),
 	}
 }

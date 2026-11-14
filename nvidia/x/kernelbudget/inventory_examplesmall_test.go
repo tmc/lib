@@ -499,7 +499,7 @@ var exampleSmallSites = map[string]site{
 	exNVIDIA + "/features/main.go":                       {n: 1, units: []string{"features/noop"}},
 	exNVIDIA + "/jit-vector-add/main.go":                 {n: 1, units: []string{"jit-vector-add/add"}},
 	exNVIDIA + "/laya-infer/forward.cu":                  {n: 19, units: []string{"laya-infer/forward"}},
-	exNVIDIA + "/qwen-egraph-infer/egraph_opt.go":        {n: 10, units: []string{"qwen-egraph-infer/fused", "qwen-egraph-infer/unfused"}},
+	exNVIDIA + "/qwen-egraph-infer/egraph_opt.go":        {n: 8, units: []string{"qwen-egraph-infer/fused", "qwen-egraph-infer/unfused"}},
 	exNVIDIA + "/simple-addition/main.go":                {n: 1, units: []string{"simple-addition/vectoradd"}},
 	"examples/internal/faultbench/cmd/gpustream/main.go": {n: 1, units: []string{"faultbench/gpustream"}},
 	"examples/internal/ropecheck/ropecheck.go": {n: 1, skip: "host-only: ropecheck is compiled by a host C++ compiler and run on the CPU under " +

@@ -84,7 +84,7 @@ extern "C" __global__ void QwenFusedQKVGEMV(
     }
 }
 
-// Fused RoPE + Paged KV Store (selected by e-graph plan)
+// Fused RoPE + Paged KV Store
 extern "C" __global__ void QwenFusedRoPEStoreKV(
     float* __restrict__ Q,
     float* __restrict__ K,
@@ -149,7 +149,7 @@ extern "C" __global__ void QwenFusedGateUpSilu(
     outFFNAct[idx] = silu * up;
 }
 
-// Fused Down GEMV + Residual Add (selected by e-graph plan)
+// Fused Down GEMV + Residual Add
 extern "C" __global__ void QwenFusedDownAdd(
     const float* __restrict__ ffnAct,
     const float* __restrict__ W_down,

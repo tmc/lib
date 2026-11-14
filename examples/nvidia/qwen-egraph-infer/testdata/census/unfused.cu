@@ -84,7 +84,7 @@ extern "C" __global__ void QwenFusedQKVGEMV(
     }
 }
 
-// Unfused RoPE + Paged KV Store (baseline fallback)
+// Fused RoPE + Paged KV Store
 extern "C" __global__ void QwenFusedRoPEStoreKV(
     float* __restrict__ Q,
     float* __restrict__ K,
@@ -102,14 +102,12 @@ extern "C" __global__ void QwenFusedRoPEStoreKV(
     float cosVal = cosf(val);
     float sinVal = sinf(val);
 
-    // Step 1: RoPE on Q
     int qOffset = headIdx * headDim + 2 * pairIdx;
     float q0 = Q[qOffset];
     float q1 = Q[qOffset + 1];
     Q[qOffset]     = q0 * cosVal - q1 * sinVal;
     Q[qOffset + 1] = q0 * sinVal + q1 * cosVal;
 
-    // Step 2: RoPE on K and store to cache
     if (headIdx < numKVHeads) {
         int kOffset = headIdx * headDim + 2 * pairIdx;
         float k0 = K[kOffset];
@@ -152,7 +150,7 @@ extern "C" __global__ void QwenFusedGateUpSilu(
     outFFNAct[idx] = silu * up;
 }
 
-// Unfused Down GEMV + Residual Add (baseline fallback)
+// Fused Down GEMV + Residual Add
 extern "C" __global__ void QwenFusedDownAdd(
     const float* __restrict__ ffnAct,
     const float* __restrict__ W_down,

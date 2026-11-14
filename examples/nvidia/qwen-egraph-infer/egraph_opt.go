@@ -119,11 +119,10 @@ func generateFusedQKVGEMV() string {
 }`
 }
 
-// generateRoPEKV generates the RoPE rotation and KV cache store kernel.
-// When fused is true, it fuses rotation and cache storage into a single launch.
-func generateRoPEKV(fused bool) string {
-	if fused {
-		return `// Fused RoPE + Paged KV Store (selected by e-graph plan)
+// generateRoPEKV generates the RoPE rotation and KV cache store kernel,
+// fused into a single launch. Every plan compiles the same kernel.
+func generateRoPEKV() string {
+	return `// Fused RoPE + Paged KV Store
 extern "C" __global__ void QwenFusedRoPEStoreKV(
     float* __restrict__ Q,
     float* __restrict__ K,
@@ -147,51 +146,6 @@ extern "C" __global__ void QwenFusedRoPEStoreKV(
     Q[qOffset]     = q0 * cosVal - q1 * sinVal;
     Q[qOffset + 1] = q0 * sinVal + q1 * cosVal;
 
-    if (headIdx < numKVHeads) {
-        int kOffset = headIdx * headDim + 2 * pairIdx;
-        float k0 = K[kOffset];
-        float k1 = K[kOffset + 1];
-        float rotK0 = k0 * cosVal - k1 * sinVal;
-        float rotK1 = k0 * sinVal + k1 * cosVal;
-        K[kOffset]     = rotK0;
-        K[kOffset + 1] = rotK1;
-
-        int cacheIdx0 = (headIdx * maxSeqLen + pos) * headDim + 2 * pairIdx;
-        kCache[cacheIdx0]     = rotK0;
-        kCache[cacheIdx0 + 1] = rotK1;
-
-        int vOffset = headIdx * headDim + 2 * pairIdx;
-        vCache[cacheIdx0]     = V[vOffset];
-        vCache[cacheIdx0 + 1] = V[vOffset + 1];
-    }
-}`
-	}
-	return `// Unfused RoPE + Paged KV Store (baseline fallback)
-extern "C" __global__ void QwenFusedRoPEStoreKV(
-    float* __restrict__ Q,
-    float* __restrict__ K,
-    const float* __restrict__ V,
-    float* __restrict__ kCache,
-    float* __restrict__ vCache,
-    int pos, int numQHeads, int numKVHeads, int headDim, float ropeTheta, int maxSeqLen
-) {
-    int headIdx = blockIdx.x;
-    int pairIdx = threadIdx.x;
-    if (headIdx >= numQHeads || pairIdx >= headDim / 2) return;
-
-    float freq = 1.0f / powf(ropeTheta, (float)(2 * pairIdx) / (float)headDim);
-    float val = (float)pos * freq;
-    float cosVal = cosf(val);
-    float sinVal = sinf(val);
-
-    // Step 1: RoPE on Q
-    int qOffset = headIdx * headDim + 2 * pairIdx;
-    float q0 = Q[qOffset];
-    float q1 = Q[qOffset + 1];
-    Q[qOffset]     = q0 * cosVal - q1 * sinVal;
-    Q[qOffset + 1] = q0 * sinVal + q1 * cosVal;
-
-    // Step 2: RoPE on K and store to cache
     if (headIdx < numKVHeads) {
         int kOffset = headIdx * headDim + 2 * pairIdx;
         float k0 = K[kOffset];
@@ -261,28 +215,10 @@ extern "C" __global__ void QwenFusedGateUpSilu(
 }`
 }
 
-// generateDownAdd generates the FFN Down-projection and residual addition kernel.
-func generateDownAdd(fused bool) string {
-	if fused {
-		return `// Fused Down GEMV + Residual Add (selected by e-graph plan)
-extern "C" __global__ void QwenFusedDownAdd(
-    const float* __restrict__ ffnAct,
-    const float* __restrict__ W_down,
-    const float* __restrict__ inX,
-    float* __restrict__ outX,
-    int hiddenSize, int intermediateSize
-) {
-    int idx = blockDim.x * blockIdx.x + threadIdx.x;
-    if (idx >= hiddenSize) return;
-
-    float acc = 0.0f;
-    for (int j = 0; j < intermediateSize; j++) {
-        acc += ffnAct[j] * W_down[idx * intermediateSize + j];
-    }
-    outX[idx] = inX[idx] + acc;
-}`
-	}
-	return `// Unfused Down GEMV + Residual Add (baseline fallback)
+// generateDownAdd generates the FFN Down-projection and residual addition
+// kernel. Every plan compiles the same kernel.
+func generateDownAdd() string {
+	return `// Fused Down GEMV + Residual Add
 extern "C" __global__ void QwenFusedDownAdd(
     const float* __restrict__ ffnAct,
     const float* __restrict__ W_down,
@@ -346,16 +282,15 @@ func generateQwenMegakernels(plan *egraph.Expr, cfg *QwenConfig) (string, error)
 	sb.WriteString(generateFusedQKVGEMV())
 	sb.WriteString("\n\n")
 
-	// 2. Attention RoPE + KV Cache Store: driven by e-graph plan
-	fusedRoPE := hasOp(plan, "fused_rope_store_kv")
-	sb.WriteString(generateRoPEKV(fusedRoPE))
+	// 2. Attention RoPE + KV Cache Store, the same under every plan
+	sb.WriteString(generateRoPEKV())
 	sb.WriteString("\n\n")
 
 	// 3. FFN SwiGLU: driven by e-graph plan
 	fusedSwiGLU := hasOp(plan, "fused_swiglu_gemv")
 	sb.WriteString(generateGateUpSilu(fusedSwiGLU))
 	sb.WriteString("\n\n")
-	sb.WriteString(generateDownAdd(fusedSwiGLU))
+	sb.WriteString(generateDownAdd())
 	sb.WriteString("\n\n")
 
 	// 4. Argmax, which ForwardToken cannot wire to logits
