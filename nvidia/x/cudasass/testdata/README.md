@@ -296,3 +296,22 @@ recorded them on 2026-11-14. Each differs from its input in one byte, the
 e_flags SM byte at offset 49 (120 on disk, 121 loaded). sm_121 and sm_121a
 images loaded unchanged; sm_120a, sm_110 and sm_100f did not load. cuBLASLt
 13.10's sm_120 images show the same one-byte rewrite in a serving capture.
+
+# Toolkit note fixtures from library images
+
+Each of these is a synthesized ELF64 CUDA image whose only content section is
+a .note.nv.tkinfo section copied byte for byte from a real image, with that
+image's e_ident, e_machine, e_version and e_flags:
+
+- tkinfo-ptxas-12.9-finalizer-loaded-cc121.cubin.hex: a CUTLASS kernel
+  cuBLASLt 13.10 loaded during a Llama-3.2-1B bf16 serving capture on a
+  compute capability 12.1 device: a finalizer 13.4 note with no -arch option and a ptxas
+  12.9 note with version word 129 and -arch sm_120. e_flags is as loaded
+  (SM 121; see the loaded-image target fixtures).
+- tkinfo-ptxas-12.7-finalizer-sm120.cubin.hex: ELF 1263 of
+  libcublas.so.13.10.0.20 (cuobjdump -xelf): a finalizer 13.4 note and a
+  ptxas 12.7 note with version word 127 and -arch sm_120.
+
+Across the 7810 ELF images of libcublas and libcublasLt 13.10 and the two
+captures (9345 notes), the version word is 2, 127 or 129, and every note
+has the six fields this package reads.

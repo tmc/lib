@@ -37,16 +37,25 @@ func (t Toolchain) String() string {
 // table. The field order is nvdisasm's own, as it renders this section under
 // --emit-json: nv_note_tkinfo, tki_objFname, tki_toolName, tki_toolVersion,
 // tki_toolBranch, tki_toolOptions. See testdata/nvdisasm-13.0-sm121.json.
+//
+// The version word is 2 in every note CUDA 13 tools write. Notes from CUDA
+// 12.7 and 12.9 development builds of ptxas carry 127 and 129, with the same
+// six fields.
+// Those three values were measured on the 9345 notes of every ELF image in
+// cuBLAS and cuBLASLt 13.10 and in two serving captures; any other value is
+// refused.
 const (
-	tkinfoName    = "NVIDIA Corp" // ELF note name
-	tkinfoType    = 2000          // ELF note type
-	tkinfoVersion = 2             // descriptor version this package reads
+	tkinfoName = "NVIDIA Corp" // ELF note name
+	tkinfoType = 2000          // ELF note type
 
 	tkinfoFields      = 6
 	tkinfoToolName    = 2
 	tkinfoToolVersion = 3
 	tkinfoToolOptions = 5
 )
+
+// tkinfoVersions are the descriptor version words this package reads.
+var tkinfoVersions = []uint32{2, 127, 129}
 
 // ReadToolchains returns the distinct toolchain stamps in a CUDA ELF image,
 // sorted by tool and version, each with the number of notes that carry it.
@@ -182,8 +191,8 @@ func tkinfoString(desc []byte, order binary.ByteOrder, field int) (string, error
 	if len(desc) < table {
 		return "", errors.New("truncated tkinfo descriptor")
 	}
-	if v := order.Uint32(desc[0:4]); v != tkinfoVersion {
-		return "", fmt.Errorf("tkinfo descriptor version %d, want %d", v, tkinfoVersion)
+	if v := order.Uint32(desc[0:4]); !slices.Contains(tkinfoVersions, v) {
+		return "", fmt.Errorf("tkinfo descriptor version %d, want one of %v", v, tkinfoVersions)
 	}
 	blob := desc[table:]
 	off := uint64(order.Uint32(desc[field*4:]))
