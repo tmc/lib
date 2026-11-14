@@ -116,6 +116,7 @@ func cudaUnitsA() []unit {
 			source: text(cudaattn.CausalFlashAttentionTemplate),
 			kernels: []kernel{
 				{entry: "CausalFlashAttentionDecode", block: 128, smem: llamaInferPackage.request("gpu_model.go", "emitForwardStep", "attnFn", "attnShared", decodeSmem), declared: decodeSmem, launcher: "examples/nvidia/llama-infer/gpu_model.go emitForwardStep"},
+				{entry: "CausalFlashAttentionDecodeDevicePos", launcher: "none: compiled by cudaattn.Compile, never launched"},
 			},
 		},
 		{
@@ -185,7 +186,7 @@ func cudaUnitsA() []unit {
 }
 
 var cudaSitesA = map[string]site{
-	"nvidia/x/cudaattn/attn.go":           {n: 5, units: []string{"cudaattn/decode", "cudaattn/paged"}},
+	"nvidia/x/cudaattn/attn.go":           {n: 6, units: []string{"cudaattn/decode", "cudaattn/paged"}},
 	"nvidia/x/cudaattn/indexed_source.go": {n: 1, units: []string{"cudaattn/indexed"}},
 	"nvidia/x/cudaattn/kda_source.go":     {n: 1, units: []string{"cudaattn/kda"}},
 	"nvidia/x/cudaattn/mla.go": {n: 1, skip: "not built by any non-test code path: MLACUDATemplate and GenerateMLACUDAShader are " +

@@ -65,18 +65,24 @@ func DecodeSharedMemoryBytes(seqLen, threads int) (int, error) {
 	return 4 * (seqLen + threads), nil
 }
 
-// CausalFlashAttentionTemplate is the embedded CUDA C++ kernel for causal
+// CausalFlashAttentionTemplate is the embedded CUDA C++ source for causal
 // single-sequence decode attention. Launch one block per query head with any
-// block width, and shared memory from [DecodeSharedMemoryBytes]. Use
-// [BatchedPagedAttentionTemplate] for multiple sequences.
+// block width. Use [BatchedPagedAttentionTemplate] for multiple sequences.
+//
+// It defines two entry points that compute the same function.
+// CausalFlashAttentionDecode takes the position cur_pos as an argument and
+// needs shared memory from [DecodeSharedMemoryBytes] for cur_pos+1 tokens.
+// CausalFlashAttentionDecodeDevicePos reads it from pos_ptr[0] in device
+// memory, clamped to [0, max_seq_len-1], so a captured CUDA graph can replay it
+// at every position without a parameter update. Its shared memory must cover
+// max_seq_len tokens.
 const CausalFlashAttentionTemplate = `
-extern "C" __global__ void CausalFlashAttentionDecode(
+static __device__ __forceinline__ void causal_flash_attention_decode(
     const float* __restrict__ q,       // [num_q_heads, head_dim]
     const float* __restrict__ k_cache, // [max_seq_len, num_kv_heads, head_dim]
     const float* __restrict__ v_cache, // [max_seq_len, num_kv_heads, head_dim]
     float* __restrict__ out,           // [num_q_heads, head_dim]
     int cur_pos,
-    int max_seq_len,
     int num_q_heads,
     int num_kv_heads,
     int head_dim,
@@ -169,6 +175,42 @@ extern "C" __global__ void CausalFlashAttentionDecode(
         }
         out_ptr[d] = acc;
     }
+}
+
+extern "C" __global__ void CausalFlashAttentionDecode(
+    const float* __restrict__ q,
+    const float* __restrict__ k_cache,
+    const float* __restrict__ v_cache,
+    float* __restrict__ out,
+    int cur_pos,
+    int max_seq_len,
+    int num_q_heads,
+    int num_kv_heads,
+    int head_dim,
+    float scale
+) {
+    causal_flash_attention_decode(q, k_cache, v_cache, out, cur_pos, num_q_heads, num_kv_heads, head_dim, scale);
+}
+
+// The position lives in device memory so that a CUDA graph can capture this
+// launch once and replay it at every position. Clamping keeps the scores
+// inside a shared buffer sized for max_seq_len tokens whatever pos_ptr holds.
+extern "C" __global__ void CausalFlashAttentionDecodeDevicePos(
+    const float* __restrict__ q,
+    const float* __restrict__ k_cache,
+    const float* __restrict__ v_cache,
+    float* __restrict__ out,
+    const int* __restrict__ pos_ptr,
+    int max_seq_len,
+    int num_q_heads,
+    int num_kv_heads,
+    int head_dim,
+    float scale
+) {
+    int cur_pos = pos_ptr[0];
+    if (cur_pos < 0) cur_pos = 0;
+    if (cur_pos >= max_seq_len) cur_pos = max_seq_len - 1;
+    causal_flash_attention_decode(q, k_cache, v_cache, out, cur_pos, num_q_heads, num_kv_heads, head_dim, scale);
 }
 `
 

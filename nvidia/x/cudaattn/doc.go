@@ -2,7 +2,9 @@
 //
 // CausalFlashAttentionTemplate is a single-sequence decode kernel. Launch it
 // with one block per query head, any block width, and shared memory from
-// [DecodeSharedMemoryBytes]. It does not implement batch addressing.
+// [DecodeSharedMemoryBytes]. It does not implement batch addressing. Its
+// CausalFlashAttentionDecodeDevicePos entry point reads the position from
+// device memory, for launches captured in a CUDA graph.
 //
 // BatchedPagedAttentionTemplate provides multi-sequence paged attention. Callers
 // must satisfy [Config.Validate], use a positive power-of-two thread block size,
