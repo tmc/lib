@@ -100,15 +100,18 @@ func twoStageModel(t *testing.T) (kernelrank.Decision, *kernelrank.Model) {
 	return d, m
 }
 
-// computeStep is one compute step's launch: FLOPs and no DRAM traffic,
-// as the record describes it (its element and a 32-byte header aside).
+// computeStep is one compute step's launch: the dependent FMAs, and the
+// 4-byte element of the chain each thread loads and stores (twoCompPTX
+// at 59ef05f51; its header stamps aside). It is bound by its FLOPs.
 // Its compiled resources are not in the record; they are given as zero
 // and only decide that every block fits.
 func computeStep(i, count, sms int) kernelrank.Launch {
 	zero := 0
+	n := int64(count) * twoStageSliceBytes
 	return kernelrank.Launch{Kernel: fmt.Sprintf("c%d", i), Count: count, Grid: [3]uint32{twoStageComputeBlocks, 1, 1}, Block: [3]uint32{256, 1, 1},
 		Registers: &zero, StaticShared: &zero, FrameBytes: &zero, SMs: sms,
-		Work: &kernelrank.Work{ScalarFLOPs: float64(count) * twoStageComputeFLOPs, Derivation: "two-stage record workload: 5760*256 threads, 12288 FMAs"}}
+		Work: &kernelrank.Work{ScalarFLOPs: float64(count) * twoStageComputeFLOPs, ReadBytes: n, WriteBytes: n, WorkingSetBytes: 2 * n,
+			Access: kernelrank.Sweep, Derivation: "two-stage compute step PTX: 5760*256 threads, 12288 FMAs, one element read and written"}}
 }
 
 // Bytes the memory stage's kernels move, read from their PTX in package
@@ -190,7 +193,7 @@ func TestTwoStageCompute(t *testing.T) {
 	d, m := twoStageModel(t)
 	for k, ms := range twoStageComputeMs {
 		c := kernelrank.Candidate{Name: fmt.Sprintf("char/comp/%d", k), Launches: []kernelrank.Launch{computeStep(0, 1, k), computeStep(1, 1, k)}}
-		c.Work = kernelrank.Work{ScalarFLOPs: 2 * twoStageComputeFLOPs, Derivation: "sum"}
+		c.Work = totalWork(c.Launches)
 		ns, err := m.Predict(d, c)
 		if err != nil {
 			t.Errorf("%s: %v", c.Name, err)
