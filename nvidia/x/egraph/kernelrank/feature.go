@@ -46,10 +46,6 @@ type Part struct {
 	Precision  cudaroofline.Precision
 	Scalar     float64
 
-	// Overlap is the launch's [Launch.Overlap] group, for a part of one
-	// launch that runs beside others.
-	Overlap string
-
 	// AloneDRAM is, for a part of one launch confined to some SMs, the
 	// DRAM bandwidth the device recorded for one launch alone on that
 	// many ([FactDRAMAlone]), in bytes per nanosecond. Its DRAM bytes
@@ -114,15 +110,51 @@ type Features struct {
 	// name order. A time or a call made from the features carries it.
 	Reported []string
 
-	// OverlapDRAM is, for each overlap group, the DRAM bandwidth the
-	// device recorded for a pair on the group's split of SMs, in bytes
-	// per nanosecond over both launches ([FactDRAMPair]).
-	OverlapDRAM map[string]float64
+	// Groups are the spans of the candidate's time in which launches
+	// run at once, or one after another on a pool beside others: each
+	// overlap group ([Launch.Overlap]), and each step of a staging. A
+	// part in no group runs alone.
+	Groups []Group
+
+	// Staged reports that the candidate's launches run under a
+	// [Staging].
+	Staged bool
 
 	// MemoryChecked reports that the working set was compared with a
 	// device memory capacity. Without a capacity record it is false and
 	// the candidate is ranked unchecked.
 	MemoryChecked bool
+}
+
+// A Group is a span of a candidate's time in which launches run at once
+// on disjoint SMs, each lane on its own share: an overlap group, or one
+// step of a [Staging], when each segment that has a microbatch to run
+// runs it.
+//
+// A staging is priced step by step, as if every pool waited at each step
+// for the others: step t runs segment i of microbatch t-i on every
+// segment that has one. That order obeys the staging's rules. A pipeline
+// that does not wait has launches that overlap for only part of their
+// spans, which no record measures.
+type Group struct {
+	Name string // what the group is, for a reason that names it
+
+	// Lanes holds, for each pool, the parts that run on it in the span,
+	// in the order they run: indices into [Features.Parts].
+	Lanes [][]int
+
+	// Scale is the share of each part's work done in the span: 1 for an
+	// overlap group, one over the microbatches for a step of a staging.
+	Scale float64
+
+	// DRAM is, for a group of two lanes, the bandwidth the device
+	// recorded for a pair on the lanes' SMs ([FactDRAMPair]), in bytes
+	// per nanosecond over both. It is 0 for a group of one lane.
+	DRAM float64
+}
+
+func (g Group) equal(h Group) bool {
+	return g.Name == h.Name && g.Scale == h.Scale && g.DRAM == h.DRAM && slices.EqualFunc(g.Lanes, h.Lanes, slices.Equal)
 }
 
 // Extract computes c's features on dev, after checking that every launch
@@ -151,6 +183,9 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	rests(FactSMCount, dev.SMs)
 	sms := int(dev.SMs.Value)
 	if err := c.checkOverlap(); err != nil {
+		return f, fmt.Errorf("%w: %v", ErrUnknown, err)
+	}
+	if err := c.checkStaging(); err != nil {
 		return f, fmt.Errorf("%w: %v", ErrUnknown, err)
 	}
 	f.Coverage = -1
@@ -253,7 +288,17 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		f.MemoryChecked = true
 		rests(FactMemoryBytes, dev.MemoryBytes)
 	}
+	if c.Staging != nil {
+		n := 0
+		for _, k := range c.pools() {
+			n += k
+		}
+		if n > sms {
+			return f, fmt.Errorf("%w: a staging's pools hold %d SMs in all, and %s has %d", ErrIllegal, n, dev.Product, sms)
+		}
+	}
 	groups := c.overlaps()
+	pairs := make(map[string]float64)
 	for _, g := range groups {
 		if g.sms > sms {
 			return f, fmt.Errorf("%w: launches overlapping in %q are confined to %d SMs in all, and %s has %d", ErrIllegal, g.name, g.sms, dev.Product, sms)
@@ -271,10 +316,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			return f, fmt.Errorf("%w: launches on %d and %d SMs overlap in %q, and %s of %s is %s", ErrUnknown, a, b, g.name, name, dev.Product, orNone(fact.Basis))
 		}
 		rests(name, fact)
-		if f.OverlapDRAM == nil {
-			f.OverlapDRAM = make(map[string]float64)
-		}
-		f.OverlapDRAM[g.name] = fact.Value
+		pairs[g.name] = fact.Value
 	}
 	switch {
 	case confined(c) && own != len(c.Launches):
@@ -314,7 +356,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			if l2 {
 				rests(FactL2Bytes, dev.L2Bytes)
 			}
-			p.Kernel, p.Coverage, p.LocalBytes, p.Overlap = l.Kernel, f.Launches[i].Coverage, local[i], l.Overlap
+			p.Kernel, p.Coverage, p.LocalBytes = l.Kernel, f.Launches[i].Coverage, local[i]
 			if l.SMs > 0 && p.DRAMBytes > 0 {
 				// The record is of a launch on every SM of its
 				// share; one that reaches fewer is not that launch.
@@ -331,16 +373,31 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			f.Parts = append(f.Parts, p)
 		}
 	}
+	// Each launch of an overlap group is a lane of its own. Parts are
+	// one per launch here: the launches of a group are confined, and so
+	// record their own work.
 	for _, g := range groups {
+		grp := Group{Name: fmt.Sprintf("overlap %q", g.name), Scale: 1, DRAM: pairs[g.name]}
+		for _, i := range g.launches {
+			grp.Lanes = append(grp.Lanes, []int{i})
+		}
 		// The record is of two DRAM-bound launches. Traffic meant to
 		// hit in L2, and launches with no DRAM traffic, beside them
 		// are other arms, of which there is no record.
 		name := pairName(c.Launches[g.launches[0]].SMs, c.Launches[g.launches[1]].SMs)
 		for _, i := range g.launches {
-			if err := pairPart(f.Parts[i], g.name, name); err != nil {
+			if err := pairPart(f.Parts[i], grp.Name, name); err != nil {
 				return f, err
 			}
 		}
+		f.Groups = append(f.Groups, grp)
+	}
+	if c.Staging != nil {
+		steps, err := stagingSteps(dev, c, f.Parts, allowUnverified, rests)
+		if err != nil {
+			return f, err
+		}
+		f.Groups, f.Staged = append(f.Groups, steps...), true
 	}
 	if mixed {
 		f.Coverage = 0
@@ -363,18 +420,67 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	return f, nil
 }
 
-// pairPart checks that p, a part of one launch in overlap group g, is
-// what the device's pair record (named by name) measured: a launch that
-// moves DRAM bytes and none meant to hit in L2. Whether it is bound by
-// them is for the model to say, which holds the compute rates.
+// pairPart checks that p, a part of one launch in group g, is what the
+// device's pair record (named by name) measured: a launch that moves
+// DRAM bytes and none meant to hit in L2. Whether it is bound by them is
+// for the model to say, which holds the compute rates.
 func pairPart(p Part, g, name string) error {
 	switch {
 	case p.L2Bytes > 0:
-		return fmt.Errorf("%w: %s moves %.0f bytes served by L2 in overlap %q; %s records two DRAM-bound launches, and no record holds L2 traffic beside DRAM traffic", ErrUnknown, p.Kernel, p.L2Bytes, g, name)
+		return fmt.Errorf("%w: %s moves %.0f bytes served by L2 in %s; %s records two DRAM-bound launches, and no record holds L2 traffic beside DRAM traffic", ErrUnknown, p.Kernel, p.L2Bytes, g, name)
 	case p.DRAMBytes == 0:
-		return fmt.Errorf("%w: %s moves no DRAM bytes in overlap %q; %s records two DRAM-bound launches, and no record holds compute beside DRAM traffic", ErrUnknown, p.Kernel, g, name)
+		return fmt.Errorf("%w: %s moves no DRAM bytes in %s; %s records two DRAM-bound launches, and no record holds compute beside DRAM traffic", ErrUnknown, p.Kernel, g, name)
 	}
 	return nil
+}
+
+// stagingSteps returns the steps of c's staging as groups; see [Group].
+// parts are c's parts, one per launch. A step that runs more than two
+// pools at once, or two without the device's record for their split, is
+// declined.
+func stagingSteps(dev DeviceFacts, c Candidate, parts []Part, allowUnverified bool, rests func(string, Fact)) ([]Group, error) {
+	s := c.Staging
+	k, b := len(s.Segments), s.Microbatches
+	sms := c.pools()
+	var steps []Group
+	for t := range b + k - 1 {
+		g := Group{Name: fmt.Sprintf("staging step %d of %d", t+1, b+k-1), Scale: 1 / float64(b)}
+		// Segment i runs microbatch t-i. On a pool the earlier
+		// microbatch runs first.
+		var pools []int
+		for i := min(t, k-1); i >= max(0, t-b+1); i-- {
+			seg := s.Segments[i]
+			j := slices.Index(pools, seg.Pool)
+			if j < 0 {
+				pools, g.Lanes = append(pools, seg.Pool), append(g.Lanes, nil)
+				j = len(pools) - 1
+			}
+			g.Lanes[j] = append(g.Lanes[j], seg.Launches...)
+		}
+		switch len(pools) {
+		case 1:
+		case 2:
+			x, y := sms[pools[0]], sms[pools[1]]
+			name := pairName(x, y)
+			for _, lane := range g.Lanes {
+				for _, i := range lane {
+					if err := pairPart(parts[i], g.Name, name); err != nil {
+						return nil, err
+					}
+				}
+			}
+			fact := dev.DRAMPairs[[2]int{min(x, y), max(x, y)}]
+			if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
+				return nil, fmt.Errorf("%w: pools of %d and %d SMs run at once in %s, and %s of %s is %s", ErrUnknown, x, y, g.Name, name, dev.Product, orNone(fact.Basis))
+			}
+			rests(name, fact)
+			g.DRAM = fact.Value
+		default:
+			return nil, fmt.Errorf("%w: %d pools run at once in %s, and a device records DRAM bandwidth only for pairs", ErrUnknown, len(pools), g.Name)
+		}
+		steps = append(steps, g)
+	}
+	return steps, nil
 }
 
 // confined reports whether any of c's launches is confined to some SMs.

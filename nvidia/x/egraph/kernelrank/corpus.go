@@ -131,10 +131,50 @@ type Candidate struct {
 	// candidate was faster.
 	Kept *bool `json:"kept,omitempty"`
 
+	// Staging, when set, says that some of the launches ran as a
+	// pipeline on disjoint pools of SMs. Nil means each launch ran
+	// after the one before, or beside another in its [Launch.Overlap]
+	// group.
+	Staging *Staging `json:"staging,omitempty"`
+
 	Structure    *Structure `json:"structure,omitempty"`
 	SourceSHA256 string     `json:"source_sha256,omitempty"`
 	Profiles     []Profile  `json:"profiles,omitempty"`
 	Samples      []Sample   `json:"samples,omitempty"`
+}
+
+// A Staging is a region of a candidate's launches run as a pipeline, as
+// package cudalower stages a plan region: the region cut into Segments,
+// each on a pool of SMs, and its rows split into Microbatches equal parts
+// that pass through the segments. Launches outside every segment run
+// alone, before or after the region.
+//
+// A staged region runs under these orderings and no others: for each
+// microbatch, the segments run in order and each segment's launches in
+// the order listed; on each pool, the microbatches run in order. Segment
+// i of one microbatch may run while segment j of another runs on its own
+// pool. The record states no edges between launches: these rules are
+// what its fields mean.
+//
+// Each staged launch runs once per microbatch: its Count is Microbatches
+// and its Work is over all of them. Its SMs are its pool's, and every
+// launch of one pool states the same number. The first launch of a
+// segment whose pool differs from the previous segment's waits on an
+// event recorded on the other pool, and follows by [EventWait].
+type Staging struct {
+	Microbatches int       `json:"microbatches"`
+	Segments     []Segment `json:"segments"`
+}
+
+// A Segment is one stage of a [Staging].
+type Segment struct {
+	// Pool identifies the segment's pool of SMs. Segments with one
+	// Pool share it, as the first and last segments of a pipeline may.
+	Pool int `json:"pool"`
+
+	// Launches are indices into the candidate's launches, in the order
+	// they run.
+	Launches []int `json:"launches"`
 }
 
 func (c Candidate) outcome() string {
@@ -305,10 +345,11 @@ const (
 	Persistent        = "persistent"         // the next stage of one kernel that never exits
 	PersistentBarrier = "persistent_barrier" // the same, with every block waiting on a flag between stages
 	HostWait          = "host_wait"          // launched after the host waits for the previous kernel
+	EventWait         = "event_wait"         // released by an event recorded on another stream, on another pool of SMs
 )
 
 // Follows lists the launch boundary kinds.
-var Follows = []string{StreamQueued, GraphReplay, GraphPDL, GraphPDLEarly, Persistent, PersistentBarrier, HostWait}
+var Follows = []string{StreamQueued, GraphReplay, GraphPDL, GraphPDLEarly, Persistent, PersistentBarrier, HostWait, EventWait}
 
 // Where the kernel before a dependent launch releases it. The two ends
 // are what [GraphPDLEarly] and [GraphPDL] already say. A trigger in the
@@ -560,6 +601,9 @@ func (d Decision) Validate() error {
 		if err := c.checkOverlap(); err != nil {
 			return fail("candidate %q: %v", c.Name, err)
 		}
+		if err := c.checkStaging(); err != nil {
+			return fail("candidate %q: %v", c.Name, err)
+		}
 		for _, l := range c.Launches {
 			// A launch with neither grid nor block records no geometry;
 			// one with only one of them is incomplete.
@@ -709,6 +753,68 @@ func (c Candidate) checkOverlap() error {
 		}
 	}
 	return nil
+}
+
+// checkStaging checks what a record can say of its own staging; see
+// [Staging]. Whether the pools fit the device is a question for the
+// device.
+func (c Candidate) checkStaging() error {
+	s := c.Staging
+	if s == nil {
+		return nil
+	}
+	if len(s.Segments) < 2 || s.Microbatches < 1 {
+		return fmt.Errorf("staging of %d segments and %d microbatches; it needs two segments and a microbatch", len(s.Segments), s.Microbatches)
+	}
+	staged := make(map[int]bool)
+	pools := make(map[int]int) // SMs of each pool
+	for i, seg := range s.Segments {
+		if len(seg.Launches) == 0 {
+			return fmt.Errorf("staging segment %d has no launches", i)
+		}
+		if seg.Pool < 0 {
+			return fmt.Errorf("staging segment %d: pool %d", i, seg.Pool)
+		}
+		for j, li := range seg.Launches {
+			if li < 0 || li >= len(c.Launches) {
+				return fmt.Errorf("staging segment %d: launch %d of %d", i, li, len(c.Launches))
+			}
+			if staged[li] {
+				return fmt.Errorf("staging: launch %s is staged twice", c.Launches[li].Kernel)
+			}
+			staged[li] = true
+			l := c.Launches[li]
+			switch {
+			case l.Overlap != "":
+				return fmt.Errorf("staging: launch %s is staged and overlaps others in %q", l.Kernel, l.Overlap)
+			case l.SMs == 0:
+				return fmt.Errorf("staging: launch %s does not say which SMs its pool holds", l.Kernel)
+			case l.Count != s.Microbatches:
+				return fmt.Errorf("staging: launch %s runs %d times, once for each of %d microbatches", l.Kernel, l.Count, s.Microbatches)
+			}
+			if sms, ok := pools[seg.Pool]; ok && sms != l.SMs {
+				return fmt.Errorf("staging: pool %d holds %d SMs for one launch and %d for %s", seg.Pool, sms, l.SMs, l.Kernel)
+			}
+			pools[seg.Pool] = l.SMs
+			if wait := i > 0 && j == 0 && seg.Pool != s.Segments[i-1].Pool; wait != (l.Follows == EventWait) {
+				if wait {
+					return fmt.Errorf("staging: launch %s starts segment %d on another pool and follows by %q, not %s", l.Kernel, i, l.Follows, EventWait)
+				}
+				return fmt.Errorf("staging: launch %s follows by %s and does not start a segment on another pool", l.Kernel, EventWait)
+			}
+		}
+	}
+	return nil
+}
+
+// pools returns the SMs of each pool of s, keyed by pool. c's staging
+// must have passed checkStaging.
+func (c Candidate) pools() map[int]int {
+	pools := make(map[int]int)
+	for _, seg := range c.Staging.Segments {
+		pools[seg.Pool] = c.Launches[seg.Launches[0]].SMs
+	}
+	return pools
 }
 
 func (l Launch) blocks() int  { return int(l.Grid[0]) * int(l.Grid[1]) * int(l.Grid[2]) }

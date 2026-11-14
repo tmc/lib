@@ -44,16 +44,21 @@ var launchArms = map[string]string{
 	kernelrank.HostWait:          "gap:hostsync/all/fill/small/80",
 }
 
-// TestLaunchFacts checks the GB10 launch record: every kind has a measured
+// TestLaunchFacts checks the GB10 launch record: every kind but
+// [kernelrank.EventWait], which no probe has measured, has a measured
 // fact that cites its rows, and where the rows are on this machine the
 // digest and each median are recomputed from them.
 func TestLaunchFacts(t *testing.T) {
 	dev := gb10Device(t)
 	facts := kernelrank.LookupDeviceFacts(dev).LaunchNs
-	if len(facts) != len(kernelrank.Follows) || len(launchArms) != len(kernelrank.Follows) {
+	kinds := slices.DeleteFunc(slices.Clone(kernelrank.Follows), func(k string) bool { return k == kernelrank.EventWait })
+	if len(facts) != len(kinds) || len(launchArms) != len(kinds) || len(kinds) != len(kernelrank.Follows)-1 {
 		t.Fatalf("%d launch facts and %d arms for %d boundary kinds", len(facts), len(launchArms), len(kernelrank.Follows))
 	}
-	for _, kind := range kernelrank.Follows {
+	if _, ok := facts[kernelrank.EventWait]; ok {
+		t.Errorf("GB10 holds a %s fact; no probe has measured one", kernelrank.EventWait)
+	}
+	for _, kind := range kinds {
 		f := facts[kind]
 		if f.Basis != kernelrank.Measured || f.Value <= 0 || len(f.SourceSHA256) != 64 || !strings.Contains(f.Note, launchArms[kind]) {
 			t.Errorf("%s: %+v; want a measured value citing its rows and arm %s", kind, f, launchArms[kind])

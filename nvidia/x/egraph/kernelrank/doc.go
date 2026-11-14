@@ -66,14 +66,46 @@
 // have no record and are declined. Every launch of a group still pays the
 // launch floor, as if the launches did not overlap at their ends.
 //
+// # Staged candidates
+//
+// A candidate whose [Staging] runs a region of its launches as a
+// pipeline is priced by the same rules, a step at a time: step t runs
+// segment i of microbatch t-i on every segment that has one, each pool a
+// lane that runs its segments' launches one after another, and each step
+// does one microbatch's share of their work. A step on one pool is
+// priced as confined launches alone are, and a step on two as a pair is,
+// so a staging is priced only where every step maps to a record: the
+// alone record for each pool's SMs, and the pair record for every two
+// pools that run at once. A step that runs three or more pools at once
+// is declined, as is a step of two whose launches are not all
+// DRAM-bound. A staging of one microbatch runs no two pools at once.
+//
+// The steps are priced as if every pool waited for the others at each
+// step, which the staging's orderings allow; a pipeline that does not
+// wait has launches that overlap for only part of their spans, and no
+// record measures that. The price errs both ways, by amounts no record
+// gives: a pipeline that does not wait may finish sooner, and the pair
+// record holds the two sides' sum, not each side's share, so a step
+// whose sides differ in size is priced too short. The staging's waits on another pool follow by
+// [EventWait] and are priced, at a boundary that includes submission
+// gaps, only from the device's record of that kind, each as if it did
+// not overlap the work beside it. A staging is a span from the first
+// launch's start to the last one's end, so it is declined at a
+// [KernelSum] or [KernelSpan] boundary; [DeviceSpan] and [Wall] enclose
+// it, and a staged and an unstaged candidate of one decision share that
+// boundary.
+//
 // The GB10's bandwidth facts come from the bwprobe owned-slice record,
 // whose copies touch each counted byte once within reach of L2: one copy
 // alone on 8, 16, 24 and 48 SMs (230.4 to 220.6 bytes per ns) and two at
 // once on 8+40, 16+32 and 24+24 (217.8 to 218.6). Two DRAM-bound copies
 // at once move 0.99 of what one moves alone on all 48 SMs, so splitting
-// them never ranks faster. Every other count and split is declined,
-// among them alone on 32 and 40 SMs, which the earlier record measured
-// and this one did not.
+// them to run at once, or staged over two or more microbatches, never
+// ranks faster. (Staged over one, they run one after another on 24 SMs
+// each, priced 1% under the whole device: alone on 24 reads 1% above
+// alone on 48, inside the record's A/A spread.) Every other count and
+// split is declined, among them alone on 32 and 40 SMs, which the
+// earlier record measured and this one did not.
 //
 // # What is not modelled
 //
@@ -106,6 +138,9 @@
 //     stated for the whole candidate cannot be divided among them.
 //   - Overlapping launches that are not both bound by DRAM: one with L2
 //     traffic or bound by its FLOPs beside another's DRAM traffic.
+//   - Three or more pools at once, and a pipeline that runs without
+//     waiting at each step. Instruction-cache capacity shared by pools
+//     that split a group of SMs is not recorded per pool either.
 //   - Cache policy. [Launch.CachePolicy] records how a load treats the
 //     caches and no rate prices it. Candidates that differ in it are a
 //     class of their own.

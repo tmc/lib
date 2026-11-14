@@ -147,14 +147,22 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 	var terms [6]float64
 	var work float64
 	var err error
-	// Launches that overlap take as long as the slowest of them on its
-	// own share, or as long as their DRAM traffic takes at the
-	// bandwidth the device sustains for that many at once, whichever is
-	// longer.
-	var groups []string
-	slowest := make(map[string]float64)
-	dram := make(map[string]float64)
-	for _, p := range f.Parts {
+	if len(f.Groups) > 0 && (b.Kind == KernelSum || b.Kind == KernelSpan) {
+		// The price of launches at once is the span from the first
+		// start to the last end, which neither boundary encloses.
+		return estimate{}, fmt.Errorf("%w: launches at once are priced over their span, first start to last end; a %s boundary is not that span", ErrUnknown, b.Kind)
+	}
+	grouped := make([]bool, len(f.Parts))
+	for _, g := range f.Groups {
+		for _, lane := range g.Lanes {
+			for _, i := range lane {
+				grouped[i] = true
+			}
+		}
+	}
+	times := make([]float64, len(f.Parts))   // each part's time on its own share
+	compute := make([]float64, len(f.Parts)) // the FLOPs' share of it
+	for pi, p := range f.Parts {
 		var part [5]float64
 		dramBytes := p.DRAMBytes
 		if p.AloneDRAM > 0 {
@@ -185,27 +193,41 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 			t = max(dram+part[1]/p.Coverage, (part[2]+part[3])/p.Coverage) + part[4]/p.Coverage
 			terms[0] += dram * p.Coverage
 		}
-		if p.Overlap == "" {
+		times[pi], compute[pi] = t, (part[2]+part[3])/p.Coverage
+		if !grouped[pi] {
 			work += t
-			continue
 		}
-		if c := (part[2] + part[3]) / p.Coverage; c > p.DRAMBytes/p.AloneDRAM {
-			// The pair record is of two launches bound by DRAM.
-			return estimate{}, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in overlap %q; %s records two DRAM-bound launches, and no record holds compute beside DRAM traffic",
-				ErrUnknown, p.Kernel, c, p.DRAMBytes/p.AloneDRAM, p.Overlap, FactDRAMPair)
-		}
-		if _, ok := slowest[p.Overlap]; !ok {
-			groups = append(groups, p.Overlap)
-		}
-		slowest[p.Overlap] = max(slowest[p.Overlap], t)
-		dram[p.Overlap] += p.DRAMBytes
 	}
-	for _, g := range groups {
-		bw := f.OverlapDRAM[g]
-		if bw <= 0 {
-			return estimate{}, fmt.Errorf("%w: no %s record for overlap %q on %s", ErrUnknown, FactDRAMPair, g, m.Product)
+	// Each lane of a group runs its parts one after another on its own
+	// share. Two lanes at once take as long as the slower, or as long
+	// as their DRAM traffic takes at the bandwidth the device sustains
+	// for the two, whichever is longer.
+	for _, g := range f.Groups {
+		var slowest, dram float64
+		for _, lane := range g.Lanes {
+			var t float64
+			for _, i := range lane {
+				t += times[i]
+				p := f.Parts[i]
+				if len(g.Lanes) == 1 {
+					continue
+				}
+				if c, d := compute[i], p.DRAMBytes/p.AloneDRAM; c > d {
+					// The pair record is of two launches bound by DRAM.
+					return estimate{}, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s; %s records two DRAM-bound launches, and no record holds compute beside DRAM traffic",
+						ErrUnknown, p.Kernel, c, d, g.Name, FactDRAMPair)
+				}
+				dram += p.DRAMBytes
+			}
+			slowest = max(slowest, t)
 		}
-		work += max(slowest[g], dram[g]/bw)
+		if len(g.Lanes) > 1 {
+			if g.DRAM <= 0 {
+				return estimate{}, fmt.Errorf("%w: no %s record for %s on %s", ErrUnknown, FactDRAMPair, g.Name, m.Product)
+			}
+			slowest = max(slowest, dram/g.DRAM)
+		}
+		work += g.Scale * slowest
 	}
 	if f.LaunchN > 1 {
 		// One launch per candidate is the same floor on both sides of
@@ -243,7 +265,10 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 	if terms[4] > 0 {
 		class += "+local"
 	}
-	if len(groups) > 0 {
+	switch {
+	case f.Staged:
+		class += "+staged"
+	case len(f.Groups) > 0:
 		class += "+overlap"
 	}
 	if b.SubmitGaps {
@@ -372,11 +397,11 @@ func sameWork(b Boundary, x, y Features) bool {
 	for i, p := range x.Parts {
 		q := y.Parts[i]
 		if p.DRAMBytes != q.DRAMBytes || p.L2Bytes != q.L2Bytes || p.Tensor != q.Tensor || p.Precision != q.Precision ||
-			p.Scalar != q.Scalar || p.LocalBytes != q.LocalBytes || p.Overlap != q.Overlap {
+			p.Scalar != q.Scalar || p.LocalBytes != q.LocalBytes {
 			return false
 		}
 	}
-	return true
+	return x.Staged == y.Staged && slices.EqualFunc(x.Groups, y.Groups, Group.equal)
 }
 
 // sameShares reports whether the parts of x and y reach the same shares
