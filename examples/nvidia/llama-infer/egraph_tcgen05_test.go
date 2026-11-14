@@ -153,7 +153,7 @@ type emuDecoder struct {
 	cfg      *ModelConfig
 	bufs     []cudahostemu.Buffer
 	names    map[driver.Function]string
-	maps     map[*driver.TensorMap]string // map → C++ declaration
+	maps     map[*driver.TensorMap]string // map → eg_umma_tmap_2d arguments
 	mapOrder []*driver.TensorMap
 	encodes  int
 	b        egraphBuffers
@@ -210,7 +210,7 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOp
 			base = b
 		}
 		m := new(driver.TensorMap)
-		e.maps[m] = fmt.Sprintf("eg_umma_tmap_2d(%s, %d, %d, %d, %d, %d, %d, %v)",
+		e.maps[m] = fmt.Sprintf("%s, %d, %d, %d, %d, %d, %d, %v",
 			e.ptr(base), tm.ElemBytes, tm.Inner, tm.Outer, tm.Stride, tm.BoxInner, tm.BoxOuter, tm.Swizzle128)
 		e.mapOrder = append(e.mapOrder, m)
 		return m, nil
@@ -397,7 +397,8 @@ func (e *emuDecoder) run(t *testing.T, first int32, steps int) ([][]float32, []i
 		}
 	}
 	for i, m := range e.mapOrder {
-		fmt.Fprintf(&b, "const eg_tmap tm%d = %s;\n", i, e.maps[m])
+		fmt.Fprintf(&b, "eg_tmap tm%[1]d;\nif (cudaError_t err = eg_umma_tmap_2d(&tm%[1]d, %[2]s); err != cudaSuccess) {\n"+
+			"    fprintf(stderr, \"tensor map %[1]d: encode error %%d\\n\", (int)err);\n    return 1;\n}\n", i, e.maps[m])
 	}
 	fmt.Fprintf(&b, "int32_t tok = %d;\nfor (int pos = 0; pos < %d; ++pos) {\n", first, steps)
 	fmt.Fprintf(&b, "for (int i = 0; i < %d; ++i) { uint32_t u = (uint32_t)((uint16_t*)embed)[tok * %d + i] << 16; memcpy((float*)x + i, &u, 4); }\n",
