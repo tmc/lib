@@ -39,6 +39,10 @@ type Measured struct {
 	SMsSeen []int   `json:"sms_seen"`
 	Chunks  uint64  `json:"chunks"`
 	SpanNS  uint64  `json:"span_ns"`
+
+	// BlocksPerSM is, for each SM of SMsSeen, the blocks that ran on it;
+	// shape arms only.
+	BlocksPerSM []int `json:"blocks_per_sm,omitempty"`
 }
 
 // A Sample is one run of an arm: one line of the probe's JSONL output.

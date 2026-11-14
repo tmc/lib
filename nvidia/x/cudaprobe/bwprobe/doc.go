@@ -60,6 +60,13 @@
 // single-pass control whose counted bytes are all new addresses and a
 // control over slices that fit in L2, and [Owned] is their record.
 //
+// bw_shape_wide and bw_shape_narrow (ShapeSource) are bw_stream's reads
+// in two block shapes, one body under two launch bounds: one block of
+// 1024 threads per SM, and several blocks of 256 threads per SM.
+// [ShapePlan] lists them beside bw_stream at each SM count, so that a
+// ratio of shapes is taken within each process, and [Shape] is their
+// record, judged by [JudgeShape].
+//
 // The device test runs only when BWPROBE_OUT names a directory to create,
 // and skips without a CUDA device.
 //

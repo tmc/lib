@@ -58,6 +58,11 @@ type Arm struct {
 
 	// Stream arms only: the bytes between a lane's loads.
 	StrideBytes uint64 `json:"stride_bytes,omitempty"`
+
+	// Shape arms only: the blocks that sit side by side in each region,
+	// and the blocks of the launch per SM it may use.
+	Group       uint64 `json:"group,omitempty"`
+	BlocksPerSM int    `json:"blocks_per_sm,omitempty"`
 }
 
 // AloneName returns the name of the alone arm of p.
