@@ -9662,35 +9662,35 @@
         }
       },
       "header": {
-        "path": "cmd/gen-dcgm/headers/dcgm_agent.h",
-        "repository": "codegen",
-        "sha256": "1089cc2aff5e32d28d4a5f90d90b2c2742966549e37655933e5faf59da25c708"
+        "path": "usr/include/datacenter-gpu-manager-4/dcgm_agent.h",
+        "repository": "fetched",
+        "sha256": "0a50783e3f87ac7ecfd5f9b0b6690ff74e7eff9b12ea6c3c192c6af8bea58484"
       },
       "headers": [
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_agent.h",
-          "repository": "codegen",
-          "sha256": "1089cc2aff5e32d28d4a5f90d90b2c2742966549e37655933e5faf59da25c708"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_agent.h",
+          "repository": "fetched",
+          "sha256": "0a50783e3f87ac7ecfd5f9b0b6690ff74e7eff9b12ea6c3c192c6af8bea58484"
         },
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_structs.h",
-          "repository": "codegen",
-          "sha256": "17a4546762379a360b3c73ce6a6935557446748d1046f1c05e65022c84e20c6a"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_structs.h",
+          "repository": "fetched",
+          "sha256": "b990e2707e57cbe0ad1480cb7cfa5ce9b3505a20867a79bdf5446de5b6c7b7ec"
         },
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_fields.h",
-          "repository": "codegen",
-          "sha256": "84c2805ba1bb1e24593e34536224ea825a1d7b45891880e63c86f0f5fc208421"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_fields.h",
+          "repository": "fetched",
+          "sha256": "a94a6d914a483e7a6bbf8d612651a3e04b26928b05e2a233a98a53e39c751f05"
         },
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_errors.h",
-          "repository": "codegen",
-          "sha256": "b2e1601996e929786f06390fdb9ace1c4140e5e693f80b3375822ffcbe09f894"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_errors.h",
+          "repository": "fetched",
+          "sha256": "07df866aba09e66b0940bca5b42acde2632bd02c4f44b3eb6126d961d6e1f48c"
         },
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_api_export.h",
-          "repository": "codegen",
-          "sha256": "a16f962228f6f9e741ad8b420604dec0f07936e5aba165e2183f12b619f94b47"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_api_export.h",
+          "repository": "fetched",
+          "sha256": "e462c500ef01d5dddfceaf3a52ead9c32ab5453fba57739e73f2e925d084ff0c"
         }
       ],
       "note": "Regenerated 2026-09-08 after the generator config stopped listing the unversioned lib name; the Linux candidate list is now libdcgm.so.N alone. init.gen.go is the only file that changed and the exported API is unchanged. Regenerated 2026-11-08 at libgen cef9e790: adds the policy API (PolicyGet/Set/Trigger/Unregister, PolicyRegisterV1/V2, PolicyCallbackV1) and policy_legacy.gen.go from gen-dcgm 0cfcdcfa. Restamped 2026-11-08 at libgen f2c7c990, which records -target in the generation argv.",
@@ -9705,39 +9705,44 @@
           "commit": "c30b2935e8073f0b02cd5f10edf751d5c7ea7eca",
           "tree": "f5566422d5906a899658a3b36113069fb211431b",
           "url": "https://github.com/tmc/lib.git"
+        },
+        "fetched": {
+          "url": "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/datacenter-gpu-manager-4-dev_4.7.0-2_amd64.deb",
+          "sha256": "12d73403a946212e3e86403e879a6d54a03d6bfba1e3a899519a17efe388ecf0",
+          "note": "Fetched at generation time and not redistributed: the package is under the NVIDIA DCGM License."
         }
       },
       "status": "generation-reproduced",
       "vendor": {
         "product": "DCGM",
+        "version": "4.7.0",
         "source": {
-          "path": "dcgmlib",
-          "tag": "v4.6.1",
-          "url": "https://github.com/NVIDIA/DCGM"
+          "package": "datacenter-gpu-manager-4-dev_4.7.0-2_amd64.deb",
+          "sha256": "12d73403a946212e3e86403e879a6d54a03d6bfba1e3a899519a17efe388ecf0",
+          "url": "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/"
         },
-        "verification": "Vendored header SHA-256 recomputed from the recorded codegen commit and compared with the per-file digests in the generator's headers/README.md. The vendor archive was not re-downloaded or rehashed for this record, and the online redistribution manifest was not freshly retrieved.",
-        "version": "v4.6.1"
+        "verification": "gen-dcgm refuses a package, header or license whose SHA-256 differs from cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt at the recorded codegen commit. The package and header digests here match that file, the cached package and dcgm/provenance.json. NVIDIA/DCGM has no 4.7 tag."
       },
       "header_dependencies": [
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_agent.h",
-          "repository": "codegen",
-          "sha256": "1089cc2aff5e32d28d4a5f90d90b2c2742966549e37655933e5faf59da25c708"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_agent.h",
+          "repository": "fetched",
+          "sha256": "0a50783e3f87ac7ecfd5f9b0b6690ff74e7eff9b12ea6c3c192c6af8bea58484"
         },
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_api_export.h",
-          "repository": "codegen",
-          "sha256": "a16f962228f6f9e741ad8b420604dec0f07936e5aba165e2183f12b619f94b47"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_api_export.h",
+          "repository": "fetched",
+          "sha256": "e462c500ef01d5dddfceaf3a52ead9c32ab5453fba57739e73f2e925d084ff0c"
         },
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_fields.h",
-          "repository": "codegen",
-          "sha256": "84c2805ba1bb1e24593e34536224ea825a1d7b45891880e63c86f0f5fc208421"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_fields.h",
+          "repository": "fetched",
+          "sha256": "a94a6d914a483e7a6bbf8d612651a3e04b26928b05e2a233a98a53e39c751f05"
         },
         {
-          "path": "cmd/gen-dcgm/headers/dcgm_structs.h",
-          "repository": "codegen",
-          "sha256": "17a4546762379a360b3c73ce6a6935557446748d1046f1c05e65022c84e20c6a"
+          "path": "usr/include/datacenter-gpu-manager-4/dcgm_structs.h",
+          "repository": "fetched",
+          "sha256": "b990e2707e57cbe0ad1480cb7cfa5ce9b3505a20867a79bdf5446de5b6c7b7ec"
         }
       ]
     },
