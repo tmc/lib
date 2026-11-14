@@ -278,10 +278,12 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 					t.Fatal("source does not start with the prelude")
 				}
 				all := make(map[string]cudalower.IKETScope)
+				var everyNames []string
 				for _, n := range names {
 					if n == egraphIKETStampName || n == egraphIKETTicksName {
 						continue // in the instrumented source only
 					}
+					everyNames = append(everyNames, n)
 					if _, ok := eg.megas[planOf(eg, n)]; !ok {
 						all[baseName(n)] = cudalower.IKETScope{Slot: len(all)}
 					}
@@ -293,7 +295,10 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 				if len(rewrote) != len(all) {
 					t.Fatalf("rewrote %d of %d kernels", len(rewrote), len(all))
 				}
-				for _, s := range []struct{ name, src string }{{"decode", src}, {"every", every}} {
+				for _, s := range []struct {
+					name, src string
+					names     []string
+				}{{"decode", src, names}, {"every", every, everyNames}} {
 					if _, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{Source: s.src, Launch: "(void)0"}); err != nil {
 						if errors.Is(err, cudahostemu.ErrNoCompiler) {
 							t.Skip("no host C++ compiler")
@@ -304,7 +309,7 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 						continue
 					}
 					_, err := nvrtcx.Compile(s.src, nvrtcx.WithName("llama_egraph.cu"), nvrtcx.WithPhysicalArchTarget(opt.Profile.Target),
-						nvrtcx.WithStandard("c++20"), nvrtcx.WithNameExpressions(names...))
+						nvrtcx.WithStandard("c++20"), nvrtcx.WithNameExpressions(s.names...))
 					if err != nil {
 						t.Fatalf("%s: nvrtc: %v", s.name, releaseErrorOwner(err))
 					}
