@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/ropecheck"
@@ -70,6 +73,59 @@ func TestRoPEAngle(t *testing.T) {
 				t.Fatal(err)
 			}
 			ropecheck.Check(t, string(src), tt.kernels...)
+		})
+	}
+}
+
+// LoadModelConfig refuses a rope_scaling that RopeInvFreq cannot compute,
+// since every forward path rotates by RopeInvFreq.
+func TestLoadModelConfigRefusesUnsupportedRopeScaling(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(modelirFixture, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		scaling string // replaces rope_scaling; empty keeps the fixture's llama3
+		want    string // error substring; empty for success
+	}{
+		{"llama3", "", ""},
+		{"none", `null`, ""},
+		{"default", `{"rope_type": "default"}`, ""},
+		{"yarn", `{"rope_type": "yarn", "factor": 4, "original_max_position_embeddings": 8192}`, `rope_type "yarn" is unsupported`},
+		{"linear", `{"type": "linear", "factor": 2}`, `rope_type "linear" is unsupported`},
+		{"llama3 without factor", `{"rope_type": "llama3", "low_freq_factor": 1, "high_freq_factor": 4, "original_max_position_embeddings": 8192}`, "invalid llama3 rope_scaling"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal(src, &raw); err != nil {
+				t.Fatal(err)
+			}
+			if tt.scaling != "" {
+				raw["rope_scaling"] = json.RawMessage(tt.scaling)
+			}
+			data, err := json.Marshal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadModelConfig(dir)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("LoadModelConfig: %v", err)
+				}
+				if _, err := cfg.RopeInvFreq(); err != nil {
+					t.Fatalf("loaded config: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("LoadModelConfig error = %v, want one containing %q", err, tt.want)
+			}
 		})
 	}
 }

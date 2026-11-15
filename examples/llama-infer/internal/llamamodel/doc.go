@@ -36,6 +36,6 @@
 // complete kv-cache form resolves into Arch.KV.
 //
 // Not resolved, because modelir v0.2.0 does not resolve it: RoPE scaling. A
-// configuration's rope_scaling is neither read nor refused here, which
-// matches the JSON loader this package replaces.
+// configuration's rope_scaling is neither read nor refused here; the JSON
+// loader reads it, and refuses a type it cannot compute.
 package llamamodel

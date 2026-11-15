@@ -6,6 +6,7 @@ package main
 // paged_kv_cuda.go and paged_kv_step_cuda.go.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,17 @@ import (
 // It is opt-in rather than a Config field so that enabling it is always a
 // deliberate act by whoever is holding the device.
 func pagedKVEnabled() bool { return os.Getenv("LLAMA_INFER_PAGED_KV") == "1" }
+
+// checkPagedKVRoPE refuses a model whose rope_scaling the paged store
+// cannot apply: PagedRoPEStoreKV derives unscaled frequencies from theta
+// (cudaattn/attn.go), not from ModelConfig.RopeInvFreq.
+func checkPagedKVRoPE(cfg *ModelConfig) error {
+	if cfg.ropeScaled() {
+		rs := cfg.RopeScaling
+		return fmt.Errorf("paged kv: rope_scaling %q is unsupported: the paged store rotates by unscaled frequencies", cmp.Or(rs.RopeType, rs.Type))
+	}
+	return nil
+}
 
 // defaultPagedKVSequences is how many serving sequences the block pool holds
 // room for when LLAMA_INFER_PAGED_KV_SEQS is unset.

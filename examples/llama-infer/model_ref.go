@@ -100,6 +100,20 @@ func (c *ModelConfig) RopeInvFreq() ([]float32, error) {
 	return inv, nil
 }
 
+// ropeScaled reports whether c declares a rope_scaling that changes the
+// default frequencies.
+func (c *ModelConfig) ropeScaled() bool {
+	rs := c.RopeScaling
+	if rs == nil {
+		return false
+	}
+	switch cmp.Or(rs.RopeType, rs.Type) {
+	case "", "default":
+		return false
+	}
+	return true
+}
+
 // ropeDefaultInvFreq returns the dim/2 unscaled rotary inverse frequencies
 // base^(-2i/dim).
 func ropeDefaultInvFreq(base float64, dim int) []float32 {
@@ -251,6 +265,11 @@ func LoadModelConfig(dir string) (*ModelConfig, error) {
 	}
 	if cfg.MaxSeqLen == 0 {
 		cfg.MaxSeqLen = 2048
+	}
+	// Every forward path rotates by RopeInvFreq, so a rope_scaling it
+	// cannot compute is refused here rather than ignored.
+	if _, err := cfg.RopeInvFreq(); err != nil {
+		return nil, fmt.Errorf("config.json: %w", err)
 	}
 	if cfg.QKNorm, err = llamamodel.CheckpointQKNorm(dir, cfg.NumHiddenLayers); err != nil {
 		return nil, err

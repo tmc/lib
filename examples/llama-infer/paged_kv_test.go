@@ -136,3 +136,22 @@ func TestBuildPagedKVTables(t *testing.T) {
 		t.Error("accepted block size 0")
 	}
 }
+
+func TestCheckPagedKVRoPE(t *testing.T) {
+	tests := []struct {
+		name    string
+		scaling *RopeScaling
+		ok      bool
+	}{
+		{"none", nil, true},
+		{"default", &RopeScaling{RopeType: "default"}, true},
+		{"llama3", &RopeScaling{RopeType: "llama3", Factor: 32, LowFreqFactor: 1, HighFreqFactor: 4, OriginalMaxPositionEmbeddings: 8192}, false},
+		{"old spelling", &RopeScaling{Type: "linear", Factor: 2}, false},
+	}
+	for _, tt := range tests {
+		cfg := &ModelConfig{HiddenSize: 64, NumAttentionHeads: 4, RopeTheta: 10000, RopeScaling: tt.scaling}
+		if err := checkPagedKVRoPE(cfg); (err == nil) != tt.ok {
+			t.Errorf("%s: checkPagedKVRoPE = %v, want ok=%v", tt.name, err, tt.ok)
+		}
+	}
+}
