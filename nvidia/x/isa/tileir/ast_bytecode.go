@@ -320,8 +320,8 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 	if err := m.CheckOpTableVersion(version); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnsupportedASTEncoding, err)
 	}
-	if len(m.Globals) != 0 || len(m.Locations) != 0 {
-		return nil, astUnsupported("global or debug sections")
+	if len(m.Locations) != 0 {
+		return nil, astUnsupported("debug sections")
 	}
 	bm := &BytecodeModule{Version: version, Producer: m.Producer}
 	if !versionAtLeast(version, producerVersion) {
@@ -333,6 +333,9 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 		registerString(&bm.Strings, bm.Producer)
 	}
 	names := make(map[string]bool)
+	if err := bm.addGlobals(m.Globals, names); err != nil {
+		return nil, err
+	}
 	for _, fn := range m.Functions {
 		if fn == nil || fn.Name == "" || names[fn.Name] {
 			return nil, astUnsupported("nil, unnamed, or duplicate function")
@@ -567,6 +570,11 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if name == "get_global" {
+		if err := checkGetGlobal(bm, attrs["name"], result); err != nil {
+			return nil, err
+		}
+	}
 	if err := e.results(op.Results, results); err != nil {
 		return nil, err
 	}
@@ -797,6 +805,13 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 			if err != nil {
 				return nil, astUnsupported("invalid quoted attribute %s", a.Name)
 			}
+		}
+		if astSymbolAttrs[a.Name] {
+			if quoted || len(value) < 2 || value[0] != '@' {
+				return nil, astUnsupported("attribute %s %s is not a symbol @name", a.Name, value)
+			}
+			body = appendVarInt(body, uint64(registerString(&bm.Strings, value[1:])))
+			continue
 		}
 		if astStringAttrs[a.Name] {
 			if !quoted {
@@ -1207,6 +1222,14 @@ func (d *astDecoder) op() (*Operation, error) {
 					attrs = append(attrs, a.Name)
 				}
 			}
+			continue
+		}
+		if astSymbolAttrs[a.Name] {
+			index, err := c.uint()
+			if err != nil || index >= uint64(len(d.strings)) || d.strings[index] == "" {
+				return nil, fmt.Errorf("tileir: invalid symbol index for %s", a.Name)
+			}
+			attrs = append(attrs, a.Name+" = @"+d.strings[index])
 			continue
 		}
 		if astStringAttrs[a.Name] {

@@ -217,3 +217,12 @@ func (b *Builder) Alloca(elem tileir.Type, n, align int64) string {
 	b.Emit([]string{ptr}, "alloca", nil, fmt.Sprintf("{num_elem = %d, alignment = %d}", n, align), tileir.NewTile(nil, tileir.NewPointer(elem)))
 	return ptr
 }
+
+// GetGlobal emits cuda_tile.get_global of the global named name, whose
+// elements are of type elem, and returns the scalar pointer to the
+// first.
+func (b *Builder) GetGlobal(elem tileir.Type, name string) string {
+	ptr := b.Name("global")
+	b.Emit([]string{ptr}, "get_global", nil, "{name = @"+name+"}", tileir.NewTile(nil, tileir.NewPointer(elem)))
+	return ptr
+}

@@ -120,13 +120,17 @@ type BytecodeFunction struct {
 	BodyDecodeError error
 }
 
-// BytecodeGlobal represents a decoded global variable declaration.
+// BytecodeGlobal is a global of the global section: the fields the file
+// holds, with Type and Value, the printed elements, resolved.
 type BytecodeGlobal struct {
 	SymbolName    string
 	TypeIndex     int
 	Type          Type
 	ConstantIndex int
-	LocIndex      int
+	Value         string
+	Alignment     uint64
+	Constant      bool
+	Private       bool
 }
 
 // IsTileIRBytecode checks if data begins with the Tile IR magic header.
@@ -220,7 +224,7 @@ func DecodeBytecodeBytes(data []byte) (*BytecodeModule, error) {
 		if _, exists := payloads[secID]; exists {
 			return nil, errors.New("duplicate bytecode section")
 		}
-		if secID == SectionGlobal || secID > SectionProducer {
+		if secID > SectionProducer {
 			bm.ASTDecodeError = astUnsupported("module section %d", secID)
 		}
 		payloads[secID] = data[offset : offset+int(length)]
@@ -266,6 +270,15 @@ func DecodeBytecodeBytes(data []byte) (*BytecodeModule, error) {
 		bm.Types = types
 	}
 
+	// Global Section (optional)
+	if globalPayload, ok := payloads[SectionGlobal]; ok {
+		globals, err := parseGlobalSection(globalPayload, bm.Strings, bm.Types, bm.Constants, bm.Version)
+		if err != nil {
+			return nil, fmt.Errorf("parsing global section: %w", err)
+		}
+		bm.Globals = globals
+	}
+
 	// 5. Function Table Section
 	if funcPayload, ok := payloads[SectionFunc]; ok {
 		fns, err := parseFunctionSection(funcPayload, bm.Strings, bm.Types, bm.Constants, bm.Version)
@@ -306,6 +319,7 @@ func (bm *BytecodeModule) ToModule() *Module {
 	mod := &Module{
 		Name:      "kernels",
 		Producer:  bm.Producer,
+		Globals:   moduleGlobals(bm),
 		Locations: make(map[string]Location),
 	}
 
@@ -750,7 +764,7 @@ func EncodeBytecode(bm *BytecodeModule) ([]byte, error) {
 	if bm == nil {
 		return nil, errors.New("tileir: nil bytecode module")
 	}
-	if bm.ASTDecodeError != nil || len(bm.Globals) != 0 {
+	if bm.ASTDecodeError != nil {
 		return nil, astUnsupported("module metadata cannot be preserved")
 	}
 
@@ -793,6 +807,16 @@ func EncodeBytecode(bm *BytecodeModule) ([]byte, error) {
 			buf.WriteByte(alignByte)
 		}
 		buf.Write(payload)
+	}
+
+	// Global section (SectionGlobal = 0x06), first, as the vendor's
+	// writer has it (BytecodeWriter.cpp:1968).
+	if len(bm.Globals) > 0 {
+		globalPayload, err := encodeGlobalSection(bm, fileVersion)
+		if err != nil {
+			return nil, err
+		}
+		writeSection(SectionGlobal, globalPayload)
 	}
 
 	// 3. Function section (SectionFunc = 0x02)

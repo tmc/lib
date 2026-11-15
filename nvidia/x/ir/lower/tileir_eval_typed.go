@@ -152,8 +152,9 @@ func (v *tileValue) setBits(i int, b uint64) {
 
 // A buffer is the memory behind one parameter: a slice.
 type buffer struct {
-	f32 []float32     // the slice, if it is a []float32
-	v   reflect.Value // the slice, otherwise
+	f32      []float32     // the slice, if it is a []float32
+	v        reflect.Value // the slice, otherwise
+	constant bool          // the memory of a constant global, which no store reaches
 }
 
 // newBuffer returns data, which must be a slice, as the memory of

@@ -101,6 +101,15 @@ func parseLines(lines []string) (*Module, error) {
 			continue
 		}
 
+		if curFn == nil && strings.HasPrefix(trimmed, "cuda_tile.global ") {
+			g, err := parseGlobal(trimmed)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", lineNum, err)
+			}
+			mod.Globals = append(mod.Globals, g)
+			continue
+		}
+
 		// Function entry header
 		if curFn == nil {
 			if m := funcHeaderRe.FindStringSubmatch(trimmed); len(m) > 2 {

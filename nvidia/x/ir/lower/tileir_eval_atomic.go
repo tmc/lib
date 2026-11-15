@@ -36,6 +36,9 @@ func (in *interp) element(p ptrRef) (*buffer, int, error) {
 	if p.off < 0 || p.off >= int64(buf.len()) {
 		return nil, 0, fmt.Errorf("atomic update of element %d out of bounds [0,%d)", p.off, buf.len())
 	}
+	if buf.constant {
+		return nil, 0, fmt.Errorf("atomic update of a constant global")
+	}
 	return buf, int(p.off), nil
 }
 

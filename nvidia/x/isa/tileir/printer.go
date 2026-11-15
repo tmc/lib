@@ -39,6 +39,12 @@ func (m *Module) WriteTo(w io.Writer) (int64, error) {
 		return total, err
 	}
 
+	for _, g := range m.Globals {
+		if err := writeStr("  " + g.String() + "\n"); err != nil {
+			return total, err
+		}
+	}
+
 	for _, fn := range m.Functions {
 		kind := "func"
 		if fn.Entry {

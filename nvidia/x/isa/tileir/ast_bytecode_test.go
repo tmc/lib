@@ -178,7 +178,7 @@ func TestASTBytecodeUnsupportedClosed(t *testing.T) {
 			m.Functions[0].Operations[0].Attributes = "{rounding_mode = zero, rounding_mode = nearest_even}"
 		}},
 		{"location", func(m *tileir.Module) { m.Functions[0].Operations[0].Loc = tileir.Location{File: "a.go", Line: 1} }},
-		{"global", func(m *tileir.Module) { m.Globals = []*tileir.Global{{Name: "g"}} }},
+		{"untyped_global", func(m *tileir.Module) { m.Globals = []*tileir.Global{{Name: "g"}} }},
 		{"typed_nil", func(m *tileir.Module) { m.Functions[0].Params[0].TypeVal = (*tileir.TileType)(nil) }},
 		{"huge_shape", func(m *tileir.Module) {
 			m.Functions[0].Params[0].TypeVal = tileir.NewTile([]int64{1 << 62, 8}, tileir.Float32)

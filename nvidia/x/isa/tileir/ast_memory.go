@@ -13,7 +13,8 @@ func memoryOps() []astOp {
 		{name: "make_token", check: checkToken, region: outsideRegion},
 		{name: "join_tokens", check: checkToken, region: outsideRegion},
 		{name: "offset", check: checkOffset},
-		{name: "alloca", check: checkAlloca, typed: checkAllocaAttrs, region: outsideReduce},
+		{name: "alloca", check: checkPointerSource, typed: checkAllocaAttrs, region: outsideReduce},
+		{name: "get_global", check: checkPointerSource},
 		{name: "load_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
 		{name: "store_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
 	}, viewOps()...)
@@ -49,12 +50,13 @@ func checkOffset(name string, result Type, operands, returns []Type) error {
 	return nil
 }
 
-// checkAlloca checks that alloca, which takes no operands, returns a
-// scalar pointer to an element that memory holds (Ops.td:274-318).
-func checkAlloca(name string, result Type, operands, returns []Type) error {
+// checkPointerSource checks that alloca or get_global, which take no
+// operands, returns a scalar pointer to an element that memory holds
+// (Ops.td:274-318, 2515-2544).
+func checkPointerSource(name string, result Type, operands, returns []Type) error {
 	t, ok := result.(*TileType)
 	if !ok || t == nil || len(t.Shape) != 0 || len(operands) != 0 {
-		return astUnsupported("alloca returns a scalar pointer and takes no operands")
+		return astUnsupported("%s returns a scalar pointer and takes no operands", name)
 	}
 	return checkMemoryPointer(t)
 }

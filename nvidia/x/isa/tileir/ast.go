@@ -149,13 +149,24 @@ type Block struct {
 	Operations []*Operation
 }
 
-// Global represents a module-level global variable.
+// A Global is memory of the module, cuda_tile.global (Ops.td:2550-2611):
+// a rank-one tile of elements, set to Value when the module is loaded,
+// that a kernel reaches through the pointer cuda_tile.get_global
+// returns. It prints as
+//
+//	cuda_tile.global @name {alignment = 4, value = dense<"0x...">} : !cuda_tile.tile<4xf32>
+//
+// with the unit attribute constant and symbol_visibility = private in
+// the dictionary when they are set.
 type Global struct {
-	Name          string
-	Type          string
-	TypeVal       Type
-	ConstantIndex int
-	Loc           Location
+	Name      string // the symbol, without the @
+	Type      string // the type of Value, a rank-one tile
+	TypeVal   Type   // parsed Type, if resolved
+	Value     string // the elements, as a constant prints them: dense<"0x...">
+	Alignment int64  // of the memory in bytes, or 0 for the element's
+	Constant  bool   // no kernel writes the memory (Tile IR 13.3)
+	Private   bool   // the host does not reach the memory (Tile IR 13.3)
+	Loc       Location
 }
 
 // Operation represents an individual SSA statement in Tile IR.

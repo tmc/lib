@@ -22,6 +22,11 @@ func utilityOps() []astOp {
 // (BytecodeWriter.cpp:1228-1232).
 var astStringAttrs = map[string]bool{"message": true, "str": true}
 
+// astSymbolAttrs names the attributes that refer to a symbol of the
+// module, @name, written as the index of the name in the string table
+// (BytecodeReader.cpp:1939-1950).
+var astSymbolAttrs = map[string]bool{"name": true}
+
 // checkAssert checks the operand of assert (Ops.td:233): a tile of i1 of
 // any shape, and no result. It has no memory token: the vendor leaves
 // the order of an assert against memory operations to the compiler.

@@ -21,7 +21,7 @@ func stripComments(mod *tileir.Module) (*tileir.Module, error) {
 	if mod == nil {
 		return nil, errors.New("tileirlower: nil tileir module")
 	}
-	out := &tileir.Module{Name: mod.Name, Producer: mod.Producer}
+	out := &tileir.Module{Name: mod.Name, Producer: mod.Producer, Globals: mod.Globals}
 	for _, fn := range mod.Functions {
 		if fn == nil {
 			return nil, errors.New("tileirlower: nil function")
@@ -127,6 +127,9 @@ func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any, out io.Wr
 		buf.load(v, 0, 0)
 		in.params = append(in.params, v)
 	}
+	if err := in.addGlobals(bm.Globals); err != nil {
+		return fmt.Errorf("tileirlower: %w", err)
+	}
 	for z := 0; z < grid[2]; z++ {
 		for y := 0; y < grid[1]; y++ {
 			for x := 0; x < grid[0]; x++ {
@@ -163,10 +166,11 @@ func (v *tileValue) kind() tileir.TypeKind {
 }
 
 type interp struct {
-	params []*tileValue
-	bufs   []*buffer
-	grid   [3]int    // the blocks along each dimension of the launch
-	out    io.Writer // where print_tko writes, or nil for nowhere
+	params  []*tileValue
+	bufs    []*buffer
+	globals map[string]int // the buffer of each global, by symbol
+	grid    [3]int         // the blocks along each dimension of the launch
+	out     io.Writer      // where print_tko writes, or nil for nowhere
 }
 
 func elements(t *tileir.TileType) int {

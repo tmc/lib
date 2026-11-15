@@ -22,6 +22,7 @@ func memorySteps() []stepOp {
 		{name: "gdc_launch_dependents_tko", step: tileToken, result: anyResults},
 		{name: "offset", step: offset},
 		{name: "alloca", step: func(c *call) ([]*tileValue, error) { return c.in.alloca(c.op, c.rt) }},
+		{name: "get_global", step: func(c *call) ([]*tileValue, error) { return c.in.getGlobal(c.op, c.rt) }},
 		{name: "load_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.load(c.args, c.rt) }},
 		{name: "store_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.store(c.args) }, result: someResult},
 	}...)
@@ -64,6 +65,51 @@ func (in *interp) alloca(op *tileir.Operation, t *tileir.TileType) ([]*tileValue
 	in.bufs = append(in.bufs, buf)
 	v := newValue(t)
 	v.ptr[0] = ptrRef{buf: len(in.bufs) - 1}
+	return []*tileValue{v}, nil
+}
+
+// addGlobals makes a buffer of the elements of each global, as loading
+// the module does, once for the launch.
+func (in *interp) addGlobals(globals []*tileir.BytecodeGlobal) error {
+	in.globals = make(map[string]int, len(globals))
+	for _, g := range globals {
+		t, ok := g.Type.(*tileir.TileType)
+		if !ok {
+			return fmt.Errorf("global @%s of type %s", g.SymbolName, g.Type)
+		}
+		v, err := constant(&tileir.Operation{Attributes: "{value = " + g.Value + "}"}, t)
+		if err != nil {
+			return fmt.Errorf("global @%s: %w", g.SymbolName, err)
+		}
+		slice, ok := allocaSlices[t.ElementType.Kind()]
+		if !ok {
+			return fmt.Errorf("global @%s of %s elements", g.SymbolName, t.ElementType)
+		}
+		n := elements(t)
+		buf, err := newBuffer(reflect.MakeSlice(slice, n, n).Interface(), t.ElementType.Kind())
+		if err != nil {
+			return err
+		}
+		for i := range n {
+			buf.store(v, i, i)
+		}
+		buf.constant = g.Constant
+		in.bufs = append(in.bufs, buf)
+		in.globals["@"+g.SymbolName] = len(in.bufs) - 1
+	}
+	return nil
+}
+
+// getGlobal returns the pointer, of type t, to the first element of the
+// global op names.
+func (in *interp) getGlobal(op *tileir.Operation, t *tileir.TileType) ([]*tileValue, error) {
+	name := tileAttr(op, "name")
+	buf, ok := in.globals[name]
+	if !ok {
+		return nil, fmt.Errorf("get_global %s names no global", name)
+	}
+	v := newValue(t)
+	v.ptr[0] = ptrRef{buf: buf}
 	return []*tileValue{v}, nil
 }
 
@@ -142,6 +188,9 @@ func (in *interp) store(args []*tileValue) ([]*tileValue, error) {
 		buf := in.bufs[p.buf]
 		if p.off < 0 || p.off >= int64(buf.len()) {
 			return nil, fmt.Errorf("store of element %d out of bounds [0,%d)", p.off, buf.len())
+		}
+		if buf.constant {
+			return nil, fmt.Errorf("store to a constant global")
 		}
 		if stored[p] {
 			return nil, fmt.Errorf("store of element %d by two lanes of one store", p.off)

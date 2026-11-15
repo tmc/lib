@@ -67,6 +67,33 @@ func (b *Builder) Const(prefix string, elem tileir.Type, bits uint64, shape []in
 	return res
 }
 
+// Global returns a global named name whose first elements, of type
+// elem, have the bits given, as [Builder.Const] takes them, aligned to
+// the size of an element. A tile's dimension is a power of two, so the
+// global has len(bits) elements rounded up to one, and the elements
+// after bits are zero. The element type must be an integer of 8 bits or
+// more, or f16, bf16, f32 or f64.
+func Global(name string, elem tileir.Type, bits []uint64) *tileir.Global {
+	n := elemBytes(elem)
+	size := 1
+	for size < len(bits) {
+		size *= 2
+	}
+	raw := make([]byte, 0, size*n)
+	for _, v := range bits {
+		raw = binary.LittleEndian.AppendUint64(raw, v)[:len(raw)+n]
+	}
+	raw = raw[:size*n]
+	t := tileir.NewTile([]int64{int64(size)}, elem)
+	return &tileir.Global{
+		Name:      name,
+		Type:      t.String(),
+		TypeVal:   t,
+		Value:     `dense<"0x` + hex.EncodeToString(raw) + `">`,
+		Alignment: int64(n),
+	}
+}
+
 // elemBytes returns the size in bytes of a constant element of type elem.
 func elemBytes(elem tileir.Type) int {
 	switch elem.Kind() {

@@ -42,9 +42,20 @@ func checkBlockID(name string, result Type, operands, returns []Type) error {
 // encodeConstantAttr appends the constant pool index of value, a constant
 // of type result, adding it to the pool of bm unless an equal one is there.
 func encodeConstantAttr(body []byte, bm *BytecodeModule, result Type, value string) ([]byte, error) {
-	data, err := encodeASTConstant(result, value)
+	index, err := constantIndex(bm, result, value)
 	if err != nil {
 		return nil, err
+	}
+	return appendVarInt(body, uint64(index)), nil
+}
+
+// constantIndex returns the index in the constant pool of bm of value, a
+// constant of type result, adding it to the pool unless an equal one is
+// there.
+func constantIndex(bm *BytecodeModule, result Type, value string) (int, error) {
+	data, err := encodeASTConstant(result, value)
+	if err != nil {
+		return 0, err
 	}
 	if tile := result.(*TileType); tile.ElementType.Kind() == KindInt1 && !versionAtLeast(bm.Version, canonicalI1Version) {
 		length, n := binary.Uvarint(data)
@@ -62,7 +73,7 @@ func encodeConstantAttr(body []byte, bm *BytecodeModule, result Type, value stri
 	if index == len(bm.Constants) {
 		bm.Constants = append(bm.Constants, data)
 	}
-	return appendVarInt(body, uint64(index)), nil
+	return index, nil
 }
 
 // constantAttr returns the printed value attribute of a constant of type
