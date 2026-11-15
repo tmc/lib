@@ -15,7 +15,7 @@ func TestTemplateCompiles(t *testing.T) {
 	if _, err := cudatest.CompileSource(cudasample.ArgmaxKernelTemplate, major, minor); err != nil {
 		t.Fatalf("ArgmaxKernelTemplate does not compile: %v", err)
 	}
-	for _, cfg := range []cudasample.ArgmaxConfig{{Fault: true}, {Rows: 7}, {Rows: 7, Fault: true}} {
+	for _, cfg := range []cudasample.ArgmaxConfig{{Fault: true}, {Rows: 7}, {Rows: 7, Fault: true}, {Fault: true, FaultSite: 9}, {Rows: 7, Fault: true, FaultSite: 9}} {
 		if _, err := cudatest.CompileSource(argmaxSource(t, cfg), major, minor); err != nil {
 			t.Fatalf("ArgmaxSource(%+v) does not compile: %v", cfg, err)
 		}

@@ -87,6 +87,32 @@ func TestArgmaxSourceRows(t *testing.T) {
 	}
 }
 
+func TestArgmaxSourceSite(t *testing.T) {
+	if _, err := cudasample.ArgmaxSource(cudasample.ArgmaxConfig{FaultSite: 3}); err == nil {
+		t.Error("ArgmaxSource(FaultSite without Fault) succeeded")
+	}
+	for _, rows := range []int{0, 4} {
+		plain := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true, Rows: rows})
+		if strings.Contains(plain, "cudakernel_fault_at(fault, ") || strings.Contains(plain, "ARGMAX_FAULT_SITE") {
+			t.Errorf("rows %d: Fault source without FaultSite records a site", rows)
+		}
+		src := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true, Rows: rows, FaultSite: 513})
+		calls := 1
+		if rows > 0 {
+			calls = 2
+		}
+		if n := strings.Count(src, ", ARGMAX_FAULT_SITE);"); n != calls {
+			t.Errorf("rows %d: %d calls record the site, want %d", rows, n, calls)
+		}
+		if strings.Contains(src, "cudakernel_fault(fault, ") {
+			t.Errorf("rows %d: FaultSite source sets a fault without its site", rows)
+		}
+		if !strings.Contains(src, "#define ARGMAX_FAULT_SITE 513\n") {
+			t.Errorf("rows %d: FaultSite source lacks its site id", rows)
+		}
+	}
+}
+
 func TestSampleArgmaxCPU(t *testing.T) {
 	tests := []struct {
 		name   string

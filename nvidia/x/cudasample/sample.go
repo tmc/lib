@@ -144,6 +144,12 @@ type ArgmaxConfig struct {
 	// the word.
 	Fault bool
 
+	// FaultSite, if nonzero, refines Fault: the word is two ints, and the
+	// kernel records the first fault in word[1] as FaultSite<<8|bit, as
+	// described at [cudakernel.Fault] and decoded by
+	// [cudakernel.FirstFault]. It needs Fault.
+	FaultSite uint16
+
 	// Rows, if nonzero, makes the kernel ArgmaxLogitsRows, which takes
 	// up to Rows rows of vocab_size logits, row r at logits[r*vocab_size:],
 	// and writes row r's token to out_token[r]. The grid's y dimension is
@@ -196,6 +202,9 @@ func ArgmaxSource(cfg ArgmaxConfig) (string, error) {
 	if cfg.Rows < 0 || cfg.Rows > ArgmaxMaxRows {
 		return "", fmt.Errorf("cudasample: argmax rows %d outside 0..%d", cfg.Rows, ArgmaxMaxRows)
 	}
+	if cfg.FaultSite != 0 && !cfg.Fault {
+		return "", fmt.Errorf("cudasample: argmax fault site %d without Fault", cfg.FaultSite)
+	}
 	src := ArgmaxKernelTemplate
 	if cfg.Rows > 0 {
 		check := ""
@@ -216,6 +225,12 @@ func ArgmaxSource(cfg ArgmaxConfig) (string, error) {
 	if cfg.Fault {
 		for _, e := range argmaxFaultEdits {
 			src = strings.Replace(src, e.old, e.new, e.n)
+		}
+		if cfg.FaultSite != 0 {
+			src = strings.ReplaceAll(src, "cudakernel_fault(fault, ", "cudakernel_fault_at(fault, ")
+			src = strings.ReplaceAll(src, "CUDAKERNEL_FAULT_NON_FINITE);", "CUDAKERNEL_FAULT_NON_FINITE, ARGMAX_FAULT_SITE);")
+			src = strings.ReplaceAll(src, "CUDAKERNEL_FAULT_INVALID_ARGUMENT);", "CUDAKERNEL_FAULT_INVALID_ARGUMENT, ARGMAX_FAULT_SITE);")
+			src = fmt.Sprintf("\n#define ARGMAX_FAULT_SITE %d\n", cfg.FaultSite) + src
 		}
 		src = cudakernel.FaultSource + src
 	}

@@ -584,3 +584,141 @@ func TestArgmaxCUDARowMutants(t *testing.T) {
 		})
 	}
 }
+
+// runArgmaxSite launches each fn in turn, without clearing the two-int
+// fault word between them, on logits, and returns the word.
+func runArgmaxSite(dev *cuda.Device, fns []driver.Function, logits []float32) ([2]int32, error) {
+	var w [2]int32
+	stream, err := dev.NewStream()
+	if err != nil {
+		return w, err
+	}
+	defer stream.Close()
+	err = dev.WithContext(func() error {
+		in, err := cudamem.Alloc[float32](dev, len(logits))
+		if err != nil {
+			return err
+		}
+		defer in.Free()
+		out, err := cudamem.Alloc[int32](dev, 1)
+		if err != nil {
+			return err
+		}
+		defer out.Free()
+		word, err := cudamem.Alloc[int32](dev, 2)
+		if err != nil {
+			return err
+		}
+		defer word.Free()
+		if err := in.CopyFromHost(logits); err != nil {
+			return err
+		}
+		if err := word.CopyFromHost([]int32{0, 0}); err != nil {
+			return err
+		}
+		n := len(logits)
+		for _, fn := range fns {
+			if err := cudalaunch.Kernel(fn).On(stream).Grid(cudasample.ArgmaxBlocks(n), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1).Launch(in, out, int32(n), word); err != nil {
+				return err
+			}
+		}
+		if err := stream.Synchronize(context.Background()); err != nil {
+			return err
+		}
+		got := make([]int32, 2)
+		if err := word.CopyToHost(got); err != nil {
+			return err
+		}
+		w = [2]int32{got[0], got[1]}
+		return nil
+	})
+	return w, err
+}
+
+// siteCheck runs a site-3 kernel then a site-5 kernel (src3, src5) on
+// finite and on non-finite logits and returns the first wrong word: the
+// second launch must not replace the first fault's record, and a kernel
+// without the site option (plainSrc) must leave word[1] zero.
+func siteCheck(t *testing.T, dev *cuda.Device, src3, src5, plainSrc string) error {
+	t.Helper()
+	k3, k5 := loadArgmax(t, dev, src3), loadArgmax(t, dev, src5)
+	plain := loadArgmax(t, dev, plainSrc)
+	finite := filled(5000)
+	bad := filled(5000, 4321, nan)
+	nf := int32(cudakernel.FaultNonFinite)
+	for _, c := range []struct {
+		name   string
+		fns    []driver.Function
+		logits []float32
+		want   [2]int32
+	}{
+		{"finite", []driver.Function{k3, k5}, finite, [2]int32{0, 0}},
+		{"site 3 then 5", []driver.Function{k3, k5}, bad, [2]int32{nf, 3<<8 | nf}},
+		{"site 5 then 3", []driver.Function{k5, k3}, bad, [2]int32{nf, 5<<8 | nf}},
+		{"no site option", []driver.Function{plain}, bad, [2]int32{nf, 0}},
+	} {
+		got, err := runArgmaxSite(dev, c.fns, c.logits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != c.want {
+			return fmt.Errorf("%s: word %#x, want %#x", c.name, got, c.want)
+		}
+	}
+	return nil
+}
+
+// TestArgmaxCUDAFaultSite checks that word[1] records the first fault's
+// site and bit across launches of two kernels, and that a kernel without
+// the site option leaves word[1] alone.
+func TestArgmaxCUDAFaultSite(t *testing.T) {
+	dev := cudatest.Require(t)
+	t.Cleanup(func() { dev.Close() }) // after the modules loadArgmax closes
+	src3 := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true, FaultSite: 3})
+	src5 := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true, FaultSite: 5})
+	plain := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true})
+	if err := siteCheck(t, dev, src3, src5, plain); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestArgmaxCUDAFaultSiteMutants checks that siteCheck rejects a last-wins
+// record, a wrong site id, and word[1] written without the site option.
+func TestArgmaxCUDAFaultSiteMutants(t *testing.T) {
+	dev := cudatest.Require(t)
+	t.Cleanup(func() { dev.Close() }) // after the modules loadArgmax closes
+	src3 := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true, FaultSite: 3})
+	src5 := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true, FaultSite: 5})
+	plain := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true})
+	edit := func(t *testing.T, src, old, new string) string {
+		t.Helper()
+		if n := strings.Count(src, old); n != 1 {
+			t.Fatalf("edit %q applies %d times, want 1", old, n)
+		}
+		return strings.Replace(src, old, new, 1)
+	}
+	for _, m := range []struct {
+		name   string
+		mutate func(t *testing.T) (s3, s5, p string)
+	}{
+		{"plain store, last wins", func(t *testing.T) (string, string, string) {
+			old, new := "atomicCAS(fault + 1, 0, (site << 8) | bits);", "fault[1] = (site << 8) | bits;"
+			return edit(t, src3, old, new), edit(t, src5, old, new), plain
+		}},
+		{"wrong site id", func(t *testing.T) (string, string, string) {
+			return edit(t, src3, "#define ARGMAX_FAULT_SITE 3\n", "#define ARGMAX_FAULT_SITE 4\n"), src5, plain
+		}},
+		{"word[1] written without the option", func(t *testing.T) (string, string, string) {
+			return src3, src5, edit(t, plain, "    if (fault != nullptr) atomicOr(fault, bits);\n", "    if (fault != nullptr) { atomicOr(fault, bits); atomicCAS(fault + 1, 0, bits); }\n")
+		}},
+	} {
+		t.Run(m.name, func(t *testing.T) {
+			s3, s5, p := m.mutate(t)
+			err := siteCheck(t, dev, s3, s5, p)
+			if err == nil {
+				t.Fatal("mutant passed")
+			}
+			t.Logf("rejected: %v", err)
+		})
+	}
+}
