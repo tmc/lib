@@ -82,7 +82,8 @@ func parseGlobal(line string) (*Global, error) {
 
 // addGlobals adds globals to bm and their symbols to names, which holds
 // those of the module. encodeGlobalSection refuses what the version of
-// the file cannot hold.
+// the file cannot hold, which is every global before 13.3: a global is
+// constant.
 func (bm *BytecodeModule) addGlobals(globals []*Global, names map[string]bool) error {
 	for _, g := range globals {
 		if g == nil || g.Name == "" || names[g.Name] {
@@ -105,6 +106,12 @@ func (bm *BytecodeModule) addGlobals(globals []*Global, names map[string]bool) e
 		}
 		if _, err := numericResult(tile); err != nil {
 			return err
+		}
+		// A kernel that stores to a global races every other block
+		// of the launch, and every later launch of the module, which
+		// sees what the last left there.
+		if !g.Constant {
+			return astUnsupported("global @%s is mutable; only a constant global is supported", g.Name)
 		}
 		if g.Alignment < 0 || g.Alignment&(g.Alignment-1) != 0 {
 			return astUnsupported("global @%s alignment %d is not a power of two", g.Name, g.Alignment)

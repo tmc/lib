@@ -72,10 +72,14 @@ func section(t *testing.T, code []byte, id byte) []byte {
 // indexes and alignment, then at 13.3 and after its symbol visibility
 // and constant flag (BytecodeWriter.cpp:1774-1850); get_global is the
 // opcode 0x2c, the result type and the index of the name in the string
-// table (BytecodeReader.cpp:1939-1950).
+// table (BytecodeReader.cpp:1939-1950). A global is constant, which a
+// file before 13.3 cannot hold.
 func TestGlobalBody(t *testing.T) {
 	m := globalModule()
-	for _, v := range []tileir.BytecodeVersion{v132, v133, v134, v135} {
+	if _, err := m.EncodeBytecodeVersion(v132); err == nil || !strings.Contains(err.Error(), "requires bytecode version 13.3") {
+		t.Errorf("encode at 13.2: %v", err)
+	}
+	for _, v := range []tileir.BytecodeVersion{v133, v134, v135} {
 		bm, err := m.ToBytecodeVersion(v)
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", v, err, m)
@@ -96,10 +100,8 @@ func TestGlobalBody(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []byte{1, byte(name), byte(tile), byte(bm.Globals[0].ConstantIndex), 4}
-		if v != v132 {
-			want = append(want, 0, 0)
-		}
+		// Public, constant.
+		want := []byte{1, byte(name), byte(tile), byte(bm.Globals[0].ConstantIndex), 4, 0, 1}
 		if got := section(t, code, 0x06); !bytes.Equal(got, want) {
 			t.Errorf("%s: global section % x, want % x", v, got, want)
 		}
@@ -120,7 +122,7 @@ func TestGlobalBody(t *testing.T) {
 		}
 	}
 	text := m.String()
-	if want := "  cuda_tile.global @g {alignment = 4, value = dense<\"0x0000c03f000000c0000040400000803e\">} : !cuda_tile.tile<4xf32>\n"; !strings.Contains(text, want) {
+	if want := "  cuda_tile.global @g {alignment = 4, constant, value = dense<\"0x0000c03f000000c0000040400000803e\">} : !cuda_tile.tile<4xf32>\n"; !strings.Contains(text, want) {
 		t.Errorf("printed module:\n%s", text)
 	}
 	parsed, err := tileir.ParseString(text)
@@ -142,7 +144,6 @@ func TestGlobalFlags(t *testing.T) {
 		want              []byte // the end of the global section
 	}{
 		{true, false, []byte{4, 0, 1}},
-		{false, true, []byte{4, 1, 0}},
 		{true, true, []byte{4, 1, 1}},
 	} {
 		m := globalModule()
@@ -187,6 +188,7 @@ func TestGlobalRefused(t *testing.T) {
 		change func(m *tileir.Module)
 		want   string
 	}{
+		{"mutable", func(m *tileir.Module) { m.Globals[0].Constant = false }, "global @g is mutable; only a constant global is supported"},
 		{"no such global", func(m *tileir.Module) { m.Functions[0].Operations[1].Attributes = "{name = @h}" }, "get_global @h names no global"},
 		{"not a symbol", func(m *tileir.Module) { m.Functions[0].Operations[1].Attributes = `{name = "g"}` }, "is not a symbol"},
 		{"wrong pointee", func(m *tileir.Module) {
@@ -219,7 +221,24 @@ func TestGlobalRefused(t *testing.T) {
 // of two with zeros.
 func TestGlobalPadded(t *testing.T) {
 	g := tilebuild.Global("g", tileir.Int16, []uint64{1, 2, 0xffff})
-	if g.Type != "!cuda_tile.tile<4xi16>" || g.Value != `dense<"0x01000200ffff0000">` || g.Alignment != 2 {
+	if g.Type != "!cuda_tile.tile<4xi16>" || g.Value != `dense<"0x01000200ffff0000">` || g.Alignment != 2 || !g.Constant {
 		t.Errorf("Global = %s", g)
+	}
+}
+
+// TestGlobalTarget checks that CheckTarget reports a constant or private
+// global at the get_global that uses it, as a feature of 13.3.
+func TestGlobalTarget(t *testing.T) {
+	m := globalModule()
+	err := m.CheckTarget(tileir.Target{Version: v132})
+	if err == nil || !strings.Contains(err.Error(), "k: attribute cuda_tile.global constant needs Tile IR 13.3; the target is Tile IR 13.2") {
+		t.Errorf("CheckTarget at 13.2: %v", err)
+	}
+	m.Globals[0].Private = true
+	if err := m.CheckTarget(tileir.Target{Version: v132}); err == nil || !strings.Contains(err.Error(), "symbol_visibility needs Tile IR 13.3") {
+		t.Errorf("CheckTarget of a private global at 13.2: %v", err)
+	}
+	if err := m.CheckTarget(tileir.Target{Version: v133}); err != nil {
+		t.Errorf("CheckTarget at 13.3: %v", err)
 	}
 }

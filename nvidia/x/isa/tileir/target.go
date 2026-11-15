@@ -297,7 +297,7 @@ func (m *Module) CheckTarget(t Target) error {
 		return err
 	}
 	sm, _ := t.sm()
-	c := &targetCheck{t: t, sm: sm}
+	c := &targetCheck{t: t, sm: sm, globals: m.Globals}
 	for _, fn := range m.Functions {
 		if fn == nil {
 			continue
@@ -314,10 +314,31 @@ func (m *Module) CheckTarget(t Target) error {
 }
 
 type targetCheck struct {
-	t    Target
-	sm   int
-	fn   string
-	errs []error
+	t       Target
+	sm      int
+	fn      string
+	globals []*Global
+	errs    []error
+}
+
+// global checks the attributes of the global that op, a get_global,
+// names, which a global has outside every function: the error is at
+// the operation that uses it.
+func (c *targetCheck) global(op *Operation) {
+	attrs, err := astAttributes(op.Attributes)
+	if err != nil {
+		return
+	}
+	for _, g := range c.globals {
+		if g == nil || "@"+g.Name != attrs["name"] {
+			continue
+		}
+		for _, a := range opSpecs["cuda_tile.global"].Attributes {
+			if a.Name == "constant" && g.Constant || a.Name == "symbol_visibility" && g.Private {
+				c.need(op, attrFeature("cuda_tile.global", a))
+			}
+		}
+	}
 }
 
 func (c *targetCheck) need(op *Operation, f Feature) {
@@ -359,6 +380,9 @@ func (c *targetCheck) ops(ops []*Operation) {
 			continue
 		}
 		c.need(op, opFeature(op.OpCode))
+		if op.OpCode == "cuda_tile.get_global" {
+			c.global(op)
+		}
 		attrs, err := astAttributes(op.Attributes)
 		if err != nil {
 			continue

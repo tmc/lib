@@ -71,8 +71,9 @@ func (b *Builder) Const(prefix string, elem tileir.Type, bits uint64, shape []in
 // elem, have the bits given, as [Builder.Const] takes them, aligned to
 // the size of an element. A tile's dimension is a power of two, so the
 // global has len(bits) elements rounded up to one, and the elements
-// after bits are zero. The element type must be an integer of 8 bits or
-// more, or f16, bf16, f32 or f64.
+// after bits are zero. The global is constant, which needs Tile IR 13.3.
+// The element type must be an integer of 8 bits or more, or f16, bf16,
+// f32 or f64.
 func Global(name string, elem tileir.Type, bits []uint64) *tileir.Global {
 	n := elemBytes(elem)
 	size := 1
@@ -91,6 +92,7 @@ func Global(name string, elem tileir.Type, bits []uint64) *tileir.Global {
 		TypeVal:   t,
 		Value:     `dense<"0x` + hex.EncodeToString(raw) + `">`,
 		Alignment: int64(n),
+		Constant:  true,
 	}
 }
 
