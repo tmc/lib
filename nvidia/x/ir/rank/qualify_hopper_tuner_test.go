@@ -34,6 +34,9 @@ func runHopperEmu(t *testing.T, src, launch string, bufs ...hopperEmuBuf) map[st
 		Launch:  launch,
 		Buffers: cbufs,
 		Flags:   strings.Fields(os.Getenv("EG_EMU_FLAGS")),
+		// The launchers return void: an error the runtime recorded is
+		// otherwise dropped, and the run is judged by its output alone.
+		CheckStatus: true,
 	})
 	skipNoCompiler(t, err)
 	if err != nil {

@@ -1,6 +1,7 @@
 package hostemu
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -440,6 +441,34 @@ func TestRunErrors(t *testing.T) {
 	_, err = Run(testdeadline.Context(t), t.TempDir(), Program{Source: `void f() { run_grid(dim3(1), dim3(4096), [] {}); }`, Launch: "f()"})
 	if err == nil || !strings.Contains(err.Error(), "run_grid: invalid launch configuration") {
 		t.Errorf("run error = %v", err)
+	}
+}
+
+func TestRunCheckStatus(t *testing.T) {
+	const src = `inline void fail() { eg_emu_fail(cudaErrorInvalidConfiguration); }
+inline void ok() {}`
+	buf := []Buffer{{"res", "uint32_t", zeros(4)}}
+	for _, tt := range []struct {
+		name   string
+		p      Program
+		errstr string
+	}{
+		{"error dropped", Program{Source: src, Launch: "fail()", Buffers: buf}, ""},
+		{"error checked", Program{Source: src, Launch: "fail()", Buffers: buf, CheckStatus: true}, "launch left status 9"},
+		{"success checked", Program{Source: src, Launch: "ok()", Buffers: buf, CheckStatus: true}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Run(context.Background(), t.TempDir(), tt.p)
+			if errors.Is(err, ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if tt.errstr == "" && err != nil {
+				t.Errorf("Run = %v, want success", err)
+			}
+			if tt.errstr != "" && (err == nil || !strings.Contains(err.Error(), tt.errstr)) {
+				t.Errorf("Run = %v, want an error with %q", err, tt.errstr)
+			}
+		})
 	}
 }
 

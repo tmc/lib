@@ -282,6 +282,9 @@ func runProgramOnce(t *testing.T, p cudahostemu.Program) (map[string][]byte, err
 		fmt.Fprintf(&mainCC, "    auto* %s = reinterpret_cast<%s*>(cudahostemu_b_%s.data());\n", b.Name, b.CType, b.Name)
 	}
 	fmt.Fprintf(&mainCC, "    %s;\n", p.Launch)
+	if p.CheckStatus {
+		mainCC.WriteString(cudahostemu.StatusCheck)
+	}
 	for _, b := range p.Buffers {
 		fmt.Fprintf(&mainCC, "    eg_emu_write(%q, %s, cudahostemu_b_%s.size() - 16);\n", b.Name+".out", b.Name, b.Name)
 	}
@@ -514,6 +517,9 @@ func runEmuErrWithFlags(t *testing.T, flags []string, src, launch string, bufs .
 		Launch:  launch,
 		Buffers: cbufs,
 		Flags:   flags,
+		// The launchers return void: an error the runtime recorded is
+		// otherwise dropped, and the run is judged by its output alone.
+		CheckStatus: true,
 	})
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; emulated kernel not run")

@@ -90,6 +90,13 @@ type Buffer struct {
 // writes.
 func Poison(n int) []byte { return bytes.Repeat([]byte{0xff}, n) }
 
+// StatusCheck is the C++ that main runs after the launch of a [Program]
+// with CheckStatus set. A program of another runner that builds its own
+// main may include it too.
+const StatusCheck = "    if (cudaError_t cudahostemu_e = cudaGetLastError(); cudahostemu_e != cudaSuccess) {\n" +
+	"        std::fprintf(stderr, \"cudahostemu: launch left status %d\\n\", (int)cudahostemu_e);\n" +
+	"        return 1;\n    }\n"
+
 // A Program is kernel source and the statement that launches it.
 //
 // Source may declare dynamic shared memory as CUDA does, with
@@ -107,6 +114,12 @@ type Program struct {
 	// Schedule chooses block order, concurrency and the clock; its flags
 	// precede Flags.
 	Schedule Schedule
+
+	// CheckStatus makes main exit with status 1, before it writes any
+	// buffer, if the emulated runtime recorded an error that Launch
+	// did not take: the status cudaGetLastError returns after Launch is
+	// not cudaSuccess. A launcher that returns void drops such an error.
+	CheckStatus bool
 }
 
 // Run compiles and runs p in dir, a scratch directory, and returns every
@@ -142,6 +155,9 @@ func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) 
 			b.Name, in, b.Name, b.CType, b.Name)
 	}
 	fmt.Fprintf(&main, "    %s;\n", p.Launch)
+	if p.CheckStatus {
+		main.WriteString(StatusCheck)
+	}
 	for _, b := range p.Buffers {
 		fmt.Fprintf(&main, "    eg_emu_write(%q, %s, %d);\n", filepath.Join(dir, b.Name+".out"), b.Name, len(b.Data))
 	}

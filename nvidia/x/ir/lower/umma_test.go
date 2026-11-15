@@ -85,7 +85,10 @@ func TestUMMAGEMMEmulated(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				ql, _ := q.Launcher()
+				ql, err := q.Launcher()
+				if err != nil {
+					t.Fatal(err)
+				}
 				src = qs + ql + src
 				xq, xsf, err := q.Reference(m, x)
 				if err != nil {
@@ -193,6 +196,38 @@ func TestUMMAGEMMEmulated(t *testing.T) {
 	}
 }
 
+// TestUMMAGEMMEmulatedLaunchStatus checks that the emulated runs of the
+// UMMA kernels see an error the runtime records at the launch, which a
+// launcher that returns void does not report: with a launch that fails,
+// the run fails, where its output alone would be only zeros.
+func TestUMMAGEMMEmulatedLaunchStatus(t *testing.T) {
+	parallelTest(t)
+	g := UMMAGEMM{Name: "umma_status", N: 128, K: 512, Weight: WeightBF16, Out: F32, MaxM: 4, Stages: 2}
+	src, err := g.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := g.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const m = 4
+	bufs := []emuBuf{
+		{"x", "uint16_t", make([]byte, 2*m*g.K)},
+		{"w", "uint16_t", make([]byte, 2*g.N*g.K)},
+		{"out", "float", make([]byte, 4*m*g.N)},
+	}
+	const launch = "umma_status_launch(4, x, w, out, 0)"
+	if _, err := runEmuErr(t, src+l, launch, bufs...); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	failing := "\n#undef EG_LAUNCH\n#define EG_LAUNCH(...) do { eg_emu_fail(cudaErrorInvalidConfiguration); } while(0)\n"
+	_, err = runEmuErr(t, src+failing+l, launch, bufs...)
+	if err == nil || !strings.Contains(err.Error(), "launch left status") {
+		t.Errorf("a failed launch = %v, want an error naming the status", err)
+	}
+}
+
 // TestUMMAGEMMEmulatedMutations checks that the emulation is not vacuous:
 // each mutation of the kernel's synchronization or descriptors must make
 // the emulated run fail or produce a wrong result.
@@ -203,7 +238,10 @@ func TestUMMAGEMMEmulatedMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, _ := g.Launcher()
+	l, err := g.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
 	const m = 4
 	r := rand.New(rand.NewPCG(9, 9))
 	x, w := randBF16(r, m*g.K, 1), randBF16(r, g.N*g.K, 1)
