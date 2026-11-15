@@ -178,6 +178,12 @@ func (g *decodeGraph) ensureKernels(dev *cuda.Device) error {
 }
 
 // step runs one decode step through the graph and returns the sampled token.
+//
+// The captured kernels read the position from sp.PosIn and do not bound it:
+// StoreKVCacheDevicePos writes the row at pos unchecked, and the attention
+// kernel clamps to the last row. step therefore refuses a position outside
+// [0, cfg.MaxSeqLen) before staging anything, rather than letting the replay
+// write past the KV cache.
 func (g *decodeGraph) step(
 	gpuW *GPUModelWeights,
 	cfg *ModelConfig,
@@ -193,6 +199,9 @@ func (g *decodeGraph) step(
 ) (int32, error) {
 	if g == nil {
 		return 0, errors.New("cuda graph: nil")
+	}
+	if pos < 0 || pos >= cfg.MaxSeqLen {
+		return 0, fmt.Errorf("cuda graph: position %d outside KV cache of %d positions", pos, cfg.MaxSeqLen)
 	}
 	dev := sp.arena.Device()
 	if stream == nil {
