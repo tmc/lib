@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudakernel"
+	"github.com/tmc/lib/nvidia/x/cudatest"
 )
 
 func TestFaultString(t *testing.T) {
@@ -64,6 +65,22 @@ func TestFaultSourceBits(t *testing.T) {
 		if cudakernel.Fault(v) != w {
 			t.Errorf("%s = %d, want %d", d[1], v, w)
 		}
+	}
+}
+
+// TestFaultSourceCompiles compiles a kernel that uses both helpers, with
+// FaultSource prepended twice as two generated kernels in one source would
+// prepend it.
+func TestFaultSourceCompiles(t *testing.T) {
+	major, minor := cudatest.RequireNVRTC(t)
+	src := cudakernel.FaultSource + cudakernel.FaultSource + `
+extern "C" __global__ void probe(float* out, int* fault) {
+    if (cudakernel_faulted(fault)) return;
+    if (!isfinite(out[0])) cudakernel_fault(fault, CUDAKERNEL_FAULT_NON_FINITE);
+}
+`
+	if _, err := cudatest.CompileSource(src, major, minor); err != nil {
+		t.Fatalf("FaultSource does not compile: %v", err)
 	}
 }
 
