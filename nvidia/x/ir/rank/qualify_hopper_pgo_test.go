@@ -514,7 +514,10 @@ func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []
 				t.Fatal(err)
 			}
 			src.WriteString(s)
-			grid, block, _ := k.GEMM.Grid()
+			grid, block, err := k.GEMM.Grid()
+			if err != nil {
+				t.Fatal(err)
+			}
 			launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(%d, %d), dim3(%d), 0, %s<%d>, %s)",
 				grid[0], grid[1], block[0], k.GEMM.Name, k.M, strings.Join(k.Args, ", ")))
 			continue
@@ -593,7 +596,10 @@ func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []
 				t.Fatal(err)
 			}
 			src.WriteString(s)
-			al, _ := k.Align.Norm()
+			al, err := k.Align.Norm()
+			if err != nil {
+				t.Fatal(err)
+			}
 			launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(1), dim3(%d), 0, %s, %d, %s)",
 				32*al.Warps, k.Align.Name, k.Rows, strings.Join(k.Args, ", ")))
 			continue

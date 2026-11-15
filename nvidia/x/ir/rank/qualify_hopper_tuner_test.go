@@ -25,6 +25,17 @@ type hopperEmuBuf struct {
 
 func runHopperEmu(t *testing.T, src, launch string, bufs ...hopperEmuBuf) map[string][]byte {
 	t.Helper()
+	res, err := runHopperEmuErr(t, src, launch, bufs...)
+	if err != nil {
+		t.Fatalf("emulated kernel: %v", err)
+	}
+	return res
+}
+
+// runHopperEmuErr is runHopperEmu returning the error of the run, for a
+// test that expects one.
+func runHopperEmuErr(t *testing.T, src, launch string, bufs ...hopperEmuBuf) (map[string][]byte, error) {
+	t.Helper()
 	cbufs := make([]cudahostemu.Buffer, len(bufs))
 	for i, b := range bufs {
 		cbufs[i] = cudahostemu.Buffer{Name: b.name, CType: b.ctype, Data: b.data}
@@ -39,10 +50,21 @@ func runHopperEmu(t *testing.T, src, launch string, bufs ...hopperEmuBuf) map[st
 		CheckStatus: true,
 	})
 	skipNoCompiler(t, err)
-	if err != nil {
-		t.Fatalf("emulated kernel: %v", err)
+	return res, err
+}
+
+// TestHopperEmuLaunchStatus checks that a run of runHopperEmu fails if
+// the emulated runtime recorded an error at the launch, which the
+// launchers, which return void, do not report, and passes if it did not.
+func TestHopperEmuLaunchStatus(t *testing.T) {
+	buf := hopperEmuBuf{"out", "uint32_t", make([]byte, 4)}
+	if _, err := runHopperEmuErr(t, "", "out[0] = 7", buf); err != nil {
+		t.Fatalf("a launch that leaves no error: %v", err)
 	}
-	return res
+	_, err := runHopperEmuErr(t, "", "eg_emu_fail(cudaErrorInvalidConfiguration)", buf)
+	if err == nil || !strings.Contains(err.Error(), "launch left status") {
+		t.Errorf("a failed launch = %v, want an error naming the status", err)
+	}
 }
 
 func u16Bytes(v []uint16) []byte {
