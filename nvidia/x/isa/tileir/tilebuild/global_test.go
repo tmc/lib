@@ -242,3 +242,52 @@ func TestGlobalTarget(t *testing.T) {
 		t.Errorf("CheckTarget at 13.3: %v", err)
 	}
 }
+
+// TestGlobalRoundTrip encodes a module of several globals, padded and
+// of a power of two of elements, public and private, at every version
+// that holds a constant global; decodes it and compares each global
+// field by field with the one built; and encodes the decoded module to
+// the same bytes. Before 13.3 a global cannot be constant, and the
+// encoder writes no mutable one: TestParseGlobalSection reads the
+// section of 13.2.
+func TestGlobalRoundTrip(t *testing.T) {
+	m := globalModule()
+	b := tilebuild.Global("b", tileir.Int16, []uint64{1, 2, 0xffff}) // padded to 4
+	b.Private = true
+	c := tilebuild.Global("c", tileir.Int64, []uint64{1 << 40}) // one element
+	m.Globals = append(m.Globals, b, c)
+	for _, v := range []tileir.BytecodeVersion{v133, v134, v135} {
+		code, err := m.EncodeBytecodeVersion(v)
+		if err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		dec, err := tileir.DecodeBytecodeBytes(code)
+		if err != nil || dec.ASTDecodeError != nil {
+			t.Fatalf("%s: decode: %v, %v", v, err, dec.ASTDecodeError)
+		}
+		if len(dec.Globals) != len(m.Globals) {
+			t.Fatalf("%s: decoded %d globals, want %d", v, len(dec.Globals), len(m.Globals))
+		}
+		for i, g := range dec.Globals {
+			want := m.Globals[i]
+			if g.SymbolName != want.Name || g.Type.String() != want.Type || g.Value != want.Value ||
+				int64(g.Alignment) != want.Alignment || g.Constant != want.Constant || g.Private != want.Private {
+				t.Errorf("%s: decoded global %d: %s %s %s align %d constant %v private %v; want %s", v, i,
+					g.SymbolName, g.Type, g.Value, g.Alignment, g.Constant, g.Private, want)
+			}
+		}
+		back := dec.ToModule()
+		for i, g := range back.Globals {
+			if g.String() != m.Globals[i].String() {
+				t.Errorf("%s: module global %d\n%s, want\n%s", v, i, g, m.Globals[i])
+			}
+		}
+		again, err := back.EncodeBytecodeVersion(v)
+		if err != nil || !bytes.Equal(code, again) {
+			t.Errorf("%s: decoded module does not encode to the same bytes: %v", v, err)
+		}
+	}
+	if _, err := m.EncodeBytecodeVersion(v132); err == nil {
+		t.Errorf("encode at 13.2 succeeded")
+	}
+}

@@ -1,6 +1,7 @@
 package tileir
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -28,13 +29,20 @@ func TestParseGlobalSection(t *testing.T) {
 		{"13.3 without flags", []byte{1, 0, 0, 0, 4}, v133, "truncated global"},
 		{"bad flag", []byte{1, 0, 0, 0, 4, 2, 0}, v133, "invalid global visibility"},
 		{"bad name", []byte{1, 1, 0, 0, 4}, v132, "invalid global name"},
+		{"two at 13.2", []byte{2, 0, 0, 0, 8, 0, 0, 0, 16}, v132, `cuda_tile.global @g {alignment = 16, value = dense<"0x0100000002000000">} : !cuda_tile.tile<2xi32>`},
+		{"two at 13.3", []byte{2, 0, 0, 0, 8, 0, 0, 0, 0, 0, 16, 1, 1}, v133, `cuda_tile.global @g {alignment = 16, constant, symbol_visibility = private, value = dense<"0x0100000002000000">} : !cuda_tile.tile<2xi32>`},
 	} {
 		globals, err := parseGlobalSection(tt.payload, strs, types, constants, tt.version)
 		got := ""
 		if err != nil {
 			got = err.Error()
 		} else {
-			got = moduleGlobals(&BytecodeModule{Globals: globals})[0].String()
+			// The last global: one more shows, as does a field misread.
+			mg := moduleGlobals(&BytecodeModule{Globals: globals})
+			got = mg[len(mg)-1].String()
+			if n := tt.payload[0]; len(mg) != int(n) {
+				got = fmt.Sprintf("%d globals, want %d", len(mg), n)
+			}
 		}
 		if !strings.Contains(got, tt.want) {
 			t.Errorf("%s: got %s, want %s", tt.name, got, tt.want)
