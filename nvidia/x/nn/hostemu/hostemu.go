@@ -93,7 +93,7 @@ func Poison(n int) []byte { return bytes.Repeat([]byte{0xff}, n) }
 // StatusCheck is the C++ that main runs after the launch of a [Program]
 // with CheckStatus set. A program of another runner that builds its own
 // main may include it too.
-const StatusCheck = "    if (cudaError_t cudahostemu_e = cudaGetLastError(); cudahostemu_e != cudaSuccess) {\n" +
+const StatusCheck = "    if (cudaError_t cudahostemu_e = cudaPeekAtLastError(); cudahostemu_e != cudaSuccess) {\n" +
 	"        std::fprintf(stderr, \"cudahostemu: launch left status %d\\n\", (int)cudahostemu_e);\n" +
 	"        return 1;\n    }\n"
 
@@ -117,8 +117,10 @@ type Program struct {
 
 	// CheckStatus makes main exit with status 1, before it writes any
 	// buffer, if the emulated runtime recorded an error that Launch
-	// did not take: the status cudaGetLastError returns after Launch is
-	// not cudaSuccess. A launcher that returns void drops such an error.
+	// did not take: the status cudaPeekAtLastError returns after
+	// Launch is not cudaSuccess. Peeking leaves the error for a caller
+	// that reads it afterwards. A launcher that returns void drops such
+	// an error.
 	CheckStatus bool
 }
 
