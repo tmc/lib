@@ -312,10 +312,6 @@ func exampleSmallUnits() []unit {
 				{entry: "ApplyRoPEDevicePos", block: 64, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
 				{entry: "StoreKVCacheDevicePos", block: 128, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
 			},
-			// cosf and sinf (cudagraph_cuda.go:50-51): the SASS stores
-			// the Payne-Hanek table to [R1] and reads it back at a
-			// run-time index (STL.64 [R1]..[R1+0x18], LDL [R17]).
-			exceptions: exceptionsOn(allArchs, exception{frame: 32, why: sincosStack}, "ApplyRoPEDevicePos"),
 		},
 		{
 			// newFP8KVRuntime, fp8_kv_cuda.go:98, for exFP8Layout.
