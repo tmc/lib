@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudakv"
@@ -161,4 +162,53 @@ func TestEagerDecodeKVGuardPastMaxSeqLen(t *testing.T) {
 	if _, err := DecodeStep(cfg, tok, cfg.MaxSeqLen); err == nil {
 		t.Errorf("DecodeStep(pos=%d) with MaxSeqLen %d: got nil error, want refusal", cfg.MaxSeqLen, cfg.MaxSeqLen)
 	}
+}
+
+// TestSerialPrefillRejectsLongPrompt checks that serial prefill refuses a
+// prompt longer than the KV cache before it touches the device, so it needs
+// no GPU: the engine has no device, cache or kernels. Without the length
+// check the engine still fails, allocating its cache on no device, so the
+// test checks the error is the refusal.
+func TestSerialPrefillRejectsLongPrompt(t *testing.T) {
+	eng := &ModelEngine{mCfg: ModelConfig{MaxSeqLen: 4}}
+	_, _, err := gpuSerialPrefillPassKVMeasured(eng, Config{}, nil, make([]int32, 5))
+	if err == nil || !strings.Contains(err.Error(), "prompt of 5 tokens exceeds KV cache of 4 positions") {
+		t.Errorf("prefill of 5 tokens with MaxSeqLen 4: got error %v, want the length refusal", err)
+	}
+}
+
+// TestSerialPrefillKVGuardPastMaxSeqLen runs serial prefill with a prompt
+// longer than MaxSeqLen into a KV cache allocated with guard rows beyond it.
+// The prompt must be refused before any row is written, not at the first
+// step past the end. A prompt of exactly MaxSeqLen tokens must then fill the
+// rows below MaxSeqLen and leave the guard rows untouched.
+func TestSerialPrefillKVGuardPastMaxSeqLen(t *testing.T) {
+	eng, cfg := newKVBoundsEngine(t)
+	const guardRows = 3
+	g := newGuardedKV(t, eng, guardRows)
+
+	prompt := make([]int32, cfg.MaxSeqLen+guardRows)
+	for i := range prompt {
+		prompt[i] = int32(1 + i%(cfg.VocabSize-1))
+	}
+	if _, err := GPUPrefillPassKV(eng, cfg, g.seq, prompt); err == nil {
+		t.Errorf("prefill of %d tokens with MaxSeqLen %d: got nil error, want refusal", len(prompt), cfg.MaxSeqLen)
+	}
+	g.written(t, func(name string, row, n int) {
+		if n != 0 {
+			t.Errorf("refused prefill: %s row %d: %d of %d elements written", name, row, n, g.kvDim)
+		}
+	})
+
+	if _, err := GPUPrefillPassKV(eng, cfg, g.seq, prompt[:cfg.MaxSeqLen]); err != nil {
+		t.Fatalf("prefill of %d tokens with MaxSeqLen %d: %v", cfg.MaxSeqLen, cfg.MaxSeqLen, err)
+	}
+	g.written(t, func(name string, row, n int) {
+		switch {
+		case row < cfg.MaxSeqLen && n == 0:
+			t.Errorf("%s row %d: never written (store or readback broken)", name, row)
+		case row >= cfg.MaxSeqLen && n != 0:
+			t.Errorf("%s guard row %d: %d of %d elements overwritten past MaxSeqLen %d", name, row, n, g.kvDim, cfg.MaxSeqLen)
+		}
+	})
 }

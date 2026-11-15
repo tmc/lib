@@ -1048,6 +1048,12 @@ func gpuSerialPrefillPassKVMeasured(eng *ModelEngine, cfg Config, skv *SequenceK
 	if eng == nil {
 		return 0, 0, errors.New("prefill pass: nil engine")
 	}
+	// The prompt fills positions 0 through len-1. Refuse one that does not
+	// fit before any step runs, rather than at the first step past the end
+	// with the earlier rows already written.
+	if len(promptTokens) > eng.mCfg.MaxSeqLen {
+		return 0, 0, fmt.Errorf("prefill pass: prompt of %d tokens exceeds KV cache of %d positions", len(promptTokens), eng.mCfg.MaxSeqLen)
+	}
 	var launches cudalaunch.Counter
 	kv, err := eng.sequenceKV(skv)
 	if err != nil {
