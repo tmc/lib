@@ -75,7 +75,7 @@ func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any, out io.Wr
 		return errors.New("tileirlower: module has no functions")
 	}
 	params := stripped.Functions[0].Params
-	data, err := stripped.EncodeBytecode()
+	data, err := stripped.EncodeBytecodeVersion(evalVersion(stripped))
 	if err != nil {
 		return fmt.Errorf("tileirlower: encode: %w", err)
 	}
@@ -110,13 +110,21 @@ func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any, out io.Wr
 		if pointer {
 			elem = pt.Pointee
 		}
+		if pointer && pt.Attr == "multicast" {
+			first, err := in.addReplicas(data, elem.Kind())
+			if err != nil {
+				return fmt.Errorf("tileirlower: parameter %s: %w", p.Name, err)
+			}
+			in.params = append(in.params, &tileValue{typ: tt, ptr: []ptrRef{{buf: first}}})
+			continue
+		}
 		buf, err := newBuffer(data, elem.Kind())
 		if err != nil {
 			return fmt.Errorf("tileirlower: parameter %s: %w", p.Name, err)
 		}
 		in.bufs = append(in.bufs, buf)
 		if pointer {
-			in.params = append(in.params, &tileValue{typ: tt, ptr: []ptrRef{{buf: i}}})
+			in.params = append(in.params, &tileValue{typ: tt, ptr: []ptrRef{{buf: len(in.bufs) - 1}}})
 			continue
 		}
 		// A scalar parameter takes its value from a one-element buffer.
@@ -140,6 +148,22 @@ func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any, out io.Wr
 		}
 	}
 	return nil
+}
+
+// evalVersion returns the bytecode version the interpreter encodes mod
+// at: tileir.DefaultBytecodeVersion, or the first newer one that has the
+// features mod uses, such as the multimem operations of 13.5.
+func evalVersion(mod *tileir.Module) tileir.BytecodeVersion {
+	for _, v := range tileir.ASTBytecodeVersions() {
+		if !versionBefore(v, tileir.DefaultBytecodeVersion) && mod.CheckTarget(tileir.Target{Version: v}) == nil {
+			return v
+		}
+	}
+	return tileir.DefaultBytecodeVersion
+}
+
+func versionBefore(a, b tileir.BytecodeVersion) bool {
+	return a.Major < b.Major || a.Major == b.Major && a.Minor < b.Minor
 }
 
 type ptrRef struct {
@@ -169,8 +193,12 @@ type interp struct {
 	params  []*tileValue
 	bufs    []*buffer
 	globals map[string]int // the buffer of each global, by symbol
-	grid    [3]int         // the blocks along each dimension of the launch
-	out     io.Writer      // where print_tko writes, or nil for nowhere
+
+	// replicas holds, for the buffer a multicast pointer points to, the
+	// buffers of every replica of its memory, that one first.
+	replicas map[int][]int
+	grid     [3]int    // the blocks along each dimension of the launch
+	out      io.Writer // where print_tko writes, or nil for nowhere
 }
 
 func elements(t *tileir.TileType) int {
@@ -362,6 +390,7 @@ func stepOps() []stepOp {
 		constSteps(),
 		memorySteps(),
 		atomicSteps(),
+		multimemSteps(),
 		arithSteps(),
 		bitwiseSteps(),
 		mathSteps(),

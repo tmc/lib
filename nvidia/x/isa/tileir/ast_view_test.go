@@ -533,7 +533,7 @@ func TestViewRefused(t *testing.T) {
 		}, "attribute inbounds"},
 		{"memory_scope", 2, false, func(m *Module) {
 			op(m, 3).Attributes = "{memory_ordering_semantics = weak, memory_scope = device}"
-		}, "attribute representation memory_scope"},
+		}, `memory scope "device" of a weak view access`},
 		{"optimization_hints", 2, false, func(m *Module) {
 			op(m, 4).Attributes = "{memory_ordering_semantics = weak, optimization_hints = <{}>}"
 		}, "attribute representation optimization_hints"},

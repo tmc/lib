@@ -119,30 +119,80 @@ func checkMemoryPointer(t *TileType) error {
 	return nil
 }
 
+// checkClassifiedPointer admits a scalar tile of a pointer with a
+// classification, which only make_tensor_view takes: the vendor refuses
+// a multicast pointer to load_ptr_tko, store_ptr_tko and the atomic
+// operations (CudaTile.cpp:2037, 2169, 5039, 6593), and the encoder
+// writes no other operation of one.
+func checkClassifiedPointer(t *TileType) error {
+	p := t.ElementType.(*PointerType)
+	if len(t.Shape) != 0 || !slices.Contains(PtrAttrs, p.Attr) {
+		return astUnsupported("pointer of classification %q must be a scalar of none, unicast or multicast", p.Attr)
+	}
+	return checkMemoryPointer(NewTile(nil, NewPointer(p.Pointee)))
+}
+
 // pointeeKind returns the kind of the element that the pointers of a
 // tile accepted by checkMemoryPointer point to.
 func pointeeKind(pointer *TileType) TypeKind {
 	return pointer.ElementType.(*PointerType).Pointee.Kind()
 }
 
-// Decode the precise absent-ptr_attr 13.4 subset. The general structural
-// decoder must not guess a default pointee for a malformed reference.
+// decodeMemoryPointer decodes a pointer type: its pointee and, from
+// 13.4, its classification. The general structural decoder must not
+// guess a default pointee for a malformed reference.
 func decodeMemoryPointer(payload []byte, pool []Type, version BytecodeVersion) (Type, error) {
 	c := astCursor{data: payload}
-	if versionAtLeast(version, ptrAttrSinceVersion) {
-		flags, err := c.uint()
-		if err != nil {
-			return nil, err
-		}
-		if flags != 0 {
-			return nil, astUnsupported("pointer classification")
-		}
+	flags, err := c.ptrAttrFlags(version)
+	if err != nil {
+		return nil, err
 	}
 	index, err := c.uint()
-	if err != nil || index >= uint64(len(pool)) || pool[index] == nil || c.off != len(payload) {
+	if err != nil || index >= uint64(len(pool)) || pool[index] == nil {
 		return nil, fmt.Errorf("tileir: invalid pointer type reference or payload")
 	}
-	return NewPointer(pool[index]), nil
+	p := NewPointer(pool[index])
+	if p.Attr, err = c.ptrAttr(flags, version); err != nil {
+		return nil, err
+	}
+	if c.off != len(payload) {
+		return nil, fmt.Errorf("tileir: invalid pointer type reference or payload")
+	}
+	return p, nil
+}
+
+// ptrAttrFlags reads the optional-parameter bitfield of a pointer or a
+// tensor view, if a file of version ver has one. Its one bit is that of
+// the classification.
+func (c *astCursor) ptrAttrFlags(ver BytecodeVersion) (uint64, error) {
+	if !hasOptionalParamFlags(ver, ptrAttrSinceVersion) {
+		return 0, nil
+	}
+	flags, err := c.uint()
+	if err != nil {
+		return 0, err
+	}
+	if flags>>1 != 0 {
+		return 0, fmt.Errorf("tileir: invalid pointer type flags %#x", flags)
+	}
+	return flags, nil
+}
+
+// ptrAttr reads the classification of a pointer or a tensor view whose
+// bitfield is flags.
+func (c *astCursor) ptrAttr(flags uint64, ver BytecodeVersion) (string, error) {
+	if flags == 0 {
+		return "", nil
+	}
+	v, err := c.uint()
+	if err != nil || v >= uint64(len(PtrAttrs)) {
+		return "", fmt.Errorf("tileir: invalid pointer classification")
+	}
+	attr := PtrAttrs[v]
+	if !versionAtLeast(ver, ptrAttrSince(attr)) {
+		return "", fmt.Errorf("tileir: pointer classification %s in a version %s file", attr, ver)
+	}
+	return attr, nil
 }
 
 // Multiple result types use the AST's existing FunctionType tuple carrier:
@@ -371,7 +421,8 @@ func (c *memoryChain) block(ops []*Operation) error {
 			return astUnsupported("memory route requires one linear predecessor")
 		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko", "cuda_tile.load_view_tko", "cuda_tile.store_view_tko",
 			"cuda_tile.atomic_rmw_tko", "cuda_tile.atomic_cas_tko", "cuda_tile.atomic_red_view_tko",
-			"cuda_tile.gdc_wait_tko", "cuda_tile.gdc_launch_dependents_tko":
+			"cuda_tile.gdc_wait_tko", "cuda_tile.gdc_launch_dependents_tko",
+			"cuda_tile.multimem_load_reduce_view_tko", "cuda_tile.multimem_reduce_view_tko", "cuda_tile.multimem_store_view_tko":
 			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
 				return astUnsupported("broken memory predecessor token")
 			}
@@ -406,10 +457,11 @@ func (c *memoryChain) block(ops []*Operation) error {
 }
 
 // memoryStore reports whether the operation named name writes memory:
-// a store, an atomic operation, or one of the grid dependency operations,
-// which the vendor marks as writes.
+// a store, an atomic operation, a multimem reduction or store, or one of
+// the grid dependency operations, which the vendor marks as writes.
 func memoryStore(name string) bool {
-	return name == "cuda_tile.store_ptr_tko" || name == "cuda_tile.store_view_tko" || atomicOp(name) || gridDependencyOp(name)
+	return name == "cuda_tile.store_ptr_tko" || name == "cuda_tile.store_view_tko" || atomicOp(name) || gridDependencyOp(name) ||
+		name == "cuda_tile.multimem_reduce_view_tko" || name == "cuda_tile.multimem_store_view_tko"
 }
 
 // loop follows the chain through a cuda_tile.for or cuda_tile.loop with

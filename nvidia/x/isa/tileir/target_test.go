@@ -191,7 +191,7 @@ func TestCheckTargetAgrees(t *testing.T) {
 	}
 	// The table is generated: 108 operations, of which the counts below
 	// are what the cuda-tile sources at v13.5.0 hold.
-	if got, want := fmt.Sprint(n), "map[attribute:13 chip:12 operation:108 type:6 value:1]"; got != want {
+	if got, want := fmt.Sprint(n), "map[attribute:13 chip:12 operation:108 type:9 value:1]"; got != want {
 		t.Errorf("feature counts = %s, want %s", got, want)
 	}
 }

@@ -33,7 +33,7 @@ func viewAccess(name string) bool {
 // or through a view, an atomic operation, or a grid dependency operation:
 // the operations of the memory token chain.
 func memoryAccess(name string) bool {
-	return memoryOp(name) || viewAccess(name) || atomicOp(name) || gridDependencyOp(name)
+	return memoryOp(name) || viewAccess(name) || atomicOp(name) || gridDependencyOp(name) || multimemOp(name)
 }
 
 // paddingValues are the padding values of a view in the order of the
@@ -72,11 +72,13 @@ func dynamicDims(dims []int64) int {
 
 // checkTensorView admits the tensor views the encoder writes: those
 // TensorViewType::verify (Types.cpp:608) accepts, of an element type that
-// a pointer the encoder writes can point to, without a pointer
-// classification.
+// a pointer the encoder writes can point to.
 func checkTensorView(t *TensorViewType) error {
 	if t == nil {
 		return astUnsupported("nil tensor view type")
+	}
+	if t.Attr != "" && !slices.Contains(PtrAttrs, t.Attr) {
+		return astUnsupported("tensor view of pointer classification %q", t.Attr)
 	}
 	elem, ok := t.ElementType.(PrimitiveType)
 	if !ok || !memoryElement(elem.kind) || elem.name != elem.kind.String() {
@@ -184,6 +186,33 @@ func viewType(t Type) bool {
 	return false
 }
 
+// viewPtrAttr returns the classification of the pointer the view t is
+// made from, or "" if it has none or t is not a view. The encoder writes
+// the loads, stores and atomic reductions of views only through views
+// without one; the vendor refuses multicast to them
+// (SharedVerifiers.h:390-402).
+func viewPtrAttr(t Type) string {
+	switch v := t.(type) {
+	case *TensorViewType:
+		if v != nil {
+			return v.Attr
+		}
+	case *PartitionViewType:
+		if v != nil && v.View != nil {
+			return v.View.Attr
+		}
+	case *StridedViewType:
+		if v != nil && v.View != nil {
+			return v.View.Attr
+		}
+	case *GatherScatterViewType:
+		if v != nil && v.View != nil {
+			return v.View.Attr
+		}
+	}
+	return ""
+}
+
 // accessView reports whether t is a view that a tile is loaded from or
 // stored to, and returns the number of its index operands and the type of
 // its tiles.
@@ -277,14 +306,9 @@ func (c *astCursor) typeRef(pool []Type) (Type, error) {
 // decodeTensorView reads the payload of a tensor view's type table entry.
 func decodeTensorView(payload []byte, pool []Type, ver BytecodeVersion) (*TensorViewType, error) {
 	c := astCursor{data: payload}
-	if hasOptionalParamFlags(ver, ptrAttrSinceVersion) {
-		flags, err := c.uint()
-		if err != nil {
-			return nil, err
-		}
-		if flags != 0 {
-			return nil, astUnsupported("tensor view pointer classification")
-		}
+	flags, err := c.ptrAttrFlags(ver)
+	if err != nil {
+		return nil, err
 	}
 	elem, err := c.typeRef(pool)
 	if err != nil {
@@ -298,10 +322,14 @@ func decodeTensorView(payload []byte, pool []Type, ver BytecodeVersion) (*Tensor
 	if err != nil {
 		return nil, err
 	}
+	attr, err := c.ptrAttr(flags, ver)
+	if err != nil {
+		return nil, err
+	}
 	if c.off != len(payload) {
 		return nil, fmt.Errorf("tileir: trailing tensor view type payload")
 	}
-	return &TensorViewType{Shape: shape, Strides: strides, ElementType: elem}, nil
+	return &TensorViewType{Shape: shape, Strides: strides, ElementType: elem, Attr: attr}, nil
 }
 
 // decodePartitionView reads the payload of a partition view's type table
@@ -544,11 +572,20 @@ func checkMakeTensorView(name string, result Type, operands, returns []Type) err
 	if !ok || base == nil || len(base.Shape) != 0 {
 		return astUnsupported("make_tensor_view base must be a scalar pointer")
 	}
-	if err := checkMemoryPointer(base); err != nil {
+	ptr, ok := base.ElementType.(*PointerType)
+	if !ok || ptr == nil {
+		return checkMemoryPointer(base)
+	}
+	if err := checkASTType(base); err != nil {
 		return err
 	}
-	if pointee := base.ElementType.(*PointerType).Pointee; !typeEqual(pointee, view.ElementType) {
-		return astUnsupported("make_tensor_view of %s from a pointer to %s", view, pointee)
+	if !typeEqual(ptr.Pointee, view.ElementType) {
+		return astUnsupported("make_tensor_view of %s from a pointer to %s", view, ptr.Pointee)
+	}
+	// MakeTensorViewOp::verify (CudaTile.cpp:5460-5474): the view has
+	// the classification of its pointer, or neither has one.
+	if ptr.Attr != view.Attr {
+		return astUnsupported("make_tensor_view of %s from %s: the classifications differ", view, ptr)
 	}
 	return indexTiles("dynamic shape and stride operands", operands[1:])
 }
@@ -660,6 +697,9 @@ func checkViewAccess(before int, tile Type, operands []Type) error {
 	if err != nil {
 		return err
 	}
+	if attr := viewPtrAttr(operands[before]); attr != "" {
+		return astUnsupported("view access through a view of a %s pointer", attr)
+	}
 	_, want, _ := accessView(operands[before])
 	index := operands[before+1 : before+1+sizes[before+1]]
 	if g, ok := operands[before].(*GatherScatterViewType); ok {
@@ -718,6 +758,9 @@ func checkStoreView(name string, result Type, operands, returns []Type) error {
 func checkViewAttrs(attrs map[string]string, text string) error {
 	if ordering := attrs["memory_ordering_semantics"]; ordering != "weak" {
 		return astUnsupported("memory ordering %q of a view access", ordering)
+	}
+	if scope, ok := attrs["memory_scope"]; ok {
+		return astUnsupported("memory scope %q of a weak view access", scope)
 	}
 	return nil
 }

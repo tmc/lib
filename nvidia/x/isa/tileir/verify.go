@@ -245,7 +245,7 @@ func (f *Function) VerifyTokens() []TokenHazard {
 		}
 
 		// Track async transfers (TMA loads / stores)
-		if op.IsTMA() || cleanOp == "load_view_tko" || cleanOp == "store_view_tko" || cleanOp == "load_ptr_tko" || cleanOp == "atomic_red_view_tko" {
+		if op.IsTMA() || cleanOp == "load_view_tko" || cleanOp == "store_view_tko" || cleanOp == "load_ptr_tko" || cleanOp == "atomic_red_view_tko" || multimemOp("cuda_tile."+cleanOp) {
 			outTok := ""
 			if len(producedTokens) > 0 {
 				outTok = producedTokens[0]
@@ -255,7 +255,7 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			// Record memory access
 			viewName := ""
 			tokenName := ""
-			isWrite := strings.Contains(cleanOp, "store") || cleanOp == "atomic_red_view_tko"
+			isWrite := strings.Contains(cleanOp, "store") || cleanOp == "atomic_red_view_tko" || cleanOp == "multimem_reduce_view_tko"
 
 			// A store through a view made in this function names the
 			// view second, after the tile, whatever the tile is called.
@@ -264,8 +264,9 @@ func (f *Function) VerifyTokens() []TokenHazard {
 					viewName = op.Operands[1]
 				}
 			}
-			// An atomic reduction names the view first.
-			if len(op.Operands) >= 1 && cleanOp == "atomic_red_view_tko" {
+			// An atomic reduction and a multimem operation name the view
+			// first.
+			if len(op.Operands) >= 1 && (cleanOp == "atomic_red_view_tko" || multimemOp("cuda_tile."+cleanOp)) {
 				viewName = op.Operands[0]
 			}
 			for _, opnd := range op.Operands {

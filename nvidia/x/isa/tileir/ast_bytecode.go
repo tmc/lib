@@ -89,6 +89,7 @@ func astBodyOps() []astOp {
 		utilityOps(),
 		matmulOps(),
 		controlOps(),
+		multimemOps(),
 	)
 }
 
@@ -160,6 +161,7 @@ var astEnums = map[string][]string{
 	"memory_ordering_semantics": {"weak", "relaxed", "acquire", "release", "acq_rel"},
 	"memory_scope":              memoryScopes,
 	"mode":                      atomicModes,
+	"reduction":                 multimemReductions,
 }
 
 func astUnsupported(format string, args ...any) error {
@@ -234,7 +236,10 @@ func checkASTType(t Type) error {
 		if t == nil {
 			return astUnsupported("nil tile type")
 		}
-		if _, ok := t.ElementType.(*PointerType); ok {
+		if p, ok := t.ElementType.(*PointerType); ok {
+			if p != nil && p.Attr != "" {
+				return checkClassifiedPointer(t)
+			}
 			return checkMemoryPointer(t)
 		}
 		if _, ok := t.ElementType.(PrimitiveType); !ok {
@@ -751,10 +756,12 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 		}
 		value, present := attrs[flag.Name]
 		if present {
-			if !spec.Attributes[flag.Index].Unit {
+			// An optional attribute other than a unit is written after
+			// the flags with the others; only an enumeration is.
+			if _, enum := astEnums[flag.Name]; !spec.Attributes[flag.Index].Unit && !enum {
 				return nil, astUnsupported("attribute representation %s", flag.Name)
 			}
-			if value != "unit" {
+			if spec.Attributes[flag.Index].Unit && value != "unit" {
 				return nil, astUnsupported("unit attribute %s has payload", flag.Name)
 			}
 			flags |= 1 << i
@@ -1196,10 +1203,12 @@ func (d *astDecoder) op() (*Operation, error) {
 		}
 		if a.Optional && !a.Unit {
 			if bit := slices.IndexFunc(spec.Flags, func(f flagBit) bool { return !f.Operand && f.Index == i }); bit >= 0 {
-				if flags&(1<<bit) != 0 {
+				if _, enum := astEnums[a.Name]; flags&(1<<bit) != 0 && !enum {
 					return nil, astUnsupported("attribute representation %s", a.Name)
 				}
-				continue
+				if flags&(1<<bit) == 0 {
+					continue
+				}
 			}
 		}
 		if astBoolArrays[a.Name] {

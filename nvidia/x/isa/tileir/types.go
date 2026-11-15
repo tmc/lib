@@ -2,6 +2,7 @@ package tileir
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -157,7 +158,11 @@ var (
 // PointerType represents a typed global device pointer.
 type PointerType struct {
 	Pointee Type
-	Attr    string // optional pointer classification (e.g. none)
+
+	// Attr is the pointer's classification, "none", "unicast" or
+	// "multicast", or "" if it has none. "none" and "" are distinct
+	// types. See [PtrAttrs].
+	Attr string
 }
 
 func (p *PointerType) Kind() TypeKind { return KindPointer }
@@ -170,7 +175,7 @@ func (p *PointerType) String() string {
 		return "!cuda_tile.ptr<unknown>"
 	}
 	if p.Attr != "" {
-		return fmt.Sprintf("!cuda_tile.ptr<%s, %s>", p.Pointee, p.Attr)
+		return fmt.Sprintf("!cuda_tile.ptr<%s, %s>", p.Pointee, ptrAttrText(p.Attr))
 	}
 	return fmt.Sprintf("!cuda_tile.ptr<%s>", p.Pointee)
 }
@@ -285,6 +290,10 @@ type TensorViewType struct {
 	Shape       []int64
 	Strides     []int64
 	ElementType Type
+
+	// Attr is the classification of the pointer the view is made from,
+	// as in [PointerType].
+	Attr string
 }
 
 func (v *TensorViewType) Kind() TypeKind { return KindTensorView }
@@ -318,6 +327,9 @@ func (v *TensorViewType) text() string {
 			b.WriteString(dimString(s))
 		}
 		b.WriteByte(']')
+	}
+	if v.Attr != "" {
+		b.WriteString(", " + ptrAttrText(v.Attr))
 	}
 	b.WriteByte('>')
 	return b.String()
@@ -599,9 +611,14 @@ func ParseType(s string) (Type, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid pointer target %q: %w", parts[0], err)
 		}
+		if len(parts) > 2 {
+			return nil, fmt.Errorf("invalid pointer type %q", s)
+		}
 		var attr string
 		if len(parts) > 1 {
-			attr = strings.TrimSpace(parts[1])
+			if attr, err = parsePtrAttr(parts[1]); err != nil {
+				return nil, err
+			}
 		}
 		return &PointerType{Pointee: pointee, Attr: attr}, nil
 	}
@@ -713,10 +730,17 @@ func identityDimMap(m []int32, rank int) bool {
 // an optional strides=[?,1].
 func parseTensorView(s string) (*TensorViewType, error) {
 	fields := SplitOperands(s)
+	v := new(TensorViewType)
+	if n := len(fields); n > 1 && strings.HasPrefix(strings.TrimSpace(fields[n-1]), "#") {
+		attr, err := parsePtrAttr(fields[n-1])
+		if err != nil {
+			return nil, err
+		}
+		v.Attr, fields = attr, fields[:n-1]
+	}
 	if len(fields) == 0 || len(fields) > 2 {
 		return nil, fmt.Errorf("invalid tensor view %q", s)
 	}
-	v := new(TensorViewType)
 	parts := strings.Split(strings.TrimSpace(fields[0]), "x")
 	for len(parts) > 1 {
 		dim, err := parseDim(parts[0])
@@ -986,4 +1010,34 @@ func bracketed(s string) ([]string, error) {
 		elems[i] = strings.TrimSpace(elems[i])
 	}
 	return elems, nil
+}
+
+// PtrAttrs are the pointer classifications in the order of the vendor's
+// PtrAttr enumeration (AttrDefs.td:22-27), which is their encoding:
+// none, an ordinary local pointer, from Tile IR 13.4, and unicast and
+// multicast, which need an NVLink fabric, from 13.5.
+var PtrAttrs = []string{"none", "unicast", "multicast"}
+
+// ptrAttrSince returns the first bytecode version with the pointer
+// classification attr.
+func ptrAttrSince(attr string) BytecodeVersion {
+	if attr == "none" {
+		return ptrAttrSinceVersion
+	}
+	return BytecodeVersion{Major: 13, Minor: 5}
+}
+
+// ptrAttrText returns the attribute that spells the classification attr:
+// #cuda_tile.ptr_attr<multicast>.
+func ptrAttrText(attr string) string { return "#cuda_tile.ptr_attr<" + attr + ">" }
+
+// parsePtrAttr parses #cuda_tile.ptr_attr<multicast> and returns
+// "multicast".
+func parsePtrAttr(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	attr, ok := strings.CutPrefix(s, "#cuda_tile.ptr_attr<")
+	if attr, ok2 := strings.CutSuffix(attr, ">"); ok && ok2 && slices.Contains(PtrAttrs, attr) {
+		return attr, nil
+	}
+	return "", fmt.Errorf("invalid pointer classification %q", s)
 }

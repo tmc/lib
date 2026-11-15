@@ -163,6 +163,11 @@ func typeFeature(name string) Feature {
 	return f
 }
 
+// ptrAttrFeature returns the feature of the pointer classification attr.
+func ptrAttrFeature(attr string) Feature {
+	return Feature{Kind: FeatureType, Name: "ptr_attr<" + attr + ">", Since: ptrAttrSince(attr)}
+}
+
 func chipFeature(sm int) Feature {
 	return Feature{Kind: FeatureChip, Name: fmt.Sprintf("sm_%d", sm), Since: chips[sm]}
 }
@@ -192,6 +197,9 @@ func Features() []Feature {
 	}
 	for name := range typeFeatures {
 		fs = append(fs, typeFeature(name))
+	}
+	for _, attr := range PtrAttrs {
+		fs = append(fs, ptrAttrFeature(attr))
 	}
 	sort.Slice(fs, func(i, j int) bool {
 		if fs[i].Kind != fs[j].Kind {
@@ -402,6 +410,13 @@ func (c *targetCheck) ops(ops []*Operation) {
 	}
 }
 
+// ptrAttr checks the pointer classification attr, if there is one.
+func (c *targetCheck) ptrAttr(op *Operation, attr string) {
+	if attr != "" {
+		c.need(op, ptrAttrFeature(attr))
+	}
+}
+
 // typ checks the element types of t, or of the type text spells if t is
 // nil.
 func (c *targetCheck) typ(op *Operation, t Type, text string) {
@@ -420,10 +435,12 @@ func (c *targetCheck) typ(op *Operation, t Type, text string) {
 			c.need(op, typeFeature(t.String()))
 		}
 	case *PointerType:
+		c.ptrAttr(op, t.Attr)
 		c.typ(op, t.Pointee, "")
 	case *TileType:
 		c.typ(op, t.ElementType, "")
 	case *TensorViewType:
+		c.ptrAttr(op, t.Attr)
 		c.typ(op, t.ElementType, "")
 	case *PartitionViewType:
 		if t.View != nil {

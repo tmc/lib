@@ -564,14 +564,25 @@ func decodeType(tag uint64, payload []byte, typePool []Type, ver BytecodeVersion
 	case KindToken:
 		return Token
 	case KindPointer:
-		payload = skipOptionalParamFlags(payload, ver, ptrAttrSinceVersion)
+		var flags uint64
+		if hasOptionalParamFlags(ver, ptrAttrSinceVersion) {
+			n := 0
+			flags, n = readVarInt(payload)
+			payload = payload[max(n, 0):]
+		}
 		if len(payload) > 0 {
-			pointeeIdx, _ := readVarInt(payload)
+			pointeeIdx, n := readVarInt(payload)
 			var pointee Type = Float32
 			if int(pointeeIdx) < len(typePool) && typePool[pointeeIdx] != nil {
 				pointee = typePool[pointeeIdx]
 			}
-			return &PointerType{Pointee: pointee}
+			p := &PointerType{Pointee: pointee}
+			if flags&1 != 0 && n > 0 {
+				if attr, _ := readVarInt(payload[n:]); attr < uint64(len(PtrAttrs)) {
+					p.Attr = PtrAttrs[attr]
+				}
+			}
+			return p
 		}
 		return &PointerType{Pointee: Float32}
 	case KindTile:
@@ -939,6 +950,9 @@ func encodeTypeSection(types []Type, ver BytecodeVersion) ([]byte, error) {
 	offsets := make([]byte, numTypes*4)
 	var typeData []byte
 	for i, t := range types {
+		if err := checkPtrAttrVersion(t, ver); err != nil {
+			return nil, err
+		}
 		binary.LittleEndian.PutUint32(offsets[i*4:], uint32(len(typeData)))
 		raw := encodeSingleType(t, types, ver)
 		typeData = append(typeData, raw...)
@@ -996,6 +1010,48 @@ func appendOptionalParamFlags(b []byte, ver, since BytecodeVersion, flags uint64
 	return appendVarInt(b, flags)
 }
 
+// ptrAttrFlags returns the optional-parameter bitfield of a pointer or a
+// tensor view of the classification attr: the bit of ptrAttr, its only
+// optional parameter, set if it has one.
+func ptrAttrFlags(attr string) uint64 {
+	if attr == "" {
+		return 0
+	}
+	return 1
+}
+
+// appendPtrAttr appends the classification attr, if there is one, as its
+// enumeration value, after the type's other parameters
+// (BytecodeTypeCodeGen.cpp:103, serializeOptionalEnumTemplate).
+func appendPtrAttr(b []byte, attr string) []byte {
+	if attr == "" {
+		return b
+	}
+	return appendVarInt(b, uint64(slices.Index(PtrAttrs, attr)))
+}
+
+// checkPtrAttrVersion reports an error if t is a pointer or a tensor view
+// with a classification that a file of version ver cannot hold.
+func checkPtrAttrVersion(t Type, ver BytecodeVersion) error {
+	var attr string
+	switch t := t.(type) {
+	case *PointerType:
+		attr = t.Attr
+	case *TensorViewType:
+		attr = t.Attr
+	}
+	if attr == "" {
+		return nil
+	}
+	if !slices.Contains(PtrAttrs, attr) {
+		return fmt.Errorf("tileir: invalid pointer classification %q", attr)
+	}
+	if since := ptrAttrSince(attr); !versionAtLeast(ver, since) || !hasOptionalParamFlags(ver, ptrAttrSinceVersion) {
+		return fmt.Errorf("tileir: pointer classification %s requires bytecode version %s, writing %s", attr, since, ver)
+	}
+	return nil
+}
+
 // appendLEVarSize appends an int64 array in the vendor's writeLEVarSize form:
 // an element count as a varint followed by that many little-endian int64s.
 func appendLEVarSize(b []byte, vals []int64) []byte {
@@ -1020,8 +1076,9 @@ func encodeSingleType(t Type, pool []Type, ver BytecodeVersion) []byte {
 	case *PointerType:
 		pIdx := findTypeIndex(pool, pt.Pointee)
 		b := appendVarInt(nil, uint64(KindPointer))
-		b = appendOptionalParamFlags(b, ver, ptrAttrSinceVersion, 0)
-		return appendVarInt(b, uint64(pIdx))
+		b = appendOptionalParamFlags(b, ver, ptrAttrSinceVersion, ptrAttrFlags(pt.Attr))
+		b = appendVarInt(b, uint64(pIdx))
+		return appendPtrAttr(b, pt.Attr)
 	case *TileType:
 		eIdx := findTypeIndex(pool, pt.ElementType)
 		b := appendVarInt(nil, uint64(KindTile))
@@ -1030,10 +1087,11 @@ func encodeSingleType(t Type, pool []Type, ver BytecodeVersion) []byte {
 	case *TensorViewType:
 		eIdx := findTypeIndex(pool, pt.ElementType)
 		b := appendVarInt(nil, uint64(KindTensorView))
-		b = appendOptionalParamFlags(b, ver, ptrAttrSinceVersion, 0)
+		b = appendOptionalParamFlags(b, ver, ptrAttrSinceVersion, ptrAttrFlags(pt.Attr))
 		b = appendVarInt(b, uint64(eIdx))
 		b = appendLEVarSize(b, pt.Shape)
-		return appendLEVarSize(b, pt.Strides)
+		b = appendLEVarSize(b, pt.Strides)
+		return appendPtrAttr(b, pt.Attr)
 	case *PartitionViewType:
 		return encodePartitionView(pt, pool, ver)
 	case *StridedViewType:
@@ -1081,7 +1139,7 @@ func typeEqual(a, b Type) bool {
 		return ok && ta.kind == tb.kind
 	case *PointerType:
 		tb, ok := b.(*PointerType)
-		return ok && typeEqual(ta.Pointee, tb.Pointee)
+		return ok && ta.Attr == tb.Attr && typeEqual(ta.Pointee, tb.Pointee)
 	case *TileType:
 		tb, ok := b.(*TileType)
 		if !ok || len(ta.Shape) != len(tb.Shape) || !typeEqual(ta.ElementType, tb.ElementType) {
@@ -1098,7 +1156,7 @@ func typeEqual(a, b Type) bool {
 		if !ok || ta == nil || tb == nil {
 			return ok && ta == tb
 		}
-		return slices.Equal(ta.Shape, tb.Shape) && slices.Equal(ta.Strides, tb.Strides) && typeEqual(ta.ElementType, tb.ElementType)
+		return slices.Equal(ta.Shape, tb.Shape) && slices.Equal(ta.Strides, tb.Strides) && ta.Attr == tb.Attr && typeEqual(ta.ElementType, tb.ElementType)
 	case *PartitionViewType:
 		tb, ok := b.(*PartitionViewType)
 		if !ok || ta == nil || tb == nil || ta.View == nil || tb.View == nil {

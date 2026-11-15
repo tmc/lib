@@ -190,6 +190,9 @@ func checkAtomicRedView(name string, result Type, operands, returns []Type) erro
 	if _, ok := operands[0].(*GatherScatterViewType); ok {
 		return astUnsupported("atomic_red_view_tko into a gather/scatter view")
 	}
+	if attr := viewPtrAttr(operands[0]); attr != "" {
+		return astUnsupported("atomic_red_view_tko into a view of a %s pointer", attr)
+	}
 	_, want, _ := accessView(operands[0])
 	if err := indexTiles("atomic_red_view_tko index operands", operands[1:1+sizes[1]]); err != nil {
 		return err
