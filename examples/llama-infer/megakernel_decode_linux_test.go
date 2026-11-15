@@ -27,16 +27,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
-// graphLogitTol bounds |graph - eager| per logit after the first step.
-// The two paths launch the same kernels in the same order except RoPE:
-// ApplyRoPEDevicePos computes sinf/cosf of the angle, while ApplyRoPE uses
-// sin/cos.approx.2pi (2^-20 error). The logits are therefore bit-identical
-// at position 0, where both rotations are exact, and differ by at most
-// 8.9e-8 over the 32 positions on the GB10 (logits below 0.09).
-// The bound is 11x that; attending over the wrong positions or dropping one
-// cache row moves the logits by 3.7e-5 or more.
-const graphLogitTol = 1e-6
-
 func TestDecodeGraphZeroUpdateReplay(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" && os.Getenv("LLAMA_SERVE_IKET_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
@@ -200,7 +190,6 @@ extern "C" __global__ void TestArgmaxSample(const float* __restrict__ logits, in
 	logitsGraph := make([]float32, cfg.VocabSize)
 	tokEager := int32(3)
 	tokGraph := int32(3)
-	var maxDiff float64
 	for pos := 0; pos < steps; pos++ {
 		var err error
 		tokEager, err = GPUForwardPassStep(gpuW, &cfg, kvEager, spEager, gm, attnFn, sampleFn, tokEager, pos, stream, true)
@@ -222,20 +211,16 @@ extern "C" __global__ void TestArgmaxSample(const float* __restrict__ logits, in
 		}); err != nil {
 			t.Fatalf("pos=%d: copy logits: %v", pos, err)
 		}
-		tol := graphLogitTol
-		if pos == 0 {
-			tol = 0
-		}
+		// The paths launch the same kernels in the same order, and
+		// ApplyRoPEDevicePos rotates with ApplyRoPE's arithmetic
+		// (TestDecodeGraphRoPEMatchesForward), so the logits are equal
+		// bit for bit at every position.
 		for i, want := range logitsEager {
-			d := math.Abs(float64(logitsGraph[i] - want))
-			maxDiff = max(maxDiff, d)
-			if d > tol {
-				t.Fatalf("pos=%d: graph logit[%d]=%g, eager %g: |diff| %g > %g",
-					pos, i, logitsGraph[i], want, d, tol)
+			if got := logitsGraph[i]; math.Float32bits(got) != math.Float32bits(want) {
+				t.Fatalf("pos=%d: graph logit[%d]=%g, eager %g (diff %g)", pos, i, got, want, got-want)
 			}
 		}
 	}
-	t.Logf("max |graph-eager| logit difference over %d steps: %g", steps, maxDiff)
 
 	if spGraph.graph.rebuilds != 1 {
 		t.Fatalf("decodeGraph rebuilds = %d, want 1 (zero per-token cuGraphExecUpdate)", spGraph.graph.rebuilds)
