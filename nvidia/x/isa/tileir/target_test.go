@@ -109,7 +109,7 @@ func TestCheckTarget(t *testing.T) {
 		{"f4 any chip", op("negf", "", NewTile([]int64{4}, Float4E2M1), "%a"), Target{v(4), ""}, ""},
 		{"mmaf_scaled sm_90", op("mmaf_scaled", "", f32), Target{v(4), "sm_90"}, "k: operation cuda_tile.mmaf_scaled needs sm_100 or later; the target is sm_90"},
 		{"mmaf_scaled sm_121", op("mmaf_scaled", "", f32), Target{v(4), "sm_121"}, ""},
-		{"multimem sm_121", op("multimem_store_view_tko", "", f32), Target{v(5), "sm_121"}, "k: operation cuda_tile.multimem_store_view_tko needs sm_100, sm_103, sm_107; the target is sm_121 (restriction from cutile-rs cutile-ir/src/requirements.rs, unverified)"},
+		{"multimem sm_121", op("multimem_store_view_tko", "", f32), Target{v(5), "sm_121"}, "k: operation cuda_tile.multimem_store_view_tko needs sm_100, sm_103, sm_107; the target is sm_121"},
 		{"in a region", loop, Target{v(3), ""}, "k: operation cuda_tile.fpowi needs Tile IR 13.4; the target is Tile IR 13.3"},
 		{"bad target", op("negf", "", f32, "%a"), Target{v(9), ""}, "tileir: target lacks a feature: unsupported Tile IR version 13.9; the versions are 13.2, 13.3, 13.4, 13.5"},
 	}
@@ -209,9 +209,6 @@ func TestFeaturesUnverified(t *testing.T) {
 		}
 	}
 	want := []string{
-		"cuda_tile.multimem_load_reduce_view_tko: sm_100, sm_103, sm_107",
-		"cuda_tile.multimem_reduce_view_tko: sm_100, sm_103, sm_107",
-		"cuda_tile.multimem_store_view_tko: sm_100, sm_103, sm_107",
 		"f4E2M1FN: sm_100 or later",
 		"f8E4M3FN: sm_90 or later",
 		"f8E5M2: sm_90 or later",

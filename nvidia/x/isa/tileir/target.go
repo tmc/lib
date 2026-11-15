@@ -120,14 +120,12 @@ type restriction struct {
 	unverified bool
 }
 
-var fabric = restriction{Chips{Only: []int{100, 103, 107}}, cutileRS, true}
-
 // opChips holds the operations only some chips have.
 var opChips = map[string]restriction{
 	"cuda_tile.mmaf_scaled":                   {Chips{Min: 100}, "cuda-tile Ops.td:1678", false},
-	"cuda_tile.multimem_load_reduce_view_tko": fabric,
-	"cuda_tile.multimem_reduce_view_tko":      fabric,
-	"cuda_tile.multimem_store_view_tko":       fabric,
+	"cuda_tile.multimem_load_reduce_view_tko": {Chips{Only: []int{100, 103, 107}}, "cuda-tile Ops.td:5892", false},
+	"cuda_tile.multimem_reduce_view_tko":      {Chips{Only: []int{100, 103, 107}}, "cuda-tile Ops.td:6040", false},
+	"cuda_tile.multimem_store_view_tko":       {Chips{Only: []int{100, 103, 107}}, "cuda-tile Ops.td:6172", false},
 }
 
 // typeFeatures holds the element types newer than the dialect or that
