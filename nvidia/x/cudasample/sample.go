@@ -3,7 +3,9 @@ package cudasample
 import (
 	"fmt"
 	"math"
+	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -133,13 +135,55 @@ func SampleArgmaxCPU(logits []float32) int32 {
 	return int32(maxIdx)
 }
 
+// ArgmaxConfig selects the variant of ArgmaxLogits that [ArgmaxSource]
+// generates. The zero value is the kernel in [ArgmaxKernelTemplate].
+type ArgmaxConfig struct {
+	// Fault adds an int* fault word after vocab_size, as described at
+	// [cudakernel.Fault]. ArgmaxLogits sets [cudakernel.FaultNonFinite] in
+	// it if any logit is NaN or ±Inf, and writes the same token as without
+	// the word.
+	Fault bool
+}
+
+// argmaxFaultEdits turn ArgmaxKernelTemplate into its Fault variant. Each
+// old string appears in the template the given number of times.
+var argmaxFaultEdits = []struct {
+	old, new string
+	n        int
+}{
+	{"__device__ __forceinline__ void argmax_take(float v, int i, float* best, int* idx) {\n",
+		"__device__ __forceinline__ void argmax_take(float v, int i, float* best, int* idx, bool* bad) {\n    *bad |= !isfinite(v);\n", 1},
+	{"&best, &idx);", "&best, &idx, &bad);", 5},
+	{"    int vocab_size\n) {", "    int vocab_size,\n    int* __restrict__ fault\n) {", 1},
+	{"    int idx = -1;\n", "    int idx = -1;\n    bool bad = false;\n", 1},
+	{"    unsigned long long key = idx < 0", "    if (__any_sync(0xffffffffu, bad) && (threadIdx.x & 31) == 0)\n        cudakernel_fault(fault, CUDAKERNEL_FAULT_NON_FINITE);\n    unsigned long long key = idx < 0", 1},
+}
+
+// ArgmaxSource returns the CUDA C++ source of ArgmaxLogits for cfg.
+func ArgmaxSource(cfg ArgmaxConfig) string {
+	if !cfg.Fault {
+		return ArgmaxKernelTemplate
+	}
+	src := ArgmaxKernelTemplate
+	for _, e := range argmaxFaultEdits {
+		src = strings.Replace(src, e.old, e.new, e.n)
+	}
+	return cudakernel.FaultSource + src
+}
+
 // Compile compiles the JIT argmax sampling module.
 func Compile(major, minor int) (*nvrtcx.CompiledModule, error) {
+	return CompileArgmax(ArgmaxConfig{}, major, minor)
+}
+
+// CompileArgmax compiles ArgmaxSource(cfg) for compute capability
+// major.minor.
+func CompileArgmax(cfg ArgmaxConfig, major, minor int) (*nvrtcx.CompiledModule, error) {
 	opts := []nvrtcx.Option{
 		nvrtcx.WithName("sample_argmax.cu"),
 		nvrtcx.WithPhysicalArch(major, minor),
 	}
-	mod, err := nvrtcx.Compile(ArgmaxKernelTemplate, opts...)
+	mod, err := nvrtcx.Compile(ArgmaxSource(cfg), opts...)
 	if err != nil {
 		return nil, fmt.Errorf("cudasample: compile: %w", err)
 	}

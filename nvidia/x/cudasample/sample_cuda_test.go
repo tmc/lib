@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudasample"
@@ -139,6 +140,23 @@ func loadArgmax(t *testing.T, dev *cuda.Device, src string) driver.Function {
 // offset by one float so that the load path is unaligned. It returns a line
 // for each result that differs from the case's want.
 func runArgmax(dev *cuda.Device, fn driver.Function, cases []argmaxCase) ([]string, error) {
+	return runArgmaxFault(dev, fn, cases, false)
+}
+
+// nonFinite reports whether any logit is NaN or ±Inf.
+func nonFinite(logits []float32) bool {
+	for _, v := range logits {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// runArgmaxFault is runArgmax, and if fault is set it passes fn a fault word,
+// cleared before each launch, and also reports each launch whose word is not
+// cudakernel.FaultNonFinite for input with a NaN or ±Inf and 0 otherwise.
+func runArgmaxFault(dev *cuda.Device, fn driver.Function, cases []argmaxCase, fault bool) ([]string, error) {
 	var bad []string
 	stream, err := dev.NewStream()
 	if err != nil {
@@ -151,7 +169,16 @@ func runArgmax(dev *cuda.Device, fn driver.Function, cases []argmaxCase) ([]stri
 			return err
 		}
 		defer out.Free()
+		word, err := cudamem.Alloc[int32](dev, 1)
+		if err != nil {
+			return err
+		}
+		defer word.Free()
 		for _, tt := range cases {
+			var wantFault cudakernel.Fault
+			if nonFinite(tt.logits) {
+				wantFault = cudakernel.FaultNonFinite
+			}
 			n := len(tt.logits)
 			in, err := cudamem.Alloc[float32](dev, n+1)
 			if err != nil {
@@ -171,7 +198,15 @@ func runArgmax(dev *cuda.Device, fn driver.Function, cases []argmaxCase) ([]stri
 							in.Free()
 							return err
 						}
-						if err := cudalaunch.Kernel(fn).On(stream).Grid(grid, 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1).Launch(ptr, out, int32(n)); err != nil {
+						args := []any{ptr, out, int32(n)}
+						if fault {
+							if err := word.CopyFromHost([]int32{0}); err != nil {
+								in.Free()
+								return err
+							}
+							args = append(args, word)
+						}
+						if err := cudalaunch.Kernel(fn).On(stream).Grid(grid, 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1).Launch(args...); err != nil {
 							in.Free()
 							return err
 						}
@@ -186,6 +221,17 @@ func runArgmax(dev *cuda.Device, fn driver.Function, cases []argmaxCase) ([]stri
 						}
 						if got[0] != tt.want {
 							bad = append(bad, fmt.Sprintf("%s (n=%d off=%d grid=%d rep=%d): got %d want %d", tt.name, n, off, grid, rep, got[0], tt.want))
+						}
+						if !fault {
+							continue
+						}
+						w := []int32{0}
+						if err := word.CopyToHost(w); err != nil {
+							in.Free()
+							return err
+						}
+						if f := cudakernel.Fault(w[0]); f != wantFault {
+							bad = append(bad, fmt.Sprintf("%s (n=%d off=%d grid=%d rep=%d): fault %v want %v", tt.name, n, off, grid, rep, f, wantFault))
 						}
 					}
 				}
@@ -261,6 +307,80 @@ func TestArgmaxCUDAMutants(t *testing.T) {
 				src = strings.Replace(src, e[0], e[1], 1)
 			}
 			bad, err := runArgmax(dev, loadArgmax(t, dev, src), cases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bad) == 0 {
+				t.Fatal("mutant passed every case")
+			}
+			t.Logf("rejected: %d results wrong, first: %s", len(bad), bad[0])
+		})
+	}
+}
+
+// TestArgmaxCUDAFault runs the Fault variant on every edge case: it must
+// write the tokens the plain kernel writes, set FaultNonFinite exactly when
+// a logit is NaN or ±Inf, and leave the word 0 otherwise.
+func TestArgmaxCUDAFault(t *testing.T) {
+	dev := cudatest.Require(t)
+	t.Cleanup(func() { dev.Close() }) // after the modules loadArgmax closes
+	cases := resolved(t)
+	var clean, faulted int
+	for _, tt := range cases {
+		if nonFinite(tt.logits) {
+			faulted++
+		} else {
+			clean++
+		}
+	}
+	if clean == 0 || faulted == 0 {
+		t.Fatalf("cases: %d clean, %d non-finite; want both", clean, faulted)
+	}
+	fn := loadArgmax(t, dev, cudasample.ArgmaxSource(cudasample.ArgmaxConfig{Fault: true}))
+	bad, err := runArgmaxFault(dev, fn, cases, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bad {
+		t.Error(b)
+	}
+	t.Logf("%d clean cases, %d non-finite cases", clean, faulted)
+}
+
+// argmaxFaultMutants are faults TestArgmaxCUDAFault must reject. Each edit
+// must apply exactly once to the Fault variant.
+var argmaxFaultMutants = []struct {
+	name  string
+	edits [][2]string
+}{
+	{"check removed", [][2]string{
+		{"cudakernel_fault(fault, CUDAKERNEL_FAULT_NON_FINITE);", ";"},
+	}},
+	{"wrong code", [][2]string{
+		{"cudakernel_fault(fault, CUDAKERNEL_FAULT_NON_FINITE);", "cudakernel_fault(fault, CUDAKERNEL_FAULT_INVALID_ARGUMENT);"},
+	}},
+	{"fault set on finite input", [][2]string{
+		{"__any_sync(0xffffffffu, bad)", "__any_sync(0xffffffffu, true)"},
+	}},
+	{"-inf not a fault", [][2]string{
+		{"*bad |= !isfinite(v);", "*bad |= isnan(v) || v == __int_as_float(0x7f800000);"},
+	}},
+}
+
+func TestArgmaxCUDAFaultMutants(t *testing.T) {
+	dev := cudatest.Require(t)
+	t.Cleanup(func() { dev.Close() }) // after the modules loadArgmax closes
+	cases := resolved(t)
+	for _, m := range argmaxFaultMutants {
+		t.Run(m.name, func(t *testing.T) {
+			src := cudasample.ArgmaxSource(cudasample.ArgmaxConfig{Fault: true})
+			for _, e := range m.edits {
+				if n := strings.Count(src, e[0]); n != 1 {
+					t.Fatalf("edit %q applies %d times, want 1", e[0], n)
+				}
+				src = strings.Replace(src, e[0], e[1], 1)
+			}
+			bad, err := runArgmaxFault(dev, loadArgmax(t, dev, src), cases, true)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -15,6 +15,11 @@
 // launches of one module must not overlap; a launch is one kernel node and
 // can be captured in a CUDA graph.
 //
+// [CompileArgmax] compiles [ArgmaxSource] for an [ArgmaxConfig]. With Fault
+// set, ArgmaxLogits takes an int32 fault word as a fourth argument and sets
+// [cudakernel.FaultNonFinite] in it when a logit is NaN or ±Inf; the token
+// it writes is unchanged. The zero config is [ArgmaxKernelTemplate].
+//
 // # Sampling
 //
 // [CompileSampler] compiles [SamplerKernelSource], whose SampleRows kernel
