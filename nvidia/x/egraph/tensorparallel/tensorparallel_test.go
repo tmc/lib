@@ -253,7 +253,7 @@ func TestShardErrors(t *testing.T) {
 	}{
 		{"tp0", testLayer, Options{TP: 0}},
 		{"kv", testLayer, Options{TP: 8}},
-		{"inter", Layer{Hidden: 512, Heads: 8, KVHeads: 8, HeadDim: 64, Intermediate: 1000}, Options{TP: 8}},
+		{"inter", Layer{Hidden: 512, Heads: 8, KVHeads: 8, HeadDim: 64, Intermediate: 1004}, Options{TP: 8}},
 		{"gqa", Layer{Hidden: 512, Heads: 6, KVHeads: 4, HeadDim: 64, Intermediate: 1024}, Options{TP: 2}},
 		{"multimem_sm80", testLayer, Options{TP: 2, Fusion: FuseMultimem, Target: "sm_80"}},
 		{"multimem_target", testLayer, Options{TP: 2, Fusion: FuseMultimem}},
@@ -263,6 +263,23 @@ func TestShardErrors(t *testing.T) {
 		if _, err := Shard(tt.l, tt.opt); err == nil {
 			t.Errorf("%s: Shard succeeded", tt.name)
 		}
+	}
+}
+
+// TestShardRaggedIntermediate checks that an intermediate size whose
+// shards are not a multiple of 256, or even of 8, shards: 1000 over 8 ranks
+// gives each a down projection with K = 125, which the skinny gemm reads
+// through its K remainder. cudalower's TestSkinnyGEMMKRemainder case
+// tp_down_n512_k125 checks that GEMM against float64.
+func TestShardRaggedIntermediate(t *testing.T) {
+	p, err := Shard(Layer{Hidden: 512, Heads: 8, KVHeads: 8, HeadDim: 64, Intermediate: 1000}, Options{TP: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ffn := p.Ranks[0].FFN
+	last := ffn.Kernels[len(ffn.Kernels)-1]
+	if last.GEMM == nil || last.GEMM.N != 512 || last.GEMM.K != 125 {
+		t.Fatalf("%s: last kernel %+v, want a skinny gemm with N 512, K 125", ffn.Name, last)
 	}
 }
 

@@ -178,17 +178,19 @@ func TestSkinnyGEMMEmulated(t *testing.T) {
 func TestSkinnyGEMMErrors(t *testing.T) {
 	ok := SkinnyGEMM{Name: "g", N: 8, K: 256, MaxM: 1, Weight: WeightBF16, Out: BF16}
 	for name, mutate := range map[string]func(*SkinnyGEMM){
-		"name":     func(g *SkinnyGEMM) { g.Name = "eg_x" },
-		"out":      func(g *SkinnyGEMM) { g.Out = E4M3 },
-		"maxm":     func(g *SkinnyGEMM) { g.MaxM = 17 },
-		"ragged_k": func(g *SkinnyGEMM) { g.K = 300 },
-		"ragged_n": func(g *SkinnyGEMM) { g.RowsPerBlock = 3 },
-		"epilogue": func(g *SkinnyGEMM) { g.Epilogue = MustLambda("(add $0 $1)") },
-		"split":    func(g *SkinnyGEMM) { g.SplitK = 2 },
-		"prefetch": func(g *SkinnyGEMM) { g.Prefetch = -1 },
-		"bw_fp4":   func(g *SkinnyGEMM) { g.BlackwellFP4 = true },
-		"red_bf16": func(g *SkinnyGEMM) { g.Store = StoreReduceAdd },
-		"store":    func(g *SkinnyGEMM) { g.Store = 9 },
+		"name":              func(g *SkinnyGEMM) { g.Name = "eg_x" },
+		"out":               func(g *SkinnyGEMM) { g.Out = E4M3 },
+		"maxm":              func(g *SkinnyGEMM) { g.MaxM = 17 },
+		"ragged_k":          func(g *SkinnyGEMM) { g.K, g.Weight = 300, WeightBF16HiLo },
+		"split_k_remainder": func(g *SkinnyGEMM) { g.K, g.SplitK = 300, 2 },
+		"zero_k":            func(g *SkinnyGEMM) { g.K = 0 },
+		"ragged_n":          func(g *SkinnyGEMM) { g.RowsPerBlock = 3 },
+		"epilogue":          func(g *SkinnyGEMM) { g.Epilogue = MustLambda("(add $0 $1)") },
+		"split":             func(g *SkinnyGEMM) { g.SplitK = 2 },
+		"prefetch":          func(g *SkinnyGEMM) { g.Prefetch = -1 },
+		"bw_fp4":            func(g *SkinnyGEMM) { g.BlackwellFP4 = true },
+		"red_bf16":          func(g *SkinnyGEMM) { g.Store = StoreReduceAdd },
+		"store":             func(g *SkinnyGEMM) { g.Store = 9 },
 	} {
 		g := ok
 		mutate(&g)

@@ -96,6 +96,11 @@ func (o Operand) load(m, n, cols string) string {
 // the last block to finish a column group (counted with an atomic that it
 // then resets, so the kernel stays graph-replayable) sums them in a fixed
 // order and applies the epilogue.
+//
+// K is a multiple of 32 times the weight format's values per 16 bytes (256
+// for BF16) times SplitK, or, for WeightBF16 without split K, any positive
+// size: the values past the last multiple of 256 are then read one per
+// thread, and all of K is if K is not a multiple of 8.
 type SkinnyGEMM struct {
 	Name     string
 	N, K     int
@@ -263,7 +268,7 @@ func (g SkinnyGEMM) norm() (SkinnyGEMM, error) {
 	if g.GLU && g.RowsPerBlock%2 != 0 {
 		return g, fmt.Errorf("skinny gemm %s: glu needs an even number of rows per block, have %d", g.Name, g.RowsPerBlock)
 	}
-	if per := 32 * g.Weight.chunk() * g.SplitK; g.K <= 0 || g.K%per != 0 {
+	if per := 32 * g.Weight.chunk() * g.SplitK; g.K <= 0 || g.K%per != 0 && (g.Weight != WeightBF16 || g.SplitK != 1) {
 		return g, fmt.Errorf("skinny gemm %s: K %d not a multiple of %d", g.Name, g.K, per)
 	}
 	if g.Warps < 1 || g.Warps > 32 || g.SplitK < 1 || g.Unroll < 1 || g.Prefetch < 0 || 32*g.Warps < g.RowsPerBlock*g.MaxM {
@@ -341,6 +346,21 @@ func (g SkinnyGEMM) params() []string {
 	return p
 }
 
+// kMain returns the length of the prefix of K that g's 16-byte steps
+// cover. The rest, the K remainder, is read one value per thread: for
+// WeightBF16 without split K, K need not be a multiple of 256, and if it is
+// not a multiple of 8 the rows of W and x are not 16-byte aligned, so the
+// steps cover nothing and the whole of K is the remainder.
+func (g SkinnyGEMM) kMain() int {
+	if per := 32 * g.Weight.chunk() * g.SplitK; g.K%per == 0 {
+		return g.K
+	}
+	if g.K%g.Weight.chunk() != 0 {
+		return 0
+	}
+	return g.K - g.K%(32*g.Weight.chunk())
+}
+
 // paramName returns the name a C parameter declaration declares.
 func paramName(decl string) string {
 	f := strings.Fields(decl)
@@ -408,13 +428,14 @@ func (g SkinnyGEMM) CUDA() (string, error) {
 		return "", err
 	}
 	R, W, E := g.RowsPerBlock, g.Warps, g.Weight.chunk()
-	steps := g.K / (32 * E)
+	kMain := g.kMain()
+	steps := kMain / (32 * E)
 	u := g.Unroll
 	fullPrefetch := false
 	if g.Prefetch > 0 {
 		u = g.Prefetch
 		if maxSteps := (steps/g.SplitK + W - 1) / W; maxSteps <= g.Prefetch {
-			u = maxSteps
+			u = max(maxSteps, 1)
 			fullPrefetch = true
 		}
 	}
@@ -599,6 +620,22 @@ func (g SkinnyGEMM) CUDA() (string, error) {
         }
     }
 `)
+	}
+	if kMain < g.K {
+		xv := "eg_bf16_to_f32(x[(size_t)m * K + k])"
+		if g.X == F32 {
+			xv = "eg_bf16_to_f32(eg_f32_to_bf16(x[(size_t)m * K + k]))"
+		}
+		fmt.Fprintf(&b, `    // K remainder: values [%d, K), which the 16-byte steps do not cover.
+    for (int k = %d + (int)threadIdx.x; k < K; k += WARPS * 32) {
+#pragma unroll
+        for (int m = 0; m < M; ++m) {
+            const float xv = %s;
+#pragma unroll
+            for (int r = 0; r < R; ++r) acc[r][m] += xv * eg_bf16_to_f32(w[(size_t)%s * K + k]);
+        }
+    }
+`, kMain, kMain, xv, wrow)
 	}
 	// Cross-lane, then cross-warp reduction.
 	b.WriteString(`#pragma unroll

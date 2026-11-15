@@ -56,10 +56,10 @@ func loadGEMMNative(t *testing.T, dev *cuda.Device, g SkinnyGEMM, m int) driver.
 	return fn
 }
 
-// runGEMMNative launches fn twice on x and w with out poisoned and the
-// workspace zeroed, and returns out and the workspace. word < 0 passes a
-// null fault word; withFault false passes none.
-func runGEMMNative(dev *cuda.Device, g SkinnyGEMM, fn driver.Function, m int, x, w []uint16, withFault bool, word int32) (out, ws []byte, err error) {
+// runGEMMNative launches fn twice on x, w and the F32 extras with out
+// poisoned and the workspace zeroed, and returns out and the workspace.
+// word < 0 passes a null fault word; withFault false passes none.
+func runGEMMNative(dev *cuda.Device, g SkinnyGEMM, fn driver.Function, m int, x, w []uint16, withFault bool, word int32, extras ...[]float32) (out, ws []byte, err error) {
 	cols := g.N
 	if g.GLU {
 		cols = g.N / 2
@@ -99,7 +99,19 @@ func runGEMMNative(dev *cuda.Device, g SkinnyGEMM, fn driver.Function, m int, x,
 		if err := dout.CopyFromHost(poison(outBytes)); err != nil {
 			return err
 		}
-		args := []any{dx, dw, dout}
+		args := []any{dx, dw}
+		for _, e := range extras {
+			de, err := cudamem.Alloc[float32](dev, len(e))
+			if err != nil {
+				return err
+			}
+			defer de.Free()
+			if err := de.CopyFromHost(e); err != nil {
+				return err
+			}
+			args = append(args, de)
+		}
+		args = append(args, dout)
 		var dws cudamem.Slice[byte]
 		if n := g.WorkspaceBytes(); n > 0 {
 			if dws, err = cudamem.Alloc[byte](dev, n); err != nil {

@@ -847,10 +847,14 @@ func TestRescalePlanBatchSMs(t *testing.T) {
 	}
 }
 
-// TestCompileArchExprSMs checks that the skinny gemm compileArchExpr
-// rescales from a tile gemm takes the device's SM count, from
-// CompileWithCost's device. The second gemm's K of 192 is no skinny gemm's,
-// so the plan is lowered at 32 rows.
+// TestCompileArchExprSMs checks that the skinny gemms of a compiled plan
+// take the device's SM count, from CompileWithCost's device, and choose
+// their rows per block from it. The first gemm (N 192, K 1024) is the one
+// whose rows per block the SM count decides. The second (N 1024, K 192) is
+// a skinny gemm through its K remainder, checked against float64 at this
+// configuration by cudalower's TestSkinnyGEMMKRemainder case
+// model_n1024_k192, so the plan compiles at 4 rows directly; the
+// 32-row-and-rescale path is TestRescalePlanBatchSMs's.
 func TestCompileArchExprSMs(t *testing.T) {
 	tests := []struct {
 		device string
@@ -885,13 +889,28 @@ func TestCompileArchExprSMs(t *testing.T) {
 				gemms = append(gemms, k.GEMM)
 			}
 		}
-		if len(gemms) != 1 {
-			t.Fatalf("SMs %d: %d skinny gemms, want 1", tt.sms, len(gemms))
+		if len(gemms) != 2 || gemms[0].N != 192 || gemms[0].K != 1024 || gemms[1].N != 1024 || gemms[1].K != 192 {
+			t.Fatalf("SMs %d: skinny gemms %v, want N 192 K 1024 then N 1024 K 192", tt.sms, gemmShapes(gemms))
 		}
-		if g := gemms[0]; g.SMs != tt.sms || g.RowsPerBlock != tt.want {
-			t.Errorf("SMs %d: skinny gemm SMs %d, RowsPerBlock %d; want %d, %d", tt.sms, g.SMs, g.RowsPerBlock, tt.sms, tt.want)
+		g, err := gemms[0].Norm()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.SMs != tt.sms || g.RowsPerBlock != tt.want {
+			t.Errorf("SMs %d: first skinny gemm SMs %d, RowsPerBlock %d; want %d, %d", tt.sms, g.SMs, g.RowsPerBlock, tt.sms, tt.want)
+		}
+		if g := gemms[1]; g.SMs != tt.sms {
+			t.Errorf("SMs %d: second skinny gemm SMs %d, want %d", tt.sms, g.SMs, tt.sms)
 		}
 	}
+}
+
+func gemmShapes(gs []*cudalower.SkinnyGEMM) [][2]int {
+	var s [][2]int
+	for _, g := range gs {
+		s = append(s, [2]int{g.N, g.K})
+	}
+	return s
 }
 
 // TestCompileLayerNoDevice checks that compiling for no device is an error,
