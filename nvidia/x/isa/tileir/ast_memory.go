@@ -370,7 +370,7 @@ func (c *memoryChain) block(ops []*Operation) error {
 		case "cuda_tile.join_tokens":
 			return astUnsupported("memory route requires one linear predecessor")
 		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko", "cuda_tile.load_view_tko", "cuda_tile.store_view_tko",
-			"cuda_tile.atomic_rmw_tko", "cuda_tile.atomic_cas_tko",
+			"cuda_tile.atomic_rmw_tko", "cuda_tile.atomic_cas_tko", "cuda_tile.atomic_red_view_tko",
 			"cuda_tile.gdc_wait_tko", "cuda_tile.gdc_launch_dependents_tko":
 			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
 				return astUnsupported("broken memory predecessor token")

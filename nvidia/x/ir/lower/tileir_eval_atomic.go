@@ -3,11 +3,13 @@ package lower
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
-// atomicSteps returns the atomic operations on tiles of pointers. The
+// atomicSteps returns the atomic operations on tiles of pointers and
+// the reduction into the tile of a view. The
 // interpreter runs one block at a time and the elements of a tile in
 // order, so each is its plain sequence of a load, a computation and a
 // store: one of the orders a device may run them in.
@@ -15,6 +17,7 @@ func atomicSteps() []stepOp {
 	return []stepOp{
 		{name: "atomic_rmw_tko", step: atomicRMW},
 		{name: "atomic_cas_tko", step: atomicCAS},
+		{name: "atomic_red_view_tko", step: atomicRedView, result: someResult},
 	}
 }
 
@@ -53,8 +56,6 @@ func atomicRMW(c *call) ([]*tileValue, error) {
 	}
 	ptr, arg, mask := c.args[0], c.args[1], atomicMask(c.args, 2)
 	mode := tileAttr(c.op, "mode")
-	k := c.rt.ElementType.Kind()
-	width := intBits(k)
 	old := newValue(c.rt)
 	for i, p := range ptr.ptr {
 		if mask != nil && mask.i[i] == 0 {
@@ -71,39 +72,8 @@ func atomicRMW(c *call) ([]*tileValue, error) {
 		}
 		buf.load(old, i, off)
 		next := newValue(c.rt)
-		switch {
-		case mode == "xchg" && old.f != nil:
-			next.f[i] = arg.f[i]
-		case mode == "addf" && old.f != nil:
-			next.f[i] = round(k, old.f[i]+arg.f[i])
-		case old.f != nil:
-			return nil, fmt.Errorf("atomic_rmw_tko mode %s of a floating-point tile", mode)
-		default:
-			a, b := old.i[i], arg.i[i]
-			ua, ub := unsigned(a, width), unsigned(b, width)
-			switch mode {
-			case "and":
-				a &= b
-			case "or":
-				a |= b
-			case "xor":
-				a ^= b
-			case "add":
-				a += b
-			case "max":
-				a = max(a, b)
-			case "min":
-				a = min(a, b)
-			case "umax":
-				a = int64(max(ua, ub))
-			case "umin":
-				a = int64(min(ua, ub))
-			case "xchg":
-				a = b
-			default:
-				return nil, fmt.Errorf("atomic_rmw_tko mode %q of an integer tile", mode)
-			}
-			next.i[i] = wrap(a, width)
+		if err := tileUpdate("atomic_rmw_tko", mode, old, arg, next, i); err != nil {
+			return nil, err
 		}
 		buf.store(next, i, off)
 	}
@@ -134,4 +104,109 @@ func atomicCAS(c *call) ([]*tileValue, error) {
 		}
 	}
 	return []*tileValue{old, {}}, nil
+}
+
+// update sets element i of next to mode(old, arg), the update of the
+// atomic operation op.
+func tileUpdate(op, mode string, old, arg, next *tileValue, i int) error {
+	k := next.typ.ElementType.Kind()
+	switch {
+	case mode == "xchg" && old.f != nil:
+		next.f[i] = arg.f[i]
+	case mode == "addf" && old.f != nil:
+		next.f[i] = round(k, old.f[i]+arg.f[i])
+	case old.f != nil:
+		return fmt.Errorf("%s mode %s of a floating-point tile", op, mode)
+	default:
+		width := intBits(k)
+		a, b := old.i[i], arg.i[i]
+		ua, ub := unsigned(a, width), unsigned(b, width)
+		switch mode {
+		case "and":
+			a &= b
+		case "or":
+			a |= b
+		case "xor":
+			a ^= b
+		case "add":
+			a += b
+		case "max":
+			a = max(a, b)
+		case "min":
+			a = min(a, b)
+		case "umax":
+			a = int64(max(ua, ub))
+		case "umin":
+			a = int64(min(ua, ub))
+		case "xchg":
+			a = b
+		default:
+			return fmt.Errorf("%s mode %q of an integer tile", op, mode)
+		}
+		next.i[i] = wrap(a, width)
+	}
+	return nil
+}
+
+// atomicRedView interprets atomic_red_view_tko: each element of the tile
+// of a view at an index inside the tensor becomes mode(element, the
+// element of the value). An addf of f32 flushes a subnormal operand or
+// sum to a zero of its sign, as the vendor's implementation does.
+func atomicRedView(c *call) ([]*tileValue, error) {
+	if len(c.args) < 3 {
+		return nil, fmt.Errorf("atomic_red_view_tko has %d operands", len(c.args))
+	}
+	view, val := c.args[0], c.args[len(c.args)-2]
+	index := c.args[1 : len(c.args)-2]
+	if val.typ == nil {
+		// No token: the value is the last operand.
+		val, index = c.args[len(c.args)-1], c.args[1:len(c.args)-1]
+	}
+	a, err := c.access(view, index)
+	if err != nil {
+		return nil, err
+	}
+	if !sameTile(val.typ, a.v.tileType()) {
+		return nil, fmt.Errorf("atomic_red_view_tko of %s into %s", val.typ, a.v)
+	}
+	buf := c.in.bufs[a.v.base.buf]
+	mode := tileAttr(c.op, "mode")
+	ftz := mode == "addf" && val.kind() == tileir.KindFloat32
+	arg := val
+	if ftz {
+		arg = &tileValue{typ: val.typ, f: slices.Clone(val.f)}
+		for i, f := range arg.f {
+			arg.f[i] = flush(f)
+		}
+	}
+	old, next := newValue(val.typ), newValue(val.typ)
+	err = a.each(c.in, "atomic update", func(i, off int, inside bool) error {
+		if !inside {
+			return nil
+		}
+		buf.load(old, i, off)
+		if ftz {
+			old.f[i] = flush(old.f[i])
+		}
+		if err := tileUpdate("atomic_red_view_tko", mode, old, arg, next, i); err != nil {
+			return err
+		}
+		if ftz {
+			next.f[i] = flush(next.f[i])
+		}
+		buf.store(next, i, off)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return []*tileValue{{}}, nil
+}
+
+// flush returns f, an f32, or a zero of its sign if it is subnormal.
+func flush(f float64) float64 {
+	if f != 0 && math.Abs(f) < 0x1p-126 {
+		return math.Copysign(0, f)
+	}
+	return f
 }

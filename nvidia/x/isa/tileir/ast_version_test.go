@@ -20,6 +20,8 @@ func TestASTVersionedSubset(t *testing.T) {
 	oldest := astVersions[0]
 	want := []string{
 		"alloca 13.3",
+		"atomic_red_view_tko 13.3",
+		"atomic_red_view_tko.inbounds 13.5 omitted at its default",
 		"exp.rounding_mode 13.3 omitted at its default",
 		"fpowi 13.4",
 		"ftoi.saturating 13.4",

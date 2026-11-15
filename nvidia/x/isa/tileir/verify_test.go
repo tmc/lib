@@ -262,6 +262,17 @@ func TestVerifyViews(t *testing.T) {
 	if got := kinds(raced); len(got) != 1 || got[0] != tileir.HazardUnsynchronizedRead {
 		t.Errorf("load through a second view off the chain: hazards %v, want one unsynchronized read", got)
 	}
+	// An atomic reduction writes its view: a load of it off the chain
+	// races with it, and one on the chain does not.
+	red := head + `    %tok3 = cuda_tile.atomic_red_view_tko %b, %i, %i, %view_x, %tok2, {memory_ordering_semantics = relaxed, memory_scope = device, mode = addf} : !cuda_tile.token
+    %y, %tok4 = cuda_tile.load_view_tko %a, %i, %i, TOKEN, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)
+`
+	if got := kinds(strings.Replace(red, "TOKEN", "%tok3", 1) + tail); len(got) != 0 {
+		t.Errorf("load after an atomic reduction on the chain: hazards %v", got)
+	}
+	if got := kinds(strings.Replace(red, "TOKEN", "%tok2", 1) + tail); len(got) != 1 || got[0] != tileir.HazardUnsynchronizedRead {
+		t.Errorf("load after an atomic reduction off the chain: hazards %v, want one unsynchronized read", got)
+	}
 	// The text above is the encoder's form: it parses to operations that
 	// encode.
 	unused := "    %b = cuda_tile.make_partition_view %tview : " + pv + "\n"

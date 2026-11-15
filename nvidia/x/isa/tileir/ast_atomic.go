@@ -2,22 +2,21 @@ package tileir
 
 import "slices"
 
-// atomicOps returns the atomic operations on tiles of pointers: the
-// read-modify-write and the compare-and-swap. The reduction into a view,
-// atomic_red_view_tko, is not encoded: its inbounds attribute is newer
-// than the oldest version the encoder writes (Ops.td:797), so its bodies
-// would differ between versions.
+// atomicOps returns the atomic operations: the read-modify-write and
+// the compare-and-swap on tiles of pointers, and the reduction into the
+// tile of a view.
 func atomicOps() []astOp {
 	return []astOp{
 		{name: "atomic_rmw_tko", check: checkAtomicRMW, groups: atomicGroups(2), attrs: checkAtomicAttrs, typed: checkAtomicMode, region: outsideReduce},
 		{name: "atomic_cas_tko", check: checkAtomicCAS, groups: atomicGroups(3), attrs: checkAtomicAttrs, region: outsideReduce},
+		{name: "atomic_red_view_tko", check: checkAtomicRedView, groups: atomicRedViewGroups, attrs: checkAtomicRedViewAttrs, typed: checkAtomicRedViewMode, region: outsideReduce},
 	}
 }
 
 // atomicOp reports whether name is an atomic operation on memory: one
 // of the operations of the memory token chain, and a store.
 func atomicOp(name string) bool {
-	return name == "cuda_tile.atomic_rmw_tko" || name == "cuda_tile.atomic_cas_tko"
+	return name == "cuda_tile.atomic_rmw_tko" || name == "cuda_tile.atomic_cas_tko" || name == "cuda_tile.atomic_red_view_tko"
 }
 
 // atomicModes are the modes of an atomic read-modify-write in the order
@@ -130,23 +129,98 @@ func checkAtomicAttrs(attrs map[string]string, text string) error {
 // for i32 and i64 only, addf for f16, bf16, f32 and f64, and xchg for
 // integers and floats of 32 or 64 bits.
 func checkAtomicMode(attrs map[string]string, result Type, operands []Type) error {
-	mode := attrs["mode"]
-	elem := pointeeKind(operands[0].(*TileType))
+	return atomicModeFits("atomic_rmw_tko", attrs["mode"], pointeeKind(operands[0].(*TileType)))
+}
+
+// atomicModeFits refuses a mode of the atomic operation op on elements
+// of kind elem that it does not work with (SharedVerifiers.h:312-352).
+func atomicModeFits(op, mode string, elem TypeKind) error {
 	switch mode {
 	case "and", "or", "xor", "add", "max", "min", "umax", "umin":
 		if elem != KindInt32 && elem != KindInt64 {
-			return astUnsupported("atomic_rmw_tko mode %s of %s: works only with i32 and i64", mode, elem)
+			return astUnsupported("%s mode %s of %s: works only with i32 and i64", op, mode, elem)
 		}
 	case "addf":
 		if !baseFloat(elem) {
-			return astUnsupported("atomic_rmw_tko mode addf of %s: works only with f16, bf16, f32 and f64", elem)
+			return astUnsupported("%s mode addf of %s: works only with f16, bf16, f32 and f64", op, elem)
 		}
 	case "xchg":
 		if w := bitWidth(elem); !memoryElement(elem) || w != 32 && w != 64 {
-			return astUnsupported("atomic_rmw_tko mode xchg of %s: works only with integers and floats of 32 or 64 bits", elem)
+			return astUnsupported("%s mode xchg of %s: works only with integers and floats of 32 or 64 bits", op, elem)
 		}
 	default:
-		return astUnsupported("atomic_rmw_tko mode %q", mode)
+		return astUnsupported("%s mode %q", op, mode)
 	}
 	return nil
+}
+
+// atomicRedViewGroups returns the operand groups of atomic_red_view_tko:
+// the view, an index for each dimension of its index space, the value
+// tile, and an optional token (Ops.td:782-799).
+func atomicRedViewGroups(result Type, operands []Type) ([]int, error) {
+	if len(operands) == 0 {
+		return nil, astUnsupported("atomic_red_view_tko operand arity")
+	}
+	rank, _, ok := accessView(operands[0])
+	if !ok {
+		return nil, astUnsupported("atomic_red_view_tko into %s, which is not a partition or strided view", operands[0])
+	}
+	token := len(operands) - 2 - rank
+	if token != 0 && token != 1 {
+		return nil, astUnsupported("atomic_red_view_tko into a view of rank %d needs %d index operands, a value and at most one token, got %d operands", rank, rank, len(operands))
+	}
+	if token == 1 && !astTokenType(operands[len(operands)-1]) {
+		return nil, astUnsupported("atomic_red_view_tko operand after the value must be a token")
+	}
+	return []int{1, rank, 1, token}, nil
+}
+
+// checkAtomicRedView checks the types of atomic_red_view_tko as its
+// verifier does (CudaTile.cpp:2069-2109): a partition or strided view, a
+// scalar integer index for each dimension of its index space, and a
+// value of the type of its tiles. The result is a token.
+func checkAtomicRedView(name string, result Type, operands, returns []Type) error {
+	if !astTokenType(result) {
+		return astUnsupported("atomic_red_view_tko result must be a token")
+	}
+	sizes, err := atomicRedViewGroups(result, operands)
+	if err != nil {
+		return err
+	}
+	if _, ok := operands[0].(*GatherScatterViewType); ok {
+		return astUnsupported("atomic_red_view_tko into a gather/scatter view")
+	}
+	_, want, _ := accessView(operands[0])
+	if err := indexTiles("atomic_red_view_tko index operands", operands[1:1+sizes[1]]); err != nil {
+		return err
+	}
+	if value := operands[1+sizes[1]]; !typeEqual(value, want) {
+		return astUnsupported("atomic_red_view_tko of %s into a view of tiles %s", value, want)
+	}
+	return nil
+}
+
+// checkAtomicRedViewAttrs admits the ordering and the scopes that
+// atomic_red_view_tko has (Ops.td:784-791): relaxed, and tl_blk or
+// device.
+func checkAtomicRedViewAttrs(attrs map[string]string, text string) error {
+	if ordering := attrs["memory_ordering_semantics"]; ordering != "relaxed" {
+		return astUnsupported("memory ordering %q of atomic_red_view_tko: must be relaxed", ordering)
+	}
+	if scope := attrs["memory_scope"]; scope != "tl_blk" && scope != "device" {
+		return astUnsupported("memory scope %q of atomic_red_view_tko: must be tl_blk or device", scope)
+	}
+	return nil
+}
+
+// checkAtomicRedViewMode refuses xchg, which atomic_red_view_tko does
+// not have, and a mode the element type of the value does not work
+// with.
+func checkAtomicRedViewMode(attrs map[string]string, result Type, operands []Type) error {
+	mode := attrs["mode"]
+	if mode == "xchg" {
+		return astUnsupported("atomic_red_view_tko mode xchg")
+	}
+	sizes, _ := atomicRedViewGroups(result, operands)
+	return atomicModeFits("atomic_red_view_tko", mode, operands[1+sizes[1]].(*TileType).ElementType.Kind())
 }

@@ -53,3 +53,16 @@ func (b *Builder) AtomicCAS(o Ordering, elem tileir.Type, ptrTile, cmp, val, mas
 	b.Emit([]string{old, tokOut}, "atomic_cas_tko", append(operands, tokIn), "{"+o.attrs()+"}", ty)
 	return old, tokOut
 }
+
+// AtomicRedView emits cuda_tile.atomic_red_view_tko: each element of the
+// tile of view at index becomes mode(element, the element of val),
+// atomically, ordered after tokIn, and returns the token after. The
+// ordering is relaxed, and the scope tl_blk or device. The mode is
+// "and", "or", "xor", "add", "max", "min", "umax" or "umin" for i32 and
+// i64, or "addf" for f16, bf16, f32 and f64. It needs Tile IR 13.3.
+func (b *Builder) AtomicRedView(scope, mode, view, val string, index []string, tokIn string) string {
+	tokOut := b.Name("tok")
+	operands := append(append([]string{view}, index...), val, tokIn)
+	b.Emit([]string{tokOut}, "atomic_red_view_tko", operands, "{memory_ordering_semantics = relaxed, memory_scope = "+scope+", mode = "+mode+"}", tileir.Token)
+	return tokOut
+}

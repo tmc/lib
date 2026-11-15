@@ -62,10 +62,11 @@ func TestCheckOpTable(t *testing.T) {
 		{"nearest_away at 13.3", op("cuda_tile.ftof", "{rounding_mode = nearest_away}", 1, "%a"), BytecodeVersion{Major: 13, Minor: 3}, `"rounding_mode" = nearest_away requires bytecode version 13.4`},
 		{"nearest_away at 13.4", op("cuda_tile.ftof", "{rounding_mode = nearest_away}", 1, "%a"), v134, ""},
 
-		// atomic_red_view_tko's inbounds arrived in 13.5.
+		// atomic_red_view_tko's inbounds arrived in 13.5. An absent one
+		// is all false at 13.5, as the vendor's parser reads it.
 		{"inbounds at 13.4", op("cuda_tile.atomic_red_view_tko", "{memory_ordering_semantics = weak, memory_scope = device, mode = add, inbounds = true}", 1, "%v", "%i", "%x"), v134, `"inbounds" requires bytecode version 13.5`},
 		{"no inbounds at 13.4", op("cuda_tile.atomic_red_view_tko", red, 1, "%v", "%i", "%x"), v134, ""},
-		{"no inbounds at 13.5", op("cuda_tile.atomic_red_view_tko", red, 1, "%v", "%i", "%x"), v135, `missing required attribute "inbounds"`},
+		{"no inbounds at 13.5", op("cuda_tile.atomic_red_view_tko", red, 1, "%v", "%i", "%x"), v135, ""},
 
 		// multimem_store_view_tko is a 13.5 operation.
 		{"13.5 op at 13.4", op("cuda_tile.multimem_store_view_tko", "", 1), v134, "requires bytecode version 13.5"},
