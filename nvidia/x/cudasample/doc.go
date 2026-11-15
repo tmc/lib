@@ -18,7 +18,9 @@
 // [CompileArgmax] compiles [ArgmaxSource] for an [ArgmaxConfig]. With Fault
 // set, ArgmaxLogits takes an int32 fault word as a fourth argument and sets
 // [cudakernel.FaultNonFinite] in it when a logit is NaN or ±Inf; the token
-// it writes is unchanged. The zero config is [ArgmaxKernelTemplate].
+// it writes is unchanged. With Rows set, the kernel is ArgmaxLogitsRows,
+// which takes a batch of rows, one per grid row, and writes a token for
+// each. The zero config is [ArgmaxKernelTemplate].
 //
 // # Sampling
 //

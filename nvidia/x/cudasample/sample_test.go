@@ -22,8 +22,18 @@ func TestArgmaxTemplate(t *testing.T) {
 // ArgmaxConfig existed. The zero config must keep generating that source.
 const argmaxTemplateSHA256 = "654e2d680e74752675be27dcb6d59eb3be5d277c9492c3d50212814052a30cdd"
 
+// argmaxSource returns ArgmaxSource(cfg), failing t on an error.
+func argmaxSource(t testing.TB, cfg cudasample.ArgmaxConfig) string {
+	t.Helper()
+	src, err := cudasample.ArgmaxSource(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
 func TestArgmaxSourceOff(t *testing.T) {
-	src := cudasample.ArgmaxSource(cudasample.ArgmaxConfig{})
+	src := argmaxSource(t, cudasample.ArgmaxConfig{})
 	sum := sha256.Sum256([]byte(src))
 	if got := hex.EncodeToString(sum[:]); got != argmaxTemplateSHA256 {
 		t.Errorf("ArgmaxSource(ArgmaxConfig{}) sha256 = %s, want %s", got, argmaxTemplateSHA256)
@@ -34,7 +44,7 @@ func TestArgmaxSourceOff(t *testing.T) {
 }
 
 func TestArgmaxSourceFault(t *testing.T) {
-	src := cudasample.ArgmaxSource(cudasample.ArgmaxConfig{Fault: true})
+	src := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true})
 	for _, want := range []string{
 		cudakernel.FaultSource,
 		"int vocab_size,\n    int* __restrict__ fault\n) {",
@@ -47,6 +57,33 @@ func TestArgmaxSourceFault(t *testing.T) {
 	}
 	if n := strings.Count(src, "&best, &idx, &bad);"); n != 5 {
 		t.Errorf("Fault source passes bad to %d argmax_take calls, want 5", n)
+	}
+}
+
+func TestArgmaxSourceRows(t *testing.T) {
+	for _, fault := range []bool{false, true} {
+		src := argmaxSource(t, cudasample.ArgmaxConfig{Rows: 5, Fault: fault})
+		for _, want := range []string{
+			"#define ARGMAX_ROWS 5\n",
+			"ArgmaxLogitsRows(",
+			"atomicMax(&argmax_best[row], key)",
+			"atomicInc(&argmax_done[row], gridDim.x - 1)",
+			"atomicExch(&argmax_best[row], 0ull)",
+			"logits += (size_t)row * vocab_size;",
+			"out_token += row;",
+		} {
+			if !strings.Contains(src, want) {
+				t.Errorf("Rows source (fault %v) lacks %q", fault, want)
+			}
+		}
+		if got := strings.Contains(src, "CUDAKERNEL_FAULT_INVALID_ARGUMENT"); got != fault {
+			t.Errorf("Rows source (fault %v) sets an invalid-argument fault: %v", fault, got)
+		}
+	}
+	for _, rows := range []int{-1, cudasample.ArgmaxMaxRows + 1} {
+		if _, err := cudasample.ArgmaxSource(cudasample.ArgmaxConfig{Rows: rows}); err == nil {
+			t.Errorf("ArgmaxSource(Rows: %d) succeeded", rows)
+		}
 	}
 }
 

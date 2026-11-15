@@ -140,9 +140,40 @@ func SampleArgmaxCPU(logits []float32) int32 {
 type ArgmaxConfig struct {
 	// Fault adds an int* fault word after vocab_size, as described at
 	// [cudakernel.Fault]. ArgmaxLogits sets [cudakernel.FaultNonFinite] in
-	// it if any logit is NaN or ±Inf, and writes the same token as without
+	// it if any logit is NaN or ±Inf, and writes the same tokens as without
 	// the word.
 	Fault bool
+
+	// Rows, if nonzero, makes the kernel ArgmaxLogitsRows, which takes
+	// up to Rows rows of vocab_size logits, row r at logits[r*vocab_size:],
+	// and writes row r's token to out_token[r]. The grid's y dimension is
+	// the number of rows; its x dimension is as for ArgmaxLogits, and
+	// ArgmaxBlocks gives the tuned value. Each row has its own scratch in
+	// the module, so the rows of a launch do not interact. A block whose
+	// row is Rows or more writes nothing and, with Fault, sets
+	// [cudakernel.FaultInvalidArgument]. Rows must be at most
+	// [ArgmaxMaxRows].
+	Rows int
+}
+
+// ArgmaxMaxRows is the largest [ArgmaxConfig] Rows: the maximum grid y
+// dimension.
+const ArgmaxMaxRows = 65535
+
+// argmaxRowEdits turn ArgmaxKernelTemplate into ArgmaxLogitsRows, for
+// ArgmaxConfig.Rows rows (the %d) with check (the %s) on a row out of range.
+var argmaxRowEdits = []struct {
+	old, new string
+	n        int
+}{
+	{"__device__ unsigned long long argmax_best;\n__device__ unsigned int argmax_done;\n",
+		"#define ARGMAX_ROWS %d\n__device__ unsigned long long argmax_best[ARGMAX_ROWS];\n__device__ unsigned int argmax_done[ARGMAX_ROWS];\n", 1},
+	{"__launch_bounds__(1024) ArgmaxLogits(", "__launch_bounds__(1024) ArgmaxLogitsRows(", 1},
+	{"    __shared__ unsigned long long warp_key[32];\n",
+		"    const int row = blockIdx.y;\n    if (row >= ARGMAX_ROWS) {%s\n        return;\n    }\n    logits += (size_t)row * vocab_size;\n    out_token += row;\n    __shared__ unsigned long long warp_key[32];\n", 1},
+	{"atomicMax(&argmax_best, key)", "atomicMax(&argmax_best[row], key)", 1},
+	{"atomicInc(&argmax_done, gridDim.x - 1)", "atomicInc(&argmax_done[row], gridDim.x - 1)", 1},
+	{"atomicExch(&argmax_best, 0ull)", "atomicExch(&argmax_best[row], 0ull)", 1},
 }
 
 // argmaxFaultEdits turn ArgmaxKernelTemplate into its Fault variant. Each
@@ -159,16 +190,36 @@ var argmaxFaultEdits = []struct {
 	{"    unsigned long long key = idx < 0", "    if (__any_sync(0xffffffffu, bad) && (threadIdx.x & 31) == 0)\n        cudakernel_fault(fault, CUDAKERNEL_FAULT_NON_FINITE);\n    unsigned long long key = idx < 0", 1},
 }
 
-// ArgmaxSource returns the CUDA C++ source of ArgmaxLogits for cfg.
-func ArgmaxSource(cfg ArgmaxConfig) string {
-	if !cfg.Fault {
-		return ArgmaxKernelTemplate
+// ArgmaxSource returns the CUDA C++ source of ArgmaxLogits, or of
+// ArgmaxLogitsRows, for cfg.
+func ArgmaxSource(cfg ArgmaxConfig) (string, error) {
+	if cfg.Rows < 0 || cfg.Rows > ArgmaxMaxRows {
+		return "", fmt.Errorf("cudasample: argmax rows %d outside 0..%d", cfg.Rows, ArgmaxMaxRows)
 	}
 	src := ArgmaxKernelTemplate
-	for _, e := range argmaxFaultEdits {
-		src = strings.Replace(src, e.old, e.new, e.n)
+	if cfg.Rows > 0 {
+		check := ""
+		if cfg.Fault {
+			check = "\n        if (threadIdx.x == 0) cudakernel_fault(fault, CUDAKERNEL_FAULT_INVALID_ARGUMENT);"
+		}
+		for _, e := range argmaxRowEdits {
+			n := e.new
+			switch {
+			case strings.Contains(n, "%d"):
+				n = fmt.Sprintf(n, cfg.Rows)
+			case strings.Contains(n, "%s"):
+				n = fmt.Sprintf(n, check)
+			}
+			src = strings.Replace(src, e.old, n, e.n)
+		}
 	}
-	return cudakernel.FaultSource + src
+	if cfg.Fault {
+		for _, e := range argmaxFaultEdits {
+			src = strings.Replace(src, e.old, e.new, e.n)
+		}
+		src = cudakernel.FaultSource + src
+	}
+	return src, nil
 }
 
 // Compile compiles the JIT argmax sampling module.
@@ -183,7 +234,11 @@ func CompileArgmax(cfg ArgmaxConfig, major, minor int) (*nvrtcx.CompiledModule, 
 		nvrtcx.WithName("sample_argmax.cu"),
 		nvrtcx.WithPhysicalArch(major, minor),
 	}
-	mod, err := nvrtcx.Compile(ArgmaxSource(cfg), opts...)
+	src, err := ArgmaxSource(cfg)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := nvrtcx.Compile(src, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("cudasample: compile: %w", err)
 	}

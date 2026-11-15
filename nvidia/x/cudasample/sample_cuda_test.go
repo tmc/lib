@@ -112,6 +112,11 @@ func launches(n int) []uint32 {
 
 func loadArgmax(t *testing.T, dev *cuda.Device, src string) driver.Function {
 	t.Helper()
+	return loadKernel(t, dev, src, "ArgmaxLogits")
+}
+
+func loadKernel(t *testing.T, dev *cuda.Device, src, name string) driver.Function {
+	t.Helper()
 	major, minor, err := dev.ComputeCapability()
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +134,7 @@ func loadArgmax(t *testing.T, dev *cuda.Device, src string) driver.Function {
 			t.Error(err)
 		}
 	})
-	fn, err := mod.Function("ArgmaxLogits")
+	fn, err := mod.Function(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +341,7 @@ func TestArgmaxCUDAFault(t *testing.T) {
 	if clean == 0 || faulted == 0 {
 		t.Fatalf("cases: %d clean, %d non-finite; want both", clean, faulted)
 	}
-	fn := loadArgmax(t, dev, cudasample.ArgmaxSource(cudasample.ArgmaxConfig{Fault: true}))
+	fn := loadArgmax(t, dev, argmaxSource(t, cudasample.ArgmaxConfig{Fault: true}))
 	bad, err := runArgmaxFault(dev, fn, cases, true)
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +378,7 @@ func TestArgmaxCUDAFaultMutants(t *testing.T) {
 	cases := resolved(t)
 	for _, m := range argmaxFaultMutants {
 		t.Run(m.name, func(t *testing.T) {
-			src := cudasample.ArgmaxSource(cudasample.ArgmaxConfig{Fault: true})
+			src := argmaxSource(t, cudasample.ArgmaxConfig{Fault: true})
 			for _, e := range m.edits {
 				if n := strings.Count(src, e[0]); n != 1 {
 					t.Fatalf("edit %q applies %d times, want 1", e[0], n)
@@ -386,6 +391,194 @@ func TestArgmaxCUDAFaultMutants(t *testing.T) {
 			}
 			if len(bad) == 0 {
 				t.Fatal("mutant passed every case")
+			}
+			t.Logf("rejected: %d results wrong, first: %s", len(bad), bad[0])
+		})
+	}
+}
+
+// argmaxBatch is a batch of rows of one length for ArgmaxLogitsRows.
+type argmaxBatch struct {
+	name string
+	rows [][]float32
+}
+
+// argmaxBatches makes, from each edge case, a batch of three rows: the case,
+// its reverse, and the case rotated by one, so that each row's token differs
+// from its neighbours' unless the case is symmetric.
+func argmaxBatches() []argmaxBatch {
+	var bs []argmaxBatch
+	for _, tt := range argmaxCases() {
+		n := len(tt.logits)
+		rev := make([]float32, n)
+		rot := make([]float32, n)
+		for i, v := range tt.logits {
+			rev[n-1-i] = v
+			rot[(i+1)%n] = v
+		}
+		bs = append(bs, argmaxBatch{tt.name, [][]float32{tt.logits, rev, rot}})
+	}
+	return bs
+}
+
+// runArgmaxRows launches fn, an ArgmaxLogitsRows for maxRows rows, on each
+// batch with gridDim.y = len(rows)+extra, under each grid, twice, and returns
+// a line for each wrong token, each token written for a row at or past
+// maxRows, and, with fault set, each wrong fault word. extra rows read
+// zeros.
+func runArgmaxRows(dev *cuda.Device, fn driver.Function, maxRows int, batches []argmaxBatch, fault bool, extra int) ([]string, error) {
+	var bad []string
+	stream, err := dev.NewStream()
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	err = dev.WithContext(func() error {
+		word, err := cudamem.Alloc[int32](dev, 1)
+		if err != nil {
+			return err
+		}
+		defer word.Free()
+		for _, b := range batches {
+			n, rows := len(b.rows[0]), len(b.rows)+extra
+			host := make([]float32, n*rows)
+			var wantFault cudakernel.Fault
+			want := make([]int32, rows)
+			for r := range rows {
+				want[r] = -7 // untouched
+				if r < len(b.rows) {
+					copy(host[r*n:], b.rows[r])
+					if nonFinite(b.rows[r]) {
+						wantFault |= cudakernel.FaultNonFinite
+					}
+				}
+				if r < maxRows {
+					want[r] = cudasample.SampleArgmaxCPU(host[r*n : (r+1)*n])
+				}
+			}
+			if rows > maxRows {
+				wantFault |= cudakernel.FaultInvalidArgument
+			}
+			in, err := cudamem.Alloc[float32](dev, len(host))
+			if err != nil {
+				return err
+			}
+			out, err := cudamem.Alloc[int32](dev, rows)
+			if err != nil {
+				in.Free()
+				return err
+			}
+			free := func() { in.Free(); out.Free() }
+			if err := in.CopyFromHost(host); err != nil {
+				free()
+				return err
+			}
+			for _, grid := range launches(n) {
+				for rep := range 2 {
+					init := make([]int32, rows)
+					for i := range init {
+						init[i] = -7
+					}
+					if err := out.CopyFromHost(init); err != nil {
+						free()
+						return err
+					}
+					args := []any{in, out, int32(n)}
+					if fault {
+						if err := word.CopyFromHost([]int32{0}); err != nil {
+							free()
+							return err
+						}
+						args = append(args, word)
+					}
+					if err := cudalaunch.Kernel(fn).On(stream).Grid(grid, uint32(rows), 1).Block(cudasample.ArgmaxBlockDim, 1, 1).Launch(args...); err != nil {
+						free()
+						return err
+					}
+					if err := stream.Synchronize(context.Background()); err != nil {
+						free()
+						return err
+					}
+					got := make([]int32, rows)
+					if err := out.CopyToHost(got); err != nil {
+						free()
+						return err
+					}
+					for r := range rows {
+						if got[r] != want[r] {
+							bad = append(bad, fmt.Sprintf("%s (n=%d rows=%d grid=%d rep=%d): row %d token %d want %d", b.name, n, rows, grid, rep, r, got[r], want[r]))
+						}
+					}
+					if !fault {
+						continue
+					}
+					w := []int32{0}
+					if err := word.CopyToHost(w); err != nil {
+						free()
+						return err
+					}
+					if f := cudakernel.Fault(w[0]); f != wantFault {
+						bad = append(bad, fmt.Sprintf("%s (n=%d rows=%d grid=%d rep=%d): fault %v want %v", b.name, n, rows, grid, rep, f, wantFault))
+					}
+				}
+			}
+			free()
+		}
+		return nil
+	})
+	return bad, err
+}
+
+// TestArgmaxCUDARows runs ArgmaxLogitsRows for 4 rows on 3-row batches of
+// every edge case, with and without Fault, and with 2 rows past the limit,
+// which must write nothing and, with Fault, set FaultInvalidArgument.
+func TestArgmaxCUDARows(t *testing.T) {
+	dev := cudatest.Require(t)
+	t.Cleanup(func() { dev.Close() }) // after the modules loadKernel closes
+	batches := argmaxBatches()
+	for _, fault := range []bool{false, true} {
+		for _, extra := range []int{0, 2} {
+			t.Run(fmt.Sprintf("fault=%v extra=%d", fault, extra), func(t *testing.T) {
+				src := argmaxSource(t, cudasample.ArgmaxConfig{Rows: 4, Fault: fault})
+				bad, err := runArgmaxRows(dev, loadKernel(t, dev, src, "ArgmaxLogitsRows"), 4, batches, fault, extra)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, b := range bad {
+					t.Error(b)
+				}
+			})
+		}
+	}
+}
+
+// argmaxRowMutants are faults TestArgmaxCUDARowMutants must reject.
+var argmaxRowMutants = []struct {
+	name, old, new string
+}{
+	{"rows share the logits", "    logits += (size_t)row * vocab_size;\n", ""},
+	{"rows share the output", "    out_token += row;\n", ""},
+	{"rows share the scratch", "atomicExch(&argmax_best[row], 0ull)", "atomicExch(&argmax_best[0], 0ull)"},
+	{"no fault for a row past the limit", "if (threadIdx.x == 0) cudakernel_fault(fault, CUDAKERNEL_FAULT_INVALID_ARGUMENT);", ";"},
+}
+
+func TestArgmaxCUDARowMutants(t *testing.T) {
+	dev := cudatest.Require(t)
+	t.Cleanup(func() { dev.Close() }) // after the modules loadKernel closes
+	batches := argmaxBatches()
+	for _, m := range argmaxRowMutants {
+		t.Run(m.name, func(t *testing.T) {
+			src := argmaxSource(t, cudasample.ArgmaxConfig{Rows: 4, Fault: true})
+			if n := strings.Count(src, m.old); n != 1 {
+				t.Fatalf("edit %q applies %d times, want 1", m.old, n)
+			}
+			src = strings.Replace(src, m.old, m.new, 1)
+			bad, err := runArgmaxRows(dev, loadKernel(t, dev, src, "ArgmaxLogitsRows"), 4, batches, true, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bad) == 0 {
+				t.Fatal("mutant passed every batch")
 			}
 			t.Logf("rejected: %d results wrong, first: %s", len(bad), bad[0])
 		})
