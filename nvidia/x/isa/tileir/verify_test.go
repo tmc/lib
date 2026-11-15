@@ -512,3 +512,51 @@ func TestVerifyViewKinds(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyPrintInChain checks that a print is a step of the token
+// chain to Verify: a load through a partition view that takes the token
+// of a print after a store through a strided view of the same tensor
+// waits for the store, and one whose print took the token from before
+// the store does not.
+func TestVerifyPrintInChain(t *testing.T) {
+	const tv = "!cuda_tile.tensor_view<?x16xf32, strides=[?,1]>"
+	const pv = "!cuda_tile.partition_view<tile=(4x2), padding_value = zero, " + tv + ">"
+	const sv = "!cuda_tile.strided_view<tile=(4x2), traversal_strides=[2,4], padding_value = zero, " + tv + ">"
+	const weak = ", {memory_ordering_semantics = weak}"
+	hazards := func(printTok string) []tileir.HazardKind {
+		t.Helper()
+		mod, err := tileir.ParseString(`cuda_tile.module @m {
+  cuda_tile.entry @k(%p: !cuda_tile.tile<ptr<f32>>, %n: !cuda_tile.tile<i64>, %i: !cuda_tile.tile<i32>) {
+    %tok0 = cuda_tile.make_token : !cuda_tile.token
+    %tview = cuda_tile.make_tensor_view %p, %n, %n : ` + tv + `
+    %b = cuda_tile.make_partition_view %tview : ` + pv + `
+    %g = cuda_tile.make_strided_view %tview : ` + sv + `
+    %x, %tok1 = cuda_tile.load_view_tko %b, %i, %i, %tok0` + weak + ` : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)
+    %tok2 = cuda_tile.store_view_tko %x, %g, %i, %i, %tok1` + weak + ` : !cuda_tile.token
+    %tok3 = cuda_tile.print_tko %x, ` + printTok + `, {str = "%f\n"} : !cuda_tile.token
+    %y, %tok4 = cuda_tile.load_view_tko %b, %i, %i, %tok3` + weak + ` : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)
+    cuda_tile.return
+  }
+}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, shapes := mod.Verify()
+		if len(shapes) != 0 {
+			t.Errorf("shape errors: %v", shapes)
+		}
+		var kinds []tileir.HazardKind
+		for _, h := range found {
+			if h.Kind == tileir.HazardUnsynchronizedRead || h.Kind == tileir.HazardUnsynchronizedWrite {
+				kinds = append(kinds, h.Kind)
+			}
+		}
+		return kinds
+	}
+	if got := hazards("%tok2"); len(got) != 0 {
+		t.Errorf("print after the store, load after the print: hazards %v", got)
+	}
+	if got := hazards("%tok1"); len(got) != 1 || got[0] != tileir.HazardUnsynchronizedRead {
+		t.Errorf("print before the store, load after the print: hazards %v, want one unsynchronized read", got)
+	}
+}
