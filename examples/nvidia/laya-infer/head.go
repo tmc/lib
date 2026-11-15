@@ -31,8 +31,18 @@ func (m *model) score(rows []float32, k int) (logits []float32, actProb float32)
 		logits[i] = s
 	}
 
-	// Action head: the CLS state plus four summary features of the raw
-	// distribution (top probability, its margin, normalized entropy, K/255).
+	return logits, m.action(rows[k*d:(k+1)*d], logits)
+}
+
+// action is the action head: the probability of the first action, given the
+// CLS state cls and the option logits. The head reads the CLS state plus four
+// summary features of the raw distribution over the options: the top
+// probability, its margin over the second, the entropy normalized by
+// log(max(K, 2)), and K/255.
+func (m *model) action(cls, logits []float32) float32 {
+	c, w := m.cfg, m.w
+	d := c.D
+	k := len(logits)
 	p := softmax64(logits)
 	var t1, t2, ent float64
 	for _, v := range p {
@@ -47,7 +57,7 @@ func (m *model) score(rows []float32, k int) (logits []float32, actProb float32)
 	ent /= math.Log(float64(max(k, 2)))
 
 	in := make([]float32, d+4)
-	copy(in, rows[k*d:(k+1)*d])
+	copy(in, cls[:d])
 	in[d], in[d+1] = float32(t1), float32(t1-t2)
 	in[d+2], in[d+3] = float32(ent), float32(k)/255.0
 
@@ -67,7 +77,7 @@ func (m *model) score(rows []float32, k int) (logits []float32, actProb float32)
 	for _, v := range al {
 		asum += float32(math.Exp(float64(v - amx)))
 	}
-	return logits, float32(math.Exp(float64(al[0]-amx))) / asum
+	return float32(math.Exp(float64(al[0]-amx))) / asum
 }
 
 // softmax64 is the raw (uncalibrated) distribution over logits, in float64.
