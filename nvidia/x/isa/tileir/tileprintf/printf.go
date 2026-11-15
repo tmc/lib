@@ -9,7 +9,8 @@
 // more than one dimension: "[[1, 2], [3, 4]]" for two rows of two. That is
 // what a device was observed to print for tiles of one, two and three
 // dimensions, through the CUDA driver (API version 13050, CUDA 13.5) on an
-// sm_121 GPU, compiling Tile IR 13.4. A tile of rank zero is printed without
+// sm_121 GPU, compiling Tile IR 13.4, and through CUBINs that tileiras 13.4
+// and 13.5 assembled from it. A tile of rank zero is printed without
 // brackets.
 //
 // It is the reference for the CPU implementation of a print and for the
