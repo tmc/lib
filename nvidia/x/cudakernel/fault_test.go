@@ -40,6 +40,25 @@ func TestFaultErr(t *testing.T) {
 	}
 }
 
+func TestFirstFault(t *testing.T) {
+	tests := []struct {
+		word int32
+		site uint16
+		f    cudakernel.Fault
+	}{
+		{0, 0, 0},
+		{3<<8 | 1, 3, cudakernel.FaultNonFinite},
+		{65535<<8 | 4, 65535, cudakernel.FaultOutOfRange},
+		{1<<8 | 2, 1, cudakernel.FaultInvalidArgument},
+	}
+	for _, tt := range tests {
+		site, f := cudakernel.FirstFault(tt.word)
+		if site != tt.site || f != tt.f {
+			t.Errorf("FirstFault(%#x) = %d, %v; want %d, %v", tt.word, site, f, tt.site, tt.f)
+		}
+	}
+}
+
 // TestFaultSourceBits checks that the bit values FaultSource defines for
 // device code are the Go constants.
 func TestFaultSourceBits(t *testing.T) {
@@ -77,6 +96,7 @@ func TestFaultSourceCompiles(t *testing.T) {
 extern "C" __global__ void probe(float* out, int* fault) {
     if (cudakernel_faulted(fault)) return;
     if (!isfinite(out[0])) cudakernel_fault(fault, CUDAKERNEL_FAULT_NON_FINITE);
+    if (out[0] < 0.0f) cudakernel_fault_at(fault, CUDAKERNEL_FAULT_OUT_OF_RANGE, 7);
 }
 `
 	if _, err := cudatest.CompileSource(src, major, minor); err != nil {
