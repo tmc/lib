@@ -6,9 +6,11 @@
 // tile as a list: the elements, each by the expression's conversion,
 // separated by a comma and a space inside square brackets, as in
 // "[1, 2, 3]" for %d of a tile of three elements, and nested for a tile of
-// more than one dimension. That is what a device was observed to print
-// for tiles of one dimension; the nesting for more is this package's
-// choice. A tile of rank zero is printed without brackets.
+// more than one dimension: "[[1, 2], [3, 4]]" for two rows of two. That is
+// what a device was observed to print for tiles of one, two and three
+// dimensions, through the CUDA driver (API version 13050, CUDA 13.5) on an
+// sm_121 GPU, compiling Tile IR 13.4. A tile of rank zero is printed without
+// brackets.
 //
 // It is the reference for the CPU implementation of a print and for the
 // Tile IR interpreter, which share it so that they cannot disagree. It

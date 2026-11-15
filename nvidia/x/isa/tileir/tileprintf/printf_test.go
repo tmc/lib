@@ -81,7 +81,9 @@ func TestSprintf(t *testing.T) {
 }
 
 // TestSprintfTiles checks a tile that has elements: the list of them
-// that a device was observed to print, nested for more dimensions.
+// that a device was observed to print, nested for more dimensions. The
+// cases of two and three dimensions with the elements 7i-20 are the text
+// a device printed, from the kernels of cutile-go's internal/printkernels.
 func TestSprintfTiles(t *testing.T) {
 	ints := func(shape []int64, vs ...int64) Tile {
 		tl := Tile{Shape: shape}
@@ -101,6 +103,10 @@ func TestSprintfTiles(t *testing.T) {
 		{"%03d", []Tile{ints([]int64{2}, 1, 22)}, "[001, 022]", ""},
 		{"%d", []Tile{ints([]int64{2, 2}, 1, 2, 3, 4)}, "[[1, 2], [3, 4]]", ""},
 		{"%d", []Tile{ints([]int64{1, 2, 1}, 1, 2)}, "[[[1], [2]]]", ""},
+		{"%d|%x", []Tile{ints([]int64{2, 4}, -20, -13, -6, 1, 8, 15, 22, 29), ints([]int64{2, 4}, -20, -13, -6, 1, 8, 15, 22, 29)},
+			"[[-20, -13, -6, 1], [8, 15, 22, 29]]|[[ffffffec, fffffff3, fffffffa, 1], [8, f, 16, 1d]]", ""},
+		{"%d", []Tile{ints([]int64{2, 2, 2}, -20, -13, -6, 1, 8, 15, 22, 29)}, "[[[-20, -13], [-6, 1]], [[8, 15], [22, 29]]]", ""},
+		{"%d", []Tile{ints([]int64{4, 1}, -20, -13, -6, 1)}, "[[-20], [-13], [-6], [1]]", ""},
 		{"%d", []Tile{ints(nil, 5)}, "5", ""},
 		{"%f", []Tile{{Shape: []int64{2}, Elems: []Arg{Float(1.5), Float(math.Inf(-1))}}}, "[1.500000, -inf]", ""},
 		{"%d", []Tile{ints([]int64{2}, 1)}, "", "a tile of shape [2] has 1 elements"},
