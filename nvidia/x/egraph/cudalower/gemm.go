@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
+	"github.com/tmc/lib/nvidia/x/cudakernel"
 )
 
 // A WeightFormat is how a GEMM's weight matrix W [N, K] is stored.
@@ -152,6 +153,15 @@ type SkinnyGEMM struct {
 
 	// Store says how the kernel writes out. The zero value overwrites it.
 	Store GEMMStore
+
+	// FaultSkip adds a const int* fault word as the kernel's last
+	// parameter, as described at [cudakernel.Fault]: if the word is
+	// nonzero on entry, the kernel returns at once and writes neither out
+	// nor its workspace or counters. A null word never skips. It is not
+	// supported in a [Megakernel] stage. It is omitted from the JSON
+	// encoding when false, so a kernel without it encodes as it did before
+	// the option existed.
+	FaultSkip bool `json:",omitempty"`
 }
 
 // A GEMMStore is how a [SkinnyGEMM] writes its result. The reducing stores
@@ -325,6 +335,9 @@ func (g SkinnyGEMM) params() []string {
 		}
 		p = append(p, "int* __restrict__ tail_count")
 	}
+	if g.FaultSkip {
+		p = append(p, "const int* __restrict__ fault")
+	}
 	return p
 }
 
@@ -406,6 +419,9 @@ func (g SkinnyGEMM) CUDA() (string, error) {
 		}
 	}
 	var b strings.Builder
+	if g.FaultSkip {
+		b.WriteString(cudakernel.FaultSource)
+	}
 	if g.BlackwellFP4 {
 		b.WriteString(blackwellFP4Helpers)
 	}
@@ -434,6 +450,9 @@ func (g SkinnyGEMM) CUDA() (string, error) {
 	fmt.Fprintf(&b, "template <int M>\n__global__ void __launch_bounds__(%d) %s(\n    %s) {\n", 32*W, g.Name, strings.Join(g.params(), ",\n    "))
 	fmt.Fprintf(&b, "    constexpr int N = %d, K = %d, R = %d, WARPS = %d, U = %d, SPLIT = %d, MAXM = %d;\n", g.N, g.K, R, W, u, g.SplitK, g.MaxM)
 	b.WriteString("    static_assert(M >= 1 && M <= MAXM, \"M out of range\");\n")
+	if g.FaultSkip {
+		b.WriteString("    if (cudakernel_faulted(fault)) return;\n")
+	}
 	fmt.Fprintf(&b, "    constexpr int STEPS = %d;  // 32-lane steps of %d values along K\n", steps, E)
 	b.WriteString(`    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
     const int n0 = blockIdx.x * R;

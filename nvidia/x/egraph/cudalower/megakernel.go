@@ -596,6 +596,8 @@ func stageDeviceParts(st MegaStage, seenHelpers map[string]bool) (prelude, fnBod
 	var raw string
 	k := st.Kernel
 	switch {
+	case k.GEMM != nil && k.GEMM.FaultSkip:
+		return "", "", fmt.Errorf("stage %s: fault skip is not supported in a megakernel stage", st.Name)
 	case k.GEMM != nil:
 		raw, err = k.GEMM.CUDA()
 	case k.Tile != nil:
