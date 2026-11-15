@@ -97,33 +97,36 @@ extern "C" __global__ void QwenFusedRoPEStoreKV(
     int pairIdx = threadIdx.x;
     if (headIdx >= numQHeads || pairIdx >= headDim / 2) return;
 
+    // Element pairIdx pairs with pairIdx + headDim/2, as Hugging Face's
+    // rotate_half pairs them for Qwen2 and Qwen3 checkpoints.
+    int half = headDim / 2;
     float freq = 1.0f / powf(ropeTheta, (float)(2 * pairIdx) / (float)headDim);
     float val = (float)pos * freq;
     float cosVal = cosf(val);
     float sinVal = sinf(val);
 
-    int qOffset = headIdx * headDim + 2 * pairIdx;
+    int qOffset = headIdx * headDim + pairIdx;
     float q0 = Q[qOffset];
-    float q1 = Q[qOffset + 1];
-    Q[qOffset]     = q0 * cosVal - q1 * sinVal;
-    Q[qOffset + 1] = q0 * sinVal + q1 * cosVal;
+    float q1 = Q[qOffset + half];
+    Q[qOffset]        = q0 * cosVal - q1 * sinVal;
+    Q[qOffset + half] = q1 * cosVal + q0 * sinVal;
 
     if (headIdx < numKVHeads) {
-        int kOffset = headIdx * headDim + 2 * pairIdx;
+        int kOffset = headIdx * headDim + pairIdx;
         float k0 = K[kOffset];
-        float k1 = K[kOffset + 1];
+        float k1 = K[kOffset + half];
         float rotK0 = k0 * cosVal - k1 * sinVal;
-        float rotK1 = k0 * sinVal + k1 * cosVal;
-        K[kOffset]     = rotK0;
-        K[kOffset + 1] = rotK1;
+        float rotK1 = k1 * cosVal + k0 * sinVal;
+        K[kOffset]        = rotK0;
+        K[kOffset + half] = rotK1;
 
-        int cacheIdx0 = (headIdx * maxSeqLen + pos) * headDim + 2 * pairIdx;
-        kCache[cacheIdx0]     = rotK0;
-        kCache[cacheIdx0 + 1] = rotK1;
+        int cacheIdx0 = (headIdx * maxSeqLen + pos) * headDim + pairIdx;
+        kCache[cacheIdx0]        = rotK0;
+        kCache[cacheIdx0 + half] = rotK1;
 
-        int vOffset = headIdx * headDim + 2 * pairIdx;
-        vCache[cacheIdx0]     = V[vOffset];
-        vCache[cacheIdx0 + 1] = V[vOffset + 1];
+        int vOffset = headIdx * headDim + pairIdx;
+        vCache[cacheIdx0]        = V[vOffset];
+        vCache[cacheIdx0 + half] = V[vOffset + half];
     }
 }
 
