@@ -358,3 +358,110 @@ func TestFlashAttentionMutants(t *testing.T) {
 		}
 	}
 }
+
+// tf32Row is FlashAttention's arithmetic in float64: values rounded to tf32
+// as the kernel reads them, the online softmax over aligned tiles of
+// flashTile keys with a running maximum, and each tile's probabilities
+// rounded to tf32 before the PV product while the normalizer sums them
+// unrounded. What it leaves out is float32 accumulation and __expf.
+func tf32Row(scores []float64, masked []bool, v []float64) ([]float64, error) {
+	hd := flashHeadDim
+	m, l := math.Inf(-1), 0.0
+	acc := make([]float64, hd)
+	for jb := 0; jb < len(scores); jb += flashTile {
+		end := min(jb+flashTile, len(scores))
+		mn := m
+		for j := jb; j < end; j++ {
+			if !masked[j] {
+				mn = max(mn, scores[j])
+			}
+		}
+		if math.IsInf(mn, -1) {
+			continue // no key of this row yet
+		}
+		alpha := math.Exp(m - mn)
+		for x := range acc {
+			acc[x] *= alpha
+		}
+		l *= alpha
+		for j := jb; j < end; j++ {
+			if masked[j] {
+				continue
+			}
+			p := math.Exp(scores[j] - mn)
+			l += p
+			pr := float64(tf32(float32(p)))
+			for x := range hd {
+				acc[x] += pr * float64(tf32(float32(v[j*hd+x])))
+			}
+		}
+		m = mn
+	}
+	if l > 0 {
+		for x := range acc {
+			acc[x] /= l
+		}
+	}
+	return acc, nil
+}
+
+// TestFlashAttentionRounding checks that the tf32 kernel rounds its operands
+// to nearest. TestFlashAttention cannot see that: its oracle keeps P and V in
+// float64, and its tolerance covers their rounding, so a kernel that truncated
+// to tf32 instead would only double an error the tolerance already admits.
+//
+// Here the reference rounds every operand the way cvt.rna does. Truncation
+// moves each operand toward zero by up to 2^-10 of itself, 0.7u on average
+// (u = 2^-11), and moves every one the same way, so the output shrinks: the
+// signed error relative to the output, which is zero for rounding to nearest
+// up to float32 accumulation, comes out near -u. That is what biasTol = u/16
+// separates; on the GB10 a correct kernel measures |bias| <= 7e-7 and a
+// truncating one 9e-4 to 1.2e-3.
+//
+// The largest difference cannot separate them as well. Where the kernel's
+// float32 probability and the reference's float64 one straddle a rounding
+// boundary, the two round apart by one tf32 ulp, 2^-10 of that weighted
+// value: a correct kernel measures up to 1.3e-4, a truncating one 1.9e-3 to
+// 2.3e-3. maxTol sits between them and catches gross errors; a softmax scale
+// off by 1% moves the output by 1e-2.
+func TestFlashAttentionRounding(t *testing.T) {
+	dev := cudatest.Require(t)
+	var k *kernels
+	if err := dev.WithContext(func() error {
+		var err error
+		k, err = compileKernels(dev)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := dev.WithContext(k.Close); err != nil {
+			t.Error(err)
+		}
+	})
+
+	const (
+		maxTol  = 5e-4
+		biasTol = 0x1p-11 / 16
+	)
+	for _, c := range attnCases {
+		t.Run(c.name, func(t *testing.T) {
+			q, kk, v := attnInputs(c, false)
+			got := attnRun(t, dev, k, c, q, kk, v, false)
+			want := attnRef(t, c, q, kk, v, tf32Row)
+			var signed, mag float64
+			for i, w := range want {
+				signed += (float64(got[i]) - w) * math.Copysign(1, w)
+				mag += math.Abs(w)
+			}
+			d, bias := maxDelta(got, want), signed/mag
+			t.Logf("max |delta| = %.3g, relative bias = %.3g", d, bias)
+			if d > maxTol {
+				t.Errorf("max |delta| = %.3g, want <= %.3g", d, maxTol)
+			}
+			if math.Abs(bias) > biasTol {
+				t.Errorf("relative bias = %.3g, want within +-%.3g", bias, biasTol)
+			}
+		})
+	}
+}
