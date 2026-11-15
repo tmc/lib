@@ -174,6 +174,18 @@ lands on a 4th-decimal rounding boundary. The default's tf32 operands and
 the choices themselves unchanged; `TestPrecisionFastAgreesWithExact` holds the
 drift of each to 2e-3.
 
+`act_probability` is 1.0 on every question of `testdata/bench.json`, in every
+precision, and that comes from the checkpoint, not the port. The action head
+reads the CLS state after the two head layers, with no norm in between, and
+that state has a standard deviation of 300 to 340 and entries past 1000.
+Through `act_head.0` (standard deviation 0.019) it gives hidden units in the
+thousands, and the action logits come out near +4400 and -3600. The four
+summary features add less than 0.1 to any hidden unit, so they do not move
+the result. The Python `DecisionModel` in NandhaKishorM/laya, run in float32
+on the same checkpoint, gives the same CLS state and action logits as
+`--exact` to within 2e-6 relative error, and reports `act_probability` 1.0
+too.
+
 `LAYA_DEBUG=1` makes both implementations dump the state, token ids, markers and
 raw logits, which is how a comparison with laya.cpp is made.
 
