@@ -19,6 +19,7 @@ import (
 func TestASTVersionedSubset(t *testing.T) {
 	oldest := astVersions[0]
 	want := []string{
+		"alloca 13.3",
 		"exp.rounding_mode 13.3 omitted at its default",
 		"fpowi 13.4",
 		"ftoi.saturating 13.4",
@@ -45,7 +46,8 @@ func TestASTVersionedSubset(t *testing.T) {
 			got = append(got, fmt.Sprintf("%s %s", name, spec.Since))
 		}
 		for _, a := range spec.Attributes {
-			if versionAtLeast(oldest, a.Since) {
+			// An attribute as old as its operation is refused with it.
+			if versionAtLeast(oldest, a.Since) || a.Since == spec.Since {
 				continue
 			}
 			entry := fmt.Sprintf("%s.%s %s", name, a.Name, a.Since)

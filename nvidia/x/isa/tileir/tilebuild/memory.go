@@ -1,6 +1,10 @@
 package tilebuild
 
-import "github.com/tmc/lib/nvidia/x/isa/tileir"
+import (
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+)
 
 // MakeToken emits cuda_tile.make_token and returns the token, the start
 // of a function's memory ordering.
@@ -202,4 +206,14 @@ func (b *Builder) GridDependencyLaunchDependents(tokIn string) (tokOut string) {
 	tokOut = b.Name("tok")
 	b.Emit([]string{tokOut}, "gdc_launch_dependents_tko", []string{tokIn}, "", tileir.Token)
 	return tokOut
+}
+
+// Alloca emits cuda_tile.alloca of n elements of elem, aligned to align
+// bytes, and returns the scalar pointer to the first. The memory belongs
+// to the tile thread and lasts as long as the block the operation is in.
+// It needs Tile IR 13.3.
+func (b *Builder) Alloca(elem tileir.Type, n, align int64) string {
+	ptr := b.Name("alloca")
+	b.Emit([]string{ptr}, "alloca", nil, fmt.Sprintf("{num_elem = %d, alignment = %d}", n, align), tileir.NewTile(nil, tileir.NewPointer(elem)))
+	return ptr
 }

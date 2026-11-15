@@ -3,6 +3,7 @@ package tileir
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -12,6 +13,7 @@ func memoryOps() []astOp {
 		{name: "make_token", check: checkToken, region: outsideRegion},
 		{name: "join_tokens", check: checkToken, region: outsideRegion},
 		{name: "offset", check: checkOffset},
+		{name: "alloca", check: checkAlloca, typed: checkAllocaAttrs, region: outsideReduce},
 		{name: "load_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
 		{name: "store_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
 	}, viewOps()...)
@@ -43,6 +45,41 @@ func checkOffset(name string, result Type, operands, returns []Type) error {
 	offset, ok := operands[1].(*TileType)
 	if !ok || offset == nil || offset.ElementType.Kind() != KindInt64 || !sameASTShape(offset, to) {
 		return astUnsupported("pointer offset needs same-shape i64 indices")
+	}
+	return nil
+}
+
+// checkAlloca checks that alloca, which takes no operands, returns a
+// scalar pointer to an element that memory holds (Ops.td:274-318).
+func checkAlloca(name string, result Type, operands, returns []Type) error {
+	t, ok := result.(*TileType)
+	if !ok || t == nil || len(t.Shape) != 0 || len(operands) != 0 {
+		return astUnsupported("alloca returns a scalar pointer and takes no operands")
+	}
+	return checkMemoryPointer(t)
+}
+
+// checkAllocaAttrs checks the attributes of alloca as the vendor's
+// verifier does (SharedVerifiers.h:279-302): num_elem is at least 1, and
+// alignment is a power of two no less than the size of the element in
+// bytes. The vendor accepts num_elem 0; an allocation of nothing has no
+// use here. The global attribute, which shares the memory with other
+// tile threads, is not supported.
+func checkAllocaAttrs(attrs map[string]string, result Type, operands []Type) error {
+	if _, ok := attrs["global"]; ok {
+		return astUnsupported("alloca global")
+	}
+	n, err := strconv.ParseInt(attrs["num_elem"], 10, 64)
+	if err != nil || n < 1 {
+		return astUnsupported("alloca num_elem %q is not a positive integer", attrs["num_elem"])
+	}
+	align, err := strconv.ParseInt(attrs["alignment"], 10, 64)
+	if err != nil || align <= 0 || align&(align-1) != 0 {
+		return astUnsupported("alloca alignment %q is not a power of two", attrs["alignment"])
+	}
+	size := int64(bitWidth(pointeeKind(result.(*TileType)))+7) / 8
+	if align < size {
+		return astUnsupported("alloca alignment %d is less than the %d bytes of an element", align, size)
 	}
 	return nil
 }

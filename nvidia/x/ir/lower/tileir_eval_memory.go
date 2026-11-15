@@ -3,6 +3,8 @@ package lower
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"strconv"
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
@@ -19,6 +21,7 @@ func memorySteps() []stepOp {
 		{name: "gdc_wait_tko", step: tileToken, result: anyResults},
 		{name: "gdc_launch_dependents_tko", step: tileToken, result: anyResults},
 		{name: "offset", step: offset},
+		{name: "alloca", step: func(c *call) ([]*tileValue, error) { return c.in.alloca(c.op, c.rt) }},
 		{name: "load_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.load(c.args, c.rt) }},
 		{name: "store_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.store(c.args) }, result: someResult},
 	}...)
@@ -34,6 +37,48 @@ func offset(c *call) ([]*tileValue, error) {
 		v.ptr[i] = ptrRef{buf: c.args[0].ptr[i].buf, off: c.args[0].ptr[i].off + c.args[1].i[i]}
 	}
 	return []*tileValue{v}, nil
+}
+
+// alloca makes a buffer of the num_elem elements that op asks for, of
+// the element type that t, a scalar pointer, points to, and returns the
+// pointer to its first element. Tile IR leaves the elements undefined;
+// here they are zero. The buffer outlives the block alloca is in, which
+// a kernel cannot observe: no pointer to it leaves that block.
+func (in *interp) alloca(op *tileir.Operation, t *tileir.TileType) ([]*tileValue, error) {
+	n, err := strconv.Atoi(tileAttr(op, "num_elem"))
+	if err != nil || n < 1 {
+		return nil, fmt.Errorf("alloca of %q elements", tileAttr(op, "num_elem"))
+	}
+	pt, ok := t.ElementType.(*tileir.PointerType)
+	if !ok || len(t.Shape) != 0 {
+		return nil, fmt.Errorf("alloca returns %s, not a scalar pointer", t)
+	}
+	slice, ok := allocaSlices[pt.Pointee.Kind()]
+	if !ok {
+		return nil, fmt.Errorf("alloca of %s elements", pt.Pointee)
+	}
+	buf, err := newBuffer(reflect.MakeSlice(slice, n, n).Interface(), pt.Pointee.Kind())
+	if err != nil {
+		return nil, err
+	}
+	in.bufs = append(in.bufs, buf)
+	v := newValue(t)
+	v.ptr[0] = ptrRef{buf: len(in.bufs) - 1}
+	return []*tileValue{v}, nil
+}
+
+// allocaSlices holds the type of slice that holds the elements of each
+// type alloca makes memory for, as newBuffer takes them.
+var allocaSlices = map[tileir.TypeKind]reflect.Type{
+	tileir.KindInt1:     reflect.TypeFor[[]bool](),
+	tileir.KindInt8:     reflect.TypeFor[[]int8](),
+	tileir.KindInt16:    reflect.TypeFor[[]int16](),
+	tileir.KindInt32:    reflect.TypeFor[[]int32](),
+	tileir.KindInt64:    reflect.TypeFor[[]int64](),
+	tileir.KindFloat16:  reflect.TypeFor[[]uint16](),
+	tileir.KindBFloat16: reflect.TypeFor[[]uint16](),
+	tileir.KindFloat32:  reflect.TypeFor[[]float32](),
+	tileir.KindFloat64:  reflect.TypeFor[[]float64](),
 }
 
 // load reads the pointer tile args[0]. Optional operands follow in table

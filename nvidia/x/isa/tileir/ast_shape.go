@@ -275,16 +275,17 @@ func parseInt32Array(text string) ([]int32, error) {
 }
 
 // astIntAttrs names the attributes written as integers and not as an
-// index into a list of choices: dim, an integer attribute, is a varint
-// (BytecodeWriter.cpp:1234-1243), and permutation, a dense i32 array, is
-// an element count and then four little-endian bytes for each element
-// (BytecodeWriter.cpp:126-130, 1397-1402).
-var astIntAttrs = map[string]bool{"dim": true, "permutation": true}
+// index into a list of choices: dim, and num_elem and alignment of
+// alloca, integer attributes, are varints (BytecodeWriter.cpp:1234-1243),
+// and permutation, a dense i32 array, is an element count and then four
+// little-endian bytes for each element (BytecodeWriter.cpp:126-130,
+// 1397-1402).
+var astIntAttrs = map[string]bool{"dim": true, "num_elem": true, "alignment": true, "permutation": true}
 
 // encodeIntAttr appends the attribute name of astIntAttrs with the
 // printed value text.
 func encodeIntAttr(body []byte, name, text string) ([]byte, error) {
-	if name == "dim" {
+	if name != "permutation" {
 		v, err := strconv.ParseUint(text, 10, 63)
 		if err != nil {
 			return nil, astUnsupported("attribute %s: %q is not a nonnegative integer", name, text)
@@ -309,7 +310,7 @@ func (d *astDecoder) intAttr(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if name == "dim" {
+	if name != "permutation" {
 		if n > math.MaxInt64 {
 			return "", fmt.Errorf("tileir: invalid %s attribute", name)
 		}
