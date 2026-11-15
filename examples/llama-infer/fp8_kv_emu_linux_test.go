@@ -32,7 +32,7 @@ type emuFP8Step struct {
 }
 
 func (s *emuFP8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int,
-	q, k, v, out cudamem.Slice[float32], rows int, ropeTheta float32) error {
+	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32], _ float32) error {
 	cfg := &s.eng.mCfg
 	qHeads, kvHeads, headDim := cfg.NumAttentionHeads, cfg.NumKeyValueHeads, cfg.HeadDim()
 	qDim, kvDim := qHeads*headDim, kvHeads*headDim
@@ -44,7 +44,7 @@ func (s *emuFP8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, la
 		pos := s.positions[row]
 		qr, kr, vr, or := q.Slice(row*qDim, (row+1)*qDim), k.Slice(row*kvDim, (row+1)*kvDim), v.Slice(row*kvDim, (row+1)*kvDim), out.Slice(row*qDim, (row+1)*qDim)
 		if err := launcher(s.eng.modules.RoPE).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1).
-			Launch(qr, kr, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), ropeTheta); err != nil {
+			Launch(qr, kr, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), invFreq); err != nil {
 			return err
 		}
 		if s.skip == nil || !s.skip(layer, row, pos) {

@@ -28,7 +28,8 @@ func cudaGraphEnabled() bool { return os.Getenv("LLAMA_INFER_CUDA_GRAPH") == "1"
 // (`sp.PosIn`) with zero per-token cuGraphExecUpdate calls.
 //
 // ApplyRoPEDevicePos computes its angles with forward.cu's rope_turns and
-// sincos_2pi, copied verbatim, so a graph replay rotates by exactly the values
+// sincos_2pi, copied verbatim, from the same inverse-frequency table
+// (GPUScratchpad.InvFreq), so a graph replay rotates by exactly the values
 // the eager ApplyRoPE does.
 const decodeGraphDevicePosKernelsCUDA = `
 static __device__ __forceinline__ bool dg_aligned16(const void* p) {
@@ -69,14 +70,14 @@ extern "C" __global__ void ApplyRoPEDevicePos(
     int q_heads,
     int kv_heads,
     int head_dim,
-    float theta
+    const float* __restrict__ inv_freq
 ) {
     int h = blockIdx.x;
     int i = threadIdx.x;
     if (i >= head_dim / 2) return;
     int pos = pos_ptr[0];
 
-    float freq = 1.0f / powf(theta, (2.0f * i) / float(head_dim));
+    float freq = inv_freq[i];
     float sin_val, cos_val;
     sincos_2pi(rope_turns(float(pos), freq), &sin_val, &cos_val);
 
@@ -348,7 +349,7 @@ func (g *decodeGraph) captureBody(
 		}
 
 		if err := launcher(g.ropeFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1).
-			Launch(sp.Q, sp.K, sp.PosIn, int32(qHeads), int32(kvHeads), int32(headDim), cfg.RopeTheta); err != nil {
+			Launch(sp.Q, sp.K, sp.PosIn, int32(qHeads), int32(kvHeads), int32(headDim), sp.InvFreq); err != nil {
 			return err
 		}
 

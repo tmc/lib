@@ -331,7 +331,9 @@ __device__ __forceinline__ void LinearGEMVImpl(
     float* __restrict__ out, int in_dim, int out_dim)
 WEIGHT_KERNELS(LinearGEMV, GEMV_PARAMS, (x, w, bias, out, in_dim, out_dim))
 
-// 4. Rotary Position Embedding (RoPE)
+// 4. Rotary Position Embedding (RoPE). inv_freq holds the head_dim/2
+// inverse frequencies, ModelConfig.RopeInvFreq, so rope scaling is the
+// host's.
 extern "C" __global__ void ApplyRoPE(
     float* __restrict__ q,
     float* __restrict__ k,
@@ -339,13 +341,13 @@ extern "C" __global__ void ApplyRoPE(
     int q_heads,
     int kv_heads,
     int head_dim,
-    float theta
+    const float* __restrict__ inv_freq
 ) {
     int h = blockIdx.x; // head index
     int i = threadIdx.x; // index in 0..head_dim/2
     if (i >= head_dim / 2) return;
 
-    float freq = 1.0f / powf(theta, (2.0f * i) / float(head_dim));
+    float freq = inv_freq[i];
     float sin_val, cos_val;
     sincos_2pi(rope_turns(float(pos), freq), &sin_val, &cos_val);
 

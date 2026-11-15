@@ -96,9 +96,10 @@ func cpuRowAttention(cfg Config, c *BatchedAttentionCache, q, k, v []float32, po
 	vc := append([]float32(nil), c.V[0].HostSlice()...)
 	out := make([]float32, len(q))
 	scale := float32(1 / math.Sqrt(float64(cfg.HeadDim)))
+	invFreq := ropeDefaultInvFreq(float64(cfg.RopeTheta), cfg.HeadDim)
 	for b, p := range pos {
-		applyRoPE(q[b*qd:(b+1)*qd], p, cfg.NumHeads, cfg.HeadDim, cfg.RopeTheta)
-		applyRoPE(k[b*kd:(b+1)*kd], p, cfg.NumKVHeads, cfg.HeadDim, cfg.RopeTheta)
+		applyRoPE(q[b*qd:(b+1)*qd], p, cfg.NumHeads, cfg.HeadDim, invFreq)
+		applyRoPE(k[b*kd:(b+1)*kd], p, cfg.NumKVHeads, cfg.HeadDim, invFreq)
 		base := (rows[b]*cfg.MaxSeqLen + p) * kd
 		copy(kc[base:base+kd], k[b*kd:(b+1)*kd])
 		copy(vc[base:base+kd], v[b*kd:(b+1)*kd])

@@ -93,6 +93,11 @@ type GPUScratchpad struct {
 	HostPosIn    []int32
 	HostTokenOut []int32
 
+	// InvFreq is the model's HeadDim/2 rotary inverse frequencies,
+	// ModelConfig.RopeInvFreq, which ApplyRoPE and the decode graph's
+	// ApplyRoPEDevicePos read.
+	InvFreq cudamem.Slice[float32]
+
 	arena *cudamem.Arena
 
 	// graph replays the decode step when LLAMA_INFER_CUDA_GRAPH=1; nil
@@ -109,6 +114,10 @@ type GPUScratchpad struct {
 
 // NewGPUScratchpad allocates all intermediate scratchpad activation buffers on dev.
 func NewGPUScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *ModelConfig) (*GPUScratchpad, error) {
+	invFreq, err := cfg.RopeInvFreq()
+	if err != nil {
+		return nil, err
+	}
 	headDim := cfg.HeadDim()
 	qDim := cfg.NumAttentionHeads * headDim
 	kvDim := cfg.NumKeyValueHeads * headDim
@@ -132,11 +141,16 @@ func NewGPUScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *ModelConf
 		HostTokenIn:  make([]int32, 1),
 		HostPosIn:    make([]int32, 1),
 		HostTokenOut: make([]int32, 1),
+		InvFreq:      cudamem.AllocIn[float32](a, "invFreq", len(invFreq)),
 		arena:        a,
 	}
 	if err := a.Err(); err != nil {
 		_ = a.Free()
 		return nil, err
+	}
+	if err := sp.InvFreq.CopyFromHost(invFreq); err != nil {
+		_ = a.Free()
+		return nil, fmt.Errorf("upload rope inverse frequencies: %w", err)
 	}
 	if cudaGraphEnabled() {
 		sp.graph = &decodeGraph{}
@@ -439,11 +453,11 @@ func gpuForwardPassBody(
 		// its E4M3 cache; otherwise the dense cache is read and written in
 		// place.
 		if sp.paged != nil {
-			if err := sp.paged.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, cfg.RopeTheta); err != nil {
+			if err := sp.paged.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, sp.InvFreq, cfg.RopeTheta); err != nil {
 				return err
 			}
 		} else if sp.fp8 != nil {
-			if err := sp.fp8.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, cfg.RopeTheta); err != nil {
+			if err := sp.fp8.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, sp.InvFreq, cfg.RopeTheta); err != nil {
 				return err
 			}
 		} else {
@@ -457,7 +471,7 @@ func gpuForwardPassBody(
 
 			// Step 2c: RoPE
 			if err := launcher(gm.RoPE).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1).
-				Launch(sp.Q, sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), cfg.RopeTheta); err != nil {
+				Launch(sp.Q, sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), sp.InvFreq); err != nil {
 				return err
 			}
 

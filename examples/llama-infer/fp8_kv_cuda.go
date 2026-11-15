@@ -211,7 +211,7 @@ func (r *fp8KVRuntime) dequantize(stream *cuda.Stream, counter *cudalaunch.Count
 // store of k and v at pos, the dequantize of positions 0..pos, and the dense
 // attention kernel over the scratch into out.
 func (r *fp8KVRuntime) attend(stream *cuda.Stream, counter *cudalaunch.Counter, cache *cudakv.FP8Cache, layer int,
-	q, k, v, out cudamem.Slice[float32], pos int, ropeTheta float32) error {
+	q, k, v, out cudamem.Slice[float32], pos int, invFreq cudamem.Slice[float32]) error {
 	if cache == nil {
 		return errors.New("fp8 kv: nil cache")
 	}
@@ -219,7 +219,7 @@ func (r *fp8KVRuntime) attend(stream *cuda.Stream, counter *cudalaunch.Counter, 
 		return cudalaunch.OwnedKernel(fn).On(stream).Count(counter)
 	}
 	if err := launcher(r.rope).Grid(uint32(r.qHeads), 1, 1).Block(uint32(r.headDim/2), 1, 1).
-		Launch(q, k, int32(pos), int32(r.qHeads), int32(r.kvHeads), int32(r.headDim), ropeTheta); err != nil {
+		Launch(q, k, int32(pos), int32(r.qHeads), int32(r.kvHeads), int32(r.headDim), invFreq); err != nil {
 		return fmt.Errorf("fp8 kv: rope at position %d: %w", pos, err)
 	}
 	if err := r.storeRow(stream, counter, cache, layer, k, v, pos); err != nil {
@@ -292,7 +292,7 @@ func (s *fp8Step) bind(caches []*cudakv.FP8Cache, positions []int) error {
 // attend runs layer for every bound row. q and out hold rows of
 // qHeads*headDim, k and v rows of kvHeads*headDim.
 func (s *fp8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int,
-	q, k, v, out cudamem.Slice[float32], rows int, ropeTheta float32) error {
+	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32], _ float32) error {
 	if rows != len(s.caches) {
 		return fmt.Errorf("fp8 kv: forward has %d rows, step bound %d", rows, len(s.caches))
 	}
@@ -310,7 +310,7 @@ func (s *fp8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer
 	for row := range rows {
 		if err := s.rt.attend(stream, counter, s.caches[row], layer,
 			q.Slice(row*qDim, (row+1)*qDim), k.Slice(row*kvDim, (row+1)*kvDim), v.Slice(row*kvDim, (row+1)*kvDim), out.Slice(row*qDim, (row+1)*qDim),
-			s.positions[row], ropeTheta); err != nil {
+			s.positions[row], invFreq); err != nil {
 			return fmt.Errorf("row %d: %w", row, err)
 		}
 	}

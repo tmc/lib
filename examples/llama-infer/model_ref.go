@@ -68,10 +68,7 @@ func (c *ModelConfig) RopeInvFreq() ([]float32, error) {
 	if base == 0 {
 		base = 10000
 	}
-	inv := make([]float32, dim/2)
-	for i := range inv {
-		inv[i] = float32(1 / math.Pow(base, float64(float32(2*i)/float32(dim))))
-	}
+	inv := ropeDefaultInvFreq(base, dim)
 	rs := c.RopeScaling
 	if rs == nil {
 		return inv, nil
@@ -101,6 +98,16 @@ func (c *ModelConfig) RopeInvFreq() ([]float32, error) {
 		}
 	}
 	return inv, nil
+}
+
+// ropeDefaultInvFreq returns the dim/2 unscaled rotary inverse frequencies
+// base^(-2i/dim).
+func ropeDefaultInvFreq(base float64, dim int) []float32 {
+	inv := make([]float32, dim/2)
+	for i := range inv {
+		inv[i] = float32(1 / math.Pow(base, float64(float32(2*i)/float32(dim))))
+	}
+	return inv
 }
 
 // DefaultModelConfig provides a compact configuration for testing.
@@ -428,7 +435,12 @@ func GenerateDeterministicWeights(cfg *ModelConfig) *ModelWeights {
 }
 
 // Forward computes the step-for-step forward pass of the LLaMA model for a single token at position pos.
+// It returns nil if cfg's rotary parameters are invalid (see [ModelConfig.RopeInvFreq]).
 func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID int32, pos int) []float32 {
+	invFreq, err := cfg.RopeInvFreq()
+	if err != nil {
+		return nil
+	}
 	headDim := cfg.HeadDim()
 	qHeads := cfg.NumAttentionHeads
 	kvHeads := cfg.NumKeyValueHeads
@@ -477,8 +489,8 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		}
 
 		// Rotary Position Embedding (RoPE)
-		applyRoPE(q, pos, qHeads, headDim, cfg.RopeTheta)
-		applyRoPE(k, pos, kvHeads, headDim, cfg.RopeTheta)
+		applyRoPE(q, pos, qHeads, headDim, invFreq)
+		applyRoPE(k, pos, kvHeads, headDim, invFreq)
 
 		// Store in KV cache
 		if pos < len(kv.K[layerIdx]) {
@@ -591,12 +603,13 @@ func headRMSNorm(vec []float32, heads, headDim int, weight []float32, eps float3
 	}
 }
 
-func applyRoPE(vec []float32, pos int, numHeads, headDim int, theta float32) {
+// applyRoPE rotates each of the heads of vec in place to position pos by the
+// headDim/2 inverse frequencies invFreq, from [ModelConfig.RopeInvFreq].
+func applyRoPE(vec []float32, pos int, numHeads, headDim int, invFreq []float32) {
 	for h := 0; h < numHeads; h++ {
 		headVec := vec[h*headDim : (h+1)*headDim]
 		for i := 0; i < headDim/2; i++ {
-			freq := 1.0 / math.Pow(float64(theta), float64(2*i)/float64(headDim))
-			val := float64(pos) * freq
+			val := float64(pos) * float64(invFreq[i])
 			cos := float32(math.Cos(val))
 			sin := float32(math.Sin(val))
 
