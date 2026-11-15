@@ -72,10 +72,10 @@ func TestAssertAssumeRefusals(t *testing.T) {
 		want   string
 	}{
 		{"string index", func(b []byte) { b[assert+1] = 99 }, "string index"},
-		{"predicate tag", func(b []byte) { b[assume+2] = 9 }, "attribute tag 9"},
+		{"predicate tag", func(b []byte) { b[assume+2] = 10 }, "attribute tag 10"},
 		{"divisor 3", func(b []byte) { b[assume+3] = 3 }, "power of 2"},
 		{"divisor 0", func(b []byte) { b[assume+3] = 0 }, "power of 2"},
-		{"every and along", func(b []byte) { b[assume+4] = 3 }, "every and along"},
+		{"every without along", func(b []byte) { b[assume+4] = 1 }, "written together"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -95,8 +95,17 @@ func TestUtilityEncodeRefusals(t *testing.T) {
 		m    *Module
 		want string
 	}{
-		{"predicate bounded", utilityModule(`"m"`, "bounded<0, ?>"), "only div_by"},
-		{"predicate every", utilityModule(`"m"`, "div_by<4, every 2 along 0>"), "only div_by"},
+		{"predicate unknown", utilityModule(`"m"`, "aligned<4>"), "only div_by, same_elements and bounded"},
+		{"predicate spelled loosely", utilityModule(`"m"`, "div_by<4,every 2 along 0>"), "write it as div_by<4, every 2 along 0>"},
+		{"predicate every with no along", utilityModule(`"m"`, "div_by<4, every 2>"), "want div_by<N>"},
+		{"predicate bounded with one bound", utilityModule(`"m"`, "bounded<0>"), "want bounded<LB, UB>"},
+		{"predicate bounded spelled loosely", utilityModule(`"m"`, "bounded<+1, ?>"), "write it as bounded<1, ?>"},
+		{"predicate every along 1 of rank 1", utilityModule(`"m"`, "div_by<4, every 2 along 1>"), "not a dimension"},
+		{"predicate every 5 of 4", utilityModule(`"m"`, "div_by<4, every 5 along 0>"), "every 5"},
+		{"predicate same_elements rank", utilityModule(`"m"`, "same_elements<[2, 2]>"), "2 values for a tile of rank 1"},
+		{"predicate same_elements 5 of 4", utilityModule(`"m"`, "same_elements<[5]>"), "value 5"},
+		{"predicate bounded above i32", utilityModule(`"m"`, "bounded<?, 2147483648>"), "upper bound 2147483648"},
+		{"predicate bounded inverted", utilityModule(`"m"`, "bounded<3, 2>"), "above the upper bound"},
 		{"predicate divisor 6", utilityModule(`"m"`, "div_by<6>"), "power of 2"},
 		{"message not quoted", utilityModule(`m`, "div_by<4>"), "quoted string"},
 	}
@@ -160,5 +169,53 @@ func TestPrintMemoryChain(t *testing.T) {
 		if data, err := m.EncodeBytecode(); data != nil || !errors.Is(err, ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "broken memory predecessor token") {
 			t.Errorf("%s: %x, %v", tt.name, data, err)
 		}
+	}
+}
+
+// TestAssumePredicates checks that each predicate that is written round
+// trips, and that its bytes are the ones the vendor's generated writer
+// writes: the tag, then the fields (BytecodeAttrCodeGen.cpp:960-1040).
+func TestAssumePredicates(t *testing.T) {
+	tests := []struct {
+		predicate string
+		bytes     []byte // from the tag to the end of the predicate
+	}{
+		{"div_by<4>", []byte{8, 4, 0}},
+		{"div_by<4, every 2 along 0>", []byte{8, 4, 3, 4, 0}},
+		{"div_by<1, every 4 along 0>", []byte{8, 1, 3, 8, 0}},
+		{"div_by<2, every 0 along 0>", []byte{8, 2, 3, 0, 0}},
+		{"same_elements<[2]>", []byte{9, 1, 2, 0, 0, 0, 0, 0, 0, 0}},
+		{"same_elements<[4]>", []byte{9, 1, 4, 0, 0, 0, 0, 0, 0, 0}},
+		{"bounded<0, ?>", []byte{12, 1, 0}},
+		{"bounded<?, 3>", []byte{12, 2, 6}},
+		{"bounded<-3, 3>", []byte{12, 3, 5, 6}},
+		{"bounded<?, ?>", []byte{12, 0}},
+		{"bounded<3, 3>", []byte{12, 3, 6, 6}},
+		{"bounded<-2147483648, 2147483647>", []byte{12, 3, 0xff, 0xff, 0xff, 0xff, 0xf, 0xfe, 0xff, 0xff, 0xff, 0xf}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.predicate, func(t *testing.T) {
+			data, err := utilityModule(`"m"`, tt.predicate).EncodeBytecode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			bm, err := DecodeBytecodeBytes(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := bm.Functions[0].BodyBytes
+			assume := bytes.Index(body, []byte{6})
+			if !bytes.Contains(body[assume:], tt.bytes) {
+				t.Errorf("body % x does not hold the predicate bytes % x", body[assume:], tt.bytes)
+			}
+			ops := bm.Functions[0].Operations
+			if len(ops) < 4 || ops[3].Attributes != "{predicate = "+tt.predicate+"}" {
+				t.Errorf("decoded %+v, want the predicate %s", ops, tt.predicate)
+			}
+			again, err := EncodeBytecode(bm)
+			if err != nil || !bytes.Equal(data, again) {
+				t.Errorf("bytecode does not survive a round trip: %v", err)
+			}
+		})
 	}
 }

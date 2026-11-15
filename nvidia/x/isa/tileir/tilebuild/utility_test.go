@@ -176,3 +176,30 @@ func TestUtilityRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestAssumePredicateText(t *testing.T) {
+	var b tilebuild.Builder
+	ty := tileir.NewTile([]int64{8}, tileir.Int32)
+	lo, hi := int64(-3), int64(7)
+	b.AssumeDivByEvery("%x", 4, 2, 0, ty)
+	b.AssumeSameElements("%x", []int64{4}, ty)
+	b.AssumeBounded("%x", &lo, &hi, ty)
+	b.AssumeBounded("%x", nil, &hi, ty)
+	b.AssumeBounded("%x", &lo, nil, ty)
+	want := []string{
+		"{predicate = div_by<4, every 2 along 0>}",
+		"{predicate = same_elements<[4]>}",
+		"{predicate = bounded<-3, 7>}",
+		"{predicate = bounded<?, 7>}",
+		"{predicate = bounded<-3, ?>}",
+	}
+	ops := b.Ops()
+	if len(ops) != len(want) {
+		t.Fatalf("%d operations, want %d", len(ops), len(want))
+	}
+	for i, op := range ops {
+		if op.OpCode != "cuda_tile.assume" || op.Attributes != want[i] {
+			t.Errorf("operation %d is %s %s, want assume %s", i, op.OpCode, op.Attributes, want[i])
+		}
+	}
+}

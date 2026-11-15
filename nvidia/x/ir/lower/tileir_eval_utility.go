@@ -3,6 +3,7 @@ package lower
 import (
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 
@@ -62,28 +63,117 @@ func assert(c *call) ([]*tileValue, error) {
 
 // assume interprets assume: it returns its operand, after checking the
 // predicate, which a device does not: a false one is undefined there.
-// Only div_by<N> of integers is interpreted.
+// The predicates div_by, same_elements and bounded of a tile of integers
+// are interpreted, with their groups; those of a tile of pointers are not.
 func assume(c *call) ([]*tileValue, error) {
 	if len(c.args) != 1 || c.args[0].typ == nil {
 		return nil, fmt.Errorf("assume needs one tile")
 	}
 	x := c.args[0]
 	pred := tileAttr(c.op, "predicate")
-	n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(pred, "div_by<"), ">"), 10, 63)
-	if err != nil || !strings.HasPrefix(pred, "div_by<") || n == 0 || n&(n-1) != 0 {
+	if x.i == nil {
+		return nil, fmt.Errorf("assume %s of a tile that is not of integers is not interpreted", pred)
+	}
+	shape := x.typ.Shape
+	bits := intBits(x.kind())
+	switch {
+	case strings.HasPrefix(pred, "div_by<"):
+		var n uint64
+		var every, along int64
+		rest := strings.TrimSuffix(strings.TrimPrefix(pred, "div_by<"), ">")
+		num, group, grouped := strings.Cut(rest, ",")
+		n, err := strconv.ParseUint(num, 10, 63)
+		if err == nil && grouped {
+			_, err = fmt.Sscanf(strings.TrimPrefix(group, " "), "every %d along %d", &every, &along)
+			if err == nil && (every < 1 || along < 0 || along >= int64(len(shape))) {
+				err = fmt.Errorf("every %d along %d does not fit a tile of rank %d", every, along, len(shape))
+			}
+		}
+		if err != nil || n == 0 || n&(n-1) != 0 {
+			return nil, fmt.Errorf("assume: predicate %q is not interpreted", pred)
+		}
+		for i, v := range x.i {
+			k := int64(0)
+			if grouped {
+				k = tileIndex(shape, i)[along] % every
+			}
+			if k == 0 {
+				// A multiple of a power of two has its low bits clear in
+				// the two's complement encoding of a signed or an
+				// unsigned reading.
+				if uint64(v)&(n-1) != 0 {
+					return nil, fmt.Errorf("assumption %s is false: element %v is %d", pred, tileIndex(shape, i), v)
+				}
+				continue
+			}
+			// The element before this one along the dimension is
+			// stride elements back. The elements of a group increase
+			// by one, as signed integers that do not wrap.
+			prev := wrap(x.i[i-stride(shape, int(along))], bits)
+			if v = wrap(v, bits); v != prev+1 || prev == math.MaxInt64 {
+				return nil, fmt.Errorf("assumption %s is false: element %v is %d, not one more than the %d before it", pred, tileIndex(shape, i), v, prev)
+			}
+		}
+	case strings.HasPrefix(pred, "same_elements<["):
+		var groups []int64
+		list := strings.TrimSuffix(strings.TrimPrefix(pred, "same_elements<["), "]>")
+		for _, f := range strings.Split(list, ", ") {
+			g, err := strconv.ParseInt(f, 10, 64)
+			if err != nil || g < 0 {
+				return nil, fmt.Errorf("assume: predicate %q is not interpreted", pred)
+			}
+			groups = append(groups, g)
+		}
+		if len(groups) != len(shape) {
+			return nil, fmt.Errorf("assume: predicate %q does not fit a tile of rank %d", pred, len(shape))
+		}
+		for i, v := range x.i {
+			idx := tileIndex(shape, i)
+			first := 0
+			for d, g := range groups {
+				if g > 1 {
+					idx[d] -= idx[d] % g
+				}
+				first += int(idx[d]) * stride(shape, d)
+			}
+			if v != x.i[first] {
+				return nil, fmt.Errorf("assumption %s is false: element %v is %d, and the first of its group, %v, is %d", pred, tileIndex(shape, i), v, tileIndex(shape, first), x.i[first])
+			}
+		}
+	case strings.HasPrefix(pred, "bounded<"):
+		lb, ub, ok := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(pred, "bounded<"), ">"), ",")
+		ub = strings.TrimPrefix(ub, " ")
+		lo, hi := int64(math.MinInt64), int64(math.MaxInt64)
+		var err1, err2 error
+		if lb != "?" {
+			lo, err1 = strconv.ParseInt(lb, 10, 64)
+		}
+		if ub != "?" {
+			hi, err2 = strconv.ParseInt(ub, 10, 64)
+		}
+		if !ok || err1 != nil || err2 != nil {
+			return nil, fmt.Errorf("assume: predicate %q is not interpreted", pred)
+		}
+		for i, v := range x.i {
+			if w := wrap(v, bits); w < lo || w > hi {
+				return nil, fmt.Errorf("assumption %s is false: element %v is %d", pred, tileIndex(shape, i), w)
+			}
+		}
+	default:
 		return nil, fmt.Errorf("assume: predicate %q is not interpreted", pred)
 	}
-	if x.i == nil {
-		return nil, fmt.Errorf("assume div_by of a tile that is not of integers is not interpreted")
-	}
-	for i, v := range x.i {
-		// A multiple of a power of two has its low bits clear in the
-		// two's complement encoding of a signed or an unsigned reading.
-		if uint64(v)&(n-1) != 0 {
-			return nil, fmt.Errorf("assumption div_by<%d> is false: element %v is %d", n, tileIndex(x.typ.Shape, i), v)
-		}
-	}
 	return []*tileValue{x}, nil
+}
+
+// stride returns the distance in elements, in row-major order, between
+// two elements of a tile of the given shape that are next to each other
+// along dimension d.
+func stride(shape []int64, d int) int {
+	n := 1
+	for _, e := range shape[d+1:] {
+		n *= int(e)
+	}
+	return n
 }
 
 // printTko interprets print_tko: the format is applied once, and each

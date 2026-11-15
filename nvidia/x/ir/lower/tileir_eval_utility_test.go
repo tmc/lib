@@ -3,6 +3,7 @@ package lower
 import (
 	"bytes"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -127,6 +128,97 @@ func TestAssumeInterpreted(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := utilityKernel(4, tt.elem, func(b *tilebuild.Builder, x, tok string) string {
 				b.AssumeDivBy(x, tt.divisor, tileir.NewTile([]int64{4}, tt.elem))
+				return tok
+			})
+			_, err := runUtility(t, m, [3]int{1, 1, 1}, tt.x)
+			switch {
+			case tt.want == "" && err != nil:
+				t.Errorf("error: %v", err)
+			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+				t.Errorf("error %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestAssumeGroupsInterpreted checks the predicates with groups and
+// bounds: each holds on a tile that satisfies it, and fails, naming the
+// element, on one element changed.
+func TestAssumeEveryDoesNotWrap(t *testing.T) {
+	m := utilityKernel(4, tileir.Int64, func(b *tilebuild.Builder, x, tok string) string {
+		b.AssumeDivByEvery(x, 2, 4, 0, tileir.NewTile([]int64{4}, tileir.Int64))
+		return tok
+	})
+	_, err := runUtility(t, m, [3]int{1, 1, 1}, []int64{math.MaxInt64 - 1, math.MaxInt64, math.MinInt64, math.MinInt64 + 1})
+	if err == nil || !strings.Contains(err.Error(), "element [2] is -9223372036854775808") {
+		t.Errorf("error %v, want the wrap at element 2", err)
+	}
+}
+
+func TestAssumeGroupsInterpreted(t *testing.T) {
+	i64 := func(v int64) *int64 { return &v }
+	tests := []struct {
+		name  string
+		elem  tileir.Type
+		x     any
+		build func(b *tilebuild.Builder, x string, ty tileir.Type) string
+		want  string
+	}{
+		{"every holds", tileir.Int32, []int32{8, 9, 10, 11, 4, 5, 6, 7}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeDivByEvery(x, 4, 4, 0, ty)
+		}, ""},
+		{"every partial last group", tileir.Int32, []int32{8, 9, 10, 11, 4, 5, 6, 7}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeDivByEvery(x, 4, 3, 0, ty)
+		}, "element [3] is 11"},
+		{"every first not divisible", tileir.Int32, []int32{8, 9, 10, 11, 5, 6, 7, 8}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeDivByEvery(x, 4, 4, 0, ty)
+		}, "element [4] is 5"},
+		{"every breaks a group", tileir.Int32, []int32{8, 9, 11, 12, 4, 5, 6, 7}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeDivByEvery(x, 4, 4, 0, ty)
+		}, "element [2] is 11, not one more than the 9"},
+		{"every does not wrap", tileir.Int8, []int8{126, 127, -128, -127}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeDivByEvery(x, 1, 4, 0, ty)
+		}, "element [2] is -128"},
+		{"every of 2 wraps in no group", tileir.Int8, []int8{126, 127, -128, -127}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeDivByEvery(x, 2, 2, 0, ty)
+		}, ""},
+		{"same holds", tileir.Int32, []int32{3, 3, 7, 7}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeSameElements(x, []int64{2}, ty)
+		}, ""},
+		{"same fails", tileir.Int32, []int32{3, 3, 7, 8}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeSameElements(x, []int64{2}, ty)
+		}, "element [3] is 8, and the first of its group, [2], is 7"},
+		{"same of 1 holds for anything", tileir.Int32, []int32{1, 2, 3, 4}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeSameElements(x, []int64{1}, ty)
+		}, ""},
+		{"same of the whole tile", tileir.Int32, []int32{5, 5, 5, 5}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeSameElements(x, []int64{4}, ty)
+		}, ""},
+		{"same of 3 leaves a short last group", tileir.Int32, []int32{5, 5, 5, 6}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeSameElements(x, []int64{3}, ty)
+		}, ""},
+		{"bounded holds", tileir.Int32, []int32{-2, 0, 5, 9}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeBounded(x, i64(-2), i64(9), ty)
+		}, ""},
+		{"bounded fails below", tileir.Int32, []int32{-3, 0, 5, 9}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeBounded(x, i64(-2), i64(9), ty)
+		}, "element [0] is -3"},
+		{"bounded fails above", tileir.Int32, []int32{-2, 0, 5, 10}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeBounded(x, i64(-2), i64(9), ty)
+		}, "element [3] is 10"},
+		{"bounded with no upper bound", tileir.Int32, []int32{0, 1 << 30, 5, 9}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeBounded(x, i64(0), nil, ty)
+		}, ""},
+		{"bounded with no lower bound", tileir.Int8, []int8{-128, 0, 5, 9}, func(b *tilebuild.Builder, x string, ty tileir.Type) string {
+			return b.AssumeBounded(x, nil, i64(9), ty)
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := int64(reflect.ValueOf(tt.x).Len())
+			ty := tileir.NewTile([]int64{n}, tt.elem)
+			m := utilityKernel(n, tt.elem, func(b *tilebuild.Builder, x, tok string) string {
+				tt.build(b, x, ty)
 				return tok
 			})
 			_, err := runUtility(t, m, [3]int{1, 1, 1}, tt.x)
