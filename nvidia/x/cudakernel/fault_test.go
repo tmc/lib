@@ -1,0 +1,77 @@
+package cudakernel_test
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudakernel"
+)
+
+func TestFaultString(t *testing.T) {
+	tests := []struct {
+		f    cudakernel.Fault
+		want string
+	}{
+		{0, "no fault"},
+		{cudakernel.FaultNonFinite, "non-finite value"},
+		{cudakernel.FaultInvalidArgument, "invalid argument"},
+		{cudakernel.FaultOutOfRange, "index out of range"},
+		{cudakernel.FaultNonFinite | cudakernel.FaultOutOfRange, "non-finite value|index out of range"},
+		{cudakernel.FaultInvalidArgument | 8, "invalid argument|0x8"},
+		{1 << 31, "0x80000000"},
+	}
+	for _, tt := range tests {
+		if got := tt.f.String(); got != tt.want {
+			t.Errorf("Fault(%#x).String() = %q, want %q", uint32(tt.f), got, tt.want)
+		}
+	}
+}
+
+func TestFaultErr(t *testing.T) {
+	if err := cudakernel.Fault(0).Err(); err != nil {
+		t.Errorf("Fault(0).Err() = %v, want nil", err)
+	}
+	err := cudakernel.FaultNonFinite.Err()
+	if err == nil || err.Error() != "device fault: non-finite value" {
+		t.Errorf("FaultNonFinite.Err() = %v", err)
+	}
+}
+
+// TestFaultSourceBits checks that the bit values FaultSource defines for
+// device code are the Go constants.
+func TestFaultSourceBits(t *testing.T) {
+	want := map[string]cudakernel.Fault{
+		"CUDAKERNEL_FAULT_NON_FINITE":       cudakernel.FaultNonFinite,
+		"CUDAKERNEL_FAULT_INVALID_ARGUMENT": cudakernel.FaultInvalidArgument,
+		"CUDAKERNEL_FAULT_OUT_OF_RANGE":     cudakernel.FaultOutOfRange,
+	}
+	defs := regexp.MustCompile(`(?m)^#define (CUDAKERNEL_FAULT_\w+) (\d+)$`).FindAllStringSubmatch(cudakernel.FaultSource, -1)
+	if len(defs) != len(want) {
+		t.Fatalf("FaultSource defines %d bits, want %d", len(defs), len(want))
+	}
+	for _, d := range defs {
+		v, err := strconv.ParseUint(d[2], 10, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, ok := want[d[1]]
+		if !ok {
+			t.Errorf("FaultSource defines unknown %s", d[1])
+			continue
+		}
+		if cudakernel.Fault(v) != w {
+			t.Errorf("%s = %d, want %d", d[1], v, w)
+		}
+	}
+}
+
+func ExampleFault() {
+	// word is the int32 a kernel built with its fault option wrote.
+	var word int32 = 1
+	if err := cudakernel.Fault(word).Err(); err != nil {
+		fmt.Println(err)
+	}
+	// Output: device fault: non-finite value
+}
