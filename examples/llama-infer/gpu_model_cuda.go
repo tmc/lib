@@ -295,6 +295,12 @@ func gpuForwardPassStep(
 	syncHost bool,
 	counter *cudalaunch.Counter,
 ) (int32, error) {
+	// StoreKV writes the K and V rows at pos with no bound on the device, so
+	// a position outside the cache would write past it. Refuse it before
+	// staging anything.
+	if pos < 0 || pos >= cfg.MaxSeqLen {
+		return 0, fmt.Errorf("decode step: position %d outside KV cache of %d positions", pos, cfg.MaxSeqLen)
+	}
 	// Every step is stream-ordered: a caller that named no stream gets the device's
 	// default one, and asks for a host-visible result with syncHost.
 	if stream == nil {
