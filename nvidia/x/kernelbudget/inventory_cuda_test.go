@@ -56,7 +56,6 @@ var cudaStackFrames = map[string]struct {
 	why   string
 }{
 	"cudaattn/indexed":                       {funcs: []string{"indexed_attention"}, frame: 512, why: "512 B stack frame, no spills; known, not fixed in this lane"},
-	"cudaattn/paged":                         {funcs: []string{"PagedRoPEStoreKV", "PackedPagedRoPEStoreKV"}, frame: 32, why: "32 B stack frame, no spills; known, not fixed in this lane"},
 	"cudablock/topk":                         {funcs: []string{"topk_fp32"}, frame: 128, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
 	"cudablock/topkbf16":                     {funcs: []string{"topk_bf16"}, frame: 128, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
 	"cudafuse/mhc-fused":                     {funcs: []string{"mhc_fused_fp32"}, frame: 64, why: "64 B stack frame, no spills; known, not fixed in this lane"},

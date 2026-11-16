@@ -453,11 +453,11 @@ func gpuForwardPassBody(
 		// its E4M3 cache; otherwise the dense cache is read and written in
 		// place.
 		if sp.paged != nil {
-			if err := sp.paged.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, sp.InvFreq, cfg.RopeTheta); err != nil {
+			if err := sp.paged.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, sp.InvFreq); err != nil {
 				return err
 			}
 		} else if sp.fp8 != nil {
-			if err := sp.fp8.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, sp.InvFreq, cfg.RopeTheta); err != nil {
+			if err := sp.fp8.attend(stream, counter, i, sp.Q, sp.K, sp.V, sp.AttnOut, 1, sp.InvFreq); err != nil {
 				return err
 			}
 		} else {

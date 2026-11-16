@@ -55,11 +55,10 @@ type GPUBatchScratchpad struct {
 // kvStep is the attention of one forward call, run once per layer in place
 // of the dense launches: it rotates q and k, stores k and v at each row's
 // position, and attends. q and out hold rows of qHeads*headDim, k and v rows
-// of kvHeads*headDim. invFreq is GPUScratchpad.InvFreq, which a step that
-// rotates with ApplyRoPE reads; ropeTheta is for cudaattn's paged store,
-// which computes unscaled frequencies itself.
+// of kvHeads*headDim. invFreq is GPUScratchpad.InvFreq, the table every
+// step rotates by.
 type kvStep interface {
-	attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32], ropeTheta float32) error
+	attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32]) error
 }
 
 // boundStep returns the step bound for the current batch, or nil for the
@@ -288,7 +287,7 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 		if step := sp.boundStep(); step != nil {
 			if err := step.attend(eng.stream, &launches, layer,
 				sp.Q.Slice(0, batch*qDim), sp.K.Slice(0, batch*kvDim), sp.V.Slice(0, batch*kvDim), sp.AttnOut.Slice(0, batch*qDim),
-				batch, eng.scratch.InvFreq, cfg.RopeTheta); err != nil {
+				batch, eng.scratch.InvFreq); err != nil {
 				return nil, stats, err
 			}
 		} else {

@@ -181,7 +181,7 @@ func (s *pagedStep) bind(stream *cuda.Stream, seqs []*pagedSequence, positions [
 
 // attend runs one layer's RoPE, KV store and attention for every bound row. q,
 // k, v and out hold rows contiguous rows each, in the scratchpad's layout.
-func (s *pagedStep) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, out cudamem.Slice[float32], rows int, _ cudamem.Slice[float32], ropeTheta float32) error {
+func (s *pagedStep) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32]) error {
 	if s == nil || s.rt == nil {
 		return errors.New("paged kv: step has no runtime")
 	}
@@ -196,7 +196,7 @@ func (s *pagedStep) attend(stream *cuda.Stream, counter *cudalaunch.Counter, lay
 		s.ran = true
 	}
 	qRoped := s.rt.qRoped.Slice(0, rows*s.rt.qHeads*s.rt.headDim)
-	if err := s.rt.StoreKV(stream, counter, layer, q, k, v, qRoped, rows, rows, ropeTheta); err != nil {
+	if err := s.rt.StoreKV(stream, counter, layer, q, k, v, qRoped, rows, rows, invFreq); err != nil {
 		return fmt.Errorf("paged kv: layer %d store: %w", layer, err)
 	}
 	if err := s.rt.Decode(stream, counter, layer, qRoped, out, rows); err != nil {

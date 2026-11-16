@@ -45,6 +45,26 @@ func TestBatchedPagedAttentionTemplate(t *testing.T) {
 	}
 }
 
+// TestPagedRoPEAngleSource checks that both paged store kernels take their
+// angles from the inverse-frequency table through RoPEAngleSource's
+// helpers, and that no frequency is derived on the device.
+// TestPagedRoPEStoreKVScaledTable checks the values on a device.
+func TestPagedRoPEAngleSource(t *testing.T) {
+	tmpl := cudaattn.BatchedPagedAttentionTemplate
+	if !strings.HasPrefix(tmpl, cudaattn.RoPEAngleSource) {
+		t.Error("BatchedPagedAttentionTemplate does not begin with RoPEAngleSource")
+	}
+	const angle = "sincos_2pi(rope_turns((float)pos, inv_freq[freq_d]), &sin_val, &cos_val);"
+	if n := strings.Count(tmpl, angle); n != 4 {
+		t.Errorf("template computes %d angles with %q, want 4 (q and k in each store kernel)", n, angle)
+	}
+	for _, bad := range []string{"powf(", "cosf(", "sinf(", "theta"} {
+		if strings.Contains(tmpl, bad) {
+			t.Errorf("template contains %q", bad)
+		}
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	cfg := cudaattn.DefaultConfig(32, 8, 128)
 	if cfg.NumQHeads != 32 || cfg.NumKVHeads != 8 || cfg.HeadDim != 128 {

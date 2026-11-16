@@ -214,8 +214,50 @@ extern "C" __global__ void CausalFlashAttentionDecodeDevicePos(
 }
 `
 
-// BatchedPagedAttentionTemplate is the embedded CUDA C++ kernel for multi-sequence paged KV-cache attention.
-const BatchedPagedAttentionTemplate = `
+// RoPEAngleSource is CUDA C++ source for the two device functions the paged
+// RoPE kernels compute their angles with. rope_turns(pos, inv_freq) returns
+// the angle pos*inv_freq in turns (1 turn = 2π), reduced to [-0.5, 0.5]
+// without first rounding the angle to float; sincos_2pi(turns, &s, &c) sets
+// the sine and cosine of that many turns. They match eg_rope_turns and
+// eg_sincos_2pi_f32 in [github.com/tmc/lib/nvidia/x/tcgen05].
+// [BatchedPagedAttentionTemplate] begins with it.
+const RoPEAngleSource = `
+// rope_turns returns pos*inv_freq/2π, the RoPE angle in turns, reduced to
+// [-0.5, 0.5]. The products keep their rounding error (1/2π and pos*f as
+// hi+lo), so the result is within about 2^-24 turns for pos below 2^24,
+// where rounding the angle to float first loses 2^-8 radians at 131072.
+// It matches eg_rope_turns in nvidia/x/tcgen05.
+__device__ __forceinline__ float rope_turns(float pos, float inv_freq) {
+    const float inv_2pi_hi = 0.159154937f;    // float(1/2π)
+    const float inv_2pi_lo = 6.42063824e-09f; // 1/2π - inv_2pi_hi
+    const float f_hi = __fmul_rn(inv_freq, inv_2pi_hi);
+    const float f_lo = fmaf(inv_freq, inv_2pi_lo, fmaf(inv_freq, inv_2pi_hi, -f_hi));
+    const float t_hi = __fmul_rn(pos, f_hi);
+    const float t_lo = fmaf(pos, f_lo, fmaf(pos, f_hi, -t_hi));
+    return __fadd_rn(t_hi - rintf(t_hi), t_lo);
+}
+
+// sincos_2pi sets *s and *c to sin and cos of turns*2π, for turns in
+// [-1, 1]. CUDA 13.5 issues PTX 9.5 sin/cos.approx.2pi.ftz.f32 (two MUFU
+// ops, 2^-20 max error); older toolkits use sincospif.
+__device__ __forceinline__ void sincos_2pi(float turns, float* s, float* c) {
+#if defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 5))
+    asm("sin.approx.2pi.ftz.f32 %0, %1;" : "=f"(*s) : "f"(turns));
+    asm("cos.approx.2pi.ftz.f32 %0, %1;" : "=f"(*c) : "f"(turns));
+#else
+    sincospif(2.0f * turns, s, c);
+#endif
+}
+`
+
+// BatchedPagedAttentionTemplate is the embedded CUDA C++ kernel for
+// multi-sequence paged KV-cache attention.
+//
+// PagedRoPEStoreKV and PackedPagedRoPEStoreKV rotate q and k by inv_freq, a
+// device table of head_dim/2 inverse frequencies: pair i (dimensions i and
+// i+head_dim/2) turns by pos*inv_freq[i]. The table carries any rope
+// scaling; the kernels apply none of their own.
+const BatchedPagedAttentionTemplate = RoPEAngleSource + `
 // status is set to 1 when device metadata names an invalid sequence length or
 // physical block. Callers must initialize it to zero and inspect it after the
 // dispatch. Invalid rows are filled with NaNs, never plausible output.
@@ -443,7 +485,7 @@ extern "C" __global__ void PagedRoPEStoreKV(
 	int head_dim,
 	int num_seqs,
 	int total_blocks,
-	float theta,
+	const float* __restrict__ inv_freq,
 	int* __restrict__ status
 ) {
 	int token = blockIdx.y;
@@ -453,7 +495,7 @@ extern "C" __global__ void PagedRoPEStoreKV(
 	int pos = positions[token];
 	int block_number = pos >= 0 && block_size > 0 ? pos / block_size : -1;
 	if (seq < 0 || seq >= num_seqs || pos < 0 || block_size <= 0 || max_blocks_per_seq <= 0 ||
-		head_dim <= 0 || (head_dim & 1) != 0 || num_q_heads <= 0 || num_kv_heads <= 0 || theta <= 0.0f ||
+		head_dim <= 0 || (head_dim & 1) != 0 || num_q_heads <= 0 || num_kv_heads <= 0 || inv_freq == nullptr ||
 		block_number >= max_blocks_per_seq) {
 		if (i == 0) atomicExch(status, 1);
 		return;
@@ -469,20 +511,22 @@ extern "C" __global__ void PagedRoPEStoreKV(
 		int d = i % head_dim;
 		int pair_d = d < half ? d + half : d - half;
 		int freq_d = d < half ? d : pair_d;
-		float angle = (float)pos / powf(theta, (2.0f * freq_d) / (float)head_dim);
+		float sin_val, cos_val;
+		sincos_2pi(rope_turns((float)pos, inv_freq[freq_d]), &sin_val, &cos_val);
 		float a = q[token * q_dim + i];
 		float b = q[token * q_dim + (i - d) + pair_d];
-		q_rope[token * q_dim + i] = d < half ? a * cosf(angle) - b * sinf(angle) : b * sinf(angle) + a * cosf(angle);
+		q_rope[token * q_dim + i] = d < half ? a * cos_val - b * sin_val : b * sin_val + a * cos_val;
 	}
 	int kv_dim = num_kv_heads * head_dim;
 	if (i < kv_dim) {
 		int d = i % head_dim;
 		int pair_d = d < half ? d + half : d - half;
 		int freq_d = d < half ? d : pair_d;
-		float angle = (float)pos / powf(theta, (2.0f * freq_d) / (float)head_dim);
+		float sin_val, cos_val;
+		sincos_2pi(rope_turns((float)pos, inv_freq[freq_d]), &sin_val, &cos_val);
 		float a = k[token * kv_dim + i];
 		float b = k[token * kv_dim + (i - d) + pair_d];
-		float rotated = d < half ? a * cosf(angle) - b * sinf(angle) : b * sinf(angle) + a * cosf(angle);
+		float rotated = d < half ? a * cos_val - b * sin_val : b * sin_val + a * cos_val;
 		int dst = ((slot * block_size + pos % block_size) * num_kv_heads * head_dim) + i;
 		k_blocks[dst] = rotated;
 		v_blocks[dst] = v[token * kv_dim + i];
@@ -512,7 +556,7 @@ extern "C" __global__ void PackedPagedRoPEStoreKV(
     int num_kv_heads,
     int head_dim,
     int total_blocks,
-    float theta,
+    const float* __restrict__ inv_freq,
     int* __restrict__ row_status
 ) {
     int token = blockIdx.y;
@@ -524,7 +568,7 @@ extern "C" __global__ void PackedPagedRoPEStoreKV(
     int block_number = pos >= 0 && block_size > 0 ? pos / block_size : -1;
     bool valid = valid_row && pos >= 0 && pos < final_seq_lens[row] && block_size > 0 &&
         max_blocks_per_seq > 0 && block_number < max_blocks_per_seq && head_dim > 0 &&
-        (head_dim & 1) == 0 && num_q_heads > 0 && num_kv_heads > 0 && theta > 0.0f &&
+        (head_dim & 1) == 0 && num_q_heads > 0 && num_kv_heads > 0 && inv_freq != nullptr &&
         token_generations[token] != 0 && token_generations[token] == row_generations[row];
     int slot = valid ? block_tables[row * max_blocks_per_seq + block_number] : -1;
     valid = valid && slot >= 0 && slot < total_blocks && row_status[row] == 0;
@@ -540,20 +584,22 @@ extern "C" __global__ void PackedPagedRoPEStoreKV(
         int d = i % head_dim;
         int pair_d = d < half ? d + half : d - half;
         int freq_d = d < half ? d : pair_d;
-        float angle = (float)pos / powf(theta, (2.0f * freq_d) / (float)head_dim);
+        float sin_val, cos_val;
+        sincos_2pi(rope_turns((float)pos, inv_freq[freq_d]), &sin_val, &cos_val);
         float a = q[token * q_dim + i];
         float b = q[token * q_dim + (i - d) + pair_d];
-        q_rope[token * q_dim + i] = d < half ? a * cosf(angle) - b * sinf(angle) : b * sinf(angle) + a * cosf(angle);
+        q_rope[token * q_dim + i] = d < half ? a * cos_val - b * sin_val : b * sin_val + a * cos_val;
     }
     int kv_dim = num_kv_heads * head_dim;
     if (i < kv_dim) {
         int d = i % head_dim;
         int pair_d = d < half ? d + half : d - half;
         int freq_d = d < half ? d : pair_d;
-        float angle = (float)pos / powf(theta, (2.0f * freq_d) / (float)head_dim);
+        float sin_val, cos_val;
+        sincos_2pi(rope_turns((float)pos, inv_freq[freq_d]), &sin_val, &cos_val);
         float a = k[token * kv_dim + i];
         float b = k[token * kv_dim + (i - d) + pair_d];
-        float rotated = d < half ? a * cosf(angle) - b * sinf(angle) : b * sinf(angle) + a * cosf(angle);
+        float rotated = d < half ? a * cos_val - b * sin_val : b * sin_val + a * cos_val;
         int dst = ((slot * block_size + pos % block_size) * num_kv_heads * head_dim) + i;
         k_blocks[dst] = rotated;
         v_blocks[dst] = v[token * kv_dim + i];

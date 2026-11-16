@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -136,8 +137,14 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 
 	// Batch: two sequences of different lengths prefilled separately, then
 	// decoded together for a few steps, exactly as the serving backend does.
+	// The paged run is fed the dense run's tokens, and every sampled token's
+	// logits are compared. The tokens themselves may differ only where the
+	// dense logits of the two are a tie within the logit tolerance: the
+	// deterministic weights make some near-duplicate LM-head rows (62 and
+	// 89 are 3.7e-8 apart after the first prompt, below the 1e-7 that the
+	// two attention kernels' reduction orders differ by).
 	prompts := [][]int32{{10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170}, {60, 70, 80}}
-	run := func(t *testing.T, eng *ModelEngine) ([]int32, []float32) {
+	run := func(t *testing.T, eng *ModelEngine, forced []int32) ([]int32, [][]float32) {
 		t.Helper()
 		sp, err := newGPUBatchScratchpad(eng.dev, eng.memory, &eng.mCfg, len(prompts))
 		if err != nil {
@@ -148,6 +155,15 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 		tokens := make([]int32, len(prompts))
 		positions := make([]int, len(prompts))
 		var out []int32
+		var logits [][]float32
+		// feed returns the token to feed after sampling sampled: the
+		// forced one at the same index, if any.
+		feed := func(sampled int32) int32 {
+			if forced != nil {
+				return forced[len(out)-1]
+			}
+			return sampled
+		}
 		for i, p := range prompts {
 			c, err := eng.NewSequenceKV(cfg)
 			if err != nil {
@@ -158,8 +174,13 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 			if err != nil {
 				t.Fatalf("prefill sequence %d: %v", i, err)
 			}
-			caches[i], tokens[i], positions[i] = c, next, len(p)
+			l, err := eng.ReadLogits()
+			if err != nil {
+				t.Fatal(err)
+			}
 			out = append(out, next)
+			logits = append(logits, l)
+			caches[i], tokens[i], positions[i] = c, feed(next), len(p)
 		}
 		for step := 0; step < 4; step++ {
 			if err := eng.bindPagedBatch(sp, caches, positions); err != nil {
@@ -169,22 +190,37 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 			if err != nil {
 				t.Fatalf("step %d: %v", step, err)
 			}
-			out = append(out, next...)
+			all := make([]float32, len(prompts)*cfg.VocabSize)
+			if err := sp.Logits.Slice(0, len(all)).CopyToHost(all); err != nil {
+				t.Fatal(err)
+			}
 			for i := range tokens {
-				tokens[i] = next[i]
+				out = append(out, next[i])
+				logits = append(logits, all[i*cfg.VocabSize:(i+1)*cfg.VocabSize])
+				tokens[i] = feed(next[i])
 				positions[i]++
 			}
 		}
-		logits := make([]float32, len(prompts)*cfg.VocabSize)
-		if err := sp.Logits.Slice(0, len(logits)).CopyToHost(logits); err != nil {
-			t.Fatal(err)
-		}
 		return out, logits
 	}
-	wantTokens, wantLogits := run(t, dense)
-	gotTokens, gotLogits := run(t, paged)
-	sameTokens(t, "batch tokens", gotTokens, wantTokens)
-	closeLogits(t, "batch logits", gotLogits, wantLogits)
+	wantTokens, wantLogits := run(t, dense, nil)
+	gotTokens, gotLogits := run(t, paged, wantTokens)
+	if len(gotTokens) != len(wantTokens) {
+		t.Fatalf("batch: %d tokens, want %d", len(gotTokens), len(wantTokens))
+	}
+	ties := 0
+	for i := range wantTokens {
+		closeLogits(t, fmt.Sprintf("batch token %d logits", i), gotLogits[i], wantLogits[i])
+		if g, w := gotTokens[i], wantTokens[i]; g != w {
+			a, b := float64(wantLogits[i][g]), float64(wantLogits[i][w])
+			if math.Abs(a-b) > 1e-3+1e-3*math.Abs(b) {
+				t.Fatalf("batch token %d is %d, want %d (dense logits %g and %g)", i, g, w, a, b)
+			}
+			ties++
+			t.Logf("batch token %d is %d, want %d: a tie, dense logits %g and %g", i, g, w, a, b)
+		}
+	}
+	t.Logf("batch: %d tokens, %d ties", len(wantTokens), ties)
 	if err := paged.paged.CheckStatus(); err != nil {
 		t.Fatalf("batch: %v", err)
 	}

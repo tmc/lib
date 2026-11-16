@@ -18,9 +18,9 @@ import (
 // deliberate act by whoever is holding the device.
 func pagedKVEnabled() bool { return os.Getenv("LLAMA_INFER_PAGED_KV") == "1" }
 
-// checkPagedKVRoPE refuses a model whose rope_scaling the paged store
-// cannot apply: PagedRoPEStoreKV derives unscaled frequencies from theta
-// (cudaattn/attn.go), not from ModelConfig.RopeInvFreq.
+// checkPagedKVRoPE refuses a model that declares rope_scaling. The paged
+// store rotates by ModelConfig.RopeInvFreq, but no test has yet compared a
+// scaled paged engine with a dense one.
 func checkPagedKVRoPE(cfg *ModelConfig) error {
 	if cfg.ropeScaled() {
 		rs := cfg.RopeScaling

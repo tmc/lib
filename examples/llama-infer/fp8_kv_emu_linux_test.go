@@ -32,7 +32,7 @@ type emuFP8Step struct {
 }
 
 func (s *emuFP8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int,
-	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32], _ float32) error {
+	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32]) error {
 	cfg := &s.eng.mCfg
 	qHeads, kvHeads, headDim := cfg.NumAttentionHeads, cfg.NumKeyValueHeads, cfg.HeadDim()
 	qDim, kvDim := qHeads*headDim, kvHeads*headDim

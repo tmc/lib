@@ -99,7 +99,9 @@ func testPagedRoPEStoreAndAttention(t *testing.T, seqs int) {
 	dseq := deviceSlice(t, dev, seqIndex)
 	dpos := deviceSlice(t, dev, positions)
 	dstatus := deviceSlice(t, dev, []int32{0})
-	for _, free := range []func() error{dq.Free, dk.Free, dv.Free, dqr.Free, dkb.Free, dvb.Free, dtable.Free, dseq.Free, dpos.Free, dstatus.Free} {
+	invFreq := defaultInvFreq(10000, headDim)
+	dfreq := deviceSlice(t, dev, invFreq)
+	for _, free := range []func() error{dq.Free, dk.Free, dv.Free, dqr.Free, dkb.Free, dvb.Free, dtable.Free, dseq.Free, dpos.Free, dstatus.Free, dfreq.Free} {
 		defer free()
 	}
 	threads := uint32(32)
@@ -111,7 +113,7 @@ func testPagedRoPEStoreAndAttention(t *testing.T, seqs int) {
 	if err := cudalaunch.Kernel(store).Grid(gridX, uint32(tokens), 1).Block(threads, 1, 1).On(stream).Launch(
 		dq, dk, dv, dqr, dkb, dvb, dtable, dseq, dpos,
 		int32(tokens), int32(maxBlocks), int32(blockSize), int32(qHeads), int32(kvHeads), int32(headDim),
-		int32(seqs), int32(totalSlots), float32(10000), dstatus,
+		int32(seqs), int32(totalSlots), dfreq, dstatus,
 	); err != nil {
 		t.Fatalf("PagedRoPEStoreKV: %v", err)
 	}
@@ -122,8 +124,8 @@ func testPagedRoPEStoreAndAttention(t *testing.T, seqs int) {
 	}
 	checkStatus(t, dev, dstatus)
 
-	wantQR := ropeAll(q, positions, qHeads, headDim, 10000)
-	wantK := ropeAll(k, positions, kvHeads, headDim, 10000)
+	wantQR := ropeAll(q, positions, qHeads, headDim, invFreq)
+	wantK := ropeAll(k, positions, kvHeads, headDim, invFreq)
 	wantKB := make([]float32, dkb.Len())
 	wantVB := make([]float32, dvb.Len())
 	for token := 0; token < tokens; token++ {
@@ -246,7 +248,19 @@ func checkDevice(t *testing.T, dev *cuda.Device, gotDevice cudamem.Slice[float32
 	}
 }
 
-func ropeAll(src []float32, positions []int32, heads, headDim int, theta float64) []float32 {
+// defaultInvFreq returns the headDim/2 unscaled inverse frequencies
+// theta^(-2i/headDim), rounded to float32.
+func defaultInvFreq(theta float64, headDim int) []float32 {
+	inv := make([]float32, headDim/2)
+	for i := range inv {
+		inv[i] = float32(math.Pow(theta, -2*float64(i)/float64(headDim)))
+	}
+	return inv
+}
+
+// ropeAll rotates each head of src by pos*invFreq[i], in float64, and
+// rounds the result to float32.
+func ropeAll(src []float32, positions []int32, heads, headDim int, invFreq []float32) []float32 {
 	dst := make([]float32, len(src))
 	half := headDim / 2
 	width := heads * headDim
@@ -254,10 +268,10 @@ func ropeAll(src []float32, positions []int32, heads, headDim int, theta float64
 		for h := 0; h < heads; h++ {
 			base := token*width + h*headDim
 			for d := 0; d < half; d++ {
-				angle := float64(pos) / math.Pow(theta, 2*float64(d)/float64(headDim))
-				a, b := src[base+d], src[base+d+half]
-				dst[base+d] = a*float32(math.Cos(angle)) - b*float32(math.Sin(angle))
-				dst[base+d+half] = a*float32(math.Sin(angle)) + b*float32(math.Cos(angle))
+				s, c := math.Sincos(float64(pos) * float64(invFreq[d]))
+				a, b := float64(src[base+d]), float64(src[base+d+half])
+				dst[base+d] = float32(a*c - b*s)
+				dst[base+d+half] = float32(a*s + b*c)
 			}
 		}
 	}

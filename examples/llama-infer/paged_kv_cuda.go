@@ -245,10 +245,14 @@ func (r *pagedKVRuntime) UploadBatch(stream *cuda.Stream, seqIndex, positions, s
 }
 
 // StoreKV applies RoPE to one layer's q and k and scatters k and v into the
-// block pool at the positions staged by UploadBatch. qRoped receives the
-// rotated queries; the kernel does not write q in place. Launches are counted
-// on counter, which may be nil.
-func (r *pagedKVRuntime) StoreKV(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, qRoped cudamem.Slice[float32], tokens, seqs int, ropeTheta float32) error {
+// block pool at the positions staged by UploadBatch. invFreq holds the
+// headDim/2 rotary inverse frequencies, GPUScratchpad.InvFreq. qRoped
+// receives the rotated queries; the kernel does not write q in place.
+// Launches are counted on counter, which may be nil.
+func (r *pagedKVRuntime) StoreKV(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, qRoped cudamem.Slice[float32], tokens, seqs int, invFreq cudamem.Slice[float32]) error {
+	if invFreq.Len() != r.headDim/2 {
+		return fmt.Errorf("paged kv: %d inverse frequencies for head dimension %d", invFreq.Len(), r.headDim)
+	}
 	kPool, vPool, err := r.layerPool(layer)
 	if err != nil {
 		return err
@@ -262,7 +266,7 @@ func (r *pagedKVRuntime) StoreKV(stream *cuda.Stream, counter *cudalaunch.Counte
 		q, k, v, qRoped, kPool, vPool, r.blockTable, r.seqIndex, r.positions,
 		int32(tokens), int32(r.cfg.MaxBlocksPerSeq), int32(r.cfg.BlockSize),
 		int32(r.qHeads), int32(r.kvHeads), int32(r.headDim),
-		int32(seqs), int32(r.cfg.TotalBlocks), ropeTheta, r.status,
+		int32(seqs), int32(r.cfg.TotalBlocks), invFreq, r.status,
 	)
 }
 

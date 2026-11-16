@@ -292,7 +292,7 @@ func (s *fp8Step) bind(caches []*cudakv.FP8Cache, positions []int) error {
 // attend runs layer for every bound row. q and out hold rows of
 // qHeads*headDim, k and v rows of kvHeads*headDim.
 func (s *fp8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int,
-	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32], _ float32) error {
+	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32]) error {
 	if rows != len(s.caches) {
 		return fmt.Errorf("fp8 kv: forward has %d rows, step bound %d", rows, len(s.caches))
 	}

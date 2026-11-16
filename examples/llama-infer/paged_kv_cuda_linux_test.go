@@ -26,6 +26,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/rope"
 )
 
 func TestPagedKVMatchesDense(t *testing.T) {
@@ -91,6 +92,12 @@ func TestPagedKVMatchesDense(t *testing.T) {
 	if err := rt.UploadBatch(stream, seqIndex, positions, seqLens, blockTable); err != nil {
 		t.Fatalf("UploadBatch: %v", err)
 	}
+	invFreq, err := rope.InvFreq(float64(ropeTheta), headDim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dfreq := pagedKVUpload(t, dev, invFreq)
+	defer dfreq.Free()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -111,7 +118,7 @@ func TestPagedKVMatchesDense(t *testing.T) {
 			defer free()
 		}
 
-		if err := rt.StoreKV(stream, nil, layer, dq, dk, dv, dqr, tokens, len(seqLens), ropeTheta); err != nil {
+		if err := rt.StoreKV(stream, nil, layer, dq, dk, dv, dqr, tokens, len(seqLens), dfreq); err != nil {
 			t.Fatalf("layer %d StoreKV: %v", layer, err)
 		}
 		if err := stream.Synchronize(ctx); err != nil {
@@ -152,7 +159,7 @@ func TestPagedKVMatchesDense(t *testing.T) {
 
 		// The reference is dense: contiguous per-sequence K and V in arrival
 		// order, with no block table at all.
-		wantK := pagedKVRoPE(k, positions, kvHeads, headDim, float64(ropeTheta))
+		wantK := pagedKVRoPE(k, positions, kvHeads, headDim, invFreq)
 		want := pagedKVDenseAttention(currentQ, wantK, v, seqLens, qHeads, kvHeads, headDim)
 		pagedKVCompare(t, fmt.Sprintf("layer %d", layer), got, want, 3e-6)
 
@@ -266,7 +273,7 @@ func pagedKVDownload(t *testing.T, dev *cuda.Device, s cudamem.Slice[float32]) [
 	return out
 }
 
-func pagedKVRoPE(src []float32, positions []int32, heads, headDim int, theta float64) []float32 {
+func pagedKVRoPE(src []float32, positions []int32, heads, headDim int, invFreq []float32) []float32 {
 	dst := make([]float32, len(src))
 	half := headDim / 2
 	width := heads * headDim
@@ -274,7 +281,7 @@ func pagedKVRoPE(src []float32, positions []int32, heads, headDim int, theta flo
 		for h := 0; h < heads; h++ {
 			base := token*width + h*headDim
 			for d := 0; d < half; d++ {
-				angle := float64(pos) / math.Pow(theta, 2*float64(d)/float64(headDim))
+				angle := float64(pos) * float64(invFreq[d])
 				a, b := src[base+d], src[base+d+half]
 				dst[base+d] = a*float32(math.Cos(angle)) - b*float32(math.Sin(angle))
 				dst[base+d+half] = a*float32(math.Sin(angle)) + b*float32(math.Cos(angle))
