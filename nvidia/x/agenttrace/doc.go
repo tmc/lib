@@ -14,6 +14,13 @@
 // the reference score.py: only requests admitted inside the window that
 // are not warm-start requests count, and the prefix hit is token-weighted.
 //
+// [Ceiling] computes the prompt-token fraction an engine with one infinite,
+// never-evicting cache could serve (h*), per agent and in total, in the
+// recorded order. [LostReuse] is 1 - h/h* for a measured hit rate h.
+//
+// [Generate] writes synthetic tasks in the same format for three shapes:
+// decode-heavy, dynamic (sub-agents and compaction) and prefill-heavy.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch
 // releases.
