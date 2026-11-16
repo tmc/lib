@@ -78,6 +78,22 @@ type PodSpec struct {
 	Tier4ScaleOutGBps float64
 	TensorTFLOPS      float64
 	FP4DensePFLOPS    float64 // per-GPU dense FP4 peak
+
+	// Conflicts maps a field whose sources disagree to the disagreement,
+	// as "... priced at [vr] 3000; [rubinarch] (2026-07-21) states 3600".
+	// A result priced from that field repeats it.
+	Conflicts map[string]string
+}
+
+// conflicts returns spec's conflicts for fields, in order.
+func (spec PodSpec) conflicts(fields ...string) []string {
+	var out []string
+	for _, f := range fields {
+		if c := spec.Conflicts[f]; c != "" {
+			out = append(out, f+": "+c)
+		}
+	}
+	return out
 }
 
 // LookupPodSpec returns the 4-tier hardware specification for gen ("GB200",
@@ -136,6 +152,11 @@ func LookupPodSpec(gen string) (PodSpec, error) {
 			Tier4ScaleOutGBps: VeraRubinScaleOutGBps,
 			TensorTFLOPS:      VeraRubinTensorTFLOPS,
 			FP4DensePFLOPS:    VeraRubinFP4DensePFLOPS,
+			Conflicts: map[string]string{
+				"Tier1HBMGBps":      devicetable.Conflict("Rubin", "MemoryGBps"),
+				"Tier2NVLinkGBps":   devicetable.Conflict("Rubin", "NVLinkGBps"),
+				"Tier4ScaleOutGBps": veraRubinScaleOutConflict(),
+			},
 		}, nil
 	default:
 		return PodSpec{}, fmt.Errorf("nvl72: unsupported pod generation %q (want %q, %q or %q)", gen, GenGB200, GenGB300, GenVeraRubinNVL72)
@@ -160,6 +181,10 @@ func datasheetGBps(product string) (memory, nvlink float64, err error) {
 // Overlap (TBO) across numRacks * 72 GPUs (e.g., 2 racks = 144 GPUs, 4 racks =
 // 288 GPUs, 8 racks = 576 GPUs).
 type PodEPEstimate struct {
+	// Conflicts lists the bandwidths this estimate used whose sources
+	// disagree (see [PodSpec.Conflicts]).
+	Conflicts []string
+
 	Generation    string
 	NumRacks      int
 	TotalGPUs     int
@@ -340,7 +365,12 @@ func EstimateMultiRackPodEP(gen string, numRacks, tokensPerGPU, hiddenSize, topK
 		speedup = seqTwoBatchNs / tboTwoBatchNs
 	}
 
+	conflicts := spec.conflicts("Tier1HBMGBps", "Tier2NVLinkGBps")
+	if numRacks > 1 {
+		conflicts = append(conflicts, spec.conflicts("Tier4ScaleOutGBps")...)
+	}
 	return PodEPEstimate{
+		Conflicts:                          conflicts,
 		Generation:                         spec.Generation,
 		NumRacks:                           numRacks,
 		TotalGPUs:                          totalGPUs,

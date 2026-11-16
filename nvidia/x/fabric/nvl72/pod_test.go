@@ -2,6 +2,7 @@ package nvl72
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -302,6 +303,38 @@ func TestEstimateMultiRackPodEPVeraRubin(t *testing.T) {
 	} {
 		if got := c.vr / c.gb; got < c.ratio*(1-1e-9) || got > c.ratio*(1+1e-9) {
 			t.Errorf("%s: Vera Rubin / GB300 = %v, want %v", c.name, got, c.ratio)
+		}
+	}
+}
+
+// TestPodConflicts checks that the Vera Rubin figures the sources disagree
+// on (HBM4, NVLink 6, scale-out) reach the spec and every estimate priced
+// from them, and that GB300 reports none.
+func TestPodConflicts(t *testing.T) {
+	spec, err := LookupPodSpec(GenVeraRubinNVL72)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"Tier1HBMGBps", "Tier2NVLinkGBps", "Tier4ScaleOutGBps"} {
+		if !strings.Contains(spec.Conflicts[f], "priced at [vr]") {
+			t.Errorf("Conflicts[%s] = %q", f, spec.Conflicts[f])
+		}
+	}
+	for _, tc := range []struct {
+		gen   string
+		racks int
+		want  int
+	}{
+		{GenVeraRubinNVL72, 1, 2},
+		{GenVeraRubinNVL72, 2, 3},
+		{GenGB300, 2, 0},
+	} {
+		est, err := EstimateMultiRackPodEP(tc.gen, tc.racks, 64, 4096, 8, 288)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(est.Conflicts) != tc.want {
+			t.Errorf("%s, %d racks: Conflicts = %q, want %d", tc.gen, tc.racks, est.Conflicts, tc.want)
 		}
 	}
 }

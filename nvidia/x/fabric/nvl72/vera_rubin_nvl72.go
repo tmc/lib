@@ -4,19 +4,24 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // The Vera Rubin NVL72's rack figures. Sources, accessed 2026-11-16:
 //
 //	[vr]        www.nvidia.com/en-us/data-center/vera-rubin-nvl72/, the
-//	            "NVIDIA Vera Rubin NVL72 Specs" table
-//	[rubinarch] developer.nvidia.com/blog/inside-nvidia-rubin-gpu-architecture-powering-the-era-of-agentic-ai/
-//	[rubinplat] developer.nvidia.com/blog/inside-the-nvidia-rubin-platform-six-new-chips-one-ai-supercomputer/
+//	            "NVIDIA Vera Rubin NVL72 Specs" table, undated
+//	[rubinarch] developer.nvidia.com/blog/inside-nvidia-rubin-gpu-architecture-powering-the-era-of-agentic-ai/,
+//	            published 2026-07-21
+//	[rubinplat] developer.nvidia.com/blog/inside-the-nvidia-rubin-platform-six-new-chips-one-ai-supercomputer/,
+//	            published 2026-01-05, updated 2026-03-16
 //
 // The per-GPU memory and NVLink bandwidths are cudadevicetable's Rubin
 // product, which cites [vr]; [LookupPodSpec] reads them from there. Where
-// [vr] and the blogs disagree, [vr] is used and the comment quotes the
-// blog. Each figure says what would measure it on hardware.
+// [vr] and the blogs disagree, [vr] is used, the comment quotes the
+// blog, and [PodSpec.Conflicts] carries the disagreement into every
+// result priced from it. Each figure says what would measure it on hardware.
 //
 // No source states Rubin Ultra NVL576's figures. "NVIDIA Vera Rubin POD"
 // (NVIDIA Technical Blog) says only that it "will combine eight separate
@@ -49,7 +54,8 @@ const (
 	// one direction, in GB/s. Derived: [vr] NVIDIA Rubin GPU: "Networking
 	// Bandwidth⁴ ... 0.45 TB/s", note 4 "Bi-directional bandwidth", so 450 /
 	// 2 each way. [rubinplat] says instead "1.6Tb/s of network bandwidth per
-	// Rubin GPU" (200 GB/s). Measure: ib_write_bw from one GPU's NICs, or
+	// Rubin GPU", direction not stated (200 GB/s if each way); see
+	// veraRubinScaleOut. Measure: ib_write_bw from one GPU's NICs, or
 	// NCCL all-reduce bus bandwidth across two racks, nccl-tests.
 	VeraRubinScaleOutGBps = 225.0
 	// VeraRubinScaleOutGbps is VeraRubinScaleOutGBps in Gb/s (derived: 225
@@ -67,6 +73,22 @@ const (
 	// specification"). Measure: a large dense NVFP4 block-scaled GEMM.
 	VeraRubinFP4DensePFLOPS = 35.0
 )
+
+// veraRubinScaleOut lists the sources' scale-out figures per GPU, each
+// way in GB/s. [rubinplat] does not say which direction its 1.6 Tb/s is;
+// read as each way it is 200 GB/s, 0.4 TB/s both ways, against [vr]'s
+// 0.45 TB/s both ways.
+var veraRubinScaleOut = []devicetable.Statement{
+	{Source: "[vr]", Published: "undated", Fetched: "2026-11-16", Figure: VeraRubinScaleOutGBps,
+		Quote: `NVIDIA Rubin GPU: "Networking Bandwidth⁴ ... 0.45 TB/s", note 4 "Bi-directional bandwidth"; 450 / 2 each way`},
+	{Source: "[rubinplat]", Published: "2026-01-05", Fetched: "2026-11-16", Figure: 200,
+		Quote: `"1.6Tb/s of network bandwidth per Rubin GPU", direction not stated; 1600 / 8 = 200 if each way`},
+}
+
+func veraRubinScaleOutConflict() string {
+	s := veraRubinScaleOut
+	return fmt.Sprintf("Rubin scale-out priced at %s %v; %s (%s) states %v", s[0].Source, s[0].Figure, s[1].Source, s[1].Published, s[1].Figure)
+}
 
 // RubinTargetArch is the target the Rubin collective kernel builds for:
 // nvcc 13.4 lists compute_107, and sm_107f is its family target.

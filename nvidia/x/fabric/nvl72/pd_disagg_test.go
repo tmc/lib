@@ -359,6 +359,9 @@ func TestPlanPDDisaggregationVeraRubin(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%d racks: %v", tc.racks, err)
 		}
+		if len(plan.Conflicts) != 2 {
+			t.Errorf("%d racks: Conflicts = %q, want the HBM4 and transport conflicts", tc.racks, plan.Conflicts)
+		}
 		if plan.TransferTransport != tc.transport {
 			t.Errorf("%d racks: transport %q, want %q", tc.racks, plan.TransferTransport, tc.transport)
 		}

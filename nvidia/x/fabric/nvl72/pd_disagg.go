@@ -475,6 +475,10 @@ type PDSLA struct {
 // PDDisaggPlan reports the selected prefill/decode rack and GPU split, KV/MLA
 // transfer footprint, latency breakdown, and cluster token throughput.
 type PDDisaggPlan struct {
+	// Conflicts lists the bandwidths this plan used whose sources
+	// disagree (see [PodSpec.Conflicts]).
+	Conflicts []string
+
 	Generation           string
 	TotalRacks           int
 	PrefillRacks         int
@@ -576,7 +580,9 @@ func PlanPDDisaggregationRates(gen string, totalRacks int, sla PDSLA, model PDMo
 		transport = TransportNVLink6IntraRack
 	}
 	transportBWGBps := spec.Tier2NVLinkGBps
+	conflicts := spec.conflicts("Tier1HBMGBps", "Tier2NVLinkGBps")
 	if totalRacks > 1 {
+		conflicts = spec.conflicts("Tier1HBMGBps", "Tier4ScaleOutGBps")
 		if spec.Tier4ScaleOutGBps <= 0 {
 			return PDDisaggPlan{}, fmt.Errorf("nvl72: %s: no recorded scale-out bandwidth for %d racks", spec.Generation, totalRacks)
 		}
@@ -723,6 +729,7 @@ func PlanPDDisaggregationRates(gen string, totalRacks int, sla PDSLA, model PDMo
 
 		meetsSLA := estimatedTTFTMs <= sla.MaxTTFTMs && estimatedTPOTMs <= sla.MaxTPOTMs
 		plan := PDDisaggPlan{
+			Conflicts:            conflicts,
 			Generation:           genLower,
 			TotalRacks:           totalRacks,
 			PrefillRacks:         c.prefillRacks,
