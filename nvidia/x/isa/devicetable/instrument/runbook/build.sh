@@ -23,12 +23,14 @@ commit=$(git rev-parse --short=12 HEAD)
 if [ -n "$(git status --porcelain -- .)" ]; then
 	commit="$commit+dirty"
 fi
-export GOOS=${GOOS:-linux} GOARCH=${GOARCH:-arm64} CGO_ENABLED=0
+export GOOS="${GOOS:-linux}" GOARCH="${GOARCH:-arm64}" CGO_ENABLED=0
 go build -C x/cmd -o "$dir/bin/cudabin" ./cudabin
 go build -C x/cmd -o "$dir/bin/nvtelemetry" ./nvtelemetry
+go build -C x/cmd -o "$dir/bin/hostmembw" ./hostmembw
 go test -c -o "$dir/bin/gemmrate.test" ./x/obs/diag/gemmrate
 go test -c -o "$dir/bin/icacheprobe.test" ./x/obs/diag/icacheprobe
 go test -c -o "$dir/bin/launchprobe.test" ./x/obs/diag/launchprobe
+go test -c -o "$dir/bin/peerprobe.test" ./x/obs/diag/peerprobe
 echo "$commit" >"$dir/bin/COMMIT"
 cp "$here/measure-node.sh" "$here/README.md" "$dir/"
 echo "build.sh: $dir for $GOOS/$GOARCH at $commit"

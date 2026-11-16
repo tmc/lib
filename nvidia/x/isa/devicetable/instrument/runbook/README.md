@@ -30,7 +30,9 @@ Copy `../measure-bundle` to the node.
 host name. `STEPS` selects steps (default: all, in the order below).
 `NCCL_RACK_CMD` runs the site's nccl-tests `all_reduce_perf` over the
 whole NVLink domain, for example through the site's MPI or Slurm
-launcher; without it that step is skipped.
+launcher; without it that step is skipped. `NCCL_RACK_LAT_CMD` does the
+same at small sizes, for example `all_reduce_perf -b 8 -e 8K -f 2`, for
+`collective_latency`.
 
 Each step prints `PASS`, `SKIP reason` or `FAIL reason`, and writes the
 same line to `steps.txt`. A skipped step measured nothing; count it as
@@ -41,12 +43,35 @@ missing, not as passed. The exit status is 1 if any step failed.
 | `facts` | `cudabin devicetable -measure`, bound to the GPU's NUMA node | `facts-gpuN.json` | SMs, shared memory, threads, blocks, L2, cluster sizes, memory size, stream read, local host-to-device copy, peer copy to the next GPU |
 | `remote` | the same, memory bound to another NUMA node | `remote/facts-gpuN.json` | host-to-device copy from the remote node |
 | `host_memory` | `/sys/devices/system/node` | `host-memory.txt` | Grace memory and cores per NUMA node |
+| `host_stream` | `numactl --cpunodebind=N --membind=N hostmembw -node N`, each NUMA node with CPUs | `host-stream-nodeN.json` | achieved CPU memory read and copy rates per node, threads pinned to the node's CPUs |
+| `host_flops` | numpy float32 4096^3 matrix product (needs `python3` with numpy) | `host-flops.txt` | achieved Grace BLAS rate, and the BLAS numpy is built with |
 | `nic_rate` | `/sys/class/infiniband` | `nic-rate.txt` | scale-out NIC port rates |
 | `doctor` | `nvtelemetry doctor nvl72 -compile=false` | `doctor-facts.json`, `doctor.json` | NVLink link versions and states, fabric clique, IMEX domain, NCCL all-reduce and all-to-all bus bandwidth within the tray |
 | `gemm` | `gemmrate.test -test.run TestGEMMRate` | `gemmrate.jsonl` | achieved BF16 and FP8 GEMM rates on GPU 0 |
 | `launch_fetch` | `icacheprobe.test -test.run TestLaunchFetch` | `launch-fetch.log` | cold-code launch costs |
 | `launch_gap` | `launchprobe.test -test.run TestN9Device` | `launch-gap/` | kernel boundary gaps |
+| `peer_hop` | `peerprobe.test -test.run TestPeerHop` | `peer-hop.jsonl`, `peer-hop.log` | GPU-to-GPU round trip through peer-mapped memory, for every pair of GPUs |
 | `nccl_rack` | `$NCCL_RACK_CMD` | `nccl-rack.txt` | rack-wide all-reduce bus bandwidth |
+| `collective_latency` | `$NCCL_RACK_LAT_CMD` | `nccl-rack-latency.txt` | rack-wide small all-reduce times |
+
+Notes on what some steps measure:
+
+- `host_stream` leaves out NUMA nodes with no CPUs, such as GPU memory
+  exposed as a node, and says which in `steps.txt`. A rate counts the
+  buffer's bytes once per pass; the copy counts the half read and the
+  half written, not the write-allocate reads a CPU may add.
+- `host_flops` is the rate numpy's BLAS achieves on one product, with the
+  threads BLAS chooses and no NUMA binding. It is not the CPUs' peak.
+  It is skipped without numpy.
+- `peer_hop` times round trips; its `OneWayNs` is half the median round
+  trip, an estimate of one hop, not a measurement of one. The run fails
+  if a received value is not its round's number or either side stops
+  waiting.
+- The intra-tray fixed cost of a collective is already in the `doctor`
+  step: in `doctor-facts.json`, the `nccl` entry with `op` `all_reduce`
+  and the smallest `bytes` (1 KiB, the sweep's first size) has the
+  `time_ns` of an all-reduce of almost nothing over the tray's GPUs.
+  `collective_latency` measures the same across the NVLink domain.
 
 ## 3. Using the results
 

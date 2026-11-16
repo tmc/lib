@@ -12,6 +12,10 @@
 #   STEPS          steps to run, space-separated (default: all, in order)
 #   NCCL_RACK_CMD  command that runs nccl-tests all_reduce_perf over the
 #                  whole NVLink domain, for nccl_rack (default: skip it)
+#   NCCL_RACK_LAT_CMD
+#                  command that runs nccl-tests all_reduce_perf at small
+#                  sizes (-b 8 -e 8K) over the whole NVLink domain, for
+#                  collective_latency (default: skip it)
 #   RUNS           timed runs per measurement (default 20)
 #
 # Every step writes its output and a line in OUTDIR/steps.txt: the step,
@@ -25,7 +29,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 bin=${BIN:-$here/bin}
 label=${LABEL:-}
 runs=${RUNS:-20}
-steps=${STEPS:-"facts remote host_memory nic_rate doctor gemm launch_fetch launch_gap nccl_rack"}
+steps=${STEPS:-"facts remote host_memory host_stream host_flops nic_rate doctor gemm launch_fetch launch_gap peer_hop nccl_rack collective_latency"}
 
 if [ -e "$out" ]; then
 	echo "measure-node.sh: $out exists; give a new directory" >&2
@@ -123,6 +127,69 @@ host_memory() {
 	[ -s "$f" ] && record host_memory PASS || record host_memory SKIP "no /sys/devices/system/node"
 }
 
+# host_stream times the CPU memory read and copy rates of each NUMA node
+# with CPUs, its threads and memory bound to that node. A node without
+# CPUs, such as a GPU's memory exposed as a node, is left out.
+host_stream() {
+	command -v numactl >/dev/null || { record host_stream SKIP "no numactl"; return; }
+	nn=0
+	cpuless=""
+	for d in /sys/devices/system/node/node[0-9]*; do
+		[ -d "$d" ] || continue
+		node=${d##*/node}
+		if [ -z "$(tr -d ' \n' <"$d/cpulist")" ]; then
+			cpuless="$cpuless $node"
+			continue
+		fi
+		f="$out/host-stream-node$node.json"
+		numactl --cpunodebind="$node" --membind="$node" "$bin/hostmembw" -node "$node" >"$f" 2>"$f.log" ||
+			{ record host_stream FAIL "node $node: see host-stream-node$node.json.log"; return; }
+		nn=$((nn + 1))
+	done
+	[ "$nn" -gt 0 ] || { record host_stream SKIP "no NUMA node with CPUs"; return; }
+	record host_stream PASS "$nn nodes${cpuless:+; no CPUs on node$cpuless}"
+}
+
+# host_flops times a float32 4096^3 matrix product in numpy, ten times
+# after one warmup, checks one row of it against a float64 product, and
+# records the median rate and the BLAS numpy reports. It is the rate that
+# BLAS achieves, not the CPUs' peak.
+host_flops() {
+	python3 -c 'import numpy' >/dev/null 2>&1 || { record host_flops SKIP "no numpy"; return; }
+	python3 - >"$out/host-flops.txt" 2>&1 <<'EOF'
+import os, statistics, sys, time
+import numpy as np
+
+n, runs = 4096, 10
+rng = np.random.default_rng(1)
+a = rng.standard_normal((n, n), dtype=np.float32)
+b = rng.standard_normal((n, n), dtype=np.float32)
+c = a @ b
+ref = a[0].astype(np.float64) @ b.astype(np.float64)
+err = float(np.max(np.abs(c[0] - ref)) / np.max(np.abs(ref)))
+if not err < 1e-4:
+    print(f"row 0 of the product is off by {err:g} relative to float64; no rate")
+    sys.exit(1)
+times = []
+for _ in range(runs):
+    t0 = time.perf_counter()
+    a @ b
+    times.append(time.perf_counter() - t0)
+tf = [2 * n**3 / t / 1e12 for t in times]
+print(f"method: numpy float32 a @ b, {n}x{n}x{n}, 1 warmup + {runs} timed, wall clock (time.perf_counter); TFLOPS = 2n^3/t/1e12; row 0 checked against float64 (max rel err {err:.2g})")
+print(f"numpy {np.__version__}, python {sys.version.split()[0]}, os.cpu_count {os.cpu_count()}")
+for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    print(f"{k}={os.environ.get(k, '')}")
+print(f"median {statistics.median(tf):.3f} min {min(tf):.3f} max {max(tf):.3f} TFLOPS")
+print("runs " + " ".join(f"{x:.3f}" for x in tf))
+print("show_config:")
+sys.stdout.flush()
+np.show_config()
+EOF
+	rc=$?
+	[ "$rc" -eq 0 ] && record host_flops PASS || record host_flops FAIL "exit $rc; see host-flops.txt"
+}
+
 # nic_rate records each InfiniBand port's state and link rate.
 nic_rate() {
 	f="$out/nic-rate.txt"
@@ -185,10 +252,34 @@ launch_gap() {
 	fi
 }
 
+# peer_hop times the round trip between one thread on each of every pair
+# of GPUs through peer-mapped memory.
+peer_hop() {
+	"$bin/peerprobe.test" -test.run TestPeerHop -test.v -peerprobe.out="$out/peer-hop.jsonl" >"$out/peer-hop.log" 2>&1
+	rc=$?
+	if grep -q -- '--- SKIP' "$out/peer-hop.log"; then
+		record peer_hop SKIP "test skipped; see peer-hop.log"
+	elif [ "$rc" -eq 0 ]; then
+		record peer_hop PASS
+	else
+		record peer_hop FAIL "exit $rc"
+	fi
+}
+
 # nccl_rack runs the site's all-reduce over the whole NVLink domain.
 nccl_rack() {
 	[ -n "${NCCL_RACK_CMD:-}" ] || { record nccl_rack SKIP "NCCL_RACK_CMD unset"; return; }
 	sh -c "$NCCL_RACK_CMD" >"$out/nccl-rack.txt" 2>&1 && record nccl_rack PASS || record nccl_rack FAIL "exit $?"
+}
+
+# collective_latency runs the site's small-size all-reduce over the whole
+# NVLink domain. Within a tray, the doctor step's smallest all_reduce
+# (1 KiB) time_ns in doctor-facts.json is the fixed cost.
+collective_latency() {
+	[ -n "${NCCL_RACK_LAT_CMD:-}" ] || { record collective_latency SKIP "NCCL_RACK_LAT_CMD unset"; return; }
+	sh -c "$NCCL_RACK_LAT_CMD" >"$out/nccl-rack-latency.txt" 2>&1
+	rc=$?
+	[ "$rc" -eq 0 ] && record collective_latency PASS || record collective_latency FAIL "exit $rc"
 }
 
 {
@@ -200,7 +291,7 @@ nccl_rack() {
 
 for s in $steps; do
 	case $s in
-	facts | remote | host_memory | nic_rate | doctor | gemm | launch_fetch | launch_gap | nccl_rack) $s ;;
+	facts | remote | host_memory | host_stream | host_flops | nic_rate | doctor | gemm | launch_fetch | launch_gap | peer_hop | nccl_rack | collective_latency) $s ;;
 	*) record "$s" FAIL "unknown step" ;;
 	esac
 done
