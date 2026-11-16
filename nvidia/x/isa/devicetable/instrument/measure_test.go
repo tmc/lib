@@ -74,15 +74,9 @@ var notHardware = map[string]string{
 // removes its value here; a new value without one must be added here,
 // knowingly.
 var wantMissing = []string{
-	"nvl72.C2CHybridConfig.ArmTFLOPS",
-	"nvl72.C2CHybridConfig.DoorbellLatencyNs",
-	"nvl72.C2CHybridConfig.LPDDR5XBandwidthGB",
-	"nvl72.NVLinkFabric.CollectiveUs",
 	"nvl72.NVLinkFabric.HBMEfficiency",
-	"nvl72.NVLinkFabric.HopUs",
 	"nvl72.PodSpec.FP4DensePFLOPS",
 	"nvl72.VeraRubinFP4DensePFLOPS",
-	"tcgen05.GB300Spec.AttentionSFUMultiplier",
 	"tcgen05.GB300Spec.DenseFP4TFLOPS",
 }
 

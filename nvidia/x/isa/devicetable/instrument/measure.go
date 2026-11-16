@@ -169,8 +169,16 @@ func missing(value string, scope Scope, kind Kind, reason string) Measure {
 	return Measure{Value: value, Scope: scope, Kind: kind, Missing: true, Reason: reason}
 }
 
+// sfu returns the Measure of a cited SFU ratio between two devices.
+func sfu(value, figure string) Measure {
+	return Measure{
+		Value: value, Scope: OneGPU, Kind: Achieved,
+		Package: "x/obs/diag/sfuprobe", Symbol: "TestSFUThroughput", Run: "go test -count=1 -v -run TestSFUThroughput ./x/obs/diag/sfuprobe/ -sfuprobe.out=FILE",
+		Reads: "MUFU.EX2, MUFU.TANH and MUFU.RCP lanes per SM per clock against FFMA, with the timed loop's SASS checked to hold the opcode; " + figure + ", so it is the quotient of two devices' runs, one side per run",
+	}
+}
+
 const (
-	sfuReason = "needs a MUFU ex2/tanh throughput kernel run on a B200 and a GB300; the figure is a ratio of the two, so one GPU of either cannot give it"
 	nicReason = "the runbook's nic_rate step reads the port's link rate; an achieved rate needs two nodes and a perftest-style RDMA write test, which nothing here runs"
 )
 
@@ -240,7 +248,7 @@ var all = []Measure{
 	streamRead("tcgen05.GB300Spec.HBMBandwidthGBps", "the figure is the 8 TB/s interface peak"),
 	missing("tcgen05.GB300Spec.DenseFP4TFLOPS", OneGPU, Achieved, "needs an NVFP4 block-scaled GEMM rate; gemmrate measures BF16 and FP8 only, and x/tcgen05's NVFP4 kernels have no timing harness"),
 	gemm("tcgen05.GB300Spec.DenseFP8TFLOPS", "FP8", "the figure is the dense datasheet peak"),
-	missing("tcgen05.GB300Spec.AttentionSFUMultiplier", TwoGPUs, Achieved, sfuReason),
+	sfu("tcgen05.GB300Spec.AttentionSFUMultiplier", "the figure is the GB300's MUFU.EX2 rate over the B200's"),
 	{
 		Value: "tcgen05.GB300Spec.ScaleOutBandwidthGBps", Scope: Rack, Kind: Reading,
 		Package: runbookDir, Symbol: "measure-node.sh:nic_rate", Run: runRunbook,
@@ -308,7 +316,11 @@ var all = []Measure{
 
 	// nvl72.NVLinkFabric
 	nccl("nvl72.NVLinkFabric.LinkGBps", "the figure is NVL72NVLink5GBps"),
-	missing("nvl72.NVLinkFabric.HopUs", Rack, Timed, "needs a peer-write-and-flag round trip between two GPUs timed on %globaltimer; x/obs/diag/syncprobe's hand-off probe does this within one GPU only"),
+	{
+		Value: "nvl72.NVLinkFabric.HopUs", Scope: TwoGPUs, Kind: Timed,
+		Package: "x/obs/diag/peerprobe", Symbol: "TestPeerHop", Run: runRunbook + ", step peer_hop",
+		Reads: "the median round trip of a flag written into a peer GPU's memory and answered, device ns from %globaltimer on the first GPU, with every received value checked; the one-way figure is half of it, an estimate; on a rack the GPUs of one tray are one NVLink hop apart",
+	},
 	streamRead("nvl72.NVLinkFabric.HBMGBps", "the figure is the datasheet peak (273 GB/s for the GB10)"),
 	missing("nvl72.NVLinkFabric.HBMEfficiency", OneGPU, Achieved, "a ratio fitted to a decode step; it would be a decode GEMV's achieved rate over the stream read, and no instrument here times a decode GEMV alone"),
 	gemm("nvl72.NVLinkFabric.TensorTFLOPS", "BF16", "the figure is the dense datasheet peak (100 TF for the GB10)"),
@@ -317,7 +329,11 @@ var all = []Measure{
 		Package: "x/obs/diag/launchprobe", Symbol: "TestN9Device", Run: "go test -count=1 -v -run TestN9Device ./x/obs/diag/launchprobe/ -launchprobe.out=DIR",
 		Reads: "the gap at a boundary of a chain of kernels replayed from one CUDA graph, device ns from %globaltimer",
 	},
-	missing("nvl72.NVLinkFabric.CollectiveUs", Rack, Timed, "needs the launch cost of a separate all-reduce kernel against one fused into a GEMM epilogue; nvl72doctor's NCCL sweep times whole collectives, not their fixed cost"),
+	{
+		Value: "nvl72.NVLinkFabric.CollectiveUs", Scope: Rack, Kind: Timed,
+		Package: runbookDir, Symbol: "measure-node.sh:collective_latency", Run: runRunbook,
+		Reads: "the time of the smallest all-reduce over the NVLink domain (8 bytes to 8 KiB), which is the collective's fixed cost and nothing more; the figure models the saving of fusing the collective into a GEMM epilogue, which this bounds from above, not equals",
+	},
 
 	// nvl72.C2CHybridConfig
 	{
@@ -325,10 +341,22 @@ var all = []Measure{
 		Package: runbookDir, Symbol: "measure-node.sh:host_memory", Run: runRunbook,
 		Reads: "the CPUs of each NUMA node in /sys/devices/system/node",
 	},
-	missing("nvl72.C2CHybridConfig.LPDDR5XBandwidthGB", OneGPU, Achieved, "needs a CPU streaming-read benchmark over every core of one Grace; nothing here times host memory"),
+	{
+		Value: "nvl72.C2CHybridConfig.LPDDR5XBandwidthGB", Scope: Rack, Kind: Achieved,
+		Package: "x/cmd/hostmembw", Symbol: "Measure", Run: runRunbook + ", step host_stream",
+		Reads: "the median of a CPU streaming read and copy of 4 GiB on every CPU of one NUMA node, bound there with numactl, the sum checked each pass; the figure is the Grace LPDDR5X peak, so this is an achieved rate kept beside it; Scope is Rack because only a Grace node has the memory the figure describes (the GB10's CPU is not a Grace)",
+	},
 	hostCopy("nvl72.C2CHybridConfig.C2CBandwidthGB", "local", "the figure is NVL72GraceC2CGBps"),
-	missing("nvl72.C2CHybridConfig.DoorbellLatencyNs", OneGPU, Timed, "C2CDoorbellKernel holds the kernel and its comment the GB10 medians, but no test runs it on a device and records the round trip"),
-	missing("nvl72.C2CHybridConfig.ArmTFLOPS", OneGPU, Achieved, "needs a Grace SVE2 FP8 or BF16 GEMM rate; nothing here times CPU compute"),
+	{
+		Value: "nvl72.C2CHybridConfig.DoorbellLatencyNs", Scope: OneGPU, Kind: Timed,
+		Package: "x/fabric/nvl72", Symbol: "TestC2CDoorbellDevice", Run: "go test -count=1 -v -run '^TestC2CDoorbellDevice$' ./x/nvl72/ -args -c2c.out=FILE",
+		Reads: "the GPU-to-CPU doorbell round trip of C2CDoorbellKernel served by a pinned host thread, 1000 rounds per variant, device ns from the kernel's %globaltimer stamps, every round's result checked; the test reads the link from the device first and skips unless it is NVLink-C2C",
+	},
+	{
+		Value: "nvl72.C2CHybridConfig.ArmTFLOPS", Scope: Rack, Kind: Achieved,
+		Package: runbookDir, Symbol: "measure-node.sh:host_flops", Run: runRunbook,
+		Reads: "the median of ten float32 4096^3 numpy matrix products through whatever BLAS numpy reports, checked against float64; the figure is a Grace SVE2 FP8 or BF16 rate, so this is an FP32 achieved rate, a different precision, kept beside it; Scope is Rack because the GB10's CPU is not a Grace",
+	},
 	gemm("nvl72.C2CHybridConfig.GPUTFLOPS", "FP8", "the figure is the dense FP8 peak"),
 
 	// nvl72.PodSpec
