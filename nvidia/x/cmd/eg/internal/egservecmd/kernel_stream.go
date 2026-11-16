@@ -2698,7 +2698,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       <button id="toggle-calibrate-btn" title="Run closed-loop counter-feedback E-Graph cost model ridge regression calibration">Calibrate Cost</button>
       <button id="toggle-occmap-btn" title="Inspect SM Register/Shared-Mem occupancy cliff staircase &amp; producer/consumer warp specialization">Occupancy Map</button>
       <button id="toggle-dist-btn" title="Inspect Multi-GPU / NVL72 NVLS multimem.ld_reduce AllReduce + GEMV epilogue fusion">NVL72 Multimem</button>
-      <button id="toggle-multiarch-btn" title="Compare target-specialized CUDA/PTX/SASS across Hopper sm_90a, Blackwell sm_100a, GB10 sm_121a, and Rubin sm_130a">Multi-Arch Matrix</button>
+      <button id="toggle-multiarch-btn" title="Compare recorded nvcc PTX and SASS for sm_90a, sm_100a, sm_121a and sm_130a">Multi-Arch Matrix</button>
       <button id="toggle-sandbox-btn" title="Open interactive CUDA live-edit &amp; E-Graph rewrite sandbox">Rewrite Sandbox</button>
       <label>Kernel:
         <select id="mode-select">
@@ -2788,8 +2788,8 @@ const inspectorHTMLPage = `<!DOCTYPE html>
 
   <section class="sandbox-drawer" id="multiarch-drawer">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem">
-      <strong style="color:var(--accent)">MULTI-ARCHITECTURE CROSS-TARGET CODEGEN MATRIX (GET /v1/kernels/multiarch — Hopper sm_90a / Blackwell sm_100a / GB10 sm_121a / Rubin sm_130a)</strong>
-      <span id="multiarch-status-text" style="color:var(--fg-1)">Unified E-Graph Equivalence-Class Extraction</span>
+      <strong style="color:var(--accent)">MULTI-ARCHITECTURE COMPILATION (GET /v1/kernels/multiarch — sm_90a / sm_100a / sm_121a / sm_130a, recorded nvcc output)</strong>
+      <span id="multiarch-status-text" style="color:var(--fg-1)"></span>
     </div>
     <div class="multiarch-grid" id="multiarch-cards-grid"></div>
   </section>
@@ -3676,13 +3676,11 @@ const inspectorHTMLPage = `<!DOCTYPE html>
         card.className = 'multiarch-card';
         card.innerHTML =
           '<div style="display:flex;justify-content:space-between;align-items:center">' +
-            '<strong style="color:var(--accent)">' + t.arch + ' — ' + t.device_name + '</strong>' +
-            (t.metrics_unknown ? '<span class="badge badge-spill" title="' + t.metrics_unknown + '">metrics unknown</span>' : '') +
+            '<strong style="color:var(--accent)">' + t.arch + '</strong>' +
+            (t.unavailable ? '<span class="badge badge-spill" title="' + t.unavailable + '">no listing</span>' : '') +
           '</div>' +
-          '<div style="color:var(--fg-1)">Gen: <strong style="color:var(--fg-0)">' + t.generation + '</strong> | Latency: <strong style="color:var(--emerald)">' + (t.estimated_latency_us ? t.estimated_latency_us.toFixed(2) + ' us' : 'unknown') + '</strong> | Regs: ' + (t.registers_per_thread || 'unknown') + ' | Occ: ' + (t.occupancy_ctas_per_sm ? t.occupancy_ctas_per_sm + ' CTA' : 'unknown') + '</div>' +
-          '<div>Tensor Core: <code style="color:#bae6fd">' + t.tensor_core_instruction + '</code></div>' +
-          '<div>Async Copy: <code style="color:#bae6fd">' + t.async_copy_primitive + '</code></div>' +
-          '<div>Memory Policy: <span style="color:var(--emerald)">' + t.memory_hierarchy_policy + '</span></div>' +
+          (t.unavailable ? '<div style="color:var(--fg-1)">' + t.unavailable + '</div>' :
+            '<div style="color:var(--fg-1)">' + t.toolkit + ' | Regs: ' + t.registers_per_thread + ' | Spill: ' + t.spill_bytes + ' B</div>') +
           '<pre class="ptx-inline" style="margin-top:0.2rem;max-height:92px;overflow:auto">' + (t.ptx_snippet || '') + '</pre>';
         grid.appendChild(card);
       });
