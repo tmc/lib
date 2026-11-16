@@ -30,9 +30,6 @@ func checkPack(name string, result Type, operands, returns []Type) error {
 	if err != nil {
 		return err
 	}
-	if len(operands) != 1 {
-		return astUnsupported("pack needs one tile operand")
-	}
 	return checkPackTypes(name, from, to, to)
 }
 
@@ -40,9 +37,6 @@ func checkUnpack(name string, result Type, operands, returns []Type) error {
 	from, to, err := vectorTypes(result, operands)
 	if err != nil {
 		return err
-	}
-	if len(operands) != 1 {
-		return astUnsupported("unpack needs one tile operand")
 	}
 	return checkPackTypes(name, from, to, from)
 }
@@ -60,7 +54,7 @@ func checkPackTypes(name string, from, to, bytes *TileType) error {
 	if a == KindInt1 || b == KindInt1 {
 		return astUnsupported("%s of i1 elements has no defined bit order", name)
 	}
-	if !memoryElement(a) || !memoryElement(b) {
+	if !(tileInt(a) || baseFloat(a)) || !(tileInt(b) || baseFloat(b)) {
 		return astUnsupported("%s needs integer or base floating-point types", name)
 	}
 	if bitWidth(a) == bitWidth(b) {

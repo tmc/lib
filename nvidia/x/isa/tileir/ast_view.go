@@ -82,7 +82,7 @@ func checkTensorView(t *TensorViewType) error {
 	}
 	elem, ok := t.ElementType.(PrimitiveType)
 	if !ok || !memoryElement(elem.kind) || elem.name != elem.kind.String() {
-		return astUnsupported("tensor view element type must be a canonical integer or f16, bf16, f32 or f64")
+		return astUnsupported("tensor view element type must be a canonical integer, base float or public 8-bit float")
 	}
 	if len(t.Shape) != len(t.Strides) {
 		return astUnsupported("tensor view shape of rank %d with strides of rank %d", len(t.Shape), len(t.Strides))

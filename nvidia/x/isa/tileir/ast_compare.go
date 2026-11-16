@@ -40,11 +40,14 @@ func checkCompare(name string, result Type, operands, returns []Type) error {
 }
 
 // checkSelect checks select: an i1 predicate of the result's shape, then
-// values of the result type.
+// values of the result type (excluding f4E2M1FN per SelectOp::verify).
 func checkSelect(name string, result Type, operands, returns []Type) error {
 	tile, err := numericResult(result)
 	if err != nil {
 		return err
+	}
+	if tile.ElementType.Kind() == KindFloat4E2M1 {
+		return astUnsupported("select does not support sub-byte type f4E2M1FN")
 	}
 	mask, ok := operands[0].(*TileType)
 	if !ok || mask.ElementType.Kind() != KindInt1 || !sameASTShape(mask, tile) {

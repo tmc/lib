@@ -20,19 +20,30 @@ func baseFloat(k TypeKind) bool {
 	return false
 }
 
-// memoryElement reports whether k is an element type that the pointer
-// memory route loads and stores. cuda-tile lets a pointer point to any
-// number (Types.td:94-123); this codec admits the integers and the base
-// floating-point types and no other.
-func memoryElement(k TypeKind) bool { return tileInt(k) || baseFloat(k) }
+// float8 reports whether k is one of the public 8-bit floating-point
+// types (excluding nonpublic f8E5M3FNU).
+func float8(k TypeKind) bool {
+	switch k {
+	case KindFloat8E4M3, KindFloat8E5M2, KindFloat8E8M0:
+		return true
+	}
+	return false
+}
 
-// bitWidth returns the width in bits of the integer or base
-// floating-point element type k, or 0 for any other type.
+func publicFloat(k TypeKind) bool { return baseFloat(k) || float8(k) }
+
+// memoryElement reports whether k is an element type that the pointer
+// memory route and tensor views admit: integers, base floats, and public
+// 8-bit floating-point types.
+func memoryElement(k TypeKind) bool { return tileInt(k) || publicFloat(k) }
+
+// bitWidth returns the width in bits of the integer, base float, or
+// public 8-bit float element type k, or 0 for any other type.
 func bitWidth(k TypeKind) int {
 	switch k {
 	case KindInt1:
 		return 1
-	case KindInt8:
+	case KindInt8, KindFloat8E4M3, KindFloat8E5M2, KindFloat8E8M0:
 		return 8
 	case KindInt16, KindFloat16, KindBFloat16:
 		return 16
@@ -48,7 +59,7 @@ func bitWidth(k TypeKind) int {
 // tile and keep its shape.
 func convertOps() []astOp {
 	return []astOp{
-		{name: "ftof", check: checkConversion, attrs: checkFtofAttrs},
+		{name: "ftof", check: checkConversion, attrs: checkFtofAttrs, typed: checkFtofTyped},
 		{name: "ftoi", check: checkConversion, attrs: checkFtoiAttrs},
 		{name: "itof", check: checkConversion, attrs: checkItofAttrs},
 		{name: "exti", check: checkConversion},
@@ -61,8 +72,7 @@ func convertOps() []astOp {
 // against the vendor verifiers (CudaTile.cpp at v13.4.0): exti widens and
 // trunci narrows an integer strictly (2219-2225, 6270-6276), ftof changes
 // the floating-point type (2952-2955), bitcast keeps the width
-// (1804-1815). Of the floating-point types only the base ones are
-// admitted.
+// (1804-1815).
 func checkConversion(name string, result Type, operands, returns []Type) error {
 	to, ok := result.(*TileType)
 	if !ok || to == nil || len(operands) != 1 {
@@ -75,16 +85,16 @@ func checkConversion(name string, result Type, operands, returns []Type) error {
 	a, b := from.ElementType.Kind(), to.ElementType.Kind()
 	switch name {
 	case "ftof":
-		if !baseFloat(a) || !baseFloat(b) || a == b {
-			return astUnsupported("ftof supports only conversion between different f16, bf16, f32 and f64")
+		if !publicFloat(a) || !publicFloat(b) || a == b {
+			return astUnsupported("ftof supports only conversion between different base or 8-bit floats")
 		}
 	case "ftoi":
-		if !baseFloat(a) || !tileInt(b) {
-			return astUnsupported("ftoi needs a base floating-point operand and an integer result")
+		if !publicFloat(a) || !tileInt(b) {
+			return astUnsupported("ftoi needs a base or 8-bit floating-point operand and an integer result")
 		}
 	case "itof":
-		if !tileInt(a) || !baseFloat(b) {
-			return astUnsupported("itof needs an integer operand and a base floating-point result")
+		if !tileInt(a) || (!baseFloat(b) && b != KindFloat8E4M3 && b != KindFloat8E5M2) {
+			return astUnsupported("itof needs an integer operand and a base float, f8E4M3FN or f8E5M2 result")
 		}
 	case "exti":
 		if !tileInt(a) || !tileInt(b) || bitWidth(b) <= bitWidth(a) {
@@ -96,15 +106,43 @@ func checkConversion(name string, result Type, operands, returns []Type) error {
 		}
 	case "bitcast":
 		if !memoryElement(a) || !memoryElement(b) || bitWidth(a) != bitWidth(b) {
-			return astUnsupported("bitcast needs integer or base floating-point types of equal width")
+			return astUnsupported("bitcast needs integer, base float, or 8-bit float types of equal width")
 		}
 	}
 	return nil
 }
 
-// Nearest even is valid for every pair (Ops.td:2198-2240).
+// FToFOp::verify (CudaTile.cpp:2964-2983): f8E8M0FNU takes only zero or
+// positive_inf; other destinations require nearest_even.
 func checkFtofAttrs(attrs map[string]string, text string) error {
-	if text != "{rounding_mode = nearest_even}" {
+	if len(attrs) != 1 {
+		return astUnsupported("ftof requires only rounding_mode")
+	}
+	switch attrs["rounding_mode"] {
+	case "nearest_even", "zero", "positive_inf":
+		return nil
+	default:
+		return astUnsupported("ftof requires rounding_mode = nearest_even, zero or positive_inf")
+	}
+}
+
+// checkFtofTyped enforces FToFOp::verify rounding rules. Vendor Ops.td keeps
+// ftof at 13.1 and Float8E8M0FNU at 13.2, and tileiras 13.3+ readers accept
+// ftof -> f8E8M0FNU in raw 13.2 bytecode (whereas tileiras 13.2 V13.2.86
+// rejects zero/positive_inf with "Only 'nearest_even' is supported").
+func checkFtofTyped(attrs map[string]string, result Type, operands []Type) error {
+	to, ok := result.(*TileType)
+	if !ok || to == nil {
+		return astUnsupported("ftof requires tile result")
+	}
+	rm := attrs["rounding_mode"]
+	if to.ElementType.Kind() == KindFloat8E8M0 {
+		if rm != "zero" && rm != "positive_inf" {
+			return astUnsupported("ftof to f8E8M0FNU requires rounding_mode = zero or positive_inf")
+		}
+		return nil
+	}
+	if rm != "nearest_even" {
 		return astUnsupported("ftof requires rounding_mode = nearest_even")
 	}
 	return nil

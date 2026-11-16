@@ -191,7 +191,7 @@ func typedMemoryModule(elem Type) *Module {
 // to every admitted element type encode and decode, and that the others
 // are refused. Only the f32 form has been compared with vendor output.
 func TestTypedMemoryBytecode(t *testing.T) {
-	for _, elem := range []Type{Int1, Int8, Int16, Int32, Int64, Float16, BFloat16, Float32, Float64} {
+	for _, elem := range []Type{Int1, Int8, Int16, Int32, Int64, Float16, BFloat16, Float32, Float64, Float8E4M3, Float8E5M2, Float8E8M0} {
 		m := typedMemoryModule(elem)
 		data, err := m.EncodeBytecode()
 		if err != nil {
@@ -208,7 +208,7 @@ func TestTypedMemoryBytecode(t *testing.T) {
 			t.Errorf("%s: load decodes with type %s", elem, got)
 		}
 	}
-	for _, elem := range []Type{TFloat32, Float8E4M3, Float8E5M2, Int4} {
+	for _, elem := range []Type{TFloat32, Float8E5M3, Float4E2M1, Int4} {
 		if data, err := typedMemoryModule(elem).EncodeBytecode(); data != nil || !errors.Is(err, ErrUnsupportedASTEncoding) {
 			t.Errorf("%s: accepted: %x %v", elem, data, err)
 		}

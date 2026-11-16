@@ -114,7 +114,7 @@ func checkMemoryPointer(t *TileType) error {
 		return astUnsupported("memory pointer must be a scalar or bounded rank-one tile of pointers without classification")
 	}
 	if pointee, ok := p.Pointee.(PrimitiveType); !ok || !memoryElement(pointee.kind) || pointee.name != pointee.kind.String() {
-		return astUnsupported("memory pointer pointee must be a canonical integer or f16, bf16, f32 or f64")
+		return astUnsupported("memory pointer pointee must be a canonical integer, base float or public 8-bit float")
 	}
 	return nil
 }
