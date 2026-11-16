@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,6 +37,17 @@ type fakeMeter struct {
 	probeSum    uint64
 	probeLayout *mmap.LayoutReport
 	probeErr    error
+
+	portable, optin int
+	clusterErr      error
+	clusterCalls    int
+
+	h2dRates  []float64
+	h2dBytes  uint64
+	peerName  string
+	peerRates []float64
+	peerErr   error
+	peerAsked int // ordinal PeerCopy was asked for; -1 if it was not called
 }
 
 func newFake() *fakeMeter {
@@ -47,6 +60,8 @@ func newFake() *fakeMeter {
 			driver.DevAttrMaxSharedMemoryPerMultiprocessor: 100 << 10,
 			driver.DevAttrMaxThreadsPerMultiprocessor:      1536,
 			driver.DevAttrMaxBlocksPerMultiprocessor:       24,
+			driver.DevAttrL2CacheSize:                      24 << 20,
+			driver.DevAttrClusterLaunch:                    1,
 		},
 		total: 64 << 30, free: 32 << 30,
 		points: []devicetable.ReadPoint{
@@ -59,6 +74,11 @@ func newFake() *fakeMeter {
 		}, {
 			Mode: devicetable.ModePageable, Method: "fake", Stage: devicetable.StageGate, Err: errors.New("device lacks pageable access"),
 		}},
+		portable: 8, optin: 16,
+		h2dRates:  []float64{52, 50, 51},
+		peerName:  "NVIDIA Peer Device (device 1)",
+		peerRates: []float64{300, 310, 305},
+		peerAsked: -1,
 	}
 }
 
@@ -89,10 +109,27 @@ func (m *fakeMeter) MapProbe(path string, sum uint64, runs int) []mapResult {
 	return m.probe
 }
 
+func (m *fakeMeter) ClusterSizes() (int, int, string, error) {
+	m.clusterCalls++
+	return m.portable, m.optin, "fake cluster query", m.clusterErr
+}
+
+func (m *fakeMeter) HostToDevice(bytes uint64, runs int) (string, []float64, error) {
+	m.h2dBytes = bytes
+	return "fake host copy", m.h2dRates, nil
+}
+
+func (m *fakeMeter) PeerCopy(peer int, bytes uint64, runs int) (string, string, []float64, error) {
+	m.peerAsked = peer
+	return m.peerName, "fake peer copy", m.peerRates, m.peerErr
+}
+
 func testOptions(t *testing.T) measureOptions {
 	return measureOptions{
 		Host: "test-host", Commit: "abc123", Date: time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC),
-		Bytes: 1 << 30, Runs: 3, MapBytes: 1 << 20, MapDir: t.TempDir(), Log: io.Discard,
+		Bytes: 1 << 30, Runs: 3, MapBytes: 1 << 20, MapDir: t.TempDir(),
+		CopyBytes: 256 << 20, HostLocality: devicetable.LocalityRemote, Peer: 1,
+		Log: io.Discard,
 	}
 }
 
@@ -109,9 +146,34 @@ func TestMeasure(t *testing.T) {
 	if f.SMs() != 40 {
 		t.Errorf("SMs = %d, want 40", f.SMs())
 	}
-	// The fake knows six attributes; the rest must be absent, not zero.
-	if len(f.Attributes) != 6 {
-		t.Errorf("%d attributes recorded, want the 6 the device reported", len(f.Attributes))
+	// The fake reports seven of the attributes in probes, and the cluster
+	// query two more; the rest must be absent, not zero.
+	if len(f.Attributes) != 9 {
+		t.Errorf("%d attributes recorded, want the 7 the device reported and 2 cluster sizes", len(f.Attributes))
+	}
+	if v := f.Attributes["l2CacheSize"]; v.Value != 24<<20 || v.Source != devicetable.Probed || v.Instrument != "DevAttrL2CacheSize" {
+		t.Errorf("l2CacheSize = %+v, want 24 MiB through DevAttrL2CacheSize", v)
+	}
+	for name, want := range map[string]int64{"clusterSize": 8, "clusterSizeOptin": 16} {
+		if v := f.Attributes[name]; v.Value != want || v.Source != devicetable.Probed || v.Instrument != "cuOccupancyMaxPotentialClusterSize" || !strings.HasPrefix(v.Note, "fake cluster query") {
+			t.Errorf("%s = %+v, want %d through cuOccupancyMaxPotentialClusterSize", name, v, want)
+		}
+	}
+	if !strings.Contains(f.Attributes["clusterSizeOptin"].Note, "non-portable") {
+		t.Errorf("clusterSizeOptin note %q does not say non-portable sizes were allowed", f.Attributes["clusterSizeOptin"].Note)
+	}
+	if m.h2dBytes != 256<<20 || m.peerAsked != 1 {
+		t.Errorf("copies asked for %d bytes, peer %d; want %d bytes, peer 1", m.h2dBytes, m.peerAsked, 256<<20)
+	}
+	wantCopies := []devicetable.Copy{
+		{Kind: devicetable.CopyHostToDevice, Locality: devicetable.LocalityRemote, Method: "fake host copy", Bytes: 256 << 20, Runs: 3, MedianGBps: 51, MinGBps: 50, MaxGBps: 52},
+		{Kind: devicetable.CopyPeer, Peer: "NVIDIA Peer Device (device 1)", Method: "fake peer copy", Bytes: 256 << 20, Runs: 3, MedianGBps: 305, MinGBps: 300, MaxGBps: 310},
+	}
+	if !reflect.DeepEqual(f.Copies, wantCopies) {
+		t.Errorf("copies = %+v\nwant %+v", f.Copies, wantCopies)
+	}
+	if p, err := f.Profile(); err != nil || p.HostToDeviceRemoteGBps.Value != 51 || p.PeerGBps.Value != 305 || p.HostToDeviceGBps.Known() || p.ClusterSizeOptin.Value != 16 || p.L2Bytes.Value != 24<<20 || p.MemoryBytes.Value != 64<<30 {
+		t.Errorf("profile = %+v, %v; want the record's copy rates, cluster and L2 sizes, and no local copy rate", p, err)
 	}
 	if v, ok := f.Attributes["warpSize"]; ok {
 		t.Errorf("warpSize = %+v, want it absent: the device did not report it", v)
@@ -170,25 +232,73 @@ func TestMeasure(t *testing.T) {
 func TestMeasureSkips(t *testing.T) {
 	m := newFake()
 	opt := testOptions(t)
-	opt.Bytes, opt.MapBytes = 0, 0
+	opt.Bytes, opt.MapBytes, opt.CopyBytes = 0, 0, 0
 	f, err := measure(m, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.StreamRead != nil || f.HostMappings != nil {
-		t.Errorf("skipped sections are present: stream %+v, mapping %+v", f.StreamRead, f.HostMappings)
+	if f.StreamRead != nil || f.HostMappings != nil || f.Copies != nil {
+		t.Errorf("skipped sections are present: stream %+v, mapping %+v, copies %+v", f.StreamRead, f.HostMappings, f.Copies)
 	}
-	if m.streamBytes != 0 || m.probePath != "" {
+	if m.streamBytes != 0 || m.probePath != "" || m.h2dBytes != 0 || m.peerAsked != -1 {
 		t.Error("measure ran a section it was told to skip")
 	}
 	data, err := f.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"stream_read", "host_mappings"} {
+	for _, key := range []string{"stream_read", "host_mappings", "copies"} {
 		if bytes.Contains(data, []byte(key)) {
 			t.Errorf("encoded record mentions %s, which was not measured", key)
 		}
+	}
+}
+
+// TestMeasureLeavesOutWhatTheDeviceLacks checks that a device without
+// cluster launch records no cluster size, and a peer without peer access
+// no peer copy: absent, not zero.
+func TestMeasureLeavesOutWhatTheDeviceLacks(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		edit func(*fakeMeter, *measureOptions)
+	}{
+		{"no cluster launch", func(m *fakeMeter, _ *measureOptions) { m.attrs[driver.DevAttrClusterLaunch] = 0 }},
+		{"no cluster launch attribute", func(m *fakeMeter, _ *measureOptions) { delete(m.attrs, driver.DevAttrClusterLaunch) }},
+		{"no peer access", func(m *fakeMeter, _ *measureOptions) { m.peerErr = fmt.Errorf("%w: devices 0 and 1", errNoPeerAccess) }},
+		{"no peer asked for", func(_ *fakeMeter, o *measureOptions) { o.Peer = -1 }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newFake()
+			opt := testOptions(t)
+			var log bytes.Buffer
+			opt.Log = &log
+			tt.edit(m, &opt)
+			f, err := measure(m, opt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, portable := f.Attributes["clusterSize"]
+			_, optin := f.Attributes["clusterSizeOptin"]
+			_, peer := f.Copy(devicetable.CopyPeer, "")
+			_, host := f.Copy(devicetable.CopyHostToDevice, devicetable.LocalityRemote)
+			wantCluster := m.attrs[driver.DevAttrClusterLaunch] != 0
+			wantPeer := m.peerErr == nil && opt.Peer >= 0
+			if portable != wantCluster || optin != wantCluster || (m.clusterCalls > 0) != wantCluster {
+				t.Errorf("cluster sizes recorded %v/%v after %d queries, want %v", portable, optin, m.clusterCalls, wantCluster)
+			}
+			if peer != wantPeer || !host {
+				t.Errorf("peer copy recorded %v, host copy %v; want %v, true", peer, host, wantPeer)
+			}
+			if !wantCluster && !strings.Contains(log.String(), "cluster sizes not measured") {
+				t.Errorf("log %q does not say why the cluster sizes are absent", log.String())
+			}
+			if m.peerErr != nil && !strings.Contains(log.String(), "no peer access: devices 0 and 1") {
+				t.Errorf("log %q does not say why the peer copy is absent", log.String())
+			}
+			if _, err := f.Encode(); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 
@@ -240,6 +350,16 @@ func TestMeasureRefuses(t *testing.T) {
 		{"no runs", func(_ *fakeMeter, o *measureOptions) { o.Runs = 0 }, "0 runs"},
 		{"probe tries nothing", func(m *fakeMeter, _ *measureOptions) { m.probe = nil }, "tried no mode"},
 		{"probe repeats a mode", func(m *fakeMeter, _ *measureOptions) { m.probe = append(m.probe, m.probe[0]) }, "two registered"},
+		{"cluster query fails", func(m *fakeMeter, _ *measureOptions) { m.clusterErr = errors.New("no occupancy") }, "no occupancy"},
+		{"a zero cluster size", func(m *fakeMeter, _ *measureOptions) { m.portable, m.optin = 0, 0 }, "portable size 0"},
+		{"opt-in below portable", func(m *fakeMeter, _ *measureOptions) { m.optin = 4 }, "non-portable 4"},
+		{"an unknown host locality", func(_ *fakeMeter, o *measureOptions) { o.HostLocality = "near" }, `host locality "near"`},
+		{"copy buffer larger than free memory", func(_ *fakeMeter, o *measureOptions) { o.CopyBytes = 33 << 30 }, "pass a smaller -copy-bytes"},
+		{"a zero copy rate", func(m *fakeMeter, _ *measureOptions) { m.h2dRates[1] = 0 }, "sample 0"},
+		{"an infinite copy rate", func(m *fakeMeter, _ *measureOptions) { m.peerRates[0] = math.Inf(1) }, "sample +Inf"},
+		{"a negative copy rate", func(m *fakeMeter, _ *measureOptions) { m.h2dRates[2] = -1 }, "sample -1"},
+		{"fewer rates than copies", func(m *fakeMeter, _ *measureOptions) { m.h2dRates = m.h2dRates[:2] }, "2 rates of 3 copies"},
+		{"peer copy fails", func(m *fakeMeter, _ *measureOptions) { m.peerErr = errors.New("copy failed") }, "peer copy: copy failed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newFake()

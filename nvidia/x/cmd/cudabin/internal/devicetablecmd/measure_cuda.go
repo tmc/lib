@@ -298,3 +298,234 @@ func (m *cudaMeter) readMapping(src driver.DevicePtr, bytes, want uint64, runs i
 	}
 	return best, nil
 }
+
+// clusterSource is the kernel the cluster-size query asks about: it does
+// nothing, and declares no cluster dims, so nothing but the device and the
+// launch configuration limits the answer.
+const clusterSource = `extern "C" __global__ void facts_cluster_probe() {}`
+
+// clusterBlock is the block size, in threads, of the cluster-size query.
+const clusterBlock = 32
+
+// clusterGrid returns the grid of the cluster-size query on sms SMs: about
+// four blocks per SM, rounded up to a multiple of 16, the largest cluster
+// size any device allows, so that every size the device allows divides it.
+func clusterGrid(sms int) int {
+	return (4*sms + 15) / 16 * 16
+}
+
+func (m *cudaMeter) ClusterSizes() (portable, optin int, method string, err error) {
+	if m.sms <= 0 {
+		return 0, 0, "", errors.New("cluster sizes asked for before the SM count was read")
+	}
+	major, minor, err := m.dev.ComputeCapability()
+	if err != nil {
+		return 0, 0, "", err
+	}
+	cm, err := nvrtc.Compile(clusterSource, nvrtc.WithName("clusterprobe.cu"), nvrtc.WithPhysicalArch(major, minor), nvrtc.WithNoCache())
+	if err != nil {
+		return 0, 0, "", fmt.Errorf("compile cluster probe: %w", err)
+	}
+	if err := m.ctx.SetCurrent(); err != nil {
+		return 0, 0, "", err
+	}
+	mod, err := driver.ModuleLoadData(cm.CUBIN())
+	if err != nil {
+		return 0, 0, "", fmt.Errorf("load cluster probe: %w", err)
+	}
+	defer mod.Close()
+	fn, err := mod.Function("facts_cluster_probe")
+	if err != nil {
+		return 0, 0, "", err
+	}
+	grid := clusterGrid(m.sms)
+	cfg := &driver.LaunchConfig{
+		GridDim:  driver.Dim3{X: uint32(grid), Y: 1, Z: 1},
+		BlockDim: driver.Dim3{X: clusterBlock, Y: 1, Z: 1},
+	}
+	p, err := fn.MaxPotentialClusterSize(cfg)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	if err := fn.SetAttribute(driver.FuncAttributeNonPortableClusterSizeAllowed, 1); err != nil {
+		return 0, 0, "", fmt.Errorf("allow non-portable cluster sizes: %w", err)
+	}
+	o, err := fn.MaxPotentialClusterSize(cfg)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	method = fmt.Sprintf("cuOccupancyMaxPotentialClusterSize for an empty kernel compiled by NVRTC with no compile-time cluster dims, "+
+		"%d-thread blocks, 0 bytes of dynamic shared memory, a %d-block grid on %d SMs", clusterBlock, grid, m.sms)
+	return int(p), int(o), method, nil
+}
+
+// copyMethod describes timed copies made by call.
+func copyMethod(call string, bytes uint64, runs int) string {
+	return fmt.Sprintf("%s, %d MiB per copy, on one non-blocking stream, %d timed copies after 1 warmup, each between two CUDA events; "+
+		"a rate is bytes over the event interval, and the median, minimum and maximum are kept", call, bytes>>20, runs)
+}
+
+func (m *cudaMeter) HostToDevice(bytes uint64, runs int) (string, []float64, error) {
+	if err := m.ctx.SetCurrent(); err != nil {
+		return "", nil, err
+	}
+	var host uintptr
+	if err := driver.MemHostAlloc(&host, uint(bytes), 0); err != nil {
+		return "", nil, fmt.Errorf("pin %d host bytes: %w", bytes, err)
+	}
+	defer driver.MemFreeHost(host)
+	dst, err := driver.MemAllocBytes(uint(bytes))
+	if err != nil {
+		return "", nil, err
+	}
+	defer dst.Free()
+	s, err := driver.NewStream(driver.StreamNonBlocking)
+	if err != nil {
+		return "", nil, err
+	}
+	defer s.Close()
+	src := *(*unsafe.Pointer)(unsafe.Pointer(&host)) // memory the driver owns, not Go
+	gbps, err := timeCopies(s, bytes, runs, func() error {
+		return dst.CopyFromHostAsyncPtr(src, uint(bytes), s)
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return copyMethod("cuMemcpyHtoDAsync from a cuMemHostAlloc (pinned, flags 0) buffer to a cuMemAlloc buffer", bytes, runs), gbps, nil
+}
+
+func (m *cudaMeter) PeerCopy(ordinal int, bytes uint64, runs int) (name, method string, gbps []float64, err error) {
+	if ordinal == m.dev.Ordinal() {
+		return "", "", nil, fmt.Errorf("device %d is the device measured", ordinal)
+	}
+	dev := m.dev.Raw()
+	peer, err := driver.DeviceGet(ordinal)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("open device %d: %w", ordinal, err)
+	}
+	if name, err = peer.Name(); err != nil {
+		return "", "", nil, err
+	}
+	name = fmt.Sprintf("%s (device %d)", name, ordinal)
+	for _, d := range [][2]driver.Device{{dev, peer}, {peer, dev}} {
+		ok, err := d[0].CanAccessPeer(d[1])
+		if err != nil {
+			return "", "", nil, err
+		}
+		if ok == 0 {
+			return "", "", nil, fmt.Errorf("%w: cuDeviceCanAccessPeer says one of devices %d and %d cannot access the other's memory", errNoPeerAccess, m.dev.Ordinal(), ordinal)
+		}
+	}
+	pctx, err := peer.PrimaryCtxRetain()
+	if err != nil {
+		return "", "", nil, fmt.Errorf("open device %d: %w", ordinal, err)
+	}
+	defer func() {
+		peer.PrimaryCtxRelease()
+		if cerr := m.ctx.SetCurrent(); err == nil {
+			err = cerr
+		}
+	}()
+
+	// Enable access from each context to the other's memory, and undo
+	// only what this enabled.
+	for _, c := range [][2]driver.Context{{m.ctx, pctx}, {pctx, m.ctx}} {
+		from, to := c[0], c[1]
+		if err := from.SetCurrent(); err != nil {
+			return "", "", nil, err
+		}
+		switch err := to.EnablePeerAccess(0); {
+		case errors.Is(err, driver.ErrPeerAccessAlreadyEnabled):
+		case errors.Is(err, driver.ErrPeerAccessUnsupported):
+			return "", "", nil, fmt.Errorf("%w: %v", errNoPeerAccess, err)
+		case err != nil:
+			return "", "", nil, fmt.Errorf("enable peer access: %w", err)
+		default:
+			defer func() {
+				from.SetCurrent()
+				to.DisablePeerAccess()
+			}()
+		}
+	}
+
+	if err := pctx.SetCurrent(); err != nil {
+		return "", "", nil, err
+	}
+	dst, err := driver.MemAllocBytes(uint(bytes))
+	if err != nil {
+		return "", "", nil, fmt.Errorf("allocate on device %d: %w", ordinal, err)
+	}
+	defer func() {
+		pctx.SetCurrent()
+		dst.Free()
+	}()
+	if err := m.ctx.SetCurrent(); err != nil {
+		return "", "", nil, err
+	}
+	src, err := driver.MemAllocBytes(uint(bytes))
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer func() {
+		m.ctx.SetCurrent()
+		src.Free()
+	}()
+	s, err := driver.NewStream(driver.StreamNonBlocking)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer func() {
+		m.ctx.SetCurrent()
+		s.Close()
+	}()
+	gbps, err = timeCopies(s, bytes, runs, func() error {
+		return dst.CopyFromPeerAsync(pctx, src, m.ctx, uint(bytes), s)
+	})
+	if err != nil {
+		return "", "", nil, err
+	}
+	method = copyMethod(fmt.Sprintf("cuMemcpyPeerAsync from a cuMemAlloc buffer on device %d to one on device %d, peer access enabled both ways", m.dev.Ordinal(), ordinal), bytes, runs)
+	return name, method, gbps, nil
+}
+
+// timeCopies times runs calls of enqueue, each enqueueing a copy of bytes
+// bytes on s, after one warmup copy that is not counted, and returns each
+// copy's rate in GB/s. The current context must own s.
+func timeCopies(s driver.Stream, bytes uint64, runs int, enqueue func() error) ([]float64, error) {
+	start, err := driver.NewEvent(driver.EventDefault)
+	if err != nil {
+		return nil, err
+	}
+	defer start.Close()
+	stop, err := driver.NewEvent(driver.EventDefault)
+	if err != nil {
+		return nil, err
+	}
+	defer stop.Close()
+	gbps := make([]float64, 0, runs)
+	for i := -1; i < runs; i++ { // i == -1 is the warmup
+		if err := start.Record(s); err != nil {
+			return nil, err
+		}
+		if err := enqueue(); err != nil {
+			return nil, fmt.Errorf("copy: %w", err)
+		}
+		if err := stop.Record(s); err != nil {
+			return nil, err
+		}
+		if err := stop.Synchronize(); err != nil {
+			return nil, fmt.Errorf("copy: %w", err)
+		}
+		ms, err := start.ElapsedTime(stop)
+		if err != nil {
+			return nil, err
+		}
+		if !(ms > 0) {
+			return nil, fmt.Errorf("copy %d of %d bytes timed at %v ms", i, bytes, ms)
+		}
+		if i >= 0 {
+			gbps = append(gbps, float64(bytes)/(float64(ms)*1e6))
+		}
+	}
+	return gbps, nil
+}

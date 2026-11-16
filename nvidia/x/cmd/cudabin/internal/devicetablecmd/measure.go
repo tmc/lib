@@ -18,6 +18,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/host/timing"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/obs/diag/streamread"
 )
 
 // measureTool is the tool a measured record names.
@@ -48,7 +49,28 @@ type meter interface {
 	// times a streaming read through the mapping. It leaves nothing
 	// registered or mapped.
 	MapProbe(path string, sum uint64, runs int) []mapResult
+
+	// ClusterSizes returns the largest thread block cluster a kernel with
+	// no compile-time cluster dims may launch with, portable and with
+	// non-portable sizes allowed, and says how it asked.
+	ClusterSizes() (portable, optin int, method string, err error)
+
+	// HostToDevice times runs copies of bytes bytes from pinned host
+	// memory to device memory, and says how. It returns each copy's rate
+	// in GB/s.
+	HostToDevice(bytes uint64, runs int) (method string, gbps []float64, err error)
+
+	// PeerCopy times runs copies of bytes bytes from the device to the
+	// device of ordinal peer, names that device, and says how. It
+	// returns each copy's rate in GB/s, or an error wrapping
+	// errNoPeerAccess if the two devices cannot access each other's
+	// memory.
+	PeerCopy(peer int, bytes uint64, runs int) (name, method string, gbps []float64, err error)
 }
+
+// errNoPeerAccess means two devices cannot access each other's memory, so
+// a copy between them is not a peer copy and is not timed.
+var errNoPeerAccess = errors.New("no peer access")
 
 // A mapResult is the outcome of a host-mapping probe in one mode. A nil
 // Err means the kernel's sum matched; otherwise Stage is the
@@ -70,13 +92,20 @@ type measureOptions struct {
 	Runs     int    // timed launches per point
 	MapBytes uint64 // host-mapping file size; 0 skips the probe
 	MapDir   string // directory to make the probe file's directory in
-	Log      io.Writer
+
+	CopyBytes    uint64 // bytes per timed copy; 0 skips the copies
+	HostLocality string // devicetable.LocalityLocal or LocalityRemote
+	Peer         int    // ordinal of the device to time peer copies to; negative skips them
+
+	Log io.Writer
 }
 
 // measure reads every fact m can give and returns the record. A driver
-// attribute the driver does not know is left out. A stream read or
-// host-mapping probe that cannot run is an error, except that a probe the
-// device refuses or fails is itself the fact recorded.
+// attribute the driver does not know is left out, and so are the cluster
+// sizes of a device without cluster launch and a peer copy between devices
+// without peer access. A stream read, cluster query, copy or host-mapping
+// probe that cannot run is an error, except that a probe the device
+// refuses or fails is itself the fact recorded.
 func measure(m meter, opt measureOptions) (devicetable.Facts, error) {
 	var zero devicetable.Facts
 	if opt.Runs <= 0 {
@@ -84,6 +113,9 @@ func measure(m meter, opt measureOptions) (devicetable.Facts, error) {
 	}
 	if opt.Commit == "" {
 		return zero, errors.New("measure: a record needs the commit of the measuring code")
+	}
+	if opt.CopyBytes > 0 && opt.HostLocality != devicetable.LocalityLocal && opt.HostLocality != devicetable.LocalityRemote {
+		return zero, fmt.Errorf("measure: host locality %q, want %s or %s", opt.HostLocality, devicetable.LocalityLocal, devicetable.LocalityRemote)
 	}
 	name, major, minor, err := m.Identity()
 	if err != nil {
@@ -128,6 +160,10 @@ func measure(m meter, opt measureOptions) (devicetable.Facts, error) {
 		return zero, fmt.Errorf("measure: the driver reports %d SMs", sms)
 	}
 
+	if err := measureClusters(m, f.Attributes, opt.Log); err != nil {
+		return zero, fmt.Errorf("measure: cluster sizes: %w", err)
+	}
+
 	total, free, err := m.Memory()
 	if err != nil {
 		return zero, fmt.Errorf("measure: memory: %w", err)
@@ -151,6 +187,36 @@ func measure(m meter, opt measureOptions) (devicetable.Facts, error) {
 		f.StreamRead = s
 	}
 
+	if opt.CopyBytes > 0 {
+		if opt.CopyBytes > free {
+			return zero, fmt.Errorf("measure: a %d byte copy buffer does not fit the %d bytes free; pass a smaller -copy-bytes", opt.CopyBytes, free)
+		}
+		method, gbps, err := m.HostToDevice(opt.CopyBytes, opt.Runs)
+		if err != nil {
+			return zero, fmt.Errorf("measure: host-to-device copy: %w", err)
+		}
+		c, err := copyRates(devicetable.Copy{Kind: devicetable.CopyHostToDevice, Locality: opt.HostLocality, Method: method, Bytes: opt.CopyBytes, Runs: opt.Runs}, gbps)
+		if err != nil {
+			return zero, fmt.Errorf("measure: host-to-device copy: %w", err)
+		}
+		f.Copies = append(f.Copies, c)
+	}
+	if opt.CopyBytes > 0 && opt.Peer >= 0 {
+		name, method, gbps, err := m.PeerCopy(opt.Peer, opt.CopyBytes, opt.Runs)
+		switch {
+		case errors.Is(err, errNoPeerAccess):
+			fmt.Fprintf(opt.Log, "cudadevicetable: peer copy to device %d not measured: %v\n", opt.Peer, err)
+		case err != nil:
+			return zero, fmt.Errorf("measure: peer copy: %w", err)
+		default:
+			c, err := copyRates(devicetable.Copy{Kind: devicetable.CopyPeer, Peer: name, Method: method, Bytes: opt.CopyBytes, Runs: opt.Runs}, gbps)
+			if err != nil {
+				return zero, fmt.Errorf("measure: peer copy: %w", err)
+			}
+			f.Copies = append(f.Copies, c)
+		}
+	}
+
 	if opt.MapBytes > 0 {
 		hs, err := mapProbe(m, opt)
 		if err != nil {
@@ -162,6 +228,48 @@ func measure(m meter, opt measureOptions) (devicetable.Facts, error) {
 		return zero, fmt.Errorf("measure: %w", err)
 	}
 	return f, nil
+}
+
+// measureClusters records in attrs the cluster sizes m reports, if the
+// device can launch clusters. A device that cannot, or a driver that does
+// not say, records neither size: absent, never 0.
+func measureClusters(m meter, attrs map[string]devicetable.Value, log io.Writer) error {
+	launch, err := m.Attribute(driver.DevAttrClusterLaunch)
+	switch {
+	case err != nil:
+		fmt.Fprintf(log, "cudadevicetable: cluster sizes not measured: %v unavailable: %v\n", driver.DevAttrClusterLaunch, err)
+		return nil
+	case launch == 0:
+		fmt.Fprintf(log, "cudadevicetable: cluster sizes not measured: the device reports %v 0\n", driver.DevAttrClusterLaunch)
+		return nil
+	}
+	portable, optin, method, err := m.ClusterSizes()
+	if err != nil {
+		return err
+	}
+	if portable <= 0 || optin < portable {
+		return fmt.Errorf("portable size %d, non-portable %d", portable, optin)
+	}
+	const instrument = "cuOccupancyMaxPotentialClusterSize"
+	attrs["clusterSize"] = devicetable.Value{Value: int64(portable), Source: devicetable.Probed, Instrument: instrument, Note: method}
+	attrs["clusterSizeOptin"] = devicetable.Value{Value: int64(optin), Source: devicetable.Probed, Instrument: instrument,
+		Note: method + "; with non-portable cluster sizes allowed"}
+	return nil
+}
+
+// copyRates returns c with the minimum, median and maximum of gbps, the
+// rates of its c.Runs copies. A rate that is not finite and above zero is
+// an error, not a point.
+func copyRates(c devicetable.Copy, gbps []float64) (devicetable.Copy, error) {
+	if len(gbps) != c.Runs {
+		return c, fmt.Errorf("%d rates of %d copies", len(gbps), c.Runs)
+	}
+	lo, med, hi, err := streamread.Summary(gbps)
+	if err != nil {
+		return c, err
+	}
+	c.MinGBps, c.MedianGBps, c.MaxGBps = lo, med, hi
+	return c, nil
 }
 
 // mapProbe writes the probe file in a directory of its own, runs the
@@ -360,6 +468,13 @@ func summarize(w io.Writer, f devicetable.Facts) {
 	fmt.Fprintln(w)
 	if s := f.StreamRead; s != nil {
 		fmt.Fprintf(w, "cudadevicetable: stream read %.1f GB/s (best full-device median, %d MiB buffer)\n", s.GBps, s.BufferBytes>>20)
+	}
+	for _, c := range f.Copies {
+		what := c.Locality + " " + c.Kind
+		if c.Kind == devicetable.CopyPeer {
+			what = "peer copy to " + c.Peer
+		}
+		fmt.Fprintf(w, "cudadevicetable: %s %.1f GB/s (median of %d copies of %d MiB; min %.1f, max %.1f)\n", what, c.MedianGBps, c.Runs, c.Bytes>>20, c.MinGBps, c.MaxGBps)
 	}
 	for _, h := range f.HostMappings {
 		switch {

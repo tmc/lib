@@ -962,7 +962,7 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/cudabind/parse.go":                       {n: 1, skip: "not a kernel: in a string: the parser formats a kernel declaration for messages, not compiled"},
 	// One __global__ is a string libclang.Parse only parses, to check the
 	// headers (probeMain "libclang"); nothing compiles it.
-	"nvidia/x/cmd/cudabin/internal/devicetablecmd/measure_cuda.go": {n: 1, units: []string{"cudadevicetable/measure"}},
+	"nvidia/x/cmd/cudabin/internal/devicetablecmd/measure_cuda.go": {n: 2, units: []string{"cudadevicetable/measure", "cudadevicetable/clusterprobe"}},
 	"nvidia/x/cmd/nvtelemetry/internal/cudadoctorcmd/probe.go":     {n: 2, units: []string{"cudadoctor/smoke"}},
 	"nvidia/x/cmd/cudahotswap/demo.go":                             {n: 1, units: []string{"cudahotswap/saxpy"}},
 	"nvidia/x/cmd/cudahotswap/doc.go":                              {n: 1, skip: "not a kernel: in doc comments, not compiled"},

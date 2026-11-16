@@ -163,6 +163,7 @@ func cmdUnits() []unit {
 			},
 		},
 		cudadevicetableUnit(),
+		cudadevicetableClusterProbeUnit(),
 	}...)
 }
 
@@ -193,5 +194,20 @@ func cudadevicetableUnit() unit {
 			return diag_streamread.Source + s, err
 		},
 		kernels: kernels,
+	}
+}
+
+// cudadevicetableClusterProbeUnit is the empty kernel cudaMeter.ClusterSizes
+// (measure_cuda.go) compiles from clusterSource through
+// nvrtcx.WithPhysicalArch. Nothing launches it: ClusterSizes only asks
+// cuOccupancyMaxPotentialClusterSize about it.
+func cudadevicetableClusterProbeUnit() unit {
+	return unit{
+		name:   "cudadevicetable/clusterprobe",
+		archs:  allArchs, // WithPhysicalArch
+		source: goConst("nvidia/x/cmd/cudabin/internal/devicetablecmd", "clusterSource"),
+		kernels: []kernel{
+			{entry: "facts_cluster_probe", launcher: "none: nvidia/x/cmd/cudabin/internal/devicetablecmd/measure_cuda.go cudaMeter.ClusterSizes passes it only to cuOccupancyMaxPotentialClusterSize"},
+		},
 	}
 }

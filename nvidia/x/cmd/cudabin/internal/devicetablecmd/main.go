@@ -12,6 +12,7 @@
 //	cudadevicetable -device 1 -host gpu-host -update path
 //	cudadevicetable -ptxas /usr/local/cuda/bin/ptxas -update path
 //	cudadevicetable -measure -o device.json          measure device 0 and write its record
+//	numactl --cpunodebind=1 --membind=1 cudadevicetable -measure -host-locality remote -peer 1 -o device.json
 //
 // # Measuring a device
 //
@@ -26,10 +27,11 @@
 // toolchain there, only the CUDA driver and NVRTC libraries), and run it
 // with nothing else using the GPU: on a shared host, under that host's GPU
 // lock. A run takes a few seconds once it has the device, allocates -bytes
-// of device memory (4 GiB) and writes one -map-bytes file (1 GiB) under
-// -map-dir, which it removes before it exits, whatever happened. The
-// record carries no host name: -host sets a label for the machine, and
-// without it the record has none.
+// of device memory (4 GiB), then -copy-bytes (1 GiB) of pinned host memory
+// and as much device memory, on the -peer device too when there is one,
+// and writes one -map-bytes file (1 GiB) under -map-dir, which it removes
+// before it exits, whatever happened. The record carries no host name:
+// -host sets a label for the machine, and without it the record has none.
 //
 // The record holds:
 //
@@ -56,12 +58,35 @@
 //     recorded with the stage it failed at and the driver's status. The
 //     file was written a moment earlier, so it is read from the page cache,
 //     not from disk;
+//   - the cluster sizes, on a device whose clusterLaunch attribute is
+//     set: cuOccupancyMaxPotentialClusterSize for an empty kernel compiled
+//     with NVRTC with no compile-time cluster dims, in 32-thread blocks
+//     with no dynamic shared memory on a grid of a multiple of 16 blocks,
+//     about four per SM; once as compiled, recorded as clusterSize, and
+//     once after cuFuncSetAttribute allows non-portable cluster sizes,
+//     recorded as clusterSizeOptin. Each attribute's note gives the
+//     launch configuration. A device without cluster launch records
+//     neither;
+//   - the host-to-device copy rate: cuMemcpyHtoDAsync of a -copy-bytes
+//     cuMemHostAlloc buffer into a device allocation, on one stream, timed
+//     -runs times with CUDA events after one warmup copy that is not
+//     counted; a rate is bytes copied over the event interval. The record
+//     keeps the median, minimum and maximum. The host buffer is wherever
+//     the process's memory policy puts it, and the tool cannot tell which
+//     NUMA node that is: bind the run with numactl, as above, and say with
+//     -host-locality whether the node is the GPU's own (local, the
+//     default) or another (remote). One run records one locality;
+//   - with -peer N, the peer copy rate: cuMemcpyPeerAsync of -copy-bytes
+//     from this device to device N, timed the same way, after peer access
+//     is enabled both ways. Two devices that cannot access each other's
+//     memory record no peer copy, and the tool says why;
 //   - the conditions: date, the commit of this command (-commit, or the
 //     binary's VCS stamp; without either it refuses to run), the CUDA
 //     driver, kernel module and NVRTC versions, and the host's load.
 //
-// What was not measured is absent from the record, never zero: -bytes 0
-// and -map-bytes 0 leave their sections out. After writing the record the
+// What was not measured is absent from the record, never zero: -bytes 0,
+// -map-bytes 0 and -copy-bytes 0 leave their sections out, and -copy-bytes
+// 0 skips the peer copy too. After writing the record the
 // tool prints each measured value that differs from the built-in table's
 // for the same device. It does not change the table.
 //
@@ -113,6 +138,7 @@ var probes = []struct {
 	{"maxSharedMemoryPerMultiprocessor", driver.DevAttrMaxSharedMemoryPerMultiprocessor},
 	{"maxSharedMemoryPerBlock", driver.DevAttrMaxSharedMemoryPerBlock},
 	{"maxSharedMemoryPerBlockOptin", driver.DevAttrMaxSharedMemoryPerBlockOptin},
+	{"l2CacheSize", driver.DevAttrL2CacheSize},
 	{"reservedSharedMemoryPerBlock", driver.DevAttrReservedSharedMemoryPerBlock},
 	{"globalMemoryBusWidth", driver.DevAttrGlobalMemoryBusWidth},
 	{"memoryClockRate", driver.DevAttrMemoryClockRate},
@@ -145,9 +171,12 @@ func Run(args []string) int {
 	measureMode := fs.Bool("measure", false, "measure the device and write a cudadevicetable.Facts record instead of a table record")
 	out := fs.String("o", "", "with -measure: record file (default standard output)")
 	bytes := fs.Uint64("bytes", 4<<30, "with -measure: bytes of the device buffer the stream read reads per launch; 0 skips the stream read")
-	runs := fs.Int("runs", 5, "with -measure: timed launches per launch geometry")
+	runs := fs.Int("runs", 5, "with -measure: timed launches per launch geometry, and timed copies of each kind")
 	mapBytes := fs.Uint64("map-bytes", 1<<30, "with -measure: size of the file the host-mapping probe maps; 0 skips the probe")
 	mapDir := fs.String("map-dir", "", "with -measure: directory to create the probe file's directory in (default the system temporary directory)")
+	copyBytes := fs.Uint64("copy-bytes", 1<<30, "with -measure: bytes per timed host-to-device and peer copy; 0 skips the copies")
+	hostLocality := fs.String("host-locality", devicetable.LocalityLocal, "with -measure: where the pinned host buffer's NUMA node is relative to the GPU, local or remote, as the run was bound")
+	peer := fs.Int("peer", -1, "with -measure: ordinal of a device to time peer copies to; negative skips them")
 	commit := fs.String("commit", "", "with -measure: revision of the measuring code (default the binary's VCS stamp)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -166,6 +195,7 @@ func Run(args []string) int {
 		runFn = func() error {
 			return runMeasure(*ordinal, *out, measureOptions{
 				Host: *host, Commit: *commit, Bytes: *bytes &^ 15, Runs: *runs, MapBytes: *mapBytes, MapDir: *mapDir,
+				CopyBytes: *copyBytes, HostLocality: *hostLocality, Peer: *peer,
 			})
 		}
 	}
