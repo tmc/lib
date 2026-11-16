@@ -176,7 +176,7 @@ var rawOpDocs = []*OpDoc{
 		Mnemonic:         "mmaf_scaled",
 		Category:         CatComputeMMA,
 		Summary:          "Block-scaled matrix multiply-accumulate with exponent scale factors (NVFP4, MXFP8) on Blackwell.",
-		Syntax:           []string{"%acc = cuda_tile.mmaf_scaled %A, %scaleA, %B, %scaleB, %C : ..."},
+		Syntax:           []string{"%result = cuda_tile.mmaf_scaled %lhs, %rhs, %acc, %lhs_scale, %rhs_scale : ..."},
 		MinArch:          "sm_100",
 		HardwareLowering: "tcgen05.mma",
 	},

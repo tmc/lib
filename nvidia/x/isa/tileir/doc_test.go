@@ -146,3 +146,14 @@ func TestExplainAndHoverInfo(t *testing.T) {
 		t.Errorf("HoverInfo for unknown did not report unknown: %s", hoverUnknown)
 	}
 }
+
+func TestMmafScaledDocSyntaxOrder(t *testing.T) {
+	info := tileir.LookupDoc("mmaf_scaled")
+	if info == nil || len(info.Syntax) == 0 {
+		t.Fatal("missing mmaf_scaled doc")
+	}
+	want := "cuda_tile.mmaf_scaled %lhs, %rhs, %acc, %lhs_scale, %rhs_scale"
+	if !strings.Contains(info.Syntax[0], want) {
+		t.Fatalf("Syntax[0] = %q, want substring %q", info.Syntax[0], want)
+	}
+}
