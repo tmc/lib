@@ -1,0 +1,59 @@
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry tc_f16(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::1.kind::f16 [t0], d0, d1, t1, q;
+ ret;
+}
+.visible .entry tc_tf32(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::1.kind::tf32 [t0], d0, d1, t1, q;
+ ret;
+}
+.visible .entry tc_f8f6f4(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::1.kind::f8f6f4 [t0], d0, d1, t1, q;
+ ret;
+}
+.visible .entry tc_i8(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::1.kind::i8 [t0], d0, d1, t1, q;
+ ret;
+}
+.visible .entry tc_mxf8f6f4(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale [t0], d0, d1, t1, [t2], [t2], q;
+ ret;
+}
+.visible .entry tc_mxf4(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::1.kind::mxf4.block_scale [t0], d0, d1, t1, [t2], [t2], q;
+ ret;
+}
+.visible .entry tc_mxf4nvf4(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::4X [t0], d0, d1, t1, [t2], [t2], q;
+ ret;
+}
+.visible .entry tc_f16_2cta(.param .u64 p)
+{
+ .reg .b32 t<4>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; cvt.u32.u64 t0,d0; mov.b32 t1,t0; mov.b32 t2,t0; setp.ne.u64 q,d0,0;
+ tcgen05.mma.cta_group::2.kind::f16 [t0], d0, d1, t1, q;
+ ret;
+}

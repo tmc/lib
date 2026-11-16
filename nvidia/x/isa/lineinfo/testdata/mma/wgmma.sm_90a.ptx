@@ -1,0 +1,102 @@
+.version 9.0
+.target sm_90a
+.address_size 64
+.visible .entry wg_bf16(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16 {f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31}, d0, d1, q, 1, 1, 0, 0;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_f16(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k16.f32.f16.f16 {f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31}, d0, d1, q, 1, 1, 0, 0;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_f16acc(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k16.f16.f16.f16 {r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15}, d0, d1, q, 1, 1, 0, 0;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_tf32(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k8.f32.tf32.tf32 {f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31}, d0, d1, q, 1, 1;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_e4m3(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k32.f32.e4m3.e4m3 {f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31}, d0, d1, q, 1, 1;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_e5m2(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k32.f32.e5m2.e4m3 {f0,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f21,f22,f23,f24,f25,f26,f27,f28,f29,f30,f31}, d0, d1, q, 1, 1;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_s8(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k32.s32.s8.s8 {r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r18,r19,r20,r21,r22,r23,r24,r25,r26,r27,r28,r29,r30,r31}, d0, d1, q;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_u8(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k32.s32.u8.s8 {r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r18,r19,r20,r21,r22,r23,r24,r25,r26,r27,r28,r29,r30,r31}, d0, d1, q;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}
+.visible .entry wg_b1(.param .u64 p)
+{
+ .reg .f32 f<65>; .reg .b32 r<65>; .reg .b64 d<4>; .reg .pred q;
+ ld.param.u64 d0,[p]; mov.b64 d1,d0; setp.ne.u64 q,d0,0;
+ wgmma.fence.sync.aligned;
+ wgmma.mma_async.sync.aligned.m64n64k256.s32.b1.b1.and.popc {r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r18,r19,r20,r21,r22,r23,r24,r25,r26,r27,r28,r29,r30,r31}, d0, d1, q;
+ wgmma.commit_group.sync.aligned;
+ wgmma.wait_group.sync.aligned 0;
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r0;
+ ret;
+}

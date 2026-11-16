@@ -350,10 +350,10 @@ func TestCalibrateWorkloadUnavailableAndRejectedOutcomesVisible(t *testing.T) {
 	})
 
 	t.Run("non_fp32_absent_peak", func(t *testing.T) {
-		// Replace the FADD mnemonic with HMMA.16816.F32.F16 while keeping the
+		// Replace the FADD mnemonic with HMMA.16816.F32 while keeping the
 		// 16-byte instruction encodings intact so the fixture exercises an
 		// observed non-FP32 attribution against the FP32-only peak table.
-		hmmaSASS := strings.Replace(roundtripSASS(t), "FADD R9, R2, R5", "HMMA.16816.F32.F16 R9, R2, R5, R9", 1)
+		hmmaSASS := strings.Replace(roundtripSASS(t), "FADD R9, R2, R5", "HMMA.16816.F32 R9, R2, R5, R9", 1)
 		r := observedAddkReport(t, hmmaSASS)
 		res, err := CalibrateWorkload(context.Background(), CalibrationRequest{
 			Workload: "gemm-10240-fp16-tensor",

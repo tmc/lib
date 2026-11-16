@@ -33,10 +33,13 @@ type PrecisionAttribution struct {
 	Limitations []string                      `json:"limitations"`
 }
 
-var sassTensorShape = regexp.MustCompile(`^(?:[0-9]+|M[0-9]+N[0-9]+K[0-9]+)$`)
+// sassTensorShape matches the shape modifier of a tensor mnemonic:
+// HMMA.16816, DMMA.884, and the lowercase-x forms HGMMA.64x64x16 and
+// DMMA.8x8x4 (testdata/mma).
+var sassTensorShape = regexp.MustCompile(`^(?:[0-9]+|[0-9]+x[0-9]+x[0-9]+)$`)
 
 // nonArithmeticMnemonics names instructions that do not execute on a
-// floating-point or tensor pipe modeled by cudaroofline.Precision and are
+// floating-point or tensor pipe modeled by obsmodel.Precision and are
 // excluded from static precision attribution. Any mnemonic absent from both
 // this table and the arithmetic classifiers is treated as ambiguous rather than
 // silently ignored.
@@ -116,7 +119,7 @@ var (
 )
 
 // classifyPrecisionOpcode classifies a full SASS opcode spelling into
-// cudaroofline.Precision. When counted is false and reason is empty, the
+// obsmodel.Precision. When counted is false and reason is empty, the
 // instruction is explicitly excluded as non-arithmetic. When reason is
 // nonempty, the instruction has an unrecognized or ambiguous arithmetic/tensor
 // format and prevents fabricating a dominant precision attribution.
@@ -153,7 +156,7 @@ func classifyPrecisionOpcode(opcode string) (prec obsmodel.Precision, counted bo
 	case fp16ScalarMnemonics[base]:
 		for _, m := range mods {
 			if m == "BF16" || m == "BF16_V2" {
-				return "", false, fmt.Sprintf("opcode %q uses non-tensor BF16 modifier %q with no cudaroofline.Precision representation", opcode, m)
+				return "", false, fmt.Sprintf("opcode %q uses non-tensor BF16 modifier %q with no obsmodel.Precision representation", opcode, m)
 			}
 			if nonFP16FormatModifiers[m] {
 				return "", false, fmt.Sprintf("opcode %q has ambiguous modifier %q for FP16 pipe", opcode, m)
@@ -175,7 +178,18 @@ func classifyPrecisionOpcode(opcode string) (prec obsmodel.Precision, counted bo
 		}
 		return obsmodel.FP64, true, ""
 
-	case base == "IMMA" || base == "UTCIMMA":
+	case base == "UTCIMMA":
+		// tcgen05.mma.kind::i8 is the only kind that assembles to UTCIMMA
+		// (testdata/mma/tcgen05.sm_100a.sass), and kind::i8 takes 8-bit
+		// integer inputs. Its formats are in the instruction descriptor.
+		for _, m := range mods {
+			if !tensorControlModifiers[m] && m != "2CTA" {
+				return "", false, fmt.Sprintf("opcode %q has unrecognized UTCIMMA modifier %q", opcode, m)
+			}
+		}
+		return obsmodel.INT8Tensor, true, ""
+
+	case base == "IMMA" || base == "IGMMA":
 		var int8Inputs int
 		for _, m := range mods {
 			switch {
@@ -193,14 +207,20 @@ func classifyPrecisionOpcode(opcode string) (prec obsmodel.Precision, counted bo
 		}
 		return obsmodel.INT8Tensor, true, ""
 
-	case base == "HMMA" || base == "QMMA" || base == "WGMMA" || base == "UTCMMA" || base == "UTCHMMA" || base == "UTCQMMA":
+	case base == "HMMA" || base == "HGMMA" || base == "QMMA" || base == "QGMMA":
 		return classifyTensorOpcode(opcode, base, mods)
 
-	case base == "BMMA" || base == "OMMA" || base == "QDMA":
-		return "", false, fmt.Sprintf("opcode %q uses a tensor format with no cudaroofline.Precision representation", opcode)
+	case base == "UTCHMMA" || base == "UTCQMMA":
+		// UTCHMMA is tcgen05.mma kind::f16 (F16 or BF16) and kind::tf32;
+		// UTCQMMA is kind::f8f6f4 and kind::mxf8f6f4 (testdata/mma). The
+		// opcode does not say which format: the instruction descriptor does.
+		return "", false, fmt.Sprintf("opcode %q keeps its input format in the instruction descriptor, not the opcode", opcode)
+
+	case base == "BMMA" || base == "BGMMA" || base == "OMMA" || base == "UTCOMMA" || base == "QDMA":
+		return "", false, fmt.Sprintf("opcode %q uses a tensor format with no obsmodel.Precision representation", opcode)
 
 	case base == "IDP4A" || base == "IDP2A" || base == "IDP":
-		return "", false, fmt.Sprintf("opcode %q uses a non-tensor integer dot-product pipe with no cudaroofline.Precision representation", opcode)
+		return "", false, fmt.Sprintf("opcode %q uses a non-tensor integer dot-product pipe with no obsmodel.Precision representation", opcode)
 
 	case nonArithmeticMnemonics[base]:
 		return "", false, ""
@@ -217,7 +237,7 @@ func classifyTensorOpcode(opcode, base string, mods []string) (obsmodel.Precisio
 		case sassTensorShape.MatchString(m) || tensorControlModifiers[m]:
 			continue
 		case unsupportedTensorModifiers[m]:
-			return "", false, fmt.Sprintf("opcode %q uses tensor format modifier %q with no cudaroofline.Precision representation", opcode, m)
+			return "", false, fmt.Sprintf("opcode %q uses tensor format modifier %q with no obsmodel.Precision representation", opcode, m)
 		case m == "F32" || m == "FP32" || m == "S32" ||
 			m == "F16" || m == "FP16" || m == "BF16" || m == "TF32" ||
 			m == "E4M3" || m == "E5M2" || m == "FP8" ||
@@ -235,17 +255,20 @@ func classifyTensorOpcode(opcode, base string, mods []string) (obsmodel.Precisio
 	inputTokens := typeTokens
 	if first := typeTokens[0]; first == "F32" || first == "FP32" || first == "S32" {
 		inputTokens = typeTokens[1:]
-		if len(inputTokens) == 0 {
-			return "", false, fmt.Sprintf("opcode %q names accumulator %s without an explicit tensor input format", opcode, first)
-		}
 	} else if (first == "F16" || first == "FP16") && len(typeTokens) > 1 && isFP8Token(typeTokens[1]) {
-		// FP8 tensor instructions may accumulate into F16, e.g. QMMA.16832.F16.E4M3.E5M2.
+		// FP8 tensor instructions may accumulate into F16, e.g. QMMA.16832.F16.E4M3.E4M3.
 		inputTokens = typeTokens[1:]
+	}
+	if len(inputTokens) == 0 && (base == "HMMA" || base == "HGMMA") {
+		// ptxas spells F16 inputs by leaving the input format out:
+		// mma.sync f32.f16.f16.f32 is HMMA.16816.F32 and wgmma f32.f16.f16
+		// is HGMMA.64x64x16.F32 (testdata/mma).
+		inputTokens = []string{"F16"}
 	}
 
 	var want obsmodel.Precision
 	for _, tok := range inputTokens {
-		p, ok := tensorInputPrecision(base, tok)
+		p, ok := tensorInputPrecision(tok)
 		if !ok {
 			return "", false, fmt.Sprintf("opcode %q has invalid or accumulator-only tensor input modifier %q", opcode, tok)
 		}
@@ -255,7 +278,7 @@ func classifyTensorOpcode(opcode, base string, mods []string) (obsmodel.Precisio
 			return "", false, fmt.Sprintf("opcode %q mixes incompatible tensor input formats (%s and %s)", opcode, want, p)
 		}
 	}
-	if (base == "QMMA" || base == "UTCQMMA") && want != obsmodel.FP8Tensor {
+	if (base == "QMMA" || base == "QGMMA") && want != obsmodel.FP8Tensor {
 		return "", false, fmt.Sprintf("opcode %q uses %s input on a quarter-precision tensor mnemonic", opcode, want)
 	}
 	return want, true, ""
@@ -265,7 +288,7 @@ func isFP8Token(tok string) bool {
 	return tok == "E4M3" || tok == "E5M2" || tok == "FP8"
 }
 
-func tensorInputPrecision(base, tok string) (obsmodel.Precision, bool) {
+func tensorInputPrecision(tok string) (obsmodel.Precision, bool) {
 	switch tok {
 	case "F16", "FP16":
 		return obsmodel.FP16Tensor, true
@@ -275,16 +298,6 @@ func tensorInputPrecision(base, tok string) (obsmodel.Precision, bool) {
 		return obsmodel.TF32Tensor, true
 	case "E4M3", "E5M2", "FP8":
 		return obsmodel.FP8Tensor, true
-	case "S8", "U8", "I8":
-		if base == "WGMMA" || base == "UTCMMA" {
-			return obsmodel.INT8Tensor, true
-		}
-		return "", false
-	case "F64", "FP64":
-		if base == "WGMMA" || base == "UTCMMA" {
-			return obsmodel.FP64, true
-		}
-		return "", false
 	default:
 		return "", false
 	}
@@ -305,8 +318,8 @@ func (r *Report) requested(name string) bool {
 }
 
 // addPrecisionAttribution classifies the selected function's full SASS opcodes,
-// aggregates checked uint64 counts per cudaroofline.Precision, and invokes
-// cudacensus.AttributeFromMix.
+// aggregates checked uint64 counts per obsmodel.Precision, and invokes
+// obsmodel.AttributeFromMix.
 func (r *Report) addPrecisionAttribution(fn *sass.Function, state, evidence string, quarantined uint64) {
 	if quarantined > 0 {
 		r.unavailable("precision_attribution", StateUnknown, fmt.Sprintf("%d quarantined instructions may be arithmetic operations", quarantined))
@@ -551,7 +564,7 @@ func (r *Report) PrecisionAttribution() (*PrecisionAttribution, error) {
 	return &pa, nil
 }
 
-// InstructionMix returns a validated [cudacensus.InstructionMix] and its
+// InstructionMix returns a validated [obsmodel.InstructionMix] and its
 // evidence state ([StateObserved] or [StateInferred]) from the report's
 // precision_attribution feature. An inferred mix came from supplied SASS text
 // whose encodings did not cover the image's .text section and must not be

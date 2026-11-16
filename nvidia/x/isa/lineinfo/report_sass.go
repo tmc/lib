@@ -23,7 +23,7 @@ const maxQuarantineDiagnostics = 16
 
 var (
 	sassMnemonic = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
-	sassModifier = regexp.MustCompile(`^[A-Z0-9_]+$`)
+	sassModifier = regexp.MustCompile(`^(?:[A-Z0-9_]+|[0-9]+x[0-9]+x[0-9]+)$`)
 	// sassWidth matches modifiers spelled like a size. One missing from
 	// memoryWidths, such as the 256 in LDG.E.ENL2.256, is ambiguous.
 	sassWidth = regexp.MustCompile(`^[US]?[0-9]+$`)

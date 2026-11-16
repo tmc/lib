@@ -73,7 +73,7 @@ func TestCalibrateWorkloadFloatingPrecisionWithConstructedProfile(t *testing.T) 
 	}{
 		{
 			name:      "fp16_tensor",
-			mnemonic:  "HMMA.16816.F32.F16 R9, R2, R5, R9",
+			mnemonic:  "HMMA.16816.F32 R9, R2, R5, R9",
 			precision: obsmodel.FP16Tensor,
 			wantPeak:  160.0,
 			activity:  0.5, // 80.0 TFLOPS achieved (exceeds 40.0 FP32 peak, bounded by 160.0 FP16Tensor peak)
@@ -130,7 +130,7 @@ func TestCalibrateWorkloadFloatingPrecisionWithConstructedProfile(t *testing.T) 
 }
 
 func TestCalibrateWorkloadRefusesINT8TensorBeforeObserve(t *testing.T) {
-	immaSASS := strings.Replace(roundtripSASS(t), "FADD R9, R2, R5", "IMMA.16832.S32.S8.S8 R9, R2, R5, R9", 1)
+	immaSASS := strings.Replace(roundtripSASS(t), "FADD R9, R2, R5", "IMMA.16832.S8.S8 R9, R2, R5, R9", 1)
 	r := observedAddkReport(t, immaSASS)
 	m := constructedCalibrationPrecisionModel(t)
 
@@ -157,7 +157,7 @@ func TestCalibrateWorkloadRefusesINT8TensorBeforeObserve(t *testing.T) {
 }
 
 func TestCalibrateWorkloadIdentityAndProfileConsistencyRefusals(t *testing.T) {
-	hmmaSASS := strings.Replace(roundtripSASS(t), "FADD R9, R2, R5", "HMMA.16816.F32.F16 R9, R2, R5, R9", 1)
+	hmmaSASS := strings.Replace(roundtripSASS(t), "FADD R9, R2, R5", "HMMA.16816.F32 R9, R2, R5, R9", 1)
 	r := observedAddkReport(t, hmmaSASS)
 
 	for _, tc := range []struct {

@@ -215,5 +215,12 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		delete(excluded, k)
 		excluded[filepath.FromSlash(k)] = v
 	}
+	mma, err := filepath.Glob(filepath.Join("testdata", "mma", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range mma {
+		excluded[f] = "tensor-instruction probe of instruction_mix_sass_test.go, not an annotated line-info unit"
+	}
 	cudatest.CheckSeedCoverage(t, "testdata", seeded, excluded)
 }

@@ -100,7 +100,7 @@ func TestPrecisionAttributionMixedFormatsAndEstimate(t *testing.T) {
 	}{
 		{
 			name:      "fp16_tensor_dominant_over_fp32",
-			opcodes:   []string{"LDG.E.128", "HMMA.16816.F32.F16", "HMMA.16816.F32.F16", "HMMA.16816.F16", "FADD.FTZ", "STG.E.128", "EXIT"},
+			opcodes:   []string{"LDG.E.128", "HMMA.16816.F32", "HMMA.16816.F32", "HMMA.16816.F16", "FADD.FTZ", "STG.E.128", "EXIT"},
 			wantPrec:  obsmodel.FP16Tensor,
 			wantShare: 0.75,
 			wantCount: 4,
@@ -108,7 +108,7 @@ func TestPrecisionAttributionMixedFormatsAndEstimate(t *testing.T) {
 		},
 		{
 			name:      "bf16_tensor_distinct_from_fp16_tensor",
-			opcodes:   []string{"HMMA.16816.F32.BF16", "HMMA.16816.F32.BF16", "HMMA.16816.F32.F16", "EXIT"},
+			opcodes:   []string{"HMMA.16816.F32.BF16", "HMMA.16816.F32.BF16", "HMMA.16816.F32", "EXIT"},
 			wantPrec:  obsmodel.BF16Tensor,
 			wantShare: 2.0 / 3.0,
 			wantCount: 3,
@@ -116,7 +116,7 @@ func TestPrecisionAttributionMixedFormatsAndEstimate(t *testing.T) {
 		},
 		{
 			name:      "tf32_tensor_distinct_from_fp32_scalar",
-			opcodes:   []string{"HMMA.1688.F32.TF32", "HMMA.16816.F32.TF32", "FFMA", "EXIT"},
+			opcodes:   []string{"HMMA.1688.F32.TF32", "HMMA.1688.F32.TF32", "FFMA", "EXIT"},
 			wantPrec:  obsmodel.TF32Tensor,
 			wantShare: 2.0 / 3.0,
 			wantCount: 3,
@@ -124,7 +124,7 @@ func TestPrecisionAttributionMixedFormatsAndEstimate(t *testing.T) {
 		},
 		{
 			name:      "fp8_tensor_e4m3_and_e5m2",
-			opcodes:   []string{"QMMA.16832.F32.E4M3.E5M2", "QMMA.16832.F16.E4M3.E4M3", "HMMA.16832.F32.E5M2", "FADD", "EXIT"},
+			opcodes:   []string{"QMMA.16832.F32.E5M2.E4M3", "QMMA.16832.F16.E4M3.E4M3", "QGMMA.64x64x32.F32.E4M3.E4M3", "FADD", "EXIT"},
 			wantPrec:  obsmodel.FP8Tensor,
 			wantShare: 0.75,
 			wantCount: 4,
@@ -132,7 +132,7 @@ func TestPrecisionAttributionMixedFormatsAndEstimate(t *testing.T) {
 		},
 		{
 			name:      "int8_tensor_imma_with_s32_accumulator",
-			opcodes:   []string{"IMMA.16832.S32.S8.S8", "IMMA.8816.U8.S8", "FADD", "IMAD.WIDE.U32", "EXIT"},
+			opcodes:   []string{"IMMA.16832.S8.S8", "IGMMA.64x64x32.U8.S8", "FADD", "IMAD.WIDE.U32", "EXIT"},
 			wantPrec:  obsmodel.INT8Tensor,
 			wantShare: 2.0 / 3.0,
 			wantCount: 3,
@@ -140,7 +140,7 @@ func TestPrecisionAttributionMixedFormatsAndEstimate(t *testing.T) {
 		},
 		{
 			name:      "fp64_scalar_and_dmma",
-			opcodes:   []string{"DFMA", "DADD", "DMMA.1688.F64", "FADD", "EXIT"},
+			opcodes:   []string{"DFMA", "DADD", "DMMA.8x8x4", "FADD", "EXIT"},
 			wantPrec:  obsmodel.FP64,
 			wantShare: 0.75,
 			wantCount: 4,
@@ -242,13 +242,8 @@ func TestPrecisionAttributionRefusalsAndUnavailable(t *testing.T) {
 		},
 		{
 			name:     "tie_between_formats",
-			sass:     kernelSASS("sm_121a", "FFMA", "FFMA", "HMMA.16816.F32.F16", "HMMA.16816.F32.F16", "EXIT"),
+			sass:     kernelSASS("sm_121a", "FFMA", "FFMA", "HMMA.16816.F32", "HMMA.16816.F32", "EXIT"),
 			wantDiag: "no dominant precision",
-		},
-		{
-			name:     "hmma_accumulator_f32_without_input_format",
-			sass:     kernelSASS("sm_121a", "HMMA.16816.F32", "FFMA", "FFMA", "EXIT"),
-			wantDiag: "names accumulator F32 without an explicit tensor input format",
 		},
 		{
 			name:     "bare_hmma_without_input_format",
@@ -257,17 +252,17 @@ func TestPrecisionAttributionRefusalsAndUnavailable(t *testing.T) {
 		},
 		{
 			name:     "unknown_fp4_tensor_input_does_not_disappear",
-			sass:     kernelSASS("sm_121a", "FFMA", "FFMA", "FFMA", "HMMA.16816.F32.E2M1", "EXIT"),
-			wantDiag: "no cudaroofline.Precision representation",
+			sass:     kernelSASS("sm_121a", "FFMA", "FFMA", "FFMA", "QMMA.16832.F32.E2M1.E2M1", "EXIT"),
+			wantDiag: "no obsmodel.Precision representation",
 		},
 		{
 			name:     "omma_tensor_rejected",
-			sass:     kernelSASS("sm_121a", "FFMA", "OMMA.16864.F32.E2M1", "EXIT"),
-			wantDiag: "no cudaroofline.Precision representation",
+			sass:     kernelSASS("sm_121a", "FFMA", "OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X", "EXIT"),
+			wantDiag: "no obsmodel.Precision representation",
 		},
 		{
 			name:     "imma_subbyte_s4_rejected",
-			sass:     kernelSASS("sm_121a", "IMMA.16832.S32.S8.S8", "IMMA.16832.S32.S8.S8", "IMMA.8832.S32.S4.S4", "EXIT"),
+			sass:     kernelSASS("sm_121a", "IMMA.16832.S8.S8", "IMMA.16832.S8.S8", "IMMA.16864.S4.S4", "EXIT"),
 			wantDiag: "unsupported or ambiguous IMMA modifier",
 		},
 		{
@@ -370,7 +365,7 @@ func TestPrecisionAttributionValidateRejects(t *testing.T) {
 		{"wrong_share", func(_ *Report, pa *PrecisionAttribution) { pa.Share = 0.5 }},
 		{"wrong_dominant_precision", func(_ *Report, pa *PrecisionAttribution) { pa.Precision = obsmodel.FP16Tensor }},
 		{"counted_mismatch", func(_ *Report, pa *PrecisionAttribution) { pa.Counted = 2 }},
-		{"opcode_mismatch", func(_ *Report, pa *PrecisionAttribution) { pa.Opcodes = map[string]uint64{"HMMA.16816.F32.F16": 1} }},
+		{"opcode_mismatch", func(_ *Report, pa *PrecisionAttribution) { pa.Opcodes = map[string]uint64{"HMMA.16816.F32": 1} }},
 		{"non_arithmetic_in_opcodes", func(_ *Report, pa *PrecisionAttribution) { pa.Opcodes["LDG.E"] = 1 }},
 		{"empty_limitations", func(_ *Report, pa *PrecisionAttribution) { pa.Limitations = nil }},
 		{"predicated_over_counted", func(_ *Report, pa *PrecisionAttribution) { pa.Predicated = pa.Counted + 1 }},

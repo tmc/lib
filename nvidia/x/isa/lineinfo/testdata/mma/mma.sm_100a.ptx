@@ -1,0 +1,91 @@
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry mma_bf16(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {f0,f1,f2,f3}, {r0,r1,r2,r3}, {r4,r5}, {f4,f4,f4,f4};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_f16(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {f0,f1,f2,f3}, {r0,r1,r2,r3}, {r4,r5}, {f4,f4,f4,f4};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_f16_f16acc(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {r8,r9}, {r0,r1,r2,r3}, {r4,r5}, {r6,r6};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_tf32(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 {f0,f1,f2,f3}, {r0,r1,r2,r3}, {r4,r5}, {f4,f4,f4,f4};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_s8(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {r8,r9,r10,r11}, {r0,r1,r2,r3}, {r4,r5}, {r6,r6,r6,r6};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_u8s8(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k32.row.col.s32.u8.s8.s32 {r8,r9,r10,r11}, {r0,r1,r2,r3}, {r4,r5}, {r6,r6,r6,r6};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_s4(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k64.row.col.s32.s4.s4.s32 {r8,r9,r10,r11}, {r0,r1,r2,r3}, {r4,r5}, {r6,r6,r6,r6};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_f64(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {g0,g1}, {g4}, {g4}, {g4,g4};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_e4m3(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 {f0,f1,f2,f3}, {r0,r1,r2,r3}, {r4,r5}, {f4,f4,f4,f4};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_e5m2_e4m3(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k32.row.col.f32.e5m2.e4m3.f32 {f0,f1,f2,f3}, {r0,r1,r2,r3}, {r4,r5}, {f4,f4,f4,f4};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
+.visible .entry mma_e4m3_f16acc(.param .u64 p)
+{
+ .reg .f32 f<8>; .reg .f64 g<8>; .reg .b32 r<16>; .reg .b64 d<2>;
+ ld.param.u64 d0,[p]; ld.global.b32 r0,[d0]; mov.b32 r1,r0; mov.b32 r2,r0; mov.b32 r3,r0; mov.b32 r4,r0; mov.b32 r5,r0; mov.f32 f4,0f00000000; ld.global.f64 g4,[d0];
+ mma.sync.aligned.m16n8k32.row.col.f16.e4m3.e4m3.f16 {r8,r9}, {r0,r1,r2,r3}, {r4,r5}, {r6,r6};
+ st.global.f32 [d0], f0; st.global.b32 [d0+4], r8; st.global.f64 [d0+8], g0;
+ ret;
+}
