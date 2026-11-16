@@ -156,9 +156,10 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 	}, nil
 }
 
-var recordedSASSRe = regexp.MustCompile(`^/\*([0-9a-f]+)\*/\s+(@!?U?P[0-9T]\s+)?(\S+)\s*(.*?)\s*;$`)
+var recordedSASSRe = regexp.MustCompile(`^/\*([0-9a-f]+)\*/\s+(@!?U?P[0-9T]\s+)?(\S+)\s*(.*?)\s*;(?:\s*/\* 0x[0-9a-f]{16} \*/)?$`)
 
-// parseRecordedSASS parses nvdisasm -c instruction lines.
+// parseRecordedSASS parses nvdisasm -c -hex instruction lines. It keeps the
+// address, mnemonic and operands and skips the encoding words.
 func parseRecordedSASS(text string) []AnnotatedSASSInst {
 	var out []AnnotatedSASSInst
 	for line := range strings.Lines(text) {

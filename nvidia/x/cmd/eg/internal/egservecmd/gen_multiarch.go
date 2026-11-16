@@ -12,7 +12,7 @@
 // commands, the SHA-256 of the source compiled, and for each target either
 // the ptxas -v report and the leading PTX and SASS instructions of every
 // entry function, or the compiler's error.
-package main
+package egservecmd
 
 import (
 	"bytes"
@@ -58,13 +58,13 @@ for a in %s; do
 	nvcc --ptx -w -arch=$a "$d/t.cu" -o "$d/$a.ptx"
 	cat "$d/$a.ptx"
 	echo "@@$a/sass"
-	nvdisasm -c "$d/$a.cubin"
+	nvdisasm -c -hex "$d/$a.cubin"
 done
 `
 
 const commands = `nvcc --cubin -w -arch=<arch> -Xptxas -v trajectory.cu
 nvcc --ptx -w -arch=<arch> trajectory.cu
-nvdisasm -c trajectory.cubin`
+nvdisasm -c -hex trajectory.cubin`
 
 func main() {
 	log.SetFlags(0)
@@ -134,7 +134,8 @@ func split(s string) map[string]string {
 var (
 	ptxEntryRe  = regexp.MustCompile(`^\.visible \.entry (\w+)\(`)
 	sassEntryRe = regexp.MustCompile(`^\.text\.(\w+):$`)
-	sassLineRe  = regexp.MustCompile(`^\s*/\*[0-9a-f]+\*/\s+(.*;)\s*$`)
+	sassLineRe  = regexp.MustCompile(`^\s*/\*[0-9a-f]+\*/\s+(.*;)\s*(?:/\* 0x[0-9a-f]{16} \*/)?\s*$`)
+	sassHiRe    = regexp.MustCompile(`^\s*/\* 0x[0-9a-f]{16} \*/\s*$`)
 )
 
 // ptxInst reports whether line is a PTX instruction, returning it trimmed.
@@ -151,7 +152,7 @@ func ptxInst(line string) (string, bool) {
 }
 
 // sassInst reports whether line is a SASS instruction other than NOP,
-// returning it with its address.
+// returning it with its address and the low word of its encoding.
 func sassInst(line string) (string, bool) {
 	if !sassLineRe.MatchString(line) || strings.Contains(line, " NOP") {
 		return "", false
@@ -170,6 +171,7 @@ func entries(text string, start *regexp.Regexp, inst func(string) (string, bool)
 	var out []entryFile
 	var cur *bytes.Buffer
 	n := 0
+	hi := false
 	for line := range strings.Lines(text) {
 		line = strings.TrimRight(line, "\n")
 		if m := start.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
@@ -182,13 +184,26 @@ func entries(text string, start *regexp.Regexp, inst func(string) (string, bool)
 			n = 0
 			continue
 		}
-		if cur == nil || n >= listingLen {
+		if cur == nil {
+			continue
+		}
+		if hi && sassHiRe.MatchString(line) {
+			// The high word of the encoding nvdisasm -hex prints on the
+			// line below the instruction.
+			cur.WriteString(strings.TrimSpace(line) + "\n")
+			out[len(out)-1].data = cur.Bytes()
+			hi = false
+			continue
+		}
+		hi = false
+		if n >= listingLen {
 			continue
 		}
 		if s, ok := inst(line); ok {
 			cur.WriteString(s + "\n")
 			n++
 			out[len(out)-1].data = cur.Bytes()
+			hi = true
 		}
 	}
 	return out
