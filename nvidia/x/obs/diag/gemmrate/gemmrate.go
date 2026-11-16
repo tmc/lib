@@ -9,8 +9,9 @@ import (
 
 // Precisions of a [Config].
 const (
-	BF16 = "bf16" // BF16 inputs
-	FP8  = "fp8"  // FP8 E4M3 inputs
+	BF16  = "bf16"  // BF16 inputs
+	FP8   = "fp8"   // FP8 E4M3 inputs
+	NVFP4 = "nvfp4" // FP4 E2M1 inputs with a UE4M3 scale per 16 elements of K
 )
 
 // ErrUnsupported reports that the device or library cannot run the
@@ -20,11 +21,11 @@ var ErrUnsupported = errors.New("unsupported")
 // Config describes a measurement.
 //
 // The product is D = op(A)*B with op(A) M by K and B K by N, column-major,
-// A stored transposed (the TN layout cuBLASLt requires for FP8 and uses
-// here for both precisions). D is BF16.
+// A stored transposed (the TN layout cuBLASLt requires for FP8 and NVFP4
+// and uses here for every precision). D is BF16.
 type Config struct {
 	M, N, K   int
-	Precision string // BF16 or FP8
+	Precision string // BF16, FP8 or NVFP4
 	Runs      int    // timed calls
 	Warmup    int    // untimed calls before the first timed one
 	// Ring is the number of distinct A and B buffers the calls cycle
@@ -35,7 +36,7 @@ type Config struct {
 
 func (c Config) validate() error {
 	switch c.Precision {
-	case BF16, FP8:
+	case BF16, FP8, NVFP4:
 	default:
 		return fmt.Errorf("unknown precision %q", c.Precision)
 	}
@@ -44,6 +45,9 @@ func (c Config) validate() error {
 	}
 	if c.Precision == FP8 && (c.M%16 != 0 || c.N%16 != 0 || c.K%16 != 0) {
 		return fmt.Errorf("fp8 shape %dx%dx%d not a multiple of 16", c.M, c.N, c.K)
+	}
+	if c.Precision == NVFP4 && (c.M%32 != 0 || c.N%32 != 0 || c.K%32 != 0) {
+		return fmt.Errorf("nvfp4 shape %dx%dx%d not a multiple of 32", c.M, c.N, c.K)
 	}
 	if c.Runs < 1 {
 		return fmt.Errorf("runs %d < 1", c.Runs)
@@ -57,12 +61,15 @@ func (c Config) validate() error {
 	return nil
 }
 
-// elemBytes returns the size of one input element.
-func (c Config) elemBytes() int {
-	if c.Precision == FP8 {
-		return 1
+// inputBytes returns the size of one A and one B, with their block scales.
+func (c Config) inputBytes() int {
+	switch c.Precision {
+	case FP8:
+		return c.K * (c.M + c.N)
+	case NVFP4:
+		return c.K*(c.M+c.N)/2 + scaleBytes(c.M, c.K) + scaleBytes(c.N, c.K)
 	}
-	return 2
+	return 2 * c.K * (c.M + c.N)
 }
 
 // flops returns the floating-point operations of one call.

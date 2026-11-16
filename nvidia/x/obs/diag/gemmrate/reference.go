@@ -5,17 +5,16 @@ import (
 	"math"
 )
 
-// pattern returns n deterministic integers in [-2, 2], as float32.
-// Every value is exact in BF16 and in FP8 E4M3, and every product of two is
-// at most 4 in magnitude, so a K-term dot product is an integer of
-// magnitude at most 4K: exact in FP32 for K < 1<<22, and exact in BF16
-// output for K <= 64.
-func pattern(n int, seed uint32) []float32 {
+// pattern returns n deterministic integers in [-r, r], as float32. For r
+// up to 2 every value is exact in BF16, FP8 E4M3 and FP4 E2M1, and every
+// product of two is at most r*r in magnitude, so a K-term dot product is an
+// integer of magnitude at most r*r*K: exact in FP32 for r*r*K < 1<<24.
+func pattern(n int, seed uint32, r int32) []float32 {
 	xs := make([]float32, n)
 	state := seed*2654435761 + 1
 	for i := range xs {
 		state = state*1664525 + 1013904223
-		xs[i] = float32(int32(state>>24)%5 - 2)
+		xs[i] = float32(int32(state>>24)%(2*r+1) - r)
 	}
 	return xs
 }
@@ -35,17 +34,6 @@ func refRow(a, b []float32, n, k, i int) []float32 {
 		row[j] = float32(sum)
 	}
 	return row
-}
-
-// refGEMM returns D = op(A)*B as refRow does, M by N column-major.
-func refGEMM(a, b []float32, m, n, k int) []float32 {
-	d := make([]float32, m*n)
-	for i := range m {
-		for j, v := range refRow(a, b, n, k, i) {
-			d[i+j*m] = v
-		}
-	}
-	return d
 }
 
 // bf16ULP returns the spacing of BF16 values at the magnitude of x, taken
@@ -105,8 +93,61 @@ func decodeE4M3(b uint8) float32 {
 
 func decodeBF16(b uint16) float32 { return math.Float32frombits(uint32(b) << 16) }
 
+// e2m1 holds the magnitudes of FP4 E2M1 codes 0 through 7: 1 sign bit
+// above 2 exponent bits biased by 1 and 1 mantissa bit.
+var e2m1 = [8]float32{0, 0.5, 1, 1.5, 2, 3, 4, 6}
+
+// decodeE2M1 returns the value of the FP4 E2M1 code in the low 4 bits of c.
+func decodeE2M1(c uint8) float32 {
+	x := e2m1[c&7]
+	if c&8 != 0 {
+		return -x
+	}
+	return x
+}
+
+// encodeE2M1 returns the FP4 E2M1 code of x, +0 for zero, and reports
+// whether x is exact in E2M1.
+func encodeE2M1(x float32) (uint8, bool) {
+	var sign uint8
+	if x < 0 {
+		sign, x = 8, -x
+	}
+	for c, v := range e2m1 {
+		if v == x {
+			if c == 0 {
+				return 0, true
+			}
+			return sign | uint8(c), true
+		}
+	}
+	return 0, false
+}
+
+// scaleBytes returns the size of the VEC16 UE4M3 block scales of a
+// rows by k operand (k along the packed dimension): one byte per 16
+// elements of k, in tiles of 128 rows by 4 scales, rows and scale
+// columns padded to whole tiles.
+func scaleBytes(rows, k int) int {
+	return roundUp(rows, 128) * roundUp((k+15)/16, 4)
+}
+
+func roundUp(x, m int) int { return (x + m - 1) / m * m }
+
+// ue4m3One is the UE4M3 encoding of 1.0: exponent 7 (bias 7), mantissa 0.
+const ue4m3One = 0x38
+
 // encode returns xs in the input format of precision, little-endian. It
 // returns an error if a value is not exact in that format.
+//
+// NVFP4 packs two values per byte, the first in the low 4 bits. CUDA 13.4
+// cuda_fp4.hpp, __nv_cvt_fp4x2_to_bf162raw, decodes .x from the low 4 bits
+// and .y from x >> 4U; its float2 to fp4x2 conversion,
+// cvt.rn.satfinite.e2m1x2.f32 with x.y as the first source and x.x as the
+// second, also puts .x in the low 4 bits. Read from the headers on the
+// GB10 host on 2026-11-16. A GEMM cannot check this order: A and B are
+// both packed along K, so swapping it permutes K alike in both operands
+// and leaves every dot product unchanged.
 func encode(precision string, xs []float32) ([]byte, error) {
 	switch precision {
 	case FP8:
@@ -117,6 +158,19 @@ func encode(precision string, xs []float32) ([]byte, error) {
 				return nil, fmt.Errorf("%v not exact in fp8 e4m3", x)
 			}
 			out[i] = b
+		}
+		return out, nil
+	case NVFP4:
+		if len(xs)%2 != 0 {
+			return nil, fmt.Errorf("odd count %d of fp4 values", len(xs))
+		}
+		out := make([]byte, len(xs)/2)
+		for i, x := range xs {
+			c, ok := encodeE2M1(x)
+			if !ok {
+				return nil, fmt.Errorf("%v not exact in fp4 e2m1", x)
+			}
+			out[i/2] |= c << (4 * (i % 2))
 		}
 		return out, nil
 	case BF16:

@@ -22,9 +22,10 @@ type line struct {
 	Unsupported string `json:",omitempty"`
 }
 
-// TestGEMMRate measures 4096^3 BF16 and FP8 products with one input pair
+// TestGEMMRate measures 4096^3 BF16, FP8 and NVFP4 products with one input pair
 // and with a ring of eight. It fails if a correctness check fails or a rate
-// is not positive; an unsupported FP8 product is recorded, not failed.
+// is not positive; an unsupported FP8 or NVFP4 product is recorded, with
+// the error and its cuBLASLt status text, not failed.
 func TestGEMMRate(t *testing.T) {
 	dev, _ := cudatest.RequireOwned(context.Background(), t)
 
@@ -50,11 +51,11 @@ func TestGEMMRate(t *testing.T) {
 		}
 	}
 
-	for _, precision := range []string{gemmrate.BF16, gemmrate.FP8} {
+	for _, precision := range []string{gemmrate.BF16, gemmrate.FP8, gemmrate.NVFP4} {
 		for _, ring := range []int{1, 8} {
 			cfg := gemmrate.Config{M: 4096, N: 4096, K: 4096, Precision: precision, Runs: 50, Warmup: 20, Ring: ring}
 			res, err := gemmrate.Run(dev, cfg)
-			if precision == gemmrate.FP8 && errors.Is(err, gemmrate.ErrUnsupported) {
+			if precision != gemmrate.BF16 && errors.Is(err, gemmrate.ErrUnsupported) {
 				t.Logf("%s ring %d: %v", precision, ring, err)
 				emit(line{Result: gemmrate.Result{Config: cfg}, Unsupported: err.Error()})
 				continue

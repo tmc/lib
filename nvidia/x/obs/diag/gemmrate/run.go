@@ -17,8 +17,7 @@ import (
 const workspaceBytes = 32 << 20
 
 // gateM, gateN and gateK are the shape of the product checked exactly before
-// timing. With [pattern] inputs its sums are at most 4*gateK = 256 in
-// magnitude, integers that BF16 output holds exactly.
+// timing, on [gateInputs].
 const gateM, gateN, gateK = 64, 64, 64
 
 // timedULPs is the tolerance of the check of the timed product, in BF16
@@ -26,7 +25,8 @@ const gateM, gateN, gateK = 64, 64, 64
 // partial sum is an integer of magnitude at most 4K, exact in an FP32
 // accumulator, and BF16 rounding of the exact sum is off by at most half a
 // unit. The second half unit admits an accumulator narrower than FP32, as
-// FP8 tensor-core accumulation can be. A wrong row, stride, operand or
+// FP8 tensor-core accumulation can be. NVFP4 block scales are all 1.0, so
+// they leave every product unchanged. A wrong row, stride, operand or
 // ring slot moves a sum of K random terms by far more than one unit.
 const timedULPs = 1
 
@@ -53,13 +53,13 @@ func Run(dev *cuda.Device, cfg Config) (Result, error) {
 }
 
 func run(dev *cuda.Device, cfg Config) (res Result, err error) {
-	if cfg.Precision == FP8 {
+	if need := map[string]int{FP8: 89, NVFP4: 100}[cfg.Precision]; need > 0 {
 		major, minor, err := dev.ComputeCapability()
 		if err != nil {
 			return Result{}, fmt.Errorf("compute capability: %w", err)
 		}
-		if major*10+minor < 89 {
-			return Result{}, fmt.Errorf("%w: fp8 needs sm_89 or later, device is sm_%d%d", ErrUnsupported, major, minor)
+		if major*10+minor < need {
+			return Result{}, fmt.Errorf("%w: %s needs sm_%d or later, device is sm_%d%d", ErrUnsupported, cfg.Precision, need, major, minor)
 		}
 	}
 	name, err := dev.Name()
@@ -123,41 +123,35 @@ func run(dev *cuda.Device, cfg Config) (res Result, err error) {
 		return nil
 	}
 
-	// The gate: a small product checked exactly before anything is timed.
-	gp, err := newPlan(h, ws, cfg.Precision, gateM, gateN, gateK)
-	if err != nil {
-		return Result{}, fmt.Errorf("plan %dx%dx%d gate: %w", gateM, gateN, gateK, err)
+	// The gates: small products checked exactly before anything is timed.
+	g := gate{h: h, ws: ws, stream: stream, upload: upload, sync: sync, precision: cfg.Precision}
+	ga, gb := gateInputs(gateM, gateN, gateK)
+	if err := g.check(ga, gb, gateM, gateN, gateK, unitScale, unitScale, kTilesFastest); err != nil {
+		return Result{}, fmt.Errorf("gate %dx%dx%d: %w", gateM, gateN, gateK, err)
 	}
-	defer func() { err = errors.Join(err, gp.close()) }()
-	ga, gb := pattern(gateK*gateM, 1), pattern(gateK*gateN, 2)
-	gd, err := checkedProduct(gp, stream, upload, cfg.Precision, ga, gb, sync)
-	if err != nil {
-		return Result{}, err
-	}
-	if err := compare(gd, refGEMM(ga, gb, gateM, gateN, gateK), 0); err != nil {
-		return Result{}, fmt.Errorf("gate %dx%dx%d product: %w", gateM, gateN, gateK, err)
+	if cfg.Precision == NVFP4 {
+		if err := g.scaleLayout(); err != nil {
+			return Result{}, fmt.Errorf("scale gate %dx%dx%d: %w", scaleGateM, scaleGateN, scaleGateK, err)
+		}
 	}
 
-	p, err := newPlan(h, ws, cfg.Precision, cfg.M, cfg.N, cfg.K)
+	type slot struct{ a, b operand }
+	ring := make([]slot, cfg.Ring)
+	for i := range ring {
+		a, b := ringInputs(cfg, i)
+		var err error
+		if ring[i].a, err = uploadOperand(upload, cfg.Precision, a, cfg.M, cfg.K, unitScale, kTilesFastest); err != nil {
+			return Result{}, fmt.Errorf("ring slot %d A: %w", i, err)
+		}
+		if ring[i].b, err = uploadOperand(upload, cfg.Precision, b, cfg.N, cfg.K, unitScale, kTilesFastest); err != nil {
+			return Result{}, fmt.Errorf("ring slot %d B: %w", i, err)
+		}
+	}
+	p, err := newPlan(h, ws, cfg.Precision, cfg.M, cfg.N, cfg.K, ring[0].a, ring[0].b)
 	if err != nil {
 		return Result{}, err
 	}
 	defer func() { err = errors.Join(err, p.close()) }()
-
-	type slot struct{ a, b driver.DevicePtr }
-	ring := make([]slot, cfg.Ring)
-	for i := range ring {
-		a, b := ringInputs(cfg, i)
-		da, err := encodeUpload(upload, cfg.Precision, a)
-		if err != nil {
-			return Result{}, fmt.Errorf("ring slot %d A: %w", i, err)
-		}
-		db, err := encodeUpload(upload, cfg.Precision, b)
-		if err != nil {
-			return Result{}, fmt.Errorf("ring slot %d B: %w", i, err)
-		}
-		ring[i] = slot{da.Ptr(), db.Ptr()}
-	}
 	d, err := upload(sentinel(2 * cfg.M * cfg.N))
 	if err != nil {
 		return Result{}, err
@@ -256,15 +250,38 @@ func run(dev *cuda.Device, cfg Config) (res Result, err error) {
 // that the check of the timed product also checks which slot it read.
 func ringInputs(cfg Config, i int) (a, b []float32) {
 	s := uint32(100 + 2*i)
-	return pattern(cfg.K*cfg.M, s), pattern(cfg.K*cfg.N, s+1)
+	return pattern(cfg.K*cfg.M, s, 2), pattern(cfg.K*cfg.N, s+1, 2)
 }
 
-func encodeUpload(upload func([]byte) (cuda.Slice[byte], error), precision string, xs []float32) (cuda.Slice[byte], error) {
+// An operand is an input matrix on the device and, for NVFP4, its block
+// scales.
+type operand struct{ data, scale driver.DevicePtr }
+
+// uploadOperand encodes xs, a rows by k operand stored k-major, and
+// uploads it. For NVFP4 it also uploads the block scales s, laid out in
+// order; other precisions ignore s.
+func uploadOperand(upload func([]byte) (cuda.Slice[byte], error), precision string, xs []float32, rows, k int, s scaleFunc, order tileOrder) (operand, error) {
 	data, err := encode(precision, xs)
 	if err != nil {
-		return cuda.Slice[byte]{}, err
+		return operand{}, err
 	}
-	return upload(data)
+	d, err := upload(data)
+	if err != nil {
+		return operand{}, err
+	}
+	op := operand{data: d.Ptr()}
+	if precision == NVFP4 {
+		scales, err := encodeScales(rows, k, s, order)
+		if err != nil {
+			return operand{}, err
+		}
+		sd, err := upload(scales)
+		if err != nil {
+			return operand{}, err
+		}
+		op.scale = sd.Ptr()
+	}
+	return op, nil
 }
 
 // sentinel returns n bytes of 0xff, BF16 NaN, so an output the kernel did
@@ -277,40 +294,81 @@ func sentinel(n int) []byte {
 	return b
 }
 
-// checkedProduct runs p once on a and b and returns D.
-func checkedProduct(p *plan, s *cuda.Stream, upload func([]byte) (cuda.Slice[byte], error), precision string, a, b []float32, sync func() error) ([]float32, error) {
-	da, err := encodeUpload(upload, precision, a)
+// A gate runs small products and checks them exactly.
+type gate struct {
+	h         cublaslt.Handle
+	ws        cuda.Slice[byte]
+	stream    *cuda.Stream
+	upload    func([]byte) (cuda.Slice[byte], error)
+	sync      func() error
+	precision string
+}
+
+// check runs D = op(A)*B with A k by m and B k by n, block scales sa and
+// sb laid out in order (NVFP4 only), and compares D exactly with the
+// reference.
+func (g gate) check(a, b []float32, m, n, k int, sa, sb scaleFunc, order tileOrder) (err error) {
+	da, err := uploadOperand(g.upload, g.precision, a, m, k, sa, order)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("A: %w", err)
 	}
-	db, err := encodeUpload(upload, precision, b)
+	db, err := uploadOperand(g.upload, g.precision, b, n, k, sb, order)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("B: %w", err)
 	}
-	dd, err := upload(sentinel(2 * p.m * p.n))
+	dd, err := g.upload(sentinel(2 * m * n))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := p.matmul(s, da.Ptr(), db.Ptr(), dd.Ptr()); err != nil {
-		return nil, err
+	p, err := newPlan(g.h, g.ws, g.precision, m, n, k, da, db)
+	if err != nil {
+		return err
 	}
-	if err := sync(); err != nil {
-		return nil, err
+	defer func() { err = errors.Join(err, p.close()) }()
+	if err := p.matmul(g.stream, da, db, dd.Ptr()); err != nil {
+		return err
 	}
-	out := make([]byte, 2*p.m*p.n)
+	if err := g.sync(); err != nil {
+		return err
+	}
+	out := make([]byte, 2*m*n)
 	if err := dd.CopyToHost(out); err != nil {
-		return nil, fmt.Errorf("copy product to host: %w", err)
+		return fmt.Errorf("copy product to host: %w", err)
 	}
-	return decodeBF16s(out), nil
+	if g.precision != NVFP4 {
+		sa, sb = unitScale, unitScale
+	}
+	return compare(decodeBF16s(out), refGEMMScaled(a, b, m, n, k, sa, sb), 0)
+}
+
+// scaleLayout checks the NVFP4 block scale layout on [scaleGateInputs]
+// with scales that differ by row, block and tile. If the documented
+// layout fails, it also tries the other tile order, so that the error says
+// which order the device matched, but it fails either way.
+func (g gate) scaleLayout() error {
+	a, b := scaleGateInputs(scaleGateM, scaleGateN, scaleGateK)
+	sa, sb := gateScale(1), gateScale(2)
+	check := func(order tileOrder) error {
+		return g.check(a, b, scaleGateM, scaleGateN, scaleGateK, sa, sb, order)
+	}
+	err := check(kTilesFastest)
+	if err == nil || errors.Is(err, ErrUnsupported) {
+		return err
+	}
+	if alt := check(rowTilesFastest); alt != nil {
+		return fmt.Errorf("%v: %w; %v: %v; neither order matched", kTilesFastest, err, rowTilesFastest, alt)
+	}
+	return fmt.Errorf("%v: %w; %v matched", kTilesFastest, err, rowTilesFastest)
 }
 
 // method describes the measurement of cfg with library lib.
 func method(cfg Config, lib string) string {
-	in := "BF16"
-	if cfg.Precision == FP8 {
-		in = "FP8 E4M3 (no scale pointers, scale 1)"
-	}
-	ringMiB := cfg.Ring * cfg.elemBytes() * cfg.K * (cfg.M + cfg.N) >> 20
+	in := map[string]string{
+		BF16:  "BF16",
+		FP8:   "FP8 E4M3 (no scale pointers, scale 1)",
+		NVFP4: "NVFP4 (E2M1, VEC16 UE4M3 block scales all 1.0, one scale buffer per ring slot)",
+	}[cfg.Precision]
+	ringMiB := cfg.Ring * cfg.inputBytes() >> 20
 	return fmt.Sprintf("%s matmul TN, %s inputs, CUBLAS_COMPUTE_32F, FP32 scale, BF16 C=D, alpha 1 beta 0, heuristic's first algorithm, %d MiB workspace; "+
 		"device time of each call between two CUDA events on one stream, after %d untimed calls; inputs cycled over %d A/B pairs (%d MiB)",
 		lib, in, workspaceBytes>>20, cfg.Warmup, cfg.Ring, ringMiB)
@@ -326,23 +384,23 @@ func libVersion() string {
 
 // A plan is a cuBLASLt product of one shape with its chosen algorithm.
 type plan struct {
-	m, n    int
-	h       cublaslt.Handle
-	ws      cuda.Slice[byte]
-	desc    cublaslt.MatmulDesc
-	a, b, d cublaslt.MatrixLayout
-	algo    cublaslt.MatmulAlgo
-	info    string
+	precision string
+	m, n      int
+	h         cublaslt.Handle
+	ws        cuda.Slice[byte]
+	desc      cublaslt.MatmulDesc
+	a, b, d   cublaslt.MatrixLayout
+	algo      cublaslt.MatmulAlgo
+	info      string
 }
 
 // newPlan describes D = A^T*B with A K by M, B K by N and D M by N, all
-// column-major, and asks the heuristic for an algorithm.
-func newPlan(h cublaslt.Handle, ws cuda.Slice[byte], precision string, m, n, k int) (_ *plan, err error) {
-	in := cublaslt.R16BF
-	if precision == FP8 {
-		in = cublaslt.R8F_E4M3
-	}
-	p := &plan{m: m, n: n, h: h, ws: ws}
+// column-major, and asks the heuristic for an algorithm. For NVFP4 the
+// descriptor points at the block scales of a and b before the heuristic
+// runs, so the heuristic sees a complete setup.
+func newPlan(h cublaslt.Handle, ws cuda.Slice[byte], precision string, m, n, k int, a, b operand) (_ *plan, err error) {
+	in := map[string]cublaslt.DataType{BF16: cublaslt.R16BF, FP8: cublaslt.R8F_E4M3, NVFP4: cublaslt.R4F_E2M1}[precision]
+	p := &plan{precision: precision, m: m, n: n, h: h, ws: ws}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, p.close())
@@ -358,6 +416,18 @@ func newPlan(h cublaslt.Handle, ws cuda.Slice[byte], precision string, m, n, k i
 	pin.Pin(&op)
 	if err := p.desc.SetAttribute(cublaslt.MatmulDescTransa, unsafe.Pointer(&op), uint(unsafe.Sizeof(op))); err != nil {
 		return nil, fmt.Errorf("set transa: %w", err)
+	}
+	if precision == NVFP4 {
+		mode := cublaslt.MatmulMatrixScaleVec16Ue4m3
+		pin.Pin(&mode)
+		for _, attr := range []cublaslt.MatmulDescAttributes{cublaslt.MatmulDescAScaleMode, cublaslt.MatmulDescBScaleMode} {
+			if err := p.desc.SetAttribute(attr, unsafe.Pointer(&mode), uint(unsafe.Sizeof(mode))); err != nil {
+				return nil, fmt.Errorf("%w: set %v: %w", ErrUnsupported, attr, err)
+			}
+		}
+		if err := p.setScales(a, b); err != nil {
+			return nil, err
+		}
 	}
 	if p.a, err = cublaslt.NewMatrixLayout(in, uint64(k), uint64(m), int64(k)); err != nil {
 		return nil, fmt.Errorf("create layout A: %w", err)
@@ -386,8 +456,11 @@ func newPlan(h cublaslt.Handle, ws cuda.Slice[byte], precision string, m, n, k i
 	if err != nil {
 		return nil, err
 	}
-	if len(cands) == 0 || cands[0].State != cublaslt.Success {
+	if len(cands) == 0 {
 		return nil, fmt.Errorf("%w: cublaslt heuristic found no algorithm", ErrUnsupported)
+	}
+	if st := cands[0].State; st != cublaslt.Success {
+		return nil, fmt.Errorf("%w: cublaslt heuristic algorithm state: %w", ErrUnsupported, st)
 	}
 	p.algo = cands[0].Algo
 	p.info = fmt.Sprintf("heuristic first of 1, waves %.3g, workspace %d", cands[0].WavesCount, cands[0].WorkspaceSize)
@@ -398,10 +471,17 @@ func newPlan(h cublaslt.Handle, ws cuda.Slice[byte], precision string, m, n, k i
 	return p, nil
 }
 
-func (p *plan) matmul(s *cuda.Stream, a, b, d driver.DevicePtr) error {
+// matmul enqueues D = A^T*B on s. For NVFP4 it first points the
+// descriptor at the block scales of a and b.
+func (p *plan) matmul(s *cuda.Stream, a, b operand, d driver.DevicePtr) error {
+	if p.precision == NVFP4 {
+		if err := p.setScales(a, b); err != nil {
+			return err
+		}
+	}
 	return s.WithHandle(func(raw driver.Stream) error {
 		err := p.h.Matmul(p.desc,
-			cublaslt.Float32Scalar(1), a, p.a, b, p.b,
+			cublaslt.Float32Scalar(1), a.data, p.a, b.data, p.b,
 			cublaslt.Float32Scalar(0), d, p.d, d, p.d,
 			&p.algo, p.ws.Ptr(), uint(p.ws.Len()), raw)
 		if err != nil {
@@ -409,6 +489,23 @@ func (p *plan) matmul(s *cuda.Stream, a, b, d driver.DevicePtr) error {
 		}
 		return nil
 	})
+}
+
+// setScales points the descriptor at the block scales of a and b.
+func (p *plan) setScales(a, b operand) error {
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	for _, sc := range []struct {
+		attr cublaslt.MatmulDescAttributes
+		ptr  driver.DevicePtr
+	}{{cublaslt.MatmulDescAScalePointer, a.scale}, {cublaslt.MatmulDescBScalePointer, b.scale}} {
+		ptr := sc.ptr
+		pin.Pin(&ptr)
+		if err := p.desc.SetAttribute(sc.attr, unsafe.Pointer(&ptr), uint(unsafe.Sizeof(ptr))); err != nil {
+			return fmt.Errorf("set %v: %w", sc.attr, err)
+		}
+	}
+	return nil
 }
 
 func (p *plan) close() error {
