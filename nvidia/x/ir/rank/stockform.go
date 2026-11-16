@@ -9,6 +9,7 @@ package rank
 import (
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
@@ -20,18 +21,26 @@ func Totals(c Candidate) (bytes, flops, launches float64) {
 	return float64(c.Work.ReadBytes + c.Work.WriteBytes), c.Work.TensorFLOPs + c.Work.ScalarFLOPs, launches
 }
 
-// Stepplan is the form of stepplan.LocalCostModel with its default
-// constants: launches at KernelLaunchUs, bytes over HBMGBps, FLOPs over
-// TensorCoreTFLOPS. The constants are records of no device, so it prices
-// every device the same.
+// Stepplan is the form of plan.LocalCostModel with the constants of
+// plan.DefaultLocalCostModel: launches at its 3 µs KernelLaunchUs, bytes
+// over GB200's memory bandwidth from devicetable, FLOPs over GB200's dense
+// BF16 peak of 2500 TFLOPS. Those are one GB200's figures, so it prices
+// every device as a GB200. (The plan package imports this one, so the
+// constants are restated here rather than read from it.)
 func Stepplan(_ Decision, c Candidate) (float64, error) {
 	const (
 		kernelLaunchUs   = 3.0
-		hbmGBps          = 8000.0
-		tensorCoreTFLOPS = 1000.0
+		tensorCoreTFLOPS = 2500.0
 	)
+	p, err := devicetable.LookupProfile("GB200")
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrUnknown, err)
+	}
+	if !p.MemoryGBps.Known() {
+		return 0, fmt.Errorf("%w: GB200 memory bandwidth unknown", ErrUnknown)
+	}
 	bytes, flops, launches := Totals(c)
-	return launches*kernelLaunchUs*1e3 + bytes/hbmGBps + flops/(tensorCoreTFLOPS*1e3), nil
+	return launches*kernelLaunchUs*1e3 + bytes/float64(p.MemoryGBps.Value) + flops/(tensorCoreTFLOPS*1e3), nil
 }
 
 // Cudalower is the form of cudalower.Plan.EstimateNs for the decision's

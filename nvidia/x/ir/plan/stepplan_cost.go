@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/tmc/lib/egraphcore"
 	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // LocalCostModel implements [egraph.CostModel] for step-plan e-nodes in
@@ -22,21 +24,42 @@ type LocalCostModel struct {
 	NVLinkBWGBps       float64
 }
 
-// DefaultLocalCostModel returns a [LocalCostModel] initialized for model with
-// speed-of-light roofline defaults.
+// DefaultLocalCostModel returns a [LocalCostModel] initialized for model on
+// one GB200 GPU. HBMGBps and NVLinkBWGBps are cudadevicetable's GB200
+// datasheet values; TensorCoreTFLOPS is GB200's dense FP16/BF16 peak,
+// derived from the GB200 NVL72 product page
+// (www.nvidia.com/en-us/data-center/gb200-nvl72/, accessed 2026-11-15): the
+// superchip's "FP16/BF16 Tensor Core 10 PFLOPS", with sparsity, halved for
+// dense ("Dense is one-half sparse spec shown") and split over its two
+// GPUs. KernelLaunchUs and CollectiveLaunchUs are model inputs: nothing
+// here measured them on GB200.
 func DefaultLocalCostModel(model ModelDims) LocalCostModel {
 	if model == (ModelDims{}) {
 		model = DefaultLlama1BModelDims()
 	}
-	return LocalCostModel{
+	m := LocalCostModel{
 		Model:              model.normalized(),
 		KernelLaunchUs:     3.0,
 		CollectiveLaunchUs: 8.0,
-		HBMGBps:            8000.0,
-		TensorCoreTFLOPS:   1000.0,
-		NVLinkBWGBps:       900.0,
+		TensorCoreTFLOPS:   gb200DenseBF16TFLOPS,
 	}
+	m.HBMGBps, m.NVLinkBWGBps = gb200Bandwidths()
+	return m
 }
+
+// gb200DenseBF16TFLOPS is GB200's per-GPU dense FP16/BF16 tensor peak; see
+// [DefaultLocalCostModel].
+const gb200DenseBF16TFLOPS = 2500.0
+
+// gb200Bandwidths returns GB200's memory and NVLink bandwidth per GPU from
+// cudadevicetable's datasheet.
+var gb200Bandwidths = sync.OnceValues(func() (hbm, nvlink float64) {
+	p, err := devicetable.LookupProfile("GB200")
+	if err != nil || !p.MemoryGBps.Known() || !p.NVLinkGBps.Known() {
+		panic(fmt.Sprintf("stepplan: cudadevicetable has no GB200 bandwidths: %v", err))
+	}
+	return float64(p.MemoryGBps.Value), float64(p.NVLinkGBps.Value)
+})
 
 func (m LocalCostModel) normalized() LocalCostModel {
 	out := m
@@ -44,20 +67,21 @@ func (m LocalCostModel) normalized() LocalCostModel {
 		out.Model = DefaultLlama1BModelDims()
 	}
 	out.Model = out.Model.normalized()
+	def := DefaultLocalCostModel(out.Model)
 	if out.KernelLaunchUs <= 0 {
-		out.KernelLaunchUs = 3.0
+		out.KernelLaunchUs = def.KernelLaunchUs
 	}
 	if out.CollectiveLaunchUs <= 0 {
-		out.CollectiveLaunchUs = 8.0
+		out.CollectiveLaunchUs = def.CollectiveLaunchUs
 	}
 	if out.HBMGBps <= 0 {
-		out.HBMGBps = 8000.0
+		out.HBMGBps = def.HBMGBps
 	}
 	if out.TensorCoreTFLOPS <= 0 {
-		out.TensorCoreTFLOPS = 1000.0
+		out.TensorCoreTFLOPS = def.TensorCoreTFLOPS
 	}
 	if out.NVLinkBWGBps <= 0 {
-		out.NVLinkBWGBps = 900.0
+		out.NVLinkBWGBps = def.NVLinkBWGBps
 	}
 	return out
 }

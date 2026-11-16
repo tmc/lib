@@ -54,7 +54,7 @@ func TestAbsoluteError(t *testing.T) {
 		// candidate achieved, so it predicts low: median 0.61.
 		{"L4 held out, structural model", ds, m.Predict, kernelrank.HeldOutCandidates, "26/24/2/0/0 median 0.613 factor 1.63 worst 0.167 within 2 nofloor 0"},
 		{"L4 held out, structural model, probed capacities only", ds, strict.Predict, kernelrank.HeldOutCandidates, "26/0/26/0/0 median 0 factor 0 worst 0 within 0 nofloor 0"},
-		{"L4 held out, stepplan form", ds, kernelrank.Stepplan, kernelrank.HeldOutCandidates, "26/26/0/0/0 median 0.0463 factor 22.7 worst 0.00321 within 0 nofloor 0"},
+		{"L4 held out, stepplan form", ds, kernelrank.Stepplan, kernelrank.HeldOutCandidates, "26/26/0/0/0 median 0.0439 factor 24 worst 0.0018 within 0 nofloor 0"},
 		// The cudalower form prices FP16 tensor work at the BF16 peak: a
 		// borrowed rate, which is why it has no unknown here.
 		{"L4 held out, cudalower form", ds, kernelrank.Cudalower, kernelrank.HeldOutCandidates, "26/26/0/0/0 median 0.66 factor 6.79 worst 0.028 within 0 nofloor 0"},

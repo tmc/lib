@@ -14,8 +14,8 @@ import (
 // prices, with the cost the default model adds to the sum of the node's
 // child costs. The values are the model's arithmetic for the default
 // Llama 1B dimensions (hidden 2048, intermediate 8192, 16 layers), a 3 us
-// kernel launch, an 8 us collective launch, 8000 GB/s HBM, 1000 TFLOPS, and
-// 900 GB/s NVLink. hbm is one layer's weight bytes over HBM bandwidth:
+// kernel launch, an 8 us collective launch, 8000 GB/s HBM, 2500 TFLOPS, and
+// 1800 GB/s NVLink. hbm is one layer's weight bytes over HBM bandwidth:
 // (4*2048*2048 + 3*2048*8192) * 2 / 8e6.
 const hbm = 16.777216
 
@@ -29,7 +29,7 @@ var costNodes = []struct {
 	{"part:sms=42", 0.1},
 	{"decode:M=2:ctx=2", 2*3 + hbm*1.04},
 	{"decode_slot:req=3:ctx=2", 2*3 + hbm*1.02},
-	{"prefill:req=2:start=0:len=4", 2*3 + hbm + 0.536870912},
+	{"prefill:req=2:start=0:len=4", 2*3 + hbm + 0.2147483648},
 	{"serve:req=3:P=2:ctx=2", 8*3 + 2*hbm + 1.5},
 	{"mixed", 2 * 3},
 	{"seq", 3 * 3},
@@ -44,9 +44,9 @@ var costNodes = []struct {
 	{"shard_allreduce:ways=2", 0.5 * 8},
 	{"ep_dispatch:ways=2", 0.25 * 8},
 	{"ep_combine:ways=2", 0.25 * 8},
-	{"kvxfer:src=prefill0:dst=decode1:req=3:start=0:len=4:bytes=450000", 0.5*3 + 0.5},
+	{"kvxfer:src=prefill0:dst=decode1:req=3:start=0:len=4:bytes=450000", 0.5*3 + 0.25},
 	{"place:group=gpu0:tp=1:ep=1:dp=1", 0.1},
-	{"collective:op=allreduce:comm=world:gen=1:rank=0:world=2:dtype=f32:count=225000:inplace=1:stream=0:token=1", 8 + 1},
+	{"collective:op=allreduce:comm=world:gen=1:rank=0:world=2:dtype=f32:count=225000:inplace=1:stream=0:token=1", 8 + 0.5},
 	{"residual_add", 0.1},
 }
 
@@ -172,7 +172,7 @@ func TestSaturateAndExtractSteered(t *testing.T) {
 	const (
 		decode2  = 2*3 + hbm*1.04
 		decode3  = 2*3 + hbm*1.06
-		prefill2 = 2*3 + hbm + 0.268435456
+		prefill2 = 2*3 + hbm + 0.1073741824
 	)
 	small := stepplan.DefaultLlama1BModelDims()
 	large := small
