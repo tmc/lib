@@ -211,7 +211,8 @@ func elements(t *tileir.TileType) int {
 
 func isFloat(k tileir.TypeKind) bool {
 	switch k {
-	case tileir.KindFloat16, tileir.KindBFloat16, tileir.KindFloat32, tileir.KindFloat64:
+	case tileir.KindFloat16, tileir.KindBFloat16, tileir.KindFloat32, tileir.KindFloat64,
+		tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
 		return true
 	}
 	return false
@@ -261,6 +262,8 @@ func round(k tileir.TypeKind, f float64) float64 {
 		return float64(cuda.F16frombits(cuda.F16bits(oddFloat32(f))))
 	case tileir.KindBFloat16:
 		return float64(cuda.BF16frombits(cuda.BF16bits(oddFloat32(f))))
+	case tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
+		return floatOf(k, floatBits(k, f))
 	}
 	return f
 }

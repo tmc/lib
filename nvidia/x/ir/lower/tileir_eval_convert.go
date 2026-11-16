@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
@@ -24,10 +25,71 @@ func convertSteps() []stepOp {
 	}
 }
 
+// e5m2SatFiniteBits rounds f to FP8 E5M2 with GB10 cuda_tile.ftof saturation:
+// |f| >= 61440 and ±Inf clamp to ±57344 (sign|0x7b), and all NaNs map to 0x7f.
+func e5m2SatFiniteBits(f float32) uint8 {
+	b := cuda.E5M2bits(f)
+	if b&0x7f > 0x7c {
+		return 0x7f
+	}
+	if b&0x7f == 0x7c {
+		return (b & 0x80) | 0x7b
+	}
+	return b
+}
+
+// ftof interprets cuda_tile.ftof.
+//
+// NaN contract for E4M3 and E5M2 conversions (k/sk == KindFloat8E4M3 or
+// KindFloat8E5M2): any NaN result is guaranteed only to be a positive quiet NaN
+// (math.IsNaN(x) && !math.Signbit(x)). The interpreter represents float NaN
+// results with Go math.NaN() (float32 0x7fc00000); on NVIDIA GB10 (sm_121,
+// driver 580.173.02, CUDA 13.5 V13.5.37):
+//   - -> f8E4M3FN saturates finite >448 and ±Inf to ±448 (0x7e/0xfe, matching
+//     cudadtype.E4M3bits) and canonicalizes every NaN to 0x7f; f8E4M3FN -> float
+//     decodes both 0x7f and 0xff to positive quiet NaN 0x7fffffff.
+//   - -> f8E5M2 saturates finite |x|>=61440 and ±Inf to ±57344 (0x7b/0xfb) and
+//     canonicalizes every NaN to 0x7f; f8E5M2 -> float preserves 0x7c/0xfc as
+//     ±Inf and decodes all 6 NaN codes (0x7d..0x7f, 0xfd..0xff) to positive quiet
+//     NaN 0x7fffffff.
+//   - -> f8E8M0FNU uses |x| on negative finite inputs and -Inf for both zero and
+//     positive_inf rounding modes, mapping NaN to 0xff.
+//
+// Data-movement ops and floatBits/floatOf keep IEEE/byte representations unchanged.
 func ftof(c *call) ([]*tileValue, error) {
 	v := newValue(c.rt)
+	sk := c.args[0].kind()
 	k := c.rt.ElementType.Kind()
+	if k == tileir.KindFloat8E8M0 {
+		bitsFn := cuda.E8M0bits
+		if tileAttr(c.op, "rounding_mode") == "zero" {
+			bitsFn = cuda.E8M0bitsZero
+		}
+		for i, a := range c.args[0].f {
+			if a != a {
+				v.f[i] = math.NaN()
+			} else {
+				v.f[i] = float64(cuda.E8M0frombits(bitsFn(oddFloat32(math.Abs(a)))))
+			}
+		}
+		return []*tileValue{v}, nil
+	}
+	if k == tileir.KindFloat8E5M2 {
+		for i, a := range c.args[0].f {
+			if a != a {
+				v.f[i] = floatOf(k, 0x7f)
+				continue
+			}
+			v.f[i] = floatOf(k, uint64(e5m2SatFiniteBits(oddFloat32(a))))
+		}
+		return []*tileValue{v}, nil
+	}
 	for i, a := range c.args[0].f {
+		// Positive quiet NaN contract for E4M3 and E5M2 conversions (device emits 0x7f / 0x7fffffff).
+		if a != a && (k == tileir.KindFloat8E4M3 || sk == tileir.KindFloat8E4M3 || sk == tileir.KindFloat8E5M2) {
+			v.f[i] = math.NaN()
+			continue
+		}
 		v.f[i] = round(k, a)
 	}
 	return []*tileValue{v}, nil

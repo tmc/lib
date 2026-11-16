@@ -17,6 +17,8 @@ import (
 // interpreter does not hold elements of that type.
 func elemBits(k tileir.TypeKind) uint {
 	switch k {
+	case tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
+		return 8
 	case tileir.KindFloat16, tileir.KindBFloat16:
 		return 16
 	case tileir.KindFloat32:
@@ -75,6 +77,12 @@ func oddFloat64(u uint64) float64 {
 // element type k.
 func fracBits(k tileir.TypeKind) uint {
 	switch k {
+	case tileir.KindFloat8E8M0:
+		return 0
+	case tileir.KindFloat8E5M2:
+		return 2
+	case tileir.KindFloat8E4M3:
+		return 3
 	case tileir.KindFloat16:
 		return 10
 	case tileir.KindBFloat16:
@@ -88,8 +96,13 @@ func fracBits(k tileir.TypeKind) uint {
 // floatOf returns the element of the floating-point type k with the
 // encoding b.
 func floatOf(k tileir.TypeKind, b uint64) float64 {
-	if k == tileir.KindFloat64 {
+	switch k {
+	case tileir.KindFloat64:
 		return math.Float64frombits(b)
+	case tileir.KindFloat8E4M3:
+		return float64(cuda.E4M3frombits(uint8(b)))
+	case tileir.KindFloat8E8M0:
+		return float64(cuda.E8M0frombits(uint8(b)))
 	}
 	width, frac := elemBits(k), fracBits(k)
 	exp := uint64(1)<<(width-1-frac) - 1
@@ -97,6 +110,8 @@ func floatOf(k tileir.TypeKind, b uint64) float64 {
 		return math.Float64frombits(b>>(width-1)<<63 | 0x7ff<<52 | m<<(52-frac))
 	}
 	switch k {
+	case tileir.KindFloat8E5M2:
+		return float64(cuda.E5M2frombits(uint8(b)))
 	case tileir.KindFloat16:
 		return float64(cuda.F16frombits(uint16(b)))
 	case tileir.KindBFloat16:
@@ -113,7 +128,16 @@ func floatBits(k tileir.TypeKind, f float64) uint64 {
 	if k == tileir.KindFloat64 {
 		return math.Float64bits(f)
 	}
+	if k == tileir.KindFloat8E8M0 {
+		if f != f {
+			return 0xff
+		}
+		return uint64(cuda.E8M0bits(oddFloat32(f)))
+	}
 	if f != f {
+		if k == tileir.KindFloat8E4M3 {
+			return math.Float64bits(f)>>63<<7 | 0x7f
+		}
 		width, frac := elemBits(k), fracBits(k)
 		u := math.Float64bits(f)
 		m := u << 12 >> (64 - frac)
@@ -123,6 +147,10 @@ func floatBits(k tileir.TypeKind, f float64) uint64 {
 		return u>>63<<(width-1) | (1<<(width-1-frac)-1)<<frac | m
 	}
 	switch k {
+	case tileir.KindFloat8E4M3:
+		return uint64(cuda.E4M3bits(oddFloat32(f)))
+	case tileir.KindFloat8E5M2:
+		return uint64(cuda.E5M2bits(oddFloat32(f)))
 	case tileir.KindFloat16:
 		return uint64(cuda.F16bits(oddFloat32(f)))
 	case tileir.KindBFloat16:
@@ -175,6 +203,8 @@ func newBuffer(data any, k tileir.TypeKind) (*buffer, error) {
 		ok = e == reflect.Float32
 	case tileir.KindFloat64:
 		ok = e == reflect.Float64
+	case tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
+		ok = e == reflect.Uint8
 	case tileir.KindFloat16, tileir.KindBFloat16:
 		ok = e == reflect.Uint16
 	case tileir.KindInt1:

@@ -3,12 +3,10 @@ package lower
 import (
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
@@ -189,16 +187,7 @@ func identities(text string, args []*tileValue) ([]*tileValue, error) {
 				if err != nil {
 					return nil, fmt.Errorf("reduce identity %q: %v", lit, err)
 				}
-				switch k {
-				case tileir.KindFloat16:
-					f = float64(cuda.F16frombits(uint16(bits)))
-				case tileir.KindBFloat16:
-					f = float64(cuda.BF16frombits(uint16(bits)))
-				case tileir.KindFloat32:
-					f = float64(math.Float32frombits(uint32(bits)))
-				default:
-					f = math.Float64frombits(bits)
-				}
+				f = floatOf(k, bits)
 			} else {
 				var err error
 				if f, err = strconv.ParseFloat(lit, 64); err != nil {
