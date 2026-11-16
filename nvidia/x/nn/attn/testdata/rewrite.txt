@@ -358,7 +358,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
@@ -420,7 +420,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
@@ -451,7 +451,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
@@ -482,7 +482,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
@@ -513,7 +513,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
@@ -575,7 +575,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
@@ -606,7 +606,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
@@ -668,7 +668,7 @@ __device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restr
 __device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch

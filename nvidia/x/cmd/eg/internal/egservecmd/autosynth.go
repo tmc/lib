@@ -238,7 +238,7 @@ func RunAutonomousBeamSynthesis(ctx context.Context, s *EGServer, req AutoSynthR
 				mutateHazard: func(lines []string) []string {
 					out := slices.Clone(lines)
 					if len(out) > 19 {
-						out[18] = "    #pragma unroll 8 // 4x4 tile consumes 112 regs"
+						out[18] = "    #pragma unroll 8 // 4x4 tile"
 						out[19] = "    for (int k4 = 0; k4 < 256; k4 += 4) {"
 					}
 					return out

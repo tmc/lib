@@ -86,7 +86,7 @@ __device__ void cand_02_stage0_rmsnorm(const float* __restrict__ x, const float*
 __device__ void cand_02_stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // cross-stage RAW barrier on s_norm[]
     float acc = 0.0f;
-    #pragma unroll 8 // 8x unroll: 84 regs, 0B spill
+    #pragma unroll 8
     for (int k = 0; k < 1024; ++k) {
         float a = s_norm[k];
         float u = a * W_up[tid * 1024 + k];
@@ -118,7 +118,7 @@ __device__ void cand_03_stage0_rmsnorm(const float* __restrict__ x, const float*
 __device__ void cand_03_stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads();
     float acc = 0.0f;
-    #pragma unroll 16 // OVER-UNROLLED: 168 regs -> 32B STL.128/LDL.128 local spill
+    #pragma unroll 16
     for (int k = 0; k < 1024; ++k) {
         float a = s_norm[k]; // live-range explosion across 16 unrolled FMA chains
         float u = a * W_up[tid * 1024 + k];
@@ -566,7 +566,7 @@ __device__ void cand_17_stage0_rmsnorm(const float* __restrict__ x, const float*
 __device__ void cand_17_stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads();
     float acc = 0.0f;
-    #pragma unroll 8 // 4x4 tile consumes 112 regs -> 2 CTAs/SM
+    #pragma unroll 8 // 4x4 tile
     for (int k4 = 0; k4 < 256; k4 += 4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)];
         float4 w4 = reinterpret_cast<const float4*>(W_up)[tid * 256 + k4];
@@ -758,7 +758,7 @@ __device__ void cand_23_stage0_rmsnorm(const float* __restrict__ x, const float*
 __device__ void cand_23_stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
     __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
     float acc = 0.0f;
-    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    #pragma unroll 4
     for (int k4 = 0; k4 < 256; ++k4) {
         float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
         float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
