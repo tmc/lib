@@ -70,6 +70,9 @@ func checkElementwise(name string, result Type, operands, returns []Type) error 
 		if !tile.ElementType.IsFloat() {
 			return astUnsupported("floating operation has integer type")
 		}
+		if !baseFloat(tile.ElementType.Kind()) {
+			return astUnsupported("floating operation requires base floating-point type")
+		}
 	} else if strings.HasSuffix(name, "i") {
 		if !tile.ElementType.IsInt() {
 			return astUnsupported("integer operation has floating type")

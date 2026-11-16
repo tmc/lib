@@ -30,6 +30,9 @@ func checkCompare(name string, result Type, operands, returns []Type) error {
 		if !source.ElementType.IsFloat() {
 			return astUnsupported("floating operation has integer type")
 		}
+		if !baseFloat(source.ElementType.Kind()) {
+			return astUnsupported("floating comparison requires base floating-point type")
+		}
 	} else if !source.ElementType.IsInt() {
 		return astUnsupported("integer operation has floating type")
 	}
