@@ -24,7 +24,7 @@ func main() {
 	}
 }
 func run() error {
-	mode := flag.String("mode", "fit", "fit, fit-spans, spans (print the capture), check, diff, or split")
+	mode := flag.String("mode", "fit", "fit, fit-spans, spans (print the capture), check, diff, split, or fit-steplog")
 	input := flag.String("input", "", "capture JSON, spans JSONL, or first fitted model")
 	output := flag.String("output", "", "fitted model destination")
 	cuts := flag.String("cuts", "4,16,64", "inclusive decode-row band limits")
@@ -35,6 +35,9 @@ func run() error {
 	shuffleSeed := flag.Uint64("shuffle-seed", 0, "split: nonzero fits the shuffled-span control with this seed")
 	maxMedian := flag.Float64("max-median-pct", -1, "split: inside-range per-configuration median step error limit; negative disables")
 	maxP90 := flag.Float64("max-p90-pct", -1, "split: inside-range per-configuration p90 step error limit; negative disables")
+	prefillWindow := flag.Int("prefill-window", 1, "fit-steplog: consecutive prefill steps per window")
+	experts := flag.Int("experts", 0, "fit-steplog: MoE experts per layer; 0 for a dense model")
+	topK := flag.Int("top-k", 0, "fit-steplog: MoE experts read per token")
 	flag.Parse()
 	if *input == "" {
 		return fmt.Errorf("pdcost: -input required")
@@ -69,6 +72,13 @@ func run() error {
 			AfterKind  string          `json:"after_measurement_kind"`
 			Changes    []pdcost.Change `json:"changes"`
 		}{a.Provenance.Kind, b.Provenance.Kind, changes})
+	}
+	if *mode == "fit-steplog" {
+		var moe *pdcost.MoE
+		if *experts > 0 {
+			moe = &pdcost.MoE{Experts: *experts, TopK: *topK}
+		}
+		return runStepLog(f, *prefillWindow, moe, os.Stdout)
 	}
 	if *mode == "split" {
 		bands, err := parseCuts(*cuts)
