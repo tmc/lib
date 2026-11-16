@@ -11,9 +11,9 @@ __device__ __forceinline__ bool rows_vectorizable(int row_len, int row) {
 
 // 1. FusedRMSNormQKVRoPEStore folds pre-attention RMSNorm(x, rms_att_w, eps)
 // into Q, K, and V linear projections (+ optional bq, bk, bv biases), applies
-// split-half RoPE at pos (rope_theta, head_dim), writes q_out[0..q_dim), and
-// stores rotated K and V directly into k_cache[pos * kv_dim ..] and
-// v_cache[pos * kv_dim ..].
+// split-half RoPE at pos by the head_dim/2 inverse frequencies inv_freq,
+// writes q_out[0..q_dim), and stores rotated K and V directly into
+// k_cache[pos * kv_dim ..] and v_cache[pos * kv_dim ..].
 //
 // Grid mapping:
 //   qPairs  = q_heads * (head_dim / 2)
@@ -41,11 +41,7 @@ extern "C" __global__ void FusedRMSNormQKVRoPEStore(
     int head_dim,
     int pos,
     float eps,
-    float rope_theta,
-    float rope_factor,
-    float low_freq_factor,
-    float high_freq_factor,
-    int orig_max_pos
+    const float* __restrict__ inv_freq
 ) {
     if (head_dim <= 0 || (head_dim & 1) != 0) return;
     int half_dim = head_dim / 2;
@@ -121,7 +117,7 @@ extern "C" __global__ void FusedRMSNormQKVRoPEStore(
         if (tid == 0) {
             float q0 = sum_q0 + (bq ? bq[row0] : 0.0f);
             float q1 = sum_q1 + (bq ? bq[row1] : 0.0f);
-            float freq = rope_inv_freq(d, head_dim, rope_theta, rope_factor, low_freq_factor, high_freq_factor, orig_max_pos);
+            float freq = inv_freq[d];
             float val = float(pos) * freq;
             float cos_val = cosf(val);
             float sin_val = sinf(val);
@@ -186,7 +182,7 @@ extern "C" __global__ void FusedRMSNormQKVRoPEStore(
         float k1 = sum_k1 + (bk ? bk[row1] : 0.0f);
         float v0 = sum_v0 + (bv ? bv[row0] : 0.0f);
         float v1 = sum_v1 + (bv ? bv[row1] : 0.0f);
-        float freq = rope_inv_freq(d, head_dim, rope_theta, rope_factor, low_freq_factor, high_freq_factor, orig_max_pos);
+        float freq = inv_freq[d];
         float val = float(pos) * freq;
         float cos_val = cosf(val);
         float sin_val = sinf(val);
@@ -221,11 +217,7 @@ extern "C" __global__ void FusedRMSNormQKVRoPEStoreBF16(
     int head_dim,
     int pos,
     float eps,
-    float rope_theta,
-    float rope_factor,
-    float low_freq_factor,
-    float high_freq_factor,
-    int orig_max_pos
+    const float* __restrict__ inv_freq
 ) {
     if (head_dim <= 0 || (head_dim & 1) != 0) return;
     int half_dim = head_dim / 2;
@@ -303,7 +295,7 @@ extern "C" __global__ void FusedRMSNormQKVRoPEStoreBF16(
         if (tid == 0) {
             float q0 = sum_q0 + (bq ? bq[row0] : 0.0f);
             float q1 = sum_q1 + (bq ? bq[row1] : 0.0f);
-            float freq = rope_inv_freq(d, head_dim, rope_theta, rope_factor, low_freq_factor, high_freq_factor, orig_max_pos);
+            float freq = inv_freq[d];
             float val = float(pos) * freq;
             float cos_val = cosf(val);
             float sin_val = sinf(val);
@@ -372,7 +364,7 @@ extern "C" __global__ void FusedRMSNormQKVRoPEStoreBF16(
         float k1 = sum_k1 + (bk ? bk[row1] : 0.0f);
         float v0 = sum_v0 + (bv ? bv[row0] : 0.0f);
         float v1 = sum_v1 + (bv ? bv[row1] : 0.0f);
-        float freq = rope_inv_freq(d, head_dim, rope_theta, rope_factor, low_freq_factor, high_freq_factor, orig_max_pos);
+        float freq = inv_freq[d];
         float val = float(pos) * freq;
         float cos_val = cosf(val);
         float sin_val = sinf(val);

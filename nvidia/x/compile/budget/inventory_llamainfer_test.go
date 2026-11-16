@@ -239,10 +239,10 @@ func llamaInferUnits() []unit {
 			// printKernelDisassembly (main.go:1135) compiles forward.cu
 			// alone, a prefix of this text, for -disasm only.
 			//
-			// ApplyRoPE and ApplyRoPEScaled run headDim/2 threads
-			// (gpu_model.go:663, 669); 64 for Llama's head dimension 128.
+			// ApplyRoPE runs headDim/2 threads (gpu_model.go:683); 64 for
+			// Llama's head dimension 128.
 			// WeightConvertProbeBF16 and LinearGEMVBF16Wide are looked up
-			// (gpu_kernels.go:114, 127) but launched only by
+			// (gpu_kernels.go:113, 125) but launched only by
 			// bf16_parity_cuda_test.go.
 			name:   "llama-infer/forward",
 			archs:  allArchs,
@@ -253,7 +253,6 @@ func llamaInferUnits() []unit {
 				{entry: "RMSNorm", block: 256, launcher: fwd},
 				{entry: "LinearGEMV", block: 128, launcher: fwd},
 				{entry: "ApplyRoPE", block: 64, launcher: fwd},
-				{entry: "ApplyRoPEScaled", block: 64, launcher: fwd},
 				{entry: "StoreKVCache", block: 128, launcher: fwd},
 				{entry: "SwiGLU", block: 256, launcher: fwd},
 				{entry: "AddResidual", block: 256, launcher: fwd},
@@ -274,7 +273,7 @@ func llamaInferUnits() []unit {
 				{entry: "FusedDownProjResidual", block: 128, launcher: fwd},
 				{entry: "FusedDownProjResidualBF16", block: 128, launcher: fwd},
 			},
-			exceptions: exceptionsOn(allArchs, exception{frame: 32, why: sincosStack}, "ApplyRoPE", "ApplyRoPEScaled",
+			exceptions: exceptionsOn([]string{sm100a}, exception{frame: 32, why: sincosStack},
 				"FusedRMSNormQKVRoPEStore", "FusedRMSNormQKVRoPEStoreBF16"),
 		},
 		{
@@ -336,7 +335,7 @@ var llamaInferSites = map[string]site{
 	llamaInfer + "/afmoe_verify.cu":      {n: 3, skip: testOnly("afmoeVerifyCUDA")},
 	llamaInfer + "/egraph_iket_clock.go": {n: 2, units: []string{"llama-infer/egraph-iket-clock"}},
 	llamaInfer + "/egraph_prefill.go":    {n: 1, units: []string{"llama-infer/embed-gather"}},
-	llamaInfer + "/forward.cu":           {n: 10, units: []string{"llama-infer/forward"}},
+	llamaInfer + "/forward.cu":           {n: 9, units: []string{"llama-infer/forward"}},
 	llamaInfer + "/forward_bf16.cu":      {n: 6, units: []string{"llama-infer/forward"}},
 	llamaInfer + "/fused_decode.cu":      {n: 8, units: []string{"llama-infer/forward"}},
 }

@@ -439,7 +439,7 @@ func containsUploadCall(root ast.Node) bool {
 	return found
 }
 
-// isEnclosingLaunchChain reports whether stack around a cudalaunch.Kernel(fn)
+// isEnclosingLaunchChain reports whether stack around a cuda.RawKernel(fn)
 // call is a chained .Launch(...) call, and returns that Launch CallExpr.
 func isEnclosingLaunchChain(stack []ast.Node, kernelCall *ast.CallExpr) *ast.CallExpr {
 	cur := ast.Expr(kernelCall)
@@ -468,7 +468,7 @@ func isEnclosingLaunchChain(stack []ast.Node, kernelCall *ast.CallExpr) *ast.Cal
 	return nil
 }
 
-// uncontextualizedLaunches parses src and counts cudalaunch.Kernel(...).Launch
+// uncontextualizedLaunches parses src and counts cuda.RawKernel(...).Launch
 // and device GPUForwardPass calls, reporting any that are not enclosed in a
 // <dev>.WithContext(func() error { ... }) closure or that call upload/uploadBF16
 // inside the WithContext closure.
@@ -553,7 +553,7 @@ func uncontextualizedLaunches(name string, src []byte) (launches int, bad []stri
 	return launches, bad, nil
 }
 
-// TestCUDATestLaunchesInContext checks that every cudalaunch.Kernel.Launch
+// TestCUDATestLaunchesInContext checks that every cuda.RawKernel.Launch
 // and device GPUForwardPass call in *_cuda_test.go runs inside a
 // WithContext closure, because cudamem and nvrtcx operations each restore the
 // previous CUDA context (0) on return.
@@ -594,10 +594,11 @@ func TestCUDATestLaunchesInContext(t *testing.T) {
 	}
 }
 
-// TestApplyRoPEScaledParity verifies that ApplyRoPEScaled on the device matches
-// applyRoPEScaled on the CPU within 1e-5 across all three Llama-3 frequency
-// bands, and that unscaled RoPE on the same inputs differs by > 1e-3 at both
-// the intermediate smooth band (d=16) and the low-frequency band (d=30).
+// TestApplyRoPEScaledParity verifies that ApplyRoPE, given the llama3-scaled
+// table ropeInvFreqs builds, matches applyRoPEScaled on the CPU within 1e-5
+// across all three Llama-3 frequency bands, and that unscaled RoPE on the
+// same inputs differs by > 1e-3 at both the intermediate smooth band (d=16)
+// and the low-frequency band (d=30).
 func TestApplyRoPEScaledParity(t *testing.T) {
 	d := newParityDevice(t)
 	const (
@@ -645,20 +646,61 @@ func TestApplyRoPEScaledParity(t *testing.T) {
 
 	dq := d.upload(qInit)
 	dk := d.upload(kInit)
+	dinv := d.upload(ropeInvFreqs(headDim, theta, scaling))
 	if err := d.dev.WithContext(func() error {
-		return cuda.RawKernel(d.gm.ropeScaledFn).Grid(qHeads, 1, 1).Block(headDim/2, 1, 1).
-			Launch(dq, dk, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim),
-				theta, scaling.Factor, scaling.LowFreqFactor, scaling.HighFreqFactor, int32(scaling.OriginalMaxPositionEmbeddings))
+		return cuda.RawKernel(d.gm.ropeFn).Grid(qHeads, 1, 1).Block(headDim/2, 1, 1).
+			Launch(dq, dk, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), dinv)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	gotQ := d.download(dq)
 	gotK := d.download(dk)
 	if i := parityMismatch(gotQ, wantQ, 1e-5); i >= 0 {
-		t.Errorf("ApplyRoPEScaled Q[%d] = %g, want %g", i, gotQ[i], wantQ[i])
+		t.Errorf("ApplyRoPE Q[%d] = %g, want %g", i, gotQ[i], wantQ[i])
 	}
 	if i := parityMismatch(gotK, wantK, 1e-5); i >= 0 {
-		t.Errorf("ApplyRoPEScaled K[%d] = %g, want %g", i, gotK[i], wantK[i])
+		t.Errorf("ApplyRoPE K[%d] = %g, want %g", i, gotK[i], wantK[i])
+	}
+}
+
+// TestGPUScratchpadRoPETable checks that NewGPUScratchpad uploads the
+// inverse-frequency table every rotation kernel reads, bit for bit as
+// ropeInvFreqs builds it, scaling included: a Llama-3.2-1B rotary config
+// with and without its llama3 scaling, whose tables differ.
+func TestGPUScratchpadRoPETable(t *testing.T) {
+	dev := cudatest.RequireDevice(t)
+	var tables [][]float32
+	for _, scaling := range []*RoPEScalingConfig{nil, {RoPEType: "llama3", Factor: 32, LowFreqFactor: 1, HighFreqFactor: 4, OriginalMaxPositionEmbeddings: 8192}} {
+		cfg := DefaultModelConfig()
+		cfg.ExplicitHeadDim, cfg.RopeTheta, cfg.RoPEScaling = 64, 500000, scaling
+		sp, err := NewGPUScratchpad(dev, &cfg)
+		if sp != nil {
+			t.Cleanup(func() {
+				if err := sp.Free(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]float32, sp.RopeInvFreq.Len())
+		if err := sp.RopeInvFreq.CopyToHost(got); err != nil {
+			t.Fatal(err)
+		}
+		want := ropeInvFreqs(64, 500000, scaling)
+		if len(got) != len(want) {
+			t.Fatalf("scaling %v: device table has %d entries, want %d", scaling, len(got), len(want))
+		}
+		for i := range want {
+			if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+				t.Errorf("scaling %v: device table pair %d is %g, want %g", scaling, i, got[i], want[i])
+			}
+		}
+		tables = append(tables, got)
+	}
+	if slices.Equal(tables[0], tables[1]) {
+		t.Error("the scaled and unscaled tables are equal; the test cannot tell them apart")
 	}
 }
 

@@ -89,7 +89,6 @@ func moduleFailures(lookup lookupFunc) []string {
 		"FusedOutProjResidualBF16",
 		"FusedRMSNormGateUpSwiGLUBF16",
 		"FusedDownProjResidualBF16",
-		"ApplyRoPEScaled",
 		"LinearGEMVBF16Wide",
 	}
 	wantGM := &GPUModules{
@@ -116,8 +115,7 @@ func moduleFailures(lookup lookupFunc) []string {
 		fusedOutProjResBF16Fn:   20,
 		fusedGateUpSwiGLUBF16Fn: 21,
 		fusedDownProjResBF16Fn:  22,
-		ropeScaledFn:            23,
-		gemvBF16WideFn:          24,
+		gemvBF16WideFn:          23,
 	}
 	if err != nil || gm == nil || *gm != *wantGM || !slices.Equal(f.names, wantNames) || f.unloads != 0 {
 		bad = append(bad, fmt.Sprintf("success: %+v, %v, names=%v, %d unloads", gm, err, f.names, f.unloads))
@@ -990,7 +988,7 @@ func controlSrc(body string) string {
 // count is updated here; ownerSites lists each one not inspected.
 var ownerCalls = map[string]callCount{
 	"main.go":                   {6, 5},
-	"fused_parity_cuda_test.go": {6, 6},
+	"fused_parity_cuda_test.go": {7, 7},
 	"bf16_parity_cuda_test.go":  {6, 6},
 	"fused_decode_cuda_test.go": {1, 1},
 	"graph_parity_cuda_test.go": {12, 12},

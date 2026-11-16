@@ -1376,18 +1376,9 @@ func (eg *egraphDecoder) emitStep(
 				return err
 			}
 		}
-		if cfg.RoPEScaling.hasLlama3Params() {
-			rs := cfg.RoPEScaling
-			if err := emit(cuda.RawKernel(gm.ropeScaledFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
-				q, k, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim),
-				cfg.RopeTheta, rs.Factor, rs.LowFreqFactor, rs.HighFreqFactor, int32(rs.OriginalMaxPositionEmbeddings)); err != nil {
-				return err
-			}
-		} else {
-			if err := emit(cuda.RawKernel(gm.ropeFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
-				q, k, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), cfg.RopeTheta); err != nil {
-				return err
-			}
+		if err := emit(cuda.RawKernel(gm.ropeFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
+			q, k, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), sp.RopeInvFreq); err != nil {
+			return err
 		}
 		if err := emit(cuda.RawKernel(gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1),
 			k, v, lkv.K, lkv.V, int32(pos), int32(kvHeads), int32(headDim)); err != nil {

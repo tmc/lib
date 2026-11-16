@@ -2948,7 +2948,7 @@ func TestColonFlagsRootControls(t *testing.T) {
 // forward.sass digest was re-recorded when that listing was regenerated, and
 // the cudahotswap bar.sass digest when its home directory was scrubbed.
 var colonFlagsListings = []struct{ path, sha256 string }{
-	{"examples/nvidia/llama-infer/forward.sass", "248f59334991606bea29672da9b3cf1355f43289bc0037ffbd7dcf745d26919c"},
+	{"examples/nvidia/llama-infer/forward.sass", "981199cbb3e4394edb26d609bcd1ad3285bc5a4b95a36943d6fd6bdbdf1520ce"},
 	{"nvidia/internal/cudaview/testdata/kernel.sass", "da5cb3050be7aa9b9c362f0e45072547de5d000d646686cefbefccb8e3475921"},
 	{"nvidia/x/cmd/cudahotswap/testdata/sidecar/recorded-bar/bar.sass", "bc40ab8b10b0f56fd62455300a6f622df9cb1dc980a9d098a66e44534b8cfece"},
 	{"nvidia/x/cmd/cudaprof/testdata/kernels.sass", "c93e3edb4aebf3a9a7b824352a6b8b90549fb5eadfceab3b705ae12b2e6dfdf5"},

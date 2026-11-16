@@ -445,15 +445,33 @@ func fakeDeviceSlice[T any](p driver.DevicePtr) (cuda.Slice[T], bool) {
 // allocFail'th fails, returning its buffer with the error if ownedOnFail is
 // set and a zero buffer otherwise. The first free of the buffer numbered
 // freeFail fails. A free zeroes a buffer only when it succeeds, as
-// freeOwned does.
+// freeOwned does. A fill records the values written to a buffer, and
+// fails if fillFail is set.
 type fakeScratchDevice struct {
 	allocFail   int
 	ownedOnFail bool
 	freeFail    driver.DevicePtr
+	fillFail    bool
 
-	allocs []string           // "f32 n" or "i32 n" for each allocation of n elements
-	freed  []driver.DevicePtr // buffers freed, in order
+	allocs []string                       // "f32 n" or "i32 n" for each allocation of n elements
+	freed  []driver.DevicePtr             // buffers freed, in order
+	filled map[driver.DevicePtr][]float32 // values written to each buffer
 	bad    []string
+}
+
+var errFakeFill = errors.New("fake fill failed")
+
+func fakeScratchFill(d *fakeScratchDevice) func(*cuda.Slice[float32], []float32) error {
+	return func(s *cuda.Slice[float32], host []float32) error {
+		if d.fillFail {
+			return errFakeFill
+		}
+		if d.filled == nil {
+			d.filled = map[driver.DevicePtr][]float32{}
+		}
+		d.filled[s.Ptr()] = append(d.filled[s.Ptr()], host...)
+		return nil
+	}
 }
 
 func fakeScratchAlloc[T any](d *fakeScratchDevice, kind string) func(int) (cuda.Slice[T], error) {
@@ -495,7 +513,7 @@ func scratchBuffers(sp *GPUScratchpad) map[string]driver.DevicePtr {
 	return map[string]driver.DevicePtr{
 		"X": sp.X.Ptr(), "NormX": sp.NormX.Ptr(), "Q": sp.Q.Ptr(), "K": sp.K.Ptr(), "V": sp.V.Ptr(),
 		"AttnOut": sp.AttnOut.Ptr(), "Gate": sp.Gate.Ptr(), "Up": sp.Up.Ptr(), "FFNAct": sp.FFNAct.Ptr(),
-		"FFNOut": sp.FFNOut.Ptr(), "Logits": sp.Logits.Ptr(),
+		"FFNOut": sp.FFNOut.Ptr(), "Logits": sp.Logits.Ptr(), "RopeInvFreq": sp.RopeInvFreq.Ptr(),
 		"TokenIn": sp.TokenIn.Ptr(), "TokenOut": sp.TokenOut.Ptr(),
 	}
 }
@@ -503,12 +521,16 @@ func scratchBuffers(sp *GPUScratchpad) map[string]driver.DevicePtr {
 type scratchpadFunc func(cfg *ModelConfig,
 	allocF32 func(int) (cuda.Slice[float32], error),
 	allocI32 func(int) (cuda.Slice[int32], error),
+	fill func(*cuda.Slice[float32], []float32) error,
 	freeF32 func(*cuda.Slice[float32]) error,
 	freeI32 func(*cuda.Slice[int32]) error) (*GPUScratchpad, error)
 
 // scratchpadFailures returns how newSP departs from newGPUScratchpadWith:
 // each buffer allocated once, with the type and length its role takes
-// under the config, and the host token buffers of length 1; when the kth
+// under the config, the rotary table filled once with ropeInvFreqs and
+// nothing else filled, and the host token buffers of length 1; an odd head
+// dimension refused before any allocation; a failed fill returned with
+// every buffer freed; when the kth
 // allocation fails, for every k, nothing allocated after it, the
 // allocation error returned, and every buffer allocated before it freed
 // once, together with a buffer the failed allocation returned; and when a
@@ -518,7 +540,7 @@ func scratchpadFailures(newSP scratchpadFunc) []string {
 	var bad []string
 	run := func(cfg *ModelConfig, d *fakeScratchDevice) (*GPUScratchpad, error) {
 		sp, err := newSP(cfg, fakeScratchAlloc[float32](d, "f32"), fakeScratchAlloc[int32](d, "i32"),
-			fakeScratchFree[float32](d), fakeScratchFree[int32](d))
+			fakeScratchFill(d), fakeScratchFree[float32](d), fakeScratchFree[int32](d))
 		bad = append(bad, d.bad...)
 		return sp, err
 	}
@@ -527,16 +549,17 @@ func scratchpadFailures(newSP scratchpadFunc) []string {
 		cfg                         ModelConfig
 		hidden, q, kv, inter, vocab int
 	}{
-		{"explicit head dim", ModelConfig{HiddenSize: 10, NumAttentionHeads: 4, NumKeyValueHeads: 2, ExplicitHeadDim: 3, IntermediateSize: 14, VocabSize: 17},
-			10, 4 * 3, 2 * 3, 14, 17},
-		{"derived head dim", ModelConfig{HiddenSize: 16, NumAttentionHeads: 4, NumKeyValueHeads: 1, IntermediateSize: 9, VocabSize: 11},
+		{"explicit head dim", ModelConfig{HiddenSize: 10, NumAttentionHeads: 4, NumKeyValueHeads: 2, ExplicitHeadDim: 6, IntermediateSize: 14, VocabSize: 17, RopeTheta: 10000},
+			10, 4 * 6, 2 * 6, 14, 17},
+		{"derived head dim, llama3 scaling", ModelConfig{HiddenSize: 16, NumAttentionHeads: 4, NumKeyValueHeads: 1, IntermediateSize: 9, VocabSize: 11, RopeTheta: 500000,
+			RoPEScaling: &RoPEScalingConfig{RoPEType: "llama3", Factor: 32, LowFreqFactor: 1, HighFreqFactor: 4, OriginalMaxPositionEmbeddings: 8}},
 			16, 4 * 4, 1 * 4, 9, 11},
 	} {
 		f32 := func(n int) string { return fmt.Sprintf("f32 %d", n) }
 		want := map[string]string{
 			"X": f32(c.hidden), "NormX": f32(c.hidden), "Q": f32(c.q), "K": f32(c.kv), "V": f32(c.kv),
 			"AttnOut": f32(c.q), "Gate": f32(c.inter), "Up": f32(c.inter), "FFNAct": f32(c.inter),
-			"FFNOut": f32(c.hidden), "Logits": f32(c.vocab),
+			"FFNOut": f32(c.hidden), "Logits": f32(c.vocab), "RopeInvFreq": f32(c.q / c.cfg.NumAttentionHeads / 2),
 			"TokenIn": "i32 1", "TokenOut": "i32 1",
 		}
 
@@ -558,10 +581,22 @@ func scratchpadFailures(newSP scratchpadFunc) []string {
 				bad = append(bad, fmt.Sprintf("%s: %s holds %s, want %s", c.name, name, got, want[name]))
 			}
 		}
+		wantInv := ropeInvFreqs(c.cfg.HeadDim(), c.cfg.RopeTheta, c.cfg.RoPEScaling)
+		if got := d.filled[sp.RopeInvFreq.Ptr()]; len(d.filled) != 1 || !slices.Equal(got, wantInv) {
+			bad = append(bad, fmt.Sprintf("%s: filled %v, want only RopeInvFreq filled with %v", c.name, d.filled, wantInv))
+		}
 		if len(sp.HostTokenIn) != 1 || len(sp.HostTokenOut) != 1 {
 			bad = append(bad, fmt.Sprintf("%s: host token buffers of length %d and %d, want 1", c.name, len(sp.HostTokenIn), len(sp.HostTokenOut)))
 		}
 		allocs := d.allocs
+
+		d = &fakeScratchDevice{fillFail: true}
+		if sp, err := run(&c.cfg, d); sp != nil || !errors.Is(err, errFakeFill) {
+			bad = append(bad, fmt.Sprintf("%s, fill fails: %v, %v; want no scratchpad and the fill error", c.name, sp, err))
+		}
+		if got := slices.Sorted(slices.Values(d.freed)); !slices.Equal(got, upTo(len(allocs))) {
+			bad = append(bad, fmt.Sprintf("%s, fill fails: freed %v, want %v once each", c.name, got, upTo(len(allocs))))
+		}
 
 		for k := 1; k <= len(allocs); k++ {
 			for _, owned := range []bool{false, true} {
@@ -622,6 +657,11 @@ func scratchpadFailures(newSP scratchpadFunc) []string {
 			}
 		}
 	}
+	d := &fakeScratchDevice{}
+	odd := ModelConfig{HiddenSize: 10, NumAttentionHeads: 4, NumKeyValueHeads: 2, ExplicitHeadDim: 3, IntermediateSize: 14, VocabSize: 17}
+	if sp, err := run(&odd, d); sp != nil || err == nil || len(d.allocs) != 0 {
+		bad = append(bad, fmt.Sprintf("odd head dim: %v, %v after allocating %q; want an error before any allocation", sp, err, d.allocs))
+	}
 	return bad
 }
 
@@ -644,6 +684,7 @@ func TestNewGPUScratchpadWith(t *testing.T) {
 	type (
 		allocF32 = func(int) (cuda.Slice[float32], error)
 		allocI32 = func(int) (cuda.Slice[int32], error)
+		fillF32  = func(*cuda.Slice[float32], []float32) error
 		freeF32  = func(*cuda.Slice[float32]) error
 		freeI32  = func(*cuda.Slice[int32]) error
 	)
@@ -652,8 +693,8 @@ func TestNewGPUScratchpadWith(t *testing.T) {
 		wrap func(scratchpadFunc) scratchpadFunc
 	}{
 		{"N1 scratchpad not freed dropped", func(newSP scratchpadFunc) scratchpadFunc {
-			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
-				sp, err := newSP(cfg, a32, a1, f32, f1)
+			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, fl fillF32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
+				sp, err := newSP(cfg, a32, a1, fl, f32, f1)
 				if err != nil {
 					return nil, err
 				}
@@ -661,24 +702,39 @@ func TestNewGPUScratchpadWith(t *testing.T) {
 			}
 		}},
 		{"N2 buffer returned with its error dropped", func(newSP scratchpadFunc) scratchpadFunc {
-			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
+			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, fl fillF32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
 				return newSP(cfg, func(n int) (cuda.Slice[float32], error) {
 					s, err := a32(n)
 					if err != nil {
 						return cuda.Slice[float32]{}, err
 					}
 					return s, nil
-				}, a1, f32, f1)
+				}, a1, fl, f32, f1)
 			}
 		}},
 		{"N3 token buffers not freed", func(newSP scratchpadFunc) scratchpadFunc {
-			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
-				return newSP(cfg, a32, a1, f32, func(*cuda.Slice[int32]) error { return nil })
+			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, fl fillF32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
+				return newSP(cfg, a32, a1, fl, f32, func(*cuda.Slice[int32]) error { return nil })
+			}
+		}},
+		{"N5 rotary table unscaled", func(newSP scratchpadFunc) scratchpadFunc {
+			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, fl fillF32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
+				c := *cfg
+				c.RoPEScaling = nil
+				return newSP(&c, a32, a1, fl, f32, f1)
+			}
+		}},
+		{"N6 rotary table fill error ignored", func(newSP scratchpadFunc) scratchpadFunc {
+			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, fl fillF32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
+				return newSP(cfg, a32, a1, func(s *cuda.Slice[float32], host []float32) error {
+					fl(s, host)
+					return nil
+				}, f32, f1)
 			}
 		}},
 		{"N4 token buffer of length 2", func(newSP scratchpadFunc) scratchpadFunc {
-			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
-				return newSP(cfg, a32, func(n int) (cuda.Slice[int32], error) { return a1(2 * n) }, f32, f1)
+			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, fl fillF32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
+				return newSP(cfg, a32, func(n int) (cuda.Slice[int32], error) { return a1(2 * n) }, fl, f32, f1)
 			}
 		}},
 	} {
@@ -719,7 +775,7 @@ var deviceClosures = []struct {
 	},
 	{
 		"gpu_model.go", "NewGPUScratchpad",
-		"newGPUScratchpadWith(cfg, (func(n int) (cuda.Slice[float32], error) literal), (func(n int) (cuda.Slice[int32], error) literal), freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])",
+		"newGPUScratchpadWith(cfg, (func(n int) (cuda.Slice[float32], error) literal), (func(n int) (cuda.Slice[int32], error) literal), (*cuda.Slice[float32]).CopyFromHost, freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])",
 		[]string{"cuda.Alloc[float32](dev, %[1]s)", "cuda.Alloc[int32](dev, %[1]s)"},
 	},
 }
@@ -1190,19 +1246,20 @@ func newStepTestFixture(t *testing.T, dtype weightDType) *stepTestFixture {
 		}
 	}
 	sp := &GPUScratchpad{
-		X:        vec(cfg.HiddenSize),
-		NormX:    vec(cfg.HiddenSize),
-		Q:        vec(cfg.NumAttentionHeads * cfg.HeadDim()),
-		K:        vec(cfg.NumKeyValueHeads * cfg.HeadDim()),
-		V:        vec(cfg.NumKeyValueHeads * cfg.HeadDim()),
-		AttnOut:  vec(cfg.NumAttentionHeads * cfg.HeadDim()),
-		Gate:     vec(cfg.IntermediateSize),
-		Up:       vec(cfg.IntermediateSize),
-		FFNAct:   vec(cfg.IntermediateSize),
-		FFNOut:   vec(cfg.HiddenSize),
-		Logits:   vec(cfg.VocabSize),
-		TokenIn:  tokSlice(),
-		TokenOut: tokSlice(),
+		X:           vec(cfg.HiddenSize),
+		NormX:       vec(cfg.HiddenSize),
+		Q:           vec(cfg.NumAttentionHeads * cfg.HeadDim()),
+		K:           vec(cfg.NumKeyValueHeads * cfg.HeadDim()),
+		V:           vec(cfg.NumKeyValueHeads * cfg.HeadDim()),
+		AttnOut:     vec(cfg.NumAttentionHeads * cfg.HeadDim()),
+		Gate:        vec(cfg.IntermediateSize),
+		Up:          vec(cfg.IntermediateSize),
+		FFNAct:      vec(cfg.IntermediateSize),
+		FFNOut:      vec(cfg.HiddenSize),
+		Logits:      vec(cfg.VocabSize),
+		RopeInvFreq: vec(cfg.HeadDim() / 2),
+		TokenIn:     tokSlice(),
+		TokenOut:    tokSlice(),
 	}
 	gm := &GPUModules{
 		embedFn:                 1,
@@ -1271,13 +1328,6 @@ func (f *stepTestFixture) wantEmittedKernelsMode(fused, fuseDecode bool, tokenSr
 	qDim := qHeads * headDim
 	kvDim := kvHeads * headDim
 	attnScale := cudaattn.DefaultConfig(qHeads, kvHeads, headDim).Scale
-	ropeFactor, ropeLow, ropeHigh := float32(0), float32(0), float32(0)
-	ropeOrigMax := int32(0)
-	if f.cfg.RoPEScaling.hasLlama3Params() {
-		rs := f.cfg.RoPEScaling
-		ropeFactor, ropeLow, ropeHigh = rs.Factor, rs.LowFreqFactor, rs.HighFreqFactor
-		ropeOrigMax = int32(rs.OriginalMaxPositionEmbeddings)
-	}
 	nullPtr := driver.DevicePtr(0)
 	biasPtr := func(s cuda.Slice[float32]) driver.DevicePtr {
 		if s.Len() == 0 {
@@ -1309,7 +1359,7 @@ func (f *stepTestFixture) wantEmittedKernelsMode(fused, fuseDecode bool, tokenSr
 					biasPtr(lw.QBias), biasPtr(lw.KBias), biasPtr(lw.VBias),
 					f.sp.Q, lkv.K, lkv.V,
 					int32(hidden), int32(qHeads), int32(kvHeads), int32(headDim), int32(pos),
-					f.cfg.RmsNormEps, f.cfg.RopeTheta, ropeFactor, ropeLow, ropeHigh, ropeOrigMax),
+					f.cfg.RmsNormEps, f.sp.RopeInvFreq),
 				mk(f.attnFn, uint32(qHeads), attnThreads, attnShared,
 					f.sp.Q, lkv.K, lkv.V, f.sp.AttnOut, int32(pos), int32(f.cfg.MaxSeqLen), int32(qHeads), int32(kvHeads), int32(headDim), attnScale),
 				mk(fusedOutProjRes, uint32(hidden), 128, 0,
@@ -1336,7 +1386,7 @@ func (f *stepTestFixture) wantEmittedKernelsMode(fused, fuseDecode bool, tokenSr
 			)
 		}
 		out = append(out,
-			mk(f.gm.ropeFn, uint32(qHeads), uint32(headDim/2), 0, f.sp.Q, f.sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), f.cfg.RopeTheta),
+			mk(f.gm.ropeFn, uint32(qHeads), uint32(headDim/2), 0, f.sp.Q, f.sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), f.sp.RopeInvFreq),
 			mk(f.gm.storeKVFn, 1, 128, 0, f.sp.K, f.sp.V, lkv.K, lkv.V, int32(pos), int32(kvHeads), int32(headDim)),
 			mk(f.attnFn, uint32(qHeads), attnThreads, attnShared, f.sp.Q, lkv.K, lkv.V, f.sp.AttnOut, int32(pos), int32(f.cfg.MaxSeqLen), int32(qHeads), int32(kvHeads), int32(headDim), attnScale),
 			mk(gemv, uint32(hidden), 128, 0, f.sp.AttnOut, lw.WO, nullPtr, f.sp.NormX, int32(qDim), int32(hidden)),
@@ -1544,82 +1594,44 @@ func TestEmitForwardStep(t *testing.T) {
 		t.Errorf("layer 1 KV error: err = %v, calls = %d; want %v after 16 calls", err, calls, errKV)
 	}
 
-	// Verify that when cfg.RoPEScaling has Llama-3 parameters, emitForwardStep
-	// dispatches gm.ropeScaledFn and passes int32(OriginalMaxPositionEmbeddings)
-	// as its 11th argument (index 10).
-	rsCfg := f.cfg
-	rsCfg.RoPEScaling = &RoPEScalingConfig{
-		RoPEType:                      "llama3",
-		Factor:                        32.0,
-		LowFreqFactor:                 1.0,
-		HighFreqFactor:                4.0,
-		OriginalMaxPositionEmbeddings: 8192,
-	}
-	f.gm.ropeScaledFn = 23
-	ropeScaledCount := 0
-	if err := emitForwardStep(f.gpuW, &rsCfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 5, 1024, func(l *cuda.Launcher, args ...any) error {
-		desc, err := l.Describe()
-		if err != nil {
-			return err
+	// Verify that every rotation reads the scratchpad's inverse-frequency
+	// table, which carries any rope scaling: ApplyRoPE as its last (7th)
+	// argument, and with -fuse-decode the fused QKV kernel as its last
+	// (18th), with pos at index 15.
+	for _, fuse := range []bool{false, true} {
+		*fuseDecodeFlag = fuse
+		want, idx, n := f.gm.ropeFn, 6, 7
+		if fuse {
+			want, idx, n = f.gm.fusedQKVRoPEStoreBF16Fn, 17, 18
 		}
-		if desc.Function == f.gm.ropeScaledFn {
-			ropeScaledCount++
-			if len(args) != 11 {
-				t.Fatalf("ropeScaledFn args len = %d, want 11", len(args))
+		count := 0
+		if err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 5, 1024, func(l *cuda.Launcher, args ...any) error {
+			desc, err := l.Describe()
+			if err != nil {
+				return err
 			}
-			origMax, ok := args[10].(int32)
-			if !ok || origMax != int32(rsCfg.RoPEScaling.OriginalMaxPositionEmbeddings) {
-				t.Fatalf("ropeScaledFn args[10] = %T(%v), want int32(%d)", args[10], args[10], rsCfg.RoPEScaling.OriginalMaxPositionEmbeddings)
+			if desc.Function != want {
+				return nil
 			}
+			count++
+			if len(args) != n {
+				t.Fatalf("fuse=%v: rotation kernel has %d args, want %d", fuse, len(args), n)
+			}
+			if got, ok := args[idx].(cuda.Slice[float32]); !ok || got != f.sp.RopeInvFreq {
+				t.Fatalf("fuse=%v: rotation kernel args[%d] = %T(%v), want the scratchpad's RopeInvFreq", fuse, idx, args[idx], args[idx])
+			}
+			if fuse {
+				if gotPos, ok := args[15].(int32); !ok || gotPos != 5 {
+					t.Fatalf("fusedQKVRoPEStoreBF16Fn args[15] = %T(%v), want int32(5)", args[15], args[15])
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("emitForwardStep fuse=%v: %v", fuse, err)
 		}
-		if desc.Function == f.gm.ropeFn {
-			t.Fatalf("emitForwardStep with RoPEScaling emitted unscaled ropeFn")
+		if count != f.cfg.NumHiddenLayers {
+			t.Errorf("fuse=%v: rotation kernel emitted %d times, want %d", fuse, count, f.cfg.NumHiddenLayers)
 		}
-		return nil
-	}); err != nil {
-		t.Fatalf("emitForwardStep with RoPEScaling: %v", err)
-	}
-	if ropeScaledCount != rsCfg.NumHiddenLayers {
-		t.Errorf("ropeScaledFn emitted %d times, want %d", ropeScaledCount, rsCfg.NumHiddenLayers)
-	}
-
-	// Verify that with -fuse-decode and cfg.RoPEScaling, fusedQKVRoPEStore[BF16]Fn
-	// receives the 4 trailing Llama-3 RoPE scaling parameters at indices 18..21
-	// and pos at index 15.
-	*fuseDecodeFlag = true
-	fusedQKVCount := 0
-	if err := emitForwardStep(f.gpuW, &rsCfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 5, 1024, func(l *cuda.Launcher, args ...any) error {
-		desc, err := l.Describe()
-		if err != nil {
-			return err
-		}
-		if desc.Function == f.gm.fusedQKVRoPEStoreBF16Fn {
-			fusedQKVCount++
-			if len(args) != 22 {
-				t.Fatalf("fusedQKVRoPEStoreBF16Fn args len = %d, want 22", len(args))
-			}
-			if gotPos, ok := args[15].(int32); !ok || gotPos != 5 {
-				t.Fatalf("fusedQKVRoPEStoreBF16Fn args[15] = %T(%v), want int32(5)", args[15], args[15])
-			}
-			if gotFactor, ok := args[18].(float32); !ok || gotFactor != rsCfg.RoPEScaling.Factor {
-				t.Fatalf("fusedQKVRoPEStoreBF16Fn args[18] = %T(%v), want %v", args[18], args[18], rsCfg.RoPEScaling.Factor)
-			}
-			if gotLow, ok := args[19].(float32); !ok || gotLow != rsCfg.RoPEScaling.LowFreqFactor {
-				t.Fatalf("fusedQKVRoPEStoreBF16Fn args[19] = %T(%v), want %v", args[19], args[19], rsCfg.RoPEScaling.LowFreqFactor)
-			}
-			if gotHigh, ok := args[20].(float32); !ok || gotHigh != rsCfg.RoPEScaling.HighFreqFactor {
-				t.Fatalf("fusedQKVRoPEStoreBF16Fn args[20] = %T(%v), want %v", args[20], args[20], rsCfg.RoPEScaling.HighFreqFactor)
-			}
-			if gotOrig, ok := args[21].(int32); !ok || gotOrig != int32(rsCfg.RoPEScaling.OriginalMaxPositionEmbeddings) {
-				t.Fatalf("fusedQKVRoPEStoreBF16Fn args[21] = %T(%v), want int32(%d)", args[21], args[21], rsCfg.RoPEScaling.OriginalMaxPositionEmbeddings)
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("emitForwardStep -fuse-decode with RoPEScaling: %v", err)
-	}
-	if fusedQKVCount != rsCfg.NumHiddenLayers {
-		t.Errorf("fusedQKVRoPEStoreBF16Fn emitted %d times, want %d", fusedQKVCount, rsCfg.NumHiddenLayers)
 	}
 }
 

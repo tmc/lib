@@ -101,6 +101,7 @@ func TestFusedRMSNormQKVRoPEStoreParity(t *testing.T) {
 					dbq := optUpload(b.qBias)
 					dbk := optUpload(b.kBias)
 					dbv := optUpload(b.vBias)
+					dinv := d.upload(ropeInvFreqs(p.headDim, p.theta, p.ropeScaling))
 
 					// Fused launch.
 					dq := d.upload(make([]float32, p.qDim))
@@ -113,8 +114,7 @@ func TestFusedRMSNormQKVRoPEStoreParity(t *testing.T) {
 								dx, dg, dwq, dwk, dwv, dbq, dbk, dbv,
 								dq, dkCache, dvCache,
 								int32(p.hidden), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), int32(pos),
-								p.epsilon, p.theta,
-								float32(0), float32(0), float32(0), int32(0),
+								p.epsilon, dinv,
 							)
 					}); err != nil {
 						t.Fatal(err)
@@ -145,7 +145,7 @@ func TestFusedRMSNormQKVRoPEStoreParity(t *testing.T) {
 							return err
 						}
 						if err := cuda.RawKernel(d.gm.ropeFn).Grid(uint32(p.qHeads), 1, 1).Block(uint32(p.headDim/2), 1, 1).
-							Launch(uQ, uK, int32(pos), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), p.theta); err != nil {
+							Launch(uQ, uK, int32(pos), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), dinv); err != nil {
 							return err
 						}
 						return cuda.RawKernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).
@@ -434,6 +434,7 @@ func fusedQKVRoPEStoreBF16Mismatch(
 	dwq16, dwk16, dwv16 := uploadBF16(d, wq16), uploadBF16(d, wk16), uploadBF16(d, wv16)
 	dwq32, dwk32, dwv32 := d.upload(widenBF16(wq16)), d.upload(widenBF16(wk16)), d.upload(widenBF16(wv16))
 
+	dinv := d.upload(ropeInvFreqs(headDim, 1e4, nil))
 	grid := uint32((qHeads + kvHeads) * (headDim / 2))
 	run := func(fn driver.Function, wq, wk, wv any) [3][]float32 {
 		oq := d.upload(make([]float32, qDim))
@@ -443,8 +444,7 @@ func fusedQKVRoPEStoreBF16Mismatch(
 			return cuda.RawKernel(fn).Grid(grid, 1, 1).Block(128, 1, 1).
 				Launch(dx, dg, wq, wk, wv, bq, bk, bv, oq, kc, vc,
 					int32(in), int32(qHeads), int32(kvHeads), int32(headDim), int32(pos),
-					float32(1e-5), float32(1e4),
-					float32(0), float32(0), float32(0), int32(0))
+					float32(1e-5), dinv)
 		}); err != nil {
 			d.t.Fatal(err)
 		}
@@ -691,6 +691,7 @@ func TestFusedDecodeLayerGPUParity(t *testing.T) {
 					dbq := optUpload(b.qBias)
 					dbk := optUpload(b.kBias)
 					dbv := optUpload(b.vBias)
+					dinv := d.upload(ropeInvFreqs(p.headDim, p.theta, p.ropeScaling))
 
 					dwq32, dwk32, dwv32 := d.upload(b.wq), d.upload(b.wk), d.upload(b.wv)
 					dwo32 := d.upload(b.wo)
@@ -721,8 +722,7 @@ func TestFusedDecodeLayerGPUParity(t *testing.T) {
 									dx, dAttnNorm, wq, wk, wv, dbq, dbk, dbv,
 									dQ, dKC, dVC,
 									int32(p.hidden), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), int32(pos),
-									p.epsilon, p.theta,
-									float32(0), float32(0), float32(0), int32(0),
+									p.epsilon, dinv,
 								); err != nil {
 								return err
 							}
@@ -795,7 +795,7 @@ func TestFusedDecodeLayerGPUParity(t *testing.T) {
 							return err
 						}
 						if err := cuda.RawKernel(d.gm.ropeFn).Grid(uint32(p.qHeads), 1, 1).Block(uint32(p.headDim/2), 1, 1).
-							Launch(uQ, uK, int32(pos), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), p.theta); err != nil {
+							Launch(uQ, uK, int32(pos), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), dinv); err != nil {
 							return err
 						}
 						if err := cuda.RawKernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).

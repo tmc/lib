@@ -50,17 +50,20 @@ type GPUModelWeights struct {
 
 // GPUScratchpad holds intermediate GPU-resident activation and logit buffers.
 type GPUScratchpad struct {
-	X            cuda.Slice[float32]
-	NormX        cuda.Slice[float32]
-	Q            cuda.Slice[float32]
-	K            cuda.Slice[float32]
-	V            cuda.Slice[float32]
-	AttnOut      cuda.Slice[float32]
-	Gate         cuda.Slice[float32]
-	Up           cuda.Slice[float32]
-	FFNAct       cuda.Slice[float32]
-	FFNOut       cuda.Slice[float32]
-	Logits       cuda.Slice[float32]
+	X       cuda.Slice[float32]
+	NormX   cuda.Slice[float32]
+	Q       cuda.Slice[float32]
+	K       cuda.Slice[float32]
+	V       cuda.Slice[float32]
+	AttnOut cuda.Slice[float32]
+	Gate    cuda.Slice[float32]
+	Up      cuda.Slice[float32]
+	FFNAct  cuda.Slice[float32]
+	FFNOut  cuda.Slice[float32]
+	Logits  cuda.Slice[float32]
+	// RopeInvFreq holds the head_dim/2 rotary inverse frequencies,
+	// built on the host by ropeInvFreqs with any rope scaling applied.
+	RopeInvFreq  cuda.Slice[float32]
 	TokenIn      cuda.Slice[int32]
 	TokenOut     cuda.Slice[int32]
 	HostTokenIn  []int32
@@ -74,20 +77,25 @@ func NewGPUScratchpad(dev *cuda.Device, cfg *ModelConfig) (*GPUScratchpad, error
 	return newGPUScratchpadWith(cfg,
 		func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) },
 		func(n int) (cuda.Slice[int32], error) { return cuda.Alloc[int32](dev, n) },
+		(*cuda.Slice[float32]).CopyFromHost,
 		freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])
 }
 
 // newGPUScratchpadWith is NewGPUScratchpad with its device operations as
-// arguments: allocF32 and allocI32 allocate n elements, and freeF32 and
-// freeI32 free a buffer, which they must zero only when the free
-// succeeds, as freeOwned does. A buffer an allocation returns with its
-// error is kept, and freed with the rest.
+// arguments: allocF32 and allocI32 allocate n elements, fill copies host
+// values into a buffer, and freeF32 and freeI32 free a buffer, which they
+// must zero only when the free succeeds, as freeOwned does. A buffer an
+// allocation returns with its error is kept, and freed with the rest.
 func newGPUScratchpadWith(cfg *ModelConfig,
 	allocF32 func(n int) (cuda.Slice[float32], error),
 	allocI32 func(n int) (cuda.Slice[int32], error),
+	fill func(dst *cuda.Slice[float32], host []float32) error,
 	freeF32 func(*cuda.Slice[float32]) error,
 	freeI32 func(*cuda.Slice[int32]) error) (res *GPUScratchpad, err error) {
 	headDim := cfg.HeadDim()
+	if headDim <= 0 || headDim%2 != 0 {
+		return nil, fmt.Errorf("head dimension %d is not a positive even number", headDim)
+	}
 	qDim := cfg.NumAttentionHeads * headDim
 	kvDim := cfg.NumKeyValueHeads * headDim
 
@@ -118,6 +126,7 @@ func newGPUScratchpadWith(cfg *ModelConfig,
 		{&sp.FFNAct, cfg.IntermediateSize},
 		{&sp.FFNOut, cfg.HiddenSize},
 		{&sp.Logits, cfg.VocabSize},
+		{&sp.RopeInvFreq, headDim / 2},
 	} {
 		if *b.dst, err = allocF32(b.n); err != nil {
 			return nil, fmt.Errorf("alloc scratch: %w", err)
@@ -129,12 +138,15 @@ func newGPUScratchpadWith(cfg *ModelConfig,
 	if sp.TokenOut, err = allocI32(1); err != nil {
 		return nil, fmt.Errorf("alloc token out: %w", err)
 	}
+	if err = fill(&sp.RopeInvFreq, ropeInvFreqs(headDim, cfg.RopeTheta, cfg.RoPEScaling)); err != nil {
+		return nil, fmt.Errorf("upload rope inverse frequencies: %w", err)
+	}
 	return sp, nil
 }
 
 // freeOwned closes *s and then zeroes it. If the close fails, *s is kept
 // unchanged, so that the caller still owns it and can retry, and the error
-// is returned as is. A zero cudamem.Slice closes as a no-op.
+// is returned as is. A zero cuda.Slice closes as a no-op.
 func freeOwned[S interface{ Close() error }](s *S) error {
 	if err := (*s).Close(); err != nil {
 		return err
@@ -158,7 +170,7 @@ func (sp *GPUScratchpad) release(f32 func(*cuda.Slice[float32]) error, i32 func(
 	var errs []error
 	for _, s := range []*cuda.Slice[float32]{
 		&sp.X, &sp.NormX, &sp.Q, &sp.K, &sp.V, &sp.AttnOut,
-		&sp.Gate, &sp.Up, &sp.FFNAct, &sp.FFNOut, &sp.Logits,
+		&sp.Gate, &sp.Up, &sp.FFNAct, &sp.FFNOut, &sp.Logits, &sp.RopeInvFreq,
 	} {
 		errs = append(errs, f32(s))
 	}
@@ -583,13 +595,6 @@ func emitForwardStep(
 	hiddenSize := cfg.HiddenSize
 	interSize := cfg.IntermediateSize
 	vocabSize := cfg.VocabSize
-	ropeFactor, ropeLow, ropeHigh := float32(0), float32(0), float32(0)
-	ropeOrigMax := int32(0)
-	if cfg.RoPEScaling.hasLlama3Params() {
-		rs := cfg.RoPEScaling
-		ropeFactor, ropeLow, ropeHigh = rs.Factor, rs.LowFreqFactor, rs.HighFreqFactor
-		ropeOrigMax = int32(rs.OriginalMaxPositionEmbeddings)
-	}
 
 	ptrOrNull := func(s cuda.Slice[float32]) driver.DevicePtr {
 		if s.Len() == 0 {
@@ -621,7 +626,7 @@ func emitForwardStep(
 				ptrOrNull(layerW.QBias), ptrOrNull(layerW.KBias), ptrOrNull(layerW.VBias),
 				sp.Q, lkv.K, lkv.V,
 				int32(hiddenSize), int32(qHeads), int32(kvHeads), int32(headDim), int32(pos),
-				cfg.RmsNormEps, cfg.RopeTheta, ropeFactor, ropeLow, ropeHigh, ropeOrigMax); err != nil {
+				cfg.RmsNormEps, sp.RopeInvFreq); err != nil {
 				return err
 			}
 			if err := emit(launcher(attnFn).Grid(uint32(qHeads), 1, 1).Block(attnThreads, 1, 1).SharedMem(attnShared),
@@ -674,18 +679,9 @@ func emitForwardStep(
 		}
 
 		// Step 2c: RoPE
-		if cfg.RoPEScaling.hasLlama3Params() && gm.ropeScaledFn != 0 {
-			rs := cfg.RoPEScaling
-			if err := emit(cuda.RawKernel(gm.ropeScaledFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
-				sp.Q, sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim),
-				cfg.RopeTheta, rs.Factor, rs.LowFreqFactor, rs.HighFreqFactor, int32(rs.OriginalMaxPositionEmbeddings)); err != nil {
-				return err
-			}
-		} else {
-			if err := emit(launcher(gm.ropeFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
-				sp.Q, sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), cfg.RopeTheta); err != nil {
-				return err
-			}
+		if err := emit(launcher(gm.ropeFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
+			sp.Q, sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), sp.RopeInvFreq); err != nil {
+			return err
 		}
 
 		// Step 2d: Store K and V in KV Cache
