@@ -143,32 +143,32 @@ func TestDisaggregatedPDEngineMultiTurnRadixAndC2CPromotion(t *testing.T) {
 	}
 }
 
-func TestDisaggregatedPDEngine2DContextParallelAndRubin(t *testing.T) {
+func TestDisaggregatedPDEngine2DContextParallel(t *testing.T) {
+	arch := ArchConfig{
+		HiddenSize:        512,
+		IntermediateSize:  1024,
+		NumHiddenLayers:   4,
+		NumAttentionHeads: 8,
+		NumKeyValueHeads:  2,
+		HeadDim:           64,
+	}
+	// Nothing records a Rubin rack's figures, so the engine declines one.
+	if _, err := NewDisaggregatedPDEngine(PDEngineConfig{Arch: arch, Generation: "VeraRubin-NVL144"}); err == nil {
+		t.Fatal("NewDisaggregatedPDEngine(VeraRubin-NVL144) succeeded, want a refusal")
+	}
 	eng, err := NewDisaggregatedPDEngine(PDEngineConfig{
-		Arch: ArchConfig{
-			HiddenSize:        512,
-			IntermediateSize:  1024,
-			NumHiddenLayers:   4,
-			NumAttentionHeads: 8,
-			NumKeyValueHeads:  2,
-			HeadDim:           64,
-		},
-		Generation:       string(nvl72.TierVeraRubinNVL144),
-		PrefillRacks:     2,
-		DecodeRacks:      1,
-		UseRubinDisagg:   true,
+		Arch:             arch,
+		Generation:       nvl72.GenGB300,
+		TotalRacks:       3,
 		UseGraceC2CStage: true,
 		CacheKind:        nvl72.CacheMLA,
 		CPMode:           nvl72.CPHybrid2D,
 		CPUlyssesDeg:     4,
 		CPRingDeg:        4,
-		CPTarget:         "sm_107a",
+		CPTarget:         "sm_103a",
 	})
 	if err != nil {
-		t.Fatalf("NewDisaggregatedPDEngine (Rubin): %v", err)
-	}
-	if eng.RubinPlan() == nil {
-		t.Fatal("expected non-nil RubinPlan for VeraRubin-NVL144")
+		t.Fatalf("NewDisaggregatedPDEngine: %v", err)
 	}
 
 	tokens := make([]int32, 256)

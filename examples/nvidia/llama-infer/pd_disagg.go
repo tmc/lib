@@ -30,7 +30,6 @@ type LlamaPDDisaggConfig struct {
 	CPRingDeg       int
 	CPTarget        string
 	Target          string
-	UseRubinDisagg  bool
 }
 
 // LlamaConversationTurn describes one turn in a multi-turn conversation
@@ -121,7 +120,6 @@ func NewLlamaPDDisaggRunner(cfg LlamaPDDisaggConfig) (*LlamaPDDisaggRunner, erro
 		CPUlyssesDeg:    cfg.CPUlyssesDeg,
 		CPRingDeg:       cfg.CPRingDeg,
 		CPTarget:        cfg.CPTarget,
-		UseRubinDisagg:  cfg.UseRubinDisagg,
 		DecodeTableConfig: specdecode.MultiBucketTableConfig{
 			Arch: target,
 		},

@@ -5,37 +5,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
 )
 
-func ExampleCompileRackEPMegakernel() {
-	plan, err := nvl72.CompileRackEPMegakernel(nvl72.RackEPMegakernelConfig{
-		Name:            "gb300_rack_ep",
-		Generation:      nvl72.GenGB300,
-		NumRacks:        2,
-		TokensPerRank:   64,
-		HiddenSize:      4096,
-		TopK:            8,
-		TotalExperts:    144,
-		TotalCTAs:       148,
-		ThreadsPerCTA:   256,
-		Microbatches:    2,
-		EnableC2CHybrid: true,
-		ColdTokenCount:  1,
-	})
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Printf("arch=%s gpus=%d ctas=%d+%d+%d c2c_ctas=%d cold_arm=%v speedup>1=%v\n",
-		plan.TargetArch,
-		plan.TotalGPUs,
-		plan.ComputeCTAs,
-		plan.DispatchCTAs,
-		plan.CombineCTAs,
-		plan.C2CDoorbellCTAs,
-		plan.ColdPlacement.RunOnArmInPlace,
-		plan.TBOSpeedup > 1.0)
-	// Output: arch=sm_103a gpus=144 ctas=58+46+44 c2c_ctas=1 cold_arm=true speedup>1=true
-}
-
 func ExamplePlanMultiRackHierarchicalCollective() {
 	spec := nvl72.MultiRackClusterSpec{
 		NumRacks:             8,

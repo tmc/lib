@@ -245,14 +245,14 @@ func ValidateProductionCompileOptions(cfg ArchConfig, opts ProductionCompileOpti
 	if opts.TPRanks == 0 {
 		opts.TPRanks = 1
 	}
-	if opts.TPRanks < 1 || opts.TPRanks > nvl72.RubinUltraNVL576ComputeDies {
-		return cfg, opts, twin, fmt.Errorf("compile production model: TPRanks %d must be in 1..%d", opts.TPRanks, nvl72.RubinUltraNVL576ComputeDies)
+	if opts.TPRanks < 1 {
+		return cfg, opts, twin, fmt.Errorf("compile production model: TPRanks %d must be >= 1", opts.TPRanks)
 	}
 	if opts.EPRanks == 0 {
 		opts.EPRanks = 1
 	}
-	if opts.EPRanks < 1 || opts.EPRanks > nvl72.RubinUltraNVL576ComputeDies {
-		return cfg, opts, twin, fmt.Errorf("compile production model: EPRanks %d must be in 1..%d", opts.EPRanks, nvl72.RubinUltraNVL576ComputeDies)
+	if opts.EPRanks < 1 {
+		return cfg, opts, twin, fmt.Errorf("compile production model: EPRanks %d must be >= 1", opts.EPRanks)
 	}
 	return cfg, opts, twin, nil
 }
@@ -752,14 +752,10 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 		kernels["ue5m3_quant"] = ue5m3Src
 		kernels["quant_epilogue"] = spCompSrc + "\n" + ue5m3Src
 
-		rubinRanks := opts.TPRanks
-		if rubinRanks <= 1 {
-			rubinRanks = nvl72.RubinNVL144ComputeDies
-		}
 		rAr := nvl72.RubinNVL144AllReduceResidualRMSNorm{
 			Name:      "rubin_nvl144_allreduce_residual_rmsnorm",
 			Target:    nvl72.RubinTargetArch,
-			NumRanks:  rubinRanks,
+			NumRanks:  opts.TPRanks,
 			HiddenDim: cols,
 			Eps:       cfg.RMSNormEps,
 			Threads:   256,

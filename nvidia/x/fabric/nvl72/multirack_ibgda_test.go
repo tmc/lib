@@ -50,12 +50,11 @@ func TestMultiRackHierarchicalCollective(t *testing.T) {
 			plan.TotalLatencyUs, basePlan.TotalLatencyUs)
 	}
 
-	// Test Rubin NVL144 16-rack scale. The repo records NVL144 as 72
-	// dual-die packages but not its tray count; this plan reads only the
-	// 144 dies per rack.
+	// A 16-rack plan of 144 GPUs per rack: a planning input, not a
+	// product's topology.
 	rubinSpec := MultiRackClusterSpec{
 		NumRacks:             16,
-		Rack:                 Topology{Trays: RubinNVL144PackagesPerRack, GPUsPerTray: RubinNVL144DiesPerPackage},
+		Rack:                 Topology{Trays: 72, GPUsPerTray: 2},
 		IntraRackBWGBps:      1800.0,
 		InterRackRDMA_BWGBps: 200.0,
 		EnableIBGDA:          true,
@@ -64,10 +63,10 @@ func TestMultiRackHierarchicalCollective(t *testing.T) {
 	}
 	rubinPlan, err := PlanMultiRackHierarchicalCollective(rubinSpec, 128<<20)
 	if err != nil {
-		t.Fatalf("Rubin PlanMultiRackHierarchicalCollective failed: %v", err)
+		t.Fatalf("144-GPU-rack PlanMultiRackHierarchicalCollective failed: %v", err)
 	}
 	if rubinPlan.TotalGPUs != 2304 {
-		t.Errorf("Rubin TotalGPUs = %d, want 2304", rubinPlan.TotalGPUs)
+		t.Errorf("144-GPU-rack TotalGPUs = %d, want 2304", rubinPlan.TotalGPUs)
 	}
 }
 

@@ -11,14 +11,14 @@ import (
 	"sync"
 )
 
-// PDEngineConfig configures a [DisaggregatedPDEngine] uniting NVL72 / Vera
-// Rubin prefill/decode disaggregation planning, two-tier HBM3e + Grace/Vera
+// PDEngineConfig configures a [DisaggregatedPDEngine] uniting NVL72
+// prefill/decode disaggregation planning, two-tier HBM3e + Grace/Vera
 // LPDDR5X NVLink-C2C radix prefix caching, 2D context-parallel prefill
 // scheduling, zero-copy .sys-scope KV/MLA latent page streaming, and
 // multi-bucket cross-layer speculative decode pool execution.
 type PDEngineConfig struct {
 	Arch              ArchConfig
-	Generation        string // "GB200", "GB300", "VeraRubin-NVL144", or "RubinUltra-NVL576"
+	Generation        string // "GB200" or "GB300"; a Rubin generation is refused
 	TotalRacks        int
 	PrefillRacks      int
 	DecodeRacks       int
@@ -35,7 +35,6 @@ type PDEngineConfig struct {
 	CPTarget          string // "sm_100a", "sm_103a", or "sm_107a"
 	TransferRanks     int
 	UseGraceC2CStage  bool
-	UseRubinDisagg    bool
 	DecodeTableConfig MultiBucketTableConfig
 	DecodeTable       *MultiBucketMegakernelTable
 	MaxTokenBudget    int // token budget per chunked prefill step (default 4096)
@@ -71,7 +70,6 @@ type PDRequestTickResult struct {
 	LayerTransferPerPageUs float64
 	EstimatedPrefillTTFTMs float64
 	PDPlan                 nvl72.PDDisaggPlan
-	RubinPlan              *nvl72.RubinDisaggPlan
 }
 
 // DisaggregatedPDEngine coordinates disaggregated prefill and decode pools,
@@ -87,7 +85,6 @@ type DisaggregatedPDEngine struct {
 	modelSpec   nvl72.PDModelSpec
 	sla         nvl72.PDSLA
 	pdPlan      nvl72.PDDisaggPlan
-	rubinPlan   *nvl72.RubinDisaggPlan
 	radix       *nvl72.RadixPageAllocator
 	decodeTable *MultiBucketMegakernelTable
 	pageSize    int
@@ -152,10 +149,11 @@ func defaultPDModelSpecFromArch(arch ArchConfig, cacheKind nvl72.AttentionCacheK
 	}
 }
 
-func isRubinGeneration(gen string, useRubin bool) bool {
-	if useRubin {
-		return true
-	}
+// isRubinGeneration reports whether gen names a Vera Rubin rack. No source
+// this repository cites states a Rubin rack's die count, memory or fabric
+// figures (cudadevicetable records them as unknown), so the engine
+// declines to plan one.
+func isRubinGeneration(gen string) bool {
 	g := strings.ToLower(strings.TrimSpace(gen))
 	return strings.Contains(g, "rubin") || strings.Contains(g, "nvl144") || strings.Contains(g, "nvl576")
 }
@@ -246,49 +244,12 @@ func NewDisaggregatedPDEngine(cfg PDEngineConfig) (*DisaggregatedPDEngine, error
 		return nil, fmt.Errorf("disaggregated pd engine radix allocator: %w", err)
 	}
 
-	var (
-		pdPlan    nvl72.PDDisaggPlan
-		rubinPlan *nvl72.RubinDisaggPlan
-	)
-	if isRubinGeneration(gen, cfg.UseRubinDisagg) {
-		pRacks := cfg.PrefillRacks
-		dRacks := cfg.DecodeRacks
-		if pRacks < 1 && dRacks < 1 {
-			pRacks = max(totalRacks/2, 1)
-			dRacks = max(totalRacks-pRacks, 1)
-		} else {
-			if pRacks < 1 {
-				pRacks = 1
-			}
-			if dRacks < 1 {
-				dRacks = 1
-			}
-		}
-		decodeSpec := nvl72.DefaultVeraRubinNVL144Spec()
-		if strings.Contains(strings.ToLower(gen), "576") || strings.Contains(strings.ToLower(gen), "ultra") {
-			decodeSpec = nvl72.DefaultRubinUltraNVL576Spec()
-		}
-		rp, rErr := nvl72.PlanRubinDisaggregation(nvl72.RubinDisaggConfig{
-			PrefillSpec:               nvl72.DefaultVeraRubinNVL144Spec(),
-			DecodeSpec:                decodeSpec,
-			PrefillRacks:              pRacks,
-			DecodeRacks:               dRacks,
-			Model:                     modelSpec,
-			SLA:                       sla,
-			PageTokens:                pageSize,
-			UseLUTDecompressedPrefill: true,
-			UseVeraC2CStaging:         cfg.UseGraceC2CStage,
-		})
-		if rErr != nil {
-			return nil, fmt.Errorf("disaggregated pd engine rubin plan: %w", rErr)
-		}
-		rubinPlan = &rp
-		pdPlan = rubinToPDDisaggPlan(rp)
-	} else {
-		pdPlan, err = nvl72.PlanPDDisaggregation(gen, totalRacks, sla, modelSpec)
-		if err != nil {
-			return nil, fmt.Errorf("disaggregated pd engine plan: %w", err)
-		}
+	if isRubinGeneration(gen) {
+		return nil, fmt.Errorf("disaggregated pd engine: generation %q: no recorded Rubin rack figures", gen)
+	}
+	pdPlan, err := nvl72.PlanPDDisaggregation(gen, totalRacks, sla, modelSpec)
+	if err != nil {
+		return nil, fmt.Errorf("disaggregated pd engine plan: %w", err)
 	}
 
 	decodeTable := cfg.DecodeTable
@@ -312,7 +273,6 @@ func NewDisaggregatedPDEngine(cfg PDEngineConfig) (*DisaggregatedPDEngine, error
 		modelSpec:   modelSpec,
 		sla:         sla,
 		pdPlan:      pdPlan,
-		rubinPlan:   rubinPlan,
 		radix:       radix,
 		decodeTable: decodeTable,
 		pageSize:    pageSize,
@@ -320,47 +280,11 @@ func NewDisaggregatedPDEngine(cfg PDEngineConfig) (*DisaggregatedPDEngine, error
 	}, nil
 }
 
-func rubinToPDDisaggPlan(rp nvl72.RubinDisaggPlan) nvl72.PDDisaggPlan {
-	transport := "nvlink6-intra-rack"
-	if rp.PrefillRacks+rp.DecodeRacks > 1 {
-		transport = "connectx9-1600g-rdma"
-	}
-	return nvl72.PDDisaggPlan{
-		Generation:           strings.ToLower(string(rp.PrefillTier)),
-		TotalRacks:           rp.PrefillRacks + rp.DecodeRacks,
-		PrefillRacks:         rp.PrefillRacks,
-		DecodeRacks:          rp.DecodeRacks,
-		PrefillGPUs:          rp.PrefillDies,
-		DecodeGPUs:           rp.DecodeDies,
-		KVBytesPerToken:      rp.KVBytesPerToken,
-		TotalKVTransferBytes: rp.TotalKVTransferBytes,
-		PrefillComputeMs:     rp.PrefillComputeMS,
-		KVTransferMs:         rp.TotalKVTransferMS,
-		EstimatedTTFTMs:      rp.EstimatedTTFTMS,
-		EstimatedTPOTMs:      rp.EstimatedTPOTMS,
-		TransferTransport:    transport,
-		MeetsSLA:             rp.MeetsSLA,
-		TokensPerSecCluster:  rp.ClusterTokensPerSec,
-	}
-}
-
 // Plan returns the engine's current [nvl72.PDDisaggPlan].
 func (e *DisaggregatedPDEngine) Plan() nvl72.PDDisaggPlan {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.pdPlan
-}
-
-// RubinPlan returns the engine's current [nvl72.RubinDisaggPlan] when configured
-// for Vera Rubin NVL144 / Rubin Ultra NVL576 disaggregation, or nil otherwise.
-func (e *DisaggregatedPDEngine) RubinPlan() *nvl72.RubinDisaggPlan {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.rubinPlan == nil {
-		return nil
-	}
-	cp := *e.rubinPlan
-	return &cp
 }
 
 // ReleaseRequest releases the radix prefix-tree page pins held by reqID so
@@ -441,11 +365,6 @@ func (e *DisaggregatedPDEngine) AdmitAndPrefill(req PDRequest) (*PDRequestTickRe
 	cfg := e.cfg
 	modelSpec := e.modelSpec
 	pdPlan := e.pdPlan
-	var rubinCopy *nvl72.RubinDisaggPlan
-	if e.rubinPlan != nil {
-		rc := *e.rubinPlan
-		rubinCopy = &rc
-	}
 	e.mu.Unlock()
 
 	cpMode := cfg.CPMode
@@ -530,7 +449,6 @@ func (e *DisaggregatedPDEngine) AdmitAndPrefill(req PDRequest) (*PDRequestTickRe
 		LayerTransferPerPageUs: layerPerPageUs,
 		EstimatedPrefillTTFTMs: estTTFTMs,
 		PDPlan:                 pdPlan,
-		RubinPlan:              rubinCopy,
 	}, nil
 }
 
@@ -654,7 +572,7 @@ func (e *DisaggregatedPDEngine) RebalanceToSLA(observedTTFTMs, observedTPOTMs fl
 	}
 
 	// Compute tighter effective SLA targets scaled by the observed violation ratio
-	// so PlanPDDisaggregation / PlanRubinDisaggregation shifts resources toward
+	// so PlanPDDisaggregation shifts resources toward
 	// the bottlenecked pool.
 	adjSLA := sla
 	if ttftExceeded && !tpotExceeded {
@@ -669,52 +587,6 @@ func (e *DisaggregatedPDEngine) RebalanceToSLA(observedTTFTMs, observedTPOTMs fl
 		tpotRatio := observedTPOTMs / sla.MaxTPOTMs
 		adjSLA.MaxTTFTMs = max(sla.MaxTTFTMs/ttftRatio, 0.1)
 		adjSLA.MaxTPOTMs = max(sla.MaxTPOTMs/tpotRatio, 0.1)
-	}
-
-	if e.rubinPlan != nil {
-		totalRacks := max(cur.TotalRacks, 2)
-		pRacks := cur.PrefillRacks
-		dRacks := cur.DecodeRacks
-		if ttftExceeded && (!tpotExceeded || observedTTFTMs/sla.MaxTTFTMs >= observedTPOTMs/sla.MaxTPOTMs) {
-			if dRacks > 1 {
-				pRacks++
-				dRacks--
-			} else {
-				pRacks++
-				totalRacks = pRacks + dRacks
-			}
-		} else {
-			if pRacks > 1 {
-				dRacks++
-				pRacks--
-			} else {
-				dRacks++
-				totalRacks = pRacks + dRacks
-			}
-		}
-		decodeSpec := nvl72.DefaultVeraRubinNVL144Spec()
-		if e.rubinPlan.DecodeTier == nvl72.TierRubinUltraNVL576 {
-			decodeSpec = nvl72.DefaultRubinUltraNVL576Spec()
-		}
-		rp, err := nvl72.PlanRubinDisaggregation(nvl72.RubinDisaggConfig{
-			PrefillSpec:               nvl72.DefaultVeraRubinNVL144Spec(),
-			DecodeSpec:                decodeSpec,
-			PrefillRacks:              pRacks,
-			DecodeRacks:               dRacks,
-			Model:                     e.modelSpec,
-			SLA:                       sla,
-			PageTokens:                e.pageSize,
-			UseLUTDecompressedPrefill: true,
-			UseVeraC2CStaging:         e.cfg.UseGraceC2CStage,
-		})
-		if err != nil {
-			return cur, false, err
-		}
-		e.rubinPlan = &rp
-		e.pdPlan = rubinToPDDisaggPlan(rp)
-		e.cfg.TotalRacks = totalRacks
-		changed := e.pdPlan.PrefillGPUs != cur.PrefillGPUs || e.pdPlan.DecodeGPUs != cur.DecodeGPUs
-		return e.pdPlan, changed, nil
 	}
 
 	rebalanced, err := nvl72.PlanPDDisaggregation(e.cfg.Generation, e.cfg.TotalRacks, adjSLA, e.modelSpec)
