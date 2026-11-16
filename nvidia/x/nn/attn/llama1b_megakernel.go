@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -594,33 +595,9 @@ __device__ __forceinline__ unsigned int mega_grid_sync(
     return c;
 }
 
-__device__ __forceinline__ float mega_rope_inv_freq(
-    int d,
-    int head_dim,
-    float theta,
-    float factor,
-    float low_freq_factor,
-    float high_freq_factor,
-    int orig_max_pos
-) {
-    float freq = 1.0f / powf(theta, (float)(2 * d) / (float)head_dim);
-    if (factor <= 0.0f || low_freq_factor <= 0.0f || high_freq_factor <= low_freq_factor || orig_max_pos <= 0) {
-        return freq;
-    }
-    const float two_pi = 6.28318530717958647692f;
-    float wavelen = two_pi / freq;
-    float orig = (float)orig_max_pos;
-    float low_wavelen = orig / low_freq_factor;
-    float high_wavelen = orig / high_freq_factor;
-    if (wavelen < high_wavelen) {
-        return freq;
-    }
-    if (wavelen > low_wavelen) {
-        return freq / factor;
-    }
-    float smooth = (orig / wavelen - low_freq_factor) / (high_freq_factor - low_freq_factor);
-    return (1.0f - smooth) * (freq / factor) + smooth * freq;
-}
+// mega_rope_inv_freq holds the HEAD_DIM/2 rotary inverse frequencies,
+// computed on the host by package rope with the config's rope scaling.
+%s
 
 #define MEGA_SMEM_FLOATS 8192
 
@@ -1196,11 +1173,6 @@ extern "C" __global__ void %s%s(
     constexpr int VOCAB = %d;
     constexpr int MAX_SEQ = %d;
     constexpr float EPS = %ef;
-    constexpr float ROPE_THETA = %ef;
-    constexpr float ROPE_FACTOR = %ef;
-    constexpr float ROPE_LOW_FREQ = %ef;
-    constexpr float ROPE_HIGH_FREQ = %ef;
-    constexpr int ROPE_ORIG_MAX_POS = %d;
 
     constexpr int Q_DIM = Q_HEADS * HEAD_DIM;
     constexpr int KV_DIM = KV_HEADS * HEAD_DIM;
@@ -1328,7 +1300,7 @@ extern "C" __global__ void %s%s(
                 int d = pair_idx %% HALF_DIM;
                 int row0 = h * HEAD_DIM + d;
                 int row1 = row0 + HALF_DIM;
-                float freq = mega_rope_inv_freq(d, HEAD_DIM, ROPE_THETA, ROPE_FACTOR, ROPE_LOW_FREQ, ROPE_HIGH_FREQ, ROPE_ORIG_MAX_POS);
+                float freq = mega_rope_inv_freq[d];
                 float angle = (float)log_pos * freq;
                 float c = cosf(angle);
                 float s = sinf(angle);
@@ -1342,7 +1314,7 @@ extern "C" __global__ void %s%s(
                 int d = kv_pair %% HALF_DIM;
                 int row0 = h * HEAD_DIM + d;
                 int row1 = row0 + HALF_DIM;
-                float freq = mega_rope_inv_freq(d, HEAD_DIM, ROPE_THETA, ROPE_FACTOR, ROPE_LOW_FREQ, ROPE_HIGH_FREQ, ROPE_ORIG_MAX_POS);
+                float freq = mega_rope_inv_freq[d];
                 float angle = (float)log_pos * freq;
                 float c = cosf(angle);
                 float s = sinf(angle);
@@ -1724,6 +1696,24 @@ func (c LlamaDecodeConfig) ropeInvFreq() ([]float32, error) {
 	return inv, nil
 }
 
+// ropeInvFreqTable returns the CUDA definition of mega_rope_inv_freq, the
+// table inv, in hexadecimal float literals, which are exact.
+func ropeInvFreqTable(inv []float32) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "__device__ const float mega_rope_inv_freq[%d] = {", len(inv))
+	for i, f := range inv {
+		if i%4 == 0 {
+			b.WriteString("\n    ")
+		} else {
+			b.WriteString(" ")
+		}
+		b.WriteString(strconv.FormatFloat(float64(f), 'x', -1, 32))
+		b.WriteString("f,")
+	}
+	b.WriteString("\n};")
+	return b.String()
+}
+
 // LlamaDecodeMegakernelSource emits the persistent multi-CTA CUDA C++ decode
 // megakernel source and entry point for cfg.
 func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, err error) {
@@ -1749,8 +1739,14 @@ func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, e
 		timeout = DefaultBarrierTimeout
 	}
 	budget := fmt.Sprintf("#define MEGA_SYNC_BUDGET_NS %dull\n", timeout.Nanoseconds())
+	inv, err := cfg.ropeInvFreq()
+	if err != nil {
+		return "", "", err
+	}
+	table := ropeInvFreqTable(inv)
 	src := wDTypeDef + budget + mega.StepWaitHeader() + fmt.Sprintf(
 		llamaDecodeMegakernelTemplate,
+		table,
 		bounds,
 		entry,
 		cfg.HiddenSize,
@@ -1762,11 +1758,6 @@ func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, e
 		cfg.VocabSize,
 		cfg.MaxSeqLen,
 		cfg.RMSNormEps,
-		cfg.RoPETheta,
-		cfg.RoPEScaling.Factor,
-		cfg.RoPEScaling.LowFreqFactor,
-		cfg.RoPEScaling.HighFreqFactor,
-		cfg.RoPEScaling.OrigMaxPos,
 	)
 	return src, entry, nil
 }
