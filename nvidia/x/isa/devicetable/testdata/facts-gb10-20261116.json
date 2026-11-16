@@ -1,0 +1,261 @@
+{
+	"version": 1,
+	"device": {
+		"name": "NVIDIA GB10",
+		"compute_capability": "12.1",
+		"architecture": "sm_121"
+	},
+	"conditions": {
+		"host": "gb10",
+		"date": "2026-11-16T12:52:30Z",
+		"tool": "cmd/cudadevicetable -measure",
+		"commit": "17e779fbb460",
+		"cuda_driver": 13000,
+		"kernel_driver": "580.173.02",
+		"compiler": "NVRTC 13.0",
+		"platform": "linux/arm64",
+		"load": {
+			"load1": 0.35,
+			"cpus": 20
+		}
+	},
+	"attributes": {
+		"clockRate": {
+			"value": 2418000,
+			"source": "probed",
+			"instrument": "DevAttrClockRate"
+		},
+		"clusterSize": {
+			"value": 8,
+			"source": "probed",
+			"instrument": "cuOccupancyMaxPotentialClusterSize",
+			"note": "cuOccupancyMaxPotentialClusterSize for an empty kernel compiled by NVRTC with no compile-time cluster dims, 32-thread blocks, 0 bytes of dynamic shared memory, a 192-block grid on 48 SMs"
+		},
+		"clusterSizeOptin": {
+			"value": 12,
+			"source": "probed",
+			"instrument": "cuOccupancyMaxPotentialClusterSize",
+			"note": "cuOccupancyMaxPotentialClusterSize for an empty kernel compiled by NVRTC with no compile-time cluster dims, 32-thread blocks, 0 bytes of dynamic shared memory, a 192-block grid on 48 SMs; with non-portable cluster sizes allowed"
+		},
+		"globalMemoryBusWidth": {
+			"value": 256,
+			"source": "probed",
+			"instrument": "DevAttrGlobalMemoryBusWidth"
+		},
+		"l2CacheSize": {
+			"value": 25165824,
+			"source": "probed",
+			"instrument": "DevAttrL2CacheSize"
+		},
+		"maxBlocksPerMultiprocessor": {
+			"value": 24,
+			"source": "probed",
+			"instrument": "DevAttrMaxBlocksPerMultiprocessor"
+		},
+		"maxRegistersPerBlock": {
+			"value": 65536,
+			"source": "probed",
+			"instrument": "DevAttrMaxRegistersPerBlock"
+		},
+		"maxRegistersPerMultiprocessor": {
+			"value": 65536,
+			"source": "probed",
+			"instrument": "DevAttrMaxRegistersPerMultiprocessor"
+		},
+		"maxSharedMemoryPerBlock": {
+			"value": 49152,
+			"source": "probed",
+			"instrument": "DevAttrMaxSharedMemoryPerBlock"
+		},
+		"maxSharedMemoryPerBlockOptin": {
+			"value": 101376,
+			"source": "probed",
+			"instrument": "DevAttrMaxSharedMemoryPerBlockOptin"
+		},
+		"maxSharedMemoryPerMultiprocessor": {
+			"value": 102400,
+			"source": "probed",
+			"instrument": "DevAttrMaxSharedMemoryPerMultiprocessor"
+		},
+		"maxThreadsPerBlock": {
+			"value": 1024,
+			"source": "probed",
+			"instrument": "DevAttrMaxThreadsPerBlock"
+		},
+		"maxThreadsPerMultiprocessor": {
+			"value": 1536,
+			"source": "probed",
+			"instrument": "DevAttrMaxThreadsPerMultiprocessor"
+		},
+		"memoryClockRate": {
+			"value": 8533000,
+			"source": "probed",
+			"instrument": "DevAttrMemoryClockRate"
+		},
+		"multiprocessorCount": {
+			"value": 48,
+			"source": "probed",
+			"instrument": "DevAttrMultiprocessorCount"
+		},
+		"pageableMemoryAccess": {
+			"value": 1,
+			"source": "probed",
+			"instrument": "DevAttrPageableMemoryAccess"
+		},
+		"pageableMemoryAccessUsesHostPageTables": {
+			"value": 1,
+			"source": "probed",
+			"instrument": "DevAttrPageableMemoryAccessUsesHostPageTables"
+		},
+		"reservedSharedMemoryPerBlock": {
+			"value": 1024,
+			"source": "probed",
+			"instrument": "DevAttrReservedSharedMemoryPerBlock"
+		},
+		"totalConstantMemory": {
+			"value": 65536,
+			"source": "probed",
+			"instrument": "DevAttrTotalConstantMemory"
+		},
+		"warpSize": {
+			"value": 32,
+			"source": "probed",
+			"instrument": "DevAttrWarpSize"
+		}
+	},
+	"memory": {
+		"total_bytes": 130662936576,
+		"instrument": "cuDeviceTotalMem",
+		"free_bytes": 69928476672
+	},
+	"stream_read": {
+		"method": "streamread: uint4 __ldcs grid-stride read of a 4096 MiB cudaMalloc buffer, 20 timed launches per point after 1 warmup, CUDA events, median per point; k-SM points in green contexts checked by cudagreen.Partitions.Verify; source sha256 d52a58c0f93bd4a71e0685258892a973dde20291ac8bfee8b37fc24c15ced47c",
+		"residency": "device",
+		"buffer_bytes": 4294967296,
+		"gbps": 236.25140745074847,
+		"sweep": [
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 16384,
+				"runs": 20,
+				"median_gbps": 234.05265479501048,
+				"min_gbps": 223.60044546173853,
+				"max_gbps": 234.84468562277002
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 32768,
+				"runs": 20,
+				"median_gbps": 233.92346819957413,
+				"min_gbps": 217.42812513707523,
+				"max_gbps": 235.0857177308336
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 65536,
+				"runs": 20,
+				"median_gbps": 235.97726401683605,
+				"min_gbps": 229.66677444067528,
+				"max_gbps": 236.8538441562213
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 131072,
+				"runs": 20,
+				"median_gbps": 236.25140745074847,
+				"min_gbps": 227.586802843314,
+				"max_gbps": 236.69803934006757
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 262144,
+				"runs": 20,
+				"median_gbps": 234.57974444069697,
+				"min_gbps": 208.22250697822383,
+				"max_gbps": 235.70663990676073
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 32768,
+				"runs": 20,
+				"median_gbps": 232.6072646409737,
+				"min_gbps": 226.19834895535672,
+				"max_gbps": 234.71778552697035
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 65536,
+				"runs": 20,
+				"median_gbps": 234.2910585218973,
+				"min_gbps": 230.01668011123175,
+				"max_gbps": 234.9807708414748
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 131072,
+				"runs": 20,
+				"median_gbps": 234.37639502199843,
+				"min_gbps": 210.62152658110182,
+				"max_gbps": 236.0013265968369
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 262144,
+				"runs": 20,
+				"median_gbps": 235.576776341207,
+				"min_gbps": 228.3480363553111,
+				"max_gbps": 236.2031823430657
+			},
+			{
+				"sms": 48,
+				"bytes_in_flight_per_sm": 524288,
+				"runs": 20,
+				"median_gbps": 234.87614902731235,
+				"min_gbps": 212.8963314176552,
+				"max_gbps": 235.5833663864888
+			}
+		]
+	},
+	"host_mappings": [
+		{
+			"mode": "registered",
+			"method": "cudammap.MapReadOnly (mmap PROT_READ, MAP_SHARED) of a file just written, so in the page cache; cudammap.MappedFile.Register (cuMemHostRegister), read through the device pointer it returns; a kernel sums every 32-bit word of the data and the sum is compared with the writer's; then the streamread kernels read the data, 20 timed launches per geometry after 1 warmup, CUDA events, the geometry with the best median reported; source sha256 64274867452616d791f3b9070281a18b01d011f983d6047f0d0fa79b2b59146a",
+			"works": true,
+			"bytes": 1073807360,
+			"read": {
+				"sms": 48,
+				"bytes_in_flight_per_sm": 262144,
+				"runs": 20,
+				"median_gbps": 164.17869698646228,
+				"min_gbps": 163.54293773669337,
+				"max_gbps": 164.85262488076026
+			}
+		},
+		{
+			"mode": "pageable",
+			"method": "cudammap.MapReadOnly (mmap PROT_READ, MAP_SHARED) of a file just written, so in the page cache; no registration, read through the mapping's host address; a kernel sums every 32-bit word of the data and the sum is compared with the writer's; then the streamread kernels read the data, 20 timed launches per geometry after 1 warmup, CUDA events, the geometry with the best median reported; source sha256 64274867452616d791f3b9070281a18b01d011f983d6047f0d0fa79b2b59146a",
+			"works": true,
+			"bytes": 1073807360,
+			"read": {
+				"sms": 48,
+				"bytes_in_flight_per_sm": 131072,
+				"runs": 20,
+				"median_gbps": 164.374939589368,
+				"min_gbps": 163.84640592824897,
+				"max_gbps": 164.75630023412165
+			}
+		}
+	],
+	"copies": [
+		{
+			"kind": "host-to-device",
+			"locality": "local",
+			"method": "cuMemcpyHtoDAsync from a cuMemHostAlloc (pinned, flags 0) buffer to a cuMemAlloc buffer, 1024 MiB per copy, on one non-blocking stream, 20 timed copies after 1 warmup, each between two CUDA events; a rate is bytes over the event interval, and the median, minimum and maximum are kept",
+			"bytes": 1073741824,
+			"runs": 20,
+			"median_gbps": 59.331983001555194,
+			"min_gbps": 50.9391465062558,
+			"max_gbps": 59.36599218105812
+		}
+	]
+}

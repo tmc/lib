@@ -666,7 +666,7 @@ func TestReadFacts(t *testing.T) {
 		t.Fatalf("ReadFacts(file) = %d records, %v", len(fs), err)
 	}
 	fs, err = ReadFacts("testdata")
-	if err != nil || len(fs) != 1 {
+	if err != nil || len(fs) != 2 {
 		t.Fatalf("ReadFacts(dir) = %d records, %v", len(fs), err)
 	}
 	if _, err := ReadFacts("testdata/missing.json"); err == nil {
