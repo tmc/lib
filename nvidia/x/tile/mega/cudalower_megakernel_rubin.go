@@ -18,7 +18,6 @@ type RubinPreviewStage struct {
 func EmitCUDALowerRubinPTX94Preview(
 	archRubin, ptxVer, name string,
 	threads, maxCluster int,
-	biBW, uniBW, hbm4BW float64,
 	stages []RubinPreviewStage,
 ) string {
 	if name == "" {
@@ -27,8 +26,6 @@ func EmitCUDALowerRubinPTX94Preview(
 	var b strings.Builder
 	fmt.Fprintf(&b, "//\n// Vera Rubin (%s) PTX %s Cross-Layer Megakernel Lowering: %s\n",
 		archRubin, ptxVer, name)
-	fmt.Fprintf(&b, "// NVL144 Fabric Metadata: 144 GPUs | %.1f TB/s (%.0f GB/s) bidirectional | %.1f TB/s (%.0f GB/s) unidirectional | HBM4 %.1f TB/s\n",
-		biBW/1000.0, biBW, uniBW/1000.0, uniBW, hbm4BW)
 	fmt.Fprintf(&b, "// Cluster Topology: %d-CTA cooperative cluster | Stages: %d\n//\n",
 		maxCluster, len(stages))
 	fmt.Fprintf(&b, ".version %s\n.target %s\n.address_size 64\n\n", ptxVer, archRubin)
@@ -52,7 +49,7 @@ func EmitCUDALowerRubinPTX94Preview(
 			b.WriteString("    fma.rn.bf16x2 %bf16x2_d, %bf16x2_a, %bf16x2_b, %bf16x2_c;\n")
 			b.WriteString("    add.rn.f16x2 %f16x2_d, %f16x2_a, %f16x2_b;\n")
 		}
-		b.WriteString("    // 32-CTA cluster barrier hint & NVL144 (3.6 TB/s bidirectional) multicast sync:\n")
+		b.WriteString("    // Cluster barrier hint:\n")
 		b.WriteString("    barrier.cluster.arrive.relaxed.aligned;\n")
 		b.WriteString("    barrier.cluster.wait.acquire.aligned;\n\n")
 	}

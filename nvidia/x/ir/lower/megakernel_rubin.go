@@ -2,37 +2,39 @@ package lower
 
 import (
 	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
-// Vera Rubin (sm_107a / PTX 9.4) architecture and NVL144 fabric constants.
+// Vera Rubin target constants, from the CUDA 13.4 toolkit: nvcc lists
+// compute_107, and ptxas requires PTX ISA 9.4 for sm_107a.
 const (
 	// ArchRubin is the Vera Rubin GPU architecture target identifier.
 	ArchRubin = "sm_107a"
 
 	// RubinPTXVersion is the PTX ISA version targeting Vera Rubin (sm_107a).
 	RubinPTXVersion = "9.4"
-
-	// RubinMaxClusterSize is the maximum cooperative CTA cluster size on Vera Rubin.
-	RubinMaxClusterSize = 32
-
-	// RubinNVL144UnidirectionalBandwidthGBps is the per-GPU unidirectional NVLink 6
-	// fabric bandwidth in an NVL144 rack (1,800 GB/s = 1.8 TB/s).
-	RubinNVL144UnidirectionalBandwidthGBps = 1800.0
-
-	// RubinNVL144BidirectionalBandwidthGBps is the per-GPU bidirectional NVLink 6
-	// fabric bandwidth in an NVL144 rack (3,600 GB/s = 3.6 TB/s).
-	RubinNVL144BidirectionalBandwidthGBps = 3600.0
-
-	// RubinHBM4BandwidthTBps is the per-GPU HBM4 memory bandwidth on Vera Rubin (13.0 TB/s).
-	RubinHBM4BandwidthTBps = 13.0
 )
 
+// rubinMaxClusterSize is the largest cluster the Rubin lowering requests:
+// cudadevicetable's portable cluster size for Rubin. Its non-portable
+// limit is unknown, so nothing larger is assumed.
+func rubinMaxClusterSize() (int, error) {
+	p, err := devicetable.LookupProfile("Rubin")
+	if err != nil {
+		return 0, fmt.Errorf("rubin cluster size: %w", err)
+	}
+	if !p.ClusterSize.Known() || p.ClusterSize.Value < 1 {
+		return 0, fmt.Errorf("rubin cluster size: unknown: %s", p.ClusterSize.Note)
+	}
+	return int(p.ClusterSize.Value), nil
+}
+
 // RubinCrossLayerConfig configures multi-layer decoder megakernel lowering
-// specifically tuned for Vera Rubin (ArchRubin / sm_107a / PTX 9.4) with
-// vectorized f16x2/bf16x2 SIMD epilogue intrinsics, 32-CTA cluster barrier
-// hints (barrier.cluster.arrive.relaxed.aligned), and NVL144 3.6 TB/s
-// bidirectional fabric metadata.
+// for Vera Rubin (ArchRubin / sm_107a / PTX 9.4) with vectorized
+// f16x2/bf16x2 SIMD epilogue intrinsics and cluster barrier hints
+// (barrier.cluster.arrive.relaxed.aligned).
 type RubinCrossLayerConfig struct {
 	// Name is the megakernel identifier (defaults to "rubin_sm107a_crosslayer_mega").
 	Name string
@@ -58,12 +60,14 @@ type RubinCrossLayerConfig struct {
 	// Eps is the RMSNorm epsilon (defaults to 1e-5).
 	Eps float32
 
-	// ClusterSize is the cooperative CTA cluster rank (defaults to 32 for Rubin
-	// 32-CTA distributed cluster execution; must be a power of two in 1..32).
+	// ClusterSize is the cooperative CTA cluster rank (defaults to, and must
+	// not exceed, cudadevicetable's portable Rubin cluster size; a power of
+	// two).
 	ClusterSize int
 
-	// NVL144Ranks is the number of participating NVLink 6 / NVL144 rack GPUs
-	// (defaults to 144; must be in 1..144).
+	// NVL144Ranks is the number of participating GPUs (defaults to 1). No
+	// source this repository cites states a Rubin rack's GPU count, so no
+	// upper bound is assumed.
 	NVL144Ranks int
 
 	// UseFP16x2Epilogue selects packed FP16x2/BF16x2 SIMD epilogue lowering
@@ -72,10 +76,6 @@ type RubinCrossLayerConfig struct {
 
 	// RetainInterLayerOutputs keeps intermediate bridge RMSNorm outputs in Temps.
 	RetainInterLayerOutputs bool
-}
-
-func isRubinClusterSize(n int) bool {
-	return n >= 1 && n <= RubinMaxClusterSize && (n&(n-1)) == 0
 }
 
 func (c RubinCrossLayerConfig) norm() (RubinCrossLayerConfig, error) {
@@ -119,18 +119,22 @@ func (c RubinCrossLayerConfig) norm() (RubinCrossLayerConfig, error) {
 	if c.Eps <= 0 {
 		c.Eps = 1e-5
 	}
+	maxCluster, err := rubinMaxClusterSize()
+	if err != nil {
+		return c, fmt.Errorf("rubin cross-layer megakernel %s: %w", c.Name, err)
+	}
 	if c.ClusterSize == 0 {
-		c.ClusterSize = RubinMaxClusterSize
+		c.ClusterSize = maxCluster
 	}
-	if !isRubinClusterSize(c.ClusterSize) {
+	if n := c.ClusterSize; n < 1 || n > maxCluster || n&(n-1) != 0 {
 		return c, fmt.Errorf("rubin cross-layer megakernel %s: ClusterSize %d must be a power of two in 1..%d",
-			c.Name, c.ClusterSize, RubinMaxClusterSize)
+			c.Name, c.ClusterSize, maxCluster)
 	}
-	if c.NVL144Ranks < 0 || c.NVL144Ranks > 144 {
-		return c, fmt.Errorf("rubin cross-layer megakernel %s: NVL144Ranks %d must be in 1..144", c.Name, c.NVL144Ranks)
+	if c.NVL144Ranks < 0 {
+		return c, fmt.Errorf("rubin cross-layer megakernel %s: NVL144Ranks %d must be >= 1", c.Name, c.NVL144Ranks)
 	}
 	if c.NVL144Ranks == 0 {
-		c.NVL144Ranks = 144
+		c.NVL144Ranks = 1
 	}
 	return c, nil
 }
@@ -253,9 +257,18 @@ func buildRubinLayerPlans(cfg RubinCrossLayerConfig, layerIdx int) (postPlan *Pl
 	return postPlan, qkvPlan, nil
 }
 
-// RubinPTX94Preview emits a PTX 9.4 assembly preview for m targeting Vera Rubin (sm_107a).
+// RubinPTX94Preview emits a PTX 9.4 assembly preview for m targeting Vera Rubin
+// (ArchRubin / sm_107a), including cluster directives sized to the portable
+// Rubin cluster, relaxed cluster barrier hints
+// (barrier.cluster.arrive.relaxed.aligned), and vectorized SIMD epilogue
+// instructions (add.rn.f16x2, fma.rn.bf16x2) for each stage in the
+// megakernel. It returns "" if the cluster size is unknown.
 func (m *Megakernel) RubinPTX94Preview() string {
 	if m == nil {
+		return ""
+	}
+	cluster, err := rubinMaxClusterSize()
+	if err != nil {
 		return ""
 	}
 	_, block := m.Grid()
@@ -272,10 +285,7 @@ func (m *Megakernel) RubinPTX94Preview() string {
 	}
 	return mega.EmitCUDALowerRubinPTX94Preview(
 		string(ArchRubin), RubinPTXVersion, m.Name,
-		threads, RubinMaxClusterSize,
-		RubinNVL144BidirectionalBandwidthGBps,
-		RubinNVL144UnidirectionalBandwidthGBps,
-		RubinHBM4BandwidthTBps,
+		threads, cluster,
 		stages,
 	)
 }
