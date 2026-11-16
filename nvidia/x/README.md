@@ -57,6 +57,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [ir/plan](ir/plan/) | Package plan provides executable DAG plans, multi-backend agreement checking, cross-layer serving step plans, AOT multi-arch bundles, and multi-bucket decode orchestration. |
 | [ir/rank](ir/rank/) | Package rank provides kernel ranking, roofline cost forms, beam/MCTS schedule search, hardware-in-the-loop autotuning, PGO qualification, and precision Pareto search. |
 | [isa/devicetable](isa/devicetable/) | Package cudadevicetable holds GPU device facts that were read from a real device, separated from the ones that were not. |
+| [isa/devicetable/instrument](isa/devicetable/instrument/) | Package instrument says, for each hardware value the planners in this module read, what measures it on the device it describes. |
 | [isa/lineinfo](isa/lineinfo/) | Package lineinfo attributes PTX and SASS instructions back to host and CUDA source lines, wraps cuobjdump/nvdisasm extraction, and inspects compiled kernel resource provenance. |
 | [isa/ptx](isa/ptx/) | Package ptx parses and audits NVIDIA PTX modules, parses ptxas -v resource diagnostics, and verifies PTX barrier/fence schedules and recorded-run campaign verdicts. |
 | [isa/ptx/ptxast](isa/ptx/ptxast/) | Package ptxast is a typed syntax tree for PTX, with a parser and a printer. |
