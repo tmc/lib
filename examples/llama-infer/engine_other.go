@@ -819,9 +819,6 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		if err != nil {
 			return nil, err
 		}
-		if err := checkPagedKVRoPE(&mCfg); err != nil {
-			return nil, err
-		}
 		paged, err = newPagedKVRuntime(dev, memory, defaultPagedKVConfig(mCfg.MaxSeqLen, seqs+1),
 			mCfg.NumHiddenLayers, mCfg.NumAttentionHeads, mCfg.NumKeyValueHeads, mCfg.HeadDim(), mCfg.MaxSeqLen, max(seqs, cudaPrefillRows))
 		if err != nil {

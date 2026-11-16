@@ -82,20 +82,6 @@ func (c *ModelConfig) RopeInvFreq() ([]float32, error) {
 	return inv, nil
 }
 
-// ropeScaled reports whether c declares a rope_scaling that changes the
-// default frequencies.
-func (c *ModelConfig) ropeScaled() bool {
-	rs := c.RopeScaling
-	if rs == nil {
-		return false
-	}
-	switch cmp.Or(rs.RopeType, rs.Type) {
-	case "", "default":
-		return false
-	}
-	return true
-}
-
 // DefaultModelConfig provides a compact configuration for testing.
 func DefaultModelConfig() ModelConfig {
 	return ModelConfig{
