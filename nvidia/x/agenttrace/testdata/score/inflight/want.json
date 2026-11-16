@@ -1,0 +1,31 @@
+{
+  "files": 1,
+  "window_start_ns": 1785000001000000000,
+  "window_end_ns": 1785000011000000000,
+  "window_s": 10.0,
+  "replay_preset": [],
+  "replay_differs_from_preset": {},
+  "replay_context_modes": [
+    "recorded"
+  ],
+  "completed_model_requests": 1,
+  "completed_traces": 0,
+  "failed_requests": 0,
+  "failures_by_class": {},
+  "cancelled_requests": 0,
+  "migrated_requests": 0,
+  "warmup_requests": 0,
+  "requests_per_s": 0.1,
+  "completion_tok_s": 1.0,
+  "new_prompt_tok_s": 5.0,
+  "cache_hit": 0.5,
+  "mean_prompt_tokens": 100.0,
+  "inflight_mean": 1.6,
+  "ttft_p50": 0.5,
+  "ttft_p90": 0.5,
+  "ttft_p95": 0.5,
+  "ttft_p99": 0.5,
+  "ttft_mean": 0.5,
+  "e2e_mean": 100.0,
+  "e2e_p95": 100.0
+}
