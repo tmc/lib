@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -106,64 +105,6 @@ func TestOccupancyMapRefusesUnknownArch(t *testing.T) {
 	}
 }
 
-func TestOccupancyMapWarpSpecProfiles(t *testing.T) {
-	srv, err := NewEGServer(ServerConfig{
-		Arch:      "sm_121a",
-		HiddenDim: 256,
-		IntermDim: 512,
-		Layers:    2,
-	})
-	if err != nil {
-		t.Fatalf("NewEGServer: %v", err)
-	}
-
-	iters, err := srv.BuildKernelStreamIterations("simple", 1)
-	if err != nil {
-		t.Fatalf("BuildKernelStreamIterations: %v", err)
-	}
-
-	rep, err := BuildOccupancyPhaseSpaceReport("sm_121a", iters)
-	if err != nil {
-		t.Fatalf("BuildOccupancyPhaseSpaceReport: %v", err)
-	}
-
-	if len(rep.WarpSpecProfiles) != 3 {
-		t.Fatalf("len(WarpSpecProfiles) = %d, want 3", len(rep.WarpSpecProfiles))
-	}
-
-	p0 := rep.WarpSpecProfiles[0]
-	p1 := rep.WarpSpecProfiles[1]
-	p2 := rep.WarpSpecProfiles[2]
-
-	if p0.ScheduleID != "symmetric_8w" || p0.ProducerDMAWarps != 0 || p0.ConsumerMathWarps != 8 || p0.SpeedupVsSymmetric != 1.00 {
-		t.Fatalf("unexpected symmetric_8w profile: %+v", p0)
-	}
-
-	if p1.ScheduleID != "ws_1dma_7math" || p1.ProducerDMAWarps != 1 || p1.ConsumerMathWarps != 7 {
-		t.Fatalf("unexpected ws_1dma_7math profile: %+v", p1)
-	}
-	if p1.RegBudgetProducer != 40 || p1.RegBudgetConsumer != 72 {
-		t.Fatalf("ws_1dma_7math reg budgets = (%d, %d), want (40, 72)", p1.RegBudgetProducer, p1.RegBudgetConsumer)
-	}
-	if !strings.Contains(p1.Label, "setmaxnreg.dec.sync.aligned.u32 40") ||
-		!strings.Contains(p1.Label, "setmaxnreg.inc.sync.aligned.u32 72") ||
-		!strings.Contains(p1.Label, "bar.sync 1, 224") {
-		t.Fatalf("ws_1dma_7math label %q missing expected PTX directives", p1.Label)
-	}
-	if p1.SpeedupVsSymmetric <= 1.0 || p1.EstimatedLatencyUs >= p0.EstimatedLatencyUs {
-		t.Fatalf("ws_1dma_7math latency/speedup = (%.2fus, %.2fx) should improve over symmetric (%.2fus)",
-			p1.EstimatedLatencyUs, p1.SpeedupVsSymmetric, p0.EstimatedLatencyUs)
-	}
-
-	if p2.ScheduleID != "ws_2dma_6math_pingpong" || p2.ProducerDMAWarps != 2 || p2.ConsumerMathWarps != 6 {
-		t.Fatalf("unexpected ws_2dma_6math_pingpong profile: %+v", p2)
-	}
-	if p2.SpeedupVsSymmetric <= p1.SpeedupVsSymmetric || p2.EstimatedLatencyUs >= p1.EstimatedLatencyUs {
-		t.Fatalf("ws_2dma_6math_pingpong latency/speedup = (%.2fus, %.2fx) should improve over ws_1dma_7math (%.2fus, %.2fx)",
-			p2.EstimatedLatencyUs, p2.SpeedupVsSymmetric, p1.EstimatedLatencyUs, p1.SpeedupVsSymmetric)
-	}
-}
-
 func TestOccupancyMap24CandidatesAndMargins(t *testing.T) {
 	srv, err := NewEGServer(ServerConfig{
 		Arch:      "sm_121a",
@@ -191,35 +132,39 @@ func TestOccupancyMap24CandidatesAndMargins(t *testing.T) {
 		t.Fatalf("len(CandidateCoordinates) = %d, want 24", len(rep.CandidateCoordinates))
 	}
 
-	// GB10 has 48 warp slots per SM.
-	// #00: 64 regs -> 4 CTAs/SM, 32 warps/SM, 66.7% occ, 0 regs margin to 64 cliff.
-	c0 := rep.CandidateCoordinates[0]
-	if c0.RegsPerThread != 64 || c0.ActiveCTAsPerSM != 4 || c0.ActiveWarpsPerSM != 32 || c0.OccupancyPct != 66.7 || c0.MarginToNextCliffRegs != 0 {
-		t.Fatalf("Candidate #00 = %+v, want 64 regs, 4 CTAs, 32 warps, 66.7%%, margin 0", c0)
+	// The registers and shared memory are ptxas's for sm_121a in
+	// testdata/multiarch.txtar. GB10 has 48 warp slots per SM, so every
+	// candidate, at 17 to 28 registers, is limited by warp slots.
+	for _, tc := range []struct {
+		iter, regs, shared, margin int
+	}{
+		{0, 18, 5120, 14},
+		{3, 17, 5120, 15},
+		{8, 19, 4096, 13},
+		{10, 28, 5120, 4},
+		{11, 23, 5248, 9},
+		{23, 23, 5120, 9},
+	} {
+		c := rep.CandidateCoordinates[tc.iter]
+		want := CandidateOccupancyCoord{
+			Iteration: tc.iter, Phase: iters[tc.iter].Phase,
+			RegsPerThread: tc.regs, SharedBytesPerCTA: tc.shared,
+			ActiveCTAsPerSM: 6, ActiveWarpsPerSM: 48, OccupancyPct: 100,
+			MarginToNextCliffRegs: tc.margin, LimitingResource: "WARP_SLOTS",
+		}
+		if c != want {
+			t.Errorf("candidate #%02d = %+v, want %+v", tc.iter, c, want)
+		}
 	}
 
-	// #03: 168 regs (over-unrolled 16x spill) -> 1 CTA/SM, 8 warps/SM, 16.7% occ, 255-168 = 87 margin.
-	c3 := rep.CandidateCoordinates[3]
-	if c3.RegsPerThread != 168 || c3.ActiveCTAsPerSM != 1 || c3.ActiveWarpsPerSM != 8 || c3.OccupancyPct != 16.7 || c3.MarginToNextCliffRegs != 87 {
-		t.Fatalf("Candidate #03 = %+v, want 168 regs, 1 CTA, 8 warps, 16.7%%, margin 87", c3)
+	// A candidate with no recorded register count has no place in the
+	// staircase rather than a default one.
+	unknown, err := BuildOccupancyPhaseSpaceReport("sm_121a", []KernelStreamIteration{{Iteration: 7}})
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// #17: 112 regs -> 2 CTAs/SM, 16 warps/SM, 33.3% occ, 128-112 = 16 margin.
-	c17 := rep.CandidateCoordinates[17]
-	if c17.RegsPerThread != 112 || c17.ActiveCTAsPerSM != 2 || c17.ActiveWarpsPerSM != 16 || c17.OccupancyPct != 33.3 || c17.MarginToNextCliffRegs != 16 {
-		t.Fatalf("Candidate #17 = %+v, want 112 regs, 2 CTAs, 16 warps, 33.3%%, margin 16", c17)
-	}
-
-	// #19: 62 regs -> 4 CTAs/SM, 32 warps/SM, 66.7% occ, 64-62 = 2 margin.
-	c19 := rep.CandidateCoordinates[19]
-	if c19.RegsPerThread != 62 || c19.ActiveCTAsPerSM != 4 || c19.ActiveWarpsPerSM != 32 || c19.OccupancyPct != 66.7 || c19.MarginToNextCliffRegs != 2 {
-		t.Fatalf("Candidate #19 = %+v, want 62 regs, 4 CTAs, 32 warps, 66.7%%, margin 2", c19)
-	}
-
-	// #23: 72 regs -> 3 CTAs/SM, 24 warps/SM, 50.0% occ, 80-72 = 8 margin.
-	c23 := rep.CandidateCoordinates[23]
-	if c23.RegsPerThread != 72 || c23.ActiveCTAsPerSM != 3 || c23.ActiveWarpsPerSM != 24 || c23.OccupancyPct != 50.0 || c23.MarginToNextCliffRegs != 8 {
-		t.Fatalf("Candidate #23 = %+v, want 72 regs, 3 CTAs, 24 warps, 50.0%%, margin 8", c23)
+	if c := unknown.CandidateCoordinates[0]; c.LimitingResource != "unknown" || c.ActiveCTAsPerSM != 0 || c.RegsPerThread != 0 {
+		t.Errorf("unrecorded candidate = %+v, want limiting resource unknown and no occupancy", c)
 	}
 
 	// A CTA over its step's shared budget is limited by shared memory; one
@@ -277,9 +222,6 @@ func TestOccupancyMapHTTPHandler(t *testing.T) {
 	}
 	if len(rep.CliffTable) != 6 {
 		t.Fatalf("len(CliffTable) = %d, want 6", len(rep.CliffTable))
-	}
-	if len(rep.WarpSpecProfiles) != 3 {
-		t.Fatalf("len(WarpSpecProfiles) = %d, want 3", len(rep.WarpSpecProfiles))
 	}
 	if len(rep.CandidateCoordinates) != 24 {
 		t.Fatalf("len(CandidateCoordinates) = %d, want 24", len(rep.CandidateCoordinates))

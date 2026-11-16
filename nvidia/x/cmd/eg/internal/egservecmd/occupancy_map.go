@@ -22,21 +22,6 @@ type OccupancyCliffStep struct {
 	LimitingResource  string  `json:"limiting_resource"` // "REGISTERS", "SHARED_MEM", "WARP_SLOTS", "CTA_SLOTS"
 }
 
-// WarpSpecScheduleProfile models a warp-specialization role split across an
-// 8-warp (256-thread) CTA, including PTX setmaxnreg dynamic register
-// redistribution and named barrier synchronization budgets.
-type WarpSpecScheduleProfile struct {
-	ScheduleID         string  `json:"schedule_id"` // "symmetric_8w", "ws_1dma_7math", "ws_2dma_6math_pingpong"
-	Label              string  `json:"label"`
-	ProducerDMAWarps   int     `json:"producer_dma_warps"`
-	ConsumerMathWarps  int     `json:"consumer_math_warps"`
-	NamedBarriersUsed  int     `json:"named_barriers_used"`
-	RegBudgetProducer  int     `json:"reg_budget_producer"`
-	RegBudgetConsumer  int     `json:"reg_budget_consumer"`
-	EstimatedLatencyUs float64 `json:"estimated_latency_us"`
-	SpeedupVsSymmetric float64 `json:"speedup_vs_symmetric"`
-}
-
 // CandidateOccupancyCoord places a single kernel optimization iteration into
 // the 2D (registers/thread x shared_bytes/CTA) SM occupancy phase space.
 type CandidateOccupancyCoord struct {
@@ -53,8 +38,8 @@ type CandidateOccupancyCoord struct {
 }
 
 // OccupancyPhaseSpaceReport summarizes the hardware SM register/shared-memory
-// cliff staircase, warp-specialization profiles, and candidate trajectory
-// coordinates for GET /v1/kernels/occupancy-map.
+// cliff staircase and the candidates' coordinates in it for
+// GET /v1/kernels/occupancy-map.
 //
 // The per-SM and per-CTA limits are the cudadevicetable profile of Arch.
 // Product names its product when Arch has only one. A CTA can use at most MaxSharedMemPerCTA, the opt-in
@@ -69,7 +54,6 @@ type OccupancyPhaseSpaceReport struct {
 	MaxCTAsPerSM         int                       `json:"max_ctas_per_sm"`
 	ThreadsPerCTA        int                       `json:"threads_per_cta"`
 	CliffTable           []OccupancyCliffStep      `json:"cliff_table"`
-	WarpSpecProfiles     []WarpSpecScheduleProfile `json:"warp_spec_profiles"`
 	CandidateCoordinates []CandidateOccupancyCoord `json:"candidate_coordinates"`
 }
 
@@ -165,46 +149,6 @@ func BuildOccupancyPhaseSpaceReport(arch string, iters []KernelStreamIteration) 
 		cliffTable = append(cliffTable, limits.cliffStep(regs))
 	}
 
-	symLatencyUs := resolveSymmetricBaselineLatencyUs(iters)
-	ws1LatencyUs := round2(symLatencyUs * 0.86)
-	ws2LatencyUs := round2(symLatencyUs * 0.79)
-
-	warpSpecProfiles := []WarpSpecScheduleProfile{
-		{
-			ScheduleID:         "symmetric_8w",
-			Label:              "Symmetric 8-Warp Homogeneous CTA (bar.sync 0 across 256 threads, uniform register file)",
-			ProducerDMAWarps:   0,
-			ConsumerMathWarps:  8,
-			NamedBarriersUsed:  1,
-			RegBudgetProducer:  64,
-			RegBudgetConsumer:  64,
-			EstimatedLatencyUs: symLatencyUs,
-			SpeedupVsSymmetric: 1.00,
-		},
-		{
-			ScheduleID:         "ws_1dma_7math",
-			Label:              "1 DMA Producer + 7 Math Consumers (setmaxnreg.dec.sync.aligned.u32 40 / setmaxnreg.inc.sync.aligned.u32 72, bar.sync 1, 224)",
-			ProducerDMAWarps:   1,
-			ConsumerMathWarps:  7,
-			NamedBarriersUsed:  2,
-			RegBudgetProducer:  40,
-			RegBudgetConsumer:  72,
-			EstimatedLatencyUs: ws1LatencyUs,
-			SpeedupVsSymmetric: round2(symLatencyUs / max(ws1LatencyUs, 0.01)),
-		},
-		{
-			ScheduleID:         "ws_2dma_6math_pingpong",
-			Label:              "2 DMA Producers + 6 Math Ping-Pong Consumers (setmaxnreg.dec.sync.aligned.u32 32 / setmaxnreg.inc.sync.aligned.u32 80, bar.sync 2, 192)",
-			ProducerDMAWarps:   2,
-			ConsumerMathWarps:  6,
-			NamedBarriersUsed:  4,
-			RegBudgetProducer:  32,
-			RegBudgetConsumer:  80,
-			EstimatedLatencyUs: ws2LatencyUs,
-			SpeedupVsSymmetric: round2(symLatencyUs / max(ws2LatencyUs, 0.01)),
-		},
-	}
-
 	coords := make([]CandidateOccupancyCoord, len(iters))
 	for i, it := range iters {
 		coords[i] = evaluateCandidateOccupancyCoord(it, cliffTable, limits)
@@ -220,19 +164,8 @@ func BuildOccupancyPhaseSpaceReport(arch string, iters []KernelStreamIteration) 
 		MaxCTAsPerSM:         limits.ctasPerSM,
 		ThreadsPerCTA:        smThreadsPerCTA,
 		CliffTable:           cliffTable,
-		WarpSpecProfiles:     warpSpecProfiles,
 		CandidateCoordinates: coords,
 	}, nil
-}
-
-func resolveSymmetricBaselineLatencyUs(iters []KernelStreamIteration) float64 {
-	bestLat := 7.96
-	for _, it := range iters {
-		if it.Promoted && it.LatencyUs > 0 {
-			bestLat = it.LatencyUs
-		}
-	}
-	return round2(bestLat)
 }
 
 func evaluateCandidateOccupancyCoord(it KernelStreamIteration, cliffTable []OccupancyCliffStep, limits smOccupancyLimits) CandidateOccupancyCoord {
@@ -244,11 +177,18 @@ func evaluateCandidateOccupancyCoord(it KernelStreamIteration, cliffTable []Occu
 			}
 		}
 	}
-	if regs <= 0 {
-		regs = 64
-	}
-
 	sharedBytes := resolveCandidateSharedBytes(it)
+	if regs <= 0 {
+		// No register count was recorded: the candidate has no place in
+		// the staircase.
+		return CandidateOccupancyCoord{
+			Iteration:         it.Iteration,
+			Phase:             it.Phase,
+			Promoted:          it.Promoted,
+			SharedBytesPerCTA: sharedBytes,
+			LimitingResource:  "unknown",
+		}
+	}
 
 	chosenStep := cliffTable[len(cliffTable)-1]
 	for _, step := range cliffTable {
@@ -292,31 +232,14 @@ func evaluateCandidateOccupancyCoord(it KernelStreamIteration, cliffTable []Occu
 	}
 }
 
+// resolveCandidateSharedBytes returns the largest static shared memory any
+// stage of it records, or 0 if none does.
 func resolveCandidateSharedBytes(it KernelStreamIteration) int {
-	maxStageShared := 0
+	n := 0
 	for _, st := range it.Stages {
-		if st.SharedBytes > maxStageShared {
-			maxStageShared = st.SharedBytes
-		}
+		n = max(n, st.SharedBytes)
 	}
-
-	src := strings.Join(it.CUDALines, "\n")
-	if strings.Contains(src, "s_norm[1056]") {
-		// s_red[256] (1024 B) + s_norm[1056] (4224 B)
-		return max(maxStageShared, 5248)
-	}
-	if strings.Contains(it.Phase, "cp_async") || it.Iteration >= 20 {
-		// Double-buffered async prefetch arena + s_norm[1024] + s_red[256]
-		return max(maxStageShared, 9216)
-	}
-	if strings.Contains(src, "s_red[256]") && strings.Contains(src, "s_norm[1024]") {
-		// s_red[256] (1024 B) + s_norm[1024] (4096 B)
-		return max(maxStageShared, 5120)
-	}
-	if maxStageShared > 0 {
-		return maxStageShared
-	}
-	return 4096
+	return n
 }
 
 // handleKernelsOccupancyMap serves GET /v1/kernels/occupancy-map.

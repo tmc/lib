@@ -37,9 +37,9 @@ func TestExportBundleRenderStandaloneCUReproducer(t *testing.T) {
 		"UniformBarrierOK:  true",
 		"AsyncWaitGroupOK:  true",
 		"CrossWarpReduceOK: true",
-		"MaxRegs:           72",
+		"MaxRegs:           23",
 		"TotalSpillBytes:   0",
-		"HoldoutSpeedup:    6.05x",
+		"Measurement:       unknown: no measurement record",
 		"#include <cuda_runtime.h>",
 		"#include <stdio.h>",
 		"#include <stdlib.h>",
@@ -77,7 +77,7 @@ func TestExportBundleBuildExportedEGBundle(t *testing.T) {
 		t.Fatalf("BuildKernelStreamIterations: %v", err)
 	}
 
-	// Test promoted champion #23.
+	// Candidate #23 is the last recorded one; nothing is promoted without a measurement.
 	bundle23, err := BuildExportedEGBundle(iters[23], "sm_121a", "test-provenance")
 	if err != nil {
 		t.Fatalf("BuildExportedEGBundle(#23): %v", err)
@@ -88,8 +88,8 @@ func TestExportBundleBuildExportedEGBundle(t *testing.T) {
 	if !bundle23.Verification.Passed() {
 		t.Fatalf("Verification.Passed() = false for #23, want true: %+v", bundle23.Verification)
 	}
-	if !bundle23.Promoted || bundle23.Iteration != 23 {
-		t.Fatalf("unexpected bundle metadata: promoted=%v iter=%d", bundle23.Promoted, bundle23.Iteration)
+	if bundle23.Promoted || bundle23.Iteration != 23 || bundle23.MaxRegs != 23 || bundle23.Measurement != MeasurementUnknown {
+		t.Fatalf("unexpected bundle metadata: promoted=%v iter=%d regs=%d measurement=%q", bundle23.Promoted, bundle23.Iteration, bundle23.MaxRegs, bundle23.Measurement)
 	}
 	if bundle23.CUDASource == "" || bundle23.StandaloneReproducer == "" {
 		t.Fatalf("expected non-empty CUDASource and StandaloneReproducer")
@@ -124,7 +124,7 @@ func TestExportBundleHTTPHandler(t *testing.T) {
 		t.Fatalf("NewEGServer: %v", err)
 	}
 
-	// 1. Test format=cu (default latest promoted champion #23).
+	// 1. Test format=cu (default: the last candidate, #23).
 	reqCU := httptest.NewRequest(http.MethodGet, "/v1/kernels/export?format=cu", nil)
 	recCU := httptest.NewRecorder()
 	srv.handleKernelsExport(recCU, reqCU)
@@ -158,7 +158,7 @@ func TestExportBundleHTTPHandler(t *testing.T) {
 	if err := json.NewDecoder(recBundle.Body).Decode(&got); err != nil {
 		t.Fatalf("decode ExportedBundleArtifact: %v", err)
 	}
-	if got.Iteration != 23 || !got.Promoted || !got.Verification.Passed() || len(got.SHA256Hex) != 64 {
+	if got.Iteration != 23 || got.Promoted || !got.Verification.Passed() || len(got.SHA256Hex) != 64 {
 		t.Fatalf("unexpected decoded ExportedBundleArtifact: iter=%d promoted=%v ver=%+v sha=%q",
 			got.Iteration, got.Promoted, got.Verification, got.SHA256Hex)
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -235,9 +234,10 @@ func BuildLiveGPUBenchmarkCUDA(iters []KernelStreamIteration, warmupRuns, timedR
 }
 
 // ApplyLiveGPUBenchmarkOutput parses all EG_GPU_JSON lines from rawStdout and
-// updates each KernelStreamIteration's LatencyUs, HoldoutSpeedup, BestIteration,
-// BestSpeedup, BestLatencyUs, stage EGraphCostNs, CalibratedMultiplier, CUPTI
-// stall percentages, rejection reasons, and InlineAnnotatedText.
+// sets each measured KernelStreamIteration's Measurement, LatencyUs and
+// HoldoutSpeedup (against candidate #00's measured latency), rejects the
+// candidates that were skipped or failed the numerical check, and promotes
+// the fastest measured candidate that passed.
 func ApplyLiveGPUBenchmarkOutput(iters []KernelStreamIteration, rawStdout, provenance string) ([]KernelStreamIteration, []CandidateGPUMeasurement, error) {
 	if len(iters) == 0 {
 		return nil, nil, fmt.Errorf("apply live gpu benchmark output: empty iterations")
@@ -266,125 +266,56 @@ func ApplyLiveGPUBenchmarkOutput(iters []KernelStreamIteration, rawStdout, prove
 		return nil, nil, fmt.Errorf("apply live gpu benchmark output: no EG_GPU_JSON records found")
 	}
 
-	baseLatUs := iters[0].LatencyUs
+	// Speedups are relative to candidate #00's measured latency, so they
+	// exist only when #00 ran.
+	var baseLatUs float64
 	if m0, ok := measByIter[iters[0].Iteration]; ok && m0.Executed && m0.LatencyUs > 0 {
 		baseLatUs = m0.LatencyUs
 	}
-	if baseLatUs <= 0 {
-		baseLatUs = 48.20
-	}
 
 	out := make([]KernelStreamIteration, len(iters))
-	bestIter := 0
-	bestSpeedup := 1.0
-	bestLatency := round2(baseLatUs)
-
+	best := -1
 	for i, orig := range iters {
 		it := orig
-		ver := VerifySimpleKernelCandidate(it.CUDALines)
-		m, hasM := measByIter[it.Iteration]
-		if hasM {
-			if !m.Executed {
-				it.Promoted = false
-				it.HoldoutSpeedup = 0
-				if it.RejectReason == "" {
-					if ver.ViolationReason != "" {
-						it.RejectReason = ver.ViolationReason
-					} else if m.SkipReason != "" {
-						it.RejectReason = fmt.Sprintf("Hardware execution skipped: %s", m.SkipReason)
-					} else {
-						it.RejectReason = "Hardware execution skipped: static safety hazard"
-					}
+		m, ok := measByIter[it.Iteration]
+		switch {
+		case !ok:
+		case !m.Executed:
+			if it.RejectReason == "" {
+				if v := VerifySimpleKernelCandidate(it.CUDALines); v.ViolationReason != "" {
+					it.RejectReason = v.ViolationReason
+				} else if m.SkipReason != "" {
+					it.RejectReason = "Hardware execution skipped: " + m.SkipReason
+				} else {
+					it.RejectReason = "Hardware execution skipped"
 				}
-			} else {
-				latUs := m.LatencyUs
-				speedup := m.Speedup
-				if speedup <= 0 && latUs > 0 {
-					speedup = baseLatUs / latUs
-				}
-				it.LatencyUs = round2(latUs)
-				it.HoldoutSpeedup = round2(speedup)
-
-				if !m.NumericOK {
-					it.Promoted = false
-					it.RejectReason = fmt.Sprintf("Holdout numerical gate: max_abs_err = %.4f > 1e-3 tolerance (missing cross-warp sum over 8 warps)", m.MaxAbsErr)
-				}
-
-				// Update per-stage EGraphCostNs, CalibratedMultiplier, and scaled CUPTI stall breakdown.
-				s0CostNs := round2(latUs * 380.0)
-				s1CostNs := round2(latUs * 620.0)
-				scale := 1.0 / math.Max(speedup, 0.25)
-
-				newStages := make([]AnnotatedStageSummary, len(it.Stages))
-				copy(newStages, it.Stages)
-				if len(newStages) >= 1 {
-					analytic0 := newStages[0].AnalyticalCostNs
-					if analytic0 <= 0 {
-						analytic0 = 19400.0
-					}
-					newStages[0].EGraphCostNs = s0CostNs
-					newStages[0].CalibratedMultiplier = round3(s0CostNs / analytic0)
-					long0 := clampFloat64(round1(48.0*scale), 6.0, 82.0)
-					mio0 := newStages[0].MIOThrottlePct
-					bar0 := newStages[0].BarrierStallPct
-					math0 := math.Max(5.0, round1(100.0-long0-mio0-bar0))
-					newStages[0].LongScoreboardPct = long0
-					newStages[0].MathPipePct = math0
-				}
-				if len(newStages) >= 2 {
-					analytic1 := newStages[1].AnalyticalCostNs
-					if analytic1 <= 0 {
-						analytic1 = 28800.0
-					}
-					newStages[1].EGraphCostNs = s1CostNs
-					newStages[1].CalibratedMultiplier = round3(s1CostNs / analytic1)
-					long1 := clampFloat64(round1(64.0*scale), 8.0, 85.0)
-					mio1 := newStages[1].MIOThrottlePct
-					bar1 := newStages[1].BarrierStallPct
-					math1 := math.Max(5.0, round1(100.0-long1-mio1-bar1))
-					newStages[1].LongScoreboardPct = long1
-					newStages[1].MathPipePct = math1
-				}
-				it.Stages = newStages
-
-				newAnns := make(map[int]InlineLineAnnotation, len(it.LineAnnotations))
-				for k, ann := range it.LineAnnotations {
-					if k == 1 && len(it.Stages) >= 1 {
-						ann.EGraphCostNs = it.Stages[0].EGraphCostNs
-						ann.CalibratedMultiplier = it.Stages[0].CalibratedMultiplier
-						ann.CUPTIStallPct = it.Stages[0].LongScoreboardPct
-					} else if k == 15 && len(it.Stages) >= 2 {
-						ann.EGraphCostNs = it.Stages[1].EGraphCostNs
-						ann.CalibratedMultiplier = it.Stages[1].CalibratedMultiplier
-						ann.CUPTIStallPct = math.Max(it.Stages[1].LongScoreboardPct, it.Stages[1].MIOThrottlePct)
-					}
-					newAnns[k] = ann
-				}
-				it.LineAnnotations = newAnns
+			}
+		case m.LatencyUs > 0:
+			it.Measurement = "measured: " + provenance
+			it.LatencyUs = round2(m.LatencyUs)
+			if baseLatUs > 0 {
+				it.HoldoutSpeedup = round2(baseLatUs / m.LatencyUs)
+			}
+			if !m.NumericOK {
+				it.RejectReason = fmt.Sprintf("Holdout numerical gate: max_abs_err = %.4f > 1e-3 tolerance", m.MaxAbsErr)
 			}
 		}
-
-		if i == 0 && it.Promoted {
-			bestIter = it.Iteration
-			if it.HoldoutSpeedup > 0 {
-				bestSpeedup = it.HoldoutSpeedup
-			}
-			if it.LatencyUs > 0 {
-				bestLatency = it.LatencyUs
-			}
-		} else if it.Promoted && it.LatencyUs > 0 && (it.LatencyUs <= bestLatency || it.HoldoutSpeedup >= bestSpeedup) {
-			bestIter = it.Iteration
-			bestSpeedup = it.HoldoutSpeedup
-			bestLatency = it.LatencyUs
+		if it.Measurement != MeasurementUnknown && it.RejectReason == "" && (best < 0 || it.LatencyUs < out[best].LatencyUs) {
+			best = i
 		}
-
-		it.BestIteration = bestIter
-		it.BestSpeedup = bestSpeedup
-		it.BestLatencyUs = bestLatency
-		it.InlineAnnotatedText = renderInlineAnnotatedText(it, nil, nil)
 		out[i] = it
 	}
-
+	// The best candidate is the fastest measured one that passed every gate.
+	for i := range out {
+		it := &out[i]
+		it.Promoted = i == best
+		if best >= 0 && i >= best {
+			it.BestIteration = out[best].Iteration
+			it.BestLatencyUs = out[best].LatencyUs
+			it.BestSpeedup = out[best].HoldoutSpeedup
+		}
+		it.InlineAnnotatedText = renderInlineAnnotatedText(*it, nil, nil)
+	}
 	return out, measurements, nil
 }
 

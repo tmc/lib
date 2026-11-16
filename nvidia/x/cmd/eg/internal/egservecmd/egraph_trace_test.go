@@ -2,6 +2,7 @@ package egservecmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,19 +34,11 @@ func TestEGraphTraceBuildAll24Candidates(t *testing.T) {
 	if rep.KernelName == "" {
 		t.Fatalf("expected non-empty KernelName")
 	}
-	if rep.SaturationRounds <= 0 || rep.TotalEClasses < 24 || rep.TotalENodes <= rep.TotalEClasses {
-		t.Fatalf("invalid saturation stats: rounds=%d classes=%d nodes=%d",
-			rep.SaturationRounds, rep.TotalEClasses, rep.TotalENodes)
+	if rep.Measurement != MeasurementUnknown {
+		t.Fatalf("Measurement = %q, want %q", rep.Measurement, MeasurementUnknown)
 	}
 	if len(rep.Derivations) != 24 {
 		t.Fatalf("len(Derivations) = %d, want 24", len(rep.Derivations))
-	}
-	if rep.CalibratorR2After <= rep.CalibratorR2Before {
-		t.Fatalf("CalibratorR2After (%.3f) <= CalibratorR2Before (%.3f), want R2 improvement",
-			rep.CalibratorR2After, rep.CalibratorR2Before)
-	}
-	if rep.SelectedChampionIdx != 23 {
-		t.Fatalf("SelectedChampionIdx = %d, want 23", rep.SelectedChampionIdx)
 	}
 
 	wantRules := []string{
@@ -75,6 +68,7 @@ func TestEGraphTraceBuildAll24Candidates(t *testing.T) {
 		"cugraphexec-zero-host-hotswap",
 	}
 
+	var pruned []int
 	for i, d := range rep.Derivations {
 		it := iters[i]
 		if d.Iteration != i {
@@ -89,22 +83,18 @@ func TestEGraphTraceBuildAll24Candidates(t *testing.T) {
 		if d.PatternLHS == "" || d.PatternRHS == "" {
 			t.Fatalf("derivation[%d] empty pattern: LHS=%q RHS=%q", i, d.PatternLHS, d.PatternRHS)
 		}
-		if d.Pruned != !it.Promoted {
-			t.Fatalf("derivation[%d] Pruned = %t, want %t (!Promoted)", i, d.Pruned, !it.Promoted)
+		if d.Pruned != (it.RejectReason != "") || d.PruneReason != it.RejectReason {
+			t.Fatalf("derivation[%d] Pruned=%t PruneReason=%q, want the record's RejectReason %q", i, d.Pruned, d.PruneReason, it.RejectReason)
 		}
-		if d.Pruned && d.PruneReason == "" {
-			t.Fatalf("derivation[%d] is Pruned=true but PruneReason is empty", i)
+		if d.Pruned {
+			pruned = append(pruned, i)
 		}
-		if !d.Pruned && d.PruneReason != "" {
-			t.Fatalf("derivation[%d] is Pruned=false but PruneReason=%q", i, d.PruneReason)
-		}
-		if d.PreCalibrationCostUs <= 0 || d.PostCalibrationCostUs <= 0 || d.CalibrationMultiplier <= 0 {
-			t.Fatalf("derivation[%d] invalid costs: pre=%.2f post=%.2f mult=%.3f",
-				i, d.PreCalibrationCostUs, d.PostCalibrationCostUs, d.CalibrationMultiplier)
-		}
-		if d.EquivalenceGroupSize < 2 || d.BeamRank <= 0 || d.BeamWidth <= 0 || len(d.ActiveRewrites) == 0 {
-			t.Fatalf("derivation[%d] invalid beam/eclass metadata: %+v", i, d)
-		}
+	}
+	// The source check rejects #08 (missing cross-warp sum), #14 (elided
+	// stage barrier), #15 (non-uniform named barrier) and #20 (cp.async
+	// without wait_group).
+	if fmt.Sprint(pruned) != "[8 14 15 20]" {
+		t.Fatalf("pruned = %v, want [8 14 15 20]", pruned)
 	}
 
 	if _, err := BuildEGraphDerivationTrace("sm_121a", nil); err == nil {
@@ -137,26 +127,8 @@ func TestEGraphTraceHTTPHandler(t *testing.T) {
 	if len(rep.Derivations) != 24 {
 		t.Fatalf("len(Derivations) = %d, want 24", len(rep.Derivations))
 	}
-	if rep.CalibratorR2After <= rep.CalibratorR2Before {
-		t.Fatalf("CalibratorR2After (%.3f) <= CalibratorR2Before (%.3f)", rep.CalibratorR2After, rep.CalibratorR2Before)
-	}
-	if rep.SelectedChampionIdx != 23 {
-		t.Fatalf("default SelectedChampionIdx = %d, want 23", rep.SelectedChampionIdx)
-	}
-
-	// 2. GET /v1/egraph/trace?iter=13 highlights candidate #13
-	reqIter := httptest.NewRequest(http.MethodGet, "/v1/egraph/trace?iter=13", nil)
-	recIter := httptest.NewRecorder()
-	srv.handleEGraphTrace(recIter, reqIter)
-	if recIter.Code != http.StatusOK {
-		t.Fatalf("GET /v1/egraph/trace?iter=13 status = %d, want 200", recIter.Code)
-	}
-	var repIter EGraphSaturationReport
-	if err := json.NewDecoder(recIter.Body).Decode(&repIter); err != nil {
-		t.Fatalf("decode iter=13 JSON: %v", err)
-	}
-	if repIter.SelectedChampionIdx != 13 {
-		t.Fatalf("SelectedChampionIdx with ?iter=13 = %d, want 13", repIter.SelectedChampionIdx)
+	if rep.Measurement != MeasurementUnknown {
+		t.Fatalf("Measurement = %q, want %q", rep.Measurement, MeasurementUnknown)
 	}
 
 	// 3. POST /v1/egraph/trace returns 405 Method Not Allowed

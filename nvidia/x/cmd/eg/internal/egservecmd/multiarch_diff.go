@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/nn/attn"
 	"golang.org/x/tools/txtar"
 )
@@ -42,7 +43,7 @@ type ArchTargetCodegen struct {
 	SpillBytes         int                 `json:"spill_bytes"`
 	CUDALines          []string            `json:"cuda_lines"`
 	PTXSnippet         string              `json:"ptx_snippet"`
-	SASSInsts          []AnnotatedSASSInst `json:"sass_insts"` // address, mnemonic and operands only
+	SASSInsts          []AnnotatedSASSInst `json:"sass_insts"` // control fields decoded where cudasass can
 }
 
 // MultiArchComparisonReport compares one candidate's compilation across
@@ -138,7 +139,7 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 				}
 			}
 			t.PTXSnippet = strings.TrimSpace(rec.files[arch+"/"+entry+".ptx"])
-			t.SASSInsts = parseRecordedSASS(rec.files[arch+"/"+entry+".sass"])
+			t.SASSInsts = withControls(parseRecordedSASS(rec.files[arch+"/"+entry+".sass"]), arch)
 			if t.PTXSnippet == "" || len(t.SASSInsts) == 0 {
 				t.Unavailable = "no recorded listing for " + entry
 			}
@@ -156,14 +157,24 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 	}, nil
 }
 
-var recordedSASSRe = regexp.MustCompile(`^/\*([0-9a-f]+)\*/\s+(@!?U?P[0-9T]\s+)?(\S+)\s*(.*?)\s*;(?:\s*/\* 0x[0-9a-f]{16} \*/)?$`)
+var recordedSASSRe = regexp.MustCompile(`^/\*([0-9a-f]+)\*/\s+(@!?U?P[0-9T]\s+)?(\S+)\s*(.*?)\s*;(?:\s*/\* (0x[0-9a-f]{16}) \*/)?$`)
 
-// parseRecordedSASS parses nvdisasm -c -hex instruction lines. It keeps the
-// address, mnemonic and operands and skips the encoding words.
+// parseRecordedSASS parses nvdisasm -c -hex instruction lines, keeping each
+// instruction's encoding words for [withControl].
 func parseRecordedSASS(text string) []AnnotatedSASSInst {
 	var out []AnnotatedSASSInst
+	hi := false // whether a following encoding word belongs to out's last instruction
 	for line := range strings.Lines(text) {
-		m := recordedSASSRe.FindStringSubmatch(strings.TrimSpace(line))
+		line = strings.TrimSpace(line)
+		if w, ok := sassHiWord(line); ok {
+			if hi {
+				out[len(out)-1].enc.Hi = w
+			}
+			hi = false
+			continue
+		}
+		hi = false
+		m := recordedSASSRe.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
@@ -175,7 +186,8 @@ func parseRecordedSASS(text string) []AnnotatedSASSInst {
 		if p := strings.TrimSpace(m[2]); p != "" {
 			mnemonic = p + " " + mnemonic
 		}
-		out = append(out, AnnotatedSASSInst{PC: pc, Mnemonic: mnemonic, Operands: m[4]})
+		out = append(out, AnnotatedSASSInst{PC: pc, Mnemonic: mnemonic, Operands: m[4], enc: sass.Encoding{Lo: parseEncodingWord(m[5])}})
+		hi = m[5] != ""
 	}
 	return out
 }

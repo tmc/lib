@@ -2,6 +2,7 @@ package egservecmd
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -278,25 +279,14 @@ cand_12_fused_rmsnorm_swiglu_gemv:
         /*00c0*/                   FFMA R24, R12, R21, R24 ;
         /*00d0*/                   STG.E [R28.64], R24 ;
 `
-	parsedFallback := ParseSASSWithLineInfo(unannotatedSASS, numCands)
-	c12 := parsedFallback[12]
-	if len(c12) == 0 {
-		t.Fatalf("ParseSASSWithLineInfo(fallback): missing candidate 12")
-	}
-	for _, ln := range []int{6, 9, 10, 11, 12, 13, 17, 21, 22, 23, 25} {
-		insts := c12[ln]
-		if len(insts) == 0 {
-			t.Fatalf("fallback SASS missing line %d attribution: %+v", ln, c12)
-		}
-		for _, ins := range insts {
-			if ins.SourceLine != ln {
-				t.Fatalf("fallback SASS line %d instruction has SourceLine=%d", ln, ins.SourceLine)
-			}
-		}
+	// Without line markers nothing is attributed: a line is never guessed
+	// from the opcode.
+	if c12 := ParseSASSWithLineInfo(unannotatedSASS, numCands)[12]; len(c12) != 0 {
+		t.Fatalf("ParseSASSWithLineInfo(no markers) attributed lines: %+v", c12)
 	}
 }
 
-func TestLineInfoEnrichTrajectoryCandidate23AndAll30Lines(t *testing.T) {
+func TestLineInfoEnrichTrajectoryCandidate23(t *testing.T) {
 	iters := newTestSimpleTrajectory(t)
 
 	cand23Start, _ := CandidateTULineRange(23)
@@ -366,58 +356,36 @@ cand_23_fused_rmsnorm_swiglu_gemv:
 		t.Fatalf("len(enriched) = %d, want 24", len(enriched))
 	}
 
-	requiredLines := []int{1, 3, 6, 7, 9, 10, 11, 12, 13, 15, 17, 19, 21, 22, 23, 25, 27, 28, 29, 30}
+	// Only the lines the listings name carry PTX and SASS; the rest carry
+	// none, and no line carries a stall sample or a cost.
+	marked := []int{6, 9, 10, 11, 13, 17, 21, 22, 23, 25}
 	cand23 := enriched[23]
-	for _, ln := range requiredLines {
-		ann, ok := cand23.LineAnnotations[ln]
-		if !ok {
-			t.Fatalf("cand #23 missing LineAnnotations[%d]", ln)
+	for ln := 1; ln <= 30; ln++ {
+		ann := cand23.LineAnnotations[ln]
+		want := slices.Contains(marked, ln)
+		if got := strings.TrimSpace(ann.PTXSnippet) != ""; got != want {
+			t.Fatalf("cand #23 line %d PTXSnippet=%q, want present=%v", ln, ann.PTXSnippet, want)
 		}
-		if ann.Line != ln {
-			t.Fatalf("cand #23 LineAnnotations[%d].Line = %d", ln, ann.Line)
-		}
-		wantStage := 0
-		if ln >= 15 {
-			wantStage = 1
-		}
-		if ann.StageIndex != wantStage {
-			t.Fatalf("cand #23 line %d StageIndex = %d, want %d", ln, ann.StageIndex, wantStage)
-		}
-		if strings.TrimSpace(ann.PTXSnippet) == "" {
-			t.Fatalf("cand #23 line %d has empty PTXSnippet", ln)
-		}
-		if len(ann.SASSInsts) == 0 {
-			t.Fatalf("cand #23 line %d has empty SASSInsts", ln)
+		if got := len(ann.SASSInsts) > 0; got != want {
+			t.Fatalf("cand #23 line %d SASSInsts=%+v, want present=%v", ln, ann.SASSInsts, want)
 		}
 		for _, ins := range ann.SASSInsts {
-			if ins.SourceLine != ln {
-				t.Fatalf("cand #23 line %d SASSInst %+v has SourceLine=%d, want %d", ln, ins, ins.SourceLine, ln)
-			}
-			if ins.Mnemonic == "" || ins.WaitMask == "" || ins.ScoreboardWeight <= 0 {
+			if ins.SourceLine != ln || ins.Mnemonic == "" {
 				t.Fatalf("cand #23 line %d invalid SASSInst: %+v", ln, ins)
 			}
+			// The fixture has no encodings, so no control field is decoded.
+			if ins.WaitMask != "" || ins.ControlStall != 0 {
+				t.Fatalf("cand #23 line %d decoded control without an encoding: %+v", ln, ins)
+			}
 		}
-		if ann.CUPTIStallSamples == 0 || ann.CUPTIDominantStall == "" || ann.CUPTIStallPct <= 0 {
-			t.Fatalf("cand #23 line %d invalid CUPTI fields: %+v", ln, ann)
-		}
-		if ann.EGraphCostNs <= 0 || ann.CalibratedMultiplier <= 0 || ann.L2Policy == "" || ann.BarrierProof == "" {
-			t.Fatalf("cand #23 line %d invalid cost/policy/proof fields: %+v", ln, ann)
+		if ann.CUPTIStallSamples != 0 || ann.CUPTIDominantStall != "" || ann.EGraphCostNs != 0 {
+			t.Fatalf("cand #23 line %d carries unmeasured stall or cost fields: %+v", ln, ann)
 		}
 	}
-
-	// Verify all 24 candidates have all 30 lines populated with matching SourceLine.
-	for i, it := range enriched {
-		if len(it.LineAnnotations) < 30 {
-			t.Fatalf("cand #%02d len(LineAnnotations) = %d, want 30", i, len(it.LineAnnotations))
-		}
-		for ln := 1; ln <= 30; ln++ {
-			ann, ok := it.LineAnnotations[ln]
-			if !ok || ann.PTXSnippet == "" || len(ann.SASSInsts) == 0 {
-				t.Fatalf("cand #%02d line %d incomplete annotation: %+v", i, ln, ann)
-			}
-			if ann.SASSInsts[0].SourceLine != ln {
-				t.Fatalf("cand #%02d line %d SourceLine = %d, want %d", i, ln, ann.SASSInsts[0].SourceLine, ln)
-			}
+	// Candidates the listings do not cover carry no listing.
+	for _, ann := range enriched[5].LineAnnotations {
+		if ann.PTXSnippet != "" || len(ann.SASSInsts) != 0 {
+			t.Fatalf("cand #05 line %d has a listing the input did not contain: %+v", ann.Line, ann)
 		}
 	}
 }

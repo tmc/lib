@@ -17,6 +17,8 @@ import (
 	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	ptxasinfo "github.com/tmc/lib/nvidia/x/isa/ptx"
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	kernelstream "github.com/tmc/lib/nvidia/x/nn/attn"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
@@ -32,13 +34,13 @@ type InlineLineAnnotation struct {
 	StageIndex            int                 `json:"stage_index"`
 	StageName             string              `json:"stage_name"`
 	Category              string              `json:"category"`
-	CUPTIStallSamples     uint64              `json:"cupti_stall_samples"`
-	CUPTIDominantStall    string              `json:"cupti_dominant_stall"`
-	CUPTIStallPct         float64             `json:"cupti_stall_pct"`
+	CUPTIStallSamples     uint64              `json:"cupti_stall_samples,omitempty"`
+	CUPTIDominantStall    string              `json:"cupti_dominant_stall,omitempty"`
+	CUPTIStallPct         float64             `json:"cupti_stall_pct,omitempty"`
 	SASSInsts             []AnnotatedSASSInst `json:"sass_insts,omitempty"`
 	PTXSnippet            string              `json:"ptx_snippet,omitempty"`
-	EGraphCostNs          float64             `json:"egraph_cost_ns"`
-	CalibratedMultiplier  float64             `json:"calibrated_multiplier"`
+	EGraphCostNs          float64             `json:"egraph_cost_ns,omitempty"`
+	CalibratedMultiplier  float64             `json:"calibrated_multiplier,omitempty"`
 	L2Policy              string              `json:"l2_policy"`
 	BarrierProof          string              `json:"barrier_proof"`
 	IKETMedianNs          *uint64             `json:"iket_median_ns,omitempty"`
@@ -50,18 +52,26 @@ type InlineLineAnnotation struct {
 	IKETResolutionStatus  string              `json:"iket_resolution_status,omitempty"`
 }
 
-// AnnotatedSASSInst represents a disassembled SASS instruction annotated with
-// Hopper/Blackwell control word stall counts, scoreboard wait masks, shared
-// memory bank-conflict indicators, and its originating 1-based CUDA source line.
+// AnnotatedSASSInst is a disassembled SASS instruction and its originating
+// 1-based CUDA source line, or 0 when the listing had no line information.
+//
+// ControlStall, WaitMask and ScoreboardWeight are decoded from the
+// instruction's encoding by cudasass: the stall count, the scoreboards the
+// instruction waits on (a hex mask), and how many those are. WaitMask is
+// empty, and all three are absent from the JSON, when the listing carried
+// no encoding or cudasass cannot decode the architecture's control field;
+// with WaitMask present, an absent stall or weight is zero.
 type AnnotatedSASSInst struct {
 	PC               uint64 `json:"pc"`
 	Mnemonic         string `json:"mnemonic"`
 	Operands         string `json:"operands"`
-	ControlStall     int    `json:"control_stall"`
-	WaitMask         string `json:"wait_mask"`
-	ScoreboardWeight int    `json:"scoreboard_weight"`
+	ControlStall     int    `json:"control_stall,omitempty"`
+	WaitMask         string `json:"wait_mask,omitempty"`
+	ScoreboardWeight int    `json:"scoreboard_weight,omitempty"`
 	BankConflictRisk bool   `json:"bank_conflict_risk"`
 	SourceLine       int    `json:"source_line"`
+
+	enc cudasass.Encoding // as the listing printed it; zero if it did not
 }
 
 // AnnotatedStageSummary rolls up E-Graph cost calibration, PTXAS register and
@@ -73,13 +83,13 @@ type AnnotatedStageSummary struct {
 	Category   string `json:"category"`
 	StartLine  int    `json:"start_line"`
 	EndLine    int    `json:"end_line"`
-	Blocks     int    `json:"blocks"`
+	Blocks     int    `json:"blocks,omitempty"`
 	Threads    int    `json:"threads"`
 
 	// E-Graph Cost
-	AnalyticalCostNs     float64 `json:"analytical_cost_ns"`
-	EGraphCostNs         float64 `json:"egraph_cost_ns"`
-	CalibratedMultiplier float64 `json:"calibrated_multiplier"`
+	AnalyticalCostNs     float64 `json:"analytical_cost_ns,omitempty"`
+	EGraphCostNs         float64 `json:"egraph_cost_ns,omitempty"`
+	CalibratedMultiplier float64 `json:"calibrated_multiplier,omitempty"`
 	RooflineBound        string  `json:"roofline_bound"`
 	L2Policy             string  `json:"l2_policy"`
 
@@ -88,25 +98,25 @@ type AnnotatedStageSummary struct {
 	SharedBytes        int `json:"shared_bytes"`
 	SpillStoreBytes    int `json:"spill_store_bytes"`
 	SpillLoadBytes     int `json:"spill_load_bytes"`
-	OccupancyCTAsPerSM int `json:"occupancy_ctas_per_sm"`
+	OccupancyCTAsPerSM int `json:"occupancy_ctas_per_sm,omitempty"`
 
 	// SASS Analysis
-	TotalInsts             int                 `json:"total_insts"`
-	TensorCoreInsts        int                 `json:"tensor_core_insts"`
-	WaitStallWeight        int                 `json:"wait_stall_weight"`
+	TotalInsts             int                 `json:"total_insts,omitempty"`
+	TensorCoreInsts        int                 `json:"tensor_core_insts,omitempty"`
+	WaitStallWeight        int                 `json:"wait_stall_weight,omitempty"`
 	SharedBankConflictRisk bool                `json:"shared_bank_conflict_risk"`
-	LocalMemInsts          int                 `json:"local_mem_insts"`
+	LocalMemInsts          int                 `json:"local_mem_insts,omitempty"`
 	SASSInsts              []AnnotatedSASSInst `json:"sass_insts,omitempty"`
 	PTXSnippet             string              `json:"ptx_snippet,omitempty"`
 
 	// CUPTI PC-Sampling
-	TotalSamples       uint64  `json:"total_samples"`
-	LongScoreboardPct  float64 `json:"long_scoreboard_pct"`
-	BarrierStallPct    float64 `json:"barrier_stall_pct"`
-	MIOThrottlePct     float64 `json:"mio_throttle_pct"`
-	MathPipePct        float64 `json:"math_pipe_pct"`
+	TotalSamples       uint64  `json:"total_samples,omitempty"`
+	LongScoreboardPct  float64 `json:"long_scoreboard_pct,omitempty"`
+	BarrierStallPct    float64 `json:"barrier_stall_pct,omitempty"`
+	MIOThrottlePct     float64 `json:"mio_throttle_pct,omitempty"`
+	MathPipePct        float64 `json:"math_pipe_pct,omitempty"`
 	DominantReason     string  `json:"dominant_reason"`
-	RecommendedRewrite string  `json:"recommended_rewrite"`
+	RecommendedRewrite string  `json:"recommended_rewrite,omitempty"`
 
 	// Formal Barrier Proof
 	RAWVerified         bool `json:"raw_verified"`
@@ -131,15 +141,15 @@ type KernelStreamIteration struct {
 	CandidateLabel      string                       `json:"candidate_label,omitempty"`
 	Promoted            bool                         `json:"promoted"`
 	RejectReason        string                       `json:"reject_reason,omitempty"`
-	LatencyUs           float64                      `json:"latency_us"`
+	LatencyUs           float64                      `json:"latency_us,omitempty"`
 	BestIteration       int                          `json:"best_iteration"`
-	BestSpeedup         float64                      `json:"best_speedup"`
-	BestLatencyUs       float64                      `json:"best_latency_us"`
+	BestSpeedup         float64                      `json:"best_speedup,omitempty"`
+	BestLatencyUs       float64                      `json:"best_latency_us,omitempty"`
 	KernelName          string                       `json:"kernel_name"`
 	Arch                string                       `json:"arch"`
 	BucketM             int                          `json:"bucket_m"`
 	Mode                string                       `json:"mode"`
-	HoldoutSpeedup      float64                      `json:"holdout_speedup"`
+	HoldoutSpeedup      float64                      `json:"holdout_speedup,omitempty"`
 	TotalSpillBytes     int                          `json:"total_spill_bytes"`
 	MaxRegs             int                          `json:"max_regs"`
 	CUDALines           []string                     `json:"cuda_lines"`
@@ -175,7 +185,7 @@ type AnnotatedKernelResponse struct {
 	BarrierSafetyVerified bool                         `json:"barrier_safety_verified"`
 	Iteration             int                          `json:"iteration"`
 	Phase                 string                       `json:"phase"`
-	HoldoutSpeedup        float64                      `json:"holdout_speedup"`
+	HoldoutSpeedup        float64                      `json:"holdout_speedup,omitempty"`
 	TotalSpillBytes       int                          `json:"total_spill_bytes"`
 	MaxRegs               int                          `json:"max_regs"`
 	CUDALines             []string                     `json:"cuda_lines"`
@@ -611,382 +621,120 @@ func (s *EGServer) buildSingleKernelIteration(
 	return iter, nil
 }
 
-// buildSimpleKernelStreamIterations constructs a 24-step evolutionary candidate
-// sequence (#00..#23) over a concise 30-line fused CUDA kernel (Stage s0:
-// RMSNorm + Stage s1: SwiGLU + Warp GEMV Epilogue), including promoted
-// champions, suboptimal valid candidates, and candidates rejected by PTXAS
-// register-spill, SASS bank-conflict, or formal RAW barrier gates.
+// buildSimpleKernelStreamIterations returns kernelstream's 24 candidates
+// with what the record holds for each: ptxas's registers, spills and
+// shared memory and the leading SASS for sm_121a from
+// testdata/multiarch.txtar, and the static source checks of
+// [VerifySimpleKernelCandidate]. Nothing has timed the candidates, so
+// latency, speedup and stall samples are unknown and no candidate is
+// promoted. A candidate is rejected only by a recorded fact: a spill in
+// the ptxas record or a failed source check.
 func (s *EGServer) buildSimpleKernelStreamIterations(bucketM int) []KernelStreamIteration {
-	type simpleMold struct {
-		label        string
-		promoted     bool
-		rejectReason string
-		speedup      float64
-		latencyUs    float64
-		maxRegs      int
-		spills       int
-		occCTAs      int
-		s0Wait       int
-		s1Wait       int
-		bankConflict bool
-		rawVerified  bool
-		l2Policy     string
-		s0LongPct    float64
-		s0MIOPct     float64
-		s1LongPct    float64
-		s1MIOPct     float64
-		s0Rule       string
-		s1Rule       string
-	}
-
-	// molds holds each candidate's modelled metrics, in the order of
-	// kernelstream.KernelStreamCandidates, which holds its source.
-	molds := []simpleMold{
-		{
-			label:    "#00 Baseline scalar f32 loads + shared tree reduction",
-			promoted: true, speedup: 1.00, latencyUs: 48.20, maxRegs: 64, spills: 0, occCTAs: 2, s0Wait: 13, s1Wait: 15,
-			bankConflict: true, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 48.0, s0MIOPct: 31.0, s1LongPct: 64.0, s1MIOPct: 18.0,
-			s0Rule: "Vectorize global loads to float2/float4", s1Rule: "Unroll GEMV accumulation loop",
-		},
-		{
-			label:    "#01 Unroll 2x scalar GEMV loop",
-			promoted: true, speedup: 1.18, latencyUs: 40.85, maxRegs: 68, spills: 0, occCTAs: 2, s0Wait: 13, s1Wait: 13,
-			bankConflict: true, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 48.0, s0MIOPct: 31.0, s1LongPct: 58.0, s1MIOPct: 17.0,
-			s0Rule: "Vectorize global loads to float2/float4", s1Rule: "Increase unroll factor to 4x/8x",
-		},
-		{
-			label:    "#02 Unroll 8x scalar GEMV loop",
-			promoted: true, speedup: 1.34, latencyUs: 35.97, maxRegs: 84, spills: 0, occCTAs: 2, s0Wait: 13, s1Wait: 11,
-			bankConflict: true, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 48.0, s0MIOPct: 31.0, s1LongPct: 52.0, s1MIOPct: 16.0,
-			s0Rule: "Vectorize global loads to float4", s1Rule: "Watch register pressure above unroll 8",
-		},
-		{
-			label:    "#03 Unroll 16x scalar loop (PTXAS register spill)",
-			promoted: false, rejectReason: "PTXAS spill gate: 168 regs/thread and 32B STL/LDL local-memory spill (61.80us > 35.97us champion)",
-			speedup: 0.78, latencyUs: 61.80, maxRegs: 168, spills: 32, occCTAs: 1, s0Wait: 13, s1Wait: 22,
-			bankConflict: true, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 48.0, s0MIOPct: 31.0, s1LongPct: 75.0, s1MIOPct: 14.0,
-			s0Rule: "Vectorize global loads", s1Rule: "Step-down #pragma unroll 16 -> 4 to eliminate 32B local spill",
-		},
-		{
-			label:    "#04 Vectorize Stage s0 loads to 64-bit float2",
-			promoted: true, speedup: 1.62, latencyUs: 29.75, maxRegs: 60, spills: 0, occCTAs: 3, s0Wait: 9, s1Wait: 11,
-			bankConflict: true, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 35.0, s0MIOPct: 26.0, s1LongPct: 52.0, s1MIOPct: 16.0,
-			s0Rule: "Widen float2 to 128-bit float4 (LDG.E.128)", s1Rule: "Vectorize W_up[] loads",
-		},
-		{
-			label:    "#05 Widen Stage s0 loads to 128-bit float4 (LDG.E.128)",
-			promoted: true, speedup: 1.94, latencyUs: 24.85, maxRegs: 58, spills: 0, occCTAs: 3, s0Wait: 7, s1Wait: 11,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 26.0, s0MIOPct: 22.0, s1LongPct: 50.0, s1MIOPct: 15.0,
-			s0Rule: "Replace shared reduction tree with warp SHFL.BFY", s1Rule: "Vectorize Stage s1 GEMV loads",
-		},
-		{
-			label:    "#06 Strided float4 weight access (SASS sector split)",
-			promoted: false, rejectReason: "SASS coalescing gate: strided W_up[k*256 + tid] splits 32-byte L2 sectors (34.18us > 24.85us champion)",
-			speedup: 1.41, latencyUs: 34.18, maxRegs: 62, spills: 0, occCTAs: 3, s0Wait: 7, s1Wait: 17,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 26.0, s0MIOPct: 22.0, s1LongPct: 68.0, s1MIOPct: 12.0,
-			s0Rule: "Use warp SHFL.BFY reduction", s1Rule: "Restore coalesced lane-contiguous indexing",
-		},
-		{
-			label:    "#07 Warp __shfl_xor_sync butterfly reduction in Stage s0",
-			promoted: true, speedup: 2.38, latencyUs: 20.25, maxRegs: 54, spills: 0, occCTAs: 3, s0Wait: 5, s1Wait: 10,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 24.0, s0MIOPct: 8.5, s1LongPct: 48.0, s1MIOPct: 14.0,
-			s0Rule: "Stage s0 butterfly reduction active", s1Rule: "Vectorize Stage s1 shared & global loads to float4",
-		},
-		{
-			label:    "#08 Elide cross-warp reduction (Holdout logit mismatch)",
-			promoted: false, rejectReason: "Holdout numerical gate: max_abs_err = 0.0418 > 1e-3 tolerance (missing cross-warp sum over 8 warps)",
-			speedup: 2.51, latencyUs: 19.20, maxRegs: 52, spills: 0, occCTAs: 4, s0Wait: 4, s1Wait: 10,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 24.0, s0MIOPct: 4.0, s1LongPct: 48.0, s1MIOPct: 14.0,
-			s0Rule: "Restore 8-warp s_red[tid >> 5] reduction", s1Rule: "Keep numerical parity",
-		},
-		{
-			label:    "#09 Vectorize Stage s1 GEMV W_up[] loads to float4",
-			promoted: true, speedup: 2.74, latencyUs: 17.59, maxRegs: 58, spills: 0, occCTAs: 3, s0Wait: 5, s1Wait: 8,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 24.0, s0MIOPct: 8.0, s1LongPct: 41.0, s1MIOPct: 15.0,
-			s0Rule: "Stage s0 RMSNorm vectorized", s1Rule: "Optimize shared s_norm[] float4 bank layout",
-		},
-		{
-			label:    "#10 Lane-striped shared float4 tile (8-way LDS.128 bank conflict)",
-			promoted: false, rejectReason: "SASS scoreboard gate: linear s_norm[(tid&31)*4] causes 8-way LDS.128 bank conflict (38.4% MIO stall, 22.74us > 17.59us)",
-			speedup: 2.12, latencyUs: 22.74, maxRegs: 62, spills: 0, occCTAs: 3, s0Wait: 5, s1Wait: 16,
-			bankConflict: true, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 24.0, s0MIOPct: 8.0, s1LongPct: 30.0, s1MIOPct: 38.4,
-			s0Rule: "Permute shared store bank index", s1Rule: "Apply XOR bank swizzle to eliminate 8-way LDS.128 conflict",
-		},
-		{
-			label:    "#11 Shared memory +1 float padding (breaks 128B vector alignment)",
-			promoted: false, rejectReason: "SASS alignment gate: +1 float padding forces 4x scalar LDS.32 instead of LDS.128 (18.40us > 17.59us champion)",
-			speedup: 2.62, latencyUs: 18.40, maxRegs: 62, spills: 0, occCTAs: 3, s0Wait: 6, s1Wait: 10,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 24.0, s0MIOPct: 14.0, s1LongPct: 36.0, s1MIOPct: 16.0,
-			s0Rule: "Use XOR swizzle instead of +1 scalar pad", s1Rule: "Preserve 16-byte alignment for LDS.128",
-		},
-		{
-			label:    "#12 Swizzle64B 2-bit XOR shared bank permutation",
-			promoted: true, speedup: 3.24, latencyUs: 14.88, maxRegs: 60, spills: 0, occCTAs: 3, s0Wait: 5, s1Wait: 6,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 22.0, s0MIOPct: 5.5, s1LongPct: 38.0, s1MIOPct: 6.2,
-			s0Rule: "Upgrade Swizzle64B to full Swizzle128B (LOP3.LUT)", s1Rule: "Increase unroll factor to 4 with Swizzle128B",
-		},
-		{
-			label:    "#13 Swizzle128B full XOR bank permutation (LOP3.LUT)",
-			promoted: true, speedup: 3.68, latencyUs: 13.10, maxRegs: 62, spills: 0, occCTAs: 4, s0Wait: 4, s1Wait: 5,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 21.0, s0MIOPct: 3.2, s1LongPct: 38.0, s1MIOPct: 2.8,
-			s0Rule: "Swizzle128B conflict-free", s1Rule: "Add register tiling + 2-stage cp.async pipeline",
-		},
-		{
-			label:    "#14 Elide cross-stage __syncthreads() (Formal RAW hazard)",
-			promoted: false, rejectReason: "Formal barrier verifier gate: RAW hazard on s_norm[] across Stage s0 write and Stage s1 read",
-			speedup: 0.00, latencyUs: 12.40, maxRegs: 62, spills: 0, occCTAs: 4, s0Wait: 4, s1Wait: 4,
-			bankConflict: false, rawVerified: false, l2Policy: "evict_normal",
-			s0LongPct: 21.0, s0MIOPct: 3.2, s1LongPct: 38.0, s1MIOPct: 2.8,
-			s0Rule: "Stage s0 writes s_norm[]", s1Rule: "CRITICAL: Restore __syncthreads() (bar.sync 0) before s_norm[] read",
-		},
-		{
-			label:    "#15 Warp-divergent bar.sync predicate (Formal uniformity failure)",
-			promoted: false, rejectReason: "Formal barrier verifier gate: non-uniform bar.sync inside (tid < 128) branch risks CTA deadlock",
-			speedup: 0.00, latencyUs: 12.90, maxRegs: 62, spills: 0, occCTAs: 4, s0Wait: 4, s1Wait: 5,
-			bankConflict: false, rawVerified: false, l2Policy: "evict_normal",
-			s0LongPct: 21.0, s0MIOPct: 3.2, s1LongPct: 38.0, s1MIOPct: 2.8,
-			s0Rule: "Keep CTA barriers warp-uniform", s1Rule: "CRITICAL: Remove conditional predicate around __syncthreads()",
-		},
-		{
-			label:    "#16 Register-tile 2x float4 weights per shared load",
-			promoted: true, speedup: 4.18, latencyUs: 11.53, maxRegs: 68, spills: 0, occCTAs: 3, s0Wait: 4, s1Wait: 4,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 20.0, s0MIOPct: 3.0, s1LongPct: 31.0, s1MIOPct: 2.6,
-			s0Rule: "Swizzle128B active", s1Rule: "Tune __launch_bounds__ for 4 CTAs/SM occupancy",
-		},
-		{
-			label:    "#17 Register-tile 4x4 (Occupancy drops 3 -> 2 CTAs/SM)",
-			promoted: false, rejectReason: "PTXAS occupancy gate: 112 regs/thread drops occupancy to 2 CTAs/SM (12.39us > 11.53us champion)",
-			speedup: 3.89, latencyUs: 12.39, maxRegs: 112, spills: 0, occCTAs: 2, s0Wait: 4, s1Wait: 6,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 20.0, s0MIOPct: 3.0, s1LongPct: 39.0, s1MIOPct: 2.6,
-			s0Rule: "Swizzle128B active", s1Rule: "Cap register tile to 2x4 and enforce __launch_bounds__(256, 4)",
-		},
-		{
-			label:    "#18 Enforce __launch_bounds__(256, 4) for 4 CTAs/SM occupancy",
-			promoted: true, speedup: 4.56, latencyUs: 10.57, maxRegs: 64, spills: 0, occCTAs: 4, s0Wait: 3, s1Wait: 4,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 18.0, s0MIOPct: 2.8, s1LongPct: 26.0, s1MIOPct: 2.5,
-			s0Rule: "4 CTAs/SM active", s1Rule: "Rewrite transcendental expf/div to MUFU.EX2 + MUFU.RCP",
-		},
-		{
-			label:    "#19 Hardware MUFU.EX2 + MUFU.RCP SwiGLU intrinsic rewrite",
-			promoted: true, speedup: 4.95, latencyUs: 9.74, maxRegs: 62, spills: 0, occCTAs: 4, s0Wait: 3, s1Wait: 3,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_normal",
-			s0LongPct: 16.5, s0MIOPct: 2.5, s1LongPct: 22.0, s1MIOPct: 2.4,
-			s0Rule: "Add L2::evict_last cache policy on x[]", s1Rule: "Pipeline W_up[] loads with 2-stage cp.async.cg",
-		},
-		{
-			label:    "#20 Async cp.async.cg without wait_group (Holdout canary fail)",
-			promoted: false, rejectReason: "Holdout canary gate: unawaited cp.async.cg reads stale shared buffer (logit_max_abs = 1.94 > 1e-3)",
-			speedup: 0.00, latencyUs: 8.90, maxRegs: 68, spills: 0, occCTAs: 4, s0Wait: 3, s1Wait: 3,
-			bankConflict: false, rawVerified: false, l2Policy: "evict_normal",
-			s0LongPct: 16.5, s0MIOPct: 2.5, s1LongPct: 15.0, s1MIOPct: 2.4,
-			s0Rule: "Add L2::evict_last hint", s1Rule: "Insert cp.async.wait_group 1 before consuming prefetched tile",
-		},
-		{
-			label:    "#21 2-Stage cp.async.cg weight prefetch + streaming __ldcs",
-			promoted: true, speedup: 5.44, latencyUs: 8.86, maxRegs: 70, spills: 0, occCTAs: 4, s0Wait: 3, s1Wait: 3,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_first (streaming W_up)",
-			s0LongPct: 14.0, s0MIOPct: 2.3, s1LongPct: 14.2, s1MIOPct: 2.4,
-			s0Rule: "Pin activation x[] in L2 with createpolicy.fractional.L2::evict_last", s1Rule: "2-stage async pipeline active",
-		},
-		{
-			label:    "#22 Pin activations in L2 (createpolicy.fractional.L2::evict_last)",
-			promoted: true, speedup: 5.82, latencyUs: 8.28, maxRegs: 72, spills: 0, occCTAs: 4, s0Wait: 2, s1Wait: 3,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_last (hit 91%)",
-			s0LongPct: 10.4, s0MIOPct: 2.1, s1LongPct: 12.1, s1MIOPct: 2.4,
-			s0Rule: "L2::evict_last residency active", s1Rule: "Promote to zero-host-update CUgraphExec hot-swap",
-		},
-		{
-			label:    "#23 Promoted CUgraphExec Hot-Swap + Device Epoch (6.05x Holdout)",
-			promoted: true, speedup: 6.05, latencyUs: 7.96, maxRegs: 72, spills: 0, occCTAs: 4, s0Wait: 2, s1Wait: 3,
-			bankConflict: false, rawVerified: true, l2Policy: "evict_last (hit 93%)",
-			s0LongPct: 9.2, s0MIOPct: 2.1, s1LongPct: 11.4, s1MIOPct: 2.4,
-			s0Rule: "PROMOTED: L2::evict_last + Swizzle128B + SHFL.BFY", s1Rule: "PROMOTED: 2-stage cp.async.cg + MUFU.EX2 + CUgraphExec hot-swap",
-		},
-	}
-
+	rec, recErr := loadMultiarch()
 	cands := kernelstream.KernelStreamCandidates()
-	out := make([]KernelStreamIteration, len(molds))
-	bestIter := 0
-	bestSpeedup := 1.00
-	bestLatency := 48.20
-
-	for i, m := range molds {
-		if m.promoted && m.speedup >= bestSpeedup {
-			bestIter = i
-			bestSpeedup = m.speedup
-			bestLatency = m.latencyUs
+	out := make([]KernelStreamIteration, len(cands))
+	for i, c := range cands {
+		entry := kernelstream.KernelStreamEntry(i)
+		ver := VerifySimpleKernelCandidate(c.Lines)
+		it := KernelStreamIteration{
+			Iteration:     i,
+			Phase:         c.Phase,
+			BestIteration: -1,
+			KernelName:    kernelstream.Kernel,
+			Arch:          simpleRecordArch,
+			BucketM:       bucketM,
+			Mode:          "simple",
+			CUDALines:     c.Lines,
+			Measurement:   MeasurementUnknown,
 		}
-		lines := cands[i].Lines
-		ver := VerifySimpleKernelCandidate(lines)
-		rawVerified := m.rawVerified && ver.RAWBarrierOK
-		uniformOK := m.rawVerified && ver.UniformBarrierOK
-
-		s0CostNs := round2(m.latencyUs * 380.0)
-		s1CostNs := round2(m.latencyUs * 620.0)
-		s0BarPct := 6.0
-		s1BarPct := 5.0
-		s0MathPct := max(5.0, 100.0-m.s0LongPct-m.s0MIOPct-s0BarPct)
-		s1MathPct := max(5.0, 100.0-m.s1LongPct-m.s1MIOPct-s1BarPct)
-
-		s0PTX := "ld.global.nc.v4.f32 {%f1,%f2,%f3,%f4}, [%rd1];\nshfl.sync.bfly.b32 %f5, %f1, 16, 31, 0xffffffff;"
-		if i < 4 {
-			s0PTX = "ld.global.f32 %f1, [%rd1];\nst.shared.f32 [%r2], %f2;\nbar.sync 0;"
-		} else if i >= 22 {
-			s0PTX = "createpolicy.fractional.L2::evict_last.b64 %p, 1.0;\nld.global.L2::cache_hint.v4.f32 {%f1,%f2,%f3,%f4}, [%rd1], %p;"
+		var fn *ptxasinfo.Function
+		if recErr == nil {
+			if r := rec.ptxas[simpleRecordArch]; r != nil {
+				fn = r.Lookup(entry, simpleRecordArch)
+			}
+			it.SASSInsts = withControls(parseRecordedSASS(rec.files[simpleRecordArch+"/"+entry+".sass"]), simpleRecordArch)
 		}
-		s1PTX := "ld.shared.v4.f32 {%f8,%f9,%f10,%f11}, [s_norm + %r_swiz*16];\nfma.rn.f32 %f12, %f8, %f9, %f12;"
-		if m.spills > 0 {
-			s1PTX = ".local .align 8 .b8 __local_depot[32];\nst.local.v4.f32 [__local_depot], {%f40,%f41,%f42,%f43};\nld.local.v4.f32 {%f40,%f41,%f42,%f43}, [__local_depot];"
-		} else if i >= 21 {
-			s1PTX = "cp.async.cg.shared.global [%r_smem], [%rd_w], 16;\ncp.async.commit_group;\ncp.async.wait_group 1;"
-		}
-
-		s0SASS := []AnnotatedSASSInst{
-			{PC: 0x1000, Mnemonic: "LDG.E.128", Operands: "R4, [R2]", ControlStall: max(1, m.s0Wait/2), WaitMask: "--:-:1", ScoreboardWeight: m.s0Wait, SourceLine: 6},
-			{PC: 0x1010, Mnemonic: "SHFL.BFY", Operands: "PT, R8, R4, 0x10, 0x1f", ControlStall: 1, WaitMask: "01:-:-", ScoreboardWeight: max(1, m.s0Wait/3), SourceLine: 9},
-		}
-		s1Mnem := "LDS.128"
-		if m.spills > 0 {
-			s1Mnem = "STL.128"
-		} else if i >= 21 {
-			s1Mnem = "LDGSTS.E.BYPASS.128"
-		}
-		s1SASS := []AnnotatedSASSInst{
-			{PC: 0x1080, Mnemonic: s1Mnem, Operands: "R12, [R6]", ControlStall: max(1, m.s1Wait/2), WaitMask: "--:-:1", ScoreboardWeight: m.s1Wait, BankConflictRisk: m.bankConflict, SourceLine: 21},
-			{PC: 0x1090, Mnemonic: "FFMA", Operands: "R16, R12, R14, R16", ControlStall: 1, WaitMask: "01:-:-", ScoreboardWeight: max(1, m.s1Wait/3), SourceLine: 23},
-		}
-
 		stages := []AnnotatedStageSummary{
-			{
-				StageIndex:             0,
-				StageName:              "s0_rmsnorm_normalize",
-				Category:               "rmsnorm",
-				StartLine:              1,
-				EndLine:                14,
-				Blocks:                 64,
-				Threads:                256,
-				AnalyticalCostNs:       19400,
-				EGraphCostNs:           s0CostNs,
-				CalibratedMultiplier:   round3(s0CostNs / 19400.0),
-				RooflineBound:          "HBM-BW",
-				L2Policy:               m.l2Policy,
-				RegistersPerThread:     min(m.maxRegs, 56),
-				SharedBytes:            4096,
-				SpillStoreBytes:        0,
-				SpillLoadBytes:         0,
-				OccupancyCTAsPerSM:     m.occCTAs,
-				TotalInsts:             24,
-				TensorCoreInsts:        0,
-				WaitStallWeight:        m.s0Wait,
-				SharedBankConflictRisk: i < 4,
-				SASSInsts:              s0SASS,
-				PTXSnippet:             s0PTX,
-				TotalSamples:           1200,
-				LongScoreboardPct:      m.s0LongPct,
-				MIOThrottlePct:         m.s0MIOPct,
-				BarrierStallPct:        s0BarPct,
-				MathPipePct:            round1(s0MathPct),
-				DominantReason:         "long_scoreboard",
-				RecommendedRewrite:     m.s0Rule,
-				RAWVerified:            rawVerified,
-				ArenaNonAliased:        true,
-				NamedBarrierUniform:    uniformOK,
-			},
-			{
-				StageIndex:             1,
-				StageName:              "s1_swiglu_gemv_epilogue",
-				Category:               "gemv",
-				StartLine:              15,
-				EndLine:                30,
-				Blocks:                 64,
-				Threads:                256,
-				AnalyticalCostNs:       28800,
-				EGraphCostNs:           s1CostNs,
-				CalibratedMultiplier:   round3(s1CostNs / 28800.0),
-				RooflineBound:          "Compute/ILP",
-				L2Policy:               m.l2Policy,
-				RegistersPerThread:     m.maxRegs,
-				SharedBytes:            4096,
-				SpillStoreBytes:        m.spills / 2,
-				SpillLoadBytes:         m.spills / 2,
-				OccupancyCTAsPerSM:     m.occCTAs,
-				TotalInsts:             36,
-				TensorCoreInsts:        4,
-				WaitStallWeight:        m.s1Wait,
-				SharedBankConflictRisk: m.bankConflict,
-				LocalMemInsts:          m.spills / 4,
-				SASSInsts:              s1SASS,
-				PTXSnippet:             s1PTX,
-				TotalSamples:           1800,
-				LongScoreboardPct:      m.s1LongPct,
-				MIOThrottlePct:         m.s1MIOPct,
-				BarrierStallPct:        s1BarPct,
-				MathPipePct:            round1(s1MathPct),
-				DominantReason:         "mio_throttle",
-				RecommendedRewrite:     m.s1Rule,
-				RAWVerified:            rawVerified,
-				ArenaNonAliased:        true,
-				NamedBarrierUniform:    uniformOK,
-			},
+			{StageIndex: 0, StageName: "s0_rmsnorm_normalize", Category: "rmsnorm", StartLine: 1, EndLine: 14},
+			{StageIndex: 1, StageName: "s1_swiglu_gemv_epilogue", Category: "gemv", StartLine: 15, EndLine: 30},
 		}
-		anns := map[int]InlineLineAnnotation{
-			1: {
-				Line: 1, StageIndex: 0, StageName: stages[0].StageName, Category: "rmsnorm",
-				CUPTIStallSamples: 1200, CUPTIDominantStall: "long_scoreboard", CUPTIStallPct: m.s0LongPct,
-				SASSInsts: s0SASS, PTXSnippet: s0PTX, EGraphCostNs: s0CostNs,
-				CalibratedMultiplier: stages[0].CalibratedMultiplier, L2Policy: m.l2Policy,
-				BarrierProof: "RAW+WAR+bar.sync",
-			},
-			15: {
-				Line: 15, StageIndex: 1, StageName: stages[1].StageName, Category: "gemv",
-				CUPTIStallSamples: 1800, CUPTIDominantStall: "mio_throttle", CUPTIStallPct: max(m.s1LongPct, m.s1MIOPct),
-				SASSInsts: s1SASS, PTXSnippet: s1PTX, EGraphCostNs: s1CostNs,
-				CalibratedMultiplier: stages[1].CalibratedMultiplier, L2Policy: m.l2Policy,
-				BarrierProof: "RAW+WAR+bar.sync",
-			},
+		for j := range stages {
+			st := &stages[j]
+			st.Threads = kernelstream.KernelStreamBlockThreads
+			st.RooflineBound = "unknown"
+			st.L2Policy = "unknown"
+			st.DominantReason = "unknown"
+			st.RAWVerified = ver.RAWBarrierOK
+			st.NamedBarrierUniform = ver.UniformBarrierOK
+			if fn != nil {
+				// ptxas reports the kernel, not its stages.
+				st.RegistersPerThread = fn.Registers
+				st.SharedBytes = fn.SharedMem
+			}
 		}
-		iter := KernelStreamIteration{
-			Iteration:       i,
-			Phase:           cands[i].Phase,
-			CandidateLabel:  m.label,
-			Promoted:        m.promoted,
-			RejectReason:    m.rejectReason,
-			LatencyUs:       m.latencyUs,
-			BestIteration:   bestIter,
-			BestSpeedup:     bestSpeedup,
-			BestLatencyUs:   bestLatency,
-			KernelName:      kernelstream.Kernel,
-			Arch:            s.cfg.Arch,
-			BucketM:         bucketM,
-			Mode:            "simple",
-			HoldoutSpeedup:  m.speedup,
-			TotalSpillBytes: m.spills,
-			MaxRegs:         m.maxRegs,
-			CUDALines:       lines,
-			LineAnnotations: anns,
-			Stages:          stages,
+		if fn != nil {
+			// The kernel's spills are not attributed to a stage.
+			it.MaxRegs = fn.Registers
+			it.TotalSpillBytes = fn.SpillStores + fn.SpillLoads
 		}
-		iter.InlineAnnotatedText = renderInlineAnnotatedText(iter, nil, nil)
-		out[i] = iter
+		it.Stages = stages
+		switch {
+		case fn == nil:
+			it.RejectReason = fmt.Sprintf("no ptxas record for %s on %s", entry, simpleRecordArch)
+		case it.TotalSpillBytes > 0:
+			it.RejectReason = fmt.Sprintf("PTXAS spill gate: %d bytes spill stores, %d bytes spill loads on %s (%s)",
+				fn.SpillStores, fn.SpillLoads, simpleRecordArch, rec.toolkit)
+		case !ver.Passed():
+			it.RejectReason = ver.ViolationReason
+		}
+		it.InlineAnnotatedText = renderInlineAnnotatedText(it, nil, nil)
+		out[i] = it
 	}
 	return EnrichTrajectoryWithLineInfo(out, "", "")
+}
+
+// renderRecordedText lists an unmeasured candidate: its source with each
+// line's stage and recorded SASS, and the facts the record holds. Every
+// timing reads "unknown".
+func renderRecordedText(iter KernelStreamIteration) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "// Kernel: %s  Arch: %s  Mode: %s  Bucket: M=%d\n", iter.KernelName, iter.Arch, iter.Mode, iter.BucketM)
+	latency, speedup := "unknown", "unknown"
+	if iter.LatencyUs > 0 {
+		latency = fmt.Sprintf("%.2f us", iter.LatencyUs)
+	}
+	if iter.HoldoutSpeedup > 0 {
+		speedup = fmt.Sprintf("%.2fx", iter.HoldoutSpeedup)
+	}
+	fmt.Fprintf(&b, "// Iteration: %d (%s) | latency: %s | speedup: %s | regs: %d | spills: %dB\n",
+		iter.Iteration, iter.Phase, latency, speedup, iter.MaxRegs, iter.TotalSpillBytes)
+	if iter.RejectReason != "" {
+		fmt.Fprintf(&b, "// Rejected: %s\n", iter.RejectReason)
+	}
+	fmt.Fprintf(&b, "// Measurement: %s\n\n", iter.Measurement)
+	for idx, line := range iter.CUDALines {
+		ann := iter.LineAnnotations[idx+1]
+		var sass []string
+		for _, in := range ann.SASSInsts {
+			sass = append(sass, in.Mnemonic)
+		}
+		if len(sass) > 0 {
+			fmt.Fprintf(&b, "%4d | %-88s /* s%d | SASS %s */\n", idx+1, line, ann.StageIndex, strings.Join(sass, " "))
+		} else {
+			fmt.Fprintf(&b, "%4d | %s\n", idx+1, line)
+		}
+	}
+	if len(iter.SASSInsts) > 0 {
+		fmt.Fprintf(&b, "\n// Leading SASS (%s; control fields decoded from the encoding, blank where not decodable)\n", iter.Arch)
+		for _, in := range iter.SASSInsts {
+			ctl := "control not decoded"
+			if in.WaitMask != "" {
+				ctl = fmt.Sprintf("stall=%d wait=%s", in.ControlStall, in.WaitMask)
+			}
+			fmt.Fprintf(&b, "//   /*%04x*/ %-22s %-34s /* %s */\n", in.PC, in.Mnemonic, in.Operands, ctl)
+		}
+	}
+	return b.String()
 }
 
 // mutateCUDALinesForIteration produces a copy of baseLines with stage-level and
@@ -1257,6 +1005,9 @@ func filterSASSByMnemonic(insts []AnnotatedSASSInst, prefixes ...string) []Annot
 }
 
 func renderInlineAnnotatedText(iter KernelStreamIteration, barrierRep *qualify.FormalBarrierReport, l2Plan *cudalower.L2PersistencePlan) string {
+	if iter.Mode == "simple" || iter.Measurement == MeasurementUnknown {
+		return renderRecordedText(iter)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "// ============================================================================\n")
 	fmt.Fprintf(&b, "// E-GRAPH PERSISTENT MEGAKERNEL INLINE HARDWARE PROFILE & COST LISTING\n")
@@ -2692,7 +2443,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     <div class="brand">
       <span id="status-pill" class="status-pill"><span class="status-dot"></span><span id="status-text">LIVE</span></span>
       <span>E-GRAPH KERNEL EVOLUTION TELEMETRY (CUPTI / PTXAS / SASS)</span>
-      <span id="speedup-badge" class="brand-metric">CHAMPION: 1.00x -&gt; 6.05x</span>
+      <span id="speedup-badge" class="brand-metric">CHAMPION: unknown</span>
       <span id="provenance-badge" class="badge badge-stage" style="padding:0.15rem 0.45rem;font-size:0.65rem">STATIC VERIFIED + CALIBRATED</span>
     </div>
     <div class="controls">
@@ -2928,14 +2679,22 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     rawTextLink.href = '/v1/kernels/annotated?format=text&mode=' + modeSelect.value + '&bucket=' + bucketSelect.value;
   }
 
+  // A value the record does not hold is absent from the JSON; show it as
+  // unknown, never as zero.
+  function known(v) { return typeof v === 'number' && v > 0; }
+  function fmtKnown(v, digits, unit) { return known(v) ? v.toFixed(digits) + unit : 'unknown'; }
+  function fmtCtl(ins) {
+    return ins.wait_mask ? '{!' + (ins.control_stall || 0) + '} w=' + (ins.scoreboard_weight || 0) : 'not decoded';
+  }
+
   function frameLatencyUs(f) {
-    if (f && f.latency_us && f.latency_us > 0) return f.latency_us;
-    const ns = ((f && f.stages) || []).reduce((acc, s) => acc + (s.egraph_cost_ns || 0), 0);
-    return ns / 1000.0;
+    return f && known(f.latency_us) ? f.latency_us : null;
   }
 
   function frameWaitWeight(f) {
-    return ((f && f.stages) || []).reduce((acc, s) => acc + (s.wait_stall_weight || 0), 0);
+    const stages = (f && f.stages) || [];
+    if (!stages.some(s => known(s.wait_stall_weight))) return 'unknown';
+    return stages.reduce((acc, s) => acc + (s.wait_stall_weight || 0), 0);
   }
 
   function isFramePromoted(f) {
@@ -2945,10 +2704,10 @@ const inspectorHTMLPage = `<!DOCTYPE html>
   }
 
   function computeBestAt(idx) {
-    let best = catalogFrames[0] || null;
+    let best = null;
     for (let i = 0; i <= idx && i < catalogFrames.length; i++) {
       const f = catalogFrames[i];
-      if (f && isFramePromoted(f)) {
+      if (f && isFramePromoted(f) && known(f.holdout_speedup)) {
         if (!best || f.holdout_speedup >= best.holdout_speedup) {
           best = f;
         }
@@ -2958,7 +2717,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
   }
 
   function computePriorBestBefore(idx) {
-    if (idx <= 0) return catalogFrames[0] || null;
+    if (idx <= 0) return null;
     return computeBestAt(idx - 1);
   }
 
@@ -2992,7 +2751,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     for (let i = 0; i <= maxSeenIndex && i < catalogFrames.length; i++) {
       const f = catalogFrames[i];
       if (!f) continue;
-      if (isFramePromoted(f) && f.holdout_speedup >= runningBest) {
+      if (isFramePromoted(f) && known(f.holdout_speedup) && f.holdout_speedup >= runningBest) {
         runningBest = f.holdout_speedup;
       }
       const x = xFor(i, W1).toFixed(1);
@@ -3005,7 +2764,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       bestStepPts.push(x + ',' + y);
       bestAreaPts.push(x + ',' + y);
     }
-    if (bestAreaPts.length > 1) {
+    if (bestAreaPts.length > 1 && catalogFrames.some(f => f && isFramePromoted(f) && known(f.holdout_speedup))) {
       const firstX = bestAreaPts[0].split(',')[0];
       const lastX = bestAreaPts[bestAreaPts.length - 1].split(',')[0];
       const baseLineY = (H1 - padY).toFixed(1);
@@ -3017,7 +2776,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     let candPts = [];
     for (let i = 0; i <= maxSeenIndex && i < catalogFrames.length; i++) {
       const f = catalogFrames[i];
-      if (!f) continue;
+      if (!f || !known(f.holdout_speedup)) continue;
       candPts.push(xFor(i, W1).toFixed(1) + ',' + yForSpeed(f.holdout_speedup).toFixed(1));
     }
     if (candPts.length > 1) {
@@ -3033,13 +2792,15 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       const f = catalogFrames[i];
       if (!f) continue;
       const cx = xFor(i, W1).toFixed(1);
-      const cy = yForSpeed(f.holdout_speedup).toFixed(1);
+      // An unmeasured candidate sits on the top edge, hollow: it has no speedup.
+      const measured = known(f.holdout_speedup);
+      const cy = measured ? yForSpeed(f.holdout_speedup).toFixed(1) : (padY / 2).toFixed(1);
       const promoted = isFramePromoted(f);
       const isInspected = i === inspectedIndex;
       const r = isInspected ? 4.6 : 3.1;
-      const color = promoted ? '#10b981' : '#f43f5e';
-      const stroke = isInspected ? '#f8fafc' : '#06090f';
-      html1 += '<circle data-idx="' + i + '" cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + color + '" stroke="' + stroke + '" stroke-width="1.3"><title>#' + pad2(i) + ' ' + f.phase + ' (' + f.holdout_speedup.toFixed(2) + 'x)</title></circle>';
+      const color = !measured ? 'none' : (promoted ? '#10b981' : '#f43f5e');
+      const stroke = isInspected ? '#f8fafc' : (measured ? '#06090f' : (f.reject_reason ? '#f43f5e' : '#64748b'));
+      html1 += '<circle data-idx="' + i + '" cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + color + '" stroke="' + stroke + '" stroke-width="1.3"><title>#' + pad2(i) + ' ' + f.phase + ' (speedup ' + fmtKnown(f.holdout_speedup, 2, 'x') + ')</title></circle>';
     }
     svgSpeed.innerHTML = html1;
     svgSpeed.querySelectorAll('circle[data-idx]').forEach(el => {
@@ -3066,11 +2827,15 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       const f = catalogFrames[i];
       if (!f) continue;
       const x = xFor(i, W2).toFixed(1);
-      latPts.push(x + ',' + yForLat(frameLatencyUs(f)).toFixed(1));
-      regPts.push(x + ',' + yForRegs(f.max_regs).toFixed(1));
+      if (frameLatencyUs(f) !== null) latPts.push(x + ',' + yForLat(frameLatencyUs(f)).toFixed(1));
+      if (known(f.max_regs)) regPts.push(x + ',' + yForRegs(f.max_regs).toFixed(1));
     }
     if (latPts.length > 1) {
       html2 += '<polyline points="' + latPts.join(' ') + '" fill="none" stroke="#38bdf8" stroke-width="1.6"/>';
+    } else {
+      html2 += '<text x="' + padX + '" y="14" fill="#64748b" font-size="9" font-family="monospace">latency unknown: no measurement record</text>';
+    }
+    if (regPts.length > 1) {
       html2 += '<polyline points="' + regPts.join(' ') + '" fill="none" stroke="#8b5cf6" stroke-width="1.2" stroke-dasharray="2,2"/>';
     }
     const ax2 = xFor(inspectedIndex, W2).toFixed(1);
@@ -3094,10 +2859,9 @@ const inspectorHTMLPage = `<!DOCTYPE html>
         (promoted ? 'seen-promoted' : 'seen-rejected') +
         (isBest ? ' current-best' : '') +
         (isCand ? ' active-cand' : '');
-      const statusTag = promoted ? (isBest ? 'BEST' : 'OK') : 'REJ';
+      const statusTag = f.reject_reason ? 'REJ' : (promoted ? (isBest ? 'BEST' : 'OK') : '?');
       pill.textContent =
-        '#' + pad2(f.iteration) + ' [' + statusTag + '] ' +
-        (f.holdout_speedup > 0 ? f.holdout_speedup.toFixed(2) + 'x' : 'ERR');
+        '#' + pad2(f.iteration) + ' [' + statusTag + '] ' + fmtKnown(f.holdout_speedup, 2, 'x');
       pill.title = (f.candidate_label || f.phase) + (f.reject_reason ? ' — ' + f.reject_reason : '');
       pill.addEventListener('click', () => scrubToIndex(i, true));
       strip.appendChild(pill);
@@ -3197,13 +2961,13 @@ const inspectorHTMLPage = `<!DOCTYPE html>
           '<span style="color:var(--accent)">LINE #' + selLn + ' PTX (.loc) &amp; SASS (-lineinfo) CORRELATION</span>' +
           '<div>' +
             '<span class="badge badge-stage">STAGE S' + lineAnn.stage_index + ' (' + lineAnn.category + ')</span> ' +
-            '<span class="badge badge-l2">' + (lineAnn.l2_policy || 'evict_normal') + '</span> ' +
-            '<span class="badge badge-proof">' + (lineAnn.barrier_proof || 'VERIFIED') + '</span>' +
+            '<span class="badge badge-l2">' + (lineAnn.l2_policy || 'unknown') + '</span> ' +
+            '<span class="badge badge-proof">' + (lineAnn.barrier_proof || 'no proof') + '</span>' +
           '</div>' +
         '</div>' +
         '<div style="color:var(--fg-1);font-size:0.63rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
           'Source Line ' + selLn + ': <code style="color:var(--fg-0)">' + srcLineText.replace(/</g, '&lt;') + '</code> ' +
-          '(Stall: ' + (lineAnn.cupti_dominant_stall || 'none') + ' ' + (lineAnn.cupti_stall_pct || 0).toFixed(1) + '%, Cost: ' + ((lineAnn.egraph_cost_ns || 0) / 1000).toFixed(2) + ' us)' +
+          '(Stall: ' + (lineAnn.cupti_dominant_stall ? lineAnn.cupti_dominant_stall + ' ' + fmtKnown(lineAnn.cupti_stall_pct, 1, '%') : 'unknown') + ', Cost: ' + (known(lineAnn.egraph_cost_ns) ? (lineAnn.egraph_cost_ns / 1000).toFixed(2) + ' us' : 'unknown') + ')' +
         '</div>' +
         '<div class="ptx-sass-split">' +
           '<div class="ptx-inline"></div>' +
@@ -3217,8 +2981,8 @@ const inspectorHTMLPage = `<!DOCTYPE html>
           '<td>0x' + ins.pc.toString(16) + '</td>' +
           '<td>' + ins.mnemonic + (ins.bank_conflict_risk ? ' <span class="badge badge-spill">BANK_CONFLICT</span>' : '') + '</td>' +
           '<td>' + ins.operands + '</td>' +
-          '<td>' + ins.wait_mask + '</td>' +
-          '<td>{!' + ins.control_stall + '} w=' + ins.scoreboard_weight + '</td>';
+          '<td>' + (ins.wait_mask || '-') + '</td>' +
+          '<td>' + fmtCtl(ins) + '</td>';
         lTbody.appendChild(tr);
       });
       containerEl.appendChild(lineCard);
@@ -3230,9 +2994,9 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       card.className = 'stage-measure-card';
       card.innerHTML =
         '<div class="stage-measure-head">' +
-          '<span>STAGE S' + st.stage_index + ': ' + st.stage_name + ' [' + st.category + '] — ' + (st.egraph_cost_ns / 1000).toFixed(2) + ' us (' + st.roofline_bound + ')</span>' +
+          '<span>STAGE S' + st.stage_index + ': ' + st.stage_name + ' [' + st.category + '] — ' + (known(st.egraph_cost_ns) ? (st.egraph_cost_ns / 1000).toFixed(2) + ' us' : 'cost unknown') + ' (' + (st.roofline_bound || 'unknown') + ')</span>' +
           '<div>' +
-            '<span class="badge ' + (spillBytes > 0 ? 'badge-spill' : 'badge-l2') + '">PTXAS REGS=' + st.registers_per_thread + ' SPILLS=' + spillBytes + 'B OCC=' + st.occupancy_ctas_per_sm + 'CTA</span> ' +
+            '<span class="badge ' + (spillBytes > 0 ? 'badge-spill' : 'badge-l2') + '">PTXAS REGS=' + st.registers_per_thread + ' SPILLS=' + spillBytes + 'B OCC=' + (known(st.occupancy_ctas_per_sm) ? st.occupancy_ctas_per_sm + 'CTA' : 'unknown') + '</span> ' +
             '<span class="badge ' + (st.raw_verified ? 'badge-proof' : 'badge-spill') + '">' + (st.raw_verified ? 'FORMAL RAW OK' : 'RAW HAZARD') + '</span>' +
           '</div>' +
         '</div>' +
@@ -3242,7 +3006,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
           stallRow('CUPTI Barrier / TMEM', st.barrier_stall_pct, 'var(--violet)') +
           stallRow('CUPTI Math / Tensor Pipe', st.math_pipe_pct, 'var(--emerald)') +
         '</div>' +
-        '<div style="color:var(--fg-1);font-size:0.64rem">E-Graph Action: <strong style="color:var(--fg-0)">' + st.recommended_rewrite + '</strong></div>' +
+        '<div style="color:var(--fg-1);font-size:0.64rem">E-Graph Action: <strong style="color:var(--fg-0)">' + (st.recommended_rewrite || 'none') + '</strong></div>' +
         '<div class="ptx-sass-split">' +
           '<div class="ptx-inline"></div>' +
           '<table class="sass-table"><thead><tr><th>PC</th><th>SASS</th><th>Operands</th><th>Wait</th><th>Stall</th></tr></thead><tbody></tbody></table>' +
@@ -3256,8 +3020,8 @@ const inspectorHTMLPage = `<!DOCTYPE html>
           '<td>0x' + ins.pc.toString(16) + '</td>' +
           '<td>' + ins.mnemonic + (ins.bank_conflict_risk ? ' <span class="badge badge-spill">BANK_CONFLICT</span>' : '') + '</td>' +
           '<td>' + ins.operands + '</td>' +
-          '<td>' + ins.wait_mask + '</td>' +
-          '<td>{!' + ins.control_stall + '} w=' + ins.scoreboard_weight + '</td>';
+          '<td>' + (ins.wait_mask || '-') + '</td>' +
+          '<td>' + fmtCtl(ins) + '</td>';
         tbody.appendChild(tr);
       });
       containerEl.appendChild(card);
@@ -3265,13 +3029,15 @@ const inspectorHTMLPage = `<!DOCTYPE html>
   }
 
   function stallRow(label, pct, color) {
-    return '<div class="stall-bar-row"><span>' + label + '</span><div class="stall-track"><div class="stall-fill" style="width:' + Math.min(pct, 100) + '%;background:' + color + '"></div></div><span>' + pct.toFixed(1) + '%</span></div>';
+    const w = known(pct) ? Math.min(pct, 100) : 0;
+    return '<div class="stall-bar-row"><span>' + label + '</span><div class="stall-track"><div class="stall-fill" style="width:' + w + '%;background:' + color + '"></div></div><span>' + fmtKnown(pct, 1, '%') + '</span></div>';
   }
 
   function renderViewAt(idx) {
     const cand = catalogFrames[idx];
     if (!cand) return;
-    const best = computeBestAt(idx) || cand;
+    const champion = computeBestAt(idx);
+    const best = champion || cand;
     const priorBest = computePriorBestBefore(idx) || best;
     const promoted = isFramePromoted(cand);
 
@@ -3279,21 +3045,23 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     scrubberRange.value = idx;
     scrubberReadout.textContent = '#' + pad2(idx) + ' / #' + pad2(Math.max(0, catalogFrames.length - 1));
 
-    document.getElementById('speedup-badge').textContent =
-      'CHAMPION: ' + best.holdout_speedup.toFixed(2) + 'x (' + frameLatencyUs(best).toFixed(2) + ' us)';
+    document.getElementById('speedup-badge').textContent = champion
+      ? 'CHAMPION: ' + fmtKnown(champion.holdout_speedup, 2, 'x') + ' (' + fmtKnown(frameLatencyUs(champion), 2, ' us') + ')'
+      : 'CHAMPION: none (no measurement record)';
 
     // Left Pane (Champion)
     document.getElementById('best-label').textContent =
       (best.candidate_label || ('#' + pad2(best.iteration) + ' ' + best.phase));
-    document.getElementById('best-badge').textContent =
-      (promoted && cand.iteration === best.iteration && cand.iteration > 0)
+    document.getElementById('best-badge').textContent = !champion
+      ? 'NO CHAMPION (no measurement record; showing the candidate)'
+      : (promoted && cand.iteration === best.iteration)
         ? 'PROMOTED NEW CHAMPION (#' + pad2(best.iteration) + ')'
         : 'CHAMPION (#' + pad2(best.iteration) + ')';
-    document.getElementById('best-speedup').textContent = best.holdout_speedup.toFixed(2) + 'x';
-    document.getElementById('best-latency').textContent = frameLatencyUs(best).toFixed(2) + ' us';
+    document.getElementById('best-speedup').textContent = fmtKnown(best.holdout_speedup, 2, 'x');
+    document.getElementById('best-latency').textContent = fmtKnown(frameLatencyUs(best), 2, ' us');
     document.getElementById('best-regs').textContent = best.max_regs + ' regs';
     document.getElementById('best-spills').textContent = best.total_spill_bytes + ' B';
-    document.getElementById('best-wait').textContent = 'wait=' + frameWaitWeight(best) + ' | RAW OK';
+    document.getElementById('best-wait').textContent = 'wait=' + frameWaitWeight(best);
 
     // Right Pane (Candidate)
     const candBanner = document.getElementById('cand-banner');
@@ -3302,14 +3070,11 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       (cand.candidate_label || ('#' + pad2(cand.iteration) + ' ' + cand.phase));
     const verdictPill = document.getElementById('cand-verdict-pill');
     verdictPill.className = 'verdict-pill ' + (promoted ? 'verdict-ok' : 'verdict-reject');
-    verdictPill.textContent = promoted
-      ? (cand.iteration === 0 ? 'SEED BASELINE' : 'PROMOTED TO CHAMPION')
-      : 'REJECTED';
+    verdictPill.textContent = promoted ? 'PROMOTED TO CHAMPION' : (cand.reject_reason ? 'REJECTED' : 'UNMEASURED');
 
-    document.getElementById('cand-speedup').textContent =
-      cand.holdout_speedup > 0 ? cand.holdout_speedup.toFixed(2) + 'x' : '0.00x (INVALID)';
+    document.getElementById('cand-speedup').textContent = fmtKnown(cand.holdout_speedup, 2, 'x');
     document.getElementById('cand-speedup').style.color = promoted ? 'var(--emerald)' : 'var(--rose)';
-    document.getElementById('cand-latency').textContent = frameLatencyUs(cand).toFixed(2) + ' us';
+    document.getElementById('cand-latency').textContent = fmtKnown(frameLatencyUs(cand), 2, ' us');
     document.getElementById('cand-regs').textContent = cand.max_regs + ' regs';
     document.getElementById('cand-spills').textContent = cand.total_spill_bytes + ' B';
     document.getElementById('cand-spills').style.color = cand.total_spill_bytes > 0 ? 'var(--rose)' : 'var(--fg-0)';
@@ -3320,12 +3085,13 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     const reasonEl = document.getElementById('cand-verdict-reason');
     if (promoted) {
       reasonEl.style.color = 'var(--emerald)';
-      reasonEl.textContent = cand.iteration === 0
-        ? 'SEED: Initialized Champion with baseline_scalar_f32 (48.20 us, 0B spill, formal barriers verified)'
-        : 'PROMOTED: Improved holdout latency from ' + frameLatencyUs(priorBest).toFixed(2) + ' us -> ' + frameLatencyUs(cand).toFixed(2) + ' us (' + cand.holdout_speedup.toFixed(2) + 'x, 0B spill, formal barriers verified)';
-    } else {
+      reasonEl.textContent = 'PROMOTED: fastest measured candidate that passed every gate (' + fmtKnown(frameLatencyUs(cand), 2, ' us') + ', ' + (cand.measurement || '') + ')';
+    } else if (cand.reject_reason) {
       reasonEl.style.color = 'var(--rose)';
-      reasonEl.textContent = 'REJECTED: ' + (cand.reject_reason || 'Candidate failed qualification gate; retaining Champion #' + pad2(best.iteration));
+      reasonEl.textContent = 'REJECTED: ' + cand.reject_reason;
+    } else {
+      reasonEl.style.color = 'var(--fg-1)';
+      reasonEl.textContent = cand.measurement || 'unknown: no measurement record';
     }
 
     const diffBase = (promoted && cand.iteration > 0) ? priorBest : best;
@@ -3825,17 +3591,9 @@ const inspectorHTMLPage = `<!DOCTYPE html>
           '<td>' + c.limiting_resource + '</td>' +
         '</tr>'
       ).join('');
-      const wsCards = (d.warp_spec_profiles || []).map(w =>
-        '<div class="multiarch-card">' +
-          '<div style="display:flex;justify-content:space-between"><strong style="color:var(--accent)">' + w.label + '</strong><span class="badge badge-delta">' + w.speedup_vs_symmetric.toFixed(2) + 'x</span></div>' +
-          '<div>Split: ' + w.producer_dma_warps + ' DMA Producer Warp(s) (' + w.reg_budget_producer + 'R) + ' + w.consumer_math_warps + ' Math Consumer Warps (' + w.reg_budget_consumer + 'R)</div>' +
-          '<div>Named Barriers: ' + w.named_barriers_used + ' | Est Latency: <strong style="color:var(--emerald)">' + w.estimated_latency_us.toFixed(2) + ' us</strong></div>' +
-        '</div>'
-      ).join('');
       box.innerHTML =
         '<div><div style="margin-bottom:0.25rem;color:var(--fg-1);font-weight:700">SM Register &amp; Shared-Memory Occupancy Cliff Staircase:</div>' +
-        '<table class="sass-table"><thead><tr><th>Max Regs/Thread</th><th>Max SMEM/CTA</th><th>Active CTAs (Warps)</th><th>SM Occupancy</th><th>Limiter</th></tr></thead><tbody>' + cliffRows + '</tbody></table></div>' +
-        '<div style="display:flex;flex-direction:column;gap:0.35rem"><div style="color:var(--fg-1);font-weight:700">Producer / Consumer Warp-Specialization Schedules (setmaxnreg):</div>' + wsCards + '</div>';
+        '<table class="sass-table"><thead><tr><th>Max Regs/Thread</th><th>Max SMEM/CTA</th><th>Active CTAs (Warps)</th><th>SM Occupancy</th><th>Limiter</th></tr></thead><tbody>' + cliffRows + '</tbody></table></div>';
     } catch (_) {}
   }
   if (toggleOccmapBtn && occmapDrawer) {
@@ -3883,7 +3641,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
           if (sbStatus) {
             sbStatus.textContent = '#' + pad2(data.candidate.iteration) + ' ' +
               (data.candidate.promoted ? 'PROMOTED' : 'REJECTED') +
-              ' (' + data.candidate.holdout_speedup.toFixed(2) + 'x, ' + data.candidate.latency_us.toFixed(2) + 'us)';
+              ' (' + fmtKnown(data.candidate.holdout_speedup, 2, 'x') + ', ' + fmtKnown(data.candidate.latency_us, 2, 'us') + ')';
           }
           scrubToIndex(data.candidate.iteration, true);
         }

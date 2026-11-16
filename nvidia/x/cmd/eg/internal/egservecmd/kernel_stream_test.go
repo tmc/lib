@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -354,26 +355,22 @@ func TestSimpleKernelEvolutionCurrentBestVsCandidate(t *testing.T) {
 	if len(annotated.Iterations) != 24 {
 		t.Fatalf("len(Iterations) = %d, want 24 evolutionary candidates", len(annotated.Iterations))
 	}
-	var promotedCount, rejectedCount int
+	// No candidate has a measurement record, so none is promoted and none
+	// has a latency; the record's source check rejects #08, #14, #15, #20.
+	var rejected []int
 	for _, it := range annotated.Iterations {
 		if len(it.CUDALines) != 30 {
 			t.Fatalf("cand %d CUDALines = %d, want 30", it.Iteration, len(it.CUDALines))
 		}
-		if it.Promoted {
-			promotedCount++
-		} else {
-			rejectedCount++
-			if it.RejectReason == "" {
-				t.Fatalf("rejected candidate %d missing RejectReason", it.Iteration)
-			}
+		if it.Promoted || it.Measurement != MeasurementUnknown || it.LatencyUs != 0 || it.HoldoutSpeedup != 0 {
+			t.Fatalf("cand %d promoted=%v measurement=%q latency=%v speedup=%v, want unmeasured", it.Iteration, it.Promoted, it.Measurement, it.LatencyUs, it.HoldoutSpeedup)
+		}
+		if it.RejectReason != "" {
+			rejected = append(rejected, it.Iteration)
 		}
 	}
-	if promotedCount != 15 || rejectedCount != 9 {
-		t.Fatalf("promoted=%d rejected=%d, want 15 promoted and 9 rejected", promotedCount, rejectedCount)
-	}
-	last := annotated.Iterations[len(annotated.Iterations)-1]
-	if !last.Promoted || last.HoldoutSpeedup < 6.0 || last.LatencyUs >= annotated.Iterations[0].LatencyUs {
-		t.Fatalf("unexpected final promoted simple kernel: %+v", last)
+	if !slices.Equal(rejected, []int{8, 14, 15, 20}) {
+		t.Fatalf("rejected = %v, want [8 14 15 20]", rejected)
 	}
 
 	rootResp, err := ts.Client().Get(ts.URL + "/")

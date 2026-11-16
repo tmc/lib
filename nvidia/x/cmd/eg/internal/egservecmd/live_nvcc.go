@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
 	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	kernelstream "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
@@ -61,7 +61,7 @@ func VerifySimpleKernelCandidate(cudaLines []string) SimpleKernelVerification {
 			if strings.Contains(line, "s_red[0] = sq;") && !strings.Contains(line, "s_red[tid >> 5]") {
 				v.CrossWarpReduceOK = false
 				if v.ViolationReason == "" {
-					v.ViolationReason = "Holdout numerical gate: missing cross-warp reduction over warps 1..7 (only s_red[0] written)"
+					v.ViolationReason = "Source check: missing cross-warp reduction over warps 1..7 (only s_red[0] written)"
 				}
 			}
 			continue
@@ -78,7 +78,7 @@ func VerifySimpleKernelCandidate(cudaLines []string) SimpleKernelVerification {
 			if strings.Contains(codePart, "if (") || strings.Contains(codePart, "if(") {
 				v.UniformBarrierOK = false
 				if v.ViolationReason == "" {
-					v.ViolationReason = "Formal barrier verifier gate: non-uniform __syncthreads() inside thread-divergent branch"
+					v.ViolationReason = "Source check: non-uniform __syncthreads() inside thread-divergent branch"
 				}
 			} else {
 				sawStage1Sync = true
@@ -87,13 +87,13 @@ func VerifySimpleKernelCandidate(cudaLines []string) SimpleKernelVerification {
 		if strings.Contains(codePart, "s_norm") && !sawStage1Sync {
 			v.RAWBarrierOK = false
 			if v.ViolationReason == "" {
-				v.ViolationReason = "Formal barrier verifier gate: unsynchronized RAW hazard on s_norm[] between Stage s0 write and Stage s1 read"
+				v.ViolationReason = "Source check: unsynchronized RAW hazard on s_norm[] between Stage s0 write and Stage s1 read"
 			}
 		}
 		if strings.Contains(rawLine, "MISSING cp.async.wait_group") || strings.Contains(rawLine, "unawaited async") {
 			v.AsyncWaitGroupOK = false
 			if v.ViolationReason == "" {
-				v.ViolationReason = "Holdout canary gate: unawaited cp.async.cg reads stale buffer without cp.async.wait_group"
+				v.ViolationReason = "Source check: cp.async.cg result read without cp.async.wait_group"
 			}
 		}
 	}
@@ -358,12 +358,6 @@ func applyLiveCompilerOutputs(iters []KernelStreamIteration, ptxasOut, ptxText, 
 		}
 	}
 
-	sassMetrics, _ := qualify.ParseSASSDisassembly(sassText)
-	sassByName := make(map[string]qualify.StageSASSMetrics, len(sassMetrics))
-	for _, m := range sassMetrics {
-		sassByName[m.StageName] = m
-	}
-
 	sassInstsByName := parsePerFunctionSASSInsts(sassText)
 	ptxSnippetsByName := parsePerFunctionPTXSnippets(ptxText)
 
@@ -401,31 +395,10 @@ func applyLiveCompilerOutputs(iters []KernelStreamIteration, ptxasOut, ptxText, 
 			}
 		}
 
-		// 3. Apply real SASS metrics from qualify.ParseSASSDisassembly + nvdisasm -c.
-		if sm, ok := sassByName[entryName]; ok && sm.TotalInsts > 0 {
-			s0Insts := max(1, sm.TotalInsts*2/5)
-			s1Insts := max(1, sm.TotalInsts-s0Insts)
-			if len(it.Stages) >= 2 {
-				it.Stages[0].TotalInsts = s0Insts
-				it.Stages[1].TotalInsts = s1Insts
-				it.Stages[1].LocalMemInsts = sm.LocalMemInsts
-				if sm.WaitStallWeight > 0 {
-					it.Stages[0].WaitStallWeight = max(1, sm.WaitStallWeight*2/5)
-					it.Stages[1].WaitStallWeight = max(1, sm.WaitStallWeight-it.Stages[0].WaitStallWeight)
-				}
-			}
-		}
-
-		if insts := sassInstsByName[entryName]; len(insts) > 0 && len(it.Stages) >= 2 {
-			mid := max(1, len(insts)/2)
-			s0Slice := insts[:min(mid, 4)]
-			s1Slice := insts[mid:min(len(insts), mid+4)]
-			if len(s0Slice) > 0 {
-				it.Stages[0].SASSInsts = s0Slice
-			}
-			if len(s1Slice) > 0 {
-				it.Stages[1].SASSInsts = s1Slice
-			}
+		// 3. The listing is per kernel, not per stage: the stage split
+		// comes from line information, in EnrichTrajectoryWithLineInfo.
+		if insts := sassInstsByName[entryName]; len(insts) > 0 {
+			it.SASSInsts = withControls(insts, it.Arch)
 		}
 
 		// 4. Apply real PTX snippets from nvcc --ptx.
@@ -461,6 +434,7 @@ func applyLiveCompilerOutputs(iters []KernelStreamIteration, ptxasOut, ptxText, 
 func parsePerFunctionSASSInsts(sassText string) map[string][]AnnotatedSASSInst {
 	out := make(map[string][]AnnotatedSASSInst)
 	var curFunc string
+	var hiFor string // the function whose last instruction a following encoding word belongs to
 	for _, rawLine := range strings.Split(sassText, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
@@ -480,6 +454,14 @@ func parsePerFunctionSASSInsts(sassText string) map[string][]AnnotatedSASSInst {
 		if curFunc == "" {
 			continue
 		}
+		if hi, ok := sassHiWord(line); ok {
+			if insts := out[hiFor]; hiFor != "" && len(insts) > 0 {
+				insts[len(insts)-1].enc.Hi = hi
+			}
+			hiFor = ""
+			continue
+		}
+		hiFor = ""
 		m := liveSASSHexLineRe.FindStringSubmatch(line)
 		if m == nil {
 			continue
@@ -497,25 +479,13 @@ func parsePerFunctionSASSInsts(sassText string) map[string][]AnnotatedSASSInst {
 		if mnemonic == "NOP" {
 			continue
 		}
-		stall := 2
-		waitMask := "--:-:-"
-		if strings.Contains(mnemonic, "LDG") || strings.Contains(mnemonic, "LDS") {
-			stall = 4
-			waitMask = "--:-:1"
-		} else if strings.Contains(mnemonic, "SHFL") || strings.Contains(mnemonic, "MUFU") {
-			stall = 3
-			waitMask = "01:-:-"
-		}
 		out[curFunc] = append(out[curFunc], AnnotatedSASSInst{
-			PC:               pc,
-			Mnemonic:         mnemonic,
-			Operands:         operands,
-			ControlStall:     stall,
-			WaitMask:         waitMask,
-			ScoreboardWeight: stall * 2,
-			BankConflictRisk: strings.Contains(mnemonic, "LDS"),
-			SourceLine:       6,
+			PC:       pc,
+			Mnemonic: mnemonic,
+			Operands: operands,
+			enc:      cudasass.Encoding{Lo: parseEncodingWord(m[4])},
 		})
+		hiFor = curFunc
 	}
 	return out
 }

@@ -22,8 +22,7 @@ type ExportedBundleArtifact struct {
 	Iteration            int                      `json:"iteration"`
 	Phase                string                   `json:"phase"`
 	Promoted             bool                     `json:"promoted"`
-	HoldoutSpeedup       float64                  `json:"holdout_speedup"`
-	LatencyUs            float64                  `json:"latency_us"`
+	Measurement          string                   `json:"measurement"`
 	MaxRegs              int                      `json:"max_regs"`
 	TotalSpillBytes      int                      `json:"total_spill_bytes"`
 	Verification         SimpleKernelVerification `json:"verification"`
@@ -92,8 +91,7 @@ func RenderStandaloneCUReproducer(it KernelStreamIteration, arch string, provena
 	fmt.Fprintf(&b, "//   Promoted:          %t\n", it.Promoted)
 	fmt.Fprintf(&b, "//   MaxRegs:           %d\n", it.MaxRegs)
 	fmt.Fprintf(&b, "//   TotalSpillBytes:   %d\n", it.TotalSpillBytes)
-	fmt.Fprintf(&b, "//   HoldoutSpeedup:    %.2fx\n", it.HoldoutSpeedup)
-	fmt.Fprintf(&b, "//   LatencyUs:         %.2f us\n", it.LatencyUs)
+	fmt.Fprintf(&b, "//   Measurement:       %s\n", it.Measurement)
 	for _, st := range it.Stages {
 		fmt.Fprintf(&b, "//   Stage s%d (%s): regs=%d shared=%dB spills=%dB wait_weight=%d l2=%s\n",
 			st.StageIndex, st.StageName, st.RegistersPerThread, st.SharedBytes,
@@ -269,8 +267,7 @@ func BuildExportedEGBundle(it KernelStreamIteration, arch string, provenance str
 		Iteration:            it.Iteration,
 		Phase:                it.Phase,
 		Promoted:             it.Promoted,
-		HoldoutSpeedup:       it.HoldoutSpeedup,
-		LatencyUs:            it.LatencyUs,
+		Measurement:          it.Measurement,
 		MaxRegs:              it.MaxRegs,
 		TotalSpillBytes:      it.TotalSpillBytes,
 		Verification:         ver,
@@ -283,7 +280,8 @@ func BuildExportedEGBundle(it KernelStreamIteration, arch string, provenance str
 }
 
 // handleKernelsExport serves GET /v1/kernels/export with query parameters:
-//   - iter: candidate iteration index (default: latest promoted Champion in simple trajectory)
+//   - iter: candidate iteration index (default: the latest promoted
+//     candidate, or the last one when none is promoted)
 //   - format: "cu"|"cuda" for standalone .cu reproducer, or "egbundle"|"json" (default)
 func (s *EGServer) handleKernelsExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -297,7 +295,7 @@ func (s *EGServer) handleKernelsExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Default to the latest promoted Champion in the trajectory.
+	// Default to the latest promoted candidate, or the last one.
 	selectedIdx := len(iters) - 1
 	for i := len(iters) - 1; i >= 0; i-- {
 		if iters[i].Promoted {
