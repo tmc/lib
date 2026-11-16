@@ -108,6 +108,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag/mioprobe](obs/diag/mioprobe/) | Package mioprobe measures whether reading a special register costs more when many warps on one SM read special registers at once. |
 | [obs/diag/obsevidence](obs/diag/obsevidence/) | Package obsevidence holds portable measurement evidence records and claim verdicts re-exported by x/obs/diag and x/obs/diag/obsmodel. |
 | [obs/diag/obsmodel](obs/diag/obsmodel/) | Package obsmodel provides hardware-neutral GPU roofline ceiling models and kernel execution census analysis. |
+| [obs/diag/peerprobe](obs/diag/peerprobe/) | Package peerprobe times the hop latency between two GPUs through peer-mapped memory. |
 | [obs/diag/prefetchprobe](obs/diag/prefetchprobe/) | Package prefetchprobe measures L2 and global memory prefetch latency and SM rank behavior. |
 | [obs/diag/sfuprobe](obs/diag/sfuprobe/) | Package sfuprobe measures the throughput of the special function unit (MUFU) against FFMA on one GPU, in operations per SM per clock. |
 | [obs/diag/smtopology](obs/diag/smtopology/) | Package smtopology probes streaming multiprocessor cluster and cache topology on NVIDIA GPUs. |
