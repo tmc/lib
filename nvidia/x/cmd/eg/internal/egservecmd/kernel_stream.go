@@ -2697,7 +2697,6 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       <button id="toggle-quant-btn" title="Explore FP32 -> BF16 -> INT8 -> FP8 -> NVFP4 -> 2:4 Sparse NVFP4 Accuracy vs Latency Pareto frontier">Quant Pareto</button>
       <button id="toggle-calibrate-btn" title="Run closed-loop counter-feedback E-Graph cost model ridge regression calibration">Calibrate Cost</button>
       <button id="toggle-occmap-btn" title="Inspect SM Register/Shared-Mem occupancy cliff staircase &amp; producer/consumer warp specialization">Occupancy Map</button>
-      <button id="toggle-dist-btn" title="Inspect Multi-GPU / NVL72 NVLS multimem.ld_reduce AllReduce + GEMV epilogue fusion">NVL72 Multimem</button>
       <button id="toggle-multiarch-btn" title="Compare recorded nvcc PTX and SASS for sm_90a, sm_100a, sm_121a and sm_130a">Multi-Arch Matrix</button>
       <button id="toggle-sandbox-btn" title="Open interactive CUDA live-edit &amp; E-Graph rewrite sandbox">Rewrite Sandbox</button>
       <label>Kernel:
@@ -2776,13 +2775,6 @@ const inspectorHTMLPage = `<!DOCTYPE html>
         <div class="ribbon-body" id="bank-liveness-text">Simulating 32-lane warp bank access...</div>
         <div class="bank-strip" id="bank-heatmap-strip"></div>
       </div>
-      <div class="ribbon-card" id="token-flight-bar">
-        <div class="ribbon-head">
-          <span>SPECULATIVE TOKEN STREAM &amp; HOT-SWAP</span>
-          <span id="token-flight-badge" class="badge badge-l2">Epoch #1 | M=1 | 31.8 tok/s</span>
-        </div>
-        <div class="ribbon-body" id="token-flight-text">Streaming token telemetry across M in {1, 2, 4, 8}...</div>
-      </div>
     </div>
   </section>
 
@@ -2824,14 +2816,6 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       <span id="occmap-status-text" style="color:var(--fg-1)">Loading SM resource phase space...</span>
     </div>
     <div id="occmap-content-box" style="display:grid;grid-template-columns:1fr 1.1fr;gap:0.65rem"></div>
-  </section>
-
-  <section class="sandbox-drawer" id="dist-drawer">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem">
-      <strong style="color:var(--accent)">MULTI-GPU / NVL72 NVLS MULTIMEM ALLREDUCE + GEMV EPILOGUE FUSION &amp; DISAGGREGATED P/D (GET /v1/kernels/distributed-fusion)</strong>
-      <span id="dist-status-text" style="color:var(--fg-1)">Loading NVSwitch NVLS multimem.ld_reduce + Grace C2C KV prefetch tiers...</span>
-    </div>
-    <div id="dist-cards-grid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:0.5rem"></div>
   </section>
 
   <section class="sandbox-drawer" id="sandbox-drawer">
@@ -2900,7 +2884,6 @@ const inspectorHTMLPage = `<!DOCTYPE html>
   let catalogFrames = [];
   let egraphDerivations = [];
   let egraphReportMeta = null;
-  let tokenFlightSteps = [];
   let rooflinePoints = [];
   let rooflineHardware = null;
   let bankLivenessReports = [];
@@ -3353,21 +3336,8 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       ecBadge.className = 'badge ' + (egDer.pruned ? 'badge-spill' : 'badge-proof');
       document.getElementById('egraph-rule-text').textContent =
         '[' + egDer.rule_name + '] ' + egDer.pattern_lhs + ' => ' + egDer.pattern_rhs +
-        ' | Calibrated: ' + egDer.pre_calibration_cost_us.toFixed(2) + 'us -> ' + egDer.post_calibration_cost_us.toFixed(2) + 'us';
-    }
-
-    // Update Live Speculative Token Stream & CUgraphExec Hot-Swap Ribbon
-    const tfStep = tokenFlightSteps[idx] || tokenFlightSteps[tokenFlightSteps.length - 1];
-    if (tfStep) {
-      const tfBadge = document.getElementById('token-flight-badge');
-      tfBadge.textContent = 'Epoch #' + tfStep.graph_exec_epoch +
-        (tfStep.hot_swapped ? ' [HOT-SWAP]' : '') +
-        ' | M=' + tfStep.active_bucket_m +
-        ' | ' + tfStep.instant_tokens_per_sec.toFixed(1) + ' tok/s (' + tfStep.step_tpot_ms.toFixed(2) + 'ms/tok)';
-      tfBadge.className = 'badge ' + (tfStep.hot_swapped ? 'badge-delta' : 'badge-l2');
-      document.getElementById('token-flight-text').textContent =
-        'Accept ' + (tfStep.acceptance_rate * 100).toFixed(0) + '% (' + tfStep.draft_accepted + '/' + tfStep.draft_proposed + ' draft) | Stream: ' +
-        tfStep.cumulative_text;
+        ' | cost: ' + (egraphReportMeta ? egraphReportMeta.measurement : 'unknown') +
+        (egDer.prune_reason ? ' | ' + egDer.prune_reason : '');
     }
 
     // Update Roofline & Speed-of-Light (SOL %) Ribbon
@@ -3418,8 +3388,6 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     if (sbDrawer && sbDrawer.classList.contains('open')) loadScoreboardDAG(idx);
     const qtDrawer = document.getElementById('quant-drawer');
     if (qtDrawer && qtDrawer.classList.contains('open')) loadQuantPareto(idx);
-    const dsDrawer = document.getElementById('dist-drawer');
-    if (dsDrawer && dsDrawer.classList.contains('open')) loadDistributedFusion(idx);
   }
 
   function setPlayState(paused, modeLabel) {
@@ -3493,10 +3461,9 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     maxSeenIndex = 0;
     inspectedIndex = 0;
     try {
-      const [annResp, egResp, tfResp, rwResp, rfResp, blResp] = await Promise.all([
+      const [annResp, egResp, rwResp, rfResp, blResp] = await Promise.all([
         fetch('/v1/kernels/annotated?mode=' + modeSelect.value + '&bucket=' + bucketSelect.value + '&iter=0'),
         fetch('/v1/egraph/trace'),
-        fetch('/v1/flight/tokens'),
         fetch('/v1/kernels/rewrites'),
         fetch('/v1/kernels/roofline'),
         fetch('/v1/kernels/bank-liveness'),
@@ -3515,10 +3482,6 @@ const inspectorHTMLPage = `<!DOCTYPE html>
         const egData = await egResp.json();
         egraphReportMeta = egData;
         egraphDerivations = egData.derivations || [];
-      }
-      if (tfResp.ok) {
-        const tfData = await tfResp.json();
-        tokenFlightSteps = tfData.steps || [];
       }
       if (rfResp.ok) {
         const rfData = await rfResp.json();
@@ -3866,41 +3829,6 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     toggleOccmapBtn.addEventListener('click', () => {
       occmapDrawer.classList.toggle('open');
       if (occmapDrawer.classList.contains('open')) loadOccupancyMap();
-    });
-  }
-
-  // 5. Multi-GPU / NVL72 Multimem AllReduce + GEMV Epilogue Fusion Drawer
-  const toggleDistBtn = document.getElementById('toggle-dist-btn');
-  const distDrawer = document.getElementById('dist-drawer');
-  async function loadDistributedFusion(iterIdx) {
-    const grid = document.getElementById('dist-cards-grid');
-    const stText = document.getElementById('dist-status-text');
-    if (!grid) return;
-    try {
-      const resp = await fetch('/v1/kernels/distributed-fusion?iter=' + iterIdx);
-      const d = await resp.json();
-      if (stText) {
-        stText.textContent = 'Source #' + pad2(d.source_iteration) + ' | Disaggregated P/D TTFT=' + d.disagg_pd_prefill_ttft_ms.toFixed(1) +
-          'ms, TPOT=' + d.disagg_pd_decode_tpot_ms.toFixed(2) + 'ms | SLA Attained: ' + (d.sla_attained ? 'YES' : 'NO');
-      }
-      grid.innerHTML = (d.tiers || []).map(t =>
-        '<div class="multiarch-card">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center">' +
-            '<strong style="color:var(--accent)">TP=' + t.tensor_parallel_degree + ' (' + t.topology_label + ')</strong>' +
-            '<span class="badge badge-delta">' + t.fusion_speedup.toFixed(2) + 'x</span>' +
-          '</div>' +
-          '<div>Fabric: <strong>' + (t.interconnect_bw_gbps ? t.interconnect_bw_gbps.toFixed(0) + ' GB/s' : 'none') + '</strong> | Overlap: <strong>' + t.comm_overlap_pct.toFixed(1) + '%</strong></div>' +
-          '<div>Unfused (GEMV+NCCL): <span style="color:var(--rose)">' + t.unfused_total_us.toFixed(2) + ' us</span> (' + t.unfused_gemv_us.toFixed(2) + '+' + t.unfused_nccl_allreduce_us.toFixed(2) + 'us)</div>' +
-          '<div>Fused NVLS Multimem: <strong style="color:var(--emerald)">' + t.fused_multimem_total_us.toFixed(2) + ' us</strong> | C2C KV: ' + t.grace_c2c_kv_prefetch_us.toFixed(2) + ' us</div>' +
-          '<pre class="ptx-inline" style="max-height:76px;overflow:auto">' + (t.ptx_multimem_snippet || '') + '</pre>' +
-        '</div>'
-      ).join('');
-    } catch (_) {}
-  }
-  if (toggleDistBtn && distDrawer) {
-    toggleDistBtn.addEventListener('click', () => {
-      distDrawer.classList.toggle('open');
-      if (distDrawer.classList.contains('open')) loadDistributedFusion(inspectedIndex);
     });
   }
 
