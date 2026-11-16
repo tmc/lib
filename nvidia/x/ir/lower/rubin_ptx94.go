@@ -194,12 +194,16 @@ func validRubinPTX94Target(t string) bool {
 // and block-scaled UE5M3 activation quantizer/dequantizer using
 // cvt.rn.satfinite.scaled::n1::ue8m0.ue5m3x2.f32,
 // cvt.rn.satfinite.scaled::n2::ue8m0.bf16x2.ue5m3x2, and .pzo.
+//
+// The PTX is ptxas-accepted, semantics unmeasured: ptxas 13.4 assembles it
+// for sm_107f (TestRubinPTX94Assembles), but no Rubin device has run it, so
+// the Go encoders here are the only check on its numbers.
 type RubinUE5M3ScaledQuant struct {
 	Name   string
 	Rows   int
 	Cols   int // multiple of 32
 	Eps    float32
-	UsePZO bool
+	UsePZO bool   // rewrite -0 to +0 before quantizing (the .pzo rule, in C)
 	Target string // "sm_107f"
 }
 
@@ -357,6 +361,9 @@ func (k RubinUE5M3ScaledQuant) Reference(x, w []float32) (quant []uint8, scales 
 // RubinPackedF32x2ResidualRMSNorm configures a Rubin (sm_107f) PTX ISA 9.4
 // kernel that fuses 2-wide r = x + residual and y = (r * rsqrt(mean(r^2) + eps)) * weight
 // using packed 64-bit add.rn.f32x2 and fma.rn.f32x2 instructions.
+//
+// The PTX is ptxas-accepted, semantics unmeasured: ptxas 13.4 assembles it
+// for sm_107f (TestRubinPTX94Assembles), but no Rubin device has run it.
 type RubinPackedF32x2ResidualRMSNorm struct {
 	Name   string
 	Rows   int

@@ -238,9 +238,7 @@ func (k CUDALowerRubinUE5M3Opts) CUDA() (string, error) {
             float y1 = s_norm[base + 2 * lane + 1];
 `)
 	if k.UsePZO {
-		b.WriteString(`            const uint8_t pzo_probe = eg_rubin_cvt_pzo_e2m1x2_f32(y1, y0);
-            (void)pzo_probe;
-            if (y0 == 0.0f) y0 = 0.0f;
+		b.WriteString(`            if (y0 == 0.0f) y0 = 0.0f;
             if (y1 == 0.0f) y1 = 0.0f;
 `)
 	}
