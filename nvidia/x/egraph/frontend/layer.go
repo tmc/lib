@@ -6,6 +6,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
+	"github.com/tmc/lib/nvidia/x/rope"
 )
 
 // A Layer is one decoder layer lowered from [modelfacts] records. It is a
@@ -573,34 +574,30 @@ func RoPETables(f *modelfacts.Layer, heads int, positions []int) (cos, sin cudal
 }
 
 // InverseFrequencies returns the RotaryDim/2 inverse frequencies of r,
-// θ^(-2i/RotaryDim), rescaled as r.Scaling says.
+// θ^(-2i/RotaryDim), rescaled as r.Scaling says. Llama3 frequencies are
+// the float32 values transformers computes (see package rope); they need a
+// positive even RotaryDim, as [modelfacts.Model.Validate] requires.
 func InverseFrequencies(r modelfacts.RoPE) []float64 {
+	s := r.Scaling
+	if s != nil && s.Type == modelfacts.ScalingLlama3 {
+		f32, err := rope.InvFreq(r.Theta, r.RotaryDim)
+		if err != nil {
+			panic(err)
+		}
+		rope.Smooth{Factor: s.Factor, LowFreqFactor: s.LowFreqFactor, HighFreqFactor: s.HighFreqFactor, OriginalMaxPositionEmbeddings: s.OriginalMaxPos}.Scale(f32)
+		inv := make([]float64, len(f32))
+		for i, f := range f32 {
+			inv[i] = float64(f)
+		}
+		return inv
+	}
 	inv := make([]float64, r.RotaryDim/2)
 	for i := range inv {
 		inv[i] = 1 / math.Pow(r.Theta, float64(2*i)/float64(r.RotaryDim))
 	}
-	s := r.Scaling
-	if s == nil {
-		return inv
-	}
-	switch s.Type {
-	case modelfacts.ScalingLinear:
+	if s != nil && s.Type == modelfacts.ScalingLinear {
 		for i := range inv {
 			inv[i] /= s.Factor
-		}
-	case modelfacts.ScalingLlama3:
-		orig := float64(s.OriginalMaxPos)
-		lowWave, highWave := orig/s.LowFreqFactor, orig/s.HighFreqFactor
-		for i, f := range inv {
-			wave := 2 * math.Pi / f
-			switch {
-			case wave < highWave:
-			case wave > lowWave:
-				inv[i] = f / s.Factor
-			default:
-				smooth := (orig/wave - s.LowFreqFactor) / (s.HighFreqFactor - s.LowFreqFactor)
-				inv[i] = (1-smooth)*f/s.Factor + smooth*f
-			}
 		}
 	}
 	return inv
