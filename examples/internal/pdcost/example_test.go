@@ -204,3 +204,38 @@ func ExampleFitTransfer() {
 	fmt.Printf("latency=%.2f ms predicted=%.2f ms extrapolated=%v err=%v\n", t.LatencyMS, ms, extrapolated, err)
 	// Output: latency=0.05 ms predicted=0.45 ms extrapolated=true err=<nil>
 }
+
+func ExampleCausalPairs() {
+	// 100 new tokens after 400 prefix-cache hits.
+	fmt.Println(pdcost.CausalPairs(100, 400))
+	// Output: 45050
+}
+
+func ExampleExpertFraction() {
+	moe := &pdcost.MoE{Experts: 64, TopK: 8}
+	fmt.Printf("%.3f %.3f\n", pdcost.ExpertFraction(1, moe), pdcost.ExpertFraction(8, moe))
+	fmt.Println(pdcost.ExpertFraction(8, nil))
+	// Output:
+	// 0.125 0.656
+	// 1
+}
+
+func ExampleFitDecode() {
+	// Decode steps of a dense model costing 5 ms + 0.5 ms per request.
+	var steps []pdcost.DecodeStep
+	var now int64
+	for i := range 800 {
+		b := 1 + i/40%8 // windows of 8 steps must see different batches
+		ms := 5 + 0.5*float64(b)
+		steps = append(steps, pdcost.DecodeStep{ID: uint64(i + 1), Start: now, End: now + int64(ms*1e6), MS: ms, Batch: b, Tokens: 1})
+		now += int64(ms * 1e6)
+	}
+	m, err := pdcost.FitDecode(steps, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	service, _ := m.ServiceMS(4, 100)
+	fmt.Printf("%v %.3f %.3f\n", m.Fit.Schema, m.StepMS(4, false), service)
+	// Output: [steps requests] 7.000 700.000
+}
