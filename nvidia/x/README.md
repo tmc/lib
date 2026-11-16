@@ -109,6 +109,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag/obsevidence](obs/diag/obsevidence/) | Package obsevidence holds portable measurement evidence records and claim verdicts re-exported by x/obs/diag and x/obs/diag/obsmodel. |
 | [obs/diag/obsmodel](obs/diag/obsmodel/) | Package obsmodel provides hardware-neutral GPU roofline ceiling models and kernel execution census analysis. |
 | [obs/diag/prefetchprobe](obs/diag/prefetchprobe/) | Package prefetchprobe measures L2 and global memory prefetch latency and SM rank behavior. |
+| [obs/diag/sfuprobe](obs/diag/sfuprobe/) | Package sfuprobe measures the throughput of the special function unit (MUFU) against FFMA on one GPU, in operations per SM per clock. |
 | [obs/diag/smtopology](obs/diag/smtopology/) | Package smtopology probes streaming multiprocessor cluster and cache topology on NVIDIA GPUs. |
 | [obs/diag/streamread](obs/diag/streamread/) | Package streamread measures sustained device global-memory read bandwidth across configurable streaming access patterns. |
 | [obs/diag/syncprobe](obs/diag/syncprobe/) | Package syncprobe measures device, stream, and event synchronization latency. |
