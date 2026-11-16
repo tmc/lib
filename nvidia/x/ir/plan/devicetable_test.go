@@ -18,6 +18,7 @@ func TestTargetMemoryGBps(t *testing.T) {
 		{"sm_100f", 8000},
 		{"sm_120a", 1792},
 		{"sm_121a", 273},
+		{"sm_107a", 19200}, // Rubin, the Vera Rubin NVL72 product page
 	}
 	for _, tt := range tests {
 		spec, err := LookupArchTarget(tt.target)
@@ -29,10 +30,9 @@ func TestTargetMemoryGBps(t *testing.T) {
 			t.Errorf("targetMemoryGBps(%s) = %v, %v, want %v", tt.target, got, err, tt.want)
 		}
 	}
-	// Rubin has no listed bandwidth to divide by, sm_90a's H100 and H200
-	// differ, so it names no product's, and so do sm_103a's GB300 and
-	// GB300 Max-Q, whose rate is only reported.
-	for _, target := range []string{"sm_107a", "sm_90a", "sm_103a"} {
+	// sm_90a's H100 and H200 differ, so it names no product's, and so do
+	// sm_103a's GB300 and GB300 Max-Q, whose rate is only reported.
+	for _, target := range []string{"sm_90a", "sm_103a"} {
 		spec, err := LookupArchTarget(target)
 		if err != nil {
 			t.Fatal(err)

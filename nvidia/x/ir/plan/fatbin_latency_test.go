@@ -37,7 +37,7 @@ func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
 		{target: "sm_121a", gbps: 273, tflops: 88.46},
 		{target: "sm_100a", unknown: "no measured ceiling"},
 		{target: "sm_103a", unknown: "differ in bandwidth"}, // GB300 and GB300 Max-Q
-		{target: "sm_107a", unknown: "none listed for sm_107a Rubin"},
+		{target: "sm_107a", unknown: "no measured ceiling"}, // a listed bandwidth, no tensor peak
 		{target: "sm_120a", unknown: "no measured ceiling"},
 	}
 	bundle, err := BuildMultiArchBundle("layer", cfg, []string{"sm_90a", "sm_121a", "sm_100a", "sm_103a", "sm_107a", "sm_120a"})
