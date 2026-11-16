@@ -137,7 +137,7 @@ func operandWidth(opcode string) int {
 	switch base := BaseOpcode(opcode); base {
 	case "HMMA", "IMMA", "QMMA", "OMMA":
 		return 4
-	case "DFMA", "DADD", "DMUL":
+	case "DFMA", "DADD", "DMUL", "FFMA2", "FMUL2", "FADD2":
 		return 2
 	}
 	return 1

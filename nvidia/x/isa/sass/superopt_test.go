@@ -88,18 +88,25 @@ func TestVerifyHazardSafety(t *testing.T) {
 		ok    bool
 	}{
 		{"ffma2 chain at latency", []string{
-			"FFMA2 R4, R1, R2, R3 | s=4",
-			"FFMA2 R5, R4, R6, R7 | s=4",
+			"FFMA2 R4, R10, R12, R14 | s=4",
+			"FFMA2 R6, R4, R16, R18 | s=4",
 		}, 0, true},
 		// The spec's mutant: stall 1 is below the 4-cycle latency.
 		{"ffma2 chain under latency", []string{
-			"FFMA2 R4, R1, R2, R3 | s=1",
-			"FFMA2 R5, R4, R6, R7 | s=4",
+			"FFMA2 R4, R10, R12, R14 | s=1",
+			"FFMA2 R6, R4, R16, R18 | s=4",
+		}, sass.RAW, false},
+		// FFMA2 writes a register pair; on sm_100a ptxas 13.4 emits
+		// FFMA2 R4, R4.F32x2.HI_LO, ... for __ffma2_rn. A read of the
+		// high half is a read of the result.
+		{"ffma2 high half under latency", []string{
+			"FFMA2 R4, R10, R12, R14 | s=1",
+			"FFMA R20, R5, R1, R1 | s=4",
 		}, sass.RAW, false},
 		{"latency spread over independent work", []string{
-			"FFMA2 R4, R1, R2, R3 | s=2",
-			"FFMA2 R9, R1, R2, R3 | s=2",
-			"FFMA2 R5, R4, R6, R7 | s=4",
+			"FFMA2 R4, R10, R12, R14 | s=2",
+			"FFMA2 R8, R10, R12, R14 | s=2",
+			"FFMA2 R6, R4, R16, R18 | s=4",
 		}, 0, true},
 		{"lds.128 waited", []string{
 			"LDS.128 R8, [R2] | s=1 wr=0",
@@ -182,10 +189,10 @@ func TestOptimizeBasicBlockControlPaddedEpilogue(t *testing.T) {
 	// last result is live out, so the block must still end 4 cycles after
 	// it issues.
 	in := bundles(t,
-		"FFMA2 R4, R1, R2, R3 | s=11",
-		"FFMA2 R6, R1, R2, R3 | s=11",
-		"FFMA2 R8, R4, R6, R3 | s=11",
-		"FFMA2 R10, R8, R2, R3 | s=11",
+		"FFMA2 R4, R30, R32, R34 | s=11",
+		"FFMA2 R6, R30, R32, R34 | s=11",
+		"FFMA2 R8, R4, R6, R34 | s=11",
+		"FFMA2 R10, R8, R32, R34 | s=11",
 	)
 	out, st, err := sass.OptimizeBasicBlockControl(in, testLatencies)
 	if err != nil {
@@ -230,8 +237,8 @@ func TestOptimizeBasicBlockControlLiveIn(t *testing.T) {
 
 func TestOptimizeBasicBlockControlRefusesUnsafeInput(t *testing.T) {
 	in := bundles(t,
-		"FFMA2 R4, R1, R2, R3 | s=1",
-		"FFMA2 R5, R4, R6, R7 | s=4",
+		"FFMA2 R4, R10, R12, R14 | s=1",
+		"FFMA2 R6, R4, R16, R18 | s=4",
 	)
 	if _, _, err := sass.OptimizeBasicBlockControl(in, testLatencies); err == nil {
 		t.Fatal("OptimizeBasicBlockControl accepted a block that fails VerifyHazardSafety")
