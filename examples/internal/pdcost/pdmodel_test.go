@@ -66,7 +66,8 @@ func TestFitStepsRefusesRankDeficient(t *testing.T) {
 }
 
 // plantedPrefill returns n prefill steps with mixed prompt lengths and
-// cache hits, timed exactly by the planted model c with pairs computing A.
+// cache hits, timed by the planted model c with pairs computing A. A
+// fourth coefficient prices tokens restored from host memory.
 func plantedPrefill(n int, c []float64, noise float64, pairs func(u, ctx int) float64) []PrefillStep {
 	r := rand.New(rand.NewPCG(1, 2))
 	var steps []PrefillStep
@@ -76,8 +77,13 @@ func plantedPrefill(n int, c []float64, noise float64, pairs func(u, ctx int) fl
 		ms := c[0]
 		for range 1 + r.IntN(4) {
 			u, ctx := 16+r.IntN(1024), r.IntN(3)*r.IntN(1500)
-			s.Parts = append(s.Parts, PrefillPart{Uncached: u, Context: ctx, Cached: ctx})
+			p := PrefillPart{Uncached: u, Context: ctx, Cached: ctx}
 			ms += c[1]*float64(u) + c[2]*pairs(u, ctx)
+			if len(c) == 4 {
+				p.Restored = r.IntN(ctx + 1)
+				ms += c[3] * float64(p.Restored)
+			}
+			s.Parts = append(s.Parts, p)
 		}
 		s.MS = ms * (1 + noise*(2*r.Float64()-1))
 		s.End = now + int64(s.MS*1e6)
@@ -88,18 +94,31 @@ func plantedPrefill(n int, c []float64, noise float64, pairs func(u, ctx int) fl
 }
 
 func TestFitPrefillRecoversPlanted(t *testing.T) {
-	c := []float64{2, 0.01, 2e-6}
-	m, err := FitPrefill(plantedPrefill(80, c, 0, truePairs), 1, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range c {
-		if !near(m.Fit.Coefficients[i], c[i], 1e-6) || !near(m.Fit.HoldoutCoefficients[i], c[i], 1e-6) {
-			t.Errorf("coefficient %s = %g (holdout %g), want %g", m.Fit.Schema[i], m.Fit.Coefficients[i], m.Fit.HoldoutCoefficients[i], c[i])
+	for _, c := range [][]float64{{2, 0.01, 2e-6}, {2, 0.01, 2e-6, 0.003}} {
+		restore := len(c) == 4
+		steps := plantedPrefill(80, c, 0, truePairs)
+		m, err := FitPrefill(steps, 1, restore)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if m.Fit.Errors.MeanRelative > 1e-9 {
-		t.Errorf("held-out mean relative error %g, want 0", m.Fit.Errors.MeanRelative)
+		for i := range c {
+			if !near(m.Fit.Coefficients[i], c[i], 1e-6) || !near(m.Fit.HoldoutCoefficients[i], c[i], 1e-6) {
+				t.Errorf("restore %v: coefficient %s = %g (holdout %g), want %g", restore, m.Fit.Schema[i], m.Fit.Coefficients[i], m.Fit.HoldoutCoefficients[i], c[i])
+			}
+		}
+		if m.Fit.Errors.MeanRelative > 1e-9 {
+			t.Errorf("restore %v: held-out mean relative error %g, want 0", restore, m.Fit.Errors.MeanRelative)
+		}
+		// The running averages are warm-up (training) statistics only.
+		var train int
+		for _, s := range steps {
+			if s.End <= m.Split {
+				train++
+			}
+		}
+		if m.Averages.Steps != train || train == len(steps) {
+			t.Errorf("restore %v: averages over %d steps, want the %d of %d before the split", restore, m.Averages.Steps, train, len(steps))
+		}
 	}
 }
 
