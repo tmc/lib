@@ -1,4 +1,4 @@
-// Package agenttrace reads and scores agent workload traces in
+// Package agenttrace reads, replays and scores agent workload traces in
 // the replay format of the Evolving Infra benchmarks (the Trie client's
 // schema-v2 traces and schema-v3 tasks, one JSON object per line).
 //
@@ -10,13 +10,22 @@
 // the keyed splitmix64 mix of the Trie client, so equal block ids give
 // equal tokens and the server sees exactly the trace's prefix sharing.
 //
+// [Replay] sends tasks through a [Sender] with the client's semantics: a
+// fixed number of concurrent task slots refilled in trace order, a fresh
+// replay cycle (and so fresh block content) for each re-admission of a
+// task, dependency edges between events, waits clipped and scaled, and the
+// stationary warm start, which begins each slot's first task at a uniform
+// cut through its recorded span. A [LifecycleWriter] records one event per
+// request step in the client's lifecycle schema.
+//
 // [ScoreDir] and [ScoreLogs] score a run's lifecycle events by the rules of
 // the reference score.py: only requests admitted inside the window that
 // are not warm-start requests count, and the prefix hit is token-weighted.
 //
 // [Ceiling] computes the prompt-token fraction an engine with one infinite,
 // never-evicting cache could serve (h*), per agent and in total, in the
-// recorded order. [LostReuse] is 1 - h/h* for a measured hit rate h.
+// recorded order; [Replay] computes it at send time over the requests it
+// sent. [LostReuse] is 1 - h/h* for a measured hit rate h.
 //
 // [Generate] writes synthetic tasks in the same format for three shapes:
 // decode-heavy, dynamic (sub-agents and compaction) and prefill-heavy.
