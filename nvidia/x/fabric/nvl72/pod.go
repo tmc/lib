@@ -77,6 +77,7 @@ type PodSpec struct {
 	Tier4ScaleOutGbps float64
 	Tier4ScaleOutGBps float64
 	TensorTFLOPS      float64
+	FP4DensePFLOPS    float64 // per-GPU dense FP4 peak
 }
 
 // LookupPodSpec returns the 4-tier hardware specification for gen ("GB200",
@@ -134,6 +135,7 @@ func LookupPodSpec(gen string) (PodSpec, error) {
 			Tier4ScaleOutGbps: VeraRubinScaleOutGbps,
 			Tier4ScaleOutGBps: VeraRubinScaleOutGBps,
 			TensorTFLOPS:      VeraRubinTensorTFLOPS,
+			FP4DensePFLOPS:    VeraRubinFP4DensePFLOPS,
 		}, nil
 	default:
 		return PodSpec{}, fmt.Errorf("nvl72: unsupported pod generation %q (want %q, %q or %q)", gen, GenGB200, GenGB300, GenVeraRubinNVL72)

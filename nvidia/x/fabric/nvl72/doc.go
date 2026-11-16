@@ -43,7 +43,9 @@
 //     system-scope release/acquire ordering and optional C2C staging.
 //
 //   - [PlanPDDisaggregation] selects optimal prefill/decode rack and GPU splits
-//     under TTFT and TPOT SLAs across GB200 and GB300 pods.
+//     under TTFT and TPOT SLAs across GB200 and GB300 pods with this
+//     package's uncited model factors; [PlanPDDisaggregationRates] takes
+//     them from the caller, as a Vera Rubin NVL72 needs.
 //
 //   - [ComputeRoutingPlan] routes MoE tokens (DeepSeek-V3 sigmoid with
 //     selection-only bias, softmax, or Sinkhorn-Knopp), packs TMA .gather4

@@ -317,3 +317,59 @@ func ExamplePlanPDDisaggregation() {
 	// Output:
 	// gb300 288 640 connectx8-800g-rdma true true
 }
+
+// TestPlanPDDisaggregationVeraRubin checks that a Vera Rubin NVL72 plan
+// needs the uncited factors from its caller, refuses any left unset, and
+// otherwise moves KV pages at the cited rates.
+func TestPlanPDDisaggregationVeraRubin(t *testing.T) {
+	sla := PDSLA{PromptTokens: 4096, DecodeBatchPerGPU: 64, MaxTTFTMs: 250, MaxTPOTMs: 25}
+	model := PDModelSpec{
+		NumLayers: 61, HiddenSize: 7168, NumQHeads: 128, NumKVHeads: 32, HeadDim: 128,
+		CacheKind: CacheGQA, TotalExperts: 288, TopK: 8,
+		ActiveParamsBillions: 37, TotalParamsBillions: 671,
+	}
+	if _, err := PlanPDDisaggregation(GenVeraRubinNVL72, 2, sla, model); err == nil {
+		t.Fatal("PlanPDDisaggregation(VeraRubinNVL72) succeeded with no model factors, want a refusal")
+	}
+
+	// Example factors for the test: a caller would measure them.
+	rates := PDRates{TensorUtilization: 0.5, SFUOpsPerSec: 1e15, PrefillQueueFactor: 0.1, HBMUsableFraction: 0.9, SpillCostWeight: 0.25}
+	for _, unset := range []func(*PDRates){
+		func(r *PDRates) { r.TensorUtilization = 0 },
+		func(r *PDRates) { r.SFUOpsPerSec = 0 },
+		func(r *PDRates) { r.HBMUsableFraction = 0 },
+		func(r *PDRates) { r.SpillCostWeight = 0 },
+	} {
+		r := rates
+		unset(&r)
+		if _, err := PlanPDDisaggregationRates(GenVeraRubinNVL72, 2, sla, model, r); err == nil {
+			t.Errorf("PlanPDDisaggregationRates(%+v) succeeded, want a refusal", r)
+		}
+	}
+
+	for _, tc := range []struct {
+		racks     int
+		transport string
+		gbps      float64
+	}{
+		{1, TransportNVLink6IntraRack, 3000},
+		{2, TransportConnectX9RDMA, 225},
+	} {
+		plan, err := PlanPDDisaggregationRates(GenVeraRubinNVL72, tc.racks, sla, model, rates)
+		if err != nil {
+			t.Fatalf("%d racks: %v", tc.racks, err)
+		}
+		if plan.TransferTransport != tc.transport {
+			t.Errorf("%d racks: transport %q, want %q", tc.racks, plan.TransferTransport, tc.transport)
+		}
+		if want := float64(plan.TotalKVTransferBytes) / (tc.gbps * 1e6); plan.KVTransferMs != want {
+			t.Errorf("%d racks: KVTransferMs = %v, want %v at %v GB/s", tc.racks, plan.KVTransferMs, want, tc.gbps)
+		}
+	}
+
+	// The cited FP4 peak fills an unset one; GB300 has none cited, so its
+	// rates must carry one.
+	if _, err := PlanPDDisaggregationRates(GenGB300, 2, sla, model, rates); err == nil {
+		t.Error("PlanPDDisaggregationRates(GB300) succeeded with no FP4 peak, want a refusal")
+	}
+}

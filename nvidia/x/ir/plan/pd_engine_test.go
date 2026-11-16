@@ -152,9 +152,26 @@ func TestDisaggregatedPDEngine2DContextParallel(t *testing.T) {
 		NumKeyValueHeads:  2,
 		HeadDim:           64,
 	}
-	// Nothing records a Rubin rack's figures, so the engine declines one.
-	if _, err := NewDisaggregatedPDEngine(PDEngineConfig{Arch: arch, Generation: "VeraRubin-NVL144"}); err == nil {
-		t.Fatal("NewDisaggregatedPDEngine(VeraRubin-NVL144) succeeded, want a refusal")
+	// No source gives an NVL144's or a Rubin Ultra NVL576's figures, so
+	// the engine declines them; a Vera Rubin NVL72 has cited figures but
+	// no cited model factors, so it needs them from the caller.
+	for _, gen := range []string{"VeraRubin-NVL144", "RubinUltra-NVL576", nvl72.GenVeraRubinNVL72} {
+		if _, err := NewDisaggregatedPDEngine(PDEngineConfig{Arch: arch, Generation: gen}); err == nil {
+			t.Fatalf("NewDisaggregatedPDEngine(%s) succeeded, want a refusal", gen)
+		}
+	}
+	vr, err := NewDisaggregatedPDEngine(PDEngineConfig{
+		Arch:       arch,
+		Generation: nvl72.GenVeraRubinNVL72,
+		TotalRacks: 2,
+		// Example factors for the test; a caller would measure them.
+		PDRates: &nvl72.PDRates{TensorUtilization: 0.5, SFUOpsPerSec: 1e15, PrefillQueueFactor: 0.1, HBMUsableFraction: 0.9, SpillCostWeight: 0.25},
+	})
+	if err != nil {
+		t.Fatalf("NewDisaggregatedPDEngine(VeraRubinNVL72 with rates): %v", err)
+	}
+	if got := vr.pdPlan.TransferTransport; got != nvl72.TransportConnectX9RDMA {
+		t.Fatalf("Vera Rubin NVL72 transport = %q, want %q", got, nvl72.TransportConnectX9RDMA)
 	}
 	eng, err := NewDisaggregatedPDEngine(PDEngineConfig{
 		Arch:             arch,

@@ -18,7 +18,7 @@ import (
 // multi-bucket cross-layer speculative decode pool execution.
 type PDEngineConfig struct {
 	Arch              ArchConfig
-	Generation        string // "GB200" or "GB300"; a Rubin generation is refused
+	Generation        string // "GB200", "GB300" or "VeraRubinNVL72"
 	TotalRacks        int
 	PrefillRacks      int
 	DecodeRacks       int
@@ -38,6 +38,11 @@ type PDEngineConfig struct {
 	DecodeTableConfig MultiBucketTableConfig
 	DecodeTable       *MultiBucketMegakernelTable
 	MaxTokenBudget    int // token budget per chunked prefill step (default 4096)
+
+	// PDRates supplies the disaggregation model's uncited factors (see
+	// [nvl72.PDRates]). A Vera Rubin NVL72 needs them: without them the
+	// engine declines it. GB200 and GB300 use nvl72's own when it is nil.
+	PDRates *nvl72.PDRates
 }
 
 // PDRequest describes a prefill/decode request submitted to
@@ -149,13 +154,23 @@ func defaultPDModelSpecFromArch(arch ArchConfig, cacheKind nvl72.AttentionCacheK
 	}
 }
 
-// isRubinGeneration reports whether gen names a Vera Rubin rack. No source
-// this repository cites states a Rubin rack's die count, memory or fabric
-// figures (cudadevicetable records them as unknown), so the engine
-// declines to plan one.
-func isRubinGeneration(gen string) bool {
+// isUncitedRubinGeneration reports whether gen names a Rubin system no
+// cited source gives figures for: anything Rubin but the Vera Rubin NVL72,
+// such as an NVL144 or Rubin Ultra NVL576.
+func isUncitedRubinGeneration(gen string) bool {
 	g := strings.ToLower(strings.TrimSpace(gen))
+	if g == strings.ToLower(nvl72.GenVeraRubinNVL72) {
+		return false
+	}
 	return strings.Contains(g, "rubin") || strings.Contains(g, "nvl144") || strings.Contains(g, "nvl576")
+}
+
+// planPD plans cfg's split for sla with cfg.PDRates when set.
+func planPD(cfg PDEngineConfig, sla nvl72.PDSLA, model nvl72.PDModelSpec) (nvl72.PDDisaggPlan, error) {
+	if cfg.PDRates != nil {
+		return nvl72.PlanPDDisaggregationRates(cfg.Generation, cfg.TotalRacks, sla, model, *cfg.PDRates)
+	}
+	return nvl72.PlanPDDisaggregation(cfg.Generation, cfg.TotalRacks, sla, model)
 }
 
 // NewDisaggregatedPDEngine constructs and initializes a [DisaggregatedPDEngine]
@@ -244,10 +259,10 @@ func NewDisaggregatedPDEngine(cfg PDEngineConfig) (*DisaggregatedPDEngine, error
 		return nil, fmt.Errorf("disaggregated pd engine radix allocator: %w", err)
 	}
 
-	if isRubinGeneration(gen) {
-		return nil, fmt.Errorf("disaggregated pd engine: generation %q: no recorded Rubin rack figures", gen)
+	if isUncitedRubinGeneration(gen) {
+		return nil, fmt.Errorf("disaggregated pd engine: generation %q: no cited figures (only %s has them)", gen, nvl72.GenVeraRubinNVL72)
 	}
-	pdPlan, err := nvl72.PlanPDDisaggregation(gen, totalRacks, sla, modelSpec)
+	pdPlan, err := planPD(cfg, sla, modelSpec)
 	if err != nil {
 		return nil, fmt.Errorf("disaggregated pd engine plan: %w", err)
 	}
@@ -589,7 +604,7 @@ func (e *DisaggregatedPDEngine) RebalanceToSLA(observedTTFTMs, observedTPOTMs fl
 		adjSLA.MaxTPOTMs = max(sla.MaxTPOTMs/tpotRatio, 0.1)
 	}
 
-	rebalanced, err := nvl72.PlanPDDisaggregation(e.cfg.Generation, e.cfg.TotalRacks, adjSLA, e.modelSpec)
+	rebalanced, err := planPD(e.cfg, adjSLA, e.modelSpec)
 	if err != nil {
 		return cur, false, err
 	}

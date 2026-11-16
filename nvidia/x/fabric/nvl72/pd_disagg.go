@@ -25,18 +25,74 @@ const (
 // cache streaming across the 4-tier NVL72 pod hierarchy.
 const (
 	TransportNVLink5IntraRack = "nvlink5-intra-rack"
+	TransportNVLink6IntraRack = "nvlink6-intra-rack"
 	TransportConnectX7RDMA    = "connectx7-400g-rdma"
 	TransportConnectX8RDMA    = "connectx8-800g-rdma"
+	TransportConnectX9RDMA    = "connectx9-rdma"
 )
 
-// Per-GPU FP4 Tensor Core throughput (PFLOPS) and Special Function Unit (SFU)
-// attention softmax scaling for GB200 (sm_100a) and GB300 (sm_103a).
-const (
-	gb200FP4PFLOPS = 10.0
-	gb300FP4PFLOPS = 15.0
-	gb200SFUScale  = 1.0
-	gb300SFUScale  = 2.0
-)
+// PDRates holds the rates and factors the disaggregation model needs that
+// no cited source states. [PlanPDDisaggregationRates] refuses a zero
+// field, except PrefillQueueFactor, where zero means no queueing; a caller
+// that sets them should have measured them.
+type PDRates struct {
+	// FP4DensePFLOPS is the per-GPU dense FP4 tensor-core peak. Zero takes
+	// the generation's cited figure, where [PodSpec.FP4DensePFLOPS] has one.
+	FP4DensePFLOPS float64
+	// TensorUtilization is the fraction of FP4DensePFLOPS prefill attains.
+	TensorUtilization float64
+	// SFUOpsPerSec is the per-GPU special-function rate the attention
+	// softmax runs at.
+	SFUOpsPerSec float64
+	// PrefillQueueFactor stretches prefill by 1 + PrefillQueueFactor /
+	// prefillRacks for multi-rack queueing.
+	PrefillQueueFactor float64
+	// HBMUsableFraction is the fraction of HBM capacity usable for
+	// weights and KV before pages spill over NVLink-C2C.
+	HBMUsableFraction float64
+	// SpillCostWeight scales the HBM-to-C2C bandwidth ratio into the
+	// decode slowdown of a spilled fraction.
+	SpillCostWeight float64
+}
+
+// blackwellPDRates are the factors this package has always used for GB200
+// and GB300. None is cited or measured: the FP4 peaks, the SFU rate and
+// scales, the 0.55 utilization, the 0.15 queue factor, the 0.85 usable
+// fraction and the 0.25 spill weight are model constants with no source.
+// [PlanPDDisaggregation] uses them for those generations only.
+func blackwellPDRates(gen string) (PDRates, bool) {
+	r := PDRates{TensorUtilization: 0.55, PrefillQueueFactor: 0.15, HBMUsableFraction: 0.85, SpillCostWeight: 0.25}
+	switch gen {
+	case GenGB200:
+		r.FP4DensePFLOPS, r.SFUOpsPerSec = 10, 0.35e15
+	case GenGB300:
+		r.FP4DensePFLOPS, r.SFUOpsPerSec = 15, 0.35e15*2
+	default:
+		return PDRates{}, false
+	}
+	return r, true
+}
+
+func (r PDRates) resolve(spec PodSpec) (PDRates, error) {
+	if r.FP4DensePFLOPS == 0 {
+		r.FP4DensePFLOPS = spec.FP4DensePFLOPS
+	}
+	switch {
+	case r.FP4DensePFLOPS <= 0:
+		return r, fmt.Errorf("nvl72: %s: no cited FP4 peak; set PDRates.FP4DensePFLOPS", spec.Generation)
+	case r.TensorUtilization <= 0 || r.TensorUtilization > 1:
+		return r, fmt.Errorf("nvl72: %s: PDRates.TensorUtilization %v must be in (0, 1]", spec.Generation, r.TensorUtilization)
+	case r.SFUOpsPerSec <= 0:
+		return r, fmt.Errorf("nvl72: %s: PDRates.SFUOpsPerSec must be set: no source states it", spec.Generation)
+	case r.PrefillQueueFactor < 0:
+		return r, fmt.Errorf("nvl72: %s: PDRates.PrefillQueueFactor %v must be >= 0", spec.Generation, r.PrefillQueueFactor)
+	case r.HBMUsableFraction <= 0 || r.HBMUsableFraction > 1:
+		return r, fmt.Errorf("nvl72: %s: PDRates.HBMUsableFraction %v must be in (0, 1]", spec.Generation, r.HBMUsableFraction)
+	case r.SpillCostWeight <= 0:
+		return r, fmt.Errorf("nvl72: %s: PDRates.SpillCostWeight must be set: no source states it", spec.Generation)
+	}
+	return r, nil
+}
 
 const pdFabricPrelude = `#ifndef EG_PD_FABRIC_HELPERS
 #define EG_PD_FABRIC_HELPERS
@@ -461,9 +517,30 @@ func (m PDModelSpec) kvBytesPerTokenPerLayer() (int64, error) {
 // PlanPDDisaggregation evaluates candidate prefill/decode splits across
 // totalRacks NVL72 racks (or compute-tray GPU splits within a single 72-GPU
 // rack when totalRacks == 1) on GB200 or GB300 hardware and returns the split
-// that satisfies sla while maximizing TokensPerSecCluster.
+// that satisfies sla while maximizing TokensPerSecCluster. It prices them
+// with this package's uncited model factors (see [PDRates]); a Vera Rubin
+// NVL72 has none, so plan it with [PlanPDDisaggregationRates].
 func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSpec) (PDDisaggPlan, error) {
 	spec, err := LookupPodSpec(gen)
+	if err != nil {
+		return PDDisaggPlan{}, err
+	}
+	rates, ok := blackwellPDRates(spec.Generation)
+	if !ok {
+		return PDDisaggPlan{}, fmt.Errorf("nvl72: %s: no model factors recorded; plan it with PlanPDDisaggregationRates", spec.Generation)
+	}
+	return PlanPDDisaggregationRates(gen, totalRacks, sla, model, rates)
+}
+
+// PlanPDDisaggregationRates is [PlanPDDisaggregation] with the uncited rates
+// and factors supplied by the caller. It plans any generation
+// [LookupPodSpec] knows, and refuses rates that leave a factor unset.
+func PlanPDDisaggregationRates(gen string, totalRacks int, sla PDSLA, model PDModelSpec, rates PDRates) (PDDisaggPlan, error) {
+	spec, err := LookupPodSpec(gen)
+	if err != nil {
+		return PDDisaggPlan{}, err
+	}
+	rates, err = rates.resolve(spec)
 	if err != nil {
 		return PDDisaggPlan{}, err
 	}
@@ -493,23 +570,23 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 	totalKVTransferBytes := int64(sla.PromptTokens) * int64(model.NumLayers) * kvBytesPerToken
 
 	genLower := strings.ToLower(spec.Generation)
-	fp4PFLOPS := gb200FP4PFLOPS
-	sfuScale := gb200SFUScale
-	if spec.Generation == GenGB300 {
-		fp4PFLOPS = gb300FP4PFLOPS
-		sfuScale = gb300SFUScale
-	}
 
 	transport := TransportNVLink5IntraRack
+	if spec.Generation == GenVeraRubinNVL72 {
+		transport = TransportNVLink6IntraRack
+	}
 	transportBWGBps := spec.Tier2NVLinkGBps
 	if totalRacks > 1 {
 		if spec.Tier4ScaleOutGBps <= 0 {
 			return PDDisaggPlan{}, fmt.Errorf("nvl72: %s: no recorded scale-out bandwidth for %d racks", spec.Generation, totalRacks)
 		}
 		transportBWGBps = spec.Tier4ScaleOutGBps
-		if spec.Generation == GenGB300 {
+		switch spec.Generation {
+		case GenGB300:
 			transport = TransportConnectX8RDMA
-		} else {
+		case GenVeraRubinNVL72:
+			transport = TransportConnectX9RDMA
+		default:
 			transport = TransportConnectX7RDMA
 		}
 	}
@@ -581,16 +658,16 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 
 	for _, c := range candidates {
 		// 1. Prefill compute latency on an intra-rack prefill group (up to 72 GPUs)
-		// with multi-rack queueing/pipeline load factor (1 + 0.15/prefillRacks).
+		// with multi-rack queueing/pipeline load factor (1 + PrefillQueueFactor/prefillRacks).
 		instanceGPUs := float64(min(c.prefillGPUs, spec.Rack.GPUs()))
-		loadFactor := 1.0 + 0.15/float64(c.prefillRacks)
+		loadFactor := 1.0 + rates.PrefillQueueFactor/float64(c.prefillRacks)
 
 		linearFLOPs := 2.0 * float64(sla.PromptTokens) * activeParams
 		attnFLOPs := 2.0 * float64(model.NumLayers) * float64(sla.PromptTokens) * float64(sla.PromptTokens) * float64(numQHeads*headDim)
 		sfuOps := float64(model.NumLayers) * float64(sla.PromptTokens) * float64(sla.PromptTokens) * float64(numQHeads) * 16.0
 
-		tensorRate := instanceGPUs * fp4PFLOPS * 1e15 * 0.55
-		sfuRate := instanceGPUs * 0.35e15 * sfuScale
+		tensorRate := instanceGPUs * rates.FP4DensePFLOPS * 1e15 * rates.TensorUtilization
+		sfuRate := instanceGPUs * rates.SFUOpsPerSec
 
 		prefillEP, err := EstimateMultiRackPodEP(
 			spec.Generation,
@@ -629,13 +706,13 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 
 		// Decode attention softmax SFU term and HBM3e capacity pressure (spec.HBMCapacityGB).
 		decodeSFUMs := (float64(model.NumLayers) * float64(sla.DecodeBatchPerGPU) * float64(sla.PromptTokens) * float64(numQHeads) * 16.0) /
-			(float64(c.decodeGPUs) * 0.35e15 * sfuScale) * 1e3
+			(float64(c.decodeGPUs) * rates.SFUOpsPerSec) * 1e3
 		usedHBMGB := (weightBytesPerGPU + kvScanBytesPerGPU) / 1e9
 		capPressure := 1.0
-		if usedHBMGB > float64(spec.HBMCapacityGB)*0.85 {
-			// Overflow pages spill to Tier 3 Grace LPDDR5X NVLink-C2C.
-			overflowFrac := (usedHBMGB - float64(spec.HBMCapacityGB)*0.85) / float64(spec.HBMCapacityGB)
-			capPressure = 1.0 + overflowFrac*(spec.Tier1HBMGBps/spec.Tier3C2CGBps)*0.25
+		if usable := float64(spec.HBMCapacityGB) * rates.HBMUsableFraction; usedHBMGB > usable {
+			// Overflow pages spill to Tier 3 CPU LPDDR5X over NVLink-C2C.
+			overflowFrac := (usedHBMGB - usable) / float64(spec.HBMCapacityGB)
+			capPressure = 1.0 + overflowFrac*(spec.Tier1HBMGBps/spec.Tier3C2CGBps)*rates.SpillCostWeight
 		}
 		estimatedTPOTMs := (epStepMs + hbmScanMs + decodeSFUMs) * capPressure
 
