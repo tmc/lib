@@ -99,12 +99,12 @@ func TestSimpleKernelTrajectoryNativeSM121A(t *testing.T) {
 		t.Fatalf("mutant candidate #14 (missing __syncthreads RAW hazard) RAWVerified=%v, want false", liveIters[14].Stages[1].RAWVerified)
 	}
 
+	// The listing is per kernel, not per stage.
 	final := liveIters[len(liveIters)-1]
-	if final.MaxRegs <= 0 || len(final.Stages[0].SASSInsts) == 0 {
-		t.Fatalf("unexpected final live-compiled candidate: regs=%d sass=%d", final.MaxRegs, len(final.Stages[0].SASSInsts))
+	if final.MaxRegs <= 0 || len(final.SASSInsts) == 0 {
+		t.Fatalf("unexpected final live-compiled candidate: regs=%d sass=%d", final.MaxRegs, len(final.SASSInsts))
 	}
-	t.Logf("provenance=%s final_regs=%d s0_insts=%d s1_insts=%d",
-		prov, final.MaxRegs, final.Stages[0].TotalInsts, final.Stages[1].TotalInsts)
+	t.Logf("provenance=%s final_regs=%d insts=%d", prov, final.MaxRegs, len(final.SASSInsts))
 }
 
 // TestLiveGPUBenchmarkNativeSM121A runs the 24-candidate benchmark on the

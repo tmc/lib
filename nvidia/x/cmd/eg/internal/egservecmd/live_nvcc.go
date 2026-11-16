@@ -411,19 +411,6 @@ func applyLiveCompilerOutputs(iters []KernelStreamIteration, ptxasOut, ptxText, 
 			}
 		}
 
-		// Refresh line annotations with updated PTX/SASS snippets.
-		newAnns := make(map[int]InlineLineAnnotation, len(it.LineAnnotations))
-		for k, ann := range it.LineAnnotations {
-			if k == 1 && len(it.Stages) >= 1 {
-				ann.SASSInsts = it.Stages[0].SASSInsts
-				ann.PTXSnippet = it.Stages[0].PTXSnippet
-			} else if k == 15 && len(it.Stages) >= 2 {
-				ann.SASSInsts = it.Stages[1].SASSInsts
-				ann.PTXSnippet = it.Stages[1].PTXSnippet
-			}
-			newAnns[k] = ann
-		}
-		it.LineAnnotations = newAnns
 		it.InlineAnnotatedText = renderInlineAnnotatedText(it, nil, nil)
 		out[i] = it
 	}
