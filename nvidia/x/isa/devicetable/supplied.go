@@ -169,18 +169,21 @@ var profileAttrs = []string{
 //
 // For a product the built-in table lists, it is that product's profile
 // with each value f measured in place of the built-in one: the driver
-// attributes, and the memory bandwidth if f holds a device-resident
-// [StreamRead], whose rate is rounded to a whole GB/s.
+// attributes, the L2 size and the cluster sizes among them; the memory
+// size, if f's [Memory] was read with cuDeviceTotalMem; the memory
+// bandwidth, if f holds a device-resident [StreamRead]; and the copy rates
+// f's [Copy] sections time. Each rate is the median, rounded to a whole
+// GB/s.
 //
 // For any other product it is a profile built from f alone, and f must hold
 // the attributes a planner sizes a launch by and a device-resident
 // StreamRead; a record without them is an error, not a profile with
-// holes. Three values no measurement here produces: Tensor Memory, the
-// cluster sizes and NVLink bandwidth. Each takes the value every listed
-// product of the same target has, marked [Unverified] with a note saying
-// so, and is [Unknown] when the target is not listed or its products
-// differ. The values [Profile] holds that no record measures, such as the
-// L2 size, are Unknown.
+// holes. Two values no measurement here produces, Tensor Memory and
+// NVLink bandwidth, and the cluster sizes where f holds none, take the
+// value every listed product of the same target has, marked [Unverified]
+// with a note saying so, and are [Unknown] when the target is not listed
+// or its products differ. The values [Profile] holds that f does not
+// measure, such as the cold-code costs, are Unknown.
 func (f Facts) Profile() (Profile, error) {
 	if err := f.Validate(); err != nil {
 		return Profile{}, err
@@ -223,17 +226,41 @@ func (f Facts) overlay(p *Profile) {
 			*v = a
 		}
 	}
+	if m := f.Memory; m != nil && m.Instrument == "cuDeviceTotalMem" {
+		p.MemoryBytes = Value{Value: int64(m.TotalBytes), Source: Probed, Instrument: m.Instrument}
+	}
+	where := ""
+	if f.Conditions.Host != "" {
+		where = " on " + f.Conditions.Host
+	}
 	if s := f.StreamRead; s != nil && s.Residency == "device" {
-		where := ""
-		if f.Conditions.Host != "" {
-			where = " on " + f.Conditions.Host
-		}
 		p.MemoryGBps = Value{
 			Value:      int64(math.Round(s.GBps)),
 			Source:     Probed,
 			Instrument: streamInstrument,
 			Note: fmt.Sprintf("%.1f GB/s, the best full-device median of a %d MiB streaming read, measured %s%s; rounded",
 				s.GBps, s.BufferBytes>>20, f.Conditions.Date.Format("2006-01-02"), where),
+		}
+	}
+	for _, c := range f.Copies {
+		var v *Value
+		var instrument, what string
+		switch {
+		case c.Kind == CopyHostToDevice && c.Locality == LocalityLocal:
+			v, instrument, what = &p.HostToDeviceGBps, "cuMemcpyHtoDAsync", "from pinned host memory on the GPU's own NUMA node, as the measurer stated"
+		case c.Kind == CopyHostToDevice && c.Locality == LocalityRemote:
+			v, instrument, what = &p.HostToDeviceRemoteGBps, "cuMemcpyHtoDAsync", "from pinned host memory on another NUMA node, as the measurer stated"
+		case c.Kind == CopyPeer:
+			v, instrument, what = &p.PeerGBps, "cuMemcpyPeerAsync", "to "+c.Peer
+		default:
+			continue
+		}
+		*v = Value{
+			Value:      int64(math.Round(c.MedianGBps)),
+			Source:     Probed,
+			Instrument: instrument,
+			Note: fmt.Sprintf("%.1f GB/s, the median of %d copies of %d MiB %s, measured %s%s; rounded",
+				c.MedianGBps, c.Runs, c.Bytes>>20, what, f.Conditions.Date.Format("2006-01-02"), where),
 		}
 	}
 }
@@ -352,7 +379,8 @@ func (d Difference) String() string {
 // table's value for the same device, ignoring every supplied record, in
 // name order: the driver attributes against the built-in probe of the
 // device, and the profile values against the device's listed product. A
-// device the table does not hold has nothing to differ from.
+// device the table does not hold has nothing to differ from, and neither
+// has a value the table holds as [Unknown].
 func (f Facts) Compare() []Difference {
 	builtin := map[string]Value{}
 	if a, ok := table.Architectures[f.Device.Architecture]; ok && a.Probe != nil && f.sameDevice(a.Probe.Device, a.Probe.ComputeCapability) {
@@ -387,7 +415,8 @@ func (f Facts) Compare() []Difference {
 	}
 	var out []Difference
 	for name, v := range measured {
-		if b, ok := builtin[name]; ok && b.Value != v.Value {
+		// An unknown built-in value is not a value to differ from.
+		if b, ok := builtin[name]; ok && b.Known() && b.Value != v.Value {
 			out = append(out, Difference{Name: name, Supplied: v, Builtin: b})
 		}
 	}

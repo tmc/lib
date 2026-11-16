@@ -35,8 +35,10 @@ type Facts struct {
 
 	// Attributes holds driver device attributes under the names
 	// devices.json uses, such as "multiprocessorCount". Every value is
-	// [Probed] and names the driver.DevAttr constant it was read through.
-	// multiprocessorCount, the SM count, is required.
+	// [Probed] and names the driver.DevAttr constant it was read through,
+	// or, for a value no attribute reports, the driver function that
+	// answered it, as cuOccupancyMaxPotentialClusterSize answers
+	// "clusterSize". multiprocessorCount, the SM count, is required.
 	Attributes map[string]Value `json:"attributes"`
 
 	Memory     *Memory     `json:"memory,omitempty"`
@@ -45,6 +47,10 @@ type Facts struct {
 	// HostMappings holds the outcome of each way of reading a read-only
 	// file mapping from a kernel that was tried, at most one per mode.
 	HostMappings []HostMapping `json:"host_mappings,omitempty"`
+
+	// Copies holds the copy rates that were timed, at most one per kind
+	// and locality.
+	Copies []Copy `json:"copies,omitempty"`
 }
 
 // Identity names a device as the driver reports it.
@@ -166,6 +172,53 @@ type HostMapping struct {
 	Read *ReadPoint `json:"read,omitempty"`
 }
 
+// Kinds of copy, for [Copy.Kind].
+const (
+	CopyHostToDevice = "host-to-device" // from pinned host memory to device memory
+	CopyPeer         = "peer"           // from this device's memory to another device's
+)
+
+// Localities of a host-to-device copy, for [Copy.Locality]. The measurer
+// states which one a copy had; nothing in the measurement checks it.
+const (
+	LocalityLocal  = "local"  // the host buffer is on the GPU's own NUMA node
+	LocalityRemote = "remote" // the host buffer is on another NUMA node
+)
+
+// A Copy is the rate of one kind of copy over Runs timed copies of Bytes
+// bytes each. A rate is in GB/s, 10⁹ bytes per second.
+type Copy struct {
+	Kind string `json:"kind"` // CopyHostToDevice or CopyPeer
+
+	// Locality says, for a host-to-device copy, where the pinned host
+	// buffer was relative to the GPU: LocalityLocal or LocalityRemote, as
+	// the measurer stated it. It is empty for a peer copy.
+	Locality string `json:"locality,omitempty"`
+
+	// Peer names, for a peer copy, the device copied to: its name and
+	// ordinal, such as "NVIDIA GB300 (device 1)". It is empty for a
+	// host-to-device copy.
+	Peer string `json:"peer,omitempty"`
+
+	Method     string  `json:"method"` // the copy call, buffers, timing and statistic
+	Bytes      uint64  `json:"bytes"`  // bytes per timed copy
+	Runs       int     `json:"runs"`
+	MedianGBps float64 `json:"median_gbps"`
+	MinGBps    float64 `json:"min_gbps"`
+	MaxGBps    float64 `json:"max_gbps"`
+}
+
+// Copy returns the copy f records of kind and locality, and false if f
+// timed none. A peer copy has the empty locality.
+func (f Facts) Copy(kind, locality string) (Copy, bool) {
+	for _, c := range f.Copies {
+		if c.Kind == kind && c.Locality == locality {
+			return c, true
+		}
+	}
+	return Copy{}, false
+}
+
 // Mapping returns the outcome f records for mode, and false if f did not
 // probe it.
 func (f Facts) Mapping(mode string) (HostMapping, bool) {
@@ -225,7 +278,7 @@ func (f Facts) Validate() error {
 	if c.CUDADriver < 0 {
 		return fail("cuda driver %d", c.CUDADriver)
 	}
-	if f.StreamRead != nil || f.HostMappings != nil {
+	if f.StreamRead != nil || f.HostMappings != nil || f.Copies != nil {
 		if c.Commit == "" || c.CUDADriver == 0 {
 			return fail("a timed or executed section needs the commit and CUDA driver version it ran with")
 		}
@@ -238,8 +291,8 @@ func (f Facts) Validate() error {
 		if v.Source != Probed {
 			return fail("%s is %q: a record holds only what was read from the device", name, v.Source)
 		}
-		if !strings.HasPrefix(v.Instrument, "DevAttr") || len(v.Instrument) == len("DevAttr") {
-			return fail("%s names instrument %q, want a driver.DevAttr constant", name, v.Instrument)
+		if !attributeInstrument(v.Instrument) {
+			return fail("%s names instrument %q, want a driver.DevAttr constant or one of %s", name, v.Instrument, driverInstrumentNames())
 		}
 		if v.Value < 0 {
 			return fail("%s is %d", name, v.Value)
@@ -340,6 +393,53 @@ func (f Facts) Validate() error {
 			}
 		}
 	}
+	if f.Copies != nil && len(f.Copies) == 0 {
+		return fail("copies section with no copy: omit the section if nothing was timed")
+	}
+	copies := map[[2]string]bool{}
+	for _, c := range f.Copies {
+		switch {
+		case c.Kind == CopyHostToDevice && (c.Locality == LocalityLocal || c.Locality == LocalityRemote) && c.Peer == "":
+		case c.Kind == CopyPeer && c.Locality == "" && c.Peer != "":
+		default:
+			return fail("copy of kind %q, locality %q, peer %q", c.Kind, c.Locality, c.Peer)
+		}
+		key := [2]string{c.Kind, c.Locality}
+		if copies[key] {
+			return fail("two %s %s copies", c.Locality, c.Kind)
+		}
+		copies[key] = true
+		if c.Method == "" {
+			return fail("%s copy names no method", c.Kind)
+		}
+		if c.Bytes == 0 || c.Runs <= 0 {
+			return fail("%s copy of %d bytes over %d runs", c.Kind, c.Bytes, c.Runs)
+		}
+		if err := checkRates(c.MinGBps, c.MedianGBps, c.MaxGBps); err != nil {
+			return fail("%s copy: %v", c.Kind, err)
+		}
+	}
+	return nil
+}
+
+// attributeInstrument reports whether s may be the instrument of a
+// record's attribute: a driver.DevAttr constant, or a driver function
+// named in [driverInstruments].
+func attributeInstrument(s string) bool {
+	return driverInstruments[s] || strings.HasPrefix(s, "DevAttr") && len(s) > len("DevAttr")
+}
+
+// checkRates reports whether lo, median and hi are rates, finite and
+// above zero, in that order.
+func checkRates(lo, median, hi float64) error {
+	for _, v := range []float64{lo, median, hi} {
+		if !(v > 0) || math.IsInf(v, 0) {
+			return fmt.Errorf("rate %v GB/s", v)
+		}
+	}
+	if lo > median || median > hi {
+		return fmt.Errorf("min %v, median %v, max %v GB/s out of order", lo, median, hi)
+	}
 	return nil
 }
 
@@ -347,15 +447,7 @@ func (p ReadPoint) validate(sms int) error {
 	if p.SMs <= 0 || p.SMs > sms || p.BytesInFlightPerSM <= 0 || p.Runs <= 0 {
 		return fmt.Errorf("%d SMs of %d, %d bytes in flight per SM, %d runs", p.SMs, sms, p.BytesInFlightPerSM, p.Runs)
 	}
-	for _, v := range []float64{p.MinGBps, p.MedianGBps, p.MaxGBps} {
-		if !(v > 0) || math.IsInf(v, 0) {
-			return fmt.Errorf("rate %v GB/s", v)
-		}
-	}
-	if p.MinGBps > p.MedianGBps || p.MedianGBps > p.MaxGBps {
-		return fmt.Errorf("min %v, median %v, max %v GB/s out of order", p.MinGBps, p.MedianGBps, p.MaxGBps)
-	}
-	return nil
+	return checkRates(p.MinGBps, p.MedianGBps, p.MaxGBps)
 }
 
 // Encode returns f as indented JSON with a trailing newline. It refuses a
@@ -423,7 +515,7 @@ func ReadFacts(path string) ([]Facts, error) {
 // architecture order: what a built-in row is, written the way a supplied
 // one is. A record holds the probed attributes only. The embedded probes
 // timed nothing and mapped nothing, so the records have no memory,
-// stream-read or host-mapping section.
+// stream-read, host-mapping or copy section.
 func BuiltinFacts() []Facts {
 	var out []Facts
 	for _, key := range Architectures() {
@@ -444,7 +536,7 @@ func BuiltinFacts() []Facts {
 			Attributes: map[string]Value{},
 		}
 		for name, v := range a.Attributes {
-			if v.Source == Probed && strings.HasPrefix(v.Instrument, "DevAttr") {
+			if v.Source == Probed && attributeInstrument(v.Instrument) {
 				f.Attributes[name] = Value{Value: v.Value, Source: Probed, Instrument: v.Instrument}
 			}
 		}

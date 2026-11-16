@@ -3,6 +3,7 @@ package devicetable
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -327,8 +328,8 @@ func TestSuppliedRecordOverridesBuiltin(t *testing.T) {
 			t.Error(err)
 		}
 		// GB10's datasheet row and probe record all but these; the probe
-		// gives its L2 size.
-		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "peerBandwidthGBps", "totalGlobalMem"}
+		// gives its L2 size and the record its memory size.
+		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "peerBandwidthGBps"}
 		if u := p.Unknown(); !reflect.DeepEqual(u, want) {
 			t.Errorf("a listed product has unknown values %v, want %v", u, want)
 		}
@@ -424,7 +425,7 @@ func TestSuppliedRecordAddsAnUnlistedProduct(t *testing.T) {
 			}
 			// Nothing measured these and no listed product shares the
 			// target, so they are unknown, not zero-with-a-reason.
-			want := []string{"clusterSize", "clusterSizeOptin", "coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "nvlinkBandwidthGBps", "nvlinkGeneration", "peerBandwidthGBps", "tensorMemoryPerMultiprocessor", "totalGlobalMem"}
+			want := []string{"clusterSize", "clusterSizeOptin", "coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "nvlinkBandwidthGBps", "nvlinkGeneration", "peerBandwidthGBps", "tensorMemoryPerMultiprocessor"}
 			if got := p.Unknown(); !reflect.DeepEqual(got, want) {
 				t.Errorf("unknown values = %v, want %v", got, want)
 			}
@@ -479,7 +480,7 @@ func TestSuppliedRecordAddsAnUnlistedProduct(t *testing.T) {
 			t.Errorf("NVLink %d, cluster %d", p.NVLinkGBps.Value, p.ClusterSizeOptin.Value)
 		}
 		// Only what neither the record nor a listed product records.
-		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "peerBandwidthGBps", "totalGlobalMem"}
+		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "peerBandwidthGBps"}
 		if u := p.Unknown(); !reflect.DeepEqual(u, want) {
 			t.Errorf("unknown values = %v, want %v", u, want)
 		}
@@ -719,5 +720,133 @@ func TestFactsHostLabelOptional(t *testing.T) {
 	}
 	if n := p.MemoryGBps.Note; !strings.HasSuffix(n, "measured 2026-11-12; rounded") {
 		t.Errorf("bandwidth note = %q, want no host named", n)
+	}
+}
+
+// measuredFacts returns the GB10 record with the cluster sizes and copy
+// rates a newer -measure records, at values no built-in row holds, so a
+// test can tell the record's value from the table's.
+func measuredFacts(t testing.TB) Facts {
+	t.Helper()
+	f := gb10Facts(t)
+	const note = "a kernel with no compile-time cluster dims, 32-thread blocks, 0 bytes of dynamic shared memory, a 192-block grid"
+	f.Attributes["clusterSize"] = Value{Value: 4, Source: Probed, Instrument: "cuOccupancyMaxPotentialClusterSize", Note: note}
+	f.Attributes["clusterSizeOptin"] = Value{Value: 12, Source: Probed, Instrument: "cuOccupancyMaxPotentialClusterSize", Note: note + ", non-portable sizes allowed"}
+	f.Copies = []Copy{
+		{Kind: CopyHostToDevice, Locality: LocalityLocal, Method: "fake", Bytes: 1 << 30, Runs: 5, MedianGBps: 55.56, MinGBps: 50, MaxGBps: 56},
+		{Kind: CopyHostToDevice, Locality: LocalityRemote, Method: "fake", Bytes: 1 << 30, Runs: 5, MedianGBps: 30.4, MinGBps: 30, MaxGBps: 31},
+		{Kind: CopyPeer, Peer: "NVIDIA GB10 (device 1)", Method: "fake", Bytes: 256 << 20, Runs: 3, MedianGBps: 400.5, MinGBps: 399, MaxGBps: 402},
+	}
+	if err := f.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// TestProfileTakesMeasuredValues checks that each section a record
+// measures replaces the value it measures, with that value's source and
+// instrument, and that the record survives a round trip.
+func TestProfileTakesMeasuredValues(t *testing.T) {
+	before, err := LookupProfile("GB10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := measuredFacts(t)
+	p, err := f.Profile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name       string
+		got, was   Value
+		value      int64
+		instrument string
+		note       string
+	}{
+		{"totalGlobalMem", p.MemoryBytes, before.MemoryBytes, 130662936576, "cuDeviceTotalMem", ""},
+		{"clusterSize", p.ClusterSize, before.ClusterSize, 4, "cuOccupancyMaxPotentialClusterSize", "32-thread blocks"},
+		{"clusterSizeOptin", p.ClusterSizeOptin, before.ClusterSizeOptin, 12, "cuOccupancyMaxPotentialClusterSize", "non-portable"},
+		{"hostToDeviceBandwidthGBps", p.HostToDeviceGBps, before.HostToDeviceGBps, 56, "cuMemcpyHtoDAsync",
+			"55.6 GB/s, the median of 5 copies of 1024 MiB from pinned host memory on the GPU's own NUMA node, as the measurer stated, measured 2026-11-12 on gpu-host; rounded"},
+		{"hostToDeviceRemoteBandwidthGBps", p.HostToDeviceRemoteGBps, before.HostToDeviceRemoteGBps, 30, "cuMemcpyHtoDAsync",
+			"30.4 GB/s, the median of 5 copies of 1024 MiB from pinned host memory on another NUMA node"},
+		{"peerBandwidthGBps", p.PeerGBps, before.PeerGBps, 401, "cuMemcpyPeerAsync",
+			"400.5 GB/s, the median of 3 copies of 256 MiB to NVIDIA GB10 (device 1), measured"},
+	}
+	for _, tt := range tests {
+		if tt.was.Source == Probed && tt.was.Value == tt.value {
+			t.Fatalf("%s: the built-in profile already holds %d, so the test cannot tell the record's value from it", tt.name, tt.value)
+		}
+		if tt.got.Value != tt.value || tt.got.Source != Probed || tt.got.Instrument != tt.instrument || !strings.Contains(tt.got.Note, tt.note) {
+			t.Errorf("%s = %+v, want %d probed through %s, noting %q", tt.name, tt.got, tt.value, tt.instrument, tt.note)
+		}
+	}
+	data, err := f.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := DecodeFacts(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f, g) {
+		t.Error("the record changed across encode and decode")
+	}
+	if c, ok := g.Copy(CopyPeer, ""); !ok || c.Peer != "NVIDIA GB10 (device 1)" {
+		t.Errorf("Copy(peer) = %+v, %v", c, ok)
+	}
+
+	// A memory size read some other way does not stand for the driver's
+	// total.
+	f.Memory.Instrument = "cuMemGetInfo"
+	if p, err := f.Profile(); err != nil || p.MemoryBytes != before.MemoryBytes {
+		t.Errorf("memory read with cuMemGetInfo: totalGlobalMem = %+v, %v; want the built-in %+v", p.MemoryBytes, err, before.MemoryBytes)
+	}
+}
+
+func TestValidateRefusesMeasured(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(*Facts)
+		want string
+	}{
+		{"an empty copies section", func(f *Facts) { f.Copies = []Copy{} }, "omit the section"},
+		{"an unknown kind", func(f *Facts) { f.Copies[0].Kind = "device-to-host" }, `kind "device-to-host"`},
+		{"an unknown locality", func(f *Facts) { f.Copies[0].Locality = "near" }, `locality "near"`},
+		{"a host copy with no locality", func(f *Facts) { f.Copies[0].Locality = "" }, `locality ""`},
+		{"a peer copy with a locality", func(f *Facts) { f.Copies[2].Locality = LocalityLocal }, `locality "local"`},
+		{"a peer copy naming no peer", func(f *Facts) { f.Copies[2].Peer = "" }, `peer ""`},
+		{"min above median", func(f *Facts) { f.Copies[0].MinGBps = 60 }, "out of order"},
+		{"median above max", func(f *Facts) { f.Copies[1].MedianGBps = 32 }, "out of order"},
+		{"a zero rate", func(f *Facts) { f.Copies[0].MinGBps = 0 }, "rate 0 GB/s"},
+		{"an infinite rate", func(f *Facts) { f.Copies[0].MaxGBps = math.Inf(1) }, "rate +Inf GB/s"},
+		{"two of one kind and locality", func(f *Facts) { f.Copies = append(f.Copies, f.Copies[1]) }, "two remote host-to-device copies"},
+		{"two peer copies", func(f *Facts) { c := f.Copies[2]; c.Peer = "NVIDIA GB10 (device 2)"; f.Copies = append(f.Copies, c) }, "two  peer copies"},
+		{"a copy with no method", func(f *Facts) { f.Copies[0].Method = "" }, "names no method"},
+		{"a copy of no bytes", func(f *Facts) { f.Copies[0].Bytes = 0 }, "of 0 bytes"},
+		{"a copy with no runs", func(f *Facts) { f.Copies[0].Runs = 0 }, "over 0 runs"},
+		{"copies with no commit", func(f *Facts) { f.StreamRead, f.HostMappings, f.Conditions.Commit = nil, nil, "" }, "needs the commit"},
+		{"a cluster size through an unknown instrument", func(f *Facts) {
+			v := f.Attributes["clusterSize"]
+			v.Instrument = "cuFuncGetAttribute"
+			f.Attributes["clusterSize"] = v
+		}, `clusterSize names instrument "cuFuncGetAttribute"`},
+		{"an instrument that only starts like one", func(f *Facts) {
+			v := f.Attributes["clusterSize"]
+			v.Instrument = "cuOccupancyMaxPotentialClusterSizeX"
+			f.Attributes["clusterSize"] = v
+		}, "names instrument"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := measuredFacts(t)
+			tt.edit(&f)
+			if err := f.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Validate() = %v, want an error mentioning %q", err, tt.want)
+			}
+		})
 	}
 }

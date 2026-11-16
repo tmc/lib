@@ -50,15 +50,20 @@ type Value struct {
 	Source Source `json:"source"`
 
 	// Instrument names what the value was read through: a driver attribute
-	// ("DevAttrMaxSharedMemoryPerMultiprocessor") or a CUDA runtime device
-	// property ("cudaDeviceProp.l2CacheSize"). Required when Source is
-	// [Probed], empty otherwise.
+	// ("DevAttrMaxSharedMemoryPerMultiprocessor"), a CUDA runtime device
+	// property ("cudaDeviceProp.l2CacheSize"), or one of the driver
+	// functions that report or time a value: cuDeviceTotalMem,
+	// cuOccupancyMaxPotentialClusterSize, cuMemcpyHtoDAsync and
+	// cuMemcpyPeerAsync. Required when Source is [Probed], empty otherwise.
 	//
-	// Not every hardware fact has a driver attribute behind it -- this
-	// module's bindings expose no L2 cache size, for one -- so requiring a
-	// driver attribute specifically would force a real measurement to be
-	// recorded as unverified. The requirement is that the instrument be
-	// named and recognizable, not that it be of one kind.
+	// Not every hardware fact has a driver attribute behind it -- the
+	// largest cluster a kernel may launch with is answered by an occupancy
+	// query, and a copy rate by timing copies -- and a value may have been
+	// read through another instrument before a driver attribute for it was
+	// probed, as the built-in GB10 L2 size was, so requiring a driver
+	// attribute specifically would force a real measurement to be recorded
+	// as unverified. The requirement is that the instrument be named and
+	// recognizable, not that it be of one kind.
 	Instrument string `json:"instrument,omitempty"`
 
 	// Note explains a derivation or records why a value could not be
@@ -177,7 +182,31 @@ func (a Architecture) Attr(name string) (Value, bool) {
 // claim is reproducible by whoever doubts it.
 var instrumentPrefixes = []string{"DevAttr", "cudaDeviceProp."}
 
+// driverInstruments are the driver functions a value may name as its
+// instrument, each accepted only as spelled here: the function that
+// reports the value, or that a measurement of it times.
+var driverInstruments = map[string]bool{
+	"cuDeviceTotalMem":                   true, // device memory size
+	"cuOccupancyMaxPotentialClusterSize": true, // largest cluster a kernel may launch with
+	"cuMemcpyHtoDAsync":                  true, // timed host-to-device copies
+	"cuMemcpyPeerAsync":                  true, // timed device-to-device copies
+}
+
+// driverInstrumentNames returns the names in [driverInstruments], sorted,
+// for an error message.
+func driverInstrumentNames() string {
+	names := make([]string, 0, len(driverInstruments))
+	for name := range driverInstruments {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
 func knownInstrument(s string) bool {
+	if driverInstruments[s] {
+		return true
+	}
 	for _, p := range instrumentPrefixes {
 		if strings.HasPrefix(s, p) && len(s) > len(p) {
 			return true
@@ -228,7 +257,7 @@ func (t Table) Validate() error {
 					return fmt.Errorf("%s: %q is probed but names no instrument", key, name)
 				}
 				if !knownInstrument(v.Instrument) {
-					return fmt.Errorf("%s: %q names instrument %q, want a %s prefix", key, name, v.Instrument, strings.Join(instrumentPrefixes, " or "))
+					return fmt.Errorf("%s: %q names instrument %q, want a %s prefix or one of %s", key, name, v.Instrument, strings.Join(instrumentPrefixes, " or "), driverInstrumentNames())
 				}
 			case Derived, Unverified, Reported:
 				if v.Instrument != "" {
