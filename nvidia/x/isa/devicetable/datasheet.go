@@ -30,15 +30,17 @@ package devicetable
 //	          device class 10.7", and its notes on cuMemMap name
 //	          "Rubin+ (SM_107+) GPUs"
 //	[vr]      NVIDIA Vera Rubin NVL72 product page, "NVIDIA Vera Rubin NVL72
-//	          Specs" table, accessed 2026-11-16:
+//	          Specs" table, undated, accessed 2026-11-16:
 //	          www.nvidia.com/en-us/data-center/vera-rubin-nvl72/
 //	[rubinarch] "Inside NVIDIA Rubin GPU Architecture", NVIDIA Technical
-//	          Blog, accessed 2026-11-16: developer.nvidia.com/blog/inside-nvidia-rubin-gpu-architecture-powering-the-era-of-agentic-ai/
+//	          Blog, published 2026-07-21, accessed 2026-11-16: developer.nvidia.com/blog/inside-nvidia-rubin-gpu-architecture-powering-the-era-of-agentic-ai/
 //	[rubinplat] "Inside the NVIDIA Vera Rubin Platform", NVIDIA Technical
-//	          Blog, accessed 2026-11-16: developer.nvidia.com/blog/inside-the-nvidia-rubin-platform-six-new-chips-one-ai-supercomputer/
+//	          Blog, published 2026-01-05 (updated 2026-03-16), accessed
+//	          2026-11-16: developer.nvidia.com/blog/inside-the-nvidia-rubin-platform-six-new-chips-one-ai-supercomputer/
 //
 // Where [vr] and the blogs disagree on a Rubin figure, the product page's
-// is recorded and the note quotes the blog's.
+// is recorded and the note quotes the blog's; [Statements] lists every
+// source's figure, so a caller can report the disagreement.
 //
 // Each bandwidth note ends with what would measure it on hardware: the
 // figures here are datasheet peaks, and a measurement replaces them.
@@ -49,7 +51,7 @@ package devicetable
 // What would measure a datasheet bandwidth on hardware.
 const (
 	measureMemory    = "measure: a streaming device-memory read, cudaroofline"
-	measureNVLink    = "measure: NCCL all-reduce bus bandwidth over the NVLink domain, nccl-tests all_reduce_perf"
+	measureNVLink    = "measure: NCCL all-reduce bus bandwidth over the NVLink domain, nccl-tests all_reduce_perf, and a peer copy, nvbandwidth device_to_device_memcpy_ce"
 	measureNVLinkGen = "measure: nvidia-smi nvlink --status, the link version"
 )
 
