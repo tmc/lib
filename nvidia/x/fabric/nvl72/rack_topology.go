@@ -16,6 +16,14 @@ var (
 	GB300NVL72 = Topology{Trays: 18, GPUsPerTray: 4}
 )
 
+// VeraRubinNVL72 is the Vera Rubin NVL72 rack. Derived: NVIDIA's product
+// page (www.nvidia.com/en-us/data-center/vera-rubin-nvl72/) gives "72
+// NVIDIA Rubin GPUs" per rack and "2 NVIDIA Rubin GPUs | 1 NVIDIA Vera CPU"
+// per superchip, and "NVIDIA Vera Rubin POD", NVIDIA Technical Blog, says
+// "Each compute tray features two NVIDIA Vera Rubin superchips": 4 GPUs a
+// tray, 72 / 4 = 18 trays.
+var VeraRubinNVL72 = Topology{Trays: 18, GPUsPerTray: 4}
+
 // Validate reports whether t describes a rack: at least one tray of at
 // least one GPU, fewer spare trays than trays, and a rank-to-tray mapping
 // that places every rank in exactly one tray, the one [Topology.Tray]

@@ -27,7 +27,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestNVL72(t *testing.T) {
-	for _, r := range []Topology{GB200NVL72, GB300NVL72} {
+	for _, r := range []Topology{GB200NVL72, GB300NVL72, VeraRubinNVL72} {
 		if r.GPUs() != 72 || r.Trays != 18 || r.GPUsPerTray != 4 || r.SpareTrays != 0 {
 			t.Errorf("%+v: %d GPUs, want 18 trays of 4 and 72 GPUs", r, r.GPUs())
 		}
