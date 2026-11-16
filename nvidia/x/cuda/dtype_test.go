@@ -22,6 +22,8 @@ func TestString(t *testing.T) {
 		{I64, "i64", 64, "int64_t"},
 		{F16, "f16", 16, "uint16_t"},
 		{F64, "f64", 64, "double"},
+		{E5M2, "e5m2", 8, "uint8_t"},
+		{E8M0, "e8m0", 8, "uint8_t"},
 	}
 	if len(tests) != int(numDTypes)-1 {
 		t.Fatalf("table covers %d DTypes, want %d", len(tests), numDTypes-1)
@@ -118,13 +120,22 @@ func TestRound(t *testing.T) {
 		{E4M3, -1000, -448},
 		{E4M3, 1.0625, 1},            // tie, rounds to even
 		{E4M3, 1.0 / 512, 1.0 / 512}, // smallest subnormal
+		{E5M2, 100000, float32(math.Inf(1))},
+		{E5M2, -100000, float32(math.Inf(-1))},
+		{E5M2, 1.125, 1},                 // tie, rounds to even
+		{E5M2, 1.375, 1.5},               // tie, rounds to even
+		{E5M2, 1.0 / 65536, 1.0 / 65536}, // smallest subnormal
+		{E8M0, 1.5, 2},                   // positive_inf rounds up to 2^1
+		{E8M0, 1.0, 1},
+		{E8M0, float32(math.Ldexp(1, -127)), float32(math.Ldexp(1, -127))},
+		{E8M0, float32(math.Ldexp(1, 127)), float32(math.Ldexp(1, 127))},
 	}
 	for _, tt := range tests {
 		if got := tt.d.Round(tt.in); got != tt.want {
 			t.Errorf("%v.Round(%v) = %v, want %v", tt.d, tt.in, got, tt.want)
 		}
 	}
-	for _, d := range []DType{BF16, F16, E4M3} {
+	for _, d := range []DType{BF16, F16, E4M3, E5M2, E8M0} {
 		if got := d.Round(float32(math.NaN())); got == got {
 			t.Errorf("%v.Round(NaN) = %v, want NaN", d, got)
 		}

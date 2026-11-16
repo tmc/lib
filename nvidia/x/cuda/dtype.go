@@ -15,8 +15,10 @@ const (
 	U8
 	I32
 	I64
-	F16 // IEEE binary16, round to nearest even
-	F64 // IEEE binary64
+	F16  // IEEE binary16, round to nearest even
+	F64  // IEEE binary64
+	E5M2 // float8_e5m2, IEEE-style with ±inf and NaN
+	E8M0 // float8_e8m0fnu, unsigned 2^(b-127) with 0xff NaN
 
 	numDTypes
 )
@@ -31,6 +33,8 @@ var names = [numDTypes]string{
 	I64:  "i64",
 	F16:  "f16",
 	F64:  "f64",
+	E5M2: "e5m2",
+	E8M0: "e8m0",
 }
 
 func (d DType) String() string {
@@ -60,7 +64,7 @@ func (d DType) Bits() int {
 		return 32
 	case BF16, F16:
 		return 16
-	case E4M3, U8:
+	case E4M3, E5M2, E8M0, U8:
 		return 8
 	case E2M1:
 		return 4
@@ -79,7 +83,7 @@ func (d DType) CType() string {
 		return "double"
 	case BF16, F16:
 		return "uint16_t"
-	case E4M3, E2M1, U8:
+	case E4M3, E5M2, E8M0, E2M1, U8:
 		return "uint8_t"
 	case I32:
 		return "int32_t"
@@ -102,6 +106,10 @@ func (d DType) Round(f float32) float32 {
 		return F16frombits(F16bits(f))
 	case E4M3:
 		return E4M3frombits(E4M3bits(f))
+	case E5M2:
+		return E5M2frombits(E5M2bits(f))
+	case E8M0:
+		return E8M0frombits(E8M0bits(f))
 	case E2M1:
 		return roundE2M1(f)
 	}

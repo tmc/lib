@@ -478,5 +478,16 @@ func TestRoundIdempotent(t *testing.T) {
 		if f := cuda.E4M3frombits(uint8(b)); f == f && cuda.E4M3bits(f) != uint8(b) {
 			t.Fatalf("e4m3 %#02x -> %v -> %#02x", b, f, cuda.E4M3bits(f))
 		}
+		if f := cuda.E5M2frombits(uint8(b)); f == f && cuda.E5M2bits(f) != uint8(b) {
+			t.Fatalf("e5m2 %#02x -> %v -> %#02x", b, f, cuda.E5M2bits(f))
+		}
+		if f := cuda.E8M0frombits(uint8(b)); f == f {
+			if got := cuda.E8M0bits(f); got != uint8(b) {
+				t.Fatalf("e8m0 pos_inf %#02x -> %v -> %#02x", b, f, got)
+			}
+			if got := cuda.E8M0bitsZero(f); got != uint8(b) {
+				t.Fatalf("e8m0 zero %#02x -> %v -> %#02x", b, f, got)
+			}
+		}
 	}
 }
