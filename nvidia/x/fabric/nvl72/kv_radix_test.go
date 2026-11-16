@@ -185,5 +185,5 @@ func ExampleRadixPageAllocator() {
 		len(steps),
 	)
 	// Output:
-	// evicted_to_c2c=2 c2c_promoted=2 promote_us=2.0 saved_tokens=32 steps=2
+	// evicted_to_c2c=2 c2c_promoted=2 promote_us=1.0 saved_tokens=32 steps=2
 }

@@ -215,3 +215,18 @@ func ExampleEstimateMultiRackPodEP() {
 	// Output:
 	// 288 277 100 true true
 }
+
+// TestLookupPodSpecPerGPUCapacity checks that each generation states its
+// per-GPU HBM capacity: a zero one sends every PD plan to the C2C spill
+// path.
+func TestLookupPodSpecPerGPUCapacity(t *testing.T) {
+	for gen, want := range map[string]int{GenGB200: GB200HBM3eCapGB, GenGB300: GB300HBM3eCapGB} {
+		spec, err := LookupPodSpec(gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.HBM3eCapacityGB != want {
+			t.Errorf("%s HBM3eCapacityGB = %d, want %d", gen, spec.HBM3eCapacityGB, want)
+		}
+	}
+}

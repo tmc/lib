@@ -45,8 +45,8 @@ func TestPlanAdaptiveGINMultiRackEP(t *testing.T) {
 		wantPositive bool
 	}{
 		{
-			name:         "GB200_NVL72_8rail_healthy",
-			gen:          nvl72.GenGB200,
+			name:         "GB300_50G_NVL72_8rail_healthy",
+			gen:          nvl72.GenGB300,
 			numRacks:     4,
 			rails:        make8RailTopology(50.0, nil, nil),
 			wantHealthy:  8,
@@ -81,8 +81,8 @@ func TestPlanAdaptiveGINMultiRackEP(t *testing.T) {
 			wantPositive: true,
 		},
 		{
-			name:         "GB200_NVL72_8rail_degraded_only",
-			gen:          nvl72.GenGB200,
+			name:         "GB300_50G_NVL72_8rail_degraded_only",
+			gen:          nvl72.GenGB300,
 			numRacks:     4,
 			rails:        make8RailTopology(50.0, []int{0, 2, 4, 6}, []int{1, 3, 5, 7}),
 			wantHealthy:  0,

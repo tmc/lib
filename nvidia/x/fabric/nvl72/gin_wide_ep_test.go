@@ -22,12 +22,14 @@ func TestGINPlanMultiRackEP(t *testing.T) {
 		wantGPUs int
 		wantBW   float64
 	}{
-		{name: "GB200_2Racks", gen: GenGB200, numRacks: 2, wantGPUs: 144, wantBW: 50.0},
-		{name: "GB200_4Racks", gen: GenGB200, numRacks: 4, wantGPUs: 288, wantBW: 50.0},
 		{name: "GB300_2Racks", gen: GenGB300, numRacks: 2, wantGPUs: 144, wantBW: 100.0},
 		{name: "GB300_4Racks", gen: GenGB300, numRacks: 4, wantGPUs: 288, wantBW: 100.0},
 	}
 
+	// GB200 has no recorded scale-out rate, so it spans no racks.
+	if _, err := PlanGINMultiRackEP(GenGB200, 2, 64, 4096, 8, 288); err == nil {
+		t.Error("PlanGINMultiRackEP(GB200, 2 racks) succeeded")
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, err := PlanGINMultiRackEP(tc.gen, tc.numRacks, 64, 4096, 8, 288)

@@ -89,6 +89,7 @@ func LookupPodSpec(gen string) (PodSpec, error) {
 		return PodSpec{
 			Generation:          GenGB300,
 			Rack:                GB300NVL72,
+			HBM3eCapacityGB:     GB300HBM3eCapGB,
 			RackHBM3eCapacityTB: 20,
 			Tier1HBM3eGBps:      NVL72HBM3eGBps,
 			Tier2NVLink5GBps:    NVL72NVLink5GBps,

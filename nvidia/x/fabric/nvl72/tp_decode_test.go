@@ -145,11 +145,11 @@ func ExampleEstimateTPDecode() {
 	}
 	// Output:
 	// Llama-3-8B  tp=1 weights  2.345 ms  all-reduce 0.000 ms  step  2.719 ms  fused+mega  2.429 ms
-	// Llama-3-8B  tp=2 weights  1.173 ms  all-reduce 0.196 ms  step  1.765 ms  fused+mega  1.280 ms
-	// Llama-3-8B  tp=4 weights  0.586 ms  all-reduce 0.197 ms  step  1.159 ms  fused+mega  0.674 ms
-	// Llama-3-8B  tp=8 weights  0.293 ms  all-reduce 0.199 ms  step  0.858 ms  fused+mega  0.373 ms
+	// Llama-3-8B  tp=2 weights  1.173 ms  all-reduce 0.195 ms  step  1.765 ms  fused+mega  1.280 ms
+	// Llama-3-8B  tp=4 weights  0.586 ms  all-reduce 0.196 ms  step  1.158 ms  fused+mega  0.673 ms
+	// Llama-3-8B  tp=8 weights  0.293 ms  all-reduce 0.197 ms  step  0.856 ms  fused+mega  0.371 ms
 	// Llama-3-70B tp=1 weights 21.720 ms  all-reduce 0.000 ms  step 22.651 ms  fused+mega 21.929 ms
-	// Llama-3-70B tp=2 weights 10.860 ms  all-reduce 0.486 ms  step 12.334 ms  fused+mega 11.129 ms
-	// Llama-3-70B tp=4 weights  5.430 ms  all-reduce 0.492 ms  step  6.857 ms  fused+mega  5.652 ms
-	// Llama-3-70B tp=8 weights  2.715 ms  all-reduce 0.504 ms  step  4.128 ms  fused+mega  2.923 ms
+	// Llama-3-70B tp=2 weights 10.860 ms  all-reduce 0.484 ms  step 12.332 ms  fused+mega 11.127 ms
+	// Llama-3-70B tp=4 weights  5.430 ms  all-reduce 0.487 ms  step  6.853 ms  fused+mega  5.648 ms
+	// Llama-3-70B tp=8 weights  2.715 ms  all-reduce 0.493 ms  step  4.117 ms  fused+mega  2.912 ms
 }

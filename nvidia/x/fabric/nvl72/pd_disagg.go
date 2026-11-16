@@ -678,6 +678,8 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 			}
 		}
 	}
-
+	if bestPlan.TotalRacks == 0 {
+		return PDDisaggPlan{}, fmt.Errorf("nvl72: %s: no split of %d racks has finite latency estimates", spec.Generation, totalRacks)
+	}
 	return bestPlan, nil
 }

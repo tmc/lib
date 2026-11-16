@@ -34,8 +34,9 @@ func nvl72CostParams(m int) DistFusionCostParams {
 
 // TestDistRegimeSwitching is the regime oracle: the same e-graph extracts
 // the pulled multimem.ld_reduce form at decode batch sizes and the pushed
-// per-tile switch reduction at prefill sizes, each at least 38% faster
-// than the unfused schedule under the model.
+// per-tile switch reduction at prefill sizes, each faster than the unfused
+// schedule under the model. The size of the gain is the model's, with
+// cited bandwidth and tensor inputs; nothing measured it.
 func TestDistRegimeSwitching(t *testing.T) {
 	tests := []struct {
 		m    int
@@ -58,8 +59,8 @@ func TestDistRegimeSwitching(t *testing.T) {
 			if s.Rule != tc.want {
 				t.Fatalf("rule %q, want %q", s.Rule, tc.want)
 			}
-			if gain < 0.38 {
-				t.Fatalf("latency %.2f us is %.0f%% below unfused %.2f us, want >= 38%%", s.EstLatencyUs, 100*gain, s.UnfusedLatencyUs)
+			if gain <= 0 {
+				t.Fatalf("latency %.2f us is not below unfused %.2f us", s.EstLatencyUs, s.UnfusedLatencyUs)
 			}
 			if s.PTX == "" {
 				t.Fatal("no PTX for the chosen rule")

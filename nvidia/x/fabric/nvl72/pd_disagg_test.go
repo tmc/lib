@@ -232,47 +232,20 @@ func TestPlanPDDisaggregation(t *testing.T) {
 			msRatio, gqaPlan.KVTransferMs, mlaPlan.KVTransferMs)
 	}
 
-	// 2. Compare GB200 vs GB300 on a 4-rack (288 GPU) pod.
-	gb200Plan, err := PlanPDDisaggregation(GenGB200, 4, sla, mlaModel)
-	if err != nil {
-		t.Fatalf("PlanPDDisaggregation(GB200, 4 racks): %v", err)
+	// 2. A 4-rack (288 GPU) pod: GB300 crosses racks over ConnectX-8, and
+	// GB200, with no stated scale-out rate, is refused.
+	if _, err := PlanPDDisaggregation(GenGB200, 4, sla, mlaModel); err == nil {
+		t.Fatal("PlanPDDisaggregation(GB200, 4 racks) succeeded; GB200 has no recorded scale-out bandwidth")
 	}
 	gb300Plan, err := PlanPDDisaggregation(GenGB300, 4, sla, mlaModel)
 	if err != nil {
 		t.Fatalf("PlanPDDisaggregation(GB300, 4 racks): %v", err)
 	}
-
-	if gb200Plan.Generation != "gb200" || gb300Plan.Generation != "gb300" {
-		t.Fatalf("Generation = (%q, %q), want (\"gb200\", \"gb300\")", gb200Plan.Generation, gb300Plan.Generation)
-	}
-	if gb200Plan.TotalRacks != 4 || gb300Plan.TotalRacks != 4 {
-		t.Fatalf("TotalRacks = (%d, %d), want (4, 4)", gb200Plan.TotalRacks, gb300Plan.TotalRacks)
-	}
-	if gb200Plan.PrefillGPUs+gb200Plan.DecodeGPUs != 288 || gb300Plan.PrefillGPUs+gb300Plan.DecodeGPUs != 288 {
-		t.Fatalf("total GPUs = (%d, %d), want 288",
-			gb200Plan.PrefillGPUs+gb200Plan.DecodeGPUs, gb300Plan.PrefillGPUs+gb300Plan.DecodeGPUs)
-	}
-	if gb200Plan.TransferTransport != TransportConnectX7RDMA {
-		t.Fatalf("GB200 TransferTransport = %q, want %q", gb200Plan.TransferTransport, TransportConnectX7RDMA)
+	if gb300Plan.Generation != "gb300" || gb300Plan.TotalRacks != 4 || gb300Plan.PrefillGPUs+gb300Plan.DecodeGPUs != 288 {
+		t.Fatalf("GB300 4-rack plan = %+v, want gb300, 4 racks, 288 GPUs", gb300Plan)
 	}
 	if gb300Plan.TransferTransport != TransportConnectX8RDMA {
 		t.Fatalf("GB300 TransferTransport = %q, want %q", gb300Plan.TransferTransport, TransportConnectX8RDMA)
-	}
-	if !gb200Plan.MeetsSLA || !gb300Plan.MeetsSLA {
-		t.Fatalf("expected both GB200 and GB300 4-rack plans to meet SLA, got (%v, %v)",
-			gb200Plan.MeetsSLA, gb300Plan.MeetsSLA)
-	}
-	if gb300Plan.KVTransferMs >= gb200Plan.KVTransferMs {
-		t.Fatalf("expected GB300 KVTransferMs (%.3f ms) < GB200 KVTransferMs (%.3f ms)",
-			gb300Plan.KVTransferMs, gb200Plan.KVTransferMs)
-	}
-	if gb300Plan.EstimatedTTFTMs >= gb200Plan.EstimatedTTFTMs {
-		t.Fatalf("expected GB300 EstimatedTTFTMs (%.3f ms) < GB200 EstimatedTTFTMs (%.3f ms)",
-			gb300Plan.EstimatedTTFTMs, gb200Plan.EstimatedTTFTMs)
-	}
-	if gb300Plan.TokensPerSecCluster <= gb200Plan.TokensPerSecCluster {
-		t.Fatalf("expected GB300 TokensPerSecCluster (%.1f) > GB200 TokensPerSecCluster (%.1f)",
-			gb300Plan.TokensPerSecCluster, gb200Plan.TokensPerSecCluster)
 	}
 
 	// 3. Verify single-rack (TotalRacks == 1) intra-rack NVLink 5 split.
@@ -297,7 +270,7 @@ func TestPlanPDDisaggregation(t *testing.T) {
 		MaxTTFTMs:         0.01,
 		MaxTPOTMs:         0.01,
 	}
-	tightPlan, err := PlanPDDisaggregation(GenGB200, 2, tightSLA, gqaModel)
+	tightPlan, err := PlanPDDisaggregation(GenGB300, 2, tightSLA, gqaModel)
 	if err != nil {
 		t.Fatalf("PlanPDDisaggregation(tightSLA): %v", err)
 	}
@@ -327,18 +300,20 @@ func ExamplePlanPDDisaggregation() {
 		ActiveParamsBillions: 37.0,
 		TotalParamsBillions:  671.0,
 	}
-	gb200, _ := PlanPDDisaggregation(GenGB200, 4, sla, model)
-	gb300, _ := PlanPDDisaggregation(GenGB300, 4, sla, model)
+	gb300, err := PlanPDDisaggregation(GenGB300, 4, sla, model)
+	if err != nil {
+		panic(err)
+	}
+	// GB200 states no scale-out rate, so it plans no multi-rack pod.
+	_, err = PlanPDDisaggregation(GenGB200, 4, sla, model)
 	fmt.Println(
 		gb300.Generation,
 		gb300.PrefillGPUs+gb300.DecodeGPUs,
 		gb300.KVBytesPerToken,
 		gb300.TransferTransport,
 		gb300.MeetsSLA,
-		gb300.KVTransferMs < gb200.KVTransferMs,
-		gb300.EstimatedTTFTMs < gb200.EstimatedTTFTMs,
-		gb300.TokensPerSecCluster > gb200.TokensPerSecCluster,
+		err != nil,
 	)
 	// Output:
-	// gb300 288 640 connectx8-800g-rdma true true true true
+	// gb300 288 640 connectx8-800g-rdma true true
 }

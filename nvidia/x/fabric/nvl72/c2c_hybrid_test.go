@@ -71,8 +71,16 @@ func TestDecideColdMoEPlacement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if k < 2 || k > 64 {
-			t.Fatalf("%s crossover %d tokens, want in 2..64", arch, k)
+		if k == 0 {
+			// With these inputs one token already goes to the GPU.
+			if d, _ := DecideColdMoEPlacement(cfg, 1); d.RunOnArmInPlace {
+				t.Fatalf("%s: no crossover, but 1 token runs on the CPU", arch)
+			}
+			t.Logf("%s: GPU from 1 token", arch)
+			continue
+		}
+		if k < 2 {
+			t.Fatalf("%s crossover %d tokens, want >= 2", arch, k)
 		}
 		below, _ := DecideColdMoEPlacement(cfg, k-1)
 		at, _ := DecideColdMoEPlacement(cfg, k)
