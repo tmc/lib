@@ -168,11 +168,7 @@ func TestNoteSources(t *testing.T) {
 		if !ok {
 			return nil, fmt.Errorf("unknown repository %s", repo)
 		}
-		out, err := exec.Command("git", "-C", dir, "show", commit+":"+path).Output()
-		if err != nil {
-			return nil, fmt.Errorf("git show %s:%s in %s: %w", commit, path, dir, err)
-		}
-		return out, nil
+		return gitShow(dir, commit, path)
 	}
 	n, err := checkNoteSources("../../..", read)
 	if err != nil {
@@ -182,4 +178,48 @@ func TestNoteSources(t *testing.T) {
 		t.Fatal("no Note inputs checked")
 	}
 	t.Logf("%d Note inputs match their source bytes", n)
+}
+
+// gitShow returns the bytes of path at commit in the repository at dir.
+func gitShow(dir, commit, path string) ([]byte, error) {
+	out, err := gitCommand("-C", dir, "show", commit+":"+path).Output()
+	if err != nil {
+		return nil, fmt.Errorf("git show %s:%s in %s: %w", commit, path, dir, err)
+	}
+	return out, nil
+}
+
+// TestGitShowIgnoresInheritedGitDir reads one repository while GIT_DIR, as
+// git rebase -x exports it, names another; the read must answer for the
+// repository it names.
+func TestGitShowIgnoresInheritedGitDir(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	repo := func(text string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "f"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"init", "-q"}, {"add", "f"}, {"commit", "-q", "-m", "f"}} {
+			cmd := gitCommand(append([]string{"-C", dir}, args...)...)
+			cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+				"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		return dir
+	}
+	named := repo("named\n")
+	other := repo("other\n")
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	got, err := gitShow(named, "HEAD", "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "named\n" {
+		t.Errorf("gitShow(named) = %q under GIT_DIR=other, want %q", got, "named\n")
+	}
 }

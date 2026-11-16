@@ -112,7 +112,7 @@ func prepareCuHadronBinaries(t *testing.T, arch string) string {
 	if source == "" {
 		t.Fatal("set CUHADRON_SOURCE_ROOT to the cuHadron checkout at commit " + cuHadronCommit + " or provide a manifested CUHADRON_BINARY_ROOT")
 	}
-	commitOut, err := exec.Command("git", "-C", source, "rev-parse", "HEAD").CombinedOutput()
+	commitOut, err := gitCommand("-C", source, "rev-parse", "HEAD").CombinedOutput()
 	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(commitOut)), cuHadronCommit) {
 		t.Fatalf("cuHadron source must be at %s; got %q (%v)", cuHadronCommit, commitOut, err)
 	}
@@ -121,7 +121,7 @@ func prepareCuHadronBinaries(t *testing.T, arch string) string {
 	if err := os.MkdirAll(buildSource, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := exec.Command("git", "-C", source, "archive", "--format=tar", "HEAD").Output()
+	archive, err := gitCommand("-C", source, "archive", "--format=tar", "HEAD").Output()
 	if err != nil {
 		t.Fatal("archive cuHadron source: ", err)
 	}

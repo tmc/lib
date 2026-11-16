@@ -130,7 +130,7 @@ func TestImportLayerRejects(t *testing.T) {
 // TestNoFamilyNames checks the lowering branches on facts only: no
 // architecture name appears in the frontend's non-test sources.
 func TestNoFamilyNames(t *testing.T) {
-	out, err := exec.Command("git", "grep", "-n", "-i", "-E", `"(llama|qwen|gemma|deepseek|nemotron|mistral|granite)`, "--", ".", ":!*_test.go", ":!testdata").Output()
+	out, err := gitCommand("grep", "-n", "-i", "-E", `"(llama|qwen|gemma|deepseek|nemotron|mistral|granite)`, "--", ".", ":!*_test.go", ":!testdata").Output()
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
