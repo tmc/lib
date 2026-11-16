@@ -3,13 +3,13 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 
 	"github.com/tmc/lib/examples/llama-infer/internal/llamamodel"
+	"github.com/tmc/lib/nvidia/x/rope"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -57,44 +57,26 @@ type RopeScaling struct {
 }
 
 // RopeInvFreq returns the HeadDim/2 rotary inverse frequencies, applying
-// llama3 rope scaling when the config declares it. It follows the
-// transformers implementation, in float32 like it.
+// the config's rope scaling as transformers does (see [rope.Scaling]).
 func (c *ModelConfig) RopeInvFreq() ([]float32, error) {
-	dim := c.HeadDim()
-	if dim <= 0 || dim%2 != 0 {
-		return nil, fmt.Errorf("rope: head dimension %d is not even", dim)
-	}
 	base := float64(c.RopeTheta)
 	if base == 0 {
 		base = 10000
 	}
-	inv := ropeDefaultInvFreq(base, dim)
-	rs := c.RopeScaling
-	if rs == nil {
-		return inv, nil
+	inv, err := rope.InvFreq(base, c.HeadDim())
+	if err != nil {
+		return nil, fmt.Errorf("rope: %w", err)
 	}
-	switch kind := cmp.Or(rs.RopeType, rs.Type); kind {
-	case "", "default":
-		return inv, nil
-	case "llama3":
-	default:
-		return nil, fmt.Errorf("rope: rope_type %q is unsupported", kind)
-	}
-	if rs.Factor <= 0 || rs.HighFreqFactor <= rs.LowFreqFactor || rs.OriginalMaxPositionEmbeddings <= 0 {
-		return nil, errors.New("rope: invalid llama3 rope_scaling")
-	}
-	old := float32(rs.OriginalMaxPositionEmbeddings)
-	factor, low, high := float32(rs.Factor), float32(rs.LowFreqFactor), float32(rs.HighFreqFactor)
-	lowWavelen, highWavelen := old/low, old/high
-	for i, f := range inv {
-		wavelen := 2 * math.Pi / f
-		switch {
-		case wavelen < highWavelen:
-		case wavelen > lowWavelen:
-			inv[i] = f / factor
-		default:
-			smooth := (old/wavelen - low) / (high - low)
-			inv[i] = (1-smooth)*f/factor + smooth*f
+	if rs := c.RopeScaling; rs != nil {
+		s := rope.Scaling{
+			Type:                          cmp.Or(rs.RopeType, rs.Type),
+			Factor:                        rs.Factor,
+			LowFreqFactor:                 rs.LowFreqFactor,
+			HighFreqFactor:                rs.HighFreqFactor,
+			OriginalMaxPositionEmbeddings: rs.OriginalMaxPositionEmbeddings,
+		}
+		if err := s.Apply(inv); err != nil {
+			return nil, fmt.Errorf("rope: %w", err)
 		}
 	}
 	return inv, nil
@@ -112,16 +94,6 @@ func (c *ModelConfig) ropeScaled() bool {
 		return false
 	}
 	return true
-}
-
-// ropeDefaultInvFreq returns the dim/2 unscaled rotary inverse frequencies
-// base^(-2i/dim).
-func ropeDefaultInvFreq(base float64, dim int) []float32 {
-	inv := make([]float32, dim/2)
-	for i := range inv {
-		inv[i] = float32(1 / math.Pow(base, float64(float32(2*i)/float32(dim))))
-	}
-	return inv
 }
 
 // DefaultModelConfig provides a compact configuration for testing.

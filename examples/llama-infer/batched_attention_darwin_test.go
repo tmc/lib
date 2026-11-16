@@ -5,6 +5,8 @@ package main
 import (
 	"math"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/rope"
 )
 
 func TestBatchedAttentionMatchesCPU(t *testing.T) {
@@ -96,7 +98,10 @@ func cpuRowAttention(cfg Config, c *BatchedAttentionCache, q, k, v []float32, po
 	vc := append([]float32(nil), c.V[0].HostSlice()...)
 	out := make([]float32, len(q))
 	scale := float32(1 / math.Sqrt(float64(cfg.HeadDim)))
-	invFreq := ropeDefaultInvFreq(float64(cfg.RopeTheta), cfg.HeadDim)
+	invFreq, err := rope.InvFreq(float64(cfg.RopeTheta), cfg.HeadDim)
+	if err != nil {
+		panic(err)
+	}
 	for b, p := range pos {
 		applyRoPE(q[b*qd:(b+1)*qd], p, cfg.NumHeads, cfg.HeadDim, invFreq)
 		applyRoPE(k[b*kd:(b+1)*kd], p, cfg.NumKVHeads, cfg.HeadDim, invFreq)

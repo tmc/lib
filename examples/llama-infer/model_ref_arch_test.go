@@ -28,19 +28,20 @@ func forwardDigest(cfg *ModelConfig, tokens []int32) string {
 
 // llamaShapes are configurations whose query width is the hidden width, as
 // in every Llama the engine served before Qwen3. Their digests were taken
-// from Forward before head_dim, QK-norm and tied embeddings became facts;
-// the reference must reproduce them bit for bit.
+// from Forward before head_dim, QK-norm and tied embeddings became facts,
+// and retaken when RopeInvFreq began rounding like transformers (package
+// rope); the reference must reproduce them bit for bit.
 var llamaShapes = []struct {
 	name   string
 	cfg    func() ModelConfig
 	digest string
 }{
-	{"default", DefaultModelConfig, "10bed675d9b373e9528b86c650fe2019c0d468406f247b6d8351cf42f0396323"},
+	{"default", DefaultModelConfig, "7aa3be2daa72da3432a785534ca99001d6c39cc6031c91bca84d9ff876e2f5e2"},
 	{"explicit head_dim", func() ModelConfig {
 		c := DefaultModelConfig()
 		c.HiddenSize, c.NumAttentionHeads, c.NumKeyValueHeads, c.ExplicitHeadDim = 128, 8, 2, 16
 		return c
-	}, "ecb37b94f73d984fe01593382c222dddc82f5e3b6148e6a167c5e6ffca3f3648"},
+	}, "e58f79a723e3bb134dfd0285e6046b270078a3e2479de1ab09e170b33067eab2"},
 }
 
 func TestForwardLlamaShapesUnchanged(t *testing.T) {
