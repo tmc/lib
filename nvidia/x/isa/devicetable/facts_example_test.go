@@ -34,7 +34,7 @@ func ExampleRegister() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(p.Target, p.Product, p.SMs.Value, p.SMs.Source, p.MemoryGBps.Value, p.MemoryGBps.Source)
+	fmt.Println(p.Target, p.Product, p.SMs.Value, p.SMs.Source, p.MemoryReadGBps.Value, p.MemoryReadGBps.Source)
 	// Output:
 	// true
 	// sm_121a Example Device 48 probed 234 probed
@@ -45,9 +45,14 @@ func ExampleFacts_Compare() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	for _, d := range fs[0].Compare() {
+	// A record that disagrees with the built-in probe.
+	f := fs[0]
+	v := f.Attributes["maxBlocksPerMultiprocessor"]
+	v.Value = 16
+	f.Attributes["maxBlocksPerMultiprocessor"] = v
+	for _, d := range f.Compare() {
 		fmt.Println(d)
 	}
 	// Output:
-	// memoryBandwidthGBps: record 234 (probed), built-in 273 (unverified)
+	// maxBlocksPerMultiprocessor: record 16 (probed), built-in 24 (probed)
 }

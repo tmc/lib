@@ -170,15 +170,17 @@ var profileAttrs = []string{
 // For a product the built-in table lists, it is that product's profile
 // with each value f measured in place of the built-in one: the driver
 // attributes, the L2 size and the cluster sizes among them; the memory
-// size, if f's [Memory] was read with cuDeviceTotalMem; the memory
-// bandwidth, if f holds a device-resident [StreamRead]; and the copy rates
-// f's [Copy] sections time. Each rate is the median, rounded to a whole
-// GB/s.
+// size, if f's [Memory] was read with cuDeviceTotalMem; the achieved
+// read rate, MemoryReadGBps, if f holds a device-resident [StreamRead];
+// and the copy rates f's [Copy] sections time. Each rate is the median,
+// rounded to a whole GB/s. A measured rate never replaces a cited peak:
+// MemoryGBps keeps the table's figure.
 //
 // For any other product it is a profile built from f alone, and f must hold
 // the attributes a planner sizes a launch by and a device-resident
 // StreamRead; a record without them is an error, not a profile with
-// holes. Two values no measurement here produces, Tensor Memory and
+// holes. Its MemoryGBps is [Unknown], since a read rate is not a peak.
+// Two values no measurement here produces, Tensor Memory and
 // NVLink bandwidth, and the cluster sizes where f holds none, take the
 // value every listed product of the same target has, marked [Unverified]
 // with a note saying so, and are [Unknown] when the target is not listed
@@ -212,6 +214,7 @@ func (f Facts) Profile() (Profile, error) {
 	if s := f.StreamRead; s == nil || s.Residency != "device" {
 		return Profile{}, fmt.Errorf("cudadevicetable: record of %s has no device-resident stream read, so it gives no memory bandwidth for a product the table does not list", f.Device.Name)
 	}
+	p.MemoryGBps = Value{Source: Unknown, Note: "no source states the peak: the record gives the achieved read rate, MemoryReadGBps, which is not the peak"}
 	for _, name := range []string{"tensorMemoryPerMultiprocessor", "clusterSize", "clusterSizeOptin", "nvlinkBandwidthGBps", "nvlinkGeneration"} {
 		*p.values()[name] = sharedValue(name, target, listed)
 	}
@@ -234,7 +237,7 @@ func (f Facts) overlay(p *Profile) {
 		where = " on " + f.Conditions.Host
 	}
 	if s := f.StreamRead; s != nil && s.Residency == "device" {
-		p.MemoryGBps = Value{
+		p.MemoryReadGBps = Value{
 			Value:      int64(math.Round(s.GBps)),
 			Source:     Probed,
 			Instrument: streamInstrument,

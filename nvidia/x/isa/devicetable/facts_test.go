@@ -264,22 +264,23 @@ func TestBuiltinFacts(t *testing.T) {
 	}
 }
 
-// TestGB10RecordAgainstBuiltin states where the measured GB10 record and
-// the built-in GB10 row disagree: on the memory bandwidth alone, where the
-// built-in value is the datasheet's.
+// TestGB10RecordAgainstBuiltin checks that the measured GB10 record and
+// the built-in GB10 row do not disagree: the record's read rate fills the
+// achieved field the row leaves unknown, and the row's cited peak stays.
 func TestGB10RecordAgainstBuiltin(t *testing.T) {
-	diffs := gb10Facts(t).Compare()
-	if len(diffs) != 1 {
-		t.Fatalf("differences = %v, want only the memory bandwidth", diffs)
+	f := gb10Facts(t)
+	if diffs := f.Compare(); len(diffs) != 0 {
+		t.Fatalf("differences = %v, want none", diffs)
 	}
-	d := diffs[0]
-	if d.Name != "memoryBandwidthGBps" || d.Builtin.Value != 273 || d.Builtin.Source != Unverified || d.Supplied.Value != 234 || d.Supplied.Source != Probed {
-		t.Errorf("difference = %v", d)
+	p, err := f.Profile()
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Each side says what it is: the row's figure is the datasheet's, the
-	// record's a measurement.
-	if !strings.Contains(d.Builtin.Note, "datasheet peak, not a measurement") || !strings.Contains(d.Supplied.Note, "measured") || d.Supplied.Instrument != streamInstrument {
-		t.Errorf("built-in note %q, supplied %q via %q", d.Builtin.Note, d.Supplied.Note, d.Supplied.Instrument)
+	if p.MemoryGBps.Value != 273 || p.MemoryGBps.Source != Unverified || !strings.Contains(p.MemoryGBps.Note, "datasheet peak, not a measurement") {
+		t.Errorf("peak = %+v, want the datasheet's 273", p.MemoryGBps)
+	}
+	if r := p.MemoryReadGBps; r.Value != 234 || r.Source != Probed || r.Instrument != streamInstrument || !strings.Contains(r.Note, "measured") {
+		t.Errorf("achieved read = %+v, want the record's 234 via %s", r, streamInstrument)
 	}
 	if got := unlistedFacts(t, "NVIDIA Test Device", "13.9").Compare(); len(got) != 0 {
 		t.Errorf("a device the table does not hold differs from it: %v", got)
@@ -314,8 +315,11 @@ func TestSuppliedRecordOverridesBuiltin(t *testing.T) {
 		if p.Product != "GB10" || p.Target != "sm_121a" {
 			t.Errorf("profile = %s/%s", p.Target, p.Product)
 		}
-		if p.MemoryGBps.Value != 234 || p.MemoryGBps.Source != Probed {
-			t.Errorf("memory bandwidth = %+v, want the record's 234 GB/s", p.MemoryGBps)
+		if p.MemoryGBps != before.MemoryGBps {
+			t.Errorf("memory bandwidth = %+v, want the cited peak %+v", p.MemoryGBps, before.MemoryGBps)
+		}
+		if p.MemoryReadGBps.Value != 234 || p.MemoryReadGBps.Source != Probed {
+			t.Errorf("achieved read = %+v, want the record's 234 GB/s", p.MemoryReadGBps)
 		}
 		if p.BlocksPerSM.Value != 16 {
 			t.Errorf("blocks per SM = %d, want the record's 16 over the built-in probe's 24", p.BlocksPerSM.Value)
@@ -420,12 +424,12 @@ func TestSuppliedRecordAddsAnUnlistedProduct(t *testing.T) {
 			if p.Target != "sm_139a" || p.Product != "Test Device" {
 				t.Errorf("profile = %s/%s", p.Target, p.Product)
 			}
-			if p.SMs.Value != 40 || p.SMs.Source != Probed || p.SharedPerBlockOptin.Value != 101376 || p.MemoryGBps.Value != 234 {
+			if p.SMs.Value != 40 || p.SMs.Source != Probed || p.SharedPerBlockOptin.Value != 101376 || p.MemoryReadGBps.Value != 234 {
 				t.Errorf("profile = %+v, want the record's values", p)
 			}
 			// Nothing measured these and no listed product shares the
 			// target, so they are unknown, not zero-with-a-reason.
-			want := []string{"clusterSize", "clusterSizeOptin", "coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "nvlinkBandwidthGBps", "nvlinkGeneration", "peerBandwidthGBps", "tensorMemoryPerMultiprocessor"}
+			want := []string{"clusterSize", "clusterSizeOptin", "coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "memoryBandwidthGBps", "nvlinkBandwidthGBps", "nvlinkGeneration", "peerBandwidthGBps", "tensorMemoryPerMultiprocessor"}
 			if got := p.Unknown(); !reflect.DeepEqual(got, want) {
 				t.Errorf("unknown values = %v, want %v", got, want)
 			}
@@ -480,7 +484,7 @@ func TestSuppliedRecordAddsAnUnlistedProduct(t *testing.T) {
 			t.Errorf("NVLink %d, cluster %d", p.NVLinkGBps.Value, p.ClusterSizeOptin.Value)
 		}
 		// Only what neither the record nor a listed product records.
-		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "peerBandwidthGBps"}
+		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "memoryBandwidthGBps", "peerBandwidthGBps"}
 		if u := p.Unknown(); !reflect.DeepEqual(u, want) {
 			t.Errorf("unknown values = %v, want %v", u, want)
 		}
@@ -617,8 +621,8 @@ func TestFactsFromEnvironment(t *testing.T) {
 		if p, err := LookupDevice("NVIDIA Other Device", 13, 9); err != nil || p.Product != "Other Device" {
 			t.Errorf("LookupDevice = %s, %v", p.Product, err)
 		}
-		if p, err := LookupProfile("GB10"); err != nil || p.MemoryGBps.Value != 234 {
-			t.Errorf("GB10 memory bandwidth = %d, %v; want the supplied 234", p.MemoryGBps.Value, err)
+		if p, err := LookupProfile("GB10"); err != nil || p.MemoryReadGBps.Value != 234 {
+			t.Errorf("GB10 achieved read = %d, %v; want the supplied 234", p.MemoryReadGBps.Value, err)
 		}
 	})
 	t.Run("unset", func(t *testing.T) {
@@ -718,7 +722,7 @@ func TestFactsHostLabelOptional(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := p.MemoryGBps.Note; !strings.HasSuffix(n, "measured 2026-11-12; rounded") {
+	if n := p.MemoryReadGBps.Note; !strings.HasSuffix(n, "measured 2026-11-12; rounded") {
 		t.Errorf("bandwidth note = %q, want no host named", n)
 	}
 }

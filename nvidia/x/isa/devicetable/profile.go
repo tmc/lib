@@ -35,7 +35,8 @@ type Profile struct {
 	TMEMPerSM           Value // bytes of Tensor Memory per SM; 0 without tcgen05
 	ClusterSize         Value // largest portable thread block cluster
 	ClusterSizeOptin    Value // largest cluster with cudaFuncAttributeNonPortableClusterSizeAllowed
-	MemoryGBps          Value // device memory bandwidth, 10⁹ bytes per second
+	MemoryGBps          Value // device memory bandwidth, the cited peak, 10⁹ bytes per second
+	MemoryReadGBps      Value // device memory streaming-read rate a kernel achieved, 10⁹ bytes per second; never the peak
 	NVLinkGBps          Value // GPU-to-GPU NVLink bandwidth per GPU, both directions; 0 without NVLink
 	NVLinkGen           Value // NVLink generation; 0 without NVLink
 
@@ -77,7 +78,7 @@ func (p Profile) Validate() error {
 				return fmt.Errorf("%s/%s: %s is unknown and must have a note, no instrument and value 0", p.Target, p.Product, name)
 			}
 		case Probed:
-			if !knownInstrument(v.Instrument) && !(name == "memoryBandwidthGBps" && v.Instrument == streamInstrument) {
+			if !knownInstrument(v.Instrument) && !(name == "memoryReadGBps" && v.Instrument == streamInstrument) {
 				return fmt.Errorf("%s/%s: %s is probed but names instrument %q", p.Target, p.Product, name, v.Instrument)
 			}
 		case Derived, Unverified, Reported:
@@ -119,6 +120,7 @@ func (p *Profile) values() map[string]*Value {
 		"clusterSize":                      &p.ClusterSize,
 		"clusterSizeOptin":                 &p.ClusterSizeOptin,
 		"memoryBandwidthGBps":              &p.MemoryGBps,
+		"memoryReadGBps":                   &p.MemoryReadGBps,
 		"nvlinkBandwidthGBps":              &p.NVLinkGBps,
 		"nvlinkGeneration":                 &p.NVLinkGen,
 		"l2CacheSize":                      &p.L2Bytes,
@@ -134,7 +136,7 @@ func (p *Profile) values() map[string]*Value {
 // unrecord marks unknown, with note, the values no datasheet row or
 // measuring tool here fills in for every product.
 func (p *Profile) unrecord(note string) {
-	for _, v := range []*Value{&p.L2Bytes, &p.MemoryBytes, &p.ColdCodeL2Ns, &p.ColdCodeMemoryNs, &p.HostToDeviceGBps, &p.HostToDeviceRemoteGBps, &p.PeerGBps} {
+	for _, v := range []*Value{&p.MemoryReadGBps, &p.L2Bytes, &p.MemoryBytes, &p.ColdCodeL2Ns, &p.ColdCodeMemoryNs, &p.HostToDeviceGBps, &p.HostToDeviceRemoteGBps, &p.PeerGBps} {
 		*v = Value{Source: Unknown, Note: note}
 	}
 }

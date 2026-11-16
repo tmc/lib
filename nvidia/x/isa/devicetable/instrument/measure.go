@@ -199,7 +199,8 @@ var all = []Measure{
 		Package: measureCmd, Symbol: "cudaMeter.ClusterSizes", Run: runMeasure,
 		Reads: "cuOccupancyMaxPotentialClusterSize for the same kernel with cudaFuncAttributeNonPortableClusterSizeAllowed set",
 	},
-	streamRead("devicetable.Profile.MemoryGBps", "the datasheet figure is the interface peak; a supplied record's stream read replaces it in the profile today (Facts.overlay), which this package's rule would keep beside it instead"),
+	streamRead("devicetable.Profile.MemoryGBps", "the field is the cited interface peak and no measurement replaces it; the read rate fills MemoryReadGBps beside it, so a reading below the peak is the achievable fraction, not a disagreement"),
+	streamRead("devicetable.Profile.MemoryReadGBps", "the field is this achieved rate: a supplied record's stream read fills it (Facts.overlay)"),
 	memorySize("devicetable.Profile.MemoryBytes", "the field is defined as the driver's total, so the reading is the value"),
 	{
 		Value: "devicetable.Profile.NVLinkGBps", Scope: TwoGPUs, Kind: Achieved,
