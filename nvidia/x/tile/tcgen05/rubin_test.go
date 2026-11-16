@@ -11,51 +11,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-func TestRubinSpecs(t *testing.T) {
-	r100 := DefaultRubinSpec()
-	if r100.Name != "Vera Rubin R100" {
-		t.Fatalf("r100.Name = %q, want %q", r100.Name, "Vera Rubin R100")
-	}
-	if r100.Target != "sm_107a" || r100.FamilyTarget != "sm_107f" {
-		t.Fatalf("r100 targets = (%q, %q), want (sm_107a, sm_107f)", r100.Target, r100.FamilyTarget)
-	}
-	if r100.HBM4Bytes != 288<<30 {
-		t.Fatalf("r100.HBM4Bytes = %d, want %d", r100.HBM4Bytes, int64(288<<30))
-	}
-	if r100.HBM4BandwidthGBps != 13000 {
-		t.Fatalf("r100.HBM4BandwidthGBps = %v, want 13000", r100.HBM4BandwidthGBps)
-	}
-	if r100.NVLink6BandwidthGBps != 3600 {
-		t.Fatalf("r100.NVLink6BandwidthGBps = %v, want 3600", r100.NVLink6BandwidthGBps)
-	}
-	if r100.MaxClusterCTAs != 32 {
-		t.Fatalf("r100.MaxClusterCTAs = %d, want 32", r100.MaxClusterCTAs)
-	}
-	if !r100.SupportsLUTDecompressB || !r100.SupportsCollectorB || !r100.SupportsSyncRestrictReadA || !r100.SupportsTI16 {
-		t.Fatalf("r100 capability flags not all true: %+v", r100)
-	}
-
-	r200 := DefaultRubinUltraSpec()
-	if r200.Name != "Rubin Ultra R200" {
-		t.Fatalf("r200.Name = %q, want %q", r200.Name, "Rubin Ultra R200")
-	}
-	if r200.Target != "sm_107a" || r200.FamilyTarget != "sm_107f" {
-		t.Fatalf("r200 targets = (%q, %q), want (sm_107a, sm_107f)", r200.Target, r200.FamilyTarget)
-	}
-	if r200.HBM4Bytes != 576<<30 {
-		t.Fatalf("r200.HBM4Bytes = %d, want %d", r200.HBM4Bytes, int64(576<<30))
-	}
-	if r200.HBM4BandwidthGBps != 22000 {
-		t.Fatalf("r200.HBM4BandwidthGBps = %v, want 22000", r200.HBM4BandwidthGBps)
-	}
-	if r200.NVLink6BandwidthGBps != 3600 || r200.MaxClusterCTAs != 32 {
-		t.Fatalf("r200 interconnect/cluster spec mismatch: %+v", r200)
-	}
-	if !r200.SupportsLUTDecompressB || !r200.SupportsCollectorB || !r200.SupportsSyncRestrictReadA || !r200.SupportsTI16 {
-		t.Fatalf("r200 capability flags not all true: %+v", r200)
-	}
-}
-
 func TestQuantize3BitLUTBAndLUTDecompressGEMM(t *testing.T) {
 	const (
 		M = 128
@@ -257,23 +212,19 @@ func TestTCGen05EarlyReleasePipelineGEMM(t *testing.T) {
 }
 
 func ExampleTCGen05LUTDecompressGEMM() {
-	spec := DefaultRubinSpec()
 	k := TCGen05LUTDecompressGEMM{
 		Name:       "rubin_lut_b_gemm",
 		M:          128,
 		N:          128,
 		K:          64,
-		Target:     spec.FamilyTarget,
+		Target:     "sm_107f",
 		CollectorB: CollectorFill,
 	}
 	src, err := k.CUDA()
 	fmt.Println(
 		err == nil,
-		spec.Target,
-		spec.FamilyTarget,
-		spec.MaxClusterCTAs,
 		strings.Contains(src, "tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32.collector::b::fill"),
 	)
 	// Output:
-	// true sm_107a sm_107f 32 true
+	// true true
 }
