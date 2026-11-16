@@ -3,7 +3,6 @@ package rank
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 )
@@ -30,8 +29,6 @@ type CandidateIdiom struct {
 	Target             string                    `json:"target"`
 	PTXSequence        []string                  `json:"ptx_sequence"`
 	InstructionCount   int                       `json:"instruction_count"`
-	EstimatedCycles    float64                   `json:"estimated_cycles"`
-	RegistersUsed      int                       `json:"registers_used"`
 	VerifiedExhaustive bool                      `json:"verified_exhaustive"`
 	MutantRejected     bool                      `json:"mutant_rejected"`
 	EvalFunc           func(input uint32) uint32 `json:"-"`
@@ -62,22 +59,20 @@ type OnlineStallFeedback struct {
 // MacroSchedule describes a complete tile, pipeline, cluster, TMEM, and
 // warp-specialization schedule for a target GPU architecture.
 type MacroSchedule struct {
-	Name                        string  `json:"name"`
-	Target                      string  `json:"target"`
-	TileM                       int     `json:"tile_m"`
-	TileN                       int     `json:"tile_n"`
-	TileK                       int     `json:"tile_k"`
-	PipelineStages              int     `json:"pipeline_stages"`
-	CTAGroup                    int     `json:"cta_group"`
-	MMAInstruction              string  `json:"mma_instruction"`
-	UseTMEM                     bool    `json:"use_tmem"`
-	TMEMColumns                 int     `json:"tmem_columns"`
-	UseEarlyReleaseSyncRestrict bool    `json:"use_early_release_sync_restrict"`
-	UseLdRedSpCompress          bool    `json:"use_ld_red_sp_compress"`
-	ProducerMaxRegs             int     `json:"producer_max_regs"`
-	ConsumerMaxRegs             int     `json:"consumer_max_regs"`
-	EstimatedLatencyUS          float64 `json:"estimated_latency_us"`
-	AchievedSOLPercent          float64 `json:"achieved_sol_percent"`
+	Name                        string `json:"name"`
+	Target                      string `json:"target"`
+	TileM                       int    `json:"tile_m"`
+	TileN                       int    `json:"tile_n"`
+	TileK                       int    `json:"tile_k"`
+	PipelineStages              int    `json:"pipeline_stages"`
+	CTAGroup                    int    `json:"cta_group"`
+	MMAInstruction              string `json:"mma_instruction"`
+	UseTMEM                     bool   `json:"use_tmem"`
+	TMEMColumns                 int    `json:"tmem_columns"`
+	UseEarlyReleaseSyncRestrict bool   `json:"use_early_release_sync_restrict"`
+	UseLdRedSpCompress          bool   `json:"use_ld_red_sp_compress"`
+	ProducerMaxRegs             int    `json:"producer_max_regs"`
+	ConsumerMaxRegs             int    `json:"consumer_max_regs"`
 }
 
 // Rulebook persists discovered macro schedules and verified sub-byte micro-idioms.
@@ -336,8 +331,8 @@ func verifyExhaustiveAndMutant(candEval, mutantEval, refEval func(uint32) uint32
 // and kind, exhaustively verifies every candidate over all 16 E2M1 nibble values
 // (0x0..0xF) and all 256 packed byte pairs (0x00..0xFF), confirms that a 1-bit
 // LUT/constant mutant is rejected, filters out instructions unsupported on
-// target, and returns the sorted Pareto frontier along with the winning
-// minimum-cycle [CandidateIdiom].
+// target, and returns the verified candidates, fewest instructions first,
+// with the first as the winner.
 func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, CandidateIdiom, error) {
 	if !isValidTarget(target) {
 		return nil, CandidateIdiom{}, fmt.Errorf("discover sub-byte idiom: unsupported target %q", target)
@@ -366,10 +361,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 						"fma.rn.f16x2 %r4, %r2, 0x78007800, 0x00000000;",
 						"fma.rn.f16x2 %r5, %r3, 0x78007800, %r4;",
 					},
-					InstructionCount: 5,
-					EstimatedCycles:  6.0,
-					RegistersUsed:    5,
-					EvalFunc:         evalBitShiftE2M1Dequant(0x0000),
+					EvalFunc: evalBitShiftE2M1Dequant(0x0000),
 				},
 				mutantEval: evalBitShiftE2M1Dequant(0x0200),
 			},
@@ -383,10 +375,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 						"prmt.b32 %r2, 0x3e3c3800, 0x46444240, %r1;",
 						"lop3.b32 %r3, %r2, %r0, 0x80008000, 0xea;",
 					},
-					InstructionCount: 3,
-					EstimatedCycles:  3.2,
-					RegistersUsed:    3,
-					EvalFunc:         evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444240, 0x80008000),
+					EvalFunc: evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444240, 0x80008000),
 				},
 				// 1-bit LUT mutant in LUT0 (0x3e3c3800 -> 0x3e3c3900).
 				mutantEval: evalPRMTLop3E2M1DequantWithLUT(0x3e3c3900, 0x46444240, 0x80008000),
@@ -399,10 +388,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 					PTXSequence: []string{
 						"cvt.rn.f16x2.e2m1x2 %r1, %r0;",
 					},
-					InstructionCount: 1,
-					EstimatedCycles:  1.5,
-					RegistersUsed:    2,
-					EvalFunc:         evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444240, 0x80008000),
+					EvalFunc: evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444240, 0x80008000),
 				},
 				mutantEval: evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444241, 0x80008000),
 			},
@@ -421,10 +407,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 						"prmt.b32 %r_ue8m0, %r_inv, 0x0, 0x0003;",
 						"lop3.b32 %r_q, %r_scaled, 0x000000f0, 0x0000000f, 0xea;",
 					},
-					InstructionCount: 4,
-					EstimatedCycles:  5.5,
-					RegistersUsed:    4,
-					EvalFunc:         evalDynamicScaleQuantWithMask(0x7f, 0x0f),
+					EvalFunc: evalDynamicScaleQuantWithMask(0x7f, 0x0f),
 				},
 				mutantEval: evalDynamicScaleQuantWithMask(0x7e, 0x0f),
 			},
@@ -437,10 +420,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 						"redux.sync.max.f32 %r_amax, %r_abs, 0xffffffff;",
 						"cvt.rn.satfinite.e2m1x2.f32 %r_q, %r_hi, %r_lo;",
 					},
-					InstructionCount: 2,
-					EstimatedCycles:  2.4,
-					RegistersUsed:    3,
-					EvalFunc:         evalDynamicScaleQuantWithMask(0x7f, 0x0f),
+					EvalFunc: evalDynamicScaleQuantWithMask(0x7f, 0x0f),
 				},
 				mutantEval: evalDynamicScaleQuantWithMask(0x7f, 0x07),
 			},
@@ -452,10 +432,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 					PTXSequence: []string{
 						"cvt.rn.satfinite.scaled::n1::ue8m0.ue5m3x2.f32 %r_q, %r_hi, %r_lo, %r_scale;",
 					},
-					InstructionCount: 1,
-					EstimatedCycles:  1.2,
-					RegistersUsed:    2,
-					EvalFunc:         evalDynamicScaleQuantWithMask(0x7f, 0x0f),
+					EvalFunc: evalDynamicScaleQuantWithMask(0x7f, 0x0f),
 				},
 				mutantEval: evalDynamicScaleQuantWithMask(0x3f, 0x0f),
 			},
@@ -474,10 +451,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 						"fma.rn.f16x2 %r3, %r1, %r2, %r1;",
 						"prmt.b32 %r4, %r3, 0x3e3c3800, 0x0013;",
 					},
-					InstructionCount: 4,
-					EstimatedCycles:  4.8,
-					RegistersUsed:    4,
-					EvalFunc:         evalResidualActEpilogueWithBias(1, 0x07),
+					EvalFunc: evalResidualActEpilogueWithBias(1, 0x07),
 				},
 				mutantEval: evalResidualActEpilogueWithBias(2, 0x07),
 			},
@@ -491,10 +465,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 						"tanh.approx.f16x2 %r2, %r1;",
 						"cvt.rn.satfinite.e2m1x2.f16x2 %r3, %r2;",
 					},
-					InstructionCount: 3,
-					EstimatedCycles:  2.8,
-					RegistersUsed:    3,
-					EvalFunc:         evalResidualActEpilogueWithBias(1, 0x07),
+					EvalFunc: evalResidualActEpilogueWithBias(1, 0x07),
 				},
 				mutantEval: evalResidualActEpilogueWithBias(1, 0x03),
 			},
@@ -509,6 +480,7 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 		if !isCandidateLegalForTarget(target, rc.idiom.PTXSequence) {
 			continue
 		}
+		rc.idiom.InstructionCount = len(rc.idiom.PTXSequence)
 		okEx, okMut := verifyExhaustiveAndMutant(rc.idiom.EvalFunc, rc.mutantEval, refEval)
 		if !okEx || !okMut {
 			continue
@@ -521,57 +493,25 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 		return nil, CandidateIdiom{}, fmt.Errorf("discover sub-byte idiom: no verified legal candidates for target %s kind %s", target, kind)
 	}
 
+	// No cost model ranks the candidates: the fewest instructions wins,
+	// then the name, so the choice is deterministic.
 	slices.SortFunc(verified, func(a, b CandidateIdiom) int {
-		if a.EstimatedCycles != b.EstimatedCycles {
-			if a.EstimatedCycles < b.EstimatedCycles {
-				return -1
-			}
-			return 1
+		if a.InstructionCount != b.InstructionCount {
+			return a.InstructionCount - b.InstructionCount
 		}
-		if a.RegistersUsed != b.RegistersUsed {
-			return a.RegistersUsed - b.RegistersUsed
-		}
-		return a.InstructionCount - b.InstructionCount
+		return strings.Compare(a.Name, b.Name)
 	})
-
-	// Filter to the Pareto frontier on (EstimatedCycles, RegistersUsed, InstructionCount)
-	// while keeping verified candidates sorted by EstimatedCycles ascending.
-	var pareto []CandidateIdiom
-	for _, c := range verified {
-		dominated := false
-		for _, p := range pareto {
-			if p.EstimatedCycles <= c.EstimatedCycles &&
-				p.RegistersUsed <= c.RegistersUsed &&
-				p.InstructionCount <= c.InstructionCount &&
-				(p.EstimatedCycles < c.EstimatedCycles || p.RegistersUsed < c.RegistersUsed || p.InstructionCount < c.InstructionCount) {
-				dominated = true
-				break
-			}
-		}
-		if !dominated {
-			pareto = append(pareto, c)
-		}
-	}
-	if len(pareto) == 0 {
-		pareto = verified
-	}
-	return verified, pareto[0], nil
+	return verified, verified[0], nil
 }
 
 // DiscoverMacroSchedule enumerates legal tile, pipeline, CTA cluster, TMEM, and
 // warp-specialization schedules for target and workload w, applies online
-// stall/spill feedback when non-nil, ranks schedules by estimated latency, and
-// returns the winning [MacroSchedule] along with the full ranked candidate list.
+// stall/spill feedback when non-nil, and returns the first legal schedule
+// along with every legal one, in the order listed. No cost model or
+// measurement ranks them.
 func DiscoverMacroSchedule(target string, w WorkloadSpec, feedback *OnlineStallFeedback) (MacroSchedule, []MacroSchedule, error) {
 	if !isValidTarget(target) {
 		return MacroSchedule{}, nil, fmt.Errorf("discover macro schedule: unsupported target %q", target)
-	}
-
-	m := max(w.M, 1)
-	n := max(w.N, 1)
-	k := max(w.K, 1)
-	if w.BatchSize > 0 && w.IsDecode && m == 1 {
-		m = w.BatchSize
 	}
 
 	var candidates []MacroSchedule
@@ -580,124 +520,110 @@ func DiscoverMacroSchedule(target string, w WorkloadSpec, feedback *OnlineStallF
 	case "sm_90a":
 		candidates = []MacroSchedule{
 			{
-				Name:               "sm90a_wgmma_ws_128x128x64_s3",
-				Target:             target,
-				TileM:              128,
-				TileN:              128,
-				TileK:              64,
-				PipelineStages:     3,
-				CTAGroup:           1,
-				MMAInstruction:     "wgmma.mma_async",
-				UseTMEM:            false,
-				TMEMColumns:        0,
-				ProducerMaxRegs:    48,
-				ConsumerMaxRegs:    192,
-				EstimatedLatencyUS: 44.0,
-				AchievedSOLPercent: 76.0,
+				Name:            "sm90a_wgmma_ws_128x128x64_s3",
+				Target:          target,
+				TileM:           128,
+				TileN:           128,
+				TileK:           64,
+				PipelineStages:  3,
+				CTAGroup:        1,
+				MMAInstruction:  "wgmma.mma_async",
+				UseTMEM:         false,
+				TMEMColumns:     0,
+				ProducerMaxRegs: 48,
+				ConsumerMaxRegs: 192,
 			},
 			{
-				Name:               "sm90a_wgmma_ws_128x256x64_s4",
-				Target:             target,
-				TileM:              128,
-				TileN:              256,
-				TileK:              64,
-				PipelineStages:     4,
-				CTAGroup:           1,
-				MMAInstruction:     "wgmma.mma_async",
-				UseTMEM:            false,
-				TMEMColumns:        0,
-				ProducerMaxRegs:    40,
-				ConsumerMaxRegs:    232,
-				EstimatedLatencyUS: 39.5,
-				AchievedSOLPercent: 83.5,
+				Name:            "sm90a_wgmma_ws_128x256x64_s4",
+				Target:          target,
+				TileM:           128,
+				TileN:           256,
+				TileK:           64,
+				PipelineStages:  4,
+				CTAGroup:        1,
+				MMAInstruction:  "wgmma.mma_async",
+				UseTMEM:         false,
+				TMEMColumns:     0,
+				ProducerMaxRegs: 40,
+				ConsumerMaxRegs: 232,
 			},
 			{
-				Name:               "sm90a_wgmma_spill_safe_128x64x64_s2",
-				Target:             target,
-				TileM:              128,
-				TileN:              64,
-				TileK:              64,
-				PipelineStages:     2,
-				CTAGroup:           1,
-				MMAInstruction:     "wgmma.mma_async",
-				UseTMEM:            false,
-				TMEMColumns:        0,
-				ProducerMaxRegs:    40,
-				ConsumerMaxRegs:    168,
-				EstimatedLatencyUS: 46.5,
-				AchievedSOLPercent: 73.0,
+				Name:            "sm90a_wgmma_spill_safe_128x64x64_s2",
+				Target:          target,
+				TileM:           128,
+				TileN:           64,
+				TileK:           64,
+				PipelineStages:  2,
+				CTAGroup:        1,
+				MMAInstruction:  "wgmma.mma_async",
+				UseTMEM:         false,
+				TMEMColumns:     0,
+				ProducerMaxRegs: 40,
+				ConsumerMaxRegs: 168,
 			},
 		}
 
 	case "sm_120a", "sm_121a":
 		candidates = []MacroSchedule{
 			{
-				Name:               target + "_mma_mxf4nvf4_128x128x64_s3",
-				Target:             target,
-				TileM:              128,
-				TileN:              128,
-				TileK:              64,
-				PipelineStages:     3,
-				CTAGroup:           1,
-				MMAInstruction:     "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale",
-				UseTMEM:            false,
-				TMEMColumns:        0,
-				ProducerMaxRegs:    48,
-				ConsumerMaxRegs:    196,
-				EstimatedLatencyUS: 36.0,
-				AchievedSOLPercent: 81.0,
+				Name:            target + "_mma_mxf4nvf4_128x128x64_s3",
+				Target:          target,
+				TileM:           128,
+				TileN:           128,
+				TileK:           64,
+				PipelineStages:  3,
+				CTAGroup:        1,
+				MMAInstruction:  "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale",
+				UseTMEM:         false,
+				TMEMColumns:     0,
+				ProducerMaxRegs: 48,
+				ConsumerMaxRegs: 196,
 			},
 			{
-				Name:               target + "_mma_mxf4nvf4_64x128x64_s4",
-				Target:             target,
-				TileM:              64,
-				TileN:              128,
-				TileK:              64,
-				PipelineStages:     4,
-				CTAGroup:           1,
-				MMAInstruction:     "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale",
-				UseTMEM:            false,
-				TMEMColumns:        0,
-				ProducerMaxRegs:    40,
-				ConsumerMaxRegs:    168,
-				EstimatedLatencyUS: 38.0,
-				AchievedSOLPercent: 79.0,
+				Name:            target + "_mma_mxf4nvf4_64x128x64_s4",
+				Target:          target,
+				TileM:           64,
+				TileN:           128,
+				TileK:           64,
+				PipelineStages:  4,
+				CTAGroup:        1,
+				MMAInstruction:  "mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale",
+				UseTMEM:         false,
+				TMEMColumns:     0,
+				ProducerMaxRegs: 40,
+				ConsumerMaxRegs: 168,
 			},
 		}
 
 	case "sm_100a":
 		candidates = []MacroSchedule{
 			{
-				Name:               "sm100a_tcgen05_2cta_256x128x64_s4",
-				Target:             target,
-				TileM:              256,
-				TileN:              128,
-				TileK:              64,
-				PipelineStages:     4,
-				CTAGroup:           2,
-				MMAInstruction:     "tcgen05.mma.cta_group::2.kind::mxf4nvf4.block_scale.scale_vec::2X",
-				UseTMEM:            true,
-				TMEMColumns:        512,
-				ProducerMaxRegs:    40,
-				ConsumerMaxRegs:    168,
-				EstimatedLatencyUS: 24.5,
-				AchievedSOLPercent: 88.0,
+				Name:            "sm100a_tcgen05_2cta_256x128x64_s4",
+				Target:          target,
+				TileM:           256,
+				TileN:           128,
+				TileK:           64,
+				PipelineStages:  4,
+				CTAGroup:        2,
+				MMAInstruction:  "tcgen05.mma.cta_group::2.kind::mxf4nvf4.block_scale.scale_vec::2X",
+				UseTMEM:         true,
+				TMEMColumns:     512,
+				ProducerMaxRegs: 40,
+				ConsumerMaxRegs: 168,
 			},
 			{
-				Name:               "sm100a_tcgen05_1cta_decode_64x128x64_s5",
-				Target:             target,
-				TileM:              64,
-				TileN:              128,
-				TileK:              64,
-				PipelineStages:     5,
-				CTAGroup:           1,
-				MMAInstruction:     "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::2X",
-				UseTMEM:            true,
-				TMEMColumns:        512,
-				ProducerMaxRegs:    40,
-				ConsumerMaxRegs:    168,
-				EstimatedLatencyUS: 27.0,
-				AchievedSOLPercent: 84.0,
+				Name:            "sm100a_tcgen05_1cta_decode_64x128x64_s5",
+				Target:          target,
+				TileM:           64,
+				TileN:           128,
+				TileK:           64,
+				PipelineStages:  5,
+				CTAGroup:        1,
+				MMAInstruction:  "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::2X",
+				UseTMEM:         true,
+				TMEMColumns:     512,
+				ProducerMaxRegs: 40,
+				ConsumerMaxRegs: 168,
 			},
 			{
 				Name:               "sm100a_tcgen05_2cta_sparse_256x256x64_s4",
@@ -713,28 +639,24 @@ func DiscoverMacroSchedule(target string, w WorkloadSpec, feedback *OnlineStallF
 				UseLdRedSpCompress: true,
 				ProducerMaxRegs:    48,
 				ConsumerMaxRegs:    192,
-				EstimatedLatencyUS: 26.0,
-				AchievedSOLPercent: 89.5,
 			},
 		}
 
 	case "sm_103a":
 		candidates = []MacroSchedule{
 			{
-				Name:               "sm103a_tcgen05_2cta_scale4x_256x256x64_s4",
-				Target:             target,
-				TileM:              256,
-				TileN:              256,
-				TileK:              64,
-				PipelineStages:     4,
-				CTAGroup:           2,
-				MMAInstruction:     "tcgen05.mma.cta_group::2.kind::mxf4nvf4.block_scale.scale_vec::4X",
-				UseTMEM:            true,
-				TMEMColumns:        512,
-				ProducerMaxRegs:    40,
-				ConsumerMaxRegs:    168,
-				EstimatedLatencyUS: 21.0,
-				AchievedSOLPercent: 90.5,
+				Name:            "sm103a_tcgen05_2cta_scale4x_256x256x64_s4",
+				Target:          target,
+				TileM:           256,
+				TileN:           256,
+				TileK:           64,
+				PipelineStages:  4,
+				CTAGroup:        2,
+				MMAInstruction:  "tcgen05.mma.cta_group::2.kind::mxf4nvf4.block_scale.scale_vec::4X",
+				UseTMEM:         true,
+				TMEMColumns:     512,
+				ProducerMaxRegs: 40,
+				ConsumerMaxRegs: 168,
 			},
 			{
 				Name:               "sm103a_tcgen05_2cta_sparse_256x256x64_s5",
@@ -750,28 +672,24 @@ func DiscoverMacroSchedule(target string, w WorkloadSpec, feedback *OnlineStallF
 				UseLdRedSpCompress: true,
 				ProducerMaxRegs:    40,
 				ConsumerMaxRegs:    168,
-				EstimatedLatencyUS: 23.0,
-				AchievedSOLPercent: 91.5,
 			},
 		}
 
 	case "sm_107a", "sm_107f":
 		candidates = []MacroSchedule{
 			{
-				Name:               target + "_tcgen05_2cta_scale4x_256x256x64_s4",
-				Target:             target,
-				TileM:              256,
-				TileN:              256,
-				TileK:              64,
-				PipelineStages:     4,
-				CTAGroup:           2,
-				MMAInstruction:     "tcgen05.mma.cta_group::2.kind::mxf4nvf4.block_scale.scale_vec::4X",
-				UseTMEM:            true,
-				TMEMColumns:        576,
-				ProducerMaxRegs:    48,
-				ConsumerMaxRegs:    192,
-				EstimatedLatencyUS: 18.0,
-				AchievedSOLPercent: 92.0,
+				Name:            target + "_tcgen05_2cta_scale4x_256x256x64_s4",
+				Target:          target,
+				TileM:           256,
+				TileN:           256,
+				TileK:           64,
+				PipelineStages:  4,
+				CTAGroup:        2,
+				MMAInstruction:  "tcgen05.mma.cta_group::2.kind::mxf4nvf4.block_scale.scale_vec::4X",
+				UseTMEM:         true,
+				TMEMColumns:     576,
+				ProducerMaxRegs: 48,
+				ConsumerMaxRegs: 192,
 			},
 			{
 				Name:                        target + "_tcgen05_1cta_lut_decode_64x128x64_s5",
@@ -787,8 +705,6 @@ func DiscoverMacroSchedule(target string, w WorkloadSpec, feedback *OnlineStallF
 				UseEarlyReleaseSyncRestrict: true,
 				ProducerMaxRegs:             40,
 				ConsumerMaxRegs:             168,
-				EstimatedLatencyUS:          19.5,
-				AchievedSOLPercent:          91.0,
 			},
 			{
 				Name:                        target + "_tcgen05_2cta_sparse_spcompress_256x256x128_s4",
@@ -805,8 +721,6 @@ func DiscoverMacroSchedule(target string, w WorkloadSpec, feedback *OnlineStallF
 				UseLdRedSpCompress:          true,
 				ProducerMaxRegs:             40,
 				ConsumerMaxRegs:             168,
-				EstimatedLatencyUS:          19.0,
-				AchievedSOLPercent:          94.0,
 			},
 		}
 	}
@@ -822,94 +736,28 @@ func DiscoverMacroSchedule(target string, w WorkloadSpec, feedback *OnlineStallF
 			continue
 		}
 
-		// Scale latency estimate mildly by problem flops/bytes and decode geometry.
-		scale := math.Max(0.25, float64(m*n*k)/float64(2048*2048*2048))
-		c.EstimatedLatencyUS = math.Round(c.EstimatedLatencyUS*(0.75+0.25*scale)*100) / 100
-
-		if w.IsDecode {
-			if c.TileM <= 64 && c.CTAGroup == 1 {
-				c.EstimatedLatencyUS *= 0.78
-				c.AchievedSOLPercent = math.Min(96.0, c.AchievedSOLPercent+3.0)
-			}
-			if strings.Contains(c.MMAInstruction, "decompress::lut::b") {
-				c.EstimatedLatencyUS *= 0.72
-				c.AchievedSOLPercent = math.Min(96.5, c.AchievedSOLPercent+4.0)
-			}
-		}
-
 		if feedback != nil {
-			// Register-spill feedback: prune/penalize high-register schedules and
-			// enforce warp-specialized ProducerMaxRegs=40, ConsumerMaxRegs=168.
+			// Register-spill feedback caps the warp-specialized register
+			// budgets.
 			if feedback.SpillBytes > 0 || feedback.DominantStall == "register_spill" {
-				if c.ConsumerMaxRegs > 168 || c.ProducerMaxRegs > 40 {
-					c.EstimatedLatencyUS *= 1.45
-					c.AchievedSOLPercent *= 0.75
-				}
 				c.ProducerMaxRegs = 40
 				c.ConsumerMaxRegs = 168
-				if c.TileN <= 128 && c.PipelineStages <= 4 {
-					c.EstimatedLatencyUS *= 0.75
-				}
 			}
-
-			// Memory/HBM latency stall feedback (long scoreboard): boost deeper pipelines,
-			// early-release .sync_restrict on Rubin, and LUT decompression for decode.
+			// Long-scoreboard feedback deepens the pipeline and, on
+			// sm_107, releases operands early.
 			if feedback.MeasuredLongSBRatio > 0.35 || feedback.DominantStall == "long_scoreboard" {
-				if c.PipelineStages < 4 {
-					c.PipelineStages = 4
-				}
+				c.PipelineStages = max(c.PipelineStages, 4)
 				if supportsPTX94Rubin(target) {
 					c.UseEarlyReleaseSyncRestrict = true
 				}
-				if c.PipelineStages >= 4 {
-					c.EstimatedLatencyUS *= 0.80
-				}
-				if strings.Contains(c.MMAInstruction, "decompress::lut::b") {
-					c.EstimatedLatencyUS *= 0.70
-					c.AchievedSOLPercent = math.Min(97.0, c.AchievedSOLPercent+3.5)
-				}
-			}
-
-			// Math-pipe throttle feedback: promote 2:4 structured sparsity + spcompress when allowed.
-			if (feedback.MeasuredMathPipeRatio > 0.35 || feedback.DominantStall == "math_pipe_throttle") && w.AllowSparse2to4 {
-				if c.UseLdRedSpCompress && strings.Contains(c.MMAInstruction, "tcgen05.mma.sp") {
-					c.EstimatedLatencyUS *= 0.58
-					c.AchievedSOLPercent = math.Min(98.0, c.AchievedSOLPercent+4.5)
-				}
-			}
-
-			// MIO / shared-memory throttle feedback: favor TMEM and 2-CTA cluster schedules.
-			if feedback.MeasuredMIOThrottleRatio > 0.35 || feedback.DominantStall == "mio_throttle" {
-				if c.UseTMEM && c.CTAGroup == 2 {
-					c.EstimatedLatencyUS *= 0.82
-				}
 			}
 		}
-
-		c.EstimatedLatencyUS = math.Round(c.EstimatedLatencyUS*100) / 100
-		c.AchievedSOLPercent = math.Round(c.AchievedSOLPercent*10) / 10
 		filtered = append(filtered, c)
 	}
 
 	if len(filtered) == 0 {
 		return MacroSchedule{}, nil, fmt.Errorf("discover macro schedule: no legal schedules for target %s workload %s", target, w.Name)
 	}
-
-	slices.SortFunc(filtered, func(a, b MacroSchedule) int {
-		if a.EstimatedLatencyUS != b.EstimatedLatencyUS {
-			if a.EstimatedLatencyUS < b.EstimatedLatencyUS {
-				return -1
-			}
-			return 1
-		}
-		if a.AchievedSOLPercent != b.AchievedSOLPercent {
-			if a.AchievedSOLPercent > b.AchievedSOLPercent {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
 
 	return filtered[0], filtered, nil
 }
