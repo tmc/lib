@@ -7,7 +7,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -224,18 +223,66 @@ func TestServePrefillCancelLeavesAtStepBoundary(t *testing.T) {
 	if got.longRows != 0 {
 		t.Errorf("cancelled long prompt got %d prefill rows after the cancel, want 0 (uncancelled: %d)", got.longRows, base.longRows)
 	}
+	// The cancel takes the long prompt's rows out of the mixed steps, and a
+	// step of fewer rows runs other GEMM shapes, so the logits are not
+	// bit-equal to the uncancelled run's; bound the difference. The prompts
+	// are random tokens, so a step can be a near tie that this difference
+	// flips, and the runs then part. A prompt may part only at a step whose
+	// uncancelled top-two margin is within twice that step's difference,
+	// and one prompt must decode the same tokens throughout.
+	const bound = 0.25
+	same := 0
 	for i := range got.tokens {
-		if !slices.Equal(got.tokens[i], base.tokens[i]) {
-			t.Errorf("prompt %d tokens %v, uncancelled %v", i, got.tokens[i], base.tokens[i])
+		if got.tokens[i][0] != base.tokens[i][0] {
+			t.Errorf("prompt %d first token %d, uncancelled %d", i, got.tokens[i][0], base.tokens[i][0])
+			continue
 		}
-		// The cancel takes the long prompt's rows out of the mixed steps,
-		// and a step of fewer rows runs other GEMM shapes, so the logits
-		// are not bit-equal to the uncancelled run's. Bound the difference.
-		if d, at := maxDiff(got.logits[i], base.logits[i]); d > 0.25 {
+		// Step s reads token s and its logits pick token s+1.
+		steps := len(base.logits[i]) / vocab
+		rows := steps
+		for s := range steps {
+			if got.tokens[i][s+1] != base.tokens[i][s+1] {
+				rows = s + 1
+				break
+			}
+		}
+		if d, at := maxDiff(got.logits[i][:rows*vocab], base.logits[i][:rows*vocab]); d > bound {
 			t.Errorf("prompt %d logits differ from the uncancelled run by %g at step %d vocab %d", i, d, at/vocab, at%vocab)
 		} else {
-			t.Logf("prompt %d: max logit |diff| from the uncancelled run %g", i, d)
+			t.Logf("prompt %d: max logit |diff| from the uncancelled run %g over %d of %d steps", i, d, rows, steps)
+		}
+		if rows == steps && got.tokens[i][steps] == base.tokens[i][steps] {
+			same++
+			continue
+		}
+		s := rows - 1
+		row := base.logits[i][s*vocab : (s+1)*vocab]
+		m := topMargin(row)
+		d, _ := maxDiff(got.logits[i][s*vocab:(s+1)*vocab], row)
+		if m > 2*d {
+			t.Errorf("prompt %d tokens %v, uncancelled %v: step %d top-two margin %g exceeds twice its logit difference %g",
+				i, got.tokens[i], base.tokens[i], s, m, d)
+		} else {
+			t.Logf("prompt %d parts at step %d, a near tie: top-two margin %g, logit difference %g", i, s, m, d)
 		}
 	}
+	if same == 0 {
+		t.Errorf("no prompt decoded the same %d tokens as uncancelled", decodeSteps+1)
+	}
 	t.Logf("long prompt rows after the first step: uncancelled %d, cancelled %d", base.longRows, got.longRows)
+}
+
+// topMargin returns the difference between the largest and second-largest
+// of logits.
+func topMargin(logits []float32) float64 {
+	first, second := math.Inf(-1), math.Inf(-1)
+	for _, v := range logits {
+		switch x := float64(v); {
+		case x > first:
+			first, second = x, first
+		case x > second:
+			second = x
+		}
+	}
+	return first - second
 }
