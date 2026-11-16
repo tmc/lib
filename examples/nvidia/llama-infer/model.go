@@ -14,12 +14,15 @@ import (
 )
 
 // RoPEScalingConfig holds the optional Hugging Face rope_scaling parameters.
+// The factors are float64, as config.json gives them: transformers divides
+// by them in float64 before rounding to float32, so a factor rounded to
+// float32 first can move a frequency by an ulp.
 type RoPEScalingConfig struct {
 	RoPEType                      string  `json:"rope_type"`
 	Type                          string  `json:"type"`
-	Factor                        float32 `json:"factor"`
-	LowFreqFactor                 float32 `json:"low_freq_factor"`
-	HighFreqFactor                float32 `json:"high_freq_factor"`
+	Factor                        float64 `json:"factor"`
+	LowFreqFactor                 float64 `json:"low_freq_factor"`
+	HighFreqFactor                float64 `json:"high_freq_factor"`
 	OriginalMaxPositionEmbeddings int     `json:"original_max_position_embeddings"`
 }
 
@@ -56,13 +59,13 @@ func (s *RoPEScalingConfig) Validate() error {
 	if t != "llama3" {
 		return fmt.Errorf("unsupported rope_scaling type %q", t)
 	}
-	if !(s.Factor > 0) || math.IsInf(float64(s.Factor), 0) {
+	if !(s.Factor > 0) || math.IsInf(s.Factor, 0) {
 		return fmt.Errorf("rope_scaling factor %v must be > 0", s.Factor)
 	}
-	if !(s.LowFreqFactor > 0) || math.IsInf(float64(s.LowFreqFactor), 0) {
+	if !(s.LowFreqFactor > 0) || math.IsInf(s.LowFreqFactor, 0) {
 		return fmt.Errorf("rope_scaling low_freq_factor %v must be > 0", s.LowFreqFactor)
 	}
-	if !(s.HighFreqFactor > s.LowFreqFactor) || math.IsInf(float64(s.HighFreqFactor), 0) {
+	if !(s.HighFreqFactor > s.LowFreqFactor) || math.IsInf(s.HighFreqFactor, 0) {
 		return fmt.Errorf("rope_scaling high_freq_factor %v must be > low_freq_factor %v", s.HighFreqFactor, s.LowFreqFactor)
 	}
 	if s.OriginalMaxPositionEmbeddings <= 0 {
@@ -667,9 +670,9 @@ func ropeInvFreqs(headDim int, ropeTheta float32, scaling *RoPEScalingConfig) []
 	}
 	if scaling.hasLlama3Params() {
 		rope.Smooth{
-			Factor:                        float64(scaling.Factor),
-			LowFreqFactor:                 float64(scaling.LowFreqFactor),
-			HighFreqFactor:                float64(scaling.HighFreqFactor),
+			Factor:                        scaling.Factor,
+			LowFreqFactor:                 scaling.LowFreqFactor,
+			HighFreqFactor:                scaling.HighFreqFactor,
 			OriginalMaxPositionEmbeddings: scaling.OriginalMaxPositionEmbeddings,
 		}.Scale(inv)
 	}

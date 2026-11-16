@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 func TestForwardPass(t *testing.T) {
@@ -94,6 +96,67 @@ func TestHFTokenizerParsing(t *testing.T) {
 	}
 	if decoded != "Hello world!" {
 		t.Errorf("expected 'Hello world!', got %q", decoded)
+	}
+}
+
+// TestRoPEScalingFactorPrecision loads a llama3 rope_scaling whose band
+// factors float32 cannot hold (nvidia/x/rope's stress-rounding golden
+// config, whose band edges fall exactly on two wavelengths) and checks
+// that ropeInvFreqs builds the table rope.Scaling builds from the
+// config's float64 values, bit for bit; rope's TestLlama3 pins that table
+// to transformers. The same factors rounded to float32 must give a
+// different table, or the case could not tell the two apart.
+func TestRoPEScalingFactorPrecision(t *testing.T) {
+	const (
+		theta   = 10000
+		headDim = 128
+		low     = 2.061484580319668
+		high    = 8.693208236756687
+	)
+	dir := t.TempDir()
+	cfgJSON := `{
+		"model_type": "llama",
+		"hidden_size": 512,
+		"num_attention_heads": 4,
+		"num_key_value_heads": 4,
+		"head_dim": 128,
+		"rope_theta": 10000.0,
+		"rope_scaling": {
+			"factor": 4.0,
+			"low_freq_factor": 2.061484580319668,
+			"high_freq_factor": 8.693208236756687,
+			"original_max_position_embeddings": 4096,
+			"rope_type": "llama3"
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadModelConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadModelConfig: %v", err)
+	}
+	got := ropeInvFreqs(cfg.HeadDim(), cfg.RopeTheta, cfg.RoPEScaling)
+
+	table := func(low, high float64) []float32 {
+		inv, err := rope.InvFreq(theta, headDim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := rope.Scaling{Type: "llama3", Factor: 4, LowFreqFactor: low, HighFreqFactor: high, OriginalMaxPositionEmbeddings: 4096}
+		if err := s.Apply(inv); err != nil {
+			t.Fatal(err)
+		}
+		return inv
+	}
+	want := table(low, high)
+	if truncated := table(float64(float32(low)), float64(float32(high))); slices.Equal(truncated, want) {
+		t.Fatal("float32 factors give the same table; the config cannot detect them")
+	}
+	for i := range want {
+		if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+			t.Errorf("pair %d is %g, want %g", i, got[i], want[i])
+		}
 	}
 }
 
