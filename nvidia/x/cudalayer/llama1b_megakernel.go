@@ -20,6 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudaspec"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/rope"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 	"github.com/tmc/lib/nvidia/x/stepwait"
 )
@@ -1863,6 +1864,7 @@ type DecodeMegakernelRunner interface {
 type LlamaCPUReference struct {
 	cfg     LlamaDecodeConfig
 	weights *LlamaModelWeightsF32
+	invFreq []float32
 	kCache  [][]float32
 	vCache  [][]float32
 }
@@ -1876,6 +1878,18 @@ func NewLlamaCPUReference(cfg LlamaDecodeConfig, weights *LlamaModelWeightsF32) 
 		return nil, fmt.Errorf("%w: nil or mismatched layer weights", ErrInvalidConfig)
 	}
 	cfg = cfg.withDefaults()
+	invFreq, err := rope.InvFreq(float64(cfg.RoPETheta), cfg.HeadDim)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	if s := cfg.RoPEScaling; s.Enabled() {
+		rope.Smooth{
+			Factor:                        float64(s.Factor),
+			LowFreqFactor:                 float64(s.LowFreqFactor),
+			HighFreqFactor:                float64(s.HighFreqFactor),
+			OriginalMaxPositionEmbeddings: s.OrigMaxPos,
+		}.Scale(invFreq)
+	}
 	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim
 	kCache := make([][]float32, cfg.NumHiddenLayers)
 	vCache := make([][]float32, cfg.NumHiddenLayers)
@@ -1886,6 +1900,7 @@ func NewLlamaCPUReference(cfg LlamaDecodeConfig, weights *LlamaModelWeightsF32) 
 	return &LlamaCPUReference{
 		cfg:     cfg,
 		weights: weights,
+		invFreq: invFreq,
 		kCache:  kCache,
 		vCache:  vCache,
 	}, nil
@@ -1897,26 +1912,6 @@ func (r *LlamaCPUReference) Reset() {
 		clear(r.kCache[l])
 		clear(r.vCache[l])
 	}
-}
-
-func cpuRopeInvFreq(d, headDim int, theta float32, s LlamaRoPEScaling) float32 {
-	freq := float32(1.0 / math.Pow(float64(theta), float64(2*d)/float64(headDim)))
-	if !s.Enabled() {
-		return freq
-	}
-	const twoPi = 6.28318530717958647692
-	wavelen := float32(twoPi) / freq
-	orig := float32(s.OrigMaxPos)
-	lowWavelen := orig / s.LowFreqFactor
-	highWavelen := orig / s.HighFreqFactor
-	if wavelen < highWavelen {
-		return freq
-	}
-	if wavelen > lowWavelen {
-		return freq / s.Factor
-	}
-	smooth := (orig/wavelen - s.LowFreqFactor) / (s.HighFreqFactor - s.LowFreqFactor)
-	return (1.0-smooth)*(freq/s.Factor) + smooth*freq
 }
 
 func (r *LlamaCPUReference) quantizeWeightElem(w float32) float32 {
@@ -1995,7 +1990,7 @@ func (r *LlamaCPUReference) StepDecode(tokenID int32, pos int) (int32, []float32
 
 		for head := 0; head < qHeads; head++ {
 			for d := 0; d < halfDim; d++ {
-				freq := cpuRopeInvFreq(d, hd, r.cfg.RoPETheta, r.cfg.RoPEScaling)
+				freq := r.invFreq[d]
 				angle := float64(float32(pos) * freq)
 				c := float32(math.Cos(angle))
 				s := float32(math.Sin(angle))
@@ -2008,7 +2003,7 @@ func (r *LlamaCPUReference) StepDecode(tokenID int32, pos int) (int32, []float32
 		}
 		for head := 0; head < kvHeads; head++ {
 			for d := 0; d < halfDim; d++ {
-				freq := cpuRopeInvFreq(d, hd, r.cfg.RoPETheta, r.cfg.RoPEScaling)
+				freq := r.invFreq[d]
 				angle := float64(float32(pos) * freq)
 				c := float32(math.Cos(angle))
 				s := float32(math.Sin(angle))
