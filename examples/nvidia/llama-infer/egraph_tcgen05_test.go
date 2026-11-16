@@ -242,9 +242,10 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOp
 		pages[i] = int32(i)
 	}
 	cs := make([]float32, cfg.MaxSeqLen*hd)
+	inv := ropeInvFreqs(hd, cfg.RopeTheta, cfg.RoPEScaling)
 	for pos := range cfg.MaxSeqLen {
 		for i := range hd / 2 {
-			a := float64(pos) * float64(ropeInvFreq(i, hd, cfg.RopeTheta, cfg.RoPEScaling))
+			a := float64(pos) * float64(inv[i])
 			cs[pos*hd+i] = float32(math.Cos(a))
 			cs[pos*hd+hd/2+i] = float32(math.Sin(a))
 		}

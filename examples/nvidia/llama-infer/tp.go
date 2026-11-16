@@ -325,9 +325,10 @@ func (d *tpDecoder) bind(dev0 *cuda.Device, w *ModelWeights, cfg *ModelConfig, g
 	perDev := make(map[*cuda.Device]*devState)
 	half := hd / 2
 	table := make([]float32, maxSeq*hd)
+	inv := ropeInvFreqs(hd, cfg.RopeTheta, cfg.RoPEScaling)
 	for pos := range maxSeq {
 		for i := range half {
-			a := float64(pos) * float64(ropeInvFreq(i, hd, cfg.RopeTheta, cfg.RoPEScaling))
+			a := float64(pos) * float64(inv[i])
 			table[pos*hd+i] = float32(math.Cos(a))
 			table[pos*hd+half+i] = float32(math.Sin(a))
 		}

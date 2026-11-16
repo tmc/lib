@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmc/lib/nvidia/x/rope"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
@@ -229,6 +230,9 @@ func loadModelConfig(dir string) (*ModelConfig, bool, error) {
 	}
 	if err := checkArchitecture(cfg.ModelType, text, cfg.MaxSeqLen); err != nil {
 		return nil, false, fmt.Errorf("validate config.json: %w", err)
+	}
+	if hd := cfg.HeadDim(); hd <= 0 || hd%2 != 0 {
+		return nil, false, fmt.Errorf("config.json: head dimension %d is not a positive even number", hd)
 	}
 	return &cfg, tied, nil
 }
@@ -653,27 +657,23 @@ func rmsNorm(x, weight []float32, eps float32) []float32 {
 	return out
 }
 
-// ropeInvFreq computes the rotary inverse frequency for dimension pair d in
-// [0, headDim/2). When scaling specifies valid Llama-3 smooth wavelength
-// parameters, it applies the 3-band wavelength scaling; otherwise it returns
-// the unscaled inverse frequency 1 / ropeTheta^(2d/headDim).
-func ropeInvFreq(d, headDim int, ropeTheta float32, scaling *RoPEScalingConfig) float32 {
-	freq := float32(1.0 / math.Pow(float64(ropeTheta), float64(2*d)/float64(headDim)))
-	if !scaling.hasLlama3Params() {
-		return freq
+// ropeInvFreqs returns the headDim/2 rotary inverse frequencies
+// 1/ropeTheta^(2d/headDim), with llama3 scaling applied when scaling
+// specifies valid Llama-3 parameters (see package rope).
+func ropeInvFreqs(headDim int, ropeTheta float32, scaling *RoPEScalingConfig) []float32 {
+	inv, err := rope.InvFreq(float64(ropeTheta), headDim)
+	if err != nil {
+		panic(err) // LoadModelConfig refuses an odd head dimension.
 	}
-	wavelen := float32(2.0*math.Pi) / freq
-	origMax := float32(scaling.OriginalMaxPositionEmbeddings)
-	lowFreqWavelen := origMax / scaling.LowFreqFactor
-	highFreqWavelen := origMax / scaling.HighFreqFactor
-	if wavelen < highFreqWavelen {
-		return freq
+	if scaling.hasLlama3Params() {
+		rope.Smooth{
+			Factor:                        float64(scaling.Factor),
+			LowFreqFactor:                 float64(scaling.LowFreqFactor),
+			HighFreqFactor:                float64(scaling.HighFreqFactor),
+			OriginalMaxPositionEmbeddings: scaling.OriginalMaxPositionEmbeddings,
+		}.Scale(inv)
 	}
-	if wavelen > lowFreqWavelen {
-		return freq / scaling.Factor
-	}
-	smooth := (origMax/wavelen - scaling.LowFreqFactor) / (scaling.HighFreqFactor - scaling.LowFreqFactor)
-	return (1.0-smooth)*(freq/scaling.Factor) + smooth*freq
+	return inv
 }
 
 func applyRoPE(vec []float32, pos int, numHeads, headDim int, theta float32) {
@@ -698,10 +698,11 @@ func applyRoPEScaled(vec []float32, pos int, numHeads, headDim int, theta float3
 		applyRoPE(vec, pos, numHeads, headDim, theta)
 		return
 	}
+	inv := ropeInvFreqs(headDim, theta, scaling)
 	for h := 0; h < numHeads; h++ {
 		headVec := vec[h*headDim : (h+1)*headDim]
 		for i := 0; i < headDim/2; i++ {
-			freq := float64(ropeInvFreq(i, headDim, theta, scaling))
+			freq := float64(inv[i])
 			val := float64(pos) * freq
 			cos := float32(math.Cos(val))
 			sin := float32(math.Sin(val))

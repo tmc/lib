@@ -176,10 +176,11 @@ func matVecF64(w, x []float64, out int) []float64 {
 // which is the transpose the backward needs.
 func (m *llamaF64) ropeF64(v []float64, pos int, inverse bool) {
 	hd := m.cfg.HeadDim()
+	inv := ropeInvFreqs(hd, m.cfg.RopeTheta, m.cfg.RoPEScaling)
 	for h := 0; h < len(v)/hd; h++ {
 		x := v[h*hd : (h+1)*hd]
 		for d := range hd / 2 {
-			a := float64(pos) * float64(ropeInvFreq(d, hd, m.cfg.RopeTheta, m.cfg.RoPEScaling))
+			a := float64(pos) * float64(inv[d])
 			c, s := math.Cos(a), math.Sin(a)
 			if inverse {
 				s = -s

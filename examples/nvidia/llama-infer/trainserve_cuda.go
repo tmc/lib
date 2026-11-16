@@ -176,10 +176,7 @@ func newCUDATrainerFromSource(dev *cuda.Device, s *trainServe, src string) (_ *c
 	for i := range ones {
 		ones[i] = 1
 	}
-	freq := make([]float32, hd/2)
-	for d := range freq {
-		freq[d] = ropeInvFreq(d, hd, cfg.RopeTheta, cfg.RoPEScaling)
-	}
+	freq := ropeInvFreqs(hd, cfg.RopeTheta, cfg.RoPEScaling)
 	if err := errors.Join(c.params.CopyFromHost(s.master), c.m.CopyFromHost(s.m), c.v.CopyFromHost(s.v),
 		c.ones.CopyFromHost(ones), c.invFreq.CopyFromHost(freq)); err != nil {
 		return nil, fmt.Errorf("cuda trainer: upload: %w", err)

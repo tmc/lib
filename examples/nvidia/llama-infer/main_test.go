@@ -113,8 +113,10 @@ func TestRoPEScalingConfigAndFreq(t *testing.T) {
 		t.Fatalf("Validate valid Llama-3 RoPEScalingConfig: %v", err)
 	}
 
+	inv := ropeInvFreqs(headDim, theta, scaling)
+
 	// Band 1: high-frequency band (d=0), wavelen = 2*pi / 1.0 = 6.2831855 < 8192/4 = 2048 -> unscaled.
-	gotHigh := ropeInvFreq(0, headDim, theta, scaling)
+	gotHigh := inv[0]
 	if gotHigh != 1.0 {
 		t.Errorf("high-freq band (d=0): got %g, want 1.0", gotHigh)
 	}
@@ -132,7 +134,7 @@ func TestRoPEScalingConfigAndFreq(t *testing.T) {
 	}
 	smooth := (float32(8192)/wavelenMid - 1.0) / (4.0 - 1.0)
 	wantMid := (1.0-smooth)*(unscaledMid/32.0) + smooth*unscaledMid
-	gotMid := ropeInvFreq(16, headDim, theta, scaling)
+	gotMid := inv[16]
 	if diff := math.Abs(float64(gotMid - wantMid)); diff > 1e-7 {
 		t.Errorf("intermediate band (d=16): got %g, want %g (diff %g)", gotMid, wantMid, diff)
 	}
@@ -153,7 +155,7 @@ func TestRoPEScalingConfigAndFreq(t *testing.T) {
 		t.Fatalf("d=30 wavelen = %g, expected > 8192", wavelenLow)
 	}
 	wantLow := unscaledLow / 32.0
-	gotLow := ropeInvFreq(30, headDim, theta, scaling)
+	gotLow := inv[30]
 	if diff := math.Abs(float64(gotLow - wantLow)); diff > 1e-7 {
 		t.Errorf("low-freq band (d=30): got %g, want %g (diff %g)", gotLow, wantLow, diff)
 	}

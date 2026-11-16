@@ -220,10 +220,13 @@ func fusedRMSNormQKVRoPEStoreScaledCPU(
 	qPairs := qHeads * half
 	kvPairs := kvHeads * half
 	kvDim := kvHeads * headDim
-	scaled := scaling.hasLlama3Params()
+	var scaledInv []float32
+	if scaling.hasLlama3Params() {
+		scaledInv = ropeInvFreqs(headDim, ropeTheta, scaling)
+	}
 	invFreq := func(d int) float64 {
-		if scaled {
-			return float64(ropeInvFreq(d, headDim, ropeTheta, scaling))
+		if scaledInv != nil {
+			return float64(scaledInv[d])
 		}
 		return 1.0 / math.Pow(float64(ropeTheta), float64(2*d)/float64(headDim))
 	}
