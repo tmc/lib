@@ -30,7 +30,7 @@ func buildHelper(t *testing.T) (bin, dir, rev string) {
 		t.Helper()
 		cmd := exec.Command(name, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-buildvcs=true",
+		cmd.Env = append(gitFreeEnv(), "GOWORK=off", "GOFLAGS=-buildvcs=true",
 			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -48,6 +48,60 @@ func buildHelper(t *testing.T) (bin, dir, rev string) {
 		t.Fatal(err)
 	}
 	return bin, dir, rev
+}
+
+// gitFreeEnv returns the test's environment without the GIT_ variables.
+// git rebase -x exports GIT_DIR for the worktree being rebased and no work
+// tree; "git init" run under it reinitializes that repository as bare.
+func gitFreeEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+// TestBuildHelperIgnoresInheritedGitDir runs buildHelper the way git rebase
+// -x runs a test, with GIT_DIR naming a linked worktree's git directory, and
+// checks that the repository it names is left alone.
+func TestBuildHelperIgnoresInheritedGitDir(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	outer := t.TempDir()
+	repo := filepath.Join(outer, "repo")
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(gitFreeEnv(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	git("worktree", "add", "-q", "--detach", filepath.Join(outer, "wt"))
+	head := git("rev-parse", "HEAD")
+	config := filepath.Join(repo, ".git", "config")
+
+	t.Run("build", func(t *testing.T) {
+		t.Setenv("GIT_DIR", filepath.Join(repo, ".git", "worktrees", "wt"))
+		buildHelper(t)
+	})
+	if bare := git("config", "--file", config, "--get", "core.bare"); bare != "false" {
+		t.Errorf("core.bare = %s after buildHelper, want false", bare)
+	}
+	if h := git("rev-parse", "HEAD"); h != head {
+		t.Errorf("HEAD = %s after buildHelper, want %s", h, head)
+	}
 }
 
 // buildEmptyLibrary builds a shared library the dynamic loader accepts and
