@@ -976,6 +976,8 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/internal/emuconf/family2_litmus.go":              {n: 20, skip: "test-only: Family 2 memory-model litmus emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
 	"nvidia/x/cmd/internal/emuconf/family3_kernels.go":             {n: 16, skip: "test-only: Family 3 whole-kernel emulator/GB10 differential conformance kernels, compiled only by emuconf tests"},
 
+	"nvidia/x/cmd/cudabin/internal/devicetablecmd/cluster_launch.go": {n: 1, units: []string{"cudadevicetable/clusterlaunch"}},
+
 	"nvidia/x/cuda/cudatest/litmus.cu":           {n: 2, units: []string{"cudalitmus/litmus"}},
 	"nvidia/x/obs/cuptix/dutycycle/dutycycle.go": {n: 1, units: []string{"dutycycle/duty_mma"}},
 	"nvidia/x/cuda/kernel/layout_check.go":       {n: 1, units: []string{"devlayout/check"}},

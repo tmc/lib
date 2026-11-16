@@ -164,6 +164,7 @@ func cmdUnits() []unit {
 		},
 		cudadevicetableUnit(),
 		cudadevicetableClusterProbeUnit(),
+		cudadevicetableClusterLaunchUnit(),
 	}...)
 }
 
@@ -208,6 +209,22 @@ func cudadevicetableClusterProbeUnit() unit {
 		source: goConst("nvidia/x/cmd/cudabin/internal/devicetablecmd", "clusterSource"),
 		kernels: []kernel{
 			{entry: "facts_cluster_probe", launcher: "none: nvidia/x/cmd/cudabin/internal/devicetablecmd/measure_cuda.go cudaMeter.ClusterSizes passes it only to cuOccupancyMaxPotentialClusterSize"},
+		},
+	}
+}
+
+// cudadevicetableClusterLaunchUnit is the kernel cudaMeter.LaunchCluster
+// (cluster_launch.go) compiles from clusterLaunchSource through
+// nvrtcx.WithPhysicalArch and launches with clusterBlock (32) threads per
+// block and no dynamic shared memory.
+func cudadevicetableClusterLaunchUnit() unit {
+	return unit{
+		name:   "cudadevicetable/clusterlaunch",
+		archs:  allArchs, // WithPhysicalArch
+		source: goConst("nvidia/x/cmd/cudabin/internal/devicetablecmd", "clusterLaunchSource"),
+		kernels: []kernel{
+			{entry: "facts_cluster_launch", block: 32,
+				launcher: "nvidia/x/cmd/cudabin/internal/devicetablecmd/cluster_launch.go cudaMeter.LaunchCluster"},
 		},
 	}
 }
