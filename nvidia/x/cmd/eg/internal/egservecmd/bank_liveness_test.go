@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,47 +91,38 @@ func TestBankLivenessAnalyzeCandidate(t *testing.T) {
 		t.Fatalf("BuildKernelStreamIterations: %v", err)
 	}
 
+	// Peak live general registers computed by cudasass liveness over the
+	// recorded sm_121a listing (CUDA 13.4), per candidate. A change to the
+	// record, the analysis or the call handling shows up here.
+	wantPeak := [24]int{14, 15, 13, 13, 13, 13, 13, 14, 14, 19, 24, 19, 17, 17, 17, 17, 17, 16, 17, 18, 18, 18, 18, 18}
 	for idx, it := range iters {
 		rep := AnalyzeCandidateBankAndLiveness(it)
-		if len(rep.LineLiveness) != 30 {
-			t.Fatalf("iter #%02d: got %d liveness lines, want 30", idx, len(rep.LineLiveness))
+		if rep.LivenessUnknown != "" {
+			t.Fatalf("iter #%02d: liveness unknown: %s", idx, rep.LivenessUnknown)
 		}
-		if rep.PeakLiveRegs != it.MaxRegs {
-			t.Errorf("iter #%02d: PeakLiveRegs=%d, want MaxRegs=%d", idx, rep.PeakLiveRegs, it.MaxRegs)
+		if rep.PeakLiveRegs != wantPeak[idx] {
+			t.Errorf("iter #%02d: PeakLiveRegs=%d, want %d", idx, rep.PeakLiveRegs, wantPeak[idx])
 		}
-		if rep.PeakPressureLine != 23 {
-			t.Errorf("iter #%02d: PeakPressureLine=%d, want 23", idx, rep.PeakPressureLine)
-		}
-		if rep.LineLiveness[22].LiveRegs != it.MaxRegs {
-			t.Errorf("iter #%02d line 23: LiveRegs=%d, want %d", idx, rep.LineLiveness[22].LiveRegs, it.MaxRegs)
+		// Live registers cannot exceed the registers ptxas allocated.
+		if rep.AllocatedRegs != it.MaxRegs || rep.PeakLiveRegs > rep.AllocatedRegs {
+			t.Errorf("iter #%02d: PeakLiveRegs=%d AllocatedRegs=%d MaxRegs=%d", idx, rep.PeakLiveRegs, rep.AllocatedRegs, it.MaxRegs)
 		}
 	}
 
-	// #03: 168 regs, 32B local spill on lines 19..24
-	rep03 := AnalyzeCandidateBankAndLiveness(iters[3])
-	if rep03.PeakLiveRegs != 168 || rep03.SpillBytes != 32 {
-		t.Fatalf("iter #03: got PeakLiveRegs=%d SpillBytes=%d, want 168 and 32", rep03.PeakLiveRegs, rep03.SpillBytes)
+	// A candidate whose source is not the recorded one, or another
+	// architecture, has no liveness.
+	edited := iters[3]
+	edited.CUDALines = append(slices.Clone(edited.CUDALines), "// edited")
+	if rep := AnalyzeCandidateBankAndLiveness(edited); rep.PeakLiveRegs != 0 || rep.LivenessUnknown == "" {
+		t.Errorf("edited #03: PeakLiveRegs=%d LivenessUnknown=%q, want unknown", rep.PeakLiveRegs, rep.LivenessUnknown)
 	}
-	for _, ll := range rep03.LineLiveness {
-		wantSpill := ll.Line >= 19 && ll.Line <= 24
-		if ll.TriggersLocalSpill != wantSpill {
-			t.Errorf("iter #03 line %d: TriggersLocalSpill=%v, want %v", ll.Line, ll.TriggersLocalSpill, wantSpill)
-		}
-	}
-	if !rep03.LineLiveness[22].CrossesOccupancyCliff {
-		t.Errorf("iter #03 line 23: expected CrossesOccupancyCliff=true at 168 regs")
+	other := iters[3]
+	other.Arch = "sm_90a"
+	if rep := AnalyzeCandidateBankAndLiveness(other); rep.PeakLiveRegs != 0 || rep.LivenessUnknown == "" {
+		t.Errorf("sm_90a #03: PeakLiveRegs=%d LivenessUnknown=%q, want unknown", rep.PeakLiveRegs, rep.LivenessUnknown)
 	}
 
-	// #17: 112 regs, CrossesOccupancyCliff == true on peak line
-	rep17 := AnalyzeCandidateBankAndLiveness(iters[17])
-	if rep17.PeakLiveRegs != 112 {
-		t.Fatalf("iter #17: got PeakLiveRegs=%d, want 112", rep17.PeakLiveRegs)
-	}
-	if !rep17.LineLiveness[22].CrossesOccupancyCliff {
-		t.Errorf("iter #17 line 23: expected CrossesOccupancyCliff=true at 112 regs")
-	}
-
-	// #23: promoted champion, ConflictFree == true
+	// #23: ConflictFree == true
 	rep23 := AnalyzeCandidateBankAndLiveness(iters[23])
 	if !rep23.BankAnalysis.ConflictFree || rep23.BankAnalysis.MaxWayConflict != 1 {
 		t.Fatalf("iter #23: expected ConflictFree=true and MaxWayConflict=1, got %+v", rep23.BankAnalysis)

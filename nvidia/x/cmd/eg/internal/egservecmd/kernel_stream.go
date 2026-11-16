@@ -2802,7 +2802,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
 
   <section class="sandbox-drawer" id="sbdag-drawer">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem">
-      <strong style="color:var(--accent)">WARP-STATE &amp; SASS SCOREBOARD DEPENDENCY DAG (GET /v1/kernels/scoreboard-dag)</strong>
+      <strong style="color:var(--accent)">SASS SCOREBOARD DEPENDENCY GRAPH (GET /v1/kernels/scoreboard-dag)</strong>
       <span id="sbdag-status-text" style="color:var(--fg-1)">Loading SASS scoreboard producer-&gt;consumer graph...</span>
     </div>
     <div id="sbdag-content-grid" style="display:grid;grid-template-columns:1.1fr 1fr;gap:0.65rem"></div>
@@ -3148,13 +3148,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
 
       let badges = '';
       if (ann) {
-        badges += '<span class="badge badge-stage">S' + ann.stage_index + ' ' + (ann.egraph_cost_ns / 1000).toFixed(1) + 'us</span>';
-      }
-      const blRep = bankLivenessReports[frame.iteration];
-      if (blRep && Array.isArray(blRep.line_liveness) && blRep.line_liveness[ln - 1]) {
-        const ll = blRep.line_liveness[ln - 1];
-        const rCls = ll.triggers_local_spill ? 'badge-spill' : (ll.crosses_occupancy_cliff ? 'badge-proof' : 'badge-stage');
-        badges += '<span class="badge ' + rCls + '" title="Live regs: ' + ll.live_regs + ' (occ=' + ll.occupancy_ceiling_ctas + ' CTA/SM)">R' + ll.live_regs + '</span>';
+        badges += '<span class="badge badge-stage">S' + ann.stage_index + (known(ann.egraph_cost_ns) ? ' ' + (ann.egraph_cost_ns / 1000).toFixed(1) + 'us' : '') + '</span>';
       }
       if (isDiff) {
         badges += '<span class="badge ' + (promoted ? 'badge-delta' : 'badge-spill') + '">DIFF</span>';
@@ -3371,7 +3365,8 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       const ba = blRep.bank_analysis;
       const blBadge = document.getElementById('bank-liveness-badge');
       blBadge.textContent = (ba.conflict_free ? '1-Way Conflict-Free' : (ba.max_way_conflict + '-Way Conflict')) +
-        ' | ' + ba.wavefront_transactions + ' Wave | Peak ' + blRep.peak_live_regs + 'R (L' + blRep.peak_pressure_line + ')';
+        ' | ' + ba.wavefront_transactions + ' Wave | ' +
+        (blRep.peak_live_regs ? 'Peak live ' + blRep.peak_live_regs + 'R at 0x' + blRep.peak_live_pc.toString(16) : 'Peak live: ' + blRep.liveness_unknown);
       blBadge.className = 'badge ' + ((ba.conflict_free && ba.wavefront_transactions === 1) ? 'badge-delta' : (ba.conflict_free ? 'badge-l2' : 'badge-spill'));
       document.getElementById('bank-liveness-text').textContent = ba.swizzle_mode + ' — ' + ba.summary;
       const stripEl = document.getElementById('bank-heatmap-strip');
@@ -3683,32 +3678,31 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       const resp = await fetch('/v1/kernels/scoreboard-dag?iter=' + iterIdx);
       const d = await resp.json();
       if (stText) {
-        stText.textContent = '#' + pad2(d.iteration) + ' (' + d.phase + ') | Critical Path: ' + d.total_critical_cycles +
-          ' cyc | Stall: ' + d.total_stall_cycles + ' cyc | Overlap: ' + d.pipeline_overlap_pct.toFixed(1) + '% | ' + d.bottleneck_edge_summary;
+        stText.textContent = '#' + pad2(d.iteration) + ' (' + d.phase + ') | ' +
+          (d.unknown ? d.unknown : (d.nodes || []).length + ' instructions, ' + (d.edges || []).length + ' barrier edges (decoded sm_121a control codes; cycles unknown)');
       }
+      const hex = v => '0x' + v.toString(16);
+      const sb = v => v < 0 ? '-' : 'SB' + v;
       let edgeRows = (d.edges || []).map(e =>
         '<tr>' +
-          '<td>0x' + e.from_pc.toString(16) + ' ' + e.from_mnemonic + ' (L' + e.from_source_line + ')</td>' +
-          '<td>0x' + e.to_pc.toString(16) + ' ' + e.to_mnemonic + ' (L' + e.to_source_line + ')</td>' +
-          '<td><span class="badge ' + (e.is_critical_path ? 'badge-spill' : 'badge-stage') + '">' + e.barrier_id + '</span></td>' +
-          '<td>' + e.latency_cycles + ' cyc</td>' +
-          '<td style="color:var(--fg-1)">' + e.resolution_action + '</td>' +
+          '<td>' + hex(e.from_pc) + ' ' + e.from_mnemonic + '</td>' +
+          '<td>' + hex(e.to_pc) + ' ' + e.to_mnemonic + '</td>' +
+          '<td><span class="badge badge-stage">SB' + e.barrier + (e.on_read ? ' (read)' : '') + '</span></td>' +
         '</tr>'
       ).join('');
       let nodeRows = (d.nodes || []).slice(0, 12).map(n =>
         '<tr>' +
-          '<td>0x' + n.pc.toString(16) + ' (L' + n.source_line + ')</td>' +
+          '<td>' + hex(n.pc) + '</td>' +
           '<td>' + n.mnemonic + '</td>' +
-          '<td>' + n.pipe_unit + '</td>' +
-          '<td>w=' + n.write_barrier + ' / ' + n.wait_mask + '</td>' +
-          '<td>issue=' + n.issue_cycle + ' rdy=' + n.ready_cycle + ' (stall=' + n.stall_cycles + ')</td>' +
+          '<td>w=' + sb(n.write_barrier) + ' r=' + sb(n.read_barrier) + ' wait=0x' + n.wait_mask.toString(16) + '</td>' +
+          '<td>stall=' + n.stall + (n.yield ? ' Y' : '') + '</td>' +
         '</tr>'
       ).join('');
       grid.innerHTML =
-        '<div><div style="margin-bottom:0.25rem;color:var(--fg-1);font-weight:700">Producer -&gt; Consumer Scoreboard Barrier Edges:</div>' +
-        '<table class="sass-table"><thead><tr><th>Producer</th><th>Consumer</th><th>Barrier</th><th>Cycles</th><th>E-Graph Action</th></tr></thead><tbody>' + edgeRows + '</tbody></table></div>' +
-        '<div><div style="margin-bottom:0.25rem;color:var(--fg-1);font-weight:700">Warp Issue / Ready Cycle Schedule:</div>' +
-        '<table class="sass-table"><thead><tr><th>PC (Line)</th><th>Mnemonic</th><th>Pipe</th><th>Barriers</th><th>Cycle Timeline</th></tr></thead><tbody>' + nodeRows + '</tbody></table></div>';
+        '<div><div style="margin-bottom:0.25rem;color:var(--fg-1);font-weight:700">Scoreboard Barrier Edges:</div>' +
+        '<table class="sass-table"><thead><tr><th>Producer</th><th>Consumer</th><th>Barrier</th></tr></thead><tbody>' + edgeRows + '</tbody></table></div>' +
+        '<div><div style="margin-bottom:0.25rem;color:var(--fg-1);font-weight:700">Decoded Control Codes:</div>' +
+        '<table class="sass-table"><thead><tr><th>PC</th><th>Mnemonic</th><th>Barriers</th><th>Stall</th></tr></thead><tbody>' + nodeRows + '</tbody></table></div>';
     } catch (_) {}
   }
   if (toggleSbdagBtn && sbdagDrawer) {

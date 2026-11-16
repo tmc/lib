@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
 // WarpBankAccessAnalysis models 32-lane warp shared-memory bank routing across
@@ -21,31 +24,21 @@ type WarpBankAccessAnalysis struct {
 	Summary               string  `json:"summary"`
 }
 
-// LineRegisterLiveness tracks per-line PTXAS live register pressure, symbol
-// live ranges, SM occupancy ceilings, and local-memory spill triggers.
-type LineRegisterLiveness struct {
-	Line                  int      `json:"line"`
-	Code                  string   `json:"code"`
-	LiveRegs              int      `json:"live_regs"`
-	DeltaRegs             int      `json:"delta_regs"`
-	LiveSymbols           []string `json:"live_symbols"`
-	OccupancyCeilingCTAs  int      `json:"occupancy_ceiling_ctas"`
-	CrossesOccupancyCliff bool     `json:"crosses_occupancy_cliff"`
-	TriggersLocalSpill    bool     `json:"triggers_local_spill"`
-}
-
-// CandidateBankAndLivenessReport combines the 32-bank shared-memory conflict
-// matrix and the 30-line register live-range analysis for a single candidate.
+// CandidateBankAndLivenessReport combines the 32-bank shared-memory access
+// model and the register liveness of one candidate.
+//
+// PeakLiveRegs is computed by [peakLiveGPRs] from the candidate's recorded
+// sm_121a listing; LivenessUnknown says why it is absent. AllocatedRegs is
+// ptxas's allocation from the same compilation.
 type CandidateBankAndLivenessReport struct {
-	Iteration          int                    `json:"iteration"`
-	Phase              string                 `json:"phase"`
-	PeakLiveRegs       int                    `json:"peak_live_regs"`
-	TargetRegBudget    int                    `json:"target_reg_budget"`
-	SpillBytes         int                    `json:"spill_bytes"`
-	OccupancyCTAsPerSM int                    `json:"occupancy_ctas_per_sm"`
-	PeakPressureLine   int                    `json:"peak_pressure_line"`
-	BankAnalysis       WarpBankAccessAnalysis `json:"bank_analysis"`
-	LineLiveness       []LineRegisterLiveness `json:"line_liveness"`
+	Iteration       int                    `json:"iteration"`
+	Phase           string                 `json:"phase"`
+	PeakLiveRegs    int                    `json:"peak_live_regs,omitempty"`
+	PeakLivePC      uint64                 `json:"peak_live_pc,omitempty"`
+	LivenessUnknown string                 `json:"liveness_unknown,omitempty"`
+	AllocatedRegs   int                    `json:"allocated_regs,omitempty"`
+	SpillBytes      int                    `json:"spill_bytes"`
+	BankAnalysis    WarpBankAccessAnalysis `json:"bank_analysis"`
 }
 
 // TrajectoryBankLivenessResponse is returned by GET /v1/kernels/bank-liveness.
@@ -144,190 +137,33 @@ func SimulateWarpBankAccess(it KernelStreamIteration) WarpBankAccessAnalysis {
 	return out
 }
 
-func occupancyCeilingFromRegs(regs int) int {
-	switch {
-	case regs <= 64:
-		return 4
-	case regs <= 85:
-		return 3
-	case regs <= 128:
-		return 2
-	default:
-		return 1
-	}
-}
-
-// AnalyzeCandidateBankAndLiveness computes the 32-bank conflict analysis and
-// 30-line register live-range profile for a candidate iteration.
+// AnalyzeCandidateBankAndLiveness returns the bank access model and the
+// register liveness of candidate it. Liveness is computed only for a
+// candidate whose source is the recorded one and whose architecture is
+// sm_121a, the one the record holds a complete listing for.
 func AnalyzeCandidateBankAndLiveness(it KernelStreamIteration) CandidateBankAndLivenessReport {
-	bank := SimulateWarpBankAccess(it)
-	peakRegs := max(it.MaxRegs, 32)
-	src := strings.Join(it.CUDALines, "\n")
-
-	loopVar := "k"
-	smemVar := "a"
-	weightVar := "u"
-	if strings.Contains(src, "int k4") {
-		loopVar = "k4"
-		smemVar = "a4"
-		weightVar = "w4"
+	rep := CandidateBankAndLivenessReport{
+		Iteration:     it.Iteration,
+		Phase:         it.Phase,
+		AllocatedRegs: it.MaxRegs,
+		SpillBytes:    it.TotalSpillBytes,
+		BankAnalysis:  SimulateWarpBankAccess(it),
 	}
-
-	s0LoadVar := "xv"
-	if strings.Contains(src, "float v =") {
-		s0LoadVar = "v"
-	} else if strings.Contains(src, "float2 v2 =") {
-		s0LoadVar = "v2"
-	}
-
-	unrollRegs := max(peakRegs-36, 8)
-	s0Base := min(max(peakRegs/2, 24), 48)
-
-	numLines := len(it.CUDALines)
-	liveness := make([]LineRegisterLiveness, numLines)
-	prevRegs := 0
-	peakLine := 1
-	observedPeak := 0
-
-	for idx, code := range it.CUDALines {
-		lineNum := idx + 1
-		var regs int
-		var syms []string
-
-		switch lineNum {
-		case 1:
-			regs = 8
-			syms = []string{"tid"}
-		case 2:
-			regs = 14
-			syms = []string{"x", "w", "s_norm", "tid"}
-		case 3:
-			regs = 16
-			syms = []string{"x", "w", "s_norm", "tid"}
-		case 4:
-			regs = 18
-			syms = []string{"x", "w", "s_norm", "tid", "sq"}
-		case 5:
-			regs = 22
-			syms = []string{"x", "w", "s_norm", "tid", "sq", "i"}
-		case 6:
-			regs = s0Base - 6
-			syms = []string{"x", "w", "s_norm", "tid", "sq", "i", s0LoadVar}
-		case 7:
-			regs = s0Base - 4
-			syms = []string{"x", "w", "s_norm", "tid", "sq", "i", s0LoadVar}
-		case 8:
-			regs = 20
-			syms = []string{"x", "w", "s_norm", "tid", "sq"}
-		case 9:
-			regs = 22
-			syms = []string{"x", "w", "s_norm", "tid", "sq"}
-		case 10:
-			regs = 24
-			syms = []string{"x", "w", "s_norm", "tid", "sq"}
-		case 11:
-			regs = 26
-			syms = []string{"x", "w", "s_norm", "tid", "inv_rms"}
-		case 12:
-			regs = s0Base
-			syms = []string{"s_norm", "tid", "inv_rms", "xv", "wv"}
-		case 13:
-			regs = s0Base + 2
-			syms = []string{"s_norm", "tid", "inv_rms", "xv", "wv"}
-		case 14:
-			regs = 12
-			syms = []string{"s_norm", "tid"}
-		case 15:
-			regs = 12
-			syms = []string{"s_norm", "tid"}
-		case 16:
-			regs = 18
-			syms = []string{"s_norm", "W_up", "out", "tid"}
-		case 17:
-			regs = 20
-			syms = []string{"s_norm", "W_up", "out", "tid"}
-		case 18:
-			regs = 24
-			syms = []string{"s_norm", "W_up", "out", "tid", "acc"}
-		case 19:
-			regs = 28 + (unrollRegs * 2 / 5)
-			syms = []string{"s_norm", "W_up", "out", "tid", "acc", "unroll_pipe"}
-		case 20:
-			regs = 30 + (unrollRegs * 3 / 5)
-			syms = []string{"s_norm", "W_up", "out", "tid", "acc", loopVar}
-		case 21:
-			regs = 32 + (unrollRegs * 4 / 5)
-			syms = []string{"s_norm", "W_up", "out", "tid", "acc", loopVar, smemVar}
-		case 22:
-			regs = max(peakRegs-4, 34)
-			syms = []string{"s_norm", "W_up", "out", "tid", "acc", loopVar, smemVar, weightVar}
-		case 23:
-			regs = peakRegs
-			syms = []string{"s_norm", "W_up", "out", "tid", "acc", loopVar, smemVar, weightVar, "swiglu_unroll_acc"}
-		case 24:
-			regs = max(peakRegs-14, 30)
-			syms = []string{"s_norm", "W_up", "out", "tid", "acc", loopVar}
-		case 25:
-			regs = 20
-			syms = []string{"out", "tid", "acc"}
-		case 26:
-			regs = 12
-			syms = []string{"tid"}
-		case 27:
-			regs = 16
-			syms = []string{"x", "w", "W_up", "out"}
-		case 28:
-			regs = 18
-			syms = []string{"x", "w", "W_up", "out", "s_norm"}
-		case 29:
-			regs = 24
-			syms = []string{"x", "w", "W_up", "out", "s_norm", "tid"}
-		default:
-			regs = 16
-			syms = []string{"out", "tid"}
+	switch cands := attn.KernelStreamCandidates(); {
+	case it.Arch != simpleRecordArch:
+		rep.LivenessUnknown = "no complete listing recorded for " + it.Arch
+	case it.Iteration < 0 || it.Iteration >= len(cands) || !slices.Equal(cands[it.Iteration].Lines, it.CUDALines):
+		rep.LivenessUnknown = "candidate source differs from the recorded compilation"
+	default:
+		fn, err := recordedFunction(it.Iteration)
+		if err == nil {
+			rep.PeakLiveRegs, rep.PeakLivePC, err = peakLiveGPRs(fn)
 		}
-
-		if lineNum != 23 && regs >= peakRegs {
-			regs = peakRegs - 2
+		if err != nil {
+			rep.LivenessUnknown = err.Error()
 		}
-
-		if regs > observedPeak {
-			observedPeak = regs
-			peakLine = lineNum
-		}
-
-		occCeiling := occupancyCeilingFromRegs(regs)
-		triggersSpill := it.TotalSpillBytes > 0 && lineNum >= 19 && lineNum <= 24
-
-		liveness[idx] = LineRegisterLiveness{
-			Line:                  lineNum,
-			Code:                  code,
-			LiveRegs:              regs,
-			DeltaRegs:             regs - prevRegs,
-			LiveSymbols:           syms,
-			OccupancyCeilingCTAs:  occCeiling,
-			CrossesOccupancyCliff: regs > 64,
-			TriggersLocalSpill:    triggersSpill,
-		}
-		prevRegs = regs
 	}
-
-	occCTAs := occupancyCeilingFromRegs(peakRegs)
-	if len(it.Stages) > 0 && it.Stages[len(it.Stages)-1].OccupancyCTAsPerSM > 0 {
-		occCTAs = it.Stages[len(it.Stages)-1].OccupancyCTAsPerSM
-	}
-
-	return CandidateBankAndLivenessReport{
-		Iteration:          it.Iteration,
-		Phase:              it.Phase,
-		PeakLiveRegs:       observedPeak,
-		TargetRegBudget:    64,
-		SpillBytes:         it.TotalSpillBytes,
-		OccupancyCTAsPerSM: occCTAs,
-		PeakPressureLine:   peakLine,
-		BankAnalysis:       bank,
-		LineLiveness:       liveness,
-	}
+	return rep
 }
 
 // handleKernelsBankLiveness serves GET /v1/kernels/bank-liveness.
