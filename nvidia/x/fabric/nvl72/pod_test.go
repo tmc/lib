@@ -49,10 +49,10 @@ func TestLookupPodSpec(t *testing.T) {
 			if spec.Rack.GPUs() != 72 || spec.Rack.Trays != 18 || spec.Rack.SpareTrays != 0 {
 				t.Fatalf("rack = %+v, want 18 trays of 4 and no spares", spec.Rack)
 			}
-			if spec.HBM3eCapacityGB != tc.wantCapGB {
-				t.Fatalf("HBM3eCapacityGB = %d, want %d", spec.HBM3eCapacityGB, tc.wantCapGB)
+			if spec.HBMCapacityGB != tc.wantCapGB {
+				t.Fatalf("HBMCapacityGB = %d, want %d", spec.HBMCapacityGB, tc.wantCapGB)
 			}
-			if spec.Tier1HBM3eGBps != 8000.0 || spec.Tier2NVLink5GBps != 1800.0 || spec.Tier3GraceC2CGBps != 900.0 {
+			if spec.Tier1HBMGBps != 8000.0 || spec.Tier2NVLinkGBps != 1800.0 || spec.Tier3C2CGBps != 900.0 {
 				t.Fatalf("unexpected 4-tier bandwidths: %+v", spec)
 			}
 			if spec.Tier4ScaleOutNIC != tc.wantNIC || spec.Tier4ScaleOutGBps != tc.wantRDMA {
@@ -134,9 +134,9 @@ func TestEstimateMultiRackPodEP(t *testing.T) {
 			if gb300.TotalGPUs != tc.wantGPUs {
 				t.Fatalf("TotalGPUs = %d, want %d", gb300.TotalGPUs, tc.wantGPUs)
 			}
-			if gb300.HBM3eCapacityPerGPUGB != 277 || gb300.Tier4RDMAGBps != 100.0 {
-				t.Fatalf("GB300 HBM3eCapacityPerGPUGB, Tier4RDMAGBps = %d, %v, want 277, 100",
-					gb300.HBM3eCapacityPerGPUGB, gb300.Tier4RDMAGBps)
+			if gb300.HBMCapacityPerGPUGB != 277 || gb300.Tier4RDMAGBps != 100.0 {
+				t.Fatalf("GB300 HBMCapacityPerGPUGB, Tier4RDMAGBps = %d, %v, want 277, 100",
+					gb300.HBMCapacityPerGPUGB, gb300.Tier4RDMAGBps)
 			}
 
 			if tc.numRacks == 1 {
@@ -207,7 +207,7 @@ func ExampleEstimateMultiRackPodEP() {
 	_, err := EstimateMultiRackPodEP(GenGB200, 4, 64, 4096, 8, 288)
 	fmt.Println(
 		gb300.TotalGPUs,
-		gb300.HBM3eCapacityPerGPUGB,
+		gb300.HBMCapacityPerGPUGB,
 		gb300.Tier4RDMAGBps,
 		gb300.HierarchicalInterRackDispatchBytes < gb300.FlatInterRackDispatchBytes,
 		err != nil,
@@ -220,13 +220,88 @@ func ExampleEstimateMultiRackPodEP() {
 // per-GPU HBM capacity: a zero one sends every PD plan to the C2C spill
 // path.
 func TestLookupPodSpecPerGPUCapacity(t *testing.T) {
-	for gen, want := range map[string]int{GenGB200: GB200HBM3eCapGB, GenGB300: GB300HBM3eCapGB} {
+	for gen, want := range map[string]int{GenGB200: GB200HBM3eCapGB, GenGB300: GB300HBM3eCapGB, GenVeraRubinNVL72: VeraRubinHBM4CapGB} {
 		spec, err := LookupPodSpec(gen)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if spec.HBM3eCapacityGB != want {
-			t.Errorf("%s HBM3eCapacityGB = %d, want %d", gen, spec.HBM3eCapacityGB, want)
+		if spec.HBMCapacityGB != want {
+			t.Errorf("%s HBMCapacityGB = %d, want %d", gen, spec.HBMCapacityGB, want)
+		}
+	}
+}
+
+// TestLookupPodSpecVeraRubinNVL72 pins the Vera Rubin NVL72's figures to the
+// product page's table: the per-GPU memory and NVLink bandwidths through
+// cudadevicetable's Rubin, the rest from this package.
+func TestLookupPodSpecVeraRubinNVL72(t *testing.T) {
+	spec, err := LookupPodSpec("verarubinnvl72")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []any{spec.Generation, spec.Rack.Trays, spec.Rack.GPUsPerTray, spec.HBMCapacityGB, spec.RackHBMCapacityTB,
+		spec.Tier1HBMGBps, spec.Tier2NVLinkGBps, spec.Tier3C2CGBps, spec.Tier4ScaleOutNIC, spec.Tier4ScaleOutGbps, spec.Tier4ScaleOutGBps, spec.TensorTFLOPS}
+	want := []any{GenVeraRubinNVL72, 18, 4, 288, 20.7,
+		19200.0, 3000.0, 1800.0, "ConnectX-9", 1800.0, 225.0, 4000.0}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Fatalf("Vera Rubin NVL72 spec = %v, want %v", got, want)
+		}
+	}
+	// The derived figures agree with the rack column they derive from:
+	// "20.7 TB HBM4 | 1,400 TB/s", "216 TB/s" NVLink, "32.4 TB/s"
+	// bidirectional networking.
+	if tb := float64(spec.Rack.GPUs()*spec.HBMCapacityGB) / 1000; tb < 20.7 || tb >= 20.75 {
+		t.Errorf("72 x %d GB = %v TB, want the page's 20.7", spec.HBMCapacityGB, tb)
+	}
+	for _, c := range []struct {
+		name      string
+		perGPU    float64
+		rackTBps  float64
+		tolerance float64
+	}{
+		{"HBM4", spec.Tier1HBMGBps, 1400, 0.02}, // 72 x 19.2 = 1382.4, the page rounds to 1,400
+		{"NVLink", spec.Tier2NVLinkGBps, 216, 0},
+		{"networking", 2 * spec.Tier4ScaleOutGBps, 32.4, 0},
+	} {
+		rack := 72 * c.perGPU / 1000
+		if d := (rack - c.rackTBps) / c.rackTBps; d < -c.tolerance-1e-9 || d > c.tolerance+1e-9 {
+			t.Errorf("%s: 72 x %v GB/s = %v TB/s, want the rack's %v", c.name, c.perGPU, rack, c.rackTBps)
+		}
+	}
+}
+
+// TestEstimateMultiRackPodEPVeraRubin checks that the pod-wide EP estimate
+// plans Vera Rubin racks from the cited bandwidths: the same traffic as a
+// GB300 pod, moved at Rubin's rates.
+func TestEstimateMultiRackPodEPVeraRubin(t *testing.T) {
+	vr, err := EstimateMultiRackPodEP(GenVeraRubinNVL72, 4, 64, 4096, 8, 288)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gb, err := EstimateMultiRackPodEP(GenGB300, 4, 64, 4096, 8, 288)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vr.TotalGPUs != 288 || vr.Tier4RDMAGBps != 225 || vr.HBMCapacityPerGPUGB != 288 {
+		t.Fatalf("Vera Rubin estimate: GPUs=%d RDMA=%v HBM=%d", vr.TotalGPUs, vr.Tier4RDMAGBps, vr.HBMCapacityPerGPUGB)
+	}
+	if vr.HierarchicalInterRackDispatchBytes != gb.HierarchicalInterRackDispatchBytes || vr.LocalHBMBytes != gb.LocalHBMBytes {
+		t.Fatalf("traffic differs: Vera Rubin %+v, GB300 %+v", vr, gb)
+	}
+	// Each stage is bytes over bandwidth, so its time scales by the
+	// bandwidth ratio exactly.
+	for _, c := range []struct {
+		name   string
+		vr, gb float64
+		ratio  float64
+	}{
+		{"inter-rack dispatch", vr.Stage1InterRackDispatchNs, gb.Stage1InterRackDispatchNs, 100.0 / 225.0},
+		{"intra-rack dispatch", vr.Stage2IntraRackDispatchNs, gb.Stage2IntraRackDispatchNs, 1800.0 / 3000.0},
+		{"expert compute", vr.ExpertComputeNs, gb.ExpertComputeNs, 2500.0 / 4000.0}, // tensor-bound at this shape on both
+	} {
+		if got := c.vr / c.gb; got < c.ratio*(1-1e-9) || got > c.ratio*(1+1e-9) {
+			t.Errorf("%s: Vera Rubin / GB300 = %v, want %v", c.name, got, c.ratio)
 		}
 	}
 }

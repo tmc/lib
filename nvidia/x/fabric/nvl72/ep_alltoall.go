@@ -104,14 +104,14 @@ func EstimateEPAllToAll(c EPAllToAll) (EPAllToAllEstimate, error) {
 	// Each copy carries its row plus K expert ids and weights.
 	est.DispatchBytes = float64(S) * est.RemoteCopies * (float64(H)*dispatchB + 8*float64(K))
 	est.CombineBytes = float64(S) * est.RemoteCopies * float64(H) * combineB
-	bw := spec.Tier2NVLink5GBps * eff // bytes per ns
+	bw := spec.Tier2NVLinkGBps * eff // bytes per ns
 	est.DispatchNs = lat + est.DispatchBytes/bw
 	est.CombineNs = lat + est.CombineBytes/bw
 
 	expert := func(tokens int) (flops, bytes, ns float64) {
 		flops = 6 * float64(tokens) * float64(K) * float64(H) * float64(I)
 		bytes = float64(L) * 3 * float64(H) * float64(I) * 0.5625
-		return flops, bytes, math.Max(flops/(tflops*1e3), bytes/spec.Tier1HBM3eGBps)
+		return flops, bytes, math.Max(flops/(tflops*1e3), bytes/spec.Tier1HBMGBps)
 	}
 	est.ExpertFLOPs, est.ExpertWeightBytes, est.ExpertNs = expert(S)
 	est.SequentialNs = est.DispatchNs + est.ExpertNs + est.CombineNs

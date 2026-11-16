@@ -1,9 +1,12 @@
 // Package nvl72 emits multi-GPU NVLink 5 and NVLink 6 symmetric-memory
 // collective kernels, 72-rank Wide Expert Parallelism (Wide-EP) pipelines,
-// O(1) NVSwitch multicast barriers, and 4-tier GB200/GB300 NVL72 rack and
-// pod planners. The planners' hardware figures cite NVIDIA's product pages
-// (see wide_ep.go and pod.go); a figure no source states is absent, and the
-// planner that needs it declines.
+// O(1) NVSwitch multicast barriers, and 4-tier GB200 NVL72, GB300 NVL72
+// and Vera Rubin NVL72 rack and pod planners. The planners' hardware
+// figures cite NVIDIA's product pages (see wide_ep.go, pod.go and
+// vera_rubin_nvl72.go), per GPU through cudadevicetable; a figure no source
+// states is absent, and the planner that needs it declines or takes it
+// from the caller. No source gives a Rubin Ultra NVL576's figures, so
+// nothing here plans one.
 //
 // Kernels emitted by this package compile for Hopper (sm_90a), Blackwell
 // (sm_100a, sm_103a), and Vera Rubin (sm_107a, sm_107f) with nvcc or NVRTC and
@@ -26,15 +29,14 @@
 //     Overlap (TBO) across HBM3e (8 TB/s), NVLink 5 (1.8 TB/s per GPU), and
 //     Grace NVLink-C2C (the superchip's 900 GB/s), as bytes over bandwidth.
 //
-//   - [EstimateMultiRackPodEP] models the 4-tier GB200 and GB300 multi-rack
-//     pod hierarchy with rack-deduped two-stage All-to-All dispatch and
-//     Two-Batch Overlap. GB300's ConnectX-8 gives 800 Gb/s per GPU; no
-//     source gives GB200's scale-out bandwidth, so GB200 is refused above
-//     one rack.
+//   - [EstimateMultiRackPodEP] models the 4-tier GB200, GB300 and Vera
+//     Rubin NVL72 multi-rack pod hierarchy with rack-deduped two-stage
+//     All-to-All dispatch and Two-Batch Overlap. GB300's ConnectX-8 gives
+//     800 Gb/s per GPU and the Vera Rubin NVL72 1.8 Tb/s; no source gives
+//     GB200's scale-out bandwidth, so GB200 is refused above one rack.
 //
-//   - [RubinNVL144AllReduceResidualRMSNorm] emits an sm_107f
-//     multimem.ld_reduce all-reduce fused with residual RMSNorm. Nothing
-//     here records a Rubin rack's figures.
+//   - [RubinAllReduceResidualRMSNorm] emits an sm_107f
+//     multimem.ld_reduce all-reduce fused with residual RMSNorm.
 //
 //   - [NVL72KVPageTransfer] streams paged KV or compressed MLA latent cache
 //     pages from prefill ranks to decode ranks over NVLink peer pointers with

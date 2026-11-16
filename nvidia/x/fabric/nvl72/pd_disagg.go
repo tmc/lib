@@ -501,7 +501,7 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 	}
 
 	transport := TransportNVLink5IntraRack
-	transportBWGBps := spec.Tier2NVLink5GBps
+	transportBWGBps := spec.Tier2NVLinkGBps
 	if totalRacks > 1 {
 		if spec.Tier4ScaleOutGBps <= 0 {
 			return PDDisaggPlan{}, fmt.Errorf("nvl72: %s: no recorded scale-out bandwidth for %d racks", spec.Generation, totalRacks)
@@ -625,17 +625,17 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 		// Per-step HBM3e weight streaming + KV/MLA cache scan across DecodeBatchPerGPU sequences.
 		weightBytesPerGPU := (totalParams * 0.5) / float64(c.decodeGPUs) // FP4 0.5 B/param sharded across decodeGPUs
 		kvScanBytesPerGPU := float64(sla.DecodeBatchPerGPU) * float64(totalKVTransferBytes) / math.Min(float64(c.decodeGPUs), float64(spec.Rack.GPUs()))
-		hbmScanMs := (weightBytesPerGPU + kvScanBytesPerGPU) / (spec.Tier1HBM3eGBps * 1e6)
+		hbmScanMs := (weightBytesPerGPU + kvScanBytesPerGPU) / (spec.Tier1HBMGBps * 1e6)
 
-		// Decode attention softmax SFU term and HBM3e capacity pressure (spec.HBM3eCapacityGB).
+		// Decode attention softmax SFU term and HBM3e capacity pressure (spec.HBMCapacityGB).
 		decodeSFUMs := (float64(model.NumLayers) * float64(sla.DecodeBatchPerGPU) * float64(sla.PromptTokens) * float64(numQHeads) * 16.0) /
 			(float64(c.decodeGPUs) * 0.35e15 * sfuScale) * 1e3
 		usedHBMGB := (weightBytesPerGPU + kvScanBytesPerGPU) / 1e9
 		capPressure := 1.0
-		if usedHBMGB > float64(spec.HBM3eCapacityGB)*0.85 {
+		if usedHBMGB > float64(spec.HBMCapacityGB)*0.85 {
 			// Overflow pages spill to Tier 3 Grace LPDDR5X NVLink-C2C.
-			overflowFrac := (usedHBMGB - float64(spec.HBM3eCapacityGB)*0.85) / float64(spec.HBM3eCapacityGB)
-			capPressure = 1.0 + overflowFrac*(spec.Tier1HBM3eGBps/spec.Tier3GraceC2CGBps)*0.25
+			overflowFrac := (usedHBMGB - float64(spec.HBMCapacityGB)*0.85) / float64(spec.HBMCapacityGB)
+			capPressure = 1.0 + overflowFrac*(spec.Tier1HBMGBps/spec.Tier3C2CGBps)*0.25
 		}
 		estimatedTPOTMs := (epStepMs + hbmScanMs + decodeSFUMs) * capPressure
 

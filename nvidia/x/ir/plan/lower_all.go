@@ -753,8 +753,8 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 		kernels["ue5m3_quant"] = ue5m3Src
 		kernels["quant_epilogue"] = spCompSrc + "\n" + ue5m3Src
 
-		rAr := nvl72.RubinNVL144AllReduceResidualRMSNorm{
-			Name:      "rubin_nvl144_allreduce_residual_rmsnorm",
+		rAr := nvl72.RubinAllReduceResidualRMSNorm{
+			Name:      "rubin_allreduce_residual_rmsnorm",
 			Target:    nvl72.RubinTargetArch,
 			NumRanks:  opts.TPRanks,
 			HiddenDim: cols,

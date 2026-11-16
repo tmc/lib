@@ -398,15 +398,15 @@ var tcgen05Sites = map[string]site{
 	"nvidia/x/tile/tcgen05/lora.go":              {n: 1, units: []string{"tcgen05/lora"}},
 	"nvidia/x/tile/tcgen05/multimodal.go":        {n: 2, units: []string{"tcgen05/tubelet_patch", "tcgen05/jagged_attention"}},
 	"nvidia/x/tile/tcgen05/mxfp8_fp6.go":         {n: 1, units: []string{"tcgen05/mxfp8_gemm"}},
-	"nvidia/x/tile/tcgen05/rubin.go":             {n: 2, gap: "only built for sm_107a/sm_107f (Vera Rubin) by egraph/model/lower_all.go and the tcgen05 native tests; needs an sm_107a profile in cudadevicetable for the budget check Revisit when the device-defaults lane lands an sm_107 profile in cudadevicetable."},
+	"nvidia/x/tile/tcgen05/rubin.go":             {n: 2, gap: "only built for sm_107a/sm_107f (Vera Rubin) by egraph/model/lower_all.go and the tcgen05 native tests; allArchs has no sm_107 target for the budget check. Revisit when it gains one."},
 	"nvidia/x/tile/tcgen05/sparse.go":            {n: 1, units: []string{"tcgen05/sparse_gemm_sm100", "tcgen05/sparse_gemm_sm103"}},
-	"nvidia/x/tile/tcgen05/spcompress.go":        {n: 1, skip: "test-only: sm_107a/sm_107f only (Vera Rubin), built only by tcgen05/native_test.go; needs an sm_107a profile in cudadevicetable for the budget check"},
+	"nvidia/x/tile/tcgen05/spcompress.go":        {n: 1, skip: "test-only: sm_107a/sm_107f only (Vera Rubin), built only by tcgen05/native_test.go; allArchs has no sm_107 target for the budget check"},
 	"nvidia/x/tile/tcgen05/ssm.go":               {n: 1, units: []string{"tcgen05/ssm"}},
 	"nvidia/x/tile/tcgen05/tcgen05.go":           {n: 1, units: []string{"tcgen05/gemm"}},
 	"nvidia/x/tile/tcgen05/tcgen05_advanced.go":  {n: 3, units: []string{"tcgen05/cluster2_gemm", "tcgen05/block_scaled_gemm", "tcgen05/tmem_flash_attention", "tcgen05/scale_vec_4x"}},
 	"nvidia/x/tile/tcgen05/tma_multicast.go":     {n: 1, units: []string{"tcgen05/tma_multicast_gather_gemm"}},
 	"nvidia/x/tile/tcgen05/ttt.go":               {n: 1, units: []string{"tcgen05/ttt"}},
-	"nvidia/x/tile/tcgen05/ws_exclusive.go":      {n: 1, skip: "test-only: no caller outside tests; tcgen05/native_test.go builds it only for sm_107a (Vera Rubin); needs an sm_107a profile in cudadevicetable for the budget check"},
+	"nvidia/x/tile/tcgen05/ws_exclusive.go":      {n: 1, skip: "test-only: no caller outside tests; tcgen05/native_test.go builds it only for sm_107a (Vera Rubin); allArchs has no sm_107 target for the budget check"},
 }
 
 // The nvl72 emitters build whole translation units (preludes, kernels and
@@ -604,7 +604,7 @@ var nvl72Sites = map[string]site{
 	"nvidia/x/fabric/nvl72/moe_router.go":       {n: 1, units: []string{"nvl72/moe_router"}},
 	"nvidia/x/fabric/nvl72/multirack_ibgda.go":  {n: 1, units: []string{"nvl72/multirack_ibgda"}},
 	"nvidia/x/fabric/nvl72/pd_disagg.go":        {n: 1, units: []string{"nvl72/kv_page_transfer"}},
-	"nvidia/x/fabric/nvl72/rubin_nvl144.go":     {n: 1, gap: "targets sm_107f only (egraph/model/lower_all.go, RubinTargetArch) and cudadevicetable has no sm_107 profile, so Check cannot judge it; needs a Rubin entry in cudadevicetable (nvcc 13.5 compiles it: 1 entry, no stack or spill) Revisit when the device-defaults lane lands an sm_107 profile in cudadevicetable."},
+	"nvidia/x/fabric/nvl72/vera_rubin_nvl72.go": {n: 1, gap: "targets sm_107f only (egraph/model/lower_all.go, RubinTargetArch) and allArchs has no sm_107 target, so Check does not judge it (nvcc 13.5 compiles it: 1 entry, no stack or spill). cudadevicetable has a Rubin sm_107a profile; revisit when allArchs gains an sm_107 target."},
 	"nvidia/x/fabric/nvl72/switch_moe_bwd.go":   {n: 1, units: []string{"nvl72/switch_moe_bwd"}},
 	"nvidia/x/fabric/nvl72/wide_ep.go":          {n: 4, skip: "host-only: NVL72WideEPHelpers opens every stage's Source with an #error unless EG_HOST_EMU or EG_EMU is defined (4acbe5b57), so only cudahostemu compiles it"},
 }

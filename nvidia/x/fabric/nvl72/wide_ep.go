@@ -34,24 +34,31 @@ const (
 
 	// NVL72HBM3eGBps is the per-GPU HBM3e bandwidth in GB/s. Derived:
 	// [gb200] gives the superchip "372 GB HBM3E | 16 TB/s" for "2 Blackwell
-	// GPU".
+	// GPU". cudadevicetable's GB200 and GB300 products hold the same figure,
+	// and [LookupPodSpec] reads it from there. Measure: a streaming
+	// device-memory read, cudaroofline.
 	NVL72HBM3eGBps = 8000.0
 
 	// NVL72NVLink5GBps is the per-GPU NVLink 5 bandwidth in GB/s. [mnnvl]:
 	// "a communication speed of 1.8 TB/s per GPU"; [gb200]: "1.8 TB/s of
-	// GPU-to-GPU interconnect".
+	// GPU-to-GPU interconnect". [LookupPodSpec] reads cudadevicetable's
+	// copy. Measure: NCCL all-reduce bus bandwidth over the NVLink domain,
+	// nccl-tests all_reduce_perf.
 	NVL72NVLink5GBps = 1800.0
 
 	// NVL72GraceC2CGBps is the superchip's NVLink-C2C bandwidth in GB/s.
 	// [mnnvl]: "the 900 GB/s NVIDIA NVLink-C2C interconnect to the two
 	// Blackwell GPUs". The source does not say how it divides between the
-	// two GPUs; the models here use it as a per-GPU upper bound.
+	// two GPUs; the models here use it as a per-GPU upper bound. Measure: a
+	// copy from the Grace CPU's LPDDR5X to one GPU, nvbandwidth
+	// host_to_device_memcpy_ce.
 	NVL72GraceC2CGBps = 900.0
 
 	// NVL72BlackwellTensorTFLOPS is the per-GPU dense FP16/BF16 tensor-core
 	// peak in TFLOPS. Derived: [gb200] gives the superchip "FP16/BF16 Tensor
 	// Core 10 PFLOPS", with the note "Specification in sparse. Dense is
-	// one-half sparse spec shown", for two GPUs.
+	// one-half sparse spec shown", for two GPUs. Measure: a large dense BF16
+	// GEMM, cuBLAS.
 	NVL72BlackwellTensorTFLOPS = 2500.0
 )
 

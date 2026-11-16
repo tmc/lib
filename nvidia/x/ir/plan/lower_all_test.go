@@ -147,7 +147,7 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 				"cvt.rn.satfinite.scaled::n1::ue8m0.ue5m3x2.f32",
 			},
 			wantCollectiveSubs: []string{
-				"rubin_nvl144_allreduce_residual_rmsnorm",
+				"rubin_allreduce_residual_rmsnorm",
 			},
 		},
 		{
@@ -177,7 +177,7 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 				"rubin_ue5m3_scaled_quant",
 			},
 			wantCollectiveSubs: []string{
-				"rubin_nvl144_allreduce_residual_rmsnorm",
+				"rubin_allreduce_residual_rmsnorm",
 			},
 		},
 		{

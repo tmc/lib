@@ -10,25 +10,25 @@ import (
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
-func TestRubinNVL144AllReduceResidualRMSNorm(t *testing.T) {
-	// 1. Verify a 144-rank configuration and Reference across 144 ranks.
+func TestRubinAllReduceResidualRMSNorm(t *testing.T) {
+	// 1. Verify a 72-rank configuration, a Vera Rubin NVL72, and Reference across its ranks.
 	const (
-		ranks144 = 144
-		rows     = 2
-		cols     = 64
+		ranks72 = 72
+		rows    = 2
+		cols    = 64
 	)
-	k144 := RubinNVL144AllReduceResidualRMSNorm{
-		NumRanks:  ranks144,
+	k72 := RubinAllReduceResidualRMSNorm{
+		NumRanks:  ranks72,
 		HiddenDim: cols,
 		Eps:       1e-5,
 		Threads:   64,
 	}
-	cudaSrc, err := k144.CUDA()
+	cudaSrc, err := k72.CUDA()
 	if err != nil {
-		t.Fatalf("k144.CUDA: %v", err)
+		t.Fatalf("k72.CUDA: %v", err)
 	}
 	for _, want := range []string{
-		"NUM_RANKS = 144",
+		"NUM_RANKS = 72",
 		"sm_107f",
 		"eg_rubin_multimem_ld_reduce_relaxed_sys_add_f32",
 		"eg_rubin_multimem_st_relaxed_sys_f32",
@@ -37,9 +37,9 @@ func TestRubinNVL144AllReduceResidualRMSNorm(t *testing.T) {
 			t.Fatalf("CUDA() missing %q", want)
 		}
 	}
-	fileSrc, err := k144.CUDAFile()
+	fileSrc, err := k72.CUDAFile()
 	if err != nil {
-		t.Fatalf("k144.CUDAFile: %v", err)
+		t.Fatalf("k72.CUDAFile: %v", err)
 	}
 	for _, want := range []string{
 		"multimem.ld_reduce.relaxed.sys.global.add.f32",
@@ -51,11 +51,11 @@ func TestRubinNVL144AllReduceResidualRMSNorm(t *testing.T) {
 	}
 
 	totalElems := rows * cols
-	partials144 := make([][]float32, ranks144)
-	for r := 0; r < ranks144; r++ {
-		partials144[r] = make([]float32, totalElems)
+	partials72 := make([][]float32, ranks72)
+	for r := 0; r < ranks72; r++ {
+		partials72[r] = make([]float32, totalElems)
 		for i := 0; i < totalElems; i++ {
-			partials144[r][i] = float32(((r+i)%5)-2) * 0.125
+			partials72[r][i] = float32(((r+i)%5)-2) * 0.125
 		}
 	}
 	residual := make([]float32, totalElems)
@@ -66,18 +66,18 @@ func TestRubinNVL144AllReduceResidualRMSNorm(t *testing.T) {
 	for c := range weight {
 		weight[c] = 1.0 + float32((c%5)-2)*0.125
 	}
-	sum144, norm144, err := k144.Reference(partials144, residual, weight)
+	sum72, norm72, err := k72.Reference(partials72, residual, weight)
 	if err != nil {
-		t.Fatalf("k144.Reference: %v", err)
+		t.Fatalf("k72.Reference: %v", err)
 	}
-	if len(sum144) != totalElems || len(norm144) != totalElems {
-		t.Fatalf("Reference output lengths = (%d, %d), want %d", len(sum144), len(norm144), totalElems)
+	if len(sum72) != totalElems || len(norm72) != totalElems {
+		t.Fatalf("Reference output lengths = (%d, %d), want %d", len(sum72), len(norm72), totalElems)
 	}
 
 	// 2. Execute across 8 simulated ranks on host via cudahostemu.RunMultiRank.
 	const emuRanks = 8
-	k8 := RubinNVL144AllReduceResidualRMSNorm{
-		Name:      "rubin_nvl144_ar_rmsnorm_emu8",
+	k8 := RubinAllReduceResidualRMSNorm{
+		Name:      "rubin_ar_rmsnorm_emu8",
 		Target:    "sm_107f",
 		NumRanks:  emuRanks,
 		HiddenDim: cols,

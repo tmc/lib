@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// MultiRackClusterSpec configures a multi-rack NVL72 (GB200/GB300) or Vera
-// Rubin NVL144 / Rubin Ultra NVL576 cluster with GPU-initiated IBGDA RDMA,
+// MultiRackClusterSpec configures a multi-rack NVL72 (GB200, GB300 or Vera
+// Rubin) cluster with GPU-initiated IBGDA RDMA,
 // Quantum-3 / Spectrum-X SHARP v4 in-network reduction trees, and
 // straggler-resilient elastic MoE fallback.
 type MultiRackClusterSpec struct {
@@ -50,7 +50,7 @@ func (s MultiRackClusterSpec) norm() (MultiRackClusterSpec, error) {
 }
 
 // HierarchicalCollectivePlan models a two-level hierarchical collective across
-// a multi-rack NVL72/NVL144 cluster:
+// a multi-rack NVL72 cluster:
 //   - Level 1 (Intra-Rack): NVSwitch 5/6 symmetric-memory multimem reduction
 //     and broadcast across the Rack.GPUs() GPUs/dies inside each rack.
 //   - Level 2 (Inter-Rack): Quantum-3 / Spectrum-X SHARP v4 in-network switch
@@ -394,7 +394,7 @@ type CUgraphExecEpochSwapPlan struct {
 
 // ElasticMigrationReceipt summarizes a zero-downtime KV/expert shard
 // re-routing table and atomic CUgraphExec epoch swap plan when a rank degrades
-// or leaves a multi-rack NVL72 / NVL144 cluster.
+// or leaves a multi-rack NVL72 cluster.
 type ElasticMigrationReceipt struct {
 	Spec                  MultiRackClusterSpec
 	FailedRank            int
