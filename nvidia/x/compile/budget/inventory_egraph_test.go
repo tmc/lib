@@ -231,7 +231,7 @@ var egraphSites = map[string]site{
 	"nvidia/x/compile/hotswap/stub_source.go": {n: 2, skip: egraphHotSwapOnly + " (HotSwapStubSource)"},
 	"nvidia/x/tile/mega/model_fatbin.go":      {n: 1, skip: egraphNoCaller + " (emitTargetUnitCUDA via BuildMultiArchBundle, called only by CompileProductionModel, which has no non-test caller)"},
 	"nvidia/x/nn/quant/swizzle_repack.go":     {n: 1, skip: egraphNoCaller + " (SwizzleRepackCUDA)"},
-	"nvidia/x/tile/mega/model_lower_all.go":   {n: 8, skip: egraphNoCaller + " (emitSpecializedKernelsForTarget, emitMultiArchMegakernelCUDA via CompileProductionModel, which has no non-test caller)"},
+	"nvidia/x/tile/mega/model_lower_all.go":   {n: 7, skip: egraphNoCaller + " (emitSpecializedKernelsForTarget, emitMultiArchMegakernelCUDA via CompileProductionModel, which has no non-test caller)"},
 
 	"nvidia/x/obs/diag/qualify_deterministic_cuda.go": {n: 3, skip: egraphNoCaller + " (DeterministicCUDA)"},
 	"nvidia/x/tile/mega/qualify_iket_stage.go":        {n: 1, skip: egraphNoCaller + " (InstrumentMegakernelWithIKET)"},

@@ -58,13 +58,14 @@ func TestDiscoverSubByteIdiomAllTargets(t *testing.T) {
 					if winner.InstructionCount != 3 || !strings.Contains(strings.Join(winner.PTXSequence, "\n"), "prmt.b32") {
 						t.Errorf("target %s E2M1 winner = %+v, want 3-instruction prmt.b32 LUT idiom", target, winner)
 					}
-				case "sm_100a", "sm_103a", "sm_120a":
+				case "sm_100a", "sm_103a", "sm_120a", "sm_107a", "sm_107f":
 					if !strings.Contains(strings.Join(winner.PTXSequence, "\n"), "cvt.rn.f16x2.e2m1x2") {
 						t.Errorf("target %s E2M1 winner = %+v, want hardware cvt.rn.f16x2.e2m1x2", target, winner)
 					}
-				case "sm_107a", "sm_107f":
-					if !strings.Contains(strings.Join(winner.PTXSequence, "\n"), "e2m1p4x4") {
-						t.Errorf("target %s E2M1 winner = %+v, want PTX 9.4 quad-packed e2m1p4x4 idiom", target, winner)
+				}
+				for _, c := range cands {
+					if strings.Contains(strings.Join(c.PTXSequence, "\n"), "e2m1p4x4") {
+						t.Errorf("target %s admitted %s; ptxas 13.4 rejects its e2m1p4x4 form", target, c.Name)
 					}
 				}
 			}

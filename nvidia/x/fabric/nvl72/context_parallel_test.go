@@ -310,9 +310,6 @@ func TestContextParallelRingPTX(t *testing.T) {
 				t.Fatal(err)
 			}
 			prefetch := "cp.async.bulk.shared::cluster.global"
-			if target == "sm_107a" {
-				prefetch = "fabric.try_get.async.tensor.2d"
-			}
 			redMax := strings.Contains(ptx, "tcgen05.ld.red.sync.aligned.32x32b.x4.max.f32")
 			if redMax != (target != "sm_100a") {
 				t.Fatalf("tcgen05.ld.red present = %v on %s", redMax, target)

@@ -56,7 +56,7 @@ func TestSelectArchDispatchPlanAndOnlineProfile(t *testing.T) {
 			target:         TargetSM107A,
 			wantTC:         "tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32.sync_restrict::shared::read::mma::a",
 			wantDequant:    "tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2",
-			wantCollective: "fabric.try_red.async.tensor.2d.multimem",
+			wantCollective: "multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2",
 			wantWorkSteal:  "clusterlaunchcontrol.try_cancel",
 			wantUsesTMEM:   true,
 			wantTMEMCols:   576,
@@ -222,9 +222,7 @@ func TestMultiArchMegakernelAllPlatforms(t *testing.T) {
 			"tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32",
 			".sync_restrict::shared::read::mma::a",
 			"tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2",
-			"fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4",
 			"add.rn.f32x2",
-			"fabric.try_red.async.tensor.2d.multimem",
 		},
 		TargetSM120A: {
 			"mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale",

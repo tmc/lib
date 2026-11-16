@@ -129,7 +129,6 @@ func TestHopperNativeClosedGateControl(t *testing.T) {
 		"sm120_paged_attn_native",
 		"rubin_ue5m3_quant_native",
 		"rubin_f32x2_rmsnorm_native",
-		"rubin_quad_subbyte_simd_native",
 		"mutant_rejected",
 		"rubin_ptx94_mutant_rejected=1",
 	} {
@@ -140,10 +139,9 @@ func TestHopperNativeClosedGateControl(t *testing.T) {
 }
 
 // TestHopperWave12And13NativeSuiteStructure verifies on the host (even when
-// CUDA_EGRAPH_HOPPER_NATIVE is unset) that all 3 Wave 12/13 Rubin PTX 9.4
-// kernels (RubinUE5M3ScaledQuant, RubinPackedF32x2ResidualRMSNorm,
-// RubinQuadSubByteSIMDEpilogue) emit valid CUDA() sources and Reference()
-// outputs.
+// CUDA_EGRAPH_HOPPER_NATIVE is unset) that the Rubin PTX 9.4 kernels
+// (RubinUE5M3ScaledQuant, RubinPackedF32x2ResidualRMSNorm) emit valid CUDA()
+// sources and Reference() outputs.
 func TestHopperWave12And13NativeSuiteStructure(t *testing.T) {
 	ue5m3 := RubinUE5M3ScaledQuant{
 		Name:   "rubin_ue5m3_quant_native",
@@ -210,45 +208,10 @@ func TestHopperWave12And13NativeSuiteStructure(t *testing.T) {
 		t.Fatalf("f32x2.Reference err=%v len(rOut)=%d len(yOut)=%d", err, len(rOut), len(yOut))
 	}
 
-	quad := RubinQuadSubByteSIMDEpilogue{
-		Name:     "rubin_quad_subbyte_simd_native",
-		NumQuads: 16,
-		Target:   "sm_107f",
-	}
-	quadCUDA, err := quad.CUDA()
-	if err != nil {
-		t.Fatalf("quad.CUDA: %v", err)
-	}
-	for _, want := range []string{
-		"fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4",
-		"add.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4",
-		"mul.ftz.rz.f16x2.f32x2.f32x2",
-	} {
-		if !strings.Contains(quadCUDA, want) {
-			t.Fatalf("quad.CUDA missing %q", want)
-		}
-	}
-	if src, err := quad.Source(); err != nil || !strings.Contains(src, "EG_PRELUDE") {
-		t.Fatalf("quad.Source error=%v or missing EG_PRELUDE", err)
-	}
-	aE2 := make([]uint32, 16)
-	bE4 := make([]uint32, 16)
-	cE4 := make([]uint32, 16)
-	for qIdx := range 16 {
-		aE2[qIdx] = PackE2M1x4([4]float32{1.0, -0.5, 2.0, 1.5})
-		bE4[qIdx] = PackE4M3x4([4]float32{2.0, 3.0, -1.5, 0.5})
-		cE4[qIdx] = PackE4M3x4([4]float32{0.5, -1.0, 1.0, 2.0})
-	}
-	outFMA, outAdd, outF32, err := quad.Reference(aE2, bE4, cE4)
-	if err != nil || len(outFMA) != 16 || len(outAdd) != 16 || len(outF32) != 64 {
-		t.Fatalf("quad.Reference err=%v len(outFMA)=%d len(outAdd)=%d len(outF32)=%d", err, len(outFMA), len(outAdd), len(outF32))
-	}
-
 	harness := buildHopperNativeHarness(t)
 	for _, want := range []string{
 		"rubin_ue5m3_quant_native_launch",
 		"rubin_f32x2_rmsnorm_native_launch",
-		"rubin_quad_subbyte_simd_native_launch",
 		"rubin_ptx94_mutant_rejected=1",
 	} {
 		if !strings.Contains(harness, want) {
@@ -619,44 +582,6 @@ func buildHopperNativeHarness(t *testing.T) string {
 		t.Fatalf("rubinF32x2.Reference: %v", err)
 	}
 
-	// 10. RubinQuadSubByteSIMDEpilogue fixture (NumQuads=16, Target="sm_107f").
-	rubinQuad := RubinQuadSubByteSIMDEpilogue{
-		Name:     "rubin_quad_subbyte_simd_native",
-		NumQuads: 16,
-		Target:   "sm_107f",
-	}
-	rubinQuadCUDA, err := rubinQuad.CUDA()
-	if err != nil {
-		t.Fatalf("rubinQuad.CUDA: %v", err)
-	}
-	rubinQuadLaunch, err := rubinQuad.Launcher()
-	if err != nil {
-		t.Fatalf("rubinQuad.Launcher: %v", err)
-	}
-	quadA := make([]uint32, 16)
-	quadB := make([]uint32, 16)
-	quadC := make([]uint32, 16)
-	e2Grid := [8]float32{0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0}
-	for q := range 16 {
-		var av, bv, cv [4]float32
-		for i := range 4 {
-			idx := 4*q + i
-			av[i] = e2Grid[(idx+1)%len(e2Grid)]
-			if (idx & 1) == 1 {
-				av[i] = -av[i]
-			}
-			bv[i] = float32((idx%5)+1) * 1.5
-			cv[i] = float32((idx%7)-3) * 0.5
-		}
-		quadA[q] = PackE2M1x4(av)
-		quadB[q] = PackE4M3x4(bv)
-		quadC[q] = PackE4M3x4(cv)
-	}
-	wantQuadFMA, wantQuadAdd, wantQuadF32, err := rubinQuad.Reference(quadA, quadB, quadC)
-	if err != nil {
-		t.Fatalf("rubinQuad.Reference: %v", err)
-	}
-
 	var b strings.Builder
 	b.WriteString("#include <cuda_runtime.h>\n#include <cstdio>\n#include <cmath>\n#include <cstdint>\n#include <cstring>\n#include <vector>\n")
 	b.WriteString("#define EG_NATIVE_COND_SLOT 1\n")
@@ -670,7 +595,6 @@ func buildHopperNativeHarness(t *testing.T) string {
 	b.WriteString(sm120CUDA + "\n" + sm120Launch + "\n")
 	b.WriteString(rubinUE5M3CUDA + "\n" + rubinUE5M3Launch + "\n")
 	b.WriteString(rubinF32x2CUDA + "\n" + rubinF32x2Launch + "\n")
-	b.WriteString(rubinQuadCUDA + "\n" + rubinQuadLaunch + "\n")
 
 	fmt.Fprintf(&b, `
 static float host_bf16_to_f32(uint16_t b) {
@@ -963,47 +887,6 @@ int main() {
         return 13;
     }
 
-    // 10. RubinQuadSubByteSIMDEpilogue check + mutant control
-    const unsigned int h_quad_a[] = {%s};
-    const unsigned int h_quad_b[] = {%s};
-    const unsigned int h_quad_c[] = {%s};
-    const unsigned int want_quad_fma[] = {%s};
-    const unsigned int want_quad_add[] = {%s};
-    const float want_quad_f32[] = {%s};
-
-    auto* d_quad_a = dev_dup(h_quad_a, 16);
-    auto* d_quad_b = dev_dup(h_quad_b, 16);
-    auto* d_quad_c = dev_dup(h_quad_c, 16);
-    unsigned int *d_quad_fma = nullptr, *d_quad_add = nullptr;
-    float* d_quad_f32 = nullptr;
-    if (!d_quad_a || !d_quad_b || !d_quad_c ||
-        cudaMalloc(&d_quad_fma, 16 * sizeof(unsigned int)) != cudaSuccess ||
-        cudaMalloc(&d_quad_add, 16 * sizeof(unsigned int)) != cudaSuccess ||
-        cudaMalloc(&d_quad_f32, 64 * sizeof(float)) != cudaSuccess) return 2;
-
-    rubin_quad_subbyte_simd_native_launch(d_quad_a, d_quad_b, d_quad_c, d_quad_fma, d_quad_add, d_quad_f32, 16, 0);
-    if (cudaDeviceSynchronize() != cudaSuccess) return 4;
-    unsigned int h_quad_fma[16] = {}, h_quad_add[16] = {};
-    float h_quad_f32[64] = {};
-    if (cudaMemcpy(h_quad_fma, d_quad_fma, sizeof(h_quad_fma), cudaMemcpyDeviceToHost) != cudaSuccess ||
-        cudaMemcpy(h_quad_add, d_quad_add, sizeof(h_quad_add), cudaMemcpyDeviceToHost) != cudaSuccess ||
-        cudaMemcpy(h_quad_f32, d_quad_f32, sizeof(h_quad_f32), cudaMemcpyDeviceToHost) != cudaSuccess) return 5;
-    if (std::memcmp(h_quad_fma, want_quad_fma, sizeof(h_quad_fma)) != 0 ||
-        std::memcmp(h_quad_add, want_quad_add, sizeof(h_quad_add)) != 0) {
-        std::printf("FAIL RubinQuadSubByteSIMDEpilogue packed word mismatch\n");
-        return 14;
-    }
-    if (!check_close_f32("RubinQuadSubByteSIMDEpilogue", h_quad_f32, want_quad_f32, 64, 1e-4f)) return 14;
-    std::vector<unsigned int> h_quad_b_mut(16, 0x50505050u);
-    if (cudaMemcpy(d_quad_b, h_quad_b_mut.data(), 16 * sizeof(unsigned int), cudaMemcpyHostToDevice) != cudaSuccess) return 3;
-    rubin_quad_subbyte_simd_native_launch(d_quad_a, d_quad_b, d_quad_c, d_quad_fma, d_quad_add, d_quad_f32, 16, 0);
-    if (cudaDeviceSynchronize() != cudaSuccess) return 4;
-    if (cudaMemcpy(h_quad_f32, d_quad_f32, sizeof(h_quad_f32), cudaMemcpyDeviceToHost) != cudaSuccess) return 5;
-    if (std::fabs(h_quad_f32[0] - want_quad_f32[0]) < 1e-2f) {
-        std::printf("FAIL RubinQuadSubByteSIMDEpilogue mutant was not rejected\n");
-        return 14;
-    }
-
     std::printf("HOPPER_NATIVE_OK mutant_rejected=1 rubin_ptx94_mutant_rejected=1\n");
     return 0;
 }
@@ -1045,22 +928,8 @@ int main() {
 		formatF32List(rubinRes),
 		formatF32List(wantF32x2R),
 		formatF32List(wantF32x2Y),
-		formatU32List(quadA),
-		formatU32List(quadB),
-		formatU32List(quadC),
-		formatU32List(wantQuadFMA),
-		formatU32List(wantQuadAdd),
-		formatF32List(wantQuadF32),
 	)
 	return b.String()
-}
-
-func formatU32List(v []uint32) string {
-	parts := make([]string, len(v))
-	for i, x := range v {
-		parts[i] = fmt.Sprintf("0x%08xu", x)
-	}
-	return strings.Join(parts, ", ")
 }
 
 func formatU8List(v []uint8) string {

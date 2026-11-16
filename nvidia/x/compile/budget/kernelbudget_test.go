@@ -216,7 +216,7 @@ func kernelFile(name string) bool {
 // areaOf). It is a ratchet: covering a gap lowers an area's count, and a
 // new gap is a visible edit here. An area with no gaps has no entry.
 var gapKernels = map[string]int{
-	"nvidia/x/fabric": 2,
+	"nvidia/x/fabric": 1,
 	"nvidia/x/nn":     11,
 	"nvidia/x/tile":   2,
 }

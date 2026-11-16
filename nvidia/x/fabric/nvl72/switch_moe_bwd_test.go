@@ -297,7 +297,7 @@ func TestEmitSwitchMoEBackwardEpiloguePTX(t *testing.T) {
 		want   []string
 		absent []string
 	}{
-		{"sm_107a", true, []string{"fabric.try_red.async.tensor.2d.multimem", "mul.f32 %f_dx0, %f_dx0, %f_g", "shfl.sync.bfly.b32"}, []string{"tcgen05.ld.red"}},
+		{"sm_107a", true, []string{"cp.reduce.async.bulk.tensor.2d.global.shared::cta.add", "mul.f32 %f_dx0, %f_dx0, %f_g", "shfl.sync.bfly.b32"}, []string{"tcgen05.ld.red"}},
 		{"sm_100a", true, []string{"cp.reduce.async.bulk.tensor.2d.global.shared::cta.add", "mul.f32 %f_dx0"}, []string{"fabric.try_red"}},
 		{"sm_100a", false, []string{"cp.async.bulk.tensor.2d.global.shared::cta.tile"}, []string{"mul.f32 %f_dx0", "cp.reduce"}},
 	} {

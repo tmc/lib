@@ -637,7 +637,6 @@ var nvl72Sites = map[string]site{
 	"nvidia/x/fabric/nvl72/context_parallel.go": {n: 1, units: []string{"nvl72/context_parallel_ring"}},
 	"nvidia/x/fabric/nvl72/dist_egraph.go":      {n: 1, units: []string{"nvl72/multimem_rmsnorm"}},
 	"nvidia/x/fabric/nvl72/ep_megakernel.go":    {n: 1, units: []string{"nvl72/rack_ep_megakernel"}},
-	"nvidia/x/fabric/nvl72/fabric_tensor.go":    {n: 1, gap: "nvcc 13.5 ptxas refuses its fabric.try_red.async.tensor and fabric.try_atom.async PTX for sm_107f (unexpected instruction types, arguments mismatch) in the text egraph/model/lower_all.go emits Revisit when the device-defaults lane lands an sm_107 profile in cudadevicetable."},
 	"nvidia/x/fabric/nvl72/gin_wide_ep.go":      {n: 1, units: []string{"nvl72/gin_wide_ep"}},
 	"nvidia/x/fabric/nvl72/moe_router.go":       {n: 1, units: []string{"nvl72/moe_router"}},
 	"nvidia/x/fabric/nvl72/multirack_ibgda.go":  {n: 1, units: []string{"nvl72/multirack_ibgda"}},

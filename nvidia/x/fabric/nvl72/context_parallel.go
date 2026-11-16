@@ -479,8 +479,8 @@ func (s ContextParallelSchedule) TMEMTrace() []layout.TraceEvent {
 // RingPTX returns the PTX instruction sequence of the persistent ring
 // kernel's main loop for s.Target: the next step's KV is prefetched into the
 // other shared-memory buffer before this step's MMAs, so the transfer
-// overlaps compute. On sm_107a the prefetch is fabric.try_get.async.tensor;
-// on sm_100a and sm_103a it is cp.async.bulk from the peer's NVLink address.
+// overlaps compute. The prefetch is cp.async.bulk from the peer's NVLink
+// address.
 // Row maxima use tcgen05.ld.red on sm_103a and sm_107a and tcgen05.ld plus
 // max.f32 on sm_100a. O accumulates in TMEM columns 256..383 with
 // enable_input_d set after the first step.
@@ -497,13 +497,6 @@ func (s ContextParallelSchedule) RingPTX(kernelName string) (string, error) {
 		return "", fmt.Errorf("context parallel: bad kernel name %q", kernelName)
 	}
 	prefetch := "cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%r_kv_buf_next], [%rd_peer_kv], %r_kv_bytes, [%r_mbar_kv_next];"
-	if s.Target == "sm_107a" {
-		inst, err := RubinFabricAsyncTensorKernel{Op: FabricTensorTryGet, Target: "sm_107a"}.PTXInstruction()
-		if err != nil {
-			return "", err
-		}
-		prefetch = inst + " %r_status, [%r_kv_buf_next], [%rd_kv_le_id, %rd_kv_off, {%r_kv_col, %r_kv_row}], [%r_mbar_kv_next];"
-	}
 	rowMax := "tcgen05.ld.red.sync.aligned.32x32b.x4.max.f32 {%f_s0, %f_s1, %f_s2, %f_s3}, %f_rowmax, [%r_tmem_s];"
 	if s.Target == "sm_100a" {
 		rowMax = "tcgen05.ld.sync.aligned.32x32b.x4.b32 {%f_s0, %f_s1, %f_s2, %f_s3}, [%r_tmem_s];\n\tmax.f32 %f_rowmax, %f_s0, %f_s1; // ...over the row"

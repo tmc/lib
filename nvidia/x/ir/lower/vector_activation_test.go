@@ -2,6 +2,7 @@ package lower
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -335,4 +336,12 @@ func ExampleTileGEMM_vectorActivationLoads() {
 	source, err := g.CUDA()
 	fmt.Println(err == nil, strings.Contains(source, "barrier.cta.sync 1, 128"))
 	// Output: true true
+}
+
+func bytesU32(b []byte) []uint32 {
+	v := make([]uint32, len(b)/4)
+	for i := range v {
+		v[i] = binary.LittleEndian.Uint32(b[4*i:])
+	}
+	return v
 }

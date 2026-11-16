@@ -807,7 +807,6 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/tile/tcgen05/cudalower_nvfp4_tma_source.go":  {n: 1, skip: "not built by any non-test code path: NVFP4TMAGEMM is built only by LowerPreparedNVFP4TMA and PreparedNVFP4TMAEvaluator, which no non-test code calls (grep across the repo)"},
 	"nvidia/x/tile/mega/cudalower_pdl.go":                  {n: 2, units: []string{"cudalower/llama1b-pdl-plan", "cudalower/llama1b-pdl-plan-fused"}},
 	"nvidia/x/tile/mega/cudalower_pdl_entry.go":            {n: 8, units: []string{"cudalower/llama1b-iket-pdl"}},
-	"nvidia/x/tile/tcgen05/cudalower_ptx94_simd.go":        {n: 1, skip: "not built by any non-test code path: no non-test code constructs a RubinQuadSubByteSIMDEpilogue; model/lower_all.go emits its own (grep across the repo)"},
 	"nvidia/x/nn/attn/cudalower_qk_rope_kv.go":             {n: 1, units: []string{"cudalower/llama1b-rope"}},
 	"nvidia/x/tile/mega/cudalower_ready_sys.go":            {n: 1, skip: "not built by any non-test code path: EmitSysEpochBarrierSource has no non-test caller; tensorparallel builds SysEpochBarrierConfig values but only swaps in ReadySysPrelude, which declares no kernel (grep across the repo)"},
 	"nvidia/x/tile/mega/cudalower_row.go":                  {n: 2, units: []string{"cudalower/llama1b-post-m1", "cudalower/llama1b-narrow-post-mma", "cudalower/llama1b-prefill-post", "cudalower/qwen3moe-layer-h200-m8"}},

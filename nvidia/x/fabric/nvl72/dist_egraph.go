@@ -20,8 +20,8 @@ const (
 
 	// FusedTileFabricRedGemm is (x w r) = add(allreduce(gemm(x,w)), r)
 	// computed tile by tile, each tile reduced in the switch as soon as it
-	// leaves the epilogue (fabric.try_red / cp.reduce.async.bulk.tensor to a
-	// multimem address).
+	// leaves the epilogue (cp.reduce.async.bulk.tensor to a multimem
+	// address).
 	FusedTileFabricRedGemm = "fused_tile_fabric_red_gemm"
 	// FusedMultimemLdReduceRMSNorm is (p r g) = rmsnorm(add(allreduce(p), r), g)
 	// with the reduction pulled by multimem.ld_reduce inside the norm kernel.
@@ -236,8 +236,8 @@ func ExtractOptimalDistSchedule(g *egraph.EGraph, root egraph.Id, params DistFus
 
 // DistRulePTX returns the PTX instruction sequence of rule's fused op on
 // target. The pull listing is the core of [MultimemRMSNormKernel]. The push
-// listing uses fabric.try_red.async.tensor on sm_107a and, elsewhere,
-// cp.reduce.async.bulk.tensor into a tensor map over a multimem address;
+// listing uses cp.reduce.async.bulk.tensor into a tensor map over a
+// multimem address;
 // that second form is modelled here and has not been assembled or run.
 func DistRulePTX(rule DistRewriteKind, target string) (string, error) {
 	switch rule {
@@ -247,13 +247,6 @@ func DistRulePTX(rule DistRewriteKind, target string) (string, error) {
 		return multimemPullPTX, nil
 	case RuleTilePushFabricRed:
 		red := "cp.reduce.async.bulk.tensor.2d.global.shared::cta.add.tile.bulk_group [%rd_tmap_mc, {%r_col, %r_row}], [%r_smem_tile];\n\tcp.async.bulk.commit_group;"
-		if target == "sm_107a" {
-			inst, err := RubinFabricAsyncTensorKernel{Op: FabricTensorTryRed, Multimem: true, Target: "sm_107a"}.PTXInstruction()
-			if err != nil {
-				return "", err
-			}
-			red = inst + " %r_status, [%rd_tmap_le_id, %rd_tmap_off, {%r_col, %r_row}], [%r_smem_tile], [%rd_mbar_le_id, %rd_mbar_off];"
-		}
 		return "// per output tile, after the epilogue has staged it in shared memory:\n" +
 			"\tfence.proxy.async.shared::cta;\n\t" + red + "\n" +
 			"\t// the next tile's tcgen05.mma issues here, overlapping the in-switch reduction\n", nil

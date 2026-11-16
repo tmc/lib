@@ -406,21 +406,6 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 				},
 				mutantEval: evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444241, 0x80008000),
 			},
-			{
-				idiom: CandidateIdiom{
-					Name:   "ptx94_quad_fma_e2m1p4x4",
-					Kind:   IdiomE2M1Dequant,
-					Target: target,
-					PTXSequence: []string{
-						"fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4 %r1, %r0, %r_scale, %r_zero;",
-					},
-					InstructionCount: 1,
-					EstimatedCycles:  1.0,
-					RegistersUsed:    2,
-					EvalFunc:         evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444240, 0x80008000),
-				},
-				mutantEval: evalPRMTLop3E2M1DequantWithLUT(0x3e3c3800, 0x46444240, 0x00008000),
-			},
 		}
 
 	case IdiomDynamicScaleQuant:
@@ -512,22 +497,6 @@ func DiscoverSubByteIdiom(target string, kind IdiomKind) ([]CandidateIdiom, Cand
 					EvalFunc:         evalResidualActEpilogueWithBias(1, 0x07),
 				},
 				mutantEval: evalResidualActEpilogueWithBias(1, 0x03),
-			},
-			{
-				idiom: CandidateIdiom{
-					Name:   "ptx94_quad_epilogue_ue5m3x2",
-					Kind:   IdiomResidualActEpilogue,
-					Target: target,
-					PTXSequence: []string{
-						"fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4 %r1, %r0, %r_scale, %r_bias;",
-						"cvt.rn.satfinite.scaled::n1::ue8m0.ue5m3x2.f32 %r2, %r1, %r0, %r_ue8m0;",
-					},
-					InstructionCount: 2,
-					EstimatedCycles:  1.8,
-					RegistersUsed:    2,
-					EvalFunc:         evalResidualActEpilogueWithBias(1, 0x07),
-				},
-				mutantEval: evalResidualActEpilogueWithBias(0, 0x07),
 			},
 		}
 

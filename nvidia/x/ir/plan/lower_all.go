@@ -127,11 +127,10 @@ func SelectArchDispatchPlan(target string, profile *OnlineMegakernelProfile) (Ar
 		}
 	case "sm_107a", "sm_107f":
 		plan = ArchDispatchPlan{
-			Target:             target,
-			TensorCoreMnemonic: "tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32.sync_restrict::shared::read::mma::a",
-			DequantMnemonic: "tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2 + " +
-				"fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4 + add.rn.f32x2",
-			CollectiveMnemonic:           "fabric.try_red.async.tensor.2d.multimem",
+			Target:                       target,
+			TensorCoreMnemonic:           "tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32.sync_restrict::shared::read::mma::a",
+			DequantMnemonic:              "tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2 + add.rn.f32x2",
+			CollectiveMnemonic:           "multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2",
 			WorkStealMnemonic:            "clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128",
 			UsesTMEM:                     true,
 			TMEMColumns:                  576,
@@ -749,11 +748,9 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			return nil, nil, err
 		}
 		ue5m3Src := emitRubinUE5M3ScaledQuantCUDA("rubin_ue5m3_scaled_quant", max(opts.BatchM, 1), cols, cfg.RMSNormEps, opts.Target)
-		quadSrc := emitRubinQuadSubByteSIMDEpilogueCUDA("rubin_quad_subbyte_simd_epilogue", max(cols/4, 16), opts.Target)
 		kernels["ld_spcompress"] = spCompSrc
 		kernels["ue5m3_quant"] = ue5m3Src
-		kernels["quad_simd_epilogue"] = quadSrc
-		kernels["quant_epilogue"] = spCompSrc + "\n" + ue5m3Src + "\n" + quadSrc
+		kernels["quant_epilogue"] = spCompSrc + "\n" + ue5m3Src
 
 		rubinRanks := opts.TPRanks
 		if rubinRanks <= 1 {
@@ -771,24 +768,7 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 		if err != nil {
 			return nil, nil, err
 		}
-		fab := nvl72.RubinFabricAsyncTensorKernel{
-			Name:       "eg_rubin_fabric_async_tensor",
-			Op:         nvl72.FabricTensorTryRed,
-			Dim:        2,
-			TileRows:   32,
-			TileCols:   32,
-			Multimem:   true,
-			Completion: nvl72.FabricCompletionMbarrier,
-			RedOp:      "add",
-			NumRanks:   rubinRanks,
-			Target:     opts.Target,
-		}
-		fabSrc, err := fab.CUDA()
-		if err != nil {
-			return nil, nil, err
-		}
-		kernels["fabric_tensor"] = fabSrc
-		kernels["collective"] = rArSrc + "\n" + fabSrc
+		kernels["collective"] = rArSrc
 
 	case "sm_120a", "sm_121a":
 		kernels["gemm"] = emitSM120BlockScaledGEMMCUDA("sm120_block_scaled_gemm", max(opts.BatchM, 16), cols, max(cols, 64), opts.Target)
@@ -832,10 +812,6 @@ func emitRMSNormDynamicNVFP4QuantCUDA(name string, cols int, eps float32, swizzl
 
 func emitRubinUE5M3ScaledQuantCUDA(name string, rows, cols int, eps float32, target string) string {
 	return mega.EmitModelRubinUE5M3ScaledQuantCUDA(name, rows, cols, eps, target)
-}
-
-func emitRubinQuadSubByteSIMDEpilogueCUDA(name string, numQuads int, target string) string {
-	return mega.EmitModelRubinQuadSubByteSIMDEpilogueCUDA(name, numQuads, target)
 }
 
 func emitSM120BlockScaledGEMMCUDA(name string, m, n, k int, target string) string {

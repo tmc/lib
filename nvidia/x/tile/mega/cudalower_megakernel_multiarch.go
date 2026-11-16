@@ -97,13 +97,11 @@ func emitArchHardwareDispatchHelper(plan CUDALowerArchDispatchPlan) string {
 `)
 	case clTargetSM107A, clTargetSM107F:
 		b.WriteString(`#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1070) && !defined(EG_HOST_EMU) && !defined(EG_EMU)
-    // Vera Rubin sm_107a/sm_107f: 576-col .exclusive TMEM + decompress::lut::b.block32 + .sync_restrict::shared::read::mma::a + spcompress + quad SIMD + fabric.try_red
+    // Vera Rubin sm_107a/sm_107f: 576-col .exclusive TMEM + decompress::lut::b.block32 + .sync_restrict::shared::read::mma::a + spcompress
     asm volatile("// tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.exclusive.b32 (576 cols)\n\t"
                  "// tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32.sync_restrict::shared::read::mma::a\n\t"
                  "// tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2\n\t"
-                 "// fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4\n\t"
-                 "// add.rn.f32x2\n\t"
-                 "// fabric.try_red.async.tensor.2d.multimem" ::: "memory");
+                 "// add.rn.f32x2" ::: "memory");
 #endif
     eg_e2m1x4_to_bf16x4(packed_e2m1, out_bf16x4);
 `)

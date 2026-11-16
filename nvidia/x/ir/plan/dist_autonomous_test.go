@@ -102,7 +102,7 @@ func TestDistAutonomousSearchTopologyAwareBeam(t *testing.T) {
 			batch:     4096,
 			target:    "sm_107a",
 			wantRule:  nvl72.RuleTilePushFabricRed,
-			wantInPTX: "fabric.try_red.async.tensor.2d.multimem",
+			wantInPTX: "cp.reduce.async.bulk.tensor.2d.global.shared::cta.add.tile.bulk_group",
 		},
 	}
 

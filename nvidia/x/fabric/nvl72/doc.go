@@ -35,13 +35,6 @@
 //     4-rack Spectrum-X800 1600G RDMA scale-out pipelines with PTX ISA 9.4
 //     `multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2` collectives.
 //
-//   - [RubinFabricAsyncTensorKernel] emits the PTX ISA 9.4
-//     fabric.try_{get,put,red}.async.tensor and fabric.try_atom.async
-//     transfers for Rubin. This package allocates no fabric memory: fabric
-//     handle allocation and exchange across nodes is
-//     [github.com/tmc/lib/nvidia/x/fabric/nvlshm.DistAllocFabric] and
-//     [github.com/tmc/lib/nvidia/x/fabric/nvlshm.DistAllocFabricMulticast].
-//
 //   - [NVL72KVPageTransfer] streams paged KV or compressed MLA latent cache
 //     pages from prefill ranks to decode ranks over NVLink peer pointers with
 //     system-scope release/acquire ordering and optional C2C staging.

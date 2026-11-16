@@ -220,7 +220,7 @@ func TestDistRulePTX(t *testing.T) {
 	}{
 		{RulePullMultimemLdReduce, "sm_100a", "multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2"},
 		{RuleTilePushFabricRed, "sm_100a", "cp.reduce.async.bulk.tensor.2d.global.shared::cta.add.tile.bulk_group"},
-		{RuleTilePushFabricRed, "sm_107a", "fabric.try_red.async.tensor.2d.multimem"},
+		{RuleTilePushFabricRed, "sm_107a", "cp.reduce.async.bulk.tensor.2d.global.shared::cta.add.tile.bulk_group"},
 		{RuleMatmulRSAssociative, "sm_90a", "multimem.red.relaxed.sys.global.add.v4.bf16x2"},
 	} {
 		ptx, err := DistRulePTX(tc.rule, tc.target)

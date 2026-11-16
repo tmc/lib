@@ -121,27 +121,6 @@ __global__ void __launch_bounds__(32) %s(
 `, name, target, rows, cols, name, rows, cols, eps)
 }
 
-func EmitModelRubinQuadSubByteSIMDEpilogueCUDA(name string, numQuads int, target string) string {
-	return fmt.Sprintf(`// %s: Rubin (%s) PTX ISA 9.4 quad-packed sub-byte SIMD epilogue (NumQuads=%d).
-__global__ void __launch_bounds__(64) %s(
-    const unsigned int* __restrict__ a_e2m1x4,
-    const unsigned int* __restrict__ b_e4m3x4,
-    const unsigned int* __restrict__ c_e4m3x4,
-    unsigned int* __restrict__ out_fma_e4m3x4,
-    unsigned int* __restrict__ out_add_e4m3x4,
-    float* __restrict__ out_f32,
-    int num_quads) {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1070)
-    // fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4
-    // add.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4
-    // mul.ftz.rz.f16x2.f32x2.f32x2
-#endif
-    (void)a_e2m1x4; (void)b_e4m3x4; (void)c_e4m3x4;
-    (void)out_fma_e4m3x4; (void)out_add_e4m3x4; (void)out_f32; (void)num_quads;
-}
-`, name, target, numQuads, name)
-}
-
 func EmitModelSM120BlockScaledGEMMCUDA(name string, m, n, k int, target string) string {
 	dequantComment := "prmt.b32 LUT via eg_e2m1x4_to_bf16x4"
 	if target == "sm_120a" {

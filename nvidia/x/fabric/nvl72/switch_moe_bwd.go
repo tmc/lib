@@ -172,8 +172,8 @@ func gateWeights(u []float32) (s, g []float32) {
 // backward epilogue for one 128-row dX tile: load the tile from TMEM, scale
 // each row by its token's g in registers, reduce dg = <dY, Y> with a warp
 // shuffle tree, stage the tile in shared memory, and reduce it onto the
-// home rank's buffer: fabric.try_red.async.tensor.multimem on sm_107a,
-// cp.reduce.async.bulk.tensor to the home rank's NVLink address on sm_100a.
+// home rank's buffer with cp.reduce.async.bulk.tensor to the home rank's
+// NVLink address.
 //
 // PTX ISA 9.4 tcgen05.ld.red reduces with min or max only, so dg is not a
 // tcgen05.ld.red.add; it is a shfl.sync.bfly sum. The listing has symbolic
@@ -188,14 +188,6 @@ func EmitSwitchMoEBackwardEpiloguePTX(cfg MoEBackwardCombineConfig, kernelName s
 		return "", fmt.Errorf("moe backward: bad kernel name %q", kernelName)
 	}
 	red := "cp.reduce.async.bulk.tensor.2d.global.shared::cta.add.tile.bulk_group [%rd_home_tmap, {%r_col, %r_row}], [%r_smem_dx];\n\tcp.async.bulk.commit_group;"
-	if cfg.Target == "sm_107a" {
-		inst, err := RubinFabricAsyncTensorKernel{Op: FabricTensorTryRed, Multimem: true, Target: "sm_107a"}.PTXInstruction()
-		if err != nil {
-			return "", err
-		}
-		red = "$retry_red:\n\t" + inst + " %r_status, [%rd_home_le_id, %rd_home_off, {%r_col, %r_row}], [%r_smem_dx], [%rd_mbar_le_id, %rd_mbar_off];\n" +
-			"\tsetp.ne.u32 %p_retry, %r_status, 0;\n\t@%p_retry bra $retry_red;"
-	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s: MoE backward expert epilogue (%s), top-%d, hidden %d, %s.\n", kernelName, cfg.Target, cfg.TopK, cfg.HiddenDim,
 		map[bool]string{true: "switch reduction", false: "home-rank combine"}[cfg.UseSwitchRed])

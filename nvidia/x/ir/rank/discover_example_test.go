@@ -27,7 +27,7 @@ func ExampleDiscoverSubByteIdiom() {
 	// Output:
 	// sm_121a: prmt_lop3_lut_e2m1_dequant (3 inst, verified=true, mutant_rejected=true)
 	// sm_100a: native_cvt_f16x2_e2m1x2 (1 inst, verified=true)
-	// sm_107f: ptx94_quad_fma_e2m1p4x4 (1 inst, verified=true)
+	// sm_107f: native_cvt_f16x2_e2m1x2 (1 inst, verified=true)
 }
 
 func ExampleRunMCTSDiscovery() {

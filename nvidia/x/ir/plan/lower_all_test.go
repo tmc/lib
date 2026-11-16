@@ -130,7 +130,7 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 				TPRanks:         144,
 			},
 			wantTMEM:     true,
-			wantIdiomSub: "fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4",
+			wantIdiomSub: "cvt.rn.f16x2.e2m1x2",
 			wantMegaSub:  "decompress::lut::b.block32.sync_restrict::shared::read::mma::a",
 			wantGemmSubs: []string{
 				"rubin_tcgen05_lut_decompress_gemm",
@@ -145,11 +145,9 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 			wantQuantSubs: []string{
 				"tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2",
 				"cvt.rn.satfinite.scaled::n1::ue8m0.ue5m3x2.f32",
-				"fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4",
 			},
 			wantCollectiveSubs: []string{
 				"rubin_nvl144_allreduce_residual_rmsnorm",
-				"fabric.try_red.async.tensor.2d.multimem",
 			},
 		},
 		{
@@ -165,8 +163,8 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 				EPRanks:         576,
 			},
 			wantTMEM:     true,
-			wantIdiomSub: "fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4",
-			wantMegaSub:  "fabric.try_red.async.tensor.2d.multimem",
+			wantIdiomSub: "cvt.rn.f16x2.e2m1x2",
+			wantMegaSub:  "multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2",
 			wantGemmSubs: []string{
 				"rubin_tcgen05_lut_decompress_gemm",
 				"rubin_tcgen05_early_release_gemm",
@@ -177,11 +175,9 @@ func TestCompileProductionModelAllTargets(t *testing.T) {
 			wantQuantSubs: []string{
 				"tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2",
 				"rubin_ue5m3_scaled_quant",
-				"rubin_quad_subbyte_simd_epilogue",
 			},
 			wantCollectiveSubs: []string{
 				"rubin_nvl144_allreduce_residual_rmsnorm",
-				"fabric.try_red.async.tensor.2d.multimem",
 			},
 		},
 		{
@@ -411,7 +407,7 @@ func ExampleCompileProductionModel() {
 		len(plan.Fatbin.Units) >= 6,
 	)
 	// Output:
-	// sm_107f 9.4 ptx94_quad_fma_e2m1p4x4 576 true true
+	// sm_107f 9.4 native_cvt_f16x2_e2m1x2 576 true true
 }
 
 // Telemetry describes hardware behavior, not a contract allowing weight pruning.

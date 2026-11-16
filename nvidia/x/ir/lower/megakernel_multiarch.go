@@ -125,11 +125,10 @@ func SelectArchDispatchPlan(target string, profile *OnlineMegakernelProfile) (Ar
 		}
 	case TargetSM107A, TargetSM107F:
 		plan = ArchDispatchPlan{
-			Target:             target,
-			TensorCoreMnemonic: "tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32.sync_restrict::shared::read::mma::a",
-			DequantMnemonic: "tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2 + " +
-				"fma.rn.satfinite.e4m3x4.e2m1p4x4.e4m3x4.e4m3x4 + add.rn.f32x2",
-			CollectiveMnemonic:           "fabric.try_red.async.tensor.2d.multimem",
+			Target:                       target,
+			TensorCoreMnemonic:           "tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.decompress::lut::b.block32.sync_restrict::shared::read::mma::a",
+			DequantMnemonic:              "tcgen05.ld.red.spcompress.sync.aligned.32x32b.x4.max.sp::2:4.abs.f32.b2 + add.rn.f32x2",
+			CollectiveMnemonic:           "multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2",
 			WorkStealMnemonic:            "clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.b128",
 			UsesTMEM:                     true,
 			TMEMColumns:                  576,
