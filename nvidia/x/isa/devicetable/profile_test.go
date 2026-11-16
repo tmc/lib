@@ -331,18 +331,23 @@ func TestRubinProfile(t *testing.T) {
 		{"ThreadsPerSM", p.ThreadsPerSM, 1024},
 		{"BlocksPerSM", p.BlocksPerSM, 16},
 		{"ClusterSize", p.ClusterSize, 8},
+		// The Vera Rubin NVL72's GPU, from [vr] and [rubinplat].
+		{"SMs", p.SMs, 224},
+		{"MemoryGBps", p.MemoryGBps, 19200},
+		{"NVLinkGBps", p.NVLinkGBps, 3000},
+		{"NVLinkGen", p.NVLinkGen, 6},
 	}
 	for _, k := range known {
 		if !k.v.Known() || k.v.Source != Unverified || k.v.Value != k.want {
 			t.Errorf("%s = %+v, want unverified %d", k.name, k.v, k.want)
 		}
 	}
+	for _, v := range []Value{p.SMs, p.MemoryGBps, p.NVLinkGBps, p.NVLinkGen} {
+		if !strings.Contains(v.Note, "measure: ") {
+			t.Errorf("%+v: note does not say what would measure it", v)
+		}
+	}
 	unknownValues := map[string]Value{
-		"SMs":              p.SMs,
-		"MemoryGBps":       p.MemoryGBps,
-		"NVLinkGBps":       p.NVLinkGBps,
-		"NVLinkGen":        p.NVLinkGen,
-		"TMEMPerSM":        p.TMEMPerSM,
 		"ClusterSizeOptin": p.ClusterSizeOptin,
 	}
 	for name, v := range unknownValues {

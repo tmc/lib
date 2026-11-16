@@ -102,8 +102,11 @@ func TestTableFactsCarryTheSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f, ok := rubin[FactSMCount]; ok {
-		t.Errorf("Rubin SM count = %+v; the table does not know it", f)
+	if f, ok := rubin[FactMemoryBytes]; ok {
+		t.Errorf("Rubin memory = %+v; the table does not know it", f)
+	}
+	if f := rubin[FactSMCount]; f.Basis != Unverified || f.Value != 224 {
+		t.Errorf("Rubin SM count = %+v, want 224 unverified", f)
 	}
 }
 

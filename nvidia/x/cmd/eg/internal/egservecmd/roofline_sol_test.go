@@ -30,6 +30,9 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 		{"NVIDIA H100 80GB HBM3", "sm_90a", "NVIDIA H100 SXM", 3350, 0, "unverified"},
 		// cudadevicetable's B200 and GB200 bandwidth; no compute ceiling.
 		{"", "sm_100a", "NVIDIA B200 or GB200", 8000, 0, "unverified"},
+		// cudadevicetable's Rubin, the Vera Rubin NVL72 product page's
+		// 19.2 TB/s; no compute ceiling.
+		{"", "sm_107a", "NVIDIA Rubin", 19200, 0, "unverified"},
 	}
 
 	for _, tc := range tests {
@@ -63,7 +66,7 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 // device of another architecture.
 func TestRooflineResolveHardwareSpecRefusesUnknown(t *testing.T) {
 	for _, tc := range []struct{ device, arch string }{
-		{"", ""}, {"", "sm_89"}, {"", "sm_90a"}, {"", "sm_107a"}, {"", "sm_130a"}, {"", "gb10"},
+		{"", ""}, {"", "sm_89"}, {"", "sm_90a"}, {"", "sm_130a"}, {"", "gb10"},
 		{"NVIDIA H200", "sm_121a"},
 	} {
 		t.Run(tc.device+tc.arch, func(t *testing.T) {

@@ -156,8 +156,8 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 }
 
 // TestTwinDeviceFacts pins the per-device numbers of each twin, all from
-// cudadevicetable; a zero is a value the table does not know (no Rubin
-// figure, and only GB10's L2 is probed).
+// cudadevicetable; a zero is a value the table does not know (only GB10's
+// L2 is probed, and no product's HBM capacity is recorded).
 func TestTwinDeviceFacts(t *testing.T) {
 	tests := []struct {
 		target     string
@@ -170,8 +170,8 @@ func TestTwinDeviceFacts(t *testing.T) {
 		{"sm_90a", 132, 0, 0, 4800, 900},
 		{"sm_100a", 148, 0, 0, 8000, 1800},
 		{"sm_103a", 160, 0, 0, 8000, 1800},
-		{"sm_107a", 0, 0, 0, 0, 0},
-		{"sm_107f", 0, 0, 0, 0, 0},
+		{"sm_107a", 224, 0, 0, 19200, 3000}, // Vera Rubin NVL72's Rubin
+		{"sm_107f", 224, 0, 0, 19200, 3000},
 		{"sm_120a", 170, 0, 0, 1792, 0},
 		{"sm_121a", 48, 24 << 20, 0, 273, 0},
 	}

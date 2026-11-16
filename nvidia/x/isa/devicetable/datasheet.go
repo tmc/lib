@@ -29,9 +29,29 @@ package devicetable
 //	[cudah]   CUDA 13.5 include/cuda.h: CU_TARGET_COMPUTE_107 is "Compute
 //	          device class 10.7", and its notes on cuMemMap name
 //	          "Rubin+ (SM_107+) GPUs"
+//	[vr]      NVIDIA Vera Rubin NVL72 product page, "NVIDIA Vera Rubin NVL72
+//	          Specs" table, accessed 2026-11-16:
+//	          www.nvidia.com/en-us/data-center/vera-rubin-nvl72/
+//	[rubinarch] "Inside NVIDIA Rubin GPU Architecture", NVIDIA Technical
+//	          Blog, accessed 2026-11-16: developer.nvidia.com/blog/inside-nvidia-rubin-gpu-architecture-powering-the-era-of-agentic-ai/
+//	[rubinplat] "Inside the NVIDIA Vera Rubin Platform", NVIDIA Technical
+//	          Blog, accessed 2026-11-16: developer.nvidia.com/blog/inside-the-nvidia-rubin-platform-six-new-chips-one-ai-supercomputer/
+//
+// Where [vr] and the blogs disagree on a Rubin figure, the product page's
+// is recorded and the note quotes the blog's.
+//
+// Each bandwidth note ends with what would measure it on hardware: the
+// figures here are datasheet peaks, and a measurement replaces them.
 //
 // A note that says "uncertain" marks a figure the sources above do not
 // state directly.
+
+// What would measure a datasheet bandwidth on hardware.
+const (
+	measureMemory    = "measure: a streaming device-memory read, cudaroofline"
+	measureNVLink    = "measure: NCCL all-reduce bus bandwidth over the NVLink domain, nccl-tests all_reduce_perf"
+	measureNVLinkGen = "measure: nvidia-smi nvlink --status, the link version"
+)
 
 func sheet(v int64, note string) Value { return Value{Value: v, Source: Unverified, Note: note} }
 
@@ -160,17 +180,17 @@ var datasheet = []Profile{
 		p.TMEMPerSM = sheet(256<<10, "[ptx] 128 lanes × 512 columns × 4 bytes")
 		p.ClusterSizeOptin = sheet(16, "[bw] B200 allows a non-portable cluster size of 16; GB200 uses the same GPU")
 		p.SMs = sheet(148, "uncertain: assumed equal to B200's 148")
-		p.MemoryGBps = sheet(8000, "[product] GB200 NVL72: 8 TB/s HBM3e per GPU")
-		p.NVLinkGBps = sheet(1800, "[product] GB200 NVL72: NVLink 5, 1.8 TB/s per GPU")
-		p.NVLinkGen = sheet(5, "[product] GB200 NVL72: NVLink 5")
+		p.MemoryGBps = sheet(8000, "[product] GB200 NVL72: 8 TB/s HBM3e per GPU; "+measureMemory)
+		p.NVLinkGBps = sheet(1800, "[product] GB200 NVL72: NVLink 5, 1.8 TB/s per GPU; "+measureNVLink)
+		p.NVLinkGen = sheet(5, "[product] GB200 NVL72: NVLink 5; "+measureNVLinkGen)
 	}),
 	product("sm_103a", "GB300", hopperBlackwellDC, func(p *Profile) {
 		p.TMEMPerSM = sheet(256<<10, "[ultra] 256 KB of TMEM per SM")
 		p.ClusterSizeOptin = sheet(16, "uncertain: [bw] documents 16 for B200; assumed unchanged at 10.3")
 		p.SMs = sheet(160, "uncertain: NVIDIA's published upper bound; [ultra] gives up to 160 SMs for the Blackwell Ultra GPU, not the count enabled on GB300")
-		p.MemoryGBps = sheet(8000, "[ultra] 8 TB/s HBM3e per GPU")
-		p.NVLinkGBps = sheet(1800, "[ultra] NVLink 5, 1.8 TB/s per GPU (18 links × 100 GB/s)")
-		p.NVLinkGen = sheet(5, "[ultra] NVLink 5")
+		p.MemoryGBps = sheet(8000, "[ultra] 8 TB/s HBM3e per GPU; "+measureMemory)
+		p.NVLinkGBps = sheet(1800, "[ultra] NVLink 5, 1.8 TB/s per GPU (18 links × 100 GB/s); "+measureNVLink)
+		p.NVLinkGen = sheet(5, "[ultra] NVLink 5; "+measureNVLinkGen)
 	}),
 	product("sm_103a", "B300", hopperBlackwellDC, func(p *Profile) {
 		p.TMEMPerSM = sheet(256<<10, "[ultra] 256 KB of TMEM per SM")
@@ -195,11 +215,13 @@ var datasheet = []Profile{
 		p.HostToDeviceRemoteGBps = reported(125, "measured: a host-to-device copy from the other NUMA node")
 		p.PeerGBps = reported(779, "measured: a GPU-to-GPU copy within one container")
 	}),
+	// Rubin is the GPU of the Vera Rubin NVL72. [cudah] names compute
+	// capability 10.7 Rubin; no source ties the product to 10.7 directly.
 	product("sm_107a", "Rubin", rubin, func(p *Profile) {
-		p.SMs = unknown("[cudah] names the class Rubin; no source states an SM count for a Rubin product")
-		p.MemoryGBps = unknown("no source states a Rubin product's memory bandwidth")
-		p.NVLinkGBps = unknown("no source states a Rubin product's NVLink bandwidth")
-		p.NVLinkGen = unknown("no source states a Rubin product's NVLink generation")
+		p.SMs = sheet(224, `[rubinplat]: "the Rubin GPU with 224 SMs"; [vr] does not state it; measure: DevAttrMultiprocessorCount`)
+		p.MemoryGBps = sheet(19200, `[vr] NVIDIA Rubin GPU: "288 GB HBM4 | 19.2 TB/s"; [rubinarch] says "up to 22 TB/s of peak bandwidth"; `+measureMemory)
+		p.NVLinkGBps = sheet(3000, `[vr] NVIDIA Rubin GPU: "NVLink Bandwidth ... 3 TB/s"; [rubinplat] says "3.6 TB/s of bidirectional GPU-to-GPU bandwidth per GPU"; `+measureNVLink)
+		p.NVLinkGen = sheet(6, `[vr]: "NVIDIA NVLink | Sixth Generation"; `+measureNVLinkGen)
 	}),
 	product("sm_120a", "RTX PRO 6000", blackwellEdge, func(p *Profile) {
 		p.SMs = sheet(188, "[product] RTX PRO 6000 Blackwell: 24064 CUDA cores, 128 per SM")
