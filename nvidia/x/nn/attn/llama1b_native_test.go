@@ -348,11 +348,9 @@ func TestNativeLlama1BFullModelBenchmark(t *testing.T) {
 	defer cancel()
 
 	// Determine reference HBM bandwidth ceiling for the current GPU architecture.
-	refBW := GB10MeasuredLDCSGBps
 	gpuLabel := "GB10/sm_121a"
 	productName := "NVIDIA GB10"
 	if major == 8 && minor == 9 {
-		refBW = L4MeasuredLDCSGBps
 		gpuLabel = "L4/sm_89"
 		productName = "NVIDIA L4"
 	}
@@ -361,6 +359,7 @@ func TestNativeLlama1BFullModelBenchmark(t *testing.T) {
 		t.Fatalf("LookupDeviceCeiling(%q): %v", productName, err)
 	}
 	roofModel := diag.NewModelWithCeiling(ceiling)
+	refBW := ceiling.PeakMemoryGBps // the measured read ceiling cudaroofline records
 
 	const (
 		benchSeqLen = 364

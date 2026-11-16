@@ -4,21 +4,30 @@ import (
 	"fmt"
 
 	nnattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func ExampleLlamaDecodeConfig_Roofline() {
+	// Price the step at each device's measured read ceiling.
+	readGBps := func(product string) float64 {
+		c, err := diag.LookupDeviceCeiling(product, diag.DeviceResident)
+		if err != nil {
+			panic(err)
+		}
+		return c.PeakMemoryGBps
+	}
 	cfg := nnattn.Llama32_1BConfig()
-	l4, err := cfg.Roofline(364, 1, nnattn.L4MeasuredLDCSGBps)
+	l4, err := cfg.Roofline(364, 1, readGBps("NVIDIA L4"))
 	if err != nil {
 		panic(err)
 	}
-	gb10, err := cfg.Roofline(364, 1, nnattn.GB10MeasuredLDCSGBps)
+	gb10, err := cfg.Roofline(364, 1, readGBps("NVIDIA GB10"))
 	if err != nil {
 		panic(err)
 	}
 	fp8Cfg := cfg
 	fp8Cfg.WeightDType = nnattn.WeightDTypeFP8
-	l4FP8, err := fp8Cfg.Roofline(364, 1, nnattn.L4MeasuredLDCSGBps)
+	l4FP8, err := fp8Cfg.Roofline(364, 1, readGBps("NVIDIA L4"))
 	if err != nil {
 		panic(err)
 	}
@@ -29,7 +38,7 @@ func ExampleLlamaDecodeConfig_Roofline() {
 	// Output:
 	// bf16 weights=2471628800 kv=11927552 total=2483556352
 	// L4 bf16 TPOT=9.494 ms (105.3 tok/s)
-	// GB10 bf16 TPOT=10.515 ms (95.1 tok/s)
+	// GB10 bf16 TPOT=10.365 ms (96.5 tok/s)
 	// L4 fp8 weights=1235881984 TPOT=4.770 ms (209.6 tok/s)
 }
 

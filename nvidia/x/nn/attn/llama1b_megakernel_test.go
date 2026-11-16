@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	nnhostemu "github.com/tmc/lib/nvidia/x/nn/hostemu"
 	nnspec "github.com/tmc/lib/nvidia/x/nn/spec"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
@@ -39,8 +40,13 @@ func TestLlama32_1BRoofline(t *testing.T) {
 		wantFP8Total   = 1_247_809_536
 	)
 
+	// The read rates are the measured device-resident ceilings cudaroofline
+	// records for each product.
+	l4ReadGBps := measuredReadGBps(t, "NVIDIA L4")
+	gb10ReadGBps := measuredReadGBps(t, "NVIDIA GB10")
+
 	// 1. L4 bf16 single-token roofline (c=1, S=364, M=1).
-	l4BF16, err := cfg.Roofline(contextLen, 1, L4MeasuredLDCSGBps)
+	l4BF16, err := cfg.Roofline(contextLen, 1, l4ReadGBps)
 	if err != nil {
 		t.Fatalf("Roofline(L4 bf16): %v", err)
 	}
@@ -73,19 +79,19 @@ func TestLlama32_1BRoofline(t *testing.T) {
 	}
 
 	// 2. GB10 bf16 single-token roofline (c=1, S=364, M=1).
-	gb10BF16, err := cfg.Roofline(contextLen, 1, GB10MeasuredLDCSGBps)
+	gb10BF16, err := cfg.Roofline(contextLen, 1, gb10ReadGBps)
 	if err != nil {
 		t.Fatalf("Roofline(GB10 bf16): %v", err)
 	}
-	if math.Abs(gb10BF16.SingleTokenTPOTMs-10.5146) > 1e-3 {
-		t.Fatalf("GB10 SingleTokenTPOTMs = %.4f, want 10.5146", gb10BF16.SingleTokenTPOTMs)
+	if math.Abs(gb10BF16.SingleTokenTPOTMs-10.3654) > 1e-3 {
+		t.Fatalf("GB10 SingleTokenTPOTMs = %.4f, want 10.3654", gb10BF16.SingleTokenTPOTMs)
 	}
-	if math.Abs(gb10BF16.SingleTokenTokPerSec-95.1055) > 1e-2 {
-		t.Fatalf("GB10 SingleTokenTokPerSec = %.4f, want 95.1055", gb10BF16.SingleTokenTokPerSec)
+	if math.Abs(gb10BF16.SingleTokenTokPerSec-96.4746) > 1e-2 {
+		t.Fatalf("GB10 SingleTokenTokPerSec = %.4f, want 96.4746", gb10BF16.SingleTokenTokPerSec)
 	}
 
 	// 3. M=K+1=4 multi-token speculative verification amortization.
-	l4M4, err := cfg.Roofline(contextLen, 4, L4MeasuredLDCSGBps)
+	l4M4, err := cfg.Roofline(contextLen, 4, l4ReadGBps)
 	if err != nil {
 		t.Fatalf("Roofline(L4 bf16 M=4): %v", err)
 	}
@@ -99,7 +105,7 @@ func TestLlama32_1BRoofline(t *testing.T) {
 	// 4. FP8 (e4m3) weight mode roofline strictly labelled "fp8".
 	fp8Cfg := cfg
 	fp8Cfg.WeightDType = WeightDTypeFP8
-	l4FP8, err := fp8Cfg.Roofline(contextLen, 1, L4MeasuredLDCSGBps)
+	l4FP8, err := fp8Cfg.Roofline(contextLen, 1, l4ReadGBps)
 	if err != nil {
 		t.Fatalf("Roofline(L4 fp8): %v", err)
 	}
@@ -157,15 +163,15 @@ func TestLlama32_1BRoofline(t *testing.T) {
 			return c.Validate()
 		}},
 		{"negative seqLen", func() error {
-			_, err := cfg.Roofline(-1, 1, L4MeasuredLDCSGBps)
+			_, err := cfg.Roofline(-1, 1, l4ReadGBps)
 			return err
 		}},
 		{"zero verifyM", func() error {
-			_, err := cfg.Roofline(contextLen, 0, L4MeasuredLDCSGBps)
+			_, err := cfg.Roofline(contextLen, 0, l4ReadGBps)
 			return err
 		}},
 		{"excess verifyM", func() error {
-			_, err := cfg.Roofline(contextLen, 32, L4MeasuredLDCSGBps)
+			_, err := cfg.Roofline(contextLen, 32, l4ReadGBps)
 			return err
 		}},
 		{"zero hbmBandwidthGBps", func() error {
@@ -621,4 +627,18 @@ func TestLlamaDecodeMegakernelLaunchBounds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// measuredReadGBps returns the device-resident memory ceiling cudaroofline
+// records for product, which must be a measurement.
+func measuredReadGBps(t *testing.T, product string) float64 {
+	t.Helper()
+	c, err := diag.LookupDeviceCeiling(product, diag.DeviceResident)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MemoryProvenance != diag.Measured {
+		t.Fatalf("%s memory ceiling is %s, want measured", product, c.MemoryProvenance)
+	}
+	return c.PeakMemoryGBps
 }

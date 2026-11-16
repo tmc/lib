@@ -43,15 +43,6 @@ const (
 // persistent decode megakernel.
 const Llama1BMaxVerifyM = 8
 
-// Measured HBM streaming-read (__ldcs) and copy bandwidths (in GB/s, 10^9 B/s)
-// over a 2,560 MiB working set under gpu-lock.
-const (
-	L4MeasuredLDCSGBps   = 261.6
-	L4MeasuredCopyGBps   = 232.9
-	GB10MeasuredLDCSGBps = 236.2
-	GB10MeasuredCopyGBps = 216.7
-)
-
 // DecodeWeightDType identifies the weight storage format of the decode
 // megakernel. FP8 mode is strictly labelled "fp8" so benchmark records never
 // compare 1-byte FP8 runs against 2-byte BF16 baselines.
