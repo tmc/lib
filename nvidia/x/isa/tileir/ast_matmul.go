@@ -4,6 +4,7 @@ package tileir
 func matmulOps() []astOp {
 	return []astOp{
 		{name: "mmaf", check: checkMmaf},
+		{name: "mmaf_scaled", check: checkMmafScaled},
 		{name: "mmai", check: checkMmai},
 	}
 }
@@ -77,6 +78,53 @@ func checkMmai(name string, result Type, operands, returns []Type) error {
 	}
 	if a.ElementType.Kind() != KindInt8 || tile.ElementType.Kind() != KindInt32 {
 		return astUnsupported("mmai input/accumulator element type combination")
+	}
+	return nil
+}
+
+// checkMmafScaled checks mmaf_scaled (CudaTile.cpp:2521-2668):
+// operands (lhs, rhs, acc, lhs_scale, rhs_scale), rank 2 or 3 with matching
+// batch extent, f32 accumulator/result, matching input and scale element
+// types, and vendor K/Ks ratio V (keeping nonpublic f8E5M3FNU refused).
+func checkMmafScaled(name string, result Type, operands, returns []Type) error {
+	if len(operands) != 5 {
+		return astUnsupported("mmaf_scaled expects five operands, got %d", len(operands))
+	}
+	tile, err := numericResult(result)
+	if err != nil {
+		return err
+	}
+	if tile.ElementType.Kind() != KindFloat32 {
+		return astUnsupported("mmaf_scaled accumulator/result must be f32")
+	}
+	a, _, err := matrixShapes("mmaf_scaled", tile, operands[:3])
+	if err != nil {
+		return err
+	}
+	sa, _, err := matrixShapes("mmaf_scaled scale", tile, []Type{operands[3], operands[4], operands[2]})
+	if err != nil {
+		return err
+	}
+	k, ks := a.Shape[len(a.Shape)-1], sa.Shape[len(sa.Shape)-1]
+	if ks <= 0 || k%ks != 0 {
+		return astUnsupported("mmaf_scaled K dimension %d must be a multiple of scale K dimension %d", k, ks)
+	}
+	v := k / ks
+	in, scale := a.ElementType.Kind(), sa.ElementType.Kind()
+	var ok bool
+	switch in {
+	case KindFloat8E4M3, KindFloat8E5M2:
+		ok = scale == KindFloat8E8M0 && v == 32
+	case KindFloat4E2M1:
+		switch scale {
+		case KindFloat8E4M3:
+			ok = v == 16
+		case KindFloat8E8M0:
+			ok = v == 16 || v == 32
+		}
+	}
+	if !ok {
+		return astUnsupported("mmaf_scaled unsupported combination of input %s, scale %s, and scale factor %d", a.ElementType, sa.ElementType, v)
 	}
 	return nil
 }

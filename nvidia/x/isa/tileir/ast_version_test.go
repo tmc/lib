@@ -32,6 +32,7 @@ func TestASTVersionedSubset(t *testing.T) {
 		"make_gather_scatter_view 13.3",
 		"make_strided_view 13.3",
 		"mmaf.fast_acc 13.3",
+		"mmaf_scaled 13.3",
 		"multimem_load_reduce_view_tko 13.5",
 		"multimem_reduce_view_tko 13.5",
 		"multimem_store_view_tko 13.5",
@@ -164,6 +165,23 @@ func TestVersionBodies(t *testing.T) {
 		{
 			name: "mmaf fast_acc", m: versionFunc(mat, []Type{mat, mat, mat}, one("mmaf", "{fast_acc}", mat, "%a", "%b", "%c")), since: v(3),
 			body: func(BytecodeVersion) []byte { return []byte{0x49, 1, 1, 0, 1, 2} },
+		},
+		{
+			// mmaf_scaled: opcode 0x72, result type, five operands.
+			name: "mmaf_scaled",
+			m: versionFunc(
+				NewTile([]int64{16, 8}, Float32),
+				[]Type{
+					NewTile([]int64{16, 32}, Float8E4M3),
+					NewTile([]int64{32, 8}, Float8E4M3),
+					NewTile([]int64{16, 8}, Float32),
+					NewTile([]int64{16, 1}, Float8E8M0),
+					NewTile([]int64{1, 8}, Float8E8M0),
+				},
+				one("mmaf_scaled", "", NewTile([]int64{16, 8}, Float32), "%a", "%b", "%c", "%d", "%e"),
+			),
+			since: v(3),
+			body:  func(BytecodeVersion) []byte { return []byte{0x72, 4, 0, 1, 2, 3, 4} },
 		},
 		{
 			name: "fpowi", m: versionFunc(f32, []Type{f32, i32}, one("fpowi", "", f32, "%a", "%b")), since: v(4),
