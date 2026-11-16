@@ -147,7 +147,21 @@ type KernelStreamIteration struct {
 	Stages              []AnnotatedStageSummary      `json:"stages"`
 	InlineAnnotatedText string                       `json:"inline_annotated_text"`
 	TracingOverhead     *IKETTracingOverhead         `json:"tracing_overhead,omitempty"`
+
+	// SASSInsts is the kernel's disassembly, or its leading instructions,
+	// when one was compiled or recorded for this candidate.
+	SASSInsts []AnnotatedSASSInst `json:"sass_insts,omitempty"`
+
+	// Measurement says what timed the candidate. Without a measurement
+	// record it is MeasurementUnknown, LatencyUs, HoldoutSpeedup and the
+	// best-so-far fields are absent from the JSON, and no stage has stall
+	// samples.
+	Measurement string `json:"measurement"`
 }
+
+// MeasurementUnknown is a [KernelStreamIteration.Measurement] with no
+// measurement record behind it.
+const MeasurementUnknown = "unknown: no measurement record"
 
 // AnnotatedKernelResponse is returned by GET /v1/kernels/annotated when format=json.
 // It exposes both the full evolutionary trajectory in Iterations and the promoted
@@ -2755,15 +2769,15 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     <div class="telemetry-ribbons">
       <div class="ribbon-card" id="egraph-derivation-bar">
         <div class="ribbon-head">
-          <span>E-GRAPH SATURATION &amp; BEAM</span>
-          <span id="egraph-eclass-badge" class="badge badge-proof">e-class #0 -&gt; #0</span>
+          <span>E-GRAPH REWRITE</span>
+          <span id="egraph-eclass-badge" class="badge badge-proof">rewrite</span>
         </div>
-        <div class="ribbon-body" id="egraph-rule-text">Loading e-graph equality saturation trace...</div>
+        <div class="ribbon-body" id="egraph-rule-text">Loading rewrite trace...</div>
       </div>
       <div class="ribbon-card" id="roofline-sol-bar">
         <div class="ribbon-head">
           <span>ROOFLINE SPEED-OF-LIGHT (SOL %)</span>
-          <span id="roofline-sol-badge" class="badge badge-l2">SOL 14.6% -&gt; 88.4%</span>
+          <span id="roofline-sol-badge" class="badge badge-l2">SOL unknown</span>
         </div>
         <div class="ribbon-body" id="roofline-sol-text">Loading hardware roofline attainment...</div>
       </div>
@@ -2804,8 +2818,8 @@ const inspectorHTMLPage = `<!DOCTYPE html>
 
   <section class="sandbox-drawer" id="calibrate-drawer">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem">
-      <strong style="color:var(--accent)">CLOSED-LOOP COUNTER-FEEDBACK E-GRAPH COST-MODEL AUTO-TUNER (POST /v1/egraph/calibrate)</strong>
-      <span id="calibrate-status-text" style="color:var(--fg-1)">Fitting hardware-calibrated ridge regression posterior...</span>
+      <strong style="color:var(--accent)">E-GRAPH COST-MODEL CALIBRATION (POST /v1/egraph/calibrate)</strong>
+      <span id="calibrate-status-text" style="color:var(--fg-1)">Loading...</span>
     </div>
     <div id="calibrate-content-box"></div>
   </section>
@@ -3330,9 +3344,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     const egDer = egraphDerivations[idx];
     if (egDer) {
       const ecBadge = document.getElementById('egraph-eclass-badge');
-      ecBadge.textContent = 'e-class #' + egDer.from_eclass_id + ' -> #' + egDer.to_eclass_id +
-        ' | Beam #' + egDer.beam_rank + '/' + egDer.beam_width +
-        (egDer.pruned ? ' [PRUNED]' : '');
+      ecBadge.textContent = (egDer.rule_category || 'rewrite') + (egDer.pruned ? ' [REJECTED]' : '');
       ecBadge.className = 'badge ' + (egDer.pruned ? 'badge-spill' : 'badge-proof');
       document.getElementById('egraph-rule-text').textContent =
         '[' + egDer.rule_name + '] ' + egDer.pattern_lhs + ' => ' + egDer.pattern_rhs +
@@ -3344,11 +3356,13 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     const rfPt = rooflinePoints[idx] || rooflinePoints[rooflinePoints.length - 1];
     if (rfPt) {
       const rfBadge = document.getElementById('roofline-sol-badge');
-      rfBadge.textContent = 'SOL ' + rfPt.sol_pct.toFixed(1) + '% (Best ' + rfPt.best_sol_pct_so_far.toFixed(1) + '%)';
-      rfBadge.className = 'badge ' + (rfPt.sol_pct >= 75 ? 'badge-delta' : (rfPt.sol_pct >= 45 ? 'badge-l2' : 'badge-spill'));
-      document.getElementById('roofline-sol-text').textContent =
-        rfPt.bottleneck_regime + ' | AI=' + rfPt.arithmetic_intensity_flop_per_byte.toFixed(1) +
-        ' FLOP/B | ' + rfPt.attained_bandwidth_gbps.toFixed(0) + ' GB/s | ' + rfPt.attained_gflops.toFixed(0) + ' GFLOP/s';
+      rfBadge.textContent = 'SOL unknown';
+      rfBadge.className = 'badge badge-l2';
+      const hw = rooflineHardware || {};
+      document.getElementById('roofline-sol-text').textContent = rfPt.measurement +
+        ' | ' + (hw.device_name || '') +
+        (hw.peak_hbm_bandwidth_gbps ? ' ' + hw.peak_hbm_bandwidth_gbps.toFixed(1) + ' GB/s' : '') +
+        (hw.peak_fp32_gflops ? ', ' + hw.peak_fp32_gflops.toFixed(0) + ' GFLOP/s FP32' : '');
     }
 
     // Update 32-Bank Shared-Memory Matrix & Register Liveness Ribbon
@@ -3750,13 +3764,18 @@ const inspectorHTMLPage = `<!DOCTYPE html>
     try {
       const resp = await fetch('/v1/egraph/calibrate', { method: 'POST' });
       const d = await resp.json();
+      if (d.measurement !== 'measured') {
+        if (stText) stText.textContent = d.measurement;
+        box.innerHTML = '';
+        return;
+      }
       if (stText) {
         stText.textContent = 'MAPE: ' + d.prior_mape_pct.toFixed(2) + '% -> ' + d.posterior_mape_pct.toFixed(2) +
           '% | Spearman Rho: ' + d.prior_spearman_rho.toFixed(3) + ' -> ' + d.posterior_spearman_rho.toFixed(3) +
-          ' | Ranking Inversions Resolved: ' + d.inversions_resolved + ' | Extracted Champion: #' + pad2(d.extracted_champion_iter);
+          ' | Ranking Inversions Resolved: ' + (d.inversions_resolved || 0);
       }
       const pw = d.posterior_weights || {};
-      const invRows = (d.residuals || []).filter(r => r.ranking_inverted || r.prior_abs_error_pct > 15 || r.iteration === 23).slice(0, 8).map(r =>
+      const invRows = (d.residuals || []).slice(0, 8).map(r =>
         '<tr>' +
           '<td>#' + pad2(r.iteration) + ' ' + r.phase + '</td>' +
           '<td>' + r.measured_latency_us.toFixed(2) + ' us</td>' +
@@ -3768,7 +3787,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
       box.innerHTML =
         '<div style="display:grid;grid-template-columns:1fr 1.6fr;gap:0.65rem">' +
           '<div class="multiarch-card">' +
-            '<strong style="color:var(--accent)">Hardware-Calibrated Posterior Weights (Ridge Fit over 24 Candidates)</strong>' +
+            '<strong style="color:var(--accent)">Fitted Weights (' + d.sample_count + ' measured samples)</strong>' +
             '<div>HBM Bandwidth Weight: <strong>' + (pw.hbm_bandwidth_weight || 0).toFixed(2) + '</strong> (prior 1.00)</div>' +
             '<div>L2 Residency Weight: <strong>' + (pw.l2_residency_weight || 0).toFixed(2) + '</strong> (prior 1.00)</div>' +
             '<div>Shared Bank Penalty: <strong style="color:var(--rose)">' + (pw.shared_bank_penalty || 0).toFixed(2) + '</strong> (prior 1.00)</div>' +

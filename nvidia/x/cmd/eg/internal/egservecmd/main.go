@@ -154,17 +154,19 @@ type CompletionRequest struct {
 // EGraphFlightMetadata reports per-request e-graph megakernel, Radix KV prefix
 // cache, and disaggregated P/D telemetry attached to completion responses.
 type EGraphFlightMetadata struct {
-	ActiveBucketM          int     `json:"active_bucket_m"`
-	ActiveTokens           int     `json:"active_tokens"`
-	PaddedRows             int     `json:"padded_rows"`
-	ActiveRowMask          uint64  `json:"active_row_mask"`
-	RadixPrefixHitTokens   int     `json:"radix_prefix_hit_tokens"`
-	C2CPromotedPages       int     `json:"c2c_promoted_pages"`
-	MegakernelKernelName   string  `json:"megakernel_kernel_name"`
-	BarrierSafetyVerified  bool    `json:"barrier_safety_verified"`
-	EstimatedPrefillTTFTMs float64 `json:"estimated_prefill_ttft_ms"`
-	PrefillGPUs            int     `json:"prefill_gpus"`
-	DecodeGPUs             int     `json:"decode_gpus"`
+	ActiveBucketM         int    `json:"active_bucket_m"`
+	ActiveTokens          int    `json:"active_tokens"`
+	PaddedRows            int    `json:"padded_rows"`
+	ActiveRowMask         uint64 `json:"active_row_mask"`
+	RadixPrefixHitTokens  int    `json:"radix_prefix_hit_tokens"`
+	C2CPromotedPages      int    `json:"c2c_promoted_pages"`
+	MegakernelKernelName  string `json:"megakernel_kernel_name"`
+	BarrierSafetyVerified bool   `json:"barrier_safety_verified"`
+	// PDStatus is what timed the disaggregated prefill. The engine's TTFT
+	// is a model estimate, not a measurement, so it is MeasurementUnknown.
+	PDStatus    string `json:"pd_status"`
+	PrefillGPUs int    `json:"prefill_gpus"`
+	DecodeGPUs  int    `json:"decode_gpus"`
 }
 
 // CompletionChoice is a single completion entry in an OpenAI response.
@@ -654,17 +656,17 @@ func (s *EGServer) ProcessCompletion(ctx context.Context, req CompletionRequest,
 			TotalTokens:      len(promptInts) + completionTokens,
 		},
 		EGraphFlight: EGraphFlightMetadata{
-			ActiveBucketM:          step.BucketM,
-			ActiveTokens:           step.ActiveTokens,
-			PaddedRows:             step.PaddedRows,
-			ActiveRowMask:          step.ActiveRowMask,
-			RadixPrefixHitTokens:   radixHitTokens,
-			C2CPromotedPages:       pdRes.Receipt.C2CPromotedPages,
-			MegakernelKernelName:   kernelName,
-			BarrierSafetyVerified:  s.barrierVerified,
-			EstimatedPrefillTTFTMs: pdRes.EstimatedPrefillTTFTMs,
-			PrefillGPUs:            plan.PrefillGPUs,
-			DecodeGPUs:             plan.DecodeGPUs,
+			ActiveBucketM:         step.BucketM,
+			ActiveTokens:          step.ActiveTokens,
+			PaddedRows:            step.PaddedRows,
+			ActiveRowMask:         step.ActiveRowMask,
+			RadixPrefixHitTokens:  radixHitTokens,
+			C2CPromotedPages:      pdRes.Receipt.C2CPromotedPages,
+			MegakernelKernelName:  kernelName,
+			BarrierSafetyVerified: s.barrierVerified,
+			PDStatus:              MeasurementUnknown,
+			PrefillGPUs:           plan.PrefillGPUs,
+			DecodeGPUs:            plan.DecodeGPUs,
 		},
 	}, nil
 }

@@ -71,6 +71,9 @@ func TestEGServerMultiTurnChatPrefixCachingAndC2CPromotion(t *testing.T) {
 		"max_tokens":  16,
 		"temperature": 0.0,
 	})
+	if got := resp1.EGraphFlight.PDStatus; got != MeasurementUnknown {
+		t.Fatalf("turn 1 PDStatus = %q, want %q", got, MeasurementUnknown)
+	}
 	if !resp1.EGraphFlight.BarrierSafetyVerified {
 		t.Fatalf("turn 1 BarrierSafetyVerified = false, want true")
 	}

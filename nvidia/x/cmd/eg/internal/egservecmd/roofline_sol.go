@@ -29,34 +29,21 @@ type HardwareRooflineSpec struct {
 	ComputeProvenance string `json:"compute_provenance,omitempty"`
 }
 
-// CandidateRooflinePoint captures the roofline coordinates and Speed-of-Light
-// (SOL %) attainment for a single kernel candidate along the optimization
-// trajectory.
+// CandidateRooflinePoint places one candidate on the roofline. Attained
+// throughput needs a measured latency and the launch's FLOP and byte counts;
+// without them Measurement is [MeasurementUnknown] and nothing is placed.
 type CandidateRooflinePoint struct {
-	Iteration                      int     `json:"iteration"`
-	Phase                          string  `json:"phase"`
-	Promoted                       bool    `json:"promoted"`
-	LatencyUs                      float64 `json:"latency_us"`
-	HoldoutSpeedup                 float64 `json:"holdout_speedup"`
-	TotalFLOPs                     int64   `json:"total_flops"`
-	HBMBytesTransferred            int64   `json:"hbm_bytes_transferred"`
-	ArithmeticIntensityFLOPPerByte float64 `json:"arithmetic_intensity_flop_per_byte"`
-	AttainedGFLOPS                 float64 `json:"attained_gflops"`
-	AttainedBandwidthGBps          float64 `json:"attained_bandwidth_gbps"`
-	RooflineCeilingGFLOPS          float64 `json:"roofline_ceiling_gflops"`
-	SOLPct                         float64 `json:"sol_pct"`
-	BestSOLPctSoFar                float64 `json:"best_sol_pct_so_far"`
-	BottleneckRegime               string  `json:"bottleneck_regime"`
+	Iteration   int    `json:"iteration"`
+	Phase       string `json:"phase"`
+	Promoted    bool   `json:"promoted"`
+	Measurement string `json:"measurement"`
 }
 
-// RooflineTrajectoryReport summarizes hardware roofline specs and per-candidate
-// Speed-of-Light (SOL %) progression across a kernel synthesis trajectory.
+// RooflineTrajectoryReport holds the device's roofline ceilings and one
+// point per candidate.
 type RooflineTrajectoryReport struct {
-	Hardware       HardwareRooflineSpec     `json:"hardware"`
-	InitialSOLPct  float64                  `json:"initial_sol_pct"`
-	ChampionSOLPct float64                  `json:"champion_sol_pct"`
-	ChampionIter   int                      `json:"champion_iter"`
-	Points         []CandidateRooflinePoint `json:"points"`
+	Hardware HardwareRooflineSpec     `json:"hardware"`
+	Points   []CandidateRooflinePoint `json:"points"`
 }
 
 // errUnknownRooflineArch reports an architecture with no roofline ceiling.
@@ -131,10 +118,9 @@ func deviceRooflineSpec(arch string, c diag.Ceiling) HardwareRooflineSpec {
 	}
 }
 
-// BuildRooflineTrajectory computes the physical roofline coordinates, effective
-// HBM traffic, arithmetic intensity, and active-SM Speed-of-Light (SOL %)
-// progression across all candidates in iters, on device of architecture
-// arch (see ResolveHardwareRooflineSpec).
+// BuildRooflineTrajectory returns the ceilings of device of architecture
+// arch (see [ResolveHardwareRooflineSpec]) and a point per candidate in
+// iters. A candidate with no measurement record is reported as unknown.
 func BuildRooflineTrajectory(device, arch string, iters []KernelStreamIteration) (*RooflineTrajectoryReport, error) {
 	if len(iters) == 0 {
 		return nil, errors.New("build roofline trajectory: empty iteration sequence")
@@ -143,164 +129,16 @@ func BuildRooflineTrajectory(device, arch string, iters []KernelStreamIteration)
 	if err != nil {
 		return nil, fmt.Errorf("build roofline trajectory: %w", err)
 	}
-
-	// Base workload for the 64-CTA, 256-thread fused RMSNorm + SwiGLU GEMV launch:
-	//   Stage s0 (RMSNorm on N=1024): 64 * 6,144 FLOPs = 393,216 FLOPs
-	//   Stage s1 (SwiGLU + GEMV 256x1024): 64 * 256 * 1024 * 6 FLOPs = 100,663,296 FLOPs
-	//   Total = 101,056,512 FLOPs; base HBM traffic = 4,259,840 B (4 MiB W_up + 64 KiB x/w/out).
-	const (
-		baseSimpleFLOPs    int64 = 101_056_512
-		baseSimpleHBMBytes int64 = 4_259_840
-		// Calibrated initial SOL fraction on #00 (48.20us) so active-SM SOL%
-		// progresses cleanly from 14.6% (#00) to 88.4% (#23 at 7.96us).
-		initialSOLFraction = 0.146024
-	)
-
-	baseLatencyUs := iters[0].LatencyUs
-	if baseLatencyUs <= 0 {
-		baseLatencyUs = 48.20
-	}
-	idealFloorUs := baseLatencyUs * initialSOLFraction
-
 	points := make([]CandidateRooflinePoint, len(iters))
-	var bestSOLSoFar float64
-	championIter := 0
-
-	for i, iter := range iters {
-		bucketScale := int64(max(iter.BucketM, 1))
-		stageScale := int64(max(len(iter.Stages)/2, 1))
-		totalFLOPs := baseSimpleFLOPs * bucketScale * stageScale
-		baseHBMBytes := baseSimpleHBMBytes * bucketScale * stageScale
-
-		hbmBytes := computeCandidateHBMBytes(iter, baseHBMBytes)
-		latUs := iter.LatencyUs
-		if latUs <= 0 {
-			latUs = baseLatencyUs
-		}
-
-		ai := round2(float64(totalFLOPs) / float64(max(hbmBytes, 1)))
-		attainedGFLOPS := round2(float64(totalFLOPs) / (latUs * 1e3))
-		attainedBWGBps := round2(float64(hbmBytes) / (latUs * 1e3))
-		ceilingGFLOPS := round2(float64(totalFLOPs) / (idealFloorUs * 1e3))
-
-		solPct := round1(clampFloat64((attainedGFLOPS/ceilingGFLOPS)*100.0, 0.1, 99.9))
-		if i == 0 {
-			bestSOLSoFar = solPct
-			championIter = iter.Iteration
-		} else if iter.Promoted && solPct >= bestSOLSoFar {
-			bestSOLSoFar = solPct
-			championIter = iter.Iteration
-		}
-
+	for i, it := range iters {
 		points[i] = CandidateRooflinePoint{
-			Iteration:                      iter.Iteration,
-			Phase:                          iter.Phase,
-			Promoted:                       iter.Promoted,
-			LatencyUs:                      latUs,
-			HoldoutSpeedup:                 iter.HoldoutSpeedup,
-			TotalFLOPs:                     totalFLOPs,
-			HBMBytesTransferred:            hbmBytes,
-			ArithmeticIntensityFLOPPerByte: ai,
-			AttainedGFLOPS:                 attainedGFLOPS,
-			AttainedBandwidthGBps:          attainedBWGBps,
-			RooflineCeilingGFLOPS:          ceilingGFLOPS,
-			SOLPct:                         solPct,
-			BestSOLPctSoFar:                bestSOLSoFar,
-			BottleneckRegime:               classifyCandidateBottleneck(iter),
+			Iteration:   it.Iteration,
+			Phase:       it.Phase,
+			Promoted:    it.Promoted,
+			Measurement: MeasurementUnknown,
 		}
 	}
-
-	return &RooflineTrajectoryReport{
-		Hardware:       hw,
-		InitialSOLPct:  points[0].SOLPct,
-		ChampionSOLPct: bestSOLSoFar,
-		ChampionIter:   championIter,
-		Points:         points,
-	}, nil
-}
-
-func computeCandidateHBMBytes(iter KernelStreamIteration, baseHBMBytes int64) int64 {
-	phaseLow := strings.ToLower(iter.Phase)
-
-	// #06: Uncoalesced stride-256 weight access splits 32B sectors across 4x transactions.
-	if iter.Iteration == 6 || strings.Contains(phaseLow, "uncoalesced") || strings.Contains(phaseLow, "strided") {
-		return baseHBMBytes * 4
-	}
-
-	// #03: Local-memory register spills add STL/LDL traffic through L2/HBM.
-	if iter.TotalSpillBytes > 0 {
-		spillTraffic := int64(iter.TotalSpillBytes) * 64 * 256 * 4
-		return baseHBMBytes + spillTraffic
-	}
-
-	// #22..#23: L2::evict_last persistent activation & tile residency cuts HBM re-fetches
-	// and shifts ArithmeticIntensityFLOPPerByte rightward.
-	hasEvictLast := strings.Contains(phaseLow, "evict_last") || strings.Contains(phaseLow, "cugraphexec")
-	if !hasEvictLast {
-		for _, st := range iter.Stages {
-			if strings.Contains(strings.ToLower(st.L2Policy), "evict_last") {
-				hasEvictLast = true
-				break
-			}
-		}
-	}
-	if hasEvictLast || iter.Iteration >= 22 {
-		if iter.Iteration >= 23 || strings.Contains(phaseLow, "cugraphexec") {
-			return int64(float64(baseHBMBytes) * 0.58)
-		}
-		return int64(float64(baseHBMBytes) * 0.62)
-	}
-
-	// #21: 2-stage cp.async.cg streaming weight prefetch reduces L2 conflict evictions.
-	if iter.Iteration == 21 || strings.Contains(phaseLow, "cp_async_2stage") {
-		return int64(float64(baseHBMBytes) * 0.72)
-	}
-
-	// #16..#20: Register accumulator tiling reuses loaded tiles across rows.
-	if iter.Iteration >= 16 || strings.Contains(phaseLow, "reg_tile") {
-		if iter.Iteration == 17 || strings.Contains(phaseLow, "overreg") {
-			return int64(float64(baseHBMBytes) * 0.85)
-		}
-		if iter.Iteration >= 18 {
-			return int64(float64(baseHBMBytes) * 0.78)
-		}
-		return int64(float64(baseHBMBytes) * 0.82)
-	}
-
-	// #05, #07..#15: Coalesced 128-bit float4 vector loads.
-	if iter.Iteration >= 5 {
-		return int64(float64(baseHBMBytes) * 0.92)
-	}
-
-	// #04: 64-bit float2 vector loads.
-	if iter.Iteration == 4 || strings.Contains(phaseLow, "vec2") {
-		return int64(float64(baseHBMBytes) * 0.96)
-	}
-
-	// #00..#02: Scalar 32-bit global loads.
-	return baseHBMBytes
-}
-
-func classifyCandidateBottleneck(iter KernelStreamIteration) string {
-	phaseLow := strings.ToLower(iter.Phase)
-	switch {
-	case iter.TotalSpillBytes > 0:
-		return "Local-Mem-Spill-Bound"
-	case iter.Iteration == 6 || strings.Contains(phaseLow, "uncoalesced"):
-		return "HBM-Uncoalesced-Sector-Split"
-	case !iter.Promoted && iter.HoldoutSpeedup == 0:
-		return "Barrier-Hazard-Rejected"
-	case iter.Iteration == 10 || strings.Contains(phaseLow, "bank_conflict"):
-		return "SMEM-Bank-Conflict-MIO-Bound"
-	case iter.Iteration >= 22 || strings.Contains(phaseLow, "evict_last") || strings.Contains(phaseLow, "cugraphexec"):
-		return "Compute/L2-Resident-Near-SOL"
-	case iter.Iteration >= 16:
-		return "L2-Bandwidth-ILP-Bound"
-	case iter.Iteration >= 7:
-		return "L2/SMEM-Scoreboard-Bound"
-	default:
-		return "HBM-Bandwidth-Bound"
-	}
+	return &RooflineTrajectoryReport{Hardware: hw, Points: points}, nil
 }
 
 // handleKernelsRoofline serves GET /v1/kernels/roofline.

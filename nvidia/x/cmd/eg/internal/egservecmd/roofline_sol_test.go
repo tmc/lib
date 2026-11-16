@@ -104,52 +104,11 @@ func TestRooflineTrajectory24Candidates(t *testing.T) {
 	if len(rep.Points) != 24 {
 		t.Fatalf("len(rep.Points) = %d, want 24", len(rep.Points))
 	}
-	if rep.InitialSOLPct >= 25.0 {
-		t.Fatalf("InitialSOLPct = %.2f, want < 25.0 (expected ~14.6%%)", rep.InitialSOLPct)
-	}
-	if rep.ChampionSOLPct <= 80.0 {
-		t.Fatalf("ChampionSOLPct = %.2f, want > 80.0 (expected ~88.4%%)", rep.ChampionSOLPct)
-	}
-	if rep.ChampionIter != 23 {
-		t.Fatalf("ChampionIter = %d, want 23", rep.ChampionIter)
-	}
-
-	for i := 1; i < len(rep.Points); i++ {
-		prev := rep.Points[i-1].BestSOLPctSoFar
-		cur := rep.Points[i].BestSOLPctSoFar
-		if cur < prev {
-			t.Fatalf("BestSOLPctSoFar decreased at iter %d: %.2f < %.2f", i, cur, prev)
+	// No candidate has a measurement record, so none is placed.
+	for _, p := range rep.Points {
+		if p.Measurement != MeasurementUnknown {
+			t.Fatalf("point %d Measurement = %q, want %q", p.Iteration, p.Measurement, MeasurementUnknown)
 		}
-	}
-
-	p0 := rep.Points[0]
-	p3 := rep.Points[3]
-	p6 := rep.Points[6]
-	p16 := rep.Points[16]
-	p22 := rep.Points[22]
-	p23 := rep.Points[23]
-
-	// #03 has local-memory spill traffic -> higher HBMBytesTransferred than #00.
-	if p3.HBMBytesTransferred <= p0.HBMBytesTransferred {
-		t.Fatalf("#03 HBMBytesTransferred = %d, want > #00 (%d) due to local spills", p3.HBMBytesTransferred, p0.HBMBytesTransferred)
-	}
-
-	// #06 has uncoalesced sector split -> 4x HBMBytesTransferred of #00.
-	if p6.HBMBytesTransferred != p0.HBMBytesTransferred*4 {
-		t.Fatalf("#06 HBMBytesTransferred = %d, want 4x #00 (%d)", p6.HBMBytesTransferred, p0.HBMBytesTransferred*4)
-	}
-
-	// #16 register tiling shifts ArithmeticIntensityFLOPPerByte rightward vs #00.
-	if p16.ArithmeticIntensityFLOPPerByte <= p0.ArithmeticIntensityFLOPPerByte {
-		t.Fatalf("#16 AI = %.2f, want > #00 AI (%.2f)", p16.ArithmeticIntensityFLOPPerByte, p0.ArithmeticIntensityFLOPPerByte)
-	}
-
-	// #22 and #23 L2::evict_last have higher ArithmeticIntensityFLOPPerByte than #00 and #16.
-	if p22.ArithmeticIntensityFLOPPerByte <= p0.ArithmeticIntensityFLOPPerByte {
-		t.Fatalf("#22 AI = %.2f, want > #00 AI (%.2f)", p22.ArithmeticIntensityFLOPPerByte, p0.ArithmeticIntensityFLOPPerByte)
-	}
-	if p23.ArithmeticIntensityFLOPPerByte <= p16.ArithmeticIntensityFLOPPerByte {
-		t.Fatalf("#23 AI = %.2f, want > #16 AI (%.2f)", p23.ArithmeticIntensityFLOPPerByte, p16.ArithmeticIntensityFLOPPerByte)
 	}
 }
 
@@ -182,8 +141,8 @@ func TestRooflineHTTPHandler(t *testing.T) {
 	if len(rep.Points) != 24 {
 		t.Fatalf("len(rep.Points) = %d, want 24", len(rep.Points))
 	}
-	if rep.InitialSOLPct >= 25.0 || rep.ChampionSOLPct <= 80.0 {
-		t.Fatalf("InitialSOLPct=%.1f%% ChampionSOLPct=%.1f%% out of expected range", rep.InitialSOLPct, rep.ChampionSOLPct)
+	if got := rep.Points[23].Measurement; got != MeasurementUnknown {
+		t.Fatalf("Points[23].Measurement = %q, want %q", got, MeasurementUnknown)
 	}
 }
 
