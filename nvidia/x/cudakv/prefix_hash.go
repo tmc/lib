@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"sync"
+	"time"
 )
 
 // DefaultPrefixBlockSize is the token granularity of content-addressed prefix
@@ -101,11 +102,15 @@ type prefixSlotEntry struct {
 	gen        uint64
 	tokens     []int32
 	lastUsed   uint64
+	lastAt     time.Time // lastUsed on the cache clock; zero without one
 }
 
-// PrefixBlockCache is a concurrency-safe, content-addressed LRU cache of
+// PrefixBlockCache is a concurrency-safe, content-addressed cache of
 // fixed-size token blocks backed by a bounded pool of physical block slots
-// [0, capacity).
+// [0, capacity). It evicts in LRU order unless SetEvictionOrder selects
+// another order. [PrefixBlockCache.AttachBranch] and
+// [PrefixBlockCache.EndBranch] keep per-block counts of the live branches
+// that reference each block, which branch-aware orders read.
 type PrefixBlockCache struct {
 	mu          sync.Mutex
 	blockSize   int
@@ -118,6 +123,11 @@ type PrefixBlockCache struct {
 	totalTokens uint64
 	hitsPrompts uint64
 	missPrompts uint64
+
+	order    EvictionOrder            // nil: LRU
+	now      func() time.Time         // nil: no idle times
+	branches map[string]*prefixBranch // live branches by id
+	refs     map[uint64]int           // live branches per block hash; no zeros
 }
 
 // NewPrefixBlockCache constructs a content-addressed LRU block cache with the
@@ -140,6 +150,38 @@ func NewPrefixBlockCache(blockSize, capacity int) (*PrefixBlockCache, error) {
 		slots:     slots,
 		byHash:    make(map[uint64]int, capacity),
 	}, nil
+}
+
+// SetEvictionOrder sets the order in which the cache evicts resident
+// blocks. A nil order restores the default, LRU.
+func (c *PrefixBlockCache) SetEvictionOrder(o EvictionOrder) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.order = o
+}
+
+// SetClock sets the clock that times block accesses, from which the cache
+// computes each block's [BlockState] Idle. Without a clock every Idle is
+// zero. Set it before the first access.
+func (c *PrefixBlockCache) SetClock(now func() time.Time) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = now
+}
+
+// touchLocked records an access to entry.
+func (c *PrefixBlockCache) touchLocked(entry *prefixSlotEntry) {
+	c.clock++
+	entry.lastUsed = c.clock
+	if c.now != nil {
+		entry.lastAt = c.now()
+	}
 }
 
 // BlockSize returns the number of tokens per cached block.
@@ -224,8 +266,7 @@ func (c *PrefixBlockCache) MatchPrompt(tokens []int32) PrefixBlockMatch {
 		if !c.validParentLineage(entry, prevSlot) {
 			break
 		}
-		c.clock++
-		entry.lastUsed = c.clock
+		c.touchLocked(entry)
 		blocks = append(blocks, slotIdx)
 		hashes = append(hashes, h)
 		parent = h
@@ -282,8 +323,7 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 			entry := &c.slots[slotIdx]
 			if entry.valid && entry.hash == h && entry.parentHash == parent && equalTokens(entry.tokens, blockTokens) {
 				if c.validParentLineage(entry, prevSlot) {
-					c.clock++
-					entry.lastUsed = c.clock
+					c.touchLocked(entry)
 					pinned[slotIdx] = true
 					prevSlot = slotIdx
 					parent = h
@@ -306,7 +346,6 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 		if entry.valid {
 			delete(c.byHash, entry.hash)
 		}
-		c.clock++
 		c.nextGen++
 		entry.valid = true
 		entry.hash = h
@@ -315,7 +354,7 @@ func (c *PrefixBlockCache) StoreBlocks(tokens []int32, upToTokens int) []PrefixB
 		entry.parentGen = parentGen
 		entry.gen = c.nextGen
 		copy(entry.tokens, blockTokens)
-		entry.lastUsed = c.clock
+		c.touchLocked(entry)
 		c.byHash[h] = slotIdx
 		pinned[slotIdx] = true
 		writes = append(writes, PrefixBlockWrite{
@@ -345,18 +384,47 @@ func (c *PrefixBlockCache) allocSlotLocked(pinned map[int]bool) int {
 			return i
 		}
 	}
+	if c.order == nil {
+		victim := -1
+		var oldest uint64
+		for i := range c.slots {
+			if pinned[i] {
+				continue
+			}
+			if victim == -1 || c.slots[i].lastUsed < oldest {
+				victim = i
+				oldest = c.slots[i].lastUsed
+			}
+		}
+		return victim
+	}
+	var now time.Time
+	if c.now != nil {
+		now = c.now()
+	}
 	victim := -1
-	var oldest uint64
+	var first BlockState
 	for i := range c.slots {
 		if pinned[i] {
 			continue
 		}
-		if victim == -1 || c.slots[i].lastUsed < oldest {
+		st := c.blockStateLocked(i, now)
+		if victim == -1 || c.order.Before(st, first) {
 			victim = i
-			oldest = c.slots[i].lastUsed
+			first = st
 		}
 	}
 	return victim
+}
+
+// blockStateLocked describes slot i at time now to an EvictionOrder.
+func (c *PrefixBlockCache) blockStateLocked(i int, now time.Time) BlockState {
+	e := &c.slots[i]
+	st := BlockState{LastUsed: e.lastUsed, Refs: c.refs[e.hash]}
+	if c.now != nil && !e.lastAt.IsZero() {
+		st.Idle = max(0, now.Sub(e.lastAt))
+	}
+	return st
 }
 
 // LookupBlock returns the pool slot index currently holding cumulative hash,
@@ -420,7 +488,8 @@ func (c *PrefixBlockCache) PromptCounts() (hits, misses uint64) {
 	return c.hitsPrompts, c.missPrompts
 }
 
-// Reset clears all cached blocks and resets hit/total counters to zero.
+// Reset clears all cached blocks, branches and branch counts, and resets
+// hit/total counters to zero. The eviction order and clock are kept.
 func (c *PrefixBlockCache) Reset() {
 	if c == nil {
 		return
@@ -437,9 +506,12 @@ func (c *PrefixBlockCache) Reset() {
 		c.slots[i].parentGen = 0
 		c.slots[i].gen = 0
 		c.slots[i].lastUsed = 0
+		c.slots[i].lastAt = time.Time{}
 		clear(c.slots[i].tokens)
 	}
 	clear(c.byHash)
+	clear(c.branches)
+	clear(c.refs)
 	c.hitsTokens = 0
 	c.totalTokens = 0
 	c.hitsPrompts = 0
