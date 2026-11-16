@@ -9,6 +9,7 @@
 //	servebench compare [-allow-contended] A.json[,A2.json...] B.json[,B2.json...]
 //	servebench summary R.json
 //	servebench mock [-addr A] [-ttft D] [-itl D] [-chunk N] [-diverge-at N] [-cache=false]
+//	servebench trace -url URL -model ID -out DIR (-trace FILE | -synth SHAPE) [-vocab tokenizer.json] [flags]
 //
 // Run sends streaming requests to URL/v1/chat/completions (or
 // URL/v1/completions with -api completions) at each concurrency level in
@@ -109,4 +110,24 @@
 // index N on differ, as a server whose outputs break parity at that token
 // would. Its /metrics serves SGLang's token counters; its prefix cache
 // counts a repeated prompt as cached, unless -cache=false.
+//
+// Trace replays an agent trace in the Evolving Infra replay format (see
+// package agenttrace), or a synthetic one with -synth, with -concurrency
+// task slots, recorded waits scaled by -delay-scale and, with -warm-start,
+// the stationary warm start. Token prompts are sent as text to
+// /v1/completions: -vocab names a tokenizer.json whose single-token
+// lowercase words form the token pool, so the server tokenizes the text to
+// the same ids, which the prompt_tokens it reports checks (-prompt-offset
+// is the count of tokens it adds, such as a BOS token). Block traces
+// without their own pool expand into that pool; with -map-tokens, recorded
+// token ids are mapped into it modulo its size, which keeps equal ids
+// equal but can make distinct ids equal. -tokens-per-block shrinks every
+// block to its leading tokens, which keeps the prefix structure and scales
+// prompt lengths down, and -max-prompt-tokens skips longer generates.
+// Message prompts are flattened to text and sent to /v1/chat/completions.
+// Trace writes the lifecycle log, trie-lifecycle-0.jsonl, scored as the
+// reference score.py scores it, and summary.json: the server's prefix-cache
+// hit rate over the run from /metrics (h), the ideal-cache hit rate over
+// the same requests at send time (h*), the ideal ceiling of the tasks in
+// recorded order, and the lost reuse 1 - h/h*.
 package main

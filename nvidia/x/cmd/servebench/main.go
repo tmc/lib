@@ -20,7 +20,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: servebench run|ladder|compare|summary|mock [flags]")
+		return errors.New("usage: servebench run|ladder|compare|summary|mock|trace [flags]")
 	}
 	switch args[0] {
 	case "run":
@@ -31,6 +31,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return compareCmd(args[1:], stdout, stderr)
 	case "mock":
 		return mockCmd(args[1:], stdout, stderr)
+	case "trace":
+		return traceCmd(args[1:], stdout, stderr)
 	case "summary":
 		if len(args) != 2 {
 			return errors.New("usage: servebench summary R.json")
