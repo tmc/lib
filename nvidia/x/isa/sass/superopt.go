@@ -92,9 +92,12 @@ func ObservedLatencies() Latencies {
 
 // controlOpcodes extends the dependency table with opcodes that appear in
 // the sm_121a fixtures or in tensor-core inner loops, for control-code
-// analysis only. Tensor reports whether the opcode issues to a tensor or
-// paired-FMA pipe, where a run of independent instructions is a candidate
-// for keeping the warp from yielding.
+// analysis only. Tensor reports whether the opcode issues to the tensor
+// cores, where a run of independent instructions is a candidate for keeping
+// the warp from yielding. FFMA2, FMUL2 and FADD2 are not tensor-core
+// instructions: they are packed two-lane FP32 operations on the FMA pipe,
+// which ptxas 13.4 emits for sm_100a and splits into two scalar
+// instructions for sm_121a.
 var controlOpcodes = map[string]struct {
 	OpcodeClass
 	Tensor bool
@@ -111,9 +114,9 @@ var controlOpcodes = map[string]struct {
 	"MUFU":   {OpcodeClass: OpcodeClass{Defs: 1}},
 	"DEPBAR": {OpcodeClass: OpcodeClass{Fence: true}},
 	"UTCBAR": {OpcodeClass: OpcodeClass{Fence: true}},
-	"FFMA2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},
-	"FMUL2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},
-	"FADD2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},
+	"FFMA2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}},
+	"FMUL2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}},
+	"FADD2":  {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}},
 	"HMMA":   {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},
 	"IMMA":   {OpcodeClass: OpcodeClass{Defs: 1}, Tensor: true},
 	"QMMA":   {OpcodeClass: OpcodeClass{Defs: 1, FloatAccum: true}, Tensor: true},
@@ -235,7 +238,7 @@ type Bundle struct {
 	Defs   []Register
 	Uses   []Register
 	Class  OpcodeClass
-	Tensor bool // issues to a tensor or paired-FMA pipe; see [ControlOptStats.StickyTensorBursts]
+	Tensor bool // issues to the tensor cores; see [ControlOptStats.StickyTensorBursts]
 }
 
 // variable reports whether the bundle's results are guarded by a scoreboard.

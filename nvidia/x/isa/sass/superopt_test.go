@@ -350,6 +350,35 @@ func TestOptimizeBasicBlockControlStickyTensor(t *testing.T) {
 	}
 }
 
+// TestOptimizeBasicBlockControlPackedFMANotTensor checks that a run of
+// FFMA2, FMUL2 and FADD2 is not treated as tensor-core issue. They are
+// packed FP32 operations on the FMA pipe.
+func TestOptimizeBasicBlockControlPackedFMANotTensor(t *testing.T) {
+	in := bundles(t,
+		"FFMA2 R4, R20, R24, R4 | s=4",
+		"FMUL2 R8, R20, R28 | s=4",
+		"FADD2 R12, R20, R32 | s=4",
+	)
+	for i, b := range in {
+		if b.Tensor {
+			t.Errorf("%s: Tensor = true, want false", in[i].Inst.Opcode)
+		}
+	}
+	out, st, err := sass.OptimizeBasicBlockControl(in, testLatencies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOptimized(t, in, out, testLatencies)
+	if st.StickyTensorBursts != 0 {
+		t.Errorf("StickyTensorBursts = %d, want 0", st.StickyTensorBursts)
+	}
+	for i := range out {
+		if out[i].Ctrl.Yield {
+			t.Errorf("instruction %d yield bit set", i)
+		}
+	}
+}
+
 // fixtureFunctions parses a SASS fixture.
 func fixtureFunctions(t *testing.T, path string) []*sass.Function {
 	t.Helper()
