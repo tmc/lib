@@ -81,8 +81,8 @@ func checkTensorView(t *TensorViewType) error {
 		return astUnsupported("tensor view of pointer classification %q", t.Attr)
 	}
 	elem, ok := t.ElementType.(PrimitiveType)
-	if !ok || !memoryElement(elem.kind) || elem.name != elem.kind.String() {
-		return astUnsupported("tensor view element type must be a canonical integer, base float or public 8-bit float")
+	if !ok || (!memoryElement(elem.kind) && elem.kind != KindFloat4E2M1) || elem.name != elem.kind.String() {
+		return astUnsupported("tensor view element type must be a canonical integer, base float, public 8-bit float or f4E2M1FN")
 	}
 	if len(t.Shape) != len(t.Strides) {
 		return astUnsupported("tensor view shape of rank %d with strides of rank %d", len(t.Shape), len(t.Strides))
@@ -92,6 +92,22 @@ func checkTensorView(t *TensorViewType) error {
 			if d <= 0 && d != DynamicDim {
 				return astUnsupported("tensor view extents and strides must be positive or dynamic")
 			}
+		}
+	}
+	if elem.kind == KindFloat4E2M1 {
+		unitStride := false
+		for d, stride := range t.Strides {
+			if stride == 1 {
+				unitStride = true
+				if shape := t.Shape[d]; shape != DynamicDim && shape%2 != 0 {
+					return astUnsupported("4-bit tensor view unit-stride dimension %d has odd extent %d", d, shape)
+				}
+			} else if stride != DynamicDim && stride%2 != 0 {
+				return astUnsupported("4-bit tensor view non-unit stride %d on dimension %d is odd", stride, d)
+			}
+		}
+		if !unitStride {
+			return astUnsupported("4-bit tensor view requires at least one unit-stride dimension")
 		}
 	}
 	return nil
@@ -165,9 +181,22 @@ func checkViewTile(what string, tile []int64, view *TensorViewType, padding stri
 			return astUnsupported("%s tile dimensions must be positive powers of two", what)
 		}
 	}
+	if view.ElementType.Kind() == KindFloat4E2M1 {
+		// 4-bit elements pack along the unit-stride view dimension
+		// (Types.td:242-246), so that axis of the tile must stay even.
+		for d, stride := range view.Strides {
+			if stride == 1 && tile[d]%2 != 0 {
+				return astUnsupported("%s 4-bit tile dimension %d along unit-stride axis has odd extent %d", what, d, tile[d])
+			}
+		}
+	}
 	switch padding {
 	case "", PadZero:
 	case PadNegZero, PadNaN, PadPosInf, PadNegInf:
+		// verifyPartitionViewLike (Types.cpp:632-649) and
+		// GatherScatterViewType::verify (Types.cpp:973-990) check only
+		// llvm::isa<FloatType>, which includes f4E2M1FN, f8E4M3FN, and
+		// f8E8M0FNU.
 		if !view.ElementType.IsFloat() {
 			return astUnsupported("padding value %s on a view of %s, which is not floating-point", padding, view.ElementType)
 		}

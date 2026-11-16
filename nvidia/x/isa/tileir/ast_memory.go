@@ -43,6 +43,9 @@ func checkOffset(name string, result Type, operands, returns []Type) error {
 	if err := checkMemoryPointer(to); err != nil {
 		return err
 	}
+	if !memoryElement(pointeeKind(to)) {
+		return astUnsupported("memory pointer pointee must be a canonical integer, base float or public 8-bit float")
+	}
 	offset, ok := operands[1].(*TileType)
 	if !ok || offset == nil || offset.ElementType.Kind() != KindInt64 || !sameASTShape(offset, to) {
 		return astUnsupported("pointer offset needs same-shape i64 indices")
@@ -113,8 +116,8 @@ func checkMemoryPointer(t *TileType) error {
 	if !ok || p == nil || (len(t.Shape) != 0 && !encodableWidth(t.Shape)) || p.Attr != "" {
 		return astUnsupported("memory pointer must be a scalar or bounded rank-one tile of pointers without classification")
 	}
-	if pointee, ok := p.Pointee.(PrimitiveType); !ok || !memoryElement(pointee.kind) || pointee.name != pointee.kind.String() {
-		return astUnsupported("memory pointer pointee must be a canonical integer, base float or public 8-bit float")
+	if pointee, ok := p.Pointee.(PrimitiveType); !ok || (!memoryElement(pointee.kind) && !(pointee.kind == KindFloat4E2M1 && len(t.Shape) == 0)) || pointee.name != pointee.kind.String() {
+		return astUnsupported("memory pointer pointee must be a canonical integer, base float, public 8-bit float or scalar f4E2M1FN")
 	}
 	return nil
 }

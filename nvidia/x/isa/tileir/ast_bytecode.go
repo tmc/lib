@@ -248,6 +248,18 @@ func checkASTType(t Type) error {
 		if _, err := astElements(t); err != nil {
 			return err
 		}
+		if t.ElementType.Kind() == KindFloat4E2M1 {
+			even := false
+			for _, d := range t.Shape {
+				if d%2 == 0 {
+					even = true
+					break
+				}
+			}
+			if !even {
+				return astUnsupported("4-bit floating-point tiles must have an even number of elements")
+			}
+		}
 		return checkASTType(t.ElementType)
 	case *TensorViewType:
 		return checkTensorView(t)

@@ -488,7 +488,7 @@ func TestViewRefused(t *testing.T) {
 		{"zero stride", 2, false, func(m *Module) { tv(m).Strides[0] = 0 }, "positive or dynamic"},
 		{"negative extent", 2, false, func(m *Module) { tv(m).Shape[1] = -4 }, "positive or dynamic"},
 		{"strides rank", 2, false, func(m *Module) { tv(m).Strides = tv(m).Strides[:1] }, "strides of rank 1"},
-		{"f4 element", 2, false, func(m *Module) { tv(m).ElementType = Float4E2M1 }, "tensor view element type"},
+		{"f8E5M3FNU element", 2, false, func(m *Module) { tv(m).ElementType = Float8E5M3 }, "tensor view element type"},
 		{"pointee differs", 2, false, func(m *Module) { m.Functions[0].Params[0].TypeVal = NewTile(nil, NewPointer(Float64)) }, "from a pointer to f64"},
 		{"base is a pointer vector", 2, false, func(m *Module) {
 			m.Functions[0].Params[0].TypeVal = NewTile([]int64{4}, NewPointer(Float32))
@@ -724,4 +724,390 @@ func TestViewInFor(t *testing.T) {
 			t.Errorf("%s: wrong region use", o.name)
 		}
 	}
+}
+
+func TestViewF4(t *testing.T) {
+	retype := func(m *Module) {
+		for _, p := range m.Functions[0].Params {
+			p.Type = p.TypeVal.String()
+		}
+		for _, o := range m.Functions[0].Operations {
+			if o.TypeVal != nil {
+				o.Type = o.TypeVal.String()
+			}
+		}
+	}
+	makeF4ViewMod := func(shape, strides, tile []int64, dynamic bool) *Module {
+		rank := len(shape)
+		if dynamic {
+			return viewCopy(rank, true, "")
+		}
+		m := viewCopy(rank, false, "")
+		ops := m.Functions[0].Operations
+		tv := ops[1].TypeVal.(*TensorViewType)
+		pv := ops[2].TypeVal.(*PartitionViewType)
+		tv.ElementType = Float4E2M1
+		tv.Shape = shape
+		tv.Strides = strides
+		pv.TileShape = tile
+		m.Functions[0].Params[0].TypeVal = NewTile(nil, NewPointer(Float4E2M1))
+		ops[3].TypeVal = NewFunction(nil, []Type{pv.TileType(), Token})
+		retype(m)
+		return m
+	}
+
+	t.Run("valid 4-bit views roundtrip", func(t *testing.T) {
+		cases := []struct {
+			name string
+			mod  func() *Module
+		}{
+			{"row major 8x16 tile 1x2", func() *Module {
+				return makeF4ViewMod([]int64{8, 16}, []int64{16, 1}, []int64{1, 2}, false)
+			}},
+			{"col major 16x3 tile 2x1", func() *Module {
+				return makeF4ViewMod([]int64{16, 3}, []int64{1, 16}, []int64{2, 1}, false)
+			}},
+			{"dynamic dim0 with static even unit-stride dim1", func() *Module {
+				m := viewCopy(2, true, "")
+				ops := m.Functions[0].Operations
+				tv := ops[1].TypeVal.(*TensorViewType)
+				pv := ops[2].TypeVal.(*PartitionViewType)
+				tv.ElementType = Float4E2M1
+				tv.Shape = []int64{DynamicDim, 16}
+				tv.Strides = []int64{DynamicDim, 1}
+				pv.TileShape = []int64{1, 2}
+				m.Functions[0].Params[0].TypeVal = NewTile(nil, NewPointer(Float4E2M1))
+				ops[3].TypeVal = NewFunction(nil, []Type{pv.TileType(), Token})
+				retype(m)
+				return m
+			}},
+			{"1D dynamic shape unit stride", func() *Module {
+				m := viewCopy(1, true, "")
+				ops := m.Functions[0].Operations
+				tv := ops[1].TypeVal.(*TensorViewType)
+				pv := ops[2].TypeVal.(*PartitionViewType)
+				tv.ElementType = Float4E2M1
+				tv.Shape = []int64{DynamicDim}
+				tv.Strides = []int64{1}
+				ops[1].Operands = []string{"%p", "%n"}
+				m.Functions[0].Params = []*Param{m.Functions[0].Params[0], m.Functions[0].Params[1], m.Functions[0].Params[3]}
+				pv.TileShape = []int64{2}
+				m.Functions[0].Params[0].TypeVal = NewTile(nil, NewPointer(Float4E2M1))
+				ops[3].TypeVal = NewFunction(nil, []Type{pv.TileType(), Token})
+				retype(m)
+				return m
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				m := tc.mod()
+				data, err := m.EncodeBytecode()
+				if err != nil {
+					t.Fatalf("EncodeBytecode: %v", err)
+				}
+				bm, err := DecodeBytecodeBytes(data)
+				if err != nil || bm.Functions[0].BodyDecodeError != nil {
+					t.Fatalf("decode: %v, %v", err, bm.Functions[0].BodyDecodeError)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid 4-bit views refused", func(t *testing.T) {
+		badViews := []struct {
+			name string
+			tv   *TensorViewType
+		}{
+			{"0-D view", &TensorViewType{ElementType: Float4E2M1}},
+			{"odd static unit-stride dim0", &TensorViewType{Shape: []int64{3, 16}, Strides: []int64{1, 16}, ElementType: Float4E2M1}},
+			{"odd static unit-stride dim1", &TensorViewType{Shape: []int64{16, 3}, Strides: []int64{16, 1}, ElementType: Float4E2M1}},
+			{"odd non-unit static stride", &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{1, 3}, ElementType: Float4E2M1}},
+			{"no unit stride", &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{16, 2}, ElementType: Float4E2M1}},
+			{"dynamic strides only", &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{DynamicDim, DynamicDim}, ElementType: Float4E2M1}},
+		}
+		for _, tc := range badViews {
+			if err := checkTensorView(tc.tv); err == nil {
+				t.Errorf("%s: checkTensorView succeeded, want error", tc.name)
+			}
+		}
+
+		// Odd tile element count on partition_view must fail encode.
+		mOddTile := makeF4ViewMod([]int64{8, 16}, []int64{16, 1}, []int64{1, 1}, false)
+		if _, err := mOddTile.EncodeBytecode(); err == nil {
+			t.Errorf("odd 1x1 f4E2M1FN partition tile encoded cleanly, want error")
+		}
+		// Total tile count is even (2), but the unit-stride packing dimension is odd (1).
+		for _, badUnitTile := range []struct {
+			name          string
+			shape, stride []int64
+			tile          []int64
+		}{
+			{"row-major 2x1 tile over unit dim1", []int64{8, 16}, []int64{16, 1}, []int64{2, 1}},
+			{"col-major 1x2 tile over unit dim0", []int64{16, 8}, []int64{1, 16}, []int64{1, 2}},
+		} {
+			m := makeF4ViewMod(badUnitTile.shape, badUnitTile.stride, badUnitTile.tile, false)
+			if _, err := m.EncodeBytecode(); err == nil {
+				t.Errorf("%s encoded cleanly, want error", badUnitTile.name)
+			}
+		}
+		svBad := &StridedViewType{
+			TileShape:        []int64{2, 1},
+			TraversalStrides: []int64{2, 1},
+			View:             &TensorViewType{Shape: []int64{8, 16}, Strides: []int64{16, 1}, ElementType: Float4E2M1},
+		}
+		if err := checkStridedView(svBad); err == nil {
+			t.Errorf("strided_view 2x1 over unit-stride dim1 accepted, want error")
+		}
+		// Special float padding values match vendor verifyPartitionViewLike (Types.cpp:632-649).
+		for _, pad := range []string{PadNegZero, PadNaN, PadPosInf, PadNegInf} {
+			pvPad := &PartitionViewType{
+				TileShape: []int64{1, 2},
+				Padding:   pad,
+				View:      &TensorViewType{Shape: []int64{8, 16}, Strides: []int64{16, 1}, ElementType: Float4E2M1},
+			}
+			if err := checkPartitionView(pvPad); err != nil {
+				t.Errorf("f4E2M1FN partition_view with padding %s: %v", pad, err)
+			}
+		}
+		for _, badTile := range []*TileType{
+			NewTile(nil, Float4E2M1),
+			NewTile([]int64{3}, Float4E2M1),
+			NewTile([]int64{3, 5}, Float4E2M1),
+		} {
+			if err := checkASTType(badTile); err == nil {
+				t.Errorf("checkASTType(%v) succeeded, want error", badTile)
+			}
+		}
+		for _, goodTile := range []*TileType{
+			NewTile([]int64{2}, Float4E2M1),
+			NewTile([]int64{3, 4}, Float4E2M1),
+		} {
+			if err := checkASTType(goodTile); err != nil {
+				t.Errorf("checkASTType(%v): %v", goodTile, err)
+			}
+		}
+	})
+
+	t.Run("f4 pointer memory ops remain refused", func(t *testing.T) {
+		if err := checkMemoryPointer(NewTile([]int64{2}, NewPointer(Float4E2M1))); err == nil {
+			t.Errorf("vector ptr<f4E2M1FN> accepted by checkMemoryPointer")
+		}
+		ptr := NewTile(nil, NewPointer(Float4E2M1))
+		idx := NewTile(nil, Int32)
+		if err := checkOffset("offset", ptr, []Type{ptr, idx}, nil); err == nil {
+			t.Errorf("offset on ptr<f4E2M1FN> accepted")
+		}
+		loadRes := NewFunction(nil, []Type{NewTile([]int64{2}, Float4E2M1), Token})
+		if err := checkMemoryOperands("load_ptr_tko", loadRes, []Type{ptr, Token}, nil); err == nil {
+			t.Errorf("load_ptr_tko on ptr<f4E2M1FN> accepted")
+		}
+		if err := checkMemoryOperands("store_ptr_tko", Token, []Type{ptr, NewTile([]int64{2}, Float4E2M1), Token}, nil); err == nil {
+			t.Errorf("store_ptr_tko on ptr<f4E2M1FN> accepted")
+		}
+
+		// Pin the full EncodeBytecode path, including offset(scalar ptr<f4E2M1FN>, scalar i64)
+		// where checkASTType and checkMemoryPointer both permit the parameter types.
+		weak := "{memory_ordering_semantics = weak}"
+		ptrVec := NewTile([]int64{2}, NewPointer(Float4E2M1))
+		idx64 := NewTile(nil, Int64)
+		f4Vec := NewTile([]int64{2}, Float4E2M1)
+		f4Scalar := NewTile(nil, Float4E2M1)
+		loadScalarRes := NewFunction(nil, []Type{f4Scalar, Token})
+		refusedMods := []struct {
+			name string
+			mod  *Module
+			want string
+		}{
+			{
+				name: "offset scalar ptr<f4E2M1FN> with i64",
+				mod: &Module{Name: "m", Functions: []*Function{{
+					Name:    "k",
+					Returns: []string{ptr.String()},
+					Params:  []*Param{{Name: "%p", TypeVal: ptr, Type: ptr.String()}, {Name: "%idx", TypeVal: idx64, Type: idx64.String()}},
+					Operations: []*Operation{
+						{OpCode: "cuda_tile.offset", Results: []string{"%r"}, Operands: []string{"%p", "%idx"}, TypeVal: ptr, Type: ptr.String()},
+						{OpCode: "cuda_tile.return", Operands: []string{"%r"}},
+					},
+				}}},
+				want: "memory pointer pointee",
+			},
+			{
+				name: "load_ptr_tko scalar ptr<f4E2M1FN> scalar result",
+				mod: &Module{Name: "m", Functions: []*Function{{
+					Name:   "k",
+					Entry:  true,
+					Params: []*Param{{Name: "%p", TypeVal: ptr, Type: ptr.String()}},
+					Operations: []*Operation{
+						{OpCode: "cuda_tile.make_token", Results: []string{"%tok"}, TypeVal: Token, Type: Token.String()},
+						{OpCode: "cuda_tile.load_ptr_tko", Results: []string{"%x", "%t1"}, Operands: []string{"%p", "%tok"}, Attributes: weak, TypeVal: loadScalarRes, Type: loadScalarRes.String()},
+						{OpCode: "cuda_tile.return"},
+					},
+				}}},
+				want: "even number of elements",
+			},
+			{
+				name: "load_ptr_tko scalar ptr<f4E2M1FN> vec result",
+				mod: &Module{Name: "m", Functions: []*Function{{
+					Name:   "k",
+					Entry:  true,
+					Params: []*Param{{Name: "%p", TypeVal: ptr, Type: ptr.String()}},
+					Operations: []*Operation{
+						{OpCode: "cuda_tile.make_token", Results: []string{"%tok"}, TypeVal: Token, Type: Token.String()},
+						{OpCode: "cuda_tile.load_ptr_tko", Results: []string{"%x", "%t1"}, Operands: []string{"%p", "%tok"}, Attributes: weak, TypeVal: loadRes, Type: loadRes.String()},
+						{OpCode: "cuda_tile.return"},
+					},
+				}}},
+				want: "load results must be",
+			},
+			{
+				name: "load_ptr_tko vector ptr<f4E2M1FN>",
+				mod: &Module{Name: "m", Functions: []*Function{{
+					Name:   "k",
+					Entry:  true,
+					Params: []*Param{{Name: "%p", TypeVal: ptrVec, Type: ptrVec.String()}},
+					Operations: []*Operation{
+						{OpCode: "cuda_tile.make_token", Results: []string{"%tok"}, TypeVal: Token, Type: Token.String()},
+						{OpCode: "cuda_tile.load_ptr_tko", Results: []string{"%x", "%t1"}, Operands: []string{"%p", "%tok"}, Attributes: weak, TypeVal: loadRes, Type: loadRes.String()},
+						{OpCode: "cuda_tile.return"},
+					},
+				}}},
+				want: "scalar f4E2M1FN",
+			},
+			{
+				name: "store_ptr_tko scalar ptr<f4E2M1FN>",
+				mod: &Module{Name: "m", Functions: []*Function{{
+					Name:   "k",
+					Entry:  true,
+					Params: []*Param{{Name: "%p", TypeVal: ptr, Type: ptr.String()}, {Name: "%v", TypeVal: f4Vec, Type: f4Vec.String()}},
+					Operations: []*Operation{
+						{OpCode: "cuda_tile.make_token", Results: []string{"%tok"}, TypeVal: Token, Type: Token.String()},
+						{OpCode: "cuda_tile.store_ptr_tko", Results: []string{"%t1"}, Operands: []string{"%p", "%v", "%tok"}, Attributes: weak, TypeVal: Token, Type: Token.String()},
+						{OpCode: "cuda_tile.return"},
+					},
+				}}},
+				want: "store value shape/type mismatch",
+			},
+			{
+				name: "store_ptr_tko vector ptr<f4E2M1FN>",
+				mod: &Module{Name: "m", Functions: []*Function{{
+					Name:   "k",
+					Entry:  true,
+					Params: []*Param{{Name: "%p", TypeVal: ptrVec, Type: ptrVec.String()}, {Name: "%v", TypeVal: f4Vec, Type: f4Vec.String()}},
+					Operations: []*Operation{
+						{OpCode: "cuda_tile.make_token", Results: []string{"%tok"}, TypeVal: Token, Type: Token.String()},
+						{OpCode: "cuda_tile.store_ptr_tko", Results: []string{"%t1"}, Operands: []string{"%p", "%v", "%tok"}, Attributes: weak, TypeVal: Token, Type: Token.String()},
+						{OpCode: "cuda_tile.return"},
+					},
+				}}},
+				want: "scalar f4E2M1FN",
+			},
+		}
+		for _, tc := range refusedMods {
+			data, err := tc.mod.EncodeBytecode()
+			if data != nil || !errors.Is(err, ErrUnsupportedASTEncoding) {
+				t.Errorf("%s: EncodeBytecode = (%x, %v); want ErrUnsupportedASTEncoding", tc.name, data, err)
+			}
+			if tc.want != "" && err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: err %q does not mention %q", tc.name, err, tc.want)
+			}
+		}
+	})
+}
+
+func TestASTBytecodeInt8NotCapturedByF4(t *testing.T) {
+	if err := checkASTType(NewTile([]int64{3}, Int8)); err != nil {
+		t.Fatalf("checkASTType(tile<3xi8>) failed: %v", err)
+	}
+
+	assertRoundTrip := func(name string, m *Module) {
+		t.Helper()
+		data, err := m.EncodeBytecode()
+		if err != nil {
+			t.Fatalf("%s: EncodeBytecode: %v", name, err)
+		}
+		bm, err := DecodeBytecodeBytes(data)
+		if err != nil || bm.Functions[0].BodyDecodeError != nil {
+			t.Fatalf("%s: DecodeBytecodeBytes: err=%v body=%v", name, err, bm.Functions[0].BodyDecodeError)
+		}
+	}
+
+	i32 := NewTile(nil, Int32)
+	views := []struct {
+		name  string
+		shape []int64
+		str   []int64
+		tile  []int64
+	}{
+		{"odd unit-stride extent [16,3]", []int64{16, 3}, []int64{16, 1}, []int64{4, 1}},
+		{"odd non-unit stride [4,16] s=[1,3]", []int64{4, 16}, []int64{1, 3}, []int64{2, 4}},
+		{"even non-unit stride [4,16] s=[16,2]", []int64{4, 16}, []int64{16, 2}, []int64{2, 4}},
+		{"odd tile [1,1]", []int64{8, 16}, []int64{16, 1}, []int64{1, 1}},
+	}
+	for _, v := range views {
+		tv := &TensorViewType{Shape: v.shape, Strides: v.str, ElementType: Int8}
+		pv := &PartitionViewType{TileShape: v.tile, View: tv}
+		assertRoundTrip("partition/"+v.name, accessCopy("make_partition_view", tv, pv, []Type{i32, i32}))
+
+		sv := &StridedViewType{TileShape: v.tile, TraversalStrides: []int64{1, 1}, View: tv}
+		assertRoundTrip("strided/"+v.name, accessCopy("make_strided_view", tv, sv, []Type{i32, i32}))
+
+		gv := &GatherScatterViewType{TileShape: v.tile, View: tv, SparseDim: 0}
+		assertRoundTrip("gather/"+v.name, accessCopy("make_gather_scatter_view", tv, gv, []Type{NewTile([]int64{v.tile[0]}, Int32), i32}))
+	}
+
+	// select on tile<4xi8>
+	cond := NewTile([]int64{4}, Int1)
+	i8x4 := NewTile([]int64{4}, Int8)
+	assertRoundTrip("select/tile<4xi8>", &Module{Name: "m", Functions: []*Function{{
+		Name:    "k",
+		Returns: []string{i8x4.String()},
+		Params: []*Param{
+			{Name: "%c", TypeVal: cond, Type: cond.String()},
+			{Name: "%a", TypeVal: i8x4, Type: i8x4.String()},
+			{Name: "%b", TypeVal: i8x4, Type: i8x4.String()},
+		},
+		Operations: []*Operation{
+			{OpCode: "cuda_tile.select", Results: []string{"%r"}, Operands: []string{"%c", "%a", "%b"}, TypeVal: i8x4, Type: i8x4.String()},
+			{OpCode: "cuda_tile.return", Operands: []string{"%r"}},
+		},
+	}}})
+
+	// offset / load_ptr_tko / store_ptr_tko on ptr<i8>
+	weak := "{memory_ordering_semantics = weak}"
+	ptrScalar := NewTile(nil, NewPointer(Int8))
+	idxScalar := NewTile(nil, Int64)
+	i8Scalar := NewTile(nil, Int8)
+	assertRoundTrip("ptr/scalar_i8", &Module{Name: "m", Functions: []*Function{{
+		Name:  "k",
+		Entry: true,
+		Params: []*Param{
+			{Name: "%p", TypeVal: ptrScalar, Type: ptrScalar.String()},
+			{Name: "%i", TypeVal: idxScalar, Type: idxScalar.String()},
+		},
+		Operations: []*Operation{
+			{OpCode: "cuda_tile.make_token", Results: []string{"%tok"}, TypeVal: Token, Type: Token.String()},
+			{OpCode: "cuda_tile.offset", Results: []string{"%q"}, Operands: []string{"%p", "%i"}, TypeVal: ptrScalar, Type: ptrScalar.String()},
+			{OpCode: "cuda_tile.load_ptr_tko", Results: []string{"%x", "%t1"}, Operands: []string{"%q", "%tok"}, Attributes: weak, TypeVal: NewFunction(nil, []Type{i8Scalar, Token}), Type: NewFunction(nil, []Type{i8Scalar, Token}).String()},
+			{OpCode: "cuda_tile.store_ptr_tko", Results: []string{"%t2"}, Operands: []string{"%q", "%x", "%t1"}, Attributes: weak, TypeVal: Token, Type: Token.String()},
+			{OpCode: "cuda_tile.return"},
+		},
+	}}})
+
+	ptrVec := NewTile([]int64{4}, NewPointer(Int8))
+	idxVec := NewTile([]int64{4}, Int64)
+	assertRoundTrip("ptr/vec4_i8", &Module{Name: "m", Functions: []*Function{{
+		Name:  "k",
+		Entry: true,
+		Params: []*Param{
+			{Name: "%p", TypeVal: ptrVec, Type: ptrVec.String()},
+			{Name: "%i", TypeVal: idxVec, Type: idxVec.String()},
+		},
+		Operations: []*Operation{
+			{OpCode: "cuda_tile.make_token", Results: []string{"%tok"}, TypeVal: Token, Type: Token.String()},
+			{OpCode: "cuda_tile.offset", Results: []string{"%q"}, Operands: []string{"%p", "%i"}, TypeVal: ptrVec, Type: ptrVec.String()},
+			{OpCode: "cuda_tile.load_ptr_tko", Results: []string{"%x", "%t1"}, Operands: []string{"%q", "%tok"}, Attributes: weak, TypeVal: NewFunction(nil, []Type{i8x4, Token}), Type: NewFunction(nil, []Type{i8x4, Token}).String()},
+			{OpCode: "cuda_tile.store_ptr_tko", Results: []string{"%t2"}, Operands: []string{"%q", "%x", "%t1"}, Attributes: weak, TypeVal: Token, Type: Token.String()},
+			{OpCode: "cuda_tile.return"},
+		},
+	}}})
 }
