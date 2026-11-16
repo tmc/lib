@@ -426,6 +426,27 @@ var (
 	nvl72DoctorCombine = fabric_nvl72.NVLinkMoECombine{Name: "doctor_moe_combine", Cols: 8192, TopK: 8, Ranks: 72, DType: cuda.BF16}
 )
 
+// nvl72RackEP is a GB300 rack EP megakernel with the C2C model off, so it
+// needs no uncited figure; its TotalCTAs is cudadevicetable's GB300 SM
+// count. Nothing outside nvl72's tests calls CompileRackEPMegakernel.
+var nvl72RackEP = fabric_nvl72.RackEPMegakernelConfig{
+	Name:          "gb300_rack_ep",
+	Generation:    fabric_nvl72.GenGB300,
+	NumRacks:      2,
+	TokensPerRank: 64,
+	HiddenSize:    4096,
+	TopK:          8,
+	TotalExperts:  144,
+}
+
+func nvl72RackEPPlan() *fabric_nvl72.RackEPMegakernelPlan {
+	p, err := fabric_nvl72.CompileRackEPMegakernel(nvl72RackEP)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
+
 // nvl72PD is the KV page transfer egraph/model's disaggregated engine
 // builds (nvidia/x/egraph/model/pd_engine.go) as egraph/cmd/egserve
 // configures it: MLA cache (512 latent + 64 RoPE, page 16 tokens:
@@ -488,6 +509,7 @@ func nvl72Units() []unit {
 	_, routerBlock := nvl72Router.Grid()
 	_, bwdBlock := nvl72SwitchBwd.Grid()
 	_, mmBlock := nvl72MultimemRMSNorm.Grid(1)
+	rackEP := nvl72RackEPPlan()
 	return []unit{
 		{
 			name:   "nvl72/allreduce_rmsnorm_72",
@@ -523,6 +545,15 @@ func nvl72Units() []unit {
 			source: nvl72MultimemRMSNorm.Source,
 			kernels: []kernel{
 				{entry: "_Z21dist_multimem_rmsnormiPKtS0_S0_Pf", block: mmBlock[0], launcher: "nvidia/x/fabric/nvl72/dist_egraph_test.go TestMultimemRMSNormKernelNative"},
+			},
+		},
+		{
+			name:   "nvl72/rack_ep_megakernel",
+			archs:  []string{sm103a}, // GenGB300: plan.TargetArch
+			flags:  std17,
+			source: text(rackEP.Source),
+			kernels: []kernel{
+				{entry: "_Z13gb300_rack_epiiiPKfPKiS0_S2_PfS3_S3_S3_S3_P19gb300_rack_ep_state", block: rackEP.ThreadsPerCTA, launcher: "none: nvidia/x/nvl72/ep_megakernel.go CompileRackEPMegakernel emits it, nothing launches it"},
 			},
 		},
 		{
@@ -600,6 +631,7 @@ var nvl72Sites = map[string]site{
 	"nvidia/x/fabric/nvl72/collective.go":       {n: 2, units: []string{"nvl72/allreduce_rmsnorm_72", "nvl72/moe_combine_72"}},
 	"nvidia/x/fabric/nvl72/context_parallel.go": {n: 1, units: []string{"nvl72/context_parallel_ring"}},
 	"nvidia/x/fabric/nvl72/dist_egraph.go":      {n: 1, units: []string{"nvl72/multimem_rmsnorm"}},
+	"nvidia/x/fabric/nvl72/ep_megakernel.go":    {n: 1, units: []string{"nvl72/rack_ep_megakernel"}},
 	"nvidia/x/fabric/nvl72/gin_wide_ep.go":      {n: 1, units: []string{"nvl72/gin_wide_ep"}},
 	"nvidia/x/fabric/nvl72/moe_router.go":       {n: 1, units: []string{"nvl72/moe_router"}},
 	"nvidia/x/fabric/nvl72/multirack_ibgda.go":  {n: 1, units: []string{"nvl72/multirack_ibgda"}},

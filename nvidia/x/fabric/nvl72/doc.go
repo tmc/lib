@@ -35,6 +35,10 @@
 //     800 Gb/s per GPU and the Vera Rubin NVL72 1.8 Tb/s; no source gives
 //     GB200's scale-out bandwidth, so GB200 is refused above one rack.
 //
+//   - [CompileRackEPMegakernel] joins the pod estimate, the Wide-EP stages,
+//     the C2C cold-expert model and TBO CTA partitioning into one
+//     persistent megakernel, with one CTA per SM from cudadevicetable.
+//
 //   - [RubinAllReduceResidualRMSNorm] emits an sm_107f
 //     multimem.ld_reduce all-reduce fused with residual RMSNorm.
 //

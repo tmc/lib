@@ -5,6 +5,26 @@ import (
 	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
 )
 
+func ExampleCompileRackEPMegakernel() {
+	plan, err := nvl72.CompileRackEPMegakernel(nvl72.RackEPMegakernelConfig{
+		Name:          "vr_rack_ep",
+		Generation:    nvl72.GenVeraRubinNVL72,
+		NumRacks:      2,
+		TokensPerRank: 64,
+		HiddenSize:    4096,
+		TopK:          8,
+		TotalExperts:  288,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("arch=%s gpus=%d ctas=%d (%d+%d+%d) speedup>1=%v\n",
+		plan.TargetArch, plan.TotalGPUs, plan.TotalCTAs,
+		plan.ComputeCTAs, plan.DispatchCTAs, plan.CombineCTAs, plan.TBOSpeedup > 1.0)
+	// Output: arch=sm_107f gpus=144 ctas=224 (141+41+42) speedup>1=true
+}
+
 func ExamplePlanMultiRackHierarchicalCollective() {
 	spec := nvl72.MultiRackClusterSpec{
 		NumRacks:             8,
