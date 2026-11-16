@@ -230,29 +230,40 @@ func TestDaemonDecisionMedianOnly(t *testing.T) {
 }
 
 // TestTwinKernelrankFacts checks that a twin's capacities carry the basis the
-// twin has for them and are never called measured.
+// twin has for them, are never called measured, and that a value the device
+// table does not know is absent rather than zero.
 func TestTwinKernelrankFacts(t *testing.T) {
+	check := func(t *testing.T, target, name string, f kernelrank.Fact, ok bool, v float64, basis kernelrank.Basis) {
+		t.Helper()
+		switch {
+		case v == 0 && ok:
+			t.Errorf("%s %s: %+v; want absent, the table does not know it", target, name, f)
+		case v != 0 && (!ok || f.Basis != basis || f.Value != v):
+			t.Errorf("%s %s: %+v; want %v, %s", target, name, f, v, basis)
+		}
+	}
 	for _, tt := range []struct {
 		target string
 		l2     kernelrank.Basis
 	}{
 		{"sm_121a", kernelrank.Probed},     // the table holds a probe of the GB10
-		{"sm_107a", kernelrank.Unverified}, // hand-entered
+		{"sm_100a", kernelrank.Unverified}, // datasheet values only
+		{"sm_107a", kernelrank.Unverified}, // nothing known
 	} {
 		twin, err := autotune.TwinForTarget(tt.target)
 		if err != nil {
 			t.Fatal(err)
 		}
 		facts := twin.DeviceFacts()
-		if f := facts[kernelrank.FactL2Bytes]; f.Basis != tt.l2 || f.Value != float64(twin.L2CacheBytes) || !strings.Contains(f.Note, "not measured") {
-			t.Errorf("%s L2: %+v; want %d bytes, %s", tt.target, f, twin.L2CacheBytes, tt.l2)
+		f, ok := facts[kernelrank.FactL2Bytes]
+		check(t, tt.target, "L2", f, ok, float64(twin.L2CacheBytes), tt.l2)
+		if ok && !strings.Contains(f.Note, "not measured") {
+			t.Errorf("%s L2 note %q does not say it is not measured", tt.target, f.Note)
 		}
-		if f := facts[kernelrank.FactSMCount]; f.Basis != kernelrank.Unverified || f.Value != float64(twin.SMCount) {
-			t.Errorf("%s SM count: %+v; want %d, unverified", tt.target, f, twin.SMCount)
-		}
-		if f := facts[kernelrank.FactMemoryBytes]; f.Basis != kernelrank.Unverified || f.Value != float64(twin.HBMBytes) {
-			t.Errorf("%s memory: %+v; want %d, unverified", tt.target, f, twin.HBMBytes)
-		}
+		f, ok = facts[kernelrank.FactSMCount]
+		check(t, tt.target, "SM count", f, ok, float64(twin.SMCount), kernelrank.Unverified)
+		f, ok = facts[kernelrank.FactMemoryBytes]
+		check(t, tt.target, "memory", f, ok, float64(twin.HBMBytes), kernelrank.Unverified)
 		for name, f := range facts {
 			if f.Basis == kernelrank.Measured {
 				t.Errorf("%s %s is called measured", tt.target, name)

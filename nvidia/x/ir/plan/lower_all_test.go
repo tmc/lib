@@ -400,14 +400,13 @@ func ExampleCompileProductionModel() {
 	}
 	fmt.Println(
 		plan.Target,
-		plan.Twin.PTXISAVersion,
 		plan.SubByteIdiom.Name,
 		plan.MegakernelPlan.TMEMColumns,
 		len(plan.TMEMTraces) >= 2,
 		len(plan.Fatbin.Units) >= 6,
 	)
 	// Output:
-	// sm_107f 9.4 native_cvt_f16x2_e2m1x2 576 true true
+	// sm_107f native_cvt_f16x2_e2m1x2 576 true true
 }
 
 // Telemetry describes hardware behavior, not a contract allowing weight pruning.

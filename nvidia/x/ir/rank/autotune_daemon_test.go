@@ -315,9 +315,9 @@ func TestTwinFingerprint(t *testing.T) {
 	if a.Fingerprint() != b.Fingerprint() {
 		t.Fatalf("fingerprint not stable")
 	}
-	b.RackRanks = 1
+	b.SMCount++
 	if a.Fingerprint() == b.Fingerprint() {
-		t.Fatalf("fingerprint ignores RackRanks")
+		t.Fatalf("fingerprint ignores SMCount")
 	}
 }
 

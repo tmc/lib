@@ -14,12 +14,9 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 		tmemCols       int
 		maxCluster     int
 		tcgen05        bool
-		scaleVec4X     bool
 		lutB           bool
 		syncRestrictA  bool
 		hwCvtE2M1ToF16 bool
-		fabricAsync    bool
-		ptxISA         string
 	}{
 		{
 			target:         "sm_90a",
@@ -28,12 +25,9 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			tmemCols:       0,
 			maxCluster:     16,
 			tcgen05:        false,
-			scaleVec4X:     false,
 			lutB:           false,
 			syncRestrictA:  false,
 			hwCvtE2M1ToF16: false,
-			fabricAsync:    false,
-			ptxISA:         "8.5",
 		},
 		{
 			target:         "sm_100a",
@@ -42,12 +36,9 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			tmemCols:       512,
 			maxCluster:     16,
 			tcgen05:        true,
-			scaleVec4X:     false,
 			lutB:           false,
 			syncRestrictA:  false,
 			hwCvtE2M1ToF16: true,
-			fabricAsync:    false,
-			ptxISA:         "8.5",
 		},
 		{
 			target:         "sm_103a",
@@ -56,40 +47,31 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			tmemCols:       512,
 			maxCluster:     16,
 			tcgen05:        true,
-			scaleVec4X:     true,
 			lutB:           false,
 			syncRestrictA:  false,
 			hwCvtE2M1ToF16: true,
-			fabricAsync:    false,
-			ptxISA:         "9.0",
 		},
 		{
 			target:         "sm_107a",
 			major:          10,
 			minor:          7,
 			tmemCols:       512,
-			maxCluster:     32,
+			maxCluster:     0, // cudadevicetable does not know Rubin's non-portable limit
 			tcgen05:        true,
-			scaleVec4X:     true,
 			lutB:           true,
 			syncRestrictA:  true,
 			hwCvtE2M1ToF16: true,
-			fabricAsync:    true,
-			ptxISA:         "9.4",
 		},
 		{
 			target:         "sm_107f",
 			major:          10,
 			minor:          7,
 			tmemCols:       512,
-			maxCluster:     32,
+			maxCluster:     0, // cudadevicetable does not know Rubin's non-portable limit
 			tcgen05:        true,
-			scaleVec4X:     true,
 			lutB:           true,
 			syncRestrictA:  true,
 			hwCvtE2M1ToF16: true,
-			fabricAsync:    true,
-			ptxISA:         "9.4",
 		},
 		{
 			target:         "sm_120a",
@@ -98,12 +80,9 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			tmemCols:       0,
 			maxCluster:     8,
 			tcgen05:        false,
-			scaleVec4X:     false,
 			lutB:           false,
 			syncRestrictA:  false,
 			hwCvtE2M1ToF16: true,
-			fabricAsync:    false,
-			ptxISA:         "8.5",
 		},
 		{
 			target:         "sm_121a",
@@ -112,12 +91,9 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			tmemCols:       0,
 			maxCluster:     8,
 			tcgen05:        false,
-			scaleVec4X:     false,
 			lutB:           false,
 			syncRestrictA:  false,
 			hwCvtE2M1ToF16: false,
-			fabricAsync:    false,
-			ptxISA:         "9.0",
 		},
 	}
 
@@ -142,9 +118,6 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			if twin.SupportsTCGen05 != tc.tcgen05 {
 				t.Errorf("SupportsTCGen05 = %v, want %v", twin.SupportsTCGen05, tc.tcgen05)
 			}
-			if twin.SupportsScaleVec4X != tc.scaleVec4X {
-				t.Errorf("SupportsScaleVec4X = %v, want %v", twin.SupportsScaleVec4X, tc.scaleVec4X)
-			}
 			if twin.SupportsLUTDecompressB != tc.lutB {
 				t.Errorf("SupportsLUTDecompressB = %v, want %v", twin.SupportsLUTDecompressB, tc.lutB)
 			}
@@ -154,12 +127,6 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 			if twin.SupportsHardwareCvtE2M1ToF16 != tc.hwCvtE2M1ToF16 {
 				t.Errorf("SupportsHardwareCvtE2M1ToF16 = %v, want %v", twin.SupportsHardwareCvtE2M1ToF16, tc.hwCvtE2M1ToF16)
 			}
-			if twin.SupportsFabricAsyncTensor != tc.fabricAsync {
-				t.Errorf("SupportsFabricAsyncTensor = %v, want %v", twin.SupportsFabricAsyncTensor, tc.fabricAsync)
-			}
-			if twin.PTXISAVersion != tc.ptxISA {
-				t.Errorf("PTXISAVersion = %q, want %q", twin.PTXISAVersion, tc.ptxISA)
-			}
 		})
 	}
 
@@ -168,8 +135,8 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AutoDiscoverTarget(10, 7, true, true): %v", err)
 	}
-	if rubinFabric.Target != "sm_107f" || rubinFabric.TMEMColumns != 576 || rubinFabric.RackRanks != 144 {
-		t.Errorf("rubinFabric = %+v, want Target=sm_107f TMEMColumns=576 RackRanks=144", rubinFabric)
+	if rubinFabric.Target != "sm_107f" || rubinFabric.TMEMColumns != 576 {
+		t.Errorf("rubinFabric = %+v, want Target=sm_107f TMEMColumns=576", rubinFabric)
 	}
 
 	spark, err := autotune.AutoDiscoverTarget(12, 1, false, false)
@@ -188,9 +155,10 @@ func TestTwinForTargetAndAutoDiscover(t *testing.T) {
 	}
 }
 
-// TestTwinDeviceFacts pins the per-device numbers of each twin.
+// TestTwinDeviceFacts pins the per-device numbers of each twin, all from
+// cudadevicetable; a zero is a value the table does not know (no Rubin
+// figure, and only GB10's L2 is probed).
 func TestTwinDeviceFacts(t *testing.T) {
-	const mib, gib = 1 << 20, 1 << 30
 	tests := []struct {
 		target     string
 		sms        int
@@ -198,16 +166,14 @@ func TestTwinDeviceFacts(t *testing.T) {
 		hbm        int64
 		hbmGBps    float64
 		nvlinkGBps float64
-		c2cGBps    float64
-		ranks      int
 	}{
-		{"sm_90a", 132, 50 * mib, 141 * gib, 4800, 900, 900, 8},
-		{"sm_100a", 148, 126 * mib, 192 * gib, 8000, 1800, 900, 72},
-		{"sm_103a", 160, 126 * mib, 288 * gib, 8000, 1800, 900, 72},
-		{"sm_107a", 224, 256 * mib, 288 * gib, 22000, 3600, 1800, 72},
-		{"sm_107f", 224, 256 * mib, 288 * gib, 22000, 3600, 1800, 144},
-		{"sm_120a", 170, 96 * mib, 32 * gib, 1792, 0, 0, 1},
-		{"sm_121a", 48, 24 * mib, 128 * gib, 273, 0, 600, 1},
+		{"sm_90a", 132, 0, 0, 4800, 900},
+		{"sm_100a", 148, 0, 0, 8000, 1800},
+		{"sm_103a", 160, 0, 0, 8000, 1800},
+		{"sm_107a", 0, 0, 0, 0, 0},
+		{"sm_107f", 0, 0, 0, 0, 0},
+		{"sm_120a", 170, 0, 0, 1792, 0},
+		{"sm_121a", 48, 24 << 20, 0, 273, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.target, func(t *testing.T) {
@@ -215,11 +181,11 @@ func TestTwinDeviceFacts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := []any{tw.SMCount, tw.L2CacheBytes, tw.HBMBytes, tw.HBMBandwidthGBps, tw.NVLinkBandwidthGBps, tw.C2CBandwidthGBps, tw.RackRanks}
-			want := []any{tt.sms, tt.l2, tt.hbm, tt.hbmGBps, tt.nvlinkGBps, tt.c2cGBps, tt.ranks}
+			got := []any{tw.SMCount, tw.L2CacheBytes, tw.HBMBytes, tw.HBMBandwidthGBps, tw.NVLinkBandwidthGBps}
+			want := []any{tt.sms, tt.l2, tt.hbm, tt.hbmGBps, tt.nvlinkGBps}
 			for i := range got {
 				if got[i] != want[i] {
-					t.Errorf("SMs, L2, HBM, HBM GB/s, NVLink GB/s, C2C GB/s, ranks = %v, want %v", got, want)
+					t.Errorf("SMs, L2, HBM, HBM GB/s, NVLink GB/s = %v, want %v", got, want)
 					break
 				}
 			}

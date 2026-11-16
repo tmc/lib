@@ -7,8 +7,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
-// HardwareTwin models discovered or calibrated GPU device, toolchain, and
-// NVLink/C2C rack fabric attributes used by the e-graph autotuner.
+// HardwareTwin models GPU device attributes used by the e-graph autotuner.
+// Every number comes from [cudadevicetable]; a zero is a value the table
+// does not know, and a consumer that needs it declines. The feature flags
+// are the targets the PTX ISA lists for each qualifier (see handTwin).
 type HardwareTwin struct {
 	Target                       string  `json:"target"`
 	ComputeMajor                 int     `json:"compute_major"`
@@ -20,31 +22,24 @@ type HardwareTwin struct {
 	TMEMColumns                  int     `json:"tmem_columns"`
 	MaxClusterCTAs               int     `json:"max_cluster_ctas"`
 	SupportsTCGen05              bool    `json:"supports_tcgen05"`
-	SupportsScaleVec4X           bool    `json:"supports_scale_vec_4x"`
 	SupportsLUTDecompressB       bool    `json:"supports_lut_decompress_b"`
 	SupportsSyncRestrictReadA    bool    `json:"supports_sync_restrict_read_a"`
 	SupportsHardwareCvtE2M1ToF16 bool    `json:"supports_hardware_cvt_e2m1_to_f16"`
-	SupportsFabricAsyncTensor    bool    `json:"supports_fabric_async_tensor"`
-	PTXISAVersion                string  `json:"ptx_isa_version"`
 	NVLinkBandwidthGBps          float64 `json:"nvlink_bandwidth_gbps"`
-	C2CBandwidthGBps             float64 `json:"c2c_bandwidth_gbps"`
-	RackRanks                    int     `json:"rack_ranks"`
 }
 
-const (
-	mib = 1024 * 1024
-	gib = 1024 * 1024 * 1024
-)
-
 // twinProducts names the product whose [cudadevicetable.Profile] supplies a
-// target's SM count, memory and NVLink bandwidth, Tensor Memory, cluster
-// limit and tcgen05 support. Where the table holds a probe of the product,
-// the probed values, including its L2 size, replace the datasheet ones.
-// sm_107a and sm_107f have no profile and are entirely hand-entered.
+// target's SM count, memory size and bandwidth, NVLink bandwidth, Tensor
+// Memory, cluster limit and tcgen05 support. Where the table holds a probe
+// of the product, the probed values, including its L2 size, replace the
+// datasheet ones. The Rubin profile is sm_107a's; sm_107f, its family
+// target, uses it too.
 var twinProducts = map[string]string{
 	"sm_90a":  "H200",
 	"sm_100a": "B200",
 	"sm_103a": "GB300",
+	"sm_107a": "Rubin",
+	"sm_107f": "Rubin",
 	"sm_120a": "RTX 5090",
 	"sm_121a": "GB10",
 }
@@ -53,8 +48,19 @@ var twinProducts = map[string]string{
 // bits.
 const tmemColumnBytes = 128 * 4
 
-// TwinForTarget returns the calibrated [HardwareTwin] for one of the supported
-// target architecture identifiers: "sm_90a", "sm_100a", "sm_103a", "sm_107a",
+// TMEM column limits of tcgen05.alloc, from PTX ISA 9.5 §9.7.18.7.1: "If
+// .exclusive is not specified, the operand nCols must be a power of 2, in
+// the range [32, 512]. If .exclusive is specified, nCols must be a
+// multiple of 32, in the range [32, 512] on target sm_100f, or the range
+// [32, 576] on target sm_107f." ptxas 13.4 accepts an .exclusive 576 for
+// sm_107a.
+const (
+	tmemAllocColumns          = 512
+	tmemExclusiveColumnsSM107 = 576
+)
+
+// TwinForTarget returns the [HardwareTwin] for one of the supported target
+// architecture identifiers: "sm_90a", "sm_100a", "sm_103a", "sm_107a",
 // "sm_107f", "sm_120a", or "sm_121a".
 func TwinForTarget(target string) (HardwareTwin, error) {
 	t := strings.ToLower(strings.TrimSpace(target))
@@ -75,11 +81,16 @@ func TwinForTarget(target string) (HardwareTwin, error) {
 		return HardwareTwin{}, fmt.Errorf("twin for target %s: %w", t, err)
 	}
 	twin.SMCount = int(p.SMs.Value)
+	twin.HBMBytes = p.MemoryBytes.Value
 	twin.HBMBandwidthGBps = float64(p.MemoryGBps.Value)
 	twin.NVLinkBandwidthGBps = float64(p.NVLinkGBps.Value)
-	twin.TMEMColumns = int(p.TMEMPerSM.Value / tmemColumnBytes)
 	twin.MaxClusterCTAs = int(p.ClusterSizeOptin.Value)
 	twin.SupportsTCGen05 = tcgen05
+	if p.TMEMPerSM.Known() {
+		twin.TMEMColumns = int(p.TMEMPerSM.Value / tmemColumnBytes)
+	} else if tcgen05 {
+		twin.TMEMColumns = tmemAllocColumns
+	}
 	if l2, ok := probedL2(t, product); ok {
 		twin.L2CacheBytes = l2
 	}
@@ -97,133 +108,32 @@ func probedL2(target, product string) (int64, bool) {
 	return l2, err == nil
 }
 
-// handTwin returns the hand-entered part of target's twin: the facts the
-// device table does not hold.
+// handTwin returns target's compute capability and the PTX features its
+// target admits, from PTX ISA 9.5: cvt.rn.f16x2.e2m1x2 (§9.7.9.21) is
+// supported on sm_100a, sm_110a, sm_120a and the sm_100f family, which
+// includes sm_103a and sm_107a; .decompress::lut::b (§9.7.18.10) and
+// .sync_restrict::shared::read::mma::a on sm_107f.
 func handTwin(t string) (HardwareTwin, bool) {
 	switch t {
 	case "sm_90a":
-		return HardwareTwin{
-			Target:                       "sm_90a",
-			ComputeMajor:                 9,
-			ComputeMinor:                 0,
-			L2CacheBytes:                 50 * mib,
-			HBMBytes:                     141 * gib,
-			SupportsScaleVec4X:           false,
-			SupportsLUTDecompressB:       false,
-			SupportsSyncRestrictReadA:    false,
-			SupportsHardwareCvtE2M1ToF16: false,
-			SupportsFabricAsyncTensor:    false,
-			PTXISAVersion:                "8.5",
-			C2CBandwidthGBps:             900.0,
-			RackRanks:                    8,
-		}, true
+		return HardwareTwin{Target: t, ComputeMajor: 9, ComputeMinor: 0}, true
 	case "sm_100a":
-		return HardwareTwin{
-			Target:                       "sm_100a",
-			ComputeMajor:                 10,
-			ComputeMinor:                 0,
-			L2CacheBytes:                 126 * mib,
-			HBMBytes:                     192 * gib,
-			SupportsScaleVec4X:           false,
-			SupportsLUTDecompressB:       false,
-			SupportsSyncRestrictReadA:    false,
-			SupportsHardwareCvtE2M1ToF16: true,
-			SupportsFabricAsyncTensor:    false,
-			PTXISAVersion:                "8.5",
-			C2CBandwidthGBps:             900.0,
-			RackRanks:                    72,
-		}, true
+		return HardwareTwin{Target: t, ComputeMajor: 10, ComputeMinor: 0, SupportsHardwareCvtE2M1ToF16: true}, true
 	case "sm_103a":
+		return HardwareTwin{Target: t, ComputeMajor: 10, ComputeMinor: 3, SupportsHardwareCvtE2M1ToF16: true}, true
+	case "sm_107a", "sm_107f":
 		return HardwareTwin{
-			Target:                       "sm_103a",
-			ComputeMajor:                 10,
-			ComputeMinor:                 3,
-			L2CacheBytes:                 126 * mib,
-			HBMBytes:                     288 * gib,
-			SupportsScaleVec4X:           true,
-			SupportsLUTDecompressB:       false,
-			SupportsSyncRestrictReadA:    false,
-			SupportsHardwareCvtE2M1ToF16: true,
-			SupportsFabricAsyncTensor:    false,
-			PTXISAVersion:                "9.0",
-			C2CBandwidthGBps:             900.0,
-			RackRanks:                    72,
-		}, true
-	case "sm_107a":
-		return HardwareTwin{
-			Target:                       "sm_107a",
+			Target:                       t,
 			ComputeMajor:                 10,
 			ComputeMinor:                 7,
-			SMCount:                      224,
-			L2CacheBytes:                 256 * mib,
-			HBMBytes:                     288 * gib,
-			HBMBandwidthGBps:             22000.0,
-			TMEMColumns:                  512,
-			MaxClusterCTAs:               32,
-			SupportsTCGen05:              true,
-			SupportsScaleVec4X:           true,
 			SupportsLUTDecompressB:       true,
 			SupportsSyncRestrictReadA:    true,
 			SupportsHardwareCvtE2M1ToF16: true,
-			SupportsFabricAsyncTensor:    true,
-			PTXISAVersion:                "9.4",
-			NVLinkBandwidthGBps:          3600.0,
-			C2CBandwidthGBps:             1800.0,
-			RackRanks:                    72,
-		}, true
-	case "sm_107f":
-		return HardwareTwin{
-			Target:                       "sm_107f",
-			ComputeMajor:                 10,
-			ComputeMinor:                 7,
-			SMCount:                      224,
-			L2CacheBytes:                 256 * mib,
-			HBMBytes:                     288 * gib,
-			HBMBandwidthGBps:             22000.0,
-			TMEMColumns:                  512,
-			MaxClusterCTAs:               32,
-			SupportsTCGen05:              true,
-			SupportsScaleVec4X:           true,
-			SupportsLUTDecompressB:       true,
-			SupportsSyncRestrictReadA:    true,
-			SupportsHardwareCvtE2M1ToF16: true,
-			SupportsFabricAsyncTensor:    true,
-			PTXISAVersion:                "9.4",
-			NVLinkBandwidthGBps:          3600.0,
-			C2CBandwidthGBps:             1800.0,
-			RackRanks:                    144,
 		}, true
 	case "sm_120a":
-		return HardwareTwin{
-			Target:                       "sm_120a",
-			ComputeMajor:                 12,
-			ComputeMinor:                 0,
-			L2CacheBytes:                 96 * mib,
-			HBMBytes:                     32 * gib,
-			SupportsScaleVec4X:           false,
-			SupportsLUTDecompressB:       false,
-			SupportsSyncRestrictReadA:    false,
-			SupportsHardwareCvtE2M1ToF16: true,
-			SupportsFabricAsyncTensor:    false,
-			PTXISAVersion:                "8.5",
-			C2CBandwidthGBps:             0.0,
-			RackRanks:                    1,
-		}, true
+		return HardwareTwin{Target: t, ComputeMajor: 12, ComputeMinor: 0, SupportsHardwareCvtE2M1ToF16: true}, true
 	case "sm_121a":
-		return HardwareTwin{
-			Target:                       "sm_121a",
-			ComputeMajor:                 12,
-			ComputeMinor:                 1,
-			HBMBytes:                     128 * gib,
-			SupportsScaleVec4X:           false,
-			SupportsLUTDecompressB:       false,
-			SupportsSyncRestrictReadA:    false,
-			SupportsHardwareCvtE2M1ToF16: false,
-			SupportsFabricAsyncTensor:    false,
-			PTXISAVersion:                "9.0",
-			C2CBandwidthGBps:             600.0,
-			RackRanks:                    1,
-		}, true
+		return HardwareTwin{Target: t, ComputeMajor: 12, ComputeMinor: 1}, true
 	default:
 		return HardwareTwin{}, false
 	}
@@ -260,10 +170,9 @@ func AutoDiscoverTarget(major, minor int, hasNVLinkFabric, hasExclusiveTMEM bool
 	}
 	if !hasNVLinkFabric {
 		twin.NVLinkBandwidthGBps = 0
-		twin.RackRanks = 1
 	}
-	if hasExclusiveTMEM && twin.SupportsTCGen05 {
-		twin.TMEMColumns = 576
+	if hasExclusiveTMEM && twin.SupportsTCGen05 && major == 10 && minor == 7 {
+		twin.TMEMColumns = tmemExclusiveColumnsSM107
 	}
 	return twin, nil
 }

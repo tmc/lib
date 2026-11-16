@@ -295,6 +295,7 @@ func CompileProductionModel(cfg ArchConfig, opts ProductionCompileOptions) (*Pro
 		metrics = *opts.Metrics
 	}
 	if hasTelemetry && twin.SupportsTCGen05 && (opts.Target == "sm_107a" || opts.Target == "sm_107f") {
+		// PTX ISA 9.5 tcgen05.alloc: .exclusive nCols in [32, 576] on sm_107f.
 		twin.TMEMColumns = 576
 	}
 	rec := autotune.DiagnoseBottleneck(twin, stalls, metrics)
