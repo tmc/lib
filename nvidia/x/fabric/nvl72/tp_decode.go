@@ -43,8 +43,8 @@ func (a AllReduceAlgo) String() string {
 type NVLinkFabric struct {
 	Name string
 
-	// LinkGBps is the per-GPU unidirectional NVLink bandwidth (900 for
-	// NVLink 5); HopUs the latency of one dependent NVLink step: a peer
+	// LinkGBps is the per-GPU NVLink bandwidth (NVL72NVLink5GBps for
+	// NVLink 5; the source gives no direction); HopUs the latency of one dependent NVLink step: a peer
 	// write or switch reduction plus the flag that tells the receiver.
 	LinkGBps float64
 	HopUs    float64
@@ -64,14 +64,14 @@ type NVLinkFabric struct {
 }
 
 // GB300NVLink5 returns the model of a GB300 NVL72 GPU: HBM3e at 8 TB/s,
-// NVLink 5 at 900 GB/s per direction through NVSwitch with NVLS. HopUs
+// NVLink 5 at 1.8 TB/s (direction unstated) through NVSwitch with NVLS. HopUs
 // (1 µs), KernelGapUs (1 µs), CollectiveUs (2 µs) and HBMEfficiency (0.8)
 // are assumptions, not datasheet values; nothing here was measured on
 // GB300.
 func GB300NVLink5() NVLinkFabric {
 	return NVLinkFabric{
 		Name:          "GB300 NVL72 (NVLink 5)",
-		LinkGBps:      NVL72NVLink5UniGBps,
+		LinkGBps:      NVL72NVLink5GBps,
 		HopUs:         1.0,
 		NVLS:          true,
 		HBMGBps:       NVL72HBM3eGBps,

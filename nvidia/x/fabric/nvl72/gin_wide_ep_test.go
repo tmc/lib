@@ -37,8 +37,8 @@ func TestGINPlanMultiRackEP(t *testing.T) {
 			if plan.Pod.TotalGPUs != tc.wantGPUs {
 				t.Fatalf("Pod.TotalGPUs = %d, want %d", plan.Pod.TotalGPUs, tc.wantGPUs)
 			}
-			if plan.Pod.Tier4RDMAUniGBps != tc.wantBW {
-				t.Fatalf("Pod.Tier4RDMAUniGBps = %v, want %v", plan.Pod.Tier4RDMAUniGBps, tc.wantBW)
+			if plan.Pod.Tier4RDMAGBps != tc.wantBW {
+				t.Fatalf("Pod.Tier4RDMAGBps = %v, want %v", plan.Pod.Tier4RDMAGBps, tc.wantBW)
 			}
 			if plan.DispatchWinBytes == 0 || plan.DispatchWinBytes%256 != 0 {
 				t.Fatalf("DispatchWinBytes = %d, want positive multiple of 256", plan.DispatchWinBytes)

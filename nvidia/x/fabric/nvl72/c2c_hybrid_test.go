@@ -18,14 +18,33 @@ import (
 	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
+// c2cModelPreset is C2CPreset(arch) with the figures no source states set
+// to model inputs: a 250 ns doorbell, CPU vector peaks of 7 TFLOPS (gb200,
+// gb300) and 10 (vr200), and for the figures C2CPreset leaves zero the
+// gb200 ones on gb300 and 4500 GPU TFLOPS on vr200. These are test inputs,
+// not hardware figures.
+func c2cModelPreset(t testing.TB, arch string) C2CHybridConfig {
+	t.Helper()
+	c, err := C2CPreset(arch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.DoorbellLatencyNs = 250
+	c.ArmTFLOPS = 7
+	switch arch {
+	case "gb300":
+		c.LPDDR5XBandwidthGB, c.C2CBandwidthGB = 512, NVL72GraceC2CGBps
+	case "vr200":
+		c.ArmTFLOPS, c.GPUTFLOPS = 10, 4500
+	}
+	return c
+}
+
 // TestDecideColdMoEPlacement is the crossover oracle: on VR200 a 36 MB FP8
 // expert hit by one decode token runs in place on the Vera cores and keeps
 // nearly all 36 MB off C2C, while a 64-token prefill batch goes to the GPU.
 func TestDecideColdMoEPlacement(t *testing.T) {
-	vr, err := C2CPreset("vr200")
-	if err != nil {
-		t.Fatal(err)
-	}
+	vr := c2cModelPreset(t, "vr200")
 	one, err := DecideColdMoEPlacement(vr, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -47,10 +66,7 @@ func TestDecideColdMoEPlacement(t *testing.T) {
 		one.ArmInPlaceTimeUs, one.GPUDMATimeUs, prefill.ArmInPlaceTimeUs, prefill.GPUDMATimeUs)
 
 	for _, arch := range []string{"gb200", "gb300", "vr200"} {
-		cfg, err := C2CPreset(arch)
-		if err != nil {
-			t.Fatal(err)
-		}
+		cfg := c2cModelPreset(t, arch)
 		k, err := ColdMoECrossover(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -68,13 +84,21 @@ func TestDecideColdMoEPlacement(t *testing.T) {
 	if _, err := C2CPreset("h100"); err == nil {
 		t.Fatal("C2CPreset(h100) succeeded")
 	}
+	// The bare preset lacks the figures no source states.
+	bare, err := C2CPreset("vr200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecideColdMoEPlacement(bare, 1); err == nil {
+		t.Fatal("DecideColdMoEPlacement(bare vr200 preset) succeeded; ArmTFLOPS and DoorbellLatencyNs are unset")
+	}
 	if _, err := DecideColdMoEPlacement(vr, 0); err == nil {
 		t.Fatal("DecideColdMoEPlacement(0 tokens) succeeded")
 	}
 }
 
 func TestPlanGrammarOverlap(t *testing.T) {
-	cfg, _ := C2CPreset("gb200")
+	cfg := c2cModelPreset(t, "gb200")
 	tests := []struct {
 		layers, task float64
 		stall        float64
@@ -540,6 +564,8 @@ func ExampleDecideColdMoEPlacement() {
 	if err != nil {
 		panic(err)
 	}
+	// No source states these; they are this example's model inputs.
+	cfg.DoorbellLatencyNs, cfg.ArmTFLOPS, cfg.GPUTFLOPS = 250, 10, 4500
 	for _, m := range []int{1, 64} {
 		d, err := DecideColdMoEPlacement(cfg, m)
 		if err != nil {

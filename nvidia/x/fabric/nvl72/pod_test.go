@@ -2,7 +2,6 @@ package nvl72
 
 import (
 	"fmt"
-	"math"
 	"testing"
 )
 
@@ -17,17 +16,17 @@ func TestLookupPodSpec(t *testing.T) {
 	}{
 		{
 			gen:        "GB200",
-			wantCapGB:  192,
-			wantNIC:    "ConnectX-7 400G",
-			wantRDMA:   50.0,
-			wantTFLOPS: 2250.0,
+			wantCapGB:  186,
+			wantNIC:    "ConnectX-7",
+			wantRDMA:   0, // no source gives GB200's scale-out bandwidth
+			wantTFLOPS: 2500.0,
 		},
 		{
 			gen:        "gb300",
-			wantCapGB:  288,
-			wantNIC:    "ConnectX-8 800G PCIe Gen6",
+			wantCapGB:  277,
+			wantNIC:    "ConnectX-8",
 			wantRDMA:   100.0,
-			wantTFLOPS: 3375.0,
+			wantTFLOPS: 2500.0,
 		},
 		{
 			gen:     "B100",
@@ -53,7 +52,7 @@ func TestLookupPodSpec(t *testing.T) {
 			if spec.HBM3eCapacityGB != tc.wantCapGB {
 				t.Fatalf("HBM3eCapacityGB = %d, want %d", spec.HBM3eCapacityGB, tc.wantCapGB)
 			}
-			if spec.Tier1HBM3eGBps != 8000.0 || spec.Tier2NVLink5UniGBps != 900.0 || spec.Tier2NVLink5BidiGBps != 1800.0 || spec.Tier3GraceC2CGBps != 450.0 {
+			if spec.Tier1HBM3eGBps != 8000.0 || spec.Tier2NVLink5GBps != 1800.0 || spec.Tier3GraceC2CGBps != 900.0 {
 				t.Fatalf("unexpected 4-tier bandwidths: %+v", spec)
 			}
 			if spec.Tier4ScaleOutNIC != tc.wantNIC || spec.Tier4ScaleOutGBps != tc.wantRDMA {
@@ -117,29 +116,27 @@ func TestEstimateMultiRackPodEP(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gb200, err := EstimateMultiRackPodEP(GenGB200, tc.numRacks, tc.tokensPerGPU, tc.hiddenSize, tc.topK, tc.totalExperts)
-			if err != nil {
-				t.Fatalf("EstimateMultiRackPodEP(GB200): %v", err)
-			}
 			gb300, err := EstimateMultiRackPodEP(GenGB300, tc.numRacks, tc.tokensPerGPU, tc.hiddenSize, tc.topK, tc.totalExperts)
 			if err != nil {
 				t.Fatalf("EstimateMultiRackPodEP(GB300): %v", err)
 			}
+			gb200, err := EstimateMultiRackPodEP(GenGB200, tc.numRacks, tc.tokensPerGPU, tc.hiddenSize, tc.topK, tc.totalExperts)
+			if tc.numRacks > 1 {
+				// No source gives GB200's scale-out bandwidth.
+				if err == nil {
+					t.Fatalf("EstimateMultiRackPodEP(GB200, %d racks) succeeded, want a refusal", tc.numRacks)
+				}
+				gb200 = PodEPEstimate{}
+			} else if err != nil {
+				t.Fatalf("EstimateMultiRackPodEP(GB200): %v", err)
+			}
 
-			if gb200.TotalGPUs != tc.wantGPUs || gb300.TotalGPUs != tc.wantGPUs {
-				t.Fatalf("TotalGPUs = (%d, %d), want %d", gb200.TotalGPUs, gb300.TotalGPUs, tc.wantGPUs)
+			if gb300.TotalGPUs != tc.wantGPUs {
+				t.Fatalf("TotalGPUs = %d, want %d", gb300.TotalGPUs, tc.wantGPUs)
 			}
-			if gb200.HBM3eCapacityPerGPUGB != 192 || gb300.HBM3eCapacityPerGPUGB != 288 {
-				t.Fatalf("HBM3eCapacityPerGPUGB = (%d, %d), want (192, 288)",
-					gb200.HBM3eCapacityPerGPUGB, gb300.HBM3eCapacityPerGPUGB)
-			}
-			if math.Abs(gb300.PodHBM3eCapacityTB-1.5*gb200.PodHBM3eCapacityTB) > 1e-6 {
-				t.Fatalf("GB300 PodHBM3eCapacityTB (%v) != 1.5 * GB200 (%v)",
-					gb300.PodHBM3eCapacityTB, gb200.PodHBM3eCapacityTB)
-			}
-			if gb200.Tier4RDMAUniGBps != 50.0 || gb300.Tier4RDMAUniGBps != 100.0 {
-				t.Fatalf("Tier4RDMAUniGBps = (%v, %v), want (50, 100)",
-					gb200.Tier4RDMAUniGBps, gb300.Tier4RDMAUniGBps)
+			if gb300.HBM3eCapacityPerGPUGB != 277 || gb300.Tier4RDMAGBps != 100.0 {
+				t.Fatalf("GB300 HBM3eCapacityPerGPUGB, Tier4RDMAGBps = %d, %v, want 277, 100",
+					gb300.HBM3eCapacityPerGPUGB, gb300.Tier4RDMAGBps)
 			}
 
 			if tc.numRacks == 1 {
@@ -161,24 +158,14 @@ func TestEstimateMultiRackPodEP(t *testing.T) {
 					t.Fatalf("expected HierarchicalDispatchNs (%v) < FlatDispatchNs (%v)",
 						gb300.HierarchicalDispatchNs, gb300.FlatDispatchNs)
 				}
-
-				// 2. ConnectX-8 (100 GB/s on GB300) achieves lower Stage 1 RDMA dispatch and Stage 2 RDMA combine latency than ConnectX-7 (50 GB/s on GB200).
-				if gb300.Stage1InterRackDispatchNs >= gb200.Stage1InterRackDispatchNs {
-					t.Fatalf("expected GB300 ConnectX-8 Stage1InterRackDispatchNs (%v) < GB200 ConnectX-7 (%v)",
-						gb300.Stage1InterRackDispatchNs, gb200.Stage1InterRackDispatchNs)
-				}
-				if gb300.Stage2InterRackCombineNs >= gb200.Stage2InterRackCombineNs {
-					t.Fatalf("expected GB300 ConnectX-8 Stage2InterRackCombineNs (%v) < GB200 ConnectX-7 (%v)",
-						gb300.Stage2InterRackCombineNs, gb200.Stage2InterRackCombineNs)
-				}
-				if gb300.SingleBatchTotalNs >= gb200.SingleBatchTotalNs {
-					t.Fatalf("expected GB300 SingleBatchTotalNs (%v) < GB200 (%v)",
-						gb300.SingleBatchTotalNs, gb200.SingleBatchTotalNs)
-				}
 			}
 
-			// 3. Two-Batch Overlap (TBO) strictly reduces 2-microbatch latency on both GB200 and GB300.
-			for _, est := range []PodEPEstimate{gb200, gb300} {
+			// 2. Two-Batch Overlap (TBO) strictly reduces 2-microbatch latency.
+			ests := []PodEPEstimate{gb300}
+			if tc.numRacks == 1 {
+				ests = append(ests, gb200)
+			}
+			for _, est := range ests {
 				if est.TBOTwoBatchNs >= est.SequentialTwoBatchNs || est.TBOOverlapSavingsNs <= 0 || est.TBOSpeedup <= 1.0 {
 					t.Fatalf("%s TBO invalid: seq=%v tbo=%v savings=%v speedup=%v",
 						est.Generation, est.SequentialTwoBatchNs, est.TBOTwoBatchNs, est.TBOOverlapSavingsNs, est.TBOSpeedup)
@@ -199,6 +186,7 @@ func TestEstimateMultiRackPodEPErrors(t *testing.T) {
 		e    int
 	}{
 		{"bad_gen", "GB100", 2, 64, 4096, 8, 288},
+		{"gb200_scale_out_unknown", GenGB200, 2, 64, 4096, 8, 288},
 		{"zero_racks", GenGB300, 0, 64, 4096, 8, 288},
 		{"zero_tokens", GenGB300, 2, 0, 4096, 8, 288},
 		{"odd_hidden", GenGB300, 2, 64, 4095, 8, 288},
@@ -215,17 +203,15 @@ func TestEstimateMultiRackPodEPErrors(t *testing.T) {
 }
 
 func ExampleEstimateMultiRackPodEP() {
-	gb200, _ := EstimateMultiRackPodEP(GenGB200, 4, 64, 4096, 8, 288)
 	gb300, _ := EstimateMultiRackPodEP(GenGB300, 4, 64, 4096, 8, 288)
+	_, err := EstimateMultiRackPodEP(GenGB200, 4, 64, 4096, 8, 288)
 	fmt.Println(
 		gb300.TotalGPUs,
-		gb200.HBM3eCapacityPerGPUGB,
 		gb300.HBM3eCapacityPerGPUGB,
-		gb200.Tier4RDMAUniGBps,
-		gb300.Tier4RDMAUniGBps,
+		gb300.Tier4RDMAGBps,
 		gb300.HierarchicalInterRackDispatchBytes < gb300.FlatInterRackDispatchBytes,
-		gb300.SingleBatchTotalNs < gb200.SingleBatchTotalNs,
+		err != nil,
 	)
 	// Output:
-	// 288 192 288 50 100 true true
+	// 288 277 100 true true
 }

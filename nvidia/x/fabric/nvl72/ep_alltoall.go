@@ -104,7 +104,7 @@ func EstimateEPAllToAll(c EPAllToAll) (EPAllToAllEstimate, error) {
 	// Each copy carries its row plus K expert ids and weights.
 	est.DispatchBytes = float64(S) * est.RemoteCopies * (float64(H)*dispatchB + 8*float64(K))
 	est.CombineBytes = float64(S) * est.RemoteCopies * float64(H) * combineB
-	bw := spec.Tier2NVLink5UniGBps * eff // bytes per ns
+	bw := spec.Tier2NVLink5GBps * eff // bytes per ns
 	est.DispatchNs = lat + est.DispatchBytes/bw
 	est.CombineNs = lat + est.CombineBytes/bw
 

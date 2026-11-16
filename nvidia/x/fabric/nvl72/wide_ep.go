@@ -9,32 +9,50 @@ import (
 	"strings"
 )
 
-// GB200 NVL72 rack topology and 3-tier bandwidth constants.
+// GB200 NVL72 rack topology and bandwidth figures. Each cites its source,
+// accessed 2026-11-15:
+//
+//	[gb200] GB200 NVL72 product page, www.nvidia.com/en-us/data-center/gb200-nvl72/
+//	[mnnvl] Multi-Node NVLink tuning guide, overview and system pages,
+//	        docs.nvidia.com/multi-node-nvlink-systems/multi-node-tuning-guide/
+//
+// A figure marked derived is arithmetic on the quoted text. No source gives
+// a direction for the NVLink or C2C figures, so none is assumed.
 const (
-	// NVL72MaxRanks is the maximum number of Blackwell GPUs in one GB200 NVL72
-	// NVLink 5 domain (18 compute trays x 4 GPUs per tray).
+	// NVL72MaxRanks is the number of Blackwell GPUs in one GB200 NVL72
+	// NVLink domain. [gb200]: "72 Blackwell GPUs".
 	NVL72MaxRanks = 72
 
 	// NVL72NumTrays is the number of compute trays in a GB200 NVL72 rack.
+	// [mnnvl] system page, 72x1 configuration: "18x 1RU Compute trays (4 GPUs
+	// per compute tray)".
 	NVL72NumTrays = 18
 
 	// NVL72GPUsPerTray is the number of Blackwell GPUs per compute tray.
+	// [mnnvl], as for NVL72NumTrays.
 	NVL72GPUsPerTray = 4
 
-	// NVL72HBM3eGBps is the per-GPU HBM3e bandwidth in GB/s (8.0 TB/s).
+	// NVL72HBM3eGBps is the per-GPU HBM3e bandwidth in GB/s. Derived:
+	// [gb200] gives the superchip "372 GB HBM3E | 16 TB/s" for "2 Blackwell
+	// GPU".
 	NVL72HBM3eGBps = 8000.0
 
-	// NVL72NVLink5UniGBps is the per-GPU unidirectional NVLink 5 bandwidth in
-	// GB/s (900 GB/s unidirectional, 1.8 TB/s bidirectional).
-	NVL72NVLink5UniGBps = 900.0
+	// NVL72NVLink5GBps is the per-GPU NVLink 5 bandwidth in GB/s. [mnnvl]:
+	// "a communication speed of 1.8 TB/s per GPU"; [gb200]: "1.8 TB/s of
+	// GPU-to-GPU interconnect".
+	NVL72NVLink5GBps = 1800.0
 
-	// NVL72GraceC2CGBps is the per-GPU Grace-Blackwell NVLink-C2C coherent memory
-	// bandwidth in GB/s (450 GB/s unidirectional, 900 GB/s bidirectional).
-	NVL72GraceC2CGBps = 450.0
+	// NVL72GraceC2CGBps is the superchip's NVLink-C2C bandwidth in GB/s.
+	// [mnnvl]: "the 900 GB/s NVIDIA NVLink-C2C interconnect to the two
+	// Blackwell GPUs". The source does not say how it divides between the
+	// two GPUs; the models here use it as a per-GPU upper bound.
+	NVL72GraceC2CGBps = 900.0
 
-	// NVL72BlackwellTensorTFLOPS is the per-GPU dense BF16/FP8 tensor-core
-	// compute ceiling in TFLOPS on GB200.
-	NVL72BlackwellTensorTFLOPS = 2250.0
+	// NVL72BlackwellTensorTFLOPS is the per-GPU dense FP16/BF16 tensor-core
+	// peak in TFLOPS. Derived: [gb200] gives the superchip "FP16/BF16 Tensor
+	// Core 10 PFLOPS", with the note "Specification in sparse. Dense is
+	// one-half sparse spec shown", for two GPUs.
+	NVL72BlackwellTensorTFLOPS = 2500.0
 )
 
 const nvl72FabricPrelude = `#ifndef EG_NVL72_FABRIC_HELPERS
@@ -1067,8 +1085,8 @@ func (k NVL72WideEPExpertScale) Launcher() (string, error) {
 }
 
 // NVL72WideEPCombine gathers the K routed expert outputs for each token (r, s)
-// across up to 72 ranks over NVLink 5 (900 GB/s per GPU) or from Grace CPU
-// LPDDR5X coherent memory c2c_cold_expert_out over NVLink-C2C (450 GB/s per
+// across up to 72 ranks over NVLink 5 (NVL72NVLink5GBps) or from Grace CPU
+// LPDDR5X coherent memory c2c_cold_expert_out over NVLink-C2C (NVL72GraceC2CGBps per
 // GPU) when an expert is flagged cold/offloaded, multiplies by
 // topk_weights[r, s, k], adds residual[r, s, H], and applies fused RMSNorm into
 // norm_out[r, s, H].
@@ -1578,8 +1596,7 @@ func (w NVL72WideEP) Reference(
 
 // NVL72CostEstimate models the 3-tier memory/fabric traffic and Two-Batch
 // Overlap (TBO) latency of GB200 NVL72 Wide Expert Parallelism across
-// HBM3e (8.0 TB/s), NVLink 5 (900 GB/s unidirectional per GPU), and
-// Grace-Blackwell NVLink-C2C (450 GB/s per GPU).
+// HBM3e, NVLink 5 and Grace-Blackwell NVLink-C2C, at the figures above.
 type NVL72CostEstimate struct {
 	TokensPerRank   int
 	HiddenSize      int
@@ -1611,8 +1628,8 @@ type NVL72CostEstimate struct {
 	TBOSpeedup           float64 // SequentialTwoBatchNs / TBOTwoBatchNs
 }
 
-// EstimateNVL72WideEP models the GB200 NVL72 3-tier roofline (8.0 TB/s HBM3e,
-// 900 GB/s unidirectional NVLink 5 per GPU, 450 GB/s Grace NVLink-C2C per GPU)
+// EstimateNVL72WideEP models the GB200 NVL72 3-tier roofline (NVL72HBM3eGBps,
+// NVL72NVLink5GBps and NVL72GraceC2CGBps, with no fixed per-hop latency)
 // and computes the latency savings from Two-Batch Overlap (TBO), where
 // microbatch 0's NVLink Dispatch/Combine overlaps with microbatch 1's tcgen05
 // expert compute.
@@ -1644,16 +1661,16 @@ func EstimateNVL72WideEP(tokensPerRank, hiddenSize, topK, totalExperts, numRanks
 	localHBMBytes := expertMLPActBytes + expertWeightBytes + rmsNormBytes
 
 	// Stage latencies (bytes / (GB/s) = nanoseconds).
-	const nvswitchMulticastBaseNs = 350.0
-	planNs := nvswitchMulticastBaseNs + float64(multicastPlanBytes)/NVL72NVLink5UniGBps
-	dispatchNs := float64(dispatchNVLinkBytes) / NVL72NVLink5UniGBps
+	// No fixed multicast latency: no source states one.
+	planNs := float64(multicastPlanBytes) / NVL72NVLink5GBps
+	dispatchNs := float64(dispatchNVLinkBytes) / NVL72NVLink5GBps
 
 	expertFLOPs := float64(2 * 3 * routesPerGPU * h * h)
 	hbmComputeNs := float64(localHBMBytes) / NVL72HBM3eGBps
 	tensorComputeNs := expertFLOPs / (NVL72BlackwellTensorTFLOPS * 1000.0)
 	expertComputeNs := math.Max(hbmComputeNs, tensorComputeNs)
 
-	combineNVLinkNs := float64(combineNVLinkBytes) / NVL72NVLink5UniGBps
+	combineNVLinkNs := float64(combineNVLinkBytes) / NVL72NVLink5GBps
 	combineC2CNs := float64(combineC2CBytes) / NVL72GraceC2CGBps
 	rmsNormNs := float64(rmsNormBytes) / NVL72HBM3eGBps
 	combineTotalNs := combineNVLinkNs + combineC2CNs + rmsNormNs

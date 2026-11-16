@@ -119,7 +119,7 @@ func TestDistAutonomousSearchTopologyAwareBeam(t *testing.T) {
 				CostConfig:   cudalower.CostConfig{Device: "NVIDIA B200", SMs: 148, Ceiling: testB200Ceiling},
 				DistParams: nvl72.DistFusionCostParams{
 					WorldSize:        8,
-					SwitchBWGBps:     nvl72.NVL72NVLink5UniGBps,
+					SwitchBWGBps:     nvl72.NVL72NVLink5GBps,
 					SwitchLatencyUs:  0.8,
 					TensorCoreTFLOPS: nvl72.NVL72BlackwellTensorTFLOPS,
 					BatchTokens:      tc.batch,
@@ -359,7 +359,7 @@ func TestDistAutonomousPipelineEndToEnd(t *testing.T) {
 		Topology: autotune.DistTopologyKey{
 			WorldSize:        worldSize,
 			Arch:             "sm_100a",
-			SwitchBWGBps:     nvl72.NVL72NVLink5UniGBps,
+			SwitchBWGBps:     nvl72.NVL72NVLink5GBps,
 			SwitchLatencyUs:  0.8,
 			TensorCoreTFLOPS: nvl72.NVL72BlackwellTensorTFLOPS,
 			Interconnect:     "NVL72",
@@ -385,7 +385,7 @@ func TestDistAutonomousPipelineEndToEnd(t *testing.T) {
 		BeamWidth: 4,
 		DistParams: nvl72.DistFusionCostParams{
 			WorldSize:        worldSize,
-			SwitchBWGBps:     nvl72.NVL72NVLink5UniGBps,
+			SwitchBWGBps:     nvl72.NVL72NVLink5GBps,
 			SwitchLatencyUs:  0.8,
 			TensorCoreTFLOPS: nvl72.NVL72BlackwellTensorTFLOPS,
 			BatchTokens:      16,
@@ -507,7 +507,7 @@ func TestSearchTopologyAwareBeamRefusesUnpricedDevice(t *testing.T) {
 		CostConfig:   cudalower.CostConfig{Device: "NVIDIA B200", SMs: 148},
 		DistParams: nvl72.DistFusionCostParams{
 			WorldSize:        8,
-			SwitchBWGBps:     nvl72.NVL72NVLink5UniGBps,
+			SwitchBWGBps:     nvl72.NVL72NVLink5GBps,
 			SwitchLatencyUs:  0.8,
 			TensorCoreTFLOPS: nvl72.NVL72BlackwellTensorTFLOPS,
 			BatchTokens:      16,

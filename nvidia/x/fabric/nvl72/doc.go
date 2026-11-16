@@ -1,7 +1,9 @@
 // Package nvl72 emits multi-GPU NVLink 5 and NVLink 6 symmetric-memory
-// collective kernels, 72-rank and 144-rank Wide Expert Parallelism (Wide-EP)
-// pipelines, O(1) NVSwitch multicast barriers, fabric tensor descriptors, and
-// 4-tier GB200/GB300 NVL72 and Vera Rubin NVL144/NVL576 rack and pod planners.
+// collective kernels, 72-rank Wide Expert Parallelism (Wide-EP) pipelines,
+// O(1) NVSwitch multicast barriers, and 4-tier GB200/GB300 NVL72 rack and
+// pod planners. The planners' hardware figures cite NVIDIA's product pages
+// (see wide_ep.go and pod.go); a figure no source states is absent, and the
+// planner that needs it declines.
 //
 // Kernels emitted by this package compile for Hopper (sm_90a), Blackwell
 // (sm_100a, sm_103a), and Vera Rubin (sm_107a, sm_107f) with nvcc or NVRTC and
@@ -21,26 +23,25 @@
 //     only; see Wide-EP device path below.
 //
 //   - [EstimateNVL72WideEP] models single-rack 3-tier traffic and Two-Batch
-//     Overlap (TBO) across HBM3e (8.0 TB/s), NVLink 5 (900 GB/s unidirectional
-//     per GPU), and Grace NVLink-C2C (450 GB/s per GPU).
+//     Overlap (TBO) across HBM3e (8 TB/s), NVLink 5 (1.8 TB/s per GPU), and
+//     Grace NVLink-C2C (the superchip's 900 GB/s), as bytes over bandwidth.
 //
-//   - [EstimateMultiRackPodEP] models the 4-tier GB200 (192 GB HBM3e,
-//     ConnectX-7 400G = 50 GB/s) and GB300 (288 GB 12-Hi HBM3e, ConnectX-8
-//     800G PCIe Gen6 = 100 GB/s) multi-rack pod hierarchy with rack-deduped
-//     two-stage All-to-All dispatch and Two-Batch Overlap.
+//   - [EstimateMultiRackPodEP] models the 4-tier GB200 and GB300 multi-rack
+//     pod hierarchy with rack-deduped two-stage All-to-All dispatch and
+//     Two-Batch Overlap. GB300's ConnectX-8 gives 800 Gb/s per GPU; no
+//     source gives GB200's scale-out bandwidth, so GB200 is refused above
+//     one rack.
 //
-//   - [PlanRubinNVL144] and [RubinNVL144AllReduceResidualRMSNorm] model and emit Vera Rubin
-//     VR200 NVL144 single-rack (144 GPUs, NVLink 6 at 1800 GB/s unidirectional
-//     per GPU, HBM4 at 13.0 TB/s, Vera CPU LPDDR5X C2C at 900 GB/s) and NVL576
-//     4-rack Spectrum-X800 1600G RDMA scale-out pipelines with PTX ISA 9.4
-//     `multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2` collectives.
+//   - [RubinNVL144AllReduceResidualRMSNorm] emits an sm_107f
+//     multimem.ld_reduce all-reduce fused with residual RMSNorm. Nothing
+//     here records a Rubin rack's figures.
 //
 //   - [NVL72KVPageTransfer] streams paged KV or compressed MLA latent cache
 //     pages from prefill ranks to decode ranks over NVLink peer pointers with
 //     system-scope release/acquire ordering and optional C2C staging.
 //
 //   - [PlanPDDisaggregation] selects optimal prefill/decode rack and GPU splits
-//     under TTFT and TPOT SLAs across GB200, GB300, and Vera Rubin pods.
+//     under TTFT and TPOT SLAs across GB200 and GB300 pods.
 //
 //   - [ComputeRoutingPlan] routes MoE tokens (DeepSeek-V3 sigmoid with
 //     selection-only bias, softmax, or Sinkhorn-Knopp), packs TMA .gather4
@@ -125,7 +126,7 @@
 //	if err != nil {
 //		log.Fatal(err)
 //	}
-//	fmt.Println(est.TotalGPUs, est.Tier4RDMAUniGBps)
+//	fmt.Println(est.TotalGPUs, est.Tier4RDMAGBps)
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia.

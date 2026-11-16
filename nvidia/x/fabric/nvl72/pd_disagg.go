@@ -131,7 +131,7 @@ EG_DEV void eg_kv_transfer_barrier(int num_ranks, uint32_t epoch) {
 // indexed by src_page_ids[p] in src_pages) directly into the target decode
 // rank's paged KV pool (dst_kv_pool at dst_page_ids[p] on dst_rank) using
 // 128-bit peer fabric stores (st.global.v4.u32 via eg_fabric_peer_ptr),
-// optionally stages through the target compute tray's 450 GB/s Grace LPDDR5X
+// optionally stages through the target compute tray's Grace LPDDR5X
 // NVLink-C2C buffer (c2c_staging_pool), and issues a system-scope release
 // fence (fence.AcqRel.sys / st.release.sys.global.u32) setting
 // dst_page_ready[dst_page_id] = 1.
@@ -144,7 +144,7 @@ type NVL72KVPageTransfer struct {
 	NumPages           int  // number of KV or MLA latent pages to stream from prefill rank to decode rank
 	PageBytes          int  // bytes per page (e.g. MLA: PageSize*(512+64*2); GQA: PageSize*2*NumKVHeads*HeadDim*ElemBytes)
 	UseMLALatent       bool // when true, packs compressed KVLoRARank FP8 latent + RoPEDim BF16 RoPE per token
-	UseGraceC2CStaging bool // when true, stages cold/overflow KV pages through the tray's 450 GB/s Grace LPDDR5X NVLink-C2C pool
+	UseGraceC2CStaging bool // when true, stages cold/overflow KV pages through the tray's Grace LPDDR5X NVLink-C2C pool
 	NumRanks           int  // number of ranks in the NVL72 domain (e.g. 8 or 72)
 }
 
@@ -501,9 +501,12 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 	}
 
 	transport := TransportNVLink5IntraRack
-	transportBWGBps := spec.Tier2NVLink5UniGBps // 900 GB/s intra-rack NVLink 5
+	transportBWGBps := spec.Tier2NVLink5GBps
 	if totalRacks > 1 {
-		transportBWGBps = spec.Tier4ScaleOutGBps // 50 GB/s ConnectX-7 vs 100 GB/s ConnectX-8
+		if spec.Tier4ScaleOutGBps <= 0 {
+			return PDDisaggPlan{}, fmt.Errorf("nvl72: %s: no recorded scale-out bandwidth for %d racks", spec.Generation, totalRacks)
+		}
+		transportBWGBps = spec.Tier4ScaleOutGBps
 		if spec.Generation == GenGB300 {
 			transport = TransportConnectX8RDMA
 		} else {
@@ -624,13 +627,13 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 		kvScanBytesPerGPU := float64(sla.DecodeBatchPerGPU) * float64(totalKVTransferBytes) / math.Min(float64(c.decodeGPUs), float64(spec.Rack.GPUs()))
 		hbmScanMs := (weightBytesPerGPU + kvScanBytesPerGPU) / (spec.Tier1HBM3eGBps * 1e6)
 
-		// Decode attention softmax SFU term and HBM3e capacity pressure (192 GiB GB200 vs 288 GiB GB300).
+		// Decode attention softmax SFU term and HBM3e capacity pressure (spec.HBM3eCapacityGB).
 		decodeSFUMs := (float64(model.NumLayers) * float64(sla.DecodeBatchPerGPU) * float64(sla.PromptTokens) * float64(numQHeads) * 16.0) /
 			(float64(c.decodeGPUs) * 0.35e15 * sfuScale) * 1e3
 		usedHBMGB := (weightBytesPerGPU + kvScanBytesPerGPU) / 1e9
 		capPressure := 1.0
 		if usedHBMGB > float64(spec.HBM3eCapacityGB)*0.85 {
-			// Overflow pages spill to Tier 3 Grace LPDDR5X NVLink-C2C (450 GB/s).
+			// Overflow pages spill to Tier 3 Grace LPDDR5X NVLink-C2C.
 			overflowFrac := (usedHBMGB - float64(spec.HBM3eCapacityGB)*0.85) / float64(spec.HBM3eCapacityGB)
 			capPressure = 1.0 + overflowFrac*(spec.Tier1HBM3eGBps/spec.Tier3GraceC2CGBps)*0.25
 		}

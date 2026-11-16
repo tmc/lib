@@ -47,7 +47,7 @@ type AllocationReceipt struct {
 // RadixPageAllocator manages a two-tier prefix-tree (radix) paged KV/MLA cache
 // pool on a GB200/GB300 node:
 //   - Tier 1 (Hot HBM3e): HBMPageCapacity pages of PageSize tokens,
-//   - Tier 2 (Warm Grace LPDDR5X via NVLink-C2C at 450 GB/s): C2CPageCapacity pages.
+//   - Tier 2 (Warm Grace LPDDR5X via NVLink-C2C, NVL72GraceC2CGBps): C2CPageCapacity pages.
 //
 // Zero-refcount pages evicted from Tier 1 HBM3e are demoted to Tier 2 Grace
 // LPDDR5X over NVLink-C2C rather than discarded, and are promoted back to
@@ -222,7 +222,7 @@ func (a *RadixPageAllocator) evictOneHBMToC2CLocked() (evictedToC2C bool, err er
 
 // MatchOrAllocatePrefix walks the radix tree for tokenPages, reusing Tier 1
 // HBM3e prefix pages, promoting Tier 2 Grace LPDDR5X C2C prefix pages over
-// NVLink-C2C (450 GB/s), and allocating new Tier 1 HBM3e pages for uncached
+// NVLink-C2C (NVL72GraceC2CGBps), and allocating new Tier 1 HBM3e pages for uncached
 // suffix pages (demoting LRU zero-refcount HBM3e pages to Tier 2 C2C when full).
 func (a *RadixPageAllocator) MatchOrAllocatePrefix(reqID string, tokenPages [][]int32) (AllocationReceipt, error) {
 	a.mu.Lock()
@@ -324,7 +324,7 @@ func (a *RadixPageAllocator) MatchOrAllocatePrefix(reqID string, tokenPages [][]
 			receipt.HBMHitPages++
 
 		case tierC2C:
-			// Tier 2 Grace LPDDR5X C2C hit: promote back to Tier 1 HBM3e over NVLink-C2C (450 GB/s).
+			// Tier 2 Grace LPDDR5X C2C hit: promote back to Tier 1 HBM3e over NVLink-C2C (NVL72GraceC2CGBps).
 			a.pushC2CID(child.c2cPageID)
 			child.c2cPageID = -1
 			child.tier = tierNone
@@ -372,7 +372,7 @@ func (a *RadixPageAllocator) MatchOrAllocatePrefix(reqID string, tokenPages [][]
 
 	a.reqPages[reqID] = pinned
 	receipt.C2CPromoteBytes = int64(receipt.C2CPromotedPages) * int64(a.PageBytes)
-	// NVL72GraceC2CGBps is 450 GB/s = 450,000 bytes/us.
+	// GB/s * 1e3 = bytes/us.
 	receipt.C2CPromoteLatencyUs = float64(receipt.C2CPromoteBytes) / (NVL72GraceC2CGBps * 1e3)
 	receipt.PrefillTokensSaved = (receipt.HBMHitPages + receipt.C2CPromotedPages) * a.PageSize
 	receipt.PrefillTokensToCompute = receipt.NewlyAllocatedPages * a.PageSize

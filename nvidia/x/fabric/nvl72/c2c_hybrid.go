@@ -39,8 +39,8 @@ type C2CHybridConfig struct {
 	Arch                string // "gb200", "gb300" or "vr200"
 	ArmCores            int
 	LPDDR5XBandwidthGB  float64 // CPU memory bandwidth
-	C2CBandwidthGB      float64 // unidirectional CPU-to-GPU NVLink-C2C bandwidth
-	DoorbellLatencyNs   float64 // one coherent cache-line handoff
+	C2CBandwidthGB      float64 // CPU-to-GPU NVLink-C2C bandwidth
+	DoorbellLatencyNs   float64 // one coherent cache-line handoff (must be set; no source states it)
 	ExpertWeightMB      float64 // one expert's weights (1 MB = 1e6 bytes)
 	WeightBytesPerParam float64 // 1 for FP8, 0.5 for NVFP4 (default 1)
 	ArmTFLOPS           float64 // CPU vector peak at the weight precision
@@ -49,21 +49,42 @@ type C2CHybridConfig struct {
 	OutputBytesPerElem  int     // default 2 (BF16)
 }
 
-// C2CPreset returns the model inputs for arch. The bandwidths are the
-// published per-superchip figures; ArmTFLOPS (cores x clock x SIMD FMA
-// width) and GPUTFLOPS are estimates for this model, not measurements.
+// C2CPreset returns the superchip figures for arch that a public NVIDIA
+// source states, with ExpertWeightMB, HiddenDim and the precisions set to
+// the model's defaults. Sources, accessed 2026-11-15:
+//
+//	[gb200] www.nvidia.com/en-us/data-center/gb200-nvl72/ (superchip column)
+//	[mnnvl] docs.nvidia.com/multi-node-nvlink-systems/multi-node-tuning-guide/overview.html
+//	[gb300] www.nvidia.com/en-us/data-center/gb300-nvl72/
+//	[vr]    www.nvidia.com/en-us/data-center/vera-rubin-nvl72/
+//	[grace] www.nvidia.com/en-us/data-center/grace-cpu/
+//
+// gb200: "72 Arm Neoverse V2 cores" and "up to 512 GB/s" LPDDR5X [gb200];
+// "the 900 GB/s NVIDIA NVLink-C2C interconnect to the two Blackwell GPUs"
+// [mnnvl], direction not stated; GPUTFLOPS derived from "FP8/FP6 Tensor
+// Core 20 PFLOPS" sparse per superchip, "Dense is one-half sparse", for two
+// GPUs. gb300: cores derived from the rack's "2,592 Arm Neoverse V2 cores"
+// over 36 CPUs; GPUTFLOPS derived from the rack's "720 PFLOPS" FP8, with
+// sparsity, over 72 GPUs; no LPDDR5X or C2C figure per superchip. vr200:
+// cores derived from the rack's "3,168 custom NVIDIA Olympus cores" over 36
+// Vera CPUs [vr]; "up to 1.2 TB/s of memory bandwidth" [grace]; C2C derived
+// as half of the second-generation C2C's "up to 1.8 TB/s of bidirectional
+// bandwidth" [grace]; no GPU FP8 figure.
+//
+// No source states ArmTFLOPS or DoorbellLatencyNs, nor the figures listed
+// as missing above; they are left zero, and [DecideColdMoEPlacement]
+// refuses the config until the caller sets them.
 func C2CPreset(arch string) (C2CHybridConfig, error) {
-	c := C2CHybridConfig{Arch: arch, DoorbellLatencyNs: 250, ExpertWeightMB: 36, WeightBytesPerParam: 1, HiddenDim: 7168, OutputBytesPerElem: 2}
+	c := C2CHybridConfig{Arch: arch, ExpertWeightMB: 36, WeightBytesPerParam: 1, HiddenDim: 7168, OutputBytesPerElem: 2}
 	switch arch {
 	case "gb200":
 		c.ArmCores, c.LPDDR5XBandwidthGB, c.C2CBandwidthGB = 72, 512, NVL72GraceC2CGBps
-		c.ArmTFLOPS, c.GPUTFLOPS = 7, NVL72BlackwellTensorTFLOPS
+		c.GPUTFLOPS = 5000
 	case "gb300":
-		c.ArmCores, c.LPDDR5XBandwidthGB, c.C2CBandwidthGB = 72, 512, NVL72GraceC2CGBps
-		c.ArmTFLOPS, c.GPUTFLOPS = 7, 2500
+		c.ArmCores = 72
+		c.GPUTFLOPS = 5000
 	case "vr200":
 		c.ArmCores, c.LPDDR5XBandwidthGB, c.C2CBandwidthGB = 88, 1200, 900
-		c.ArmTFLOPS, c.GPUTFLOPS = 10, 4500
 	default:
 		return c, fmt.Errorf("c2c hybrid: unknown arch %q (want gb200, gb300 or vr200)", arch)
 	}
@@ -78,8 +99,8 @@ func (c C2CHybridConfig) norm() (C2CHybridConfig, error) {
 		c.OutputBytesPerElem = 2
 	}
 	if c.LPDDR5XBandwidthGB <= 0 || c.C2CBandwidthGB <= 0 || c.ArmTFLOPS <= 0 || c.GPUTFLOPS <= 0 ||
-		c.ExpertWeightMB <= 0 || c.DoorbellLatencyNs < 0 || c.HiddenDim < 1 || c.WeightBytesPerParam <= 0 {
-		return c, fmt.Errorf("c2c hybrid: bandwidths, TFLOPS, ExpertWeightMB and HiddenDim must be positive")
+		c.ExpertWeightMB <= 0 || c.DoorbellLatencyNs <= 0 || c.HiddenDim < 1 || c.WeightBytesPerParam <= 0 {
+		return c, fmt.Errorf("c2c hybrid: bandwidths, TFLOPS, DoorbellLatencyNs, ExpertWeightMB and HiddenDim must be positive")
 	}
 	return c, nil
 }
@@ -154,7 +175,7 @@ type GrammarOverlap struct {
 // a doorbell, armTaskUs on the CPU, and a completion doorbell, and is hidden
 // when that fits within layersUs, the time until the LM head.
 func PlanGrammarOverlap(cfg C2CHybridConfig, layersUs, armTaskUs float64) (GrammarOverlap, error) {
-	if layersUs < 0 || armTaskUs < 0 || cfg.DoorbellLatencyNs < 0 {
+	if layersUs < 0 || armTaskUs < 0 || cfg.DoorbellLatencyNs <= 0 {
 		return GrammarOverlap{}, fmt.Errorf("c2c hybrid: negative time")
 	}
 	o := GrammarOverlap{ReadyUs: 2*cfg.DoorbellLatencyNs/1e3 + armTaskUs, NeededUs: layersUs}

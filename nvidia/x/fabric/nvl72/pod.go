@@ -6,55 +6,67 @@ import (
 	"strings"
 )
 
-// GB200 vs. GB300 NVL72 4-tier pod generation names and hardware constants.
+// GB200 and GB300 NVL72 pod generation names and the per-GPU figures that
+// differ between them. Sources, accessed 2026-11-15:
+//
+//	[gb200] www.nvidia.com/en-us/data-center/gb200-nvl72/
+//	[gb300] www.nvidia.com/en-us/data-center/gb300-nvl72/
+//
+// The per-GPU figures shared by both racks are in wide_ep.go. A figure
+// marked derived is arithmetic on the quoted text; a figure no source
+// states is absent, and the planners that need it decline.
 const (
-	// GenGB200 selects the GB200 NVL72 rack generation (192 GB HBM3e 8-Hi per
-	// GPU, ConnectX-7 400 Gb/s = 50 GB/s scale-out RDMA per GPU).
+	// GenGB200 selects the GB200 NVL72 rack generation.
 	GenGB200 = "GB200"
 
-	// GenGB300 selects the GB300 NVL72 (Blackwell Ultra) rack generation
-	// (288 GB HBM3e 12-Hi per GPU, ConnectX-8 800 Gb/s PCIe Gen6 = 100 GB/s
-	// scale-out RDMA per GPU).
+	// GenGB300 selects the GB300 NVL72 (Blackwell Ultra) rack generation.
 	GenGB300 = "GB300"
 
-	// Tier 1: Local HBM3e capacity and bandwidth per GPU.
-	GB200HBM3eCapGB = 192 // 8-Hi HBM3e capacity in GB per GPU on GB200
-	GB300HBM3eCapGB = 288 // 12-Hi HBM3e capacity in GB per GPU on GB300
+	// GB200HBM3eCapGB and GB300HBM3eCapGB are the HBM3e capacity per GPU,
+	// in GB. Derived: [gb200] gives the superchip "372 GB HBM3E" for "2
+	// Blackwell GPU"; [gb300] gives the 72-GPU rack "GPU Memory | Bandwidth
+	// 20 TB", a rounded figure, so 20000/72 rounded down.
+	GB200HBM3eCapGB = 186
+	GB300HBM3eCapGB = 277
 
-	// Tier 2: Intra-Rack 72-GPU NVLink 5 bandwidth per GPU.
-	NVL72NVLink5BidiGBps = 1800.0 // 1.8 TB/s bidirectional NVLink 5 per GPU
+	// ConnectX8NICGbps is GB300's scale-out network bandwidth per GPU.
+	// [gb300]: "800 gigabits per second (Gb/s) of network connectivity for
+	// each GPU". No source here gives GB200's.
+	ConnectX8NICGbps = 800.0
+	// ConnectX8GBps is ConnectX8NICGbps in GB/s (derived: 800 / 8). The
+	// source gives no direction.
+	ConnectX8GBps = 100.0
 
-	// Tier 4: Inter-Rack Scale-Out RDMA NIC bandwidth per GPU.
-	ConnectX7NICGbps = 400.0 // 400 Gb/s ConnectX-7 per GPU on GB200
-	ConnectX7UniGBps = 50.0  // 50 GB/s unidirectional RDMA per GPU on GB200
-	ConnectX8NICGbps = 800.0 // 800 Gb/s ConnectX-8 PCIe Gen6 per GPU on GB300
-	ConnectX8UniGBps = 100.0 // 100 GB/s unidirectional RDMA per GPU on GB300
-
-	// Per-GPU Tensor Core compute ceilings in TFLOPS (dense BF16/FP8 equivalent).
-	GB200TensorTFLOPS = 2250.0
-	GB300TensorTFLOPS = 3375.0 // 1.5x Blackwell Ultra dense/FP4 compute scaling
+	// GB200TensorTFLOPS and GB300TensorTFLOPS are the per-GPU dense
+	// FP16/BF16 tensor-core peaks in TFLOPS. Derived: [gb200] gives the
+	// superchip 10 PFLOPS sparse, "Dense is one-half sparse spec shown", for
+	// two GPUs; [gb300] gives the 72-GPU rack "360 PFLOPS", noting "All
+	// Tensor Core specifications are with sparsity unless otherwise noted".
+	GB200TensorTFLOPS = NVL72BlackwellTensorTFLOPS
+	GB300TensorTFLOPS = 2500.0
 )
 
 // PodSpec describes the 4-tier memory and fabric hierarchy of a GB200 or GB300
 // NVL72 rack inside a multi-rack pod:
 //
-//   - Tier 1: Local HBM3e (8.0 TB/s; 192 GB on GB200 vs. 288 GB 12-Hi on GB300)
-//   - Tier 2: Intra-Rack 72-GPU NVLink 5 (900 GB/s unidirectional / 1.8 TB/s bidirectional per GPU)
-//   - Tier 3: Intra-Tray Grace LPDDR5X NVLink-C2C (450 GB/s per GPU)
-//   - Tier 4: Inter-Rack Scale-Out RDMA (50 GB/s ConnectX-7 400G on GB200 vs. 100 GB/s ConnectX-8 800G PCIe Gen6 on GB300)
+//   - Tier 1: Local HBM3e (8 TB/s; 186 GB per GPU on GB200, 277 GB on GB300)
+//   - Tier 2: Intra-Rack 72-GPU NVLink 5 (1.8 TB/s per GPU)
+//   - Tier 3: Intra-Tray Grace LPDDR5X NVLink-C2C (the superchip's 900 GB/s)
+//   - Tier 4: Inter-Rack Scale-Out RDMA (unknown on GB200; 100 GB/s on GB300)
+//
+// A zero field is a figure no cited source states.
 type PodSpec struct {
-	Generation           string
-	Rack                 Topology // trays and GPUs of one rack
-	HBM3eCapacityGB      int
-	RackHBM3eCapacityTB  float64
-	Tier1HBM3eGBps       float64
-	Tier2NVLink5UniGBps  float64
-	Tier2NVLink5BidiGBps float64
-	Tier3GraceC2CGBps    float64
-	Tier4ScaleOutNIC     string
-	Tier4ScaleOutGbps    float64
-	Tier4ScaleOutGBps    float64
-	TensorTFLOPS         float64
+	Generation          string
+	Rack                Topology // trays and GPUs of one rack
+	HBM3eCapacityGB     int
+	RackHBM3eCapacityTB float64
+	Tier1HBM3eGBps      float64
+	Tier2NVLink5GBps    float64
+	Tier3GraceC2CGBps   float64
+	Tier4ScaleOutNIC    string
+	Tier4ScaleOutGbps   float64
+	Tier4ScaleOutGBps   float64
+	TensorTFLOPS        float64
 }
 
 // LookupPodSpec returns the 4-tier hardware specification for gen ("GB200" or
@@ -63,33 +75,28 @@ func LookupPodSpec(gen string) (PodSpec, error) {
 	switch strings.ToUpper(strings.TrimSpace(gen)) {
 	case GenGB200:
 		return PodSpec{
-			Generation:           GenGB200,
-			Rack:                 GB200NVL72,
-			HBM3eCapacityGB:      GB200HBM3eCapGB,
-			RackHBM3eCapacityTB:  float64(NVL72MaxRanks*GB200HBM3eCapGB) / 1000.0,
-			Tier1HBM3eGBps:       NVL72HBM3eGBps,
-			Tier2NVLink5UniGBps:  NVL72NVLink5UniGBps,
-			Tier2NVLink5BidiGBps: NVL72NVLink5BidiGBps,
-			Tier3GraceC2CGBps:    NVL72GraceC2CGBps,
-			Tier4ScaleOutNIC:     "ConnectX-7 400G",
-			Tier4ScaleOutGbps:    ConnectX7NICGbps,
-			Tier4ScaleOutGBps:    ConnectX7UniGBps,
-			TensorTFLOPS:         GB200TensorTFLOPS,
+			Generation:          GenGB200,
+			Rack:                GB200NVL72,
+			HBM3eCapacityGB:     GB200HBM3eCapGB,
+			RackHBM3eCapacityTB: float64(NVL72MaxRanks*GB200HBM3eCapGB) / 1000.0,
+			Tier1HBM3eGBps:      NVL72HBM3eGBps,
+			Tier2NVLink5GBps:    NVL72NVLink5GBps,
+			Tier3GraceC2CGBps:   NVL72GraceC2CGBps,
+			Tier4ScaleOutNIC:    "ConnectX-7",
+			TensorTFLOPS:        GB200TensorTFLOPS,
 		}, nil
 	case GenGB300:
 		return PodSpec{
-			Generation:           GenGB300,
-			Rack:                 GB300NVL72,
-			HBM3eCapacityGB:      GB300HBM3eCapGB,
-			RackHBM3eCapacityTB:  float64(NVL72MaxRanks*GB300HBM3eCapGB) / 1000.0,
-			Tier1HBM3eGBps:       NVL72HBM3eGBps,
-			Tier2NVLink5UniGBps:  NVL72NVLink5UniGBps,
-			Tier2NVLink5BidiGBps: NVL72NVLink5BidiGBps,
-			Tier3GraceC2CGBps:    NVL72GraceC2CGBps,
-			Tier4ScaleOutNIC:     "ConnectX-8 800G PCIe Gen6",
-			Tier4ScaleOutGbps:    ConnectX8NICGbps,
-			Tier4ScaleOutGBps:    ConnectX8UniGBps,
-			TensorTFLOPS:         GB300TensorTFLOPS,
+			Generation:          GenGB300,
+			Rack:                GB300NVL72,
+			RackHBM3eCapacityTB: 20,
+			Tier1HBM3eGBps:      NVL72HBM3eGBps,
+			Tier2NVLink5GBps:    NVL72NVLink5GBps,
+			Tier3GraceC2CGBps:   NVL72GraceC2CGBps,
+			Tier4ScaleOutNIC:    "ConnectX-8",
+			Tier4ScaleOutGbps:   ConnectX8NICGbps,
+			Tier4ScaleOutGBps:   ConnectX8GBps,
+			TensorTFLOPS:        GB300TensorTFLOPS,
 		}, nil
 	default:
 		return PodSpec{}, fmt.Errorf("nvl72: unsupported pod generation %q (want %q or %q)", gen, GenGB200, GenGB300)
@@ -114,10 +121,10 @@ type PodEPEstimate struct {
 	// 4-Tier capacity and per-GPU bandwidths.
 	HBM3eCapacityPerGPUGB int
 	PodHBM3eCapacityTB    float64
-	Tier1HBM3eGBps        float64 // 8000 GB/s (8.0 TB/s)
-	Tier2NVLink5UniGBps   float64 // 900 GB/s unidirectional (1.8 TB/s bidi)
-	Tier3GraceC2CGBps     float64 // 450 GB/s per GPU
-	Tier4RDMAUniGBps      float64 // 50 GB/s (ConnectX-7 400G) vs. 100 GB/s (ConnectX-8 800G)
+	Tier1HBM3eGBps        float64
+	Tier2NVLink5GBps      float64
+	Tier3GraceC2CGBps     float64
+	Tier4RDMAGBps         float64
 
 	// Per-token routing fan-out across racks.
 	ExpectedRemoteRoutesPerToken float64 // Flat remote-rack routes per token: K * (numRacks - 1) / numRacks
@@ -152,15 +159,17 @@ type PodEPEstimate struct {
 
 // EstimateMultiRackPodEP models hierarchical Two-Stage All-to-All / Wide-EP
 // latency across numRacks * 72 GPUs (e.g., 2 racks = 144 GPUs, 4 racks = 288
-// GPUs, 8 racks = 576 GPUs) on GB200 (ConnectX-7 400G = 50 GB/s, 192 GB HBM3e)
-// vs. GB300 (ConnectX-8 800G PCIe Gen6 = 100 GB/s, 288 GB 12-Hi HBM3e).
+// GPUs, 8 racks = 576 GPUs) on GB200 or GB300. Each time is bytes over the
+// cited bandwidth, with no fixed per-hop latency, which no source states.
+// More than one rack needs the scale-out bandwidth, so GB200, for which no
+// source here gives one, is refused above one rack.
 //
 // In hierarchical rack-deduped dispatch:
 //   - Stage 1 (Tier 4 Inter-Rack RDMA): each token is sent at most once to
 //     each remote destination rack over ConnectX-7/8 RDMA, eliminating
 //     duplicate cross-rack transfers when multiple Top-K experts for the same
 //     token reside in the same destination rack.
-//   - Stage 2 (Tier 2 Intra-Rack NVLink 5, 900 GB/s): the ingress rank on each
+//   - Stage 2 (Tier 2 Intra-Rack NVLink 5): the ingress rank on each
 //     destination rack fans the token out over the 72-GPU NVSwitch fabric to
 //     all target experts in that rack.
 //   - Combine reverses the hierarchy: intra-rack NVLink 5 partial reduction
@@ -174,6 +183,9 @@ func EstimateMultiRackPodEP(gen string, numRacks, tokensPerGPU, hiddenSize, topK
 	}
 	if numRacks < 1 {
 		return PodEPEstimate{}, fmt.Errorf("nvl72: numRacks %d must be >= 1", numRacks)
+	}
+	if numRacks > 1 && spec.Tier4ScaleOutGBps <= 0 {
+		return PodEPEstimate{}, fmt.Errorf("nvl72: %s: no recorded scale-out bandwidth for %d racks", spec.Generation, numRacks)
 	}
 	if tokensPerGPU < 1 {
 		return PodEPEstimate{}, fmt.Errorf("nvl72: tokensPerGPU %d must be >= 1", tokensPerGPU)
@@ -234,19 +246,17 @@ func EstimateMultiRackPodEP(gen string, numRacks, tokensPerGPU, hiddenSize, topK
 	rmsNormBytes := uint64(tokensPerGPU * hiddenSize * 6)
 	localHBMBytes := expertMLPActBytes + expertWeightBytes + rmsNormBytes
 
-	// Latencies in nanoseconds (bytes / (GB/s) = ns).
-	const (
-		nvswitchMulticastBaseNs = 350.0
-		rdmaFabricBaseNs        = 1200.0 // Scale-out InfiniBand/RoCE switch hop base latency when numRacks > 1
-	)
-	var rdmaBaseNs float64
-	if numRacks > 1 {
-		rdmaBaseNs = rdmaFabricBaseNs
+	// Times in nanoseconds (bytes / (GB/s) = ns). With one rack nothing
+	// crosses Tier 4.
+	rdmaNs := func(bytes uint64) float64 {
+		if numRacks == 1 {
+			return 0
+		}
+		return float64(bytes) / spec.Tier4ScaleOutGBps
 	}
-
-	flatRDMANs := rdmaBaseNs + float64(flatInterRackDispatchBytes)/spec.Tier4ScaleOutGBps
-	stage1InterRackDispatchNs := rdmaBaseNs + float64(hierInterRackDispatchBytes)/spec.Tier4ScaleOutGBps
-	stage2IntraRackDispatchNs := nvswitchMulticastBaseNs + float64(stage2IntraRackNVLinkDispatchBytes)/spec.Tier2NVLink5UniGBps
+	flatRDMANs := rdmaNs(flatInterRackDispatchBytes)
+	stage1InterRackDispatchNs := rdmaNs(hierInterRackDispatchBytes)
+	stage2IntraRackDispatchNs := float64(stage2IntraRackNVLinkDispatchBytes) / spec.Tier2NVLink5GBps
 	flatDispatchNs := flatRDMANs + stage2IntraRackDispatchNs
 	hierDispatchNs := stage1InterRackDispatchNs + stage2IntraRackDispatchNs
 
@@ -255,8 +265,8 @@ func EstimateMultiRackPodEP(gen string, numRacks, tokensPerGPU, hiddenSize, topK
 	tensorComputeNs := expertFLOPs / (spec.TensorTFLOPS * 1000.0)
 	expertComputeNs := math.Max(hbmComputeNs, tensorComputeNs)
 
-	stage1IntraRackCombineNs := float64(stage1IntraRackNVLinkCombineBytes) / spec.Tier2NVLink5UniGBps
-	stage2InterRackCombineNs := rdmaBaseNs + float64(hierInterRackCombineBytes)/spec.Tier4ScaleOutGBps
+	stage1IntraRackCombineNs := float64(stage1IntraRackNVLinkCombineBytes) / spec.Tier2NVLink5GBps
+	stage2InterRackCombineNs := rdmaNs(hierInterRackCombineBytes)
 	rmsNormNs := float64(rmsNormBytes) / spec.Tier1HBM3eGBps
 	hierCombineNs := stage1IntraRackCombineNs + stage2InterRackCombineNs + rmsNormNs
 
@@ -291,9 +301,9 @@ func EstimateMultiRackPodEP(gen string, numRacks, tokensPerGPU, hiddenSize, topK
 		HBM3eCapacityPerGPUGB:              spec.HBM3eCapacityGB,
 		PodHBM3eCapacityTB:                 float64(numRacks) * spec.RackHBM3eCapacityTB,
 		Tier1HBM3eGBps:                     spec.Tier1HBM3eGBps,
-		Tier2NVLink5UniGBps:                spec.Tier2NVLink5UniGBps,
+		Tier2NVLink5GBps:                   spec.Tier2NVLink5GBps,
 		Tier3GraceC2CGBps:                  spec.Tier3GraceC2CGBps,
-		Tier4RDMAUniGBps:                   spec.Tier4ScaleOutGBps,
+		Tier4RDMAGBps:                      spec.Tier4ScaleOutGBps,
 		ExpectedRemoteRoutesPerToken:       expectedRemoteRoutesPerToken,
 		ExpectedUniqueRemoteRacks:          expectedUniqueRemoteRacks,
 		RackDedupSavingsRatio:              rackDedupSavingsRatio,

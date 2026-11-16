@@ -27,7 +27,7 @@ func tpBlock() (*egraph.EGraph, egraph.Id) {
 
 func nvl72CostParams(m int) DistFusionCostParams {
 	return DistFusionCostParams{
-		WorldSize: 8, SwitchBWGBps: NVL72NVLink5UniGBps, SwitchLatencyUs: 0.8,
+		WorldSize: 8, SwitchBWGBps: NVL72NVLink5GBps, SwitchLatencyUs: 0.8,
 		TensorCoreTFLOPS: NVL72BlackwellTensorTFLOPS, BatchTokens: m,
 	}
 }
