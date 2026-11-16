@@ -73,11 +73,14 @@ func (d DecodeWeightDType) BytesPerWeight() (int, error) {
 	}
 }
 
-// LlamaRoPEScaling configures Llama-3 smooth wavelength rotary frequency scaling.
+// LlamaRoPEScaling configures Llama-3 smooth wavelength rotary frequency
+// scaling. The factors are float64, as a checkpoint's config.json gives
+// them: transformers divides by them in float64 before rounding to float32,
+// so a factor rounded to float32 first can move a frequency by an ulp.
 type LlamaRoPEScaling struct {
-	Factor         float32
-	LowFreqFactor  float32
-	HighFreqFactor float32
+	Factor         float64
+	LowFreqFactor  float64
+	HighFreqFactor float64
 	OrigMaxPos     int
 }
 
@@ -1703,6 +1706,24 @@ extern "C" __global__ void %s%s(
 }
 `
 
+// ropeInvFreq returns the HeadDim/2 rotary inverse frequencies of c,
+// with Llama-3 smooth wavelength scaling when c.RoPEScaling is enabled.
+func (c LlamaDecodeConfig) ropeInvFreq() ([]float32, error) {
+	inv, err := rope.InvFreq(float64(c.RoPETheta), c.HeadDim)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	if s := c.RoPEScaling; s.Enabled() {
+		rope.Smooth{
+			Factor:                        s.Factor,
+			LowFreqFactor:                 s.LowFreqFactor,
+			HighFreqFactor:                s.HighFreqFactor,
+			OriginalMaxPositionEmbeddings: s.OrigMaxPos,
+		}.Scale(inv)
+	}
+	return inv, nil
+}
+
 // LlamaDecodeMegakernelSource emits the persistent multi-CTA CUDA C++ decode
 // megakernel source and entry point for cfg.
 func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, err error) {
@@ -1876,17 +1897,9 @@ func NewLlamaCPUReference(cfg LlamaDecodeConfig, weights *LlamaModelWeightsF32) 
 		return nil, fmt.Errorf("%w: nil or mismatched layer weights", ErrInvalidConfig)
 	}
 	cfg = cfg.withDefaults()
-	invFreq, err := rope.InvFreq(float64(cfg.RoPETheta), cfg.HeadDim)
+	invFreq, err := cfg.ropeInvFreq()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
-	}
-	if s := cfg.RoPEScaling; s.Enabled() {
-		rope.Smooth{
-			Factor:                        float64(s.Factor),
-			LowFreqFactor:                 float64(s.LowFreqFactor),
-			HighFreqFactor:                float64(s.HighFreqFactor),
-			OriginalMaxPositionEmbeddings: s.OrigMaxPos,
-		}.Scale(invFreq)
+		return nil, err
 	}
 	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim
 	kCache := make([][]float32, cfg.NumHiddenLayers)
