@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/tmc/lib/nvidia/x/rope"
 )
 
 //go:embed arch_ops.cu
@@ -134,9 +136,12 @@ func BuildRoPEInvFreqTable(cfg RoPEConfig) (invFreq []float32, mscale float32, e
 
 	rotDim := cfg.EffectiveRotaryDim()
 	half := rotDim / 2
-	invFreq = make([]float32, half)
+	if cfg.Mode == RoPEPiecewiseSmooth {
+		return piecewiseSmoothInvFreq(cfg, rotDim)
+	}
 	mscale = 1.0
 
+	invFreq = make([]float32, half)
 	for i := 0; i < half; i++ {
 		exp := float64(2*i) / float64(rotDim)
 		baseInv := 1.0 / math.Pow(cfg.Theta, exp)
@@ -144,38 +149,6 @@ func BuildRoPEInvFreqTable(cfg RoPEConfig) (invFreq []float32, mscale float32, e
 		switch cfg.Mode {
 		case RoPEStandard, RoPEPartial:
 			invFreq[i] = float32(baseInv)
-
-		case RoPEPiecewiseSmooth:
-			origMax := cfg.OrigMaxPos
-			if origMax <= 0 {
-				origMax = 8192
-			}
-			lowFactor := cfg.LowFreqFactor
-			if lowFactor <= 0 {
-				lowFactor = 1.0
-			}
-			highFactor := cfg.HighFreqFactor
-			if highFactor <= lowFactor {
-				highFactor = 4.0
-			}
-			scale := cfg.ScaleFactor
-			wavelen := (2.0 * math.Pi) / baseInv
-			lowFreqWavelen := float64(origMax) / lowFactor
-			highFreqWavelen := float64(origMax) / highFactor
-
-			var tuned float64
-			if wavelen < highFreqWavelen {
-				// High frequency (short wavelength): no interpolation.
-				tuned = baseInv
-			} else if wavelen > lowFreqWavelen {
-				// Low frequency (long wavelength): full linear interpolation.
-				tuned = baseInv / scale
-			} else {
-				// Smooth ramp between low and high frequency thresholds.
-				smooth := (float64(origMax)/wavelen - lowFactor) / (highFactor - lowFactor)
-				tuned = (1.0-smooth)*(baseInv/scale) + smooth*baseInv
-			}
-			invFreq[i] = float32(tuned)
 
 		case RoPEYaRN:
 			origMax := cfg.OrigMaxPos
@@ -219,6 +192,31 @@ func BuildRoPEInvFreqTable(cfg RoPEConfig) (invFreq []float32, mscale float32, e
 	}
 
 	return invFreq, mscale, nil
+}
+
+// piecewiseSmoothInvFreq is the RoPEPiecewiseSmooth table: [rope.Smooth]
+// scaling, with OrigMaxPos 8192, LowFreqFactor 1 and
+// HighFreqFactor 4 when they are unset or out of range.
+func piecewiseSmoothInvFreq(cfg RoPEConfig, rotDim int) ([]float32, float32, error) {
+	s := rope.Smooth{Factor: cfg.ScaleFactor, LowFreqFactor: cfg.LowFreqFactor, HighFreqFactor: cfg.HighFreqFactor, OriginalMaxPositionEmbeddings: cfg.OrigMaxPos}
+	if s.OriginalMaxPositionEmbeddings <= 0 {
+		s.OriginalMaxPositionEmbeddings = 8192
+	}
+	if s.LowFreqFactor <= 0 {
+		s.LowFreqFactor = 1.0
+	}
+	if s.HighFreqFactor <= s.LowFreqFactor {
+		s.HighFreqFactor = 4.0
+	}
+	if err := s.Validate(); err != nil {
+		return nil, 0, fmt.Errorf("rope config: %w", err)
+	}
+	inv, err := rope.InvFreq(cfg.Theta, rotDim)
+	if err != nil {
+		return nil, 0, fmt.Errorf("rope config: %w", err)
+	}
+	s.Scale(inv)
+	return inv, 1.0, nil
 }
 
 func yarnFindCorrectionDim(numRotations float64, dim int, base float64, maxPositionEmbeddings int) float64 {

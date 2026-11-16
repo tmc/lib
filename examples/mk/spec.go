@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/rope"
 )
 
 // DType identifies the storage and compute element format for a tensor or topology.
@@ -582,7 +583,8 @@ func (t *Topology) IsEOS(tok int32) bool {
 }
 
 // RopeInvFreq returns the HeadDim/2 rotary inverse frequencies in float32,
-// applying wavelength-smoothed frequency scaling when RopeScaling is configured.
+// applying RopeScaling as transformers does (see [rope.Scaling]). It
+// refuses a scaling type package rope does not implement.
 func (t *Topology) RopeInvFreq() ([]float32, error) {
 	if t == nil {
 		return nil, errors.New("rope: nil topology")
@@ -591,40 +593,24 @@ func (t *Topology) RopeInvFreq() ([]float32, error) {
 	if dim <= 0 && t.NumAttentionHeads > 0 {
 		dim = t.HiddenSize / t.NumAttentionHeads
 	}
-	if dim <= 0 || dim%2 != 0 {
-		return nil, fmt.Errorf("rope: head dimension %d is not even", dim)
-	}
 	base := t.RopeTheta
 	if base == 0 {
 		base = 10000
 	}
-	inv := make([]float32, dim/2)
-	for i := range inv {
-		inv[i] = float32(1 / math.Pow(base, float64(float32(2*i)/float32(dim))))
+	inv, err := rope.InvFreq(base, dim)
+	if err != nil {
+		return nil, fmt.Errorf("rope: %w", err)
 	}
-	rs := t.RopeScaling
-	if rs == nil {
-		return inv, nil
-	}
-	kind := strings.ToLower(strings.TrimSpace(firstNonEmpty(rs.RopeType, rs.Type)))
-	if kind == "" || kind == "default" {
-		return inv, nil
-	}
-	if rs.Factor <= 0 || rs.HighFreqFactor <= rs.LowFreqFactor || rs.OriginalMaxPositionEmbeddings <= 0 {
-		return nil, fmt.Errorf("rope: invalid rope_scaling parameters for kind %q", kind)
-	}
-	old := float32(rs.OriginalMaxPositionEmbeddings)
-	factor, low, high := float32(rs.Factor), float32(rs.LowFreqFactor), float32(rs.HighFreqFactor)
-	lowWavelen, highWavelen := old/low, old/high
-	for i, f := range inv {
-		wavelen := 2 * math.Pi / f
-		switch {
-		case wavelen < highWavelen:
-		case wavelen > lowWavelen:
-			inv[i] = f / factor
-		default:
-			smooth := (old/wavelen - low) / (high - low)
-			inv[i] = (1-smooth)*f/factor + smooth*f
+	if rs := t.RopeScaling; rs != nil {
+		s := rope.Scaling{
+			Type:                          strings.ToLower(strings.TrimSpace(firstNonEmpty(rs.RopeType, rs.Type))),
+			Factor:                        rs.Factor,
+			LowFreqFactor:                 rs.LowFreqFactor,
+			HighFreqFactor:                rs.HighFreqFactor,
+			OriginalMaxPositionEmbeddings: rs.OriginalMaxPositionEmbeddings,
+		}
+		if err := s.Apply(inv); err != nil {
+			return nil, fmt.Errorf("rope: %w", err)
 		}
 	}
 	return inv, nil

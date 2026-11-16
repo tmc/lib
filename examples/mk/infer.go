@@ -1139,9 +1139,11 @@ func populateExecutorWeightsFromBindings(
 	loaded map[string]LoadedTensor,
 ) error {
 	exec.RealCheckpoint = true
-	if invFreq, err := topo.RopeInvFreq(); err == nil {
-		exec.RopeInvFreq = invFreq
+	invFreq, err := topo.RopeInvFreq()
+	if err != nil {
+		return fmt.Errorf("checkpoint executor: %w", err)
 	}
+	exec.RopeInvFreq = invFreq
 	h := topo.HiddenSize
 	hasLMHead := false
 	for _, b := range bindings {
