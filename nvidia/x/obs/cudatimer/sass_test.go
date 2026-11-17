@@ -45,3 +45,21 @@ func TestJudgeLoops(t *testing.T) {
 		})
 	}
 }
+
+func TestCoresident(t *testing.T) {
+	tests := []struct {
+		grid, perSM, sms int
+		ok               bool
+	}{
+		{48, 1, 48, true},
+		{49, 1, 48, false},
+		{96, 2, 48, true},
+		{1, 0, 48, false},
+	}
+	for _, tt := range tests {
+		err := coresident("k", tt.grid, tt.perSM, tt.sms)
+		if (err == nil) != tt.ok || err != nil && !strings.Contains(err.Error(), "exceeds") {
+			t.Errorf("coresident(%d, %d, %d) = %v, want ok %v", tt.grid, tt.perSM, tt.sms, err, tt.ok)
+		}
+	}
+}

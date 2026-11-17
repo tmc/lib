@@ -97,13 +97,28 @@ func (d *device) read(p driver.DevicePtr, n int) []uint64 {
 // launch runs kernel name and waits for it.
 func (d *device) launch(name string, grid, block, dyn uint32, args ...any) {
 	d.t.Helper()
+	if err := d.run(name, grid, block, dyn, false, args...); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// launchTogether runs kernel name, whose blocks wait for each other, so
+// that every block is resident at once: it refuses a grid larger than
+// the device can hold and launches cooperatively, which schedules all
+// blocks together or fails, rather than leaving some to start only after
+// others have finished.
+func (d *device) launchTogether(name string, grid, block, dyn uint32, args ...any) error {
+	return d.run(name, grid, block, dyn, true, args...)
+}
+
+func (d *device) run(name string, grid, block, dyn uint32, together bool, args ...any) error {
 	f, err := d.mod.Function(name)
 	if err != nil {
-		d.t.Fatal(err)
+		return err
 	}
 	if dyn > 0 {
 		if err := f.SetAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, int32(dyn)); err != nil {
-			d.t.Fatalf("%s: dynamic shared memory %d: %v", name, dyn, err)
+			return fmt.Errorf("%s: dynamic shared memory %d: %w", name, dyn, err)
 		}
 	}
 	ptrs := make([]unsafe.Pointer, len(args))
@@ -116,35 +131,62 @@ func (d *device) launch(name string, grid, block, dyn uint32, args ...any) {
 		case uint32:
 			ptrs[i] = unsafe.Pointer(&a)
 		default:
-			d.t.Fatalf("%s: argument %d has type %T", name, i, a)
+			return fmt.Errorf("%s: argument %d has type %T", name, i, a)
 		}
 	}
-	if err := f.LaunchKernel(driver.Dim3{X: grid, Y: 1, Z: 1}, driver.Dim3{X: block, Y: 1, Z: 1}, dyn, d.stream, ptrs); err != nil {
-		d.t.Fatalf("%s: launch: %v", name, err)
+	g, b := driver.Dim3{X: grid, Y: 1, Z: 1}, driver.Dim3{X: block, Y: 1, Z: 1}
+	if together {
+		if v, err := d.dev.Attribute(driver.DevAttrCooperativeLaunch); err != nil || v == 0 {
+			return fmt.Errorf("%s: device cannot launch cooperatively (%d, %v)", name, v, err)
+		}
+		perSM, err := f.MaxActiveBlocksPerMultiprocessorWithFlags(int32(block), uint(dyn), 0)
+		if err != nil {
+			return fmt.Errorf("%s: occupancy: %w", name, err)
+		}
+		if err := coresident(name, int(grid), int(perSM), d.sms); err != nil {
+			return err
+		}
+		err = f.LaunchCooperativeKernel(g, b, dyn, d.stream, ptrs)
+		if err != nil {
+			return fmt.Errorf("%s: cooperative launch: %w", name, err)
+		}
+	} else if err := f.LaunchKernel(g, b, dyn, d.stream, ptrs); err != nil {
+		return fmt.Errorf("%s: launch: %w", name, err)
 	}
 	if err := d.stream.Synchronize(); err != nil {
-		d.t.Fatalf("%s: %v", name, err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
+	return nil
+}
+
+// coresident reports whether grid blocks fit on the device at once, at
+// perSM resident blocks per SM on sms SMs.
+func coresident(name string, grid, perSM, sms int) error {
+	if c := perSM * sms; grid > c {
+		return fmt.Errorf("%s: grid of %d blocks exceeds the %d that can be resident at once (%d per SM x %d SMs)", name, grid, c, perSM, sms)
+	}
+	return nil
 }
 
 // report is what one native run writes, alongside its ledger rows.
 type report struct {
-	Start    time.Time           `json:"start"`
-	Lock     string              `json:"gpu_lock_held"`
-	Label    string              `json:"gpu_lock_label"`
-	Arch     string              `json:"arch"`
-	SMs      int                 `json:"sms"`
-	NVRTC    string              `json:"nvrtc"`
-	CubinSHA string              `json:"cubin_sha256"`
-	Loops    map[string][]string `json:"loop_reads"` // timer reads of each kernel's loops
-	Steps    map[string]stepOut  `json:"steps"`
-	Nanos    []nanosOut          `json:"nanos"`
-	Unit     unitOut             `json:"unit"`
-	Tears    map[string]tearOut  `json:"tears"`
-	Rate     []rateOut           `json:"rate"`
-	Release  map[string]relOut   `json:"release"`
-	Ping     map[string]pingOut  `json:"ping"`
-	Ledger   []claim             `json:"-"`
+	Start          time.Time           `json:"start"`
+	Lock           string              `json:"gpu_lock_held"`
+	Label          string              `json:"gpu_lock_label"`
+	Arch           string              `json:"arch"`
+	SMs            int                 `json:"sms"`
+	NVRTC          string              `json:"nvrtc"`
+	CubinSHA       string              `json:"cubin_sha256"`
+	Loops          map[string][]string `json:"loop_reads"` // timer reads of each kernel's loops
+	Steps          map[string]stepOut  `json:"steps"`
+	Nanos          []nanosOut          `json:"nanos"`
+	Oversubscribed string              `json:"oversubscribed_release"`
+	Unit           unitOut             `json:"unit"`
+	Tears          map[string]tearOut  `json:"tears"`
+	Rate           []rateOut           `json:"rate"`
+	Release        map[string]relOut   `json:"release"`
+	Ping           map[string]pingOut  `json:"ping"`
+	Ledger         []claim             `json:"-"`
 }
 
 type stepOut struct {
@@ -688,7 +730,9 @@ func probeRelease(d *device, r *report) {
 	run := func(name string, late uint32, cycles uint64) relOut {
 		buf.MemsetD8(0, uint(8*releases*blocks*ReleaseRow))
 		words.MemsetD8(0, 16)
-		d.launch("timer_release", uint32(blocks), 64, d.dyn, buf, words, words+4, uint32(releases), late, cycles, errw)
+		if err := d.launchTogether("timer_release", uint32(blocks), 64, d.dyn, buf, words, words+4, uint32(releases), late, cycles, errw); err != nil {
+			t.Fatal(err)
+		}
 		if e := d.read(errw, 1)[0]; e != 0 {
 			t.Fatalf("release %s: spin timed out (%#x)", name, e)
 		}
@@ -706,6 +750,30 @@ func probeRelease(d *device, r *report) {
 		t.Logf("release %s: %+v", name, o)
 		return o
 	}
+	// Control: one block more than fits at once must be refused, not
+	// launched to spin until some time out.
+	f, err := d.mod.Function("timer_release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, int32(d.dyn)); err != nil {
+		t.Fatal(err)
+	}
+	perSM, err := f.MaxActiveBlocksPerMultiprocessorWithFlags(64, uint(d.dyn), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("timer_release: %d resident blocks per SM", perSM)
+	words.MemsetD8(0, 16)
+	errw.MemsetD8(0, 8)
+	over := int(perSM)*d.sms + 1
+	big := d.alloc(releases * over * ReleaseRow)
+	err = d.launchTogether("timer_release", uint32(over), 64, d.dyn, big, words, words+4, uint32(releases), ^uint32(0), uint64(0), errw)
+	r.Oversubscribed = fmt.Sprint(err)
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("control: oversubscribed release grid of %d: err %v (device err word %#x), want refused", over, err, d.read(errw, 1)[0])
+	}
+	t.Logf("oversubscribed release refused: %v", err)
 	base := run("base", ^uint32(0), 0)
 	late := run("late", 5, lateCycles)
 	ghz := r.Rate[0].GHz
@@ -733,7 +801,9 @@ func probePing(d *device, r *report, tick uint64) {
 	run := func(name string, slow uint32, cycles uint64) pingOut {
 		rows.MemsetD8(0, uint(8*blocks*pingRounds*PingRow))
 		mail.MemsetD8(0, uint(16*blocks))
-		d.launch("timer_pingpong", uint32(blocks), 32, d.dyn, rows, mail, uint32(pingRounds), slow, cycles, errw)
+		if err := d.launchTogether("timer_pingpong", uint32(blocks), 32, d.dyn, rows, mail, uint32(pingRounds), slow, cycles, errw); err != nil {
+			t.Fatal(err)
+		}
 		if e := d.read(errw, 1)[0]; e != 0 {
 			t.Fatalf("ping %s: spin timed out (%#x)", name, e)
 		}
