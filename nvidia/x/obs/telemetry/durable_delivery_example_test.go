@@ -1,0 +1,102 @@
+package telemetry_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/host/otlp"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
+)
+
+func ExampleNewDurableDelivery() {
+	s := otlp.NewSink()
+	defer s.Close()
+
+	spoolDir, err := os.MkdirTemp("", "spool-example-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(spoolDir)
+
+	d, err := telemetry.NewDurableDelivery(telemetry.DurableDeliveryConfig{
+		Delivery: telemetry.DeliveryConfig{
+			Endpoint:           s.URL + "/v1/metrics",
+			Client:             s.Client(),
+			MaxQueuedBatches:   2,
+			MaxQueuedBytes:     4096,
+			MaxBatchBytes:      2048,
+			MaxBatchDataPoints: 10,
+			MaxResponseBytes:   1024,
+			MaxAttempts:        1,
+			BatchTimeout:       5 * time.Second,
+			RequestTimeout:     2 * time.Second,
+			ShutdownTimeout:    5 * time.Second,
+		},
+		SpoolDir:        filepath.Join(spoolDir, "task-spool"),
+		Owner:           "example-task",
+		MaxSpoolBatches: 10,
+		MaxSpoolBytes:   65536,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	payload := []byte(`{"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"nvtelemetry.power","unit":"W","gauge":{"dataPoints":[{"asDouble":46}]}}]}]}]}`)
+	if err := d.Enqueue(context.Background(), payload); err != nil {
+		panic(err)
+	}
+	if err := d.Close(context.Background()); err != nil {
+		panic(err)
+	}
+
+	fmt.Println(d.Stats().SucceededBatches)
+	// Output: 1
+}
+
+func ExampleNewLogsDurableDelivery() {
+	s := otlp.NewSink()
+	defer s.Close()
+
+	spoolDir, err := os.MkdirTemp("", "spool-logs-example-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(spoolDir)
+
+	d, err := telemetry.NewLogsDurableDelivery(telemetry.DurableDeliveryConfig{
+		Delivery: telemetry.DeliveryConfig{
+			Endpoint:           s.URL + "/v1/logs",
+			Client:             s.Client(),
+			MaxQueuedBatches:   2,
+			MaxQueuedBytes:     4096,
+			MaxBatchBytes:      2048,
+			MaxBatchDataPoints: 10,
+			MaxResponseBytes:   1024,
+			MaxAttempts:        1,
+			BatchTimeout:       5 * time.Second,
+			RequestTimeout:     2 * time.Second,
+			ShutdownTimeout:    5 * time.Second,
+		},
+		SpoolDir:        filepath.Join(spoolDir, "task-spool"),
+		Owner:           "example-logs-task",
+		MaxSpoolBatches: 10,
+		MaxSpoolBytes:   65536,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	payload := []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"timeUnixNano":"100","body":{"stringValue":"gpu throttle cleared"}}]}]}]}`)
+	if err := d.Enqueue(context.Background(), payload); err != nil {
+		panic(err)
+	}
+	if err := d.Close(context.Background()); err != nil {
+		panic(err)
+	}
+
+	fmt.Println(d.Stats().SucceededBatches)
+	// Output: 1
+}

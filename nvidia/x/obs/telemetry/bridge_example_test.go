@@ -1,0 +1,24 @@
+package telemetry_test
+
+import (
+	"fmt"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
+)
+
+func Example_bridge() {
+	s := telemetry.Snapshot{
+		Owner: [16]byte{1}, Generation: 1, PublishedUnix: 1,
+		EpochID: "example-epoch", ClockDomain: "synthetic_fixture", SchemaVersion: 2,
+		Devices: []telemetry.DeviceMetadata{{UUID: "GPU-example"}},
+	}
+	data, err := telemetry.Encode(s)
+	if err != nil {
+		panic(err)
+	}
+	decoded, err := telemetry.DecodeBridge(data)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(decoded.Generation, decoded.Devices[0].UUID, len(data))
+	// Output: 1 GPU-example 35024
+}
