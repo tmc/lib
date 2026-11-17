@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func TestConcurrentWithContextAndClose(t *testing.T) {
@@ -113,7 +113,7 @@ func TestNestedContextRunDuringRelease(t *testing.T) {
 	}()
 	<-entered
 	released := make(chan error, 1)
-	go func() { released <- ctx.Release() }()
+	go func() { released <- ctx.Close() }()
 	// Give Release time to start waiting for the outer Run.
 	time.Sleep(100 * time.Millisecond)
 	select {
@@ -349,7 +349,7 @@ func TestContextRunRestoresCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ctx.Release()
+	defer ctx.Close()
 
 	defer driver.Context(0).SetCurrent()
 	if err := driver.Context(0).SetCurrent(); err != nil {
@@ -400,7 +400,7 @@ func TestContextRunRestoresChangedCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ctx.Release()
+	defer ctx.Close()
 	previous, err := driver.CtxGetCurrent()
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +450,7 @@ func TestRepeatedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctxOwner := owners.Add("context", ctx.Release)
+	ctxOwner := owners.Add("context", ctx.Close)
 	var streamOwner, eventOwner *cuda.TestOwner
 	stream, err := dev.NewStream()
 	if stream != nil {
@@ -482,7 +482,7 @@ func TestRepeatedRelease(t *testing.T) {
 	}{
 		{"event", eventOwner, event.Close},
 		{"stream", streamOwner, stream.Close},
-		{"context", ctxOwner, ctx.Release},
+		{"context", ctxOwner, ctx.Close},
 		{"device", devOwner, dev.Close},
 	}
 	for _, tt := range tests {

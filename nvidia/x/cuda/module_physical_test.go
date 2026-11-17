@@ -95,12 +95,12 @@ ret;
 	}
 	k, err := m.Function("set_value")
 	check(err)
-	badLaunch := k.Launch([3]uint32{1, 1, 1}, [3]uint32{uint32(maxThreads + 1), 1, 1}, 0, 0, []unsafe.Pointer{unsafe.Pointer(&p)})
+	badLaunch := k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{uint32(maxThreads + 1), 1, 1}, 0, 0, []unsafe.Pointer{unsafe.Pointer(&p)})
 	if !errors.Is(badLaunch, driver.ErrInvalidValue) {
 		t.Fatalf("oversized block: %v", badLaunch)
 	}
 	t.Logf("driver rejected block exceeding %d threads: %v", maxThreads, badLaunch)
-	check(k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, []unsafe.Pointer{unsafe.Pointer(&p)}))
+	check(k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, []unsafe.Pointer{unsafe.Pointer(&p)}))
 	var got uint32
 	check(m.ctx.Run(func() error {
 		if err := driver.CtxSynchronize(); err != nil {
@@ -115,7 +115,7 @@ ret;
 	p = 0
 	check(m.Close())
 	check(m.Close())
-	if err := k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil); err == nil {
+	if err := k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil); err == nil {
 		t.Fatal("kernel launched after close")
 	}
 	if _, err := m.Function("set_value"); err == nil {

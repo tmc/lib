@@ -112,10 +112,10 @@ func (c *Context) release() {
 	}
 }
 
-// Release releases the context. If this context was obtained via [Device.PrimaryContext],
-// it releases the reference. Otherwise, it destroys the context. Release
+// Close releases the context. If this context was obtained via [Device.PrimaryContext],
+// it releases the reference. Otherwise, it destroys the context. Close
 // waits for calls to Run in progress to end. Repeated calls are safe.
-func (c *Context) Release() error {
+func (c *Context) Close() error {
 	if c == nil {
 		return nil
 	}
@@ -131,6 +131,10 @@ func (c *Context) Release() error {
 		c.mu.Lock()
 	}
 	if c.released {
+		return nil
+	}
+	if !c.isPrimary && c.raw == 0 {
+		c.released = true
 		return nil
 	}
 	if c.isPrimary && c.device != nil {

@@ -211,6 +211,9 @@ func (e *Event) Done() <-chan struct{} {
 // but context restoration fails, Close returns the error and the event remains
 // destroyed.
 func (e *Event) Close() error {
+	if e == nil {
+		return nil
+	}
 	return e.closeWith(e.device.WithContext, func() error { return e.raw.Close() })
 }
 
@@ -219,6 +222,10 @@ func (e *Event) closeWith(run func(func() error) error, destroy func() error) er
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.destroyed {
+		return nil
+	}
+	if e.raw == 0 && e.device == nil {
+		e.destroyed = true
 		return nil
 	}
 	if err := run(func() error {

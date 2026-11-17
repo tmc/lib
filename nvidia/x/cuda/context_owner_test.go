@@ -283,10 +283,13 @@ func TestContextOwnerPublicCloseRoute(t *testing.T) {
 				method = fn
 			}
 		}
-		if method == nil || len(method.Body.List) != 1 {
+		if method == nil || len(method.Body.List) != 2 {
 			t.Fatalf("%s public Close bypassed its state helper", tt.file)
 		}
-		ret, ok := method.Body.List[0].(*ast.ReturnStmt)
+		if _, ok := method.Body.List[0].(*ast.IfStmt); !ok {
+			t.Fatalf("%s public Close must begin with nil check", tt.file)
+		}
+		ret, ok := method.Body.List[1].(*ast.ReturnStmt)
 		if !ok || len(ret.Results) != 1 {
 			t.Fatal("public Close must return helper result")
 		}

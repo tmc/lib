@@ -176,7 +176,7 @@ func (d *Device) Close() error {
 	if d.ctx == nil {
 		return nil
 	}
-	err := d.ctx.Release()
+	err := d.ctx.Close()
 	if err == nil {
 		d.ctx = nil
 	}

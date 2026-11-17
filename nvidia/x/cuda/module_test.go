@@ -15,7 +15,7 @@ func TestClosedModule(t *testing.T) {
 		t.Fatal("lookup on closed module")
 	}
 	k := &Kernel{module: m}
-	if err := k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil); err == nil {
+	if err := k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil); err == nil {
 		t.Fatal("launch on closed module")
 	}
 }
@@ -41,7 +41,13 @@ func ExampleModule_Function() {
 
 func ExampleKernel_Launch() {
 	var k Kernel
-	fmt.Println(k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil))
+	fmt.Println(k.Grid(1, 1, 1).Block(32, 1, 1).Launch())
+	// Output: cudalaunch: launch kernel: cuda: closed module
+}
+
+func ExampleKernel_LaunchRaw() {
+	var k Kernel
+	fmt.Println(k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil))
 	// Output: cuda: closed module
 }
 

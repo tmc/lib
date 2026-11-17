@@ -47,7 +47,7 @@ func (m *Module) Close() error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.close(m.ctx.Run, driver.CtxSynchronize, m.raw.Close, m.ctx.Release)
+	return m.close(m.ctx.Run, driver.CtxSynchronize, m.raw.Close, m.ctx.Close)
 }
 
 // close releases resources in order. The caller holds m.mu.
@@ -221,7 +221,7 @@ func (k *Kernel) run(fn func() error) error {
 // stream and device arguments must belong to the module's context. Argument
 // values are copied during the call; device allocations must remain live until
 // execution finishes. Closing the module waits for that execution.
-func (k *Kernel) Launch(grid, block [3]uint32, sharedBytes uint32, stream driver.Stream, args []unsafe.Pointer) error {
+func (k *Kernel) LaunchRaw(grid, block [3]uint32, sharedBytes uint32, stream driver.Stream, args []unsafe.Pointer) error {
 	if k == nil || k.module == nil {
 		return fmt.Errorf("cuda: closed module")
 	}
@@ -276,4 +276,75 @@ func (k *Kernel) LaunchEx(config *driver.LaunchConfig, args []unsafe.Pointer) er
 		return fmt.Errorf("cuda: launch kernel ex: %w", err)
 	}
 	return nil
+}
+
+// Grid begins a fluent launch configuration for k with 3D grid dimensions.
+func (k *Kernel) Grid(x, y, z uint32) *Launcher {
+	return OwnedKernel(k).Grid(x, y, z)
+}
+
+// Block begins a fluent launch configuration for k with 3D thread-block dimensions.
+func (k *Kernel) Block(x, y, z uint32) *Launcher {
+	return OwnedKernel(k).Block(x, y, z)
+}
+
+// SharedMem begins a fluent launch configuration for k with dynamic shared memory bytes.
+func (k *Kernel) SharedMem(bytes uint32) *Launcher {
+	return OwnedKernel(k).SharedMem(bytes)
+}
+
+// On begins a fluent launch configuration for k bound to stream.
+func (k *Kernel) On(stream *Stream) *Launcher {
+	return OwnedKernel(k).On(stream)
+}
+
+// Config begins a fluent launch configuration for k from cfg.
+func (k *Kernel) Config(cfg Config) *Launcher {
+	return OwnedKernel(k).Config(cfg)
+}
+
+// WithAttrs begins a fluent launch configuration for k with extended launch attributes.
+func (k *Kernel) WithAttrs(attrs ...driver.LaunchAttribute) *Launcher {
+	return OwnedKernel(k).WithAttrs(attrs...)
+}
+
+// WithCooperative begins a fluent cooperative launch configuration for k.
+func (k *Kernel) WithCooperative(enable bool) *Launcher {
+	return OwnedKernel(k).WithCooperative(enable)
+}
+
+// WithClusterDim begins a fluent launch configuration for k with thread-block cluster dimensions.
+func (k *Kernel) WithClusterDim(dim driver.Dim3) *Launcher {
+	return OwnedKernel(k).WithClusterDim(dim)
+}
+
+// WithProgrammaticStreamSerialization begins a fluent PDL launch configuration for k.
+func (k *Kernel) WithProgrammaticStreamSerialization(enable bool) *Launcher {
+	return OwnedKernel(k).WithProgrammaticStreamSerialization(enable)
+}
+
+// WithDeviceUpdatable begins a fluent device-updatable graph node configuration for k.
+func (k *Kernel) WithDeviceUpdatable(enable bool) *Launcher {
+	return OwnedKernel(k).WithDeviceUpdatable(enable)
+}
+
+// WithSignature begins a fluent launch configuration for k validated against sig.
+func (k *Kernel) WithSignature(sig Signature) *Launcher {
+	return OwnedKernel(k).WithSignature(sig)
+}
+
+// WithCheck begins a fluent launch configuration for k with a pre-launch check hook.
+func (k *Kernel) WithCheck(fn func(args []any) error) *Launcher {
+	return OwnedKernel(k).WithCheck(fn)
+}
+
+// Count begins a fluent launch configuration for k recording submissions into c.
+func (k *Kernel) Count(c *Counter) *Launcher {
+	return OwnedKernel(k).Count(c)
+}
+
+// Launch dispatches k with a default 1x1x1 grid and 1x1x1 block, marshaling Go
+// values and typed Slice[T] arguments while holding the parent module open.
+func (k *Kernel) Launch(args ...any) error {
+	return OwnedKernel(k).Launch(args...)
 }

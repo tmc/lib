@@ -1,37 +1,36 @@
-// Package cuda provides idiomatic, high-level Go abstractions over NVIDIA CUDA
-// devices, execution contexts, streams, and events.
+// Package cuda provides Idiomatic Go device, context, stream, event, module,
+// memory, kernel launch, data-type, and capability-sentinel primitives over
+// the NVIDIA CUDA Driver API.
 //
-// All operations build upon the purego dynamic bindings in [github.com/tmc/lib/nvidia/driver],
-// requiring no cgo and no CUDA development headers during build time.
+// # Lifecycle and Resource Teardown
 //
-// # Concurrency and Thread Affinity
+// Every resource-owning handle in package cuda implements [io.Closer] with an
+// idempotent, nil-safe Close() error method: [Device], [Context], [Stream],
+// [Event], [EventTimer], [Module], [Slice], [HostAllocation],
+// [MappedAllocation], [MappedStreamBridge], [Completion], [Pool], and [Arena].
+// [Arena.Release] rolls back a scoped [Mark] within a live arena, while
+// [Arena.Close] releases all backing allocations.
 //
-// The CUDA Driver API associates execution contexts with the calling OS thread.
-// Because the Go runtime multiplexes goroutines across multiple OS threads (M:N scheduling),
-// setting a thread-local context via [driver.CtxSetCurrent] is hazardous if the goroutine
-// switches threads across scheduling points.
+// # Module Binding and Kernel Launch
 //
-// Package cuda avoids context-drift by managing device primary contexts and providing
-// explicit, stream-ordered operations. When thread-local context manipulation is necessary,
-// use [Device.WithContext], which pins the calling goroutine to its OS thread
-// via [runtime.LockOSThread] for the duration of the closure.
+// [LoadModule] loads a PTX, cubin, or fatbin image onto a [Device], and [Bind]
+// resolves exported *Kernel fields tagged with `cuda:"symbol"`. Every [Kernel]
+// synchronizes launches against [Module.Close] and provides a fluent launch
+// builder directly:
 //
-// # Streams
+//	err := k.Grid(blocks, 1, 1).Block(256, 1, 1).SharedMem(smem).On(stream).Launch(dst, src, int32(n))
 //
-// [Device.NewStream] creates an independent stream; [Device.DefaultStream] returns the
-// device's legacy default stream. Because DefaultStream never returns nil, an API that
-// takes a stream can require one and stay stream-ordered throughout, rather than
-// branching between synchronous and asynchronous paths. A caller that wants the host to
-// wait synchronizes the stream.
+// For driver-level code holding a raw [github.com/tmc/lib/nvidia/driver.Function],
+// [RawKernel] and [BindRaw] provide the same builder without module-ownership tracking.
 //
-// # Context Cancellation
+// # Typed Memory and Sentinels
 //
-// [Stream.Synchronize] accepts a [context.Context]. If the context is cancelled or expires
-// before the stream completes all enqueued operations, [Stream.Synchronize] unblocks
-// while polling and returns [context.Canceled] or [context.DeadlineExceeded]. Native
-// calls and lock acquisition are not interrupted by cancellation. Hardware
-// execution on the physical GPU Streaming Multiprocessors continues until the kernel finishes.
+// [Slice], [Alloc], [AllocAsync], [AllocManaged], [AllocHost], [AllocMapped],
+// [Pool], and [Arena] manage typed device and pinned-host buffers. [DType] and
+// its bit-exact host codecs ([BF16bits], [F16bits], [E4M3bits], [E2M1bits])
+// describe device storage formats. [ErrUnsupported] and [ErrHardwarePending]
+// are the shared capability sentinels matched with [errors.Is].
 //
-// This package is outside the compatibility promise of
-// github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
+// This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
+// Its API may change or be removed in patch releases.
 package cuda

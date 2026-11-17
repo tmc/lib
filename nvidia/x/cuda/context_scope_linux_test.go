@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func TestContextScopeRestoration(t *testing.T) {
@@ -22,7 +22,7 @@ func TestContextScopeRestoration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ctx.Release()
+	defer ctx.Close()
 	previous, err := driver.CtxGetCurrent()
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestContextScopeRestoration(t *testing.T) {
 		}()
 		check(before)
 	}
-	if err := ctx.Release(); err != nil {
+	if err := ctx.Close(); err != nil {
 		t.Fatal(err)
 	}
 	called := false
@@ -103,13 +103,13 @@ func TestKernelLaunchContextScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer own.Release()
+	defer own.Close()
 	foreign, err := driver.NewContext(dev.Raw(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer foreign.Close()
-	cm, err := nvrtcx.Compile(`extern "C" __global__ void empty(){}`, nvrtcx.WithDeviceArch(dev))
+	cm, err := nvrtc.Compile(`extern "C" __global__ void empty(){}`, nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestKernelLaunchContextScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, launch := range []func() error{
-			func() error { return k.Empty.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil) },
+			func() error { return k.Empty.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, 0, nil) },
 			func() error {
 				return k.Empty.LaunchEx(&driver.LaunchConfig{GridDim: driver.Dim3{X: 1, Y: 1, Z: 1}, BlockDim: driver.Dim3{X: 1, Y: 1, Z: 1}}, nil)
 			},

@@ -16,9 +16,9 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // cpuTime returns the CPU time of clock (CLOCK_THREAD_CPUTIME_ID or
@@ -110,7 +110,7 @@ func TestStreamSynchronizeSchedFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("primary context flags %#x active %d, GOMAXPROCS %d, NumCPU %d", pflags, active, runtime.GOMAXPROCS(0), runtime.NumCPU())
-	cm, err := nvrtcx.Compile(spinSource, nvrtcx.WithDeviceArch(dev))
+	cm, err := nvrtc.Compile(spinSource, nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatal(err)
 	}

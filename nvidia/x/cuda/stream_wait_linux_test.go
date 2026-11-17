@@ -17,9 +17,9 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // spinSource holds one thread on %globaltimer for ns nanoseconds.
@@ -39,7 +39,7 @@ type spinKernel struct {
 func (k *spinKernel) launch(s *cuda.Stream, d time.Duration) error {
 	ns := uint64(d)
 	return s.WithHandle(func(h driver.Stream) error {
-		return k.Spin.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&ns)})
+		return k.Spin.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&ns)})
 	})
 }
 
@@ -47,7 +47,7 @@ func TestStreamSynchronizeCancelMidKernel(t *testing.T) {
 	dev := cudatest.RequireDevice(t)
 	owners := cuda.NewTestOwners(t)
 	owners.Add("device", dev.Close)
-	cm, err := nvrtcx.Compile(spinSource, nvrtcx.WithDeviceArch(dev))
+	cm, err := nvrtc.Compile(spinSource, nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestEventSynchronizeCancelMidKernel(t *testing.T) {
 	dev := cudatest.RequireDevice(t)
 	owners := cuda.NewTestOwners(t)
 	owners.Add("device", dev.Close)
-	cm, err := nvrtcx.Compile(spinSource, nvrtcx.WithDeviceArch(dev))
+	cm, err := nvrtc.Compile(spinSource, nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestStreamSynchronizeWaitLatency(t *testing.T) {
 	dev := cudatest.RequireDevice(t)
 	owners := cuda.NewTestOwners(t)
 	owners.Add("device", dev.Close)
-	cm, err := nvrtcx.Compile(spinSource, nvrtcx.WithDeviceArch(dev))
+	cm, err := nvrtc.Compile(spinSource, nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatal(err)
 	}

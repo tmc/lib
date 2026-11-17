@@ -245,6 +245,9 @@ func (s *Stream) WaitEvent(e *Event) error {
 // If destruction succeeds but context restoration fails, Close returns the
 // error after marking the stream destroyed and draining its cleanups.
 func (s *Stream) Close() error {
+	if s == nil {
+		return nil
+	}
 	return s.closeWith(s.device.WithContext,
 		func() error { return s.raw.Synchronize() },
 		func() error { return s.raw.Close() })
@@ -255,6 +258,11 @@ func (s *Stream) Close() error {
 func (s *Stream) closeWith(run func(func() error) error, synchronize, destroy func() error) error {
 	s.lifeMu.Lock()
 	if s.destroyed {
+		s.lifeMu.Unlock()
+		return nil
+	}
+	if !s.isDefault && s.raw == 0 && s.device == nil {
+		s.destroyed = true
 		s.lifeMu.Unlock()
 		return nil
 	}
