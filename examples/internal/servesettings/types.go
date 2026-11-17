@@ -232,6 +232,10 @@ type Model struct {
 	// against 1.09 s uploaded, but decode steps ran 6.7% slower at 1 row and
 	// 15% slower at 16 rows (20 of 20 ABBA pairs).
 	MMapWeights bool `json:"mmap_weights"`
+	// PrefixEviction is the serving prefix cache's eviction order: lru,
+	// branch-lru or predicted-return. The branch-aware orders act only
+	// on requests that carry a kv_session.
+	PrefixEviction string `json:"prefix_eviction"`
 }
 
 func (m Model) Validate() error {
@@ -268,6 +272,11 @@ func (m Model) Validate() error {
 	}
 	if m.WeightDType != "bf16" && m.WeightDType != "fp8" {
 		return fmt.Errorf("serve.weight_dtype must be bf16 or fp8")
+	}
+	switch m.PrefixEviction {
+	case "", "lru", "branch-lru", "predicted-return":
+	default:
+		return fmt.Errorf("kv.prefix_eviction must be lru, branch-lru or predicted-return")
 	}
 	switch m.PDRoles {
 	case "", "off", "mixed2", "split", "dynamic":

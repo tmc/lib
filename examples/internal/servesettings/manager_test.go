@@ -565,6 +565,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"model.memory_plan", false},
 		{"kv.paged_max_seqs", 4},
 		{"kv.paged_prefix_cache", false},
+		{"kv.prefix_eviction", "lru"},
 		{"cli.mxfp4_enabled", false},
 		{"server.http_addr", ""},
 		{"server.admin_token", ""},
@@ -687,6 +688,21 @@ func TestPDRolesValues(t *testing.T) {
 		_, err := New(Options{Bootstrap: map[string]any{"serve.pd_roles": tt.value}})
 		if (err == nil) != tt.ok {
 			t.Errorf("serve.pd_roles=%q: error %v, want ok %v", tt.value, err, tt.ok)
+		}
+	}
+}
+
+func TestPrefixEvictionValues(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		ok    bool
+	}{{"lru", true}, {"branch-lru", true}, {"predicted-return", true}, {"mru", false}} {
+		m, err := New(Options{Bootstrap: map[string]any{"kv.prefix_eviction": tt.value}})
+		if (err == nil) != tt.ok {
+			t.Errorf("kv.prefix_eviction=%q: error %v, want ok %v", tt.value, err, tt.ok)
+		}
+		if err == nil && m.Snapshot().Model.PrefixEviction != tt.value {
+			t.Errorf("kv.prefix_eviction=%q: snapshot has %q", tt.value, m.Snapshot().Model.PrefixEviction)
 		}
 	}
 }

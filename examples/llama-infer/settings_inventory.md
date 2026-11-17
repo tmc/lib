@@ -85,6 +85,7 @@ Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode 
 | `kv.paged_max_seqs` | `model.PagedMaxSeqs` | — | `LLAMA_INFER_PAGED_KV_SEQS` | `int` | `4` | `1..256` | `restart_only` | `startup` | CLI paged KV sequence count |
 | `model.memory_plan` | `model.MemoryPlan` | — | `LLAMA_INFER_MEMPLAN` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | refuse a serving start whose memory plan does not fit |
 | `kv.paged_prefix_cache` | `model.PagedPrefix` | — | `LLAMA_INFER_PAGED_PREFIX` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI paged prefix cache |
+| `kv.prefix_eviction` | `model.PrefixEviction` | — | `LLAMA_INFER_PREFIX_EVICTION` | `string` | `lru` | `lru\|branch-lru\|predicted-return` | `restart_only` | `startup` | serving prefix cache eviction order |
 | `cli.mxfp4_enabled` | `model.MXFP4` | — | `LLAMA_INFER_MXFP4` | `bool` | `false` | `false\|true` | `restart_only` | `startup` | CLI MXFP4 weights |
 | `server.http_addr` | `server.HTTPAddr` | `-http` | — | `string` | `""` | `listen address` | `restart_only` | `startup` | HTTP listen address |
 | `server.admin_token` | `server.AdminToken` | `-admin-token` | — | `string` | `""` | `any` | `restart_only` | `none` | Secret control-plane token |
