@@ -20,8 +20,8 @@ type KVSession struct {
 	SessionID string `json:"session_id"`
 	Version   uint64 `json:"version"`
 	// End marks the branch's last request: the cache releases the
-	// branch's counts when the request's prompt is done, whether it
-	// succeeds, fails or is cancelled.
+	// branch's counts when the request is done, whether it succeeds,
+	// fails, is cancelled or is refused before it is scheduled.
 	End bool `json:"end,omitempty"`
 }
 
@@ -61,6 +61,13 @@ func (s *servePrefixCacheState) attachBranch(ctx context.Context, tokens []int32
 	// ErrStaleBranch: a late request of a replaced version; its blocks
 	// are cached as usual but counted for no branch.
 	s.cache.AttachBranch(cudakv.Branch{ID: k.SessionID, Version: k.Version}, tokens)
+}
+
+// A kvSessionEnder is a serving backend whose prefix cache counts
+// kv_session branches. endKVSession releases the branch's counts if ctx
+// carries its last request; releasing an ended branch does nothing.
+type kvSessionEnder interface {
+	endKVSession(ctx context.Context)
 }
 
 // endBranch releases the branch's counts if ctx carries its last request.

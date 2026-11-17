@@ -241,9 +241,11 @@ func (d serveCUDADevice) queuePrefixStores(p *servePrompt, enabled bool) {
 	d.b.queuePromptPrefixStores(p, enabled)
 }
 
-func (d serveCUDADevice) endPrompt(p *servePrompt) {
-	if d.b.step != nil && d.b.step.prefixGPU != nil {
-		d.b.step.prefixGPU.state.endBranch(p.ctx)
+func (d serveCUDADevice) endPrompt(p *servePrompt) { d.b.endKVSession(p.ctx) }
+
+func (b *serveBackend) endKVSession(ctx context.Context) {
+	if b.step != nil && b.step.prefixGPU != nil {
+		b.step.prefixGPU.state.endBranch(ctx)
 	}
 }
 

@@ -388,6 +388,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		return
 	}
 	reqCtx = withKVSession(reqCtx, req.KVSession)
+	if e, ok := s.continuousEngine.(kvSessionEnder); ok && req.KVSession != nil && req.KVSession.End {
+		// The serving loop releases the branch when it finishes the
+		// prompt, but a request refused before that never reaches it.
+		defer e.endKVSession(reqCtx)
+	}
 
 	// Format prompt from messages
 	isLlama3 := strings.Contains(strings.ToLower(s.cfg.Name), "llama-3") || strings.Contains(strings.ToLower(s.cfg.Name), "llama3")

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -181,6 +182,63 @@ func TestKVSessionReachesBackend(t *testing.T) {
 			}
 			if got := backend.seen[0]; (got == nil) != (tt.want == nil) || got != nil && *got != *tt.want {
 				t.Fatalf("backend saw kv_session %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// endingBackend refuses every prefill and counts branches in a prefix
+// cache, as the CUDA backend does.
+type endingBackend struct {
+	scriptBackend
+	state *servePrefixCacheState
+}
+
+func (b *endingBackend) PrefillBatch(requests []continuousbatch.PrefillRequest) []continuousbatch.Result {
+	results := make([]continuousbatch.Result, len(requests))
+	for i := range results {
+		results[i].Err = errors.New("prompt does not fit")
+	}
+	return results
+}
+
+func (b *endingBackend) endKVSession(ctx context.Context) { b.state.endBranch(ctx) }
+
+// TestKVSessionEndOnRejectedRequest checks that a branch's last request
+// releases the branch's counts when the backend or the scheduler refuses
+// it, so that its prompt never reaches the serving loop.
+func TestKVSessionEndOnRejectedRequest(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		name := "backend refuses"
+		if closed {
+			name = "scheduler refuses"
+		}
+		t.Run(name, func(t *testing.T) {
+			backend := &endingBackend{scriptBackend: scriptBackend{text: "ab"}, state: newServePrefixCacheState(64, 4096)}
+			tokens := makeServePrefixTokens(2*servePrefixBlockTokens, 900)
+			h := cudakv.HashPrefixBlocks(tokens, servePrefixBlockTokens)
+			backend.state.attachBranch(withKVSession(context.Background(), &KVSession{SessionID: "a"}), tokens)
+			if got := backend.state.cache.BranchRefs(h[0]); got != 1 {
+				t.Fatalf("refs after an earlier request of branch a = %d, want 1", got)
+			}
+			srv := NewTelemetryServer(&ModelEngine{}, Config{Name: "test"})
+			sched, err := continuousbatch.New(backend, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = sched.Close() })
+			if closed {
+				_ = sched.Close()
+			}
+			srv.continuous, srv.continuousEngine = sched, backend
+			w := httptest.NewRecorder()
+			body := `{"prompt":"p","max_tokens":2,"kv_session":{"session_id":"a","end":true}}`
+			srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body)))
+			if w.Code == http.StatusOK {
+				t.Fatalf("status %d, want a refusal: %s", w.Code, w.Body)
+			}
+			if got := backend.state.cache.BranchRefs(h[0]); got != 0 {
+				t.Errorf("refs after a's refused last request = %d, want 0", got)
 			}
 		})
 	}
