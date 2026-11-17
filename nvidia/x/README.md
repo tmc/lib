@@ -90,6 +90,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/cuptix/dutycycle](obs/cuptix/dutycycle/) | Package dutycycle computes active and idle GPU duty-cycle intervals from PM sampling streams. |
 | [obs/diag](obs/diag/) | Package diag provides GPU roofline models, kernel census, evidence records, microbenchmark probes, reproducer reduction, sanitizer runners, and workload diagnostics. |
 | [obs/diag/bwprobe](obs/diag/bwprobe/) | Package bwprobe measures device memory and cache bandwidth ceilings, block shapes, stream/owned mixes, and read/write mixes using calibrated GPU microbenchmarks. |
+| [obs/diag/hotcold](obs/diag/hotcold/) | Package hotcold measures what one SASS instruction costs by timing a kernel against a copy of itself with that instruction replaced by a NOP. |
 | [obs/diag/icacheprobe](obs/diag/icacheprobe/) | Package icacheprobe measures GPU instruction-cache capacity and miss boundaries across loop footprints. |
 | [obs/diag/kernelcheck](obs/diag/kernelcheck/) | Package kernelcheck checks compiled NVIDIA CUBIN artifacts against their static ELF/SASS launch contracts, IEEE-754 float32 numerical parity, and CUDA-event interleaved paired timing, producing and verifying kernelreceipt/v0 receipts. |
 | [obs/diag/launchprobe](obs/diag/launchprobe/) | Package launchprobe measures CUDA kernel launch latency and queue overhead. |
