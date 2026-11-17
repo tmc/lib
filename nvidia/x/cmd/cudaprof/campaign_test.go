@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // testRevision is the source revision test manifests and agents name.
@@ -123,7 +123,7 @@ func TestCampaignOrder(t *testing.T) {
 	if r.Interval == nil || r.Interval.Blocks != 6 || r.Interval.Median != 10 {
 		t.Fatalf("interval = %+v", r.Interval)
 	}
-	if r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Complete || r.Effect == nil || r.Effect.Median == nil || *r.Effect.Median != 10 || r.Overhead["target"].Status != cudaevidence.StatusMeasured {
+	if r.Verdict == nil || r.Verdict.Verdict != diag.Complete || r.Effect == nil || r.Effect.Median == nil || *r.Effect.Median != 10 || r.Overhead["target"].Status != diag.StatusMeasured {
 		t.Fatalf("verdict %+v, effect %+v, overhead %+v", r.Verdict, r.Effect, r.Overhead)
 	}
 	for _, a := range r.Verdict.Arms {
@@ -149,7 +149,7 @@ func TestCampaignOrder(t *testing.T) {
 }
 
 func TestCampaignExclusions(t *testing.T) {
-	verdicts := map[string]cudaevidence.Verdict{"output": cudaevidence.Fail, "process": cudaevidence.Incomplete, "iteration": cudaevidence.Fail, "shape": cudaevidence.Fail, "stamp": cudaevidence.Fail}
+	verdicts := map[string]diag.EvidenceVerdict{"output": diag.Fail, "process": diag.Incomplete, "iteration": diag.Fail, "shape": diag.Fail, "stamp": diag.Fail}
 	for _, reason := range []string{"output", "process", "iteration", "shape", "stamp"} {
 		t.Run(reason, func(t *testing.T) {
 			o := testCampaignOptions(t)
@@ -190,7 +190,7 @@ func TestCampaignExclusions(t *testing.T) {
 			if r.Verdict == nil || r.Verdict.Verdict != verdicts[reason] {
 				t.Fatalf("verdict %+v, want %s", r.Verdict, verdicts[reason])
 			}
-			if r.Effect == nil || r.Effect.Status != cudaevidence.StatusUnmeasured || r.Effect.Median != nil {
+			if r.Effect == nil || r.Effect.Status != diag.StatusUnmeasured || r.Effect.Median != nil {
 				t.Fatalf("effect %+v, want UNMEASURED with no number", r.Effect)
 			}
 		})
@@ -292,7 +292,7 @@ func shapeRecords(t *testing.T, n, grid int, annotated bool) timeline.Records {
 		r.Calls = append(r.Calls, timeline.Call{Journal: "j", Process: 1, Thread: 2, Domain: "driver", Correlation: c, Start: at + 10, End: at + 20})
 		if annotated {
 			token, dtype, cache := i, "float32", 32
-			text, err := marker.Encode(marker.Metadata{Phase: "decode", Token: &token, Operation: "attention", DType: &dtype, CacheLength: &cache})
+			text, err := cudaprof.Encode(cudaprof.Metadata{Phase: "decode", Token: &token, Operation: "attention", DType: &dtype, CacheLength: &cache})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -317,15 +317,15 @@ func TestCampaignShapeGate(t *testing.T) {
 		errorRun  int    // a run, from 1, that errors; 0 for none
 		blocks    int
 		launches  int
-		want      cudaevidence.Verdict
+		want      diag.EvidenceVerdict
 		measured  bool
 	}{
-		{"unannotated", "nvtx", false, [2]int{2, 2}, 0, 1, 8, cudaevidence.Unqualified, false},
-		{"unannotated after an errored block", "nvtx", false, [2]int{2, 2}, 2, 2, 16, cudaevidence.Incomplete, false},
-		{"annotated", "nvtx", true, [2]int{2, 2}, 0, 6, 48, cudaevidence.Complete, true},
-		{"annotated, shapes differ", "nvtx", true, [2]int{2, 4}, 0, 6, 48, cudaevidence.Fail, false},
-		{"declared off", "none", false, [2]int{2, 2}, 0, 6, 48, cudaevidence.Unqualified, true},
-		{"declared off, annotated", "none", true, [2]int{2, 4}, 0, 6, 48, cudaevidence.Unqualified, true},
+		{"unannotated", "nvtx", false, [2]int{2, 2}, 0, 1, 8, diag.Unqualified, false},
+		{"unannotated after an errored block", "nvtx", false, [2]int{2, 2}, 2, 2, 16, diag.Incomplete, false},
+		{"annotated", "nvtx", true, [2]int{2, 2}, 0, 6, 48, diag.Complete, true},
+		{"annotated, shapes differ", "nvtx", true, [2]int{2, 4}, 0, 6, 48, diag.Fail, false},
+		{"declared off", "none", false, [2]int{2, 2}, 0, 6, 48, diag.Unqualified, true},
+		{"declared off, annotated", "none", true, [2]int{2, 4}, 0, 6, 48, diag.Unqualified, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -349,7 +349,7 @@ func TestCampaignShapeGate(t *testing.T) {
 			if r.Verdict == nil || r.Verdict.Verdict != tt.want {
 				t.Fatalf("verdict %+v, want %s", r.Verdict, tt.want)
 			}
-			if (err == nil) != (tt.want == cudaevidence.Complete) {
+			if (err == nil) != (tt.want == diag.Complete) {
 				t.Errorf("err = %v with verdict %s", err, r.Verdict.Verdict)
 			}
 			if len(r.Blocks) != tt.blocks || launches != tt.launches {
@@ -364,13 +364,13 @@ func TestCampaignShapeGate(t *testing.T) {
 				}
 			}
 			reasons := strings.Join(r.Verdict.Reasons, "\n")
-			if tt.want == cudaevidence.Unqualified && !strings.Contains(reasons, "shape gate") {
+			if tt.want == diag.Unqualified && !strings.Contains(reasons, "shape gate") {
 				t.Errorf("reasons %q do not name the shape gate", reasons)
 			}
-			if tt.want != cudaevidence.Fail && strings.Contains(reasons, "shape gate: ") {
+			if tt.want != diag.Fail && strings.Contains(reasons, "shape gate: ") {
 				t.Errorf("an unevaluated gate reported as a failure: %q", reasons)
 			}
-			if measured := r.Effect.Status == cudaevidence.StatusMeasured; measured != tt.measured {
+			if measured := r.Effect.Status == diag.StatusMeasured; measured != tt.measured {
 				t.Errorf("effect %+v, measured %v", r.Effect, tt.measured)
 			}
 			if r.ShapeGate != tt.gate {

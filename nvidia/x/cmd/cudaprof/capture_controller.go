@@ -13,7 +13,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/journal"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 type captureHandshake struct {

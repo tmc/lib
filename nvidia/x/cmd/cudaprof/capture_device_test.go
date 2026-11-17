@@ -9,25 +9,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestCaptureDeviceOf(t *testing.T) {
 	prov := func(s string) map[string][]byte { return map[string][]byte{"capture-provenance.json": []byte(s)} }
 	tests := []struct {
 		name string
-		cap  *cudacapture.Capture
+		cap  *cudaprof.Capture
 		want captureDevice
 	}{
 		{"nil", nil, captureDevice{}},
-		{"empty", &cudacapture.Capture{}, captureDevice{}},
-		{"provenance cc", &cudacapture.Capture{Files: prov(`{"device":"NVIDIA H200","compute_capability":"9.0"}`)}, captureDevice{"NVIDIA H200", "sm_90"}},
-		{"provenance arch", &cudacapture.Capture{Files: prov(`{"device":"NVIDIA GB10","arch":"sm_121a","compute_capability":"12.1"}`)}, captureDevice{"NVIDIA GB10", "sm_121a"}},
-		{"bad cc", &cudacapture.Capture{Files: prov(`{"compute_capability":"x.1"}`)}, captureDevice{}},
-		{"system info", &cudacapture.Capture{SystemInfo: &cudacapture.SystemInfo{GPUName: "NVIDIA L4", SMArch: "sm_89"}}, captureDevice{"NVIDIA L4", "sm_89"}},
+		{"empty", &cudaprof.Capture{}, captureDevice{}},
+		{"provenance cc", &cudaprof.Capture{Files: prov(`{"device":"NVIDIA H200","compute_capability":"9.0"}`)}, captureDevice{"NVIDIA H200", "sm_90"}},
+		{"provenance arch", &cudaprof.Capture{Files: prov(`{"device":"NVIDIA GB10","arch":"sm_121a","compute_capability":"12.1"}`)}, captureDevice{"NVIDIA GB10", "sm_121a"}},
+		{"bad cc", &cudaprof.Capture{Files: prov(`{"compute_capability":"x.1"}`)}, captureDevice{}},
+		{"system info", &cudaprof.Capture{SystemInfo: &cudaprof.SystemInfo{GPUName: "NVIDIA L4", SMArch: "sm_89"}}, captureDevice{"NVIDIA L4", "sm_89"}},
 		{
 			"provenance before system info",
-			&cudacapture.Capture{Files: prov(`{"device":"NVIDIA H200"}`), SystemInfo: &cudacapture.SystemInfo{GPUName: "NVIDIA L4", SMArch: "sm_89"}},
+			&cudaprof.Capture{Files: prov(`{"device":"NVIDIA H200"}`), SystemInfo: &cudaprof.SystemInfo{GPUName: "NVIDIA L4", SMArch: "sm_89"}},
 			captureDevice{"NVIDIA H200", "sm_89"},
 		},
 	}

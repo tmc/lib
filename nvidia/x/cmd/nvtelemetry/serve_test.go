@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 type endpointLine struct {
@@ -325,7 +325,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 		"-recovery-manifest-out", manifestRun1,
 	}
 	run1Err := runUntil(run1Args, outageBoth)
-	if !errors.Is(run1Err, nvtelemetry.ErrDeliveryIncomplete) {
+	if !errors.Is(run1Err, telemetry.ErrDeliveryIncomplete) {
 		t.Fatalf("expected ErrDeliveryIncomplete during sink outage, got %v", run1Err)
 	}
 
@@ -334,7 +334,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected stream 1 in retention dir: %v", err)
 	}
-	if _, _, _, err := nvtelemetry.ReadStreamStrict(bytes.NewReader(stream1Bytes), 4<<20); err != nil {
+	if _, _, _, err := telemetry.ReadStreamStrict(bytes.NewReader(stream1Bytes), 4<<20); err != nil {
 		t.Fatalf("stream 1 failed strict validation: %v", err)
 	}
 
@@ -374,7 +374,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 
 	// Live-owner refusal control: if a live writer holds the retention lock, serve must refuse takeover.
 	liveRetDir := filepath.Join(tmp, "live-retention")
-	liveRet, err := nvtelemetry.OpenRetention(liveRetDir, nvtelemetry.RetentionConfig{
+	liveRet, err := telemetry.OpenRetention(liveRetDir, telemetry.RetentionConfig{
 		Owner:          owner,
 		MaxFiles:       4,
 		MaxBytes:       1 << 20,
@@ -447,7 +447,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected stream 2 in retention dir: %v", err)
 	}
-	if _, _, _, err := nvtelemetry.ReadStreamStrict(bytes.NewReader(stream2Bytes), 4<<20); err != nil {
+	if _, _, _, err := telemetry.ReadStreamStrict(bytes.NewReader(stream2Bytes), 4<<20); err != nil {
 		t.Fatalf("stream 2 failed strict validation: %v", err)
 	}
 
@@ -464,21 +464,21 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 		t.Fatalf("unexpected run 2 manifest top-level state: %+v", m2)
 	}
 	if m2.Retention == nil ||
-		m2.Retention.SchemaVersion != nvtelemetry.RetentionRecoverySchemaVersion ||
+		m2.Retention.SchemaVersion != telemetry.RetentionRecoverySchemaVersion ||
 		!m2.Retention.RecoveredLease ||
 		m2.Retention.RetainedFiles != 1 ||
 		m2.Retention.NextStreamID != 2 {
 		t.Fatalf("unexpected run 2 retention recovery manifest: %+v", m2.Retention)
 	}
 	if m2.MetricsDelivery == nil ||
-		m2.MetricsDelivery.SchemaVersion != nvtelemetry.DurableDeliveryRecoverySchemaVersion ||
+		m2.MetricsDelivery.SchemaVersion != telemetry.DurableDeliveryRecoverySchemaVersion ||
 		!m2.MetricsDelivery.RecoveredLease ||
 		m2.MetricsDelivery.RemovedTempFiles != 1 ||
 		m2.MetricsDelivery.PendingBatches < 1 {
 		t.Fatalf("unexpected run 2 metrics recovery manifest: %+v", m2.MetricsDelivery)
 	}
 	if m2.LogsDelivery == nil ||
-		m2.LogsDelivery.SchemaVersion != nvtelemetry.DurableDeliveryRecoverySchemaVersion ||
+		m2.LogsDelivery.SchemaVersion != telemetry.DurableDeliveryRecoverySchemaVersion ||
 		!m2.LogsDelivery.RecoveredLease ||
 		m2.LogsDelivery.RemovedTempFiles != 1 ||
 		m2.LogsDelivery.PendingBatches < 1 {
@@ -490,7 +490,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	for _, c := range []struct {
 		kind      string
 		recovered int
-		final     *nvtelemetry.DurableDeliveryStats
+		final     *telemetry.DurableDeliveryStats
 		got       int
 	}{
 		{"/v1/metrics", m2.MetricsDelivery.PendingBatches, m2.MetricsFinal, gotMetrics},
@@ -508,23 +508,23 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 
 func TestServeRecoveryManifestVersionAndTamperRefusals(t *testing.T) {
 	// 1. Direct unit checks on RetentionRecoveryManifest and DurableDeliveryRecoveryManifest schema versions.
-	validRet := nvtelemetry.RetentionRecoveryManifest{
-		SchemaVersion: nvtelemetry.RetentionRecoverySchemaVersion,
+	validRet := telemetry.RetentionRecoveryManifest{
+		SchemaVersion: telemetry.RetentionRecoverySchemaVersion,
 		MarkerVersion: 2,
 		Owner:         "task-133",
 		NextStreamID:  1,
 	}
 	var buf bytes.Buffer
-	if err := nvtelemetry.WriteRetentionRecoveryManifest(&buf, validRet); err != nil {
+	if err := telemetry.WriteRetentionRecoveryManifest(&buf, validRet); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := nvtelemetry.ReadRetentionRecoveryManifest(&buf); err != nil || got != validRet {
+	if got, err := telemetry.ReadRetentionRecoveryManifest(&buf); err != nil || got != validRet {
 		t.Fatalf("retention manifest round-trip: %+v %v", got, err)
 	}
 	for _, badVer := range []int{0, -1, 2, 99} {
 		bad := validRet
 		bad.SchemaVersion = badVer
-		if err := nvtelemetry.WriteRetentionRecoveryManifest(io.Discard, bad); err == nil {
+		if err := telemetry.WriteRetentionRecoveryManifest(io.Discard, bad); err == nil {
 			t.Fatalf("accepted invalid retention recovery schema_version %d", badVer)
 		}
 	}
@@ -535,27 +535,27 @@ func TestServeRecoveryManifestVersionAndTamperRefusals(t *testing.T) {
 		`{"schema_version":1,"marker_version":1,"owner":"task-133","next_stream_id":1}`,
 		`{"schema_version":1,"marker_version":2,"owner":"task-133","next_stream_id":1,"unknown":true}`,
 	} {
-		if _, err := nvtelemetry.ReadRetentionRecoveryManifest(strings.NewReader(raw)); err == nil {
+		if _, err := telemetry.ReadRetentionRecoveryManifest(strings.NewReader(raw)); err == nil {
 			t.Fatalf("ReadRetentionRecoveryManifest accepted invalid input: %s", raw)
 		}
 	}
 
-	validDeliv := nvtelemetry.DurableDeliveryRecoveryManifest{
-		SchemaVersion: nvtelemetry.DurableDeliveryRecoverySchemaVersion,
+	validDeliv := telemetry.DurableDeliveryRecoveryManifest{
+		SchemaVersion: telemetry.DurableDeliveryRecoverySchemaVersion,
 		MarkerVersion: 1,
 		Owner:         "task-133",
 	}
 	buf.Reset()
-	if err := nvtelemetry.WriteDurableDeliveryRecoveryManifest(&buf, validDeliv); err != nil {
+	if err := telemetry.WriteDurableDeliveryRecoveryManifest(&buf, validDeliv); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := nvtelemetry.ReadDurableDeliveryRecoveryManifest(&buf); err != nil || got != validDeliv {
+	if got, err := telemetry.ReadDurableDeliveryRecoveryManifest(&buf); err != nil || got != validDeliv {
 		t.Fatalf("durable delivery manifest round-trip: %+v %v", got, err)
 	}
 	for _, badVer := range []int{0, -1, 2, 99} {
 		bad := validDeliv
 		bad.SchemaVersion = badVer
-		if err := nvtelemetry.WriteDurableDeliveryRecoveryManifest(io.Discard, bad); err == nil {
+		if err := telemetry.WriteDurableDeliveryRecoveryManifest(io.Discard, bad); err == nil {
 			t.Fatalf("accepted invalid durable delivery recovery schema_version %d", badVer)
 		}
 	}
@@ -566,7 +566,7 @@ func TestServeRecoveryManifestVersionAndTamperRefusals(t *testing.T) {
 		`{"schema_version":1,"marker_version":2,"owner":"task-133"}`,
 		`{"schema_version":1,"marker_version":1,"owner":"task-133","extra":1}`,
 	} {
-		if _, err := nvtelemetry.ReadDurableDeliveryRecoveryManifest(strings.NewReader(raw)); err == nil {
+		if _, err := telemetry.ReadDurableDeliveryRecoveryManifest(strings.NewReader(raw)); err == nil {
 			t.Fatalf("ReadDurableDeliveryRecoveryManifest accepted invalid input: %s", raw)
 		}
 	}
@@ -599,7 +599,7 @@ func TestServeRecoveryManifestVersionAndTamperRefusals(t *testing.T) {
 
 	// 3. On-disk owner.json schema_version tampering refusal in both retention and durable delivery.
 	tamperRetDir := filepath.Join(tmp, "tamper-ret")
-	r, err := nvtelemetry.OpenRetention(tamperRetDir, nvtelemetry.RetentionConfig{
+	r, err := telemetry.OpenRetention(tamperRetDir, telemetry.RetentionConfig{
 		Owner:          "task-133",
 		MaxFiles:       2,
 		MaxBytes:       1 << 20,
@@ -628,7 +628,7 @@ func TestServeRecoveryManifestVersionAndTamperRefusals(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tamperSpoolDir, "owner.json"), []byte(`{"version":1,"schema_version":99,"owner":"task-133"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := nvtelemetry.RecoverDurableDeliveryManifest(tamperSpoolDir, "task-133"); err == nil {
+	if _, err := telemetry.RecoverDurableDeliveryManifest(tamperSpoolDir, "task-133"); err == nil {
 		t.Fatal("RecoverDurableDeliveryManifest accepted owner.json with unknown schema_version 99")
 	}
 }

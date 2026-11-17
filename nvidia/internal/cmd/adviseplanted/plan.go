@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise/advisecheck"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise/advisecheck"
 )
 
 // Kind identifies the execution path in main.go without putting cause names

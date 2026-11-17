@@ -12,13 +12,13 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
-func createTestFlightRecorderBundle(t *testing.T, asGzip bool) (string, *cudaflightrecorder.Bundle) {
+func createTestFlightRecorderBundle(t *testing.T, asGzip bool) (string, *iket.Bundle) {
 	t.Helper()
 
-	m := cudaflightrecorder.Manifest{
+	m := iket.Manifest{
 		Timestamp:              time.Now().UTC().Truncate(time.Second),
 		Reason:                 "test diagnostic snapshot",
 		WindowRequestedNs:      1_000_000_000,
@@ -33,7 +33,7 @@ func createTestFlightRecorderBundle(t *testing.T, asGzip bool) (string, *cudafli
 		OverlapReliable:        true,
 	}
 
-	b := cudaflightrecorder.NewBundle(m)
+	b := iket.NewBundle(m)
 
 	fn := &profile.Function{ID: 1, Name: "vec_add", Filename: "kernels.cu"}
 	loc0 := &profile.Location{ID: 1, Address: 0x0000, Line: []profile.Line{{Function: fn, Line: 1}}}
@@ -63,7 +63,7 @@ func createTestFlightRecorderBundle(t *testing.T, asGzip bool) (string, *cudafli
 	b.Files["workload.go"] = []byte("package main\nfunc main() {}\n")
 
 	var tarBuf bytes.Buffer
-	if err := cudaflightrecorder.WriteBundle(&tarBuf, b); err != nil {
+	if err := iket.WriteBundle(&tarBuf, b); err != nil {
 		t.Fatalf("WriteBundle: %v", err)
 	}
 

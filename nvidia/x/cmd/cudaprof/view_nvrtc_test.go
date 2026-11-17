@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const testVariantPTX = `//
@@ -289,17 +289,17 @@ func TestMissingIncludeHint(t *testing.T) {
 func TestRecompileSourcesPerModule(t *testing.T) {
 	// A capture of a program like ds4-min: modules compiled separately, with
 	// different options, only some of them recorded.
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Files: map[string][]byte{
 			"ds4_math.cu":       []byte("extern \"C\" __global__ void ds4_rms(float *x) {}"),
 			"ds4_math.sass":     []byte(testVariantSASS),
 			"ds4_quant_q8_0.cu": []byte("extern \"C\" __global__ void ds4_quant(float *x) {}"),
 			"ds4_probe.cu":      []byte(""),
 		},
-		Modules: []cudacapture.Module{
-			{ID: "1", Name: "ds4_math", Code: cudacapture.CodeFiles{Source: "ds4_math.cu", SASS: "ds4_math.sass"}},
-			{ID: "2", Name: "ds4_quant_q8_0", Code: cudacapture.CodeFiles{Source: "ds4_quant_q8_0.cu"}},
-			{ID: "3", Name: "ds4_probe", Code: cudacapture.CodeFiles{Source: "ds4_probe.cu"}},
+		Modules: []cudaprof.Module{
+			{ID: "1", Name: "ds4_math", Code: cudaprof.CodeFiles{Source: "ds4_math.cu", SASS: "ds4_math.sass"}},
+			{ID: "2", Name: "ds4_quant_q8_0", Code: cudaprof.CodeFiles{Source: "ds4_quant_q8_0.cu"}},
+			{ID: "3", Name: "ds4_probe", Code: cudaprof.CodeFiles{Source: "ds4_probe.cu"}},
 		},
 	}
 	recorded := map[string][]string{
@@ -340,7 +340,7 @@ func TestRecompileSourcesPerModule(t *testing.T) {
 }
 
 func TestRecompileSourcesFallsBackToCaptureCode(t *testing.T) {
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Files: map[string][]byte{"kernels.cu": []byte("extern \"C\" __global__ void k() {}")},
 	}
 	got := recompileSources(cap, "sm_121a", nil)

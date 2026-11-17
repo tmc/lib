@@ -14,11 +14,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaregress"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 type reconstructTestClock struct{ now int64 }
@@ -31,16 +30,16 @@ func (*reconstructTestClock) WallDomain() string       { return "unix" }
 func (*reconstructTestClock) Provenance() string       { return "synthetic reconstruct test" }
 
 type reconstructTestSampler struct {
-	readings []nvtelemetry.Reading
+	readings []telemetry.Reading
 	clock    *reconstructTestClock
-	device   nvtelemetry.DeviceMetadata
+	device   telemetry.DeviceMetadata
 }
 
-func (s *reconstructTestSampler) Devices() []nvtelemetry.DeviceMetadata {
-	return []nvtelemetry.DeviceMetadata{s.device}
+func (s *reconstructTestSampler) Devices() []telemetry.DeviceMetadata {
+	return []telemetry.DeviceMetadata{s.device}
 }
 
-func (s *reconstructTestSampler) Sample(context.Context) ([]nvtelemetry.Reading, error) {
+func (s *reconstructTestSampler) Sample(context.Context) ([]telemetry.Reading, error) {
 	s.clock.now = 200000
 	return s.readings, nil
 }
@@ -347,34 +346,34 @@ func reconstructArgs(f reconstructFixture, output string) []string {
 func newReconstructFixture(t *testing.T) reconstructFixture {
 	t.Helper()
 	dir := t.TempDir()
-	f := cudadiag.BuildSyntheticFixture(cudadiag.InjectionNone)
+	f := diag.BuildSyntheticFixture(diag.InjectionNone)
 	traceBytes := []byte("synthetic independent trace receipt input")
 	rawBytes := []byte("synthetic source observation bytes")
 	transformBytes := []byte("synthetic identity transform bytes")
 	traceHash, rawHash, transformHash := reconstructTestHash(traceBytes), reconstructTestHash(rawBytes), reconstructTestHash(transformBytes)
 	f.Input.Receipt.InputSHA256 = traceHash
 	f.Input.Receipt.CaptureBounds = &tracecontract.CaptureBounds{Start: 1000, End: 200000, Clock: "monotonic"}
-	assignment := nvtelemetry.EntityAssignment{
-		Process: nvtelemetry.EntityProcess{Process: f.Workload.Process, BootID: "synthetic-boot", NodeID: "synthetic-node", PIDNamespace: "synthetic-pidns", HasExecGeneration: true, ExecGeneration: 1},
-		Device:  nvtelemetry.DeviceMetadata{UUID: "GPU-synthetic", Model: "synthetic device", DriverVersion: "synthetic driver", Index: 0, MIGScope: nvtelemetry.MIGScopeDisabled},
-		Owner:   nvtelemetry.EntityOwner{AllocationID: "synthetic-allocation"}, Source: "synthetic fixture", SourceRevision: "1", State: "assigned", Authoritative: true,
+	assignment := telemetry.EntityAssignment{
+		Process: telemetry.EntityProcess{Process: f.Workload.Process, BootID: "synthetic-boot", NodeID: "synthetic-node", PIDNamespace: "synthetic-pidns", HasExecGeneration: true, ExecGeneration: 1},
+		Device:  telemetry.DeviceMetadata{UUID: "GPU-synthetic", Model: "synthetic device", DriverVersion: "synthetic driver", Index: 0, MIGScope: telemetry.MIGScopeDisabled},
+		Owner:   telemetry.EntityOwner{AllocationID: "synthetic-allocation"}, Source: "synthetic fixture", SourceRevision: "1", State: "assigned", Authoritative: true,
 		ClockDomain: "monotonic", ClockEpoch: "reconstruct-epoch", StartNanos: 0, EndNanos: 1_000_000, Sharing: "exclusive",
 	}
-	observer := nvtelemetry.Observer{ID: "synthetic-observer", Version: "1", Mode: "activity", Pass: "single", Population: "all synthetic records", Filter: "none", Replay: "none"}
-	var readings []nvtelemetry.Reading
-	add := func(name, family, kind string, span tracecontract.Interval) *nvtelemetry.Observation {
+	observer := telemetry.Observer{ID: "synthetic-observer", Version: "1", Mode: "activity", Pass: "single", Population: "all synthetic records", Filter: "none", Replay: "none"}
+	var readings []telemetry.Reading
+	add := func(name, family, kind string, span tracecontract.Interval) *telemetry.Observation {
 		uncertainty := int64(10)
-		o := &nvtelemetry.Observation{Family: family, SourceClass: "synthetic", Producer: "synthetic-producer", ProducerVersion: "1", ProducerSchema: "synthetic.v1", RawSHA256: rawHash, Transform: "identity", TransformSHA256: transformHash, Assignment: &assignment, Workload: &f.Workload, OpID: f.OpID, Interval: &span, ClockEpoch: "reconstruct-epoch", UncertaintyNS: &uncertainty, Observer: observer, Kind: kind, TID: f.Input.Sched.TID}
+		o := &telemetry.Observation{Family: family, SourceClass: "synthetic", Producer: "synthetic-producer", ProducerVersion: "1", ProducerSchema: "synthetic.v1", RawSHA256: rawHash, Transform: "identity", TransformSHA256: transformHash, Assignment: &assignment, Workload: &f.Workload, OpID: f.OpID, Interval: &span, ClockEpoch: "reconstruct-epoch", UncertaintyNS: &uncertainty, Observer: observer, Kind: kind, TID: f.Input.Sched.TID}
 		zero := float64(0)
-		readings = append(readings, nvtelemetry.Reading{Name: name, Unit: "ns", DeviceUUID: "GPU-synthetic", Backend: "synthetic-producer", Evidence: nvtelemetry.EvidenceMeasured, Number: &nvtelemetry.Number{Float: &zero}, Observation: o})
+		readings = append(readings, telemetry.Reading{Name: name, Unit: "ns", DeviceUUID: "GPU-synthetic", Backend: "synthetic-producer", Evidence: telemetry.EvidenceMeasured, Number: &telemetry.Number{Float: &zero}, Observation: o})
 		return o
 	}
 	host := add("cudaLaunchKernel", "host", "host_call", f.Input.HostCalls[0].Span)
 	host.HasReturn = true
-	contextID := cudaworkload.ContextStreamID{Context: 1, Stream: 2}
-	host.Host = &cudaworkload.HostSubmission{Process: f.Workload.Process, OpID: f.OpID, Workload: f.Workload, NativeCorrelationID: 7, Provenance: cudaworkload.ProvenanceSynthetic, Context: contextID, TID: f.Input.Sched.TID, TimestampNs: uint64(host.Interval.Start), TimestampClock: "monotonic", TimestampEpoch: "reconstruct-epoch"}
+	contextID := diag.ContextStreamID{Context: 1, Stream: 2}
+	host.Host = &diag.HostSubmission{Process: f.Workload.Process, OpID: f.OpID, Workload: f.Workload, NativeCorrelationID: 7, Provenance: diag.ProvenanceSynthetic, Context: contextID, TID: f.Input.Sched.TID, TimestampNs: uint64(host.Interval.Start), TimestampClock: "monotonic", TimestampEpoch: "reconstruct-epoch"}
 	device := add("synthetic_kernel", "activity", "kernel", f.Input.Kernels[0].Span)
-	device.Device = &cudaworkload.DeviceActivity{Process: f.Workload.Process, NativeCorrelationID: 7, ExternalCorrelationID: uint64(f.OpID), Context: contextID, StartNs: uint64(device.Interval.Start), EndNs: uint64(device.Interval.End), Kind: "kernel", Name: "synthetic_kernel"}
+	device.Device = &diag.DeviceActivity{Process: f.Workload.Process, NativeCorrelationID: 7, ExternalCorrelationID: uint64(f.OpID), Context: contextID, StartNs: uint64(device.Interval.Start), EndNs: uint64(device.Interval.End), Kind: "kernel", Name: "synthetic_kernel"}
 	for _, interval := range f.Input.Sched.Intervals {
 		add("scheduler", "sched", "sched_"+string(interval.State), interval.Span)
 	}
@@ -384,8 +383,8 @@ func newReconstructFixture(t *testing.T) reconstructFixture {
 	clock := &reconstructTestClock{now: 1000}
 	sampler := &reconstructTestSampler{readings: readings, clock: clock, device: assignment.Device}
 	var stream bytes.Buffer
-	config := nvtelemetry.CollectorConfig{SchemaVersion: nvtelemetry.SchemaVersionV3, Receipt: &f.Input.Receipt}
-	collector := nvtelemetry.NewCollector(f.Workload.RunID, sampler, clock, config, nvtelemetry.NewWriter(&stream, config))
+	config := telemetry.CollectorConfig{SchemaVersion: telemetry.SchemaVersionV3, Receipt: &f.Input.Receipt}
+	collector := telemetry.NewCollector(f.Workload.RunID, sampler, clock, config, telemetry.NewWriter(&stream, config))
 	if err := collector.InitStream(); err != nil {
 		t.Fatal(err)
 	}
@@ -397,41 +396,41 @@ func newReconstructFixture(t *testing.T) reconstructFixture {
 	}
 	streamBytes := stream.Bytes()
 	expected := *host
-	observedEnvironment := cudaregress.Environment{DeviceIndex: 0, DeviceUUID: "GPU-synthetic", Model: "synthetic device", Driver: "synthetic driver", CUDA: "synthetic CUDA", Clock: "synthetic clock", Domain: "synthetic domain"}
+	observedEnvironment := diag.Environment{DeviceIndex: 0, DeviceUUID: "GPU-synthetic", Model: "synthetic device", Driver: "synthetic driver", CUDA: "synthetic CUDA", Clock: "synthetic clock", Domain: "synthetic domain"}
 	files := map[string][]byte{
 		"telemetry.jsonl": streamBytes, "trace.bin": traceBytes, "raw.bin": rawBytes, "transform.bin": transformBytes,
 		"source.go": []byte("synthetic source closure"), "binary.bin": []byte("synthetic binary closure"), "module.ptx": []byte("synthetic module closure"),
 		"library.so": []byte("synthetic library closure"), "tool.bin": []byte("synthetic producer tool"), "input.bin": []byte("synthetic input bytes"),
 		"oracle.bin": []byte("synthetic reference oracle"), "tree.txt": []byte("synthetic candidate tree"), "capture.json": []byte("synthetic capture configuration"),
 	}
-	refs := make([]cudaregress.ArtifactRef, 0, len(files))
+	refs := make([]diag.ArtifactRef, 0, len(files))
 	roles := map[string]string{"telemetry.jsonl": "telemetry_stream", "trace.bin": "trace", "raw.bin": "raw", "transform.bin": "transform", "source.go": "source", "binary.bin": "binary", "module.ptx": "module", "library.so": "library", "tool.bin": "tool", "input.bin": "input", "oracle.bin": "oracle", "tree.txt": "candidate_tree", "capture.json": "capture_config"}
 	for name, data := range files {
-		refs = append(refs, cudaregress.ArtifactRef{Name: name, Path: name, Digest: reconstructTestHash(data), SizeBytes: int64(len(data)), Role: roles[name]})
+		refs = append(refs, diag.ArtifactRef{Name: name, Path: name, Digest: reconstructTestHash(data), SizeBytes: int64(len(data)), Role: roles[name]})
 	}
-	ref := func(name string) cudaregress.ArtifactRef {
+	ref := func(name string) diag.ArtifactRef {
 		for _, r := range refs {
 			if r.Name == name {
 				return r
 			}
 		}
 		t.Fatalf("missing ref %s", name)
-		return cudaregress.ArtifactRef{}
+		return diag.ArtifactRef{}
 	}
 	files["trace.bin"] = traceBytes
-	plan := cudaregress.PlanOptions{
-		Rounds: 1, Order: "ABBA", Sources: []cudaregress.ArtifactRef{ref("source.go")}, Binaries: []cudaregress.ArtifactRef{ref("binary.bin")},
-		Libraries:      []cudaregress.LibraryRef{{Name: "synthetic library", Path: "library.so", Version: "1", Digest: reconstructTestHash(files["library.so"])}},
-		Inputs:         []cudaregress.InputRef{{Name: "synthetic input", Path: "input.bin", Digest: reconstructTestHash(files["input.bin"])}},
-		Oracle:         cudaregress.CorrectnessOracle{Method: "digest-exact", ExpectedDigest: reconstructTestHash([]byte("expected output")), ReferencePath: "oracle.bin", ReferenceDigest: reconstructTestHash(files["oracle.bin"])},
-		ExecutionScope: cudaregress.TimingScope{Channel: "wall_elapsed"}, StoppingRules: cudaregress.StoppingRules{MaxTrials: 5, MinSamples: 1},
+	plan := diag.PlanOptions{
+		Rounds: 1, Order: "ABBA", Sources: []diag.ArtifactRef{ref("source.go")}, Binaries: []diag.ArtifactRef{ref("binary.bin")},
+		Libraries:      []diag.LibraryRef{{Name: "synthetic library", Path: "library.so", Version: "1", Digest: reconstructTestHash(files["library.so"])}},
+		Inputs:         []diag.InputRef{{Name: "synthetic input", Path: "input.bin", Digest: reconstructTestHash(files["input.bin"])}},
+		Oracle:         diag.CorrectnessOracle{Method: "digest-exact", ExpectedDigest: reconstructTestHash([]byte("expected output")), ReferencePath: "oracle.bin", ReferenceDigest: reconstructTestHash(files["oracle.bin"])},
+		ExecutionScope: diag.TimingScope{Channel: "wall_elapsed"}, StoppingRules: diag.RegressStoppingRules{MaxTrials: 5, MinSamples: 1},
 	}
 	inventory := reconstructInventory{
 		Version: 1, Schema: reconstructInventorySchema,
 		Producer:  reconstructProducer{Name: "synthetic-producer", Version: "1", Schema: "synthetic.v1", Tool: "synthetic-test", ToolVersion: "1", ToolSHA256: reconstructTestHash(files["tool.bin"]), ModuleSHA256s: []string{reconstructTestHash(files["module.ptx"])}, CandidateTreeSHA256: reconstructTestHash(files["tree.txt"]), CaptureConfigSHA256: reconstructTestHash(files["capture.json"])},
 		Artifacts: refs, TelemetryStream: "telemetry.jsonl", RawArtifactPaths: map[string]string{traceHash: "trace.bin", rawHash: "raw.bin", transformHash: "transform.bin"},
 		Telemetry: reconstructTelemetryOptions{MaxBytes: 1 << 20, Workload: f.Workload, OpID: f.OpID, Assignment: assignment, ClockEpoch: "reconstruct-epoch", Observer: observer, Receipt: &f.Input.Receipt,
-			ExpectedSources: map[string]nvtelemetry.Observation{rawHash: expected}, WallInterval: f.Input.WallInterval, Thresholds: f.Input.Thresholds},
+			ExpectedSources: map[string]telemetry.Observation{rawHash: expected}, WallInterval: f.Input.WallInterval, Thresholds: f.Input.Thresholds},
 		Observed: observedEnvironment, Plan: plan,
 	}
 	fixture := reconstructFixture{dir: dir, manifest: filepath.Join(dir, "inventory.json"), inventory: inventory, files: files}
@@ -448,7 +447,7 @@ func mutateReconstructLoss(t *testing.T, f *reconstructFixture) {
 		if len(line) == 0 {
 			continue
 		}
-		var record nvtelemetry.StreamRecord
+		var record telemetry.StreamRecord
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatal(err)
 		}
@@ -462,7 +461,7 @@ func mutateReconstructLoss(t *testing.T, f *reconstructFixture) {
 		if len(line) == 0 {
 			continue
 		}
-		var record nvtelemetry.StreamRecord
+		var record telemetry.StreamRecord
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatal(err)
 		}
@@ -532,12 +531,12 @@ func mutateReconstructSchema(t *testing.T, f *reconstructFixture) {
 		if len(line) == 0 {
 			continue
 		}
-		var record nvtelemetry.StreamRecord
+		var record telemetry.StreamRecord
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatal(err)
 		}
 		if record.Manifest != nil {
-			record.Manifest.SchemaVersion = nvtelemetry.SchemaVersionV5
+			record.Manifest.SchemaVersion = telemetry.SchemaVersionV5
 			lines[i], _ = json.Marshal(record)
 		}
 	}

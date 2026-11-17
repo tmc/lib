@@ -13,8 +13,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
 )
 
 // watchNativeRecorder observes the original loader and owns only its receipt
@@ -24,11 +24,11 @@ type watchNativeRecorder struct {
 	evidence watchEvidence
 	dir      string
 	proof    *nativereceipt.Session
-	compiled map[*cudahotswap.Compilation]int
+	compiled map[*hotswap.Compilation]int
 }
 
 type watchNativeLoader struct {
-	cudahotswap.Loader
+	hotswap.Loader
 	dev      *cuda.Device
 	recorder *watchNativeRecorder
 }
@@ -42,7 +42,7 @@ func watchWriteExclusive(path string, data []byte) error {
 	return errors.Join(err, f.Close())
 }
 
-func (l *watchNativeLoader) Compile(ctx context.Context, source cudahotswap.Source) (*cudahotswap.Compilation, error) {
+func (l *watchNativeLoader) Compile(ctx context.Context, source hotswap.Source) (*hotswap.Compilation, error) {
 	c, err := l.Loader.Compile(ctx, source)
 	if c == nil || err != nil {
 		return c, err
@@ -79,7 +79,7 @@ func (l *watchNativeLoader) Compile(ctx context.Context, source cudahotswap.Sour
 	return c, nil
 }
 
-func (l *watchNativeLoader) Load(ctx context.Context, c *cudahotswap.Compilation) (cudahotswap.Kernel, error) {
+func (l *watchNativeLoader) Load(ctx context.Context, c *hotswap.Compilation) (hotswap.Kernel, error) {
 	// Always forward the original result, including a partial nonnil owner.
 	k, loadErr := l.Loader.Load(ctx, c)
 	if k == nil {
@@ -107,7 +107,7 @@ func (l *watchNativeLoader) Load(ctx context.Context, c *cudahotswap.Compilation
 	return k, errors.Join(loadErr, observeErr)
 }
 
-func (r *watchNativeRecorder) cleanup(service *cudahotswap.Service, close func() error) error {
+func (r *watchNativeRecorder) cleanup(service *hotswap.Service, close func() error) error {
 	err := close()
 	r.mu.Lock()
 	defer r.mu.Unlock()

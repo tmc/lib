@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // reportMissingModuleCode says which module images the capture did not keep,
 // for each view that reads code: a kernel from one of them has no SASS,
 // pressure, control-flow graph or code-based advice, and the view would
 // otherwise read as if it had none to show.
-func reportMissingModuleCode(w io.Writer, cap *cudacapture.Capture) {
+func reportMissingModuleCode(w io.Writer, cap *cudaprof.Capture) {
 	missing := capturefiles.MissingModuleCode(cap)
 	if len(missing) == 0 {
 		return

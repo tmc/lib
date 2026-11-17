@@ -10,24 +10,24 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 )
 
 func TestToolsThroughHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, outcome := range []cudahotswap.Outcome{cudahotswap.OutcomeWrongAnswer, cudahotswap.OutcomeOK} {
+	for _, outcome := range []hotswap.Outcome{hotswap.OutcomeWrongAnswer, hotswap.OutcomeOK} {
 		t.Run(string(outcome), func(t *testing.T) {
 			called := make(chan string, 10)
 			httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				called <- r.URL.Path
 				if r.URL.Path == "/v1/events" {
 					w.Header().Set("Content-Type", "application/x-ndjson")
-					json.NewEncoder(w).Encode(httpapi.Frame{Event: &cudahotswap.Event{Sequence: 3, Name: "kernel", Report: &cudahotswap.Report{Outcome: outcome}}})
+					json.NewEncoder(w).Encode(httpapi.Frame{Event: &hotswap.Event{Sequence: 3, Name: "kernel", Report: &hotswap.Report{Outcome: outcome}}})
 					return
 				}
-				json.NewEncoder(w).Encode(httpapi.Response{Push: &cudahotswap.PushResult{Report: cudahotswap.Report{Outcome: outcome, Reason: "reference reason"}}})
+				json.NewEncoder(w).Encode(httpapi.Response{Push: &hotswap.PushResult{Report: hotswap.Report{Outcome: outcome, Reason: "reference reason"}}})
 			}))
 			defer httpServer.Close()
 			p := &httpapi.Client{URL: httpServer.URL, HTTP: httpServer.Client()}
@@ -74,7 +74,7 @@ func TestToolsThroughHTTP(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", tc.name, err)
 				}
-				if res.IsError != (outcome != cudahotswap.OutcomeOK) {
+				if res.IsError != (outcome != hotswap.OutcomeOK) {
 					t.Fatalf("%s outcome %s isError %v", tc.name, outcome, res.IsError)
 				}
 				select {
@@ -100,7 +100,7 @@ func TestStageToolRequests(t *testing.T) {
 			t.Error(err)
 		}
 		got <- q
-		json.NewEncoder(w).Encode(httpapi.Response{State: &cudahotswap.State{Generation: 1}})
+		json.NewEncoder(w).Encode(httpapi.Response{State: &hotswap.State{Generation: 1}})
 	}))
 	defer httpServer.Close()
 	s := newServer(&httpapi.Client{URL: httpServer.URL, HTTP: httpServer.Client()})

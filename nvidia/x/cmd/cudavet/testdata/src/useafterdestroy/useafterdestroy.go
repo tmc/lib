@@ -7,7 +7,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 func wrapped(dev *cuda.Device) error {
@@ -153,13 +152,13 @@ func refusedNil(d driver.DevicePtr) error {
 }
 
 // sliceFreedTwice tests that a Slice's copies share one record of its
-// release, so a second Free releases nothing.
-func sliceFreedTwice(s cudamem.Slice[float32]) error {
-	if err := s.Free(); err != nil {
+// release, so a second Close releases nothing.
+func sliceFreedTwice(s cuda.Slice[float32]) error {
+	if err := s.Close(); err != nil {
 		return err
 	}
-	if err := s.Free(); err != nil {
-		return fmt.Errorf("second Free: %w", err)
+	if err := s.Close(); err != nil {
+		return fmt.Errorf("second Close: %w", err)
 	}
 	return nil
 }

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // The bounds a capture is written under unless the caller sets them. They are
@@ -108,7 +108,7 @@ func (r *captureResult) recordLimits(maxRecords int64, budget captureArtifactBud
 	if r.ScratchDir != "" {
 		for _, a := range scratchAttachments(r.ScratchDir) {
 			l.AttachmentBytes += a.size
-			if cudacapture.IsJournalName(a.name) {
+			if cudaprof.IsJournalName(a.name) {
 				l.JournalBytes = max(l.JournalBytes, a.size)
 			}
 		}

@@ -13,14 +13,14 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 type overviewRawRecord struct {
 	Sequence        uint64             `json:"raw_record_sequence,omitempty"`
-	Reference       overview.Reference `json:"reference"`
+	Reference       cudaprof.Reference `json:"reference"`
 	Name            string             `json:"name"`
 	Start           int64              `json:"start_ns"`
 	End             int64              `json:"end_ns"`
@@ -28,19 +28,19 @@ type overviewRawRecord struct {
 }
 
 type overviewResult struct {
-	Validity         Validity               `json:"validity"`
-	Isolation        isolation.Result       `json:"gpu_isolation"`
-	Version          int                    `json:"version"`
-	Capture          string                 `json:"capture"`
-	SHA256           string                 `json:"capture_sha256"`
-	Completeness     string                 `json:"collector_completeness"`
-	CollectorReceipt *captureResult         `json:"collector_receipt,omitempty"`
-	Stationarity     string                 `json:"stationarity"`
-	Correctness      string                 `json:"correctness"`
-	Domain           string                 `json:"api_domain"`
-	Overview         overview.Report        `json:"overview"`
-	Submission       []timeline.Correlation `json:"submission_context"`
-	Raw              []overviewRawRecord    `json:"referenced_raw_records"`
+	Validity         Validity                `json:"validity"`
+	Isolation        cudaprof.Result         `json:"gpu_isolation"`
+	Version          int                     `json:"version"`
+	Capture          string                  `json:"capture"`
+	SHA256           string                  `json:"capture_sha256"`
+	Completeness     string                  `json:"collector_completeness"`
+	CollectorReceipt *captureResult          `json:"collector_receipt,omitempty"`
+	Stationarity     string                  `json:"stationarity"`
+	Correctness      string                  `json:"correctness"`
+	Domain           string                  `json:"api_domain"`
+	Overview         cudaprof.OverviewReport `json:"overview"`
+	Submission       []timeline.Correlation  `json:"submission_context"`
+	Raw              []overviewRawRecord     `json:"referenced_raw_records"`
 }
 
 func runOverviewCommand(args []string) error { return runOverview(args, os.Stdout) }
@@ -106,7 +106,7 @@ func runOverview(args []string, out io.Writer) error {
 			analysisErr = decodeRemedy(cap, analysisErr, *maxRecords, *journalBytes)
 		}
 	}
-	result.Overview = overview.Analyze(records, *domain, inferred)
+	result.Overview = cudaprof.AnalyzeOverview(records, *domain, inferred)
 	result.Overview.Limits = append(result.Overview.Limits, "overview is diagnostic: collector status, target outcome, stationarity and correctness remain separate; missing journal records cannot be reconstructed")
 	if analysisErr != nil {
 		result.Overview.Limits = append(result.Overview.Limits, "timeline reconstruction refused: "+analysisErr.Error())
@@ -128,10 +128,10 @@ func runOverview(args []string, out io.Writer) error {
 	return errors.Join(analysisErr, enc.Encode(result))
 }
 
-func overviewRaw(records timeline.Records, report overview.Report) []overviewRawRecord {
-	refs := map[overview.Reference]bool{}
-	var walk func(*overview.Node)
-	walk = func(n *overview.Node) {
+func overviewRaw(records timeline.Records, report cudaprof.OverviewReport) []overviewRawRecord {
+	refs := map[cudaprof.Reference]bool{}
+	var walk func(*cudaprof.OverviewNode)
+	walk = func(n *cudaprof.OverviewNode) {
 		for _, ref := range n.References {
 			refs[ref] = true
 		}
@@ -140,9 +140,9 @@ func overviewRaw(records timeline.Records, report overview.Report) []overviewRaw
 		}
 	}
 	walk(report.Hierarchy)
-	for _, tokens := range [][]overview.Token{report.Tokens, report.Inferred} {
+	for _, tokens := range [][]cudaprof.Token{report.Tokens, report.Inferred} {
 		for _, t := range tokens {
-			for _, items := range [][]overview.Reference{t.References, t.Crossing, t.Materialization} {
+			for _, items := range [][]cudaprof.Reference{t.References, t.Crossing, t.Materialization} {
 				for _, ref := range items {
 					refs[ref] = true
 				}
@@ -197,7 +197,7 @@ func overviewRaw(records timeline.Records, report overview.Report) []overviewRaw
 	})
 	return out
 }
-func overviewRefID(r overview.Reference) string {
+func overviewRefID(r cudaprof.Reference) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", r.Journal, r.Kind, r.Index)))
 	return "raw-" + hex.EncodeToString(sum[:12])
 }

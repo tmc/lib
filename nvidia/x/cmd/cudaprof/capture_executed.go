@@ -7,8 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprofagent"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // executedType is the dimension exact executed-instruction counts are
@@ -26,7 +25,7 @@ const executedType = "executed"
 // two builds of one kernel are two images, and counts of one of them are not
 // charged to the other. Counts whose image the capture did not keep are
 // dropped rather than charged to a module that might not be theirs.
-func projectExecuted(c *cudacapture.Capture, attachments map[string][]byte) {
+func projectExecuted(c *cudaprof.Capture, attachments map[string][]byte) {
 	if c.Profile == nil {
 		return
 	}
@@ -57,7 +56,7 @@ func projectExecuted(c *cudacapture.Capture, attachments map[string][]byte) {
 	sort.Strings(names)
 	var counts []deviceCount
 	for _, name := range names {
-		var published cudaprofagent.Counts
+		var published cudaprof.Counts
 		if err := json.Unmarshal(attachments[name], &published); err != nil {
 			continue
 		}

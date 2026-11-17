@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudainject"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const agentUsage = `usage: cudaprof agent [-build] [-cc CC] [-cuda-home DIR] [-target x86_64-linux|sbsa-linux] [-cupti-include DIR -cupti-lib DIR] [-timeout D] -o NEW_DIR
@@ -73,7 +73,7 @@ func runAgentCommand(args []string, stdout io.Writer) error {
 	if fs.NArg() != 0 {
 		return errors.New(agentUsage)
 	}
-	revision, err := cudainject.SourceRevision()
+	revision, err := cudaprof.SourceRevision()
 	if err != nil {
 		return fmt.Errorf("agent: %w", err)
 	}
@@ -119,15 +119,15 @@ func runAgentCommand(args []string, stdout io.Writer) error {
 		}
 		*p = abs
 	}
-	build := cudainject.BuildOptions{CUDAHome: o.cudaHome, Directory: o.dir, Target: o.target, CUPTIInclude: o.cuptiInclude, CUPTILibrary: o.cuptiLibrary}
-	arguments, err := cudainject.AgentArguments(build)
+	build := cudaprof.BuildOptions{CUDAHome: o.cudaHome, Directory: o.dir, Target: o.target, CUPTIInclude: o.cuptiInclude, CUPTILibrary: o.cuptiLibrary}
+	arguments, err := cudaprof.AgentArguments(build)
 	if err != nil {
 		return fmt.Errorf("agent: %w", err)
 	}
 	if o.build {
 		return buildAgent(stdout, o, build, revision)
 	}
-	if _, err := cudainject.WriteAgentSource(o.dir); err != nil {
+	if _, err := cudaprof.WriteAgentSource(o.dir); err != nil {
 		return fmt.Errorf("agent: %w", err)
 	}
 	entries, err := os.ReadDir(o.dir)
@@ -155,7 +155,7 @@ func runAgentCommand(args []string, stdout io.Writer) error {
 
 // buildAgent compiles the agent into o.dir and checks that the result
 // carries revision.
-func buildAgent(stdout io.Writer, o agentOptions, build cudainject.BuildOptions, revision string) error {
+func buildAgent(stdout io.Writer, o agentOptions, build cudaprof.BuildOptions, revision string) error {
 	compiler, err := exec.LookPath(o.compiler)
 	if err != nil {
 		return fmt.Errorf("agent: C compiler %s not found; pass -cc or set CC", o.compiler)
@@ -168,7 +168,7 @@ func buildAgent(stdout io.Writer, o agentOptions, build cudainject.BuildOptions,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
-	agent, err := cudainject.BuildAgent(ctx, build)
+	agent, err := cudaprof.BuildAgent(ctx, build)
 	if err != nil {
 		return fmt.Errorf("agent: %w; the compiler's output is in %s", err, filepath.Join(o.dir, "build.log"))
 	}
@@ -207,7 +207,7 @@ func findCUPTIHeader(o agentOptions) error {
 // an agent pairs with this cudaprof exactly when it was built from the
 // agent sources this cudaprof carries, whatever commit either came from.
 func checkSourceAgentPair(agent *executableIdentity, journalAgentRev string) error {
-	own, err := cudainject.SourceRevision()
+	own, err := cudaprof.SourceRevision()
 	if err != nil {
 		return err
 	}

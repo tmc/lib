@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // refreshConfig selects explicitly configured sources for the refresh
@@ -61,7 +61,7 @@ type attributionConfig struct {
 	// Test seams. A nil fsys reads below Root; a nil acquireNVML initializes
 	// NVML and opens each selected device by UUID.
 	fsys        fs.FS
-	acquireNVML func(uuids []string) ([]nvtelemetry.NVMLProcessDevice, func() error, error)
+	acquireNVML func(uuids []string) ([]telemetry.NVMLProcessDevice, func() error, error)
 }
 
 type snapshotConfig struct {
@@ -101,9 +101,9 @@ func readRefreshConfig(path string) (refreshConfig, error) {
 	return c, nil
 }
 
-func (a *attributionConfig) source() nvtelemetry.SlurmAttributionSource {
+func (a *attributionConfig) source() telemetry.SlurmAttributionSource {
 	s := a.Snapshot
-	return nvtelemetry.SlurmAttributionSource{
+	return telemetry.SlurmAttributionSource{
 		Squeue:       a.Squeue,
 		Mappings:     a.Mappings,
 		Executions:   a.Executions,
@@ -112,7 +112,7 @@ func (a *attributionConfig) source() nvtelemetry.SlurmAttributionSource {
 		BootID:       a.BootID,
 		NodeID:       a.NodeID,
 		PIDNamespace: a.PIDNamespace,
-		Snapshot: nvtelemetry.EntitySnapshot{
+		Snapshot: telemetry.EntitySnapshot{
 			SourceRevision: s.SourceRevision,
 			Authoritative:  s.Authoritative,
 			NodeID:         s.NodeID,
@@ -126,8 +126,8 @@ func (a *attributionConfig) source() nvtelemetry.SlurmAttributionSource {
 
 // nvmlSelection returns the live NVML process selection, which owns its
 // slices, and whether any of its fields is set.
-func (a *attributionConfig) nvmlSelection() (nvtelemetry.NVMLProcessSelection, bool) {
-	sel := nvtelemetry.NVMLProcessSelection{
+func (a *attributionConfig) nvmlSelection() (telemetry.NVMLProcessSelection, bool) {
+	sel := telemetry.NVMLProcessSelection{
 		UUIDs:        slices.Clone(a.NVMLUUIDs),
 		Sources:      slices.Clone(a.NVMLSources),
 		MaxPerCall:   a.NVMLMaxPerCall,
@@ -136,7 +136,7 @@ func (a *attributionConfig) nvmlSelection() (nvtelemetry.NVMLProcessSelection, b
 		PIDNamespace: a.NVMLPIDNamespace,
 	}
 	if a.NVMLSnapshot != nil {
-		sel.Snapshot = nvtelemetry.EntitySnapshot(*a.NVMLSnapshot)
+		sel.Snapshot = telemetry.EntitySnapshot(*a.NVMLSnapshot)
 	}
 	live := a.NVMLUUIDs != nil || a.NVMLSources != nil || a.NVMLMaxPerCall != 0 || a.NVMLMaxRecords != 0 ||
 		a.NVMLBootID != "" || a.NVMLPIDNamespace != "" || a.NVMLSnapshot != nil
@@ -155,26 +155,26 @@ type refreshSource struct {
 	name   string
 	step   func(context.Context) error
 	ready  func() bool
-	status func() nvtelemetry.RefreshStatus
+	status func() telemetry.RefreshStatus
 	sha256 func() string
 	close  func() error
 }
 
 type refreshLine struct {
-	Cycle     int                       `json:"cycle"`
-	Source    string                    `json:"source"`
-	Ready     bool                      `json:"ready"`
-	Error     string                    `json:"error,omitempty"`
-	RawSHA256 string                    `json:"raw_sha256,omitempty"`
-	Status    nvtelemetry.RefreshStatus `json:"status"`
+	Cycle     int                     `json:"cycle"`
+	Source    string                  `json:"source"`
+	Ready     bool                    `json:"ready"`
+	Error     string                  `json:"error,omitempty"`
+	RawSHA256 string                  `json:"raw_sha256,omitempty"`
+	Status    telemetry.RefreshStatus `json:"status"`
 }
 
-func newAttributionSource(a *attributionConfig, clock nvtelemetry.Clock, cfg nvtelemetry.RefreshConfig) (refreshSource, error) {
+func newAttributionSource(a *attributionConfig, clock telemetry.Clock, cfg telemetry.RefreshConfig) (refreshSource, error) {
 	if a.Root == "" {
 		return refreshSource{}, errors.New("attribution requires a root directory")
 	}
 	src := a.source()
-	if _, err := nvtelemetry.ReadSlurmAttributionSnapshot(noFiles{}, src); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := telemetry.ReadSlurmAttributionSnapshot(noFiles{}, src); !errors.Is(err, fs.ErrNotExist) {
 		return refreshSource{}, err
 	}
 	sel, live := a.nvmlSelection()
@@ -183,7 +183,7 @@ func newAttributionSource(a *attributionConfig, clock nvtelemetry.Clock, cfg nvt
 			return refreshSource{}, err
 		}
 	}
-	table, err := nvtelemetry.NewJobAttributionTable(a.TableCapacity, int64(a.TableTTL))
+	table, err := telemetry.NewJobAttributionTable(a.TableCapacity, int64(a.TableTTL))
 	if err != nil {
 		return refreshSource{}, err
 	}
@@ -191,18 +191,18 @@ func newAttributionSource(a *attributionConfig, clock nvtelemetry.Clock, cfg nvt
 	if fsys == nil {
 		fsys = os.DirFS(a.Root)
 	}
-	read := func(context.Context) (nvtelemetry.AttributionRead, error) {
-		return nvtelemetry.ReadSlurmAttributionSnapshot(fsys, src)
+	read := func(context.Context) (telemetry.AttributionRead, error) {
+		return telemetry.ReadSlurmAttributionSnapshot(fsys, src)
 	}
 	closeNVML := func() error { return nil }
 	if live {
 		acquire := a.acquireNVML
 		if acquire == nil {
-			acquire = func(uuids []string) ([]nvtelemetry.NVMLProcessDevice, func() error, error) {
+			acquire = func(uuids []string) ([]telemetry.NVMLProcessDevice, func() error, error) {
 				if err := nvml.Init(); err != nil {
 					return nil, nil, fmt.Errorf("initialize NVML: %w", err)
 				}
-				devices := make([]nvtelemetry.NVMLProcessDevice, 0, len(uuids))
+				devices := make([]telemetry.NVMLProcessDevice, 0, len(uuids))
 				for _, uuid := range uuids {
 					device, err := nvml.NewDeviceByUUID(uuid)
 					if err != nil {
@@ -220,7 +220,7 @@ func newAttributionSource(a *attributionConfig, clock nvtelemetry.Clock, cfg nvt
 						_ = nvml.Shutdown()
 						return nil, nil, errors.New("selected NVML device identity mismatch")
 					}
-					devices = append(devices, nvtelemetry.NVMLProcessDevice{Device: nvtelemetry.DeviceMetadata{UUID: uuid}, Query: device})
+					devices = append(devices, telemetry.NVMLProcessDevice{Device: telemetry.DeviceMetadata{UUID: uuid}, Query: device})
 				}
 				return devices, nvml.Shutdown, nil
 			}
@@ -235,15 +235,15 @@ func newAttributionSource(a *attributionConfig, clock nvtelemetry.Clock, cfg nvt
 		release = sync.OnceValue(release)
 		var mu sync.Mutex
 		var busy, closed bool
-		read = func(ctx context.Context) (nvtelemetry.AttributionRead, error) {
+		read = func(ctx context.Context) (telemetry.AttributionRead, error) {
 			mu.Lock()
 			if busy || closed {
 				mu.Unlock()
-				return nvtelemetry.AttributionRead{}, errors.New("nvml processes: source busy or closed")
+				return telemetry.AttributionRead{}, errors.New("nvml processes: source busy or closed")
 			}
 			busy = true
 			mu.Unlock()
-			got, err := nvtelemetry.ReadNVMLAttributionSnapshot(ctx, fsys, src, sel, devices)
+			got, err := telemetry.ReadNVMLAttributionSnapshot(ctx, fsys, src, sel, devices)
 			mu.Lock()
 			busy = false
 			done := closed
@@ -264,7 +264,7 @@ func newAttributionSource(a *attributionConfig, clock nvtelemetry.Clock, cfg nvt
 			return nil
 		}
 	}
-	r, err := nvtelemetry.NewAttributionRefresher(table, read, clock, cfg)
+	r, err := telemetry.NewAttributionRefresher(table, read, clock, cfg)
 	if err != nil {
 		closeNVML()
 		return refreshSource{}, err
@@ -274,7 +274,7 @@ func newAttributionSource(a *attributionConfig, clock nvtelemetry.Clock, cfg nvt
 	}}, nil
 }
 
-func newWorkloadSource(i int, path string, clock nvtelemetry.Clock, cfg nvtelemetry.RefreshConfig) (refreshSource, error) {
+func newWorkloadSource(i int, path string, clock telemetry.Clock, cfg telemetry.RefreshConfig) (refreshSource, error) {
 	c, client, request, err := readEndpointConfig(path)
 	if err != nil {
 		return refreshSource{}, fmt.Errorf("workload %d: %w", i, err)
@@ -291,19 +291,19 @@ func newWorkloadSource(i int, path string, clock nvtelemetry.Clock, cfg nvteleme
 		client.CloseIdleConnections()
 		return refreshSource{}, fmt.Errorf("workload %d: %w", i, err)
 	}
-	src, limits := *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes}
-	fetch := func(ctx context.Context) (nvtelemetry.WorkloadHTTPResult, error) {
+	src, limits := *c.Workload, telemetry.WorkloadLimits{MaxBytes: c.MaxBytes}
+	fetch := func(ctx context.Context) (telemetry.WorkloadHTTPResult, error) {
 		req := request.Clone(ctx)
 		if request.GetBody != nil {
 			body, err := request.GetBody()
 			if err != nil {
-				return nvtelemetry.WorkloadHTTPResult{}, err
+				return telemetry.WorkloadHTTPResult{}, err
 			}
 			req.Body = body
 		}
-		return nvtelemetry.FetchWorkload(ctx, client, req, src, limits)
+		return telemetry.FetchWorkload(ctx, client, req, src, limits)
 	}
-	r, err := nvtelemetry.NewWorkloadRefresher(fetch, clock, nvtelemetry.RealClock{}.WallDomain(), "unix_epoch", cfg)
+	r, err := telemetry.NewWorkloadRefresher(fetch, clock, telemetry.RealClock{}.WallDomain(), "unix_epoch", cfg)
 	if err != nil {
 		client.CloseIdleConnections()
 		return refreshSource{}, err
@@ -343,8 +343,8 @@ func runRefresh(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	clock := nvtelemetry.RealClock{}
-	cfg := nvtelemetry.RefreshConfig{Interval: c.Interval, Timeout: c.Timeout, MaxAge: c.MaxAge}
+	clock := telemetry.RealClock{}
+	cfg := telemetry.RefreshConfig{Interval: c.Interval, Timeout: c.Timeout, MaxAge: c.MaxAge}
 	// Build every source and validate structural configuration before the first cycle.
 	// FetchWorkload validates workload provider/version and identity on each Step.
 	var sources []refreshSource

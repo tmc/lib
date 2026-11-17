@@ -7,22 +7,20 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"os"
 	"strings"
-
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/elfinspect"
-	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
 // KernelResources is what one kernel occupies on an SM, each value with
 // where it came from. A value the capture does not hold is unknown: nothing
 // here falls back to a default.
 type KernelResources struct {
-	kernelstat.Resources
+	cudaprof.Resources
 
 	// RegistersBasis is "launch records", or "census" when the records do
 	// not carry the register count and a -census file does.
@@ -102,7 +100,7 @@ func only[K comparable](m map[K]bool) (K, bool) {
 
 // captureArch returns the architecture a capture ran on, such as "sm_121",
 // or "" when its provenance does not say.
-func captureArch(cap *cudacapture.Capture) string {
+func captureArch(cap *cudaprof.Capture) string {
 	var prov deviceProvenance
 	if data, ok := cap.Files["capture-provenance.json"]; !ok || json.Unmarshal(data, &prov) != nil {
 		return ""
@@ -122,7 +120,7 @@ func captureArch(cap *cudacapture.Capture) string {
 // image that records one or its images disagree. That is the architecture
 // the code was compiled for, which a later device of the same family also
 // runs: it stands in for the device only when nothing records the device.
-func imageArch(cap *cudacapture.Capture) string {
+func imageArch(cap *cudaprof.Capture) string {
 	arch := ""
 	files := []string{cap.Code.CUBIN}
 	for _, m := range cap.Modules {
@@ -149,7 +147,7 @@ func imageArch(cap *cudacapture.Capture) string {
 // resolveArch returns the architecture residency is computed for and where
 // it came from: the -arch flag, the capture's provenance, or its module
 // images. A flag that contradicts what the capture records is an error.
-func resolveArch(cap *cudacapture.Capture, flag string) (arch, basis string, err error) {
+func resolveArch(cap *cudaprof.Capture, flag string) (arch, basis string, err error) {
 	recorded, recordedBasis := captureArch(cap), "capture provenance"
 	if recorded == "" {
 		recorded, recordedBasis = imageArch(cap), "module images"
@@ -160,7 +158,7 @@ func resolveArch(cap *cudacapture.Capture, flag string) (arch, basis string, err
 		}
 		return recorded, recordedBasis, nil
 	}
-	dev, err := cudaoccupancy.LookupDevice(flag)
+	dev, err := sass.LookupDevice(flag)
 	if err != nil {
 		return "", "", fmt.Errorf("-arch: %w", err)
 	}
@@ -173,38 +171,38 @@ func resolveArch(cap *cudacapture.Capture, flag string) (arch, basis string, err
 // A resourceResolver joins kernels to the module images and census a report
 // was given.
 type resourceResolver struct {
-	cap    *cudacapture.Capture
+	cap    *cudaprof.Capture
 	arch   string
 	census kernelCensus
 
 	// images caches the kernels each module image defines, by file name,
 	// and sizes their section sizes.
-	images map[string]map[string]*cudaoccupancy.KernelResource
+	images map[string]map[string]*sass.KernelResource
 	sizes  map[string]*sectionSizes
 }
 
-func newResourceResolver(cap *cudacapture.Capture, arch string, census kernelCensus) *resourceResolver {
-	return &resourceResolver{cap: cap, arch: arch, census: census, images: make(map[string]map[string]*cudaoccupancy.KernelResource)}
+func newResourceResolver(cap *cudaprof.Capture, arch string, census kernelCensus) *resourceResolver {
+	return &resourceResolver{cap: cap, arch: arch, census: census, images: make(map[string]map[string]*sass.KernelResource)}
 }
 
 // image returns the kernels the named capture file defines, or nil when it
 // is absent or not a module image.
-func (r *resourceResolver) image(file string) map[string]*cudaoccupancy.KernelResource {
+func (r *resourceResolver) image(file string) map[string]*sass.KernelResource {
 	if file == "" {
 		return nil
 	}
 	if m, ok := r.images[file]; ok {
 		return m
 	}
-	var m map[string]*cudaoccupancy.KernelResource
+	var m map[string]*sass.KernelResource
 	if data := r.cap.Files[file]; len(data) > 0 {
 		if !strings.HasPrefix(string(data[:min(4, len(data))]), "\x7fELF") {
 			if b, err := hex.DecodeString(strings.TrimSpace(string(data))); err == nil {
 				data = b
 			}
 		}
-		if ks, err := cudaoccupancy.InspectCubin(data); err == nil {
-			m = make(map[string]*cudaoccupancy.KernelResource, len(ks))
+		if ks, err := sass.InspectCubin(data); err == nil {
+			m = make(map[string]*sass.KernelResource, len(ks))
 			for i := range ks {
 				m[ks[i].Name] = &ks[i]
 			}
@@ -219,10 +217,10 @@ func (r *resourceResolver) image(file string) map[string]*cudaoccupancy.KernelRe
 // symbol. It reports false when the records name several modules, the
 // driver's number is shared by several stored modules, or no module or
 // several define the symbol.
-func (r *resourceResolver) module(id *kernelIdentity) (cudacapture.CodeFiles, string, bool) {
+func (r *resourceResolver) module(id *kernelIdentity) (cudaprof.CodeFiles, string, bool) {
 	name, oneName := only(id.names)
 	if driver, ok := only(id.modules); ok && driver != 0 {
-		var found []cudacapture.Module
+		var found []cudaprof.Module
 		for _, m := range r.cap.Modules {
 			if m.DriverID == driver {
 				found = append(found, m)
@@ -232,13 +230,13 @@ func (r *resourceResolver) module(id *kernelIdentity) (cudacapture.CodeFiles, st
 			return found[0].Code, found[0].ImageSHA256, true
 		}
 		if len(found) > 1 {
-			return cudacapture.CodeFiles{}, "", false
+			return cudaprof.CodeFiles{}, "", false
 		}
 	}
 	if !oneName {
-		return cudacapture.CodeFiles{}, "", false
+		return cudaprof.CodeFiles{}, "", false
 	}
-	var found []cudacapture.Module
+	var found []cudaprof.Module
 	for _, m := range r.cap.Modules {
 		if r.image(m.Code.CUBIN)[name] != nil {
 			found = append(found, m)
@@ -250,7 +248,7 @@ func (r *resourceResolver) module(id *kernelIdentity) (cudacapture.CodeFiles, st
 	case len(found) == 0 && r.image(r.cap.Code.CUBIN)[name] != nil:
 		return r.cap.Code, "", true
 	}
-	return cudacapture.CodeFiles{}, "", false
+	return cudaprof.CodeFiles{}, "", false
 }
 
 func sha256Hex(data []byte) string {
@@ -260,13 +258,13 @@ func sha256Hex(data []byte) string {
 
 // resolve fills in what the capture's modules and the census add to a
 // kernel's launch records, and computes its resident blocks per SM.
-func (r *resourceResolver) resolve(res kernelstat.Resources, id *kernelIdentity) KernelResources {
+func (r *resourceResolver) resolve(res cudaprof.Resources, id *kernelIdentity) KernelResources {
 	out := KernelResources{Resources: res}
 	if res.RegistersPerThread.Known {
 		out.RegistersBasis = "launch records"
 	}
 	name, oneName := only(id.names)
-	var elf *cudaoccupancy.KernelResource
+	var elf *sass.KernelResource
 	if code, image, ok := r.module(id); ok {
 		out.ModuleSHA256 = image
 		if data := r.cap.Files[code.CUBIN]; out.ModuleSHA256 == "" && len(data) > 0 {
@@ -282,7 +280,7 @@ func (r *resourceResolver) resolve(res kernelstat.Resources, id *kernelIdentity)
 	if oneName {
 		if e, ok := r.census.lookup(name, r.arch); ok {
 			if !out.RegistersPerThread.Known {
-				out.RegistersPerThread = kernelstat.Resource{Value: uint32(e.registers), Known: true}
+				out.RegistersPerThread = cudaprof.Resource{Value: uint32(e.registers), Known: true}
 				out.RegistersBasis = "census"
 			}
 			if out.SourceSHA256 == "" && e.source != "" {
@@ -295,17 +293,17 @@ func (r *resourceResolver) resolve(res kernelstat.Resources, id *kernelIdentity)
 }
 
 // blocks sets out's resident blocks per SM, or returns why it is unknown.
-func (r *resourceResolver) blocks(out *KernelResources, name string, elf *cudaoccupancy.KernelResource) string {
+func (r *resourceResolver) blocks(out *KernelResources, name string, elf *sass.KernelResource) string {
 	if r.arch == "" {
 		return "the capture records no device architecture; name it with -arch"
 	}
-	dev, err := cudaoccupancy.LookupProbedDevice(r.arch)
+	dev, err := sass.LookupProbedDevice(r.arch)
 	if err != nil {
 		return err.Error()
 	}
 	type input struct {
 		what string
-		r    kernelstat.Resource
+		r    cudaprof.Resource
 	}
 	inputs := []input{{"threads per block", out.ThreadsPerBlock}, {"dynamic shared memory", out.DynamicSharedBytes}}
 	if elf == nil {
@@ -319,7 +317,7 @@ func (r *resourceResolver) blocks(out *KernelResources, name string, elf *cudaoc
 			return in.what + " varies across launches"
 		}
 	}
-	k := cudaoccupancy.KernelResource{Name: name, Registers: int(out.RegistersPerThread.Value)}
+	k := sass.KernelResource{Name: name, Registers: int(out.RegistersPerThread.Value)}
 	basis := "launch records"
 	switch {
 	case elf != nil:
@@ -351,7 +349,7 @@ type censusEntry struct {
 type kernelCensus map[string][]censusEntry
 
 // readCensus reads a census in the format of
-// nvidia/x/kernelbudget/testdata/census.jsonl: one JSON object per line
+// nvidia/x/compile/budget/testdata/census.jsonl: one JSON object per line
 // holding a unit, the architecture it was compiled for, the SHA-256 of its
 // source and the lines ptxas -v printed.
 func readCensus(path string) (kernelCensus, error) {
@@ -376,7 +374,7 @@ func readCensus(path string) (kernelCensus, error) {
 		if line.Unit == "" {
 			continue // the header line names the toolkit
 		}
-		rep, err := ptxasinfo.Parse(strings.NewReader(strings.Join(line.PTXAS, "\n")))
+		rep, err := ptx.ParsePTXASInfo(strings.NewReader(strings.Join(line.PTXAS, "\n")))
 		if err != nil {
 			return nil, fmt.Errorf("%s:%d: unit %s: %w", path, n, line.Unit, err)
 		}

@@ -9,7 +9,7 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestExportDetailMatrix(t *testing.T) {
@@ -81,10 +81,10 @@ func TestAtomicExport(t *testing.T) {
 }
 
 func TestDetailOverviewExcludesRawLeaves(t *testing.T) {
-	leaf := &overview.Node{Kind: "activity", Label: "raw"}
-	operation := &overview.Node{Kind: "operation", Children: []*overview.Node{leaf}}
-	token := &overview.Node{Kind: "token", Children: []*overview.Node{operation}}
-	original := overview.Report{Hierarchy: &overview.Node{Kind: "capture", Children: []*overview.Node{token}}, Tokens: []overview.Token{{Index: 1}}}
+	leaf := &cudaprof.OverviewNode{Kind: "activity", Label: "raw"}
+	operation := &cudaprof.OverviewNode{Kind: "operation", Children: []*cudaprof.OverviewNode{leaf}}
+	token := &cudaprof.OverviewNode{Kind: "token", Children: []*cudaprof.OverviewNode{operation}}
+	original := cudaprof.OverviewReport{Hierarchy: &cudaprof.OverviewNode{Kind: "capture", Children: []*cudaprof.OverviewNode{token}}, Tokens: []cudaprof.Token{{Index: 1}}}
 	compact := detailOverview(original, "compact")
 	if len(compact.Tokens) != 0 || len(compact.Hierarchy.Children[0].Children) != 0 {
 		t.Fatal("compact retains token details or operation descendants")
@@ -93,7 +93,7 @@ func TestDetailOverviewExcludesRawLeaves(t *testing.T) {
 	if len(operationReport.Hierarchy.Children[0].Children[0].Children) != 0 {
 		t.Fatal("operation detail repeats raw leaves")
 	}
-	if !reflect.DeepEqual(original.Hierarchy.Children[0].Children[0].Children, []*overview.Node{leaf}) {
+	if !reflect.DeepEqual(original.Hierarchy.Children[0].Children[0].Children, []*cudaprof.OverviewNode{leaf}) {
 		t.Fatal("detail modified original report")
 	}
 }

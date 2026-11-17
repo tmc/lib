@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 )
 
 // iterationRecs is n iterations of 1000ns: a marker kernel, a gemm and a

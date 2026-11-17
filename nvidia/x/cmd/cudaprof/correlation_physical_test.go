@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type correlationContract struct {
@@ -238,7 +238,7 @@ func TestPhysicalCorrelation(t *testing.T) {
 func qualifyCorrelation(r captureResult, c correlationContract, images map[uint32][]byte, sources map[string][]byte) error {
 	kernels, copies, graphs, syncs := 0, 0, 0, 0
 	streams := map[uint32]bool{}
-	p, index := cudacapture.BuildActivityProfileIndex(r.Session, uint64(r.TargetPID), r.Activities, r.APIRecords)
+	p, index := cudaprof.BuildActivityProfileIndex(r.Session, uint64(r.TargetPID), r.Activities, r.APIRecords)
 	labels := map[int][]string{}
 	for sample, i := range index {
 		if i >= 0 {

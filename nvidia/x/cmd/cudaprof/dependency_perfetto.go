@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/dependency"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const dependencyTrackBase = uint64(1 << 63)
@@ -16,7 +16,7 @@ const dependencyTrackBase = uint64(1 << 63)
 // Overlapping inventory nodes use separate lanes; the drawing never adds an
 // edge between adjacent slices or a submission and a device activity.
 func writeDependencyTrace(out io.Writer, raw []traceRecord, result dependencyResult) error {
-	report, err := dependency.Analyze(result.Dependency.Graph)
+	report, err := cudaprof.AnalyzeDependency(result.Dependency.Graph)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func writeDependencyTrace(out io.Writer, raw []traceRecord, result dependencyRes
 
 	type lane struct{ uuid, end uint64 }
 	lanes := map[string][]lane{}
-	nodes := append([]dependency.Node(nil), report.Graph.Nodes...)
+	nodes := append([]cudaprof.DependencyNode(nil), report.Graph.Nodes...)
 	sort.SliceStable(nodes, func(i, j int) bool {
 		if nodes[i].Clock != nodes[j].Clock {
 			return nodes[i].Clock < nodes[j].Clock
@@ -69,7 +69,7 @@ func writeDependencyTrace(out io.Writer, raw []traceRecord, result dependencyRes
 	}
 	events := []event{}
 	tracks := map[string]uint64{}
-	byID := map[string]dependency.Node{}
+	byID := map[string]cudaprof.DependencyNode{}
 	nextTrack := statusTrack + 1
 	for _, node := range nodes {
 		group := lanes[node.Clock]

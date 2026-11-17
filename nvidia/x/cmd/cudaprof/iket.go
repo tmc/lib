@@ -14,10 +14,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudacmp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 const iketUsage = "usage: cudaprof iket [-dag file.iket_dag.json] [-scope warp|block|grid] [-pair-by-payload] [-critical-path] [-diff candidate.iket.json] [-chrome out.json] [-perfetto out.pftrace] [-flow flow.json] [-flush-region name] [-json] trace.iket.json"
@@ -66,7 +66,7 @@ func isCapturePath(path string, fi os.FileInfo) bool {
 	return strings.HasSuffix(lower, ".cudaprof") || strings.HasSuffix(lower, ".pprof")
 }
 
-func readIKETPlainDir(dir string) (*iket.Trace, *cudacapture.Capture, error) {
+func readIKETPlainDir(dir string) (*iket.Trace, *cudaprof.Capture, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, nil, err
@@ -100,9 +100,9 @@ func readIKETPlainDir(dir string) (*iket.Trace, *cudacapture.Capture, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		var cap *cudacapture.Capture
+		var cap *cudaprof.Capture
 		if len(dagFiles) > 0 {
-			cap = &cudacapture.Capture{Files: make(map[string][]byte, len(dagFiles))}
+			cap = &cudaprof.Capture{Files: make(map[string][]byte, len(dagFiles))}
 			for _, df := range dagFiles {
 				if data, err := os.ReadFile(filepath.Join(dir, df)); err == nil {
 					cap.Files[df] = data
@@ -115,7 +115,7 @@ func readIKETPlainDir(dir string) (*iket.Trace, *cudacapture.Capture, error) {
 	}
 }
 
-func readIKETInput(path string) (*iket.Trace, *cudacapture.Capture, error) {
+func readIKETInput(path string) (*iket.Trace, *cudaprof.Capture, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, nil, err
@@ -263,7 +263,7 @@ func runIKETCommand(args []string, stdout io.Writer) error {
 				return fmt.Errorf("cudaprof: iket: %w", err)
 			}
 		}
-		comp, err := cudacmp.CompareIKET(it, candTrace, dag)
+		comp, err := diag.CompareIKET(it, candTrace, dag)
 		if err != nil {
 			return fmt.Errorf("cudaprof: iket: %w", err)
 		}
@@ -416,7 +416,7 @@ func formatIKETSpeedup(speedup float64) string {
 	return fmt.Sprintf("%.2fx", speedup)
 }
 
-func writeIKETDiffTextReport(w io.Writer, comp *cudacmp.IKETComparison, hasDAG bool) error {
+func writeIKETDiffTextReport(w io.Writer, comp *diag.IKETComparison, hasDAG bool) error {
 	var val Validity
 	if v, ok := comp.Validity.(Validity); ok {
 		val = v.Normalized()

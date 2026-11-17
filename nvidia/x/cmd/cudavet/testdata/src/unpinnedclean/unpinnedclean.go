@@ -8,7 +8,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 func upload(d driver.DevicePtr, host []byte, s driver.Stream) error {
@@ -35,8 +34,8 @@ func fromHostAlloc(d driver.DevicePtr, staging unsafe.Pointer, s driver.Stream) 
 	return d.CopyToHostAsync(unsafe.Slice((*float32)(staging), 16), s)
 }
 
-// wrapped hands the slice to cudamem, which pins it until the stream
+// wrapped hands the slice to cuda, which pins it until the stream
 // completes.
-func wrapped(buf cudamem.Slice[uint32], host []uint32, s *cuda.Stream) error {
+func wrapped(buf cuda.Slice[uint32], host []uint32, s *cuda.Stream) error {
 	return buf.CopyFromHostAsync(host, s)
 }

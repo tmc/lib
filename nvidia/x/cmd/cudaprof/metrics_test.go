@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // stubMetrics is the counter backend of the stub agent's emulated range
@@ -897,11 +897,11 @@ func TestKernelSectionBytes(t *testing.T) {
 	}
 }
 
-func icacheTestCapture(m *captureMetrics) *cudacapture.Capture {
+func icacheTestCapture(m *captureMetrics) *cudaprof.Capture {
 	cap := testCapture(map[string][]byte{
 		"module-0000.cubin": testCubin(map[string]uint64{".text.k0": 204800, ".nv.constant0.k0": 512, ".text.gemv": 2048}),
 	}, map[string]any{"metrics": m})
-	cap.Modules = []cudacapture.Module{{ID: "module-0000", ImageSHA256: "aa", Code: cudacapture.CodeFiles{CUBIN: "module-0000.cubin"}}}
+	cap.Modules = []cudaprof.Module{{ID: "module-0000", ImageSHA256: "aa", Code: cudaprof.CodeFiles{CUBIN: "module-0000.cubin"}}}
 	return cap
 }
 
@@ -1284,7 +1284,7 @@ func TestCollectMetricsGraphReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := icacheReport(&cudacapture.Capture{Files: map[string][]byte{"capture-status.json": status}}, regexp.MustCompile(""))
+	r, err := icacheReport(&cudaprof.Capture{Files: map[string][]byte{"capture-status.json": status}}, regexp.MustCompile(""))
 	if err != nil {
 		t.Fatal(err)
 	}

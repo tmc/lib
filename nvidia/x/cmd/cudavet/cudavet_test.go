@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/tmc/lib/nvidia/x/cudakernel"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
 // TestAnalyzers runs each check over the fixture package named after it,
@@ -75,18 +75,18 @@ func TestUnsupportedLayoutsReported(t *testing.T) {
 // is constructed and refused by the analyzer at build time, and the offset the
 // two name is the same one.
 func TestMisaligned12ByteStructRefusedByBothAuthorities(t *testing.T) {
-	params := []cudakernel.Param{
+	params := []kernel.Param{
 		{Name: "n", Type: "u32", ByteWidth: 4, Alignment: 4, Offset: 0},
 		{Name: "p", Type: "ptr", ByteWidth: 8, Alignment: 8, IsPointer: true, Offset: 4},
 	}
-	written := cudakernel.Schema{Params: params, TotalParamBytes: 12}
+	written := kernel.Schema{Params: params, TotalParamBytes: 12}
 	if err := written.Validate(); err == nil {
 		t.Error("cudakernel.Schema accepted a 12-byte block with a device pointer at offset 4")
 	} else {
 		t.Logf("construction refused it: %v", err)
 	}
 
-	computed, err := cudakernel.NewSchema(params...)
+	computed, err := kernel.NewSchema(params...)
 	if err != nil {
 		t.Fatalf("cudakernel.NewSchema: %v", err)
 	}
@@ -122,14 +122,14 @@ func TestAnalyzerOffsetMovesWithSchema(t *testing.T) {
 
 	analysistest.Run(t, analysistest.TestData(), cargalignAnalyzer, "cargalignauthority")
 
-	defer func(v func(...cudakernel.Param) (cudakernel.Schema, error)) { newSchema = v }(newSchema)
-	newSchema = func(params ...cudakernel.Param) (cudakernel.Schema, error) {
-		widened := make([]cudakernel.Param, len(params))
+	defer func(v func(...kernel.Param) (kernel.Schema, error)) { newSchema = v }(newSchema)
+	newSchema = func(params ...kernel.Param) (kernel.Schema, error) {
+		widened := make([]kernel.Param, len(params))
 		for i, p := range params {
 			p.Alignment = 16
 			widened[i] = p
 		}
-		return cudakernel.NewSchema(widened...)
+		return kernel.NewSchema(widened...)
 	}
 	analysistest.Run(t, analysistest.TestData(), cargalignAnalyzer, "cargalignperturbed")
 

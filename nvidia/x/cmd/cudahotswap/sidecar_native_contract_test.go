@@ -8,25 +8,25 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 type sidecarNativeReadback struct {
 	Phase      string
-	State      cudahotswap.State
+	State      hotswap.State
 	OutputBits []uint32
 }
 
-func sidecarSameVersion(a, b cudahotswap.State) bool {
+func sidecarSameVersion(a, b hotswap.State) bool {
 	return a.Name == b.Name && a.Kind == b.Kind && a.Version == b.Version && a.SourceDigest == b.SourceDigest && a.CompilerKey == b.CompilerKey && a.ConfigRevision == b.ConfigRevision
 }
 
-func sidecarValidateNativeReport(index int, result *cudahotswap.PushResult, reportError, code string, row sidecarNativeReadback) error {
+func sidecarValidateNativeReport(index int, result *hotswap.PushResult, reportError, code string, row sidecarNativeReadback) error {
 	if index < 0 || index > 2 || result == nil {
 		return fmt.Errorf("sidecar native report missing or out of range")
 	}
 	wrong := index == 1
-	outcomes := []cudahotswap.Outcome{cudahotswap.OutcomeOK, cudahotswap.OutcomeWrongAnswer, cudahotswap.OutcomeOK}
+	outcomes := []hotswap.Outcome{hotswap.OutcomeOK, hotswap.OutcomeWrongAnswer, hotswap.OutcomeOK}
 	if (reportError != "") != wrong || result.Report.Outcome != outcomes[index] || !result.Published || result.RolledBack != wrong {
 		return fmt.Errorf("sidecar native report outcome disagrees")
 	}
@@ -47,14 +47,14 @@ func sidecarValidateNativeReport(index int, result *cudahotswap.PushResult, repo
 	return nil
 }
 
-func sidecarValidateRestored(prior, candidate, selected cudahotswap.State) error {
+func sidecarValidateRestored(prior, candidate, selected hotswap.State) error {
 	if !sidecarSameVersion(prior, selected) || selected.Generation <= candidate.Generation || selected.Version == candidate.Version {
 		return fmt.Errorf("sidecar native prior version was not restored")
 	}
 	return nil
 }
 
-func sidecarValidateNativeRows(rows []sidecarNativeReadback, reports []*cudahotswap.PushResult, initial cudahotswap.State, want []float32) error {
+func sidecarValidateNativeRows(rows []sidecarNativeReadback, reports []*hotswap.PushResult, initial hotswap.State, want []float32) error {
 	if len(rows) != 6 || len(reports) != 3 {
 		return fmt.Errorf("sidecar native row/report cardinality differs")
 	}
@@ -67,7 +67,7 @@ func sidecarValidateNativeRows(rows []sidecarNativeReadback, reports []*cudahots
 		return fmt.Errorf("sidecar native initial identity missing")
 	}
 	phases := []string{"setup-unbound", "initial-verified", "candidate", "candidate", "restored", "candidate"}
-	states := []cudahotswap.State{{}, initial, reports[0].State, reports[1].State, reports[1].Selected, reports[2].State}
+	states := []hotswap.State{{}, initial, reports[0].State, reports[1].State, reports[1].Selected, reports[2].State}
 	for i, row := range rows {
 		if row.Phase != phases[i] || row.State != states[i] || len(row.OutputBits) != len(want) {
 			return fmt.Errorf("sidecar native row %d identity or extent differs", i)
@@ -93,25 +93,25 @@ func sidecarValidateNativeRows(rows []sidecarNativeReadback, reports []*cudahots
 }
 
 // Synthetic values exercise the strict receipt validator only, not CUDA.
-func sidecarNativeContractFixture() ([]sidecarNativeReadback, []*cudahotswap.PushResult, cudahotswap.State, []string) {
+func sidecarNativeContractFixture() ([]sidecarNativeReadback, []*hotswap.PushResult, hotswap.State, []string) {
 	codes := []string{"good", "wrong", "repair"}
-	initial := cudahotswap.State{Name: "kernel", Kind: "kernel", Generation: 1, Version: 1, ConfigRevision: 2, CompilerKey: "initial", SourceDigest: "initial"}
-	reports := make([]*cudahotswap.PushResult, 3)
+	initial := hotswap.State{Name: "kernel", Kind: "kernel", Generation: 1, Version: 1, ConfigRevision: 2, CompilerKey: "initial", SourceDigest: "initial"}
+	reports := make([]*hotswap.PushResult, 3)
 	for i, code := range codes {
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(code)))
-		state := cudahotswap.State{Name: "kernel", Kind: "kernel", Generation: uint64(i + 2), Version: uint64(i + 2), ConfigRevision: 3, SourceDigest: hash, CompilerKey: code}
+		state := hotswap.State{Name: "kernel", Kind: "kernel", Generation: uint64(i + 2), Version: uint64(i + 2), ConfigRevision: 3, SourceDigest: hash, CompilerKey: code}
 		if i == 2 {
 			state.Generation = 5
 		}
-		reports[i] = &cudahotswap.PushResult{State: state, Selected: state, Published: true, Report: cudahotswap.Report{Outcome: cudahotswap.OutcomeOK, Generation: state.Generation, ConfigRevision: state.ConfigRevision, Compile: &cudahotswap.CompileReport{SourceSHA256: hash}}}
+		reports[i] = &hotswap.PushResult{State: state, Selected: state, Published: true, Report: hotswap.Report{Outcome: hotswap.OutcomeOK, Generation: state.Generation, ConfigRevision: state.ConfigRevision, Compile: &hotswap.CompileReport{SourceSHA256: hash}}}
 	}
 	reports[1].RolledBack = true
-	reports[1].Report.Outcome = cudahotswap.OutcomeWrongAnswer
+	reports[1].Report.Outcome = hotswap.OutcomeWrongAnswer
 	reports[1].Selected = reports[0].State
 	reports[1].Selected.Generation = 4
 	reports[1].Selected.Label = "rollback"
 	bits := []uint32{math.Float32bits(7)}
-	rows := []sidecarNativeReadback{{"setup-unbound", cudahotswap.State{}, bits}, {"initial-verified", initial, bits}, {"candidate", reports[0].State, bits}, {"candidate", reports[1].State, []uint32{0}}, {"restored", reports[1].Selected, bits}, {"candidate", reports[2].State, bits}}
+	rows := []sidecarNativeReadback{{"setup-unbound", hotswap.State{}, bits}, {"initial-verified", initial, bits}, {"candidate", reports[0].State, bits}, {"candidate", reports[1].State, []uint32{0}}, {"restored", reports[1].Selected, bits}, {"candidate", reports[2].State, bits}}
 	return rows, reports, initial, codes
 }
 func TestSidecarNativeReceiptAssociations(t *testing.T) {

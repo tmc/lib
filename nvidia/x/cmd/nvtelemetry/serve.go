@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // ServeRecoverySchemaVersion identifies the recovery manifest schema for nvtelemetry serve.
@@ -27,16 +27,16 @@ const ServeRecoverySchemaVersion = 1
 // ServeRecoveryManifest records the versioned recovery receipt and lifecycle state
 // for owned retention and durable delivery in nvtelemetry serve.
 type ServeRecoveryManifest struct {
-	SchemaVersion     int                                          `json:"schema_version"`
-	Owner             string                                       `json:"owner"`
-	Retention         *nvtelemetry.RetentionRecoveryManifest       `json:"retention,omitempty"`
-	MetricsDelivery   *nvtelemetry.DurableDeliveryRecoveryManifest `json:"metrics_delivery,omitempty"`
-	LogsDelivery      *nvtelemetry.DurableDeliveryRecoveryManifest `json:"logs_delivery,omitempty"`
-	Completed         bool                                         `json:"completed"`
-	LifecycleFailures uint64                                       `json:"lifecycle_failures,omitempty"`
-	MetricsFinal      *nvtelemetry.DurableDeliveryStats            `json:"metrics_final,omitempty"`
-	LogsFinal         *nvtelemetry.DurableDeliveryStats            `json:"logs_final,omitempty"`
-	StoredStreams     uint64                                       `json:"stored_streams"`
+	SchemaVersion     int                                        `json:"schema_version"`
+	Owner             string                                     `json:"owner"`
+	Retention         *telemetry.RetentionRecoveryManifest       `json:"retention,omitempty"`
+	MetricsDelivery   *telemetry.DurableDeliveryRecoveryManifest `json:"metrics_delivery,omitempty"`
+	LogsDelivery      *telemetry.DurableDeliveryRecoveryManifest `json:"logs_delivery,omitempty"`
+	Completed         bool                                       `json:"completed"`
+	LifecycleFailures uint64                                     `json:"lifecycle_failures,omitempty"`
+	MetricsFinal      *telemetry.DurableDeliveryStats            `json:"metrics_final,omitempty"`
+	LogsFinal         *telemetry.DurableDeliveryStats            `json:"logs_final,omitempty"`
+	StoredStreams     uint64                                     `json:"stored_streams"`
 }
 
 // ValidateServeRecoveryManifest checks schema versions, owner identity, and nested manifests.
@@ -55,7 +55,7 @@ func ValidateServeRecoveryManifest(m ServeRecoveryManifest) error {
 	if m.Completed && m.LifecycleFailures != 0 {
 		return errors.New("serve recovery manifest: completed with lifecycle failures")
 	}
-	for _, st := range []*nvtelemetry.DurableDeliveryStats{m.MetricsFinal, m.LogsFinal} {
+	for _, st := range []*telemetry.DurableDeliveryStats{m.MetricsFinal, m.LogsFinal} {
 		if st == nil {
 			continue
 		}
@@ -67,7 +67,7 @@ func ValidateServeRecoveryManifest(m ServeRecoveryManifest) error {
 		}
 	}
 	if m.Retention != nil {
-		if err := nvtelemetry.ValidateRetentionRecoveryManifest(*m.Retention); err != nil {
+		if err := telemetry.ValidateRetentionRecoveryManifest(*m.Retention); err != nil {
 			return err
 		}
 		if m.Retention.Owner != m.Owner {
@@ -75,7 +75,7 @@ func ValidateServeRecoveryManifest(m ServeRecoveryManifest) error {
 		}
 	}
 	if m.MetricsDelivery != nil {
-		if err := nvtelemetry.ValidateDurableDeliveryRecoveryManifest(*m.MetricsDelivery); err != nil {
+		if err := telemetry.ValidateDurableDeliveryRecoveryManifest(*m.MetricsDelivery); err != nil {
 			return err
 		}
 		if m.MetricsDelivery.Owner != m.Owner {
@@ -83,7 +83,7 @@ func ValidateServeRecoveryManifest(m ServeRecoveryManifest) error {
 		}
 	}
 	if m.LogsDelivery != nil {
-		if err := nvtelemetry.ValidateDurableDeliveryRecoveryManifest(*m.LogsDelivery); err != nil {
+		if err := telemetry.ValidateDurableDeliveryRecoveryManifest(*m.LogsDelivery); err != nil {
 			return err
 		}
 		if m.LogsDelivery.Owner != m.Owner {
@@ -161,7 +161,7 @@ func writeServeRecoveryManifestFile(path string, m ServeRecoveryManifest) error 
 	return nil
 }
 
-func newDurableEndpointDelivery(path, spoolDir, owner string, maxBatches int, maxBytes int64, shutdownTimeout time.Duration, logs bool) (*nvtelemetry.DurableDelivery, func(), error) {
+func newDurableEndpointDelivery(path, spoolDir, owner string, maxBatches int, maxBytes int64, shutdownTimeout time.Duration, logs bool) (*telemetry.DurableDelivery, func(), error) {
 	c, client, request, err := readEndpointConfig(path)
 	if err != nil {
 		return nil, nil, err
@@ -173,8 +173,8 @@ func newDurableEndpointDelivery(path, spoolDir, owner string, maxBatches int, ma
 	if shutdownTimeout <= 0 {
 		shutdownTimeout = 5 * time.Second
 	}
-	cfg := nvtelemetry.DurableDeliveryConfig{
-		Delivery: nvtelemetry.DeliveryConfig{
+	cfg := telemetry.DurableDeliveryConfig{
+		Delivery: telemetry.DeliveryConfig{
 			Endpoint:           c.URL,
 			Client:             client,
 			Headers:            request.Header,
@@ -195,11 +195,11 @@ func newDurableEndpointDelivery(path, spoolDir, owner string, maxBatches int, ma
 		MaxSpoolBatches: maxBatches,
 		MaxSpoolBytes:   maxBytes,
 	}
-	var delivery *nvtelemetry.DurableDelivery
+	var delivery *telemetry.DurableDelivery
 	if logs {
-		delivery, err = nvtelemetry.NewLogsDurableDelivery(cfg)
+		delivery, err = telemetry.NewLogsDurableDelivery(cfg)
 	} else {
-		delivery, err = nvtelemetry.NewDurableDelivery(cfg)
+		delivery, err = telemetry.NewDurableDelivery(cfg)
 	}
 	if err != nil {
 		client.CloseIdleConnections()
@@ -209,15 +209,15 @@ func newDurableEndpointDelivery(path, spoolDir, owner string, maxBatches int, ma
 }
 
 type serveLifecycleSampler struct {
-	base           nvtelemetry.Sampler
+	base           telemetry.Sampler
 	counterStart   int64
 	handoffTimeout time.Duration
-	durableMetrics *nvtelemetry.DurableDelivery
-	durableLogs    *nvtelemetry.DurableDelivery
+	durableMetrics *telemetry.DurableDelivery
+	durableLogs    *telemetry.DurableDelivery
 
 	mu           sync.Mutex
-	retStep      *nvtelemetry.FakeSampler
-	retCollector *nvtelemetry.Collector
+	retStep      *telemetry.FakeSampler
+	retCollector *telemetry.Collector
 	sampleCount  int
 	retentionErr error
 	failure      func(error)
@@ -225,11 +225,11 @@ type serveLifecycleSampler struct {
 	closed       bool
 }
 
-func (s *serveLifecycleSampler) Devices() []nvtelemetry.DeviceMetadata {
+func (s *serveLifecycleSampler) Devices() []telemetry.DeviceMetadata {
 	return s.base.Devices()
 }
 
-func (s *serveLifecycleSampler) Sample(ctx context.Context) ([]nvtelemetry.Reading, error) {
+func (s *serveLifecycleSampler) Sample(ctx context.Context) ([]telemetry.Reading, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (s *serveLifecycleSampler) Sample(ctx context.Context) ([]nvtelemetry.Readi
 		sampleErr = s.retainSample(handoff, readings)
 	}
 
-	opts := nvtelemetry.ExportOptions{
+	opts := telemetry.ExportOptions{
 		MaxBytes:              4 << 20,
 		MaxReadings:           4096,
 		HasCounterStart:       s.counterStart > 0,
@@ -262,19 +262,19 @@ func (s *serveLifecycleSampler) Sample(ctx context.Context) ([]nvtelemetry.Readi
 	}
 
 	if s.durableMetrics != nil {
-		numeric := make([]nvtelemetry.Reading, 0, len(readings))
+		numeric := make([]telemetry.Reading, 0, len(readings))
 		for _, r := range readings {
 			if !r.IsAvailable() {
 				continue
 			}
-			kind, ok := nvtelemetry.LookupMetricKind(r.Name)
-			if !ok || kind != nvtelemetry.KindEvent && kind != nvtelemetry.KindBitmask {
+			kind, ok := telemetry.LookupMetricKind(r.Name)
+			if !ok || kind != telemetry.KindEvent && kind != telemetry.KindBitmask {
 				numeric = append(numeric, r)
 			}
 		}
 		if len(numeric) > 0 {
 			var encoded bytes.Buffer
-			err := nvtelemetry.WriteOTLPMetrics(&encoded, numeric, opts)
+			err := telemetry.WriteOTLPMetrics(&encoded, numeric, opts)
 			if err == nil {
 				err = s.durableMetrics.Enqueue(handoff, encoded.Bytes())
 			}
@@ -286,7 +286,7 @@ func (s *serveLifecycleSampler) Sample(ctx context.Context) ([]nvtelemetry.Readi
 
 	if s.durableLogs != nil {
 		var encoded bytes.Buffer
-		err := nvtelemetry.WriteOTLPLogs(&encoded, readings, opts)
+		err := telemetry.WriteOTLPLogs(&encoded, readings, opts)
 		if err == nil {
 			err = s.durableLogs.Enqueue(handoff, encoded.Bytes())
 		}
@@ -304,7 +304,7 @@ func (s *serveLifecycleSampler) Sample(ctx context.Context) ([]nvtelemetry.Readi
 // retainSample is the real local collector handoff. Keep a failure even when
 // Step refuses before entering collection, so Stop cannot publish a healthy
 // prefix that omits an already acquired source sample.
-func (s *serveLifecycleSampler) retainSample(ctx context.Context, readings []nvtelemetry.Reading) error {
+func (s *serveLifecycleSampler) retainSample(ctx context.Context, readings []telemetry.Reading) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.retStep.Enqueue(readings)
@@ -322,9 +322,9 @@ func (s *serveLifecycleSampler) retainSample(ctx context.Context, readings []nvt
 // Errors keep a bounded first cause and count; later generations cannot erase it.
 type serveLifecycle struct {
 	mu             sync.Mutex
-	retention      *nvtelemetry.Retention
+	retention      *telemetry.Retention
 	maxStreamBytes int
-	metrics, logs  *nvtelemetry.DurableDelivery
+	metrics, logs  *telemetry.DurableDelivery
 	active         int
 	retained       *serveLifecycleSampler
 	firstErr       error
@@ -360,14 +360,14 @@ func (l *serveLifecycle) result() error {
 	return l.firstErr
 }
 
-func durableOutcome(st nvtelemetry.DurableDeliveryStats) error {
+func durableOutcome(st telemetry.DurableDeliveryStats) error {
 	if st.PendingSpool != 0 || st.PendingBatches != 0 || st.FailedBatches != 0 || st.EvictedBatches != 0 || st.DroppedBatches != 0 || st.PartialBatches != 0 || st.RejectedBatches != 0 || st.RejectedDataPoints != 0 || st.RejectedLogRecords != 0 {
 		return errors.New("durable delivery incomplete: pending, failed, evicted, rejected or dropped exports")
 	}
 	return nil
 }
 
-func (l *serveLifecycle) sampler(cfg *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+func (l *serveLifecycle) sampler(cfg *ParsedConfig) (telemetry.Sampler, func(), error) {
 	// Refuse replacement if the previous generation was not sealed. In normal
 	// transitions Agent invokes its cleanup before calling this factory.
 	l.mu.Lock()
@@ -391,10 +391,10 @@ func (l *serveLifecycle) sampler(cfg *ParsedConfig) (nvtelemetry.Sampler, func()
 		// This is a bounded run, not a one-slot asynchronous mailbox. Collector
 		// retains each sample up to the same record bound as its Writer. Actual
 		// record/byte exhaustion remains terminal and cannot become complete.
-		step := nvtelemetry.NewFakeSampler(base.Devices()...)
-		config := nvtelemetry.CollectorConfig{IntervalNanos: cfg.Interval.Nanoseconds(), MaxRecordBudget: cfg.Budget, MaxByteBudget: l.maxStreamBytes, MaxBufferedRecords: cfg.Budget}
+		step := telemetry.NewFakeSampler(base.Devices()...)
+		config := telemetry.CollectorConfig{IntervalNanos: cfg.Interval.Nanoseconds(), MaxRecordBudget: cfg.Budget, MaxByteBudget: l.maxStreamBytes, MaxBufferedRecords: cfg.Budget}
 		s.retStep = step
-		s.retCollector = nvtelemetry.NewCollector(fmt.Sprintf("serve-%d", time.Now().UnixNano()), step, nvtelemetry.RealClock{}, config, nvtelemetry.NewWriter(&s.buffer, config))
+		s.retCollector = telemetry.NewCollector(fmt.Sprintf("serve-%d", time.Now().UnixNano()), step, telemetry.RealClock{}, config, telemetry.NewWriter(&s.buffer, config))
 		if err := s.retCollector.InitStream(); err != nil {
 			if baseCleanup != nil {
 				baseCleanup()
@@ -444,27 +444,27 @@ func (l *serveLifecycle) sampler(cfg *ParsedConfig) (nvtelemetry.Sampler, func()
 	return s, cleanup, nil
 }
 
-func buildBaseServeSampler(cfg *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+func buildBaseServeSampler(cfg *ParsedConfig) (telemetry.Sampler, func(), error) {
 	if cfg.ManagedConfig != "" {
 		c, client, request, err := readEndpointConfig(cfg.ManagedConfig)
 		if err != nil {
 			return nil, nil, err
 		}
 		cleanup := func() { client.CloseIdleConnections() }
-		return &managedEndpointSampler{config: c, client: client, request: request, clock: nvtelemetry.RealClock{}}, cleanup, nil
+		return &managedEndpointSampler{config: c, client: client, request: request, clock: telemetry.RealClock{}}, cleanup, nil
 	}
 	if cfg.Mock {
-		fake := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: nvtelemetry.DeviceStatusOk})
-		fake.SetFallback(func(ctx context.Context) ([]nvtelemetry.Reading, error) {
+		fake := telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: telemetry.DeviceStatusOk})
+		fake.SetFallback(func(ctx context.Context) ([]telemetry.Reading, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			now := nvtelemetry.RealClock{}
-			return []nvtelemetry.Reading{{
-				Name:               nvtelemetry.MetricPowerUsageMW,
-				Unit:               nvtelemetry.UnitMilliwatts,
+			now := telemetry.RealClock{}
+			return []telemetry.Reading{{
+				Name:               telemetry.MetricPowerUsageMW,
+				Unit:               telemetry.UnitMilliwatts,
 				DeviceUUID:         "GPU-mock",
-				Evidence:           nvtelemetry.EvidenceDerived,
+				Evidence:           telemetry.EvidenceDerived,
 				Backend:            "mock",
 				Value:              30000,
 				TimestampMonotonic: now.NowMonotonic(),
@@ -493,7 +493,7 @@ func buildBaseServeSampler(cfg *ParsedConfig) (nvtelemetry.Sampler, func(), erro
 		}
 		devices = append(devices, device)
 	}
-	nvmlSampler, err := nvtelemetry.NewNVMLSampler(nvtelemetry.RealClock{}, devices...)
+	nvmlSampler, err := telemetry.NewNVMLSampler(telemetry.RealClock{}, devices...)
 	if err != nil {
 		_ = nvml.Shutdown()
 		return nil, nil, err
@@ -632,8 +632,8 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 		Owner:         *retentionOwner,
 	}
 
-	var ret *nvtelemetry.Retention
-	var durableMetrics, durableLogs *nvtelemetry.DurableDelivery
+	var ret *telemetry.Retention
+	var durableMetrics, durableLogs *telemetry.DurableDelivery
 	var metricsCleanup, logsCleanup func()
 	cleanupOwned := func() {
 		if durableLogs != nil {
@@ -659,7 +659,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 
 	if *retentionDir != "" {
 		if _, err := os.Lstat(*retentionDir); err == nil {
-			retRec, err := nvtelemetry.RecoverRetentionManifest(*retentionDir, *retentionOwner)
+			retRec, err := telemetry.RecoverRetentionManifest(*retentionDir, *retentionOwner)
 			if err != nil {
 				return err
 			}
@@ -668,7 +668,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 			return err
 		}
 		var err error
-		ret, err = nvtelemetry.OpenRetention(*retentionDir, nvtelemetry.RetentionConfig{
+		ret, err = telemetry.OpenRetention(*retentionDir, telemetry.RetentionConfig{
 			Owner:          *retentionOwner,
 			MaxFiles:       *retentionMaxFiles,
 			MaxBytes:       *retentionMaxBytes,
@@ -683,8 +683,8 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 				cleanupOwned()
 				return err
 			}
-			recManifest.Retention = &nvtelemetry.RetentionRecoveryManifest{
-				SchemaVersion: nvtelemetry.RetentionRecoverySchemaVersion,
+			recManifest.Retention = &telemetry.RetentionRecoveryManifest{
+				SchemaVersion: telemetry.RetentionRecoverySchemaVersion,
 				MarkerVersion: 2,
 				Owner:         *retentionOwner,
 				NextStreamID:  nextID,
@@ -694,7 +694,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 
 	if *durableMetricsSpoolDir != "" {
 		if _, err := os.Lstat(*durableMetricsSpoolDir); err == nil {
-			mRec, err := nvtelemetry.RecoverDurableDeliveryManifest(*durableMetricsSpoolDir, *retentionOwner)
+			mRec, err := telemetry.RecoverDurableDeliveryManifest(*durableMetricsSpoolDir, *retentionOwner)
 			if err != nil {
 				cleanupOwned()
 				return err
@@ -712,8 +712,8 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 		}
 		if recManifest.MetricsDelivery == nil {
 			st := durableMetrics.Stats()
-			recManifest.MetricsDelivery = &nvtelemetry.DurableDeliveryRecoveryManifest{
-				SchemaVersion:  nvtelemetry.DurableDeliveryRecoverySchemaVersion,
+			recManifest.MetricsDelivery = &telemetry.DurableDeliveryRecoveryManifest{
+				SchemaVersion:  telemetry.DurableDeliveryRecoverySchemaVersion,
 				MarkerVersion:  1,
 				Owner:          *retentionOwner,
 				PendingBatches: st.PendingSpool,
@@ -724,7 +724,7 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 
 	if *durableLogsSpoolDir != "" {
 		if _, err := os.Lstat(*durableLogsSpoolDir); err == nil {
-			lRec, err := nvtelemetry.RecoverDurableDeliveryManifest(*durableLogsSpoolDir, *retentionOwner)
+			lRec, err := telemetry.RecoverDurableDeliveryManifest(*durableLogsSpoolDir, *retentionOwner)
 			if err != nil {
 				cleanupOwned()
 				return err
@@ -742,8 +742,8 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 		}
 		if recManifest.LogsDelivery == nil {
 			st := durableLogs.Stats()
-			recManifest.LogsDelivery = &nvtelemetry.DurableDeliveryRecoveryManifest{
-				SchemaVersion:  nvtelemetry.DurableDeliveryRecoverySchemaVersion,
+			recManifest.LogsDelivery = &telemetry.DurableDeliveryRecoveryManifest{
+				SchemaVersion:  telemetry.DurableDeliveryRecoverySchemaVersion,
 				MarkerVersion:  1,
 				Owner:          *retentionOwner,
 				PendingBatches: st.PendingSpool,
@@ -822,9 +822,9 @@ func runServeContext(parent context.Context, args []string, stdout, stderr io.Wr
 // shutdown window. Close returns once that window expires, before its
 // cancelled worker exits and releases the spool lease; wait up to grace
 // for each worker, so serve does not return still owning a spool.
-func closeDurable(ctx context.Context, grace time.Duration, d1 *nvtelemetry.DurableDelivery, cleanup1 func(), d2 *nvtelemetry.DurableDelivery, cleanup2 func()) error {
+func closeDurable(ctx context.Context, grace time.Duration, d1 *telemetry.DurableDelivery, cleanup1 func(), d2 *telemetry.DurableDelivery, cleanup2 func()) error {
 	type owned struct {
-		d       *nvtelemetry.DurableDelivery
+		d       *telemetry.DurableDelivery
 		cleanup func()
 	}
 	errs := make(chan error, 2)

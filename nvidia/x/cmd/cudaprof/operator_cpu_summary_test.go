@@ -10,17 +10,17 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func cpuOperatorCommandInputs(t *testing.T) ([]string, string) {
 	t.Helper()
 	raw := []byte(`{"schemaVersion":1,"deviceProperties":[],"traceEvents":[{"name":"annotation","cat":"user_annotation","ph":"X","ts":1,"dur":2,"pid":1,"tid":2},{"name":"aten::add","cat":"cpu_op","ph":"X","ts":1,"dur":2},{"name":"PyTorch Profiler","cat":"Trace","ph":"X","ts":0,"dur":5},{"name":"process_name","ph":"M","pid":1}]}`)
 	hash := commandOperatorDigest(raw)
-	c := nvtelemetry.OperatorCPUContext{Version: 1, RunID: "run", TraceSource: nvtelemetry.WorkloadSource{Provider: "pytorch", Version: "2.10.0", RunID: "run"}, Trace: nvtelemetry.OperatorReference{SHA256: hash, Locator: "traceEvents"}, Artifacts: map[string][]byte{hash: raw}}
+	c := telemetry.OperatorCPUContext{Version: 1, RunID: "run", TraceSource: telemetry.WorkloadSource{Provider: "pytorch", Version: "2.10.0", RunID: "run"}, Trace: telemetry.OperatorReference{SHA256: hash, Locator: "traceEvents"}, Artifacts: map[string][]byte{hash: raw}}
 	var wire bytes.Buffer
-	if err := nvtelemetry.WriteOperatorCPUContext(&wire, c, nvtelemetry.WorkloadLimits{}); err != nil {
+	if err := telemetry.WriteOperatorCPUContext(&wire, c, telemetry.WorkloadLimits{}); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "cpu-context.json")
@@ -37,7 +37,7 @@ func TestOperatorCPUCommandPublicDispatch(t *testing.T) {
 		t.Fatal("existing operator-summary command missing")
 	}
 	output := captureStdout(t, func() error { return command.invoke(append([]string{"operator-summary"}, args...)) })
-	var got cudadiag.OperatorCPUSummary
+	var got diag.OperatorCPUSummary
 	if err := json.Unmarshal([]byte(output), &got); err != nil {
 		t.Fatal(err)
 	}

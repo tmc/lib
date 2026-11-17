@@ -10,9 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/gaps"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // The gaps command runs package gaps over one capture, or over two with
@@ -29,7 +28,7 @@ type gapOptions struct {
 	maxRecords   int64
 	journalBytes int64
 	json         bool
-	limits       cudacapture.Limits
+	limits       cudaprof.Limits
 }
 
 // runGapsCommand implements "cudaprof gaps".
@@ -229,7 +228,7 @@ type gapStatus struct {
 	Capability json.RawMessage `json:"capability"`
 }
 
-func readGapStatus(cap *cudacapture.Capture) (gapStatus, bool) {
+func readGapStatus(cap *cudaprof.Capture) (gapStatus, bool) {
 	data, ok := cap.Files["capture-status.json"]
 	if !ok {
 		return gapStatus{}, false
@@ -246,7 +245,7 @@ func readGapStatus(cap *cudacapture.Capture) (gapStatus, bool) {
 // requireJournals returns the journal members of a capture as
 // [timeline.Journals] does, adding to a refusal the remedy this command's
 // flags can offer.
-func requireJournals(cap *cudacapture.Capture) (map[string][]byte, error) {
+func requireJournals(cap *cudaprof.Capture) (map[string][]byte, error) {
 	journals, err := timeline.Journals(cap)
 	if err != nil {
 		return nil, withRemedy(cap, err)
@@ -256,7 +255,7 @@ func requireJournals(cap *cudacapture.Capture) (map[string][]byte, error) {
 
 // withRemedy adds to a refusal of [timeline.Journals] the remedy this
 // command's flags can offer. Any other error is returned as is.
-func withRemedy(cap *cudacapture.Capture, err error) error {
+func withRemedy(cap *cudaprof.Capture, err error) error {
 	status, _ := readGapStatus(cap)
 	switch {
 	case errors.Is(err, timeline.ErrJournalOmitted):
@@ -292,15 +291,15 @@ func truncationRemedy(status gapStatus) string {
 // GapReport is the whole result of one gaps run: the analysis, stamped with
 // the build that computed it.
 type GapReport struct {
-	gaps.Report
+	cudaprof.GapReport
 
 	// Cudaprof is the build that computed the report.
 	Cudaprof buildStamp `json:"cudaprof"`
 }
 
-func analyzeGaps(cap *cudacapture.Capture, opts gapOptions) (*GapReport, error) {
+func analyzeGaps(cap *cudaprof.Capture, opts gapOptions) (*GapReport, error) {
 	opts.maxRecords, opts.journalBytes = decodeLimits(cap, opts.maxRecords, opts.journalBytes)
-	r, err := gaps.Analyze(cap, opts.analysis())
+	r, err := cudaprof.AnalyzeGaps(cap, opts.analysis())
 	if err != nil {
 		return nil, withRemedy(cap, decodeRemedy(cap, err, opts.maxRecords, opts.journalBytes))
 	}
@@ -309,12 +308,12 @@ func analyzeGaps(cap *cudacapture.Capture, opts gapOptions) (*GapReport, error) 
 			r.GraphTraceMode = string(m)
 		}
 	}
-	return &GapReport{Report: *r, Cudaprof: currentBuild()}, nil
+	return &GapReport{GapReport: *r, Cudaprof: currentBuild()}, nil
 }
 
 // analysis returns the options of the analysis itself.
-func (o gapOptions) analysis() gaps.Options {
-	return gaps.Options{
+func (o gapOptions) analysis() cudaprof.GapOptions {
+	return cudaprof.GapOptions{
 		APIDomain:    o.apiDomain,
 		WarmupMS:     o.warmupMS,
 		WarmupUntil:  o.warmupUntil,
@@ -325,7 +324,7 @@ func (o gapOptions) analysis() gaps.Options {
 
 // describeWarmup describes what opts excludes from the steady state.
 func describeWarmup(opts gapOptions) string {
-	return (&gaps.Report{WarmupMS: opts.warmupMS, WarmupUntil: opts.warmupUntil}).Warmup()
+	return (&cudaprof.GapReport{WarmupMS: opts.warmupMS, WarmupUntil: opts.warmupUntil}).Warmup()
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +361,7 @@ func (r *GapReport) text() string {
 		if d.SteadyActivities == 0 {
 			fmt.Fprintf(&b, "\ndevice %d, steady-state: none, the warmup (%s) never ended\n", d.Device, r.Warmup())
 		}
-		for _, s := range []*gaps.Stats{d.Overall, d.SteadyState} {
+		for _, s := range []*cudaprof.GapStats{d.Overall, d.SteadyState} {
 			if s == nil {
 				continue
 			}
@@ -377,7 +376,7 @@ func (r *GapReport) text() string {
 	return b.String()
 }
 
-func writeGapStats(b *strings.Builder, s *gaps.Stats) {
+func writeGapStats(b *strings.Builder, s *cudaprof.GapStats) {
 	fmt.Fprintf(b, "  scope: device-wide recorded activity; window: first activity start to last activity end\n")
 	fmt.Fprintf(b, "  gaps show no recorded work; causes remain unknown, including intervals labeled by API timing below\n")
 	fmt.Fprintf(b, "  timeline span     %12s\n", millis(s.SpanNanos))

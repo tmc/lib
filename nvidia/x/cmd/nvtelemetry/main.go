@@ -18,12 +18,37 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/cmd/nvtelemetry/internal/cudadoctorcmd"
+	"github.com/tmc/lib/nvidia/x/cmd/nvtelemetry/internal/ncclcomparecmd"
+	"github.com/tmc/lib/nvidia/x/cmd/nvtelemetry/internal/nccllaunchcmd"
+	"github.com/tmc/lib/nvidia/x/cmd/nvtelemetry/internal/nccltestcmd"
+	"github.com/tmc/lib/nvidia/x/cmd/nvtelemetry/internal/nvl72doctorcmd"
+	"github.com/tmc/lib/nvidia/x/cmd/nvtelemetry/internal/nvtopcmd"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
+
+type subcommandExitError struct {
+	code int
+}
+
+func (e subcommandExitError) Error() string {
+	return fmt.Sprintf("exit status %d", e.code)
+}
+
+func wrapSubcommand(code int) error {
+	if code == 0 {
+		return nil
+	}
+	return subcommandExitError{code: code}
+}
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		var subErr subcommandExitError
+		if errors.As(err, &subErr) {
+			os.Exit(subErr.code)
+		}
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
@@ -52,6 +77,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runReplay(args[1:], stdout, stderr)
 	case "summary":
 		return runSummary(args[1:], stdout, stderr)
+	case "top":
+		return wrapSubcommand(nvtopcmd.Run(args[1:]))
+	case "doctor":
+		if len(args) >= 2 && args[1] == "nvl72" {
+			return wrapSubcommand(nvl72doctorcmd.Run(args[2:]))
+		}
+		return wrapSubcommand(cudadoctorcmd.Run(args[1:]))
+	case "nccllaunch":
+		return wrapSubcommand(nccllaunchcmd.Run(args[1:]))
+	case "ncclcompare":
+		return wrapSubcommand(ncclcomparecmd.Run(args[1:]))
+	case "nccltest":
+		return wrapSubcommand(nccltestcmd.Run(args[1:]))
 	case "help", "-h", "--help":
 		printUsage(stdout)
 		return nil
@@ -76,6 +114,11 @@ Commands:
   refresh  Refresh configured attribution and workload sources for bounded cycles
   replay   Replay or validate a recorded JSONL telemetry stream
   summary  Compute time-weighted and energy summaries for a phase window
+  top      Monitor GPU utilization, memory, power, and processes
+  doctor   Diagnose host CUDA or NVL72 rack ("doctor nvl72") readiness
+  nccllaunch  Launch multi-rank NCCL jobs across local or SSH hosts
+  ncclcompare Compare upstream nccl-tests against Go NCCL collectives
+  nccltest Run correctness-checked NCCL collective benchmarks
   help     Show this help message
 `)
 }
@@ -87,7 +130,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	outputPath := fs.String("output", "telemetry.jsonl", "output file path (use - for stdout)")
 	interval := fs.Duration("interval", 100*time.Millisecond, "polling interval")
 	duration := fs.Duration("duration", 5*time.Second, "recording duration (0 for indefinite until SIGINT)")
-	phase := fs.String("phase", nvtelemetry.PhaseMeasurement, "initial execution phase")
+	phase := fs.String("phase", telemetry.PhaseMeasurement, "initial execution phase")
 	budget := fs.Int("budget", 100000, "maximum records budget")
 	byteBudget := fs.Int("byte-budget", 64<<20, "maximum serialized stream bytes")
 	bufferRecords := fs.Int("buffer-records", 5000, "maximum buffered records")
@@ -95,7 +138,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	mock := fs.Bool("mock", false, "use mock sampler instead of live NVML")
 	deviceUUIDs := fs.String("device-uuids", "", "comma-separated exact UUID allowlist (empty selects all devices)")
 	escalate := fs.Bool("escalate", false, "enable budgeted incident escalation")
-	triggerMetric := fs.String("trigger-metric", nvtelemetry.MetricGPUUtilization, "metric name for escalation trigger")
+	triggerMetric := fs.String("trigger-metric", telemetry.MetricGPUUtilization, "metric name for escalation trigger")
 	triggerThreshold := fs.Float64("trigger-threshold", 90.0, "threshold value to trigger escalation")
 	tenantID := fs.String("tenant", "default", "tenant identifier for incident tracking")
 	incidentDir := fs.String("incident-dir", "", "directory to store incident capture bundles")
@@ -120,7 +163,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("invalid collector resource budget")
 	}
 
-	var sampler nvtelemetry.Sampler
+	var sampler telemetry.Sampler
 	if *mock {
 		sampler = newMockSampler()
 		if len(selected) > 0 {
@@ -147,7 +190,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 			}
 			devices = append(devices, device)
 		}
-		nvmlS, err := nvtelemetry.NewNVMLSampler(nvtelemetry.RealClock{}, devices...)
+		nvmlS, err := telemetry.NewNVMLSampler(telemetry.RealClock{}, devices...)
 		if err != nil {
 			return fmt.Errorf("create nvml sampler: %w", err)
 		}
@@ -169,7 +212,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 	}
 	defer closeFn()
 
-	cfg := nvtelemetry.CollectorConfig{
+	cfg := telemetry.CollectorConfig{
 		IntervalNanos:      interval.Nanoseconds(),
 		MaxDurationNanos:   duration.Nanoseconds(),
 		MaxRecordBudget:    *budget,
@@ -178,8 +221,8 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		DropOnFull:         *dropOnFull,
 	}
 
-	w := nvtelemetry.NewWriter(out, cfg)
-	collector := nvtelemetry.NewCollector("run-"+time.Now().Format("20060102-150405"), sampler, nvtelemetry.RealClock{}, cfg, w)
+	w := telemetry.NewWriter(out, cfg)
+	collector := telemetry.NewCollector("run-"+time.Now().Format("20060102-150405"), sampler, telemetry.RealClock{}, cfg, w)
 	collector.SetPhase(*phase)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -192,7 +235,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		if dir == "" {
 			dir = "."
 		}
-		flightRec, err := cudaflightrecorder.New(cudaflightrecorder.Config{
+		flightRec, err := iket.New(iket.FlightConfig{
 			Window:   10 * time.Second,
 			Capacity: 65536,
 		})
@@ -204,9 +247,9 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		}
 		defer flightRec.Stop()
 
-		budgets := cudaflightrecorder.DefaultBudgets()
-		coord, err := cudaflightrecorder.NewEscalationCoordinator(flightRec, budgets,
-			cudaflightrecorder.WithCaptureWriterFactory(cudaflightrecorder.NewDirectoryWriterFactory(dir)),
+		budgets := iket.DefaultBudgets()
+		coord, err := iket.NewEscalationCoordinator(flightRec, budgets,
+			iket.WithCaptureWriterFactory(iket.NewDirectoryWriterFactory(dir)),
 		)
 		if err != nil {
 			return fmt.Errorf("create escalation coordinator: %w", err)
@@ -216,7 +259,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		}
 		defer coord.Stop()
 
-		policy := nvtelemetry.TriggerPolicy{
+		policy := telemetry.TriggerPolicy{
 			MetricName: *triggerMetric,
 			Threshold:  *triggerThreshold,
 			Comparison: ">",
@@ -225,10 +268,10 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		}
 
 		escalationCtx, stopWorker := context.WithCancel(ctx)
-		handleSample := func(s nvtelemetry.Sample) {
+		handleSample := func(s telemetry.Sample) {
 			for _, r := range s.Readings {
 				rawReading, encodeErr := json.Marshal(r)
-				record := cudaflightrecorder.Record{
+				record := iket.Record{
 					TimestampNs: r.TimestampUnix,
 					KernelName:  "",
 					DurationNs:  0,
@@ -247,9 +290,9 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 				}
 				flightRec.Push(record)
 			}
-			if r, matched, ok := nvtelemetry.EvaluateSample(s, []nvtelemetry.TriggerPolicy{policy}); ok {
+			if r, matched, ok := telemetry.EvaluateSample(s, []telemetry.TriggerPolicy{policy}); ok {
 				val := triggerMetricValue(r)
-				receipt, triggerErr := coord.Trigger(escalationCtx, cudaflightrecorder.TriggerRequest{
+				receipt, triggerErr := coord.Trigger(escalationCtx, iket.TriggerRequest{
 					TenantID:    *tenantID,
 					Reason:      matched.Reason,
 					MetricName:  matched.MetricName,
@@ -267,7 +310,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		}
 		// Never block periodic telemetry on resource sampling or native capture.
 		// One worker and one pending trigger bound escalation work independently.
-		pending := make(chan nvtelemetry.Sample, 1)
+		pending := make(chan telemetry.Sample, 1)
 		workerDone := make(chan struct{})
 		var skipped atomic.Uint64
 		go func() {
@@ -289,7 +332,7 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 				}
 			}
 		}()
-		collector.SetSampleHook(func(sample nvtelemetry.Sample) {
+		collector.SetSampleHook(func(sample telemetry.Sample) {
 			select {
 			case pending <- sample:
 			default:
@@ -356,7 +399,7 @@ var deviceUUIDPattern = regexp.MustCompile(`^(GPU-|MIG-)[0-9a-fA-F]{8}-[0-9a-fA-
 
 // triggerMetricValue converts an admitted trigger scalar to the receipt's
 // float64 representation, using the same integer rounding as TriggerPolicy.
-func triggerMetricValue(r nvtelemetry.Reading) float64 {
+func triggerMetricValue(r telemetry.Reading) float64 {
 	if n := r.Number; n != nil {
 		switch {
 		case n.Float != nil:
@@ -415,7 +458,7 @@ func runReplay(args []string, stdout, stderr io.Writer) error {
 	defer file.Close()
 
 	if *strict {
-		manifest, phases, samples, err := nvtelemetry.ReadStreamStrict(file, 0)
+		manifest, phases, samples, err := telemetry.ReadStreamStrict(file, 0)
 		if err != nil {
 			return fmt.Errorf("strict stream read failed: %w", err)
 		}
@@ -424,10 +467,10 @@ func runReplay(args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 
-	opts := nvtelemetry.WindowOptions{
+	opts := telemetry.WindowOptions{
 		MaxAllowedGapNanos: time.Second.Nanoseconds(),
 	}
-	manifest, windowSummaries, energySummaries, err := nvtelemetry.Replay(file, 0, opts)
+	manifest, windowSummaries, energySummaries, err := telemetry.Replay(file, 0, opts)
 	if err != nil {
 		return fmt.Errorf("replay stream: %w", err)
 	}
@@ -448,7 +491,7 @@ func runSummary(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 
 	inputPath := fs.String("input", "", "input JSONL telemetry file (required)")
-	window := fs.String("window", nvtelemetry.PhaseMeasurement, "window/phase name to summarize")
+	window := fs.String("window", telemetry.PhaseMeasurement, "window/phase name to summarize")
 	format := fs.String("format", "text", "output format: text or json")
 	maxGap := fs.Duration("max-gap", time.Second, "maximum allowed gap before marking coverage broken")
 
@@ -465,7 +508,7 @@ func runSummary(args []string, stdout, stderr io.Writer) error {
 	}
 	defer file.Close()
 
-	manifest, phases, samples, err := nvtelemetry.ReadStream(file, 0)
+	manifest, phases, samples, err := telemetry.ReadStream(file, 0)
 	if err != nil {
 		return fmt.Errorf("read stream: %w", err)
 	}
@@ -489,18 +532,18 @@ func runSummary(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	opts := nvtelemetry.WindowOptions{
+	opts := telemetry.WindowOptions{
 		MaxAllowedGapNanos: maxGap.Nanoseconds(),
 	}
-	summaries, energySummaries := nvtelemetry.AggregateWindow(*window, startMono, endMono, samples, opts)
+	summaries, energySummaries := telemetry.AggregateWindow(*window, startMono, endMono, samples, opts)
 
 	if *format == "json" {
 		out := struct {
-			RunID    string                      `json:"run_id"`
-			Window   string                      `json:"window"`
-			Complete bool                        `json:"complete"`
-			Metrics  []nvtelemetry.WindowSummary `json:"metrics"`
-			Energy   []nvtelemetry.EnergySummary `json:"energy"`
+			RunID    string                    `json:"run_id"`
+			Window   string                    `json:"window"`
+			Complete bool                      `json:"complete"`
+			Metrics  []telemetry.WindowSummary `json:"metrics"`
+			Energy   []telemetry.EnergySummary `json:"energy"`
 		}{
 			RunID:    manifest.RunID,
 			Window:   *window,
@@ -522,7 +565,7 @@ func runSummary(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintln(w, "DEVICE\tMETRIC\tMEAN (TIME-WT)\tARITH-MEAN\tMIN\tMAX\tCOVERAGE\tUNIT")
 	for _, s := range summaries {
 		mean, arith := fmt.Sprintf("%.2f", s.TimeWeightedMean), fmt.Sprintf("%.2f", s.ArithmeticMean)
-		if s.Aggregation == nvtelemetry.AggregationDelta {
+		if s.Aggregation == telemetry.AggregationDelta {
 			// Counters are never averaged; show the window delta.
 			mean, arith = fmt.Sprintf("delta %d", s.Delta), "-"
 			if s.DeltaReason != "" {
@@ -556,36 +599,36 @@ func shortUUID(uuid string) string {
 	return uuid
 }
 
-func newMockSampler() *nvtelemetry.FakeSampler {
-	meta := nvtelemetry.DeviceMetadata{
+func newMockSampler() *telemetry.FakeSampler {
+	meta := telemetry.DeviceMetadata{
 		UUID:          "GPU-mock-0001",
 		Index:         0,
 		Model:         "NVIDIA L4",
 		Architecture:  "0x89",
 		DriverVersion: "550.54.14",
-		MIGScope:      nvtelemetry.MIGScopeDisabled,
-		Status:        nvtelemetry.DeviceStatusOk,
+		MIGScope:      telemetry.MIGScopeDisabled,
+		Status:        telemetry.DeviceStatusOk,
 	}
-	readings := [][]nvtelemetry.Reading{
+	readings := [][]telemetry.Reading{
 		{
-			{Name: nvtelemetry.MetricGPUUtilization, Unit: nvtelemetry.UnitPercent, Value: 75.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
-			{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 68000.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
-			{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, IntValue: 1200000, IsInt: true, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
-			{Name: nvtelemetry.MetricTemperatureC, Unit: nvtelemetry.UnitCelsius, Value: 52.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricGPUUtilization, Unit: telemetry.UnitPercent, Value: 75.0, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, Value: 68000.0, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricTotalEnergyMJ, Unit: telemetry.UnitMillijoules, IntValue: 1200000, IsInt: true, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricTemperatureC, Unit: telemetry.UnitCelsius, Value: 52.0, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
 		},
 		{
-			{Name: nvtelemetry.MetricGPUUtilization, Unit: nvtelemetry.UnitPercent, Value: 82.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
-			{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 71000.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
-			{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, IntValue: 1207000, IsInt: true, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
-			{Name: nvtelemetry.MetricTemperatureC, Unit: nvtelemetry.UnitCelsius, Value: 53.0, Evidence: nvtelemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricGPUUtilization, Unit: telemetry.UnitPercent, Value: 82.0, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, Value: 71000.0, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricTotalEnergyMJ, Unit: telemetry.UnitMillijoules, IntValue: 1207000, IsInt: true, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
+			{Name: telemetry.MetricTemperatureC, Unit: telemetry.UnitCelsius, Value: 53.0, Evidence: telemetry.EvidenceMeasured, DeviceUUID: "GPU-mock-0001"},
 		},
 	}
-	s := nvtelemetry.NewFakeSampler(meta)
+	s := telemetry.NewFakeSampler(meta)
 	s.Enqueue(readings...)
 	return s
 }
 
-func sortedPhaseNames(summaries map[string][]nvtelemetry.WindowSummary) []string {
+func sortedPhaseNames(summaries map[string][]telemetry.WindowSummary) []string {
 	phaseNames := make([]string, 0, len(summaries))
 	for phaseName := range summaries {
 		phaseNames = append(phaseNames, phaseName)

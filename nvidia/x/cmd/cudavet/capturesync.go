@@ -193,7 +193,7 @@ func capturedCalls(info *types.Info, b *cfg.Block, i int, s *types.Var, seen map
 func graphCaptures(info *types.Info, body *ast.BlockStmt) []capture {
 	var out []capture
 	for _, call := range calls(body) {
-		if !isPkgFunc(info, call, nvidiaPrefix+"x/cudagraph", "Capture") || len(call.Args) != 2 {
+		if !isPkgFunc(info, call, nvidiaPrefix+"x/cuda/graph", "Capture") || len(call.Args) != 2 {
 			continue
 		}
 		lit, ok := ast.Unparen(call.Args[1]).(*ast.FuncLit)

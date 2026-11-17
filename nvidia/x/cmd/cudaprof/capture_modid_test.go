@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestModuleDigestDecodes reads the image digest the agent writes on each
@@ -37,11 +37,11 @@ func TestModuleDigestDecodes(t *testing.T) {
 // census as the agent's module records and one PC sample at each offset, and
 // reads it back. The disassembly is fusedGateSASS, as nvdisasm on a GPU host
 // would produce it.
-func modidCapture(t *testing.T, image []byte, census []captureModule, offsets ...uint64) (*cudacapture.Capture, error) {
+func modidCapture(t *testing.T, image []byte, census []captureModule, offsets ...uint64) (*cudaprof.Capture, error) {
 	t.Helper()
 	old := disassembleModule
 	t.Cleanup(func() { disassembleModule = old })
-	disassembleModule = func([]byte) (*cudasass.Disassembly, error) { return cudasass.ParseString(fusedGateSASS) }
+	disassembleModule = func([]byte) (*sass.Disassembly, error) { return sass.ParseString(fusedGateSASS) }
 
 	scratch := t.TempDir()
 	modules := filepath.Join(scratch, "process-1234-1", "modules")
@@ -72,7 +72,7 @@ func modidCapture(t *testing.T, image []byte, census []captureModule, offsets ..
 		t.Fatal(err)
 	}
 	defer f.Close()
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestModuleIdentityReachesTheCapture(t *testing.T) {
 		t.Errorf("module = driver %d sha256 %s, want driver 22 sha256 %s", m.DriverID, m.ImageSHA256, digest(image))
 	}
 
-	table, err := cudacapture.ModuleInstructions(c, m)
+	table, err := cudaprof.ModuleInstructions(c, m)
 	if err != nil || table == nil {
 		t.Fatalf("instruction table = %v, %v; want the module's", table, err)
 	}

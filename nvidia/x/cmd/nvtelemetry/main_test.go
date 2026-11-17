@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func TestCLIDeviceSelectionBeforeNativeAdmission(t *testing.T) {
@@ -126,11 +126,11 @@ func TestCLI_RecordReplaySummaryWorkflow(t *testing.T) {
 	}
 
 	var jsonResult struct {
-		RunID    string                      `json:"run_id"`
-		Window   string                      `json:"window"`
-		Complete bool                        `json:"complete"`
-		Metrics  []nvtelemetry.WindowSummary `json:"metrics"`
-		Energy   []nvtelemetry.EnergySummary `json:"energy"`
+		RunID    string                    `json:"run_id"`
+		Window   string                    `json:"window"`
+		Complete bool                      `json:"complete"`
+		Metrics  []telemetry.WindowSummary `json:"metrics"`
+		Energy   []telemetry.EnergySummary `json:"energy"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &jsonResult); err != nil {
 		t.Fatalf("failed to parse summary json: %v\noutput: %s", err, stdout.String())
@@ -152,11 +152,11 @@ func TestCLI_ReplayStrictRejectsIncompleteStream(t *testing.T) {
 
 	// Write only initial manifest without trailing completion manifest
 	var buf bytes.Buffer
-	w := nvtelemetry.NewWriter(&buf, nvtelemetry.CollectorConfig{})
-	manifest := nvtelemetry.Manifest{
+	w := telemetry.NewWriter(&buf, telemetry.CollectorConfig{})
+	manifest := telemetry.Manifest{
 		RunID:            "test-incomplete",
-		SchemaVersion:    nvtelemetry.SchemaVersion,
-		CollectorVersion: nvtelemetry.CollectorVersion,
+		SchemaVersion:    telemetry.TelemetrySchemaVersion,
+		CollectorVersion: telemetry.CollectorVersion,
 		StartTimeUnix:    time.Now().Unix(),
 	}
 	if err := w.WriteManifest(&manifest); err != nil {
@@ -220,7 +220,7 @@ func TestCLI_RecordEscalation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, samples, err := nvtelemetry.ReadStreamStrict(bytes.NewReader(raw), 1<<20)
+	_, _, samples, err := telemetry.ReadStreamStrict(bytes.NewReader(raw), 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

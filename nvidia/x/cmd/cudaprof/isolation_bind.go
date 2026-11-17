@@ -15,8 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func runIsolationCommand(args []string, stdout io.Writer) error {
@@ -56,7 +55,7 @@ func runIsolationCommand(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("isolation bind: open receipt: %w", err)
 	}
-	raw, readErr := io.ReadAll(io.LimitReader(source, isolation.MaxBytes+1))
+	raw, readErr := io.ReadAll(io.LimitReader(source, cudaprof.MaxBytes+1))
 	closeErr := source.Close()
 	if readErr != nil {
 		return readErr
@@ -64,10 +63,10 @@ func runIsolationCommand(args []string, stdout io.Writer) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if len(raw) > isolation.MaxBytes {
+	if len(raw) > cudaprof.MaxBytes {
 		return fmt.Errorf("isolation bind: receipt exceeds size limit")
 	}
-	_, receiptHash, err := isolation.Read(bytes.NewReader(raw))
+	_, receiptHash, err := cudaprof.ReadIsolation(bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
@@ -83,9 +82,9 @@ func runIsolationCommand(args []string, stdout io.Writer) error {
 	}
 	result := captureIsolation(cap)
 	return json.NewEncoder(stdout).Encode(struct {
-		Output      string           `json:"output"`
-		InputSHA256 string           `json:"input_capture_sha256"`
-		Isolation   isolation.Result `json:"gpu_isolation"`
+		Output      string          `json:"output"`
+		InputSHA256 string          `json:"input_capture_sha256"`
+		Isolation   cudaprof.Result `json:"gpu_isolation"`
 	}{*output, captureHash, result})
 }
 
@@ -120,35 +119,35 @@ func isolationOutputPath(output string, inputs ...string) error {
 	return nil
 }
 
-func isolationCaptureBinding(cap *cudacapture.Capture) (isolation.Binding, error) {
+func isolationCaptureBinding(cap *cudaprof.Capture) (cudaprof.Binding, error) {
 	var envelope struct {
 		Status struct {
-			Binding isolation.Binding `json:"isolation_binding"`
+			Binding cudaprof.Binding `json:"isolation_binding"`
 		} `json:"status"`
 	}
 	raw := cap.Files["capture-status.json"]
 	if len(raw) == 0 {
-		return isolation.Binding{}, nil
+		return cudaprof.Binding{}, nil
 	}
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return isolation.Binding{}, fmt.Errorf("isolation binding status is null")
+		return cudaprof.Binding{}, fmt.Errorf("isolation binding status is null")
 	}
 	var structure map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &structure); err != nil {
-		return isolation.Binding{}, err
+		return cudaprof.Binding{}, err
 	}
 	if bytes.Equal(bytes.TrimSpace(structure["status"]), []byte("null")) {
-		return isolation.Binding{}, fmt.Errorf("isolation capture status is null")
+		return cudaprof.Binding{}, fmt.Errorf("isolation capture status is null")
 	}
 	if err := checkCounterJSONKeys(json.NewDecoder(bytes.NewReader(raw))); err != nil {
-		return isolation.Binding{}, fmt.Errorf("isolation binding status keys: %w", err)
+		return cudaprof.Binding{}, fmt.Errorf("isolation binding status keys: %w", err)
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return isolation.Binding{}, fmt.Errorf("isolation binding status: %w", err)
+		return cudaprof.Binding{}, fmt.Errorf("isolation binding status: %w", err)
 	}
 	return envelope.Status.Binding, nil
 }
-func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []byte, receiptHash string) error {
+func bindIsolationCapture(cap *cudaprof.Capture, captureHash string, raw []byte, receiptHash string) error {
 	if cap.Files == nil {
 		cap.Files = map[string][]byte{}
 	}
@@ -156,7 +155,7 @@ func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []by
 	if err != nil {
 		return err
 	}
-	receipt, digest, err := isolation.Read(bytes.NewReader(raw))
+	receipt, digest, err := cudaprof.ReadIsolation(bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
@@ -175,8 +174,8 @@ func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []by
 	}
 	var priorStatus struct {
 		Status struct {
-			Isolation    *isolation.Result `json:"gpu_isolation"`
-			ManifestHash string            `json:"isolation_binding_manifest_sha256"`
+			Isolation    *cudaprof.Result `json:"gpu_isolation"`
+			ManifestHash string           `json:"isolation_binding_manifest_sha256"`
 		} `json:"status"`
 	}
 	if data := cap.Files["capture-status.json"]; len(data) > 0 {
@@ -184,17 +183,17 @@ func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []by
 			return err
 		}
 	}
-	if data := cap.Files[isolation.Attachment]; len(data) > 0 && priorStatus.Status.Isolation != nil && priorStatus.Status.Isolation.SHA256 != "" && len(cap.Files[isolation.ManifestAttachment]) == 0 {
+	if data := cap.Files[cudaprof.Attachment]; len(data) > 0 && priorStatus.Status.Isolation != nil && priorStatus.Status.Isolation.SHA256 != "" && len(cap.Files[cudaprof.ManifestAttachment]) == 0 {
 		h := sha256.Sum256(data)
 		if hex.EncodeToString(h[:]) != priorStatus.Status.Isolation.SHA256 {
 			return fmt.Errorf("prior isolation receipt hash contradicts capture status")
 		}
 	}
-	m := &isolation.Manifest{Version: 1, Role: "gpu-isolation-binding", Binding: binding, Consumer: "cudaprof/isolation-v1"}
-	oldManifest := cap.Files[isolation.ManifestAttachment]
+	m := &cudaprof.IsolationManifest{Version: 1, Role: "gpu-isolation-binding", Binding: binding, Consumer: "cudaprof/isolation-v1"}
+	oldManifest := cap.Files[cudaprof.ManifestAttachment]
 	oldManifestHash := ""
 	if len(oldManifest) > 0 {
-		m, oldManifestHash, err = isolation.ReadManifest(bytes.NewReader(oldManifest))
+		m, oldManifestHash, err = cudaprof.ReadManifest(bytes.NewReader(oldManifest))
 		if err != nil {
 			return err
 		}
@@ -211,11 +210,11 @@ func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []by
 		if priorStatus.Status.Isolation != nil && priorStatus.Status.Isolation.SHA256 != "" && priorStatus.Status.Isolation.SHA256 != previousResult.SHA256 {
 			return fmt.Errorf("prior isolation source hash contradicts capture status")
 		}
-	} else if previous := cap.Files[isolation.Attachment]; len(previous) > 0 {
+	} else if previous := cap.Files[cudaprof.Attachment]; len(previous) > 0 {
 		hash := sha256.Sum256(previous)
-		m.Sources = append(m.Sources, isolation.Source{Attachment: isolation.Attachment, SHA256: hex.EncodeToString(hash[:])})
+		m.Sources = append(m.Sources, cudaprof.IsolationSource{Attachment: cudaprof.Attachment, SHA256: hex.EncodeToString(hash[:])})
 	}
-	if len(m.Sources) >= isolation.MaxSources || len(m.Hops) >= isolation.MaxSources {
+	if len(m.Sources) >= cudaprof.MaxSources || len(m.Hops) >= cudaprof.MaxSources {
 		return fmt.Errorf("isolation binding source limit reached")
 	}
 	name := "gpu-isolation-receipt-" + receiptHash + ".json"
@@ -230,9 +229,9 @@ func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []by
 		}
 	}
 	if !found {
-		m.Sources = append(m.Sources, isolation.Source{Attachment: name, SHA256: receiptHash})
+		m.Sources = append(m.Sources, cudaprof.IsolationSource{Attachment: name, SHA256: receiptHash})
 	}
-	m.Hops = append(m.Hops, isolation.Hop{CaptureSHA256: captureHash, ReceiptSHA256: receiptHash, PreviousManifestSHA256: oldManifestHash})
+	m.Hops = append(m.Hops, cudaprof.Hop{CaptureSHA256: captureHash, ReceiptSHA256: receiptHash, PreviousManifestSHA256: oldManifestHash})
 	if len(oldManifest) > 0 {
 		cap.Files["gpu-isolation-previous-manifest-"+oldManifestHash+".json"] = append([]byte(nil), oldManifest...)
 	}
@@ -240,13 +239,13 @@ func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []by
 	if err != nil {
 		return err
 	}
-	if len(encoded) > isolation.MaxBytes {
+	if len(encoded) > cudaprof.MaxBytes {
 		return fmt.Errorf("isolation manifest exceeds size limit")
 	}
-	if _, _, err := isolation.ReadManifest(bytes.NewReader(encoded)); err != nil {
+	if _, _, err := cudaprof.ReadManifest(bytes.NewReader(encoded)); err != nil {
 		return err
 	}
-	cap.Files[isolation.ManifestAttachment] = encoded
+	cap.Files[cudaprof.ManifestAttachment] = encoded
 	result, err := evaluateIsolationManifest(cap, m)
 	if err != nil {
 		return err
@@ -286,28 +285,28 @@ func bindIsolationCapture(cap *cudacapture.Capture, captureHash string, raw []by
 	return err
 }
 
-func evaluateIsolationManifest(cap *cudacapture.Capture, m *isolation.Manifest) (isolation.Result, error) {
+func evaluateIsolationManifest(cap *cudaprof.Capture, m *cudaprof.IsolationManifest) (cudaprof.Result, error) {
 	binding, err := isolationCaptureBinding(cap)
 	if err != nil {
-		return isolation.Result{}, err
+		return cudaprof.Result{}, err
 	}
 	if !reflect.DeepEqual(binding, m.Binding) {
-		return isolation.Result{}, fmt.Errorf("isolation manifest capture binding mismatch")
+		return cudaprof.Result{}, fmt.Errorf("isolation manifest capture binding mismatch")
 	}
 	for i, hop := range m.Hops {
 		if hop.PreviousManifestSHA256 == "" {
 			if i > 0 {
-				return isolation.Result{}, fmt.Errorf("isolation binding hop missing predecessor")
+				return cudaprof.Result{}, fmt.Errorf("isolation binding hop missing predecessor")
 			}
 			continue
 		}
 		raw, ok := cap.Files["gpu-isolation-previous-manifest-"+hop.PreviousManifestSHA256+".json"]
 		if !ok {
-			return isolation.Result{}, fmt.Errorf("previous isolation manifest missing")
+			return cudaprof.Result{}, fmt.Errorf("previous isolation manifest missing")
 		}
-		previous, digest, err := isolation.ReadManifest(bytes.NewReader(raw))
+		previous, digest, err := cudaprof.ReadManifest(bytes.NewReader(raw))
 		if err != nil {
-			return isolation.Result{}, err
+			return cudaprof.Result{}, err
 		}
 		for _, old := range previous.Sources {
 			found := false
@@ -317,26 +316,26 @@ func evaluateIsolationManifest(cap *cudacapture.Capture, m *isolation.Manifest) 
 				}
 			}
 			if !found {
-				return isolation.Result{}, fmt.Errorf("isolation manifest dropped previous receipt evidence")
+				return cudaprof.Result{}, fmt.Errorf("isolation manifest dropped previous receipt evidence")
 			}
 		}
 		if digest != hop.PreviousManifestSHA256 || !reflect.DeepEqual(previous.Binding, binding) || len(previous.Hops) != i || !reflect.DeepEqual(previous.Hops, m.Hops[:i]) {
-			return isolation.Result{}, fmt.Errorf("previous isolation manifest chain mismatch")
+			return cudaprof.Result{}, fmt.Errorf("previous isolation manifest chain mismatch")
 		}
 	}
-	var combined isolation.Result
+	var combined cudaprof.Result
 	for i, s := range m.Sources {
 		raw, ok := cap.Files[s.Attachment]
 		if !ok {
-			return isolation.Result{}, fmt.Errorf("isolation source attachment missing")
+			return cudaprof.Result{}, fmt.Errorf("isolation source attachment missing")
 		}
 		hash := sha256.Sum256(raw)
 		digest := hex.EncodeToString(hash[:])
 		if digest != s.SHA256 {
-			return isolation.Result{}, fmt.Errorf("isolation source attachment hash mismatch")
+			return cudaprof.Result{}, fmt.Errorf("isolation source attachment hash mismatch")
 		}
-		receipt, _, readErr := isolation.Read(bytes.NewReader(raw))
-		result := isolation.Evaluate(receipt, digest, binding)
+		receipt, _, readErr := cudaprof.ReadIsolation(bytes.NewReader(raw))
+		result := cudaprof.Evaluate(receipt, digest, binding)
 		if readErr != nil {
 			result.Reasons = []string{readErr.Error()}
 		}
@@ -355,7 +354,7 @@ func evaluateIsolationManifest(cap *cudacapture.Capture, m *isolation.Manifest) 
 	return combined, nil
 }
 
-func publishIsolationCapture(output string, cap *cudacapture.Capture, limits cudacapture.Limits) error {
+func publishIsolationCapture(output string, cap *cudaprof.Capture, limits cudaprof.Limits) error {
 	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
 		return err
 	}
@@ -374,7 +373,7 @@ func publishIsolationCapture(output string, cap *cudacapture.Capture, limits cud
 		}
 	}
 	rewritten.Profile.Comments = comments
-	if err := cudacapture.WriteLimits(tmp, &rewritten, limits); err != nil {
+	if err := cudaprof.WriteLimits(tmp, &rewritten, limits); err != nil {
 		tmp.Close()
 		return err
 	}

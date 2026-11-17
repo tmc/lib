@@ -1,11 +1,11 @@
 package cargalignsupportedempty
 
-import "github.com/tmc/lib/nvidia/x/cudakernel"
+import "github.com/tmc/lib/nvidia/x/cuda/kernel"
 
-var a, _ = cudakernel.NewSchema()
-var b, _ = cudakernel.NewSchema([]cudakernel.Param{}...)
-var c, _ = cudakernel.NewSchema(nil...)
-var d, _ = cudakernel.NewSchema(([]cudakernel.Param{})...)
-var e = cudakernel.Schema{}
-var f = cudakernel.Schema{Params: []cudakernel.Param{}, TotalParamBytes: 0}
-var g = cudakernel.Schema{Params: nil}
+var a, _ = kernel.NewSchema()
+var b, _ = kernel.NewSchema([]kernel.Param{}...)
+var c, _ = kernel.NewSchema(nil...)
+var d, _ = kernel.NewSchema(([]kernel.Param{})...)
+var e = kernel.Schema{}
+var f = kernel.Schema{Params: []kernel.Param{}, TotalParamBytes: 0}
+var g = kernel.Schema{Params: nil}

@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // Reading a capture is bounded twice: by the size of the artifact's files,
@@ -28,9 +28,9 @@ import (
 // trustedLimits returns limits with the capture's recorded bounds admitted and,
 // unless limits sets it, the input bound raised to size, the size of the file
 // about to be read.
-func trustedLimits(limits cudacapture.Limits, size int64) cudacapture.Limits {
+func trustedLimits(limits cudaprof.Limits, size int64) cudaprof.Limits {
 	limits.Recorded = true
-	if limits.InputBytes <= 0 && size > cudacapture.MaxCaptureInputBytes {
+	if limits.InputBytes <= 0 && size > cudaprof.MaxCaptureInputBytes {
 		limits.InputBytes = size
 	}
 	return limits
@@ -38,7 +38,7 @@ func trustedLimits(limits cudacapture.Limits, size int64) cudacapture.Limits {
 
 // storedLimits returns the limits recorded in cap's capture-status.json, or
 // the zero captureLimits for a capture that records none.
-func storedLimits(cap *cudacapture.Capture) captureLimits {
+func storedLimits(cap *cudaprof.Capture) captureLimits {
 	data, ok := cap.Files["capture-status.json"]
 	if !ok {
 		return captureLimits{}
@@ -57,13 +57,13 @@ func storedLimits(cap *cudacapture.Capture) captureLimits {
 // decodeLimits returns the bounds for decoding cap's journals: each of
 // maxRecords and journalBytes as given when positive, otherwise the larger of
 // the built-in default and what cap records.
-func decodeLimits(cap *cudacapture.Capture, maxRecords, journalBytes int64) (int64, int64) {
+func decodeLimits(cap *cudaprof.Capture, maxRecords, journalBytes int64) (int64, int64) {
 	stored := storedLimits(cap)
 	if maxRecords <= 0 {
 		maxRecords = max(controllerMaxJournalRecords, stored.MaxRecords, stored.JournalRecords)
 	}
 	if journalBytes <= 0 {
-		journalBytes = max(cudacapture.MaxCaptureInputBytes, stored.JournalBytes)
+		journalBytes = max(cudaprof.MaxCaptureInputBytes, stored.JournalBytes)
 	}
 	return maxRecords, journalBytes
 }
@@ -71,7 +71,7 @@ func decodeLimits(cap *cudacapture.Capture, maxRecords, journalBytes int64) (int
 // decodeRemedy adds to a journal refused under maxRecords or journalBytes the
 // flags that would decode it, measured from the journals themselves. Any other
 // error is returned as is.
-func decodeRemedy(cap *cudacapture.Capture, err error, maxRecords, journalBytes int64) error {
+func decodeRemedy(cap *cudaprof.Capture, err error, maxRecords, journalBytes int64) error {
 	if !errors.Is(err, wire.ErrRecordLimit) && !errors.Is(err, timeline.ErrJournalBytes) {
 		return err
 	}
@@ -99,7 +99,7 @@ func decodeRemedy(cap *cudacapture.Capture, err error, maxRecords, journalBytes 
 // readLimitRemedy adds to a refusal of a capture's size the read flags that
 // would admit it. Any other error is returned as is.
 func readLimitRemedy(err error) error {
-	var e *cudacapture.LimitError
+	var e *cudaprof.LimitError
 	if !errors.As(err, &e) {
 		return err
 	}

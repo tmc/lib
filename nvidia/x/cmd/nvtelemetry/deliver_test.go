@@ -12,22 +12,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
-	"github.com/tmc/lib/nvidia/x/otlptest"
+	"github.com/tmc/lib/nvidia/x/host/otlp"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func TestDeliverSignalsAndPartialSuccess(t *testing.T) {
 	for _, signal := range []string{"metrics", "logs"} {
 		t.Run(signal, func(t *testing.T) {
-			server := otlptest.NewSink()
+			server := otlp.NewSink()
 			defer server.Close()
 			var payload bytes.Buffer
-			readings := []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-a", Evidence: nvtelemetry.EvidenceDerived, Value: 12345, TimestampUnix: 1000}}
+			readings := []telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceDerived, Value: 12345, TimestampUnix: 1000}}
 			var err error
 			if signal == "logs" {
-				err = nvtelemetry.WriteOTLPLogs(&payload, readings, nvtelemetry.ExportOptions{})
+				err = telemetry.WriteOTLPLogs(&payload, readings, telemetry.ExportOptions{})
 			} else {
-				err = nvtelemetry.WriteOTLPMetrics(&payload, readings, nvtelemetry.ExportOptions{})
+				err = telemetry.WriteOTLPMetrics(&payload, readings, telemetry.ExportOptions{})
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -41,7 +41,7 @@ func TestDeliverSignalsAndPartialSuccess(t *testing.T) {
 			if err := runDeliver([]string{"-config", config, "-input", input, "-signal", signal}, &out, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			var stats nvtelemetry.DeliveryStats
+			var stats telemetry.DeliveryStats
 			if err := json.Unmarshal(out.Bytes(), &stats); err != nil {
 				t.Fatal(err)
 			}
@@ -64,7 +64,7 @@ func TestDeliverSignalsAndPartialSuccess(t *testing.T) {
 	}
 }
 func TestServeOTLPBothSignalsDrain(t *testing.T) {
-	receiver := otlptest.NewSink()
+	receiver := otlp.NewSink()
 	defer receiver.Close()
 	metricConfig := endpointConfigFile(t, endpointConfig{URL: receiver.URL + "/v1/metrics", Timeout: time.Second, MaxBytes: 4096})
 	logConfig := endpointConfigFile(t, endpointConfig{URL: receiver.URL + "/v1/logs", Timeout: time.Second, MaxBytes: 4096})
@@ -89,7 +89,7 @@ func TestServeOTLPBothSignalsDrain(t *testing.T) {
 
 	// The deadline bounds a missing prerequisite; it does not establish success.
 	for _, path := range []string{"/v1/metrics", "/v1/logs"} {
-		if _, err := receiver.AwaitMatch(guard, func(r otlptest.Request) bool { return r.Path == path && r.Status == http.StatusOK }); err != nil {
+		if _, err := receiver.AwaitMatch(guard, func(r otlp.Request) bool { return r.Path == path && r.Status == http.StatusOK }); err != nil {
 			select {
 			case <-done:
 				t.Fatalf("serve stopped before both exports completed: %v", serveErr)
@@ -122,14 +122,14 @@ func TestServeOTLPBothSignalsDrain(t *testing.T) {
 	if metrics == 0 || metrics != logs {
 		t.Fatal("signals were not paired/drained", metrics, logs)
 	}
-	stats := make(map[string]nvtelemetry.DeliveryStats)
+	stats := make(map[string]telemetry.DeliveryStats)
 	for _, line := range bytes.Split(output.Bytes(), []byte("\n")) {
 		if !bytes.HasPrefix(line, []byte("{")) {
 			continue
 		}
 		var record struct {
-			Signal string                    `json:"signal"`
-			Stats  nvtelemetry.DeliveryStats `json:"stats"`
+			Signal string                  `json:"signal"`
+			Stats  telemetry.DeliveryStats `json:"stats"`
 		}
 		if err := json.Unmarshal(line, &record); err != nil {
 			t.Fatal(err)
@@ -148,7 +148,7 @@ func TestServeOTLPBothSignalsDrain(t *testing.T) {
 }
 
 func TestDeliverPartialLogsReturnsIncomplete(t *testing.T) {
-	server := otlptest.NewSink(otlptest.PartialLogs(1))
+	server := otlp.NewSink(otlp.PartialLogs(1))
 	defer server.Close()
 	input := filepath.Join(t.TempDir(), "request.json")
 	if err := os.WriteFile(input, []byte(`{"resourceLogs":[{"scopeLogs":[{"logRecords":[{}]}]}]}`), 0600); err != nil {
@@ -156,10 +156,10 @@ func TestDeliverPartialLogsReturnsIncomplete(t *testing.T) {
 	}
 	config := endpointConfigFile(t, endpointConfig{URL: server.URL, Timeout: time.Second, MaxBytes: 4096})
 	var out bytes.Buffer
-	if err := runDeliver([]string{"-config", config, "-input", input, "-signal", "logs"}, &out, io.Discard); !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+	if err := runDeliver([]string{"-config", config, "-input", input, "-signal", "logs"}, &out, io.Discard); !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 		t.Fatal(err)
 	}
-	var stats nvtelemetry.DeliveryStats
+	var stats telemetry.DeliveryStats
 	if err := json.Unmarshal(out.Bytes(), &stats); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestDeliverPartialLogsReturnsIncomplete(t *testing.T) {
 func TestDeliverConfiguredProviderAuthentication(t *testing.T) {
 	// The first export carries the key and is accepted; the second
 	// lacks it and is refused.
-	receiver := otlptest.NewSink(otlptest.OK(), otlptest.Fail(401))
+	receiver := otlp.NewSink(otlp.OK(), otlp.Fail(401))
 	defer receiver.Close()
 	headers := filepath.Join(t.TempDir(), "headers.json")
 	if err := os.WriteFile(headers, []byte(`{"DD-API-KEY":"private-test-key"}`), 0600); err != nil {
@@ -191,10 +191,10 @@ func TestDeliverConfiguredProviderAuthentication(t *testing.T) {
 	}
 	c.HeadersFile = ""
 	out.Reset()
-	if err := runDeliver([]string{"-config", endpointConfigFile(t, c), "-input", input, "-signal", "logs"}, &out, io.Discard); !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+	if err := runDeliver([]string{"-config", endpointConfigFile(t, c), "-input", input, "-signal", "logs"}, &out, io.Discard); !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 		t.Fatal(err)
 	}
-	var stats nvtelemetry.DeliveryStats
+	var stats telemetry.DeliveryStats
 	if err := json.Unmarshal(out.Bytes(), &stats); err != nil {
 		t.Fatal(err)
 	}

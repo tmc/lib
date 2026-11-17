@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 func TestSidecarReferenceSurvivesEditedSource(t *testing.T) {

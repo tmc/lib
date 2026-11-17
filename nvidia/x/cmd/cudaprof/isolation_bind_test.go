@@ -10,28 +10,28 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func isolationBindFixture(t *testing.T) (*cudacapture.Capture, isolation.Binding) {
+func isolationBindFixture(t *testing.T) (*cudaprof.Capture, cudaprof.Binding) {
 	t.Helper()
-	b := isolation.Binding{Session: "session", Process: isolation.Process{Host: "host", PID: 12, Start: "boot:123"}, GPUs: []string{"GPU-a"}, Window: isolation.Window{Domain: "CLOCK_MONOTONIC", Start: 100, End: 200}, CompletionKnown: true}
+	b := cudaprof.Binding{Session: "session", Process: cudaprof.Process{Host: "host", PID: 12, Start: "boot:123"}, GPUs: []string{"GPU-a"}, Window: cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: 100, End: 200}, CompletionKnown: true}
 	status, _ := json.Marshal(struct {
 		Status struct {
-			Binding isolation.Binding `json:"isolation_binding"`
+			Binding cudaprof.Binding `json:"isolation_binding"`
 		} `json:"status"`
 	}{Status: struct {
-		Binding isolation.Binding `json:"isolation_binding"`
+		Binding cudaprof.Binding `json:"isolation_binding"`
 	}{b}})
-	cap := &cudacapture.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "ns"}}}, CodeUnavailable: map[string]string{"source": "fixture", "ptx": "fixture", "cubin": "fixture", "sass": "fixture"}, Files: map[string][]byte{"capture-status.json": status}}
+	cap := &cudaprof.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "ns"}}}, CodeUnavailable: map[string]string{"source": "fixture", "ptx": "fixture", "cubin": "fixture", "sass": "fixture"}, Files: map[string][]byte{"capture-status.json": status}}
 	return cap, b
 }
-func isolationBindReceipt(t *testing.T, b isolation.Binding, outside bool) []byte {
+func isolationBindReceipt(t *testing.T, b cudaprof.Binding, outside bool) []byte {
 	t.Helper()
-	r := isolation.Receipt{Version: 1, Observer: "fixture", ObserverVersion: "1", Method: "nvml-process-residency", Binding: b, Window: b.Window, OwnershipMethod: "live-process-generation-ancestry", OwnershipResolved: true, RequestedInterval: 50, ObservedInterval: 50, Samples: 3, BoundarySamples: true, Devices: []isolation.DeviceCoverage{{GPU: "GPU-a", Samples: 3, First: 100, Last: 200, MaxGap: 50}}}
+	r := cudaprof.IsolationReceipt{Version: 1, Observer: "fixture", ObserverVersion: "1", Method: "nvml-process-residency", Binding: b, Window: b.Window, OwnershipMethod: "live-process-generation-ancestry", OwnershipResolved: true, RequestedInterval: 50, ObservedInterval: 50, Samples: 3, BoundarySamples: true, Devices: []cudaprof.DeviceCoverage{{GPU: "GPU-a", Samples: 3, First: 100, Last: 200, MaxGap: 50}}}
 	if outside {
-		r.Outside = []isolation.Observation{{Process: isolation.Process{Host: "host", PID: 99, Start: "boot:456"}, GPU: "GPU-a", First: 150, Last: 150, ResidentBytes: 1}}
+		r.Outside = []cudaprof.IsolationObservation{{Process: cudaprof.Process{Host: "host", PID: 99, Start: "boot:456"}, GPU: "GPU-a", First: 150, Last: 150, ResidentBytes: 1}}
 	}
 	raw, err := json.Marshal(r)
 	if err != nil {
@@ -44,14 +44,14 @@ func TestIsolationBindRetainsContamination(t *testing.T) {
 	cap, b := isolationBindFixture(t)
 	bad := isolationBindReceipt(t, b, true)
 	good := isolationBindReceipt(t, b, false)
-	cap.Files[isolation.Attachment] = bad
+	cap.Files[cudaprof.Attachment] = bad
 	if err := bindIsolationCapture(cap, isolationBindDigest([]byte("original")), good, isolationBindDigest(good)); err != nil {
 		t.Fatal(err)
 	}
 	if got := captureIsolation(cap); got.State != "contaminated" {
 		t.Fatal(got)
 	}
-	if !bytes.Equal(cap.Files[isolation.Attachment], bad) {
+	if !bytes.Equal(cap.Files[cudaprof.Attachment], bad) {
 		t.Fatal("old receipt changed")
 	}
 	if err := bindIsolationCapture(cap, isolationBindDigest([]byte("second")), good, isolationBindDigest(good)); err != nil {
@@ -61,17 +61,17 @@ func TestIsolationBindRetainsContamination(t *testing.T) {
 		t.Fatal(got)
 	}
 	var packed bytes.Buffer
-	if err := cudacapture.Write(&packed, cap); err != nil {
+	if err := cudaprof.Write(&packed, cap); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := cudacapture.Read(&packed)
+	loaded, err := cudaprof.Read(&packed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := captureIsolation(loaded); got.State != "contaminated" {
 		t.Fatal(got)
 	}
-	manifest, _, err := isolation.ReadManifest(bytes.NewReader(loaded.Files[isolation.ManifestAttachment]))
+	manifest, _, err := cudaprof.ReadManifest(bytes.NewReader(loaded.Files[cudaprof.ManifestAttachment]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestIsolationBindCommand(t *testing.T) {
 	output := filepath.Join(dir, "bound.pprof")
 	receipt := filepath.Join(dir, "receipt.json")
 	var packed bytes.Buffer
-	if err := cudacapture.Write(&packed, cap); err != nil {
+	if err := cudaprof.Write(&packed, cap); err != nil {
 		t.Fatal(err)
 	}
 	original := append([]byte(nil), packed.Bytes()...)
@@ -106,7 +106,7 @@ func TestIsolationBindCommand(t *testing.T) {
 	if err != nil || !bytes.Equal(unchanged, original) {
 		t.Fatal("original capture changed")
 	}
-	loaded, _, err := readAlignmentCapture(output, cudacapture.Limits{})
+	loaded, _, err := readAlignmentCapture(output, cudaprof.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

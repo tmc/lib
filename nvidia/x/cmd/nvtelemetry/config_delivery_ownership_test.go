@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func TestOwnedDeliveryConfigNormalizedBeforeValidation(t *testing.T) {
@@ -76,7 +76,7 @@ func TestOwnedDeliveryPublicFileReloadPreservesOwnership(t *testing.T) {
 	agent.ownedDelivery = owner
 	agent.ctx, agent.cancel = context.WithCancel(t.Context())
 	acquisitions := 0
-	agent.SetSamplerFactory(func(c *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	agent.SetSamplerFactory(func(c *ParsedConfig) (telemetry.Sampler, func(), error) {
 		acquisitions++
 		if c.OTLPMetricsConfig != "" || c.OTLPLogsConfig != "" {
 			t.Error("factory received duplicate exporter configuration")

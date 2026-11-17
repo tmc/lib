@@ -16,13 +16,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
-	"github.com/tmc/lib/nvidia/x/cuptisass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // ErrIncompleteKernelReport is returned by BuildKernelReport when required
@@ -103,36 +100,36 @@ type OccupancyLaunchConfig struct {
 // directives in PTXSource are keyed by PTX line, not PC, so they attribute
 // a PC only through the PTX line Disassembly records for it.
 type KernelReportInput struct {
-	KernelName       string                             `json:"kernel_name"`
-	DeviceName       string                             `json:"device_name"`
-	Arch             string                             `json:"arch,omitempty"`
-	Residency        cudaroofline.Residency             `json:"residency,omitempty"`
-	Precision        cudaroofline.Precision             `json:"precision,omitempty"`
-	Ceiling          *cudaroofline.Ceiling              `json:"ceiling,omitempty"`
-	FLOPs            float64                            `json:"flops,omitempty"`
-	DurationNs       float64                            `json:"duration_ns,omitempty"`
-	Counters         map[string]float64                 `json:"counters,omitempty"`
-	RangeResults     []cuptirange.Metric                `json:"range_results,omitempty"`
-	PCSamples        []cuptipcsampling.SASSMetric       `json:"pc_samples,omitempty"`
-	RequirePCSamples bool                               `json:"require_pc_samples,omitempty"`
-	SASSRecords      []cuptisass.Record                 `json:"sass_records,omitempty"`
-	Disassembly      *cudasass.Function                 `json:"-"`
-	SourceLines      map[int]SourceLineRef              `json:"source_lines,omitempty"`
-	PTXSource        string                             `json:"ptx_source,omitempty"`
-	OccupancyConfig  *OccupancyLaunchConfig             `json:"occupancy_config,omitempty"`
-	IKETTrace        *iket.Trace                        `json:"iket_trace,omitempty"`
-	IKETDAG          *iket.DAG                          `json:"iket_dag,omitempty"`
-	IKETStageWork    map[string]cudaroofline.RegionWork `json:"iket_stage_work,omitempty"`
-	Validity         *Validity                          `json:"validity,omitempty"`
+	KernelName       string                     `json:"kernel_name"`
+	DeviceName       string                     `json:"device_name"`
+	Arch             string                     `json:"arch,omitempty"`
+	Residency        diag.Residency             `json:"residency,omitempty"`
+	Precision        diag.Precision             `json:"precision,omitempty"`
+	Ceiling          *diag.Ceiling              `json:"ceiling,omitempty"`
+	FLOPs            float64                    `json:"flops,omitempty"`
+	DurationNs       float64                    `json:"duration_ns,omitempty"`
+	Counters         map[string]float64         `json:"counters,omitempty"`
+	RangeResults     []cuptix.RangeMetric       `json:"range_results,omitempty"`
+	PCSamples        []cuptix.SASSMetric        `json:"pc_samples,omitempty"`
+	RequirePCSamples bool                       `json:"require_pc_samples,omitempty"`
+	SASSRecords      []cuptix.SASSRecord        `json:"sass_records,omitempty"`
+	Disassembly      *sass.Function             `json:"-"`
+	SourceLines      map[int]SourceLineRef      `json:"source_lines,omitempty"`
+	PTXSource        string                     `json:"ptx_source,omitempty"`
+	OccupancyConfig  *OccupancyLaunchConfig     `json:"occupancy_config,omitempty"`
+	IKETTrace        *iket.Trace                `json:"iket_trace,omitempty"`
+	IKETDAG          *iket.DAG                  `json:"iket_dag,omitempty"`
+	IKETStageWork    map[string]diag.RegionWork `json:"iket_stage_work,omitempty"`
+	Validity         *Validity                  `json:"validity,omitempty"`
 
 	// CUBIN and SASS name the kernel's CUBIN (raw or hex) and its
 	// disassembly, relative to the input file, for the memory-hierarchy
 	// record of -hierarchy. TMEMAllocations and SharedPlan are the Tensor
 	// Memory and shared memory one CTA was planned to hold.
-	CUBIN           string                     `json:"cubin,omitempty"`
-	SASS            string                     `json:"sass,omitempty"`
-	TMEMAllocations []cudaoccupancy.TMEMRegion `json:"tmem_allocations,omitempty"`
-	SharedPlan      *SharedPlanInput           `json:"shared_plan,omitempty"`
+	CUBIN           string            `json:"cubin,omitempty"`
+	SASS            string            `json:"sass,omitempty"`
+	TMEMAllocations []sass.TMEMRegion `json:"tmem_allocations,omitempty"`
+	SharedPlan      *SharedPlanInput  `json:"shared_plan,omitempty"`
 }
 
 // KernelProfileReport is the structured 6-section Nsight Compute-depth report
@@ -147,7 +144,7 @@ type KernelProfileReport struct {
 	KernelName        string                   `json:"kernel_name"`
 	DeviceName        string                   `json:"device_name"`
 	Arch              string                   `json:"arch,omitempty"`
-	Precision         cudaroofline.Precision   `json:"precision"`
+	Precision         diag.Precision           `json:"precision"`
 	SoL               SpeedOfLightSection      `json:"speed_of_light"`
 	MemoryWorkload    MemoryWorkloadSection    `json:"memory_workload"`
 	Occupancy         OccupancySection         `json:"occupancy"`
@@ -371,18 +368,18 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 
 	residency := in.Residency
 	if residency == "" {
-		residency = cudaroofline.DeviceResident
+		residency = diag.DeviceResident
 	}
 	precision := in.Precision
 	if precision == "" {
-		precision = cudaroofline.FP32
+		precision = diag.FP32
 	}
 
 	model, peakTFLOPS, ceilingSource, err := resolveRooflineModel(in, residency, precision)
 	if err != nil {
 		return nil, err
 	}
-	var ceil cudaroofline.Ceiling
+	var ceil diag.Ceiling
 	var unavailable []string
 	if model != nil {
 		ceil = model.Ceiling
@@ -584,19 +581,19 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		case computePct <= 0 || model == nil || !haveTotal:
 			unavailable = append(unavailable, "speed_of_light.classification")
 		case computePct > 100.0 || dramPct > 100.0:
-			boundClass = cudaroofline.ClassAboveCeiling
+			boundClass = diag.ClassAboveCeiling
 		case dramPct >= computePct:
-			boundClass = cudaroofline.ClassMemoryBound
+			boundClass = diag.ClassMemoryBound
 		default:
-			boundClass = cudaroofline.ClassComputeBound
+			boundClass = diag.ClassComputeBound
 		}
 	}
 	var bottleneck string
 	switch boundClass {
 	case "":
-	case cudaroofline.ClassComputeBound:
+	case diag.ClassComputeBound:
 		bottleneck = "compute"
-	case cudaroofline.ClassAboveCeiling:
+	case diag.ClassAboveCeiling:
 		bottleneck = "above_ceiling"
 	default:
 		bottleneck = "memory"
@@ -676,7 +673,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	}, nil
 }
 
-func sampleTotalFor(sm cuptipcsampling.SASSMetric) uint64 {
+func sampleTotalFor(sm cuptix.SASSMetric) uint64 {
 	if sm.TotalSamples > 0 {
 		return sm.TotalSamples
 	}
@@ -688,7 +685,7 @@ func sampleTotalFor(sm cuptipcsampling.SASSMetric) uint64 {
 	return sum
 }
 
-func unpackSASSRecordValues(vals []cuptisass.InstanceValue) (execInst, activeThreads, predOffThreads, memorySectors uint64) {
+func unpackSASSRecordValues(vals []cuptix.InstanceValue) (execInst, activeThreads, predOffThreads, memorySectors uint64) {
 	if len(vals) > 0 {
 		execInst = vals[0].Value
 	}
@@ -704,7 +701,7 @@ func unpackSASSRecordValues(vals []cuptisass.InstanceValue) (execInst, activeThr
 	return execInst, activeThreads, predOffThreads, memorySectors
 }
 
-func mergeCounters(raw map[string]float64, results []cuptirange.Metric) map[string]float64 {
+func mergeCounters(raw map[string]float64, results []cuptix.RangeMetric) map[string]float64 {
 	out := make(map[string]float64, len(raw)+len(results))
 	for k, v := range raw {
 		out[k] = v
@@ -753,12 +750,12 @@ func dedupe(list []string) []string {
 // applies; it does not substitute another device. A peak of zero means the
 // ceiling has none for precision, and the source says so; it does not
 // substitute another precision's peak.
-func resolveRooflineModel(in KernelReportInput, residency cudaroofline.Residency, precision cudaroofline.Precision) (*cudaroofline.Model, float64, string, error) {
-	var ceil cudaroofline.Ceiling
+func resolveRooflineModel(in KernelReportInput, residency diag.Residency, precision diag.Precision) (*diag.Model, float64, string, error) {
+	var ceil diag.Ceiling
 	var source string
 	switch {
 	case in.Ceiling != nil:
-		if err := cudaroofline.ValidateCeiling(*in.Ceiling); err != nil {
+		if err := diag.ValidateCeiling(*in.Ceiling); err != nil {
 			return nil, 0, "", fmt.Errorf("kernel report ceiling: %w", err)
 		}
 		if in.Ceiling.Residency != residency {
@@ -767,12 +764,12 @@ func resolveRooflineModel(in KernelReportInput, residency cudaroofline.Residency
 		ceil, source = *in.Ceiling, "input"
 	default:
 		if dev := strings.TrimSpace(in.DeviceName); dev != "" {
-			if c, err := cudaroofline.LookupDeviceCeiling(dev, residency); err == nil {
+			if c, err := diag.LookupDeviceCeiling(dev, residency); err == nil {
 				ceil, source = c, "device table "+c.Device
 			}
 		}
 		if source == "" && in.Arch != "" {
-			if c, err := cudaroofline.LookupCeiling(in.Arch, residency); err == nil {
+			if c, err := diag.LookupCeiling(in.Arch, residency); err == nil {
 				ceil, source = c, "arch table "+c.Architecture
 			}
 		}
@@ -781,7 +778,7 @@ func resolveRooflineModel(in KernelReportInput, residency cudaroofline.Residency
 		}
 	}
 	source += fmt.Sprintf(" (compute %s, memory %s)", ceil.ComputeProvenance, ceil.MemoryProvenance)
-	m := cudaroofline.NewModelWithCeiling(ceil)
+	m := diag.NewModelWithCeiling(ceil)
 	peakTFLOPS, _, err := m.PeakTFLOPSFor(precision)
 	if err != nil {
 		// Report the memory ceiling and leave the compute ceiling
@@ -804,7 +801,7 @@ type smLimits struct {
 func occupancyLimits(arch string, cfg *OccupancyLaunchConfig) (smLimits, string) {
 	var lim smLimits
 	var sources []string
-	if dev, err := cudaoccupancy.LookupDevice(arch); err == nil {
+	if dev, err := sass.LookupDevice(arch); err == nil {
 		lim = smLimits{
 			warps:      dev.MaxWarpsPerSM,
 			blocks:     dev.MaxBlocksPerSM,
@@ -988,7 +985,7 @@ func normalizeStallReason(reason string) string {
 	return r
 }
 
-func buildWarpStallSection(samples []cuptipcsampling.SASSMetric, executedInst float64) WarpStallSection {
+func buildWarpStallSection(samples []cuptix.SASSMetric, executedInst float64) WarpStallSection {
 	byReason := make(map[string]uint64)
 	var total uint64
 	var stallTotal uint64
@@ -1135,9 +1132,8 @@ func ParseLineDirectives(src string) map[int]SourceLineRef {
 // line; a PC reaches ptxLines only through the PTX line disasm records for
 // it. A PC that resolves to no file and line is unattributed.
 func buildSourceAttributionSection(
-	samples []cuptipcsampling.SASSMetric,
-	sassRecords []cuptisass.Record,
-	disasm *cudasass.Function,
+	samples []cuptix.SASSMetric,
+	sassRecords []cuptix.SASSRecord, disasm *sass.Function,
 	sourceLines map[int]SourceLineRef,
 	ptxLines map[int]SourceLineRef,
 ) SourceAttributionSection {
@@ -1333,8 +1329,8 @@ func buildSourceAttributionSection(
 // reads Ceiling.PeakTFLOPS, the FP32 peak, so for any other precision the
 // ceiling is rewritten; with no peak for the precision it is zero, and stages
 // get a memory percentage but no classification or compute percentage.
-func iketModel(model *cudaroofline.Model, precision cudaroofline.Precision, peak float64) *cudaroofline.Model {
-	if model == nil || precision == cudaroofline.FP32 {
+func iketModel(model *diag.Model, precision diag.Precision, peak float64) *diag.Model {
+	if model == nil || precision == diag.FP32 {
 		return model
 	}
 	c := model.Ceiling
@@ -1344,14 +1340,14 @@ func iketModel(model *cudaroofline.Model, precision cudaroofline.Precision, peak
 		_, prov, _ := model.PeakTFLOPSFor(precision)
 		c.ComputeProvenance = prov
 	}
-	return cudaroofline.NewModelWithCeiling(c)
+	return diag.NewModelWithCeiling(c)
 }
 
 func buildIKETStageSection(
 	trace *iket.Trace,
 	dag *iket.DAG,
-	stageWork map[string]cudaroofline.RegionWork,
-	model *cudaroofline.Model,
+	stageWork map[string]diag.RegionWork,
+	model *diag.Model,
 ) (IKETStageSection, error) {
 	if trace == nil {
 		return IKETStageSection{}, nil
@@ -1372,13 +1368,13 @@ func buildIKETStageSection(
 		}
 	}
 
-	var roofByRegion map[string]cudaroofline.IKETRegionPoint
+	var roofByRegion map[string]diag.IKETRegionPoint
 	if len(stageWork) > 0 && model != nil {
 		pts, err := model.EvaluateIKETTrace(trace, stageWork)
 		if err != nil {
 			return IKETStageSection{}, err
 		}
-		roofByRegion = make(map[string]cudaroofline.IKETRegionPoint, len(pts))
+		roofByRegion = make(map[string]diag.IKETRegionPoint, len(pts))
 		for _, p := range pts {
 			roofByRegion[p.Summary.Name] = p
 		}

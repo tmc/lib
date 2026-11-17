@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestLaunch_ShortOutputRejectedWithCounts(t *testing.T) {
@@ -21,7 +21,7 @@ func TestLaunch_ShortOutputRejectedWithCounts(t *testing.T) {
 	// The actual generated method must reject the declared extent before any
 	// device, module or stream query. A skipped check yields a different error.
 	var m vecModule
-	err = m.boundedCopy(nil, [3]uint32{4, 1, 1}, [3]uint32{256, 1, 1}, cudamem.Slice[float32]{}, 1024)
+	err = m.boundedCopy(nil, [3]uint32{4, 1, 1}, [3]uint32{256, 1, 1}, cuda.Slice[float32]{}, 1024)
 	if err == nil || !strings.Contains(err.Error(), "out") || !strings.Contains(err.Error(), "1024") || strings.Contains(err.Error(), "closed") {
 		t.Fatalf("method did not check extent first: %v", err)
 	}

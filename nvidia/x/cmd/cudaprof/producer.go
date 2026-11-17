@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/tmc/lib/nvidia/x/cudainject"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // The capability record states what the producer can do. Until this file it did
@@ -276,7 +276,7 @@ func revisionsMatch(a, b string) bool {
 // example, go test or a build with -buildvcs=false), nothing is refused unless
 // the agent binary and the journal capability record name different revisions.
 func checkAgentPair(p producerIdentity, agent *executableIdentity, journalAgentRev string) error {
-	if agent != nil && cudainject.IsSourceRevision(agent.AgentRevision) || cudainject.IsSourceRevision(journalAgentRev) {
+	if agent != nil && cudaprof.IsSourceRevision(agent.AgentRevision) || cudaprof.IsSourceRevision(journalAgentRev) {
 		return checkSourceAgentPair(agent, journalAgentRev)
 	}
 	if p.Revision != "" {

@@ -11,10 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaregress"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func TestRegressCommandRegistration(t *testing.T) {
@@ -32,16 +30,16 @@ func TestRegressCommandRegistration(t *testing.T) {
 func TestRegressCLI_PlanAndCheckAndExport(t *testing.T) {
 	dir := t.TempDir()
 
-	inc := cudaregress.Incident{
+	inc := diag.Incident{
 		ID:       "inc-cli-test",
 		Admitted: true,
-		Workload: cudaworkload.WorkloadIdentity{
+		Workload: diag.WorkloadIdentity{
 			WorkloadName: "test_workload",
 			RunID:        "run-1",
 		},
-		Diagnosis: cudadiag.DiagnosisResult{
+		Diagnosis: diag.DiagnosisResult{
 			Admitted:  true,
-			Mechanism: cudadiag.MechanismDeviceBottleneck,
+			Mechanism: diag.MechanismDeviceBottleneck,
 		},
 		PrimaryFinding: tracecontract.Finding{
 			ID:    "finding-cli-01",
@@ -51,7 +49,7 @@ func TestRegressCLI_PlanAndCheckAndExport(t *testing.T) {
 				Status:   "admitted",
 			},
 		},
-		ObservedEnvironment: cudaregress.Environment{
+		ObservedEnvironment: diag.Environment{
 			Model:             "NVIDIA GB10",
 			ComputeCapability: "sm_121a",
 			Driver:            "550.54.14",
@@ -83,8 +81,8 @@ func TestRegressCLI_PlanAndCheckAndExport(t *testing.T) {
 		t.Fatalf("failed to read generated plan: %v", err)
 	}
 	var res struct {
-		Plan    cudaregress.ExperimentPlan `json:"plan"`
-		Receipt cudaregress.PlanReceipt    `json:"receipt"`
+		Plan    diag.ExperimentPlan `json:"plan"`
+		Receipt diag.PlanReceipt    `json:"receipt"`
 	}
 	if err := json.Unmarshal(planData, &res); err != nil {
 		t.Fatalf("invalid generated plan JSON: %v", err)

@@ -1,0 +1,164 @@
+# Pack a bundle for this host and linux/arm64 from a git repository this
+# script controls, run it through run.sh, and check what validate accepts
+# and refuses.
+
+exec cp -R $SRC mod
+exec git -C mod init -q
+exec git -C mod add .
+exec git -C mod -c user.name=test -c user.email=test@example.com commit -q -m fixture
+
+exec runbook weights -dir ckpt -o weights.json
+stdout '^$'
+grep '"name": "model.bin"' weights.json
+
+# A clean tree packs without -allow-dirty, and its name carries no -dirty.
+exec runbook pack -plan plan.json -o out -module mod -platform $PLATFORM,linux/arm64
+stdout 'out/bundle-[0-9a-f]{12}-[0-9]{8}$'
+! stdout 'dirty'
+exec sh -c 'ln -s out/bundle-* b'
+exists b/bin/linux-arm64/runbook
+exists b/cubin/sm_103a/fake.cubin
+exists b/weights.json
+grep 'sh run.sh --results <dir>' b/README.txt
+grep '01-hello .* 10s  gpus 0  writes facts.json, stdout.txt' b/README.txt
+grep '"dirty": false' b/bundle.json
+# The linux supervisor has no interpreter and no DT_NEEDED entry.
+grep '"path": "bin/linux-arm64/runbook",\s+"format": "elf",\s+"arch": "EM_AARCH64"\s+\}' b/bundle.json
+exec runbook validate -bundle b
+stdout '^pass bundle commit$'
+stdout '^pass bundle binaries$'
+! stdout '^fail'
+
+# An uncommitted change: pack refuses it, -allow-dirty names the bundle
+# -dirty, and validate refuses that bundle unless told to accept it.
+exec sh -c 'echo "// dirty" >> mod/cudaprof/internal/runbookcmd/doc.go'
+! exec runbook pack -plan plan.json -o outd -module mod -platform $PLATFORM
+stderr 'has uncommitted changes'
+exec runbook pack -plan plan.json -o outd -module mod -platform $PLATFORM -allow-dirty
+stdout 'outd/bundle-[0-9a-f]{12}-dirty-[0-9]{8}$'
+exec sh -c 'ln -s outd/bundle-* d'
+grep '"dirty": true' d/bundle.json
+! exec runbook validate -bundle d
+stdout '^fail bundle commit: built from a dirty tree'
+exec runbook validate -bundle d -allow-dirty
+! stdout '^fail'
+
+# A planted step without a time limit is refused.
+! exec runbook pack -plan nolimit.json -o out2 -module mod -platform $PLATFORM
+stderr 'step 01-x: no positive time limit'
+
+# Run the bundle. A hang is TIMEOUT within its limit plus grace, a nonzero
+# exit is FAIL, a step that writes nothing fails its output check, and
+# redaction replaces the planted IP, GPU UUID and host field.
+env RUNBOOK_WEIGHTS=$WORK/ckpt
+env RUNBOOK_LABEL='dry-run script test'
+exec sh b/run.sh --results r1
+stdout '^PASS 01-hello$'
+stdout '^TIMEOUT 02-hang exceeded 1s limit$'
+stdout '^FAIL 03-fail exit status 3$'
+stdout '^FAIL 04-empty output records.jsonl: missing$'
+stdout '^redaction pass'
+! grep '10\.20\.30\.40|4000-8000' r1/steps/01-hello/stdout.txt
+grep '\[ipv4-[0-9a-f]{8}\] \[uuid-[0-9a-f]{8}\]' r1/steps/01-hello/stdout.txt
+! grep rack-node-17 r1/steps/01-hello/facts.json
+grep '"seconds": [12]\.' r1/steps/02-hang/status.json
+grep '"label": "dry-run script test"' r1/bundle.json
+exec runbook validate -bundle b -results r1
+stdout '^pass results redaction scan$'
+! stdout '^fail'
+
+# Completeness: a results tree missing one status.json is refused.
+exec cp -R r1 r2
+rm r2/steps/01-hello/status.json
+! exec runbook validate -bundle b -results r2
+stdout '^fail results status: 01-hello: no status.json$'
+
+# Without redaction the planted identifiers fail validate.
+exec runbook run -bundle b -results r3
+! exec runbook validate -bundle b -results r3
+stdout '^fail results redaction verdict'
+stdout '^fail results redaction scan: steps/01-hello/facts.json: 1 field; steps/01-hello/stdout.txt: 1 ipv4; steps/01-hello/stdout.txt: 1 uuid$'
+
+# A deny-list term fails redaction, and validate refuses the results.
+env RUNBOOK_DENY=$WORK/deny.txt
+! exec sh b/run.sh --results r4
+stdout '^redaction fail'
+stdout '^hit steps/01-hello/stdout.txt: 1 deny$'
+! grep -i redwood r4/redaction.json
+! exec runbook validate -bundle b -results r4
+stdout '^fail results redaction verdict: verdict "fail" with 1 hits$'
+env RUNBOOK_DENY=
+
+# Wrong weights: preflight fails, every step is NOT_RUN with the reason,
+# and the results still validate. The weights path is not recorded.
+exec sh -c 'printf x >> ckpt/model.bin'
+exec sh b/run.sh --results r5
+stdout '^NOT_RUN 01-hello preflight: weights: 1 of 2 files do not match$'
+stdout '^NOT_RUN 04-empty preflight: weights'
+grep 'model.bin: size 7, want 6' r5/preflight/runbook.json
+! grep ckpt r5/preflight/runbook.json
+exec runbook validate -bundle b -results r5
+! stdout '^fail'
+
+# One changed binary: run.sh refuses to start and validate refuses the bundle.
+exec sh -c 'printf x >> b/bin/$HOSTPLAT/runbook'
+! exec sh b/run.sh --results r6
+stderr 'manifest check failed; not starting'
+! exists r6
+! exec runbook validate -bundle b
+stdout '^fail bundle manifest: manifest: bin/.*/runbook: checksum mismatch$'
+
+-- ckpt/model.bin --
+model
+-- ckpt/config.json --
+{}
+-- deny.txt --
+# terms kept at the site
+Redwood
+-- fake.cubin --
+not really a cubin
+-- plan.json --
+{
+  "name": "script-test",
+  "readme": "Fake steps for the runbook script test.",
+  "files": {"cubin/sm_103a/fake.cubin": "fake.cubin"},
+  "weights": "weights.json",
+  "steps": [
+    {
+      "name": "01-hello",
+      "command": "sh",
+      "args": ["-c", "echo node 10.20.30.40 GPU-00000000-0000-4000-8000-000000000001; echo codename Redwood; echo '{\"host\": \"rack-node-17\", \"gpus\": []}' > facts.json"],
+      "timeout": "10s",
+      "outputs": [{"path": "facts.json", "schema": "json"}, {"path": "stdout.txt", "schema": "text"}],
+      "pass": "exit0"
+    },
+    {
+      "name": "02-hang",
+      "command": "sleep",
+      "args": ["30"],
+      "timeout": "1s",
+      "outputs": [{"path": "stdout.txt", "schema": "text"}],
+      "pass": "exit0"
+    },
+    {
+      "name": "03-fail",
+      "command": "sh",
+      "args": ["-c", "exit 3"],
+      "timeout": "10s",
+      "outputs": [{"path": "stdout.txt", "schema": "text"}],
+      "pass": "exit0"
+    },
+    {
+      "name": "04-empty",
+      "command": "true",
+      "timeout": "10s",
+      "outputs": [{"path": "records.jsonl", "schema": "jsonl"}],
+      "pass": "exit0"
+    }
+  ]
+}
+-- nolimit.json --
+{
+  "name": "no-limit",
+  "steps": [{"name": "01-x", "command": "true", "outputs": [{"path": "stdout.txt", "schema": "text"}], "pass": "exit0"}]
+}

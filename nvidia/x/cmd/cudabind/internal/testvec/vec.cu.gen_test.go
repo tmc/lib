@@ -11,27 +11,26 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
-var vecModuleWitnessCompilationObserver func(*testing.T, *cuda.Device, driver.Function, string, []string, *nvrtcx.CompiledModule, nvrtcx.OutputKind)
-var vecModuleWitnessModuleLoader func(*testing.T, *cuda.Device, *nvrtcx.CompiledModule) (*vecModule, nvrtcx.OutputKind, error)
+var vecModuleWitnessCompilationObserver func(*testing.T, *cuda.Device, driver.Function, string, []string, *nvrtc.CompiledModule, nvrtc.OutputKind)
+var vecModuleWitnessModuleLoader func(*testing.T, *cuda.Device, *nvrtc.CompiledModule) (*vecModule, nvrtc.OutputKind, error)
 
-func vecModuleLoadWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtcx.CompiledModule) (*vecModule, nvrtcx.OutputKind, error) {
+func vecModuleLoadWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtc.CompiledModule) (*vecModule, nvrtc.OutputKind, error) {
 	t.Helper()
 	if loader := vecModuleWitnessModuleLoader; loader != nil {
 		return loader(t, dev, cm)
 	}
 	if vecModuleWitnessCompilationObserver != nil {
-		return nil, nvrtcx.OutputAuto, fmt.Errorf("witness observer requires explicit module loader")
+		return nil, nvrtc.OutputAuto, fmt.Errorf("witness observer requires explicit module loader")
 	}
 	m, err := newVecModule(dev, cm)
-	return m, nvrtcx.OutputAuto, err
+	return m, nvrtc.OutputAuto, err
 }
 
 type vecModuleLayoutValue struct {
@@ -40,99 +39,99 @@ type vecModuleLayoutValue struct {
 }
 
 func vecModuleLayoutExpected() ([]vecModuleLayoutValue, error) {
-	abiAlignment5, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(Point)", Type: "Point", ByteWidth: 16, Alignment: 8})
+	abiAlignment5, err := kernel.NewSchema(kernel.Param{Name: "alignof(Point)", Type: "Point", ByteWidth: 16, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment11, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(Pair)", Type: "Pair", ByteWidth: 32, Alignment: 16})
+	abiAlignment11, err := kernel.NewSchema(kernel.Param{Name: "alignof(Pair)", Type: "Pair", ByteWidth: 32, Alignment: 16})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment17, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(Packing)", Type: "Packing", ByteWidth: 16, Alignment: 8})
+	abiAlignment17, err := kernel.NewSchema(kernel.Param{Name: "alignof(Packing)", Type: "Packing", ByteWidth: 16, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment21, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(AlignedVector)", Type: "AlignedVector", ByteWidth: 16, Alignment: 4})
+	abiAlignment21, err := kernel.NewSchema(kernel.Param{Name: "alignof(AlignedVector)", Type: "AlignedVector", ByteWidth: 16, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment27, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(Nested)", Type: "Nested", ByteWidth: 20, Alignment: 4})
+	abiAlignment27, err := kernel.NewSchema(kernel.Param{Name: "alignof(Nested)", Type: "Nested", ByteWidth: 20, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment29, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(uint4)", Type: "uint4", ByteWidth: 16, Alignment: 16})
+	abiAlignment29, err := kernel.NewSchema(kernel.Param{Name: "alignof(uint4)", Type: "uint4", ByteWidth: 16, Alignment: 16})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment31, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(scale_all argument x)", Type: "float *", ByteWidth: 8, Alignment: 8})
+	abiAlignment31, err := kernel.NewSchema(kernel.Param{Name: "alignof(scale_all argument x)", Type: "float *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment33, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(scale_all argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment33, err := kernel.NewSchema(kernel.Param{Name: "alignof(scale_all argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment35, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(shift argument p)", Type: "Point *", ByteWidth: 8, Alignment: 8})
+	abiAlignment35, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument p)", Type: "Point *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment37, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(shift argument tags)", Type: "Pair *", ByteWidth: 8, Alignment: 8})
+	abiAlignment37, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument tags)", Type: "Pair *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment39, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(shift argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment39, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment41, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(shift argument op)", Type: "Op", ByteWidth: 4, Alignment: 4})
+	abiAlignment41, err := kernel.NewSchema(kernel.Param{Name: "alignof(shift argument op)", Type: "Op", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment43, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(fill argument pair)", Type: "Pair", ByteWidth: 32, Alignment: 16})
+	abiAlignment43, err := kernel.NewSchema(kernel.Param{Name: "alignof(fill argument pair)", Type: "Pair", ByteWidth: 32, Alignment: 16})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment45, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(fill argument out)", Type: "Pair *", ByteWidth: 8, Alignment: 8})
+	abiAlignment45, err := kernel.NewSchema(kernel.Param{Name: "alignof(fill argument out)", Type: "Pair *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment47, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(sum argument in)", Type: "const int *", ByteWidth: 8, Alignment: 8})
+	abiAlignment47, err := kernel.NewSchema(kernel.Param{Name: "alignof(sum argument in)", Type: "const int *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment49, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(sum argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment49, err := kernel.NewSchema(kernel.Param{Name: "alignof(sum argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment51, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(sum argument out)", Type: "int *", ByteWidth: 8, Alignment: 8})
+	abiAlignment51, err := kernel.NewSchema(kernel.Param{Name: "alignof(sum argument out)", Type: "int *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment53, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(bounded_copy argument out)", Type: "float *", ByteWidth: 8, Alignment: 8})
+	abiAlignment53, err := kernel.NewSchema(kernel.Param{Name: "alignof(bounded_copy argument out)", Type: "float *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment55, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(bounded_copy argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment55, err := kernel.NewSchema(kernel.Param{Name: "alignof(bounded_copy argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment57, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(decode_packing argument value)", Type: "Packing", ByteWidth: 16, Alignment: 8})
+	abiAlignment57, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_packing argument value)", Type: "Packing", ByteWidth: 16, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment59, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(decode_packing argument out)", Type: "Packing *", ByteWidth: 8, Alignment: 8})
+	abiAlignment59, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_packing argument out)", Type: "Packing *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment61, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(decode_nested argument value)", Type: "Nested", ByteWidth: 20, Alignment: 4})
+	abiAlignment61, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_nested argument value)", Type: "Nested", ByteWidth: 20, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment63, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(decode_nested argument out)", Type: "Nested *", ByteWidth: 8, Alignment: 8})
+	abiAlignment63, err := kernel.NewSchema(kernel.Param{Name: "alignof(decode_nested argument out)", Type: "Nested *", ByteWidth: 8, Alignment: 8})
 	if err != nil {
 		return nil, err
 	}
-	abiAlignment65, err := cudakernel.NewSchema(cudakernel.Param{Name: "alignof(contract_counts argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
+	abiAlignment65, err := kernel.NewSchema(kernel.Param{Name: "alignof(contract_counts argument n)", Type: "int", ByteWidth: 4, Alignment: 4})
 	if err != nil {
 		return nil, err
 	}
@@ -338,12 +337,12 @@ out[72] = (long long)(__double_as_longlong((double)(VEC_HALF)));
 }
 func vecModuleSentinelPointer(t *testing.T, dev *cuda.Device) driver.DevicePtr {
 	t.Helper()
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
-	buffer, err := cudamem.Alloc[byte](dev, 1)
+	buffer, err := cuda.Alloc[byte](dev, 1)
 	t.Cleanup(func() {
-		if err := buffer.Free(); err != nil {
+		if err := buffer.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -354,7 +353,7 @@ func vecModuleSentinelPointer(t *testing.T, dev *cuda.Device) driver.DevicePtr {
 }
 func vecModuleReadLayout(t *testing.T, dev *cuda.Device, m *vecModule) []int64 {
 	t.Helper()
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	want, err := vecModuleLayoutExpected()
@@ -365,9 +364,9 @@ func vecModuleReadLayout(t *testing.T, dev *cuda.Device, m *vecModule) []int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := cudamem.Alloc[int64](dev, len(want))
+	out, err := cuda.Alloc[int64](dev, len(want))
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -377,7 +376,7 @@ func vecModuleReadLayout(t *testing.T, dev *cuda.Device, m *vecModule) []int64 {
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -399,7 +398,7 @@ func TestVecModuleLayout(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -432,9 +431,9 @@ func TestVecModuleLayout(t *testing.T) {
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, k.Raw(), vecModuleLayoutSource(), nil, cm, output)
 	}
-	out, err := cudamem.Alloc[int64](dev, len(want))
+	out, err := cuda.Alloc[int64](dev, len(want))
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -444,7 +443,7 @@ func TestVecModuleLayout(t *testing.T) {
 	p := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&p)})
+		return k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&p)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -461,17 +460,17 @@ func TestVecModuleLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func vecModuleParameterSchema0() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "x", Type: "float *", ByteWidth: 8, Alignment: 8, IsPointer: true},
-		cudakernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
+func vecModuleParameterSchema0() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "x", Type: "float *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+		kernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
 	)
 }
 func TestVecModuleParameterABI0(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -514,9 +513,9 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 14)
+	out, err := cuda.Alloc[uint64](dev, 14)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -555,7 +554,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -618,19 +617,19 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 		t.Fatalf("scale_all argument n byte 3 = %d; Go has %d", got[13], want[13])
 	}
 }
-func vecModuleParameterSchema1() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "p", Type: "Point *", ByteWidth: 8, Alignment: 8, IsPointer: true},
-		cudakernel.Param{Name: "tags", Type: "Pair *", ByteWidth: 8, Alignment: 8, IsPointer: true},
-		cudakernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
-		cudakernel.Param{Name: "op", Type: "Op", ByteWidth: 4, Alignment: 4, IsPointer: false},
+func vecModuleParameterSchema1() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "p", Type: "Point *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+		kernel.Param{Name: "tags", Type: "Pair *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+		kernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
+		kernel.Param{Name: "op", Type: "Op", ByteWidth: 4, Alignment: 4, IsPointer: false},
 	)
 }
 func TestVecModuleParameterABI1(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -677,9 +676,9 @@ for (unsigned int j = 0; j < sizeof(arg3) && j < 4; ++j) out[24+j] = ((const uns
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 28)
+	out, err := cuda.Alloc[uint64](dev, 28)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -743,7 +742,7 @@ for (unsigned int j = 0; j < sizeof(arg3) && j < 4; ++j) out[24+j] = ((const uns
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1), unsafe.Pointer(&arg2), unsafe.Pointer(&arg3)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1), unsafe.Pointer(&arg2), unsafe.Pointer(&arg3)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -848,17 +847,17 @@ for (unsigned int j = 0; j < sizeof(arg3) && j < 4; ++j) out[24+j] = ((const uns
 		t.Fatalf("shift argument op byte 3 = %d; Go has %d", got[27], want[27])
 	}
 }
-func vecModuleParameterSchema2() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "pair", Type: "Pair", ByteWidth: 32, Alignment: 16, IsPointer: false},
-		cudakernel.Param{Name: "out", Type: "Pair *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+func vecModuleParameterSchema2() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "pair", Type: "Pair", ByteWidth: 32, Alignment: 16, IsPointer: false},
+		kernel.Param{Name: "out", Type: "Pair *", ByteWidth: 8, Alignment: 8, IsPointer: true},
 	)
 }
 func TestVecModuleParameterABI2(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -901,9 +900,9 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[34+j] = ((const uns
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 42)
+	out, err := cuda.Alloc[uint64](dev, 42)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -958,7 +957,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[34+j] = ((const uns
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1069,18 +1068,18 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[34+j] = ((const uns
 		t.Fatalf("fill argument out byte 7 = %d; Go has %d", got[41], want[41])
 	}
 }
-func vecModuleParameterSchema3() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "in", Type: "const int *", ByteWidth: 8, Alignment: 8, IsPointer: true},
-		cudakernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
-		cudakernel.Param{Name: "out", Type: "int *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+func vecModuleParameterSchema3() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "in", Type: "const int *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+		kernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
+		kernel.Param{Name: "out", Type: "int *", ByteWidth: 8, Alignment: 8, IsPointer: true},
 	)
 }
 func TestVecModuleParameterABI3(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -1125,9 +1124,9 @@ for (unsigned int j = 0; j < sizeof(arg2) && j < 8; ++j) out[15+j] = ((const uns
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 23)
+	out, err := cuda.Alloc[uint64](dev, 23)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -1181,7 +1180,7 @@ for (unsigned int j = 0; j < sizeof(arg2) && j < 8; ++j) out[15+j] = ((const uns
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1), unsafe.Pointer(&arg2)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1), unsafe.Pointer(&arg2)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1271,17 +1270,17 @@ for (unsigned int j = 0; j < sizeof(arg2) && j < 8; ++j) out[15+j] = ((const uns
 		t.Fatalf("sum argument out byte 7 = %d; Go has %d", got[22], want[22])
 	}
 }
-func vecModuleParameterSchema4() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "out", Type: "float *", ByteWidth: 8, Alignment: 8, IsPointer: true},
-		cudakernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
+func vecModuleParameterSchema4() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "out", Type: "float *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+		kernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
 	)
 }
 func TestVecModuleParameterABI4(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -1324,9 +1323,9 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 14)
+	out, err := cuda.Alloc[uint64](dev, 14)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -1365,7 +1364,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1428,17 +1427,17 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 4; ++j) out[10+j] = ((const uns
 		t.Fatalf("bounded_copy argument n byte 3 = %d; Go has %d", got[13], want[13])
 	}
 }
-func vecModuleParameterSchema5() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "value", Type: "Packing", ByteWidth: 16, Alignment: 8, IsPointer: false},
-		cudakernel.Param{Name: "out", Type: "Packing *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+func vecModuleParameterSchema5() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "value", Type: "Packing", ByteWidth: 16, Alignment: 8, IsPointer: false},
+		kernel.Param{Name: "out", Type: "Packing *", ByteWidth: 8, Alignment: 8, IsPointer: true},
 	)
 }
 func TestVecModuleParameterABI5(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -1481,9 +1480,9 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[18+j] = ((const uns
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 26)
+	out, err := cuda.Alloc[uint64](dev, 26)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -1530,7 +1529,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[18+j] = ((const uns
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1617,17 +1616,17 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[18+j] = ((const uns
 		t.Fatalf("decode_packing argument out byte 7 = %d; Go has %d", got[25], want[25])
 	}
 }
-func vecModuleParameterSchema6() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "value", Type: "Nested", ByteWidth: 20, Alignment: 4, IsPointer: false},
-		cudakernel.Param{Name: "out", Type: "Nested *", ByteWidth: 8, Alignment: 8, IsPointer: true},
+func vecModuleParameterSchema6() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "value", Type: "Nested", ByteWidth: 20, Alignment: 4, IsPointer: false},
+		kernel.Param{Name: "out", Type: "Nested *", ByteWidth: 8, Alignment: 8, IsPointer: true},
 	)
 }
 func TestVecModuleParameterABI6(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -1670,9 +1669,9 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[22+j] = ((const uns
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 30)
+	out, err := cuda.Alloc[uint64](dev, 30)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -1727,7 +1726,7 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[22+j] = ((const uns
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0), unsafe.Pointer(&arg1)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1838,16 +1837,16 @@ for (unsigned int j = 0; j < sizeof(arg1) && j < 8; ++j) out[22+j] = ((const uns
 		t.Fatalf("decode_nested argument out byte 7 = %d; Go has %d", got[29], want[29])
 	}
 }
-func vecModuleParameterSchema7() (cudakernel.Schema, error) {
-	return cudakernel.NewSchema(
-		cudakernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
+func vecModuleParameterSchema7() (kernel.Schema, error) {
+	return kernel.NewSchema(
+		kernel.Param{Name: "n", Type: "int", ByteWidth: 4, Alignment: 4, IsPointer: false},
 	)
 }
 func TestVecModuleParameterABI7(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -1888,9 +1887,9 @@ for (unsigned int j = 0; j < sizeof(arg0) && j < 4; ++j) out[1+j] = ((const unsi
 	if observer := vecModuleWitnessCompilationObserver; observer != nil {
 		observer(t, dev, kernel.Raw(), vecModuleLayoutSource()+parameterSource, nil, cm, output)
 	}
-	out, err := cudamem.Alloc[uint64](dev, 5)
+	out, err := cuda.Alloc[uint64](dev, 5)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -1914,7 +1913,7 @@ for (unsigned int j = 0; j < sizeof(arg0) && j < 4; ++j) out[1+j] = ((const unsi
 	pointer := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return kernel.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0)})
+		return kernel.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), unsafe.Pointer(&arg0)})
 	})
 	if err != nil {
 		t.Fatal(err)

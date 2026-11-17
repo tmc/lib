@@ -17,13 +17,12 @@ import (
 	"regexp"
 	"syscall"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
 const exportCompareUsage = `Usage: cudaprof export-compare -iteration-marker RE [options] base.pprof target.pprof
@@ -50,7 +49,7 @@ type exportCompareOptions struct {
 	maxTracks                int64
 	maxSummaryReferences     int64
 	memory                   bool
-	limits                   cudacapture.Limits
+	limits                   cudaprof.Limits
 	demangle                 bool
 	summary                  bool
 	telemetry                bool
@@ -94,12 +93,12 @@ type alignmentArm struct {
 	FullGate         iteration.Gate `json:"full_iteration_gate"`
 	Status           captureResult  `json:"capture_status"`
 	records          []traceRecord
-	overview         *overview.Report
+	overview         *cudaprof.OverviewReport
 	telemetry        []capturePhaseEdge
 	provenance       *timeline.Records
 	provenanceDomain string
 	showLifecycle    bool
-	Isolation        isolation.Result `json:"isolation"`
+	Isolation        cudaprof.Result `json:"isolation"`
 	showMemory       bool
 	detail           string
 
@@ -319,7 +318,7 @@ func loadAlignmentArm(ctx context.Context, opts exportCompareOptions, i int) (al
 		return arm, err
 	}
 	if opts.summary {
-		report := detailOverview(overview.Analyze(records, opts.summaryDomain, opts.summaryMarker), opts.detail)
+		report := detailOverview(cudaprof.AnalyzeOverview(records, opts.summaryDomain, opts.summaryMarker), opts.detail)
 		arm.overview = &report
 	}
 	if opts.telemetry {
@@ -369,7 +368,7 @@ func loadAlignmentArm(ctx context.Context, opts exportCompareOptions, i int) (al
 		arm.records = filterTraceRecordsByWindow(arm.records, uint64(arm.Start), uint64(arm.End))
 		if opts.summary {
 			filtered := filterTimelineRecordsByWindow(records, arm.Start, arm.End)
-			report := detailOverview(overview.Analyze(filtered, opts.summaryDomain, opts.summaryMarker), opts.detail)
+			report := detailOverview(cudaprof.AnalyzeOverview(filtered, opts.summaryDomain, opts.summaryMarker), opts.detail)
 			arm.overview = &report
 		}
 	}
@@ -719,7 +718,7 @@ func writeComparisonBundle(w io.Writer, r alignmentReceipt) error {
 	return tw.Close()
 }
 
-func readAlignmentCapture(path string, limits cudacapture.Limits) (*cudacapture.Capture, string, error) {
+func readAlignmentCapture(path string, limits cudaprof.Limits) (*cudaprof.Capture, string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, "", err
@@ -731,7 +730,7 @@ func readAlignmentCapture(path string, limits cudacapture.Limits) (*cudacapture.
 	}
 	hash := sha256.New()
 	reader := io.TeeReader(f, hash)
-	cap, err := cudacapture.ReadLimits(reader, trustedLimits(limits, fi.Size()))
+	cap, err := cudaprof.ReadLimits(reader, trustedLimits(limits, fi.Size()))
 	if err != nil {
 		return nil, "", readLimitRemedy(err)
 	}

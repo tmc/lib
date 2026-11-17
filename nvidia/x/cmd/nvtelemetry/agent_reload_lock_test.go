@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // ReloadConfig holds mu while draining the old collector. Its real sample hook
@@ -22,14 +22,14 @@ func TestAgentReloadSampleHookIndependentOfConfigLock(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	first := true
-	agent.SetSamplerFactory(func(c *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	agent.SetSamplerFactory(func(c *ParsedConfig) (telemetry.Sampler, func(), error) {
 		base, cleanup, err := buildBaseServeSampler(c)
 		if !first || err != nil {
 			return base, cleanup, err
 		}
 		first = false
-		sampler := nvtelemetry.NewFakeSampler(base.Devices()...)
-		sampler.SetFallback(func(ctx context.Context) ([]nvtelemetry.Reading, error) {
+		sampler := telemetry.NewFakeSampler(base.Devices()...)
+		sampler.SetFallback(func(ctx context.Context) ([]telemetry.Reading, error) {
 			close(entered)
 			select {
 			case <-release:

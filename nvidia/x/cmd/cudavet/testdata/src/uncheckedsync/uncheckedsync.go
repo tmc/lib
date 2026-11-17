@@ -7,7 +7,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func dropped(s driver.Stream) {
@@ -69,7 +69,7 @@ func failed(s *cuda.Stream, n int) error {
 }
 
 // catalog wraps no device handle, so its Close is not a release.
-func catalog(c *cuptirange.Catalog) {
+func catalog(c *cuptix.Catalog) {
 	c.Close()
 }
 

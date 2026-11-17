@@ -10,10 +10,10 @@ import (
 	"io"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/nsightcompute"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 const importNCUUsage = "usage: cudaprof import-ncu [-json] [-limit N] [-max-bytes N] [-capture capture.pprof -join-receipt receipt.json] envelope.json\n       cudaprof import-ncu -raw [-json] [-ceiling GB/s | -device name|auto] [-max-bytes N] raw.csv"
@@ -23,25 +23,25 @@ const importNCUUsage = "usage: cudaprof import-ncu [-json] [-limit N] [-max-byte
 // permissive Artifact.UnmarshalJSON cannot bypass the strict decoder's
 // unknown-field checks.
 type ncuJoinReceipt struct {
-	SchemaVersion int                        `json:"schema_version"`
-	Artifact      json.RawMessage            `json:"artifact"`
-	Workload      cudacache.WorkloadIdentity `json:"workload"`
-	CompilerKey   string                     `json:"compiler_key"`
+	SchemaVersion int                    `json:"schema_version"`
+	Artifact      json.RawMessage        `json:"artifact"`
+	Workload      nvrtc.WorkloadIdentity `json:"workload"`
+	CompilerKey   string                 `json:"compiler_key"`
 }
 
 type ncuSummary struct {
-	SchemaVersion int                 `json:"schema_version"`
-	ToolVersion   string              `json:"tool_version"`
-	Format        string              `json:"format"`
-	SourcePath    string              `json:"source_path"`
-	ReportDigest  string              `json:"report_digest"`
-	CSVDigest     string              `json:"csv_digest"`
-	TotalRows     int                 `json:"total_rows"`
-	Measured      int                 `json:"external_measured"`
-	Unread        int                 `json:"unread"`
-	Rules         int                 `json:"unsupported_rules"`
-	Truncated     bool                `json:"truncated"`
-	Rows          []nsightcompute.Row `json:"rows"`
+	SchemaVersion int             `json:"schema_version"`
+	ToolVersion   string          `json:"tool_version"`
+	Format        string          `json:"format"`
+	SourcePath    string          `json:"source_path"`
+	ReportDigest  string          `json:"report_digest"`
+	CSVDigest     string          `json:"csv_digest"`
+	TotalRows     int             `json:"total_rows"`
+	Measured      int             `json:"external_measured"`
+	Unread        int             `json:"unread"`
+	Rules         int             `json:"unsupported_rules"`
+	Truncated     bool            `json:"truncated"`
+	Rows          []telemetry.Row `json:"rows"`
 }
 
 func runImportNCUCommand(args []string, stdout io.Writer) error {
@@ -49,7 +49,7 @@ func runImportNCUCommand(args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	jsonOutput := fs.Bool("json", false, "write a bounded JSON summary")
 	limit := fs.Int("limit", 16, "maximum rows in summary (1..1024)")
-	maxBytes := fs.Int("max-bytes", nsightcompute.MaxBytes, "maximum bytes per input and output")
+	maxBytes := fs.Int("max-bytes", telemetry.MaxNCUBytes, "maximum bytes per input and output")
 	capturePath := fs.String("capture", "", "retained capture for an explicit identity join")
 	receiptPath := fs.String("join-receipt", "", "actual artifact/workload/compiler producer receipt")
 	raw := fs.Bool("raw", false, "read an ncu --csv --page raw log file instead of an envelope")
@@ -66,7 +66,7 @@ func runImportNCUCommand(args []string, stdout io.Writer) error {
 		return errors.New(importNCUUsage)
 	}
 	if *raw {
-		if *maxBytes <= 0 || *maxBytes > nsightcompute.MaxBytes || *ceiling < 0 || *capturePath != "" || *receiptPath != "" {
+		if *maxBytes <= 0 || *maxBytes > telemetry.MaxNCUBytes || *ceiling < 0 || *capturePath != "" || *receiptPath != "" {
 			return fmt.Errorf("import-ncu: -raw takes only -json, -ceiling, -device and -max-bytes")
 		}
 		if *ceiling != 0 && *device != "" {
@@ -81,7 +81,7 @@ func runImportNCUCommand(args []string, stdout io.Writer) error {
 	if *ceiling != 0 || *device != "" {
 		return fmt.Errorf("import-ncu: -ceiling and -device require -raw")
 	}
-	if *limit < 1 || *limit > 1024 || *maxBytes <= 0 || *maxBytes > nsightcompute.MaxBytes {
+	if *limit < 1 || *limit > 1024 || *maxBytes <= 0 || *maxBytes > telemetry.MaxNCUBytes {
 		return fmt.Errorf("import-ncu: invalid summary or byte budget")
 	}
 	if (*capturePath == "") != (*receiptPath == "") {
@@ -91,11 +91,11 @@ func runImportNCUCommand(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	envelope, err := nsightcompute.Read(bytes.NewReader(data), *maxBytes)
+	envelope, err := telemetry.ReadNCU(bytes.NewReader(data), *maxBytes)
 	if err != nil {
 		return err
 	}
-	var candidates []nsightcompute.Candidate
+	var candidates []telemetry.Candidate
 	if *capturePath != "" {
 		b, err := readNCUFile(*receiptPath, *maxBytes)
 		if err != nil {
@@ -108,7 +108,7 @@ func runImportNCUCommand(args []string, stdout io.Writer) error {
 		if receipt.SchemaVersion != 1 || len(receipt.Artifact) == 0 || string(receipt.Artifact) == "null" {
 			return fmt.Errorf("import-ncu: incomplete or unknown join receipt")
 		}
-		a, err := cudakernel.ParseArtifact(receipt.Artifact)
+		a, err := kernel.ParseArtifact(receipt.Artifact)
 		if err != nil {
 			return fmt.Errorf("import-ncu: join artifact: %w", err)
 		}
@@ -134,13 +134,13 @@ func runImportNCUCommand(args []string, stdout io.Writer) error {
 			}
 			b = expanded
 		}
-		c, err := cudacapture.ReadLimits(bytes.NewReader(b), cudacapture.Limits{InputBytes: int64(*maxBytes), FileBytes: int64(*maxBytes), TotalBytes: int64(*maxBytes), Files: 64})
+		c, err := cudaprof.ReadLimits(bytes.NewReader(b), cudaprof.Limits{InputBytes: int64(*maxBytes), FileBytes: int64(*maxBytes), TotalBytes: int64(*maxBytes), Files: 64})
 		if err != nil {
 			return fmt.Errorf("import-ncu: capture: %w", err)
 		}
-		candidates = []nsightcompute.Candidate{{Capture: c, Artifact: a, Workload: receipt.Workload, CompilerKey: receipt.CompilerKey}}
+		candidates = []telemetry.Candidate{{Capture: c, Artifact: a, Workload: receipt.Workload, CompilerKey: receipt.CompilerKey}}
 	}
-	report, err := nsightcompute.Import(envelope, candidates)
+	report, err := telemetry.ImportNCU(envelope, candidates)
 	if err != nil {
 		return err
 	}

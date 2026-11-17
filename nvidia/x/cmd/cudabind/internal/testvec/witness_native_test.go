@@ -12,11 +12,11 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 func witnessDevice(t *testing.T) *cuda.Device {
@@ -24,7 +24,7 @@ func witnessDevice(t *testing.T) *cuda.Device {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock for native witnesses")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -42,11 +42,11 @@ func deviceLayout(t *testing.T, dev *cuda.Device, defines ...string) []int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cm, err := compileVecModule(dev, vecModuleLayoutSource(), nvrtcx.WithDefines(defines...))
+	cm, err := compileVecModule(dev, vecModuleLayoutSource(), nvrtc.WithDefines(defines...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := newWitnessModule(t, dev, cm, nvrtcx.OutputCUBIN)
+	m, err := newWitnessModule(t, dev, cm, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +59,10 @@ func deviceLayout(t *testing.T, dev *cuda.Device, defines ...string) []int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retainWitnessCompilation(t, dev, k.Raw(), vecModuleLayoutSource(), defines, cm, nvrtcx.OutputCUBIN)
-	out, err := cudamem.Alloc[int64](dev, len(want))
+	retainWitnessCompilation(t, dev, k.Raw(), vecModuleLayoutSource(), defines, cm, nvrtc.OutputCUBIN)
+	out, err := cuda.Alloc[int64](dev, len(want))
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -72,7 +72,7 @@ func deviceLayout(t *testing.T, dev *cuda.Device, defines ...string) []int64 {
 	p := out.Ptr()
 	stream := dev.DefaultStream()
 	err = stream.WithHandle(func(h driver.Stream) error {
-		return k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&p)})
+		return k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&p)})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestLaunch_NativeEarlyRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := newWitnessModule(t, dev, cm, nvrtcx.OutputCUBIN)
+	m, err := newWitnessModule(t, dev, cm, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,10 +193,10 @@ func TestLaunch_NativeEarlyRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retainWitnessCompilation(t, dev, k.Raw(), "", nil, cm, nvrtcx.OutputCUBIN)
-	out, err := cudamem.Alloc[float32](dev, 1024)
+	retainWitnessCompilation(t, dev, k.Raw(), "", nil, cm, nvrtc.OutputCUBIN)
+	out, err := cuda.Alloc[float32](dev, 1024)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -253,16 +253,16 @@ func TestLaunch_NativeEarlyRefusals(t *testing.T) {
 			t.Fatalf("positive launch output[%d] = %g", i, x)
 		}
 	}
-	storage, err := cudamem.Alloc[byte](dev, 64)
+	storage, err := cuda.Alloc[byte](dev, 64)
 	defer func() {
-		if err := storage.Free(); err != nil {
+		if err := storage.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
 	if err != nil {
 		t.Fatal(err)
 	}
-	misaligned, err := cudamem.Reinterpret[pair](storage.Slice(4, 36))
+	misaligned, err := cuda.Reinterpret[pair](storage.Slice(4, 36))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestLaunch_NativeEarlyRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ints, err := cudamem.Reinterpret[int32](out)
+	ints, err := cuda.Reinterpret[int32](out)
 	if err != nil {
 		t.Fatal(err)
 	}

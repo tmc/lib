@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudacmp"
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
-	"github.com/tmc/lib/nvidia/x/cudaprofile"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/iket/ring"
 )
 
 func writeSampleIKETTraceFile(t *testing.T, dir string, invert bool) string {
@@ -28,9 +28,9 @@ func writeSampleIKETTraceFile(t *testing.T, dir string, invert bool) string {
 	if invert {
 		mmaStart = 1200 // before load_gmem ends at 1500
 	}
-	tr := &cudaprofile.Trace{
-		Config: cudaprofile.Config{Rings: 1, Capacity: 8},
-		Events: []cudaprofile.Event{
+	tr := &ring.Trace{
+		Config: ring.Config{Rings: 1, Capacity: 8},
+		Events: []ring.Event{
 			{Start: 1000, End: 1500, SM: 0, Block: 0, Warp: 0, ID: 1},
 			{Start: 1500, End: 1500, SM: 0, Block: 0, Warp: 0, ID: 2},
 			{Start: mmaStart, End: 2100, SM: 0, Block: 0, Warp: 0, ID: 3},
@@ -58,9 +58,9 @@ func writeFasterIKETTraceFile(t *testing.T, dir string) string {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	tr := &cudaprofile.Trace{
-		Config: cudaprofile.Config{Rings: 1, Capacity: 8},
-		Events: []cudaprofile.Event{
+	tr := &ring.Trace{
+		Config: ring.Config{Rings: 1, Capacity: 8},
+		Events: []ring.Event{
 			{Start: 1000, End: 1250, SM: 0, Block: 0, Warp: 0, ID: 1}, // 250ns (vs 500ns)
 			{Start: 1250, End: 1250, SM: 0, Block: 0, Warp: 0, ID: 2},
 			{Start: 1350, End: 1600, SM: 0, Block: 0, Warp: 0, ID: 3}, // 250ns (vs 500ns)
@@ -109,9 +109,9 @@ func writeWarpSpecializedIKETTraceFile(t *testing.T, dir string) string {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	tr := &cudaprofile.Trace{
-		Config: cudaprofile.Config{Rings: 1, Capacity: 8},
-		Events: []cudaprofile.Event{
+	tr := &ring.Trace{
+		Config: ring.Config{Rings: 1, Capacity: 8},
+		Events: []ring.Event{
 			{Start: 1000, End: 1500, SM: 0, Block: 0, Warp: 0, ID: 1}, // producer warp 0
 			{Start: 1600, End: 2300, SM: 0, Block: 0, Warp: 1, ID: 2}, // consumer warp 1
 			{Start: 2350, End: 2400, SM: 0, Block: 0, Warp: 0, ID: 3}, // smem_flush range
@@ -325,7 +325,7 @@ func TestIKETCommand(t *testing.T) {
 	if err := runIKETCommand([]string{"-diff", fasterTrace, "-dag", validDAG, "-json", validTrace}, &diffJSONBuf); err != nil {
 		t.Fatalf("runIKETCommand -diff -json: %v", err)
 	}
-	var comp cudacmp.IKETComparison
+	var comp diag.IKETComparison
 	if err := json.Unmarshal(diffJSONBuf.Bytes(), &comp); err != nil {
 		t.Fatalf("unmarshal IKETComparison: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestIKETScriptGoldenAndMutation(t *testing.T) {
 	}
 }
 
-func makeIKETTestCapture(files map[string][]byte) *cudacapture.Capture {
+func makeIKETTestCapture(files map[string][]byte) *cudaprof.Capture {
 	merged := map[string][]byte{
 		"kernels.cu":    []byte("void sm100_gemm() {}\n"),
 		"kernels.ptx":   []byte("// PTX\n"),
@@ -463,11 +463,11 @@ func makeIKETTestCapture(files map[string][]byte) *cudacapture.Capture {
 		"kernels.sass":  []byte("// SASS\n"),
 	}
 	maps.Copy(merged, files)
-	return &cudacapture.Capture{
+	return &cudaprof.Capture{
 		Profile: &profile.Profile{
 			SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}},
 		},
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
@@ -479,13 +479,13 @@ func makeIKETTestCapture(files map[string][]byte) *cudacapture.Capture {
 
 func writeIKETBundleTarGz(t *testing.T, path string, files map[string][]byte) {
 	t.Helper()
-	b := cudaflightrecorder.NewBundle(cudaflightrecorder.Manifest{
+	b := iket.NewBundle(iket.Manifest{
 		Timestamp: time.Now().UTC().Truncate(time.Second),
 		Reason:    "iket bundle test",
 	})
 	maps.Copy(b.Files, files)
 	var tarBuf bytes.Buffer
-	if err := cudaflightrecorder.WriteBundle(&tarBuf, b); err != nil {
+	if err := iket.WriteBundle(&tarBuf, b); err != nil {
 		t.Fatalf("WriteBundle: %v", err)
 	}
 	var gzBuf bytes.Buffer
@@ -525,7 +525,7 @@ func TestIKETCaptureInputs(t *testing.T) {
 	})
 
 	capDir := filepath.Join(root, "capdir")
-	if err := cudacapture.WriteDir(capDir, cap); err != nil {
+	if err := cudaprof.WriteDir(capDir, cap); err != nil {
 		t.Fatalf("WriteDir: %v", err)
 	}
 
@@ -534,7 +534,7 @@ func TestIKETCaptureInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		f.Close()
 		t.Fatalf("Write: %v", err)
 	}
@@ -603,7 +603,7 @@ func TestIKETCaptureInputs(t *testing.T) {
 		"a.iket.json": traceBytes,
 		"b.iket.json": traceBytes,
 	})
-	if err := cudacapture.WriteDir(twoCandDir, twoCandCap); err != nil {
+	if err := cudaprof.WriteDir(twoCandDir, twoCandCap); err != nil {
 		t.Fatalf("WriteDir twoCandDir: %v", err)
 	}
 	var twoCandOut bytes.Buffer
@@ -618,7 +618,7 @@ func TestIKETCaptureInputs(t *testing.T) {
 	// Verify capture with no IKET sidecar fails closed with "no IKET trace in capture".
 	noSidecarDir := filepath.Join(root, "nosidecar")
 	noSidecarCap := makeIKETTestCapture(nil)
-	if err := cudacapture.WriteDir(noSidecarDir, noSidecarCap); err != nil {
+	if err := cudaprof.WriteDir(noSidecarDir, noSidecarCap); err != nil {
 		t.Fatalf("WriteDir noSidecarDir: %v", err)
 	}
 	var noSidecarOut bytes.Buffer
@@ -632,7 +632,7 @@ func TestIKETCaptureInputs(t *testing.T) {
 }
 
 func TestIKETCUTLASSDocAndDir(t *testing.T) {
-	docPath := filepath.Join("..", "..", "cudaprofile", "iket", "testdata", "cutlass_doc_example.trace.json")
+	docPath := filepath.Join("..", "..", "obs", "iket", "ikettrace", "testdata", "cutlass_doc_example.trace.json")
 	var out bytes.Buffer
 	if err := runIKETCommand([]string{docPath}, &out); err != nil {
 		t.Fatalf("runIKETCommand(cutlass_doc_example.trace.json): %v", err)

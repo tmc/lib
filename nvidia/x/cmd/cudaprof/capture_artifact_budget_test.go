@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // budgetScratch writes a scratch directory holding a small target journal and
@@ -53,21 +53,21 @@ func incompressibleJournal(n int) []byte {
 // gzipLen is the embedded size of a journal holding data.
 func gzipLen(t *testing.T, data []byte) int64 {
 	t.Helper()
-	gz, err := cudacapture.CompressJournal(bytes.NewReader(data), 1<<30)
+	gz, err := cudaprof.CompressJournal(bytes.NewReader(data), 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return int64(len(gz))
 }
 
-func readWrittenCapture(t *testing.T, path string) (*cudacapture.Capture, captureStatus) {
+func readWrittenCapture(t *testing.T, path string) (*cudaprof.Capture, captureStatus) {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestReadLimitsAreExplicit(t *testing.T) {
 	if _, err := readCapturePath(out); err != nil {
 		t.Fatalf("default read: %v", err)
 	}
-	if _, err := readCapturePathLimits(out, cudacapture.Limits{FileBytes: 128}); err == nil {
+	if _, err := readCapturePathLimits(out, cudaprof.Limits{FileBytes: 128}); err == nil {
 		t.Fatal("tightened read accepted an oversized file")
 	}
 
@@ -501,12 +501,12 @@ func TestStoredLimitsRoundTrip(t *testing.T) {
 	if got.AttachmentBytes < size {
 		t.Errorf("attachment bytes = %d, less than the %d-byte journal", got.AttachmentBytes, size)
 	}
-	if want := (cudacapture.Limits{FileBytes: captureFileBytes, TotalBytes: captureTotalBytes}); c.Limits != want {
+	if want := (cudaprof.Limits{FileBytes: captureFileBytes, TotalBytes: captureTotalBytes}); c.Limits != want {
 		t.Errorf("manifest limits = %+v, want %+v", c.Limits, want)
 	}
 
-	if records, bytes := decodeLimits(c, 0, 0); records != 1<<22 || bytes != cudacapture.MaxCaptureInputBytes {
-		t.Errorf("decodeLimits(0, 0) = %d, %d, want %d, %d", records, bytes, 1<<22, cudacapture.MaxCaptureInputBytes)
+	if records, bytes := decodeLimits(c, 0, 0); records != 1<<22 || bytes != cudaprof.MaxCaptureInputBytes {
+		t.Errorf("decodeLimits(0, 0) = %d, %d, want %d, %d", records, bytes, 1<<22, cudaprof.MaxCaptureInputBytes)
 	}
 	if records, bytes := decodeLimits(c, 5, 6); records != 5 || bytes != 6 {
 		t.Errorf("decodeLimits(5, 6) = %d, %d, want the explicit bounds", records, bytes)
@@ -559,11 +559,11 @@ func TestReadLimitErrorNamesTheFlags(t *testing.T) {
 	if err := writeCaptureStatus(out, manyActivities(16, dir), captureArtifactBudget{}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := readCapturePathLimits(out, cudacapture.Limits{FileBytes: 128, TotalBytes: 256})
+	_, err := readCapturePathLimits(out, cudaprof.Limits{FileBytes: 128, TotalBytes: 256})
 	if err == nil {
 		t.Fatal("tightened read accepted the capture")
 	}
-	limits := cudacapture.Limits{
+	limits := cudaprof.Limits{
 		FileBytes:  flagValue(t, err.Error(), "--capture-file-bytes"),
 		TotalBytes: flagValue(t, err.Error(), "--capture-total-bytes"),
 	}

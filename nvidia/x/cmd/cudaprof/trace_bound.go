@@ -10,8 +10,8 @@ import (
 	"os"
 	"reflect"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func traceReadBounded(path string, limit int64) ([]byte, error) {
@@ -89,7 +89,7 @@ func validatedTraceShape(s *traceSession, path string, limits traceInputLimits) 
 		}
 		records[i] = source.Records
 	}
-	actual := shape.CompareScoped(records[0], records[1], receipt.Domain, receipt.Shape.RequestPairs)
+	actual := cudaprof.CompareScoped(records[0], records[1], receipt.Domain, receipt.Shape.RequestPairs)
 	if !reflect.DeepEqual(actual, receipt.Shape) {
 		return receipt, sources, unknown, errors.New("trace shape receipt: recomputed shape differs from supplied receipt")
 	}

@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	cudaref "github.com/tmc/lib/nvidia/x/nn/ref"
 	"io"
 	"math"
 	"os"
 	"strconv"
 	"syscall"
-
-	"github.com/tmc/lib/nvidia/x/cudaref"
-	"github.com/tmc/lib/nvidia/x/egraph"
 )
 
 func sidecarReadFile(path string) ([]byte, error) {

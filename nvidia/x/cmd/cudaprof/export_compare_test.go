@@ -13,12 +13,12 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func TestExportCompareArgs(t *testing.T) {
@@ -98,7 +98,7 @@ func TestExportCompareCompletenessRefusal(t *testing.T) {
 
 func TestExportCompareBundle(t *testing.T) {
 	makeArm := func(label string, origin, start, end int64) alignmentArm {
-		return alignmentArm{Label: label, Trace: label + ".pftrace", Path: label + ".pprof", SHA256: strings.Repeat("a", 64), Origin: origin, Start: start, End: end, Records: 1, Completeness: "passed", MarkerVerdict: "unchecked", FullGate: iteration.Gate{Failures: []string{"variable kernels"}}, records: []traceRecord{{rec: cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, Name: "kernel", Start: uint64(origin), End: uint64(end + 100), Complete: true}}}}
+		return alignmentArm{Label: label, Trace: label + ".pftrace", Path: label + ".pprof", SHA256: strings.Repeat("a", 64), Origin: origin, Start: start, End: end, Records: 1, Completeness: "passed", MarkerVerdict: "unchecked", FullGate: iteration.Gate{Failures: []string{"variable kernels"}}, records: []traceRecord{{rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Name: "kernel", Start: uint64(origin), End: uint64(end + 100), Complete: true}}}}
 	}
 	r := alignmentReceipt{Version: 1, TimeScale: 1, Marker: "marker", Arms: [2]alignmentArm{makeArm("base", 100, 300, 500), makeArm("target", 1000, 1500, 1800)}}
 	if err := alignArms(&r); err != nil {
@@ -182,7 +182,7 @@ func TestExportCompareBundle(t *testing.T) {
 
 func TestExportDemanglePreservesIdentity(t *testing.T) {
 	const raw = "_ZN3mlx4core2cu6gatherIfiLi1ELi2EiEEvv"
-	records := []traceRecord{{rec: cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, Name: raw, Start: 100, End: 200, Complete: true}}, {rec: cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, Name: "not_mangled", Start: 300, End: 400, Complete: true}}}
+	records := []traceRecord{{rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Name: raw, Start: 100, End: 200, Complete: true}}, {rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Name: "not_mangled", Start: 300, End: 400, Complete: true}}}
 	demangleTraceRecords(records)
 	if records[0].rec.Name != raw || !strings.Contains(records[0].rec.DisplayName, "gather<float, int, 1, 2, int>") {
 		t.Fatalf("name=%+v", records[0].rec)
@@ -215,8 +215,8 @@ func TestExportCompareSummaryClock(t *testing.T) {
 	}
 	var r alignmentReceipt
 	for i, times := range [][3]int64{{100, 300, 500}, {1000, 1500, 1800}} {
-		report := overview.Report{Hierarchy: &overview.Node{ID: "fixture", Kind: "capture", Label: "observed", Provenance: "observed", Metrics: overview.Metrics{GPUUnion: map[uint32][]overview.Interval{0: {{Journal: "j", Start: times[1], End: times[2]}}}}}}
-		r.Arms[i] = alignmentArm{SHA256: strings.Repeat("a", 64), Origin: times[0], Start: times[1], End: times[2], Trace: fmt.Sprintf("arm-%d.pftrace", i), overview: &report, records: []traceRecord{{rec: cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, Name: "raw", Start: uint64(times[0]), End: uint64(times[2]), Complete: true}}}}
+		report := cudaprof.OverviewReport{Hierarchy: &cudaprof.OverviewNode{ID: "fixture", Kind: "capture", Label: "observed", Provenance: "observed", Metrics: cudaprof.Metrics{GPUUnion: map[uint32][]cudaprof.Interval{0: {{Journal: "j", Start: times[1], End: times[2]}}}}}}
+		r.Arms[i] = alignmentArm{SHA256: strings.Repeat("a", 64), Origin: times[0], Start: times[1], End: times[2], Trace: fmt.Sprintf("arm-%d.pftrace", i), overview: &report, records: []traceRecord{{rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Name: "raw", Start: uint64(times[0]), End: uint64(times[2]), Complete: true}}}}
 	}
 	if err := alignArms(&r); err != nil {
 		t.Fatal(err)

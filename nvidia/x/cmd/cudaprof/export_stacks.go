@@ -10,24 +10,24 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	languagestack "github.com/tmc/lib/nvidia/x/cudaprof/stack"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // retainStackCorrelations keeps each external namespace independently. The
 // ordinary framework projection chooses one namespace; stack attribution must
 // not discard an application's stack namespace in favor of a framework ID.
-func retainStackCorrelations(records []traceRecord, external []cuptiactivity.Record) error {
+func retainStackCorrelations(records []traceRecord, external []cuptix.ActivityRecord) error {
 	if len(records) == 0 || len(external) == 0 {
 		return nil
 	}
-	var scoped []cuptiactivity.ScopedRecord
+	var scoped []cuptix.ScopedRecord
 	r := records[0]
 	process := fmt.Sprintf("%d/%d", r.process, r.generation)
-	add := func(record cuptiactivity.Record) {
-		scoped = append(scoped, cuptiactivity.ScopedRecord{Session: r.session, Run: r.session, Process: process, Record: record})
+	add := func(record cuptix.ActivityRecord) {
+		scoped = append(scoped, cuptix.ScopedRecord{Session: r.session, Run: r.session, Process: process, Record: record})
 	}
 	for _, t := range records {
 		add(t.rec)
@@ -38,7 +38,7 @@ func retainStackCorrelations(records []traceRecord, external []cuptiactivity.Rec
 		kinds[e.ExternalKind] = true
 	}
 	for kind := range kinds {
-		matches, err := cuptiactivity.MatchExternal(scoped, kind)
+		matches, err := cuptix.MatchExternal(scoped, kind)
 		if err != nil {
 			return err
 		}
@@ -48,7 +48,7 @@ func retainStackCorrelations(records []traceRecord, external []cuptiactivity.Rec
 			}
 			t := &records[match.Index]
 			if t.external == nil {
-				t.external = make(map[uint32]cuptiactivity.ExternalMatch)
+				t.external = make(map[uint32]cuptix.ExternalMatch)
 			}
 			t.external[uint32(kind)] = match
 		}
@@ -67,11 +67,11 @@ type stackReference struct {
 type languageStackJournal struct {
 	Name    string                 `json:"journal"`
 	SHA256  string                 `json:"sha256"`
-	Records []languagestack.Record `json:"records"`
+	Records []cudaprof.StackRecord `json:"records"`
 	Final   bool                   `json:"final"`
 }
 
-func haveLanguageStacks(cap *cudacapture.Capture) bool {
+func haveLanguageStacks(cap *cudaprof.Capture) bool {
 	for name := range cap.Files {
 		if strings.HasPrefix(name, "stacks-") && strings.HasSuffix(name, ".jsonl") && !strings.Contains(name, "python-wall-") {
 			return true
@@ -80,7 +80,7 @@ func haveLanguageStacks(cap *cudacapture.Capture) bool {
 	return false
 }
 
-func readLanguageStackJournals(cap *cudacapture.Capture) ([]languageStackJournal, error) {
+func readLanguageStackJournals(cap *cudaprof.Capture) ([]languageStackJournal, error) {
 	var names []string
 	for name := range cap.Files {
 		if strings.HasPrefix(name, "stacks-") && strings.HasSuffix(name, ".jsonl") && !strings.Contains(name, "python-wall-") {
@@ -96,7 +96,7 @@ func readLanguageStackJournals(cap *cudacapture.Capture) ([]languageStackJournal
 		if total > 32<<20 {
 			return nil, fmt.Errorf("language stack journals exceed total byte limit")
 		}
-		records, err := languagestack.Read(bytes.NewReader(cap.Files[name]), languagestack.Limits{})
+		records, err := cudaprof.ReadStackJournal(bytes.NewReader(cap.Files[name]), cudaprof.StackLimits{})
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", name, err)
 		}
@@ -116,13 +116,13 @@ func readLanguageStackJournals(cap *cudacapture.Capture) ([]languageStackJournal
 	return out, nil
 }
 
-func attachLanguageStacks(cap *cudacapture.Capture, records []traceRecord) error {
+func attachLanguageStacks(cap *cudaprof.Capture, records []traceRecord) error {
 	journals, err := readLanguageStackJournals(cap)
 	if err != nil {
 		return err
 	}
 
-	refs := make(map[stackReference]*languagestack.Record)
+	refs := make(map[stackReference]*cudaprof.StackRecord)
 	namespaces := make(map[stackReference]bool)
 	sources := make(map[stackReference]string)
 	hashes := make(map[stackReference]string)
@@ -205,14 +205,14 @@ func attachLanguageStacks(cap *cudacapture.Capture, records []traceRecord) error
 	return nil
 }
 
-func internLanguageStack(pw *perfetto.Writer, r *languagestack.Record) (uint64, error) {
+func internLanguageStack(pw *perfetto.Writer, r *cudaprof.StackRecord) (uint64, error) {
 	if r == nil {
 		return 0, nil
 	}
 	return internLanguageFrames(pw, r.Frames)
 }
 
-func internLanguageFrames(pw *perfetto.Writer, source []languagestack.Frame) (uint64, error) {
+func internLanguageFrames(pw *perfetto.Writer, source []cudaprof.StackFrame) (uint64, error) {
 	frames := make([]perfetto.StackFrame, len(source))
 	for i, f := range source {
 		frames[i] = perfetto.StackFrame{Function: f.Function, File: f.File, Line: f.Line}

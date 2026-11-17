@@ -17,9 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type externalStackContract struct {
@@ -40,7 +39,7 @@ func TestNativeExternalStackDeviceWeight(t *testing.T) {
 	if os.Getenv("CUDAPROF_EXTERNAL_STACK_NATIVE") != "1" {
 		t.Skip("requires separately authorized physical external-stack capture")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	if !filepath.IsAbs(os.Getenv("GPU_LOCKDIR")) || os.Getenv("CODEGEN_SKIP_BINDINGS") == "1" {
@@ -132,12 +131,12 @@ func TestNativeExternalStackDeviceWeight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cap, readErr := cudacapture.Read(f)
+	cap, readErr := cudaprof.Read(f)
 	closeErr := f.Close()
 	if readErr != nil || closeErr != nil {
 		t.Fatalf("read capture: %v; close: %v", readErr, closeErr)
 	}
-	stackData := cap.Files[cudacapture.ExternalStacksName]
+	stackData := cap.Files[cudaprof.ExternalStacksName]
 	if len(stackData) == 0 {
 		t.Fatal("real target sidecar was not attached")
 	}
@@ -173,7 +172,7 @@ func TestNativeExternalStackDeviceWeight(t *testing.T) {
 		t.Fatal("short-kernel discrimination unproven: device interval is not shorter than host sleep")
 	}
 	var folded bytes.Buffer
-	if err := cudacapture.ExportFoldedStacks(&folded, joins); err != nil {
+	if err := cudaprof.ExportJoinedFoldedStacks(&folded, joins); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(folded.String(), "sleptKernel") || !strings.HasSuffix(folded.String(), fmt.Sprintf(";[GPU]external_stack_short %d\n", want)) || bytes.Count(folded.Bytes(), []byte{'\n'}) != 1 {
@@ -184,7 +183,7 @@ func TestNativeExternalStackDeviceWeight(t *testing.T) {
 	}
 	for _, mode := range []string{"missing_external_link", "scrambled_external_id"} {
 		t.Run(mode, func(t *testing.T) {
-			derived := make([]cudacapture.ActivityRecord, 0, len(r.Activities))
+			derived := make([]cudaprof.ActivityRecord, 0, len(r.Activities))
 			changed := 0
 			for _, a := range r.Activities {
 				if a.Subtype == "external_correlation" && a.Process == uint64(c.PID) && a.ExternalKind == c.ExternalKind && a.ExternalID == c.ExternalID {
@@ -237,14 +236,14 @@ func checkedExternalStackFile(t *testing.T, key string) string {
 	return path
 }
 
-func externalStackJoins(t *testing.T, r captureResult, data []byte, activities []cudacapture.ActivityRecord, c externalStackContract) []cudacapture.CorrelationJoin {
+func externalStackJoins(t *testing.T, r captureResult, data []byte, activities []cudaprof.ActivityRecord, c externalStackContract) []cudaprof.CorrelationJoin {
 	t.Helper()
-	tracker := cudacapture.NewCorrelationTracker()
+	tracker := cudaprof.NewCorrelationTracker()
 	if err := tracker.ReadExternalStackTable(bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
 	kernels := 0
-	var kernel cudacapture.ActivityRecord
+	var kernel cudaprof.ActivityRecord
 	for _, a := range activities {
 		if a.Process != uint64(c.PID) {
 			continue
@@ -276,7 +275,7 @@ func externalStackJoins(t *testing.T, r captureResult, data []byte, activities [
 			}
 			// The name is the real activity's symbol for this exact ID;
 			// host thread and launch presence come only from the API row.
-			if err := tracker.RecordRuntime(cudacapture.RuntimeLaunch{CorrelationID: uint64(api.Correlation), KernelName: kernel.Name, HostThreadID: uint64(api.ThreadID)}); err != nil {
+			if err := tracker.RecordRuntime(cudaprof.RuntimeLaunch{CorrelationID: uint64(api.Correlation), KernelName: kernel.Name, HostThreadID: uint64(api.ThreadID)}); err != nil {
 				t.Fatal(err)
 			}
 		}

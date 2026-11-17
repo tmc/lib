@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // caseJournal builds the journal of a capture one record at a time. Times
@@ -58,7 +58,7 @@ func (j *caseJournal) nvtx(name string, start, end int64) {
 	}
 }
 
-func (j *caseJournal) capture(status map[string]any) *cudacapture.Capture {
+func (j *caseJournal) capture(status map[string]any) *cudaprof.Capture {
 	return testCapture(map[string][]byte{"capture.journal": j.b.finalize()}, status)
 }
 
@@ -162,7 +162,7 @@ func TestUsageNamesTagFocus(t *testing.T) {
 // launchStatsCapture is the capture of regression case A5: k1 launched
 // seven times for 10 to 70 us, the first four as the single node of four
 // replays of graph 9; k2 three times for 5 us; k3 once for 1000 us.
-func launchStatsCapture() *cudacapture.Capture {
+func launchStatsCapture() *cudaprof.Capture {
 	j := newCaseJournal()
 	at := int64(1000 * us)
 	for i := range int64(7) {
@@ -234,14 +234,14 @@ func TestCaseLaunchStatistics(t *testing.T) {
 }
 
 // writeCaseCapture writes cap to dir/name and returns the path.
-func writeCaseCapture(t *testing.T, dir, name string, cap *cudacapture.Capture) string {
+func writeCaseCapture(t *testing.T, dir, name string, cap *cudaprof.Capture) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -259,7 +259,7 @@ type launches struct {
 
 // serialCapture launches each group in turn, 1 us apart, in a profiler
 // range that holds them all.
-func serialCapture(groups ...launches) *cudacapture.Capture {
+func serialCapture(groups ...launches) *cudaprof.Capture {
 	j := newCaseJournal()
 	at := int64(1000 * us)
 	for _, g := range groups {
@@ -456,7 +456,7 @@ func TestCaseReplayOverlap(t *testing.T) {
 // 100 us span; of the 40 us idle, a host API call is in flight for 30 and
 // none for 10.
 func TestCaseCoverageLine(t *testing.T) {
-	build := func(api bool, dropped int) *cudacapture.Capture {
+	build := func(api bool, dropped int) *cudaprof.Capture {
 		j := newCaseJournal()
 		const base = 1000 * us
 		// Records are journaled as they complete, not in start order.
@@ -536,33 +536,33 @@ func cubinHeader(sm uint32) []byte {
 // its provenance, else the module images it holds, else -arch, and never a
 // flag that contradicts what the capture records.
 func TestResolveArch(t *testing.T) {
-	module := func(file string) cudacapture.Module {
-		return cudacapture.Module{ID: file, Code: cudacapture.CodeFiles{CUBIN: file}}
+	module := func(file string) cudaprof.Module {
+		return cudaprof.Module{ID: file, Code: cudaprof.CodeFiles{CUBIN: file}}
 	}
 	prov := []byte(`{"compute_capability":"12.1"}`)
 	tests := []struct {
 		name        string
 		files       map[string][]byte
-		modules     []cudacapture.Module
+		modules     []cudaprof.Module
 		flag        string
 		arch, basis string
 		wantErr     string
 	}{
 		{name: "nothing"},
 		{name: "provenance", files: map[string][]byte{"capture-provenance.json": prov}, arch: "sm_121", basis: "capture provenance"},
-		{name: "images", files: map[string][]byte{"a.cubin": cubinHeader(121), "b.cubin": cubinHeader(121)}, modules: []cudacapture.Module{module("a.cubin"), module("b.cubin")}, arch: "sm_121", basis: "module images"},
-		{name: "images disagree", files: map[string][]byte{"a.cubin": cubinHeader(121), "b.cubin": cubinHeader(120)}, modules: []cudacapture.Module{module("a.cubin"), module("b.cubin")}},
-		{name: "image that records none", files: map[string][]byte{"a.cubin": cubinHeader(0), "b.cubin": []byte("not an image")}, modules: []cudacapture.Module{module("a.cubin"), module("b.cubin")}},
-		{name: "provenance over images", files: map[string][]byte{"capture-provenance.json": prov, "a.cubin": cubinHeader(120)}, modules: []cudacapture.Module{module("a.cubin")}, arch: "sm_121", basis: "capture provenance"},
+		{name: "images", files: map[string][]byte{"a.cubin": cubinHeader(121), "b.cubin": cubinHeader(121)}, modules: []cudaprof.Module{module("a.cubin"), module("b.cubin")}, arch: "sm_121", basis: "module images"},
+		{name: "images disagree", files: map[string][]byte{"a.cubin": cubinHeader(121), "b.cubin": cubinHeader(120)}, modules: []cudaprof.Module{module("a.cubin"), module("b.cubin")}},
+		{name: "image that records none", files: map[string][]byte{"a.cubin": cubinHeader(0), "b.cubin": []byte("not an image")}, modules: []cudaprof.Module{module("a.cubin"), module("b.cubin")}},
+		{name: "provenance over images", files: map[string][]byte{"capture-provenance.json": prov, "a.cubin": cubinHeader(120)}, modules: []cudaprof.Module{module("a.cubin")}, arch: "sm_121", basis: "capture provenance"},
 		{name: "flag", flag: "gb10", arch: "sm_121", basis: "-arch"},
 		{name: "flag agrees", files: map[string][]byte{"capture-provenance.json": prov}, flag: "sm_121a", arch: "sm_121", basis: "-arch"},
 		{name: "flag contradicts provenance", files: map[string][]byte{"capture-provenance.json": prov}, flag: "sm_100", wantErr: "capture provenance say sm_121"},
-		{name: "flag contradicts images", files: map[string][]byte{"a.cubin": cubinHeader(121)}, modules: []cudacapture.Module{module("a.cubin")}, flag: "sm_100", wantErr: "module images say sm_121"},
+		{name: "flag contradicts images", files: map[string][]byte{"a.cubin": cubinHeader(121)}, modules: []cudaprof.Module{module("a.cubin")}, flag: "sm_100", wantErr: "module images say sm_121"},
 		{name: "unknown flag", flag: "sm_999", wantErr: "sm_999"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			arch, basis, err := resolveArch(&cudacapture.Capture{Files: tt.files, Modules: tt.modules}, tt.flag)
+			arch, basis, err := resolveArch(&cudaprof.Capture{Files: tt.files, Modules: tt.modules}, tt.flag)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)

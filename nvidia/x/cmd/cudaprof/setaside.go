@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/window"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // SetAside is what a report left out of a capture that sampled hardware
@@ -38,7 +38,7 @@ type SetAside struct {
 	Unmatched  uint64 `json:"unmatched,omitempty"`
 	Incomplete bool   `json:"incomplete,omitempty"`
 
-	spans []window.Pair // disjoint, by start
+	spans []cudaprof.Pair // disjoint, by start
 }
 
 // dropSetAside drops from acts the records a capture's sampling set aside and
@@ -61,7 +61,7 @@ func dropSetAside(m *captureMetrics, acts []timeline.Activity) ([]timeline.Activ
 		if w.End < w.Start {
 			return nil, nil, fmt.Errorf("set_aside window [%d,%d) of process %d ends before it starts", w.Start, w.End, w.Process)
 		}
-		out.spans = append(out.spans, window.Pair{Start: int64(w.Start), End: int64(w.End)})
+		out.spans = append(out.spans, cudaprof.Pair{Start: int64(w.Start), End: int64(w.End)})
 	}
 	sort.Slice(out.spans, func(i, j int) bool { return out.spans[i].Start < out.spans[j].Start })
 	merged := out.spans[:0]
@@ -108,7 +108,7 @@ func (s *SetAside) touches(start, end int64) bool {
 }
 
 // within returns the parts of the intervals set aside that sel covers.
-func (s *SetAside) within(sel window.Selection) []timeline.Interval {
+func (s *SetAside) within(sel cudaprof.WindowSelection) []timeline.Interval {
 	if s == nil {
 		return nil
 	}

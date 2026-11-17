@@ -18,9 +18,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // This control runs the real Agent collector hook, encoding and bounded delivery
@@ -89,18 +89,18 @@ func TestAgentAttributedOTLPDelivery(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	readings := []nvtelemetry.Reading{}
+	readings := []telemetry.Reading{}
 	for i, job := range []string{"job-a", "job-b"} {
 		value := uint64(9007199254740993 + 2*i)
 		zero := int64(0)
 		pid := uint32(12 + i)
-		a := &nvtelemetry.EntityAssignment{Process: nvtelemetry.EntityProcess{Process: cudaworkload.ProcessGenID{PID: pid, Generation: uint64(400 + i)}, BootID: "boot", NodeID: "node", PIDNamespace: "pid:[1]", HasExecGeneration: true, ExecGeneration: 9}, Device: nvtelemetry.DeviceMetadata{UUID: "GPU-a"}, Owner: nvtelemetry.EntityOwner{JobID: job, AllocationID: job + "-allocation", Attempt: "1"}, Source: "synthetic-authority", SourceRevision: "fixture-1", Authoritative: true, State: "assigned", ClockDomain: "monotonic", ClockEpoch: "boot", StartNanos: 0, EndNanos: 100, Sharing: "time_slice"}
-		readings = append(readings, nvtelemetry.Reading{Name: nvtelemetry.MetricMemoryUsedBytes, Unit: nvtelemetry.UnitBytes, DeviceUUID: "GPU-a", Evidence: nvtelemetry.EvidenceMeasured, TimestampUnix: 1000, Number: &nvtelemetry.Number{Uint: &value}, Observation: &nvtelemetry.Observation{Assignment: a, UncertaintyNS: &zero, Scope: "process", Interval: &tracecontract.Interval{Start: 20, End: 30, Clock: "monotonic"}, ClockEpoch: "boot", Family: "device_metrics", Kind: "gauge", SourceClass: "synthetic", Producer: "agent-fixture", ProducerSchema: "test"}})
+		a := &telemetry.EntityAssignment{Process: telemetry.EntityProcess{Process: diag.ProcessGenID{PID: pid, Generation: uint64(400 + i)}, BootID: "boot", NodeID: "node", PIDNamespace: "pid:[1]", HasExecGeneration: true, ExecGeneration: 9}, Device: telemetry.DeviceMetadata{UUID: "GPU-a"}, Owner: telemetry.EntityOwner{JobID: job, AllocationID: job + "-allocation", Attempt: "1"}, Source: "synthetic-authority", SourceRevision: "fixture-1", Authoritative: true, State: "assigned", ClockDomain: "monotonic", ClockEpoch: "boot", StartNanos: 0, EndNanos: 100, Sharing: "time_slice"}
+		readings = append(readings, telemetry.Reading{Name: telemetry.MetricMemoryUsedBytes, Unit: telemetry.UnitBytes, DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, TimestampUnix: 1000, Number: &telemetry.Number{Uint: &value}, Observation: &telemetry.Observation{Assignment: a, UncertaintyNS: &zero, Scope: "process", Interval: &tracecontract.Interval{Start: 20, End: 30, Clock: "monotonic"}, ClockEpoch: "boot", Family: "device_metrics", Kind: "gauge", SourceClass: "synthetic", Producer: "agent-fixture", ProducerSchema: "test"}})
 	}
-	readings = append(readings, nvtelemetry.Reading{Name: nvtelemetry.MetricMemoryTotalBytes, Unit: nvtelemetry.UnitBytes, DeviceUUID: "GPU-a", Evidence: nvtelemetry.EvidenceMeasured, TimestampUnix: 1000, IsInt: true, IntValue: 99}, nvtelemetry.Reading{Name: nvtelemetry.MetricTemperatureC, Unit: nvtelemetry.UnitCelsius, DeviceUUID: "GPU-a", Evidence: nvtelemetry.EvidenceUnavailable, UnavailableReason: nvtelemetry.ReasonUnsupported, TimestampUnix: 1000})
-	sampler := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-a"})
-	sampler.SetFallback(func(context.Context) ([]nvtelemetry.Reading, error) { return readings, nil })
-	agent.SetSamplerFactory(func(*ParsedConfig) (nvtelemetry.Sampler, func(), error) { return sampler, nil, nil })
+	readings = append(readings, telemetry.Reading{Name: telemetry.MetricMemoryTotalBytes, Unit: telemetry.UnitBytes, DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceMeasured, TimestampUnix: 1000, IsInt: true, IntValue: 99}, telemetry.Reading{Name: telemetry.MetricTemperatureC, Unit: telemetry.UnitCelsius, DeviceUUID: "GPU-a", Evidence: telemetry.EvidenceUnavailable, UnavailableReason: telemetry.ReasonUnsupported, TimestampUnix: 1000})
+	sampler := telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-a"})
+	sampler.SetFallback(func(context.Context) ([]telemetry.Reading, error) { return readings, nil })
+	agent.SetSamplerFactory(func(*ParsedConfig) (telemetry.Sampler, func(), error) { return sampler, nil, nil })
 	if err := agent.ReloadConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestAgentAttributedOTLPDelivery(t *testing.T) {
 			f := v.(map[string]any)
 			fields[f["key"].(string)] = f["value"].(map[string]any)["stringValue"].(string)
 		}
-		if fields["name"] == nvtelemetry.MetricTemperatureC {
+		if fields["name"] == telemetry.MetricTemperatureC {
 			foundUnavailable = true
 			if fields["status"] != "unavailable" || fields["value_uint64"] != "" || fields["value_float64"] != "" {
 				t.Fatal("missing numeric became zero", fields)
@@ -229,13 +229,13 @@ func TestAgentCanonicalDeviceExposition(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	sample, err := nvtelemetry.ReadManaged(t.Context(), strings.NewReader("# TYPE DCGM_FI_DEV_POWER_USAGE gauge\nDCGM_FI_DEV_POWER_USAGE{UUID=\"GPU-a\"} 12.345\n"), nvtelemetry.ManagedImport{SourceID: "synthetic-import", Producer: "dcgm", ProducerVersion: "fixture", NativeOrigin: "synthetic-import", Fields: nvtelemetry.DCGMExporterFields(), TimestampUnix: time.Now().UnixNano()})
+	sample, err := telemetry.ReadManaged(t.Context(), strings.NewReader("# TYPE DCGM_FI_DEV_POWER_USAGE gauge\nDCGM_FI_DEV_POWER_USAGE{UUID=\"GPU-a\"} 12.345\n"), telemetry.ManagedImport{SourceID: "synthetic-import", Producer: "dcgm", ProducerVersion: "fixture", NativeOrigin: "synthetic-import", Fields: telemetry.DCGMExporterFields(), TimestampUnix: time.Now().UnixNano()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sampler := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-a"})
-	sampler.SetFallback(func(context.Context) ([]nvtelemetry.Reading, error) { return sample.Readings, nil })
-	agent.SetSamplerFactory(func(*ParsedConfig) (nvtelemetry.Sampler, func(), error) { return sampler, nil, nil })
+	sampler := telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-a"})
+	sampler.SetFallback(func(context.Context) ([]telemetry.Reading, error) { return sample.Readings, nil })
+	agent.SetSamplerFactory(func(*ParsedConfig) (telemetry.Sampler, func(), error) { return sampler, nil, nil })
 	if err := agent.ReloadConfig(cfg); err != nil {
 		t.Fatal(err)
 	}

@@ -15,8 +15,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // Ab runs a matched A/B: it captures a base and a target command back to
@@ -103,7 +103,7 @@ type abOptions struct {
 	manifest     string
 	self         string
 	harness      harness
-	checkCapture func(cap *cudacapture.Capture, revision string) error
+	checkCapture func(cap *cudaprof.Capture, revision string) error
 }
 
 // runABCommand implements "cudaprof ab".
@@ -269,7 +269,7 @@ type abRun struct {
 	Diagnostic []string `json:"diagnostic,omitempty"`
 
 	// Outcome is what became of the run, and Failure why it did not pass.
-	Outcome cudaevidence.Outcome `json:"outcome,omitempty"`
+	Outcome diag.EvidenceOutcome `json:"outcome,omitempty"`
 	Failure string               `json:"failure,omitempty"`
 	// captured is set once the capture exists to be measured.
 	captured bool
@@ -296,7 +296,7 @@ type abCUPTI struct {
 
 // captureCUPTI returns the CUPTI library cap's agent reported loading in its
 // capability record, or nil when the capture does not say.
-func captureCUPTI(cap *cudacapture.Capture) *abCUPTI {
+func captureCUPTI(cap *cudaprof.Capture) *abCUPTI {
 	var status struct {
 		Status struct {
 			Capability struct {
@@ -332,11 +332,11 @@ func (c *abCUPTI) version() string {
 // summary over runs: with one run per arm it is always UNMEASURED, and no
 // delta of an A/B is a result.
 type abDelta struct {
-	Name   string                 `json:"name"`
-	Terms  []GapIntDelta          `json:"terms"`
-	Window cudaevidence.Statistic `json:"window_ns"`
-	Text   string                 `json:"text"`
-	JSON   string                 `json:"json"`
+	Name   string         `json:"name"`
+	Terms  []GapIntDelta  `json:"terms"`
+	Window diag.Statistic `json:"window_ns"`
+	Text   string         `json:"text"`
+	JSON   string         `json:"json"`
 }
 
 // abPreflight runs the harness preflight over the agent, this cudaprof and
@@ -432,12 +432,12 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 		err := opts.capture(r.CaptureFlags, r.Capture, r.Log, r.Command)
 		r.WallNanos = int64(time.Since(r.Started))
 		if err != nil {
-			r.Outcome, r.Failure = cudaevidence.Errored, err.Error()
+			r.Outcome, r.Failure = diag.Errored, err.Error()
 			failed = fmt.Errorf("ab: capture %s: %w (log %s)", r.Arm, err, r.Log)
 			break
 		}
 		if post := pre.postflight(); len(post.Changed) > 0 {
-			r.Outcome, r.Failure = cudaevidence.Failed, "binary: "+strings.Join(post.Changed, "; ")
+			r.Outcome, r.Failure = diag.Failed, "binary: "+strings.Join(post.Changed, "; ")
 			failed = fmt.Errorf("ab: after %s: %s", r.Arm, r.Failure)
 			break
 		}
@@ -459,12 +459,12 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 	for _, c := range post.Changed {
 		failures = append(failures, "postflight: "+c)
 	}
-	var plan []cudaevidence.Planned
-	var runs []cudaevidence.Run
+	var plan []diag.Planned
+	var runs []diag.EvidenceRun
 	for _, r := range rep.Runs {
-		plan = append(plan, cudaevidence.Planned{Arm: r.Arm, Runs: 1})
+		plan = append(plan, diag.Planned{Arm: r.Arm, Runs: 1})
 		if r.Outcome != "" {
-			runs = append(runs, cudaevidence.Run{Arm: r.Arm, Outcome: r.Outcome, Reason: r.Failure})
+			runs = append(runs, diag.EvidenceRun{Arm: r.Arm, Outcome: r.Outcome, Reason: r.Failure})
 		}
 	}
 	v := judge(plan, runs, failures)
@@ -475,13 +475,13 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 	for _, r := range rep.Runs {
 		diagnostic.add(r.Arm, r.Diagnostic)
 	}
-	v.Judgment = diagnostic.unqualify(v.Judgment)
+	v.EvidenceJudgment = diagnostic.unqualify(v.EvidenceJudgment)
 	rep.Diagnostic, rep.DiagnosticArms = len(diagnostic) > 0, diagnostic
 	rep.Verdict = &v
 	if err := rep.save(stdout, opts.json); err != nil {
 		return err
 	}
-	if failed == nil && v.Verdict != cudaevidence.Complete {
+	if failed == nil && v.Verdict != diag.Complete {
 		failed = fmt.Errorf("ab: VERDICT %s", v.Verdict)
 	}
 	return failed
@@ -553,7 +553,7 @@ func compareAB(opts *abOptions, rep *abReport, sides map[string]*CompareSide) er
 		}
 		d := &abDelta{Name: "base -> " + arm, Terms: c.Terms,
 			Text: filepath.Join(rep.Dir, "base-"+arm+".txt"), JSON: filepath.Join(rep.Dir, "base-"+arm+".json")}
-		d.Window = cudaevidence.Median([]float64{float64(d.window())})
+		d.Window = diag.Median([]float64{float64(d.window())})
 		if err := writeComparison(c, d.Text, d.JSON); err != nil {
 			return fmt.Errorf("ab: %w", err)
 		}
@@ -857,7 +857,7 @@ func (rep *abReport) write(w io.Writer) error {
 	fmt.Fprintln(w, "(gpu columns are start/stop range edges)")
 	fmt.Fprintln(w)
 	if rep.Target != nil {
-		fmt.Fprintf(w, "single-run differences; Δwindow %s, a delta needs %d runs per arm\n", rep.Target.Window.Format(""), cudaevidence.MinRuns)
+		fmt.Fprintf(w, "single-run differences; Δwindow %s, a delta needs %d runs per arm\n", rep.Target.Window.Format(""), diag.MinRuns)
 		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
 		fmt.Fprintln(tw, "\tΔwindow ms\tΔbusy ms\tΔkernel ms\tΔidle ms\t\t")
 		for _, d := range []*abDelta{rep.Target, rep.Control} {

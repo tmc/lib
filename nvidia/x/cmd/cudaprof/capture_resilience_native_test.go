@@ -23,9 +23,9 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const resiliencePTX = `.version 8.0
@@ -42,7 +42,7 @@ ret;
 func init() { resilienceNativeWork = resilienceRealDeviceWork }
 
 func resilienceRealDeviceWork() error {
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return err
 	}
 	dev, err := cuda.NewDevice(0)
@@ -154,7 +154,7 @@ func resilienceNativeCapture(t *testing.T, mode, dir string) captureResult {
 	if runtime.GOOS != "linux" {
 		t.Fatal("native capture requires Linux")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	agent := os.Getenv("CUDAPROF_RESILIENCE_AGENT")

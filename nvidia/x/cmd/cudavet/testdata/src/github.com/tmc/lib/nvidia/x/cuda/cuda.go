@@ -39,3 +39,14 @@ type Context struct{}
 
 func (c *Context) Synchronize() error              { return nil }
 func (c *Context) Run(fn func() error) (err error) { return nil }
+func (c *Context) Close() error                    { return nil }
+
+type Slice[T any] struct {
+	alloc *allocation
+}
+
+type allocation struct{}
+
+func (s Slice[T]) Close() error                                    { return nil }
+func (s Slice[T]) CopyFromHostAsync(src []T, stream *Stream) error { return nil }
+func (s Slice[T]) CopyToHostAsync(dst []T, stream *Stream) error   { return nil }

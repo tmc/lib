@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,7 +125,7 @@ func TestTraceCheckNativeCollector(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := cudacapture.Write(f, cap); err != nil {
+			if err := cudaprof.Write(f, cap); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.Close(); err != nil {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func TestCollectorConfigFlags(t *testing.T) {
@@ -251,8 +251,8 @@ limits:
 		if err != nil {
 			t.Fatalf("parseAPIFirewallSpec: %v", err)
 		}
-		if _, err := filterCaptureDriverAPIs(res, blindFW, resolve); !errors.Is(err, cuptiactivity.ErrBlindAPIFirewall) {
-			t.Fatalf("filterCaptureDriverAPIs(blind) = %v, want %v", err, cuptiactivity.ErrBlindAPIFirewall)
+		if _, err := filterCaptureDriverAPIs(res, blindFW, resolve); !errors.Is(err, cuptix.ErrBlindAPIFirewall) {
+			t.Fatalf("filterCaptureDriverAPIs(blind) = %v, want %v", err, cuptix.ErrBlindAPIFirewall)
 		}
 	})
 }

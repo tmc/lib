@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudaprofilehistory"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const historyUsage = "usage: cudaprof history [-max-bytes=N] [-max-records=N] snapshot.ndjson"
@@ -35,7 +35,7 @@ func runHistoryCommand(args []string, stdout io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	s, err := cudaprofilehistory.ReadSnapshot(f, cudaprofilehistory.Limits{MaxRecords: *maxRows, MaxBytes: *maxBytes, MaxRecordBytes: *maxBytes})
+	s, err := cudaprof.ReadSnapshot(f, cudaprof.HistoryLimits{MaxRecords: *maxRows, MaxBytes: *maxBytes, MaxRecordBytes: *maxBytes})
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func runHistoryCompareCommand(args []string, stdout io.Writer) error {
 		return fmt.Errorf("history: invalid byte bound")
 	}
 	remaining := *maxBytes
-	var rows [2]cudaprofilehistory.Record
+	var rows [2]cudaprof.HistoryRecord
 	for i, path := range fs.Args() {
 		f, err := os.Open(path)
 		if err != nil {
@@ -77,13 +77,13 @@ func runHistoryCompareCommand(args []string, stdout io.Writer) error {
 		if closeErr != nil {
 			return closeErr
 		}
-		rows[i], err = cudaprofilehistory.DecodeRecord(b, remaining)
+		rows[i], err = cudaprof.DecodeRecord(b, remaining)
 		if err != nil {
 			return err
 		}
 		remaining -= len(b)
 	}
-	report, err := cudaprofilehistory.Compare(rows[0], rows[1], cudaprofilehistory.Policy{Timing: *channel, RelativeThreshold: *threshold, NoiseNanos: *noise, MinSamples: *samples})
+	report, err := cudaprof.CompareHistory(rows[0], rows[1], cudaprof.Policy{Timing: *channel, RelativeThreshold: *threshold, NoiseNanos: *noise, MinSamples: *samples})
 	if err != nil {
 		return err
 	}
@@ -111,11 +111,11 @@ func runBisectCommand(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	r, err := cudaprofilehistory.DecodeBisectRequest(b, *maxBytes)
+	r, err := cudaprof.DecodeBisectRequest(b, *maxBytes)
 	if err != nil {
 		return err
 	}
-	p, err := cudaprofilehistory.PlanBisect(r)
+	p, err := cudaprof.PlanBisect(r)
 	if err != nil {
 		return err
 	}

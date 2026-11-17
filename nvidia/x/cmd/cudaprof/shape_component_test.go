@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func componentJournal(t *testing.T, batches, roots int) []byte {
@@ -20,13 +20,13 @@ func componentJournal(t *testing.T, batches, roots int) []byte {
 	appendMarker := func(name string, id, flags uint32, at int) {
 		b.append(wire.KindActivity, map[string]any{"kind": "activity", "subtype": "marker", "valid": true, "name": name, "marker_id": id, "marker_flags": flags, "thread_id": 2, "process_id": 7, "start": at, "end": at})
 	}
-	contract := &marker.ComponentContract{Name: "gelu", BankSHA256: strings.Repeat("a", 64), RootSetSHA256: strings.Repeat("b", 64), Shape: []int{256}, Strides: []int{1}, DType: "bfloat16", MathForm: "direct-fused", ScalarPolicy: "weak-float", ExecutionPolicy: "synchronized_eval", RootPolicy: "distinct_banks"}
+	contract := &cudaprof.ComponentContract{Name: "gelu", BankSHA256: strings.Repeat("a", 64), RootSetSHA256: strings.Repeat("b", 64), Shape: []int{256}, Strides: []int{1}, DType: "bfloat16", MathForm: "direct-fused", ScalarPolicy: "weak-float", ExecutionPolicy: "synchronized_eval", RootPolicy: "distinct_banks"}
 	invocation := 0
 	for batch := 0; batch < batches; batch++ {
 		count := batch
-		m := marker.Metadata{Version: 3, RequestID: "r", Role: "measured", Phase: "evaluate", Boundary: "submission", ExecutionUnit: "component_batch", Executions: &count, Invocation: &invocation, Batch: &batch, RootCount: &roots, Operation: "gelu", Component: contract}
+		m := cudaprof.Metadata{Version: 3, RequestID: "r", Role: "measured", Phase: "evaluate", Boundary: "submission", ExecutionUnit: "component_batch", Executions: &count, Invocation: &invocation, Batch: &batch, RootCount: &roots, Operation: "gelu", Component: contract}
 		encode := func() string {
-			text, err := marker.Encode(m)
+			text, err := cudaprof.Encode(m)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,7 +64,7 @@ func TestComponentShapeCommand(t *testing.T) {
 	capture := filepath.Join(dir, "component.pprof")
 	pairs := filepath.Join(dir, "pairs.json")
 	writeTestCaptureFile(t, capture, testCapture(map[string][]byte{"capture.journal": componentJournal(t, 6, 3)}, completeStatus()))
-	data, _ := json.Marshal([]shape.RequestPair{{BaseJournal: "capture.journal", BaseProcess: 7, BaseID: "r", TargetJournal: "capture.journal", TargetProcess: 7, TargetID: "r", Role: "measured"}})
+	data, _ := json.Marshal([]cudaprof.RequestPair{{BaseJournal: "capture.journal", BaseProcess: 7, BaseID: "r", TargetJournal: "capture.journal", TargetProcess: 7, TargetID: "r", Role: "measured"}})
 	if err := os.WriteFile(pairs, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestComponentShapeCommand(t *testing.T) {
 	var report struct {
 		Version   int                            `json:"version"`
 		Schema    string                         `json:"schema"`
-		Component shape.ComponentReport          `json:"component_qualification"`
+		Component cudaprof.ComponentReport       `json:"component_qualification"`
 		Regex     [2]componentBoundaryDiagnostic `json:"inferred_boundary_diagnostic"`
 		Arms      []struct {
 			Isolation struct {
@@ -152,11 +152,11 @@ func TestComponentDocumentationExamples(t *testing.T) {
 	found := false
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, "cudaprof:v3 ") {
-			m, err := marker.Parse(line)
+			m, err := cudaprof.ParseMarker(line)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := marker.Encode(m); err != nil {
+			if _, err := cudaprof.Encode(m); err != nil {
 				t.Fatal(err)
 			}
 			if m.Version != 3 || *m.RootCount != 45 || m.Root != nil {

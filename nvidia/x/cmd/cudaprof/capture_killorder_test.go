@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestTargetEndAccepted is the rule for a target that did not exit 0: its
@@ -102,7 +102,7 @@ func TestTargetEndAccepted(t *testing.T) {
 
 // killOrderCapture writes the capture artifact of one synthetic session
 // whose target, pid 41, ended as given, and reads it back.
-func killOrderCapture(t *testing.T, opts observeOptions, signal string, gens ...processGen) *cudacapture.Capture {
+func killOrderCapture(t *testing.T, opts observeOptions, signal string, gens ...processGen) *cudaprof.Capture {
 	t.Helper()
 	result := observeProcesses(t, writeProcessSession(t, gens...), opts, signal, 0)
 	result.Protocol, result.Session = captureProtocolVersion, processSession

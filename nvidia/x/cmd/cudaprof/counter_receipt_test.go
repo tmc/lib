@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudaprof/counters"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func counterReceiptScratch(t *testing.T) string {
@@ -42,14 +42,14 @@ func writeCounterJSON(t *testing.T, path string, value any) {
 		t.Fatal(err)
 	}
 }
-func testCounterIdentity() shape.Identity {
-	return shape.Identity{Phase: "decode", Token: 0, Operation: "gemv", DType: "float32", CacheLength: 32, Grid: [3]int{1, 1, 1}, Block: [3]int{32, 1, 1}}
+func testCounterIdentity() cudaprof.ShapeIdentity {
+	return cudaprof.ShapeIdentity{Phase: "decode", Token: 0, Operation: "gemv", DType: "float32", CacheLength: 32, Grid: [3]int{1, 1, 1}, Block: [3]int{32, 1, 1}}
 }
 func testCounterShapeSource() counterShapeSource {
 	id := testCounterIdentity()
-	launch := shape.Launch{Activity: 0, Journal: "j", RawSymbol: "gemv<float>", Start: 1, Duration: 2, Identity: &id, APIStatus: "matched", MetadataStatus: "matched"}
+	launch := cudaprof.ShapeLaunch{Activity: 0, Journal: "j", RawSymbol: "gemv<float>", Start: 1, Duration: 2, Identity: &id, APIStatus: "matched", MetadataStatus: "matched"}
 	arm := counterShapeArm{SHA256: strings.Repeat("a", 64), Completeness: "passed", Stationarity: iteration.Gate{Failures: []string{"stationarity failed"}}}
-	return counterShapeSource{Version: 1, Domain: "driver", Arms: []counterShapeArm{arm, arm}, Shape: shape.Report{Version: 1, Pass: true, Groups: []shape.Group{{Identity: id, Base: []shape.Launch{launch}, Target: []shape.Launch{launch}}}}}
+	return counterShapeSource{Version: 1, Domain: "driver", Arms: []counterShapeArm{arm, arm}, Shape: cudaprof.ShapeReport{Version: 1, Pass: true, Groups: []cudaprof.Group{{Identity: id, Base: []cudaprof.ShapeLaunch{launch}, Target: []cudaprof.ShapeLaunch{launch}}}}}
 }
 func TestCounterReceiptSelect(t *testing.T) {
 	dir := counterReceiptScratch(t)
@@ -89,9 +89,9 @@ func TestCounterReceiptSelect(t *testing.T) {
 		})
 	}
 }
-func testNativeCounterReceipt() counters.Receipt {
+func testNativeCounterReceipt() cudaprof.CountersReceipt {
 	value := 10.0
-	return counters.Receipt{Identity: testCounterIdentity(), CaptureSHA256: strings.Repeat("a", 64), Journal: "j", RawSymbol: "gemv<float>", Device: "uuid", Chip: "chip", DriverVersion: "driver", ToolVersion: "tool", Replay: "user; state restored", ReplayComplete: true, Properties: cuptirange.MetricProperties{Name: "metric", Description: "native definition", Dimension: "byte", HardwareUnit: "sm", Type: cupti.MetricTypeCounter, Scope: cupti.MetricCollectionScopeContext, CUPTIVersion: 130400}, Value: &value, Overhead: "unmeasured"}
+	return cudaprof.CountersReceipt{Identity: testCounterIdentity(), CaptureSHA256: strings.Repeat("a", 64), Journal: "j", RawSymbol: "gemv<float>", Device: "uuid", Chip: "chip", DriverVersion: "driver", ToolVersion: "tool", Replay: "user; state restored", ReplayComplete: true, Properties: cuptix.RangeMetricProperties{Name: "metric", Description: "native definition", Dimension: "byte", HardwareUnit: "sm", Type: cupti.MetricTypeCounter, Scope: cupti.MetricCollectionScopeContext, CUPTIVersion: 130400}, Value: &value, Overhead: "unmeasured"}
 }
 func TestCounterReceiptCompare(t *testing.T) {
 	dir := counterReceiptScratch(t)
@@ -100,13 +100,13 @@ func TestCounterReceiptCompare(t *testing.T) {
 	writeCounterJSON(t, basePath, testNativeCounterReceipt())
 	for _, tt := range []struct {
 		name    string
-		edit    func(*counters.Receipt)
+		edit    func(*cudaprof.CountersReceipt)
 		wantErr bool
 	}{
-		{"compatible", func(r *counters.Receipt) { v := 20.0; r.Value = &v }, false},
-		{"mismatched native definition", func(r *counters.Receipt) { r.Properties.Dimension = "cycle" }, true},
-		{"native failure", func(r *counters.Receipt) { r.Failure = "permission denied" }, true},
-		{"incomplete replay", func(r *counters.Receipt) { r.ReplayComplete = false }, true},
+		{"compatible", func(r *cudaprof.CountersReceipt) { v := 20.0; r.Value = &v }, false},
+		{"mismatched native definition", func(r *cudaprof.CountersReceipt) { r.Properties.Dimension = "cycle" }, true},
+		{"native failure", func(r *cudaprof.CountersReceipt) { r.Failure = "permission denied" }, true},
+		{"incomplete replay", func(r *cudaprof.CountersReceipt) { r.ReplayComplete = false }, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			target := testNativeCounterReceipt()
@@ -118,7 +118,7 @@ func TestCounterReceiptCompare(t *testing.T) {
 				t.Fatalf("error=%v", err)
 			}
 			var report struct {
-				Comparison counters.Comparison `json:"comparison"`
+				Comparison cudaprof.CountersComparison `json:"comparison"`
 			}
 			if err = json.Unmarshal(out.Bytes(), &report); err != nil {
 				t.Fatal(err)
@@ -130,7 +130,7 @@ func TestCounterReceiptCompare(t *testing.T) {
 	}
 }
 func TestCounterIdentityRequiresExplicitZeroFields(t *testing.T) {
-	var id shape.Identity
+	var id cudaprof.ShapeIdentity
 	for _, data := range []string{`{"phase":"decode","operation":"gemv","dtype":"f32","grid":[1,1,1],"block":[32,1,1]}`, `{"phase":"decode","token":null,"operation":"gemv","dtype":"f32","cache_length":0,"grid":[1,1,1],"block":[32,1,1]}`} {
 		if err := decodeCounterIdentity([]byte(data), &id); err == nil {
 			t.Fatal("missing explicit token/cache length accepted")
@@ -140,7 +140,7 @@ func TestCounterIdentityRequiresExplicitZeroFields(t *testing.T) {
 
 func TestCounterJSONRejectsAmbiguousInput(t *testing.T) {
 	for _, data := range []string{`{"phase":"decode","phase":"prefill"}`, `{"phase":"decode","Phase":"prefill"}`, `{"phase":"decode"} {}`, `{"typo":"decode"}`} {
-		var identity shape.Identity
+		var identity cudaprof.ShapeIdentity
 		if err := decodeCounterJSON([]byte(data), &identity); err == nil {
 			t.Fatalf("accepted %s", data)
 		}

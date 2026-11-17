@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 // This is a recorded CPU compiler/disassembler fixture, not sampled GPU PCs.
@@ -29,7 +29,7 @@ func TestSidecarRecordedLineAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dis, err := cudasass.ParseString(string(raw))
+	dis, err := sass.ParseString(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,13 +7,13 @@ import (
 	"io"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // telemetryEdges requires the retained unified-clock receipt. Old receipts
 // cannot place NVML queries against device time merely because values exist.
-func telemetryEdges(cap *cudacapture.Capture) ([]capturePhaseEdge, error) {
+func telemetryEdges(cap *cudaprof.Capture) ([]capturePhaseEdge, error) {
 	var envelope struct {
 		Status captureStatus `json:"status"`
 	}

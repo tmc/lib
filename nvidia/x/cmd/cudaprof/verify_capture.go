@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/gpucampaign"
+	gpucampaign "github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 const verifyCaptureUsage = "usage: cudaprof verify-capture [-json] <capture.json>..."

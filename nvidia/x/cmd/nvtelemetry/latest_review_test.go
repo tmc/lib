@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -16,10 +16,10 @@ func TestLatestRollbackFailureTerminates(t *testing.T) {
 	var acquisitions atomic.Int32
 	rollback := errors.New("rollback unavailable")
 	errReplacement := errors.New("replacement unavailable")
-	factory := func(*ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	factory := func(*ParsedConfig) (telemetry.Sampler, func(), error) {
 		n := acquisitions.Add(1)
 		if n == 1 {
-			return nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock"}), nil, nil
+			return telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-mock"}), nil, nil
 		}
 		if n == 2 {
 			return nil, nil, errReplacement
@@ -76,11 +76,11 @@ func TestLatestTimedOutTransitionCannotReportHealthyNoop(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var acquisitions atomic.Int32
-	factory := func(*ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	factory := func(*ParsedConfig) (telemetry.Sampler, func(), error) {
 		n := acquisitions.Add(1)
-		f := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock"})
+		f := telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-mock"})
 		if n == 1 {
-			f.SetFallback(func(context.Context) ([]nvtelemetry.Reading, error) { close(entered); <-release; return nil, nil })
+			f.SetFallback(func(context.Context) ([]telemetry.Reading, error) { close(entered); <-release; return nil, nil })
 		}
 		return f, nil, nil
 	}

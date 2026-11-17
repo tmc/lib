@@ -12,20 +12,20 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/ncclinspector"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
-func writeCaptureToFile(t *testing.T, path string, cap *cudacapture.Capture) {
+func writeCaptureToFile(t *testing.T, path string, cap *cudaprof.Capture) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		_ = f.Close()
 		t.Fatal(err)
 	}
@@ -407,11 +407,11 @@ func TestUnifiedTrackCountIsExact(t *testing.T) {
 	}
 	// One collective on four channels: the comm track and one per
 	// channel = 5 tracks.
-	nccl, err := ncclinspector.Read(strings.NewReader(`{"header":{"id":"c","comm_name":"tp","rank":0,"n_ranks":2,"nnodes":1},"metadata":{"inspector_output_format_version":"v4.1","git_rev":"x","rec_mechanism":"plugin","dump_timestamp_us":8,"hostname":"h","pid":1},"coll_perf":{"coll":"AllReduce","coll_sn":1,"coll_msg_size_bytes":1024,"coll_exec_time_us":2,"coll_timing_source":"gpu","coll_algobw_gbs":1,"coll_busbw_gbs":1,"event_trace_ts":{"coll_start_ts":6,"coll_stop_ts":8,"kernel_events":[`+
+	nccl, err := ncclx.Read(strings.NewReader(`{"header":{"id":"c","comm_name":"tp","rank":0,"n_ranks":2,"nnodes":1},"metadata":{"inspector_output_format_version":"v4.1","git_rev":"x","rec_mechanism":"plugin","dump_timestamp_us":8,"hostname":"h","pid":1},"coll_perf":{"coll":"AllReduce","coll_sn":1,"coll_msg_size_bytes":1024,"coll_exec_time_us":2,"coll_timing_source":"gpu","coll_algobw_gbs":1,"coll_busbw_gbs":1,"event_trace_ts":{"coll_start_ts":6,"coll_stop_ts":8,"kernel_events":[`+
 		`{"channel_id":0,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8},`+
 		`{"channel_id":1,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8},`+
 		`{"channel_id":2,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8},`+
-		`{"channel_id":3,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8}]}}}`+"\n"), ncclinspector.Limits{})
+		`{"channel_id":3,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8}]}}}`+"\n"), ncclx.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func wrapped(dev *cuda.Device) error {
@@ -27,7 +27,7 @@ func borrowed(dev *cuda.Device) error {
 
 // catalog wraps no device handle, so its Close is not a release.
 func catalog(chip string, avail []byte) error {
-	c, err := cuptirange.NewCatalog(chip, avail)
+	c, err := cuptix.NewCatalog(chip, avail)
 	if err != nil {
 		return err
 	}

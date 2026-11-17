@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestWriteCaptureDoesNotLoadCUDA(t *testing.T) {
@@ -62,7 +62,7 @@ func TestWriteCaptureDoesNotLoadCUDA(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			capture, err := cudacapture.Read(f)
+			capture, err := cudaprof.Read(f)
 			f.Close()
 			if err != nil {
 				t.Fatal(err)

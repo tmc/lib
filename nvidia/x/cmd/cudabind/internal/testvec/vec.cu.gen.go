@@ -12,10 +12,9 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
 //go:embed vec.cu
@@ -61,7 +60,7 @@ var vecModuleKernels = [...]struct {
 
 // compileVecModule compiles vec.cu for dev with the options cudabind was run with, then opts.
 // It appends extra to the source.
-func compileVecModule(dev *cuda.Device, extra string, opts ...nvrtcx.Option) (*nvrtcx.CompiledModule, error) {
+func compileVecModule(dev *cuda.Device, extra string, opts ...nvrtc.Option) (*nvrtc.CompiledModule, error) {
 	h := sha256.New()
 	for _, name := range [...]string{"vec.cu"} {
 		b, err := vecModuleFiles.ReadFile(name)
@@ -84,21 +83,21 @@ func compileVecModule(dev *cuda.Device, extra string, opts ...nvrtcx.Option) (*n
 			exprs = append(exprs, k.name)
 		}
 	}
-	o := []nvrtcx.Option{
-		nvrtcx.WithName("vec.cu"),
-		nvrtcx.WithHeadersFS(vecModuleFiles),
-		nvrtcx.WithNameExpressions(exprs...),
-		nvrtcx.WithDeviceArch(dev),
-		nvrtcx.WithStandard("c++17"),
+	o := []nvrtc.Option{
+		nvrtc.WithName("vec.cu"),
+		nvrtc.WithHeadersFS(vecModuleFiles),
+		nvrtc.WithNameExpressions(exprs...),
+		nvrtc.WithDeviceArch(dev),
+		nvrtc.WithStandard("c++17"),
 	}
-	return nvrtcx.Compile(string(src)+extra, append(o, opts...)...)
+	return nvrtc.Compile(string(src)+extra, append(o, opts...)...)
 }
 
 // loadVecModule compiles vec.cu for dev and loads it. The options follow those
 // cudabind was run with.
 // Failed cleanup is retained by an error implementing io.Closer, reachable
 // with errors.As. Retry Close on that error before closing dev.
-func loadVecModule(dev *cuda.Device, opts ...nvrtcx.Option) (*vecModule, error) {
+func loadVecModule(dev *cuda.Device, opts ...nvrtc.Option) (*vecModule, error) {
 	cm, err := compileVecModule(dev, "", opts...)
 	if err != nil {
 		return nil, fmt.Errorf("vec.cu: %w", err)
@@ -106,7 +105,7 @@ func loadVecModule(dev *cuda.Device, opts ...nvrtcx.Option) (*vecModule, error) 
 	return newVecModule(dev, cm)
 }
 
-func newVecModule(dev *cuda.Device, cm *nvrtcx.CompiledModule) (*vecModule, error) {
+func newVecModule(dev *cuda.Device, cm *nvrtc.CompiledModule) (*vecModule, error) {
 	raw, err := cm.Load(dev)
 	if err != nil {
 		return nil, fmt.Errorf("vec.cu: %w", err)
@@ -182,7 +181,7 @@ func (m *vecModule) launch(k int, stream *cuda.Stream, grid, block [3]uint32, sh
 		return fmt.Errorf("closed module or nil stream")
 	}
 	err := stream.WithHandle(func(h driver.Stream) error {
-		return m.kernels[k].Launch(grid, block, sharedBytes, h, args)
+		return m.kernels[k].LaunchRaw(grid, block, sharedBytes, h, args)
 	})
 	if err != nil {
 		return fmt.Errorf("%s: %w", vecModuleKernels[k].name, err)
@@ -229,7 +228,7 @@ func vecModuleExtent(name string, count int, pointer driver.DevicePtr, alignment
 	if pointer == 0 {
 		return fmt.Errorf("%s has pointer 0; %d elements require nonzero storage", name, count)
 	}
-	return cudakernel.CheckPointerAlignment(name, pointer, alignment)
+	return kernel.CheckPointerAlignment(name, pointer, alignment)
 }
 func vecModuleGeometry(grid, block [3]uint32, shared uint32, deviceAttribute func(driver.DeviceAttribute) (int, error), kernelAttribute func(driver.FunctionAttribute) (int, error)) error {
 	attrs := [...]driver.DeviceAttribute{driver.DevAttrMaxBlockDimX, driver.DevAttrMaxBlockDimY, driver.DevAttrMaxBlockDimZ}
@@ -287,7 +286,7 @@ func vecModuleGeometry(grid, block [3]uint32, shared uint32, deviceAttribute fun
 // scale_all multiplies each of the n values of x by scale.
 // cudabind: len(x) >= n
 // cudabind: grid.x * block.x >= n
-func (m *vecModule) scaleAll(stream *cuda.Stream, grid, block [3]uint32, x cudamem.Slice[float32], n int32) error {
+func (m *vecModule) scaleAll(stream *cuda.Stream, grid, block [3]uint32, x cuda.Slice[float32], n int32) error {
 	if m == nil {
 		return fmt.Errorf("scale_all: nil module")
 	}
@@ -332,7 +331,7 @@ func (m *vecModule) scaleAll(stream *cuda.Stream, grid, block [3]uint32, x cudam
 //	__global__ void shift(Point * p, Pair * tags, int n, Op op)
 //
 // shift moves each of the n points by origin and records op.
-func (m *vecModule) shift(stream *cuda.Stream, grid, block [3]uint32, p cudamem.Slice[point], tags cudamem.Slice[pair], n int32, op int32) error {
+func (m *vecModule) shift(stream *cuda.Stream, grid, block [3]uint32, p cuda.Slice[point], tags cuda.Slice[pair], n int32, op int32) error {
 	if m == nil {
 		return fmt.Errorf("shift: nil module")
 	}
@@ -359,7 +358,7 @@ func (m *vecModule) shift(stream *cuda.Stream, grid, block [3]uint32, p cudamem.
 //	__global__ void fill(Pair pair, Pair * out)
 //
 // fill sets out to pair, whose Go name is also that of its type.
-func (m *vecModule) fill(stream *cuda.Stream, grid, block [3]uint32, pair_ pair, out cudamem.Slice[pair]) error {
+func (m *vecModule) fill(stream *cuda.Stream, grid, block [3]uint32, pair_ pair, out cuda.Slice[pair]) error {
 	if m == nil {
 		return fmt.Errorf("fill: nil module")
 	}
@@ -386,7 +385,7 @@ func (m *vecModule) fill(stream *cuda.Stream, grid, block [3]uint32, pair_ pair,
 // cudabind: len(in) >= n
 // cudabind: len(out) >= 1
 // cudabind: sharedBytes >= block.x * 4
-func (m *vecModule) sum(stream *cuda.Stream, grid, block [3]uint32, sharedBytes uint32, in cudamem.Slice[int32], n int32, out cudamem.Slice[int32]) error {
+func (m *vecModule) sum(stream *cuda.Stream, grid, block [3]uint32, sharedBytes uint32, in cuda.Slice[int32], n int32, out cuda.Slice[int32]) error {
 	if m == nil {
 		return fmt.Errorf("sum: nil module")
 	}
@@ -438,7 +437,7 @@ func (m *vecModule) sum(stream *cuda.Stream, grid, block [3]uint32, sharedBytes 
 // bounded_copy supplies the concrete output-count precondition fixture.
 // cudabind: len(out) >= n
 // cudabind: grid.x * block.x >= n
-func (m *vecModule) boundedCopy(stream *cuda.Stream, grid, block [3]uint32, out cudamem.Slice[float32], n int32) error {
+func (m *vecModule) boundedCopy(stream *cuda.Stream, grid, block [3]uint32, out cuda.Slice[float32], n int32) error {
 	if m == nil {
 		return fmt.Errorf("bounded_copy: nil module")
 	}
@@ -483,7 +482,7 @@ func (m *vecModule) boundedCopy(stream *cuda.Stream, grid, block [3]uint32, out 
 //	__global__ void decode_packing(Packing value, Packing * out)
 //
 // decode_packing supplies a stale field offset and by-value ABI control.
-func (m *vecModule) decodePacking(stream *cuda.Stream, grid, block [3]uint32, value packing, out cudamem.Slice[packing]) error {
+func (m *vecModule) decodePacking(stream *cuda.Stream, grid, block [3]uint32, value packing, out cuda.Slice[packing]) error {
 	if m == nil {
 		return fmt.Errorf("decode_packing: nil module")
 	}
@@ -507,7 +506,7 @@ func (m *vecModule) decodePacking(stream *cuda.Stream, grid, block [3]uint32, va
 //	__global__ void decode_nested(Nested value, Nested * out)
 //
 // decode_nested exercises same-size vector alignment and by-value decoding.
-func (m *vecModule) decodeNested(stream *cuda.Stream, grid, block [3]uint32, value nested, out cudamem.Slice[nested]) error {
+func (m *vecModule) decodeNested(stream *cuda.Stream, grid, block [3]uint32, value nested, out cuda.Slice[nested]) error {
 	if m == nil {
 		return fmt.Errorf("decode_nested: nil module")
 	}

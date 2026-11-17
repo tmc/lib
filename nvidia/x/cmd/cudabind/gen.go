@@ -27,12 +27,11 @@ const imps = `import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 `
 
@@ -108,7 +107,7 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 
 	g.p("// %s compiles %s for dev with the options cudabind was run with, then opts.", compileName, cfg.file)
 	g.p("// It appends extra to the source.")
-	g.p("func %s(dev *cuda.Device, extra string, opts ...nvrtcx.Option) (*nvrtcx.CompiledModule, error) {", compileName)
+	g.p("func %s(dev *cuda.Device, extra string, opts ...nvrtc.Option) (*nvrtc.CompiledModule, error) {", compileName)
 	g.p("h := sha256.New()")
 	g.p("for _, name := range [...]string{%s} {", quoteList(m.files))
 	g.p("b, err := %sFiles.ReadFile(name)", t)
@@ -125,19 +124,19 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("for _, k := range %sKernels {", t)
 	g.p("if k.cxx { exprs = append(exprs, k.name) }")
 	g.p("}")
-	g.p("o := []nvrtcx.Option{")
-	g.p("nvrtcx.WithName(%q),", cfg.file)
-	g.p("nvrtcx.WithHeadersFS(%sFiles),", t)
-	g.p("nvrtcx.WithNameExpressions(exprs...),")
-	g.p("nvrtcx.WithDeviceArch(dev),")
+	g.p("o := []nvrtc.Option{")
+	g.p("nvrtc.WithName(%q),", cfg.file)
+	g.p("nvrtc.WithHeadersFS(%sFiles),", t)
+	g.p("nvrtc.WithNameExpressions(exprs...),")
+	g.p("nvrtc.WithDeviceArch(dev),")
 	if len(cfg.defines) > 0 {
-		g.p("nvrtcx.WithDefines(%s),", quoteList(cfg.defines))
+		g.p("nvrtc.WithDefines(%s),", quoteList(cfg.defines))
 	}
 	if cfg.std != "" {
-		g.p("nvrtcx.WithStandard(%q),", cfg.std)
+		g.p("nvrtc.WithStandard(%q),", cfg.std)
 	}
 	if cfg.defaultDevice {
-		g.p("nvrtcx.WithDefaultDevice(),")
+		g.p("nvrtc.WithDefaultDevice(),")
 	}
 	g.p("}")
 	for i, dir := range cfg.includes {
@@ -146,9 +145,9 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 		}
 		g.p("dir%d, err := fs.Sub(%sFiles, %q)", i, t, dir)
 		g.p("if err != nil { return nil, err }")
-		g.p("o = append(o, nvrtcx.WithHeadersFS(dir%d))", i)
+		g.p("o = append(o, nvrtc.WithHeadersFS(dir%d))", i)
 	}
-	g.p("return nvrtcx.Compile(string(src)+extra, append(o, opts...)...)")
+	g.p("return nvrtc.Compile(string(src)+extra, append(o, opts...)...)")
 	g.p("}")
 	g.p("")
 
@@ -156,13 +155,13 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("// cudabind was run with.")
 	g.p("// Failed cleanup is retained by an error implementing io.Closer, reachable")
 	g.p("// with errors.As. Retry Close on that error before closing dev.")
-	g.p("func %s(dev *cuda.Device, opts ...nvrtcx.Option) (*%s, error) {", loadName, t)
+	g.p("func %s(dev *cuda.Device, opts ...nvrtc.Option) (*%s, error) {", loadName, t)
 	g.p("cm, err := %s(dev, \"\", opts...)", compileName)
 	g.p("if err != nil { return nil, fmt.Errorf(\"%s: %%w\", err) }", cfg.file)
 	g.p("return %s(dev, cm)", newName)
 	g.p("}")
 	g.p("")
-	g.p("func %s(dev *cuda.Device, cm *nvrtcx.CompiledModule) (*%s, error) {", newName, t)
+	g.p("func %s(dev *cuda.Device, cm *nvrtc.CompiledModule) (*%s, error) {", newName, t)
 	g.p("raw, err := cm.Load(dev)")
 	g.p("if err != nil { return nil, fmt.Errorf(\"%s: %%w\", err) }", cfg.file)
 	g.p("mod, err := cuda.OwnModule(dev, raw)")
@@ -214,7 +213,7 @@ func generate(cfg *config, m *module) (src, test []byte, err error) {
 	g.p("func (m *%s) launch(k int, stream *cuda.Stream, grid, block [3]uint32, sharedBytes uint32, args ...unsafe.Pointer) error {", t)
 	g.p("if m == nil || m.kernels[k] == nil || stream == nil { return fmt.Errorf(\"closed module or nil stream\") }")
 	g.p("err := stream.WithHandle(func(h driver.Stream) error {")
-	g.p("return m.kernels[k].Launch(grid, block, sharedBytes, h, args)")
+	g.p("return m.kernels[k].LaunchRaw(grid, block, sharedBytes, h, args)")
 	g.p("})")
 	g.p("if err != nil { return fmt.Errorf(\"%%s: %%w\", %sKernels[k].name, err) }", t)
 	g.p("return nil")
@@ -387,12 +386,12 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 
 	var g gen
 	g.header(cfg)
-	g.p("var %sWitnessCompilationObserver func(*testing.T, *cuda.Device, driver.Function, string, []string, *nvrtcx.CompiledModule, nvrtcx.OutputKind)", cfg.typeName)
-	g.p("var %sWitnessModuleLoader func(*testing.T, *cuda.Device, *nvrtcx.CompiledModule) (*%s, nvrtcx.OutputKind, error)", cfg.typeName, cfg.typeName)
-	g.p("func %sLoadWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtcx.CompiledModule) (*%s, nvrtcx.OutputKind, error) {", cfg.typeName, cfg.typeName)
+	g.p("var %sWitnessCompilationObserver func(*testing.T, *cuda.Device, driver.Function, string, []string, *nvrtc.CompiledModule, nvrtc.OutputKind)", cfg.typeName)
+	g.p("var %sWitnessModuleLoader func(*testing.T, *cuda.Device, *nvrtc.CompiledModule) (*%s, nvrtc.OutputKind, error)", cfg.typeName, cfg.typeName)
+	g.p("func %sLoadWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtc.CompiledModule) (*%s, nvrtc.OutputKind, error) {", cfg.typeName, cfg.typeName)
 	g.p("t.Helper(); if loader := %sWitnessModuleLoader; loader != nil { return loader(t, dev, cm) }", cfg.typeName)
-	g.p("if %sWitnessCompilationObserver != nil { return nil, nvrtcx.OutputAuto, fmt.Errorf(\"witness observer requires explicit module loader\") }", cfg.typeName)
-	g.p("m, err := %s(dev, cm); return m, nvrtcx.OutputAuto, err", newName)
+	g.p("if %sWitnessCompilationObserver != nil { return nil, nvrtc.OutputAuto, fmt.Errorf(\"witness observer requires explicit module loader\") }", cfg.typeName)
+	g.p("m, err := %s(dev, cm); return m, nvrtc.OutputAuto, err", newName)
 	g.p("}")
 	if len(checks) == 0 {
 		if err := g.parameterWitness(cfg, m, compileName, newName); err != nil {
@@ -430,7 +429,7 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 				}
 			}
 		}
-		g.p("abiAlignment%d, err := cudakernel.NewSchema(cudakernel.Param{Name:%q,Type:%q,ByteWidth:%d,Alignment:%d}); if err != nil { return nil, err }", i, c.name, typeName, width, align)
+		g.p("abiAlignment%d, err := kernel.NewSchema(kernel.Param{Name:%q,Type:%q,ByteWidth:%d,Alignment:%d}); if err != nil { return nil, err }", i, c.name, typeName, width, align)
 	}
 	g.p("want := []%sLayoutValue{", cfg.typeName)
 	for _, c := range checks {
@@ -463,16 +462,16 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	g.p("}")
 	g.p("` }")
 	g.p("func %sSentinelPointer(t *testing.T,dev *cuda.Device) driver.DevicePtr {", cfg.typeName)
-	g.p("t.Helper();if _,err:=cudalock.Inherited(os.Getenv);err!=nil{t.Fatal(err)}")
-	g.p("buffer,err:=cudamem.Alloc[byte](dev,1);t.Cleanup(func(){if err:=buffer.Free();err!=nil{t.Error(err)}});if err!=nil{t.Fatal(err)};return buffer.Ptr()")
+	g.p("t.Helper();if _,err:=lock.Inherited(os.Getenv);err!=nil{t.Fatal(err)}")
+	g.p("buffer,err:=cuda.Alloc[byte](dev,1);t.Cleanup(func(){if err:=buffer.Close();err!=nil{t.Error(err)}});if err!=nil{t.Fatal(err)};return buffer.Ptr()")
 	g.p("}")
 	g.p("func %sReadLayout(t *testing.T, dev *cuda.Device, m *%s) []int64 {", cfg.typeName, cfg.typeName)
-	g.p("t.Helper(); if _,err:=cudalock.Inherited(os.Getenv); err!=nil {t.Fatal(err)}")
+	g.p("t.Helper(); if _,err:=lock.Inherited(os.Getenv); err!=nil {t.Fatal(err)}")
 	g.p("want,err:=%sLayoutExpected();if err!=nil{t.Fatal(err)}", cfg.typeName)
 	g.p("kernel,err:=m.mod.Function(\"cudabind_layout\");if err!=nil{t.Fatal(err)}")
-	g.p("out,err:=cudamem.Alloc[int64](dev,len(want));defer func(){if err:=out.Free();err!=nil{t.Error(err)}}();if err!=nil{t.Fatal(err)}")
+	g.p("out,err:=cuda.Alloc[int64](dev,len(want));defer func(){if err:=out.Close();err!=nil{t.Error(err)}}();if err!=nil{t.Fatal(err)}")
 	g.p("pointer:=out.Ptr();stream:=dev.DefaultStream()")
-	g.p("err=stream.WithHandle(func(h driver.Stream)error{return kernel.Launch([3]uint32{1,1,1},[3]uint32{1,1,1},0,h,[]unsafe.Pointer{unsafe.Pointer(&pointer)})});if err!=nil{t.Fatal(err)}")
+	g.p("err=stream.WithHandle(func(h driver.Stream)error{return kernel.LaunchRaw([3]uint32{1,1,1},[3]uint32{1,1,1},0,h,[]unsafe.Pointer{unsafe.Pointer(&pointer)})});if err!=nil{t.Fatal(err)}")
 	g.p("if err:=stream.Synchronize(t.Context());err!=nil{t.Fatal(err)}")
 	g.p("got:=make([]int64,len(want));if err:=out.CopyToHost(got);err!=nil{t.Fatal(err)}")
 	g.p("%sLogLayout(t,\"generated-layout-prerequisite\",got,want);return got", cfg.typeName)
@@ -492,13 +491,13 @@ func generateTest(cfg *config, m *module, compileName, newName string) ([]byte, 
 	g.p("k, err := m.mod.Function(\"cudabind_layout\")")
 	g.p("if err != nil { t.Fatal(err) }")
 	g.p("if observer := %sWitnessCompilationObserver; observer != nil { observer(t, dev, k.Raw(), %sLayoutSource(), nil, cm, output) }", cfg.typeName, cfg.typeName)
-	g.p("out, err := cudamem.Alloc[int64](dev, len(want))")
-	g.p("defer func() { if err := out.Free(); err != nil { t.Error(err) } }()")
+	g.p("out, err := cuda.Alloc[int64](dev, len(want))")
+	g.p("defer func() { if err := out.Close(); err != nil { t.Error(err) } }()")
 	g.p("if err != nil { t.Fatal(err) }")
 	g.p("p := out.Ptr()")
 	g.p("stream := dev.DefaultStream()")
 	g.p("err = stream.WithHandle(func(h driver.Stream) error {")
-	g.p("return k.Launch([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&p)})")
+	g.p("return k.LaunchRaw([3]uint32{1, 1, 1}, [3]uint32{1, 1, 1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&p)})")
 	g.p("})")
 	g.p("if err != nil { t.Fatal(err) }")
 	g.p("if err := stream.Synchronize(t.Context()); err != nil { t.Fatal(err) }")
@@ -524,7 +523,7 @@ func (g *gen) header(cfg *config) {
 
 func (g *gen) nativeGuard() {
 	g.p("if os.Getenv(\"CUDABIND_NATIVE\") != \"1\" { t.Skip(\"set CUDABIND_NATIVE=1 under gpu-lock for ABI witness execution\") }")
-	g.p("if _,err := cudalock.Inherited(os.Getenv); err != nil { t.Fatal(err) }")
+	g.p("if _,err := lock.Inherited(os.Getenv); err != nil { t.Fatal(err) }")
 }
 
 // format removes the unused imports from src and formats it.

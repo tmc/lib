@@ -20,13 +20,13 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
 	"github.com/tmc/lib/nvidia/internal/cudaview"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaptx"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
-	"github.com/tmc/lib/nvidia/x/tileir"
-	"github.com/tmc/lib/nvidia/x/tileiras"
+	"github.com/tmc/lib/nvidia/x/cmd/cudaprof/internal/cudaviewcmd"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const viewUsage = "usage: cudaprof view [-http addr] [-html file] [-no-browser] [-diff candidate.pprof] [kernel] [capture.pprof]"
@@ -68,6 +68,10 @@ func runViewCommand(rawArgs []string) error {
 		}
 		posArgs = append(posArgs, fs.Arg(0))
 		args = fs.Args()[1:]
+	}
+
+	if *diffPath == "" && isArtifactViewArgs(posArgs) {
+		return cudaviewcmd.RunArtifacts(posArgs, *httpAddr, *htmlOut, os.Stdout)
 	}
 
 	var kernel, capturePath string
@@ -157,7 +161,7 @@ func runViewCommand(rawArgs []string) error {
 	return server.Serve(listener)
 }
 
-func buildSinglePipelineViewData(cap *cudacapture.Capture, capName, activeKernel string) (*cudaview.PipelineViewData, error) {
+func buildSinglePipelineViewData(cap *cudaprof.Capture, capName, activeKernel string) (*cudaview.PipelineViewData, error) {
 	data := &cudaview.PipelineViewData{
 		Title:        "5-Tier GPU Compilation Pipeline: Go -> CUDA C++ -> Tile IR -> PTX -> SASS",
 		CaptureFile:  capName,
@@ -242,10 +246,10 @@ func buildSinglePipelineViewData(cap *cudacapture.Capture, capName, activeKernel
 	data.Recompile = recompileSources(cap, data.Architecture, nvrtcOptions)
 
 	// Remarks & CFG if present
-	var remarksList []tileiras.Remark
+	var remarksList []tileir.Remark
 	if rmkBytes, ok := cap.Files["tileiras-remarks.yaml"]; ok {
 		data.Remarks = string(rmkBytes)
-		if rList, err := tileiras.ParseRemarksYAML(rmkBytes); err == nil {
+		if rList, err := tileir.ParseRemarksYAML(rmkBytes); err == nil {
 			remarksList = rList
 			data.RemarksCount = len(remarksList)
 		}
@@ -291,7 +295,7 @@ func buildSinglePipelineViewData(cap *cudacapture.Capture, capName, activeKernel
 	}
 
 	// 5. Extract live register pressure if available
-	var pressureMap map[string]map[uint64]cudasass.RegisterPressure
+	var pressureMap map[string]map[uint64]isasass.RegisterPressure
 	if disasmWithPressure, err := capturefiles.Pressure(cap); err == nil && disasmWithPressure != nil {
 		pressureMap = extractPressureMap(disasmWithPressure)
 	}
@@ -365,7 +369,7 @@ type pcStallInfo struct {
 // with the map because the tiers this view renders beside it -- CUDA C++, Tile
 // IR, PTX -- are the ones it invalidates, and an unannotated view of them is
 // indistinguishable from a compilation that carried no line information.
-func extractSASSStallMap(cap *cudacapture.Capture, knownKernels []string) (*sassStallMap, *cudacapture.SourceFusionError) {
+func extractSASSStallMap(cap *cudaprof.Capture, knownKernels []string) (*sassStallMap, *cudaprof.SourceFusionError) {
 	if cap == nil {
 		return nil, nil
 	}
@@ -390,11 +394,11 @@ func extractSASSStallMap(cap *cudacapture.Capture, knownKernels []string) (*sass
 		}
 	}
 
-	var disasm *cudasass.Disassembly
+	var disasm *isasass.Disassembly
 	if sassBytes, ok := cap.Files[cap.Code.SASS]; ok && len(sassBytes) > 0 {
-		disasm, _ = cudasass.Parse(bytes.NewReader(sassBytes))
+		disasm, _ = isasass.Parse(bytes.NewReader(sassBytes))
 	} else if sassBytes, ok := cap.Files["kernels.sass"]; ok && len(sassBytes) > 0 {
-		disasm, _ = cudasass.Parse(bytes.NewReader(sassBytes))
+		disasm, _ = isasass.Parse(bytes.NewReader(sassBytes))
 	}
 
 	m := &sassStallMap{
@@ -533,16 +537,16 @@ func extractTileIROpcode(line string) string {
 	return ""
 }
 
-func extractPressureMap(disasm *cudasass.Disassembly) map[string]map[uint64]cudasass.RegisterPressure {
+func extractPressureMap(disasm *isasass.Disassembly) map[string]map[uint64]isasass.RegisterPressure {
 	if disasm == nil {
 		return nil
 	}
-	res := make(map[string]map[uint64]cudasass.RegisterPressure)
+	res := make(map[string]map[uint64]isasass.RegisterPressure)
 	for _, fn := range disasm.Functions {
-		res[fn.Name] = make(map[uint64]cudasass.RegisterPressure)
+		res[fn.Name] = make(map[uint64]isasass.RegisterPressure)
 		for _, inst := range fn.Instructions {
 			if inst.LiveGPR > 0 || inst.LivePred > 0 || inst.LiveUGPR > 0 || inst.LiveUPred > 0 {
-				res[fn.Name][inst.Address] = cudasass.RegisterPressure{
+				res[fn.Name][inst.Address] = isasass.RegisterPressure{
 					GPR:   inst.LiveGPR,
 					Pred:  inst.LivePred,
 					UGPR:  inst.LiveUGPR,
@@ -554,7 +558,7 @@ func extractPressureMap(disasm *cudasass.Disassembly) map[string]map[uint64]cuda
 	return res
 }
 
-func buildTier(name, fileName, lang, content string, stallMap *sassStallMap, activeKernel string, remarks []tileiras.Remark, knownKernels []string, pressureMap map[string]map[uint64]cudasass.RegisterPressure) cudaview.PipelineTier {
+func buildTier(name, fileName, lang, content string, stallMap *sassStallMap, activeKernel string, remarks []tileir.Remark, knownKernels []string, pressureMap map[string]map[uint64]isasass.RegisterPressure) cudaview.PipelineTier {
 	if content == "" {
 		// A tier the capture does not carry is listed as absent, not as
 		// one empty line of a file that does not exist.
@@ -764,7 +768,7 @@ func buildTier(name, fileName, lang, content string, stallMap *sassStallMap, act
 			if len(fields) > 0 {
 				rawOp := strings.TrimSuffix(fields[0], ";")
 				line.Opcode = rawOp
-				if doc := cudaptx.LookupDoc(rawOp); doc != nil {
+				if doc := ptx.LookupDoc(rawOp); doc != nil {
 					line.HoverDoc = doc.Summary
 				}
 				if strings.HasPrefix(rawOp, "cp.async.bulk") {
@@ -830,7 +834,7 @@ func buildTier(name, fileName, lang, content string, stallMap *sassStallMap, act
 
 						// Register pressure
 						if pressureMap != nil {
-							var pres *cudasass.RegisterPressure
+							var pres *isasass.RegisterPressure
 							if pKernel, ok := pressureMap[currentKernel]; ok {
 								if p, ok := pKernel[pc]; ok {
 									pres = &p
@@ -1073,4 +1077,18 @@ func openBrowser(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
+}
+
+func isArtifactViewArgs(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args {
+		switch strings.ToLower(filepath.Ext(a)) {
+		case ".go", ".cu", ".cuh", ".ptx", ".sass", ".tileir", ".mlir":
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -3,14 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"testing"
 )
 
 func TestExportTelemetryQualification(t *testing.T) {
 	sample := newGPUEdgeSample(10, 12, 15, 20, []gpuReading{{UUID: "GPU-x"}})
 	receipt := &capturePhaseReceipt{Edges: []capturePhaseEdge{{Sequence: 7, Timestamp: 10, Edge: "start", GPU: sample}}}
-	cap := &cudacapture.Capture{Files: map[string][]byte{}}
+	cap := &cudaprof.Capture{Files: map[string][]byte{}}
 	encode := func(unified bool) {
 		capability, _ := json.Marshal(phaseCapability{ClocksUnified: unified})
 		data, _ := json.Marshal(struct {

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // allowUnknownCoverageFlag lets a caller render a ranking whose denominator the
@@ -211,7 +211,7 @@ func (c coverage) String() string {
 // because a sample says where execution was and never for how long, so a
 // sample-only profile leaves the fraction undetermined rather than assuming it
 // is 1.
-func captureCoverage(cap *cudacapture.Capture) coverage {
+func captureCoverage(cap *cudaprof.Capture) coverage {
 	var c coverage
 	if cap == nil || cap.Profile == nil {
 		c.Reason = "the capture carries no profile"
@@ -244,7 +244,7 @@ func captureCoverage(cap *cudacapture.Capture) coverage {
 	// while holding the file that does is how a reader gets told to re-run
 	// work already on disk.
 	if journals, err := timeline.Journals(cap); err == nil {
-		if records, err := timeline.Decode(journals, timeline.MaxRecords, cudacapture.MaxCaptureInputBytes); err == nil {
+		if records, err := timeline.Decode(journals, timeline.MaxRecords, cudaprof.MaxCaptureInputBytes); err == nil {
 			c.Records = recordSpanOf(records)
 		}
 	}
@@ -322,7 +322,7 @@ func stripCoverageFlag(args []string) ([]string, bool) {
 // denominator is unknown is not a ranking; the errata entry saying so has
 // existed for longer than the misranking it failed to prevent, which is the
 // argument for enforcing it here rather than recording it in a document.
-func preflightCoverage(w io.Writer, cap *cudacapture.Capture, args []string, allow bool) error {
+func preflightCoverage(w io.Writer, cap *cudaprof.Capture, args []string, allow bool) error {
 	c := captureCoverage(cap)
 	fmt.Fprintf(w, "cudaprof: %s\n", c)
 	if c.Determined() {
@@ -455,7 +455,7 @@ func sampleTypeMenu(p *profile.Profile) string {
 // describe: the header says what fraction of the span the device was busy for,
 // and the rows below rank bytes moved or launches counted. Naming the mismatch
 // costs a line and removes the only reading of the pair that is wrong.
-func preflightSampleIndex(w io.Writer, cap *cudacapture.Capture, args []string) error {
+func preflightSampleIndex(w io.Writer, cap *cudaprof.Capture, args []string) error {
 	value, ok := sampleIndexRequested(args)
 	if !ok || value == "" {
 		return nil

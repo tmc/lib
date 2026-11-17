@@ -2,25 +2,25 @@
 // it, and must produce no diagnostics.
 package cargalignclean
 
-import "github.com/tmc/lib/nvidia/x/cudakernel"
+import "github.com/tmc/lib/nvidia/x/cuda/kernel"
 
-var schema = cudakernel.Schema{
-	Params: []cudakernel.Param{
+var schema = kernel.Schema{
+	Params: []kernel.Param{
 		{Name: "n", Type: "u32", Offset: 0},
 		{Name: "p", Type: "ptr", IsPointer: true, Offset: 8},
 	},
 	TotalParamBytes: 16,
 }
 
-var built, _ = cudakernel.NewSchema(
-	cudakernel.Param{Name: "a", Type: "u32"},
-	cudakernel.Param{Name: "b", Type: "u64"},
-	cudakernel.Param{Name: "out", Type: "ptr", IsPointer: true},
+var built, _ = kernel.NewSchema(
+	kernel.Param{Name: "a", Type: "u32"},
+	kernel.Param{Name: "b", Type: "u64"},
+	kernel.Param{Name: "out", Type: "ptr", IsPointer: true},
 )
 
 // The first raw parameter can omit zero; later parameters need their offsets.
-var pointers = cudakernel.Schema{
-	Params: []cudakernel.Param{
+var pointers = kernel.Schema{
+	Params: []kernel.Param{
 		{Name: "first", Type: "ptr", IsPointer: true},
 		{Name: "second", Type: "ptr", IsPointer: true, Offset: 8},
 		{Name: "third", Type: "ptr", IsPointer: true, Offset: 16},
@@ -28,7 +28,7 @@ var pointers = cudakernel.Schema{
 	TotalParamBytes: 24,
 }
 
-var builtPointers, _ = cudakernel.NewSchema([]cudakernel.Param{
+var builtPointers, _ = kernel.NewSchema([]kernel.Param{
 	{Name: "first", Type: "ptr", IsPointer: true},
 	{Name: "second", Type: "ptr", IsPointer: true},
 	{Name: "third", Type: "ptr", IsPointer: true},
@@ -58,10 +58,10 @@ type Args struct {
 
 // runtimeBuilt assembles parameters from values the analyzer cannot see. It
 // is outside the check, not clean, and says so only under -unsupported.
-func runtimeBuilt(names []string) (cudakernel.Schema, error) {
-	params := make([]cudakernel.Param, 0, len(names))
+func runtimeBuilt(names []string) (kernel.Schema, error) {
+	params := make([]kernel.Param, 0, len(names))
 	for _, n := range names {
-		params = append(params, cudakernel.Param{Name: n, Type: "u32"})
+		params = append(params, kernel.Param{Name: n, Type: "u32"})
 	}
-	return cudakernel.NewSchema(params...)
+	return kernel.NewSchema(params...)
 }

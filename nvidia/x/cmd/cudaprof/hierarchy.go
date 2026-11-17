@@ -11,23 +11,22 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/internal/cudaview"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/cudashared"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 // SharedPlanInput is a cudashared plan as a kernel report input records
 // it: the limits and the requests, which the planner places again so that
 // the offsets are its own.
 type SharedPlanInput struct {
-	Limits   cudashared.Limits    `json:"limits"`
-	Requests []cudashared.Request `json:"requests"`
+	Limits   layout.Limits    `json:"limits"`
+	Requests []layout.Request `json:"requests"`
 }
 
-func (p *SharedPlanInput) plan() (*cudashared.Plan, error) {
-	plan, err := cudashared.NewPlan(p.Limits)
+func (p *SharedPlanInput) plan() (*layout.Plan, error) {
+	plan, err := layout.NewPlan(p.Limits)
 	if err != nil {
 		return nil, fmt.Errorf("shared plan: %w", err)
 	}
@@ -41,14 +40,14 @@ func (p *SharedPlanInput) plan() (*cudashared.Plan, error) {
 
 // buildKernelHierarchy builds the memory-hierarchy record of a kernel
 // report input. Relative paths in the input are relative to dir.
-func buildKernelHierarchy(in KernelReportInput, dir string) (*cudaoccupancy.Hierarchy, error) {
+func buildKernelHierarchy(in KernelReportInput, dir string) (*isasass.Hierarchy, error) {
 	path := func(p string) string {
 		if filepath.IsAbs(p) {
 			return p
 		}
 		return filepath.Join(dir, p)
 	}
-	h := cudaoccupancy.HierarchyInput{
+	h := isasass.HierarchyInput{
 		Name:       in.KernelName,
 		Arch:       in.Arch,
 		TMEM:       in.TMEMAllocations,
@@ -77,7 +76,7 @@ func buildKernelHierarchy(in KernelReportInput, dir string) (*cudaoccupancy.Hier
 		h.SASS = fn
 	}
 	if cfg := in.OccupancyConfig; cfg != nil && cfg.BlockSize > 0 {
-		h.Launch = &cudaoccupancy.Launch{Threads: cfg.BlockSize, DynamicShared: cfg.DynamicSharedBytes, Source: "occupancy_config"}
+		h.Launch = &isasass.Launch{Threads: cfg.BlockSize, DynamicShared: cfg.DynamicSharedBytes, Source: "occupancy_config"}
 	}
 	if in.SharedPlan != nil {
 		plan, err := in.SharedPlan.plan()
@@ -89,21 +88,21 @@ func buildKernelHierarchy(in KernelReportInput, dir string) (*cudaoccupancy.Hier
 	if len(in.Counters) > 0 || len(in.RangeResults) > 0 {
 		h.Counters = mergeCounters(in.Counters, in.RangeResults)
 	}
-	if c := in.Ceiling; c != nil && c.MemoryBasis() == cudaroofline.HostMeasuredCeiling && c.PeakMemoryGBps > 0 {
-		h.MemoryCeiling = &cudaoccupancy.MemoryCeiling{GBps: c.PeakMemoryGBps, Source: "host-measured bandwidth record of the " + c.Architecture + " ceiling"}
+	if c := in.Ceiling; c != nil && c.MemoryBasis() == diag.HostMeasuredCeiling && c.PeakMemoryGBps > 0 {
+		h.MemoryCeiling = &isasass.MemoryCeiling{GBps: c.PeakMemoryGBps, Source: "host-measured bandwidth record of the " + c.Architecture + " ceiling"}
 	}
-	return cudaoccupancy.BuildHierarchy(h)
+	return isasass.BuildHierarchy(h)
 }
 
 // kernelResource returns the resources of kernel in a CUBIN, which may be
 // stored as hex.
-func kernelResource(cubin []byte, kernel string) (*cudaoccupancy.KernelResource, error) {
+func kernelResource(cubin []byte, kernel string) (*isasass.KernelResource, error) {
 	if !bytes.HasPrefix(cubin, []byte("\x7fELF")) {
 		if b, err := hex.DecodeString(strings.TrimSpace(string(cubin))); err == nil {
 			cubin = b
 		}
 	}
-	ks, err := cudaoccupancy.InspectCubin(cubin)
+	ks, err := isasass.InspectCubin(cubin)
 	if err != nil {
 		return nil, fmt.Errorf("inspect cubin: %w", err)
 	}
@@ -115,8 +114,8 @@ func kernelResource(cubin []byte, kernel string) (*cudaoccupancy.KernelResource,
 	return nil, fmt.Errorf("cubin has no kernel %q", kernel)
 }
 
-func sassFunction(sass []byte, kernel string) (*cudasass.Function, error) {
-	d, err := cudasass.Parse(bytes.NewReader(sass))
+func sassFunction(sass []byte, kernel string) (*isasass.Function, error) {
+	d, err := isasass.Parse(bytes.NewReader(sass))
 	if err != nil {
 		return nil, fmt.Errorf("parse sass: %w", err)
 	}
@@ -131,22 +130,22 @@ func sassFunction(sass []byte, kernel string) (*cudasass.Function, error) {
 // capture module from its CUBIN and SASS. A capture holds no per-kernel
 // range counters, so no record has a measured cell; a kernel the CUBIN does
 // not define gets no record, and a failure to build one is a diagnostic.
-func captureHierarchies(cap *cudacapture.Capture, arch, sass string, kernels []string) (map[string]json.RawMessage, []string) {
+func captureHierarchies(cap *cudaprof.Capture, arch, sass string, kernels []string) (map[string]json.RawMessage, []string) {
 	cubin := cap.Files[cap.Code.CUBIN]
 	if len(cubin) == 0 && sass == "" {
 		return nil, nil
 	}
-	var disasm *cudasass.Disassembly
+	var disasm *isasass.Disassembly
 	if sass != "" {
-		disasm, _ = cudasass.Parse(strings.NewReader(sass))
+		disasm, _ = isasass.Parse(strings.NewReader(sass))
 	}
-	var resources map[string]*cudaoccupancy.KernelResource
+	var resources map[string]*isasass.KernelResource
 	if len(cubin) > 0 {
-		ks, err := cudaoccupancy.InspectCubin(cubin)
+		ks, err := isasass.InspectCubin(cubin)
 		if err != nil {
 			return nil, []string{"memory hierarchy: " + err.Error()}
 		}
-		resources = make(map[string]*cudaoccupancy.KernelResource, len(ks))
+		resources = make(map[string]*isasass.KernelResource, len(ks))
 		for i := range ks {
 			resources[ks[i].Name] = &ks[i]
 		}
@@ -154,14 +153,14 @@ func captureHierarchies(cap *cudacapture.Capture, arch, sass string, kernels []s
 	out := make(map[string]json.RawMessage)
 	var diags []string
 	for _, name := range kernels {
-		in := cudaoccupancy.HierarchyInput{Name: name, Arch: arch, Kernel: resources[name]}
+		in := isasass.HierarchyInput{Name: name, Arch: arch, Kernel: resources[name]}
 		if disasm != nil {
 			in.SASS = disasm.Function(name)
 		}
 		if in.Kernel == nil && in.SASS == nil {
 			continue
 		}
-		h, err := cudaoccupancy.BuildHierarchy(in)
+		h, err := isasass.BuildHierarchy(in)
 		if err != nil {
 			diags = append(diags, fmt.Sprintf("memory hierarchy of %s: %v", name, err))
 			continue

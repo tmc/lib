@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
 )
 
 // Exercise the real journal decoder and exporter, not a hand-written trace.
@@ -31,7 +31,7 @@ func TestTraceExportSQLParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := traceanalysis.New(native, traceanalysis.Options{CollectorComplete: true})
+	session, err := cudaprof.NewTraceAnalysisSession(native, cudaprof.TraceAnalysisOptions{CollectorComplete: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestTraceExportSQLParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Summary tracks must not multiply raw activity counts or durations.
-	if err := writeOverviewTrace(&output, overview.Analyze(native, "driver", nil), 100, 1<<48); err != nil {
+	if err := writeOverviewTrace(&output, cudaprof.AnalyzeOverview(native, "driver", nil), 100, 1<<48); err != nil {
 		t.Fatal(err)
 	}
 	withoutReceipt := append([]byte(nil), output.Bytes()...)
@@ -66,7 +66,7 @@ func TestTraceExportSQLParity(t *testing.T) {
 	}
 	query := func(name string) [][]string {
 		t.Helper()
-		sql, err := traceanalysis.SQL(name)
+		sql, err := cudaprof.SQL(name)
 		if err != nil {
 			t.Fatal(err)
 		}

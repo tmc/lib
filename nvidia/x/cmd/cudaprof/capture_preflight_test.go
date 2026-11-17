@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // failedCaptureArtifact writes the artifact a failed capture leaves behind:
@@ -34,7 +34,7 @@ func failedCaptureArtifact(t *testing.T) string {
 // refuse on it.
 func TestCaptureFailureIsDetectable(t *testing.T) {
 	path := failedCaptureArtifact(t)
-	cap, err := readCapturePathLimits(path, cudacapture.Limits{})
+	cap, err := readCapturePathLimits(path, cudaprof.Limits{})
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestSucceededCaptureIsNotRefused(t *testing.T) {
 	if err := writeCaptureStatus(path, result, captureArtifactBudget{}.effective()); err != nil {
 		t.Fatal(err)
 	}
-	cap, err := readCapturePathLimits(path, cudacapture.Limits{})
+	cap, err := readCapturePathLimits(path, cudaprof.Limits{})
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestSucceededCaptureIsNotRefused(t *testing.T) {
 func TestPProfPathRefusesFailedCapture(t *testing.T) {
 	path := failedCaptureArtifact(t)
 
-	cap, err := readCapturePathLimits(path, cudacapture.Limits{})
+	cap, err := readCapturePathLimits(path, cudaprof.Limits{})
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestPProfPathReadsTargetFailedCapture(t *testing.T) {
 	if err := writeCaptureStatus(path, result, captureArtifactBudget{}.effective()); err != nil {
 		t.Fatal(err)
 	}
-	cap, err := readCapturePathLimits(path, cudacapture.Limits{})
+	cap, err := readCapturePathLimits(path, cudaprof.Limits{})
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}

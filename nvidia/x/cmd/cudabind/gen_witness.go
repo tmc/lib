@@ -133,9 +133,9 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		if total == 0 {
 			continue
 		}
-		g.p("func %sParameterSchema%d() (cudakernel.Schema,error) { return cudakernel.NewSchema(", cfg.typeName, ki)
+		g.p("func %sParameterSchema%d() (kernel.Schema,error) { return kernel.NewSchema(", cfg.typeName, ki)
 		for _, p := range k.params {
-			g.p("cudakernel.Param{Name:%q,Type:%q,ByteWidth:%d,Alignment:%d,IsPointer:%v},", p.cName, p.cType, p.width, p.abiAlignment, p.slice)
+			g.p("kernel.Param{Name:%q,Type:%q,ByteWidth:%d,Alignment:%d,IsPointer:%v},", p.cName, p.cType, p.width, p.abiAlignment, p.slice)
 		}
 		g.p(") }")
 		g.p("func Test%sParameterABI%d(t *testing.T) {", upperFirst(cfg.typeName), ki)
@@ -158,7 +158,7 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		g.p("if err := %sCheckLayout(%sReadLayout(t,dev,m)); err != nil {t.Fatal(err)}", cfg.typeName, cfg.typeName)
 		g.p("kernel, err := m.mod.Function(%q); if err != nil { t.Fatal(err) }", fmt.Sprintf("cudabind_parameter_%d", ki))
 		g.p("if observer := %sWitnessCompilationObserver; observer != nil { observer(t, dev, kernel.Raw(), %sLayoutSource()+parameterSource, nil, cm, output) }", cfg.typeName, cfg.typeName)
-		g.p("out, err := cudamem.Alloc[uint64](dev, %d); defer func() { if err := out.Free(); err != nil { t.Error(err) } }(); if err != nil { t.Fatal(err) }", total)
+		g.p("out, err := cuda.Alloc[uint64](dev, %d); defer func() { if err := out.Close(); err != nil { t.Error(err) } }(); if err != nil { t.Fatal(err) }", total)
 		g.p("want := make([]uint64, %d)", total)
 		base = 0
 		for i, p := range k.params {
@@ -182,7 +182,7 @@ func (g *gen) parameterWitness(cfg *config, m *module, compileName, newName stri
 		}
 		g.p("if err := out.CopyFromHost(make([]uint64, len(want))); err != nil { t.Fatal(err) }")
 		g.p("pointer := out.Ptr(); stream := dev.DefaultStream()")
-		g.p("err = stream.WithHandle(func(h driver.Stream) error { return kernel.Launch([3]uint32{1,1,1}, [3]uint32{1,1,1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), %s}) }); if err != nil { t.Fatal(err) }", strings.Join(args, ", "))
+		g.p("err = stream.WithHandle(func(h driver.Stream) error { return kernel.LaunchRaw([3]uint32{1,1,1}, [3]uint32{1,1,1}, 0, h, []unsafe.Pointer{unsafe.Pointer(&pointer), %s}) }); if err != nil { t.Fatal(err) }", strings.Join(args, ", "))
 		g.p("if err := stream.Synchronize(t.Context()); err != nil { t.Fatal(err) }")
 		g.p("got := make([]uint64, len(want)); if err := out.CopyToHost(got); err != nil { t.Fatal(err) }")
 		g.p("receipt, err := json.Marshal(struct { Kind, Kernel string; Observed, Expected []uint64 }{%q, %q, got, want}); if err != nil { t.Fatal(err) }; t.Logf(\"native-readback %%s\", receipt)", "parameter-abi", k.name)

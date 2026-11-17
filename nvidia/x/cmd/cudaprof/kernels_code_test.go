@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // section is a named section of a test module image and its size.
@@ -76,7 +76,7 @@ func (j *caseJournal) moduleNode(name string, module, graph, corr uint32, id uin
 // In the first replay gemv starts 10 us before attention ends, k0 starts
 // 10 us after gemv ends and the last gemv starts as k0 ends; in the second
 // the figures are 30 early, 20 late and 5 early.
-func codeCapture(nodeIDs bool) *cudacapture.Capture {
+func codeCapture(nodeIDs bool) *cudaprof.Capture {
 	j := newCaseJournal()
 	id := func(n uint64) uint64 {
 		if !nodeIDs {
@@ -102,7 +102,7 @@ func codeCapture(nodeIDs bool) *cudacapture.Capture {
 	cap.Files["m7.cubin"] = cubinSections(121,
 		section{".text.attention", 4096}, section{".nv.constant0.attention", 192}, section{".nv.constant2.attention", 64},
 		section{".text.gemv", 1024}, section{".text.k0", 512}, section{".nv.info", 24})
-	cap.Modules = []cudacapture.Module{{ID: "m7", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "m7.cubin"}}}
+	cap.Modules = []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "m7.cubin"}}}
 	return cap
 }
 
@@ -129,15 +129,15 @@ func TestCaseCodeBytes(t *testing.T) {
 	u := func(n uint64) *uint64 { return &n }
 	type code struct {
 		text, constant *uint64
-		reuse          kernelstat.Reuse
+		reuse          cudaprof.Reuse
 	}
 	// Launch order: attention gemv k0 gemv, k9, attention gemv k0 gemv.
 	// k9's size is unknown, so a reuse that spans it is a lower bound.
 	want := map[string]code{
-		"attention": {u(4096), u(256), kernelstat.Reuse{Reuses: 1, MedianBytes: 1536, MaxBytes: 1536, MedianLaunches: 4, MaxLaunches: 4, LowerBound: true}},
-		"gemv":      {u(1024), u(0), kernelstat.Reuse{Reuses: 3, MedianBytes: 512, MaxBytes: 4096, MedianLaunches: 1, MaxLaunches: 2, LowerBound: true}},
-		"k0":        {u(512), u(0), kernelstat.Reuse{Reuses: 1, MedianBytes: 5120, MaxBytes: 5120, MedianLaunches: 4, MaxLaunches: 4, LowerBound: true}},
-		"k9":        {nil, nil, kernelstat.Reuse{}},
+		"attention": {u(4096), u(256), cudaprof.Reuse{Reuses: 1, MedianBytes: 1536, MaxBytes: 1536, MedianLaunches: 4, MaxLaunches: 4, LowerBound: true}},
+		"gemv":      {u(1024), u(0), cudaprof.Reuse{Reuses: 3, MedianBytes: 512, MaxBytes: 4096, MedianLaunches: 1, MaxLaunches: 2, LowerBound: true}},
+		"k0":        {u(512), u(0), cudaprof.Reuse{Reuses: 1, MedianBytes: 5120, MaxBytes: 5120, MedianLaunches: 4, MaxLaunches: 4, LowerBound: true}},
+		"k9":        {nil, nil, cudaprof.Reuse{}},
 	}
 	val := func(n *uint64) int64 {
 		if n == nil {
@@ -150,7 +150,7 @@ func TestCaseCodeBytes(t *testing.T) {
 		if val(k.Code.TextBytes) != val(w.text) || val(k.Code.ConstantBytes) != val(w.constant) {
 			t.Errorf("%s: text %d, constants %d; want %d, %d", name, val(k.Code.TextBytes), val(k.Code.ConstantBytes), val(w.text), val(w.constant))
 		}
-		var reuse kernelstat.Reuse
+		var reuse cudaprof.Reuse
 		if k.Code.Reuse != nil {
 			reuse = *k.Code.Reuse
 		}
@@ -165,7 +165,7 @@ func TestCaseCodeBytes(t *testing.T) {
 	if r.Code == nil {
 		t.Fatal("no code report")
 	}
-	if w := (kernelstat.Footprint{Kernels: 4, TextBytes: 5632, Unknown: 1}); r.Code.Window != w {
+	if w := (cudaprof.Footprint{Kernels: 4, TextBytes: 5632, Unknown: 1}); r.Code.Window != w {
 		t.Errorf("window footprint = %+v, want %+v", r.Code.Window, w)
 	}
 	// One replay runs attention, gemv and k0: gemv twice, counted once.
@@ -205,7 +205,7 @@ func TestCaseCodeBytesJoined(t *testing.T) {
 	}
 	cap := j.capture(completeStatus())
 	cap.Files["m7.cubin"] = cubinSections(121, section{".text.gemv<float>", 800}, section{".text.gemv<double>", 1200})
-	cap.Modules = []cudacapture.Module{{ID: "m7", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "m7.cubin"}}}
+	cap.Modules = []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "m7.cubin"}}}
 	path := writeCaseCapture(t, t.TempDir(), "joined.pprof", cap)
 
 	joined := kernelNamed(t, kernelsJSON(t, path), "gemv")
@@ -219,7 +219,7 @@ func TestCaseCodeBytesJoined(t *testing.T) {
 		}
 	}
 	// The window ran both, whichever way the rows are joined.
-	if w := (kernelstat.Footprint{Kernels: 2, TextBytes: 2000}); kernelsJSON(t, path).Code.Window != w {
+	if w := (cudaprof.Footprint{Kernels: 2, TextBytes: 2000}); kernelsJSON(t, path).Code.Window != w {
 		t.Errorf("window footprint with joined rows = %+v, want %+v", kernelsJSON(t, path).Code.Window, w)
 	}
 }
@@ -229,7 +229,7 @@ func TestCaseCodeBytesJoined(t *testing.T) {
 func TestCaseGraphEdges(t *testing.T) {
 	dir := t.TempDir()
 	r := kernelsJSON(t, writeCaseCapture(t, dir, "edges.pprof", codeCapture(true)))
-	want := []kernelstat.Edge{
+	want := []cudaprof.KernelStatEdge{
 		{GraphID: 5, Position: 0, From: 11, To: 12, FromKernel: "attention", ToKernel: "gemv", Replays: 2, Overlapped: 2, OverlapMedianNanos: 10 * us, OverlapMaxNanos: 30 * us},
 		{GraphID: 5, Position: 1, From: 12, To: 13, FromKernel: "gemv", ToKernel: "k0", Replays: 2, GapMedianNanos: 10 * us},
 		{GraphID: 5, Position: 2, From: 13, To: 14, FromKernel: "k0", ToKernel: "gemv", Replays: 2, Overlapped: 1, OverlapMaxNanos: 5 * us},
@@ -264,7 +264,7 @@ func TestCaseGraphEdges(t *testing.T) {
 
 // TestStepFootprint checks the figures over steps that differ.
 func TestStepFootprint(t *testing.T) {
-	got := stepFootprint("graph 5", []kernelstat.Footprint{
+	got := stepFootprint("graph 5", []cudaprof.Footprint{
 		{Kernels: 3, TextBytes: 5632}, {Kernels: 2, TextBytes: 1536}, {Kernels: 4, TextBytes: 6000, Unknown: 1},
 	})
 	want := StepFootprint{Steps: "graph 5", Count: 3, MedianKernels: 3, MedianTextBytes: 5632, MaxTextBytes: 6000, Unknown: 1}

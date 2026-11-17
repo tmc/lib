@@ -21,12 +21,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 const (
@@ -336,7 +335,7 @@ type captureOptions struct {
 	// target's own environment alone, as the collection policy below does.
 	APIActivity          bool
 	apiActivitySet       bool
-	APIFirewall          *cuptiactivity.DriverAPIFirewall
+	APIFirewall          *cuptix.DriverAPIFirewall
 	UnfilteredDriverAPIs bool
 	// APIRecords, when set, is exported as CUDAPROF_API_RECORDS: "all"
 	// keeps every API record, "referenced" (the agent's default) keeps the
@@ -561,13 +560,13 @@ const (
 // captureOutcomeTargetFailed, with capture_success false, because its records
 // stop where the target did.
 type captureResult struct {
-	ProcessGroup        string            `json:"process_group,omitempty"`
-	ProcessCleanupScope string            `json:"process_cleanup_scope,omitempty"`
-	StacksRequested     bool              `json:"stacks_requested,omitempty"`
-	Isolation           *isolation.Result `json:"gpu_isolation,omitempty"`
-	IsolationBinding    isolation.Binding `json:"isolation_binding"`
+	ProcessGroup        string               `json:"process_group,omitempty"`
+	ProcessCleanupScope string               `json:"process_cleanup_scope,omitempty"`
+	StacksRequested     bool                 `json:"stacks_requested,omitempty"`
+	Isolation           *obs_cudaprof.Result `json:"gpu_isolation,omitempty"`
+	IsolationBinding    obs_cudaprof.Binding `json:"isolation_binding"`
 	isolationRaw        []byte
-	planBudget          *cudaprof.CaptureBudget
+	planBudget          *obs_cudaprof.CaptureBudget
 	// keepScratch says the session directory outlives the command, so a
 	// written capture may name it.
 	keepScratch bool
@@ -726,11 +725,11 @@ type captureResult struct {
 	NativeKnobMismatch []string                   `json:"native_knob_mismatch,omitempty"`
 	// NVTX says whether the target's NVTX ranges reach the agent; see
 	// nvtxInjection. It is absent when no agent was injected.
-	NVTX         *nvtxInjection       `json:"nvtx_injection,omitempty"`
-	SystemInfo   *cudadiag.SystemInfo `json:"system_info,omitempty"`
-	Target       *targetEnvironment   `json:"target_environment,omitempty"`
-	CaptureError string               `json:"capture_error,omitempty"`
-	ScratchDir   string               `json:"scratch_dir,omitempty"`
+	NVTX         *nvtxInjection     `json:"nvtx_injection,omitempty"`
+	SystemInfo   *diag.SystemInfo   `json:"system_info,omitempty"`
+	Target       *targetEnvironment `json:"target_environment,omitempty"`
+	CaptureError string             `json:"capture_error,omitempty"`
+	ScratchDir   string             `json:"scratch_dir,omitempty"`
 }
 
 // HWTraceSummary records whether CUPTI Hardware Event System (HES) kernel
@@ -754,14 +753,14 @@ type HWTraceSummary struct {
 }
 
 // captureActivity represents one observed GPU kernel execution or memory copy.
-type captureActivity = cudacapture.ActivityRecord
+type captureActivity = obs_cudaprof.ActivityRecord
 
 // ActivityRecord is exported for callers inspecting captured activities.
-type ActivityRecord = cudacapture.ActivityRecord
+type ActivityRecord = obs_cudaprof.ActivityRecord
 
 // captureAPI retains driver/runtime launch context separately from GPU
 // activity totals. Its timestamps describe the host API call, not GPU work.
-type captureAPI = cudacapture.APIRecord
+type captureAPI = obs_cudaprof.APIRecord
 
 // captureArtifactBudget bounds the artifact a capture writes. It is a producer
 // policy, applied before anything is embedded, not a limit discovered at the
@@ -1612,7 +1611,7 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 		env = setCaptureEnv(env, "CUDAPROF_GO_STACKS", "0")
 		env = setCaptureEnv(env, "CUDAPROF_PYTHON_STACKS", "0")
 	}
-	env = setCaptureEnv(env, cudaprof.ExternalStacksEnv, filepath.Join(dir, cudacapture.ExternalStacksName))
+	env = setCaptureEnv(env, obs_cudaprof.ExternalStacksEnv, filepath.Join(dir, obs_cudaprof.ExternalStacksName))
 	if !hasCaptureEnv(env, "CUDAPROF_CORRELATE") {
 		env = setCaptureEnv(env, "CUDAPROF_CORRELATE", "1")
 	}
@@ -2019,9 +2018,9 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		return result, fmt.Errorf("start capture target: %w", err)
 	}
 	result.State, result.TargetPID = captureStateSpawned, cmd.Process.Pid
-	result.IsolationBinding = isolation.Binding{Session: session, Process: captureProcessIdentity(cmd.Process.Pid), Scope: "capture_process_lifetime"}
+	result.IsolationBinding = obs_cudaprof.Binding{Session: session, Process: captureProcessIdentity(cmd.Process.Pid), Scope: "capture_process_lifetime"}
 	if captureClockKnown {
-		result.IsolationBinding.Window = isolation.Window{Domain: "CLOCK_MONOTONIC", Start: int64(captureAdmission)}
+		result.IsolationBinding.Window = obs_cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: int64(captureAdmission)}
 	}
 	if clocks != nil {
 		clocks.watch(dir, cmd.Process.Pid)
@@ -2294,7 +2293,7 @@ func matchesAnyPattern(name string, patterns []string) bool {
 // work by default -- an artifact cudaprof cannot parse is not one it may
 // delete.
 func outputHoldsWork(path string) (string, bool) {
-	cap, err := readCapturePathLimits(path, cudacapture.Limits{})
+	cap, err := readCapturePathLimits(path, obs_cudaprof.Limits{})
 	if err != nil || cap == nil {
 		return "a capture cudaprof cannot read, so its record count is unknown", true
 	}

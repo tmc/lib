@@ -14,16 +14,15 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
-	"github.com/tmc/lib/nvidia/x/cuptisass"
-	"github.com/tmc/lib/nvidia/x/nsightcompute"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 const (
@@ -174,7 +173,7 @@ func CompareKernelReportWithNCU(rep *KernelProfileReport, ncuMetrics map[string]
 // ParseNCURawOracleMetrics extracts the 5 oracle metrics (and DRAM read/write
 // components) in canonical base units from an ncu --csv --page raw export.
 func ParseNCURawOracleMetrics(csvData []byte, kernelName string) (map[string]float64, error) {
-	tbl, err := nsightcompute.ReadRaw(bytes.NewReader(csvData), nsightcompute.MaxBytes)
+	tbl, err := telemetry.ReadRaw(bytes.NewReader(csvData), telemetry.MaxNCUBytes)
 	if err != nil {
 		return nil, fmt.Errorf("parse ncu raw csv: %w", err)
 	}
@@ -182,7 +181,7 @@ func ParseNCURawOracleMetrics(csvData []byte, kernelName string) (map[string]flo
 		return nil, fmt.Errorf("ncu raw csv contains 0 launches")
 	}
 
-	var target *nsightcompute.RawLaunch
+	var target *telemetry.RawLaunch
 	for i := range tbl.Launches {
 		l := &tbl.Launches[i]
 		if l.Kernel == kernelName || strings.Contains(l.Kernel, kernelName) {
@@ -512,7 +511,7 @@ const oracleWarmupLaunches = 8
 
 type oracleWorkloadRunner struct {
 	name      string
-	precision cudaroofline.Precision
+	precision diag.Precision
 	flops     float64
 	scrub     func(seed uint32) error
 	launch    func() error
@@ -540,12 +539,12 @@ func setupOracleWorkload(dev *cuda.Device, mod driver.Module, kernelName string)
 
 	// 64 MiB L2 flush buffer (4,194,304 uint4 elements = 67,108,864 bytes > 48 MiB L4 L2 and > 24 MiB GB10 L2).
 	const scrubUint4s = 4 * 1024 * 1024
-	scrubBuf, err := cudamem.Alloc[uint32](dev, scrubUint4s*4)
+	scrubBuf, err := cuda.Alloc[uint32](dev, scrubUint4s*4)
 	if err != nil {
 		return nil, err
 	}
 	scrub := func(seed uint32) error {
-		if err := cudalaunch.Kernel(fnScrub).Grid(1024, 1, 1).Block(256, 1, 1).Launch(scrubBuf, int32(scrubUint4s), seed); err != nil {
+		if err := cuda.RawKernel(fnScrub).Grid(1024, 1, 1).Block(256, 1, 1).Launch(scrubBuf, int32(scrubUint4s), seed); err != nil {
 			return err
 		}
 		return driver.CtxSynchronize()
@@ -554,156 +553,156 @@ func setupOracleWorkload(dev *cuda.Device, mod driver.Module, kernelName string)
 	switch kernelName {
 	case "ncu_oracle_uint4_triad":
 		const nUint4 = 8 * 1024 * 1024 // 128 MiB per array -> 384 MiB total DRAM traffic
-		bufA, err := cudamem.Alloc[uint32](dev, nUint4*4)
+		bufA, err := cuda.Alloc[uint32](dev, nUint4*4)
 		if err != nil {
-			_ = scrubBuf.Free()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufB, err := cudamem.Alloc[uint32](dev, nUint4*4)
+		bufB, err := cuda.Alloc[uint32](dev, nUint4*4)
 		if err != nil {
-			_ = bufA.Free()
-			_ = scrubBuf.Free()
+			_ = bufA.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufC, err := cudamem.Alloc[uint32](dev, nUint4*4)
+		bufC, err := cuda.Alloc[uint32](dev, nUint4*4)
 		if err != nil {
-			_ = bufB.Free()
-			_ = bufA.Free()
-			_ = scrubBuf.Free()
+			_ = bufB.Close()
+			_ = bufA.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		if err := dev.WithContext(func() error {
-			if err := cudalaunch.Kernel(fnScrub).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufA, int32(nUint4), uint32(11)); err != nil {
+			if err := cuda.RawKernel(fnScrub).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufA, int32(nUint4), uint32(11)); err != nil {
 				return err
 			}
-			if err := cudalaunch.Kernel(fnScrub).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufB, int32(nUint4), uint32(23)); err != nil {
+			if err := cuda.RawKernel(fnScrub).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufB, int32(nUint4), uint32(23)); err != nil {
 				return err
 			}
 			return driver.CtxSynchronize()
 		}); err != nil {
-			_ = bufC.Free()
-			_ = bufB.Free()
-			_ = bufA.Free()
-			_ = scrubBuf.Free()
+			_ = bufC.Close()
+			_ = bufB.Close()
+			_ = bufA.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		return &oracleWorkloadRunner{
 			name:      kernelName,
-			precision: cudaroofline.FP32,
+			precision: diag.FP32,
 			flops:     float64(nUint4 * 4),
 			scrub:     scrub,
 			launch: func() error {
-				return cudalaunch.Kernel(fnTarget).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufA, bufB, bufC, int32(nUint4))
+				return cuda.RawKernel(fnTarget).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufA, bufB, bufC, int32(nUint4))
 			},
 			cleanup: func() {
-				_ = bufC.Free()
-				_ = bufB.Free()
-				_ = bufA.Free()
-				_ = scrubBuf.Free()
+				_ = bufC.Close()
+				_ = bufB.Close()
+				_ = bufA.Close()
+				_ = scrubBuf.Close()
 			},
 		}, nil
 
 	case "ncu_oracle_bf16_gemm":
 		const M, N, K = 2048, 2048, 1024
-		bufA, err := cudamem.Alloc[uint16](dev, M*K)
+		bufA, err := cuda.Alloc[uint16](dev, M*K)
 		if err != nil {
-			_ = scrubBuf.Free()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufB, err := cudamem.Alloc[uint16](dev, K*N)
+		bufB, err := cuda.Alloc[uint16](dev, K*N)
 		if err != nil {
-			_ = bufA.Free()
-			_ = scrubBuf.Free()
+			_ = bufA.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufC, err := cudamem.Alloc[float32](dev, M*N)
+		bufC, err := cuda.Alloc[float32](dev, M*N)
 		if err != nil {
-			_ = bufB.Free()
-			_ = bufA.Free()
-			_ = scrubBuf.Free()
+			_ = bufB.Close()
+			_ = bufA.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		if err := dev.WithContext(func() error {
-			if err := cudalaunch.Kernel(fnInitBF16).Grid(256, 1, 1).Block(256, 1, 1).Launch(bufA, int32(M*K), float32(0.01)); err != nil {
+			if err := cuda.RawKernel(fnInitBF16).Grid(256, 1, 1).Block(256, 1, 1).Launch(bufA, int32(M*K), float32(0.01)); err != nil {
 				return err
 			}
-			if err := cudalaunch.Kernel(fnInitBF16).Grid(256, 1, 1).Block(256, 1, 1).Launch(bufB, int32(K*N), float32(0.01)); err != nil {
+			if err := cuda.RawKernel(fnInitBF16).Grid(256, 1, 1).Block(256, 1, 1).Launch(bufB, int32(K*N), float32(0.01)); err != nil {
 				return err
 			}
 			return driver.CtxSynchronize()
 		}); err != nil {
-			_ = bufC.Free()
-			_ = bufB.Free()
-			_ = bufA.Free()
-			_ = scrubBuf.Free()
+			_ = bufC.Close()
+			_ = bufB.Close()
+			_ = bufA.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		return &oracleWorkloadRunner{
 			name:      kernelName,
-			precision: cudaroofline.FP32,
+			precision: diag.FP32,
 			flops:     2.0 * float64(M) * float64(N) * float64(K),
 			scrub:     scrub,
 			launch: func() error {
-				return cudalaunch.Kernel(fnTarget).Grid(N/32, M/32, 1).Block(256, 1, 1).Launch(bufA, bufB, bufC, int32(M), int32(N), int32(K))
+				return cuda.RawKernel(fnTarget).Grid(N/32, M/32, 1).Block(256, 1, 1).Launch(bufA, bufB, bufC, int32(M), int32(N), int32(K))
 			},
 			cleanup: func() {
-				_ = bufC.Free()
-				_ = bufB.Free()
-				_ = bufA.Free()
-				_ = scrubBuf.Free()
+				_ = bufC.Close()
+				_ = bufB.Close()
+				_ = bufA.Close()
+				_ = scrubBuf.Close()
 			},
 		}, nil
 
 	case "ServeRMSNorm":
 		const rows = 16384
 		const hidden = 4096
-		bufX, err := cudamem.Alloc[float32](dev, rows*hidden)
+		bufX, err := cuda.Alloc[float32](dev, rows*hidden)
 		if err != nil {
-			_ = scrubBuf.Free()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufW, err := cudamem.Alloc[uint16](dev, hidden)
+		bufW, err := cuda.Alloc[uint16](dev, hidden)
 		if err != nil {
-			_ = bufX.Free()
-			_ = scrubBuf.Free()
+			_ = bufX.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufOut, err := cudamem.Alloc[uint16](dev, rows*hidden)
+		bufOut, err := cuda.Alloc[uint16](dev, rows*hidden)
 		if err != nil {
-			_ = bufW.Free()
-			_ = bufX.Free()
-			_ = scrubBuf.Free()
+			_ = bufW.Close()
+			_ = bufX.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		if err := dev.WithContext(func() error {
-			if err := cudalaunch.Kernel(fnInitF32).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufX, int32(rows*hidden), float32(0.01)); err != nil {
+			if err := cuda.RawKernel(fnInitF32).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufX, int32(rows*hidden), float32(0.01)); err != nil {
 				return err
 			}
-			if err := cudalaunch.Kernel(fnInitBF16).Grid(16, 1, 1).Block(256, 1, 1).Launch(bufW, int32(hidden), float32(0.02)); err != nil {
+			if err := cuda.RawKernel(fnInitBF16).Grid(16, 1, 1).Block(256, 1, 1).Launch(bufW, int32(hidden), float32(0.02)); err != nil {
 				return err
 			}
 			return driver.CtxSynchronize()
 		}); err != nil {
-			_ = bufOut.Free()
-			_ = bufW.Free()
-			_ = bufX.Free()
-			_ = scrubBuf.Free()
+			_ = bufOut.Close()
+			_ = bufW.Close()
+			_ = bufX.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		var nullRows uintptr
 		return &oracleWorkloadRunner{
 			name:      kernelName,
-			precision: cudaroofline.FP32,
+			precision: diag.FP32,
 			flops:     float64(rows) * float64(hidden) * 5.0,
 			scrub:     scrub,
 			launch: func() error {
-				return cudalaunch.Kernel(fnTarget).Grid(rows, 1, 1).Block(256, 1, 1).Launch(bufX, nullRows, bufW, bufOut, int32(hidden), float32(1e-5))
+				return cuda.RawKernel(fnTarget).Grid(rows, 1, 1).Block(256, 1, 1).Launch(bufX, nullRows, bufW, bufOut, int32(hidden), float32(1e-5))
 			},
 			cleanup: func() {
-				_ = bufOut.Free()
-				_ = bufW.Free()
-				_ = bufX.Free()
-				_ = scrubBuf.Free()
+				_ = bufOut.Close()
+				_ = bufW.Close()
+				_ = bufX.Close()
+				_ = scrubBuf.Close()
 			},
 		}, nil
 
@@ -726,49 +725,49 @@ func setupOracleWorkload(dev *cuda.Device, mod driver.Module, kernelName string)
 		outElems := rows * qHeads * headDim
 		dynSharedBytes := uint32(group * (maxSeq + headDim*(blockDim/32)) * 4)
 
-		bufQKV, err := cudamem.Alloc[float32](dev, qkvElems)
+		bufQKV, err := cuda.Alloc[float32](dev, qkvElems)
 		if err != nil {
-			_ = scrubBuf.Free()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufK, err := cudamem.Alloc[uint16](dev, kvElems)
+		bufK, err := cuda.Alloc[uint16](dev, kvElems)
 		if err != nil {
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufV, err := cudamem.Alloc[uint16](dev, kvElems)
+		bufV, err := cuda.Alloc[uint16](dev, kvElems)
 		if err != nil {
-			_ = bufK.Free()
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufK.Close()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufSlots, err := cudamem.Alloc[int32](dev, rows)
+		bufSlots, err := cuda.Alloc[int32](dev, rows)
 		if err != nil {
-			_ = bufV.Free()
-			_ = bufK.Free()
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufV.Close()
+			_ = bufK.Close()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufPos, err := cudamem.Alloc[int32](dev, rows)
+		bufPos, err := cuda.Alloc[int32](dev, rows)
 		if err != nil {
-			_ = bufSlots.Free()
-			_ = bufV.Free()
-			_ = bufK.Free()
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufSlots.Close()
+			_ = bufV.Close()
+			_ = bufK.Close()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
-		bufOut, err := cudamem.Alloc[uint16](dev, outElems)
+		bufOut, err := cuda.Alloc[uint16](dev, outElems)
 		if err != nil {
-			_ = bufPos.Free()
-			_ = bufSlots.Free()
-			_ = bufV.Free()
-			_ = bufK.Free()
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufPos.Close()
+			_ = bufSlots.Close()
+			_ = bufV.Close()
+			_ = bufK.Close()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		hostSlots := make([]int32, rows)
@@ -778,55 +777,55 @@ func setupOracleWorkload(dev *cuda.Device, mod driver.Module, kernelName string)
 			hostPos[i] = int32(seqPos)
 		}
 		if err := bufSlots.CopyFromHost(hostSlots); err != nil {
-			_ = bufOut.Free()
-			_ = bufPos.Free()
-			_ = bufSlots.Free()
-			_ = bufV.Free()
-			_ = bufK.Free()
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufOut.Close()
+			_ = bufPos.Close()
+			_ = bufSlots.Close()
+			_ = bufV.Close()
+			_ = bufK.Close()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		if err := bufPos.CopyFromHost(hostPos); err != nil {
-			_ = bufOut.Free()
-			_ = bufPos.Free()
-			_ = bufSlots.Free()
-			_ = bufV.Free()
-			_ = bufK.Free()
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufOut.Close()
+			_ = bufPos.Close()
+			_ = bufSlots.Close()
+			_ = bufV.Close()
+			_ = bufK.Close()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		if err := dev.WithContext(func() error {
-			if err := cudalaunch.Kernel(fnInitF32).Grid(256, 1, 1).Block(256, 1, 1).Launch(bufQKV, int32(qkvElems), float32(0.01)); err != nil {
+			if err := cuda.RawKernel(fnInitF32).Grid(256, 1, 1).Block(256, 1, 1).Launch(bufQKV, int32(qkvElems), float32(0.01)); err != nil {
 				return err
 			}
-			if err := cudalaunch.Kernel(fnInitBF16).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufK, int32(kvElems), float32(0.01)); err != nil {
+			if err := cuda.RawKernel(fnInitBF16).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufK, int32(kvElems), float32(0.01)); err != nil {
 				return err
 			}
-			if err := cudalaunch.Kernel(fnInitBF16).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufV, int32(kvElems), float32(0.01)); err != nil {
+			if err := cuda.RawKernel(fnInitBF16).Grid(1024, 1, 1).Block(256, 1, 1).Launch(bufV, int32(kvElems), float32(0.01)); err != nil {
 				return err
 			}
 			return driver.CtxSynchronize()
 		}); err != nil {
-			_ = bufOut.Free()
-			_ = bufPos.Free()
-			_ = bufSlots.Free()
-			_ = bufV.Free()
-			_ = bufK.Free()
-			_ = bufQKV.Free()
-			_ = scrubBuf.Free()
+			_ = bufOut.Close()
+			_ = bufPos.Close()
+			_ = bufSlots.Close()
+			_ = bufV.Close()
+			_ = bufK.Close()
+			_ = bufQKV.Close()
+			_ = scrubBuf.Close()
 			return nil, err
 		}
 		var nullPartial uintptr
 		scale := float32(1.0 / math.Sqrt(float64(headDim)))
 		return &oracleWorkloadRunner{
 			name:      kernelName,
-			precision: cudaroofline.FP32,
+			precision: diag.FP32,
 			flops:     float64(rows) * float64(qHeads) * float64(maxSeq) * float64(headDim) * 4.0,
 			scrub:     scrub,
 			launch: func() error {
-				return cudalaunch.Kernel(fnTarget).
+				return cuda.RawKernel(fnTarget).
 					Grid(kvHeads, rows, splits).
 					Block(blockDim, 1, 1).
 					SharedMem(dynSharedBytes).
@@ -837,18 +836,18 @@ func setupOracleWorkload(dev *cuda.Device, mod driver.Module, kernelName string)
 					)
 			},
 			cleanup: func() {
-				_ = bufOut.Free()
-				_ = bufPos.Free()
-				_ = bufSlots.Free()
-				_ = bufV.Free()
-				_ = bufK.Free()
-				_ = bufQKV.Free()
-				_ = scrubBuf.Free()
+				_ = bufOut.Close()
+				_ = bufPos.Close()
+				_ = bufSlots.Close()
+				_ = bufV.Close()
+				_ = bufK.Close()
+				_ = bufQKV.Close()
+				_ = scrubBuf.Close()
 			},
 		}, nil
 
 	default:
-		_ = scrubBuf.Free()
+		_ = scrubBuf.Close()
 		return nil, fmt.Errorf("unknown oracle workload %q", kernelName)
 	}
 }
@@ -865,7 +864,7 @@ func runOracleChildProcess(t *testing.T, mode, workload, outFile string) {
 		}
 	}()
 
-	cm, err := nvrtcx.Compile(oracleCUDASource, nvrtcx.WithDeviceArch(dev), nvrtcx.WithNoCache(), nvrtcx.WithLineInfo())
+	cm, err := nvrtc.Compile(oracleCUDASource, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache(), nvrtc.WithLineInfo())
 	if err != nil {
 		t.Fatalf("nvrtcx.Compile: %v", err)
 	}
@@ -931,18 +930,18 @@ func runOracleChildProcess(t *testing.T, mode, workload, outFile string) {
 		var available []byte
 		if err := dev.WithContext(func() error {
 			var e error
-			if chip, e = cuptisass.DeviceChipName(uint32(dev.Ordinal())); e != nil {
+			if chip, e = cuptix.DeviceChipName(uint32(dev.Ordinal())); e != nil {
 				return e
 			}
-			available, e = cuptirange.CounterAvailability(dev, 16<<20)
+			available, e = cuptix.RangeCounterAvailability(dev, 16<<20)
 			return e
 		}); err != nil {
 			t.Fatalf("CounterAvailability(%s): %v", workload, err)
 		}
 
-		var metrics []cuptirange.Metric
+		var metrics []cuptix.RangeMetric
 		for gIdx, grp := range ncuOracleMetricGroupsForChip(chip) {
-			plan, err := cuptirange.NewPlan(chip, available, grp, 16<<20)
+			plan, err := cuptix.NewPlan(chip, available, grp, 16<<20)
 			if err != nil {
 				if plan != nil {
 					_ = plan.Close()
@@ -951,21 +950,21 @@ func runOracleChildProcess(t *testing.T, mode, workload, outFile string) {
 			}
 			capRes, err := plan.CaptureReplay(
 				dev,
-				cuptirange.Limits{
+				cuptix.Limits{
 					MaxRanges:         1,
 					MaxRangeTreeNodes: 1,
 					MaxCounterBytes:   16 << 20,
 					MaxPasses:         32,
 				},
-				cuptirange.CaptureOptions{
-					Mode: cuptirange.Kernels,
+				cuptix.CaptureOptions{
+					Mode: cuptix.RangeKernels,
 				},
-				cuptirange.Replay{
+				cuptix.Replay{
 					Prepare: func(pass uint) error {
 						return runner.scrub(uint32(100 + gIdx*16 + int(pass)))
 					},
 					Synchronize: driver.CtxSynchronize,
-					Run: func(_ uint, _ *cuptirange.Scope) error {
+					Run: func(_ uint, _ *cuptix.RangeScope) error {
 						return runner.launch()
 					},
 				},
@@ -989,14 +988,14 @@ func runOracleChildProcess(t *testing.T, mode, workload, outFile string) {
 				t.Fatalf("len(vals)=%d, want %d", len(vals), len(grp))
 			}
 			for i, name := range grp {
-				metrics = append(metrics, cuptirange.Metric{Name: name, Value: vals[i]})
+				metrics = append(metrics, cuptix.RangeMetric{Name: name, Value: vals[i]})
 			}
 		}
 		in := KernelReportInput{
 			KernelName:   workload,
 			DeviceName:   devName,
 			Arch:         arch,
-			Residency:    cudaroofline.DeviceResident,
+			Residency:    diag.DeviceResident,
 			Precision:    runner.precision,
 			FLOPs:        runner.flops,
 			RangeResults: metrics,
@@ -1069,7 +1068,7 @@ func TestNativeKernelReportNCUOracle(t *testing.T) {
 	if os.Getenv(ncuOracleGateEnv) != "1" {
 		t.Skipf("skipping native ncu golden oracle test; set %s=1 to run", ncuOracleGateEnv)
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("%s=1 requires an inherited gpu-lock (GPU_LOCK_HELD): %v", ncuOracleGateEnv, err)
 	}
 

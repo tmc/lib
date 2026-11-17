@@ -19,11 +19,11 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cublasltx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/cublaslt"
+
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 type timingReceipt struct {
@@ -126,31 +126,31 @@ func compileKernelModule(dev *cuda.Device, srcDir string, sp CaseSpec) (*cuda.Mo
 	if err != nil {
 		return nil, fmt.Errorf("compute capability: %w", err)
 	}
-	opts := []nvrtcx.Option{
-		nvrtcx.WithName(modName),
-		nvrtcx.WithLineInfo(),
-		nvrtcx.WithNoToolkitIncludes(),
-		nvrtcx.WithNoCache(),
+	opts := []nvrtc.Option{
+		nvrtc.WithName(modName),
+		nvrtc.WithLineInfo(),
+		nvrtc.WithNoToolkitIncludes(),
+		nvrtc.WithNoCache(),
 	}
 	if sp.MaxRegs > 0 {
 		opts = append(opts,
-			nvrtcx.WithArch(major, minor),
-			nvrtcx.WithOutput(nvrtcx.OutputPTX),
-			nvrtcx.WithMaxRegisters(sp.MaxRegs),
+			nvrtc.WithArch(major, minor),
+			nvrtc.WithOutput(nvrtc.OutputPTX),
+			nvrtc.WithMaxRegisters(sp.MaxRegs),
 		)
 	} else {
 		opts = append(opts,
-			nvrtcx.WithPhysicalArch(major, minor),
-			nvrtcx.WithOutput(nvrtcx.OutputCUBIN),
+			nvrtc.WithPhysicalArch(major, minor),
+			nvrtc.WithOutput(nvrtc.OutputCUBIN),
 		)
 	}
 	if sp.UseIKET {
-		opts = append(opts, nvrtcx.WithHeader("iket.cuh", iket.Header))
+		opts = append(opts, nvrtc.WithHeader("iket.cuh", iket.Header))
 	}
 	if len(sp.Defines) > 0 {
-		opts = append(opts, nvrtcx.WithDefines(sp.Defines...))
+		opts = append(opts, nvrtc.WithDefines(sp.Defines...))
 	}
-	cm, err := nvrtcx.Compile(src, opts...)
+	cm, err := nvrtc.Compile(src, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("compile %s: %w", sp.File, err)
 	}
@@ -160,20 +160,20 @@ func compileKernelModule(dev *cuda.Device, srcDir string, sp CaseSpec) (*cuda.Mo
 // deviceArena sub-slices buffers from a single cuMemAlloc_v2 allocation so the
 // harness itself never triggers repeated-allocation host-cost findings.
 type deviceArena struct {
-	raw cudamem.Slice[byte]
+	raw cuda.Slice[byte]
 	off int
 }
 
 func newDeviceArena(dev *cuda.Device, totalBytes int) (*deviceArena, error) {
-	raw, err := cudamem.Alloc[byte](dev, totalBytes)
+	raw, err := cuda.Alloc[byte](dev, totalBytes)
 	if err != nil {
-		raw.Free()
+		raw.Close()
 		return nil, err
 	}
 	return &deviceArena{raw: raw}, nil
 }
 
-func (a *deviceArena) allocBytes(n int) cudamem.Slice[byte] {
+func (a *deviceArena) allocBytes(n int) cuda.Slice[byte] {
 	a.off = (a.off + 255) &^ 255
 	if a.off+n > a.raw.Len() {
 		panic(fmt.Sprintf("deviceArena exhausted: need %d at %d (cap %d)", n, a.off, a.raw.Len()))
@@ -188,7 +188,7 @@ func (a *deviceArena) allocPtr(nBytes int) driver.DevicePtr {
 }
 
 func (a *deviceArena) close() {
-	a.raw.Free()
+	a.raw.Close()
 }
 
 type refRunner struct {
@@ -218,7 +218,7 @@ func (r *refRunner) launch(stream driver.Stream) error {
 	iters := int32(512)
 	px := r.ptr
 	py := r.ptr
-	return r.fn.Launch([3]uint32{232, 1, 1}, [3]uint32{256, 1, 1}, 0, stream, []unsafe.Pointer{
+	return r.fn.LaunchRaw([3]uint32{232, 1, 1}, [3]uint32{256, 1, 1}, 0, stream, []unsafe.Pointer{
 		unsafe.Pointer(&px),
 		unsafe.Pointer(&py),
 		unsafe.Pointer(&n),
@@ -290,7 +290,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		cols4 := int32(1024)
 		eps := float32(1e-5)
 		px, pw, py := padX, padW, padY
-		return padFn.Launch([3]uint32{4096, 1, 1}, [3]uint32{256, 1, 1}, 0, padStream.Raw(), []unsafe.Pointer{
+		return padFn.LaunchRaw([3]uint32{4096, 1, 1}, [3]uint32{256, 1, 1}, 0, padStream.Raw(), []unsafe.Pointer{
 			unsafe.Pointer(&px),
 			unsafe.Pointer(&pw),
 			unsafe.Pointer(&py),
@@ -328,7 +328,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 			alpha := float32(1.25)
 			n4 := int32(sp.P1)
 			passes := int32(sp.P2)
-			return fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+			return fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&a), unsafe.Pointer(&b), unsafe.Pointer(&c),
 				unsafe.Pointer(&alpha), unsafe.Pointer(&n4), unsafe.Pointer(&passes),
 			})
@@ -350,7 +350,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 			s, d := ps, pd
 			n := int32(sp.P1)
 			outer := int32(sp.P2)
-			return fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+			return fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&s), unsafe.Pointer(&d), unsafe.Pointer(&n), unsafe.Pointer(&outer),
 			})
 		}
@@ -370,7 +370,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		runBody = func() error {
 			s, d := ps, pd
 			n, chunks, reps := int32(sp.P1), int32(sp.P2), int32(sp.P3)
-			return fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+			return fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&s), unsafe.Pointer(&d),
 				unsafe.Pointer(&n), unsafe.Pointer(&chunks), unsafe.Pointer(&reps),
 			})
@@ -403,7 +403,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		py := arena.allocPtr(totalElems * 4)
 		call := func(k *cuda.Kernel, g uint32, cnt int32) error {
 			x, y := px, py
-			return k.Launch([3]uint32{g, 1, 1}, [3]uint32{256, 1, 1}, 0, 0, []unsafe.Pointer{
+			return k.LaunchRaw([3]uint32{g, 1, 1}, [3]uint32{256, 1, 1}, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&x), unsafe.Pointer(&y), unsafe.Pointer(&cnt),
 			})
 		}
@@ -463,7 +463,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		runBody = func() error {
 			s, d := ps, pd
 			p1, p2 := int32(sp.P1), int32(sp.P2)
-			return fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+			return fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&s), unsafe.Pointer(&d), unsafe.Pointer(&p1), unsafe.Pointer(&p2),
 			})
 		}
@@ -483,7 +483,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		runBody = func() error {
 			s, d := ps, pd
 			mask, step, iters := int32(sp.P1), int32(sp.P2), int32(sp.P3)
-			return fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+			return fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&s), unsafe.Pointer(&d),
 				unsafe.Pointer(&mask), unsafe.Pointer(&step), unsafe.Pointer(&iters),
 			})
@@ -516,7 +516,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		runBody = func() error {
 			s, d, pi := ps, pd, devIKET.Ptr()
 			outer, extra := int32(sp.P1), int32(sp.P2)
-			return fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+			return fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&s), unsafe.Pointer(&d), unsafe.Pointer(&pi),
 				unsafe.Pointer(&outer), unsafe.Pointer(&extra),
 			})
@@ -580,7 +580,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		runBody = func() error {
 			s, d := ps, pd
 			iters := int32(sp.P1)
-			return fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+			return fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 				unsafe.Pointer(&s), unsafe.Pointer(&d), unsafe.Pointer(&iters),
 			})
 		}
@@ -604,7 +604,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 			n4 := int32(sp.P1)
 			reps := int32(3)
 			for range sp.P2 {
-				if err := fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+				if err := fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 					unsafe.Pointer(&s), unsafe.Pointer(&d), unsafe.Pointer(&n4), unsafe.Pointer(&reps),
 				}); err != nil {
 					return err
@@ -620,18 +620,18 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 		}
 
 	case kindNullGEMM:
-		eng, err := cublasltx.NewEngine(dev)
+		eng, err := cublaslt.NewEngine(dev)
 		if err != nil {
 			return err
 		}
 		cleanups = append(cleanups, func() { eng.Close() })
 		m := sp.P1
-		a, err := cudamem.Alloc[uint16](dev, m*m*3)
+		a, err := cuda.Alloc[uint16](dev, m*m*3)
 		if err != nil {
-			a.Free()
+			a.Close()
 			return err
 		}
-		cleanups = append(cleanups, func() { a.Free() })
+		cleanups = append(cleanups, func() { a.Close() })
 		sa := a.Slice(0, m*m)
 		sb := a.Slice(m*m, 2*m*m)
 		sd := a.Slice(2*m*m, 3*m*m)
@@ -684,7 +684,7 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 			cols4 := int32(sp.P1)
 			eps := float32(1e-5)
 			for range sp.P2 {
-				if err := fn.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+				if err := fn.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 					unsafe.Pointer(&x), unsafe.Pointer(&w), unsafe.Pointer(&y),
 					unsafe.Pointer(&cols4), unsafe.Pointer(&eps),
 				}); err != nil {
@@ -717,13 +717,13 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 			x, y := px, py
 			n := int32(sp.P1)
 			for range sp.P2 {
-				if err := f1.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+				if err := f1.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 					unsafe.Pointer(&x), unsafe.Pointer(&y), unsafe.Pointer(&n),
 				}); err != nil {
 					return err
 				}
 				if f2 != nil {
-					if err := f2.Launch(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
+					if err := f2.LaunchRaw(sp.Grid, sp.Block, 0, 0, []unsafe.Pointer{
 						unsafe.Pointer(&y), unsafe.Pointer(&x), unsafe.Pointer(&n),
 					}); err != nil {
 						return err
@@ -785,24 +785,24 @@ func executeCase(srcDir string, sp CaseSpec, noRef, doWarmup bool, timingOut str
 			srcP, dstP := ps, pd
 			cnt := int32(116 * 256)
 			for range 20 {
-				if err := fa.Launch([3]uint32{116, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{unsafe.Pointer(&srcP), unsafe.Pointer(&dstP), unsafe.Pointer(&cnt)}); err != nil {
+				if err := fa.LaunchRaw([3]uint32{116, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{unsafe.Pointer(&srcP), unsafe.Pointer(&dstP), unsafe.Pointer(&cnt)}); err != nil {
 					return err
 				}
-				if err := fb.Launch([3]uint32{116, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{unsafe.Pointer(&dstP), unsafe.Pointer(&srcP), unsafe.Pointer(&cnt)}); err != nil {
+				if err := fb.LaunchRaw([3]uint32{116, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{unsafe.Pointer(&dstP), unsafe.Pointer(&srcP), unsafe.Pointer(&cnt)}); err != nil {
 					return err
 				}
-				if err := fc.Launch([3]uint32{116, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{unsafe.Pointer(&srcP), unsafe.Pointer(&dstP), unsafe.Pointer(&cnt)}); err != nil {
+				if err := fc.LaunchRaw([3]uint32{116, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{unsafe.Pointer(&srcP), unsafe.Pointer(&dstP), unsafe.Pointer(&cnt)}); err != nil {
 					return err
 				}
 			}
 			mask, step, it6 := int32((64*1024*1024)-1), int32(16), int32(1024)
-			if err := f6.Launch([3]uint32{232, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{
+			if err := f6.LaunchRaw([3]uint32{232, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{
 				unsafe.Pointer(&srcP), unsafe.Pointer(&dstP), unsafe.Pointer(&mask), unsafe.Pointer(&step), unsafe.Pointer(&it6),
 			}); err != nil {
 				return err
 			}
 			n7, it7 := int32(1<<20), int32(512)
-			return f7.Launch([3]uint32{232, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{
+			return f7.LaunchRaw([3]uint32{232, 1, 1}, [3]uint32{256, 1, 1}, 0, s, []unsafe.Pointer{
 				unsafe.Pointer(&srcP), unsafe.Pointer(&dstP), unsafe.Pointer(&n7), unsafe.Pointer(&it7),
 			})
 		}

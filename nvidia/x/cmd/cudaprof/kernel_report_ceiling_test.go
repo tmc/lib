@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // TestKernelReportComputeCeilingRefusesOtherPrecision checks that a tensor
@@ -16,16 +16,16 @@ func TestKernelReportComputeCeilingRefusesOtherPrecision(t *testing.T) {
 		name       string
 		device     string
 		arch       string
-		precision  cudaroofline.Precision
+		precision  diag.Precision
 		wantPeak   float64
 		wantSource string
 	}{
-		{"h200 fp16 tensor", "NVIDIA H200", "sm_90a", cudaroofline.FP16Tensor, 0, "compute ceiling unknown"},
-		{"h200 bf16", "NVIDIA H200", "sm_90a", cudaroofline.BF16Tensor, 778, "device table NVIDIA H200"},
-		{"l4 fp16 tensor", "NVIDIA L4", "sm_89", cudaroofline.FP16Tensor, 0, "compute ceiling unknown"},
-		{"l4 fp8", "NVIDIA L4", "sm_89", cudaroofline.FP8Tensor, 242.5, "device table NVIDIA L4"},
-		{"h200 fp32", "NVIDIA H200", "sm_90a", cudaroofline.FP32, 67, "device table NVIDIA H200"},
-		{"l4 bf16", "NVIDIA L4", "sm_89", cudaroofline.BF16Tensor, 80.08, "device table NVIDIA L4"},
+		{"h200 fp16 tensor", "NVIDIA H200", "sm_90a", diag.FP16Tensor, 0, "compute ceiling unknown"},
+		{"h200 bf16", "NVIDIA H200", "sm_90a", diag.BF16Tensor, 778, "device table NVIDIA H200"},
+		{"l4 fp16 tensor", "NVIDIA L4", "sm_89", diag.FP16Tensor, 0, "compute ceiling unknown"},
+		{"l4 fp8", "NVIDIA L4", "sm_89", diag.FP8Tensor, 242.5, "device table NVIDIA L4"},
+		{"h200 fp32", "NVIDIA H200", "sm_90a", diag.FP32, 67, "device table NVIDIA H200"},
+		{"l4 bf16", "NVIDIA L4", "sm_89", diag.BF16Tensor, 80.08, "device table NVIDIA L4"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

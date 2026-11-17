@@ -7,7 +7,7 @@ import (
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
 // syncInCapture waits for the stream it is capturing.
@@ -156,7 +156,7 @@ func inLoop(s driver.Stream, n int) (driver.Graph, error) {
 // graphCapture synchronizes inside the function cudagraph.Capture records.
 func graphCapture(ctx context.Context, s *cuda.Stream, c *cuda.Context, h cublas.Handle, x, y driver.DevicePtr, host []float32) error {
 	h.SetStream(s.Raw())
-	_, err := cudagraph.Capture(s, func() {
+	_, err := graph.Capture(s, func() {
 		s.Synchronize(ctx)    // want `s.Synchronize waits for stream s`
 		c.Synchronize()       // want `Synchronize waits for every stream of the context while s is being captured`
 		x.CopyToHost(host)    // want `CopyToHost is synchronous`

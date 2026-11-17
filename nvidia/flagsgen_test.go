@@ -11,7 +11,7 @@ import (
 // genoptions is the command that writes the flags.gen.go files. This test names
 // it by import path, the same way the go:generate directives do, so it keeps
 // working when x becomes its own module and the path resolves through go.work.
-const genoptions = "github.com/tmc/lib/nvidia/x/internal/cudatool/cmd/genoptions"
+const genoptions = "github.com/tmc/lib/nvidia/internal/cmd/genoptions"
 
 // TestFlagsGenUpToDate regenerates each flags.gen.go and compares it to the
 // committed file.

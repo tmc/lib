@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // parseAPIFirewallSpec parses a --api-firewall CLI flag value into a
@@ -18,17 +18,17 @@ import (
 //   - JSON object or array of FirewallRule
 //   - semicolon-separated rules "op:token1,token2;op:token3" where each token
 //     is a category, module, or function name/glob.
-func parseAPIFirewallSpec(spec string) (*cuptiactivity.DriverAPIFirewall, bool, error) {
+func parseAPIFirewallSpec(spec string) (*cuptix.DriverAPIFirewall, bool, error) {
 	s := strings.TrimSpace(spec)
 	switch strings.ToLower(s) {
 	case "", "default":
-		return cuptiactivity.DefaultDriverAPIFirewall(), false, nil
+		return cuptix.DefaultDriverAPIFirewall(), false, nil
 	case "off", "none", "unfiltered":
 		return nil, true, nil
 	}
 
 	if strings.HasPrefix(s, "{") {
-		var fw cuptiactivity.DriverAPIFirewall
+		var fw cuptix.DriverAPIFirewall
 		dec := json.NewDecoder(strings.NewReader(s))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&fw); err != nil {
@@ -40,28 +40,28 @@ func parseAPIFirewallSpec(spec string) (*cuptiactivity.DriverAPIFirewall, bool, 
 		return &fw, false, nil
 	}
 	if strings.HasPrefix(s, "[") {
-		var rules []cuptiactivity.FirewallRule
+		var rules []cuptix.FirewallRule
 		dec := json.NewDecoder(strings.NewReader(s))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&rules); err != nil {
 			return nil, false, fmt.Errorf("parse --api-firewall JSON rules: %w", err)
 		}
-		fw := &cuptiactivity.DriverAPIFirewall{Rules: rules}
+		fw := &cuptix.DriverAPIFirewall{Rules: rules}
 		if err := fw.Validate(); err != nil {
 			return nil, false, err
 		}
 		return fw, false, nil
 	}
 
-	var rules []cuptiactivity.FirewallRule
+	var rules []cuptix.FirewallRule
 	for _, clause := range strings.Split(s, ";") {
 		clause = strings.TrimSpace(clause)
 		if clause == "" {
 			continue
 		}
 		opStr, rest, hasColon := strings.Cut(clause, ":")
-		rule := cuptiactivity.FirewallRule{
-			Op: cuptiactivity.FirewallOp(strings.TrimSpace(opStr)),
+		rule := cuptix.FirewallRule{
+			Op: cuptix.FirewallOp(strings.TrimSpace(opStr)),
 		}
 		if hasColon {
 			for _, tok := range strings.Split(rest, ",") {
@@ -73,9 +73,9 @@ func parseAPIFirewallSpec(spec string) (*cuptiactivity.DriverAPIFirewall, bool, 
 					continue
 				}
 				if isKnownFirewallCategory(tok) {
-					rule.Categories = append(rule.Categories, cuptiactivity.DriverAPICategory(tok))
+					rule.Categories = append(rule.Categories, cuptix.DriverAPICategory(tok))
 				} else if isKnownFirewallModule(tok) {
-					rule.Modules = append(rule.Modules, cuptiactivity.DriverAPIModule(tok))
+					rule.Modules = append(rule.Modules, cuptix.DriverAPIModule(tok))
 				} else {
 					rule.Names = append(rule.Names, tok)
 				}
@@ -86,7 +86,7 @@ func parseAPIFirewallSpec(spec string) (*cuptiactivity.DriverAPIFirewall, bool, 
 	if len(rules) == 0 {
 		return nil, false, fmt.Errorf("empty --api-firewall specification %q", spec)
 	}
-	fw := &cuptiactivity.DriverAPIFirewall{Rules: rules}
+	fw := &cuptix.DriverAPIFirewall{Rules: rules}
 	if err := fw.Validate(); err != nil {
 		return nil, false, err
 	}
@@ -94,18 +94,18 @@ func parseAPIFirewallSpec(spec string) (*cuptiactivity.DriverAPIFirewall, bool, 
 }
 
 func isKnownFirewallCategory(tok string) bool {
-	probe := &cuptiactivity.DriverAPIFirewall{
-		Rules: []cuptiactivity.FirewallRule{
-			{Op: cuptiactivity.FirewallInclude, Categories: []cuptiactivity.DriverAPICategory{cuptiactivity.DriverAPICategory(tok)}},
+	probe := &cuptix.DriverAPIFirewall{
+		Rules: []cuptix.FirewallRule{
+			{Op: cuptix.FirewallInclude, Categories: []cuptix.DriverAPICategory{cuptix.DriverAPICategory(tok)}},
 		},
 	}
 	return probe.Validate() == nil
 }
 
 func isKnownFirewallModule(tok string) bool {
-	probe := &cuptiactivity.DriverAPIFirewall{
-		Rules: []cuptiactivity.FirewallRule{
-			{Op: cuptiactivity.FirewallInclude, Modules: []cuptiactivity.DriverAPIModule{cuptiactivity.DriverAPIModule(tok)}},
+	probe := &cuptix.DriverAPIFirewall{
+		Rules: []cuptix.FirewallRule{
+			{Op: cuptix.FirewallInclude, Modules: []cuptix.DriverAPIModule{cuptix.DriverAPIModule(tok)}},
 		},
 	}
 	return probe.Validate() == nil
@@ -114,7 +114,7 @@ func isKnownFirewallModule(tok string) bool {
 // filterCaptureDriverAPIs applies fw to the driver API records in result.
 // When resolve is nil, cupti.GetCallbackName is used when available, with a
 // correlation fallback to result.Activities when CUPTI is not loaded in-process.
-func filterCaptureDriverAPIs(result captureResult, fw *cuptiactivity.DriverAPIFirewall, resolve func(uint32) (string, error)) (captureResult, error) {
+func filterCaptureDriverAPIs(result captureResult, fw *cuptix.DriverAPIFirewall, resolve func(uint32) (string, error)) (captureResult, error) {
 	if fw == nil {
 		return result, nil
 	}
@@ -133,7 +133,7 @@ func filterCaptureDriverAPIs(result captureResult, fw *cuptiactivity.DriverAPIFi
 		}
 	}
 
-	var stats cuptiactivity.FirewallStats
+	var stats cuptix.FirewallStats
 	kept := make([]captureAPI, 0, len(result.APIRecords))
 	cbidNames := make(map[uint32]string)
 	for _, api := range result.APIRecords {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const iketDiffUsage = "usage: cudaprof iket-diff [-a-name NAME] [-b-name NAME] [-otlp FILE] [-top N] [-json] a.jsonl b.jsonl"
@@ -44,15 +44,15 @@ func runIKETDiffCommand(args []string, stdout io.Writer) error {
 	if strings.Contains(*otlpPath, "://") {
 		return errors.New("iket-diff: -otlp must be a local file path")
 	}
-	a, err := cudaotlp.ReadSpansFile(fs.Arg(0), 0)
+	a, err := cudaprof.ReadSpansFile(fs.Arg(0), 0)
 	if err != nil {
 		return fmt.Errorf("iket-diff: read %s: %w", fs.Arg(0), err)
 	}
-	b, err := cudaotlp.ReadSpansFile(fs.Arg(1), 0)
+	b, err := cudaprof.ReadSpansFile(fs.Arg(1), 0)
 	if err != nil {
 		return fmt.Errorf("iket-diff: read %s: %w", fs.Arg(1), err)
 	}
-	spans, sum, err := cudaotlp.DiffIKETSpans(*aName, a, *bName, b)
+	spans, sum, err := cudaprof.DiffIKETSpans(*aName, a, *bName, b)
 	if err != nil {
 		return fmt.Errorf("iket-diff: %w", err)
 	}
@@ -69,12 +69,12 @@ func runIKETDiffCommand(args []string, stdout io.Writer) error {
 	return writeIKETDiffText(stdout, sum, *top)
 }
 
-func writeIKETDiffOTLP(path string, spans []cudaotlp.Span) error {
+func writeIKETDiffOTLP(path string, spans []cudaprof.Span) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	if err := cudaotlp.WriteSpansJSONL(f, spans); err != nil {
+	if err := cudaprof.WriteSpansJSONL(f, spans); err != nil {
 		f.Close()
 		return fmt.Errorf("write %s: %w", path, err)
 	}
@@ -85,7 +85,7 @@ func writeIKETDiffOTLP(path string, spans []cudaotlp.Span) error {
 // root excludes, the node counts, and for
 // each of the layer, kernel, stage and sub-stage levels the top largest
 // regressions (positive delta) and speedups (negative delta).
-func writeIKETDiffText(w io.Writer, sum *cudaotlp.IKETDiffSummary, top int) error {
+func writeIKETDiffText(w io.Writer, sum *cudaprof.IKETDiffSummary, top int) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	root := sum.Nodes[0]
 	fmt.Fprintf(tw, "iket-diff %s vs %s\ttrace %s\n", sum.ArmA, sum.ArmB, sum.TraceID)
@@ -95,7 +95,7 @@ func writeIKETDiffText(w io.Writer, sum *cudaotlp.IKETDiffSummary, top int) erro
 	}
 	fmt.Fprintf(tw, "nodes\tmatched %d\t%s only %d\t%s only %d\n", sum.Matched, sum.ArmA, sum.AOnly, sum.ArmB, sum.BOnly)
 	for _, level := range []string{"layer", "kernel", "stage", "sub_stage"} {
-		var regress, speed []cudaotlp.IKETDiffNode
+		var regress, speed []cudaprof.IKETDiffNode
 		for _, n := range sum.Nodes {
 			switch {
 			case n.Level != level:
@@ -109,7 +109,7 @@ func writeIKETDiffText(w io.Writer, sum *cudaotlp.IKETDiffSummary, top int) erro
 		sort.SliceStable(speed, func(i, j int) bool { return speed[i].DeltaNs < speed[j].DeltaNs })
 		for _, group := range []struct {
 			title string
-			nodes []cudaotlp.IKETDiffNode
+			nodes []cudaprof.IKETDiffNode
 		}{{"regressions", regress}, {"speedups", speed}} {
 			if len(group.nodes) == 0 || top == 0 {
 				continue
@@ -141,7 +141,7 @@ func fmtSignedNs(ns int64) string {
 	return fmtNs(ns)
 }
 
-func fmtSpeedup(n cudaotlp.IKETDiffNode) string {
+func fmtSpeedup(n cudaprof.IKETDiffNode) string {
 	if n.SpeedupX == 0 {
 		return "-"
 	}

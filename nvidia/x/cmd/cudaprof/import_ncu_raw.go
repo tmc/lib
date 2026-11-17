@@ -9,8 +9,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/nsightcompute"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // ncuCeiling is the bandwidth the raw import divides by, and where it came
@@ -28,7 +28,7 @@ const ncuDisplayName = "device__attribute_display_name"
 // the product name comes from the export, which must name exactly one. With
 // any other device name, every launch that records a name must agree with
 // it: a ceiling measured on another part is the wrong denominator.
-func resolveNCUCeiling(t *nsightcompute.RawTable, gbps float64, device string) (ncuCeiling, error) {
+func resolveNCUCeiling(t *telemetry.RawTable, gbps float64, device string) (ncuCeiling, error) {
 	if gbps < 0 || math.IsNaN(gbps) || math.IsInf(gbps, 0) {
 		return ncuCeiling{}, fmt.Errorf("invalid DRAM bandwidth ceiling %g", gbps)
 	}
@@ -58,7 +58,7 @@ func resolveNCUCeiling(t *nsightcompute.RawTable, gbps float64, device string) (
 			return ncuCeiling{}, fmt.Errorf("-device %q: export was recorded on %q", device, n)
 		}
 	}
-	c, err := cudaroofline.LookupDeviceCeiling(device, cudaroofline.DeviceResident)
+	c, err := diag.LookupDeviceCeiling(device, diag.DeviceResident)
 	if err != nil {
 		return ncuCeiling{}, err
 	}
@@ -89,9 +89,9 @@ var ncuDurationNS = map[string]float64{
 // GB/s is decimal. Occupancy is taken only from a "%" unit, and a CTA count
 // only from "block" or "cta", because the same metric name in another unit
 // is a different quantity. Invalid counts and nonfinite derived values are absent.
-func ncuRawLaunches(t *nsightcompute.RawTable, ceilingGBps float64) []ncuRawLaunch {
+func ncuRawLaunches(t *telemetry.RawTable, ceilingGBps float64) []ncuRawLaunch {
 	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-	value := func(l *nsightcompute.RawLaunch, metric string, units ...string) *float64 {
+	value := func(l *telemetry.RawLaunch, metric string, units ...string) *float64 {
 		v, unit, err := t.Value(l, metric)
 		if err != nil {
 			return nil
@@ -147,7 +147,7 @@ func ncuRawLaunches(t *nsightcompute.RawTable, ceilingGBps float64) []ncuRawLaun
 }
 
 func runImportNCURaw(data []byte, maxBytes int, ceilingGBps float64, device string, jsonOutput bool, stdout io.Writer) error {
-	t, err := nsightcompute.ReadRaw(bytes.NewReader(data), maxBytes)
+	t, err := telemetry.ReadRaw(bytes.NewReader(data), maxBytes)
 	if err != nil {
 		return fmt.Errorf("import-ncu: %w", err)
 	}

@@ -13,12 +13,12 @@ import (
 	"syscall"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudashape"
+
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	"github.com/tmc/lib/nvidia/x/host/shape"
 )
 
 type includes []string
@@ -82,7 +82,7 @@ func onlyCancellation(err error) bool {
 	return false
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer, create func(context.Context, config) (*cudahotswap.Service, func() error, error)) error {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, create func(context.Context, config) (*hotswap.Service, func() error, error)) error {
 	var c config
 	f := flag.NewFlagSet("cudahotswap", flag.ContinueOnError)
 	f.SetOutput(stderr)
@@ -120,14 +120,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, create fu
 	if s == nil || close == nil {
 		return errors.New("create watch session: missing service or cleanup owner")
 	}
-	if _, err := s.SetWatchPaths("kernel", &cudahotswap.WatchPaths{SourceFile: c.path, Directories: c.includes}, "local watch"); err != nil {
+	if _, err := s.SetWatchPaths("kernel", &hotswap.WatchPaths{SourceFile: c.path, Directories: c.includes}, "local watch"); err != nil {
 		return errors.Join(err, close())
 	}
 	enc := json.NewEncoder(stdout)
-	err = s.Watch(ctx, cudahotswap.WatchConfig{Poll: c.poll}, func(name string, result *cudahotswap.PushResult, pushErr error) error {
+	err = s.Watch(ctx, hotswap.WatchConfig{Poll: c.poll}, func(name string, result *hotswap.PushResult, pushErr error) error {
 		report := struct {
 			Kernel string
-			Result *cudahotswap.PushResult
+			Result *hotswap.PushResult
 			Error  string `json:",omitempty"`
 		}{Kernel: name, Result: result}
 		if pushErr != nil {
@@ -139,10 +139,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, create fu
 }
 
 type sessionOwners struct {
-	service      *cudahotswap.Service
+	service      *hotswap.Service
 	dev          *cuda.Device
 	stream       *cuda.Stream
-	buffers      []cudamem.Slice[byte]
+	buffers      []cuda.Slice[byte]
 	lease        io.Closer
 	teardown     bool
 	acquire      func(context.Context, string) (io.Closer, error)
@@ -150,12 +150,12 @@ type sessionOwners struct {
 	nativeClose  func() error
 }
 
-type sessionLock struct{ handle *cudalock.Handle }
+type sessionLock struct{ handle *lock.Handle }
 
 func (l sessionLock) Close() error { return l.handle.Release() }
 
 func acquireSessionLock(ctx context.Context, label string) (io.Closer, error) {
-	h, err := cudalock.Acquire(ctx, cudalock.WithLabel(label))
+	h, err := lock.Acquire(ctx, lock.WithLabel(label))
 	if h == nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func (o *sessionOwners) closeResources() error {
 	}
 	for len(o.buffers) > 0 {
 		last := len(o.buffers) - 1
-		if err := o.buffers[last].Free(); err != nil {
+		if err := o.buffers[last].Close(); err != nil {
 			return err
 		}
 		o.buffers = o.buffers[:last]
@@ -231,18 +231,18 @@ func (o *sessionOwners) closeResources() error {
 	return nil
 }
 
-func newSession(ctx context.Context, c config) (*cudahotswap.Service, func() error, error) {
+func newSession(ctx context.Context, c config) (*hotswap.Service, func() error, error) {
 	if c.sidecar != "" || c.inputs != "" {
 		return newSidecarSession(ctx, c)
 	}
-	return newSessionWithLoader(ctx, c, func(dev *cuda.Device, paths ...string) (cudahotswap.Loader, error) {
-		return cudahotswap.NewNVRTCLoader(dev, paths...)
+	return newSessionWithLoader(ctx, c, func(dev *cuda.Device, paths ...string) (hotswap.Loader, error) {
+		return hotswap.NewNVRTCLoader(dev, paths...)
 	})
 }
 
 // newSessionWithLoader preserves the session owner lifecycle while allowing a
 // test to observe the actual native compiler and loader without replacing setup.
-func newSessionWithLoader(ctx context.Context, c config, create func(*cuda.Device, ...string) (cudahotswap.Loader, error)) (*cudahotswap.Service, func() error, error) {
+func newSessionWithLoader(ctx context.Context, c config, create func(*cuda.Device, ...string) (hotswap.Loader, error)) (*hotswap.Service, func() error, error) {
 	if create == nil {
 		return nil, nil, errors.New("create watch session: missing loader factory")
 	}
@@ -271,7 +271,7 @@ func newSessionWithLoader(ctx context.Context, c config, create func(*cuda.Devic
 		return nil, cleanup, err
 	}
 	for i := 0; i < 3; i++ {
-		buffer, err := cudamem.Alloc[byte](o.dev, 4*c.elements)
+		buffer, err := cuda.Alloc[byte](o.dev, 4*c.elements)
 		if buffer.Ptr() != 0 {
 			o.buffers = append(o.buffers, buffer)
 		}
@@ -280,7 +280,7 @@ func newSessionWithLoader(ctx context.Context, c config, create func(*cuda.Devic
 		}
 	}
 	for i, buffer := range o.buffers {
-		view, err := cudamem.Reinterpret[float32](buffer)
+		view, err := cuda.Reinterpret[float32](buffer)
 		if err != nil {
 			return nil, cleanup, err
 		}
@@ -300,7 +300,7 @@ func newSessionWithLoader(ctx context.Context, c config, create func(*cuda.Devic
 	if err != nil {
 		return nil, cleanup, err
 	}
-	o.service, err = cudahotswap.NewService(loader)
+	o.service, err = hotswap.NewService(loader)
 	if o.service != nil {
 		o.serviceClose = func() error { return o.service.Close(context.Background()) }
 	}
@@ -308,18 +308,18 @@ func newSessionWithLoader(ctx context.Context, c config, create func(*cuda.Devic
 		return nil, cleanup, err
 	}
 	source := fmt.Sprintf("extern \"C\" __global__ void %s(float *x, float *y, const float *w, unsigned n) { unsigned i = blockIdx.x*blockDim.x+threadIdx.x; if (i<n) y[i]=x[i]+w[i]; }", c.entry)
-	if _, err := o.service.Register(ctx, "kernel", cudahotswap.Source{Code: source, Filename: c.path, Entry: c.entry}, "retained baseline"); err != nil {
+	if _, err := o.service.Register(ctx, "kernel", hotswap.Source{Code: source, Filename: c.path, Entry: c.entry}, "retained baseline"); err != nil {
 		return nil, cleanup, err
 	}
-	cfg := cudahotswap.FixtureConfig{Args: []any{nil, nil, nil, uint32(c.elements)}, Outputs: []cudahotswap.FixtureOutput{{Arg: 1, Elem: "f32"}}, Policy: cudahotswap.DefaultReplayPolicy(), Launch: cudalaunch.Config{Grid: cudashape.Grid3D{X: uint32((c.elements + 31) / 32), Y: 1, Z: 1}, Block: driver.Dims(32, 1, 1), Stream: o.stream}}
+	cfg := hotswap.FixtureConfig{Args: []any{nil, nil, nil, uint32(c.elements)}, Outputs: []hotswap.FixtureOutput{{Arg: 1, Elem: "f32"}}, Policy: hotswap.DefaultReplayPolicy(), Launch: cuda.Config{Grid: shape.Grid3D{X: uint32((c.elements + 31) / 32), Y: 1, Z: 1}, Block: driver.Dims(32, 1, 1), Stream: o.stream}}
 	for i, buffer := range o.buffers {
-		cfg.Buffers = append(cfg.Buffers, cudahotswap.FixtureBuffer{Arg: i, Bytes: 4 * c.elements, Buffer: buffer, Stable: i == 2})
+		cfg.Buffers = append(cfg.Buffers, hotswap.FixtureBuffer{Arg: i, Bytes: 4 * c.elements, Buffer: buffer, Stable: i == 2})
 	}
 	fixture, err := o.service.RecordFixture(ctx, "kernel", cfg)
 	if err != nil {
 		return nil, cleanup, err // Service retains even a partial fixture.
 	}
-	if _, err := o.service.SetCheck("kernel", cudahotswap.CheckConfig{Fixture: fixture}, "replay check"); err != nil {
+	if _, err := o.service.SetCheck("kernel", hotswap.CheckConfig{Fixture: fixture}, "replay check"); err != nil {
 		return nil, cleanup, err
 	}
 	return o.service, cleanup, nil

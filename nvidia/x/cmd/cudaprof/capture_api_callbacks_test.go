@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // TestCaptureAPICallbacksEndToEnd runs the stub agent's api-callbacks
@@ -185,7 +185,7 @@ func TestCampaignDiagnosticArm(t *testing.T) {
 		t.Fatalf("campaign with a diagnostic arm returned success\n%s", stderr.String())
 	}
 	r := readCampaignReport(t, o)
-	if r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Unqualified {
+	if r.Verdict == nil || r.Verdict.Verdict != diag.Unqualified {
 		// The campaign's own account says which run errored and on what.
 		t.Fatalf("verdict %+v, want UNQUALIFIED\ncampaign stderr:\n%s", r.Verdict, stderr.String())
 	}
@@ -203,7 +203,7 @@ func TestCampaignDiagnosticArm(t *testing.T) {
 		t.Errorf("diagnostic %v arms %q, want the target alone, exported and reported", r.Diagnostic, r.DiagnosticArms)
 	}
 	for _, arm := range []string{"base", "target"} {
-		if s := r.Overhead[arm]; s.Status != cudaevidence.StatusMeasured || s.Median == nil {
+		if s := r.Overhead[arm]; s.Status != diag.StatusMeasured || s.Median == nil {
 			t.Errorf("%s overhead %+v, want it measured and reported", arm, s)
 		}
 	}
@@ -220,18 +220,18 @@ func TestCampaignDiagnosticArm(t *testing.T) {
 // verdict as it is and turns COMPLETE into UNQUALIFIED.
 func TestDiagnosticArmsNeverComplete(t *testing.T) {
 	d := diagnosticArms{}
-	if j := d.unqualify(cudaevidence.Judgment{Verdict: cudaevidence.Complete}); j.Verdict != cudaevidence.Complete || len(j.Reasons) != 0 {
+	if j := d.unqualify(diag.EvidenceJudgment{Verdict: diag.Complete}); j.Verdict != diag.Complete || len(j.Reasons) != 0 {
 		t.Errorf("no diagnostic arm: %+v, want COMPLETE unchanged", j)
 	}
 	d.add("target", []string{"CUDAPROF_API_CALLBACKS=all (exported)"})
 	d.add("target", []string{"CUDAPROF_API_CALLBACKS=all (exported)"})
-	for v, want := range map[cudaevidence.Verdict]cudaevidence.Verdict{
-		cudaevidence.Complete:    cudaevidence.Unqualified,
-		cudaevidence.Unqualified: cudaevidence.Unqualified,
-		cudaevidence.Incomplete:  cudaevidence.Incomplete,
-		cudaevidence.Fail:        cudaevidence.Fail,
+	for v, want := range map[diag.EvidenceVerdict]diag.EvidenceVerdict{
+		diag.Complete:    diag.Unqualified,
+		diag.Unqualified: diag.Unqualified,
+		diag.Incomplete:  diag.Incomplete,
+		diag.Fail:        diag.Fail,
 	} {
-		j := d.unqualify(cudaevidence.Judgment{Verdict: v})
+		j := d.unqualify(diag.EvidenceJudgment{Verdict: v})
 		if j.Verdict != want || !slices.Equal(j.Reasons, []string{"diagnostic configuration (target: CUDAPROF_API_CALLBACKS=all (exported)); its numbers are reported, not qualified"}) {
 			t.Errorf("%s: %+v, want %s", v, j, want)
 		}
@@ -295,7 +295,7 @@ func TestRunABDiagnosticArm(t *testing.T) {
 	if err := json.Unmarshal(data, &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Verdict == nil || rep.Verdict.Verdict != cudaevidence.Unqualified {
+	if rep.Verdict == nil || rep.Verdict.Verdict != diag.Unqualified {
 		t.Fatalf("verdict %+v, want UNQUALIFIED", rep.Verdict)
 	}
 	if want := []string{"CUDAPROF_API_CALLBACKS=all (exported)"}; !rep.Diagnostic || len(rep.DiagnosticArms) != 1 || !slices.Equal(rep.DiagnosticArms["target"], want) {

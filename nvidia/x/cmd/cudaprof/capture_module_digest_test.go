@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestModuleDigests reads journals whose kernels name modules and checks that
@@ -130,7 +130,7 @@ func TestModuleDigests(t *testing.T) {
 			}
 
 			// The digest reaches the profile as a label on the kernel's sample.
-			p := cudacapture.BuildActivityProfile(moduleSession, 1234, activities, nil)
+			p := cudaprof.BuildActivityProfile(moduleSession, 1234, activities, nil)
 			byModule := map[string]string{}
 			for _, a := range activities {
 				byModule[fmt.Sprint(a.ModuleID)] = a.ModuleSHA256

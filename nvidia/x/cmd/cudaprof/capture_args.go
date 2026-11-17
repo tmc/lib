@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // captureArgsJoin reports how much of a capture's kernel work carries the
@@ -142,20 +142,20 @@ type captureGraphTotals struct {
 // captureArgsPayload is one args record. A launch's first part carries the
 // layout; every part carries its byte offset into the image.
 type captureArgsPayload struct {
-	Kind         string                    `json:"kind"`
-	Correlation  uint32                    `json:"correlation"`
-	Path         string                    `json:"path"`
-	Size         uint64                    `json:"size"`
-	FullSize     uint64                    `json:"full_size"`
-	Params       []cudacapture.KernelParam `json:"params"`
-	ParamsBeyond bool                      `json:"params_beyond"`
-	Absent       string                    `json:"absent"`
-	LayoutAbsent string                    `json:"layout_absent"`
-	Capture      string                    `json:"capture"`
-	Part         uint32                    `json:"part"`
-	Offset       uint64                    `json:"offset"`
-	Hex          string                    `json:"hex"`
-	Last         bool                      `json:"last"`
+	Kind         string                 `json:"kind"`
+	Correlation  uint32                 `json:"correlation"`
+	Path         string                 `json:"path"`
+	Size         uint64                 `json:"size"`
+	FullSize     uint64                 `json:"full_size"`
+	Params       []cudaprof.KernelParam `json:"params"`
+	ParamsBeyond bool                   `json:"params_beyond"`
+	Absent       string                 `json:"absent"`
+	LayoutAbsent string                 `json:"layout_absent"`
+	Capture      string                 `json:"capture"`
+	Part         uint32                 `json:"part"`
+	Offset       uint64                 `json:"offset"`
+	Hex          string                 `json:"hex"`
+	Last         bool                   `json:"last"`
 
 	// A graph node snapshot's head.
 	Snapshot        uint64    `json:"snapshot"`
@@ -182,7 +182,7 @@ type argSets struct {
 }
 
 type argLaunch struct {
-	args   cudacapture.KernelArgs
+	args   cudaprof.KernelArgs
 	size   uint64
 	hex    strings.Builder
 	part   uint32
@@ -194,7 +194,7 @@ type argLaunch struct {
 	capture string
 
 	// A graph node snapshot's head, set by its first part.
-	graph           *cudacapture.GraphNodeArgs
+	graph           *cudaprof.GraphNodeArgs
 	deviceUpdatable bool
 	deviceLaunch    bool
 }
@@ -236,7 +236,7 @@ func (s *argSets) add(raw []byte) error {
 			l.broken = true
 			return nil
 		}
-		l = &argLaunch{size: p.Size, args: cudacapture.KernelArgs{
+		l = &argLaunch{size: p.Size, args: cudaprof.KernelArgs{
 			Path:         p.Path,
 			FullSize:     p.FullSize,
 			Params:       p.Params,
@@ -245,7 +245,7 @@ func (s *argSets) add(raw []byte) error {
 			LayoutAbsent: p.LayoutAbsent,
 		}, capture: p.Capture}
 		if p.Kind == "graph_args" {
-			l.graph = &cudacapture.GraphNodeArgs{
+			l.graph = &cudaprof.GraphNodeArgs{
 				Snapshot:       p.Snapshot,
 				Event:          p.Event,
 				Correlation:    p.Correlation,
@@ -365,7 +365,7 @@ func joinKernelArgs(sets argSets, activities []captureActivity, producer *captur
 
 // countArgsAbsent counts, for a joined kernel, the parameters and layout its
 // arguments are missing.
-func countArgsAbsent(j *captureArgsJoin, args *cudacapture.KernelArgs) {
+func countArgsAbsent(j *captureArgsJoin, args *cudaprof.KernelArgs) {
 	if args.LayoutAbsent != "" {
 		countReason(&j.Absent, args.LayoutAbsent)
 	}
@@ -447,7 +447,7 @@ func newGraphTimeline(snapshots map[uint64]*argLaunch, producer *captureArgsTota
 
 // args returns the arguments of a graph-launched kernel record, or nil and
 // why it has none.
-func (g *graphTimeline) args(a *captureActivity) (*cudacapture.KernelArgs, string) {
+func (g *graphTimeline) args(a *captureActivity) (*cudaprof.KernelArgs, string) {
 	if g.lost {
 		return nil, "snapshot_lost"
 	}

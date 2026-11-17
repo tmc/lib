@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 // These controls call only the writer and process-map receipt code.
@@ -36,11 +36,11 @@ func TestSidecarNativeWriterRestoredBeforeEdit(t *testing.T) {
 			}()
 			checked := false
 			sentinel := errors.New("restored control refusal")
-			w := &sidecarNativeWatch{path: path, dir: dir, codes: codes, index: 1, proof: proof, reports: []*cudahotswap.PushResult{reports[0]}, cancel: func() {}}
-			w.validate = func(index int, r *cudahotswap.PushResult, text string) error {
+			w := &sidecarNativeWatch{path: path, dir: dir, codes: codes, index: 1, proof: proof, reports: []*hotswap.PushResult{reports[0]}, cancel: func() {}}
+			w.validate = func(index int, r *hotswap.PushResult, text string) error {
 				return sidecarValidateNativeReport(index, r, text, codes[index], rows[3])
 			}
-			w.recheck = func(state cudahotswap.State) error {
+			w.recheck = func(state hotswap.State) error {
 				if state != reports[1].Selected {
 					t.Fatal("restored state differs")
 				}
@@ -59,7 +59,7 @@ func TestSidecarNativeWriterRestoredBeforeEdit(t *testing.T) {
 			}
 			data, err := json.Marshal(struct {
 				Kernel string
-				Result *cudahotswap.PushResult
+				Result *hotswap.PushResult
 				Error  string
 			}{"kernel", reports[1], "wrong"})
 			if err != nil {

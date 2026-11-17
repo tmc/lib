@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func TestExportOverviewUnions(t *testing.T) {
-	r := overview.Analyze(timeline.Records{Activities: []timeline.Activity{{Journal: "j", Name: "raw", Start: 10, End: 30, Subtype: "kernel"}, {Journal: "j", Name: "other", Start: 20, End: 40, Subtype: "kernel"}}}, "driver", nil)
+	r := cudaprof.AnalyzeOverview(timeline.Records{Activities: []timeline.Activity{{Journal: "j", Name: "raw", Start: 10, End: 30, Subtype: "kernel"}, {Journal: "j", Name: "other", Start: 20, End: 40, Subtype: "kernel"}}}, "driver", nil)
 	var b bytes.Buffer
 	if err := writeOverviewTrace(&b, r, 10, 1<<48); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestExportSummaryFlags(t *testing.T) {
 
 func TestExportObservedAndInferredEvents(t *testing.T) {
 	delivered := int64(40)
-	r := overview.Report{Hierarchy: &overview.Node{Kind: "capture", Label: "capture"}, Tokens: []overview.Token{{Index: 2, Journal: "j", ID: "token2", Provenance: "observed", Delivery: &delivered, References: []overview.Reference{{Journal: "j", Kind: "marker", Index: 3}}, Materialization: []overview.Reference{{Journal: "j", Kind: "range", Index: 1}}, MaterializationRanges: []overview.Interval{{Journal: "j", Start: 30, End: 35}}}}, Inferred: []overview.Token{{Index: 0, Journal: "j", InferredBoundary: &overview.Interval{Journal: "j", Start: 10, End: 20}}}}
+	r := cudaprof.OverviewReport{Hierarchy: &cudaprof.OverviewNode{Kind: "capture", Label: "capture"}, Tokens: []cudaprof.Token{{Index: 2, Journal: "j", ID: "token2", Provenance: "observed", Delivery: &delivered, References: []cudaprof.Reference{{Journal: "j", Kind: "marker", Index: 3}}, Materialization: []cudaprof.Reference{{Journal: "j", Kind: "range", Index: 1}}, MaterializationRanges: []cudaprof.Interval{{Journal: "j", Start: 30, End: 35}}}}, Inferred: []cudaprof.Token{{Index: 0, Journal: "j", InferredBoundary: &cudaprof.Interval{Journal: "j", Start: 10, End: 20}}}}
 	var b bytes.Buffer
 	if err := writeOverviewTrace(&b, r, 10, 1<<48); err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestExportOverviewReferencesOnce(t *testing.T) {
 	for i := 0; i < count; i++ {
 		records.Activities = append(records.Activities, timeline.Activity{Journal: "j", Name: "spin", Subtype: "kernel", Start: int64(i*3 + 1), End: int64(i*3 + 2)})
 	}
-	r := overview.Analyze(records, "driver", nil)
+	r := cudaprof.AnalyzeOverview(records, "driver", nil)
 	var b bytes.Buffer
 	if err := writeOverviewTrace(&b, r, 1, 1<<48); err != nil {
 		t.Fatal(err)

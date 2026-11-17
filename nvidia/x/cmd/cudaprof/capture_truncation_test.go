@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // probeStatus is the capture-status.json a real ds4-min capture produced on the
@@ -508,7 +508,7 @@ func TestCaptureHelpDocumentsTheBudgetFlags(t *testing.T) {
 		}
 	}
 	// The defaults differ; documenting one value for both would be wrong.
-	if cudacapture.MaxCaptureFileBytes == cudacapture.MaxCaptureTotalBytes {
+	if cudaprof.MaxCaptureFileBytes == cudaprof.MaxCaptureTotalBytes {
 		t.Fatal("this test cannot tell the two budgets apart if they are equal")
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // reportProvenance states when a profile was taken and checks that it was taken
@@ -26,7 +26,7 @@ import (
 // reaches. The tool had the mismatched build ID in hand throughout and said
 // nothing. A mismatch is reported rather than refused: the profile is still a
 // valid profile of something, and the reader is the one who knows of what.
-func reportProvenance(w io.Writer, cap *cudacapture.Capture) {
+func reportProvenance(w io.Writer, cap *cudaprof.Capture) {
 	if cap == nil || cap.Profile == nil {
 		return
 	}

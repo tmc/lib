@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestRetainedDisasmRegionCounters(t *testing.T) {
@@ -37,8 +37,8 @@ func TestRetainedDisasmRegionCounters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cap := &cudacapture.Capture{Profile: p, Files: files, Code: cudacapture.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"}}
-	code, err := cudacapture.LoadCode(cap)
+	cap := &cudaprof.Capture{Profile: p, Files: files, Code: cudaprof.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"}}
+	code, err := cudaprof.LoadCode(cap)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestRetainedDisasmRegionCounters(t *testing.T) {
 		t.Fatalf("incorrect scope description: %s", comments)
 	}
 	capturePath := filepath.Join(t.TempDir(), "capture")
-	if err := cudacapture.WriteDir(capturePath, cap); err != nil {
+	if err := cudaprof.WriteDir(capturePath, cap); err != nil {
 		t.Fatal(err)
 	}
 	oldArgs := os.Args

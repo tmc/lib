@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // argsImage is the device-side layout of M, N, K (int32), alpha (float32),
@@ -92,7 +92,7 @@ func TestObserveJournalJoinsArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byCorr := map[uint32]*cudacapture.KernelArgs{}
+	byCorr := map[uint32]*cudaprof.KernelArgs{}
 	for _, a := range activities {
 		byCorr[a.Correlation] = a.Args
 	}
@@ -168,7 +168,7 @@ func TestObserveJournalJoinsArgs(t *testing.T) {
 	j.Producer = producer
 
 	// The bytes reach the profile as labels on each kernel's sample.
-	p := cudacapture.BuildActivityProfile(moduleSession, 1234, activities, nil)
+	p := cudaprof.BuildActivityProfile(moduleSession, 1234, activities, nil)
 	labelled := 0
 	for _, s := range p.Sample {
 		if v := s.Label["args_hex"]; len(v) == 1 {
@@ -356,7 +356,7 @@ func TestCaptureArgsEndToEnd(t *testing.T) {
 		if p := j.Producer; p == nil || p.Recorded != j.Kernels {
 			t.Errorf("producer %+v recorded other than the %d kernels", p, j.Kernels)
 		}
-		var a *cudacapture.KernelArgs
+		var a *cudaprof.KernelArgs
 		for _, rec := range result.Activities {
 			if rec.Correlation == 302 {
 				a = rec.Args

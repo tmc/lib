@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // Submission parity preserves native match results, including absence and
@@ -44,7 +44,7 @@ func TestTraceSubmissionSQLParity(t *testing.T) {
 			records.Activities = append([]timeline.Activity(nil), base.Activities...)
 			records.Calls = append([]timeline.Call(nil), base.Calls...)
 			tt.edit(&records)
-			session, err := traceanalysis.New(records, traceanalysis.Options{CollectorComplete: true, Domain: "driver"})
+			session, err := cudaprof.NewTraceAnalysisSession(records, cudaprof.TraceAnalysisOptions{CollectorComplete: true, Domain: "driver"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +57,7 @@ func TestTraceSubmissionSQLParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"correlations", "unmatched"} {
-				sql, err := traceanalysis.SQLDomain(name, "driver")
+				sql, err := cudaprof.SQLDomain(name, "driver")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -111,7 +111,7 @@ func TestTraceSubmissionSQLParity(t *testing.T) {
 				}
 			}
 			// Domain selection cannot use retained driver receipts as runtime evidence.
-			sql, err := traceanalysis.SQLDomain("correlations", "runtime")
+			sql, err := cudaprof.SQLDomain("correlations", "runtime")
 			if err != nil {
 				t.Fatal(err)
 			}

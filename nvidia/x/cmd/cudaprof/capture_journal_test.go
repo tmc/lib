@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // cdw1Journal writes a representative CDW1 journal: bootstrap, capability, n
@@ -236,7 +236,7 @@ func TestInspectOmittedJournalNamesSurviveCompression(t *testing.T) {
 	if !strings.Contains(got.Reason, "compressed journal exceeds") {
 		t.Fatalf("reason = %q, want the compressed-size reason", got.Reason)
 	}
-	if !cudacapture.IsJournalName(got.Name) {
+	if !cudaprof.IsJournalName(got.Name) {
 		t.Fatalf("omitted name %q is not recognized as a journal", got.Name)
 	}
 }

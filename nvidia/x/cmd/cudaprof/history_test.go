@@ -10,9 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudaprofilehistory"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestHistoryCommandRegistration(t *testing.T) {
@@ -29,7 +28,7 @@ func TestHistoryCommandRegistration(t *testing.T) {
 
 func TestHistoryOfflineHandlersBounded(t *testing.T) {
 	dir := t.TempDir()
-	s, err := cudaprofilehistory.NewStore(cudaprofilehistory.Limits{MaxRecords: 2, MaxBytes: 4096, MaxRecordBytes: 2048})
+	s, err := cudaprof.NewStore(cudaprof.HistoryLimits{MaxRecords: 2, MaxBytes: 4096, MaxRecordBytes: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +45,7 @@ func TestHistoryOfflineHandlersBounded(t *testing.T) {
 	if strings.TrimSpace(out.String()) != "[]" {
 		t.Fatal(out.String())
 	}
-	request := cudaprofilehistory.BisectRequest{Candidates: []string{"first", "middle", "last"}, Predicate: "correctness", MaxCandidates: 3}
+	request := cudaprof.BisectRequest{Candidates: []string{"first", "middle", "last"}, Predicate: "correctness", MaxCandidates: 3}
 	b, _ := json.Marshal(request)
 	path = filepath.Join(dir, "request.json")
 	os.WriteFile(path, b, 0600)
@@ -54,7 +53,7 @@ func TestHistoryOfflineHandlersBounded(t *testing.T) {
 	if err := runBisectCommand([]string{path}, &out); err != nil {
 		t.Fatal(err)
 	}
-	var p cudaprofilehistory.BisectPlan
+	var p cudaprof.BisectPlan
 	if err := json.Unmarshal(out.Bytes(), &p); err != nil || p.Next != "middle" || p.FirstBad != "" {
 		t.Fatalf("offline plan invented execution: %+v %v", p, err)
 	}
@@ -75,11 +74,11 @@ func TestHistoryOfflineHandlersBounded(t *testing.T) {
 
 func TestHistoryOfflineFailedObservationCompare(t *testing.T) {
 	d := strings.Repeat("1", 64)
-	compiler := cudacache.CompilerIdentity{NVRTCVersion: "13", DriverSONAME: "libcuda", TargetArch: "sm_90", OutputKind: nvrtcx.OutputPTX}
-	workload := cudacache.WorkloadIdentity{ProgramID: "test", NumericalMode: "fp32"}
+	compiler := nvrtc.CacheCompilerIdentity{NVRTCVersion: "13", DriverSONAME: "libcuda", TargetArch: "sm_90", OutputKind: nvrtc.OutputPTX}
+	workload := nvrtc.WorkloadIdentity{ProgramID: "test", NumericalMode: "fp32"}
 	receipt := []byte("compiler failure")
 	hash := sha256.Sum256(receipt)
-	row := cudaprofilehistory.Record{Version: 1, SourceDigest: d, InputDigest: d, PlanDigest: d, CompilerInputKey: "source", Compiler: compiler, CompilerKey: cudacache.CompilerCacheKey("source", compiler), Workload: workload, WorkloadKey: workload.Key(), NumericalMode: "fp32", Entry: "kernel", Target: "sm_90", Receipt: receipt, ReceiptDigest: hex.EncodeToString(hash[:]), Status: "compile_failed", Reason: "compiler failure", Correctness: cudaprofilehistory.Correctness{Verdict: cudaprofilehistory.Unknown}}
+	row := cudaprof.HistoryRecord{Version: 1, SourceDigest: d, InputDigest: d, PlanDigest: d, CompilerInputKey: "source", Compiler: compiler, CompilerKey: nvrtc.CompilerCacheKey("source", compiler), Workload: workload, WorkloadKey: workload.Key(), NumericalMode: "fp32", Entry: "kernel", Target: "sm_90", Receipt: receipt, ReceiptDigest: hex.EncodeToString(hash[:]), Status: "compile_failed", Reason: "compiler failure", Correctness: cudaprof.Correctness{Verdict: cudaprof.Unknown}}
 	data, err := json.Marshal(row)
 	if err != nil {
 		t.Fatal(err)
@@ -92,14 +91,14 @@ func TestHistoryOfflineFailedObservationCompare(t *testing.T) {
 	if err := runHistoryCommand([]string{"compare", path, path}, &out); err != nil {
 		t.Fatal(err)
 	}
-	var report cudaprofilehistory.Comparison
+	var report cudaprof.HistoryComparison
 	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Performance != cudaprofilehistory.Unknown || report.AfterCorrectness.Verdict != cudaprofilehistory.Unknown {
+	if report.Performance != cudaprof.Unknown || report.AfterCorrectness.Verdict != cudaprof.Unknown {
 		t.Fatal("offline failure became qualified outcome")
 	}
-	store, err := cudaprofilehistory.NewStore(cudaprofilehistory.Limits{MaxRecords: 2, MaxBytes: 65536, MaxRecordBytes: 16384})
+	store, err := cudaprof.NewStore(cudaprof.HistoryLimits{MaxRecords: 2, MaxBytes: 65536, MaxRecordBytes: 16384})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +117,7 @@ func TestHistoryOfflineFailedObservationCompare(t *testing.T) {
 	if err := runHistoryCommand([]string{snapshot}, &out); err != nil {
 		t.Fatal(err)
 	}
-	var rows []cudaprofilehistory.Record
+	var rows []cudaprof.HistoryRecord
 	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].Status != "compile_failed" {
 		t.Fatalf("failed observation omitted: %+v %v", rows, err)
 	}

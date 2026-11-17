@@ -11,7 +11,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestCaptureIKETHelperProcess(t *testing.T) {
@@ -54,26 +54,26 @@ func TestCaptureIKETHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func readCaptureAndManifest(t *testing.T, capturePath string) (*cudacapture.Capture, cudacapture.Manifest) {
+func readCaptureAndManifest(t *testing.T, capturePath string) (*cudaprof.Capture, cudaprof.Manifest) {
 	t.Helper()
 	f, err := os.Open(capturePath)
 	if err != nil {
 		t.Fatalf("open capture: %v", err)
 	}
 	defer f.Close()
-	cap, err := cudacapture.Read(f)
+	cap, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatalf("cudacapture.Read: %v", err)
 	}
 	unpackDir := filepath.Join(t.TempDir(), "unpacked")
-	if err := cudacapture.WriteDir(unpackDir, cap); err != nil {
+	if err := cudaprof.WriteDir(unpackDir, cap); err != nil {
 		t.Fatalf("cudacapture.WriteDir: %v", err)
 	}
 	manifestBytes, err := os.ReadFile(filepath.Join(unpackDir, "manifest.json"))
 	if err != nil {
 		t.Fatalf("read manifest.json: %v", err)
 	}
-	var m cudacapture.Manifest
+	var m cudaprof.Manifest
 	if err := json.Unmarshal(manifestBytes, &m); err != nil {
 		t.Fatalf("unmarshal manifest.json: %v", err)
 	}

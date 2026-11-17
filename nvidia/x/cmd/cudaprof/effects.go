@@ -13,8 +13,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const effectsUsage = `usage: cudaprof effects [-json] [-library REGEXP] [-min FRACTION] capture
@@ -83,7 +83,7 @@ func runEffectsCommand(args []string, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("-library: %w", err)
 	}
-	cap, err := readCapturePathLimits(fs.Arg(0), cudacapture.Limits{})
+	cap, err := readCapturePathLimits(fs.Arg(0), cudaprof.Limits{})
 	if err != nil {
 		return fmt.Errorf("read capture %s: %w", fs.Arg(0), err)
 	}
@@ -115,7 +115,7 @@ type launchKey struct {
 
 // launchedKernels counts the kernel launches in cap's profile by module
 // and symbol, after attributing unlabelled launches by symbol.
-func launchedKernels(cap *cudacapture.Capture) map[launchKey]int {
+func launchedKernels(cap *cudaprof.Capture) map[launchKey]int {
 	inferModules(cap)
 	n := make(map[launchKey]int)
 	if cap.Profile == nil {
@@ -148,20 +148,20 @@ func launchName(s *profile.Sample) string {
 }
 
 // captureEffects reads the contract of every kernel cap launched.
-func captureEffects(cap *cudacapture.Capture, lib *regexp.Regexp) (*effectsReport, error) {
+func captureEffects(cap *cudaprof.Capture, lib *regexp.Regexp) (*effectsReport, error) {
 	launched := launchedKernels(cap)
 	if len(launched) == 0 {
 		return nil, errors.New("effects: the capture launched no kernels")
 	}
-	byLabel := make(map[string]cudacapture.Module)
+	byLabel := make(map[string]cudaprof.Module)
 	for _, m := range cap.Modules {
 		if l := moduleLabel(m); l != "" {
 			byLabel[l] = m
 		}
 	}
 	type module struct {
-		im  *cudasass.CubinImage
-		dis *cudasass.Disassembly
+		im  *sass.CubinImage
+		dis *sass.Disassembly
 		err error
 	}
 	modules := make(map[string]*module)
@@ -181,15 +181,15 @@ func captureEffects(cap *cudacapture.Capture, lib *regexp.Regexp) (*effectsRepor
 			m.err = errors.New("module image not captured")
 			return m
 		}
-		if m.im, m.err = cudasass.OpenCubin(cubin); m.err != nil {
+		if m.im, m.err = sass.OpenCubin(cubin); m.err != nil {
 			return m
 		}
 		// The module's own listing, or its own cubin disassembled: never
 		// another module's listing, which may define the same symbol.
 		if listing := cap.Files[mod.Code.SASS]; mod.Code.SASS != "" && len(listing) > 0 {
-			m.dis, m.err = cudasass.ParseString(string(listing))
+			m.dis, m.err = sass.ParseString(string(listing))
 		} else {
-			m.dis, m.err = cudasass.DisassembleCUBIN(cubin)
+			m.dis, m.err = sass.DisassembleCUBIN(cubin)
 		}
 		return m
 	}
@@ -197,7 +197,7 @@ func captureEffects(cap *cudacapture.Capture, lib *regexp.Regexp) (*effectsRepor
 	for key, launches := range launched {
 		row := effectsRow{Kernel: key.name, Module: key.module, Launches: launches, Library: lib.MatchString(key.name), Clauses: make(map[string]string)}
 		m := open(key.module)
-		var c *cudasass.Contract
+		var c *sass.Contract
 		err := m.err
 		if err == nil {
 			sum := m.im.SHA256()
@@ -208,7 +208,7 @@ func captureEffects(cap *cudacapture.Capture, lib *regexp.Regexp) (*effectsRepor
 				c, err = m.im.Contract(fn, key.name)
 			}
 		}
-		for _, cl := range cudasass.Clauses {
+		for _, cl := range sass.Clauses {
 			why := ""
 			if err != nil {
 				why = err.Error()
@@ -258,7 +258,7 @@ func captureEffects(cap *cudacapture.Capture, lib *regexp.Regexp) (*effectsRepor
 	return r, nil
 }
 
-func ordinal(l cudasass.ParamLayout, off int) int {
+func ordinal(l sass.ParamLayout, off int) int {
 	if p, ok := l.Param(off); ok {
 		return p.Ordinal
 	}
@@ -278,7 +278,7 @@ func rw(r, w bool) string {
 func printEffects(w io.Writer, r *effectsReport) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprint(tw, "KERNEL\tMODULE\tCUBIN\tLAUNCHES\tTARGET")
-	for _, cl := range cudasass.Clauses {
+	for _, cl := range sass.Clauses {
 		fmt.Fprintf(tw, "\t%s", strings.ToUpper(cl.String()))
 	}
 	fmt.Fprintln(tw, "\tCOVERED")
@@ -289,7 +289,7 @@ func printEffects(w io.Writer, r *effectsReport) {
 			sha = sha[:12]
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s", k.Kernel, k.Module, sha, k.Launches, k.Target)
-		for _, cl := range cudasass.Clauses {
+		for _, cl := range sass.Clauses {
 			mark := "derived"
 			if why := k.Clauses[cl.String()]; why != "" {
 				mark = "-"
@@ -319,7 +319,7 @@ func printEffects(w io.Writer, r *effectsReport) {
 		pct = 100 * float64(r.Covered) / float64(r.Ours)
 	}
 	fmt.Fprintf(w, "contracts derived for %d of %d launched kernels (%.0f%%); %d library kernels listed apart\n", r.Covered, r.Ours, pct, r.Library)
-	for _, cl := range cudasass.Clauses {
+	for _, cl := range sass.Clauses {
 		fmt.Fprintf(w, "  %-9s derived for %d of %d\n", cl, r.ByClause[cl.String()], r.Ours)
 	}
 }

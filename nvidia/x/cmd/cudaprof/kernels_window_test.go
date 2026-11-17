@@ -13,9 +13,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
-	"github.com/tmc/lib/nvidia/x/cudaprof/window"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // decodeCapture is the golden multi-window capture of testdata/kernels:
@@ -29,7 +28,7 @@ import (
 // [b+10,b+10+d], mlp [b+30,b+60], mlp [b+100,b+120]) then argmax [b+500,b+505]
 // and, in the first three steps only, sampler [b+600,b+610]. d is 40, 42, 44
 // and 400. The profiler ranges are [900,6100) and [9900,14100).
-func decodeCapture(t *testing.T, mutate func(payload map[string]any) bool) *cudacapture.Capture {
+func decodeCapture(t *testing.T, mutate func(payload map[string]any) bool) *cudaprof.Capture {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", "kernels", "decode.records.jsonl"))
 	if err != nil {
@@ -110,7 +109,7 @@ func TestKernelWindows(t *testing.T) {
 		nanos   int64
 		steps   int
 		rows    []row
-		graphs  []kernelstat.Graph
+		graphs  []cudaprof.KernelStatGraph
 		notes   []string
 		wantErr string
 	}{
@@ -139,7 +138,7 @@ func TestKernelWindows(t *testing.T) {
 			// Replay 3: span 400, sum 450, busy 400. The sum is under the
 			// span where the device idles between nodes and over it where
 			// they overlap.
-			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, ResolvedSpanSumNanos: 730, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610, KernelOverlapNanos: 116, IdleNanos: 120}},
+			graphs: []cudaprof.KernelStatGraph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, ResolvedSpanSumNanos: 730, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610, KernelOverlapNanos: 116, IdleNanos: 120}},
 			notes: []string{
 				"6 device record(s) lie outside the selected window",
 				"1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps",
@@ -154,7 +153,7 @@ func TestKernelWindows(t *testing.T) {
 				{kernel: "mlp", launches: 2, summed: 50, mean: 25, median: 20, min: 20, max: 30, launchesPerStep: 2, nanosPerStep: 50, whole: true, regs: "32", static: "64", dynamic: "0", threads: "128", blocks: "unknown", note: noImage},
 				{kernel: "argmax", launches: 1, summed: 5, mean: 5, median: 5, min: 5, max: 5, launchesPerStep: 1, nanosPerStep: 5, whole: true, regs: "unknown", static: "unknown", dynamic: "unknown", threads: "unknown", blocks: "unknown", note: "threads per block unknown"},
 			},
-			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 1, Resolved: 1, Nodes: 3, SpanSumNanos: 400, SpanMedianNanos: 400, ResolvedSpanSumNanos: 400, KernelSumNanos: 450, KernelSumMedianNanos: 450, KernelBusyNanos: 400, KernelOverlapNanos: 50}},
+			graphs: []cudaprof.KernelStatGraph{{Journal: "capture.journal", GraphID: 5, Replays: 1, Resolved: 1, Nodes: 3, SpanSumNanos: 400, SpanMedianNanos: 400, ResolvedSpanSumNanos: 400, KernelSumNanos: 450, KernelSumMedianNanos: 450, KernelBusyNanos: 400, KernelOverlapNanos: 50}},
 		},
 		{
 			// The warmup's slow attn is in the warmup window and nowhere
@@ -186,7 +185,7 @@ func TestKernelWindows(t *testing.T) {
 				{kernel: "sampler", launches: 3, summed: 30, mean: 10, median: 10, min: 10, max: 10, launchesPerStep: 0.375, nanosPerStep: 3.75, regs: "unknown", static: "unknown", dynamic: "unknown", threads: "unknown", blocks: "unknown", note: "threads per block unknown"},
 				{kernel: "argmax", launches: 4, summed: 20, mean: 5, median: 5, min: 5, max: 5, launchesPerStep: 0.5, nanosPerStep: 2.5, regs: "unknown", static: "unknown", dynamic: "unknown", threads: "unknown", blocks: "unknown", note: "threads per block unknown"},
 			},
-			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, ResolvedSpanSumNanos: 730, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610, KernelOverlapNanos: 116, IdleNanos: 120}},
+			graphs: []cudaprof.KernelStatGraph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, ResolvedSpanSumNanos: 730, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610, KernelOverlapNanos: 116, IdleNanos: 120}},
 		},
 		{name: "marker kernel steps", opts: windowOpts("decode"), kopts: kernelOptions{perStep: "kernel:^argmax$"}, nanos: 3600, steps: 4},
 		{name: "replay steps by graph", opts: windowOpts("decode"), kopts: kernelOptions{perStep: "replays:5"}, nanos: 3600, steps: 4},
@@ -332,7 +331,7 @@ func TestKernelWindowEnvelopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 4, SpanSumNanos: 2000, SpanMedianNanos: 500}}
+	want := []cudaprof.KernelStatGraph{{Journal: "capture.journal", GraphID: 5, Replays: 4, SpanSumNanos: 2000, SpanMedianNanos: 500}}
 	if !reflect.DeepEqual(r.Graphs, want) {
 		t.Errorf("graphs = %+v, want %+v", r.Graphs, want)
 	}
@@ -389,12 +388,12 @@ func TestKernelWindowsGolden(t *testing.T) {
 	if err := l.write(&list); err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []window.Name{
-		{Name: "startup", Source: window.Profiler, Count: 1, Nanos: 5200, First: 900},
-		{Name: "load", Source: window.NVTX, Count: 1, Nanos: 4000, First: 1000},
-		{Name: "warmup", Source: window.NVTX, Count: 1, Nanos: 1000, First: 5000},
-		{Name: "serve", Source: window.Profiler, Count: 1, Nanos: 4200, First: 9900},
-		{Name: "decode", Source: window.NVTX, Count: 4, Nanos: 3600, First: 10000},
+	wantNames := []cudaprof.Name{
+		{Name: "startup", Source: cudaprof.Profiler, Count: 1, Nanos: 5200, First: 900},
+		{Name: "load", Source: cudaprof.NVTX, Count: 1, Nanos: 4000, First: 1000},
+		{Name: "warmup", Source: cudaprof.NVTX, Count: 1, Nanos: 1000, First: 5000},
+		{Name: "serve", Source: cudaprof.Profiler, Count: 1, Nanos: 4200, First: 9900},
+		{Name: "decode", Source: cudaprof.NVTX, Count: 4, Nanos: 3600, First: 10000},
 	}
 	if !reflect.DeepEqual(l.Windows, wantNames) {
 		t.Errorf("windows =\n%+v\nwant\n%+v", l.Windows, wantNames)
@@ -414,7 +413,7 @@ func writeDecodeCapture(t *testing.T, mutate func(map[string]any) bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, decodeCapture(t, mutate)); err != nil {
+	if err := cudaprof.Write(f, decodeCapture(t, mutate)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -568,11 +567,11 @@ func TestWindowMark(t *testing.T) {
 		t.Errorf("file = %q, want %q", data, want)
 	}
 	// What window-mark writes, -window-file reads.
-	set, err := window.Parse(bytes.NewReader(data))
+	set, err := cudaprof.ParseWindow(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := window.Set{{Name: "warmup", Source: window.Supplied, Start: 1500, End: 2000}, {Name: "decode", Source: window.Supplied, Start: 2500, End: 3000}}
+	want := cudaprof.Set{{Name: "warmup", Source: cudaprof.Supplied, Start: 1500, End: 2000}, {Name: "decode", Source: cudaprof.Supplied, Start: 2500, End: 3000}}
 	if !reflect.DeepEqual(set, want) {
 		t.Errorf("Parse = %+v, want %+v", set, want)
 	}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 const ms = 1_000_000

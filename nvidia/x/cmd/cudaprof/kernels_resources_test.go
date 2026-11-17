@@ -7,12 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func known(v uint32) kernelstat.Resource { return kernelstat.Resource{Value: v, Known: true} }
+func known(v uint32) cudaprof.Resource { return cudaprof.Resource{Value: v, Known: true} }
 
 func provenanceFile(arch string) []byte {
 	data, err := json.Marshal(map[string]string{"arch": arch})
@@ -26,17 +25,17 @@ func provenanceFile(arch string) []byte {
 // probed sm_121 table: 48 warps, 24 blocks, 65536 registers and 102400 bytes
 // of shared memory per SM.
 func TestResidentBlocks(t *testing.T) {
-	launch := func(regs, static, dynamic, threads kernelstat.Resource) kernelstat.Resources {
-		return kernelstat.Resources{RegistersPerThread: regs, StaticSharedBytes: static, DynamicSharedBytes: dynamic, ThreadsPerBlock: threads}
+	launch := func(regs, static, dynamic, threads cudaprof.Resource) cudaprof.Resources {
+		return cudaprof.Resources{RegistersPerThread: regs, StaticSharedBytes: static, DynamicSharedBytes: dynamic, ThreadsPerBlock: threads}
 	}
-	varies := kernelstat.Resource{Value: 256, Known: true, Varies: true}
-	var unknown kernelstat.Resource
-	image := &cudaoccupancy.KernelResource{Name: "k", RegisterAllocation: cudaoccupancy.RegisterAllocationPresent, Registers: 32, StaticSharedMem: 9216}
+	varies := cudaprof.Resource{Value: 256, Known: true, Varies: true}
+	var unknown cudaprof.Resource
+	image := &sass.KernelResource{Name: "k", RegisterAllocation: sass.RegisterAllocationPresent, Registers: 32, StaticSharedMem: 9216}
 	tests := []struct {
 		name   string
 		arch   string
-		res    kernelstat.Resources
-		image  *cudaoccupancy.KernelResource
+		res    cudaprof.Resources
+		image  *sass.KernelResource
 		blocks int // -1: unknown
 		limit  string
 		basis  string
@@ -44,19 +43,19 @@ func TestResidentBlocks(t *testing.T) {
 	}{
 		// 256 threads are 8 warps: 48/8 = 6 blocks. 40 registers a thread
 		// are 10240 a block: 65536/10240 = 6.
-		{"records", "sm_121", launch(known(40), known(0), known(0), known(256)), nil, 6, cudaoccupancy.LimitNone, "launch records", ""},
+		{"records", "sm_121", launch(known(40), known(0), known(0), known(256)), nil, 6, sass.LimitNone, "launch records", ""},
 		// 128 registers a thread are 32768 a block of 8 warps: 2 blocks.
-		{"register limited", "sm_121", launch(known(128), known(0), known(0), known(256)), nil, 2, cudaoccupancy.LimitRegisters, "launch records", ""},
+		{"register limited", "sm_121", launch(known(128), known(0), known(0), known(256)), nil, 2, sass.LimitRegisters, "launch records", ""},
 		// Regression case B3: 512 threads are 16 warps, of which 48 warps
 		// hold 3 blocks; 64 registers a thread are 32768 a block, of which
 		// 65536 hold 2.
-		{"64 registers 512 threads", "sm_121", launch(known(64), known(0), known(0), known(512)), nil, 2, cudaoccupancy.LimitRegisters, "launch records", ""},
-		{"32 registers 512 threads", "sm_121", launch(known(32), known(0), known(0), known(512)), nil, 3, cudaoccupancy.LimitNone, "launch records", ""},
+		{"64 registers 512 threads", "sm_121", launch(known(64), known(0), known(0), known(512)), nil, 2, sass.LimitRegisters, "launch records", ""},
+		{"32 registers 512 threads", "sm_121", launch(known(32), known(0), known(0), known(512)), nil, 3, sass.LimitNone, "launch records", ""},
 		// The image charges 9216 bytes a block and the launch adds 16384:
 		// 102400/25600 = 4 blocks, under the 12 that 4 warps allow.
-		{"image", "sm_121", launch(known(32), known(8192), known(16384), known(128)), image, 4, cudaoccupancy.LimitSharedMemory, "module image and launch records", ""},
+		{"image", "sm_121", launch(known(32), known(8192), known(16384), known(128)), image, 4, sass.LimitSharedMemory, "module image and launch records", ""},
 		// The image supplies the register count the records lack.
-		{"image without record registers", "sm_121", launch(unknown, unknown, known(16384), known(128)), image, 4, cudaoccupancy.LimitSharedMemory, "module image and launch records", ""},
+		{"image without record registers", "sm_121", launch(unknown, unknown, known(16384), known(128)), image, 4, sass.LimitSharedMemory, "module image and launch records", ""},
 		{"shared memory without image", "sm_121", launch(known(32), known(8192), known(0), known(128)), nil, -1, "", "", "in the module image"},
 		{"dynamic shared memory without image", "sm_121", launch(known(32), known(0), known(4096), known(128)), nil, -1, "", "", "in the module image"},
 		{"no registers", "sm_121", launch(unknown, known(0), known(0), known(256)), nil, -1, "", "", "registers per thread unknown"},
@@ -105,12 +104,12 @@ func TestCaptureArch(t *testing.T) {
 		{`{}`, ""},
 		{`not json`, ""},
 	} {
-		cap := &cudacapture.Capture{Files: map[string][]byte{"capture-provenance.json": []byte(tt.prov)}}
+		cap := &cudaprof.Capture{Files: map[string][]byte{"capture-provenance.json": []byte(tt.prov)}}
 		if got := captureArch(cap); got != tt.want {
 			t.Errorf("captureArch(%s) = %q, want %q", tt.prov, got, tt.want)
 		}
 	}
-	if got := captureArch(&cudacapture.Capture{}); got != "" {
+	if got := captureArch(&cudaprof.Capture{}); got != "" {
 		t.Errorf("no provenance: %q", got)
 	}
 }
@@ -126,26 +125,26 @@ func TestResolveModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := cudacapture.CodeFiles{Source: "kernels.cu", CUBIN: "kernels.cubin"}
+	code := cudaprof.CodeFiles{Source: "kernels.cu", CUBIN: "kernels.cubin"}
 	files := map[string][]byte{"kernels.cu": source, "kernels.cubin": cubin, "capture-provenance.json": provenanceFile("sm_121")}
-	launches := kernelstat.Resources{RegistersPerThread: known(8), StaticSharedBytes: known(0), DynamicSharedBytes: known(0), ThreadsPerBlock: known(32)}
+	launches := cudaprof.Resources{RegistersPerThread: known(8), StaticSharedBytes: known(0), DynamicSharedBytes: known(0), ThreadsPerBlock: known(32)}
 	id := func(name string, module uint32) *kernelIdentity {
 		return &kernelIdentity{names: map[string]bool{name: true}, modules: map[uint32]bool{module: true}}
 	}
 	tests := []struct {
 		name       string
-		cap        *cudacapture.Capture
+		cap        *cudaprof.Capture
 		id         *kernelIdentity
 		wantModule string
 		wantSource string
 	}{
-		{"single module by symbol", &cudacapture.Capture{Files: files, Code: code}, id("compute", 0), sha256Hex(cubin), sha256Hex(source)},
-		{"driver id", &cudacapture.Capture{Files: files, Modules: []cudacapture.Module{{ID: "m1", DriverID: 7, ImageSHA256: "aa", Code: code}, {ID: "m2", DriverID: 8, ImageSHA256: "bb"}}}, id("compute", 7), "aa", sha256Hex(source)},
-		{"driver id without image", &cudacapture.Capture{Files: files, Modules: []cudacapture.Module{{ID: "m2", DriverID: 8, ImageSHA256: "bb"}}}, id("anything", 8), "bb", ""},
-		{"driver id reused", &cudacapture.Capture{Files: files, Modules: []cudacapture.Module{{ID: "m1", DriverID: 7, ImageSHA256: "aa", Code: code}, {ID: "m2", DriverID: 7, ImageSHA256: "bb"}}}, id("compute", 7), "", ""},
-		{"symbol in two modules", &cudacapture.Capture{Files: files, Modules: []cudacapture.Module{{ID: "m1", ImageSHA256: "aa", Code: code}, {ID: "m2", ImageSHA256: "bb", Code: code}}}, id("compute", 0), "", ""},
-		{"symbol in no module", &cudacapture.Capture{Files: files, Code: code}, id("absent", 0), "", ""},
-		{"two modules launched", &cudacapture.Capture{Files: files, Code: code}, &kernelIdentity{names: map[string]bool{"compute": true, "compute2": true}, modules: map[uint32]bool{0: true}}, "", ""},
+		{"single module by symbol", &cudaprof.Capture{Files: files, Code: code}, id("compute", 0), sha256Hex(cubin), sha256Hex(source)},
+		{"driver id", &cudaprof.Capture{Files: files, Modules: []cudaprof.Module{{ID: "m1", DriverID: 7, ImageSHA256: "aa", Code: code}, {ID: "m2", DriverID: 8, ImageSHA256: "bb"}}}, id("compute", 7), "aa", sha256Hex(source)},
+		{"driver id without image", &cudaprof.Capture{Files: files, Modules: []cudaprof.Module{{ID: "m2", DriverID: 8, ImageSHA256: "bb"}}}, id("anything", 8), "bb", ""},
+		{"driver id reused", &cudaprof.Capture{Files: files, Modules: []cudaprof.Module{{ID: "m1", DriverID: 7, ImageSHA256: "aa", Code: code}, {ID: "m2", DriverID: 7, ImageSHA256: "bb"}}}, id("compute", 7), "", ""},
+		{"symbol in two modules", &cudaprof.Capture{Files: files, Modules: []cudaprof.Module{{ID: "m1", ImageSHA256: "aa", Code: code}, {ID: "m2", ImageSHA256: "bb", Code: code}}}, id("compute", 0), "", ""},
+		{"symbol in no module", &cudaprof.Capture{Files: files, Code: code}, id("absent", 0), "", ""},
+		{"two modules launched", &cudaprof.Capture{Files: files, Code: code}, &kernelIdentity{names: map[string]bool{"compute": true, "compute2": true}, modules: map[uint32]bool{0: true}}, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,7 +156,7 @@ func TestResolveModule(t *testing.T) {
 	}
 	// The test image carries no register count for compute, so its blocks
 	// per SM are unknown rather than computed from the record's.
-	got := newResourceResolver(&cudacapture.Capture{Files: files, Code: code}, "", nil).resolve(launches, id("compute", 0))
+	got := newResourceResolver(&cudaprof.Capture{Files: files, Code: code}, "", nil).resolve(launches, id("compute", 0))
 	if got.BlocksPerSM != nil || got.BlocksPerSMUnknown == "" {
 		t.Errorf("image without a register count: blocks = %v, reason %q", got.BlocksPerSM, got.BlocksPerSMUnknown)
 	}
@@ -197,9 +196,9 @@ func TestCensus(t *testing.T) {
 
 	// A census fills in registers and a source hash the capture lacks,
 	// says so, and never overrides a launch record.
-	cap := &cudacapture.Capture{Files: map[string][]byte{"capture-provenance.json": provenanceFile("sm_121")}}
+	cap := &cudaprof.Capture{Files: map[string][]byte{"capture-provenance.json": provenanceFile("sm_121")}}
 	id := &kernelIdentity{names: map[string]bool{"Decode": true}, modules: map[uint32]bool{0: true}}
-	none := kernelstat.Resources{StaticSharedBytes: known(0), DynamicSharedBytes: known(0), ThreadsPerBlock: known(256)}
+	none := cudaprof.Resources{StaticSharedBytes: known(0), DynamicSharedBytes: known(0), ThreadsPerBlock: known(256)}
 	got := newResourceResolver(cap, "sm_121", census).resolve(none, id)
 	if got.RegistersPerThread != known(40) || got.RegistersBasis != "census" || got.SourceSHA256 != "aaaa" || got.SourceBasis != "census attn/decode" {
 		t.Errorf("census resolve = %+v", got)
@@ -233,7 +232,7 @@ func TestCensus(t *testing.T) {
 // TestCensusFile reads the tree's own census, so a format change there
 // fails here rather than leaving -census reading nothing.
 func TestCensusFile(t *testing.T) {
-	census, err := readCensus(filepath.Join("..", "..", "kernelbudget", "testdata", "census.jsonl"))
+	census, err := readCensus(filepath.Join("..", "..", "compile", "budget", "testdata", "census.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,10 +12,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/window"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // A windowRequest selects a capture's window by name rather than by phase
@@ -27,7 +25,7 @@ type windowRequest struct {
 	// opened them. Range i without one is "phase<i>".
 	names []string
 	// supplied are windows read from -window-file.
-	supplied     window.Set
+	supplied     cudaprof.Set
 	suppliedPath string
 }
 
@@ -58,7 +56,7 @@ func (f *windowFlags) request(needSpec bool) (*windowRequest, error) {
 			return nil, fmt.Errorf("-window-file: %w", err)
 		}
 		defer file.Close()
-		if req.supplied, err = window.Parse(file); err != nil {
+		if req.supplied, err = cudaprof.ParseWindow(file); err != nil {
 			return nil, fmt.Errorf("-window-file %s: %w", f.file, err)
 		}
 	}
@@ -75,17 +73,17 @@ func (f *windowFlags) request(needSpec bool) (*windowRequest, error) {
 // another process: they share a clock with the device records only when the
 // agent unified CUPTI's clock with the monotonic clock, and are refused
 // otherwise.
-func captureWindows(status captureResult, records timeline.Records, req windowRequest) (window.Set, error) {
-	var pairs []window.Pair
+func captureWindows(status captureResult, records timeline.Records, req windowRequest) (cudaprof.Set, error) {
+	var pairs []cudaprof.Pair
 	switch r := status.PhaseReceipt; {
 	case r != nil && len(r.Phases) > 0:
 		for _, p := range r.Phases {
-			pairs = append(pairs, window.Pair{Start: int64(p.StartTimestamp), End: int64(p.StopTimestamp)})
+			pairs = append(pairs, cudaprof.Pair{Start: int64(p.StartTimestamp), End: int64(p.StopTimestamp)})
 		}
 	case r != nil && r.Status == "MEASURED":
-		pairs = append(pairs, window.Pair{Start: int64(r.StartTimestamp), End: int64(r.StopTimestamp)})
+		pairs = append(pairs, cudaprof.Pair{Start: int64(r.StartTimestamp), End: int64(r.StopTimestamp)})
 	}
-	profiler, err := window.FromPairs(pairs, req.names)
+	profiler, err := cudaprof.FromPairs(pairs, req.names)
 	if err != nil {
 		if len(pairs) == 0 {
 			return nil, fmt.Errorf("-name-windows: the capture has no qualified profiler range (phase receipt %s)", status.PhaseReceipt)
@@ -98,7 +96,7 @@ func captureWindows(status captureResult, records timeline.Records, req windowRe
 			return nil, fmt.Errorf("-window-file %s: the capture does not record clocks_unified, so supplied timestamps share no clock with its device records", req.suppliedPath)
 		}
 	}
-	return window.Merge(profiler, window.FromRanges(records.Ranges), req.supplied), nil
+	return cudaprof.Merge(profiler, cudaprof.FromRanges(records.Ranges), req.supplied), nil
 }
 
 // selectNamedWindow takes the window from the capture's named windows.
@@ -119,7 +117,7 @@ func (s *CompareSide) selectNamedWindow(status captureResult, records timeline.R
 	s.StartTimestamp, s.StopTimestamp = sel.Bounds()
 	s.WindowNote = fmt.Sprintf("%d %s window(s) covering %d ns", len(sel.Windows), sel.Windows[0].Source, sel.Nanos())
 	s.Clocks = &compareClocks{NotRecorded: "the window was selected by name"}
-	if w := sel.Windows[0]; len(sel.Windows) == 1 && w.Source == window.Profiler && status.PhaseReceipt != nil {
+	if w := sel.Windows[0]; len(sel.Windows) == 1 && w.Source == cudaprof.Profiler && status.PhaseReceipt != nil {
 		s.Clocks = rangeClocks(status.PhaseReceipt.Edges, uint64(w.Start), uint64(w.End))
 	}
 	return nil
@@ -127,23 +125,23 @@ func (s *CompareSide) selectNamedWindow(status captureResult, records timeline.R
 
 // selection returns the intervals the side is measured over: its named
 // windows, or the one interval [StartTimestamp, StopTimestamp).
-func (s *CompareSide) selection() window.Selection {
+func (s *CompareSide) selection() cudaprof.WindowSelection {
 	if s.Selection != nil {
 		return *s.Selection
 	}
-	return window.Of("", window.Window{Start: s.StartTimestamp, End: s.StopTimestamp})
+	return cudaprof.Of("", cudaprof.LaunchWindow{Start: s.StartTimestamp, End: s.StopTimestamp})
 }
 
 // WindowList is the output of "cudaprof kernels -windows".
 type WindowList struct {
-	Capture         string        `json:"capture"`
-	Windows         []window.Name `json:"windows"`
-	UnpairedMarkers int           `json:"unpaired_nvtx_markers"`
-	PhaseReceipt    string        `json:"phase_receipt"`
+	Capture         string          `json:"capture"`
+	Windows         []cudaprof.Name `json:"windows"`
+	UnpairedMarkers int             `json:"unpaired_nvtx_markers"`
+	PhaseReceipt    string          `json:"phase_receipt"`
 }
 
 // listWindows returns the windows a capture can be measured over.
-func listWindows(cap *cudacapture.Capture, opts compareOptions) (*WindowList, error) {
+func listWindows(cap *cudaprof.Capture, opts compareOptions) (*WindowList, error) {
 	status, records, err := decodeCompleteCapture(cap, opts.maxRecords, opts.journalBytes)
 	if err != nil {
 		return nil, err
@@ -161,7 +159,7 @@ func listWindows(cap *cudacapture.Capture, opts compareOptions) (*WindowList, er
 		l.PhaseReceipt = fmt.Sprintf("%d qualified ranges; select one with -window or -phase", len(r.Phases))
 	}
 	if l.Windows == nil {
-		l.Windows = []window.Name{}
+		l.Windows = []cudaprof.Name{}
 	}
 	return l, nil
 }
@@ -199,21 +197,21 @@ type StepCount struct {
 //	replays:ID   the replays of graph ID
 //	nvtx:NAME    the NVTX ranges named NAME
 //	kernel:RE    the launches of the kernels matching RE
-func countSteps(spec string, sel window.Selection, inside []timeline.Activity, records timeline.Records) (*StepCount, error) {
+func countSteps(spec string, sel cudaprof.WindowSelection, inside []timeline.Activity, records timeline.Records) (*StepCount, error) {
 	steps := &StepCount{Source: spec}
 	switch {
 	case spec == "replays" || strings.HasPrefix(spec, "replays:"):
 		var envelopes []timeline.Activity
 		for _, g := range records.Graphs {
-			if sel.Place(g.Start, g.End) == window.Inside {
+			if sel.Place(g.Start, g.End) == cudaprof.Inside {
 				envelopes = append(envelopes, g)
 			}
 		}
-		replays, err := kernelstat.Replays(inside, envelopes)
+		replays, err := cudaprof.Replays(inside, envelopes)
 		if err != nil {
 			return nil, fmt.Errorf("-per-step %s: %w", spec, err)
 		}
-		graphs := kernelstat.Graphs(replays)
+		graphs := cudaprof.Graphs(replays)
 		if id, ok := strings.CutPrefix(spec, "replays:"); ok {
 			n, err := strconv.ParseUint(id, 10, 32)
 			if err != nil {
@@ -239,7 +237,7 @@ func countSteps(spec string, sel window.Selection, inside []timeline.Activity, r
 	case strings.HasPrefix(spec, "nvtx:"):
 		name := strings.TrimPrefix(spec, "nvtx:")
 		for _, r := range records.Ranges {
-			if r.Name == name && r.End > r.Start && sel.Place(r.Start, r.End) == window.Inside {
+			if r.Name == name && r.End > r.Start && sel.Place(r.Start, r.End) == cudaprof.Inside {
 				steps.Steps++
 			}
 		}
@@ -248,7 +246,7 @@ func countSteps(spec string, sel window.Selection, inside []timeline.Activity, r
 		if err != nil {
 			return nil, fmt.Errorf("-per-step %s: %w", spec, err)
 		}
-		steps.Steps = kernelstat.Count(inside, re)
+		steps.Steps = cudaprof.CountKernelStats(inside, re)
 	default:
 		n, err := strconv.Atoi(spec)
 		if err != nil {

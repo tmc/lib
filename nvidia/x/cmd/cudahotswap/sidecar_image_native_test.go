@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 const sidecarImageLimit = 16
@@ -22,38 +22,38 @@ const sidecarImageBytes = 8 << 20
 // This finite native-fixture recorder observes only delegated successful loads.
 // Compilation images alone are never recorded as loaded generations.
 type sidecarImageLoader struct {
-	cudahotswap.Loader
+	hotswap.Loader
 	mu               sync.Mutex
 	referenceSource  string
 	referenceSidecar string
 	attempts         int
-	pins             map[*cudahotswap.Pin]bool
-	compiled         map[*cudahotswap.Compilation]sidecarImageSource
+	pins             map[*hotswap.Pin]bool
+	compiled         map[*hotswap.Compilation]sidecarImageSource
 	loaded           map[driver.Function]*sidecarImageKernel
-	image            func(*cudahotswap.Compilation) ([]byte, error)
+	image            func(*hotswap.Compilation) ([]byte, error)
 	attribute        func(context.Context, string, string, sidecarImageRecord, []byte, sidecarImageSource) error
 }
 
 type sidecarImageSource struct{ Digest, Key, Entry, Filename, Code, PTX string }
 type sidecarImageRecord struct {
-	State                                         cudahotswap.State
+	State                                         hotswap.State
 	Function                                      driver.Function
 	SourceSHA256, CompilerKey, Entry, CUBINSHA256 string
 	ReferenceSourceSHA256, ReferenceSidecarSHA256 string
 	Bytes                                         int
 }
 type sidecarImageKernel struct {
-	cudahotswap.Kernel
+	hotswap.Kernel
 	owner    *sidecarImageLoader
 	source   sidecarImageSource
 	body     []byte
 	function driver.Function
 }
 
-func newSidecarImageLoader(loader cudahotswap.Loader, reference string, metadata []byte) *sidecarImageLoader {
-	return &sidecarImageLoader{Loader: loader, referenceSource: fmt.Sprintf("%x", sha256.Sum256([]byte(reference))), referenceSidecar: fmt.Sprintf("%x", sha256.Sum256(metadata)), pins: make(map[*cudahotswap.Pin]bool), compiled: make(map[*cudahotswap.Compilation]sidecarImageSource), loaded: make(map[driver.Function]*sidecarImageKernel), image: func(c *cudahotswap.Compilation) ([]byte, error) { return c.CUBIN() }}
+func newSidecarImageLoader(loader hotswap.Loader, reference string, metadata []byte) *sidecarImageLoader {
+	return &sidecarImageLoader{Loader: loader, referenceSource: fmt.Sprintf("%x", sha256.Sum256([]byte(reference))), referenceSidecar: fmt.Sprintf("%x", sha256.Sum256(metadata)), pins: make(map[*hotswap.Pin]bool), compiled: make(map[*hotswap.Compilation]sidecarImageSource), loaded: make(map[driver.Function]*sidecarImageKernel), image: func(c *hotswap.Compilation) ([]byte, error) { return c.CUBIN() }}
 }
-func (l *sidecarImageLoader) Compile(ctx context.Context, s cudahotswap.Source) (*cudahotswap.Compilation, error) {
+func (l *sidecarImageLoader) Compile(ctx context.Context, s hotswap.Source) (*hotswap.Compilation, error) {
 	l.mu.Lock()
 	if l.attempts >= sidecarImageLimit {
 		l.mu.Unlock()
@@ -80,7 +80,7 @@ func (l *sidecarImageLoader) Compile(ctx context.Context, s cudahotswap.Source) 
 	l.compiled[c] = metadata
 	return c, nil
 }
-func (l *sidecarImageLoader) Load(ctx context.Context, c *cudahotswap.Compilation) (cudahotswap.Kernel, error) {
+func (l *sidecarImageLoader) Load(ctx context.Context, c *hotswap.Compilation) (hotswap.Kernel, error) {
 	l.mu.Lock()
 	metadata, ok := l.compiled[c]
 	l.mu.Unlock()
@@ -127,7 +127,7 @@ func (k *sidecarImageKernel) Close() error {
 	}
 	return nil
 }
-func (l *sidecarImageLoader) snapshot(state cudahotswap.State, function driver.Function) (sidecarImageRecord, []byte, error) {
+func (l *sidecarImageLoader) snapshot(state hotswap.State, function driver.Function) (sidecarImageRecord, []byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	k := l.loaded[function]
@@ -137,7 +137,7 @@ func (l *sidecarImageLoader) snapshot(state cudahotswap.State, function driver.F
 	record := sidecarImageRecord{State: state, Function: function, SourceSHA256: k.source.Digest, CompilerKey: k.source.Key, Entry: k.source.Entry, CUBINSHA256: fmt.Sprintf("%x", sha256.Sum256(k.body)), ReferenceSourceSHA256: l.referenceSource, ReferenceSidecarSHA256: l.referenceSidecar, Bytes: len(k.body)}
 	return record, append([]byte(nil), k.body...), nil
 }
-func sidecarRetainImage(ctx context.Context, dir, name string, service *cudahotswap.Service, loader *sidecarImageLoader, state cudahotswap.State) (err error) {
+func sidecarRetainImage(ctx context.Context, dir, name string, service *hotswap.Service, loader *sidecarImageLoader, state hotswap.State) (err error) {
 	pin, err := service.Pin(state.Name)
 	if err != nil {
 		return err
@@ -173,7 +173,7 @@ func sidecarRetainImage(ctx context.Context, dir, name string, service *cudahots
 	return nil
 }
 
-func (l *sidecarImageLoader) releasePin(ctx context.Context, p *cudahotswap.Pin) error {
+func (l *sidecarImageLoader) releasePin(ctx context.Context, p *hotswap.Pin) error {
 	if err := p.Release(ctx); err != nil {
 		return err
 	}
@@ -184,7 +184,7 @@ func (l *sidecarImageLoader) releasePin(ctx context.Context, p *cudahotswap.Pin)
 }
 func (l *sidecarImageLoader) releasePins(ctx context.Context) error {
 	l.mu.Lock()
-	pins := make([]*cudahotswap.Pin, 0, len(l.pins))
+	pins := make([]*hotswap.Pin, 0, len(l.pins))
 	for p := range l.pins {
 		pins = append(pins, p)
 	}

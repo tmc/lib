@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Compact rows retain references to raw queries, not copies of their payloads.
@@ -57,7 +56,7 @@ type compactSource struct {
 	Sequence uint64       `json:"raw_record_sequence"`
 }
 
-func compactSources(ss []traceanalysis.Source) []compactSource {
+func compactSources(ss []cudaprof.TraceAnalysisSource) []compactSource {
 	out := make([]compactSource, 0, min(4, len(ss)))
 	for _, s := range ss[:min(4, len(ss))] {
 		out = append(out, compactSource{compactText(s.Journal), s.Kind, s.Index, s.Sequence})
@@ -71,7 +70,7 @@ type compactReference struct {
 	Index   int          `json:"index"`
 }
 
-func compactReferences(ss []overview.Reference) []compactReference {
+func compactReferences(ss []cudaprof.Reference) []compactReference {
 	out := make([]compactReference, 0, min(4, len(ss)))
 	for _, s := range ss[:min(4, len(ss))] {
 		out = append(out, compactReference{compactText(s.Journal), s.Kind, s.Index})
@@ -113,7 +112,7 @@ func compactLabels(ss []string) []compactLabel {
 	}
 	return out
 }
-func compactRequestRow(r traceanalysis.Request, top int) compactRequest {
+func compactRequestRow(r cudaprof.Request, top int) compactRequest {
 	q := compactRequest{ClockDomain: "native CUPTI journal marker timestamps", ClockQualification: "same journal and process only; cross-journal clock equivalence is unqualified", Journal: compactText(r.Journal), Process: r.Process, ID: compactText(r.ID), Role: r.Role, Endpoints: len(r.Endpoints), Unavailable: compactLabels(r.Unavailable), Diagnostics: compactLabels(r.Diagnostics)}
 	for _, e := range r.Endpoints {
 		if e.Metadata.Event == "request_start" {
@@ -224,7 +223,7 @@ type compactSummary struct {
 	Limits            []string           `json:"limits"`
 }
 
-func compactTraceSummary(s traceanalysis.Summary, shapes traceanalysis.KernelShapes, top int) compactSummary {
+func compactTraceSummary(s cudaprof.Summary, shapes cudaprof.KernelShapes, top int) compactSummary {
 	out := compactSummary{Counts: s.Counts, MarkerVersions: map[int]int{}, RawQueries: map[string]string{"requests": "trace query -json delivery-cadence INPUT", "kernel_shapes": "trace query -json kernel-shapes INPUT", "operations": "trace summary -json -view operations INPUT", "all_evidence": "trace summary -json -view detailed INPUT", "device_windows": "trace summary -json -view gaps INPUT"}, Limits: []string{"Each request is scoped to one journal, process, request ID and role; cross-journal clocks are not aligned.", "Spacing measures consumer delivery cadence. Execution counters are application-reported logical forwards, not GPU launches; zero delta does not imply zero GPU work.", "Kernel shapes preserve the native kernel-shapes query grouping key exactly: journal, device, raw symbol, grid and block; stream/register/shared-memory dimensions are not part of that query key.", "Median is the upper middle observed interval. Kernel durations are cumulative activity, not critical-path wall time.", "Completion and isolation gates are unchanged; external application drain evidence cannot promote unknown native completion.", "Native v1 endpoints cannot establish request identity. Omitted rows and references remain available through raw queries."}}
 	out.NumericEvidence = "observed: empty collections mean no retained observations"
 	if s.Gates["collector"] != "passed" {
@@ -241,9 +240,9 @@ func compactTraceSummary(s traceanalysis.Summary, shapes traceanalysis.KernelSha
 		out.Requests = append(out.Requests, compactRequestRow(r, top))
 	}
 	out.OmittedRequests = max(0, len(s.Requests)-top)
-	var nodes []*overview.Node
-	var visit func(*overview.Node)
-	visit = func(n *overview.Node) {
+	var nodes []*cudaprof.OverviewNode
+	var visit func(*cudaprof.OverviewNode)
+	visit = func(n *cudaprof.OverviewNode) {
 		if n == nil {
 			return
 		}
@@ -265,7 +264,7 @@ func compactTraceSummary(s traceanalysis.Summary, shapes traceanalysis.KernelSha
 		out.Operations = append(out.Operations, compactOperation{compactText(n.ID), compactText(n.Label), n.Provenance, n.Metrics.KernelCount, n.Metrics.KernelSumNanos, compactReferences(n.References), max(0, len(n.References)-4)})
 	}
 	out.OmittedOperations = max(0, len(nodes)-top)
-	ds := append([]traceanalysis.LaunchDistribution(nil), shapes.Distributions...)
+	ds := append([]cudaprof.LaunchDistribution(nil), shapes.Distributions...)
 	sort.SliceStable(ds, func(i, j int) bool {
 		if ds[i].Sum != ds[j].Sum {
 			return ds[i].Sum > ds[j].Sum

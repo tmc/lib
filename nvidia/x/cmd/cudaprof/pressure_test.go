@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const sampleSASSWithPressure = `
@@ -29,7 +29,7 @@ vector_add:
         /*0010*/                   EXIT ;                                                                                                          // |   1   |        |        |         |
 `
 
-func testCaptureWithPressure(t *testing.T, withStalls bool) (*cudacapture.Capture, string) {
+func testCaptureWithPressure(t *testing.T, withStalls bool) (*cudaprof.Capture, string) {
 	t.Helper()
 
 	fnCompute := &profile.Function{ID: 1, Name: "compute.SASS", Filename: "kernels.sass"}
@@ -80,9 +80,9 @@ func testCaptureWithPressure(t *testing.T, withStalls bool) (*cudacapture.Captur
 		}
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: p,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
@@ -103,27 +103,27 @@ func testCaptureWithPressure(t *testing.T, withStalls bool) (*cudacapture.Captur
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	return cap, capturePath
 }
 
 func TestModuleMayContainKernel(t *testing.T) {
-	cap := &cudacapture.Capture{Files: map[string][]byte{
+	cap := &cudaprof.Capture{Files: map[string][]byte{
 		"target.cubin": []byte("ELF symbol _transpose_copy_kernel_32"),
 		"other.cubin":  []byte("ELF symbol unrelated_kernel"),
 		"target.sass":  []byte(".section .text._transpose_copy_kernel"),
 	}}
 	tests := []struct {
 		name   string
-		module cudacapture.Module
+		module cudaprof.Module
 		want   bool
 	}{
-		{"cubin symbol", cudacapture.Module{Code: cudacapture.CodeFiles{CUBIN: "target.cubin"}}, true},
-		{"unrelated cubin", cudacapture.Module{Code: cudacapture.CodeFiles{CUBIN: "other.cubin"}}, false},
-		{"sass symbol", cudacapture.Module{Code: cudacapture.CodeFiles{SASS: "target.sass"}}, true},
-		{"no cubin", cudacapture.Module{}, false},
+		{"cubin symbol", cudaprof.Module{Code: cudaprof.CodeFiles{CUBIN: "target.cubin"}}, true},
+		{"unrelated cubin", cudaprof.Module{Code: cudaprof.CodeFiles{CUBIN: "other.cubin"}}, false},
+		{"sass symbol", cudaprof.Module{Code: cudaprof.CodeFiles{SASS: "target.sass"}}, true},
+		{"no cubin", cudaprof.Module{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -188,7 +188,7 @@ func TestRunInspectPressure(t *testing.T) {
 			if strings.HasPrefix(tt.name, "inspect command router") {
 				err = runInspectCommand(tt.args)
 			} else {
-				err = runInspectPressure(tt.args, cudacapture.Limits{})
+				err = runInspectPressure(tt.args, cudaprof.Limits{})
 			}
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("%s: err = %v, wantErr = %v", tt.name, err, tt.wantErr)
@@ -322,11 +322,11 @@ compute:
 /*0020*/ EXIT ; // | 1 | | |
 `
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: &profile.Profile{
 			SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}},
 		},
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			SASS: "kernels.sass",
 		},
 		Files: map[string][]byte{
@@ -368,7 +368,7 @@ func TestPrintCapturePressure_Errors(t *testing.T) {
 	})
 
 	t.Run("empty capture without CUBIN or SASS", func(t *testing.T) {
-		cap := &cudacapture.Capture{Files: map[string][]byte{}}
+		cap := &cudaprof.Capture{Files: map[string][]byte{}}
 		err := printCapturePressure(&bytes.Buffer{}, cap, "")
 		if err == nil {
 			t.Fatal("expected error for empty capture")
@@ -379,8 +379,8 @@ func TestPrintCapturePressure_Errors(t *testing.T) {
 	})
 
 	t.Run("SASS without life ranges and no CUBIN", func(t *testing.T) {
-		cap := &cudacapture.Capture{
-			Code: cudacapture.CodeFiles{SASS: "kernels.sass"},
+		cap := &cudaprof.Capture{
+			Code: cudaprof.CodeFiles{SASS: "kernels.sass"},
 			Files: map[string][]byte{
 				"kernels.sass": []byte(".section .text.k\n/*0000*/ MOV R1, R2;\n"),
 			},

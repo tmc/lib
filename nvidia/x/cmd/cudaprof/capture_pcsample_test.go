@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestPCSampleRecordsDecode pins the PC sample record kind through the
@@ -133,7 +133,7 @@ fused_gate:
 // reports a function and a byte offset into it, and a per-line total needs the
 // instruction's position and the line it came from.
 func TestPCSampleResolvesOffset(t *testing.T) {
-	dis, err := cudasass.ParseString(fusedGateSASS)
+	dis, err := sass.ParseString(fusedGateSASS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,11 +171,11 @@ func TestPCSampleResolvesOffset(t *testing.T) {
 // the instruction's ordinal, the kernel's own frame carrying the program
 // line, and the module label that says which build ran.
 func TestPCSamplesProjectFrames(t *testing.T) {
-	dis, err := cudasass.ParseString(fusedGateSASS)
+	dis, err := sass.ParseString(fusedGateSASS)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &cudacapture.Capture{Profile: &profile.Profile{
+	c := &cudaprof.Capture{Profile: &profile.Profile{
 		SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
 		Sample:     []*profile.Sample{{Value: []int64{100}}},
 	}}
@@ -244,7 +244,7 @@ func TestPCSamplesReachTheCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}

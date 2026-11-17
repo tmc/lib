@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // writeKernelTimeCapture writes a capture whose profile holds kernel_time
@@ -37,7 +37,7 @@ func writeKernelTimeCapture(t *testing.T, name string, kernels map[string]int64,
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	return path

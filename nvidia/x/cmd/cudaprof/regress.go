@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaregress"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 const regressUsage = `usage: cudaprof regress <subcommand> [flags]
@@ -66,12 +66,12 @@ func runRegressPlanCommand(args []string, stdout io.Writer) error {
 		return fmt.Errorf("read incident: %w", err)
 	}
 
-	var inc cudaregress.Incident
+	var inc diag.Incident
 	if err := json.Unmarshal(data, &inc); err != nil {
 		return fmt.Errorf("parse incident JSON: %w", err)
 	}
 
-	plan, rec, err := cudaregress.NewPlanFromIncident(inc, cudaregress.PlanOptions{
+	plan, rec, err := diag.NewPlanFromIncident(inc, diag.PlanOptions{
 		Rounds:     *rounds,
 		WarmupRuns: *warmup,
 	})
@@ -80,8 +80,8 @@ func runRegressPlanCommand(args []string, stdout io.Writer) error {
 	}
 
 	type planOutput struct {
-		Plan    *cudaregress.ExperimentPlan `json:"plan"`
-		Receipt *cudaregress.PlanReceipt    `json:"receipt"`
+		Plan    *diag.ExperimentPlan `json:"plan"`
+		Receipt *diag.PlanReceipt    `json:"receipt"`
 	}
 
 	outBytes, err := json.MarshalIndent(planOutput{Plan: plan, Receipt: rec}, "", "  ")
@@ -119,14 +119,14 @@ func runRegressCheckCommand(args []string, stdout io.Writer) error {
 	if observed.Version != 1 || strings.TrimSpace(observed.Provenance) == "" {
 		return errors.New("observed environment requires version 1 and provenance")
 	}
-	if observed.Environment == (cudaregress.Environment{}) {
+	if observed.Environment == (diag.Environment{}) {
 		return errors.New("observed environment is unavailable")
 	}
-	if err := cudaregress.ValidateEnvironment(&plan, observed.Environment); err != nil {
+	if err := diag.ValidateEnvironment(&plan, observed.Environment); err != nil {
 		return err
 	}
 
-	reconstructable, blockers := cudaregress.CheckReconstruction(&plan, observed.Environment)
+	reconstructable, blockers := diag.CheckReconstruction(&plan, observed.Environment)
 	if reconstructable {
 		_, err := fmt.Fprintf(stdout, "Plan %s: reconstructable (validated artifacts; caller-supplied environment, provenance %q)\n", plan.PlanID, observed.Provenance)
 		return err
@@ -156,7 +156,7 @@ func runRegressExportCommand(args []string, stdout io.Writer) error {
 		return fmt.Errorf("read plan: %w", err)
 	}
 
-	if err := cudaregress.ExportMinimalReproducer(&plan, *outputDir); err != nil {
+	if err := diag.ExportMinimalReproducer(&plan, *outputDir); err != nil {
 		return err
 	}
 
@@ -167,18 +167,18 @@ func runRegressExportCommand(args []string, stdout io.Writer) error {
 // readRegressPlanFile accepts the plan command's bundle and standalone plans.
 // Both schema attempts read the same bounded snapshot. A parsed plan must pass
 // ValidatePlan; receipt linkage never substitutes for artifact authentication.
-func readRegressPlanFile(path string) (cudaregress.ExperimentPlan, error) {
-	var plan cudaregress.ExperimentPlan
+func readRegressPlanFile(path string) (diag.ExperimentPlan, error) {
+	var plan diag.ExperimentPlan
 	data, err := readBoundedJSONFile(path)
 	if err != nil {
 		return plan, err
 	}
 	if err := decodeStrictJSON(data, &plan); err == nil {
-		return plan, cudaregress.ValidatePlan(&plan)
+		return plan, diag.ValidatePlan(&plan)
 	}
 	var bundle struct {
-		Plan    *cudaregress.ExperimentPlan `json:"plan"`
-		Receipt *cudaregress.PlanReceipt    `json:"receipt"`
+		Plan    *diag.ExperimentPlan `json:"plan"`
+		Receipt *diag.PlanReceipt    `json:"receipt"`
 	}
 	if err := decodeStrictJSON(data, &bundle); err != nil {
 		return plan, fmt.Errorf("decode plan or plan/receipt bundle: %w", err)
@@ -187,7 +187,7 @@ func readRegressPlanFile(path string) (cudaregress.ExperimentPlan, error) {
 		return plan, errors.New("plan bundle requires plan and receipt")
 	}
 	plan = *bundle.Plan
-	if err := cudaregress.ValidatePlan(&plan); err != nil {
+	if err := diag.ValidatePlan(&plan); err != nil {
 		return plan, err
 	}
 	if bundle.Receipt.PlanID != plan.PlanID || bundle.Receipt.PlanDigest != plan.PlanDigest || bundle.Receipt.IncidentID != plan.IncidentID {

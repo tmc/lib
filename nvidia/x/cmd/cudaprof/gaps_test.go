@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/gaps"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // journalBuilder writes a synthetic CDW1 journal. Fixtures are built in full
@@ -135,7 +135,7 @@ func gzipBytes(t *testing.T, data []byte) []byte {
 }
 
 // testCapture assembles a capture holding the given files plus a status.
-func testCapture(files map[string][]byte, status map[string]any) *cudacapture.Capture {
+func testCapture(files map[string][]byte, status map[string]any) *cudaprof.Capture {
 	all := map[string][]byte{}
 	for k, v := range files {
 		all[k] = v
@@ -147,7 +147,7 @@ func testCapture(files map[string][]byte, status map[string]any) *cudacapture.Ca
 		}
 		all["capture-status.json"] = data
 	}
-	return &cudacapture.Capture{
+	return &cudaprof.Capture{
 		Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}}},
 		Files:   all,
 		CodeUnavailable: map[string]string{
@@ -330,7 +330,7 @@ func TestGapsCLI(t *testing.T) {
 	writeTestCaptureFile(t, capPath, testCapture(map[string][]byte{"capture.journal": uniformJournal()}, completeStatus()))
 
 	text := captureStdout(t, func() error { return runGapsCommand([]string{capPath}) })
-	for _, want := range []string{"duty cycle", "gap distribution", "host concurrency", gaps.ClassHostAhead, "idle attribution"} {
+	for _, want := range []string{"duty cycle", "gap distribution", "host concurrency", cudaprof.ClassHostAhead, "idle attribution"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -361,14 +361,14 @@ func TestGapsCLI(t *testing.T) {
 	}
 }
 
-func writeTestCaptureFile(t *testing.T, path string, cap *cudacapture.Capture) {
+func writeTestCaptureFile(t *testing.T, path string, cap *cudaprof.Capture) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -627,8 +627,8 @@ func TestKernelCensusSeparatesLaunchChangesFromPressure(t *testing.T) {
 // omitted on a mismatched one it lets a kernel whose records the capture did
 // not carry read as a launch the change removed.
 func TestCensusCaveatFiresOnlyOnMixedOpacity(t *testing.T) {
-	opaque := &GapReport{OpaqueGraphReplays: true, Kernels: []gaps.Kernel{{Name: "k", Launches: 1}}}
-	plain := &GapReport{Kernels: []gaps.Kernel{{Name: "k", Launches: 1}}}
+	opaque := &GapReport{OpaqueGraphReplays: true, Kernels: []cudaprof.GapKernel{{Name: "k", Launches: 1}}}
+	plain := &GapReport{Kernels: []cudaprof.GapKernel{{Name: "k", Launches: 1}}}
 	if got := diffKernelCensus(plain, opaque); got.Caveat == "" {
 		t.Error("no caveat where only the target's replays are opaque")
 	} else if !strings.Contains(got.Caveat, "target capture's graph replays are opaque") {

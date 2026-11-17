@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/nsightcompute"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func TestImportNCURaw(t *testing.T) {
-	data, err := os.ReadFile("../../nsightcompute/testdata/h200-raw.csv")
+	data, err := os.ReadFile("../../obs/telemetry/testdata/h200-raw.csv")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +57,8 @@ func TestImportNCURawFlags(t *testing.T) {
 		{"-raw", "-capture", "c.pprof", "x.csv"},
 		{"-ceiling", "100", "x.json"},
 		{"-raw", "-ceiling", "-1", "x.csv"},
-		{"-raw", "-ceiling", "+Inf", "../../nsightcompute/testdata/h200-raw.csv"},
-		{"-raw", "-ceiling", "NaN", "../../nsightcompute/testdata/h200-raw.csv"},
+		{"-raw", "-ceiling", "+Inf", "../../obs/telemetry/testdata/h200-raw.csv"},
+		{"-raw", "-ceiling", "NaN", "../../obs/telemetry/testdata/h200-raw.csv"},
 		{"-raw", "-ceiling", "100", "-device", "auto", "x.csv"},
 		{"-device", "auto", "x.json"},
 	} {
@@ -69,7 +69,7 @@ func TestImportNCURawFlags(t *testing.T) {
 }
 
 func TestImportNCURawDevice(t *testing.T) {
-	data, err := os.ReadFile("../../nsightcompute/testdata/h200-raw.csv")
+	data, err := os.ReadFile("../../obs/telemetry/testdata/h200-raw.csv")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,10 +139,10 @@ func TestNCURawDerivedValues(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			table := &nsightcompute.RawTable{
+			table := &telemetry.RawTable{
 				Metrics:  []string{"gpu__time_duration.sum", "dram__bytes_read.sum", "dram__bytes_write.sum", "sm__warps_active.avg.pct_of_peak_sustained_active", "sm__ctas_launched.sum"},
 				Units:    []string{tt.durationUnit, "byte", "byte", "%", "cta"},
-				Launches: []nsightcompute.RawLaunch{{ID: "0", Kernel: "k", Raw: []string{tt.duration, tt.read, tt.write, tt.warps, tt.ctas}}},
+				Launches: []telemetry.RawLaunch{{ID: "0", Kernel: "k", Raw: []string{tt.duration, tt.read, tt.write, tt.warps, tt.ctas}}},
 			}
 			got := ncuRawLaunches(table, tt.ceiling)[0]
 			fields := map[string]*float64{"duration_ns": got.DurationNS, "dram_bytes": got.DRAMBytes, "dram_gbps": got.DRAMGBps, "ceiling_fraction": got.CeilingFrac, "warps_active_pct": got.WarpsActive, "ctas_launched": got.CTAsLaunched}
@@ -177,7 +177,7 @@ func TestNCURawDerivedValues(t *testing.T) {
 
 func TestNCURawInvalidCeiling(t *testing.T) {
 	for _, v := range []float64{-1, math.Inf(1), math.Inf(-1), math.NaN()} {
-		if _, err := resolveNCUCeiling(&nsightcompute.RawTable{}, v, ""); err == nil {
+		if _, err := resolveNCUCeiling(&telemetry.RawTable{}, v, ""); err == nil {
 			t.Errorf("ceiling %g accepted", v)
 		}
 	}

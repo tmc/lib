@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // loadWitnessOwnedModule retains either the raw module or its transferred
 // owner, never both. It supports the generated global-variable consumers too.
-func loadWitnessOwnedModule(t *testing.T, dev *cuda.Device, cm *nvrtcx.CompiledModule) (*vecModule, nvrtcx.OutputKind, error) {
+func loadWitnessOwnedModule(t *testing.T, dev *cuda.Device, cm *nvrtc.CompiledModule) (*vecModule, nvrtc.OutputKind, error) {
 	t.Helper()
-	const kind = nvrtcx.OutputCUBIN
+	const kind = nvrtc.OutputCUBIN
 	if _, _, err := witnessImage(cm, kind); err != nil {
 		return nil, kind, err
 	}

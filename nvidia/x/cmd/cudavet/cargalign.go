@@ -9,13 +9,17 @@ import (
 
 	"golang.org/x/tools/go/analysis"
 
-	"github.com/tmc/lib/nvidia/x/cudakernel"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
-// cudakernelPath is the import path of the package that owns the parameter
-// layout model. A composite literal is a kernel parameter declaration only if
-// its type comes from here.
-const cudakernelPath = "github.com/tmc/lib/nvidia/x/cudakernel"
+// cudakernelCanonicalPath is the import path of the package that owns the
+// parameter layout model. A composite literal is a kernel parameter
+// declaration only if its type comes from here.
+const cudakernelCanonicalPath = "github.com/tmc/lib/nvidia/x/cuda/kernel"
+
+func isCudakernelPkg(path string) bool {
+	return path == cudakernelCanonicalPath
+}
 
 // kernelParamsMarker opts a Go struct type into the parameter block check.
 // A struct carrying it is laid out by the Go compiler but read by the device
@@ -29,7 +33,7 @@ const kernelParamsMarker = "cuda:kernelparams"
 // out of the Schema this returns. Tests replace it to show that: under a
 // perturbed authority the reported offsets move, which an analyzer consulting
 // its own arithmetic would not do.
-var newSchema = cudakernel.NewSchema
+var newSchema = kernel.NewSchema
 
 // reportUnsupported makes cargalign name the parameter layouts it cannot
 // check instead of passing over them. Layouts assembled at run time out of
@@ -175,7 +179,7 @@ func checkSchemaLit(pass *analysis.Pass, lit *ast.CompositeLit) {
 // offsets holds the expression each parameter's Offset was written as, the
 // parameter literal for an implicit zero in a raw Schema, or nil for an
 // offset NewSchema computes. totalExpr is the written TotalParamBytes, or nil.
-func checkLayout(pass *analysis.Pass, pos token.Pos, params []cudakernel.Param, offsets []ast.Expr, totalExpr ast.Expr, total int) {
+func checkLayout(pass *analysis.Pass, pos token.Pos, params []kernel.Param, offsets []ast.Expr, totalExpr ast.Expr, total int) {
 	computed, err := newSchema(params...)
 	if err != nil {
 		pass.Reportf(pos, "cudakernel.NewSchema rejects these parameters: %v", err)
@@ -223,7 +227,7 @@ func checkParamStructs(pass *analysis.Pass, decl *ast.GenDecl) {
 }
 
 func checkParamStruct(pass *analysis.Pass, spec *ast.TypeSpec, typ types.Type, st *types.Struct) {
-	params := make([]cudakernel.Param, 0, st.NumFields())
+	params := make([]kernel.Param, 0, st.NumFields())
 	fields := make([]*types.Var, 0, st.NumFields())
 	supported := true
 	for i := range st.NumFields() {
@@ -262,17 +266,17 @@ func checkParamStruct(pass *analysis.Pass, spec *ast.TypeSpec, typ types.Type, s
 // paramForGoType returns the kernel parameter a Go field of type t stands for.
 // Types whose width is not fixed by the language, such as int and uint, have
 // no device parameter type: the device ABI is fixed-width.
-func paramForGoType(name string, t types.Type) (cudakernel.Param, bool) {
+func paramForGoType(name string, t types.Type) (kernel.Param, bool) {
 	if _, ok := t.Underlying().(*types.Pointer); ok {
-		return cudakernel.Param{Name: name, Type: "ptr", IsPointer: true}, true
+		return kernel.Param{Name: name, Type: "ptr", IsPointer: true}, true
 	}
 	basic, ok := t.Underlying().(*types.Basic)
 	if !ok {
-		return cudakernel.Param{}, false
+		return kernel.Param{}, false
 	}
 	switch basic.Kind() {
 	case types.UnsafePointer, types.Uintptr:
-		return cudakernel.Param{Name: name, Type: "ptr", IsPointer: true}, true
+		return kernel.Param{Name: name, Type: "ptr", IsPointer: true}, true
 	}
 	ptx, ok := map[types.BasicKind]string{
 		types.Bool:    "bool",
@@ -288,15 +292,15 @@ func paramForGoType(name string, t types.Type) (cudakernel.Param, bool) {
 		types.Float64: "f64",
 	}[basic.Kind()]
 	if !ok {
-		return cudakernel.Param{}, false
+		return kernel.Param{}, false
 	}
-	return cudakernel.Param{Name: name, Type: ptx}, true
+	return kernel.Param{Name: name, Type: ptx}, true
 }
 
 // paramsFromExprs reads a list of cudakernel.Param literals. It reports ok
 // only when every parameter is a keyed literal of constants, since a layout
 // with a value the analyzer cannot see has no compile-time offsets.
-func paramsFromExprs(pass *analysis.Pass, exprs []ast.Expr) (params []cudakernel.Param, offsets []ast.Expr, ok bool) {
+func paramsFromExprs(pass *analysis.Pass, exprs []ast.Expr) (params []kernel.Param, offsets []ast.Expr, ok bool) {
 	if len(exprs) == 0 {
 		return nil, nil, true
 	}
@@ -315,7 +319,7 @@ func paramsFromExprs(pass *analysis.Pass, exprs []ast.Expr) (params []cudakernel
 	return params, offsets, true
 }
 
-func paramFromLit(pass *analysis.Pass, lit *ast.CompositeLit) (p cudakernel.Param, offset ast.Expr, ok bool) {
+func paramFromLit(pass *analysis.Pass, lit *ast.CompositeLit) (p kernel.Param, offset ast.Expr, ok bool) {
 	if !isCudakernelType(pass.TypesInfo.TypeOf(lit), "Param") {
 		return p, nil, false
 	}
@@ -388,7 +392,7 @@ func isCudakernelFunc(pass *analysis.Pass, fun ast.Expr, name string) bool {
 		return false
 	}
 	fn, ok := obj.(*types.Func)
-	return ok && fn.Name() == name && fn.Pkg() != nil && fn.Pkg().Path() == cudakernelPath
+	return ok && fn.Name() == name && fn.Pkg() != nil && isCudakernelPkg(fn.Pkg().Path())
 }
 
 func isCudakernelType(t types.Type, name string) bool {
@@ -397,7 +401,7 @@ func isCudakernelType(t types.Type, name string) bool {
 		return false
 	}
 	obj := named.Obj()
-	return obj.Name() == name && obj.Pkg() != nil && obj.Pkg().Path() == cudakernelPath
+	return obj.Name() == name && obj.Pkg() != nil && isCudakernelPkg(obj.Pkg().Path())
 }
 
 func hasMarker(groups ...*ast.CommentGroup) bool {

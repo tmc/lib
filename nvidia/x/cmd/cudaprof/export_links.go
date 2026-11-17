@@ -8,9 +8,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
 func shiftedTimestamp(ts int64, origin, shift uint64) (uint64, bool) {

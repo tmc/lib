@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestRetainedModuleDisasm(t *testing.T) {
@@ -65,7 +65,7 @@ func TestRetainedModuleDisasm(t *testing.T) {
 			fn := &profile.Function{ID: 1, Name: "compute"}
 			loc := &profile.Location{ID: 1, Line: []profile.Line{{Function: fn}}}
 			p := &profile.Profile{SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}}, Function: []*profile.Function{fn}, Location: []*profile.Location{loc}, Sample: []*profile.Sample{{Location: []*profile.Location{loc}, Value: []int64{73}}}}
-			c := &cudacapture.Capture{Profile: p, Files: map[string][]byte{}, CodeUnavailable: map[string]string{"source": "not retained"}}
+			c := &cudaprof.Capture{Profile: p, Files: map[string][]byte{}, CodeUnavailable: map[string]string{"source": "not retained"}}
 			img := cubin
 			if tt.legacy {
 				img = bytes.Clone(cubin)
@@ -73,14 +73,14 @@ func TestRetainedModuleDisasm(t *testing.T) {
 				binary.LittleEndian.PutUint32(img[20:], 129)
 			}
 			for _, name := range []string{"first", "second"} {
-				roles := cudacapture.CodeFiles{CUBIN: name + ".cubin", PTX: name + ".ptx"}
+				roles := cudaprof.CodeFiles{CUBIN: name + ".cubin", PTX: name + ".ptx"}
 				c.Files[roles.CUBIN] = img
 				c.Files[roles.PTX] = ptx
 				if tt.listing {
 					roles.SASS = name + ".sass"
 					c.Files[roles.SASS] = sass
 				}
-				c.Modules = append(c.Modules, cudacapture.Module{ID: name, Code: roles})
+				c.Modules = append(c.Modules, cudaprof.Module{ID: name, Code: roles})
 			}
 			if tt.primary {
 				c.Code = c.Modules[0].Code
@@ -93,7 +93,7 @@ func TestRetainedModuleDisasm(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			code := &cudacapture.Code{}
+			code := &cudaprof.Code{}
 			if tt.complete {
 				source, err := os.ReadFile("testdata/kernels.cu")
 				if err != nil {
@@ -101,7 +101,7 @@ func TestRetainedModuleDisasm(t *testing.T) {
 				}
 				c.Code.Source = "kernels.cu"
 				c.Files[c.Code.Source] = source
-				code, err = cudacapture.LoadCode(c)
+				code, err = cudaprof.LoadCode(c)
 				if err != nil {
 					t.Fatal(err)
 				}

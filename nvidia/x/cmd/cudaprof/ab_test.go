@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func TestParseABArgs(t *testing.T) {
@@ -98,7 +98,7 @@ func fakeABCapture(t *testing.T, seen *[]string) func(flags []string, out, log s
 			return err
 		}
 		defer f.Close()
-		if err := cudacapture.Write(f, c); err != nil {
+		if err := cudaprof.Write(f, c); err != nil {
 			return err
 		}
 		return os.WriteFile(log, []byte("ok\n"), 0o644)
@@ -164,10 +164,10 @@ func TestRunAB(t *testing.T) {
 	if err := json.Unmarshal(data, &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Target.Window.Status != cudaevidence.StatusUnmeasured || rep.Target.Window.Median != nil || rep.Target.Window.N != 1 {
+	if rep.Target.Window.Status != diag.StatusUnmeasured || rep.Target.Window.Median != nil || rep.Target.Window.N != 1 {
 		t.Errorf("target window %+v, want UNMEASURED with no number at n=1", rep.Target.Window)
 	}
-	if v := rep.Verdict; v == nil || v.Verdict != cudaevidence.Complete || len(v.Arms) != 3 || v.Arms[2] != (cudaevidence.ArmCount{Arm: "control", Expected: 1, Got: 1}) {
+	if v := rep.Verdict; v == nil || v.Verdict != diag.Complete || len(v.Arms) != 3 || v.Arms[2] != (diag.ArmCount{Arm: "control", Expected: 1, Got: 1}) {
 		t.Errorf("verdict %+v, want COMPLETE with 1 of 1 per arm", v)
 	}
 
@@ -317,7 +317,7 @@ func TestRunABRefusesUnfinalizedChild(t *testing.T) {
 					return err
 				}
 				defer f.Close()
-				if err := cudacapture.Write(f, testCapture(journals, phaseStatus(1000, 1000+n+100))); err != nil {
+				if err := cudaprof.Write(f, testCapture(journals, phaseStatus(1000, 1000+n+100))); err != nil {
 					return err
 				}
 				return os.WriteFile(log, nil, 0o644)
@@ -330,7 +330,7 @@ func TestRunABRefusesUnfinalizedChild(t *testing.T) {
 			if data, err := os.ReadFile(filepath.Join(dir, "ab.json")); err != nil || json.Unmarshal(data, &rep) != nil {
 				t.Fatalf("ab.json: %v", err)
 			}
-			if rep.Target != nil || rep.Verdict == nil || rep.Verdict.Verdict != cudaevidence.Incomplete || rep.Runs[0].Outcome != cudaevidence.Errored {
+			if rep.Target != nil || rep.Verdict == nil || rep.Verdict.Verdict != diag.Incomplete || rep.Runs[0].Outcome != diag.Errored {
 				t.Errorf("refused comparison: target %+v, verdict %+v, base %+v; want no delta, INCOMPLETE, base errored", rep.Target, rep.Verdict, rep.Runs[0])
 			}
 		})
@@ -356,6 +356,6 @@ func testABOptions(t *testing.T, args ...string) *abOptions {
 		t.Fatal(err)
 	}
 	opts.self, opts.harness = self, h
-	opts.checkCapture = func(*cudacapture.Capture, string) error { return nil }
+	opts.checkCapture = func(*cudaprof.Capture, string) error { return nil }
 	return opts
 }

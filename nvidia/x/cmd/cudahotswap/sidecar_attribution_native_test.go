@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudalineinfo"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 type sidecarStaticRow struct {
@@ -40,7 +40,7 @@ type sidecarStaticReport struct {
 func sidecarHash(body []byte) string { return fmt.Sprintf("%x", sha256.Sum256(body)) }
 
 // This joins static instructions in the actual loaded image, not sampled PCs.
-func sidecarAttribute(record sidecarImageRecord, image []byte, compiled sidecarImageSource, metadata []byte, dis *cudasass.Disassembly) (sidecarStaticReport, error) {
+func sidecarAttribute(record sidecarImageRecord, image []byte, compiled sidecarImageSource, metadata []byte, dis *sass.Disassembly) (sidecarStaticReport, error) {
 	r := sidecarStaticReport{Scope: "static loaded-image attribution; no sampled heat", Filename: compiled.Filename, SourceSHA256: sidecarHash([]byte(compiled.Code)), MetadataSHA256: sidecarHash(metadata), CUBINSHA256: sidecarHash(image), PTXSHA256: sidecarHash([]byte(compiled.PTX)), Image: record}
 	if len(image) == 0 || len(image) > sidecarImageBytes || !filepath.IsAbs(compiled.Filename) || filepath.Clean(compiled.Filename) != compiled.Filename || len(compiled.Code) == 0 || len(compiled.Code) > 4<<20 || len(compiled.PTX) == 0 || len(compiled.PTX) > 8<<20 || record.Function == 0 || record.State.Generation == 0 || record.State.Version == 0 || record.State.Kind != "kernel" || record.SourceSHA256 != r.SourceSHA256 || record.State.SourceDigest != r.SourceSHA256 || record.CUBINSHA256 != r.CUBINSHA256 || record.Bytes != len(image) || record.CompilerKey != compiled.Key || record.State.CompilerKey != compiled.Key || record.Entry != compiled.Entry || record.ReferenceSidecarSHA256 != r.MetadataSHA256 {
 		return r, errors.New("static attribution lacks exact held image/source identity")
@@ -56,7 +56,7 @@ func sidecarAttribute(record sidecarImageRecord, image []byte, compiled sidecarI
 	if record.ReferenceSourceSHA256 != r.SourceSHA256 || dis == nil {
 		return r, errors.New("static attribution lacks unedited source or disassembly")
 	}
-	a := cudalineinfo.Attribute(cudalineinfo.Unit{Name: compiled.Entry, Source: compiled.Code, Kernels: []string{compiled.Entry}}, compiled.PTX, dis)
+	a := lineinfo.Attribute(lineinfo.Unit{Name: compiled.Entry, Source: compiled.Code, Kernels: []string{compiled.Entry}}, compiled.PTX, dis)
 	seen := make(map[string]bool)
 	mapped := 0
 	for _, fn := range dis.Functions {
@@ -75,7 +75,7 @@ func sidecarAttribute(record sidecarImageRecord, image []byte, compiled sidecarI
 				row.Category = "subroutine"
 			case in.SourceFile == "":
 				row.Category = "unlocated"
-			case in.SourceFile == cudasass.PTXTextFile:
+			case in.SourceFile == sass.PTXTextFile:
 				row.Category = "compiler PTX"
 			case in.SourceFile != compiled.Filename:
 				switch strings.ToLower(filepath.Ext(in.SourceFile)) {
@@ -118,7 +118,7 @@ func sidecarAttribute(record sidecarImageRecord, image []byte, compiled sidecarI
 	return r, nil
 }
 
-func sidecarValidateStatic(got sidecarStaticReport, record sidecarImageRecord, image []byte, compiled sidecarImageSource, metadata []byte, dis *cudasass.Disassembly) error {
+func sidecarValidateStatic(got sidecarStaticReport, record sidecarImageRecord, image []byte, compiled sidecarImageSource, metadata []byte, dis *sass.Disassembly) error {
 	want, err := sidecarAttribute(record, image, compiled, metadata, dis)
 	if err != nil {
 		return err
@@ -143,7 +143,7 @@ func sidecarStaticAttribution(ctx context.Context, dir, name string, record side
 	if err != nil {
 		return err
 	}
-	var dis *cudasass.Disassembly
+	var dis *sass.Disassembly
 	if len(source.Symbols) != 0 {
 		tool := os.Getenv("SIDECAR_NVDISASM")
 		if !filepath.IsAbs(tool) || filepath.Clean(tool) != tool {
@@ -162,7 +162,7 @@ func sidecarStaticAttribution(ctx context.Context, dir, name string, record side
 		}
 		bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		out, runErr := (cudasass.Disassembler{Path: tool, TempDir: tmp}).Disassemble(bounded, image, cudasass.Options{PrintCode: true, SourceLines: true})
+		out, runErr := (sass.Disassembler{Path: tool, TempDir: tmp}).Disassemble(bounded, image, sass.Options{PrintCode: true, SourceLines: true})
 		data, marshalErr := json.Marshal(out)
 		writeErr := os.WriteFile(filepath.Join(dir, name+".disassembly.json"), data, 0600)
 		if err := errors.Join(runErr, marshalErr, writeErr); err != nil {
@@ -175,7 +175,7 @@ func sidecarStaticAttribution(ctx context.Context, dir, name string, record side
 		if err != nil || out.Path != tool || sidecarHash(after) != os.Getenv("SIDECAR_NVDISASM_SHA256") {
 			return errors.Join(err, errors.New("static disassembler identity changed"))
 		}
-		dis, err = cudasass.ParseString(string(out.Stdout))
+		dis, err = sass.ParseString(string(out.Stdout))
 		if err != nil {
 			return err
 		}
@@ -205,7 +205,7 @@ func TestSidecarStaticAttributionHost(t *testing.T) {
 		return b
 	}
 	code, metadata, raw := read("bar.cu"), read("bar.egraph.json"), read("bar.sass")
-	dis, err := cudasass.ParseString(string(raw))
+	dis, err := sass.ParseString(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestSidecarStaticAttributionHost(t *testing.T) {
 		}
 	})
 	t.Run("foreign-instruction", func(t *testing.T) {
-		other, err := cudasass.ParseString(string(raw))
+		other, err := sass.ParseString(string(raw))
 		if err != nil {
 			t.Fatal(err)
 		}

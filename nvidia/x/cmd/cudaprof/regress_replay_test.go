@@ -13,9 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
-	"github.com/tmc/lib/nvidia/x/cudaregress"
-	"github.com/tmc/lib/nvidia/x/cudatrial"
+	cudatrial "github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func TestRegressReplayCommandWritesBoundReceipts(t *testing.T) {
@@ -47,7 +46,7 @@ func TestRegressReplayCommandWritesBoundReceipts(t *testing.T) {
 	if err := os.Chmod(binary, 0700); err != nil {
 		t.Fatal(err)
 	}
-	binaryDigest, binarySize, err := cudaregress.ComputeFileDigest(binary)
+	binaryDigest, binarySize, err := diag.ComputeFileDigest(binary)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +54,7 @@ func TestRegressReplayCommandWritesBoundReceipts(t *testing.T) {
 	if err := os.WriteFile(inputPath, []byte("input fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	inputDigest, _, err := cudaregress.ComputeFileDigest(inputPath)
+	inputDigest, _, err := diag.ComputeFileDigest(inputPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,27 +62,27 @@ func TestRegressReplayCommandWritesBoundReceipts(t *testing.T) {
 	if err := os.WriteFile(libraryPath, []byte("library fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	libraryDigest, _, err := cudaregress.ComputeFileDigest(libraryPath)
+	libraryDigest, _, err := diag.ComputeFileDigest(libraryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := cudaregress.ExperimentPlan{Version: cudaregress.Version, PlanID: "plan-cli", IncidentID: "incident-cli", Rounds: 1, ExecutionOrder: "ABBA", BinaryArtifacts: []cudaregress.ArtifactRef{{Name: "runner", Path: binary, Digest: binaryDigest, SizeBytes: binarySize, Role: "binary"}}, Inputs: []cudaregress.InputRef{{Name: "input", Path: inputPath, Digest: inputDigest}}, LibraryClosure: []cudaregress.LibraryRef{{Name: "library", Path: libraryPath, Digest: libraryDigest}}, CorrectnessOracle: cudaregress.CorrectnessOracle{Method: "digest-exact", ExpectedDigest: outputDigest}, TimingScope: cudaregress.TimingScope{Channel: cudatrial.TimingWallElapsed}, StoppingRules: cudaregress.StoppingRules{MaxTrials: 2, RelativeThreshold: 0.1, MinSamples: 1}}
-	plan.PlanDigest, err = cudaregress.ComputePlanDigest(&plan)
+	plan := diag.ExperimentPlan{Version: diag.Version, PlanID: "plan-cli", IncidentID: "incident-cli", Rounds: 1, ExecutionOrder: "ABBA", BinaryArtifacts: []diag.ArtifactRef{{Name: "runner", Path: binary, Digest: binaryDigest, SizeBytes: binarySize, Role: "binary"}}, Inputs: []diag.InputRef{{Name: "input", Path: inputPath, Digest: inputDigest}}, LibraryClosure: []diag.LibraryRef{{Name: "library", Path: libraryPath, Digest: libraryDigest}}, CorrectnessOracle: diag.CorrectnessOracle{Method: "digest-exact", ExpectedDigest: outputDigest}, TimingScope: diag.TimingScope{Channel: cudatrial.TimingWallElapsed}, StoppingRules: diag.RegressStoppingRules{MaxTrials: 2, RelativeThreshold: 0.1, MinSamples: 1}}
+	plan.PlanDigest, err = diag.ComputePlanDigest(&plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	planPath := filepath.Join(dir, "plan.json")
 	writeJSONFile(t, planPath, plan)
 	args := []string{"command-replay-child-cli"}
-	spec := cudaregress.ExecutionSpec{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, Mode: "host_fixture", WorkingDirectory: dir, Environment: map[string]string{}, TimeoutNanos: int64(fixtureTimeout(t)), MaxOutputBytes: 4096, Baseline: cudaregress.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Candidate: cudaregress.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Inputs: []cudaregress.CommandArtifact{{Name: "input", Path: inputPath, SHA256: inputDigest}}, Libraries: []cudaregress.CommandArtifact{{Name: "library", Path: libraryPath, SHA256: libraryDigest}}}
-	spec.SpecDigest, err = cudaregress.ComputeExecutionSpecDigest(spec)
+	spec := diag.ExecutionSpec{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, Mode: "host_fixture", WorkingDirectory: dir, Environment: map[string]string{}, TimeoutNanos: int64(fixtureTimeout(t)), MaxOutputBytes: 4096, Baseline: diag.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Candidate: diag.CommandArm{Path: binary, SHA256: binaryDigest, Args: args}, Inputs: []diag.CommandArtifact{{Name: "input", Path: inputPath, SHA256: inputDigest}}, Libraries: []diag.CommandArtifact{{Name: "library", Path: libraryPath, SHA256: libraryDigest}}}
+	spec.SpecDigest, err = diag.ComputeExecutionSpecDigest(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	specPath := filepath.Join(dir, "spec.json")
 	writeJSONFile(t, specPath, spec)
 	envPath := filepath.Join(dir, "observed.json")
-	writeJSONFile(t, envPath, observedEnvironmentFile{Version: 1, Environment: cudaregress.Environment{DeviceIndex: 0}, Provenance: "test-fixture"})
+	writeJSONFile(t, envPath, observedEnvironmentFile{Version: 1, Environment: diag.Environment{DeviceIndex: 0}, Provenance: "test-fixture"})
 	outDir := filepath.Join(dir, "receipts")
 	var stdout bytes.Buffer
 	err = runRegressCommand([]string{"replay", "-plan", planPath, "-spec", specPath, "-environment", envPath, "-o", outDir}, &stdout)
@@ -153,7 +152,7 @@ func TestRegressReplayCommandWritesBoundReceipts(t *testing.T) {
 	}
 	spec.Baseline.Args = []string{"command-replay-child-cli-fail"}
 	spec.Candidate.Args = []string{"command-replay-child-cli-fail"}
-	spec.SpecDigest, err = cudaregress.ComputeExecutionSpecDigest(spec)
+	spec.SpecDigest, err = diag.ComputeExecutionSpecDigest(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +212,7 @@ func TestReadReferenceValuesDistinguishesNullFromZero(t *testing.T) {
 func TestReadStrictFileDelegatesCustomEvidenceSchema(t *testing.T) {
 	type evidenceProbe struct {
 		Fact struct {
-			Value cudaevidence.Value `json:"value"`
+			Value diag.EvidenceValue `json:"value"`
 		} `json:"fact"`
 	}
 	identity := `"identity":{"artifact_digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","entry":"kernel","target":"sm_90","compiler_key":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","workload_key":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}`
@@ -226,7 +225,7 @@ func TestReadStrictFileDelegatesCustomEvidenceSchema(t *testing.T) {
 	if err := readStrictFile(path, &got); err != nil {
 		t.Fatalf("owner-validated custom Value schema rejected: %v", err)
 	}
-	if value := got.Fact.Value.Record(); value.Class != cudaevidence.Measured || value.Number == nil || *value.Number != 0 {
+	if value := got.Fact.Value.Record(); value.Class != diag.EvidenceMeasured || value.Number == nil || *value.Number != 0 {
 		t.Fatalf("custom value changed: %+v", value)
 	}
 	for _, bad := range []string{
@@ -250,7 +249,7 @@ func init() {
 	if os.Args[len(os.Args)-1] == "command-replay-child-cli-fail" {
 		fmt.Fprintln(os.Stderr, "partial child fixture")
 	}
-	digest, err := cudaregress.OutputDigest([]float64{2})
+	digest, err := diag.OutputDigest([]float64{2})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

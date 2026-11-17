@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 )
 
 type traceEvidence struct {

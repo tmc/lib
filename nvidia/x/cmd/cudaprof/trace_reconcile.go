@@ -7,15 +7,15 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
 // Reconciliation compares importer-visible raw records with the bounded
 // export receipt, never with summary/hierarchy rows. Supplied receipts remain
 // provenance claims; agreement does not establish native collector completeness.
 func reconcileTraceImport(data []byte, processor string, limits traceProcessorLimits) (traceEvidence, error) {
-	sql, err := traceanalysis.SQL("inventory")
+	sql, err := cudaprof.SQL("inventory")
 	if err != nil {
 		return traceEvidence{}, err
 	}

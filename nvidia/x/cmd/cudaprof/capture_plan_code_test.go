@@ -11,18 +11,16 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func planCodeFixture(t *testing.T) (*cudacapture.Capture, cudaprof.CapturePublication) {
+func planCodeFixture(t *testing.T) (*cudaprof.Capture, cudaprof.CapturePublication) {
 	t.Helper()
 	read := func(name string) []byte {
 		t.Helper()
-		b, e := os.ReadFile(filepath.Join("..", "..", "cudacapture", "testdata", name))
+		b, e := os.ReadFile(filepath.Join("..", "..", "obs", "internal", "obsprofcore", "testdata", name))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -32,40 +30,40 @@ func planCodeFixture(t *testing.T) (*cudacapture.Capture, cudaprof.CapturePublic
 	if e != nil {
 		t.Fatal(e)
 	}
-	schema, e := cudakernel.NewSchema()
+	schema, e := kernel.NewSchema()
 	if e != nil {
 		t.Fatal(e)
 	}
-	a, e := cudakernel.NewArtifact(cudakernel.KindCUBIN, raw, "fill", schema, "sm_90")
+	a, e := kernel.NewArtifact(kernel.KindCUBIN, raw, "fill", schema, "sm_90")
 	if e != nil {
 		t.Fatal(e)
 	}
-	w := cudacache.WorkloadIdentity{ProgramID: "retained fill fixture", ShapeDims: []int{64}, NumericalMode: "fp32"}
-	key := cudacache.CompilerCacheKey(a.Digest(), cudacache.CompilerIdentity{TargetArch: a.Target(), OutputKind: nvrtcx.OutputCUBIN, Flags: []string{"fixture producer receipt"}})
+	w := nvrtc.WorkloadIdentity{ProgramID: "retained fill fixture", ShapeDims: []int{64}, NumericalMode: "fp32"}
+	key := nvrtc.CompilerCacheKey(a.Digest(), nvrtc.CacheCompilerIdentity{TargetArch: a.Target(), OutputKind: nvrtc.OutputCUBIN, Flags: []string{"fixture producer receipt"}})
 	id, e := cudaprof.BindEvidence(a, w, key)
 	if e != nil {
 		t.Fatal(e)
 	}
-	code := cudacapture.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"}
-	c := &cudacapture.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}}}, Code: code, Modules: []cudacapture.Module{{ID: "module", Generation: 1, Code: code}}, Files: map[string][]byte{"kernels.cu": read("kernels.cu"), "kernels.ptx": read("kernels.ptx"), "kernels.cubin": raw, "kernels.sass": read("kernels.sass")}}
+	code := cudaprof.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"}
+	c := &cudaprof.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}}}, Code: code, Modules: []cudaprof.Module{{ID: "module", Generation: 1, Code: code}}, Files: map[string][]byte{"kernels.cu": read("kernels.cu"), "kernels.ptx": read("kernels.ptx"), "kernels.cubin": raw, "kernels.sass": read("kernels.sass")}}
 	return c, cudaprof.CapturePublication{Version: 1, Artifact: a, Workload: w, CompilerKey: key, Result: cudaprof.CaptureProviderResult{Provider: cudaprof.CaptureRange, Identity: id}}
 }
 
 // planCodeRespec constructs a valid artifact from a's spec after edit.
-func planCodeRespec(t *testing.T, a *cudakernel.Artifact, edit func(*cudakernel.ArtifactSpec)) *cudakernel.Artifact {
+func planCodeRespec(t *testing.T, a *kernel.Artifact, edit func(*kernel.ArtifactSpec)) *kernel.Artifact {
 	t.Helper()
 	s := a.Spec()
 	edit(&s)
-	b, e := cudakernel.NewArtifactFromSpec(s)
+	b, e := kernel.NewArtifactFromSpec(s)
 	if e != nil {
 		t.Fatal(e)
 	}
 	return b
 }
-func planCodePacket(t *testing.T, c *cudacapture.Capture) []byte {
+func planCodePacket(t *testing.T, c *cudaprof.Capture) []byte {
 	t.Helper()
 	var b bytes.Buffer
-	if e := cudacapture.WriteLimits(&b, c, cudacapture.Limits{}); e != nil {
+	if e := cudaprof.WriteLimits(&b, c, cudaprof.Limits{}); e != nil {
 		t.Fatal(e)
 	}
 	return b.Bytes()
@@ -88,17 +86,17 @@ func TestCapturePlanCodeRoundTrip(t *testing.T) {
 	if !bytes.Equal(got, raw) {
 		t.Fatal("original packet changed")
 	}
-	parsed, e := cudacapture.ReadLimits(bytes.NewReader(got), cudacapture.Limits{})
+	parsed, e := cudaprof.ReadLimits(bytes.NewReader(got), cudaprof.Limits{})
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = cudacapture.VerifyModule(parsed, "module", p.Artifact.Digest(), []string{"fill"}); e != nil {
+	if _, e = cudaprof.VerifyModule(parsed, "module", p.Artifact.Digest(), []string{"fill"}); e != nil {
 		t.Fatal(e)
 	}
 }
 func TestCapturePlanCodeExactEntry(t *testing.T) {
 	c, p := planCodeFixture(t)
-	p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.EntryPoint = "_Z5scalePfPKff" })
+	p.Artifact = planCodeRespec(t, p.Artifact, func(s *kernel.ArtifactSpec) { s.EntryPoint = "_Z5scalePfPKff" })
 	p.Result.Identity.Entry = "_Z5scalePfPKff"
 	raw := planCodePacket(t, c)
 	got, err := admitCapturePlanCode(planCodeWrite(t, raw), 1<<20, p)
@@ -110,23 +108,23 @@ func TestCapturePlanCodeExactEntry(t *testing.T) {
 func TestCapturePlanCodeRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		change  func(*testing.T, *cudacapture.Capture, *cudaprof.CapturePublication)
+		change  func(*testing.T, *cudaprof.Capture, *cudaprof.CapturePublication)
 		missing bool
 	}{
-		{"cubin role", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
+		{"cubin role", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
 			c.Modules[0].Code.CUBIN = ""
 		}, true},
-		{"ptx role", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) { c.Modules[0].Code.PTX = "" }, true},
-		{"source role", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
+		{"ptx role", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) { c.Modules[0].Code.PTX = "" }, true},
+		{"source role", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
 			c.Modules[0].Code.Source = ""
 		}, true},
-		{"sass role", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
+		{"sass role", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
 			c.Modules[0].Code.SASS = ""
 		}, true},
-		{"stale image", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
+		{"stale image", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
 			c.Files["kernels.cubin"][len(c.Files["kernels.cubin"])-1] ^= 1
 		}, false},
-		{"duplicate generation", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
+		{"duplicate generation", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
 			m := c.Modules[0]
 			m.ID = "second"
 			m.Generation = 2
@@ -134,28 +132,28 @@ func TestCapturePlanCodeRefusals(t *testing.T) {
 		}, false},
 		// A corrupt image or missing entry cannot be constructed; the
 		// invalid zero handle stands for both.
-		{"invalid artifact", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
-			p.Artifact = &cudakernel.Artifact{}
+		{"invalid artifact", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
+			p.Artifact = &kernel.Artifact{}
 		}, true},
-		{"identity entry", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
+		{"identity entry", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
 			p.Result.Identity.Entry = "other"
 		}, false},
-		{"exact entry", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
-			p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.EntryPoint = "_Z5scalePfPKff" })
+		{"exact entry", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
+			p.Artifact = planCodeRespec(t, p.Artifact, func(s *kernel.ArtifactSpec) { s.EntryPoint = "_Z5scalePfPKff" })
 			// Keep the fill receipt: the valid scale artifact is a different entry.
 		}, false},
-		{"native target", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
-			p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.Target = "sm_80" })
+		{"native target", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
+			p.Artifact = planCodeRespec(t, p.Artifact, func(s *kernel.ArtifactSpec) { s.Target = "sm_80" })
 			p.Result.Identity.Target = "sm_80"
 		}, false},
-		{"feature suffix", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
-			p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.Target = "sm_90a" })
+		{"feature suffix", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
+			p.Artifact = planCodeRespec(t, p.Artifact, func(s *kernel.ArtifactSpec) { s.Target = "sm_90a" })
 			p.Result.Identity.Target = "sm_90a"
 		}, true},
-		{"virtual ptx", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) {
-			p.Artifact = planCodeRespec(t, p.Artifact, func(s *cudakernel.ArtifactSpec) { s.Kind = cudakernel.KindPTX })
+		{"virtual ptx", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) {
+			p.Artifact = planCodeRespec(t, p.Artifact, func(s *kernel.ArtifactSpec) { s.Kind = kernel.KindPTX })
 		}, true},
-		{"missing artifact", func(t *testing.T, c *cudacapture.Capture, p *cudaprof.CapturePublication) { p.Artifact = nil }, true},
+		{"missing artifact", func(t *testing.T, c *cudaprof.Capture, p *cudaprof.CapturePublication) { p.Artifact = nil }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, p := planCodeFixture(t)

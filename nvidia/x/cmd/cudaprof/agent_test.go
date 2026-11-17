@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudainject"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // agentStub puts a compiler named stubcc on PATH. It records its
@@ -67,7 +67,7 @@ printf 'cudaprof_agent_revision=%s\000' "${STUB_REVISION:-$rev}" > "$out"
 // sources in dir, written out rather than taken from the code under test.
 func agentCommandLine(t *testing.T, home, dir string) []string {
 	t.Helper()
-	revision, err := cudainject.SourceRevision()
+	revision, err := cudaprof.SourceRevision()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestAgentBuildRunsTheCompiler(t *testing.T) {
 	if got := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"); !slices.Equal(got, want) {
 		t.Errorf("compiler ran with\n\t%q\nwant\n\t%q", got, want)
 	}
-	revision, _ := cudainject.SourceRevision()
+	revision, _ := cudaprof.SourceRevision()
 	if line := "built " + filepath.Join(dir, "cupti_agent.so") + " revision " + revision + "\n"; !strings.HasSuffix(out.String(), line) {
 		t.Errorf("output %q does not end with %q", out.String(), line)
 	}
@@ -141,7 +141,7 @@ func TestAgentWritesSourcesAndCommand(t *testing.T) {
 	if _, err := os.Stat(argv); !os.IsNotExist(err) {
 		t.Fatalf("the compiler ran without -build: %v", err)
 	}
-	revision, _ := cudainject.SourceRevision()
+	revision, _ := cudaprof.SourceRevision()
 	want := "wrote " + dir + ": api_referenced.h build.sh cupti_agent.c cupti_dependency.h cupti_memory.h cupti_metrics.h\n" +
 		"revision " + revision + "\n" +
 		"to build, where there is a C compiler and the CUDA toolkit (no Go, no git):\n" +
@@ -198,7 +198,7 @@ func TestAgentRevisionFlag(t *testing.T) {
 	if err := runAgentCommand([]string{"-revision"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	revision, _ := cudainject.SourceRevision()
+	revision, _ := cudaprof.SourceRevision()
 	if out.String() != revision+"\n" {
 		t.Errorf("printed %q, want %q", out.String(), revision+"\n")
 	}
@@ -216,7 +216,7 @@ func writeAgentFile(t *testing.T, revision string) *executableIdentity {
 }
 
 func TestCheckAgentPairSourceRevision(t *testing.T) {
-	own, err := cudainject.SourceRevision()
+	own, err := cudaprof.SourceRevision()
 	if err != nil {
 		t.Fatal(err)
 	}

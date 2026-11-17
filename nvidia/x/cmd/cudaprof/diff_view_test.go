@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudaview"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestIsLocalMemoryOpcode(t *testing.T) {
@@ -60,10 +60,10 @@ func TestComputeStallDelta(t *testing.T) {
 }
 
 func TestAlignInstructions(t *testing.T) {
-	fd := cudasass.FunctionDiff{Name: "kernel", Changes: []cudasass.InstructionDiff{
-		{Op: cudasass.DiffMatch, Base: &cudasass.Instruction{Opcode: "LDG.E"}, Target: &cudasass.Instruction{Opcode: "LDG.E"}},
-		{Op: cudasass.DiffDelete, Base: &cudasass.Instruction{Opcode: "STL"}},
-		{Op: cudasass.DiffAdd, Target: &cudasass.Instruction{Opcode: "LDL"}},
+	fd := sass.FunctionDiff{Name: "kernel", Changes: []sass.InstructionDiff{
+		{Op: sass.DiffMatch, Base: &sass.Instruction{Opcode: "LDG.E"}, Target: &sass.Instruction{Opcode: "LDG.E"}},
+		{Op: sass.DiffDelete, Base: &sass.Instruction{Opcode: "STL"}},
+		{Op: sass.DiffAdd, Target: &sass.Instruction{Opcode: "LDL"}},
 	}}
 	rows := alignInstructions(fd, nil, nil, nil, nil)
 	if len(rows) != 2 || rows[0].Type != cudaview.DiffRowMatch || rows[1].Type != cudaview.DiffRowModify || !rows[1].HasLocalMemory {
@@ -96,13 +96,13 @@ func TestConvertInstruction(t *testing.T) {
 	if got := convertInstruction(nil, "", nil, nil); got != nil {
 		t.Fatalf("convertInstruction(nil) = %#v, want nil", got)
 	}
-	got := convertInstruction(&cudasass.Instruction{
+	got := convertInstruction(&sass.Instruction{
 		Address: 0x20, Predicate: "@P0", Opcode: "LDG.E.128", Operands: "R1, [R2]",
 	}, "kernel", nil, nil)
 	if got.Offset != "0020" || got.Text != "@P0 LDG.E.128 R1, [R2]" || got.SemanticTag != "memory" {
 		t.Fatalf("convertInstruction = %#v", got)
 	}
-	got = convertInstruction(&cudasass.Instruction{Opcode: "STL"}, "", nil, nil)
+	got = convertInstruction(&sass.Instruction{Opcode: "STL"}, "", nil, nil)
 	if !got.IsLocalMemory || got.LocalMemoryType != "STL" {
 		t.Fatalf("spill conversion = %#v", got)
 	}
@@ -125,7 +125,7 @@ func TestComputeTopStallShifts(t *testing.T) {
 }
 
 func TestBuildKernelSummaryEmptyCaptures(t *testing.T) {
-	sum := buildKernelSummary(cudasass.FunctionDiff{Name: "kernel"}, nil, nil)
+	sum := buildKernelSummary(sass.FunctionDiff{Name: "kernel"}, nil, nil)
 	if sum.BaseInstructions != 0 || sum.TargetInstructions != 0 || sum.TopStallShifts != nil {
 		t.Fatalf("buildKernelSummary empty = %#v", sum)
 	}
@@ -216,7 +216,7 @@ func TestBuildDiffViewDataPCSamples(t *testing.T) {
 	basePath := createMultiKernelCapture(t, "pc_samples", "count", map[string]int64{"gemv": 500})
 	targetPath := createMultiKernelCapture(t, "pc_samples", "count", map[string]int64{"gemv": 400})
 
-	data, err := buildDiffViewData(basePath, targetPath, "", cudacapture.Limits{})
+	data, err := buildDiffViewData(basePath, targetPath, "", cudaprof.Limits{})
 	if err != nil {
 		t.Fatalf("buildDiffViewData: %v", err)
 	}

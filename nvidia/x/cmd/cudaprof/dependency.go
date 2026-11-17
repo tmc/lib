@@ -9,35 +9,34 @@ import (
 	"io"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/dependency"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 type dependencyEndpoint struct {
-	Record   string          `json:"record"`
-	Journal  string          `json:"journal"`
-	Process  uint32          `json:"process"`
-	Thread   uint32          `json:"thread"`
-	Time     int64           `json:"time_ns"`
-	Metadata marker.Metadata `json:"metadata"`
-	Status   string          `json:"status"`
-	Reason   string          `json:"reason,omitempty"`
+	Record   string            `json:"record"`
+	Journal  string            `json:"journal"`
+	Process  uint32            `json:"process"`
+	Thread   uint32            `json:"thread"`
+	Time     int64             `json:"time_ns"`
+	Metadata cudaprof.Metadata `json:"metadata"`
+	Status   string            `json:"status"`
+	Reason   string            `json:"reason,omitempty"`
 }
 
 type dependencyResult struct {
-	Version      int                    `json:"version"`
-	Capture      string                 `json:"capture"`
-	SHA256       string                 `json:"capture_sha256"`
-	Completeness string                 `json:"collector_completeness"`
-	Dependency   dependency.Report      `json:"dependency"`
-	Submission   []timeline.Correlation `json:"submission_context"`
-	Ranges       []timeline.Range       `json:"application_ranges"`
-	Endpoints    []dependencyEndpoint   `json:"delivery_endpoint_observations"`
-	Limits       string                 `json:"limits"`
-	Isolation    isolation.Result       `json:"gpu_isolation"`
-	Invariant    *dependency.Selection  `json:"controlled_request_invariant,omitempty"`
+	Version      int                           `json:"version"`
+	Capture      string                        `json:"capture"`
+	SHA256       string                        `json:"capture_sha256"`
+	Completeness string                        `json:"collector_completeness"`
+	Dependency   cudaprof.DependencyReport     `json:"dependency"`
+	Submission   []timeline.Correlation        `json:"submission_context"`
+	Ranges       []timeline.Range              `json:"application_ranges"`
+	Endpoints    []dependencyEndpoint          `json:"delivery_endpoint_observations"`
+	Limits       string                        `json:"limits"`
+	Isolation    cudaprof.Result               `json:"gpu_isolation"`
+	Invariant    *cudaprof.DependencySelection `json:"controlled_request_invariant,omitempty"`
 }
 
 // runDependencyCommand inventories retained nodes without manufacturing edges
@@ -77,7 +76,7 @@ func runDependencyCommand(args []string) error {
 		return err
 	}
 	graph, endpoints := dependencyInventory(records)
-	var invariant *dependency.Selection
+	var invariant *cudaprof.DependencySelection
 	if *token >= 0 {
 		for _, endpoint := range endpoints {
 			if endpoint.Status != "observed" || endpoint.Metadata.Event != "delivered" || endpoint.Metadata.Token == nil || *endpoint.Metadata.Token != *token {
@@ -86,18 +85,18 @@ func runDependencyCommand(args []string) error {
 			if invariant != nil {
 				return fmt.Errorf("dependency: selected token has multiple scoped delivery markers")
 			}
-			invariant = &dependency.Selection{Journal: endpoint.Journal, Process: endpoint.Process, Thread: endpoint.Thread, Token: *token, ExpectedActivities: *expectedActivities}
+			invariant = &cudaprof.DependencySelection{Journal: endpoint.Journal, Process: endpoint.Process, Thread: endpoint.Thread, Token: *token, ExpectedActivities: *expectedActivities}
 		}
 		if invariant == nil {
 			return fmt.Errorf("dependency: selected token lacks a scoped delivered marker")
 		}
-		graph = dependency.Delivery(records, *invariant)
+		graph = cudaprof.Delivery(records, *invariant)
 		if status.RunCompleteness != runComplete {
 			graph.Complete = false
 			graph.Missing = append(graph.Missing, "collector completeness does not qualify the controlled request")
 		}
 	}
-	report, err := dependency.Analyze(graph)
+	report, err := cudaprof.AnalyzeDependency(graph)
 	if err != nil {
 		return err
 	}
@@ -136,12 +135,12 @@ func runDependencyCommand(args []string) error {
 	return enc.Encode(result)
 }
 
-func dependencyInventory(records timeline.Records) (dependency.Graph, []dependencyEndpoint) {
-	graph := dependency.Observe(records)
+func dependencyInventory(records timeline.Records) (cudaprof.DependencyGraph, []dependencyEndpoint) {
+	graph := cudaprof.Observe(records)
 	endpoints := []dependencyEndpoint{}
 	observed := 0
 	for i, m := range records.Markers {
-		metadata, err := marker.ParseRange(m.Name)
+		metadata, err := cudaprof.ParseRange(m.Name)
 		if err != nil || metadata.Event == "" {
 			continue
 		}

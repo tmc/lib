@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // captureDevice names the GPU a capture ran on.
@@ -18,7 +18,7 @@ type captureDevice struct {
 // capture-provenance.json, with the arch derived from the compute capability
 // when none is recorded, then filling what is still missing from its
 // SystemInfo. A capture with neither has a zero captureDevice.
-func captureDeviceOf(cap *cudacapture.Capture) captureDevice {
+func captureDeviceOf(cap *cudaprof.Capture) captureDevice {
 	var dev captureDevice
 	if cap == nil {
 		return dev
@@ -62,24 +62,24 @@ func archFromComputeCapability(cc string) string {
 // memoryCeiling returns d's device-resident memory ceiling and names its
 // source: the cudaroofline entry for d's product, else the entry for its
 // architecture. With neither, the ceiling is zero and why says so.
-func (d captureDevice) memoryCeiling() (c cudaroofline.Ceiling, source, why string) {
+func (d captureDevice) memoryCeiling() (c diag.Ceiling, source, why string) {
 	if d.Name == "" && d.Arch == "" {
-		return cudaroofline.Ceiling{}, "", "no device recorded"
+		return diag.Ceiling{}, "", "no device recorded"
 	}
 	var errs []string
 	if d.Name != "" {
-		c, err := cudaroofline.LookupDeviceCeiling(d.Name, cudaroofline.DeviceResident)
+		c, err := diag.LookupDeviceCeiling(d.Name, diag.DeviceResident)
 		if err == nil {
 			return c, "device table " + c.Device, ""
 		}
 		errs = append(errs, err.Error())
 	}
 	if d.Arch != "" {
-		c, err := cudaroofline.LookupCeiling(d.Arch, cudaroofline.DeviceResident)
+		c, err := diag.LookupCeiling(d.Arch, diag.DeviceResident)
 		if err == nil {
 			return c, "arch table " + c.Architecture, ""
 		}
 		errs = append(errs, err.Error())
 	}
-	return cudaroofline.Ceiling{}, "", strings.Join(errs, "; ")
+	return diag.Ceiling{}, "", strings.Join(errs, "; ")
 }

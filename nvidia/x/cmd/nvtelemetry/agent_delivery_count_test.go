@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func agentSelfMetric(t *testing.T, a *Agent, name string) uint64 {
@@ -40,7 +40,7 @@ func TestAgentDeliveryFailureCountsBatches(t *testing.T) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 	}))
 	defer srv.Close()
-	d, err := nvtelemetry.NewDelivery(nvtelemetry.DeliveryConfig{Endpoint: srv.URL + "/v1/metrics", Client: srv.Client(), MaxQueuedBatches: 1, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second})
+	d, err := telemetry.NewDelivery(telemetry.DeliveryConfig{Endpoint: srv.URL + "/v1/metrics", Client: srv.Client(), MaxQueuedBatches: 1, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestAgentDeliveryFailureCountsBatches(t *testing.T) {
 	defer a.Shutdown(context.Background())
 	done := make(chan struct{})
 	close(done)
-	collector := nvtelemetry.NewCollector("count-test", nvtelemetry.NewFakeSampler(), nvtelemetry.RealClock{}, nvtelemetry.CollectorConfig{}, nil)
+	collector := telemetry.NewCollector("count-test", telemetry.NewFakeSampler(), telemetry.RealClock{}, telemetry.CollectorConfig{}, nil)
 	a.target = &runningTarget{ctx: context.Background(), cancel: func() {}, collector: collector, collectorDone: done, metricsDelivery: d}
 
 	const failures = "nvtelemetry_agent_delivery_failures_total"

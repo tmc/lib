@@ -10,9 +10,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const pressureUsage = "usage: cudaprof pressure [kernel] capture.pprof"
@@ -64,7 +64,7 @@ func runPressureCommand(rawArgs []string) error {
 	return printCapturePressure(os.Stdout, cap, kernel)
 }
 
-func printCapturePressure(w io.Writer, cap *cudacapture.Capture, kernel string) error {
+func printCapturePressure(w io.Writer, cap *cudaprof.Capture, kernel string) error {
 	reportMissingModuleCode(w, cap)
 	images, err := loadDisassembliesWithPressureForKernel(cap, kernel)
 	if err != nil {
@@ -86,8 +86,8 @@ func printCapturePressure(w io.Writer, cap *cudacapture.Capture, kernel string) 
 	}
 	var targets []struct {
 		module string
-		disasm *cudasass.Disassembly
-		fn     *cudasass.Function
+		disasm *isasass.Disassembly
+		fn     *isasass.Function
 	}
 	for _, image := range images {
 		for _, fn := range image.disasm.Functions {
@@ -96,8 +96,8 @@ func printCapturePressure(w io.Writer, cap *cudacapture.Capture, kernel string) 
 			}
 			targets = append(targets, struct {
 				module string
-				disasm *cudasass.Disassembly
-				fn     *cudasass.Function
+				disasm *isasass.Disassembly
+				fn     *isasass.Function
 			}{image.module, image.disasm, fn})
 		}
 	}
@@ -161,7 +161,7 @@ func printCapturePressure(w io.Writer, cap *cudacapture.Capture, kernel string) 
 	return nil
 }
 
-func loadDisassemblyWithPressure(cap *cudacapture.Capture) (*cudasass.Disassembly, error) {
+func loadDisassemblyWithPressure(cap *cudaprof.Capture) (*isasass.Disassembly, error) {
 	images, err := loadDisassembliesWithPressure(cap)
 	if err != nil {
 		return nil, err
@@ -174,14 +174,14 @@ func loadDisassemblyWithPressure(cap *cudacapture.Capture) (*cudasass.Disassembl
 
 type pressureImage struct {
 	module string
-	disasm *cudasass.Disassembly
+	disasm *isasass.Disassembly
 }
 
-func loadDisassembliesWithPressure(cap *cudacapture.Capture) ([]pressureImage, error) {
+func loadDisassembliesWithPressure(cap *cudaprof.Capture) ([]pressureImage, error) {
 	return loadDisassembliesWithPressureForKernel(cap, "")
 }
 
-func loadDisassembliesWithPressureForKernel(cap *cudacapture.Capture, kernel string) ([]pressureImage, error) {
+func loadDisassembliesWithPressureForKernel(cap *cudaprof.Capture, kernel string) ([]pressureImage, error) {
 	if cap == nil {
 		return nil, errors.New("nil capture")
 	}
@@ -233,8 +233,8 @@ func loadDisassembliesWithPressureForKernel(cap *cudacapture.Capture, kernel str
 
 // disassembleWithPressure disassembles cubin and refuses a disassembly
 // without live-register counts, which this command exists to report.
-func disassembleWithPressure(cubin []byte) (*cudasass.Disassembly, error) {
-	disasm, err := cudasass.DisassembleWithPressure(cubin)
+func disassembleWithPressure(cubin []byte) (*isasass.Disassembly, error) {
+	disasm, err := isasass.DisassembleWithPressure(cubin)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,7 @@ func disassembleWithPressure(cubin []byte) (*cudasass.Disassembly, error) {
 // moduleMayContainKernel avoids running nvdisasm on unrelated module images
 // when pressure is requested for one named kernel. A byte scan for the
 // requested symbol can rule a module out without parsing a large symbol table.
-func moduleMayContainKernel(cap *cudacapture.Capture, module cudacapture.Module, kernel string) bool {
+func moduleMayContainKernel(cap *cudaprof.Capture, module cudaprof.Module, kernel string) bool {
 	needle := []byte(kernel)
 	if sass := cap.Files[module.Code.SASS]; len(sass) != 0 {
 		if bytes.Contains(sass, needle) {
@@ -263,7 +263,7 @@ func moduleMayContainKernel(cap *cudacapture.Capture, module cudacapture.Module,
 	return bytes.Contains(cubin, needle)
 }
 
-func findCUBIN(cap *cudacapture.Capture) ([]byte, bool) {
+func findCUBIN(cap *cudaprof.Capture) ([]byte, bool) {
 	if cap.Code.CUBIN != "" {
 		if data, ok := cap.Files[cap.Code.CUBIN]; ok && len(data) > 0 {
 			return data, true
@@ -286,7 +286,7 @@ type kernelStalls struct {
 	byKernel  map[string]int64
 }
 
-func extractStallMetrics(cap *cudacapture.Capture, code *cudacapture.Code, disasm *cudasass.Disassembly) kernelStalls {
+func extractStallMetrics(cap *cudaprof.Capture, code *cudaprof.Code, disasm *isasass.Disassembly) kernelStalls {
 	if cap == nil || cap.Profile == nil || len(cap.Profile.Sample) == 0 {
 		return kernelStalls{}
 	}

@@ -11,18 +11,18 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // adviseSteadyWindow restricts step-based cost findings on a multi-step
 // serving capture to the steady decode window and demotes warm-up stalls and
 // between-request idle to capture-hygiene Context findings.
-func adviseSteadyWindow(report *advise.Report, path string, opts adviseOptions, limits cudacapture.Limits) {
+func adviseSteadyWindow(report *advise.Report, path string, opts adviseOptions, limits cudaprof.Limits) {
 	if report == nil {
 		return
 	}
@@ -106,7 +106,7 @@ func sortAdviseItemsBySeverity(items []advise.Item) {
 // ranks report by the comparison. When both captures segment into steady
 // forward steps via delta, findings are synthesized and ranked by delta
 // against the baseline per steady step (ms/step).
-func adviseAgainstBase(report *advise.Report, target *cudacapture.Capture, path string, opts adviseOptions, limits cudacapture.Limits) error {
+func adviseAgainstBase(report *advise.Report, target *cudaprof.Capture, path string, opts adviseOptions, limits cudaprof.Limits) error {
 	var rules opRules
 	if opts.ops != "" {
 		f, err := os.Open(opts.ops)
@@ -152,7 +152,7 @@ func adviseAgainstBase(report *advise.Report, target *cudacapture.Capture, path 
 // analyzeAdvisePair segments the base and target captures into steps under
 // the one window rule delta applies to its arms. It refuses a pair that
 // does not both hold steady decode steps, or whose warm-up rules differ.
-func analyzeAdvisePair(basePath, path string, rules opRules, limits cudacapture.Limits) (baseRun, targetRun *DeltaCaptureRun, err error) {
+func analyzeAdvisePair(basePath, path string, rules opRules, limits cudaprof.Limits) (baseRun, targetRun *DeltaCaptureRun, err error) {
 	dOpts := deltaOptions{limits: limits, prefillIndex: -1}
 	baseRun, err = analyzeDeltaCapture("baseline", basePath, rules, dOpts, "", nil, "")
 	if err != nil {
@@ -556,7 +556,7 @@ func evidenceBackedOpRemedy(baseKernels, targetKernels []DeltaOpKernelDetail) (s
 		// 1. stall_long_scoreboard increase + hot PC is LDG.E / LDGSTS (RoleGlobalMem) + DRAMThroughputPct < 50%.
 		tLong := stallSharePct(tk.StallSharesPct, "long_scoreboard", "stall_long_scoreboard")
 		bLong := stallSharePct(bk.StallSharesPct, "long_scoreboard", "stall_long_scoreboard")
-		hotGlobal := findHotSASSByRole(tk.SASSHot, cudasass.RoleGlobalMem, "long_scoreboard", "stall_long_scoreboard")
+		hotGlobal := findHotSASSByRole(tk.SASSHot, sass.RoleGlobalMem, "long_scoreboard", "stall_long_scoreboard")
 		dramPct := tk.DRAMThroughputPct
 		if dramPct == nil {
 			dramPct = tk.PctMemCeiling
@@ -573,7 +573,7 @@ func evidenceBackedOpRemedy(baseKernels, targetKernels []DeltaOpKernelDetail) (s
 		bShort := stallSharePct(bk.StallSharesPct, "short_scoreboard", "stall_short_scoreboard")
 		tMIO := stallSharePct(tk.StallSharesPct, "mio_throttle", "stall_mio_throttle")
 		bMIO := stallSharePct(bk.StallSharesPct, "mio_throttle", "stall_mio_throttle")
-		hotShared := findHotSASSByRole(tk.SASSHot, cudasass.RoleSharedMem, "short_scoreboard", "stall_short_scoreboard", "mio_throttle", "stall_mio_throttle")
+		hotShared := findHotSASSByRole(tk.SASSHot, sass.RoleSharedMem, "short_scoreboard", "stall_short_scoreboard", "mio_throttle", "stall_mio_throttle")
 		if (tShort > bShort || tMIO > bMIO) && hotShared != nil {
 			srcLoc := recordLoc(hotShared)
 			stallDesc := fmt.Sprintf("stall_short_scoreboard %.1f%% -> %.1f%%", bShort, tShort)
@@ -593,7 +593,7 @@ func evidenceBackedOpRemedy(baseKernels, targetKernels []DeltaOpKernelDetail) (s
 		tBar := stallSharePct(tk.StallSharesPct, "barrier", "stall_barrier")
 		bBar := stallSharePct(bk.StallSharesPct, "barrier", "stall_barrier")
 		if tBar > bBar && tk.WarpSkewNs > bk.WarpSkewNs {
-			hotBar := findHotSASSByRole(tk.SASSHot, cudasass.RoleBarrier, "barrier", "stall_barrier")
+			hotBar := findHotSASSByRole(tk.SASSHot, sass.RoleBarrier, "barrier", "stall_barrier")
 			barLoc := ""
 			if hotBar != nil {
 				srcLoc := recordLoc(hotBar)
@@ -605,7 +605,7 @@ func evidenceBackedOpRemedy(baseKernels, targetKernels []DeltaOpKernelDetail) (s
 		}
 
 		// 4. STL / LDL (RoleLocalMem) > 0 or peakGPR crossing an occupancy cliff (64/96/128).
-		hotLocal := findHotSASSByRole(tk.SASSHot, cudasass.RoleLocalMem)
+		hotLocal := findHotSASSByRole(tk.SASSHot, sass.RoleLocalMem)
 		spills := tk.LocalSpills
 		if spills == 0 && hotLocal != nil {
 			spills = max(1, hotLocal.Samples)
@@ -665,11 +665,11 @@ func stallSharePct(stalls map[string]float64, keys ...string) float64 {
 	return 0
 }
 
-func findHotSASSByRole(hot []DeltaSASSHot, role cudasass.InstructionRole, preferredStalls ...string) *DeltaSASSHot {
+func findHotSASSByRole(hot []DeltaSASSHot, role sass.InstructionRole, preferredStalls ...string) *DeltaSASSHot {
 	var fallback *DeltaSASSHot
 	for i := range hot {
 		h := &hot[i]
-		if cudasass.ClassifyRole(h.SASS) != role {
+		if sass.ClassifyRole(h.SASS) != role {
 			continue
 		}
 		if fallback == nil {
@@ -695,7 +695,7 @@ func parseHexOrIntPC(s string) (uint64, error) {
 	return v, err
 }
 
-func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture, capturePath string) {
+func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudaprof.Capture, capturePath string) {
 	if run == nil || cap == nil {
 		return
 	}
@@ -703,7 +703,7 @@ func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture
 
 	// 1. Parse SASS disassembly (if present in cap.SASS or cap.Files["*.sass"]) and run ProveDisassembly.
 	type sassKernelEvidence struct {
-		fn     *cudasass.Function
+		fn     *sass.Function
 		spills int
 		gpr    int
 	}
@@ -720,15 +720,15 @@ func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture
 		}
 	}
 	for _, txt := range sassTexts {
-		d, err := cudasass.ParseString(txt)
+		d, err := sass.ParseString(txt)
 		if err != nil || d == nil {
 			continue
 		}
-		reports, _ := cudasass.ProveDisassembly(d, nil, cudasass.CubinConstraint{
+		reports, _ := sass.ProveDisassembly(d, nil, sass.CubinConstraint{
 			ForbidSpills:      true,
 			MaxRedundantWaits: -1,
 		})
-		repByKernel := make(map[string]cudasass.CubinAuditReport, len(reports))
+		repByKernel := make(map[string]sass.CubinAuditReport, len(reports))
 		for _, r := range reports {
 			repByKernel[r.Kernel] = r
 			if r.STL > 0 || r.LDL > 0 {
@@ -808,7 +808,7 @@ func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture
 					if len(kd.SASSHot) == 0 && ev.fn != nil {
 						for _, inst := range ev.fn.Instructions {
 							role := inst.Role()
-							if role == cudasass.RoleLocalMem || role == cudasass.RoleGlobalMem || role == cudasass.RoleSharedMem || role == cudasass.RoleBarrier {
+							if role == sass.RoleLocalMem || role == sass.RoleGlobalMem || role == sass.RoleSharedMem || role == sass.RoleBarrier {
 								sassText := inst.Opcode
 								if inst.Operands != "" {
 									sassText += " " + inst.Operands
@@ -932,14 +932,14 @@ func populateNCURooflineMetrics(nr *DeltaNCURow, dev captureDevice) {
 		}
 		switch {
 		case dramPct >= 50.0 && dramPct >= smPct:
-			nr.Bound = cudaroofline.ClassMemoryBound
+			nr.Bound = diag.ClassMemoryBound
 		case smPct >= 50.0:
-			nr.Bound = cudaroofline.ClassComputeBound
+			nr.Bound = diag.ClassComputeBound
 		case dramPct > 0 || smPct > 0:
 			if dramPct >= smPct {
-				nr.Bound = cudaroofline.ClassMemoryBound
+				nr.Bound = diag.ClassMemoryBound
 			} else {
-				nr.Bound = cudaroofline.ClassComputeBound
+				nr.Bound = diag.ClassComputeBound
 			}
 		}
 	}

@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"github.com/tmc/lib/nvidia/x/cudaprof/counters"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"reflect"
 	"strings"
 	"testing"
@@ -60,7 +60,7 @@ func TestCounterGEMVUnlocked(t *testing.T) {
 
 func TestCounterGEMVHistoricalSourceRequired(t *testing.T) {
 	source := testCounterShapeSource()
-	selection, err := counters.Select(source.Shape, source.Shape.Groups[0].Identity)
+	selection, err := cudaprof.Select(source.Shape, source.Shape.Groups[0].Identity)
 	if err != nil {
 		t.Fatal(err)
 	}

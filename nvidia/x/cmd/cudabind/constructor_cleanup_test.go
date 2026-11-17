@@ -47,7 +47,7 @@ func TestGeneratedConstructorCleanupOwnership(t *testing.T) {
 			b.WriteByte('\n')
 		}
 	}
-	src := strings.NewReplacer("cuda.Device", "device", "nvrtcx.CompiledModule", "compilation", "cuda.OwnModule", "ownModule").Replace(b.String())
+	src := strings.NewReplacer("cuda.Device", "device", "nvrtc.CompiledModule", "compilation", "cuda.OwnModule", "ownModule").Replace(b.String())
 	dir := t.TempDir()
 	for n, s := range map[string]string{"go.mod": "module fixture\ngo 1.23\n", "fixture.go": src, "fixture_test.go": constructorCleanupControls} {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte(s), 0600); err != nil {

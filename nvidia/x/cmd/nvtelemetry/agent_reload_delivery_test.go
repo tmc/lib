@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 type heldReloadTransport struct {
@@ -29,10 +29,10 @@ func (t *heldReloadTransport) unblock() { t.once.Do(func() { close(t.release) })
 
 const reloadPayload = `{"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"power","unit":"W","gauge":{"dataPoints":[{"asDouble":46}]}}]}]}]}`
 
-func heldDeliveryAgent(t *testing.T) (*Agent, *ParsedConfig, *nvtelemetry.Delivery, *heldReloadTransport, <-chan struct{}) {
+func heldDeliveryAgent(t *testing.T) (*Agent, *ParsedConfig, *telemetry.Delivery, *heldReloadTransport, <-chan struct{}) {
 	t.Helper()
 	tr := &heldReloadTransport{entered: make(chan struct{}), release: make(chan struct{})}
-	d, err := nvtelemetry.NewDelivery(nvtelemetry.DeliveryConfig{Endpoint: "http://offline.invalid/v1/metrics", Client: &http.Client{Transport: tr}, MaxQueuedBatches: 1, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: 30 * time.Millisecond})
+	d, err := telemetry.NewDelivery(telemetry.DeliveryConfig{Endpoint: "http://offline.invalid/v1/metrics", Client: &http.Client{Transport: tr}, MaxQueuedBatches: 1, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: 30 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +62,8 @@ func heldDeliveryAgent(t *testing.T) (*Agent, *ParsedConfig, *nvtelemetry.Delive
 	done := make(chan struct{})
 	close(done)
 	cleaned := make(chan struct{})
-	sampler := nvtelemetry.NewFakeSampler()
-	collector := nvtelemetry.NewCollector("reload-test", sampler, nvtelemetry.RealClock{}, nvtelemetry.CollectorConfig{}, nil)
+	sampler := telemetry.NewFakeSampler()
+	collector := telemetry.NewCollector("reload-test", sampler, telemetry.RealClock{}, telemetry.CollectorConfig{}, nil)
 	old := &runningTarget{ctx: context.Background(), cancel: func() {}, collector: collector, collectorDone: done, metricsDelivery: d, metricsCleanup: func() { close(cleaned) }}
 	old.stopping.Store(true)
 	a.target = old
@@ -93,7 +93,7 @@ func TestReloadDeliveryQuiescence(t *testing.T) {
 	a, cfg, d, tr, cleaned := heldDeliveryAgent(t)
 	old := a.target
 	err := a.ReloadConfig(cfg)
-	if !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+	if !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 		t.Fatalf("first reload error = %v", err)
 	}
 	if a.target != old {
@@ -104,7 +104,7 @@ func TestReloadDeliveryQuiescence(t *testing.T) {
 	tr.unblock()
 	waitClosed(t, d.Done())
 	err = a.ReloadConfig(cfg)
-	if !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+	if !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 		t.Fatalf("acknowledgment error = %v", err)
 	}
 	waitClosed(t, cleaned)
@@ -113,11 +113,11 @@ func TestReloadDeliveryQuiescence(t *testing.T) {
 	}
 	started := make(chan struct{})
 	var startedOnce sync.Once
-	a.SetSamplerFactory(func(*ParsedConfig) (nvtelemetry.Sampler, func(), error) {
-		fake := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: nvtelemetry.DeviceStatusOk})
-		fake.SetFallback(func(context.Context) ([]nvtelemetry.Reading, error) {
+	a.SetSamplerFactory(func(*ParsedConfig) (telemetry.Sampler, func(), error) {
+		fake := telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: telemetry.DeviceStatusOk})
+		fake.SetFallback(func(context.Context) ([]telemetry.Reading, error) {
 			startedOnce.Do(func() { close(started) })
-			return []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", Value: 30000, TimestampUnix: time.Now().UnixNano()}}, nil
+			return []telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: telemetry.EvidenceDerived, Backend: "mock", Value: 30000, TimestampUnix: time.Now().UnixNano()}}, nil
 		})
 		return fake, nil, nil
 	})
@@ -139,7 +139,7 @@ func TestReloadDeliveryQuiescence(t *testing.T) {
 
 func TestShutdownRetainsDeliveryUntilExit(t *testing.T) {
 	a, _, d, tr, cleaned := heldDeliveryAgent(t)
-	if err := a.Shutdown(context.Background()); !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+	if err := a.Shutdown(context.Background()); !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 		t.Fatalf("shutdown error = %v", err)
 	}
 	assertOpen(t, d.Done())
@@ -147,7 +147,7 @@ func TestShutdownRetainsDeliveryUntilExit(t *testing.T) {
 	tr.unblock()
 	waitClosed(t, d.Done())
 	waitClosed(t, cleaned)
-	if err := a.Shutdown(context.Background()); !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+	if err := a.Shutdown(context.Background()); !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 		t.Fatalf("repeated shutdown lost failure: %v", err)
 	}
 }
@@ -159,10 +159,10 @@ func TestConcurrentReloadShutdownRetainsDelivery(t *testing.T) {
 	waitCtx := testdeadline.Context(t)
 	for {
 		err := d.Enqueue(context.Background(), []byte(reloadPayload))
-		if errors.Is(err, nvtelemetry.ErrDeliveryClosed) {
+		if errors.Is(err, telemetry.ErrDeliveryClosed) {
 			break
 		}
-		if !errors.Is(err, nvtelemetry.ErrDeliveryFull) {
+		if !errors.Is(err, telemetry.ErrDeliveryFull) {
 			t.Fatalf("waiting for reload admission close: %v", err)
 		}
 		select {
@@ -176,7 +176,7 @@ func TestConcurrentReloadShutdownRetainsDelivery(t *testing.T) {
 	go func() { shutdownDone <- a.Shutdown(context.Background()) }()
 	select {
 	case err := <-reloadDone:
-		if !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+		if !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 			t.Fatalf("reload: %v", err)
 		}
 	case <-waitCtx.Done():
@@ -184,7 +184,7 @@ func TestConcurrentReloadShutdownRetainsDelivery(t *testing.T) {
 	}
 	select {
 	case err := <-shutdownDone:
-		if !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+		if !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 			t.Fatalf("shutdown: %v", err)
 		}
 	case <-waitCtx.Done():
@@ -212,10 +212,10 @@ func TestReloadCancellationRetainsDelivery(t *testing.T) {
 	waitCtx := testdeadline.Context(t)
 	for {
 		err := d.Enqueue(context.Background(), []byte(reloadPayload))
-		if errors.Is(err, nvtelemetry.ErrDeliveryClosed) {
+		if errors.Is(err, telemetry.ErrDeliveryClosed) {
 			break
 		}
-		if !errors.Is(err, nvtelemetry.ErrDeliveryFull) {
+		if !errors.Is(err, telemetry.ErrDeliveryFull) {
 			t.Fatalf("waiting for admission close: %v", err)
 		}
 		select {
@@ -228,7 +228,7 @@ func TestReloadCancellationRetainsDelivery(t *testing.T) {
 	cancel()
 	select {
 	case err := <-reloadDone:
-		if !errors.Is(err, context.Canceled) || !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+		if !errors.Is(err, context.Canceled) || !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 			t.Fatalf("canceled reload: %v", err)
 		}
 	case <-waitCtx.Done():

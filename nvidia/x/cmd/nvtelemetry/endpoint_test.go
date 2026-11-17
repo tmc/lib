@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func endpointConfigFile(t *testing.T, c endpointConfig) string {
@@ -41,12 +41,12 @@ func TestFetchConfiguredManagedEndpoint(t *testing.T) {
 	if err := os.WriteFile(token, []byte("private-token\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c := endpointConfig{URL: server.URL, BearerTokenFile: token, Timeout: time.Second, MaxBytes: 4096, Managed: &nvtelemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: nvtelemetry.DCGMExporterFields()}}
+	c := endpointConfig{URL: server.URL, BearerTokenFile: token, Timeout: time.Second, MaxBytes: 4096, Managed: &telemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: telemetry.DCGMExporterFields()}}
 	var out, stderr bytes.Buffer
 	if err := runFetchEndpoint([]string{"-config", endpointConfigFile(t, c)}, &out, &stderr); err != nil {
 		t.Fatal(err)
 	}
-	var sample nvtelemetry.Sample
+	var sample telemetry.Sample
 	if err := json.Unmarshal(out.Bytes(), &sample); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestEndpointConfigRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := endpointConfig{URL: "http://private.invalid", Timeout: time.Second, MaxBytes: 4096, Workload: &nvtelemetry.WorkloadSource{Provider: "triton", Version: "25.06"}}
+	c := endpointConfig{URL: "http://private.invalid", Timeout: time.Second, MaxBytes: 4096, Workload: &telemetry.WorkloadSource{Provider: "triton", Version: "25.06"}}
 	if _, _, _, err := readEndpointConfig(endpointConfigFile(t, c)); err == nil {
 		t.Fatal("remote plaintext silently allowed")
 	}
@@ -80,7 +80,7 @@ func TestManagedSamplerIdentityRefusal(t *testing.T) {
 	}))
 	defer server.Close()
 	req, _ := http.NewRequest("GET", server.URL, nil)
-	s := managedEndpointSampler{client: server.Client(), request: req, clock: nvtelemetry.RealClock{}, config: endpointConfig{MaxBytes: 4096, Devices: []nvtelemetry.DeviceMetadata{{UUID: "GPU-a"}}, Managed: &nvtelemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: nvtelemetry.DCGMExporterFields()}}}
+	s := managedEndpointSampler{client: server.Client(), request: req, clock: telemetry.RealClock{}, config: endpointConfig{MaxBytes: 4096, Devices: []telemetry.DeviceMetadata{{UUID: "GPU-a"}}, Managed: &telemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: telemetry.DCGMExporterFields()}}}
 	if _, err := s.Sample(t.Context()); err == nil {
 		t.Fatal("unselected device admitted")
 	}
@@ -97,12 +97,12 @@ func TestConfiguredMLflowPaging(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	c := endpointConfig{URL: server.URL + "/api/2.0/mlflow/metrics/get-history?run_id=run&metric_key=loss", Timeout: time.Second, MaxBytes: 4096, MaxPages: 4, Workload: &nvtelemetry.WorkloadSource{Provider: "mlflow", Version: "2.22.0", RunID: "run"}}
+	c := endpointConfig{URL: server.URL + "/api/2.0/mlflow/metrics/get-history?run_id=run&metric_key=loss", Timeout: time.Second, MaxBytes: 4096, MaxPages: 4, Workload: &telemetry.WorkloadSource{Provider: "mlflow", Version: "2.22.0", RunID: "run"}}
 	var out bytes.Buffer
 	if err := runFetchEndpoint([]string{"-config", endpointConfigFile(t, c)}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	var pages []nvtelemetry.WorkloadHTTPResult
+	var pages []telemetry.WorkloadHTTPResult
 	if err := json.Unmarshal(out.Bytes(), &pages); err != nil {
 		t.Fatal(err)
 	}
@@ -153,12 +153,12 @@ func TestConfiguredClearMLPaging(t *testing.T) {
 	if err := os.WriteFile(body, []byte(`{"task":"task","event_type":"training_stats_scalar"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c := endpointConfig{URL: server.URL + "/events.get_task_events", Method: http.MethodPost, BodyFile: body, Timeout: time.Second, MaxBytes: 4096, MaxPages: 4, Workload: &nvtelemetry.WorkloadSource{Provider: "clearml", Version: "1.18.0/api-2.9", RunID: "task"}}
+	c := endpointConfig{URL: server.URL + "/events.get_task_events", Method: http.MethodPost, BodyFile: body, Timeout: time.Second, MaxBytes: 4096, MaxPages: 4, Workload: &telemetry.WorkloadSource{Provider: "clearml", Version: "1.18.0/api-2.9", RunID: "task"}}
 	var out bytes.Buffer
 	if err := runFetchEndpoint([]string{"-config", endpointConfigFile(t, c)}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	var pages []nvtelemetry.WorkloadHTTPResult
+	var pages []telemetry.WorkloadHTTPResult
 	if err := json.Unmarshal(out.Bytes(), &pages); err != nil {
 		t.Fatal(err)
 	}

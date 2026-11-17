@@ -16,61 +16,60 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudaprofilehistory"
-	"github.com/tmc/lib/nvidia/x/cudaregress"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 const maxReplayInputBytes = 64 << 20
 
 type observedEnvironmentFile struct {
-	Version     int                     `json:"version"`
-	Environment cudaregress.Environment `json:"environment"`
-	Provenance  string                  `json:"provenance"`
+	Version     int              `json:"version"`
+	Environment diag.Environment `json:"environment"`
+	Provenance  string           `json:"provenance"`
 }
 
 type historyBindingFile struct {
-	Version               int                           `json:"version"`
-	PlanFrozenDigest      string                        `json:"plan_frozen_digest"`
-	HistoryTemplateDigest string                        `json:"history_template_digest"`
-	PlanWorkload          cudaworkload.WorkloadIdentity `json:"plan_workload"`
-	HistoryWorkload       cudacache.WorkloadIdentity    `json:"history_workload"`
-	Provenance            string                        `json:"provenance"`
+	Version               int                    `json:"version"`
+	PlanFrozenDigest      string                 `json:"plan_frozen_digest"`
+	HistoryTemplateDigest string                 `json:"history_template_digest"`
+	PlanWorkload          diag.WorkloadIdentity  `json:"plan_workload"`
+	HistoryWorkload       nvrtc.WorkloadIdentity `json:"history_workload"`
+	Provenance            string                 `json:"provenance"`
 }
 
 type replayCommandReceipt struct {
-	Version               int                            `json:"version"`
-	PlanID                string                         `json:"plan_id"`
-	PlanDigest            string                         `json:"plan_digest"`
-	SpecDigest            string                         `json:"spec_digest"`
-	Mode                  string                         `json:"mode"`
-	ArtifactClosure       []replayArtifactReceipt        `json:"artifact_closure"`
-	EnvironmentObserved   cudaregress.Environment        `json:"environment_observed"`
-	EnvironmentProvenance string                         `json:"environment_provenance"`
-	LockOwnerPID          int                            `json:"lock_owner_pid,omitempty"`
-	Execution             *cudaregress.ExecutionReceipt  `json:"execution,omitempty"`
-	Comparison            *cudaregress.ComparisonReceipt `json:"comparison,omitempty"`
-	Attempts              []cudaregress.CommandAttempt   `json:"attempts"`
-	HistoryRecordKey      string                         `json:"history_record_key,omitempty"`
-	HistoryTemplateDigest string                         `json:"history_template_digest,omitempty"`
-	HistoryBindingDigest  string                         `json:"history_binding_digest,omitempty"`
-	HistoryBindingSource  string                         `json:"history_binding_provenance,omitempty"`
-	HistoryWithheldReason string                         `json:"history_withheld_reason,omitempty"`
-	ReplayError           string                         `json:"replay_error,omitempty"`
+	Version               int                     `json:"version"`
+	PlanID                string                  `json:"plan_id"`
+	PlanDigest            string                  `json:"plan_digest"`
+	SpecDigest            string                  `json:"spec_digest"`
+	Mode                  string                  `json:"mode"`
+	ArtifactClosure       []replayArtifactReceipt `json:"artifact_closure"`
+	EnvironmentObserved   diag.Environment        `json:"environment_observed"`
+	EnvironmentProvenance string                  `json:"environment_provenance"`
+	LockOwnerPID          int                     `json:"lock_owner_pid,omitempty"`
+	Execution             *diag.ExecutionReceipt  `json:"execution,omitempty"`
+	Comparison            *diag.ComparisonReceipt `json:"comparison,omitempty"`
+	Attempts              []diag.CommandAttempt   `json:"attempts"`
+	HistoryRecordKey      string                  `json:"history_record_key,omitempty"`
+	HistoryTemplateDigest string                  `json:"history_template_digest,omitempty"`
+	HistoryBindingDigest  string                  `json:"history_binding_digest,omitempty"`
+	HistoryBindingSource  string                  `json:"history_binding_provenance,omitempty"`
+	HistoryWithheldReason string                  `json:"history_withheld_reason,omitempty"`
+	ReplayError           string                  `json:"replay_error,omitempty"`
 }
 
 type replayBoundReceipt struct {
-	Version         int                            `json:"version"`
-	PlanID          string                         `json:"plan_id"`
-	PlanDigest      string                         `json:"plan_digest"`
-	SpecDigest      string                         `json:"spec_digest"`
-	Mode            string                         `json:"mode"`
-	ArtifactClosure []replayArtifactReceipt        `json:"artifact_closure"`
-	Environment     cudaregress.Environment        `json:"environment_observed"`
-	Provenance      string                         `json:"environment_provenance"`
-	Execution       *cudaregress.ExecutionReceipt  `json:"execution,omitempty"`
-	Comparison      *cudaregress.ComparisonReceipt `json:"comparison,omitempty"`
+	Version         int                     `json:"version"`
+	PlanID          string                  `json:"plan_id"`
+	PlanDigest      string                  `json:"plan_digest"`
+	SpecDigest      string                  `json:"spec_digest"`
+	Mode            string                  `json:"mode"`
+	ArtifactClosure []replayArtifactReceipt `json:"artifact_closure"`
+	Environment     diag.Environment        `json:"environment_observed"`
+	Provenance      string                  `json:"environment_provenance"`
+	Execution       *diag.ExecutionReceipt  `json:"execution,omitempty"`
+	Comparison      *diag.ComparisonReceipt `json:"comparison,omitempty"`
 }
 
 type replayArtifactReceipt struct {
@@ -113,7 +112,7 @@ func runRegressReplayCommand(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("open execution spec: %w", err)
 	}
-	spec, err := cudaregress.ReadExecutionSpec(specFile)
+	spec, err := diag.ReadExecutionSpec(specFile)
 	closeErr := specFile.Close()
 	if err != nil {
 		return err
@@ -121,7 +120,7 @@ func runRegressReplayCommand(args []string, stdout io.Writer) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := cudaregress.ValidateExecutionSpec(&plan, &spec); err != nil {
+	if err := diag.ValidateExecutionSpec(&plan, &spec); err != nil {
 		return err
 	}
 	var observed observedEnvironmentFile
@@ -131,7 +130,7 @@ func runRegressReplayCommand(args []string, stdout io.Writer) error {
 	if observed.Version != 1 || strings.TrimSpace(observed.Provenance) == "" {
 		return errors.New("observed environment requires version 1 and provenance")
 	}
-	if err := cudaregress.ValidateEnvironment(&plan, observed.Environment); err != nil {
+	if err := diag.ValidateEnvironment(&plan, observed.Environment); err != nil {
 		return err
 	}
 
@@ -141,7 +140,7 @@ func runRegressReplayCommand(args []string, stdout io.Writer) error {
 		if plan.CorrectnessOracle.ReferencePath == "" || plan.CorrectnessOracle.ReferenceDigest == "" {
 			return errors.New("numerical oracle requires a declared reference artifact")
 		}
-		digest, _, err := cudaregress.ComputeFileDigest(plan.CorrectnessOracle.ReferencePath)
+		digest, _, err := diag.ComputeFileDigest(plan.CorrectnessOracle.ReferencePath)
 		if err != nil {
 			return err
 		}
@@ -160,7 +159,7 @@ func runRegressReplayCommand(args []string, stdout io.Writer) error {
 			}
 		}
 	}
-	runner, err := cudaregress.NewCommandReplayRunner(&plan, spec)
+	runner, err := diag.NewCommandReplayRunner(&plan, spec)
 	if err != nil {
 		return err
 	}
@@ -168,11 +167,11 @@ func runRegressReplayCommand(args []string, stdout io.Writer) error {
 		lockOwnerPID, _ = strconv.Atoi(spec.Environment["GPU_LOCK_HELD"])
 	}
 	closure := replayArtifactClosure(&plan)
-	commandReceipt := replayCommandReceipt{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, SpecDigest: spec.SpecDigest, Mode: spec.Mode, ArtifactClosure: closure, EnvironmentObserved: observed.Environment, EnvironmentProvenance: observed.Provenance, LockOwnerPID: lockOwnerPID, Attempts: []cudaregress.CommandAttempt{}}
-	replayOptions := cudaregress.ReplayOptions{CurrentEnvironment: observed.Environment, ReferenceValues: reference}
-	execRec, compRec, replayErr := cudaregress.Replay(context.Background(), &plan, runner, replayOptions)
+	commandReceipt := replayCommandReceipt{Version: 1, PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, SpecDigest: spec.SpecDigest, Mode: spec.Mode, ArtifactClosure: closure, EnvironmentObserved: observed.Environment, EnvironmentProvenance: observed.Provenance, LockOwnerPID: lockOwnerPID, Attempts: []diag.CommandAttempt{}}
+	replayOptions := diag.ReplayOptions{CurrentEnvironment: observed.Environment, ReferenceValues: reference}
+	execRec, compRec, replayErr := diag.Replay(context.Background(), &plan, runner, replayOptions)
 	if execRec != nil && compRec == nil {
-		partialComparison, compareErr := cudaregress.CompareExecution(&plan, execRec, replayOptions)
+		partialComparison, compareErr := diag.CompareExecution(&plan, execRec, replayOptions)
 		if compareErr == nil {
 			compRec = partialComparison
 		} else if replayErr == nil {
@@ -213,7 +212,7 @@ func runRegressReplayCommand(args []string, stdout io.Writer) error {
 	return err
 }
 
-func replayComplete(plan *cudaregress.ExperimentPlan, execution *cudaregress.ExecutionReceipt, comparison *cudaregress.ComparisonReceipt) bool {
+func replayComplete(plan *diag.ExperimentPlan, execution *diag.ExecutionReceipt, comparison *diag.ComparisonReceipt) bool {
 	if plan == nil || execution == nil || comparison == nil || execution.Partial || !execution.OutputsVerified || execution.RoundsCompleted != plan.Rounds || execution.WarmupRunsCompleted != plan.WarmupRuns {
 		return false
 	}
@@ -253,7 +252,7 @@ func replayComplete(plan *cudaregress.ExperimentPlan, execution *cudaregress.Exe
 	return comparison.ExecutionID == execution.ExecutionID && comparison.PlanID == plan.PlanID && (comparison.Verdict == "pass" || comparison.Verdict == "fail")
 }
 
-func replayArtifactClosure(plan *cudaregress.ExperimentPlan) []replayArtifactReceipt {
+func replayArtifactClosure(plan *diag.ExperimentPlan) []replayArtifactReceipt {
 	closure := make([]replayArtifactReceipt, 0, len(plan.BinaryArtifacts)+len(plan.Inputs)+len(plan.LibraryClosure))
 	for _, artifact := range plan.BinaryArtifacts {
 		role := artifact.Role
@@ -322,19 +321,19 @@ func readReferenceValues(path string) ([]float64, error) {
 	return values, nil
 }
 
-func appendReplayHistory(plan *cudaregress.ExperimentPlan, execRec *cudaregress.ExecutionReceipt, compRec *cudaregress.ComparisonReceipt, observed cudaregress.Environment, templatePath, bindingPath, outPath string) (string, string, string, string, error) {
-	templateDigest, _, err := cudaregress.ComputeFileDigest(templatePath)
+func appendReplayHistory(plan *diag.ExperimentPlan, execRec *diag.ExecutionReceipt, compRec *diag.ComparisonReceipt, observed diag.Environment, templatePath, bindingPath, outPath string) (string, string, string, string, error) {
+	templateDigest, _, err := diag.ComputeFileDigest(templatePath)
 	if err != nil {
 		return "", "", "", "", fmt.Errorf("history template: %w", err)
 	}
-	var template cudaprofilehistory.Record
+	var template cudaprof.HistoryRecord
 	if err := readStrictFile(templatePath, &template); err != nil {
 		return "", templateDigest, "", "", fmt.Errorf("history template: %w", err)
 	}
 	if err := template.Validate(); err != nil {
 		return "", templateDigest, "", "", fmt.Errorf("history template: %w", err)
 	}
-	bindingDigest, _, err := cudaregress.ComputeFileDigest(bindingPath)
+	bindingDigest, _, err := diag.ComputeFileDigest(bindingPath)
 	if err != nil {
 		return "", templateDigest, "", "", fmt.Errorf("history binding: %w", err)
 	}
@@ -365,10 +364,10 @@ func appendReplayHistory(plan *cudaregress.ExperimentPlan, execRec *cudaregress.
 		return "", templateDigest, bindingDigest, binding.Provenance, fmt.Errorf("history artifact: %w", err)
 	}
 	compilerInputKey := template.CompilerInputKey
-	storeLimits := cudaprofilehistory.Limits{MaxRecords: 10000, MaxBytes: 64 << 20, MaxRecordBytes: 4 << 20}
-	var store *cudaprofilehistory.Store
+	storeLimits := cudaprof.HistoryLimits{MaxRecords: 10000, MaxBytes: 64 << 20, MaxRecordBytes: 4 << 20}
+	var store *cudaprof.Store
 	if existing, err := os.Open(outPath); err == nil {
-		store, err = cudaprofilehistory.ReadSnapshot(existing, storeLimits)
+		store, err = cudaprof.ReadSnapshot(existing, storeLimits)
 		closeErr := existing.Close()
 		if err != nil {
 			return "", templateDigest, bindingDigest, binding.Provenance, err
@@ -379,12 +378,12 @@ func appendReplayHistory(plan *cudaregress.ExperimentPlan, execRec *cudaregress.
 	} else if !os.IsNotExist(err) {
 		return "", templateDigest, bindingDigest, binding.Provenance, err
 	} else {
-		store, err = cudaprofilehistory.NewStore(storeLimits)
+		store, err = cudaprof.NewStore(storeLimits)
 		if err != nil {
 			return "", templateDigest, bindingDigest, binding.Provenance, err
 		}
 	}
-	record, err := cudaregress.LinkToProfileHistory(plan, execRec, compRec, cudaregress.HistoryLinkOptions{CompilerInputKey: compilerInputKey, Compiler: template.Compiler, Workload: template.Workload, Entry: template.Entry, Artifact: template.Artifact, Qualified: false})
+	record, err := diag.LinkToProfileHistory(plan, execRec, compRec, diag.HistoryLinkOptions{CompilerInputKey: compilerInputKey, Compiler: template.Compiler, Workload: template.Workload, Entry: template.Entry, Artifact: template.Artifact, Qualified: false})
 	if err != nil {
 		return "", templateDigest, bindingDigest, binding.Provenance, err
 	}
@@ -628,7 +627,7 @@ func writeReplayReceipts(dir string, receipt replayCommandReceipt) error {
 	return writeAtomic(filepath.Join(dir, "command.json"), b)
 }
 
-func executionReceiptForJSON(receipt *cudaregress.ExecutionReceipt) *cudaregress.ExecutionReceipt {
+func executionReceiptForJSON(receipt *diag.ExecutionReceipt) *diag.ExecutionReceipt {
 	if receipt == nil {
 		return nil
 	}

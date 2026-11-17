@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // fusionFixture returns the committed kernels.* capture fixture. When shift is
@@ -20,7 +20,7 @@ import (
 // parse, still name the same kernels and still agree on every PC, so the only
 // thing that can fail is the binding between them. This is the technique
 // x/cudacapture's own tiering test uses.
-func fusionFixture(t *testing.T, shift int) *cudacapture.Capture {
+func fusionFixture(t *testing.T, shift int) *cudaprof.Capture {
 	t.Helper()
 	dir := "testdata"
 	read := func(name string) []byte {
@@ -38,8 +38,8 @@ func fusionFixture(t *testing.T, shift int) *cudacapture.Capture {
 	if shift != 0 {
 		ptx = shiftLocLines(t, ptx, shift)
 	}
-	return &cudacapture.Capture{
-		Code: cudacapture.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"},
+	return &cudaprof.Capture{
+		Code: cudaprof.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"},
 		Files: map[string][]byte{
 			"kernels.cu":    read("kernels.cu"),
 			"kernels.ptx":   ptx,

@@ -2,34 +2,32 @@ package main
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // isolationWatch adapts the existing GPU-window policy: only live descendants
 // of a verified local lock owner are owned. It acquires no lock. Containers
 // and ancestry that cannot be read remain unresolved.
 type isolationWatch struct {
-	receipt isolation.Receipt
+	receipt cudaprof.IsolationReceipt
 	stop    chan struct{}
 	done    chan struct{}
-	owner   isolation.Process
+	owner   cudaprof.Process
 	query   func(string) ([][]string, error)
 }
 
 func startIsolationWatch() *isolationWatch {
 	w := &isolationWatch{stop: make(chan struct{}), done: make(chan struct{})}
-	w.receipt = isolation.Receipt{Version: 1, Observer: "cudaprof-gpu-window", ObserverVersion: "1", Producer: "cudaprof", Method: "nvidia-smi-compute-residency", OwnershipMethod: "live-process-generation-ancestry", RequestedInterval: int64(250 * time.Millisecond), Window: isolation.Window{Domain: "CLOCK_MONOTONIC"}}
+	w.receipt = cudaprof.IsolationReceipt{Version: 1, Observer: "cudaprof-gpu-window", ObserverVersion: "1", Producer: "cudaprof", Method: "nvidia-smi-compute-residency", OwnershipMethod: "live-process-generation-ancestry", RequestedInterval: int64(250 * time.Millisecond), Window: cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC"}}
 	if now, ok := monotonicNanos(); ok {
 		w.receipt.Window.Start = int64(now)
 	} else {
@@ -60,7 +58,7 @@ func startIsolationWatch() *isolationWatch {
 			owned, known := isolationDescendant(os.Getpid(), owner)
 			if known && owned {
 				w.owner = owner
-				w.receipt.Lock = &isolation.Lock{Owner: owner, Token: token}
+				w.receipt.Lock = &cudaprof.Lock{Owner: owner, Token: token}
 				w.receipt.OwnershipResolved = true
 			}
 		}
@@ -94,7 +92,7 @@ func (w *isolationWatch) finish(result *captureResult) {
 	w.receipt.BoundarySamples = true
 	b := result.IsolationBinding
 	if phase := result.PhaseReceipt; phase != nil && phase.Status == "MEASURED" && phase.StartTimestamp <= phase.StopTimestamp && phase.StopTimestamp <= uint64(^uint64(0)>>1) {
-		b.Window = isolation.Window{Domain: "CLOCK_MONOTONIC", Start: int64(phase.StartTimestamp), End: int64(phase.StopTimestamp)}
+		b.Window = cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: int64(phase.StartTimestamp), End: int64(phase.StopTimestamp)}
 		b.Scope = "capture_phase"
 	}
 	// Process termination alone cannot prove completion of every followed or
@@ -109,15 +107,15 @@ func (w *isolationWatch) finish(result *captureResult) {
 	result.IsolationBinding = b
 	w.receipt.Binding = b
 	raw, err := json.Marshal(&w.receipt)
-	if err != nil || len(raw) > isolation.MaxBytes {
-		out := isolation.Evaluate(nil, "", b)
+	if err != nil || len(raw) > cudaprof.MaxBytes {
+		out := cudaprof.Evaluate(nil, "", b)
 		out.Reasons = []string{"observer receipt exceeded bounded retention"}
 		result.Isolation = &out
 		return
 	}
 	result.isolationRaw = raw
-	r, hash, _ := isolation.Read(strings.NewReader(string(raw)))
-	out := isolation.Evaluate(r, hash, b)
+	r, hash, _ := cudaprof.ReadIsolation(strings.NewReader(string(raw)))
+	out := cudaprof.Evaluate(r, hash, b)
 	result.Isolation = &out
 }
 func (w *isolationWatch) sample() {
@@ -152,7 +150,7 @@ func (w *isolationWatch) sample() {
 			}
 		}
 		if found < 0 {
-			w.receipt.Devices = append(w.receipt.Devices, isolation.DeviceCoverage{GPU: gpu, First: at})
+			w.receipt.Devices = append(w.receipt.Devices, cudaprof.DeviceCoverage{GPU: gpu, First: at})
 			found = len(w.receipt.Devices) - 1
 		}
 		d := &w.receipt.Devices[found]
@@ -170,7 +168,7 @@ func (w *isolationWatch) sample() {
 		w.receipt.Errors = appendBounded(w.receipt.Errors, "process query clock unavailable")
 		return
 	}
-	queryWindow := isolation.Window{Domain: "CLOCK_MONOTONIC", Start: int64(queryStart), End: int64(queryEnd)}
+	queryWindow := cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: int64(queryStart), End: int64(queryEnd)}
 	at = int64(queryEnd)
 	if err != nil {
 		w.receipt.Errors = appendBounded(w.receipt.Errors, "process query: "+err.Error())
@@ -207,7 +205,7 @@ func (w *isolationWatch) sample() {
 			continue
 		}
 		exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-		w.receipt.Outside = append(w.receipt.Outside, isolation.Observation{QueryWindow: &queryWindow, Process: p, GPU: row[0], First: at, Last: at, ResidentBytes: memory * (1 << 20), Executable: exe})
+		w.receipt.Outside = append(w.receipt.Outside, cudaprof.IsolationObservation{QueryWindow: &queryWindow, Process: p, GPU: row[0], First: at, Last: at, ResidentBytes: memory * (1 << 20), Executable: exe})
 	}
 	for _, d := range w.receipt.Devices {
 		if d.MaxGap > w.receipt.ObservedInterval {
@@ -221,7 +219,7 @@ func appendBounded(a []string, s string) []string {
 	}
 	return a
 }
-func isolationDescendant(pid int, owner isolation.Process) (bool, bool) {
+func isolationDescendant(pid int, owner cudaprof.Process) (bool, bool) {
 	if owner.PID <= 0 || owner.Start == "" {
 		return false, false
 	}
@@ -257,30 +255,8 @@ func isolationDescendant(pid int, owner isolation.Process) (bool, bool) {
 	return false, false
 }
 
-type isolationOutput struct{ bytes []byte }
-
-func (w *isolationOutput) Write(p []byte) (int, error) {
-	if len(w.bytes)+len(p) > 1<<20 {
-		return 0, fmt.Errorf("observer output exceeds limit")
-	}
-	w.bytes = append(w.bytes, p...)
-	return len(p), nil
-}
 func isolationQuery(query string) ([][]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "nvidia-smi", query, "--format=csv,noheader,nounits")
-	var out isolationOutput
-	cmd.Stdout = &out
-	cmd.Stderr = io.Discard
-	if err := cmd.Run(); err != nil {
-		return nil, err
-	}
-	rows, err := csv.NewReader(strings.NewReader(string(out.bytes))).ReadAll()
-	for _, r := range rows {
-		for i := range r {
-			r[i] = strings.TrimSpace(r[i])
-		}
-	}
-	return rows, err
+	return telemetry.QueryCSV(ctx, []string{query}, telemetry.WithSMIMaxBytes(1<<20))
 }

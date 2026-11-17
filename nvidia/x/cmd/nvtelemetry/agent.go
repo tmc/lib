@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 type agentMetrics struct {
@@ -44,19 +44,19 @@ type agentMetrics struct {
 // FailedBatches counts each failed batch once; the transport, rejection
 // and authentication counters count attempts within those batches and
 // are not added again.
-func (m *agentMetrics) retire(st nvtelemetry.DeliveryStats) {
+func (m *agentMetrics) retire(st telemetry.DeliveryStats) {
 	m.retiredDeliverySuccesses.Add(st.SucceededBatches)
 	m.retiredDeliveryFailures.Add(st.FailedBatches)
 	m.retiredDeliveryDropped.Add(st.DroppedBatches)
 }
 
 type runningTarget struct {
-	sampler         nvtelemetry.Sampler
+	sampler         telemetry.Sampler
 	samplerCleanup  func()
-	collector       *nvtelemetry.Collector
-	metricsDelivery *nvtelemetry.Delivery
+	collector       *telemetry.Collector
+	metricsDelivery *telemetry.Delivery
 	metricsCleanup  func()
-	logsDelivery    *nvtelemetry.Delivery
+	logsDelivery    *telemetry.Delivery
 	logsCleanup     func()
 
 	ctx           context.Context
@@ -93,7 +93,7 @@ type Agent struct {
 	listener       net.Listener
 	server         *http.Server
 	handlerMu      sync.RWMutex
-	metricsHandler *nvtelemetry.MetricsHandler
+	metricsHandler *telemetry.MetricsHandler
 
 	// targetMu serializes target transitions and is held across a drain.
 	// target is written with both targetMu and viewMu held, so /metrics
@@ -117,7 +117,7 @@ type Agent struct {
 
 	// Test hooks
 	ownedDelivery  *serveDeliveryOwnership
-	samplerFactory func(cfg *ParsedConfig) (nvtelemetry.Sampler, func(), error)
+	samplerFactory func(cfg *ParsedConfig) (telemetry.Sampler, func(), error)
 }
 
 // NewAgent initializes an Agent from a validated ParsedConfig.
@@ -132,7 +132,7 @@ func NewAgent(cfg *ParsedConfig, configPath string, stdout, stderr io.Writer) (*
 		stderr = io.Discard
 	}
 
-	handler, err := nvtelemetry.NewMetricsHandler(nvtelemetry.ExportOptions{}, cfg.MaxAge)
+	handler, err := telemetry.NewMetricsHandler(telemetry.ExportOptions{}, cfg.MaxAge)
 	if err != nil {
 		return nil, fmt.Errorf("create metrics handler: %w", err)
 	}
@@ -159,13 +159,13 @@ func (a *Agent) setTarget(t *runningTarget) {
 }
 
 // SetSamplerFactory allows tests to inject custom samplers (e.g. fake samplers).
-func (a *Agent) SetSamplerFactory(fn func(cfg *ParsedConfig) (nvtelemetry.Sampler, func(), error)) {
+func (a *Agent) SetSamplerFactory(fn func(cfg *ParsedConfig) (telemetry.Sampler, func(), error)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.samplerFactory = fn
 }
 
-func (a *Agent) getMetricsHandler() *nvtelemetry.MetricsHandler {
+func (a *Agent) getMetricsHandler() *telemetry.MetricsHandler {
 	// Collection must not wait on the configuration lock: Reload holds that
 	// lock while waiting for collection to drain.
 	a.handlerMu.RLock()
@@ -252,7 +252,7 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 	if configErr != nil {
 		return nil, configErr
 	}
-	var sampler nvtelemetry.Sampler
+	var sampler telemetry.Sampler
 	var samplerCleanup func()
 	var err error
 
@@ -267,11 +267,11 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 			return nil, err
 		}
 		samplerCleanup = func() { client.CloseIdleConnections() }
-		sampler = &managedEndpointSampler{config: c, client: client, request: request, clock: nvtelemetry.RealClock{}}
+		sampler = &managedEndpointSampler{config: c, client: client, request: request, clock: telemetry.RealClock{}}
 	} else if cfg.Mock {
-		fake := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: nvtelemetry.DeviceStatusOk})
+		fake := telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: telemetry.DeviceStatusOk})
 		start := time.Now()
-		fake.SetFallback(func(ctx context.Context) ([]nvtelemetry.Reading, error) {
+		fake.SetFallback(func(ctx context.Context) ([]telemetry.Reading, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -279,9 +279,9 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 			// the mock. 30 W is 30 mJ per millisecond.
 			now := time.Now()
 			energy := uint64(now.Sub(start).Milliseconds()) * 30
-			return []nvtelemetry.Reading{
-				{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", Value: 30000, TimestampUnix: now.UnixNano()},
-				{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, DeviceUUID: "GPU-mock", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", IsInt: true, IntValue: energy, TimestampUnix: now.UnixNano()},
+			return []telemetry.Reading{
+				{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: telemetry.EvidenceDerived, Backend: "mock", Value: 30000, TimestampUnix: now.UnixNano()},
+				{Name: telemetry.MetricTotalEnergyMJ, Unit: telemetry.UnitMillijoules, DeviceUUID: "GPU-mock", Evidence: telemetry.EvidenceDerived, Backend: "mock", IsInt: true, IntValue: energy, TimestampUnix: now.UnixNano()},
 			}, nil
 		})
 		sampler = fake
@@ -306,7 +306,7 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 			}
 			devices = append(devices, device)
 		}
-		nvmlSampler, err := nvtelemetry.NewNVMLSampler(nvtelemetry.RealClock{}, devices...)
+		nvmlSampler, err := telemetry.NewNVMLSampler(telemetry.RealClock{}, devices...)
 		if err != nil {
 			_ = nvml.Shutdown()
 			return nil, err
@@ -315,7 +315,7 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		samplerCleanup = func() { _ = nvml.Shutdown() }
 	}
 
-	var metricsDelivery, logsDelivery *nvtelemetry.Delivery
+	var metricsDelivery, logsDelivery *telemetry.Delivery
 	var metricsCleanup, logsCleanup func()
 	if cfg.OTLPMetricsConfig != "" {
 		metricsDelivery, metricsCleanup, err = newEndpointDelivery(cfg.OTLPMetricsConfig, false)
@@ -342,8 +342,8 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		}
 	}
 
-	collectorCfg := nvtelemetry.CollectorConfig{
-		SchemaVersion:      nvtelemetry.SchemaVersionV3,
+	collectorCfg := telemetry.CollectorConfig{
+		SchemaVersion:      telemetry.SchemaVersionV3,
 		IntervalNanos:      cfg.Interval.Nanoseconds(),
 		MaxRecordBudget:    cfg.Budget,
 		MaxByteBudget:      128 << 20,
@@ -352,7 +352,7 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 	}
 	writerCfg := collectorCfg
 	writerCfg.DropOnFull = false
-	collector := nvtelemetry.NewCollector("http", sampler, nvtelemetry.RealClock{}, collectorCfg, nvtelemetry.NewWriter(io.Discard, writerCfg))
+	collector := telemetry.NewCollector("http", sampler, telemetry.RealClock{}, collectorCfg, telemetry.NewWriter(io.Discard, writerCfg))
 
 	targetCtx, targetCancel := context.WithCancel(a.ctx)
 	target := &runningTarget{
@@ -369,16 +369,16 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		targetSig:       targetSig,
 	}
 
-	collector.SetSampleHook(func(s nvtelemetry.Sample) {
+	collector.SetSampleHook(func(s telemetry.Sample) {
 		if targetCtx.Err() != nil || a.shuttingDown.Load() {
 			return
 		}
 		a.metrics.collectionAttempts.Add(1)
 
-		numeric := make([]nvtelemetry.Reading, 0, len(s.Readings))
+		numeric := make([]telemetry.Reading, 0, len(s.Readings))
 		for _, reading := range s.Readings {
-			kind, ok := nvtelemetry.LookupMetricKind(reading.Name)
-			if !ok || kind != nvtelemetry.KindEvent && kind != nvtelemetry.KindBitmask {
+			kind, ok := telemetry.LookupMetricKind(reading.Name)
+			if !ok || kind != telemetry.KindEvent && kind != telemetry.KindBitmask {
 				numeric = append(numeric, reading)
 			}
 		}
@@ -401,7 +401,7 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 			a.metrics.collectionSuccesses.Add(1)
 		}
 
-		opts := nvtelemetry.ExportOptions{
+		opts := telemetry.ExportOptions{
 			MaxBytes:              4 << 20,
 			MaxReadings:           4096,
 			HasCounterStart:       cfg.CounterStartUnixNanos > 0,
@@ -411,23 +411,23 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 		if metricsDelivery != nil {
 			// A cumulative counter needs a known start time. Without one,
 			// leave counters out rather than fail the batch's gauges too.
-			available := make([]nvtelemetry.Reading, 0, len(numeric))
+			available := make([]telemetry.Reading, 0, len(numeric))
 			for _, r := range numeric {
 				if !r.IsAvailable() {
 					continue
 				}
-				if kind, _ := nvtelemetry.LookupMetricKind(r.Name); kind == nvtelemetry.KindCounter && !opts.HasCounterStart {
+				if kind, _ := telemetry.LookupMetricKind(r.Name); kind == telemetry.KindCounter && !opts.HasCounterStart {
 					continue
 				}
 				available = append(available, r)
 			}
 			if len(available) > 0 {
 				var encoded bytes.Buffer
-				exportErr := nvtelemetry.WriteOTLPMetrics(&encoded, available, opts)
+				exportErr := telemetry.WriteOTLPMetrics(&encoded, available, opts)
 				if exportErr == nil {
 					a.metrics.deliveryEnqueued.Add(1)
 					// The delivery counts a full queue as dropped.
-					if err := metricsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil && !errors.Is(err, nvtelemetry.ErrDeliveryFull) {
+					if err := metricsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil && !errors.Is(err, telemetry.ErrDeliveryFull) {
 						a.metrics.deliveryFailures.Add(1)
 					}
 				} else {
@@ -438,10 +438,10 @@ func (a *Agent) buildTarget(cfg *ParsedConfig) (*runningTarget, error) {
 
 		if logsDelivery != nil && len(s.Readings) > 0 {
 			var encoded bytes.Buffer
-			exportErr := nvtelemetry.WriteOTLPLogs(&encoded, s.Readings, opts)
+			exportErr := telemetry.WriteOTLPLogs(&encoded, s.Readings, opts)
 			if exportErr == nil {
 				a.metrics.deliveryEnqueued.Add(1)
-				if err := logsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil && !errors.Is(err, nvtelemetry.ErrDeliveryFull) {
+				if err := logsDelivery.Enqueue(context.Background(), encoded.Bytes()); err != nil && !errors.Is(err, telemetry.ErrDeliveryFull) {
 					a.metrics.deliveryFailures.Add(1)
 				}
 			} else {
@@ -473,7 +473,7 @@ func (a *Agent) startTarget(t *runningTarget) {
 
 // closeDelivery distinguishes a completed delivery with a failed outcome from
 // an incomplete close while its worker is still running.
-func closeDelivery(ctx context.Context, d *nvtelemetry.Delivery) (bool, error) {
+func closeDelivery(ctx context.Context, d *telemetry.Delivery) (bool, error) {
 	if d == nil {
 		return true, nil
 	}
@@ -537,7 +537,7 @@ func (a *Agent) transitionTarget(ctx context.Context, newCfg *ParsedConfig) erro
 		drainCancel()
 		deliveryErr := errors.Join(metricsErr, logsErr)
 		if !metricsDone || !logsDone {
-			return fmt.Errorf("drain old target delivery: %w", errors.Join(nvtelemetry.ErrDeliveryIncomplete, deliveryErr))
+			return fmt.Errorf("drain old target delivery: %w", errors.Join(telemetry.ErrDeliveryIncomplete, deliveryErr))
 		}
 		a.viewMu.Lock()
 		if oldTgt.metricsDelivery != nil {
@@ -645,10 +645,10 @@ func (a *Agent) applyReloadLocked(ctx context.Context, newCfg *ParsedConfig) err
 		return errors.New("reload cannot toggle TLS")
 	}
 
-	var newMetricsHandler *nvtelemetry.MetricsHandler
+	var newMetricsHandler *telemetry.MetricsHandler
 	if newCfg.MaxAge != a.cfg.MaxAge {
 		var err error
-		newMetricsHandler, err = nvtelemetry.NewMetricsHandler(nvtelemetry.ExportOptions{}, newCfg.MaxAge)
+		newMetricsHandler, err = telemetry.NewMetricsHandler(telemetry.ExportOptions{}, newCfg.MaxAge)
 		if err != nil {
 			a.metrics.reloadFailures.Add(1)
 			return fmt.Errorf("create reloaded metrics handler: %w", err)
@@ -841,16 +841,16 @@ func (a *Agent) Shutdown(ctx context.Context) error {
 				st := tgt.metricsDelivery.Stats()
 				a.metrics.retire(st)
 				terminal = errors.Join(terminal, json.NewEncoder(a.stdout).Encode(struct {
-					Signal string                    `json:"signal"`
-					Stats  nvtelemetry.DeliveryStats `json:"stats"`
+					Signal string                  `json:"signal"`
+					Stats  telemetry.DeliveryStats `json:"stats"`
 				}{"metrics", st}))
 			}
 			if tgt.logsDelivery != nil {
 				st := tgt.logsDelivery.Stats()
 				a.metrics.retire(st)
 				terminal = errors.Join(terminal, json.NewEncoder(a.stdout).Encode(struct {
-					Signal string                    `json:"signal"`
-					Stats  nvtelemetry.DeliveryStats `json:"stats"`
+					Signal string                  `json:"signal"`
+					Stats  telemetry.DeliveryStats `json:"stats"`
 				}{"logs", st}))
 			}
 

@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/internal/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // The tests in this file check the kernel durations cudaprof reports against
@@ -158,7 +158,7 @@ func spinRecords(t *testing.T, path string) timeline.Records {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, err := timeline.Decode(journals, controllerMaxJournalRecords, cudacapture.MaxCaptureInputBytes)
+	records, err := timeline.Decode(journals, controllerMaxJournalRecords, cudaprof.MaxCaptureInputBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

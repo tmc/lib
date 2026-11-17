@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	languagestack "github.com/tmc/lib/nvidia/x/cudaprof/stack"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestLanguageSampleClock(t *testing.T) {
@@ -23,13 +22,13 @@ func TestLanguageSampleClock(t *testing.T) {
 		{"unknown native clock", "session", 7, false, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := languagestack.Sample{Version: 1, Type: "sample", Process: "producer", PID: 12, Session: "session", Generation: 7, Language: "python", TID: 13, Time: 100, Clock: "monotonic", Status: "clock_unavailable", Provenance: "wall_stack_snapshot", Frames: []languagestack.Frame{{Function: "waiting"}}}
+			s := cudaprof.StackSample{Version: 1, Type: "sample", Process: "producer", PID: 12, Session: "session", Generation: 7, Language: "python", TID: 13, Time: 100, Clock: "monotonic", Status: "clock_unavailable", Provenance: "wall_stack_snapshot", Frames: []cudaprof.StackFrame{{Function: "waiting"}}}
 			data, err := json.Marshal(s)
 			if err != nil {
 				t.Fatal(err)
 			}
 			data = append(data, '\n')
-			cap := &cudacapture.Capture{Files: map[string][]byte{"stacks-python-wall-test.jsonl": data}}
+			cap := &cudaprof.Capture{Files: map[string][]byte{"stacks-python-wall-test.jsonl": data}}
 			records := []traceRecord{{session: tt.session, process: 12, generation: tt.generation, clocksUnified: tt.unified}}
 			got, err := appendLanguageSamples(context.Background(), cap, records, goTraceOptions{})
 			if err != nil {

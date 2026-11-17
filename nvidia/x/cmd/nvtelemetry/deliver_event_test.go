@@ -9,18 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
-	"github.com/tmc/lib/nvidia/x/otlptest"
+	"github.com/tmc/lib/nvidia/x/host/otlp"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func TestDeliverSuppliedLogEvents(t *testing.T) {
 	one := uint64(1)
-	r := nvtelemetry.Reading{Name: "job_start_event", Unit: "code", DeviceUUID: "GPU-fixture", Evidence: nvtelemetry.EvidenceMeasured, Number: &nvtelemetry.Number{Uint: &one}, Observation: &nvtelemetry.Observation{Kind: "event", SourceClass: "synthetic"}}
+	r := telemetry.Reading{Name: "job_start_event", Unit: "code", DeviceUUID: "GPU-fixture", Evidence: telemetry.EvidenceMeasured, Number: &telemetry.Number{Uint: &one}, Observation: &telemetry.Observation{Kind: "event", SourceClass: "synthetic"}}
 	var payload bytes.Buffer
-	if err := nvtelemetry.WriteOTLPLogs(&payload, []nvtelemetry.Reading{r}, nvtelemetry.ExportOptions{}); err != nil {
+	if err := telemetry.WriteOTLPLogs(&payload, []telemetry.Reading{r}, telemetry.ExportOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	server := otlptest.NewSink()
+	server := otlp.NewSink()
 	defer server.Close()
 	input := filepath.Join(t.TempDir(), "events.json")
 	if err := os.WriteFile(input, payload.Bytes(), 0600); err != nil {
@@ -31,7 +31,7 @@ func TestDeliverSuppliedLogEvents(t *testing.T) {
 	if err := runDeliver([]string{"-config", config, "-input", input, "-signal", "logs"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	var stats nvtelemetry.DeliveryStats
+	var stats telemetry.DeliveryStats
 	if err := json.Unmarshal(out.Bytes(), &stats); err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,7 @@ package cudaview
 
 import (
 	"encoding/json"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"html/template"
 )
 
@@ -54,33 +54,33 @@ type DiffRow struct {
 
 // DiffSummary contains high-level differential statistics between two captures.
 type DiffSummary struct {
-	BaseInstructions   int                           `json:"base_instructions"`
-	TargetInstructions int                           `json:"target_instructions"`
-	InstructionDelta   int                           `json:"instruction_delta"`
-	BaseSizeBytes      int                           `json:"base_size_bytes"`
-	TargetSizeBytes    int                           `json:"target_size_bytes"`
-	TotalSizeDelta     int                           `json:"total_size_delta"`
-	BaseBranches       int                           `json:"base_branches"`
-	TargetBranches     int                           `json:"target_branches"`
-	BranchDelta        int                           `json:"branch_delta"`
-	LocalMemoryAdded   int                           `json:"local_memory_added"`
-	LocalMemoryRemoved int                           `json:"local_memory_removed"`
-	LocalMemoryDelta   int                           `json:"local_memory_delta"`
-	HasDurationMetric  bool                          `json:"has_duration_metric,omitempty"`
-	BaseRuntimeUs      float64                       `json:"base_runtime_us,omitempty"`
-	TargetRuntimeUs    float64                       `json:"target_runtime_us,omitempty"`
-	DurationDeltaUs    float64                       `json:"duration_delta_us,omitempty"`
-	Speedup            float64                       `json:"speedup,omitempty"`
-	HasSampleMetric    bool                          `json:"has_sample_metric,omitempty"`
-	BaseSamples        int64                         `json:"base_samples,omitempty"`
-	TargetSamples      int64                         `json:"target_samples,omitempty"`
-	SampleDelta        int64                         `json:"sample_delta,omitempty"`
-	BaseSampleShare    float64                       `json:"base_sample_share,omitempty"`
-	TargetSampleShare  float64                       `json:"target_sample_share,omitempty"`
-	ShareShift         float64                       `json:"share_shift,omitempty"`
-	SampleShiftSummary string                        `json:"sample_shift_summary,omitempty"`
-	Substitutions      []cudasass.OpcodeSubstitution `json:"substitutions,omitempty"`
-	TopStallShifts     []StallShiftSummary           `json:"top_stall_shifts,omitempty"`
+	BaseInstructions   int                       `json:"base_instructions"`
+	TargetInstructions int                       `json:"target_instructions"`
+	InstructionDelta   int                       `json:"instruction_delta"`
+	BaseSizeBytes      int                       `json:"base_size_bytes"`
+	TargetSizeBytes    int                       `json:"target_size_bytes"`
+	TotalSizeDelta     int                       `json:"total_size_delta"`
+	BaseBranches       int                       `json:"base_branches"`
+	TargetBranches     int                       `json:"target_branches"`
+	BranchDelta        int                       `json:"branch_delta"`
+	LocalMemoryAdded   int                       `json:"local_memory_added"`
+	LocalMemoryRemoved int                       `json:"local_memory_removed"`
+	LocalMemoryDelta   int                       `json:"local_memory_delta"`
+	HasDurationMetric  bool                      `json:"has_duration_metric,omitempty"`
+	BaseRuntimeUs      float64                   `json:"base_runtime_us,omitempty"`
+	TargetRuntimeUs    float64                   `json:"target_runtime_us,omitempty"`
+	DurationDeltaUs    float64                   `json:"duration_delta_us,omitempty"`
+	Speedup            float64                   `json:"speedup,omitempty"`
+	HasSampleMetric    bool                      `json:"has_sample_metric,omitempty"`
+	BaseSamples        int64                     `json:"base_samples,omitempty"`
+	TargetSamples      int64                     `json:"target_samples,omitempty"`
+	SampleDelta        int64                     `json:"sample_delta,omitempty"`
+	BaseSampleShare    float64                   `json:"base_sample_share,omitempty"`
+	TargetSampleShare  float64                   `json:"target_sample_share,omitempty"`
+	ShareShift         float64                   `json:"share_shift,omitempty"`
+	SampleShiftSummary string                    `json:"sample_shift_summary,omitempty"`
+	Substitutions      []sass.OpcodeSubstitution `json:"substitutions,omitempty"`
+	TopStallShifts     []StallShiftSummary       `json:"top_stall_shifts,omitempty"`
 }
 
 // StallShiftSummary records the aggregate shift of a PC stall reason across two captures.

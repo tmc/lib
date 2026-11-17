@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // switchOn is, for every switch with a capability field, a value the agent
@@ -248,7 +248,7 @@ func TestStep7SmokeArgsArm(t *testing.T) {
 		switch {
 		case arm == "base" && err != nil:
 			t.Errorf("base: %v", err)
-		case arm == "target" && (runOutcome(err) != cudaevidence.Failed || !strings.Contains(err.Error(), "CUDAPROF_ARGS")):
+		case arm == "target" && (runOutcome(err) != diag.Failed || !strings.Contains(err.Error(), "CUDAPROF_ARGS")):
 			t.Errorf("target: %v, want a failed check naming CUDAPROF_ARGS", err)
 		}
 	}
@@ -330,7 +330,7 @@ func stubCampaign(t *testing.T, base, target []string) (*campaignOptions, map[st
 		return os.WriteFile(job.Stdout, []byte("expected\n"), 0600)
 	}
 	o.checkCapture = func(path, revision string) error {
-		cap, _, err := readAlignmentCapture(path, cudacapture.Limits{})
+		cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
 		if err != nil {
 			return err
 		}
@@ -343,7 +343,7 @@ func stubCampaign(t *testing.T, base, target []string) (*campaignOptions, map[st
 // captureArgCapture reads a capture's capability arg_capture.
 func captureArgCapture(t *testing.T, path string) string {
 	t.Helper()
-	cap, _, err := readAlignmentCapture(path, cudacapture.Limits{})
+	cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestCampaignArmSetsSwitchBehindTheLauncher(t *testing.T) {
 		t.Fatal("campaign passed an arm that set a switch behind the launcher")
 	}
 	r := readCampaignReport(t, o)
-	if r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Fail {
+	if r.Verdict == nil || r.Verdict.Verdict != diag.Fail {
 		t.Fatalf("verdict %+v, want FAIL", r.Verdict)
 	}
 	for _, a := range r.Verdict.Arms {
@@ -392,7 +392,7 @@ func TestCampaignArmSetsSwitchBehindTheLauncher(t *testing.T) {
 			}
 			// The capture's own status says so too, for a reader of the
 			// capture without the campaign.
-			cap, _, err := readAlignmentCapture(run.Capture, cudacapture.Limits{})
+			cap, _, err := readAlignmentCapture(run.Capture, cudaprof.Limits{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -431,7 +431,7 @@ func TestCampaignPerArmArgs(t *testing.T) {
 		t.Fatalf("%v\n%s", err, stderr.String())
 	}
 	r := readCampaignReport(t, o)
-	if r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Complete {
+	if r.Verdict == nil || r.Verdict.Verdict != diag.Complete {
 		t.Fatalf("verdict %+v, want COMPLETE", r.Verdict)
 	}
 	for arm, want := range map[string][]string{"base": {"--no-inject"}, "target": {"--no-inject", "--args"}} {

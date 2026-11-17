@@ -5,17 +5,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func TestLaunchManifestEvidenceIdentity(t *testing.T) {
-	source := cudaevidence.Source{Identity: cudaevidence.Identity{ArtifactDigest: strings.Repeat("1", 64), Entry: "kernel", Target: "sm_70", CompilerKey: strings.Repeat("2", 64), WorkloadKey: strings.Repeat("3", 64)}, Producer: "CUPTI", Locator: "activity/4"}
+	source := diag.EvidenceSource{Identity: diag.EvidenceIdentity{ArtifactDigest: strings.Repeat("1", 64), Entry: "kernel", Target: "sm_70", CompilerKey: strings.Repeat("2", 64), WorkloadKey: strings.Repeat("3", 64)}, Producer: "CUPTI", Locator: "activity/4"}
 	r := launchManifestRecord{Module: source.Identity.ArtifactDigest, Function: "kernel", Correlation: 4, ActivityCorrelation: 4, Block: [3]uint32{128, 1, 1}}
 	v, err := classifyLaunchBlockX(r, &source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := v.CheckClaim(cudaevidence.Measured, source.Identity); err != nil {
+	if err := v.CheckClaim(diag.EvidenceMeasured, source.Identity); err != nil {
 		t.Fatal(err)
 	}
 	if *v.Record().Number != 128 {
@@ -38,7 +38,7 @@ func TestLaunchManifestEvidenceIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if v.Record().Class != cudaevidence.Unread || v.Record().Number != nil {
+			if v.Record().Class != diag.Unread || v.Record().Number != nil {
 				t.Fatal("overclaimed launch")
 			}
 		})

@@ -10,10 +10,10 @@ import (
 
 	"github.com/google/pprof/driver"
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaptx"
-	"github.com/tmc/lib/nvidia/x/tileir"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	isaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
 // PTX and TileIR addresses are byte offsets or line coordinates in the recorded text,
@@ -29,7 +29,7 @@ type objectTool struct {
 	images  map[string]*objectImage
 	ptx     *objectImage
 	tileir  *objectImage
-	capture *cudacapture.Capture
+	capture *cudaprof.Capture
 	dir     string
 }
 
@@ -46,7 +46,7 @@ type objectFunction struct {
 	instructions []driver.Inst
 }
 
-func newObjectTool(c *cudacapture.Capture, code *cudacapture.Code, dir string) (*objectTool, error) {
+func newObjectTool(c *cudaprof.Capture, code *cudaprof.Code, dir string) (*objectTool, error) {
 	cubinData := c.Files[c.Code.CUBIN]
 	cubinSum := fmt.Sprintf("%x", sha256.Sum256(cubinData))
 	cubinPath := filepath.Join(dir, c.Code.CUBIN)
@@ -139,7 +139,7 @@ func tileIRImage(file, buildID string, data []byte) (*objectImage, error) {
 }
 
 func ptxImage(file, buildID, text string) (*objectImage, error) {
-	mod, err := cudaptx.ParseString(text)
+	mod, err := isaptx.ParseString(text)
 	if err != nil {
 		return nil, err
 	}

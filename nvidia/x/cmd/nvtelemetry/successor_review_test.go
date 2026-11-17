@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -15,12 +15,12 @@ func TestSuccessorFailedAcquisitionKeepsServiceOrTerminates(t *testing.T) {
 	cfg := independentCfg()
 	var acquisitions atomic.Int32
 	errReplacementUnavailable := errors.New("replacement unavailable")
-	factory := func(c *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	factory := func(c *ParsedConfig) (telemetry.Sampler, func(), error) {
 		acquisitions.Add(1)
 		if c.Interval != cfg.Interval {
 			return nil, nil, errReplacementUnavailable
 		}
-		return nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock"}), nil, nil
+		return telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-mock"}), nil, nil
 	}
 	a, cancel, done := independentStart(t, cfg, factory)
 	defer func() { cancel(); a.Shutdown(context.Background()) }()

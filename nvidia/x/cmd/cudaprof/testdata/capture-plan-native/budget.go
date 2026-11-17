@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cuptipmsampling"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 const source = `extern "C" __global__ void capture_work(unsigned *out, unsigned trips) {
@@ -91,7 +91,7 @@ func boundedCommand(ctx context.Context, limit int, name string, args ...string)
 	return out.Bytes(), nil
 }
 
-func verifyWorkload(w cudacache.WorkloadIdentity, text string) error {
+func verifyWorkload(w nvrtc.WorkloadIdentity, text string) error {
 	if text != source {
 		return errors.New("fixture source receipt mismatch")
 	}
@@ -101,12 +101,12 @@ func verifyWorkload(w cudacache.WorkloadIdentity, text string) error {
 	return nil
 }
 
-func boundedPMConfig(cfg cuptipmsampling.Config, limits runtimeBudget) (cuptipmsampling.Config, error) {
+func boundedPMConfig(cfg cuptix.PMSamplingConfig, limits runtimeBudget) (cuptix.PMSamplingConfig, error) {
 	if cfg.DeviceIndex != 0 || limits.bytes < 4 || limits.records == 0 {
-		return cuptipmsampling.Config{}, errors.New("PM device or remaining budget mismatch")
+		return cuptix.PMSamplingConfig{}, errors.New("PM device or remaining budget mismatch")
 	}
 	if cfg.MaxSamples == 0 || cfg.HardwareBufferSize == 0 {
-		return cuptipmsampling.Config{}, errors.New("PM sample and hardware budgets must be positive")
+		return cuptix.PMSamplingConfig{}, errors.New("PM sample and hardware budgets must be positive")
 	}
 	cfg.MaxSamples = uint32(min(uint64(cfg.MaxSamples), limits.records))
 	cap := uint(limits.bytes / 4)

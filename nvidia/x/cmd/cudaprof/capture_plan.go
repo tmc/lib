@@ -12,8 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const capturePlanFileLimit = 1 << 20
@@ -344,7 +343,7 @@ func capturePlanRaw(dir string, limit int) ([]byte, error) {
 	var files []capturePlanRawFile
 	remaining := limit
 	for _, attachment := range scratchAttachments(dir) {
-		if !cudacapture.IsJournalName(attachment.name) {
+		if !cudaprof.IsJournalName(attachment.name) {
 			continue
 		}
 		if attachment.size > int64(remaining) {

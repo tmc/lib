@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // timedCapture builds a capture whose profile spans spanNanos and measures
 // busyNanos of device time across samples, plus samples PC samples.
-func timedCapture(spanNanos, busyNanos, samples int64) *cudacapture.Capture {
+func timedCapture(spanNanos, busyNanos, samples int64) *cudaprof.Capture {
 	p := &profile.Profile{
 		DurationNanos: spanNanos,
 		SampleType: []*profile.ValueType{
@@ -23,7 +23,7 @@ func timedCapture(spanNanos, busyNanos, samples int64) *cudacapture.Capture {
 	if busyNanos > 0 || samples > 0 {
 		p.Sample = []*profile.Sample{{Value: []int64{samples, busyNanos}}}
 	}
-	return &cudacapture.Capture{Profile: p}
+	return &cudaprof.Capture{Profile: p}
 }
 
 // TestCoverageFallsWhenTheSpanGrows is the positive control the request names:
@@ -78,7 +78,7 @@ func TestRankingIsRefusedWithoutADenominator(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		cap       *cudacapture.Capture
+		cap       *cudaprof.Capture
 		args      []string
 		allow     bool
 		wantError bool
@@ -181,7 +181,7 @@ func TestEmptyProfileRefusesARankingUnderEveryFlag(t *testing.T) {
 
 // counterCapture builds a capture like cuptibench's export: per-range hardware
 // counters, with neither device time nor PC samples.
-func counterCapture(metrics ...string) *cudacapture.Capture {
+func counterCapture(metrics ...string) *cudaprof.Capture {
 	p := &profile.Profile{DurationNanos: 1e9}
 	s := &profile.Sample{}
 	for _, m := range metrics {
@@ -189,7 +189,7 @@ func counterCapture(metrics ...string) *cudacapture.Capture {
 		s.Value = append(s.Value, 258)
 	}
 	p.Sample = []*profile.Sample{s}
-	return &cudacapture.Capture{Profile: p}
+	return &cudaprof.Capture{Profile: p}
 }
 
 // TestRankingRefusalNamesWhatTheCaptureHolds checks that a refusal describes
@@ -199,7 +199,7 @@ func counterCapture(metrics ...string) *cudacapture.Capture {
 func TestRankingRefusalNamesWhatTheCaptureHolds(t *testing.T) {
 	tests := []struct {
 		name    string
-		cap     *cudacapture.Capture
+		cap     *cudaprof.Capture
 		want    []string
 		notWant []string
 	}{

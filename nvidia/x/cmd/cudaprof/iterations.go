@@ -15,12 +15,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalowering"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/perfscript"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 const iterationsUsage = "usage: cudaprof iterations -iteration-marker=RE [-nvtx] [-skip-iterations=N] [-expect-markers=N] [-ops ops.txt] [-kernels=N] [-gaps=DURATION] [-perf=host.txt] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
@@ -37,7 +35,7 @@ type iterationsOptions struct {
 	json         bool
 	maxRecords   int64
 	journalBytes int64
-	limits       cudacapture.Limits
+	limits       cudaprof.Limits
 }
 
 // parseIterationsArgs returns a nil path and a nil error when help was
@@ -61,7 +59,7 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 	fs.StringVar(&opts.perfPath, "perf", "", "label idle gaps with the host stacks in `file`, the output of perf script --ns -F comm,tid,time,ip,sym for a perf record -k CLOCK_MONOTONIC of the capture")
 	fs.BoolVar(&opts.json, "json", false, "write the report as JSON")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
-	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudacapture.MaxCaptureInputBytes))
+	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, iterationsUsage)
@@ -89,7 +87,7 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 
 // An iterationsResult is what iterations writes as JSON.
 type iterationsResult struct {
-	Isolation isolation.Result    `json:"gpu_isolation"`
+	Isolation cudaprof.Result     `json:"gpu_isolation"`
 	Capture   string              `json:"capture"`
 	Report    *iteration.Report   `json:"report"`
 	Advice    []iteration.Finding `json:"advice"`
@@ -148,7 +146,7 @@ func runIterationsCommand(args []string, stdout io.Writer) error {
 
 // measureIterations measures a complete capture iteration by iteration,
 // grouping kernels into ops by rules and labeling idle gaps with host.
-func measureIterations(cap *cudacapture.Capture, marker *regexp.Regexp, rules opRules, opts iterationsOptions, host []iteration.HostSample) (*iterationsResult, error) {
+func measureIterations(cap *cudaprof.Capture, marker *regexp.Regexp, rules opRules, opts iterationsOptions, host []iteration.HostSample) (*iterationsResult, error) {
 	status, records, err := decodeCompleteCapture(cap, opts.maxRecords, opts.journalBytes)
 	if err != nil {
 		return nil, err
@@ -161,7 +159,7 @@ func measureIterations(cap *cudacapture.Capture, marker *regexp.Regexp, rules op
 		MinGap: opts.gaps.Nanoseconds(),
 		Host:   host,
 		Group: func(name string) string {
-			op, _ := rules.kernelOp(cudalowering.MatchKey(name))
+			op, _ := rules.kernelOp(sass.MatchKey(name))
 			return op
 		},
 	})
@@ -326,7 +324,7 @@ func readHostSamples(path string) ([]iteration.HostSample, error) {
 		return nil, err
 	}
 	defer f.Close()
-	samples, err := perfscript.Parse(f)
+	samples, err := cudaprof.ParsePerfScript(f)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -408,7 +406,7 @@ func stackLine(stack []string) string {
 // a valid interval: a measurement over a capture that did not would be
 // missing work it cannot see. A zero bound means the one the capture
 // records, or the default; see decodeLimits.
-func decodeCompleteCapture(cap *cudacapture.Capture, maxRecords, journalBytes int64) (captureResult, timeline.Records, error) {
+func decodeCompleteCapture(cap *cudaprof.Capture, maxRecords, journalBytes int64) (captureResult, timeline.Records, error) {
 	var none timeline.Records
 	data, ok := cap.Files["capture-status.json"]
 	if !ok {

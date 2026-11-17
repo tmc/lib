@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 )
 
 func runAdviseCommand(rawArgs []string) error {
@@ -88,8 +88,8 @@ func isCodeFile(name string) bool {
 // how a kernel compiled for a target with no device here -- sm_103a on a
 // GB10 host -- gets register, shared memory, spill, instruction-class and
 // occupancy findings.
-func readCodeCapture(paths []string) (*cudacapture.Capture, error) {
-	cap := &cudacapture.Capture{Files: map[string][]byte{}}
+func readCodeCapture(paths []string) (*cudaprof.Capture, error) {
+	cap := &cudaprof.Capture{Files: map[string][]byte{}}
 	for _, p := range paths {
 		if !isCodeFile(p) {
 			return nil, fmt.Errorf("%s: not a .cubin, .sass, .ptx or ptxas report; code files and captures cannot be mixed", p)
@@ -123,7 +123,7 @@ func readCodeCapture(paths []string) (*cudacapture.Capture, error) {
 }
 
 // adviseRanks analyzes the captures of several ranks of one job together.
-func adviseRanks(opts adviseOptions, limits cudacapture.Limits) error {
+func adviseRanks(opts adviseOptions, limits cudaprof.Limits) error {
 	var ranks []advise.Rank
 	for _, name := range append([]string{opts.capture}, opts.ranks...) {
 		path, err := filepath.Abs(name)
@@ -286,7 +286,7 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 
 // adviseIterations adds the per-iteration findings of a complete capture
 // to report.
-func adviseIterations(report *advise.Report, cap *cudacapture.Capture, opts adviseOptions) error {
+func adviseIterations(report *advise.Report, cap *cudaprof.Capture, opts adviseOptions) error {
 	marker, err := regexp.Compile(opts.iterationMarker)
 	if err != nil {
 		return fmt.Errorf("-iteration-marker: %w", err)

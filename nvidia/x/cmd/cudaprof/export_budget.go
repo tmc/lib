@@ -3,29 +3,29 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // projectionTrackBound is a conservative descriptor bound. Timestamp/identity
 // refusals may omit an auxiliary track, but never require more than this count.
 // A comparison checks the sum for both arms before writing either member.
-func projectionTrackBound(raw []traceRecord, summary *overview.Report, records *timeline.Records, telemetry int, links, lifecycle, memory, comparison bool) int64 {
+func projectionTrackBound(raw []traceRecord, summary *cudaprof.OverviewReport, records *timeline.Records, telemetry int, links, lifecycle, memory, comparison bool) int64 {
 	_, names := assignTracks(raw)
 	count := int64(len(names) + 2) // export qualification and isolation
 	if comparison {
 		count += 2
 	} // selected-window and boundary tracks
 	if summary != nil {
-		var nodeCount func(*overview.Node) int64
-		journals := func(intervals []overview.Interval) int64 {
+		var nodeCount func(*cudaprof.OverviewNode) int64
+		journals := func(intervals []cudaprof.Interval) int64 {
 			seen := map[string]bool{}
 			for _, interval := range intervals {
 				seen[interval.Journal] = true
 			}
 			return int64(len(seen))
 		}
-		nodeCount = func(node *overview.Node) int64 {
+		nodeCount = func(node *cudaprof.OverviewNode) int64 {
 			if node == nil {
 				return 0
 			}
@@ -87,12 +87,12 @@ func requireProjectionTracks(count, limit int64) error {
 	return nil
 }
 
-func summaryReferenceBound(report *overview.Report) int64 {
+func summaryReferenceBound(report *cudaprof.OverviewReport) int64 {
 	if report == nil {
 		return 0
 	}
-	var countNode func(*overview.Node) int64
-	countNode = func(node *overview.Node) int64 {
+	var countNode func(*cudaprof.OverviewNode) int64
+	countNode = func(node *cudaprof.OverviewNode) int64 {
 		if node == nil {
 			return 0
 		}

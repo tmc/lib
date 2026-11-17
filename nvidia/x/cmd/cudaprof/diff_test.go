@@ -9,8 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // sampleTypeIsReal reports whether some producer this command reads can emit
@@ -23,7 +22,7 @@ func sampleTypeIsReal(name string) bool {
 	if err := cudaprof.NewBuilder().SetSampleTypes(name); err == nil {
 		return true
 	}
-	for _, st := range cudacapture.BuildActivityProfile("", 0, nil, nil).SampleType {
+	for _, st := range cudaprof.BuildActivityProfile("", 0, nil, nil).SampleType {
 		if st.Type == name {
 			return true
 		}
@@ -64,9 +63,9 @@ func createTestCapture(t *testing.T, kernelName, sassText string) string {
 		Function:   []*profile.Function{fn},
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: p,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
@@ -87,7 +86,7 @@ func createTestCapture(t *testing.T, kernelName, sassText string) string {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	return capturePath
@@ -287,9 +286,9 @@ func TestRunDiffExplain(t *testing.T) {
 			Function: []*profile.Function{fn},
 		}
 
-		cap := &cudacapture.Capture{
+		cap := &cudaprof.Capture{
 			Profile: p,
-			Code: cudacapture.CodeFiles{
+			Code: cudaprof.CodeFiles{
 				Source: "kernels.cu",
 				PTX:    "kernels.ptx",
 				CUBIN:  "kernels.cubin",
@@ -310,7 +309,7 @@ func TestRunDiffExplain(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		if err := cudacapture.Write(f, cap); err != nil {
+		if err := cudaprof.Write(f, cap); err != nil {
 			t.Fatal(err)
 		}
 		return path
@@ -448,9 +447,9 @@ func createMultiKernelCapture(t *testing.T, sampleType, sampleUnit string, kerne
 		sassBuilder.WriteString(fmt.Sprintf("--- Kernel: %s ---\n/*0000*/ NOP ;\n/*0010*/ EXIT ;\n", name))
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: p,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
@@ -471,7 +470,7 @@ func createMultiKernelCapture(t *testing.T, sampleType, sampleUnit string, kerne
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	return path

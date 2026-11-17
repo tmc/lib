@@ -14,8 +14,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const waitsUsage = `usage: cudaprof waits [-json] [-library REGEXP] path...
@@ -41,7 +41,7 @@ type waitModule struct {
 	Waits     []waitRecord   `json:"waits"`
 	Counts    map[string]int `json:"counts"`         // our waits by class
 	Library   map[string]int `json:"library_counts"` // library waits by class
-	disasm    *cudasass.Disassembly
+	disasm    *sass.Disassembly
 }
 
 type waitRecord struct {
@@ -114,13 +114,13 @@ func readWaitModules(path string) ([]*waitModule, error) {
 		}
 		return []*waitModule{cubinWaitModule(path, nil, data)}, nil
 	}
-	cap, err := readCapturePathLimits(path, cudacapture.Limits{})
+	cap, err := readCapturePathLimits(path, cudaprof.Limits{})
 	if err != nil {
 		return nil, fmt.Errorf("read capture %s: %w", path, err)
 	}
 	roles := cap.Modules
 	if len(roles) == 0 {
-		roles = append(roles, cudacapture.Module{ID: "code", Code: cap.Code})
+		roles = append(roles, cudaprof.Module{ID: "code", Code: cap.Code})
 	}
 	var mods []*waitModule
 	for _, mod := range roles {
@@ -151,9 +151,9 @@ func cubinWaitModule(name string, cubin, listing []byte) *waitModule {
 	m.SHA256 = hex.EncodeToString(sum[:])
 	var err error
 	if len(listing) > 0 {
-		m.disasm, err = cudasass.ParseString(string(listing))
+		m.disasm, err = sass.ParseString(string(listing))
 	} else {
-		m.disasm, err = cudasass.DisassembleCUBIN(cubin)
+		m.disasm, err = sass.DisassembleCUBIN(cubin)
 	}
 	if err != nil {
 		m.Unread = err.Error()
@@ -169,10 +169,10 @@ func censusWaits(m *waitModule, lib *regexp.Regexp) {
 	for _, fn := range m.disasm.Functions {
 		m.Functions++
 		isLib := lib.MatchString(fn.Name)
-		var waits []cudasass.Wait
-		g, err := cudasass.NewCFG(fn)
+		var waits []sass.Wait
+		g, err := sass.NewCFG(fn)
 		if err != nil {
-			waits = []cudasass.Wait{{Function: fn.Name, Reason: err.Error()}}
+			waits = []sass.Wait{{Function: fn.Name, Reason: err.Error()}}
 		} else {
 			m.Loops += len(g.Loops())
 			waits = g.Waits()
@@ -192,7 +192,7 @@ func censusWaits(m *waitModule, lib *regexp.Regexp) {
 	}
 }
 
-var waitClasses = []cudasass.WaitClass{cudasass.WaitBounded, cudasass.WaitBoundedNoCause, cudasass.WaitCounted, cudasass.WaitUnbounded, cudasass.WaitUnclassified, cudasass.WaitLocal}
+var waitClasses = []sass.WaitClass{sass.WaitBounded, sass.WaitBoundedNoCause, sass.WaitCounted, sass.WaitUnbounded, sass.WaitUnclassified, sass.WaitLocal}
 
 func printWaits(w io.Writer, mods []*waitModule) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -226,7 +226,7 @@ func printWaits(w io.Writer, mods []*waitModule) {
 	fmt.Fprintln(tw, "MODULE\tFUNCTION\tADDRESS\tCLASS\tREASON")
 	for _, m := range mods {
 		for _, r := range m.Waits {
-			if r.Class == cudasass.WaitBounded.String() || r.Class == cudasass.WaitLocal.String() {
+			if r.Class == sass.WaitBounded.String() || r.Class == sass.WaitLocal.String() {
 				continue
 			}
 			class := r.Class
@@ -244,8 +244,8 @@ func printWaits(w io.Writer, mods []*waitModule) {
 func gateWaits(mods []*waitModule) error {
 	var unbounded, unclassified, unread int
 	for _, m := range mods {
-		unbounded += m.Counts[cudasass.WaitUnbounded.String()]
-		unclassified += m.Counts[cudasass.WaitUnclassified.String()]
+		unbounded += m.Counts[sass.WaitUnbounded.String()]
+		unclassified += m.Counts[sass.WaitUnclassified.String()]
 		if m.Unread != "" {
 			unread++
 		}

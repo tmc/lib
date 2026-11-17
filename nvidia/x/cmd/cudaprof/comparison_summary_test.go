@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 )
 
 func testComparisonReceipts() (comparisonShapeReceipt, alignmentReceipt) {
 	var s comparisonShapeReceipt
 	s.Version = 1
-	s.Shape = shape.Report{Version: 1, Failures: []string{"application context unavailable"}, BaseUnmatched: []shape.Launch{{Journal: "journal", Activity: 4, RawSymbol: "old_kernel", Missing: []string{"dtype", "token"}}}}
+	s.Shape = cudaprof.ShapeReport{Version: 1, Failures: []string{"application context unavailable"}, BaseUnmatched: []cudaprof.ShapeLaunch{{Journal: "journal", Activity: 4, RawSymbol: "old_kernel", Missing: []string{"dtype", "token"}}}}
 	a := alignmentReceipt{Version: 1, TimeScale: 1}
 	for i := range 2 {
 		s.Arms[i].SHA256 = []string{"baseSHA", "targetSHA"}[i]
@@ -48,9 +48,9 @@ func TestComparisonSummaryUnqualified(t *testing.T) {
 
 func TestComparisonSummaryQualified(t *testing.T) {
 	s, a := testComparisonReceipts()
-	id := shape.Identity{Phase: "decode", Operation: "gemv", DType: "bf16", Grid: [3]int{1, 1, 1}, Block: [3]int{32, 1, 1}}
-	l := shape.Launch{Identity: &id, Journal: "journal", Activity: 7, APIStatus: "matched", MetadataStatus: "matched", Start: 50, Duration: 10, RawSymbol: "<kernel>"}
-	s.Shape = shape.Report{Version: 1, Pass: true, Groups: []shape.Group{{Identity: id, Base: []shape.Launch{l}, Target: []shape.Launch{l}, BaseDurations: shape.Distribution{Count: 1, Min: 10, Median: 10, Max: 10, Sum: 10}, TargetDurations: shape.Distribution{Count: 1, Min: 15, Median: 15, Max: 15, Sum: 15}}}}
+	id := cudaprof.ShapeIdentity{Phase: "decode", Operation: "gemv", DType: "bf16", Grid: [3]int{1, 1, 1}, Block: [3]int{32, 1, 1}}
+	l := cudaprof.ShapeLaunch{Identity: &id, Journal: "journal", Activity: 7, APIStatus: "matched", MetadataStatus: "matched", Start: 50, Duration: 10, RawSymbol: "<kernel>"}
+	s.Shape = cudaprof.ShapeReport{Version: 1, Pass: true, Groups: []cudaprof.Group{{Identity: id, Base: []cudaprof.ShapeLaunch{l}, Target: []cudaprof.ShapeLaunch{l}, BaseDurations: cudaprof.ShapeDistribution{Count: 1, Min: 10, Median: 10, Max: 10, Sum: 10}, TargetDurations: cudaprof.ShapeDistribution{Count: 1, Min: 15, Median: 15, Max: 15, Sum: 15}}}}
 	c := &campaignReport{Version: 1, Interval: &campaignInterval{Blocks: 3, Median: 2, Lower: 1, Upper: 3, Assumption: "exchangeability unverified"}, Blocks: []campaignBlock{{Number: 1, Excluded: []string{"crashed"}}}}
 	r, err := makeComparisonSummary(s, a, c)
 	if err != nil {
@@ -85,7 +85,7 @@ func TestComparisonSummaryRefusals(t *testing.T) {
 				s.Shape.Pass = true
 			case "different counts":
 				s.Shape.Pass = true
-				s.Shape.TargetUnmatched = []shape.Launch{{RawSymbol: "extra"}}
+				s.Shape.TargetUnmatched = []cudaprof.ShapeLaunch{{RawSymbol: "extra"}}
 			}
 			if _, err := makeComparisonSummary(s, a, nil); err == nil {
 				t.Fatal("accepted invalid receipt")

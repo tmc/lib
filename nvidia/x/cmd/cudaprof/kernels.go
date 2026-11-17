@@ -15,11 +15,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
-	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/window"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-window NAME | -phase i] [-windows] [-name-windows a,b] [-window-file FILE] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-census FILE] [-ledger] [-templates] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
@@ -39,7 +37,7 @@ type KernelStat struct {
 	P90Nanos          int64               `json:"p90_ns"`
 	MinNanos          int64               `json:"min_ns"`
 	MaxNanos          int64               `json:"max_ns"`
-	PerStep           *kernelstat.PerStep `json:"per_step,omitempty"`
+	PerStep           *cudaprof.PerStep   `json:"per_step,omitempty"`
 	Resources         KernelResources     `json:"resources"`
 	Code              KernelCode          `json:"code"`
 	Configs           []LaunchConfigCount `json:"configs,omitempty"`
@@ -63,10 +61,10 @@ type KernelReport struct {
 	Kernels []KernelStat `json:"kernels"`
 	// Graphs measures the window's CUDA graph replays; see
 	// kernelstat.Replay for why the device span and the kernel sum differ.
-	Graphs []kernelstat.Graph `json:"graph_replays,omitempty"`
+	Graphs []cudaprof.KernelStatGraph `json:"graph_replays,omitempty"`
 	// Edges measures the overlap between consecutive nodes of each graph,
 	// over its replays; see kernelstat.Edge.
-	Edges []kernelstat.Edge `json:"graph_edges,omitempty"`
+	Edges []cudaprof.KernelStatEdge `json:"graph_edges,omitempty"`
 	// Code is the distinct code the window and its steps ran.
 	Code *KernelCodeReport `json:"code,omitempty"`
 	// Arch is the architecture blocks per SM are computed for, and
@@ -109,7 +107,7 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 	fs.BoolVar(&opts.json, "json", false, "write the report as JSON")
 	fs.BoolVar(&opts.templates, "templates", false, "keep template arguments in kernel names")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
-	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudacapture.MaxCaptureInputBytes))
+	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
 	fs.Float64Var(&warmup.warmupMS, "warmup-ms", 0, "start the window `N` ms after its first device activity, as gaps does")
 	fs.StringVar(&warmup.warmupUntil, "warmup-until", "", "start the window at its first kernel matching `RE`, as gaps does")
 	wf.register(fs)
@@ -232,7 +230,7 @@ func captureSHA256(path string) (string, error) {
 // inside the window; the exclusive time comes from the partition compare
 // makes. The two count launches and sum durations independently, and a
 // disagreement between them is an error rather than a row.
-func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptions, kopts kernelOptions) (*KernelReport, error) {
+func kernelReport(cap *cudaprof.Capture, re *regexp.Regexp, opts compareOptions, kopts kernelOptions) (*KernelReport, error) {
 	side, records, err := openCompareSide(cap, opts)
 	if err != nil {
 		return nil, err
@@ -249,12 +247,12 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 		op, _ := opRules(nil).kernelOp(opKey(name, opts.templates))
 		return op
 	}
-	stats, err := kernelstat.Kernels(inside, key)
+	stats, err := cudaprof.Kernels(inside, key)
 	if err != nil {
 		return nil, err
 	}
 	if kopts.sort == "launches" {
-		kernelstat.ByLaunches(stats)
+		cudaprof.ByLaunches(stats)
 	}
 	r := &KernelReport{Validity: BuildValidity(cap), Side: side, Sort: cmp.Or(kopts.sort, "time"), Kernels: []KernelStat{}, Cudaprof: currentBuild()}
 	if r.Arch, r.ArchBasis, err = resolveArch(cap, kopts.arch); err != nil {
@@ -268,7 +266,7 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 	ids := identify(inside, key)
 	resolver := newResourceResolver(cap, r.Arch, kopts.census)
 	codeOf := resolver.codeSizes()
-	reuse := kernelstat.ReuseDistances(inside, codeOf)
+	reuse := cudaprof.ReuseDistances(inside, codeOf)
 	uneven := 0
 	for _, st := range stats {
 		t, l := side.ops[st.Kernel], side.launches[st.Kernel]
@@ -286,7 +284,7 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 			ExclusiveNanos:    t.exclusive,
 			MeanNanos:         t.mean(),
 			MedianNanos:       st.MedianNanos,
-			P90Nanos:          quantile.NearestRank(l.durations, 90),
+			P90Nanos:          cudaprof.NearestRank(l.durations, 90),
 			MinNanos:          st.MinNanos,
 			MaxNanos:          st.MaxNanos,
 			Resources:         resolver.resolve(st.Resources, ids[st.Kernel]),
@@ -318,25 +316,25 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 	}
 	var envelopes []timeline.Activity
 	for _, g := range records.Graphs {
-		if sel.Place(g.Start, g.End) == window.Inside {
+		if sel.Place(g.Start, g.End) == cudaprof.Inside {
 			envelopes = append(envelopes, g)
 		}
 	}
-	replays, err := kernelstat.Replays(inside, envelopes)
+	replays, err := cudaprof.Replays(inside, envelopes)
 	switch {
-	case errors.Is(err, kernelstat.ErrUnseparated):
+	case errors.Is(err, cudaprof.ErrUnseparated):
 		r.Coverage = append(r.Coverage, "graph replays are not listed: "+err.Error())
 	case err != nil:
 		return nil, err
 	default:
-		r.Graphs = kernelstat.Graphs(replays)
+		r.Graphs = cudaprof.Graphs(replays)
 	}
-	nodes, err := kernelstat.Nodes(inside)
-	if err != nil && !errors.Is(err, kernelstat.ErrUnseparated) {
+	nodes, err := cudaprof.Nodes(inside)
+	if err != nil && !errors.Is(err, cudaprof.ErrUnseparated) {
 		return nil, err
 	}
-	switch r.Edges, err = kernelstat.Edges(nodes); {
-	case errors.Is(err, kernelstat.ErrUnordered):
+	switch r.Edges, err = cudaprof.Edges(nodes); {
+	case errors.Is(err, cudaprof.ErrUnordered):
 		r.Coverage = append(r.Coverage, "graph node overlap is given per replay only, not per edge: "+err.Error())
 	case err != nil:
 		return nil, err
@@ -348,7 +346,7 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 
 // coverage says what the report's table does not show. stats is every
 // kernel of the window, whatever -grep kept.
-func (r *KernelReport) coverage(stats []kernelstat.Stat, outside, uneven int, records timeline.Records) []string {
+func (r *KernelReport) coverage(stats []cudaprof.Stat, outside, uneven int, records timeline.Records) []string {
 	var notes []string
 	s := r.Side
 	hidden, hiddenReplays := int64(0), 0
@@ -383,11 +381,11 @@ func (r *KernelReport) coverage(stats []kernelstat.Stat, outside, uneven int, re
 	}
 	if len(stats) > 1 {
 		byLaunches := slices.Clone(stats)
-		kernelstat.ByLaunches(byLaunches)
+		cudaprof.ByLaunches(byLaunches)
 		byTime := slices.Clone(stats)
-		slices.SortStableFunc(byTime, func(a, b kernelstat.Stat) int { return cmp.Compare(b.SumNanos, a.SumNanos) })
+		slices.SortStableFunc(byTime, func(a, b cudaprof.Stat) int { return cmp.Compare(b.SumNanos, a.SumNanos) })
 		if top := byLaunches[0]; top.Kernel != byTime[0].Kernel {
-			rank := slices.IndexFunc(byTime, func(st kernelstat.Stat) bool { return st.Kernel == top.Kernel }) + 1
+			rank := slices.IndexFunc(byTime, func(st cudaprof.Stat) bool { return st.Kernel == top.Kernel }) + 1
 			notes = append(notes, fmt.Sprintf("the most launched kernel, %s (%d launches), ranks %d of %d by summed time; -sort launches ranks by launch count.", top.Kernel, top.Launches, rank, len(stats)))
 		}
 	}
@@ -524,7 +522,7 @@ func (r *KernelReport) writeLedger(w io.Writer) error {
 				strconv.FormatFloat(p.Launches, 'g', 6, 64), strconv.FormatFloat(p.SumNanos, 'f', 1, 64))
 		}
 		res := k.Resources
-		field := func(r kernelstat.Resource) string {
+		field := func(r cudaprof.Resource) string {
 			if r.Known && r.Varies {
 				return "varies"
 			}

@@ -10,9 +10,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
 )
 
 type sidecarImageFakeKernel struct {
@@ -21,7 +20,7 @@ type sidecarImageFakeKernel struct {
 }
 
 func (k *sidecarImageFakeKernel) Raw() driver.Function                     { return k.function }
-func (k *sidecarImageFakeKernel) Launch(cudalaunch.Config, ...any) error   { return nil }
+func (k *sidecarImageFakeKernel) Launch(cuda.Config, ...any) error         { return nil }
 func (k *sidecarImageFakeKernel) Wait(context.Context, *cuda.Stream) error { return nil }
 func (k *sidecarImageFakeKernel) Close() error                             { return k.closeError }
 
@@ -31,24 +30,24 @@ type sidecarImageFakeLoader struct {
 	loadCalls int
 }
 
-func (l *sidecarImageFakeLoader) Compile(_ context.Context, s cudahotswap.Source) (*cudahotswap.Compilation, error) {
-	return &cudahotswap.Compilation{Entry: s.Entry, Key: s.Code}, nil
+func (l *sidecarImageFakeLoader) Compile(_ context.Context, s hotswap.Source) (*hotswap.Compilation, error) {
+	return &hotswap.Compilation{Entry: s.Entry, Key: s.Code}, nil
 }
-func (l *sidecarImageFakeLoader) Load(context.Context, *cudahotswap.Compilation) (cudahotswap.Kernel, error) {
+func (l *sidecarImageFakeLoader) Load(context.Context, *hotswap.Compilation) (hotswap.Kernel, error) {
 	l.loadCalls++
 	return l.kernel, l.loadError
 }
-func sidecarImageControl(t *testing.T) (*sidecarImageLoader, *sidecarImageFakeLoader, *cudahotswap.Compilation, cudahotswap.State) {
+func sidecarImageControl(t *testing.T) (*sidecarImageLoader, *sidecarImageFakeLoader, *hotswap.Compilation, hotswap.State) {
 	t.Helper()
 	base := &sidecarImageFakeLoader{kernel: &sidecarImageFakeKernel{function: 23}}
 	l := newSidecarImageLoader(base, "literal-source", []byte("explicit CPU fixture metadata"))
-	l.image = func(*cudahotswap.Compilation) ([]byte, error) { return []byte{127, 69, 76, 70, 17}, nil }
-	c, err := l.Compile(context.Background(), cudahotswap.Source{Code: "literal-source", Entry: "chain"})
+	l.image = func(*hotswap.Compilation) ([]byte, error) { return []byte{127, 69, 76, 70, 17}, nil }
+	c, err := l.Compile(context.Background(), hotswap.Source{Code: "literal-source", Entry: "chain"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := l.compiled[c]
-	state := cudahotswap.State{Name: "kernel", Kind: "kernel", Version: 1, Generation: 1, SourceDigest: m.Digest, CompilerKey: m.Key}
+	state := hotswap.State{Name: "kernel", Kind: "kernel", Version: 1, Generation: 1, SourceDigest: m.Digest, CompilerKey: m.Key}
 	return l, base, c, state
 }
 func TestSidecarImageLifetimeCPU(t *testing.T) {
@@ -69,7 +68,7 @@ func TestSidecarImageLifetimeCPU(t *testing.T) {
 	if again[0] != 127 {
 		t.Fatal("image aliases snapshot")
 	}
-	for _, bad := range []cudahotswap.State{{}, {Name: "kernel", Kind: "kernel", Version: 1, Generation: 1, SourceDigest: "wrong", CompilerKey: state.CompilerKey}, {Name: "kernel", Kind: "kernel", Version: 1, Generation: 1, SourceDigest: state.SourceDigest, CompilerKey: "wrong"}} {
+	for _, bad := range []hotswap.State{{}, {Name: "kernel", Kind: "kernel", Version: 1, Generation: 1, SourceDigest: "wrong", CompilerKey: state.CompilerKey}, {Name: "kernel", Kind: "kernel", Version: 1, Generation: 1, SourceDigest: state.SourceDigest, CompilerKey: "wrong"}} {
 		if _, _, err := l.snapshot(bad, 23); err == nil {
 			t.Fatal("forged state accepted")
 		}
@@ -91,7 +90,7 @@ func TestSidecarImageLifetimeCPU(t *testing.T) {
 	if _, _, err := l.snapshot(state, 23); err == nil {
 		t.Fatal("closed function accepted")
 	}
-	c2, err := l.Compile(context.Background(), cudahotswap.Source{Code: "new-source", Entry: "chain"})
+	c2, err := l.Compile(context.Background(), hotswap.Source{Code: "new-source", Entry: "chain"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +115,7 @@ func TestSidecarImageRefusalsCPU(t *testing.T) {
 		if _, e := l.Load(context.Background(), c); e != nil {
 			t.Fatal(e)
 		}
-		c2, _ := l.Compile(context.Background(), cudahotswap.Source{Code: "second", Entry: "chain"})
+		c2, _ := l.Compile(context.Background(), hotswap.Source{Code: "second", Entry: "chain"})
 		if k, e := l.Load(context.Background(), c2); e == nil || k == nil {
 			t.Fatal("must refuse and retain returned owner")
 		}
@@ -134,7 +133,7 @@ func TestSidecarImageRefusalsCPU(t *testing.T) {
 	for _, n := range []int{0, sidecarImageBytes + 1} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			l, b, c, _ := sidecarImageControl(t)
-			l.image = func(*cudahotswap.Compilation) ([]byte, error) { return make([]byte, n), nil }
+			l.image = func(*hotswap.Compilation) ([]byte, error) { return make([]byte, n), nil }
 			if _, e := l.Load(context.Background(), c); e == nil || b.loadCalls != 0 {
 				t.Fatal("image bound failed before load")
 			}
@@ -150,7 +149,7 @@ func TestSidecarImageRefusalsCPU(t *testing.T) {
 	})
 	t.Run("image error", func(t *testing.T) {
 		l, b, c, _ := sidecarImageControl(t)
-		l.image = func(*cudahotswap.Compilation) ([]byte, error) { return nil, errors.New("image refused") }
+		l.image = func(*hotswap.Compilation) ([]byte, error) { return nil, errors.New("image refused") }
 		if _, e := l.Load(context.Background(), c); e == nil || b.loadCalls != 0 {
 			t.Fatal("image refusal ignored")
 		}
@@ -174,18 +173,18 @@ func TestSidecarImageRefusalsCPU(t *testing.T) {
 	})
 	t.Run("unassociated", func(t *testing.T) {
 		l, b, _, _ := sidecarImageControl(t)
-		if _, e := l.Load(context.Background(), &cudahotswap.Compilation{}); e == nil || b.loadCalls != 0 {
+		if _, e := l.Load(context.Background(), &hotswap.Compilation{}); e == nil || b.loadCalls != 0 {
 			t.Fatal("unassociated accepted")
 		}
 	})
 	t.Run("capacity", func(t *testing.T) {
 		l, _, _, _ := sidecarImageControl(t)
 		for i := 1; i < sidecarImageLimit; i++ {
-			if _, e := l.Compile(context.Background(), cudahotswap.Source{Code: "same", Entry: "chain"}); e != nil {
+			if _, e := l.Compile(context.Background(), hotswap.Source{Code: "same", Entry: "chain"}); e != nil {
 				t.Fatal(e)
 			}
 		}
-		if _, e := l.Compile(context.Background(), cudahotswap.Source{Code: "same", Entry: "chain"}); e == nil {
+		if _, e := l.Compile(context.Background(), hotswap.Source{Code: "same", Entry: "chain"}); e == nil {
 			t.Fatal("capacity exceeded")
 		}
 	})
@@ -228,7 +227,7 @@ func TestSidecarImageEarlyRefusalCleanupCPU(t *testing.T) {
 				c.sidecar = t.TempDir() + "/missing.json"
 				c.inputs = t.TempDir() + "/missing.inputs"
 			}
-			service, close, err := newSidecarSessionLoader(tc.ctx, c, nil, nil, func(l cudahotswap.Loader) cudahotswap.Loader { wrapped = true; return l })
+			service, close, err := newSidecarSessionLoader(tc.ctx, c, nil, nil, func(l hotswap.Loader) hotswap.Loader { wrapped = true; return l })
 			if err == nil || service != nil || close != nil || wrapped {
 				t.Fatalf("early refusal reached loader or created owner: %v/%v/%v/%v", service, close != nil, err, wrapped)
 			}

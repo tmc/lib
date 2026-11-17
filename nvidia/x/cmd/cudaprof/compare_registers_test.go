@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // A registerLaunch is one launch of a kernel with the given registers per
@@ -19,7 +19,7 @@ type registerLaunch struct {
 	registers, threads uint32
 }
 
-func registerCapture(ls ...registerLaunch) *cudacapture.Capture {
+func registerCapture(ls ...registerLaunch) *cudaprof.Capture {
 	j := newCaseJournal()
 	at := int64(1000 * us)
 	for i, l := range ls {
@@ -132,7 +132,7 @@ func TestCaseCompareRegisters(t *testing.T) {
 }
 
 func TestRegisterSide(t *testing.T) {
-	known := func(v uint32) kernelstat.Resource { return kernelstat.Resource{Value: v, Known: true} }
+	known := func(v uint32) cudaprof.Resource { return cudaprof.Resource{Value: v, Known: true} }
 	blocks := func(n int) *int { return &n }
 	const perSM = 65536
 	for _, tt := range []struct {
@@ -143,19 +143,19 @@ func TestRegisterSide(t *testing.T) {
 		exceeds bool
 	}{
 		{name: "fits", res: KernelResources{BlocksPerSM: blocks(1), BlocksPerSMLimit: "registers"}, perSM: perSM, file: 61440},
-		{name: "exactly an SM", res: KernelResources{Resources: kernelstat.Resources{RegistersPerThread: known(64)}}, perSM: perSM, file: 65536},
+		{name: "exactly an SM", res: KernelResources{Resources: cudaprof.Resources{RegistersPerThread: known(64)}}, perSM: perSM, file: 65536},
 		// With resident blocks unknown the product alone decides.
-		{name: "product over an SM, blocks unknown", res: KernelResources{Resources: kernelstat.Resources{RegistersPerThread: known(70)}}, perSM: perSM, file: 71680, exceeds: true},
+		{name: "product over an SM, blocks unknown", res: KernelResources{Resources: cudaprof.Resources{RegistersPerThread: known(70)}}, perSM: perSM, file: 71680, exceeds: true},
 		// The device rounds a warp's registers up: under the product, no block fits.
-		{name: "no block fits after rounding", res: KernelResources{Resources: kernelstat.Resources{RegistersPerThread: known(63)}, BlocksPerSM: blocks(0), BlocksPerSMLimit: "registers"}, perSM: perSM, file: 64512, exceeds: true},
+		{name: "no block fits after rounding", res: KernelResources{Resources: cudaprof.Resources{RegistersPerThread: known(63)}, BlocksPerSM: blocks(0), BlocksPerSMLimit: "registers"}, perSM: perSM, file: 64512, exceeds: true},
 		{name: "no block fits for shared memory", res: KernelResources{BlocksPerSM: blocks(0), BlocksPerSMLimit: "shared_memory"}, perSM: perSM, file: 61440},
-		{name: "no device table", res: KernelResources{Resources: kernelstat.Resources{RegistersPerThread: known(70)}}, file: 71680},
-		{name: "registers vary", res: KernelResources{Resources: kernelstat.Resources{RegistersPerThread: kernelstat.Resource{Value: 70, Known: true, Varies: true}}}, perSM: perSM, file: -1},
-		{name: "registers unknown", res: KernelResources{Resources: kernelstat.Resources{RegistersPerThread: kernelstat.Resource{}}}, perSM: perSM, file: -1},
+		{name: "no device table", res: KernelResources{Resources: cudaprof.Resources{RegistersPerThread: known(70)}}, file: 71680},
+		{name: "registers vary", res: KernelResources{Resources: cudaprof.Resources{RegistersPerThread: cudaprof.Resource{Value: 70, Known: true, Varies: true}}}, perSM: perSM, file: -1},
+		{name: "registers unknown", res: KernelResources{Resources: cudaprof.Resources{RegistersPerThread: cudaprof.Resource{}}}, perSM: perSM, file: -1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			res := tt.res
-			if res.RegistersPerThread == (kernelstat.Resource{}) && tt.file >= 0 {
+			if res.RegistersPerThread == (cudaprof.Resource{}) && tt.file >= 0 {
 				res.RegistersPerThread = known(60)
 			}
 			res.ThreadsPerBlock = known(1024)

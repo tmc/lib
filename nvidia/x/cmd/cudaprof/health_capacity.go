@@ -17,9 +17,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 const healthCapacityUsage = "usage: cudaprof health-capacity -health FILE -telemetry FILE -input FILE [-nvsentinel FILE -nvsentinel-sha256 HEX] [-max-bytes N -output-bytes N]"
@@ -27,17 +27,17 @@ const healthCapacityUsage = "usage: cudaprof health-capacity -health FILE -telem
 // This command-specific input keeps the existing admission options separate:
 // HealthCapacityInput.Telemetry deliberately has json:"-" in the public API.
 type healthCapacityCommandInput struct {
-	Telemetry      cudadiag.TelemetryOptions     `json:"telemetry"`
-	HealthLimits   nvtelemetry.HealthLimits      `json:"health_limits"`
-	HealthFindings []tracecontract.Finding       `json:"health_findings,omitempty"`
-	Work           []nvtelemetry.AccountingWork  `json:"work,omitempty"`
-	Limits         cudadiag.HealthCapacityLimits `json:"limits"`
+	Telemetry      diag.TelemetryOptions      `json:"telemetry"`
+	HealthLimits   telemetry.HealthLimits     `json:"health_limits"`
+	HealthFindings []tracecontract.Finding    `json:"health_findings,omitempty"`
+	Work           []telemetry.AccountingWork `json:"work,omitempty"`
+	Limits         diag.HealthCapacityLimits  `json:"limits"`
 }
 
 type healthCapacityCommandOutput struct {
-	ConfigurationSHA256 string                          `json:"configuration_sha256"`
-	Incident            cudadiag.HealthCapacityIncident `json:"incident"`
-	Validation          *nvSentinelImport               `json:"validation,omitempty"`
+	ConfigurationSHA256 string                      `json:"configuration_sha256"`
+	Incident            diag.HealthCapacityIncident `json:"incident"`
+	Validation          *nvSentinelImport           `json:"validation,omitempty"`
 }
 
 func runHealthCapacityCommand(args []string, out io.Writer) error {
@@ -92,7 +92,7 @@ func runHealthCapacity(ctx context.Context, args []string, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	input := cudadiag.HealthCapacityInput{HealthJSON: healthJSON, HealthLimits: config.HealthLimits, TelemetryJSONL: telemetryJSONL, Telemetry: config.Telemetry, HealthFindings: config.HealthFindings, Work: config.Work}
+	input := diag.HealthCapacityInput{HealthJSON: healthJSON, HealthLimits: config.HealthLimits, TelemetryJSONL: telemetryJSONL, Telemetry: config.Telemetry, HealthFindings: config.HealthFindings, Work: config.Work}
 	output := healthCapacityCommandOutput{ConfigurationSHA256: healthCapacityDigest(configJSON)}
 	if *validationPath != "" {
 		raw, err := readHealthCapacityFile(ctx, *validationPath, *maxBytes)
@@ -107,12 +107,12 @@ func runHealthCapacity(ctx context.Context, args []string, out io.Writer) error 
 		// References identify only these exact bytes. They confer no authority or
 		// device/provider association, and never change the composer's admission.
 		id := "nvsentinel:sha256:" + imported.SHA256
-		input.ExternalRefs = append(input.ExternalRefs, cudadiag.HealthCapacityArtifactRef{Kind: "request", ID: id + ":request", SHA256: imported.SHA256, State: "producer_reported_requested"})
+		input.ExternalRefs = append(input.ExternalRefs, diag.HealthCapacityArtifactRef{Kind: "request", ID: id + ":request", SHA256: imported.SHA256, State: "producer_reported_requested"})
 		if imported.Request.Status != nil {
-			input.ExternalRefs = append(input.ExternalRefs, cudadiag.HealthCapacityArtifactRef{Kind: "result", ID: id + ":status", SHA256: imported.SHA256, State: "producer_reported_" + imported.ProducerPhase})
+			input.ExternalRefs = append(input.ExternalRefs, diag.HealthCapacityArtifactRef{Kind: "result", ID: id + ":status", SHA256: imported.SHA256, State: "producer_reported_" + imported.ProducerPhase})
 		}
 	}
-	incident, err := cudadiag.ComposeHealthCapacity(ctx, input, config.Limits)
+	incident, err := diag.ComposeHealthCapacity(ctx, input, config.Limits)
 	if err != nil {
 		return err
 	}

@@ -19,12 +19,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // campaign runs independent ABBA blocks; each launch gets an ordinary-process
@@ -80,15 +79,15 @@ type campaignJob struct {
 }
 
 type campaignRun struct {
-	Isolation    *isolation.Result `json:"gpu_isolation,omitempty"`
-	Arm          string            `json:"arm"`
-	Profiled     bool              `json:"profiled"`
-	Command      []string          `json:"command"`
-	Stdout       string            `json:"stdout"`
-	Stderr       string            `json:"stderr"`
-	CollectorLog string            `json:"collector_log,omitempty"`
-	Capture      string            `json:"capture,omitempty"`
-	CaptureFlags []string          `json:"capture_flags,omitempty"`
+	Isolation    *cudaprof.Result `json:"gpu_isolation,omitempty"`
+	Arm          string           `json:"arm"`
+	Profiled     bool             `json:"profiled"`
+	Command      []string         `json:"command"`
+	Stdout       string           `json:"stdout"`
+	Stderr       string           `json:"stderr"`
+	CollectorLog string           `json:"collector_log,omitempty"`
+	Capture      string           `json:"capture,omitempty"`
+	CaptureFlags []string         `json:"capture_flags,omitempty"`
 	// Diagnostic names the diagnostic switches the capture's agent
 	// reports; see diagnosticArms.
 	Diagnostic   []string             `json:"diagnostic,omitempty"`
@@ -96,7 +95,7 @@ type campaignRun struct {
 	WindowNanos  int64                `json:"window_ns,omitempty"`
 	Iteration    *campaignIteration   `json:"iteration,omitempty"`
 	OutputSHA256 string               `json:"output_sha256,omitempty"`
-	Outcome      cudaevidence.Outcome `json:"outcome"`
+	Outcome      diag.EvidenceOutcome `json:"outcome"`
 	Failure      string               `json:"failure,omitempty"`
 }
 
@@ -122,7 +121,7 @@ type campaignInterval struct {
 }
 
 type campaignReport struct {
-	Isolation         isolation.Result  `json:"gpu_isolation"`
+	Isolation         cudaprof.Result   `json:"gpu_isolation"`
 	Domain            string            `json:"api_domain"`
 	Version           int               `json:"version"`
 	ExpectedSHA256    string            `json:"expected_output_sha256"`
@@ -158,8 +157,8 @@ type campaignReport struct {
 
 	// Effect summarizes the blocks' device-window effects, and Overhead
 	// each arm's profile overhead, over the blocks that produced one.
-	Effect   *cudaevidence.Statistic           `json:"device_window_effect_pct,omitempty"`
-	Overhead map[string]cudaevidence.Statistic `json:"profile_overhead_pct,omitempty"`
+	Effect   *diag.Statistic           `json:"device_window_effect_pct,omitempty"`
+	Overhead map[string]diag.Statistic `json:"profile_overhead_pct,omitempty"`
 	// Diagnostic says an arm ran a diagnostic configuration, and
 	// DiagnosticArms names its switches. The effect and overheads above
 	// are then the diagnostic's, reported and not qualified: the verdict
@@ -194,7 +193,7 @@ func runCampaignCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	o.harness = defaultHarness(o.manifest)
 	o.checkCapture = func(path, revision string) error {
-		cap, _, err := readAlignmentCapture(path, cudacapture.Limits{})
+		cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
 		if err != nil {
 			return err
 		}
@@ -202,11 +201,11 @@ func runCampaignCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	o.run = runCampaignJob
 	o.measure = func(path string, arm int) (campaignMeasurement, error) {
-		cap, _, err := readAlignmentCapture(path, cudacapture.Limits{})
+		cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
 		if err != nil {
 			return campaignMeasurement{}, err
 		}
-		if err := isolation.Require(captureIsolation(cap), false); err != nil {
+		if err := cudaprof.Require(captureIsolation(cap), false); err != nil {
 			return campaignMeasurement{}, err
 		}
 		_, records, err := decodeCompleteCapture(cap, 0, 0)
@@ -316,10 +315,10 @@ var errShapeUnevaluable = errors.New("shape gate cannot be evaluated for every k
 // say what matched and why the rest did not.
 func campaignShape(domain string) func(a, b timeline.Records) error {
 	return func(a, b timeline.Records) error {
-		if shape.Annotated(a, domain)+shape.Annotated(b, domain) == 0 {
+		if cudaprof.Annotated(a, domain)+cudaprof.Annotated(b, domain) == 0 {
 			return errShapeUnqualified
 		}
-		r := shape.Compare(a, b, domain)
+		r := cudaprof.CompareShapes(a, b, domain)
 		switch {
 		case r.Pass:
 			return nil
@@ -332,7 +331,7 @@ func campaignShape(domain string) func(a, b timeline.Records) error {
 
 // shapeCounts says, for a comparison, how many kernels each arm has, how
 // many matched and why the rest did not.
-func shapeCounts(r shape.Report, a, b timeline.Records) string {
+func shapeCounts(r cudaprof.ShapeReport, a, b timeline.Records) string {
 	kernels := func(r timeline.Records) int {
 		n := 0
 		for _, x := range r.Activities {
@@ -370,7 +369,7 @@ func parseCampaignArgs(args []string, stdout io.Writer) (*campaignOptions, error
 	fs.StringVar(&o.dir, "o", "", "new output directory")
 	base := fs.String("base", "", "reference command")
 	target := fs.String("target", "", "target command")
-	fs.IntVar(&o.blocks, "blocks", cudaevidence.MinRuns, "independent ABBA blocks (3 to 100); summaries from fewer than 6 are UNMEASURED")
+	fs.IntVar(&o.blocks, "blocks", diag.MinRuns, "independent ABBA blocks (3 to 100); summaries from fewer than 6 are UNMEASURED")
 	fs.StringVar(&o.manifest, "manifest", "", "JSON manifest naming the source_revision and the sha256 of the agent, this cudaprof and both commands' binaries")
 	fs.DurationVar(&o.timeout, "timeout", time.Minute, "per-launch timeout (at most 1 hour)")
 	marker := fs.String("iteration-marker", "", "required kernel boundary regex")
@@ -530,7 +529,7 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 	slices.Sort(env)
 	envHash := sha256.Sum256([]byte(strings.Join(env, "\x00")))
 	r := campaignReport{Version: 1, Domain: o.domain, ExpectedSHA256: expected, ArtifactSHA256: artifacts, EnvironmentSHA256: hex.EncodeToString(envHash[:]), Marker: o.marker.String(), ExpectedMarkers: o.expect, SkipIterations: o.skip, CaptureFlags: o.flags, ArmCaptureFlags: campaignArmFlags(o.armFlags), ShapeGate: o.shapeGate,
-		Isolation: isolation.Evaluate(nil, "", isolation.Binding{}),
+		Isolation: cudaprof.Evaluate(nil, "", cudaprof.Binding{}),
 		Limits:    "Campaign isolation is unchecked without a bound shared-hold receipt covering ordinary controls and all arms; contaminated profile evidence excludes the whole original block. ABBA block delivery uses retained steady device windows. Bootstrap is conditional on unverified exchangeability of independent blocks. Ordinary-process controls measure end-to-end launch/injection/collection overhead, not kernel causal overhead. Output hashes establish only equality to supplied expected bytes. GPU_LOCK_HELD is an inherited lock declaration, not proof of absence of other GPU users."}
 	if err := os.Mkdir(o.dir, 0700); err != nil {
 		return fmt.Errorf("campaign output: %w", err)
@@ -572,7 +571,7 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 		}
 		return nil
 	}
-	var runs []cudaevidence.Run
+	var runs []diag.EvidenceRun
 	var failures []string
 	// unqualified is why the shape gate could not be evaluated. The first
 	// block whose runs all pass decides it, and the campaign stops there:
@@ -641,12 +640,12 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 					err = o.checkCapture(run.Capture, pre.Revision)
 				}
 				if profiled {
-					if cap, _, readErr := readAlignmentCapture(run.Capture, cudacapture.Limits{}); readErr == nil {
+					if cap, _, readErr := readAlignmentCapture(run.Capture, cudaprof.Limits{}); readErr == nil {
 						run.Diagnostic = captureDiagnostic(cap)
 						diagnostic.add([]string{"base", "target"}[arm], run.Diagnostic)
 						result := captureIsolation(cap)
 						run.Isolation = &result
-						if gateErr := isolation.Require(result, false); gateErr != nil {
+						if gateErr := cudaprof.Require(result, false); gateErr != nil {
 							if err == nil {
 								err = gateErr
 							} else {
@@ -665,7 +664,7 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 				}
 				b.Runs = append(b.Runs, run)
 				name := []string{"base", "target"}[arm] + map[bool]string{false: "/ordinary", true: "/profiled"}[profiled]
-				runs = append(runs, cudaevidence.Run{Arm: name, Outcome: run.Outcome, Reason: fmt.Sprintf("block %d %s: %s", b.Number, run.Arm, run.Failure)})
+				runs = append(runs, diag.EvidenceRun{Arm: name, Outcome: run.Outcome, Reason: fmt.Sprintf("block %d %s: %s", b.Number, run.Arm, run.Failure)})
 			}
 		}
 		if len(b.Excluded) == 0 && o.shapeGate != "none" {
@@ -728,33 +727,33 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 	for _, c := range post.Changed {
 		failures = append(failures, "postflight: "+c)
 	}
-	effect := cudaevidence.Median(effects)
+	effect := diag.Median(effects)
 	r.Effect = &effect
-	if effect.Status == cudaevidence.StatusMeasured {
+	if effect.Status == diag.StatusMeasured {
 		v := campaignBootstrap(effects)
 		r.Interval = &v
 	}
-	r.Overhead = map[string]cudaevidence.Statistic{}
+	r.Overhead = map[string]diag.Statistic{}
 	for _, arm := range []string{"base", "target"} {
-		r.Overhead[arm] = cudaevidence.Median(overheads[arm])
+		r.Overhead[arm] = diag.Median(overheads[arm])
 	}
 	// A stopped campaign is judged on the blocks it ran; Stopped and the
 	// verdict's reason say why the rest were not.
-	var plan []cudaevidence.Planned
+	var plan []diag.Planned
 	for _, arm := range campaignArms {
-		plan = append(plan, cudaevidence.Planned{Arm: arm, Runs: 2 * len(r.Blocks)})
+		plan = append(plan, diag.Planned{Arm: arm, Runs: 2 * len(r.Blocks)})
 	}
 	v := judge(plan, runs, failures)
 	v.Reasons = append(v.Reasons, indeterminate...)
 	switch {
 	case unqualified != "":
-		v.Judgment = v.Unqualify(fmt.Sprintf("%s; campaign stopped %s; -shape-gate=none measures without the gate", unqualified, stopped))
+		v.EvidenceJudgment = v.Unqualify(fmt.Sprintf("%s; campaign stopped %s; -shape-gate=none measures without the gate", unqualified, stopped))
 	case o.shapeGate == "none":
-		v.Judgment = v.Unqualify("shape gate not evaluated (-shape-gate=none): the arms' kernels were not shown to match")
+		v.EvidenceJudgment = v.Unqualify("shape gate not evaluated (-shape-gate=none): the arms' kernels were not shown to match")
 	case unevaluated != "":
-		v.Judgment = v.Unqualify(fmt.Sprintf("in %d of %d blocks, %s (first: %s)", unevaluatedBlocks, len(r.Blocks), errShapeUnevaluable, unevaluated))
+		v.EvidenceJudgment = v.Unqualify(fmt.Sprintf("in %d of %d blocks, %s (first: %s)", unevaluatedBlocks, len(r.Blocks), errShapeUnevaluable, unevaluated))
 	}
-	v.Judgment = diagnostic.unqualify(v.Judgment)
+	v.EvidenceJudgment = diagnostic.unqualify(v.EvidenceJudgment)
 	r.Diagnostic, r.DiagnosticArms = len(diagnostic) > 0, diagnostic
 	r.Verdict = &v
 	if err := writeCampaignReport(o.dir, r, stdout); err != nil {
@@ -766,9 +765,9 @@ func runCampaign(o *campaignOptions, stdout, stderr io.Writer) error {
 	}
 	v.write(stderr)
 	switch {
-	case v.Verdict != cudaevidence.Complete:
+	case v.Verdict != diag.Complete:
 		return fmt.Errorf("campaign: VERDICT %s; see campaign.json", v.Verdict)
-	case effect.Status != cudaevidence.StatusMeasured:
+	case effect.Status != diag.StatusMeasured:
 		return fmt.Errorf("campaign: device-window effect %s; see campaign.json exclusions", effect.Format(""))
 	}
 	return nil

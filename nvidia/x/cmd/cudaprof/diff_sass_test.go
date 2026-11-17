@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestLoadDisassemblyNamesTheWayToGetSASS keeps the refusal actionable.
@@ -13,7 +13,7 @@ import (
 // SASS only when the workload wrote it and "cudaprof -pack" embedded it.
 func TestLoadDisassemblyNamesTheWayToGetSASS(t *testing.T) {
 	path := writeGapCapture(t, filepath.Join(t.TempDir(), "nosass.pprof"), pacedJournal(8_000, 1_000), completeStatus())
-	_, err := loadDisassembly(path, cudacapture.Limits{})
+	_, err := loadDisassembly(path, cudaprof.Limits{})
 	if err == nil {
 		t.Fatal("loadDisassembly found SASS in a capture that has none")
 	}

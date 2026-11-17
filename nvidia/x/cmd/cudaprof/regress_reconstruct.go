@@ -15,11 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaregress"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+
+	obs_telemetry "github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 const (
@@ -42,46 +41,46 @@ type reconstructProducer struct {
 }
 
 type reconstructTelemetryOptions struct {
-	MaxBytes           int64                              `json:"max_bytes"`
-	Workload           cudaworkload.WorkloadIdentity      `json:"workload"`
-	OpID               cudaworkload.OpID                  `json:"op_id"`
-	Assignment         nvtelemetry.EntityAssignment       `json:"assignment"`
-	ClockEpoch         string                             `json:"clock_epoch"`
-	Observer           nvtelemetry.Observer               `json:"observer"`
-	Receipt            *tracecontract.Receipt             `json:"receipt"`
-	ExpectedSources    map[string]nvtelemetry.Observation `json:"expected_sources"`
-	HistogramBounds    map[string][]string                `json:"histogram_bounds,omitempty"`
-	RequireDenominator []string                           `json:"require_denominator,omitempty"`
-	WallInterval       tracecontract.Interval             `json:"wall_interval"`
-	Thresholds         cudadiag.Thresholds                `json:"thresholds"`
+	MaxBytes           int64                                `json:"max_bytes"`
+	Workload           diag.WorkloadIdentity                `json:"workload"`
+	OpID               diag.OpID                            `json:"op_id"`
+	Assignment         obs_telemetry.EntityAssignment       `json:"assignment"`
+	ClockEpoch         string                               `json:"clock_epoch"`
+	Observer           obs_telemetry.Observer               `json:"observer"`
+	Receipt            *tracecontract.Receipt               `json:"receipt"`
+	ExpectedSources    map[string]obs_telemetry.Observation `json:"expected_sources"`
+	HistogramBounds    map[string][]string                  `json:"histogram_bounds,omitempty"`
+	RequireDenominator []string                             `json:"require_denominator,omitempty"`
+	WallInterval       tracecontract.Interval               `json:"wall_interval"`
+	Thresholds         diag.Thresholds                      `json:"thresholds"`
 }
 
 type reconstructInventory struct {
 	Version          int                         `json:"version"`
 	Schema           string                      `json:"schema"`
 	Producer         reconstructProducer         `json:"producer"`
-	Artifacts        []cudaregress.ArtifactRef   `json:"artifacts"`
+	Artifacts        []diag.ArtifactRef          `json:"artifacts"`
 	TelemetryStream  string                      `json:"telemetry_stream"`
 	RawArtifactPaths map[string]string           `json:"raw_artifact_paths"`
 	Telemetry        reconstructTelemetryOptions `json:"telemetry"`
-	Observed         cudaregress.Environment     `json:"observed_environment"`
-	Plan             cudaregress.PlanOptions     `json:"plan_options"`
+	Observed         diag.Environment            `json:"observed_environment"`
+	Plan             diag.PlanOptions            `json:"plan_options"`
 }
 
 type reconstructReceipt struct {
-	Version         int                         `json:"version"`
-	InventorySHA256 string                      `json:"inventory_sha256"`
-	Producer        reconstructProducer         `json:"producer"`
-	TelemetrySchema int                         `json:"telemetry_schema"`
-	Diagnosis       cudadiag.TelemetryDiagnosis `json:"diagnosis"`
-	Incident        cudaregress.Incident        `json:"incident"`
-	PlanReceipt     *cudaregress.PlanReceipt    `json:"plan_receipt,omitempty"`
-	PlanError       string                      `json:"plan_error,omitempty"`
+	Version         int                     `json:"version"`
+	InventorySHA256 string                  `json:"inventory_sha256"`
+	Producer        reconstructProducer     `json:"producer"`
+	TelemetrySchema int                     `json:"telemetry_schema"`
+	Diagnosis       diag.TelemetryDiagnosis `json:"diagnosis"`
+	Incident        diag.Incident           `json:"incident"`
+	PlanReceipt     *diag.PlanReceipt       `json:"plan_receipt,omitempty"`
+	PlanError       string                  `json:"plan_error,omitempty"`
 }
 
 type reconstructResult struct {
-	Receipt reconstructReceipt          `json:"receipt"`
-	Plan    *cudaregress.ExperimentPlan `json:"plan,omitempty"`
+	Receipt reconstructReceipt   `json:"receipt"`
+	Plan    *diag.ExperimentPlan `json:"plan,omitempty"`
 }
 
 type reconstructSnapshot struct {
@@ -117,7 +116,7 @@ func runRegressReconstructCommand(args []string, stdout io.Writer) error {
 		return err
 	}
 
-	telemetry := cudadiag.TelemetryOptions{
+	telemetry := diag.TelemetryOptions{
 		MaxBytes:           inventory.Telemetry.MaxBytes,
 		Workload:           inventory.Telemetry.Workload,
 		OpID:               inventory.Telemetry.OpID,
@@ -137,10 +136,10 @@ func runRegressReconstructCommand(args []string, stdout io.Writer) error {
 	}
 	stream := snapshot.files[inventory.TelemetryStream]
 	streamSchema := reconstructStreamSchema(stream)
-	if streamSchema != nvtelemetry.SchemaVersionV3 && streamSchema != nvtelemetry.SchemaVersionV4 {
+	if streamSchema != obs_telemetry.SchemaVersionV3 && streamSchema != obs_telemetry.SchemaVersionV4 {
 		return fmt.Errorf("reconstruct: unsupported telemetry diagnosis schema %d", streamSchema)
 	}
-	diagnosis, err := cudadiag.DiagnoseTelemetry(context.Background(), bytes.NewReader(stream), telemetry)
+	diagnosis, err := diag.DiagnoseTelemetry(context.Background(), bytes.NewReader(stream), telemetry)
 	if err != nil {
 		return fmt.Errorf("reconstruct: diagnose verified telemetry: %w", err)
 	}
@@ -158,14 +157,14 @@ func runRegressReconstructCommand(args []string, stdout io.Writer) error {
 	}()
 	snapshotDir := output.snapshotDir
 
-	incident := cudaregress.Incident{
+	incident := diag.Incident{
 		ID:             "reconstructed-" + (*inventoryDigest)[:16],
 		Admitted:       diagnosis.Diagnosis.Admitted,
 		WithheldReason: diagnosis.Diagnosis.WithheldReason,
 		Diagnosis:      diagnosis.Diagnosis,
 		PrimaryFinding: diagnosis.Diagnosis.PrimaryFinding,
 		Workload:       inventory.Telemetry.Workload,
-		CaptureReceiptRef: cudaregress.ArtifactRef{
+		CaptureReceiptRef: diag.ArtifactRef{
 			Name: "sealed incident inventory", Path: filepath.Join(snapshotDir, "inventory.json"),
 			Digest: *inventoryDigest, SizeBytes: int64(len(snapshot.manifestBytes)), Role: "trace",
 		},
@@ -182,7 +181,7 @@ func runRegressReconstructCommand(args []string, stdout io.Writer) error {
 	if err != nil {
 		result.Receipt.PlanError = err.Error()
 	} else {
-		plan, planReceipt, planErr := cudaregress.NewPlanFromIncident(incident, planOptions)
+		plan, planReceipt, planErr := diag.NewPlanFromIncident(incident, planOptions)
 		if planErr != nil {
 			result.Receipt.PlanError = planErr.Error()
 		} else {
@@ -236,7 +235,7 @@ func readReconstructSnapshot(inventoryPath, wantDigest string) (*reconstructSnap
 	if len(inventory.Artifacts) == 0 || len(inventory.Artifacts) > reconstructMaxFiles {
 		return nil, errors.New("reconstruct: artifact count limit")
 	}
-	declared := make(map[string]cudaregress.ArtifactRef, len(inventory.Artifacts))
+	declared := make(map[string]diag.ArtifactRef, len(inventory.Artifacts))
 	for _, ref := range inventory.Artifacts {
 		if ref.Name == "" || ref.Role == "" || ref.Path == "" || filepath.Base(ref.Path) != ref.Path || strings.ContainsAny(ref.Path, "/\\\x00") || ref.Path == manifestName || ref.Path == "." || ref.Path == ".." || ref.SizeBytes < 0 || ref.SizeBytes > reconstructMaxBytes || !reconstructSHA256(ref.Digest) {
 			return nil, fmt.Errorf("reconstruct: invalid artifact reference %q", ref.Name)
@@ -355,7 +354,7 @@ func validateReconstructInventory(inventory *reconstructInventory, snapshot *rec
 	if len(inventory.RawArtifactPaths) == 0 || len(inventory.RawArtifactPaths) > reconstructMaxFiles || len(inventory.Telemetry.ExpectedSources) == 0 || len(inventory.Telemetry.ExpectedSources) > reconstructMaxFiles {
 		return errors.New("reconstruct: raw source reference count limit")
 	}
-	refs := make(map[string]cudaregress.ArtifactRef, len(inventory.Artifacts))
+	refs := make(map[string]diag.ArtifactRef, len(inventory.Artifacts))
 	byDigest := make(map[string]string, len(inventory.Artifacts))
 	names := make(map[string]bool, len(inventory.Artifacts))
 	allowedRoles := map[string]bool{
@@ -434,7 +433,7 @@ func validateReconstructInventory(inventory *reconstructInventory, snapshot *rec
 	return validateReconstructPlanRefs(inventory.Plan, refs, snapshot.root)
 }
 
-func validateReconstructPlanRefs(plan cudaregress.PlanOptions, refs map[string]cudaregress.ArtifactRef, root string) error {
+func validateReconstructPlanRefs(plan diag.PlanOptions, refs map[string]diag.ArtifactRef, root string) error {
 	resolve := func(name, path, digest, role string) (string, error) {
 		if path == "" || path != filepath.Base(path) || path == "." || path == ".." {
 			return "", fmt.Errorf("reconstruct: invalid plan artifact path %q", path)
@@ -484,8 +483,8 @@ func validateReconstructPlanRefs(plan cudaregress.PlanOptions, refs map[string]c
 	return nil
 }
 
-func reconstructPlanOptions(plan cudaregress.PlanOptions, snapshot *reconstructSnapshot, snapshotDir string) (cudaregress.PlanOptions, error) {
-	resolve := func(ref *cudaregress.ArtifactRef) {
+func reconstructPlanOptions(plan diag.PlanOptions, snapshot *reconstructSnapshot, snapshotDir string) (diag.PlanOptions, error) {
+	resolve := func(ref *diag.ArtifactRef) {
 		ref.Path = filepath.Join(snapshotDir, ref.Path)
 	}
 	for i := range plan.Sources {
@@ -513,7 +512,7 @@ func reconstructPlanOptions(plan cudaregress.PlanOptions, snapshot *reconstructS
 
 func reconstructStreamSchema(data []byte) int {
 	var first struct {
-		Manifest *nvtelemetry.Manifest `json:"manifest"`
+		Manifest *obs_telemetry.Manifest `json:"manifest"`
 	}
 	if i := bytes.IndexByte(data, '\n'); i >= 0 {
 		_ = json.Unmarshal(data[:i], &first)
@@ -720,8 +719,8 @@ func writeReconstructResult(out *reconstructOutput, result reconstructResult) er
 	}
 	if result.Plan != nil {
 		planBytes, err := json.MarshalIndent(struct {
-			Plan    *cudaregress.ExperimentPlan `json:"plan"`
-			Receipt *cudaregress.PlanReceipt    `json:"receipt"`
+			Plan    *diag.ExperimentPlan `json:"plan"`
+			Receipt *diag.PlanReceipt    `json:"receipt"`
 		}{result.Plan, result.Receipt.PlanReceipt}, "", "  ")
 		if err != nil {
 			return err

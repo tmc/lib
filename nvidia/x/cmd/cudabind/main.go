@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cmd/cudabind/internal/loadinlinecmd"
 )
 
 // config is what the flags ask for.
@@ -32,6 +34,9 @@ type config struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "loadinline" {
+		os.Exit(loadinlinecmd.Run(os.Args[2:]))
+	}
 	log.SetFlags(0)
 	log.SetPrefix("cudabind: ")
 	cfg, err := newConfig(os.Args[1:])

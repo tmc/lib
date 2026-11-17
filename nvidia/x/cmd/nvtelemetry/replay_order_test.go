@@ -7,11 +7,11 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func TestReplayPhaseOutputIsSorted(t *testing.T) {
-	phases := []nvtelemetry.PhaseMarker{
+	phases := []telemetry.PhaseMarker{
 		{Name: "zeta", StartMonotonicNanos: 1, EndMonotonicNanos: 2},
 		{Name: "alpha", StartMonotonicNanos: 2, EndMonotonicNanos: 3},
 		{Name: "middle", StartMonotonicNanos: 3, EndMonotonicNanos: 4},
@@ -19,11 +19,11 @@ func TestReplayPhaseOutputIsSorted(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "replay.jsonl")
 	var stream bytes.Buffer
-	writer := nvtelemetry.NewWriter(&stream, nvtelemetry.CollectorConfig{})
-	manifest := &nvtelemetry.Manifest{
+	writer := telemetry.NewWriter(&stream, telemetry.CollectorConfig{})
+	manifest := &telemetry.Manifest{
 		RunID:            "replay-order",
 		CollectorVersion: "test-collector",
-		SchemaVersion:    nvtelemetry.SchemaVersion,
+		SchemaVersion:    telemetry.TelemetrySchemaVersion,
 	}
 	if err := writer.WriteManifest(manifest); err != nil {
 		t.Fatalf("WriteManifest: %v", err)
@@ -53,12 +53,12 @@ func TestReplayPhaseOutputIsSorted(t *testing.T) {
 func TestSortedPhaseNamesControls(t *testing.T) {
 	tests := []struct {
 		name string
-		in   map[string][]nvtelemetry.WindowSummary
+		in   map[string][]telemetry.WindowSummary
 		want []string
 	}{
-		{name: "positive", in: map[string][]nvtelemetry.WindowSummary{"zeta": nil, "alpha": nil, "middle": nil}, want: []string{"alpha", "middle", "zeta"}},
-		{name: "single", in: map[string][]nvtelemetry.WindowSummary{"only": nil}, want: []string{"only"}},
-		{name: "empty", in: map[string][]nvtelemetry.WindowSummary{}, want: []string{}},
+		{name: "positive", in: map[string][]telemetry.WindowSummary{"zeta": nil, "alpha": nil, "middle": nil}, want: []string{"alpha", "middle", "zeta"}},
+		{name: "single", in: map[string][]telemetry.WindowSummary{"only": nil}, want: []string{"only"}},
+		{name: "empty", in: map[string][]telemetry.WindowSummary{}, want: []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

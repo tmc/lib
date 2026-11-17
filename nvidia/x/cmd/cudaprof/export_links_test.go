@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func TestSubmissionReceiptsRetainUnmatchedEvidence(t *testing.T) {

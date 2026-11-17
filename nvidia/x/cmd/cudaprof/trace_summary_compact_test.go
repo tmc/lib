@@ -9,17 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-func compactFixture(t *testing.T, counts []*int, ordinals []int) traceanalysis.Summary {
+func compactFixture(t *testing.T, counts []*int, ordinals []int) cudaprof.Summary {
 	t.Helper()
 	var records timeline.Records
 	add := func(event, boundary string, when int64, token, count *int) {
-		name, err := marker.Encode(marker.Metadata{Version: 2, RequestID: "same", Role: "measured", Phase: "decode", Event: event, Boundary: boundary, ExecutionUnit: "logical_forward", Token: token, Executions: count})
+		name, err := cudaprof.Encode(cudaprof.Metadata{Version: 2, RequestID: "same", Role: "measured", Phase: "decode", Event: event, Boundary: boundary, ExecutionUnit: "logical_forward", Token: token, Executions: count})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,13 +36,13 @@ func compactFixture(t *testing.T, counts []*int, ordinals []int) traceanalysis.S
 	add("request_end", "completion", int64(20+len(counts)*10), nil, &zero)
 	// End counter must not decrease; inherit the last delivery when available.
 	if len(counts) > 0 && counts[len(counts)-1] != nil {
-		name, err := marker.Encode(marker.Metadata{Version: 2, RequestID: "same", Role: "measured", Phase: "cleanup", Event: "request_end", Boundary: "completion", ExecutionUnit: "logical_forward", Executions: counts[len(counts)-1]})
+		name, err := cudaprof.Encode(cudaprof.Metadata{Version: 2, RequestID: "same", Role: "measured", Phase: "cleanup", Event: "request_end", Boundary: "completion", ExecutionUnit: "logical_forward", Executions: counts[len(counts)-1]})
 		if err != nil {
 			t.Fatal(err)
 		}
 		records.Markers[len(records.Markers)-1].Name = name
 	}
-	session, err := traceanalysis.New(records, traceanalysis.Options{CollectorComplete: true})
+	session, err := cudaprof.NewTraceAnalysisSession(records, cudaprof.TraceAnalysisOptions{CollectorComplete: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +65,7 @@ func TestCompactRequestCadence(t *testing.T) {
 			for _, n := range tt.counts {
 				counts = append(counts, intPointer(n))
 			}
-			q := compactTraceSummary(compactFixture(t, counts, nil), traceanalysis.KernelShapes{}, 10).Requests[0]
+			q := compactTraceSummary(compactFixture(t, counts, nil), cudaprof.KernelShapes{}, 10).Requests[0]
 			if q.ValidIntervals == nil || *q.ValidIntervals != len(counts)-1 || q.TrailingZero == nil || *q.TrailingZero != tt.tail {
 				t.Fatalf("%+v", q)
 			}
@@ -84,7 +83,7 @@ func TestCompactRequestCadence(t *testing.T) {
 	for i := range counts {
 		counts[i] = intPointer(min(i+1, 30))
 	}
-	q := compactTraceSummary(compactFixture(t, counts, nil), traceanalysis.KernelShapes{}, 10).Requests[0]
+	q := compactTraceSummary(compactFixture(t, counts, nil), cudaprof.KernelShapes{}, 10).Requests[0]
 	if q.Delivered != 32 || q.Endpoints != 34 || *q.ValidIntervals != 31 || *q.TrailingZero != 2 || q.Deltas[0].Intervals != 2 || q.Deltas[1].Intervals != 29 {
 		t.Fatalf("real cadence: %+v", q)
 	}
@@ -101,7 +100,7 @@ func TestCompactRequestValidation(t *testing.T) {
 		{"duplicate", []*int{intPointer(1), intPointer(2)}, []int{0, 0}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			q := compactTraceSummary(compactFixture(t, tt.counts, tt.ordinals), traceanalysis.KernelShapes{}, 10).Requests[0]
+			q := compactTraceSummary(compactFixture(t, tt.counts, tt.ordinals), cudaprof.KernelShapes{}, 10).Requests[0]
 			if len(q.Unavailable) == 0 || q.ValidIntervals != nil || q.Wall != nil || q.FirstDelivery != nil || q.AllSpacing != nil || q.TrailingZero != nil || len(q.Deltas) != 0 {
 				t.Fatalf("reconstructed invalid metrics: %+v", q)
 			}
@@ -110,16 +109,16 @@ func TestCompactRequestValidation(t *testing.T) {
 }
 func TestCompactBounds(t *testing.T) {
 	label := strings.Repeat("界", 10000)
-	s := traceanalysis.Summary{Requests: make([]traceanalysis.Request, 1000)}
+	s := cudaprof.Summary{Requests: make([]cudaprof.Request, 1000)}
 	for i := range s.Requests {
-		s.Requests[i] = traceanalysis.Request{Journal: label, ID: label, Endpoints: make([]traceanalysis.Endpoint, 1000), Unavailable: make([]string, 1000)}
+		s.Requests[i] = cudaprof.Request{Journal: label, ID: label, Endpoints: make([]cudaprof.Endpoint, 1000), Unavailable: make([]string, 1000)}
 		for j := range s.Requests[i].Unavailable {
 			s.Requests[i].Unavailable[j] = label
 		}
 	}
-	shapes := traceanalysis.KernelShapes{Distributions: make([]traceanalysis.LaunchDistribution, 1000)}
+	shapes := cudaprof.KernelShapes{Distributions: make([]cudaprof.LaunchDistribution, 1000)}
 	for i := range shapes.Distributions {
-		shapes.Distributions[i] = traceanalysis.LaunchDistribution{Journal: label, Symbol: label, Sources: make([]traceanalysis.Source, 1000)}
+		shapes.Distributions[i] = cudaprof.LaunchDistribution{Journal: label, Symbol: label, Sources: make([]cudaprof.TraceAnalysisSource, 1000)}
 		for j := range shapes.Distributions[i].Sources {
 			shapes.Distributions[i].Sources[j].Journal = label
 		}
@@ -191,11 +190,11 @@ func TestCompactIdentityAndVersions(t *testing.T) {
 			}
 			count := i
 			ordinal := i - 1
-			m := marker.Metadata{Version: 2, RequestID: "same", Role: identity.role, Phase: "decode", Event: event, Boundary: boundary, Executions: &count, ExecutionUnit: "logical_forward"}
+			m := cudaprof.Metadata{Version: 2, RequestID: "same", Role: identity.role, Phase: "decode", Event: event, Boundary: boundary, Executions: &count, ExecutionUnit: "logical_forward"}
 			if event == "delivered" {
 				m.Token = &ordinal
 			}
-			name, err := marker.Encode(m)
+			name, err := cudaprof.Encode(m)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,16 +202,16 @@ func TestCompactIdentityAndVersions(t *testing.T) {
 		}
 	}
 	ordinal := 0
-	legacy, err := marker.Encode(marker.Metadata{Version: 1, Phase: "decode", Event: "delivered", Token: &ordinal})
+	legacy, err := cudaprof.Encode(cudaprof.Metadata{Version: 1, Phase: "decode", Event: "delivered", Token: &ordinal})
 	if err != nil {
 		t.Fatal(err)
 	}
 	records.Markers = append(records.Markers, timeline.Marker{Journal: "p", Process: 1, Name: legacy, Time: 2, Flags: timeline.MarkerInstantaneous})
-	session, err := traceanalysis.New(records, traceanalysis.Options{CollectorComplete: true})
+	session, err := cudaprof.NewTraceAnalysisSession(records, cudaprof.TraceAnalysisOptions{CollectorComplete: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := compactTraceSummary(session.Summary(), traceanalysis.KernelShapes{}, 10)
+	out := compactTraceSummary(session.Summary(), cudaprof.KernelShapes{}, 10)
 	if len(out.Requests) != 3 || out.MarkerVersions[2] != 12 || out.MarkerVersions[1] != 1 {
 		t.Fatalf("merged identities or versions: %+v", out)
 	}
@@ -232,7 +231,7 @@ func TestCompactNativeCompletionUnknown(t *testing.T) {
 	binding.CompletionKnown = false
 	raw, _ := json.Marshal(map[string]any{"status": map[string]any{"isolation_binding": binding}})
 	cap.Files["capture-status.json"] = raw
-	cap.Files[isolation.Attachment] = isolationBindReceipt(t, binding, false)
+	cap.Files[cudaprof.Attachment] = isolationBindReceipt(t, binding, false)
 	path := t.TempDir() + "/completion-unknown.pprof"
 	writeTestCaptureFile(t, path, cap)
 	var out bytes.Buffer
@@ -302,11 +301,11 @@ func TestCompactLifecycleCounts(t *testing.T) {
 			var records timeline.Records
 			count, ordinal := 0, 0
 			add := func(event, boundary string) {
-				m := marker.Metadata{Version: 2, RequestID: "r", Role: "control", Phase: "decode", Event: event, Boundary: boundary, ExecutionUnit: "logical_forward", Executions: &count}
+				m := cudaprof.Metadata{Version: 2, RequestID: "r", Role: "control", Phase: "decode", Event: event, Boundary: boundary, ExecutionUnit: "logical_forward", Executions: &count}
 				if event == "delivered" {
 					m.Token = &ordinal
 				}
-				name, err := marker.Encode(m)
+				name, err := cudaprof.Encode(m)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -326,11 +325,11 @@ func TestCompactLifecycleCounts(t *testing.T) {
 			for i := 0; i < tt.ends; i++ {
 				add("request_end", "completion")
 			}
-			session, err := traceanalysis.New(records, traceanalysis.Options{CollectorComplete: true})
+			session, err := cudaprof.NewTraceAnalysisSession(records, cudaprof.TraceAnalysisOptions{CollectorComplete: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			row := compactTraceSummary(session.Summary(), traceanalysis.KernelShapes{}, 10).Requests[0]
+			row := compactTraceSummary(session.Summary(), cudaprof.KernelShapes{}, 10).Requests[0]
 			starts := tt.starts
 			if tt.negative {
 				starts = 0

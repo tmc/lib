@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
 	"strings"
 	"testing"
-
-	"github.com/tmc/lib/nvidia/x/cudacollective"
 )
 
 func TestGINCommand(t *testing.T) {
@@ -160,7 +159,7 @@ func TestGINCommand(t *testing.T) {
 	if err := json.Unmarshal(jsonBuf.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal GINReport: %v", err)
 	}
-	if rep.SelectedTransport != cudacollective.TransportTypeGIN || len(rep.ActiveRails) != 2 || rep.EffectiveBwGBps != 100.0 || rep.RMASteps != 3 {
+	if rep.SelectedTransport != ncclx.TransportTypeGIN || len(rep.ActiveRails) != 2 || rep.EffectiveBwGBps != 100.0 || rep.RMASteps != 3 {
 		t.Fatalf("unexpected GINReport: %+v", rep)
 	}
 }

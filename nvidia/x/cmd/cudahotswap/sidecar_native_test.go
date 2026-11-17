@@ -18,14 +18,14 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudashape"
-	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	"github.com/tmc/lib/nvidia/x/host/shape"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 type sidecarNativeWatch struct {
@@ -35,10 +35,10 @@ type sidecarNativeWatch struct {
 	index, received int
 	cancel          context.CancelFunc
 	proof           *nativereceipt.Session
-	reports         []*cudahotswap.PushResult
-	validate        func(int, *cudahotswap.PushResult, string) error
-	recheck         func(cudahotswap.State) error
-	pin             *cudahotswap.Pin
+	reports         []*hotswap.PushResult
+	validate        func(int, *hotswap.PushResult, string) error
+	recheck         func(hotswap.State) error
+	pin             *hotswap.Pin
 }
 
 // Preparation compiles for an explicit target without CUDA device admission.
@@ -72,16 +72,16 @@ func TestSidecarPrepareSourceCPU(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, physical := range []bool{false, true} {
-			arch := nvrtcx.WithArch(12, 1)
-			kind := nvrtcx.WithOutput(nvrtcx.OutputPTX)
+			arch := nvrtc.WithArch(12, 1)
+			kind := nvrtc.WithOutput(nvrtc.OutputPTX)
 			suffix := ".ptx"
 			if physical {
-				arch = nvrtcx.WithPhysicalArch(12, 1)
-				kind = nvrtcx.WithOutput(nvrtcx.OutputCUBIN)
+				arch = nvrtc.WithPhysicalArch(12, 1)
+				kind = nvrtc.WithOutput(nvrtc.OutputCUBIN)
 				suffix = ".cubin"
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			module, err := nvrtcx.CompileContext(ctx, source.CUDA, nvrtcx.WithName(path), arch, kind, nvrtcx.WithLineInfo())
+			module, err := nvrtc.CompileContext(ctx, source.CUDA, nvrtc.WithName(path), arch, kind, nvrtc.WithLineInfo())
 			cancel()
 			if err != nil {
 				t.Fatal(err)
@@ -110,7 +110,7 @@ func TestSidecarPrepareSourceCPU(t *testing.T) {
 func (w *sidecarNativeWatch) Write(data []byte) (int, error) {
 	var report struct {
 		Kernel string
-		Result *cudahotswap.PushResult
+		Result *hotswap.PushResult
 		Error  string
 	}
 	// Retain raw bytes before validation so refusal evidence is not discarded.
@@ -174,7 +174,7 @@ func TestNativeSidecarCLIBarAndFused(t *testing.T) {
 	if os.Getenv("HOTSWAP_SIDECAR_NATIVE") != "1" {
 		t.Skip("HOTSWAP_SIDECAR_NATIVE=1 requires independent source/packet review and native dispatch")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	root := os.Getenv("HOTSWAP_SIDECAR_ARTIFACTS")
@@ -244,7 +244,7 @@ func nativeSidecarCase(ctx context.Context, cancel context.CancelFunc, fused boo
 	var stderr bytes.Buffer
 	var rows []sidecarNativeReadback
 	phase := "setup-unbound"
-	var initial cudahotswap.State
+	var initial hotswap.State
 	var cleanup func() error
 	// This terminal path also runs after refusals. Missing library evidence is
 	// retained as an explicit error, never turned into a successful receipt.
@@ -268,17 +268,17 @@ func nativeSidecarCase(ctx context.Context, cancel context.CancelFunc, fused boo
 			err = errors.Join(err, os.WriteFile(filepath.Join(dir, "terminal-error.txt"), []byte(err.Error()+"\n"), 0600))
 		}
 	}()
-	output.validate = func(index int, result *cudahotswap.PushResult, text string) error {
+	output.validate = func(index int, result *hotswap.PushResult, text string) error {
 		if len(rows) == 0 {
 			return errors.New("sidecar report has no actual readback")
 		}
 		return sidecarValidateNativeReport(index, result, text, codes[index], rows[len(rows)-1])
 	}
-	create := func(ctx context.Context, c config) (*cudahotswap.Service, func() error, error) {
+	create := func(ctx context.Context, c config) (*hotswap.Service, func() error, error) {
 		var app *sidecarApplication
-		var boundService *cudahotswap.Service
+		var boundService *hotswap.Service
 		var images *sidecarImageLoader
-		observe := func(state cudahotswap.State, out []float32) error {
+		observe := func(state hotswap.State, out []float32) error {
 			bits := make([]uint32, len(out))
 			for i, value := range out {
 				bits[i] = math.Float32bits(value)
@@ -297,7 +297,7 @@ func nativeSidecarCase(ctx context.Context, cancel context.CancelFunc, fused boo
 			}
 			return nil
 		}
-		service, close, e := newSidecarSessionLoader(ctx, c, observe, func(a *sidecarApplication) { app = a }, func(l cudahotswap.Loader) cudahotswap.Loader {
+		service, close, e := newSidecarSessionLoader(ctx, c, observe, func(a *sidecarApplication) { app = a }, func(l hotswap.Loader) hotswap.Loader {
 			images = newSidecarImageLoader(l, source.CUDA, metadata)
 			images.attribute = func(ctx context.Context, dir, name string, record sidecarImageRecord, body []byte, compiled sidecarImageSource) error {
 				return sidecarStaticAttribution(ctx, dir, name, record, body, compiled, metadata)
@@ -322,7 +322,7 @@ func nativeSidecarCase(ctx context.Context, cancel context.CancelFunc, fused boo
 			return service, close, e
 		}
 		phase = "candidate"
-		output.recheck = func(selected cudahotswap.State) (e error) {
+		output.recheck = func(selected hotswap.State) (e error) {
 			actual, e := service.Status("kernel")
 			if e != nil {
 				return e
@@ -431,14 +431,14 @@ func nativeSidecarTemplateComparison(ctx context.Context, source egraph.Source, 
 	}
 	values := [][]float32{inputs["a"], inputs["weight"], inputs["matrix"], make([]float32, len(ref.want))}
 	for _, v := range values {
-		b, e := cudamem.Alloc[byte](o.dev, 4*len(v))
+		b, e := cuda.Alloc[byte](o.dev, 4*len(v))
 		if b.Ptr() != 0 {
 			o.buffers = append(o.buffers, b)
 		}
 		if e != nil {
 			return e
 		}
-		view, e := cudamem.Reinterpret[float32](b)
+		view, e := cuda.Reinterpret[float32](b)
 		if e != nil {
 			return e
 		}
@@ -450,12 +450,12 @@ func nativeSidecarTemplateComparison(ctx context.Context, source egraph.Source, 
 		return err
 	}
 	o.lease = nil
-	loader, err := cudahotswap.NewNVRTCLoader(o.dev)
+	loader, err := hotswap.NewNVRTCLoader(o.dev)
 	if err != nil {
 		return err
 	}
 	images := newSidecarImageLoader(loader, source.CUDA, metadata)
-	o.service, err = cudahotswap.NewService(images)
+	o.service, err = hotswap.NewService(images)
 	if o.service != nil {
 		o.serviceClose = func() error {
 			if e := images.releasePins(context.Background()); e != nil {
@@ -467,7 +467,7 @@ func nativeSidecarTemplateComparison(ctx context.Context, source egraph.Source, 
 	if err != nil {
 		return err
 	}
-	state, registerErr := o.service.Register(ctx, "kernel", cudahotswap.Source{Code: code, Filename: filepath.Join(dir, "template-reference.cu"), Entry: "template_reference"}, "same-input legacy template")
+	state, registerErr := o.service.Register(ctx, "kernel", hotswap.Source{Code: code, Filename: filepath.Join(dir, "template-reference.cu"), Entry: "template_reference"}, "same-input legacy template")
 	if registerErr != nil {
 		err = registerErr
 		return err
@@ -477,20 +477,20 @@ func nativeSidecarTemplateComparison(ctx context.Context, source egraph.Source, 
 	}
 	output := o.buffers[3]
 	a.write = func(v []float32) error {
-		view, e := cudamem.Reinterpret[float32](output)
+		view, e := cuda.Reinterpret[float32](output)
 		if e != nil {
 			return e
 		}
 		return view.CopyFromHost(v)
 	}
 	a.read = func(v []float32) error {
-		view, e := cudamem.Reinterpret[float32](output)
+		view, e := cuda.Reinterpret[float32](output)
 		if e != nil {
 			return e
 		}
 		return view.CopyToHost(v)
 	}
-	launch := cudalaunch.Config{Grid: cudashape.Grid3D{X: uint32(len(ref.want)), Y: 1, Z: 1}, Block: driver.Dims(32, 1, 1), Stream: o.stream}
+	launch := cuda.Config{Grid: shape.Grid3D{X: uint32(len(ref.want)), Y: 1, Z: 1}, Block: driver.Dims(32, 1, 1), Stream: o.stream}
 	a.submit = func(ctx context.Context) (sidecarPending, error) {
 		p, e := o.service.Launch(ctx, "kernel", launch, o.buffers[0], o.buffers[1], o.buffers[2], o.buffers[3], int32(len(inputs["a"])), int32(len(ref.want)), float32(1e-5))
 		if p == nil {
@@ -498,7 +498,7 @@ func nativeSidecarTemplateComparison(ctx context.Context, source egraph.Source, 
 		}
 		return p, e
 	}
-	a.observe = func(state cudahotswap.State, out []float32) error {
+	a.observe = func(state hotswap.State, out []float32) error {
 		bits := make([]uint32, len(out))
 		for i, value := range out {
 			bits[i] = math.Float32bits(value)
@@ -545,12 +545,12 @@ func TestSidecarPrepareTemplateCPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, physical := range []bool{false, true} {
-		arch, kind, suffix := nvrtcx.WithArch(12, 1), nvrtcx.WithOutput(nvrtcx.OutputPTX), ".ptx"
+		arch, kind, suffix := nvrtc.WithArch(12, 1), nvrtc.WithOutput(nvrtc.OutputPTX), ".ptx"
 		if physical {
-			arch, kind, suffix = nvrtcx.WithPhysicalArch(12, 1), nvrtcx.WithOutput(nvrtcx.OutputCUBIN), ".cubin"
+			arch, kind, suffix = nvrtc.WithPhysicalArch(12, 1), nvrtc.WithOutput(nvrtc.OutputCUBIN), ".cubin"
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		module, err := nvrtcx.CompileContext(ctx, code, nvrtcx.WithName(path), arch, kind, nvrtcx.WithLineInfo())
+		module, err := nvrtc.CompileContext(ctx, code, nvrtc.WithName(path), arch, kind, nvrtc.WithLineInfo())
 		cancel()
 		if err != nil {
 			t.Fatal(err)

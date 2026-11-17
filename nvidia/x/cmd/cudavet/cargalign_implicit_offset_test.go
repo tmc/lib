@@ -7,19 +7,19 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/tmc/lib/nvidia/x/cudakernel"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
 func TestRawSchemaImplicitOffsets(t *testing.T) {
-	params := []cudakernel.Param{
+	params := []kernel.Param{
 		{Name: "n", Type: "u32", ByteWidth: 4, Alignment: 4},
 		{Name: "implicit", Type: "ptr", ByteWidth: 8, Alignment: 8, IsPointer: true},
 	}
-	written := cudakernel.Schema{Params: params, TotalParamBytes: 16}
+	written := kernel.Schema{Params: params, TotalParamBytes: 16}
 	if err := written.Validate(); err == nil || !strings.Contains(err.Error(), `"implicit" offset 0 overlaps prior end 4`) {
 		t.Fatalf("raw Schema.Validate() = %v, want overlapping implicit zero", err)
 	}
-	computed, err := cudakernel.NewSchema(params...)
+	computed, err := kernel.NewSchema(params...)
 	if err != nil {
 		t.Fatal(err)
 	}

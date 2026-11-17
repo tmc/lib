@@ -9,13 +9,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func captureProcessIdentity(pid int) isolation.Process {
+func captureProcessIdentity(pid int) cudaprof.Process {
 	host, _ := os.Hostname()
-	p := isolation.Process{Host: host, PID: pid}
+	p := cudaprof.Process{Host: host, PID: pid}
 	// /proc starttime is generation identity within this host boot. Boot ID
 	// prevents a reboot from making an old PID/start pair look current.
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
@@ -45,7 +44,7 @@ func attachCaptureIsolation(result *captureResult, path string) {
 	if path == "" && result.Isolation != nil {
 		return
 	}
-	out := isolation.Evaluate(nil, "", result.IsolationBinding)
+	out := cudaprof.Evaluate(nil, "", result.IsolationBinding)
 	result.Isolation = &out
 	if path == "" {
 		return
@@ -56,13 +55,13 @@ func attachCaptureIsolation(result *captureResult, path string) {
 		return
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, isolation.MaxBytes+1))
-	if err != nil || len(raw) > isolation.MaxBytes {
+	raw, err := io.ReadAll(io.LimitReader(f, cudaprof.MaxBytes+1))
+	if err != nil || len(raw) > cudaprof.MaxBytes {
 		out.Reasons = []string{"observer receipt unreadable or exceeds size limit"}
 		return
 	}
 	result.isolationRaw = raw
-	receipt, digest, err := isolation.Read(bytes.NewReader(raw))
+	receipt, digest, err := cudaprof.ReadIsolation(bytes.NewReader(raw))
 	if err != nil {
 		out.SHA256 = digest
 		out.Reasons = []string{err.Error()}
@@ -70,26 +69,26 @@ func attachCaptureIsolation(result *captureResult, path string) {
 	}
 	// A profiler stop is not proven final GPU completion; device identity and
 	// completion coverage remain unavailable until independently observed.
-	out = isolation.Evaluate(receipt, digest, result.IsolationBinding)
+	out = cudaprof.Evaluate(receipt, digest, result.IsolationBinding)
 	result.Isolation = &out
 }
 
 // captureIsolation validates retained bytes against separately retained capture
 // binding. It never trusts a claimed status disposition alone.
-func captureIsolation(cap *cudacapture.Capture) isolation.Result {
+func captureIsolation(cap *cudaprof.Capture) cudaprof.Result {
 	var status struct {
 		Status struct {
-			Binding        isolation.Binding `json:"isolation_binding"`
-			Isolation      *isolation.Result `json:"gpu_isolation"`
-			ManifestSHA256 string            `json:"isolation_binding_manifest_sha256"`
+			Binding        cudaprof.Binding `json:"isolation_binding"`
+			Isolation      *cudaprof.Result `json:"gpu_isolation"`
+			ManifestSHA256 string           `json:"isolation_binding_manifest_sha256"`
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(cap.Files["capture-status.json"], &status); err != nil {
-		return isolation.Evaluate(nil, "", isolation.Binding{})
+		return cudaprof.Evaluate(nil, "", cudaprof.Binding{})
 	}
-	if raw := cap.Files[isolation.ManifestAttachment]; len(raw) > 0 {
-		m, digest, err := isolation.ReadManifest(bytes.NewReader(raw))
-		result := isolation.Evaluate(nil, "", status.Status.Binding)
+	if raw := cap.Files[cudaprof.ManifestAttachment]; len(raw) > 0 {
+		m, digest, err := cudaprof.ReadManifest(bytes.NewReader(raw))
+		result := cudaprof.Evaluate(nil, "", status.Status.Binding)
 		if err != nil {
 			result.Reasons = []string{err.Error()}
 			return result
@@ -100,7 +99,7 @@ func captureIsolation(cap *cudacapture.Capture) isolation.Result {
 		}
 		result, err = evaluateIsolationManifest(cap, m)
 		if err != nil {
-			result = isolation.Evaluate(nil, "", status.Status.Binding)
+			result = cudaprof.Evaluate(nil, "", status.Status.Binding)
 			result.Reasons = []string{err.Error()}
 			return result
 		}
@@ -110,12 +109,12 @@ func captureIsolation(cap *cudacapture.Capture) isolation.Result {
 		}
 		return result
 	}
-	raw := cap.Files[isolation.Attachment]
+	raw := cap.Files[cudaprof.Attachment]
 	if len(raw) == 0 {
-		return isolation.Evaluate(nil, "", status.Status.Binding)
+		return cudaprof.Evaluate(nil, "", status.Status.Binding)
 	}
-	r, digest, err := isolation.Read(bytes.NewReader(raw))
-	out := isolation.Evaluate(r, digest, status.Status.Binding)
+	r, digest, err := cudaprof.ReadIsolation(bytes.NewReader(raw))
+	out := cudaprof.Evaluate(r, digest, status.Status.Binding)
 	if status.Status.Isolation != nil && status.Status.Isolation.SHA256 != "" && status.Status.Isolation.SHA256 != digest {
 		out.State = "unchecked"
 		out.Reasons = []string{"retained observer receipt hash mismatch"}
@@ -127,7 +126,7 @@ func captureIsolation(cap *cudacapture.Capture) isolation.Result {
 	return out
 }
 
-func printIsolation(w io.Writer, result isolation.Result) {
+func printIsolation(w io.Writer, result cudaprof.Result) {
 	state := result.State
 	if state == "clear" {
 		state = "sampled clear"

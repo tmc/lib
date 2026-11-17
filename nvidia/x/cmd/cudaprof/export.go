@@ -19,14 +19,14 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	languagestack "github.com/tmc/lib/nvidia/x/cudaprof/stack"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // cudaprof export writes a capture's device timeline as a Perfetto trace.
@@ -67,7 +67,7 @@ type exportOptions struct {
 	timeRangeEnd         int64
 	maxRecords           int64
 	journalBytes         int64
-	limits               cudacapture.Limits
+	limits               cudaprof.Limits
 	goTrace              goTraceOptions
 }
 
@@ -170,9 +170,9 @@ func runExport(ctx context.Context, args []string) error {
 	if opts.memory {
 		origin = memoryTraceOrigin(decoded, origin)
 	}
-	var summary *overview.Report
+	var summary *cudaprof.OverviewReport
 	if opts.summary {
-		report := detailOverview(overview.Analyze(decoded, opts.summaryDomain, opts.summaryMarker), opts.detail)
+		report := detailOverview(cudaprof.AnalyzeOverview(decoded, opts.summaryDomain, opts.summaryMarker), opts.detail)
 		summary = &report
 	}
 	trackBound := projectionTrackBound(records, summary, &decoded, len(telemetry), opts.submissionLinks, opts.graphLifecycle, opts.memory, false)
@@ -583,12 +583,12 @@ type traceRecord struct {
 	session       string
 	process       uint64
 	generation    uint64
-	external      map[uint32]cuptiactivity.ExternalMatch
-	stack         *languagestack.Record
-	sample        *languagestack.Sample
+	external      map[uint32]cuptix.ExternalMatch
+	stack         *cudaprof.StackRecord
+	sample        *cudaprof.StackSample
 	clocksUnified bool
 
-	rec   cuptiactivity.Record
+	rec   cuptix.ActivityRecord
 	kind  trackKind
 	group [2]uint32
 }
@@ -690,7 +690,7 @@ func (s *externalSummary) add(o externalSummary) {
 // why the lowest. A target pushing into two -- as PyTorch does -- has the
 // second left out, and externalKindCounts.note states that it was, so a
 // record we did not join is not read as a record nothing was pushed for.
-func externalCoverage(session, process string, devices []traceRecord, externals []cuptiactivity.Record) externalSummary {
+func externalCoverage(session, process string, devices []traceRecord, externals []cuptix.ActivityRecord) externalSummary {
 	var counts externalKindCounts
 	for _, e := range externals {
 		counts.observe(e.ExternalKind)
@@ -699,14 +699,14 @@ func externalCoverage(session, process string, devices []traceRecord, externals 
 	if kind == cupti.ExternalCorrelationKindInvalid {
 		return externalSummary{}
 	}
-	scoped := make([]cuptiactivity.ScopedRecord, 0, len(devices)+len(externals))
+	scoped := make([]cuptix.ScopedRecord, 0, len(devices)+len(externals))
 	for _, d := range devices {
-		scoped = append(scoped, cuptiactivity.ScopedRecord{Session: session, Run: session, Process: process, Record: d.rec})
+		scoped = append(scoped, cuptix.ScopedRecord{Session: session, Run: session, Process: process, Record: d.rec})
 	}
 	for _, e := range externals {
-		scoped = append(scoped, cuptiactivity.ScopedRecord{Session: session, Run: session, Process: process, Record: e})
+		scoped = append(scoped, cuptix.ScopedRecord{Session: session, Run: session, Process: process, Record: e})
 	}
-	rows, err := cuptiactivity.ExternalCoverage(scoped, kind)
+	rows, err := cuptix.ExternalCoverage(scoped, kind)
 	if err != nil {
 		// Coverage is a report about the trace, never a condition on writing
 		// it. The identity above is supplied by this function, so the only
@@ -813,7 +813,7 @@ func markerRange(start tracePayload, end uint64) traceRecord {
 	}
 	return traceRecord{
 		sequence: start.sequence,
-		rec: cuptiactivity.Record{
+		rec: cuptix.ActivityRecord{
 			Kind:      cupti.ActivityKindMarker,
 			Name:      name,
 			Start:     start.Start,
@@ -836,7 +836,7 @@ func decodeTraceJournal(name string, reader io.Reader, maxRecords int64, out *[]
 	first, finalized, decoded := true, false, 0
 	var noCUDA timeline.NoCUDA
 	var markers []tracePayload
-	var externals []cuptiactivity.Record
+	var externals []cuptix.ActivityRecord
 	var session string
 	var process, generation uint64
 	var clocksUnified bool
@@ -958,7 +958,7 @@ func decodeTraceJournal(name string, reader io.Reader, maxRecords int64, out *[]
 			if p.Correlation == 0 {
 				continue
 			}
-			externals = append(externals, cuptiactivity.Record{
+			externals = append(externals, cuptix.ActivityRecord{
 				Kind:          cupti.ActivityKindExternalCorrelation,
 				CorrelationID: p.Correlation,
 				ExternalKind:  cupti.ExternalCorrelationKind(p.ExternalKind),
@@ -973,8 +973,8 @@ func decodeTraceJournal(name string, reader io.Reader, maxRecords int64, out *[]
 	}
 }
 
-func activityRecord(p tracePayload) cuptiactivity.Record {
-	r := cuptiactivity.Record{
+func activityRecord(p tracePayload) cuptix.ActivityRecord {
+	r := cuptix.ActivityRecord{
 		Name:          p.Name,
 		Start:         p.Start,
 		End:           p.End,
@@ -1031,8 +1031,8 @@ func activityRecord(p tracePayload) cuptiactivity.Record {
 	return r
 }
 
-func apiRecord(p tracePayload) cuptiactivity.Record {
-	r := cuptiactivity.Record{
+func apiRecord(p tracePayload) cuptix.ActivityRecord {
+	r := cuptix.ActivityRecord{
 		Kind:          cupti.ActivityKindRuntime,
 		Name:          p.Domain,
 		Start:         p.Start,
@@ -1114,7 +1114,7 @@ func writeTraceOrigin(w io.Writer, records []traceRecord, origin, uuidBase uint6
 			}
 			continue
 		}
-		if err := cuptiactivity.WriteRecordWithCallstack(pw, uuidBase+uuids[i], origin, t.rec, stackID, annotations...); err != nil {
+		if err := cuptix.WriteRecordWithCallstack(pw, uuidBase+uuids[i], origin, t.rec, stackID, annotations...); err != nil {
 			return len(names), fmt.Errorf("write record %d: %w", i, err)
 		}
 	}

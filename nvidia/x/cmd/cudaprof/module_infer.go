@@ -3,10 +3,9 @@ package main
 import (
 	"bytes"
 	"debug/elf"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"strings"
-
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // moduleInference counts what inferModules did with the kernel samples that
@@ -32,7 +31,7 @@ type moduleInference struct {
 // A module the driver did not number is still a candidate, so it can make a
 // symbol ambiguous, but a sample is never labelled with it: it has no label
 // to carry.
-func inferModules(cap *cudacapture.Capture) moduleInference {
+func inferModules(cap *cudaprof.Capture) moduleInference {
 	var n moduleInference
 	if cap.Profile == nil || len(cap.Modules) < 2 {
 		return n

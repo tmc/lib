@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func recoveryLifecycle(t *testing.T) (*serveLifecycle, string, *ParsedConfig) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "retained")
-	ret, err := nvtelemetry.OpenRetention(dir, nvtelemetry.RetentionConfig{Owner: "synthetic-test", MaxFiles: 8, MaxBytes: 8 << 20, MaxStreamBytes: 1 << 20})
+	ret, err := telemetry.OpenRetention(dir, telemetry.RetentionConfig{Owner: "synthetic-test", MaxFiles: 8, MaxBytes: 8 << 20, MaxStreamBytes: 1 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestServeRecoveryHealthyGeneration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		manifest, _, _, err := nvtelemetry.ReadStreamStrict(bytes.NewReader(raw), 1<<20)
+		manifest, _, _, err := telemetry.ReadStreamStrict(bytes.NewReader(raw), 1<<20)
 		if err != nil {
 			continue
 		}
@@ -91,7 +91,7 @@ func TestServeRecoveryPublicReloadSealsEachGeneration(t *testing.T) {
 	agent.ctx, agent.cancel = context.WithCancel(t.Context())
 	var mu sync.Mutex
 	var current *serveLifecycleSampler
-	agent.SetSamplerFactory(func(c *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	agent.SetSamplerFactory(func(c *ParsedConfig) (telemetry.Sampler, func(), error) {
 		sampler, cleanup, err := l.sampler(c)
 		if err == nil {
 			mu.Lock()
@@ -157,18 +157,18 @@ func (f recoveryTransport) RoundTrip(r *http.Request) (*http.Response, error) { 
 // the delivery. Close then has only an idle worker to stop. Its timeouts
 // are hang guards, not the time the drain must fit in.
 func TestServeRecoveryExportFailureSurvivesDrainedQueue(t *testing.T) {
-	cfg := nvtelemetry.DurableDeliveryConfig{SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "synthetic-test", MaxSpoolBatches: 2, MaxSpoolBytes: 1 << 20, Delivery: nvtelemetry.DeliveryConfig{Endpoint: "http://synthetic.invalid/v1/metrics", Client: &http.Client{Transport: recoveryTransport(func(*http.Request) (*http.Response, error) {
+	cfg := telemetry.DurableDeliveryConfig{SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "synthetic-test", MaxSpoolBatches: 2, MaxSpoolBytes: 1 << 20, Delivery: telemetry.DeliveryConfig{Endpoint: "http://synthetic.invalid/v1/metrics", Client: &http.Client{Transport: recoveryTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	})}, MaxQueuedBatches: 2, MaxQueuedBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxBatchDataPoints: 100, MaxResponseBytes: 4096, MaxAttempts: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BatchTimeout: time.Minute, RequestTimeout: time.Minute, ShutdownTimeout: time.Minute}}
-	d, err := nvtelemetry.NewDurableDelivery(cfg)
+	d, err := telemetry.NewDurableDelivery(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close(context.Background())
 	l := &serveLifecycle{metrics: d}
-	base := nvtelemetry.NewFakeSampler()
-	base.Enqueue([]nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 123, Evidence: nvtelemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
-	base.Enqueue([]nvtelemetry.Reading{{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, Value: 1, Evidence: nvtelemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
+	base := telemetry.NewFakeSampler()
+	base.Enqueue([]telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, Value: 123, Evidence: telemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
+	base.Enqueue([]telemetry.Reading{{Name: telemetry.MetricTotalEnergyMJ, Unit: telemetry.UnitMillijoules, Value: 1, Evidence: telemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
 	s := &serveLifecycleSampler{base: base, handoffTimeout: time.Minute, durableMetrics: d, failure: l.fail}
 	if _, err := s.Sample(t.Context()); err != nil {
 		t.Fatal(err)
@@ -197,11 +197,11 @@ func TestServeRecoveryExportFailureSurvivesDrainedQueue(t *testing.T) {
 	// worker drained and closed successfully. No socket or listener is used.
 	closed := &serveLifecycle{}
 	s.failure = closed.fail
-	base.Enqueue([]nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 5, Evidence: nvtelemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
-	if _, err := s.Sample(t.Context()); !errors.Is(err, nvtelemetry.ErrDeliveryClosed) {
+	base.Enqueue([]telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, Value: 5, Evidence: telemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
+	if _, err := s.Sample(t.Context()); !errors.Is(err, telemetry.ErrDeliveryClosed) {
 		t.Fatalf("admission error=%v", err)
 	}
-	if !errors.Is(closed.result(), nvtelemetry.ErrDeliveryClosed) {
+	if !errors.Is(closed.result(), telemetry.ErrDeliveryClosed) {
 		t.Fatalf("retained admission error=%v", closed.result())
 	}
 
@@ -223,7 +223,7 @@ func TestServeRecoveryRetainedBoundAndFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := sampler.Sample(t.Context()); !errors.Is(err, nvtelemetry.ErrBudgetExceeded) {
+	if _, err := sampler.Sample(t.Context()); !errors.Is(err, telemetry.ErrBudgetExceeded) {
 		t.Fatalf("bound error=%v", err)
 	}
 	cleanup()
@@ -262,8 +262,8 @@ func TestServeRecoveryStoreFailureRetainsGeneration(t *testing.T) {
 func TestServeRecoveryCompletedRefusesFailures(t *testing.T) {
 	for _, m := range []ServeRecoveryManifest{
 		{SchemaVersion: ServeRecoverySchemaVersion, Owner: "synthetic", Completed: true, LifecycleFailures: 1},
-		{SchemaVersion: ServeRecoverySchemaVersion, Owner: "synthetic", Completed: true, MetricsFinal: &nvtelemetry.DurableDeliveryStats{DeliveryStats: nvtelemetry.DeliveryStats{DroppedBatches: 1}}},
-		{SchemaVersion: ServeRecoverySchemaVersion, Owner: "synthetic", Completed: true, LogsFinal: &nvtelemetry.DurableDeliveryStats{PendingSpool: 1}},
+		{SchemaVersion: ServeRecoverySchemaVersion, Owner: "synthetic", Completed: true, MetricsFinal: &telemetry.DurableDeliveryStats{DeliveryStats: telemetry.DeliveryStats{DroppedBatches: 1}}},
+		{SchemaVersion: ServeRecoverySchemaVersion, Owner: "synthetic", Completed: true, LogsFinal: &telemetry.DurableDeliveryStats{PendingSpool: 1}},
 	} {
 		if err := WriteServeRecoveryManifest(io.Discard, m); err == nil {
 			t.Fatal("invalid complete receipt admitted")

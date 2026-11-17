@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 )
 
 func isClientCommand(args []string) bool {
@@ -91,7 +91,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 			endpoint = "push_stage"
 			q.StageCode = string(b)
 		} else {
-			q.Source = cudahotswap.Source{Code: string(b), Filename: path, Entry: *entry}
+			q.Source = hotswap.Source{Code: string(b), Filename: path, Entry: *entry}
 		}
 		res, err := client.Call(ctx, endpoint, q)
 		if err != nil {

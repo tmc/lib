@@ -17,12 +17,11 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/nsightcompute"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
@@ -35,17 +34,17 @@ func ncuWriteFixture(t *testing.T, name string, b []byte) string {
 	}
 	return p
 }
-func ncuEnvelopeFixture(t *testing.T) nsightcompute.Envelope {
+func ncuEnvelopeFixture(t *testing.T) telemetry.Envelope {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "nsightcompute", "testdata", "transpose-details.csv"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "obs", "telemetry", "testdata", "transpose-details.csv"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return nsightcompute.Envelope{SchemaVersion: 1, ToolVersion: nsightcompute.ToolVersion, Format: nsightcompute.Format, SourcePath: "NVIDIA bundled sharedBankConflicts/transposeNoBankConflicts.ncu-rep", ReportDigest: "544b42110730bd2adf2325eeea44a69be6455767443fe1d7a1572bbd7183bb29", CSVDigest: ncuDigest(b), CSV: string(b)}
+	return telemetry.Envelope{SchemaVersion: 1, ToolVersion: telemetry.ToolVersion, Format: telemetry.NCUFormat, SourcePath: "NVIDIA bundled sharedBankConflicts/transposeNoBankConflicts.ncu-rep", ReportDigest: "544b42110730bd2adf2325eeea44a69be6455767443fe1d7a1572bbd7183bb29", CSVDigest: ncuDigest(b), CSV: string(b)}
 }
 func ncuDigest(b []byte) string { return fmtHex(sha256.Sum256(b)) }
 func fmtHex(h [32]byte) string  { return hex.EncodeToString(h[:]) }
-func ncuEnvelopeFile(t *testing.T, e nsightcompute.Envelope) string {
+func ncuEnvelopeFile(t *testing.T, e telemetry.Envelope) string {
 	t.Helper()
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -81,11 +80,11 @@ func TestImportNCUCommandKnownOffline(t *testing.T) {
 	}
 }
 
-func ncuJoinCommandFixture(t *testing.T) (nsightcompute.Envelope, string, string) {
+func ncuJoinCommandFixture(t *testing.T) (telemetry.Envelope, string, string) {
 	t.Helper()
 	read := func(name string) []byte {
 		t.Helper()
-		b, err := os.ReadFile(filepath.Join("..", "..", "cudacapture", "testdata", name))
+		b, err := os.ReadFile(filepath.Join("..", "..", "obs", "internal", "obsprofcore", "testdata", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,24 +94,24 @@ func ncuJoinCommandFixture(t *testing.T) (nsightcompute.Envelope, string, string
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema, err := cudakernel.NewSchema()
+	schema, err := kernel.NewSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := cudakernel.NewArtifact(cudakernel.KindCUBIN, raw, "fill", schema, "sm_90")
+	a, err := kernel.NewArtifact(kernel.KindCUBIN, raw, "fill", schema, "sm_90")
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := cudacache.WorkloadIdentity{ProgramID: "synthetic offline CLI launch", ShapeDims: []int{64}, NumericalMode: "fp32"}
-	key := cudacache.CompilerCacheKey(a.Digest(), cudacache.CompilerIdentity{TargetArch: a.Target(), OutputKind: nvrtcx.OutputCUBIN})
+	w := nvrtc.WorkloadIdentity{ProgramID: "synthetic offline CLI launch", ShapeDims: []int{64}, NumericalMode: "fp32"}
+	key := nvrtc.CompilerCacheKey(a.Digest(), nvrtc.CacheCompilerIdentity{TargetArch: a.Target(), OutputKind: nvrtc.OutputCUBIN})
 	id, err := cudaprof.BindEvidence(a, w, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := cudacapture.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"}
-	c := &cudacapture.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}}}, Code: code, Modules: []cudacapture.Module{{ID: "module", Generation: 1, Code: code}}, Files: map[string][]byte{"kernels.cu": read("kernels.cu"), "kernels.ptx": read("kernels.ptx"), "kernels.cubin": raw, "kernels.sass": read("kernels.sass")}}
+	code := cudaprof.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"}
+	c := &cudaprof.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}}}, Code: code, Modules: []cudaprof.Module{{ID: "module", Generation: 1, Code: code}}, Files: map[string][]byte{"kernels.cu": read("kernels.cu"), "kernels.ptx": read("kernels.ptx"), "kernels.cubin": raw, "kernels.sass": read("kernels.sass")}}
 	var packet bytes.Buffer
-	if err := cudacapture.WriteLimits(&packet, c, cudacapture.Limits{}); err != nil {
+	if err := cudaprof.WriteLimits(&packet, c, cudaprof.Limits{}); err != nil {
 		t.Fatal(err)
 	}
 	artifact, err := json.Marshal(a)
@@ -145,7 +144,7 @@ func ncuJoinCommandFixture(t *testing.T) (nsightcompute.Envelope, string, string
 	}
 	e.CSV = csvOut.String()
 	e.CSVDigest = ncuDigest(csvOut.Bytes())
-	e.Bindings = []nsightcompute.Binding{{Launch: nsightcompute.LaunchKey{ID: "0", Process: "1", Context: "1", Stream: "7"}, Identity: id}}
+	e.Bindings = []telemetry.Binding{{Launch: telemetry.LaunchKey{ID: "0", Process: "1", Context: "1", Stream: "7"}, Identity: id}}
 	return e, ncuWriteFixture(t, "capture.pprof", packet.Bytes()), ncuWriteFixture(t, "receipt.json", b)
 }
 func TestImportNCUCommandExactJoin(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 )
 
 type proxy interface {
@@ -43,13 +43,13 @@ type stagePushInput struct {
 	StageCode string `json:"stage_code"`
 }
 type stageFixtureInput struct {
-	Name    string                      `json:"name"`
-	Label   string                      `json:"label"`
-	Stream  string                      `json:"stream"`
-	Args    []httpapi.Argument          `json:"args"`
-	Buffers []httpapi.Buffer            `json:"buffers"`
-	Outputs []cudahotswap.FixtureOutput `json:"outputs"`
-	Policy  *cudahotswap.ReplayPolicy   `json:"policy,omitempty"`
+	Name    string                  `json:"name"`
+	Label   string                  `json:"label"`
+	Stream  string                  `json:"stream"`
+	Args    []httpapi.Argument      `json:"args"`
+	Buffers []httpapi.Buffer        `json:"buffers"`
+	Outputs []hotswap.FixtureOutput `json:"outputs"`
+	Policy  *hotswap.ReplayPolicy   `json:"policy,omitempty"`
 }
 type selectInput struct {
 	Name    string `json:"name"`
@@ -57,27 +57,27 @@ type selectInput struct {
 	Version uint64 `json:"version"`
 }
 type checkInput struct {
-	Name          string                    `json:"name"`
-	Label         string                    `json:"label"`
-	Checker       string                    `json:"checker,omitempty"`
-	Fixture       string                    `json:"fixture,omitempty"`
-	Policy        *cudahotswap.ReplayPolicy `json:"policy,omitempty"`
-	KeepOnFailure bool                      `json:"keep_on_failure,omitempty"`
+	Name          string                `json:"name"`
+	Label         string                `json:"label"`
+	Checker       string                `json:"checker,omitempty"`
+	Fixture       string                `json:"fixture,omitempty"`
+	Policy        *hotswap.ReplayPolicy `json:"policy,omitempty"`
+	KeepOnFailure bool                  `json:"keep_on_failure,omitempty"`
 }
 type launchInput struct {
-	Name     string                      `json:"name"`
-	Label    string                      `json:"label"`
-	Geometry *cudahotswap.LaunchGeometry `json:"geometry"`
+	Name     string                  `json:"name"`
+	Label    string                  `json:"label"`
+	Geometry *hotswap.LaunchGeometry `json:"geometry"`
 }
 type fixtureInput struct {
-	Name     string                      `json:"name"`
-	Label    string                      `json:"label"`
-	Stream   string                      `json:"stream"`
-	Geometry *cudahotswap.LaunchGeometry `json:"geometry"`
-	Args     []httpapi.Argument          `json:"args"`
-	Buffers  []httpapi.Buffer            `json:"buffers"`
-	Outputs  []cudahotswap.FixtureOutput `json:"outputs"`
-	Policy   *cudahotswap.ReplayPolicy   `json:"policy,omitempty"`
+	Name     string                  `json:"name"`
+	Label    string                  `json:"label"`
+	Stream   string                  `json:"stream"`
+	Geometry *hotswap.LaunchGeometry `json:"geometry"`
+	Args     []httpapi.Argument      `json:"args"`
+	Buffers  []httpapi.Buffer        `json:"buffers"`
+	Outputs  []hotswap.FixtureOutput `json:"outputs"`
+	Policy   *hotswap.ReplayPolicy   `json:"policy,omitempty"`
 }
 type handleInput struct {
 	Handle string `json:"handle"`
@@ -104,14 +104,14 @@ func result(value any, failed bool, err error) (*mcp.CallToolResult, any, error)
 
 func call(ctx context.Context, p proxy, method string, q httpapi.Request) (*mcp.CallToolResult, any, error) {
 	r, err := p.Call(ctx, method, q)
-	failed := r.Failure != nil || r.Push != nil && r.Push.Report.Outcome != cudahotswap.OutcomeOK
+	failed := r.Failure != nil || r.Push != nil && r.Push.Report.Outcome != hotswap.OutcomeOK
 	return result(r, failed, err)
 }
 
 func newServer(p proxy) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cudahotswap", Version: "1"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "push_kernel", Description: "Push CUDA source and return the classified check report."}, func(ctx context.Context, _ *mcp.CallToolRequest, q pushInput) (*mcp.CallToolResult, any, error) {
-		return call(ctx, p, "push", httpapi.Request{Name: q.Name, Label: q.Label, Source: cudahotswap.Source{Code: q.Source.Code, Entry: q.Source.Entry, Filename: q.Source.Filename, Flags: q.Source.Flags}})
+		return call(ctx, p, "push", httpapi.Request{Name: q.Name, Label: q.Label, Source: hotswap.Source{Code: q.Source.Code, Entry: q.Source.Entry, Filename: q.Source.Filename, Flags: q.Source.Flags}})
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "revert_kernel", Description: "Restore the original retained kernel."}, func(ctx context.Context, _ *mcp.CallToolRequest, q nameInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, p, "revert", httpapi.Request{Name: q.Name, Label: q.Label})
@@ -175,7 +175,7 @@ func newServer(p proxy) *mcp.Server {
 			if e.Report == nil {
 				return result(frame, true, errors.New("event has no report"))
 			}
-			return result(frame, e.Report.Outcome != cudahotswap.OutcomeOK, nil)
+			return result(frame, e.Report.Outcome != hotswap.OutcomeOK, nil)
 		}
 	})
 	return s

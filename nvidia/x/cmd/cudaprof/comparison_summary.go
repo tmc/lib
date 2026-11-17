@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 )
 
 type comparisonShapeReceipt struct {
@@ -25,7 +25,7 @@ type comparisonShapeReceipt struct {
 		Stationarity iteration.Gate `json:"stationarity"`
 		Markers      int            `json:"inferred_iteration_markers"`
 	} `json:"arms"`
-	Shape shape.Report `json:"shape_qualification"`
+	Shape cudaprof.ShapeReport `json:"shape_qualification"`
 }
 
 type comparisonReference struct {
@@ -40,28 +40,28 @@ type comparisonReference struct {
 }
 
 type comparisonOperation struct {
-	Identity   shape.Identity           `json:"identity"`
-	Base       shape.Distribution       `json:"base_launch_distribution_ns"`
-	Target     shape.Distribution       `json:"target_launch_distribution_ns"`
-	SumDelta   int64                    `json:"summed_kernel_delta_ns"`
-	References [2][]comparisonReference `json:"references"`
+	Identity   cudaprof.ShapeIdentity     `json:"identity"`
+	Base       cudaprof.ShapeDistribution `json:"base_launch_distribution_ns"`
+	Target     cudaprof.ShapeDistribution `json:"target_launch_distribution_ns"`
+	SumDelta   int64                      `json:"summed_kernel_delta_ns"`
+	References [2][]comparisonReference   `json:"references"`
 }
 
 type comparisonSummary struct {
-	ShapeReceipt   comparisonShapeReceipt `json:"shape_receipt"`
-	Version        int                    `json:"version"`
-	ShapeQualified bool                   `json:"shape_qualified"`
-	ShapeFailures  []string               `json:"shape_failures,omitempty"`
-	Arms           [2]alignmentArm        `json:"arms"`
-	Alignment      alignmentReceipt       `json:"alignment"`
-	Operations     []comparisonOperation  `json:"equivalent_operations"`
-	Unmatched      [2][]shape.Launch      `json:"unmatched"`
-	Campaign       *campaignReport        `json:"independent_campaign,omitempty"`
-	Limits         string                 `json:"limits"`
+	ShapeReceipt   comparisonShapeReceipt    `json:"shape_receipt"`
+	Version        int                       `json:"version"`
+	ShapeQualified bool                      `json:"shape_qualified"`
+	ShapeFailures  []string                  `json:"shape_failures,omitempty"`
+	Arms           [2]alignmentArm           `json:"arms"`
+	Alignment      alignmentReceipt          `json:"alignment"`
+	Operations     []comparisonOperation     `json:"equivalent_operations"`
+	Unmatched      [2][]cudaprof.ShapeLaunch `json:"unmatched"`
+	Campaign       *campaignReport           `json:"independent_campaign,omitempty"`
+	Limits         string                    `json:"limits"`
 }
 
 func makeComparisonSummary(s comparisonShapeReceipt, a alignmentReceipt, c *campaignReport) (comparisonSummary, error) {
-	r := comparisonSummary{Version: 1, ShapeReceipt: s, ShapeQualified: s.Shape.Pass, ShapeFailures: s.Shape.Failures, Arms: a.Arms, Alignment: a, Operations: []comparisonOperation{}, Unmatched: [2][]shape.Launch{s.Shape.BaseUnmatched, s.Shape.TargetUnmatched}, Campaign: c,
+	r := comparisonSummary{Version: 1, ShapeReceipt: s, ShapeQualified: s.Shape.Pass, ShapeFailures: s.Shape.Failures, Arms: a.Arms, Alignment: a, Operations: []comparisonOperation{}, Unmatched: [2][]cudaprof.ShapeLaunch{s.Shape.BaseUnmatched, s.Shape.TargetUnmatched}, Campaign: c,
 		Limits: "Launch distributions describe the full decoded captures in the shape receipt, not the alignment-selected window; their counts are not independent timing samples. Summed kernel time is not an elapsed window or delivery ratio. Fixed offsets align independent runs without clock synchronization or time stretching. Decode activity indexes are capture-local, not Perfetto slice IDs. Locate exported slices by capture journal, raw symbol and aligned timestamp. Independent block statistics come only from the supplied campaign receipt; no new sample model is constructed. Correspondence of a separately supplied campaign to these captures is unverified and its interval is not assigned to an operation."}
 	if s.Version != 1 || a.Version != 1 || a.TimeScale != 1 {
 		return r, errors.New("comparison-summary: unsupported receipt version or time stretching")
@@ -94,7 +94,7 @@ func makeComparisonSummary(s comparisonShapeReceipt, a alignmentReceipt, c *camp
 			}
 			identity, _ := json.Marshal(g.Identity)
 			op := comparisonOperation{Identity: g.Identity, Base: g.BaseDurations, Target: g.TargetDurations, SumDelta: g.TargetDurations.Sum - g.BaseDurations.Sum}
-			for arm, launches := range [][]shape.Launch{g.Base, g.Target} {
+			for arm, launches := range [][]cudaprof.ShapeLaunch{g.Base, g.Target} {
 				if len(launches) == 0 {
 					return r, errors.New("comparison-summary: empty matched operation")
 				}

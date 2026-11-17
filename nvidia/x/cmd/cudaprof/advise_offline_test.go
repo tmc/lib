@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestAdviseDoesNotLoadCUDA pins advise as an offline analysis. The capture
@@ -50,7 +50,7 @@ func TestAdviseDoesNotLoadCUDA(t *testing.T) {
 	if driver.Loaded() {
 		t.Fatal("CUDA driver was loaded before advise ran")
 	}
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: &profile.Profile{
 			SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}},
 			Sample: []*profile.Sample{{
@@ -65,7 +65,7 @@ func TestAdviseDoesNotLoadCUDA(t *testing.T) {
 		},
 		// The code roles name no device: the PTX has no .target, and there is
 		// no provenance or metadata.
-		Code: cudacapture.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"},
+		Code: cudaprof.CodeFiles{Source: "kernels.cu", PTX: "kernels.ptx", CUBIN: "kernels.cubin", SASS: "kernels.sass"},
 		Files: map[string][]byte{
 			"kernels.cu":    []byte("__global__ void starved_kernel() {}\n"),
 			"kernels.ptx":   []byte("// PTX\n"),
@@ -78,7 +78,7 @@ func TestAdviseDoesNotLoadCUDA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {

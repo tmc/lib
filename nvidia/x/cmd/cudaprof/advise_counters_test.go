@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 func adviseCountersFixture(t *testing.T) ([]advise.CounterAction, []byte) {
@@ -30,11 +30,11 @@ func adviseCountersFixture(t *testing.T) ([]advise.CounterAction, []byte) {
 			CaseConfigSHA256: digest, ImageSHA256: digest, DeviceUUID: "CPU_SYNTHETIC",
 			RawReport: ref, TypedCensus: ref, Admission: ref,
 		},
-		Descriptors: []cudacapture.MetricDescriptor{{
+		Descriptors: []cudaprof.MetricDescriptor{{
 			ID: "duration", Name: "gpu__time_duration.sum", NumericType: "uint64",
 			Unit: "ns", Scope: "ACTION", Denominator: "action", Aggregation: "sum",
 		}},
-		Observations: []cudacapture.Observation{{
+		Observations: []cudaprof.Observation{{
 			DescriptorID: "duration", EntityID: "action", RunID: "acquisition",
 			Availability: "MEASURED", Value: json.RawMessage(`18446744073709551615`),
 		}},

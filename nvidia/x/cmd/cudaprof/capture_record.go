@@ -22,10 +22,9 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // runCaptureCommand is the command-level adapter for the launcher foundation.
@@ -158,7 +157,7 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 		}
 	}
 	if opts.RequireIsolation {
-		if err := isolation.Require(*result.Isolation, true); err != nil {
+		if err := obs_cudaprof.Require(*result.Isolation, true); err != nil {
 			return published, &exitCodeError{Code: 2, Err: err}
 		}
 	}
@@ -169,7 +168,7 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 		return published, err
 	}
 	if opts.Iterations != nil {
-		cap, err := readCapturePathLimits(opts.Output, cudacapture.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes})
+		cap, err := readCapturePathLimits(opts.Output, obs_cudaprof.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes})
 		if err != nil {
 			return published, fmt.Errorf("iteration gate: read capture: %w", err)
 		}
@@ -234,7 +233,7 @@ func checkCaptureCompletion(stderr io.Writer, result captureResult, opts capture
 // captureIterationGate runs the iterations gate on a written capture and
 // writes a one-line summary of it to w. The capture fails with status 2
 // when the gate does.
-func captureIterationGate(w io.Writer, cap *cudacapture.Capture, opts iterationsOptions) error {
+func captureIterationGate(w io.Writer, cap *obs_cudaprof.Capture, opts iterationsOptions) error {
 	res, err := measureIterations(cap, regexp.MustCompile(opts.marker), nil, opts, nil)
 	if err != nil {
 		return &exitCodeError{Code: 2, Err: fmt.Errorf("iteration gate: %w", err)}
@@ -511,7 +510,7 @@ func budgetRemedy(omitted []captureOmittedFile) string {
 	file, total := false, false
 	var largest int64
 	for _, f := range omitted {
-		if !cudacapture.IsJournalName(f.Name) {
+		if !obs_cudaprof.IsJournalName(f.Name) {
 			continue
 		}
 		switch {
@@ -541,12 +540,12 @@ func detailedRecordsDisposition(result captureResult) string {
 	const projected = "per-record activity and API arrays are not embedded in this status; activity samples are projected into gpu.pprof"
 	journals := 0
 	for _, f := range result.OmittedFiles {
-		if cudacapture.IsJournalName(f.Name) {
+		if obs_cudaprof.IsJournalName(f.Name) {
 			journals++
 		}
 	}
 	if journals == 0 {
-		return projected + " and the raw records remain in the attached capture journals, embedded gzip-compressed under a " + cudacapture.JournalGzipSuffix + " member name"
+		return projected + " and the raw records remain in the attached capture journals, embedded gzip-compressed under a " + obs_cudaprof.JournalGzipSuffix + " member name"
 	}
 	// The remedy deliberately does not go here. This string is embedded in
 	// capture-status.json, which is generated, always written, and governed by
@@ -601,12 +600,12 @@ func compressJournal(a captureAttachment, limit int64) (captureAttachment, error
 		return a, err
 	}
 	defer f.Close()
-	data, err := cudacapture.CompressJournal(f, limit)
+	data, err := obs_cudaprof.CompressJournal(f, limit)
 	if err != nil {
 		return a, err
 	}
 	return captureAttachment{
-		name:    a.name + cudacapture.JournalGzipSuffix,
+		name:    a.name + obs_cudaprof.JournalGzipSuffix,
 		path:    a.path,
 		size:    int64(len(data)),
 		data:    data,
@@ -843,20 +842,20 @@ func labelExternalCorrelation(p *profile.Profile, session string, targetPID uint
 	if kind == cupti.ExternalCorrelationKindInvalid {
 		return p, nil
 	}
-	scoped := func(a captureActivity, r cuptiactivity.Record) cuptiactivity.ScopedRecord {
+	scoped := func(a captureActivity, r cuptix.ActivityRecord) cuptix.ScopedRecord {
 		pid := a.Process
 		if pid == 0 {
 			pid = targetPID
 		}
 		r.CorrelationID = a.Correlation
 		r.DeviceID = a.Device
-		return cuptiactivity.ScopedRecord{Session: session, Run: session, Process: strconv.FormatUint(pid, 10), Record: r}
+		return cuptix.ScopedRecord{Session: session, Run: session, Process: strconv.FormatUint(pid, 10), Record: r}
 	}
-	records := make([]cuptiactivity.ScopedRecord, 0, len(sampleRecords))
+	records := make([]cuptix.ScopedRecord, 0, len(sampleRecords))
 	indices := make([]int, len(sampleRecords))
 	for i, index := range sampleRecords {
 		a := activities[index]
-		var r cuptiactivity.Record
+		var r cuptix.ActivityRecord
 		switch a.Subtype {
 		case "kernel":
 			r.Kind = cupti.ActivityKindConcurrentKernel
@@ -880,13 +879,13 @@ func labelExternalCorrelation(p *profile.Profile, session string, targetPID uint
 		if a.Subtype != "external_correlation" {
 			continue
 		}
-		records = append(records, scoped(a, cuptiactivity.Record{
+		records = append(records, scoped(a, cuptix.ActivityRecord{
 			Kind:         cupti.ActivityKindExternalCorrelation,
 			ExternalKind: cupti.ExternalCorrelationKind(a.ExternalKind),
 			ExternalID:   a.ExternalID,
 		}))
 	}
-	out, err := cudaprof.LabelExternal(p, records, indices, kind)
+	out, err := obs_cudaprof.LabelExternal(p, records, indices, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -907,7 +906,7 @@ func labelExternalCorrelation(p *profile.Profile, session string, targetPID uint
 // omitted with its exact size and digest instead.
 // writeCaptureLimits encodes a capture for writeCapture. Tests replace it to
 // fail a write after its temporary file exists.
-var writeCaptureLimits = cudacapture.WriteLimits
+var writeCaptureLimits = obs_cudaprof.WriteLimits
 
 func writeCapture(path string, result captureResult, budget captureArtifactBudget) ([]captureOmittedFile, error) {
 	// pprof sample values are signed int64. Keep the native uint64 in the
@@ -935,13 +934,13 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	var stackSidecar stackSidecarRead
 	if result.ScratchDir != "" {
 		for _, a := range scratchAttachments(result.ScratchDir) {
-			if cudacapture.IsJournalName(a.name) {
+			if obs_cudaprof.IsJournalName(a.name) {
 				// A journal is embedded compressed, so the budget is applied
 				// to the compressed member rather than to the raw file.
 				encoded, err := compressJournal(a, budget.FileBytes)
 				if err != nil {
 					reason := fmt.Sprintf("compress capture journal: %v", err)
-					if errors.Is(err, cudacapture.ErrJournalTooLarge) {
+					if errors.Is(err, obs_cudaprof.ErrJournalTooLarge) {
 						reason = fmt.Sprintf("compressed journal exceeds capture file budget of %d bytes", budget.FileBytes)
 					}
 					omitted = append(omitted, omitAttachment(a, reason))
@@ -957,10 +956,10 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 			kept = append(kept, a)
 		}
 		var sidecarErr error
-		stackPath := filepath.Join(result.ScratchDir, cudacapture.ExternalStacksName)
+		stackPath := filepath.Join(result.ScratchDir, obs_cudaprof.ExternalStacksName)
 		stackSidecar, sidecarErr = readExternalStackSidecar(stackPath, uint64(result.TargetPID), result.Session)
 		if stackSidecar.exists {
-			attachment := captureAttachment{name: cudacapture.ExternalStacksName, path: stackPath, size: int64(len(stackSidecar.data)), data: stackSidecar.data, rawName: cudacapture.ExternalStacksName, rawSize: stackSidecar.rawSize}
+			attachment := captureAttachment{name: obs_cudaprof.ExternalStacksName, path: stackPath, size: int64(len(stackSidecar.data)), data: stackSidecar.data, rawName: obs_cudaprof.ExternalStacksName, rawSize: stackSidecar.rawSize}
 			switch {
 			case sidecarErr != nil:
 				omitted = append(omitted, omitAttachment(attachment, "external stack sidecar damaged: "+sidecarErr.Error()))
@@ -972,7 +971,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		}
 	}
 	// IKET sidecars are raw attachments too, so the budget governs them.
-	taken := map[string]bool{"capture-status.json": true, "capture-provenance.json": true, isolation.Attachment: true}
+	taken := map[string]bool{"capture-status.json": true, "capture-provenance.json": true, obs_cudaprof.Attachment: true}
 	for _, a := range kept {
 		taken[a.name] = true
 	}
@@ -987,7 +986,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	// So is the isolation receipt. A reader evaluates isolation from the
 	// embedded receipt, so an omitted one reads back as unchecked.
 	if raw := result.isolationRaw; len(raw) != 0 {
-		a := captureAttachment{name: isolation.Attachment, size: int64(len(raw)), data: raw, rawName: isolation.Attachment, rawSize: int64(len(raw))}
+		a := captureAttachment{name: obs_cudaprof.Attachment, size: int64(len(raw)), data: raw, rawName: obs_cudaprof.Attachment, rawSize: int64(len(raw))}
 		if a.size > budget.FileBytes {
 			omitted = append(omitted, omitAttachment(a, fmt.Sprintf("isolation receipt exceeds capture file budget of %d bytes", budget.FileBytes)))
 		} else {
@@ -1025,7 +1024,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		// images and other attachments go first.
 		largest := -1
 		for i, a := range kept {
-			if !cudacapture.IsJournalName(a.name) && (largest < 0 || a.size > kept[largest].size) {
+			if !obs_cudaprof.IsJournalName(a.name) && (largest < 0 || a.size > kept[largest].size) {
 				largest = i
 			}
 		}
@@ -1054,13 +1053,13 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	// whatever their size, as the selection above already assumes, so the
 	// writer's limits are raised to admit them; otherwise a budget smaller
 	// than the status refuses the capture that selection decided to write.
-	limits := cudacapture.Limits{
+	limits := obs_cudaprof.Limits{
 		FileBytes:  max(budget.FileBytes, int64(len(metadata)), int64(len(provData))),
 		TotalBytes: max(budget.TotalBytes, int64(len(metadata))+int64(len(provData))),
 	}
-	p, sampleRecords := cudacapture.BuildActivityProfileIndex(result.Session, uint64(result.TargetPID), result.Activities, result.APIRecords)
+	p, sampleRecords := obs_cudaprof.BuildActivityProfileIndex(result.Session, uint64(result.TargetPID), result.Activities, result.APIRecords)
 	var err error
-	c := &cudacapture.Capture{
+	c := &obs_cudaprof.Capture{
 		Profile:    p,
 		SystemInfo: result.SystemInfo,
 		Files:      map[string][]byte{"capture-status.json": metadata},
@@ -1071,7 +1070,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 			"sass":   "SASS was not available in this capture",
 		},
 	}
-	stackData := attachments[cudacapture.ExternalStacksName]
+	stackData := attachments[obs_cudaprof.ExternalStacksName]
 	if len(stackData) != 0 {
 		c.Profile, err = labelExternalCorrelation(c.Profile, result.Session, uint64(result.TargetPID), result.Activities, sampleRecords, externalStackKinds(stackData))
 		if err != nil {
@@ -1100,7 +1099,7 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		if stackSidecar.exists {
 			why := "sidecar omitted by capture file budget or unreadable"
 			for _, item := range omitted {
-				if item.Name == cudacapture.ExternalStacksName {
+				if item.Name == obs_cudaprof.ExternalStacksName {
 					why = item.Reason
 					break
 				}
@@ -1157,11 +1156,11 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 		if err != nil {
 			return nil, err
 		}
-		c.Modules = append(c.Modules, cudacapture.Module{
+		c.Modules = append(c.Modules, obs_cudaprof.Module{
 			ID:          strings.TrimSuffix(a.name, ".cubin"),
 			DriverID:    m.ID,
 			ImageSHA256: m.SHA256,
-			Code:        cudacapture.CodeFiles{CUBIN: a.name},
+			Code:        obs_cudaprof.CodeFiles{CUBIN: a.name},
 		})
 	}
 	attachUnits(c, result.Activities, attachments)

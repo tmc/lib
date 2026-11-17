@@ -3,8 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	languagestack "github.com/tmc/lib/nvidia/x/cudaprof/stack"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type languageStackMatch struct {
@@ -12,7 +11,7 @@ type languageStackMatch struct {
 	Sequence uint64                `json:"raw_record_sequence"`
 	Kind     string                `json:"activity_kind"`
 	Status   string                `json:"status"`
-	Stack    *languagestack.Record `json:"stack,omitempty"`
+	Stack    *cudaprof.StackRecord `json:"stack,omitempty"`
 }
 
 type languageStackView struct {
@@ -23,7 +22,7 @@ type languageStackView struct {
 	Limits   string                 `json:"limits"`
 }
 
-func nativeLanguageStackView(ctx context.Context, cap *cudacapture.Capture, name string, goTrace goTraceOptions) (any, error) {
+func nativeLanguageStackView(ctx context.Context, cap *cudaprof.Capture, name string, goTrace goTraceOptions) (any, error) {
 	journals, err := requireJournals(cap)
 	if err != nil {
 		return nil, err

@@ -18,32 +18,32 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+
+	obs_telemetry "github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
-func commandHealthCapacityLimits() (nvtelemetry.HealthLimits, cudadiag.HealthCapacityLimits) {
-	return nvtelemetry.HealthLimits{MaxBytes: 32 << 10, MaxDevices: 4, MaxSources: 8, MaxObservations: 32, MaxEdges: 8},
-		cudadiag.HealthCapacityLimits{MaxBytes: 4 << 20, MaxFindings: 16, MaxWork: 16, MaxExternalRefs: 16}
+func commandHealthCapacityLimits() (obs_telemetry.HealthLimits, diag.HealthCapacityLimits) {
+	return obs_telemetry.HealthLimits{MaxBytes: 32 << 10, MaxDevices: 4, MaxSources: 8, MaxObservations: 32, MaxEdges: 8},
+		diag.HealthCapacityLimits{MaxBytes: 4 << 20, MaxFindings: 16, MaxWork: 16, MaxExternalRefs: 16}
 }
 
-func commandHealthCapacityFixture(injection cudadiag.InjectionType) (cudadiag.HealthCapacityInput, cudadiag.HealthCapacityLimits, error) {
+func commandHealthCapacityFixture(injection diag.InjectionType) (diag.HealthCapacityInput, diag.HealthCapacityLimits, error) {
 	return commandHealthCapacityFixtureWithHealth(injection, nil)
 }
 
-func commandHealthCapacityFixtureWithHealth(injection cudadiag.InjectionType, mutate func(*nvtelemetry.HealthSnapshot)) (cudadiag.HealthCapacityInput, cudadiag.HealthCapacityLimits, error) {
+func commandHealthCapacityFixtureWithHealth(injection diag.InjectionType, mutate func(*obs_telemetry.HealthSnapshot)) (diag.HealthCapacityInput, diag.HealthCapacityLimits, error) {
 	healthLimits, limits := commandHealthCapacityLimits()
 	readings, telemetry := commandHealthCapacityTelemetry(injection)
-	health := nvtelemetry.HealthSnapshot{
+	health := obs_telemetry.HealthSnapshot{
 		Version: 1, NodeID: telemetry.Assignment.Process.NodeID, TopologyEpoch: "topology-protocol-1",
 		ClockDomain: "monotonic", ClockEpoch: telemetry.ClockEpoch, AtNanos: 10000,
 		DeviceStates: map[string]string{telemetry.Assignment.Device.UUID: "present"},
-		Sources:      []nvtelemetry.HealthSource{{ID: "nvml-protocol", Kind: "nvml", Version: "12.6", State: "available", LastSuccessNanos: 10000, HasLastSuccess: true}},
-		Observations: []nvtelemetry.HealthObservation{{
+		Sources:      []obs_telemetry.HealthSource{{ID: "nvml-protocol", Kind: "nvml", Version: "12.6", State: "available", LastSuccessNanos: 10000, HasLastSuccess: true}},
+		Observations: []obs_telemetry.HealthObservation{{
 			SourceID: "nvml-protocol", Class: "raw",
-			Reading: nvtelemetry.Reading{Name: "xid_event", Unit: "code", Backend: "nvml-protocol", DeviceUUID: telemetry.Assignment.Device.UUID, Evidence: nvtelemetry.EvidenceMeasured, IsInt: true, IntValue: 31, TimestampMonotonic: 10000},
+			Reading: obs_telemetry.Reading{Name: "xid_event", Unit: "code", Backend: "nvml-protocol", DeviceUUID: telemetry.Assignment.Device.UUID, Evidence: obs_telemetry.EvidenceMeasured, IsInt: true, IntValue: 31, TimestampMonotonic: 10000},
 		}},
 		Complete: true,
 	}
@@ -52,14 +52,14 @@ func commandHealthCapacityFixtureWithHealth(injection cudadiag.InjectionType, mu
 	}
 	healthJSON, err := json.Marshal(health)
 	if err != nil {
-		return cudadiag.HealthCapacityInput{}, limits, err
+		return diag.HealthCapacityInput{}, limits, err
 	}
 	healthHash := sha256.Sum256(healthJSON)
 	healthDigest := hex.EncodeToString(healthHash[:])
 
 	assignmentJSON, err := json.Marshal(telemetry.Assignment)
 	if err != nil {
-		return cudadiag.HealthCapacityInput{}, limits, err
+		return diag.HealthCapacityInput{}, limits, err
 	}
 	assignmentHash := sha256.Sum256(assignmentJSON)
 	if telemetry.Receipt.Options == nil {
@@ -98,7 +98,7 @@ func commandHealthCapacityFixtureWithHealth(injection cudadiag.InjectionType, mu
 	telemetry.Receipt.Gates["health_freshness"] = tracecontract.Gate{Disposition: "passed", Reason: "protocol fixture freshness", Provenance: "synthetic fixture"}
 	telemetryBytes, err := collectCommandHealthCapacityTelemetry(readings, telemetry)
 	if err != nil {
-		return cudadiag.HealthCapacityInput{}, limits, err
+		return diag.HealthCapacityInput{}, limits, err
 	}
 	telemetry.MaxBytes = int64(len(telemetryBytes)) + 1
 
@@ -107,56 +107,56 @@ func commandHealthCapacityFixtureWithHealth(injection cudadiag.InjectionType, mu
 		Admission: tracecontract.Admission{Admitted: true, Status: "admitted", ReasonCode: tracecontract.ReasonAdmitted, Reason: "protocol fixture rule"},
 		Artifacts: []string{healthDigest}, Intervals: []tracecontract.Interval{{Start: 10000, End: 10000, Clock: health.ClockDomain}},
 	}
-	work := nvtelemetry.AccountingWork{
+	work := obs_telemetry.AccountingWork{
 		ID: "work-1", AllocationID: telemetry.Assignment.Owner.AllocationID, Units: 1000, Unit: "tokens",
 		Success: true, Correct: true, Policy: "independent-output-check-v1", Evidence: "protocol-work-receipt",
 		ClockDomain: health.ClockDomain, ClockEpoch: health.ClockEpoch, StartNanos: 2000, EndNanos: 30000,
 	}
-	return cudadiag.HealthCapacityInput{
+	return diag.HealthCapacityInput{
 		HealthJSON: healthJSON, HealthLimits: healthLimits, TelemetryJSONL: telemetryBytes,
-		Telemetry: telemetry, HealthFindings: []tracecontract.Finding{finding}, Work: []nvtelemetry.AccountingWork{work},
+		Telemetry: telemetry, HealthFindings: []tracecontract.Finding{finding}, Work: []obs_telemetry.AccountingWork{work},
 	}, limits, nil
 }
 
-func commandHealthCapacityTelemetry(injection cudadiag.InjectionType) ([]nvtelemetry.Reading, cudadiag.TelemetryOptions) {
-	f := cudadiag.BuildSyntheticFixture(injection)
+func commandHealthCapacityTelemetry(injection diag.InjectionType) ([]obs_telemetry.Reading, diag.TelemetryOptions) {
+	f := diag.BuildSyntheticFixture(injection)
 	raw := []byte("synthetic health-capacity source observation")
 	transform := []byte("identity transform protocol control")
 	rawHash := fmt.Sprintf("%x", sha256.Sum256(raw))
 	transformHash := fmt.Sprintf("%x", sha256.Sum256(transform))
 	f.Input.Receipt.InputSHA256 = rawHash
 	f.Input.Receipt.CaptureBounds = &tracecontract.CaptureBounds{Start: 1000, End: 350000, Clock: "monotonic"}
-	assignment := nvtelemetry.EntityAssignment{
-		Process: nvtelemetry.EntityProcess{Process: f.Workload.Process, BootID: "protocol-boot", NodeID: "protocol-node", PIDNamespace: "protocol-pidns", HasExecGeneration: true, ExecGeneration: 1},
-		Device:  nvtelemetry.DeviceMetadata{UUID: "GPU-protocol", MIGScope: nvtelemetry.MIGScopeDisabled},
-		Owner:   nvtelemetry.EntityOwner{AllocationID: "protocol-allocation"}, Source: "protocol-control", SourceRevision: "1",
+	assignment := obs_telemetry.EntityAssignment{
+		Process: obs_telemetry.EntityProcess{Process: f.Workload.Process, BootID: "protocol-boot", NodeID: "protocol-node", PIDNamespace: "protocol-pidns", HasExecGeneration: true, ExecGeneration: 1},
+		Device:  obs_telemetry.DeviceMetadata{UUID: "GPU-protocol", MIGScope: obs_telemetry.MIGScopeDisabled},
+		Owner:   obs_telemetry.EntityOwner{AllocationID: "protocol-allocation"}, Source: "protocol-control", SourceRevision: "1",
 		State: "assigned", Authoritative: true, ClockDomain: "monotonic", ClockEpoch: "reconstruct-epoch",
 		StartNanos: 0, EndNanos: 1000000, Sharing: "exclusive",
 	}
-	observer := nvtelemetry.Observer{ID: "protocol-observer", Version: "1", Mode: "activity", Pass: "single", Population: "all protocol records", Filter: "none", Replay: "none"}
-	opt := cudadiag.TelemetryOptions{
+	observer := obs_telemetry.Observer{ID: "protocol-observer", Version: "1", Mode: "activity", Pass: "single", Population: "all protocol records", Filter: "none", Replay: "none"}
+	opt := diag.TelemetryOptions{
 		Workload: f.Workload, OpID: f.OpID, Assignment: assignment, ClockEpoch: "reconstruct-epoch", Observer: observer,
 		Receipt: &f.Input.Receipt, RawArtifacts: map[string][]byte{rawHash: raw, transformHash: transform},
-		ExpectedSources: map[string]nvtelemetry.Observation{}, WallInterval: f.Input.WallInterval, Thresholds: f.Input.Thresholds,
+		ExpectedSources: map[string]obs_telemetry.Observation{}, WallInterval: f.Input.WallInterval, Thresholds: f.Input.Thresholds,
 	}
-	var readings []nvtelemetry.Reading
-	add := func(name, family, kind string, span tracecontract.Interval) *nvtelemetry.Observation {
+	var readings []obs_telemetry.Reading
+	add := func(name, family, kind string, span tracecontract.Interval) *obs_telemetry.Observation {
 		z := float64(0)
 		unc := int64(10)
-		o := &nvtelemetry.Observation{
+		o := &obs_telemetry.Observation{
 			Family: family, SourceClass: "synthetic", Producer: "protocol-fixture", ProducerVersion: "1", ProducerSchema: "synthetic.v1",
 			RawSHA256: rawHash, Transform: "identity", TransformSHA256: transformHash, Assignment: &assignment, Workload: &f.Workload,
 			OpID: f.OpID, Interval: &span, ClockEpoch: "reconstruct-epoch", UncertaintyNS: &unc, Observer: observer, Kind: kind, TID: f.Input.Thresholds.TargetTID,
 		}
-		readings = append(readings, nvtelemetry.Reading{Name: name, Unit: "ns", DeviceUUID: "GPU-protocol", Backend: "protocol-fixture", Evidence: nvtelemetry.EvidenceMeasured, Number: &nvtelemetry.Number{Float: &z}, Observation: o})
+		readings = append(readings, obs_telemetry.Reading{Name: name, Unit: "ns", DeviceUUID: "GPU-protocol", Backend: "protocol-fixture", Evidence: obs_telemetry.EvidenceMeasured, Number: &obs_telemetry.Number{Float: &z}, Observation: o})
 		return o
 	}
-	contextID := cudaworkload.ContextStreamID{Context: 1, Stream: 2}
+	contextID := diag.ContextStreamID{Context: 1, Stream: 2}
 	host := add("cudaLaunchKernel", "host", "host_call", f.Input.HostCalls[0].Span)
 	host.HasReturn = true
-	host.Host = &cudaworkload.HostSubmission{Process: f.Workload.Process, OpID: f.OpID, Workload: f.Workload, NativeCorrelationID: 7, Provenance: cudaworkload.ProvenanceSynthetic, Context: contextID, TID: f.Input.Thresholds.TargetTID, TimestampNs: uint64(host.Interval.Start), TimestampClock: "monotonic", TimestampEpoch: "reconstruct-epoch"}
+	host.Host = &diag.HostSubmission{Process: f.Workload.Process, OpID: f.OpID, Workload: f.Workload, NativeCorrelationID: 7, Provenance: diag.ProvenanceSynthetic, Context: contextID, TID: f.Input.Thresholds.TargetTID, TimestampNs: uint64(host.Interval.Start), TimestampClock: "monotonic", TimestampEpoch: "reconstruct-epoch"}
 	device := add("protocol_kernel", "activity", "kernel", f.Input.Kernels[0].Span)
-	device.Device = &cudaworkload.DeviceActivity{Process: f.Workload.Process, NativeCorrelationID: 7, ExternalCorrelationID: uint64(f.OpID), Context: contextID, StartNs: uint64(device.Interval.Start), EndNs: uint64(device.Interval.End), Kind: "kernel", Name: "protocol_kernel"}
+	device.Device = &diag.DeviceActivity{Process: f.Workload.Process, NativeCorrelationID: 7, ExternalCorrelationID: uint64(f.OpID), Context: contextID, StartNs: uint64(device.Interval.Start), EndNs: uint64(device.Interval.End), Kind: "kernel", Name: "protocol_kernel"}
 	for _, iv := range f.Input.Sched.Intervals {
 		add("scheduler", "sched", "sched_"+string(iv.State), iv.Span)
 	}
@@ -167,12 +167,12 @@ func commandHealthCapacityTelemetry(injection cudadiag.InjectionType) ([]nvtelem
 	return readings, opt
 }
 
-func collectCommandHealthCapacityTelemetry(readings []nvtelemetry.Reading, opt cudadiag.TelemetryOptions) ([]byte, error) {
+func collectCommandHealthCapacityTelemetry(readings []obs_telemetry.Reading, opt diag.TelemetryOptions) ([]byte, error) {
 	var b bytes.Buffer
 	clock := &reconstructTestClock{now: 1000}
 	sampler := &reconstructTestSampler{readings: readings, clock: clock, device: opt.Assignment.Device}
-	cfg := nvtelemetry.CollectorConfig{SchemaVersion: nvtelemetry.SchemaVersionV3, Receipt: opt.Receipt}
-	collector := nvtelemetry.NewCollector(opt.Workload.RunID, sampler, clock, cfg, nvtelemetry.NewWriter(&b, cfg))
+	cfg := obs_telemetry.CollectorConfig{SchemaVersion: obs_telemetry.SchemaVersionV3, Receipt: opt.Receipt}
+	collector := obs_telemetry.NewCollector(opt.Workload.RunID, sampler, clock, cfg, obs_telemetry.NewWriter(&b, cfg))
 	if err := collector.InitStream(); err != nil {
 		return nil, err
 	}
@@ -187,7 +187,7 @@ func collectCommandHealthCapacityTelemetry(readings []nvtelemetry.Reading, opt c
 
 func commandHealthFiles(t *testing.T) ([]string, string, healthCapacityCommandInput, []byte, []byte) {
 	t.Helper()
-	input, limits, err := commandHealthCapacityFixture(cudadiag.InjectionHostDelay)
+	input, limits, err := commandHealthCapacityFixture(diag.InjectionHostDelay)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestHealthCapacityCommandPublicDispatch(t *testing.T) {
 		t.Fatal("exact raw custody digests missing")
 	}
 	incident := result.Incident
-	if incident.Version != 1 || !incident.Impact.Admitted || incident.ImpactClass != tracecontract.FindingAssociated || incident.WithheldReason != "" || incident.Diagnosis.Diagnosis.Mechanism != cudadiag.MechanismHostSubmissionDelay {
+	if incident.Version != 1 || !incident.Impact.Admitted || incident.ImpactClass != tracecontract.FindingAssociated || incident.WithheldReason != "" || incident.Diagnosis.Diagnosis.Mechanism != diag.MechanismHostSubmissionDelay {
 		t.Fatalf("command did not compose meaningful existing inputs: %+v", incident)
 	}
 	if len(incident.Health.Observations) != 1 || incident.Health.Observations[0].Reading.IntValue != 31 || len(incident.HealthFindings) != 1 || incident.HealthFindings[0].ID != "health-xid-1" || len(incident.Work) != 1 || incident.Work[0].ID != "work-1" || incident.Work[0].Units != 1000 || result.Validation != nil {
@@ -355,7 +355,7 @@ func TestHealthCapacityCommandPassiveSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		allowed := map[string]bool{"bytes": true, "context": true, "crypto/sha256": true, "encoding/hex": true, "encoding/json": true, "errors": true, "flag": true, "fmt": true, "io": true, "os": true, "os/signal": true, "strings": true, "syscall": true, "unicode": true, "unicode/utf8": true, "slices": true, "time": true, "github.com/tmc/lib/nvidia/x/cudadiag": true, "github.com/tmc/lib/nvidia/x/cudaprof/tracecontract": true, "github.com/tmc/lib/nvidia/x/nvtelemetry": true}
+		allowed := map[string]bool{"bytes": true, "context": true, "crypto/sha256": true, "encoding/hex": true, "encoding/json": true, "errors": true, "flag": true, "fmt": true, "io": true, "os": true, "os/signal": true, "strings": true, "syscall": true, "unicode": true, "unicode/utf8": true, "slices": true, "time": true, "github.com/tmc/lib/nvidia/x/obs/diag": true, "github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract": true, "github.com/tmc/lib/nvidia/x/obs/telemetry": true}
 		for _, imp := range file.Imports {
 			if !allowed[strings.Trim(imp.Path.Value, `"`)] {
 				t.Fatal("passive importer gained unexpected capability import", imp.Path.Value)

@@ -14,12 +14,11 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaprofagent"
+	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
+
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type contract struct {
@@ -34,10 +33,10 @@ type contract struct {
 }
 
 //go:noinline
-func sleptKernel(stream *cuda.Stream, kernel *cuda.Kernel, out cudamem.Slice[uint32]) (id uint64, err error) {
-	id = cudaprof.DoID(context.Background(), cudaprof.Labels("fixture", "external-stack"), func(context.Context) {
+func sleptKernel(stream *cuda.Stream, kernel *cuda.Kernel, out cuda.Slice[uint32]) (id uint64, err error) {
+	id = obs_cudaprof.DoID(context.Background(), obs_cudaprof.Labels("fixture", "external-stack"), func(context.Context) {
 		time.Sleep(10 * time.Millisecond)
-		err = cudalaunch.OwnedKernel(kernel).Grid(1, 1, 1).Block(1, 1, 1).On(stream).Launch(out)
+		err = cuda.OwnedKernel(kernel).Grid(1, 1, 1).Block(1, 1, 1).On(stream).Launch(out)
 	})
 	return id, err
 }
@@ -46,7 +45,7 @@ func run() (c contract, retErr error) {
 	if os.Getenv("CUDAPROF_EXTERNAL_STACK_NATIVE") != "1" {
 		return c, errors.New("native stack target not admitted")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return c, err
 	}
 	ordinal, err := strconv.Atoi(os.Getenv("CUDAPROF_EXTERNAL_STACK_DEVICE"))
@@ -66,7 +65,7 @@ func run() (c contract, retErr error) {
 	var stream *cuda.Stream
 	var raw driver.Module
 	var module *cuda.Module
-	var out cudamem.Slice[uint32]
+	var out cuda.Slice[uint32]
 	// Failed cleanup leaves the remaining handles intact until process exit;
 	// it fails the target and never reports successful reclamation.
 	cleanup := func() error {
@@ -77,7 +76,7 @@ func run() (c contract, retErr error) {
 				return err
 			}
 		}
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			return err
 		}
 		if module != nil {
@@ -128,7 +127,7 @@ func run() (c contract, retErr error) {
 	if err != nil {
 		return c, err
 	}
-	out, err = cudamem.Alloc[uint32](dev, 1)
+	out, err = cuda.Alloc[uint32](dev, 1)
 	if err != nil {
 		return c, err
 	}
@@ -168,8 +167,8 @@ func run() (c contract, retErr error) {
 	if err != nil {
 		return c, err
 	}
-	cudaprof.Correlate(cupti.ExternalCorrelationKindCustom0)
-	defer cudaprof.Correlate(cupti.ExternalCorrelationKindInvalid)
+	obs_cudaprof.Correlate(cupti.ExternalCorrelationKindCustom0)
+	defer obs_cudaprof.Correlate(cupti.ExternalCorrelationKindInvalid)
 	id, err := sleptKernel(stream, kernel, out)
 	if err != nil || id == 0 {
 		return c, errors.Join(errors.New("kernel submission or external correlation unavailable"), err)
@@ -195,12 +194,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "native stack target not admitted")
 		os.Exit(1)
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	c, err := run()
-	if !cudaprofagent.Finalize() {
+	if !obs_cudaprof.Finalize() {
 		err = errors.Join(err, errors.New("injected agent did not finalize"))
 	}
 	if err != nil {

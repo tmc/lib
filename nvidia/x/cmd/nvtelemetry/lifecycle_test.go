@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
-func newTestAgent(t *testing.T, customSampler nvtelemetry.Sampler) (*Agent, *endpointLine, func()) {
+func newTestAgent(t *testing.T, customSampler telemetry.Sampler) (*Agent, *endpointLine, func()) {
 	t.Helper()
 	cfg := &ParsedConfig{
 		Listen:          "127.0.0.1:0",
@@ -35,7 +35,7 @@ func newTestAgent(t *testing.T, customSampler nvtelemetry.Sampler) (*Agent, *end
 	}
 
 	if customSampler != nil {
-		agent.SetSamplerFactory(func(_ *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+		agent.SetSamplerFactory(func(_ *ParsedConfig) (telemetry.Sampler, func(), error) {
 			return customSampler, nil, nil
 		})
 	}
@@ -230,24 +230,24 @@ func TestAgentDynamicReloadTargetTransition(t *testing.T) {
 	var targetADrained atomic.Bool
 	var targetBStarted atomic.Bool
 
-	metaA := nvtelemetry.DeviceMetadata{UUID: "GPU-target-A", Model: "testA", Status: nvtelemetry.DeviceStatusOk}
-	samplerA := nvtelemetry.NewFakeSampler(metaA)
-	samplerA.SetFallback(func(ctx context.Context) ([]nvtelemetry.Reading, error) {
+	metaA := telemetry.DeviceMetadata{UUID: "GPU-target-A", Model: "testA", Status: telemetry.DeviceStatusOk}
+	samplerA := telemetry.NewFakeSampler(metaA)
+	samplerA.SetFallback(func(ctx context.Context) ([]telemetry.Reading, error) {
 		if ctx.Err() != nil {
 			targetADrained.Store(true)
 			return nil, ctx.Err()
 		}
-		return []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-target-A", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", Value: 25000, TimestampUnix: time.Now().UnixNano()}}, nil
+		return []telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, DeviceUUID: "GPU-target-A", Evidence: telemetry.EvidenceDerived, Backend: "mock", Value: 25000, TimestampUnix: time.Now().UnixNano()}}, nil
 	})
 
-	metaB := nvtelemetry.DeviceMetadata{UUID: "GPU-target-B", Model: "testB", Status: nvtelemetry.DeviceStatusOk}
-	samplerB := nvtelemetry.NewFakeSampler(metaB)
-	samplerB.SetFallback(func(ctx context.Context) ([]nvtelemetry.Reading, error) {
+	metaB := telemetry.DeviceMetadata{UUID: "GPU-target-B", Model: "testB", Status: telemetry.DeviceStatusOk}
+	samplerB := telemetry.NewFakeSampler(metaB)
+	samplerB.SetFallback(func(ctx context.Context) ([]telemetry.Reading, error) {
 		targetBStarted.Store(true)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-target-B", Evidence: nvtelemetry.EvidenceDerived, Backend: "mock", Value: 35000, TimestampUnix: time.Now().UnixNano()}}, nil
+		return []telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, DeviceUUID: "GPU-target-B", Evidence: telemetry.EvidenceDerived, Backend: "mock", Value: 35000, TimestampUnix: time.Now().UnixNano()}}, nil
 	})
 
 	agent, _, cleanup := newTestAgent(t, samplerA)
@@ -272,7 +272,7 @@ func TestAgentDynamicReloadTargetTransition(t *testing.T) {
 	}
 
 	// Switch target to Target B
-	agent.SetSamplerFactory(func(c *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	agent.SetSamplerFactory(func(c *ParsedConfig) (telemetry.Sampler, func(), error) {
 		return samplerB, nil, nil
 	})
 	newCfg := &ParsedConfig{
@@ -310,11 +310,11 @@ type blockedSampler struct {
 	entered chan struct{}
 }
 
-func (b *blockedSampler) Devices() []nvtelemetry.DeviceMetadata {
-	return []nvtelemetry.DeviceMetadata{{UUID: "GPU-blocked", Model: "blocked", Status: nvtelemetry.DeviceStatusOk}}
+func (b *blockedSampler) Devices() []telemetry.DeviceMetadata {
+	return []telemetry.DeviceMetadata{{UUID: "GPU-blocked", Model: "blocked", Status: telemetry.DeviceStatusOk}}
 }
 
-func (b *blockedSampler) Sample(ctx context.Context) ([]nvtelemetry.Reading, error) {
+func (b *blockedSampler) Sample(ctx context.Context) ([]telemetry.Reading, error) {
 	if b.entered != nil {
 		select {
 		case b.entered <- struct{}{}:
@@ -352,9 +352,9 @@ func TestAgentBlockedSourceRefusesRelease(t *testing.T) {
 	}
 
 	// Now attempt reload to target B while target A (bs) is blocked
-	metaB := nvtelemetry.DeviceMetadata{UUID: "GPU-target-B", Model: "testB", Status: nvtelemetry.DeviceStatusOk}
-	samplerB := nvtelemetry.NewFakeSampler(metaB)
-	agent.SetSamplerFactory(func(c *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+	metaB := telemetry.DeviceMetadata{UUID: "GPU-target-B", Model: "testB", Status: telemetry.DeviceStatusOk}
+	samplerB := telemetry.NewFakeSampler(metaB)
+	agent.SetSamplerFactory(func(c *ParsedConfig) (telemetry.Sampler, func(), error) {
 		return samplerB, nil, nil
 	})
 
@@ -381,28 +381,28 @@ func TestAgentBlockedSourceRefusesRelease(t *testing.T) {
 	activeTgt := agent.target
 	agent.targetMu.Unlock()
 
-	if activeTgt == nil || activeTgt.sampler != nvtelemetry.Sampler(bs) {
+	if activeTgt == nil || activeTgt.sampler != telemetry.Sampler(bs) {
 		t.Fatal("blocked source did not retain ownership")
 	}
 }
 
 func TestAgentSelfMetricsDistinction(t *testing.T) {
-	meta := nvtelemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: nvtelemetry.DeviceStatusOk}
-	sampler := nvtelemetry.NewFakeSampler(meta)
+	meta := telemetry.DeviceMetadata{UUID: "GPU-mock", Model: "synthetic", Status: telemetry.DeviceStatusOk}
+	sampler := telemetry.NewFakeSampler(meta)
 
 	var shouldFailCollection atomic.Bool
-	sampler.SetFallback(func(ctx context.Context) ([]nvtelemetry.Reading, error) {
-		evidence := nvtelemetry.EvidenceDerived
+	sampler.SetFallback(func(ctx context.Context) ([]telemetry.Reading, error) {
+		evidence := telemetry.EvidenceDerived
 		val := 40000.0
 		reason := ""
 		if shouldFailCollection.Load() {
-			evidence = nvtelemetry.EvidenceUnavailable
+			evidence = telemetry.EvidenceUnavailable
 			val = 0
 			reason = "sensor_read_error"
 		}
-		return []nvtelemetry.Reading{{
-			Name:              nvtelemetry.MetricPowerUsageMW,
-			Unit:              nvtelemetry.UnitMilliwatts,
+		return []telemetry.Reading{{
+			Name:              telemetry.MetricPowerUsageMW,
+			Unit:              telemetry.UnitMilliwatts,
 			DeviceUUID:        "GPU-mock",
 			Evidence:          evidence,
 			UnavailableReason: reason,

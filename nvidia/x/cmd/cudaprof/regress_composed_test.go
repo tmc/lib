@@ -12,17 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaprofilehistory"
-	"github.com/tmc/lib/nvidia/x/cudaregress"
-	"github.com/tmc/lib/nvidia/x/cudatrial"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	cudatrial "github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 type composedHostDelayFixture struct {
@@ -30,16 +26,16 @@ type composedHostDelayFixture struct {
 	expectedOutput       []float64
 	expectedOutputDigest string
 	wrongOutputDigest    string
-	ptxArtifact          *cudakernel.Artifact
+	ptxArtifact          *kernel.Artifact
 	compilerInputKey     string
-	compiler             cudacache.CompilerIdentity
-	historyWorkload      cudacache.WorkloadIdentity
+	compiler             nvrtc.CacheCompilerIdentity
+	historyWorkload      nvrtc.WorkloadIdentity
 }
 
 func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 	t.Helper()
 	dir := t.TempDir()
-	f := cudadiag.BuildSyntheticFixture(cudadiag.InjectionHostDelay)
+	f := diag.BuildSyntheticFixture(diag.InjectionHostDelay)
 	traceBytes := []byte("synthetic host-delay independent trace receipt input")
 	rawBytes := []byte("synthetic host-delay source observation bytes")
 	transformBytes := []byte("synthetic host-delay identity transform bytes")
@@ -49,8 +45,8 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 	f.Input.Receipt.InputSHA256 = traceHash
 	f.Input.Receipt.CaptureBounds = &tracecontract.CaptureBounds{Start: 1000, End: 200000, Clock: "monotonic"}
 
-	assignment := nvtelemetry.EntityAssignment{
-		Process: nvtelemetry.EntityProcess{
+	assignment := telemetry.EntityAssignment{
+		Process: telemetry.EntityProcess{
 			Process:           f.Workload.Process,
 			BootID:            "synthetic-boot",
 			NodeID:            "synthetic-node",
@@ -58,14 +54,14 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 			HasExecGeneration: true,
 			ExecGeneration:    1,
 		},
-		Device: nvtelemetry.DeviceMetadata{
+		Device: telemetry.DeviceMetadata{
 			UUID:          "GPU-synthetic-host-delay",
 			Model:         "synthetic device",
 			DriverVersion: "synthetic driver",
 			Index:         0,
-			MIGScope:      nvtelemetry.MIGScopeDisabled,
+			MIGScope:      telemetry.MIGScopeDisabled,
 		},
-		Owner:          nvtelemetry.EntityOwner{AllocationID: "synthetic-allocation"},
+		Owner:          telemetry.EntityOwner{AllocationID: "synthetic-allocation"},
 		Source:         "synthetic host-delay fixture",
 		SourceRevision: "1",
 		State:          "assigned",
@@ -76,7 +72,7 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 		EndNanos:       1_000_000,
 		Sharing:        "exclusive",
 	}
-	observer := nvtelemetry.Observer{
+	observer := telemetry.Observer{
 		ID:         "synthetic-observer",
 		Version:    "1",
 		Mode:       "activity",
@@ -86,10 +82,10 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 		Replay:     "none",
 	}
 
-	var readings []nvtelemetry.Reading
-	add := func(name, family, kind string, span tracecontract.Interval) *nvtelemetry.Observation {
+	var readings []telemetry.Reading
+	add := func(name, family, kind string, span tracecontract.Interval) *telemetry.Observation {
 		uncertainty := int64(10)
-		o := &nvtelemetry.Observation{
+		o := &telemetry.Observation{
 			Family:          family,
 			SourceClass:     "synthetic",
 			Producer:        "synthetic-producer",
@@ -109,13 +105,13 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 			TID:             f.Input.Sched.TID,
 		}
 		zero := float64(0)
-		readings = append(readings, nvtelemetry.Reading{
+		readings = append(readings, telemetry.Reading{
 			Name:        name,
 			Unit:        "ns",
 			DeviceUUID:  assignment.Device.UUID,
 			Backend:     "synthetic-producer",
-			Evidence:    nvtelemetry.EvidenceMeasured,
-			Number:      &nvtelemetry.Number{Float: &zero},
+			Evidence:    telemetry.EvidenceMeasured,
+			Number:      &telemetry.Number{Float: &zero},
 			Observation: o,
 		})
 		return o
@@ -123,13 +119,13 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 
 	host := add("cudaLaunchKernel", "host", "host_call", f.Input.HostCalls[0].Span)
 	host.HasReturn = true
-	contextID := cudaworkload.ContextStreamID{Context: 1, Stream: 1}
-	host.Host = &cudaworkload.HostSubmission{
+	contextID := diag.ContextStreamID{Context: 1, Stream: 1}
+	host.Host = &diag.HostSubmission{
 		Process:             f.Workload.Process,
 		OpID:                f.OpID,
 		Workload:            f.Workload,
 		NativeCorrelationID: 7,
-		Provenance:          cudaworkload.ProvenanceSynthetic,
+		Provenance:          diag.ProvenanceSynthetic,
 		Context:             contextID,
 		TID:                 f.Input.Sched.TID,
 		TimestampNs:         uint64(host.Interval.Start),
@@ -137,7 +133,7 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 		TimestampEpoch:      "reconstruct-epoch",
 	}
 	device := add("gemm_kernel", "activity", "kernel", f.Input.Kernels[0].Span)
-	device.Device = &cudaworkload.DeviceActivity{
+	device.Device = &diag.DeviceActivity{
 		Process:               f.Workload.Process,
 		NativeCorrelationID:   7,
 		ExternalCorrelationID: uint64(f.OpID),
@@ -157,8 +153,8 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 	clock := &reconstructTestClock{now: 1000}
 	sampler := &reconstructTestSampler{readings: readings, clock: clock, device: assignment.Device}
 	var stream bytes.Buffer
-	config := nvtelemetry.CollectorConfig{SchemaVersion: nvtelemetry.SchemaVersionV3, Receipt: &f.Input.Receipt}
-	collector := nvtelemetry.NewCollector(f.Workload.RunID, sampler, clock, config, nvtelemetry.NewWriter(&stream, config))
+	config := telemetry.CollectorConfig{SchemaVersion: telemetry.SchemaVersionV3, Receipt: &f.Input.Receipt}
+	collector := telemetry.NewCollector(f.Workload.RunID, sampler, clock, config, telemetry.NewWriter(&stream, config))
 	if err := collector.InitStream(); err != nil {
 		t.Fatal(err)
 	}
@@ -172,11 +168,11 @@ func newComposedHostDelayFixture(t *testing.T) composedHostDelayFixture {
 	expected := *host
 
 	expectedOutput := []float64{1, 2, 3, 4}
-	expectedOutputDigest, err := cudaregress.OutputDigest(expectedOutput)
+	expectedOutputDigest, err := diag.OutputDigest(expectedOutput)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrongOutputDigest, err := cudaregress.OutputDigest([]float64{1, 2, 3, 999})
+	wrongOutputDigest, err := diag.OutputDigest([]float64{1, 2, 3, 999})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,12 +211,12 @@ esac
 `, expectedOutputDigest, expectedOutputDigest, expectedOutputDigest, wrongOutputDigest)
 
 	ptxBytes := []byte(".version 8.0\n.target sm_90\n.address_size 64\n.visible .entry gemm_kernel() {\n\tret;\n}\n")
-	ptxArtifact, err := cudakernel.NewArtifact(cudakernel.KindPTX, ptxBytes, "gemm_kernel", cudakernel.Schema{}, "sm_90")
+	ptxArtifact, err := kernel.NewArtifact(kernel.KindPTX, ptxBytes, "gemm_kernel", kernel.Schema{}, "sm_90")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	observedEnvironment := cudaregress.Environment{
+	observedEnvironment := diag.Environment{
 		DeviceIndex:       0,
 		DeviceUUID:        assignment.Device.UUID,
 		Model:             assignment.Device.Model,
@@ -263,9 +259,9 @@ esac
 		"tree.txt":        "candidate_tree",
 		"capture.json":    "capture_config",
 	}
-	refs := make([]cudaregress.ArtifactRef, 0, len(files))
+	refs := make([]diag.ArtifactRef, 0, len(files))
 	for name, data := range files {
-		refs = append(refs, cudaregress.ArtifactRef{
+		refs = append(refs, diag.ArtifactRef{
 			Name:      name,
 			Path:      name,
 			Digest:    reconstructTestHash(data),
@@ -273,49 +269,49 @@ esac
 			Role:      roles[name],
 		})
 	}
-	ref := func(name string) cudaregress.ArtifactRef {
+	ref := func(name string) diag.ArtifactRef {
 		for _, r := range refs {
 			if r.Name == name {
 				return r
 			}
 		}
 		t.Fatalf("missing ref %s", name)
-		return cudaregress.ArtifactRef{}
+		return diag.ArtifactRef{}
 	}
 
-	planOpts := cudaregress.PlanOptions{
+	planOpts := diag.PlanOptions{
 		WarmupRuns: 1,
 		Rounds:     3,
 		Order:      "ABBA",
-		Sources:    []cudaregress.ArtifactRef{ref("source.cu")},
-		Binaries:   []cudaregress.ArtifactRef{ref("runner.bin"), ref("kernel.ptx")},
-		Libraries: []cudaregress.LibraryRef{{
+		Sources:    []diag.ArtifactRef{ref("source.cu")},
+		Binaries:   []diag.ArtifactRef{ref("runner.bin"), ref("kernel.ptx")},
+		Libraries: []diag.LibraryRef{{
 			Name:    "synthetic library",
 			Path:    "library.so",
 			Version: "1",
 			Digest:  reconstructTestHash(files["library.so"]),
 		}},
-		Inputs: []cudaregress.InputRef{{
+		Inputs: []diag.InputRef{{
 			Name:      "synthetic input",
 			Path:      "input.bin",
 			Digest:    reconstructTestHash(files["input.bin"]),
 			Seed:      42,
 			ShapeDims: []int64{4},
 		}},
-		Oracle: cudaregress.CorrectnessOracle{
+		Oracle: diag.CorrectnessOracle{
 			Method:          "digest-exact",
 			ExpectedDigest:  expectedOutputDigest,
 			ReferencePath:   "oracle.json",
 			ReferenceDigest: reconstructTestHash(files["oracle.json"]),
 			Tolerance:       1e-6,
 		},
-		ExecutionScope: cudaregress.TimingScope{Channel: cudatrial.TimingWallElapsed},
-		NullControls: cudaregress.NullControlConfig{
+		ExecutionScope: diag.TimingScope{Channel: cudatrial.TimingWallElapsed},
+		NullControls: diag.NullControlConfig{
 			Enabled:         true,
 			BasketRuns:      2,
 			MaxNoiseFloorNs: 10 * time.Microsecond,
 		},
-		StoppingRules: cudaregress.StoppingRules{
+		StoppingRules: diag.RegressStoppingRules{
 			MaxTrials:              6,
 			RelativeThreshold:      0.10,
 			MinSamples:             3,
@@ -351,7 +347,7 @@ esac
 			ClockEpoch:      "reconstruct-epoch",
 			Observer:        observer,
 			Receipt:         &f.Input.Receipt,
-			ExpectedSources: map[string]nvtelemetry.Observation{rawHash: expected},
+			ExpectedSources: map[string]telemetry.Observation{rawHash: expected},
 			WallInterval:    f.Input.WallInterval,
 			Thresholds:      f.Input.Thresholds,
 		},
@@ -367,13 +363,13 @@ esac
 	}
 	rf.write(t)
 
-	compiler := cudacache.CompilerIdentity{
+	compiler := nvrtc.CacheCompilerIdentity{
 		NVRTCVersion: "12.8",
 		DriverSONAME: "libcuda.so.1",
 		TargetArch:   "sm_90",
-		OutputKind:   nvrtcx.OutputPTX,
+		OutputKind:   nvrtc.OutputPTX,
 	}
-	historyWorkload := cudacache.WorkloadIdentity{
+	historyWorkload := nvrtc.WorkloadIdentity{
 		ProgramID:     f.Workload.WorkloadName,
 		NumericalMode: "fp32",
 		ShapeDims:     []int{4},
@@ -391,9 +387,9 @@ esac
 	}
 }
 
-func (f composedHostDelayFixture) writeExecutionSpec(t *testing.T, dir string, plan cudaregress.ExperimentPlan, baselineArg, candidateArg string) (cudaregress.ExecutionSpec, string) {
+func (f composedHostDelayFixture) writeExecutionSpec(t *testing.T, dir string, plan diag.ExperimentPlan, baselineArg, candidateArg string) (diag.ExecutionSpec, string) {
 	t.Helper()
-	var runnerArtifact cudaregress.ArtifactRef
+	var runnerArtifact diag.ArtifactRef
 	for _, b := range plan.BinaryArtifacts {
 		if b.Name == "runner.bin" {
 			runnerArtifact = b
@@ -406,19 +402,19 @@ func (f composedHostDelayFixture) writeExecutionSpec(t *testing.T, dir string, p
 	if err := os.Chmod(runnerArtifact.Path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	inputs := make([]cudaregress.CommandArtifact, len(plan.Inputs))
+	inputs := make([]diag.CommandArtifact, len(plan.Inputs))
 	for i, in := range plan.Inputs {
-		inputs[i] = cudaregress.CommandArtifact{Name: in.Name, Path: in.Path, SHA256: in.Digest}
+		inputs[i] = diag.CommandArtifact{Name: in.Name, Path: in.Path, SHA256: in.Digest}
 	}
-	libraries := make([]cudaregress.CommandArtifact, len(plan.LibraryClosure))
+	libraries := make([]diag.CommandArtifact, len(plan.LibraryClosure))
 	for i, lib := range plan.LibraryClosure {
-		libraries[i] = cudaregress.CommandArtifact{Name: lib.Name, Path: lib.Path, SHA256: lib.Digest}
+		libraries[i] = diag.CommandArtifact{Name: lib.Name, Path: lib.Path, SHA256: lib.Digest}
 	}
 	workDir := filepath.Join(dir, "workdir")
 	if err := os.MkdirAll(workDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	spec := cudaregress.ExecutionSpec{
+	spec := diag.ExecutionSpec{
 		Version:          1,
 		PlanID:           plan.PlanID,
 		PlanDigest:       plan.PlanDigest,
@@ -427,12 +423,12 @@ func (f composedHostDelayFixture) writeExecutionSpec(t *testing.T, dir string, p
 		Environment:      map[string]string{},
 		TimeoutNanos:     int64(fixtureTimeout(t)),
 		MaxOutputBytes:   4096,
-		Baseline: cudaregress.CommandArm{
+		Baseline: diag.CommandArm{
 			Path:   runnerArtifact.Path,
 			SHA256: runnerArtifact.Digest,
 			Args:   []string{baselineArg},
 		},
-		Candidate: cudaregress.CommandArm{
+		Candidate: diag.CommandArm{
 			Path:   runnerArtifact.Path,
 			SHA256: runnerArtifact.Digest,
 			Args:   []string{candidateArg},
@@ -441,7 +437,7 @@ func (f composedHostDelayFixture) writeExecutionSpec(t *testing.T, dir string, p
 		Libraries: libraries,
 	}
 	var err error
-	spec.SpecDigest, err = cudaregress.ComputeExecutionSpecDigest(spec)
+	spec.SpecDigest, err = diag.ComputeExecutionSpecDigest(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,11 +446,11 @@ func (f composedHostDelayFixture) writeExecutionSpec(t *testing.T, dir string, p
 	return spec, specPath
 }
 
-func (f composedHostDelayFixture) writeHistoryFiles(t *testing.T, dir string, plan cudaregress.ExperimentPlan) (string, string, cudaprofilehistory.Record, historyBindingFile) {
+func (f composedHostDelayFixture) writeHistoryFiles(t *testing.T, dir string, plan diag.ExperimentPlan) (string, string, cudaprof.HistoryRecord, historyBindingFile) {
 	t.Helper()
-	compilerKey := cudacache.CompilerCacheKey(f.compilerInputKey, f.compiler)
+	compilerKey := nvrtc.CompilerCacheKey(f.compilerInputKey, f.compiler)
 	workloadKey := f.historyWorkload.Key()
-	identity := cudaevidence.Identity{
+	identity := diag.EvidenceIdentity{
 		ArtifactDigest: f.ptxArtifact.Digest(),
 		Entry:          "gemm_kernel",
 		Target:         "sm_90",
@@ -462,8 +458,8 @@ func (f composedHostDelayFixture) writeHistoryFiles(t *testing.T, dir string, pl
 		WorkloadKey:    workloadKey,
 	}
 	seedReceipt := []byte(`{"seed":"template-receipt"}`)
-	template := cudaprofilehistory.Record{
-		Version:          cudaprofilehistory.Version,
+	template := cudaprof.HistoryRecord{
+		Version:          cudaprof.HistoryVersion,
 		SourceDigest:     plan.SourceArtifacts[0].Digest,
 		InputDigest:      plan.Inputs[0].Digest,
 		CompilerInputKey: f.compilerInputKey,
@@ -479,7 +475,7 @@ func (f composedHostDelayFixture) writeHistoryFiles(t *testing.T, dir string, pl
 		ReceiptDigest:    reconstructTestHash(seedReceipt),
 		Artifact:         f.ptxArtifact,
 		Identity:         identity,
-		Environment: cudaprofilehistory.Environment{
+		Environment: cudaprof.Environment{
 			Device: f.inventory.Observed.Model,
 			Driver: f.inventory.Observed.Driver,
 			CUDA:   f.inventory.Observed.CUDA,
@@ -487,14 +483,14 @@ func (f composedHostDelayFixture) writeHistoryFiles(t *testing.T, dir string, pl
 			Domain: f.inventory.Observed.Domain,
 		},
 		Status:      "complete",
-		Correctness: cudaprofilehistory.Correctness{Verdict: cudaprofilehistory.Unknown},
+		Correctness: cudaprof.Correctness{Verdict: cudaprof.Unknown},
 	}
 	if err := template.Validate(); err != nil {
 		t.Fatalf("invalid history template fixture: %v", err)
 	}
 	templatePath := filepath.Join(dir, "history-template.json")
 	writeJSONFile(t, templatePath, template)
-	templateDigest, _, err := cudaregress.ComputeFileDigest(templatePath)
+	templateDigest, _, err := diag.ComputeFileDigest(templatePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +533,7 @@ func TestRegressComposedReconstructCheckReplayHistory(t *testing.T) {
 	if err := readStrictFile(filepath.Join(reconstructDir, "reconstruction.json"), &reconReceipt); err != nil {
 		t.Fatalf("read reconstruction receipt: %v", err)
 	}
-	if !reconReceipt.Incident.Admitted || !reconReceipt.Diagnosis.Diagnosis.Admitted || reconReceipt.Diagnosis.Diagnosis.Mechanism != cudadiag.MechanismHostSubmissionDelay || reconReceipt.PlanReceipt == nil || reconReceipt.PlanError != "" {
+	if !reconReceipt.Incident.Admitted || !reconReceipt.Diagnosis.Diagnosis.Admitted || reconReceipt.Diagnosis.Diagnosis.Mechanism != diag.MechanismHostSubmissionDelay || reconReceipt.PlanReceipt == nil || reconReceipt.PlanError != "" {
 		t.Fatalf("expected admitted host_submission_delay reconstruction with plan receipt, got %+v", reconReceipt)
 	}
 
@@ -600,7 +596,7 @@ func TestRegressComposedReconstructCheckReplayHistory(t *testing.T) {
 	if reproCmdReceipt.PlanDigest != plan.PlanDigest || reproCmdReceipt.SpecDigest != reproSpec.SpecDigest || reproCmdReceipt.Execution == nil || reproCmdReceipt.Comparison == nil || reproCmdReceipt.ReplayError != "" {
 		t.Fatalf("unexpected reproduction command receipt: %+v", reproCmdReceipt)
 	}
-	if !reproCmdReceipt.Comparison.RegressionDetected || reproCmdReceipt.Comparison.Verdict != cudaprofilehistory.Fail || !reproCmdReceipt.Comparison.ExceedsNoiseFloor || reproCmdReceipt.Comparison.BaselineDuration != 15*time.Microsecond || reproCmdReceipt.Comparison.CandidateDuration != 70*time.Microsecond || reproCmdReceipt.Comparison.Delta != 55*time.Microsecond {
+	if !reproCmdReceipt.Comparison.RegressionDetected || reproCmdReceipt.Comparison.Verdict != cudaprof.Fail || !reproCmdReceipt.Comparison.ExceedsNoiseFloor || reproCmdReceipt.Comparison.BaselineDuration != 15*time.Microsecond || reproCmdReceipt.Comparison.CandidateDuration != 70*time.Microsecond || reproCmdReceipt.Comparison.Delta != 55*time.Microsecond {
 		t.Fatalf("expected detected 55us host-delay regression, got %+v", reproCmdReceipt.Comparison)
 	}
 	if reproCmdReceipt.HistoryRecordKey == "" || reproCmdReceipt.HistoryWithheldReason != "" || reproCmdReceipt.Comparison.HistoryRecordKey != reproCmdReceipt.HistoryRecordKey {
@@ -640,7 +636,7 @@ func TestRegressComposedReconstructCheckReplayHistory(t *testing.T) {
 	if err := readStrictFile(filepath.Join(interveneReceiptsDir, "command.json"), &interveneCmdReceipt); err != nil {
 		t.Fatal(err)
 	}
-	if interveneCmdReceipt.Comparison == nil || interveneCmdReceipt.Comparison.RegressionDetected || interveneCmdReceipt.Comparison.Verdict != cudaprofilehistory.Pass || !interveneCmdReceipt.Comparison.ExceedsNoiseFloor || interveneCmdReceipt.Comparison.BaselineDuration != 70*time.Microsecond || interveneCmdReceipt.Comparison.CandidateDuration != 15*time.Microsecond || interveneCmdReceipt.Comparison.Delta != -55*time.Microsecond {
+	if interveneCmdReceipt.Comparison == nil || interveneCmdReceipt.Comparison.RegressionDetected || interveneCmdReceipt.Comparison.Verdict != cudaprof.Pass || !interveneCmdReceipt.Comparison.ExceedsNoiseFloor || interveneCmdReceipt.Comparison.BaselineDuration != 70*time.Microsecond || interveneCmdReceipt.Comparison.CandidateDuration != 15*time.Microsecond || interveneCmdReceipt.Comparison.Delta != -55*time.Microsecond {
 		t.Fatalf("expected removable host intervention to eliminate 55us delay and pass, got %+v", interveneCmdReceipt.Comparison)
 	}
 	if interveneCmdReceipt.HistoryRecordKey == "" || interveneCmdReceipt.HistoryWithheldReason != "" || interveneCmdReceipt.HistoryRecordKey == reproCmdReceipt.HistoryRecordKey {
@@ -652,7 +648,7 @@ func TestRegressComposedReconstructCheckReplayHistory(t *testing.T) {
 	if err := runHistoryCommand([]string{historyOutPath}, &historyCLIOut); err != nil {
 		t.Fatalf("cudaprof history read failed: %v", err)
 	}
-	var historyRecords []cudaprofilehistory.Record
+	var historyRecords []cudaprof.HistoryRecord
 	if err := json.Unmarshal(historyCLIOut.Bytes(), &historyRecords); err != nil {
 		t.Fatalf("unmarshal history CLI output: %v", err)
 	}
@@ -663,7 +659,7 @@ func TestRegressComposedReconstructCheckReplayHistory(t *testing.T) {
 		if err := rec.Validate(); err != nil {
 			t.Fatalf("history record %d failed validation: %v", i, err)
 		}
-		if rec.PlanDigest != plan.PlanDigest || rec.Artifact == nil || rec.Artifact.Digest() != fixture.ptxArtifact.Digest() || rec.Correctness.Verdict != cudaprofilehistory.Pass || rec.Correctness.ExpectedDigest != fixture.expectedOutputDigest || len(rec.Facts) != 1 || rec.Facts[0].Qualified {
+		if rec.PlanDigest != plan.PlanDigest || rec.Artifact == nil || rec.Artifact.Digest() != fixture.ptxArtifact.Digest() || rec.Correctness.Verdict != cudaprof.Pass || rec.Correctness.ExpectedDigest != fixture.expectedOutputDigest || len(rec.Facts) != 1 || rec.Facts[0].Qualified {
 			t.Fatalf("unexpected history record %d: %+v", i, rec)
 		}
 	}
@@ -691,7 +687,7 @@ func TestRegressComposedReconstructCheckReplayHistory(t *testing.T) {
 		if err := readStrictFile(filepath.Join(nullReceiptsDir, "command.json"), &nullReceipt); err != nil {
 			t.Fatal(err)
 		}
-		if nullReceipt.Comparison == nil || nullReceipt.Comparison.RegressionDetected || nullReceipt.Comparison.Delta != 0 || nullReceipt.Comparison.Ratio != 1.0 || nullReceipt.Comparison.ExceedsNoiseFloor || nullReceipt.Comparison.Verdict != cudaprofilehistory.Pass {
+		if nullReceipt.Comparison == nil || nullReceipt.Comparison.RegressionDetected || nullReceipt.Comparison.Delta != 0 || nullReceipt.Comparison.Ratio != 1.0 || nullReceipt.Comparison.ExceedsNoiseFloor || nullReceipt.Comparison.Verdict != cudaprof.Pass {
 			t.Fatalf("matched null arm misreported delta or regression: %+v", nullReceipt.Comparison)
 		}
 	})
@@ -719,7 +715,7 @@ func TestRegressComposedReconstructCheckReplayHistory(t *testing.T) {
 		if err := readStrictFile(filepath.Join(noisyReceiptsDir, "command.json"), &noisyReceipt); err != nil {
 			t.Fatal(err)
 		}
-		if noisyReceipt.Execution == nil || noisyReceipt.Execution.NullDrift != time.Microsecond || noisyReceipt.Comparison == nil || noisyReceipt.Comparison.ExceedsNoiseFloor || noisyReceipt.Comparison.RegressionDetected || noisyReceipt.Comparison.Verdict != cudaprofilehistory.Unknown || !strings.Contains(noisyReceipt.Comparison.Reason, "within null control noise floor") || noisyReceipt.HistoryRecordKey != "" || noisyReceipt.HistoryWithheldReason == "" {
+		if noisyReceipt.Execution == nil || noisyReceipt.Execution.NullDrift != time.Microsecond || noisyReceipt.Comparison == nil || noisyReceipt.Comparison.ExceedsNoiseFloor || noisyReceipt.Comparison.RegressionDetected || noisyReceipt.Comparison.Verdict != cudaprof.Unknown || !strings.Contains(noisyReceipt.Comparison.Reason, "within null control noise floor") || noisyReceipt.HistoryRecordKey != "" || noisyReceipt.HistoryWithheldReason == "" {
 			t.Fatalf("within-noise-floor null arm did not withhold verdict and history: %+v", noisyReceipt)
 		}
 		if _, statErr := os.Stat(noisyHistoryOut); !os.IsNotExist(statErr) {
@@ -733,7 +729,7 @@ func TestRegressComposedChainMutants(t *testing.T) {
 		return
 	}
 
-	newReconstructedChain := func(t *testing.T) (composedHostDelayFixture, string, string, cudaregress.ExperimentPlan, string) {
+	newReconstructedChain := func(t *testing.T) (composedHostDelayFixture, string, string, diag.ExperimentPlan, string) {
 		t.Helper()
 		fixture := newComposedHostDelayFixture(t)
 		reconstructDir := filepath.Join(t.TempDir(), "reconstructed")
@@ -777,10 +773,10 @@ func TestRegressComposedChainMutants(t *testing.T) {
 		}
 
 		var out bytes.Buffer
-		if err := runRegressCommand([]string{"check", "-plan", planPath, "-environment", envPath}, &out); !errors.Is(err, cudaregress.ErrArtifactCorrupted) || out.Len() != 0 {
+		if err := runRegressCommand([]string{"check", "-plan", planPath, "-environment", envPath}, &out); !errors.Is(err, diag.ErrArtifactCorrupted) || out.Len() != 0 {
 			t.Fatalf("tampered plan accepted by check: err=%v out=%q", err, out.String())
 		}
-		if err := runRegressCommand([]string{"replay", "-plan", planPath, "-spec", specPath, "-environment", envPath, "-o", filepath.Join(t.TempDir(), "receipts")}, &out); !errors.Is(err, cudaregress.ErrArtifactCorrupted) || out.Len() != 0 {
+		if err := runRegressCommand([]string{"replay", "-plan", planPath, "-spec", specPath, "-environment", envPath, "-o", filepath.Join(t.TempDir(), "receipts")}, &out); !errors.Is(err, diag.ErrArtifactCorrupted) || out.Len() != 0 {
 			t.Fatalf("tampered plan accepted by replay: err=%v out=%q", err, out.String())
 		}
 	})
@@ -794,10 +790,10 @@ func TestRegressComposedChainMutants(t *testing.T) {
 		}
 
 		var out bytes.Buffer
-		if err := runRegressCommand([]string{"check", "-plan", planPath, "-environment", envPath}, &out); !errors.Is(err, cudaregress.ErrArtifactCorrupted) || out.Len() != 0 {
+		if err := runRegressCommand([]string{"check", "-plan", planPath, "-environment", envPath}, &out); !errors.Is(err, diag.ErrArtifactCorrupted) || out.Len() != 0 {
 			t.Fatalf("corrupted snapshot artifact accepted by check: err=%v out=%q", err, out.String())
 		}
-		if err := runRegressCommand([]string{"replay", "-plan", planPath, "-spec", specPath, "-environment", envPath, "-o", filepath.Join(t.TempDir(), "receipts")}, &out); !errors.Is(err, cudaregress.ErrArtifactCorrupted) || out.Len() != 0 {
+		if err := runRegressCommand([]string{"replay", "-plan", planPath, "-spec", specPath, "-environment", envPath, "-o", filepath.Join(t.TempDir(), "receipts")}, &out); !errors.Is(err, diag.ErrArtifactCorrupted) || out.Len() != 0 {
 			t.Fatalf("corrupted snapshot artifact accepted by replay: err=%v out=%q", err, out.String())
 		}
 	})
@@ -815,10 +811,10 @@ func TestRegressComposedChainMutants(t *testing.T) {
 		})
 
 		var out bytes.Buffer
-		if err := runRegressCommand([]string{"check", "-plan", planPath, "-environment", envPath}, &out); !errors.Is(err, cudaregress.ErrEnvironmentDrift) || out.Len() != 0 {
+		if err := runRegressCommand([]string{"check", "-plan", planPath, "-environment", envPath}, &out); !errors.Is(err, diag.ErrEnvironmentDrift) || out.Len() != 0 {
 			t.Fatalf("drifted environment accepted by check: err=%v out=%q", err, out.String())
 		}
-		if err := runRegressCommand([]string{"replay", "-plan", planPath, "-spec", specPath, "-environment", envPath, "-o", filepath.Join(t.TempDir(), "receipts")}, &out); !errors.Is(err, cudaregress.ErrEnvironmentDrift) || out.Len() != 0 {
+		if err := runRegressCommand([]string{"replay", "-plan", planPath, "-spec", specPath, "-environment", envPath, "-o", filepath.Join(t.TempDir(), "receipts")}, &out); !errors.Is(err, diag.ErrEnvironmentDrift) || out.Len() != 0 {
 			t.Fatalf("drifted environment accepted by replay: err=%v out=%q", err, out.String())
 		}
 	})
@@ -842,14 +838,14 @@ func TestRegressComposedChainMutants(t *testing.T) {
 			"-history-binding", bindingPath,
 			"-history-out", historyOut,
 		}, &out)
-		if !errors.Is(err, cudaregress.ErrExecutionHalted) || !strings.Contains(err.Error(), cudaregress.ErrCorrectnessOracleFailed.Error()) || out.Len() != 0 {
+		if !errors.Is(err, diag.ErrExecutionHalted) || !strings.Contains(err.Error(), diag.ErrCorrectnessOracleFailed.Error()) || out.Len() != 0 {
 			t.Fatalf("oracle mismatch did not fail with halted oracle error: err=%v out=%q", err, out.String())
 		}
 		var cmdReceipt replayCommandReceipt
 		if err := readStrictFile(filepath.Join(receiptsDir, "command.json"), &cmdReceipt); err != nil {
 			t.Fatal(err)
 		}
-		if cmdReceipt.Execution == nil || !cmdReceipt.Execution.Partial || cmdReceipt.Execution.OutputsVerified || cmdReceipt.Comparison == nil || cmdReceipt.Comparison.Verdict != cudaprofilehistory.Unknown || cmdReceipt.HistoryRecordKey != "" || cmdReceipt.HistoryWithheldReason == "" {
+		if cmdReceipt.Execution == nil || !cmdReceipt.Execution.Partial || cmdReceipt.Execution.OutputsVerified || cmdReceipt.Comparison == nil || cmdReceipt.Comparison.Verdict != cudaprof.Unknown || cmdReceipt.HistoryRecordKey != "" || cmdReceipt.HistoryWithheldReason == "" {
 			t.Fatalf("oracle mismatch did not withhold comparison and history: %+v", cmdReceipt)
 		}
 		if _, statErr := os.Stat(historyOut); !os.IsNotExist(statErr) {
@@ -860,41 +856,41 @@ func TestRegressComposedChainMutants(t *testing.T) {
 	t.Run("history_binding_and_template_mutants_withhold_history", func(t *testing.T) {
 		for _, tc := range []struct {
 			name   string
-			mutate func(*testing.T, *cudaprofilehistory.Record, *historyBindingFile)
+			mutate func(*testing.T, *cudaprof.HistoryRecord, *historyBindingFile)
 			want   string
 		}{
 			{
 				name: "stale_plan_digest_in_binding",
-				mutate: func(_ *testing.T, _ *cudaprofilehistory.Record, b *historyBindingFile) {
+				mutate: func(_ *testing.T, _ *cudaprof.HistoryRecord, b *historyBindingFile) {
 					b.PlanFrozenDigest = strings.Repeat("0", 64)
 				},
 				want: "history binding does not match",
 			},
 			{
 				name: "stale_template_digest_in_binding",
-				mutate: func(_ *testing.T, _ *cudaprofilehistory.Record, b *historyBindingFile) {
+				mutate: func(_ *testing.T, _ *cudaprof.HistoryRecord, b *historyBindingFile) {
 					b.HistoryTemplateDigest = strings.Repeat("0", 64)
 				},
 				want: "history binding does not match",
 			},
 			{
 				name: "workload_mismatch_in_binding",
-				mutate: func(_ *testing.T, _ *cudaprofilehistory.Record, b *historyBindingFile) {
+				mutate: func(_ *testing.T, _ *cudaprof.HistoryRecord, b *historyBindingFile) {
 					b.PlanWorkload.WorkloadName = "other_workload"
 				},
 				want: "history binding does not match",
 			},
 			{
 				name: "environment_clock_mismatch_in_template",
-				mutate: func(_ *testing.T, rec *cudaprofilehistory.Record, _ *historyBindingFile) {
+				mutate: func(_ *testing.T, rec *cudaprof.HistoryRecord, _ *historyBindingFile) {
 					rec.Environment.Clock = "different-clock"
 				},
 				want: "history environment does not match observed environment",
 			},
 			{
 				name: "unclosed_artifact_in_template",
-				mutate: func(t *testing.T, rec *cudaprofilehistory.Record, _ *historyBindingFile) {
-					otherArt, err := cudakernel.NewArtifact(cudakernel.KindPTX, []byte(".version 8.0\n.target sm_90\n.address_size 64\n// unclosed\n.visible .entry gemm_kernel() { ret; }\n"), "gemm_kernel", cudakernel.Schema{}, "sm_90")
+				mutate: func(t *testing.T, rec *cudaprof.HistoryRecord, _ *historyBindingFile) {
+					otherArt, err := kernel.NewArtifact(kernel.KindPTX, []byte(".version 8.0\n.target sm_90\n.address_size 64\n// unclosed\n.visible .entry gemm_kernel() { ret; }\n"), "gemm_kernel", kernel.Schema{}, "sm_90")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -912,7 +908,7 @@ func TestRegressComposedChainMutants(t *testing.T) {
 				writeJSONFile(t, templatePath, template)
 				if tc.name != "stale_template_digest_in_binding" {
 					var err error
-					binding.HistoryTemplateDigest, _, err = cudaregress.ComputeFileDigest(templatePath)
+					binding.HistoryTemplateDigest, _, err = diag.ComputeFileDigest(templatePath)
 					if err != nil {
 						t.Fatal(err)
 					}

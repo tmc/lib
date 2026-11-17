@@ -19,8 +19,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/journal"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestWriteCaptureStatusIsPortableNoCodeRecording(t *testing.T) {
@@ -33,7 +33,7 @@ func TestWriteCaptureStatusIsPortableNoCodeRecording(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	_ = f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestWriteCaptureStatusStampsBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	_ = f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestWriteCaptureStatusPreservesActivityAttributionLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	_ = f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestWriteCaptureStatusPreservesKernelGeometryLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	_ = f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestObserveJournalPreservesKernelGeometry(t *testing.T) {
 func TestWriteCaptureRemovesTempFileOnFailure(t *testing.T) {
 	orig := writeCaptureLimits
 	t.Cleanup(func() { writeCaptureLimits = orig })
-	writeCaptureLimits = func(w io.Writer, _ *cudacapture.Capture, _ cudacapture.Limits) error {
+	writeCaptureLimits = func(w io.Writer, _ *cudaprof.Capture, _ cudaprof.Limits) error {
 		w.Write([]byte("partial"))
 		return errors.New("encode failed")
 	}
@@ -360,15 +360,15 @@ func TestWriteCaptureBudgetsIsolationReceipt(t *testing.T) {
 			}
 			c, _ := readCaptureAndManifest(t, path)
 			if tt.reason == "" {
-				if len(omitted) != 0 || !bytes.Equal(c.Files[isolation.Attachment], receipt) {
+				if len(omitted) != 0 || !bytes.Equal(c.Files[cudaprof.Attachment], receipt) {
 					t.Fatalf("receipt not kept: omitted %+v", omitted)
 				}
 				return
 			}
-			if len(omitted) != 1 || omitted[0].Name != isolation.Attachment || omitted[0].Bytes != int64(len(receipt)) || omitted[0].SHA256 != hex.EncodeToString(sum[:]) || !strings.Contains(omitted[0].Reason, tt.reason) {
-				t.Fatalf("omitted %+v, want %s with its size, digest and %q", omitted, isolation.Attachment, tt.reason)
+			if len(omitted) != 1 || omitted[0].Name != cudaprof.Attachment || omitted[0].Bytes != int64(len(receipt)) || omitted[0].SHA256 != hex.EncodeToString(sum[:]) || !strings.Contains(omitted[0].Reason, tt.reason) {
+				t.Fatalf("omitted %+v, want %s with its size, digest and %q", omitted, cudaprof.Attachment, tt.reason)
 			}
-			if _, ok := c.Files[isolation.Attachment]; ok {
+			if _, ok := c.Files[cudaprof.Attachment]; ok {
 				t.Fatal("capture holds the omitted receipt")
 			}
 			if got := captureIsolation(c); got.State != "unchecked" {
@@ -457,7 +457,7 @@ func TestRunCaptureCommandPreservesTargetFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	_ = f.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -1238,7 +1238,7 @@ func TestObserveJournalCarriesMarkersToNVTXLabels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observeJournal: %v", err)
 	}
-	p := cudacapture.BuildActivityProfile(sessionHex, 1234, activities, apis)
+	p := cudaprof.BuildActivityProfile(sessionHex, 1234, activities, apis)
 
 	got := map[string][]string{}
 	for _, s := range p.Sample {

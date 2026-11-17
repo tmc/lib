@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // attachUnits names, for each module, the generated translation unit its
@@ -19,7 +19,7 @@ import (
 // the image says only what the compiler emitted, and the compiler does not
 // record which generator produced its input. Two builds of one unit therefore
 // both match it, which is right: they are two builds of one unit.
-func attachUnits(c *cudacapture.Capture, activities []captureActivity, attachments map[string][]byte) {
+func attachUnits(c *cudaprof.Capture, activities []captureActivity, attachments map[string][]byte) {
 	units := map[string]string{} // unit name -> attachment name
 	for name, data := range attachments {
 		if !strings.HasPrefix(name, "unit-") || !strings.HasSuffix(name, ".json") {

@@ -14,10 +14,10 @@ import (
 
 	"github.com/google/pprof/driver"
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaptx"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
-	"github.com/tmc/lib/nvidia/x/tileir"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type exampleMetadata struct {
@@ -43,7 +43,9 @@ func main() {
 	if err := run(); err != nil {
 		var exitErr *exitCodeError
 		if errors.As(err, &exitErr) {
-			log.Print(exitErr)
+			if exitErr.Err != nil {
+				log.Print(exitErr)
+			}
 			os.Exit(exitErr.Code)
 		}
 		log.Fatal(err)
@@ -55,7 +57,12 @@ type exitCodeError struct {
 	Err  error
 }
 
-func (e *exitCodeError) Error() string { return e.Err.Error() }
+func (e *exitCodeError) Error() string {
+	if e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
 func (e *exitCodeError) Unwrap() error { return e.Err }
 
 func run() error {
@@ -78,7 +85,7 @@ func run() error {
 	}
 
 	// Determine if path is a file or a directory
-	var cap *cudacapture.Capture
+	var cap *cudaprof.Capture
 	var isTempDir bool
 	var extractDir string
 	var isIKETProfile bool
@@ -96,13 +103,13 @@ func run() error {
 		isIKETProfile = true
 		extractDir = filepath.Dir(path)
 	} else if fi.IsDir() {
-		cap, err = cudacapture.ReadDir(path)
+		cap, err = cudaprof.ReadDir(path)
 		if err != nil {
 			return fmt.Errorf("verify capture: %w", err)
 		}
 		extractDir = path
 	} else if isBundlePath(path) {
-		cap, err = readBundleCapturePath(path, cudacapture.Limits{})
+		cap, err = readBundleCapturePath(path, cudaprof.Limits{})
 		if err != nil {
 			return fmt.Errorf("verify capture: %w", err)
 		}
@@ -139,14 +146,14 @@ func run() error {
 		}
 		defer f.Close()
 
-		cap, err = cudacapture.Read(f)
+		cap, err = cudaprof.Read(f)
 		if err != nil {
 			// If reading embedded capture fails, try reading as directory next to it or as bundle
 			dir := filepath.Dir(path)
-			if dCap, dErr := cudacapture.ReadDir(dir); dErr == nil {
+			if dCap, dErr := cudaprof.ReadDir(dir); dErr == nil {
 				cap = dCap
 				extractDir = dir
-			} else if bCap, bErr := readBundleCapturePath(path, cudacapture.Limits{}); bErr == nil {
+			} else if bCap, bErr := readBundleCapturePath(path, cudaprof.Limits{}); bErr == nil {
 				cap = bCap
 			} else {
 				return fmt.Errorf("verify capture: %w", err)
@@ -181,7 +188,7 @@ func run() error {
 		}
 	}
 
-	code, err := cudacapture.LoadCode(cap)
+	code, err := cudaprof.LoadCode(cap)
 	if err != nil {
 		// A source-fusion failure invalidates the source tier and nothing else.
 		// The kernel ranking a reader comes here for is built from the CUBIN
@@ -190,7 +197,7 @@ func run() error {
 		// code that was just changed. Degrade to the intact tier and say so on
 		// stderr, where it travels with the ranking rather than sitting in a
 		// document someone has to remember to read.
-		var fusion *cudacapture.SourceFusionError
+		var fusion *cudaprof.SourceFusionError
 		if errors.As(err, &fusion) && code != nil {
 			fmt.Fprintf(os.Stderr, "cudaprof: %v\n", fusion)
 			fmt.Fprintf(os.Stderr, "cudaprof: rendering the kernel-level ranking without source attribution; source and PTX views of this capture are unavailable\n")
@@ -201,7 +208,7 @@ func run() error {
 			if len(cap.CodeUnavailable) == 0 {
 				return err
 			}
-			code = &cudacapture.Code{}
+			code = &cudaprof.Code{}
 		}
 	}
 	var tool *objectTool
@@ -214,7 +221,7 @@ func run() error {
 	if tool == nil {
 		tool = &objectTool{images: make(map[string]*objectImage)}
 	}
-	var limits cudacapture.Limits
+	var limits cudaprof.Limits
 	fetch := &fetcher{path: path, dir: extractDir, cap: cap, tool: tool, limits: limits}
 	args, allowUnknownCoverage := stripCoverageFlag(os.Args[1:])
 	if handled, err := retainedDisasm(os.Stdout, args, cap.Profile, tool); handled {
@@ -249,7 +256,7 @@ func pack(output, input string) (err error) {
 		return fmt.Errorf("pack requires a capture directory's gpu.pprof")
 	}
 	dir := filepath.Dir(input)
-	cap, err := cudacapture.ReadDir(dir)
+	cap, err := cudaprof.ReadDir(dir)
 	if err != nil {
 		return err
 	}
@@ -257,7 +264,7 @@ func pack(output, input string) (err error) {
 	if err != nil {
 		return err
 	}
-	err = cudacapture.Write(f, cap)
+	err = cudaprof.Write(f, cap)
 	err = errors.Join(err, f.Close())
 	if err != nil {
 		os.Remove(output)
@@ -268,7 +275,7 @@ func pack(output, input string) (err error) {
 // extract unpacks a capture under limits, which admit the bounds the capture
 // records it was written under; see readCapturePathLimits. The directory
 // records the same bounds, so it reads back as the file did.
-func extract(dir, input string, limits cudacapture.Limits) (err error) {
+func extract(dir, input string, limits cudaprof.Limits) (err error) {
 	f, err := os.Open(input)
 	if err != nil {
 		return err
@@ -276,18 +283,18 @@ func extract(dir, input string, limits cudacapture.Limits) (err error) {
 	defer f.Close()
 
 	limits = trustedLimits(limits, fileSize(input))
-	cap, err := cudacapture.ReadLimits(f, limits)
+	cap, err := cudaprof.ReadLimits(f, limits)
 	if err != nil {
 		return readLimitRemedy(err)
 	}
-	return readLimitRemedy(cudacapture.WriteDirLimits(dir, cap, limits))
+	return readLimitRemedy(cudaprof.WriteDirLimits(dir, cap, limits))
 }
 
 type fetcher struct {
 	path, dir string
-	cap       *cudacapture.Capture
+	cap       *cudaprof.Capture
 	tool      *objectTool
-	limits    cudacapture.Limits
+	limits    cudaprof.Limits
 }
 
 func (f *fetcher) Fetch(src string, duration, timeout time.Duration) (*profile.Profile, string, error) {
@@ -306,7 +313,7 @@ func (f *fetcher) Fetch(src string, duration, timeout time.Duration) (*profile.P
 			return nil, "", err
 		}
 		defer file.Close()
-		if secCap, err := cudacapture.ReadLimits(file, f.limits); err == nil && secCap.Profile != nil {
+		if secCap, err := cudaprof.ReadLimits(file, f.limits); err == nil && secCap.Profile != nil {
 			p := secCap.Profile.Copy()
 			resolveSourceLocations(p, secCap.Files, f.dir)
 			return p, path, nil
@@ -432,14 +439,14 @@ func runExplainCommand(args []string) error {
 		return errors.New(explainUsage)
 	}
 	stmt := strings.Join(args, " ")
-	info := cudaptx.Explain(stmt)
+	info := ptx.Explain(stmt)
 	if info != nil && (info.Doc != nil || len(info.Modifiers) > 0) {
 		fmt.Print(info.Markdown())
 		return nil
 	}
-	doc := cudaptx.LookupDoc(stmt)
+	doc := ptx.LookupDoc(stmt)
 	if doc != nil {
-		h := &cudaptx.HoverInfo{
+		h := &ptx.HoverInfo{
 			Opcode:    doc.Name,
 			Mnemonic:  doc.Name,
 			Doc:       doc,
@@ -626,7 +633,7 @@ func isIdentByte(c byte) bool {
 // A capture of a target that died or exited nonzero is the exception: its
 // records are real up to the point the target stopped, so it is read, with a
 // warning on w that says where they end.
-func preflightCapture(w io.Writer, cap *cudacapture.Capture) error {
+func preflightCapture(w io.Writer, cap *cudaprof.Capture) error {
 	reason, failed := capturefiles.Failure(cap)
 	if !failed {
 		return nil

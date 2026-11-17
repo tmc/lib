@@ -23,15 +23,13 @@ import (
 	"text/tabwriter"
 
 	"github.com/ianlancetaylor/demangle"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/pairedtiming"
+
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 const deltaUsage = "usage: cudaprof delta [-ops FILE|default|ds4] [-marker [ENGINE=]REGEX ...] [-token-kernel [ENGINE=]REGEX ...] [-digest ARM=DIGEST ...] [-position-start [ARM=]N ...] [-census] [-prefill-index N] [-servebench FILE] [-uncaptured ARM=FILE ...] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp FILE] [-otlp-file FILE] [-gate] [-allow-untrusted] [-json] A.pprof[,A2.pprof...] B.pprof[,B2.pprof...] [C.pprof[,C2.pprof...]...]"
@@ -116,7 +114,7 @@ type deltaOptions struct {
 	json           bool
 	maxRecords     int64
 	journalBytes   int64
-	limits         cudacapture.Limits
+	limits         cudaprof.Limits
 }
 
 // DeltaReport is the JSON and structured output of "cudaprof delta".
@@ -966,7 +964,7 @@ func medianInt64(vals []int64) float64 {
 	return float64(s[n/2-1]+s[n/2]) / 2.0
 }
 
-func openDeltaCapture(path string, limits cudacapture.Limits) (*cudacapture.Capture, string, error) {
+func openDeltaCapture(path string, limits cudaprof.Limits) (*cudaprof.Capture, string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, "", err
@@ -991,14 +989,14 @@ func openDeltaCapture(path string, limits cudacapture.Limits) (*cudacapture.Capt
 				}
 			}
 			if len(files) > 0 {
-				return &cudacapture.Capture{Files: files}, abs, nil
+				return &cudaprof.Capture{Files: files}, abs, nil
 			}
 		}
 	}
 	return nil, abs, err
 }
 
-func decodeCaptureAllowIncomplete(cap *cudacapture.Capture, maxRecords, journalBytes int64) (captureResult, timeline.Records, []string, error) {
+func decodeCaptureAllowIncomplete(cap *cudaprof.Capture, maxRecords, journalBytes int64) (captureResult, timeline.Records, []string, error) {
 	var failures []string
 	var status captureResult
 	if data, ok := cap.Files["capture-status.json"]; ok {
@@ -1049,7 +1047,7 @@ func decodeCaptureAllowIncomplete(cap *cudacapture.Capture, maxRecords, journalB
 
 	journals := make(map[string][]byte)
 	for name, data := range cap.Files {
-		if cudacapture.IsJournalName(name) {
+		if cudaprof.IsJournalName(name) {
 			journals[name] = data
 		}
 	}
@@ -2998,8 +2996,8 @@ func computeKDur(run *DeltaCaptureRun, rx *regexp.Regexp) *DeltaKDurArm {
 			PerStep:  round2(float64(len(d)) / nSteps),
 			MeanUS:   round3(sum / float64(len(d))),
 			MedianUS: round3(medianFloat64(d)),
-			P10US:    round3(quantile.NearestRank(d, 10)),
-			P90US:    round3(quantile.NearestRank(d, 90)),
+			P10US:    round3(cudaprof.NearestRank(d, 10)),
+			P90US:    round3(cudaprof.NearestRank(d, 90)),
 		}
 	}
 	return out
@@ -3481,10 +3479,10 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 	if strings.Contains(path, "://") {
 		return 0, "", fmt.Errorf("otlp output must be a local file path")
 	}
-	comparison := cudaotlp.DeltaComparison{Trusted: report.Trusted}
+	comparison := cudaprof.DeltaComparison{Trusted: report.Trusted}
 	for _, arm := range report.Arms {
 		d := arm.DecodeStep
-		a := cudaotlp.DeltaArm{Name: arm.Name, Engine: arm.Engine, Concurrency: deltaConcurrency(arm.Engine, arm.Window.DecodeTokenGrid), SteadyDecodeSteps: arm.StepCounts.SteadyDecode, PrefillSteps: arm.StepCounts.Prefill, KernelsPerStep: d.Kernels, WallMS: d.WallMS, BusyMS: d.BusyMS, IdleMS: d.IdleMS, GemmMS: d.GemmAllFiveMS, Ops: map[string]float64{}, Valid: true}
+		a := cudaprof.DeltaArm{Name: arm.Name, Engine: arm.Engine, Concurrency: deltaConcurrency(arm.Engine, arm.Window.DecodeTokenGrid), SteadyDecodeSteps: arm.StepCounts.SteadyDecode, PrefillSteps: arm.StepCounts.Prefill, KernelsPerStep: d.Kernels, WallMS: d.WallMS, BusyMS: d.BusyMS, IdleMS: d.IdleMS, GemmMS: d.GemmAllFiveMS, Ops: map[string]float64{}, Valid: true}
 		for _, capture := range report.Validity.Captures {
 			if capture.Arm == arm.Name && !capture.Valid {
 				a.Valid = false
@@ -3521,7 +3519,7 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 		}
 		comparison.Arms = append(comparison.Arms, a)
 	}
-	spans, err := cudaotlp.DeltaSpans(comparison)
+	spans, err := cudaprof.DeltaSpans(comparison)
 	if err != nil {
 		return 0, path, err
 	}
@@ -3529,7 +3527,7 @@ func emitDeltaOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) 
 	if err != nil {
 		return 0, path, err
 	}
-	err = cudaotlp.WriteSpansJSONL(f, spans)
+	err = cudaprof.WriteSpansJSONL(f, spans)
 	closeErr := f.Close()
 	if err != nil {
 		return 0, path, err
@@ -3558,14 +3556,14 @@ func otlpSpanID(n int, parts ...any) string {
 	return hex.EncodeToString(sum[:n])
 }
 
-type deltaOTLPSpan = cudaotlp.Span
+type deltaOTLPSpan = cudaprof.Span
 
 func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, error) {
 	const (
 		fullSteps = 50
 		keepEvery = 10
 	)
-	var allSpans []cudaotlp.Span
+	var allSpans []cudaprof.Span
 	for _, arm := range report.Arms {
 		type ncuKey struct {
 			name, grid, block string
@@ -3601,7 +3599,7 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 					}
 				}
 			}
-			rootSpan := cudaotlp.Span{
+			rootSpan := cudaprof.Span{
 				TraceID:  traceID,
 				SpanID:   rootID,
 				ParentID: "",
@@ -3609,8 +3607,8 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 				Start:    uint64(max(0, t0+off)),
 				End:      uint64(max(0, max(t1, t0)+off)),
 				Attrs: map[string]any{
-					"pass":              cudaotlp.PassTiming,
-					"span_kind":         cudaotlp.SpanKindCapture,
+					"pass":              cudaprof.PassTiming,
+					"span_kind":         cudaprof.SpanKindCapture,
 					"engine":            run.Engine,
 					"concurrency":       concurrency,
 					"capture_id":        capID,
@@ -3623,23 +3621,23 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 					"ops_sum_over_busy": run.DecodeStep.OpsSumOverBusy,
 					"unmatched_pct":     run.Validity.UnmatchedPctOfKernelTime,
 				},
-				Events: []cudaotlp.Event{},
+				Events: []cudaprof.Event{},
 			}
 			allSpans = append(allSpans, rootSpan)
 
 			for i, s := range run.steps {
 				phase := "decode"
-				spanKind := cudaotlp.SpanKindStep
+				spanKind := cudaprof.SpanKindStep
 				spanName := "decode_step"
 				if s.Tokens > run.Window.DecodeTokenGrid {
 					phase = "prefill"
-					spanKind = cudaotlp.SpanKindPrefill
+					spanKind = cudaprof.SpanKindPrefill
 					spanName = "prefill"
 				}
 				keep := i < fullSteps || i%keepEvery == 0
 				stepID := otlpSpanID(8, capID, "step", i)
 				sAttrs := map[string]any{
-					"pass":            cudaotlp.PassTiming,
+					"pass":            cudaprof.PassTiming,
 					"span_kind":       spanKind,
 					"engine":          run.Engine,
 					"concurrency":     concurrency,
@@ -3658,7 +3656,7 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 				for k, v := range s.PhaseOps {
 					sAttrs["op_"+k+"_ms"] = float64(v) / 1e6
 				}
-				allSpans = append(allSpans, cudaotlp.Span{
+				allSpans = append(allSpans, cudaprof.Span{
 					TraceID:  traceID,
 					SpanID:   stepID,
 					ParentID: rootID,
@@ -3666,7 +3664,7 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 					Start:    uint64(max(0, s.Start+off)),
 					End:      uint64(max(0, max(s.End, s.Start)+off)),
 					Attrs:    sAttrs,
-					Events:   []cudaotlp.Event{},
+					Events:   []cudaprof.Event{},
 				})
 				if !keep {
 					continue
@@ -3692,8 +3690,8 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 					kStart := uint64(max(0, wr.act.Start+off))
 					kEnd := uint64(max(0, max(wr.act.End, wr.act.Start)+off))
 					kAttrs := map[string]any{
-						"pass":        cudaotlp.PassTiming,
-						"span_kind":   cudaotlp.SpanKindKernel,
+						"pass":        cudaprof.PassTiming,
+						"span_kind":   cudaprof.SpanKindKernel,
 						"engine":      run.Engine,
 						"concurrency": concurrency,
 						"capture_id":  capID,
@@ -3704,7 +3702,7 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 						"phase":       phase,
 						"SampleRate":  sampleRate,
 					}
-					kEvents := []cudaotlp.Event{}
+					kEvents := []cudaprof.Event{}
 					grid := fmt.Sprintf("%d,%d,%d", wr.act.Grid[0], wr.act.Grid[1], wr.act.Grid[2])
 					block := fmt.Sprintf("%d,%d,%d", wr.act.Block[0], wr.act.Block[1], wr.act.Block[2])
 					nr := ncuByExact[ncuKey{kName, grid, block}]
@@ -3725,11 +3723,11 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 						if len(nr.SASSHot) > 0 {
 							kAttrs["sass_hot"] = nr.SASSHot
 							for hIdx, hs := range nr.SASSHot {
-								kEvents = append(kEvents, cudaotlp.Event{
+								kEvents = append(kEvents, cudaprof.Event{
 									Time: kStart + uint64(hIdx),
 									Name: "sass_hot",
 									Attrs: map[string]any{
-										"pass":             cudaotlp.PassTiming,
+										"pass":             cudaprof.PassTiming,
 										"engine":           run.Engine,
 										"concurrency":      concurrency,
 										"capture_id":       capID,
@@ -3763,7 +3761,7 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 							kAttrs["stall_shares_pct"] = nr.StallSharesPct
 						}
 					}
-					allSpans = append(allSpans, cudaotlp.Span{
+					allSpans = append(allSpans, cudaprof.Span{
 						TraceID:  traceID,
 						SpanID:   kID,
 						ParentID: stepID,
@@ -4078,8 +4076,8 @@ func gateRegressed(deltaMS, pairedMS, floorMS, p float64) bool {
 	if deltaMS <= floorMS {
 		return false
 	}
-	o, _ := pairedtiming.Decide(pairedMS, floorMS, p, 0.05)
-	return o == pairedtiming.Slower
+	o, _ := timing.Decide(pairedMS, floorMS, p, 0.05)
+	return o == timing.Slower
 }
 
 func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
@@ -4128,7 +4126,7 @@ func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 						spills = append(spills, fmt.Sprintf("%s/%s: %d STL/LDL spills", arm.Name, kd.Name, kd.LocalSpills))
 					}
 					for _, hot := range kd.SASSHot {
-						if cudasass.ClassifyRole(hot.SASS) == cudasass.RoleLocalMem {
+						if sass.ClassifyRole(hot.SASS) == sass.RoleLocalMem {
 							spills = append(spills, fmt.Sprintf("%s/%s@%s: %s (RoleLocalMem)", arm.Name, kd.Name, hot.PCOffset, hot.SASS))
 						}
 					}
@@ -4138,7 +4136,7 @@ func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 		if report.NCUJoined != nil {
 			for _, nr := range report.NCUJoined[arm.Name] {
 				for _, hot := range nr.SASSHot {
-					if cudasass.ClassifyRole(hot.SASS) == cudasass.RoleLocalMem {
+					if sass.ClassifyRole(hot.SASS) == sass.RoleLocalMem {
 						spills = append(spills, fmt.Sprintf("%s/%s@%s: %s (RoleLocalMem)", arm.Name, nr.KernelName, hot.PCOffset, hot.SASS))
 					}
 				}
@@ -4249,20 +4247,20 @@ func evaluateDeltaGate(report *DeltaReport) *DeltaGateResult {
 	nPairs := min(len(baseSamples), len(targetSamples))
 	nQuartets := nPairs / 2
 	if nQuartets >= 1 {
-		abbaSteps := make([]cudagraph.ABBAStep, 0, nQuartets*4)
+		abbaSteps := make([]iket.ABBAStep, 0, nQuartets*4)
 		for q := 0; q < nQuartets; q++ {
 			i0 := 2 * q
 			i1 := 2*q + 1
 			// Arm "A" is targetArm, Arm "B" is baseArm -> MedianDeltaNs = medA - medB = target - base.
 			abbaSteps = append(abbaSteps,
-				cudagraph.ABBAStep{Trial: 4*q + 0, Arm: "A", Trace: buildSampleTrace(targetSamples[i0])},
-				cudagraph.ABBAStep{Trial: 4*q + 1, Arm: "B", Trace: buildSampleTrace(baseSamples[i0])},
-				cudagraph.ABBAStep{Trial: 4*q + 2, Arm: "B", Trace: buildSampleTrace(baseSamples[i1])},
-				cudagraph.ABBAStep{Trial: 4*q + 3, Arm: "A", Trace: buildSampleTrace(targetSamples[i1])},
+				iket.ABBAStep{Trial: 4*q + 0, Arm: "A", Trace: buildSampleTrace(targetSamples[i0])},
+				iket.ABBAStep{Trial: 4*q + 1, Arm: "B", Trace: buildSampleTrace(baseSamples[i0])},
+				iket.ABBAStep{Trial: 4*q + 2, Arm: "B", Trace: buildSampleTrace(baseSamples[i1])},
+				iket.ABBAStep{Trial: 4*q + 3, Arm: "A", Trace: buildSampleTrace(targetSamples[i1])},
 			)
 		}
 
-		if abbaRep, err := cudagraph.CompareReplayJitterABBA(abbaSteps); err == nil {
+		if abbaRep, err := iket.CompareReplayJitterABBA(abbaSteps); err == nil {
 			armMetricMS := func(arm *DeltaArm, m string) float64 {
 				switch m {
 				case "wall":

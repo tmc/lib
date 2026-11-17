@@ -5,15 +5,15 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func TestTraceCorrelationAnnotations(t *testing.T) {
 	records := []traceRecord{
-		{journal: "j", kind: trackHost, rec: cuptiactivity.Record{Kind: cupti.ActivityKindDriver, CorrelationID: 7, Start: 10, End: 15, Complete: true, ProcessID: 1, ThreadID: 2}},
-		{journal: "j", kind: trackNVTX, rec: cuptiactivity.Record{Kind: cupti.ActivityKindMarker, Name: "operation", Start: 5, End: 20, Complete: true, ProcessID: 1, ThreadID: 2}},
-		{journal: "j", kind: trackDevice, rec: cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, Name: "kernel", CorrelationID: 7, Start: 30, End: 40, Complete: true}},
-		{journal: "other", kind: trackDevice, rec: cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, Name: "other", CorrelationID: 7, Start: 30, End: 40, Complete: true}},
+		{journal: "j", kind: trackHost, rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindDriver, CorrelationID: 7, Start: 10, End: 15, Complete: true, ProcessID: 1, ThreadID: 2}},
+		{journal: "j", kind: trackNVTX, rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindMarker, Name: "operation", Start: 5, End: 20, Complete: true, ProcessID: 1, ThreadID: 2}},
+		{journal: "j", kind: trackDevice, rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Name: "kernel", CorrelationID: 7, Start: 30, End: 40, Complete: true}},
+		{journal: "other", kind: trackDevice, rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Name: "other", CorrelationID: 7, Start: 30, End: 40, Complete: true}},
 	}
 	annotateTraceCorrelations(records)
 	if len(records[2].annotations) <= len(records[3].annotations) {

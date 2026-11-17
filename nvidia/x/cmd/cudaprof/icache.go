@@ -13,8 +13,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/elfinspect"
+	"github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const icacheUsage = "usage: cudaprof icache [-grep RE] [-json] [--capture-file-bytes=N] [--capture-total-bytes=N] capture.pprof"
@@ -137,7 +137,7 @@ func runIcacheCommand(rawArgs []string, stdout io.Writer) error {
 }
 
 // icacheReport builds the report from the counters in cap's status.
-func icacheReport(cap *cudacapture.Capture, re *regexp.Regexp) (*IcacheReport, error) {
+func icacheReport(cap *cudaprof.Capture, re *regexp.Regexp) (*IcacheReport, error) {
 	var status struct {
 		Status struct {
 			Metrics *captureMetrics `json:"metrics"`
@@ -281,7 +281,7 @@ func medianRatios(sets []IcacheRatios) *IcacheRatios {
 // bytes are the section's size and nothing else: a callee the compiler did
 // not inline lies inside its caller's section and is counted there.
 func kernelSectionBytes(image []byte) map[string][2]uint64 {
-	f, err := elfinspect.OpenCubin(bytes.NewReader(image))
+	f, err := elf.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		return nil
 	}

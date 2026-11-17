@@ -16,14 +16,10 @@ import (
 
 	"github.com/ianlancetaylor/demangle"
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalowering"
-	"github.com/tmc/lib/nvidia/x/cudaprof/gaps"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
-	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/window"
+
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // Compare answers "why is target slower than base" for two captures of one
@@ -138,7 +134,7 @@ type compareOptions struct {
 	journalBytes int64
 	// limits bounds the artifacts read from each capture, as capture
 	// --capture-file-bytes and --capture-total-bytes allowed it to write.
-	limits cudacapture.Limits
+	limits cudaprof.Limits
 
 	// warmup, when set, cuts the prologue off the front of each window the
 	// way gaps cuts its steady state; its maxRecords and journalBytes are
@@ -179,7 +175,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("compare: %w", err)
 	}
-	var caps [2]*cudacapture.Capture
+	var caps [2]*cudaprof.Capture
 	for i, path := range paths {
 		abs, err := filepath.Abs(path)
 		if err != nil {
@@ -238,7 +234,7 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	fs.StringVar(&opts.by, "by", "", "also group kernels by the NVTX ranges open at their launch: `phase` (forward, backward, optimizer) range (the innermost range) or module (the innermost range with layer indices folded to *)")
 	fs.BoolVar(&opts.allowUnresolved, "allow-unresolved", false, "report window totals even when graph replay hides the per-op census")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode per capture (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
-	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudacapture.MaxCaptureInputBytes))
+	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
 	var warmup gapOptions
 	fs.Float64Var(&warmup.warmupMS, "warmup-ms", 0, "start each window `N` ms after its first device activity, as gaps does")
 	fs.StringVar(&warmup.warmupUntil, "warmup-until", "", "start each window at its first kernel matching `RE`, as gaps does")
@@ -385,7 +381,7 @@ func splitOpRule(line string) (pattern, op string, err error) {
 // with its template arguments.
 func opKey(name string, templates bool) string {
 	if !templates {
-		return cudalowering.MatchKey(name)
+		return sass.MatchKey(name)
 	}
 	name = strings.TrimSpace(name)
 	if key, err := demangle.ToString(name, demangle.NoParams); err == nil && key != "" && key != name {
@@ -571,10 +567,10 @@ type Comparison struct {
 
 // CompareSide is one capture measured over its window.
 type CompareSide struct {
-	Isolation  *isolation.Result `json:"gpu_isolation,omitempty"`
-	Capture    string            `json:"capture"`
-	Window     string            `json:"window"`
-	WindowNote string            `json:"window_note,omitempty"`
+	Isolation  *cudaprof.Result `json:"gpu_isolation,omitempty"`
+	Capture    string           `json:"capture"`
+	Window     string           `json:"window"`
+	WindowNote string           `json:"window_note,omitempty"`
 	// TargetEnd says why the capture is whole although its target did not
 	// exit 0: it died after every generation finalized, or it held none of
 	// the capture. Empty for a target that exited 0.
@@ -621,7 +617,7 @@ type CompareSide struct {
 	// Selection is the named windows the side was measured over, when
 	// -window chose them. The window is then their union, StartTimestamp
 	// and StopTimestamp its bounds, and WindowNanos the time it covers.
-	Selection *window.Selection `json:"selection,omitempty"`
+	Selection *cudaprof.WindowSelection `json:"selection,omitempty"`
 
 	// SetAside is what sampling for hardware counters took out of the
 	// capture, or nil when it sampled nothing. WindowNanos leaves the
@@ -819,7 +815,7 @@ func spreadOf(ns []int64) *Spread {
 		return nil
 	}
 	slices.Sort(ns)
-	return &Spread{quantile.NearestRank(ns, 10), quantile.NearestRank(ns, 50), quantile.NearestRank(ns, 90)}
+	return &Spread{cudaprof.NearestRank(ns, 10), cudaprof.NearestRank(ns, 50), cudaprof.NearestRank(ns, 90)}
 }
 
 // launchCountChanged reports whether an op's launch count moved by a ratio
@@ -873,9 +869,9 @@ type CompareOp struct {
 	// BasePerStep and TargetPerStep divide each side's launches and
 	// summed time by its capture's step count, under -per-step, and
 	// PerStepRatio is the target's summed time per step over the base's.
-	BasePerStep   *kernelstat.PerStep `json:"base_per_step,omitempty"`
-	TargetPerStep *kernelstat.PerStep `json:"target_per_step,omitempty"`
-	PerStepRatio  *float64            `json:"per_step_ratio,omitempty"`
+	BasePerStep   *cudaprof.PerStep `json:"base_per_step,omitempty"`
+	TargetPerStep *cudaprof.PerStep `json:"target_per_step,omitempty"`
+	PerStepRatio  *float64          `json:"per_step_ratio,omitempty"`
 
 	// LaunchCountChanged is set when the launch counts differ by a ratio
 	// of at least 1.5, or one of them is zero.
@@ -933,7 +929,7 @@ type CompareStageEntry struct {
 }
 
 // compareCaptures measures both captures and joins them by op.
-func compareCaptures(base, target *cudacapture.Capture, rules opRules, stages stageBoundaries, opts compareOptions) (*Comparison, error) {
+func compareCaptures(base, target *cudaprof.Capture, rules opRules, stages stageBoundaries, opts compareOptions) (*Comparison, error) {
 	b, err := measureCompareSide(base, rules, stages, opts)
 	if err != nil {
 		return nil, fmt.Errorf("base: %w", err)
@@ -1404,11 +1400,11 @@ func perStepOps(ops []CompareOp, base, target *StepCount) error {
 	}
 	for i := range ops {
 		o := &ops[i]
-		b, err := kernelstat.Stat{Kernel: o.Op, Launches: o.BaseLaunches, SumNanos: o.BaseSummedNanos}.PerStep(base.Steps)
+		b, err := cudaprof.Stat{Kernel: o.Op, Launches: o.BaseLaunches, SumNanos: o.BaseSummedNanos}.PerStep(base.Steps)
 		if err != nil {
 			return fmt.Errorf("base: %w", err)
 		}
-		t, err := kernelstat.Stat{Kernel: o.Op, Launches: o.TargetLaunches, SumNanos: o.TargetSummedNanos}.PerStep(target.Steps)
+		t, err := cudaprof.Stat{Kernel: o.Op, Launches: o.TargetLaunches, SumNanos: o.TargetSummedNanos}.PerStep(target.Steps)
 		if err != nil {
 			return fmt.Errorf("target: %w", err)
 		}
@@ -1442,7 +1438,7 @@ func medianNanos(ns []int64) int64 {
 		return 0
 	}
 	slices.Sort(ns)
-	return quantile.NearestRank(ns, 50)
+	return cudaprof.NearestRank(ns, 50)
 }
 
 func (o *opTotals) mean() int64 {
@@ -1454,7 +1450,7 @@ func (o *opTotals) mean() int64 {
 
 // measureCompareSide refuses a capture whose records are incomplete, picks its
 // window, and partitions the window.
-func measureCompareSide(cap *cudacapture.Capture, rules opRules, stages stageBoundaries, opts compareOptions) (*CompareSide, error) {
+func measureCompareSide(cap *cudaprof.Capture, rules opRules, stages stageBoundaries, opts compareOptions) (*CompareSide, error) {
 	side, records, err := openCompareSide(cap, opts)
 	if err != nil {
 		return nil, err
@@ -1482,7 +1478,7 @@ func measureCompareSide(cap *cudacapture.Capture, rules opRules, stages stageBou
 }
 
 // openCompareSide decodes a capture's journals and selects its window.
-func openCompareSide(cap *cudacapture.Capture, opts compareOptions) (*CompareSide, timeline.Records, error) {
+func openCompareSide(cap *cudaprof.Capture, opts compareOptions) (*CompareSide, timeline.Records, error) {
 	status, records, err := decodeCompleteCapture(cap, opts.maxRecords, opts.journalBytes)
 	if err != nil {
 		return nil, timeline.Records{}, err
@@ -1608,7 +1604,7 @@ func (s *CompareSide) cutWarmup(records timeline.Records, opts gapOptions) error
 		return acts[i].End < acts[j].End
 	})
 	s.Warmup = describeWarmup(opts)
-	steady := gaps.Steady(acts, int64(opts.warmupMS*1e6), until)
+	steady := cudaprof.Steady(acts, int64(opts.warmupMS*1e6), until)
 	if len(steady) == 0 {
 		return fmt.Errorf("no steady state in the window [%d,%d): the warmup (%s) never ended", s.StartTimestamp, s.StopTimestamp, s.Warmup)
 	}
@@ -1673,8 +1669,8 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 		if class < 0 || a.End < a.Start {
 			continue
 		}
-		if p := sel.Place(a.Start, a.End); p != window.Inside {
-			if p == window.Straddler {
+		if p := sel.Place(a.Start, a.End); p != cudaprof.Inside {
+			if p == cudaprof.Straddler {
 				s.EdgeStraddlers++
 			}
 			continue
@@ -2022,7 +2018,7 @@ func (c *Comparison) writeRatios(w io.Writer) error {
 		}
 		return strconv.FormatFloat(*r, 'f', 3, 64)
 	}
-	perStep := func(p *kernelstat.PerStep) (launches, ns string) {
+	perStep := func(p *cudaprof.PerStep) (launches, ns string) {
 		launches = strconv.FormatFloat(p.Launches, 'g', 6, 64)
 		if !p.Whole {
 			launches += "*"

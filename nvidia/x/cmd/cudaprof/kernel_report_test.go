@@ -13,13 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
-	"github.com/tmc/lib/nvidia/x/cuptisass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func sampleMegakernelInput(name string, durationNs float64, attnDurNs uint64, dramBytes float64, smThroughputPct float64) KernelReportInput {
@@ -56,7 +53,7 @@ func sampleMegakernelInput(name string, durationNs float64, attnDurNs uint64, dr
 	_ = dag.AddEdge("rope", "gqa_attention", "q_rot", "smem")
 	_ = dag.AddEdge("gqa_attention", "swiglu_mlp", "attn_out", "smem")
 
-	stageWork := map[string]cudaroofline.RegionWork{
+	stageWork := map[string]diag.RegionWork{
 		"rmsnorm":       {FLOPs: 1_600_000, Bytes: 800_000},
 		"qkv_gemv":      {FLOPs: 120_000_000, Bytes: 2_500_000},
 		"rope":          {FLOPs: 800_000, Bytes: 400_000},
@@ -81,11 +78,11 @@ ex2.approx.ftz.f32 %f5, %f1;
 		KernelName: name,
 		DeviceName: "NVIDIA L4",
 		Arch:       "sm_89",
-		Residency:  cudaroofline.DeviceResident,
-		Precision:  cudaroofline.BF16Tensor,
+		Residency:  diag.DeviceResident,
+		Precision:  diag.BF16Tensor,
 		FLOPs:      3.944e8,
 		DurationNs: durationNs,
-		RangeResults: []cuptirange.Metric{
+		RangeResults: []cuptix.RangeMetric{
 			{Name: "gpu__time_duration.sum", Value: durationNs},
 			{Name: "dram__bytes_read.sum", Value: dramBytes * 0.85},
 			{Name: "dram__bytes_write.sum", Value: dramBytes * 0.15},
@@ -100,13 +97,13 @@ ex2.approx.ftz.f32 %f5, %f1;
 			{Name: "smsp__sass_average_data_bytes_per_sector_mem_global_op_ld.pct", Value: 96.5},
 			{Name: "smsp__sass_average_data_bytes_per_sector_mem_global_op_st.pct", Value: 100.0},
 		},
-		PCSamples: []cuptipcsampling.SASSMetric{
+		PCSamples: []cuptix.SASSMetric{
 			{
 				PC:           0x0010,
 				KernelName:   name,
 				TotalSamples: 480,
 				StallSamples: 480,
-				Stalls: []cuptipcsampling.PipelineStall{
+				Stalls: []cuptix.PipelineStall{
 					{Name: "stall_long_scoreboard", Samples: 480},
 				},
 			},
@@ -115,7 +112,7 @@ ex2.approx.ftz.f32 %f5, %f1;
 				KernelName:   name,
 				TotalSamples: 220,
 				StallSamples: 220,
-				Stalls: []cuptipcsampling.PipelineStall{
+				Stalls: []cuptix.PipelineStall{
 					{Name: "stall_barrier", Samples: 220},
 				},
 			},
@@ -125,7 +122,7 @@ ex2.approx.ftz.f32 %f5, %f1;
 				TotalSamples: 210,
 				Selected:     50,
 				StallSamples: 160,
-				Stalls: []cuptipcsampling.PipelineStall{
+				Stalls: []cuptix.PipelineStall{
 					{Name: "stall_math_pipe_throttle", Samples: 160},
 				},
 			},
@@ -134,17 +131,17 @@ ex2.approx.ftz.f32 %f5, %f1;
 				KernelName:   name,
 				TotalSamples: 90,
 				StallSamples: 90,
-				Stalls: []cuptipcsampling.PipelineStall{
+				Stalls: []cuptix.PipelineStall{
 					{Name: "stall_mio_throttle", Samples: 90},
 				},
 			},
 		},
 		RequirePCSamples: true,
-		SASSRecords: []cuptisass.Record{
+		SASSRecords: []cuptix.SASSRecord{
 			{
 				FunctionName: name,
 				PCOffset:     0x0010,
-				Values: []cuptisass.InstanceValue{
+				Values: []cuptix.InstanceValue{
 					{MetricID: 1, Value: 48000},
 					{MetricID: 2, Value: 1536000},
 					{MetricID: 3, Value: 0},
@@ -154,7 +151,7 @@ ex2.approx.ftz.f32 %f5, %f1;
 			{
 				FunctionName: name,
 				PCOffset:     0x0020,
-				Values: []cuptisass.InstanceValue{
+				Values: []cuptix.InstanceValue{
 					{MetricID: 1, Value: 16000},
 					{MetricID: 2, Value: 512000},
 					{MetricID: 3, Value: 0},
@@ -164,7 +161,7 @@ ex2.approx.ftz.f32 %f5, %f1;
 			{
 				FunctionName: name,
 				PCOffset:     0x0030,
-				Values: []cuptisass.InstanceValue{
+				Values: []cuptix.InstanceValue{
 					{MetricID: 1, Value: 44000},
 					{MetricID: 2, Value: 1408000},
 					{MetricID: 3, Value: 0},
@@ -174,7 +171,7 @@ ex2.approx.ftz.f32 %f5, %f1;
 			{
 				FunctionName: name,
 				PCOffset:     0x0040,
-				Values: []cuptisass.InstanceValue{
+				Values: []cuptix.InstanceValue{
 					{MetricID: 1, Value: 20000},
 					{MetricID: 2, Value: 640000},
 					{MetricID: 3, Value: 32000},
@@ -220,8 +217,8 @@ func TestKernelReportSections(t *testing.T) {
 	if math.Abs(rep.SoL.DRAMBandwidthGBps-200.0) > 1e-6 {
 		t.Fatalf("SoL.DRAMBandwidthGBps = %v, want 200.0", rep.SoL.DRAMBandwidthGBps)
 	}
-	if rep.SoL.Classification != cudaroofline.ClassMemoryBound {
-		t.Fatalf("SoL.Classification = %q, want %q", rep.SoL.Classification, cudaroofline.ClassMemoryBound)
+	if rep.SoL.Classification != diag.ClassMemoryBound {
+		t.Fatalf("SoL.Classification = %q, want %q", rep.SoL.Classification, diag.ClassMemoryBound)
 	}
 	if rep.SoL.CeilingPeakTFLOPS != 80.08 {
 		t.Fatalf("SoL.CeilingPeakTFLOPS = %v, want 80.08 (L4 BF16Tensor ceiling)", rep.SoL.CeilingPeakTFLOPS)
@@ -239,8 +236,8 @@ func TestKernelReportSections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildKernelReport(compute_bound) failed: %v", err)
 	}
-	if computeRep.SoL.Classification != cudaroofline.ClassComputeBound {
-		t.Fatalf("computeRep.SoL.Classification = %q, want %q", computeRep.SoL.Classification, cudaroofline.ClassComputeBound)
+	if computeRep.SoL.Classification != diag.ClassComputeBound {
+		t.Fatalf("computeRep.SoL.Classification = %q, want %q", computeRep.SoL.Classification, diag.ClassComputeBound)
 	}
 
 	aboveIn := sampleMegakernelInput("ImpossibleKernel", 1000, 500, 5.0e5, 99.0)
@@ -248,8 +245,8 @@ func TestKernelReportSections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildKernelReport(above_ceiling) failed: %v", err)
 	}
-	if aboveRep.SoL.Classification != cudaroofline.ClassAboveCeiling {
-		t.Fatalf("aboveRep.SoL.Classification = %q, want %q", aboveRep.SoL.Classification, cudaroofline.ClassAboveCeiling)
+	if aboveRep.SoL.Classification != diag.ClassAboveCeiling {
+		t.Fatalf("aboveRep.SoL.Classification = %q, want %q", aboveRep.SoL.Classification, diag.ClassAboveCeiling)
 	}
 
 	// Section 2: Memory Workload Analysis
@@ -349,7 +346,7 @@ func TestKernelReportSections(t *testing.T) {
 	blindRange := in
 	blindRange.DurationNs = 0
 	blindRange.Counters = nil
-	blindRange.RangeResults = []cuptirange.Metric{
+	blindRange.RangeResults = []cuptix.RangeMetric{
 		{Name: "gpu__time_duration.sum", Value: 0},
 		{Name: "dram__bytes.sum", Value: 0},
 	}
@@ -359,11 +356,11 @@ func TestKernelReportSections(t *testing.T) {
 
 	// Blind-collector control 2: zero PC samples when requested must fail with ErrIncompleteKernelReport.
 	blindPC := in
-	blindPC.PCSamples = []cuptipcsampling.SASSMetric{
+	blindPC.PCSamples = []cuptix.SASSMetric{
 		{
 			PC:         0x0010,
 			KernelName: "ServeMegakernelDecode",
-			Stalls: []cuptipcsampling.PipelineStall{
+			Stalls: []cuptix.PipelineStall{
 				{Name: "stall_long_scoreboard", Samples: 0},
 			},
 		},
@@ -493,10 +490,10 @@ func TestKernelReportSourceAttributionDomains(t *testing.T) {
 	// Generated line 16 of this PTX is an instruction at foo.cu:99, and 16
 	// is also the SASS PC 0x10. The two numbers are in different domains.
 	ptx := strings.Repeat("// pad\n", 13) + ".file 1 \"foo.cu\"\n.loc 1 99 0\nadd.s32 %r1, %r2, %r3;\nmul.lo.s32 %r4, %r1, %r1;\n"
-	samples := func(pcs ...uint64) []cuptipcsampling.SASSMetric {
-		var out []cuptipcsampling.SASSMetric
+	samples := func(pcs ...uint64) []cuptix.SASSMetric {
+		var out []cuptix.SASSMetric
 		for _, pc := range pcs {
-			out = append(out, cuptipcsampling.SASSMetric{PC: pc, TotalSamples: 10})
+			out = append(out, cuptix.SASSMetric{PC: pc, TotalSamples: 10})
 		}
 		return out
 	}
@@ -504,7 +501,7 @@ func TestKernelReportSourceAttributionDomains(t *testing.T) {
 		name             string
 		pcs              []uint64
 		sourceLines      map[int]SourceLineRef
-		disasm           *cudasass.Function
+		disasm           *sass.Function
 		wantAttributed   uint64
 		wantUnattributed uint64
 		wantSource       map[uint64]string // PC -> "file:line", "" when unattributed
@@ -518,7 +515,7 @@ func TestKernelReportSourceAttributionDomains(t *testing.T) {
 		{
 			name: "ptx joined through disassembly",
 			pcs:  []uint64{0x20},
-			disasm: &cudasass.Function{Instructions: []cudasass.Instruction{
+			disasm: &sass.Function{Instructions: []sass.Instruction{
 				{Address: 0x20, Opcode: "IADD3", PTXLine: 17},
 			}},
 			wantAttributed: 10,
@@ -680,8 +677,8 @@ func TestKernelReportFLOPsUnavailable(t *testing.T) {
 	if rep.SoL.SMThroughputPct != 28.5 || !rep.Has("speed_of_light.sm_throughput_pct") {
 		t.Errorf("SMThroughputPct = %v (has %v), want the measured 28.5", rep.SoL.SMThroughputPct, rep.Has("speed_of_light.sm_throughput_pct"))
 	}
-	if rep.SoL.Classification != cudaroofline.ClassMemoryBound {
-		t.Errorf("Classification = %q, want %q from the measured throughputs", rep.SoL.Classification, cudaroofline.ClassMemoryBound)
+	if rep.SoL.Classification != diag.ClassMemoryBound {
+		t.Errorf("Classification = %q, want %q from the measured throughputs", rep.SoL.Classification, diag.ClassMemoryBound)
 	}
 	var text bytes.Buffer
 	if err := rep.WriteText(&text); err != nil {
@@ -773,7 +770,7 @@ func TestKernelReportOccupancyLimits(t *testing.T) {
 			}
 			// cudaoccupancy computes the same limits with its own code.
 			if tt.cfg.MaxWarpsPerSM == 0 {
-				want, err := cudaoccupancy.KernelResource{Registers: tt.cfg.RegistersPerThread, StaticSharedMem: tt.cfg.StaticSharedBytes}.Calculate(tt.arch, tt.cfg.BlockSize, 0)
+				want, err := sass.KernelResource{Registers: tt.cfg.RegistersPerThread, StaticSharedMem: tt.cfg.StaticSharedBytes}.Calculate(tt.arch, tt.cfg.BlockSize, 0)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -801,20 +798,20 @@ func TestKernelReportOccupancyLimits(t *testing.T) {
 }
 
 func TestKernelReportCeilingSource(t *testing.T) {
-	l4, err := cudaroofline.LookupDeviceCeiling("NVIDIA L4", cudaroofline.DeviceResident)
+	l4, err := diag.LookupDeviceCeiling("NVIDIA L4", diag.DeviceResident)
 	if err != nil {
 		t.Fatal(err)
 	}
-	measured := &cudaroofline.Ceiling{
-		Architecture: "sm_89", Residency: cudaroofline.DeviceResident,
+	measured := &diag.Ceiling{
+		Architecture: "sm_89", Residency: diag.DeviceResident,
 		PeakTFLOPS: 10, PeakMemoryGBps: 100,
-		ComputeProvenance: cudaroofline.Measured, MemoryProvenance: cudaroofline.Measured,
+		ComputeProvenance: diag.Measured, MemoryProvenance: diag.Measured,
 	}
 	tests := []struct {
 		name       string
 		device     string
 		arch       string
-		ceiling    *cudaroofline.Ceiling
+		ceiling    *diag.Ceiling
 		wantPeak   float64 // 0: unavailable
 		wantMemory float64
 		wantSource string // prefix
@@ -854,7 +851,7 @@ func TestKernelReportCeilingSource(t *testing.T) {
 	}
 
 	in := minimalKernelInput("K")
-	in.Ceiling = &cudaroofline.Ceiling{Residency: cudaroofline.DeviceResident}
+	in.Ceiling = &diag.Ceiling{Residency: diag.DeviceResident}
 	if _, err := BuildKernelReport(in); err == nil {
 		t.Error("BuildKernelReport accepted a ceiling with no peaks")
 	}

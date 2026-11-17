@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/dependency"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func TestDependencyEndpoints(t *testing.T) {
@@ -31,7 +31,7 @@ func TestDependencyEndpoints(t *testing.T) {
 			if missing != tt.missing {
 				t.Fatalf("missing=%v", graph.Missing)
 			}
-			r, err := dependency.Analyze(graph)
+			r, err := cudaprof.AnalyzeDependency(graph)
 			if err != nil || r.State != "partial" || len(r.CriticalPath) != 0 {
 				t.Fatalf("report=%+v error=%v", r, err)
 			}
@@ -40,7 +40,7 @@ func TestDependencyEndpoints(t *testing.T) {
 }
 
 func TestDependencyHTMLEscapesPartial(t *testing.T) {
-	result := dependencyResult{Capture: `<script>alert(1)</script>`, Dependency: dependency.Report{State: "partial", Reasons: []string{"<missing>"}, Graph: dependency.Graph{Nodes: []dependency.Node{{ID: "activity:0", Record: "<raw>", Clock: "j", Start: 1, End: 2}}}}}
+	result := dependencyResult{Capture: `<script>alert(1)</script>`, Dependency: cudaprof.DependencyReport{State: "partial", Reasons: []string{"<missing>"}, Graph: cudaprof.DependencyGraph{Nodes: []cudaprof.DependencyNode{{ID: "activity:0", Record: "<raw>", Clock: "j", Start: 1, End: 2}}}}}
 	var output bytes.Buffer
 	if err := writeDependencyHTML(&output, result); err != nil {
 		t.Fatal(err)

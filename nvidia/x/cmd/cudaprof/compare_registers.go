@@ -7,10 +7,9 @@ import (
 	"strconv"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // Register statuses of a CompareRegisters row.
@@ -30,12 +29,12 @@ const (
 // limit applied and not the register file alone, or nil with
 // BlocksPerSMUnknown saying why.
 type RegisterSide struct {
-	RegistersPerThread kernelstat.Resource `json:"registers_per_thread"`
-	ThreadsPerBlock    kernelstat.Resource `json:"threads_per_block"`
-	RegisterFile       *int64              `json:"registers_per_block"`
-	BlocksPerSM        *int                `json:"blocks_per_sm"`
-	BlocksPerSMLimit   string              `json:"blocks_per_sm_limit,omitempty"`
-	BlocksPerSMUnknown string              `json:"blocks_per_sm_unknown,omitempty"`
+	RegistersPerThread cudaprof.Resource `json:"registers_per_thread"`
+	ThreadsPerBlock    cudaprof.Resource `json:"threads_per_block"`
+	RegisterFile       *int64            `json:"registers_per_block"`
+	BlocksPerSM        *int              `json:"blocks_per_sm"`
+	BlocksPerSMLimit   string            `json:"blocks_per_sm_limit,omitempty"`
+	BlocksPerSMUnknown string            `json:"blocks_per_sm_unknown,omitempty"`
 	// Exceeds reports a block that holds more registers than one SM has:
 	// such a launch is refused by the driver.
 	Exceeds bool `json:"exceeds_sm,omitempty"`
@@ -70,7 +69,7 @@ type RegisterComparison struct {
 
 // measureResources records what each op of the side occupies, by the op key
 // measure joins by.
-func (s *CompareSide) measureResources(cap *cudacapture.Capture, inside []timeline.Activity, rules opRules, opts compareOptions) error {
+func (s *CompareSide) measureResources(cap *cudaprof.Capture, inside []timeline.Activity, rules opRules, opts compareOptions) error {
 	arch, basis, err := resolveArch(cap, opts.arch)
 	if err != nil {
 		return err
@@ -79,7 +78,7 @@ func (s *CompareSide) measureResources(cap *cudacapture.Capture, inside []timeli
 		op, _ := rules.kernelOp(opKey(name, opts.templates))
 		return op
 	}
-	stats, err := kernelstat.Kernels(inside, key)
+	stats, err := cudaprof.Kernels(inside, key)
 	if err != nil {
 		return err
 	}
@@ -109,7 +108,7 @@ func registerSide(res KernelResources, perSM int) RegisterSide {
 	}
 	// The device rounds each warp's registers up, so a block under the
 	// product can still not fit; cudaoccupancy applies the rounding.
-	if b := res.BlocksPerSM; b != nil && *b == 0 && res.BlocksPerSMLimit == cudaoccupancy.LimitRegisters {
+	if b := res.BlocksPerSM; b != nil && *b == 0 && res.BlocksPerSMLimit == sass.LimitRegisters {
 		side.Exceeds = true
 	}
 	return side
@@ -123,7 +122,7 @@ func joinRegisters(b, t *CompareSide) *RegisterComparison {
 	c := &RegisterComparison{Ops: []CompareRegisters{}}
 	if b.arch != "" && b.arch == t.arch {
 		c.Arch, c.ArchBasis = b.arch, b.archBasis
-		if dev, err := cudaoccupancy.LookupProbedDevice(b.arch); err == nil {
+		if dev, err := sass.LookupProbedDevice(b.arch); err == nil {
 			c.RegistersPerSM = dev.MaxRegistersPerSM
 		}
 	}
@@ -187,7 +186,7 @@ func (c *RegisterComparison) write(w io.Writer) error {
 	}
 	fmt.Fprintln(w, "regs: registers per thread; threads: per block; regs/block: their product; blk/SM: resident blocks per SM, every limit applied.")
 	fmt.Fprintln(w, "EXCEEDS_SM: one block holds more registers than an SM has, so the launch is refused. BLOCKS_DROPPED: fewer blocks fit one SM.")
-	cell := func(r kernelstat.Resource) string { return r.String() }
+	cell := func(r cudaprof.Resource) string { return r.String() }
 	file := func(n *int64) string {
 		if n == nil {
 			return "unknown"

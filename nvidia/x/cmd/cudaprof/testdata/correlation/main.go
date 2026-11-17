@@ -10,13 +10,12 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprofagent"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/nvtx"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func check(err error) {
@@ -26,7 +25,7 @@ func check(err error) {
 }
 
 func main() {
-	defer cudaprofagent.Finalize()
+	defer cudaprof.Finalize()
 	// NVTX push/pop and CUDA submission must share the OS thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -35,23 +34,23 @@ func main() {
 	defer dev.Close()
 	a, err := dev.NewStream()
 	check(err)
-	defer a.Destroy()
+	defer a.Close()
 	b, err := dev.NewStream()
 	check(err)
-	defer b.Destroy()
+	defer b.Close()
 	event, err := dev.NewEvent()
 	check(err)
-	defer event.Destroy()
-	buf, err := cudamem.Alloc[int32](dev, 32)
+	defer event.Close()
+	buf, err := cuda.Alloc[int32](dev, 32)
 	check(err)
-	defer buf.Free()
+	defer buf.Close()
 	hashes := map[string]string{}
 	sourceHashes := map[string]string{}
 	kernels := make([]*cuda.Kernel, 2)
 	// Deliberately use the same symbol in different loaded modules.
 	for i, op := range []string{"prepare", "advance"} {
 		src := fmt.Sprintf(`extern "C" __global__ void update(int *p) { p[threadIdx.x] += %d; }`, i+1)
-		cm, err := nvrtcx.Compile(src, nvrtcx.WithDeviceArch(dev), nvrtcx.WithNoCache())
+		cm, err := nvrtc.Compile(src, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
 		check(err)
 		m, err := cm.LoadModule(dev)
 		check(err)
@@ -64,20 +63,20 @@ func main() {
 	}
 	nvtx.RangePush("prepare")
 	check(buf.CopyFromHost(make([]int32, 32)))
-	check(cudalaunch.New(kernels[0]).Grid(1).Block(32).On(a).Launch(buf))
+	check(kernels[0].Grid(1, 1, 1).Block(32, 1, 1).On(a).Launch(buf))
 	check(event.Record(a))
 	nvtx.RangePop()
 	check(b.WaitEvent(event))
-	g, err := cudagraph.New(dev)
+	g, err := graph.New(dev)
 	check(err)
-	defer g.Destroy()
-	desc, err := cudalaunch.New(kernels[1]).Grid(1).Block(32).Describe()
+	defer g.Close()
+	desc, err := cuda.New(kernels[1]).Grid(1).Block(32).Describe()
 	check(err)
 	_, err = g.AddLaunch(desc, []any{buf})
 	check(err)
 	ex, err := g.Instantiate()
 	check(err)
-	defer ex.Destroy()
+	defer ex.Close()
 	nvtx.RangePush("advance")
 	for i := 0; i < 3; i++ {
 		check(ex.Launch(b))

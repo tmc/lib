@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/cudaview"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func buildPipelineViewData(cap *cudacapture.Capture, name, kernel string) (*cudaview.PipelineViewData, error) {
+func buildPipelineViewData(cap *cudaprof.Capture, name, kernel string) (*cudaview.PipelineViewData, error) {
 	if len(cap.Modules) == 0 {
 		return buildSinglePipelineViewData(cap, name, kernel)
 	}
@@ -54,7 +54,7 @@ func buildPipelineViewData(cap *cudacapture.Capture, name, kernel string) (*cuda
 	return root, nil
 }
 
-func recordedModuleOptions(cap *cudacapture.Capture) map[string][]string {
+func recordedModuleOptions(cap *cudaprof.Capture) map[string][]string {
 	var meta struct {
 		Options map[string][]string `json:"nvrtc_options"`
 	}

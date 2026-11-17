@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func runTraceQueryCommand(args []string) error { return runTraceQuery(args, os.Stdout) }
@@ -53,13 +53,13 @@ func runTraceQueryContext(ctx context.Context, args []string, out io.Writer) err
 		if fs.NArg() != 0 {
 			return errors.New("trace query: -list accepts no positional arguments")
 		}
-		return writeTraceView(out, traceViewResult{Consumer: currentBuild(), Version: 1, Schema: "cudaprof.query-catalog.v1", Backend: "native", State: "available", Evidence: traceanalysis.Catalog()}, *jsonOutput)
+		return writeTraceView(out, traceViewResult{Consumer: currentBuild(), Version: 1, Schema: "cudaprof.query-catalog.v1", Backend: "native", State: "available", Evidence: cudaprof.Catalog()}, *jsonOutput)
 	}
 	if fs.NArg() != 2 {
 		return errors.New("usage: cudaprof trace query [options] NAME INPUT")
 	}
-	var definition *traceanalysis.Query
-	for _, entry := range traceanalysis.Catalog() {
+	var definition *cudaprof.Query
+	for _, entry := range cudaprof.Catalog() {
 		if entry.Name == fs.Arg(0) {
 			copy := entry
 			definition = &copy
@@ -79,7 +79,7 @@ func runTraceQueryContext(ctx context.Context, args []string, out io.Writer) err
 	if input.Capture == nil {
 		result.Backend = "trace_processor_v58.2"
 		result.State = "unavailable"
-		sql, err := traceanalysis.SQLDomain(definition.Name, *domain)
+		sql, err := cudaprof.SQLDomain(definition.Name, *domain)
 		if err != nil {
 			return err
 		}
@@ -121,13 +121,13 @@ func runTraceQueryContext(ctx context.Context, args []string, out io.Writer) err
 		}
 
 	} else {
-		options := traceanalysis.Options{CollectorComplete: input.CollectorError == nil, Domain: *domain}
+		options := cudaprof.TraceAnalysisOptions{CollectorComplete: input.CollectorError == nil, Domain: *domain}
 		if input.CollectorError != nil {
 			options.CollectorFailure = input.CollectorError.Error()
 			failure = input.CollectorError
 			result.State = "unavailable"
 		}
-		session, err := traceanalysis.New(input.Records, options)
+		session, err := cudaprof.NewTraceAnalysisSession(input.Records, options)
 		if err != nil {
 			return err
 		}

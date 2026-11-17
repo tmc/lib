@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalock"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // nativeWatchOutput advances the disk source only after observing the actual
@@ -29,7 +29,7 @@ type nativeWatchOutput struct {
 	index           int
 	receipt         *nativereceipt.Session
 	recorder        *watchNativeRecorder
-	service         *cudahotswap.Service
+	service         *hotswap.Service
 }
 
 func (w *nativeWatchOutput) Write(data []byte) (int, error) {
@@ -94,7 +94,7 @@ func TestNativeWatchCLIRefusalThenRepair(t *testing.T) {
 	if os.Getenv("HOTSWAP_CLI_NATIVE") != "1" {
 		t.Skip("HOTSWAP_CLI_NATIVE=1 requires reviewed native dispatch")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dir := os.Getenv("HOTSWAP_CLI_ARTIFACTS")
@@ -125,7 +125,7 @@ func TestNativeWatchCLIRefusalThenRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorder := &watchNativeRecorder{dir: dir, proof: proof, compiled: make(map[*cudahotswap.Compilation]int)}
+	recorder := &watchNativeRecorder{dir: dir, proof: proof, compiled: make(map[*hotswap.Compilation]int)}
 	recorder.evidence.Version = 1
 	recorder.evidence.WatchPath = path
 	t.Cleanup(func() {
@@ -143,9 +143,9 @@ func TestNativeWatchCLIRefusalThenRepair(t *testing.T) {
 	}
 	output := &nativeWatchOutput{path: path, artifacts: dir, cancel: cancel, receipt: proof, recorder: recorder}
 	var stderr bytes.Buffer
-	create := func(ctx context.Context, c config) (*cudahotswap.Service, func() error, error) {
-		service, close, err := newSessionWithLoader(ctx, c, func(dev *cuda.Device, paths ...string) (cudahotswap.Loader, error) {
-			base, err := cudahotswap.NewNVRTCLoader(dev, paths...)
+	create := func(ctx context.Context, c config) (*hotswap.Service, func() error, error) {
+		service, close, err := newSessionWithLoader(ctx, c, func(dev *cuda.Device, paths ...string) (hotswap.Loader, error) {
+			base, err := hotswap.NewNVRTCLoader(dev, paths...)
 			if err != nil {
 				return base, err
 			}

@@ -20,8 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	languagestack "github.com/tmc/lib/nvidia/x/cudaprof/stack"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 var goTraceLeasedFiles = []string{"export_stack_samples.go", "export.go", "export_compare.go", "trace_stacks.go", "trace_query.go", "trace.go"}
@@ -56,7 +55,7 @@ const goTraceExportReceiptFields = `"version":1,"pid":12,"process":"p","session"
 
 // goTraceExportProducer is not the admitted producer, so no decoder may run
 // on goTraceExportCapture.
-var goTraceExportProducer = languagestack.GoProducer{GoVersion: "go1.27.1", GOOS: "darwin", GOARCH: "arm64"}
+var goTraceExportProducer = cudaprof.GoProducer{GoVersion: "go1.27.1", GOOS: "darwin", GOARCH: "arm64"}
 
 // Q3 and Q4: the host receipt is read strictly before any decode.
 func TestExportGoTraceReceipt(t *testing.T) {
@@ -74,7 +73,7 @@ func TestExportGoTraceReceipt(t *testing.T) {
 		{"complete", `{` + full + `,"goarch":"arm64","go_version":"go1.27.2"}`, "runtime trace attachment missing"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cap := &cudacapture.Capture{Files: map[string][]byte{"stacks-go-1-host.json": []byte(tt.receipt)}}
+			cap := &cudaprof.Capture{Files: map[string][]byte{"stacks-go-1-host.json": []byte(tt.receipt)}}
 			groups, err := readLanguageSamples(context.Background(), cap, goTraceOptions{})
 			if err != nil {
 				t.Fatal(err)
@@ -88,7 +87,7 @@ func TestExportGoTraceReceipt(t *testing.T) {
 		})
 	}
 	for _, bad := range []string{`{"version":1`, `{"version":1} {}`, `[]`, `null`, `{"pid":"x"}`} {
-		cap := &cudacapture.Capture{Files: map[string][]byte{"stacks-go-1-host.json": []byte(bad)}}
+		cap := &cudaprof.Capture{Files: map[string][]byte{"stacks-go-1-host.json": []byte(bad)}}
 		if _, err := readLanguageSamples(context.Background(), cap, goTraceOptions{}); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
@@ -205,7 +204,7 @@ func TestExportGoTracePropagation(t *testing.T) {
 		"runTraceQueryContext->nativeLanguageStackView": "ctx, input.Capture, definition.Name, goTrace",
 		"nativeLanguageStackView->readLanguageSamples":  "ctx, cap, goTrace",
 		"appendLanguageSamples->readLanguageSamples":    "ctx, cap, goTrace",
-		"analyzeRetainedGoTrace->Analyze":               "ctx, data, producer, identity, languagestack.Limits{}",
+		"analyzeRetainedGoTrace->Analyze":               "ctx, data, producer, identity, cudaprof.StackLimits{}",
 		"readLanguageSamples->decoderFor":               "",
 	} {
 		if got := calls[key]; len(got) != 1 || got[0] != want {
@@ -271,7 +270,7 @@ func TestExportGoTraceUnselected(t *testing.T) {
 		}
 	}
 	g := goTraceQuery(t, context.Background(), path)
-	if g.Unavailable != languagestack.ErrGoTraceDecoderUnselected.Error() || g.Unavailable != "go trace decoder not selected" {
+	if g.Unavailable != cudaprof.ErrGoTraceDecoderUnselected.Error() || g.Unavailable != "go trace decoder not selected" {
 		t.Errorf("Unavailable = %q", g.Unavailable)
 	}
 	if g.Producer == nil || *g.Producer != goTraceExportProducer || g.GoTrace != nil {
@@ -376,14 +375,14 @@ func TestExportGoTraceContext(t *testing.T) {
 		want string
 	}{
 		{"cancelled", cancelled, "context canceled"},
-		{"unadmitted", context.Background(), languagestack.ErrGoTraceUnadmitted.Error()},
+		{"unadmitted", context.Background(), cudaprof.ErrGoTraceUnadmitted.Error()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			g := goTraceQuery(t, tt.ctx, path, options...)
 			if !strings.Contains(g.Unavailable, tt.want) || g.GoTrace != nil {
 				t.Errorf("query group = %+v", g)
 			}
-			cap, _, err := readAlignmentCapture(path, cudacapture.Limits{})
+			cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -532,7 +531,7 @@ func TestExportGoTraceUnavailable(t *testing.T) {
 	options := []string{"-go-trace-decoder=/nonexistent-c6d1/trace", "-go-trace-scratch=" + scratch}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	cap, _, err := readAlignmentCapture(path, cudacapture.Limits{})
+	cap, _, err := readAlignmentCapture(path, cudaprof.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,14 +668,14 @@ func TestExportGoTraceUnavailableInjection(t *testing.T) {
 // unadmitted decoder and a cleanup failure stay distinguishable, and a
 // joined error renders on one bounded line.
 func TestExportGoTraceUnavailableDetail(t *testing.T) {
-	cleanup := fmt.Errorf("%w: %s: %w", languagestack.ErrGoTraceCleanup, "/s/gotrace-1", errors.New("unlinkat: permission denied"))
+	cleanup := fmt.Errorf("%w: %s: %w", cudaprof.ErrGoTraceCleanup, "/s/gotrace-1", errors.New("unlinkat: permission denied"))
 	cancelled := fmt.Errorf("go trace decode: %w", context.Canceled)
 	long := strings.Repeat("é", 600)
 	for _, tt := range []struct {
 		name, journal, unavailable, want string
 	}{
 		{"cancelled", "stacks-go-1.trace", cancelled.Error(), `go trace "stacks-go-1.trace": unavailable: go trace decode: context canceled`},
-		{"unadmitted", "stacks-go-1.trace", languagestack.ErrGoTraceUnadmitted.Error(), `go trace "stacks-go-1.trace": unavailable: go trace decoder or producer not admitted`},
+		{"unadmitted", "stacks-go-1.trace", cudaprof.ErrGoTraceUnadmitted.Error(), `go trace "stacks-go-1.trace": unavailable: go trace decoder or producer not admitted`},
 		{"cleanup only", "stacks-go-1.trace", errors.Join(nil, cleanup).Error(), `go trace "stacks-go-1.trace": unavailable: go trace scratch cleanup failed: /s/gotrace-1: unlinkat: permission denied`},
 		{"cancelled then cleanup", "stacks-go-1.trace", errors.Join(cancelled, cleanup).Error(), `go trace "stacks-go-1.trace": unavailable: go trace decode: context canceled; go trace scratch cleanup failed: /s/gotrace-1: unlinkat: permission denied`},
 		{"invalid utf-8", "stacks-go-\xff.trace", "bad\xffbyte\x00", `go trace "stacks-go-\xff.trace": unavailable: bad\xffbyte\x00`},
@@ -726,7 +725,7 @@ func goTraceBudgetCapture(t *testing.T, root, name string, keys []string, files 
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.WriteLimits(f, cap, cudacapture.Limits{Recorded: true}); err != nil {
+	if err := cudaprof.WriteLimits(f, cap, cudaprof.Limits{Recorded: true}); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -745,11 +744,11 @@ func goTraceBudgetRun(t *testing.T, path, plain string) (artifact []byte, export
 		t.Fatal(err)
 	}
 	if path != plain {
-		_, sha, err := readAlignmentCapture(path, cudacapture.Limits{})
+		_, sha, err := readAlignmentCapture(path, cudaprof.Limits{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, plainSHA, err := readAlignmentCapture(plain, cudacapture.Limits{})
+		_, plainSHA, err := readAlignmentCapture(plain, cudaprof.Limits{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1187,7 +1186,7 @@ func TestStage2ExportGoTraceAdmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	options := []string{"-go-trace-decoder=" + tool, "-go-trace-scratch=" + scratch}
-	admitted := languagestack.GoProducer{GoVersion: "go1.27.2", GOOS: "darwin", GOARCH: "arm64"}
+	admitted := cudaprof.GoProducer{GoVersion: "go1.27.2", GOOS: "darwin", GOARCH: "arm64"}
 	for _, tt := range []struct {
 		name        string
 		data        []byte

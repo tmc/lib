@@ -14,23 +14,22 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudashape"
+
+	"github.com/tmc/lib/nvidia/x/host/shape"
 )
 
 type sidecarPending interface{ Wait(context.Context) error }
 
 // Validate every watched candidate before compilation or CUDA admission.
 type sidecarLoader struct {
-	cudahotswap.Loader
+	hotswap.Loader
 	ref   *sidecarReference
 	entry string
 }
 
-func (l *sidecarLoader) Compile(ctx context.Context, source cudahotswap.Source) (*cudahotswap.Compilation, error) {
+func (l *sidecarLoader) Compile(ctx context.Context, source hotswap.Source) (*hotswap.Compilation, error) {
 	if source.Entry != l.entry || len(source.Code) > 8<<20 || len(source.Flags) != 0 {
 		return nil, errors.New("sidecar candidate entry, source bound or compiler flags differ")
 	}
@@ -55,7 +54,7 @@ type sidecarApplication struct {
 	write     func([]float32) error
 	restore   func() error
 	read      func([]float32) error
-	observe   func(cudahotswap.State, []float32) error
+	observe   func(hotswap.State, []float32) error
 }
 
 func sidecarABI(ref *sidecarReference, entry string) error {
@@ -117,19 +116,19 @@ func sidecarABI(ref *sidecarReference, entry string) error {
 	return nil
 }
 
-func newSidecarSession(ctx context.Context, c config) (*cudahotswap.Service, func() error, error) {
+func newSidecarSession(ctx context.Context, c config) (*hotswap.Service, func() error, error) {
 	return newSidecarSessionObserved(ctx, c, nil)
 }
 
-func newSidecarSessionObserved(ctx context.Context, c config, observe func(cudahotswap.State, []float32) error) (*cudahotswap.Service, func() error, error) {
+func newSidecarSessionObserved(ctx context.Context, c config, observe func(hotswap.State, []float32) error) (*hotswap.Service, func() error, error) {
 	return newSidecarSessionReady(ctx, c, observe, nil)
 }
 
-func newSidecarSessionReady(ctx context.Context, c config, observe func(cudahotswap.State, []float32) error, ready func(*sidecarApplication)) (*cudahotswap.Service, func() error, error) {
+func newSidecarSessionReady(ctx context.Context, c config, observe func(hotswap.State, []float32) error, ready func(*sidecarApplication)) (*hotswap.Service, func() error, error) {
 	return newSidecarSessionLoader(ctx, c, observe, ready, nil)
 }
 
-func newSidecarSessionLoader(ctx context.Context, c config, observe func(cudahotswap.State, []float32) error, ready func(*sidecarApplication), wrap func(cudahotswap.Loader) cudahotswap.Loader) (*cudahotswap.Service, func() error, error) {
+func newSidecarSessionLoader(ctx context.Context, c config, observe func(hotswap.State, []float32) error, ready func(*sidecarApplication), wrap func(hotswap.Loader) hotswap.Loader) (*hotswap.Service, func() error, error) {
 	if ctx == nil || c.sidecar == "" || c.inputs == "" {
 		return nil, nil, errors.New("sidecar requires context, metadata and explicit inputs")
 	}
@@ -164,14 +163,14 @@ func newSidecarSessionLoader(ctx context.Context, c config, observe func(cudahot
 	}
 	values := append(append([][]float32(nil), ref.inputs...), make([]float32, len(ref.want)))
 	for _, data := range values {
-		buffer, e := cudamem.Alloc[byte](o.dev, 4*len(data))
+		buffer, e := cuda.Alloc[byte](o.dev, 4*len(data))
 		if buffer.Ptr() != 0 {
 			o.buffers = append(o.buffers, buffer)
 		}
 		if e != nil {
 			return nil, cleanup, e
 		}
-		view, e := cudamem.Reinterpret[float32](buffer)
+		view, e := cuda.Reinterpret[float32](buffer)
 		if e != nil {
 			return nil, cleanup, e
 		}
@@ -183,29 +182,29 @@ func newSidecarSessionLoader(ctx context.Context, c config, observe func(cudahot
 		return nil, cleanup, err
 	}
 	o.lease = nil
-	loader, err := cudahotswap.NewNVRTCLoader(o.dev, append([]string{filepath.Dir(c.path)}, c.includes...)...)
+	loader, err := hotswap.NewNVRTCLoader(o.dev, append([]string{filepath.Dir(c.path)}, c.includes...)...)
 	if err != nil {
 		return nil, cleanup, err
 	}
-	var selectedLoader cudahotswap.Loader = &sidecarLoader{Loader: loader, ref: ref, entry: c.entry}
+	var selectedLoader hotswap.Loader = &sidecarLoader{Loader: loader, ref: ref, entry: c.entry}
 	if wrap != nil {
 		selectedLoader = wrap(selectedLoader)
 	}
-	o.service, err = cudahotswap.NewService(selectedLoader)
+	o.service, err = hotswap.NewService(selectedLoader)
 	if o.service != nil {
 		o.serviceClose = func() error { return o.service.Close(context.Background()) }
 	}
 	if err != nil {
 		return nil, cleanup, err
 	}
-	if _, err = o.service.Register(ctx, "kernel", cudahotswap.Source{Code: ref.source.CUDA, Filename: c.path, Entry: c.entry}, "sidecar expression source"); err != nil {
+	if _, err = o.service.Register(ctx, "kernel", hotswap.Source{Code: ref.source.CUDA, Filename: c.path, Entry: c.entry}, "sidecar expression source"); err != nil {
 		return nil, cleanup, err
 	}
 	args := make([]any, len(o.buffers))
 	for i, b := range o.buffers {
 		args[i] = b
 	}
-	launch := cudalaunch.Config{Grid: cudashape.Grid3D{X: 1, Y: 1, Z: 1}, Block: driver.Dims(1, 1, 1), Stream: o.stream}
+	launch := cuda.Config{Grid: shape.Grid3D{X: 1, Y: 1, Z: 1}, Block: driver.Dims(1, 1, 1), Stream: o.stream}
 	a.submit = func(ctx context.Context) (sidecarPending, error) {
 		p, e := o.service.Launch(ctx, "kernel", launch, args...)
 		if p == nil {
@@ -216,7 +215,7 @@ func newSidecarSessionLoader(ctx context.Context, c config, observe func(cudahot
 	output := o.buffers[len(o.buffers)-1]
 	a.restore = func() error {
 		for i, data := range ref.inputs {
-			v, e := cudamem.Reinterpret[float32](o.buffers[i])
+			v, e := cuda.Reinterpret[float32](o.buffers[i])
 			if e != nil {
 				return e
 			}
@@ -227,23 +226,23 @@ func newSidecarSessionLoader(ctx context.Context, c config, observe func(cudahot
 		return nil
 	}
 	a.write = func(data []float32) error {
-		v, e := cudamem.Reinterpret[float32](output)
+		v, e := cuda.Reinterpret[float32](output)
 		if e != nil {
 			return e
 		}
 		return v.CopyFromHost(data)
 	}
 	a.read = func(data []float32) error {
-		v, e := cudamem.Reinterpret[float32](output)
+		v, e := cuda.Reinterpret[float32](output)
 		if e != nil {
 			return e
 		}
 		return v.CopyToHost(data)
 	}
-	if _, err = o.service.SetCheck("kernel", cudahotswap.CheckConfig{Checker: a.check}, "frozen egraph expression reference"); err != nil {
+	if _, err = o.service.SetCheck("kernel", hotswap.CheckConfig{Checker: a.check}, "frozen egraph expression reference"); err != nil {
 		return nil, cleanup, err
 	}
-	if err = a.check(ctx, cudahotswap.State{}); err != nil {
+	if err = a.check(ctx, hotswap.State{}); err != nil {
 		return nil, cleanup, err
 	}
 	if ready != nil {
@@ -274,7 +273,7 @@ func (a *sidecarApplication) finish(ctx context.Context) error {
 	}
 	return nil
 }
-func (a *sidecarApplication) check(ctx context.Context, state cudahotswap.State) error {
+func (a *sidecarApplication) check(ctx context.Context, state hotswap.State) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.finish(ctx); err != nil {

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestExplainCommand(t *testing.T) {
@@ -48,9 +48,9 @@ func TestInspectPTX(t *testing.T) {
 		Function:   []*profile.Function{fn},
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: p,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "saxpy.cu",
 			PTX:    "saxpy.ptx",
 			CUBIN:  "saxpy.cubin",
@@ -70,7 +70,7 @@ func TestInspectPTX(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()

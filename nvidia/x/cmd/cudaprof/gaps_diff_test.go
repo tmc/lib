@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/gaps"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // pacedJournal is a five-kernel run with uniform kernels and uniform gaps. The
@@ -315,7 +314,7 @@ func writeGapCapture(t *testing.T, path string, journal []byte, status map[strin
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -390,8 +389,8 @@ func TestGapDuration(t *testing.T) {
 // a claim about what one capture reports. What the test pins is the direction:
 // span and active moving opposite ways, and the verdict that follows.
 func TestGapsDiffMeasuredCase(t *testing.T) {
-	stats := func(span, active, idle int64) *gaps.Stats {
-		s := &gaps.Stats{Label: "steady-state", SpanNanos: span, ActiveNanos: active, IdleNanos: idle}
+	stats := func(span, active, idle int64) *cudaprof.GapStats {
+		s := &cudaprof.GapStats{Label: "steady-state", SpanNanos: span, ActiveNanos: active, IdleNanos: idle}
 		s.DutyCyclePct = float64(active) / float64(active+idle) * 100
 		return s
 	}

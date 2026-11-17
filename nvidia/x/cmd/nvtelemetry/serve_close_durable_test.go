@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // slowCancelTransport holds each request until it is cancelled, and then
@@ -26,12 +26,12 @@ func (slowCancelTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // the cancelled worker exits. closeDurable must not return until each
 // worker has released its spool lease.
 func TestCloseDurableReleasesLeases(t *testing.T) {
-	var deliveries []*nvtelemetry.DurableDelivery
+	var deliveries []*telemetry.DurableDelivery
 	var dirs []string
 	for _, name := range []string{"metrics", "logs"} {
 		dir := filepath.Join(t.TempDir(), name)
-		d, err := nvtelemetry.NewDurableDelivery(nvtelemetry.DurableDeliveryConfig{
-			Delivery:        nvtelemetry.DeliveryConfig{Endpoint: "http://sink.invalid/v1/metrics", Client: &http.Client{Transport: slowCancelTransport{}}, MaxQueuedBatches: 4, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: 10 * time.Second, RequestTimeout: 10 * time.Second, ShutdownTimeout: 50 * time.Millisecond},
+		d, err := telemetry.NewDurableDelivery(telemetry.DurableDeliveryConfig{
+			Delivery:        telemetry.DeliveryConfig{Endpoint: "http://sink.invalid/v1/metrics", Client: &http.Client{Transport: slowCancelTransport{}}, MaxQueuedBatches: 4, MaxQueuedBytes: 4096, MaxBatchBytes: 2048, MaxBatchDataPoints: 10, MaxResponseBytes: 1024, MaxAttempts: 1, BatchTimeout: 10 * time.Second, RequestTimeout: 10 * time.Second, ShutdownTimeout: 50 * time.Millisecond},
 			SpoolDir:        dir,
 			Owner:           "close-test",
 			MaxSpoolBatches: 4,
@@ -49,7 +49,7 @@ func TestCloseDurableReleasesLeases(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	err := closeDurable(ctx, 5*time.Second, deliveries[0], nil, deliveries[1], nil)
-	if !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
+	if !errors.Is(err, telemetry.ErrDeliveryIncomplete) {
 		t.Errorf("closeDurable = %v, want ErrDeliveryIncomplete", err)
 	}
 	for _, dir := range dirs {

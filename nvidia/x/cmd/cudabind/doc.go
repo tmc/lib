@@ -19,12 +19,12 @@
 // the module type gets the method
 //
 //	func (m *vecModule) step(stream *cuda.Stream, grid, block [3]uint32,
-//		envs cudamem.Slice[env], actions cudamem.Slice[float32], n int32) error
+//		envs cuda.Slice[env], actions cuda.Slice[float32], n int32) error
 //
 // C types map to Go types as follows. Integer and floating-point types map
 // to the Go types of the same size. __half, __nv_bfloat16 and other 16-bit
 // floating-point types map to uint16. A pointer parameter is a
-// [cudamem.Slice] of its element type, void* a Slice[byte] and T** a
+// [cuda.Slice] of its element type, void* a Slice[byte] and T** a
 // Slice[driver.DevicePtr]; a pointer field is a driver.DevicePtr. A struct
 // declared in the package directory maps to a generated Go struct of the
 // same layout, named by -prefix and the C name, with fields named in
@@ -54,7 +54,7 @@
 // # Launch contracts
 //
 // Generated launch methods check nonempty slice storage and the declared C
-// pointee alignment through cudakernel's alignment rule. They also check
+// pointee alignment through x/cuda/kernel's alignment rule. They also check
 // nonzero geometry, block dimensions, device and kernel thread limits, and
 // dynamic plus static shared memory against the device's reported opt-in
 // maximum. Dynamic shared memory must also fit the kernel's configured limit;
@@ -85,7 +85,7 @@
 // bound kernels, using the same source, embedded headers, defines and options.
 // Device readback supplies aggregate sizes, field offsets and widths, declared
 // C alignments, and sentinel parameter bytes. Sizes and offsets are compared to
-// actual Go values. Alignment is compared to the binding's cudakernel.Schema
+// actual Go values. Alignment is compared to the binding's kernel.Schema
 // alignment, not Go allocation alignment: a padded uint4 mirror can have Go
 // storage alignment 4 and declared CUDA ABI alignment 16. A slice of that mirror
 // still requires a 16-byte-aligned device address.

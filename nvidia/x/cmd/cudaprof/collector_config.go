@@ -12,37 +12,37 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // CollectorConfig is the single source of truth for file-based cudaprof
 // collector configuration (-config, -validate-config, -export-default-config).
 type CollectorConfig struct {
-	Version           int                          `json:"version" yaml:"version"`
-	Mode              string                       `json:"mode" yaml:"mode"`
-	MaxBufferBytes    int64                        `json:"max_buffer_bytes" yaml:"max_buffer_bytes"`
-	RingSlots         int                          `json:"ring_slots" yaml:"ring_slots"`
-	DriverAPIFirewall []cuptiactivity.FirewallRule `json:"driver_api_firewall,omitempty" yaml:"cudaApiFirewallRules,omitempty"`
-	Activity          ActivityCollectorConfig      `json:"activity" yaml:"activity"`
-	PCSampling        PCSamplingCollectorConfig    `json:"pc_sampling" yaml:"pc_sampling"`
-	PMCounter         PMCounterCollectorConfig     `json:"pm_counter" yaml:"pm_counter"`
-	Limits            CollectorArtifactLimits      `json:"limits" yaml:"limits"`
+	Version           int                       `json:"version" yaml:"version"`
+	Mode              string                    `json:"mode" yaml:"mode"`
+	MaxBufferBytes    int64                     `json:"max_buffer_bytes" yaml:"max_buffer_bytes"`
+	RingSlots         int                       `json:"ring_slots" yaml:"ring_slots"`
+	DriverAPIFirewall []cuptix.FirewallRule     `json:"driver_api_firewall,omitempty" yaml:"cudaApiFirewallRules,omitempty"`
+	Activity          ActivityCollectorConfig   `json:"activity" yaml:"activity"`
+	PCSampling        PCSamplingCollectorConfig `json:"pc_sampling" yaml:"pc_sampling"`
+	PMCounter         PMCounterCollectorConfig  `json:"pm_counter" yaml:"pm_counter"`
+	Limits            CollectorArtifactLimits   `json:"limits" yaml:"limits"`
 }
 
 // ActivityCollectorConfig bounds CUPTI activity collection and driver API filtering.
 type ActivityCollectorConfig struct {
-	BufferBytes       int                          `json:"buffer_bytes" yaml:"buffer_bytes"`
-	MaxBufferBytes    int64                        `json:"max_buffer_bytes" yaml:"max_buffer_bytes"`
-	MaxBuffers        int                          `json:"max_buffers" yaml:"max_buffers"`
-	MaxRecords        int                          `json:"max_records" yaml:"max_records"`
-	FlushIntervalMs   int                          `json:"flush_interval_ms" yaml:"flush_interval_ms"`
-	TraceRuntimeAPI   bool                         `json:"trace_runtime_api" yaml:"trace_runtime_api"`
-	TraceDriverAPI    bool                         `json:"trace_driver_api" yaml:"trace_driver_api"`
-	GraphTrace        string                       `json:"graph_trace" yaml:"graph_trace"`
-	Memsets           bool                         `json:"memsets" yaml:"memsets"`
-	UnifiedMemory     bool                         `json:"unified_memory" yaml:"unified_memory"`
-	MemoryPolicy      bool                         `json:"memory_policy" yaml:"memory_policy"`
-	DriverAPIFirewall []cuptiactivity.FirewallRule `json:"driver_api_firewall" yaml:"driver_api_firewall"`
+	BufferBytes       int                   `json:"buffer_bytes" yaml:"buffer_bytes"`
+	MaxBufferBytes    int64                 `json:"max_buffer_bytes" yaml:"max_buffer_bytes"`
+	MaxBuffers        int                   `json:"max_buffers" yaml:"max_buffers"`
+	MaxRecords        int                   `json:"max_records" yaml:"max_records"`
+	FlushIntervalMs   int                   `json:"flush_interval_ms" yaml:"flush_interval_ms"`
+	TraceRuntimeAPI   bool                  `json:"trace_runtime_api" yaml:"trace_runtime_api"`
+	TraceDriverAPI    bool                  `json:"trace_driver_api" yaml:"trace_driver_api"`
+	GraphTrace        string                `json:"graph_trace" yaml:"graph_trace"`
+	Memsets           bool                  `json:"memsets" yaml:"memsets"`
+	UnifiedMemory     bool                  `json:"unified_memory" yaml:"unified_memory"`
+	MemoryPolicy      bool                  `json:"memory_policy" yaml:"memory_policy"`
+	DriverAPIFirewall []cuptix.FirewallRule `json:"driver_api_firewall" yaml:"driver_api_firewall"`
 }
 
 // PCSamplingCollectorConfig configures hardware program-counter sampling.
@@ -70,7 +70,7 @@ type CollectorArtifactLimits struct {
 
 // DefaultCollectorConfig returns the canonical default collector configuration.
 func DefaultCollectorConfig() CollectorConfig {
-	defFW := cuptiactivity.DefaultDriverAPIFirewall()
+	defFW := cuptix.DefaultDriverAPIFirewall()
 	return CollectorConfig{
 		Version:        1,
 		Mode:           "activity",
@@ -88,7 +88,7 @@ func DefaultCollectorConfig() CollectorConfig {
 			Memsets:           false,
 			UnifiedMemory:     false,
 			MemoryPolicy:      false,
-			DriverAPIFirewall: append([]cuptiactivity.FirewallRule(nil), defFW.Rules...),
+			DriverAPIFirewall: append([]cuptix.FirewallRule(nil), defFW.Rules...),
 		},
 		PCSampling: PCSamplingCollectorConfig{
 			Enabled: false,
@@ -157,9 +157,9 @@ func (c CollectorConfig) Validate() error {
 
 	rules := c.Activity.DriverAPIFirewall
 	if len(c.DriverAPIFirewall) > 0 {
-		rules = append(append([]cuptiactivity.FirewallRule(nil), c.DriverAPIFirewall...), rules...)
+		rules = append(append([]cuptix.FirewallRule(nil), c.DriverAPIFirewall...), rules...)
 	}
-	fw := &cuptiactivity.DriverAPIFirewall{Rules: rules}
+	fw := &cuptix.DriverAPIFirewall{Rules: rules}
 	if err := fw.Validate(); err != nil {
 		return err
 	}
@@ -212,10 +212,10 @@ func (c CollectorConfig) applyToCaptureOptions(o *captureOptions) {
 	}
 	rules := c.Activity.DriverAPIFirewall
 	if len(c.DriverAPIFirewall) > 0 {
-		rules = append(append([]cuptiactivity.FirewallRule(nil), c.DriverAPIFirewall...), rules...)
+		rules = append(append([]cuptix.FirewallRule(nil), c.DriverAPIFirewall...), rules...)
 	}
 	if len(rules) > 0 {
-		o.APIFirewall = &cuptiactivity.DriverAPIFirewall{Rules: rules}
+		o.APIFirewall = &cuptix.DriverAPIFirewall{Rules: rules}
 	}
 	if c.Mode == "pcsampling" || c.PCSampling.Enabled {
 		o.PCSampling = true

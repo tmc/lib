@@ -18,9 +18,9 @@ import (
 	"github.com/tmc/lib/nvidia/internal/cudaview"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // DiffWebOptions configures the differential web viewer server or HTML exporter.
@@ -31,7 +31,7 @@ type DiffWebOptions struct {
 	HTTPAddr     string
 	HTMLOut      string
 	NoBrowser    bool
-	Limits       cudacapture.Limits
+	Limits       cudaprof.Limits
 	Writer       io.Writer
 }
 
@@ -93,7 +93,7 @@ func runDiffWeb(opts DiffWebOptions) error {
 	return server.Serve(listener)
 }
 
-func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudacapture.Limits) (*cudaview.DiffViewData, error) {
+func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudaprof.Limits) (*cudaview.DiffViewData, error) {
 	baseAbs, err := filepath.Abs(baseFile)
 	if err != nil {
 		return nil, fmt.Errorf("resolve base path: %w", err)
@@ -112,7 +112,7 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudacap
 		return nil, fmt.Errorf("read target capture %s: %w", targetFile, targetCapErr)
 	}
 
-	var baseDisasm *cudasass.Disassembly
+	var baseDisasm *sass.Disassembly
 	if baseCap != nil {
 		baseDisasm, _ = capturefiles.Pressure(baseCap)
 	}
@@ -123,7 +123,7 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudacap
 		}
 	}
 
-	var targetDisasm *cudasass.Disassembly
+	var targetDisasm *sass.Disassembly
 	if targetCap != nil {
 		targetDisasm, _ = capturefiles.Pressure(targetCap)
 	}
@@ -134,7 +134,7 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudacap
 		}
 	}
 
-	diff, err := cudasass.Diff(baseDisasm, targetDisasm)
+	diff, err := sass.Diff(baseDisasm, targetDisasm)
 	if err != nil {
 		return nil, fmt.Errorf("cudasass diff: %w", err)
 	}
@@ -192,12 +192,12 @@ func buildDiffViewData(baseFile, targetFile, kernelFilter string, limits cudacap
 	return data, nil
 }
 
-func alignInstructions(fd cudasass.FunctionDiff, baseStalls, targetStalls *sassStallMap, basePressure, targetPressure map[string]map[uint64]cudasass.RegisterPressure) []cudaview.DiffRow {
+func alignInstructions(fd sass.FunctionDiff, baseStalls, targetStalls *sassStallMap, basePressure, targetPressure map[string]map[uint64]sass.RegisterPressure) []cudaview.DiffRow {
 	var rows []cudaview.DiffRow
 	rowNum := 1
 
-	var hunkDeletes []*cudasass.Instruction
-	var hunkAdds []*cudasass.Instruction
+	var hunkDeletes []*sass.Instruction
+	var hunkAdds []*sass.Instruction
 
 	flush := func() {
 		if len(hunkDeletes) == 0 && len(hunkAdds) == 0 {
@@ -269,7 +269,7 @@ func alignInstructions(fd cudasass.FunctionDiff, baseStalls, targetStalls *sassS
 
 	for _, c := range fd.Changes {
 		switch c.Op {
-		case cudasass.DiffMatch:
+		case sass.DiffMatch:
 			flush()
 			bInst := convertInstruction(c.Base, fd.Name, baseStalls, basePressure)
 			cInst := convertInstruction(c.Target, fd.Name, targetStalls, targetPressure)
@@ -287,9 +287,9 @@ func alignInstructions(fd cudasass.FunctionDiff, baseStalls, targetStalls *sassS
 				HasLocalMemory: hasSpill,
 			})
 			rowNum++
-		case cudasass.DiffDelete:
+		case sass.DiffDelete:
 			hunkDeletes = append(hunkDeletes, c.Base)
-		case cudasass.DiffAdd:
+		case sass.DiffAdd:
 			hunkAdds = append(hunkAdds, c.Target)
 		}
 	}
@@ -298,7 +298,7 @@ func alignInstructions(fd cudasass.FunctionDiff, baseStalls, targetStalls *sassS
 	return rows
 }
 
-func convertInstruction(inst *cudasass.Instruction, kernelName string, stalls *sassStallMap, pressureMap map[string]map[uint64]cudasass.RegisterPressure) *cudaview.DiffInstruction {
+func convertInstruction(inst *sass.Instruction, kernelName string, stalls *sassStallMap, pressureMap map[string]map[uint64]sass.RegisterPressure) *cudaview.DiffInstruction {
 	if inst == nil {
 		return nil
 	}
@@ -414,7 +414,7 @@ func isLocalMemoryOpcode(op string) (bool, string) {
 		if strings.HasSuffix(clean, "*/") {
 			continue
 		}
-		base := cudasass.BaseOpcode(clean)
+		base := sass.BaseOpcode(clean)
 		switch base {
 		case "STL":
 			return true, "STL"
@@ -505,7 +505,7 @@ func computeStallDelta(base, cand *cudaview.DiffInstruction) (float64, string, s
 	return delta, shortReason, summary
 }
 
-func buildKernelSummary(fd cudasass.FunctionDiff, baseCap, targetCap *cudacapture.Capture) cudaview.DiffSummary {
+func buildKernelSummary(fd sass.FunctionDiff, baseCap, targetCap *cudaprof.Capture) cudaview.DiffSummary {
 	sum := cudaview.DiffSummary{
 		BaseInstructions:   fd.Architecture.BaseInstructions,
 		TargetInstructions: fd.Architecture.TargetInstructions,
@@ -598,7 +598,7 @@ func buildKernelSummary(fd cudasass.FunctionDiff, baseCap, targetCap *cudacaptur
 	return sum
 }
 
-func buildOverallSummary(diff *cudasass.DisassemblyDiff, baseCap, targetCap *cudacapture.Capture, activeKernel string) cudaview.DiffSummary {
+func buildOverallSummary(diff *sass.DisassemblyDiff, baseCap, targetCap *cudaprof.Capture, activeKernel string) cudaview.DiffSummary {
 	sum := cudaview.DiffSummary{
 		BaseInstructions:   diff.Architecture.BaseInstructions,
 		TargetInstructions: diff.Architecture.TargetInstructions,
@@ -671,7 +671,7 @@ func buildOverallSummary(diff *cudasass.DisassemblyDiff, baseCap, targetCap *cud
 	return sum
 }
 
-func profileOrNil(cap *cudacapture.Capture) *profile.Profile {
+func profileOrNil(cap *cudaprof.Capture) *profile.Profile {
 	if cap != nil {
 		return cap.Profile
 	}
@@ -756,7 +756,7 @@ func newDiffServerHandler(data *cudaview.DiffViewData) http.Handler {
 }
 
 // loadRetainedDisassembly does not invoke nvdisasm while serving a read.
-func loadRetainedDisassembly(cap *cudacapture.Capture, path string, limits cudacapture.Limits) (*cudasass.Disassembly, error) {
+func loadRetainedDisassembly(cap *cudaprof.Capture, path string, limits cudaprof.Limits) (*sass.Disassembly, error) {
 	if cap == nil {
 		return loadDisassembly(path, limits)
 	}
@@ -765,7 +765,7 @@ func loadRetainedDisassembly(cap *cudacapture.Capture, path string, limits cudac
 		name = "kernels.sass"
 	}
 	if data := cap.Files[name]; len(data) > 0 {
-		return cudasass.Parse(bytes.NewReader(data))
+		return sass.Parse(bytes.NewReader(data))
 	}
 	return nil, fmt.Errorf("capture has no retained SASS for the selected module")
 }

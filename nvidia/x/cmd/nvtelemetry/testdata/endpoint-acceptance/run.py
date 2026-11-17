@@ -30,7 +30,7 @@ out.mkdir(parents=True, exist_ok=False)
 private = out / 'private'
 private.mkdir(mode=0o700)
 repo = pathlib.Path(__file__).resolve().parents[6]
-module = repo / 'nvidia'
+module = repo / 'nvidia' / 'x' / 'cmd'
 name = 'lib-telemetry-endpoints-' + secrets.token_hex(6)
 containers = []
 network_created = False
@@ -63,7 +63,7 @@ try:
     arch = {'aarch64': 'arm64', 'x86_64': 'amd64'}[docker('info', '--format', '{{.Architecture}}')]
     result['architecture'] = arch
     command('env', 'CGO_ENABLED=0', 'GOOS=linux', 'GOARCH=' + arch,
-            'go', 'build', '-o', str(private / 'nvtelemetry'), './x/cmd/nvtelemetry', cwd=module)
+            'go', 'build', '-o', str(private / 'nvtelemetry'), './nvtelemetry', cwd=module)
     command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
             '-subj', '/CN=telemetry', '-addext', 'subjectAltName=DNS:telemetry',
             '-keyout', str(private / 'key.pem'), '-out', str(private / 'cert.pem'))

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestDiffCaptures compares a capture with itself and then with a capture
@@ -46,7 +46,7 @@ func TestDiffCaptures(t *testing.T) {
 // A capture of several builds is none of them until the kernel is named.
 func TestDiffCapturesNeedsAKernel(t *testing.T) {
 	base, _ := testCaptureWithLines(t)
-	base.Modules = []cudacapture.Module{{ID: "m0", DriverID: 22}, {ID: "m1", DriverID: 23}}
+	base.Modules = []cudaprof.Module{{ID: "m0", DriverID: 22}, {ID: "m1", DriverID: 23}}
 	target, _ := testCaptureWithLines(t)
 	if err := diffCaptures(&bytes.Buffer{}, base, target, "", "", "base", "target"); err == nil {
 		t.Error("no error diffing a capture of several builds with no kernel named")

@@ -11,18 +11,17 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestCaptureRecordAttachesExternalStacks(t *testing.T) {
 	scratch := t.TempDir()
 	sidecar := "{\"version\":1,\"kind\":\"header\",\"losses\":\"00000000000000000000\"}\n" +
 		"{\"version\":1,\"kind\":\"stack\",\"external_kind\":3,\"external_id\":77,\"frames\":[\"main.main\",\"main.cannedTarget\"]}\n"
-	if err := os.WriteFile(filepath.Join(scratch, cudacapture.ExternalStacksName), []byte(sidecar), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(scratch, cudaprof.ExternalStacksName), []byte(sidecar), 0600); err != nil {
 		t.Fatal(err)
 	}
-	activities := []cudacapture.ActivityRecord{
+	activities := []cudaprof.ActivityRecord{
 		{Subtype: "external_correlation", ExternalKind: uint32(cupti.ExternalCorrelationKindOpenacc), ExternalID: 55, Correlation: 999},
 		{Subtype: "external_correlation", ExternalKind: uint32(cupti.ExternalCorrelationKindCustom0), ExternalID: 77, Correlation: 123},
 		{Subtype: "kernel", Name: "kernel_canned", Correlation: 123, Start: 100, End: 600, Valid: true},
@@ -38,11 +37,11 @@ func TestCaptureRecordAttachesExternalStacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	capture, err := cudacapture.Read(f)
+	capture, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, ok := capture.Files[cudacapture.ExternalStacksName]
+	data, ok := capture.Files[cudaprof.ExternalStacksName]
 	if !ok || len(data) == 0 {
 		t.Fatalf("capture sidecar present=%v bytes=%d", ok, len(data))
 	}
@@ -62,22 +61,22 @@ func stackActivitySet(process uint64, items ...struct {
 	name string
 	id   uint64
 	corr uint32
-}) []cudacapture.ActivityRecord {
-	activities := make([]cudacapture.ActivityRecord, 0, 2*len(items))
+}) []cudaprof.ActivityRecord {
+	activities := make([]cudaprof.ActivityRecord, 0, 2*len(items))
 	for i, item := range items {
 		activities = append(activities,
-			cudacapture.ActivityRecord{Process: process, Subtype: "external_correlation", ExternalKind: uint32(cupti.ExternalCorrelationKindCustom0), ExternalID: item.id, Correlation: item.corr},
-			cudacapture.ActivityRecord{Process: process, Subtype: "kernel", Name: item.name, Correlation: item.corr, Start: uint64(10 + i*10), End: uint64(15 + i*10), Valid: true},
+			cudaprof.ActivityRecord{Process: process, Subtype: "external_correlation", ExternalKind: uint32(cupti.ExternalCorrelationKindCustom0), ExternalID: item.id, Correlation: item.corr},
+			cudaprof.ActivityRecord{Process: process, Subtype: "kernel", Name: item.name, Correlation: item.corr, Start: uint64(10 + i*10), End: uint64(15 + i*10), Valid: true},
 		)
 	}
 	return activities
 }
 
-func readStackCapture(t *testing.T, sidecar []byte, activities []cudacapture.ActivityRecord, budget captureArtifactBudget) (*cudacapture.Capture, []captureOmittedFile) {
+func readStackCapture(t *testing.T, sidecar []byte, activities []cudaprof.ActivityRecord, budget captureArtifactBudget) (*cudaprof.Capture, []captureOmittedFile) {
 	t.Helper()
 	scratch := t.TempDir()
 	if sidecar != nil {
-		if err := os.WriteFile(filepath.Join(scratch, cudacapture.ExternalStacksName), sidecar, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(scratch, cudaprof.ExternalStacksName), sidecar, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -93,14 +92,14 @@ func readStackCapture(t *testing.T, sidecar []byte, activities []cudacapture.Act
 		t.Fatal(err)
 	}
 	defer f.Close()
-	cap, err := cudacapture.Read(f)
+	cap, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return cap, omitted
 }
 
-func oneExternalActivity() []cudacapture.ActivityRecord {
+func oneExternalActivity() []cudaprof.ActivityRecord {
 	return stackActivitySet(1234, struct {
 		name string
 		id   uint64
@@ -130,7 +129,7 @@ func TestCaptureRecordOversizedStackSidecar(t *testing.T) {
 		t.Fatal(err)
 	}
 	cap, omitted := readStackCapture(t, data, oneExternalActivity(), captureArtifactBudget{FileBytes: 128, TotalBytes: 1 << 20})
-	if _, ok := cap.Files[cudacapture.ExternalStacksName]; ok {
+	if _, ok := cap.Files[cudaprof.ExternalStacksName]; ok {
 		t.Fatal("oversized sidecar was attached")
 	}
 	if !hasStackOmission(omitted) || !strings.Contains(omissionReason(omitted), "exceeds capture file budget") {
@@ -153,7 +152,7 @@ func TestCaptureRecordBadStackSidecarDoesNotLoseCapture(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scratch := t.TempDir()
-			if err := tc.make(filepath.Join(scratch, cudacapture.ExternalStacksName)); err != nil {
+			if err := tc.make(filepath.Join(scratch, cudaprof.ExternalStacksName)); err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), "capture.cudaprof")
@@ -171,11 +170,11 @@ func TestCaptureRecordBadStackSidecarDoesNotLoseCapture(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			cap, err := cudacapture.Read(f)
+			cap, err := cudaprof.Read(f)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := cap.Files[cudacapture.ExternalStacksName]; ok {
+			if _, ok := cap.Files[cudaprof.ExternalStacksName]; ok {
 				t.Fatal("invalid sidecar was attached as valid")
 			}
 		})
@@ -224,7 +223,7 @@ func TestCaptureRecordGraphKernelsShareStack(t *testing.T) {
 	pid := uint64(1234)
 	table := cudaprof.ExternalStackTable{Version: 1, Stacks: []cudaprof.ExternalStackRecord{{Process: pid, ExternalKind: 3, ExternalID: 77, Frames: []string{"graph", "Do"}}}}
 	data, _ := json.Marshal(table)
-	activities := []cudacapture.ActivityRecord{
+	activities := []cudaprof.ActivityRecord{
 		{Process: pid, Subtype: "external_correlation", ExternalKind: 3, ExternalID: 77, Correlation: 123},
 		{Process: pid, Subtype: "kernel", Name: "graphA", Correlation: 123, Start: 10, End: 15, Valid: true, GraphID: 1, GraphNodeID: 1},
 		{Process: pid, Subtype: "kernel", Name: "graphB", Correlation: 123, Start: 20, End: 25, Valid: true, GraphID: 1, GraphNodeID: 2},
@@ -239,7 +238,7 @@ func TestCaptureRecordStackUsesLabelledNamespace(t *testing.T) {
 	pid := uint64(1234)
 	table := cudaprof.ExternalStackTable{Version: 1, Stacks: []cudaprof.ExternalStackRecord{{Process: pid, ExternalKind: uint32(cupti.ExternalCorrelationKindCustom1), ExternalID: 7, Frames: []string{"custom1"}}}}
 	data, _ := json.Marshal(table)
-	activities := []cudacapture.ActivityRecord{
+	activities := []cudaprof.ActivityRecord{
 		{Process: pid, Subtype: "external_correlation", ExternalKind: uint32(cupti.ExternalCorrelationKindCustom0), ExternalID: 99, Correlation: 123},
 		{Process: pid, Subtype: "external_correlation", ExternalKind: uint32(cupti.ExternalCorrelationKindCustom1), ExternalID: 7, Correlation: 123},
 		{Process: pid, Subtype: "kernel", Name: "namespace", Correlation: 123, Start: 10, End: 15, Valid: true},
@@ -267,7 +266,7 @@ func TestCaptureRecordReportsExternalStackLosses(t *testing.T) {
 
 func TestPerProcessSidecarDamageIsIsolated(t *testing.T) {
 	dir := t.TempDir()
-	base := filepath.Join(dir, cudacapture.ExternalStacksName)
+	base := filepath.Join(dir, cudaprof.ExternalStacksName)
 	good := "{\"version\":1,\"kind\":\"header\",\"losses\":\"00000000000000000000\"}\n" +
 		"{\"version\":1,\"kind\":\"stack\",\"process\":101,\"external_kind\":3,\"external_id\":77,\"frames\":[\"main\",\"good\"]}\n"
 	if err := os.WriteFile(base+".101", []byte(good), 0600); err != nil {
@@ -306,7 +305,7 @@ func TestPerProcessSidecarDamageIsIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	capture, err := cudacapture.Read(f)
+	capture, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +318,7 @@ func TestPerProcessSidecarDamageIsIsolated(t *testing.T) {
 
 func TestPerProcessSidecarInvalidCompleteLineIsReported(t *testing.T) {
 	dir := t.TempDir()
-	base := filepath.Join(dir, cudacapture.ExternalStacksName)
+	base := filepath.Join(dir, cudaprof.ExternalStacksName)
 	if err := os.WriteFile(base+".101", []byte("not-json\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +333,7 @@ func TestPerProcessSidecarInvalidCompleteLineIsReported(t *testing.T) {
 
 func TestUnreadablePerProcessSidecarIsReported(t *testing.T) {
 	dir := t.TempDir()
-	base := filepath.Join(dir, cudacapture.ExternalStacksName)
+	base := filepath.Join(dir, cudaprof.ExternalStacksName)
 	bad := base + ".303"
 	if err := os.WriteFile(bad, []byte("sidecar"), 0600); err != nil {
 		t.Fatal(err)
@@ -358,7 +357,7 @@ func TestUnreadablePerProcessSidecarIsReported(t *testing.T) {
 
 func TestPerProcessSidecarLossesAreSummed(t *testing.T) {
 	dir := t.TempDir()
-	base := filepath.Join(dir, cudacapture.ExternalStacksName)
+	base := filepath.Join(dir, cudaprof.ExternalStacksName)
 	for pid, losses := range map[int]int{101: 5, 202: 7} {
 		line := fmt.Sprintf("{\"version\":1,\"kind\":\"header\",\"losses\":\"%020d\",\"losses_lower_bound\":true}\n", losses)
 		if err := os.WriteFile(fmt.Sprintf("%s.%d", base, pid), []byte(line), 0600); err != nil {
@@ -389,7 +388,7 @@ func TestCaptureTargetStacksEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid := uint64(result.TargetPID)
-	result.Activities = []cudacapture.ActivityRecord{
+	result.Activities = []cudaprof.ActivityRecord{
 		{Process: pid, Subtype: "external_correlation", ExternalKind: 3, ExternalID: 71, Correlation: 171},
 		{Process: pid, Subtype: "external_correlation", ExternalKind: 3, ExternalID: 72, Correlation: 172},
 		{Process: pid, Subtype: "kernel", Name: "targetA", Correlation: 171, Start: 10, End: 15, Valid: true},
@@ -404,11 +403,11 @@ func TestCaptureTargetStacksEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	cap, err := cudacapture.Read(f)
+	cap, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cap.Files[cudacapture.ExternalStacksName]) == 0 {
+	if len(cap.Files[cudaprof.ExternalStacksName]) == 0 {
 		t.Fatal("controller did not attach the target-written sidecar")
 	}
 	got := samplesByName(cap)
@@ -416,7 +415,7 @@ func TestCaptureTargetStacksEndToEnd(t *testing.T) {
 	assertStack(t, got["targetB"], "matched", "main;targetStackB")
 }
 
-func samplesByName(cap *cudacapture.Capture) map[string]*profile.Sample {
+func samplesByName(cap *cudaprof.Capture) map[string]*profile.Sample {
 	out := make(map[string]*profile.Sample)
 	for _, sample := range cap.Profile.Sample {
 		if names := sample.Label["name"]; len(names) == 1 {
@@ -443,7 +442,7 @@ func assertStack(t *testing.T, sample *profile.Sample, status, stack string) {
 
 func hasStackOmission(items []captureOmittedFile) bool {
 	for _, item := range items {
-		if item.Name == cudacapture.ExternalStacksName {
+		if item.Name == cudaprof.ExternalStacksName {
 			return true
 		}
 	}
@@ -452,7 +451,7 @@ func hasStackOmission(items []captureOmittedFile) bool {
 
 func omissionReason(items []captureOmittedFile) string {
 	for _, item := range items {
-		if item.Name == cudacapture.ExternalStacksName {
+		if item.Name == cudaprof.ExternalStacksName {
 			return item.Reason
 		}
 	}

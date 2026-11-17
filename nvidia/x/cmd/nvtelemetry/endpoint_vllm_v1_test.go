@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 type endpointVLLMV1Transport struct{ calls int }
@@ -24,7 +24,7 @@ func (r *endpointVLLMV1Transport) RoundTrip(*http.Request) (*http.Response, erro
 func TestEndpointVLLMV1Config(t *testing.T) {
 	for _, engine := range []string{"v1", "V1", " v1", "v0"} {
 		t.Run(engine, func(t *testing.T) {
-			c := endpointConfig{URL: "https://control.invalid/metrics", Timeout: time.Second, MaxBytes: 4096, Workload: &nvtelemetry.WorkloadSource{Provider: "vllm", Version: "0.8.5", Engine: engine, RunID: "control"}}
+			c := endpointConfig{URL: "https://control.invalid/metrics", Timeout: time.Second, MaxBytes: 4096, Workload: &telemetry.WorkloadSource{Provider: "vllm", Version: "0.8.5", Engine: engine, RunID: "control"}}
 			config, client, request, err := readEndpointConfig(endpointConfigFile(t, c))
 			if err != nil {
 				t.Fatal(err)
@@ -46,7 +46,7 @@ func TestEndpointVLLMV1Config(t *testing.T) {
 			}
 			transport := new(endpointVLLMV1Transport)
 			client.Transport = transport
-			result, err := nvtelemetry.FetchWorkload(context.Background(), client, request, *config.Workload, nvtelemetry.WorkloadLimits{})
+			result, err := telemetry.FetchWorkload(context.Background(), client, request, *config.Workload, telemetry.WorkloadLimits{})
 			if engine == "v1" {
 				if err != nil || transport.calls != 1 || result.Export.Source.Engine != "v1" || result.Export.Metrics[0].Labels["engine"] != "0" {
 					t.Fatalf("configured fetch: %+v %v", result, err)

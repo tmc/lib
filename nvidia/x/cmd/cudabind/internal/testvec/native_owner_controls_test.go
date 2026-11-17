@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 func TestWitnessReceiptDirectory(t *testing.T) {
@@ -74,8 +74,8 @@ func TestWitnessReceiptExclusiveAndBounded(t *testing.T) {
 }
 
 func TestWitnessReceiptSelectedImageRefusesUnavailable(t *testing.T) {
-	for _, kind := range []nvrtcx.OutputKind{nvrtcx.OutputCUBIN, nvrtcx.OutputPTX, nvrtcx.OutputAuto, nvrtcx.OutputTileIR} {
-		for _, cm := range []*nvrtcx.CompiledModule{nil, {}} {
+	for _, kind := range []nvrtc.OutputKind{nvrtc.OutputCUBIN, nvrtc.OutputPTX, nvrtc.OutputAuto, nvrtc.OutputTileIR} {
+		for _, cm := range []*nvrtc.CompiledModule{nil, {}} {
 			image, name, err := witnessImage(cm, kind)
 			if err == nil || len(image) != 0 || name != "" {
 				t.Fatalf("kind %v: image=%x name=%q error=%v", kind, image, name, err)
@@ -161,9 +161,9 @@ func TestWitnessReceiptRequiredRoles(t *testing.T) {
 }
 
 func TestWitnessReceiptStrictLoaderUnavailable(t *testing.T) {
-	for _, cm := range []*nvrtcx.CompiledModule{nil, {}} {
+	for _, cm := range []*nvrtc.CompiledModule{nil, {}} {
 		m, kind, err := loadWitnessOwnedModule(t, nil, cm)
-		if m != nil || err == nil || kind != nvrtcx.OutputCUBIN {
+		if m != nil || err == nil || kind != nvrtc.OutputCUBIN {
 			t.Fatalf("unavailable strict load: module=%v kind=%v error=%v", m, kind, err)
 		}
 	}

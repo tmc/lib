@@ -3,8 +3,8 @@ package main
 import (
 	"regexp"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 type componentBoundarySample struct {
@@ -24,7 +24,7 @@ type componentBoundaryDiagnostic struct {
 	OmittedSamples   int                       `json:"omitted_samples"`
 }
 
-func componentRegexDiagnostic(report shape.ComponentReport, records [2]timeline.Records, re *regexp.Regexp) [2]componentBoundaryDiagnostic {
+func componentRegexDiagnostic(report cudaprof.ComponentReport, records [2]timeline.Records, re *regexp.Regexp) [2]componentBoundaryDiagnostic {
 	var out [2]componentBoundaryDiagnostic
 	for arm := range out {
 		d := &out[arm]

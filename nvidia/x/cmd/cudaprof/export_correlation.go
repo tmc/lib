@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func annotateTraceCorrelations(trace []traceRecord) {

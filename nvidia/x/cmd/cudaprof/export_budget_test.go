@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func TestComparisonSharesAuxiliaryTrackBudget(t *testing.T) {
 	records := timeline.Records{GraphLifecycle: make([]timeline.GraphEvent, 60000)}
-	raw := []traceRecord{{rec: cuptiactivity.Record{Kind: cupti.ActivityKindConcurrentKernel, Start: 1, End: 2, Complete: true}}}
+	raw := []traceRecord{{rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindConcurrentKernel, Start: 1, End: 2, Complete: true}}}
 	bound := projectionTrackBound(raw, nil, &records, 0, false, true, false, true)
 	if err := requireProjectionTracks(bound, defaultExportTracks); err != nil {
 		t.Fatalf("individual arm refused: %v", err)

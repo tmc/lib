@@ -12,14 +12,12 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
-	"github.com/tmc/lib/nvidia/x/cuptisass"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/nvtx"
+	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 type probeControl struct {
@@ -35,34 +33,34 @@ type probeNativeResult struct {
 	DisableCode  *int32 `json:"disable_native_result_code"`
 }
 type probeReport struct {
-	MemorySnapshots     []memorySnapshot              `json:"memory_snapshots"`
-	MemoryRequests      []memoryRequest               `json:"memory_requests"`
-	Build               buildStamp                    `json:"build"`
-	DriverVersion       int                           `json:"driver_version"`
-	DriverVersionError  string                        `json:"driver_version_error,omitempty"`
-	ReplayMode          string                        `json:"replay_mode"`
-	CounterOverhead     string                        `json:"counter_overhead"`
-	Version             int                           `json:"version"`
-	Device              int                           `json:"device"`
-	Name                string                        `json:"name"`
-	Chip                string                        `json:"chip"`
-	Architecture        string                        `json:"host_architecture"`
-	Allocation          string                        `json:"allocation"`
-	CUPTI               uint32                        `json:"cupti_version"`
-	Attributes          map[string]int                `json:"attributes"`
-	AttributeErrors     map[string]string             `json:"attribute_errors"`
-	UMPolicy            string                        `json:"um_policy"`
-	UMResults           []probeNativeResult           `json:"um_results"`
-	Residency           memoryEvidence                `json:"residency"`
-	Marker              string                        `json:"marker"`
-	Controls            []probeControl                `json:"controls"`
-	Definitions         []cuptirange.MetricProperties `json:"definitions"`
-	Values              [][]float64                   `json:"values"`
-	Quality             *cuptirange.CollectionQuality `json:"quality"`
-	ConfigurationPasses uint                          `json:"configuration_passes"`
-	ReplayOutputs       []uint32                      `json:"replay_outputs"`
-	Error               string                        `json:"error"`
-	Limits              []string                      `json:"limits"`
+	MemorySnapshots     []memorySnapshot               `json:"memory_snapshots"`
+	MemoryRequests      []memoryRequest                `json:"memory_requests"`
+	Build               buildStamp                     `json:"build"`
+	DriverVersion       int                            `json:"driver_version"`
+	DriverVersionError  string                         `json:"driver_version_error,omitempty"`
+	ReplayMode          string                         `json:"replay_mode"`
+	CounterOverhead     string                         `json:"counter_overhead"`
+	Version             int                            `json:"version"`
+	Device              int                            `json:"device"`
+	Name                string                         `json:"name"`
+	Chip                string                         `json:"chip"`
+	Architecture        string                         `json:"host_architecture"`
+	Allocation          string                         `json:"allocation"`
+	CUPTI               uint32                         `json:"cupti_version"`
+	Attributes          map[string]int                 `json:"attributes"`
+	AttributeErrors     map[string]string              `json:"attribute_errors"`
+	UMPolicy            string                         `json:"um_policy"`
+	UMResults           []probeNativeResult            `json:"um_results"`
+	Residency           memoryEvidence                 `json:"residency"`
+	Marker              string                         `json:"marker"`
+	Controls            []probeControl                 `json:"controls"`
+	Definitions         []cuptix.RangeMetricProperties `json:"definitions"`
+	Values              [][]float64                    `json:"values"`
+	Quality             *cuptix.CollectionQuality      `json:"quality"`
+	ConfigurationPasses uint                           `json:"configuration_passes"`
+	ReplayOutputs       []uint32                       `json:"replay_outputs"`
+	Error               string                         `json:"error"`
+	Limits              []string                       `json:"limits"`
 }
 
 // runProbeCommand collects a controlled native receipt under caller-owned GPU
@@ -167,7 +165,7 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 			return errors.Join(failures...)
 		})
 	}
-	cm, err := nvrtcx.Compile(probeKernelSource, nvrtcx.WithDeviceArch(dev), nvrtcx.WithNoCache())
+	cm, err := nvrtc.Compile(probeKernelSource, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
 	if err != nil {
 		return err
 	}
@@ -180,7 +178,7 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 	if err = dev.WithContext(func() error { var e error; fn, e = module.Function("cudaprof_probe"); return e }); err != nil {
 		return err
 	}
-	var out cudamem.Slice[uint32]
+	var out cuda.Slice[uint32]
 	r.Allocation = "device"
 	if managed {
 		r.Allocation = "managed"
@@ -188,14 +186,14 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 		if memoryOptions.Placement {
 			count = 1024
 		}
-		out, err = cudamem.AllocManaged[uint32](dev, count)
+		out, err = cuda.AllocManaged[uint32](dev, count)
 	} else {
-		out, err = cudamem.Alloc[uint32](dev, 1)
+		out, err = cuda.Alloc[uint32](dev, 1)
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, out.Free()) }()
+	defer func() { err = errors.Join(err, out.Close()) }()
 	if err = prepareMemoryProbe(r, dev, out.Ptr(), uint(out.SizeBytes()), memoryOptions); err != nil {
 		return err
 	}
@@ -211,7 +209,7 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 	token, layer, cache := 0, 0, 0
 	dtype := "u32"
 	disabled := false
-	r.Marker, err = marker.Encode(marker.Metadata{Phase: "decode", Token: &token, Layer: &layer, Operation: "probe_write", DType: &dtype, CacheLength: &cache, Lookahead: &disabled, Materialization: &disabled})
+	r.Marker, err = cudaprof.Encode(cudaprof.Metadata{Phase: "decode", Token: &token, Layer: &layer, Operation: "probe_write", DType: &dtype, CacheLength: &cache, Lookahead: &disabled, Materialization: &disabled})
 	if err != nil {
 		return err
 	}
@@ -223,7 +221,7 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 		defer runtime.UnlockOSThread()
 		nvtx.RangePush(r.Marker)
 		defer nvtx.RangePop()
-		return cudalaunch.Kernel(fn).Launch(out)
+		return cuda.RawKernel(fn).Launch(out)
 	}
 	values := make([]uint32, out.Len())
 	read := func() (uint32, error) {
@@ -265,16 +263,16 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 	var available []byte
 	if err = dev.WithContext(func() error {
 		var e error
-		r.Chip, e = cuptisass.DeviceChipName(uint32(r.Device))
+		r.Chip, e = cuptix.DeviceChipName(uint32(r.Device))
 		if e != nil {
 			return e
 		}
-		available, e = cuptirange.CounterAvailability(dev, 16<<20)
+		available, e = cuptix.RangeCounterAvailability(dev, 16<<20)
 		return e
 	}); err != nil {
 		return err
 	}
-	plan, err := cuptirange.NewPlan(r.Chip, available, names, 16<<20)
+	plan, err := cuptix.NewPlan(r.Chip, available, names, 16<<20)
 	if plan != nil {
 		defer func() { err = errors.Join(err, plan.Close()) }()
 	}
@@ -290,7 +288,7 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 		r.Definitions = append(r.Definitions, p)
 	}
 	r.ReplayMode = "user_replay"
-	capture, collectErr := plan.Capture(dev, cuptirange.Limits{MaxRanges: 4, MaxRangeTreeNodes: 8, MaxCounterBytes: 16 << 20, MaxPasses: passes}, func(pass uint) error {
+	capture, collectErr := plan.Capture(dev, cuptix.Limits{MaxRanges: 4, MaxRangeTreeNodes: 8, MaxCounterBytes: 16 << 20, MaxPasses: passes}, func(pass uint) error {
 		if e := run(); e != nil {
 			return e
 		}

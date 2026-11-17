@@ -9,9 +9,9 @@ import (
 	"sync"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // pcSampleType is the dimension the agent's program-counter samples are
@@ -41,7 +41,7 @@ const pcOffsetLabel = "pc_offset"
 //
 // Each module whose samples were resolved gains an instruction table, which
 // a reader with no disassembler uses in place of the image.
-func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachments map[string][]byte) error {
+func projectPCSamples(c *cudaprof.Capture, samples []capturePCSample, attachments map[string][]byte) error {
 	if len(samples) == 0 || c == nil || c.Profile == nil {
 		return nil
 	}
@@ -61,9 +61,9 @@ func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachm
 	if len(reasonNames) == 0 {
 		return nil
 	}
-	var inv cuptipcsampling.ReasonInventory
+	var inv cuptix.ReasonInventory
 	for name := range reasonNames {
-		inv.Reasons = append(inv.Reasons, cuptipcsampling.StallReason{Index: uint32(len(inv.Reasons) + 1), Name: name})
+		inv.Reasons = append(inv.Reasons, cuptix.StallReason{Index: uint32(len(inv.Reasons) + 1), Name: name})
 	}
 	routing := inv.Routing()
 	byType := make(map[string][]deviceCount)
@@ -96,7 +96,7 @@ func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachm
 			}
 		}
 	}
-	dimensions := append([]string{"inst_executed"}, cuptipcsampling.StallSampleTypes()...)
+	dimensions := append([]string{"inst_executed"}, cuptix.StallSampleTypes()...)
 	for _, dim := range dimensions {
 		if dimCounts := byType[dim]; len(dimCounts) > 0 {
 			projectCountsWithCode(c, dim, "samples", dimCounts, code)
@@ -108,14 +108,14 @@ func projectPCSamples(c *cudacapture.Capture, samples []capturePCSample, attachm
 // attachInstructionTables adds to c, for each module with a digest whose
 // samples resolved against its disassembly, the table of the functions
 // those samples landed in.
-func attachInstructionTables(c *cudacapture.Capture, code map[uint32]*moduleCode) error {
+func attachInstructionTables(c *cudaprof.Capture, code map[uint32]*moduleCode) error {
 	for i := range c.Modules {
 		m := &c.Modules[i]
 		mc := code[m.DriverID]
 		if m.DriverID == 0 || m.ImageSHA256 == "" || mc == nil || mc.dis == nil || len(mc.sampled) == 0 {
 			continue
 		}
-		table := cudacapture.NewInstructionTable(m.ImageSHA256, mc.dis, func(name string) bool { return mc.sampled[name] })
+		table := cudaprof.NewInstructionTable(m.ImageSHA256, mc.dis, func(name string) bool { return mc.sampled[name] })
 		data, err := json.Marshal(table)
 		if err != nil {
 			return fmt.Errorf("module %s instruction table: %w", m.ID, err)
@@ -141,7 +141,7 @@ type deviceCount struct {
 	Value    int64
 }
 
-func buildModuleCodes(modules []cudacapture.Module, samples []deviceCount, attachments map[string][]byte) map[uint32]*moduleCode {
+func buildModuleCodes(modules []cudaprof.Module, samples []deviceCount, attachments map[string][]byte) map[uint32]*moduleCode {
 	needed := make(map[uint32]bool, len(modules))
 	for _, s := range samples {
 		if s.ModuleID != 0 && s.Value != 0 {
@@ -178,7 +178,7 @@ func buildModuleCodes(modules []cudacapture.Module, samples []deviceCount, attac
 
 // projectCounts adds per-instruction counts to the capture's profile as a
 // sample type of their own, in the stack shape described above.
-func projectCounts(c *cudacapture.Capture, dimension, unit string, samples []deviceCount, attachments map[string][]byte) {
+func projectCounts(c *cudaprof.Capture, dimension, unit string, samples []deviceCount, attachments map[string][]byte) {
 	if len(samples) == 0 || c.Profile == nil {
 		return
 	}
@@ -186,7 +186,7 @@ func projectCounts(c *cudacapture.Capture, dimension, unit string, samples []dev
 	projectCountsWithCode(c, dimension, unit, samples, code)
 }
 
-func projectCountsWithCode(c *cudacapture.Capture, dimension, unit string, samples []deviceCount, code map[uint32]*moduleCode) {
+func projectCountsWithCode(c *cudaprof.Capture, dimension, unit string, samples []deviceCount, code map[uint32]*moduleCode) {
 	if len(samples) == 0 || c.Profile == nil {
 		return
 	}
@@ -242,7 +242,7 @@ type pcResolved struct {
 // resolved in, which are the ones its instruction table keeps.
 type moduleCode struct {
 	name    string
-	dis     *cudasass.Disassembly
+	dis     *sass.Disassembly
 	cache   map[pcResolveKey]pcResolved
 	sampled map[string]bool
 }
@@ -250,15 +250,15 @@ type moduleCode struct {
 // disassembleModule disassembles one module image with nvdisasm. Tests on
 // hosts without nvdisasm replace it with the disassembly a GPU host would
 // produce.
-var disassembleModule = func(cubin []byte) (*cudasass.Disassembly, error) {
-	out, err := cudasass.Disassembler{}.Disassemble(context.Background(), cubin, cudasass.Options{PrintCode: true, SourceLines: true})
+var disassembleModule = func(cubin []byte) (*sass.Disassembly, error) {
+	out, err := sass.Disassembler{}.Disassemble(context.Background(), cubin, sass.Options{PrintCode: true, SourceLines: true})
 	if err != nil {
 		return nil, err
 	}
-	return cudasass.ParseString(string(out.Stdout))
+	return sass.ParseString(string(out.Stdout))
 }
 
-func newModuleCode(m cudacapture.Module, cubin []byte) *moduleCode {
+func newModuleCode(m cudaprof.Module, cubin []byte) *moduleCode {
 	c := &moduleCode{name: m.ID, cache: make(map[pcResolveKey]pcResolved)}
 	if len(cubin) == 0 {
 		return c

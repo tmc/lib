@@ -14,14 +14,14 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
-	"github.com/tmc/lib/nvidia/x/ncclinspector"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // parseTimeRangeFlag parses a "start_ns:end_ns" flag value.
@@ -162,7 +162,7 @@ func isNCCLInspectorFile(name string) bool {
 		strings.HasSuffix(base, ".nccl.jsonl")
 }
 
-func loadUnifiedIKET(cap *cudacapture.Capture, iketPath string) (*iket.Trace, error) {
+func loadUnifiedIKET(cap *cudaprof.Capture, iketPath string) (*iket.Trace, error) {
 	if iketPath != "" {
 		return readIKETTraceFile(iketPath)
 	}
@@ -170,14 +170,14 @@ func loadUnifiedIKET(cap *cudacapture.Capture, iketPath string) (*iket.Trace, er
 	return tr, err
 }
 
-func loadUnifiedNCCLInspector(cap *cudacapture.Capture, ncclPath string) ([]ncclinspector.Record, error) {
+func loadUnifiedNCCLInspector(cap *cudaprof.Capture, ncclPath string) ([]ncclx.Record, error) {
 	if ncclPath != "" {
 		f, err := os.Open(ncclPath)
 		if err != nil {
 			return nil, fmt.Errorf("open nccl inspector %s: %w", ncclPath, err)
 		}
 		defer f.Close()
-		recs, err := ncclinspector.Read(f, ncclinspector.Limits{})
+		recs, err := ncclx.Read(f, ncclx.Limits{})
 		if err != nil {
 			return nil, fmt.Errorf("read nccl inspector %s: %w", ncclPath, err)
 		}
@@ -193,7 +193,7 @@ func loadUnifiedNCCLInspector(cap *cudacapture.Capture, ncclPath string) ([]nccl
 		}
 	}
 	sort.Strings(names)
-	var out []ncclinspector.Record
+	var out []ncclx.Record
 	for _, name := range names {
 		data := cap.Files[name]
 		if len(bytes.TrimSpace(data)) == 0 {
@@ -202,7 +202,7 @@ func loadUnifiedNCCLInspector(cap *cudacapture.Capture, ncclPath string) ([]nccl
 		if data[len(data)-1] != '\n' {
 			data = append(append([]byte(nil), data...), '\n')
 		}
-		recs, err := ncclinspector.Read(bytes.NewReader(data), ncclinspector.Limits{})
+		recs, err := ncclx.Read(bytes.NewReader(data), ncclx.Limits{})
 		if err != nil {
 			return nil, fmt.Errorf("parse nccl inspector %s: %w", name, err)
 		}
@@ -215,7 +215,7 @@ func loadUnifiedNCCLInspector(cap *cudacapture.Capture, ncclPath string) ([]nccl
 // writeUnifiedAuxTracks emits for these inputs, by writing them to
 // io.Discard. Which tracks it emits does not depend on the timestamp
 // origin and shift, so the count is exact.
-func unifiedTrackCount(records []traceRecord, iketTrace *iket.Trace, ncclRecords []ncclinspector.Record) (int64, error) {
+func unifiedTrackCount(records []traceRecord, iketTrace *iket.Trace, ncclRecords []ncclx.Record) (int64, error) {
 	n, err := writeUnifiedAuxTracks(io.Discard, records, iketTrace, ncclRecords, 0, 0, 0, "", traceExportIdentity{})
 	if err != nil {
 		return 0, fmt.Errorf("count unified tracks: %w", err)
@@ -225,7 +225,7 @@ func unifiedTrackCount(records []traceRecord, iketTrace *iket.Trace, ncclRecords
 
 // writeUnifiedAuxTracks emits time-aligned CUDA Graph node tracks, in-kernel
 // IKET warp/stage tracks, and NCCL Inspector collective tracks onto out.
-func writeUnifiedAuxTracks(out io.Writer, records []traceRecord, iketTrace *iket.Trace, ncclRecords []ncclinspector.Record, origin, shift, clockID uint64, label string, identity traceExportIdentity) (int, error) {
+func writeUnifiedAuxTracks(out io.Writer, records []traceRecord, iketTrace *iket.Trace, ncclRecords []ncclx.Record, origin, shift, clockID uint64, label string, identity traceExportIdentity) (int, error) {
 	var total int
 	nGraph, err := writeGraphNodeTracks(out, records, origin, 9<<48, shift, clockID, label, identity)
 	if err != nil {
@@ -398,7 +398,7 @@ func writeUnifiedIKETTracks(out io.Writer, records []traceRecord, it *iket.Trace
 	}
 
 	// Collect kernel records from CUPTI trace for time alignment.
-	var kernels []cuptiactivity.Record
+	var kernels []cuptix.ActivityRecord
 	for _, r := range records {
 		if r.rec.Kind == cupti.ActivityKindConcurrentKernel || r.rec.Kind == cupti.ActivityKindKernel {
 			kernels = append(kernels, r.rec)
@@ -718,7 +718,7 @@ func writeUnifiedIKETTracks(out io.Writer, records []traceRecord, it *iket.Trace
 	return trackCount, nil
 }
 
-func writeUnifiedNCCLTracks(out io.Writer, records []traceRecord, ncclRecords []ncclinspector.Record, origin, base, shift, clockID uint64, label string) (int, error) {
+func writeUnifiedNCCLTracks(out io.Writer, records []traceRecord, ncclRecords []ncclx.Record, origin, base, shift, clockID uint64, label string) (int, error) {
 	type ncclSlice struct {
 		commID   string
 		commName string

@@ -10,9 +10,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/servecert"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/nn/serve/cert"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const certifyUsage = `usage: cudaprof certify -model FILE -settings FILE [-receipt NAME=FILE:LABEL]... [-o FILE] capture
@@ -57,10 +57,10 @@ func runCertifyCommand(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	m := &servecert.Manifest{
-		Version:  servecert.Version,
-		Model:    servecert.Bind(model, nil, servecert.Tested),
-		Settings: servecert.Bind(settings, nil, servecert.Tested),
+	m := &cert.Manifest{
+		Version:  cert.Version,
+		Model:    cert.Bind(model, nil, cert.Tested),
+		Settings: cert.Bind(settings, nil, cert.Tested),
 	}
 	for _, r := range receipts {
 		name, rest, ok1 := strings.Cut(r, "=")
@@ -73,12 +73,12 @@ func runCertifyCommand(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		if m.Receipts == nil {
-			m.Receipts = make(map[string]servecert.Binding)
+			m.Receipts = make(map[string]cert.Binding)
 		}
 		// A receipt covers the image the certificate covers: its model.
-		m.Receipts[name] = servecert.Bind(model, evidence, servecert.Label(label))
+		m.Receipts[name] = cert.Bind(model, evidence, cert.Label(label))
 	}
-	cap, err := readCapturePathLimits(fs.Arg(0), cudacapture.Limits{})
+	cap, err := readCapturePathLimits(fs.Arg(0), cudaprof.Limits{})
 	if err != nil {
 		return fmt.Errorf("read capture %s: %w", fs.Arg(0), err)
 	}
@@ -115,14 +115,14 @@ func runCertifyCommand(args []string, stdout, stderr io.Writer) error {
 // captureKernels reads an entry for every function of every module whose
 // cubin cap holds, and returns the hashes of the modules that hold no
 // code. Two loads of the same cubin give one set of entries.
-func captureKernels(cap *cudacapture.Capture) (ks []servecert.Kernel, data []string, err error) {
+func captureKernels(cap *cudaprof.Capture) (ks []cert.Kernel, data []string, err error) {
 	seen := make(map[string]bool)
 	for _, mod := range cap.Modules {
 		cubin := cap.Files[mod.Code.CUBIN]
 		if len(cubin) == 0 {
 			continue
 		}
-		if _, err := cudasass.OpenCubin(cubin); err != nil {
+		if _, err := sass.OpenCubin(cubin); err != nil {
 			return nil, nil, fmt.Errorf("certify: module %s: %w", mod.ID, err)
 		}
 		h := sha256.Sum256(cubin)
@@ -131,13 +131,13 @@ func captureKernels(cap *cudacapture.Capture) (ks []servecert.Kernel, data []str
 		}
 		seen[string(h[:])] = true
 		var (
-			dis *cudasass.Disassembly
+			dis *sass.Disassembly
 			err error
 		)
 		if listing := cap.Files[mod.Code.SASS]; mod.Code.SASS != "" && len(listing) > 0 {
-			dis, err = cudasass.ParseString(string(listing))
+			dis, err = sass.ParseString(string(listing))
 		} else {
-			dis, err = cudasass.DisassembleCUBIN(cubin)
+			dis, err = sass.DisassembleCUBIN(cubin)
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("certify: module %s: %w", mod.ID, err)
@@ -146,7 +146,7 @@ func captureKernels(cap *cudacapture.Capture) (ks []servecert.Kernel, data []str
 			data = append(data, hex.EncodeToString(h[:]))
 			continue
 		}
-		mk, err := servecert.NewModule(cubin, dis)
+		mk, err := cert.NewModule(cubin, dis)
 		if err != nil {
 			return nil, nil, fmt.Errorf("certify: module %s: %w", mod.ID, err)
 		}

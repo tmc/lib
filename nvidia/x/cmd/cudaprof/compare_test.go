@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // rec is one device record of a synthetic compare capture.
@@ -53,7 +53,7 @@ func phaseStatus(start, stop uint64) map[string]any {
 	return s
 }
 
-func compareCapture(recs []rec, status map[string]any) *cudacapture.Capture {
+func compareCapture(recs []rec, status map[string]any) *cudaprof.Capture {
 	return testCapture(map[string][]byte{"capture.journal": compareJournal(recs)}, status)
 }
 
@@ -201,7 +201,7 @@ func TestCompareRefuses(t *testing.T) {
 	})
 	tests := []struct {
 		name         string
-		base, target *cudacapture.Capture
+		base, target *cudaprof.Capture
 		opts         compareOptions
 		want         string
 	}{
@@ -562,7 +562,7 @@ func TestParseCompareArgs(t *testing.T) {
 		{"stage entries", []string{"-stages", "s.txt", "-stage-entries", "a", "b"}, compareOptions{phase: -1, stagesPath: "s.txt", stageEntries: true}, []string{"a", "b"}, "", false},
 		{"max records", []string{"-max-records", "4194304", "a", "b"}, compareOptions{phase: -1, maxRecords: 4194304}, []string{"a", "b"}, "", false},
 		{"read limits", []string{"--capture-file-bytes=1073741824", "--capture-total-bytes=2147483648", "a", "b"},
-			compareOptions{phase: -1, limits: cudacapture.Limits{FileBytes: 1 << 30, TotalBytes: 2 << 30, InputBytes: 2 << 30}}, []string{"a", "b"}, "", false},
+			compareOptions{phase: -1, limits: cudaprof.Limits{FileBytes: 1 << 30, TotalBytes: 2 << 30, InputBytes: 2 << 30}}, []string{"a", "b"}, "", false},
 		{"bad read limit", []string{"--capture-file-bytes=0", "a", "b"}, compareOptions{}, nil, "invalid --capture-file-bytes", false},
 		{"journal bytes", []string{"-journal-bytes", "1073741824", "a", "b"}, compareOptions{phase: -1, journalBytes: 1 << 30}, []string{"a", "b"}, "", false},
 		{"zero journal bytes", []string{"-journal-bytes", "0", "a", "b"}, compareOptions{}, nil, "invalid -journal-bytes 0", false},

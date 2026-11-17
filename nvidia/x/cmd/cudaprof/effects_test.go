@@ -9,15 +9,15 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // effectsCapture is a capture of one module, the sm_90 effects fixture,
 // that launched each named kernel once. A name prefixed "?" is launched
 // with no module label and a symbol no module defines.
-func effectsCapture(t *testing.T, kernels ...string) *cudacapture.Capture {
+func effectsCapture(t *testing.T, kernels ...string) *cudaprof.Capture {
 	t.Helper()
-	text, err := os.ReadFile("../../cudasass/testdata/effects-sm90.cubin.hex")
+	text, err := os.ReadFile("../../isa/sass/testdata/effects-sm90.cubin.hex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,15 +25,15 @@ func effectsCapture(t *testing.T, kernels ...string) *cudacapture.Capture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listing, err := os.ReadFile("../../cudasass/testdata/effects-sm90.sass")
+	listing, err := os.ReadFile("../../isa/sass/testdata/effects-sm90.sass")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cap := &cudacapture.Capture{
-		Profile:         cudacapture.BuildActivityProfile("", 0, nil, nil),
+	cap := &cudaprof.Capture{
+		Profile:         cudaprof.BuildActivityProfile("", 0, nil, nil),
 		Files:           map[string][]byte{"m7.cubin": cubin, "m7.sass": listing},
 		CodeUnavailable: map[string]string{"source": "test", "ptx": "test", "cubin": "test", "sass": "test"},
-		Modules:         []cudacapture.Module{{ID: "m7", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "m7.cubin", SASS: "m7.sass"}}},
+		Modules:         []cudaprof.Module{{ID: "m7", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "m7.cubin", SASS: "m7.sass"}}},
 	}
 	for _, k := range kernels {
 		label := map[string][]string{"subtype": {"kernel"}, "name": {k}, "module_id": {"7"}}
@@ -101,7 +101,7 @@ func TestCaptureEffects(t *testing.T) {
 
 func TestEffectsCommand(t *testing.T) {
 	dir := t.TempDir()
-	if err := cudacapture.WriteDir(dir, effectsCapture(t, "fill", "?unknown_kernel")); err != nil {
+	if err := cudaprof.WriteDir(dir, effectsCapture(t, "fill", "?unknown_kernel")); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {

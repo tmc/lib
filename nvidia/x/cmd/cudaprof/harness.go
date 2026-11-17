@@ -20,8 +20,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // The harness rules campaign and ab enforce, so that a run's receipt says
@@ -357,7 +357,7 @@ func (d diagnosticArms) add(arm string, why []string) {
 
 // unqualify returns j unqualified by every diagnostic arm, or j itself
 // when there is none.
-func (d diagnosticArms) unqualify(j cudaevidence.Judgment) cudaevidence.Judgment {
+func (d diagnosticArms) unqualify(j diag.EvidenceJudgment) diag.EvidenceJudgment {
 	if len(d) == 0 {
 		return j
 	}
@@ -369,7 +369,7 @@ func (d diagnosticArms) unqualify(j cudaevidence.Judgment) cudaevidence.Judgment
 }
 
 // captureDiagnostic names the diagnostic switches cap's agent reports.
-func captureDiagnostic(cap *cudacapture.Capture) []string {
+func captureDiagnostic(cap *cudaprof.Capture) []string {
 	var status struct {
 		Status struct {
 			Capability json.RawMessage `json:"capability"`
@@ -383,12 +383,12 @@ func captureDiagnostic(cap *cudacapture.Capture) []string {
 
 // A harnessVerdict is a judgment and the rules it was made under.
 type harnessVerdict struct {
-	cudaevidence.Judgment
+	diag.EvidenceJudgment
 	Rules string `json:"rules"`
 }
 
-func judge(plan []cudaevidence.Planned, runs []cudaevidence.Run, failures []string) harnessVerdict {
-	return harnessVerdict{Judgment: cudaevidence.Judge(plan, runs, failures), Rules: verdictRules}
+func judge(plan []diag.Planned, runs []diag.EvidenceRun, failures []string) harnessVerdict {
+	return harnessVerdict{EvidenceJudgment: diag.Judge(plan, runs, failures), Rules: verdictRules}
 }
 
 // write prints the per-arm counts and ends with the verdict line.
@@ -415,15 +415,15 @@ func (e *checkFailure) Unwrap() error { return e.err }
 func failedCheck(check string, err error) error { return &checkFailure{check, err} }
 
 // runOutcome classifies a run's error.
-func runOutcome(err error) cudaevidence.Outcome {
+func runOutcome(err error) diag.EvidenceOutcome {
 	var c *checkFailure
 	switch {
 	case err == nil:
-		return cudaevidence.Passed
+		return diag.Passed
 	case errors.As(err, &c):
-		return cudaevidence.Failed
+		return diag.Failed
 	}
-	return cudaevidence.Errored
+	return diag.Errored
 }
 
 // captureHarnessCheck checks a capture against the preflight: its
@@ -433,7 +433,7 @@ func runOutcome(err error) cudaevidence.Outcome {
 // receipt and the capability record the status holds, as well as through
 // the status's own native_knob_mismatch. A capture without a readable
 // status is a run that produced nothing to check.
-func captureHarnessCheck(cap *cudacapture.Capture, revision string) error {
+func captureHarnessCheck(cap *cudaprof.Capture, revision string) error {
 	var status struct {
 		Status struct {
 			Capability json.RawMessage            `json:"capability"`

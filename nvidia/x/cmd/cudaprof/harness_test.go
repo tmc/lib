@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func readCampaignReport(t *testing.T, o *campaignOptions) campaignReport {
@@ -108,14 +108,14 @@ func TestCampaignBinarySwap(t *testing.T) {
 		}
 		err := runCampaign(o, io.Discard, io.Discard)
 		r := readCampaignReport(t, o)
-		if err == nil || r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Fail {
+		if err == nil || r.Verdict == nil || r.Verdict.Verdict != diag.Fail {
 			t.Fatalf("swap at run %d: err %v, verdict %+v, want FAIL", at, err, r.Verdict)
 		}
 		if r.Postflight == nil || len(r.Postflight.Changed) != 1 || !strings.HasPrefix(r.Postflight.Changed[0], "agent: ") {
 			t.Fatalf("swap at run %d: postflight %+v, want the agent changed", at, r.Postflight)
 		}
 		swapped := r.Blocks[(at-1)/8].Runs[(at-1)%8]
-		if swapped.Outcome != cudaevidence.Failed || !strings.Contains(swapped.Failure, "binary: agent") {
+		if swapped.Outcome != diag.Failed || !strings.Contains(swapped.Failure, "binary: agent") {
 			t.Fatalf("swap at run %d: that run %+v, want failed on the binary", at, swapped)
 		}
 	}
@@ -132,11 +132,11 @@ func TestCampaignUnmeasured(t *testing.T) {
 		t.Fatalf("err = %v, want UNMEASURED", err)
 	}
 	r := readCampaignReport(t, o)
-	if r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Complete {
+	if r.Verdict == nil || r.Verdict.Verdict != diag.Complete {
 		t.Fatalf("verdict %+v, want COMPLETE", r.Verdict)
 	}
-	for name, s := range map[string]*cudaevidence.Statistic{"effect": r.Effect, "base overhead": ptr(r.Overhead["base"]), "target overhead": ptr(r.Overhead["target"])} {
-		if s == nil || s.Status != cudaevidence.StatusUnmeasured || s.N != 5 || s.Median != nil {
+	for name, s := range map[string]*diag.Statistic{"effect": r.Effect, "base overhead": ptr(r.Overhead["base"]), "target overhead": ptr(r.Overhead["target"])} {
+		if s == nil || s.Status != diag.StatusUnmeasured || s.N != 5 || s.Median != nil {
 			t.Errorf("%s %+v, want UNMEASURED at n=5 with no number", name, s)
 		}
 	}
@@ -162,32 +162,32 @@ func TestCampaignCaptureRevision(t *testing.T) {
 		t.Fatal("campaign accepted captures from another agent revision")
 	}
 	r := readCampaignReport(t, o)
-	if r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Fail || !strings.Contains(strings.Join(r.Verdict.Reasons, "\n"), "agent revision") {
+	if r.Verdict == nil || r.Verdict.Verdict != diag.Fail || !strings.Contains(strings.Join(r.Verdict.Reasons, "\n"), "agent revision") {
 		t.Fatalf("verdict %+v, want FAIL on the agent revision", r.Verdict)
 	}
 }
 
-func statusCapture(t *testing.T, status map[string]any) *cudacapture.Capture {
+func statusCapture(t *testing.T, status map[string]any) *cudaprof.Capture {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"status": status})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &cudacapture.Capture{Files: map[string][]byte{"capture-status.json": data}}
+	return &cudaprof.Capture{Files: map[string][]byte{"capture-status.json": data}}
 }
 
 func TestCaptureHarnessCheck(t *testing.T) {
 	tests := []struct {
 		name   string
 		status map[string]any
-		want   cudaevidence.Outcome
+		want   diag.EvidenceOutcome
 	}{
-		{"abbreviated revision", map[string]any{"capability": map[string]any{"agent_revision": testRevision[:9]}}, cudaevidence.Passed},
-		{"full revision", map[string]any{"capability": map[string]any{"agent_revision": testRevision}}, cudaevidence.Passed},
-		{"other revision", map[string]any{"capability": map[string]any{"agent_revision": "deadbeef1"}}, cudaevidence.Failed},
-		{"no revision", map[string]any{"capability": map[string]any{}}, cudaevidence.Failed},
-		{"short revision", map[string]any{"capability": map[string]any{"agent_revision": "5c33"}}, cudaevidence.Failed},
-		{"knob mismatch", map[string]any{"capability": map[string]any{"agent_revision": testRevision[:9]}, "native_knob_mismatch": []string{`CUDAPROF_BUFFER_POOL: exported "32", agent reports buffer_count 16`}}, cudaevidence.Failed},
+		{"abbreviated revision", map[string]any{"capability": map[string]any{"agent_revision": testRevision[:9]}}, diag.Passed},
+		{"full revision", map[string]any{"capability": map[string]any{"agent_revision": testRevision}}, diag.Passed},
+		{"other revision", map[string]any{"capability": map[string]any{"agent_revision": "deadbeef1"}}, diag.Failed},
+		{"no revision", map[string]any{"capability": map[string]any{}}, diag.Failed},
+		{"short revision", map[string]any{"capability": map[string]any{"agent_revision": "5c33"}}, diag.Failed},
+		{"knob mismatch", map[string]any{"capability": map[string]any{"agent_revision": testRevision[:9]}, "native_knob_mismatch": []string{`CUDAPROF_BUFFER_POOL: exported "32", agent reports buffer_count 16`}}, diag.Failed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -196,8 +196,8 @@ func TestCaptureHarnessCheck(t *testing.T) {
 			}
 		})
 	}
-	bad := &cudacapture.Capture{Files: map[string][]byte{"capture-status.json": []byte("{")}}
-	if got := runOutcome(captureHarnessCheck(bad, testRevision)); got != cudaevidence.Errored {
+	bad := &cudaprof.Capture{Files: map[string][]byte{"capture-status.json": []byte("{")}}
+	if got := runOutcome(captureHarnessCheck(bad, testRevision)); got != diag.Errored {
 		t.Errorf("unreadable status: outcome %s, want errored", got)
 	}
 }

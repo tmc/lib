@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // kernelsCUBIN is testdata's real CUBIN, which defines the kernel compute.
@@ -58,7 +58,7 @@ func TestInferModules(t *testing.T) {
 	cubin := kernelsCUBIN(t)
 	for _, tt := range []struct {
 		name    string
-		modules []cudacapture.Module
+		modules []cudaprof.Module
 		files   map[string][]byte
 		label   map[string][]string
 		want    moduleInference
@@ -66,7 +66,7 @@ func TestInferModules(t *testing.T) {
 	}{
 		{
 			name:    "one module defines it",
-			modules: []cudacapture.Module{{ID: "a", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudacapture.CodeFiles{CUBIN: "b.cubin"}}},
+			modules: []cudaprof.Module{{ID: "a", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudaprof.CodeFiles{CUBIN: "b.cubin"}}},
 			files:   map[string][]byte{"a.cubin": []byte("CUBIN_MOCK"), "b.cubin": cubin},
 			label:   map[string][]string{"subtype": {"kernel"}, "name": {"compute"}},
 			want:    moduleInference{Inferred: 1},
@@ -74,42 +74,42 @@ func TestInferModules(t *testing.T) {
 		},
 		{
 			name:    "two modules define it",
-			modules: []cudacapture.Module{{ID: "a", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudacapture.CodeFiles{CUBIN: "b.cubin"}}},
+			modules: []cudaprof.Module{{ID: "a", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudaprof.CodeFiles{CUBIN: "b.cubin"}}},
 			files:   map[string][]byte{"a.cubin": cubin, "b.cubin": cubin},
 			label:   map[string][]string{"subtype": {"kernel"}, "name": {"compute"}},
 			want:    moduleInference{Ambiguous: 1},
 		},
 		{
 			name:    "no module defines it",
-			modules: []cudacapture.Module{{ID: "a", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudacapture.CodeFiles{CUBIN: "b.cubin"}}},
+			modules: []cudaprof.Module{{ID: "a", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudaprof.CodeFiles{CUBIN: "b.cubin"}}},
 			files:   map[string][]byte{"a.cubin": cubin, "b.cubin": cubin},
 			label:   map[string][]string{"subtype": {"kernel"}, "name": {"other"}},
 			want:    moduleInference{Absent: 1},
 		},
 		{
 			name:    "the defining module has no driver number",
-			modules: []cudacapture.Module{{ID: "a", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", Code: cudacapture.CodeFiles{CUBIN: "b.cubin"}}},
+			modules: []cudaprof.Module{{ID: "a", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", Code: cudaprof.CodeFiles{CUBIN: "b.cubin"}}},
 			files:   map[string][]byte{"a.cubin": []byte("CUBIN_MOCK"), "b.cubin": cubin},
 			label:   map[string][]string{"subtype": {"kernel"}, "name": {"compute"}},
 			want:    moduleInference{Absent: 1},
 		},
 		{
 			name:    "the producer's label stands",
-			modules: []cudacapture.Module{{ID: "a", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudacapture.CodeFiles{CUBIN: "b.cubin"}}},
+			modules: []cudaprof.Module{{ID: "a", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudaprof.CodeFiles{CUBIN: "b.cubin"}}},
 			files:   map[string][]byte{"a.cubin": []byte("CUBIN_MOCK"), "b.cubin": cubin},
 			label:   map[string][]string{"subtype": {"kernel"}, "name": {"compute"}, "module_id": {"7"}},
 			wantID:  "7",
 		},
 		{
 			name:    "a copy belongs to no module",
-			modules: []cudacapture.Module{{ID: "a", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudacapture.CodeFiles{CUBIN: "b.cubin"}}},
+			modules: []cudaprof.Module{{ID: "a", DriverID: 7, Code: cudaprof.CodeFiles{CUBIN: "a.cubin"}}, {ID: "b", DriverID: 8, Code: cudaprof.CodeFiles{CUBIN: "b.cubin"}}},
 			files:   map[string][]byte{"a.cubin": []byte("CUBIN_MOCK"), "b.cubin": cubin},
 			label:   map[string][]string{"subtype": {"memcpy"}, "name": {"compute"}},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &profile.Sample{Value: []int64{1}, Label: tt.label}
-			cap := &cudacapture.Capture{
+			cap := &cudaprof.Capture{
 				Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "nanoseconds"}}, Sample: []*profile.Sample{s}},
 				Files:   tt.files,
 				Modules: tt.modules,
@@ -137,8 +137,8 @@ func TestInferModules(t *testing.T) {
 func TestPrintCaptureLinesInfersModules(t *testing.T) {
 	cap := fusionFixture(t, 0)
 	cap.Files["other.cubin"] = []byte("CUBIN_MOCK")
-	cap.Modules = []cudacapture.Module{
-		{ID: "m1", DriverID: 1, Name: "first", Code: cudacapture.CodeFiles{CUBIN: "other.cubin", SASS: "kernels.sass"}},
+	cap.Modules = []cudaprof.Module{
+		{ID: "m1", DriverID: 1, Name: "first", Code: cudaprof.CodeFiles{CUBIN: "other.cubin", SASS: "kernels.sass"}},
 		{ID: "m2", DriverID: 2, Name: "second", Code: cap.Code},
 	}
 	cap.Profile = &profile.Profile{

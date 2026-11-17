@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const (
@@ -85,7 +85,7 @@ func runCFGCommand(rawArgs []string) error {
 	return printCaptureCFG(os.Stdout, cap, kernel, basicBlocks)
 }
 
-func runInspectCFG(args []string, limits cudacapture.Limits) error {
+func runInspectCFG(args []string, limits cudaprof.Limits) error {
 	basicBlocks := args[0] == "--bbcfg"
 	var kernel, capturePath string
 	switch len(args) {
@@ -109,7 +109,7 @@ func runInspectCFG(args []string, limits cudacapture.Limits) error {
 	return printCaptureCFG(os.Stdout, cap, kernel, basicBlocks)
 }
 
-func printCaptureCFG(w io.Writer, cap *cudacapture.Capture, kernel string, basicBlocks bool) error {
+func printCaptureCFG(w io.Writer, cap *cudaprof.Capture, kernel string, basicBlocks bool) error {
 	if cap != nil && len(cap.Modules) > 0 {
 		var graphs []string
 		for _, module := range cap.Modules {
@@ -118,7 +118,7 @@ func printCaptureCFG(w io.Writer, cap *cudacapture.Capture, kernel string, basic
 				continue
 			}
 			if kernel != "" {
-				graph, err = cudasass.ExtractDOTGraph(graph, kernel)
+				graph, err = sass.ExtractDOTGraph(graph, kernel)
 				if err != nil {
 					continue
 				}
@@ -140,7 +140,7 @@ func printCaptureCFG(w io.Writer, cap *cudacapture.Capture, kernel string, basic
 	}
 
 	if kernel != "" {
-		extracted, err := cudasass.ExtractDOTGraph(dotText, kernel)
+		extracted, err := sass.ExtractDOTGraph(dotText, kernel)
 		if err != nil {
 			return err
 		}
@@ -154,7 +154,7 @@ func printCaptureCFG(w io.Writer, cap *cudacapture.Capture, kernel string, basic
 	return err
 }
 
-func moduleCaptureDOT(cap *cudacapture.Capture, module cudacapture.Module, basicBlocks bool) (string, error) {
+func moduleCaptureDOT(cap *cudaprof.Capture, module cudaprof.Module, basicBlocks bool) (string, error) {
 	role := module.Code.BBCFG
 	if !basicBlocks {
 		role = module.Code.CFG
@@ -178,14 +178,14 @@ func moduleCaptureDOT(cap *cudacapture.Capture, module cudacapture.Module, basic
 	if len(cubin) == 0 {
 		return "", fmt.Errorf("module %s has no CUBIN", module.ID)
 	}
-	graph, err := cudasass.DisassembleCFG(cubin, basicBlocks)
+	graph, err := sass.DisassembleCFG(cubin, basicBlocks)
 	if err != nil {
 		return "", err
 	}
 	return graph, nil
 }
 
-func findCaptureDOT(cap *cudacapture.Capture, basicBlocks bool) (string, error) {
+func findCaptureDOT(cap *cudaprof.Capture, basicBlocks bool) (string, error) {
 	if cap == nil {
 		return "", errors.New("nil capture")
 	}
@@ -231,7 +231,7 @@ func findCaptureDOT(cap *cudacapture.Capture, basicBlocks bool) (string, error) 
 		cubinName = "kernels.cubin"
 	}
 	if cubin, ok := cap.Files[cubinName]; ok && len(cubin) > 0 {
-		out, err := cudasass.DisassembleCFG(cubin, basicBlocks)
+		out, err := sass.DisassembleCFG(cubin, basicBlocks)
 		if err == nil && len(out) > 0 {
 			return out, nil
 		}

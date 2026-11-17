@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
 func findingFixture() map[string][]byte {

@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func isIKETTracePath(path string) bool {
@@ -28,7 +28,7 @@ func isIKETTracePath(path string) bool {
 		strings.HasSuffix(base, ".trace.json")
 }
 
-func readIKETTraceCapture(path string) (*cudacapture.Capture, error) {
+func readIKETTraceCapture(path string) (*cudaprof.Capture, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func readIKETTraceCapture(path string) (*cudacapture.Capture, error) {
 		return nil, err
 	}
 	base := filepath.Base(path)
-	return &cudacapture.Capture{
+	return &cudaprof.Capture{
 		Profile: prof,
 		CodeUnavailable: map[string]string{
 			"cubin": "bare IKET trace",

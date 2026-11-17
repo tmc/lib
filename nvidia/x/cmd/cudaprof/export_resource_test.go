@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func exportResourceFixture(count int) timeline.Records {
@@ -22,7 +22,7 @@ func BenchmarkLegacyOverviewExport(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		report := overview.Analyze(records, "driver", nil)
+		report := cudaprof.AnalyzeOverview(records, "driver", nil)
 		if err := writeOverviewTrace(io.Discard, report, 1, 1<<48); err != nil {
 			b.Fatal(err)
 		}

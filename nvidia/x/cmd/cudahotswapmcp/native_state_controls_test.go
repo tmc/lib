@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 )
 
 // These are literal CPU report controls, not native readback evidence.
-func nativeStateCPUReport(wrong bool) (cudahotswap.State, cudahotswap.State, *cudahotswap.PushResult) {
-	prior := cudahotswap.State{Name: "saxpy", Kind: "kernel", Generation: 10, Version: 4, ConfigRevision: 2, SourceDigest: "baseline", CompilerKey: "baseline-key"}
+func nativeStateCPUReport(wrong bool) (hotswap.State, hotswap.State, *hotswap.PushResult) {
+	prior := hotswap.State{Name: "saxpy", Kind: "kernel", Generation: 10, Version: 4, ConfigRevision: 2, SourceDigest: "baseline", CompilerKey: "baseline-key"}
 	candidate := prior
 	candidate.Generation++
 	candidate.Version++
@@ -27,19 +27,19 @@ func nativeStateCPUReport(wrong bool) (cudahotswap.State, cudahotswap.State, *cu
 	candidate.SourceDigest = fmt.Sprintf("%x", sha256.Sum256([]byte("literal candidate")))
 	candidate.CompilerKey = "candidate-key"
 	current := candidate
-	p := &cudahotswap.PushResult{State: candidate, Selected: candidate, Published: true, Report: cudahotswap.Report{Outcome: cudahotswap.OutcomeOK, Recognized: true, Generation: candidate.Generation, ConfigRevision: candidate.ConfigRevision, Compile: &cudahotswap.CompileReport{SourceSHA256: candidate.SourceDigest}}}
+	p := &hotswap.PushResult{State: candidate, Selected: candidate, Published: true, Report: hotswap.Report{Outcome: hotswap.OutcomeOK, Recognized: true, Generation: candidate.Generation, ConfigRevision: candidate.ConfigRevision, Compile: &hotswap.CompileReport{SourceSHA256: candidate.SourceDigest}}}
 	if wrong {
 		current = prior
 		current.Generation = candidate.Generation + 1
 		current.Label = "Mac native control: rollback"
 		p.Selected = current
 		p.RolledBack = true
-		p.Report.Outcome = cudahotswap.OutcomeWrongAnswer
+		p.Report.Outcome = hotswap.OutcomeWrongAnswer
 	}
 	return prior, current, p
 }
 
-func nativeStateCPUResult(t *testing.T, p *cudahotswap.PushResult, wrong bool) *mcp.CallToolResult {
+func nativeStateCPUResult(t *testing.T, p *hotswap.PushResult, wrong bool) *mcp.CallToolResult {
 	t.Helper()
 	b, err := json.Marshal(httpapi.Response{Push: p})
 	if err != nil {
@@ -56,16 +56,16 @@ func TestNativeMCPStateContradictionsCPU(t *testing.T) {
 		}
 		for _, tc := range []struct {
 			name   string
-			change func(*cudahotswap.PushResult)
+			change func(*hotswap.PushResult)
 		}{
-			{"outcome", func(p *cudahotswap.PushResult) { p.Report.Outcome = cudahotswap.OutcomeTimeout }},
-			{"published", func(p *cudahotswap.PushResult) { p.Published = false }},
-			{"rollback", func(p *cudahotswap.PushResult) { p.RolledBack = !wrong }},
-			{"selected", func(p *cudahotswap.PushResult) { p.Selected.Version++ }},
-			{"source", func(p *cudahotswap.PushResult) { p.State.SourceDigest = "wrong" }},
-			{"config", func(p *cudahotswap.PushResult) { p.State.ConfigRevision++ }},
-			{"stamp", func(p *cudahotswap.PushResult) { p.Report.Generation++ }},
-			{"label", func(p *cudahotswap.PushResult) { p.State.Label = "other" }},
+			{"outcome", func(p *hotswap.PushResult) { p.Report.Outcome = hotswap.OutcomeTimeout }},
+			{"published", func(p *hotswap.PushResult) { p.Published = false }},
+			{"rollback", func(p *hotswap.PushResult) { p.RolledBack = !wrong }},
+			{"selected", func(p *hotswap.PushResult) { p.Selected.Version++ }},
+			{"source", func(p *hotswap.PushResult) { p.State.SourceDigest = "wrong" }},
+			{"config", func(p *hotswap.PushResult) { p.State.ConfigRevision++ }},
+			{"stamp", func(p *hotswap.PushResult) { p.Report.Generation++ }},
+			{"label", func(p *hotswap.PushResult) { p.State.Label = "other" }},
 		} {
 			t.Run(fmt.Sprintf("%t/%s", wrong, tc.name), func(t *testing.T) {
 				copy := *p

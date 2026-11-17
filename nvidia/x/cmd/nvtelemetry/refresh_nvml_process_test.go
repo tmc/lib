@@ -19,7 +19,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // These controls drive newAttributionSource with synthetic NVML queries and
@@ -158,17 +158,17 @@ func newLiveNVML() *liveNVML {
 	return &liveNVML{queries: map[string]*liveQuery{liveGPUA: a, liveGPUB: b}, done: make(chan struct{})}
 }
 
-func (n *liveNVML) acquire(uuids []string) ([]nvtelemetry.NVMLProcessDevice, func() error, error) {
+func (n *liveNVML) acquire(uuids []string) ([]telemetry.NVMLProcessDevice, func() error, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.acquired = append(n.acquired, slices.Clone(uuids))
-	var devices []nvtelemetry.NVMLProcessDevice
+	var devices []telemetry.NVMLProcessDevice
 	for _, uuid := range uuids {
 		q, ok := n.queries[uuid]
 		if !ok {
 			return nil, nil, errors.New("synthetic acquisition: unknown device")
 		}
-		devices = append(devices, nvtelemetry.NVMLProcessDevice{Device: nvtelemetry.DeviceMetadata{UUID: uuid}, Query: q})
+		devices = append(devices, telemetry.NVMLProcessDevice{Device: telemetry.DeviceMetadata{UUID: uuid}, Query: q})
 	}
 	return devices, n.release, nil
 }
@@ -219,11 +219,11 @@ func liveAttribution(fsys fs.FS, n *liveNVML) *attributionConfig {
 	}
 }
 
-var liveRefresh = nvtelemetry.RefreshConfig{Interval: time.Second, Timeout: time.Second, MaxAge: 5 * time.Second}
+var liveRefresh = telemetry.RefreshConfig{Interval: time.Second, Timeout: time.Second, MaxAge: 5 * time.Second}
 
-func newLiveSource(t *testing.T, a *attributionConfig, cfg nvtelemetry.RefreshConfig) refreshSource {
+func newLiveSource(t *testing.T, a *attributionConfig, cfg telemetry.RefreshConfig) refreshSource {
 	t.Helper()
-	s, err := newAttributionSource(a, nvtelemetry.NewFakeClock(0, 200), cfg)
+	s, err := newAttributionSource(a, telemetry.NewFakeClock(0, 200), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestRefreshNVMLProcessesRefusals(t *testing.T) {
 			n, fsys := newLiveNVML(), &liveFS{fsys: liveFixtureFS()}
 			a := liveAttribution(fsys, n)
 			tt.mutate(a)
-			if _, err := newAttributionSource(a, nvtelemetry.NewFakeClock(0, 200), liveRefresh); err == nil {
+			if _, err := newAttributionSource(a, telemetry.NewFakeClock(0, 200), liveRefresh); err == nil {
 				t.Fatal("source accepted")
 			}
 			if acquired, _ := n.counts(); acquired != 0 || len(fsys.names()) != 0 {
@@ -408,7 +408,7 @@ func TestRefreshNVMLProcessesOwnership(t *testing.T) {
 	static.NVMLUUIDs, static.NVMLSources, static.NVMLMaxPerCall, static.NVMLMaxRecords = nil, nil, 0, 0
 	static.NVMLBootID, static.NVMLPIDNamespace, static.NVMLSnapshot = "", "", nil
 	static.PIDs = []uint32{1234}
-	static.acquireNVML = func([]string) ([]nvtelemetry.NVMLProcessDevice, func() error, error) {
+	static.acquireNVML = func([]string) ([]telemetry.NVMLProcessDevice, func() error, error) {
 		t.Fatal("static source acquired NVML")
 		return nil, nil, nil
 	}
@@ -429,7 +429,7 @@ func TestRefreshNVMLProcessesTimeout(t *testing.T) {
 	n, fsys := newLiveNVML(), &liveFS{fsys: liveFixtureFS()}
 	q := n.queries[liveGPUA]
 	q.block, q.started = make(chan struct{}), make(chan struct{})
-	s := newLiveSource(t, liveAttribution(fsys, n), nvtelemetry.RefreshConfig{Interval: time.Second, Timeout: 20 * time.Millisecond, MaxAge: time.Second})
+	s := newLiveSource(t, liveAttribution(fsys, n), telemetry.RefreshConfig{Interval: time.Second, Timeout: 20 * time.Millisecond, MaxAge: time.Second})
 	if err := s.step(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("step = %v, want deadline exceeded", err)
 	}

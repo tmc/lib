@@ -7,8 +7,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/nvtx"
+	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type memoryProbeOptions struct {
@@ -71,7 +71,7 @@ func prepareMemoryProbe(report *probeReport, dev *cuda.Device, pointer driver.De
 	return dev.WithContext(func() error {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		message, err := marker.Encode(marker.Metadata{Phase: "prefill", Operation: "managed_memory_setup"})
+		message, err := cudaprof.Encode(cudaprof.Metadata{Phase: "prefill", Operation: "managed_memory_setup"})
 		if err != nil {
 			return err
 		}

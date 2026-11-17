@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudashape"
+
+	"github.com/tmc/lib/nvidia/x/host/shape"
 )
 
 const saxpySource = `extern "C" __global__ void saxpy(const float *x, const float *y, float *out, float a, unsigned n) {
@@ -30,11 +29,11 @@ const saxpySource = `extern "C" __global__ void saxpy(const float *x, const floa
 type demoApplication struct {
 	owners    *sessionOwners
 	mu        sync.Mutex
-	pending   *cudahotswap.PendingLaunch
+	pending   *hotswap.PendingLaunch
 	readLease io.Closer
 	n         int
 	x, y      []float32
-	launch    cudalaunch.Config
+	launch    cuda.Config
 }
 
 func newDemo(ctx context.Context, device, n int) (*demoApplication, error) {
@@ -54,7 +53,7 @@ func newDemo(ctx context.Context, device, n int) (*demoApplication, error) {
 		return a, err
 	}
 	for i := 0; i < 3; i++ {
-		b, e := cudamem.Alloc[byte](o.dev, 4*n)
+		b, e := cuda.Alloc[byte](o.dev, 4*n)
 		if b.Ptr() != 0 {
 			o.buffers = append(o.buffers, b)
 		}
@@ -67,7 +66,7 @@ func newDemo(ctx context.Context, device, n int) (*demoApplication, error) {
 		a.y[i] = float32(2*i + 1)
 	}
 	for i, values := range [][]float32{a.x, a.y} {
-		view, e := cudamem.Reinterpret[float32](o.buffers[i])
+		view, e := cuda.Reinterpret[float32](o.buffers[i])
 		if e != nil {
 			return a, e
 		}
@@ -79,26 +78,26 @@ func newDemo(ctx context.Context, device, n int) (*demoApplication, error) {
 		return a, err
 	}
 	o.lease = nil
-	loader, err := cudahotswap.NewNVRTCLoader(o.dev)
+	loader, err := hotswap.NewNVRTCLoader(o.dev)
 	if err != nil {
 		return a, err
 	}
-	o.service, err = cudahotswap.NewService(loader)
+	o.service, err = hotswap.NewService(loader)
 	if o.service != nil {
 		o.serviceClose = func() error { return o.service.Close(context.Background()) }
 	}
 	if err != nil {
 		return a, err
 	}
-	if _, err = o.service.Register(ctx, "saxpy", cudahotswap.Source{Code: saxpySource, Filename: "saxpy.cu", Entry: "saxpy"}, "demo baseline"); err != nil {
+	if _, err = o.service.Register(ctx, "saxpy", hotswap.Source{Code: saxpySource, Filename: "saxpy.cu", Entry: "saxpy"}, "demo baseline"); err != nil {
 		return a, err
 	}
-	a.launch = cudalaunch.Config{Grid: cudashape.Grid3D{X: uint32((n + 31) / 32), Y: 1, Z: 1}, Block: driver.Dims(32, 1, 1), Stream: o.stream}
-	_, err = o.service.SetCheck("saxpy", cudahotswap.CheckConfig{Checker: a.check}, "demo CPU reference")
+	a.launch = cuda.Config{Grid: shape.Grid3D{X: uint32((n + 31) / 32), Y: 1, Z: 1}, Block: driver.Dims(32, 1, 1), Stream: o.stream}
+	_, err = o.service.SetCheck("saxpy", hotswap.CheckConfig{Checker: a.check}, "demo CPU reference")
 	return a, err
 }
 
-func (a *demoApplication) check(ctx context.Context, _ cudahotswap.State) error {
+func (a *demoApplication) check(ctx context.Context, _ hotswap.State) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.releaseRead(); err != nil {
@@ -117,7 +116,7 @@ func (a *demoApplication) check(ctx context.Context, _ cudahotswap.State) error 
 	if err != nil {
 		return err
 	}
-	view, err := cudamem.Reinterpret[float32](a.owners.buffers[2])
+	view, err := cuda.Reinterpret[float32](a.owners.buffers[2])
 	if err != nil {
 		return errors.Join(err, a.releaseRead())
 	}
@@ -151,7 +150,7 @@ func (a *demoApplication) check(ctx context.Context, _ cudahotswap.State) error 
 	if err != nil {
 		return err
 	}
-	view, err = cudamem.Reinterpret[float32](a.owners.buffers[2])
+	view, err = cuda.Reinterpret[float32](a.owners.buffers[2])
 	if err != nil {
 		return errors.Join(err, a.releaseRead())
 	}
@@ -223,7 +222,7 @@ func runDemo(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 	// Demo buffers remain private so external launches cannot overwrite the
 	// ordinary loop's CPU-reference inputs or output between launch/readback.
-	h, err := httpapi.New(a.owners.service, httpapi.Resources{Checkers: map[string]cudahotswap.Checker{"cpu_reference": a.check}})
+	h, err := httpapi.New(a.owners.service, httpapi.Resources{Checkers: map[string]hotswap.Checker{"cpu_reference": a.check}})
 	if err != nil {
 		return errors.Join(err, a.close(context.Background()))
 	}
@@ -246,9 +245,9 @@ loop:
 		case err = <-result:
 			break loop
 		case <-ticker.C:
-			if e := a.check(ctx, cudahotswap.State{}); e != nil {
+			if e := a.check(ctx, hotswap.State{}); e != nil {
 				fmt.Fprintln(stderr, e)
-				if outcome, _ := cudahotswap.Classify(e); outcome.PoisonsContext() {
+				if outcome, _ := hotswap.Classify(e); outcome.PoisonsContext() {
 					err = e
 					break loop
 				}

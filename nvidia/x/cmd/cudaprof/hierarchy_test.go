@@ -13,14 +13,14 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudaview"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalayout"
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 // The controls recorded by cudaoccupancy: sm_100a kernels that do and do
 // not use Tensor Memory.
-const controlDir = "../../cudaoccupancy/testdata/hierarchy"
+const controlDir = "../../isa/sass/testdata/hierarchy"
 
 func writeKernelInput(t *testing.T, in map[string]any) string {
 	t.Helper()
@@ -74,14 +74,14 @@ func TestKernelHierarchyCLI(t *testing.T) {
 	if err := runKernelCLI([]string{"kernel", "-hierarchy", "-json", input}, &js); err != nil {
 		t.Fatal(err)
 	}
-	var h cudaoccupancy.Hierarchy
+	var h isasass.Hierarchy
 	if err := json.Unmarshal(js.Bytes(), &h); err != nil {
 		t.Fatalf("decode: %v\n%s", err, js.String())
 	}
-	if c := h.Level(cudalayout.LevelDRAM).Moved; c.Basis != cudaoccupancy.Measured || c.Value != 2048 {
+	if c := h.Level(layout.LevelDRAM).Moved; c.Basis != isasass.Measured || c.Value != 2048 {
 		t.Errorf("DRAM moved = %v %s, want 2048 measured", c.Value, c.Basis)
 	}
-	if c := h.Level(cudalayout.LevelRegister).Declared; c.Basis != cudaoccupancy.Compiled {
+	if c := h.Level(layout.LevelRegister).Declared; c.Basis != isasass.Compiled {
 		t.Errorf("registers declared basis = %s, want compiled", c.Basis)
 	}
 }
@@ -98,14 +98,14 @@ func TestKernelHierarchyCLIWithoutCUBIN(t *testing.T) {
 	if err := runKernelCLI([]string{"kernel", "-hierarchy", "-json", input}, &js); err != nil {
 		t.Fatal(err)
 	}
-	var h cudaoccupancy.Hierarchy
+	var h isasass.Hierarchy
 	if err := json.Unmarshal(js.Bytes(), &h); err != nil {
 		t.Fatal(err)
 	}
-	if c := h.Level(cudalayout.LevelRegister).Declared; c.Known() {
+	if c := h.Level(layout.LevelRegister).Declared; c.Known() {
 		t.Errorf("registers declared = %v %s without a CUBIN", c.Value, c.Basis)
 	}
-	if c := h.Level(cudalayout.LevelL2).Moved; c.Known() || c.Reason != "no counters supplied" {
+	if c := h.Level(layout.LevelL2).Moved; c.Known() || c.Reason != "no counters supplied" {
 		t.Errorf("L2 moved = %v %s %q without counters", c.Value, c.Basis, c.Reason)
 	}
 }
@@ -123,9 +123,9 @@ func TestCaptureHierarchiesAndHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Files: map[string][]byte{"k.cubin": cubin},
-		Code:  cudacapture.CodeFiles{CUBIN: "k.cubin"},
+		Code:  cudaprof.CodeFiles{CUBIN: "k.cubin"},
 	}
 	recs, diags := captureHierarchies(cap, "sm_100a", string(sass), []string{"tmem_used", "tmem_unused", "absent"})
 	if len(diags) != 0 {
@@ -157,14 +157,14 @@ func TestCaptureHierarchiesAndHandler(t *testing.T) {
 		if tt.code != http.StatusOK {
 			continue
 		}
-		var h cudaoccupancy.Hierarchy
+		var h isasass.Hierarchy
 		if err := json.Unmarshal(rec.Body.Bytes(), &h); err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
-		if got := h.Level(cudalayout.LevelTensorMemory).Use; got != tt.use {
+		if got := h.Level(layout.LevelTensorMemory).Use; got != tt.use {
 			t.Errorf("%s: use = %q, want %q", tt.name, got, tt.use)
 		}
-		if h.Level(cudalayout.LevelL2).Moved.Known() {
+		if h.Level(layout.LevelL2).Moved.Known() {
 			t.Errorf("%s: a capture without counters reports L2 traffic", tt.name)
 		}
 	}

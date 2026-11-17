@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cuptipmsampling"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func TestRuntimeBudgetRequiresObservedControllerLimits(t *testing.T) {
@@ -44,7 +44,7 @@ func TestToolOutputRefusesBeforeAllocation(t *testing.T) {
 }
 
 func TestFixedWorkloadAdmission(t *testing.T) {
-	valid := cudacache.WorkloadIdentity{ProgramID: "capture-plan-native/lcg-v1", ShapeDims: []int{64, 4096}, NumericalMode: "uint32-wrap"}
+	valid := nvrtc.WorkloadIdentity{ProgramID: "capture-plan-native/lcg-v1", ShapeDims: []int{64, 4096}, NumericalMode: "uint32-wrap"}
 	for _, mode := range []string{"healthy", "program", "mode", "elements", "trips", "extra dimension", "source"} {
 		t.Run(mode, func(t *testing.T) {
 			w := valid
@@ -96,7 +96,7 @@ func TestBoundedPMConfig(t *testing.T) {
 		{"large record budget", 400, 1 << 40, 0, 16, 0, 7, false, 16, 100, 7},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := cuptipmsampling.Config{DeviceIndex: uint32(tt.device), HardwareBufferSize: tt.hardware, MaxCounterDataBytes: tt.counter, MaxSamples: tt.samples}
+			cfg := cuptix.PMSamplingConfig{DeviceIndex: uint32(tt.device), HardwareBufferSize: tt.hardware, MaxCounterDataBytes: tt.counter, MaxSamples: tt.samples}
 			got, err := boundedPMConfig(cfg, runtimeBudget{bytes: tt.bytes, records: tt.records})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("config=%+v error=%v", got, err)

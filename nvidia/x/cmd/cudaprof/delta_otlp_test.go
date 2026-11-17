@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestDeltaComparisonOTLP(t *testing.T) {
@@ -23,7 +23,7 @@ func TestDeltaComparisonOTLP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestDeltaComparisonTrimmedFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,12 +79,12 @@ func TestDeltaComparisonTrimmedFixture(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spans, err := cudaotlp.ReadSpansJSONL(f)
+		spans, err := cudaprof.ReadSpansJSONL(f)
 		f.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := cudaotlp.InspectExport(spans); err != nil {
+		if _, err := cudaprof.InspectExport(spans); err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
 		if !strings.Contains(stdout.String(), file) {
@@ -108,7 +108,7 @@ func TestDeltaOTLPCategoriesAndValidity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil {
 		t.Fatal(err)
 	}

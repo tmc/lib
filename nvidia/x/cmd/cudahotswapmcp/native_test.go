@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 // This consumer runs on the Mac. The operator starts the demo on the GB10 host and owns
@@ -60,7 +60,7 @@ func TestNativeMacMCPWrongThenCorrect(t *testing.T) {
 	}()
 	wrong := `extern "C" __global__ void saxpy(const float*x,const float*y,float*out,float a,unsigned n){unsigned i=blockIdx.x*blockDim.x+threadIdx.x;if(i<n)out[i]=a*x[i]-y[i];}`
 	correct := `extern "C" __global__ void saxpy(const float*x,const float*y,float*out,float a,unsigned n){unsigned i=blockIdx.x*blockDim.x+threadIdx.x;if(i<n)out[i]=a*x[i]+y[i];}`
-	status := func(filename string) cudahotswap.State {
+	status := func(filename string) hotswap.State {
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "kernel_status", Arguments: nameInput{Name: "saxpy"}})
 		if err != nil {
 			t.Fatal(err)

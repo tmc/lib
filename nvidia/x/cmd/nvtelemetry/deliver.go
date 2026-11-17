@@ -8,10 +8,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
-func newEndpointDelivery(path string, logs bool) (*nvtelemetry.Delivery, func(), error) {
+func newEndpointDelivery(path string, logs bool) (*telemetry.Delivery, func(), error) {
 	c, client, request, err := readEndpointConfig(path)
 	if err != nil {
 		return nil, nil, err
@@ -20,12 +20,12 @@ func newEndpointDelivery(path string, logs bool) (*nvtelemetry.Delivery, func(),
 		client.CloseIdleConnections()
 		return nil, nil, errors.New("OTLP endpoint requires transport-only configuration and at most 4 MiB batches")
 	}
-	cfg := nvtelemetry.DeliveryConfig{Endpoint: c.URL, Client: client, Headers: request.Header, MaxQueuedBatches: 16, MaxQueuedBytes: 8 << 20, MaxBatchBytes: int(c.MaxBytes), MaxBatchDataPoints: 4096, MaxResponseBytes: 64 << 10, MaxAttempts: 3, InitialBackoff: 100 * time.Millisecond, MaxBackoff: time.Second, BatchTimeout: 30 * time.Second, RequestTimeout: c.Timeout, ShutdownTimeout: 5 * time.Second}
-	var delivery *nvtelemetry.Delivery
+	cfg := telemetry.DeliveryConfig{Endpoint: c.URL, Client: client, Headers: request.Header, MaxQueuedBatches: 16, MaxQueuedBytes: 8 << 20, MaxBatchBytes: int(c.MaxBytes), MaxBatchDataPoints: 4096, MaxResponseBytes: 64 << 10, MaxAttempts: 3, InitialBackoff: 100 * time.Millisecond, MaxBackoff: time.Second, BatchTimeout: 30 * time.Second, RequestTimeout: c.Timeout, ShutdownTimeout: 5 * time.Second}
+	var delivery *telemetry.Delivery
 	if logs {
-		delivery, err = nvtelemetry.NewLogsDelivery(cfg)
+		delivery, err = telemetry.NewLogsDelivery(cfg)
 	} else {
-		delivery, err = nvtelemetry.NewDelivery(cfg)
+		delivery, err = telemetry.NewDelivery(cfg)
 	}
 	if err != nil {
 		client.CloseIdleConnections()

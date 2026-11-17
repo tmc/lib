@@ -8,7 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cuptipmsampling"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // This fixture uses the measured CUDA 13.4 host initialization layout only.
@@ -48,11 +48,11 @@ func (h *pmHost) close() error {
 	return nil
 }
 
-func actualPMConfig(chip, metric string) (cuptipmsampling.Config, error) {
+func actualPMConfig(chip, metric string) (cuptix.PMSamplingConfig, error) {
 	return buildPMConfig(chip, metric, 4<<20, pmHostAPI{cupti.GetVersion, cupti.ProfilerHostInitialize, cupti.ProfilerHostConfigAddMetrics, cupti.ProfilerHostGetConfigImageSize, cupti.ProfilerHostGetConfigImage, cupti.ProfilerHostGetNumOfPasses, cupti.ProfilerHostDeinitialize})
 }
 
-func buildPMConfig(chip, metric string, maxBytes int, api pmHostAPI) (cfg cuptipmsampling.Config, err error) {
+func buildPMConfig(chip, metric string, maxBytes int, api pmHostAPI) (cfg cuptix.PMSamplingConfig, err error) {
 	if chip == "" || len(chip) > 256 || strings.ContainsRune(chip, 0) || metric == "" || len(metric) > 256 || strings.ContainsRune(metric, 0) || maxBytes <= 0 || maxBytes > 4<<20 {
 		return cfg, errors.New("PM host: invalid bounded configuration input")
 	}
@@ -73,7 +73,7 @@ func buildPMConfig(chip, metric string, maxBytes int, api pmHostAPI) (cfg cuptip
 			err = errors.Join(err, fmt.Errorf("PM host close: %w", e))
 		}
 		if err != nil {
-			cfg = cuptipmsampling.Config{}
+			cfg = cuptix.PMSamplingConfig{}
 		}
 	}()
 	p := cupti.ProfilerHostInitializeParams{ProfilerType: cupti.ProfilerTypePmSampling, PChipName: uintptr(unsafe.Pointer(&h.storage[0][0]))}
@@ -117,5 +117,5 @@ func buildPMConfig(chip, metric string, maxBytes int, api pmHostAPI) (cfg cuptip
 	if passes.NumOfPasses != 1 {
 		return cfg, fmt.Errorf("PM host: periodic sampling requires one native configuration pass, got %d", passes.NumOfPasses)
 	}
-	return cuptipmsampling.Config{DeviceIndex: 0, ConfigImage: append([]byte(nil), image...), HardwareBufferSize: 1 << 20, SamplingInterval: 1000, TriggerMode: cuptipmsampling.TriggerModeTimeInterval, AppendMode: cuptipmsampling.AppendModeKeepOldest, MaxSamples: 128, MetricNames: []string{metric}}, nil
+	return cuptix.PMSamplingConfig{DeviceIndex: 0, ConfigImage: append([]byte(nil), image...), HardwareBufferSize: 1 << 20, SamplingInterval: 1000, TriggerMode: cuptix.TriggerModeTimeInterval, AppendMode: cuptix.AppendModeKeepOldest, MaxSamples: 128, MetricNames: []string{metric}}, nil
 }

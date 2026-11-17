@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Qualify computes a pre-registered verdict for an A/B timing campaign from
@@ -316,12 +316,12 @@ Options:
 // qualifyEntry is one capture of the campaign.
 type qualifyEntry struct {
 	requireIsolation bool
-	Isolation        isolation.Result `json:"gpu_isolation"`
-	Block            string           `json:"block"`
-	Arm              string           `json:"arm"`
-	Path             string           `json:"path"`
-	SteadyNanos      int64            `json:"steady_span_ns"`
-	WholeNanos       int64            `json:"whole_span_ns"`
+	Isolation        cudaprof.Result `json:"gpu_isolation"`
+	Block            string          `json:"block"`
+	Arm              string          `json:"arm"`
+	Path             string          `json:"path"`
+	SteadyNanos      int64           `json:"steady_span_ns"`
+	WholeNanos       int64           `json:"whole_span_ns"`
 
 	// side is the capture partitioned as compare partitions it, when the
 	// campaign is broken down by op or stage.
@@ -345,7 +345,7 @@ type qualifyEntry struct {
 
 // excluded reports whether the entry must be left out of the verdict.
 func (e *qualifyEntry) excluded() bool {
-	return e.HostLoad == hostLoaded || e.HostLoad == hostUnchecked || isolation.Require(e.Isolation, e.requireIsolation) != nil
+	return e.HostLoad == hostLoaded || e.HostLoad == hostUnchecked || cudaprof.Require(e.Isolation, e.requireIsolation) != nil
 }
 
 // parseQualifyManifest reads "block arm path" lines. The result is in

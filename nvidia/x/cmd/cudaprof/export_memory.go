@@ -5,8 +5,8 @@ import (
 	"io"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // writeMemoryTrace emits native UM service intervals and policy/query events.

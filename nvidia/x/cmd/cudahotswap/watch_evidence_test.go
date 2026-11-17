@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 // These are the three source bodies used by the real native watcher consumer.
@@ -32,7 +32,7 @@ func watchDigestValid(s string) bool {
 }
 
 type watchCompilation struct {
-	Source                                    cudahotswap.Source
+	Source                                    hotswap.Source
 	SourceSHA256, PTXSHA256, CUBINSHA256, Key string
 	PTXBytes, CUBINBytes                      int
 }
@@ -43,18 +43,18 @@ type watchLoad struct {
 }
 type watchEvent struct {
 	Kernel string
-	Result *cudahotswap.PushResult
+	Result *hotswap.PushResult
 	Error  string `json:",omitempty"`
 }
 type watchObservedEvent struct {
 	Event    watchEvent
-	Selected cudahotswap.State
+	Selected hotswap.State
 }
 type watchEvidence struct {
 	Version      int
 	Process      nativereceipt.Process
 	WatchPath    string
-	Baseline     cudahotswap.State
+	Baseline     hotswap.State
 	Compilations []watchCompilation
 	Loads        []watchLoad
 	Events       []watchObservedEvent
@@ -67,7 +67,7 @@ type watchEvidence struct {
 	Qualification bool
 }
 
-func validateWatchEvent(index int, baseline cudahotswap.State, path string, compiled watchCompilation, observed watchObservedEvent) error {
+func validateWatchEvent(index int, baseline hotswap.State, path string, compiled watchCompilation, observed watchObservedEvent) error {
 	if index < 0 || index >= 3 || baseline.ConfigRevision == math.MaxUint64 {
 		return errors.New("watch event: invalid index or revision")
 	}
@@ -89,7 +89,7 @@ func validateWatchEvent(index int, baseline cudahotswap.State, path string, comp
 	} else if compile.PTXSHA256 != compiled.PTXSHA256 || compile.PTXBytes != compiled.PTXBytes || !watchDigestValid(compile.PTXSHA256) {
 		return errors.New("watch event: compilation PTX identity differs")
 	}
-	want := []cudahotswap.Outcome{cudahotswap.OutcomeWrongAnswer, cudahotswap.OutcomeABIMismatch, cudahotswap.OutcomeOK}[index]
+	want := []hotswap.Outcome{hotswap.OutcomeWrongAnswer, hotswap.OutcomeABIMismatch, hotswap.OutcomeOK}[index]
 	if result.Report.Outcome != want || (event.Error != "") != (index < 2) || result.Published != (index == 2) || result.RolledBack {
 		return errors.New("watch event: outcome differs")
 	}
@@ -123,11 +123,11 @@ func validateWatchEvent(index int, baseline cudahotswap.State, path string, comp
 			return errors.New("watch event: missing actual replay outcome")
 		}
 		want, got := watchExpectedOutputs(index)
-		candidate, err := cudahotswap.MeasureReplay(got, want)
+		candidate, err := hotswap.MeasureReplay(got, want)
 		if err != nil {
 			return err
 		}
-		noise, err := cudahotswap.MeasureReplay(want, want)
+		noise, err := hotswap.MeasureReplay(want, want)
 		if err != nil {
 			return err
 		}
@@ -198,7 +198,7 @@ func watchExpectedOutputs(index int) (want, got []float32) {
 	return want, got
 }
 
-func watchMetricsEqual(a, b cudahotswap.ReplayMetrics) bool {
+func watchMetricsEqual(a, b hotswap.ReplayMetrics) bool {
 	return a.Elements == b.Elements && a.NonFinite == b.NonFinite && a.Exact == b.Exact &&
 		a.MaxAbs != nil && b.MaxAbs != nil && *a.MaxAbs == *b.MaxAbs &&
 		a.RMS != nil && b.RMS != nil && *a.RMS == *b.RMS &&
@@ -213,7 +213,7 @@ func watchOutputDigest(v []float32) string {
 	return watchDigest(raw)
 }
 
-func validateWatchTrials(r *cudahotswap.ReplayReport, baseline, candidate string) error {
+func validateWatchTrials(r *hotswap.ReplayReport, baseline, candidate string) error {
 	if len(r.Trials) != 10 {
 		return errors.New("watch event: incomplete paired rounds")
 	}

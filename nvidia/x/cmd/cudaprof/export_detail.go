@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const defaultExportBytes int64 = 512 << 20
@@ -93,9 +93,9 @@ func atomicExport(path string, inputs []string, limit int64, write func(io.Write
 
 // detailOverview retains bounded aggregate levels, excluding raw activity
 // leaves already represented exactly once on the raw tracks.
-func detailOverview(report overview.Report, detail string) overview.Report {
-	var copyNode func(*overview.Node) *overview.Node
-	copyNode = func(n *overview.Node) *overview.Node {
+func detailOverview(report cudaprof.OverviewReport, detail string) cudaprof.OverviewReport {
+	var copyNode func(*cudaprof.OverviewNode) *cudaprof.OverviewNode
+	copyNode = func(n *cudaprof.OverviewNode) *cudaprof.OverviewNode {
 		if n == nil {
 			return nil
 		}

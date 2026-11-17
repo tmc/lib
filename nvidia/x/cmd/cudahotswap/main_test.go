@@ -15,24 +15,23 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
 )
 
 type cliLoader struct{}
 
-func (cliLoader) Compile(_ context.Context, source cudahotswap.Source) (*cudahotswap.Compilation, error) {
-	return &cudahotswap.Compilation{Entry: source.Entry, PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry replay() { ret; }"}, nil
+func (cliLoader) Compile(_ context.Context, source hotswap.Source) (*hotswap.Compilation, error) {
+	return &hotswap.Compilation{Entry: source.Entry, PTX: ".version 7.0\n.target sm_70\n.address_size 64\n.visible .entry replay() { ret; }"}, nil
 }
-func (cliLoader) Load(context.Context, *cudahotswap.Compilation) (cudahotswap.Kernel, error) {
+func (cliLoader) Load(context.Context, *hotswap.Compilation) (hotswap.Kernel, error) {
 	return cliKernel{}, nil
 }
 
 type cliKernel struct{}
 
 func (cliKernel) Raw() driver.Function                     { return 1 }
-func (cliKernel) Launch(cudalaunch.Config, ...any) error   { return nil }
+func (cliKernel) Launch(cuda.Config, ...any) error         { return nil }
 func (cliKernel) Wait(context.Context, *cuda.Stream) error { return nil }
 func (cliKernel) Close() error                             { return nil }
 
@@ -64,16 +63,16 @@ func TestRunWatchActualServiceReport(t *testing.T) {
 			out := &cancelWriter{cancel: cancel}
 			var stderr bytes.Buffer
 			closed := false
-			err := run(ctx, []string{"-watch", path, "-poll"}, out, &stderr, func(ctx context.Context, c config) (*cudahotswap.Service, func() error, error) {
-				s, err := cudahotswap.NewService(cliLoader{})
+			err := run(ctx, []string{"-watch", path, "-poll"}, out, &stderr, func(ctx context.Context, c config) (*hotswap.Service, func() error, error) {
+				s, err := hotswap.NewService(cliLoader{})
 				if err != nil {
 					return nil, nil, err
 				}
 				cleanup := func() error { closed = true; return s.Close(context.Background()) }
-				if _, err := s.Register(ctx, "kernel", cudahotswap.Source{Code: "baseline", Filename: c.path, Entry: c.entry}, "baseline"); err != nil {
+				if _, err := s.Register(ctx, "kernel", hotswap.Source{Code: "baseline", Filename: c.path, Entry: c.entry}, "baseline"); err != nil {
 					return nil, cleanup, err
 				}
-				_, err = s.SetCheck("kernel", cudahotswap.CheckConfig{Checker: func(_ context.Context, state cudahotswap.State) error {
+				_, err = s.SetCheck("kernel", hotswap.CheckConfig{Checker: func(_ context.Context, state hotswap.State) error {
 					if state.SourceDigest != fmt.Sprintf("%x", sha256.Sum256([]byte("candidate"))) {
 						return errors.New("missing source identity")
 					}
@@ -89,7 +88,7 @@ func TestRunWatchActualServiceReport(t *testing.T) {
 			}
 			var report struct {
 				Kernel string
-				Result cudahotswap.PushResult
+				Result hotswap.PushResult
 				Error  string
 			}
 			if err := json.Unmarshal(out.Bytes(), &report); err != nil {
@@ -146,7 +145,7 @@ func TestSessionCleanupRetainsTeardownLeaseUntilDependentsClose(t *testing.T) {
 
 func TestRunRefusesInvalidArgumentsBeforeDevice(t *testing.T) {
 	for _, args := range [][]string{nil, {"-watch", "x", "-n", "0"}, {"-watch", "x", "-n", "4097"}, {"-watch", "x", "-device", "-1"}, {"-watch", "x", "unexpected"}} {
-		err := run(context.Background(), args, io.Discard, io.Discard, func(context.Context, config) (*cudahotswap.Service, func() error, error) {
+		err := run(context.Background(), args, io.Discard, io.Discard, func(context.Context, config) (*hotswap.Service, func() error, error) {
 			t.Fatal("invalid arguments reached CUDA initialization")
 			return nil, nil, nil
 		})
@@ -160,7 +159,7 @@ func TestRunPartialSessionOwnerCleanup(t *testing.T) {
 	original := errors.New("partial setup failure")
 	cleanupErr := errors.New("owner close failed")
 	closed := 0
-	err := run(context.Background(), []string{"-watch", "x"}, io.Discard, io.Discard, func(context.Context, config) (*cudahotswap.Service, func() error, error) {
+	err := run(context.Background(), []string{"-watch", "x"}, io.Discard, io.Discard, func(context.Context, config) (*hotswap.Service, func() error, error) {
 		return nil, func() error { closed++; return cleanupErr }, original
 	})
 	if closed != 1 || !errors.Is(err, original) || !errors.Is(err, cleanupErr) {
@@ -170,7 +169,7 @@ func TestRunPartialSessionOwnerCleanup(t *testing.T) {
 
 func TestRunCancellationDoesNotHideCleanupFailure(t *testing.T) {
 	cleanupErr := errors.New("native owner remains live")
-	err := run(context.Background(), []string{"-watch", "x"}, io.Discard, io.Discard, func(context.Context, config) (*cudahotswap.Service, func() error, error) {
+	err := run(context.Background(), []string{"-watch", "x"}, io.Discard, io.Discard, func(context.Context, config) (*hotswap.Service, func() error, error) {
 		return nil, func() error { return cleanupErr }, context.Canceled
 	})
 	if !errors.Is(err, cleanupErr) || onlyCancellation(err) {

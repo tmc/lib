@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // A collector that never drains must make reload and shutdown give up
@@ -31,7 +31,7 @@ func TestAgentDrainTimeout(t *testing.T) {
 			}
 			a.ctx, a.cancel = context.WithCancel(context.Background())
 			never := make(chan struct{})
-			collector := nvtelemetry.NewCollector("drain-test", nvtelemetry.NewFakeSampler(), nvtelemetry.RealClock{}, nvtelemetry.CollectorConfig{}, nil)
+			collector := telemetry.NewCollector("drain-test", telemetry.NewFakeSampler(), telemetry.RealClock{}, telemetry.CollectorConfig{}, nil)
 			a.target = &runningTarget{ctx: context.Background(), cancel: func() {}, collector: collector, collectorDone: never}
 			t.Cleanup(func() {
 				close(never)

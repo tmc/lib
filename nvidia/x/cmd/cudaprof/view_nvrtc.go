@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // recompileSources reports one source per module the capture retained, falling
@@ -26,7 +26,7 @@ import (
 // recorded supplies the options a module was built with, keyed by module ID and
 // then by module name; a capture that records none leaves every module's
 // options assumed.
-func recompileSources(cap *cudacapture.Capture, arch string, recorded map[string][]string) []*cudaview.RecompileSource {
+func recompileSources(cap *cudaprof.Capture, arch string, recorded map[string][]string) []*cudaview.RecompileSource {
 	if cap == nil {
 		return nil
 	}
@@ -36,7 +36,7 @@ func recompileSources(cap *cudacapture.Capture, arch string, recorded map[string
 		}
 		return string(cap.Files[name])
 	}
-	build := func(id, name string, code cudacapture.CodeFiles) *cudaview.RecompileSource {
+	build := func(id, name string, code cudaprof.CodeFiles) *cudaview.RecompileSource {
 		source := text(code.Source)
 		if strings.TrimSpace(source) == "" {
 			return nil
@@ -201,11 +201,11 @@ func compileNVRTCVariant(name, src string, options []string) *nvrtcVariant {
 	// A flag can therefore change the PTX tier and leave the SASS tier untouched
 	// here while changing machine code under nvcc. --use_fast_math does survive
 	// to NVRTC's SASS (FCHK 190->0); the individual flags it implies do not.
-	opts := []nvrtcx.Option{nvrtcx.WithName(name), nvrtcx.WithNoCache()}
+	opts := []nvrtc.Option{nvrtc.WithName(name), nvrtc.WithNoCache()}
 	for _, flag := range options {
-		opts = append(opts, nvrtcx.WithFlag(flag))
+		opts = append(opts, nvrtc.WithFlag(flag))
 	}
-	mod, err := nvrtcx.Compile(src, opts...)
+	mod, err := nvrtc.Compile(src, opts...)
 	if err != nil {
 		v.Error = err.Error()
 		v.Hint = missingIncludeHint(v.Error)
@@ -216,7 +216,7 @@ func compileNVRTCVariant(name, src string, options []string) *nvrtcVariant {
 	if cubin := mod.CUBIN(); len(cubin) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		out, err := (cudasass.Disassembler{}).Disassemble(ctx, cubin, cudasass.Options{Mode: cudasass.Text, PrintCode: true})
+		out, err := (isasass.Disassembler{}).Disassemble(ctx, cubin, isasass.Options{Mode: isasass.Text, PrintCode: true})
 		if err != nil {
 			v.Error = fmt.Sprintf("disassemble: %v", err)
 		} else {
@@ -291,7 +291,7 @@ func countSASSOpcodes(sass string) (opcodes, kernels map[string]int) {
 	if strings.TrimSpace(sass) == "" {
 		return opcodes, kernels
 	}
-	disasm, err := cudasass.ParseString(sass)
+	disasm, err := isasass.ParseString(sass)
 	if err != nil || disasm == nil {
 		return opcodes, kernels
 	}

@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // activityCapture is the profile shape BuildActivityProfileIndex emits: three
 // quantities in three units, with the duration marked default.
-func activityCapture() *cudacapture.Capture {
-	return &cudacapture.Capture{Profile: &profile.Profile{
+func activityCapture() *cudaprof.Capture {
+	return &cudaprof.Capture{Profile: &profile.Profile{
 		SampleType: []*profile.ValueType{
 			{Type: "kernel_time", Unit: "nanoseconds"},
 			{Type: "copy_time", Unit: "nanoseconds"},

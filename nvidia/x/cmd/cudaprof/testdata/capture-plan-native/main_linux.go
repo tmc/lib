@@ -24,32 +24,28 @@ import (
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvrtc"
+	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cuptipmsampling"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
-	"github.com/tmc/lib/nvidia/x/cuptisass"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 type packet struct {
-	Artifact    *cudakernel.Artifact       `json:"artifact"`
-	Workload    cudacache.WorkloadIdentity `json:"workload"`
-	CompilerKey string                     `json:"compiler_key"`
-	Source      string                     `json:"source"`
-	PTX         string                     `json:"ptx"`
-	SASS        string                     `json:"sass"`
-	Domain      string                     `json:"domain"`
-	Chip        string                     `json:"chip"`
-	RangeImage  []byte                     `json:"range_image"`
-	PM          *cuptipmsampling.Config    `json:"pm,omitempty"`
+	Artifact    *cudakernel.Artifact     `json:"artifact"`
+	Workload    nvrtc.WorkloadIdentity   `json:"workload"`
+	CompilerKey string                   `json:"compiler_key"`
+	Source      string                   `json:"source"`
+	PTX         string                   `json:"ptx"`
+	SASS        string                   `json:"sass"`
+	Domain      string                   `json:"domain"`
+	Chip        string                   `json:"chip"`
+	RangeImage  []byte                   `json:"range_image"`
+	PM          *cuptix.PMSamplingConfig `json:"pm,omitempty"`
 }
 
 func main() {
@@ -65,7 +61,7 @@ func main() {
 }
 
 func run(prepare bool, dir, pmPath, pmMetric string) (err error) {
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		return fmt.Errorf("inherited gpu-lock required: %w", err)
 	}
 	if dir == "" {
@@ -91,7 +87,7 @@ func observe(dev *cuda.Device, domain string) (cudaprof.CaptureEnvironment, erro
 	if err != nil {
 		return cudaprof.CaptureEnvironment{}, err
 	}
-	major, minor, err := nvrtc.Version()
+	major, minor, err := rawnvrtc.Version()
 	if err != nil {
 		return cudaprof.CaptureEnvironment{}, err
 	}
@@ -118,7 +114,7 @@ func preparePlan(dev *cuda.Device, dir, pmPath, pmMetric string) (err error) {
 		return err
 	}
 	target := fmt.Sprintf("sm_%d%d", major, minor)
-	cm, err := nvrtcx.Compile(source, nvrtcx.WithPhysicalArchTarget(target), nvrtcx.WithNoCache(), nvrtcx.WithLineInfo())
+	cm, err := nvrtc.Compile(source, nvrtc.WithPhysicalArchTarget(target), nvrtc.WithNoCache(), nvrtc.WithLineInfo())
 	if err != nil {
 		return err
 	}
@@ -133,12 +129,12 @@ func preparePlan(dev *cuda.Device, dir, pmPath, pmMetric string) (err error) {
 	if artifact.Kind() != cudakernel.KindCUBIN {
 		return errors.New("compiler produced no CUBIN; exact loaded-image fixture unavailable")
 	}
-	chip, err := cuptisass.DeviceChipName(0)
+	chip, err := cuptix.DeviceChipName(0)
 	if err != nil {
 		return err
 	}
 	names := []string{"sm__inst_executed.sum"}
-	rp, err := cuptirange.NewPlan(chip, nil, names, 4<<20)
+	rp, err := cuptix.NewPlan(chip, nil, names, 4<<20)
 	if rp != nil {
 		defer func() { err = errors.Join(err, rp.Close()) }()
 	}
@@ -146,7 +142,7 @@ func preparePlan(dev *cuda.Device, dir, pmPath, pmMetric string) (err error) {
 		return err
 	}
 	image, passes := rp.Configuration()
-	metrics, sassErr := cuptisass.SupportedMetrics(chip)
+	metrics, sassErr := cuptix.SupportedMetrics(chip)
 	if artifact.Size() > 4<<20 || len(cm.PTX()) > 4<<20 {
 		return errors.New("compiled code packet exceeds byte limits")
 	}
@@ -157,9 +153,9 @@ func preparePlan(dev *cuda.Device, dir, pmPath, pmMetric string) (err error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	p := packet{Artifact: artifact, Workload: cudacache.WorkloadIdentity{ProgramID: "capture-plan-native/lcg-v1", ShapeDims: []int{elements, int(trips)}, NumericalMode: "uint32-wrap"}, CompilerKey: cm.Key(), Source: source, PTX: cm.PTX(), Domain: "fixture/" + hex.EncodeToString(nonce), Chip: chip, RangeImage: image}
+	p := packet{Artifact: artifact, Workload: nvrtc.WorkloadIdentity{ProgramID: "capture-plan-native/lcg-v1", ShapeDims: []int{elements, int(trips)}, NumericalMode: "uint32-wrap"}, CompilerKey: cm.Key(), Source: source, PTX: cm.PTX(), Domain: "fixture/" + hex.EncodeToString(nonce), Chip: chip, RangeImage: image}
 	if pmPath != "" {
-		var cfg cuptipmsampling.Config
+		var cfg cuptix.PMSamplingConfig
 		if err := readJSON(pmPath, &cfg); err != nil {
 			return err
 		}
@@ -207,7 +203,7 @@ func preparePlan(dev *cuda.Device, dir, pmPath, pmMetric string) (err error) {
 		{ID: "range", Replay: "range-replay", Providers: []cudaprof.CaptureProvider{cudaprof.CaptureRange}, Configs: map[cudaprof.CaptureProvider]cudaprof.CaptureProviderConfig{cudaprof.CaptureRange: {Metrics: names, ConfigDigest: hex.EncodeToString(digest[:])}}},
 	}}
 	if sassErr == nil {
-		plan.Passes = append(plan.Passes, cudaprof.CapturePass{ID: "sass", Replay: "sass-replay", Providers: []cudaprof.CaptureProvider{cudaprof.CaptureSASS}, Configs: map[cudaprof.CaptureProvider]cudaprof.CaptureProviderConfig{cudaprof.CaptureSASS: {SASSMetrics: []cudaprof.CaptureSASSMetric{{MetricID: metrics[0].ID, Granularity: uint8(cuptisass.GranularityGPU)}}}}})
+		plan.Passes = append(plan.Passes, cudaprof.CapturePass{ID: "sass", Replay: "sass-replay", Providers: []cudaprof.CaptureProvider{cudaprof.CaptureSASS}, Configs: map[cudaprof.CaptureProvider]cudaprof.CaptureProviderConfig{cudaprof.CaptureSASS: {SASSMetrics: []cudaprof.CaptureSASSMetric{{MetricID: metrics[0].ID, Granularity: uint8(cuptix.GranularityGPU)}}}}})
 	} else {
 		pass := plan.Passes[1]
 		pass.ID = "range-second"
@@ -284,7 +280,7 @@ func collect(dev *cuda.Device, dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, primary.Release()) }()
+	defer func() { err = errors.Join(err, primary.Close()) }()
 	var contextID uint32
 	err = dev.WithContext(func() error { var e error; contextID, e = cupti.GetContextId(primary.Raw()); return e })
 	if err != nil {
@@ -309,11 +305,11 @@ func collect(dev *cuda.Device, dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	out, err := cudamem.Alloc[uint32](dev, elements)
+	out, err := cuda.Alloc[uint32](dev, elements)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, out.Free()) }()
+	defer func() { err = errors.Join(err, out.Close()) }()
 	limits, err := runtimeLimits(plan)
 	if err != nil {
 		return err
@@ -324,7 +320,7 @@ func collect(dev *cuda.Device, dir string) (err error) {
 			if time.Now().After(deadline) {
 				return errors.New("fixture wall budget exhausted")
 			}
-			if err := cudalaunch.Kernel(kernel.Raw()).Grid(1, 1, 1).Block(elements, 1, 1).Launch(out, trips); err != nil {
+			if err := cuda.RawKernel(kernel.Raw()).Grid(1, 1, 1).Block(elements, 1, 1).Launch(out, trips); err != nil {
 				return err
 			}
 			got := make([]uint32, elements)
@@ -360,15 +356,15 @@ func collect(dev *cuda.Device, dir string) (err error) {
 			return budgetErr
 		}
 		metrics := pass.Configs[provider].Metrics
-		rp, e := cuptirange.NewPlan(p.Chip, nil, metrics, min(4<<20, limits.bytes))
+		rp, e := cuptix.NewPlan(p.Chip, nil, metrics, min(4<<20, limits.bytes))
 		collectionErr = e
-		var capture *cuptirange.Capture
+		var capture *cuptix.Capture
 		if e == nil {
 			image, _ := rp.Configuration()
 			if !bytes.Equal(image, p.RangeImage) {
 				collectionErr = errors.New("actual range configuration differs from preparation")
 			} else {
-				capture, collectionErr = rp.CaptureReplay(dev, cuptirange.Limits{MaxRanges: uint(limits.records), MaxRangeTreeNodes: 1024, MaxCounterBytes: counterBudget, MaxPasses: uint(limits.passes)}, cuptirange.CaptureOptions{Mode: cuptirange.Regions, MaxDepth: 2}, cuptirange.Replay{Synchronize: driver.CtxSynchronize, Run: func(_ uint, s *cuptirange.Scope) error { return s.Region("work", launch) }})
+				capture, collectionErr = rp.CaptureReplay(dev, cuptix.Limits{MaxRanges: uint(limits.records), MaxRangeTreeNodes: 1024, MaxCounterBytes: counterBudget, MaxPasses: uint(limits.passes)}, cuptix.CaptureOptions{Mode: cuptix.RangeRegions, MaxDepth: 2}, cuptix.Replay{Synchronize: driver.CtxSynchronize, Run: func(_ uint, s *cuptix.RangeScope) error { return s.Region("work", launch) }})
 			}
 		}
 		cleanup := error(nil)
@@ -386,16 +382,16 @@ func collect(dev *cuda.Device, dir string) (err error) {
 		}
 		r, err = cudaprof.RangeCaptureProviderResult(r, capture, p.RangeImage, metrics, collectionErr)
 	case cudaprof.CaptureSASS:
-		cfg := cuptisass.Config{DeviceIndex: 0}
+		cfg := cuptix.SASSConfig{DeviceIndex: 0}
 		for _, m := range pass.Configs[provider].SASSMetrics {
-			cfg.Metrics = append(cfg.Metrics, cuptisass.MetricConfig{MetricID: m.MetricID, Granularity: cuptisass.OutputGranularity(m.Granularity)})
+			cfg.Metrics = append(cfg.Metrics, cuptix.MetricConfig{MetricID: m.MetricID, Granularity: cuptix.OutputGranularity(m.Granularity)})
 		}
-		var records []cuptisass.Record
+		var records []cuptix.SASSRecord
 		var dropped *uint64
-		var session *cuptisass.Session
+		var session *cuptix.SASSSession
 		collectionErr = dev.WithContext(func() error {
 			var e error
-			session, e = cuptisass.NewSession(uintptr(primary.Raw()), cfg)
+			session, e = cuptix.NewSASSSession(uintptr(primary.Raw()), cfg)
 			if e == nil {
 				e = session.Enable()
 			}
@@ -404,7 +400,7 @@ func collect(dev *cuda.Device, dir string) (err error) {
 			}
 			if session != nil {
 				if e == nil {
-					records, e = session.FlushBounded(cuptisass.FlushLimits{MaxRecords: limits.records, MaxInstances: uint64(limits.bytes), MaxBytes: uint64(limits.bytes), MaxFunctionNameBytes: 4096})
+					records, e = session.FlushBounded(cuptix.FlushLimits{MaxRecords: limits.records, MaxInstances: uint64(limits.bytes), MaxBytes: uint64(limits.bytes), MaxFunctionNameBytes: 4096})
 				}
 				n, de := session.Disable()
 				if de == nil {
@@ -429,10 +425,10 @@ func collect(dev *cuda.Device, dir string) (err error) {
 		if err != nil {
 			return err
 		}
-		var decoded cuptipmsampling.DecodeResult
-		var samples []cuptipmsampling.SampleInfo
+		var decoded cuptix.DecodeResult
+		var samples []cuptix.SampleInfo
 		var image []byte
-		session, e := cuptipmsampling.NewSession(cfg)
+		session, e := cuptix.NewPMSamplingSession(cfg)
 		collectionErr = e
 		if e == nil {
 			collectionErr = session.Start()
@@ -544,8 +540,8 @@ func writeJSON(path string, v any) error {
 }
 
 func writeCodePublication(dir string, provider cudaprof.CaptureProvider, p packet, loaded driver.Module, publication []byte, limit int) error {
-	code := cudacapture.CodeFiles{Source: "kernel.cu", PTX: "kernel.ptx", CUBIN: "kernel.cubin", SASS: "kernel.sass"}
-	capture := &cudacapture.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "code_receipt", Unit: "bytes"}}, Comments: []string{"code-only producer receipt; no GPU timing samples"}}, Code: code, Modules: []cudacapture.Module{{ID: fmt.Sprintf("producer-loaded-%x", uint64(loaded)), Generation: 1, Code: code}}, Files: map[string][]byte{"kernel.cu": []byte(p.Source), "kernel.ptx": []byte(p.PTX), "kernel.cubin": p.Artifact.Bytes(), "kernel.sass": []byte(p.SASS)}}
+	code := cudaprof.CodeFiles{Source: "kernel.cu", PTX: "kernel.ptx", CUBIN: "kernel.cubin", SASS: "kernel.sass"}
+	capture := &cudaprof.Capture{Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "code_receipt", Unit: "bytes"}}, Comments: []string{"code-only producer receipt; no GPU timing samples"}}, Code: code, Modules: []cudaprof.Module{{ID: fmt.Sprintf("producer-loaded-%x", uint64(loaded)), Generation: 1, Code: code}}, Files: map[string][]byte{"kernel.cu": []byte(p.Source), "kernel.ptx": []byte(p.PTX), "kernel.cubin": p.Artifact.Bytes(), "kernel.sass": []byte(p.SASS)}}
 	var codeBytes int
 	for _, data := range capture.Files {
 		if len(data) > limit-codeBytes {
@@ -577,7 +573,7 @@ func writeCodePublication(dir string, provider cudaprof.CaptureProvider, p packe
 		existing += int(info.Size())
 	}
 	output := &limitedOutput{remaining: remaining}
-	if err := cudacapture.WriteLimits(output, capture, cudacapture.Limits{Files: 4, FileBytes: int64(remaining), TotalBytes: int64(remaining), InputBytes: int64(remaining)}); err != nil {
+	if err := cudaprof.WriteLimits(output, capture, cudaprof.Limits{Files: 4, FileBytes: int64(remaining), TotalBytes: int64(remaining), InputBytes: int64(remaining)}); err != nil {
 		return err
 	}
 	if err := publicationStorageBudget(limit, len(publication), output.Len(), existing); err != nil {

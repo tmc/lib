@@ -14,7 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 )
 
 func nativeMCPCommandClosed(command *exec.Cmd) error {

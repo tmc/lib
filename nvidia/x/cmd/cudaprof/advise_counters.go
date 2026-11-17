@@ -8,7 +8,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 const adviseCountersUsage = "usage: cudaprof advise-counters [-json] [-max-bytes N] actions.json|-\nReads a JSON array of source-bound counter actions; validates structure, not evidence authority or native correctness. No CUDA, profile, ranking or runtime attribution."

@@ -6,26 +6,25 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+	"github.com/tmc/lib/nvidia/x/ir/graph"
 	"io"
 	"strings"
 	"text/tabwriter"
-
-	"github.com/tmc/lib/nvidia/x/cudacollective"
-	"github.com/tmc/lib/nvidia/x/cudair"
 )
 
 const ginUsage = "usage: cudaprof gin [-gin-type gdaki|proxy|none] [-ranks N] [-op alltoall|allreduce|reducescatter|allgather] [-bytes N] [-contexts N] [-rails N] [-degraded N] [-stalled N] [-json]"
 
 // GINReport is the structured summary output of "cudaprof gin -json".
 type GINReport struct {
-	SelectedTransport cudacollective.TransportType `json:"SelectedTransport"`
-	ActiveRails       []int                        `json:"ActiveRails"`
-	DegradedRails     []int                        `json:"DegradedRails"`
-	StepRails         []int                        `json:"StepRails"`
-	EffectiveBwGBps   float64                      `json:"EffectiveBwGBps"`
-	FallbackReason    string                       `json:"FallbackReason,omitempty"`
-	RMASteps          int                          `json:"RMASteps"`
-	Plan              *cudacollective.GINPlan      `json:"Plan,omitempty"`
+	SelectedTransport ncclx.TransportType `json:"SelectedTransport"`
+	ActiveRails       []int               `json:"ActiveRails"`
+	DegradedRails     []int               `json:"DegradedRails"`
+	StepRails         []int               `json:"StepRails"`
+	EffectiveBwGBps   float64             `json:"EffectiveBwGBps"`
+	FallbackReason    string              `json:"FallbackReason,omitempty"`
+	RMASteps          int                 `json:"RMASteps"`
+	Plan              *ncclx.GINPlan      `json:"Plan,omitempty"`
 }
 
 func cmdGIN(ctx context.Context, stdout, stderr io.Writer, args []string) error {
@@ -83,40 +82,40 @@ func cmdGIN(ctx context.Context, stdout, stderr io.Writer, args []string) error 
 		return fmt.Errorf("cudaprof: gin: invalid rail counts (rails=%d, degraded=%d, stalled=%d)", *rails, *degraded, *stalled)
 	}
 
-	op := cudacollective.OperationDescriptor{
-		DataType: cudair.Uint8,
+	op := ncclx.OperationDescriptor{
+		DataType: graph.Uint8,
 		Count:    int(*bytesFlag),
-		Topology: cudacollective.TopologyRDMA,
+		Topology: ncclx.TopologyRDMA,
 	}
 	switch strings.ToLower(*opName) {
 	case "allreduce":
-		op.Kind = cudacollective.KindAllReduce
-		op.Reduction = cudacollective.ReductionSum
+		op.Kind = ncclx.KindAllReduce
+		op.Reduction = ncclx.ReductionSum
 	case "reducescatter":
-		op.Kind = cudacollective.KindReduceScatter
-		op.Reduction = cudacollective.ReductionSum
+		op.Kind = ncclx.KindReduceScatter
+		op.Reduction = ncclx.ReductionSum
 	case "allgather", "alltoall":
-		op.Kind = cudacollective.KindAllGather
+		op.Kind = ncclx.KindAllGather
 	default:
 		return fmt.Errorf("cudaprof: gin: unsupported -op %q (want allreduce, alltoall, reducescatter, or allgather)", *opName)
 	}
 
-	rankList := make([]cudacollective.Rank, *ranks)
+	rankList := make([]ncclx.Rank, *ranks)
 	for i := range *ranks {
-		rankList[i] = cudacollective.Rank{
+		rankList[i] = ncclx.Rank{
 			ID:       i,
 			HostID:   fmt.Sprintf("node-%d", i),
 			DeviceID: 0,
 		}
 	}
-	m, err := cudacollective.NewMembership(rankList)
+	m, err := ncclx.NewMembership(rankList)
 	if err != nil {
 		return fmt.Errorf("cudaprof: gin: %w", err)
 	}
 
-	railHealth := make([]cudacollective.GINRailHealth, *rails)
+	railHealth := make([]ncclx.GINRailHealth, *rails)
 	for i := range *rails {
-		rh := cudacollective.GINRailHealth{RailIndex: i}
+		rh := ncclx.GINRailHealth{RailIndex: i}
 		switch {
 		case i < *stalled:
 			rh.Stalled = true
@@ -128,8 +127,8 @@ func cmdGIN(ctx context.Context, stdout, stderr io.Writer, args []string) error 
 		railHealth[i] = rh
 	}
 
-	adaptive, err := cudacollective.PlanAdaptiveGINCollective(
-		m, op, *contexts, railHealth, cudacollective.TransportTypeNVLSHM,
+	adaptive, err := ncclx.PlanAdaptiveGINCollective(
+		m, op, *contexts, railHealth, ncclx.TransportTypeNVLSHM,
 	)
 	if err != nil {
 		return fmt.Errorf("cudaprof: gin: %w", err)

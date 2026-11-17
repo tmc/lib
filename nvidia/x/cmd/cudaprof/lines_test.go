@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalineinfo"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // testCaptureWithLines is the fused_gate fixture of cudalineinfo with four
@@ -19,9 +19,9 @@ import (
 // path the disassembly does not use, a bare SASS frame at the same
 // instruction, a bare SASS frame in the prologue, which names no program
 // line, and a prologue sample whose kernel frame names the generated file.
-func testCaptureWithLines(t *testing.T) (*cudacapture.Capture, string) {
+func testCaptureWithLines(t *testing.T) (*cudaprof.Capture, string) {
 	t.Helper()
-	sass, err := os.ReadFile(filepath.Join("..", "..", "cudalineinfo", "testdata", "fused_gate.sass"))
+	sass, err := os.ReadFile(filepath.Join("..", "..", "isa", "lineinfo", "testdata", "fused_gate.sass"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,9 +50,9 @@ func testCaptureWithLines(t *testing.T) (*cudacapture.Capture, string) {
 		Location: []*profile.Location{locSilu, locSite, locHost, locPrologue, locGenerated},
 		Function: []*profile.Function{fnSASS, fnKernel, fnHost, fnGenerated},
 	}
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: p,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "fused_gate.cu",
 			PTX:    "fused_gate.ptx",
 			CUBIN:  "fused_gate.cubin",
@@ -71,7 +71,7 @@ func testCaptureWithLines(t *testing.T) (*cudacapture.Capture, string) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	return cap, path
@@ -82,11 +82,11 @@ func testCaptureWithLines(t *testing.T) (*cudacapture.Capture, string) {
 // on, and the number of instructions on that line.
 func siluInstruction(t *testing.T) (ordinal, count int) {
 	t.Helper()
-	sass, err := os.ReadFile(filepath.Join("..", "..", "cudalineinfo", "testdata", "fused_gate.sass"))
+	sass, err := os.ReadFile(filepath.Join("..", "..", "isa", "lineinfo", "testdata", "fused_gate.sass"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	dis, err := cudasass.ParseString(string(sass))
+	dis, err := isasass.ParseString(string(sass))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestPrintCaptureLinesModules(t *testing.T) {
 	cap, _ := testCaptureWithLines(t)
 	// A module's identity in a sample label is the number the driver gave
 	// it, not the name of the stored image.
-	cap.Modules = []cudacapture.Module{
+	cap.Modules = []cudaprof.Module{
 		{ID: "worker-1-module-0000-id1", DriverID: 1, Name: "first", Code: cap.Code},
 		{ID: "worker-1-module-0001-id2", DriverID: 2, Name: "second", Code: cap.Code},
 	}
@@ -235,7 +235,7 @@ func TestRunLinesCommand(t *testing.T) {
 // records are what a rollup is a rollup over.
 func TestPrintCaptureLinesWithUnit(t *testing.T) {
 	cap, _ := testCaptureWithLines(t)
-	unit, err := os.ReadFile(filepath.Join("..", "..", "cudalineinfo", "testdata", "fused_gate.json"))
+	unit, err := os.ReadFile(filepath.Join("..", "..", "isa", "lineinfo", "testdata", "fused_gate.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,12 +284,12 @@ func TestRollupNeedsAUnit(t *testing.T) {
 // for the capture.
 func TestCaptureUnitFallsBackToTheModule(t *testing.T) {
 	cap, _ := testCaptureWithLines(t)
-	unit, err := os.ReadFile(filepath.Join("..", "..", "cudalineinfo", "testdata", "fused_gate.json"))
+	unit, err := os.ReadFile(filepath.Join("..", "..", "isa", "lineinfo", "testdata", "fused_gate.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cap.Files["unit-fused_gate.json"] = unit
-	cap.Modules = []cudacapture.Module{{DriverID: 22, Code: cudacapture.CodeFiles{Unit: "unit-fused_gate.json"}}}
+	cap.Modules = []cudaprof.Module{{DriverID: 22, Code: cudaprof.CodeFiles{Unit: "unit-fused_gate.json"}}}
 	if got := captureUnit(cap, "fused_gate"); len(got.LineMap) == 0 {
 		t.Error("the module's unit was not used")
 	}
@@ -308,7 +308,7 @@ func TestLineProfileForeign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := cudalineinfo.Attribute(captureUnit(cap, ""), "", dis)
+	a := lineinfo.Attribute(captureUnit(cap, ""), "", dis)
 	fnGemm := &profile.Function{ID: 10, Name: "ampere_sgemm_128x64_nn", Filename: ""}
 	fnSASS := &profile.Function{ID: 11, Name: "fused_gate.SASS", Filename: "fused_gate.sass"}
 	prof := &profile.Profile{
@@ -332,14 +332,14 @@ func TestLineProfileForeign(t *testing.T) {
 // the activity projection, whose default measure is kernel_time and whose
 // kernel samples carry the kernel frame alone, over fused_gate's disassembly
 // in two modules. With pcSamples it also carries the agent's PC samples.
-func agentCaptureForLines(t *testing.T, pcSamples bool) *cudacapture.Capture {
+func agentCaptureForLines(t *testing.T, pcSamples bool) *cudaprof.Capture {
 	t.Helper()
-	sass, err := os.ReadFile(filepath.Join("..", "..", "cudalineinfo", "testdata", "fused_gate.sass"))
+	sass, err := os.ReadFile(filepath.Join("..", "..", "isa", "lineinfo", "testdata", "fused_gate.sass"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cap := &cudacapture.Capture{
-		Profile: cudacapture.BuildActivityProfile("s", 1, []cudacapture.ActivityRecord{
+	cap := &cudaprof.Capture{
+		Profile: cudaprof.BuildActivityProfile("s", 1, []cudaprof.ActivityRecord{
 			{Subtype: "kernel", Name: "fused_gate", Valid: true, Start: 100, End: 1668, ModuleID: 22},
 			{Subtype: "kernel", Name: "fused_gate", Valid: true, Start: 2000, End: 3600, ModuleID: 23},
 			{Subtype: "memcpy", Valid: true, Start: 10, End: 50, Bytes: 16384},
@@ -347,8 +347,8 @@ func agentCaptureForLines(t *testing.T, pcSamples bool) *cudacapture.Capture {
 		Files: map[string][]byte{"fused_gate.sass": sass},
 	}
 	for _, id := range []uint32{22, 23} {
-		cap.Modules = append(cap.Modules, cudacapture.Module{
-			ID: fmt.Sprintf("module-id%d", id), DriverID: id, Code: cudacapture.CodeFiles{SASS: "fused_gate.sass"},
+		cap.Modules = append(cap.Modules, cudaprof.Module{
+			ID: fmt.Sprintf("module-id%d", id), DriverID: id, Code: cudaprof.CodeFiles{SASS: "fused_gate.sass"},
 		})
 	}
 	if pcSamples {

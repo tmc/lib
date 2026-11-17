@@ -2,7 +2,7 @@ package settererr
 
 import (
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudair"
+	cudair "github.com/tmc/lib/nvidia/x/ir/graph"
 )
 
 func dropped(f driver.Function) {

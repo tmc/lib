@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // runMemoryCommand summarizes retained evidence, never inferring residency
@@ -209,7 +209,7 @@ func addNativeMemoryEvidence(report *memoryReport, records timeline.Records, cap
 		observation := memoryCounterObservation{Record: event, ValueMeaning: memoryCounterMeaning(event.CounterKind), OperationWindows: []int{}, Correlation: "unsupported: native UM records have no submission correlation and their streamId is invalid"}
 		if native.ClocksUnified && event.Valid {
 			for i, r := range records.Ranges {
-				metadata, err := marker.ParseRange(r.Name)
+				metadata, err := cudaprof.ParseRange(r.Name)
 				if err != nil || metadata.Operation == "" || r.Start < 0 || r.End < r.Start {
 					continue
 				}

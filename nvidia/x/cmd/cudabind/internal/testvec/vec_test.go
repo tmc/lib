@@ -5,16 +5,16 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 func TestKernels(t *testing.T) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		t.Skip("set CUDABIND_NATIVE=1 under gpu-lock")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatal(err)
 	}
 	dev := cudatest.Require(t)
@@ -53,9 +53,9 @@ func TestKernels(t *testing.T) {
 	if s, err := m.scale(); err != nil || s != 3 {
 		t.Fatalf("scale() = %v, %v, want 3", s, err)
 	}
-	x, err := cudamem.Alloc[float32](dev, 4)
+	x, err := cuda.Alloc[float32](dev, 4)
 	defer func() {
-		if err := x.Free(); err != nil {
+		if err := x.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -72,18 +72,18 @@ func TestKernels(t *testing.T) {
 	if err := m.setOrigin(point{X: 1, Y: 0.5}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := cudamem.Alloc[point](dev, 2)
+	p, err := cuda.Alloc[point](dev, 2)
 	defer func() {
-		if err := p.Free(); err != nil {
+		if err := p.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
 	if err != nil {
 		t.Fatal(err)
 	}
-	tags, err := cudamem.Alloc[pair](dev, 2)
+	tags, err := cuda.Alloc[pair](dev, 2)
 	defer func() {
-		if err := tags.Free(); err != nil {
+		if err := tags.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -97,9 +97,9 @@ func TestKernels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	filled, err := cudamem.Alloc[pair](dev, 1)
+	filled, err := cuda.Alloc[pair](dev, 1)
 	defer func() {
-		if err := filled.Free(); err != nil {
+		if err := filled.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -111,18 +111,18 @@ func TestKernels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	in, err := cudamem.Alloc[int32](dev, 5)
+	in, err := cuda.Alloc[int32](dev, 5)
 	defer func() {
-		if err := in.Free(); err != nil {
+		if err := in.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := cudamem.Alloc[int32](dev, 1)
+	out, err := cuda.Alloc[int32](dev, 1)
 	defer func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	}()

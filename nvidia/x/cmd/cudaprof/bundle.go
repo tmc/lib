@@ -13,14 +13,14 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // FlightRecorderBundle holds diagnostic artifacts extracted in-memory from a
 // flight recorder archive (.tar or .tar.gz).
 type FlightRecorderBundle struct {
-	Manifest cudaflightrecorder.Manifest
+	Manifest iket.Manifest
 	GPUPprof []byte
 	GoTrace  []byte
 	Files    map[string][]byte
@@ -35,7 +35,7 @@ func ReadFlightRecorderBundle(r io.Reader) (*FlightRecorderBundle, error) {
 	}
 	defer closer.Close()
 
-	bundle, err := cudaflightrecorder.ReadBundle(dr)
+	bundle, err := iket.ReadBundle(dr)
 	if err != nil {
 		return nil, fmt.Errorf("read bundle: %w", err)
 	}
@@ -77,13 +77,13 @@ func ReadFlightRecorderBundlePath(path string) (*FlightRecorderBundle, error) {
 }
 
 // ToCapture converts the in-memory bundle into a cudacapture.Capture.
-func (b *FlightRecorderBundle) ToCapture() (*cudacapture.Capture, error) {
+func (b *FlightRecorderBundle) ToCapture() (*cudaprof.Capture, error) {
 	if b == nil {
 		return nil, errors.New("nil bundle")
 	}
 
 	var prof *profile.Profile
-	var baseCap *cudacapture.Capture
+	var baseCap *cudaprof.Capture
 
 	gpuBytes := b.GPUPprof
 	if len(gpuBytes) == 0 && len(b.Files["gpu.pprof"]) > 0 {
@@ -91,7 +91,7 @@ func (b *FlightRecorderBundle) ToCapture() (*cudacapture.Capture, error) {
 	}
 
 	if len(gpuBytes) > 0 {
-		if c, err := cudacapture.Read(bytes.NewReader(gpuBytes)); err == nil {
+		if c, err := cudaprof.Read(bytes.NewReader(gpuBytes)); err == nil {
 			baseCap = c
 			prof = c.Profile
 		} else if p, err := profile.ParseData(gpuBytes); err == nil {
@@ -107,7 +107,7 @@ func (b *FlightRecorderBundle) ToCapture() (*cudacapture.Capture, error) {
 		manifestBytes, _ = json.MarshalIndent(b.Manifest, "", "  ")
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile:  prof,
 		Files:    make(map[string][]byte, len(b.Files)),
 		Metadata: manifestBytes,
@@ -176,14 +176,14 @@ func (b *FlightRecorderBundle) ToCapture() (*cudacapture.Capture, error) {
 	return cap, nil
 }
 
-func readBundleCapturePath(path string, limits cudacapture.Limits) (*cudacapture.Capture, error) {
+func readBundleCapturePath(path string, limits cudaprof.Limits) (*cudaprof.Capture, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("stat bundle: %w", err)
 	}
 	maxInput := limits.InputBytes
 	if maxInput == 0 {
-		maxInput = cudacapture.MaxCaptureInputBytes
+		maxInput = cudaprof.MaxCaptureInputBytes
 	}
 	if fi.Size() > maxInput {
 		return nil, fmt.Errorf("bundle file %q exceeds input size limit %d", path, maxInput)
@@ -225,7 +225,7 @@ func openDecompressedReader(r io.Reader) (io.Reader, io.Closer, error) {
 // different sources, and their file and line records will fuse without
 // complaint. Artifacts recorded by a capture are produced together and do not
 // have this problem.
-func inferCodeFiles(files map[string][]byte) cudacapture.CodeFiles {
+func inferCodeFiles(files map[string][]byte) cudaprof.CodeFiles {
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
@@ -257,7 +257,7 @@ func inferCodeFiles(files map[string][]byte) cudacapture.CodeFiles {
 		}
 	}
 
-	var code cudacapture.CodeFiles
+	var code cudaprof.CodeFiles
 	pick(&code.Source, "kernels.cu", hasSuffix(".cu", ".cpp"))
 	pick(&code.PTX, "kernels.ptx", hasSuffix(".ptx"))
 	pick(&code.CUBIN, "kernels.cubin", hasSuffix(".cubin"))

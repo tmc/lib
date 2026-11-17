@@ -14,9 +14,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/cublaslog"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 const gemmsUsage = "usage: cudaprof gemms [-phase i] [-warmup-until=RE | -warmup-ms=N] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
@@ -134,7 +133,7 @@ func parseGEMMsArgs(rawArgs []string, stdout io.Writer, name string, npaths int)
 	fs.IntVar(&opts.phase, "phase", -1, "index of the capture-range phase to read, required when a capture has several")
 	fs.BoolVar(&opts.json, "json", false, "write the census as JSON")
 	fs.Int64Var(&opts.maxRecords, "max-records", controllerMaxJournalRecords, "maximum journal records to decode per capture, as capture --max-records allowed it to write")
-	fs.Int64Var(&opts.journalBytes, "journal-bytes", cudacapture.MaxCaptureInputBytes, "maximum decompressed bytes per journal")
+	fs.Int64Var(&opts.journalBytes, "journal-bytes", cudaprof.MaxCaptureInputBytes, "maximum decompressed bytes per journal")
 	var warmup gapOptions
 	fs.Float64Var(&warmup.warmupMS, "warmup-ms", 0, "start the window `N` ms after its first device activity, as gaps does")
 	fs.StringVar(&warmup.warmupUntil, "warmup-until", "", "start the window at its first kernel matching `RE`, as gaps does")
@@ -220,7 +219,7 @@ func censusGEMMs(side *CompareSide, gemms []timeline.GEMM) *GEMMCensus {
 		if len(g.Kernels) > 0 {
 			c.Joined++
 		}
-		m, err := cublaslog.Parse(g.Log)
+		m, err := cudaprof.ParseCuBLASLog(g.Log)
 		if err != nil {
 			c.Unparsed++
 			continue

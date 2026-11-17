@@ -11,9 +11,8 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalowering"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const diffUsage = "usage: cudaprof diff [--web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
@@ -153,13 +152,13 @@ func runDiff(w io.Writer, rawArgs []string) error {
 		if err != nil {
 			return fmt.Errorf("target kernel: %w", err)
 		}
-		fd := cudasass.DiffFunctions(*baseFn, *targetFn)
-		diff := &cudasass.DisassemblyDiff{Functions: []cudasass.FunctionDiff{fd}, Architecture: fd.Architecture, Spills: fd.Spills}
+		fd := sass.DiffFunctions(*baseFn, *targetFn)
+		diff := &sass.DisassemblyDiff{Functions: []sass.FunctionDiff{fd}, Architecture: fd.Architecture, Spills: fd.Spills}
 		fmt.Fprintf(w, "Explicit kernel pair: %s -> %s\nStatic instruction comparison; no runtime equivalence or speedup is established.\n", baseKernel, targetKernel)
 		return printDiff(w, diff, "", useColor)
 	}
 
-	diff, err := cudasass.Diff(baseDisasm, targetDisasm)
+	diff, err := sass.Diff(baseDisasm, targetDisasm)
 	if err != nil {
 		return fmt.Errorf("diff: %w", err)
 	}
@@ -178,7 +177,7 @@ func isTerminal(f *os.File) bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
-func loadDisassembly(path string, limits cudacapture.Limits) (*cudasass.Disassembly, error) {
+func loadDisassembly(path string, limits cudaprof.Limits) (*sass.Disassembly, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -194,7 +193,7 @@ func loadDisassembly(path string, limits cudacapture.Limits) (*cudasass.Disassem
 		if err != nil {
 			return nil, err
 		}
-		return cudasass.ParseString(string(data))
+		return sass.ParseString(string(data))
 	}
 
 	// 2. Capture file or directory
@@ -202,15 +201,15 @@ func loadDisassembly(path string, limits cudacapture.Limits) (*cudasass.Disassem
 	if capErr == nil && cap != nil {
 		if cap.Code.SASS != "" {
 			if data, ok := cap.Files[cap.Code.SASS]; ok && len(data) > 0 {
-				return cudasass.ParseString(string(data))
+				return sass.ParseString(string(data))
 			}
 		}
 		if data, ok := cap.Files["kernels.sass"]; ok && len(data) > 0 {
-			return cudasass.ParseString(string(data))
+			return sass.ParseString(string(data))
 		}
 		for name, data := range cap.Files {
 			if strings.HasSuffix(name, ".sass") && len(data) > 0 {
-				return cudasass.ParseString(string(data))
+				return sass.ParseString(string(data))
 			}
 		}
 		cubinName := cap.Code.CUBIN
@@ -218,7 +217,7 @@ func loadDisassembly(path string, limits cudacapture.Limits) (*cudasass.Disassem
 			cubinName = "kernels.cubin"
 		}
 		if cubin, ok := cap.Files[cubinName]; ok && len(cubin) > 0 {
-			disasm, err := cudasass.DisassembleCUBIN(cubin)
+			disasm, err := sass.DisassembleCUBIN(cubin)
 			if err == nil && disasm != nil {
 				return disasm, nil
 			}
@@ -230,7 +229,7 @@ func loadDisassembly(path string, limits cudacapture.Limits) (*cudasass.Disassem
 	if !fi.IsDir() {
 		data, err := os.ReadFile(absPath)
 		if err == nil {
-			disasm, parseErr := cudasass.ParseString(string(data))
+			disasm, parseErr := sass.ParseString(string(data))
 			if parseErr == nil && len(disasm.Functions) > 0 {
 				return disasm, nil
 			}
@@ -254,10 +253,10 @@ func matchesKernel(filter, name string) bool {
 	if strings.Contains(name, filter) {
 		return true
 	}
-	return strings.Contains(cudalowering.MatchKey(name), cudalowering.MatchKey(filter))
+	return strings.Contains(sass.MatchKey(name), sass.MatchKey(filter))
 }
 
-func printDiff(w io.Writer, diff *cudasass.DisassemblyDiff, kernelFilter string, useColor bool) error {
+func printDiff(w io.Writer, diff *sass.DisassemblyDiff, kernelFilter string, useColor bool) error {
 	red := func(s string) string {
 		if useColor {
 			return "\033[31m" + s + "\033[0m"
@@ -302,9 +301,9 @@ func printDiff(w io.Writer, diff *cudasass.DisassemblyDiff, kernelFilter string,
 			for _, c := range fd.Changes {
 				lineStr := c.String()
 				switch c.Op {
-				case cudasass.DiffAdd:
+				case sass.DiffAdd:
 					fmt.Fprintf(w, "  %s\n", green(lineStr))
-				case cudasass.DiffDelete:
+				case sass.DiffDelete:
 					fmt.Fprintf(w, "  %s\n", red(lineStr))
 				default:
 					fmt.Fprintf(w, "  %s\n", lineStr)
@@ -378,7 +377,7 @@ func printDiff(w io.Writer, diff *cudasass.DisassemblyDiff, kernelFilter string,
 	return nil
 }
 
-func runDiffExplain(w io.Writer, basePath, targetPath, kernelFilter string, limits cudacapture.Limits) error {
+func runDiffExplain(w io.Writer, basePath, targetPath, kernelFilter string, limits cudaprof.Limits) error {
 	baseCap, err := readCapturePathLimits(basePath, limits)
 	if err != nil {
 		return fmt.Errorf("read base capture %s: %w", basePath, err)
@@ -476,7 +475,7 @@ func runDiffExplain(w io.Writer, basePath, targetPath, kernelFilter string, limi
 	baseDisasm, err1 := loadDisassembly(basePath, limits)
 	targetDisasm, err2 := loadDisassembly(targetPath, limits)
 	if err1 == nil && err2 == nil && baseDisasm != nil && targetDisasm != nil {
-		diff, err := cudasass.Diff(baseDisasm, targetDisasm)
+		diff, err := sass.Diff(baseDisasm, targetDisasm)
 		if err == nil && diff != nil {
 			sb.WriteString("## SASS Assembly Differences\n\n")
 			sb.WriteString(fmt.Sprintf("- **Instruction Count**: %d -> %d (%+d)\n",
@@ -924,13 +923,13 @@ func collectStallCounts(p *profile.Profile, kernelFilter string) map[string]int6
 	return counts
 }
 
-func hasJournal(cap *cudacapture.Capture) bool {
+func hasJournal(cap *cudaprof.Capture) bool {
 	return cap != nil && len(cap.JournalNames()) > 0
 }
 
 // exactDiffFunction deliberately does not infer variant identity from names.
-func exactDiffFunction(d *cudasass.Disassembly, name string) (*cudasass.Function, error) {
-	var found *cudasass.Function
+func exactDiffFunction(d *sass.Disassembly, name string) (*sass.Function, error) {
+	var found *sass.Function
 	for _, f := range d.Functions {
 		if f.Name != name {
 			continue

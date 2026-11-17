@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // readTextCapture reads a testdata/kerneltime capture: a "window START
 // STOP" line and "kernel NAME START END" lines, with # comments.
-func readTextCapture(t *testing.T, path string) *cudacapture.Capture {
+func readTextCapture(t *testing.T, path string) *cudaprof.Capture {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
@@ -63,7 +63,7 @@ func TestKernelTimeGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := cudacapture.Write(f, readTextCapture(t, filepath.Join("testdata", "kerneltime", side+".capture"))); err != nil {
+		if err := cudaprof.Write(f, readTextCapture(t, filepath.Join("testdata", "kerneltime", side+".capture"))); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.Close(); err != nil {

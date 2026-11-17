@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // sampledCapture is a run of k0 and k1 in which the launch of k2 at
@@ -26,7 +26,7 @@ import (
 //	k1   9080-9090       kept
 //
 // metrics is the status's "metrics" object, or nil for none.
-func sampledCapture(metrics map[string]any) *cudacapture.Capture {
+func sampledCapture(metrics map[string]any) *cudaprof.Capture {
 	j := newCaseJournal()
 	launch := func(name string, corr int, start, dur int64) {
 		j.b.append(wire.KindActivity, map[string]any{

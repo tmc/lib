@@ -16,16 +16,12 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprof/counters"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/nvtx"
+	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 type counterGEMVOptions struct {
@@ -71,7 +67,7 @@ func runCounterGEMV(args []string, out io.Writer) (err error) {
 		if !selection.Source.Shape.Pass || !counterReceiptSHA(selection.Source.Arms[arm].SHA256) {
 			return errors.New("counter-gemv: shape qualification or capture identity unavailable")
 		}
-		exact, err := counters.Select(selection.Source.Shape, selection.Selection.Identity)
+		exact, err := cudaprof.Select(selection.Source.Shape, selection.Selection.Identity)
 		if err != nil {
 			return err
 		}
@@ -121,7 +117,7 @@ func runCounterGEMV(args []string, out io.Writer) (err error) {
 		return err
 	}
 	id := selection.Selection.Identity
-	opts := counters.CollectOptions{Selection: *selection.Selection, Arm: o.arm, CaptureSHA256: selection.Source.Arms[arm].SHA256, ExpectedOutputSHA256: workload.expectedSHA, ToolVersion: "executable-sha256:" + binarySHA, Metrics: names, MaxPasses: o.passes, LockDeclared: true}
+	opts := cudaprof.CollectOptions{Selection: *selection.Selection, Arm: o.arm, CaptureSHA256: selection.Source.Arms[arm].SHA256, ExpectedOutputSHA256: workload.expectedSHA, ToolVersion: "executable-sha256:" + binarySHA, Metrics: names, MaxPasses: o.passes, LockDeclared: true}
 	var controls []counterGEMVControl
 	control := func() error {
 		start := time.Now()
@@ -136,7 +132,7 @@ func runCounterGEMV(args []string, out io.Writer) (err error) {
 		return err
 	}
 	start := time.Now()
-	result, collectErr := counters.Collect(dev, opts, counters.Replay{Prepare: func(uint) error { return workload.prepare() }, Run: func(uint) (counters.Witness, error) { return workload.run(id) }, Synchronize: driver.CtxSynchronize})
+	result, collectErr := cudaprof.Collect(dev, opts, cudaprof.CountersReplay{Prepare: func(uint) error { return workload.prepare() }, Run: func(uint) (cudaprof.Witness, error) { return workload.run(id) }, Synchronize: driver.CtxSynchronize})
 	collectionWall := time.Since(start).Nanoseconds()
 	afterErr := control()
 	report := struct {
@@ -147,7 +143,7 @@ func runCounterGEMV(args []string, out io.Writer) (err error) {
 		SourceSHA256              string                 `json:"compiled_source_sha256"`
 		InputSHA256               string                 `json:"restored_input_sha256"`
 		ExpectedOutputSHA256      string                 `json:"expected_output_sha256"`
-		Collection                *counters.Collection   `json:"collection"`
+		Collection                *cudaprof.Collection   `json:"collection"`
 		Controls                  []counterGEMVControl   `json:"ordinary_controls"`
 		CollectionWall            int64                  `json:"end_to_end_collection_wall_ns"`
 		Limits                    string                 `json:"limits"`
@@ -201,11 +197,11 @@ func parseCounterGEMV(operation string, args []string, out io.Writer) (*counterG
 	return o, nil
 }
 
-func counterGEMVIdentity(o counterGEMVOptions, token int) shape.Identity {
+func counterGEMVIdentity(o counterGEMVOptions, token int) cudaprof.ShapeIdentity {
 	layer := 0
 	shared := uint32(0)
 	no := false
-	return shape.Identity{Phase: "decode", Token: token, Layer: &layer, Operation: fmt.Sprintf("controlled_gemv_%dx%d", o.rows, o.cols), DType: "f32", CacheLength: 0, Grid: [3]int{(o.rows + 127) / 128, 1, 1}, Block: [3]int{128, 1, 1}, SharedMemory: &shared, Lookahead: &no, Materialization: &no}
+	return cudaprof.ShapeIdentity{Phase: "decode", Token: token, Layer: &layer, Operation: fmt.Sprintf("controlled_gemv_%dx%d", o.rows, o.cols), DType: "f32", CacheLength: 0, Grid: [3]int{(o.rows + 127) / 128, 1, 1}, Block: [3]int{128, 1, 1}, SharedMemory: &shared, Lookahead: &no, Materialization: &no}
 }
 
 const counterGEMVSource = `extern "C" __global__ void cudaprof_gemv(const float* a,const float* x,float* y,int rows,int cols) {
@@ -229,7 +225,7 @@ type counterGEMVWorkload struct {
 	dev                              *cuda.Device
 	o                                counterGEMVOptions
 	fn                               driver.Function
-	a, x, y                          cudamem.Slice[float32]
+	a, x, y                          cuda.Slice[float32]
 	matrix, vector, expected         []float32
 	sourceSHA, inputSHA, expectedSHA string
 	closeModule                      func() error
@@ -278,7 +274,7 @@ func newCounterGEMV(dev *cuda.Device, o counterGEMVOptions) (w *counterGEMVWorkl
 	w.matrix, w.vector, w.expected = counterGEMVInputs(o.rows, o.cols)
 	w.inputSHA = counterGEMVFloatHash(w.matrix, w.vector)
 	w.expectedSHA = counterGEMVFloatHash(w.expected)
-	cm, err := nvrtcx.Compile(source, nvrtcx.WithDeviceArch(dev), nvrtcx.WithNoCache())
+	cm, err := nvrtc.Compile(source, nvrtc.WithDeviceArch(dev), nvrtc.WithNoCache())
 	if err != nil {
 		return w, err
 	}
@@ -290,27 +286,27 @@ func newCounterGEMV(dev *cuda.Device, o counterGEMVOptions) (w *counterGEMVWorkl
 	if err = dev.WithContext(func() error { var e error; w.fn, e = module.Function("cudaprof_gemv"); return e }); err != nil {
 		return w, err
 	}
-	w.a, err = cudamem.Alloc[float32](dev, len(w.matrix))
+	w.a, err = cuda.Alloc[float32](dev, len(w.matrix))
 	if err != nil {
 		return w, err
 	}
-	w.x, err = cudamem.Alloc[float32](dev, len(w.vector))
+	w.x, err = cuda.Alloc[float32](dev, len(w.vector))
 	if err != nil {
 		return w, err
 	}
-	w.y, err = cudamem.Alloc[float32](dev, len(w.expected))
+	w.y, err = cuda.Alloc[float32](dev, len(w.expected))
 	return w, err
 }
 func (w *counterGEMVWorkload) close() error {
 	var errs []error
 	if w.a.Ptr() != 0 {
-		errs = append(errs, w.a.Free())
+		errs = append(errs, w.a.Close())
 	}
 	if w.x.Ptr() != 0 {
-		errs = append(errs, w.x.Free())
+		errs = append(errs, w.x.Close())
 	}
 	if w.y.Ptr() != 0 {
-		errs = append(errs, w.y.Free())
+		errs = append(errs, w.y.Close())
 	}
 	if w.closeModule != nil {
 		errs = append(errs, w.closeModule())
@@ -324,12 +320,12 @@ func (w *counterGEMVWorkload) prepare() error {
 	}
 	return errors.Join(w.a.CopyFromHost(w.matrix), w.x.CopyFromHost(w.vector), w.y.CopyFromHost(poison))
 }
-func (w *counterGEMVWorkload) run(id shape.Identity) (witness counters.Witness, err error) {
+func (w *counterGEMVWorkload) run(id cudaprof.ShapeIdentity) (witness cudaprof.Witness, err error) {
 	dtype := id.DType
 	cache := id.CacheLength
 	token := id.Token
-	metadata := marker.Metadata{Phase: id.Phase, Token: &token, Layer: id.Layer, Operation: id.Operation, DType: &dtype, CacheLength: &cache, Lookahead: id.Lookahead, Materialization: id.Materialization}
-	text, err := marker.Encode(metadata)
+	metadata := cudaprof.Metadata{Phase: id.Phase, Token: &token, Layer: id.Layer, Operation: id.Operation, DType: &dtype, CacheLength: &cache, Lookahead: id.Lookahead, Materialization: id.Materialization}
+	text, err := cudaprof.Encode(metadata)
 	if err != nil {
 		return witness, err
 	}
@@ -337,7 +333,7 @@ func (w *counterGEMVWorkload) run(id shape.Identity) (witness counters.Witness, 
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		nvtx.RangePush(text)
-		launchErr := cudalaunch.Kernel(w.fn).Grid(uint32(id.Grid[0]), uint32(id.Grid[1]), uint32(id.Grid[2])).Block(uint32(id.Block[0]), uint32(id.Block[1]), uint32(id.Block[2])).Launch(w.a, w.x, w.y, int32(w.o.rows), int32(w.o.cols))
+		launchErr := cuda.RawKernel(w.fn).Grid(uint32(id.Grid[0]), uint32(id.Grid[1]), uint32(id.Grid[2])).Block(uint32(id.Block[0]), uint32(id.Block[1]), uint32(id.Block[2])).Launch(w.a, w.x, w.y, int32(w.o.rows), int32(w.o.cols))
 		nvtx.RangePop()
 		if launchErr != nil {
 			return launchErr
@@ -351,7 +347,7 @@ func (w *counterGEMVWorkload) run(id shape.Identity) (witness counters.Witness, 
 	if err = w.y.CopyToHost(values); err != nil {
 		return witness, err
 	}
-	witness = counters.Witness{Identity: id, OutputSHA256: counterGEMVFloatHash(values)}
+	witness = cudaprof.Witness{Identity: id, OutputSHA256: counterGEMVFloatHash(values)}
 	if witness.OutputSHA256 != w.expectedSHA {
 		return witness, errors.New("counter-gemv: completed GPU output differs from exact CPU result")
 	}
@@ -367,7 +363,7 @@ func revalidateCounterGEMVSelection(report counterSelectionReport) error {
 		if arm.Path == "" {
 			return errors.New("counter-gemv: original source capture path is required")
 		}
-		cap, hash, err := readAlignmentCapture(arm.Path, cudacapture.Limits{})
+		cap, hash, err := readAlignmentCapture(arm.Path, cudaprof.Limits{})
 		if err != nil {
 			return fmt.Errorf("counter-gemv source %d: %w", i, err)
 		}
@@ -379,8 +375,8 @@ func revalidateCounterGEMVSelection(report counterSelectionReport) error {
 			return err
 		}
 	}
-	fresh := shape.CompareScoped(records[0], records[1], report.Source.Domain, report.Source.Shape.RequestPairs)
-	selection, err := counters.Select(fresh, report.Selection.Identity)
+	fresh := cudaprof.CompareScoped(records[0], records[1], report.Source.Domain, report.Source.Shape.RequestPairs)
+	selection, err := cudaprof.Select(fresh, report.Selection.Identity)
 	if err != nil {
 		return err
 	}

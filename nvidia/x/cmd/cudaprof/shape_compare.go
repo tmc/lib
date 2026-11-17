@@ -9,11 +9,10 @@ import (
 	"os"
 	"regexp"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // runShapeCompareCommand preserves completeness and stationarity independently
@@ -61,7 +60,7 @@ func runShapeCompare(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("shape-compare: iteration marker: %w", err)
 	}
-	var pairs []shape.RequestPair
+	var pairs []cudaprof.RequestPair
 	if *requestPairs != "" {
 		pairs, err = readShapeRequestPairs(*requestPairs)
 		if err != nil {
@@ -72,13 +71,13 @@ func runShapeCompare(args []string, stdout io.Writer) error {
 		return fmt.Errorf("shape-compare: component scope requires -request-pairs")
 	}
 	type arm struct {
-		Isolation       isolation.Result `json:"gpu_isolation"`
-		Path            string           `json:"path"`
-		SHA256          string           `json:"sha256"`
-		Completeness    string           `json:"completeness"`
-		Stationarity    iteration.Gate   `json:"stationarity"`
-		Markers         int              `json:"inferred_iteration_markers"`
-		UnpairedMarkers int              `json:"unpaired_nvtx_markers"`
+		Isolation       cudaprof.Result `json:"gpu_isolation"`
+		Path            string          `json:"path"`
+		SHA256          string          `json:"sha256"`
+		Completeness    string          `json:"completeness"`
+		Stationarity    iteration.Gate  `json:"stationarity"`
+		Markers         int             `json:"inferred_iteration_markers"`
+		UnpairedMarkers int             `json:"unpaired_nvtx_markers"`
 	}
 	var arms [2]arm
 	var records [2]timeline.Records
@@ -104,7 +103,7 @@ func runShapeCompare(args []string, stdout io.Writer) error {
 	if *scope != "model" {
 		geometry := [2]any{}
 		for i := range records {
-			session, err := traceanalysis.New(records[i], traceanalysis.Options{CollectorComplete: true, Domain: *domain})
+			session, err := cudaprof.NewTraceAnalysisSession(records[i], cudaprof.TraceAnalysisOptions{CollectorComplete: true, Domain: *domain})
 			if err != nil {
 				return err
 			}
@@ -112,17 +111,17 @@ func runShapeCompare(args []string, stdout io.Writer) error {
 			if err != nil {
 				return err
 			}
-			shapes := raw.(traceanalysis.KernelShapes)
+			shapes := raw.(cudaprof.KernelShapes)
 			geometry[i] = struct {
-				Distributions          []traceanalysis.LaunchDistribution `json:"raw_launch_distributions"`
-				ApplicationEquivalence string                             `json:"application_equivalence"`
-				Grouping               string                             `json:"grouping"`
+				Distributions          []cudaprof.LaunchDistribution `json:"raw_launch_distributions"`
+				ApplicationEquivalence string                        `json:"application_equivalence"`
+				Grouping               string                        `json:"grouping"`
 			}{shapes.Distributions, "unavailable from geometry alone", "journal/device/raw-symbol/grid/block; shared-memory grouping unavailable in this query"}
 		}
-		var component *shape.ComponentReport
+		var component *cudaprof.ComponentReport
 		var regex any
 		if *scope == "component" {
-			c := shape.CompareComponents(records[0], records[1], *domain, pairs)
+			c := cudaprof.CompareComponents(records[0], records[1], *domain, pairs)
 			component = &c
 			regex = componentRegexDiagnostic(c, records, re)
 		}
@@ -131,34 +130,34 @@ func runShapeCompare(args []string, stdout io.Writer) error {
 			schema = "cudaprof.kernel-geometry-comparison.v1"
 		}
 		report := struct {
-			Version   int                    `json:"version"`
-			Schema    string                 `json:"schema"`
-			Scope     string                 `json:"scope"`
-			Domain    string                 `json:"domain"`
-			Arms      [2]arm                 `json:"arms"`
-			Component *shape.ComponentReport `json:"component_qualification,omitempty"`
-			Geometry  [2]any                 `json:"observed_geometry"`
-			Regex     any                    `json:"inferred_boundary_diagnostic,omitempty"`
-			Limits    string                 `json:"limits"`
+			Version   int                       `json:"version"`
+			Schema    string                    `json:"schema"`
+			Scope     string                    `json:"scope"`
+			Domain    string                    `json:"domain"`
+			Arms      [2]arm                    `json:"arms"`
+			Component *cudaprof.ComponentReport `json:"component_qualification,omitempty"`
+			Geometry  [2]any                    `json:"observed_geometry"`
+			Regex     any                       `json:"inferred_boundary_diagnostic,omitempty"`
+			Limits    string                    `json:"limits"`
 		}{2, schema, *scope, *domain, arms, component, geometry, regex, "geometry is diagnostic; component contracts and observed root coverage are separate from correctness, stationarity, completion and isolation; no causal timing or occurrence pairing"}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(report)
 	}
 	report := struct {
-		Version         int          `json:"version"`
-		Domain          string       `json:"domain"`
-		IterationMarker string       `json:"inferred_iteration_marker"`
-		Arms            [2]arm       `json:"arms"`
-		Shape           shape.Report `json:"shape_qualification"`
-		Limits          string       `json:"limits"`
-	}{1, *domain, *pattern, arms, shape.CompareScoped(records[0], records[1], *domain, pairs), "explicit NVTX fields qualify shapes; kernel iteration boundaries are inferred and stationarity remains separate; launch duration distributions are not independent run samples; no causal speedup claimed"}
+		Version         int                  `json:"version"`
+		Domain          string               `json:"domain"`
+		IterationMarker string               `json:"inferred_iteration_marker"`
+		Arms            [2]arm               `json:"arms"`
+		Shape           cudaprof.ShapeReport `json:"shape_qualification"`
+		Limits          string               `json:"limits"`
+	}{1, *domain, *pattern, arms, cudaprof.CompareScoped(records[0], records[1], *domain, pairs), "explicit NVTX fields qualify shapes; kernel iteration boundaries are inferred and stationarity remains separate; launch duration distributions are not independent run samples; no causal speedup claimed"}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(report)
 }
 
-func readShapeRequestPairs(path string) ([]shape.RequestPair, error) {
+func readShapeRequestPairs(path string) ([]cudaprof.RequestPair, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("shape-compare request pairs: %w", err)
@@ -170,7 +169,7 @@ func readShapeRequestPairs(path string) ([]shape.RequestPair, error) {
 	if len(data) > 1<<20 {
 		return nil, errors.New("shape-compare request pairs exceed 1 MiB")
 	}
-	var pairs []shape.RequestPair
+	var pairs []cudaprof.RequestPair
 	if err := decodeCounterJSON(data, &pairs); err != nil {
 		return nil, fmt.Errorf("shape-compare request pairs: %w", err)
 	}

@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudacmp"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // Validity is the canonical validity-as-a-feature block included in every
@@ -28,7 +28,7 @@ type ValidityContention = advise.ValidityContention
 type ValidityClockThrottle = advise.ValidityClockThrottle
 
 // BuildValidity derives a canonical Validity block from one or more captures.
-func BuildValidity(caps ...*cudacapture.Capture) Validity {
+func BuildValidity(caps ...*cudaprof.Capture) Validity {
 	return advise.BuildValidity(caps...)
 }
 
@@ -102,9 +102,9 @@ func mergeValidities(a, b Validity) Validity {
 	return out.Normalized()
 }
 
-func buildIKETValidity(it *iket.Trace, dag *iket.DAG, violations []iket.DAGViolation, caps ...*cudacapture.Capture) Validity {
+func buildIKETValidity(it *iket.Trace, dag *iket.DAG, violations []iket.DAGViolation, caps ...*cudaprof.Capture) Validity {
 	var v Validity
-	var nonNil []*cudacapture.Capture
+	var nonNil []*cudaprof.Capture
 	for _, c := range caps {
 		if c != nil {
 			nonNil = append(nonNil, c)
@@ -151,7 +151,7 @@ func buildIKETValidity(it *iket.Trace, dag *iket.DAG, violations []iket.DAGViola
 	return v.Normalized()
 }
 
-func buildIKETDiffValidity(base, cand *iket.Trace, dag *iket.DAG, comp *cudacmp.IKETComparison, baseCap, candCap *cudacapture.Capture) Validity {
+func buildIKETDiffValidity(base, cand *iket.Trace, dag *iket.DAG, comp *diag.IKETComparison, baseCap, candCap *cudaprof.Capture) Validity {
 	var viols []iket.DAGViolation
 	if comp != nil && (comp.BaselineViolations > 0 || comp.CandidateViolations > 0) {
 		viols = make([]iket.DAGViolation, comp.BaselineViolations+comp.CandidateViolations)

@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func buildNestedIKETTrace() *iket.Trace {
@@ -339,7 +339,7 @@ func TestIKETPProfProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	capWithIKET := &cudacapture.Capture{
+	capWithIKET := &cudaprof.Capture{
 		Profile: &profile.Profile{},
 		Files: map[string][]byte{
 			"iket.trace.json": rawTraceBytes,

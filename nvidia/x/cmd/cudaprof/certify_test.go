@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaadmit"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/servecert"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/nn/serve/cert"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestCertifyCommand(t *testing.T) {
@@ -17,8 +17,8 @@ func TestCertifyCommand(t *testing.T) {
 	capDir := filepath.Join(dir, "cap")
 	cap := effectsCapture(t, "fill")
 	// The same module loaded twice is certified once.
-	cap.Modules = append(cap.Modules, cudacapture.Module{ID: "m8", DriverID: 8, Code: cap.Modules[0].Code})
-	if err := cudacapture.WriteDir(capDir, cap); err != nil {
+	cap.Modules = append(cap.Modules, cudaprof.Module{ID: "m8", DriverID: 8, Code: cap.Modules[0].Code})
+	if err := cudaprof.WriteDir(capDir, cap); err != nil {
 		t.Fatal(err)
 	}
 	write := func(name, text string) string {
@@ -47,14 +47,14 @@ func TestCertifyCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	m, err := servecert.Load(f, id)
+	m, err := cert.Load(f, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := m.Receipts["kv"]; r.Label != servecert.Tested || r.Evidence == "" {
+	if r := m.Receipts["kv"]; r.Label != cert.Tested || r.Evidence == "" {
 		t.Errorf("receipt = %+v", r)
 	}
-	if err := m.Clause().Check(cudaadmit.Subject{Point: cudaadmit.Load, Native: cap.Files[cap.Modules[0].Code.CUBIN]}); err != nil {
+	if err := m.Clause().Check(kernel.Subject{Point: kernel.Load, Native: cap.Files[cap.Modules[0].Code.CUBIN]}); err != nil {
 		t.Errorf("the captured module is refused by its own certificate: %v", err)
 	}
 

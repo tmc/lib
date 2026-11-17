@@ -9,8 +9,8 @@ import (
 	"os"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
+	stepplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 const planCheckUsage = "usage: cudaprof plan-check -plan ops.json [-skip N] [-steps N] [-json] <capture.pprof|capture-dir>"

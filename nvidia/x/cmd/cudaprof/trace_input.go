@@ -13,8 +13,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // traceSession owns the bytes parsed and the single native journal decode.
@@ -23,7 +23,7 @@ type traceSession struct {
 	Path           string
 	SHA256         string
 	Kind           string
-	Capture        *cudacapture.Capture
+	Capture        *cudaprof.Capture
 	Members        map[string][]byte
 	Records        timeline.Records
 	CollectorError error
@@ -64,7 +64,7 @@ func loadTraceSessionLimits(path, domain string, limits traceInputLimits) (*trac
 	}
 	hash := sha256.Sum256(data)
 	s := &traceSession{Path: path, SHA256: hex.EncodeToString(hash[:]), Data: data}
-	cap, err := cudacapture.ReadLimits(bytes.NewReader(data), cudacapture.Limits{InputBytes: limits.InputBytes, FileBytes: limits.JournalBytes, TotalBytes: limits.JournalBytes})
+	cap, err := cudaprof.ReadLimits(bytes.NewReader(data), cudaprof.Limits{InputBytes: limits.InputBytes, FileBytes: limits.JournalBytes, TotalBytes: limits.JournalBytes})
 	if err != nil {
 		if len(data) >= 512 && string(data[257:262]) == "ustar" {
 			members, archiveErr := inspectTraceArchiveLimits(data, limits)

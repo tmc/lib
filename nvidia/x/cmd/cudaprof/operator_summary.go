@@ -11,8 +11,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 const operatorSummaryUsage = "usage: cudaprof operator-summary -run-id ID [-clock DOMAIN -clock-epoch ID] [-max-bytes N -max-records N -output-bytes N] context.json activities.jsonl"
@@ -66,8 +66,8 @@ func runOperatorSummary(ctx context.Context, args []string, out io.Writer) error
 	}
 	defer metadata.Close()
 	if *profile == "operator-cpu-context-v1" {
-		source := nvtelemetry.WorkloadSource{Provider: "application", Version: *profile, RunID: *run, ClockDomain: *clock, ClockEpochID: *epoch}
-		result, err := cudadiag.AnalyzeOperatorCPUJSON(ctx, metadata, source, nvtelemetry.WorkloadLimits{MaxBytes: *maxBytes, MaxMetrics: *maxRecords})
+		source := telemetry.WorkloadSource{Provider: "application", Version: *profile, RunID: *run, ClockDomain: *clock, ClockEpochID: *epoch}
+		result, err := diag.AnalyzeOperatorCPUJSON(ctx, metadata, source, telemetry.WorkloadLimits{MaxBytes: *maxBytes, MaxMetrics: *maxRecords})
 		if err != nil {
 			return err
 		}
@@ -78,7 +78,7 @@ func runOperatorSummary(ctx context.Context, args []string, out io.Writer) error
 		return err
 	}
 	defer activity.Close()
-	source := nvtelemetry.WorkloadSource{Provider: "application", Version: "operator-context-v1", RunID: *run, ClockDomain: *clock, ClockEpochID: *epoch}
+	source := telemetry.WorkloadSource{Provider: "application", Version: "operator-context-v1", RunID: *run, ClockDomain: *clock, ClockEpochID: *epoch}
 	raw, err := io.ReadAll(io.LimitReader(activity, *maxBytes+1))
 	if err != nil {
 		return err
@@ -86,7 +86,7 @@ func runOperatorSummary(ctx context.Context, args []string, out io.Writer) error
 	if int64(len(raw)) > *maxBytes {
 		return errors.New("operator activity input byte limit exceeded")
 	}
-	result, err := cudadiag.AnalyzeOperatorJSONL(ctx, bytes.NewReader(raw), metadata, source, nvtelemetry.WorkloadLimits{MaxBytes: *maxBytes, MaxMetrics: *maxRecords})
+	result, err := diag.AnalyzeOperatorJSONL(ctx, bytes.NewReader(raw), metadata, source, telemetry.WorkloadLimits{MaxBytes: *maxBytes, MaxMetrics: *maxRecords})
 	if err != nil {
 		return err
 	}

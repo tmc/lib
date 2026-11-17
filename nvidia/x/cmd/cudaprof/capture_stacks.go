@@ -14,8 +14,7 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 //go:embed cudaprofstacks.py
@@ -430,17 +429,17 @@ func validStackSidecarFrames(frames []string) bool {
 // Trackers are partitioned by process because RuntimeLaunch has no process
 // field. An observed API record is required for runtime_api attribution;
 // sidecar-only Do-site stacks remain visible without claiming a runtime join.
-func labelExternalStacks(p *profile.Profile, activities []cudacapture.ActivityRecord, apis []cudacapture.APIRecord, sampleRecords []int, data []byte, targetPID uint64) (*profile.Profile, error) {
+func labelExternalStacks(p *profile.Profile, activities []cudaprof.ActivityRecord, apis []cudaprof.APIRecord, sampleRecords []int, data []byte, targetPID uint64) (*profile.Profile, error) {
 	var table cudaprof.ExternalStackTable
 	if len(data) != 0 {
 		if err := json.Unmarshal(data, &table); err != nil {
 			return nil, fmt.Errorf("decode normalized external stack sidecar: %w", err)
 		}
 	}
-	trackers := make(map[uint64]*cudacapture.CorrelationTracker)
-	tracker := func(process uint64) *cudacapture.CorrelationTracker {
+	trackers := make(map[uint64]*cudaprof.CorrelationTracker)
+	tracker := func(process uint64) *cudaprof.CorrelationTracker {
 		if trackers[process] == nil {
-			trackers[process] = cudacapture.NewCorrelationTracker()
+			trackers[process] = cudaprof.NewCorrelationTracker()
 		}
 		return trackers[process]
 	}
@@ -458,7 +457,7 @@ func labelExternalStacks(p *profile.Profile, activities []cudacapture.ActivityRe
 			return nil, err
 		}
 	}
-	processOf := func(a cudacapture.ActivityRecord) uint64 {
+	processOf := func(a cudaprof.ActivityRecord) uint64 {
 		if a.Process != 0 {
 			return a.Process
 		}
@@ -484,7 +483,7 @@ func labelExternalStacks(p *profile.Profile, activities []cudacapture.ActivityRe
 		}
 		// These fields come from the host API journal, never from a kernel's
 		// device interval. Unknown API process remains the unknown bucket.
-		if err := tracker(uint64(api.ProcessID)).RecordRuntime(cudacapture.RuntimeLaunch{
+		if err := tracker(uint64(api.ProcessID)).RecordRuntime(cudaprof.RuntimeLaunch{
 			CorrelationID: uint64(api.Correlation), HostThreadID: uint64(api.ThreadID),
 		}); err != nil {
 			return nil, err
@@ -507,8 +506,8 @@ func labelExternalStacks(p *profile.Profile, activities []cudacapture.ActivityRe
 		kinds[uint32(kind)] = true
 	}
 	// These are indexes of existing tracker results, not another join.
-	matched := make(map[[3]uint64]cudacapture.CorrelationJoin)
-	ambiguous := make(map[[3]uint64]cudacapture.AmbiguousCorrelation)
+	matched := make(map[[3]uint64]cudaprof.CorrelationJoin)
+	ambiguous := make(map[[3]uint64]cudaprof.AmbiguousCorrelation)
 	for process, ct := range trackers {
 		for kind := range kinds {
 			joins, conflicts, _, _ := ct.JoinKind(kind)
@@ -562,7 +561,7 @@ func labelExternalStacks(p *profile.Profile, activities []cudacapture.ActivityRe
 			continue
 		}
 		linkedID, frames, err := ct.ExternalCallstack(process, corr, uint32(kind))
-		if errors.Is(err, cudacapture.ErrAmbiguousCorrelation) {
+		if errors.Is(err, cudaprof.ErrAmbiguousCorrelation) {
 			setStackLabel(out.Sample[i], "cupti.external.stack_status", "ambiguous")
 			continue
 		}

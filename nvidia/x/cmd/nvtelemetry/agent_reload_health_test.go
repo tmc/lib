@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // A reload waiting for the old collector to drain holds mu and targetMu.
@@ -22,7 +22,7 @@ func TestReloadDrainDoesNotBlockRequests(t *testing.T) {
 	}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	collectorDone := make(chan struct{})
-	collector := nvtelemetry.NewCollector("reload-test", nvtelemetry.NewFakeSampler(), nvtelemetry.RealClock{}, nvtelemetry.CollectorConfig{}, nil)
+	collector := telemetry.NewCollector("reload-test", telemetry.NewFakeSampler(), telemetry.RealClock{}, telemetry.CollectorConfig{}, nil)
 	old := &runningTarget{ctx: context.Background(), cancel: func() {}, collector: collector, collectorDone: collectorDone}
 	a.target = old
 	t.Cleanup(func() { _ = a.Shutdown(context.Background()) })

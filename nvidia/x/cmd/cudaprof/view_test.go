@@ -12,10 +12,10 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func createTest5TierCapture(t *testing.T) (*cudacapture.Capture, string) {
+func createTest5TierCapture(t *testing.T) (*cudaprof.Capture, string) {
 	t.Helper()
 
 	metaJSON := `{"device":"NVIDIA GB10","architecture":"sm_121a","verified_results":100}`
@@ -82,10 +82,10 @@ Function : ds4_swiglu
 		Function:   []*profile.Function{fn},
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile:  p,
 		Metadata: []byte(metaJSON),
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			CUBIN:  "kernels.cubin",
 			TileIR: "kernels.tileir",
@@ -100,7 +100,7 @@ Function : ds4_swiglu
 	capPath := filepath.Join(tmpDir, "test-capture.pprof")
 
 	var buf bytes.Buffer
-	if err := cudacapture.Write(&buf, cap); err != nil {
+	if err := cudaprof.Write(&buf, cap); err != nil {
 		t.Fatalf("cudacapture.Write: %v", err)
 	}
 	if err := os.WriteFile(capPath, buf.Bytes(), 0644); err != nil {
@@ -259,7 +259,7 @@ func TestFetcher_SecondaryProfileAndSourceResolution(t *testing.T) {
 		path:   capPath,
 		dir:    t.TempDir(),
 		cap:    cap,
-		limits: cudacapture.Limits{FileBytes: 10 << 20, TotalBytes: 50 << 20},
+		limits: cudaprof.Limits{FileBytes: 10 << 20, TotalBytes: 50 << 20},
 	}
 
 	// 1. Primary profile fetch
@@ -295,7 +295,7 @@ func TestFetcher_SecondaryProfileAndSourceResolution(t *testing.T) {
 	}
 }
 
-func createTestStallCapture(t *testing.T) (*cudacapture.Capture, string) {
+func createTestStallCapture(t *testing.T) (*cudaprof.Capture, string) {
 	t.Helper()
 
 	metaJSON := `{"device":"NVIDIA H100","architecture":"sm_90a","verified_results":100}`
@@ -352,10 +352,10 @@ func Run() {}`
 		Function: []*profile.Function{fn},
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile:  p,
 		Metadata: []byte(metaJSON),
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			CUBIN:  "kernels.cubin",
 			PTX:    "kernels.ptx",
@@ -367,7 +367,7 @@ func Run() {}`
 	tmpDir := t.TempDir()
 	capPath := filepath.Join(tmpDir, "test-stall-capture.pprof")
 	var buf bytes.Buffer
-	if err := cudacapture.Write(&buf, cap); err != nil {
+	if err := cudaprof.Write(&buf, cap); err != nil {
 		t.Fatalf("cudacapture.Write: %v", err)
 	}
 	if err := os.WriteFile(capPath, buf.Bytes(), 0644); err != nil {
@@ -541,8 +541,8 @@ Args:
 		"kernels.sass":          []byte("Function : gemm\n/*0000*/ RET;\n"),
 	}
 
-	cap := &cudacapture.Capture{
-		Code: cudacapture.CodeFiles{
+	cap := &cudaprof.Capture{
+		Code: cudaprof.CodeFiles{
 			TileIR: "kernels.tileir",
 			PTX:    "kernels.ptx",
 			SASS:   "kernels.sass",
@@ -681,8 +681,8 @@ ret;
 		"kernels.lrm":    []byte(lrmSrc),
 	}
 
-	cap := &cudacapture.Capture{
-		Code: cudacapture.CodeFiles{
+	cap := &cudaprof.Capture{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			TileIR: "kernels.tileir",
 			PTX:    "kernels.ptx",
@@ -944,7 +944,7 @@ func TestRunViewCommandFlags(t *testing.T) {
 }
 
 func TestAbsentTiers(t *testing.T) {
-	cap := &cudacapture.Capture{Files: map[string][]byte{}}
+	cap := &cudaprof.Capture{Files: map[string][]byte{}}
 	data, err := buildPipelineViewData(cap, "journal.pprof", "")
 	if err != nil {
 		t.Fatal(err)

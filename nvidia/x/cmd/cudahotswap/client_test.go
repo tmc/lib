@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 )
 
 func TestClientCommands(t *testing.T) {
@@ -35,7 +35,7 @@ func TestClientCommands(t *testing.T) {
 				if command == "push" && q.Source.Code != "cuda bytes" {
 					t.Error(q)
 				}
-				json.NewEncoder(w).Encode(httpapi.Response{State: &cudahotswap.State{Generation: 3, ConfigRevision: 5}})
+				json.NewEncoder(w).Encode(httpapi.Response{State: &hotswap.State{Generation: 3, ConfigRevision: 5}})
 			}))
 			defer server.Close()
 			var out, stderr bytes.Buffer
@@ -101,7 +101,7 @@ func TestClientStageCommands(t *testing.T) {
 				if command == "push" && q.StageCode != "int stage(void){return 0;}" {
 					t.Errorf("stage code = %q", q.StageCode)
 				}
-				json.NewEncoder(w).Encode(httpapi.Response{State: &cudahotswap.State{Name: "glue", Kind: "stage", Generation: 5}})
+				json.NewEncoder(w).Encode(httpapi.Response{State: &hotswap.State{Name: "glue", Kind: "stage", Generation: 5}})
 			}))
 			defer server.Close()
 			var out, stderr bytes.Buffer

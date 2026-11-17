@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 // watchEvidenceCPUFixture is synthetic schema input, never a native result.
@@ -22,10 +22,10 @@ func watchEvidenceCPUFixture() watchEvidence {
 		if i > 0 {
 			code = nativeWatchSource(i - 1)
 		}
-		row := watchCompilation{Source: cudahotswap.Source{Code: code, Filename: e.WatchPath, Entry: "replay"}, SourceSHA256: watchDigest([]byte(code)), PTXSHA256: watchDigest([]byte("synthetic PTX")), CUBINSHA256: watchDigest([]byte("synthetic CUBIN")), Key: code, PTXBytes: 13, CUBINBytes: 15}
+		row := watchCompilation{Source: hotswap.Source{Code: code, Filename: e.WatchPath, Entry: "replay"}, SourceSHA256: watchDigest([]byte(code)), PTXSHA256: watchDigest([]byte("synthetic PTX")), CUBINSHA256: watchDigest([]byte("synthetic CUBIN")), Key: code, PTXBytes: 13, CUBINBytes: 15}
 		e.Compilations = append(e.Compilations, row)
 	}
-	e.Baseline = cudahotswap.State{Name: "kernel", Kind: "kernel", Generation: 1, Version: 1, ConfigRevision: 1, Label: "replay check", SourceDigest: e.Compilations[0].SourceSHA256, CompilerKey: e.Compilations[0].Key}
+	e.Baseline = hotswap.State{Name: "kernel", Kind: "kernel", Generation: 1, Version: 1, ConfigRevision: 1, Label: "replay check", SourceDigest: e.Compilations[0].SourceSHA256, CompilerKey: e.Compilations[0].Key}
 	for i, c := range []int{0, 1, 3} {
 		e.Loads = append(e.Loads, watchLoad{Compilation: c, Function: uint64(100 + i), Context: 3})
 	}
@@ -43,13 +43,13 @@ func watchEvidenceCPUFixture() watchEvidence {
 			state.Version++
 			selected = state
 		}
-		report := cudahotswap.Report{Outcome: []cudahotswap.Outcome{cudahotswap.OutcomeWrongAnswer, cudahotswap.OutcomeABIMismatch, cudahotswap.OutcomeOK}[i], Generation: state.Generation, ConfigRevision: state.ConfigRevision, Compile: &cudahotswap.CompileReport{SourceSHA256: c.SourceSHA256, SourceBytes: len(c.Source.Code), PTXSHA256: c.PTXSHA256, PTXBytes: c.PTXBytes}}
+		report := hotswap.Report{Outcome: []hotswap.Outcome{hotswap.OutcomeWrongAnswer, hotswap.OutcomeABIMismatch, hotswap.OutcomeOK}[i], Generation: state.Generation, ConfigRevision: state.ConfigRevision, Compile: &hotswap.CompileReport{SourceSHA256: c.SourceSHA256, SourceBytes: len(c.Source.Code), PTXSHA256: c.PTXSHA256, PTXBytes: c.PTXBytes}}
 		if i != 1 {
 			want, got := watchExpectedOutputs(i)
-			metric, _ := cudahotswap.MeasureReplay(got, want)
-			noise, _ := cudahotswap.MeasureReplay(want, want)
+			metric, _ := hotswap.MeasureReplay(got, want)
+			noise, _ := hotswap.MeasureReplay(want, want)
 			sign := float64(0.0625)
-			replay := &cudahotswap.ReplayReport{Passed: i == 2, Native: true, Clock: "cuda_event_interval", Outputs: []cudahotswap.ReplayOutputReport{{Arg: 1, Passed: i == 2, Candidate: metric, Noise: noise, WriteOnly: true}}, CandidateWins: 5, SignP: &sign}
+			replay := &hotswap.ReplayReport{Passed: i == 2, Native: true, Clock: "cuda_event_interval", Outputs: []hotswap.ReplayOutputReport{{Arg: 1, Passed: i == 2, Candidate: metric, Noise: noise, WriteOnly: true}}, CandidateWins: 5, SignP: &sign}
 			for round := 1; round <= 5; round++ {
 				arms := []string{"baseline", "candidate"}
 				if round%2 == 0 {
@@ -60,7 +60,7 @@ func watchEvidenceCPUFixture() watchEvidence {
 					if arm == "candidate" {
 						ns, digest = 10, watchOutputDigest(got)
 					}
-					replay.Trials = append(replay.Trials, cudahotswap.ReplayTrialReport{Arm: arm, Round: round, Complete: true, Digest: digest, DeviceNanos: &ns})
+					replay.Trials = append(replay.Trials, hotswap.ReplayTrialReport{Arm: arm, Round: round, Complete: true, Digest: digest, DeviceNanos: &ns})
 				}
 			}
 			report.Replay = replay
@@ -68,7 +68,7 @@ func watchEvidenceCPUFixture() watchEvidence {
 			report.Compile.PTXSHA256 = ""
 			report.Compile.PTXBytes = 0
 		}
-		event := watchEvent{Kernel: "kernel", Result: &cudahotswap.PushResult{State: state, Selected: selected, Published: i == 2, Report: report}}
+		event := watchEvent{Kernel: "kernel", Result: &hotswap.PushResult{State: state, Selected: selected, Published: i == 2, Report: report}}
 		if i < 2 {
 			event.Error = "synthetic refusal"
 		}
@@ -191,7 +191,7 @@ func TestWatchSourceArithmeticOracle(t *testing.T) {
 	if len(want) != 32 || len(got) != 32 || want[0] != 4 || want[31] != 128 || got[0] != -2 || got[31] != -64 {
 		t.Fatal("actual initialized addition/subtraction source oracle changed")
 	}
-	m, err := cudahotswap.MeasureReplay(got, want)
+	m, err := hotswap.MeasureReplay(got, want)
 	if err != nil {
 		t.Fatal(err)
 	}

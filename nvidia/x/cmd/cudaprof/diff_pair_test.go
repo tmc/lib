@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 func TestDiffExplicitKernelPair(t *testing.T) {
@@ -45,7 +45,7 @@ func TestDiffExplicitKernelPair(t *testing.T) {
 }
 
 func TestDiffExactFunctionRejectsDuplicates(t *testing.T) {
-	d := &cudasass.Disassembly{Functions: []*cudasass.Function{{Name: "x"}, {Name: "x"}}}
+	d := &sass.Disassembly{Functions: []*sass.Function{{Name: "x"}, {Name: "x"}}}
 	if _, err := exactDiffFunction(d, "x"); err == nil {
 		t.Fatal("accepted ambiguous symbol")
 	}

@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +67,7 @@ func TestShapeCompareCaptureReceipts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = cudacapture.Write(f, testCapture(map[string][]byte{"capture.journal": journal}, status))
+		err = cudaprof.Write(f, testCapture(map[string][]byte{"capture.journal": journal}, status))
 		closeErr := f.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -88,7 +88,7 @@ func TestShapeCompareCaptureReceipts(t *testing.T) {
 			SHA256       string
 			Stationarity iteration.Gate
 		} `json:"arms"`
-		Shape shape.Report `json:"shape_qualification"`
+		Shape cudaprof.ShapeReport `json:"shape_qualification"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 		t.Fatal(err)

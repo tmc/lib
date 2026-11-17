@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func cliCapturePlan() cudaprof.CapturePlan {
 	d := strings.Repeat("1", 64)
-	return cudaprof.CapturePlan{Version: 1, Identity: cudaevidence.Identity{ArtifactDigest: d, Entry: "kernel", Target: "sm_90", CompilerKey: d, WorkloadKey: d}, Environment: cudaprof.CaptureEnvironment{Device: "device", Driver: "driver", CUDA: "cuda", CUPTI: "cupti", ClockMode: "gpu", CorrelationDomain: "domain"}, Budget: cudaprof.CaptureBudget{MaxRecords: 100, MaxBytes: 65536, MaxPasses: 8, MaxWallNanos: int64(8 * time.Second)}, Passes: []cudaprof.CapturePass{{ID: "activity", Replay: "baseline", Providers: []cudaprof.CaptureProvider{cudaprof.CaptureActivity}}}}
+	return cudaprof.CapturePlan{Version: 1, Identity: diag.EvidenceIdentity{ArtifactDigest: d, Entry: "kernel", Target: "sm_90", CompilerKey: d, WorkloadKey: d}, Environment: cudaprof.CaptureEnvironment{Device: "device", Driver: "driver", CUDA: "cuda", CUPTI: "cupti", ClockMode: "gpu", CorrelationDomain: "domain"}, Budget: cudaprof.CaptureBudget{MaxRecords: 100, MaxBytes: 65536, MaxPasses: 8, MaxWallNanos: int64(8 * time.Second)}, Passes: []cudaprof.CapturePass{{ID: "activity", Replay: "baseline", Providers: []cudaprof.CaptureProvider{cudaprof.CaptureActivity}}}}
 }
 
 func TestCapturePlanDefaultRouteUnchanged(t *testing.T) {
@@ -276,15 +276,15 @@ func TestCapturePlanOverWallPreservesAllProviderReasons(t *testing.T) {
 // This is a synthetic host publication, not native capture or loaded-image proof.
 func cliPublicationFixture(t *testing.T) (cudaprof.CapturePlan, cudaprof.CapturePublication) {
 	t.Helper()
-	schema, err := cudakernel.NewSchema()
+	schema, err := kernel.NewSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := cudakernel.NewArtifact(cudakernel.KindPTX, []byte(".version 8.0\n.target sm_70\n.address_size 64\n.visible .entry kernel() { ret; }\n"), "kernel", schema, "sm_70")
+	a, err := kernel.NewArtifact(kernel.KindPTX, []byte(".version 8.0\n.target sm_70\n.address_size 64\n.visible .entry kernel() { ret; }\n"), "kernel", schema, "sm_70")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload := cudacache.WorkloadIdentity{ProgramID: "synthetic", ShapeDims: []int{64}, NumericalMode: "fp32"}
+	workload := nvrtc.WorkloadIdentity{ProgramID: "synthetic", ShapeDims: []int{64}, NumericalMode: "fp32"}
 	id, err := cudaprof.BindEvidence(a, workload, strings.Repeat("2", 64))
 	if err != nil {
 		t.Fatal(err)

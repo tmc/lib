@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestInspectTileIRAndRemarks(t *testing.T) {
@@ -48,9 +48,9 @@ Args:
 		Function:   []*profile.Function{fn},
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: p,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "gemm.cu",
 			PTX:    "gemm.ptx",
 			CUBIN:  "gemm.cubin",
@@ -73,7 +73,7 @@ Args:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		f.Close()
 		t.Fatal(err)
 	}
@@ -192,8 +192,8 @@ func TestInspectTileIRCountsLoopBodies(t *testing.T) {
   }
 }
 `
-	cap := &cudacapture.Capture{
-		Code:  cudacapture.CodeFiles{TileIR: "gemm.tileir"},
+	cap := &cudaprof.Capture{
+		Code:  cudaprof.CodeFiles{TileIR: "gemm.tileir"},
 		Files: map[string][]byte{"gemm.tileir": []byte(text)},
 	}
 	s := inspectTileIR(cap)

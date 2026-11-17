@@ -1,11 +1,11 @@
 package cargalignunsupported
 
-import "github.com/tmc/lib/nvidia/x/cudakernel"
+import "github.com/tmc/lib/nvidia/x/cuda/kernel"
 
-func build(names []string) (cudakernel.Schema, error) {
-	params := make([]cudakernel.Param, 0, len(names))
+func build(names []string) (kernel.Schema, error) {
+	params := make([]kernel.Param, 0, len(names))
 	for _, n := range names {
-		params = append(params, cudakernel.Param{Name: n, Type: "u32"})
+		params = append(params, kernel.Param{Name: n, Type: "u32"})
 	}
-	return cudakernel.NewSchema(params...) // want `kernel parameter layout not checked: parameters are not written as literals`
+	return kernel.NewSchema(params...) // want `kernel parameter layout not checked: parameters are not written as literals`
 }

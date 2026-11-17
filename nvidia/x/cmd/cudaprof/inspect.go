@@ -11,28 +11,27 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/cudaptx"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
-	"github.com/tmc/lib/nvidia/x/tileir"
-	"github.com/tmc/lib/nvidia/x/tileiras"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 type inspectReport struct {
-	Version       int                            `json:"version"`
-	Profiles      []inspectProfile               `json:"profiles,omitempty"`
-	Code          cudacapture.CodeFiles          `json:"code"`
-	Unavailable   map[string]string              `json:"code_unavailable,omitempty"`
-	Modules       []cudacapture.Module           `json:"modules,omitempty"`
-	Descriptors   []cudacapture.MetricDescriptor `json:"descriptors,omitempty"`
-	Observations  int                            `json:"observations,omitempty"`
-	ArtifactNames []string                       `json:"artifacts"`
-	Coverage      *inspectCoverage               `json:"coverage,omitempty"`
-	TileIR        *inspectTileIRSummary          `json:"tileir,omitempty"`
-	Remarks       *inspectRemarksSummary         `json:"remarks,omitempty"`
-	PTX           *inspectPTXSummary             `json:"ptx,omitempty"`
-	Advice        *advise.Report                 `json:"advice,omitempty"`
+	Version       int                         `json:"version"`
+	Profiles      []inspectProfile            `json:"profiles,omitempty"`
+	Code          cudaprof.CodeFiles          `json:"code"`
+	Unavailable   map[string]string           `json:"code_unavailable,omitempty"`
+	Modules       []cudaprof.Module           `json:"modules,omitempty"`
+	Descriptors   []cudaprof.MetricDescriptor `json:"descriptors,omitempty"`
+	Observations  int                         `json:"observations,omitempty"`
+	ArtifactNames []string                    `json:"artifacts"`
+	Coverage      *inspectCoverage            `json:"coverage,omitempty"`
+	TileIR        *inspectTileIRSummary       `json:"tileir,omitempty"`
+	Remarks       *inspectRemarksSummary      `json:"remarks,omitempty"`
+	PTX           *inspectPTXSummary          `json:"ptx,omitempty"`
+	Advice        *advise.Report              `json:"advice,omitempty"`
 }
 
 type inspectPTXSummary struct {
@@ -57,12 +56,12 @@ type inspectTileIRSummary struct {
 }
 
 type inspectRemarksSummary struct {
-	File               string            `json:"file,omitempty"`
-	Total              int               `json:"total"`
-	TMAFailures        int               `json:"tma_failures"`
-	TensorCoreMMAs     int               `json:"tensor_core_mmas"`
-	TensorCoreFailures int               `json:"tensor_core_failures"`
-	Records            []tileiras.Remark `json:"records,omitempty"`
+	File               string          `json:"file,omitempty"`
+	Total              int             `json:"total"`
+	TMAFailures        int             `json:"tma_failures"`
+	TensorCoreMMAs     int             `json:"tensor_core_mmas"`
+	TensorCoreFailures int             `json:"tensor_core_failures"`
+	Records            []tileir.Remark `json:"records,omitempty"`
 }
 
 type inspectCoverage struct {
@@ -259,7 +258,7 @@ const (
 func missingJournals(omitted []captureOmittedFile) []string {
 	var names []string
 	for _, f := range omitted {
-		if cudacapture.IsJournalName(f.Name) {
+		if cudaprof.IsJournalName(f.Name) {
 			names = append(names, f.Name)
 		}
 	}
@@ -275,8 +274,8 @@ func workerDispositions(workers []inspectWorker) []captureWorker {
 	return out
 }
 
-func readCapturePath(path string) (*cudacapture.Capture, error) {
-	return readCapturePathLimits(path, cudacapture.Limits{})
+func readCapturePath(path string) (*cudaprof.Capture, error) {
+	return readCapturePathLimits(path, cudaprof.Limits{})
 }
 
 // readCapturePathLimits reads a capture under limits. A bound limits leaves
@@ -284,13 +283,13 @@ func readCapturePath(path string) (*cudacapture.Capture, error) {
 // was written under, so an artifact written under a raised producer budget
 // reads back without restating it. A refusal of the capture's size names the
 // flags that would admit it.
-func readCapturePathLimits(path string, limits cudacapture.Limits) (*cudacapture.Capture, error) {
+func readCapturePathLimits(path string, limits cudaprof.Limits) (*cudaprof.Capture, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
 	if fi.IsDir() {
-		cap, err := cudacapture.ReadDirLimits(path, trustedLimits(limits, 0))
+		cap, err := cudaprof.ReadDirLimits(path, trustedLimits(limits, 0))
 		return cap, readLimitRemedy(err)
 	}
 	if isBundlePath(path) {
@@ -301,7 +300,7 @@ func readCapturePathLimits(path string, limits cudacapture.Limits) (*cudacapture
 		return nil, err
 	}
 	defer f.Close()
-	cap, err := cudacapture.ReadLimits(io.Reader(f), trustedLimits(limits, fi.Size()))
+	cap, err := cudaprof.ReadLimits(io.Reader(f), trustedLimits(limits, fi.Size()))
 	if err != nil {
 		if bCap, bErr := readBundleCapturePath(path, limits); bErr == nil {
 			return bCap, nil
@@ -317,8 +316,8 @@ func readCapturePathLimits(path string, limits cudacapture.Limits) (*cudacapture
 //
 // Raising TotalBytes also raises InputBytes to at least the same value, since
 // a larger embedded total implies a larger serialized profile to read it from.
-func parseReadLimits(args []string) ([]string, cudacapture.Limits, error) {
-	var limits cudacapture.Limits
+func parseReadLimits(args []string) ([]string, cudaprof.Limits, error) {
+	var limits cudaprof.Limits
 	rest := make([]string, 0, len(args))
 	for _, arg := range args {
 		name, value, hasValue := strings.Cut(arg, "=")
@@ -328,7 +327,7 @@ func parseReadLimits(args []string) ([]string, cudacapture.Limits, error) {
 		}
 		n, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || n <= 0 {
-			return nil, cudacapture.Limits{}, fmt.Errorf("invalid %s %q", name, value)
+			return nil, cudaprof.Limits{}, fmt.Errorf("invalid %s %q", name, value)
 		}
 		if name == "--capture-file-bytes" {
 			limits.FileBytes = n
@@ -336,13 +335,13 @@ func parseReadLimits(args []string) ([]string, cudacapture.Limits, error) {
 			limits.TotalBytes = n
 		}
 	}
-	if limits.TotalBytes > cudacapture.MaxCaptureInputBytes {
+	if limits.TotalBytes > cudaprof.MaxCaptureInputBytes {
 		limits.InputBytes = limits.TotalBytes
 	}
 	return rest, limits, nil
 }
 
-func inspectTileIR(cap *cudacapture.Capture) *inspectTileIRSummary {
+func inspectTileIR(cap *cudaprof.Capture) *inspectTileIRSummary {
 	if cap == nil || cap.Code.TileIR == "" {
 		return nil
 	}
@@ -384,7 +383,7 @@ func inspectTileIR(cap *cudacapture.Capture) *inspectTileIRSummary {
 	return summary
 }
 
-func inspectRemarks(cap *cudacapture.Capture) *inspectRemarksSummary {
+func inspectRemarks(cap *cudaprof.Capture) *inspectRemarksSummary {
 	rems, name, _ := capturefiles.Remarks(cap)
 	if len(rems) == 0 {
 		return nil
@@ -408,7 +407,7 @@ func inspectRemarks(cap *cudacapture.Capture) *inspectRemarksSummary {
 	return summary
 }
 
-func inspectPTX(cap *cudacapture.Capture) *inspectPTXSummary {
+func inspectPTX(cap *cudaprof.Capture) *inspectPTXSummary {
 	if cap == nil || cap.Code.PTX == "" {
 		return nil
 	}
@@ -416,7 +415,7 @@ func inspectPTX(cap *cudacapture.Capture) *inspectPTXSummary {
 	if !ok || len(data) == 0 {
 		return nil
 	}
-	mod, err := cudaptx.ParseBytes(data)
+	mod, err := ptx.ParseBytes(data)
 	if err != nil || mod == nil {
 		return nil
 	}
@@ -433,14 +432,14 @@ func inspectPTX(cap *cudacapture.Capture) *inspectPTXSummary {
 		for _, in := range k.Instructions {
 			summary.TotalInstructions++
 			summary.Opcodes[in.Mnemonic]++
-			cat := cudaptx.InstructionCategory(in.Mnemonic).String()
+			cat := ptx.InstructionCategory(in.Mnemonic).String()
 			summary.Categories[cat]++
 		}
 	}
 	return summary
 }
 
-func runInspectPressure(args []string, limits cudacapture.Limits) error {
+func runInspectPressure(args []string, limits cudaprof.Limits) error {
 	var kernel, capturePath string
 	switch len(args) {
 	case 2:
@@ -462,7 +461,7 @@ func runInspectPressure(args []string, limits cudacapture.Limits) error {
 	return printCapturePressure(os.Stdout, cap, kernel)
 }
 
-func runInspectAdvise(args []string, limits cudacapture.Limits) error {
+func runInspectAdvise(args []string, limits cudaprof.Limits) error {
 	if len(args) != 2 {
 		return errors.New("usage: cudaprof inspect [--capture-file-bytes=N] [--capture-total-bytes=N] --advise capture.pprof")
 	}

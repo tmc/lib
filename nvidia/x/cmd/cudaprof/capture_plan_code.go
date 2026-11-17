@@ -9,9 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // admitCapturePlanCode checks a producer's retained module against the actual
@@ -101,11 +100,11 @@ func readCapturePlanFile(dir, name string, limit int) ([]byte, error) {
 }
 
 func admitCapturePlanCodeBytes(raw, data []byte, limit int, pub cudaprof.CapturePublication) ([]byte, error) {
-	capture, err := cudacapture.ReadLimits(bytes.NewReader(data), cudacapture.Limits{Files: 64, FileBytes: int64(limit), TotalBytes: int64(limit), InputBytes: int64(limit)})
+	capture, err := cudaprof.ReadLimits(bytes.NewReader(data), cudaprof.Limits{Files: 64, FileBytes: int64(limit), TotalBytes: int64(limit), InputBytes: int64(limit)})
 	if err != nil {
 		return raw, fmt.Errorf("capture plan code: %w", err)
 	}
-	if pub.Artifact == nil || pub.Artifact.Kind() != cudakernel.KindCUBIN {
+	if pub.Artifact == nil || pub.Artifact.Kind() != kernel.KindCUBIN {
 		return raw, fmt.Errorf("capture plan code: native image association unavailable: %w", os.ErrNotExist)
 	}
 	if err := pub.Artifact.Validate(); err != nil {
@@ -116,7 +115,7 @@ func admitCapturePlanCodeBytes(raw, data []byte, limit int, pub cudaprof.Capture
 		return raw, fmt.Errorf("capture plan code: artifact identity mismatch")
 	}
 	artImage, target := pub.Artifact.Bytes(), pub.Artifact.Target()
-	infoCUBIN, err := cudakernel.ParseCUBIN(artImage)
+	infoCUBIN, err := kernel.ParseCUBIN(artImage)
 	if err != nil {
 		return raw, fmt.Errorf("capture plan code: %w", err)
 	}
@@ -129,7 +128,7 @@ func admitCapturePlanCodeBytes(raw, data []byte, limit int, pub cudaprof.Capture
 	if infoCUBIN.Arch != target {
 		return raw, fmt.Errorf("capture plan code: target feature suffix unverified: %w", os.ErrNotExist)
 	}
-	var module *cudacapture.Module
+	var module *cudaprof.Module
 	var imageRetained bool
 	for i := range capture.Modules {
 		candidate := &capture.Modules[i]
@@ -160,7 +159,7 @@ func admitCapturePlanCodeBytes(raw, data []byte, limit int, pub cudaprof.Capture
 			return raw, fmt.Errorf("capture plan code: code artifact unavailable: %w", os.ErrNotExist)
 		}
 	}
-	if _, err := cudacapture.VerifyModule(capture, module.ID, pub.Artifact.Digest(), []string{pub.Result.Identity.Entry}); err != nil {
+	if _, err := cudaprof.VerifyModule(capture, module.ID, pub.Artifact.Digest(), []string{pub.Result.Identity.Entry}); err != nil {
 		return raw, fmt.Errorf("capture plan code: %w", err)
 	}
 	return raw, nil

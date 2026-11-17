@@ -13,19 +13,19 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // serveCancelAfterRead returns the original successful reading unchanged, only
 // after the real Agent cancels the source generation through reload/shutdown.
 type serveCancelAfterRead struct {
-	base    nvtelemetry.Sampler
+	base    telemetry.Sampler
 	entered chan struct{}
 	calls   int
 }
 
-func (s *serveCancelAfterRead) Devices() []nvtelemetry.DeviceMetadata { return s.base.Devices() }
-func (s *serveCancelAfterRead) Sample(ctx context.Context) ([]nvtelemetry.Reading, error) {
+func (s *serveCancelAfterRead) Devices() []telemetry.DeviceMetadata { return s.base.Devices() }
+func (s *serveCancelAfterRead) Sample(ctx context.Context) ([]telemetry.Reading, error) {
 	r, err := s.base.Sample(ctx)
 	s.calls++
 	if s.calls == 2 && err == nil {
@@ -48,7 +48,7 @@ func TestServeCancelAfterSuccessfulRead(t *testing.T) {
 			nextEntered := make(chan struct{})
 			generation := 0
 			var original *serveCancelAfterRead
-			a.SetSamplerFactory(func(c *ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+			a.SetSamplerFactory(func(c *ParsedConfig) (telemetry.Sampler, func(), error) {
 				s, cleanup, err := l.sampler(c)
 				generation++
 				if err == nil && generation == 1 {
@@ -59,7 +59,7 @@ func TestServeCancelAfterSuccessfulRead(t *testing.T) {
 				if err == nil && generation == 2 {
 					ls := s.(*serveLifecycleSampler)
 					base := ls.base
-					ls.base = serveCancelSampler{sample: func(ctx context.Context) ([]nvtelemetry.Reading, error) {
+					ls.base = serveCancelSampler{sample: func(ctx context.Context) ([]telemetry.Reading, error) {
 						r, err := base.Sample(ctx)
 						if err == nil {
 							close(nextEntered)
@@ -111,7 +111,7 @@ func TestServeCancelAfterSuccessfulRead(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				m, _, _, err := nvtelemetry.ReadStreamStrict(bytes.NewReader(raw), 1<<20)
+				m, _, _, err := telemetry.ReadStreamStrict(bytes.NewReader(raw), 1<<20)
 				if err != nil {
 					continue
 				}
@@ -144,11 +144,11 @@ func TestServeCancelAfterSuccessfulRead(t *testing.T) {
 }
 
 type serveCancelSampler struct {
-	sample func(context.Context) ([]nvtelemetry.Reading, error)
+	sample func(context.Context) ([]telemetry.Reading, error)
 }
 
-func (s serveCancelSampler) Devices() []nvtelemetry.DeviceMetadata { return nil }
-func (s serveCancelSampler) Sample(ctx context.Context) ([]nvtelemetry.Reading, error) {
+func (s serveCancelSampler) Devices() []telemetry.DeviceMetadata { return nil }
+func (s serveCancelSampler) Sample(ctx context.Context) ([]telemetry.Reading, error) {
 	return s.sample(ctx)
 }
 
@@ -158,7 +158,7 @@ func TestServeCancelBeforeSourceAndProducerFailure(t *testing.T) {
 	calls := 0
 	failure := errors.New("actual producer failure")
 	l := &serveLifecycle{}
-	s := &serveLifecycleSampler{base: serveCancelSampler{sample: func(context.Context) ([]nvtelemetry.Reading, error) { calls++; return nil, failure }}, failure: l.fail}
+	s := &serveLifecycleSampler{base: serveCancelSampler{sample: func(context.Context) ([]telemetry.Reading, error) { calls++; return nil, failure }}, failure: l.fail}
 	if _, err := s.Sample(ctx); !errors.Is(err, context.Canceled) || calls != 0 {
 		t.Fatalf("cancelled source called: calls=%d error=%v", calls, err)
 	}
@@ -173,16 +173,16 @@ func TestServeCancelBeforeSourceAndProducerFailure(t *testing.T) {
 func TestServeCancelDurableHandoff(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "successful admission", true: "genuine closed admission"}[closed], func(t *testing.T) {
-			makeDelivery := func(logs bool) *nvtelemetry.DurableDelivery {
-				cfg := nvtelemetry.DurableDeliveryConfig{SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "constructed-cancel", MaxSpoolBatches: 2, MaxSpoolBytes: 1 << 20, Delivery: nvtelemetry.DeliveryConfig{Endpoint: "http://constructed.invalid/v1/metrics", Client: &http.Client{Transport: recoveryTransport(func(*http.Request) (*http.Response, error) {
+			makeDelivery := func(logs bool) *telemetry.DurableDelivery {
+				cfg := telemetry.DurableDeliveryConfig{SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "constructed-cancel", MaxSpoolBatches: 2, MaxSpoolBytes: 1 << 20, Delivery: telemetry.DeliveryConfig{Endpoint: "http://constructed.invalid/v1/metrics", Client: &http.Client{Transport: recoveryTransport(func(*http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
 				})}, MaxQueuedBatches: 2, MaxQueuedBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxBatchDataPoints: 100, MaxResponseBytes: 4096, MaxAttempts: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BatchTimeout: time.Minute, RequestTimeout: time.Minute, ShutdownTimeout: time.Minute}}
-				var d *nvtelemetry.DurableDelivery
+				var d *telemetry.DurableDelivery
 				var err error
 				if logs {
-					d, err = nvtelemetry.NewLogsDurableDelivery(cfg)
+					d, err = telemetry.NewLogsDurableDelivery(cfg)
 				} else {
-					d, err = nvtelemetry.NewDurableDelivery(cfg)
+					d, err = telemetry.NewDurableDelivery(cfg)
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -203,13 +203,13 @@ func TestServeCancelDurableHandoff(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			l := &serveLifecycle{}
-			s := &serveLifecycleSampler{base: serveCancelSampler{sample: func(context.Context) ([]nvtelemetry.Reading, error) {
+			s := &serveLifecycleSampler{base: serveCancelSampler{sample: func(context.Context) ([]telemetry.Reading, error) {
 				cancel()
-				return []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 123, Evidence: nvtelemetry.EvidenceMeasured, Backend: "constructed", DeviceUUID: "GPU-constructed", TimestampUnix: 1}}, nil
+				return []telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, Value: 123, Evidence: telemetry.EvidenceMeasured, Backend: "constructed", DeviceUUID: "GPU-constructed", TimestampUnix: 1}}, nil
 			}}, handoffTimeout: time.Minute, durableMetrics: metrics, durableLogs: logs, failure: l.fail}
 			_, err := s.Sample(ctx)
 			if closed {
-				if !errors.Is(err, nvtelemetry.ErrDeliveryClosed) || !errors.Is(l.result(), nvtelemetry.ErrDeliveryClosed) {
+				if !errors.Is(err, telemetry.ErrDeliveryClosed) || !errors.Is(l.result(), telemetry.ErrDeliveryClosed) {
 					t.Fatalf("genuine failed admission hidden: sample=%v retained=%v", err, l.result())
 				}
 				return
@@ -217,7 +217,7 @@ func TestServeCancelDurableHandoff(t *testing.T) {
 			if err != nil || l.result() != nil {
 				t.Fatalf("successful handoff rejected: sample=%v retained=%v", err, l.result())
 			}
-			for _, d := range []*nvtelemetry.DurableDelivery{metrics, logs} {
+			for _, d := range []*telemetry.DurableDelivery{metrics, logs} {
 				drain, cancel := context.WithTimeout(t.Context(), time.Minute)
 				err := d.Recover(drain)
 				cancel()
@@ -247,7 +247,7 @@ func TestServeCancelLocalDeadlineRemainsFailure(t *testing.T) {
 	// finite deadline and waits for it, without source/vendor or I/O work.
 	seen := false
 	calls := 0
-	local := serveCancelSampler{sample: func(ctx context.Context) ([]nvtelemetry.Reading, error) {
+	local := serveCancelSampler{sample: func(ctx context.Context) ([]telemetry.Reading, error) {
 		calls++
 		if calls == 1 {
 			return s.retStep.Sample(ctx)
@@ -259,9 +259,9 @@ func TestServeCancelLocalDeadlineRemainsFailure(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}}
-	config := nvtelemetry.CollectorConfig{IntervalNanos: 1, MaxRecordBudget: 2, MaxByteBudget: 1 << 20, MaxBufferedRecords: 2}
+	config := telemetry.CollectorConfig{IntervalNanos: 1, MaxRecordBudget: 2, MaxByteBudget: 1 << 20, MaxBufferedRecords: 2}
 	s.buffer.Reset()
-	s.retCollector = nvtelemetry.NewCollector("constructed-deadline", local, nvtelemetry.RealClock{}, config, nvtelemetry.NewWriter(&s.buffer, config))
+	s.retCollector = telemetry.NewCollector("constructed-deadline", local, telemetry.RealClock{}, config, telemetry.NewWriter(&s.buffer, config))
 	if err := s.retCollector.InitStream(); err != nil {
 		t.Fatal(err)
 	}

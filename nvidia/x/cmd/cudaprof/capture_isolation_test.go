@@ -10,17 +10,17 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestCaptureIsolationRoundTrip(t *testing.T) {
-	b := isolation.Binding{Session: "capture", Process: isolation.Process{Host: "host", PID: 1, Start: "boot:123"}, GPUs: []string{"GPU-a"}, Window: isolation.Window{Domain: "CLOCK_MONOTONIC", Start: 100, End: 200}}
-	r := isolation.Receipt{Version: 1, Method: "nvml-process-residency", Binding: b, Window: b.Window, Outside: []isolation.Observation{{Process: isolation.Process{Host: "host", PID: 99, Start: "boot:456"}, GPU: "GPU-a", First: 150, Last: 150}}}
+	b := cudaprof.Binding{Session: "capture", Process: cudaprof.Process{Host: "host", PID: 1, Start: "boot:123"}, GPUs: []string{"GPU-a"}, Window: cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: 100, End: 200}}
+	r := cudaprof.IsolationReceipt{Version: 1, Method: "nvml-process-residency", Binding: b, Window: b.Window, Outside: []cudaprof.IsolationObservation{{Process: cudaprof.Process{Host: "host", PID: 99, Start: "boot:456"}, GPU: "GPU-a", First: 150, Last: 150}}}
 	raw, _ := json.Marshal(r)
 	result := captureResult{Session: "capture", IsolationBinding: b, isolationRaw: raw}
-	receipt, hash, _ := isolation.Read(bytes.NewReader(raw))
-	out := isolation.Evaluate(receipt, hash, b)
+	receipt, hash, _ := cudaprof.ReadIsolation(bytes.NewReader(raw))
+	out := cudaprof.Evaluate(receipt, hash, b)
 	result.Isolation = &out
 	metadata, err := json.Marshal(struct {
 		Status captureStatus `json:"status"`
@@ -28,12 +28,12 @@ func TestCaptureIsolationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := &cudacapture.Capture{CodeUnavailable: map[string]string{"source": "fixture", "ptx": "fixture", "cubin": "fixture", "sass": "fixture"}, Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "ns"}}}, Files: map[string][]byte{"capture-status.json": metadata, isolation.Attachment: raw}}
+	source := &cudaprof.Capture{CodeUnavailable: map[string]string{"source": "fixture", "ptx": "fixture", "cubin": "fixture", "sass": "fixture"}, Profile: &profile.Profile{SampleType: []*profile.ValueType{{Type: "kernel_time", Unit: "ns"}}}, Files: map[string][]byte{"capture-status.json": metadata, cudaprof.Attachment: raw}}
 	var packed bytes.Buffer
-	if err := cudacapture.Write(&packed, source); err != nil {
+	if err := cudaprof.Write(&packed, source); err != nil {
 		t.Fatal(err)
 	}
-	cap, err := cudacapture.Read(&packed)
+	cap, err := cudaprof.Read(&packed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,10 +41,10 @@ func TestCaptureIsolationRoundTrip(t *testing.T) {
 	if got.State != "contaminated" || got.SHA256 != hash {
 		t.Fatalf("%+v", got)
 	}
-	if !bytes.Equal(cap.Files[isolation.Attachment], raw) {
+	if !bytes.Equal(cap.Files[cudaprof.Attachment], raw) {
 		t.Fatal("receipt bytes changed")
 	}
-	cap.Files[isolation.Attachment] = append(raw, []byte(" {}")...)
+	cap.Files[cudaprof.Attachment] = append(raw, []byte(" {}")...)
 	if got := captureIsolation(cap); got.State != "unchecked" {
 		t.Fatal(got)
 	}
@@ -78,7 +78,7 @@ func TestCaptureProcessGeneration(t *testing.T) {
 }
 
 func TestCaptureIsolationObserverPreserved(t *testing.T) {
-	r := captureResult{Isolation: &isolation.Result{Version: 1, State: "contaminated", Reasons: []string{"outside"}}, isolationRaw: []byte("receipt")}
+	r := captureResult{Isolation: &cudaprof.Result{Version: 1, State: "contaminated", Reasons: []string{"outside"}}, isolationRaw: []byte("receipt")}
 	attachCaptureIsolation(&r, "")
 	if r.Isolation.State != "contaminated" || string(r.isolationRaw) != "receipt" {
 		t.Fatal(r.Isolation)
@@ -90,7 +90,7 @@ func TestIsolationSampler(t *testing.T) {
 		t.Skip("process generations unavailable")
 	}
 	owner := captureProcessIdentity(os.Getpid())
-	w := isolationWatch{owner: owner, receipt: isolation.Receipt{Version: 1, OwnershipResolved: true}}
+	w := isolationWatch{owner: owner, receipt: cudaprof.IsolationReceipt{Version: 1, OwnershipResolved: true}}
 	w.query = func(query string) ([][]string, error) {
 		if query == "--query-gpu=uuid" {
 			return [][]string{{"GPU-fixture"}}, nil

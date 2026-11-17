@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
-func isolationExportGate(result isolation.Result) tracecontract.Gate {
+func isolationExportGate(result cudaprof.Result) tracecontract.Gate {
 	disposition := "unchecked"
 	switch result.State {
 	case "clear", "sampled clear", "sampled_clear":
@@ -21,7 +21,7 @@ func isolationExportGate(result isolation.Result) tracecontract.Gate {
 	return tracecontract.Gate{Disposition: disposition, Reason: fmt.Sprintf("isolation %s: %v; %s", result.State, result.Reasons, result.Limits), Provenance: "bound sampled observer receipt; independent of collector completeness"}
 }
 
-func writeIsolationTrace(out io.Writer, result isolation.Result, identity traceExportIdentity, id, clock uint64) error {
+func writeIsolationTrace(out io.Writer, result cudaprof.Result, identity traceExportIdentity, id, clock uint64) error {
 	w := perfetto.NewWriter(out)
 	w.TimestampClockID = clock
 	track := tracecontract.Track{UUID: id, Name: "GPU isolation qualification", Role: "isolation", Clock: identity.sha256 + ":" + identity.arm + ":export-relative", Arm: identity.arm, CaptureSHA256: identity.sha256, Provenance: "bound observer evidence", Aggregation: "none"}

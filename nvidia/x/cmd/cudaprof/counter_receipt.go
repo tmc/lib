@@ -12,9 +12,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/counters"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
 )
 
 const counterReceiptLimit = 128 << 20
@@ -28,22 +27,22 @@ type counterShapeArm struct {
 	UnpairedMarkers int            `json:"unpaired_nvtx_markers"`
 }
 type counterShapeSource struct {
-	Version         int               `json:"version"`
-	Domain          string            `json:"domain"`
-	IterationMarker string            `json:"inferred_iteration_marker"`
-	Arms            []counterShapeArm `json:"arms"`
-	Shape           shape.Report      `json:"shape_qualification"`
-	Limits          string            `json:"limits"`
+	Version         int                  `json:"version"`
+	Domain          string               `json:"domain"`
+	IterationMarker string               `json:"inferred_iteration_marker"`
+	Arms            []counterShapeArm    `json:"arms"`
+	Shape           cudaprof.ShapeReport `json:"shape_qualification"`
+	Limits          string               `json:"limits"`
 }
 
 type counterSelectionReport struct {
-	Version            int                 `json:"version"`
-	ShapeFileSHA256    string              `json:"shape_file_sha256"`
-	IdentityFileSHA256 string              `json:"identity_file_sha256"`
-	Source             counterShapeSource  `json:"source_shape_comparison"`
-	Selection          *counters.Selection `json:"selection,omitempty"`
-	Failure            string              `json:"failure,omitempty"`
-	Limits             string              `json:"limits"`
+	Version            int                         `json:"version"`
+	ShapeFileSHA256    string                      `json:"shape_file_sha256"`
+	IdentityFileSHA256 string                      `json:"identity_file_sha256"`
+	Source             counterShapeSource          `json:"source_shape_comparison"`
+	Selection          *cudaprof.CountersSelection `json:"selection,omitempty"`
+	Failure            string                      `json:"failure,omitempty"`
+	Limits             string                      `json:"limits"`
 }
 
 func runCounterReceiptCommand(args []string) error { return runCounterReceipt(args, os.Stdout) }
@@ -94,11 +93,11 @@ func runCounterSelect(args []string, out io.Writer) error {
 	if err = decodeCounterJSON(shapeData, &report.Source); err != nil {
 		return fmt.Errorf("counter-receipt: shape receipt: %w", err)
 	}
-	var identity shape.Identity
+	var identity cudaprof.ShapeIdentity
 	if err = decodeCounterIdentity(identityData, &identity); err != nil {
 		return fmt.Errorf("counter-receipt: identity: %w", err)
 	}
-	var selection counters.Selection
+	var selection cudaprof.CountersSelection
 	switch {
 	case report.Source.Version != 1 || len(report.Source.Arms) != 2 || (report.Source.Domain != "driver" && report.Source.Domain != "runtime"):
 		err = fmt.Errorf("counter-receipt: invalid shape-comparison envelope")
@@ -110,7 +109,7 @@ func runCounterSelect(args []string, out io.Writer) error {
 			}
 		}
 		if err == nil {
-			selection, err = counters.Select(report.Source.Shape, identity)
+			selection, err = cudaprof.Select(report.Source.Shape, identity)
 		}
 	}
 	if err != nil {
@@ -136,7 +135,7 @@ func runCounterCompare(args []string, out io.Writer) error {
 	if fs.NArg() != 2 {
 		return fmt.Errorf("usage: cudaprof counter-receipt compare BASE.json TARGET.json")
 	}
-	var receipts [2]counters.Receipt
+	var receipts [2]cudaprof.CountersReceipt
 	var hashes [2]string
 	for i, path := range fs.Args() {
 		data, sha, err := readCounterJSONFile(path)
@@ -155,12 +154,12 @@ func runCounterCompare(args []string, out io.Writer) error {
 			return fmt.Errorf("counter-receipt %s identity: %w", path, err)
 		}
 	}
-	comparison := counters.Compare(receipts[0], receipts[1])
+	comparison := cudaprof.CompareCounters(receipts[0], receipts[1])
 	report := struct {
-		Version      int                 `json:"version"`
-		SourceSHA256 [2]string           `json:"receipt_file_sha256"`
-		Comparison   counters.Comparison `json:"comparison"`
-		Limits       string              `json:"limits"`
+		Version      int                         `json:"version"`
+		SourceSHA256 [2]string                   `json:"receipt_file_sha256"`
+		Comparison   cudaprof.CountersComparison `json:"comparison"`
+		Limits       string                      `json:"limits"`
 	}{1, hashes, comparison, "offline receipt compatibility is not native collection verification, independent workload correctness, timing comparison, or causal attribution"}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
@@ -204,7 +203,7 @@ func decodeCounterJSON(data []byte, dst any) error {
 	}
 	return nil
 }
-func decodeCounterIdentity(data []byte, id *shape.Identity) error {
+func decodeCounterIdentity(data []byte, id *cudaprof.ShapeIdentity) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err

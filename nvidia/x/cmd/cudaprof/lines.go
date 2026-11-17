@@ -13,10 +13,10 @@ import (
 	"strings"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudalineinfo"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/internal/capturefiles"
+	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // runLinesCommand totals a capture's samples by the program line each
@@ -85,7 +85,7 @@ func runLinesCommand(rawArgs []string) error {
 	return diffCaptures(os.Stdout, cap, other, kernel, *sample, filepath.Base(path), filepath.Base(otherPath))
 }
 
-func printCaptureLines(w io.Writer, cap *cudacapture.Capture, kernel, sample, format string) error {
+func printCaptureLines(w io.Writer, cap *cudaprof.Capture, kernel, sample, format string) error {
 	if cap.Profile == nil {
 		return errors.New("capture has no profile")
 	}
@@ -152,9 +152,9 @@ func printCaptureLines(w io.Writer, cap *cudacapture.Capture, kernel, sample, fo
 // kernel of the same name, so only labelled samples are a module's own. The
 // view keeps the module itself, whose image digest is what its instruction
 // table is checked against.
-func moduleView(cap *cudacapture.Capture, mod cudacapture.Module) *cudacapture.Capture {
+func moduleView(cap *cudaprof.Capture, mod cudaprof.Module) *cudaprof.Capture {
 	local := *cap
-	local.Code, local.Modules = mod.Code, []cudacapture.Module{mod}
+	local.Code, local.Modules = mod.Code, []cudaprof.Module{mod}
 	// A module that names no unit of its own still belongs to whatever
 	// program the capture as a whole was generated from.
 	if local.Code.Unit == "" {
@@ -173,14 +173,14 @@ func moduleView(cap *cudacapture.Capture, mod cudacapture.Module) *cudacapture.C
 // moduleLabel is the value a producer writes in a sample's "module_id"
 // label for this module: the driver's number, not the name of the stored
 // image. A module the census did not number matches no sample.
-func moduleLabel(mod cudacapture.Module) string {
+func moduleLabel(mod cudaprof.Module) string {
 	if mod.DriverID == 0 {
 		return ""
 	}
 	return strconv.FormatUint(uint64(mod.DriverID), 10)
 }
 
-func printModuleLines(w io.Writer, cap *cudacapture.Capture, kernel, sample, format string) error {
+func printModuleLines(w io.Writer, cap *cudaprof.Capture, kernel, sample, format string) error {
 	dis, err := captureDisassembly(cap)
 	if err != nil {
 		return err
@@ -193,7 +193,7 @@ func printModuleLines(w io.Writer, cap *cudacapture.Capture, kernel, sample, for
 		kernel = fn.Name
 	}
 	ptx, _, _ := capturefiles.PTX(cap)
-	a := cudalineinfo.Attribute(captureUnit(cap, kernel), string(ptx), dis)
+	a := lineinfo.Attribute(captureUnit(cap, kernel), string(ptx), dis)
 	switch format {
 	case "rollup":
 		// The cumulative view needs the callers the unit records, so a
@@ -201,17 +201,17 @@ func printModuleLines(w io.Writer, cap *cudacapture.Capture, kernel, sample, for
 		if len(a.Unit.LineMap) == 0 {
 			return errors.New("capture carries no unit, so no line has a caller to roll up to")
 		}
-		return cudalineinfo.WriteRollup(w, a)
+		return lineinfo.WriteRollup(w, a)
 	case "digraph":
-		return cudalineinfo.WriteDigraph(w, a)
+		return lineinfo.WriteDigraph(w, a)
 	case "dot":
-		return cudalineinfo.WriteDot(w, a)
+		return lineinfo.WriteDot(w, a)
 	}
 	p, err := lineProfile(cap.Profile, a, kernel, sample)
 	if err != nil {
 		return err
 	}
-	return cudalineinfo.WriteProfile(w, a, p)
+	return lineinfo.WriteProfile(w, a, p)
 }
 
 // captureUnit is the generated translation unit the capture was built from,
@@ -223,7 +223,7 @@ func printModuleLines(w io.Writer, cap *cudacapture.Capture, kernel, sample, for
 // knows which lines are its own and which call stack each one came from, so
 // the report can roll lines up to their callers and say plainly that a line
 // belongs to generated code.
-func captureUnit(cap *cudacapture.Capture, kernel string) cudalineinfo.Unit {
+func captureUnit(cap *cudaprof.Capture, kernel string) lineinfo.Unit {
 	file := cap.Code.Unit
 	if file == "" {
 		// A capture that named the unit per module and has only one module
@@ -237,18 +237,18 @@ func captureUnit(cap *cudacapture.Capture, kernel string) cudalineinfo.Unit {
 	}
 	data, ok := cap.Files[file]
 	if !ok {
-		return cudalineinfo.Unit{Name: kernel}
+		return lineinfo.Unit{Name: kernel}
 	}
-	var u cudalineinfo.Unit
+	var u lineinfo.Unit
 	if err := json.Unmarshal(data, &u); err != nil || u.Name == "" {
-		return cudalineinfo.Unit{Name: kernel}
+		return lineinfo.Unit{Name: kernel}
 	}
 	return u
 }
 
 // findKernel returns the function named kernel, or else the first whose
 // name matches it ignoring case or contains it.
-func findKernel(dis *cudasass.Disassembly, kernel string) *cudasass.Function {
+func findKernel(dis *isasass.Disassembly, kernel string) *isasass.Function {
 	if fn := dis.Function(kernel); fn != nil {
 		return fn
 	}
@@ -265,18 +265,18 @@ func findKernel(dis *cudasass.Disassembly, kernel string) *cudasass.Function {
 // carry the same file and line the SASS would. A module that carries an
 // instruction table is read from the table instead, which needs no
 // nvdisasm and holds the functions the capture sampled.
-func captureDisassembly(cap *cudacapture.Capture) (*cudasass.Disassembly, error) {
+func captureDisassembly(cap *cudaprof.Capture) (*isasass.Disassembly, error) {
 	if sass, ok := capturefiles.SASS(cap); ok {
-		dis, err := cudasass.ParseString(string(sass))
+		dis, err := isasass.ParseString(string(sass))
 		if err != nil {
 			return nil, fmt.Errorf("parse SASS: %w", err)
 		}
 		return dis, nil
 	}
 	var cubins [][]byte
-	var tabled []*cudasass.Function
+	var tabled []*isasass.Function
 	for _, m := range cap.Modules {
-		table, err := cudacapture.ModuleInstructions(cap, m)
+		table, err := cudaprof.ModuleInstructions(cap, m)
 		if err != nil {
 			return nil, err
 		}
@@ -289,7 +289,7 @@ func captureDisassembly(cap *cudacapture.Capture) (*cudasass.Disassembly, error)
 		}
 	}
 	if len(cubins) == 0 && len(tabled) > 0 {
-		return &cudasass.Disassembly{Functions: tabled}, nil
+		return &isasass.Disassembly{Functions: tabled}, nil
 	}
 	if len(cubins) == 0 {
 		if data, ok := findCUBIN(cap); ok {
@@ -301,20 +301,20 @@ func captureDisassembly(cap *cudacapture.Capture) (*cudasass.Disassembly, error)
 	}
 	var text []byte
 	for _, cubin := range cubins {
-		out, err := cudasass.Disassembler{}.Disassemble(context.Background(), cubin, cudasass.Options{PrintCode: true, SourceLines: true})
+		out, err := isasass.Disassembler{}.Disassemble(context.Background(), cubin, isasass.Options{PrintCode: true, SourceLines: true})
 		if err != nil {
 			return nil, fmt.Errorf("disassemble CUBIN: %w", err)
 		}
 		text = append(text, out.Stdout...)
 		text = append(text, '\n')
 	}
-	dis, err := cudasass.ParseString(string(text))
+	dis, err := isasass.ParseString(string(text))
 	if err != nil {
 		return nil, fmt.Errorf("parse nvdisasm output: %w", err)
 	}
 	if len(tabled) > 0 {
 		// A fresh value, so its function index covers both sources.
-		dis = &cudasass.Disassembly{Target: dis.Target, Functions: append(dis.Functions, tabled...)}
+		dis = &isasass.Disassembly{Target: dis.Target, Functions: append(dis.Functions, tabled...)}
 	}
 	return dis, nil
 }
@@ -332,7 +332,7 @@ func captureDisassembly(cap *cudacapture.Capture) (*cudasass.Disassembly, error)
 // not be the path the compiler recorded, so a frame's site that the
 // disassembly does not know is matched to the disassembly's site with the
 // same base name and line when there is exactly one.
-func lineProfile(prof *profile.Profile, a *cudalineinfo.Attribution, kernel, sample string) (cudalineinfo.Profile, error) {
+func lineProfile(prof *profile.Profile, a *lineinfo.Attribution, kernel, sample string) (lineinfo.Profile, error) {
 	if sample == "" {
 		sample = prof.DefaultSampleType
 	}
@@ -344,14 +344,14 @@ func lineProfile(prof *profile.Profile, a *cudalineinfo.Attribution, kernel, sam
 		}
 	}
 	if idx < 0 {
-		return cudalineinfo.Profile{}, fmt.Errorf("no sample type %q; the profile has %s", sample, sampleTypeNames(prof))
+		return lineinfo.Profile{}, fmt.Errorf("no sample type %q; the profile has %s", sample, sampleTypeNames(prof))
 	}
-	byBase := map[cudalineinfo.Site][]cudalineinfo.Site{}
+	byBase := map[lineinfo.Site][]lineinfo.Site{}
 	for _, s := range a.Sites() {
-		k := cudalineinfo.Site{File: filepath.Base(s.File), Line: s.Line}
+		k := lineinfo.Site{File: filepath.Base(s.File), Line: s.Line}
 		byBase[k] = append(byBase[k], s)
 	}
-	p := cudalineinfo.Profile{Measure: prof.SampleType[idx].Type, Sites: map[cudalineinfo.Site]int64{}}
+	p := lineinfo.Profile{Measure: prof.SampleType[idx].Type, Sites: map[lineinfo.Site]int64{}}
 	for _, s := range prof.Sample {
 		if idx >= len(s.Value) || s.Value[idx] == 0 {
 			continue
@@ -377,7 +377,7 @@ func lineProfile(prof *profile.Profile, a *cudalineinfo.Attribution, kernel, sam
 			}
 			site := f.site
 			if _, ok := a.SASS[site]; !ok {
-				if same := byBase[cudalineinfo.Site{File: filepath.Base(site.File), Line: site.Line}]; len(same) == 1 {
+				if same := byBase[lineinfo.Site{File: filepath.Base(site.File), Line: site.Line}]; len(same) == 1 {
 					site = same[0]
 				}
 			}
@@ -475,7 +475,7 @@ func sampleTypeNames(prof *profile.Profile) string {
 // its SASS frame in the disassembly.
 type frames struct {
 	kernel   string
-	site     cudalineinfo.Site
+	site     lineinfo.Site
 	sass     bool // the stack has a SASS frame, even one at no known ordinal
 	sassLine int
 }
@@ -509,7 +509,7 @@ func deviceFrames(s *profile.Sample) frames {
 				}
 				file := line.Function.Filename
 				if file != "" && line.Line > 0 && !isTierFile(file) {
-					f.site = cudalineinfo.Site{File: file, Line: int(line.Line)}
+					f.site = lineinfo.Site{File: file, Line: int(line.Line)}
 				}
 				return f
 			}

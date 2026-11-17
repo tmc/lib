@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // runCorrelateCommand exposes retained relationships without guessing missing

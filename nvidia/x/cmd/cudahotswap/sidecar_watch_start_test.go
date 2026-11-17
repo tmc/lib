@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 func sidecarFirstWatchEdit(path, code string) error {
@@ -56,16 +56,16 @@ func TestSidecarWatchInitialEditCPU(t *testing.T) {
 				if poll {
 					args = append(args, "-poll")
 				}
-				err := run(ctx, args, output, &stderr, func(ctx context.Context, c config) (*cudahotswap.Service, func() error, error) {
-					service, err := cudahotswap.NewService(cliLoader{})
+				err := run(ctx, args, output, &stderr, func(ctx context.Context, c config) (*hotswap.Service, func() error, error) {
+					service, err := hotswap.NewService(cliLoader{})
 					if err != nil {
 						return nil, nil, err
 					}
 					close := func() error { closed = true; return service.Close(context.Background()) }
-					if _, err = service.Register(ctx, "kernel", cudahotswap.Source{Code: "baseline", Filename: c.path, Entry: c.entry}, "baseline"); err != nil {
+					if _, err = service.Register(ctx, "kernel", hotswap.Source{Code: "baseline", Filename: c.path, Entry: c.entry}, "baseline"); err != nil {
 						return service, close, err
 					}
-					_, err = service.SetCheck("kernel", cudahotswap.CheckConfig{Checker: func(_ context.Context, state cudahotswap.State) error {
+					_, err = service.SetCheck("kernel", hotswap.CheckConfig{Checker: func(_ context.Context, state hotswap.State) error {
 						if state.SourceDigest != fmt.Sprintf("%x", sha256.Sum256([]byte(candidate))) {
 							return errors.New("wrong candidate identity")
 						}
@@ -90,7 +90,7 @@ func TestSidecarWatchInitialEditCPU(t *testing.T) {
 				}
 				var report struct {
 					Kernel string
-					Result cudahotswap.PushResult
+					Result hotswap.PushResult
 					Error  string
 				}
 				if err := json.Unmarshal(output.Bytes(), &report); err != nil {

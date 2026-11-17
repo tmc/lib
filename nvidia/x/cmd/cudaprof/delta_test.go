@@ -15,9 +15,9 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 const whySlowerEnvVar = "CUDAPROF_WHYSLOWER_DIR"
@@ -138,15 +138,15 @@ func materializeTrimmedFixtures(t *testing.T, dir string) map[string]string {
 			pid = "1001"
 		}
 		jName := fmt.Sprintf("process-%s-gen-0-capture.journal", pid)
-		cap := &cudacapture.Capture{
+		cap := &cudaprof.Capture{
 			Profile: prof,
-			Code: cudacapture.CodeFiles{
+			Code: cudaprof.CodeFiles{
 				Source: "kernels.cu",
 				PTX:    "kernels.ptx",
 				CUBIN:  "kernels.cubin",
 				SASS:   "kernels.sass",
 			},
-			SystemInfo: &cudacapture.SystemInfo{
+			SystemInfo: &cudaprof.SystemInfo{
 				GPUName: "NVIDIA L4",
 				SMArch:  "sm_89",
 				SMCount: 58,
@@ -165,7 +165,7 @@ func materializeTrimmedFixtures(t *testing.T, dir string) map[string]string {
 		if err != nil {
 			t.Fatalf("create %s: %v", outPath, err)
 		}
-		if err := cudacapture.Write(f, cap); err != nil {
+		if err := cudaprof.Write(f, cap); err != nil {
 			f.Close()
 			t.Fatalf("write %s: %v", outPath, err)
 		}
@@ -437,15 +437,15 @@ func writeSyntheticEngineCaptureSteps(t *testing.T, dir, fileBase, engine string
 		fnID++
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: prof,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
 			SASS:   "kernels.sass",
 		},
-		SystemInfo: &cudacapture.SystemInfo{
+		SystemInfo: &cudaprof.SystemInfo{
 			GPUName: "NVIDIA L4",
 			SMArch:  "sm_89",
 			SMCount: 58,
@@ -465,7 +465,7 @@ func writeSyntheticEngineCaptureSteps(t *testing.T, dir, fileBase, engine string
 	if err != nil {
 		t.Fatalf("Create %s: %v", outPath, err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		f.Close()
 		t.Fatalf("Write capture: %v", err)
 	}
@@ -714,7 +714,7 @@ func TestDeltaHWTraceValidity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cap, err := cudacapture.Read(f)
+		cap, err := cudaprof.Read(f)
 		f.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -740,7 +740,7 @@ func TestDeltaHWTraceValidity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := cudacapture.Write(outF, cap); err != nil {
+		if err := cudaprof.Write(outF, cap); err != nil {
 			outF.Close()
 			t.Fatal(err)
 		}
@@ -1613,7 +1613,7 @@ func TestDeltaGateABBARegressionAndSpills(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cap, err := cudacapture.Read(f)
+		cap, err := cudaprof.Read(f)
 		f.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -1626,7 +1626,7 @@ func TestDeltaGateABBARegressionAndSpills(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := cudacapture.Write(outF, cap); err != nil {
+		if err := cudaprof.Write(outF, cap); err != nil {
 			outF.Close()
 			t.Fatal(err)
 		}
@@ -1997,7 +1997,7 @@ func TestAdvisePairWindowRule(t *testing.T) {
 	few := writeMutatedEngineCapture(t, dir, "vllm-few", "vllm", 1, 258, 81, 48, 0,
 		setPrefillGrids("void vllm::reshape_and_cache_flash_kernel<__nv_bfloat16>(int)", map[int]uint32{0: 1, 2: 1, 4: 1}), nil)
 
-	base, target, err := analyzeAdvisePair(vllm, many, rules, cudacapture.Limits{})
+	base, target, err := analyzeAdvisePair(vllm, many, rules, cudaprof.Limits{})
 	if err != nil {
 		t.Fatalf("analyzeAdvisePair: %v", err)
 	}
@@ -2010,7 +2010,7 @@ func TestAdvisePairWindowRule(t *testing.T) {
 		}
 	}
 
-	if _, _, err := analyzeAdvisePair(few, many, rules, cudacapture.Limits{}); err == nil || !strings.Contains(err.Error(), "warm-up rules differ") {
+	if _, _, err := analyzeAdvisePair(few, many, rules, cudaprof.Limits{}); err == nil || !strings.Contains(err.Error(), "warm-up rules differ") {
 		t.Errorf("analyzeAdvisePair with mixed warm-up rules: err = %v, want warm-up rules differ", err)
 	}
 }

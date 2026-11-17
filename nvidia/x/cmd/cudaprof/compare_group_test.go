@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func TestPhaseOf(t *testing.T) {
@@ -68,7 +68,7 @@ func phasedCapture(bwd uint64) []byte {
 }
 
 func TestCompareByPhase(t *testing.T) {
-	capture := func(bwd uint64) *cudacapture.Capture {
+	capture := func(bwd uint64) *cudaprof.Capture {
 		return testCapture(map[string][]byte{"capture.journal": phasedCapture(bwd)}, phaseStatus(1000, 2000))
 	}
 	c, err := compareCaptures(capture(200), capture(250), nil, nil, compareOptions{phase: -1, by: "phase"})

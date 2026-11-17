@@ -7,8 +7,8 @@ import (
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap/httpapi"
 )
 
 func nativeMCPResponse(result *mcp.CallToolResult) (httpapi.Response, error) {
@@ -26,15 +26,15 @@ func nativeMCPResponse(result *mcp.CallToolResult) (httpapi.Response, error) {
 	return reply, nil
 }
 
-func nativeMCPPushCheck(prior, current cudahotswap.State, result *mcp.CallToolResult, source, label string, wrong bool) error {
+func nativeMCPPushCheck(prior, current hotswap.State, result *mcp.CallToolResult, source, label string, wrong bool) error {
 	reply, err := nativeMCPResponse(result)
 	if err != nil {
 		return err
 	}
 	p := reply.Push
-	want := cudahotswap.OutcomeOK
+	want := hotswap.OutcomeOK
 	if wrong {
-		want = cudahotswap.OutcomeWrongAnswer
+		want = hotswap.OutcomeWrongAnswer
 	}
 	if p == nil || p.Report.Outcome != want || !p.Report.Recognized || result.IsError != wrong || !p.Published || p.RolledBack != wrong {
 		return errors.New("MCP control: publication or classified result differs")

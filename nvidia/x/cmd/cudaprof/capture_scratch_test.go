@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestMain gives the package's captures a scratch root of their own, removed
@@ -54,7 +54,7 @@ func TestCaptureScratch(t *testing.T) {
 			if tt.noWrite {
 				orig := writeCaptureLimits
 				t.Cleanup(func() { writeCaptureLimits = orig })
-				writeCaptureLimits = func(io.Writer, *cudacapture.Capture, cudacapture.Limits) error {
+				writeCaptureLimits = func(io.Writer, *cudaprof.Capture, cudaprof.Limits) error {
 					return errors.New("encode failed")
 				}
 			}

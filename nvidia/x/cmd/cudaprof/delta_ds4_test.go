@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 func TestDS4OpRules(t *testing.T) {
@@ -203,9 +203,9 @@ func writeDS4Capture(t *testing.T, dir, name string, fx ds4Fixture) string {
 		}
 		s.Value[0] += int64(r.end - r.start)
 	}
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile:    prof,
-		SystemInfo: &cudacapture.SystemInfo{GPUName: "NVIDIA GB10", SMArch: "sm_121", SMCount: 48},
+		SystemInfo: &cudaprof.SystemInfo{GPUName: "NVIDIA GB10", SMArch: "sm_121", SMCount: 48},
 		CodeUnavailable: map[string]string{
 			"source": "fixture", "ptx": "fixture", "cubin": "fixture", "sass": "fixture",
 		},
@@ -219,7 +219,7 @@ func writeDS4Capture(t *testing.T, dir, name string, fx ds4Fixture) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(out, cap); err != nil {
+	if err := cudaprof.Write(out, cap); err != nil {
 		out.Close()
 		t.Fatal(err)
 	}
@@ -477,7 +477,7 @@ func TestAdviseDS4Chain(t *testing.T) {
 		path string
 		want bool
 	}{{before, true}, {after, false}} {
-		cap, err := readCapturePathLimits(tt.path, cudacapture.Limits{})
+		cap, err := readCapturePathLimits(tt.path, cudaprof.Limits{})
 		if err != nil {
 			t.Fatal(err)
 		}

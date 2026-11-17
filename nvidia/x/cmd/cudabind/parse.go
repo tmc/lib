@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/tmc/lib/nvidia/internal/libclang"
+	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"go/token"
 	"go/types"
 	"math"
@@ -12,9 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/tmc/lib/nvidia/x/cudakernel"
-	"github.com/tmc/lib/nvidia/x/internal/libclang"
 )
 
 // A module is what cudabind binds: the kernels and variables of a
@@ -444,7 +443,7 @@ func (b *binder) kernel(c libclang.Cursor, name string) error {
 	}
 	used := make(map[string]bool)
 	for _, name := range []string{"m", "ptrs", "stream", "grid", "block", "sharedBytes", "err",
-		"cuda", "cudamem", "driver", "unsafe", "fmt", "nvrtcx"} {
+		"cuda", "driver", "unsafe", "fmt", "nvrtc"} {
 		used[name] = true
 	}
 	for _, suffix := range []string{"Required", "Count", "Arithmetic", "Extent", "Geometry"} {
@@ -542,14 +541,14 @@ func (b *binder) paramType(t libclang.Type) (typ string, slice bool, err error) 
 	p := c.Pointee()
 	switch pc := p.Canonical(); {
 	case pc.Kind() == libclang.Void, pc.Kind() == libclang.Record && pc.Size() < 0:
-		return "cudamem.Slice[byte]", true, nil
+		return "cuda.Slice[byte]", true, nil
 	case pc.Kind() == libclang.Pointer:
-		return "cudamem.Slice[driver.DevicePtr]", true, nil
+		return "cuda.Slice[driver.DevicePtr]", true, nil
 	case pc.Kind() == libclang.FunctionProto:
 		return "", false, fmt.Errorf("function pointer %s", t.Spelling())
 	}
 	g, err := b.valueType(p)
-	return "cudamem.Slice[" + g.expr + "]", true, err
+	return "cuda.Slice[" + g.expr + "]", true, err
 }
 
 var scalars = map[libclang.TypeKind]string{

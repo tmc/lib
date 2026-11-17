@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // manyFindingsCapture writes a capture whose PC samples stall in n distinct
@@ -40,9 +40,9 @@ func manyFindingsCapture(t *testing.T, n int) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: prof,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
@@ -55,7 +55,7 @@ func manyFindingsCapture(t *testing.T, n int) string {
 			"kernels.sass":  []byte(".section .text.k\n/*0000*/ EXIT;\n"),
 		},
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()

@@ -18,8 +18,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // These host targets publish genuine target-side stacks. Device activities in
@@ -120,7 +119,7 @@ func resilienceCapture(t *testing.T, mode string, ctx context.Context, stdout io
 
 func resilienceTable(t *testing.T, r captureResult) (cudaprof.ExternalStackTable, stackSidecarRead) {
 	t.Helper()
-	got, err := readExternalStackSidecar(filepath.Join(r.ScratchDir, cudacapture.ExternalStacksName), uint64(r.TargetPID), r.Session)
+	got, err := readExternalStackSidecar(filepath.Join(r.ScratchDir, cudaprof.ExternalStacksName), uint64(r.TargetPID), r.Session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +165,7 @@ func TestCaptureResilience_ReexecTwoProcessesAndKilledWriter(t *testing.T) {
 	// it is not evidence of CUPTI or a successful native capture.
 	for i, pid := range []uint64{bad, good} {
 		corr := uint32(171 + i)
-		r.Activities = append(r.Activities, cudacapture.ActivityRecord{Process: pid, Subtype: "external_correlation", ExternalKind: 3, ExternalID: 71, Correlation: corr}, cudacapture.ActivityRecord{Process: pid, Subtype: "kernel", Name: []string{"bad", "good"}[i], Correlation: corr, Start: 10, End: 20, Valid: true})
+		r.Activities = append(r.Activities, cudaprof.ActivityRecord{Process: pid, Subtype: "external_correlation", ExternalKind: 3, ExternalID: 71, Correlation: corr}, cudaprof.ActivityRecord{Process: pid, Subtype: "kernel", Name: []string{"bad", "good"}[i], Correlation: corr, Start: 10, End: 20, Valid: true})
 	}
 	path := filepath.Join(t.TempDir(), "host-control.cudaprof")
 	if _, err := writeCapture(path, r, captureArtifactBudget{FileBytes: 1 << 20, TotalBytes: 4 << 20}); err != nil {
@@ -250,14 +249,14 @@ func TestCaptureResilience_FreshEpochHasNoOldStacks(t *testing.T) {
 	if len(table.Stacks) != 1 || strings.Join(table.Stacks[0].Frames, ";") != "main;fresh" {
 		t.Fatal("stale target stack inherited")
 	}
-	oldPath := fmt.Sprintf("%s.%d", filepath.Join(a.ScratchDir, cudacapture.ExternalStacksName), a.TargetPID)
+	oldPath := fmt.Sprintf("%s.%d", filepath.Join(a.ScratchDir, cudaprof.ExternalStacksName), a.TargetPID)
 	data, err := os.ReadFile(oldPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Copy an old epoch into a new session under the same old PID: only the
 	// epoch check can reject it; filename and record PID deliberately agree.
-	newPath := fmt.Sprintf("%s.%d", filepath.Join(b.ScratchDir, cudacapture.ExternalStacksName), a.TargetPID)
+	newPath := fmt.Sprintf("%s.%d", filepath.Join(b.ScratchDir, cudaprof.ExternalStacksName), a.TargetPID)
 	if err := os.WriteFile(newPath, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +272,7 @@ func TestCaptureResilience_TornTailPreservesCompleteRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudacapture.ExternalStacksName), r.TargetPID)
+	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudaprof.ExternalStacksName), r.TargetPID)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +296,7 @@ func TestCaptureResilience_CorruptProcessDoesNotDropGoodProcess(t *testing.T) {
 	}
 	var bad, good uint64
 	fmt.Sscanf(out.String(), "%d %d", &bad, &good)
-	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudacapture.ExternalStacksName), bad)
+	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudaprof.ExternalStacksName), bad)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +334,7 @@ func TestCaptureResilience_FilenamePIDCannotBorrowAnotherStack(t *testing.T) {
 	}
 	var bad, good uint64
 	fmt.Sscanf(out.String(), "%d %d", &bad, &good)
-	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudacapture.ExternalStacksName), bad)
+	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudaprof.ExternalStacksName), bad)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -356,7 +355,7 @@ func TestCaptureResilience_OversizedRowsAreBoundedAndCounted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := filepath.Join(r.ScratchDir, cudacapture.ExternalStacksName)
+	base := filepath.Join(r.ScratchDir, cudaprof.ExternalStacksName)
 	path := fmt.Sprintf("%s.%d", base, r.TargetPID)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
@@ -389,13 +388,13 @@ func TestCaptureResilience_LargeCorruptProcessKeepsSmallGoodAttachment(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := filepath.Join(r.ScratchDir, cudacapture.ExternalStacksName)
+	base := filepath.Join(r.ScratchDir, cudaprof.ExternalStacksName)
 	if err := os.WriteFile(base+".999999999", []byte(strings.Repeat("x", maxStackSidecarRowBytes+1)+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	pid := uint64(r.TargetPID)
 	// Synthetic activity tests only optional-file finalization, not CUPTI.
-	r.Activities = []cudacapture.ActivityRecord{{Process: pid, Subtype: "external_correlation", ExternalKind: 3, ExternalID: 71, Correlation: 171}, {Process: pid, Subtype: "kernel", Name: "good", Correlation: 171, Start: 10, End: 20, Valid: true}}
+	r.Activities = []cudaprof.ActivityRecord{{Process: pid, Subtype: "external_correlation", ExternalKind: 3, ExternalID: 71, Correlation: 171}, {Process: pid, Subtype: "kernel", Name: "good", Correlation: 171, Start: 10, End: 20, Valid: true}}
 	path := filepath.Join(t.TempDir(), "capture.cudaprof")
 	if _, err := writeCapture(path, r, captureArtifactBudget{FileBytes: 4096, TotalBytes: 1 << 20}); err != nil {
 		t.Fatal(err)
@@ -405,7 +404,7 @@ func TestCaptureResilience_LargeCorruptProcessKeepsSmallGoodAttachment(t *testin
 		t.Fatal(err)
 	}
 	assertStack(t, samplesByName(cap)["good"], "matched", "main;good")
-	if len(cap.Files[cudacapture.ExternalStacksName]) == 0 {
+	if len(cap.Files[cudaprof.ExternalStacksName]) == 0 {
 		t.Fatal("corrupt raw file removed intact normalized attachment")
 	}
 	if !strings.Contains(strings.Join(cap.Profile.Comments, "\n"), "discarded sidecar records exact: 1") {
@@ -419,7 +418,7 @@ func TestCaptureResilience_DiscardUnitsDoNotInventStackLosses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudacapture.ExternalStacksName), r.TargetPID)
+	path := fmt.Sprintf("%s.%d", filepath.Join(r.ScratchDir, cudaprof.ExternalStacksName), r.TargetPID)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		t.Fatal(err)
@@ -448,7 +447,7 @@ func TestCaptureResilience_InvalidMetadataCannotCreateEmptySuccess(t *testing.T)
 }
 
 func TestCaptureResilience_UnreadFileHasUnknownRecordCount(t *testing.T) {
-	base := filepath.Join(t.TempDir(), cudacapture.ExternalStacksName)
+	base := filepath.Join(t.TempDir(), cudaprof.ExternalStacksName)
 	if err := os.Mkdir(base+".9", 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +467,7 @@ func TestCaptureResilience_UnreadFileHasUnknownRecordCount(t *testing.T) {
 func TestCaptureResilience_AllReadsConsumeAggregateBudget(t *testing.T) {
 	for _, mode := range []string{"partial-error", "post-stat-growth"} {
 		t.Run(mode, func(t *testing.T) {
-			base := filepath.Join(t.TempDir(), cudacapture.ExternalStacksName)
+			base := filepath.Join(t.TempDir(), cudaprof.ExternalStacksName)
 			good := "{\"version\":1,\"kind\":\"stack\",\"process\":1,\"external_id\":1,\"frames\":[\"good\"]}\n"
 			if err := os.WriteFile(base, []byte(good), 0600); err != nil {
 				t.Fatal(err)

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // moduleSession is the session every test here writes journals under.
@@ -119,7 +119,7 @@ func TestModuleImagesAreEmbedded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestModuleAttributionLabelsSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	c, err := cudacapture.Read(f)
+	c, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatalf("read capture: %v", err)
 	}

@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/google/pprof/driver"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/elfinspect"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // loadRetainedImages indexes code kept without the complete source/PTX/SASS
@@ -22,7 +22,7 @@ func (t *objectTool) loadRetainedImages() error {
 	if t.capture == nil {
 		return nil
 	}
-	roles := []cudacapture.CodeFiles{t.capture.Code}
+	roles := []cudaprof.CodeFiles{t.capture.Code}
 	for _, m := range t.capture.Modules {
 		roles = append(roles, m.Code)
 	}
@@ -49,11 +49,11 @@ func (t *objectTool) loadRetainedImages() error {
 			var err error
 			if item.cubin {
 				// A retained listing also works on hosts without the CUDA tools.
-				var dis *cudasass.Disassembly
+				var dis *sass.Disassembly
 				if listing := t.capture.Files[role.SASS]; len(listing) > 0 {
-					dis, err = cudasass.ParseString(string(listing))
+					dis, err = sass.ParseString(string(listing))
 				} else {
-					dis, err = cudasass.DisassembleCUBIN(data)
+					dis, err = sass.DisassembleCUBIN(data)
 				}
 				if err == nil {
 					image, err = retainedCUBINImage(path, data, dis)
@@ -75,7 +75,7 @@ func (t *objectTool) loadRetainedImages() error {
 
 // retainedCUBINImage uses ELF file offsets, not device PCs. No profile samples,
 // instruction costs, or source associations are manufactured here.
-func retainedCUBINImage(path string, data []byte, dis *cudasass.Disassembly) (*objectImage, error) {
+func retainedCUBINImage(path string, data []byte, dis *sass.Disassembly) (*objectImage, error) {
 	e, err := elfinspect.OpenCubin(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("read cubin: %w", err)

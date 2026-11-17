@@ -6,9 +6,9 @@ import (
 	"strconv"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
 type traceExportIdentity struct {
@@ -117,7 +117,7 @@ func exportReceipt(command string, identity traceExportIdentity, records []trace
 	return r
 }
 
-func captureExportStatus(capture *cudacapture.Capture) captureResult {
+func captureExportStatus(capture *cudaprof.Capture) captureResult {
 	var envelope struct {
 		Status captureResult `json:"status"`
 	}

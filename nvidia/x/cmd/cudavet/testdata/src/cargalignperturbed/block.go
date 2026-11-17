@@ -4,11 +4,11 @@
 // differ, which is what the perturbation control asserts.
 package block
 
-import "github.com/tmc/lib/nvidia/x/cudakernel"
+import "github.com/tmc/lib/nvidia/x/cuda/kernel"
 
-var schema, _ = cudakernel.NewSchema(
-	cudakernel.Param{Name: "n", Type: "u32", Offset: 0},
-	cudakernel.Param{Name: "p", Type: "ptr", IsPointer: true, Offset: 4}, // want `parameter p declares offset 4; cudakernel.Schema places it at offset 16`
+var schema, _ = kernel.NewSchema(
+	kernel.Param{Name: "n", Type: "u32", Offset: 0},
+	kernel.Param{Name: "p", Type: "ptr", IsPointer: true, Offset: 4}, // want `parameter p declares offset 4; cudakernel.Schema places it at offset 16`
 )
 
 //cuda:kernelparams

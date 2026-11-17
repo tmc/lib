@@ -9,13 +9,13 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 func TestOverviewHTMLScopesAndEscaping(t *testing.T) {
 	records := timeline.Records{Activities: []timeline.Activity{{Journal: "j", Subtype: "kernel", Name: "<script>raw</script>", Start: 10, End: 20}}}
-	report := overview.Analyze(records, "driver", nil)
+	report := cudaprof.AnalyzeOverview(records, "driver", nil)
 	result := overviewResult{Capture: "<capture>", Completeness: "partial", Stationarity: "unassessed", Correctness: "unverified", Overview: report, Raw: overviewRaw(records, report)}
 	var output bytes.Buffer
 	if err := writeOverviewHTML(&output, result); err != nil {
@@ -101,7 +101,7 @@ func TestOverviewArguments(t *testing.T) {
 
 func TestOverviewRawSequencePreserved(t *testing.T) {
 	records := timeline.Records{Activities: []timeline.Activity{{Journal: "j", Sequence: 42, Subtype: "kernel", Start: 1, End: 2}}}
-	report := overview.Analyze(records, "driver", nil)
+	report := cudaprof.AnalyzeOverview(records, "driver", nil)
 	raw := overviewRaw(records, report)
 	if len(raw) != 1 || raw[0].Sequence != 42 || raw[0].Reference.Index != 0 {
 		t.Fatalf("source identity=%+v", raw)

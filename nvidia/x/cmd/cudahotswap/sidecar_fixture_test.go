@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 func sidecarExpressionFixture(fused bool) (egraph.Source, map[string][]float32, error) {

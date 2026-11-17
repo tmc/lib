@@ -15,25 +15,25 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // endpointConfig carries file references, never inline authentication secrets.
 // Workload responses are preserved as raw bytes and source hashes in the output.
 type endpointConfig struct {
-	Method          string                       `json:"method,omitempty"`
-	BodyFile        string                       `json:"body_file,omitempty"`
-	MaxPages        int                          `json:"max_pages,omitempty"`
-	URL             string                       `json:"url"`
-	HeadersFile     string                       `json:"headers_file,omitempty"`
-	BearerTokenFile string                       `json:"bearer_token_file,omitempty"`
-	CAFile          string                       `json:"ca_file,omitempty"`
-	AllowHTTP       bool                         `json:"allow_http,omitempty"`
-	Timeout         time.Duration                `json:"timeout_nanos"`
-	MaxBytes        int64                        `json:"max_bytes"`
-	Workload        *nvtelemetry.WorkloadSource  `json:"workload,omitempty"`
-	Managed         *nvtelemetry.ManagedImport   `json:"managed,omitempty"`
-	Devices         []nvtelemetry.DeviceMetadata `json:"devices,omitempty"`
+	Method          string                     `json:"method,omitempty"`
+	BodyFile        string                     `json:"body_file,omitempty"`
+	MaxPages        int                        `json:"max_pages,omitempty"`
+	URL             string                     `json:"url"`
+	HeadersFile     string                     `json:"headers_file,omitempty"`
+	BearerTokenFile string                     `json:"bearer_token_file,omitempty"`
+	CAFile          string                     `json:"ca_file,omitempty"`
+	AllowHTTP       bool                       `json:"allow_http,omitempty"`
+	Timeout         time.Duration              `json:"timeout_nanos"`
+	MaxBytes        int64                      `json:"max_bytes"`
+	Workload        *telemetry.WorkloadSource  `json:"workload,omitempty"`
+	Managed         *telemetry.ManagedImport   `json:"managed,omitempty"`
+	Devices         []telemetry.DeviceMetadata `json:"devices,omitempty"`
 }
 
 func readEndpointConfig(path string) (endpointConfig, *http.Client, *http.Request, error) {
@@ -197,20 +197,20 @@ func runFetchEndpoint(args []string, stdout, stderr io.Writer) error {
 		if c.MaxPages > 0 {
 			switch c.Workload.Provider {
 			case "mlflow":
-				result, err = nvtelemetry.FetchMLflowHistoryPages(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
+				result, err = telemetry.FetchMLflowHistoryPages(ctx, client, request, *c.Workload, telemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
 			case "clearml":
-				result, err = nvtelemetry.FetchClearMLScalarPages(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
+				result, err = telemetry.FetchClearMLScalarPages(ctx, client, request, *c.Workload, telemetry.WorkloadLimits{MaxBytes: c.MaxBytes}, c.MaxPages)
 			default:
 				return errors.New("workload provider does not support pagination")
 			}
 		} else {
-			result, err = nvtelemetry.FetchWorkload(ctx, client, request, *c.Workload, nvtelemetry.WorkloadLimits{MaxBytes: c.MaxBytes})
+			result, err = telemetry.FetchWorkload(ctx, client, request, *c.Workload, telemetry.WorkloadLimits{MaxBytes: c.MaxBytes})
 		}
 	} else {
 		if c.MaxPages != 0 {
 			return errors.New("managed endpoint does not support pagination")
 		}
-		result, err = nvtelemetry.FetchManaged(ctx, client, request, *c.Managed, nvtelemetry.RealClock{}, c.MaxBytes)
+		result, err = telemetry.FetchManaged(ctx, client, request, *c.Managed, telemetry.RealClock{}, c.MaxBytes)
 	}
 	if err != nil {
 		return err
@@ -222,14 +222,14 @@ type managedEndpointSampler struct {
 	config  endpointConfig
 	client  *http.Client
 	request *http.Request
-	clock   nvtelemetry.Clock
+	clock   telemetry.Clock
 }
 
-func (s *managedEndpointSampler) Devices() []nvtelemetry.DeviceMetadata {
-	return append([]nvtelemetry.DeviceMetadata(nil), s.config.Devices...)
+func (s *managedEndpointSampler) Devices() []telemetry.DeviceMetadata {
+	return append([]telemetry.DeviceMetadata(nil), s.config.Devices...)
 }
-func (s *managedEndpointSampler) Sample(ctx context.Context) ([]nvtelemetry.Reading, error) {
-	sample, err := nvtelemetry.FetchManaged(ctx, s.client, s.request, *s.config.Managed, s.clock, s.config.MaxBytes)
+func (s *managedEndpointSampler) Sample(ctx context.Context) ([]telemetry.Reading, error) {
+	sample, err := telemetry.FetchManaged(ctx, s.client, s.request, *s.config.Managed, s.clock, s.config.MaxBytes)
 	if err != nil {
 		return nil, err
 	}

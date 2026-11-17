@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func testCaptureWithCFG(t *testing.T) (*cudacapture.Capture, string) {
+func testCaptureWithCFG(t *testing.T) (*cudaprof.Capture, string) {
 	t.Helper()
 	fn := &profile.Function{ID: 1, Name: "compute", Filename: "kernels.cu"}
 	loc := &profile.Location{ID: 1, Line: []profile.Line{{Function: fn, Line: 1}}}
@@ -33,9 +33,9 @@ func testCaptureWithCFG(t *testing.T) (*cudacapture.Capture, string) {
 }
 `
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: p,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
@@ -60,7 +60,7 @@ func testCaptureWithCFG(t *testing.T) (*cudacapture.Capture, string) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	return cap, capturePath
@@ -70,7 +70,7 @@ func TestExtractIncludesDOTFiles(t *testing.T) {
 	_, capturePath := testCaptureWithCFG(t)
 	extractDir := filepath.Join(t.TempDir(), "extracted")
 
-	if err := extract(extractDir, capturePath, cudacapture.Limits{}); err != nil {
+	if err := extract(extractDir, capturePath, cudaprof.Limits{}); err != nil {
 		t.Fatalf("extract failed: %v", err)
 	}
 
@@ -168,7 +168,7 @@ func TestRunInspectCFG(t *testing.T) {
 		{"invalid arg count", []string{"--cfg"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := runInspectCFG(tc.args, cudacapture.Limits{})
+			err := runInspectCFG(tc.args, cudaprof.Limits{})
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("runInspectCFG(%v) err = %v, wantErr = %v", tc.args, err, tc.wantErr)
 			}
@@ -182,18 +182,18 @@ func TestRunInspectCFG(t *testing.T) {
 // module as a single digraph named "f" holding a "cluster_<function>" subgraph
 // per function, so a --cfg that filtered on the digraph name found no kernel
 // in any real capture and refused them all.
-const nvdisasmCFG = "../../cudasass/testdata/roundtrip/sm121a-roundtrip.bbcfg.dot"
+const nvdisasmCFG = "../../isa/sass/testdata/roundtrip/sm121a-roundtrip.bbcfg.dot"
 
 func TestPrintCaptureCFGOnDisassemblerOutput(t *testing.T) {
 	dot, err := os.ReadFile(nvdisasmCFG)
 	if err != nil {
 		t.Fatalf("read nvdisasm CFG fixture: %v", err)
 	}
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: &profile.Profile{
 			SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}},
 		},
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernel.cu",
 			BBCFG:  "kernel.bbcfg.dot",
 		},

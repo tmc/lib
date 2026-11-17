@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 type sidecarTestLease struct {
@@ -123,7 +123,7 @@ func TestSidecarCheckCompletionAndPoison(t *testing.T) {
 		}
 		return p, nil
 	}
-	if err := a.check(context.Background(), cudahotswap.State{}); err != nil {
+	if err := a.check(context.Background(), hotswap.State{}); err != nil {
 		t.Fatal(err)
 	}
 	if inputs[0] != 999 || restored != 1 {
@@ -133,11 +133,11 @@ func TestSidecarCheckCompletionAndPoison(t *testing.T) {
 		t.Fatal("completion/lease ownership changed")
 	}
 	missing = true
-	if err := a.check(context.Background(), cudahotswap.State{}); err == nil {
+	if err := a.check(context.Background(), hotswap.State{}); err == nil {
 		t.Fatal("missing store retained previous output")
 	}
 	p.fail = true
-	if err := a.check(context.Background(), cudahotswap.State{}); err == nil || a.pending != p {
+	if err := a.check(context.Background(), hotswap.State{}); err == nil || a.pending != p {
 		t.Fatal("failed wait lost owner")
 	}
 	p.fail = false
@@ -166,7 +166,7 @@ func TestSidecarCLIRequiresExplicitFlags(t *testing.T) {
 		{"-watch", "x.cu", "-sidecar", "x.json", "-inputs", "i.json", "-entry", "chain", "-n", "32"},
 	} {
 		called := false
-		err := run(context.Background(), args, &bytes.Buffer{}, &bytes.Buffer{}, func(context.Context, config) (*cudahotswap.Service, func() error, error) {
+		err := run(context.Background(), args, &bytes.Buffer{}, &bytes.Buffer{}, func(context.Context, config) (*hotswap.Service, func() error, error) {
 			called = true
 			return nil, nil, errors.New("unexpected setup")
 		})

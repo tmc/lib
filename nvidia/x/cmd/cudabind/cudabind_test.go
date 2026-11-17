@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/internal/libclang"
+	"github.com/tmc/lib/nvidia/internal/libclang"
 )
 
 func TestCamel(t *testing.T) {
@@ -57,9 +57,8 @@ func TestGeneratedTypes(t *testing.T) {
 	valid := `package testvec
 import (
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
-func generatedTypesCompile(m *vecModule, s *cuda.Stream, x cudamem.Slice[float32]) error {
+func generatedTypesCompile(m *vecModule, s *cuda.Stream, x cuda.Slice[float32]) error {
 	return m.scaleAll(s, [3]uint32{1, 1, 1}, [3]uint32{32, 1, 1}, x, int32(4))
 }
 `

@@ -10,38 +10,38 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudakernel"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"golang.org/x/tools/go/analysis"
 )
 
 // The declaration-only fixture supplies Go type identity. All device offsets
 // and rejection decisions below come from the actual cudakernel.NewSchema.
-type cargalignImporter struct{ pkg *types.Package }
+type cargalignImporter map[string]*types.Package
 
-func (i cargalignImporter) Import(path string) (*types.Package, error) {
-	if path != cudakernelPath {
-		return nil, fmt.Errorf("unexpected import %q", path)
+func (m cargalignImporter) Import(path string) (*types.Package, error) {
+	if p, ok := m[path]; ok {
+		return p, nil
 	}
-	return i.pkg, nil
+	return nil, fmt.Errorf("unexpected import %q", path)
 }
-func cargalignTypes(t testing.TB) *types.Package {
+func cargalignTypes(t testing.TB) cargalignImporter {
 	t.Helper()
-	body, err := os.ReadFile("testdata/src/github.com/tmc/lib/nvidia/x/cudakernel/abi.go")
+	canonBody, err := os.ReadFile("testdata/src/github.com/tmc/lib/nvidia/x/cuda/kernel/abi.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fs := token.NewFileSet()
-	f, err := parser.ParseFile(fs, "abi.go", body, 0)
+	cf, err := parser.ParseFile(fs, "kernel_abi.go", canonBody, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := new(types.Config).Check(cudakernelPath, fs, []*ast.File{f}, nil)
+	canonPkg, err := new(types.Config).Check(cudakernelCanonicalPath, fs, []*ast.File{cf}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return cargalignImporter{cudakernelCanonicalPath: canonPkg}
 }
-func cargalignPass(t testing.TB, pkg *types.Package, source string) (*analysis.Pass, *[]analysis.Diagnostic) {
+func cargalignPass(t testing.TB, imp cargalignImporter, source string) (*analysis.Pass, *[]analysis.Diagnostic) {
 	t.Helper()
 	fs := token.NewFileSet()
 	file, err := parser.ParseFile(fs, "layout.go", source, parser.ParseComments)
@@ -50,7 +50,7 @@ func cargalignPass(t testing.TB, pkg *types.Package, source string) (*analysis.P
 	}
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	sizes := types.SizesFor("gc", "amd64")
-	conf := types.Config{Importer: cargalignImporter{pkg}, Sizes: sizes}
+	conf := types.Config{Importer: imp, Sizes: sizes}
 	checked, err := conf.Check("fixture", fs, []*ast.File{file}, info)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func FuzzCargalignLayout(f *testing.F) {
 			return 0
 		}
 		mode, count := int(at(0)%7), int(at(1)%5)
-		paramType, schemaType := "cudakernel.Param", "cudakernel.Schema"
+		paramType, schemaType := "kernel.Param", "kernel.Schema"
 		if at(29)&1 != 0 {
 			paramType, schemaType = "ParamAlias", "SchemaAlias"
 		}
@@ -107,12 +107,12 @@ func FuzzCargalignLayout(f *testing.F) {
 		aligns := []int{0, -1, 1, 2, 3, 4, 8, 16}
 		names := []string{"u32", "ptr", "u8", "u64"}
 		goTypes := []string{"uint32", "uintptr", "uint8", "uint64"}
-		params := make([]cudakernel.Param, count)
+		params := make([]kernel.Param, count)
 		offsets := make([]bool, count)
 		var literals, fields []string
 		for i := range params {
 			k := int(at(2+i*5) % 4)
-			p := cudakernel.Param{Name: fmt.Sprintf("p%d", i), Type: names[k], IsPointer: k == 1, ByteWidth: widths[int(at(3+i*5))%len(widths)], Alignment: aligns[int(at(4+i*5))%len(aligns)]}
+			p := kernel.Param{Name: fmt.Sprintf("p%d", i), Type: names[k], IsPointer: k == 1, ByteWidth: widths[int(at(3+i*5))%len(widths)], Alignment: aligns[int(at(4+i*5))%len(aligns)]}
 			offsets[i] = at(6+i*5)&1 != 0
 			p.Offset = int(at(5+i*5) % 33)
 			if !offsets[i] {
@@ -129,7 +129,7 @@ func FuzzCargalignLayout(f *testing.F) {
 			}
 			params[i] = p
 		}
-		head := "package fixture\nimport \"github.com/tmc/lib/nvidia/x/cudakernel\"\ntype ParamAlias = cudakernel.Param\ntype SchemaAlias = cudakernel.Schema\n"
+		head := "package fixture\nimport \"github.com/tmc/lib/nvidia/x/cuda/kernel\"\ntype ParamAlias = kernel.Param\ntype SchemaAlias = kernel.Schema\n"
 		var body string
 		total := int(at(31) % 49)
 		implicitTotal := at(30)&1 != 0
@@ -139,7 +139,7 @@ func FuzzCargalignLayout(f *testing.F) {
 			for _, s := range literals {
 				args = append(args, paramType+s)
 			}
-			body = "var _,_ = cudakernel.NewSchema(" + strings.Join(args, ",") + ")"
+			body = "var _,_ = kernel.NewSchema(" + strings.Join(args, ",") + ")"
 		case 1:
 			body = "var _ = " + schemaType + "{Params:[]" + paramType + "{" + strings.Join(literals, ",") + "}"
 			if !implicitTotal {
@@ -151,13 +151,13 @@ func FuzzCargalignLayout(f *testing.F) {
 		case 2:
 			body = "var total int\nvar _ = " + schemaType + "{Params:[]" + paramType + "{},TotalParamBytes:total}"
 		case 3:
-			body = "var params []" + paramType + "\nvar _,_ = cudakernel.NewSchema(params...)"
+			body = "var params []" + paramType + "\nvar _,_ = kernel.NewSchema(params...)"
 		case 4:
 			body = "var _ = " + schemaType + "{[]" + paramType + "{},0}"
 		case 5:
 			body = "var params []" + paramType + "\nvar _ = " + schemaType + "{Params:params}"
 		case 6:
-			body = "var _ cudakernel.Schema\n//cuda:kernelparams\ntype Args struct{" + strings.Join(fields, ";") + "}"
+			body = "var _ kernel.Schema\n//cuda:kernelparams\ntype Args struct{" + strings.Join(fields, ";") + "}"
 			if at(29)&2 != 0 {
 				body = "type Small struct{" + strings.Join(fields, ";") + "}\n//cuda:kernelparams\ntype Args = Small"
 			}
@@ -174,7 +174,7 @@ func FuzzCargalignLayout(f *testing.F) {
 			reasons := map[int]string{2: "total parameter bytes are not constant", 3: "parameters are not written as literals", 4: "schema fields are not keyed literals", 5: "parameters are not written as constant literals"}
 			want = []string{"kernel parameter layout not checked: " + reasons[mode]}
 		} else {
-			schema, err := cudakernel.NewSchema(params...)
+			schema, err := kernel.NewSchema(params...)
 			if err != nil {
 				want = append(want, fmt.Sprintf("cudakernel.NewSchema rejects these parameters: %v", err))
 			} else if mode == 6 {

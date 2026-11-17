@@ -218,6 +218,25 @@ To plan an adaptive one-sided NCCL GIN collective across network rails:
 
 To print the usage of a command:
   cudaprof help [command]
+Additional profiling, tracing, benchmark, and qualification commands:
+  cudaprof recorded [flags]
+  cudaprof repro [-record replay.json | -attribute sanitizer.log] capture.json
+  cudaprof tracehost -pid P -library PATH -version V [flags]
+  cudaprof cuptimetrics [-device N] [-additive] [-match SUBSTR] [-sets]
+  cudaprof cuptibench-import [flags] [file...]
+  cudaprof nsysgaps [flags] capture.sqlite
+  cudaprof otlpsend [flags] [spans.jsonl]
+  cudaprof requesttrace [flags]
+  cudaprof tracecheck [flags] [spans.jsonl]
+  cudaprof tracesummary [flags] [spans.jsonl]
+  cudaprof pairedtiming [flags] [file]
+  cudaprof streamceiling [flags]
+  cudaprof loadprofile [flags]
+  cudaprof servebench <subcommand> [flags]
+  cudaprof trainstat <subcommand> [flags]
+  cudaprof diagdemo [flags]
+  cudaprof diageval [flags]
+  cudaprof runbook <pack|run|redact|validate|weights> [flags]
 `
 
 const (
@@ -243,7 +262,7 @@ type command struct {
 
 // commands returns the subcommands that run dispatches.
 func commands() []command {
-	return []command{
+	return allCommandsWithFolded([]command{
 		{name: "isolation", run: func(args []string) error { return runIsolationCommand(args[1:], os.Stdout) }},
 		{name: "trace", run: func(args []string) error { return runTraceCommand(args[1:]) }},
 		{name: "summary", usage: summaryUsage, run: func(args []string) error { return runTraceAlias("summary", args) }},
@@ -307,7 +326,11 @@ func commands() []command {
 		{name: "-pack", usage: packUsage, run: runPackCommand},
 		{name: "version", usage: versionUsage, run: runVersionCommand},
 		{name: "help", usage: helpUsage, run: runHelpCommand},
-	}
+	})
+}
+
+func allCommandsWithFolded(base []command) []command {
+	return append(base, foldedCommands()...)
 }
 
 // lookupCommand returns the command named by arg, the first argument.

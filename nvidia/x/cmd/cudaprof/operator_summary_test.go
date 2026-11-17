@@ -14,10 +14,10 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/cudaworkload"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 func commandOperatorDigest(raw []byte) string {
@@ -27,27 +27,27 @@ func commandOperatorDigest(raw []byte) string {
 
 func operatorCommandInputs(t *testing.T) ([]string, string, string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "cudadiag", "testdata", "activity-v1.jsonl"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "obs", "diag", "testdata", "activity-v1.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := cudaworkload.ProcessGenID{PID: 1, Generation: 2}
-	cs := cudaworkload.ContextStreamID{Context: 3, Stream: 4}
+	p := diag.ProcessGenID{PID: 1, Generation: 2}
+	cs := diag.ContextStreamID{Context: 3, Stream: 4}
 	r := tracecontract.Receipt{Version: 1, Command: "constructed", InputPath: "activities.jsonl", InputSHA256: commandOperatorDigest(raw), Kind: "capture", Backends: []tracecontract.Backend{{Name: "synthetic"}}, Gates: map[string]tracecontract.Gate{}, Partial: true}
 	for _, name := range []string{"collector", "import", "workload", "stationarity", "shape", "correctness"} {
 		r.Gates[name] = tracecontract.Gate{Disposition: "unavailable", Reason: "constructed", Provenance: "host control"}
 	}
 	memberRaw := []byte("constructed framework member records")
-	ref := nvtelemetry.OperatorReference{SHA256: commandOperatorDigest(memberRaw), Locator: "record:1"}
-	members := []nvtelemetry.OperatorMember{{ID: "fx:1", Name: "same", Schema: "constructed", Source: ref}, {ID: "fx:2", Name: "same", Schema: "constructed", Source: ref}}
-	binding := nvtelemetry.OperatorBinding{Process: p, OpID: 9, Context: cs, CompilerBuild: "constructed"}
-	inv, err := json.Marshal(nvtelemetry.OperatorInventory{Version: 1, RunID: "run", Binding: binding, Members: members})
+	ref := telemetry.OperatorReference{SHA256: commandOperatorDigest(memberRaw), Locator: "record:1"}
+	members := []telemetry.OperatorMember{{ID: "fx:1", Name: "same", Schema: "constructed", Source: ref}, {ID: "fx:2", Name: "same", Schema: "constructed", Source: ref}}
+	binding := telemetry.OperatorBinding{Process: p, OpID: 9, Context: cs, CompilerBuild: "constructed"}
+	inv, err := json.Marshal(telemetry.OperatorInventory{Version: 1, RunID: "run", Binding: binding, Members: members})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := nvtelemetry.OperatorContext{Version: 1, RunID: "run", Producer: "constructed", ProducerVersion: "1", ProducerSchema: "host-control-v1", SourceClass: "synthetic", Receipt: r, Batch: cudaworkload.ActivityBatch{Session: "session", Run: "run", ClockEpoch: "epoch", EvidenceRef: r.InputSHA256, Process: p, ExternalKind: cupti.ExternalCorrelationKindCustom0}, Annotations: []cudaworkload.HostSubmission{{Process: p, OpID: 9, Symbol: "cuLaunchKernel", Workload: cudaworkload.WorkloadIdentity{Process: p, WorkloadName: "constructed", RunID: "run"}, Context: cs, Provenance: cudaworkload.ProvenanceCUPTI, EvidenceRef: "constructed annotation"}}, Artifacts: map[string][]byte{ref.SHA256: memberRaw, commandOperatorDigest(inv): inv}, Groups: []nvtelemetry.OperatorGroup{{ID: "fusion", Binding: binding, Members: members, InventorySource: &nvtelemetry.OperatorReference{SHA256: commandOperatorDigest(inv), Locator: "inventory"}}}}
+	c := telemetry.OperatorContext{Version: 1, RunID: "run", Producer: "constructed", ProducerVersion: "1", ProducerSchema: "host-control-v1", SourceClass: "synthetic", Receipt: r, Batch: diag.ActivityBatch{Session: "session", Run: "run", ClockEpoch: "epoch", EvidenceRef: r.InputSHA256, Process: p, ExternalKind: cupti.ExternalCorrelationKindCustom0}, Annotations: []diag.HostSubmission{{Process: p, OpID: 9, Symbol: "cuLaunchKernel", Workload: diag.WorkloadIdentity{Process: p, WorkloadName: "constructed", RunID: "run"}, Context: cs, Provenance: diag.ProvenanceCUPTI, EvidenceRef: "constructed annotation"}}, Artifacts: map[string][]byte{ref.SHA256: memberRaw, commandOperatorDigest(inv): inv}, Groups: []telemetry.OperatorGroup{{ID: "fusion", Binding: binding, Members: members, InventorySource: &telemetry.OperatorReference{SHA256: commandOperatorDigest(inv), Locator: "inventory"}}}}
 	var metadata bytes.Buffer
-	if err := nvtelemetry.WriteOperatorContext(&metadata, c, nvtelemetry.WorkloadLimits{}); err != nil {
+	if err := telemetry.WriteOperatorContext(&metadata, c, telemetry.WorkloadLimits{}); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -68,7 +68,7 @@ func TestOperatorSummaryCommandPublicDispatch(t *testing.T) {
 		t.Fatal("command not registered")
 	}
 	output := captureStdout(t, func() error { return command.invoke(append([]string{"operator-summary"}, args...)) })
-	var result cudadiag.OperatorSummary
+	var result diag.OperatorSummary
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
 		t.Fatal(err)
 	}

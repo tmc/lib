@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // provenanceCapture ships one cubin and a profile whose mapping claims
 // buildID for it.
-func provenanceCapture(cubin []byte, buildID string) *cudacapture.Capture {
-	return &cudacapture.Capture{
-		Code:  cudacapture.CodeFiles{CUBIN: "kernels.cubin"},
+func provenanceCapture(cubin []byte, buildID string) *cudaprof.Capture {
+	return &cudaprof.Capture{
+		Code:  cudaprof.CodeFiles{CUBIN: "kernels.cubin"},
 		Files: map[string][]byte{"kernels.cubin": cubin},
 		Profile: &profile.Profile{
 			Mapping: []*profile.Mapping{{File: "/build/kernels.cubin", BuildID: buildID}},

@@ -15,10 +15,10 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
-	"github.com/tmc/lib/nvidia/nvrtc"
+	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 var witnessOwner struct {
@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("CUDABIND_NATIVE") != "1" {
 		os.Exit(m.Run())
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
@@ -137,7 +137,7 @@ func witnessBody(path string, body []byte) error {
 	return errors.Join(err, f.Close())
 }
 
-func retainWitnessCompilation(t *testing.T, dev *cuda.Device, function driver.Function, extra string, defines []string, cm *nvrtcx.CompiledModule, output nvrtcx.OutputKind) {
+func retainWitnessCompilation(t *testing.T, dev *cuda.Device, function driver.Function, extra string, defines []string, cm *nvrtc.CompiledModule, output nvrtc.OutputKind) {
 	t.Helper()
 	witnessOwner.Lock()
 	defer witnessOwner.Unlock()
@@ -187,7 +187,7 @@ func retainWitnessCompilation(t *testing.T, dev *cuda.Device, function driver.Fu
 	if err != nil {
 		t.Fatal(err)
 	}
-	nvMajor, nvMinor, err := nvrtc.Version()
+	nvMajor, nvMinor, err := rawnvrtc.Version()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func retainWitnessCompilation(t *testing.T, dev *cuda.Device, function driver.Fu
 
 // newWitnessModule is limited to the kernel-only witnesses. It does not expose
 // the generated global-variable path and never falls back to another image.
-func newWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtcx.CompiledModule, kind nvrtcx.OutputKind) (*vecModule, error) {
+func newWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtc.CompiledModule, kind nvrtc.OutputKind) (*vecModule, error) {
 	t.Helper()
 	if _, _, err := witnessImage(cm, kind); err != nil {
 		return nil, err
@@ -265,16 +265,16 @@ func newWitnessModule(t *testing.T, dev *cuda.Device, cm *nvrtcx.CompiledModule,
 	return m, nil
 }
 
-func witnessImage(cm *nvrtcx.CompiledModule, kind nvrtcx.OutputKind) ([]byte, string, error) {
+func witnessImage(cm *nvrtc.CompiledModule, kind nvrtc.OutputKind) ([]byte, string, error) {
 	if cm == nil {
 		return nil, "", fmt.Errorf("witness receipt: nil compilation")
 	}
 	var image []byte
 	var name string
 	switch kind {
-	case nvrtcx.OutputCUBIN:
+	case nvrtc.OutputCUBIN:
 		image, name = cm.CUBIN(), "cubin"
-	case nvrtcx.OutputPTX:
+	case nvrtc.OutputPTX:
 		image, name = []byte(cm.PTX()), "ptx"
 	default:
 		return nil, "", fmt.Errorf("witness receipt: unsupported selected output %d", kind)

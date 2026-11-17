@@ -7,13 +7,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // This fixture writes synthetic journal-derived values. It exercises the real
 // writeCapture consumer; it does not authenticate a native API producer.
-func trackerStackCapture(t *testing.T, table cudaprof.ExternalStackTable, activities []cudacapture.ActivityRecord, apis []cudacapture.APIRecord) *cudacapture.Capture {
+func trackerStackCapture(t *testing.T, table cudaprof.ExternalStackTable, activities []cudaprof.ActivityRecord, apis []cudaprof.APIRecord) *cudaprof.Capture {
 	t.Helper()
 	scratch := t.TempDir()
 	if table.Version != 0 {
@@ -21,7 +20,7 @@ func trackerStackCapture(t *testing.T, table cudaprof.ExternalStackTable, activi
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(scratch, cudacapture.ExternalStacksName), data, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(scratch, cudaprof.ExternalStacksName), data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -35,17 +34,17 @@ func trackerStackCapture(t *testing.T, table cudaprof.ExternalStackTable, activi
 		t.Fatal(err)
 	}
 	defer f.Close()
-	capture, err := cudacapture.Read(f)
+	capture, err := cudaprof.Read(f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return capture
 }
 
-func trackerStackFixture() (cudaprof.ExternalStackTable, []cudacapture.ActivityRecord, []cudacapture.APIRecord) {
+func trackerStackFixture() (cudaprof.ExternalStackTable, []cudaprof.ActivityRecord, []cudaprof.APIRecord) {
 	return cudaprof.ExternalStackTable{Version: 1, Stacks: []cudaprof.ExternalStackRecord{{Process: 101, ExternalKind: 3, ExternalID: 7, Frames: []string{"main", "Do"}}}},
-		[]cudacapture.ActivityRecord{{Process: 101, Subtype: "external_correlation", Correlation: 77, ExternalKind: 3, ExternalID: 7}, {Process: 101, Subtype: "kernel", Name: "kernel", Correlation: 77, Start: 100, End: 150, Valid: true}},
-		[]cudacapture.APIRecord{{Domain: "runtime", ProcessID: 101, ThreadID: 9, Correlation: 77, Start: 1, End: 2}}
+		[]cudaprof.ActivityRecord{{Process: 101, Subtype: "external_correlation", Correlation: 77, ExternalKind: 3, ExternalID: 7}, {Process: 101, Subtype: "kernel", Name: "kernel", Correlation: 77, Start: 100, End: 150, Valid: true}},
+		[]cudaprof.APIRecord{{Domain: "runtime", ProcessID: 101, ThreadID: 9, Correlation: 77, Start: 1, End: 2}}
 }
 
 func TestCaptureStackTrackerRealAPIConsumer(t *testing.T) {
@@ -91,7 +90,7 @@ func TestCaptureStackTrackerSelectedKind(t *testing.T) {
 	table, activities, apis := trackerStackFixture()
 	table.Stacks[0].ExternalKind = 4
 	activities[0].ExternalKind = 4
-	activities = append(activities, cudacapture.ActivityRecord{Process: 101, Subtype: "external_correlation", Correlation: 77, ExternalKind: 3, ExternalID: 99})
+	activities = append(activities, cudaprof.ActivityRecord{Process: 101, Subtype: "external_correlation", Correlation: 77, ExternalKind: 3, ExternalID: 99})
 	cap := trackerStackCapture(t, table, activities, apis)
 	sample := samplesByName(cap)["kernel"]
 	assertStack(t, sample, "matched", "main;Do")
@@ -106,8 +105,8 @@ func TestCaptureStackTrackerProcessReuse(t *testing.T) {
 	table, activities, apis := trackerStackFixture()
 	activities[1].Name = "proc101"
 	table.Stacks = append(table.Stacks, cudaprof.ExternalStackRecord{Process: 202, ExternalKind: 3, ExternalID: 7, Frames: []string{"other", "Do"}})
-	activities = append(activities, cudacapture.ActivityRecord{Process: 202, Subtype: "external_correlation", Correlation: 77, ExternalKind: 3, ExternalID: 7}, cudacapture.ActivityRecord{Process: 202, Subtype: "kernel", Name: "proc202", Correlation: 77, Start: 200, End: 250, Valid: true})
-	apis = append(apis, cudacapture.APIRecord{Domain: "driver", ProcessID: 202, ThreadID: 10, Correlation: 77, Start: 3, End: 4})
+	activities = append(activities, cudaprof.ActivityRecord{Process: 202, Subtype: "external_correlation", Correlation: 77, ExternalKind: 3, ExternalID: 7}, cudaprof.ActivityRecord{Process: 202, Subtype: "kernel", Name: "proc202", Correlation: 77, Start: 200, End: 250, Valid: true})
+	apis = append(apis, cudaprof.APIRecord{Domain: "driver", ProcessID: 202, ThreadID: 10, Correlation: 77, Start: 3, End: 4})
 	cap := trackerStackCapture(t, table, activities, apis)
 	for name, want := range map[string]string{"proc101": "main;Do", "proc202": "other;Do"} {
 		sample := samplesByName(cap)[name]

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 const (
@@ -85,7 +85,7 @@ type launchManifest struct {
 }
 
 type launchManifestRecord struct {
-	BlockXEvidence      cudaevidence.Value `json:"block_x_evidence"`
+	BlockXEvidence      diag.EvidenceValue `json:"block_x_evidence"`
 	CallbackID          uint32             `json:"callback_id"`
 	ActivityCorrelation uint32             `json:"activity_correlation,omitempty"`
 	Correlation         uint32             `json:"correlation"`

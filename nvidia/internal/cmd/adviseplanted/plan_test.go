@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise/advisecheck"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise/advisecheck"
 )
 
 func TestBuildCorpusPlanBlindAndNonCircular(t *testing.T) {
-	plantedDir := filepath.Join("..", "..", "..", "x", "cudaprof", "advise", "advisecheck", "testdata", "planted")
+	plantedDir := filepath.Join("..", "..", "..", "x", "obs", "cudaprof", "advise", "advisecheck", "testdata", "planted")
 	cfg, labels, sched := BuildCorpusPlan("/tmp/g2/src", 3, 20261109)
 	if want := 183; len(cfg.Specs) != want || len(labels.Cases) != want || len(sched.Order) != want {
 		t.Fatalf("plan sizes = (%d, %d, %d), want %d", len(cfg.Specs), len(labels.Cases), len(sched.Order), want)

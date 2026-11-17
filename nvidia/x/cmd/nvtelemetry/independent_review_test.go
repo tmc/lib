@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -30,7 +30,7 @@ func TestIndependentStrictConfig(t *testing.T) {
 		t.Error("public byte parser bypasses 1MiB bound")
 	}
 }
-func independentStart(t *testing.T, cfg *ParsedConfig, fn func(*ParsedConfig) (nvtelemetry.Sampler, func(), error)) (*Agent, context.CancelFunc, chan error) {
+func independentStart(t *testing.T, cfg *ParsedConfig, fn func(*ParsedConfig) (telemetry.Sampler, func(), error)) (*Agent, context.CancelFunc, chan error) {
 	t.Helper()
 	line := &endpointLine{addr: make(chan string, 1)}
 	a, e := NewAgent(cfg, "", line, io.Discard)
@@ -68,7 +68,7 @@ func TestIndependentReloadMaxAge(t *testing.T) {
 	if e := a.ReloadConfig(&next); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.metricsHandler.Update([]nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: nvtelemetry.EvidenceDerived, Value: 1}}); e != nil {
+	if e := a.metricsHandler.Update([]telemetry.Reading{{Name: telemetry.MetricPowerUsageMW, Unit: telemetry.UnitMilliwatts, DeviceUUID: "GPU-mock", Evidence: telemetry.EvidenceDerived, Value: 1}}); e != nil {
 		t.Fatal(e)
 	}
 	time.Sleep(10 * time.Millisecond)
@@ -84,11 +84,11 @@ func TestIndependentBlockedOwnership(t *testing.T) {
 			entered := make(chan struct{})
 			release := make(chan struct{})
 			var acquired, cleaned atomic.Int32
-			factory := func(*ParsedConfig) (nvtelemetry.Sampler, func(), error) {
+			factory := func(*ParsedConfig) (telemetry.Sampler, func(), error) {
 				n := acquired.Add(1)
-				f := nvtelemetry.NewFakeSampler(nvtelemetry.DeviceMetadata{UUID: "GPU-mock"})
+				f := telemetry.NewFakeSampler(telemetry.DeviceMetadata{UUID: "GPU-mock"})
 				if n == 1 {
-					f.SetFallback(func(context.Context) ([]nvtelemetry.Reading, error) { close(entered); <-release; return nil, nil })
+					f.SetFallback(func(context.Context) ([]telemetry.Reading, error) { close(entered); <-release; return nil, nil })
 				}
 				return f, func() { cleaned.Add(1) }, nil
 			}

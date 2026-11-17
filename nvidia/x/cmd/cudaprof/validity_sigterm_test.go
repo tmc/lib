@@ -16,14 +16,14 @@ import (
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudadiag"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/internal/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
-func buildValidityFixtureCapture(t *testing.T, name string, statusMap map[string]any) (string, *cudacapture.Capture) {
+func buildValidityFixtureCapture(t *testing.T, name string, statusMap map[string]any) (string, *cudaprof.Capture) {
 	t.Helper()
 	prof := &profile.Profile{
 		SampleType: []*profile.ValueType{
@@ -85,7 +85,7 @@ func buildValidityFixtureCapture(t *testing.T, name string, statusMap map[string
 		t.Fatalf("open capture %s: %v", path, err)
 	}
 	defer rf.Close()
-	readCap, err := cudacapture.Read(rf)
+	readCap, err := cudaprof.Read(rf)
 	if err != nil {
 		t.Fatalf("read capture %s: %v", path, err)
 	}
@@ -141,7 +141,7 @@ func assertValidityJSON(t *testing.T, surface string, data []byte) advise.Validi
 }
 
 func TestReportValidityBlock(t *testing.T) {
-	cleanSysInfo := cudadiag.SystemInfo{
+	cleanSysInfo := diag.SystemInfo{
 		Host:                   "gb10-host",
 		OS:                     "linux",
 		Arch:                   "arm64",
@@ -156,7 +156,7 @@ func TestReportValidityBlock(t *testing.T) {
 		ThrottleReasonsBitmask: 0,
 		HostCPUContended:       false,
 	}
-	contendedSysInfo := cudadiag.SystemInfo{
+	contendedSysInfo := diag.SystemInfo{
 		Host:                   "gb10-host",
 		OS:                     "linux",
 		Arch:                   "arm64",
@@ -464,7 +464,7 @@ func TestCaptureSIGTERMProducesCompleteJournal(t *testing.T) {
 			t.Fatalf("open written capture: %v", err)
 		}
 		defer f.Close()
-		capObj, err := cudacapture.Read(f)
+		capObj, err := cudaprof.Read(f)
 		if err != nil {
 			t.Fatalf("read written capture: %v", err)
 		}

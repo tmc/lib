@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaevidence"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // orderedSteps is n training steps on one stream as step 7's campaign B
@@ -30,7 +30,7 @@ func orderedSteps(t *testing.T, n, work int, annotated bool, late map[int]int64,
 		at := int64(1000 * i)
 		if annotated {
 			token := i
-			text, err := marker.Encode(marker.Metadata{Phase: "decode", Token: &token})
+			text, err := cudaprof.Encode(cudaprof.Metadata{Phase: "decode", Token: &token})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,20 +67,20 @@ func TestCampaignStreamOrder(t *testing.T) {
 		annotated bool
 		late      map[int]int64 // base arm only
 		extra     map[int]bool  // base arm only
-		want      cudaevidence.Verdict
+		want      diag.EvidenceVerdict
 		bounds    string
 		order     iteration.StreamOrder // base C1's
 		reason    string
 	}{
-		{"in order", false, nil, nil, cudaevidence.Complete, iteration.DeviceStart, iteration.StreamOrder{}, ""},
-		{"inverted across a boundary", false, map[int]int64{2: 30, 3: 34}, nil, cudaevidence.Incomplete, iteration.DeviceStart,
+		{"in order", false, nil, nil, diag.Complete, iteration.DeviceStart, iteration.StreamOrder{}, ""},
+		{"inverted across a boundary", false, map[int]int64{2: 30, 3: 34}, nil, diag.Incomplete, iteration.DeviceStart,
 			iteration.StreamOrder{Inversions: 2, InvertedStreams: 1, WorstNanos: 34, Crossing: 2, WorstCrossingNanos: 34},
 			"block 1 C1: iteration gate cannot be judged: device timestamps violate stream order: 2 kernels started before a kernel submitted ahead of them on the same stream (worst 34 ns, 1 streams), 2 of them across an iteration boundary (worst 34 ns)"},
-		{"inverted inside steps", true, map[int]int64{2: 30, 3: 34}, nil, cudaevidence.Complete, iteration.NVTXStep,
+		{"inverted inside steps", true, map[int]int64{2: 30, 3: 34}, nil, diag.Complete, iteration.NVTXStep,
 			iteration.StreamOrder{Inversions: 2, InvertedStreams: 1, WorstNanos: 34}, ""},
-		{"real kernel-count change", false, nil, map[int]bool{2: true}, cudaevidence.Fail, iteration.DeviceStart, iteration.StreamOrder{},
+		{"real kernel-count change", false, nil, map[int]bool{2: true}, diag.Fail, iteration.DeviceStart, iteration.StreamOrder{},
 			"iteration gate: steady iterations launched different numbers of kernels: 3 in iteration 0-1,3; 4 in iteration 2"},
-		{"real kernel-count change in steps", true, map[int]int64{3: 30}, map[int]bool{2: true}, cudaevidence.Fail, iteration.NVTXStep,
+		{"real kernel-count change in steps", true, map[int]int64{3: 30}, map[int]bool{2: true}, diag.Fail, iteration.NVTXStep,
 			iteration.StreamOrder{Inversions: 1, InvertedStreams: 1, WorstNanos: 30},
 			"iteration gate: steady steps launched different numbers of kernels: 3 in step 0-1,3-4; 4 in step 2"},
 	}
@@ -106,7 +106,7 @@ func TestCampaignStreamOrder(t *testing.T) {
 			if !strings.Contains(reasons, tt.reason) {
 				t.Errorf("reasons %q, want %q", reasons, tt.reason)
 			}
-			if tt.want == cudaevidence.Incomplete && strings.Contains(reasons, "launched different numbers") && !strings.Contains(reasons, "not judged") {
+			if tt.want == diag.Incomplete && strings.Contains(reasons, "launched different numbers") && !strings.Contains(reasons, "not judged") {
 				t.Errorf("an indeterminate gate reported as a count failure: %q", reasons)
 			}
 			run := r.Blocks[0].Runs[1]
@@ -124,7 +124,7 @@ func TestCampaignStreamOrder(t *testing.T) {
 				t.Errorf("step fallback %q with annotated %v", run.Iteration.StepFallback, tt.annotated)
 			}
 			for _, b := range r.Blocks {
-				if (b.DeviceWindowEffectPct != nil) != (tt.want == cudaevidence.Complete) {
+				if (b.DeviceWindowEffectPct != nil) != (tt.want == diag.Complete) {
 					t.Errorf("block %d effect %v with verdict %s", b.Number, b.DeviceWindowEffectPct, tt.want)
 				}
 			}

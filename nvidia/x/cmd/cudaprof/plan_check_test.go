@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
+	stepplan "github.com/tmc/lib/nvidia/x/ir/plan"
 )
 
 var planCheckOps = []stepplan.LaunchOp{

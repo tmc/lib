@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudaregress"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // fixtureTimeout is the time left before the test binary's -timeout
@@ -82,7 +82,7 @@ func inDriverFreeProcess(t *testing.T) bool {
 	return false
 }
 
-func regressCheckFixture(t *testing.T) (string, string, *cudaregress.ExperimentPlan, observedEnvironmentFile) {
+func regressCheckFixture(t *testing.T) (string, string, *diag.ExperimentPlan, observedEnvironmentFile) {
 	t.Helper()
 	if os.Getenv(regressCheckChildEnv) != "1" {
 		t.Fatal("check fixture outside a fresh process; call inDriverFreeProcess first")
@@ -96,29 +96,29 @@ func regressCheckFixture(t *testing.T) (string, string, *cudaregress.ExperimentP
 		}
 	})
 	dir := t.TempDir()
-	artifact := func(name string) cudaregress.ArtifactRef {
+	artifact := func(name string) diag.ArtifactRef {
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, []byte("supplied "+name+" bytes, never executed"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		digest, size, err := cudaregress.ComputeFileDigest(path)
+		digest, size, err := diag.ComputeFileDigest(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return cudaregress.ArtifactRef{Name: name, Path: path, Digest: digest, SizeBytes: size, Role: name}
+		return diag.ArtifactRef{Name: name, Path: path, Digest: digest, SizeBytes: size, Role: name}
 	}
 	source, binary, library, input, reference := artifact("source"), artifact("binary"), artifact("library"), artifact("input"), artifact("reference")
 	observed := observedEnvironmentFile{
 		Version: 1, Provenance: "independently supplied fixture observation",
-		Environment: cudaregress.Environment{DeviceIndex: 2, DeviceUUID: "supplied-device", Model: "supplied-model", ComputeCapability: "sm_90", Driver: "supplied-driver", CUDA: "supplied-toolkit"},
+		Environment: diag.Environment{DeviceIndex: 2, DeviceUUID: "supplied-device", Model: "supplied-model", ComputeCapability: "sm_90", Driver: "supplied-driver", CUDA: "supplied-toolkit"},
 	}
-	plan, _, err := cudaregress.NewPlanFromIncident(cudaregress.Incident{
+	plan, _, err := diag.NewPlanFromIncident(diag.Incident{
 		ID: "supplied-incident", Admitted: true, ObservedEnvironment: observed.Environment,
-	}, cudaregress.PlanOptions{
-		Sources: []cudaregress.ArtifactRef{source}, Binaries: []cudaregress.ArtifactRef{binary},
-		Libraries: []cudaregress.LibraryRef{{Name: library.Name, Path: library.Path, Digest: library.Digest}},
-		Inputs:    []cudaregress.InputRef{{Name: input.Name, Path: input.Path, Digest: input.Digest, Seed: 17, ShapeDims: []int64{2, 3}}},
-		Oracle:    cudaregress.CorrectnessOracle{Method: "digest-exact", ExpectedDigest: reference.Digest, ReferencePath: reference.Path, ReferenceDigest: reference.Digest},
+	}, diag.PlanOptions{
+		Sources: []diag.ArtifactRef{source}, Binaries: []diag.ArtifactRef{binary},
+		Libraries: []diag.LibraryRef{{Name: library.Name, Path: library.Path, Digest: library.Digest}},
+		Inputs:    []diag.InputRef{{Name: input.Name, Path: input.Path, Digest: input.Digest, Seed: 17, ShapeDims: []int64{2, 3}}},
+		Oracle:    diag.CorrectnessOracle{Method: "digest-exact", ExpectedDigest: reference.Digest, ReferencePath: reference.Path, ReferenceDigest: reference.Digest},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestRegressCheckEnvironmentRequired(t *testing.T) {
 	// The old CLI fabricated exactly these requirements as its observation.
 	plan.DeviceConfig.DeviceIndex, plan.DeviceConfig.DeviceUUID = 0, ""
 	var err error
-	plan.PlanDigest, err = cudaregress.ComputePlanDigest(plan)
+	plan.PlanDigest, err = diag.ComputePlanDigest(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,21 +212,21 @@ func TestRegressCheckEnvironmentDrift(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name   string
-		mutate func(*cudaregress.Environment)
+		mutate func(*diag.Environment)
 	}{
-		{"index", func(e *cudaregress.Environment) { e.DeviceIndex++ }},
-		{"uuid", func(e *cudaregress.Environment) { e.DeviceUUID = "" }},
-		{"model", func(e *cudaregress.Environment) { e.Model = "different" }},
-		{"architecture", func(e *cudaregress.Environment) { e.ComputeCapability = "" }},
-		{"driver", func(e *cudaregress.Environment) { e.Driver = "different" }},
-		{"toolkit", func(e *cudaregress.Environment) { e.CUDA = "" }},
+		{"index", func(e *diag.Environment) { e.DeviceIndex++ }},
+		{"uuid", func(e *diag.Environment) { e.DeviceUUID = "" }},
+		{"model", func(e *diag.Environment) { e.Model = "different" }},
+		{"architecture", func(e *diag.Environment) { e.ComputeCapability = "" }},
+		{"driver", func(e *diag.Environment) { e.Driver = "different" }},
+		{"toolkit", func(e *diag.Environment) { e.CUDA = "" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			planPath, envPath, _, observed := regressCheckFixture(t)
 			test.mutate(&observed.Environment)
 			writeJSONFile(t, envPath, observed)
 			var output bytes.Buffer
-			if err := runRegressCheckCommand([]string{"-plan", planPath, "-environment", envPath}, &output); !errors.Is(err, cudaregress.ErrEnvironmentDrift) || output.Len() != 0 {
+			if err := runRegressCheckCommand([]string{"-plan", planPath, "-environment", envPath}, &output); !errors.Is(err, diag.ErrEnvironmentDrift) || output.Len() != 0 {
 				t.Fatalf("incompatible observation lost drift refusal: output=%q error=%v", output.String(), err)
 			}
 		})
@@ -238,14 +238,14 @@ func TestRegressCheckEnvironmentUnavailableAndHostOnly(t *testing.T) {
 		return
 	}
 	planPath, envPath, plan, observed := regressCheckFixture(t)
-	plan.DeviceConfig = cudaregress.DeviceConfig{}
+	plan.DeviceConfig = diag.DeviceConfig{}
 	var err error
-	plan.PlanDigest, err = cudaregress.ComputePlanDigest(plan)
+	plan.PlanDigest, err = diag.ComputePlanDigest(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeJSONFile(t, planPath, plan)
-	observed.Environment = cudaregress.Environment{}
+	observed.Environment = diag.Environment{}
 	writeJSONFile(t, envPath, observed)
 	var output bytes.Buffer
 	if err := runRegressCheckCommand([]string{"-plan", planPath, "-environment", envPath}, &output); err == nil || !strings.Contains(err.Error(), "unavailable") || output.Len() != 0 {
@@ -266,13 +266,13 @@ func TestRegressCheckEnvironmentAuthenticatesClosure(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			planPath, envPath, plan, _ := regressCheckFixture(t)
 			paths := map[string]string{"source": plan.SourceArtifacts[0].Path, "binary": plan.BinaryArtifacts[0].Path, "input": plan.Inputs[0].Path, "library": plan.LibraryClosure[0].Path, "reference": plan.CorrectnessOracle.ReferencePath}
-			want := cudaregress.ErrArtifactCorrupted
+			want := diag.ErrArtifactCorrupted
 			switch role {
 			case "missing":
 				if err := os.Remove(paths["binary"]); err != nil {
 					t.Fatal(err)
 				}
-				want = cudaregress.ErrArtifactMissing
+				want = diag.ErrArtifactMissing
 			case "plan digest":
 				plan.PlanDigest = strings.Repeat("0", 64)
 				writeJSONFile(t, planPath, plan)
@@ -304,7 +304,7 @@ func TestRegressPlanFileBundleRefusals(t *testing.T) {
 	for _, name := range []string{"missing plan", "missing receipt", "null plan", "null receipt", "plan id", "plan digest", "incident id", "plan content", "plan schema", "unknown", "ambiguous", "case alias", "duplicate", "receipt unknown"} {
 		t.Run(name, func(t *testing.T) {
 			planPath, envPath, plan, _ := regressCheckFixture(t)
-			receipt := &cudaregress.PlanReceipt{PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, IncidentID: plan.IncidentID, ArtifactClosureValid: true}
+			receipt := &diag.PlanReceipt{PlanID: plan.PlanID, PlanDigest: plan.PlanDigest, IncidentID: plan.IncidentID, ArtifactClosureValid: true}
 			bundle := map[string]any{"plan": plan, "receipt": receipt}
 			switch name {
 			case "missing plan":

@@ -23,7 +23,7 @@ func (g *gen) launchHelpers(t string) {
 	g.p("func %sExtent(name string, count int, pointer driver.DevicePtr, alignment int) error {", t)
 	g.p("if count < 1 { return fmt.Errorf(\"%%s has %%d elements; this launch requires at least 1\", name, count) }")
 	g.p("if pointer == 0 { return fmt.Errorf(\"%%s has pointer 0; %%d elements require nonzero storage\", name, count) }")
-	g.p("return cudakernel.CheckPointerAlignment(name, pointer, alignment)")
+	g.p("return kernel.CheckPointerAlignment(name, pointer, alignment)")
 	g.p("}")
 	g.p("func %sGeometry(grid, block [3]uint32, shared uint32, deviceAttribute func(driver.DeviceAttribute) (int, error), kernelAttribute func(driver.FunctionAttribute) (int, error)) error {", t)
 	g.p("attrs := [...]driver.DeviceAttribute{driver.DevAttrMaxBlockDimX, driver.DevAttrMaxBlockDimY, driver.DevAttrMaxBlockDimZ}")

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/tmc/lib/nvidia/x/internal/libclang"
+	"github.com/tmc/lib/nvidia/internal/libclang"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestLaunchContractSyntax(t *testing.T) {
-	params := []param{{cName: "out", name: "out", typ: "cudamem.Slice[float32]", slice: true}, {cName: "n", name: "n", typ: "int32"}, {cName: "factor", name: "factor", typ: "float32"}}
+	params := []param{{cName: "out", name: "out", typ: "cuda.Slice[float32]", slice: true}, {cName: "n", name: "n", typ: "int32"}, {cName: "factor", name: "factor", typ: "float32"}}
 	for _, tt := range []struct {
 		name, text string
 		valid      bool
@@ -65,8 +65,8 @@ func TestAlignmentDelegated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "cudakernel.CheckPointerAlignment(") {
-		t.Fatal("pointer alignment bypasses cudakernel")
+	if !strings.Contains(string(b), "kernel.CheckPointerAlignment(") {
+		t.Fatal("pointer alignment bypasses x/cuda/kernel")
 	}
 	if regexp.MustCompile(`(?:pointer|ptr|uint64\(pointer\)|uintptr\(pointer\))\s*%`).Match(b) || strings.Contains(string(b), "unsafe.Alignof") {
 		t.Fatal("second pointer alignment definition")

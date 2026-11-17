@@ -4,15 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/shape"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 	"reflect"
 	"regexp"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
 // Comparison receipts preserve independent selected/full stationarity and both
@@ -175,7 +175,7 @@ func validateTraceCampaign(campaign *campaignReport, limits traceInputLimits) er
 			if source.Capture == nil || source.CollectorError != nil {
 				return errors.New("trace campaign: incomplete profiled capture")
 			}
-			if err := isolation.Require(captureIsolation(source.Capture), false); err != nil {
+			if err := cudaprof.Require(captureIsolation(source.Capture), false); err != nil {
 				return err
 			}
 			report, err := iteration.Analyze(source.Records, iteration.Options{Marker: marker, Expect: campaign.ExpectedMarkers[arm], Skip: campaign.SkipIterations})
@@ -208,7 +208,7 @@ func validateTraceCampaign(campaign *campaignReport, limits traceInputLimits) er
 			return errors.New("trace campaign: incomplete or empty ABBA window controls")
 		}
 		for _, pair := range [][2]int{{0, 1}, {3, 2}} {
-			if !shape.Compare(records[pair[0]], records[pair[1]], campaign.Domain).Pass {
+			if !cudaprof.CompareShapes(records[pair[0]], records[pair[1]], campaign.Domain).Pass {
 				return errors.New("trace campaign: selected shape qualification failed")
 			}
 		}

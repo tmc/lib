@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // sampleRemarksYAML is the tileiras remarks fixture advise's own tests use,
@@ -52,11 +52,11 @@ Args:
 `
 
 func TestAdvice_CLI(t *testing.T) {
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Profile: &profile.Profile{
 			SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}},
 		},
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source: "kernels.cu",
 			PTX:    "kernels.ptx",
 			CUBIN:  "kernels.cubin",
@@ -77,7 +77,7 @@ func TestAdvice_CLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudacapture.Write(f, cap); err != nil {
+	if err := cudaprof.Write(f, cap); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
@@ -125,7 +125,7 @@ func TestFixtureSampleTypesAreReal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adviseFiles, err := filepath.Glob("../../cudaprof/advise/*_test.go")
+	adviseFiles, err := filepath.Glob("../../obs/cudaprof/advise/*_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}

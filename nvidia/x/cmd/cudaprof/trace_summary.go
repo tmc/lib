@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/traceanalysis"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type traceViewResult struct {
@@ -119,7 +119,7 @@ func runTraceSummary(args []string, out io.Writer) error {
 			result.Evidence = map[string]string{"reason": "view requires native metadata/dependency/bound comparison receipts"}
 			failure = errors.New("trace summary: native evidence unavailable")
 		} else {
-			sql, err := traceanalysis.SQL(name)
+			sql, err := cudaprof.SQL(name)
 			if err != nil {
 				return err
 			}
@@ -140,13 +140,13 @@ func runTraceSummary(args []string, out io.Writer) error {
 			}
 		}
 	} else {
-		options := traceanalysis.Options{CollectorComplete: input.CollectorError == nil, Domain: *domain, IterationMarker: inferred}
+		options := cudaprof.TraceAnalysisOptions{CollectorComplete: input.CollectorError == nil, Domain: *domain, IterationMarker: inferred}
 		if input.CollectorError != nil {
 			options.CollectorFailure = input.CollectorError.Error()
 			failure = input.CollectorError
 			result.State = "unavailable"
 		}
-		session, err := traceanalysis.New(input.Records, options)
+		session, err := cudaprof.NewTraceAnalysisSession(input.Records, options)
 		if err != nil {
 			return err
 		}
@@ -156,9 +156,9 @@ func runTraceSummary(args []string, out io.Writer) error {
 		case "overview":
 			result.Version = 2
 			result.Schema = "cudaprof.trace-summary.v2"
-			var shapes traceanalysis.KernelShapes
+			var shapes cudaprof.KernelShapes
 			if raw, queryErr := session.Query("kernel-shapes"); queryErr == nil {
-				shapes, _ = raw.(traceanalysis.KernelShapes)
+				shapes, _ = raw.(cudaprof.KernelShapes)
 			}
 			result.Evidence = compactTraceSummary(summary, shapes, *top)
 		case "detailed":

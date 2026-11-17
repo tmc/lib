@@ -17,21 +17,21 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	languagestack "github.com/tmc/lib/nvidia/x/cudaprof/stack"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 type languageSamples struct {
-	Journal       string                    `json:"journal"`
-	SHA256        string                    `json:"sha256"`
-	Receipt       string                    `json:"receipt,omitempty"`
-	ReceiptSHA256 string                    `json:"receipt_sha256,omitempty"`
-	Producer      *languagestack.GoProducer `json:"producer,omitempty"`
-	Samples       []languagestack.Sample    `json:"samples"`
-	GoTrace       *languagestack.GoTrace    `json:"go_trace,omitempty"`
-	Unavailable   string                    `json:"unavailable,omitempty"`
+	Journal       string                 `json:"journal"`
+	SHA256        string                 `json:"sha256"`
+	Receipt       string                 `json:"receipt,omitempty"`
+	ReceiptSHA256 string                 `json:"receipt_sha256,omitempty"`
+	Producer      *cudaprof.GoProducer   `json:"producer,omitempty"`
+	Samples       []cudaprof.StackSample `json:"samples"`
+	GoTrace       *cudaprof.GoTrace      `json:"go_trace,omitempty"`
+	Unavailable   string                 `json:"unavailable,omitempty"`
 }
 
 // goTraceOptions selects an admitted prebuilt cmd/trace and a caller-owned
@@ -42,11 +42,11 @@ type goTraceOptions struct {
 }
 
 // decoderFor returns the selected decoder, or nil when none is selected.
-func (o goTraceOptions) decoderFor() *languagestack.GoTraceDecoder {
+func (o goTraceOptions) decoderFor() *cudaprof.GoTraceDecoder {
 	if o.decoder == "" {
 		return nil
 	}
-	return &languagestack.GoTraceDecoder{Tool: o.decoder, Scratch: o.scratch}
+	return &cudaprof.GoTraceDecoder{Tool: o.decoder, Scratch: o.scratch}
 }
 
 // set records one option value. Repeats and non-absolute or unclean values
@@ -150,7 +150,7 @@ func readGoHostReceipt(data []byte) (r goHostReceipt, unavailable string, err er
 // receipt. Pairing is attachment naming plus recorded hashes. File-name
 // suffixes and pairing establish no clock, population, process or session
 // authenticity.
-func readLanguageSamples(ctx context.Context, cap *cudacapture.Capture, goTrace goTraceOptions) ([]languageSamples, error) {
+func readLanguageSamples(ctx context.Context, cap *cudaprof.Capture, goTrace goTraceOptions) ([]languageSamples, error) {
 	var names []string
 	for name := range cap.Files {
 		if strings.HasPrefix(name, "stacks-python-wall-") && strings.HasSuffix(name, ".jsonl") || strings.HasPrefix(name, "stacks-go-") && strings.HasSuffix(name, "-host.json") {
@@ -169,7 +169,7 @@ func readLanguageSamples(ctx context.Context, cap *cudacapture.Capture, goTrace 
 		digest := sha256.Sum256(data)
 		group := languageSamples{Journal: name, SHA256: hex.EncodeToString(digest[:])}
 		if strings.HasSuffix(name, ".jsonl") {
-			samples, err := languagestack.ReadSamples(bytes.NewReader(data), languagestack.Limits{})
+			samples, err := cudaprof.ReadSamples(bytes.NewReader(data), cudaprof.StackLimits{})
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", name, err)
 			}
@@ -184,7 +184,7 @@ func readLanguageSamples(ctx context.Context, cap *cudacapture.Capture, goTrace 
 				out = append(out, group)
 				continue
 			}
-			producer := languagestack.GoProducer{GoVersion: identity.GoVersion, GOOS: identity.GOOS, GOARCH: identity.GOARCH}
+			producer := cudaprof.GoProducer{GoVersion: identity.GoVersion, GOOS: identity.GOOS, GOARCH: identity.GOARCH}
 			group.Producer = &producer
 			traceName := strings.TrimSuffix(name, "-host.json") + ".trace"
 			trace, ok := cap.Files[traceName]
@@ -203,16 +203,16 @@ func readLanguageSamples(ctx context.Context, cap *cudacapture.Capture, goTrace 
 			}
 			dec := goTrace.decoderFor()
 			if dec == nil {
-				group.Unavailable = languagestack.ErrGoTraceDecoderUnselected.Error()
+				group.Unavailable = cudaprof.ErrGoTraceDecoderUnselected.Error()
 				out = append(out, group)
 				continue
 			}
-			decoded, err := analyzeRetainedGoTrace(ctx, dec, trace, producer, languagestack.Record{PID: identity.PID, Process: identity.Process, Session: identity.Session, Generation: identity.Generation})
+			decoded, err := analyzeRetainedGoTrace(ctx, dec, trace, producer, cudaprof.StackRecord{PID: identity.PID, Process: identity.Process, Session: identity.Session, Generation: identity.Generation})
 			if err != nil {
 				group.Unavailable = err.Error()
 			} else {
 				group.GoTrace = decoded
-				if err := languagestack.QualifyGoMonotonic(decoded, identity.GOOS, identity.GoVersion); err != nil {
+				if err := cudaprof.QualifyGoMonotonic(decoded, identity.GOOS, identity.GoVersion); err != nil {
 					group.Unavailable = err.Error()
 				}
 				group.Samples = decoded.Samples
@@ -234,7 +234,7 @@ func nativeStackClocks(records []traceRecord) map[stackReference]bool {
 	return clocks
 }
 
-func appendLanguageSamples(ctx context.Context, cap *cudacapture.Capture, records []traceRecord, goTrace goTraceOptions) ([]traceRecord, error) {
+func appendLanguageSamples(ctx context.Context, cap *cudaprof.Capture, records []traceRecord, goTrace goTraceOptions) ([]traceRecord, error) {
 	groups, err := readLanguageSamples(ctx, cap, goTrace)
 	if err != nil {
 		return nil, err
@@ -272,7 +272,7 @@ func appendLanguageGroups(records []traceRecord, groups []languageSamples) ([]tr
 				perfetto.NewBoolAnnotation("cudaprof_stack_truncated", s.Truncated),
 			}
 			records = append(records, traceRecord{journal: group.Journal, sequence: uint64(i + 1), annotations: annotations, sample: &s, session: s.Session, process: uint64(s.PID), generation: s.Generation, clocksUnified: true,
-				rec: cuptiactivity.Record{Kind: cupti.ActivityKindOverhead, Name: s.Language + " " + s.Provenance, Start: s.Time, End: s.Time, Complete: true, ProcessID: uint32(s.PID), ThreadID: uint32(s.TID)}, kind: trackStackSample, group: [2]uint32{uint32(s.PID), uint32(s.TID)}})
+				rec: cuptix.ActivityRecord{Kind: cupti.ActivityKindOverhead, Name: s.Language + " " + s.Provenance, Start: s.Time, End: s.Time, Complete: true, ProcessID: uint32(s.PID), ThreadID: uint32(s.TID)}, kind: trackStackSample, group: [2]uint32{uint32(s.PID), uint32(s.TID)}})
 		}
 	}
 	return records, nil
@@ -392,6 +392,6 @@ func flattenGoTraceDetail(s string, limit int) string {
 	return b.String()
 }
 
-func analyzeRetainedGoTrace(ctx context.Context, dec *languagestack.GoTraceDecoder, data []byte, producer languagestack.GoProducer, identity languagestack.Record) (*languagestack.GoTrace, error) {
-	return dec.Analyze(ctx, data, producer, identity, languagestack.Limits{})
+func analyzeRetainedGoTrace(ctx context.Context, dec *cudaprof.GoTraceDecoder, data []byte, producer cudaprof.GoProducer, identity cudaprof.StackRecord) (*cudaprof.GoTrace, error) {
+	return dec.Analyze(ctx, data, producer, identity, cudaprof.StackLimits{})
 }

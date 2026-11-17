@@ -11,11 +11,11 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
-	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
-	"github.com/tmc/lib/nvidia/x/cudaprof/window"
-	"github.com/tmc/lib/nvidia/x/elfinspect"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
+
+	"github.com/tmc/lib/nvidia/x/host/elf"
 )
 
 // KernelCode is the size of a kernel's code in the module image it ran from.
@@ -35,7 +35,7 @@ type KernelCode struct {
 	// Reuse is how much other code was launched between two launches of
 	// this kernel, or nil for a kernel launched once or made of several
 	// images.
-	Reuse *kernelstat.Reuse `json:"reuse,omitempty"`
+	Reuse *cudaprof.Reuse `json:"reuse,omitempty"`
 }
 
 // bytesCell renders a byte count that may be unknown.
@@ -82,7 +82,7 @@ func (r *resourceResolver) sections(file string) *sectionSizes {
 				data = b
 			}
 		}
-		if f, err := elfinspect.OpenCubin(bytes.NewReader(data)); err == nil {
+		if f, err := elf.OpenCubin(bytes.NewReader(data)); err == nil {
 			s = &sectionSizes{text: make(map[string]uint64), constant: make(map[string]uint64)}
 			for _, sec := range f.Sections {
 				if name, ok := strings.CutPrefix(sec.Name, ".text."); ok {
@@ -130,18 +130,18 @@ func (r *resourceResolver) code(id *kernelIdentity) KernelCode {
 
 // codeSizes returns a function giving the code each kernel record ran. A
 // record's code is named by its kernel and the module it ran from.
-func (r *resourceResolver) codeSizes() kernelstat.CodeFunc {
+func (r *resourceResolver) codeSizes() cudaprof.CodeFunc {
 	type key struct {
 		name   string
 		module uint32
 	}
-	cache := make(map[key]kernelstat.CodeSize)
-	return func(a timeline.Activity) kernelstat.CodeSize {
+	cache := make(map[key]cudaprof.CodeSize)
+	return func(a timeline.Activity) cudaprof.CodeSize {
 		k := key{a.Name, a.Module}
 		if c, ok := cache[k]; ok {
 			return c
 		}
-		c := kernelstat.CodeSize{ID: fmt.Sprintf("%d\x00%s", a.Module, a.Name)}
+		c := cudaprof.CodeSize{ID: fmt.Sprintf("%d\x00%s", a.Module, a.Name)}
 		code := r.code(&kernelIdentity{names: map[string]bool{a.Name: true}, modules: map[uint32]bool{a.Module: true}})
 		if code.TextBytes != nil {
 			c.TextBytes, c.Known = *code.TextBytes, true
@@ -165,7 +165,7 @@ type StepFootprint struct {
 	Unknown         int    `json:"steps_with_unknown_kernels"`
 }
 
-func stepFootprint(name string, steps []kernelstat.Footprint) StepFootprint {
+func stepFootprint(name string, steps []cudaprof.Footprint) StepFootprint {
 	out := StepFootprint{Steps: name, Count: len(steps)}
 	var kernels []int
 	var sizes []uint64
@@ -178,8 +178,8 @@ func stepFootprint(name string, steps []kernelstat.Footprint) StepFootprint {
 	}
 	slices.Sort(kernels)
 	slices.Sort(sizes)
-	out.MedianKernels = quantile.NearestRank(kernels, 50)
-	out.MedianTextBytes = quantile.NearestRank(sizes, 50)
+	out.MedianKernels = cudaprof.NearestRank(kernels, 50)
+	out.MedianTextBytes = cudaprof.NearestRank(sizes, 50)
 	if len(sizes) > 0 {
 		out.MaxTextBytes = sizes[len(sizes)-1]
 	}
@@ -189,27 +189,27 @@ func stepFootprint(name string, steps []kernelstat.Footprint) StepFootprint {
 // KernelCodeReport is the code section of "cudaprof kernels".
 type KernelCodeReport struct {
 	// Window is the distinct code every launch of the window ran.
-	Window kernelstat.Footprint `json:"window"`
+	Window cudaprof.Footprint `json:"window"`
 	// Steps is the distinct code one step ran, per graph and, with
 	// -per-step nvtx:NAME, per range.
 	Steps []StepFootprint `json:"steps,omitempty"`
 }
 
 // codeReport measures the code the launches inside sel ran.
-func codeReport(inside []timeline.Activity, replays []kernelstat.ReplayNodes, sel window.Selection, records timeline.Records, perStep string, code kernelstat.CodeFunc) *KernelCodeReport {
-	r := &KernelCodeReport{Window: kernelstat.CodeFootprint(inside, code)}
+func codeReport(inside []timeline.Activity, replays []cudaprof.ReplayNodes, sel cudaprof.WindowSelection, records timeline.Records, perStep string, code cudaprof.CodeFunc) *KernelCodeReport {
+	r := &KernelCodeReport{Window: cudaprof.CodeFootprint(inside, code)}
 	type graph struct {
 		journal string
 		id      uint32
 	}
-	byGraph := make(map[graph][]kernelstat.Footprint)
+	byGraph := make(map[graph][]cudaprof.Footprint)
 	var order []graph
 	for _, rp := range replays {
 		g := graph{rp.Journal, rp.GraphID}
 		if _, ok := byGraph[g]; !ok {
 			order = append(order, g)
 		}
-		byGraph[g] = append(byGraph[g], kernelstat.CodeFootprint(rp.Nodes, code))
+		byGraph[g] = append(byGraph[g], cudaprof.CodeFootprint(rp.Nodes, code))
 	}
 	slices.SortFunc(order, func(a, b graph) int {
 		return cmp.Or(cmp.Compare(a.journal, b.journal), cmp.Compare(a.id, b.id))
@@ -218,9 +218,9 @@ func codeReport(inside []timeline.Activity, replays []kernelstat.ReplayNodes, se
 		r.Steps = append(r.Steps, stepFootprint(fmt.Sprintf("graph %d", g.id), byGraph[g]))
 	}
 	if name, ok := strings.CutPrefix(perStep, "nvtx:"); ok {
-		var steps []kernelstat.Footprint
+		var steps []cudaprof.Footprint
 		for _, rg := range records.Ranges {
-			if rg.Name != name || rg.End <= rg.Start || sel.Place(rg.Start, rg.End) != window.Inside {
+			if rg.Name != name || rg.End <= rg.Start || sel.Place(rg.Start, rg.End) != cudaprof.Inside {
 				continue
 			}
 			var in []timeline.Activity
@@ -229,7 +229,7 @@ func codeReport(inside []timeline.Activity, replays []kernelstat.ReplayNodes, se
 					in = append(in, a)
 				}
 			}
-			steps = append(steps, kernelstat.CodeFootprint(in, code))
+			steps = append(steps, cudaprof.CodeFootprint(in, code))
 		}
 		if len(steps) > 0 {
 			r.Steps = append(r.Steps, stepFootprint(perStep, steps))
@@ -276,7 +276,7 @@ func (r *KernelReport) writeEdges(w io.Writer) error {
 	if len(r.Edges) == 0 {
 		return nil
 	}
-	overlapping := slices.DeleteFunc(slices.Clone(r.Edges), func(e kernelstat.Edge) bool { return e.Overlapped == 0 })
+	overlapping := slices.DeleteFunc(slices.Clone(r.Edges), func(e cudaprof.KernelStatEdge) bool { return e.Overlapped == 0 })
 	fmt.Fprintln(w, "\ngraph node overlap by edge. An edge is two nodes that started one after the other in a replay; it is adjacency")
 	fmt.Fprintln(w, "in time, not a dependency edge of the graph. overlap: the earlier node's end less the later node's start, when positive.")
 	fmt.Fprintf(w, "%d of %d edges overlap in some replay", len(overlapping), len(r.Edges))
@@ -284,7 +284,7 @@ func (r *KernelReport) writeEdges(w io.Writer) error {
 		fmt.Fprintln(w, ".")
 		return nil
 	}
-	slices.SortStableFunc(overlapping, func(a, b kernelstat.Edge) int {
+	slices.SortStableFunc(overlapping, func(a, b cudaprof.KernelStatEdge) int {
 		return cmp.Or(cmp.Compare(b.OverlapMedianNanos, a.OverlapMedianNanos), cmp.Compare(b.OverlapMaxNanos, a.OverlapMaxNanos))
 	})
 	shown := overlapping[:min(len(overlapping), maxEdgeRows)]

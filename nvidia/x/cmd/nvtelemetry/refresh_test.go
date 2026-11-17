@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 const refreshVLLM = "# TYPE vllm:generation_tokens_total counter\nvllm:generation_tokens_total{model_name=\"example\"} 40\n"
@@ -91,7 +91,7 @@ func runWithin(t *testing.T, args []string, stdout, stderr *bytes.Buffer) error 
 
 func vllmEndpoint(t *testing.T, url string) string {
 	return endpointConfigFile(t, endpointConfig{URL: url, Timeout: time.Second, MaxBytes: 4096,
-		Workload: &nvtelemetry.WorkloadSource{Provider: "vllm", Version: "0.8.5", RunID: "run"}})
+		Workload: &telemetry.WorkloadSource{Provider: "vllm", Version: "0.8.5", RunID: "run"}})
 }
 
 func TestRefreshWorkloadLoopback(t *testing.T) {
@@ -206,11 +206,11 @@ func TestRefreshRefusals(t *testing.T) {
 	srv := refreshServer(t, &status, &hits)
 	good := vllmEndpoint(t, srv.URL)
 	managed := endpointConfigFile(t, endpointConfig{URL: srv.URL, Timeout: time.Second, MaxBytes: 4096,
-		Managed: &nvtelemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: nvtelemetry.DCGMExporterFields()}})
+		Managed: &telemetry.ManagedImport{SourceID: "configured", Producer: "dcgm-exporter", ProducerVersion: "4.6.1", NativeOrigin: "dcgm", Fields: telemetry.DCGMExporterFields()}})
 	paged := endpointConfigFile(t, endpointConfig{URL: srv.URL, Timeout: time.Second, MaxBytes: 4096, MaxPages: 2,
-		Workload: &nvtelemetry.WorkloadSource{Provider: "mlflow", Version: "2.22.0", RunID: "run"}})
+		Workload: &telemetry.WorkloadSource{Provider: "mlflow", Version: "2.22.0", RunID: "run"}})
 	remote := endpointConfigFile(t, endpointConfig{URL: "http://example.invalid/metrics", Timeout: time.Second, MaxBytes: 4096,
-		Workload: &nvtelemetry.WorkloadSource{Provider: "vllm", Version: "0.8.5", RunID: "run"}})
+		Workload: &telemetry.WorkloadSource{Provider: "vllm", Version: "0.8.5", RunID: "run"}})
 	noSource := endpointConfigFile(t, endpointConfig{URL: srv.URL, Timeout: time.Second, MaxBytes: 4096})
 	bounds := `"interval_nanos":1000000,"timeout_nanos":1000000000,"max_age_nanos":1000000000`
 	attribution := func(snapshot string) string {

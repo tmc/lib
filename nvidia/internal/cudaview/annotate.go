@@ -4,8 +4,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaptx"
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 // Annotate resolves instruction and source identities from retained text.
@@ -25,7 +25,7 @@ func Annotate(tier *PipelineTier) {
 			tier.Lines[i].SourceLine = tier.Lines[i].Num
 		}
 	case "ptx":
-		module, err := cudaptx.ParseString(text.String())
+		module, err := ptx.ParseString(text.String())
 		if err != nil {
 			return
 		}
@@ -44,13 +44,13 @@ func Annotate(tier *PipelineTier) {
 			}
 		}
 	case "sass":
-		disasm, err := cudasass.ParseString(text.String())
+		disasm, err := sass.ParseString(text.String())
 		if err != nil {
 			return
 		}
 		type entry struct {
 			kernel string
-			inst   cudasass.Instruction
+			inst   sass.Instruction
 		}
 		entries := make(map[string][]entry)
 		for _, fn := range disasm.Functions {

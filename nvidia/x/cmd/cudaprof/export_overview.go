@@ -7,9 +7,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/overview"
-	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/tracecontract"
 )
 
 func traceOrigin(records []traceRecord) uint64 {
@@ -36,11 +36,11 @@ func traceAnnotations(r traceRecord) []perfetto.DebugAnnotation {
 
 // writeOverviewTrace appends aggregate tracks without changing the raw tracks.
 // Only retained interval unions become slices; summed kernel work is an argument.
-func writeOverviewTrace(out io.Writer, report overview.Report, origin, base uint64) error {
+func writeOverviewTrace(out io.Writer, report cudaprof.OverviewReport, origin, base uint64) error {
 	return writeOverviewTraceAt(out, report, origin, base, 0, 0)
 }
 
-func writeOverviewTraceAt(out io.Writer, report overview.Report, origin, base, shift uint64, clockID uint64, identities ...traceExportIdentity) error {
+func writeOverviewTraceAt(out io.Writer, report cudaprof.OverviewReport, origin, base, shift uint64, clockID uint64, identities ...traceExportIdentity) error {
 	identity := traceExportIdentity{}
 	if len(identities) > 0 {
 		identity = identities[0]
@@ -76,8 +76,8 @@ func writeOverviewTraceAt(out io.Writer, report overview.Report, origin, base, s
 		track := tracecontract.Track{UUID: next, Parent: parent, Name: name, Role: "summary_evidence", Level: level, Clock: identity.sha256 + ":" + identity.arm + ":export-relative", Arm: identity.arm, CaptureSHA256: identity.sha256, Provenance: "retained interval aggregation; not causal duration", Aggregation: "none"}
 		return next, track.Write(w, shift)
 	}
-	var emit func(*overview.Node, uint64) error
-	emit = func(n *overview.Node, parent uint64) error {
+	var emit func(*cudaprof.OverviewNode, uint64) error
+	emit = func(n *cudaprof.OverviewNode, parent uint64) error {
 		if n == nil {
 			return nil
 		}
@@ -100,7 +100,7 @@ func writeOverviewTraceAt(out io.Writer, report overview.Report, origin, base, s
 			return err
 		}
 		args = []perfetto.DebugAnnotation{perfetto.NewStringAnnotation("overview_id", n.ID)}
-		intervals := func(label, aggregation string, device *uint32, values []overview.Interval) error {
+		intervals := func(label, aggregation string, device *uint32, values []cudaprof.Interval) error {
 			tracks := map[string]uint64{}
 			for _, v := range values {
 				if v.End >= 0 && uint64(v.End) >= origin && uint64(v.End)-origin > math.MaxUint64-shift {

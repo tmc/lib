@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/iteration"
-	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/iteration"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
 // iterationWindow narrows a compare window to whole iterations: from the

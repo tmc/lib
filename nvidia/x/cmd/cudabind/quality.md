@@ -3,7 +3,7 @@
 Cudabind parses a CUDA translation unit with libclang, emits typed Go methods,
 and embeds the translation unit and headers for NVRTC compilation. Its current
 shape already gives a useful safety boundary: a C pointer parameter becomes a
-`cudamem.Slice[T]`, scalar arguments retain their fixed-width Go type, and an
+`cuda.Slice[T]`, scalar arguments retain their fixed-width Go type, and an
 unrepresentable C type returns an `unsupported type` error. Generated launch
 methods call the typed `cuda.Kernel` directly; they do not erase those types
 through a reflective argument API.
