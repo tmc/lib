@@ -123,6 +123,8 @@ func summarize(reqs []Request, duration float64, w *Workload) (*Summary, string)
 		return nil, fmt.Sprintf("%d of %d requests failed", s.Failed, s.Requests)
 	case s.Short > 0:
 		return nil, fmt.Sprintf("%d of %d requests stopped before max_tokens under ignore_eos", s.Short, s.Requests)
+	case len(ttft) == 0:
+		return nil, "no request has a first token"
 	case duration <= 0:
 		return nil, "zero duration"
 	}

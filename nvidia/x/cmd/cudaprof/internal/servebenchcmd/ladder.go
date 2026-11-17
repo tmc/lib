@@ -139,7 +139,7 @@ func ladderCmd(args []string, stdout, stderr io.Writer) error {
 			Summary: p.Summary, Invalid: p.Invalid,
 		})
 		o := pointOutcome(p, w)
-		fmt.Fprintf(stderr, "rate=%.3f run=%d %s\n", rate, run, outcomeLine(o, l.SLO))
+		fmt.Fprintf(stderr, "rate=%.3f run=%d %s\n", rate, run, outcomeLine(o, l.SLO, p))
 		return o, nil
 	}
 	res, searchErr := l.Search(measure)
@@ -171,17 +171,19 @@ func ladderSet(seed uint64, repeat, k, warmup, n int, plen, olen dist) promptSet
 }
 
 // pointOutcome returns the goodput outcome of a measured point. A request
-// that failed, or stopped short of max_tokens under ignore_eos, is a
-// failure. The p99s of a point with a failure are not taken.
+// that failed, stopped short of max_tokens under ignore_eos, or showed no
+// text (outcomeEmptyVisible, which has no TTFT) is a failure, as it is not
+// good in run's goodput. The p99s of an invalid point are not taken.
 func pointOutcome(p *Point, w *Workload) timing.GoodputOutcome {
 	o := timing.GoodputOutcome{Requests: len(p.Requests)}
 	if s := p.Summary; s != nil {
+		o.Failed = s.EmptyVisible
 		o.TTFTP99 = timing.Millis(s.TTFT.P99 * 1e3)
 		o.ITLP99 = timing.Millis(s.ITL.P99 * 1e3)
 		return o
 	}
 	for _, r := range p.Requests {
-		if r.Error != "" || w.IgnoreEOS && r.OutputTokens < r.MaxTokens {
+		if r.Error != "" || r.Outcome == outcomeEmptyVisible || w.IgnoreEOS && r.OutputTokens < r.MaxTokens {
 			o.Failed++
 		}
 	}
@@ -191,13 +193,19 @@ func pointOutcome(p *Point, w *Workload) timing.GoodputOutcome {
 	return o
 }
 
-func outcomeLine(o timing.GoodputOutcome, slo timing.SLO) string {
+// outcomeLine describes o and its point p, with the number of TTFT
+// samples behind the p99 (0 for an invalid point).
+func outcomeLine(o timing.GoodputOutcome, slo timing.SLO, p *Point) string {
 	met := "miss"
 	if slo.Met(o) {
 		met = "met"
 	}
-	return fmt.Sprintf("requests=%d failed=%d ttft_p99_ms=%.1f itl_p99_ms=%.2f %s",
-		o.Requests, o.Failed, float64(o.TTFTP99)/1e6, float64(o.ITLP99)/1e6, met)
+	n := 0
+	if p.Summary != nil {
+		n = p.Summary.TTFT.N
+	}
+	return fmt.Sprintf("requests=%d failed=%d ttft_n=%d ttft_p99_ms=%.1f itl_p99_ms=%.2f %s",
+		o.Requests, o.Failed, n, float64(o.TTFTP99)/1e6, float64(o.ITLP99)/1e6, met)
 }
 
 // writeLadder writes rec as JSON to file, or to stdout if file is empty.

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 // promptRecorder wraps a handler and records the prompt of every
@@ -147,5 +149,50 @@ func TestLadderFlags(t *testing.T) {
 		if err == nil || len(prompts) != 0 {
 			t.Errorf("%v: err = %v after %d requests, want an error before sending", args, err, len(prompts))
 		}
+	}
+}
+
+// TestPointOutcomeEmptyVisible checks that the ladder counts a request
+// with no visible output as not good, as run's goodput does, and that a
+// point with no TTFT sample is invalid.
+func TestPointOutcomeEmptyVisible(t *testing.T) {
+	text := Request{MaxTokens: 2, TTFT: 0.001, E2E: 0.002, ITL: []float64{0.001}, Chunks: 2, StreamTokens: 2, UsageOutput: 2, UsagePrompt: 4, OutputTokens: 2}
+	empty := Request{MaxTokens: 2, E2E: 0.002, UsageOutput: 2, UsagePrompt: 4, OutputTokens: 2, Outcome: outcomeEmptyVisible}
+	failed := Request{MaxTokens: 2, UsageOutput: -1, UsagePrompt: -1, Error: "no generated text"}
+	w := &Workload{IgnoreEOS: true}
+	slo := timing.SLO{TTFTP99: time.Second, ITLP99: time.Second}
+	tests := []struct {
+		name       string
+		reqs       []Request
+		wantValid  bool
+		wantFailed int
+		wantMet    bool
+		wantLine   string
+	}{
+		{"text", []Request{text, text}, true, 0, true, "ttft_n=2"},
+		{"mixed", []Request{text, empty}, true, 1, false, "ttft_n=1"},
+		{"all empty", []Request{empty, empty}, false, 2, false, "ttft_n=0"},
+		{"failed and empty", []Request{failed, empty, text}, false, 2, false, "ttft_n=0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &Point{Requests: tt.reqs}
+			var invalid string
+			p.Summary, invalid = summarize(tt.reqs, 1, w)
+			p.Valid, p.Invalid = invalid == "", invalid
+			if p.Valid != tt.wantValid {
+				t.Fatalf("valid %v (%q), want %v", p.Valid, invalid, tt.wantValid)
+			}
+			if !p.Valid {
+				p.Summary = nil
+			}
+			o := pointOutcome(p, w)
+			if o.Requests != len(tt.reqs) || o.Failed != tt.wantFailed || slo.Met(o) != tt.wantMet {
+				t.Errorf("outcome %+v met %v, want failed %d met %v", o, slo.Met(o), tt.wantFailed, tt.wantMet)
+			}
+			if line := outcomeLine(o, slo, p); !strings.Contains(line, " "+tt.wantLine+" ") {
+				t.Errorf("line %q lacks %q", line, tt.wantLine)
+			}
+		})
 	}
 }
