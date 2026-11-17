@@ -3,12 +3,89 @@
 	.elftype	@"ET_EXEC"
 
 
+//--------------------- .text.load_fenced         --------------------------
+	.section	.text.load_fenced,"ax",@progbits
+	.align	128
+        .global         load_fenced
+        .type           load_fenced,@function
+        .size           load_fenced,(.L_x_5 - load_fenced)
+        .other          load_fenced,@"STO_CUDA_ENTRY STV_DEFAULT"
+load_fenced:
+.text.load_fenced:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;                   /* 0x0000df00ff017b82 */
+                                                                             /* 0x000fe20000000800 */
+        /*0010*/                   LDCU.64 UR4, c[0x0][0x358] ;              /* 0x00006b00ff0477ac */
+                                                                             /* 0x000e220008000a00 */
+        /*0020*/                   CS2UR UR6, SR_CLOCKLO ;                   /* 0x00000000000678cb */
+                                                                             /* 0x000fe20000015000 */
+        /*0030*/                   S2R R9, SR_TID.X ;                        /* 0x0000000000097919 */
+                                                                             /* 0x000e6a0000002100 */
+        /*0040*/                   LDC.64 R2, c[0x0][0x380] ;                /* 0x0000e000ff027b82 */
+                                                                             /* 0x000e640000000a00 */
+        /*0050*/                   IMAD.WIDE.U32 R2, R9, 0x4, R2 ;           /* 0x0000000409027825 */
+                                                                             /* 0x002fca00078e0002 */
+        /*0060*/                   LDG.E R7, desc[UR4][R2.64] ;              /* 0x0000000402077981 */
+                                                                             /* 0x0010a2000c1e1900 */
+        /*0070*/                   MEMBAR.SC.GPU ;                           /* 0x0000000000007992 */
+                                                                             /* 0x000fec0000002000 */
+        /*0080*/                   ERRBAR;                                   /* 0x00000000000079ab */
+                                                                             /* 0x000fc00000000000 */
+        /*0090*/                   CGAERRBAR ;                               /* 0x00000000000075ab */
+                                                                             /* 0x000fec0000000000 */
+        /*00a0*/                   CCTL.IVALL ;                              /* 0x00000000ff00798f */
+                                                                             /* 0x000fe20002000000 */
+        /*00b0*/                   CS2R R4, SR_CLOCKLO ;                     /* 0x0000000000047805 */
+                                                                             /* 0x000fe20000015000 */
+        /*00c0*/                   LDC.64 R2, c[0x0][0x388] ;                /* 0x0000e200ff027b82 */
+                                                                             /* 0x001e220000000a00 */
+        /*00d0*/                   ISETP.NE.AND P0, PT, R9.reuse, RZ, PT ;   /* 0x000000ff0900720c */
+                                                                             /* 0x040fe20003f05270 */
+        /*00e0*/                   IMAD.WIDE.U32 R2, R9, 0x4, R2 ;           /* 0x0000000409027825 */
+                                                                             /* 0x001fca00078e0002 */
+        /*00f0*/                   STG.E desc[UR4][R2.64], R7 ;              /* 0x0000000702007986 */
+                                                                             /* 0x0041ee000c101904 */
+        /*0100*/               @P0 EXIT ;                                    /* 0x000000000000094d */
+                                                                             /* 0x000fea0003800000 */
+        /*0110*/                   IADD.64 R2, R4, -UR6 ;                    /* 0x8000000604027c35 */
+                                                                             /* 0x001fe4000f8e0200 */
+        /*0120*/                   LDC.64 R4, c[0x0][0x390] ;                /* 0x0000e400ff047b82 */
+                                                                             /* 0x000e280000000a00 */
+        /*0130*/                   STG.E.64 desc[UR4][R4.64], R2 ;           /* 0x0000000204007986 */
+                                                                             /* 0x001fe2000c101b04 */
+        /*0140*/                   EXIT ;                                    /* 0x000000000000794d */
+                                                                             /* 0x000fea0003800000 */
+.L_x_0:
+        /*0150*/                   BRA `(.L_x_0);                            /* 0xfffffffc00fc7947 */
+                                                                             /* 0x000fc0000383ffff */
+        /*0160*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*0170*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*0180*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*0190*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*01a0*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*01b0*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*01c0*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*01d0*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*01e0*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+        /*01f0*/                   NOP;                                      /* 0x0000000000007918 */
+                                                                             /* 0x000fc00000000000 */
+.L_x_5:
+
+
 //--------------------- .text.load_used           --------------------------
 	.section	.text.load_used,"ax",@progbits
 	.align	128
         .global         load_used
         .type           load_used,@function
-        .size           load_used,(.L_x_4 - load_used)
+        .size           load_used,(.L_x_6 - load_used)
         .other          load_used,@"STO_CUDA_ENTRY STV_DEFAULT"
 load_used:
 .text.load_used:
@@ -46,8 +123,8 @@ load_used:
                                                                              /* 0x001fe2000c101b04 */
         /*0100*/                   EXIT ;                                    /* 0x000000000000794d */
                                                                              /* 0x000fea0003800000 */
-.L_x_0:
-        /*0110*/                   BRA `(.L_x_0);                            /* 0xfffffffc00fc7947 */
+.L_x_1:
+        /*0110*/                   BRA `(.L_x_1);                            /* 0xfffffffc00fc7947 */
                                                                              /* 0x000fc0000383ffff */
         /*0120*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
@@ -77,7 +154,7 @@ load_used:
                                                                              /* 0x000fc00000000000 */
         /*01f0*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
-.L_x_4:
+.L_x_6:
 
 
 //--------------------- .text.load_bare           --------------------------
@@ -85,7 +162,7 @@ load_used:
 	.align	128
         .global         load_bare
         .type           load_bare,@function
-        .size           load_bare,(.L_x_5 - load_bare)
+        .size           load_bare,(.L_x_7 - load_bare)
         .other          load_bare,@"STO_CUDA_ENTRY STV_DEFAULT"
 load_bare:
 .text.load_bare:
@@ -123,8 +200,8 @@ load_bare:
                                                                              /* 0x001fe2000c101b04 */
         /*0100*/                   EXIT ;                                    /* 0x000000000000794d */
                                                                              /* 0x000fea0003800000 */
-.L_x_1:
-        /*0110*/                   BRA `(.L_x_1);                            /* 0xfffffffc00fc7947 */
+.L_x_2:
+        /*0110*/                   BRA `(.L_x_2);                            /* 0xfffffffc00fc7947 */
                                                                              /* 0x000fc0000383ffff */
         /*0120*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
@@ -154,7 +231,7 @@ load_bare:
                                                                              /* 0x000fc00000000000 */
         /*01f0*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
-.L_x_5:
+.L_x_7:
 
 
 //--------------------- .text.store_fenced        --------------------------
@@ -162,7 +239,7 @@ load_bare:
 	.align	128
         .global         store_fenced
         .type           store_fenced,@function
-        .size           store_fenced,(.L_x_6 - store_fenced)
+        .size           store_fenced,(.L_x_8 - store_fenced)
         .other          store_fenced,@"STO_CUDA_ENTRY STV_DEFAULT"
 store_fenced:
 .text.store_fenced:
@@ -212,8 +289,8 @@ store_fenced:
                                                                              /* 0x000fe2000c101b04 */
         /*0160*/                   EXIT ;                                    /* 0x000000000000794d */
                                                                              /* 0x000fea0003800000 */
-.L_x_2:
-        /*0170*/                   BRA `(.L_x_2);                            /* 0xfffffffc00fc7947 */
+.L_x_3:
+        /*0170*/                   BRA `(.L_x_3);                            /* 0xfffffffc00fc7947 */
                                                                              /* 0x000fc0000383ffff */
         /*0180*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
@@ -231,7 +308,7 @@ store_fenced:
                                                                              /* 0x000fc00000000000 */
         /*01f0*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
-.L_x_6:
+.L_x_8:
 
 
 //--------------------- .text.store_bare          --------------------------
@@ -239,7 +316,7 @@ store_fenced:
 	.align	128
         .global         store_bare
         .type           store_bare,@function
-        .size           store_bare,(.L_x_7 - store_bare)
+        .size           store_bare,(.L_x_9 - store_bare)
         .other          store_bare,@"STO_CUDA_ENTRY STV_DEFAULT"
 store_bare:
 .text.store_bare:
@@ -281,8 +358,8 @@ store_bare:
                                                                              /* 0x000fe2000c101b04 */
         /*0120*/                   EXIT ;                                    /* 0x000000000000794d */
                                                                              /* 0x000fea0003800000 */
-.L_x_3:
-        /*0130*/                   BRA `(.L_x_3);                            /* 0xfffffffc00fc7947 */
+.L_x_4:
+        /*0130*/                   BRA `(.L_x_4);                            /* 0xfffffffc00fc7947 */
                                                                              /* 0x000fc0000383ffff */
         /*0140*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
@@ -308,7 +385,7 @@ store_bare:
                                                                              /* 0x000fc00000000000 */
         /*01f0*/                   NOP;                                      /* 0x0000000000007918 */
                                                                              /* 0x000fc00000000000 */
-.L_x_7:
+.L_x_9:
 
 
 //--------------------- SYMBOLS --------------------------

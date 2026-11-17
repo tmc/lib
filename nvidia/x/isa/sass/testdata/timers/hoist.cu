@@ -52,3 +52,15 @@ extern "C" __global__ void load_used(const float *in, float *out, uint64_t *t) {
 	uint64_t c1 = clock64();
 	if (threadIdx.x == 0) t[0] = c1 - c0;
 }
+
+// load_fenced: __threadfence() between the load and the end read. The fence
+// is a MEMBAR; whether it holds the end read until the load returns is not
+// visible in the control codes.
+extern "C" __global__ void load_fenced(const float *in, float *out, uint64_t *t) {
+	uint64_t c0 = clock64();
+	float x = in[threadIdx.x];
+	__threadfence();
+	uint64_t c1 = clock64();
+	out[threadIdx.x] = x;
+	if (threadIdx.x == 0) t[0] = c1 - c0;
+}

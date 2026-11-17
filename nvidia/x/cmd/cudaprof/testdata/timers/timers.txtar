@@ -5,10 +5,11 @@
 # The reproduction: every function misplaces a read, so the gate fails.
 ! exec cudaprof timers $HOIST
 stdout 'load_bare +violation +end_read_before_wait +0x80 +0x70 LDG.E R9'
+stdout 'load_fenced +violation +end_read_before_wait +0xb0 +0x60 LDG.E R7'
 stdout 'store_bare +violation +store_unfenced +0x90 +0x80 STG.E'
 stdout 'store_bare +iket +iket unseparated_timer_pair@0x00a0'
 ! stdout 'store_fenced +violation +store_unfenced'
-stderr 'timers: 4 functions with misplaced timer reads'
+stderr 'timers: 5 functions with misplaced timer reads'
 
 # JSON names each violation's kind, read and producer.
 ! exec cudaprof timers -json $HOIST

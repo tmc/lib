@@ -45,6 +45,15 @@ func TestCheckTimers(t *testing.T) {
 			},
 		},
 		{
+			// __threadfence() puts a MEMBAR.SC.GPU between the LDG and the
+			// end read, but no wait on the LDG's scoreboard (SB2).
+			name: "load_fenced", reads: []uint64{0x20, 0xb0}, clock: 2,
+			want: []v{
+				{Kind: sass.StartReadBeforeWait, Read: 0x20, Producer: 0x10, Wait: 0x60, End: 0xb0},
+				{Kind: sass.EndReadBeforeWait, Read: 0xb0, Producer: 0x60},
+			},
+		},
+		{
 			// The STG waits on the LDG before the end read, but the STG
 			// itself is unfenced.
 			name: "load_used", reads: []uint64{0x20, 0xa0}, clock: 2,
