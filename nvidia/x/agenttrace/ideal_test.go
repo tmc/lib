@@ -45,6 +45,43 @@ func TestCeiling(t *testing.T) {
 	}
 }
 
+// TestRegistryMatch checks block alignment, the stop at the first unseen
+// block, and that the last prompt token is never matched, as in the
+// reference GlobalPrefixRegistry.match_tokens.
+func TestRegistryMatch(t *testing.T) {
+	r, err := NewRegistry(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Insert(seq(0, 10)) // blocks [0,4) and [4,8); 8 and 9 are a partial block
+	for _, tt := range []struct {
+		name   string
+		prompt []int
+		want   int
+	}{
+		{"empty", nil, 0},
+		{"one block exactly", seq(0, 4), 0},
+		{"one block plus one", seq(0, 5), 4},
+		{"two blocks exactly", seq(0, 8), 4},
+		{"two blocks plus one", seq(0, 9), 8},
+		{"partial block not inserted", seq(0, 13), 8},
+		{"first block differs", append([]int{99}, seq(1, 9)...), 0},
+		{"second block differs", append(seq(0, 4), 99, 5, 6, 7, 8), 4},
+	} {
+		if got := r.Match(tt.prompt); got != tt.want {
+			t.Errorf("%s: Match = %d, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
+func seq(lo, hi int) []int {
+	var s []int
+	for i := lo; i < hi; i++ {
+		s = append(s, i)
+	}
+	return s
+}
+
 // TestDynamicSubagentsShareParentPrefix checks that the sub-agents of the
 // dynamic shape reuse their parent's prefix, and that dropping the parent
 // link removes that reuse and lowers the ceiling.
