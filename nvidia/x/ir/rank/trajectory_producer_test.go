@@ -1,0 +1,77 @@
+package rank
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+)
+
+func trajectoryProducerFixture() *CandidatePlan {
+	digest := strings.Repeat("a", 64)
+	c := &CandidatePlan{Validated: true, CostSource: CostMeasured, Cost: 30, WorkloadKey: digest, Derivation: []egraph.Action{{RuleName: "vectorize"}}}
+	for i, arm := range []string{"baseline", "candidate", "candidate", "baseline"} {
+		r := timing.Receipt{Name: arm, Complete: true, TimingKind: timing.TimingCUDAEvent, Timings: map[timing.TimingKind]time.Duration{timing.TimingCUDAEvent: time.Duration([]int{40, 20, 30, 50}[i])}, Provenance: map[string]string{"timer": "cuda_event", "verified_correct": "true", "input_digest": digest, "artifact_digest": digest, "compiler_key": digest, "policy_id": digest, "device_uuid": "synthetic-host-fixture"}}
+		c.Trials = append(c.Trials, r)
+	}
+	return c
+}
+
+func TestTrajectoryProducerMedianAndRefusal(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		mutate func(*CandidatePlan)
+	}{
+		{"positive", func(*CandidatePlan) {}},
+		{"wall", func(c *CandidatePlan) { c.Trials[1].TimingKind = timing.TimingWallElapsed }},
+		{"mislabeled-sum", func(c *CandidatePlan) { c.Trials[1].TimingKind = timing.TimingSummedKernel }},
+		{"not-correct", func(c *CandidatePlan) { c.Trials[1].Provenance["verified_correct"] = "false" }},
+		{"mixed-input", func(c *CandidatePlan) { c.Trials[2].Provenance["input_digest"] = strings.Repeat("b", 64) }},
+		{"reordered", func(c *CandidatePlan) { c.Trials[0], c.Trials[1] = c.Trials[1], c.Trials[0] }},
+		{"zero", func(c *CandidatePlan) { c.Trials[2].Timings[timing.TimingCUDAEvent] = 0 }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := trajectoryProducerFixture()
+			tt.mutate(c)
+			got, err := trajectoryArmMedian(c.Trials, "candidate")
+			if tt.name == "positive" {
+				if err != nil || got.Timings[timing.TimingCUDAEvent] != 30 {
+					t.Fatalf("median=%+v err=%v", got, err)
+				}
+				base, err := trajectoryArmMedian(c.Trials, "baseline")
+				if err != nil || base.Timings[timing.TimingCUDAEvent] != 50 {
+					t.Fatal("baseline median")
+				}
+			} else if !errors.Is(err, timing.ErrUnqualifiedOutcome) {
+				t.Fatalf("accepted trials: %v", err)
+			}
+			if _, err := ObserveCandidateTrajectory(nil, timing.TrajectoryReceipt{}, c); !errors.Is(err, timing.ErrUnqualifiedOutcome) {
+				t.Fatal("host trials admitted as hardware")
+			}
+		})
+	}
+}
+
+func TestTrajectoryProducerRejectsUnmeasuredCandidates(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		mutate func(*CandidatePlan)
+	}{
+		{"unvalidated", func(c *CandidatePlan) { c.Validated = false }},
+		{"estimated", func(c *CandidatePlan) { c.CostSource = CostEstimated }},
+		{"no-derivation", func(c *CandidatePlan) { c.Derivation = nil }},
+		{"bad-cost", func(c *CandidatePlan) { c.Cost = 1 }},
+		{"unbalanced", func(c *CandidatePlan) { c.Trials = c.Trials[:3] }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := trajectoryProducerFixture()
+			tt.mutate(c)
+			if _, err := ObserveCandidateTrajectory(nil, timing.TrajectoryReceipt{}, c); !errors.Is(err, timing.ErrUnqualifiedOutcome) {
+				t.Fatal("accepted candidate")
+			}
+		})
+	}
+}

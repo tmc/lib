@@ -1,0 +1,211 @@
+package quant
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"strings"
+)
+
+// IQ2XXSBlockSize is the number of quantized weights in an IQ2_XXS super-block.
+const IQ2XXSBlockSize = 256
+
+// IQ2XXSBlockBytes is the byte length of a packed IQ2_XXS block.
+// Format: 2-byte float16 scale + 64 bytes (grid indices, signs, sub-block scales).
+const IQ2XXSBlockBytes = 66
+
+// iq2xxsGrid is ggml's iq2xxs_grid: the 256-entry IQ2_XXS dequantization
+// codebook. Each entry packs eight unsigned codebook bytes, least-significant
+// byte first; the byte values are drawn from {8, 25, 43, 60}.
+//
+// This is the dequantizer-side table. Do not substitute llama.cpp's
+// kgrid_2bit_256, which is the quantizer-side search grid: it packs eight
+// 2-bit selectors whose values are {1, 3, 5, 7} and decodes to different
+// numbers entirely.
+var iq2xxsGrid = [256]uint64{
+	0x0808080808080808, 0x080808080808082b, 0x0808080808081919, 0x0808080808082b08,
+	0x0808080808082b2b, 0x0808080808190819, 0x0808080808191908, 0x08080808082b0808,
+	0x08080808082b082b, 0x08080808082b2b08, 0x08080808082b2b2b, 0x0808080819080819,
+	0x0808080819081908, 0x0808080819190808, 0x0808080819192b08, 0x08080808192b0819,
+	0x08080808192b1908, 0x080808082b080808, 0x080808082b08082b, 0x080808082b082b2b,
+	0x080808082b2b082b, 0x0808081908080819, 0x0808081908081908, 0x0808081908190808,
+	0x0808081908191919, 0x0808081919080808, 0x080808192b081908, 0x080808192b192b08,
+	0x0808082b08080808, 0x0808082b0808082b, 0x0808082b082b082b, 0x0808082b2b08082b,
+	0x0808190808080819, 0x0808190808081908, 0x0808190808190808, 0x08081908082b0819,
+	0x08081908082b1908, 0x0808190819080808, 0x080819081908082b, 0x0808190819082b08,
+	0x08081908192b0808, 0x080819082b080819, 0x080819082b081908, 0x080819082b190808,
+	0x080819082b2b1908, 0x0808191908080808, 0x080819190808082b, 0x0808191908082b08,
+	0x08081919082b0808, 0x080819191908192b, 0x08081919192b2b19, 0x080819192b080808,
+	0x080819192b190819, 0x0808192b08082b19, 0x0808192b08190808, 0x0808192b19080808,
+	0x0808192b2b081908, 0x0808192b2b2b1908, 0x08082b0808080808, 0x08082b0808081919,
+	0x08082b0808082b08, 0x08082b0808191908, 0x08082b08082b2b08, 0x08082b0819080819,
+	0x08082b0819081908, 0x08082b0819190808, 0x08082b081919082b, 0x08082b082b082b08,
+	0x08082b1908081908, 0x08082b1919080808, 0x08082b2b0808082b, 0x08082b2b08191908,
+	0x0819080808080819, 0x0819080808081908, 0x0819080808190808, 0x08190808082b0819,
+	0x0819080819080808, 0x08190808192b0808, 0x081908082b081908, 0x081908082b190808,
+	0x081908082b191919, 0x0819081908080808, 0x0819081908082b08, 0x08190819082b0808,
+	0x0819081919190808, 0x0819081919192b2b, 0x081908192b080808, 0x0819082b082b1908,
+	0x0819082b19081919, 0x0819190808080808, 0x0819190808082b08, 0x08191908082b0808,
+	0x08191908082b1919, 0x0819190819082b19, 0x081919082b080808, 0x0819191908192b08,
+	0x08191919192b082b, 0x0819192b08080808, 0x0819192b0819192b, 0x08192b0808080819,
+	0x08192b0808081908, 0x08192b0808190808, 0x08192b0819080808, 0x08192b082b080819,
+	0x08192b1908080808, 0x08192b1908081919, 0x08192b192b2b0808, 0x08192b2b19190819,
+	0x082b080808080808, 0x082b08080808082b, 0x082b080808082b2b, 0x082b080819081908,
+	0x082b0808192b0819, 0x082b08082b080808, 0x082b08082b08082b, 0x082b0819082b2b19,
+	0x082b081919082b08, 0x082b082b08080808, 0x082b082b0808082b, 0x082b190808080819,
+	0x082b190808081908, 0x082b190808190808, 0x082b190819080808, 0x082b19081919192b,
+	0x082b191908080808, 0x082b191919080819, 0x082b1919192b1908, 0x082b192b2b190808,
+	0x082b2b0808082b08, 0x082b2b08082b0808, 0x082b2b082b191908, 0x082b2b2b19081908,
+	0x1908080808080819, 0x1908080808081908, 0x1908080808190808, 0x1908080808192b08,
+	0x19080808082b0819, 0x19080808082b1908, 0x1908080819080808, 0x1908080819082b08,
+	0x190808081919192b, 0x19080808192b0808, 0x190808082b080819, 0x190808082b081908,
+	0x190808082b190808, 0x1908081908080808, 0x19080819082b0808, 0x19080819192b0819,
+	0x190808192b080808, 0x190808192b081919, 0x1908082b08080819, 0x1908082b08190808,
+	0x1908082b19082b08, 0x1908082b1919192b, 0x1908082b192b2b08, 0x1908190808080808,
+	0x1908190808082b08, 0x19081908082b0808, 0x190819082b080808, 0x190819082b192b19,
+	0x190819190819082b, 0x19081919082b1908, 0x1908192b08080808, 0x19082b0808080819,
+	0x19082b0808081908, 0x19082b0808190808, 0x19082b0819080808, 0x19082b0819081919,
+	0x19082b1908080808, 0x19082b1919192b08, 0x19082b19192b0819, 0x19082b192b08082b,
+	0x19082b2b19081919, 0x19082b2b2b190808, 0x1919080808080808, 0x1919080808082b08,
+	0x1919080808190819, 0x1919080808192b19, 0x19190808082b0808, 0x191908082b080808,
+	0x191908082b082b08, 0x1919081908081908, 0x191908191908082b, 0x191908192b2b1908,
+	0x1919082b2b190819, 0x191919082b190808, 0x191919082b19082b, 0x1919191908082b2b,
+	0x1919192b08080819, 0x1919192b19191908, 0x19192b0808080808, 0x19192b0808190819,
+	0x19192b0808192b19, 0x19192b08192b1908, 0x19192b1919080808, 0x19192b2b08082b08,
+	0x192b080808081908, 0x192b080808190808, 0x192b080819080808, 0x192b0808192b2b08,
+	0x192b081908080808, 0x192b081919191919, 0x192b082b08192b08, 0x192b082b192b0808,
+	0x192b190808080808, 0x192b190808081919, 0x192b191908190808, 0x192b19190819082b,
+	0x192b19192b081908, 0x192b2b081908082b, 0x2b08080808080808, 0x2b0808080808082b,
+	0x2b08080808082b2b, 0x2b08080819080819, 0x2b0808082b08082b, 0x2b08081908081908,
+	0x2b08081908192b08, 0x2b08081919080808, 0x2b08082b08190819, 0x2b08190808080819,
+	0x2b08190808081908, 0x2b08190808190808, 0x2b08190808191919, 0x2b08190819080808,
+	0x2b081908192b0808, 0x2b08191908080808, 0x2b0819191908192b, 0x2b0819192b191908,
+	0x2b08192b08082b19, 0x2b08192b19080808, 0x2b08192b192b0808, 0x2b082b080808082b,
+	0x2b082b1908081908, 0x2b082b2b08190819, 0x2b19080808081908, 0x2b19080808190808,
+	0x2b190808082b1908, 0x2b19080819080808, 0x2b1908082b2b0819, 0x2b1908190819192b,
+	0x2b1908192b080808, 0x2b19082b19081919, 0x2b19190808080808, 0x2b191908082b082b,
+	0x2b19190819081908, 0x2b19191919190819, 0x2b192b082b080819, 0x2b192b19082b0808,
+	0x2b2b08080808082b, 0x2b2b080819190808, 0x2b2b08082b081919, 0x2b2b081908082b19,
+	0x2b2b082b08080808, 0x2b2b190808192b08, 0x2b2b2b0819190808, 0x2b2b2b1908081908,
+}
+
+// ksignsIQ2XS is the standard 128-entry 7-bit sign table with parity bit.
+var ksignsIQ2XS = [128]uint8{
+	0, 129, 130, 3, 132, 5, 6, 135, 136, 9, 10, 139, 12, 141, 142, 15,
+	144, 17, 18, 147, 20, 149, 150, 23, 24, 153, 154, 27, 156, 29, 30, 159,
+	160, 33, 34, 163, 36, 165, 166, 39, 40, 169, 170, 43, 172, 45, 46, 175,
+	48, 177, 178, 51, 180, 53, 54, 183, 184, 57, 58, 187, 60, 189, 190, 63,
+	192, 65, 66, 195, 68, 197, 198, 71, 72, 201, 202, 75, 204, 77, 78, 207,
+	80, 209, 210, 83, 212, 85, 86, 215, 216, 89, 90, 219, 92, 221, 222, 95,
+	96, 225, 226, 99, 228, 101, 102, 231, 232, 105, 106, 235, 108, 237, 238, 111,
+	240, 113, 114, 243, 116, 245, 246, 119, 120, 249, 250, 123, 252, 125, 126, 255,
+}
+
+// halfToFloat32 decodes an IEEE 754 binary16 half-precision float into float32.
+func halfToFloat32(h uint16) float32 {
+	sign := uint32(h>>15) << 31
+	exp := int32(h >> 10 & 0x1f)
+	frac := uint32(h & 0x3ff)
+	switch {
+	case exp == 0 && frac == 0:
+		return math.Float32frombits(sign)
+	case exp == 0:
+		// Subnormal: normalise into a float32 normal.
+		e := int32(-1)
+		for frac&0x400 == 0 {
+			frac <<= 1
+			e--
+		}
+		frac &= 0x3ff
+		return math.Float32frombits(sign | uint32(127+e-14)<<23 | frac<<13)
+	case exp == 0x1f:
+		return math.Float32frombits(sign | 0xff<<23 | frac<<13)
+	default:
+		return math.Float32frombits(sign | uint32(127-15+exp)<<23 | frac<<13)
+	}
+}
+
+// DequantizeIQ2XXS unpacks packed IQ2_XXS blocks into dst in float32.
+// It unpacks len(block)/IQ2XXSBlockBytes blocks (each 256 weights).
+//
+// This is a zero-allocation fast path matching the standard GGML / DeepSeek-V4
+// IQ2_XXS codebook specification.
+func DequantizeIQ2XXS(dst []float32, block []byte) error {
+	if len(block) == 0 || len(block)%IQ2XXSBlockBytes != 0 {
+		return fmt.Errorf("egraph: invalid IQ2_XXS block length %d (must be a positive multiple of %d)", len(block), IQ2XXSBlockBytes)
+	}
+	nblocks := len(block) / IQ2XXSBlockBytes
+	needed := nblocks * IQ2XXSBlockSize
+	if len(dst) < needed {
+		return fmt.Errorf("egraph: destination buffer too small: got %d, want at least %d", len(dst), needed)
+	}
+
+	for b := 0; b < nblocks; b++ {
+		blk := block[b*IQ2XXSBlockBytes : (b+1)*IQ2XXSBlockBytes]
+		dHalf := binary.LittleEndian.Uint16(blk[0:2])
+		d := halfToFloat32(dHalf)
+
+		qs := blk[2:66]
+		outBase := b * IQ2XXSBlockSize
+
+		for ib32 := 0; ib32 < 8; ib32++ {
+			aux0 := binary.LittleEndian.Uint32(qs[8*ib32 : 8*ib32+4])
+			aux1 := binary.LittleEndian.Uint32(qs[8*ib32+4 : 8*ib32+8])
+
+			db := d * (0.5 + float32(aux1>>28)) * 0.25
+
+			for l := 0; l < 4; l++ {
+				gridIdx := byte(aux0 >> (8 * l))
+				signIdx := byte((aux1 >> (7 * l)) & 0x7f)
+				signs := ksignsIQ2XS[signIdx]
+				gridEntry := iq2xxsGrid[gridIdx]
+
+				offset := outBase + ib32*32 + l*8
+				for j := 0; j < 8; j++ {
+					gridVal := float32(byte(gridEntry >> (8 * j)))
+					if signs&(1<<j) != 0 {
+						gridVal = -gridVal
+					}
+					dst[offset+j] = db * gridVal
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// iq2xxsTablesCUDA renders the IQ2_XXS codebook and sign tables as CUDA C++
+// declarations. The Go tables are the single source of truth: the device code
+// is emitted from them rather than transcribed a second time, so the two cannot
+// drift apart.
+// IQ2XXSTablesCUDA renders the IQ2_XXS codebook and sign tables as CUDA C++.
+func IQ2XXSTablesCUDA() string {
+	var sb strings.Builder
+	sb.WriteString("// IQ2_XXS dequantization codebook (ggml iq2xxs_grid), emitted from egraph's\n")
+	sb.WriteString("// Go table. Each entry packs eight unsigned codebook bytes, low byte first.\n")
+	sb.WriteString("__device__ const unsigned long long iq2xxs_grid[256] = {\n")
+	for i, v := range iq2xxsGrid {
+		if i%4 == 0 {
+			sb.WriteString("   ")
+		}
+		fmt.Fprintf(&sb, " 0x%016xULL,", v)
+		if i%4 == 3 {
+			sb.WriteString("\n")
+		}
+	}
+	sb.WriteString("};\n\n")
+
+	sb.WriteString("// 7-bit sign lookup table with parity bit (ggml ksigns_iq2xs).\n")
+	sb.WriteString("__device__ const uint8_t ksigns_iq2xs[128] = {\n")
+	for i, v := range ksignsIQ2XS {
+		if i%16 == 0 {
+			sb.WriteString("   ")
+		}
+		fmt.Fprintf(&sb, " %3d,", v)
+		if i%16 == 15 {
+			sb.WriteString("\n")
+		}
+	}
+	sb.WriteString("};\n")
+	return sb.String()
+}
