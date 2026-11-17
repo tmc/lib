@@ -11,7 +11,7 @@ import (
 	"math"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 const (
@@ -29,10 +29,10 @@ var cudaStateMagic = [8]byte{'D', 'S', '4', 'C', 'S', 'T', 'A', 'T'}
 type cudaStateField struct {
 	name       string
 	kind       byte
-	f          cudamem.Slice[float32]
-	b          cudamem.Slice[byte]
-	u          cudamem.Slice[uint32]
-	i          cudamem.Slice[int32]
+	f          cuda.Slice[float32]
+	b          cuda.Slice[byte]
+	u          cuda.Slice[uint32]
+	i          cuda.Slice[int32]
 	hostFloats []float32
 }
 
@@ -41,16 +41,16 @@ func cudaStateFields(s *cudaSessionState, hostLogits []float32) []cudaStateField
 		return nil
 	}
 	var fields []cudaStateField
-	addF := func(name string, value cudamem.Slice[float32]) {
+	addF := func(name string, value cuda.Slice[float32]) {
 		fields = append(fields, cudaStateField{name: name, kind: cudaStateFieldFloat, f: value})
 	}
-	addB := func(name string, value cudamem.Slice[byte]) {
+	addB := func(name string, value cuda.Slice[byte]) {
 		fields = append(fields, cudaStateField{name: name, kind: cudaStateFieldByte, b: value})
 	}
-	addU := func(name string, value cudamem.Slice[uint32]) {
+	addU := func(name string, value cuda.Slice[uint32]) {
 		fields = append(fields, cudaStateField{name: name, kind: cudaStateFieldUint32, u: value})
 	}
-	addI := func(name string, value cudamem.Slice[int32]) {
+	addI := func(name string, value cuda.Slice[int32]) {
 		fields = append(fields, cudaStateField{name: name, kind: cudaStateFieldInt32, i: value})
 	}
 	for i := range s.hc {
@@ -58,7 +58,7 @@ func cudaStateFields(s *cudaSessionState, hostLogits []float32) []cudaStateField
 	}
 	for _, item := range []struct {
 		name  string
-		value cudamem.Slice[float32]
+		value cuda.Slice[float32]
 	}{
 		{"attention-pre", s.attnPre}, {"query-lora", s.qLora}, {"query-heads", s.qHeads},
 		{"kv-raw", s.kvRaw}, {"kv-current", s.kvCur}, {"compressor-kv", s.compressorKV},

@@ -3,9 +3,9 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudabatch"
-	"github.com/tmc/lib/nvidia/x/cudamtp"
-	"github.com/tmc/lib/nvidia/x/cudaspec"
+	cudabatch "github.com/tmc/lib/nvidia/x/nn/batch"
+	cudamtp "github.com/tmc/lib/nvidia/x/nn/spec"
+	cudaspec "github.com/tmc/lib/nvidia/x/nn/spec"
 )
 
 // newSpecVarlenScheduler constructs a cudamtp.VarlenScheduler for a single

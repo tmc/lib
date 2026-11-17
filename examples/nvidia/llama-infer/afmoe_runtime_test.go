@@ -8,8 +8,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 func TestAfmoeRuntimeClosedWithoutPreparation(t *testing.T) {
@@ -23,7 +21,7 @@ func TestAfmoeRuntimeClosedWithoutPreparation(t *testing.T) {
 	if _, err := decoder.forward(0, 0, true); err == nil {
 		t.Fatal("unprepared forward entered execution")
 	}
-	if err := decoder.emitDecodeStep(func(*cudalaunch.Launcher, ...any) error { return nil }); err == nil {
+	if err := decoder.emitDecodeStep(func(*cuda.Launcher, ...any) error { return nil }); err == nil {
 		t.Fatal("unprepared emitDecodeStep entered execution")
 	}
 	if err := (&afmoeDecoder{}).Close(); err != nil {
@@ -31,7 +29,7 @@ func TestAfmoeRuntimeClosedWithoutPreparation(t *testing.T) {
 	}
 }
 
-func afmoeDevSlice[T any](t *testing.T, dev *cuda.Device, next *driver.DevicePtr, n int) cudamem.Slice[T] {
+func afmoeDevSlice[T any](t *testing.T, dev *cuda.Device, next *driver.DevicePtr, n int) cuda.Slice[T] {
 	t.Helper()
 	p := *next
 	var zero T
@@ -103,7 +101,7 @@ func TestAfmoeEmitDecodeStep(t *testing.T) {
 	}
 	h, q, kv := cfg.HiddenSize, cfg.NumAttentionHeads*cfg.HeadDim(), cfg.NumKeyValueHeads*cfg.HeadDim()
 	const ctx = 8
-	f32 := make(map[string]cudamem.Slice[float32])
+	f32 := make(map[string]cuda.Slice[float32])
 	for name, n := range map[string]int{
 		"x": h, "norm": h, "q": q, "gate": q, "attention": q,
 		"projected": h, "mlp": h, "post": h, "final": h, "logits": cfg.VocabSize,
@@ -173,7 +171,7 @@ func TestAfmoeEmitDecodeStep(t *testing.T) {
 	emitted := func() []driver.Function {
 		t.Helper()
 		var fns []driver.Function
-		err := d.emitDecodeStep(func(l *cudalaunch.Launcher, _ ...any) error {
+		err := d.emitDecodeStep(func(l *cuda.Launcher, _ ...any) error {
 			desc, err := l.Describe()
 			if err != nil {
 				return err

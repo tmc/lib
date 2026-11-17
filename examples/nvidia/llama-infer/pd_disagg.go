@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
+	model "github.com/tmc/lib/nvidia/x/ir/plan"
+	specdecode "github.com/tmc/lib/nvidia/x/ir/plan"
 	"slices"
 	"strings"
 	"sync"
-
-	"github.com/tmc/lib/nvidia/x/egraph/model"
-	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
-	"github.com/tmc/lib/nvidia/x/nvl72"
 )
 
 // LlamaPDDisaggConfig configures a [LlamaPDDisaggRunner] binding a LLaMA

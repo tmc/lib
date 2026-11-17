@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // egraphWeightRoles maps the projection weights the decode terms read

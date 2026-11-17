@@ -11,15 +11,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/frontend"
-	"github.com/tmc/lib/nvidia/x/egraph/model"
-	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
+	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
+	frontend "github.com/tmc/lib/nvidia/x/ir/lower"
+	model "github.com/tmc/lib/nvidia/x/ir/plan"
 	"github.com/tmc/modelir"
 )
 
 // testdata is the egraph frontend's reference corpus: pinned configs and
 // the facts derived for them by hand from transformers 5.2.0.
-const testdata = "../../../nvidia/x/egraph/frontend/testdata"
+const testdata = "../../../nvidia/x/ir/lower/testdata"
 
 func readConfig(t *testing.T, name string) map[string]any {
 	t.Helper()

@@ -10,8 +10,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // newAFMoENativeDevice must be called before any native-test CUDA operation.
@@ -40,11 +38,11 @@ func newAFMoENativeDevice(t *testing.T) *cuda.Device {
 	return dev
 }
 
-func afmoeNativeUpload[T any](t *testing.T, dev *cuda.Device, values []T) cudamem.Slice[T] {
+func afmoeNativeUpload[T any](t *testing.T, dev *cuda.Device, values []T) cuda.Slice[T] {
 	t.Helper()
-	s, err := cudamem.Alloc[T](dev, len(values))
+	s, err := cuda.Alloc[T](dev, len(values))
 	t.Cleanup(func() {
-		if err := s.Free(); err != nil {
+		if err := s.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -57,7 +55,7 @@ func afmoeNativeUpload[T any](t *testing.T, dev *cuda.Device, values []T) cudame
 	return s
 }
 
-func afmoeNativeDownload[T any](t *testing.T, s cudamem.Slice[T]) []T {
+func afmoeNativeDownload[T any](t *testing.T, s cuda.Slice[T]) []T {
 	t.Helper()
 	values := make([]T, s.Len())
 	if err := s.CopyToHost(values); err != nil {
@@ -67,7 +65,7 @@ func afmoeNativeDownload[T any](t *testing.T, s cudamem.Slice[T]) []T {
 }
 
 func afmoeNativeEmit(dev *cuda.Device) afmoeKernelEmitter {
-	return func(l *cudalaunch.Launcher, args ...any) error {
+	return func(l *cuda.Launcher, args ...any) error {
 		return dev.WithContext(func() error { return l.Launch(args...) })
 	}
 }
@@ -143,10 +141,10 @@ func afmoeNativeRouterFixture(t *testing.T, dev *cuda.Device, m *afmoeMoEKernels
 	weights := afmoeNativeUpload(t, dev, make([]float32, 8))
 	fault := afmoeNativeUpload(t, dev, []int32{0})
 	emit := afmoeNativeEmit(dev)
-	if err := emit(cudalaunch.Kernel(m.routerLinearFn).Grid(128, 1, 1).Block(128, 1, 1), x, w, l, int32(4), int32(128)); err != nil {
+	if err := emit(cuda.RawKernel(m.routerLinearFn).Grid(128, 1, 1).Block(128, 1, 1), x, w, l, int32(4), int32(128)); err != nil {
 		t.Fatal(err)
 	}
-	if err := emit(cudalaunch.Kernel(m.routeFn).Grid(1, 1, 1).Block(128, 1, 1), l, b, ids, weights, fault, int32(128), int32(8), int32(1), float32(1e-20), float32(2.826)); err != nil {
+	if err := emit(cuda.RawKernel(m.routeFn).Grid(1, 1, 1).Block(128, 1, 1), l, b, ids, weights, fault, int32(128), int32(8), int32(1), float32(1e-20), float32(2.826)); err != nil {
 		t.Fatal(err)
 	}
 	afmoeNativeSync(t, dev)
@@ -180,7 +178,7 @@ func afmoeNativeRouter(t *testing.T, dev *cuda.Device, m *afmoeMoEKernels) {
 	ids := afmoeNativeUpload(t, dev, make([]int32, 8))
 	weights := afmoeNativeUpload(t, dev, make([]float32, 8))
 	fault := afmoeNativeUpload(t, dev, []int32{0})
-	if err := afmoeNativeEmit(dev)(cudalaunch.Kernel(m.routeFn).Grid(1, 1, 1).Block(128, 1, 1), l, b, ids, weights, fault, int32(128), int32(8), int32(1), float32(1e-20), float32(2.826)); err != nil {
+	if err := afmoeNativeEmit(dev)(cuda.RawKernel(m.routeFn).Grid(1, 1, 1).Block(128, 1, 1), l, b, ids, weights, fault, int32(128), int32(8), int32(1), float32(1e-20), float32(2.826)); err != nil {
 		t.Fatal(err)
 	}
 	afmoeNativeSync(t, dev)
@@ -244,7 +242,7 @@ func afmoeNativeCombine(t *testing.T, dev *cuda.Device, m *afmoeMoEKernels) {
 		{"wide float32", 1, f.Wide.Data},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if err := afmoeNativeEmit(dev)(cudalaunch.Kernel(m.combineFn).Grid(1, 1, 1).Block(128, 1, 1), shared, experts, dIDs, weights, output, int32(h), int32(len(ids)), test.wide, fault); err != nil {
+			if err := afmoeNativeEmit(dev)(cuda.RawKernel(m.combineFn).Grid(1, 1, 1).Block(128, 1, 1), shared, experts, dIDs, weights, output, int32(h), int32(len(ids)), test.wide, fault); err != nil {
 				t.Fatal(err)
 			}
 			afmoeNativeSync(t, dev)
@@ -273,7 +271,7 @@ func afmoeNativeInvalidIDs(t *testing.T, dev *cuda.Device, m *afmoeMoEKernels) {
 		}
 		// Null tables deliberately prove the ID guard runs before any indirect
 		// table dereference. This negative test bypasses the checked emitter.
-		if err := afmoeNativeEmit(dev)(cudalaunch.Kernel(m.selectedGateFn).Grid(3, 1, 1).Block(128, 1, 1), input, driver.DevicePtr(0), driver.DevicePtr(0), ids, activation, int32(4), int32(3), int32(1), fault); err != nil {
+		if err := afmoeNativeEmit(dev)(cuda.RawKernel(m.selectedGateFn).Grid(3, 1, 1).Block(128, 1, 1), input, driver.DevicePtr(0), driver.DevicePtr(0), ids, activation, int32(4), int32(3), int32(1), fault); err != nil {
 			t.Fatal(err)
 		}
 		afmoeNativeSync(t, dev)
@@ -283,7 +281,7 @@ func afmoeNativeInvalidIDs(t *testing.T, dev *cuda.Device, m *afmoeMoEKernels) {
 		if err := fault.CopyFromHost([]int32{0}); err != nil {
 			t.Fatal(err)
 		}
-		if err := afmoeNativeEmit(dev)(cudalaunch.Kernel(m.selectedDownFn).Grid(4, 1, 1).Block(128, 1, 1), activation, driver.DevicePtr(0), ids, output, int32(3), int32(4), int32(1), fault); err != nil {
+		if err := afmoeNativeEmit(dev)(cuda.RawKernel(m.selectedDownFn).Grid(4, 1, 1).Block(128, 1, 1), activation, driver.DevicePtr(0), ids, output, int32(3), int32(4), int32(1), fault); err != nil {
 			t.Fatal(err)
 		}
 		afmoeNativeSync(t, dev)
@@ -321,7 +319,7 @@ func afmoeNativePointerTables(t *testing.T, dev *cuda.Device, m *afmoeMoEKernels
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gate[127].release(); !errors.Is(err, cudamem.ErrInUse) {
+	if err := gate[127].release(); !errors.Is(err, cuda.ErrInUse) {
 		t.Fatalf("pointer table did not retain expert127 allocation: %v", err)
 	}
 	router := weight(make([]float32, 128*h))

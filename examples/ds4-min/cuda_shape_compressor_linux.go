@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type shapeCompressorWeights struct {
@@ -107,7 +107,7 @@ func encodeShapeCompressor(state *cudaShapeForward, binding *dsv4shape.Binding, 
 		return errors.New("cuda shape compressor: truncated projection scratch")
 	}
 	kv, gate = kv.Slice(0, width), gate.Slice(0, width)
-	var parts [4]cudamem.Slice[float32]
+	var parts [4]cuda.Slice[float32]
 	for i, suffix := range []string{"cache", "kv", "score", "pooled"} {
 		v, err := shapeCacheLayerBuffer(state.cache, layer, prefix+"-"+suffix)
 		if err != nil {

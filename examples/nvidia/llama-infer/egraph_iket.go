@@ -21,13 +21,13 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
+
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // An egraphIKETDelay plants a busy-wait of Ns nanoseconds at the end of
@@ -106,7 +106,7 @@ const egraphIKETOrderSlackNs = 2 * iket.DefaultGlobalTimerToleranceNs
 // does between steps ([egraphIKET.hostSpans]).
 type egraphIKET struct {
 	delay   egraphIKETDelay
-	profile cudadevicetable.Profile
+	profile devicetable.Profile
 	kernels []egraphIKETKernel // by slot, in source order
 	slots   map[string]int     // kernel name, without template arguments -> slot
 
@@ -131,7 +131,7 @@ type egraphIKET struct {
 
 	// The timestamp kernels, their buffer, and the clock they calibrate.
 	stampFn, ticksFn driver.Function
-	stamps           cudamem.Slice[uint64]
+	stamps           cuda.Slice[uint64]
 	clock            egraphClock
 
 	// The traced steps, in step order. Every step keeps its step, glue
@@ -171,8 +171,8 @@ func (ik *egraphIKET) annotateStep(step int, attrs map[string]any) {
 type egraphIKETStep struct {
 	index int
 	n     int // the step's place among the traced steps
-	head  []cudaotlp.Span
-	body  []cudaotlp.Span
+	head  []cudaprof.Span
+	body  []cudaprof.Span
 	times egraphStepTimes
 	gap   egraphIKETGap
 }
@@ -221,8 +221,8 @@ type egraphIKETKernel struct {
 // step and zeroes the rest, all zero in init, on the device; and the
 // page-locked host memory read copies it to after each step.
 type egraphIKETBuffer struct {
-	mem  cudamem.Slice[byte]
-	host cudamem.HostAllocation[byte]
+	mem  cuda.Slice[byte]
+	host cuda.HostAllocation[byte]
 	init []byte
 	head int
 }
@@ -247,11 +247,11 @@ type egraphStepLaunch struct {
 	stages []egraphRole
 }
 
-func newEgraphIKET(p cudadevicetable.Profile, delay egraphIKETDelay) *egraphIKET {
+func newEgraphIKET(p devicetable.Profile, delay egraphIKETDelay) *egraphIKET {
 	ik := &egraphIKET{delay: delay, profile: p, slots: make(map[string]int), sigs: make(map[*cudalower.Plan]string), rate: 1,
-		tracing: egraphTracing{Mode: cudaotlp.TraceModeIKETStage, Stages: true}}
+		tracing: egraphTracing{Mode: cudaprof.TraceModeIKETStage, Stages: true}}
 	for _, dev := range []string{p.Product, "NVIDIA " + p.Product} {
-		ceil, err := cudaroofline.LookupDeviceCeiling(dev, cudaroofline.DeviceResident)
+		ceil, err := diag.LookupDeviceCeiling(dev, diag.DeviceResident)
 		if err == nil {
 			ik.cost = cudalower.CostConfig{Device: dev, Ceiling: ceil, SMs: int(p.SMs.Value), LaunchNs: egraphIKETLaunchNs}
 			ik.hasCost = true
@@ -422,7 +422,7 @@ func (ik *egraphIKET) replay(l2GBps float64) error {
 	}
 	// deviceProfile reads the size through the driver attribute; any
 	// other value, probed or not, was read elsewhere.
-	if l2 := ik.profile.L2Bytes; l2.Source != cudadevicetable.Probed || l2.Instrument != "DevAttrL2CacheSize" || l2.Value <= 0 {
+	if l2 := ik.profile.L2Bytes; l2.Source != devicetable.Probed || l2.Instrument != "DevAttrL2CacheSize" || l2.Value <= 0 {
 		return fmt.Errorf("e-graph iket: no L2 size read from the device (%s, %q)", l2.Source, l2.Instrument)
 	}
 	if !ik.hasCost {
@@ -512,12 +512,12 @@ func (ik *egraphIKET) alloc(dev *cuda.Device, eg *egraphDecoder) error {
 		// with an error.
 		ik.bufs = append(ik.bufs, newEgraphIKETBuffer(init))
 		b := &ik.bufs[len(ik.bufs)-1]
-		if b.mem, err = cudamem.Alloc[byte](dev, len(init)); err != nil {
+		if b.mem, err = cuda.Alloc[byte](dev, len(init)); err != nil {
 			return fmt.Errorf("alloc e-graph iket buffer: %w", err)
 		}
 		err = dev.WithContext(func() error {
 			var err error
-			b.host, err = cudamem.AllocHost[byte](len(init))
+			b.host, err = cuda.AllocHost[byte](len(init))
 			return err
 		})
 		if err != nil {
@@ -867,12 +867,12 @@ func mergeSorted(a, b []uint64) []uint64 {
 // e-class and the cost model's time. The generated attention kernels
 // belong to no plan: their spans are kernel.category egraph_attention,
 // with a time from the bytes they move ([egraphIKET.attentionNs]).
-func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming) []cudaotlp.Span {
+func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming) []cudaprof.Span {
 	if len(ts) == 0 {
 		return nil
 	}
 	stepID := egraphSpanID(ik.traceID, "step", step)
-	var body []cudaotlp.Span
+	var body []cudaprof.Span
 	type group struct {
 		layer      int
 		start, end uint64
@@ -888,7 +888,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 		g.end = max(g.end, t.end)
 		id := egraphSpanID(ik.traceID, fmt.Sprintf("kernel.%d.%d", step, i), step)
 		attrs := map[string]any{
-			"span_kind":            cudaotlp.SpanKindKernel,
+			"span_kind":            cudaprof.SpanKindKernel,
 			"engine":               "llama-infer",
 			"engine.path":          "egraph",
 			"phase":                "decode",
@@ -932,7 +932,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 		attrs["iket.stage.skew_ns"] = int64(t.durs[len(t.durs)-1] - t.durs[0])
 		attrs["iket.max_warp_skew_ns"] = int64(t.skew)
 		ik.tickAttrs(attrs, t.end-t.start)
-		body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: id, ParentID: g.id, Name: l.role.name(), Start: t.start, End: max(t.end, t.start+1), Attrs: attrs})
+		body = append(body, cudaprof.Span{TraceID: ik.traceID, SpanID: id, ParentID: g.id, Name: l.role.name(), Start: t.start, End: max(t.end, t.start+1), Attrs: attrs})
 		if mega && ik.tracing.Stages {
 			for _, s := range t.stages {
 				if len(s.durs) == 0 {
@@ -940,7 +940,7 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 				}
 				st := m.Stages[s.stage]
 				sa := map[string]any{
-					"span_kind":            cudaotlp.SpanKindIKETStage,
+					"span_kind":            cudaprof.SpanKindIKETStage,
 					"engine.path":          "egraph",
 					"iket.stage.name":      st.RegionName(),
 					"stage_name":           st.RegionName(),
@@ -958,16 +958,16 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 				ik.planAttrs(sa, l.plan)
 				ik.kernelAttrs(sa, st.Kernel)
 				ik.tickAttrs(sa, s.end-s.start)
-				body = append(body, cudaotlp.Span{TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, fmt.Sprintf("stage.%d.%d.%d", step, i, s.stage), step),
+				body = append(body, cudaprof.Span{TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, fmt.Sprintf("stage.%d.%d.%d", step, i, s.stage), step),
 					ParentID: id, Name: "egraph.stage." + strings.Join(l.stages[s.stage].ops, "+"), Start: s.start, End: max(s.end, s.start+1), Attrs: sa})
 			}
 		}
 	}
-	out := []cudaotlp.Span{{
+	out := []cudaprof.Span{{
 		TraceID: ik.traceID, SpanID: stepID, ParentID: egraphSpanID(ik.traceID, "session", 0),
 		Name: "llama_infer.step.decode", Start: groups[0].start, End: max(groups[len(groups)-1].end, groups[0].start+1),
 		Attrs: map[string]any{
-			"span_kind":            cudaotlp.SpanKindStep,
+			"span_kind":            cudaprof.SpanKindStep,
 			"engine":               "llama-infer",
 			"engine.path":          "egraph",
 			"phase":                "decode",
@@ -984,10 +984,10 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 		out[0].Attrs["egraph.memory_level_reason"] = ik.levelReason
 	}
 	for _, g := range groups {
-		out = append(out, cudaotlp.Span{
+		out = append(out, cudaprof.Span{
 			TraceID: ik.traceID, SpanID: g.id, ParentID: stepID, Name: egraphSection(g.layer), Start: g.start, End: max(g.end, g.start+1),
 			Attrs: map[string]any{
-				"span_kind":         cudaotlp.SpanKindLayer,
+				"span_kind":         cudaprof.SpanKindLayer,
 				"engine":            "llama-infer",
 				"engine.path":       "egraph",
 				"phase":             "decode",
@@ -1131,7 +1131,7 @@ func (ik *egraphIKET) attentionNs(eg *egraphDecoder, name string, pos int) (int6
 // capture.start_unix_ns records when the capture started even if the trace
 // is later rebased. It is a capture, not a request: its time includes the
 // tracer's own work between steps.
-func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
+func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaprof.Span {
 	var start, end uint64
 	add := func(s, e uint64) {
 		if start == 0 || s < start {
@@ -1159,11 +1159,11 @@ func (ik *egraphIKET) sessionSpan(cfg *ModelConfig) cudaotlp.Span {
 	if p := ik.prefill; p.end != 0 {
 		steps = fmt.Sprintf("prefill(P=%d)+%s", p.tokens, steps)
 	}
-	span := cudaotlp.Span{
+	span := cudaprof.Span{
 		TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, "session", 0), Name: "llama_infer.session",
 		Start: start, End: max(end, start+1),
 		Attrs: map[string]any{
-			"span_kind":                   cudaotlp.SpanKindCapture,
+			"span_kind":                   cudaprof.SpanKindCapture,
 			"engine":                      "llama-infer",
 			"engine.path":                 "egraph",
 			"precision":                   "bf16",
@@ -1259,7 +1259,7 @@ func (eg *egraphDecoder) iketEnd(cfg *ModelConfig, step, pos int) error {
 // limit it doubles the rate and drops the bodies that are no longer
 // multiples of it. When only heads are left to drop, it drops the step and
 // keeps no more.
-func (ik *egraphIKET) keep(step int, head, body []cudaotlp.Span, times egraphStepTimes) error {
+func (ik *egraphIKET) keep(step int, head, body []cudaprof.Span, times egraphStepTimes) error {
 	st := egraphIKETStep{index: step, n: ik.decoded, head: head, body: body, times: times, gap: ik.gap}
 	if n := st.count(); n > egraphIKETStepSpanBudget {
 		return fmt.Errorf("e-graph iket: decode step %d has %d spans, over the budget of %d", step, n, egraphIKETStepSpanBudget)
@@ -1303,14 +1303,14 @@ func (ik *egraphIKET) keep(step int, head, body []cudaotlp.Span, times egraphSte
 // session's coverage by its children, which the session span records.
 // Stage spans are kept as spans: each already summarizes its stage's warps
 // and carries its plan's provenance.
-func (ik *egraphIKET) export(cfg *ModelConfig) ([]cudaotlp.Span, cudaotlp.SessionCoverage, error) {
-	var cov cudaotlp.SessionCoverage
+func (ik *egraphIKET) export(cfg *ModelConfig) ([]cudaprof.Span, cudaprof.SessionCoverage, error) {
+	var cov cudaprof.SessionCoverage
 	session := ik.sessionSpan(cfg)
-	spans := []cudaotlp.Span{session}
+	spans := []cudaprof.Span{session}
 	if s, ok := ik.prefillSpan(session.SpanID); ok {
 		spans = append(spans, s)
 	}
-	device := func(s cudaotlp.Span, rate int) cudaotlp.Span {
+	device := func(s cudaprof.Span, rate int) cudaprof.Span {
 		s.Attrs = maps.Clone(s.Attrs)
 		s.Attrs["SampleRate"] = rate
 		s.Start, s.End = ik.clock.device(s.Start), ik.clock.device(s.End)
@@ -1329,7 +1329,7 @@ func (ik *egraphIKET) export(cfg *ModelConfig) ([]cudaotlp.Span, cudaotlp.Sessio
 	if ik.gap.steps > 0 && !ik.truncated {
 		spans = append(spans, ik.gapSpan(ik.gap, -1, session.SpanID))
 	}
-	cov, err := cudaotlp.CheckSessionCoverage(spans, 0)
+	cov, err := cudaprof.CheckSessionCoverage(spans, 0)
 	if err != nil {
 		return nil, cov, fmt.Errorf("e-graph iket spans: %w", err)
 	}
@@ -1337,7 +1337,7 @@ func (ik *egraphIKET) export(cfg *ModelConfig) ([]cudaotlp.Span, cudaotlp.Sessio
 	for _, k := range []string{"kernel.name", "egraph.plan_name", "egraph.plan_signature", "egraph.rewrites"} {
 		limits[k] = egraphIKETMaxCardinality
 	}
-	out, _, err := cudaotlp.PrepareExport(spans, cudaotlp.ExportOptions{FullDetail: true, MaxSpans: egraphIKETMaxSpans, MaxCardinality: limits})
+	out, _, err := cudaprof.PrepareExport(spans, cudaprof.ExportOptions{FullDetail: true, MaxSpans: egraphIKETMaxSpans, MaxCardinality: limits})
 	if err != nil {
 		return nil, cov, fmt.Errorf("e-graph iket spans: %w", err)
 	}
@@ -1345,12 +1345,12 @@ func (ik *egraphIKET) export(cfg *ModelConfig) ([]cudaotlp.Span, cudaotlp.Sessio
 }
 
 // write writes ik's exported spans to w as OTLP JSONL.
-func (ik *egraphIKET) write(w io.Writer, cfg *ModelConfig) (int, cudaotlp.SessionCoverage, error) {
+func (ik *egraphIKET) write(w io.Writer, cfg *ModelConfig) (int, cudaprof.SessionCoverage, error) {
 	spans, cov, err := ik.export(cfg)
 	if err != nil {
 		return 0, cov, err
 	}
-	return len(spans), cov, cudaotlp.WriteSpansJSONL(w, spans)
+	return len(spans), cov, cudaprof.WriteSpansJSONL(w, spans)
 }
 
 // describe returns the decode kernels' indices for -egraph-iket-delay.

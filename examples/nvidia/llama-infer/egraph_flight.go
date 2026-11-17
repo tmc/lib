@@ -12,16 +12,16 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudashape"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
-	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
-	"github.com/tmc/lib/nvidia/x/pairedtiming"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/host/shape"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // StageAttribution binds a persistent megakernel stage to its synthetic #line
@@ -87,9 +87,9 @@ type egraphFlightLoop struct {
 	source            string
 	stages            []StageAttribution
 	ranges            []autotune.PCRange
-	service           *cudahotswap.Service
-	launchCfg         cudahotswap.GraphLaunchConfig
-	currentState      cudahotswap.State
+	service           *hotswap.Service
+	launchCfg         hotswap.GraphLaunchConfig
+	currentState      hotswap.State
 	versionStack      []uint64
 	newEpochCollector func() (autotune.LiveCollector, io.Closer, error)
 	activeEpochs      int
@@ -98,7 +98,7 @@ type egraphFlightLoop struct {
 // newEGraphFlightLoop lowers plan into a persistent [cudalower.Megakernel],
 // extracts its per-stage #line attribution table, and prepares launch geometry
 // for [cudahotswap.Service].
-func newEGraphFlightLoop(plan *cudalower.Plan, megaName string, svc *cudahotswap.Service, points []autotune.PCFilePoint) (*egraphFlightLoop, error) {
+func newEGraphFlightLoop(plan *cudalower.Plan, megaName string, svc *hotswap.Service, points []autotune.PCFilePoint) (*egraphFlightLoop, error) {
 	if plan == nil {
 		return nil, errors.New("flight loop: nil cudalower plan")
 	}
@@ -116,7 +116,7 @@ func newEGraphFlightLoop(plan *cudalower.Plan, megaName string, svc *cudahotswap
 	}
 	grid, block := mega.Grid()
 	smem := mega.SharedBytes()
-	launchCfg := cudahotswap.GraphLaunchConfig{
+	launchCfg := hotswap.GraphLaunchConfig{
 		Grid:           driver.Dims(uint32(grid[0]), uint32(grid[1]), uint32(grid[2])),
 		Block:          driver.Dims(uint32(block[0]), uint32(block[1]), uint32(block[2])),
 		SharedMemBytes: uint32(smem),
@@ -207,7 +207,7 @@ func StageAttributionMap(m cudalower.Megakernel, points []autotune.PCFilePoint) 
 // HistogramsByRegionFromBatch attributes CUPTI PC-sampling batches for function
 // fn across ranges, returning the kernel-wide total histogram and a per-region
 // map keyed by stage name (plus [autotune.Unattributed] for out-of-range PCs).
-func HistogramsByRegionFromBatch(batches []cuptipcsampling.Batch, inv cuptipcsampling.ReasonInventory, fn string, ranges []autotune.PCRange) (autotune.StallHistogram, map[string]autotune.StallHistogram, error) {
+func HistogramsByRegionFromBatch(batches []cuptix.Batch, inv cuptix.ReasonInventory, fn string, ranges []autotune.PCRange) (autotune.StallHistogram, map[string]autotune.StallHistogram, error) {
 	return autotune.AttributeBatch(batches, inv, fn, ranges)
 }
 
@@ -232,7 +232,7 @@ func stallSampleTotal(s qualify.StallSample) uint64 {
 // AttributeAndRankStages attributes batches across the megakernel's stage PC
 // ranges and ranks stages in descending order of total issued stall samples
 // (breaking ties by StageIndex).
-func (f *egraphFlightLoop) AttributeAndRankStages(batches []cuptipcsampling.Batch, inv cuptipcsampling.ReasonInventory) ([]StageStallRank, error) {
+func (f *egraphFlightLoop) AttributeAndRankStages(batches []cuptix.Batch, inv cuptix.ReasonInventory) ([]StageStallRank, error) {
 	if f == nil {
 		return nil, errors.New("attribute stages: nil flight loop")
 	}
@@ -414,7 +414,7 @@ func VerifyTokenSequence(referenceTokens, candidateTokens []int, logitMaxAbs flo
 // AB and BA [ABBAPair] trials suitable for [EvaluateABBAPairs] in bench_abba.go.
 // Optional GPU windows must come from the same measured arms, in A1/B1/B2/A2
 // order. Duration-only historical blocks carry no clock qualification.
-func HoldoutBlocksToABBAPairs(blocks []pairedtiming.Block, unit time.Duration, tokensMatch bool, gpu ...holdoutGPUBlock) ([]ABBAPair, error) {
+func HoldoutBlocksToABBAPairs(blocks []timing.Block, unit time.Duration, tokensMatch bool, gpu ...holdoutGPUBlock) ([]ABBAPair, error) {
 	if len(blocks) == 0 {
 		return nil, errors.New("holdout blocks to ABBA pairs: empty blocks")
 	}
@@ -452,7 +452,7 @@ func HoldoutBlocksToABBAPairs(blocks []pairedtiming.Block, unit time.Duration, t
 		if err != nil {
 			return nil, fmt.Errorf("block %d A2: %w", i, err)
 		}
-		var a1GPU, b1GPU, b2GPU, a2GPU *nvtelemetry.SpanWindow
+		var a1GPU, b1GPU, b2GPU, a2GPU *telemetry.SpanWindow
 		if len(gpu) > 0 {
 			a1GPU, b1GPU, b2GPU, a2GPU = &gpu[i][0], &gpu[i][1], &gpu[i][2], &gpu[i][3]
 		}
@@ -573,23 +573,23 @@ func SelectMeasuredWithHoldout(cfg HoldoutGateConfig, ev qualify.HoldoutCandidat
 // RegisterBaseline registers the initial megakernel code with f's
 // [cudahotswap.Service], configures its 3D block and dynamic shared memory
 // geometry, and seeds the multi-step rollback stack with version 1.
-func (f *egraphFlightLoop) RegisterBaseline(ctx context.Context, code string) (cudahotswap.State, error) {
+func (f *egraphFlightLoop) RegisterBaseline(ctx context.Context, code string) (hotswap.State, error) {
 	if f == nil || f.service == nil {
-		return cudahotswap.State{}, errors.New("register baseline: nil flight loop or service")
+		return hotswap.State{}, errors.New("register baseline: nil flight loop or service")
 	}
 	if code == "" {
 		code = f.source
 	}
-	state, err := f.service.Register(ctx, f.name, cudahotswap.Source{
+	state, err := f.service.Register(ctx, f.name, hotswap.Source{
 		Code:     code,
 		Filename: f.name + ".cu",
 		Entry:    f.name,
 	}, "baseline")
 	if err != nil {
-		return cudahotswap.State{}, err
+		return hotswap.State{}, err
 	}
-	geom := &cudahotswap.LaunchGeometry{
-		Grid:      cudashape.Grid3D{X: f.launchCfg.Grid.X, Y: f.launchCfg.Grid.Y, Z: f.launchCfg.Grid.Z},
+	geom := &hotswap.LaunchGeometry{
+		Grid:      shape.Grid3D{X: f.launchCfg.Grid.X, Y: f.launchCfg.Grid.Y, Z: f.launchCfg.Grid.Z},
 		Block:     f.launchCfg.Block,
 		SharedMem: f.launchCfg.SharedMemBytes,
 	}
@@ -605,11 +605,11 @@ func (f *egraphFlightLoop) RegisterBaseline(ctx context.Context, code string) (c
 
 // BindGraphNode binds a CUDA graph kernel node to f's registered megakernel
 // using 3D Grid, 3D Block, and SharedMemBytes via [cudahotswap.RegisterGraphWithConfig].
-func (f *egraphFlightLoop) BindGraphNode(ctx context.Context, exec *cudagraph.Exec, node *cudagraph.Node, stream *cuda.Stream, args ...any) (cudahotswap.State, error) {
+func (f *egraphFlightLoop) BindGraphNode(ctx context.Context, exec *graph.Exec, node *graph.Node, stream *cuda.Stream, args ...any) (hotswap.State, error) {
 	if f == nil || f.service == nil {
-		return cudahotswap.State{}, errors.New("bind graph node: nil flight loop or service")
+		return hotswap.State{}, errors.New("bind graph node: nil flight loop or service")
 	}
-	return cudahotswap.RegisterGraphWithConfig(ctx, f.service, f.name, exec, node, stream, f.launchCfg, args...)
+	return hotswap.RegisterGraphWithConfig(ctx, f.service, f.name, exec, node, stream, f.launchCfg, args...)
 }
 
 // RunIsolatedEpoch opens a fresh CUPTI profiling epoch via f's configured
@@ -648,8 +648,8 @@ func (f *egraphFlightLoop) PromoteCandidate(
 	gateCfg HoldoutGateConfig,
 	ev qualify.HoldoutCandidateEvidence,
 	verify func(qualify.MeasuredPair) error,
-	postSwapCheck cudahotswap.Checker,
-) (*cudahotswap.PushResult, HoldoutReceipt, error) {
+	postSwapCheck hotswap.Checker,
+) (*hotswap.PushResult, HoldoutReceipt, error) {
 	if f == nil || f.service == nil {
 		return nil, HoldoutReceipt{}, errors.New("promote candidate: nil flight loop or service")
 	}
@@ -670,20 +670,20 @@ func (f *egraphFlightLoop) PromoteCandidate(
 
 	checker := postSwapCheck
 	if checker == nil {
-		checker = func(_ context.Context, state cudahotswap.State) error {
+		checker = func(_ context.Context, state hotswap.State) error {
 			if state.Version == 0 {
 				return errors.New("invalid zero version after push")
 			}
 			return nil
 		}
 	}
-	if _, err := f.service.SetCheck(f.name, cudahotswap.CheckConfig{
+	if _, err := f.service.SetCheck(f.name, hotswap.CheckConfig{
 		Checker: checker,
 	}, label+"-check"); err != nil {
 		return nil, receipt, err
 	}
 
-	pushRes, pushErr := f.service.Push(ctx, f.name, cudahotswap.Source{
+	pushRes, pushErr := f.service.Push(ctx, f.name, hotswap.Source{
 		Code:     candidateSource,
 		Filename: f.name + ".cu",
 		Entry:    f.name,
@@ -704,17 +704,17 @@ func (f *egraphFlightLoop) PromoteCandidate(
 // RestorePrevious rolls back the active megakernel in f's [cudahotswap.Service]
 // to the immediately preceding retained version on the promotion stack
 // (for example, v1 -> v2 -> v3 -> RestorePrevious selects v2, not v1).
-func (f *egraphFlightLoop) RestorePrevious(ctx context.Context, label string) (cudahotswap.State, error) {
+func (f *egraphFlightLoop) RestorePrevious(ctx context.Context, label string) (hotswap.State, error) {
 	if f == nil || f.service == nil {
-		return cudahotswap.State{}, errors.New("restore previous: nil flight loop or service")
+		return hotswap.State{}, errors.New("restore previous: nil flight loop or service")
 	}
 	if len(f.versionStack) < 2 {
-		return cudahotswap.State{}, errors.New("restore previous: no prior version on stack")
+		return hotswap.State{}, errors.New("restore previous: no prior version on stack")
 	}
 	prevVersion := f.versionStack[len(f.versionStack)-2]
 	state, err := f.service.Select(ctx, f.name, prevVersion, label)
 	if err != nil {
-		return cudahotswap.State{}, err
+		return hotswap.State{}, err
 	}
 	f.versionStack = f.versionStack[:len(f.versionStack)-1]
 	f.currentState = state
@@ -722,9 +722,9 @@ func (f *egraphFlightLoop) RestorePrevious(ctx context.Context, label string) (c
 }
 
 // CurrentState returns the currently active [cudahotswap.State] tracked by f.
-func (f *egraphFlightLoop) CurrentState() cudahotswap.State {
+func (f *egraphFlightLoop) CurrentState() hotswap.State {
 	if f == nil {
-		return cudahotswap.State{}
+		return hotswap.State{}
 	}
 	return f.currentState
 }

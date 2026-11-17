@@ -49,7 +49,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 const (
@@ -149,7 +149,7 @@ func newRequestTracer(opts requestTraceOptions, supported bool) *requestTracer {
 // trace, or nil and the reason the request goes untraced; the reason is
 // empty when the request did not ask.
 func (t *requestTracer) admit(h http.Header, requestID string, local bool) (*requestTrace, string) {
-	incomingTrace, incomingParent, _, parentErr := cudaotlp.ParseTraceparent(h.Get("traceparent"))
+	incomingTrace, incomingParent, _, parentErr := cudaprof.ParseTraceparent(h.Get("traceparent"))
 	if len(h.Values("traceparent")) > 1 {
 		parentErr = fmt.Errorf("multiple traceparent headers")
 	}
@@ -203,7 +203,7 @@ func (t *requestTracer) admit(h http.Header, requestID string, local bool) (*req
 	if parentErr == nil {
 		tr.TraceID, tr.ParentSpanID = incomingTrace, incomingParent
 		state := strings.Join(h.Values("Tracestate"), ",")
-		if _, err := cudaotlp.TraceStateValue(state, ""); err == nil {
+		if _, err := cudaprof.TraceStateValue(state, ""); err == nil {
 			tr.TraceState = state
 		}
 	} else {
@@ -291,8 +291,8 @@ type requestTrace struct {
 	queuedAt, admittedAt, prefillAt, firstToken, lastToken time.Time
 	method, route                                          string
 	tokenStart, tokenEnd                                   time.Time
-	tokenEvents                                            []cudaotlp.Event
-	fullSpans                                              []cudaotlp.Span
+	tokenEvents                                            []cudaprof.Event
+	fullSpans                                              []cudaprof.Span
 	start                                                  time.Time
 	// phase is the request's phase-only trace, or nil. The scheduler and
 	// backend reach it through this trace, which State.Trace carries.
@@ -306,7 +306,7 @@ type requestTrace struct {
 	// scheduled them, traced or not.
 	steps      []int64
 	suppressed map[string]int
-	spans      []cudaotlp.Span
+	spans      []cudaprof.Span
 	errs       []string
 
 	done chan struct{} // closed once the trace is written
@@ -345,8 +345,8 @@ func (tr *requestTrace) joinStep(id int64) bool {
 }
 
 // endStep adds a traced step's spans, or the error that lost them.
-func (tr *requestTrace) endStep(spans []cudaotlp.Span, err error) { tr.endStepFull(spans, nil, err) }
-func (tr *requestTrace) endStepFull(spans, full []cudaotlp.Span, err error) {
+func (tr *requestTrace) endStep(spans []cudaprof.Span, err error) { tr.endStepFull(spans, nil, err) }
+func (tr *requestTrace) endStepFull(spans, full []cudaprof.Span, err error) {
 	tr.mu.Lock()
 	if cap := tr.opts.MaxSpans; cap > 0 && len(tr.spans)+len(spans)+8 > cap {
 		if tr.suppressed == nil {
@@ -472,8 +472,8 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 	if len(tr.errs) > 0 {
 		attrs["request.first_error"] = tr.errs[0]
 	}
-	spans := make([]cudaotlp.Span, 0, len(tr.spans)+1)
-	spans = append(spans, cudaotlp.Span{
+	spans := make([]cudaprof.Span, 0, len(tr.spans)+1)
+	spans = append(spans, cudaprof.Span{
 		TraceID:  tr.TraceID,
 		SpanID:   tr.SpanID,
 		ParentID: tr.ParentSpanID,
@@ -481,7 +481,7 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 		Start:    uint64(tr.start.UnixNano()),
 		End:      uint64(max(end.UnixNano(), tr.start.UnixNano()+1)),
 		Attrs:    attrs,
-		Events:   append([]cudaotlp.Event(nil), tr.tokenEvents...),
+		Events:   append([]cudaprof.Event(nil), tr.tokenEvents...),
 	})
 	phases := tr.phaseSpans(end)
 	if cap := tr.opts.MaxSpans; cap > 0 && len(phases)+1 > cap {
@@ -490,11 +490,11 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 	}
 	spans = append(spans, phases...)
 	spans = append(spans, tr.spans...)
-	full := append([]cudaotlp.Span(nil), tr.fullSpans...)
+	full := append([]cudaprof.Span(nil), tr.fullSpans...)
 	tr.mu.Unlock()
 
 	var buf bytes.Buffer
-	if err := cudaotlp.WriteSpansJSONL(&buf, spans); err != nil {
+	if err := cudaprof.WriteSpansJSONL(&buf, spans); err != nil {
 		return "", fmt.Errorf("encode trace: %w", err)
 	}
 	tr.tracer.writeMu.Lock()
@@ -507,9 +507,9 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 	if limit := tr.opts.MaxSpans; limit > 0 {
 		existing, err := os.Open(path)
 		if err == nil {
-			old, readErr := cudaotlp.ReadSpansJSONLLimit(existing, max(1, limit-len(spans)+1))
+			old, readErr := cudaprof.ReadSpansJSONLLimit(existing, max(1, limit-len(spans)+1))
 			closeErr := existing.Close()
-			if readErr != nil && !errors.Is(readErr, cudaotlp.ErrEmptyOTLPBatch) {
+			if readErr != nil && !errors.Is(readErr, cudaprof.ErrEmptyOTLPBatch) {
 				return path, fmt.Errorf("read existing trace: %w", readErr)
 			}
 			if closeErr != nil {
@@ -535,12 +535,12 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 		return "", fmt.Errorf("write trace: %w", err)
 	}
 	if tr.opts.Perfetto && len(full) > 0 {
-		full = append([]cudaotlp.Span{spans[0]}, full...)
+		full = append([]cudaprof.Span{spans[0]}, full...)
 		pf, err := os.Create(filepath.Join(dir, tr.TraceID+"-"+tr.SpanID+".pftrace"))
 		if err != nil {
 			return path, fmt.Errorf("write perfetto: %w", err)
 		}
-		writeErr := cudaotlp.WritePerfetto(pf, full)
+		writeErr := cudaprof.WritePerfetto(pf, full)
 		closeErr := pf.Close()
 		if writeErr != nil {
 			return path, writeErr
@@ -552,7 +552,7 @@ func (tr *requestTrace) write(end time.Time) (string, error) {
 	return path, nil
 }
 
-func countStepSpans(spans []cudaotlp.Span) int {
+func countStepSpans(spans []cudaprof.Span) int {
 	n := 0
 	for _, s := range spans {
 		if strings.HasPrefix(s.Name, "llama_infer.step.") {
@@ -565,7 +565,7 @@ func countStepSpans(spans []cudaotlp.Span) int {
 // parseTraceparent returns the trace and parent span IDs of a W3C
 // traceparent header value.
 func parseTraceparent(v string) (traceID, parentID string, ok bool) {
-	traceID, parentID, _, err := cudaotlp.ParseTraceparent(v)
+	traceID, parentID, _, err := cudaprof.ParseTraceparent(v)
 	return traceID, parentID, err == nil
 }
 
@@ -673,7 +673,7 @@ var (
 // one step's spans, and request.id on those whose row is one of m's. rows is
 // the number of rows in the step, without padding; outputs maps each output
 // to its row. It returns the number of spans tagged with request.id.
-func tagWarpRows(spans []cudaotlp.Span, rows int, outputs []int, m stepTraceMember) int {
+func tagWarpRows(spans []cudaprof.Span, rows int, outputs []int, m stepTraceMember) int {
 	index := make(map[string]int, len(spans))
 	for i, s := range spans {
 		index[s.SpanID] = i
@@ -695,7 +695,7 @@ func tagWarpRows(spans []cudaotlp.Span, rows int, outputs []int, m stepTraceMemb
 	tagged := 0
 	for i := range spans {
 		s := &spans[i]
-		if s.Attrs["span_kind"] != cudaotlp.SpanKindIKETStage {
+		if s.Attrs["span_kind"] != cudaprof.SpanKindIKETStage {
 			continue
 		}
 		cta, ok := s.Attrs["block_id"].(int)

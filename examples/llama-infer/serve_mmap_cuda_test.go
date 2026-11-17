@@ -17,7 +17,6 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaerrors"
 )
 
 // mmapTestCheckpoints returns the stock checkpoint and an aligned repack of
@@ -415,7 +414,7 @@ func TestMmapWeightsRefusesNonCoherentDevice(t *testing.T) {
 	cfg.MaxSeqLen = 256
 	cfg.MMapWeights = true
 	_, err := GetOrCompileEngine(cfg)
-	if !errors.Is(err, cudaerrors.ErrUnsupported) {
+	if !errors.Is(err, cuda.ErrUnsupported) {
 		t.Fatalf("mapped load on a non-coherent device: err = %v, want ErrUnsupported", err)
 	}
 	t.Logf("refused: %v", err)

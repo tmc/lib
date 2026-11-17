@@ -20,13 +20,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 const baselineServeCUSHA256 = "2711e2a972206e39545628e04d919b608343aec0204625bcdd7c0b7353bc5854"
@@ -104,18 +103,18 @@ func TestServeCUDisabledByteIdentical(t *testing.T) {
 	}
 	defer dev.Close()
 
-	baselineCompiled, err := nvrtcx.Compile(
+	baselineCompiled, err := nvrtc.Compile(
 		baselineSrc,
-		nvrtcx.WithName("llama_serve.cu"),
-		nvrtcx.WithDeviceArch(dev),
+		nvrtc.WithName("llama_serve.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		t.Fatalf("compile uninstrumented baseline serve.cu: %v", err)
 	}
-	defaultCompiled, err := nvrtcx.Compile(
+	defaultCompiled, err := nvrtc.Compile(
 		serveKernelsCUDA,
-		nvrtcx.WithName("llama_serve.cu"),
-		nvrtcx.WithDeviceArch(dev),
+		nvrtc.WithName("llama_serve.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		t.Fatalf("compile default serve.cu (no defines): %v", err)
@@ -214,7 +213,7 @@ func TestServeIKETRejectsInvertedStageSpan(t *testing.T) {
 	if err == nil {
 		t.Fatal("serveIKETToOTLP succeeded on inverted stage span, want ErrInvertedStageSpan")
 	}
-	if !errors.Is(err, iket.ErrInvertedStageSpan) || !errors.Is(err, cudaotlp.ErrInvertedStageSpan) {
+	if !errors.Is(err, iket.ErrInvertedStageSpan) || !errors.Is(err, cudaprof.ErrInvertedStageSpan) {
 		t.Fatalf("serveIKETToOTLP err = %v, want ErrInvertedStageSpan", err)
 	}
 	t.Logf("inverted-span control rejected as expected: %v", err)
@@ -376,9 +375,9 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 		t.Fatalf("dev.NewStream: %v", err)
 	}
 	defer stream.Close()
-	tracker := &cudamem.Tracker{}
-	arena := cudamem.NewTrackedArena(dev, tracker)
-	defer arena.Free()
+	tracker := &cuda.Tracker{}
+	arena := cuda.NewTrackedArena(dev, tracker)
+	defer arena.Close()
 
 	tsBracket, err := newServeTimestampBracket(dev, arena)
 	if err != nil {
@@ -463,7 +462,7 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 	}
 }
 
-func loadOrBuildServeTestModel(t *testing.T) (*cuda.Device, *cudamem.Tracker, *GPUModelWeights, ModelConfig, func()) {
+func loadOrBuildServeTestModel(t *testing.T) (*cuda.Device, *cuda.Tracker, *GPUModelWeights, ModelConfig, func()) {
 	t.Helper()
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path != "" {
@@ -481,8 +480,8 @@ func loadOrBuildServeTestModel(t *testing.T) (*cuda.Device, *cudamem.Tracker, *G
 	if err != nil {
 		t.Skipf("CUDA device unavailable: %v", err)
 	}
-	tracker := &cudamem.Tracker{}
-	arena := cudamem.NewTrackedArena(dev, tracker)
+	tracker := &cuda.Tracker{}
+	arena := cuda.NewTrackedArena(dev, tracker)
 	cfg := ModelConfig{
 		HiddenSize:        512,
 		IntermediateSize:  1024,
@@ -530,7 +529,7 @@ func loadOrBuildServeTestModel(t *testing.T) (*cuda.Device, *cudamem.Tracker, *G
 		}
 	}
 	cleanup := func() {
-		_ = arena.Free()
+		_ = arena.Close()
 		_ = dev.Close()
 	}
 	return dev, tracker, w, cfg, cleanup
@@ -603,7 +602,7 @@ func TestServeIKETRecalibration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil {
 		t.Fatalf("ReadSpansJSONL: %v", err)
 	}
@@ -895,7 +894,7 @@ func runServeIKETDrainAndOTLP(t *testing.T, spec, exportDir string) {
 		decodeSpans[0].End,
 		&ServeStepOTLPOptions{TraceOpts: traceOpts, TraceID: traceID, SessionSpanID: sessionSpanID},
 	)
-	batchSpans := make([]cudaotlp.Span, 0, 1+len(prefillSpans)+len(decodeSpans))
+	batchSpans := make([]cudaprof.Span, 0, 1+len(prefillSpans)+len(decodeSpans))
 	batchSpans = append(batchSpans, sessionSpan)
 	batchSpans = append(batchSpans, prefillSpans...)
 	batchSpans = append(batchSpans, decodeSpans...)
@@ -915,13 +914,13 @@ func runServeIKETDrainAndOTLP(t *testing.T, spec, exportDir string) {
 			depthCounts[d]++
 		}
 	}
-	if kindCounts[cudaotlp.SpanKindCapture] != 1 {
-		t.Fatalf("capture spans = %d, want 1", kindCounts[cudaotlp.SpanKindCapture])
+	if kindCounts[cudaprof.SpanKindCapture] != 1 {
+		t.Fatalf("capture spans = %d, want 1", kindCounts[cudaprof.SpanKindCapture])
 	}
-	if kindCounts[cudaotlp.SpanKindPrefill] != 1 || kindCounts[cudaotlp.SpanKindStep] != 1 {
-		t.Fatalf("prefill/step spans = %d/%d, want 1/1", kindCounts[cudaotlp.SpanKindPrefill], kindCounts[cudaotlp.SpanKindStep])
+	if kindCounts[cudaprof.SpanKindPrefill] != 1 || kindCounts[cudaprof.SpanKindStep] != 1 {
+		t.Fatalf("prefill/step spans = %d/%d, want 1/1", kindCounts[cudaprof.SpanKindPrefill], kindCounts[cudaprof.SpanKindStep])
 	}
-	if kindCounts[cudaotlp.SpanKindLayer] == 0 {
+	if kindCounts[cudaprof.SpanKindLayer] == 0 {
 		t.Fatalf("layer spans = 0, want > 0")
 	}
 	if gemmSpans == 0 {
@@ -932,7 +931,7 @@ func runServeIKETDrainAndOTLP(t *testing.T, spec, exportDir string) {
 	}
 
 	// Verify OTLP payload marshaling through P13's single encoder (nvidia/x/cudaotlp).
-	payload, err := cudaotlp.MarshalTraces(batchSpans, &cudaotlp.EncodeOptions{
+	payload, err := cudaprof.MarshalTraces(batchSpans, &cudaprof.EncodeOptions{
 		ServiceName: "llama-infer",
 		ScopeName:   "github.com/tmc/lib/examples/llama-infer",
 	})
@@ -940,7 +939,7 @@ func runServeIKETDrainAndOTLP(t *testing.T, spec, exportDir string) {
 		t.Fatalf("cudaotlp.MarshalTraces: %v", err)
 	}
 	var jsonlBuf bytes.Buffer
-	if err := cudaotlp.WriteSpansJSONL(&jsonlBuf, batchSpans); err != nil {
+	if err := cudaprof.WriteSpansJSONL(&jsonlBuf, batchSpans); err != nil {
 		t.Fatalf("cudaotlp.WriteSpansJSONL: %v", err)
 	}
 
@@ -1079,13 +1078,13 @@ func runServeIKETDrainAndOTLP(t *testing.T, spec, exportDir string) {
 			fp8DecodeSpans[0].End,
 			&ServeStepOTLPOptions{TraceOpts: traceOpts, TraceID: fp8TraceID, SessionSpanID: fp8SessionID},
 		)
-		fp8Batch := make([]cudaotlp.Span, 0, 1+len(fp8PrefillSpans)+len(fp8DecodeSpans))
+		fp8Batch := make([]cudaprof.Span, 0, 1+len(fp8PrefillSpans)+len(fp8DecodeSpans))
 		fp8Batch = append(fp8Batch, fp8SessionSpan)
 		fp8Batch = append(fp8Batch, fp8PrefillSpans...)
 		fp8Batch = append(fp8Batch, fp8DecodeSpans...)
 
 		var fp8Buf bytes.Buffer
-		if err := cudaotlp.WriteSpansJSONL(&fp8Buf, fp8Batch); err != nil {
+		if err := cudaprof.WriteSpansJSONL(&fp8Buf, fp8Batch); err != nil {
 			t.Fatalf("fp8 WriteSpansJSONL: %v", err)
 		}
 		fp8Path := exportDir + "/llama_3_2_1b_fp8_iket.jsonl"
@@ -1193,33 +1192,33 @@ func TestValidateSessionSpanCoverageAndHostSpans(t *testing.T) {
 		t.Fatalf("session.is_request_latency = %v, want false", got)
 	}
 
-	prefill := cudaotlp.Span{
+	prefill := cudaprof.Span{
 		TraceID:  traceID,
 		SpanID:   "1111111111111111",
 		ParentID: sessionID,
 		Name:     "llama_infer.step.prefill",
 		Start:    1_000_000,
 		End:      41_000_000,
-		Attrs:    map[string]any{"span_kind": cudaotlp.SpanKindPrefill, "cuda.hierarchy_level": "step"},
+		Attrs:    map[string]any{"span_kind": cudaprof.SpanKindPrefill, "cuda.hierarchy_level": "step"},
 	}
-	decode := cudaotlp.Span{
+	decode := cudaprof.Span{
 		TraceID:  traceID,
 		SpanID:   "2222222222222222",
 		ParentID: sessionID,
 		Name:     "llama_infer.step.decode",
 		Start:    61_000_000,
 		End:      101_000_000,
-		Attrs:    map[string]any{"span_kind": cudaotlp.SpanKindStep, "cuda.hierarchy_level": "step"},
+		Attrs:    map[string]any{"span_kind": cudaprof.SpanKindStep, "cuda.hierarchy_level": "step"},
 	}
 	// Without host spans, child coverage is 80 ms / 100 ms = 80% (< 95%) and must fail.
-	if cov, _, _, err := validateSessionSpanCoverage([]cudaotlp.Span{session, prefill, decode}, 0.95); err == nil {
+	if cov, _, _, err := validateSessionSpanCoverage([]cudaprof.Span{session, prefill, decode}, 0.95); err == nil {
 		t.Fatalf("validateSessionSpanCoverage succeeded with %.2f%% coverage, want error < 95%%", cov*100)
 	}
 
 	// With host spans sized strictly by measured host.wall_duration_ns (9 ms drain + 9 ms layout = 18 ms,
 	// leaving 2 ms residual uncovered), coverage is (80 + 18) / 100 = 98.0% (>= 95%).
 	drain, layout := buildInterstepHostSpans(traceID, sessionID, prefill.End, 9_000_000, 9_000_000, 1024, 256)
-	sessionSpans := []cudaotlp.Span{session, prefill, drain, layout, decode}
+	sessionSpans := []cudaprof.Span{session, prefill, drain, layout, decode}
 	cov, _, _, err := validateSessionSpanCoverage(sessionSpans, 0.95)
 	if err != nil {
 		t.Fatalf("validateSessionSpanCoverage failed with measured host spans: %v", err)
@@ -1227,7 +1226,7 @@ func TestValidateSessionSpanCoverageAndHostSpans(t *testing.T) {
 	if math.Abs(cov-0.98) > 1e-6 {
 		t.Fatalf("coverage = %.6f, want 0.98", cov)
 	}
-	if _, err := cudaotlp.InspectExport(sessionSpans); err != nil {
+	if _, err := cudaprof.InspectExport(sessionSpans); err != nil {
 		t.Fatalf("cudaotlp.InspectExport(sessionSpans) failed: %v", err)
 	}
 
@@ -1413,7 +1412,7 @@ func TestValidateSessionSpanCoverageAndHostSpans(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stepHierarchyToOTLP(%q): %v", tc.spec, err)
 		}
-		if _, err := cudaotlp.InspectExport(spans); err != nil {
+		if _, err := cudaprof.InspectExport(spans); err != nil {
 			t.Fatalf("cudaotlp.InspectExport(%q): %v", tc.spec, err)
 		}
 		if tc.wantMaxTotal > 0 && len(spans) > tc.wantMaxTotal {
@@ -1512,7 +1511,7 @@ func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRunt
 		io:              base.io,
 		hostIO:          base.hostIO,
 		out:             base.out,
-		graphs:          map[serveCaptureKey]*cudagraph.Exec{},
+		graphs:          map[serveCaptureKey]*graph.Exec{},
 		eager:           base.eager,
 		tiled:           base.tiled,
 		lt:              base.lt,
@@ -1523,7 +1522,7 @@ func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRunt
 		downP:           base.downP,
 		headP:           base.headP,
 	}
-	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
+	if err := cuda.Bind(s.mod, &s.k); err != nil {
 		mod.Close()
 		return nil, err
 	}
@@ -1890,7 +1889,7 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	err := segmentTraceIntoExpectedOpsWithGEMMTicks(tr, opsInverted, [][2]uint64{
 		{1600, 1550},
 	})
-	if !errors.Is(err, cudaotlp.ErrInvertedStageSpan) {
+	if !errors.Is(err, cudaprof.ErrInvertedStageSpan) {
 		t.Fatalf("segmentTraceIntoExpectedOpsWithGEMMTicks(inverted) err = %v, want ErrInvertedStageSpan", err)
 	}
 
@@ -1931,10 +1930,10 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	}
 
 	var gotGEMMDurNs []int64
-	var stepSpan *cudaotlp.Span
+	var stepSpan *cudaprof.Span
 	for i := range spans {
 		sp := &spans[i]
-		if sp.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+		if sp.Attrs["span_kind"] == cudaprof.SpanKindStep {
 			stepSpan = sp
 		}
 		if sp.Attrs["kernel.category"] == "cublaslt_gemm" {
@@ -2023,10 +2022,10 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 	// timed eagerly and under CUDA Graph replay using the 1-thread %globaltimer timestamp
 	// kernel. Each spin kernel records its own %globaltimer duration, the control each
 	// bracket is checked against (see checkSpinBracket).
-	spinCompiled, err := nvrtcx.Compile(
+	spinCompiled, err := nvrtc.Compile(
 		serveSpinHelperCUDA,
-		nvrtcx.WithName("serve_spin_helper.cu"),
-		nvrtcx.WithDeviceArch(dev),
+		nvrtc.WithName("serve_spin_helper.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		t.Fatalf("compile ServeSpinGlobaltimer: %v", err)
@@ -2041,7 +2040,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		t.Fatalf("bind ServeSpinGlobaltimer: %v", err)
 	}
 	targetDurs := []uint64{50_000, 100_000, 150_000}
-	spinSinks := cudamem.AllocIn[uint64](step.arena, "serve-spin-sinks", len(targetDurs))
+	spinSinks := cuda.AllocIn[uint64](step.arena, "serve-spin-sinks", len(targetDurs))
 	if err := step.arena.Err(); err != nil {
 		t.Fatalf("alloc spinSinks: %v", err)
 	}
@@ -2058,7 +2057,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 			if err := step.iket.stampGEMMTick(step.stream, int32(2*i)); err != nil {
 				return err
 			}
-			if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSinks.Slice(i, i+1)); err != nil {
+			if err := cuda.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSinks.Slice(i, i+1)); err != nil {
 				return err
 			}
 			if err := step.iket.stampGEMMTick(step.stream, int32(2*i+1)); err != nil {
@@ -2079,13 +2078,13 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		}
 
 		var capErr error
-		g, cerr := cudagraph.CaptureWithMode(step.stream, 1 /* StreamCaptureModeThreadLocal */, func() {
+		g, cerr := graph.CaptureWithMode(step.stream, 1 /* StreamCaptureModeThreadLocal */, func() {
 			for i, waitNs := range targetDurs {
 				if err := step.iket.stampGEMMTick(step.stream, int32(2*i)); err != nil {
 					capErr = err
 					return
 				}
-				if err := cudalaunch.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSinks.Slice(i, i+1)); err != nil {
+				if err := cuda.OwnedKernel(spinFn).On(step.stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(waitNs, spinSinks.Slice(i, i+1)); err != nil {
 					capErr = err
 					return
 				}
@@ -2096,7 +2095,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 			}
 		})
 		if g != nil {
-			defer g.Destroy()
+			defer g.Close()
 		}
 		if err := errors.Join(capErr, cerr); err != nil {
 			return err
@@ -2105,7 +2104,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer exec.Destroy()
+		defer exec.Close()
 
 		for rep := range 3 {
 			if err := step.iket.resetAsync(step.stream); err != nil {
@@ -2201,7 +2200,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 	gotDirectGEMMs := 0
 	var stepDurNs, customNs, gemmNs int64
 	for _, sp := range spans {
-		if sp.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+		if sp.Attrs["span_kind"] == cudaprof.SpanKindStep {
 			stepDurNs, _ = sp.Attrs["step.duration_ns"].(int64)
 			customNs, _ = sp.Attrs["step.custom_kernel_ns"].(int64)
 			gemmNs, _ = sp.Attrs["step.gemm_ns"].(int64)
@@ -2264,7 +2263,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 	}
 
 	// Capture both graphs once outside the timed loop so we measure pure graph replay overhead.
-	var execOff, execOn *cudagraph.Exec
+	var execOff, execOn *graph.Exec
 	err = step.dev.WithContext(func() error {
 		step.setIKETGEMMTimestamps(false)
 		var err error
@@ -2276,7 +2275,7 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		step.iket.gemmTimestamps = true
 		execOn, err = step.graph(decodeSh)
 		if err != nil {
-			execOff.Destroy()
+			execOff.Close()
 			return err
 		}
 		delete(step.graphs, step.captureKey(decodeSh))
@@ -2285,11 +2284,11 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 	if err != nil {
 		t.Fatalf("capture ABBA graphs: %v", err)
 	}
-	defer execOff.Destroy()
-	defer execOn.Destroy()
+	defer execOff.Close()
+	defer execOn.Close()
 	_ = measureGraphReplaySpan
 
-	launchCaptured := func(exec *cudagraph.Exec) (uint64, error) {
+	launchCaptured := func(exec *graph.Exec) (uint64, error) {
 		var dur uint64
 		err := step.dev.WithContext(func() error {
 			if err := step.iket.resetAsync(step.stream); err != nil {

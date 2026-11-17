@@ -15,19 +15,18 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cuptibench"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 var ds4CUPTIBench = flag.Bool("ds4-cuptibench", false, "enable isolated synthetic DS4 CUDA kernel benchmarks (requires gpu-lock)")
 
 func TestMain(m *testing.M) {
-	cuptibench.Init()
+	cuptix.Init()
 	code := m.Run()
 	// A failed output check must not publish an otherwise valid capture.
 	if code == 0 {
-		if err := cuptibench.Finish(); err != nil {
+		if err := cuptix.Finish(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			code = 1
 		}
@@ -121,14 +120,14 @@ func cudaBenchSizes(b *testing.B, key string, sweep []int) []int {
 	return out
 }
 
-func cudaCUPTIUpload[T any](b *testing.B, r *cudaFoundation, host []T) cudamem.Slice[T] {
+func cudaCUPTIUpload[T any](b *testing.B, r *cudaFoundation, host []T) cuda.Slice[T] {
 	b.Helper()
-	d, err := cudamem.Alloc[T](r.device, len(host))
+	d, err := cuda.Alloc[T](r.device, len(host))
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() {
-		if err := d.Free(); err != nil {
+		if err := d.Close(); err != nil {
 			b.Error(err)
 		}
 	})
@@ -150,18 +149,18 @@ func cudaCUPTIVector(b *testing.B, r *cudaFoundation, name string, kind uint32, 
 	return cudaModelTensor{name: name, typeID: kind, dimensions: []uint64{uint64(length)}, device: d.Ptr(), bytes: uint64(len(host))}
 }
 
-func cudaCUPTIRunWorkload(b *testing.B, r *cudaFoundation, tokens int, work cuptibench.Workload) {
+func cudaCUPTIRunWorkload(b *testing.B, r *cudaFoundation, tokens int, work cuptix.Workload) {
 	b.Helper()
-	metrics, err := cuptibench.Resolve("launches")
+	metrics, err := cuptix.Resolve("launches")
 	if err != nil {
 		b.Fatal(err)
 	}
-	plan, err := cuptibench.New(r.device, cuptibench.Config{
+	plan, err := cuptix.New(r.device, cuptix.BenchConfig{
 		Metrics:        metrics,
-		Mode:           cuptibench.Kernels,
+		Mode:           cuptix.BenchKernels,
 		Operations:     1,
-		CachePolicy:    cuptirange.CachePreserve,
-		Limits:         cuptirange.Limits{MaxRanges: 4096, MaxRangeTreeNodes: 8192, MaxCounterBytes: 64 << 20, MaxPasses: 32},
+		CachePolicy:    cuptix.CachePreserve,
+		Limits:         cuptix.Limits{MaxRanges: 4096, MaxRangeTreeNodes: 8192, MaxCounterBytes: 64 << 20, MaxPasses: 32},
 		MaxConfigBytes: 8 << 20,
 	})
 	if plan != nil {
@@ -174,11 +173,11 @@ func cudaCUPTIRunWorkload(b *testing.B, r *cudaFoundation, tokens int, work cupt
 	if err != nil {
 		b.Fatal(err)
 	}
-	cuptibench.Benchmark(b, plan, work)
+	cuptix.Benchmark(b, plan, work)
 	b.ReportMetric(float64(tokens), "tokens/op")
 }
 
-func cudaCUPTIRun(b *testing.B, r *cudaFoundation, tokens int, launch func() error, out []cudamem.Slice[float32], want [][]float32) {
+func cudaCUPTIRun(b *testing.B, r *cudaFoundation, tokens int, launch func() error, out []cuda.Slice[float32], want [][]float32) {
 	b.Helper()
 	poison := make([][]float32, len(out))
 	for i, d := range out {
@@ -219,18 +218,18 @@ func cudaCUPTIRun(b *testing.B, r *cudaFoundation, tokens int, launch func() err
 		b.Fatal(err)
 	}
 	check()
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable weights and activations; poison output before each sequence; modules warmed; no cache flush; no model or KV state",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 	check()
 }
 
-func cudaCUPTIRunBytes(b *testing.B, r *cudaFoundation, tokens int, launch func() error, out []cudamem.Slice[byte], want [][]byte) {
+func cudaCUPTIRunBytes(b *testing.B, r *cudaFoundation, tokens int, launch func() error, out []cuda.Slice[byte], want [][]byte) {
 	b.Helper()
 	poison := make([][]byte, len(out))
 	for i, d := range out {
@@ -268,13 +267,13 @@ func cudaCUPTIRunBytes(b *testing.B, r *cudaFoundation, tokens int, launch func(
 		b.Fatal(err)
 	}
 	check()
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable weights and activations; poison output before each sequence; modules warmed; no cache flush; no model or KV state",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 	check()
 }

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 var kernelReportPath = flag.String("kernel-report", "", "write a report of the compiled forward kernels (PTX, SASS when nvdisasm is present) to this path, or - for stderr")
@@ -45,7 +45,7 @@ func writeKernelReport(path string, gm *GPUModules) error {
 	if len(cubin) > 0 {
 		// Disassembly needs nvdisasm on PATH. A host without it still gets the
 		// PTX report, since a missing tool says nothing about the kernels.
-		if disasm, err := cudasass.DisassembleCUBIN(cubin); err != nil {
+		if disasm, err := sass.DisassembleCUBIN(cubin); err != nil {
 			fmt.Fprintf(w, "\nno sass: %v\n", err)
 		} else {
 			fmt.Fprintf(w, "\nsass (%d bytes of cubin; REGISTERS>= is a floor, not the launch register count):\n", len(cubin))

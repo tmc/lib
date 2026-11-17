@@ -3,7 +3,7 @@
   "revision": "db4e90b8359f816f09bf5c944797ce116f26da3c",
   "sha256": "1d7ec2a05129f0f312442fb97a672ed5a7feed05757e520b99affea703513ec3",
   "source": "transformers 5.2.0, src/transformers/models",
-  "config": "../../../../../nvidia/x/egraph/frontend/testdata/layerref/Qwen3-0.6B.config.json",
+  "config": "../../../../../nvidia/x/ir/lower/testdata/layerref/Qwen3-0.6B.config.json",
   "facts": {
     "model_type": {"keys": ["model_type"], "want": "qwen3", "cite": "qwen3/configuration_qwen3.py:106"},
     "hidden": {"keys": ["hidden_size"], "want": 1024, "cite": "qwen3/modeling_qwen3.py:305"},

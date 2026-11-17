@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func fixture() Capture {
@@ -153,18 +153,18 @@ func TestRejectBadInputs(t *testing.T) {
 }
 
 func TestReadSpansSerialWallTime(t *testing.T) {
-	trace := cudaotlp.DeterministicTraceID("cost")
-	step := cudaotlp.DeterministicSpanID("step")
-	spans := []cudaotlp.Span{
-		{TraceID: trace, SpanID: cudaotlp.DeterministicSpanID("root"), Start: 1000000, End: 5000000, Attrs: map[string]any{"span_kind": "capture", "capture_complete": true, "dropped_records": 0}},
-		{TraceID: trace, SpanID: step, ParentID: cudaotlp.DeterministicSpanID("root"), Start: 1000000, End: 5000000, Attrs: map[string]any{"span_kind": "step", "serve.decode_rows": 4, "serve.prompt_rows": 8, "serve.context_tokens": 128, "serve.host_overhead_ms": .5}},
-		{TraceID: trace, SpanID: cudaotlp.DeterministicSpanID("k1"), ParentID: step, Start: 1000000, End: 2000000, Attrs: map[string]any{"span_kind": "kernel", "op": "gemm"}},
-		{TraceID: trace, SpanID: cudaotlp.DeterministicSpanID("k2"), ParentID: step, Start: 2000000, End: 4000000, Attrs: map[string]any{"span_kind": "kernel", "op": "attention"}},
-		{TraceID: trace, SpanID: cudaotlp.DeterministicSpanID("warp"), ParentID: cudaotlp.DeterministicSpanID("k1"), Start: 1000000, End: 2000000, Attrs: map[string]any{"span_kind": "iket_stage", "duration_ns": 999999999}},
+	trace := cudaprof.DeterministicTraceID("cost")
+	step := cudaprof.DeterministicSpanID("step")
+	spans := []cudaprof.Span{
+		{TraceID: trace, SpanID: cudaprof.DeterministicSpanID("root"), Start: 1000000, End: 5000000, Attrs: map[string]any{"span_kind": "capture", "capture_complete": true, "dropped_records": 0}},
+		{TraceID: trace, SpanID: step, ParentID: cudaprof.DeterministicSpanID("root"), Start: 1000000, End: 5000000, Attrs: map[string]any{"span_kind": "step", "serve.decode_rows": 4, "serve.prompt_rows": 8, "serve.context_tokens": 128, "serve.host_overhead_ms": .5}},
+		{TraceID: trace, SpanID: cudaprof.DeterministicSpanID("k1"), ParentID: step, Start: 1000000, End: 2000000, Attrs: map[string]any{"span_kind": "kernel", "op": "gemm"}},
+		{TraceID: trace, SpanID: cudaprof.DeterministicSpanID("k2"), ParentID: step, Start: 2000000, End: 4000000, Attrs: map[string]any{"span_kind": "kernel", "op": "attention"}},
+		{TraceID: trace, SpanID: cudaprof.DeterministicSpanID("warp"), ParentID: cudaprof.DeterministicSpanID("k1"), Start: 1000000, End: 2000000, Attrs: map[string]any{"span_kind": "iket_stage", "duration_ns": 999999999}},
 	}
 	read := func() (Capture, error) {
 		var b bytes.Buffer
-		if err := cudaotlp.WriteSpansJSONL(&b, spans); err != nil {
+		if err := cudaprof.WriteSpansJSONL(&b, spans); err != nil {
 			t.Fatal(err)
 		}
 		return ReadSpans(&b, fixture().Provenance)

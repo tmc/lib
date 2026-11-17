@@ -10,8 +10,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalineinfo"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // Line attribution answers where in forward.cu the GPU spent its time.
@@ -50,18 +50,18 @@ func predictLines(dir, input string, prec precision, period uint32, pprof string
 	// of them filed as subroutines; carrying Source with no line map is what
 	// tells cudalineinfo there is no generated tier below this file, so its
 	// own lines are the program's.
-	unit := cudalineinfo.Unit{
+	unit := lineinfo.Unit{
 		Name:    forwardUnit,
 		Source:  forwardCUDA,
 		Kernels: forwardKernels(),
 	}
-	var a *cudalineinfo.Attribution
+	var a *lineinfo.Attribution
 	m, err := openModel(dir, prec, func(dev *cuda.Device) (*kernels, error) {
 		major, minor, err := dev.ComputeCapability()
 		if err != nil {
 			return nil, err
 		}
-		a, err = cudalineinfo.Compile(context.Background(), unit, cudalineinfo.Options{
+		a, err = lineinfo.Compile(context.Background(), unit, lineinfo.Options{
 			Arch: fmt.Sprintf("sm_%d%d", major, minor),
 		})
 		if err != nil {
@@ -78,7 +78,7 @@ func predictLines(dir, input string, prec precision, period uint32, pprof string
 	if err != nil {
 		return err
 	}
-	defer cuCtx.Release()
+	defer cuCtx.Close()
 
 	if _, err := m.Predict(req); err != nil {
 		return err
@@ -93,8 +93,8 @@ func predictLines(dir, input string, prec precision, period uint32, pprof string
 	}
 	fmt.Println(string(res))
 
-	p := cudalineinfo.CountSamples(a, report.inventory, report.Batches...)
-	if err := cudalineinfo.WriteProfile(os.Stderr, a, p); err != nil {
+	p := lineinfo.CountSamples(a, report.inventory, report.Batches...)
+	if err := lineinfo.WriteProfile(os.Stderr, a, p); err != nil {
 		return err
 	}
 	if p.Unresolved > 0 {
@@ -126,7 +126,7 @@ func predictLines(dir, input string, prec precision, period uint32, pprof string
 // types are cudalineinfo's, derived from the collector's own reason list, so
 // nothing here names one: a copy of that list kept by hand is what WritePprof
 // exists to avoid.
-func writePprof(path string, a *cudalineinfo.Attribution, report sampleReport) (err error) {
+func writePprof(path string, a *lineinfo.Attribution, report sampleReport) (err error) {
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("create pprof file: %w", err)
@@ -134,7 +134,7 @@ func writePprof(path string, a *cudalineinfo.Attribution, report sampleReport) (
 	// The profile is gzipped and flushed by Close, so a close error is a
 	// truncated profile and not a detail to drop.
 	defer func() { err = errors.Join(err, f.Close()) }()
-	if err := cudalineinfo.WritePprof(context.Background(), f, a, report.inventory, report.Batches...); err != nil {
+	if err := lineinfo.WritePprof(context.Background(), f, a, report.inventory, report.Batches...); err != nil {
 		return fmt.Errorf("write pprof profile: %w", err)
 	}
 	return nil
@@ -144,8 +144,8 @@ func writePprof(path string, a *cudalineinfo.Attribution, report sampleReport) (
 // were counted against, which is needed to read them and is only readable
 // while sampling is enabled.
 type sampleReport struct {
-	cuptipcsampling.PhaseReport
-	inventory cuptipcsampling.ReasonInventory
+	cuptix.PhaseReport
+	inventory cuptix.ReasonInventory
 }
 
 // samplePCs collects hardware PC samples while workload runs. The hardware
@@ -164,10 +164,10 @@ func samplePCs(cuCtx driver.Context, period uint32, sync func() error, workload 
 	for _, reason := range inv.Reasons {
 		cfg.ReasonIDs = append(cfg.ReasonIDs, reason.Index)
 	}
-	r.PhaseReport, err = cuptipcsampling.CapturePhase(context.Background(), cuCtx,
-		cuptipcsampling.PhaseConfig{
+	r.PhaseReport, err = cuptix.CapturePhase(context.Background(), cuCtx,
+		cuptix.PhaseConfig{
 			Config: cfg,
-			Limits: cuptipcsampling.PhaseLimits{
+			Limits: cuptix.PhaseLimits{
 				MaxBatches:   maxBatches,
 				DrainTimeout: 30 * time.Second,
 				PollInterval: 5 * time.Millisecond,
@@ -183,15 +183,15 @@ func samplePCs(cuCtx driver.Context, period uint32, sync func() error, workload 
 
 // stallReasons reads the native reason inventory, which is only readable
 // while sampling is enabled on the context.
-func stallReasons(cuCtx driver.Context) (inv cuptipcsampling.ReasonInventory, err error) {
-	disable, err := cuptipcsampling.Enable(cuCtx)
+func stallReasons(cuCtx driver.Context) (inv cuptix.ReasonInventory, err error) {
+	disable, err := cuptix.Enable(cuCtx)
 	if disable != nil {
 		defer func() { err = errors.Join(err, disable()) }()
 	}
 	if err != nil {
 		return inv, err
 	}
-	return cuptipcsampling.StallReasons(cuCtx, 1<<10)
+	return cuptix.StallReasons(cuCtx, 1<<10)
 }
 
 // maxBatches bounds the drains one request is allowed. At the poll interval
@@ -204,11 +204,11 @@ const maxBatches = 1 << 12
 // counter plus 8 bytes per selected reason. A request touches every kernel in
 // the module and every cuBLAS kernel it calls, so the buffers are sized for
 // far more distinct counters than a single-kernel capture needs.
-func samplingConfig(reasons int, period uint32) cuptipcsampling.Config {
+func samplingConfig(reasons int, period uint32) cuptix.PCSamplingConfig {
 	const outputBytes = 8 << 20
 	stride := uint64(64) + uint64(reasons)*8
 	capacity := min((outputBytes/2-80)/stride, 1<<14)
-	return cuptipcsampling.Config{
+	return cuptix.PCSamplingConfig{
 		Period:            period,
 		WorkerSleepMS:     5,
 		MaxReasons:        reasons,

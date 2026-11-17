@@ -5,19 +5,19 @@ package main
 import (
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaadmit"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
 // loadCUDAProgram selects the native artifact when available, otherwise PTX.
 // A load failure is reported with its JIT diagnostics, without a format retry.
-func loadCUDAProgram(dev *cuda.Device, program *nvrtcx.CompiledModule) (*cuda.Module, error) {
-	kind := nvrtcx.OutputPTX
+func loadCUDAProgram(dev *cuda.Device, program *nvrtc.CompiledModule) (*cuda.Module, error) {
+	kind := nvrtc.OutputPTX
 	if len(program.CUBIN()) != 0 {
-		kind = nvrtcx.OutputCUBIN
+		kind = nvrtc.OutputCUBIN
 	}
-	if err := admitModule(&cudaadmit.Default, program.CUBIN()); err != nil {
+	if err := admitModule(&kernel.Default, program.CUBIN()); err != nil {
 		return nil, err
 	}
 	mod, log, err := program.LoadOwnedOutput(dev, kind)

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"math"
 	"runtime"
 	"testing"
@@ -259,12 +259,12 @@ func cudaF16DefaultCUBLAS(t *testing.T, r *cudaFoundation, tensor cudaModelTenso
 	for i, v := range input {
 		bits[i] = cudaQ81HalfReference(v)
 	}
-	in, err := cudamem.Alloc[uint16](r.device, len(bits))
+	in, err := cuda.Alloc[uint16](r.device, len(bits))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := in.Free(); err != nil {
+		if err := in.Close(); err != nil {
 			t.Error(err)
 		}
 	})

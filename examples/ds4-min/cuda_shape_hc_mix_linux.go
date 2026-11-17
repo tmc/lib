@@ -10,17 +10,16 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_hc_mix.cu
 var cudaShapeHCMixSource string
 
 type shapeHCWeights struct {
-	fn          cudamem.Slice[uint16]
-	scale, base cudamem.Slice[float32]
+	fn          cuda.Slice[uint16]
+	scale, base cuda.Slice[float32]
 }
 
 // cudaShapeHCMix owns two small scratch buffers and a module. Validated uploaded
@@ -29,7 +28,7 @@ type cudaShapeHCMix struct {
 	r                       *cudaFoundation
 	config                  dsv4shape.Config
 	weights                 map[string]shapeHCWeights
-	mix, split              cudamem.Slice[float32]
+	mix, split              cuda.Slice[float32]
 	module                  driver.Module
 	norm, project, sinkhorn driver.Function
 	closed                  bool
@@ -40,10 +39,10 @@ type cudaShapeHCMix struct {
 }
 
 type shapeHCMixOperations struct {
-	alloc    func(int) (cudamem.Slice[float32], error)
+	alloc    func(int) (cuda.Slice[float32], error)
 	load     func() (driver.Module, driver.Function, driver.Function, driver.Function, error)
 	drain    func() error
-	free     func(*cudamem.Slice[float32]) error
+	free     func(*cuda.Slice[float32]) error
 	closeRun func(func() error) error
 	unload   func(driver.Module) error
 }
@@ -56,17 +55,17 @@ func newCUDAShapeHCMix(r *cudaFoundation, c dsv4shape.Config, b *dsv4shape.Bindi
 		return nil, errors.New("cuda shape HC mix: missing device")
 	}
 	ops := shapeHCMixOperations{
-		alloc:    func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](r.device, n) },
+		alloc:    func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](r.device, n) },
 		drain:    func() error { return r.device.WithContext(func() error { return syncStream(r.stream()) }) },
-		free:     func(v *cudamem.Slice[float32]) error { return v.Free() },
+		free:     func(v *cuda.Slice[float32]) error { return v.Close() },
 		closeRun: r.device.WithContext,
 		unload:   func(m driver.Module) error { return m.Close() },
 		load: func() (driver.Module, driver.Function, driver.Function, driver.Function, error) {
-			p, err := nvrtcx.Compile(cudaShapeHCMixSource, nvrtcx.WithName("cuda_shape_hc_mix.cu"), nvrtcx.WithDeviceArch(r.device))
+			p, err := nvrtc.Compile(cudaShapeHCMixSource, nvrtc.WithName("cuda_shape_hc_mix.cu"), nvrtc.WithDeviceArch(r.device))
 			if err != nil {
 				return 0, 0, 0, 0, err
 			}
-			m, _, err := p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+			m, _, err := p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 			if err != nil {
 				return m, 0, 0, 0, err
 			}
@@ -159,20 +158,20 @@ func (s *cudaShapeHCMix) Prepare(state *cudaShapeForward, layer int, phase strin
 		return errors.New("cuda shape HC mix: invalid scratch extents")
 	}
 	ranges := []mxfp4DeviceRange{{uint64(w.fn.Ptr()), uint64(w.fn.Len()) * 2}}
-	for _, v := range []cudamem.Slice[float32]{input, normalized, s.mix, s.split, w.scale, w.base} {
+	for _, v := range []cuda.Slice[float32]{input, normalized, s.mix, s.split, w.scale, w.base} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len()) * 4})
 	}
 	if err := checkMXFP4DeviceRanges(ranges...); err != nil {
 		return err
 	}
 	return s.r.withContext(func() error {
-		if err := cudalaunch.Kernel(s.norm).Grid(1, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(normalized, input, uint32(s.config.HC*s.config.Embed), uint32(1), rmsEpsilon); err != nil {
+		if err := cuda.RawKernel(s.norm).Grid(1, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(normalized, input, uint32(s.config.HC*s.config.Embed), uint32(1), rmsEpsilon); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(s.project).Grid(24, 1, 1).Block(32, 1, 1).On(s.r.stream()).Launch(s.mix, w.fn, normalized, uint64(s.config.HC*s.config.Embed), uint64(24), uint64(1)); err != nil {
+		if err := cuda.RawKernel(s.project).Grid(24, 1, 1).Block(32, 1, 1).On(s.r.stream()).Launch(s.mix, w.fn, normalized, uint64(s.config.HC*s.config.Embed), uint64(24), uint64(1)); err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(s.sinkhorn).Grid(1, 1, 1).Block(1, 1, 1).On(s.r.stream()).Launch(s.split, s.mix, w.scale, w.base, uint32(1), uint32(s.config.SinkhornIters), hcEpsilon)
+		return cuda.RawKernel(s.sinkhorn).Grid(1, 1, 1).Block(1, 1, 1).On(s.r.stream()).Launch(s.split, s.mix, w.scale, w.base, uint32(1), uint32(s.config.SinkhornIters), hcEpsilon)
 	})
 }
 
@@ -227,14 +226,14 @@ func (s *cudaShapeHCMix) Close() error {
 		return err
 	}
 	var errs []error
-	for _, v := range []*cudamem.Slice[float32]{&s.mix, &s.split} {
+	for _, v := range []*cuda.Slice[float32]{&s.mix, &s.split} {
 		if v.Ptr() == 0 {
 			continue
 		}
 		if err := s.ops.free(v); err != nil {
 			errs = append(errs, err)
 		} else {
-			*v = cudamem.Slice[float32]{}
+			*v = cuda.Slice[float32]{}
 		}
 	}
 	if s.module != 0 {

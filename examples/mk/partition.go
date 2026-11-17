@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
-	"github.com/tmc/lib/nvidia/x/cudagreen"
-	"github.com/tmc/lib/nvidia/x/cudamega"
-	"github.com/tmc/lib/nvidia/x/cudaoptim"
-	"github.com/tmc/lib/nvidia/x/cudaprofile"
-	"github.com/tmc/lib/nvidia/x/cudaptx"
-	"github.com/tmc/lib/nvidia/x/cudaready"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	cudaoptim "github.com/tmc/lib/nvidia/x/nn/train"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/iket/ring"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 func init() {
@@ -184,14 +184,14 @@ const (
 )
 
 func verifyPartitionPTXMerge() (int, error) {
-	mergedPTX, err := cudaptx.MergeModules(mkPrimaryPartitionPTX, mkLibraryRaycastPTX, cudaptx.MergeOptions{
+	mergedPTX, err := ptx.MergeModules(mkPrimaryPartitionPTX, mkLibraryRaycastPTX, ptx.MergeOptions{
 		DropExternFuncs:   []string{"gpu_sim_tick", "gpu_raycast_column"},
 		DropExternGlobals: []string{"sim_video_buffer"},
 	})
 	if err != nil {
 		return 0, fmt.Errorf("merge PTX modules: %w", err)
 	}
-	mod, err := cudaptx.Parse(strings.NewReader(mergedPTX))
+	mod, err := ptx.Parse(strings.NewReader(mergedPTX))
 	if err != nil {
 		return 0, fmt.Errorf("parse merged PTX: %w", err)
 	}
@@ -286,14 +286,14 @@ func RunPartitionedMegakernel(ctx context.Context, cfg PartitionConfig) (*Partit
 	}
 	cfg = normalizePartitionConfig(cfg)
 
-	split := cudamega.RoleSplit{
+	split := mega.RoleSplit{
 		TrainSMs:      cfg.TrainSMs,
 		ServeSMs:      cfg.ServeSMs,
 		SimSMs:        cfg.SimSMs,
 		BlocksPerSM:   1,
 		ThreadsPerCTA: 128,
 	}
-	prog, err := cudamega.DefaultPartitionedProgram(split, cfg.TrainSteps, cfg.ServeTokens, cfg.SimFrames)
+	prog, err := mega.DefaultPartitionedProgram(split, cfg.TrainSteps, cfg.ServeTokens, cfg.SimFrames)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build partitioned program: %w", err)
 	}
@@ -314,13 +314,13 @@ func RunPartitionedMegakernel(ctx context.Context, cfg PartitionConfig) (*Partit
 		return nil, nil, err
 	}
 
-	readyIncluded := strings.Contains(cudaready.Header, "ready") &&
+	readyIncluded := strings.Contains(mega.ReadyHeader, "ready") &&
 		strings.Contains(cudaoptim.InlineAdamWBF16Header(), "adamw") &&
 		len(kernelSrc) > 0
 
 	initWeights, dataTokens, promptTokens := defaultPartitionInputs()
 
-	var receipt *cudamega.PartitionedRunReceipt
+	var receipt *mega.PartitionedRunReceipt
 	switch cfg.Mode {
 	case "simulate":
 		receipt, err = prog.SimulateCPU(initWeights, dataTokens, promptTokens)
@@ -338,7 +338,7 @@ func RunPartitionedMegakernel(ctx context.Context, cfg PartitionConfig) (*Partit
 			return nil, nil, fmt.Errorf("create cuda stream: %w", err)
 		}
 		defer stream.Close()
-		receipt, err = cudamega.LaunchPartitionedProgram(ctx, dev, stream, cfg.TargetArch, prog, initWeights, dataTokens, promptTokens)
+		receipt, err = mega.LaunchPartitionedProgram(ctx, dev, stream, cfg.TargetArch, prog, initWeights, dataTokens, promptTokens)
 		if err != nil {
 			return nil, nil, fmt.Errorf("launch native partitioned megakernel: %w", err)
 		}
@@ -403,7 +403,7 @@ func RunPartitionedMegakernel(ctx context.Context, cfg PartitionConfig) (*Partit
 	return rep, append([]byte(nil), frameRGB...), nil
 }
 
-func populatePartitionIKETAndGreen(prog *cudamega.PartitionedProgram, rep *PartitionReport) error {
+func populatePartitionIKETAndGreen(prog *mega.PartitionedProgram, rep *PartitionReport) error {
 	iketTrace, err := prog.SimulateIKETTrace()
 	if err != nil {
 		return fmt.Errorf("simulate partitioned IKET trace: %w", err)
@@ -412,7 +412,7 @@ func populatePartitionIKETAndGreen(prog *cudamega.PartitionedProgram, rep *Parti
 	if err != nil {
 		return fmt.Errorf("build partitioned IKET DAG: %w", err)
 	}
-	reb, err := cudamega.RecommendRoleSplitIKET(prog.Split, iketTrace, cudamega.RoleSplitTarget{
+	reb, err := mega.RecommendRoleSplitIKET(prog.Split, iketTrace, mega.RoleSplitTarget{
 		TotalSMs:      prog.Split.TotalSMs(),
 		MaxServeP99Ns: 5000,
 		MaxSimP99Ns:   5000,
@@ -423,14 +423,14 @@ func populatePartitionIKETAndGreen(prog *cudamega.PartitionedProgram, rep *Parti
 	if err != nil {
 		return fmt.Errorf("recommend partitioned role split: %w", err)
 	}
-	e2eRep, flowBytes, err := cudamega.RunIKETEndToEndPipeline(
+	e2eRep, flowBytes, err := mega.RunIKETEndToEndPipeline(
 		nil,
 		iketTrace,
 		dag,
 		"",
 		nil,
 		nil,
-		cudaflightrecorder.IKETTriggerPolicy{},
+		iket.IKETTriggerPolicy{},
 		nil,
 	)
 	if err != nil {
@@ -463,7 +463,7 @@ func populatePartitionIKETAndGreen(prog *cudamega.PartitionedProgram, rep *Parti
 	return nil
 }
 
-func verifyPartitionGreenSMIsolation(split cudamega.RoleSplit) (bool, error) {
+func verifyPartitionGreenSMIsolation(split mega.RoleSplit) (bool, error) {
 	trainSMs := make([]uint32, split.TrainSMs)
 	for i := range trainSMs {
 		trainSMs[i] = uint32(i)
@@ -476,20 +476,20 @@ func verifyPartitionGreenSMIsolation(split cudamega.RoleSplit) (bool, error) {
 	for i := range simSMs {
 		simSMs[i] = split.TrainSMs + split.ServeSMs + uint32(i)
 	}
-	rules := map[uint16]cudagreen.GreenIsolationRule{
+	rules := map[uint16]graph.GreenIsolationRule{
 		100: {Partition: "train", Region: "train_phase", AllowedSMs: trainSMs},
 		200: {Partition: "serve", Region: "serve_phase", AllowedSMs: serveSMs},
 		300: {Partition: "sim", Region: "sim_phase", AllowedSMs: simSMs},
 	}
-	tr := &cudaprofile.Trace{
-		Config: cudaprofile.Config{Rings: int(split.TotalSMs()), Capacity: 3},
-		Events: []cudaprofile.Event{
+	tr := &ring.Trace{
+		Config: ring.Config{Rings: int(split.TotalSMs()), Capacity: 3},
+		Events: []ring.Event{
 			{Start: 100, End: 200, SM: trainSMs[0], Block: 0, Warp: 0, ID: 100},
 			{Start: 120, End: 220, SM: serveSMs[0], Block: split.TrainSMs, Warp: 0, ID: 200},
 			{Start: 140, End: 240, SM: simSMs[0], Block: split.TrainSMs + split.ServeSMs, Warp: 0, ID: 300},
 		},
 	}
-	isoRep, violations, err := cudagreen.CheckGreenIsolation(tr, rules)
+	isoRep, violations, err := graph.CheckGreenIsolation(tr, rules)
 	if err != nil {
 		return false, err
 	}

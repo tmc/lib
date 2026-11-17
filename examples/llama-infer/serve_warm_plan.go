@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // A serveLoadPoint is one state of an expected load: decode rows active,
@@ -107,22 +107,22 @@ func boolCompare(a, b bool) int {
 // two shapes. The shapes come from servePlanGraphKey, the executor's own
 // graph key of a step's rows.
 func serveStepShapes(s continuousbatch.StepShape, tiled bool, tile int) []serveShape {
-	decode := func(n int) []stepdesc.Row {
-		rows := make([]stepdesc.Row, n)
+	decode := func(n int) []mega.Row {
+		rows := make([]mega.Row, n)
 		for i := range rows {
-			rows[i] = stepdesc.Row{Slot: int32(i), Pos: 100}
+			rows[i] = mega.Row{Slot: int32(i), Pos: 100}
 		}
 		return rows
 	}
-	prompt := func(rows []stepdesc.Row, n int) []stepdesc.Row {
+	prompt := func(rows []mega.Row, n int) []mega.Row {
 		slot := int32(len(rows))
 		for i := 0; i < n; i++ {
-			rows = append(rows, stepdesc.Row{Slot: slot, Pos: int32(i)})
+			rows = append(rows, mega.Row{Slot: slot, Pos: int32(i)})
 		}
 		return rows
 	}
 	var shapes []serveShape
-	add := func(rows []stepdesc.Row, outputs int) {
+	add := func(rows []mega.Row, outputs int) {
 		sh := serveShapeOfGraphKey(servePlanGraphKey(rows, outputs, tiled, tile))
 		if !slices.Contains(shapes, sh) {
 			shapes = append(shapes, sh)
@@ -149,5 +149,5 @@ func serveStepShapes(s continuousbatch.StepShape, tiled bool, tile int) []serveS
 
 // serveShapeOfGraphKey returns the shape serveGraphKey packed into k.
 func serveShapeOfGraphKey(k uint64) serveShape {
-	return serveShapeOfGeometry(stepdesc.GeometryOf(k))
+	return serveShapeOfGeometry(mega.GeometryOf(k))
 }

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Frozen before hardware qualification. Quantization-bin failures require
@@ -27,7 +27,7 @@ func cudaCompressedCheck(t *testing.T, name string, got, want []float32) {
 		t.Fatalf("%s: %v", name, err)
 	}
 }
-func cudaCompressedUpload(t *testing.T, d cudamem.Slice[float32], v []float32) {
+func cudaCompressedUpload(t *testing.T, d cuda.Slice[float32], v []float32) {
 	t.Helper()
 	if err := d.CopyFromHost(v); err != nil {
 		t.Fatal(err)
@@ -40,13 +40,13 @@ func cudaCompressedTensor(t *testing.T, r *cudaFoundation, name string, v []floa
 	}
 	return cudaSynthTensor(t, r, name, 0, []uint64{uint64(len(v))}, b)
 }
-func cudaCompressedMask(t *testing.T, r *cudaFoundation, n int) cudamem.Slice[uint32] {
-	d, err := cudamem.Alloc[uint32](r.device, n)
+func cudaCompressedMask(t *testing.T, r *cudaFoundation, n int) cuda.Slice[uint32] {
+	d, err := cuda.Alloc[uint32](r.device, n)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := d.Free(); err != nil {
+		if err := d.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -179,7 +179,7 @@ func TestCUDACompressedCompressorQueued(t *testing.T) {
 				normValues[i] = 1
 			}
 			norm := cudaCompressedTensor(t, r, "norm", normValues)
-			var inputs [][2]cudamem.Slice[float32]
+			var inputs [][2]cuda.Slice[float32]
 			for position := 0; position <= ratio; position++ {
 				kv, gate := make([]float32, width), make([]float32, width)
 				for i := range kv {
@@ -189,7 +189,7 @@ func TestCUDACompressedCompressorQueued(t *testing.T) {
 				dk, dg := cudaTestAlloc(t, r, width), cudaTestAlloc(t, r, width)
 				cudaCompressedUpload(t, dk, kv)
 				cudaCompressedUpload(t, dg, gate)
-				inputs = append(inputs, [2]cudamem.Slice[float32]{dk, dg})
+				inputs = append(inputs, [2]cuda.Slice[float32]{dk, dg})
 			}
 			run := func(syncEach bool) (cache, stateKV []float32) {
 				state := cudaCompressedState{
@@ -577,7 +577,7 @@ func TestCUDACompressedMixedAttention(t *testing.T) {
 					t.Fatal("mixed cache-store mutation anchor changed")
 				}
 				source := cudaMathSource[:begin] + strings.Replace(fn, store, "(void)row;", 1) + cudaMathSource[begin+end+3:]
-				program, err := nvrtcx.Compile(source, nvrtcx.WithName("missing_cache_store.cu"), nvrtcx.WithArch(r.major, r.minor))
+				program, err := nvrtc.Compile(source, nvrtc.WithName("missing_cache_store.cu"), nvrtc.WithArch(r.major, r.minor))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -728,7 +728,7 @@ func TestCUDACompressedCompressorBatch(t *testing.T) {
 			}
 			for _, b := range []struct {
 				name string
-				a, c cudamem.Slice[float32]
+				a, c cuda.Slice[float32]
 			}{{"cache", serial.cache, grouped.cache}, {"state kv", serial.stateKV, grouped.stateKV}, {"state score", serial.stateScore, grouped.stateScore}} {
 				want, got := cudaTestRead(t, b.a), cudaTestRead(t, b.c)
 				for i := range want {

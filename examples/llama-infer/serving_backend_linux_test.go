@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 type fakeServingBackend struct {
@@ -609,7 +609,7 @@ func checkCUDAKVCoordinate(t *testing.T, got, want *SequenceKVCache, layer, posi
 		{name: "K", got: make([]float32, kvDim), want: make([]float32, kvDim)},
 		{name: "V", got: make([]float32, kvDim), want: make([]float32, kvDim)},
 	} {
-		var gotDevice, wantDevice cudamem.Slice[float32]
+		var gotDevice, wantDevice cuda.Slice[float32]
 		if pair.name == "K" {
 			gotDevice, wantDevice = gotLayer.K, wantLayer.K
 		} else {

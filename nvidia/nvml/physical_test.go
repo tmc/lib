@@ -212,7 +212,7 @@ func TestPciInfoLayout(t *testing.T) {
 // so a generator that reused the v1 layout would fail the consistency check.
 func TestMemoryInfoLayout(t *testing.T) {
 	dev := device0(t)
-	mem, err := dev.MemoryInfo()
+	mem, err := dev.MemoryInfoV2()
 	if errors.Is(err, nvml.ErrNotSupported) {
 		// Devices with unified host memory, such as GB10, report no
 		// separate framebuffer; nvidia-smi prints "Not Supported" for
@@ -293,7 +293,7 @@ func TestMemoryInfoLayout(t *testing.T) {
 			t.Errorf("free device buffer: %v", err)
 		}
 	}()
-	after, err := dev.MemoryInfo()
+	after, err := dev.MemoryInfoV2()
 	if err != nil {
 		t.Fatalf("GetMemoryInfo after alloc: %v", err)
 	}

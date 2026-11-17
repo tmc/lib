@@ -8,8 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type afmoeAttentionTensor struct {
@@ -286,7 +285,7 @@ func TestAfmoeAttentionIndirectLaunchContracts(t *testing.T) {
 	weight := afmoeCoreTestSlice[float32](t, 0x50000, 2)
 	pos := afmoeCoreTestSlice[int32](t, 0x60000, 1)
 	var args []any
-	emit := func(_ *cudalaunch.Launcher, a ...any) error { args = a; return nil }
+	emit := func(_ *cuda.Launcher, a ...any) error { args = a; return nil }
 	if err := m.emitHeadNormAt(keys, weight, pos, 4, 2, 2, 1e-5, emit); err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +310,7 @@ func TestAfmoeAttentionIndirectLaunchContracts(t *testing.T) {
 	if len(args) != 10 || args[5] != int32(4) || args[9] != int32(2) {
 		t.Fatalf("decodeAt args %v", args)
 	}
-	badEmit := func(*cudalaunch.Launcher, ...any) error { t.Fatal("invalid launch reached emitter"); return nil }
+	badEmit := func(*cuda.Launcher, ...any) error { t.Fatal("invalid launch reached emitter"); return nil }
 	for _, tc := range []struct {
 		name string
 		call func() error
@@ -331,7 +330,7 @@ func TestAfmoeAttentionIndirectLaunchContracts(t *testing.T) {
 			return m.emitDecodeAt(q, keys, vals, out, afmoeCoreTestSlice[int32](t, 0x10000, 1), 4, afmoeAttentionShape{4, 2, 2}, 0, badEmit)
 		}},
 		{"decodeAt missing pos", func() error {
-			return m.emitDecodeAt(q, keys, vals, out, cudamem.Slice[int32]{}, 4, afmoeAttentionShape{4, 2, 2}, 0, badEmit)
+			return m.emitDecodeAt(q, keys, vals, out, cuda.Slice[int32]{}, 4, afmoeAttentionShape{4, 2, 2}, 0, badEmit)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

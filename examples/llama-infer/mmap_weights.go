@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"unsafe"
 
-	"github.com/tmc/lib/nvidia/x/cudammap"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda/mmap"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // mmapWeightAlign is the device-address alignment a weight needs to be read
@@ -23,15 +23,15 @@ const mmapWeightAlign = 256
 // It is the tensor source of a retained model whose Raw bytes alias the
 // mappings, so loading it reads no tensor data into the Go heap.
 type mappedCheckpoint struct {
-	files map[string]*cudammap.MappedFile // by shard name
-	shard map[string]string               // tensor name to shard name
+	files map[string]*mmap.MappedFile // by shard name
+	shard map[string]string           // tensor name to shard name
 	// byData finds the tensor a retained Raw slice aliases.
 	byData map[*byte]mappedTensor
 }
 
 // A mappedTensor locates one tensor in a mapped shard.
 type mappedTensor struct {
-	file   *cudammap.MappedFile
+	file   *mmap.MappedFile
 	name   string
 	offset int64 // absolute file offset, which is also the device offset
 	bytes  int64
@@ -40,7 +40,7 @@ type mappedTensor struct {
 // openMappedCheckpoint maps every shard of the checkpoint in dir.
 func openMappedCheckpoint(dir string, shard map[string]string) (_ *mappedCheckpoint, err error) {
 	mc := &mappedCheckpoint{
-		files:  make(map[string]*cudammap.MappedFile),
+		files:  make(map[string]*mmap.MappedFile),
 		shard:  shard,
 		byData: make(map[*byte]mappedTensor),
 	}
@@ -53,7 +53,7 @@ func openMappedCheckpoint(dir string, shard map[string]string) (_ *mappedCheckpo
 		if mc.files[file] != nil {
 			continue
 		}
-		mf, err := cudammap.MapReadOnly(filepath.Join(dir, file))
+		mf, err := mmap.MapReadOnly(filepath.Join(dir, file))
 		if err != nil {
 			return nil, err
 		}

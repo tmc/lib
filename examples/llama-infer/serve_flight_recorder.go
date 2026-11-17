@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // serveFlightRecorder joins scheduler completion to asynchronous drain completion.
@@ -25,7 +25,7 @@ type serveFlightRecorder struct {
 	suppressed            uint64
 	captureSuppressed     uint64
 	mu                    sync.Mutex
-	tail                  *cudaflightrecorder.TailRecorder
+	tail                  *iket.TailRecorder
 	requests              map[string]*serveFlightRequest
 	maxRequests, maxSteps int
 	ready                 chan *serveFlightRequest
@@ -41,7 +41,7 @@ type serveFlightRequest struct {
 	observation *continuousbatch.RequestObservation
 }
 
-func newServeFlightRecorder(tail *cudaflightrecorder.TailRecorder, maxRequests, maxSteps int, report func(error)) (*serveFlightRecorder, error) {
+func newServeFlightRecorder(tail *iket.TailRecorder, maxRequests, maxSteps int, report func(error)) (*serveFlightRecorder, error) {
 	if tail == nil || maxRequests <= 0 || maxSteps <= 0 || report == nil {
 		return nil, errors.New("serve flight recorder: invalid configuration")
 	}
@@ -88,7 +88,7 @@ func (f *serveFlightRecorder) plan(id uint64, requestIDs []string) error {
 }
 
 // record owns the input bytes before returning; callers may then reuse the slot.
-func (f *serveFlightRecorder) record(ctx context.Context, step cudaflightrecorder.TailStep, tracked bool) error {
+func (f *serveFlightRecorder) record(ctx context.Context, step iket.TailStep, tracked bool) error {
 	fired, err := f.tail.Record(step)
 	if fired {
 		f.mu.Lock()

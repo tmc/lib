@@ -16,8 +16,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaquant"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	cudaquant "github.com/tmc/lib/nvidia/x/nn/quant"
 )
 
 // AfmoeCheckpointFormat identifies the storage format of an AFMoE checkpoint.

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAProbeCleanup(t *testing.T) {
@@ -108,8 +108,8 @@ func TestCUDAProbePartialCleanup(t *testing.T) {
 				owner.module = 1
 			}
 			if name == "allocation_zero" {
-				var buffer cudamem.Slice[float32]
-				owner.buffer = buffer.Free
+				var buffer cuda.Slice[float32]
+				owner.buffer = buffer.Close
 			}
 			if name == "allocation_partial" {
 				owner.buffer = func() error {
@@ -150,9 +150,9 @@ func TestCUDAProbePartialCleanup(t *testing.T) {
 }
 
 func TestCUDAProbeZeroFreeMethods(t *testing.T) {
-	var floats cudamem.Slice[float32]
-	var integers cudamem.Slice[uint32]
-	for _, free := range []func() error{floats.Free, integers.Free} {
+	var floats cuda.Slice[float32]
+	var integers cuda.Slice[uint32]
+	for _, free := range []func() error{floats.Close, integers.Close} {
 		if err := free(); err != nil {
 			t.Fatal(err)
 		}

@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && !tpu
 
 package main
 
@@ -14,8 +14,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // TestServeMegakernelDeterministic runs the same teacher-forced decode
@@ -39,7 +39,7 @@ func TestServeMegakernelDeterministic(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" {
 		t.Skip("LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	const (
@@ -210,7 +210,7 @@ func otherHeadPlans(t *testing.T, dev *cuda.Device, s *serveStep, cfg ModelConfi
 			return h, d.CopyToHost(h)
 		}
 		for _, rows := range rowCounts {
-			m := stepdesc.PadRows(rows)
+			m := mega.PadRows(rows)
 			p := s.headP[m]
 			if p == nil {
 				return fmt.Errorf("no lm_head plan for %d rows", rows)

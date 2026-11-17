@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/memplan"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestServeMemoryPlan checks the plan llama-infer builds from its own
@@ -58,13 +58,13 @@ func TestServeMemoryPlanRefusesBeforeAllocating(t *testing.T) {
 	cfg := Config{Name: "MemplanRefusal", Dim: 4096, HiddenDim: 14336, NumLayers: 32, NumHeads: 32, NumKVHeads: 8,
 		HeadDim: 128, VocabSize: 1024, MaxSeqLen: 131072, Eps: 1e-5, RopeTheta: 500000, Precision: "bf16",
 		TestMode: true, ServeSlots: 64}
-	before := cudamem.Allocations()
+	before := cuda.AllocCount()
 	_, err := GetOrCompileEngine(cfg)
 	var oe *memplan.OverflowError
 	if !errors.As(err, &oe) {
 		t.Fatalf("GetOrCompileEngine = %v, want a memory plan refusal", err)
 	}
-	if n := cudamem.Allocations() - before; n != 0 {
+	if n := cuda.AllocCount() - before; n != 0 {
 		t.Errorf("%d device allocations before the refusal, want 0", n)
 	}
 	t.Log(err)

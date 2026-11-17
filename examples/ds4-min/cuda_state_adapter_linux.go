@@ -10,7 +10,6 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // cudaStateAdapter is the checked boundary between the legacy CUDA runtime
@@ -207,7 +206,7 @@ type cudaRequestOperations struct {
 var defaultCUDARequestOperations = cudaRequestOperations{
 	create: func(d *cuda.Device) (*cuda.Stream, error) { return d.NewStreamWithFlags(driver.StreamNonBlocking) },
 	allocate: func(state *cudaRuntime) error {
-		state.arena = cudamem.NewArena(state.device)
+		state.arena = cuda.NewArena(state.device)
 		state.allocState()
 		return state.arena.Err()
 	},

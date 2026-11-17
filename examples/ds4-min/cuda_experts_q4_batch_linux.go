@@ -5,8 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func q4GatherShape(t cudaModelTensor, g *cudaMoEGrouping, slots, inputBytes, outputValues int) error {
@@ -31,7 +30,7 @@ func q4GatherShape(t cudaModelTensor, g *cudaMoEGrouping, slots, inputBytes, out
 	return q4BatchShape(cols, rows, g.npairs, slots, inputBytes, outputValues)
 }
 
-func (r *cudaFoundation) encodeQ4KPairGather(gate, up cudaModelTensor, g *cudaMoEGrouping, input cudamem.Slice[byte], gateOut, upOut cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeQ4KPairGather(gate, up cudaModelTensor, g *cudaMoEGrouping, input cuda.Slice[byte], gateOut, upOut cuda.Slice[float32]) error {
 	if g == nil {
 		return fmt.Errorf("cuda: Q4_K gather: missing grouping")
 	}
@@ -51,13 +50,13 @@ func (r *cudaFoundation) encodeQ4KPairGather(gate, up cudaModelTensor, g *cudaMo
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(r.q4KPairGatherFn).Grid(uint32(gate.dimensions[1]), uint32(g.experts+1), 1).Block(256, 1, 1).On(r.stream()).Launch(
+		return cuda.RawKernel(r.q4KPairGatherFn).Grid(uint32(gate.dimensions[1]), uint32(g.experts+1), 1).Block(256, 1, 1).On(r.stream()).Launch(
 			gate.device, up.device, g.offsets, g.pairs, input, gateOut, upOut,
 			uint32(gate.dimensions[0]), uint32(gate.dimensions[1]), uint32(g.experts), uint32(6), uint32(g.npairs))
 	})
 }
 
-func (r *cudaFoundation) encodeQ4KDownGather(t cudaModelTensor, g *cudaMoEGrouping, input cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeQ4KDownGather(t cudaModelTensor, g *cudaMoEGrouping, input cuda.Slice[byte], out cuda.Slice[float32]) error {
 	if g == nil {
 		return fmt.Errorf("cuda: Q4_K gather: missing grouping")
 	}
@@ -71,7 +70,7 @@ func (r *cudaFoundation) encodeQ4KDownGather(t cudaModelTensor, g *cudaMoEGroupi
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(r.q4KDownGatherFn).Grid(uint32(t.dimensions[1]), uint32(g.experts+1), 1).Block(256, 1, 1).On(r.stream()).Launch(
+		return cuda.RawKernel(r.q4KDownGatherFn).Grid(uint32(t.dimensions[1]), uint32(g.experts+1), 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, g.offsets, g.pairs, input, out, uint32(t.dimensions[0]), uint32(t.dimensions[1]), uint32(g.experts), uint32(g.npairs))
 	})
 }

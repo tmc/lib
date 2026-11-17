@@ -14,7 +14,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // The campaign's corruption oracle is a SHA-256 over the prefill logits, which
@@ -416,13 +416,13 @@ func cudaGEMMSetup(t *testing.T) *cudaGEMMFixture {
 	// free fails with "nil or closed device". Every pinned process failed this
 	// way while reporting a stable digest, so the arm looked clean in the table
 	// and failed in the exit status.
-	var pinned cudamem.Slice[byte]
+	var pinned cuda.Slice[byte]
 	t.Cleanup(func() {
 		if pinned.Len() > 0 {
 			if err := r.device.WithContext(driver.CtxSynchronize); err != nil {
 				t.Error(err)
 			}
-			if err := pinned.Free(); err != nil {
+			if err := pinned.Close(); err != nil {
 				t.Error(err)
 			}
 		}
@@ -470,7 +470,7 @@ func cudaGEMMSetup(t *testing.T) *cudaGEMMFixture {
 			t.Fatal("no batch HC after the warm-up prefill: there is no handle to pin a workspace on")
 		}
 		size := cudaGEMMWorkspaceBytes(r.major)
-		pinned, err = cudamem.Alloc[byte](r.device, int(size))
+		pinned, err = cuda.Alloc[byte](r.device, int(size))
 		if err != nil {
 			t.Fatalf("allocate %d-byte cuBLAS workspace: %v", size, err)
 		}

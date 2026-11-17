@@ -37,7 +37,6 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // cudaQ80CensusTotal is the Q8_0 family cost from the decode census: positions
@@ -133,34 +132,34 @@ func cudaQ80BenchFoundation(b *testing.B) *cudaFoundation {
 // still time correctly here, but it makes the buffer trivially compressible for
 // any future memory path that notices, and a benchmark should not depend on
 // that staying untrue.
-func cudaQ80BenchBuffers(b *testing.B, r *cudaFoundation, s cudaQ80BenchShape) (cudaModelTensor, cudamem.Slice[byte], cudamem.Slice[float32]) {
+func cudaQ80BenchBuffers(b *testing.B, r *cudaFoundation, s cudaQ80BenchShape) (cudaModelTensor, cuda.Slice[byte], cuda.Slice[float32]) {
 	b.Helper()
-	w, err := cudamem.Alloc[byte](r.device, s.weightBytes())
+	w, err := cuda.Alloc[byte](r.device, s.weightBytes())
 	if err != nil {
 		b.Skipf("allocating %d weight bytes for %s: %v", s.weightBytes(), s.name, err)
 	}
-	b.Cleanup(func() { _ = w.Free() })
+	b.Cleanup(func() { _ = w.Close() })
 	host := make([]byte, s.weightBytes())
 	rng := rand.New(rand.NewSource(1))
 	rng.Read(host)
 	if err := w.CopyFromHost(host); err != nil {
 		b.Fatal(err)
 	}
-	in, err := cudamem.Alloc[byte](r.device, s.activationBytes())
+	in, err := cuda.Alloc[byte](r.device, s.activationBytes())
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Cleanup(func() { _ = in.Free() })
+	b.Cleanup(func() { _ = in.Close() })
 	act := make([]byte, s.activationBytes())
 	rng.Read(act)
 	if err := in.CopyFromHost(act); err != nil {
 		b.Fatal(err)
 	}
-	out, err := cudamem.Alloc[float32](r.device, s.outputLen())
+	out, err := cuda.Alloc[float32](r.device, s.outputLen())
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Cleanup(func() { _ = out.Free() })
+	b.Cleanup(func() { _ = out.Close() })
 	t := cudaModelTensor{
 		name:       s.name,
 		typeID:     8,
@@ -172,7 +171,7 @@ func cudaQ80BenchBuffers(b *testing.B, r *cudaFoundation, s cudaQ80BenchShape) (
 }
 
 // cudaQ80BenchLaunch returns the encode call for one shape.
-func cudaQ80BenchLaunch(b *testing.B, r *cudaFoundation, s cudaQ80BenchShape, t cudaModelTensor, in cudamem.Slice[byte], out cudamem.Slice[float32]) func() error {
+func cudaQ80BenchLaunch(b *testing.B, r *cudaFoundation, s cudaQ80BenchShape, t cudaModelTensor, in cuda.Slice[byte], out cuda.Slice[float32]) func() error {
 	b.Helper()
 	switch s.kernel {
 	case "q8_1":

@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudair"
-	"github.com/tmc/lib/nvidia/x/cudaplan"
-	"github.com/tmc/lib/nvidia/x/cudasearch"
+	"github.com/tmc/lib/nvidia/x/ir/graph"
+	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	cudasearch "github.com/tmc/lib/nvidia/x/ir/rank"
 )
 
 func hostPlan(t *testing.T, opts ...cudaplan.PlanOption) *cudaplan.ExecutablePlan {
 	t.Helper()
-	g := cudair.NewGraph()
-	x := g.AddInput("x", []int{2}, cudair.Float32)
+	g := graph.NewGraph()
+	x := g.AddInput("x", []int{2}, graph.Float32)
 	y := g.AddUnary("relu", x)
 	if err := g.SetOutputs(y); err != nil {
 		t.Fatal(err)

@@ -8,8 +8,8 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaplan"
-	"github.com/tmc/lib/nvidia/x/cudasearch"
+	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	cudasearch "github.com/tmc/lib/nvidia/x/ir/rank"
 )
 
 // PlanBinding associates an execution-owner supplied plan with its executable

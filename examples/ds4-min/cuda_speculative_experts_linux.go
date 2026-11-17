@@ -5,7 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaSpeculativeMaxBatch is the largest verifier batch for which the
@@ -32,7 +32,7 @@ func checkSpeculativeBatch(batch, slots int) error {
 // dispatch contract for speculative verification, not a claim of a fused
 // multi-token kernel.
 func (r *cudaFoundation) encodeMatvecIQ2SelectedSmallBatch(
-	gate, up cudaModelTensor, ids cudamem.Slice[int32], in, gateOut, upOut cudamem.Slice[float32],
+	gate, up cudaModelTensor, ids cuda.Slice[int32], in, gateOut, upOut cuda.Slice[float32],
 	slots, batch int,
 ) error {
 	if err := checkSpeculativeBatch(batch, slots); err != nil {
@@ -70,7 +70,7 @@ func (r *cudaFoundation) encodeMatvecIQ2SelectedSmallBatch(
 // encodeMatvecIQ2SelectedSmallBatch. Each token owns slots input vectors and
 // output rows, matching the existing selected Q2_K kernel's layout.
 func (r *cudaFoundation) encodeMatvecQ2KSelectedSmallBatch(
-	t cudaModelTensor, ids cudamem.Slice[int32], in, out cudamem.Slice[float32],
+	t cudaModelTensor, ids cuda.Slice[int32], in, out cuda.Slice[float32],
 	slots, batch int,
 ) error {
 	if err := checkSpeculativeBatch(batch, slots); err != nil {
@@ -106,7 +106,7 @@ func (r *cudaFoundation) encodeMatvecQ2KSelectedSmallBatch(
 // the Q8_1 activation route used by the CUDA decode path. They intentionally
 // preserve the existing per-token input and output layouts.
 func (r *cudaFoundation) encodeMatvecIQ2SelectedQ81SmallBatch(
-	gate, up cudaModelTensor, ids cudamem.Slice[int32], in cudamem.Slice[byte], gateOut, upOut cudamem.Slice[float32],
+	gate, up cudaModelTensor, ids cuda.Slice[int32], in cuda.Slice[byte], gateOut, upOut cuda.Slice[float32],
 	slots, batch int,
 ) error {
 	if err := checkSpeculativeBatch(batch, slots); err != nil {
@@ -140,7 +140,7 @@ func (r *cudaFoundation) encodeMatvecIQ2SelectedQ81SmallBatch(
 }
 
 func (r *cudaFoundation) encodeMatvecQ2KSelectedQ81SmallBatch(
-	t cudaModelTensor, ids cudamem.Slice[int32], in cudamem.Slice[byte], out cudamem.Slice[float32],
+	t cudaModelTensor, ids cuda.Slice[int32], in cuda.Slice[byte], out cuda.Slice[float32],
 	slots, batch int,
 ) error {
 	if err := checkSpeculativeBatch(batch, slots); err != nil {

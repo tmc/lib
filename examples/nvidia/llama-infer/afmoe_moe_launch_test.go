@@ -6,8 +6,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 func TestAFMoEMemoryRanges(t *testing.T) {
@@ -53,8 +51,8 @@ func TestAFMoEMoERejectsUnpreparedLaunch(t *testing.T) {
 	dev := new(cuda.Device)
 	m := &afmoeMoEKernels{mod: 1, dev: dev, routerLinearFn: 1, routeFn: 2, gateUpFn: 3, downFn: 4, selectedGateFn: 5, selectedDownFn: 6, combineFn: 7, clearFaultFn: 8}
 	emitted := false
-	err := m.emitMoE(&afmoeExpertTables{dev: dev, hidden: 2048, intermediate: 1024}, deviceWeight{}, cudamem.Slice[float32]{}, deviceWeight{}, deviceWeight{}, deviceWeight{}, &afmoeMoEBuffers{}, 8, true, 1e-20, 2.826, false,
-		func(*cudalaunch.Launcher, ...any) error { emitted = true; return nil })
+	err := m.emitMoE(&afmoeExpertTables{dev: dev, hidden: 2048, intermediate: 1024}, deviceWeight{}, cuda.Slice[float32]{}, deviceWeight{}, deviceWeight{}, deviceWeight{}, &afmoeMoEBuffers{}, 8, true, 1e-20, 2.826, false,
+		func(*cuda.Launcher, ...any) error { emitted = true; return nil })
 	if err == nil || emitted {
 		t.Fatal("unprepared layer emitted a kernel")
 	}
@@ -64,7 +62,7 @@ func TestAFMoEMoERejectsUnpreparedLaunch(t *testing.T) {
 	if _, err := newAFMoEExpertTables(dev, make([]deviceWeight, 32), make([]deviceWeight, 32), make([]deviceWeight, 32), 2048, 1024); err == nil {
 		t.Error("silently accepted 32 experts for 128-expert tables")
 	}
-	if err := afmoeCheckFaults(cudamem.Slice[int32]{}, 2); err == nil {
+	if err := afmoeCheckFaults(cuda.Slice[int32]{}, 2); err == nil {
 		t.Error("accepted missing fault result")
 	}
 }
@@ -91,7 +89,7 @@ func TestAFMoELayerFault(t *testing.T) {
 
 func TestAFMoEDenseMLPRejectsUnpreparedLaunch(t *testing.T) {
 	emitted := false
-	emit := func(*cudalaunch.Launcher, ...any) error { emitted = true; return nil }
+	emit := func(*cuda.Launcher, ...any) error { emitted = true; return nil }
 	for _, test := range []struct {
 		name string
 		m    *afmoeMoEKernels
@@ -102,7 +100,7 @@ func TestAFMoEDenseMLPRejectsUnpreparedLaunch(t *testing.T) {
 		{"missing matrices", &afmoeMoEKernels{mod: 1, dev: new(cuda.Device), gateUpFn: 1, downFn: 2}, 2048, 6144},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := test.m.emitDenseMLP(deviceWeight{}, deviceWeight{}, deviceWeight{}, cudamem.Slice[float32]{}, cudamem.Slice[float32]{}, cudamem.Slice[float32]{}, test.h, test.i, emit)
+			err := test.m.emitDenseMLP(deviceWeight{}, deviceWeight{}, deviceWeight{}, cuda.Slice[float32]{}, cuda.Slice[float32]{}, cuda.Slice[float32]{}, test.h, test.i, emit)
 			if err == nil || emitted {
 				t.Fatal("unprepared dense layer emitted a kernel")
 			}

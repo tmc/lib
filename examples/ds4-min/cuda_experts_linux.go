@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaExpertSource implements F32 selected-expert projections. Its codebooks
@@ -47,7 +46,7 @@ func cudaExpertShape(t cudaModelTensor, typeID uint32, blockBytes uint64) error 
 
 // encodeMatvecIQ2Selected appends paired F32-input IQ2_XXS projections.
 // Outputs are slot-major. Invalid device IDs produce non-finite outputs.
-func (r *cudaFoundation) encodeMatvecIQ2Selected(gate, up cudaModelTensor, ids cudamem.Slice[int32], in, gateOut, upOut cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeMatvecIQ2Selected(gate, up cudaModelTensor, ids cuda.Slice[int32], in, gateOut, upOut cuda.Slice[float32]) error {
 	if err := cudaExpertProfile(gate, 16, 66); err != nil {
 		return err
 	}
@@ -68,7 +67,7 @@ func (r *cudaFoundation) encodeMatvecIQ2Selected(gate, up cudaModelTensor, ids c
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.iq2SelectedFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, in, gateOut, upOut, uint32(cols), uint32(rows), uint32(experts)); err != nil {
+		if err := cuda.RawKernel(r.iq2SelectedFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, in, gateOut, upOut, uint32(cols), uint32(rows), uint32(experts)); err != nil {
 			return fmt.Errorf("cuda: launch IQ2 selected pair: %w", err)
 		}
 		return nil
@@ -77,7 +76,7 @@ func (r *cudaFoundation) encodeMatvecIQ2Selected(gate, up cudaModelTensor, ids c
 
 // encodeMatvecQ2KSelected appends Q2_K projections for GPU-selected experts.
 // Inputs and outputs are slot-major. Invalid IDs produce non-finite outputs.
-func (r *cudaFoundation) encodeMatvecQ2KSelected(t cudaModelTensor, ids cudamem.Slice[int32], in, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeMatvecQ2KSelected(t cudaModelTensor, ids cuda.Slice[int32], in, out cuda.Slice[float32]) error {
 	if err := cudaExpertProfile(t, 10, 84); err != nil {
 		return err
 	}
@@ -90,7 +89,7 @@ func (r *cudaFoundation) encodeMatvecQ2KSelected(t cudaModelTensor, ids cudamem.
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.q2KSelectedFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, ids, in, out, uint32(cols), uint32(rows), uint32(experts)); err != nil {
+		if err := cuda.RawKernel(r.q2KSelectedFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, ids, in, out, uint32(cols), uint32(rows), uint32(experts)); err != nil {
 			return fmt.Errorf("cuda: launch Q2_K selected: %w", err)
 		}
 		return nil
@@ -99,7 +98,7 @@ func (r *cudaFoundation) encodeMatvecQ2KSelected(t cudaModelTensor, ids cudamem.
 
 // encodeQuantQ8K appends CUDA-oracle Q8_K activation quantization. Each row
 // contains cols elements and each 256-element block occupies 292 bytes.
-func (r *cudaFoundation) encodeQuantQ8K(in cudamem.Slice[float32], out cudamem.Slice[byte], cols int) error {
+func (r *cudaFoundation) encodeQuantQ8K(in cuda.Slice[float32], out cuda.Slice[byte], cols int) error {
 	if cols <= 0 || cols%256 != 0 || in.Len() == 0 || in.Len()%cols != 0 || uint64(in.Len()/256) > math.MaxInt32 || uint64(out.Len()) != uint64(in.Len()/256)*292 {
 		return fmt.Errorf("cuda: Q8_K quantization: invalid shape")
 	}
@@ -107,7 +106,7 @@ func (r *cudaFoundation) encodeQuantQ8K(in cudamem.Slice[float32], out cudamem.S
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.quantQ8KFn).Grid(uint32(in.Len()/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(in, out); err != nil {
+		if err := cuda.RawKernel(r.quantQ8KFn).Grid(uint32(in.Len()/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(in, out); err != nil {
 			return fmt.Errorf("cuda: launch Q8_K quantization: %w", err)
 		}
 		return nil
@@ -115,7 +114,7 @@ func (r *cudaFoundation) encodeQuantQ8K(in cudamem.Slice[float32], out cudamem.S
 }
 
 // encodeMatvecIQ2SelectedQ8K appends paired projections using Q8_K activations.
-func (r *cudaFoundation) encodeMatvecIQ2SelectedQ8K(gate, up cudaModelTensor, ids cudamem.Slice[int32], in cudamem.Slice[byte], gateOut, upOut cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeMatvecIQ2SelectedQ8K(gate, up cudaModelTensor, ids cuda.Slice[int32], in cuda.Slice[byte], gateOut, upOut cuda.Slice[float32]) error {
 	if err := cudaExpertProfile(gate, 16, 66); err != nil {
 		return err
 	}
@@ -136,7 +135,7 @@ func (r *cudaFoundation) encodeMatvecIQ2SelectedQ8K(gate, up cudaModelTensor, id
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.iq2SelectedQ8KFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, in, gateOut, upOut, uint32(cols), uint32(rows), uint32(experts)); err != nil {
+		if err := cuda.RawKernel(r.iq2SelectedQ8KFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, in, gateOut, upOut, uint32(cols), uint32(rows), uint32(experts)); err != nil {
 			return fmt.Errorf("cuda: launch IQ2 Q8_K selected pair: %w", err)
 		}
 		return nil
@@ -144,7 +143,7 @@ func (r *cudaFoundation) encodeMatvecIQ2SelectedQ8K(gate, up cudaModelTensor, id
 }
 
 // encodeMatvecQ2KSelectedQ8K appends down projections with slot-major Q8_K input.
-func (r *cudaFoundation) encodeMatvecQ2KSelectedQ8K(t cudaModelTensor, ids cudamem.Slice[int32], in cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeMatvecQ2KSelectedQ8K(t cudaModelTensor, ids cuda.Slice[int32], in cuda.Slice[byte], out cuda.Slice[float32]) error {
 	if err := cudaExpertProfile(t, 10, 84); err != nil {
 		return err
 	}
@@ -157,7 +156,7 @@ func (r *cudaFoundation) encodeMatvecQ2KSelectedQ8K(t cudaModelTensor, ids cudam
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.q2KSelectedQ8KFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, ids, in, out, uint32(cols), uint32(rows), uint32(experts)); err != nil {
+		if err := cuda.RawKernel(r.q2KSelectedQ8KFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, ids, in, out, uint32(cols), uint32(rows), uint32(experts)); err != nil {
 			return fmt.Errorf("cuda: launch Q2_K Q8_K selected: %w", err)
 		}
 		return nil

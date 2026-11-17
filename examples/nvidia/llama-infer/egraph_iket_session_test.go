@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // shiftTimings returns ts moved d ns later.
@@ -77,7 +77,7 @@ func TestEgraphIKETSessionCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cudaotlp.CheckSessionCoverage(out, egraphIKETMinCoverage); err != nil {
+	if _, err := cudaprof.CheckSessionCoverage(out, egraphIKETMinCoverage); err != nil {
 		t.Fatalf("gate: %v", err)
 	}
 	session := out[0]
@@ -120,7 +120,7 @@ func TestEgraphIKETSessionCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cudaotlp.CheckSessionCoverage(slept, egraphIKETMinCoverage); err == nil || !strings.Contains(err.Error(), "below") {
+	if _, err := cudaprof.CheckSessionCoverage(slept, egraphIKETMinCoverage); err == nil || !strings.Contains(err.Error(), "below") {
 		t.Fatalf("an unspanned 10 ms sleep between steps passed the gate at %.4f: %v", scov.Ratio, err)
 	}
 	if lost := cov.Ratio - scov.Ratio; lost < 0.05 {

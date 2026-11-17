@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/rope"
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 // TestTopologyRopeInvFreq checks that RopeInvFreq applies the rope_scaling

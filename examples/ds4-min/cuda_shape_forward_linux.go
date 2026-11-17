@@ -10,9 +10,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_rms.cu
@@ -26,8 +25,8 @@ type cudaShapeForward struct {
 	r       *cudaFoundation
 	plan    shapeForwardPlan
 	cache   *cudaShapeCache
-	scratch map[string]cudamem.Slice[float32]
-	weights map[string]cudamem.Slice[float32]
+	scratch map[string]cuda.Slice[float32]
+	weights map[string]cuda.Slice[float32]
 	module  driver.Module
 	rms     driver.Function
 	closed  bool
@@ -36,15 +35,15 @@ type cudaShapeForward struct {
 
 type shapeForwardOperations struct {
 	cache    func(uint64) (*cudaShapeCache, error)
-	alloc    func(int) (cudamem.Slice[float32], error)
+	alloc    func(int) (cuda.Slice[float32], error)
 	load     func() (driver.Module, driver.Function, error)
 	drain    func() error
-	free     func(*cudamem.Slice[float32]) error
+	free     func(*cuda.Slice[float32]) error
 	closeRun func(func() error) error
 	unload   func(driver.Module) error
 }
 
-func newCUDAShapeForward(r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, weights map[string]cudamem.Slice[float32], context, reserve uint64) (*cudaShapeForward, error) {
+func newCUDAShapeForward(r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, weights map[string]cuda.Slice[float32], context, reserve uint64) (*cudaShapeForward, error) {
 	if err := r.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -53,13 +52,13 @@ func newCUDAShapeForward(r *cudaFoundation, c dsv4shape.Config, binding *dsv4sha
 	}
 	ops := shapeForwardOperations{
 		cache: func(extra uint64) (*cudaShapeCache, error) { return newCUDAShapeCache(r, c, context, extra) },
-		alloc: func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](r.device, n) },
+		alloc: func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](r.device, n) },
 		load: func() (driver.Module, driver.Function, error) {
-			p, e := nvrtcx.Compile(cudaShapeRMSSource, nvrtcx.WithName("cuda_shape_rms.cu"), nvrtcx.WithDeviceArch(r.device))
+			p, e := nvrtc.Compile(cudaShapeRMSSource, nvrtc.WithName("cuda_shape_rms.cu"), nvrtc.WithDeviceArch(r.device))
 			if e != nil {
 				return 0, 0, e
 			}
-			m, _, e := p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+			m, _, e := p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 			if e != nil {
 				return m, 0, e
 			}
@@ -68,12 +67,12 @@ func newCUDAShapeForward(r *cudaFoundation, c dsv4shape.Config, binding *dsv4sha
 			return m, f, e
 		},
 		drain: func() error { return r.device.WithContext(func() error { return syncStream(r.stream()) }) },
-		free:  func(v *cudamem.Slice[float32]) error { return v.Free() }, closeRun: r.device.WithContext, unload: func(m driver.Module) error { return m.Close() },
+		free:  func(v *cuda.Slice[float32]) error { return v.Close() }, closeRun: r.device.WithContext, unload: func(m driver.Module) error { return m.Close() },
 	}
 	return newCUDAShapeForwardWithOperations(r, c, binding, weights, context, reserve, ops)
 }
 
-func newCUDAShapeForwardWithOperations(r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, weights map[string]cudamem.Slice[float32], context, reserve uint64, ops shapeForwardOperations) (*cudaShapeForward, error) {
+func newCUDAShapeForwardWithOperations(r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, weights map[string]cuda.Slice[float32], context, reserve uint64, ops shapeForwardOperations) (*cudaShapeForward, error) {
 	if err := r.checkOpen(); err != nil {
 		return nil, err
 	}
@@ -81,7 +80,7 @@ func newCUDAShapeForwardWithOperations(r *cudaFoundation, c dsv4shape.Config, bi
 	if err != nil {
 		return nil, err
 	}
-	s := &cudaShapeForward{r: r, plan: p, ops: ops, scratch: make(map[string]cudamem.Slice[float32]), weights: make(map[string]cudamem.Slice[float32])}
+	s := &cudaShapeForward{r: r, plan: p, ops: ops, scratch: make(map[string]cuda.Slice[float32]), weights: make(map[string]cuda.Slice[float32])}
 	for name := range p.norms {
 		w, ok := weights[name]
 		if !ok || w.Ptr() == 0 || w.Len() != c.Embed {
@@ -135,7 +134,7 @@ func (s *cudaShapeForward) Normalize(layer int, phase string, epsilon float32) e
 		return err
 	}
 	return s.r.withContext(func() error {
-		return cudalaunch.Kernel(s.rms).Grid(1, 1, 1).Block(1, 1, 1).On(s.r.stream()).Launch(in, w, out, int32(s.plan.config.Embed), int32(1), epsilon)
+		return cuda.RawKernel(s.rms).Grid(1, 1, 1).Block(1, 1, 1).On(s.r.stream()).Launch(in, w, out, int32(s.plan.config.Embed), int32(1), epsilon)
 	})
 }
 

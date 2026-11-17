@@ -18,8 +18,8 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	tilemega "github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // megaAbortBackend records what the scheduler sees of a serve backend that
@@ -76,7 +76,7 @@ func newMegaAbortServe(t *testing.T, slots int, logPath string) (*megaAbortBacke
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	path := os.Getenv("LLAMA_MODEL_PATH")
@@ -417,8 +417,8 @@ func TestServeMegakernelShutdownAbortsStep(t *testing.T) {
 			break
 		}
 	}
-	if cause == nil || cause.Cause != stepdesc.AbortHostRequest {
-		t.Fatalf("decode errors %v, want the held step to stop with AbortHostRequest (%d)", errs, stepdesc.AbortHostRequest)
+	if cause == nil || cause.Cause != tilemega.AbortHostRequest {
+		t.Fatalf("decode errors %v, want the held step to stop with AbortHostRequest (%d)", errs, tilemega.AbortHostRequest)
 	}
 	t.Logf("Close returned in %v; step stopped with %v", elapsed, cause)
 }

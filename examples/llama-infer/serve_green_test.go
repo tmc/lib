@@ -8,20 +8,20 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudagreen"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
 func TestServeGreenPlan(t *testing.T) {
-	ada := cudagreen.Granularity{Min: 2, Alignment: 2}
-	gb10 := cudagreen.Granularity{Min: 8, Alignment: 8, Groups: 4}
-	gb10All := cudagreen.Granularity{Min: 8, Alignment: 8, Groups: 6, IgnoreCoscheduling: true}
-	hopper := cudagreen.Granularity{Min: 8, Alignment: 8}
+	ada := graph.Granularity{Min: 2, Alignment: 2}
+	gb10 := graph.Granularity{Min: 8, Alignment: 8, Groups: 4}
+	gb10All := graph.Granularity{Min: 8, Alignment: 8, Groups: 6, IgnoreCoscheduling: true}
+	hopper := graph.Granularity{Min: 8, Alignment: 8}
 	tests := []struct {
 		name                 string
 		split                servesettings.GreenSplit
 		arch                 string
 		total                int
-		g                    cudagreen.Granularity
+		g                    graph.Granularity
 		prefill, decode, off int
 		bad                  bool
 	}{
@@ -49,7 +49,7 @@ func TestServeGreenPlan(t *testing.T) {
 				t.Fatal(err)
 			}
 			p, d := plan.Partitions[serveGreenPrefill], plan.Partitions[serveGreenDecode]
-			if p.Spec.Role != cudagreen.RoleCompute || d.Spec.Role != cudagreen.RoleDecode {
+			if p.Spec.Role != graph.RoleCompute || d.Spec.Role != graph.RoleDecode {
 				t.Fatalf("roles %v, %v; want compute, decode", p.Spec.Role, d.Spec.Role)
 			}
 			if p.SMs != tt.prefill || d.SMs != tt.decode || plan.Unassigned != tt.off {

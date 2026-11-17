@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // forwardCUDA is the embedded CUDA source for the encoder and decision head.
@@ -101,9 +101,9 @@ func forwardKernels() []string {
 
 // compileKernels JIT-compiles forward.cu for dev and resolves every entry point.
 func compileKernels(dev *cuda.Device) (*kernels, error) {
-	mod, err := nvrtcx.Compile(forwardCUDA,
-		nvrtcx.WithName(forwardName),
-		nvrtcx.WithDeviceArch(dev),
+	mod, err := nvrtc.Compile(forwardCUDA,
+		nvrtc.WithName(forwardName),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("compile forward kernels: %w", err)
@@ -115,7 +115,7 @@ func compileKernels(dev *cuda.Device) (*kernels, error) {
 // point. The --lines path compiles the same source through cudalineinfo and
 // loads the result here, so the module that runs is the module that was
 // disassembled.
-func loadKernels(mod *nvrtcx.CompiledModule, dev *cuda.Device) (*kernels, error) {
+func loadKernels(mod *nvrtc.CompiledModule, dev *cuda.Device) (*kernels, error) {
 	loaded, err := mod.Load(dev)
 	if err != nil {
 		return nil, fmt.Errorf("load module: %w", err)

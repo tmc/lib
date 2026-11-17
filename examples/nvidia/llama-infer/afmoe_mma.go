@@ -7,10 +7,8 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 //go:embed afmoe_mma.cu
@@ -47,8 +45,8 @@ const (
 )
 
 func compileAFMoEMMAModule(dev *cuda.Device) (*afmoeMMAModule, error) {
-	compiled, err := nvrtcx.Compile(afmoeMMACUDA, nvrtcx.WithName("afmoe_mma.cu"), nvrtcx.WithDeviceArch(dev),
-		nvrtcx.WithDefines(fmt.Sprintf("AFMOE_MMA_BK=%d", afmoeMMABK), fmt.Sprintf("AFMOE_MMA_STAGES=%d", afmoeMMAStages), fmt.Sprintf("AFMOE_MMA_TOK=%d", afmoeMMATok)))
+	compiled, err := nvrtc.Compile(afmoeMMACUDA, nvrtc.WithName("afmoe_mma.cu"), nvrtc.WithDeviceArch(dev),
+		nvrtc.WithDefines(fmt.Sprintf("AFMOE_MMA_BK=%d", afmoeMMABK), fmt.Sprintf("AFMOE_MMA_STAGES=%d", afmoeMMAStages), fmt.Sprintf("AFMOE_MMA_TOK=%d", afmoeMMATok)))
 	if err != nil {
 		return nil, fmt.Errorf("compile afmoe mma: %w", releaseErrorOwner(err))
 	}
@@ -126,7 +124,7 @@ func afmoeMMAFits(cols int, ptrs ...driver.DevicePtr) bool {
 
 // emitLinearTokens is afmoeCoreModule.emitLinearTokens on tensor cores. The
 // caller checks afmoeMMAFits(cols, weights, in).
-func (m *afmoeMMAModule) emitLinearTokens(weights deviceWeight, in, out cudamem.Slice[float32], rows, cols, tokens int, roundOutput bool, emit afmoeKernelEmitter) error {
+func (m *afmoeMMAModule) emitLinearTokens(weights deviceWeight, in, out cuda.Slice[float32], rows, cols, tokens int, roundOutput bool, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || emit == nil {
 		return fmt.Errorf("afmoe mma linear: module or emitter unavailable")
 	}
@@ -145,14 +143,14 @@ func (m *afmoeMMAModule) emitLinearTokens(weights deviceWeight, in, out cudamem.
 	if afmoeTiles(rows, 128)*afmoeTiles(tokens, afmoeMMATok) < afmoeMMABlocksPerWave {
 		fn, perBlock, smem = m.linear64, 64, afmoeMMASmem64
 	}
-	return emit(cudalaunch.Kernel(fn).Grid(afmoeTiles(tokens, afmoeMMATok), afmoeTiles(rows, perBlock), 1).Block(128, 1, 1).SharedMem(uint32(smem)),
+	return emit(cuda.RawKernel(fn).Grid(afmoeTiles(tokens, afmoeMMATok), afmoeTiles(rows, perBlock), 1).Block(128, 1, 1).SharedMem(uint32(smem)),
 		weights, in, out, int32(rows), int32(cols), int32(tokens), round)
 }
 
 // emitLinear4Tokens is emitLinearTokens with rounded outputs for the four
 // weights w, which read the same input, into out, in one launch. The
 // caller checks afmoeMMAFits(cols, w[i], in) for each.
-func (m *afmoeMMAModule) emitLinear4Tokens(w [4]deviceWeight, in cudamem.Slice[float32], out [4]cudamem.Slice[float32], rows [4]int, cols, tokens int, emit afmoeKernelEmitter) error {
+func (m *afmoeMMAModule) emitLinear4Tokens(w [4]deviceWeight, in cuda.Slice[float32], out [4]cuda.Slice[float32], rows [4]int, cols, tokens int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.linear4 == 0 || emit == nil {
 		return fmt.Errorf("afmoe mma linear4: module or emitter unavailable")
 	}
@@ -173,7 +171,7 @@ func (m *afmoeMMAModule) emitLinear4Tokens(w [4]deviceWeight, in cudamem.Slice[f
 		}
 		tiles += int(afmoeTiles(r, 128))
 	}
-	return emit(cudalaunch.Kernel(m.linear4).Grid(afmoeTiles(tokens, afmoeMMATok), uint32(tiles), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
+	return emit(cuda.RawKernel(m.linear4).Grid(afmoeTiles(tokens, afmoeMMATok), uint32(tiles), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 		w[0], w[1], w[2], w[3], out[0], out[1], out[2], out[3], int32(rows[0]), int32(rows[1]), int32(rows[2]), int32(rows[3]), in, int32(cols), int32(tokens))
 }
 
@@ -185,31 +183,31 @@ const afmoeMMABlocksPerWave = 48
 
 // emitGateUpTokens is the gate/up launch of emitDenseMLPTokens on tensor
 // cores. The caller checks afmoeMMAFits(hidden, gate, up, input).
-func (m *afmoeMMAModule) emitGateUpTokens(gate, up cudamem.Slice[uint16], input, activation cudamem.Slice[float32], hidden, intermediate, tokens int, emit afmoeKernelEmitter) error {
+func (m *afmoeMMAModule) emitGateUpTokens(gate, up cuda.Slice[uint16], input, activation cuda.Slice[float32], hidden, intermediate, tokens int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || emit == nil {
 		return fmt.Errorf("afmoe mma gate/up: module or emitter unavailable")
 	}
 	if !afmoeMMAFits(hidden, gate.Ptr(), up.Ptr(), input.Ptr()) {
 		return fmt.Errorf("afmoe mma gate/up: unaligned rows")
 	}
-	return emit(cudalaunch.Kernel(m.gateUp).Grid(afmoeTiles(tokens, afmoeMMATok), afmoeTiles(intermediate, 64), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
+	return emit(cuda.RawKernel(m.gateUp).Grid(afmoeTiles(tokens, afmoeMMATok), afmoeTiles(intermediate, 64), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 		input, gate, up, activation, int32(hidden), int32(intermediate), int32(tokens))
 }
 
 // afmoeMMALaunch is one kernel launch and its arguments.
 type afmoeMMALaunch = struct {
-	l    *cudalaunch.Launcher
+	l    *cuda.Launcher
 	args []any
 }
 
 // sharedLaunches are the shared expert launches of emitMoETokens on tensor
 // cores.
-func (m *afmoeMMAModule) sharedLaunches(gate, up, down cudamem.Slice[uint16], b *afmoeMoETokenBuffers, hidden, inter, tokens int) []afmoeMMALaunch {
+func (m *afmoeMMAModule) sharedLaunches(gate, up, down cuda.Slice[uint16], b *afmoeMoETokenBuffers, hidden, inter, tokens int) []afmoeMMALaunch {
 	passes := afmoeTiles(tokens, afmoeMMATok)
 	return []afmoeMMALaunch{
-		{cudalaunch.Kernel(m.gateUp).Grid(passes, afmoeTiles(inter, 64), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
+		{cuda.RawKernel(m.gateUp).Grid(passes, afmoeTiles(inter, 64), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 			[]any{b.Input, gate, up, b.SharedAct, int32(hidden), int32(inter), int32(tokens)}},
-		{cudalaunch.Kernel(m.linear128).Grid(passes, afmoeTiles(hidden, 128), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
+		{cuda.RawKernel(m.linear128).Grid(passes, afmoeTiles(hidden, 128), 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 			[]any{down, b.SharedAct, b.SharedOut, int32(hidden), int32(inter), int32(tokens), int32(1)}},
 	}
 }
@@ -223,9 +221,9 @@ func (m *afmoeMMAModule) routedLaunches(t *afmoeExpertTables, b *afmoeMoETokenBu
 	// An expert has at most one route per token.
 	passes := afmoeTiles(tokens, afmoeMMATok)
 	return []afmoeMMALaunch{
-		{cudalaunch.Kernel(m.routedGateUp).Grid(passes*afmoeTiles(inter, 64), 128, 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
+		{cuda.RawKernel(m.routedGateUp).Grid(passes*afmoeTiles(inter, 64), 128, 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 			[]any{b.Input, t.gate, t.up, b.Offsets, b.Pairs, b.RoutedAct, int32(hidden), int32(inter), int32(topK), int32(passes)}},
-		{cudalaunch.Kernel(m.routedDown).Grid(passes*afmoeTiles(hidden, 128), 128, 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
+		{cuda.RawKernel(m.routedDown).Grid(passes*afmoeTiles(hidden, 128), 128, 1).Block(128, 1, 1).SharedMem(afmoeMMASmem128),
 			[]any{b.RoutedAct, t.down, b.Offsets, b.Pairs, b.RoutedOut, int32(inter), int32(hidden), int32(passes)}},
 	}
 }

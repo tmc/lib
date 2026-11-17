@@ -4,17 +4,17 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Resolve returns the effective tracing settings without changing the resource.
 // An empty mode leaves the existing switches in charge.
 func (t Tracing) Resolve() (Tracing, error) {
-	sample, err := cudaotlp.ParseTraceSample(t.Sample)
+	sample, err := cudaprof.ParseTraceSample(t.Sample)
 	if err != nil {
 		return t, fmt.Errorf("trace.sample: %w", err)
 	}
-	if sample.Kind == cudaotlp.SampleEvery && sample.N > 1e9 {
+	if sample.Kind == cudaprof.SampleEvery && sample.N > 1e9 {
 		return t, fmt.Errorf("trace.sample every interval outside 1..1000000000")
 	}
 
@@ -25,10 +25,10 @@ func (t Tracing) Resolve() (Tracing, error) {
 		if t.Out != "" {
 			return t, fmt.Errorf("trace.out requires trace.mode")
 		}
-		if sample.Kind == cudaotlp.SampleRequest || sample.Kind == cudaotlp.SampleTail {
+		if sample.Kind == cudaprof.SampleRequest || sample.Kind == cudaprof.SampleTail {
 			return t, fmt.Errorf("trace.sample=%s requires an IKET trace.mode", sample)
 		}
-		if sample.Kind != cudaotlp.SampleAll && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == "" {
+		if sample.Kind != cudaprof.SampleAll && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == "" {
 			return t, fmt.Errorf("trace.sample=%s requires IKET tracing", sample)
 		}
 		if t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == "" {
@@ -36,7 +36,7 @@ func (t Tracing) Resolve() (Tracing, error) {
 		}
 		return t, nil
 	}
-	mode, err := cudaotlp.ParseTraceMode(t.Mode)
+	mode, err := cudaprof.ParseTraceMode(t.Mode)
 	if err != nil {
 		return t, fmt.Errorf("trace.mode: %w", err)
 	}
@@ -45,15 +45,15 @@ func (t Tracing) Resolve() (Tracing, error) {
 		if t.IKETEnabled || t.IKETSubStages || t.IKETAllWarps || t.IKETOptions != "" || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" || t.RequestsEnabled {
 			return t, fmt.Errorf("trace.mode=%s compiles IKET out but IKET or request tracing was selected", mode)
 		}
-		if sample.Kind != cudaotlp.SampleAll {
+		if sample.Kind != cudaprof.SampleAll {
 			return t, fmt.Errorf("trace.sample=%s requires an IKET trace.mode", sample)
 		}
 		switch mode {
-		case cudaotlp.TraceModeOff:
+		case cudaprof.TraceModeOff:
 			if t.StepLogPath != "" {
 				return t, fmt.Errorf("trace.mode=off contradicts serve.step_log_path")
 			}
-		case cudaotlp.TraceModeStep:
+		case cudaprof.TraceModeStep:
 			if t.Out != "" && t.StepLogPath != "" && t.Out != t.StepLogPath {
 				return t, fmt.Errorf("trace.out and serve.step_log_path name different step logs")
 			}
@@ -70,10 +70,10 @@ func (t Tracing) Resolve() (Tracing, error) {
 		}
 		return t, nil
 	}
-	if t.IKETAllWarps && mode != cudaotlp.TraceModeIKETWarps {
+	if t.IKETAllWarps && mode != cudaprof.TraceModeIKETWarps {
 		return t, fmt.Errorf("trace.iket_all_warps contradicts trace.mode=%s", mode)
 	}
-	if t.IKETSubStages && mode == cudaotlp.TraceModeIKETKernel {
+	if t.IKETSubStages && mode == cudaprof.TraceModeIKETKernel {
 		return t, fmt.Errorf("trace.iket_substages contradicts trace.mode=iket-kernel")
 	}
 	if err := checkModeOptions(mode, t.IKETOptions); err != nil {
@@ -81,17 +81,17 @@ func (t Tracing) Resolve() (Tracing, error) {
 	}
 	level := "exemplar"
 	switch mode {
-	case cudaotlp.TraceModeIKETKernel:
+	case cudaprof.TraceModeIKETKernel:
 		level = "kernel"
-	case cudaotlp.TraceModeIKETWarps:
+	case cudaprof.TraceModeIKETWarps:
 		level = "all_warps"
 	}
 	t.IKETOptions = "level=" + level + ";" + t.IKETOptions
-	if sample.Kind == cudaotlp.SampleRequest || sample.Kind == cudaotlp.SampleTail {
+	if sample.Kind == cudaprof.SampleRequest || sample.Kind == cudaprof.SampleTail {
 		if t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" {
 			return t, fmt.Errorf("trace.sample=%s contradicts continuous IKET tracing or output", sample)
 		}
-		if sample.Kind == cudaotlp.SampleRequest {
+		if sample.Kind == cudaprof.SampleRequest {
 			if t.Out != "" {
 				t.RequestsDir = t.Out
 			}
@@ -120,13 +120,13 @@ func (t Tracing) Resolve() (Tracing, error) {
 	return t, nil
 }
 
-func checkModeOptions(mode cudaotlp.TraceMode, raw string) error {
+func checkModeOptions(mode cudaprof.TraceMode, raw string) error {
 	for _, token := range strings.FieldsFunc(raw, func(r rune) bool { return r == ';' || r == ',' }) {
 		token = strings.ToLower(strings.TrimSpace(token))
 		if token == "" {
 			continue
 		}
-		if mode == cudaotlp.TraceModeIKETKernel && (token == "sub" || token == "iket=sub" || token == "iket:sub" || token == "sub_stages=true" || token == "substages=true") {
+		if mode == cudaprof.TraceModeIKETKernel && (token == "sub" || token == "iket=sub" || token == "iket:sub" || token == "sub_stages=true" || token == "substages=true") {
 			return fmt.Errorf("trace.iket_options sub-stages contradict trace.mode=iket-kernel")
 		}
 		key, value, has := strings.Cut(token, "=")
@@ -136,20 +136,20 @@ func checkModeOptions(mode cudaotlp.TraceMode, raw string) error {
 		if !has {
 			key, value = "level", token
 		}
-		if mode == cudaotlp.TraceModeIKETKernel && (key == "sub_stages" || key == "substages") && (value == "true" || value == "1" || value == "on" || value == "yes") {
+		if mode == cudaprof.TraceModeIKETKernel && (key == "sub_stages" || key == "substages") && (value == "true" || value == "1" || value == "on" || value == "yes") {
 			return fmt.Errorf("trace.iket_options sub-stages contradict trace.mode=iket-kernel")
 		}
 		if key != "level" && key != "granularity" && key != "mode" && key != "iket" {
 			continue
 		}
-		var kind cudaotlp.TraceMode
+		var kind cudaprof.TraceMode
 		switch value {
 		case "step", "layer", "layers", "kernel", "kernels":
-			kind = cudaotlp.TraceModeIKETKernel
+			kind = cudaprof.TraceModeIKETKernel
 		case "exemplar", "stage", "stages", "default", "slowest_warp":
-			kind = cudaotlp.TraceModeIKETStage
+			kind = cudaprof.TraceModeIKETStage
 		case "all_warps", "all-warps", "warps", "full":
-			kind = cudaotlp.TraceModeIKETWarps
+			kind = cudaprof.TraceModeIKETWarps
 		default:
 			continue
 		}

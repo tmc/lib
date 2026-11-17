@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // The tests in this file require every prompt-batched kernel to reproduce
@@ -151,7 +150,7 @@ func TestAFMoENativePrefillFusions(t *testing.T) {
 	const vocab, h, eps, theta = 300, 2048, 1e-5, 10000
 	s := afmoeAttentionShape{32, 4, 128}
 	table := afmoeNativeMatrix(t, dev, afmoeNativeRandom(r, vocab*h, 0.1))
-	weight := func(n int) cudamem.Slice[float32] {
+	weight := func(n int) cuda.Slice[float32] {
 		v := afmoeNativeRandom(r, n, 0.1)
 		for i := range v {
 			v[i] = afmoeBF16(1 + v[i])
@@ -359,8 +358,8 @@ func afmoeNativeMoETokens(t *testing.T, dev *cuda.Device, m *afmoeMoEKernels, ta
 	bias := afmoeNativeUpload(t, dev, biasValues)
 	x := afmoeNativeRandom(r, tokens*h, 1)
 	routes := tokens * topK
-	alloc := func(n int) cudamem.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
-	allocInt := func(n int) cudamem.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
+	alloc := func(n int) cuda.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
+	allocInt := func(n int) cuda.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
 	b := &afmoeMoETokenBuffers{
 		Input: afmoeNativeUpload(t, dev, x), Logits: alloc(tokens * experts), Weights: alloc(routes),
 		SharedAct: alloc(tokens * inter), SharedOut: alloc(tokens * h),
@@ -502,7 +501,7 @@ func TestAFMoENativePrefillMatchesForward(t *testing.T) {
 				t.Fatal(err)
 			}
 			kv := cfg.NumKeyValueHeads * cfg.HeadDim()
-			state := func(logits cudamem.Slice[float32]) (cache []float32, out []float32) {
+			state := func(logits cuda.Slice[float32]) (cache []float32, out []float32) {
 				for _, l := range d.layers {
 					cache = append(cache, afmoeNativeDownload(t, l.keys)[:promptLen*kv]...)
 					cache = append(cache, afmoeNativeDownload(t, l.values)[:promptLen*kv]...)
@@ -635,8 +634,8 @@ func TestAFMoENativeMoETokensMMAAB(t *testing.T) {
 			routes := tokens * topK
 
 			allocBufs := func() *afmoeMoETokenBuffers {
-				alloc := func(n int) cudamem.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
-				allocInt := func(n int) cudamem.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
+				alloc := func(n int) cuda.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
+				allocInt := func(n int) cuda.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
 				return &afmoeMoETokenBuffers{
 					Input: afmoeNativeUpload(t, dev, x), Logits: alloc(tokens * experts), Weights: alloc(routes),
 					SharedAct: alloc(tokens * inter), SharedOut: alloc(tokens * h),

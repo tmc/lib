@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestCUDAExpertSIMDMatchesScalar gates the Step 2 SIMD dequantization optimization.
@@ -60,11 +60,11 @@ func TestCUDAExpertSIMDMatchesScalar(t *testing.T) {
 			cols, rows, experts, ids := tc.cols, tc.rows, tc.experts, tc.ids
 			slots := len(ids)
 
-			dIDs, err := cudamem.Alloc[int32](r.device, len(ids))
+			dIDs, err := cuda.Alloc[int32](r.device, len(ids))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dIDs.Free()
+			defer dIDs.Close()
 			if err := dIDs.CopyFromHost(ids); err != nil {
 				t.Fatal(err)
 			}
@@ -81,28 +81,28 @@ func TestCUDAExpertSIMDMatchesScalar(t *testing.T) {
 					inFloats[i] = float32(math.Sin(float64(i)*0.41)) * 2.5
 				}
 				dInFloats := cudaSynthUpload(t, r, inFloats)
-				defer dInFloats.Free()
+				defer dInFloats.Close()
 
-				q81In, err := cudamem.Alloc[byte](r.device, cols/32*36)
+				q81In, err := cuda.Alloc[byte](r.device, cols/32*36)
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer q81In.Free()
+				defer q81In.Close()
 				if err := r.encodeQuantQ81(dInFloats, q81In, cols); err != nil {
 					t.Fatal(err)
 				}
 
 				runPair := func(scalar bool) ([]float32, []float32) {
-					gateOut, err := cudamem.Alloc[float32](r.device, slots*rows)
+					gateOut, err := cuda.Alloc[float32](r.device, slots*rows)
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer gateOut.Free()
-					upOut, err := cudamem.Alloc[float32](r.device, slots*rows)
+					defer gateOut.Close()
+					upOut, err := cuda.Alloc[float32](r.device, slots*rows)
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer upOut.Free()
+					defer upOut.Close()
 
 					poison := make([]float32, slots*rows)
 					for i := range poison {
@@ -173,13 +173,13 @@ func TestCUDAExpertSIMDMatchesScalar(t *testing.T) {
 					slotFloats[i] = float32(math.Cos(float64(i)*0.29)) * 1.8
 				}
 				dSlotFloats := cudaSynthUpload(t, r, slotFloats)
-				defer dSlotFloats.Free()
+				defer dSlotFloats.Close()
 
-				q81In, err := cudamem.Alloc[byte](r.device, cols/32*36*slots)
+				q81In, err := cuda.Alloc[byte](r.device, cols/32*36*slots)
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer q81In.Free()
+				defer q81In.Close()
 				for s := 0; s < slots; s++ {
 					inSlice := dSlotFloats.Slice(s*cols, (s+1)*cols)
 					outSlice := q81In.Slice(s*(cols/32*36), (s+1)*(cols/32*36))
@@ -189,11 +189,11 @@ func TestCUDAExpertSIMDMatchesScalar(t *testing.T) {
 				}
 
 				runDown := func(scalar bool) []float32 {
-					downOut, err := cudamem.Alloc[float32](r.device, slots*rows)
+					downOut, err := cuda.Alloc[float32](r.device, slots*rows)
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer downOut.Free()
+					defer downOut.Close()
 
 					poison := make([]float32, slots*rows)
 					for i := range poison {

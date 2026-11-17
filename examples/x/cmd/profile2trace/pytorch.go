@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // readPyTorch projects only the selected CPU annotation profile. The artifact
@@ -25,8 +25,8 @@ func readPyTorch(ctx context.Context, r io.Reader, version, digest string, max i
 	digest = hex.EncodeToString(hash)
 	// This is an artifact cohort required by the existing reader, not inferred
 	// application identity. The reader owns byte/event/string bounds and parsing.
-	source := nvtelemetry.WorkloadSource{Provider: "pytorch", Version: version, RunID: "artifact:" + digest}
-	export, annotations, err := nvtelemetry.ReadPyTorchAnnotations(pytorchContextReader{ctx, r}, source, nvtelemetry.WorkloadLimits{})
+	source := telemetry.WorkloadSource{Provider: "pytorch", Version: version, RunID: "artifact:" + digest}
+	export, annotations, err := telemetry.ReadPyTorchAnnotations(pytorchContextReader{ctx, r}, source, telemetry.WorkloadLimits{})
 	if err != nil {
 		return nil, fmt.Errorf("read PyTorch CPU input: %w", err)
 	}

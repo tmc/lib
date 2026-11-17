@@ -29,12 +29,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"io"
 	"log"
 	"os"
-
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 //go:embed forward.cu
@@ -59,9 +58,9 @@ func main() {
 }
 
 func run(ctx context.Context, arch, out string) error {
-	mod, err := nvrtcx.Compile(source+"\n"+bf16Source+"\n"+fusedDecodeSource,
-		nvrtcx.WithName("llama_forward.cu"),
-		nvrtcx.WithPhysicalArchTarget(arch),
+	mod, err := nvrtc.Compile(source+"\n"+bf16Source+"\n"+fusedDecodeSource,
+		nvrtc.WithName("llama_forward.cu"),
+		nvrtc.WithPhysicalArchTarget(arch),
 	)
 	if err != nil {
 		// When NVRTC cannot destroy the program, the error holds it and
@@ -75,7 +74,7 @@ func run(ctx context.Context, arch, out string) error {
 		}
 		return fmt.Errorf("compile for %s: %w", arch, err)
 	}
-	sass, err := cudasass.Disassembler{}.Disassemble(ctx, mod.CUBIN(), cudasass.Options{PrintCode: true})
+	sass, err := isasass.Disassembler{}.Disassemble(ctx, mod.CUBIN(), isasass.Options{PrintCode: true})
 	if err != nil {
 		return fmt.Errorf("disassemble: %w", err)
 	}

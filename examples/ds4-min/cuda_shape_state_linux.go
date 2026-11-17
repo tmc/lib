@@ -7,13 +7,13 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // newCUDAShapeState allocates one independent serial decode State. The caller
 // owns the uploaded immutable weights and foundation until cleanup completes.
 // This private constructor does not admit the family through public Supports.
-func newCUDAShapeState(r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, norms map[string]cudamem.Slice[float32], hcWeights map[string]shapeHCWeights, weights shapeDecodeWeights, context, reserve uint64) (*cudaShapeDecode, error) {
+func newCUDAShapeState(r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, norms map[string]cuda.Slice[float32], hcWeights map[string]shapeHCWeights, weights shapeDecodeWeights, context, reserve uint64) (*cudaShapeDecode, error) {
 	if err := r.checkOpen(); err != nil {
 		return nil, err
 	}

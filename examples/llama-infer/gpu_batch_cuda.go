@@ -9,9 +9,8 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
 // cudaBatchLaunches describes one physical packed decode submission.
@@ -25,13 +24,13 @@ type cudaBatchLaunches struct {
 
 // GPUBatchScratchpad owns fixed-capacity packed [B,D] activation storage.
 type GPUBatchScratchpad struct {
-	X, NormX, Q, K, V, AttnOut                   cudamem.Slice[float32]
-	Gate, Up, FFNAct, FFNOut                     cudamem.Slice[float32]
-	Logits                                       cudamem.Slice[float32]
-	TokenIn, TokenOut                            cudamem.Slice[int32]
+	X, NormX, Q, K, V, AttnOut                   cuda.Slice[float32]
+	Gate, Up, FFNAct, FFNOut                     cuda.Slice[float32]
+	Logits                                       cuda.Slice[float32]
+	TokenIn, TokenOut                            cuda.Slice[int32]
 	hostTokenIn, hostTokenOut                    []int32
 	capacity                                     int
-	arena                                        *cudamem.Arena
+	arena                                        *cuda.Arena
 	lmHead                                       *cudaMatrixProjection
 	gateUp                                       []cudaMatrixPlan
 	prefillQ, prefillKV, prefillOut, prefillDown []cudaMatrixPlan
@@ -58,7 +57,7 @@ type GPUBatchScratchpad struct {
 // of kvHeads*headDim. invFreq is GPUScratchpad.InvFreq, the table every
 // step rotates by.
 type kvStep interface {
-	attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32]) error
+	attend(stream *cuda.Stream, counter *cuda.Counter, layer int, q, k, v, out cuda.Slice[float32], rows int, invFreq cuda.Slice[float32]) error
 }
 
 // boundStep returns the step bound for the current batch, or nil for the
@@ -73,7 +72,7 @@ func (sp *GPUBatchScratchpad) boundStep() kvStep {
 	return sp.step
 }
 
-func newGPUBatchScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *ModelConfig, capacity int) (*GPUBatchScratchpad, error) {
+func newGPUBatchScratchpad(dev *cuda.Device, tracker *cuda.Tracker, cfg *ModelConfig, capacity int) (*GPUBatchScratchpad, error) {
 	if dev == nil || cfg == nil || capacity <= 0 {
 		return nil, errors.New("cuda batch scratchpad: invalid configuration")
 	}
@@ -105,43 +104,43 @@ func newGPUBatchScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *Mode
 	if err != nil {
 		return nil, err
 	}
-	a := cudamem.NewTrackedArena(dev, tracker)
+	a := cuda.NewTrackedArena(dev, tracker)
 	sp := &GPUBatchScratchpad{
-		X:           cudamem.AllocIn[float32](a, "batch-x", hiddenLen),
-		NormX:       cudamem.AllocIn[float32](a, "batch-norm-x", hiddenLen),
-		Q:           cudamem.AllocIn[float32](a, "batch-q", qLen),
-		K:           cudamem.AllocIn[float32](a, "batch-k", kvLen),
-		V:           cudamem.AllocIn[float32](a, "batch-v", kvLen),
-		AttnOut:     cudamem.AllocIn[float32](a, "batch-attention", qLen),
-		Gate:        cudamem.AllocIn[float32](a, "batch-gate", intermediateLen),
-		Up:          cudamem.AllocIn[float32](a, "batch-up", intermediateLen),
-		FFNAct:      cudamem.AllocIn[float32](a, "batch-ffn-act", intermediateLen),
-		FFNOut:      cudamem.AllocIn[float32](a, "batch-ffn-out", hiddenLen),
-		Logits:      cudamem.AllocIn[float32](a, "batch-logits", vocabLen),
-		TokenIn:     cudamem.AllocIn[int32](a, "batch-token-in", capacity),
-		TokenOut:    cudamem.AllocIn[int32](a, "batch-token-out", capacity),
+		X:           cuda.AllocIn[float32](a, "batch-x", hiddenLen),
+		NormX:       cuda.AllocIn[float32](a, "batch-norm-x", hiddenLen),
+		Q:           cuda.AllocIn[float32](a, "batch-q", qLen),
+		K:           cuda.AllocIn[float32](a, "batch-k", kvLen),
+		V:           cuda.AllocIn[float32](a, "batch-v", kvLen),
+		AttnOut:     cuda.AllocIn[float32](a, "batch-attention", qLen),
+		Gate:        cuda.AllocIn[float32](a, "batch-gate", intermediateLen),
+		Up:          cuda.AllocIn[float32](a, "batch-up", intermediateLen),
+		FFNAct:      cuda.AllocIn[float32](a, "batch-ffn-act", intermediateLen),
+		FFNOut:      cuda.AllocIn[float32](a, "batch-ffn-out", hiddenLen),
+		Logits:      cuda.AllocIn[float32](a, "batch-logits", vocabLen),
+		TokenIn:     cuda.AllocIn[int32](a, "batch-token-in", capacity),
+		TokenOut:    cuda.AllocIn[int32](a, "batch-token-out", capacity),
 		hostTokenIn: make([]int32, capacity), hostTokenOut: make([]int32, capacity),
 		capacity: capacity, arena: a,
 	}
 	if err := a.Err(); err != nil {
-		_ = a.Free()
+		_ = a.Close()
 		return nil, fmt.Errorf("cuda batch scratchpad: %w", err)
 	}
 	sp.lmHead, err = newCUDAMatrixProjection(dev, a, cfg.HiddenSize, cfg.VocabSize, capacity)
 	if err != nil {
-		_ = a.Free()
+		_ = a.Close()
 		return nil, err
 	}
 	sp.gateUp, err = sp.lmHead.addPlanSet(cfg.HiddenSize, cfg.IntermediateSize, capacity)
 	if err != nil {
 		_ = sp.lmHead.close()
-		_ = a.Free()
+		_ = a.Close()
 		return nil, fmt.Errorf("cuda batch scratchpad: gate/up matrix plans: %w", err)
 	}
 	if cudalayerEnabled() {
 		if sp.layer, err = newCudalayerRuntime(dev, tracker, capacity); err != nil {
 			_ = sp.lmHead.close()
-			_ = a.Free()
+			_ = a.Close()
 			return nil, fmt.Errorf("cuda batch scratchpad: %w", err)
 		}
 	}
@@ -167,7 +166,7 @@ func (sp *GPUBatchScratchpad) Free() {
 		sp.lmHead = nil
 		_ = sp.layer.close()
 		sp.layer = nil
-		_ = a.Free()
+		_ = a.Close()
 	}
 }
 
@@ -214,10 +213,10 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 	if err := sp.TokenIn.Slice(0, batch).CopyFromHostAsync(sp.hostTokenIn[:batch], eng.stream); err != nil {
 		return nil, stats, err
 	}
-	launcher := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(eng.stream) }
-	var launches cudalaunch.Counter
-	launcher = func(fn *cuda.Kernel) *cudalaunch.Launcher {
-		return cudalaunch.OwnedKernel(fn).On(eng.stream).Count(&launches)
+	launcher := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(eng.stream) }
+	var launches cuda.Counter
+	launcher = func(fn *cuda.Kernel) *cuda.Launcher {
+		return cuda.OwnedKernel(fn).On(eng.stream).Count(&launches)
 	}
 	hidden, inter := cfg.HiddenSize, cfg.IntermediateSize
 	qHeads, kvHeads, headDim := cfg.NumAttentionHeads, cfg.NumKeyValueHeads, cfg.HeadDim()
@@ -252,7 +251,7 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 			}
 			for _, projection := range []struct {
 				weight, bias WeightSlice
-				out          cudamem.Slice[float32]
+				out          cuda.Slice[float32]
 				dim          int
 				plans        []cudaMatrixPlan
 			}{

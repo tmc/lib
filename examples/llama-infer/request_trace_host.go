@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func (tr *requestTrace) selectStep(phase string) bool {
@@ -75,20 +75,20 @@ func (tr *requestTrace) token(id int32, now time.Time, stream bool) {
 	if stream {
 		name = "llama_infer.sse.token"
 	}
-	tr.tokenEvents = append(tr.tokenEvents, cudaotlp.Event{Time: uint64(now.UnixNano()), Name: name, Attrs: attrs})
+	tr.tokenEvents = append(tr.tokenEvents, cudaprof.Event{Time: uint64(now.UnixNano()), Name: name, Attrs: attrs})
 }
 
 // phaseSpans is called while tr.mu is held. These are measured host intervals;
 // they do not claim exclusive GPU work or subtract concurrent request time.
 // A phase whose two ends are known has a span even when it took no time, so
 // that a missing span means the phase was not observed, not that it was empty.
-func (tr *requestTrace) phaseSpans(end time.Time) []cudaotlp.Span {
-	var out []cudaotlp.Span
+func (tr *requestTrace) phaseSpans(end time.Time) []cudaprof.Span {
+	var out []cudaprof.Span
 	add := func(name string, a, b time.Time) {
 		if a.IsZero() || b.IsZero() || b.Before(a) {
 			return
 		}
-		out = append(out, cudaotlp.Span{TraceID: tr.TraceID, SpanID: cudaotlp.DeterministicSpanID(tr.TraceID, tr.SpanID, name), ParentID: tr.SpanID, Name: "llama_infer.request." + name, Start: uint64(a.UnixNano()), End: uint64(b.UnixNano()), Attrs: map[string]any{"span_kind": "host", "request.id": tr.RequestID, "clock.calibration": "host_wall", "host.duration_ns": b.Sub(a).Nanoseconds()}})
+		out = append(out, cudaprof.Span{TraceID: tr.TraceID, SpanID: cudaprof.DeterministicSpanID(tr.TraceID, tr.SpanID, name), ParentID: tr.SpanID, Name: "llama_infer.request." + name, Start: uint64(a.UnixNano()), End: uint64(b.UnixNano()), Attrs: map[string]any{"span_kind": "host", "request.id": tr.RequestID, "clock.calibration": "host_wall", "host.duration_ns": b.Sub(a).Nanoseconds()}})
 	}
 	add("tokenize", tr.tokenStart, tr.tokenEnd)
 	queueEnd := tr.admittedAt

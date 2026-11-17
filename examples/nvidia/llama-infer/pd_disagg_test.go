@@ -2,10 +2,9 @@ package main
 
 import (
 	"context"
+	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
 	"strings"
 	"testing"
-
-	"github.com/tmc/lib/nvidia/x/nvl72"
 )
 
 func makeLlamaTurnTokens(base int32, n int) []int32 {

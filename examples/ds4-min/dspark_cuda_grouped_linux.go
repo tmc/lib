@@ -5,7 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type cudaDSparkGroupedCapture struct {
@@ -64,7 +64,7 @@ func (f *cudaDSparkFeatures) captureGrouped(layer, position int, rows []*cudaTok
 		}
 		deviceSlot := slot*len(f.targets) + selected
 		if err := f.r.withContext(func() error {
-			return cudalaunch.Kernel(f.function).Grid(16, 1, 1).Block(256, 1, 1).On(f.r.stream()).Launch(values.hc[0], f.history.values, f.status, uint32(deviceSlot))
+			return cuda.RawKernel(f.function).Grid(16, 1, 1).Block(256, 1, 1).On(f.r.stream()).Launch(values.hc[0], f.history.values, f.status, uint32(deviceSlot))
 		}); err != nil {
 			return err
 		}

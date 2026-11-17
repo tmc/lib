@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 func TestParityResultAdd(t *testing.T) {

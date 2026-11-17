@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestRequestTraceRichnessAdmission(t *testing.T) {
@@ -76,7 +76,7 @@ func TestRequestTraceHostIntervalsAndTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestRequestTraceHostIntervalsAndTokens(t *testing.T) {
 			t.Fatalf("bad host interval %+v", s)
 		}
 	}
-	if _, err = cudaotlp.InspectExport(spans); err != nil {
+	if _, err = cudaprof.InspectExport(spans); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -101,12 +101,12 @@ func TestRequestTraceWholeRequestBudget(t *testing.T) {
 	tr, _ := tracer.admit(traceHeaders(traceHeader, "iket;max_spans=10;perfetto=0"), "req", true)
 	for step := 0; step < 2; step++ {
 		tr.joinStep(1)
-		spans := []cudaotlp.Span{{TraceID: tr.TraceID, SpanID: cudaotlp.DeterministicSpanID(fmt.Sprint(step)), ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2, Attrs: map[string]any{"span_kind": "step"}}}
+		spans := []cudaprof.Span{{TraceID: tr.TraceID, SpanID: cudaprof.DeterministicSpanID(fmt.Sprint(step)), ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2, Attrs: map[string]any{"span_kind": "step"}}}
 		tr.endStep(spans, nil)
 	}
 	// Reserve eight host/root spans, so these two one-span steps fit exactly.
 	tr.joinStep(1)
-	tr.endStep([]cudaotlp.Span{{Name: "llama_infer.step.decode"}}, nil)
+	tr.endStep([]cudaprof.Span{{Name: "llama_infer.step.decode"}}, nil)
 	if len(tr.spans) != 2 || tr.suppressed["span_budget"] != 1 {
 		t.Fatalf("budget lost: %d %v", len(tr.spans), tr.suppressed)
 	}
@@ -129,9 +129,9 @@ func TestRequestTraceStepOverBudgetRefusedWhole(t *testing.T) {
 	tr, _ := tracer.admit(traceHeaders(traceHeader, "iket;max_spans=12"), "req", true) // eight reserved, four for steps
 	for i, n := range []int{3, 3, 1} {
 		tr.joinStep(int64(i))
-		var spans []cudaotlp.Span
+		var spans []cudaprof.Span
 		for j := range n {
-			spans = append(spans, cudaotlp.Span{Name: fmt.Sprintf("step%d.%d", i, j)})
+			spans = append(spans, cudaprof.Span{Name: fmt.Sprintf("step%d.%d", i, j)})
 		}
 		tr.endStep(spans, nil)
 	}
@@ -147,25 +147,25 @@ func TestRequestTraceStepOverBudgetRefusedWhole(t *testing.T) {
 	}
 }
 
-func requestProfileFixture() []cudaotlp.Span {
-	tid := cudaotlp.DeterministicTraceID("batch")
-	span := func(id, parent, kind string, start, end uint64, attrs map[string]any) cudaotlp.Span {
+func requestProfileFixture() []cudaprof.Span {
+	tid := cudaprof.DeterministicTraceID("batch")
+	span := func(id, parent, kind string, start, end uint64, attrs map[string]any) cudaprof.Span {
 		if attrs == nil {
 			attrs = map[string]any{}
 		}
 		attrs["span_kind"] = kind
-		return cudaotlp.Span{TraceID: tid, SpanID: cudaotlp.DeterministicSpanID(id), ParentID: parent, Name: id, Start: start, End: end, Attrs: attrs}
+		return cudaprof.Span{TraceID: tid, SpanID: cudaprof.DeterministicSpanID(id), ParentID: parent, Name: id, Start: start, End: end, Attrs: attrs}
 	}
 	step := span("step", "", "step", 100, 1000, nil)
 	layer := span("layer", step.SpanID, "layer", 100, 1000, map[string]any{"layer.index": 0})
 	kernel := span("kernel", layer.SpanID, "kernel", 100, 1000, map[string]any{"kernel.name": "ServeRMSNorm", "iket.rmsnorm.block_reduce.payload_p50": 0.5})
-	warp := func(id string, index int, end uint64) cudaotlp.Span {
+	warp := func(id string, index int, end uint64) cudaprof.Span {
 		return span(id, kernel.SpanID, "iket_stage", 100, end, map[string]any{"stage_name": "rmsnorm", "warp_id": index, "block_id": 0, "cta_x": 0, "cta_y": 0, "cta_z": 0, "duration_ns": end - 100, "iket_depth": 0})
 	}
 	a, b := warp("fast", 0, 200), warp("slow", 1, 400)
 	sub := span("sub", b.SpanID, "iket_stage", 150, 250, map[string]any{"stage_name": "rmsnorm.load_sum_sq", "warp_id": 1, "block_id": 0, "cta_x": 0, "cta_y": 0, "cta_z": 0, "duration_ns": 100, "iket_depth": 1})
-	sub.Events = []cudaotlp.Event{{Name: "payload", Time: 200, Attrs: map[string]any{"payload_type": 1, "payload_val": "42", "payload_value": 42.0}}}
-	return []cudaotlp.Span{step, layer, kernel, a, b, sub}
+	sub.Events = []cudaprof.Event{{Name: "payload", Time: 200, Attrs: map[string]any{"payload_type": 1, "payload_val": "42", "payload_value": 42.0}}}
+	return []cudaprof.Span{step, layer, kernel, a, b, sub}
 }
 func TestRequestTraceGranularity(t *testing.T) {
 	for _, tc := range []struct {
@@ -187,7 +187,7 @@ func TestRequestTraceGranularity(t *testing.T) {
 				t.Fatalf("got %d spans want %d", len(out), tc.count)
 			}
 			if tc.level == "exemplar" {
-				var kernel *cudaotlp.Span
+				var kernel *cudaprof.Span
 				stages := 0
 				for i := range out {
 					s := &out[i]
@@ -229,7 +229,7 @@ func TestRequestTraceGranularity(t *testing.T) {
 			if !bytes.Equal(before, after) {
 				t.Fatal("profile filter changed raw Perfetto input")
 			}
-			if _, err = cudaotlp.InspectExport(out); err != nil {
+			if _, err = cudaprof.InspectExport(out); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -263,7 +263,7 @@ func TestRequestTraceSharedFileBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}

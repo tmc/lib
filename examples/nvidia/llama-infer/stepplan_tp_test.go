@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
-	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	tensorparallel "github.com/tmc/lib/nvidia/x/ir/lower"
+	stepplan "github.com/tmc/lib/nvidia/x/ir/plan"
 )
 
 func TestStepPlanTPDecoderParity(t *testing.T) {

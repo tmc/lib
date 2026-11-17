@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // egraphIKETMinCoverage is the share of a session span its child spans
@@ -67,7 +67,7 @@ func (ik *egraphIKET) readStamps(t *egraphStepTimes) error {
 // kernel.timing_source globaltimer_bracket says. It is strict: a stamp
 // that did not run, or a bracket out of order with the step's IKET
 // launches, is an error.
-func (ik *egraphIKET) glueSpans(step int, s *cudaotlp.Span, ts []egraphTiming, stamps [egraphIKETStamps]uint64) ([]cudaotlp.Span, error) {
+func (ik *egraphIKET) glueSpans(step int, s *cudaprof.Span, ts []egraphTiming, stamps [egraphIKETStamps]uint64) ([]cudaprof.Span, error) {
 	for i, v := range stamps {
 		if v == 0 {
 			return nil, fmt.Errorf("e-graph iket: timestamp %d not written", i)
@@ -80,7 +80,7 @@ func (ik *egraphIKET) glueSpans(step int, s *cudaotlp.Span, ts []egraphTiming, s
 		stamps[stampArgmaxStart] <= stamps[stampArgmaxEnd]) {
 		return nil, fmt.Errorf("e-graph iket: glue timestamps %v out of order with launches [%d, %d]", stamps, first, last)
 	}
-	var out []cudaotlp.Span
+	var out []cudaprof.Span
 	for _, g := range []struct {
 		role, kernel string
 		start, end   uint64
@@ -90,7 +90,7 @@ func (ik *egraphIKET) glueSpans(step int, s *cudaotlp.Span, ts []egraphTiming, s
 		{"argmax", "ArgmaxLogits", stamps[stampArgmaxStart], stamps[stampArgmaxEnd], -1},
 	} {
 		attrs := map[string]any{
-			"span_kind":            cudaotlp.SpanKindKernel,
+			"span_kind":            cudaprof.SpanKindKernel,
 			"engine":               "llama-infer",
 			"engine.path":          "egraph",
 			"phase":                "decode",
@@ -106,7 +106,7 @@ func (ik *egraphIKET) glueSpans(step int, s *cudaotlp.Span, ts []egraphTiming, s
 			"block_dim_x":          256,
 		}
 		ik.tickAttrs(attrs, g.end-g.start)
-		out = append(out, cudaotlp.Span{
+		out = append(out, cudaprof.Span{
 			TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, fmt.Sprintf("glue.%d.%s", step, g.role), step), ParentID: s.SpanID,
 			Name: "cuda.kernel." + g.kernel, Start: g.start, End: max(g.end, g.start+1), Attrs: attrs,
 		})
@@ -121,10 +121,10 @@ func (ik *egraphIKET) glueSpans(step int, s *cudaotlp.Span, ts []egraphTiming, s
 // of the session span session, which come before traced step before, or
 // after the last traced step if before is -1. Its SampleRate is 1: it
 // measures every untraced step, not a sample of them.
-func (ik *egraphIKET) gapSpan(g egraphIKETGap, before int, session string) cudaotlp.Span {
+func (ik *egraphIKET) gapSpan(g egraphIKETGap, before int, session string) cudaprof.Span {
 	ns := max(int64(g.end)-int64(g.begin), 1)
 	start := ik.clock.host(g.begin)
-	return cudaotlp.Span{
+	return cudaprof.Span{
 		TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, "host.untraced", before), ParentID: session,
 		Name: "llama_infer.host.untraced_steps", Start: start, End: start + uint64(ns),
 		Attrs: map[string]any{
@@ -162,8 +162,8 @@ func (ik *egraphIKET) gapSpan(g egraphIKETGap, before int, session string) cudao
 // the calibration puts below zero has no span. What the host does between
 // one step's span_build and the next step's iket_reset, the decode loop's
 // own work, has no span, so a stall there lowers the session's coverage.
-func (ik *egraphIKET) hostSpans(st egraphIKETStep, session string) []cudaotlp.Span {
-	var out []cudaotlp.Span
+func (ik *egraphIKET) hostSpans(st egraphIKETStep, session string) []cudaprof.Span {
+	var out []cudaprof.Span
 	if st.gap.steps > 0 {
 		out = append(out, ik.gapSpan(st.gap, st.index, session))
 	}
@@ -189,7 +189,7 @@ func (ik *egraphIKET) hostSpans(st egraphIKETStep, session string) []cudaotlp.Sp
 		}
 		ns := h.end - h.start
 		name := "llama_infer.host." + h.name
-		out = append(out, cudaotlp.Span{
+		out = append(out, cudaprof.Span{
 			TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, fmt.Sprintf("host.%d.%s", st.index, h.name), st.index), ParentID: session,
 			Name: name, Start: ik.clock.host(h.start), End: ik.clock.host(h.end),
 			Attrs: map[string]any{
@@ -215,17 +215,17 @@ func (ik *egraphIKET) hostSpans(st egraphIKETStep, session string) []cudaotlp.Sp
 // prefillSpan returns the span of the prompt's prefill, a child of the
 // session span session, timed by the host's bracket, or false if there was
 // none.
-func (ik *egraphIKET) prefillSpan(session string) (cudaotlp.Span, bool) {
+func (ik *egraphIKET) prefillSpan(session string) (cudaprof.Span, bool) {
 	p := ik.prefill
 	if p.end <= p.begin {
-		return cudaotlp.Span{}, false
+		return cudaprof.Span{}, false
 	}
 	ns := int64(p.end - p.begin)
-	return cudaotlp.Span{
+	return cudaprof.Span{
 		TraceID: ik.traceID, SpanID: egraphSpanID(ik.traceID, "prefill", 0), ParentID: session,
 		Name: "llama_infer.step.prefill", Start: ik.clock.host(p.begin), End: ik.clock.host(p.end),
 		Attrs: map[string]any{
-			"span_kind":             cudaotlp.SpanKindPrefill,
+			"span_kind":             cudaprof.SpanKindPrefill,
 			"cuda.hierarchy_level":  "step",
 			"engine":                "llama-infer",
 			"engine.path":           "egraph",

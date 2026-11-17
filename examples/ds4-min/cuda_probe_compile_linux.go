@@ -4,30 +4,30 @@ package main
 
 import (
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 type cudaProbeCompileOperations struct {
-	physical func(*cuda.Device) nvrtcx.Option
-	output   func(nvrtcx.OutputKind) nvrtcx.Option
-	compile  func(string, ...nvrtcx.Option) (*nvrtcx.CompiledModule, error)
-	load     func(*nvrtcx.CompiledModule, *cuda.Device, nvrtcx.OutputKind) (driver.Module, error)
+	physical func(*cuda.Device) nvrtc.Option
+	output   func(nvrtc.OutputKind) nvrtc.Option
+	compile  func(string, ...nvrtc.Option) (*nvrtc.CompiledModule, error)
+	load     func(*nvrtc.CompiledModule, *cuda.Device, nvrtc.OutputKind) (driver.Module, error)
 }
 
 func cudaProbeCompiler() cudaProbeCompileOperations {
 	return cudaProbeCompileOperations{
-		physical: nvrtcx.WithDeviceArch,
-		output:   nvrtcx.WithOutput,
-		compile:  nvrtcx.Compile,
-		load:     (*nvrtcx.CompiledModule).LoadOutput,
+		physical: nvrtc.WithDeviceArch,
+		output:   nvrtc.WithOutput,
+		compile:  nvrtc.Compile,
+		load:     (*nvrtc.CompiledModule).LoadOutput,
 	}
 }
 
-func compileCUDAProbe(device *cuda.Device, name string, ops cudaProbeCompileOperations) (*nvrtcx.CompiledModule, error) {
-	return ops.compile(cudaProbeSource, nvrtcx.WithName(name), ops.physical(device), ops.output(nvrtcx.OutputCUBIN))
+func compileCUDAProbe(device *cuda.Device, name string, ops cudaProbeCompileOperations) (*nvrtc.CompiledModule, error) {
+	return ops.compile(cudaProbeSource, nvrtc.WithName(name), ops.physical(device), ops.output(nvrtc.OutputCUBIN))
 }
 
-func loadCUDAProbe(compiled *nvrtcx.CompiledModule, device *cuda.Device, ops cudaProbeCompileOperations) (driver.Module, error) {
-	return ops.load(compiled, device, nvrtcx.OutputCUBIN)
+func loadCUDAProbe(compiled *nvrtc.CompiledModule, device *cuda.Device, ops cudaProbeCompileOperations) (driver.Module, error) {
+	return ops.load(compiled, device, nvrtc.OutputCUBIN)
 }

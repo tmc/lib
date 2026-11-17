@@ -5,18 +5,18 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/examples/internal/pdsim"
-	"github.com/tmc/lib/nvidia/x/goodput"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 // PoissonGoodput runs ladder l for c with l.Requests Poisson-arrival
 // requests of the given lengths per run and at most limit in flight (0 for
 // no cap). Run k at each rate draws its arrivals with seed k+1. The
 // ladder's SLO must be the simulator's.
-func (s *Simulator) PoissonGoodput(c Candidate, l goodput.Ladder, limit int, prompt, output pdsim.LengthDist) (goodput.Result, error) {
+func (s *Simulator) PoissonGoodput(c Candidate, l timing.Ladder, limit int, prompt, output pdsim.LengthDist) (timing.GoodputResult, error) {
 	if l.SLO != s.SLO {
-		return goodput.Result{}, fmt.Errorf("poisson goodput: ladder slo %v differs from simulator slo %v", l.SLO, s.SLO)
+		return timing.GoodputResult{}, fmt.Errorf("poisson goodput: ladder slo %v differs from simulator slo %v", l.SLO, s.SLO)
 	}
-	return l.Search(func(rate float64, run int) (goodput.Outcome, error) {
+	return l.Search(func(rate float64, run int) (timing.GoodputOutcome, error) {
 		sc, err := s.Evaluate(c, poissonCell(rate, run, l.Requests, limit, prompt, output))
 		return outcome(sc.Metrics), err
 	})
@@ -48,7 +48,7 @@ type Load struct {
 // miss, and Score.ExtrapolatedRuns counts it. A ladder that passes above a failure scores its lower bound.
 type RateEvaluator struct {
 	Sim    *Simulator
-	Ladder goodput.Ladder
+	Ladder timing.Ladder
 	Seed   uint64
 }
 
@@ -61,11 +61,11 @@ func (e *RateEvaluator) Evaluate(c Candidate, cell Cell) (Score, error) {
 		return Score{}, fmt.Errorf("rate cell %q: ladder slo %v differs from simulator slo %v", cell.Name, e.Ladder.SLO, e.Sim.SLO)
 	}
 	var sc Score
-	res, err := e.Ladder.Search(func(rate float64, run int) (goodput.Outcome, error) {
+	res, err := e.Ladder.Search(func(rate float64, run int) (timing.GoodputOutcome, error) {
 		reqs := pdsim.GeneratePoisson(e.Seed+uint64(run)+1, rate, e.Ladder.Requests, cell.Load.Prompt, cell.Load.Output)
 		s, err := e.Sim.Evaluate(c, Cell{Name: cell.Name, Requests: reqs, Cap: cell.Cap})
 		if err != nil {
-			return goodput.Outcome{}, err
+			return timing.GoodputOutcome{}, err
 		}
 		o := outcome(s.Metrics)
 		if s.Extrapolated {
@@ -74,7 +74,7 @@ func (e *RateEvaluator) Evaluate(c Candidate, cell Cell) (Score, error) {
 		}
 		return o, nil
 	})
-	if err != nil && !errors.Is(err, goodput.ErrNonMonotone) {
+	if err != nil && !errors.Is(err, timing.ErrNonMonotone) {
 		return Score{}, fmt.Errorf("candidate %q in %q: %w", c.Name, cell.Name, err)
 	}
 	sc.Goodput = res.Goodput

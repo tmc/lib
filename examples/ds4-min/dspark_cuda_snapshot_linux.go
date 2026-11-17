@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Target snapshots retain the derived selected-layer features, not the
 // drafter's future/private KV. The drafter lifecycle owns that separate cache.
 type cudaDSparkFeatureSnapshot struct {
 	owner      *cudaDSparkFeatures
-	features   cudamem.Slice[float32]
-	status     cudamem.Slice[uint32]
+	features   cuda.Slice[float32]
+	status     cuda.Slice[uint32]
 	captured   []bool
 	position   int
 	token      int
@@ -24,11 +24,11 @@ type cudaDSparkFeatureSnapshot struct {
 	context    int
 	block      int
 	targets    []int
-	history    cudamem.Slice[float32]
+	history    cuda.Slice[float32]
 	journal    *dsparkFeatureJournal
 }
 
-func (f *cudaDSparkFeatures) snapshot(a *cudamem.Arena) (*cudaDSparkFeatureSnapshot, error) {
+func (f *cudaDSparkFeatures) snapshot(a *cuda.Arena) (*cudaDSparkFeatureSnapshot, error) {
 	if f == nil {
 		return nil, nil
 	}

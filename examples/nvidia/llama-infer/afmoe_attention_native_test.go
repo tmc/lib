@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // These are prospective eager-BF16 component gates, not SDPA equivalence tests.

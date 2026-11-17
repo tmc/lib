@@ -14,10 +14,9 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
-func cacheTestSlice(t *testing.T, n, identity int) cudamem.Slice[float32] {
+func cacheTestSlice(t *testing.T, n, identity int) cuda.Slice[float32] {
 	t.Helper()
 	type header struct {
 		ptr      driver.DevicePtr
@@ -25,7 +24,7 @@ func cacheTestSlice(t *testing.T, n, identity int) cudamem.Slice[float32] {
 		elemSize uintptr
 		alloc    unsafe.Pointer
 	}
-	var v cudamem.Slice[float32]
+	var v cuda.Slice[float32]
 	typ := reflect.TypeOf(v)
 	if typ.NumField() != 5 || unsafe.Sizeof(v) != unsafe.Sizeof(header{}) {
 		t.Fatal("float slice test layout changed")
@@ -43,9 +42,9 @@ func cacheTestSlice(t *testing.T, n, identity int) cudamem.Slice[float32] {
 }
 
 func TestShapeCacheReleasedClose(t *testing.T) {
-	s := &cudaShapeCache{buffers: []cudamem.Slice[float32]{cacheTestSlice(t, 1, 1)}, ops: shapeCacheOperations{
+	s := &cudaShapeCache{buffers: []cuda.Slice[float32]{cacheTestSlice(t, 1, 1)}, ops: shapeCacheOperations{
 		drain: func() error { return nil },
-		free:  func(v *cudamem.Slice[float32]) error { *v = cudamem.Slice[float32]{}; return nil },
+		free:  func(v *cuda.Slice[float32]) error { *v = cuda.Slice[float32]{}; return nil },
 	}}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -70,7 +69,7 @@ func TestShapeCacheOwnership(t *testing.T) {
 			allocs, inits, frees := 0, 0, 0
 			ops := shapeCacheOperations{
 				available: func() (uint64, error) { return math.MaxUint64, nil },
-				alloc: func(n int) (cudamem.Slice[float32], error) {
+				alloc: func(n int) (cuda.Slice[float32], error) {
 					allocs++
 					v := cacheTestSlice(t, n, allocs)
 					if failed && fault == "allocation" {
@@ -78,7 +77,7 @@ func TestShapeCacheOwnership(t *testing.T) {
 					}
 					return v, nil
 				},
-				initialize: func(v cudamem.Slice[float32], bits uint32) error {
+				initialize: func(v cuda.Slice[float32], bits uint32) error {
 					if bits != plan.buffers[inits].initial || v.Len() != plan.buffers[inits].elements {
 						t.Fatal("incorrect initialization")
 					}
@@ -94,11 +93,11 @@ func TestShapeCacheOwnership(t *testing.T) {
 					}
 					return nil
 				},
-				free: func(v *cudamem.Slice[float32]) error {
+				free: func(v *cuda.Slice[float32]) error {
 					frees++
 					if failed {
 						if fault == "restore" {
-							*v = cudamem.Slice[float32]{}
+							*v = cuda.Slice[float32]{}
 						}
 						return cause
 					}
@@ -145,9 +144,9 @@ func TestShapeCacheOwnership(t *testing.T) {
 func TestShapeCacheRejectsBeforeAllocation(t *testing.T) {
 	c, _ := dsv4shape.For(dsv4shape.Pro)
 	r := &cudaFoundation{device: new(cuda.Device)}
-	ops := shapeCacheOperations{available: func() (uint64, error) { return 1, nil }, alloc: func(int) (cudamem.Slice[float32], error) {
+	ops := shapeCacheOperations{available: func() (uint64, error) { return 1, nil }, alloc: func(int) (cuda.Slice[float32], error) {
 		t.Fatal("allocation before capacity gate")
-		return cudamem.Slice[float32]{}, nil
+		return cuda.Slice[float32]{}, nil
 	}}
 	if _, err := newCUDAShapeCacheWithOperations(r, c, 4096, 0, ops); err == nil {
 		t.Fatal("insufficient capacity admitted")

@@ -8,7 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 //go:embed moe_ops.cu

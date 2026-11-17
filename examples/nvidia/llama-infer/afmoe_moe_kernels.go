@@ -6,8 +6,8 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 //go:embed afmoe_moe.cu
@@ -54,8 +54,8 @@ type afmoeMoEKernels struct {
 }
 
 func compileAFMoEMoEKernels(dev *cuda.Device) (*afmoeMoEKernels, error) {
-	compiled, err := nvrtcx.Compile(afmoeMoECUDA,
-		nvrtcx.WithName("afmoe_moe.cu"), nvrtcx.WithDeviceArch(dev), afmoeTileHeader())
+	compiled, err := nvrtc.Compile(afmoeMoECUDA,
+		nvrtc.WithName("afmoe_moe.cu"), nvrtc.WithDeviceArch(dev), afmoeTileHeader())
 	if err != nil {
 		return nil, fmt.Errorf("compile afmoe moe: %w", releaseErrorOwner(err))
 	}

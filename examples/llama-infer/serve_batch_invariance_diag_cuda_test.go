@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cublasltx"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cublaslt"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // rowsData holds rows of one step buffer: f32 for float32 buffers, h for
@@ -48,8 +48,8 @@ func (d rowsData) maxDiff(e rowsData) float32 {
 }
 
 type devRows struct {
-	f32    cudamem.Slice[float32]
-	u16    cudamem.Slice[uint16]
+	f32    cuda.Slice[float32]
+	u16    cuda.Slice[uint16]
 	isF32  bool
 	stride int
 }
@@ -374,7 +374,7 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 			if p == nil {
 				continue
 			}
-			c, err := cublasltx.AlgoConfigOf(&p.algo)
+			c, err := cublaslt.AlgoConfigOf(&p.algo)
 			t.Logf("PLAN %s m=%d n=%d k=%d ws=%d candidates=%d config=%+v err=%v", pl.name, m, p.n, p.k, p.workspace, len(p.candidates), c, err)
 		}
 	}
@@ -444,7 +444,7 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 			for _, nm := range names {
 				fmt.Fprintf(&sb, " %s=%g(%d)", nm, byName[nm], nonzero[nm])
 			}
-			t.Logf("ARM %s n=%d M=%d %s first=[%s] max(nonzero ops):%s", a.name, len(a.rows), stepdesc.PadRows(len(a.rows)), mode, first, sb.String())
+			t.Logf("ARM %s n=%d M=%d %s first=[%s] max(nonzero ops):%s", a.name, len(a.rows), mega.PadRows(len(a.rows)), mode, first, sb.String())
 			if os.Getenv("LLAMA_BATCH_DIAG_ALL") == "1" {
 				for _, line := range rep {
 					t.Logf("OP %s %s %s", a.name, mode, line)

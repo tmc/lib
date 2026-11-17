@@ -2,7 +2,7 @@
 
 package main
 
-import "github.com/tmc/lib/nvidia/x/nvrtcx"
+import "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 
 // These are CUDA device integer widths, not host libc typedefs. This follows
 // compileFlashVisionCUDA's owned NVRTC header pattern; int64_t is needed by
@@ -25,7 +25,7 @@ static_assert(int64_t(-1)<0, "int64 signed");
 static_assert(sizeof(float)==4, "float width");
 `
 
-func compileCUDAV41Device(source string, options ...nvrtcx.Option) (*nvrtcx.CompiledModule, error) {
-	options = append(options, nvrtcx.WithHeader("stdint.h", cudaV41DeviceStdint))
-	return nvrtcx.Compile(cudaV41CompilePrefix+source, options...)
+func compileCUDAV41Device(source string, options ...nvrtc.Option) (*nvrtc.CompiledModule, error) {
+	options = append(options, nvrtc.WithHeader("stdint.h", cudaV41DeviceStdint))
+	return nvrtc.Compile(cudaV41CompilePrefix+source, options...)
 }

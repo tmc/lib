@@ -4,15 +4,14 @@ package nvjitlink_test
 
 import (
 	"bytes"
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/nvjitlink"
+	cudaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
 	"math"
 	"os"
 	"runtime"
 	"testing"
 	"unsafe"
-
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvjitlink"
-	"github.com/tmc/lib/nvidia/x/cudaptx"
 )
 
 // TestCompilePTX95AndRun is the explicit sm_121a qualification gate. Unlike

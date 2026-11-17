@@ -4,7 +4,7 @@ package main
 
 import (
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+
 	"os"
 	"testing"
 )
@@ -33,8 +33,8 @@ func TestCUDAForwardModuleLifetime(t *testing.T) {
 	if err := modules.Close(); err != nil {
 		t.Fatal(err)
 	}
-	var count cudalaunch.Counter
-	if err := cudalaunch.OwnedKernel(kernel).Count(&count).Launch(); err == nil {
+	var count cuda.Counter
+	if err := cuda.OwnedKernel(kernel).Count(&count).Launch(); err == nil {
 		t.Fatal("stale forward kernel launched")
 	}
 	if count.Value() != 0 {

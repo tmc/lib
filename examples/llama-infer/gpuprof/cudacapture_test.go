@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // cudaprofProfile builds a profile shaped like the one cudaprof writes: four
@@ -54,8 +54,8 @@ func unavailableCode() map[string]string {
 	}
 }
 
-func testCapture(p *profile.Profile) *cudacapture.Capture {
-	return &cudacapture.Capture{
+func testCapture(p *profile.Profile) *cudaprof.Capture {
+	return &cudaprof.Capture{
 		Profile:         p,
 		Files:           map[string][]byte{"run.json": []byte(`{"ok":true}`)},
 		CodeUnavailable: unavailableCode(),
@@ -65,7 +65,7 @@ func testCapture(p *profile.Profile) *cudacapture.Capture {
 func writeTestCapture(t *testing.T, p *profile.Profile) string {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := cudacapture.Write(&buf, testCapture(p)); err != nil {
+	if err := cudaprof.Write(&buf, testCapture(p)); err != nil {
 		t.Fatalf("write capture: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "capture.pprof")
@@ -107,7 +107,7 @@ func TestReadCaptureSummary(t *testing.T) {
 // extracted capture looks like on disk.
 func TestReadCaptureSummaryDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "extract")
-	if err := cudacapture.WriteDir(dir, testCapture(cudaprofProfile())); err != nil {
+	if err := cudaprof.WriteDir(dir, testCapture(cudaprofProfile())); err != nil {
 		t.Fatalf("WriteDir: %v", err)
 	}
 	got, err := ReadCaptureSummary(dir)
@@ -140,7 +140,7 @@ func TestSummarizeCaptureRejectsMissingProfile(t *testing.T) {
 	if _, err := summarizeCapture(nil); err == nil {
 		t.Error("summarizeCapture(nil) succeeded, want error")
 	}
-	if _, err := summarizeCapture(&cudacapture.Capture{}); err == nil {
+	if _, err := summarizeCapture(&cudaprof.Capture{}); err == nil {
 		t.Error("summarizeCapture with no profile succeeded, want error")
 	}
 }
@@ -419,7 +419,7 @@ func TestSummaryCarriesQualification(t *testing.T) {
 		"worker_generations": [{"disposition": "finalized"}]}`)
 
 	var buf bytes.Buffer
-	if err := cudacapture.Write(&buf, c); err != nil {
+	if err := cudaprof.Write(&buf, c); err != nil {
 		t.Fatalf("write capture: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "capture.pprof")

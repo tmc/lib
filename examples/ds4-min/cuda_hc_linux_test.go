@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/lm/quant"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // This is the default CUDA oracle-equivalence contract, separately registered
@@ -91,7 +91,7 @@ func TestCUDAHCOracleEquivalence(t *testing.T) {
 					bt := cudaCompressedTensor(t, r, "base", base[:rows])
 					nt := cudaCompressedTensor(t, r, "norm", norm)
 					out, post := cudaTestAlloc(t, r, 8192), cudaTestAlloc(t, r, 16384)
-					for _, v := range []cudamem.Slice[float32]{h.normalized, h.mix, h.split, out, post} {
+					for _, v := range []cuda.Slice[float32]{h.normalized, h.mix, h.split, out, post} {
 						cudaHCDensePoison(t, v)
 					}
 					halfPoison := make([]uint16, 16384)

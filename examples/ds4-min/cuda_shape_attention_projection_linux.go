@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type shapeAttentionWeights struct {
@@ -17,7 +17,7 @@ type shapeAttentionWeights struct {
 }
 
 type shapeAttentionQuantBuffers struct {
-	input, qr, heads, low cudamem.Slice[byte]
+	input, qr, heads, low cuda.Slice[byte]
 }
 
 // This route admits raw Q8_0 projections and F32 norms only. Wider GGUF type
@@ -68,7 +68,7 @@ func checkShapeAttentionQuantExtents(c dsv4shape.Config, q shapeAttentionQuantBu
 		return errors.New("cuda shape attention: invalid quantized scratch extents")
 	}
 	var ranges []mxfp4DeviceRange
-	for _, v := range []cudamem.Slice[byte]{q.input, q.qr, q.heads, q.low} {
+	for _, v := range []cuda.Slice[byte]{q.input, q.qr, q.heads, q.low} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len())})
 	}
 	return checkMXFP4DeviceRanges(ranges...)

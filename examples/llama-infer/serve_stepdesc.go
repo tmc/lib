@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // Flags of the descriptor-driven serving step. With none set, serving runs
@@ -71,9 +71,9 @@ func serveCorrelateOn() bool  { return true }
 func serveCorrelateOff() bool { return false }
 
 // serveStepControlOf returns the settings d states for its step.
-func serveStepControlOf(d *stepdesc.Descriptor) *serveStepControl {
-	c := &serveStepControl{eager: d.Flags&stepdesc.Eager != 0, correlating: serveCorrelateOff, graphKey: d.GraphKey}
-	if d.Flags&stepdesc.Correlate != 0 {
+func serveStepControlOf(d *mega.Descriptor) *serveStepControl {
+	c := &serveStepControl{eager: d.Flags&mega.Eager != 0, correlating: serveCorrelateOff, graphKey: d.GraphKey}
+	if d.Flags&mega.Correlate != 0 {
 		c.correlating = serveCorrelateOn
 	}
 	return c
@@ -83,7 +83,7 @@ func serveStepControlOf(d *stepdesc.Descriptor) *serveStepControl {
 // outputs output rows, singles rows attended one at a time, and attention
 // tiles if tiles is set: the key of the step's captured graph.
 func serveGraphKey(rows, outputs, singles int, tiles bool) uint64 {
-	return stepdesc.Geometry{Rows: rows, Outputs: outputs, Singles: singles, Tiles: tiles}.Key()
+	return mega.Geometry{Rows: rows, Outputs: outputs, Singles: singles, Tiles: tiles}.Key()
 }
 
 // checkGraphKey reports whether key, a descriptor's graph key, names sh,
@@ -98,11 +98,11 @@ func checkGraphKey(key uint64, sh serveShape) error {
 // servePlanGraphKey returns the graph key of a step of rows with outputs
 // output rows, grouping rows into attention tiles of up to tile rows as
 // the executor's layout does when tiled is set.
-func servePlanGraphKey(rows []stepdesc.Row, outputs int, tiled bool, tile int) uint64 {
+func servePlanGraphKey(rows []mega.Row, outputs int, tiled bool, tile int) uint64 {
 	if !tiled {
 		tile = 0
 	}
-	return stepdesc.Layout(rows, outputs, tile).Key()
+	return mega.Layout(rows, outputs, tile).Key()
 }
 
 // A serveDescPlanner writes the descriptor of each serving step. It holds
@@ -118,31 +118,31 @@ type serveDescPlanner struct {
 
 	epoch uint64
 	step  uint64
-	desc  stepdesc.Descriptor
-	log   *stepdesc.Log
+	desc  mega.Descriptor
+	log   *mega.Log
 }
 
 // flags returns the settings of the next step.
-func (p *serveDescPlanner) flags() stepdesc.Flags {
-	var f stepdesc.Flags
+func (p *serveDescPlanner) flags() mega.Flags {
+	var f mega.Flags
 	if p.eager {
-		f |= stepdesc.Eager
+		f |= mega.Eager
 	}
 	if p.trace {
-		f |= stepdesc.Trace
+		f |= mega.Trace
 	}
 	if p.correlating != nil && p.correlating() {
-		f |= stepdesc.Correlate
+		f |= mega.Correlate
 	}
 	return f
 }
 
 // plan returns the descriptor of a step over rows producing the next token
 // of the rows listed in outputs. The descriptor is reused by the next call.
-func (p *serveDescPlanner) plan(rows []stepdesc.Row, outputs []int) (*stepdesc.Descriptor, error) {
+func (p *serveDescPlanner) plan(rows []mega.Row, outputs []int) (*mega.Descriptor, error) {
 	p.step++
 	d := &p.desc
-	d.Header = stepdesc.Header{Epoch: p.epoch, StepID: p.step, Flags: p.flags()}
+	d.Header = mega.Header{Epoch: p.epoch, StepID: p.step, Flags: p.flags()}
 	d.SetActive(0, uint32(len(rows)))
 	d.Rows = append(d.Rows[:0], rows...)
 	d.Outputs = d.Outputs[:0]
@@ -160,11 +160,11 @@ func (p *serveDescPlanner) plan(rows []stepdesc.Row, outputs []int) (*stepdesc.D
 }
 
 // record logs a step's descriptor and what the executor returned for it.
-func (p *serveDescPlanner) record(d *stepdesc.Descriptor, next []int32, err error) error {
+func (p *serveDescPlanner) record(d *mega.Descriptor, next []int32, err error) error {
 	if p.log == nil {
 		return nil
 	}
-	r := stepdesc.Result{StepID: d.StepID, Failed: err != nil}
+	r := mega.Result{StepID: d.StepID, Failed: err != nil}
 	if err == nil {
 		r.Tokens = next
 	}
@@ -295,18 +295,18 @@ func hashSafetensorsHeader(w io.Writer, name string) error {
 }
 
 // newServeDescPreamble returns the preamble of a descriptor log.
-func newServeDescPreamble(modelHash string, settings serveDescSettings) (stepdesc.Preamble, error) {
+func newServeDescPreamble(modelHash string, settings serveDescSettings) (mega.Preamble, error) {
 	js, err := json.Marshal(settings)
 	if err != nil {
-		return stepdesc.Preamble{}, fmt.Errorf("serve descriptor settings: %w", err)
+		return mega.Preamble{}, fmt.Errorf("serve descriptor settings: %w", err)
 	}
-	return stepdesc.Preamble{ModelHash: modelHash, Settings: js, StartUnixNano: time.Now().UnixNano()}, nil
+	return mega.Preamble{ModelHash: modelHash, Settings: js, StartUnixNano: time.Now().UnixNano()}, nil
 }
 
 // checkServeDescPreamble reports whether a log with preamble p can be
 // replayed on a model with hash modelHash and an executor built with
 // settings.
-func checkServeDescPreamble(p stepdesc.Preamble, modelHash string, settings serveDescSettings) error {
+func checkServeDescPreamble(p mega.Preamble, modelHash string, settings serveDescSettings) error {
 	if p.ModelHash != modelHash {
 		return fmt.Errorf("log model %s, executor model %s", p.ModelHash, modelHash)
 	}

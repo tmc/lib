@@ -7,10 +7,9 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // GPULayerWeights holds GPU-resident parameter slices for one transformer layer.
@@ -36,7 +35,7 @@ type GPUModelWeights struct {
 	Norm        WeightSlice
 	LMHead      WeightSlice
 	dtype       WeightDType
-	arena       *cudamem.Arena
+	arena       *cuda.Arena
 
 	// mx holds MXFP4 copies of the linear projections when
 	// LLAMA_INFER_MXFP4=1; nil otherwise.
@@ -65,7 +64,7 @@ func (w *GPUModelWeights) Free() {
 		w.arena = nil
 		_ = w.mx.close()
 		w.mx = nil
-		_ = arena.Free()
+		_ = arena.Close()
 	}
 	if w.mapped != nil {
 		_ = w.mapped.Close()
@@ -75,20 +74,20 @@ func (w *GPUModelWeights) Free() {
 
 // GPUScratchpad holds intermediate GPU-resident activation and logit buffers.
 type GPUScratchpad struct {
-	X            cudamem.Slice[float32]
-	NormX        cudamem.Slice[float32]
-	Q            cudamem.Slice[float32]
-	K            cudamem.Slice[float32]
-	V            cudamem.Slice[float32]
-	AttnOut      cudamem.Slice[float32]
-	Gate         cudamem.Slice[float32]
-	Up           cudamem.Slice[float32]
-	FFNAct       cudamem.Slice[float32]
-	FFNOut       cudamem.Slice[float32]
-	Logits       cudamem.Slice[float32]
-	TokenIn      cudamem.Slice[int32]
-	PosIn        cudamem.Slice[int32]
-	TokenOut     cudamem.Slice[int32]
+	X            cuda.Slice[float32]
+	NormX        cuda.Slice[float32]
+	Q            cuda.Slice[float32]
+	K            cuda.Slice[float32]
+	V            cuda.Slice[float32]
+	AttnOut      cuda.Slice[float32]
+	Gate         cuda.Slice[float32]
+	Up           cuda.Slice[float32]
+	FFNAct       cuda.Slice[float32]
+	FFNOut       cuda.Slice[float32]
+	Logits       cuda.Slice[float32]
+	TokenIn      cuda.Slice[int32]
+	PosIn        cuda.Slice[int32]
+	TokenOut     cuda.Slice[int32]
 	HostTokenIn  []int32
 	HostPosIn    []int32
 	HostTokenOut []int32
@@ -96,9 +95,9 @@ type GPUScratchpad struct {
 	// InvFreq is the model's HeadDim/2 rotary inverse frequencies,
 	// ModelConfig.RopeInvFreq, which ApplyRoPE and the decode graph's
 	// ApplyRoPEDevicePos read.
-	InvFreq cudamem.Slice[float32]
+	InvFreq cuda.Slice[float32]
 
-	arena *cudamem.Arena
+	arena *cuda.Arena
 
 	// graph replays the decode step when LLAMA_INFER_CUDA_GRAPH=1; nil
 	// otherwise. It lives here because it captures exactly these buffers.
@@ -113,7 +112,7 @@ type GPUScratchpad struct {
 }
 
 // NewGPUScratchpad allocates all intermediate scratchpad activation buffers on dev.
-func NewGPUScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *ModelConfig) (*GPUScratchpad, error) {
+func NewGPUScratchpad(dev *cuda.Device, tracker *cuda.Tracker, cfg *ModelConfig) (*GPUScratchpad, error) {
 	invFreq, err := cfg.RopeInvFreq()
 	if err != nil {
 		return nil, err
@@ -122,34 +121,34 @@ func NewGPUScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *ModelConf
 	qDim := cfg.NumAttentionHeads * headDim
 	kvDim := cfg.NumKeyValueHeads * headDim
 
-	a := cudamem.NewTrackedArena(dev, tracker)
+	a := cuda.NewTrackedArena(dev, tracker)
 	sp := &GPUScratchpad{
-		X:            cudamem.AllocIn[float32](a, "x", cfg.HiddenSize),
-		NormX:        cudamem.AllocIn[float32](a, "normX", cfg.HiddenSize),
-		Q:            cudamem.AllocIn[float32](a, "q", qDim),
-		K:            cudamem.AllocIn[float32](a, "k", kvDim),
-		V:            cudamem.AllocIn[float32](a, "v", kvDim),
-		AttnOut:      cudamem.AllocIn[float32](a, "attnOut", qDim),
-		Gate:         cudamem.AllocIn[float32](a, "gate", cfg.IntermediateSize),
-		Up:           cudamem.AllocIn[float32](a, "up", cfg.IntermediateSize),
-		FFNAct:       cudamem.AllocIn[float32](a, "ffnAct", cfg.IntermediateSize),
-		FFNOut:       cudamem.AllocIn[float32](a, "ffnOut", cfg.HiddenSize),
-		Logits:       cudamem.AllocIn[float32](a, "logits", cfg.VocabSize),
-		TokenIn:      cudamem.AllocIn[int32](a, "tokenIn", 1),
-		PosIn:        cudamem.AllocIn[int32](a, "posIn", 1),
-		TokenOut:     cudamem.AllocIn[int32](a, "tokenOut", 1),
+		X:            cuda.AllocIn[float32](a, "x", cfg.HiddenSize),
+		NormX:        cuda.AllocIn[float32](a, "normX", cfg.HiddenSize),
+		Q:            cuda.AllocIn[float32](a, "q", qDim),
+		K:            cuda.AllocIn[float32](a, "k", kvDim),
+		V:            cuda.AllocIn[float32](a, "v", kvDim),
+		AttnOut:      cuda.AllocIn[float32](a, "attnOut", qDim),
+		Gate:         cuda.AllocIn[float32](a, "gate", cfg.IntermediateSize),
+		Up:           cuda.AllocIn[float32](a, "up", cfg.IntermediateSize),
+		FFNAct:       cuda.AllocIn[float32](a, "ffnAct", cfg.IntermediateSize),
+		FFNOut:       cuda.AllocIn[float32](a, "ffnOut", cfg.HiddenSize),
+		Logits:       cuda.AllocIn[float32](a, "logits", cfg.VocabSize),
+		TokenIn:      cuda.AllocIn[int32](a, "tokenIn", 1),
+		PosIn:        cuda.AllocIn[int32](a, "posIn", 1),
+		TokenOut:     cuda.AllocIn[int32](a, "tokenOut", 1),
 		HostTokenIn:  make([]int32, 1),
 		HostPosIn:    make([]int32, 1),
 		HostTokenOut: make([]int32, 1),
-		InvFreq:      cudamem.AllocIn[float32](a, "invFreq", len(invFreq)),
+		InvFreq:      cuda.AllocIn[float32](a, "invFreq", len(invFreq)),
 		arena:        a,
 	}
 	if err := a.Err(); err != nil {
-		_ = a.Free()
+		_ = a.Close()
 		return nil, err
 	}
 	if err := sp.InvFreq.CopyFromHost(invFreq); err != nil {
-		_ = a.Free()
+		_ = a.Close()
 		return nil, fmt.Errorf("upload rope inverse frequencies: %w", err)
 	}
 	if cudaGraphEnabled() {
@@ -164,11 +163,11 @@ func (sp *GPUScratchpad) Free() {
 		return
 	}
 	_ = sp.graph.close()
-	_ = sp.arena.Free()
+	_ = sp.arena.Close()
 }
 
 // UploadModelToGPU transfers all host model weights directly into GPU VRAM.
-func UploadModelToGPU(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeights, cfg *ModelConfig) (*GPUModelWeights, error) {
+func UploadModelToGPU(dev *cuda.Device, tracker *cuda.Tracker, w *ModelWeights, cfg *ModelConfig) (*GPUModelWeights, error) {
 	return UploadModelToGPUAs(dev, tracker, w, cfg, WeightF32)
 }
 
@@ -176,18 +175,18 @@ func UploadModelToGPU(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeight
 //
 // d decides both how many bytes each weight occupies on the device and which
 // kernel entry points will read it. Passing WeightF32 is the original behavior.
-func UploadModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeights, cfg *ModelConfig, d WeightDType) (*GPUModelWeights, error) {
+func UploadModelToGPUAs(dev *cuda.Device, tracker *cuda.Tracker, w *ModelWeights, cfg *ModelConfig, d WeightDType) (*GPUModelWeights, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
 	if err := cfg.refuseQKNorm("cuda upload"); err != nil {
 		return nil, err
 	}
-	arena := cudamem.NewTrackedArena(dev, tracker)
+	arena := cuda.NewTrackedArena(dev, tracker)
 	committed := false
 	defer func() {
 		if !committed {
-			_ = arena.Free()
+			_ = arena.Close()
 		}
 	}()
 	upload := func(host []float32) (WeightSlice, error) {
@@ -307,7 +306,7 @@ func gpuForwardPassStep(
 	pos int,
 	stream *cuda.Stream,
 	syncHost bool,
-	counter *cudalaunch.Counter,
+	counter *cuda.Counter,
 ) (int32, error) {
 	// StoreKV writes the K and V rows at pos with no bound on the device, so
 	// a position outside the cache would write past it. Refuse it before
@@ -378,7 +377,7 @@ func gpuForwardPassBody(
 	sampleFn *cuda.Kernel,
 	pos int,
 	stream *cuda.Stream,
-	counter *cudalaunch.Counter,
+	counter *cuda.Counter,
 ) error {
 	if err := gpuW.checkForward(); err != nil {
 		return err
@@ -395,13 +394,13 @@ func gpuForwardPassBody(
 	// packs as a null device pointer.
 	var noBias WeightSlice
 
-	launcher := func(fn *cuda.Kernel) *cudalaunch.Launcher {
-		return cudalaunch.OwnedKernel(fn).On(stream).Count(counter)
+	launcher := func(fn *cuda.Kernel) *cuda.Launcher {
+		return cuda.OwnedKernel(fn).On(stream).Count(counter)
 	}
 
 	// gemv is one linear projection, out = W x + bias. It reads the MXFP4 copy
 	// when the model carries one for this matrix and the dtype kernel otherwise.
-	gemv := func(x cudamem.Slice[float32], w, bias WeightSlice, out cudamem.Slice[float32], inDim, outDim int, mx *mxfp4Matrix) error {
+	gemv := func(x cuda.Slice[float32], w, bias WeightSlice, out cuda.Slice[float32], inDim, outDim int, mx *mxfp4Matrix) error {
 		if mx != nil {
 			return gpuW.mx.linear(stream, launcher, gm, x, mx, bias, out)
 		}

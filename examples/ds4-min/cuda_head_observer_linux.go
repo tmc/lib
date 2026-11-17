@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // encodeObservedOutputHead preserves the ordinary head path when disabled.
 // The diagnostic path copies live operands before scratch can be reused. It
 // intentionally synchronizes and is not suitable for performance captures.
-func (r *cudaRuntime) encodeObservedOutputHead(mixed, out cudamem.Slice[float32], position int) error {
+func (r *cudaRuntime) encodeObservedOutputHead(mixed, out cuda.Slice[float32], position int) error {
 	t := r.model.output.weight
 	if mixed.Len() != 8192 {
 		return fmt.Errorf("head observer: invalid mixed input extent")

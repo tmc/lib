@@ -7,15 +7,15 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // loadServePDLKernels compiles serve.cu for dev with programmatic dependent
 // launch and loads it. The precompiled images do not carry the define, so
 // it always compiles.
 func loadServePDLKernels(dev *cuda.Device) (*cuda.Module, error) {
-	compiled, err := nvrtcx.Compile(serveCompileSource(), servePDLKernelOptions(nvrtcx.WithDeviceArch(dev))...)
+	compiled, err := nvrtc.Compile(serveCompileSource(), servePDLKernelOptions(nvrtc.WithDeviceArch(dev))...)
 	if err != nil {
 		return nil, fmt.Errorf("compile kernels with pdl: %w", err)
 	}

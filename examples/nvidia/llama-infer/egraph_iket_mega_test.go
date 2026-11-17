@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // TestEgraphIKETDecodeMegaStrict checks that decodeMegaBuffer refuses a

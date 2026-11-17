@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // syntheticStepTrace returns a decoded IKET trace of one decode step in
@@ -82,20 +82,20 @@ func TestRequestTraceStepSpans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	stats := inspectTrace(t, spans)
-	if stats.ByKind[cudaotlp.SpanKindRequest] != 1 || stats.ByKind[cudaotlp.SpanKindStep] != 1 {
+	if stats.ByKind[cudaprof.SpanKindRequest] != 1 || stats.ByKind[cudaprof.SpanKindStep] != 1 {
 		t.Errorf("span kinds %v, want one request and one step", stats.ByKind)
 	}
 
-	byID := map[string]cudaotlp.Span{}
+	byID := map[string]cudaprof.Span{}
 	for _, s := range spans {
 		byID[s.SpanID] = s
 	}
-	opOf := func(s cudaotlp.Span) string {
+	opOf := func(s cudaprof.Span) string {
 		for range len(spans) {
 			if op, ok := s.Attrs["kernel.op"].(string); ok {
 				return op
@@ -108,7 +108,7 @@ func TestRequestTraceStepSpans(t *testing.T) {
 	for _, s := range spans {
 		a := s.Attrs
 		switch fmt.Sprint(a["span_kind"]) {
-		case cudaotlp.SpanKindStep:
+		case cudaprof.SpanKindStep:
 			for k, want := range map[string]string{
 				"step.index": "9", "serve.decode_rows": "3", "serve.prompt_rows": "0", "serve.traced_requests": "1",
 				"batch.row": "1", "request.id": "req-traced", "request.rows": "1", "request.phase": "decode",
@@ -118,7 +118,7 @@ func TestRequestTraceStepSpans(t *testing.T) {
 					t.Errorf("step span %s = %s, want %s", k, got, want)
 				}
 			}
-		case cudaotlp.SpanKindIKETStage:
+		case cudaprof.SpanKindIKETStage:
 			op := opOf(s)
 			row, hasRow := a["batch.row"]
 			id, hasID := a["request.id"]

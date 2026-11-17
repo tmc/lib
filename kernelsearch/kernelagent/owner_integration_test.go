@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudasearch"
+	cudasearch "github.com/tmc/lib/nvidia/x/ir/rank"
 )
 
 // TestEachOwnerAttemptArchivedOnce checks that the owner evaluator's observer

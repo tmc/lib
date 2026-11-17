@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // afmoeTileDefine returns the value of #define name in afmoe_tile.cuh.
@@ -190,8 +190,8 @@ func TestAfmoeTileModel(t *testing.T) {
 // TestAfmoeTokensLaunchGeometry checks that the batched launches cover
 // every (token, row) tile and every attention position, without a GPU.
 func TestAfmoeTokensLaunchGeometry(t *testing.T) {
-	var got cudalaunch.Description
-	emit := func(l *cudalaunch.Launcher, _ ...any) error {
+	var got cuda.Description
+	emit := func(l *cuda.Launcher, _ ...any) error {
 		var err error
 		got, err = l.Describe()
 		return err
@@ -223,7 +223,7 @@ func TestAfmoeTokensLaunchGeometry(t *testing.T) {
 			t.Errorf("attention tokens pos %d window %d: grid %v shared %d, want 4x5 and %d", tt.pos, tt.window, got.Grid, got.SharedMem, tt.shared)
 		}
 	}
-	bad := func(*cudalaunch.Launcher, ...any) error { t.Fatal("invalid launch reached emitter"); return nil }
+	bad := func(*cuda.Launcher, ...any) error { t.Fatal("invalid launch reached emitter"); return nil }
 	if err := attn.emitDecodeTokens(q, keys, values, out, shape, 8, 5, 0, bad); err == nil {
 		t.Error("attention tokens past the cache emitted")
 	}

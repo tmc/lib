@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/stepreproducer"
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func Example() {
@@ -17,10 +17,10 @@ func Example() {
 	rows := []stepreproducer.Row{{Token: 4, Slot: 5, Pos: 3}}
 
 	r, slots, err := stepreproducer.Build(rows, []int{0}, shadow, stepreproducer.Meta{
-		KVSource:    fr.KVPrefill,
-		KVHash:      fr.KVDigest([]byte("kv pages")),
+		KVSource:    iket.KVPrefill,
+		KVHash:      iket.KVDigest([]byte("kv pages")),
 		Eager:       true,
-		Kernels:     []fr.ReproducerKernel{{Name: "serve_decode", ModuleHash: strings.Repeat("ab", 32)}},
+		Kernels:     []iket.ReproducerKernel{{Name: "serve_decode", ModuleHash: strings.Repeat("ab", 32)}},
 		WeightsHash: strings.Repeat("cd", 32),
 		DType:       "bf16",
 		StepTimeNs:  80_000_000,

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/itltail"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise/advisecheck"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise/advisecheck"
 )
 
 func TestDefaultCauseMap(t *testing.T) {

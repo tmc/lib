@@ -14,16 +14,15 @@ import (
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
 // This host-only ownership fixture never enters CUDA. Assert the private
 // representation before fabricating a slice; injected release callbacks must
 // consume it, never Slice.Free. A layout change fails this test closed.
-func cleanupTestSlice[T any](t *testing.T, ptr driver.DevicePtr) cudamem.Slice[T] {
+func cleanupTestSlice[T any](t *testing.T, ptr driver.DevicePtr) cuda.Slice[T] {
 	t.Helper()
-	var s cudamem.Slice[T]
+	var s cuda.Slice[T]
 	typ := reflect.TypeOf(s)
 	fields := []struct {
 		name   string
@@ -79,8 +78,8 @@ func TestCUDAArtifactCleanupRetry(t *testing.T) {
 					}
 					return nil
 				}
-				bytes := func(s *cudamem.Slice[byte]) error { return release(s.Ptr()) }
-				ints := func(s *cudamem.Slice[int32]) error { return release(s.Ptr()) }
+				bytes := func(s *cuda.Slice[byte]) error { return release(s.Ptr()) }
+				ints := func(s *cuda.Slice[int32]) error { return release(s.Ptr()) }
 				var close func() error
 				var retained func() bool
 				switch kind {
@@ -120,7 +119,7 @@ func TestCUDAHCCleanupRetry(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			cause := errors.New("HC close fault")
 			fail, drains, destroys := true, 0, 0
-			h := &cudaHC{r: &cudaFoundation{device: new(cuda.Device)}, arena: new(cudamem.Arena), blas: cublas.Handle(1)}
+			h := &cudaHC{r: &cudaFoundation{device: new(cuda.Device)}, arena: new(cuda.Arena), blas: cublas.Handle(1)}
 			h.cleanupOps = &cudaHCCleanupOperations{
 				synchronize: func(*cudaHC) error {
 					drains++
@@ -140,7 +139,7 @@ func TestCUDAHCCleanupRetry(t *testing.T) {
 					}
 					return nil
 				},
-				arena: func(*cudamem.Arena) error {
+				arena: func(*cuda.Arena) error {
 					if fail && stage == "arena" {
 						return cause
 					}
@@ -189,13 +188,13 @@ func TestCUDARuntimeCleanupRetry(t *testing.T) {
 				}
 				return nil
 			}
-			r := &cudaRuntime{cudaFoundation: &cudaFoundation{device: new(cuda.Device), workStream: new(cuda.Stream)}, hcMath: new(cudaHC), arena: new(cudamem.Arena), batch: new(cudaBatchResources), model: new(cudaModel)}
-			r.graphs[0].qkv = new(cudagraph.Exec)
+			r := &cudaRuntime{cudaFoundation: &cudaFoundation{device: new(cuda.Device), workStream: new(cuda.Stream)}, hcMath: new(cudaHC), arena: new(cuda.Arena), batch: new(cudaBatchResources), model: new(cudaModel)}
+			r.graphs[0].qkv = new(graph.Exec)
 			ops := defaultCUDAChildCleanupOperations()
 			ops.synchronize = func(*cudaRuntime) error { return call("sync") }
-			ops.graph = func(*cudagraph.Exec) error { return call("graph") }
+			ops.graph = func(*graph.Exec) error { return call("graph") }
 			ops.hc = func(*cudaHC) error { return call("hc") }
-			ops.arena = func(*cudamem.Arena) error { return call("arena") }
+			ops.arena = func(*cuda.Arena) error { return call("arena") }
 			ops.batch = func(*cudaBatchResources) error { return call("batch") }
 			ops.foundation = func(*cudaFoundation) error { return call("foundation") }
 			r.cleanupOps = &ops
@@ -232,14 +231,14 @@ func TestCUDABatchCleanupRetry(t *testing.T) {
 				}
 				return nil
 			}
-			b := &cudaBatchResources{grouping: new(cudaMoEGrouping), hcBatch: new(cudaHCBatch), hc: []*cudaHC{new(cudaHC)}, arena: new(cudamem.Arena)}
-			b.graphs[0].qkv = new(cudagraph.Exec)
+			b := &cudaBatchResources{grouping: new(cudaMoEGrouping), hcBatch: new(cudaHCBatch), hc: []*cudaHC{new(cudaHC)}, arena: new(cuda.Arena)}
+			b.graphs[0].qkv = new(graph.Exec)
 			ops := defaultCUDAChildCleanupOperations()
-			ops.graph = func(*cudagraph.Exec) error { return call("graph") }
+			ops.graph = func(*graph.Exec) error { return call("graph") }
 			ops.grouping = func(*cudaMoEGrouping) error { return call("grouping") }
 			ops.hcBatch = func(*cudaHCBatch) error { return call("hc-batch") }
 			ops.hc = func(*cudaHC) error { return call("hc") }
-			ops.arena = func(*cudamem.Arena) error { return call("arena") }
+			ops.arena = func(*cuda.Arena) error { return call("arena") }
 			b.cleanupOps = &ops
 			if err := b.Close(); !errors.Is(err, cause) {
 				t.Fatal(err)
@@ -260,8 +259,8 @@ func TestCUDABatchCleanupRetry(t *testing.T) {
 
 func TestCUDASnapshotCleanupRetry(t *testing.T) {
 	cause, fail, raw := errors.New("snapshot close fault"), true, 0
-	s := &cudaStateSnapshot{arena: new(cudamem.Arena)}
-	s.closeArena = func(*cudamem.Arena) error {
+	s := &cudaStateSnapshot{arena: new(cuda.Arena)}
+	s.closeArena = func(*cuda.Arena) error {
 		if raw == 0 {
 			raw++
 		}
@@ -291,7 +290,7 @@ func TestCUDASnapshotCloneFailureOwner(t *testing.T) {
 		state := &cudaRequestState{runtime: &cudaRuntime{failed: errors.Join(dsv4.ErrDesynchronized, cause)}}
 		ops := cudaSnapshotOperations{
 			synchronize: func(*cudaRuntime) error { t.Fatal("synchronized failed request"); return nil },
-			arena:       func(*cudaRuntime) (*cudamem.Arena, error) { t.Fatal("allocated for failed request"); return nil, nil },
+			arena:       func(*cudaRuntime) (*cuda.Arena, error) { t.Fatal("allocated for failed request"); return nil, nil },
 		}
 		got, err := state.snapshotWithOperations(ops)
 		if got != nil || !errors.Is(err, dsv4.ErrDesynchronized) || !errors.Is(err, cause) {
@@ -301,7 +300,7 @@ func TestCUDASnapshotCloneFailureOwner(t *testing.T) {
 	for _, stage := range []string{"arena", "clone", "arena-error"} {
 		t.Run(stage, func(t *testing.T) {
 			cause, cleanupCause, fail := errors.New("clone fault"), errors.New("cleanup fault"), true
-			a := new(cudamem.Arena)
+			a := new(cuda.Arena)
 			fault := func(name string) error {
 				if stage == name {
 					return cause
@@ -310,12 +309,12 @@ func TestCUDASnapshotCloneFailureOwner(t *testing.T) {
 			}
 			ops := cudaSnapshotOperations{
 				synchronize: func(*cudaRuntime) error { return nil },
-				arena:       func(*cudaRuntime) (*cudamem.Arena, error) { return a, fault("arena") },
-				clone: func(*cudamem.Arena, cudaSessionState) (cudaSessionState, error) {
+				arena:       func(*cudaRuntime) (*cuda.Arena, error) { return a, fault("arena") },
+				clone: func(*cuda.Arena, cudaSessionState) (cudaSessionState, error) {
 					return cudaSessionState{}, fault("clone")
 				},
-				arenaError: func(*cudamem.Arena) error { return fault("arena-error") },
-				free: func(got *cudamem.Arena) error {
+				arenaError: func(*cuda.Arena) error { return fault("arena-error") },
+				free: func(got *cuda.Arena) error {
 					if got != a {
 						t.Fatal("wrong arena")
 					}
@@ -353,7 +352,7 @@ func TestCUDARuntimeConstructorFailureOwner(t *testing.T) {
 			cleanup := defaultCUDAChildCleanupOperations()
 			cleanup.synchronize = func(*cudaRuntime) error { return nil }
 			cleanup.hc = func(*cudaHC) error { return nil }
-			cleanup.arena = func(*cudamem.Arena) error { return nil }
+			cleanup.arena = func(*cuda.Arena) error { return nil }
 			cleanup.foundation = func(got *cudaFoundation) error {
 				if got != foundation {
 					t.Fatal("wrong foundation")
@@ -369,7 +368,7 @@ func TestCUDARuntimeConstructorFailureOwner(t *testing.T) {
 				moe:        func(*cudaRuntime, int) error { return fault("moe") },
 				dense:      func(*cudaRuntime, int) error { return fault("dense") },
 				ballast:    func(*cudaRuntime) error { return fault("ballast") },
-				allocate:   func(r *cudaRuntime) error { r.arena = new(cudamem.Arena); return fault("allocate") },
+				allocate:   func(r *cudaRuntime) error { r.arena = new(cuda.Arena); return fault("allocate") },
 				hc:         func(*cudaFoundation) (*cudaHC, error) { return new(cudaHC), fault("hc") },
 				reset:      func(*cudaRuntime) error { return fault("reset") },
 				cleanup:    &cleanup,
@@ -390,7 +389,7 @@ func TestCUDARuntimeConstructorFailureOwner(t *testing.T) {
 func TestCUDAMoEStageFailureOwner(t *testing.T) {
 	cause, cleanupCause, fail := errors.New("allocation restore fault"), errors.New("stage close fault"), true
 	buffer := cleanupTestSlice[byte](t, 42)
-	_, err := newCUDAMoEStageWithOperations(new(cuda.Device), func(*cuda.Device, int) (cudamem.Slice[byte], error) { return buffer, cause }, func(s *cudamem.Slice[byte]) error {
+	_, err := newCUDAMoEStageWithOperations(new(cuda.Device), func(*cuda.Device, int) (cuda.Slice[byte], error) { return buffer, cause }, func(s *cuda.Slice[byte]) error {
 		if s.Ptr() != 42 {
 			t.Fatal("stage buffer owner lost")
 		}

@@ -19,22 +19,21 @@ import (
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/parity"
+
+	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 // readServeReference reads testdata/serve_parity_llama32_1b.json: greedy
 // continuations of fixed prompts from transformers, in bfloat16 and
 // float32, and a WikiText-2 prefix with reference perplexities.
-func readServeReference(t *testing.T) *parity.HFGreedy {
+func readServeReference(t *testing.T) *eval.HFGreedy {
 	t.Helper()
 	f, err := os.Open("testdata/serve_parity_llama32_1b.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	ref, err := parity.ReadHFGreedy(f)
+	ref, err := eval.ReadHFGreedy(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +51,7 @@ func commonPrefix(a, b []int32) int {
 // serveParityGenerator starts a bfloat16 (or, with LLAMA_SERVE_DTYPE=fp8,
 // fp8) serving backend for the reference prompts and returns the reference
 // and a function generating prompt i's greedy continuation.
-func serveParityGenerator(t *testing.T) (*parity.HFGreedy, func(i int) ([]int32, error)) {
+func serveParityGenerator(t *testing.T) (*eval.HFGreedy, func(i int) ([]int32, error)) {
 	t.Helper()
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" {
@@ -167,7 +166,7 @@ func TestServeParityFloor(t *testing.T) {
 	}
 	ref, generate := serveParityGenerator(t)
 	var all [][][]int32
-	floor, err := parity.MeasureFloor(func() ([][]int32, error) {
+	floor, err := eval.MeasureFloor(func() ([][]int32, error) {
 		r, err := serveGenerateAll(len(ref.Prompts), generate)
 		all = append(all, r)
 		return r, err
@@ -191,28 +190,28 @@ func TestServeParityFloor(t *testing.T) {
 			t.Fatalf("prompt %d serial: %v", i, err)
 		}
 	}
-	exact, err := parity.Exact(all[0], serial, floor)
+	exact, err := eval.Exact(all[0], serial, floor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Log("batched against serial:", exact)
-	if exact.Verdict == parity.Fail {
+	if exact.Verdict == eval.Fail {
 		t.Errorf("serial generation differs from batched beyond the floor: %v", exact)
 	}
-	verdicts := map[parity.Verdict]int{}
+	verdicts := map[eval.Verdict]int{}
 	for _, run := range all {
 		for i := range ref.Prompts {
 			p := &ref.Prompts[i]
-			got := make(parity.Stream, len(run[i]))
+			got := make(eval.Stream, len(run[i]))
 			for j, tok := range run[i] {
-				got[j] = parity.Step{Token: tok}
+				got[j] = eval.Step{Token: tok}
 			}
-			d, err := parity.FirstDivergence(p.Float32Stream(), got, serveTieMargin)
+			d, err := eval.FirstDivergence(p.Float32Stream(), got, serveTieMargin)
 			if err != nil {
 				t.Fatal(err)
 			}
 			verdicts[d.Verdict]++
-			if d.Verdict == parity.Fail {
+			if d.Verdict == eval.Fail {
 				t.Errorf("prompt %d: %v", i, d)
 			}
 		}
@@ -290,7 +289,7 @@ func TestServeLogits(t *testing.T) {
 		for _, c := range []struct {
 			name string
 			rows []serveRow
-			top  parity.TopLogits
+			top  eval.TopLogits
 		}{
 			{"prefill", rows, p.Float32PrefillTop},
 			{"decode", []serveRow{{token: p.Float32[0], pos: len(p.IDs)}}, p.Float32DecodeTop},
@@ -549,7 +548,7 @@ func TestServeArgmaxColumnScale(t *testing.T) {
 	}
 	defer mod.Close()
 	var k serveKernels
-	if err := cudalaunch.BindOwned(mod, &k); err != nil {
+	if err := cuda.Bind(mod, &k); err != nil {
 		t.Fatal(err)
 	}
 	stream, err := dev.NewStream()
@@ -589,21 +588,21 @@ func TestServeArgmaxColumnScale(t *testing.T) {
 		}
 
 		err = dev.WithContext(func() error {
-			dLogits, err := cudamem.Alloc[float32](dev, len(hostLogits))
+			dLogits, err := cuda.Alloc[float32](dev, len(hostLogits))
 			if err != nil {
 				return err
 			}
-			defer dLogits.Free()
-			dWScale, err := cudamem.Alloc[float32](dev, len(hostWScale))
+			defer dLogits.Close()
+			dWScale, err := cuda.Alloc[float32](dev, len(hostWScale))
 			if err != nil {
 				return err
 			}
-			defer dWScale.Free()
-			dOut, err := cudamem.Alloc[int32](dev, rows)
+			defer dWScale.Close()
+			dOut, err := cuda.Alloc[int32](dev, rows)
 			if err != nil {
 				return err
 			}
-			defer dOut.Free()
+			defer dOut.Close()
 			if err := dLogits.CopyFromHost(hostLogits); err != nil {
 				return err
 			}
@@ -611,7 +610,7 @@ func TestServeArgmaxColumnScale(t *testing.T) {
 				return err
 			}
 			// With w_scale: winners are [130, 7, 8, 12].
-			if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
+			if err := cuda.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
 				Launch(dLogits, dWScale.Ptr(), dOut, int32(vocab)); err != nil {
 				return err
 			}
@@ -627,7 +626,7 @@ func TestServeArgmaxColumnScale(t *testing.T) {
 			}
 
 			// Mutant control (null w_scale, dropping column scale): winners flip to [5, 200, 8, 12].
-			if err := cudalaunch.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
+			if err := cuda.OwnedKernel(k.Argmax).On(stream).Grid(rows, 1, 1).Block(1024, 1, 1).
 				Launch(dLogits, driver.DevicePtr(0), dOut, int32(vocab)); err != nil {
 				return err
 			}

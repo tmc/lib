@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 // BenchmarkRegimes benchmarks both engines across the two key computing regimes:

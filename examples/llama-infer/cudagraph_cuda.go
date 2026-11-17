@@ -7,13 +7,12 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // cudaGraphEnabled reports whether the single-stream decode step should be
@@ -153,9 +152,9 @@ func (g *decodeGraph) ensureKernels(dev *cuda.Device) error {
 	if g.mod != nil {
 		return nil
 	}
-	compiled, err := nvrtcx.Compile(decodeGraphDevicePosKernelsCUDA,
-		nvrtcx.WithName("decode_graph_pos.cu"),
-		nvrtcx.WithDeviceArch(dev),
+	compiled, err := nvrtc.Compile(decodeGraphDevicePosKernelsCUDA,
+		nvrtc.WithName("decode_graph_pos.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		return fmt.Errorf("cuda graph: compile device-pos kernels: %w", err)
@@ -226,7 +225,7 @@ func (g *decodeGraph) step(
 	tokenID int32,
 	pos int,
 	stream *cuda.Stream,
-	counter *cudalaunch.Counter,
+	counter *cuda.Counter,
 ) (int32, error) {
 	if g == nil {
 		return 0, errors.New("cuda graph: nil")
@@ -256,7 +255,7 @@ func (g *decodeGraph) step(
 			}
 			return 0, fmt.Errorf("cuda graph: capture decode step at position %d: %w", pos, err)
 		}
-		defer graph.Destroy()
+		defer graph.Close()
 		if bodyErr != nil {
 			return 0, bodyErr
 		}
@@ -281,7 +280,7 @@ func (g *decodeGraph) captureBody(
 	gm *GPUModules,
 	sampleFn *cuda.Kernel,
 	stream *cuda.Stream,
-	counter *cudalaunch.Counter,
+	counter *cuda.Counter,
 ) error {
 	headDim := cfg.HeadDim()
 	qHeads := cfg.NumAttentionHeads
@@ -291,10 +290,10 @@ func (g *decodeGraph) captureBody(
 	vocabSize := cfg.VocabSize
 
 	var noBias WeightSlice
-	launcher := func(fn *cuda.Kernel) *cudalaunch.Launcher {
-		return cudalaunch.OwnedKernel(fn).On(stream).Count(counter)
+	launcher := func(fn *cuda.Kernel) *cuda.Launcher {
+		return cuda.OwnedKernel(fn).On(stream).Count(counter)
 	}
-	gemv := func(x cudamem.Slice[float32], w, bias WeightSlice, out cudamem.Slice[float32], inDim, outDim int, mx *mxfp4Matrix) error {
+	gemv := func(x cuda.Slice[float32], w, bias WeightSlice, out cuda.Slice[float32], inDim, outDim int, mx *mxfp4Matrix) error {
 		if mx != nil {
 			return gpuW.mx.linear(stream, launcher, gm, x, mx, bias, out)
 		}
@@ -429,7 +428,7 @@ func (g *decodeGraph) close() error {
 	}
 	var err error
 	if g.exec != nil {
-		err = errors.Join(err, g.exec.Destroy())
+		err = errors.Join(err, g.exec.Close())
 		g.exec = nil
 	}
 	if g.attnMod != nil {

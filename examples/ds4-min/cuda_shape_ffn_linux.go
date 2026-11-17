@@ -10,8 +10,7 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_router.cu
@@ -28,11 +27,11 @@ type shapeFFNWeights struct {
 // All extra buffers are borrowed. They must remain live through the stream
 // drain; this object does not own resources or broaden full backend Supports.
 type shapeFFNBuffers struct {
-	logits, probs, weights          cudamem.Slice[float32]
-	ids                             cudamem.Slice[int32]
-	gate, up, down                  cudamem.Slice[float32]
-	inputQ81, expertsQ81, sharedQ80 cudamem.Slice[byte]
-	invalid                         cudamem.Slice[uint32]
+	logits, probs, weights          cuda.Slice[float32]
+	ids                             cuda.Slice[int32]
+	gate, up, down                  cuda.Slice[float32]
+	inputQ81, expertsQ81, sharedQ80 cuda.Slice[byte]
+	invalid                         cuda.Slice[uint32]
 }
 
 func validateShapeFFNWeights(c dsv4shape.Config, b *dsv4shape.Binding, layer int, w shapeFFNWeights) error {
@@ -121,10 +120,10 @@ func encodeShapeFFN(state *cudaShapeForward, binding *dsv4shape.Binding, layer i
 		}
 	}
 	ranges := []mxfp4DeviceRange{}
-	for _, v := range []cudamem.Slice[float32]{buf.logits, buf.probs, buf.weights, buf.gate, buf.up, buf.down, state.scratch["ffn_norm"], state.scratch["shared_gate"], state.scratch["shared_up"], state.scratch["ffn_shared"], state.scratch["ffn_out"]} {
+	for _, v := range []cuda.Slice[float32]{buf.logits, buf.probs, buf.weights, buf.gate, buf.up, buf.down, state.scratch["ffn_norm"], state.scratch["shared_gate"], state.scratch["shared_up"], state.scratch["ffn_shared"], state.scratch["ffn_out"]} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len()) * 4})
 	}
-	for _, v := range []cudamem.Slice[byte]{buf.inputQ81, buf.expertsQ81, buf.sharedQ80} {
+	for _, v := range []cuda.Slice[byte]{buf.inputQ81, buf.expertsQ81, buf.sharedQ80} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len())})
 	}
 	ranges = append(ranges, mxfp4DeviceRange{uint64(buf.ids.Ptr()), uint64(buf.ids.Len()) * 4}, mxfp4DeviceRange{uint64(buf.invalid.Ptr()), 4})
@@ -158,7 +157,7 @@ func encodeShapeFFN(state *cudaShapeForward, binding *dsv4shape.Binding, layer i
 		bias = w.bias.device
 	}
 	if err := r.withContext(func() error {
-		return cudalaunch.Kernel(router).Grid(1, 1, 1).Block(1, 1, 1).On(r.stream()).Launch(buf.ids, buf.weights, buf.probs, bias, hash, buf.logits, driver.DevicePtr(0), int32(token), uint32(c.Vocab), uint32(1), hasBias, hashMode, uint32(c.Experts), c.ExpertWeightScale, buf.invalid)
+		return cuda.RawKernel(router).Grid(1, 1, 1).Block(1, 1, 1).On(r.stream()).Launch(buf.ids, buf.weights, buf.probs, bias, hash, buf.logits, driver.DevicePtr(0), int32(token), uint32(c.Vocab), uint32(1), hasBias, hashMode, uint32(c.Experts), c.ExpertWeightScale, buf.invalid)
 	}); err != nil {
 		return err
 	}

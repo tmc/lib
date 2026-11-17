@@ -31,8 +31,8 @@ func TestDSparkFeatureConstructorCleanup(t *testing.T) {
 		t.Fatal("feature close missing")
 	}
 	closeSource := text[start:]
-	closeSource = strings.ReplaceAll(closeSource, "cudamem.Slice[float32]", "fakeSlice")
-	closeSource = strings.ReplaceAll(closeSource, "cudamem.Slice[uint32]", "fakeSlice")
+	closeSource = strings.ReplaceAll(closeSource, "cuda.Slice[float32]", "fakeSlice")
+	closeSource = strings.ReplaceAll(closeSource, "cuda.Slice[uint32]", "fakeSlice")
 	cleanup, err := os.ReadFile("backend_cleanup.go")
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ var unloads int
 type fakeResource struct{ calls int; fail bool }
 type fakeSlice struct{resource *fakeResource}
 func(s fakeSlice)Ptr()uintptr{if s.resource==nil{return 0};return 1}
-func(s fakeSlice)Free()error{if s.resource==nil{return nil};s.resource.calls++;if s.resource.fail&&s.resource.calls==1{return freeError};return nil}
+func(s fakeSlice)Close()error{if s.resource==nil{return nil};s.resource.calls++;if s.resource.fail&&s.resource.calls==1{return freeError};return nil}
 type fakeDevice struct{restoreFail bool}
 func(d *fakeDevice)WithContext(f func()error)error{if err:=f();err!=nil{return err};if d.restoreFail{d.restoreFail=false;return restoreError};return nil}
 type fakeModule int

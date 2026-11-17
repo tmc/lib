@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/pdcost"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func exampleCapture() pdcost.Capture {
@@ -96,15 +96,15 @@ func ExampleReadCapture() {
 }
 
 func ExampleReadSpans() {
-	trace := cudaotlp.DeterministicTraceID("cost-example")
-	root, step := cudaotlp.DeterministicSpanID("root"), cudaotlp.DeterministicSpanID("step")
-	spans := []cudaotlp.Span{
+	trace := cudaprof.DeterministicTraceID("cost-example")
+	root, step := cudaprof.DeterministicSpanID("root"), cudaprof.DeterministicSpanID("step")
+	spans := []cudaprof.Span{
 		{TraceID: trace, SpanID: root, Start: 1, End: 1200001, Attrs: map[string]any{"span_kind": "capture", "capture_complete": true, "dropped_records": 0}},
 		{TraceID: trace, SpanID: step, ParentID: root, Start: 1, End: 1200001, Attrs: map[string]any{"span_kind": "step", "serve.decode_rows": 1, "serve.prompt_rows": 0, "serve.context_tokens": 128, "serve.host_overhead_ms": .1}},
-		{TraceID: trace, SpanID: cudaotlp.DeterministicSpanID("kernel"), ParentID: step, Start: 1, End: 1100001, Attrs: map[string]any{"span_kind": "kernel", "op": "gemm"}},
+		{TraceID: trace, SpanID: cudaprof.DeterministicSpanID("kernel"), ParentID: step, Start: 1, End: 1100001, Attrs: map[string]any{"span_kind": "kernel", "op": "gemm"}},
 	}
 	var buf bytes.Buffer
-	if err := cudaotlp.WriteSpansJSONL(&buf, spans); err != nil {
+	if err := cudaprof.WriteSpansJSONL(&buf, spans); err != nil {
 		fmt.Println(err)
 		return
 	}

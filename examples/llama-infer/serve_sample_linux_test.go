@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // TestBackendsSample checks which CUDA backends the HTTP layer lets

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // hostFP8Device is an fp8Device in host memory. It accounts for every byte
@@ -567,7 +567,7 @@ func TestStreamFP8Rejects(t *testing.T) {
 func TestFP8StepScalesLoaded(t *testing.T) {
 	cfg := fp8TinyConfig
 	w := &fp8Weights{layout: newFP8Layout(&cfg)}
-	if _, err := w.stepScales(cudamem.Slice[float32]{}); err != nil {
+	if _, err := w.stepScales(cuda.Slice[float32]{}); err != nil {
 		t.Fatalf("stepScales: %v", err)
 	}
 }

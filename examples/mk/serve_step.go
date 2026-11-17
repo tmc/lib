@@ -20,12 +20,11 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 //go:embed serve_step.cu
@@ -222,7 +221,7 @@ type serveRow struct {
 
 type nvrtcxProgramCleaner struct{}
 
-func (nvrtcxProgramCleaner) Close(*nvrtcx.CompiledModule) error { return nil }
+func (nvrtcxProgramCleaner) Close(*nvrtc.CompiledModule) error { return nil }
 
 // CheckpointServeStep executes the real bfloat16 GPU forward pass for a loaded
 // checkpoint directory using cuBLASLt matrix multiplies and NVRTC kernels from serve_step.cu.
@@ -240,28 +239,28 @@ type CheckpointServeStep struct {
 	mod       *cuda.Module
 	k         serveStepKernels
 	championK serveStepKernels
-	arena     *cudamem.Arena
+	arena     *cuda.Arena
 
 	embed, lmHead, norm driver.DevicePtr
 	layers              []serveLayerDevice
-	layer0OSlice        cudamem.Slice[uint16]
+	layer0OSlice        cuda.Slice[uint16]
 	layer0CleanO        []uint16
 	weightsCorrupted    bool
 
-	invFreq            cudamem.Slice[float32]
-	kCache, vCache     cudamem.Slice[uint16]
-	x, qkv, gu, logits cudamem.Slice[float32]
-	normX, attn, act   cudamem.Slice[uint16]
+	invFreq            cuda.Slice[float32]
+	kCache, vCache     cuda.Slice[uint16]
+	x, qkv, gu, logits cuda.Slice[float32]
+	normX, attn, act   cuda.Slice[uint16]
 
 	mu       sync.Mutex
-	io       cudamem.Slice[int32]
+	io       cuda.Slice[int32]
 	hostIO   []int32
 	out      []int32
 	freeSlot []int
 	seqSlot  map[string]int
 
 	lt                          cublaslt.Handle
-	workspace                   cudamem.Slice[byte]
+	workspace                   cuda.Slice[byte]
 	qkvP, oP, guP, downP, headP map[int]*servePlan
 
 	candidateMod   *cuda.Module
@@ -279,7 +278,7 @@ type CheckpointServeStep struct {
 	splitKVFactor   int
 	gemmTileID      int
 	matmulAlgID     int
-	prefetchSink    cudamem.Slice[uint32]
+	prefetchSink    cuda.Slice[uint32]
 
 	weightsLoadCount int
 	weightsPtrDigest string
@@ -416,7 +415,7 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 	}
 
 	var progCleaner nvrtcxProgramCleaner
-	compiled, err := nvrtcx.Compile(serveStepCUDA, nvrtcx.WithName("serve_step.cu"), nvrtcx.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(serveStepCUDA, nvrtc.WithName("serve_step.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint serve step compile kernels: %w", err)
 	}
@@ -428,7 +427,7 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 	if s.mod, err = compiled.LoadModule(dev); err != nil {
 		return nil, fmt.Errorf("checkpoint serve step load module: %w", err)
 	}
-	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
+	if err := cuda.Bind(s.mod, &s.k); err != nil {
 		return nil, fmt.Errorf("checkpoint serve step bind kernels: %w", err)
 	}
 
@@ -438,34 +437,34 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 	R := s.maxRows
 	cacheLen := slots * topo.NumLayers * maxSeqLen * kvDim
 
-	a := cudamem.NewArena(dev)
+	a := cuda.NewArena(dev)
 	s.arena = a
-	s.invFreq = cudamem.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
-	s.kCache = cudamem.AllocIn[uint16](a, "serve-k-cache", cacheLen)
-	s.vCache = cudamem.AllocIn[uint16](a, "serve-v-cache", cacheLen)
-	s.x = cudamem.AllocIn[float32](a, "serve-x", R*h)
-	s.normX = cudamem.AllocIn[uint16](a, "serve-norm-x", R*h)
-	s.qkv = cudamem.AllocIn[float32](a, "serve-qkv", R*qkvDim)
-	s.attn = cudamem.AllocIn[uint16](a, "serve-attn", R*qDim)
-	s.gu = cudamem.AllocIn[float32](a, "serve-gate-up", R*2*inter)
-	s.act = cudamem.AllocIn[uint16](a, "serve-act", R*inter)
-	s.logits = cudamem.AllocIn[float32](a, "serve-logits", serveDecodeRows*vocab)
-	s.io = cudamem.AllocIn[int32](a, "serve-io", 5*R)
-	s.workspace = cudamem.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
-	s.prefetchSink = cudamem.AllocIn[uint32](a, "serve-prefetch-sink", 1)
+	s.invFreq = cuda.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
+	s.kCache = cuda.AllocIn[uint16](a, "serve-k-cache", cacheLen)
+	s.vCache = cuda.AllocIn[uint16](a, "serve-v-cache", cacheLen)
+	s.x = cuda.AllocIn[float32](a, "serve-x", R*h)
+	s.normX = cuda.AllocIn[uint16](a, "serve-norm-x", R*h)
+	s.qkv = cuda.AllocIn[float32](a, "serve-qkv", R*qkvDim)
+	s.attn = cuda.AllocIn[uint16](a, "serve-attn", R*qDim)
+	s.gu = cuda.AllocIn[float32](a, "serve-gate-up", R*2*inter)
+	s.act = cuda.AllocIn[uint16](a, "serve-act", R*inter)
+	s.logits = cuda.AllocIn[float32](a, "serve-logits", serveDecodeRows*vocab)
+	s.io = cuda.AllocIn[int32](a, "serve-io", 5*R)
+	s.workspace = cuda.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
+	s.prefetchSink = cuda.AllocIn[uint32](a, "serve-prefetch-sink", 1)
 
-	embedSlice := cudamem.AllocIn[uint16](a, "serve-embed", vocab*h)
-	normSlice := cudamem.AllocIn[uint16](a, "serve-norm", h)
-	var lmHeadSlice cudamem.Slice[uint16]
+	embedSlice := cuda.AllocIn[uint16](a, "serve-embed", vocab*h)
+	normSlice := cuda.AllocIn[uint16](a, "serve-norm", h)
+	var lmHeadSlice cuda.Slice[uint16]
 	if !topo.TieWordEmbeddings {
-		lmHeadSlice = cudamem.AllocIn[uint16](a, "serve-lm-head", vocab*h)
+		lmHeadSlice = cuda.AllocIn[uint16](a, "serve-lm-head", vocab*h)
 	}
-	inNormW := cudamem.AllocIn[uint16](a, "serve-in-norm", topo.NumLayers*h)
-	postNormW := cudamem.AllocIn[uint16](a, "serve-post-norm", topo.NumLayers*h)
-	qkvW := cudamem.AllocIn[uint16](a, "serve-qkv-weights", topo.NumLayers*qkvDim*h)
-	oW := cudamem.AllocIn[uint16](a, "serve-o-weights", topo.NumLayers*h*qDim)
-	guW := cudamem.AllocIn[uint16](a, "serve-gate-up-weights", topo.NumLayers*2*inter*h)
-	downW := cudamem.AllocIn[uint16](a, "serve-down-weights", topo.NumLayers*h*inter)
+	inNormW := cuda.AllocIn[uint16](a, "serve-in-norm", topo.NumLayers*h)
+	postNormW := cuda.AllocIn[uint16](a, "serve-post-norm", topo.NumLayers*h)
+	qkvW := cuda.AllocIn[uint16](a, "serve-qkv-weights", topo.NumLayers*qkvDim*h)
+	oW := cuda.AllocIn[uint16](a, "serve-o-weights", topo.NumLayers*h*qDim)
+	guW := cuda.AllocIn[uint16](a, "serve-gate-up-weights", topo.NumLayers*2*inter*h)
+	downW := cuda.AllocIn[uint16](a, "serve-down-weights", topo.NumLayers*h*inter)
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("checkpoint serve step allocate arena: %w", err)
 	}
@@ -1003,7 +1002,7 @@ func (s *CheckpointServeStep) launchGraphBody(m, mo int) error {
 	R := s.stepMaxRows()
 	tokens, slots, pos := s.io.Slice(0, R), s.io.Slice(R, 2*R), s.io.Slice(2*R, 3*R)
 	outIdx, outTokens := s.io.Slice(3*R, 4*R), s.io.Slice(4*R, 5*R)
-	k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
+	k := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(s.stream) }
 	h, inter, hd := topo.HiddenSize, topo.IntermediateSize, topo.HeadDim
 	qH, kvH := topo.NumAttentionHeads, topo.NumKeyValueHeads
 	layers, maxSeq := int32(topo.NumLayers), int32(s.maxSeqLen)
@@ -1012,7 +1011,7 @@ func (s *CheckpointServeStep) launchGraphBody(m, mo int) error {
 		eps = 1e-5
 	}
 	scale := float32(1 / math.Sqrt(float64(hd)))
-	var noRows cudamem.Slice[int32]
+	var noRows cuda.Slice[int32]
 	attnThreads := uint32(s.attentionThreads())
 	attnTile := int32(s.attentionTile(int(attnThreads)))
 	attnShared := s.attentionSharedForThreads(int(attnThreads))
@@ -1095,7 +1094,7 @@ func (s *CheckpointServeStep) closeCandidateGraphsLocked() error {
 	var err error
 	for k, exec := range s.graphs {
 		if exec != nil && s.championGraphs[k] != exec {
-			err = errors.Join(err, exec.Destroy())
+			err = errors.Join(err, exec.Close())
 		}
 	}
 	s.graphs = make(map[graphBucketKey]*cudagraph.Exec, len(s.championGraphs))
@@ -1111,13 +1110,13 @@ func (s *CheckpointServeStep) closeAllGraphsLocked() error {
 	for _, exec := range s.graphs {
 		if exec != nil && !seen[exec] {
 			seen[exec] = true
-			err = errors.Join(err, exec.Destroy())
+			err = errors.Join(err, exec.Close())
 		}
 	}
 	for _, exec := range s.championGraphs {
 		if exec != nil && !seen[exec] {
 			seen[exec] = true
-			err = errors.Join(err, exec.Destroy())
+			err = errors.Join(err, exec.Close())
 		}
 	}
 	s.graphs = nil
@@ -1185,17 +1184,17 @@ func (s *CheckpointServeStep) RecaptureGraphs(buckets []int) error {
 			if capErr != nil || bodyErr != nil {
 				var destroyErr error
 				if graph != nil {
-					destroyErr = graph.Destroy()
+					destroyErr = graph.Close()
 				}
 				return errors.Join(fmt.Errorf("recapture capture bucket %d: %w", b, errors.Join(capErr, bodyErr)), destroyErr)
 			}
 			exec, instErr := graph.Instantiate()
-			destroyErr := graph.Destroy()
+			destroyErr := graph.Close()
 			if instErr != nil {
 				return errors.Join(fmt.Errorf("recapture instantiate bucket %d: %w", b, instErr), destroyErr)
 			}
 			if destroyErr != nil {
-				return errors.Join(destroyErr, exec.Destroy())
+				return errors.Join(destroyErr, exec.Close())
 			}
 			nextGraphs[graphBucketKey{m: m, mo: mo}] = exec
 			s.graphCaptures++
@@ -1310,7 +1309,7 @@ func (s *CheckpointServeStep) PromoteActiveToChampion() error {
 			var err error
 			for k, oldExec := range s.championGraphs {
 				if oldExec != nil && s.graphs[k] != oldExec {
-					err = errors.Join(err, oldExec.Destroy())
+					err = errors.Join(err, oldExec.Close())
 				}
 			}
 			if s.championModRef != nil && s.championModRef != s.mod && s.championModRef != s.candidateMod {
@@ -1431,7 +1430,7 @@ func (s *CheckpointServeStep) launchLayersProfiled(
 	}
 	tokens, slots, pos := s.io.Slice(0, R), s.io.Slice(R, 2*R), s.io.Slice(2*R, 3*R)
 	outIdx, outTokens := s.io.Slice(3*R, 4*R), s.io.Slice(4*R, 5*R)
-	k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
+	k := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(s.stream) }
 	h, inter, hd := topo.HiddenSize, topo.IntermediateSize, topo.HeadDim
 	qH, kvH := topo.NumAttentionHeads, topo.NumKeyValueHeads
 	layers, maxSeq := int32(topo.NumLayers), int32(s.maxSeqLen)
@@ -1440,7 +1439,7 @@ func (s *CheckpointServeStep) launchLayersProfiled(
 		eps = 1e-5
 	}
 	scale := float32(1 / math.Sqrt(float64(hd)))
-	var noRows cudamem.Slice[int32]
+	var noRows cuda.Slice[int32]
 
 	if !runOp("embed", func() error {
 		return k(s.k.Embed).Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(s.embed, tokens, s.x, int32(h))
@@ -1562,7 +1561,7 @@ func (s *CheckpointServeStep) Close() error {
 		s.lt = 0
 	}
 	if s.arena != nil {
-		err = errors.Join(err, s.arena.Free())
+		err = errors.Join(err, s.arena.Close())
 		s.arena = nil
 	}
 	if s.mod != nil {
@@ -1888,7 +1887,7 @@ func (e *BatchEngine) LoadCandidate(cubin []byte, symbol string) error {
 		owned = true
 		if symbol == "*" || symbol == "all" {
 			var nextK serveStepKernels
-			if err := cudalaunch.BindOwned(mod, &nextK); err != nil {
+			if err := cuda.Bind(mod, &nextK); err != nil {
 				err = errors.Join(err, mod.Close())
 				return fmt.Errorf("bind candidate module kernels: %w", err)
 			}

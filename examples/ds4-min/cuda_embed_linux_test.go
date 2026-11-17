@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 func TestCUDAEmbeddedSources(t *testing.T) {
@@ -119,7 +119,7 @@ func TestCUDAMathPTXIndependentOfWorkingDirectory(t *testing.T) {
 	var first, firstDir string
 	for _, dir := range []string{start, short, long} {
 		t.Chdir(dir)
-		cm, err := nvrtcx.Compile(cudaMathCompilationSource(), cudaMathCompileOptions(12, 1)...)
+		cm, err := nvrtc.Compile(cudaMathCompilationSource(), cudaMathCompileOptions(12, 1)...)
 		if err != nil {
 			t.Fatalf("compile math module in %s: %v", dir, err)
 		}

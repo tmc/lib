@@ -22,9 +22,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cuptibench"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // benchModel loads the model named by LAYA_MODEL at prec, skipping if it is
@@ -97,11 +96,11 @@ func benchPass(tb testing.TB, m *model) *pass {
 // workload describes one replay of p for the profiler. Nothing in launch
 // mutates its inputs, so a replay recomputes the same activations from the
 // weights and token ids uploaded by prepare and needs no reset.
-func (m *model) workload(p *pass) cuptibench.Workload {
-	return cuptibench.Workload{
+func (m *model) workload(p *pass) cuptix.Workload {
+	return cuptix.Workload{
 		View:        "full",
 		Streams:     []*cuda.Stream{m.stream},
-		Run:         func(s *cuptibench.Scope) error { return m.launch(p, s.Region) },
+		Run:         func(s *cuptix.BenchScope) error { return m.launch(p, s.Region) },
 		Synchronize: func() error { return m.stream.Synchronize(context.Background()) },
 		Preparation: "weights and token ids are uploaded once by prepare; launch only reads them " +
 			"and overwrites its own scratch, so each pass recomputes the same activations. " +
@@ -111,24 +110,24 @@ func (m *model) workload(p *pass) cuptibench.Workload {
 
 // benchPlan configures a counter plan for one mode. Limits are sized for the
 // ten region names launch uses, not for per-kernel attribution.
-func benchPlan(tb testing.TB, dev *cuda.Device, mode cuptibench.Mode, selectors ...string) *cuptibench.Plan {
+func benchPlan(tb testing.TB, dev *cuda.Device, mode cuptix.BenchMode, selectors ...string) *cuptix.BenchPlan {
 	tb.Helper()
-	metrics, err := cuptibench.Resolve(selectors...)
+	metrics, err := cuptix.Resolve(selectors...)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	depth := uint16(0) // only Regions may nest
-	if mode == cuptibench.Regions {
+	if mode == cuptix.BenchRegions {
 		depth = 4
 	}
-	plan, err := cuptibench.New(dev, cuptibench.Config{
-		CachePolicy:    cuptirange.CachePreserve,
+	plan, err := cuptix.New(dev, cuptix.BenchConfig{
+		CachePolicy:    cuptix.CachePreserve,
 		Metrics:        metrics,
 		Mode:           mode,
 		Operations:     1,
 		MaxConfigBytes: 16 << 20,
 		MaxDepth:       depth,
-		Limits: cuptirange.Limits{
+		Limits: cuptix.Limits{
 			MaxRanges:         256,
 			MaxRangeTreeNodes: 512,
 			MaxCounterBytes:   64 << 20,
@@ -186,7 +185,7 @@ func BenchmarkForwardWholeHalf(b *testing.B) { benchWhole(b, half) }
 func benchWhole(b *testing.B, prec precision) {
 	m := benchModel(b, prec)
 	p := benchPass(b, m)
-	cuptibench.Benchmark(b, benchPlan(b, m.dev, cuptibench.Whole, "time"), m.workload(p))
+	cuptix.Benchmark(b, benchPlan(b, m.dev, cuptix.BenchWhole, "time"), m.workload(p))
 }
 
 func BenchmarkForwardRegions(b *testing.B) { benchRegions(b, fast) }
@@ -197,7 +196,7 @@ func BenchmarkForwardRegionsHalf(b *testing.B) { benchRegions(b, half) }
 func benchRegions(b *testing.B, prec precision) {
 	m := benchModel(b, prec)
 	p := benchPass(b, m)
-	r := cuptibench.Benchmark(b, benchPlan(b, m.dev, cuptibench.Regions, "time"), m.workload(p))
+	r := cuptix.Benchmark(b, benchPlan(b, m.dev, cuptix.BenchRegions, "time"), m.workload(p))
 	reportRegions(b, r, "gpu__time_duration.sum")
 }
 
@@ -206,12 +205,12 @@ func benchRegions(b *testing.B, prec precision) {
 // the layer loop are summed by name and counted. Region metrics are inclusive,
 // so the root is not the sum of its children: the shortfall is time inside the
 // operation but outside every named phase.
-func reportRegions(tb testing.TB, r *cuptibench.Result, metric string) {
+func reportRegions(tb testing.TB, r *cuptix.BenchResult, metric string) {
 	tb.Helper()
 	if r == nil {
 		return
 	}
-	value := func(rg cuptibench.Range) (float64, bool) {
+	value := func(rg cuptix.Range) (float64, bool) {
 		for _, m := range rg.Metrics {
 			if m.Name == metric {
 				return m.Value, true

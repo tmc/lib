@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 func TestEgraphTemporaryArena(t *testing.T) {

@@ -20,8 +20,7 @@ import (
 
 	"github.com/tmc/lib/lm/speculative"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 const (
@@ -911,8 +910,8 @@ func (e *AfmoeModelBatchEngine) runGPUBatchedTokens(d *afmoeDecoder, slots []afm
 		chunk := slots[start:min(start+d.tile, len(slots))]
 		m := len(chunk)
 		err := d.dev.WithContext(func() error {
-			emit := func(l *cudalaunch.Launcher, args ...any) error { return l.Launch(args...) }
-			buf := func(name string, width int) cudamem.Slice[float32] { return d.f32["tokens_"+name].Slice(0, m*width) }
+			emit := func(l *cuda.Launcher, args ...any) error { return l.Launch(args...) }
+			buf := func(name string, width int) cuda.Slice[float32] { return d.f32["tokens_"+name].Slice(0, m*width) }
 			x, normed, post := buf("x", h), buf("norm", h), buf("post", h)
 			query, gate, attention, mlp := buf("q", q), buf("gate", q), buf("attention", q), buf("mlp", h)
 			tokenSlice, ids, pairs, offsets := afmoePrefillIntSlicesForExperts(d.tokenInts, m*k, c.NumExperts)
@@ -922,7 +921,7 @@ func (e *AfmoeModelBatchEngine) runGPUBatchedTokens(d *afmoeDecoder, slots []afm
 					return err
 				}
 			}
-			norm := func(src, weights, dst cudamem.Slice[float32]) error {
+			norm := func(src, weights, dst cuda.Slice[float32]) error {
 				return d.attn.emitHeadNorm(src, dst, weights, m, h, c.RmsNormEps, emit)
 			}
 			shape := afmoeAttentionShape{c.NumAttentionHeads, c.NumKeyValueHeads, hd}

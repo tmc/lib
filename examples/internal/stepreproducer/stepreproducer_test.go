@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func TestShadow(t *testing.T) {
@@ -106,9 +106,9 @@ func testMeta(source string) Meta {
 	m := Meta{
 		StepID:      17,
 		KVSource:    source,
-		KVHash:      fr.KVDigest([]byte("kv")),
+		KVHash:      iket.KVDigest([]byte("kv")),
 		GraphKey:    0x10002,
-		Kernels:     []fr.ReproducerKernel{{Name: "serve_rmsnorm", ModuleHash: strings.Repeat("ab", 32)}},
+		Kernels:     []iket.ReproducerKernel{{Name: "serve_rmsnorm", ModuleHash: strings.Repeat("ab", 32)}},
 		WeightsHash: strings.Repeat("cd", 32),
 		DType:       "bf16",
 		Settings:    []byte(`{"slots":4}`),
@@ -116,7 +116,7 @@ func testMeta(source string) Meta {
 		Cause:       "step_latency",
 		Tracing:     true,
 	}
-	if source == fr.KVPages {
+	if source == iket.KVPages {
 		m.KVFile = "reproducer/kv.bin"
 	}
 	return m
@@ -134,13 +134,13 @@ func testStep() (*Shadow, []Row, []int) {
 
 func TestBuild(t *testing.T) {
 	shadow, rows, outputs := testStep()
-	r, slots, err := Build(rows, outputs, shadow, testMeta(fr.KVPrefill))
+	r, slots, err := Build(rows, outputs, shadow, testMeta(iket.KVPrefill))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []fr.ReproducerRow{
-		{Kind: fr.RowDecode, Seq: 0, Pos: 4, SeqLen: 5, Tokens: []int32{34}, Prefix: []int32{30, 31, 32, 33}, Output: true},
-		{Kind: fr.RowPrompt, Seq: 1, Pos: 2, SeqLen: 5, Tokens: []int32{12, 13, 14}, Prefix: []int32{10, 11}, Output: true},
+	want := []iket.ReproducerRow{
+		{Kind: iket.RowDecode, Seq: 0, Pos: 4, SeqLen: 5, Tokens: []int32{34}, Prefix: []int32{30, 31, 32, 33}, Output: true},
+		{Kind: iket.RowPrompt, Seq: 1, Pos: 2, SeqLen: 5, Tokens: []int32{12, 13, 14}, Prefix: []int32{10, 11}, Output: true},
 	}
 	if !reflect.DeepEqual(r.Rows, want) {
 		t.Errorf("rows =\n%+v\nwant\n%+v", r.Rows, want)
@@ -152,7 +152,7 @@ func TestBuild(t *testing.T) {
 		t.Errorf("Validate: %v", err)
 	}
 
-	pages, _, err := Build(rows, outputs, nil, testMeta(fr.KVPages))
+	pages, _, err := Build(rows, outputs, nil, testMeta(iket.KVPages))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestBuild(t *testing.T) {
 		}
 	}
 
-	m := testMeta(fr.KVPrefill)
+	m := testMeta(iket.KVPrefill)
 	m.Eager = true
 	eager, _, err := Build(rows, outputs, shadow, m)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestBuild(t *testing.T) {
 	}
 
 	shadow.Forget(1, 1, 2)
-	if _, _, err := Build(rows, outputs, shadow, testMeta(fr.KVPrefill)); err == nil || !strings.Contains(err.Error(), "unknown contents") {
+	if _, _, err := Build(rows, outputs, shadow, testMeta(iket.KVPrefill)); err == nil || !strings.Contains(err.Error(), "unknown contents") {
 		t.Errorf("Build with forgotten prefix: %v, want unknown contents", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestBuild(t *testing.T) {
 func TestPlanReplayRoundTrip(t *testing.T) {
 	for _, chunk := range []int{1, 3, 64} {
 		shadow, rows, outputs := testStep()
-		r, _, err := Build(rows, outputs, shadow, testMeta(fr.KVPrefill))
+		r, _, err := Build(rows, outputs, shadow, testMeta(iket.KVPrefill))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestPlanReplayRoundTrip(t *testing.T) {
 			}
 			replay.Write(step)
 		}
-		got, slots, err := Build(p.Rows, p.Outputs, replay, testMeta(fr.KVPrefill))
+		got, slots, err := Build(p.Rows, p.Outputs, replay, testMeta(iket.KVPrefill))
 		if err != nil {
 			t.Fatalf("chunk %d: rebuild: %v", chunk, err)
 		}
@@ -215,7 +215,7 @@ func TestPlanReplayRoundTrip(t *testing.T) {
 
 func TestPlanReplayRefuses(t *testing.T) {
 	shadow, rows, outputs := testStep()
-	r, _, err := Build(rows, outputs, shadow, testMeta(fr.KVPrefill))
+	r, _, err := Build(rows, outputs, shadow, testMeta(iket.KVPrefill))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,14 +342,14 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
-func writeBundle(t *testing.T, r *fr.Reproducer, kv []byte) string {
+func writeBundle(t *testing.T, r *iket.Reproducer, kv []byte) string {
 	t.Helper()
-	b := fr.NewBundle(fr.Manifest{Reason: "step_latency", Reproducer: r})
+	b := iket.NewBundle(iket.Manifest{Reason: "step_latency", Reproducer: r})
 	if r.KVFile != "" {
 		b.Files[r.KVFile] = kv
 	}
 	var buf bytes.Buffer
-	if err := fr.WriteBundle(&buf, b); err != nil {
+	if err := iket.WriteBundle(&buf, b); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "reproducer.tar")
@@ -362,7 +362,7 @@ func writeBundle(t *testing.T, r *fr.Reproducer, kv []byte) string {
 func TestLoad(t *testing.T) {
 	kv := []byte("kv")
 	_, rows, outputs := testStep()
-	r, _, err := Build(rows, outputs, nil, testMeta(fr.KVPages))
+	r, _, err := Build(rows, outputs, nil, testMeta(iket.KVPages))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,11 +373,11 @@ func TestLoad(t *testing.T) {
 	if got.InputHash != r.InputHash || !bytes.Equal(pages, kv) {
 		t.Fatalf("Load = %s, %q; want %s, %q", got.InputHash, pages, r.InputHash, kv)
 	}
-	if _, _, err := Load(writeBundle(t, r, []byte("kV"))); !errors.Is(err, fr.ErrReproducerMismatch) {
+	if _, _, err := Load(writeBundle(t, r, []byte("kV"))); !errors.Is(err, iket.ErrReproducerMismatch) {
 		t.Fatalf("Load with corrupt pages: %v, want ErrReproducerMismatch", err)
 	}
 	r.Rows[0].SeqLen++
-	if _, _, err := Load(writeBundle(t, r, kv)); !errors.Is(err, fr.ErrReproducerMismatch) {
+	if _, _, err := Load(writeBundle(t, r, kv)); !errors.Is(err, iket.ErrReproducerMismatch) {
 		t.Fatalf("Load with edited seq_len: %v, want ErrReproducerMismatch", err)
 	}
 }
@@ -449,28 +449,28 @@ func TestWeightsHash(t *testing.T) {
 
 func TestDiff(t *testing.T) {
 	shadow, rows, outputs := testStep()
-	want, _, err := Build(rows, outputs, shadow, testMeta(fr.KVPrefill))
+	want, _, err := Build(rows, outputs, shadow, testMeta(iket.KVPrefill))
 	if err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
 		name string
-		edit func(r *fr.Reproducer)
+		edit func(r *iket.Reproducer)
 		diff string
 	}{
-		{"same", func(*fr.Reproducer) {}, "no field"},
-		{"observations only", func(r *fr.Reproducer) { r.StepTimeNs++; r.Cause = "x" }, "no field"},
-		{"rows", func(r *fr.Reproducer) { r.Rows[0].Tokens[0]++ }, "rows"},
-		{"kv hash", func(r *fr.Reproducer) { r.KVHash = strings.Repeat("ee", 32) }, "kv_hash"},
-		{"eager", func(r *fr.Reproducer) { r.Eager = true }, "graph_key"},
-		{"kernels and weights", func(r *fr.Reproducer) { r.Kernels = nil; r.WeightsHash = "" }, "kernels, weights_hash"},
-		{"dtype", func(r *fr.Reproducer) { r.DType = "fp8" }, "dtype"},
-		{"settings", func(r *fr.Reproducer) { r.Settings = json.RawMessage(`{"slots":5}`) }, "settings"},
-		{"settings whitespace", func(r *fr.Reproducer) { r.Settings = json.RawMessage(`{ "slots": 4 }`) }, "no field"},
+		{"same", func(*iket.Reproducer) {}, "no field"},
+		{"observations only", func(r *iket.Reproducer) { r.StepTimeNs++; r.Cause = "x" }, "no field"},
+		{"rows", func(r *iket.Reproducer) { r.Rows[0].Tokens[0]++ }, "rows"},
+		{"kv hash", func(r *iket.Reproducer) { r.KVHash = strings.Repeat("ee", 32) }, "kv_hash"},
+		{"eager", func(r *iket.Reproducer) { r.Eager = true }, "graph_key"},
+		{"kernels and weights", func(r *iket.Reproducer) { r.Kernels = nil; r.WeightsHash = "" }, "kernels, weights_hash"},
+		{"dtype", func(r *iket.Reproducer) { r.DType = "fp8" }, "dtype"},
+		{"settings", func(r *iket.Reproducer) { r.Settings = json.RawMessage(`{"slots":5}`) }, "settings"},
+		{"settings whitespace", func(r *iket.Reproducer) { r.Settings = json.RawMessage(`{ "slots": 4 }`) }, "no field"},
 	}
 	for _, tt := range tests {
 		got := *want
-		got.Rows = append([]fr.ReproducerRow(nil), want.Rows...)
+		got.Rows = append([]iket.ReproducerRow(nil), want.Rows...)
 		got.Rows[0].Tokens = slices.Clone(want.Rows[0].Tokens)
 		tt.edit(&got)
 		if d := Diff(want, &got); d != tt.diff {

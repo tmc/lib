@@ -6,16 +6,15 @@ import (
 	"math"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudasample"
-
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/rankgroup"
+
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	tensorparallel "github.com/tmc/lib/nvidia/x/ir/lower"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // A tpDecoder runs the e-graph decode step tensor-parallel over the ranks
@@ -34,9 +33,9 @@ import (
 // that every rank reads (red.global.add), which needs every rank on one
 // device; otherwise an [rankgroup.AllReducer] sums per-rank buffers.
 type tpDecoder struct {
-	g      *rankgroup.Group
-	ar     rankgroup.AllReducer // nil when fused
-	plan   *tensorparallel.Plan
+	g      *ncclx.Group
+	ar     ncclx.AllReducer // nil when fused
+	plan   *tensorparallel.TPPlan
 	head   *cudalower.Plan
 	rope   cudalower.QKNormRoPEKVAppend
 	qcast  *cudalower.Plan
@@ -54,7 +53,7 @@ type tpDecoder struct {
 	headLaunch []egraphLaunch
 	sample     driver.Function
 	logits     driver.DevicePtr
-	tokenOut   cudamem.Slice[int32]
+	tokenOut   cuda.Slice[int32]
 	hostOut    []int32
 }
 
@@ -74,7 +73,7 @@ type tpRank struct {
 // tpOptions configure newTPDecoder.
 type tpOptions struct {
 	TP      int
-	Mode    rankgroup.Mode
+	Mode    ncclx.Mode
 	Fuse    bool
 	Backend string // "device" or "nccl"
 	Splits  int    // attention splits per KV head
@@ -97,7 +96,7 @@ func newTPDecoder(dev *cuda.Device, w *ModelWeights, cfg *ModelConfig, gpuW *GPU
 	}()
 	switch opt.Backend {
 	case "device":
-		d.g, err = rankgroup.OnDevice(dev, opt.TP, opt.Mode)
+		d.g, err = ncclx.OnDevice(dev, opt.TP, opt.Mode)
 	case "nccl":
 		if opt.Fuse {
 			return nil, errors.New("-tp-fuse needs -tp-backend device: nccl ranks do not share an output buffer")
@@ -105,7 +104,7 @@ func newTPDecoder(dev *cuda.Device, w *ModelWeights, cfg *ModelConfig, gpuW *GPU
 		var devs []*cuda.Device
 		devs, err = tpDevices(dev, opt.TP)
 		if err == nil {
-			d.g, err = rankgroup.OnDevices(devs)
+			d.g, err = ncclx.OnDevices(devs)
 		}
 	default:
 		return nil, fmt.Errorf("unknown -tp-backend %q (want device or nccl)", opt.Backend)
@@ -156,9 +155,9 @@ func newTPDecoder(dev *cuda.Device, w *ModelWeights, cfg *ModelConfig, gpuW *GPU
 		if !opt.Fuse {
 			switch opt.Backend {
 			case "device":
-				d.ar, err = rankgroup.NewDeviceAllReduce(d.g)
+				d.ar, err = ncclx.NewDeviceAllReduce(d.g)
 			case "nccl":
-				d.ar, err = rankgroup.NewNCCLAllReduce(d.g)
+				d.ar, err = ncclx.NewNCCLAllReduce(d.g)
 			}
 			if err != nil {
 				return err
@@ -247,8 +246,8 @@ func (d *tpDecoder) compile() error {
 		dev := d.g.Device(r)
 		fns := make(map[string]driver.Function)
 		if _, ok := d.mods[dev]; !ok {
-			cm, err := nvrtcx.Compile(src.String(), nvrtcx.WithName("llama_tp.cu"), nvrtcx.WithDeviceArch(dev),
-				nvrtcx.WithStandard("c++20"), nvrtcx.WithNameExpressions(names...))
+			cm, err := nvrtc.Compile(src.String(), nvrtc.WithName("llama_tp.cu"), nvrtc.WithDeviceArch(dev),
+				nvrtc.WithStandard("c++20"), nvrtc.WithNameExpressions(names...))
 			if err != nil {
 				return fmt.Errorf("compile tp kernels: %w", releaseErrorOwner(err))
 			}
@@ -727,7 +726,7 @@ func (d *tpDecoder) benchVariant() string {
 	ar := "fused"
 	switch d.ar.(type) {
 	case nil:
-	case *rankgroup.NCCLAllReduce:
+	case *ncclx.NCCLAllReduce:
 		ar = "nccl"
 	default:
 		ar = "device"

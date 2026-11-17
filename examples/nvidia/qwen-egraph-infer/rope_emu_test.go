@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // ropeCase is one QwenFusedRoPEStoreKV launch.
@@ -76,7 +76,7 @@ func ropeRun(t *testing.T, src string, cases []ropeCase, ref func([]float32, int
 		}
 		return v
 	}
-	var bufs []cudahostemu.Buffer
+	var bufs []hostemu.Buffer
 	var launch []string
 	var qs, ks, vs [][]float32
 	for c, tt := range cases {
@@ -84,11 +84,11 @@ func ropeRun(t *testing.T, src string, cases []ropeCase, ref func([]float32, int
 		qs, ks, vs = append(qs, q), append(ks, k), append(vs, v)
 		cache := 4 * tt.kvHeads * ropeMaxSeq * tt.headDim
 		bufs = append(bufs,
-			cudahostemu.Buffer{Name: fmt.Sprint("q", c), CType: "float", Data: f32Bytes(q)},
-			cudahostemu.Buffer{Name: fmt.Sprint("k", c), CType: "float", Data: f32Bytes(k)},
-			cudahostemu.Buffer{Name: fmt.Sprint("v", c), CType: "float", Data: f32Bytes(v)},
-			cudahostemu.Buffer{Name: fmt.Sprint("kc", c), CType: "float", Data: cudahostemu.Poison(cache)},
-			cudahostemu.Buffer{Name: fmt.Sprint("vc", c), CType: "float", Data: cudahostemu.Poison(cache)},
+			hostemu.Buffer{Name: fmt.Sprint("q", c), CType: "float", Data: f32Bytes(q)},
+			hostemu.Buffer{Name: fmt.Sprint("k", c), CType: "float", Data: f32Bytes(k)},
+			hostemu.Buffer{Name: fmt.Sprint("v", c), CType: "float", Data: f32Bytes(v)},
+			hostemu.Buffer{Name: fmt.Sprint("kc", c), CType: "float", Data: hostemu.Poison(cache)},
+			hostemu.Buffer{Name: fmt.Sprint("vc", c), CType: "float", Data: hostemu.Poison(cache)},
 		)
 		launch = append(launch, fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(%d), 0, QwenFusedRoPEStoreKV, q%d, k%d, v%d, kc%d, vc%d, %d, %d, %d, %d, __uint_as_float(%#xu), %d)",
 			tt.qHeads, tt.headDim/2, c, c, c, c, c, tt.pos, tt.qHeads, tt.kvHeads, tt.headDim, math.Float32bits(ropeTheta), ropeMaxSeq))

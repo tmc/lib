@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestShapeAttentionAdmission(t *testing.T) {
@@ -19,8 +19,8 @@ func TestShapeAttentionAdmission(t *testing.T) {
 		for _, fault := range []string{"closed", "family", "position", "beyond-context", "raw-row", "raw-count", "compressed-count"} {
 			t.Run(string(rune('0'+variant))+"/"+fault, func(t *testing.T) {
 				r := new(cudaFoundation)
-				cache := &cudaShapeCache{r: r, plan: shapeCachePlan{layers: c.Layers, buffers: []shapeCacheBufferPlan{{layer: 2, name: "raw", elements: 512}, {layer: 2, name: "attention-cache", elements: 1024}}}, buffers: []cudamem.Slice[float32]{cacheTestSlice(t, 512, 1), cacheTestSlice(t, 1024, 2)}}
-				state := &cudaShapeForward{r: r, cache: cache, plan: shapeForwardPlan{config: c, context: 128}, scratch: map[string]cudamem.Slice[float32]{}}
+				cache := &cudaShapeCache{r: r, plan: shapeCachePlan{layers: c.Layers, buffers: []shapeCacheBufferPlan{{layer: 2, name: "raw", elements: 512}, {layer: 2, name: "attention-cache", elements: 1024}}}, buffers: []cuda.Slice[float32]{cacheTestSlice(t, 512, 1), cacheTestSlice(t, 1024, 2)}}
+				state := &cudaShapeForward{r: r, cache: cache, plan: shapeForwardPlan{config: c, context: 128}, scratch: map[string]cuda.Slice[float32]{}}
 				req := shapeAttentionRequest{layer: 2}
 				want := ""
 				switch fault {
@@ -46,7 +46,7 @@ func TestShapeAttentionAdmission(t *testing.T) {
 					req.compressedRows = 1
 					want = "invalid compressed cache bounds"
 				}
-				err := encodeShapeAttention(state, 1, req, cacheTestSlice(t, c.Heads, 3), cudamem.Slice[float32]{})
+				err := encodeShapeAttention(state, 1, req, cacheTestSlice(t, c.Heads, 3), cuda.Slice[float32]{})
 				if fault == "closed" {
 					if !errors.Is(err, dsv4.ErrClosed) {
 						t.Fatalf("closed error = %v", err)

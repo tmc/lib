@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestServePDStatsSpans(t *testing.T) {
@@ -15,7 +15,7 @@ func TestServePDStatsSpans(t *testing.T) {
 	s.addTransfer(servePDTransfer{RequestID: "a", Src: 0, Dst: 1, Positions: 300, Bytes: 300 << 15, Start: base, End: base.Add(2 * time.Millisecond)})
 	s.addTransfer(servePDTransfer{RequestID: "b", Src: 0, Dst: 1, Positions: 10, Bytes: 10 << 15, Start: base, End: base.Add(time.Millisecond)})
 	s.addChange(servePDRoleChange{From: servePDMixed, To: servePDPrefill, Start: base, End: base.Add(time.Second), Drained: 3})
-	trace := cudaotlp.DeterministicTraceID("test")
+	trace := cudaprof.DeterministicTraceID("test")
 	spans, err := s.spans(trace)
 	if err != nil {
 		t.Fatal(err)
@@ -54,11 +54,11 @@ func TestServePDSpansRegistered(t *testing.T) {
 	base := time.Unix(100, 0)
 	s.addTransfer(servePDTransfer{RequestID: "a", Src: 0, Dst: 1, Bytes: 1 << 15, Start: base, End: base.Add(time.Millisecond)})
 	s.addChange(servePDRoleChange{From: servePDPrefill, To: servePDMixed, Start: base, End: base.Add(time.Second), Drained: 1})
-	spans, err := s.spans(cudaotlp.DeterministicTraceID("test"))
+	spans, err := s.spans(cudaprof.DeterministicTraceID("test"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	stats, err := cudaotlp.InspectExport(spans)
+	stats, err := cudaprof.InspectExport(spans)
 	if err != nil {
 		t.Fatal(err)
 	}

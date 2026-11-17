@@ -5,7 +5,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // Exercise the wide I/O stride without allocating CUDA resources.
@@ -32,7 +32,7 @@ func TestBurstPrefillLayout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sh.rows != capacity || sh.outputs != stepdesc.PadRows(len(outputs)) || !sh.tiles || sh.singles != 0 {
+		if sh.rows != capacity || sh.outputs != mega.PadRows(len(outputs)) || !sh.tiles || sh.singles != 0 {
 			t.Fatalf("capacity %d: shape %+v", capacity, sh)
 		}
 		if got := s.hostIO[ioTiles*capacity+capacity-1]; got != int32(capacity/16) {
@@ -43,7 +43,7 @@ func TestBurstPrefillLayout(t *testing.T) {
 				t.Fatalf("capacity %d: corrupt row %d", capacity, i)
 			}
 		}
-		widths := stepdesc.PadWidths(capacity)
+		widths := mega.PadWidths(capacity)
 		if widths[len(widths)-1] != capacity {
 			t.Fatalf("plans stop at %d", widths[len(widths)-1])
 		}

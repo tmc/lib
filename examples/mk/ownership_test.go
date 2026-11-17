@@ -576,7 +576,7 @@ func isModuleAcquireCall(call *ast.CallExpr) bool {
 		return strings.HasPrefix(fn, "ModuleLoad")
 	case "cudatest":
 		return fn == "CompileSource"
-	case "nvrtcx":
+	case "nvrtc":
 		return strings.HasPrefix(fn, "Compile") || strings.HasPrefix(fn, "Load") || fn == "SpliceAndCompile"
 	}
 	return false
@@ -815,7 +815,7 @@ func TestMKResourceAndModuleOwnership(t *testing.T) {
 		if strings.Contains(src, "Acquire") ||
 			strings.Contains(src, "ModuleLoadData") ||
 			strings.Contains(src, "CompileSource") ||
-			strings.Contains(src, "nvrtcx") ||
+			strings.Contains(src, "nvrtc") ||
 			strings.Contains(src, "purego") {
 			acquireFilesChecked++
 		}
@@ -886,10 +886,10 @@ func leakedModule(ptx []byte) error {
 			bad: true,
 		},
 		{
-			name: "nvrtcx_compile_unchecked_error_fails",
+			name: "nvrtc_compile_unchecked_error_fails",
 			src: `package main
 func uncheckedCompile(src string) {
-	mod, _ := nvrtcx.Compile(src)
+	mod, _ := nvrtc.Compile(src)
 	defer mod.Close()
 }
 `,

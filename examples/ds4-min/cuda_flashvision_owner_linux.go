@@ -13,9 +13,8 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4vision"
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // flashVisionEncoder owns the encoder's stream, module, cuBLAS handle, weights
@@ -26,7 +25,7 @@ type flashVisionEncoder struct {
 	mu           sync.Mutex
 	device       *cuda.Device
 	module       driver.Module
-	arena        *cudamem.Arena
+	arena        *cuda.Arena
 	graph        flashVisionGraph
 	gridH, gridW int
 	ready        bool
@@ -53,9 +52,9 @@ func newFlashVisionEncoder(dev *cuda.Device, sidecar *dsv4vision.Sidecar, h, w i
 	if _, _, err := dsv4vision.Layout((h+2)/3, (w+2)/3, 0); err != nil {
 		return nil, err
 	}
-	e := &flashVisionEncoder{device: dev, arena: cudamem.NewArena(dev), gridH: h, gridW: w}
-	e.graph.weights = make(map[string]cudamem.Slice[uint16])
-	e.graph.buffer = make(map[string]cudamem.Slice[float32])
+	e := &flashVisionEncoder{device: dev, arena: cuda.NewArena(dev), gridH: h, gridW: w}
+	e.graph.weights = make(map[string]cuda.Slice[uint16])
+	e.graph.buffer = make(map[string]cuda.Slice[float32])
 	e.graph.kernels = make(map[string]driver.Function)
 	fail := func(err error) (*flashVisionEncoder, error) {
 		return e, fmt.Errorf("construct vision encoder: %w", err)
@@ -65,7 +64,7 @@ func newFlashVisionEncoder(dev *cuda.Device, sidecar *dsv4vision.Sidecar, h, w i
 	if err != nil {
 		return fail(err)
 	}
-	compiled, err := compileFlashVisionCUDA(flashVisionCUDA, nvrtcx.WithName("ds4_flashvision.cu"), nvrtcx.WithDeviceArch(dev), nvrtcx.WithFlag("--use_fast_math"))
+	compiled, err := compileFlashVisionCUDA(flashVisionCUDA, nvrtc.WithName("ds4_flashvision.cu"), nvrtc.WithDeviceArch(dev), nvrtc.WithFlag("--use_fast_math"))
 	if err != nil {
 		return fail(err)
 	}
@@ -112,7 +111,7 @@ func newFlashVisionEncoder(dev *cuda.Device, sidecar *dsv4vision.Sidecar, h, w i
 		for i := range v {
 			v[i] = binary.LittleEndian.Uint16(b[2*i:])
 		}
-		dst := cudamem.AllocIn[uint16](e.arena, name, count)
+		dst := cuda.AllocIn[uint16](e.arena, name, count)
 		if err := e.arena.Err(); err != nil {
 			return fail(err)
 		}
@@ -124,9 +123,9 @@ func newFlashVisionEncoder(dev *cuda.Device, sidecar *dsv4vision.Sidecar, h, w i
 	rows, aligned := h*w, ((h+2)/3)*((w+2)/3)
 	for name, count := range map[string]int{"patch": rows * 588, "a": rows * 1024, "b": rows * 1024, "qkv": rows * 3072, "q": rows * 1024, "k": rows * 1024, "v": rows * 1024,
 		"attn": rows * 1024, "mlp_w1": rows * 5632, "mlp_mid": rows * 2816, "align_in": aligned * 9216, "align_a": aligned * 4096, "align_b": aligned * 4096} {
-		e.graph.buffer[name] = cudamem.AllocIn[float32](e.arena, name, count)
+		e.graph.buffer[name] = cuda.AllocIn[float32](e.arena, name, count)
 	}
-	e.graph.activation = cudamem.AllocIn[uint16](e.arena, "activation-bf16", max(rows*2816, aligned*9216))
+	e.graph.activation = cuda.AllocIn[uint16](e.arena, "activation-bf16", max(rows*2816, aligned*9216))
 	if err := e.arena.Err(); err != nil {
 		return fail(err)
 	}
@@ -146,7 +145,7 @@ func (e *flashVisionEncoder) encode(patches dsv4vision.Patches) ([]float32, erro
 	if err := e.graph.buffer["patch"].CopyFromHost(patches.Values); err != nil {
 		return nil, err
 	}
-	var out cudamem.Slice[float32]
+	var out cuda.Slice[float32]
 	err := e.device.WithContext(func() error { var err error; out, err = e.graph.encode(e.gridH, e.gridW); return err })
 	if err != nil {
 		// Some earlier launches may still consume scratch after a later launch
@@ -233,7 +232,7 @@ func (e *flashVisionEncoder) closeWithOperations(ops flashVisionCloseOperations)
 		}
 	}
 	if e.arena != nil {
-		if err := e.arena.Free(); err != nil {
+		if err := e.arena.Close(); err != nil {
 			errs = append(errs, err)
 		} else {
 			e.arena = nil

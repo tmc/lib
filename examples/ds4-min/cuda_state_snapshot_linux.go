@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaStateSnapshot is a device-resident copy of the mutable request state.
@@ -16,13 +16,13 @@ import (
 // runtimes would silently turn a restore into a partial restore.
 type cudaStateSnapshot struct {
 	owner                      *cudaRuntime
-	arena                      *cudamem.Arena
+	arena                      *cuda.Arena
 	state                      cudaSessionState
 	logits                     []float32
 	pos                        int
 	closed                     bool
 	closing                    bool
-	closeArena                 func(*cudamem.Arena) error
+	closeArena                 func(*cuda.Arena) error
 	dspark                     *cudaDSparkFeatureSnapshot
 	generation                 uint64
 	steering                   steeringIdentity
@@ -31,11 +31,11 @@ type cudaStateSnapshot struct {
 
 var _ dsv4.Snapshot = (*cudaStateSnapshot)(nil)
 
-func cloneCUDAFloat(a *cudamem.Arena, name string, src cudamem.Slice[float32]) (cudamem.Slice[float32], error) {
+func cloneCUDAFloat(a *cuda.Arena, name string, src cuda.Slice[float32]) (cuda.Slice[float32], error) {
 	if src.Len() == 0 {
-		return cudamem.Slice[float32]{}, nil
+		return cuda.Slice[float32]{}, nil
 	}
-	dst := cudamem.AllocIn[float32](a, name, src.Len())
+	dst := cuda.AllocIn[float32](a, name, src.Len())
 	if err := a.Err(); err != nil {
 		return dst, err
 	}
@@ -45,11 +45,11 @@ func cloneCUDAFloat(a *cudamem.Arena, name string, src cudamem.Slice[float32]) (
 	return dst, nil
 }
 
-func cloneCUDAUint32(a *cudamem.Arena, name string, src cudamem.Slice[uint32]) (cudamem.Slice[uint32], error) {
+func cloneCUDAUint32(a *cuda.Arena, name string, src cuda.Slice[uint32]) (cuda.Slice[uint32], error) {
 	if src.Len() == 0 {
-		return cudamem.Slice[uint32]{}, nil
+		return cuda.Slice[uint32]{}, nil
 	}
-	dst := cudamem.AllocIn[uint32](a, name, src.Len())
+	dst := cuda.AllocIn[uint32](a, name, src.Len())
 	if err := a.Err(); err != nil {
 		return dst, err
 	}
@@ -59,11 +59,11 @@ func cloneCUDAUint32(a *cudamem.Arena, name string, src cudamem.Slice[uint32]) (
 	return dst, nil
 }
 
-func cloneCUDAInt32(a *cudamem.Arena, name string, src cudamem.Slice[int32]) (cudamem.Slice[int32], error) {
+func cloneCUDAInt32(a *cuda.Arena, name string, src cuda.Slice[int32]) (cuda.Slice[int32], error) {
 	if src.Len() == 0 {
-		return cudamem.Slice[int32]{}, nil
+		return cuda.Slice[int32]{}, nil
 	}
-	dst := cudamem.AllocIn[int32](a, name, src.Len())
+	dst := cuda.AllocIn[int32](a, name, src.Len())
 	if err := a.Err(); err != nil {
 		return dst, err
 	}
@@ -73,11 +73,11 @@ func cloneCUDAInt32(a *cudamem.Arena, name string, src cudamem.Slice[int32]) (cu
 	return dst, nil
 }
 
-func cloneCUDABytes(a *cudamem.Arena, name string, src cudamem.Slice[byte]) (cudamem.Slice[byte], error) {
+func cloneCUDABytes(a *cuda.Arena, name string, src cuda.Slice[byte]) (cuda.Slice[byte], error) {
 	if src.Len() == 0 {
-		return cudamem.Slice[byte]{}, nil
+		return cuda.Slice[byte]{}, nil
 	}
-	dst := cudamem.AllocIn[byte](a, name, src.Len())
+	dst := cuda.AllocIn[byte](a, name, src.Len())
 	if err := a.Err(); err != nil {
 		return dst, err
 	}
@@ -87,7 +87,7 @@ func cloneCUDABytes(a *cudamem.Arena, name string, src cudamem.Slice[byte]) (cud
 	return dst, nil
 }
 
-func cloneCUDACompressed(a *cudamem.Arena, name string, src cudaCompressedState) (cudaCompressedState, error) {
+func cloneCUDACompressed(a *cuda.Arena, name string, src cudaCompressedState) (cudaCompressedState, error) {
 	dst := src
 	var err error
 	if dst.cache, err = cloneCUDAFloat(a, name+"-cache", src.cache); err != nil {
@@ -105,12 +105,12 @@ func cloneCUDACompressed(a *cudamem.Arena, name string, src cudaCompressedState)
 	return dst, nil
 }
 
-func cloneCUDAState(a *cudamem.Arena, src cudaSessionState) (cudaSessionState, error) {
+func cloneCUDAState(a *cuda.Arena, src cudaSessionState) (cudaSessionState, error) {
 	dst := src
 	var err error
 	t := &src.cudaTokenState
 	u := &dst.cudaTokenState
-	clone := func(name string, p *cudamem.Slice[float32]) error {
+	clone := func(name string, p *cuda.Slice[float32]) error {
 		var e error
 		*p, e = cloneCUDAFloat(a, name, *p)
 		return e
@@ -120,7 +120,7 @@ func cloneCUDAState(a *cudamem.Arena, src cudaSessionState) (cudaSessionState, e
 			return dst, err
 		}
 	}
-	for name, p := range map[string]*cudamem.Slice[float32]{
+	for name, p := range map[string]*cuda.Slice[float32]{
 		"attention-pre": &u.attnPre, "query-lora": &u.qLora, "query-heads": &u.qHeads,
 		"kv-raw": &u.kvRaw, "kv-current": &u.kvCur, "compressor-kv": &u.compressorKV,
 		"compressor-gate": &u.compressorGate, "indexer-kv": &u.indexerKV,
@@ -140,7 +140,7 @@ func cloneCUDAState(a *cudamem.Arena, src cudaSessionState) (cudaSessionState, e
 			return dst, err
 		}
 	}
-	for name, p := range map[string]*cudamem.Slice[byte]{
+	for name, p := range map[string]*cuda.Slice[byte]{
 		"q80-input": &u.q80Input, "q81-input": &u.q81Input, "q81-experts": &u.q81Experts,
 		"q8k-input": &u.q8KInput, "q8k-experts": &u.q8KExperts,
 	} {
@@ -172,7 +172,7 @@ func cloneCUDAState(a *cudamem.Arena, src cudaSessionState) (cudaSessionState, e
 	return dst, nil
 }
 
-func restoreCUDAFloat(dst, src cudamem.Slice[float32], name string) error {
+func restoreCUDAFloat(dst, src cuda.Slice[float32], name string) error {
 	if dst.Len() != src.Len() {
 		return fmt.Errorf("restore %s: length %d, want %d", name, src.Len(), dst.Len())
 	}
@@ -187,7 +187,7 @@ func restoreCUDAState(dst *cudaSessionState, src cudaSessionState) error {
 		return dsv4.ErrClosed
 	}
 	d, s := &dst.cudaTokenState, &src.cudaTokenState
-	copyFloat := func(name string, a, b cudamem.Slice[float32]) error { return restoreCUDAFloat(a, b, name) }
+	copyFloat := func(name string, a, b cuda.Slice[float32]) error { return restoreCUDAFloat(a, b, name) }
 	for i := range d.hc {
 		if err := copyFloat(fmt.Sprintf("hc-%d", i), d.hc[i], s.hc[i]); err != nil {
 			return err
@@ -195,7 +195,7 @@ func restoreCUDAState(dst *cudaSessionState, src cudaSessionState) error {
 	}
 	for _, item := range []struct {
 		name     string
-		dst, src cudamem.Slice[float32]
+		dst, src cuda.Slice[float32]
 	}{
 		{"attention-pre", d.attnPre, s.attnPre}, {"query-lora", d.qLora, s.qLora}, {"query-heads", d.qHeads, s.qHeads},
 		{"kv-raw", d.kvRaw, s.kvRaw}, {"kv-current", d.kvCur, s.kvCur}, {"compressor-kv", d.compressorKV, s.compressorKV},
@@ -216,7 +216,7 @@ func restoreCUDAState(dst *cudaSessionState, src cudaSessionState) error {
 	}
 	for _, item := range []struct {
 		name     string
-		dst, src cudamem.Slice[byte]
+		dst, src cuda.Slice[byte]
 	}{{"q80-input", d.q80Input, s.q80Input}, {"q81-input", d.q81Input, s.q81Input}, {"q81-experts", d.q81Experts, s.q81Experts}, {"q8k-input", d.q8KInput, s.q8KInput}, {"q8k-experts", d.q8KExperts, s.q8KExperts}} {
 		if item.dst.Len() != item.src.Len() {
 			return fmt.Errorf("restore %s: length mismatch", item.name)
@@ -249,7 +249,7 @@ func restoreCUDAState(dst *cudaSessionState, src cudaSessionState) error {
 		}{{"attention", dst.layers[i].attn, src.layers[i].attn}, {"indexer", dst.layers[i].indexer, src.layers[i].indexer}} {
 			for _, item2 := range []struct {
 				suffix   string
-				dst, src cudamem.Slice[float32]
+				dst, src cuda.Slice[float32]
 			}{{"cache", item.dst.cache, item.src.cache}, {"kv", item.dst.stateKV, item.src.stateKV}, {"scores", item.dst.stateScore, item.src.stateScore}, {"pooled", item.dst.pooled, item.src.pooled}} {
 				if err := copyFloat(fmt.Sprintf("layer-%d-%s-%s", i, item.name, item2.suffix), item2.dst, item2.src); err != nil {
 					return err
@@ -271,7 +271,7 @@ func (s *cudaStateSnapshot) Close() error {
 	}
 	release := s.closeArena
 	if release == nil {
-		release = func(a *cudamem.Arena) error { return a.Free() }
+		release = func(a *cuda.Arena) error { return a.Close() }
 	}
 	if err := release(s.arena); err != nil {
 		return err

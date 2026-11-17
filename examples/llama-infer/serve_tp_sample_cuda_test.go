@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 func tpSampleRanks(t *testing.T, tp *serveTPStep) {
@@ -112,7 +112,7 @@ func TestServeTP2SampledEqualLogits(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { step1.close() })
-	w2, err := tpShardGPUWeights(w1, cfg, 0, 1, dev, &cudamem.Tracker{})
+	w2, err := tpShardGPUWeights(w1, cfg, 0, 1, dev, &cuda.Tracker{})
 	if err != nil {
 		t.Fatal(err)
 	}

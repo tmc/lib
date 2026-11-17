@@ -5,7 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // serveMegaMaxRows is the most rows one megakernel step runs: the c=16
@@ -101,7 +101,7 @@ const serveMegaAbortCTA0 = 4
 // into word 1, its number into word 2, and how many CTAs had arrived at it
 // into word 3. The host zeroes the per-CTA words after each step.
 var serveMegakernelSource = fmt.Sprintf("#define MEGA_ABORT_DEADLINE %du\n#define MEGA_ABORT_BAD_LAUNCH %du\n#define MEGA_ABORT_CTA0 %du\n",
-	stepdesc.AbortDeadline, stepdesc.AbortBadLaunch, serveMegaAbortCTA0) + serveMegakernelBody
+	mega.AbortDeadline, mega.AbortBadLaunch, serveMegaAbortCTA0) + serveMegakernelBody
 
 const serveMegakernelBody = `
 #define MEGA_WARP 32

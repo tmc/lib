@@ -14,10 +14,9 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvrtc"
+	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 func TestShapeGroupingPhysical(t *testing.T) {
@@ -122,13 +121,13 @@ func TestShapeGroupingPhysical(t *testing.T) {
 	if os.Getenv("NVRTC_LIB_PATH") != library || strings.Contains(source, "#include") {
 		t.Fatal("unqualified compiler/header selection")
 	}
-	opts := []nvrtcx.Option{nvrtcx.WithName("cuda_shape_group.cu"), nvrtcx.WithDeviceArch(d), nvrtcx.WithIncludePaths("/usr/local/cuda-13.0/include")}
-	flags, err := nvrtcx.CompileFlags(opts...)
+	opts := []nvrtc.Option{nvrtc.WithName("cuda_shape_group.cu"), nvrtc.WithDeviceArch(d), nvrtc.WithIncludePaths("/usr/local/cuda-13.0/include")}
+	flags, err := nvrtc.CompileFlags(opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("compile_flags=%q source_includes=none nvrtc_api_header_sealed_not_source_include", flags)
-	program, err := nvrtcx.Compile(source, opts...)
+	program, err := nvrtc.Compile(source, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,14 +138,14 @@ func TestShapeGroupingPhysical(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "group.cubin"), program.CUBIN(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	vm, vn, err := nvrtc.Version()
+	vm, vn, err := rawnvrtc.Version()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vm != 13 || vn != 0 || nvrtc.Path() != library {
-		t.Fatalf("wrong loaded NVRTC: %s %d.%d", nvrtc.Path(), vm, vn)
+	if vm != 13 || vn != 0 || rawnvrtc.Path() != library {
+		t.Fatalf("wrong loaded NVRTC: %s %d.%d", rawnvrtc.Path(), vm, vn)
 	}
-	t.Logf("device=%q cc=%d.%d driver=%d nvrtc=%d.%d source_sha256=%x cubin_sha256=%x driver_path=%q nvrtc_path=%q", name, major, minor, driverVersion, vm, vn, sha256.Sum256([]byte(source)), sha256.Sum256(program.CUBIN()), driver.Path(), nvrtc.Path())
+	t.Logf("device=%q cc=%d.%d driver=%d nvrtc=%d.%d source_sha256=%x cubin_sha256=%x driver_path=%q nvrtc_path=%q", name, major, minor, driverVersion, vm, vn, sha256.Sum256([]byte(source)), sha256.Sum256(program.CUBIN()), driver.Path(), rawnvrtc.Path())
 	maps, err := os.ReadFile("/proc/self/maps")
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +205,7 @@ func TestShapeGroupingPhysical(t *testing.T) {
 				}
 				ops := shapeGroupingDefaults(r)
 				ops.load = func() (driver.Module, driver.Function, error) {
-					m, _, err := program.LoadOutputWithLog(d, nvrtcx.OutputCUBIN)
+					m, _, err := program.LoadOutputWithLog(d, nvrtc.OutputCUBIN)
 					if err != nil {
 						return m, 0, err
 					}
@@ -226,8 +225,8 @@ func TestShapeGroupingPhysical(t *testing.T) {
 					values[1] = -1
 					values[7] = int32(c.Experts)
 				}
-				ids, err := cudamem.Alloc[int32](d, len(values))
-				owner.retainAllocation(ids.Ptr() != 0, ids.Free, err)
+				ids, err := cuda.Alloc[int32](d, len(values))
+				owner.retainAllocation(ids.Ptr() != 0, ids.Close, err)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -265,7 +264,7 @@ func TestShapeGroupingPhysical(t *testing.T) {
 				offsets[c.Experts] = int32(len(pairs))
 				for _, check := range []struct {
 					name   string
-					device cudamem.Slice[int32]
+					device cuda.Slice[int32]
 					want   []int32
 				}{{"offsets", s.offsets, offsets}, {"pairs", s.pairs, pairs}, {"active", s.active, active}, {"count", s.count, []int32{int32(len(active))}}, {"invalid", s.invalid, []int32{invalidCount}}} {
 					got := make([]int32, check.device.Len())

@@ -7,8 +7,7 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed afmoe_kv_ring.cu
@@ -557,7 +556,7 @@ func (m *afmoeKVRingModule) close(unload func(*driver.Module) error) error {
 	return release()
 }
 
-func (m *afmoeKVRingModule) emitWriteWithUndo(ringK, ringV, undoK, undoV, newK, newV cudamem.Slice[float32], pos, draftTokens, windowCap, kvWidth int, emit afmoeKernelEmitter) error {
+func (m *afmoeKVRingModule) emitWriteWithUndo(ringK, ringV, undoK, undoV, newK, newV cuda.Slice[float32], pos, draftTokens, windowCap, kvWidth int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.writeWithUndo == 0 || emit == nil {
 		return fmt.Errorf("afmoe kv ring write: module or emitter unavailable")
 	}
@@ -581,13 +580,13 @@ func (m *afmoeKVRingModule) emitWriteWithUndo(ringK, ringV, undoK, undoV, newK, 
 	}
 	gridX := uint32((kvWidth + 255) / 256)
 	return emit(
-		cudalaunch.Kernel(m.writeWithUndo).Grid(gridX, uint32(draftTokens), 1).Block(256, 1, 1),
+		cuda.RawKernel(m.writeWithUndo).Grid(gridX, uint32(draftTokens), 1).Block(256, 1, 1),
 		ringK, ringV, undoK, undoV, newK, newV,
 		int32(pos), int32(draftTokens), int32(windowCap), int32(kvWidth),
 	)
 }
 
-func (m *afmoeKVRingModule) emitRollbackUndo(ringK, ringV, undoK, undoV cudamem.Slice[float32], pos, accepted, draftTokens, windowCap, kvWidth int, emit afmoeKernelEmitter) error {
+func (m *afmoeKVRingModule) emitRollbackUndo(ringK, ringV, undoK, undoV cuda.Slice[float32], pos, accepted, draftTokens, windowCap, kvWidth int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.rollbackUndo == 0 || emit == nil {
 		return fmt.Errorf("afmoe kv ring rollback: module or emitter unavailable")
 	}
@@ -610,7 +609,7 @@ func (m *afmoeKVRingModule) emitRollbackUndo(ringK, ringV, undoK, undoV cudamem.
 	rejected := draftTokens - accepted
 	gridX := uint32((kvWidth + 255) / 256)
 	return emit(
-		cudalaunch.Kernel(m.rollbackUndo).Grid(gridX, uint32(rejected), 1).Block(256, 1, 1),
+		cuda.RawKernel(m.rollbackUndo).Grid(gridX, uint32(rejected), 1).Block(256, 1, 1),
 		ringK, ringV, undoK, undoV,
 		int32(pos), int32(accepted), int32(draftTokens), int32(windowCap), int32(kvWidth),
 	)
@@ -620,7 +619,7 @@ func (m *afmoeKVRingModule) emitRollbackUndo(ringK, ringV, undoK, undoV cudamem.
 // (1024-byte) shared memory, supporting maxPos up to 131,072 (128K) without
 // overflowing the 48 KiB dynamic shared-memory ceiling. stepState may be either
 // a 1-element [step_pos] slice or a 2-element [step_token, step_pos] slice.
-func (m *afmoeKVRingModule) emitDecodeRingAt(q, keys, values, out cudamem.Slice[float32], stepState cudamem.Slice[int32], maxPos, capRows int, s afmoeAttentionShape, window int, emit afmoeKernelEmitter) error {
+func (m *afmoeKVRingModule) emitDecodeRingAt(q, keys, values, out cuda.Slice[float32], stepState cuda.Slice[int32], maxPos, capRows int, s afmoeAttentionShape, window int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.decodeRingAt == 0 || emit == nil {
 		return fmt.Errorf("afmoe ring attention: module or emitter unavailable")
 	}
@@ -663,7 +662,7 @@ func (m *afmoeKVRingModule) emitDecodeRingAt(q, keys, values, out cudamem.Slice[
 		return fmt.Errorf("afmoe ring attention: overlapping buffers")
 	}
 	return emit(
-		cudalaunch.Kernel(m.decodeRingAt).Grid(uint32(s.Heads), 1, 1).Block(256, 1, 1).SharedMem(AfmoeRingOnlineSharedBytes),
+		cuda.RawKernel(m.decodeRingAt).Grid(uint32(s.Heads), 1, 1).Block(256, 1, 1).SharedMem(AfmoeRingOnlineSharedBytes),
 		q, keys, values, out, stepState, posOffset,
 		int32(maxPos), int32(capRows), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(window),
 	)

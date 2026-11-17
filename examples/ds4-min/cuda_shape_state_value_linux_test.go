@@ -19,7 +19,6 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // This gate exercises the production State owners and dispatch methods. It is
@@ -144,10 +143,10 @@ func TestShapeStateNativeValues(t *testing.T) {
 	if cachePlan.bytes+plan.bytes+consumerBytes+uint64(c.Embed+c.Heads)*4+(360<<20) > limit {
 		t.Fatal("State fixture exceeds bounded 512MiB device allocation")
 	}
-	upload := func(values []float32) cudamem.Slice[float32] {
+	upload := func(values []float32) cuda.Slice[float32] {
 		t.Helper()
-		v, err := cudamem.Alloc[float32](d, len(values))
-		owner.retainAllocation(v.Ptr() != 0, v.Free, err)
+		v, err := cuda.Alloc[float32](d, len(values))
+		owner.retainAllocation(v.Ptr() != 0, v.Close, err)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +155,7 @@ func TestShapeStateNativeValues(t *testing.T) {
 		}
 		return v
 	}
-	weights := make(map[string]cudamem.Slice[float32])
+	weights := make(map[string]cuda.Slice[float32])
 	ones := make([]float32, c.Embed)
 	for i := range ones {
 		ones[i] = 1
@@ -183,7 +182,7 @@ func TestShapeStateNativeValues(t *testing.T) {
 	}
 	_, _, _, sinks, _ := shapeAttentionFixture(c.Heads)
 	sink := upload(sinks)
-	read := func(v cudamem.Slice[float32]) []float32 {
+	read := func(v cuda.Slice[float32]) []float32 {
 		t.Helper()
 		if err := d.WithContext(driver.CtxSynchronize); err != nil {
 			t.Fatal(err)
@@ -293,7 +292,7 @@ func TestShapeStateNativeValues(t *testing.T) {
 			t.Fatal(err)
 		}
 		mask = mask.Slice(0, indexed.rows)
-		scores, err := cudamem.Reinterpret[float32](consumers.buffers["attention-scores"])
+		scores, err := cuda.Reinterpret[float32](consumers.buffers["attention-scores"])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -345,7 +344,7 @@ func shapeStateRMSReference(input []float32, groups int) []float32 {
 	return output
 }
 
-func shapeStateAttentionFixture(t *testing.T, r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, norm cudamem.Slice[float32], owner *shapeStateNativeOwner) (shapeAttentionWeights, func([]float32) ([]float32, []float32), func([]float32) []float32) {
+func shapeStateAttentionFixture(t *testing.T, r *cudaFoundation, c dsv4shape.Config, binding *dsv4shape.Binding, norm cuda.Slice[float32], owner *shapeStateNativeOwner) (shapeAttentionWeights, func([]float32) ([]float32, []float32), func([]float32) []float32) {
 	t.Helper()
 	weight := func(suffix string, cols, rows, groups int) (cudaModelTensor, func([]float32) []float32) {
 		t.Helper()
@@ -369,8 +368,8 @@ func shapeStateAttentionFixture(t *testing.T, r *cudaFoundation, c dsv4shape.Con
 				}
 			}
 		}
-		v, err := cudamem.Alloc[byte](r.device, len(values))
-		owner.retainAllocation(v.Ptr() != 0, v.Free, err)
+		v, err := cuda.Alloc[byte](r.device, len(values))
+		owner.retainAllocation(v.Ptr() != 0, v.Close, err)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -428,8 +427,8 @@ func shapeStateCompressorFixture(t *testing.T, r *cudaFoundation, c dsv4shape.Co
 	width := 2 * head
 	upload := func(name string, values []uint16, dims []uint64) cudaModelTensor {
 		t.Helper()
-		v, err := cudamem.Alloc[uint16](r.device, len(values))
-		owner.retainAllocation(v.Ptr() != 0, v.Free, err)
+		v, err := cuda.Alloc[uint16](r.device, len(values))
+		owner.retainAllocation(v.Ptr() != 0, v.Close, err)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -466,8 +465,8 @@ func shapeStateCompressorFixture(t *testing.T, r *cudaFoundation, c dsv4shape.Co
 	for i := range normValues {
 		normValues[i] = 1
 	}
-	v, err := cudamem.Alloc[float32](r.device, head)
-	owner.retainAllocation(v.Ptr() != 0, v.Free, err)
+	v, err := cuda.Alloc[float32](r.device, head)
+	owner.retainAllocation(v.Ptr() != 0, v.Close, err)
 	if err != nil {
 		t.Fatal(err)
 	}

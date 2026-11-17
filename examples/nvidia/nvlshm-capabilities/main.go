@@ -3,10 +3,9 @@ package main
 
 import (
 	"fmt"
-	"log"
-
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvlshm"
+	"github.com/tmc/lib/nvidia/x/fabric/nvlshm"
+	"log"
 )
 
 func main() {

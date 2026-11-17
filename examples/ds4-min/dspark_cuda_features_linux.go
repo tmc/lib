@@ -9,9 +9,8 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_dspark_features.cu
@@ -30,8 +29,8 @@ type cudaDSparkFeatures struct {
 	block      int
 	targets    []int
 	captured   []bool
-	features   cudamem.Slice[float32]
-	status     cudamem.Slice[uint32]
+	features   cuda.Slice[float32]
+	status     cuda.Slice[uint32]
 	module     driver.Module
 	function   driver.Function
 	position   int
@@ -59,20 +58,20 @@ func newCUDADSparkFeatures(request *cudaRequestState, model *dsparkModel) (_ *cu
 			err = finishBackendCleanup(err, f)
 		}
 	}()
-	f.features, err = cudamem.Alloc[float32](r.device, len(f.targets)*Flash.Embed)
+	f.features, err = cuda.Alloc[float32](r.device, len(f.targets)*Flash.Embed)
 	if err != nil {
 		return nil, err
 	}
-	f.status, err = cudamem.Alloc[uint32](r.device, 1)
+	f.status, err = cuda.Alloc[uint32](r.device, 1)
 	if err != nil {
 		return nil, err
 	}
-	compiled, err := nvrtcx.Compile(cudaDSparkFeatureSource, nvrtcx.WithName("cuda_dspark_features.cu"), nvrtcx.WithDeviceArch(r.device))
+	compiled, err := nvrtc.Compile(cudaDSparkFeatureSource, nvrtc.WithName("cuda_dspark_features.cu"), nvrtc.WithDeviceArch(r.device))
 	if err != nil {
 		return nil, err
 	}
 	// Physical CUBIN only: a load error cannot silently choose a PTX JIT.
-	f.module, _, err = compiled.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	f.module, _, err = compiled.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +151,7 @@ func (f *cudaDSparkFeatures) begin(position, token int) error {
 
 // capture runs immediately after a selected layer's post-FFN HC expansion,
 // on the same request stream. Metadata remains pending until seal succeeds.
-func (f *cudaDSparkFeatures) capture(layer, position int, hc cudamem.Slice[float32]) (err error) {
+func (f *cudaDSparkFeatures) capture(layer, position int, hc cuda.Slice[float32]) (err error) {
 	defer func() {
 		if err != nil && f != nil {
 			f.invalidate()
@@ -166,7 +165,7 @@ func (f *cudaDSparkFeatures) capture(layer, position int, hc cudamem.Slice[float
 		return err
 	}
 	err = f.r.withContext(func() error {
-		return cudalaunch.Kernel(f.function).Grid(16, 1, 1).Block(256, 1, 1).On(f.r.stream()).Launch(hc, f.features, f.status, uint32(slot))
+		return cuda.RawKernel(f.function).Grid(16, 1, 1).Block(256, 1, 1).On(f.r.stream()).Launch(hc, f.features, f.status, uint32(slot))
 	})
 	if err != nil {
 		return err
@@ -273,15 +272,15 @@ func (f *cudaDSparkFeatures) close() error {
 			return err
 		}
 	}
-	if err := f.features.Free(); err != nil {
+	if err := f.features.Close(); err != nil {
 		errs = append(errs, err)
 	} else {
-		f.features = cudamem.Slice[float32]{}
+		f.features = cuda.Slice[float32]{}
 	}
-	if err := f.status.Free(); err != nil {
+	if err := f.status.Close(); err != nil {
 		errs = append(errs, err)
 	} else {
-		f.status = cudamem.Slice[uint32]{}
+		f.status = cuda.Slice[uint32]{}
 	}
 	f.invalidate()
 	return errors.Join(errs...)

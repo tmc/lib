@@ -24,7 +24,7 @@ func testNSYSArgs() []string {
 func TestNSYSCanonicalContract(t *testing.T) {
 	for _, release := range []string{"2024.2", "2025.3"} {
 		t.Run(release, func(t *testing.T) {
-			schema, err := os.ReadFile("../../../../nvidia/x/nsightsystems/testdata/schema-" + release + ".sql")
+			schema, err := os.ReadFile("../../../../nvidia/x/obs/telemetry/testdata/schema-" + release + ".sql")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,11 +127,11 @@ func TestNSYSWindowProvenance(t *testing.T) {
 }
 
 func TestNSYSAllCanonicalEvents(t *testing.T) {
-	schema, err := os.ReadFile("../../../../nvidia/x/nsightsystems/testdata/schema-2024.2.sql")
+	schema, err := os.ReadFile("../../../../nvidia/x/obs/telemetry/testdata/schema-2024.2.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile("../../../../nvidia/x/nsightsystems/testdata/rows-2024.2.sql")
+	data, err := os.ReadFile("../../../../nvidia/x/obs/telemetry/testdata/rows-2024.2.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // PageSize is the attention page size: page i of a sequence holds its

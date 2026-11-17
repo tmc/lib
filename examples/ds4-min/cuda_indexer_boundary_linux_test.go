@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/lm/quant"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Exercise compress itself across the first indexer-selection boundary. Earlier
@@ -17,7 +17,7 @@ import (
 func TestCUDAIndexerProjectionBoundary(t *testing.T) {
 	f := cudaSynthFoundation(t)
 	r := &cudaRuntime{cudaFoundation: f}
-	alloc := func(n int) cudamem.Slice[float32] { return cudaTestAlloc(t, f, n) }
+	alloc := func(n int) cuda.Slice[float32] { return cudaTestAlloc(t, f, n) }
 	zeros := func(name string, cols, rows int) cudaModelTensor {
 		return cudaSynthTensor(t, f, name, 1, []uint64{uint64(cols), uint64(rows)}, make([]byte, 2*cols*rows))
 	}
@@ -69,12 +69,12 @@ func TestCUDAIndexerProjectionBoundary(t *testing.T) {
 	s := cudaTokenState{attnNorm: cudaSynthUpload(t, f, hin), qLora: cudaSynthUpload(t, f, qin),
 		compressorKV: alloc(1024), compressorGate: alloc(1024), indexerKV: alloc(256), indexerGate: alloc(256),
 		indexerQ: alloc(8192), indexerWeights: alloc(64), indexerScratch: alloc(8192), indexerScores: alloc(514)}
-	allowed, err := cudamem.Alloc[uint32](f.device, 514)
+	allowed, err := cuda.Alloc[uint32](f.device, 514)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := allowed.Free(); err != nil {
+		if err := allowed.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -82,12 +82,12 @@ func TestCUDAIndexerProjectionBoundary(t *testing.T) {
 	// Retain production's scratch precondition even though the correct F16
 	// dispatch does not consume it. Restoring the old Q8_0 dispatch must reach
 	// the tensor-type refusal rather than fail earlier on missing scratch.
-	q80Input, err := cudamem.Alloc[byte](f.device, 1024/32*36)
+	q80Input, err := cuda.Alloc[byte](f.device, 1024/32*36)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := q80Input.Free(); err != nil {
+		if err := q80Input.Close(); err != nil {
 			t.Error(err)
 		}
 	})

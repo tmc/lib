@@ -8,8 +8,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/modelopt"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	modelopt "github.com/tmc/lib/nvidia/x/nn/ckpt"
 )
 
 // This file is the host reference forward of one Qwen3.5-MoE decoder layer,
@@ -137,20 +137,20 @@ type qwen35Layer struct {
 	sharedExpertGate               *qwen35Matrix
 	expert                         func(e int) (*qwen35Expert, error)
 
-	// Rounding sites, resolved from a cudadtype.Plan by setPlan.
-	routed cudadtype.Site // moe.routed: the weighted sum of routed experts
+	// Rounding sites, resolved from a cuda.Plan by setPlan.
+	routed cuda.Site // moe.routed: the weighted sum of routed experts
 }
 
 // qwen35FP32Plan is the float32 reference's plan: float32 results, the
 // routed-expert sum accumulated in float64.
-var qwen35FP32Plan = cudadtype.Plan{
-	"moe.routed": {Store: cudadtype.F32, Acc: cudadtype.F64},
+var qwen35FP32Plan = cuda.Plan{
+	"moe.routed": {Store: cuda.F32, Acc: cuda.F64},
 }
 
 // setPlan resolves l's rounding sites from p. It is an error for p to lack
 // a site l reads or to name one l does not read.
-func (l *qwen35Layer) setPlan(p cudadtype.Plan) error {
-	sites := map[string]*cudadtype.Site{"moe.routed": &l.routed}
+func (l *qwen35Layer) setPlan(p cuda.Plan) error {
+	sites := map[string]*cuda.Site{"moe.routed": &l.routed}
 	for name := range p {
 		if sites[name] == nil {
 			return fmt.Errorf("qwen35 layer %d: plan site %q is not read by the layer", l.idx, name)
@@ -623,7 +623,7 @@ func (l *qwen35Layer) moe(h [][]float32, tr qwen35Trace) ([][]float32, error) {
 // qwen35RoutedSum returns the sum over i of ys[i]·w[i], in order, with
 // site's numerics: each float32 product accumulated by site.Add and the
 // sum rounded to site.Store.
-func qwen35RoutedSum(site cudadtype.Site, ys [][]float32, w []float32) []float32 {
+func qwen35RoutedSum(site cuda.Site, ys [][]float32, w []float32) []float32 {
 	if len(ys) == 0 {
 		return nil
 	}

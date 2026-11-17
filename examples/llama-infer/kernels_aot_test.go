@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaprecompiled"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/fatbin"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // TestAOTMatchesCompileOptions checks that each precompiled image is built
@@ -16,12 +16,12 @@ import (
 // and not the other would make the code that runs depend on whether the
 // binary has an image.
 func TestAOTMatchesCompileOptions(t *testing.T) {
-	arch := nvrtcx.WithPhysicalArch(8, 9)
+	arch := nvrtc.WithPhysicalArch(8, 9)
 	tests := []struct {
 		name   string
-		aot    *cudaprecompiled.Module
+		aot    *fatbin.Module
 		source string
-		opts   []nvrtcx.Option
+		opts   []nvrtc.Option
 	}{
 		{"serve", serveImage(true), "serve.cu", serveKernelOptions(arch, true)},
 		{"serve IKET", serveImage(false), "serve.cu", serveKernelOptions(arch, false)},
@@ -29,7 +29,7 @@ func TestAOTMatchesCompileOptions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			flags, err := nvrtcx.CompileFlags(tt.opts...)
+			flags, err := nvrtc.CompileFlags(tt.opts...)
 			if err != nil {
 				t.Fatal(err)
 			}

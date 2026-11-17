@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // llama3_8B is Meta-Llama-3-8B's shape.
@@ -93,9 +93,9 @@ func TestBuildEgraphPlans(t *testing.T) {
 	}
 }
 
-func mustProfile(t *testing.T, name string) cudadevicetable.Profile {
+func mustProfile(t *testing.T, name string) devicetable.Profile {
 	t.Helper()
-	p, err := cudadevicetable.LookupProfile(name)
+	p, err := devicetable.LookupProfile(name)
 	if err != nil {
 		t.Fatal(err)
 	}

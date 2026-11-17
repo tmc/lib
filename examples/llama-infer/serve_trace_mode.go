@@ -5,14 +5,14 @@ package main
 import (
 	"fmt"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // serveTracing is derived from one immutable settings snapshot.
 type serveTracing struct {
-	Mode      cudaotlp.TraceMode
+	Mode      cudaprof.TraceMode
 	ModeSet   bool
-	Sample    cudaotlp.TraceSample
+	Sample    cudaprof.TraceSample
 	Tracing   servesettings.Tracing
 	Export    IKETTraceOptions
 	Telemetry bool
@@ -26,22 +26,22 @@ func serveTracingFromSettings(snapshot *servesettings.Snapshot) (serveTracing, e
 	if err != nil {
 		return serveTracing{}, err
 	}
-	sample, err := cudaotlp.ParseTraceSample(t.Sample)
+	sample, err := cudaprof.ParseTraceSample(t.Sample)
 	if err != nil {
 		return serveTracing{}, err
 	}
 	result := serveTracing{ModeSet: t.Mode != "", Sample: sample, Tracing: t, Telemetry: t.Telemetry}
 	if result.ModeSet {
-		result.Mode, err = cudaotlp.ParseTraceMode(t.Mode)
+		result.Mode, err = cudaprof.ParseTraceMode(t.Mode)
 		if err != nil {
 			return serveTracing{}, err
 		}
 	} else if t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" || t.RequestsEnabled {
-		result.Mode = cudaotlp.TraceModeIKETStage
+		result.Mode = cudaprof.TraceModeIKETStage
 	} else if t.StepLogPath != "" {
-		result.Mode = cudaotlp.TraceModeStep
+		result.Mode = cudaprof.TraceModeStep
 	} else if t.Telemetry {
-		result.Mode = cudaotlp.TraceModeTelemetry
+		result.Mode = cudaprof.TraceModeTelemetry
 	}
 	opts, err := traceOptionsFromSettings(snapshot)
 	if err != nil {
@@ -51,9 +51,9 @@ func serveTracingFromSettings(snapshot *servesettings.Snapshot) (serveTracing, e
 	if !result.ModeSet && (t.IKETEnabled || t.IKETOTLPOut != "" || t.IKETPerfettoOut != "" || t.RequestsEnabled) {
 		switch opts.Level {
 		case IKETLevelStep, IKETLevelLayer, IKETLevelKernel:
-			result.Mode = cudaotlp.TraceModeIKETKernel
+			result.Mode = cudaprof.TraceModeIKETKernel
 		case IKETLevelAllWarps, IKETLevelFull:
-			result.Mode = cudaotlp.TraceModeIKETWarps
+			result.Mode = cudaprof.TraceModeIKETWarps
 		}
 	}
 	return result, nil

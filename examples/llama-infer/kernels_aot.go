@@ -1,12 +1,12 @@
 package main
 
-import "github.com/tmc/lib/nvidia/x/nvrtcx"
+import "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 
 // The serve and forward kernels can be precompiled into the binary, which
 // removes the NVRTC compile from startup. On a CUDA host with NVRTC,
 // nvJitLink and nvFatbin:
 //
-//	go generate -run cudaprecompile
+//	go generate -run precompile
 //	go build -tags llamaaot
 //
 // go generate writes each image (*_aot.bin) and the file that embeds it
@@ -24,23 +24,23 @@ import "github.com/tmc/lib/nvidia/x/nvrtcx"
 // no PTX, which an exact image never uses. A host whose NVRTC lacks a target can run the command
 // with a shorter -arch; devices it omits then compile at startup. That
 // rewrites the committed binding, which records -arch, so don't commit it.
-// cudaprecompile -check reports whether the files are current, and
+// cudabin precompile -check reports whether the files are current, and
 // -check -noimage, which needs no CUDA, whether the bindings are.
-// cudaprecompile -noimage rewrites only the committed bindings
+// cudabin precompile -noimage rewrites only the committed bindings
 // (serve_aot.go, serve_iket_aot.go, forward_aot.go) and needs no CUDA.
 //
 // The options must match the NVRTC path's, which
 // TestAOTMatchesCompileOptions checks (go test -tags llamaaot).
 
-//go:generate go run github.com/tmc/lib/nvidia/x/cmd/cudaprecompile -var serveAOT -o serve_aot.go -tag llamaaot -tagbinding -exact -arch sm_89,sm_90a,sm_100a,sm_103a,sm_120a,sm_121a -D CUDAPROFILE_DISABLE=1 serve.cu
-//go:generate go run github.com/tmc/lib/nvidia/x/cmd/cudaprecompile -var serveIKETAOT -o serve_iket_aot.go -tag llamaaot -tagbinding -exact -arch sm_89,sm_90a,sm_100a,sm_103a,sm_120a,sm_121a -D LLAMA_SERVE_IKET=1 serve.cu
-//go:generate go run github.com/tmc/lib/nvidia/x/cmd/cudaprecompile -var forwardAOT -o forward_aot.go -tag llamaaot -tagbinding -exact -arch sm_89,sm_90a,sm_100a,sm_103a,sm_120a,sm_121a forward.cu
+//go:generate go run -C ../../nvidia/x/cmd ./cudabin precompile -dir ../../../examples/llama-infer -var serveAOT -o serve_aot.go -tag llamaaot -tagbinding -exact -arch sm_89,sm_90a,sm_100a,sm_103a,sm_120a,sm_121a -D CUDAPROFILE_DISABLE=1 serve.cu
+//go:generate go run -C ../../nvidia/x/cmd ./cudabin precompile -dir ../../../examples/llama-infer -var serveIKETAOT -o serve_iket_aot.go -tag llamaaot -tagbinding -exact -arch sm_89,sm_90a,sm_100a,sm_103a,sm_120a,sm_121a -D LLAMA_SERVE_IKET=1 serve.cu
+//go:generate go run -C ../../nvidia/x/cmd ./cudabin precompile -dir ../../../examples/llama-infer -var forwardAOT -o forward_aot.go -tag llamaaot -tagbinding -exact -arch sm_89,sm_90a,sm_100a,sm_103a,sm_120a,sm_121a forward.cu
 
 // forwardKernelOptions returns the NVRTC options for forward.cu, with arch
 // selecting the target.
-func forwardKernelOptions(arch nvrtcx.Option) []nvrtcx.Option {
-	return []nvrtcx.Option{
-		nvrtcx.WithName("llama_forward.cu"),
+func forwardKernelOptions(arch nvrtc.Option) []nvrtc.Option {
+	return []nvrtc.Option{
+		nvrtc.WithName("llama_forward.cu"),
 		arch,
 	}
 }

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
 const (
@@ -108,7 +108,7 @@ func TestFusedRMSNormQKVRoPEStoreParity(t *testing.T) {
 					dvCache := d.upload(baseCache.v)
 					grid := p.QKVRoPEStoreGrid()
 					if err := d.dev.WithContext(func() error {
-						return cudalaunch.Kernel(d.gm.fusedQKVRoPEStoreFn).Grid(grid, 1, 1).Block(128, 1, 1).
+						return cuda.RawKernel(d.gm.fusedQKVRoPEStoreFn).Grid(grid, 1, 1).Block(128, 1, 1).
 							Launch(
 								dx, dg, dwq, dwk, dwv, dbq, dbk, dbv,
 								dq, dkCache, dvCache,
@@ -128,27 +128,27 @@ func TestFusedRMSNormQKVRoPEStoreParity(t *testing.T) {
 					uKCache := d.upload(baseCache.k)
 					uVCache := d.upload(baseCache.v)
 					if err := d.dev.WithContext(func() error {
-						if err := cudalaunch.Kernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
+						if err := cuda.RawKernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
 							Launch(dx, dg, dNorm, int32(p.hidden), p.epsilon); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.qDim), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.qDim), 1, 1).Block(128, 1, 1).
 							Launch(dNorm, dwq, dbq, uQ, int32(p.hidden), int32(p.qDim)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
 							Launch(dNorm, dwk, dbk, uK, int32(p.hidden), int32(p.kvDim)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
 							Launch(dNorm, dwv, dbv, uV, int32(p.hidden), int32(p.kvDim)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.ropeFn).Grid(uint32(p.qHeads), 1, 1).Block(uint32(p.headDim/2), 1, 1).
+						if err := cuda.RawKernel(d.gm.ropeFn).Grid(uint32(p.qHeads), 1, 1).Block(uint32(p.headDim/2), 1, 1).
 							Launch(uQ, uK, int32(pos), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), p.theta); err != nil {
 							return err
 						}
-						return cudalaunch.Kernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).
+						return cuda.RawKernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).
 							Launch(uK, uV, uKCache, uVCache, int32(pos), int32(p.kvHeads), int32(p.headDim))
 					}); err != nil {
 						t.Fatal(err)
@@ -243,7 +243,7 @@ func TestFusedOutProjResidualParity(t *testing.T) {
 			dWO := d.upload(wo)
 			dOut := d.upload(make([]float32, hidden))
 			if err := d.dev.WithContext(func() error {
-				return cudalaunch.Kernel(d.gm.fusedOutProjResFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
+				return cuda.RawKernel(d.gm.fusedOutProjResFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
 					Launch(dAttn, dRes, dWO, dOut, int32(qDim), int32(hidden))
 			}); err != nil {
 				t.Fatal(err)
@@ -252,11 +252,11 @@ func TestFusedOutProjResidualParity(t *testing.T) {
 			uProj := d.upload(make([]float32, hidden))
 			uOut := d.upload(residual)
 			if err := d.dev.WithContext(func() error {
-				if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
+				if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
 					Launch(dAttn, dWO, nullDevicePtr, uProj, int32(qDim), int32(hidden)); err != nil {
 					return err
 				}
-				return cudalaunch.Kernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
+				return cuda.RawKernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
 					Launch(uOut, uProj, int32(hidden))
 			}); err != nil {
 				t.Fatal(err)
@@ -299,7 +299,7 @@ func TestFusedRMSNormGateUpSwiGLUParity(t *testing.T) {
 			dUpW := d.upload(wUp)
 			dHB := d.upload(make([]float32, inter))
 			if err := d.dev.WithContext(func() error {
-				return cudalaunch.Kernel(d.gm.fusedGateUpSwiGLUFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
+				return cuda.RawKernel(d.gm.fusedGateUpSwiGLUFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
 					Launch(dx, dNormW, dGateW, dUpW, dHB, int32(hidden), int32(inter), eps)
 			}); err != nil {
 				t.Fatal(err)
@@ -310,19 +310,19 @@ func TestFusedRMSNormGateUpSwiGLUParity(t *testing.T) {
 			uUp := d.upload(make([]float32, inter))
 			uHB := d.upload(make([]float32, inter))
 			if err := d.dev.WithContext(func() error {
-				if err := cudalaunch.Kernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
+				if err := cuda.RawKernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
 					Launch(dx, dNormW, uNorm, int32(hidden), eps); err != nil {
 					return err
 				}
-				if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
+				if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
 					Launch(uNorm, dGateW, nullDevicePtr, uGate, int32(hidden), int32(inter)); err != nil {
 					return err
 				}
-				if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
+				if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
 					Launch(uNorm, dUpW, nullDevicePtr, uUp, int32(hidden), int32(inter)); err != nil {
 					return err
 				}
-				return cudalaunch.Kernel(d.gm.swigluFn).Grid(1, 1, 1).Block(256, 1, 1).
+				return cuda.RawKernel(d.gm.swigluFn).Grid(1, 1, 1).Block(256, 1, 1).
 					Launch(uGate, uUp, uHB, int32(inter))
 			}); err != nil {
 				t.Fatal(err)
@@ -370,7 +370,7 @@ func TestFusedDownProjResidualParity(t *testing.T) {
 			dWDown := d.upload(wDown)
 			dOut := d.upload(make([]float32, hidden))
 			if err := d.dev.WithContext(func() error {
-				return cudalaunch.Kernel(d.gm.fusedDownProjResFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
+				return cuda.RawKernel(d.gm.fusedDownProjResFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
 					Launch(dHB, dRes, dWDown, dOut, int32(inter), int32(hidden))
 			}); err != nil {
 				t.Fatal(err)
@@ -379,11 +379,11 @@ func TestFusedDownProjResidualParity(t *testing.T) {
 			uProj := d.upload(make([]float32, hidden))
 			uOut := d.upload(residual)
 			if err := d.dev.WithContext(func() error {
-				if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
+				if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
 					Launch(dHB, dWDown, nullDevicePtr, uProj, int32(inter), int32(hidden)); err != nil {
 					return err
 				}
-				return cudalaunch.Kernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
+				return cuda.RawKernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
 					Launch(uOut, uProj, int32(hidden))
 			}); err != nil {
 				t.Fatal(err)
@@ -440,7 +440,7 @@ func fusedQKVRoPEStoreBF16Mismatch(
 		kc := d.upload(make([]float32, maxSeq*kvDim))
 		vc := d.upload(make([]float32, maxSeq*kvDim))
 		if err := d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(grid, 1, 1).Block(128, 1, 1).
+			return cuda.RawKernel(fn).Grid(grid, 1, 1).Block(128, 1, 1).
 				Launch(dx, dg, wq, wk, wv, bq, bk, bv, oq, kc, vc,
 					int32(in), int32(qHeads), int32(kvHeads), int32(headDim), int32(pos),
 					float32(1e-5), float32(1e4),
@@ -474,7 +474,7 @@ func fusedOutProjResBF16Mismatch(d *parityDevice, gm, ref *GPUModules, inDim, ou
 	run := func(fn driver.Function, w any) []float32 {
 		o := d.upload(make([]float32, outDim))
 		if err := d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(uint32(outDim), 1, 1).Block(128, 1, 1).
+			return cuda.RawKernel(fn).Grid(uint32(outDim), 1, 1).Block(128, 1, 1).
 				Launch(dAttn, dRes, w, o, int32(inDim), int32(outDim))
 		}); err != nil {
 			d.t.Fatal(err)
@@ -499,7 +499,7 @@ func fusedGateUpSwiGLUBF16Mismatch(d *parityDevice, gm, ref *GPUModules, hidden,
 	run := func(fn driver.Function, wg, wu any) []float32 {
 		o := d.upload(make([]float32, inter))
 		if err := d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
+			return cuda.RawKernel(fn).Grid(uint32(inter), 1, 1).Block(128, 1, 1).
 				Launch(dx, dNormW, wg, wu, o, int32(hidden), int32(inter), float32(1e-5))
 		}); err != nil {
 			d.t.Fatal(err)
@@ -523,7 +523,7 @@ func fusedDownProjResBF16Mismatch(d *parityDevice, gm, ref *GPUModules, inter, h
 	run := func(fn driver.Function, w any) []float32 {
 		o := d.upload(make([]float32, hidden))
 		if err := d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
+			return cuda.RawKernel(fn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
 				Launch(dHB, dRes, w, o, int32(inter), int32(hidden))
 		}); err != nil {
 			d.t.Fatal(err)
@@ -716,7 +716,7 @@ func TestFusedDecodeLayerGPUParity(t *testing.T) {
 						dOut := d.upload(make([]float32, p.hidden))
 
 						if err := d.dev.WithContext(func() error {
-							if err := cudalaunch.Kernel(qkvFn).Grid(qkvGrid, 1, 1).Block(128, 1, 1).
+							if err := cuda.RawKernel(qkvFn).Grid(qkvGrid, 1, 1).Block(128, 1, 1).
 								Launch(
 									dx, dAttnNorm, wq, wk, wv, dbq, dbk, dbv,
 									dQ, dKC, dVC,
@@ -726,19 +726,19 @@ func TestFusedDecodeLayerGPUParity(t *testing.T) {
 								); err != nil {
 								return err
 							}
-							if err := cudalaunch.Kernel(k.attnFn).Grid(uint32(p.qHeads), 1, 1).Block(attnThreads, 1, 1).SharedMem(uint32(attnShared)).
+							if err := cuda.RawKernel(k.attnFn).Grid(uint32(p.qHeads), 1, 1).Block(attnThreads, 1, 1).SharedMem(uint32(attnShared)).
 								Launch(dQ, dKC, dVC, dAttnOut, int32(pos), int32(p.maxSeq), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), attnScale); err != nil {
 								return err
 							}
-							if err := cudalaunch.Kernel(outFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
+							if err := cuda.RawKernel(outFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
 								Launch(dAttnOut, dx, wo, dAttnRes, int32(p.qDim), int32(p.hidden)); err != nil {
 								return err
 							}
-							if err := cudalaunch.Kernel(gateUpFn).Grid(uint32(p.inter), 1, 1).Block(128, 1, 1).
+							if err := cuda.RawKernel(gateUpFn).Grid(uint32(p.inter), 1, 1).Block(128, 1, 1).
 								Launch(dAttnRes, dFFNNorm, wGate, wUp, dHB, int32(p.hidden), int32(p.inter), p.epsilon); err != nil {
 								return err
 							}
-							return cudalaunch.Kernel(downFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
+							return cuda.RawKernel(downFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
 								Launch(dHB, dAttnRes, wDown, dOut, int32(p.inter), int32(p.hidden))
 						}); err != nil {
 							t.Fatal(err)
@@ -778,63 +778,63 @@ func TestFusedDecodeLayerGPUParity(t *testing.T) {
 					uHB := d.upload(make([]float32, p.inter))
 					uFFNOut := d.upload(make([]float32, p.hidden))
 					if err := d.dev.WithContext(func() error {
-						if err := cudalaunch.Kernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
+						if err := cuda.RawKernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
 							Launch(uX, dAttnNorm, uNorm, int32(p.hidden), p.epsilon); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.qDim), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.qDim), 1, 1).Block(128, 1, 1).
 							Launch(uNorm, dwq32, dbq, uQ, int32(p.hidden), int32(p.qDim)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
 							Launch(uNorm, dwk32, dbk, uK, int32(p.hidden), int32(p.kvDim)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.kvDim), 1, 1).Block(128, 1, 1).
 							Launch(uNorm, dwv32, dbv, uV, int32(p.hidden), int32(p.kvDim)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.ropeFn).Grid(uint32(p.qHeads), 1, 1).Block(uint32(p.headDim/2), 1, 1).
+						if err := cuda.RawKernel(d.gm.ropeFn).Grid(uint32(p.qHeads), 1, 1).Block(uint32(p.headDim/2), 1, 1).
 							Launch(uQ, uK, int32(pos), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), p.theta); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).
 							Launch(uK, uV, uKC, uVC, int32(pos), int32(p.kvHeads), int32(p.headDim)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(k.attnFn).Grid(uint32(p.qHeads), 1, 1).Block(attnThreads, 1, 1).SharedMem(uint32(attnShared)).
+						if err := cuda.RawKernel(k.attnFn).Grid(uint32(p.qHeads), 1, 1).Block(attnThreads, 1, 1).SharedMem(uint32(attnShared)).
 							Launch(uQ, uKC, uVC, uAttnOut, int32(pos), int32(p.maxSeq), int32(p.qHeads), int32(p.kvHeads), int32(p.headDim), attnScale); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
 							Launch(uAttnOut, dwo32, nullDevicePtr, uNorm, int32(p.qDim), int32(p.hidden)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
+						if err := cuda.RawKernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
 							Launch(uX, uNorm, int32(p.hidden)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
+						if err := cuda.RawKernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
 							Launch(uX, dFFNNorm, uNorm, int32(p.hidden), p.epsilon); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.inter), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.inter), 1, 1).Block(128, 1, 1).
 							Launch(uNorm, dwGate32, nullDevicePtr, uGate, int32(p.hidden), int32(p.inter)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.inter), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.inter), 1, 1).Block(128, 1, 1).
 							Launch(uNorm, dwUp32, nullDevicePtr, uUp, int32(p.hidden), int32(p.inter)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.swigluFn).Grid(1, 1, 1).Block(256, 1, 1).
+						if err := cuda.RawKernel(d.gm.swigluFn).Grid(1, 1, 1).Block(256, 1, 1).
 							Launch(uGate, uUp, uHB, int32(p.inter)); err != nil {
 							return err
 						}
-						if err := cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
+						if err := cuda.RawKernel(d.gm.gemvFn).Grid(uint32(p.hidden), 1, 1).Block(128, 1, 1).
 							Launch(uHB, dwDown32, nullDevicePtr, uFFNOut, int32(p.inter), int32(p.hidden)); err != nil {
 							return err
 						}
-						return cudalaunch.Kernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
+						return cuda.RawKernel(d.gm.addResFn).Grid(1, 1, 1).Block(256, 1, 1).
 							Launch(uX, uFFNOut, int32(p.hidden))
 					}); err != nil {
 						t.Fatal(err)

@@ -23,10 +23,8 @@ import (
 	"syscall"
 
 	"github.com/tmc/lib/examples/internal/faultbench"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // streamCUDA reads and writes every float4 of the buffer once per launch.
@@ -90,7 +88,7 @@ func stream(ctx context.Context, ordinal int, size int64) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, dev.Close()) }()
-	cm, err := nvrtcx.Compile(streamCUDA, nvrtcx.WithDeviceArch(dev))
+	cm, err := nvrtc.Compile(streamCUDA, nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return err
 	}
@@ -109,17 +107,17 @@ func stream(ctx context.Context, ordinal int, size int64) (err error) {
 	}
 	defer func() { err = errors.Join(err, s.Close()) }()
 	n := size / 16
-	buf, err := cudamem.Alloc[[4]float32](dev, int(n))
+	buf, err := cuda.Alloc[[4]float32](dev, int(n))
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, buf.Free()) }()
+	defer func() { err = errors.Join(err, buf.Close()) }()
 	sms, err := dev.MultiprocessorCount()
 	if err != nil {
 		return err
 	}
 	for ctx.Err() == nil {
-		if err := cudalaunch.OwnedKernel(kernel).On(s).Grid(uint32(4*sms), 1, 1).Block(256, 1, 1).Launch(buf, uint64(n)); err != nil {
+		if err := cuda.OwnedKernel(kernel).On(s).Grid(uint32(4*sms), 1, 1).Block(256, 1, 1).Launch(buf, uint64(n)); err != nil {
 			return err
 		}
 		if err := s.Synchronize(context.Background()); err != nil {

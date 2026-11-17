@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // overridePrefillTiles applies LLAMA_EGRAPH_PF_TILE, a comma-separated list

@@ -6,9 +6,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // afmoeSerialRouteCUDA is the single-thread AFMoERoute kernel that the
@@ -53,8 +52,8 @@ extern "C" __global__ void AFMoERouteSerial(
 
 func afmoeNativeSerialRoute(t *testing.T, dev *cuda.Device) driver.Function {
 	t.Helper()
-	compiled, err := nvrtcx.Compile(afmoeSerialRouteCUDA,
-		nvrtcx.WithName("afmoe_route_serial.cu"), nvrtcx.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(afmoeSerialRouteCUDA,
+		nvrtc.WithName("afmoe_route_serial.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatal(releaseErrorOwner(err))
 	}
@@ -109,7 +108,7 @@ func TestAFMoENativeRouteMatchesSerial(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := emit(cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(block, 1, 1), l, bp, dids, dweights, dfault, int32(experts), int32(k), normalize, float32(1e-20), float32(2.826)); err != nil {
+		if err := emit(cuda.RawKernel(fn).Grid(1, 1, 1).Block(block, 1, 1), l, bp, dids, dweights, dfault, int32(experts), int32(k), normalize, float32(1e-20), float32(2.826)); err != nil {
 			t.Fatal(err)
 		}
 		afmoeNativeSync(t, dev)

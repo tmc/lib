@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/rope"
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 func TestBatchedAttentionMatchesCPU(t *testing.T) {

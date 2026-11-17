@@ -8,10 +8,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // afmoeSerialBucketCUDA holds the bucket and combine kernels that
@@ -97,8 +95,8 @@ extern "C" __global__ void AFMoECombineTokensSerial(
 
 func afmoeNativeSerialBucket(t *testing.T, dev *cuda.Device) (bucket, combine driver.Function) {
 	t.Helper()
-	compiled, err := nvrtcx.Compile(afmoeSerialBucketCUDA,
-		nvrtcx.WithName("afmoe_bucket_serial.cu"), nvrtcx.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(afmoeSerialBucketCUDA,
+		nvrtc.WithName("afmoe_bucket_serial.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatal(releaseErrorOwner(err))
 	}
@@ -124,7 +122,7 @@ func afmoeNativeSerialBucket(t *testing.T, dev *cuda.Device) (bucket, combine dr
 }
 
 // afmoeNativeTimeLaunch is afmoeNativeKernelTime for one launch.
-func afmoeNativeTimeLaunch(t *testing.T, dev *cuda.Device, n int, l *cudalaunch.Launcher, args ...any) time.Duration {
+func afmoeNativeTimeLaunch(t *testing.T, dev *cuda.Device, n int, l *cuda.Launcher, args ...any) time.Duration {
 	t.Helper()
 	emit := afmoeNativeEmit(dev)
 	return afmoeNativeKernelTime(t, dev, n, func() error { return emit(l, args...) })
@@ -156,7 +154,7 @@ func TestAFMoENativeBucketMatchesSerial(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := emit(cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(128, 1, 1), ids, int32(n), offsets, pairs, fault, int32(128)); err != nil {
+		if err := emit(cuda.RawKernel(fn).Grid(1, 1, 1).Block(128, 1, 1), ids, int32(n), offsets, pairs, fault, int32(128)); err != nil {
 			t.Fatal(err)
 		}
 		afmoeNativeSync(t, dev)
@@ -190,8 +188,8 @@ func TestAFMoENativeBucketMatchesSerial(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("bucket 1024 routes: serial %v, new %v",
-		afmoeNativeTimeLaunch(t, dev, 50, cudalaunch.Kernel(serial).Grid(1, 1, 1).Block(128, 1, 1), ids, int32(len(values)), offsets, pairs, fault),
-		afmoeNativeTimeLaunch(t, dev, 50, cudalaunch.Kernel(m.bucketFn).Grid(1, 1, 1).Block(128, 1, 1), ids, int32(len(values)), offsets, pairs, fault, int32(128)))
+		afmoeNativeTimeLaunch(t, dev, 50, cuda.RawKernel(serial).Grid(1, 1, 1).Block(128, 1, 1), ids, int32(len(values)), offsets, pairs, fault),
+		afmoeNativeTimeLaunch(t, dev, 50, cuda.RawKernel(m.bucketFn).Grid(1, 1, 1).Block(128, 1, 1), ids, int32(len(values)), offsets, pairs, fault, int32(128)))
 }
 
 // TestAFMoENativeCombineMatchesSerial runs AFMoECombineTokens and the
@@ -239,8 +237,8 @@ func TestAFMoENativeCombineMatchesSerial(t *testing.T) {
 				for i := range sentinel {
 					sentinel[i] = -7
 				}
-				launch := func(fn driver.Function, out cudamem.Slice[float32], fault cudamem.Slice[int32]) (*cudalaunch.Launcher, []any) {
-					return cudalaunch.Kernel(fn).Grid(uint32((h+127)/128), uint32(tokens), 1).Block(128, 1, 1),
+				launch := func(fn driver.Function, out cuda.Slice[float32], fault cuda.Slice[int32]) (*cuda.Launcher, []any) {
+					return cuda.RawKernel(fn).Grid(uint32((h+127)/128), uint32(tokens), 1).Block(128, 1, 1),
 						[]any{shared, outputs, ids, weights, out, int32(h), int32(topK), wide, fault, int32(tokens)}
 				}
 				gotOut, wantOut := afmoeNativeUpload(t, dev, sentinel), afmoeNativeUpload(t, dev, sentinel)

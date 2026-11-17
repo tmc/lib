@@ -5,7 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudaspec"
+	cudaspec "github.com/tmc/lib/nvidia/x/nn/spec"
 )
 
 // serveSpecHistory contains only the prompt and committed target tokens.

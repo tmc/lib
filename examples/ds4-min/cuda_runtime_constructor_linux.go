@@ -2,7 +2,7 @@
 
 package main
 
-import "github.com/tmc/lib/nvidia/x/cudamem"
+import "github.com/tmc/lib/nvidia/x/cuda"
 
 type cudaRuntimeConstructorOperations struct {
 	foundation func(string, cudaRuntimeOptions) (*cudaFoundation, error)
@@ -23,7 +23,7 @@ func defaultCUDARuntimeConstructorOperations() cudaRuntimeConstructorOperations 
 		moe:        func(r *cudaRuntime, n int) error { return r.buildMoEArtifacts(n) },
 		dense:      func(r *cudaRuntime, n int) error { return r.buildDenseArtifacts(n) },
 		ballast:    func(r *cudaRuntime) error { return r.allocBallast() },
-		allocate:   func(r *cudaRuntime) error { r.arena = cudamem.NewArena(r.device); r.allocState(); return r.arena.Err() },
+		allocate:   func(r *cudaRuntime) error { r.arena = cuda.NewArena(r.device); r.allocState(); return r.arena.Err() },
 		hc:         newCUDAHC,
 		reset:      func(r *cudaRuntime) error { return r.Reset() },
 	}

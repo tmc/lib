@@ -45,7 +45,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // phaseTraceDefaultQueue is the export queue length when none is set.
@@ -121,7 +121,7 @@ func (t *phaseTracer) export(w io.WriteCloser) {
 		}
 	}
 	for r := range t.queue {
-		if err := cudaotlp.WriteSpansJSONL(bw, r.spans()); err != nil {
+		if err := cudaprof.WriteSpansJSONL(bw, r.spans()); err != nil {
 			t.writeErrors.Add(1)
 			fail(fmt.Errorf("write request phase trace: %w", err))
 			continue
@@ -331,20 +331,20 @@ func (p *phaseTrace) finish() {
 }
 
 // spans returns the request span and its phase spans.
-func (r *phaseRecord) spans() []cudaotlp.Span {
+func (r *phaseRecord) spans() []cudaprof.Span {
 	attrs := map[string]any{
-		"span_kind":                     cudaotlp.SpanKindRequest,
-		"engine":                        cudaotlp.EngineLlamaInfer,
+		"span_kind":                     cudaprof.SpanKindRequest,
+		"engine":                        cudaprof.EngineLlamaInfer,
 		"request.id":                    r.requestID,
 		"request.trace_mode":            "phase",
 		"host.calibrated_clock":         false,
 		"SampleRate":                    1,
-		cudaotlp.RequestOutputTokensKey: r.outputTokens,
+		cudaprof.RequestOutputTokensKey: r.outputTokens,
 		"http.request.method":           r.method,
 		"url.path":                      r.route,
 	}
 	if r.inputTokens > 0 {
-		attrs[cudaotlp.RequestInputTokensKey] = r.inputTokens
+		attrs[cudaprof.RequestInputTokensKey] = r.inputTokens
 	}
 	if r.err != "" {
 		attrs["error"] = r.err
@@ -355,7 +355,7 @@ func (r *phaseRecord) spans() []cudaotlp.Span {
 	} else if prefillStart = r.scheduled; !prefillStart.IsZero() {
 		attrs["request.queue_end"] = phaseQueueEndScheduler
 	}
-	root := cudaotlp.Span{
+	root := cudaprof.Span{
 		TraceID:  r.traceID,
 		SpanID:   r.spanID,
 		ParentID: r.parentID,
@@ -365,24 +365,24 @@ func (r *phaseRecord) spans() []cudaotlp.Span {
 		Attrs:    attrs,
 	}
 	if !r.scheduled.IsZero() {
-		root.Events = append(root.Events, cudaotlp.Event{Time: uint64(r.scheduled.UnixNano()), Name: "llama_infer.request.scheduled"})
+		root.Events = append(root.Events, cudaprof.Event{Time: uint64(r.scheduled.UnixNano()), Name: "llama_infer.request.scheduled"})
 	}
 	if !r.firstToken.IsZero() {
 		name := "llama_infer.token"
 		if r.stream {
 			name = "llama_infer.sse.token"
 		}
-		root.Events = append(root.Events, cudaotlp.Event{Time: uint64(r.firstToken.UnixNano()), Name: name, Attrs: map[string]any{"ttft_ms": float64(r.firstToken.Sub(r.arrival)) / float64(time.Millisecond)}})
+		root.Events = append(root.Events, cudaprof.Event{Time: uint64(r.firstToken.UnixNano()), Name: name, Attrs: map[string]any{"ttft_ms": float64(r.firstToken.Sub(r.arrival)) / float64(time.Millisecond)}})
 	}
-	out := make([]cudaotlp.Span, 1, 7)
+	out := make([]cudaprof.Span, 1, 7)
 	out[0] = root
 	add := func(name string, a, b time.Time) {
 		if a.IsZero() || b.IsZero() || b.Before(a) {
 			return
 		}
-		out = append(out, cudaotlp.Span{
+		out = append(out, cudaprof.Span{
 			TraceID:  r.traceID,
-			SpanID:   cudaotlp.DeterministicSpanID(r.traceID, r.spanID, name),
+			SpanID:   cudaprof.DeterministicSpanID(r.traceID, r.spanID, name),
 			ParentID: r.spanID,
 			Name:     "llama_infer.request." + name,
 			Start:    uint64(a.UnixNano()),

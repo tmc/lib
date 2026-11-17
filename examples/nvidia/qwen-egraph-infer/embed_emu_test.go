@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // embedHiddens are the hidden sizes TestQwenEmbeddingHost looks up a row
@@ -41,7 +41,7 @@ func embedRow(hidden, tok int) []float32 {
 // embedToken of the table.
 func embedBad(t *testing.T, src string, grid func(hidden int) uint32) []int {
 	t.Helper()
-	var bufs []cudahostemu.Buffer
+	var bufs []hostemu.Buffer
 	var launch []string
 	for c, hidden := range embedHiddens {
 		var table []float32
@@ -50,9 +50,9 @@ func embedBad(t *testing.T, src string, grid func(hidden int) uint32) []int {
 		}
 		tokIn := binary.LittleEndian.AppendUint32(nil, embedToken)
 		bufs = append(bufs,
-			cudahostemu.Buffer{Name: fmt.Sprint("e", c), CType: "float", Data: f32Bytes(table)},
-			cudahostemu.Buffer{Name: fmt.Sprint("tok", c), CType: "int", Data: tokIn},
-			cudahostemu.Buffer{Name: fmt.Sprint("o", c), CType: "float", Data: cudahostemu.Poison(4 * hidden)},
+			hostemu.Buffer{Name: fmt.Sprint("e", c), CType: "float", Data: f32Bytes(table)},
+			hostemu.Buffer{Name: fmt.Sprint("tok", c), CType: "int", Data: tokIn},
+			hostemu.Buffer{Name: fmt.Sprint("o", c), CType: "float", Data: hostemu.Poison(4 * hidden)},
 		)
 		launch = append(launch, fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(256), 0, QwenEmbeddingLookup, e%d, tok%d, o%d, %d)",
 			grid(hidden), c, c, c, hidden))
@@ -153,7 +153,7 @@ func embedLaunch(src []byte) (grid, block string, err error) {
 			return true
 		}
 		k, ok := gsel.X.(*ast.CallExpr)
-		if !ok || text(k) != "cudalaunch.Kernel(rt.engine.embedFn)" {
+		if !ok || text(k) != "cuda.RawKernel(rt.engine.embedFn)" {
 			return true
 		}
 		n++

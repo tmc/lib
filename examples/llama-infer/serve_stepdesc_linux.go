@@ -10,7 +10,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // initDescriptors sets b up to drive its steps through descriptors when
@@ -46,7 +46,7 @@ func (b *serveBackend) initDescriptors(opts serveDescriptorOptions, modelPath st
 		if err != nil {
 			return err
 		}
-		if p.log, err = stepdesc.OpenLog(opts.logPath, pre, opts.maxBytes, opts.keep); err != nil {
+		if p.log, err = mega.OpenLog(opts.logPath, pre, opts.maxBytes, opts.keep); err != nil {
 			return fmt.Errorf("serve descriptors: %w", err)
 		}
 	}
@@ -90,7 +90,7 @@ func runReplayDescriptors(ctx context.Context, cfg Config, path string) error {
 		defer f.Close()
 		readers = append(readers, f)
 	}
-	r := stepdesc.NewLogReader(io.MultiReader(readers...))
+	r := mega.NewLogReader(io.MultiReader(readers...))
 	eng, err := GetOrCompileCudaEngine(cfg)
 	if err != nil {
 		return fmt.Errorf("replay descriptors: cuda initialization: %w", err)
@@ -104,9 +104,9 @@ func runReplayDescriptors(ctx context.Context, cfg Config, path string) error {
 	}
 	var step *serveStep
 	defer func() { _ = step.close() }()
-	rep, err := stepdesc.Replay(ctx, r, stepdesc.ExecutorFunc(func(ctx context.Context, d *stepdesc.Descriptor) ([]int32, error) {
+	rep, err := mega.Replay(ctx, r, mega.ReplayExecutorFunc(func(ctx context.Context, d *mega.Descriptor) ([]int32, error) {
 		return step.runDescriptor(ctx, d)
-	}), func(p stepdesc.Preamble) error {
+	}), func(p mega.Preamble) error {
 		var logged serveDescSettings
 		if err := json.Unmarshal(p.Settings, &logged); err != nil {
 			return fmt.Errorf("log settings: %w", err)

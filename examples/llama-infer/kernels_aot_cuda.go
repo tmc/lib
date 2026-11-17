@@ -8,16 +8,16 @@ import (
 	"log"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/compile/fatbin"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaprecompiled"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // loadKernels loads a kernel module from aot's precompiled image or, if
 // the image is unusable on dev or skip gives a reason not to use it,
 // compiles with compile, as the binary does without an image. It returns
 // the compiler output when it compiled. It logs which path ran.
-func loadKernels(dev *cuda.Device, what string, aot *cudaprecompiled.Module, skip string, compile func() (*nvrtcx.CompiledModule, error)) (*cuda.Module, *nvrtcx.CompiledModule, error) {
+func loadKernels(dev *cuda.Device, what string, aot *fatbin.Module, skip string, compile func() (*nvrtc.CompiledModule, error)) (*cuda.Module, *nvrtc.CompiledModule, error) {
 	start := time.Now()
 	var reason error
 	if skip != "" {
@@ -28,7 +28,7 @@ func loadKernels(dev *cuda.Device, what string, aot *cudaprecompiled.Module, ski
 			log.Printf("%s kernels: loaded precompiled image in %v (%s)", what, time.Since(start), aot.Compiler)
 			return mod, nil, nil
 		}
-		if !errors.Is(err, cudaprecompiled.ErrUnusable) {
+		if !errors.Is(err, fatbin.ErrUnusable) {
 			return nil, nil, err
 		}
 		reason = err
@@ -59,7 +59,7 @@ func loadServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*cuda.
 	if servePhysicalLinesEnabled() {
 		skip = "LLAMA_INFER_SERVE_PHYSICAL_LINES needs serve.cu compiled without #line"
 	}
-	mod, _, err := loadKernels(dev, what, serveImage(disableIKET), skip, func() (*nvrtcx.CompiledModule, error) {
+	mod, _, err := loadKernels(dev, what, serveImage(disableIKET), skip, func() (*nvrtc.CompiledModule, error) {
 		cm, err := compileServeKernels(dev, disableIKET, noSub...)
 		if err != nil {
 			return nil, fmt.Errorf("compile kernels: %w", err)
@@ -71,13 +71,13 @@ func loadServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*cuda.
 
 // loadForwardKernels loads forward.cu for dev. The kernel report reads the
 // compiler's PTX and cubin, so with -kernel-report it always compiles.
-func loadForwardKernels(dev *cuda.Device) (*cuda.Module, *nvrtcx.CompiledModule, error) {
+func loadForwardKernels(dev *cuda.Device) (*cuda.Module, *nvrtc.CompiledModule, error) {
 	var skip string
 	if *kernelReportPath != "" {
 		skip = "-kernel-report needs the compiler output"
 	}
-	return loadKernels(dev, "forward", forwardAOT, skip, func() (*nvrtcx.CompiledModule, error) {
-		cm, err := nvrtcx.Compile(ForwardKernelsCUDA, forwardKernelOptions(nvrtcx.WithDeviceArch(dev))...)
+	return loadKernels(dev, "forward", forwardAOT, skip, func() (*nvrtc.CompiledModule, error) {
+		cm, err := nvrtc.Compile(ForwardKernelsCUDA, forwardKernelOptions(nvrtc.WithDeviceArch(dev))...)
 		if err != nil {
 			return nil, fmt.Errorf("compile forward kernels: %w", err)
 		}

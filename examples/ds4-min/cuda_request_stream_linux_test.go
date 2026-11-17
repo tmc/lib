@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 type requestStreamFixture struct {
@@ -24,11 +23,11 @@ func newRequestStreamFixture() *requestStreamFixture {
 	f := &requestStreamFixture{created: new(cuda.Stream)}
 	f.parent = &cudaRuntime{
 		cudaFoundation: &cudaFoundation{device: new(cuda.Device), workStream: new(cuda.Stream)},
-		model:          new(cudaModel), arena: new(cudamem.Arena), ctx: 4096,
+		model:          new(cudaModel), arena: new(cuda.Arena), ctx: 4096,
 	}
 	f.parent.requestOps = &cudaRequestOperations{
 		create:          func(*cuda.Device) (*cuda.Stream, error) { f.creates++; return f.created, f.createErr },
-		allocate:        func(r *cudaRuntime) error { r.arena = new(cudamem.Arena); return f.allocateErr },
+		allocate:        func(r *cudaRuntime) error { r.arena = new(cuda.Arena); return f.allocateErr },
 		hyperconnection: func(*cudaRuntime) error { return f.hcErr },
 		reset:           func(*cudaRuntime) error { return f.resetErr },
 		synchronize: func(r *cudaRuntime) error {

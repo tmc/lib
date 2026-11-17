@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // TestServePDLPTXCoherentLoads compiles serve.cu with NVRTC and checks the
@@ -18,18 +18,18 @@ import (
 // listed kernel, or the check could not see one. It needs libnvrtc, not a GPU.
 func TestServePDLPTXCoherentLoads(t *testing.T) {
 	cudatest.RequireNVRTC(t)
-	archs := []nvrtcx.Option{nvrtcx.WithPhysicalArch(9, 0)}
+	archs := []nvrtc.Option{nvrtc.WithPhysicalArch(9, 0)}
 	if _, err := cudatest.CompileSource(`extern "C" __global__ void probe() {}`, 12, 1); err == nil {
-		archs = append(archs, nvrtcx.WithPhysicalArch(12, 1, "a"))
+		archs = append(archs, nvrtc.WithPhysicalArch(12, 1, "a"))
 	}
 	for _, arch := range archs {
-		flags, err := nvrtcx.CompileFlags(arch)
+		flags, err := nvrtc.CompileFlags(arch)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Run(strings.Join(flags, " "), func(t *testing.T) {
-			compile := func(opts []nvrtcx.Option) map[string]string {
-				cm, err := nvrtcx.Compile(serveCompileSource(), append(opts, nvrtcx.WithNoCache())...)
+			compile := func(opts []nvrtc.Option) map[string]string {
+				cm, err := nvrtc.Compile(serveCompileSource(), append(opts, nvrtc.WithNoCache())...)
 				if err != nil {
 					t.Fatal(err)
 				}

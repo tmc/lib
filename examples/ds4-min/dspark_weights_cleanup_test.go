@@ -27,7 +27,7 @@ func TestDSparkWeightsUnloadRestore(t *testing.T) {
 	body = body[:end+3]
 	body = strings.ReplaceAll(body, "driver.CtxSynchronize", "fakeSync")
 	body = strings.ReplaceAll(body, "driver.Module", "fakeModule")
-	body = strings.ReplaceAll(body, "cudamem.Slice[byte]", "fakeSlice")
+	body = strings.ReplaceAll(body, "cuda.Slice[byte]", "fakeSlice")
 	lifetime, err := os.ReadFile("dspark_lifetime.go")
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ var unloads,frees int
 type fakeModule int
 func(fakeModule)Close()error{unloads++;return nil}
 type fakeSlice struct{}
-func(fakeSlice)Free()error{frees++;return nil}
+func(fakeSlice)Close()error{frees++;return nil}
 type fakeDevice struct{fail bool}
 func(d *fakeDevice)WithContext(f func()error)error{if err:=f();err!=nil{return err};if d.fail&&unloads>0{d.fail=false;return restoreError};return nil}
 func fakeSync()error{return nil}

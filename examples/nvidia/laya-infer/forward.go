@@ -14,8 +14,6 @@ import (
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // headEps is the epsilon torch's nn.LayerNorm defaults to; the decision head
@@ -80,7 +78,7 @@ type model struct {
 	// scratch is the device memory every pass carves its working set out
 	// of. It grows to the largest batch seen and is kept, so a pass costs
 	// no allocation once one as large has run.
-	scratch cudamem.Slice[byte]
+	scratch cuda.Slice[byte]
 }
 
 func newModel(dir string, prec precision) (*model, error) {
@@ -152,7 +150,7 @@ func (m *model) Close() error {
 		if err := m.blas.Close(); err != nil {
 			return err
 		}
-		if err := m.scratch.Free(); err != nil {
+		if err := m.scratch.Close(); err != nil {
 			return err
 		}
 		if err := m.stream.Close(); err != nil {
@@ -188,8 +186,8 @@ func newBatch(seqs [][]int32, types []int32, markers [][]int32) *batch {
 // A tensor is device memory holding float32 or half values, whichever the
 // precision stores it as. At most one of f32 and f16 is set.
 type tensor struct {
-	f32 cudamem.Slice[float32]
-	f16 cudamem.Slice[uint16] // IEEE binary16 bit patterns
+	f32 cuda.Slice[float32]
+	f16 cuda.Slice[uint16] // IEEE binary16 bit patterns
 }
 
 func (t tensor) half() bool { return t.f16.Len() > 0 }
@@ -211,9 +209,9 @@ func (t tensor) Ptr() driver.DevicePtr {
 
 func (t tensor) Free() error {
 	if t.half() {
-		return t.f16.Free()
+		return t.f16.Close()
 	}
-	return t.f32.Free()
+	return t.f32.Close()
 }
 
 // dtype is the tensor's element type as cuBLAS names it.
@@ -225,45 +223,45 @@ func (t tensor) dtype() cublas.DataType {
 }
 
 // f32 wraps a float32 slice as a tensor.
-func f32(s cudamem.Slice[float32]) tensor { return tensor{f32: s} }
+func f32(s cuda.Slice[float32]) tensor { return tensor{f32: s} }
 
 // scratch is the device working set for one batch, as views of
 // model.scratch. The residual h, the products added into it and the gathered
 // rows are float32 in every precision; the tensors are the operands of a
 // matrix product or attention.
 type scratch struct {
-	ids, lens, types cudamem.Slice[int32]
-	h, tmp           cudamem.Slice[float32] // [B*T, d]
-	xn, ao           tensor                 // [B*T, d]
-	qkv              tensor                 // [B*T, 3d]
-	q, k, v          tensor                 // [B, nh, T, hd]
-	sc               cudamem.Slice[float32] // [scChunk, nh, T, T] attention scores
-	scChunk          int                    // sequences per attention chunk
-	wi               tensor                 // [B*T, 2*dff]
-	g                tensor                 // [B*T, dff]
-	hf               tensor                 // [B*T, head_ff]
-	rows             cudamem.Slice[float32] // gathered output rows
-	rowIdx           cudamem.Slice[int32]
-	cg, sg, cl, sl   cudamem.Slice[float32] // RoPE tables, global then local
+	ids, lens, types cuda.Slice[int32]
+	h, tmp           cuda.Slice[float32] // [B*T, d]
+	xn, ao           tensor              // [B*T, d]
+	qkv              tensor              // [B*T, 3d]
+	q, k, v          tensor              // [B, nh, T, hd]
+	sc               cuda.Slice[float32] // [scChunk, nh, T, T] attention scores
+	scChunk          int                 // sequences per attention chunk
+	wi               tensor              // [B*T, 2*dff]
+	g                tensor              // [B*T, dff]
+	hf               tensor              // [B*T, head_ff]
+	rows             cuda.Slice[float32] // gathered output rows
+	rowIdx           cuda.Slice[int32]
+	cg, sg, cl, sl   cuda.Slice[float32] // RoPE tables, global then local
 }
 
 // A carver hands out consecutive views of buf, each aligned to 256 bytes as a
 // driver allocation would be. With a zero buf it hands out nothing and only
 // counts the bytes it would need.
 type carver struct {
-	buf cudamem.Slice[byte]
+	buf cuda.Slice[byte]
 	off int
 	err error
 }
 
-func carve[T any](c *carver, n int) cudamem.Slice[T] {
+func carve[T any](c *carver, n int) cuda.Slice[T] {
 	size := n * int(unsafe.Sizeof(*new(T)))
 	off := c.off
 	c.off += (size + 255) &^ 255
 	if c.buf.Len() == 0 || c.err != nil {
-		return cudamem.Slice[T]{}
+		return cuda.Slice[T]{}
 	}
-	v, err := cudamem.Reinterpret[T](c.buf.Slice(off, off+size))
+	v, err := cuda.Reinterpret[T](c.buf.Slice(off, off+size))
 	if err != nil {
 		c.err = err
 	}
@@ -276,11 +274,11 @@ func (m *model) alloc(b *batch, nRows int) (*scratch, error) {
 	var c carver
 	m.carveScratch(&c, b, nRows)
 	if c.off > m.scratch.Len() {
-		if err := m.scratch.Free(); err != nil {
+		if err := m.scratch.Close(); err != nil {
 			return nil, err
 		}
-		m.scratch = cudamem.Slice[byte]{}
-		buf, err := cudamem.Alloc[byte](m.dev, c.off)
+		m.scratch = cuda.Slice[byte]{}
+		buf, err := cuda.Alloc[byte](m.dev, c.off)
 		if err != nil {
 			return nil, fmt.Errorf("allocate %d bytes of device scratch: %w", c.off, err)
 		}
@@ -326,7 +324,7 @@ func (m *model) carveScratch(c *carver, b *batch, nRows int) *scratch {
 		s.scChunk = min(max(scoreBudget/perSeq, 1), B)
 		s.sc = carve[float32](c, s.scChunk*perSeq)
 	}
-	for _, r := range []*cudamem.Slice[float32]{&s.cg, &s.sg, &s.cl, &s.sl} {
+	for _, r := range []*cuda.Slice[float32]{&s.cg, &s.sg, &s.cl, &s.sl} {
 		*r = carve[float32](c, T*hd/2)
 	}
 	return s
@@ -381,7 +379,7 @@ func (m *model) gemmBeta(c, a, w tensor, M, N, K int, beta *float32) error {
 // consecutive (sequence, head) pairs. Q and K are [T, hd] row-major per pair,
 // which cuBLAS reads column-major as their transposes, so the row-major product
 // Q K^T is the column-major product K Q^T.
-func (m *model) attnScores(sc, q, k cudamem.Slice[float32], nbh, T, hd int) error {
+func (m *model) attnScores(sc, q, k cuda.Slice[float32], nbh, T, hd int) error {
 	m.scalar.scale = float32(1 / math.Sqrt(float64(hd)))
 	return m.blas.GemmStridedBatchedEx(cublas.OpT, cublas.OpN,
 		int32(T), int32(T), int32(hd),
@@ -397,7 +395,7 @@ func (m *model) attnScores(sc, q, k cudamem.Slice[float32], nbh, T, hd int) erro
 // sequence's heads, writing token-major into a [T, d] row-major block so the
 // output projection is a plain row GEMM. The batch runs over heads, whose
 // outputs are hd columns apart within a row of stride d.
-func (m *model) attnContext(out, v, sc cudamem.Slice[float32], heads, T, hd, d int) error {
+func (m *model) attnContext(out, v, sc cuda.Slice[float32], heads, T, hd, d int) error {
 	return m.blas.GemmStridedBatchedEx(cublas.OpN, cublas.OpN,
 		int32(hd), int32(T), int32(T),
 		cublas.Float32Scalar(m.scalar.one),
@@ -431,7 +429,7 @@ func grid(n, block int) uint32 {
 	return uint32(min((n+block-1)/block, 65535))
 }
 
-func nullPtr(s cudamem.Slice[float32]) driver.DevicePtr {
+func nullPtr(s cuda.Slice[float32]) driver.DevicePtr {
 	if s.Len() == 0 {
 		return driver.DevicePtr(0)
 	}
@@ -475,7 +473,7 @@ func (m *model) prepare(b *batch) (*pass, error) {
 	cg, sg := ropeTables(T, hd, c.ThetaGlobal)
 	cl, sl := ropeTables(T, hd, c.ThetaLocal)
 	for _, e := range []struct {
-		dst cudamem.Slice[float32]
+		dst cuda.Slice[float32]
 		src []float32
 	}{{s.cg, cg}, {s.sg, sg}, {s.cl, cl}, {s.sl, sl}} {
 		if err := e.dst.CopyFromHost(e.src); err != nil {
@@ -483,7 +481,7 @@ func (m *model) prepare(b *batch) (*pass, error) {
 		}
 	}
 	for _, e := range []struct {
-		dst cudamem.Slice[int32]
+		dst cuda.Slice[int32]
 		src []int32
 	}{{s.ids, b.ids}, {s.lens, b.lens}, {s.types, b.types}, {s.rowIdx, rowIdx}} {
 		if err := e.dst.CopyFromHost(e.src); err != nil {
@@ -508,9 +506,9 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 		return region(name, run)
 	}
 	run := func(fn driver.Function, gx, gy, gz, bx uint32, args ...any) error {
-		return cudalaunch.Kernel(fn).Grid(gx, gy, gz).Block(bx, 1, 1).On(m.stream).Launch(args...)
+		return cuda.RawKernel(fn).Grid(gx, gy, gz).Block(bx, 1, 1).On(m.stream).Launch(args...)
 	}
-	norm := func(dst tensor, src, w, bias cudamem.Slice[float32], n int, eps float32) error {
+	norm := func(dst tensor, src, w, bias cuda.Slice[float32], n int, eps float32) error {
 		fn := m.k.layerNorm
 		if dst.half() {
 			fn = m.k.layerNormHalf
@@ -518,17 +516,17 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 		return run(fn, uint32(n), 1, 1, 256,
 			src, w, nullPtr(bias), dst, int32(n), int32(d), eps)
 	}
-	add := func(x, y cudamem.Slice[float32], n int) error {
+	add := func(x, y cuda.Slice[float32], n int) error {
 		return run(m.k.addResid, grid(n, 256), 1, 1, 256, x, y, int32(n))
 	}
-	bias := func(x tensor, bs cudamem.Slice[float32], n, w int) error {
+	bias := func(x tensor, bs cuda.Slice[float32], n, w int) error {
 		fn := m.k.addBias
 		if x.half() {
 			fn = m.k.addBiasHalf
 		}
 		return run(fn, grid(n*w, 256), 1, 1, 256, x, bs, int32(n), int32(w))
 	}
-	attend := func(useRope bool, heads, win int, cs, sn cudamem.Slice[float32]) error {
+	attend := func(useRope bool, heads, win int, cs, sn cuda.Slice[float32]) error {
 		rope := int32(0)
 		if useRope {
 			rope = 1
@@ -589,7 +587,7 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 		if err := run(embed, uint32(rows), 1, 1, 256, m.w.Emb, s.ids, s.h, int32(rows), int32(d)); err != nil {
 			return err
 		}
-		return norm(f32(s.h), s.h, m.w.EmbNorm, cudamem.Slice[float32]{}, rows, c.Eps)
+		return norm(f32(s.h), s.h, m.w.EmbNorm, cuda.Slice[float32]{}, rows, c.Eps)
 	}); err != nil {
 		return err
 	}
@@ -599,7 +597,7 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 		x := f32(s.h)
 		switch {
 		case L.AttnNorm.Len() > 0: // layer 0 has no attn_norm
-			if err := norm(s.xn, s.h, L.AttnNorm, cudamem.Slice[float32]{}, rows, c.Eps); err != nil {
+			if err := norm(s.xn, s.h, L.AttnNorm, cuda.Slice[float32]{}, rows, c.Eps); err != nil {
 				return err
 			}
 			x = s.xn
@@ -627,7 +625,7 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 			if err := m.gemmAcc(f32(s.h), s.ao, L.Wo, rows, d, d); err != nil {
 				return err
 			}
-			return norm(s.xn, s.h, L.MLPNorm, cudamem.Slice[float32]{}, rows, c.Eps)
+			return norm(s.xn, s.h, L.MLPNorm, cuda.Slice[float32]{}, rows, c.Eps)
 		}); err != nil {
 			return err
 		}
@@ -650,7 +648,7 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 
 	hff := c.HeadFF
 	if err := in("head", func() error {
-		if err := norm(f32(s.h), s.h, m.w.FinalNorm, cudamem.Slice[float32]{}, rows, c.Eps); err != nil {
+		if err := norm(f32(s.h), s.h, m.w.FinalNorm, cuda.Slice[float32]{}, rows, c.Eps); err != nil {
 			return err
 		}
 		if err := run(m.k.addTypeEmb, grid(rows*d, 256), 1, 1, 256,
@@ -668,7 +666,7 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 			if err := bias(s.qkv, H.InB, rows, 3*d); err != nil {
 				return err
 			}
-			if err := attend(false, c.HeadHeads, -1, cudamem.Slice[float32]{}, cudamem.Slice[float32]{}); err != nil {
+			if err := attend(false, c.HeadHeads, -1, cuda.Slice[float32]{}, cuda.Slice[float32]{}); err != nil {
 				return err
 			}
 			if err := m.gemm(f32(s.tmp), s.ao, H.OutW, rows, d, d); err != nil {

@@ -4,16 +4,15 @@ package main
 
 import (
 	"context"
-
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
 type cudaChildCleanupOperations struct {
 	synchronize func(*cudaRuntime) error
 	graph       func(*cudagraph.Exec) error
-	bytes       func(*cudamem.Slice[byte]) error
-	arena       func(*cudamem.Arena) error
+	bytes       func(*cuda.Slice[byte]) error
+	arena       func(*cuda.Arena) error
 	grouping    func(*cudaMoEGrouping) error
 	hc          func(*cudaHC) error
 	hcBatch     func(*cudaHCBatch) error
@@ -35,9 +34,9 @@ func defaultCUDAChildCleanupOperations() cudaChildCleanupOperations {
 			}
 			return syncStream(r.stream())
 		},
-		graph:      func(g *cudagraph.Exec) error { return g.Destroy() },
-		bytes:      func(s *cudamem.Slice[byte]) error { return s.Free() },
-		arena:      func(a *cudamem.Arena) error { return a.Free() },
+		graph:      func(g *cudagraph.Exec) error { return g.Close() },
+		bytes:      func(s *cuda.Slice[byte]) error { return s.Close() },
+		arena:      func(a *cuda.Arena) error { return a.Close() },
 		grouping:   func(g *cudaMoEGrouping) error { return g.Free() },
 		hc:         func(h *cudaHC) error { return h.Close() },
 		hcBatch:    func(h *cudaHCBatch) error { return h.Close() },
@@ -60,7 +59,7 @@ func (b *cudaBatchResources) cleanupOperations() cudaChildCleanupOperations {
 	return defaultCUDAChildCleanupOperations()
 }
 
-func freeCUDAByteSlices(slices []*cudamem.Slice[byte], release func(*cudamem.Slice[byte]) error) error {
+func freeCUDAByteSlices(slices []*cuda.Slice[byte], release func(*cuda.Slice[byte]) error) error {
 	for _, s := range slices {
 		if s.Len() == 0 {
 			continue
@@ -68,7 +67,7 @@ func freeCUDAByteSlices(slices []*cudamem.Slice[byte], release func(*cudamem.Sli
 		if err := release(s); err != nil {
 			return err
 		}
-		*s = cudamem.Slice[byte]{}
+		*s = cuda.Slice[byte]{}
 	}
 	return nil
 }
@@ -76,7 +75,7 @@ func freeCUDAByteSlices(slices []*cudamem.Slice[byte], release func(*cudamem.Sli
 type cudaHCCleanupOperations struct {
 	synchronize func(*cudaHC) error
 	destroy     func(*cudaHC, func()) error
-	arena       func(*cudamem.Arena) error
+	arena       func(*cuda.Arena) error
 }
 
 func defaultCUDAHCCleanupOperations() cudaHCCleanupOperations {
@@ -91,7 +90,7 @@ func defaultCUDAHCCleanupOperations() cudaHCCleanupOperations {
 				return nil
 			})
 		},
-		arena: func(a *cudamem.Arena) error { return a.Free() },
+		arena: func(a *cuda.Arena) error { return a.Close() },
 	}
 }
 

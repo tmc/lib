@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // BenchmarkCUDAKernels measures isolated kernels, not a forward pass. Every
@@ -136,7 +136,7 @@ func cudaCUPTIQ80(b *testing.B, s cudaQ80BenchShape, batch int) {
 	if err := ref.CopyToHost(want); err != nil {
 		b.Fatal(err)
 	}
-	cudaCUPTIRun(b, r, batch, launch, []cudamem.Slice[float32]{out}, [][]float32{want})
+	cudaCUPTIRun(b, r, batch, launch, []cuda.Slice[float32]{out}, [][]float32{want})
 	// Report the bytes the launch must read so a shape can be divided into
 	// gpu-ns/op to get its bandwidth. b.SetBytes is deliberately not used:
 	// its MB/s column divides by wall-clock time, which carries host launch
@@ -151,8 +151,8 @@ func cudaCUPTIF16(b *testing.B, rows, batch int) {
 	wa := cudaCUPTITensor(b, r, "pair-a", 1, cols, rows, a)
 	wb := cudaCUPTITensor(b, r, "pair-b", 1, cols, rows, c)
 	in := cudaCUPTIUpload(b, r, x)
-	out := []cudamem.Slice[float32]{cudaCUPTIUpload(b, r, makeNaNs(batch*rows)), cudaCUPTIUpload(b, r, makeNaNs(batch*rows))}
-	ref := []cudamem.Slice[float32]{cudaCUPTIUpload(b, r, makeNaNs(batch*rows)), cudaCUPTIUpload(b, r, makeNaNs(batch*rows))}
+	out := []cuda.Slice[float32]{cudaCUPTIUpload(b, r, makeNaNs(batch*rows)), cudaCUPTIUpload(b, r, makeNaNs(batch*rows))}
+	ref := []cuda.Slice[float32]{cudaCUPTIUpload(b, r, makeNaNs(batch*rows)), cudaCUPTIUpload(b, r, makeNaNs(batch*rows))}
 	for token := range batch {
 		if err := r.encodeF16PairOrdered(wa, wb, in.Slice(token*cols, (token+1)*cols),
 			ref[0].Slice(token*rows, (token+1)*rows), ref[1].Slice(token*rows, (token+1)*rows)); err != nil {

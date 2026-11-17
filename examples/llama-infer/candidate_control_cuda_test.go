@@ -8,10 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
@@ -55,9 +53,9 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 			}
 		}()
 
-		arena := cudamem.NewArena(dev)
+		arena := cuda.NewArena(dev)
 		defer func() {
-			if cerr := arena.Free(); cerr != nil {
+			if cerr := arena.Close(); cerr != nil {
 				t.Errorf("arena.Free: %v", cerr)
 			}
 		}()
@@ -68,8 +66,8 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 			logitsHost[i] = float32((i*17)%53) * 0.125
 		}
 		logitsHost[29] = 42.0
-		logitsDev := cudamem.AllocIn[float32](arena, "test-logits", vocab)
-		tokenOutDev := cudamem.AllocIn[int32](arena, "test-token-out", 1)
+		logitsDev := cuda.AllocIn[float32](arena, "test-logits", vocab)
+		tokenOutDev := cuda.AllocIn[int32](arena, "test-token-out", 1)
 		if err := arena.Err(); err != nil {
 			t.Fatalf("arena alloc: %v", err)
 		}
@@ -101,11 +99,11 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 			}
 		}()
 
-		loader, err := cudahotswap.NewNVRTCLoader(dev)
+		loader, err := hotswap.NewNVRTCLoader(dev)
 		if err != nil {
 			t.Fatalf("cudahotswap.NewNVRTCLoader: %v", err)
 		}
-		hsSvc, err := cudahotswap.NewService(loader)
+		hsSvc, err := hotswap.NewService(loader)
 		if err != nil {
 			t.Fatalf("cudahotswap.NewService: %v", err)
 		}
@@ -121,7 +119,7 @@ func runNativeCUDACandidateHotReloadSubtest(t *testing.T) {
 			for i := range outHost {
 				var tok [1]int32
 				err := dev.WithContext(func() error {
-					if err := cudalaunch.OwnedKernel(eng.modules.BatchArgmax).On(stream).Grid(1, 1, 1).Block(64, 1, 1).
+					if err := cuda.OwnedKernel(eng.modules.BatchArgmax).On(stream).Grid(1, 1, 1).Block(64, 1, 1).
 						Launch(logitsDev, tokenOutDev, int32(vocab), int32(1)); err != nil {
 						return err
 					}

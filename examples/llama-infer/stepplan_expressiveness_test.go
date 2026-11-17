@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
+	stepplan "github.com/tmc/lib/nvidia/x/ir/plan"
 )
 
 type serveCUDAOracleParams struct {
@@ -230,9 +230,9 @@ func TestStepPlanExpressivenessServeCUDA(t *testing.T) {
 		}
 	}
 
-	// 3. Replay the embedded 48-step L4 sample in nvidia/x/egraph/stepplan/testdata
+	// 3. Replay the embedded 48-step L4 sample in nvidia/x/ir/plan/testdata
 	// and optional external trace logs when LLAMA_STEPPLAN_TRACE_GLOB is set.
-	embeddedTrace := filepath.Join("..", "..", "nvidia", "x", "egraph", "stepplan", "testdata", "lane58_l4_recorded_steps.jsonl")
+	embeddedTrace := filepath.Join("..", "..", "nvidia", "x", "ir", "plan", "testdata", "lane58_l4_recorded_steps.jsonl")
 	verifiedEmbedded := verifyStepTraceFile(t, embeddedTrace)
 	if verifiedEmbedded < 40 {
 		t.Fatalf("verified %d steps in %s, want >= 40", verifiedEmbedded, embeddedTrace)

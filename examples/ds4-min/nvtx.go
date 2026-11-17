@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/tmc/lib/nvidia/x/nvtx"
+	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
 )
 
 // NVTX ranges mirror the spans the recorder keeps, but are not subject to

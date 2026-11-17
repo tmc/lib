@@ -21,7 +21,7 @@ func runDSparkPartialAllocationCleanup(t *testing.T, kind string) {
 		t.Fatal(err)
 	}
 	text := string(weights)
-	start := strings.Index(text, "\t\tmemory, e := cudamem.Alloc[byte]")
+	start := strings.Index(text, "\t\tmemory, e := cuda.Alloc[byte]")
 	if start < 0 {
 		t.Fatal("weights allocation missing")
 	}
@@ -30,7 +30,7 @@ func runDSparkPartialAllocationCleanup(t *testing.T, kind string) {
 	if end < 0 {
 		t.Fatal("weights allocation boundary missing")
 	}
-	weightBody := strings.ReplaceAll(rest[:end], "cudamem.Alloc[byte]", "fakeAlloc")
+	weightBody := strings.ReplaceAll(rest[:end], "cuda.Alloc[byte]", "fakeAlloc")
 	historyBody := "_ = f; _ = values; _ = j; return nil, nil"
 	if kind == "history" {
 		history, err := os.ReadFile("dspark_cuda_history_linux.go")
@@ -38,7 +38,7 @@ func runDSparkPartialAllocationCleanup(t *testing.T, kind string) {
 			t.Fatal(err)
 		}
 		text = string(history)
-		start = strings.Index(text, "\tstorage, err := cudamem.Alloc[float32]")
+		start = strings.Index(text, "\tstorage, err := cuda.Alloc[float32]")
 		if start < 0 {
 			t.Fatal("history allocation missing")
 		}
@@ -47,7 +47,7 @@ func runDSparkPartialAllocationCleanup(t *testing.T, kind string) {
 		if end < 0 {
 			t.Fatal("history allocation boundary missing")
 		}
-		historyBody = strings.ReplaceAll(rest[:end], "cudamem.Alloc[float32]", "fakeAlloc")
+		historyBody = strings.ReplaceAll(rest[:end], "cuda.Alloc[float32]", "fakeAlloc")
 	}
 	cleanup, err := os.ReadFile("backend_cleanup.go")
 	if err != nil {
@@ -77,10 +77,10 @@ var resource *fakeResource
 type fakeResource struct{ frees int }
 type fakeSlice struct{ resource *fakeResource }
 func(s fakeSlice)Ptr()uintptr{if s.resource==nil{return 0};return 1}
-func(s fakeSlice)Free()error{if s.resource==nil{return nil};s.resource.frees++;if s.resource.frees==1{return releaseError};return nil}
+func(s fakeSlice)Close()error{if s.resource==nil{return nil};s.resource.frees++;if s.resource.frees==1{return releaseError};return nil}
 func fakeAlloc(int,int)(fakeSlice,error){return fakeSlice{resource},allocationError}
 type fakeOwner struct{storage []fakeSlice}
-func(w *fakeOwner)Close()error{for _,s:=range w.storage{if err:=s.Free();err!=nil{return err}};w.storage=nil;return nil}
+func(w *fakeOwner)Close()error{for _,s:=range w.storage{if err:=s.Close();err!=nil{return err}};w.storage=nil;return nil}
 func weightsConstructor(w *fakeOwner)(result *fakeOwner,err error){
  defer func(){if err!=nil{err=finishBackendCleanup(err,w)}}()
  device,bytes,name:=0,1,"tensor"
@@ -90,7 +90,7 @@ func weightsConstructor(w *fakeOwner)(result *fakeOwner,err error){
 type fakeRuntime struct{device int}
 type cudaDSparkFeatures struct{r *fakeRuntime;targets []int}
 type cudaDSparkHistory struct{owner *cudaDSparkFeatures;values fakeSlice;journal int;width int}
-func(h *cudaDSparkHistory)Close()error{if err:=h.values.Free();err!=nil{return err};h.values=fakeSlice{};return nil}
+func(h *cudaDSparkHistory)Close()error{if err:=h.values.Close();err!=nil{return err};h.values=fakeSlice{};return nil}
 var Flash=struct{Embed int}{1}
 func historyConstructor()(*cudaDSparkHistory,error){f:=&cudaDSparkFeatures{r:&fakeRuntime{},targets:[]int{1}};values,j:=1,1
 ` + hbody + `

@@ -17,7 +17,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // phaseNames are the phase spans of a request that generated more than one
@@ -120,19 +120,19 @@ func TestRequestPhaseTraceConcurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	children := make(map[string]map[string]cudaotlp.Span)
-	var roots []cudaotlp.Span
+	children := make(map[string]map[string]cudaprof.Span)
+	var roots []cudaprof.Span
 	for _, s := range spans {
 		if s.ParentID == "" {
 			roots = append(roots, s)
 			continue
 		}
 		if children[s.ParentID] == nil {
-			children[s.ParentID] = make(map[string]cudaotlp.Span)
+			children[s.ParentID] = make(map[string]cudaprof.Span)
 		}
 		children[s.ParentID][strings.TrimPrefix(s.Name, "llama_infer.request.")] = s
 	}
@@ -177,21 +177,21 @@ func TestRequestPhaseTraceConcurrent(t *testing.T) {
 		}
 	}
 
-	if _, err := cudaotlp.InspectExport(spans); err != nil {
+	if _, err := cudaprof.InspectExport(spans); err != nil {
 		t.Errorf("InspectExport: %v", err)
 	}
-	mapped, err := cudaotlp.MapRequestSpans(cudaotlp.EngineLlamaInfer, spans)
+	mapped, err := cudaprof.MapRequestSpans(cudaprof.EngineLlamaInfer, spans)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range mapped {
-		for _, k := range []string{cudaotlp.RequestQueueKey, cudaotlp.RequestPrefillKey, cudaotlp.RequestTTFTKey, cudaotlp.RequestDecodeKey, cudaotlp.RequestE2EKey} {
+		for _, k := range []string{cudaprof.RequestQueueKey, cudaprof.RequestPrefillKey, cudaprof.RequestTTFTKey, cudaprof.RequestDecodeKey, cudaprof.RequestE2EKey} {
 			if _, ok := m.Attrs[k]; !ok {
-				t.Errorf("mapped request %v has no %s", m.Attrs[cudaotlp.RequestIDKey], k)
+				t.Errorf("mapped request %v has no %s", m.Attrs[cudaprof.RequestIDKey], k)
 			}
 		}
-		if n := m.Attrs[cudaotlp.RequestOutputTokensKey]; n != uint64(maxTokens) {
-			t.Errorf("mapped request %v: %v output tokens, want %d", m.Attrs[cudaotlp.RequestIDKey], n, maxTokens)
+		if n := m.Attrs[cudaprof.RequestOutputTokensKey]; n != uint64(maxTokens) {
+			t.Errorf("mapped request %v: %v output tokens, want %d", m.Attrs[cudaprof.RequestIDKey], n, maxTokens)
 		}
 	}
 }
@@ -307,7 +307,7 @@ func TestRequestPhaseTraceQueueFull(t *testing.T) {
 	if m := tr.metrics(); m.Written != queue+1 || m.Dropped != extra+1 {
 		t.Errorf("closed: written %d dropped %d, want %d and %d", m.Written, m.Dropped, queue+1, extra+1)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(strings.NewReader(sink.data.String()))
+	spans, err := cudaprof.ReadSpansJSONL(strings.NewReader(sink.data.String()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestPhaseRecordSpans(t *testing.T) {
 			r.traceID, r.spanID, r.requestID, r.method, r.route = "00112233445566778899aabbccddeeff", "0011223344556677", "r", "POST", "/v1/completions"
 			spans := r.spans()
 			root := spans[0]
-			if root.Attrs["span_kind"] != cudaotlp.SpanKindRequest || root.Attrs["engine"] != cudaotlp.EngineLlamaInfer || root.Start != uint64(at(0).UnixNano()) || root.End != uint64(r.end.UnixNano()) {
+			if root.Attrs["span_kind"] != cudaprof.SpanKindRequest || root.Attrs["engine"] != cudaprof.EngineLlamaInfer || root.Start != uint64(at(0).UnixNano()) || root.End != uint64(r.end.UnixNano()) {
 				t.Errorf("root %s %d..%d %v", root.Name, root.Start, root.End, root.Attrs)
 			}
 			if got := root.Attrs["request.queue_end"]; got != tt.queueEnd {

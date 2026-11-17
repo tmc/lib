@@ -14,7 +14,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
 )
 
 type slice struct {

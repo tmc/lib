@@ -13,9 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 const (
@@ -117,9 +116,9 @@ func TestCUDAExpertTableStorageMigrationBitIdentity(t *testing.T) {
 		"__device__ const unsigned long long ds4_cuda_iq2xxs_grid",
 		"__device__ __constant__ unsigned long long ds4_cuda_iq2xxs_grid")
 
-	compiled, err := nvrtcx.Compile(constRefSrc,
-		nvrtcx.WithName("ds4_math_const_ref.cu"),
-		nvrtcx.WithArch(r.major, r.minor),
+	compiled, err := nvrtc.Compile(constRefSrc,
+		nvrtc.WithName("ds4_math_const_ref.cu"),
+		nvrtc.WithArch(r.major, r.minor),
 	)
 	if err != nil {
 		t.Fatalf("compile const ref: %v", err)
@@ -135,11 +134,11 @@ func TestCUDAExpertTableStorageMigrationBitIdentity(t *testing.T) {
 		t.Fatalf("get ref function: %v", err)
 	}
 
-	dIDs, err := cudamem.Alloc[int32](r.device, len(ids))
+	dIDs, err := cuda.Alloc[int32](r.device, len(ids))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dIDs.Free()
+	defer dIDs.Close()
 	if err := dIDs.CopyFromHost(ids); err != nil {
 		t.Fatal(err)
 	}
@@ -154,47 +153,47 @@ func TestCUDAExpertTableStorageMigrationBitIdentity(t *testing.T) {
 		inFloats[i] = float32(math.Sin(float64(i)*0.41)) * 2.5
 	}
 	dInFloats := cudaSynthUpload(t, r, inFloats)
-	defer dInFloats.Free()
+	defer dInFloats.Close()
 
-	q81In, err := cudamem.Alloc[byte](r.device, cols/32*36)
+	q81In, err := cuda.Alloc[byte](r.device, cols/32*36)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer q81In.Free()
+	defer q81In.Close()
 	if err := r.encodeQuantQ81(dInFloats, q81In, cols); err != nil {
 		t.Fatal(err)
 	}
 
 	// Run production kernel (__device__ const)
-	gateProd, err := cudamem.Alloc[float32](r.device, slots*rows)
+	gateProd, err := cuda.Alloc[float32](r.device, slots*rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gateProd.Free()
-	upProd, err := cudamem.Alloc[float32](r.device, slots*rows)
+	defer gateProd.Close()
+	upProd, err := cuda.Alloc[float32](r.device, slots*rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upProd.Free()
+	defer upProd.Close()
 
 	if err := r.encodeMatvecIQ2SelectedQ81(gTensor, uTensor, dIDs, q81In, gateProd, upProd); err != nil {
 		t.Fatal(err)
 	}
 
 	// Run reference kernel (__constant__)
-	gateRef, err := cudamem.Alloc[float32](r.device, slots*rows)
+	gateRef, err := cuda.Alloc[float32](r.device, slots*rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gateRef.Free()
-	upRef, err := cudamem.Alloc[float32](r.device, slots*rows)
+	defer gateRef.Close()
+	upRef, err := cuda.Alloc[float32](r.device, slots*rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upRef.Free()
+	defer upRef.Close()
 
 	blocks := (rows*slots + cudaExpertWarps - 1) / cudaExpertWarps
-	if err := cudalaunch.Kernel(refFn).Grid(uint32(blocks), 1, 1).Block(32*cudaExpertWarps, 1, 1).On(r.device.DefaultStream()).Launch(
+	if err := cuda.RawKernel(refFn).Grid(uint32(blocks), 1, 1).Block(32*cudaExpertWarps, 1, 1).On(r.device.DefaultStream()).Launch(
 		gTensor.device, uTensor.device, dIDs, q81In, gateRef, upRef,
 		uint32(cols), uint32(rows), uint32(slots), uint32(experts)); err != nil {
 		t.Fatal(err)

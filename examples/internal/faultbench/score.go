@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/blindeval"
+	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 // NullRuns and NullAlpha set each tool's null gate: its run accuracy is
@@ -88,7 +88,7 @@ type ToolScore struct {
 	// a missing attribution counting as wrong, against the planted
 	// classes shuffled among those runs. It is the zero NullGate when
 	// every run is void.
-	Null blindeval.NullGate
+	Null eval.NullGate
 }
 
 // A Scorecard grades every tool on one sealed benchmark.
@@ -201,8 +201,8 @@ func predicted(classes []Class) string {
 
 // nullGate gates the accuracy of outcomes against the planted classes
 // shuffled among the runs that are not void.
-func nullGate(k *Key, outcomes []Outcome) (blindeval.NullGate, error) {
-	labels, pred := make(blindeval.Labels), make(blindeval.Predictions)
+func nullGate(k *Key, outcomes []Outcome) (eval.NullGate, error) {
+	labels, pred := make(eval.Labels), make(eval.Predictions)
 	for _, o := range outcomes {
 		if o.Void {
 			continue
@@ -213,16 +213,16 @@ func nullGate(k *Key, outcomes []Outcome) (blindeval.NullGate, error) {
 		}
 	}
 	if len(labels) == 0 {
-		return blindeval.NullGate{}, nil
+		return eval.NullGate{}, nil
 	}
-	return blindeval.Null(labels, pred, NullRuns, k.Seed, NullAlpha)
+	return eval.Null(labels, pred, NullRuns, k.Seed, NullAlpha)
 }
 
 // Predictions returns every attribution's prediction, keyed "tool/run".
 // It needs the cause map but not the key, so its digest can be recorded
 // before the key is opened.
-func Predictions(cmap *CauseMap, attrs []Attribution) (blindeval.Predictions, error) {
-	p := make(blindeval.Predictions)
+func Predictions(cmap *CauseMap, attrs []Attribution) (eval.Predictions, error) {
+	p := make(eval.Predictions)
 	for _, a := range attrs {
 		var classes []Class
 		for _, c := range a.Causes {

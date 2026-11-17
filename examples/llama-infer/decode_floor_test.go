@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // llama1BModelConfig is Llama-3.2-1B's config.json, as far as the decode
@@ -25,10 +25,10 @@ func TestDecodeStepBytes(t *testing.T) {
 	}{
 		// 16x(60817408x2+8192) + 128256x2048x2 + 4096 weights, one
 		// 4096-byte embedding row, 16x2x512x2x301 KV bytes.
-		{"bf16 1 row ctx 300", decodeWork{Rows: 1, Context: 300, WeightBytes: 2, HeadBytes: 2, KV: cudakv.BF16}, 2481496064},
-		{"bf16 4 rows ctx 300", decodeWork{Rows: 4, Context: 300, WeightBytes: 2, HeadBytes: 2, KV: cudakv.BF16}, 2511097856},
-		{"fp8 1 row ctx 0", decodeWork{Rows: 1, Context: 0, WeightBytes: 1, HeadBytes: 1, KV: cudakv.BF16}, 1235918848},
-		{"fp8 kv 1 row ctx 300", decodeWork{Rows: 1, Context: 300, WeightBytes: 2, HeadBytes: 2, KV: cudakv.FP8E4M3}, 2481496064 - 9863168/2},
+		{"bf16 1 row ctx 300", decodeWork{Rows: 1, Context: 300, WeightBytes: 2, HeadBytes: 2, KV: kv.BF16}, 2481496064},
+		{"bf16 4 rows ctx 300", decodeWork{Rows: 4, Context: 300, WeightBytes: 2, HeadBytes: 2, KV: kv.BF16}, 2511097856},
+		{"fp8 1 row ctx 0", decodeWork{Rows: 1, Context: 0, WeightBytes: 1, HeadBytes: 1, KV: kv.BF16}, 1235918848},
+		{"fp8 kv 1 row ctx 300", decodeWork{Rows: 1, Context: 300, WeightBytes: 2, HeadBytes: 2, KV: kv.FP8E4M3}, 2481496064 - 9863168/2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,11 +44,11 @@ func TestDecodeStepBytes(t *testing.T) {
 }
 
 func TestDecodeStepBytesInvalid(t *testing.T) {
-	ok := decodeWork{Rows: 1, WeightBytes: 2, HeadBytes: 2, KV: cudakv.BF16}
+	ok := decodeWork{Rows: 1, WeightBytes: 2, HeadBytes: 2, KV: kv.BF16}
 	for _, w := range []decodeWork{
-		{WeightBytes: 2, HeadBytes: 2, KV: cudakv.BF16},
-		{Rows: 1, Context: -1, WeightBytes: 2, HeadBytes: 2, KV: cudakv.BF16},
-		{Rows: 1, HeadBytes: 2, KV: cudakv.BF16},
+		{WeightBytes: 2, HeadBytes: 2, KV: kv.BF16},
+		{Rows: 1, Context: -1, WeightBytes: 2, HeadBytes: 2, KV: kv.BF16},
+		{Rows: 1, HeadBytes: 2, KV: kv.BF16},
 		{Rows: 1, WeightBytes: 2, HeadBytes: 2},
 	} {
 		if _, err := decodeStepBytes(llama1BModelConfig(), w); err == nil {
@@ -62,15 +62,15 @@ func TestDecodeStepBytesInvalid(t *testing.T) {
 
 // testHostModel returns a GB10 device-resident model whose memory ceiling
 // is a host record of gbps.
-func testHostModel(t *testing.T, gbps float64) *cudaroofline.Model {
+func testHostModel(t *testing.T, gbps float64) *diag.Model {
 	t.Helper()
-	r := cudaroofline.BandwidthRecord{
-		Version: cudaroofline.BandwidthRecordVersion, Host: "h", Device: "NVIDIA GB10", Architecture: "sm_121",
-		Residency: cudaroofline.DeviceResident, Driver: 13000, Commit: "c", Date: time.Unix(1, 0), Method: "m",
+	r := diag.BandwidthRecord{
+		Version: diag.BandwidthRecordVersion, Host: "h", Device: "NVIDIA GB10", Architecture: "sm_121",
+		Residency: diag.DeviceResident, Driver: 13000, Commit: "c", Date: time.Unix(1, 0), Method: "m",
 		TotalSMs: 48, BufferBytes: 1 << 30, GBps: gbps,
-		Sweep: []cudaroofline.BandwidthPoint{{SMs: 48, BytesInFlightPerSM: 1, Runs: 1, MinGBps: gbps, MedianGBps: gbps, MaxGBps: gbps}},
+		Sweep: []diag.BandwidthPoint{{SMs: 48, BytesInFlightPerSM: 1, Runs: 1, MinGBps: gbps, MedianGBps: gbps, MaxGBps: gbps}},
 	}
-	m, err := cudaroofline.NewHostModel("h", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, []cudaroofline.BandwidthRecord{r})
+	m, err := diag.NewHostModel("h", "NVIDIA GB10", "sm_121", diag.DeviceResident, []diag.BandwidthRecord{r})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestDecodeFloorArithmetic(t *testing.T) {
 // TestDecodeFloorRefusesNominal checks that a floor is never taken against
 // a table ceiling: one measured on another unit, or a datasheet figure.
 func TestDecodeFloorRefusesNominal(t *testing.T) {
-	m, err := cudaroofline.NewHostModel("h", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, nil)
+	m, err := diag.NewHostModel("h", "NVIDIA GB10", "sm_121", diag.DeviceResident, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

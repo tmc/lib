@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cuptibench"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // BenchmarkCUDAMoEGather measures isolated MoE gather kernels across tile sizes
@@ -49,14 +49,14 @@ func cudaMoEGatherFunction(b *testing.B, r *cudaFoundation, tile int, symbol str
 		}
 		return r.iq2GatherQ81Fn
 	}
-	program, err := nvrtcx.Compile(cudaMathSource,
-		nvrtcx.WithName(fmt.Sprintf("ds4_gather_tile%d.cu", tile)),
-		nvrtcx.WithFlag(fmt.Sprintf("--gpu-architecture=sm_%d%d", r.major, r.minor)),
-		nvrtcx.WithFlag(fmt.Sprintf("-DDS4_MOE_IQ2_GATHER_TILE=%d", tile)),
-		nvrtcx.WithFlag(fmt.Sprintf("-DDS4_MOE_Q2_GATHER_TILE=%d", tile)),
-		nvrtcx.WithFlag(fmt.Sprintf("-DDS4_MOE_GATHER_TILE=%d", tile)),
-		nvrtcx.WithFlag("--generate-line-info"),
-		nvrtcx.WithFlag("--extra-device-vectorization"),
+	program, err := nvrtc.Compile(cudaMathSource,
+		nvrtc.WithName(fmt.Sprintf("ds4_gather_tile%d.cu", tile)),
+		nvrtc.WithFlag(fmt.Sprintf("--gpu-architecture=sm_%d%d", r.major, r.minor)),
+		nvrtc.WithFlag(fmt.Sprintf("-DDS4_MOE_IQ2_GATHER_TILE=%d", tile)),
+		nvrtc.WithFlag(fmt.Sprintf("-DDS4_MOE_Q2_GATHER_TILE=%d", tile)),
+		nvrtc.WithFlag(fmt.Sprintf("-DDS4_MOE_GATHER_TILE=%d", tile)),
+		nvrtc.WithFlag("--generate-line-info"),
+		nvrtc.WithFlag("--extra-device-vectorization"),
 	)
 	if err != nil {
 		b.Fatal(err)
@@ -123,7 +123,7 @@ func cudaCUPTIMoEGatherQ2K(b *testing.B, tile, tokens int) {
 	x, y := g.gatherGrid(uint64(rows))
 	launch := func() error {
 		return r.device.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
+			return cuda.RawKernel(fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
 				downTensor.device, g.offsets, g.pairs, g.active, g.count, in, out,
 				uint32(cols), uint32(rows), uint32(experts))
 		})
@@ -141,13 +141,13 @@ func cudaCUPTIMoEGatherQ2K(b *testing.B, tile, tokens int) {
 	prepare := func() error {
 		return out.CopyFromHost(poison)
 	}
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable weights and activations; poison output before each sequence",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }
 
@@ -206,7 +206,7 @@ func cudaCUPTIMoEGatherIQ2(b *testing.B, tile, tokens int) {
 	x, y := g.gatherGrid(uint64(rows))
 	launch := func() error {
 		return r.device.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
+			return cuda.RawKernel(fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
 				gateTensor.device, upTensor.device, g.offsets, g.pairs, g.active, g.count, in, gateOut, upOut,
 				uint32(cols), uint32(rows), uint32(slots), uint32(experts))
 		})
@@ -228,12 +228,12 @@ func cudaCUPTIMoEGatherIQ2(b *testing.B, tile, tokens int) {
 		}
 		return upOut.CopyFromHost(poisonUp)
 	}
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable weights and activations; poison output before each sequence",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }

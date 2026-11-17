@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 type requestTraceHostBackend struct {
@@ -86,7 +86,7 @@ func TestRequestTraceFinishWaitsForReservedStep(t *testing.T) {
 		t.Fatal("request written before reserved step completed")
 	case <-time.After(10 * time.Millisecond):
 	}
-	tr.endStep([]cudaotlp.Span{{TraceID: tr.TraceID, SpanID: cudaotlp.DeterministicSpanID("step"), ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2, Attrs: map[string]any{"span_kind": "step"}}}, nil)
+	tr.endStep([]cudaprof.Span{{TraceID: tr.TraceID, SpanID: cudaprof.DeterministicSpanID("step"), ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2, Attrs: map[string]any{"span_kind": "step"}}}, nil)
 	select {
 	case <-tr.done:
 	case <-time.After(time.Second):

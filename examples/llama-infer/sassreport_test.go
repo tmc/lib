@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 // fixtureSASS is in the text form nvdisasm emits. It is a fixture for the
@@ -178,7 +178,7 @@ func TestServeKernelsProveDisassemblyNoSpills(t *testing.T) {
 		1,
 	)
 	mutantReports, err := proveSASSDisassembly(mutantListing)
-	if !errors.Is(err, cudasass.ErrConstraint) {
+	if !errors.Is(err, sass.ErrConstraint) {
 		t.Fatalf("proveSASSDisassembly on mutant with STL spill = %v, want ErrConstraint", err)
 	}
 	if len(mutantReports) == 0 || mutantReports[0].STL != 1 {

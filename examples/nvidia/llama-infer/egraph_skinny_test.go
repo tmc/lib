@@ -4,8 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // skinnyConfig is a small Llama whose projections fit the skinny GEMMs of
@@ -82,7 +82,7 @@ func TestEgraphDecoderSkinnyEmulated(t *testing.T) {
 	if testing.Short() {
 		t.Skip("emulates a whole decode step on the host")
 	}
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip("no host C++ compiler; emulated decode not run")
 	}
 	cfg := skinnyConfig
@@ -109,7 +109,7 @@ func TestEgraphDecoderSkinnyEmulated(t *testing.T) {
 			if poisonCounters {
 				for i, b := range e.bufs {
 					if counters[b.Name] {
-						e.bufs[i].Data = cudahostemu.Poison(len(b.Data))
+						e.bufs[i].Data = hostemu.Poison(len(b.Data))
 					}
 				}
 			}

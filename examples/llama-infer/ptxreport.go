@@ -2,12 +2,11 @@ package main
 
 import (
 	"fmt"
+	isaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
 	"io"
 	"sort"
 	"strings"
 	"text/tabwriter"
-
-	"github.com/tmc/lib/nvidia/x/cudaptx"
 )
 
 // The forward kernels are compiled at run time by NVRTC and their PTX is
@@ -32,7 +31,7 @@ type ptxKernelStat struct {
 
 // ptxKernelStats parses ptx and summarizes every kernel it defines.
 func ptxKernelStats(ptx string) ([]ptxKernelStat, error) {
-	mod, err := cudaptx.ParseString(ptx)
+	mod, err := isaptx.ParseString(ptx)
 	if err != nil {
 		return nil, fmt.Errorf("parse ptx: %w", err)
 	}
@@ -50,7 +49,7 @@ func ptxKernelStats(ptx string) ([]ptxKernelStat, error) {
 // ptxCountOpcode reports how many instructions in the named kernel have an
 // opcode containing substr. A missing kernel counts zero and reports false.
 func ptxCountOpcode(ptx, kernel, substr string) (int, bool, error) {
-	mod, err := cudaptx.ParseString(ptx)
+	mod, err := isaptx.ParseString(ptx)
 	if err != nil {
 		return 0, false, fmt.Errorf("parse ptx: %w", err)
 	}

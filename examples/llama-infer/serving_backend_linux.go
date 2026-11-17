@@ -15,7 +15,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // cudaServingBackend connects the continuous scheduler to the complete CUDA

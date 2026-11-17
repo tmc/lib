@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudair"
-	"github.com/tmc/lib/nvidia/x/cudaref"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudasearch"
-	"github.com/tmc/lib/nvidia/x/cudashape"
-	"github.com/tmc/lib/nvidia/x/cudatrial"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	cudashape "github.com/tmc/lib/nvidia/x/host/shape"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/graph"
+	cudasearch "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/nn/ref"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 type fixtureCost struct{}
@@ -35,7 +35,7 @@ type stubExecutable struct {
 	id, op   string
 	values   map[string][]float32
 	duration time.Duration
-	kind     cudatrial.TimingKind
+	kind     timing.TimingKind
 	fixture  *fixture
 	closed   bool
 }
@@ -45,13 +45,13 @@ func (x *stubExecutable) Outputs(context.Context) (map[string][]float32, error) 
 	x.fixture.events = append(x.fixture.events, "verify:"+x.op)
 	return x.values, nil
 }
-func (x *stubExecutable) Run(context.Context) (cudatrial.Receipt, error) {
+func (x *stubExecutable) Run(context.Context) (timing.Receipt, error) {
 	x.fixture.events = append(x.fixture.events, "run:"+x.op)
 	x.fixture.runs[x.op]++
 	if x.fixture.fault && x.op == "fast" {
-		return cudatrial.Receipt{}, ErrDeviceFault
+		return timing.Receipt{}, ErrDeviceFault
 	}
-	r := cudatrial.Receipt{Complete: true, TimingKind: x.kind}
+	r := timing.Receipt{Complete: true, TimingKind: x.kind}
 	if x.duration >= 0 {
 		if x.fixture.legacyTiming {
 			r.SummedKernel = x.duration
@@ -71,7 +71,7 @@ type fixture struct {
 	runs                              map[string]int
 	fastDuration                      time.Duration
 	thermal, missingConditions, fault bool
-	fastKind                          cudatrial.TimingKind
+	fastKind                          timing.TimingKind
 	legacyTiming                      bool
 	heldOutWrong                      bool
 	compiled                          []*stubExecutable // every owner returned by Compile
@@ -83,7 +83,7 @@ func syntheticState() DeviceState {
 }
 
 func newFixture(dir string) (*fixture, error) {
-	f := &fixture{runs: make(map[string]int), fastDuration: 50 * time.Nanosecond, fastKind: cudatrial.TimingSummedKernel}
+	f := &fixture{runs: make(map[string]int), fastDuration: 50 * time.Nanosecond, fastKind: timing.TimingSummedKernel}
 	a, err := OpenArchive(dir, 1<<20, 1000)
 	if err != nil {
 		return nil, err
@@ -94,8 +94,8 @@ func newFixture(dir string) (*fixture, error) {
 		if err != nil {
 			return Evaluation{}, err
 		}
-		out, err := cudaref.ElementwiseBinary(x, y, "add")
-		return Evaluation{Workload: cudasearch.WorkloadBindings{Name: "add", Shape: shape, DType: cudair.Float32, Layout: "row_major", InputNames: []string{"x", "y"}, InputIdentities: map[string]string{"x": name + "-x", "y": name + "-y"}, NumericalPolicy: cudasearch.NumericalPolicyFP32, Objective: cudasearch.ObjectiveMinLatency}, Inputs: map[string][]float32{"x": x, "y": y}, References: map[string][]float32{"out": out}}, err
+		out, err := ref.ElementwiseBinary(x, y, "add")
+		return Evaluation{Workload: cudasearch.WorkloadBindings{Name: "add", Shape: shape, DType: graph.Float32, Layout: "row_major", InputNames: []string{"x", "y"}, InputIdentities: map[string]string{"x": name + "-x", "y": name + "-y"}, NumericalPolicy: cudasearch.NumericalPolicyFP32, Objective: cudasearch.ObjectiveMinLatency}, Inputs: map[string][]float32{"x": x, "y": y}, References: map[string][]float32{"out": out}}, err
 	}
 	screen, err := makeBinding("screen", []float32{1, 2}, []float32{3, 4})
 	if err != nil {
@@ -105,15 +105,15 @@ func newFixture(dir string) (*fixture, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := &stubExecutable{id: "host-stub:baseline:tool-fixture-v1", op: "baseline", values: screen.References, duration: 100 * time.Nanosecond, kind: cudatrial.TimingSummedKernel, fixture: f}
+	base := &stubExecutable{id: "host-stub:baseline:tool-fixture-v1", op: "baseline", values: screen.References, duration: 100 * time.Nanosecond, kind: timing.TimingSummedKernel, fixture: f}
 	// Outputs follow private bindings for each evaluation, just as the real
 	// compiler/executable adapters must bind/reset their workload buffers.
 	var active Evaluation
 	screen.Workload.ResetState = func() error { active = screen; base.values = active.References; return nil }
 	held.Workload.ResetState = func() error { active = held; base.values = active.References; return nil }
 	active = screen
-	model := cudaroofline.NewModelWithCeiling(cudaroofline.Ceiling{Architecture: "sm_fixture", Residency: cudaroofline.DeviceResident, PeakTFLOPS: 1, PeakMemoryGBps: 1, ComputeProvenance: cudaroofline.Unverified, MemoryProvenance: cudaroofline.Unverified})
-	f.cfg = Config{Identity: Identity{Mode: HostStub, GPU: "synthetic-gpu", SM: "sm_fixture", Driver: "synthetic", CUDA: "synthetic", NVRTC: "stub-no-compiler", Tools: "fixture-v1", Lease: "not-applicable-host-stub", Initial: syntheticState()}, Numerical: NumericalDeclaration{Operation: "add", Oracle: "cudaref.ElementwiseBinary/add", Policy: cudasearch.NumericalPolicyFP32, Tolerance: cudasearch.OutputPolicy{Absolute: 1e-6, Relative: 1e-6}, NaNs: "reject unless both NaNs and NaNsEqual", Infinities: "match sign", SignedZero: "preserve sign", Empty: "no empty outputs in this operation fixture", Masks: "not applicable"}, Screen: screen, HeldOut: held, Generation: 1, Baseline: base, Model: model, Operation: cudaroofline.Operation{Name: "add", FLOPs: 2, Bytes: 24, Precision: cudaroofline.FP32}, CostModel: fixtureCost{}, ExpectedModel: ModelIdentity{"fixed", "enumerator", "1"}, Prompt: "select registered schedule edits; return only rules JSON", EvaluatorID: "host-stub-compiler-observer-v1", Strategy: "beam", BeamWidth: 4, Seed: 7, Rounds: 2, Timing: cudatrial.TimingSummedKernel, CompileTimeout: time.Second, Budget: cudasearch.SearchBudget{MaxStates: 16, MaxNodesPerState: 64, MaxClassesPerState: 32, MaxDepth: 2, MaxActions: 8, MaxTotalActions: 16, MaxEvaluations: 16, Timeout: 30 * time.Second}} // every record is fsynced; loaded hosts are slow
+	model := diag.NewModelWithCeiling(diag.Ceiling{Architecture: "sm_fixture", Residency: diag.DeviceResident, PeakTFLOPS: 1, PeakMemoryGBps: 1, ComputeProvenance: diag.Unverified, MemoryProvenance: diag.Unverified})
+	f.cfg = Config{Identity: Identity{Mode: HostStub, GPU: "synthetic-gpu", SM: "sm_fixture", Driver: "synthetic", CUDA: "synthetic", NVRTC: "stub-no-compiler", Tools: "fixture-v1", Lease: "not-applicable-host-stub", Initial: syntheticState()}, Numerical: NumericalDeclaration{Operation: "add", Oracle: "cudaref.ElementwiseBinary/add", Policy: cudasearch.NumericalPolicyFP32, Tolerance: cudasearch.OutputPolicy{Absolute: 1e-6, Relative: 1e-6}, NaNs: "reject unless both NaNs and NaNsEqual", Infinities: "match sign", SignedZero: "preserve sign", Empty: "no empty outputs in this operation fixture", Masks: "not applicable"}, Screen: screen, HeldOut: held, Generation: 1, Baseline: base, Model: model, Operation: diag.Operation{Name: "add", FLOPs: 2, Bytes: 24, Precision: diag.FP32}, CostModel: fixtureCost{}, ExpectedModel: ModelIdentity{"fixed", "enumerator", "1"}, Prompt: "select registered schedule edits; return only rules JSON", EvaluatorID: "host-stub-compiler-observer-v1", Strategy: "beam", BeamWidth: 4, Seed: 7, Rounds: 2, Timing: timing.TimingSummedKernel, CompileTimeout: time.Second, Budget: cudasearch.SearchBudget{MaxStates: 16, MaxNodesPerState: 64, MaxClassesPerState: 32, MaxDepth: 2, MaxActions: 8, MaxTotalActions: 16, MaxEvaluations: 16, Timeout: 30 * time.Second}} // every record is fsynced; loaded hosts are slow
 	f.cfg.Observe = func(context.Context) (DeviceState, error) {
 		s := syntheticState()
 		if f.thermal {
@@ -141,7 +141,7 @@ func newFixture(dir string) (*fixture, error) {
 		if _, ok := map[string]bool{"baseline": true, "slow": true, "wrong": true, "fast": true}[op]; !ok {
 			return nil, fmt.Errorf("unsupported fixture schedule %q", op)
 		}
-		kind := cudatrial.TimingSummedKernel
+		kind := timing.TimingSummedKernel
 		if op == "fast" {
 			kind = f.fastKind
 		}
@@ -162,7 +162,7 @@ func newFixture(dir string) (*fixture, error) {
 	x := g.Add(egraph.ENode{Op: "x"})
 	root := g.Add(egraph.ENode{Op: "baseline", Children: []egraph.Id{x}})
 	f.state = egraph.NewSearchState(g, map[string]egraph.Id{"root": root})
-	meta := egraph.TypedMetadata{Shape: screen.Workload.Shape, DType: cudair.Float32, Layout: cudashape.LayoutRowMajor, Effect: cudair.EffectReadOnly, LoopInvariant: true, NumericalPolicy: "fp32"}
+	meta := egraph.TypedMetadata{Shape: screen.Workload.Shape, DType: graph.Float32, Layout: cudashape.LayoutRowMajor, Effect: graph.EffectReadOnly, LoopInvariant: true, NumericalPolicy: "fp32"}
 	f.state.SetMetadata(x, meta)
 	f.state.SetMetadata(root, meta)
 	f.cfg.MaxEvidenceElements = 64
@@ -296,7 +296,7 @@ func TestNumericalPolicyDeclaredPerOperation(t *testing.T) {
 func TestUninterleavedComparisonRejected(t *testing.T) {
 	f, l := setup(t)
 	r := run(t, l, f)
-	trials := append([]cudatrial.Receipt(nil), r.Search.Winner.Trials...)
+	trials := append([]timing.Receipt(nil), r.Search.Winner.Trials...)
 	trials[1], trials[3] = trials[3], trials[1]
 	if err := validTrials(trials, r.Search.Winner.ID, f.cfg.Timing); err == nil {
 		t.Fatal("uninterleaved evidence accepted")
@@ -344,7 +344,7 @@ func TestSubRooflineLatencyRejectedAsArtifact(t *testing.T) {
 	for _, record := range f.archive.Records() {
 		if strings.Contains(record.CandidateID, ":fast:") {
 			for _, s := range record.Samples {
-				if s.Floor.Verdict == cudaroofline.VerdictRejected {
+				if s.Floor.Verdict == diag.VerdictRejected {
 					found = true
 					if s.Floor.Operation != f.cfg.Operation || s.Status != "rejected" {
 						t.Fatal("wrong floor authority")
@@ -381,13 +381,13 @@ func TestUnmeasuredWhenTimerUnavailable(t *testing.T) {
 
 func TestWallTimeNotUsedForCandidateComparison(t *testing.T) {
 	f, l := setup(t)
-	f.fastKind = cudatrial.TimingWallElapsed
+	f.fastKind = timing.TimingWallElapsed
 	r := run(t, l, f)
 	if r.Promotion != nil {
 		t.Fatal("wall time promoted")
 	}
 	for _, c := range r.Search.AllCandidates {
-		if c.Receipt.TimingKind == cudatrial.TimingWallElapsed {
+		if c.Receipt.TimingKind == timing.TimingWallElapsed {
 			t.Fatal("wall objective admitted")
 		}
 	}
@@ -402,7 +402,7 @@ func TestGPULockRequiredForNativeMeasurement(t *testing.T) {
 		t.Fatal("native absence fixture requires an unleased host")
 	}
 	_, err := l.RunEpoch(context.Background(), "native-refusal", f.state, nil, nil)
-	if !errors.Is(err, cudatrial.ErrHardwareLockRequired) || len(f.events) != 0 {
+	if !errors.Is(err, timing.ErrHardwareLockRequired) || len(f.events) != 0 {
 		t.Fatalf("native lock gate: %v %v", err, f.events)
 	}
 }
@@ -579,11 +579,11 @@ func TestNullCandidateRetainsNonAdditiveChannels(t *testing.T) {
 		t.Fatal("null comparison promoted")
 	}
 	for _, trial := range r.Search.Winner.Trials {
-		if !trial.HasTiming(cudatrial.TimingSummedKernel) || !trial.HasTiming(cudatrial.TimingWallElapsed) {
+		if !trial.HasTiming(timing.TimingSummedKernel) || !trial.HasTiming(timing.TimingWallElapsed) {
 			t.Fatal("channels lost")
 		}
 	}
-	if reflect.DeepEqual(r.Search.Winner.Receipt.Timings, map[cudatrial.TimingKind]time.Duration{cudatrial.TimingWallElapsed: 100 * time.Nanosecond}) {
+	if reflect.DeepEqual(r.Search.Winner.Receipt.Timings, map[timing.TimingKind]time.Duration{timing.TimingWallElapsed: 100 * time.Nanosecond}) {
 		t.Fatal("wall substitution")
 	}
 }

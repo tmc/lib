@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nsightsystems"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // sqliteProcess is per invocation: tests can exercise failures without a child
@@ -343,36 +343,36 @@ var nsysTables = map[string]bool{
 	"DIAGNOSTIC_EVENT": false, "ENUM_DIAGNOSTIC_SEVERITY_LEVEL": false,
 }
 
-func (r *sqliteReader) ReadTable(ctx context.Context, name string, limit int) (nsightsystems.Table, error) {
+func (r *sqliteReader) ReadTable(ctx context.Context, name string, limit int) (telemetry.Table, error) {
 	event, ok := nsysTables[name]
 	if !ok {
-		return nsightsystems.Table{}, errors.New("unsupported SQLite table")
+		return telemetry.Table{}, errors.New("unsupported SQLite table")
 	}
 	if limit < 0 || limit > 262144 {
-		return nsightsystems.Table{}, errors.New("invalid SQLite row limit")
+		return telemetry.Table{}, errors.New("invalid SQLite row limit")
 	}
 	exists, err := r.query(ctx, fmt.Sprintf(`SELECT type,sql FROM sqlite_schema WHERE name='%s' LIMIT 2`, name), 2)
 	if err != nil {
-		return nsightsystems.Table{}, err
+		return telemetry.Table{}, err
 	}
 	if len(exists) == 0 {
-		return nsightsystems.Table{}, nsightsystems.ErrUnavailable
+		return telemetry.Table{}, telemetry.ErrUnavailable
 	}
 	var declaration struct{ Type, SQL string }
 	if len(exists) != 1 {
-		return nsightsystems.Table{}, errors.New("ambiguous SQLite table")
+		return telemetry.Table{}, errors.New("ambiguous SQLite table")
 	}
 	if err := json.Unmarshal(exists[0], &declaration); err != nil {
-		return nsightsystems.Table{}, err
+		return telemetry.Table{}, err
 	}
 	if declaration.Type != "table" || strings.Contains(strings.ToUpper(declaration.SQL), "CREATE VIRTUAL") {
-		return nsightsystems.Table{}, errors.New("SQLite table must be an ordinary table")
+		return telemetry.Table{}, errors.New("SQLite table must be an ordinary table")
 	}
 	schema, err := r.query(ctx, fmt.Sprintf(`PRAGMA table_info("%s")`, name), 64)
 	if err != nil {
-		return nsightsystems.Table{}, err
+		return telemetry.Table{}, err
 	}
-	t := nsightsystems.Table{DatabaseSHA256: r.digest}
+	t := telemetry.Table{DatabaseSHA256: r.digest}
 	for _, raw := range schema {
 		var c struct {
 			Name, Type string
@@ -381,7 +381,7 @@ func (r *sqliteReader) ReadTable(ctx context.Context, name string, limit int) (n
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return t, err
 		}
-		t.Columns = append(t.Columns, nsightsystems.Column{Name: c.Name, Type: c.Type, Nullable: c.Notnull == 0})
+		t.Columns = append(t.Columns, telemetry.Column{Name: c.Name, Type: c.Type, Nullable: c.Notnull == 0})
 	}
 	where := ""
 	if event && !r.window.unbounded() {
@@ -475,8 +475,8 @@ func readNSYS(ctx context.Context, path string, w window, max int, o nsysOptions
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(r.dir)) }()
 	r.window, r.maxKernels = w, max
-	source := nsightsystems.Source{ToolVersion: o.release, ToolBuild: o.build, ReportPath: r.original, ReportSHA256: r.digest, DatabaseSHA256: r.digest, Clock: o.clock, ShiftNS: o.shift}
-	report, err := nsightsystems.Import(ctx, r, source, nsightsystems.Limits{Bytes: o.bytes, Rows: o.rows})
+	source := telemetry.NSysSource{ToolVersion: o.release, ToolBuild: o.build, ReportPath: r.original, ReportSHA256: r.digest, DatabaseSHA256: r.digest, Clock: o.clock, ShiftNS: o.shift}
+	report, err := telemetry.ImportNSys(ctx, r, source, telemetry.NSysLimits{Bytes: o.bytes, Rows: o.rows})
 	if err != nil {
 		for _, acquiredErr := range r.acquiredErrors {
 			if !errors.Is(err, acquiredErr) {
@@ -572,7 +572,7 @@ func readNSYS(ctx context.Context, path string, w window, max int, o nsysOptions
 
 func (r *sqliteReader) diagnostics(ctx context.Context, log io.Writer) error {
 	levels, err := r.ReadTable(ctx, "ENUM_DIAGNOSTIC_SEVERITY_LEVEL", r.rowsLeft)
-	levelsAvailable := !errors.Is(err, nsightsystems.ErrUnavailable)
+	levelsAvailable := !errors.Is(err, telemetry.ErrUnavailable)
 	if err != nil && levelsAvailable {
 		return fmt.Errorf("read Nsight diagnostic levels: %w", err)
 	}
@@ -600,7 +600,7 @@ func (r *sqliteReader) diagnostics(ctx context.Context, log io.Writer) error {
 		byID[*l.ID] = l
 	}
 	diagnostics, err := r.ReadTable(ctx, "DIAGNOSTIC_EVENT", r.rowsLeft)
-	if errors.Is(err, nsightsystems.ErrUnavailable) {
+	if errors.Is(err, telemetry.ErrUnavailable) {
 		fmt.Fprintln(log, "Nsight diagnostics unavailable; loss status unestablished")
 		return nil
 	}
@@ -639,7 +639,7 @@ func (r *sqliteReader) diagnostics(ctx context.Context, log io.Writer) error {
 // Diagnostics have no canonical importer profile. Require the fields used by
 // this supplemental projection, allow additional fields, and make no claim
 // about machine-readable loss semantics outside this projection.
-func diagnosticColumns(t nsightsystems.Table, required map[string]string) error {
+func diagnosticColumns(t telemetry.Table, required map[string]string) error {
 	columns := make(map[string]string)
 	for _, c := range t.Columns {
 		columns[c.Name] = c.Type

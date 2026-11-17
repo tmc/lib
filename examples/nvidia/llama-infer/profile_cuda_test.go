@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // delayedWait introduces host delay when the timer begins its wait, after the
@@ -45,24 +45,24 @@ func TestStepTimerExcludesPostEnqueueHostDelay(t *testing.T) {
 			t.Errorf("close device: %v", err)
 		}
 	}()
-	src, err := cudamem.Alloc[byte](dev, 1<<20)
+	src, err := cuda.Alloc[byte](dev, 1<<20)
 	defer func() {
 		if undrained {
 			return
 		}
-		if err := src.Free(); err != nil {
+		if err := src.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dst, err := cudamem.Alloc[byte](dev, 1<<20)
+	dst, err := cuda.Alloc[byte](dev, 1<<20)
 	defer func() {
 		if undrained {
 			return
 		}
-		if err := dst.Free(); err != nil {
+		if err := dst.Close(); err != nil {
 			t.Error(err)
 		}
 	}()

@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && !tpu
 
 package main
 
@@ -18,8 +18,8 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // TestServeMegakernelLaunchBoundsAB times ServePersistentDecodeMegakernel
@@ -32,7 +32,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_BOUNDS_AB") != "1" {
 		t.Skip("LLAMA_MEGAKERNEL_BOUNDS_AB=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	if os.Getenv("LLAMA_MODEL_PATH") == "" {
@@ -347,7 +347,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 			if err := dev.WithContext(driver.CtxSynchronize); err != nil {
 				t.Fatalf("pre-CUPTI sync: %v", err)
 			}
-			sess, err := cuptiactivity.Start(cuptiactivity.Config{
+			sess, err := cuptix.StartActivity(cuptix.ActivityConfig{
 				Kinds:       []cupti.ActivityKind{cupti.ActivityKindConcurrentKernel},
 				BufferBytes: 4 << 20,
 				MaxBuffers:  32,
@@ -375,7 +375,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 				t.Fatalf("unclean CUPTI result: closed=%v pending=%d dropped=%d incomplete=%d err=%v",
 					res.Closed, res.PendingBuffers, res.DroppedRecords, res.IncompleteRecords, res.FirstError)
 			}
-			var recs []cuptiactivity.Record
+			var recs []cuptix.ActivityRecord
 			for _, r := range res.Records {
 				if r.Kind == cupti.ActivityKindConcurrentKernel {
 					if !r.Complete || r.End < r.Start {
@@ -384,7 +384,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 					recs = append(recs, r)
 				}
 			}
-			slices.SortFunc(recs, func(a, b cuptiactivity.Record) int {
+			slices.SortFunc(recs, func(a, b cuptix.ActivityRecord) int {
 				switch {
 				case a.Start < b.Start:
 					return -1

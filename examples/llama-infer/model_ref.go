@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 
 	"github.com/tmc/lib/examples/llama-infer/internal/llamamodel"
-	"github.com/tmc/lib/nvidia/x/rope"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 // ModelConfig holds the architecture parameters for a LLaMA or Qwen model.

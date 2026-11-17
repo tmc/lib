@@ -12,12 +12,10 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamega"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 const (
@@ -53,29 +51,29 @@ const (
 type serveMegakernel struct {
 	mod        *cuda.Module
 	fn         *cuda.Kernel
-	grid       cudamega.CooperativeGrid
-	arena      *cudamem.Arena
-	layerDescs cudamem.Slice[uint64]
-	readyEpoch cudamem.Slice[uint64]
-	profBuf    cudamem.Slice[uint64]
+	grid       mega.CooperativeGrid
+	arena      *cuda.Arena
+	layerDescs cuda.Slice[uint64]
+	readyEpoch cuda.Slice[uint64]
+	profBuf    cuda.Slice[uint64]
 	// abort is the kernel's abort word, in mapped host memory so that the
 	// host reads it after a step without a copy and can store a cause
 	// while the grid runs.
-	abort        cudamem.MappedAllocation[uint32]
+	abort        cuda.MappedAllocation[uint32]
 	syncBudgetNs uint64
 	// head runs greedy steps' LM head and argmax inside the kernel,
 	// folding each row's best (logit, index) key into headBest.
 	head         bool
-	headBest     cudamem.Slice[uint64]
+	headBest     cuda.Slice[uint64]
 	enableProf   bool
 	omitSync     int32
 	omitResidual int32
 }
 
 func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
-	compiled, err := nvrtcx.Compile(serveMegakernelSource,
-		nvrtcx.WithName("serve_megakernel.cu"),
-		nvrtcx.WithDeviceArch(s.dev),
+	compiled, err := nvrtc.Compile(serveMegakernelSource,
+		nvrtc.WithName("serve_megakernel.cu"),
+		nvrtc.WithDeviceArch(s.dev),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("compile serve megakernel: %w", err)
@@ -109,13 +107,13 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	// never resident, so a count of zero is refused, not rounded up.
 	maxActive := int(maxActiveRaw)
 	requestedCTAs := maxActive * smCount
-	grid, err := cudamega.PrepareCooperativeGrid(uint32(requestedCTAs), serveMegaThreads, 0, maxActive, smCount)
+	grid, err := mega.PrepareCooperativeGrid(uint32(requestedCTAs), serveMegaThreads, 0, maxActive, smCount)
 	if err != nil {
 		_ = mod.Close()
 		return nil, fmt.Errorf("prepare cooperative grid: %w", err)
 	}
 
-	a := cudamem.NewTrackedArena(s.dev, nil)
+	a := cuda.NewTrackedArena(s.dev, nil)
 	m := &serveMegakernel{
 		mod:          mod,
 		fn:           fn,
@@ -130,14 +128,14 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	}()
 
 	numLayers := len(s.layers)
-	m.layerDescs = cudamem.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*6)
-	m.readyEpoch = cudamem.AllocIn[uint64](a, "serve-mega-ready-epoch", 1)
-	m.profBuf = cudamem.AllocIn[uint64](a, "serve-mega-prof-ns", serveMegaProfSlots)
-	m.headBest = cudamem.AllocIn[uint64](a, "serve-mega-head-best", serveMegaMaxRows)
+	m.layerDescs = cuda.AllocIn[uint64](a, "serve-mega-layer-descs", numLayers*6)
+	m.readyEpoch = cuda.AllocIn[uint64](a, "serve-mega-ready-epoch", 1)
+	m.profBuf = cuda.AllocIn[uint64](a, "serve-mega-prof-ns", serveMegaProfSlots)
+	m.headBest = cuda.AllocIn[uint64](a, "serve-mega-head-best", serveMegaMaxRows)
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("allocate megakernel buffers: %w", err)
 	}
-	if m.abort, err = cudamem.AllocMapped[uint32](s.dev, serveMegaAbortCTA0+int(grid.CTAs)); err != nil {
+	if m.abort, err = cuda.AllocMapped[uint32](s.dev, serveMegaAbortCTA0+int(grid.CTAs)); err != nil {
 		return nil, fmt.Errorf("allocate megakernel abort word: %w", err)
 	}
 
@@ -174,9 +172,9 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 	rows, mo := sh.rows, sh.outputs
 	cfg := &s.cfg
 	R := s.maxRows
-	io := func(i int) cudamem.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
+	io := func(i int) cuda.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
 	tokens, slots, pos, outIdx, outTokens := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioOut)
-	k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
+	k := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(s.stream) }
 	h, inter, hd := cfg.HiddenSize, cfg.IntermediateSize, cfg.HeadDim()
 	qH, kvH := cfg.NumAttentionHeads, cfg.NumKeyValueHeads
 	layers, maxSeq := int32(cfg.NumHiddenLayers), int32(cfg.MaxSeqLen)
@@ -297,7 +295,7 @@ func (m *serveMegakernel) abortWhenDone(ctx context.Context) (stop func()) {
 	stored := make(chan struct{})
 	unregister := context.AfterFunc(ctx, func() {
 		defer close(stored)
-		atomic.CompareAndSwapUint32(&m.abort.HostSlice()[0], 0, stepdesc.AbortHostRequest)
+		atomic.CompareAndSwapUint32(&m.abort.HostSlice()[0], 0, mega.AbortHostRequest)
 	})
 	return func() {
 		if !unregister() {
@@ -338,11 +336,11 @@ func (m *serveMegakernel) close() error {
 		return nil
 	}
 	var err error
-	if ferr := m.abort.Free(); ferr != nil {
+	if ferr := m.abort.Close(); ferr != nil {
 		err = ferr
 	}
 	if m.arena != nil {
-		err = m.arena.Free()
+		err = m.arena.Close()
 		m.arena = nil
 	}
 	if m.mod != nil {

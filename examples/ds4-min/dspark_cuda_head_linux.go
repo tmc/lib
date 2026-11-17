@@ -6,21 +6,20 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type cudaDSparkHeadWork struct {
-	mixed, hidden, logits, markov, bias, features, confidence cudamem.Slice[float32]
-	proposal                                                  cudamem.Slice[int32]
-	length, status                                            cudamem.Slice[uint32]
+	mixed, hidden, logits, markov, bias, features, confidence cuda.Slice[float32]
+	proposal                                                  cuda.Slice[int32]
+	length, status                                            cuda.Slice[uint32]
 }
 
 // encodeHead uses support HC-head weights with the real base output tensor,
 // then sequential previous-token Markov bias and confidence. Host code only
 // schedules native kernels; no support/target CPU forward manufactures drafts.
 // Caller owns every workspace and checks status after request-stream sync.
-func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cudamem.Slice[float32], previous, count int, threshold float32, a *cudaDSparkHeadWork) error {
+func (w *cudaDSparkWeights) encodeHead(r *cudaRuntime, hc cuda.Slice[float32], previous, count int, threshold float32, a *cudaDSparkHeadWork) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -95,6 +94,6 @@ func (w *cudaDSparkWeights) launchHead(r *cudaRuntime, name string, grid uint32,
 		if err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(args...)
+		return cuda.RawKernel(fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(args...)
 	})
 }

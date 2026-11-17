@@ -13,7 +13,7 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/dsv4kvstore"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // LoadUpstream restores the version-2 upstream CUDA payload into this State.
@@ -184,7 +184,7 @@ func stageCUDAUpstream(payload []byte, layout dsv4kvstore.UpstreamPayloadLayout,
 	// checkpoint. Clear them instead of inheriting the previous request.
 	for i := range state.layers {
 		l := &state.layers[i]
-		for _, dst := range []cudamem.Slice[float32]{l.rawKV, l.attn.cache, l.attn.pooled, l.indexer.cache, l.indexer.pooled} {
+		for _, dst := range []cuda.Slice[float32]{l.rawKV, l.attn.cache, l.attn.pooled, l.indexer.cache, l.indexer.pooled} {
 			if dst.Len() != 0 {
 				if err := dst.CopyFromHost(make([]float32, dst.Len())); err != nil {
 					return err
@@ -220,7 +220,7 @@ func stageCUDAUpstream(payload []byte, layout dsv4kvstore.UpstreamPayloadLayout,
 			return err
 		}
 		l := &state.layers[section.Layer]
-		var dst cudamem.Slice[float32]
+		var dst cuda.Slice[float32]
 		switch section.Name {
 		case "raw":
 			for i, row := range mappings {
@@ -261,11 +261,11 @@ func (r *cudaRuntime) invalidateUpstreamGraphs() error {
 	var errs []error
 	for i := range r.graphs {
 		if g := r.graphs[i].qkv; g != nil {
-			errs = append(errs, g.Destroy())
+			errs = append(errs, g.Close())
 			r.graphs[i].qkv = nil
 		}
 		if g := r.graphs[i].ffn; g != nil {
-			errs = append(errs, g.Destroy())
+			errs = append(errs, g.Close())
 			r.graphs[i].ffn = nil
 		}
 	}

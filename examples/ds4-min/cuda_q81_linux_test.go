@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/lm/quant"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Quantization is byte-exact. Projection tolerances are registered before
@@ -272,7 +272,7 @@ func cudaQ81MatvecReference(t *testing.T, weights, activation []byte, cols, rows
 	return out
 }
 
-func cudaQ81CheckBytes(t *testing.T, device cudamem.Slice[byte], want []byte) {
+func cudaQ81CheckBytes(t *testing.T, device cuda.Slice[byte], want []byte) {
 	t.Helper()
 	got := make([]byte, device.Len())
 	if err := device.CopyToHost(got); err != nil {

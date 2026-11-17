@@ -8,8 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAAttentionMixedPrepareGrid65VsGrid1(t *testing.T) {
@@ -28,71 +27,71 @@ func TestCUDAAttentionMixedPrepareGrid65VsGrid1(t *testing.T) {
 		nComp    = 0
 	)
 
-	dq, err := cudamem.Alloc[float32](r.device, qLen)
+	dq, err := cuda.Alloc[float32](r.device, qLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dq.Free()
+	defer dq.Close()
 
-	dkv, err := cudamem.Alloc[float32](r.device, kvLen)
+	dkv, err := cuda.Alloc[float32](r.device, kvLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer dkv.Free()
+	defer dkv.Close()
 
-	raw1, err := cudamem.Alloc[float32](r.device, rawCap*headDim)
+	raw1, err := cuda.Alloc[float32](r.device, rawCap*headDim)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw1.Free()
+	defer raw1.Close()
 
-	raw2, err := cudamem.Alloc[float32](r.device, rawCap*headDim)
+	raw2, err := cuda.Alloc[float32](r.device, rawCap*headDim)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw2.Free()
+	defer raw2.Close()
 
-	out1, err := cudamem.Alloc[float32](r.device, outLen)
+	out1, err := cuda.Alloc[float32](r.device, outLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out1.Free()
+	defer out1.Close()
 
-	out2, err := cudamem.Alloc[float32](r.device, outLen)
+	out2, err := cuda.Alloc[float32](r.device, outLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out2.Free()
+	defer out2.Close()
 
-	sinks, err := cudamem.Alloc[float32](r.device, 64)
+	sinks, err := cuda.Alloc[float32](r.device, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sinks.Free()
+	defer sinks.Close()
 
-	comp, err := cudamem.Alloc[float32](r.device, headDim)
+	comp, err := cuda.Alloc[float32](r.device, headDim)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer comp.Free()
+	defer comp.Close()
 
-	allowed, err := cudamem.Alloc[uint32](r.device, 1)
+	allowed, err := cuda.Alloc[uint32](r.device, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer allowed.Free()
+	defer allowed.Close()
 
-	scores, err := cudamem.Alloc[float32](r.device, 64)
+	scores, err := cuda.Alloc[float32](r.device, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer scores.Free()
+	defer scores.Close()
 
-	denoms, err := cudamem.Alloc[float32](r.device, 64)
+	denoms, err := cuda.Alloc[float32](r.device, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer denoms.Free()
+	defer denoms.Close()
 
 	for _, pos := range []int{0, 1, 2, 5, 12, 129} {
 		t.Run(fmt.Sprintf("pos_%d", pos), func(t *testing.T) {
@@ -113,14 +112,14 @@ func TestCUDAAttentionMixedPrepareGrid65VsGrid1(t *testing.T) {
 			}
 
 			// Run Grid(1)
-			if err := cudalaunch.Kernel(r.mixedAttentionPrepareFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(
+			if err := cuda.RawKernel(r.mixedAttentionPrepareFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(
 				dq, dkv, sinks, raw1, comp, allowed, scores, denoms, out1,
 				uint32(pos), uint32(2), uint32(rawCap), uint32(nComp)); err != nil {
 				t.Fatal(err)
 			}
 
 			// Run Grid(65)
-			if err := cudalaunch.Kernel(r.mixedAttentionPrepareFn).Grid(65, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(
+			if err := cuda.RawKernel(r.mixedAttentionPrepareFn).Grid(65, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(
 				dq, dkv, sinks, raw2, comp, allowed, scores, denoms, out2,
 				uint32(pos), uint32(2), uint32(rawCap), uint32(nComp)); err != nil {
 				t.Fatal(err)

@@ -14,9 +14,8 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_v41_engram.cu
@@ -24,8 +23,8 @@ var cudaV41EngramSource string
 
 type cudaV41EngramWeight struct {
 	Projection, Query, Key dsv41.TensorDescriptor
-	F16                    cudamem.Slice[uint16]
-	Q, K                   cudamem.Slice[float32]
+	F16                    cuda.Slice[uint16]
+	Q, K                   cuda.Slice[float32]
 }
 
 // cudaV41Engram owns one request's staged hash/rows, device scratch, module
@@ -41,10 +40,10 @@ type cudaV41Engram struct {
 	module                         driver.Module
 	half, round, add               driver.Function
 	blas                           cublas.Handle
-	input                          [2]cudamem.Slice[float32]
-	xhalf                          cudamem.Slice[uint16]
-	kv                             cudamem.Slice[float32]
-	pending                        cudamem.Slice[float32]
+	input                          [2]cuda.Slice[float32]
+	xhalf                          cuda.Slice[uint16]
+	kv                             cuda.Slice[float32]
+	pending                        cuda.Slice[float32]
 	prepared, text, valid, closing bool
 	applied                        uint8
 	cleanup                        *cudaV41EngramCleanup
@@ -53,8 +52,8 @@ type cudaV41Engram struct {
 type cudaV41EngramCleanup struct {
 	run       func(func() error) error
 	drain     func() error
-	freeFloat func(cudamem.Slice[float32]) error
-	freeHalf  func(cudamem.Slice[uint16]) error
+	freeFloat func(cuda.Slice[float32]) error
+	freeHalf  func(cuda.Slice[uint16]) error
 	destroy   func(cublas.Handle) error
 	unload    func(driver.Module) error
 }
@@ -132,11 +131,11 @@ func compileCUDAV41Engram(r *cudaFoundation, w [2]cudaV41EngramWeight, rows *dsv
 			}
 		}
 	}()
-	p, err := compileCUDAV41Device(source, nvrtcx.WithName("cuda_v41_engram.cu"), nvrtcx.WithDeviceArch(r.device), nvrtcx.WithFastMath())
+	p, err := compileCUDAV41Device(source, nvrtc.WithName("cuda_v41_engram.cu"), nvrtc.WithDeviceArch(r.device), nvrtc.WithFastMath())
 	if err != nil {
 		return nil, err
 	}
-	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		return nil, err
 	}
@@ -167,16 +166,16 @@ func compileCUDAV41Engram(r *cudaFoundation, w [2]cudaV41EngramWeight, rows *dsv
 		return nil, err
 	}
 	for i := range s.input {
-		s.input[i], err = cudamem.Alloc[float32](r.device, 6144)
+		s.input[i], err = cuda.Alloc[float32](r.device, 6144)
 		if err != nil {
 			return nil, err
 		}
 	}
-	s.xhalf, err = cudamem.Alloc[uint16](r.device, 6144)
+	s.xhalf, err = cuda.Alloc[uint16](r.device, 6144)
 	if err != nil {
 		return nil, err
 	}
-	s.kv, err = cudamem.Alloc[float32](r.device, 25600)
+	s.kv, err = cuda.Alloc[float32](r.device, 25600)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +190,7 @@ func (s *cudaV41Engram) operations() cudaV41EngramCleanup {
 	return cudaV41EngramCleanup{
 		run:       s.r.device.WithContext,
 		drain:     func() error { return s.r.device.WithContext(func() error { return syncStream(s.r.stream()) }) },
-		freeFloat: func(x cudamem.Slice[float32]) error { return x.Free() }, freeHalf: func(x cudamem.Slice[uint16]) error { return x.Free() },
+		freeFloat: func(x cuda.Slice[float32]) error { return x.Close() }, freeHalf: func(x cuda.Slice[uint16]) error { return x.Close() },
 		destroy: func(h cublas.Handle) error { return s.r.device.WithContext(h.Close) },
 		unload:  func(m driver.Module) error { return s.r.device.WithContext(m.Close) },
 	}
@@ -240,7 +239,7 @@ func (s *cudaV41Engram) Prepare(token int32, text bool, position int) error {
 // all five output rows to BF16, then performs the four-head residual gate.
 // Only insertion layers1 and14 are admitted, once each in order. The residual
 // is borrowed until completion; on failed drain retain it until Reset/Close.
-func (s *cudaV41Engram) Apply(layer int, residual cudamem.Slice[float32]) error {
+func (s *cudaV41Engram) Apply(layer int, residual cuda.Slice[float32]) error {
 	if s == nil {
 		return errors.New("V4.1 Engram: closed")
 	}
@@ -271,7 +270,7 @@ func (s *cudaV41Engram) Apply(layer int, residual cudamem.Slice[float32]) error 
 	s.valid = false
 	s.pending = residual
 	err := s.operations().run(func() error {
-		if err := cudalaunch.Kernel(s.half).Grid(24, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.xhalf, s.input[index], uint32(6144)); err != nil {
+		if err := cuda.RawKernel(s.half).Grid(24, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.xhalf, s.input[index], uint32(6144)); err != nil {
 			return err
 		}
 		alpha, beta := float32(1), float32(0)
@@ -282,14 +281,14 @@ func (s *cudaV41Engram) Apply(layer int, residual cudamem.Slice[float32]) error 
 		if err := s.blas.GemmEx(cublas.OpT, cublas.OpN, 25600, 1, 6144, cublas.Float32Scalar(alpha), driver.DevicePtr(s.w[index].F16.Ptr()), cublas.R16F, 6144, driver.DevicePtr(s.xhalf.Ptr()), cublas.R16F, 6144, cublas.Float32Scalar(beta), driver.DevicePtr(s.kv.Ptr()), cublas.R32F, 25600, cublas.Compute32F, cublas.GemmDefault); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(s.round).Grid(100, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.kv, uint32(25600)); err != nil {
+		if err := cuda.RawKernel(s.round).Grid(100, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.kv, uint32(25600)); err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(s.add).Grid(1, 1, 1).Block(128, 1, 1).On(s.r.stream()).Launch(residual, s.kv, s.w[index].Q, s.w[index].K, uint32(5120))
+		return cuda.RawKernel(s.add).Grid(1, 1, 1).Block(128, 1, 1).On(s.r.stream()).Launch(residual, s.kv, s.w[index].Q, s.w[index].K, uint32(5120))
 	})
 	drain := s.operations().drain()
 	if drain == nil {
-		s.pending = cudamem.Slice[float32]{}
+		s.pending = cuda.Slice[float32]{}
 	}
 	if err != nil || drain != nil {
 		s.rows.Abort()
@@ -301,7 +300,7 @@ func (s *cudaV41Engram) Apply(layer int, residual cudamem.Slice[float32]) error 
 	return nil
 }
 
-func (s *cudaV41Engram) disjoint(residual cudamem.Slice[float32]) error {
+func (s *cudaV41Engram) disjoint(residual cuda.Slice[float32]) error {
 	a, n := uint64(residual.Ptr()), uint64(residual.Len())*4
 	if a > math.MaxUint64-n {
 		return errors.New("V4.1 Engram: residual range overflow")
@@ -361,7 +360,7 @@ func (s *cudaV41Engram) Reset() error {
 	if err := s.operations().drain(); err != nil {
 		return err
 	}
-	s.pending = cudamem.Slice[float32]{}
+	s.pending = cuda.Slice[float32]{}
 	s.prepared = false
 	s.applied = 0
 	if err := s.rows.Reset(); err != nil {
@@ -389,7 +388,7 @@ func (s *cudaV41Engram) Close() error {
 	if err := ops.drain(); err != nil {
 		return err
 	}
-	s.pending = cudamem.Slice[float32]{}
+	s.pending = cuda.Slice[float32]{}
 	if s.blas != 0 {
 		if err := ops.destroy(s.blas); err != nil {
 			return err
@@ -400,16 +399,16 @@ func (s *cudaV41Engram) Close() error {
 		if err := ops.freeFloat(s.input[i]); err != nil {
 			return err
 		}
-		s.input[i] = cudamem.Slice[float32]{}
+		s.input[i] = cuda.Slice[float32]{}
 	}
 	if err := ops.freeFloat(s.kv); err != nil {
 		return err
 	}
-	s.kv = cudamem.Slice[float32]{}
+	s.kv = cuda.Slice[float32]{}
 	if err := ops.freeHalf(s.xhalf); err != nil {
 		return err
 	}
-	s.xhalf = cudamem.Slice[uint16]{}
+	s.xhalf = cuda.Slice[uint16]{}
 	if s.module != 0 {
 		if err := ops.unload(s.module); err != nil {
 			return err

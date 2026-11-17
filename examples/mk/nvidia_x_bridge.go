@@ -7,16 +7,15 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaautotune"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudalayer"
-	"github.com/tmc/lib/nvidia/x/cudamega"
-	"github.com/tmc/lib/nvidia/x/cudammap"
-	"github.com/tmc/lib/nvidia/x/cudamultimem"
-	"github.com/tmc/lib/nvidia/x/cudapipeline"
-	"github.com/tmc/lib/nvidia/x/cudaprofile"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cudatma"
+	"github.com/tmc/lib/nvidia/x/cuda/mmap"
+	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	cudaautotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	cudalayer "github.com/tmc/lib/nvidia/x/nn/attn"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/iket/ring"
+	"github.com/tmc/lib/nvidia/x/tile/layout"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // DecoderLayerIKETReport summarizes the 6-stage payload-keyed causal verification
@@ -101,12 +100,12 @@ func VerifyDecoderLayerIKET(ctx context.Context, dev *cuda.Device, dim, threads,
 // `step % numStages` asynchronous TMA + mbarrier producer/consumer pipeline
 // using payload-keyed step pairing (`cudapipeline.CheckPipelineRingIKET` and
 // `cudapipeline.AnalyzePipelineIKET`).
-func VerifyAsyncTMAPipelineRingIKET(numCTAs, numStages, numTiles int, copyNs, waitNs, computeNs uint64) (*cudapipeline.PipelineIKETAnalysis, int, error) {
-	trace, err := cudapipeline.SimulatePipelineIKETTrace(numCTAs, numStages, numTiles, copyNs, waitNs, computeNs)
+func VerifyAsyncTMAPipelineRingIKET(numCTAs, numStages, numTiles int, copyNs, waitNs, computeNs uint64) (*mega.PipelineIKETAnalysis, int, error) {
+	trace, err := mega.SimulatePipelineIKETTrace(numCTAs, numStages, numTiles, copyNs, waitNs, computeNs)
 	if err != nil {
 		return nil, 0, fmt.Errorf("simulate pipeline IKET trace: %w", err)
 	}
-	ringViolations, err := cudapipeline.CheckPipelineRingIKET(
+	ringViolations, err := mega.CheckPipelineRingIKET(
 		trace,
 		numStages,
 		"tma_producer_copy",
@@ -117,7 +116,7 @@ func VerifyAsyncTMAPipelineRingIKET(numCTAs, numStages, numTiles int, copyNs, wa
 	if err != nil {
 		return nil, 0, fmt.Errorf("check pipeline ring IKET: %w", err)
 	}
-	analysis, err := cudapipeline.AnalyzePipelineIKET(trace, numStages)
+	analysis, err := mega.AnalyzePipelineIKET(trace, numStages)
 	if err != nil {
 		return nil, 0, fmt.Errorf("analyze pipeline IKET: %w", err)
 	}
@@ -129,8 +128,8 @@ func VerifyAsyncTMAPipelineRingIKET(numCTAs, numStages, numTiles int, copyNs, wa
 // arm A (CUgraphExec replay) against arm B (eager stream launch) across pairs
 // quartets, returning per-region median, IQR, and exact two-sided binomial
 // sign-test p-values.
-func CompareGraphReplayJitterABBA(pairs int, armADurationsNs, armBDurationsNs map[string]uint64) (*cudagraph.ReplayJitterReport, error) {
-	sched := cudagraph.ABBASchedule(pairs)
+func CompareGraphReplayJitterABBA(pairs int, armADurationsNs, armBDurationsNs map[string]uint64) (*timing.ReplayJitterReport, error) {
+	sched := timing.ABBASchedule(pairs)
 	if len(sched) == 0 {
 		return nil, errors.New("compare graph replay jitter: pairs must be positive")
 	}
@@ -140,13 +139,13 @@ func CompareGraphReplayJitterABBA(pairs int, armADurationsNs, armBDurationsNs ma
 
 	buildStepTrace := func(arm string, trial int, durs map[string]uint64) (*iket.Trace, error) {
 		names := make(map[uint16]string, len(durs))
-		events := make([]cudaprofile.Event, 0, len(durs))
+		events := make([]ring.Event, 0, len(durs))
 		var cursor uint64 = 1000
 		var id uint16 = 1
 		for name, dur := range durs {
 			names[id] = name
 			jitter := uint64((trial % 3) * 2)
-			events = append(events, cudaprofile.Event{
+			events = append(events, ring.Event{
 				Start: cursor,
 				End:   cursor + dur + jitter,
 				SM:    0,
@@ -157,14 +156,14 @@ func CompareGraphReplayJitterABBA(pairs int, armADurationsNs, armBDurationsNs ma
 			cursor += dur + jitter + 10
 			id++
 		}
-		tr := &cudaprofile.Trace{
-			Config: cudaprofile.Config{Rings: 1, Capacity: len(events)},
+		tr := &ring.Trace{
+			Config: ring.Config{Rings: 1, Capacity: len(events)},
 			Events: events,
 		}
 		return iket.FromSpanTrace(tr, "mk_abba_"+arm, [3]int{1, 1, 1}, [3]int{128, 1, 1}, names)
 	}
 
-	steps := make([]cudagraph.ABBAStep, len(sched))
+	steps := make([]iket.ABBAStep, len(sched))
 	for i, arm := range sched {
 		durs := armADurationsNs
 		if arm == "B" {
@@ -174,13 +173,13 @@ func CompareGraphReplayJitterABBA(pairs int, armADurationsNs, armBDurationsNs ma
 		if err != nil {
 			return nil, fmt.Errorf("build ABBA step %d trace: %w", i, err)
 		}
-		steps[i] = cudagraph.ABBAStep{
+		steps[i] = iket.ABBAStep{
 			Trial: i,
 			Arm:   arm,
 			Trace: it,
 		}
 	}
-	return cudagraph.CompareReplayJitterABBA(steps)
+	return iket.CompareReplayJitterABBA(steps)
 }
 
 // PlanUnicastTMARing constructs a validated 2D TMA unicast persistent ring
@@ -188,8 +187,8 @@ func CompareGraphReplayJitterABBA(pairs int, armADurationsNs, armBDurationsNs ma
 // and emits standalone NVRTC-clean CUDA C++ device code, enabling targets such
 // as `sm_121a` (which refuse cluster multicast) to stage multi-dimensional tiles
 // through hardware TMA descriptors and mbarrier byte-count completion.
-func PlanUnicastTMARing(targetArch string, stages, tileWidth, tileHeight, elemBytes, swizzleBytes int) (*cudatma.UnicastRingPlan, string, error) {
-	plan, err := cudatma.NewUnicastRingPlan(cudatma.UnicastRingConfig{
+func PlanUnicastTMARing(targetArch string, stages, tileWidth, tileHeight, elemBytes, swizzleBytes int) (*layout.UnicastRingPlan, string, error) {
+	plan, err := layout.NewUnicastRingPlan(layout.UnicastRingConfig{
 		Stages:       stages,
 		TileWidth:    tileWidth,
 		TileHeight:   tileHeight,
@@ -212,18 +211,18 @@ func PlanUnicastTMARing(targetArch string, stages, tileWidth, tileHeight, elemBy
 // (`multimem.ld_reduce` / `multimem.st`) on `sm_90a` and `sm_100a` and
 // automatically falling back to peer-mapped direct global load-reduce
 // (`TopoP2PDirect` with `AllowP2PFallback: true`) on `sm_121a`.
-func PlanDeviceAllReduce(targetArch string, worldSize, rank, bytes int, prec cudamultimem.Precision) (*cudamultimem.Plan, error) {
-	topo := cudamultimem.TopoNVSwitchMulticast
+func PlanDeviceAllReduce(targetArch string, worldSize, rank, bytes int, prec nvl72.Precision) (*nvl72.MultimemPlan, error) {
+	topo := nvl72.TopoNVSwitchMulticast
 	allowP2P := false
 	if targetArch == "sm_121a" {
-		topo = cudamultimem.TopoP2PDirect
+		topo = nvl72.TopoP2PDirect
 		allowP2P = true
 	}
-	plan, err := cudamultimem.NewPlan(cudamultimem.PlanConfig{
+	plan, err := nvl72.NewMultimemPlan(nvl72.MultimemPlanConfig{
 		WorldSize:        worldSize,
 		Rank:             rank,
 		Bytes:            bytes,
-		Op:               cudamultimem.OpAdd,
+		Op:               nvl72.OpAdd,
 		Prec:             prec,
 		Topology:         topo,
 		TargetArch:       targetArch,
@@ -236,10 +235,10 @@ func PlanDeviceAllReduce(targetArch string, worldSize, rank, bytes int, prec cud
 }
 
 // InspectZeroCopyCheckpoint inspects a `.safetensors` or `.gguf` container via
-// `cudammap.InspectLayout` and returns its page-aligned zero-copy layout report
+// `mmap.InspectLayout` and returns its page-aligned zero-copy layout report
 // plus converted `RawTensorHeader` descriptors for `DetectCheckpointLayout`.
-func InspectZeroCopyCheckpoint(path string) (*cudammap.LayoutReport, []RawTensorHeader, error) {
-	rep, err := cudammap.InspectLayout(path)
+func InspectZeroCopyCheckpoint(path string) (*mmap.LayoutReport, []RawTensorHeader, error) {
+	rep, err := mmap.InspectLayout(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("inspect zero-copy checkpoint: %w", err)
 	}
@@ -265,9 +264,9 @@ func InspectZeroCopyCheckpoint(path string) (*cudammap.LayoutReport, []RawTensor
 // candidate register budgets (`.maxnreg`), loop-unroll factors (`#pragma unroll`),
 // and `cp.async` pipeline stage depths for a persistent PTX kernel, returning
 // the highest-scoring spill-free specialization receipt.
-func AutotunePersistentKernelPTX(entryName, basePTX, targetArch string, threadsPerCTA int, candidates []cudaautotune.Candidate) (cudaautotune.CandidateReceipt, []cudaautotune.CandidateReceipt, error) {
+func AutotunePersistentKernelPTX(entryName, basePTX, targetArch string, threadsPerCTA int, candidates []cudaautotune.AutotuneCandidate) (cudaautotune.CandidateReceipt, []cudaautotune.CandidateReceipt, error) {
 	if len(candidates) == 0 {
-		candidates = []cudaautotune.Candidate{
+		candidates = []cudaautotune.AutotuneCandidate{
 			{Name: "occ_high_reg64_stage2", MaxNReg: 64, UnrollFactor: 2, PipelineStages: 2},
 			{Name: "balanced_reg96_stage3", MaxNReg: 96, UnrollFactor: 4, PipelineStages: 3},
 			{Name: "ilp_reg128_stage4", MaxNReg: 128, UnrollFactor: 4, PipelineStages: 4},
@@ -301,13 +300,13 @@ func AutotunePersistentKernelPTX(entryName, basePTX, targetArch string, threadsP
 // persistent cooperative transformer decode megakernel (`cudamega`) for M <= 4
 // decode steps.
 type CUDAMegaCooperativeDecodeSummary struct {
-	BatchM          int                      `json:"batch_m"`
-	Grid            cudamega.CooperativeGrid `json:"grid"`
-	TaskGraphTasks  int                      `json:"task_graph_tasks"`
-	TaskGraphDeps   int                      `json:"task_graph_deps"`
-	IKETViolations  int                      `json:"iket_violations"`
-	Tokens          []int32                  `json:"tokens"`
-	MaxAbsLogitDiff float32                  `json:"max_abs_logit_diff"`
+	BatchM          int                  `json:"batch_m"`
+	Grid            mega.CooperativeGrid `json:"grid"`
+	TaskGraphTasks  int                  `json:"task_graph_tasks"`
+	TaskGraphDeps   int                  `json:"task_graph_deps"`
+	IKETViolations  int                  `json:"iket_violations"`
+	Tokens          []int32              `json:"tokens"`
+	MaxAbsLogitDiff float32              `json:"max_abs_logit_diff"`
 }
 
 // VerifyCUDAMegaCooperativeDecode lowers and verifies the persistent cooperative
@@ -319,11 +318,11 @@ func VerifyCUDAMegaCooperativeDecode(ctx context.Context, batchM int) (*CUDAMega
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	grid, err := cudamega.PrepareCooperativeGrid(2, 32, 0, 2, 4)
+	grid, err := mega.PrepareCooperativeGrid(2, 32, 0, 2, 4)
 	if err != nil {
 		return nil, fmt.Errorf("prepare cooperative grid: %w", err)
 	}
-	cfg := cudamega.CooperativeDecodeConfig{
+	cfg := mega.CooperativeDecodeConfig{
 		HiddenDim:       16,
 		IntermediateDim: 32,
 		NumLayers:       2,
@@ -337,15 +336,15 @@ func VerifyCUDAMegaCooperativeDecode(ctx context.Context, batchM int) (*CUDAMega
 		RMSNormEps:      1e-5,
 		RoPETheta:       10000.0,
 	}
-	tg, ops, err := cudamega.NewCooperativeDecodeTaskGraph(cfg)
+	tg, ops, err := mega.NewCooperativeDecodeTaskGraph(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("build cooperative decode task graph: %w", err)
 	}
-	prog, err := cudamega.NewProgram(tg, ops, cudamega.Grid{CTAs: grid.CTAs, ThreadsPerCTA: grid.ThreadsPerCTA, MaxElements: 64}, cudamega.SM80)
+	prog, err := mega.NewProgram(tg, ops, mega.Grid{CTAs: grid.CTAs, ThreadsPerCTA: grid.ThreadsPerCTA, MaxElements: 64}, mega.SM80)
 	if err != nil {
 		return nil, fmt.Errorf("build cooperative decode program: %w", err)
 	}
-	weights, err := cudamega.NewSyntheticDecodeWeights(cfg, 42)
+	weights, err := mega.NewSyntheticDecodeWeights(cfg, 42)
 	if err != nil {
 		return nil, fmt.Errorf("build synthetic decode weights: %w", err)
 	}
@@ -365,17 +364,17 @@ func VerifyCUDAMegaCooperativeDecode(ctx context.Context, batchM int) (*CUDAMega
 	kCacheEmu := make([]float32, kvLen)
 	vCacheEmu := make([]float32, kvLen)
 
-	refRes, err := cudamega.DecodeCPUReference(cfg, weights, xInit, slots, pos, kCacheRef, vCacheRef)
+	refRes, err := mega.DecodeCPUReference(cfg, weights, xInit, slots, pos, kCacheRef, vCacheRef)
 	if err != nil {
 		return nil, fmt.Errorf("cpu reference decode: %w", err)
 	}
-	emuRes, trace, err := cudamega.TraceCooperativeDecodeHostEmu(ctx, cfg, cudamega.CooperativeDecodeOptions{
+	emuRes, trace, err := mega.TraceCooperativeDecodeHostEmu(ctx, cfg, mega.CooperativeDecodeOptions{
 		EnableIKET: true,
 	}, grid, weights, xInit, slots, pos, kCacheEmu, vCacheEmu, nil, 0)
 	if err != nil {
 		return nil, fmt.Errorf("hostemu trace decode: %w", err)
 	}
-	dag, err := cudamega.CooperativeDecodeIKETDAG(cfg)
+	dag, err := mega.CooperativeDecodeIKETDAG(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("build cooperative decode IKET DAG: %w", err)
 	}

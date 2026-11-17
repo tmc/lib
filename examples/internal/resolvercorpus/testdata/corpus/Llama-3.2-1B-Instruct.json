@@ -3,7 +3,7 @@
   "revision": "5a8abab4a5d6f164389b1079fb721cfab8d7126c",
   "sha256": "dfb67fd8afe73a1c75245824ef9d64a6ba8983025447e3bf76aa1ea57ee46152",
   "source": "transformers 5.2.0, src/transformers/models",
-  "config": "../../../../../nvidia/x/egraph/frontend/testdata/layerref/Llama-3.2-1B-Instruct.config.json",
+  "config": "../../../../../nvidia/x/ir/lower/testdata/layerref/Llama-3.2-1B-Instruct.config.json",
   "facts": {
     "model_type": {"keys": ["model_type"], "want": "llama", "cite": "llama/configuration_llama.py:107"},
     "hidden": {"keys": ["hidden_size"], "want": 2048, "cite": "llama/modeling_llama.py:303"},

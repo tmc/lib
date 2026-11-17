@@ -8,8 +8,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaShapeConsumers owns only its modules and extra scratch. The foundation,
@@ -19,7 +19,7 @@ type cudaShapeConsumers struct {
 	r       *cudaFoundation
 	config  dsv4shape.Config
 	context uint64
-	buffers map[string]cudamem.Slice[byte]
+	buffers map[string]cuda.Slice[byte]
 	modules map[string]driver.Module
 	entries map[string]driver.Function
 	ops     shapeConsumerOperations
@@ -28,10 +28,10 @@ type cudaShapeConsumers struct {
 
 type shapeConsumerOperations struct {
 	available func() (uint64, error)
-	alloc     func(int) (cudamem.Slice[byte], error)
+	alloc     func(int) (cuda.Slice[byte], error)
 	load      func(string, string) (driver.Module, driver.Function, error)
 	drain     func() error
-	free      func(*cudamem.Slice[byte]) error
+	free      func(*cuda.Slice[byte]) error
 	closeRun  func(func() error) error
 	unload    func(driver.Module) error
 }
@@ -49,13 +49,13 @@ func newCUDAShapeConsumers(r *cudaFoundation, c dsv4shape.Config, context, reser
 			err := r.withContext(func() error { var err error; free, _, err = driver.MemGetInfo(); return err })
 			return uint64(free), err
 		},
-		alloc: func(n int) (cudamem.Slice[byte], error) { return cudamem.Alloc[byte](r.device, n) },
+		alloc: func(n int) (cuda.Slice[byte], error) { return cuda.Alloc[byte](r.device, n) },
 		load: func(source, entry string) (driver.Module, driver.Function, error) {
-			p, err := nvrtcx.Compile(source, nvrtcx.WithName(entry+".cu"), nvrtcx.WithDeviceArch(r.device))
+			p, err := nvrtc.Compile(source, nvrtc.WithName(entry+".cu"), nvrtc.WithDeviceArch(r.device))
 			if err != nil {
 				return 0, 0, err
 			}
-			m, _, err := p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+			m, _, err := p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 			if err != nil {
 				return m, 0, err
 			}
@@ -64,7 +64,7 @@ func newCUDAShapeConsumers(r *cudaFoundation, c dsv4shape.Config, context, reser
 			return m, f, err
 		},
 		drain: func() error { return r.device.WithContext(func() error { return syncStream(r.stream()) }) },
-		free:  func(v *cudamem.Slice[byte]) error { return v.Free() }, closeRun: r.device.WithContext, unload: func(m driver.Module) error { return m.Close() },
+		free:  func(v *cuda.Slice[byte]) error { return v.Close() }, closeRun: r.device.WithContext, unload: func(m driver.Module) error { return m.Close() },
 	}
 	return newCUDAShapeConsumersWithOperations(r, c, context, reserve, ops)
 }
@@ -84,7 +84,7 @@ func newCUDAShapeConsumersWithOperations(r *cudaFoundation, c dsv4shape.Config, 
 	if reserve > available || bytes > available-reserve {
 		return nil, errors.New("cuda shape consumers: scratch exceeds available memory")
 	}
-	s := &cudaShapeConsumers{r: r, config: c, context: context, ops: ops, buffers: make(map[string]cudamem.Slice[byte]), modules: make(map[string]driver.Module), entries: make(map[string]driver.Function)}
+	s := &cudaShapeConsumers{r: r, config: c, context: context, ops: ops, buffers: make(map[string]cuda.Slice[byte]), modules: make(map[string]driver.Module), entries: make(map[string]driver.Function)}
 	fail := func(err error) (*cudaShapeConsumers, error) { return nil, finishBackendCleanup(err, s) }
 	for _, b := range plan {
 		v, err := ops.alloc(b.bytes)
@@ -136,7 +136,7 @@ func (s *cudaShapeConsumers) Close() error {
 			s.buffers[name] = v
 			errs = append(errs, err)
 		} else {
-			s.buffers[name] = cudamem.Slice[byte]{}
+			s.buffers[name] = cuda.Slice[byte]{}
 		}
 	}
 	for name, m := range s.modules {

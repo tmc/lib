@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // qwenSources returns the text generateQwenMegakernels builds for the plan
@@ -36,12 +36,12 @@ func qwenSources(t *testing.T) map[string]string {
 
 // emuRun runs src under cudahostemu, skipping the test when there is no
 // host compiler.
-func emuRun(t *testing.T, src, launch string, bufs []cudahostemu.Buffer) map[string][]byte {
+func emuRun(t *testing.T, src, launch string, bufs []hostemu.Buffer) map[string][]byte {
 	t.Helper()
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skipf("cudahostemu: %v", err)
 	}
-	out, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{Source: src, Launch: launch, Buffers: bufs})
+	out, err := hostemu.Run(context.Background(), t.TempDir(), hostemu.Program{Source: src, Launch: launch, Buffers: bufs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ const rmsEps = 1e-6
 func rmsNormBad(t *testing.T, src string, cases []rmsCase) []int {
 	t.Helper()
 	r := rand.New(rand.NewPCG(1, 2))
-	var bufs []cudahostemu.Buffer
+	var bufs []hostemu.Buffer
 	var launch []string
 	var want [][]float64
 	for c, tt := range cases {
@@ -94,9 +94,9 @@ func rmsNormBad(t *testing.T, src string, cases []rmsCase) []int {
 		}
 		want = append(want, ref)
 		bufs = append(bufs,
-			cudahostemu.Buffer{Name: fmt.Sprint("x", c), CType: "float", Data: f32Bytes(x)},
-			cudahostemu.Buffer{Name: fmt.Sprint("w", c), CType: "float", Data: f32Bytes(w)},
-			cudahostemu.Buffer{Name: fmt.Sprint("o", c), CType: "float", Data: cudahostemu.Poison(4 * tt.hidden)},
+			hostemu.Buffer{Name: fmt.Sprint("x", c), CType: "float", Data: f32Bytes(x)},
+			hostemu.Buffer{Name: fmt.Sprint("w", c), CType: "float", Data: f32Bytes(w)},
+			hostemu.Buffer{Name: fmt.Sprint("o", c), CType: "float", Data: hostemu.Poison(4 * tt.hidden)},
 		)
 		launch = append(launch, fmt.Sprintf("eg_emu_launch(dim3(1), dim3(%d), 0, QwenRMSNorm, x%d, w%d, o%d, %d, __uint_as_float(%#xu))",
 			tt.block, c, c, c, tt.hidden, math.Float32bits(rmsEps)))

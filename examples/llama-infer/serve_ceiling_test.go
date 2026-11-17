@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestServingCeilingUnknownIsLabelled checks that a device whose architecture
@@ -40,9 +40,9 @@ func TestServingCeilingUnknownIsLabelled(t *testing.T) {
 
 	_, why := servingCeiling("NVIDIA GB300", 10, 3)
 	s := &serveStep{rooflineUnavailable: why}
-	spans := []cudaotlp.Span{
-		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep}},
-		{SpanID: "k", ParentID: "step", Start: 1, End: 5001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "ServeEmbed"}},
+	spans := []cudaprof.Span{
+		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindStep}},
+		{SpanID: "k", ParentID: "step", Start: 1, End: 5001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "kernel.name": "ServeEmbed"}},
 	}
 	if err := s.enrichServingSpans(spans, serveShape{rows: 1}); err != nil {
 		t.Fatal(err)

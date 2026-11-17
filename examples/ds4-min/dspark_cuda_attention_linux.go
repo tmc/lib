@@ -5,11 +5,10 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-func (w *cudaDSparkWeights) encodeNoncausal(r *cudaRuntime, stage int, queries, raw, output cudamem.Slice[float32], capacity, start, count, rows int) error {
+func (w *cudaDSparkWeights) encodeNoncausal(r *cudaRuntime, stage int, queries, raw, output cuda.Slice[float32], capacity, start, count, rows int) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -33,14 +32,14 @@ func (w *cudaDSparkWeights) encodeNoncausal(r *cudaRuntime, stage int, queries, 
 		if err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(fn).Grid(uint32(Flash.Heads), uint32(rows), 1).Block(256, 1, 1).On(r.stream()).Launch(queries, raw, sink.device, output, uint32(capacity), uint32(start), uint32(count))
+		return cuda.RawKernel(fn).Grid(uint32(Flash.Heads), uint32(rows), 1).Block(256, 1, 1).On(r.stream()).Launch(queries, raw, sink.device, output, uint32(capacity), uint32(start), uint32(count))
 	})
 }
 
 // encodeRope rotates consecutive draft rows, or a single feature row. The
 // caller must dispatch feature KV separately: its position equals draft0,
 // not draft0-1. Dense base10000/no YaRN is fixed in the kernel.
-func (w *cudaDSparkWeights) encodeRope(r *cudaRuntime, values cudamem.Slice[float32], heads, rows, position int, inverse bool) error {
+func (w *cudaDSparkWeights) encodeRope(r *cudaRuntime, values cuda.Slice[float32], heads, rows, position int, inverse bool) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -64,14 +63,14 @@ func (w *cudaDSparkWeights) encodeRope(r *cudaRuntime, values cudamem.Slice[floa
 		if err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(fn).Grid(uint32(rows*heads), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(values, uint32(heads), uint32(position), arg)
+		return cuda.RawKernel(fn).Grid(uint32(rows*heads), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(values, uint32(heads), uint32(position), arg)
 	})
 }
 
 // encodeStoreRaw writes the request-private support ring. kv includes the
 // feature row and all draft rows, after their separately positioned RoPE.
 // It mutates kv with the FP8 round trip before storing half-rounded values.
-func (w *cudaDSparkWeights) encodeStoreRaw(r *cudaRuntime, kv, raw cudamem.Slice[float32], capacity, start, rows int) error {
+func (w *cudaDSparkWeights) encodeStoreRaw(r *cudaRuntime, kv, raw cuda.Slice[float32], capacity, start, rows int) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -91,6 +90,6 @@ func (w *cudaDSparkWeights) encodeStoreRaw(r *cudaRuntime, kv, raw cudamem.Slice
 		if err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(fn).Grid(uint32(rows), 1, 1).Block(64, 1, 1).On(r.stream()).Launch(kv, raw, uint32(capacity), uint32(start))
+		return cuda.RawKernel(fn).Grid(uint32(rows), 1, 1).Block(64, 1, 1).On(r.stream()).Launch(kv, raw, uint32(capacity), uint32(start))
 	})
 }

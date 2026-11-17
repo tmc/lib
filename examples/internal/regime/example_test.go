@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/regime"
-	"github.com/tmc/lib/nvidia/x/loadprofile"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 func Example() {
@@ -38,14 +38,14 @@ func ExampleFromProfile() {
 {"step_id":2,"wall_start_unix_ns":500000000,"wall_end_unix_ns":1000000000,"decode_rows":1,"decode_req_ids":["a"],"emitted_tokens":[{"req_id":"a"}]}
 {"step_id":3,"wall_start_unix_ns":1000000000,"wall_end_unix_ns":1000000001}
 `
-	p, err := loadprofile.Read(strings.NewReader(steps))
+	p, err := timing.Read(strings.NewReader(steps))
 	if err != nil {
 		panic(err)
 	}
 	if _, err := regime.FromProfile("chat", p, time.Second); errors.Is(err, regime.ErrOwed) {
 		fmt.Println("owed:", err)
 	}
-	p.Identify(loadprofile.Run{Commit: "abc", Model: "m", Device: "d"})
+	p.Identify(timing.LoadRun{Commit: "abc", Model: "m", Device: "d"})
 	c, err := regime.FromProfile("chat", p, time.Second)
 	if err != nil {
 		panic(err)

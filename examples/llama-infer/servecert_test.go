@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaadmit"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/servecert"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/nn/serve/cert"
 )
 
 // certFixture writes a model directory and a certificate covering it at
@@ -18,7 +18,7 @@ import (
 // model directory, the certificate's path and ID, and the cubin.
 func certFixture(t *testing.T) (modelDir, path, id string, cubin []byte) {
 	t.Helper()
-	text, err := os.ReadFile("../../nvidia/x/cudasass/testdata/effects-sm90.cubin.hex")
+	text, err := os.ReadFile("../../nvidia/x/isa/sass/testdata/effects-sm90.cubin.hex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,11 +26,11 @@ func certFixture(t *testing.T) (modelDir, path, id string, cubin []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listing, err := os.ReadFile("../../nvidia/x/cudasass/testdata/effects-sm90.sass")
+	listing, err := os.ReadFile("../../nvidia/x/isa/sass/testdata/effects-sm90.sass")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dis, err := cudasass.ParseString(string(listing))
+	dis, err := sass.ParseString(string(listing))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +43,12 @@ func certFixture(t *testing.T) (modelDir, path, id string, cubin []byte) {
 	if err := os.WriteFile(filepath.Join(modelDir, "config.json"), config, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	m := &servecert.Manifest{
-		Version:  servecert.Version,
-		Model:    servecert.Bind(config, nil, servecert.Tested),
-		Settings: servecert.Bind(servingCertSettings("f32"), nil, servecert.Tested),
+	m := &cert.Manifest{
+		Version:  cert.Version,
+		Model:    cert.Bind(config, nil, cert.Tested),
+		Settings: cert.Bind(servingCertSettings("f32"), nil, cert.Tested),
 	}
-	if m.Kernels, err = servecert.NewModule(cubin, dis); err != nil {
+	if m.Kernels, err = cert.NewModule(cubin, dis); err != nil {
 		t.Fatal(err)
 	}
 	m.Sort()
@@ -74,7 +74,7 @@ func TestServingCert(t *testing.T) {
 	}
 	other := bytes.Clone(cubin)
 	other[len(other)/2] ^= 1
-	var r cudaadmit.Registry
+	var r kernel.Registry
 	if err := r.Register(m.Clause()); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestServingCert(t *testing.T) {
 			t.Errorf("%s: admitModule = %v, want ok=%v", tt.name, err, tt.ok)
 		}
 	}
-	if err := admitModule(new(cudaadmit.Registry), other); err != nil {
+	if err := admitModule(new(kernel.Registry), other); err != nil {
 		t.Errorf("with no certificate: admitModule = %v", err)
 	}
 }

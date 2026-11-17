@@ -13,7 +13,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // memplanEnabled reports LLAMA_INFER_MEMPLAN=1, which makes a serving

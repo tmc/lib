@@ -12,7 +12,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/regime"
-	"github.com/tmc/lib/nvidia/x/changeadmission"
+	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 // Regime re-extraction (serve.regime_reextract) classifies the load of
@@ -57,7 +57,7 @@ const (
 // A serveRegimeReextractor re-extracts a plan for load f and returns the
 // admission verdict on the result, with the reason for it. Only a RETAINED
 // result is admitted.
-type serveRegimeReextractor func(ctx context.Context, f regime.Features) (changeadmission.Verdict, string)
+type serveRegimeReextractor func(ctx context.Context, f regime.Features) (eval.AdmissionVerdict, string)
 
 // serveRegimeWatcher feeds finished requests to a regime controller and
 // runs its re-extractions in the background.
@@ -151,13 +151,13 @@ func (w *serveRegimeWatcher) run(name string, f regime.Features) {
 	v, why := w.reextract(w.ctx, f)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if v == changeadmission.Retained {
+	if v == eval.Retained {
 		err := w.ctl.Admit(serveRegimeAround(name, f))
 		if err == nil {
 			w.logf("serve regime: %s %s after %v: %s", name, v, w.now().Sub(start), why)
 			return
 		}
-		v, why = changeadmission.Withheld, err.Error()
+		v, why = eval.Withheld, err.Error()
 	}
 	w.logf("serve regime: %s %s after %v, refused: %s", name, v, w.now().Sub(start), why)
 	if rerr := w.ctl.Refuse(); rerr != nil {

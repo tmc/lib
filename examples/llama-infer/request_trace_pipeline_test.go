@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // This exercises the actual serving span builder with a synthetic trace; it
@@ -32,7 +32,7 @@ func TestRequestTraceServingSpanPipeline(t *testing.T) {
 		ranges = append(ranges, iket.Range{RangeID: i, RangeNameIdx: idx, WarpLocIdxs: []int{0}, StartTs: start, EndTs: start + 100, RangeType: iket.RangePushPop})
 	}
 	tr.Launches = []iket.Launch{{KernelName: "llama_serve_step", Ranges: ranges}}
-	tid, parent := cudaotlp.DeterministicTraceID("request"), cudaotlp.DeterministicSpanID("request")
+	tid, parent := cudaprof.DeterministicTraceID("request"), cudaprof.DeterministicSpanID("request")
 	spans, _, err := step.stepHierarchyToOTLP(sh, tr, &ServeStepOTLPOptions{TraceID: tid, SessionSpanID: parent, BatchRows: 1, Phase: "decode"})
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestRequestTraceServingSpanPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = cudaotlp.InspectExport(filtered); err != nil {
+	if _, err = cudaprof.InspectExport(filtered); err != nil {
 		t.Fatal(err)
 	}
 	attributed := 0
@@ -195,7 +195,7 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+		spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +217,7 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 			}
 			owner[s.SpanID] = rtr.TraceID
 			switch fmt.Sprint(s.Attrs["span_kind"]) {
-			case cudaotlp.SpanKindStep:
+			case cudaprof.SpanKindStep:
 				steps++
 				if s.ParentID != rtr.SpanID {
 					t.Errorf("trace %d: step span parent %s, want request span %s", i, s.ParentID, rtr.SpanID)
@@ -227,9 +227,9 @@ func TestRequestTraceStepExportShared(t *testing.T) {
 						t.Errorf("trace %d: step span %s = %s, want %s", i, k, got, want)
 					}
 				}
-			case cudaotlp.SpanKindLayer:
+			case cudaprof.SpanKindLayer:
 				layers++
-			case cudaotlp.SpanKindIKETStage:
+			case cudaprof.SpanKindIKETStage:
 				id, ok := s.Attrs["request.id"]
 				if !ok {
 					continue
@@ -297,14 +297,14 @@ func TestRequestTraceExportQueueBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	inspectTrace(t, spans)
 	stepSpans := 0
 	for _, s := range spans {
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+		if s.Attrs["span_kind"] == cudaprof.SpanKindStep {
 			if got := fmt.Sprint(s.Attrs["step.index"]); got != fmt.Sprint(stepSpans) {
 				t.Errorf("step span %d has step.index %s; the queue must keep the oldest steps", stepSpans, got)
 			}
@@ -344,7 +344,7 @@ func TestRequestTraceRingFreedBeforeDecode(t *testing.T) {
 		t.Fatal(why)
 	}
 	rt := newServeRequestTrace(step, defaultServeIKETDeepConfig(), ring)
-	rt.hosts = make([]cudamem.HostAllocation[byte], ring)
+	rt.hosts = make([]cuda.HostAllocation[byte], ring)
 	resume := make(chan struct{})
 	rt.decodeRaw = func([]byte) (*iket.Trace, error) {
 		<-resume
@@ -407,14 +407,14 @@ func TestRequestTraceRingFreedBeforeDecode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	inspectTrace(t, spans)
 	steps := 0
 	for _, s := range spans {
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+		if s.Attrs["span_kind"] == cudaprof.SpanKindStep {
 			steps++
 		}
 	}

@@ -5,12 +5,12 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	"github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 func testServeLayout() serveLayout {
 	return serveLayout{
-		kv:      cudakv.Layout{Codec: cudakv.BF16, Slots: 64, Layers: 16, Tokens: 2048, Heads: 8, HeadDim: 64},
+		kv:      kv.Layout{Codec: kv.BF16, Slots: 64, Layers: 16, Tokens: 2048, Heads: 8, HeadDim: 64},
 		weights: serveWeightsBF16,
 	}
 }
@@ -28,7 +28,7 @@ func TestServeCaptureKeyLayout(t *testing.T) {
 		edit func(*serveLayout)
 	}{
 		{"fp8 weights", func(l *serveLayout) { l.weights = serveWeightsFP8 }},
-		{"fp8 kv", func(l *serveLayout) { l.kv.Codec, l.kv.Scale = cudakv.FP8E4M3, cudakv.ScalePerTokenHead }},
+		{"fp8 kv", func(l *serveLayout) { l.kv.Codec, l.kv.Scale = kv.FP8E4M3, kv.ScalePerTokenHead }},
 		{"kv tokens", func(l *serveLayout) { l.kv.Tokens = 4096 }},
 		{"kv slots", func(l *serveLayout) { l.kv.Slots = 32 }},
 	}

@@ -8,8 +8,8 @@ import (
 	"io"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4expertcache"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // cudaStreamingExperts shares only the admitted source/cache and immutable
@@ -47,7 +47,7 @@ func (e *cudaStreamingLoadError) Close() error {
 // error. The caller keeps the returned owner until Close succeeds.
 func newCUDAStreamingExperts(device *cuda.Device, selections *dsv4expertcache.CUDASelections) (*cudaStreamingExperts, error) {
 	return newCUDAStreamingExpertsWithLoader(device, selections, func() (*cuda.Module, error) {
-		compiled, err := nvrtcx.Compile(cudaProbeSource+cudaExpertSource+cudaExpertAddressSource, nvrtcx.WithDeviceArch(device))
+		compiled, err := nvrtc.Compile(cudaProbeSource+cudaExpertSource+cudaExpertAddressSource, nvrtc.WithDeviceArch(device))
 		if err != nil {
 			return nil, fmt.Errorf("compile CUDA streaming experts: %w", err)
 		}

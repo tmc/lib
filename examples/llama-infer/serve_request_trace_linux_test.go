@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // requestTraceServer returns a server with request tracing on, over the
@@ -224,15 +224,15 @@ func TestServeRequestTraceControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	inspectTrace(t, spans)
 
-	var request *cudaotlp.Span
+	var request *cudaprof.Span
 	for i := range spans {
-		if spans[i].Attrs["span_kind"] == cudaotlp.SpanKindRequest {
+		if spans[i].Attrs["span_kind"] == cudaprof.SpanKindRequest {
 			request = &spans[i]
 		}
 	}
@@ -285,7 +285,7 @@ func TestServeRequestTraceControl(t *testing.T) {
 				n, a["request.phase"], a["serve.decode_rows"], a["serve.prompt_rows"], a["serve.prompts"], a["batch.row"], a["request.rows"], a["serve.trace_decode_ns"], a["serve.trace_export_lag_ns"])
 			continue
 		}
-		if fmt.Sprint(s.Attrs["span_kind"]) == cudaotlp.SpanKindIKETStage {
+		if fmt.Sprint(s.Attrs["span_kind"]) == cudaprof.SpanKindIKETStage {
 			step := stepOf(s.SpanID)
 			children[step]++
 			if fmt.Sprint(s.Attrs["request.id"]) == reqID {
@@ -364,7 +364,7 @@ func TestServeRequestTraceSpanBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,11 +372,11 @@ func TestServeRequestTraceSpanBudget(t *testing.T) {
 	if len(spans) > budget {
 		t.Fatalf("trace holds %d spans, over the budget of %d", len(spans), budget)
 	}
-	children := map[string][]cudaotlp.Span{}
-	var request *cudaotlp.Span
+	children := map[string][]cudaprof.Span{}
+	var request *cudaprof.Span
 	for i, s := range spans {
 		children[s.ParentID] = append(children[s.ParentID], s)
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindRequest {
+		if s.Attrs["span_kind"] == cudaprof.SpanKindRequest {
 			request = &spans[i]
 		}
 	}
@@ -384,7 +384,7 @@ func TestServeRequestTraceSpanBudget(t *testing.T) {
 		t.Fatal("trace has no request span")
 	}
 	// complete reports whether step has an argmax kernel with warp spans.
-	complete := func(step cudaotlp.Span) bool {
+	complete := func(step cudaprof.Span) bool {
 		for _, layer := range children[step.SpanID] {
 			if layer.Name != "llama_infer.lm_head" {
 				continue
@@ -567,7 +567,7 @@ func TestServeRequestTraceW3C16(t *testing.T) {
 	clients := make([]client, c)
 	for i := range clients {
 		name := fmt.Sprintf("native-client-%d", i)
-		clients[i] = client{cudaotlp.DeterministicTraceID(name), cudaotlp.DeterministicSpanID(name), fmt.Sprintf("native=c%d", i)}
+		clients[i] = client{cudaprof.DeterministicTraceID(name), cudaprof.DeterministicSpanID(name), fmt.Sprintf("native=c%d", i)}
 	}
 	replies := make([]traceReply, c)
 	start := make(chan struct{})
@@ -578,7 +578,7 @@ func TestServeRequestTraceW3C16(t *testing.T) {
 			defer wg.Done()
 			<-start
 			h := traceHeaders(traceHeader, "iket=sub;level=exemplar;max_spans=32000",
-				"traceparent", cudaotlp.FormatTraceparent(cl.traceID, cl.parentID, true),
+				"traceparent", cudaprof.FormatTraceparent(cl.traceID, cl.parentID, true),
 				"tracestate", cl.state)
 			replies[i] = postCompletion(t, srv, fmt.Sprintf("Request %d asks why kernel attribution matters.", i), 8, h)
 		}()
@@ -598,7 +598,7 @@ func TestServeRequestTraceW3C16(t *testing.T) {
 		if got := r.header.Get(traceIDHeader); got != cl.traceID {
 			t.Fatalf("request %d: %s = %q, want adopted %s", i, traceIDHeader, got, cl.traceID)
 		}
-		tid, sid, _, err := cudaotlp.ParseTraceparent(r.header.Get("traceresponse"))
+		tid, sid, _, err := cudaprof.ParseTraceparent(r.header.Get("traceresponse"))
 		if err != nil || tid != cl.traceID {
 			t.Fatalf("request %d: traceresponse %q: trace %s, %v", i, r.header.Get("traceresponse"), tid, err)
 		}
@@ -612,19 +612,19 @@ func TestServeRequestTraceW3C16(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+		spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = cudaotlp.InspectExport(spans); err != nil {
+		if _, err = cudaprof.InspectExport(spans); err != nil {
 			t.Fatal(err)
 		}
-		var request *cudaotlp.Span
+		var request *cudaprof.Span
 		for i := range spans {
 			if spans[i].TraceID != cl.traceID {
 				t.Fatalf("trace %s holds span %s of trace %s", cl.traceID, spans[i].Name, spans[i].TraceID)
 			}
-			if spans[i].Attrs["span_kind"] == cudaotlp.SpanKindRequest {
+			if spans[i].Attrs["span_kind"] == cudaprof.SpanKindRequest {
 				if request != nil {
 					t.Fatalf("trace %s has two request spans", cl.traceID)
 				}

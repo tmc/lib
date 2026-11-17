@@ -15,8 +15,8 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/gguf"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
 // cudaRuntime owns one model mapping and one token timeline. All layer math
@@ -25,7 +25,7 @@ type cudaRuntime struct {
 	power *powerControl
 	*cudaFoundation
 	model    *cudaModel
-	arena    *cudamem.Arena
+	arena    *cuda.Arena
 	batch    *cudaBatchResources
 	state    cudaSessionState
 	graphs   [cudaLayers]cudaLayerGraphs
@@ -41,11 +41,11 @@ type cudaRuntime struct {
 	// not part of cudaDenseArtifact because it is not per-layer: one 129280x4096
 	// matrix, one launch per token, and the largest single weight read decode
 	// still takes off the model mapping.
-	denseOutput cudamem.Slice[byte]
+	denseOutput cuda.Slice[byte]
 	// ballast is device memory that is allocated and never read. It is the
 	// control for the artifact residency question: if a run corrupts with
 	// ballast in place, the artifacts are not what broke it.
-	ballast                 []cudamem.Slice[byte]
+	ballast                 []cuda.Slice[byte]
 	ballastGib              float64
 	ballastSet              bool
 	hcMath                  *cudaHC
@@ -73,11 +73,11 @@ type cudaRuntime struct {
 }
 
 type cudaLayerGraphs struct {
-	qkv *cudagraph.Exec
-	ffn *cudagraph.Exec
+	qkv *graph.Exec
+	ffn *graph.Exec
 }
 
-func (r *cudaRuntime) captureGraph(fn func()) (*cudagraph.Graph, error) {
+func (r *cudaRuntime) captureGraph(fn func()) (*graph.Graph, error) {
 	if r.streamingExperts != nil {
 		return nil, errors.New("CUDA streaming graph capture unsupported")
 	}
@@ -88,7 +88,7 @@ func (r *cudaRuntime) captureGraph(fn func()) (*cudagraph.Graph, error) {
 		// cannot access this request's nonblocking stream or mutable buffers.
 		mode = driver.StreamCaptureModeThreadLocal
 	}
-	return cudagraph.CaptureWithMode(r.stream(), mode, fn)
+	return graph.CaptureWithMode(r.stream(), mode, fn)
 }
 
 type cudaSessionState struct {
@@ -99,76 +99,76 @@ type cudaSessionState struct {
 // cudaTokenState holds one token row's transient layer activations. Layer
 // history is session state and deliberately lives outside this type.
 type cudaTokenState struct {
-	hc                                                                [2]cudamem.Slice[float32]
-	attnPre, attnNorm, qLora, qHeads, kvRaw, kvCur                    cudamem.Slice[float32]
-	compressorKV, compressorGate, indexerKV, indexerGate              cudamem.Slice[float32]
-	indexerQ, indexerWeights, indexerScratch, indexerScores           cudamem.Slice[float32]
-	rawScores, rawOutput, mixedScores, mixedDenominators, mixedOutput cudamem.Slice[float32]
-	allowed                                                           cudamem.Slice[uint32]
-	attnLow, attnOut, ffnPre, ffnNorm, router, probs                  cudamem.Slice[float32]
-	expertIDs                                                         cudamem.Slice[int32]
-	expertW, sharedGate, sharedUp, sharedMid                          cudamem.Slice[float32]
-	expertGate, expertUp, expertMid, expertDown                       cudamem.Slice[float32]
-	ffnBlocks, sharedOut, routedOut, ffnOut, outputMixed, logits      cudamem.Slice[float32]
-	q80Input, q81Input, q81Experts                                    cudamem.Slice[byte]
-	q8KInput, q8KExperts                                              cudamem.Slice[byte]
+	hc                                                                [2]cuda.Slice[float32]
+	attnPre, attnNorm, qLora, qHeads, kvRaw, kvCur                    cuda.Slice[float32]
+	compressorKV, compressorGate, indexerKV, indexerGate              cuda.Slice[float32]
+	indexerQ, indexerWeights, indexerScratch, indexerScores           cuda.Slice[float32]
+	rawScores, rawOutput, mixedScores, mixedDenominators, mixedOutput cuda.Slice[float32]
+	allowed                                                           cuda.Slice[uint32]
+	attnLow, attnOut, ffnPre, ffnNorm, router, probs                  cuda.Slice[float32]
+	expertIDs                                                         cuda.Slice[int32]
+	expertW, sharedGate, sharedUp, sharedMid                          cuda.Slice[float32]
+	expertGate, expertUp, expertMid, expertDown                       cuda.Slice[float32]
+	ffnBlocks, sharedOut, routedOut, ffnOut, outputMixed, logits      cuda.Slice[float32]
+	q80Input, q81Input, q81Experts                                    cuda.Slice[byte]
+	q8KInput, q8KExperts                                              cuda.Slice[byte]
 }
 
 type cudaSessionLayer struct {
-	rawKV         cudamem.Slice[float32]
+	rawKV         cuda.Slice[float32]
 	attn, indexer cudaCompressedState
 }
 
 type cudaBatchDense struct {
-	hc                                   [2]cudamem.Slice[float32]
-	attnPre, qLora, qHeads, kvRaw, kvCur cudamem.Slice[float32]
-	attnNorm                             cudamem.Slice[float32]
-	compressorKV, compressorGate         cudamem.Slice[float32]
-	indexerKV, indexerGate               cudamem.Slice[float32]
-	pooled, indexerPooled                cudamem.Slice[float32]
-	attnLow, attnOut                     cudamem.Slice[float32]
-	attention                            cudamem.Slice[float32]
-	ffnPre                               cudamem.Slice[float32]
-	router, probs                        cudamem.Slice[float32]
-	tokens                               cudamem.Slice[uint32]
-	sharedGate, sharedUp, sharedOut      cudamem.Slice[float32]
-	q81Attn, q81QLora, q81FFN            cudamem.Slice[byte]
-	q80Heads, q80Low, q80Shared          cudamem.Slice[byte]
-	expertIDs                            cudamem.Slice[int32]
-	expertW                              cudamem.Slice[float32]
-	expertGate, expertUp, expertDown     cudamem.Slice[float32]
-	q4Mid                                cudamem.Slice[float32]
-	q4Input, q4Experts                   cudamem.Slice[byte]
-	d2rGate, d2rUp, d2rDown              cudamem.Slice[byte]
+	hc                                   [2]cuda.Slice[float32]
+	attnPre, qLora, qHeads, kvRaw, kvCur cuda.Slice[float32]
+	attnNorm                             cuda.Slice[float32]
+	compressorKV, compressorGate         cuda.Slice[float32]
+	indexerKV, indexerGate               cuda.Slice[float32]
+	pooled, indexerPooled                cuda.Slice[float32]
+	attnLow, attnOut                     cuda.Slice[float32]
+	attention                            cuda.Slice[float32]
+	ffnPre                               cuda.Slice[float32]
+	router, probs                        cuda.Slice[float32]
+	tokens                               cuda.Slice[uint32]
+	sharedGate, sharedUp, sharedOut      cuda.Slice[float32]
+	q81Attn, q81QLora, q81FFN            cuda.Slice[byte]
+	q80Heads, q80Low, q80Shared          cuda.Slice[byte]
+	expertIDs                            cuda.Slice[int32]
+	expertW                              cuda.Slice[float32]
+	expertGate, expertUp, expertDown     cuda.Slice[float32]
+	q4Mid                                cuda.Slice[float32]
+	q4Input, q4Experts                   cuda.Slice[byte]
+	d2rGate, d2rUp, d2rDown              cuda.Slice[byte]
 	d2rLayer                             int
-	denseGate, denseUp, denseDown        cudamem.Slice[byte]
-	denseAttnOutB, denseAttnOutA         cudamem.Slice[byte]
-	denseAttnQA, denseAttnQB             cudamem.Slice[byte]
-	denseAttnKV                          cudamem.Slice[byte]
-	denseQ81Act                          cudamem.Slice[byte]
+	denseGate, denseUp, denseDown        cuda.Slice[byte]
+	denseAttnOutB, denseAttnOutA         cuda.Slice[byte]
+	denseAttnQA, denseAttnQB             cuda.Slice[byte]
+	denseAttnKV                          cuda.Slice[byte]
+	denseQ81Act                          cuda.Slice[byte]
 	// denseScratch holds the buffers the per-group dense repack writes. The
 	// dense* fields above are rebound each layer to either these or the
 	// layer's artifact, so a layer without one still repacks into scratch.
 	denseScratch      cudaDenseArtifact
-	denseSharedMid    cudamem.Slice[float32]
-	profileMid        cudamem.Slice[float32]
-	pairHalf          cudamem.Slice[uint16]
+	denseSharedMid    cuda.Slice[float32]
+	profileMid        cuda.Slice[float32]
+	pairHalf          cuda.Slice[uint16]
 	denseD2RLayer     int
-	q81MMQ            cudamem.Slice[byte]
-	downQ8            cudamem.Slice[byte]
-	d2rWork           cudamem.Slice[int32]
-	d2rNItems         cudamem.Slice[int32]
-	idsSrc            cudamem.Slice[int32]
-	ffnOut            cudamem.Slice[float32]
-	q81Experts        cudamem.Slice[byte]
-	allowed           cudamem.Slice[uint32]
-	tokenNComp        cudamem.Slice[uint32]
-	mixedScores       cudamem.Slice[float32]
-	mixedDenominators cudamem.Slice[float32]
-	ttRecords         cudamem.Slice[byte]
-	ttCounts          cudamem.Slice[uint32]
-	ttRawMirror       cudamem.Slice[byte]
-	ttCompMirror      cudamem.Slice[byte]
+	q81MMQ            cuda.Slice[byte]
+	downQ8            cuda.Slice[byte]
+	d2rWork           cuda.Slice[int32]
+	d2rNItems         cuda.Slice[int32]
+	idsSrc            cuda.Slice[int32]
+	ffnOut            cuda.Slice[float32]
+	q81Experts        cuda.Slice[byte]
+	allowed           cuda.Slice[uint32]
+	tokenNComp        cuda.Slice[uint32]
+	mixedScores       cuda.Slice[float32]
+	mixedDenominators cuda.Slice[float32]
+	ttRecords         cuda.Slice[byte]
+	ttCounts          cuda.Slice[uint32]
+	ttRawMirror       cuda.Slice[byte]
+	ttCompMirror      cuda.Slice[byte]
 }
 
 // cudaSharedFFNWidth is the shared expert's intermediate width, matching the
@@ -180,8 +180,8 @@ const cudaSharedFFNWidth = 2048
 type cudaBatchResources struct {
 	closing    bool
 	cleanupOps *cudaChildCleanupOperations
-	arena      *cudamem.Arena
-	denseArena *cudamem.Arena
+	arena      *cuda.Arena
+	denseArena *cuda.Arena
 	rows       []cudaTokenState
 	hc         []*cudaHC
 	hcBatch    *cudaHCBatch
@@ -373,8 +373,8 @@ func (r *cudaRuntime) allocState() {
 	s.routedOut, s.sharedOut = s.ffnBlocks.Slice(0, cudaWidth), s.ffnBlocks.Slice(cudaWidth, 2*cudaWidth)
 }
 
-func (r *cudaRuntime) allocTokenState(a *cudamem.Arena, s *cudaTokenState, prefix string) {
-	alloc := func(name string, n int) cudamem.Slice[float32] { return cudamem.AllocIn[float32](a, name, n) }
+func (r *cudaRuntime) allocTokenState(a *cuda.Arena, s *cudaTokenState, prefix string) {
+	alloc := func(name string, n int) cuda.Slice[float32] { return cuda.AllocIn[float32](a, name, n) }
 	s.hc[0], s.hc[1] = alloc(prefix+"hc-a", cudaHCWidth), alloc(prefix+"hc-b", cudaHCWidth)
 	s.attnPre = alloc(prefix+"attention-pre", 2*cudaWidth)
 	// Take views only after the allocation error has been checked below.
@@ -391,11 +391,11 @@ func (r *cudaRuntime) allocTokenState(a *cudamem.Arena, s *cudaTokenState, prefi
 	// mixedDenominators holds one denominator per head for the value kernel.
 	s.mixedDenominators = alloc("mixed-denominators", 64)
 	s.mixedScores, s.mixedOutput = alloc("mixed-scores", 64*(rawCap+maxComp)), alloc("mixed-output", 32768+512+32768)
-	s.allowed = cudamem.AllocIn[uint32](a, "allowed-rows", maxComp)
+	s.allowed = cuda.AllocIn[uint32](a, "allowed-rows", maxComp)
 	s.attnLow, s.attnOut = alloc("attention-low", 8192), alloc("attention-output", cudaWidth)
 	s.ffnPre = alloc("ffn-pre", 2*cudaWidth)
 	s.router, s.probs = alloc("router", 256), alloc("router-probabilities", 256)
-	s.expertIDs = cudamem.AllocIn[int32](a, "expert-ids", 6)
+	s.expertIDs = cuda.AllocIn[int32](a, "expert-ids", 6)
 	s.expertW = alloc("expert-weights", 6)
 	s.sharedGate, s.sharedUp, s.sharedMid = alloc("shared-gate", 2048), alloc("shared-up", 2048), alloc("shared-mid", 2048)
 	s.expertGate, s.expertUp, s.expertMid = alloc("expert-gate", 6*2048), alloc("expert-up", 6*2048), alloc("expert-mid", 6*2048)
@@ -403,12 +403,12 @@ func (r *cudaRuntime) allocTokenState(a *cudamem.Arena, s *cudaTokenState, prefi
 	s.ffnBlocks, s.ffnOut = alloc("ffn-blocks", 2*cudaWidth), alloc("ffn-output", cudaWidth)
 	s.outputMixed = alloc("output-mixed", 2*cudaWidth)
 	s.logits = alloc("logits", int(r.model.output.weight.dimensions[1]))
-	s.q80Input = cudamem.AllocIn[byte](a, "q80-input", 32768/32*36)
-	s.q81Input = cudamem.AllocIn[byte](a, "q81-input", cudaWidth/32*36)
-	s.q81Experts = cudamem.AllocIn[byte](a, "q81-experts", 6*2048/32*36)
+	s.q80Input = cuda.AllocIn[byte](a, "q80-input", 32768/32*36)
+	s.q81Input = cuda.AllocIn[byte](a, "q81-input", cudaWidth/32*36)
+	s.q81Experts = cuda.AllocIn[byte](a, "q81-experts", 6*2048/32*36)
 	if cudaModelNeedsQ4(r.model) {
-		s.q8KInput = cudamem.AllocIn[byte](a, "q8k-input", cudaWidth/256*292)
-		s.q8KExperts = cudamem.AllocIn[byte](a, "q8k-experts", 6*2048/256*292)
+		s.q8KInput = cuda.AllocIn[byte](a, "q8k-input", cudaWidth/256*292)
+		s.q8KExperts = cuda.AllocIn[byte](a, "q8k-experts", 6*2048/256*292)
 	}
 	if a.Err() != nil {
 		return
@@ -418,8 +418,8 @@ func (r *cudaRuntime) allocTokenState(a *cudamem.Arena, s *cudaTokenState, prefi
 	s.routedOut, s.sharedOut = s.ffnBlocks.Slice(0, cudaWidth), s.ffnBlocks.Slice(cudaWidth, 2*cudaWidth)
 }
 
-func (r *cudaRuntime) allocLayerState(a *cudamem.Arena, s *cudaSessionState) {
-	alloc := func(name string, n int) cudamem.Slice[float32] { return cudamem.AllocIn[float32](a, name, n) }
+func (r *cudaRuntime) allocLayerState(a *cuda.Arena, s *cudaSessionState) {
+	alloc := func(name string, n int) cuda.Slice[float32] { return cuda.AllocIn[float32](a, name, n) }
 	rawCap := min(r.ctx, cudaRawCap)
 	for i := range s.layers {
 		l := &s.layers[i]
@@ -446,10 +446,10 @@ func (r *cudaRuntime) allocCompressed(name string, ratio, head int) cudaCompress
 	capacity := r.ctx/ratio + 2
 	a := r.arena
 	return cudaCompressedState{
-		cache:      cudamem.AllocIn[float32](a, name+"-cache", capacity*head),
-		stateKV:    cudamem.AllocIn[float32](a, name+"-kv", rows*width),
-		stateScore: cudamem.AllocIn[float32](a, name+"-scores", rows*width),
-		pooled:     cudamem.AllocIn[float32](a, name+"-pooled", head),
+		cache:      cuda.AllocIn[float32](a, name+"-cache", capacity*head),
+		stateKV:    cuda.AllocIn[float32](a, name+"-kv", rows*width),
+		stateScore: cuda.AllocIn[float32](a, name+"-scores", rows*width),
+		pooled:     cuda.AllocIn[float32](a, name+"-pooled", head),
 		headDim:    head, width: width, ratio: ratio, cap: capacity,
 	}
 }
@@ -478,7 +478,7 @@ func (r *cudaRuntime) Reset() error {
 			if c.cap == 0 {
 				continue
 			}
-			for _, b := range []cudamem.Slice[float32]{c.cache, c.stateKV, c.pooled} {
+			for _, b := range []cuda.Slice[float32]{c.cache, c.stateKV, c.pooled} {
 				if err := b.CopyFromHost(make([]float32, b.Len())); err != nil {
 					return err
 				}
@@ -561,10 +561,10 @@ func (r *cudaRuntime) Close() error {
 			if err := ops.bytes(&r.denseOutput); err != nil {
 				return err
 			}
-			r.denseOutput = cudamem.Slice[byte]{}
+			r.denseOutput = cuda.Slice[byte]{}
 		}
 		for i := range r.ballast {
-			if err := freeCUDAByteSlices([]*cudamem.Slice[byte]{&r.ballast[i]}, ops.bytes); err != nil {
+			if err := freeCUDAByteSlices([]*cuda.Slice[byte]{&r.ballast[i]}, ops.bytes); err != nil {
 				return err
 			}
 		}
@@ -673,7 +673,7 @@ func (b *cudaBatchResources) Close() error {
 		}
 		b.hc[i] = nil
 	}
-	if err := freeCUDAByteSlices([]*cudamem.Slice[byte]{&b.dense.d2rGate, &b.dense.d2rUp, &b.dense.d2rDown}, ops.bytes); err != nil {
+	if err := freeCUDAByteSlices([]*cuda.Slice[byte]{&b.dense.d2rGate, &b.dense.d2rUp, &b.dense.d2rDown}, ops.bytes); err != nil {
 		return err
 	}
 	if b.arena != nil {
@@ -1054,13 +1054,13 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 	// one lifetime, so one block allocation per quarter gigabyte serves them
 	// all. The dense arena keeps the plain one: its buffers are few and large,
 	// and packing them would only round each up.
-	arena := cudamem.NewChunkedArena(r.device, cudaBatchArenaChunk)
+	arena := cuda.NewChunkedArena(r.device, cudaBatchArenaChunk)
 	if r.disableChunkedArena {
-		arena = cudamem.NewArena(r.device)
+		arena = cuda.NewArena(r.device)
 	}
 	b := &cudaBatchResources{
 		arena:      arena,
-		denseArena: cudamem.NewArena(r.device),
+		denseArena: cuda.NewArena(r.device),
 		rows:       make([]cudaTokenState, width-1),
 		hc:         make([]*cudaHC, width-1),
 	}
@@ -1074,8 +1074,8 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 	}
 	rawCap, maxComp := min(r.ctx, cudaRawCap), r.ctx/4+2
 	scoreStride := 64 * (rawCap + maxComp)
-	alloc := func(name string, n int) cudamem.Slice[float32] {
-		return cudamem.AllocIn[float32](b.denseArena, name, n)
+	alloc := func(name string, n int) cuda.Slice[float32] {
+		return cuda.AllocIn[float32](b.denseArena, name, n)
 	}
 	b.dense = cudaBatchDense{
 		attnPre:           alloc("batch-dense-attention-pre", width*2*cudaWidth),
@@ -1096,48 +1096,48 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 		ffnPre:            alloc("batch-dense-ffn-pre", width*2*cudaWidth),
 		router:            alloc("batch-dense-router", width*256),
 		probs:             alloc("batch-dense-probs", width*256),
-		tokens:            cudamem.AllocIn[uint32](b.denseArena, "batch-dense-tokens", width),
+		tokens:            cuda.AllocIn[uint32](b.denseArena, "batch-dense-tokens", width),
 		sharedGate:        alloc("batch-dense-shared-gate", width*cudaSharedFFNWidth),
 		sharedUp:          alloc("batch-dense-shared-up", width*cudaSharedFFNWidth),
 		sharedOut:         alloc("batch-dense-shared-output", width*cudaWidth),
-		q81Attn:           cudamem.AllocIn[byte](b.denseArena, "batch-dense-q81-attention", width*cudaWidth/32*36),
-		q81QLora:          cudamem.AllocIn[byte](b.denseArena, "batch-dense-q81-query-lora", width*1024/32*36),
-		q81FFN:            cudamem.AllocIn[byte](b.denseArena, "batch-dense-q81-ffn", width*cudaWidth/32*36),
-		q80Heads:          cudamem.AllocIn[byte](b.denseArena, "batch-dense-q80-attention-heads", width*32768/32*36),
-		q80Low:            cudamem.AllocIn[byte](b.denseArena, "batch-dense-q80-attention-low", width*8192/32*36),
-		q80Shared:         cudamem.AllocIn[byte](b.denseArena, "batch-dense-q80-shared", width*cudaSharedFFNWidth/32*36),
-		expertIDs:         cudamem.AllocIn[int32](b.denseArena, "batch-expert-ids", width*6),
+		q81Attn:           cuda.AllocIn[byte](b.denseArena, "batch-dense-q81-attention", width*cudaWidth/32*36),
+		q81QLora:          cuda.AllocIn[byte](b.denseArena, "batch-dense-q81-query-lora", width*1024/32*36),
+		q81FFN:            cuda.AllocIn[byte](b.denseArena, "batch-dense-q81-ffn", width*cudaWidth/32*36),
+		q80Heads:          cuda.AllocIn[byte](b.denseArena, "batch-dense-q80-attention-heads", width*32768/32*36),
+		q80Low:            cuda.AllocIn[byte](b.denseArena, "batch-dense-q80-attention-low", width*8192/32*36),
+		q80Shared:         cuda.AllocIn[byte](b.denseArena, "batch-dense-q80-shared", width*cudaSharedFFNWidth/32*36),
+		expertIDs:         cuda.AllocIn[int32](b.denseArena, "batch-expert-ids", width*6),
 		expertW:           alloc("batch-expert-weights", width*6),
 		expertGate:        alloc("batch-expert-gate", width*6*2048),
 		expertUp:          alloc("batch-expert-up", width*6*2048),
 		expertDown:        alloc("batch-expert-down", width*6*cudaWidth),
-		q81MMQ:            cudamem.AllocIn[byte](b.denseArena, "batch-dense-q81-mmq", (cudaWidth/128)*width*144),
-		downQ8:            cudamem.AllocIn[byte](b.denseArena, "batch-dense-down-q8", (2048/128)*width*6*144),
-		d2rWork:           cudamem.AllocIn[int32](b.denseArena, "batch-dense-d2r-work", (width*6+31)/32+256),
-		d2rNItems:         cudamem.AllocIn[int32](b.denseArena, "batch-dense-d2r-nitems", 1),
-		idsSrc:            cudamem.AllocIn[int32](b.denseArena, "batch-dense-ids-src", width*6),
+		q81MMQ:            cuda.AllocIn[byte](b.denseArena, "batch-dense-q81-mmq", (cudaWidth/128)*width*144),
+		downQ8:            cuda.AllocIn[byte](b.denseArena, "batch-dense-down-q8", (2048/128)*width*6*144),
+		d2rWork:           cuda.AllocIn[int32](b.denseArena, "batch-dense-d2r-work", (width*6+31)/32+256),
+		d2rNItems:         cuda.AllocIn[int32](b.denseArena, "batch-dense-d2r-nitems", 1),
+		idsSrc:            cuda.AllocIn[int32](b.denseArena, "batch-dense-ids-src", width*6),
 		ffnOut:            alloc("batch-dense-ffn-output", width*cudaWidth),
-		pairHalf:          cudamem.AllocIn[uint16](b.denseArena, "batch-dense-pair-half", width*cudaWidth),
-		q81Experts:        cudamem.AllocIn[byte](b.denseArena, "batch-q81-experts", width*6*2048/32*36),
-		allowed:           cudamem.AllocIn[uint32](b.denseArena, "batch-dense-allowed", width*maxComp),
-		tokenNComp:        cudamem.AllocIn[uint32](b.denseArena, "batch-dense-token-ncomp", width),
+		pairHalf:          cuda.AllocIn[uint16](b.denseArena, "batch-dense-pair-half", width*cudaWidth),
+		q81Experts:        cuda.AllocIn[byte](b.denseArena, "batch-q81-experts", width*6*2048/32*36),
+		allowed:           cuda.AllocIn[uint32](b.denseArena, "batch-dense-allowed", width*maxComp),
+		tokenNComp:        cuda.AllocIn[uint32](b.denseArena, "batch-dense-token-ncomp", width),
 		mixedScores:       alloc("batch-dense-mixed-scores", width*scoreStride),
 		mixedDenominators: alloc("batch-dense-mixed-denominators", width*64),
-		ttRecords:         cudamem.AllocIn[byte](b.denseArena, "batch-dense-tt-records", ((width+3)/4)*maxComp*8),
-		ttCounts:          cudamem.AllocIn[uint32](b.denseArena, "batch-dense-tt-counts", (width+3)/4),
-		ttRawMirror:       cudamem.AllocIn[byte](b.denseArena, "batch-dense-tt-raw-mirror", (width+128)*512*2),
-		ttCompMirror:      cudamem.AllocIn[byte](b.denseArena, "batch-dense-tt-comp-mirror", maxComp*512*2),
+		ttRecords:         cuda.AllocIn[byte](b.denseArena, "batch-dense-tt-records", ((width+3)/4)*maxComp*8),
+		ttCounts:          cuda.AllocIn[uint32](b.denseArena, "batch-dense-tt-counts", (width+3)/4),
+		ttRawMirror:       cuda.AllocIn[byte](b.denseArena, "batch-dense-tt-raw-mirror", (width+128)*512*2),
+		ttCompMirror:      cuda.AllocIn[byte](b.denseArena, "batch-dense-tt-comp-mirror", maxComp*512*2),
 	}
 	if cudaModelNeedsQ4(r.model) {
-		b.dense.q4Input = cudamem.AllocIn[byte](b.denseArena, "batch-q4-input", width*cudaWidth/256*292)
-		b.dense.q4Experts = cudamem.AllocIn[byte](b.denseArena, "batch-q4-experts", width*6*2048/256*292)
+		b.dense.q4Input = cuda.AllocIn[byte](b.denseArena, "batch-q4-input", width*cudaWidth/256*292)
+		b.dense.q4Experts = cuda.AllocIn[byte](b.denseArena, "batch-q4-experts", width*6*2048/256*292)
 		b.dense.q4Mid = alloc("batch-q4-mid", width*6*2048)
 	}
 	if r.collectors != nil && r.collectors.imatrix != nil {
 		if uint64(width)*6*2048*4 > 256<<20 {
 			return nil, errors.New("cuda profile mid exceeds byte limit")
 		}
-		b.dense.profileMid = cudamem.AllocIn[float32](b.denseArena, "batch-profile-mid", width*6*2048)
+		b.dense.profileMid = cuda.AllocIn[float32](b.denseArena, "batch-profile-mid", width*6*2048)
 	}
 	// Batch HC by default. DS4_CUDA_HC_BATCH=0 retains the scalar path for
 	// diagnosis and rollback; diagnostic fallbacks below remain scalar.
@@ -1161,16 +1161,16 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 		// launches can consume their bytes independently.
 		actBytes := 8 * ((4096/128)*width + 256) * 144
 
-		b.dense.denseGate = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-gate", gateBytes)
-		b.dense.denseUp = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-up", gateBytes)
-		b.dense.denseDown = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-down", downBytes)
-		b.dense.denseAttnOutB = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-attnout-b", bBytes)
-		b.dense.denseAttnOutA = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-attnout-a", aBytes)
-		b.dense.denseQ81Act = cudamem.AllocIn[byte](b.denseArena, "batch-dense-q81-act", actBytes)
-		b.dense.denseAttnQA = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-attn-qa", denseQ8AlignedBytes(cudaQLoraWidth, cudaWidth))
-		b.dense.denseAttnQB = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-attn-qb", denseQ8AlignedBytes(cudaAttentionHeads, cudaQLoraWidth))
-		b.dense.denseAttnKV = cudamem.AllocIn[byte](b.denseArena, "batch-dense-repack-attn-kv", denseQ8AlignedBytes(cudaKVWidth, cudaWidth))
-		b.dense.denseSharedMid = cudamem.AllocIn[float32](b.denseArena, "batch-dense-shared-mid", width*2048)
+		b.dense.denseGate = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-gate", gateBytes)
+		b.dense.denseUp = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-up", gateBytes)
+		b.dense.denseDown = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-down", downBytes)
+		b.dense.denseAttnOutB = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-attnout-b", bBytes)
+		b.dense.denseAttnOutA = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-attnout-a", aBytes)
+		b.dense.denseQ81Act = cuda.AllocIn[byte](b.denseArena, "batch-dense-q81-act", actBytes)
+		b.dense.denseAttnQA = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-attn-qa", denseQ8AlignedBytes(cudaQLoraWidth, cudaWidth))
+		b.dense.denseAttnQB = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-attn-qb", denseQ8AlignedBytes(cudaAttentionHeads, cudaQLoraWidth))
+		b.dense.denseAttnKV = cuda.AllocIn[byte](b.denseArena, "batch-dense-repack-attn-kv", denseQ8AlignedBytes(cudaKVWidth, cudaWidth))
+		b.dense.denseSharedMid = cuda.AllocIn[float32](b.denseArena, "batch-dense-shared-mid", width*2048)
 		b.dense.denseScratch = cudaDenseArtifact{
 			gate: b.dense.denseGate, up: b.dense.denseUp, down: b.dense.denseDown,
 			attnOutB: b.dense.denseAttnOutB, attnOutA: b.dense.denseAttnOutA,
@@ -1213,17 +1213,17 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 	}
 	b.dense.d2rLayer = -1
 	if r.needsMoED2RScratch() {
-		b.dense.d2rGate, err = cudamem.Alloc[byte](r.device, cudaIQ2XXSRepackedBytes)
+		b.dense.d2rGate, err = cuda.Alloc[byte](r.device, cudaIQ2XXSRepackedBytes)
 		if err != nil {
 			_ = b.Close()
 			return nil, fmt.Errorf("cuda runtime: allocate d2rGate: %w", err)
 		}
-		b.dense.d2rUp, err = cudamem.Alloc[byte](r.device, cudaIQ2XXSRepackedBytes)
+		b.dense.d2rUp, err = cuda.Alloc[byte](r.device, cudaIQ2XXSRepackedBytes)
 		if err != nil {
 			_ = b.Close()
 			return nil, fmt.Errorf("cuda runtime: allocate d2rUp: %w", err)
 		}
-		b.dense.d2rDown, err = cudamem.Alloc[byte](r.device, cudaQ2KRepackedBytes)
+		b.dense.d2rDown, err = cuda.Alloc[byte](r.device, cudaQ2KRepackedBytes)
 		if err != nil {
 			_ = b.Close()
 			return nil, fmt.Errorf("cuda runtime: allocate d2rDown: %w", err)
@@ -1248,7 +1248,7 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 			}
 			word = uint32(n)
 		}
-		for _, a := range []*cudamem.Arena{b.arena, b.denseArena} {
+		for _, a := range []*cuda.Arena{b.arena, b.denseArena} {
 			if err := a.Fill(word); err != nil {
 				_ = b.Close()
 				return nil, fmt.Errorf("cuda runtime: fill batch arena: %w", err)
@@ -1475,7 +1475,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 			}
 		}
 		qHeadsAll := d.qHeads.Slice(0, n*64*cudaKVWidth)
-		if err := r.dumpBatchQKVRows(qHeadsAll, d.kvRaw.Slice(0, n*cudaKVWidth), cudamem.Slice[float32]{}, index, position, n, "Qraw", "KVraw"); err != nil {
+		if err := r.dumpBatchQKVRows(qHeadsAll, d.kvRaw.Slice(0, n*cudaKVWidth), cuda.Slice[float32]{}, index, position, n, "Qraw", "KVraw"); err != nil {
 			return err
 		}
 		if !fuseQRoPE {
@@ -1488,7 +1488,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 		if err := r.encodeRMS(kvRawAll, l.attnKVNorm, kvCurAll, n, true); err != nil {
 			return fmt.Errorf("batch key/value norm: %w", err)
 		}
-		if err := r.dumpBatchQKVRows(qHeadsAll, cudamem.Slice[float32]{}, kvCurAll, index, position, n, "Qnorm", "KVnorm"); err != nil {
+		if err := r.dumpBatchQKVRows(qHeadsAll, cuda.Slice[float32]{}, kvCurAll, index, position, n, "Qnorm", "KVnorm"); err != nil {
 			return err
 		}
 		return nil
@@ -1509,7 +1509,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 				}
 				return fmt.Errorf("cuda graph: capture batch qkv layer %d: %w", index, err)
 			}
-			defer g.Destroy()
+			defer g.Close()
 			if bodyErr != nil {
 				return bodyErr
 			}
@@ -1530,7 +1530,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 	// Attention is token ordered: compress mutates the compressor caches that the
 	// following tokens read. Head outputs occupy strided rows of the dense
 	// attention buffer, so quantization and projection can batch below.
-	heads := make([]cudamem.Slice[float32], n)
+	heads := make([]cuda.Slice[float32], n)
 	if perToken {
 		for i := range rows {
 			var err error
@@ -1871,7 +1871,7 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 				}
 				return fmt.Errorf("cuda graph: capture batch ffn layer %d: %w", index, err)
 			}
-			defer g.Destroy()
+			defer g.Close()
 			if bodyErr != nil {
 				return bodyErr
 			}
@@ -1938,7 +1938,7 @@ func dumpPosition() (int, bool, error) {
 	return position, true, nil
 }
 
-func (r *cudaRuntime) dumpBatchLayerSlice(src cudamem.Slice[float32], layer, position int, name string) error {
+func (r *cudaRuntime) dumpBatchLayerSlice(src cuda.Slice[float32], layer, position int, name string) error {
 	prefix := os.Getenv("DS4_DUMP_LAYERS")
 	if prefix == "" || src.Len() == 0 {
 		return nil
@@ -1973,7 +1973,7 @@ func (r *cudaRuntime) dumpBatchLayerSlice(src cudamem.Slice[float32], layer, pos
 // opt-in and intentionally narrow: normal execution never copies the cache to
 // the host, and the dump is used only to compare the step-1 write with the C
 // reference before diagnosing the step-2 read.
-func (r *cudaRuntime) dumpRawKVSlot(raw cudamem.Slice[float32], layer, position int) error {
+func (r *cudaRuntime) dumpRawKVSlot(raw cuda.Slice[float32], layer, position int) error {
 	prefix := os.Getenv("DS4_DUMP_LAYERS")
 	if prefix == "" || raw.Len() < cudaKVWidth {
 		return nil
@@ -2007,7 +2007,7 @@ func (r *cudaRuntime) dumpRawKVSlot(raw cudamem.Slice[float32], layer, position 
 
 // dumpBatchQKVRows records the host-visible query and key/value boundaries.
 // Qraw/KVraw precede RMS; Qnorm/KVnorm follow RMS and precede fused RoPE.
-func (r *cudaRuntime) dumpBatchQKVRows(q, kvRaw, kvCur cudamem.Slice[float32], layer, position, count int, qName, kvName string) error {
+func (r *cudaRuntime) dumpBatchQKVRows(q, kvRaw, kvCur cuda.Slice[float32], layer, position, count int, qName, kvName string) error {
 	if os.Getenv("DS4_DUMP_LAYERS") == "" || layer != 0 {
 		return nil
 	}
@@ -2041,7 +2041,7 @@ func (r *cudaRuntime) dumpBatchQKVRows(q, kvRaw, kvCur cudamem.Slice[float32], l
 	return nil
 }
 
-func (r *cudaRuntime) dumpBatchAttentionRows(src cudamem.Slice[float32], layer, position, count int) error {
+func (r *cudaRuntime) dumpBatchAttentionRows(src cuda.Slice[float32], layer, position, count int) error {
 	if os.Getenv("DS4_DUMP_LAYERS") == "" {
 		return nil
 	}
@@ -2192,7 +2192,7 @@ func (r *cudaRuntime) evalBatchCompressor(rows []cudaTokenState, index int) erro
 	b := r.activeHCBatch()
 	return chunkRows(len(rows), cudaPrefillF16PairChunk, func(lo, hi int) error {
 		m := hi - lo
-		var in cudamem.Slice[float32]
+		var in cuda.Slice[float32]
 		if b != nil {
 			in = b.norm.Slice(lo*cudaWidth, hi*cudaWidth)
 		} else {
@@ -2209,7 +2209,7 @@ func (r *cudaRuntime) evalBatchCompressor(rows []cudaTokenState, index int) erro
 		// hand-written kernel keeps, so the two do not agree bit for bit.
 		pair := r.encodeF16PairOrderedBatch
 		if b != nil && !r.disableLibraryGEMM {
-			pair = func(wa, wb cudaModelTensor, in cudamem.Slice[float32], outA, outB cudamem.Slice[float32], n int) error {
+			pair = func(wa, wb cudaModelTensor, in cuda.Slice[float32], outA, outB cuda.Slice[float32], n int) error {
 				return r.encodeF16PairGEMM(b.h.blas, wa, wb, in, d.pairHalf.Slice(0, n*cudaWidth), outA, outB, n)
 			}
 		}
@@ -2409,7 +2409,7 @@ func (r *cudaRuntime) denseArtifactMatvecEnabled() bool {
 //
 // The two paths compute the same bits -- see ds4_q8_0_matvec_q8_1_aligned --
 // so which one runs is a residency choice and never an accuracy one.
-func (r *cudaRuntime) decodeQ81(t cudaModelTensor, aligned cudamem.Slice[byte], in cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+func (r *cudaRuntime) decodeQ81(t cudaModelTensor, aligned cuda.Slice[byte], in cuda.Slice[byte], out cuda.Slice[float32]) error {
 	if aligned.Len() > 0 && r.denseArtifactMatvecEnabled() && len(t.dimensions) == 2 {
 		return r.encodeQ80MatvecQ81Aligned(aligned, t.dimensions[0], t.dimensions[1], in, out)
 	}
@@ -2462,7 +2462,7 @@ func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer,
 				}
 				return fmt.Errorf("cuda graph: capture qkv layer %d: %w", index, err)
 			}
-			defer g.Destroy()
+			defer g.Close()
 			if bodyErr != nil {
 				return bodyErr
 			}
@@ -2507,7 +2507,7 @@ func (r *cudaRuntime) evalLayerState(s *cudaTokenState, state *cudaSessionLayer,
 // composition of the three halves the batched front end interleaves: the shared
 // projections in evalLayerFFNShared read only this token's ffnNorm, so a caller
 // holding several tokens may hoist them into one batched launch instead.
-func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cudamem.Slice[float32]) error {
+func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cuda.Slice[float32]) error {
 	if err := r.evalLayerFFNPre(hc, s, index, token, position, heads, false); err != nil {
 		return err
 	}
@@ -2538,7 +2538,7 @@ func (r *cudaRuntime) evalLayerFFN(hc *cudaHC, s *cudaTokenState, index, token, 
 
 // evalLayerFFNPre encodes the attention output projection, the residual add and
 // the FFN RMSNorm expand.
-func (r *cudaRuntime) evalLayerFFNPre(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cudamem.Slice[float32], projected bool) error {
+func (r *cudaRuntime) evalLayerFFNPre(hc *cudaHC, s *cudaTokenState, index, token, position int, heads cuda.Slice[float32], projected bool) error {
 	l, a := &r.model.layers[index], &r.denseArtifacts[index]
 	if !projected {
 		if err := r.markCUDAPhase("attention-output", position, index); err != nil {
@@ -2554,7 +2554,7 @@ func (r *cudaRuntime) evalLayerFFNPre(hc *cudaHC, s *cudaTokenState, index, toke
 				if err != nil {
 					return err
 				}
-				if err := r.encodeQ80Native(rows, cudamem.Slice[byte]{}, heads.Slice(group*4096, (group+1)*4096), s.attnLow.Slice(group*1024, (group+1)*1024)); err != nil {
+				if err := r.encodeQ80Native(rows, cuda.Slice[byte]{}, heads.Slice(group*4096, (group+1)*4096), s.attnLow.Slice(group*1024, (group+1)*1024)); err != nil {
 					return err
 				}
 			}
@@ -2686,9 +2686,9 @@ func (r *cudaRuntime) evalLayerFFNResidual(hc *cudaHC, s *cudaTokenState, index,
 // next token's attention reads in turn, so callers MUST keep this token ordered;
 // it is the sequential core a batched front end cannot hoist. Only the
 // compressor projections can be, and projected says the caller already has.
-func (r *cudaRuntime) evalLayerAttention(s *cudaTokenState, state *cudaSessionLayer, index, position int, projected bool, route indexerRoute) (cudamem.Slice[float32], error) {
+func (r *cudaRuntime) evalLayerAttention(s *cudaTokenState, state *cudaSessionLayer, index, position int, projected bool, route indexerRoute) (cuda.Slice[float32], error) {
 	l := &r.model.layers[index]
-	var heads cudamem.Slice[float32]
+	var heads cuda.Slice[float32]
 	if index < 2 {
 		if err := r.markCUDAPhase("compression-raw", position, index); err != nil {
 			return heads, err
@@ -2756,7 +2756,7 @@ func (r *cudaRuntime) evalLayerProjected(hc *cudaHC, s *cudaTokenState, state *c
 			}
 			return fmt.Errorf("cuda graph: capture ffn layer %d: %w", index, err)
 		}
-		defer g.Destroy()
+		defer g.Close()
 		if bodyErr != nil {
 			return bodyErr
 		}
@@ -2875,7 +2875,7 @@ func (r *cudaRuntime) compress(l *cudaLayer, state *cudaSessionLayer, s *cudaTok
 			case 1:
 				err = r.encodeF16MatvecDefault(l.indexerQB, s.qLora, s.indexerQ)
 			case 8:
-				err = r.encodeQ80Matvec(l.indexerQB, cudamem.Slice[byte]{}, s.qLora, s.indexerQ)
+				err = r.encodeQ80Matvec(l.indexerQB, cuda.Slice[byte]{}, s.qLora, s.indexerQ)
 			default:
 				err = fmt.Errorf("cuda: indexer query: unsupported weight type %d", l.indexerQB.typeID)
 			}
@@ -2930,7 +2930,7 @@ func cudaTensorRows(t cudaModelTensor, start, count int) (cudaModelTensor, error
 // kernel when the artifact plane is there. The shared-down projection is the
 // one caller that quantizes its own input, fused into the SwiGLU, so it cannot
 // go through encodeQ80Native.
-func (r *cudaRuntime) decodeQ80Quantized(t cudaModelTensor, aligned cudamem.Slice[byte], q cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+func (r *cudaRuntime) decodeQ80Quantized(t cudaModelTensor, aligned cuda.Slice[byte], q cuda.Slice[byte], out cuda.Slice[float32]) error {
 	if aligned.Len() > 0 && r.denseArtifactMatvecEnabled() && len(t.dimensions) == 2 {
 		return r.encodeQ80MatvecQuantizedAligned(aligned, t.dimensions[0], t.dimensions[1], q, out)
 	}
@@ -2940,7 +2940,7 @@ func (r *cudaRuntime) decodeQ80Quantized(t cudaModelTensor, aligned cudamem.Slic
 // encodeQ80Native uses the pinned CUDA single-token fallback quantization.
 // aligned is the dense artifact plane for t, or a zero-length slice; it changes
 // only where the weights are read from. See decodeQ81.
-func (r *cudaRuntime) encodeQ80Native(t cudaModelTensor, aligned cudamem.Slice[byte], in, out cudamem.Slice[float32]) error {
+func (r *cudaRuntime) encodeQ80Native(t cudaModelTensor, aligned cuda.Slice[byte], in, out cuda.Slice[float32]) error {
 	if in.Len() == 0 || in.Len()%32 != 0 || in.Len()/32*36 > r.state.q80Input.Len() {
 		return errors.New("cuda runtime: invalid q8_0 input length")
 	}
@@ -2955,7 +2955,7 @@ func (r *cudaRuntime) encodeQ80Native(t cudaModelTensor, aligned cudamem.Slice[b
 }
 
 // encodeQ80NativeBlockDiag uses the pinned CUDA block-diagonal fallback quantization.
-func (r *cudaRuntime) encodeQ80NativeBlockDiag(t cudaModelTensor, aligned cudamem.Slice[byte], in, out cudamem.Slice[float32], diag int) error {
+func (r *cudaRuntime) encodeQ80NativeBlockDiag(t cudaModelTensor, aligned cuda.Slice[byte], in, out cuda.Slice[float32], diag int) error {
 	if in.Len() == 0 || in.Len()%32 != 0 || in.Len()/32*36 > r.state.q80Input.Len() {
 		return errors.New("cuda runtime: invalid q8_0 input length")
 	}
@@ -2978,7 +2978,7 @@ func (r *cudaRuntime) encodeQ80NativeBlockDiag(t cudaModelTensor, aligned cudame
 // -- see decodeQ81 -- so it is offered after the eligibility test rather than
 // before it: a tensor the aligned kernel cannot serve is one the raw-block
 // kernel cannot serve either, and both fall back to the same place.
-func (r *cudaRuntime) encodeQ80Matvec(t cudaModelTensor, aligned cudamem.Slice[byte], in, out cudamem.Slice[float32]) error {
+func (r *cudaRuntime) encodeQ80Matvec(t cudaModelTensor, aligned cuda.Slice[byte], in, out cuda.Slice[float32]) error {
 	if len(t.dimensions) != 2 || t.dimensions[0]%1024 != 0 || t.dimensions[1]%128 != 0 || t.bytes < 2<<20 {
 		return r.encodeQ80Native(t, aligned, in, out)
 	}
@@ -3264,7 +3264,7 @@ func (r *cudaRuntime) allocBallast() error {
 	}
 	for i := range chunks {
 		lo, hi := i*n/chunks, (i+1)*n/chunks
-		b, err := cudamem.Alloc[byte](r.device, hi-lo)
+		b, err := cuda.Alloc[byte](r.device, hi-lo)
 		if err != nil {
 			return fmt.Errorf("cuda runtime: ballast %.2fGiB chunk %d of %d: %w", gib, i, chunks, err)
 		}

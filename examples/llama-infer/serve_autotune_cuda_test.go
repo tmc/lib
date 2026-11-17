@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestServeAttentionSplitsOverride checks that an override replaces the
@@ -153,7 +153,7 @@ func TestServeContinualAutotuneClosedLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	f.Close()
 	if err != nil {
 		t.Fatal(err)

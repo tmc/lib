@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 func TestAfmoeExtendedConfigAndFootprint(t *testing.T) {

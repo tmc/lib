@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/loadprofile"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 // TestStepLogLoadProfile writes steps through the server's step logger and
@@ -48,7 +48,7 @@ func TestStepLogLoadProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, err := loadprofile.ReadFile(name)
+	p, err := timing.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}

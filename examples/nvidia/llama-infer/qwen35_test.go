@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/modelopt"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	modelopt "github.com/tmc/lib/nvidia/x/nn/ckpt"
 )
 
 // Stage A of the Qwen3.5-122B-A10B-NVFP4 bring-up: config pinning, the

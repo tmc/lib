@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	tensorparallel "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 func testTPMegakernelModelConfig() ModelConfig {

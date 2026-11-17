@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/modelopt"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	modelopt "github.com/tmc/lib/nvidia/x/nn/ckpt"
 )
 
 // qwen35Checkpoint reads tensors from the pinned snapshot by their header

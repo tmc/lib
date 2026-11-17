@@ -9,12 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
-
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
+	"sort"
 )
 
 type cudaCandidatePlatformState struct {
@@ -77,7 +76,7 @@ func platformApplyCandidate(ctx context.Context, ctrl *CandidateController, eng 
 	var cubinBytes []byte
 
 	if kernelSource != "" {
-		compiled, err := nvrtcx.Compile(kernelSource, nvrtcx.WithName("llama_forward_cand.cu"), nvrtcx.WithDeviceArch(eng.dev))
+		compiled, err := nvrtc.Compile(kernelSource, nvrtc.WithName("llama_forward_cand.cu"), nvrtc.WithDeviceArch(eng.dev))
 		if err != nil {
 			return fmt.Errorf("compile candidate kernel source: %w", err)
 		}
@@ -162,19 +161,19 @@ func platformRecaptureGraphs(ctx context.Context, _ *CandidateController, eng *M
 			graph, capErr := cudagraph.CaptureWithMode(eng.stream, driver.StreamCaptureModeRelaxed, func() {})
 			if capErr != nil {
 				if graph != nil {
-					_ = graph.Destroy()
+					_ = graph.Close()
 				}
 				return fmt.Errorf("recapture bucket %d: %w", b, capErr)
 			}
 			exec, instErr := graph.Instantiate()
-			destroyErr := graph.Destroy()
+			destroyErr := graph.Close()
 			if instErr != nil {
 				return errors.Join(fmt.Errorf("instantiate bucket %d: %w", b, instErr), destroyErr)
 			}
 			if err := exec.Launch(eng.stream); err != nil {
-				return errors.Join(fmt.Errorf("launch recaptured bucket %d: %w", b, err), exec.Destroy(), destroyErr)
+				return errors.Join(fmt.Errorf("launch recaptured bucket %d: %w", b, err), exec.Close(), destroyErr)
 			}
-			if err := errors.Join(exec.Destroy(), destroyErr); err != nil {
+			if err := errors.Join(exec.Close(), destroyErr); err != nil {
 				return err
 			}
 		}

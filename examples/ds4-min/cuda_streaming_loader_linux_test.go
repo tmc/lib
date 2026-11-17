@@ -11,7 +11,6 @@ import (
 
 	"github.com/tmc/lib/gguf"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 type cudaResidentTestAllocation struct {
@@ -19,8 +18,8 @@ type cudaResidentTestAllocation struct {
 	free  func() error
 }
 
-func (a *cudaResidentTestAllocation) Len() int    { return a.bytes }
-func (a *cudaResidentTestAllocation) Free() error { return a.free() }
+func (a *cudaResidentTestAllocation) Len() int     { return a.bytes }
+func (a *cudaResidentTestAllocation) Close() error { return a.free() }
 
 func TestCUDAStreamingResidentOwnerFailures(t *testing.T) {
 	for _, fault := range []string{"allocate", "stage", "copy", "drain", "free"} {
@@ -196,7 +195,7 @@ func TestCUDAStreamingResidentCopyAdmission(t *testing.T) {
 		t.Fatal("invalid resident allocation owner admitted")
 	}
 	for _, offset := range []int{-1, 0, 1, int(^uint(0) >> 1)} {
-		if err := ops.copy(cudamem.Slice[byte]{}, offset, []byte{1}); err == nil {
+		if err := ops.copy(cuda.Slice[byte]{}, offset, []byte{1}); err == nil {
 			t.Fatal("invalid resident copy bounds admitted", offset)
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // servePDLKernels lists the serve.cu entry points written for programmatic
@@ -38,8 +38,8 @@ const servePDLDefine = "SERVE_ENABLE_PDL=1"
 
 // servePDLKernelOptions returns the NVRTC options for serve.cu with
 // programmatic dependent launch compiled in and IKET compiled out.
-func servePDLKernelOptions(arch nvrtcx.Option) []nvrtcx.Option {
-	return append(serveKernelOptions(arch, true), nvrtcx.WithDefines(servePDLDefine))
+func servePDLKernelOptions(arch nvrtc.Option) []nvrtc.Option {
+	return append(serveKernelOptions(arch, true), nvrtc.WithDefines(servePDLDefine))
 }
 
 // checkServePDL reports why a step on a device of compute capability

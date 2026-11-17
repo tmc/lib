@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Two complete 43-layer evaluations of token0 at position0, separated by Reset.
@@ -177,7 +177,7 @@ func cudaRepeatObservedEval(r *cudaRuntime, t *testing.T, dir string, iteration 
 		}
 	}
 	if logits {
-		if err := r.encodeQ80Matvec(r.model.output.weight, cudamem.Slice[byte]{}, r.state.outputMixed.Slice(4096, 8192), r.state.logits); err != nil {
+		if err := r.encodeQ80Matvec(r.model.output.weight, cuda.Slice[byte]{}, r.state.outputMixed.Slice(4096, 8192), r.state.logits); err != nil {
 			return err
 		}
 	}

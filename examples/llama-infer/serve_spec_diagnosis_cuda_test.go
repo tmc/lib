@@ -15,7 +15,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 type specDiagnosticTop struct {
@@ -77,7 +77,7 @@ func specCaptureDiagnostic(b *serveBackend, state *continuousbatch.State, rows [
 			top[1] = item
 		}
 	}
-	rec := specDiagnosticRow{Run: specDiagnosticCapture.run, Prompt: 1, Index: 15, Width: stepdesc.PadRows(len(rows)), Row: row, Verify: verify, Token: target[row], Top: top, Margin: top[0].Logit - top[1].Logit}
+	rec := specDiagnosticRow{Run: specDiagnosticCapture.run, Prompt: 1, Index: 15, Width: mega.PadRows(len(rows)), Row: row, Verify: verify, Token: target[row], Top: top, Margin: top[0].Logit - top[1].Logit}
 	specDiagnosticCapture.rows = append(specDiagnosticCapture.rows, rec)
 	return nil
 }

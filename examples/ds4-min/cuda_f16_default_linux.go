@@ -11,8 +11,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaF16DefaultSource reproduces the binary16 activation boundary in the
@@ -25,7 +24,7 @@ var cudaF16DefaultSource string
 // encodeF16MatvecDefault projects F16 weights after rounding input to F16,
 // matching the default upstream cuBLAS operand types. It does not promise
 // cuBLAS's accumulation order; the original raw-F32-input primitive is separate.
-func (r *cudaFoundation) encodeF16MatvecDefault(t cudaModelTensor, in, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeF16MatvecDefault(t cudaModelTensor, in, out cuda.Slice[float32]) error {
 	if t.typeID != 1 || len(t.dimensions) != 2 || t.device == 0 {
 		return fmt.Errorf("cuda: default F16 matvec %q: invalid tensor", t.name)
 	}
@@ -38,7 +37,7 @@ func (r *cudaFoundation) encodeF16MatvecDefault(t cudaModelTensor, in, out cudam
 			return err
 		}
 		r.countWeightBytes("ds4_f16_matvec_half_input", rows*cols*2)
-		if err := cudalaunch.Kernel(r.f16DefaultFn).Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, in, out, uint32(cols)); err != nil {
+		if err := cuda.RawKernel(r.f16DefaultFn).Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, in, out, uint32(cols)); err != nil {
 			return fmt.Errorf("cuda: launch default F16 matvec %q: %w", t.name, err)
 		}
 		return nil
@@ -47,7 +46,7 @@ func (r *cudaFoundation) encodeF16MatvecDefault(t cudaModelTensor, in, out cudam
 
 // encodeF16MatvecDefaultBatch projects F16 weights against batch input vectors
 // separated by stride elements, matching ds4_f16_matvec_half_input bit-identically.
-func (r *cudaFoundation) encodeF16MatvecDefaultBatch(t cudaModelTensor, in cudamem.Slice[float32], stride int, out cudamem.Slice[float32], batch int) error {
+func (r *cudaFoundation) encodeF16MatvecDefaultBatch(t cudaModelTensor, in cuda.Slice[float32], stride int, out cuda.Slice[float32], batch int) error {
 	if t.typeID != 1 || len(t.dimensions) != 2 || t.device == 0 {
 		return fmt.Errorf("cuda: default F16 matvec batch %q: invalid tensor", t.name)
 	}
@@ -62,7 +61,7 @@ func (r *cudaFoundation) encodeF16MatvecDefaultBatch(t cudaModelTensor, in cudam
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.f16DefaultBatchFn).Grid(uint32(rows), uint32(batch), 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.f16DefaultBatchFn).Grid(uint32(rows), uint32(batch), 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, in, out, uint32(cols), uint32(stride), uint32(rows), uint32(batch)); err != nil {
 			return fmt.Errorf("cuda: launch default F16 matvec batch %q: %w", t.name, err)
 		}
@@ -72,7 +71,7 @@ func (r *cudaFoundation) encodeF16MatvecDefaultBatch(t cudaModelTensor, in cudam
 
 // encodeF16PairOrdered follows the raw-F32-input single-token pair dispatch in
 // pinned ds4_cuda.cu:16194. Thirty-two contiguous partials are summed serially.
-func (r *cudaFoundation) encodeF16PairOrdered(a, b cudaModelTensor, in, outA, outB cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeF16PairOrdered(a, b cudaModelTensor, in, outA, outB cuda.Slice[float32]) error {
 	if a.typeID != 1 || b.typeID != 1 || len(a.dimensions) != 2 || len(b.dimensions) != 2 || a.device == 0 || b.device == 0 {
 		return fmt.Errorf("cuda: ordered F16 pair: invalid tensor")
 	}
@@ -85,7 +84,7 @@ func (r *cudaFoundation) encodeF16PairOrdered(a, b cudaModelTensor, in, outA, ou
 			return err
 		}
 		r.countWeightBytes("ds4_f16_pair_ordered_chunks", 2*rows*cols*2)
-		if err := cudalaunch.Kernel(r.f16PairOrderedFn).Grid(uint32(rows), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(a.device, b.device, in, outA, outB, uint32(cols)); err != nil {
+		if err := cuda.RawKernel(r.f16PairOrderedFn).Grid(uint32(rows), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(a.device, b.device, in, outA, outB, uint32(cols)); err != nil {
 			return fmt.Errorf("cuda: launch ordered F16 pair: %w", err)
 		}
 		return nil
@@ -94,12 +93,12 @@ func (r *cudaFoundation) encodeF16PairOrdered(a, b cudaModelTensor, in, outA, ou
 
 // narrowActivations converts n = batch*cols floats to half, reading rows that
 // are srcStride elements apart and writing them packed.
-func (r *cudaRuntime) narrowActivations(in cudamem.Slice[float32], half cudamem.Slice[uint16], cols, srcStride, batch int) error {
+func (r *cudaRuntime) narrowActivations(in cuda.Slice[float32], half cuda.Slice[uint16], cols, srcStride, batch int) error {
 	if err := r.loadMathKernels(); err != nil {
 		return err
 	}
 	grid := uint32(min((cols+255)/256, 64))
-	if err := cudalaunch.Kernel(r.f32ToF16Fn).Grid(grid, uint32(batch), 1).Block(256, 1, 1).On(r.stream()).Launch(in, half, uint32(cols), uint32(srcStride)); err != nil {
+	if err := cuda.RawKernel(r.f32ToF16Fn).Grid(grid, uint32(batch), 1).Block(256, 1, 1).On(r.stream()).Launch(in, half, uint32(cols), uint32(srcStride)); err != nil {
 		return fmt.Errorf("narrow activations: %w", err)
 	}
 	return nil
@@ -115,7 +114,7 @@ func (r *cudaRuntime) narrowActivations(in cudamem.Slice[float32], half cudamem.
 // one GEMM reads the weights once and reuses them across the batch.
 //
 // half is scratch of at least batch*cols elements; it is overwritten.
-func (r *cudaRuntime) encodeF16MatvecGEMM(blas cublas.Handle, t cudaModelTensor, in cudamem.Slice[float32], stride int, half cudamem.Slice[uint16], out cudamem.Slice[float32], batch int) error {
+func (r *cudaRuntime) encodeF16MatvecGEMM(blas cublas.Handle, t cudaModelTensor, in cuda.Slice[float32], stride int, half cuda.Slice[uint16], out cuda.Slice[float32], batch int) error {
 	if blas == 0 {
 		return errors.New("cuda: matvec GEMM: no cuBLAS handle")
 	}
@@ -161,7 +160,7 @@ func (r *cudaRuntime) encodeF16MatvecGEMM(blas cublas.Handle, t cudaModelTensor,
 // GEMMs on half inputs.
 //
 // half is scratch of at least batch*cols elements; it is overwritten.
-func (r *cudaRuntime) encodeF16PairGEMM(blas cublas.Handle, a, b cudaModelTensor, in cudamem.Slice[float32], half cudamem.Slice[uint16], outA, outB cudamem.Slice[float32], batch int) error {
+func (r *cudaRuntime) encodeF16PairGEMM(blas cublas.Handle, a, b cudaModelTensor, in cuda.Slice[float32], half cuda.Slice[uint16], outA, outB cuda.Slice[float32], batch int) error {
 	if blas == 0 {
 		return errors.New("cuda: pair GEMM: no cuBLAS handle")
 	}
@@ -188,7 +187,7 @@ func (r *cudaRuntime) encodeF16PairGEMM(blas cublas.Handle, a, b cudaModelTensor
 		pin.Pin(&beta)
 		for _, w := range []struct {
 			t   cudaModelTensor
-			out cudamem.Slice[float32]
+			out cuda.Slice[float32]
 		}{{a, outA}, {b, outB}} {
 			if err := blas.GemmEx(cublas.OpT, cublas.OpN, int32(rows), int32(batch), int32(cols), cublas.Float32Scalar(alpha), driver.DevicePtr(w.t.device), cublas.R16F, int32(cols), driver.DevicePtr(half.Ptr()), cublas.R16F, int32(cols), cublas.Float32Scalar(beta), driver.DevicePtr(w.out.Ptr()), cublas.R32F, int32(rows),
 				cublas.Compute32F, cublas.GemmDefault); err != nil {
@@ -209,7 +208,7 @@ const cudaF16PairMaxBatch = 16
 // encodeF16PairOrdered, so the outputs are bit-identical to one launch per
 // token. Input is batch adjacent rows of cols elements; the outputs are batch
 // adjacent rows of rows elements.
-func (r *cudaFoundation) encodeF16PairOrderedBatch(a, b cudaModelTensor, in, outA, outB cudamem.Slice[float32], batch int) error {
+func (r *cudaFoundation) encodeF16PairOrderedBatch(a, b cudaModelTensor, in, outA, outB cuda.Slice[float32], batch int) error {
 	if a.typeID != 1 || b.typeID != 1 || len(a.dimensions) != 2 || len(b.dimensions) != 2 || a.device == 0 || b.device == 0 || batch <= 0 {
 		return fmt.Errorf("cuda: batched ordered F16 pair: invalid tensor or batch %d", batch)
 	}
@@ -225,7 +224,7 @@ func (r *cudaFoundation) encodeF16PairOrderedBatch(a, b cudaModelTensor, in, out
 		}
 		gridRows := uint32(rows)
 		gridBatches := (uint32(batch) + cudaF16PairMaxBatch - 1) / cudaF16PairMaxBatch
-		if err := cudalaunch.Kernel(r.f16PairOrderedBatchFn).Grid(gridRows, gridBatches, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.f16PairOrderedBatchFn).Grid(gridRows, gridBatches, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			a.device, b.device, in, outA, outB, uint32(cols), uint32(batch)); err != nil {
 			return fmt.Errorf("cuda: launch batched ordered F16 pair: %w", err)
 		}

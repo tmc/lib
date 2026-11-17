@@ -6,18 +6,18 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	stepplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // stepPlanDescriptors returns the descriptors stepplan.LowerStep writes for
 // n random steps of decode rows and one prompt chunk, under a mixed and a
 // decode-then-prefill schedule. Every row's slot is below 64 and every
 // token below 1000.
-func stepPlanDescriptors(t *testing.T, n int) []*stepdesc.Descriptor {
+func stepPlanDescriptors(t *testing.T, n int) []*mega.Descriptor {
 	t.Helper()
 	r := rand.New(rand.NewPCG(1, 92))
-	var out []*stepdesc.Descriptor
+	var out []*mega.Descriptor
 	for _, kind := range []stepplan.ScheduleKind{stepplan.ScheduleMixed, stepplan.ScheduleSeqDecodePrefill} {
 		plan, err := stepplan.LowerPlan(stepplan.PlanConfig{
 			Name:      "llama-infer",
@@ -37,11 +37,11 @@ func stepPlanDescriptors(t *testing.T, n int) []*stepdesc.Descriptor {
 			}
 			var rows []stepplan.RowDescriptor
 			for i := range d {
-				rows = append(rows, stepplan.RowDescriptor{Row: stepdesc.Row{Token: 1, Pos: int32(r.IntN(4000)), Slot: int32(i), Seq: uint32(i)}, EmitOutput: true})
+				rows = append(rows, stepplan.RowDescriptor{Row: mega.Row{Token: 1, Pos: int32(r.IntN(4000)), Slot: int32(i), Seq: uint32(i)}, EmitOutput: true})
 			}
 			start := r.IntN(2000)
 			for j := range p {
-				rows = append(rows, stepplan.RowDescriptor{Row: stepdesc.Row{Token: 2, Pos: int32(start + j), Slot: int32(d), Seq: uint32(d)}, IsPrompt: true, EmitOutput: j == p-1 && r.IntN(2) == 0})
+				rows = append(rows, stepplan.RowDescriptor{Row: mega.Row{Token: 2, Pos: int32(start + j), Slot: int32(d), Seq: uint32(d)}, IsPrompt: true, EmitOutput: j == p-1 && r.IntN(2) == 0})
 			}
 			outputs, singles := 0, d
 			for _, row := range rows {
@@ -55,7 +55,7 @@ func stepPlanDescriptors(t *testing.T, n int) []*stepdesc.Descriptor {
 			descs, _, err := stepplan.LowerStep(plan, stepplan.StepInput{
 				DecodeRows: d,
 				PromptRows: p,
-				PaddedRows: stepdesc.PadRows(d + p),
+				PaddedRows: mega.PadRows(d + p),
 				OutputRows: outputs,
 				SingleRows: singles,
 				Tiles:      p > 1,

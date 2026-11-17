@@ -14,17 +14,17 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
-	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/model"
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
-	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
-	"github.com/tmc/lib/nvidia/x/pairedtiming"
-	"github.com/tmc/lib/nvidia/x/ptxasinfo"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	model "github.com/tmc/lib/nvidia/x/ir/plan"
+	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	specdecode "github.com/tmc/lib/nvidia/x/nn/spec"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 var autonomousGlobalKernelRe = regexp.MustCompile(`__global__\s+void\s+(?:__launch_bounds__\([^)]*\)\s+)?([A-Za-z0-9_]+)\s*\(`)
@@ -33,7 +33,7 @@ type autonomousStubPTXASCompiler struct {
 	calls map[string]int
 }
 
-func (c *autonomousStubPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource, arch string) (ptxasinfo.Report, error) {
+func (c *autonomousStubPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource, arch string) (ptx.Report, error) {
 	if c.calls == nil {
 		c.calls = make(map[string]int)
 	}
@@ -48,9 +48,9 @@ func (c *autonomousStubPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource
 	c.calls[key]++
 	callNum := c.calls[key]
 
-	var fns []*ptxasinfo.Function
+	var fns []*ptx.Function
 	for i, m := range matches {
-		fn := &ptxasinfo.Function{
+		fn := &ptx.Function{
 			Name:      m[1],
 			Arch:      arch,
 			Entry:     true,
@@ -64,8 +64,8 @@ func (c *autonomousStubPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource
 		}
 		fns = append(fns, fn)
 	}
-	return ptxasinfo.Report{
-		Targets: []*ptxasinfo.Target{{
+	return ptx.Report{
+		Targets: []*ptx.Target{{
 			Arch:      arch,
 			Functions: fns,
 		}},
@@ -77,13 +77,13 @@ func testAutonomousHoldoutEvidence(id qualify.MeasuredIdentity) qualify.HoldoutC
 	return qualify.HoldoutCandidateEvidence{
 		Screen: qualify.MeasuredPair{
 			Identity: id,
-			Blocks: []pairedtiming.Block{
+			Blocks: []timing.Block{
 				{A1: 100, B1: 87, B2: 87, A2: 100},
 				{A1: 101, B1: 88, B2: 88, A2: 101},
 				{A1: 99, B1: 86, B2: 86, A2: 99},
 			},
 		},
-		HoldoutBlocks: []pairedtiming.Block{
+		HoldoutBlocks: []timing.Block{
 			{A1: 100, B1: 87, B2: 87, A2: 100},
 			{A1: 101, B1: 88, B2: 88, A2: 101},
 			{A1: 99, B1: 86, B2: 86, A2: 99},
@@ -91,7 +91,7 @@ func testAutonomousHoldoutEvidence(id qualify.MeasuredIdentity) qualify.HoldoutC
 			{A1: 102, B1: 89, B2: 89, A2: 102},
 			{A1: 98, B1: 85, B2: 85, A2: 98},
 		},
-		AANullBlocks: []pairedtiming.Block{
+		AANullBlocks: []timing.Block{
 			{A1: 100, B1: 100.1, B2: 100.0, A2: 100},
 			{A1: 99.9, B1: 100.0, B2: 99.9, A2: 99.9},
 			{A1: 100.0, B1: 100.0, B2: 100.1, A2: 100.0},
@@ -120,7 +120,7 @@ func TestEGraphAutonomousColdAndWarmStart(t *testing.T) {
 	}
 
 	loader := &flightTestLoader{}
-	svc, err := cudahotswap.NewService(loader)
+	svc, err := hotswap.NewService(loader)
 	if err != nil {
 		t.Fatalf("cudahotswap.NewService: %v", err)
 	}
@@ -173,12 +173,12 @@ func TestEGraphAutonomousColdAndWarmStart(t *testing.T) {
 		base := uint64(i+1) * 0x1000
 		lineToPC[sp.StartLine] = [2]uint64{base, base + 0x200}
 	}
-	pcBatch := cuptipcsampling.Batch{
-		PCs: []cuptipcsampling.PC{
+	pcBatch := cuptix.Batch{
+		PCs: []cuptix.PC{
 			{
 				Name:   eng.CrossLayerMegakernel.Name,
 				Offset: 0x1040,
-				Reasons: []cuptipcsampling.StallSamples{
+				Reasons: []cuptix.StallSamples{
 					{Index: 5, Samples: 150},
 				},
 			},
@@ -237,7 +237,7 @@ func TestEGraphAutonomousColdAndWarmStart(t *testing.T) {
 	// 2. Warm start on the same cache key (BucketM=1): reset bucket controller to M=1
 	// or create a fresh engine at BatchM=1 pointing to the same VerifiedPGOCache.
 	warmLoader := &flightTestLoader{}
-	warmSvc, err := cudahotswap.NewService(warmLoader)
+	warmSvc, err := hotswap.NewService(warmLoader)
 	if err != nil {
 		t.Fatalf("cudahotswap.NewService (warm): %v", err)
 	}
@@ -303,7 +303,7 @@ func TestEGraphAutonomousRollbackAndBucketAdaptation(t *testing.T) {
 	}
 
 	loader := &flightTestLoader{}
-	svc, err := cudahotswap.NewService(loader)
+	svc, err := hotswap.NewService(loader)
 	if err != nil {
 		t.Fatalf("cudahotswap.NewService: %v", err)
 	}
@@ -359,7 +359,7 @@ func TestEGraphAutonomousRollbackAndBucketAdaptation(t *testing.T) {
 	_, err = eng.Run(ctx, model.AutonomousEvalRequest{
 		Identity:        id,
 		DefaultEvidence: &ev,
-		PostSwapCheck: func(context.Context, cudahotswap.State) error {
+		PostSwapCheck: func(context.Context, hotswap.State) error {
 			return checkErr
 		},
 	})
@@ -588,7 +588,7 @@ func TestDecodeGraphWithEGraphMegaAndCrossLayer(t *testing.T) {
 		megas:       make(map[*cudalower.Plan]cudalower.Megakernel),
 		fns:         make(map[string]driver.Function),
 		pdl:         make(map[driver.Function]bool),
-		ready:       make(map[*cudalower.Plan]cudamem.Slice[uint64]),
+		ready:       make(map[*cudalower.Plan]cuda.Slice[uint64]),
 		deviceEpoch: true,
 		tempPtr:     make(map[string]driver.DevicePtr),
 		posKind:     make(map[driver.Function]string),

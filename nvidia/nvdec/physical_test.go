@@ -58,23 +58,17 @@ func testPhysicalDecode(t *testing.T, name string, codec nvdec.Codec) {
 		t.Fatal("invalid fixture or reference size")
 	}
 	caps := nvdec.DecodeCaps{ECodecType: codec, EChromaFormat: nvdec.ChromaFormat420}
-	cr, ce := nvdec.GetDecoderCaps(&caps)
-	t.Logf("caps result=%v error=%v min=%dx%d max=%dx%d", cr, ce, caps.NMinWidth, caps.NMinHeight, caps.NMaxWidth, caps.NMaxHeight)
+	ce := nvdec.GetDecoderCaps(&caps)
+	t.Logf("caps error=%v min=%dx%d max=%dx%d", ce, caps.NMinWidth, caps.NMinHeight, caps.NMaxWidth, caps.NMaxHeight)
 	var decoder nvdec.Decoder
 	var failure error
 	var got []byte
 	frames := 0
 	operation := ""
-	result := func(r nvdec.Result, e error) bool {
+	result := func(e error) bool {
 		if e != nil {
 			if failure == nil {
 				failure = fmt.Errorf("%s: %w", operation, e)
-			}
-			return false
-		}
-		if r != 0 {
-			if failure == nil {
-				failure = fmt.Errorf("%s: NVDEC result %v", operation, r)
 			}
 			return false
 		}

@@ -178,7 +178,7 @@ func censusFiles(t *testing.T) map[string][]byte {
 // TestCensusGolden checks that testdata/census holds exactly what the
 // candidate generators produce. Run go test -run TestCensusGolden -update
 // to rewrite it, then rerecord the kernel census from nvidia/:
-// JOBS=2 sh x/kernelbudget/testdata/census_gen.sh '^mk/gen/'.
+// JOBS=2 sh x/compile/budget/testdata/census_gen.sh '^mk/gen/'.
 func TestCensusGolden(t *testing.T) {
 	want := censusFiles(t)
 	if *updateCensus {

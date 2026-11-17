@@ -7,8 +7,7 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed afmoe_verify.cu
@@ -218,9 +217,9 @@ type AfmoeKVVerifyBuffer struct {
 	StagedDraftCount int
 	Keys             [][]float32
 	Values           [][]float32
-	DeviceKeys       []cudamem.Slice[float32]
-	DeviceValues     []cudamem.Slice[float32]
-	DevicePos        cudamem.Slice[int32]
+	DeviceKeys       []cuda.Slice[float32]
+	DeviceValues     []cuda.Slice[float32]
+	DevicePos        cuda.Slice[int32]
 }
 
 // NewAfmoeKVVerifyBuffer allocates a multi-layer KV verify buffer with host
@@ -535,7 +534,7 @@ func (m *afmoeVerifyModule) close(unload func(*driver.Module) error) error {
 
 // emitVerifyMQA launches afmoe_attention_verify_mqa over (s.Heads, tokens, 1)
 // with one 32-thread warp per (tok_idx, q_head).
-func (m *afmoeVerifyModule) emitVerifyMQA(q, keys, values, gate, out cudamem.Slice[float32], s afmoeAttentionShape, tokens, startPos, maxPos, window int, scale float32, emit afmoeKernelEmitter) error {
+func (m *afmoeVerifyModule) emitVerifyMQA(q, keys, values, gate, out cuda.Slice[float32], s afmoeAttentionShape, tokens, startPos, maxPos, window int, scale float32, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.verifyMQA == 0 || emit == nil {
 		return fmt.Errorf("afmoe verify mqa: module or emitter unavailable")
 	}
@@ -564,7 +563,7 @@ func (m *afmoeVerifyModule) emitVerifyMQA(q, keys, values, gate, out cudamem.Sli
 	if scale == 0 {
 		scale = float32(1 / math.Sqrt(float64(s.HeadDim)))
 	}
-	return emit(cudalaunch.Kernel(m.verifyMQA).Grid(uint32(s.Heads), uint32(tokens), 1).Block(32, 1, 1),
+	return emit(cuda.RawKernel(m.verifyMQA).Grid(uint32(s.Heads), uint32(tokens), 1).Block(32, 1, 1),
 		q, keys, values, gate, out,
 		int32(tokens), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim),
 		int32(startPos), int32(maxPos), int32(window), scale)
@@ -572,7 +571,7 @@ func (m *afmoeVerifyModule) emitVerifyMQA(q, keys, values, gate, out cudamem.Sli
 
 // emitKVRollbackClear launches afmoe_kv_rollback_clear to zero rejected KV rows
 // [commitPos, draftEndPos) on device and update dPos[0] = commitPos.
-func (m *afmoeVerifyModule) emitKVRollbackClear(keys, values cudamem.Slice[float32], dPos cudamem.Slice[int32], commitPos, draftEndPos, maxPos, kvStride int, emit afmoeKernelEmitter) error {
+func (m *afmoeVerifyModule) emitKVRollbackClear(keys, values cuda.Slice[float32], dPos cuda.Slice[int32], commitPos, draftEndPos, maxPos, kvStride int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.kvRollbackClear == 0 || emit == nil {
 		return fmt.Errorf("afmoe kv rollback: module or emitter unavailable")
 	}
@@ -594,13 +593,13 @@ func (m *afmoeVerifyModule) emitKVRollbackClear(keys, values cudamem.Slice[float
 	if total > 0 {
 		blocks = uint32(min((total+255)/256, 1024))
 	}
-	return emit(cudalaunch.Kernel(m.kvRollbackClear).Grid(blocks, 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.kvRollbackClear).Grid(blocks, 1, 1).Block(256, 1, 1),
 		keys, values, dPos, int32(commitPos), int32(draftEndPos), int32(maxPos), int32(kvStride))
 }
 
 // emitTapHiddenConcat launches afmoe_tap_hidden_concat to copy x[tokens, hiddenSize]
 // into tapOut[tokens, numTaps*hiddenSize] at column offset tapSlot*hiddenSize.
-func (m *afmoeVerifyModule) emitTapHiddenConcat(x, tapOut cudamem.Slice[float32], tokens, hiddenSize, tapSlot, numTaps int, emit afmoeKernelEmitter) error {
+func (m *afmoeVerifyModule) emitTapHiddenConcat(x, tapOut cuda.Slice[float32], tokens, hiddenSize, tapSlot, numTaps int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.tapHiddenConcat == 0 || emit == nil {
 		return fmt.Errorf("afmoe tap hidden concat: module or emitter unavailable")
 	}
@@ -616,7 +615,7 @@ func (m *afmoeVerifyModule) emitTapHiddenConcat(x, tapOut cudamem.Slice[float32]
 		return fmt.Errorf("afmoe tap hidden concat: invalid or overlapping buffers")
 	}
 	blocks := uint32(min((inLen+255)/256, 1024))
-	return emit(cudalaunch.Kernel(m.tapHiddenConcat).Grid(blocks, 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.tapHiddenConcat).Grid(blocks, 1, 1).Block(256, 1, 1),
 		x, tapOut, int32(tokens), int32(hiddenSize), int32(tapSlot), int32(numTaps))
 }
 
@@ -739,7 +738,7 @@ func (s *AfmoeVerifySession) VerifyStepCPU(tokens int, layers []AfmoeVerifyLayer
 // VerifyStepGPU emits the single-launch multi-token GQA kernel for layer over
 // tokens starting at CommittedPos and, if layer is one of the 3 tap layers,
 // emits afmoe_tap_hidden_concat into tapOut before model.norm.
-func (s *AfmoeVerifySession) VerifyStepGPU(tokens, layer int, q, keys, values, gate, out, layerHidden, tapOut cudamem.Slice[float32], finalNormApplied bool, emit afmoeKernelEmitter) error {
+func (s *AfmoeVerifySession) VerifyStepGPU(tokens, layer int, q, keys, values, gate, out, layerHidden, tapOut cuda.Slice[float32], finalNormApplied bool, emit afmoeKernelEmitter) error {
 	if s == nil || s.Mod == nil || s.KV == nil || s.Taps == nil {
 		return fmt.Errorf("afmoe verify session gpu: session or module unavailable")
 	}
@@ -832,7 +831,7 @@ func (s *AfmoeVerifySession) EmitRollbackRejectedKVGPU(basePos, accepted, draftC
 	draftEndPos := basePos + draftCount
 	kvStride := s.KV.KVStride()
 	for l := 0; l < s.NumHiddenLayers; l++ {
-		var dPos cudamem.Slice[int32]
+		var dPos cuda.Slice[int32]
 		if l == s.NumHiddenLayers-1 {
 			dPos = s.KV.DevicePos
 		}

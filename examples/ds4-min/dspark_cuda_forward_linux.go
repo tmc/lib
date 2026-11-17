@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaDSparkForward is actual request-private native support scratch. It is
@@ -15,12 +15,12 @@ import (
 type cudaDSparkForward struct {
 	weights                               *cudaDSparkWeights
 	target                                *cudaRequestState
-	arena                                 *cudamem.Arena
+	arena                                 *cuda.Arena
 	ffn                                   *cudaDSparkFFN
-	input, hcWork, qLow, query, kv, heads cudamem.Slice[float32]
-	outLow, projection, afterAttn, output cudamem.Slice[float32]
-	main, trustedKV                       cudamem.Slice[float32]
-	cache                                 []cudamem.Slice[float32]
+	input, hcWork, qLow, query, kv, heads cuda.Slice[float32]
+	outLow, projection, afterAttn, output cuda.Slice[float32]
+	main, trustedKV                       cuda.Slice[float32]
+	cache                                 []cuda.Slice[float32]
 	head                                  cudaDSparkHeadWork
 	capacity                              int
 	closed, failed                        bool
@@ -39,9 +39,9 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 			err = finishBackendCleanup(err, s)
 		}
 	}()
-	s.arena = cudamem.NewArena(weights.device)
-	take := func(name string, n int) cudamem.Slice[float32] {
-		return cudamem.AllocIn[float32](s.arena, "dspark-"+name, n)
+	s.arena = cuda.NewArena(weights.device)
+	take := func(name string, n int) cuda.Slice[float32] {
+		return cuda.AllocIn[float32](s.arena, "dspark-"+name, n)
 	}
 	block := weights.model.block
 	hcWidth := Flash.HC * Flash.Embed
@@ -66,9 +66,9 @@ func newCUDADSparkForward(target *cudaRequestState, weights *cudaDSparkWeights) 
 	s.head.bias = take("markov-bias", Flash.Vocab)
 	s.head.features = take("confidence-input", Flash.Embed+weights.model.rank)
 	s.head.confidence = take("confidence", block)
-	s.head.proposal = cudamem.AllocIn[int32](s.arena, "dspark-proposal", block)
-	s.head.length = cudamem.AllocIn[uint32](s.arena, "dspark-proposal-length", 1)
-	s.head.status = cudamem.AllocIn[uint32](s.arena, "dspark-proposal-status", 1)
+	s.head.proposal = cuda.AllocIn[int32](s.arena, "dspark-proposal", block)
+	s.head.length = cuda.AllocIn[uint32](s.arena, "dspark-proposal-length", 1)
+	s.head.status = cuda.AllocIn[uint32](s.arena, "dspark-proposal-status", 1)
 	if err := s.arena.Err(); err != nil {
 		return nil, err
 	}
@@ -230,7 +230,7 @@ func (s *cudaDSparkForward) close() error {
 		s.ffn = nil
 	}
 	if s.arena != nil {
-		if err := s.arena.Free(); err != nil {
+		if err := s.arena.Close(); err != nil {
 			return err
 		}
 		s.arena = nil

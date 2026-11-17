@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 var fuseGenHarnessOut = flag.String("fusegen.harness", "", "write the native FP8 epilogue harness (CUDA C++ for nvcc) to this file")
@@ -243,16 +243,16 @@ func TestFuseGenNativeHarness(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cxx, err := cudahostemu.Compiler()
+	cxx, err := hostemu.Compiler()
 	if err != nil {
 		t.Skipf("cudahostemu: %v", err)
 	}
 	dir := t.TempDir()
-	if err := cudahostemu.WriteHeaders(dir); err != nil {
+	if err := hostemu.WriteHeaders(dir); err != nil {
 		t.Fatal(err)
 	}
 	cc, bin := filepath.Join(dir, "harness.cc"), filepath.Join(dir, "harness")
-	if err := os.WriteFile(cc, []byte("#include \""+cudahostemu.Header+"\"\n"+src), 0o644); err != nil {
+	if err := os.WriteFile(cc, []byte("#include \""+hostemu.Header+"\"\n"+src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(cxx, "-std=c++20", "-O1", "-w", "-pthread", "-I", dir, "-o", bin, cc).CombinedOutput(); err != nil {

@@ -6,8 +6,8 @@ import (
 	"log"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudair"
-	"github.com/tmc/lib/nvidia/x/cudatensor"
+	"github.com/tmc/lib/nvidia/x/ir/graph"
+	"github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 func main() {
@@ -17,13 +17,13 @@ func main() {
 }
 
 func run() error {
-	g := cudair.NewGraph()
-	a := cudatensor.NewInput(g, "a", []int{1024}, cudair.Float32)
-	b := cudatensor.NewInput(g, "b", []int{1024}, cudair.Float32)
-	scale := cudatensor.NewInput(g, "scale", []int{1024}, cudair.Float32)
+	g := graph.NewGraph()
+	a := graph.NewInput(g, "a", []int{1024}, graph.Float32)
+	b := graph.NewInput(g, "b", []int{1024}, graph.Float32)
+	scale := graph.NewInput(g, "scale", []int{1024}, graph.Float32)
 	out := a.Add(b).Mul(scale).Relu().Exp()
 
-	source, err := out.Compile("fusedActivation")
+	source, err := lower.FuseTensor(out, "fusedActivation")
 	if err != nil {
 		return err
 	}

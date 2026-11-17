@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/pdsim"
-	"github.com/tmc/lib/nvidia/x/goodput"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 // TestPoissonGoodputAgainstPDSim checks the ladder's answer against pdsim
@@ -13,13 +13,13 @@ import (
 // lowest failing rate on the ladder, within the tolerance above, misses.
 func TestPoissonGoodputAgainstPDSim(t *testing.T) {
 	m := pdsim.DefaultL4Llama1BCostModel()
-	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
+	slo := timing.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
 	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo}
 	c, err := GPUTheta{Chunk: 64}.Candidate(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := goodput.Ladder{Lo: 0.5, Hi: 64, Tol: 0.05, Runs: 2, Requests: 128, SLO: slo}
+	l := timing.Ladder{Lo: 0.5, Hi: 64, Tol: 0.05, Runs: 2, Requests: 128, SLO: slo}
 	prompt, output := pdsim.UniformDist(200, 400), pdsim.FixedDist(128)
 	res, err := sim.PoissonGoodput(c, l, 0, prompt, output)
 	if err != nil {
@@ -76,12 +76,12 @@ func TestPoissonRunsDrawNewArrivals(t *testing.T) {
 // simulator: under a cap of 1 the same arrivals must lose goodput.
 func TestPoissonCapAddsAdmissionWait(t *testing.T) {
 	m := pdsim.DefaultL4Llama1BCostModel()
-	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: goodput.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}}
+	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: timing.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}}
 	c, err := GPUTheta{Chunk: 64}.Candidate(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := goodput.Ladder{Lo: 0.25, Hi: 64, Tol: 0.05, Runs: 2, Requests: 128, SLO: sim.SLO}
+	l := timing.Ladder{Lo: 0.25, Hi: 64, Tol: 0.05, Runs: 2, Requests: 128, SLO: sim.SLO}
 	prompt, output := pdsim.UniformDist(200, 400), pdsim.FixedDist(128)
 	open, err := sim.PoissonGoodput(c, l, 0, prompt, output)
 	if err != nil {
@@ -100,12 +100,12 @@ func TestPoissonCapAddsAdmissionWait(t *testing.T) {
 // simulator's: the search must refuse it rather than score against either.
 func TestPoissonGoodputRefusesOtherSLO(t *testing.T) {
 	m := pdsim.DefaultL4Llama1BCostModel()
-	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: goodput.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}}
+	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: timing.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}}
 	c, err := GPUTheta{Chunk: 64}.Candidate(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := goodput.Ladder{Lo: 0.25, Hi: 64, Tol: 0.05, Runs: 2, Requests: 128, SLO: goodput.SLO{TTFTP99: time.Second, ITLP99: time.Second}}
+	l := timing.Ladder{Lo: 0.25, Hi: 64, Tol: 0.05, Runs: 2, Requests: 128, SLO: timing.SLO{TTFTP99: time.Second, ITLP99: time.Second}}
 	if _, err := sim.PoissonGoodput(c, l, 0, pdsim.UniformDist(200, 400), pdsim.FixedDist(128)); err == nil {
 		t.Fatal("PoissonGoodput accepted a ladder SLO that differs from the simulator's")
 	}
@@ -116,10 +116,10 @@ func TestPoissonGoodputRefusesOtherSLO(t *testing.T) {
 // goodput, while the same chunk inside the envelope scores some.
 func TestRateEvaluatorCountsExtrapolationAsMiss(t *testing.T) {
 	m := pdsim.DefaultL4Llama1BCostModel()
-	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 100 * time.Millisecond}
+	slo := timing.SLO{TTFTP99: time.Second, ITLP99: 100 * time.Millisecond}
 	e := &RateEvaluator{
 		Sim:    &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo},
-		Ladder: goodput.Ladder{Lo: 0.5, Hi: 8, Tol: 0.1, Runs: 2, Requests: 40, SLO: slo},
+		Ladder: timing.Ladder{Lo: 0.5, Hi: 8, Tol: 0.1, Runs: 2, Requests: 40, SLO: slo},
 	}
 	cell := Cell{Name: "long", Load: &Load{Prompt: pdsim.UniformDist(1500, 2000), Output: pdsim.FixedDist(16)}, Cap: 16}
 	score := func(chunk int) Score {
@@ -149,9 +149,9 @@ func TestRateEvaluatorCountsExtrapolationAsMiss(t *testing.T) {
 // evaluators with different seeds see different runs.
 func TestRateEvaluatorSeedsDraws(t *testing.T) {
 	m := pdsim.DefaultL4Llama1BCostModel()
-	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
+	slo := timing.SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
 	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo}
-	l := goodput.Ladder{Lo: 1, Hi: 32, Tol: 0.05, Runs: 2, Requests: 60, SLO: slo}
+	l := timing.Ladder{Lo: 1, Hi: 32, Tol: 0.05, Runs: 2, Requests: 60, SLO: slo}
 	c, err := GPUTheta{Chunk: 256}.Candidate(m)
 	if err != nil {
 		t.Fatal(err)

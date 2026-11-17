@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // Frozen memoized kernel from weight-cache-v3, before value parallelization.
@@ -91,7 +91,7 @@ func TestCUDAAttentionValueParallelBits(t *testing.T) {
 	type kernels struct{ prepare, values driver.Function }
 	compile := func(source, name string) kernels {
 		t.Helper()
-		program, err := nvrtcx.Compile(source, nvrtcx.WithName(name+".cu"), nvrtcx.WithArch(r.major, r.minor))
+		program, err := nvrtc.Compile(source, nvrtc.WithName(name+".cu"), nvrtc.WithArch(r.major, r.minor))
 		if err != nil {
 			t.Fatal(err)
 		}

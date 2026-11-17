@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/stepreproducer"
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // Reproducer KV readback and disk bounds. Pages must also fit one
@@ -41,7 +41,7 @@ type serveReproCapture struct {
 	recent      []time.Time
 
 	queue chan serveReproBundle
-	disk  *fr.SnapshotDiskManager
+	disk  *iket.SnapshotDiskManager
 	done  chan struct{}
 
 	mu                           sync.Mutex
@@ -49,7 +49,7 @@ type serveReproCapture struct {
 }
 
 type serveReproBundle struct {
-	r  *fr.Reproducer
+	r  *iket.Reproducer
 	kv []byte
 }
 
@@ -59,7 +59,7 @@ func (s *serveStep) enableReproducers(dir, source, modelHash string, threshold t
 	if s.tp != nil {
 		return errors.New("serve reproducers: tensor-parallel steps are unsupported")
 	}
-	if source != fr.KVPrefill && source != fr.KVPages {
+	if source != iket.KVPrefill && source != iket.KVPages {
 		return fmt.Errorf("serve reproducers: unknown kv source %q", source)
 	}
 	if threshold <= 0 || perMinute <= 0 {
@@ -73,7 +73,7 @@ func (s *serveStep) enableReproducers(dir, source, modelHash string, threshold t
 	if err != nil {
 		return fmt.Errorf("serve reproducers: %w", err)
 	}
-	disk, err := fr.NewSnapshotDiskManager(filepath.Join(dir, "reproducers"), serveReproDiskBytes)
+	disk, err := iket.NewSnapshotDiskManager(filepath.Join(dir, "reproducers"), serveReproDiskBytes)
 	if err != nil {
 		return fmt.Errorf("serve reproducers: %w", err)
 	}
@@ -104,11 +104,11 @@ func (s *serveStep) serveModuleHash() (string, error) {
 }
 
 // serveReproKernels lists the launches of a step of shape sh.
-func (s *serveStep) serveReproKernels(sh serveShape, moduleHash string) []fr.ReproducerKernel {
+func (s *serveStep) serveReproKernels(sh serveShape, moduleHash string) []iket.ReproducerKernel {
 	ops := s.ops(sh)
-	ks := make([]fr.ReproducerKernel, len(ops))
+	ks := make([]iket.ReproducerKernel, len(ops))
 	for i, op := range ops {
-		ks[i] = fr.ReproducerKernel{Name: op.name, ModuleHash: moduleHash}
+		ks[i] = iket.ReproducerKernel{Name: op.name, ModuleHash: moduleHash}
 	}
 	return ks
 }
@@ -183,7 +183,7 @@ func (c *serveReproCapture) capture(s *serveStep, rows []stepreproducer.Row, out
 	m := stepreproducer.Meta{
 		StepID:      stepID,
 		KVSource:    c.source,
-		KVHash:      fr.KVDigest(nil),
+		KVHash:      iket.KVDigest(nil),
 		GraphKey:    serveGraphKey(sh.rows, sh.outputs, sh.singles, sh.tiles),
 		Eager:       s.graphFallback,
 		Kernels:     s.serveReproKernels(sh, c.moduleHash),
@@ -194,7 +194,7 @@ func (c *serveReproCapture) capture(s *serveStep, rows []stepreproducer.Row, out
 		Cause:       "step_latency",
 		Tracing:     s.reqTrace != nil || s.iket != nil,
 	}
-	if c.source == fr.KVPages {
+	if c.source == iket.KVPages {
 		m.KVFile = "reproducer/kv.bin"
 	}
 	r, slots, err := stepreproducer.Build(rows, outputs, c.shadow, m)
@@ -206,7 +206,7 @@ func (c *serveReproCapture) capture(s *serveStep, rows []stepreproducer.Row, out
 		return serveReproBundle{}, err
 	}
 	limit := int64(serveReproPrefillKVBytes)
-	if c.source == fr.KVPages {
+	if c.source == iket.KVPages {
 		limit = serveReproPagesKVBytes
 	}
 	if n := stepreproducer.KVBytes(ranges); n > limit {
@@ -215,7 +215,7 @@ func (c *serveReproCapture) capture(s *serveStep, rows []stepreproducer.Row, out
 	h := sha256.New()
 	var pages bytes.Buffer
 	w := io.Writer(h)
-	if c.source == fr.KVPages {
+	if c.source == iket.KVPages {
 		pages.Grow(int(stepreproducer.KVBytes(ranges)))
 		w = io.MultiWriter(h, &pages)
 	}
@@ -299,12 +299,12 @@ func (s *serveStep) writeKV(ranges []stepreproducer.KVRange, pages []byte) error
 func (c *serveReproCapture) write() {
 	defer close(c.done)
 	for b := range c.queue {
-		bundle := fr.NewBundle(fr.Manifest{Timestamp: time.Now(), Reason: "step_latency", Reproducer: b.r})
+		bundle := iket.NewBundle(iket.Manifest{Timestamp: time.Now(), Reason: "step_latency", Reproducer: b.r})
 		if b.r.KVFile != "" {
 			bundle.Files[b.r.KVFile] = b.kv
 		}
 		var buf bytes.Buffer
-		err := fr.WriteBundle(&buf, bundle)
+		err := iket.WriteBundle(&buf, bundle)
 		if err == nil {
 			_, err = c.disk.SaveSnapshot(fmt.Sprintf("reproducer-step-%020d.tar", b.r.StepID), buf.Bytes())
 		}

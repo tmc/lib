@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // serveLine returns the 1-based line of src holding want, searching from the
@@ -33,7 +33,7 @@ func serveLine(t *testing.T, src, after, want string) int {
 	return 0
 }
 
-func serveStageRange(t *testing.T, m cudaotlp.IKETSourceMap, function, stage string) cudaotlp.StageLineRange {
+func serveStageRange(t *testing.T, m cudaprof.IKETSourceMap, function, stage string) cudaprof.StageLineRange {
 	t.Helper()
 	for _, r := range m.Ranges {
 		if r.Function == function && m.StageNames[r.StageID] == stage {
@@ -41,7 +41,7 @@ func serveStageRange(t *testing.T, m cudaotlp.IKETSourceMap, function, stage str
 		}
 	}
 	t.Fatalf("no range for stage %s in %s", stage, function)
-	return cudaotlp.StageLineRange{}
+	return cudaprof.StageLineRange{}
 }
 
 // serve.cu's #line 19 gives the IKET helpers and the kernels the same line
@@ -150,26 +150,26 @@ func TestAttachServePCSamples(t *testing.T) {
 	call4 := serveLine(t, src, "ServeAttention4(", "serve_attention<4>(")
 	file := "/tmp/nvrtc/" + serveSourceName
 
-	samples := []cudaotlp.PCSampleLine{
+	samples := []cudaprof.PCSampleLine{
 		{Function: "ServeRMSNorm", File: file, Line: load, Samples: 6, Reasons: map[string]uint64{
 			"smsp__pcsamp_warps_issue_stalled_long_scoreboard": 5,
 			"smsp__pcsamp_warps_issue_stalled_selected":        1,
 		}},
-		{Function: "ServeRMSNorm", File: file, Line: blockSum, InlinedAt: []cudaotlp.SourceLine{{File: file, Line: reduce}}, Samples: 4, Reasons: map[string]uint64{
+		{Function: "ServeRMSNorm", File: file, Line: blockSum, InlinedAt: []cudaprof.SourceLine{{File: file, Line: reduce}}, Samples: 4, Reasons: map[string]uint64{
 			"smsp__pcsamp_warps_issue_stalled_barrier": 4,
 		}},
-		{Function: "ServeAttention4", File: file, Line: kvLoop, InlinedAt: []cudaotlp.SourceLine{{File: file, Line: call4}}, Samples: 3, Reasons: map[string]uint64{
+		{Function: "ServeAttention4", File: file, Line: kvLoop, InlinedAt: []cudaprof.SourceLine{{File: file, Line: call4}}, Samples: 3, Reasons: map[string]uint64{
 			"smsp__pcsamp_warps_issue_stalled_short_scoreboard":   2,
 			"smsp__pcsamp_warps_issue_stalled_math_pipe_throttle": 1,
 		}},
 	}
-	stage := func(kernel, name string, depth int) cudaotlp.Span {
-		return cudaotlp.Span{Name: name, Attrs: map[string]any{
-			"span_kind": cudaotlp.SpanKindIKETStage, "kernel_name": kernel, "stage_name": name, "iket_depth": depth,
+	stage := func(kernel, name string, depth int) cudaprof.Span {
+		return cudaprof.Span{Name: name, Attrs: map[string]any{
+			"span_kind": cudaprof.SpanKindIKETStage, "kernel_name": kernel, "stage_name": name, "iket_depth": depth,
 		}}
 	}
-	spans := []cudaotlp.Span{
-		{Name: "cuda.kernel.ServeRMSNorm", Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "ServeRMSNorm"}},
+	spans := []cudaprof.Span{
+		{Name: "cuda.kernel.ServeRMSNorm", Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "kernel.name": "ServeRMSNorm"}},
 		stage("ServeRMSNorm", "rmsnorm", 0),
 		stage("ServeRMSNorm", "rmsnorm.load_sum_sq", 1),
 		stage("ServeRMSNorm", "rmsnorm.block_reduce", 1),

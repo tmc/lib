@@ -11,8 +11,8 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudatrace"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // cudaTracePath names the Perfetto trace written for CUDA execution. Tracing
@@ -38,9 +38,9 @@ var cudaTracePath = flag.String("cuda-trace", "", "write a Perfetto trace of CUD
 // concurrency from the same run with tracing off, and its timings are not
 // interchangeable with an untraced run's.
 type cudaTracer struct {
-	tracer *cudatrace.Tracer
+	tracer *cudaprof.Tracer
 	file   *os.File
-	clock  *cudatrace.Clock
+	clock  *cudaprof.Clock
 	anchor *cuda.Event
 	stream *cuda.Stream
 	track  uint64
@@ -71,7 +71,7 @@ func newCUDATracer(ctx context.Context, path string, s *cuda.Stream) (_ *cudaTra
 	if err != nil {
 		return nil, fmt.Errorf("cuda trace: create %s: %w", path, err)
 	}
-	t := &cudaTracer{file: f, stream: s, tracer: cudatrace.New(f)}
+	t := &cudaTracer{file: f, stream: s, tracer: cudaprof.NewTraceCollector(f)}
 	defer func() {
 		if resultErr != nil {
 			_ = t.close()
@@ -87,7 +87,7 @@ func newCUDATracer(ctx context.Context, path string, s *cuda.Stream) (_ *cudaTra
 	if t.end, err = dev.NewEvent(); err != nil {
 		return nil, fmt.Errorf("cuda trace: end event: %w", err)
 	}
-	if t.clock, err = cudatrace.Calibrate(ctx, s, t.anchor); err != nil {
+	if t.clock, err = cudaprof.Calibrate(ctx, s, t.anchor); err != nil {
 		return nil, fmt.Errorf("cuda trace: calibrate: %w", err)
 	}
 	if _, err := t.tracer.RegisterStream(s, "CUDA submissions"); err != nil {

@@ -9,13 +9,13 @@ package main
 import (
 	"embed"
 
-	"github.com/tmc/lib/nvidia/x/cudaprecompiled"
+	"github.com/tmc/lib/nvidia/x/compile/fatbin"
 )
 
 //go:embed serve.cu
 var serveAOTFiles embed.FS
 
-var serveAOT = &cudaprecompiled.Module{
+var serveAOT = &fatbin.Module{
 	Exact:   true,
 	Files:   serveAOTFiles,
 	Sources: []string{"serve.cu"},

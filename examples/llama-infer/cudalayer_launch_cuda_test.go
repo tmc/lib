@@ -8,8 +8,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudalayer"
+
+	cudalayer "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
 // errLaunchStopped stops a recorded launch before it reaches the driver.
@@ -18,10 +18,10 @@ var errLaunchStopped = errors.New("launch stopped by test")
 // recordLaunches returns a launcher factory for cudalayerRuntime whose
 // launches stop before the driver, and the configuration of each one.
 // It needs no device.
-func recordLaunches(t *testing.T) (func(*cuda.Kernel) *cudalaunch.Launcher, *[]cudalaunch.Description) {
-	var got []cudalaunch.Description
-	return func(*cuda.Kernel) *cudalaunch.Launcher {
-		l := cudalaunch.Kernel(driver.Function(1))
+func recordLaunches(t *testing.T) (func(*cuda.Kernel) *cuda.Launcher, *[]cuda.Description) {
+	var got []cuda.Description
+	return func(*cuda.Kernel) *cuda.Launcher {
+		l := cuda.RawKernel(driver.Function(1))
 		return l.WithCheck(func([]any) error {
 			d, err := l.Describe()
 			if err != nil {
@@ -56,7 +56,7 @@ func TestCudalayerLaunchSharedMemory(t *testing.T) {
 	if want("RMSNormQKV") != 4*cudalayerThreads || want("ProjectionResidualRMSNorm") != 4*cudalayerThreads {
 		t.Fatalf("reducing kernels need %d and %d bytes, want %d", want("RMSNormQKV"), want("ProjectionResidualRMSNorm"), 4*cudalayerThreads)
 	}
-	check := func(what string, got []cudalaunch.Description, entry string) {
+	check := func(what string, got []cuda.Description, entry string) {
 		t.Helper()
 		if len(got) != 1 {
 			t.Fatalf("%s: %d launches recorded, want 1", what, len(got))

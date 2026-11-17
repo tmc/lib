@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
 func (b *serveBackend) setSettings(m *servesettings.Manager) error {
@@ -192,7 +192,7 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	if preserveExisting {
 		oldGraphs = nil
 	} else {
-		s.graphs = make(map[serveCaptureKey]*cudagraph.Exec)
+		s.graphs = make(map[serveCaptureKey]*graph.Exec)
 	}
 	started := time.Now()
 	var before, after uint
@@ -228,7 +228,7 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	if err != nil {
 		if !preserveExisting {
 			for _, g := range s.graphs {
-				_ = g.Destroy()
+				_ = g.Close()
 			}
 			s.graphs = oldGraphs
 		}
@@ -245,7 +245,7 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 		stats.DeviceBytesDelta = &delta
 	}
 	for _, g := range oldGraphs {
-		_ = g.Destroy()
+		_ = g.Close()
 	}
 	b.resetSlotKV()
 	s.warmStats = stats

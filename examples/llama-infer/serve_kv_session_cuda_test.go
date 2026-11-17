@@ -6,7 +6,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // TestServePrefixEvictionSetting checks that LLAMA_INFER_PREFIX_EVICTION

@@ -9,8 +9,8 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // serveProbeOps is the device boundary exercised by the parking controls.
@@ -44,11 +44,11 @@ func serveEarlySampleRate(snapshot *servesettings.Snapshot) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	sample, err := cudaotlp.ParseTraceSample(t.Sample)
+	sample, err := cudaprof.ParseTraceSample(t.Sample)
 	if err != nil {
 		return 0, err
 	}
-	if sample.Kind == cudaotlp.SampleEvery {
+	if sample.Kind == cudaprof.SampleEvery {
 		return sample.N, nil
 	}
 	return 1, nil

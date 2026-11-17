@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaadmit"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
 // Config defines hyperparameters for a LLaMA model.
@@ -437,7 +437,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("llama-infer: %v", err)
 		}
-		if err := cudaadmit.Register(m.Clause()); err != nil {
+		if err := kernel.Register(m.Clause()); err != nil {
 			log.Fatalf("llama-infer: %v", err)
 		}
 	} else if *serveCertID != "" {

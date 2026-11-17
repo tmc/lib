@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // The tests in this file generate the fused FP8 epilogue kernels from
@@ -87,12 +87,12 @@ func serveFP8Source(t *testing.T) string {
 	return b.String()
 }
 
-func emuRun(t *testing.T, p cudahostemu.Program) map[string][]byte {
+func emuRun(t *testing.T, p hostemu.Program) map[string][]byte {
 	t.Helper()
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skipf("cudahostemu: %v", err)
 	}
-	out, err := cudahostemu.Run(context.Background(), t.TempDir(), p)
+	out, err := hostemu.Run(context.Background(), t.TempDir(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func bufF32(b []byte) []float32 {
 func bf16Buf(v []float32) []byte {
 	b := make([]byte, 2*len(v))
 	for i, f := range v {
-		binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(f))
+		binary.LittleEndian.PutUint16(b[2*i:], cuda.BF16bits(f))
 	}
 	return b
 }
@@ -146,11 +146,11 @@ func generateFP8Epilogue(t *testing.T, g *egraph.EGraph, root egraph.Id, leaves 
 	if _, err := egraph.SaturateWithReport(g, egraph.EpilogueFP8Rules(), egraph.SaturationOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	l4, err := cudaroofline.LookupDeviceCeiling("NVIDIA L4", cudaroofline.DeviceResident)
+	l4, err := diag.LookupDeviceCeiling("NVIDIA L4", diag.DeviceResident)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cost, err := egraph.NewEpilogueCost(g, cudaroofline.NewModelWithCeiling(l4), 2000, 2, leaves)
+	cost, err := egraph.NewEpilogueCost(g, diag.NewModelWithCeiling(l4), 2000, 2, leaves)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func fp8Mismatch(d int, gotCodes, wantCodes []byte, gotScale, wantScale []float3
 	for i, w := range wantCodes {
 		g := gotCodes[i]
 		r := i / d
-		deq := math.Abs(float64(cudadtype.E4M3frombits(g))*float64(gotScale[r]) - float64(cudadtype.E4M3frombits(w))*float64(wantScale[r]))
+		deq := math.Abs(float64(cuda.E4M3frombits(g))*float64(gotScale[r]) - float64(cuda.E4M3frombits(w))*float64(wantScale[r]))
 		maxAbs = max(maxAbs, deq)
 		if g == w {
 			continue
@@ -227,18 +227,18 @@ func residualMismatch(got, want []float32) string {
 // slots and no smoothing, and returns the updated x, the codes and scales.
 func runServeRMSNormFP8(t *testing.T, src string, rows, hidden int, eps float32, x, res, rx, rw, w []float32) (xo []float32, codes []byte, scale []float32) {
 	t.Helper()
-	out := emuRun(t, cudahostemu.Program{
+	out := emuRun(t, hostemu.Program{
 		Source: src,
 		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(%d), 0, ServeRMSNormFP8, x, (const int*)nullptr, (const int*)nullptr, res, rx, rw, w, 0.0f, out, scale, %d, %s)",
 			rows, hidden/8, hidden, fmt.Sprintf("%.9gf", eps)),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "x", CType: "float", Data: f32Buf(x)},
 			{Name: "res", CType: "float", Data: f32Buf(res)},
 			{Name: "rx", CType: "float", Data: f32Buf(rx)},
 			{Name: "rw", CType: "float", Data: f32Buf(rw)},
 			{Name: "w", CType: "unsigned short", Data: bf16Buf(w)},
-			{Name: "out", CType: "unsigned char", Data: cudahostemu.Poison(rows * hidden)},
-			{Name: "scale", CType: "float", Data: cudahostemu.Poison(4 * rows)},
+			{Name: "out", CType: "unsigned char", Data: hostemu.Poison(rows * hidden)},
+			{Name: "scale", CType: "float", Data: hostemu.Poison(4 * rows)},
 		},
 	})
 	return bufF32(out["x"]), out["out"], bufF32(out["scale"])
@@ -246,16 +246,16 @@ func runServeRMSNormFP8(t *testing.T, src string, rows, hidden int, eps float32,
 
 func runServeSwiGLUFP8(t *testing.T, src string, rows, inter int, gu, xs, ws []float32) (codes []byte, scale []float32) {
 	t.Helper()
-	out := emuRun(t, cudahostemu.Program{
+	out := emuRun(t, hostemu.Program{
 		Source: src,
 		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(%d), 0, ServeSwiGLUFP8, gu, (const int*)nullptr, xs, ws, out, scale, %d)",
 			rows, serveSwiGLUFP8Threads(inter), inter),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "gu", CType: "float", Data: f32Buf(gu)},
 			{Name: "xs", CType: "float", Data: f32Buf(xs)},
 			{Name: "ws", CType: "float", Data: f32Buf(ws)},
-			{Name: "out", CType: "unsigned char", Data: cudahostemu.Poison(rows * inter)},
-			{Name: "scale", CType: "float", Data: cudahostemu.Poison(4 * rows)},
+			{Name: "out", CType: "unsigned char", Data: hostemu.Poison(rows * inter)},
+			{Name: "scale", CType: "float", Data: hostemu.Poison(4 * rows)},
 		},
 	})
 	return out["out"], bufF32(out["scale"])
@@ -302,21 +302,21 @@ func newRMSNormFP8Inputs(t *testing.T, dequant bool) rmsNormFP8Inputs {
 func (in rmsNormFP8Inputs) runGenerated(t *testing.T) (xo []float32, codes []byte, scale []float32) {
 	t.Helper()
 	args := []string{"x", "res", "w", "x_out", "out", "scale"}
-	bufs := []cudahostemu.Buffer{
+	bufs := []hostemu.Buffer{
 		{Name: "x", CType: "float", Data: f32Buf(in.x)},
 		{Name: "res", CType: "float", Data: f32Buf(in.res)},
 		{Name: "w", CType: "uint16_t", Data: bf16Buf(in.w)},
-		{Name: "x_out", CType: "float", Data: cudahostemu.Poison(4 * in.rows * in.hidden)},
-		{Name: "out", CType: "uint8_t", Data: cudahostemu.Poison(in.rows * in.hidden)},
-		{Name: "scale", CType: "float", Data: cudahostemu.Poison(4 * in.rows)},
+		{Name: "x_out", CType: "float", Data: hostemu.Poison(4 * in.rows * in.hidden)},
+		{Name: "out", CType: "uint8_t", Data: hostemu.Poison(in.rows * in.hidden)},
+		{Name: "scale", CType: "float", Data: hostemu.Poison(4 * in.rows)},
 	}
 	if in.dequant {
 		args = []string{"x", "res", "res_x_scale", "res_w_scale", "w", "x_out", "out", "scale"}
 		bufs = append(bufs,
-			cudahostemu.Buffer{Name: "res_x_scale", CType: "float", Data: f32Buf(in.rx)},
-			cudahostemu.Buffer{Name: "res_w_scale", CType: "float", Data: f32Buf(in.rw)})
+			hostemu.Buffer{Name: "res_x_scale", CType: "float", Data: f32Buf(in.rx)},
+			hostemu.Buffer{Name: "res_w_scale", CType: "float", Data: f32Buf(in.rw)})
 	}
-	out := emuRun(t, cudahostemu.Program{Source: in.generatedSource, Launch: rowLaunch(in.generated, in.rows, args...), Buffers: bufs})
+	out := emuRun(t, hostemu.Program{Source: in.generatedSource, Launch: rowLaunch(in.generated, in.rows, args...), Buffers: bufs})
 	return bufF32(out["x_out"]), out["out"], bufF32(out["scale"])
 }
 
@@ -373,14 +373,14 @@ func TestFuseGenSwiGLUFP8(t *testing.T) {
 					"gu": {Shape: []int{rows, 2 * inter}, ElemBytes: 4},
 				}, "fused_swiglu_fp8", "gen_swiglu_fp8", inter)
 			}
-			bufs := []cudahostemu.Buffer{
+			bufs := []hostemu.Buffer{
 				{Name: "gu", CType: "float", Data: f32Buf(gu)},
 				{Name: "x_scale", CType: "float", Data: f32Buf(xs)},
 				{Name: "w_scale", CType: "float", Data: f32Buf(ws)},
-				{Name: "out", CType: "uint8_t", Data: cudahostemu.Poison(rows * inter)},
-				{Name: "scale", CType: "float", Data: cudahostemu.Poison(4 * rows)},
+				{Name: "out", CType: "uint8_t", Data: hostemu.Poison(rows * inter)},
+				{Name: "scale", CType: "float", Data: hostemu.Poison(4 * rows)},
 			}
-			out := emuRun(t, cudahostemu.Program{Source: rowSource(t, k), Launch: rowLaunch(k, rows, args...), Buffers: bufs})
+			out := emuRun(t, hostemu.Program{Source: rowSource(t, k), Launch: rowLaunch(k, rows, args...), Buffers: bufs})
 			scodes, sscale := runServeSwiGLUFP8(t, src, rows, inter, gu, xs, ws)
 			msg, off, maxAbs := fp8Mismatch(inter, out["out"], scodes, bufF32(out["scale"]), sscale)
 			if msg != "" {

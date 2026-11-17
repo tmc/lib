@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 const cudaMatrixWorkspaceBytes = 32 << 20
@@ -20,7 +19,7 @@ type cudaMatrixProjection struct {
 	handle    cublaslt.Handle
 	plans     []cudaMatrixPlan
 	extra     [][]cudaMatrixPlan
-	workspace cudamem.Slice[byte]
+	workspace cuda.Slice[byte]
 }
 
 type cudaMatrixPlan struct {
@@ -32,13 +31,13 @@ type cudaMatrixPlan struct {
 	workspace uint
 }
 
-func newCUDAMatrixProjection(dev *cuda.Device, arena *cudamem.Arena, input, output, capacity int) (*cudaMatrixProjection, error) {
+func newCUDAMatrixProjection(dev *cuda.Device, arena *cuda.Arena, input, output, capacity int) (*cudaMatrixProjection, error) {
 	if dev == nil || arena == nil || input <= 0 || output <= 0 || capacity <= 0 {
 		return nil, errors.New("cuda matrix projection: invalid configuration")
 	}
 	projection := &cudaMatrixProjection{
 		plans:     make([]cudaMatrixPlan, capacity+1),
-		workspace: cudamem.AllocIn[byte](arena, "batch-matrix-workspace", cudaMatrixWorkspaceBytes),
+		workspace: cuda.AllocIn[byte](arena, "batch-matrix-workspace", cudaMatrixWorkspaceBytes),
 	}
 	if err := arena.Err(); err != nil {
 		return nil, fmt.Errorf("cuda matrix projection: allocate workspace: %w", err)
@@ -139,11 +138,11 @@ func newCUDARowMajorLayout(rows, columns uint64, leadingDimension int64) (cublas
 	return layout, nil
 }
 
-func (p *cudaMatrixProjection) run(stream *cuda.Stream, input cudamem.Slice[float32], weight WeightSlice, output cudamem.Slice[float32], batch int) error {
+func (p *cudaMatrixProjection) run(stream *cuda.Stream, input cuda.Slice[float32], weight WeightSlice, output cuda.Slice[float32], batch int) error {
 	return p.runPlanSet(p.plans, stream, input, weight, output, batch)
 }
 
-func (p *cudaMatrixProjection) runPlanSet(plans []cudaMatrixPlan, stream *cuda.Stream, input cudamem.Slice[float32], weight WeightSlice, output cudamem.Slice[float32], batch int) error {
+func (p *cudaMatrixProjection) runPlanSet(plans []cudaMatrixPlan, stream *cuda.Stream, input cuda.Slice[float32], weight WeightSlice, output cuda.Slice[float32], batch int) error {
 	if p == nil || stream == nil || batch <= 0 || batch >= len(plans) {
 		return errors.New("cuda matrix projection: invalid launch")
 	}

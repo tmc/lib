@@ -7,14 +7,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/loadprofile"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 // ErrOwed reports a regime threshold that no recorded load supplies.
 var ErrOwed = errors.New("regime: threshold owed: no recorded load")
 
 // FeaturesOf returns the classifier features of a load profile window.
-func FeaturesOf(f loadprofile.Features) Features {
+func FeaturesOf(f timing.Features) Features {
 	return Features{ArrivalRate: f.ArrivalRate, PromptTokens: f.PromptTokens, OutputTokens: f.OutputTokens}
 }
 
@@ -28,15 +28,15 @@ type RowCount struct {
 // the load its plan should be tuned on.
 type Calibrated struct {
 	Regime
-	Source loadprofile.Source `json:"source"`
-	Run    loadprofile.Run    `json:"run"`
+	Source timing.Source  `json:"source"`
+	Run    timing.LoadRun `json:"run"`
 	// Windows is the number of full windows of the calibration span
 	// that have arrivals.
 	Windows int `json:"windows"`
 	// DecodeRows counts steps by decode rows, fewest rows first.
 	DecodeRows []RowCount `json:"decode_rows"`
 	// DecodeContexts counts decode rows by context length.
-	DecodeContexts []loadprofile.ContextBucket `json:"decode_contexts"`
+	DecodeContexts []timing.ContextBucket `json:"decode_contexts"`
 }
 
 // FromProfile returns the regime named name that the load recorded in p
@@ -55,7 +55,7 @@ type Calibrated struct {
 // FromProfile returns an error wrapping ErrOwed if p does not record the
 // run's identity, arrivals, or complete output lengths, or if no window
 // of the span has arrivals.
-func FromProfile(name string, p *loadprofile.Profile, span time.Duration) (Calibrated, error) {
+func FromProfile(name string, p *timing.LoadProfile, span time.Duration) (Calibrated, error) {
 	if p == nil || span <= 0 {
 		return Calibrated{}, fmt.Errorf("calibrate %s: no profile or invalid span %v", name, span)
 	}
@@ -110,7 +110,7 @@ func FromProfile(name string, p *loadprofile.Profile, span time.Duration) (Calib
 
 // peakArrivals returns the most arrivals of rs, sorted by arrival, in any
 // interval (t-span, t]. The peak is reached with t at an arrival.
-func peakArrivals(rs []loadprofile.Request, span time.Duration) int {
+func peakArrivals(rs []timing.Request, span time.Duration) int {
 	n, lo := 0, 0
 	for hi, q := range rs {
 		for !rs[lo].Arrival.After(q.Arrival.Add(-span)) {
@@ -125,9 +125,9 @@ func peakArrivals(rs []loadprofile.Request, span time.Duration) int {
 // from a recorded load profile, and the thresholds no recording supplies.
 type Calibration struct {
 	// Span is the window span the arrival rates were read over.
-	Span    Duration           `json:"span"`
-	Regimes []Calibrated       `json:"regimes"`
-	Owed    []loadprofile.Owed `json:"owed"`
+	Span    Duration      `json:"span"`
+	Regimes []Calibrated  `json:"regimes"`
+	Owed    []timing.Owed `json:"owed"`
 }
 
 // Classifier returns a classifier over c's regimes, in order.

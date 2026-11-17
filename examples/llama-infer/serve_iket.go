@@ -25,21 +25,18 @@ import (
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 type serveKernelResource struct {
-	resource   cudaoccupancy.KernelResource
+	resource   sass.KernelResource
 	maxThreads int
 }
 
@@ -73,7 +70,7 @@ func (s *serveStep) inspectKernelResources() error {
 		if err != nil {
 			return fmt.Errorf("serve max threads %s: %w", name, err)
 		}
-		s.kernelResources[name] = serveKernelResource{resource: cudaoccupancy.KernelResource{Name: name, Registers: regs, StaticSharedMem: shared}, maxThreads: threads}
+		s.kernelResources[name] = serveKernelResource{resource: sass.KernelResource{Name: name, Registers: regs, StaticSharedMem: shared}, maxThreads: threads}
 	}
 	return nil
 }
@@ -82,18 +79,18 @@ func (s *serveStep) inspectKernelResources() error {
 // name, of compute capability major.minor: its own entry if cudaroofline
 // has one, and otherwise its architecture's. When cudaroofline has neither
 // it returns nil and why.
-func servingCeiling(name string, major, minor int) (*cudaotlp.RooflineCeiling, string) {
+func servingCeiling(name string, major, minor int) (*obs_cudaprof.RooflineCeiling, string) {
 	arch := fmt.Sprintf("sm_%d%d", major, minor)
-	c, err := cudaroofline.LookupDeviceCeiling(name, cudaroofline.DeviceResident)
-	if err == nil && cudadevicetable.Normalize(c.Architecture) != arch {
+	c, err := diag.LookupDeviceCeiling(name, diag.DeviceResident)
+	if err == nil && devicetable.Normalize(c.Architecture) != arch {
 		return nil, fmt.Sprintf("%s ceiling is %s, but the device reports %s", c.Device, c.Architecture, arch)
 	}
 	if err != nil {
-		if c, err = cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident); err != nil {
+		if c, err = diag.LookupCeiling(arch, diag.DeviceResident); err != nil {
 			return nil, err.Error()
 		}
 	}
-	return &cudaotlp.RooflineCeiling{Architecture: arch, Residency: string(c.Residency), PeakMemoryGBps: c.PeakMemoryGBps, PeakTFLOPS: c.PeakTFLOPS, MemoryProvenance: string(c.MemoryProvenance), ComputeProvenance: string(c.ComputeProvenance)}, ""
+	return &obs_cudaprof.RooflineCeiling{Architecture: arch, Residency: string(c.Residency), PeakMemoryGBps: c.PeakMemoryGBps, PeakTFLOPS: c.PeakTFLOPS, MemoryProvenance: string(c.MemoryProvenance), ComputeProvenance: string(c.ComputeProvenance)}, ""
 }
 
 func (s *serveStep) recordRooflineError(err error) {
@@ -101,27 +98,27 @@ func (s *serveStep) recordRooflineError(err error) {
 	log.Printf("serve roofline enrichment: %v", err)
 }
 
-func (s *serveStep) enrichServingSpansBestEffort(spans []cudaotlp.Span, sh serveShape) {
+func (s *serveStep) enrichServingSpansBestEffort(spans []obs_cudaprof.Span, sh serveShape) {
 	if err := s.enrichServingSpans(spans, sh); err != nil {
 		s.recordRooflineError(err)
 	}
 	count := atomic.LoadUint64(&s.rooflineErrors)
 	if count > 0 {
 		for i := range spans {
-			if spans[i].Attrs["span_kind"] == cudaotlp.SpanKindStep {
+			if spans[i].Attrs["span_kind"] == obs_cudaprof.SpanKindStep {
 				spans[i].Attrs["roofline.enrichment_errors"] = count
 			}
 		}
 	}
 }
 
-func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) error {
+func (s *serveStep) enrichServingSpans(spans []obs_cudaprof.Span, sh serveShape) error {
 	if s.rooflineCeiling == nil {
 		// No ceiling for this device: say so on each kernel span rather
 		// than leaving the absence of roofline attributes unexplained.
 		if s.rooflineUnavailable != "" {
 			for i := range spans {
-				if spans[i].Attrs["span_kind"] == cudaotlp.SpanKindKernel {
+				if spans[i].Attrs["span_kind"] == obs_cudaprof.SpanKindKernel {
 					spans[i].Attrs["roofline.memory_ceiling_provenance"] = "unknown"
 					spans[i].Attrs["roofline.compute_ceiling_provenance"] = "unknown"
 				}
@@ -130,10 +127,10 @@ func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) err
 		return nil
 	}
 	cfg := s.cfg
-	shape := cudaotlp.ServeShape{Rows: uint64(sh.rows), Hidden: uint64(cfg.HiddenSize), QueryDim: uint64(cfg.NumAttentionHeads * cfg.HeadDim()), KVDim: uint64(cfg.NumKeyValueHeads * cfg.HeadDim()), Intermediate: uint64(cfg.IntermediateSize), Vocab: uint64(cfg.VocabSize), Splits: uint64(s.attentionSplits(sh.rows)), SequenceTokens: sh.sequenceTokens}
+	shape := obs_cudaprof.ServeShape{Rows: uint64(sh.rows), Hidden: uint64(cfg.HiddenSize), QueryDim: uint64(cfg.NumAttentionHeads * cfg.HeadDim()), KVDim: uint64(cfg.NumKeyValueHeads * cfg.HeadDim()), Intermediate: uint64(cfg.IntermediateSize), Vocab: uint64(cfg.VocabSize), Splits: uint64(s.attentionSplits(sh.rows)), SequenceTokens: sh.sequenceTokens}
 	for i := range spans {
 		sp := &spans[i]
-		if sp.Attrs["span_kind"] != cudaotlp.SpanKindKernel {
+		if sp.Attrs["span_kind"] != obs_cudaprof.SpanKindKernel {
 			continue
 		}
 		name, _ := sp.Attrs["kernel.name"].(string)
@@ -144,7 +141,7 @@ func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) err
 		if name == "ServeAttention4" || name == "ServeAttention8" || name == "ServeAttentionCombine" {
 			launch.Rows = uint64(sh.singles)
 		}
-		cost, ok := cudaotlp.ServeKernelCost(name, launch)
+		cost, ok := obs_cudaprof.ServeKernelCost(name, launch)
 		if !ok {
 			// cuBLASLt publishes its own analytically derived work. Its internal
 			// compiled resources are not exposed by the custom module.
@@ -153,7 +150,7 @@ func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) err
 			if !fok || !bok || b <= 0 {
 				continue
 			}
-			cost = cudaotlp.KernelCost{Bytes: uint64(b), FLOPs: uint64(f)}
+			cost = obs_cudaprof.KernelCost{Bytes: uint64(b), FLOPs: uint64(f)}
 		}
 		if r, ok := s.kernelResources[name]; ok {
 			x, _ := sp.Attrs["block_dim_x"].(int)
@@ -168,7 +165,7 @@ func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) err
 		if cost.Bytes == 0 || sp.End <= sp.Start {
 			continue
 		}
-		if err := cudaotlp.EnrichKernelSpan(sp, cost, *s.rooflineCeiling); err != nil {
+		if err := obs_cudaprof.EnrichKernelSpan(sp, cost, *s.rooflineCeiling); err != nil {
 			return err
 		}
 		if sp.Attrs["kernel.category"] == "cublaslt_gemm" {
@@ -178,7 +175,7 @@ func (s *serveStep) enrichServingSpans(spans []cudaotlp.Span, sh serveShape) err
 			sp.Attrs["roofline.compute_utilization_available"] = false
 		}
 	}
-	return cudaotlp.RollupKernelBytes(spans, s.rooflineCeiling.PeakMemoryGBps)
+	return obs_cudaprof.RollupKernelBytes(spans, s.rooflineCeiling.PeakMemoryGBps)
 }
 
 // Coarse in-kernel event IDs (1..10) and fine intra-kernel sub-stage IDs (11..27)
@@ -311,29 +308,29 @@ func defaultServeIKETDeepConfig() iket.Config {
 	}
 }
 
-func compileServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*nvrtcx.CompiledModule, error) {
+func compileServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*nvrtc.CompiledModule, error) {
 	src, err := serveFaultSource(serveCompileSource())
 	if err != nil {
 		return nil, err
 	}
-	return nvrtcx.Compile(src, serveKernelOptions(nvrtcx.WithDeviceArch(dev), disableIKET, noSub...)...)
+	return nvrtc.Compile(src, serveKernelOptions(nvrtc.WithDeviceArch(dev), disableIKET, noSub...)...)
 }
 
 // serveKernelOptions returns the NVRTC options for serve.cu, with arch
 // selecting the target. The precompiled images in serve_aot.go and
 // serve_iket_aot.go must use the same defines.
-func serveKernelOptions(arch nvrtcx.Option, disableIKET bool, noSub ...bool) []nvrtcx.Option {
-	opts := []nvrtcx.Option{
-		nvrtcx.WithName(serveSourceName),
+func serveKernelOptions(arch nvrtc.Option, disableIKET bool, noSub ...bool) []nvrtc.Option {
+	opts := []nvrtc.Option{
+		nvrtc.WithName(serveSourceName),
 		arch,
 	}
 	if disableIKET {
-		opts = append(opts, nvrtcx.WithDefines("CUDAPROFILE_DISABLE=1"))
+		opts = append(opts, nvrtc.WithDefines("CUDAPROFILE_DISABLE=1"))
 	} else {
-		opts = append(opts, nvrtcx.WithDefines("LLAMA_SERVE_IKET=1"))
+		opts = append(opts, nvrtc.WithDefines("LLAMA_SERVE_IKET=1"))
 	}
 	if !disableIKET && len(noSub) > 0 && noSub[0] {
-		opts = append(opts, nvrtcx.WithDefines("SERVE_IKET_NO_SUBSTAGES=1"))
+		opts = append(opts, nvrtc.WithDefines("SERVE_IKET_NO_SUBSTAGES=1"))
 	}
 	return opts
 }
@@ -364,15 +361,15 @@ type serveIKET struct {
 	ringHead                       int
 	ringCount                      int
 	lastSlot                       int
-	devBuf                         cudamem.Slice[byte]
-	devRing                        []cudamem.Slice[byte]
+	devBuf                         cuda.Slice[byte]
+	devRing                        []cuda.Slice[byte]
 	hostInit                       []byte
 	hostDrain                      []byte
 	hostRing                       [][]byte
 	liveConsumers                  []*iket.LiveConsumer
 	gemmTSMod                      *cuda.Module
 	gemmTSKernel                   *cuda.Kernel
-	devGEMMTicks                   cudamem.Slice[uint64]
+	devGEMMTicks                   cuda.Slice[uint64]
 	hostGEMMTicksInit              []uint64
 	hostGEMMTicksDrain             []uint64
 	lastGEMMTicks                  [][2]uint64
@@ -384,7 +381,7 @@ type serveIKET struct {
 	pendingGEMMsSeen               uint64
 	otlpOut                        string
 	perfettoOut                    string
-	perfettoSpans                  []cudaotlp.Span
+	perfettoSpans                  []obs_cudaprof.Span
 	traceID                        string
 	sessionSpanID                  string
 	sessionEmitted                 bool
@@ -431,15 +428,15 @@ type serveTimestampBracket struct {
 	mod         *cuda.Module
 	kernel      *cuda.Kernel
 	ticksKernel *cuda.Kernel
-	devBuf      cudamem.Slice[uint64]
+	devBuf      cuda.Slice[uint64]
 	host        []uint64
 }
 
-func newServeTimestampBracket(dev *cuda.Device, arena *cudamem.Arena) (*serveTimestampBracket, error) {
-	compiled, err := nvrtcx.Compile(
+func newServeTimestampBracket(dev *cuda.Device, arena *cuda.Arena) (*serveTimestampBracket, error) {
+	compiled, err := nvrtc.Compile(
 		serveTimestampHelperCUDA,
-		nvrtcx.WithName("serve_ts_stamp.cu"),
-		nvrtcx.WithDeviceArch(dev),
+		nvrtc.WithName("serve_ts_stamp.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		return nil, err
@@ -458,7 +455,7 @@ func newServeTimestampBracket(dev *cuda.Device, arena *cudamem.Arena) (*serveTim
 		mod.Close()
 		return nil, err
 	}
-	devBuf := cudamem.AllocIn[uint64](arena, "serve-ts-stamp", serveTickSampleCount)
+	devBuf := cuda.AllocIn[uint64](arena, "serve-ts-stamp", serveTickSampleCount)
 	if err := arena.Err(); err != nil {
 		mod.Close()
 		return nil, err
@@ -492,11 +489,11 @@ func (b *serveTimestampBracket) close() error {
 }
 
 func (b *serveTimestampBracket) stamp(stream *cuda.Stream, slot int32) error {
-	return cudalaunch.OwnedKernel(b.kernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(b.devBuf, slot)
+	return cuda.OwnedKernel(b.kernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(b.devBuf, slot)
 }
 
 func (b *serveTimestampBracket) measureTimerTickNs(stream *cuda.Stream) (uint64, error) {
-	if err := cudalaunch.OwnedKernel(b.ticksKernel).On(stream).Grid(1, 1, 1).Block(32, 1, 1).Launch(b.devBuf, int32(serveTickSampleCount)); err != nil {
+	if err := cuda.OwnedKernel(b.ticksKernel).On(stream).Grid(1, 1, 1).Block(32, 1, 1).Launch(b.devBuf, int32(serveTickSampleCount)); err != nil {
 		return 0, err
 	}
 	if err := stream.Synchronize(context.Background()); err != nil {
@@ -668,7 +665,7 @@ func (ik *serveIKET) stampGEMMTick(stream *cuda.Stream, slot int32) error {
 	if int(slot) < 0 || slot >= counterSlot {
 		return fmt.Errorf("serve iket gemm tick slot %d out of range [0,%d)", slot, counterSlot)
 	}
-	return cudalaunch.OwnedKernel(ik.gemmTSKernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(ik.devGEMMTicks, slot, counterSlot)
+	return cuda.OwnedKernel(ik.gemmTSKernel).On(stream).Grid(1, 1, 1).Block(1, 1, 1).Launch(ik.devGEMMTicks, slot, counterSlot)
 }
 
 func (ik *serveIKET) noteGraphLaunch(sh serveShape, numLayers int) {
@@ -691,7 +688,7 @@ func (s *serveStep) resetCapturedGraphs() {
 	}
 	for sh, e := range s.graphs {
 		if e != nil {
-			_ = e.Destroy()
+			_ = e.Close()
 		}
 		delete(s.graphs, sh)
 	}
@@ -863,7 +860,7 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 	hostInit := make([]byte, len(raw))
 	copy(hostInit, raw)
 
-	devRing := make([]cudamem.Slice[byte], ringSize)
+	devRing := make([]cuda.Slice[byte], ringSize)
 	hostRing := make([][]byte, ringSize)
 	liveConsumers := make([]*iket.LiveConsumer, ringSize)
 	info := iket.LaunchInfo{
@@ -877,7 +874,7 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 		if ringSize > 1 {
 			bufName = fmt.Sprintf("serve-iket-buffer-%d", i)
 		}
-		devRing[i] = cudamem.AllocIn[byte](s.arena, bufName, len(raw))
+		devRing[i] = cuda.AllocIn[byte](s.arena, bufName, len(raw))
 		if err := s.arena.Err(); err != nil {
 			return fmt.Errorf("serve iket device alloc[%d]: %w", i, err)
 		}
@@ -900,15 +897,15 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 	var (
 		gemmTSMod          *cuda.Module
 		gemmTSKernel       *cuda.Kernel
-		devGEMMTicks       cudamem.Slice[uint64]
+		devGEMMTicks       cuda.Slice[uint64]
 		hostGEMMTicksInit  []uint64
 		hostGEMMTicksDrain []uint64
 	)
 	if s.dev != nil {
-		compiled, err := nvrtcx.Compile(
+		compiled, err := nvrtc.Compile(
 			serveGEMMTimestampCUDA,
-			nvrtcx.WithName("serve_gemm_ts_tick.cu"),
-			nvrtcx.WithDeviceArch(s.dev),
+			nvrtc.WithName("serve_gemm_ts_tick.cu"),
+			nvrtc.WithDeviceArch(s.dev),
 		)
 		if err != nil {
 			return fmt.Errorf("serve iket compile gemm timestamp kernel: %w", err)
@@ -922,7 +919,7 @@ func (s *serveStep) enableIKETRing(cfg iket.Config, subStages bool, ringSize int
 			_ = gemmTSMod.Close()
 			return fmt.Errorf("serve iket bind gemm timestamp kernel: %w", err)
 		}
-		devGEMMTicks = cudamem.AllocIn[uint64](s.arena, "serve-iket-gemm-ticks", 2*maxGEMMs+1)
+		devGEMMTicks = cuda.AllocIn[uint64](s.arena, "serve-iket-gemm-ticks", 2*maxGEMMs+1)
 		if err := s.arena.Err(); err != nil {
 			_ = gemmTSMod.Close()
 			return fmt.Errorf("serve iket gemm ticks alloc: %w", err)
@@ -1215,7 +1212,7 @@ func (s *serveStep) pollIKETSlot(slot int) ([]iket.Range, []iket.Marker, []iket.
 
 // serveIKETEdges are the intra-CTA producer-consumer handoffs between serving
 // kernel stages. Stage spans of a kernel without these stages get no links.
-var serveIKETEdges = []cudaotlp.IKETEdge{
+var serveIKETEdges = []obs_cudaprof.IKETEdge{
 	{FromStage: "rmsnorm.load_sum_sq", ToStage: "rmsnorm.block_reduce", Scope: "block"},
 	{FromStage: "rmsnorm.block_reduce", ToStage: "rmsnorm.scale_pack_store", Scope: "block"},
 	{FromStage: "quant_fp8.amax_reduce", ToStage: "quant_fp8.pack_store", Scope: "block"},
@@ -1268,7 +1265,7 @@ type ServeStepOTLPOptions struct {
 	HostLaunchEndNs         uint64
 	HostEndNs               uint64
 	HostEnd                 iket.HostInstant
-	StepSummary             *cudaprof.StepSummary
+	StepSummary             *obs_cudaprof.StepSummary
 	// StepAttrs are added to the step span's attributes.
 	StepAttrs map[string]any
 }
@@ -1453,7 +1450,7 @@ func segmentTraceIntoExpectedOpsWithGEMMTicks(tr *iket.Trace, ops []*serveExpect
 	var subRanges []indexedRange
 	for _, r := range allRanges {
 		if r.EndTs < r.StartTs {
-			return fmt.Errorf("%w: start=%d end=%d", cudaotlp.ErrInvertedStageSpan, r.StartTs, r.EndTs)
+			return fmt.Errorf("%w: start=%d end=%d", obs_cudaprof.ErrInvertedStageSpan, r.StartTs, r.EndTs)
 		}
 		name := ""
 		if r.RangeNameIdx >= 0 && r.RangeNameIdx < len(tr.StringTable) {
@@ -1655,7 +1652,7 @@ func segmentTraceIntoExpectedOpsWithGEMMTicks(tr *iket.Trace, ops []*serveExpect
 			t0, t1 := gemmTicks[idx][0], gemmTicks[idx][1]
 			if t0 > 0 || t1 > 0 {
 				if t0 == 0 || t1 == 0 || t1 < t0 {
-					return fmt.Errorf("%w: gemm %d (%s) start=%d end=%d", cudaotlp.ErrInvertedStageSpan, idx, op.opName, t0, t1)
+					return fmt.Errorf("%w: gemm %d (%s) start=%d end=%d", obs_cudaprof.ErrInvertedStageSpan, idx, op.opName, t0, t1)
 				}
 				op.minStartTick = t0
 				op.maxEndTick = max(t1, t0+1)
@@ -1940,7 +1937,7 @@ func (s *serveStep) detectGPUInfo(opts *ServeStepOTLPOptions) (gpuName, gpuArch,
 	return gpuName, gpuArch, driverVer, peakDRAMGBps
 }
 
-func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, endNs uint64, opts *ServeStepOTLPOptions) cudaotlp.Span {
+func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, endNs uint64, opts *ServeStepOTLPOptions) obs_cudaprof.Span {
 	if endNs <= startNs {
 		endNs = startNs + 1
 	}
@@ -1981,7 +1978,7 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	}
 	cov := s.iketGraphAttributionCoverage(nil, opts)
 	attrs := map[string]any{
-		"span_kind":                           cudaotlp.SpanKindCapture,
+		"span_kind":                           obs_cudaprof.SpanKindCapture,
 		"cuda.hierarchy_level":                "session",
 		"engine":                              "llama-infer",
 		"engine.path":                         "handwritten",
@@ -2053,7 +2050,7 @@ func (s *serveStep) buildSessionSpan(traceID, sessionSpanID string, startNs, end
 	}
 	attrs["iket.sub_stages_compiled"] = !s.iketNoSubStages
 	attrs["trace.level"] = traceOpts.Level
-	return cudaotlp.Span{
+	return obs_cudaprof.Span{
 		TraceID:  traceID,
 		SpanID:   sessionSpanID,
 		ParentID: "",
@@ -2087,12 +2084,12 @@ func canonicalIKETStageCategory(stageName string) string {
 // sub-stages with iket.exemplar="slowest_warp", and filters the emitted spans
 // according to traceOpts.
 func filterKernelWarpSpans(
-	iketSpans []cudaotlp.Span,
+	iketSpans []obs_cudaprof.Span,
 	op *serveExpectedOp,
 	tr *iket.Trace,
 	layerIndex int,
 	traceOpts IKETTraceOptions,
-) (emitted []cudaotlp.Span, totalWarps int, emittedWarps int) {
+) (emitted []obs_cudaprof.Span, totalWarps int, emittedWarps int) {
 	if len(iketSpans) == 0 {
 		return nil, 0, 0
 	}
@@ -2161,7 +2158,7 @@ func filterKernelWarpSpans(
 	}
 
 	if traceOpts.EmitsAllWarps() {
-		out := make([]cudaotlp.Span, 0, len(iketSpans))
+		out := make([]obs_cudaprof.Span, 0, len(iketSpans))
 		for i := range iketSpans {
 			depth, _ := iketSpans[i].Attrs["iket_depth"].(int)
 			if depth > 0 && !traceOpts.SubStages {
@@ -2176,7 +2173,7 @@ func filterKernelWarpSpans(
 	if slowestIdx < 0 {
 		return nil, totalWarps, 0
 	}
-	out := make([]cudaotlp.Span, 0, 4)
+	out := make([]obs_cudaprof.Span, 0, 4)
 	out = append(out, iketSpans[slowestIdx])
 	if traceOpts.SubStages {
 		for i := range iketSpans {
@@ -2339,7 +2336,7 @@ func writeSessionPerfettoTrace(path string, traces ...*iket.Trace) (totalWarpsTr
 // countSpansByHierarchy returns span counts grouped by cuda.hierarchy_level
 // ("session", "step", "host", "layer", "kernel", "warp", "sub_stage") and by
 // span_kind.
-func countSpansByHierarchy(spans []cudaotlp.Span) (byHierarchy map[string]int, byKind map[string]int) {
+func countSpansByHierarchy(spans []obs_cudaprof.Span) (byHierarchy map[string]int, byKind map[string]int) {
 	byHierarchy = make(map[string]int)
 	byKind = make(map[string]int)
 	for i := range spans {
@@ -2351,17 +2348,17 @@ func countSpansByHierarchy(spans []cudaotlp.Span) (byHierarchy map[string]int, b
 		hl, _ := sp.Attrs["cuda.hierarchy_level"].(string)
 		if hl == "" {
 			switch kind {
-			case cudaotlp.SpanKindCapture:
+			case obs_cudaprof.SpanKindCapture:
 				hl = "session"
-			case cudaotlp.SpanKindPrefill, cudaotlp.SpanKindStep:
+			case obs_cudaprof.SpanKindPrefill, obs_cudaprof.SpanKindStep:
 				hl = "step"
 			case "host":
 				hl = "host"
-			case cudaotlp.SpanKindLayer:
+			case obs_cudaprof.SpanKindLayer:
 				hl = "layer"
-			case cudaotlp.SpanKindKernel:
+			case obs_cudaprof.SpanKindKernel:
 				hl = "kernel"
-			case cudaotlp.SpanKindIKETStage:
+			case obs_cudaprof.SpanKindIKETStage:
 				if d, _ := sp.Attrs["iket_depth"].(int); d == 0 {
 					hl = "warp"
 				} else {
@@ -2379,7 +2376,7 @@ func countSpansByHierarchy(spans []cudaotlp.Span) (byHierarchy map[string]int, b
 // enforceSpanCap truncates excess sub_stage and warp spans from the tail if
 // maxSpans > 0 and len(spans) > maxSpans, preserving all session, step, host,
 // layer, and kernel spans.
-func enforceSpanCap(spans []cudaotlp.Span, maxSpans int) ([]cudaotlp.Span, bool) {
+func enforceSpanCap(spans []obs_cudaprof.Span, maxSpans int) ([]obs_cudaprof.Span, bool) {
 	if maxSpans <= 0 || len(spans) <= maxSpans {
 		return spans, false
 	}
@@ -2404,7 +2401,7 @@ func enforceSpanCap(spans []cudaotlp.Span, maxSpans int) ([]cudaotlp.Span, bool)
 			}
 		}
 	}
-	out := make([]cudaotlp.Span, 0, maxSpans)
+	out := make([]obs_cudaprof.Span, 0, maxSpans)
 	for i := range spans {
 		if keep[i] && len(out) < maxSpans {
 			out = append(out, spans[i])
@@ -2428,7 +2425,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 	sh serveShape,
 	tr *iket.Trace,
 	opts *ServeStepOTLPOptions,
-) ([]cudaotlp.Span, []iket.OTLPStageSummary, error) {
+) ([]obs_cudaprof.Span, []iket.OTLPStageSummary, error) {
 	if s == nil {
 		return nil, nil, errors.New("serve step: nil step")
 	}
@@ -2564,7 +2561,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 		stepMaxWarpSkewNs    int64
 		stepTotalWarpsTraced int
 		allSummaries         []iket.OTLPStageSummary
-		bodySpans            []cudaotlp.Span
+		bodySpans            []obs_cudaprof.Span
 		stitchedKernels      []iket.StitchedKernel
 	)
 
@@ -2612,7 +2609,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 			layerGEMMFlops     int64
 			layerGEMMBytes     int64
 			layerMaxWarpSkewNs int64
-			layerChildSpans    []cudaotlp.Span
+			layerChildSpans    []obs_cudaprof.Span
 		)
 
 		for opOrd, op := range lg.ops {
@@ -2678,7 +2675,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 				})
 
 				if emitKernels {
-					layerChildSpans = append(layerChildSpans, cudaotlp.Span{
+					layerChildSpans = append(layerChildSpans, obs_cudaprof.Span{
 						TraceID:  traceID,
 						SpanID:   kernelSpanID,
 						ParentID: layerSpanID,
@@ -2686,7 +2683,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 						Start:    opStartNs,
 						End:      opEndNs,
 						Attrs: map[string]any{
-							"span_kind":               cudaotlp.SpanKindKernel,
+							"span_kind":               obs_cudaprof.SpanKindKernel,
 							"cuda.hierarchy_level":    "kernel",
 							"engine":                  "llama-infer",
 							"engine.path":             "handwritten",
@@ -2808,7 +2805,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 
 			if emitKernels {
 				kernelAttrs := map[string]any{
-					"span_kind":             cudaotlp.SpanKindKernel,
+					"span_kind":             obs_cudaprof.SpanKindKernel,
 					"cuda.hierarchy_level":  "kernel",
 					"engine":                "llama-infer",
 					"engine.path":           "handwritten",
@@ -2841,8 +2838,8 @@ func (s *serveStep) stepHierarchyToOTLP(
 					"start_tick":            int64(op.minStartTick),
 					"end_tick":              int64(op.maxEndTick),
 				}
-				maps.Copy(kernelAttrs, cudaotlp.IKETDAGAttrs(iketSpans))
-				maps.Copy(kernelAttrs, cudaotlp.IKETWaveAttrs(iketSpans))
+				maps.Copy(kernelAttrs, obs_cudaprof.IKETDAGAttrs(iketSpans))
+				maps.Copy(kernelAttrs, obs_cudaprof.IKETWaveAttrs(iketSpans))
 				for _, sum := range summaries {
 					kernelAttrs["iket."+sum.StageName+".min_ns"] = int64(sum.MinDurNs)
 					kernelAttrs["iket."+sum.StageName+".p50_ns"] = int64(sum.P50DurNs)
@@ -2868,7 +2865,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 					}
 				}
 
-				layerChildSpans = append(layerChildSpans, cudaotlp.Span{
+				layerChildSpans = append(layerChildSpans, obs_cudaprof.Span{
 					TraceID:  traceID,
 					SpanID:   kernelSpanID,
 					ParentID: layerSpanID,
@@ -2886,7 +2883,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 		layerDRAMGBps := float64(layerGEMMBytes) / float64(layerDurNs)
 		layerBWPct := layerDRAMGBps / peakDRAMGBps * 100.0
 		if emitLayers {
-			layerSpan := cudaotlp.Span{
+			layerSpan := obs_cudaprof.Span{
 				TraceID:  traceID,
 				SpanID:   layerSpanID,
 				ParentID: stepSpanID,
@@ -2894,7 +2891,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 				Start:    layerStartNs,
 				End:      max(layerEndNs, layerStartNs+1),
 				Attrs: map[string]any{
-					"span_kind":                 cudaotlp.SpanKindLayer,
+					"span_kind":                 obs_cudaprof.SpanKindLayer,
 					"cuda.hierarchy_level":      "layer",
 					"engine":                    "llama-infer",
 					"engine.path":               "handwritten",
@@ -2959,10 +2956,10 @@ func (s *serveStep) stepHierarchyToOTLP(
 	stepDurNs := max(stepEndNs-stepStartNs, 1)
 	stepDRAMGBps := float64(totalGEMMBytes) / float64(stepDurNs)
 	stepBWPct := stepDRAMGBps / peakDRAMGBps * 100.0
-	stepSpanKind := cudaotlp.SpanKindStep
+	stepSpanKind := obs_cudaprof.SpanKindStep
 	stepSpanName := "llama_infer.step.decode"
 	if phase == "prefill" {
-		stepSpanKind = cudaotlp.SpanKindPrefill
+		stepSpanKind = obs_cudaprof.SpanKindPrefill
 		stepSpanName = "llama_infer.step.prefill"
 	}
 	stepAttrs := map[string]any{
@@ -3036,7 +3033,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 
 	s.stepPlan.stamp(stepAttrs, sh)
 
-	stepSpan := cudaotlp.Span{
+	stepSpan := obs_cudaprof.Span{
 		TraceID:  traceID,
 		SpanID:   stepSpanID,
 		ParentID: sessionSpanID,
@@ -3051,7 +3048,7 @@ func (s *serveStep) stepHierarchyToOTLP(
 		}
 	}
 
-	out := make([]cudaotlp.Span, 0, len(bodySpans)+2)
+	out := make([]obs_cudaprof.Span, 0, len(bodySpans)+2)
 	if opts == nil || opts.EmitSessionSpan {
 		sessionOpts := opts
 		if sessionOpts == nil {
@@ -3148,7 +3145,7 @@ func (s *serveStep) writeStepOTLPJSONL(
 	sh serveShape,
 	tr *iket.Trace,
 	opts *ServeStepOTLPOptions,
-) ([]cudaotlp.Span, error) {
+) ([]obs_cudaprof.Span, error) {
 	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
 	if err != nil {
 		return nil, err
@@ -3156,7 +3153,7 @@ func (s *serveStep) writeStepOTLPJSONL(
 	if len(spans) == 0 {
 		return nil, nil
 	}
-	if err := cudaotlp.WriteSpansJSONL(w, spans); err != nil {
+	if err := obs_cudaprof.WriteSpansJSONL(w, spans); err != nil {
 		return nil, err
 	}
 	return spans, nil
@@ -3167,7 +3164,7 @@ func (s *serveStep) writeStepPerfetto(
 	sh serveShape,
 	tr *iket.Trace,
 	opts *ServeStepOTLPOptions,
-) ([]cudaotlp.Span, error) {
+) ([]obs_cudaprof.Span, error) {
 	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
 	if err != nil {
 		return nil, err
@@ -3175,7 +3172,7 @@ func (s *serveStep) writeStepPerfetto(
 	if len(spans) == 0 {
 		return nil, nil
 	}
-	if err := cudaotlp.WritePerfetto(w, spans); err != nil {
+	if err := obs_cudaprof.WritePerfetto(w, spans); err != nil {
 		return nil, err
 	}
 	return spans, nil
@@ -3186,8 +3183,8 @@ func (s *serveStep) writeStepOTLPTraces(
 	sh serveShape,
 	tr *iket.Trace,
 	opts *ServeStepOTLPOptions,
-	encOpts *cudaotlp.EncodeOptions,
-) ([]cudaotlp.Span, error) {
+	encOpts *obs_cudaprof.EncodeOptions,
+) ([]obs_cudaprof.Span, error) {
 	spans, _, err := s.stepHierarchyToOTLP(sh, tr, opts)
 	if err != nil {
 		return nil, err
@@ -3195,7 +3192,7 @@ func (s *serveStep) writeStepOTLPTraces(
 	if len(spans) == 0 {
 		return nil, nil
 	}
-	if err := cudaotlp.WriteTraces(w, spans, encOpts); err != nil {
+	if err := obs_cudaprof.WriteTraces(w, spans, encOpts); err != nil {
 		return nil, err
 	}
 	return spans, nil
@@ -3300,7 +3297,7 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		if err != nil {
 			return err
 		}
-		err = cudaotlp.WriteSpansJSONL(f, spans)
+		err = obs_cudaprof.WriteSpansJSONL(f, spans)
 		closeErr := f.Close()
 		if err != nil {
 			return err
@@ -3322,7 +3319,7 @@ func (s *serveStep) exportStepOTLP(ctx context.Context, sh serveShape, batchRows
 		if err != nil {
 			return err
 		}
-		err = cudaotlp.WritePerfetto(pf, s.iket.perfettoSpans)
+		err = obs_cudaprof.WritePerfetto(pf, s.iket.perfettoSpans)
 		closeErr := pf.Close()
 		if err != nil {
 			return err
@@ -3350,14 +3347,14 @@ type serveRequestTrace struct {
 	step              *serveStep
 	cfg               iket.Config
 	ring              *traceRing
-	bufs              []cudamem.Slice[byte]
-	hosts             []cudamem.HostAllocation[byte]
-	template          cudamem.Slice[byte]
+	bufs              []cuda.Slice[byte]
+	hosts             []cuda.HostAllocation[byte]
+	template          cuda.Slice[byte]
 	// words holds 0 and then the address of each buffer; one holds the
 	// sub-stage flag. Steps copy from them asynchronously, so they never
 	// change.
-	words    cudamem.HostAllocation[uint64]
-	one      cudamem.HostAllocation[uint32]
+	words    cuda.HostAllocation[uint64]
+	one      cuda.HostAllocation[uint32]
 	profAddr driver.DevicePtr
 	cur      uint64 // the value last written to serve_iket_prof
 
@@ -3431,23 +3428,23 @@ func (s *serveStep) enableRequestTrace(ring int) error {
 		return fmt.Errorf("serve request trace: %w", err)
 	}
 	rt := newServeRequestTrace(s, cfg, ring)
-	rt.template = cudamem.AllocIn[byte](s.arena, "serve-trace-template", len(raw))
+	rt.template = cuda.AllocIn[byte](s.arena, "serve-trace-template", len(raw))
 	for i := range ring {
-		rt.bufs = append(rt.bufs, cudamem.AllocIn[byte](s.arena, fmt.Sprintf("serve-trace-buffer-%d", i), len(raw)))
+		rt.bufs = append(rt.bufs, cuda.AllocIn[byte](s.arena, fmt.Sprintf("serve-trace-buffer-%d", i), len(raw)))
 	}
 	if err := s.arena.Err(); err != nil {
 		return fmt.Errorf("serve request trace: allocate: %w", err)
 	}
 	err = s.dev.WithContext(func() error {
 		var err error
-		if rt.words, err = cudamem.AllocHost[uint64](1 + ring); err != nil {
+		if rt.words, err = cuda.AllocHost[uint64](1 + ring); err != nil {
 			return err
 		}
-		if rt.one, err = cudamem.AllocHost[uint32](1); err != nil {
+		if rt.one, err = cuda.AllocHost[uint32](1); err != nil {
 			return err
 		}
 		for range ring {
-			h, err := cudamem.AllocHost[byte](len(raw))
+			h, err := cuda.AllocHost[byte](len(raw))
 			if err != nil {
 				return err
 			}
@@ -3654,7 +3651,7 @@ func (rt *serveRequestTrace) decodeLoop() {
 	defer close(rt.raws)
 	for job := range rt.jobs {
 		if rt.flight != nil {
-			if err := rt.flight.record(context.Background(), cudaflightrecorder.TailStep{ID: uint64(job.id), StartNs: job.flightStartNs, EndNs: job.flightEndNs, RequestIDs: job.plan.requestIDs, RequestLinks: flightRequestLinks(job.plan.bindings), IKET: rt.hosts[job.slot].Slice(), Calibration: rt.flightCalibration, TestDelayTicks: job.testDelayTicks}, job.flightTracked); err != nil {
+			if err := rt.flight.record(context.Background(), iket.TailStep{ID: uint64(job.id), StartNs: job.flightStartNs, EndNs: job.flightEndNs, RequestIDs: job.plan.requestIDs, RequestLinks: flightRequestLinks(job.plan.bindings), IKET: rt.hosts[job.slot].Slice(), Calibration: rt.flightCalibration, TestDelayTicks: job.testDelayTicks}, job.flightTracked); err != nil {
 				rt.flight.report(err)
 			}
 		}
@@ -3811,7 +3808,7 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 		phase = "prefill"
 	}
 	type stepExport struct {
-		spans, full []cudaotlp.Span
+		spans, full []obs_cudaprof.Span
 		err         error
 	}
 	exports := map[IKETTraceOptions]*stepExport{}
@@ -3890,7 +3887,7 @@ func (rt *serveRequestTrace) finishJob(d *decodedTraceJob) {
 // step span gets m's row, request.id and phase, and
 // the warp spans on m's rows get its request.id. The template spans are
 // not changed.
-func memberStepSpans(template []cudaotlp.Span, parentID string, m stepTraceMember) []cudaotlp.Span {
+func memberStepSpans(template []obs_cudaprof.Span, parentID string, m stepTraceMember) []obs_cudaprof.Span {
 	if template == nil {
 		return nil
 	}
@@ -3899,7 +3896,7 @@ func memberStepSpans(template []cudaotlp.Span, parentID string, m stepTraceMembe
 	for _, s := range template {
 		ids[s.SpanID] = deriveServeHexID(s.SpanID+":"+m.trace.TraceID+":"+m.trace.SpanID, 8)
 	}
-	out := make([]cudaotlp.Span, len(template))
+	out := make([]obs_cudaprof.Span, len(template))
 	for i, s := range template {
 		s.TraceID = m.trace.TraceID
 		s.SpanID = ids[s.SpanID]
@@ -3918,7 +3915,7 @@ func memberStepSpans(template []cudaotlp.Span, parentID string, m stepTraceMembe
 			s.Attrs["request.id"] = m.trace.RequestID
 			s.Attrs["request.rows"] = m.rows
 			s.Attrs["request.phase"] = m.phase
-		case cudaotlp.SpanKindIKETStage:
+		case obs_cudaprof.SpanKindIKETStage:
 			if row, ok := s.Attrs["batch.row"].(int); ok && m.firstRow <= row && row < m.firstRow+m.rows {
 				s.Attrs["request.id"] = m.trace.RequestID
 			}
@@ -3943,9 +3940,9 @@ func (rt *serveRequestTrace) close() error {
 func (rt *serveRequestTrace) freeHost() error {
 	var err error
 	for _, h := range rt.hosts {
-		err = errors.Join(err, h.Free())
+		err = errors.Join(err, h.Close())
 	}
-	return errors.Join(err, rt.words.Free(), rt.one.Free())
+	return errors.Join(err, rt.words.Close(), rt.one.Close())
 }
 
 // exportFailedStep keeps an error record even when a failed device operation
@@ -3985,7 +3982,7 @@ func (s *serveStep) exportFailedStep(_ context.Context, sh serveShape, batchRows
 		phase = "decode"
 	}
 	attrs := map[string]any{
-		"engine": "llama-infer", "engine.path": "handwritten", "span_kind": cudaotlp.SpanKindStep,
+		"engine": "llama-infer", "engine.path": "handwritten", "span_kind": obs_cudaprof.SpanKindStep,
 		"phase": phase, "step_id": s.traceStepID, "step.index": s.traceStepID,
 		"batch_rows": batchRows, "padded_rows": sh.rows,
 		"decode_rows": s.traceDecodeRows, "prefill_rows": s.tracePromptRows,
@@ -4000,21 +3997,21 @@ func (s *serveStep) exportFailedStep(_ context.Context, sh serveShape, batchRows
 		attrs["settings.prefill_version"] = snap.Prefill.Version
 		attrs["settings.tracing_version"] = snap.Tracing.Version
 	}
-	span := cudaotlp.Span{TraceID: traceID, SpanID: deriveServeHexID(fmt.Sprintf("failed-step:%s:%d", traceID, s.traceStepID), 8), ParentID: sessionID, Name: "llama_infer.step." + phase, Start: start, End: max(start+1, now), Attrs: attrs, Status: 2, Message: deviceErr.Error()}
+	span := obs_cudaprof.Span{TraceID: traceID, SpanID: deriveServeHexID(fmt.Sprintf("failed-step:%s:%d", traceID, s.traceStepID), 8), ParentID: sessionID, Name: "llama_infer.step." + phase, Start: start, End: max(start+1, now), Attrs: attrs, Status: 2, Message: deviceErr.Error()}
 	if t.IKETOTLPOut != "" {
 		if err := writeFailedStepJSONL(t.IKETOTLPOut, span); err != nil {
 			log.Printf("serve error trace: %v", err)
 		}
 	}
 	if t.IKETPerfettoOut != "" {
-		spans := []cudaotlp.Span{span}
+		spans := []obs_cudaprof.Span{span}
 		if s.iket != nil {
 			s.iket.perfettoSpans = append(s.iket.perfettoSpans, span)
 			spans = s.iket.perfettoSpans
 		}
 		f, err := os.OpenFile(t.IKETPerfettoOut, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 		if err == nil {
-			err = errors.Join(cudaotlp.WritePerfetto(f, spans), f.Close())
+			err = errors.Join(obs_cudaprof.WritePerfetto(f, spans), f.Close())
 		}
 		if err != nil {
 			log.Printf("serve error trace: %v", err)
@@ -4022,12 +4019,12 @@ func (s *serveStep) exportFailedStep(_ context.Context, sh serveShape, batchRows
 	}
 }
 
-func writeFailedStepJSONL(path string, span cudaotlp.Span) error {
+func writeFailedStepJSONL(path string, span obs_cudaprof.Span) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err
 	}
-	return errors.Join(cudaotlp.WriteSpansJSONL(f, []cudaotlp.Span{span}), f.Close())
+	return errors.Join(obs_cudaprof.WriteSpansJSONL(f, []obs_cudaprof.Span{span}), f.Close())
 }
 
 // stageMarkers returns the markers of tr that lie inside one of ranges on

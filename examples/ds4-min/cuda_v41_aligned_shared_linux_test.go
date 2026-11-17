@@ -14,7 +14,6 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // This root owns every dependency, including the foundation. On uncertain
@@ -181,8 +180,8 @@ func TestCUDAV41AlignedMatrixInterleave(t *testing.T) {
 	var dev *cuda.Device
 	var matrix *cudaV41AlignedMatrix
 	var a, b *cudaV41AlignedQ8
-	var rawDevice cudamem.Slice[byte]
-	var floats []cudamem.Slice[float32]
+	var rawDevice cuda.Slice[byte]
+	var floats []cuda.Slice[float32]
 	operands := &v41AlignedTestOperands{}
 	root := &v41AlignedTestRoot{drain: func() error {
 		if r == nil {
@@ -242,8 +241,8 @@ func TestCUDAV41AlignedMatrixInterleave(t *testing.T) {
 		}
 	}
 	capture.save(t, "input-weight-q8_0", raw)
-	rawDevice, err = cudamem.Alloc[byte](r.device, len(raw))
-	operands.free = append(operands.free, func() error { return rawDevice.Free() })
+	rawDevice, err = cuda.Alloc[byte](r.device, len(raw))
+	operands.free = append(operands.free, func() error { return rawDevice.Close() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +274,8 @@ func TestCUDAV41AlignedMatrixInterleave(t *testing.T) {
 	}
 	capture.save(t, "shared-artifact", artifact)
 	xs := [2][]float32{make([]float32, k), make([]float32, k)}
-	var input [2]cudamem.Slice[float32]
-	var output [2]cudamem.Slice[float32]
+	var input [2]cuda.Slice[float32]
+	var output [2]cuda.Slice[float32]
 	var refs [2][]float32
 	var packs [2][]byte
 	for n := range xs {
@@ -292,17 +291,17 @@ func TestCUDAV41AlignedMatrixInterleave(t *testing.T) {
 		capture.save(t, fmt.Sprintf("request-%d-input", n), xs[n])
 		capture.save(t, fmt.Sprintf("request-%d-reference-activation", n), packs[n])
 		capture.save(t, fmt.Sprintf("request-%d-reference-output", n), refs[n])
-		input[n], err = cudamem.Alloc[float32](r.device, k)
+		input[n], err = cuda.Alloc[float32](r.device, k)
 		floats = append(floats, input[n])
 		i := len(floats) - 1
-		operands.free = append(operands.free, func() error { return floats[i].Free() })
+		operands.free = append(operands.free, func() error { return floats[i].Close() })
 		if err != nil {
 			t.Fatal(err)
 		}
-		output[n], err = cudamem.Alloc[float32](r.device, m)
+		output[n], err = cuda.Alloc[float32](r.device, m)
 		floats = append(floats, output[n])
 		j := len(floats) - 1
-		operands.free = append(operands.free, func() error { return floats[j].Free() })
+		operands.free = append(operands.free, func() error { return floats[j].Close() })
 		if err != nil {
 			t.Fatal(err)
 		}

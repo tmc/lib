@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // TestServeRoPEStoreFollowsLayout runs serve.cu's ServeRoPEStore under
@@ -58,11 +58,11 @@ func TestServeRoPEStoreFollowsLayout(t *testing.T) {
 		}
 		return b
 	}
-	out := emuRun(t, cudahostemu.Program{
+	out := emuRun(t, hostemu.Program{
 		Source: b.String(),
 		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(8), 0, ServeRoPEStore, qkv, inv_freq, slots, pos, (const float*)nullptr, (const float*)nullptr, kc, vc, %d, %d, %d, %d, %d, %d)",
 			len(slots), qHeads, l.Heads, l.HeadDim, l.Tokens, layer, l.Layers),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "qkv", CType: "float", Data: float32Bytes(qkv)},
 			{Name: "inv_freq", CType: "float", Data: make([]byte, 4*l.HeadDim/2)},
 			{Name: "slots", CType: "int", Data: i32(slots)},

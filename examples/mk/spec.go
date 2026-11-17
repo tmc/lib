@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/rope"
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 // DType identifies the storage and compute element format for a tensor or topology.

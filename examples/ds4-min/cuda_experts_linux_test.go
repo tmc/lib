@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/lm/quant"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Registered before device execution, matching the synthetic f32 contract in
@@ -32,12 +32,12 @@ func TestCUDAQualificationExperts(t *testing.T) {
 			r := cudaSynthFoundation(t)
 			const experts = 9
 			ids := []int32{8, 2, 5, 0, 2, 7}
-			dIDs, err := cudamem.Alloc[int32](r.device, len(ids))
+			dIDs, err := cuda.Alloc[int32](r.device, len(ids))
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := dIDs.Free(); err != nil {
+				if err := dIDs.Close(); err != nil {
 					t.Error(err)
 				}
 			})
@@ -68,7 +68,7 @@ func TestCUDAQualificationExperts(t *testing.T) {
 			for i := range poison {
 				poison[i] = float32(math.NaN())
 			}
-			for _, dst := range []cudamem.Slice[float32]{gateOut, upOut, downOut} {
+			for _, dst := range []cuda.Slice[float32]{gateOut, upOut, downOut} {
 				if err := dst.CopyFromHost(poison); err != nil {
 					t.Fatal(err)
 				}
@@ -81,7 +81,7 @@ func TestCUDAQualificationExperts(t *testing.T) {
 				typeID  uint32
 				input   []float32
 				slotted bool
-				device  cudamem.Slice[float32]
+				device  cuda.Slice[float32]
 			}{
 				{"gate", g, 16, input, false, gateOut}, {"up", u, 16, input, false, upOut}, {"down", q, 10, slotInput, true, downOut},
 			} {
@@ -168,7 +168,7 @@ func TestCUDAQualificationExperts(t *testing.T) {
 			}
 			cudaQualificationMeasure(t, r, func() error { return r.encodeMatvecIQ2Selected(gate, up, dIDs, dInput, gateOut, upOut) })
 			cudaQualificationMeasure(t, r, func() error { return r.encodeMatvecQ2KSelected(down, dIDs, dSlotInput, downOut) })
-			for _, out := range []cudamem.Slice[float32]{gateOut, upOut, downOut} {
+			for _, out := range []cuda.Slice[float32]{gateOut, upOut, downOut} {
 				got := cudaTestRead(t, out)
 				for i := range 2 * tc.rows {
 					if !math.IsNaN(float64(got[i])) {
@@ -238,21 +238,21 @@ func cudaExpertReference(t *testing.T, raw []byte, typeID uint32, cols, rows int
 	return out
 }
 
-func cudaExpertAllocBytes(t *testing.T, r *cudaFoundation, n int) cudamem.Slice[byte] {
+func cudaExpertAllocBytes(t *testing.T, r *cudaFoundation, n int) cuda.Slice[byte] {
 	t.Helper()
-	out, err := cudamem.Alloc[byte](r.device, n)
+	out, err := cuda.Alloc[byte](r.device, n)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	return out
 }
 
-func cudaExpertCheckBytes(t *testing.T, device cudamem.Slice[byte], want []byte) {
+func cudaExpertCheckBytes(t *testing.T, device cuda.Slice[byte], want []byte) {
 	t.Helper()
 	got := make([]byte, device.Len())
 	if err := device.CopyToHost(got); err != nil {
@@ -366,7 +366,7 @@ func TestCUDAQualificationQ8K(t *testing.T) {
 	}
 }
 
-func cudaExpertTestQ8Route(t *testing.T, r *cudaFoundation, cols, rows int, ids []int32, dIDs cudamem.Slice[int32], input, slotInput []float32, gate, up, down cudaModelTensor, g, u, q []byte) {
+func cudaExpertTestQ8Route(t *testing.T, r *cudaFoundation, cols, rows int, ids []int32, dIDs cuda.Slice[int32], input, slotInput []float32, gate, up, down cudaModelTensor, g, u, q []byte) {
 	t.Helper()
 	dInput := cudaSynthUpload(t, r, input)
 	dSlotInput := cudaSynthUpload(t, r, slotInput)
@@ -385,7 +385,7 @@ func cudaExpertTestQ8Route(t *testing.T, r *cudaFoundation, cols, rows int, ids 
 	for i := range poison {
 		poison[i] = float32(math.NaN())
 	}
-	for _, dst := range []cudamem.Slice[float32]{gateOut, upOut, downOut} {
+	for _, dst := range []cuda.Slice[float32]{gateOut, upOut, downOut} {
 		if err := dst.CopyFromHost(poison); err != nil {
 			t.Fatal(err)
 		}
@@ -398,7 +398,7 @@ func cudaExpertTestQ8Route(t *testing.T, r *cudaFoundation, cols, rows int, ids 
 		typeID    uint32
 		quantized []byte
 		slotted   bool
-		device    cudamem.Slice[float32]
+		device    cuda.Slice[float32]
 	}{
 		{"Q8_K gate", g, 16, wantQ, false, gateOut}, {"Q8_K up", u, 16, wantQ, false, upOut}, {"Q8_K down", q, 10, wantSlotQ, true, downOut},
 	} {

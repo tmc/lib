@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/lm/speculative"
-	"github.com/tmc/lib/nvidia/x/cudamtp"
+	cudamtp "github.com/tmc/lib/nvidia/x/nn/spec"
 )
 
 // speculativeStep runs one step of speculative decoding with greedy

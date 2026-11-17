@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/egraph/autotune"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
 )
 
 func TestLlamaAOTBundleExportVerifyAndWarmLoad(t *testing.T) {
@@ -498,7 +498,7 @@ func TestLlamaBundleProjectionOrientation(t *testing.T) {
 					bad := 0
 					for r := range h.Shape[0] {
 						for c := range h.Shape[1] {
-							got := cudadtype.BF16frombits(binary.LittleEndian.Uint16(raw[2*(r*h.Shape[1]+c):]))
+							got := cuda.BF16frombits(binary.LittleEndian.Uint16(raw[2*(r*h.Shape[1]+c):]))
 							if r >= p.out || c >= p.in || got != p.src[r*p.in+c] {
 								if bad == 0 {
 									t.Errorf("%s: header shape %v: element (%d, %d) = %v, want [out %d, in %d] element", name, h.Shape, r, c, got, p.out, p.in)

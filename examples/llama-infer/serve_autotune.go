@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/changeadmission"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/pairedtiming"
+	"github.com/tmc/lib/nvidia/x/host/eval"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Continual autotuning (serve.continual_autotune) challenges the serving
@@ -69,7 +69,7 @@ type serveAutotuneEngine interface {
 	// Session runs one IKET-traced timing session with c active and
 	// returns its spans: a capture span whose children are the steps.
 	// Every session of a round runs the same steps.
-	Session(ctx context.Context, c serveAutotuneCandidate) ([]cudaotlp.Span, error)
+	Session(ctx context.Context, c serveAutotuneCandidate) ([]cudaprof.Span, error)
 	// Swap makes c the live variant between steps. On error the
 	// incumbent stays live.
 	Swap(ctx context.Context, c serveAutotuneCandidate) error
@@ -120,7 +120,7 @@ type serveAutotuneTrial struct {
 	// ABBA is the comparison against the incumbent, set when the
 	// candidate reached gate 3. Its ratios are incumbent over candidate
 	// step sums: above 1 means the candidate is faster.
-	ABBA       pairedtiming.Summary
+	ABBA       timing.Summary
 	Promoted   bool
 	Start, End time.Time
 }
@@ -132,7 +132,7 @@ type serveAutotuneRound struct {
 	// Control is the A/A comparison of the starting incumbent with itself,
 	// and NoisePct its noise floor: the median over blocks of
 	// |ratio - 1|, in percent.
-	Control  pairedtiming.Summary
+	Control  timing.Summary
 	NoisePct float64
 	// Alpha is the significance level the round used.
 	Alpha  float64
@@ -142,19 +142,19 @@ type serveAutotuneRound struct {
 // verdict returns the round's admission outcome: RETAINED if a candidate
 // was promoted, REJECTED if candidates ran and none was, and WITHHELD for a
 // round that judged none, including a nil round.
-func (r *serveAutotuneRound) verdict() (changeadmission.Verdict, string) {
+func (r *serveAutotuneRound) verdict() (eval.AdmissionVerdict, string) {
 	switch {
 	case r == nil:
-		return changeadmission.Withheld, "no round"
+		return eval.Withheld, "no round"
 	case len(r.Trials) == 0:
-		return changeadmission.Withheld, "no candidates judged"
+		return eval.Withheld, "no candidates judged"
 	}
 	for _, t := range r.Trials {
 		if t.Promoted {
-			return changeadmission.Retained, fmt.Sprintf("promoted %s, champion %s", t.Candidate.ID, r.Champion.ID)
+			return eval.Retained, fmt.Sprintf("promoted %s, champion %s", t.Candidate.ID, r.Champion.ID)
 		}
 	}
-	return changeadmission.Rejected, fmt.Sprintf("none of %d candidates beat %s", len(r.Trials), r.Champion.ID)
+	return eval.Rejected, fmt.Sprintf("none of %d candidates beat %s", len(r.Trials), r.Champion.ID)
 }
 
 // runServeAutotune challenges incumbent with each candidate in turn,
@@ -164,7 +164,7 @@ func (r *serveAutotuneRound) verdict() (changeadmission.Verdict, string) {
 // fails.
 func runServeAutotune(ctx context.Context, eng serveAutotuneEngine, incumbent serveAutotuneCandidate, cands []serveAutotuneCandidate, opts serveAutotuneOptions) (*serveAutotuneRound, error) {
 	opts = opts.withDefaults()
-	if p := pairedtiming.SignTest(opts.Blocks, 0); p >= opts.Alpha {
+	if p := timing.SignTest(opts.Blocks, 0); p >= opts.Alpha {
 		return nil, fmt.Errorf("autotune: %d blocks cannot reach significance %v (best p %.4g)", opts.Blocks, opts.Alpha, p)
 	}
 	seen := map[string]bool{incumbent.ID: true}
@@ -209,7 +209,7 @@ func runServeAutotune(ctx context.Context, eng serveAutotuneEngine, incumbent se
 
 // serveAutotuneGates runs the four gates for c against incumbent and
 // returns the gate c failed, or "" once c is live.
-func serveAutotuneGates(ctx context.Context, eng serveAutotuneEngine, incumbent, c serveAutotuneCandidate, noisePct float64, opts serveAutotuneOptions, abba *pairedtiming.Summary) (string, error) {
+func serveAutotuneGates(ctx context.Context, eng serveAutotuneEngine, incumbent, c serveAutotuneCandidate, noisePct float64, opts serveAutotuneOptions, abba *timing.Summary) (string, error) {
 	if err := eng.Check(c); err != nil {
 		return serveAutotuneGateStatic, err
 	}
@@ -233,38 +233,38 @@ func serveAutotuneGates(ctx context.Context, eng serveAutotuneEngine, incumbent,
 
 // serveAutotuneABBA times blocks ABBA blocks of a and b, each sample one
 // session's step sum, and returns their paired summary.
-func serveAutotuneABBA(ctx context.Context, eng serveAutotuneEngine, a, b serveAutotuneCandidate, blocks int) (pairedtiming.Summary, error) {
-	bs := make([]pairedtiming.Block, blocks)
+func serveAutotuneABBA(ctx context.Context, eng serveAutotuneEngine, a, b serveAutotuneCandidate, blocks int) (timing.Summary, error) {
+	bs := make([]timing.Block, blocks)
 	for i := range bs {
-		var s [4][]cudaotlp.Span
+		var s [4][]cudaprof.Span
 		for j, c := range [4]serveAutotuneCandidate{a, b, b, a} {
 			if err := ctx.Err(); err != nil {
-				return pairedtiming.Summary{}, err
+				return timing.Summary{}, err
 			}
 			spans, err := eng.Session(ctx, c)
 			if err != nil {
-				return pairedtiming.Summary{}, fmt.Errorf("block %d session %d (%s): %w", i, j, c.ID, err)
+				return timing.Summary{}, fmt.Errorf("block %d session %d (%s): %w", i, j, c.ID, err)
 			}
 			s[j] = spans
 		}
 		a1, b1, err := serveAutotuneStepSums(s[0], s[1])
 		if err != nil {
-			return pairedtiming.Summary{}, fmt.Errorf("block %d: %w", i, err)
+			return timing.Summary{}, fmt.Errorf("block %d: %w", i, err)
 		}
 		a2, b2, err := serveAutotuneStepSums(s[3], s[2])
 		if err != nil {
-			return pairedtiming.Summary{}, fmt.Errorf("block %d: %w", i, err)
+			return timing.Summary{}, fmt.Errorf("block %d: %w", i, err)
 		}
-		bs[i] = pairedtiming.Block{A1: a1, B1: b1, B2: b2, A2: a2}
+		bs[i] = timing.Block{A1: a1, B1: b1, B2: b2, A2: a2}
 	}
-	return pairedtiming.Analyze(bs, 0)
+	return timing.Analyze(bs, 0)
 }
 
 // serveAutotuneStepSums compares two sessions with cudaotlp.DiffIKETSpans
 // and returns each one's step sum in nanoseconds. It fails unless both
 // sessions ran the same, nonempty, set of steps.
-func serveAutotuneStepSums(a, b []cudaotlp.Span) (aNs, bNs float64, err error) {
-	_, sum, err := cudaotlp.DiffIKETSpans("incumbent", a, "candidate", b)
+func serveAutotuneStepSums(a, b []cudaprof.Span) (aNs, bNs float64, err error) {
+	_, sum, err := cudaprof.DiffIKETSpans("incumbent", a, "candidate", b)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -306,9 +306,9 @@ func serveAutotuneNoisePct(ratios []float64) float64 {
 
 // lineage returns one candidate lineage span per trial, admitted or not,
 // in a trace derived from traceSeed.
-func (r *serveAutotuneRound) lineage(traceSeed string) ([]cudaotlp.Span, error) {
-	traceID := cudaotlp.DeterministicTraceID("llama_infer.autotune", traceSeed)
-	var spans []cudaotlp.Span
+func (r *serveAutotuneRound) lineage(traceSeed string) ([]cudaprof.Span, error) {
+	traceID := cudaprof.DeterministicTraceID("llama_infer.autotune", traceSeed)
+	var spans []cudaprof.Span
 	for _, t := range r.Trials {
 		status := "promoted"
 		if t.Gate != "" {
@@ -333,7 +333,7 @@ func (r *serveAutotuneRound) lineage(traceSeed string) ([]cudaotlp.Span, error) 
 		if t.Err != nil {
 			extra["error"] = t.Err.Error()
 		}
-		rec := cudaotlp.CandidateLineage{
+		rec := cudaprof.CandidateLineage{
 			CandidateID:       t.Candidate.ID,
 			ParentCandidateID: t.Parent,
 			Generation:        t.Generation,
@@ -347,7 +347,7 @@ func (r *serveAutotuneRound) lineage(traceSeed string) ([]cudaotlp.Span, error) 
 			Engine:            "llama-infer",
 			ExtraAttrs:        extra,
 		}
-		sp, err := cudaotlp.CandidateLineageSpan(traceID, "", rec)
+		sp, err := cudaprof.CandidateLineageSpan(traceID, "", rec)
 		if err != nil {
 			return nil, err
 		}

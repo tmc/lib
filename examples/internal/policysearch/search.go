@@ -9,16 +9,16 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/pdsim"
-	"github.com/tmc/lib/nvidia/x/goodput"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 // outcome converts simulator metrics to a goodput outcome. Latencies round
 // up to the nanosecond, so a p99 over its target stays over it.
-func outcome(m pdsim.SimMetrics) goodput.Outcome {
-	return goodput.Outcome{
+func outcome(m pdsim.SimMetrics) timing.GoodputOutcome {
+	return timing.GoodputOutcome{
 		Requests: m.NumRequests,
-		TTFTP99:  goodput.Millis(m.TTFTP99MS),
-		ITLP99:   goodput.Millis(m.ITLP99MS),
+		TTFTP99:  timing.Millis(m.TTFTP99MS),
+		ITLP99:   timing.Millis(m.ITLP99MS),
 	}
 }
 
@@ -64,7 +64,7 @@ type Score struct {
 	Metrics      pdsim.SimMetrics
 	// Ladder is a rate cell's goodput search, and ExtrapolatedRuns its
 	// runs scored as misses for leaving the envelope; see RateEvaluator.
-	Ladder           *goodput.Result
+	Ladder           *timing.GoodputResult
 	ExtrapolatedRuns int
 }
 
@@ -76,7 +76,7 @@ type Evaluator interface {
 // Simulator is an Evaluator that runs pdsim.
 type Simulator struct {
 	Config pdsim.SimConfig
-	SLO    goodput.SLO
+	SLO    timing.SLO
 }
 
 // Evaluate runs c in cell and scores it against s.SLO.
@@ -202,7 +202,7 @@ func extract(cands []Candidate, cells []Cell, scores [][]Score) *Result {
 
 // Table formats the goodput matrix under slo, one row per candidate,
 // marking each cell's best with * and the extracted choice with >.
-func (r *Result) Table(slo goodput.SLO) string {
+func (r *Result) Table(slo timing.SLO) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "goodput req/s at %v\n", slo)
 	if r.envelopeOwed() {

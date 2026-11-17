@@ -3,13 +3,12 @@ package main
 
 import (
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
 	"log"
-
-	"github.com/tmc/lib/nvidia/x/moonep"
 )
 
 func main() {
-	l, err := moonep.NewLayout(moonep.Config{S: 8, H: 16, K: 2, E: 4, R: 1}, 64*1024, 64*1024)
+	l, err := ncclx.NewLayout(ncclx.Config{S: 8, H: 16, K: 2, E: 4, R: 1}, 64*1024, 64*1024)
 	if err != nil {
 		log.Fatal(err)
 	}

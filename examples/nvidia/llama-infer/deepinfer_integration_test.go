@@ -8,10 +8,10 @@ import (
 
 	"github.com/tmc/lib/lm/speculative"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudagrammar"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	cudagrammar "github.com/tmc/lib/nvidia/x/host/grammar"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestSampleStepLogitsAndGrammarSpeculative(t *testing.T) {
@@ -132,14 +132,14 @@ func TestDecodeGraphSyncArbiterAndPingPongTimer(t *testing.T) {
 	// 1. Parse sync-guard modes.
 	for _, tc := range []struct {
 		in      string
-		want    cudacapture.SyncMode
+		want    cudaprof.SyncMode
 		wantErr bool
 	}{
-		{"", cudacapture.SyncAllow, false},
-		{"allow", cudacapture.SyncAllow, false},
-		{"WARN", cudacapture.SyncWarn, false},
-		{"reject", cudacapture.SyncReject, false},
-		{"invalid", cudacapture.SyncAllow, true},
+		{"", cudaprof.SyncAllow, false},
+		{"allow", cudaprof.SyncAllow, false},
+		{"WARN", cudaprof.SyncWarn, false},
+		{"reject", cudaprof.SyncReject, false},
+		{"invalid", cudaprof.SyncAllow, true},
 	} {
 		got, err := parseSyncGuardMode(tc.in)
 		if (err != nil) != tc.wantErr || got != tc.want {
@@ -156,17 +156,17 @@ func TestDecodeGraphSyncArbiterAndPingPongTimer(t *testing.T) {
 	}
 
 	// 2. SyncReject blocks synchronous Step(pos, nil) and Step(pos, nonNilStream) before launch.
-	arbiter := newDecodeSyncArbiter(cudacapture.SyncReject, nil)
+	arbiter := newDecodeSyncArbiter(cudaprof.SyncReject, nil)
 	dg.SetSyncArbiter(arbiter)
 
-	if _, err := dg.Step(1, nil); !errors.Is(err, cudacapture.ErrForbiddenSync) {
+	if _, err := dg.Step(1, nil); !errors.Is(err, cudaprof.ErrForbiddenSync) {
 		t.Fatalf("dg.Step(1, nil) under SyncReject = %v, want ErrForbiddenSync", err)
 	}
 	if len(h.launched) != 0 {
 		t.Fatalf("dg.Step under SyncReject launched %d times, want 0", len(h.launched))
 	}
 	fakeStream := new(cuda.Stream)
-	if _, err := dg.Step(1, fakeStream); !errors.Is(err, cudacapture.ErrForbiddenSync) {
+	if _, err := dg.Step(1, fakeStream); !errors.Is(err, cudaprof.ErrForbiddenSync) {
 		t.Fatalf("dg.Step(1, stream) under SyncReject = %v, want ErrForbiddenSync", err)
 	}
 
@@ -180,16 +180,16 @@ func TestDecodeGraphSyncArbiterAndPingPongTimer(t *testing.T) {
 	dg.SetSyncArbiter(nil)
 
 	// 3. PingPongTimer simulated replay integration on DecodeGraph.
-	timer, err := cudagraph.NewPingPongTimer(cudagraph.PingPongTimerConfig{
+	timer, err := graph.NewPingPongTimer(graph.PingPongTimerConfig{
 		NumEventNodes: 2,
 		HistoryCap:    4,
 	})
 	if err != nil {
 		t.Fatalf("NewPingPongTimer: %v", err)
 	}
-	nodes := []cudagraph.EventRecordNode{
-		cudagraph.NewEventRecordNode(11),
-		cudagraph.NewEventRecordNode(12),
+	nodes := []graph.EventRecordNode{
+		graph.NewEventRecordNode(11),
+		graph.NewEventRecordNode(12),
 	}
 	if err := dg.AttachPingPongTimer(timer, 77, nodes); err != nil {
 		t.Fatalf("AttachPingPongTimer: %v", err)

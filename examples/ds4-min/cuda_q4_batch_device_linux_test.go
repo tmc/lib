@@ -15,9 +15,8 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4imatrix"
 	"github.com/tmc/lib/examples/ds4-min/dsv4tools"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 func TestCUDAQ4BatchPreflight(t *testing.T) {
@@ -63,8 +62,8 @@ func TestCUDAQ4BatchPreflight(t *testing.T) {
 	}
 	var f *cudaFoundation
 	var tensor cudaModelTensor
-	var bytes cudamem.Slice[byte]
-	var values cudamem.Slice[float32]
+	var bytes cuda.Slice[byte]
+	var values cuda.Slice[float32]
 	for _, tc := range []struct {
 		name string
 		call func() error
@@ -130,7 +129,7 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 		}
 		mutant := strings.Replace(source, site, replacement, 1)
 		t.Logf("mutation=%s source_sha256=%x mutant_sha256=%x", mutation, sha256.Sum256([]byte(source)), sha256.Sum256([]byte(mutant)))
-		program, err := nvrtcx.Compile(mutant, cudaMathCompileOptions(major, minor)...)
+		program, err := nvrtc.Compile(mutant, cudaMathCompileOptions(major, minor)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,15 +161,15 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	allocFloat := func(n int) cudamem.Slice[float32] { return cudaTestAlloc(t, f, n) }
-	allocByte := func(n int) cudamem.Slice[byte] { return cudaExpertAllocBytes(t, f, n) }
-	allocIDs := func(n int) cudamem.Slice[int32] {
-		s, err := cudamem.Alloc[int32](dev, n)
+	allocFloat := func(n int) cuda.Slice[float32] { return cudaTestAlloc(t, f, n) }
+	allocByte := func(n int) cuda.Slice[byte] { return cudaExpertAllocBytes(t, f, n) }
+	allocIDs := func(n int) cuda.Slice[int32] {
+		s, err := cuda.Alloc[int32](dev, n)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			if err := s.Free(); err != nil {
+			if err := s.Close(); err != nil {
 				t.Error(err)
 			}
 		})
@@ -252,7 +251,7 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 			tensor  cudaModelTensor
 			raw     []byte
 			name    string
-			output  cudamem.Slice[float32]
+			output  cuda.Slice[float32]
 			slotted bool
 		}{{tensor, raw, "gate", gate, false}, {upTensor, upRaw, "up", up, false}, {tensor, raw, "down", down, true}} {
 			got := cudaTestRead(t, stage.output)
@@ -412,7 +411,7 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	check := func() error {
-		outputs := []cudamem.Slice[float32]{d.expertGate, d.expertUp, d.q4Mid, d.expertDown}
+		outputs := []cuda.Slice[float32]{d.expertGate, d.expertUp, d.q4Mid, d.expertDown}
 		if d.profileMid.Len() != 0 {
 			outputs = append(outputs, d.profileMid)
 		}
@@ -436,7 +435,7 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 	want := make([][]float32, 4)
 	for token := range rows {
 		s := &rows[token]
-		for stage, pair := range [][2]cudamem.Slice[float32]{{s.expertGate, d.expertGate}, {s.expertUp, d.expertUp}, {s.expertMid, d.q4Mid}, {s.expertDown, d.expertDown}} {
+		for stage, pair := range [][2]cuda.Slice[float32]{{s.expertGate, d.expertGate}, {s.expertUp, d.expertUp}, {s.expertMid, d.q4Mid}, {s.expertDown, d.expertDown}} {
 			a := cudaTestRead(t, q4BatchTokenSlice(pair[1], token))
 			b := cudaTestRead(t, pair[0])
 			q4BatchDump(t, fmt.Sprintf("batch-stage%d-token%d", stage, token), a)
@@ -447,7 +446,7 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 			}
 			want[stage] = append(want[stage], b...)
 		}
-		for _, pair := range [][2]cudamem.Slice[byte]{{s.q8KInput, d.q4Input}, {s.q8KExperts, d.q4Experts}} {
+		for _, pair := range [][2]cuda.Slice[byte]{{s.q8KInput, d.q4Input}, {s.q8KExperts, d.q4Experts}} {
 			b := make([]byte, pair[0].Len())
 			if err := pair[0].CopyToHost(b); err != nil {
 				t.Fatal(err)
@@ -466,7 +465,7 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 	}
 	// Recheck every result after collector-on; none may survive from the
 	// first call, and collector-only dispatch mutations must be observable.
-	for stage, out := range []cudamem.Slice[float32]{d.expertGate, d.expertUp, d.q4Mid, d.expertDown} {
+	for stage, out := range []cuda.Slice[float32]{d.expertGate, d.expertUp, d.q4Mid, d.expertDown} {
 		got := cudaTestRead(t, out)
 		q4BatchDump(t, fmt.Sprintf("collector-stage%d", stage), got)
 		for i, v := range got {
@@ -485,7 +484,7 @@ func TestCUDAQ4BatchDevice(t *testing.T) {
 	t.Logf("cases=3 ran=3 skipped=0 stages=4 exact_float_values=%d exact_q8k_bytes=%d collector_mid_values=%d", 12*(2048*3+4096), 2*4096/256*292+12*2048/256*292, len(profileMid))
 }
 
-func q4BatchTokenSlice(s cudamem.Slice[float32], token int) cudamem.Slice[float32] {
+func q4BatchTokenSlice(s cuda.Slice[float32], token int) cuda.Slice[float32] {
 	return s.Slice(token*(s.Len()/2), (token+1)*(s.Len()/2))
 }
 

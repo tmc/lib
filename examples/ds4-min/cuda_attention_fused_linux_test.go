@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAAttentionFusedBits(t *testing.T) {
@@ -42,7 +42,7 @@ func TestCUDAAttentionFusedBits(t *testing.T) {
 
 	compile := func(source, name string) attentionFns {
 		t.Helper()
-		program, err := nvrtcx.Compile(source, nvrtcx.WithName(name+".cu"), nvrtcx.WithArch(r.major, r.minor))
+		program, err := nvrtc.Compile(source, nvrtc.WithName(name+".cu"), nvrtc.WithArch(r.major, r.minor))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,7 +310,7 @@ func TestCUDAAttentionProfile(t *testing.T) {
 		})
 		measure(fmt.Sprintf("nComp=%d/prepare", nComp), func() error {
 			return r.device.WithContext(func() error {
-				return cudalaunch.Kernel(r.mixedAttentionPrepareFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(
+				return cuda.RawKernel(r.mixedAttentionPrepareFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(
 					dq, dk, sink.device, dr, dc, allowed, scores, denominators, out, uint32(position), uint32(2), uint32(capacity), uint32(nComp))
 			})
 		})
@@ -318,14 +318,14 @@ func TestCUDAAttentionProfile(t *testing.T) {
 		tileGridX := uint32((total + 15) / 16)
 		measure(fmt.Sprintf("nComp=%d/scores_tile", nComp), func() error {
 			return r.device.WithContext(func() error {
-				return cudalaunch.Kernel(r.mixedAttentionTileScoresFn).Grid(tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.device.DefaultStream()).Launch(
+				return cuda.RawKernel(r.mixedAttentionTileScoresFn).Grid(tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.device.DefaultStream()).Launch(
 					dr, dc, allowed, scores, out, uint32(position), uint32(capacity), uint32(nComp))
 			})
 		})
 		shmemFinal := uint32(total * 4 * cudaFinalizeHeadsPerBlock)
 		measure(fmt.Sprintf("nComp=%d/finalize", nComp), func() error {
 			return r.device.WithContext(func() error {
-				return cudalaunch.Kernel(r.mixedAttentionFinalizeFn).Grid(64/cudaFinalizeHeadsPerBlock, 1, 1).Block(cudaFinalizeThreads, 1, 1).SharedMem(shmemFinal).On(r.device.DefaultStream()).Launch(
+				return cuda.RawKernel(r.mixedAttentionFinalizeFn).Grid(64/cudaFinalizeHeadsPerBlock, 1, 1).Block(cudaFinalizeThreads, 1, 1).SharedMem(shmemFinal).On(r.device.DefaultStream()).Launch(
 					sink.device, dr, dc, allowed, scores, denominators, out, uint32(position), uint32(capacity), uint32(nComp))
 			})
 		})

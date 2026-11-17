@@ -7,11 +7,11 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	stepplan "github.com/tmc/lib/nvidia/x/ir/plan"
 )
 
-func syntheticInt32Slice(t *testing.T, n int) cudamem.Slice[int32] {
+func syntheticInt32Slice(t *testing.T, n int) cuda.Slice[int32] {
 	t.Helper()
 	type sliceLayout struct {
 		ptr      driver.DevicePtr
@@ -20,7 +20,7 @@ func syntheticInt32Slice(t *testing.T, n int) cudamem.Slice[int32] {
 		elemSize uintptr
 		alloc    uintptr
 	}
-	var s cudamem.Slice[int32]
+	var s cuda.Slice[int32]
 	if unsafe.Sizeof(s) != unsafe.Sizeof(sliceLayout{}) {
 		t.Fatalf("cudamem.Slice[int32] size=%d, want %d", unsafe.Sizeof(s), unsafe.Sizeof(sliceLayout{}))
 	}

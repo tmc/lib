@@ -5,7 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaDSparkHistory owns trusted target features, separate from support KV.
@@ -13,7 +13,7 @@ import (
 // complete successful target step. Rows are lane-mean feature vectors.
 type cudaDSparkHistory struct {
 	owner   *cudaDSparkFeatures
-	values  cudamem.Slice[float32]
+	values  cuda.Slice[float32]
 	journal *dsparkFeatureJournal
 	width   int
 }
@@ -33,7 +33,7 @@ func newCUDADSparkHistory(f *cudaDSparkFeatures, block int) (*cudaDSparkHistory,
 	if err != nil {
 		return nil, err
 	}
-	storage, err := cudamem.Alloc[float32](f.r.device, values)
+	storage, err := cuda.Alloc[float32](f.r.device, values)
 	h := &cudaDSparkHistory{owner: f, values: storage, journal: j, width: len(f.targets) * Flash.Embed}
 	if err != nil {
 		return nil, finishBackendCleanup(err, h)
@@ -58,12 +58,12 @@ func (h *cudaDSparkHistory) record(f *cudaDSparkFeatures) error {
 	return h.journal.append(f.position, f.token, h.journal.epoch)
 }
 
-func (h *cudaDSparkHistory) row(position int) (cudamem.Slice[float32], error) {
+func (h *cudaDSparkHistory) row(position int) (cuda.Slice[float32], error) {
 	if h == nil || h.owner == nil || !h.owner.bound() || h.journal == nil {
-		return cudamem.Slice[float32]{}, fmt.Errorf("cuda dspark history: unavailable")
+		return cuda.Slice[float32]{}, fmt.Errorf("cuda dspark history: unavailable")
 	}
 	if _, err := h.journal.row(position, h.journal.epoch); err != nil {
-		return cudamem.Slice[float32]{}, err
+		return cuda.Slice[float32]{}, err
 	}
 	slot := position % len(h.journal.rows)
 	return h.values.Slice(slot*h.width, (slot+1)*h.width), nil
@@ -88,11 +88,11 @@ func (h *cudaDSparkHistory) close() error {
 	if h == nil {
 		return nil
 	}
-	if err := h.values.Free(); err != nil {
+	if err := h.values.Close(); err != nil {
 		return err
 	}
 	h.owner, h.journal = nil, nil
-	h.values = cudamem.Slice[float32]{}
+	h.values = cuda.Slice[float32]{}
 	return nil
 }
 

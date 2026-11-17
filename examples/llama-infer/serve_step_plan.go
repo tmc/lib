@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
+	stepplan "github.com/tmc/lib/nvidia/x/ir/plan"
 )
 
 // A serveStepPlan is the generated step plan of a serving step: the

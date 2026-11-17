@@ -8,8 +8,7 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_attention.cu
@@ -26,9 +25,9 @@ type shapeAttentionRequest struct {
 	useMask                                     bool
 }
 
-func shapeCacheLayerBuffer(cache *cudaShapeCache, layer int, name string) (cudamem.Slice[float32], error) {
+func shapeCacheLayerBuffer(cache *cudaShapeCache, layer int, name string) (cuda.Slice[float32], error) {
 	if cache == nil || cache.closed || len(cache.buffers) != len(cache.plan.buffers) {
-		return cudamem.Slice[float32]{}, errors.New("cuda shape attention: closed or incomplete cache")
+		return cuda.Slice[float32]{}, errors.New("cuda shape attention: closed or incomplete cache")
 	}
 	for i, p := range cache.plan.buffers {
 		if p.layer == layer && p.name == name {
@@ -39,21 +38,21 @@ func shapeCacheLayerBuffer(cache *cudaShapeCache, layer int, name string) (cudam
 			return v, nil
 		}
 	}
-	return cudamem.Slice[float32]{}, errors.New("cuda shape attention: missing cache buffer")
+	return cuda.Slice[float32]{}, errors.New("cuda shape attention: missing cache buffer")
 }
 
 // encodeShapeAttention consumes actual State Q, persistent cache rows and
 // borrowed sinks/mask into State heads. The compiled entry and its module are
 // borrowed; this bounded mixed-decode route is not full forward admission.
-func encodeShapeAttention(state *cudaShapeForward, fn driver.Function, req shapeAttentionRequest, sinks, mask cudamem.Slice[float32]) error {
-	return encodeShapeAttentionRoute(state, fn, req, sinks, mask, cudamem.Slice[float32]{}, false)
+func encodeShapeAttention(state *cudaShapeForward, fn driver.Function, req shapeAttentionRequest, sinks, mask cuda.Slice[float32]) error {
+	return encodeShapeAttentionRoute(state, fn, req, sinks, mask, cuda.Slice[float32]{}, false)
 }
 
-func encodeShapeAttentionExternal(state *cudaShapeForward, fn driver.Function, req shapeAttentionRequest, sinks, mask, scores cudamem.Slice[float32]) error {
+func encodeShapeAttentionExternal(state *cudaShapeForward, fn driver.Function, req shapeAttentionRequest, sinks, mask, scores cuda.Slice[float32]) error {
 	return encodeShapeAttentionRoute(state, fn, req, sinks, mask, scores, true)
 }
 
-func encodeShapeAttentionRoute(state *cudaShapeForward, fn driver.Function, req shapeAttentionRequest, sinks, mask, scores cudamem.Slice[float32], external bool) error {
+func encodeShapeAttentionRoute(state *cudaShapeForward, fn driver.Function, req shapeAttentionRequest, sinks, mask, scores cuda.Slice[float32], external bool) error {
 	if state == nil || state.closed || fn == 0 || state.cache == nil || state.cache.r != state.r {
 		return errors.New("cuda shape attention: closed or mismatched state")
 	}
@@ -126,7 +125,7 @@ func encodeShapeAttentionRoute(state *cudaShapeForward, fn driver.Function, req 
 		return errors.New("cuda shape attention: invalid query, output or mask extent")
 	}
 	ranges := []mxfp4DeviceRange{}
-	for _, v := range []cudamem.Slice[float32]{q, heads, sinks, raw} {
+	for _, v := range []cuda.Slice[float32]{q, heads, sinks, raw} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len()) * 4})
 	}
 	if layer.CompressRatio != 0 {
@@ -150,8 +149,8 @@ func encodeShapeAttentionRoute(state *cudaShapeForward, fn driver.Function, req 
 	}
 	return state.r.withContext(func() error {
 		if external {
-			return cudalaunch.Kernel(fn).Grid(1, uint32(c.Heads), 1).Block(512, 1, 1).On(state.r.stream()).Launch(heads, sinks, q, raw, comp, maskPtr, useMask, uint32(1), req.position, req.rawRows, cap, req.rawStart, req.compressedRows, uint32(c.SlidingWindow), uint32(layer.CompressRatio), uint32(c.Heads), uint32(c.HeadDim), scores, scoreStride, uint32(0))
+			return cuda.RawKernel(fn).Grid(1, uint32(c.Heads), 1).Block(512, 1, 1).On(state.r.stream()).Launch(heads, sinks, q, raw, comp, maskPtr, useMask, uint32(1), req.position, req.rawRows, cap, req.rawStart, req.compressedRows, uint32(c.SlidingWindow), uint32(layer.CompressRatio), uint32(c.Heads), uint32(c.HeadDim), scores, scoreStride, uint32(0))
 		}
-		return cudalaunch.Kernel(fn).Grid(1, uint32(c.Heads), 1).Block(512, 1, 1).On(state.r.stream()).Launch(heads, sinks, q, raw, comp, maskPtr, useMask, uint32(1), req.position, req.rawRows, cap, req.rawStart, req.compressedRows, uint32(c.SlidingWindow), uint32(layer.CompressRatio), uint32(c.Heads), uint32(c.HeadDim), uint32(0))
+		return cuda.RawKernel(fn).Grid(1, uint32(c.Heads), 1).Block(512, 1, 1).On(state.r.stream()).Launch(heads, sinks, q, raw, comp, maskPtr, useMask, uint32(1), req.position, req.rawRows, cap, req.rawStart, req.compressedRows, uint32(c.SlidingWindow), uint32(layer.CompressRatio), uint32(c.Heads), uint32(c.HeadDim), uint32(0))
 	})
 }

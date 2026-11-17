@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 func TestMKNativeGateRejectsPresenceOnlyLock(t *testing.T) {
@@ -43,7 +43,7 @@ func TestMKNativeGateRejectsPresenceOnlyLock(t *testing.T) {
 
 func TestMKNativeGateAcceptsGenuineInheritedLockOnHost(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "gpu-lock")
-	h, err := cudalock.Acquire(context.Background(), cudalock.WithDir(dir), cudalock.WithLabel("mk-host-test"))
+	h, err := lock.Acquire(context.Background(), lock.WithDir(dir), lock.WithLabel("mk-host-test"))
 	if err != nil {
 		t.Fatalf("cudalock.Acquire: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestSearchNativeEndToEndMilestone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("driver.DriverGetVersion: %v", err)
 	}
-	smArch := cudadevicetable.TargetName(major, minor)
+	smArch := devicetable.TargetName(major, minor)
 	t.Logf("GPU provenance: device=%q arch=%s (sm_%d%d) driver=%d cuda=%s workDir=%s",
 		gpuName, smArch, major, minor, drvVersion, cudaVer, workDir)
 

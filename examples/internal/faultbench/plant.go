@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/blindeval"
+	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 // A Class is a kind of planted fault.
@@ -343,7 +343,7 @@ func (k *Key) Seal(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("seal: %w", err)
 	}
-	return blindeval.Seal(filepath.Join(sealed, "key.json"), append(data, '\n'))
+	return eval.Seal(filepath.Join(sealed, "key.json"), append(data, '\n'))
 }
 
 func writeJSON(path string, v any) error {
@@ -357,7 +357,7 @@ func writeJSON(path string, v any) error {
 // ReadKey reads and checks the sealed key at path, whose digest Seal
 // returned.
 func ReadKey(path, digest string) (*Key, error) {
-	data, err := blindeval.Open(path, digest)
+	data, err := eval.Open(path, digest)
 	if err != nil {
 		return nil, fmt.Errorf("read key: %w", err)
 	}

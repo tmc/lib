@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // TestDrafterHostMatchesKernels runs mk_drafter_fuse and then DraftK
@@ -18,7 +18,7 @@ import (
 // host emulator, for every bonus token, and compares the fused state and
 // the drafted tokens with SpecDrafter.DraftTokens.
 func TestDrafterHostMatchesKernels(t *testing.T) {
-	if _, err := cudahostemu.Compiler(); errors.Is(err, cudahostemu.ErrNoCompiler) {
+	if _, err := hostemu.Compiler(); errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip(err)
 	}
 	const (
@@ -69,10 +69,10 @@ func TestDrafterHostMatchesKernels(t *testing.T) {
 			eg_emu_launch(dim3(1), dim3(64), 0, mk_drafter_step, s, step_weights, lm_head, embed, drafts + c * K, k, H, V, (const int32_t*)nullptr);
 		}
 	}`, vocabSize, draftK, numTaps, hiddenDim, vocabSize)
-	out, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+	out, err := hostemu.Run(context.Background(), t.TempDir(), hostemu.Program{
 		Source: src,
 		Launch: launch,
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "taps", CType: "float", Data: f32bytes(taps)},
 			{Name: "row", CType: "int32_t", Data: binary.LittleEndian.AppendUint32(nil, row)},
 			{Name: "bonus", CType: "int32_t", Data: bonus},
@@ -80,9 +80,9 @@ func TestDrafterHostMatchesKernels(t *testing.T) {
 			{Name: "fuse_weights", CType: "float", Data: f32bytes(sd.FuseWeights)},
 			{Name: "step_weights", CType: "float", Data: f32bytes(sd.StepWeights)},
 			{Name: "lm_head", CType: "float", Data: f32bytes(sd.LMHead)},
-			{Name: "fused", CType: "float", Data: cudahostemu.Poison(4 * len(wantFused))},
-			{Name: "state", CType: "float", Data: cudahostemu.Poison(4 * len(wantFused))},
-			{Name: "drafts", CType: "int32_t", Data: cudahostemu.Poison(4 * len(wantDrafts))},
+			{Name: "fused", CType: "float", Data: hostemu.Poison(4 * len(wantFused))},
+			{Name: "state", CType: "float", Data: hostemu.Poison(4 * len(wantFused))},
+			{Name: "drafts", CType: "int32_t", Data: hostemu.Poison(4 * len(wantDrafts))},
 		},
 	})
 	if err != nil {

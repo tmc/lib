@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // ABBAPair records one paired trial comparing candidate (A) against baseline (B)
@@ -22,7 +22,7 @@ type ABBAPair struct {
 
 	// CandidateGPU and BaselineGPU are the arms' GPU telemetry windows
 	// (-telemetry), or nil if the pair was run without it.
-	CandidateGPU, BaselineGPU *nvtelemetry.SpanWindow
+	CandidateGPU, BaselineGPU *telemetry.SpanWindow
 }
 
 // ABBASummary holds the statistical evaluation of a set of paired ABBA trials.
@@ -91,7 +91,7 @@ func EvaluateABBAPairs(pairs []ABBAPair) (ABBASummary, error) {
 	}
 	cand := make([]time.Duration, len(pairs))
 	base := make([]time.Duration, len(pairs))
-	var windows []nvtelemetry.SpanWindow
+	var windows []telemetry.SpanWindow
 	summary := ABBASummary{
 		Pairs:          len(pairs),
 		ZeroFallback:   true,
@@ -138,7 +138,7 @@ func EvaluateABBAPairs(pairs []ABBAPair) (ABBASummary, error) {
 	}
 	if len(windows) > 0 {
 		summary.ClocksChecked = true
-		if err := nvtelemetry.Stable(windows, 0); err != nil {
+		if err := telemetry.Stable(windows, 0); err != nil {
 			summary.ClockDrift = err.Error()
 		}
 	}

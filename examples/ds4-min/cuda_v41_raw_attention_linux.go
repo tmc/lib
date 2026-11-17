@@ -12,9 +12,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_v41_raw_attention.cu
@@ -33,9 +32,9 @@ type cudaV41RawAttention struct {
 	ops                    *cudaV41Ops
 	module                 driver.Module
 	copy, commit, attend   driver.Function
-	q, kv, ring, frequency cudamem.Slice[float32]
-	scores, scoresStorage  cudamem.Slice[float32]
-	pending                []cudamem.Slice[float32]
+	q, kv, ring, frequency cuda.Slice[float32]
+	scores, scoresStorage  cuda.Slice[float32]
+	pending                []cuda.Slice[float32]
 	position, context      uint32
 	valid, closing         bool
 	drainProbe             func() error // optional uncertainty seam; nil uses the owning stream drain
@@ -49,7 +48,7 @@ func compileCUDAV41RawAttention(r *cudaFoundation, context uint32, source string
 	return compileCUDAV41RawAttentionCaptured(r, context, source, nil)
 }
 
-func compileCUDAV41RawAttentionCaptured(r *cudaFoundation, context uint32, source string, capture func(*nvrtcx.CompiledModule) error) (*cudaV41RawAttention, error) {
+func compileCUDAV41RawAttentionCaptured(r *cudaFoundation, context uint32, source string, capture func(*nvrtc.CompiledModule) error) (*cudaV41RawAttention, error) {
 	if r == nil || r.device == nil || context == 0 || context > 1048576 {
 		return nil, errors.New("V4.1 raw attention: invalid foundation or context")
 	}
@@ -57,9 +56,9 @@ func compileCUDAV41RawAttentionCaptured(r *cudaFoundation, context uint32, sourc
 	var err error
 	s.ops, err = newCUDAV41Ops(r)
 	if err == nil {
-		options := []nvrtcx.Option{nvrtcx.WithName("cuda_v41_raw_attention.cu"), nvrtcx.WithDeviceArch(r.device)}
+		options := []nvrtc.Option{nvrtc.WithName("cuda_v41_raw_attention.cu"), nvrtc.WithDeviceArch(r.device)}
 		if capture != nil {
-			options = append(options, nvrtcx.WithNoCache())
+			options = append(options, nvrtc.WithNoCache())
 		}
 		p, e := compileCUDAV41Device(source, options...)
 		err = e
@@ -67,7 +66,7 @@ func compileCUDAV41RawAttentionCaptured(r *cudaFoundation, context uint32, sourc
 			err = capture(p)
 		}
 		if err == nil {
-			s.module, _, err = p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+			s.module, _, err = p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 		}
 	}
 	if err == nil {
@@ -86,11 +85,11 @@ func compileCUDAV41RawAttentionCaptured(r *cudaFoundation, context uint32, sourc
 		})
 	}
 	for _, v := range []struct {
-		dst *cudamem.Slice[float32]
+		dst *cuda.Slice[float32]
 		n   int
 	}{{&s.q, 64 * 512}, {&s.kv, 512}, {&s.ring, 128 * 512}, {&s.frequency, 32}, {&s.scoresStorage, 64*128 + 64}} {
 		if err == nil {
-			*v.dst, err = cudamem.Alloc[float32](r.device, v.n)
+			*v.dst, err = cuda.Alloc[float32](r.device, v.n)
 		}
 	}
 	if err == nil {
@@ -125,10 +124,10 @@ func (s *cudaV41RawAttention) Reset() error {
 		if err := syncStream(s.r.stream()); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(s.copy).Grid(256, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.ring, s.ring, uint32(128*512), uint32(1)); err != nil {
+		if err := cuda.RawKernel(s.copy).Grid(256, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.ring, s.ring, uint32(128*512), uint32(1)); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(s.copy).Grid(33, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.scoresStorage, s.scoresStorage, uint32(64*128+64), uint32(1)); err != nil {
+		if err := cuda.RawKernel(s.copy).Grid(33, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.scoresStorage, s.scoresStorage, uint32(64*128+64), uint32(1)); err != nil {
 			return err
 		}
 		return syncStream(s.r.stream())
@@ -142,7 +141,7 @@ func (s *cudaV41RawAttention) Reset() error {
 	return nil
 }
 
-func (s *cudaV41RawAttention) Append(out, q, kv, sinks cudamem.Slice[float32], position uint32) error {
+func (s *cudaV41RawAttention) Append(out, q, kv, sinks cuda.Slice[float32], position uint32) error {
 	if s == nil {
 		return errors.New("V4.1 raw attention: closed")
 	}
@@ -160,7 +159,7 @@ func (s *cudaV41RawAttention) Append(out, q, kv, sinks cudamem.Slice[float32], p
 	if s.scores.Len() != 64*128 || s.scoresStorage.Len() != 64*128+64 || s.scores.Ptr() != s.scoresStorage.Slice(32, 32+64*128).Ptr() {
 		return errors.New("V4.1 raw attention: invalid score workspace")
 	}
-	views := []cudamem.Slice[float32]{out, q, kv, sinks, s.q, s.kv, s.ring, s.frequency, s.scoresStorage}
+	views := []cuda.Slice[float32]{out, q, kv, sinks, s.q, s.kv, s.ring, s.frequency, s.scoresStorage}
 	for i, a := range views {
 		lo, n := uint64(a.Ptr()), uint64(a.Len())*4
 		if lo == 0 || lo > math.MaxUint64-n {
@@ -177,10 +176,10 @@ func (s *cudaV41RawAttention) Append(out, q, kv, sinks cudamem.Slice[float32], p
 		}
 	}
 	s.valid = false
-	s.pending = []cudamem.Slice[float32]{out, q, kv, sinks}
+	s.pending = []cuda.Slice[float32]{out, q, kv, sinks}
 	err := s.r.device.WithContext(func() error {
-		for _, v := range []struct{ dst, src cudamem.Slice[float32] }{{s.q, q}, {s.kv, kv}} {
-			if err := cudalaunch.Kernel(s.copy).Grid(uint32((v.src.Len()+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(v.dst, v.src, uint32(v.src.Len()), uint32(0)); err != nil {
+		for _, v := range []struct{ dst, src cuda.Slice[float32] }{{s.q, q}, {s.kv, kv}} {
+			if err := cuda.RawKernel(s.copy).Grid(uint32((v.src.Len()+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(v.dst, v.src, uint32(v.src.Len()), uint32(0)); err != nil {
 				return err
 			}
 		}
@@ -197,10 +196,10 @@ func (s *cudaV41RawAttention) Append(out, q, kv, sinks cudamem.Slice[float32], p
 	}
 	if err == nil {
 		err = s.r.device.WithContext(func() error {
-			if e := cudalaunch.Kernel(s.commit).Grid(2, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.ring, s.kv, position); e != nil {
+			if e := cuda.RawKernel(s.commit).Grid(2, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.ring, s.kv, position); e != nil {
 				return e
 			}
-			return cudalaunch.Kernel(s.attend).Grid(2, 1, 1).Block(32, 1, 1).On(s.r.stream()).Launch(out, s.q, s.ring, sinks, s.scores, position)
+			return cuda.RawKernel(s.attend).Grid(2, 1, 1).Block(32, 1, 1).On(s.r.stream()).Launch(out, s.q, s.ring, sinks, s.scores, position)
 		})
 	}
 	if err == nil {
@@ -261,15 +260,15 @@ func (s *cudaV41RawAttention) Close() error {
 	}
 	s.pending = nil
 	var failures []error
-	for _, v := range []*cudamem.Slice[float32]{&s.q, &s.kv, &s.ring, &s.frequency, &s.scoresStorage} {
-		if err := v.Free(); err != nil {
+	for _, v := range []*cuda.Slice[float32]{&s.q, &s.kv, &s.ring, &s.frequency, &s.scoresStorage} {
+		if err := v.Close(); err != nil {
 			failures = append(failures, err)
 		} else {
-			*v = cudamem.Slice[float32]{}
+			*v = cuda.Slice[float32]{}
 		}
 	}
 	if s.scoresStorage.Ptr() == 0 {
-		s.scores = cudamem.Slice[float32]{}
+		s.scores = cuda.Slice[float32]{}
 	}
 	if len(failures) != 0 {
 		return errors.Join(failures...)

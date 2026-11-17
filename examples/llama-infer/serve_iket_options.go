@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // grpcMetadataTraceHeader is X-Llama-Trace (traceHeader in request_trace.go)
@@ -448,7 +448,7 @@ func buildHostSessionSpan(
 	traceID, sessionSpanID, name, phase string,
 	startNs, endNs uint64,
 	extraAttrs map[string]any,
-) cudaotlp.Span {
+) cudaprof.Span {
 	if endNs <= startNs {
 		endNs = startNs + 1
 	}
@@ -465,7 +465,7 @@ func buildHostSessionSpan(
 	for k, v := range extraAttrs {
 		attrs[k] = v
 	}
-	return cudaotlp.Span{
+	return cudaprof.Span{
 		TraceID:  traceID,
 		SpanID:   deriveServeHexID(fmt.Sprintf("host:%s:%s:%d:%d", traceID, name, startNs, endNs), 8),
 		ParentID: sessionSpanID,
@@ -486,7 +486,7 @@ func buildInterstepHostSpans(
 	prefillEndNs uint64,
 	drainWallNs, layoutWallNs int64,
 	drainBytes, layoutBytes int,
-) (drainSpan, layoutSpan cudaotlp.Span) {
+) (drainSpan, layoutSpan cudaprof.Span) {
 	drainDur := uint64(max(drainWallNs, 1))
 	layoutDur := uint64(max(layoutWallNs, 1))
 	drainStart := prefillEndNs
@@ -521,8 +521,8 @@ func buildInterstepHostSpans(
 // [cudaotlp.CheckSessionCoverage] measures it: the union of the non-host
 // children plus the host children's measured host.wall_duration_ns. A host
 // span stretched past its measured duration is rejected.
-func validateSessionSpanCoverage(spans []cudaotlp.Span, minCoverage float64) (coverage float64, sessionDurNs uint64, coveredDurNs uint64, err error) {
-	c, err := cudaotlp.CheckSessionCoverage(spans, minCoverage)
+func validateSessionSpanCoverage(spans []cudaprof.Span, minCoverage float64) (coverage float64, sessionDurNs uint64, coveredDurNs uint64, err error) {
+	c, err := cudaprof.CheckSessionCoverage(spans, minCoverage)
 	if err != nil {
 		err = fmt.Errorf("validate session span coverage: %w", err)
 	}

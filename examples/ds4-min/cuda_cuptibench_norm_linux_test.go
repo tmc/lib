@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cuptibench"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // BenchmarkCUDARMSNormQuant measures RMS normalization chained with Q8_1 and Q8_0
@@ -102,13 +102,13 @@ func cudaCUPTIRMSNormQuantQ81(b *testing.B, tokens int) {
 		return q81Out.CopyFromHost(poisonQ81)
 	}
 
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable inputs; intermediates poisoned before each iteration",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }
 
@@ -167,13 +167,13 @@ func cudaCUPTIRMSNormQuantQ80(b *testing.B, tokens int) {
 		return q80Out.CopyFromHost(poisonQ80)
 	}
 
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable inputs; intermediates poisoned before each iteration",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }
 
@@ -216,13 +216,13 @@ func cudaCUPTIRMSNormOnly(b *testing.B, tokens int) {
 		return out.CopyFromHost(poison)
 	}
 
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable inputs; output poisoned before each iteration",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }
 
@@ -246,7 +246,7 @@ func cudaCUPTIQuantQ81Only(b *testing.B, tokens int) {
 	}
 
 	want := cudaQ81ActivationReference(hostX)
-	cudaCUPTIRunBytes(b, r, tokens, launch, []cudamem.Slice[byte]{out}, [][]byte{want})
+	cudaCUPTIRunBytes(b, r, tokens, launch, []cuda.Slice[byte]{out}, [][]byte{want})
 }
 
 func cudaCUPTIQuantQ80Only(b *testing.B, tokens int) {
@@ -266,5 +266,5 @@ func cudaCUPTIQuantQ80Only(b *testing.B, tokens int) {
 	}
 
 	want := cudaQ80ActivationReference(hostX)
-	cudaCUPTIRunBytes(b, r, tokens, launch, []cudamem.Slice[byte]{out}, [][]byte{want})
+	cudaCUPTIRunBytes(b, r, tokens, launch, []cuda.Slice[byte]{out}, [][]byte{want})
 }

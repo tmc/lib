@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func TestFlightReproducerOptions(t *testing.T) {
@@ -18,10 +18,10 @@ func TestFlightReproducerOptions(t *testing.T) {
 		wantKV string
 		valid  bool
 	}{
-		{"off", serveFlightOptions{Dir: "d"}, fr.KVPrefill, true},
+		{"off", serveFlightOptions{Dir: "d"}, iket.KVPrefill, true},
 		{"off ignores kv", serveFlightOptions{Dir: "d", ReproducerKV: "remote"}, "remote", true},
-		{"default kv", serveFlightOptions{Dir: "d", Reproducers: true}, fr.KVPrefill, true},
-		{"pages", serveFlightOptions{Dir: "d", Reproducers: true, ReproducerKV: fr.KVPages}, fr.KVPages, true},
+		{"default kv", serveFlightOptions{Dir: "d", Reproducers: true}, iket.KVPrefill, true},
+		{"pages", serveFlightOptions{Dir: "d", Reproducers: true, ReproducerKV: iket.KVPages}, iket.KVPages, true},
 		{"unknown kv", serveFlightOptions{Dir: "d", Reproducers: true, ReproducerKV: "remote"}, "remote", false},
 	}
 	for _, tt := range tests {
@@ -46,7 +46,7 @@ func TestFlightReproducerOptions(t *testing.T) {
 // reproducer options reach the settings snapshot and come back from it,
 // and that a manager contradicting them is refused.
 func TestFlightReproducerOptionsFromSettings(t *testing.T) {
-	for _, kv := range []string{"", fr.KVPages} {
+	for _, kv := range []string{"", iket.KVPages} {
 		cfg := Config{FlightRecorder: serveFlightOptions{Dir: "snapshot", Reproducers: true, ReproducerKV: kv}}
 		manager, err := newRuntimeSettings(cfg)
 		if err != nil {
@@ -58,7 +58,7 @@ func TestFlightReproducerOptionsFromSettings(t *testing.T) {
 		}
 		want := kv
 		if want == "" {
-			want = fr.KVPrefill
+			want = iket.KVPrefill
 		}
 		if !got.Reproducers || got.ReproducerKV != want || got.Dir != "snapshot" {
 			t.Errorf("kv %q: got Reproducers %v, ReproducerKV %q, Dir %q", kv, got.Reproducers, got.ReproducerKV, got.Dir)
@@ -75,11 +75,11 @@ func TestFlightReproducerOptionsFromSettings(t *testing.T) {
 	if _, err := newRuntimeSettings(cfg); err == nil {
 		t.Error("manager without reproducers accepted reproducer options")
 	}
-	on, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.flight_dir": "snapshot", "trace.flight_reproducers": true, "trace.flight_reproducer_kv": fr.KVPages}})
+	on, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{"trace.flight_dir": "snapshot", "trace.flight_reproducers": true, "trace.flight_reproducer_kv": iket.KVPages}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg = Config{Settings: on, FlightRecorder: serveFlightOptions{Dir: "snapshot", Reproducers: true, ReproducerKV: fr.KVPages}}
+	cfg = Config{Settings: on, FlightRecorder: serveFlightOptions{Dir: "snapshot", Reproducers: true, ReproducerKV: iket.KVPages}}
 	if got, err := newRuntimeSettings(cfg); err != nil || got != on {
 		t.Errorf("matching manager refused: %v", err)
 	}

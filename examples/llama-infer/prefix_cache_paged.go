@@ -29,7 +29,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // pagedPrefixEnabled reports whether the paged prefix cache was explicitly

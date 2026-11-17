@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 func TestCandidateHotReload(t *testing.T) {
@@ -277,7 +277,7 @@ func TestCandidateHotReload(t *testing.T) {
 		}
 		candSrc := strings.Replace(serveStepCUDA, "const int kMaxWarps = 32;", "const int kMaxWarps = 32; // candidate-ptx-hot-reload", 1)
 		var progCleaner nvrtcxProgramCleaner
-		compiled, err := nvrtcx.Compile(candSrc, nvrtcx.WithName("serve_step_cand.cu"), nvrtcx.WithDeviceArch(step.dev))
+		compiled, err := nvrtc.Compile(candSrc, nvrtc.WithName("serve_step_cand.cu"), nvrtc.WithDeviceArch(step.dev))
 		if err != nil {
 			t.Fatalf("nvrtcx.Compile: %v", err)
 		}

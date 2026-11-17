@@ -11,21 +11,21 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 type recordedGraphNode struct {
-	node *cudagraph.Node
-	desc cudalaunch.Description
+	node *graph.Node
+	desc cuda.Description
 	args []any
-	deps []*cudagraph.Node
+	deps []*graph.Node
 }
 
 type recordedParamUpdate struct {
-	node   *cudagraph.Node
+	node   *graph.Node
 	params driver.KernelNodeParams
 }
 
@@ -43,7 +43,7 @@ type fakeGraphHarness struct {
 	newGraphErr       error
 	failAddAt         int // 1-based; 0 means never
 	addErr            error
-	instantiateExec   *cudagraph.Exec
+	instantiateExec   *graph.Exec
 	instantiateErr    error
 	failSetAt         int // 1-based; 0 means never
 	setErr            error
@@ -56,16 +56,16 @@ type fakeGraphHarness struct {
 	destroyExecErr    error
 	destroyGraphErr   error
 
-	graphSentinel *cudagraph.Graph
-	execSentinel  *cudagraph.Exec
+	graphSentinel *graph.Graph
+	execSentinel  *graph.Exec
 	setCalls      int
 	hostOutToken  int32
 }
 
 func newFakeGraphHarness() *fakeGraphHarness {
 	return &fakeGraphHarness{
-		graphSentinel:   new(cudagraph.Graph),
-		execSentinel:    new(cudagraph.Exec),
+		graphSentinel:   new(graph.Graph),
+		execSentinel:    new(graph.Exec),
 		addErr:          errors.New("fake add node failed"),
 		setErr:          errors.New("fake set params failed"),
 		destroyExecErr:  errors.New("fake destroy exec failed"),
@@ -89,14 +89,14 @@ func (h *fakeGraphHarness) build(
 			h.preparedSmem = append(h.preparedSmem, shared)
 			return h.prepareErr
 		},
-		func() (*cudagraph.Graph, error) {
+		func() (*graph.Graph, error) {
 			h.events = append(h.events, "newGraph")
 			if h.newGraphErr != nil {
 				return nil, h.newGraphErr
 			}
 			return h.graphSentinel, nil
 		},
-		func(g *cudagraph.Graph, l *cudalaunch.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error) {
+		func(g *graph.Graph, l *cuda.Launcher, args []any, deps ...*graph.Node) (*graph.Node, error) {
 			if g != h.graphSentinel {
 				return nil, fmt.Errorf("addNode on unexpected graph %p", g)
 			}
@@ -109,7 +109,7 @@ func (h *fakeGraphHarness) build(
 			if err != nil {
 				return nil, err
 			}
-			n := new(cudagraph.Node)
+			n := new(graph.Node)
 			h.added = append(h.added, recordedGraphNode{
 				node: n,
 				desc: desc,
@@ -118,7 +118,7 @@ func (h *fakeGraphHarness) build(
 			})
 			return n, nil
 		},
-		func(g *cudagraph.Graph) (*cudagraph.Exec, error) {
+		func(g *graph.Graph) (*graph.Exec, error) {
 			h.events = append(h.events, "instantiate")
 			if g != h.graphSentinel {
 				return nil, fmt.Errorf("instantiate on unexpected graph %p", g)
@@ -128,7 +128,7 @@ func (h *fakeGraphHarness) build(
 			}
 			return h.execSentinel, nil
 		},
-		func(e *cudagraph.Exec, node *cudagraph.Node, params *driver.KernelNodeParams) error {
+		func(e *graph.Exec, node *graph.Node, params *driver.KernelNodeParams) error {
 			if e != h.execSentinel {
 				return fmt.Errorf("setParams on unexpected exec %p", e)
 			}
@@ -142,7 +142,7 @@ func (h *fakeGraphHarness) build(
 			})
 			return nil
 		},
-		func(e *cudagraph.Exec, stream *cuda.Stream) error {
+		func(e *graph.Exec, stream *cuda.Stream) error {
 			if e != h.execSentinel {
 				return fmt.Errorf("launch on unexpected exec %p", e)
 			}
@@ -174,7 +174,7 @@ func (h *fakeGraphHarness) build(
 	)
 }
 
-func (h *fakeGraphHarness) destroyExec(e *cudagraph.Exec) error {
+func (h *fakeGraphHarness) destroyExec(e *graph.Exec) error {
 	h.events = append(h.events, "destroyExec")
 	if e != h.execSentinel && e != h.instantiateExec {
 		return fmt.Errorf("destroyExec on unexpected exec %p", e)
@@ -186,7 +186,7 @@ func (h *fakeGraphHarness) destroyExec(e *cudagraph.Exec) error {
 	return nil
 }
 
-func (h *fakeGraphHarness) destroyGraph(g *cudagraph.Graph) error {
+func (h *fakeGraphHarness) destroyGraph(g *graph.Graph) error {
 	h.events = append(h.events, "destroyGraph")
 	if g != h.graphSentinel {
 		return fmt.Errorf("destroyGraph on unexpected graph %p", g)
@@ -342,7 +342,7 @@ func TestDecodeGraphBuildAndSetPosition(t *testing.T) {
 							wantKinds := []struct {
 								kind   string
 								posIdx int
-								node   *cudagraph.Node
+								node   *graph.Node
 								fn     driver.Function
 							}{
 								{"qkv_rope_store", 15, qkvNode.node, wantQKVFn},
@@ -372,7 +372,7 @@ func TestDecodeGraphBuildAndSetPosition(t *testing.T) {
 						wantKinds := []struct {
 							kind   string
 							posIdx int
-							node   *cudagraph.Node
+							node   *graph.Node
 							fn     driver.Function
 						}{
 							{"rope", 2, h.added[base+ropeOff].node, gm.ropeFn},
@@ -593,7 +593,7 @@ func TestDecodeGraphCloseAndSetupErrors(t *testing.T) {
 
 	// 5. Instantiate error with partial exec destroys both exec and graph in order.
 	h = newFakeGraphHarness()
-	h.instantiateExec = new(cudagraph.Exec)
+	h.instantiateExec = new(graph.Exec)
 	h.instantiateErr = errors.New("fake instantiate failed")
 	dg, err = h.build(gpuW, cfg, layerKV, sp, gm, 100, 101)
 	if dg != nil || !errors.Is(err, h.instantiateErr) {

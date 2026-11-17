@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
-	"github.com/tmc/lib/nvidia/x/pairedtiming"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	obs_telemetry "github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // HoldoutTelemetry requests fresh clock-qualified holdout measurements.
@@ -18,20 +18,20 @@ import (
 type HoldoutTelemetry struct {
 	Monitor interface {
 		Now() int64
-		Window(start, end int64) nvtelemetry.SpanWindow
+		Window(start, end int64) obs_telemetry.SpanWindow
 	}
 	RunArm func(candidate bool) (time.Duration, error)
 }
 
 // holdoutGPUBlock follows the measured A1, B1, B2, A2 order, with A baseline.
-type holdoutGPUBlock [4]nvtelemetry.SpanWindow
+type holdoutGPUBlock [4]obs_telemetry.SpanWindow
 
-func measureHoldoutArms(count int, unit time.Duration, telemetry *HoldoutTelemetry) ([]pairedtiming.Block, []holdoutGPUBlock, error) {
+func measureHoldoutArms(count int, unit time.Duration, telemetry *HoldoutTelemetry) ([]timing.Block, []holdoutGPUBlock, error) {
 	if telemetry.Monitor == nil || telemetry.RunArm == nil {
 		return nil, nil, errors.New("holdout telemetry: monitor and arm runner required")
 	}
 	// An unavailable PCI monitor may arrive as a typed nil interface.
-	if monitor, ok := telemetry.Monitor.(*nvtelemetry.Monitor); ok && monitor == nil {
+	if monitor, ok := telemetry.Monitor.(*obs_telemetry.Monitor); ok && monitor == nil {
 		return nil, nil, errors.New("holdout telemetry: monitor unavailable")
 	}
 	if count < 6 {
@@ -40,7 +40,7 @@ func measureHoldoutArms(count int, unit time.Duration, telemetry *HoldoutTelemet
 	if unit <= 0 {
 		unit = time.Microsecond
 	}
-	blocks := make([]pairedtiming.Block, count)
+	blocks := make([]timing.Block, count)
 	windows := make([]holdoutGPUBlock, count)
 	var previousEnd int64
 	for i := range blocks {

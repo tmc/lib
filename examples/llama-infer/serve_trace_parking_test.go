@@ -14,8 +14,8 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func syntheticServeTrace(step *serveStep, sh serveShape) *iket.Trace {
@@ -50,7 +50,7 @@ func TestServeTraceParkingAndRates(t *testing.T) {
 			sh := serveShape{rows: 1, outputs: 1, singles: 1}
 			trace := syntheticServeTrace(s, sh)
 			resets, parks, drains := 0, 0, 0
-			s.iket = &serveIKET{traceID: cudaotlp.DeterministicTraceID("parking"), sessionSpanID: cudaotlp.DeterministicSpanID("parking"), otlpOut: out, probes: &serveProbeOps{
+			s.iket = &serveIKET{traceID: cudaprof.DeterministicTraceID("parking"), sessionSpanID: cudaprof.DeterministicSpanID("parking"), otlpOut: out, probes: &serveProbeOps{
 				set: func(ptr driver.DevicePtr) error {
 					if ptr != 0 {
 						t.Fatal("unselected step did not park")
@@ -85,7 +85,7 @@ func TestServeTraceParkingAndRates(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			spans, err := cudaotlp.ReadSpansJSONL(f)
+			spans, err := cudaprof.ReadSpansJSONL(f)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +104,7 @@ func TestServeTraceParkingAndRates(t *testing.T) {
 			if exported != (steps+tc.rate-1)/tc.rate {
 				t.Fatalf("exported%d want%d", exported, (steps+tc.rate-1)/tc.rate)
 			}
-			if _, err := cudaotlp.InspectExport(spans); err != nil {
+			if _, err := cudaprof.InspectExport(spans); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -223,7 +223,7 @@ func TestServeTraceModeFailureExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil || len(spans) != 1 || spans[0].Status != 2 {
 		t.Fatalf("missing resolved error trace: %+v %v", spans, err)
 	}

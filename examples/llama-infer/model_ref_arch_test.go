@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/parity"
+	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 // forwardDigest runs Forward over tokens from position 0 on synthetic
@@ -71,7 +71,7 @@ func TestQwen3HFLogits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	golden, err := parity.ReadHFLogits(f)
+	golden, err := eval.ReadHFLogits(f)
 	if err != nil {
 		t.Fatal(err)
 	}

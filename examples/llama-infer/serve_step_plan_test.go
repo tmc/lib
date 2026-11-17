@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func defaultPlanSnapshot(t *testing.T, preCapture bool) *servesettings.Snapshot {
@@ -142,7 +142,7 @@ func TestServeStepPlanWarmOutsideBuckets(t *testing.T) {
 
 // planStepSpans builds a step's spans from a synthetic trace, as
 // TestRequestTraceServingSpanPipeline does.
-func planStepSpans(t *testing.T, plan *serveStepPlan, sh serveShape) []cudaotlp.Span {
+func planStepSpans(t *testing.T, plan *serveStepPlan, sh serveShape) []cudaprof.Span {
 	t.Helper()
 	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}, stepPlan: plan}
 	tr := &iket.Trace{LocationTable: []iket.Location{{}}}
@@ -157,7 +157,7 @@ func planStepSpans(t *testing.T, plan *serveStepPlan, sh serveShape) []cudaotlp.
 		ranges = append(ranges, iket.Range{RangeID: i, RangeNameIdx: idx, WarpLocIdxs: []int{0}, StartTs: start, EndTs: start + 100, RangeType: iket.RangePushPop})
 	}
 	tr.Launches = []iket.Launch{{KernelName: "llama_serve_step", Ranges: ranges}}
-	spans, _, err := step.stepHierarchyToOTLP(sh, tr, &ServeStepOTLPOptions{TraceID: cudaotlp.DeterministicTraceID("plan"), SessionSpanID: cudaotlp.DeterministicSpanID("plan"), BatchRows: 1, Phase: "decode"})
+	spans, _, err := step.stepHierarchyToOTLP(sh, tr, &ServeStepOTLPOptions{TraceID: cudaprof.DeterministicTraceID("plan"), SessionSpanID: cudaprof.DeterministicSpanID("plan"), BatchRows: 1, Phase: "decode"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestServeStepPlanStepSpan(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Each build calibrates the device clock anew; drop what that moves.
-	untimed := func(spans []cudaotlp.Span) []cudaotlp.Span {
+	untimed := func(spans []cudaprof.Span) []cudaprof.Span {
 		for i := range spans {
 			spans[i].Start, spans[i].End = 0, 0
 			delete(spans[i].Attrs, "clock.offset_ns")
@@ -188,7 +188,7 @@ func TestServeStepPlanStepSpan(t *testing.T) {
 		if _, ok := off[i].Attrs[attrStepPlanHash]; ok {
 			t.Errorf("plan off: span %s has %s", off[i].Name, attrStepPlanHash)
 		}
-		if on[i].Attrs["span_kind"] != cudaotlp.SpanKindStep {
+		if on[i].Attrs["span_kind"] != cudaprof.SpanKindStep {
 			if !reflect.DeepEqual(on[i], off[i]) {
 				t.Errorf("plan on changed span %s", on[i].Name)
 			}

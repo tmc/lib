@@ -7,20 +7,20 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // spans returns the recorded hand-offs as transfer spans and the role
 // changes as pd_role spans, all in trace traceID. A hand-off is a peer put
 // from GPU 0 to GPU 1 timed on the host wall clock, as cudaotlp.Transfer
 // requires; a role change spans its drain.
-func (s *servePDStats) spans(traceID string) ([]cudaotlp.Span, error) {
+func (s *servePDStats) spans(traceID string) ([]cudaprof.Span, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]cudaotlp.Span, 0, len(s.transfers)+len(s.changes))
+	out := make([]cudaprof.Span, 0, len(s.transfers)+len(s.changes))
 	var errs []error
 	for i, t := range s.transfers {
-		span, err := cudaotlp.TransferSpan(traceID, "", cudaotlp.Transfer{
+		span, err := cudaprof.TransferSpan(traceID, "", cudaprof.Transfer{
 			ID: fmt.Sprintf("kv/%d/%s", i, t.RequestID), Operation: "put", Backend: "peer",
 			SourceDevice: t.Src, DestinationDevice: t.Dst, Bytes: uint64(t.Bytes),
 			StartNs: uint64(t.Start.UnixNano()), EndNs: uint64(t.End.UnixNano()),
@@ -33,9 +33,9 @@ func (s *servePDStats) spans(traceID string) ([]cudaotlp.Span, error) {
 		out = append(out, span)
 	}
 	for i, c := range s.changes {
-		out = append(out, cudaotlp.Span{
+		out = append(out, cudaprof.Span{
 			TraceID: traceID,
-			SpanID:  cudaotlp.DeterministicSpanID(traceID, "pd_role", strconv.Itoa(i)),
+			SpanID:  cudaprof.DeterministicSpanID(traceID, "pd_role", strconv.Itoa(i)),
 			Name:    "pd/role",
 			Start:   uint64(c.Start.UnixNano()),
 			End:     uint64(c.End.UnixNano()),

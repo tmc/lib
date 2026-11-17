@@ -4,14 +4,14 @@ package main
 
 import (
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Instance-local operations let host controls exercise the owning loader.
 // Allocation owners are returned even when a context restoration fails.
 type cudaResidentAllocation interface {
 	Len() int
-	Free() error
+	Close() error
 }
 
 type cudaResidentOperations struct {
@@ -29,19 +29,19 @@ func (r *cudaFoundation) residentOperations() cudaResidentOperations {
 	}
 	return cudaResidentOperations{
 		allocate: func(n int) (cudaResidentAllocation, error) {
-			mem, err := cudamem.Alloc[byte](r.device, n)
+			mem, err := cuda.Alloc[byte](r.device, n)
 			return mem, err
 		},
 		stage: func(n int) ([]byte, func() error, error) {
-			h, err := cudamem.AllocHost[byte](n)
+			h, err := cuda.AllocHost[byte](n)
 			if err != nil {
-				return nil, h.Free, err
+				return nil, h.Close, err
 			}
-			return h.Slice(), h.Free, nil
+			return h.Slice(), h.Close, nil
 		},
 		run: r.withContext,
 		copy: func(allocation cudaResidentAllocation, offset int, src []byte) error {
-			mem, ok := allocation.(cudamem.Slice[byte])
+			mem, ok := allocation.(cuda.Slice[byte])
 			if !ok {
 				return fmt.Errorf("cuda: invalid resident allocation owner")
 			}

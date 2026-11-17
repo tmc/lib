@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // serveRowSampler returns the device parameters of an output row of a

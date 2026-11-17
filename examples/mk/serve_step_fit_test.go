@@ -14,9 +14,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // Opt-in shared memory per block, in bytes, from the CUDA programming
@@ -178,16 +178,16 @@ func testNativeServeAttention(t *testing.T, maxSeq int, plans []int) {
 		t.Logf("control: reference one position short fails %d of %d outputs, max abs difference %.3g", bad, len(want), d)
 	}
 
-	slots, err := cudamem.Alloc[int32](s.dev, len(pos))
+	slots, err := cuda.Alloc[int32](s.dev, len(pos))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer slots.Free()
-	posDev, err := cudamem.Alloc[int32](s.dev, len(pos))
+	defer slots.Close()
+	posDev, err := cuda.Alloc[int32](s.dev, len(pos))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer posDev.Free()
+	defer posDev.Close()
 
 	for _, plan := range plans {
 		s.attnThreads = plan
@@ -214,7 +214,7 @@ func testNativeServeAttention(t *testing.T, maxSeq int, plans []int) {
 			if err := s.attn.Slice(0, len(got)).MemsetAsync(0xff, s.stream); err != nil {
 				return err
 			}
-			if err := cudalaunch.OwnedKernel(s.k.Attention).On(s.stream).
+			if err := cuda.OwnedKernel(s.k.Attention).On(s.stream).
 				Grid(kvHeads, uint32(len(pos)), 1).Block(uint32(threads), 1, 1).SharedMem(shared).
 				Launch(s.qkv, s.kCache, s.vCache, slots, posDev, s.attn, int32(qHeads), int32(kvHeads), int32(hd), int32(maxSeq), int32(tile), int32(0), int32(1), scale); err != nil {
 				return err

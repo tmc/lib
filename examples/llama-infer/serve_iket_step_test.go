@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // hostTicks stands in for a cudamem.Slice[uint64] in copyHead: like it,
@@ -134,7 +134,7 @@ func TestServeErrorTraceSurvivesDrainFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil || len(spans) != 1 {
 		t.Fatalf("error export=%d spans, %v", len(spans), err)
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // serveKVCopier copies finished prefills' KV caches from src's slots to
@@ -72,7 +71,7 @@ func (c *serveKVCopier) copy(srcSlot, dstSlot, positions int) (start, end time.T
 		return c.stream.WithHandle(func(h driver.Stream) error {
 			start = time.Now()
 			for l := range from {
-				for _, cache := range [][2]cudamem.Slice[uint16]{{c.dst.kCache, c.src.kCache}, {c.dst.vCache, c.src.vCache}} {
+				for _, cache := range [][2]cuda.Slice[uint16]{{c.dst.kCache, c.src.kCache}, {c.dst.vCache, c.src.vCache}} {
 					d := cache[0].Slice(to[l].off, to[l].off+to[l].n)
 					s := cache[1].Slice(from[l].off, from[l].off+from[l].n)
 					if err := d.Ptr().CopyFromPeerAsync(c.dstCtx, s.Ptr(), c.srcCtx, uint(d.SizeBytes()), h); err != nil {

@@ -10,8 +10,6 @@ import (
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 //go:embed cuda_flashvision.cu
@@ -22,8 +20,8 @@ var flashVisionCUDA string
 // completion. Scratch holds converted activations for the large-row route.
 // Nothing here changes the language model's foundation or session resources.
 func flashVisionMatmul(blas cublas.Handle, stream *cuda.Stream,
-	matvec, convert driver.Function, weights cudamem.Slice[uint16],
-	x, out cudamem.Slice[float32], scratch cudamem.Slice[uint16],
+	matvec, convert driver.Function, weights cuda.Slice[uint16],
+	x, out cuda.Slice[float32], scratch cuda.Slice[uint16],
 	inDim, outDim, rows int) error {
 	if inDim <= 0 || outDim <= 0 || rows <= 0 ||
 		inDim > 1<<31-1 || outDim > 1<<31-1 || rows > 1<<31-1 {
@@ -38,7 +36,7 @@ func flashVisionMatmul(blas cublas.Handle, stream *cuda.Stream,
 		return fmt.Errorf("vision BF16 matmul: nil stream")
 	}
 	if rows <= 8 {
-		return cudalaunch.Kernel(matvec).Grid(uint32((outDim+7)/8), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
+		return cuda.RawKernel(matvec).Grid(uint32((outDim+7)/8), uint32(rows), 1).Block(256, 1, 1).On(stream).Launch(
 			out, weights, x, uint32(inDim), uint32(outDim))
 	}
 	count := uint64(inDim) * uint64(rows)
@@ -48,7 +46,7 @@ func flashVisionMatmul(blas cublas.Handle, stream *cuda.Stream,
 	if uint64(scratch.Len()) < count {
 		return fmt.Errorf("vision BF16 matmul: activation scratch too small")
 	}
-	if err := cudalaunch.Kernel(convert).Grid(uint32((count+255)/256), 1, 1).Block(256, 1, 1).On(stream).Launch(scratch, x, count); err != nil {
+	if err := cuda.RawKernel(convert).Grid(uint32((count+255)/256), 1, 1).Block(256, 1, 1).On(stream).Launch(scratch, x, count); err != nil {
 		return fmt.Errorf("vision BF16 activation conversion: %w", err)
 	}
 	if err := stream.WithHandle(func(s driver.Stream) error { return blas.SetStream(driver.Stream(s)) }); err != nil {

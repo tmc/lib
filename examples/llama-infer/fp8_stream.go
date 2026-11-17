@@ -7,8 +7,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // This file loads a checkpoint for the fp8 serving step one tensor at a
@@ -191,8 +191,8 @@ type fp8Device interface {
 // the layout newServeStep reads, loaded by streamFP8Weights.
 type fp8Weights struct {
 	layout fp8Layout
-	mats   [fp8Matrices]cudamem.Slice[byte]
-	scales cudamem.Slice[float32]
+	mats   [fp8Matrices]cuda.Slice[byte]
+	scales cuda.Slice[float32]
 	minW   []fp8LayerMinW
 }
 
@@ -208,12 +208,12 @@ func (w *fp8Weights) bytes() int {
 // over own, the buffer of a step that quantizes the weights itself, when w
 // is nil. Scale 0 is the unit scale the cuBLASLt plans read: streamFP8Weights
 // wrote it into w's buffer, and stepScales writes it into own.
-func (w *fp8Weights) stepScales(own cudamem.Slice[float32]) (cudamem.Slice[float32], error) {
+func (w *fp8Weights) stepScales(own cuda.Slice[float32]) (cuda.Slice[float32], error) {
 	if w != nil {
 		return w.scales, nil
 	}
 	if err := own.Slice(0, 1).CopyFromHost([]float32{1}); err != nil {
-		return cudamem.Slice[float32]{}, fmt.Errorf("write unit scale: %w", err)
+		return cuda.Slice[float32]{}, fmt.Errorf("write unit scale: %w", err)
 	}
 	return own, nil
 }

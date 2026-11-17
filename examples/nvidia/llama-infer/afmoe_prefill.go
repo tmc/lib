@@ -8,10 +8,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudamoe"
-	"github.com/tmc/lib/nvidia/x/cudaplan"
+
+	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	cudamoe "github.com/tmc/lib/nvidia/x/nn/moe"
 )
 
 // Batched prompt prefill. prefill runs up to afmoePrefillTile prompt
@@ -59,13 +58,13 @@ func afmoePrefillInts(cfg *afmoeConfig, tile int) int {
 	return 1 + 2*tile*topK + experts + 1 + tile
 }
 
-func afmoePrefillIntSlicesForExperts(s cudamem.Slice[int32], routes, experts int) (token, ids, pairs, offsets cudamem.Slice[int32]) {
+func afmoePrefillIntSlicesForExperts(s cuda.Slice[int32], routes, experts int) (token, ids, pairs, offsets cuda.Slice[int32]) {
 	return s.Slice(0, 1), s.Slice(1, 1+routes), s.Slice(1+routes, 1+2*routes), s.Slice(1+2*routes, 1+2*routes+experts+1)
 }
 
 // afmoePrefillIntSlices splits s, of afmoePrefillInts for tile positions,
 // for a step of tokens positions with routes routes.
-func afmoePrefillIntSlices(s cudamem.Slice[int32], tile, tokens, routes int) (token, ids, pairs, offsets, prompt cudamem.Slice[int32]) {
+func afmoePrefillIntSlices(s cuda.Slice[int32], tile, tokens, routes int) (token, ids, pairs, offsets, prompt cuda.Slice[int32]) {
 	n := s.Len()
 	experts := max(n-tile-(1+2*routes)-1, 128)
 	token, ids, pairs, offsets = afmoePrefillIntSlicesForExperts(s, routes, experts)
@@ -105,11 +104,11 @@ func (d *afmoeDecoder) prefillTile(tokens []int32, start int, sample bool) (int3
 	}
 	var result int32
 	err := d.dev.WithContext(func() error {
-		emit := func(l *cudalaunch.Launcher, args ...any) error { return l.Launch(args...) }
+		emit := func(l *cuda.Launcher, args ...any) error { return l.Launch(args...) }
 		c := d.cfg
 		h, hd, k := c.HiddenSize, c.HeadDim(), c.NumExpertsPerTok
 		q, kv := c.NumAttentionHeads*hd, c.NumKeyValueHeads*hd
-		buf := func(name string, width int) cudamem.Slice[float32] { return d.f32["tokens_"+name].Slice(0, m*width) }
+		buf := func(name string, width int) cuda.Slice[float32] { return d.f32["tokens_"+name].Slice(0, m*width) }
 		x, normed, post := buf("x", h), buf("norm", h), buf("post", h)
 		query, gate, attention, mlp := buf("q", q), buf("gate", q), buf("attention", q), buf("mlp", h)
 		token, ids, pairs, offsets, prompt := afmoePrefillIntSlices(d.tokenInts, d.tile, m, m*k)
@@ -134,11 +133,11 @@ func (d *afmoeDecoder) prefillTile(tokens []int32, start int, sample bool) (int3
 		}
 		// The head norm normalizes each width-element row separately, so
 		// m rows of h are m of forward's single-row norms.
-		norm := func(src, weights, dst cudamem.Slice[float32]) error {
+		norm := func(src, weights, dst cuda.Slice[float32]) error {
 			return d.attn.emitHeadNorm(src, dst, weights, m, h, c.RmsNormEps, emit)
 		}
 		// addNorm is x += norm(y, wy) followed by normed = norm(x, wx).
-		addNorm := func(y, wy, wx cudamem.Slice[float32]) error {
+		addNorm := func(y, wy, wx cuda.Slice[float32]) error {
 			if fused {
 				return d.dec.emitAddNormTokens(y, wy, x, wx, normed, h, m, c.RmsNormEps, emit)
 			}
@@ -165,7 +164,7 @@ func (d *afmoeDecoder) prefillTile(tokens []int32, start int, sample bool) (int3
 			}
 			// K and V are projected straight into these positions' cache rows.
 			keys, values := l.keys.Slice(start*kv, (start+m)*kv), l.values.Slice(start*kv, (start+m)*kv)
-			if err := d.linear4Tokens([4]deviceWeight{l.q, l.k, l.v, l.gate}, normed, [4]cudamem.Slice[float32]{query, keys, values, gate}, [4]int{q, kv, kv, q}, h, m, emit); err != nil {
+			if err := d.linear4Tokens([4]deviceWeight{l.q, l.k, l.v, l.gate}, normed, [4]cuda.Slice[float32]{query, keys, values, gate}, [4]int{q, kv, kv, q}, h, m, emit); err != nil {
 				return err
 			}
 			window := 0
@@ -288,7 +287,7 @@ func (d *afmoeDecoder) prefillMMA() *afmoeMMAModule {
 // attention is the gated attention of tokens positions from start on
 // prefill's kernels: the tensor-core prefill kernel, or the decode kernel's
 // arithmetic and the gate kernel with exactPrefill set.
-func (d *afmoeDecoder) attention(q, keys, values, gate, out cudamem.Slice[float32], s afmoeAttentionShape, start, tokens, window int, emit afmoeKernelEmitter) error {
+func (d *afmoeDecoder) attention(q, keys, values, gate, out cuda.Slice[float32], s afmoeAttentionShape, start, tokens, window int, emit afmoeKernelEmitter) error {
 	if !d.exactPrefill && afmoePrefillFits(s) {
 		return d.attn.emitPrefill(q, keys, values, gate, out, s, start, tokens, window, emit)
 	}
@@ -301,7 +300,7 @@ func (d *afmoeDecoder) attention(q, keys, values, gate, out cudamem.Slice[float3
 // qkNormRoPE normalizes tokens rows of query heads in q and key heads in
 // keys and, if rope, rotates them from position start, bit-identically
 // either way: in one launch, or with exactPrefill set in forward's four.
-func (d *afmoeDecoder) qkNormRoPE(q, keys, qWeight, kWeight cudamem.Slice[float32], s afmoeAttentionShape, start, tokens int, rope bool, emit afmoeKernelEmitter) error {
+func (d *afmoeDecoder) qkNormRoPE(q, keys, qWeight, kWeight cuda.Slice[float32], s afmoeAttentionShape, start, tokens int, rope bool, emit afmoeKernelEmitter) error {
 	c := d.cfg
 	if !d.exactPrefill {
 		return d.dec.emitQKNormRoPETokens(q, keys, qWeight, kWeight, start, tokens, s, c.RmsNormEps, c.RopeTheta, rope, emit)
@@ -323,7 +322,7 @@ func (d *afmoeDecoder) qkNormRoPE(q, keys, qWeight, kWeight cudamem.Slice[float3
 
 // linear4Tokens is linearTokens for four weights that read the same input,
 // in one tensor-core launch where they all fit.
-func (d *afmoeDecoder) linear4Tokens(w [4]deviceWeight, in cudamem.Slice[float32], out [4]cudamem.Slice[float32], rows [4]int, cols, tokens int, emit afmoeKernelEmitter) error {
+func (d *afmoeDecoder) linear4Tokens(w [4]deviceWeight, in cuda.Slice[float32], out [4]cuda.Slice[float32], rows [4]int, cols, tokens int, emit afmoeKernelEmitter) error {
 	if mma := d.prefillMMA(); mma != nil && afmoeMMAFits(cols, w[0].Ptr(), w[1].Ptr(), w[2].Ptr(), w[3].Ptr(), in.Ptr()) {
 		return mma.emitLinear4Tokens(w, in, out, rows, cols, tokens, emit)
 	}
@@ -336,7 +335,7 @@ func (d *afmoeDecoder) linear4Tokens(w [4]deviceWeight, in cudamem.Slice[float32
 }
 
 // linearTokens is a rounded emitLinearTokens on prefill's kernels.
-func (d *afmoeDecoder) linearTokens(w deviceWeight, in, out cudamem.Slice[float32], rows, cols, tokens int, emit afmoeKernelEmitter) error {
+func (d *afmoeDecoder) linearTokens(w deviceWeight, in, out cuda.Slice[float32], rows, cols, tokens int, emit afmoeKernelEmitter) error {
 	if mma := d.prefillMMA(); mma != nil && afmoeMMAFits(cols, w.Ptr(), in.Ptr()) {
 		return mma.emitLinearTokens(w, in, out, rows, cols, tokens, true, emit)
 	}
@@ -346,7 +345,7 @@ func (d *afmoeDecoder) linearTokens(w deviceWeight, in, out cudamem.Slice[float3
 // emitLinearTokens is emitLinear for tokens token-major rows of in (cols
 // each) into out (rows each). Each output is bit-identical to emitLinear on
 // that token's row.
-func (m *afmoeCoreModule) emitLinearTokens(weights deviceWeight, in, out cudamem.Slice[float32], rows, cols, tokens int, roundOutput bool, emit afmoeKernelEmitter) error {
+func (m *afmoeCoreModule) emitLinearTokens(weights deviceWeight, in, out cuda.Slice[float32], rows, cols, tokens int, roundOutput bool, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.linearTokens == 0 || emit == nil {
 		return fmt.Errorf("afmoe linear tokens: module or emitter unavailable")
 	}
@@ -364,13 +363,13 @@ func (m *afmoeCoreModule) emitLinearTokens(weights deviceWeight, in, out cudamem
 	if roundOutput {
 		round = 1
 	}
-	return emit(cudalaunch.Kernel(m.linearTokens).Grid(afmoeTiles(tokens, afmoeTileTokens), afmoeTiles(rows, afmoeTileRows), 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.linearTokens).Grid(afmoeTiles(tokens, afmoeTileTokens), afmoeTiles(rows, afmoeTileRows), 1).Block(256, 1, 1),
 		weights, in, out, int32(rows), int32(cols), int32(tokens), round)
 }
 
 // emitRoPETokens is emitRoPE for tokens token-major rows of x; row t has
 // position pos+t.
-func (m *afmoeAttentionModule) emitRoPETokens(x cudamem.Slice[float32], heads, headDim, tokens, pos int, theta float32, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitRoPETokens(x cuda.Slice[float32], heads, headDim, tokens, pos int, theta float32, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.ropeTokens == 0 || emit == nil {
 		return fmt.Errorf("afmoe rope tokens: module or emitter unavailable")
 	}
@@ -378,7 +377,7 @@ func (m *afmoeAttentionModule) emitRoPETokens(x cudamem.Slice[float32], heads, h
 		x.Len() != tokens*heads*headDim || pos < 0 || pos > math.MaxInt32-tokens || theta <= 0 || math.IsNaN(float64(theta)) || math.IsInf(float64(theta), 0) {
 		return fmt.Errorf("afmoe rope tokens: invalid dimensions, position or theta")
 	}
-	return emit(cudalaunch.Kernel(m.ropeTokens).Grid(uint32((heads*(headDim/2)+255)/256), uint32(tokens), 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.ropeTokens).Grid(uint32((heads*(headDim/2)+255)/256), uint32(tokens), 1).Block(256, 1, 1),
 		x, int32(heads), int32(headDim), int32(pos), theta)
 }
 
@@ -387,12 +386,12 @@ func (m *afmoeAttentionModule) emitRoPETokens(x cudamem.Slice[float32], heads, h
 //
 // A non-nil mma runs both projections on tensor cores where their shapes
 // allow; see afmoeMMAModule.
-func (m *afmoeMoEKernels) emitDenseMLPTokens(gate, up, down deviceWeight, input, activation, output cudamem.Slice[float32], hidden, intermediate, tokens int, mma *afmoeMMAModule, emit afmoeKernelEmitter) error {
+func (m *afmoeMoEKernels) emitDenseMLPTokens(gate, up, down deviceWeight, input, activation, output cuda.Slice[float32], hidden, intermediate, tokens int, mma *afmoeMMAModule, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.dev == nil || m.gateUpTokensFn == 0 || m.linearTokensFn == 0 || emit == nil ||
 		hidden < 1 || hidden > 32768 || intermediate < 1 || intermediate > 32768 || tokens < 1 || tokens > 65535 {
 		return fmt.Errorf("afmoe dense mlp tokens: invalid module, emitter or dimensions")
 	}
-	var matrices [3]cudamem.Slice[uint16]
+	var matrices [3]cuda.Slice[uint16]
 	var ranges []afmoeMemoryRange
 	for i, w := range []deviceWeight{gate, up, down} {
 		b, err := afmoeBF16Matrix(w, m.dev, hidden*intermediate)
@@ -408,7 +407,7 @@ func (m *afmoeMoEKernels) emitDenseMLPTokens(gate, up, down deviceWeight, input,
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[float32]
+		s    cuda.Slice[float32]
 		n    int
 	}{
 		{"dense input", input, tokens * hidden}, {"dense activation", activation, tokens * intermediate}, {"dense output", output, tokens * hidden},
@@ -435,10 +434,10 @@ func (m *afmoeMoEKernels) emitDenseMLPTokens(gate, up, down deviceWeight, input,
 		return nil
 	}
 	tokenTiles := afmoeTiles(tokens, afmoeTileTokens)
-	if err := emit(cudalaunch.Kernel(m.gateUpTokensFn).Grid(tokenTiles, afmoeTiles(intermediate, afmoeTileRows/2), 1).Block(128, 1, 1), input, matrices[0], matrices[1], activation, int32(hidden), int32(intermediate), int32(tokens)); err != nil {
+	if err := emit(cuda.RawKernel(m.gateUpTokensFn).Grid(tokenTiles, afmoeTiles(intermediate, afmoeTileRows/2), 1).Block(128, 1, 1), input, matrices[0], matrices[1], activation, int32(hidden), int32(intermediate), int32(tokens)); err != nil {
 		return fmt.Errorf("emit afmoe dense gate/up tokens: %w", err)
 	}
-	if err := emit(cudalaunch.Kernel(m.linearTokensFn).Grid(tokenTiles, afmoeTiles(hidden, afmoeTileRows), 1).Block(128, 1, 1), activation, matrices[2], output, int32(intermediate), int32(hidden), int32(tokens)); err != nil {
+	if err := emit(cuda.RawKernel(m.linearTokensFn).Grid(tokenTiles, afmoeTiles(hidden, afmoeTileRows), 1).Block(128, 1, 1), activation, matrices[2], output, int32(intermediate), int32(hidden), int32(tokens)); err != nil {
 		return fmt.Errorf("emit afmoe dense down tokens: %w", err)
 	}
 	return nil
@@ -448,12 +447,12 @@ func (m *afmoeMoEKernels) emitDenseMLPTokens(gate, up, down deviceWeight, input,
 // route r = token*topK + slot indexes IDs, Weights, RoutedAct and RoutedOut.
 // Pairs (one per route) and Offsets (experts+1) hold the routes bucketed by expert.
 type afmoeMoETokenBuffers struct {
-	Input, Logits, Weights cudamem.Slice[float32]
-	SharedAct, SharedOut   cudamem.Slice[float32]
-	RoutedAct, RoutedOut   cudamem.Slice[float32]
-	Output                 cudamem.Slice[float32]
-	IDs, Pairs, Offsets    cudamem.Slice[int32]
-	Fault                  cudamem.Slice[int32]
+	Input, Logits, Weights cuda.Slice[float32]
+	SharedAct, SharedOut   cuda.Slice[float32]
+	RoutedAct, RoutedOut   cuda.Slice[float32]
+	Output                 cuda.Slice[float32]
+	IDs, Pairs, Offsets    cuda.Slice[int32]
+	Fault                  cuda.Slice[int32]
 }
 
 // emitMoETokens is emitMoE for tokens tokens. It routes every token, buckets
@@ -465,7 +464,7 @@ type afmoeMoETokenBuffers struct {
 // A non-nil mma runs the shared and routed expert projections on tensor
 // cores where their shapes allow, reading each selected expert's weights
 // once per tile; routing and the combine are unchanged.
-func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeight, bias cudamem.Slice[float32], sharedGate, sharedUp, sharedDown deviceWeight, b *afmoeMoETokenBuffers, tokens, topK int, normalize bool, epsilon, scale float32, wide bool, mma *afmoeMMAModule, emit afmoeKernelEmitter) error {
+func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeight, bias cuda.Slice[float32], sharedGate, sharedUp, sharedDown deviceWeight, b *afmoeMoETokenBuffers, tokens, topK int, normalize bool, epsilon, scale float32, wide bool, mma *afmoeMMAModule, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.dev == nil || emit == nil || t == nil || b == nil {
 		return fmt.Errorf("afmoe emit moe tokens: missing module, tables, buffers or emitter")
 	}
@@ -493,7 +492,7 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 			return fmt.Errorf("afmoe emit moe tokens: missing kernel")
 		}
 	}
-	var matrices [4]cudamem.Slice[uint16]
+	var matrices [4]cuda.Slice[uint16]
 	ranges := append([]afmoeMemoryRange(nil), t.matrices...)
 	for i, item := range []struct {
 		name string
@@ -524,7 +523,7 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[float32]
+		s    cuda.Slice[float32]
 		n    int
 	}{
 		{"input", b.Input, tokens * h}, {"logits", b.Logits, tokens * experts}, {"route weights", b.Weights, routes},
@@ -538,7 +537,7 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[int32]
+		s    cuda.Slice[int32]
 		n    int
 	}{
 		{"route IDs", b.IDs, routes}, {"bucketed routes", b.Pairs, routes}, {"bucket offsets", b.Offsets, experts + 1}, {"fault", b.Fault, 1},
@@ -549,7 +548,7 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[uint64]
+		s    cuda.Slice[uint64]
 	}{
 		{"gate table", t.gate}, {"up table", t.up}, {"down table", t.down},
 	} {
@@ -570,12 +569,12 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 	tokenTiles := afmoeTiles(tokens, afmoeTileTokens)
 	type launch = afmoeMMALaunch
 	shared := []launch{
-		{cudalaunch.Kernel(m.gateUpTokensFn).Grid(tokenTiles, afmoeTiles(inter, afmoeTileRows/2), 1).Block(128, 1, 1), []any{b.Input, matrices[1], matrices[2], b.SharedAct, int32(h), int32(inter), int32(tokens)}},
-		{cudalaunch.Kernel(m.linearTokensFn).Grid(tokenTiles, afmoeTiles(h, afmoeTileRows), 1).Block(128, 1, 1), []any{b.SharedAct, matrices[3], b.SharedOut, int32(inter), int32(h), int32(tokens)}},
+		{cuda.RawKernel(m.gateUpTokensFn).Grid(tokenTiles, afmoeTiles(inter, afmoeTileRows/2), 1).Block(128, 1, 1), []any{b.Input, matrices[1], matrices[2], b.SharedAct, int32(h), int32(inter), int32(tokens)}},
+		{cuda.RawKernel(m.linearTokensFn).Grid(tokenTiles, afmoeTiles(h, afmoeTileRows), 1).Block(128, 1, 1), []any{b.SharedAct, matrices[3], b.SharedOut, int32(inter), int32(h), int32(tokens)}},
 	}
 	routed := []launch{
-		{cudalaunch.Kernel(selectedGateFn).Grid(gateGridX, uint32(experts), routeGridZ).Block(128, 1, 1), []any{b.Input, t.gate, t.up, b.Offsets, b.Pairs, b.RoutedAct, int32(h), int32(inter), int32(topK), int32(experts)}},
-		{cudalaunch.Kernel(selectedDownFn).Grid(downGridX, uint32(experts), routeGridZ).Block(128, 1, 1), []any{b.RoutedAct, t.down, b.Offsets, b.Pairs, b.RoutedOut, int32(inter), int32(h), int32(experts)}},
+		{cuda.RawKernel(selectedGateFn).Grid(gateGridX, uint32(experts), routeGridZ).Block(128, 1, 1), []any{b.Input, t.gate, t.up, b.Offsets, b.Pairs, b.RoutedAct, int32(h), int32(inter), int32(topK), int32(experts)}},
+		{cuda.RawKernel(selectedDownFn).Grid(downGridX, uint32(experts), routeGridZ).Block(128, 1, 1), []any{b.RoutedAct, t.down, b.Offsets, b.Pairs, b.RoutedOut, int32(inter), int32(h), int32(experts)}},
 	}
 	if mma != nil && experts == 128 && afmoeMMATablesFit(t) && afmoeMMAFits(h, b.Input.Ptr(), matrices[1].Ptr(), matrices[2].Ptr()) &&
 		afmoeMMAFits(inter, b.SharedAct.Ptr(), b.RoutedAct.Ptr(), matrices[3].Ptr()) {
@@ -583,14 +582,14 @@ func (m *afmoeMoEKernels) emitMoETokens(t *afmoeExpertTables, router deviceWeigh
 		routed = mma.routedLaunches(t, b, h, inter, topK, tokens)
 	}
 	launches := []launch{
-		{cudalaunch.Kernel(m.clearFaultFn).Grid(1, 1, 1).Block(1, 1, 1), []any{b.Fault}},
-		{cudalaunch.Kernel(m.linearTokensFn).Grid(tokenTiles, afmoeTiles(experts, afmoeTileRows), 1).Block(128, 1, 1), []any{b.Input, matrices[0], b.Logits, int32(h), int32(experts), int32(tokens)}},
-		{cudalaunch.Kernel(m.routeTokensFn).Grid(uint32(tokens), 1, 1).Block(128, 1, 1), []any{b.Logits, bias, b.IDs, b.Weights, b.Fault, int32(experts), int32(topK), norm, epsilon, scale, int32(tokens)}},
+		{cuda.RawKernel(m.clearFaultFn).Grid(1, 1, 1).Block(1, 1, 1), []any{b.Fault}},
+		{cuda.RawKernel(m.linearTokensFn).Grid(tokenTiles, afmoeTiles(experts, afmoeTileRows), 1).Block(128, 1, 1), []any{b.Input, matrices[0], b.Logits, int32(h), int32(experts), int32(tokens)}},
+		{cuda.RawKernel(m.routeTokensFn).Grid(uint32(tokens), 1, 1).Block(128, 1, 1), []any{b.Logits, bias, b.IDs, b.Weights, b.Fault, int32(experts), int32(topK), norm, epsilon, scale, int32(tokens)}},
 	}
 	launches = append(launches, shared...)
-	launches = append(launches, launch{cudalaunch.Kernel(m.bucketFn).Grid(1, 1, 1).Block(128, 1, 1), []any{b.IDs, int32(routes), b.Offsets, b.Pairs, b.Fault, int32(experts)}})
+	launches = append(launches, launch{cuda.RawKernel(m.bucketFn).Grid(1, 1, 1).Block(128, 1, 1), []any{b.IDs, int32(routes), b.Offsets, b.Pairs, b.Fault, int32(experts)}})
 	launches = append(launches, routed...)
-	launches = append(launches, launch{cudalaunch.Kernel(m.combineTokensFn).Grid(uint32((h+127)/128), uint32(tokens), 1).Block(128, 1, 1), []any{b.SharedOut, b.RoutedOut, b.IDs, b.Weights, b.Output, int32(h), int32(topK), accumulation, b.Fault, int32(tokens)}})
+	launches = append(launches, launch{cuda.RawKernel(m.combineTokensFn).Grid(uint32((h+127)/128), uint32(tokens), 1).Block(128, 1, 1), []any{b.SharedOut, b.RoutedOut, b.IDs, b.Weights, b.Output, int32(h), int32(topK), accumulation, b.Fault, int32(tokens)}})
 	for _, l := range launches {
 		if err := emit(l.l, l.args...); err != nil {
 			return fmt.Errorf("emit afmoe moe tokens kernel: %w", err)

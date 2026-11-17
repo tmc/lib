@@ -25,7 +25,7 @@ VALUES(900000,4100000,0,1234,NULL,'prefill',NULL),(3000000,4000000,0,1234,1234,N
 
 func database(t *testing.T, sql string) string {
 	t.Helper()
-	schema, err := os.ReadFile("../../../../nvidia/x/nsightsystems/testdata/schema-2024.2.sql")
+	schema, err := os.ReadFile("../../../../nvidia/x/obs/telemetry/testdata/schema-2024.2.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

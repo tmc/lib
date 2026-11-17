@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestCUDAQ81MatvecAlignedBits gates ds4_q8_0_matvec_q8_1_aligned against
@@ -54,7 +54,7 @@ func TestCUDAQ81MatvecAlignedBits(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			run := func(f func(out cudamem.Slice[float32]) error) []float32 {
+			run := func(f func(out cuda.Slice[float32]) error) []float32 {
 				t.Helper()
 				out := cudaTestAlloc(t, r, rows)
 				poison := make([]float32, rows)
@@ -73,7 +73,7 @@ func TestCUDAQ81MatvecAlignedBits(t *testing.T) {
 				return cudaTestRead(t, out)
 			}
 
-			want := run(func(out cudamem.Slice[float32]) error {
+			want := run(func(out cuda.Slice[float32]) error {
 				return r.encodeQ80MatvecQ81(tensor, q, out)
 			})
 
@@ -91,7 +91,7 @@ func TestCUDAQ81MatvecAlignedBits(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got := run(func(out cudamem.Slice[float32]) error {
+			got := run(func(out cuda.Slice[float32]) error {
 				return r.encodeQ80MatvecQ81Aligned(aligned, uint64(cols), uint64(rows), q, out)
 			})
 
@@ -138,7 +138,7 @@ func TestCUDAQ81MatvecAlignedBits(t *testing.T) {
 							t.Fatal(err)
 						}
 					}()
-					perturbed := run(func(out cudamem.Slice[float32]) error {
+					perturbed := run(func(out cuda.Slice[float32]) error {
 						return r.encodeQ80MatvecQ81Aligned(aligned, uint64(cols), uint64(rows), q, out)
 					})
 					if cudaQ81AlignedBitDiff(perturbed, want) < 0 {
@@ -206,7 +206,7 @@ func TestCUDAQ80MatvecQuantizedAlignedBits(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			run := func(f func(out cudamem.Slice[float32]) error) []float32 {
+			run := func(f func(out cuda.Slice[float32]) error) []float32 {
 				t.Helper()
 				out := cudaTestAlloc(t, r, rows)
 				poison := make([]float32, rows)
@@ -225,7 +225,7 @@ func TestCUDAQ80MatvecQuantizedAlignedBits(t *testing.T) {
 				return cudaTestRead(t, out)
 			}
 
-			want := run(func(out cudamem.Slice[float32]) error {
+			want := run(func(out cuda.Slice[float32]) error {
 				if diag > 1 {
 					return r.encodeQ80MatvecQuantizedBlockDiag(tensor, q, out, diag)
 				}
@@ -250,7 +250,7 @@ func TestCUDAQ80MatvecQuantizedAlignedBits(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got := run(func(out cudamem.Slice[float32]) error {
+			got := run(func(out cuda.Slice[float32]) error {
 				if diag > 1 {
 					return r.encodeQ80MatvecQuantizedBlockDiagAligned(aligned, uint64(cols), uint64(rows), q, out, diag)
 				}
@@ -296,7 +296,7 @@ func TestCUDAQ80MatvecQuantizedAlignedBits(t *testing.T) {
 							t.Fatal(err)
 						}
 					}()
-					perturbed := run(func(out cudamem.Slice[float32]) error {
+					perturbed := run(func(out cuda.Slice[float32]) error {
 						if diag > 1 {
 							return r.encodeQ80MatvecQuantizedBlockDiagAligned(aligned, uint64(cols), uint64(rows), q, out, diag)
 						}

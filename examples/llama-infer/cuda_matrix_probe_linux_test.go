@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAProjectionFamilyCeilingProbe(t *testing.T) {
@@ -38,7 +37,7 @@ func TestCUDAProjectionFamilyCeilingProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer end.Close()
-	launcher := cudalaunch.OwnedKernel(eng.modules.BatchGEMV).On(eng.stream)
+	launcher := cuda.OwnedKernel(eng.modules.BatchGEMV).On(eng.stream)
 	var noBias WeightSlice
 	layer := &eng.weights.Layers[0]
 	model := &eng.mCfg
@@ -51,9 +50,9 @@ func TestCUDAProjectionFamilyCeilingProbe(t *testing.T) {
 	}
 	tests := []struct {
 		name      string
-		input     cudamem.Slice[float32]
+		input     cuda.Slice[float32]
 		weight    WeightSlice
-		output    cudamem.Slice[float32]
+		output    cuda.Slice[float32]
 		inputDim  int
 		outputDim int
 		matrix    bool
@@ -176,7 +175,7 @@ func TestCUDALMHeadMatrixCeilingProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer end.Close()
-	launcher := cudalaunch.OwnedKernel(eng.modules.BatchGEMV).On(eng.stream)
+	launcher := cuda.OwnedKernel(eng.modules.BatchGEMV).On(eng.stream)
 	var noBias WeightSlice
 	hostInput := make([]float32, sp.NormX.Len())
 	for i := range hostInput {

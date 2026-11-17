@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // BenchmarkCUDAFFNPre measures the components of FFN preprocessing in isolation:
@@ -68,7 +68,7 @@ func cudaCUPTIFFNQuantQ81Sequential(b *testing.B, tokens int) {
 	}
 
 	want := cudaQ81ActivationReference(hostX)
-	cudaCUPTIRunBytes(b, r, tokens, launch, []cudamem.Slice[byte]{out}, [][]byte{want})
+	cudaCUPTIRunBytes(b, r, tokens, launch, []cuda.Slice[byte]{out}, [][]byte{want})
 }
 
 func cudaCUPTIFFNQuantQ81Batched(b *testing.B, tokens int) {
@@ -88,7 +88,7 @@ func cudaCUPTIFFNQuantQ81Batched(b *testing.B, tokens int) {
 	}
 
 	want := cudaQ81ActivationReference(hostX)
-	cudaCUPTIRunBytes(b, r, tokens, launch, []cudamem.Slice[byte]{out}, [][]byte{want})
+	cudaCUPTIRunBytes(b, r, tokens, launch, []cuda.Slice[byte]{out}, [][]byte{want})
 }
 
 func cudaCUPTIFFNRouterGEMV(b *testing.B, tokens int) {
@@ -128,7 +128,7 @@ func cudaCUPTIFFNRouterGEMV(b *testing.B, tokens int) {
 	if err := ref.CopyToHost(want); err != nil {
 		b.Fatal(err)
 	}
-	cudaCUPTIRun(b, r, tokens, launch, []cudamem.Slice[float32]{out}, [][]float32{want})
+	cudaCUPTIRun(b, r, tokens, launch, []cuda.Slice[float32]{out}, [][]float32{want})
 }
 
 func cudaCUPTIFFNRouterBiased(b *testing.B, tokens int) {
@@ -185,7 +185,7 @@ func cudaCUPTIFFNRouterBiased(b *testing.B, tokens int) {
 	if err := refWeights.CopyToHost(wantWeights); err != nil {
 		b.Fatal(err)
 	}
-	cudaCUPTIRun(b, r, tokens, launch, []cudamem.Slice[float32]{scores, weights}, [][]float32{wantScores, wantWeights})
+	cudaCUPTIRun(b, r, tokens, launch, []cuda.Slice[float32]{scores, weights}, [][]float32{wantScores, wantWeights})
 }
 
 func cudaCUPTIFFNHCPre(b *testing.B, tokens int) {
@@ -268,7 +268,7 @@ func cudaCUPTIFFNHCPre(b *testing.B, tokens int) {
 	if err := ref.CopyToHost(want); err != nil {
 		b.Fatal(err)
 	}
-	cudaCUPTIRun(b, r, tokens, launch, []cudamem.Slice[float32]{out}, [][]float32{want})
+	cudaCUPTIRun(b, r, tokens, launch, []cuda.Slice[float32]{out}, [][]float32{want})
 }
 
 func cudaCUPTIFFNHCPostPre(b *testing.B, tokens int) {
@@ -384,5 +384,5 @@ func cudaCUPTIFFNHCPostPre(b *testing.B, tokens int) {
 	if err := refPre.CopyToHost(wantPre); err != nil {
 		b.Fatal(err)
 	}
-	cudaCUPTIRun(b, r, tokens, launch, []cudamem.Slice[float32]{postOut, preOut}, [][]float32{wantPost, wantPre})
+	cudaCUPTIRun(b, r, tokens, launch, []cuda.Slice[float32]{postOut, preOut}, [][]float32{wantPost, wantPre})
 }

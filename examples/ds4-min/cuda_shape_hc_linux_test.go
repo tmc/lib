@@ -11,7 +11,7 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestShapeHCExtentAdmission(t *testing.T) {
@@ -25,7 +25,7 @@ func TestShapeHCExtentAdmission(t *testing.T) {
 				t.Run(fmt.Sprintf("%d/%s/%s", family, phase, name), func(t *testing.T) {
 					r := new(cudaFoundation)
 					hc := &cudaShapeHC{r: r, config: c, module: 1}
-					state := &cudaShapeForward{r: r, plan: shapeForwardPlan{config: c}, scratch: map[string]cudamem.Slice[float32]{}}
+					state := &cudaShapeForward{r: r, plan: shapeForwardPlan{config: c}, scratch: map[string]cuda.Slice[float32]{}}
 					for i, key := range []string{"cur", "next", phase + "_cur", phase + "_out"} {
 						n := c.Embed
 						if key == "cur" || key == "next" {

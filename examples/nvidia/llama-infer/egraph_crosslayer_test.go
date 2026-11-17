@@ -14,10 +14,10 @@ import (
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 func crossLayerTensorSize(shape []int) int {
@@ -33,7 +33,7 @@ func encodeCrossLayerTensor(dt cudalower.DType, vals []float32) []byte {
 	case cudalower.BF16:
 		b := make([]byte, 2*len(vals))
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(v))
+			binary.LittleEndian.PutUint16(b[2*i:], cuda.BF16bits(v))
 		}
 		return b
 	case cudalower.F32:
@@ -52,7 +52,7 @@ func decodeCrossLayerTensor(dt cudalower.DType, raw []byte) []float32 {
 	case cudalower.BF16:
 		out := make([]float32, len(raw)/2)
 		for i := range out {
-			out[i] = cudadtype.BF16frombits(binary.LittleEndian.Uint16(raw[2*i:]))
+			out[i] = cuda.BF16frombits(binary.LittleEndian.Uint16(raw[2*i:]))
 		}
 		return out
 	case cudalower.F32:
@@ -85,14 +85,14 @@ func runPlanEmulated(t *testing.T, p *cudalower.Plan, env map[string][]float32) 
 	if err != nil {
 		t.Fatalf("%s.Source(): %v", p.Name, err)
 	}
-	var bufs []cudahostemu.Buffer
+	var bufs []hostemu.Buffer
 	var args []string
 	for _, in := range p.Inputs {
 		vals, ok := env[in.Name]
 		if !ok {
 			t.Fatalf("plan %s missing input %q", p.Name, in.Name)
 		}
-		bufs = append(bufs, cudahostemu.Buffer{
+		bufs = append(bufs, hostemu.Buffer{
 			Name:  in.Name,
 			CType: crossLayerCType(in.DType),
 			Data:  encodeCrossLayerTensor(in.DType, vals),
@@ -101,11 +101,11 @@ func runPlanEmulated(t *testing.T, p *cudalower.Plan, env map[string][]float32) 
 	}
 	for _, tmp := range p.Temps {
 		nbytes := crossLayerTensorSize(tmp.Shape) * tmp.DType.Bits() / 8
-		raw := cudahostemu.Poison(nbytes)
+		raw := hostemu.Poison(nbytes)
 		if tmp.DType == cudalower.I32 && strings.HasSuffix(tmp.Name, "_count") {
 			clear(raw)
 		}
-		bufs = append(bufs, cudahostemu.Buffer{
+		bufs = append(bufs, hostemu.Buffer{
 			Name:  tmp.Name,
 			CType: crossLayerCType(tmp.DType),
 			Data:  raw,
@@ -113,20 +113,20 @@ func runPlanEmulated(t *testing.T, p *cudalower.Plan, env map[string][]float32) 
 		args = append(args, tmp.Name)
 	}
 	outBytes := crossLayerTensorSize(p.Output.Shape) * p.Output.DType.Bits() / 8
-	bufs = append(bufs, cudahostemu.Buffer{
+	bufs = append(bufs, hostemu.Buffer{
 		Name:  p.Output.Name,
 		CType: crossLayerCType(p.Output.DType),
-		Data:  cudahostemu.Poison(outBytes),
+		Data:  hostemu.Poison(outBytes),
 	})
 	args = append(args, p.Output.Name, "nullptr")
 
 	launch := fmt.Sprintf("%s_run(%s)", p.Name, strings.Join(args, ", "))
-	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+	res, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
 		Source:  src,
 		Launch:  launch,
 		Buffers: bufs,
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; emulated kernel not run")
 	}
 	if err != nil {
@@ -137,18 +137,18 @@ func runPlanEmulated(t *testing.T, p *cudalower.Plan, env map[string][]float32) 
 
 func runMegakernelEmulatedEpochs(t *testing.T, m cudalower.Megakernel, src string, envs []map[string][]float32) ([][]float32, []uint64) {
 	t.Helper()
-	var bufs []cudahostemu.Buffer
+	var bufs []hostemu.Buffer
 	var launches []string
 
 	for _, tmp := range m.Temps {
 		nbytes := crossLayerTensorSize(tmp.Shape) * tmp.DType.Bits() / 8
-		bufs = append(bufs, cudahostemu.Buffer{
+		bufs = append(bufs, hostemu.Buffer{
 			Name:  tmp.Name,
 			CType: crossLayerCType(tmp.DType),
-			Data:  cudahostemu.Poison(nbytes),
+			Data:  hostemu.Poison(nbytes),
 		})
 	}
-	bufs = append(bufs, cudahostemu.Buffer{
+	bufs = append(bufs, hostemu.Buffer{
 		Name:  "ready",
 		CType: "unsigned long long",
 		Data:  make([]byte, m.ReadyBytes()),
@@ -159,7 +159,7 @@ func runMegakernelEmulatedEpochs(t *testing.T, m cudalower.Megakernel, src strin
 		var args []string
 		for _, in := range m.Inputs {
 			bname := fmt.Sprintf("%s_ep%d", in.Name, epoch)
-			bufs = append(bufs, cudahostemu.Buffer{
+			bufs = append(bufs, hostemu.Buffer{
 				Name:  bname,
 				CType: crossLayerCType(in.DType),
 				Data:  encodeCrossLayerTensor(in.DType, env[in.Name]),
@@ -171,21 +171,21 @@ func runMegakernelEmulatedEpochs(t *testing.T, m cudalower.Megakernel, src strin
 		}
 		outName := fmt.Sprintf("%s_ep%d", m.Output.Name, epoch)
 		outBytes := crossLayerTensorSize(m.Output.Shape) * m.Output.DType.Bits() / 8
-		bufs = append(bufs, cudahostemu.Buffer{
+		bufs = append(bufs, hostemu.Buffer{
 			Name:  outName,
 			CType: crossLayerCType(m.Output.DType),
-			Data:  cudahostemu.Poison(outBytes),
+			Data:  hostemu.Poison(outBytes),
 		})
 		args = append(args, outName, "ready", fmt.Sprintf("%du", epoch), "nullptr")
 		launches = append(launches, fmt.Sprintf("%s_run(%s)", m.Name, strings.Join(args, ", ")))
 	}
 
-	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+	res, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
 		Source:  src,
 		Launch:  strings.Join(launches, ";\n    "),
 		Buffers: bufs,
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; emulated megakernel not run")
 	}
 	if err != nil {
@@ -426,7 +426,7 @@ func TestEgraphPlansAndDecoderCrossLayer(t *testing.T) {
 			plans:   plans,
 			megas:   make(map[*cudalower.Plan]cudalower.Megakernel),
 			fns:     make(map[string]driver.Function),
-			ready:   make(map[*cudalower.Plan]cudamem.Slice[uint64]),
+			ready:   make(map[*cudalower.Plan]cuda.Slice[uint64]),
 			tempPtr: make(map[string]driver.DevicePtr),
 			posKind: make(map[driver.Function]string),
 			posArgs: make(map[driver.Function][]egraphPosArg),

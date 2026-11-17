@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // separateProjections returns a copy of w whose query, key, value, gate and
@@ -16,14 +15,14 @@ import (
 // so a serving step over it must copy them.
 func separateProjections(t *testing.T, dev *cuda.Device, w *GPUModelWeights) (*GPUModelWeights, func()) {
 	t.Helper()
-	arena := cudamem.NewArena(dev)
+	arena := cuda.NewArena(dev)
 	v := *w
 	v.arena = nil
 	v.Layers = append([]GPULayerWeights(nil), w.Layers...)
 	for i := range v.Layers {
 		l := &v.Layers[i]
 		for _, p := range []*WeightSlice{&l.WQ, &l.WK, &l.WV, &l.WGate, &l.WUp} {
-			s := cudamem.AllocIn[uint16](arena, "separate-weight", p.elems)
+			s := cuda.AllocIn[uint16](arena, "separate-weight", p.elems)
 			if err := arena.Err(); err != nil {
 				t.Fatal(err)
 			}
@@ -33,7 +32,7 @@ func separateProjections(t *testing.T, dev *cuda.Device, w *GPUModelWeights) (*G
 			p.half = s
 		}
 	}
-	return &v, func() { _ = arena.Free() }
+	return &v, func() { _ = arena.Close() }
 }
 
 // TestServeStepReadsUploadedProjectionsInPlace builds a serving step over
@@ -51,7 +50,7 @@ func TestServeStepReadsUploadedProjectionsInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.MaxSeqLen = 64
-	w, err := UploadRetainedModelToGPUAs(dev, new(cudamem.Tracker), retained, cfg, WeightBF16)
+	w, err := UploadRetainedModelToGPUAs(dev, new(cuda.Tracker), retained, cfg, WeightBF16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +74,7 @@ func TestServeStepReadsUploadedProjectionsInPlace(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			build := func(w *GPUModelWeights) (*serveStep, uint64) {
 				w.fp8 = tt.fp8
-				var tracker cudamem.Tracker
+				var tracker cuda.Tracker
 				s, err := newServeStep(dev, &tracker, w, *cfg, 1)
 				if err != nil {
 					t.Fatal(err)

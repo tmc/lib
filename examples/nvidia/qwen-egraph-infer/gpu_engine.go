@@ -4,33 +4,32 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // GPUScratchpad holds runtime activation tensors on the GPU.
 type GPUScratchpad struct {
-	X        cudamem.Slice[float32]
-	NormX    cudamem.Slice[float32]
-	Q        cudamem.Slice[float32]
-	K        cudamem.Slice[float32]
-	V        cudamem.Slice[float32]
-	FFNAct   cudamem.Slice[float32]
-	TokenIn  cudamem.Slice[int32]
-	TokenOut cudamem.Slice[int32]
+	X        cuda.Slice[float32]
+	NormX    cuda.Slice[float32]
+	Q        cuda.Slice[float32]
+	K        cuda.Slice[float32]
+	V        cuda.Slice[float32]
+	FFNAct   cuda.Slice[float32]
+	TokenIn  cuda.Slice[int32]
+	TokenOut cuda.Slice[int32]
 }
 
 // Free releases scratchpad buffers.
 func (sp *GPUScratchpad) Free() {
-	sp.X.Free()
-	sp.NormX.Free()
-	sp.Q.Free()
-	sp.K.Free()
-	sp.V.Free()
-	sp.FFNAct.Free()
-	sp.TokenIn.Free()
-	sp.TokenOut.Free()
+	sp.X.Close()
+	sp.NormX.Close()
+	sp.Q.Close()
+	sp.K.Close()
+	sp.V.Close()
+	sp.FFNAct.Close()
+	sp.TokenIn.Close()
+	sp.TokenOut.Close()
 }
 
 // NewGPUScratchpad allocates activation memory.
@@ -39,14 +38,14 @@ func NewGPUScratchpad(dev *cuda.Device, cfg *QwenConfig) (*GPUScratchpad, error)
 	qDim := cfg.NumAttentionHeads * headDim
 	kvDim := cfg.NumKeyValueHeads * headDim
 
-	x, _ := cudamem.Alloc[float32](dev, cfg.HiddenSize)
-	normX, _ := cudamem.Alloc[float32](dev, cfg.HiddenSize)
-	q, _ := cudamem.Alloc[float32](dev, qDim)
-	k, _ := cudamem.Alloc[float32](dev, kvDim)
-	v, _ := cudamem.Alloc[float32](dev, kvDim)
-	ffnAct, _ := cudamem.Alloc[float32](dev, cfg.IntermediateSize)
-	tIn, _ := cudamem.Alloc[int32](dev, 1)
-	tOut, _ := cudamem.Alloc[int32](dev, 1)
+	x, _ := cuda.Alloc[float32](dev, cfg.HiddenSize)
+	normX, _ := cuda.Alloc[float32](dev, cfg.HiddenSize)
+	q, _ := cuda.Alloc[float32](dev, qDim)
+	k, _ := cuda.Alloc[float32](dev, kvDim)
+	v, _ := cuda.Alloc[float32](dev, kvDim)
+	ffnAct, _ := cuda.Alloc[float32](dev, cfg.IntermediateSize)
+	tIn, _ := cuda.Alloc[int32](dev, 1)
+	tOut, _ := cuda.Alloc[int32](dev, 1)
 
 	return &GPUScratchpad{
 		X:        x,
@@ -118,7 +117,7 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 		}
 
 		// 1. Embedding lookup: one thread per hidden element.
-		if err := cudalaunch.Kernel(rt.engine.embedFn).Grid(ceilDiv(cfg.HiddenSize, 256), 1, 1).Block(256, 1, 1).
+		if err := cuda.RawKernel(rt.engine.embedFn).Grid(ceilDiv(cfg.HiddenSize, 256), 1, 1).Block(256, 1, 1).
 			Launch(rt.weights.EmbedTokens, rt.sp.TokenIn, rt.sp.X, int32(cfg.HiddenSize)); err != nil {
 			return err
 		}
@@ -132,7 +131,7 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			}
 
 			// (a) Pre-Attention RMSNorm
-			if err := cudalaunch.Kernel(rt.engine.normFn).Grid(1, 1, 1).Block(256, 1, 1).
+			if err := cuda.RawKernel(rt.engine.normFn).Grid(1, 1, 1).Block(256, 1, 1).
 				Launch(rt.sp.X, layerW.InputNorm, rt.sp.NormX, int32(cfg.HiddenSize), cfg.RmsNormEps); err != nil {
 				return err
 			}
@@ -142,7 +141,7 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			if kvDim > maxQKV {
 				maxQKV = kvDim
 			}
-			if err := cudalaunch.Kernel(rt.engine.fusedQKVFn).
+			if err := cuda.RawKernel(rt.engine.fusedQKVFn).
 				Grid(uint32((maxQKV+127)/128), 1, 1).Block(128, 1, 1).
 				Launch(rt.sp.NormX, layerW.WQ, layerW.WK, layerW.WV,
 					rt.sp.Q, rt.sp.K, rt.sp.V,
@@ -151,7 +150,7 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			}
 
 			// (c) Fused RoPE + Paged KV Cache Store
-			if err := cudalaunch.Kernel(rt.engine.fusedRoPEKV).
+			if err := cuda.RawKernel(rt.engine.fusedRoPEKV).
 				Grid(uint32(cfg.NumAttentionHeads), 1, 1).Block(uint32(headDim/2), 1, 1).
 				Launch(rt.sp.Q, rt.sp.K, rt.sp.V,
 					layerKV.K, layerKV.V,
@@ -161,13 +160,13 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			}
 
 			// (d) Post-Attention RMSNorm
-			if err := cudalaunch.Kernel(rt.engine.normFn).Grid(1, 1, 1).Block(256, 1, 1).
+			if err := cuda.RawKernel(rt.engine.normFn).Grid(1, 1, 1).Block(256, 1, 1).
 				Launch(rt.sp.X, layerW.PostNorm, rt.sp.NormX, int32(cfg.HiddenSize), cfg.RmsNormEps); err != nil {
 				return err
 			}
 
 			// (e) Fused Gate + Up + SiLU + Product
-			if err := cudalaunch.Kernel(rt.engine.fusedGateUp).
+			if err := cuda.RawKernel(rt.engine.fusedGateUp).
 				Grid(uint32((cfg.IntermediateSize+127)/128), 1, 1).Block(128, 1, 1).
 				Launch(rt.sp.NormX, layerW.WGate, layerW.WUp, rt.sp.FFNAct,
 					int32(cfg.HiddenSize), int32(cfg.IntermediateSize)); err != nil {
@@ -175,7 +174,7 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			}
 
 			// (f) Fused Down-Projection + Residual Add
-			if err := cudalaunch.Kernel(rt.engine.fusedDownAdd).
+			if err := cuda.RawKernel(rt.engine.fusedDownAdd).
 				Grid(uint32((cfg.HiddenSize+127)/128), 1, 1).Block(128, 1, 1).
 				Launch(rt.sp.FFNAct, layerW.WDown, rt.sp.X, rt.sp.X,
 					int32(cfg.HiddenSize), int32(cfg.IntermediateSize)); err != nil {
@@ -190,7 +189,7 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 		// no lm_head projection (weights.LMHead), and no logits buffer.
 		// Argmax over the hidden state returns an index below HiddenSize,
 		// not a token.
-		if err := cudalaunch.Kernel(rt.engine.argmaxFn).Grid(1, 1, 1).Block(1, 1, 1).
+		if err := cuda.RawKernel(rt.engine.argmaxFn).Grid(1, 1, 1).Block(1, 1, 1).
 			Launch(rt.sp.X, rt.sp.TokenOut, int32(cfg.HiddenSize)); err != nil {
 			return err
 		}

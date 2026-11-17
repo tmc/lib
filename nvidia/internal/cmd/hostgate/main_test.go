@@ -209,3 +209,42 @@ func TestVetTags(t *testing.T) {
 		t.Fatalf("unrefused darwin build: %s %s\n%s", res.Status, res.Detail, res.Output)
 	}
 }
+
+func TestBuildChecksIncludesXCmd(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"nvidia/go.mod",
+		"nvidia/x/cmd/go.mod",
+		"nvidia/x/cmd/cudahotswapmcp/go.mod",
+		"examples/go.mod",
+	} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("module test\n\ngo 1.27.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checks := buildChecks(root, "", "")
+	seen := make(map[string]bool, len(checks))
+	for _, c := range checks {
+		seen[c.name] = true
+	}
+	for _, want := range []string{
+		"vet/x/cmd/darwin-arm64",
+		"vet/x/cmd/linux-amd64",
+		"vet/x/cmd/linux-arm64",
+		"vet-tags/x/cmd",
+		"test/x/cmd",
+		"vet/x/cmd/cudahotswapmcp/darwin-arm64",
+		"vet/x/cmd/cudahotswapmcp/linux-amd64",
+		"vet/x/cmd/cudahotswapmcp/linux-arm64",
+		"vet-tags/x/cmd/cudahotswapmcp",
+		"test/x/cmd/cudahotswapmcp",
+	} {
+		if !seen[want] {
+			t.Errorf("missing check %q", want)
+		}
+	}
+}

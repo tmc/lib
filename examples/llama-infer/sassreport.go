@@ -8,7 +8,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 // SASS is what the machine runs, so it answers questions PTX cannot: PTX uses
@@ -34,8 +34,8 @@ type sassKernelStat struct {
 
 // proveSASSCubin audits a compiled cubin with cudasass.ProveCubin using
 // ForbidSpills: true to fail if any kernel emits STL/LDL local-memory spills.
-func proveSASSCubin(cubin []byte, ptxasLog string) ([]cudasass.CubinAuditReport, error) {
-	return cudasass.ProveCubin(cubin, ptxasLog, cudasass.CubinConstraint{
+func proveSASSCubin(cubin []byte, ptxasLog string) ([]sass.CubinAuditReport, error) {
+	return sass.ProveCubin(cubin, ptxasLog, sass.CubinConstraint{
 		ForbidSpills:      true,
 		MaxRedundantWaits: -1,
 	})
@@ -43,12 +43,12 @@ func proveSASSCubin(cubin []byte, ptxasLog string) ([]cudasass.CubinAuditReport,
 
 // proveSASSDisassembly parses nvdisasm output and audits every kernel with
 // cudasass.ProveDisassembly using ForbidSpills: true.
-func proveSASSDisassembly(disasm string) ([]cudasass.CubinAuditReport, error) {
-	d, err := cudasass.ParseString(disasm)
+func proveSASSDisassembly(disasm string) ([]sass.CubinAuditReport, error) {
+	d, err := sass.ParseString(disasm)
 	if err != nil {
 		return nil, fmt.Errorf("parse sass: %w", err)
 	}
-	return cudasass.ProveDisassembly(d, nil, cudasass.CubinConstraint{
+	return sass.ProveDisassembly(d, nil, sass.CubinConstraint{
 		ForbidSpills:      true,
 		MaxRedundantWaits: -1,
 	})
@@ -56,7 +56,7 @@ func proveSASSDisassembly(disasm string) ([]cudasass.CubinAuditReport, error) {
 
 // sassKernelStats parses nvdisasm output and summarizes every function in it.
 func sassKernelStats(disasm string) ([]sassKernelStat, error) {
-	d, err := cudasass.ParseString(disasm)
+	d, err := sass.ParseString(disasm)
 	if err != nil {
 		return nil, fmt.Errorf("parse sass: %w", err)
 	}
@@ -64,9 +64,9 @@ func sassKernelStats(disasm string) ([]sassKernelStat, error) {
 }
 
 // summarizeSASS summarizes each function in a parsed disassembly.
-func summarizeSASS(d *cudasass.Disassembly) []sassKernelStat {
-	auditByFunc := make(map[string]cudasass.CubinAuditReport, len(d.Functions))
-	if reports, _ := cudasass.ProveDisassembly(d, nil, cudasass.CubinConstraint{
+func summarizeSASS(d *sass.Disassembly) []sassKernelStat {
+	auditByFunc := make(map[string]sass.CubinAuditReport, len(d.Functions))
+	if reports, _ := sass.ProveDisassembly(d, nil, sass.CubinConstraint{
 		ForbidSpills:      true,
 		MaxRedundantWaits: -1,
 	}); len(reports) > 0 {
@@ -169,6 +169,6 @@ func writeSASSStats(w io.Writer, stats []sassKernelStat) error {
 }
 
 // writeSASSDisassembly writes the report for an already parsed disassembly.
-func writeSASSDisassembly(w io.Writer, d *cudasass.Disassembly) error {
+func writeSASSDisassembly(w io.Writer, d *sass.Disassembly) error {
 	return writeSASSStats(w, summarizeSASS(d))
 }

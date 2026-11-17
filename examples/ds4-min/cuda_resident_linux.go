@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaResidentModel reports whether newCUDAFoundation holds the model's
@@ -163,8 +163,8 @@ func (r *cudaFoundation) loadResidentSet() (err error) {
 	ops := r.residentOperations()
 	mem, err := ops.allocate(int(set.bytes))
 	if mem != nil {
-		r.resident, _ = mem.(cudamem.Slice[byte])
-		r.residentClose = mem.Free
+		r.resident, _ = mem.(cuda.Slice[byte])
+		r.residentClose = mem.Close
 	}
 	r.residentSet = set
 	if err != nil {

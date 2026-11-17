@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"go/ast"
 	"go/format"
 	"go/parser"
@@ -13,8 +14,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/tmc/lib/nvidia/x/cudasass"
 )
 
 // fakeCloser counts its closes and returns err from each.
@@ -140,7 +139,7 @@ func TestPrintSASSDisassembly(t *testing.T) {
 			name:     "non-text section instruction",
 			sass:     "\t.section\t.nv.capmerc.text.k,\"\",@progbits\n /*0000*/ EXIT ;\n",
 			kernel:   "RMSNorm",
-			wantIs:   cudasass.ErrNotTextSection,
+			wantIs:   isasass.ErrNotTextSection,
 			wantText: "parse SASS disassembly:",
 		},
 		{
@@ -430,8 +429,8 @@ func TestRunWiringControls(t *testing.T) {
 			"defer closeInto(&rerr, profSession, \"close profile session\")",
 			"defer closeInto(&err, profSession, \"close profile session\")"},
 		{"profile file closed before its session",
-			"defer closeInto(&rerr, f, \"close profile file\")\n\t\tprofSession = cudaprof.NewSession(f)\n\t\t// Registered after the file's, so the session flushes into the\n\t\t// file before the file closes.\n\t\tdefer closeInto(&rerr, profSession, \"close profile session\")",
-			"profSession = cudaprof.NewSession(f)\n\t\tdefer closeInto(&rerr, profSession, \"close profile session\")\n\t\tdefer closeInto(&rerr, f, \"close profile file\")"},
+			"defer closeInto(&rerr, f, \"close profile file\")\n\t\tprofSession = obs_cudaprof.NewSession(f)\n\t\t// Registered after the file's, so the session flushes into the\n\t\t// file before the file closes.\n\t\tdefer closeInto(&rerr, profSession, \"close profile session\")",
+			"profSession = obs_cudaprof.NewSession(f)\n\t\tdefer closeInto(&rerr, profSession, \"close profile session\")\n\t\tdefer closeInto(&rerr, f, \"close profile file\")"},
 	} {
 		if n := strings.Count(string(src), tt.from); n != 1 {
 			t.Errorf("%s: main.go contains %q %d times, want once", tt.name, tt.from, n)

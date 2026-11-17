@@ -7,8 +7,7 @@ import (
 	"errors"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_rope.cu
@@ -41,11 +40,11 @@ func encodeShapeRoPE(state *cudaShapeForward, entry driver.Function, layer int, 
 	}
 	return state.r.withContext(func() error {
 		for _, v := range []struct {
-			x     cudamem.Slice[float32]
+			x     cuda.Slice[float32]
 			heads int
 		}{{q, c.Heads}, {kv, 1}} {
 			pairs := v.heads * c.RopeDim / 2
-			if err := cudalaunch.Kernel(entry).Grid(uint32((pairs+255)/256), 1, 1).Block(256, 1, 1).On(state.r.stream()).Launch(v.x, uint32(1), uint32(v.heads), uint32(c.HeadDim), uint32(c.RopeDim), position, uint32(1), p.originalContext, int32(0), p.base, p.scale, p.extension, p.attentionFactor, p.betaFast, p.betaSlow); err != nil {
+			if err := cuda.RawKernel(entry).Grid(uint32((pairs+255)/256), 1, 1).Block(256, 1, 1).On(state.r.stream()).Launch(v.x, uint32(1), uint32(v.heads), uint32(c.HeadDim), uint32(c.RopeDim), position, uint32(1), p.originalContext, int32(0), p.base, p.scale, p.extension, p.attentionFactor, p.betaFast, p.betaSlow); err != nil {
 				return err
 			}
 		}
@@ -80,6 +79,6 @@ func encodeShapeAttentionInverseRoPE(state *cudaShapeForward, entry driver.Funct
 	}
 	pairs := c.Heads * c.RopeDim / 2
 	return state.r.withContext(func() error {
-		return cudalaunch.Kernel(entry).Grid(uint32((pairs+255)/256), 1, 1).Block(256, 1, 1).On(state.r.stream()).Launch(heads, uint32(1), uint32(c.Heads), uint32(c.HeadDim), uint32(c.RopeDim), position, uint32(1), p.originalContext, int32(1), p.base, p.scale, p.extension, p.attentionFactor, p.betaFast, p.betaSlow)
+		return cuda.RawKernel(entry).Grid(uint32((pairs+255)/256), 1, 1).Block(256, 1, 1).On(state.r.stream()).Launch(heads, uint32(1), uint32(c.Heads), uint32(c.HeadDim), uint32(c.RopeDim), position, uint32(1), p.originalContext, int32(1), p.base, p.scale, p.extension, p.attentionFactor, p.betaFast, p.betaSlow)
 	})
 }

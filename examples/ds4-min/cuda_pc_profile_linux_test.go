@@ -20,11 +20,11 @@ import (
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaptx"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	isaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func findNvdisasm() string {
@@ -58,12 +58,12 @@ func isArithmeticOpcode(op string) bool {
 // budget's own arithmetic, not a substitute for it.
 const maxPCsPerBuffer = 2048
 
-func pcSamplingBudget(reasons int, period uint32) (cuptipcsampling.Config, error) {
+func pcSamplingBudget(reasons int, period uint32) (cuptix.PCSamplingConfig, error) {
 	if reasons < 1 {
-		return cuptipcsampling.Config{}, errors.New("pc sampling: empty stall reason inventory")
+		return cuptix.PCSamplingConfig{}, errors.New("pc sampling: empty stall reason inventory")
 	}
 	if period < 5 || period > 31 {
-		return cuptipcsampling.Config{}, fmt.Errorf("pc sampling: period exponent %d outside 5 through 31", period)
+		return cuptix.PCSamplingConfig{}, fmt.Errorf("pc sampling: period exponent %d outside 5 through 31", period)
 	}
 	const (
 		outputBytes = 2 << 20
@@ -81,9 +81,9 @@ func pcSamplingBudget(reasons int, period uint32) (cuptipcsampling.Config, error
 		capacity = maxPCsPerBuffer
 	}
 	if capacity < 1 {
-		return cuptipcsampling.Config{}, fmt.Errorf("pc sampling: %d reasons exceed the output budget", reasons)
+		return cuptix.PCSamplingConfig{}, fmt.Errorf("pc sampling: %d reasons exceed the output budget", reasons)
 	}
-	return cuptipcsampling.Config{
+	return cuptix.PCSamplingConfig{
 		Period:            period,
 		WorkerSleepMS:     10,
 		MaxReasons:        reasons,
@@ -99,13 +99,13 @@ func pcSamplingBudget(reasons int, period uint32) (cuptipcsampling.Config, error
 	}, nil
 }
 
-func queryStallReasons(cuCtx driver.Context) (inv cuptipcsampling.ReasonInventory, err error) {
-	disable, err := cuptipcsampling.Enable(cuCtx)
+func queryStallReasons(cuCtx driver.Context) (inv cuptix.ReasonInventory, err error) {
+	disable, err := cuptix.Enable(cuCtx)
 	if err != nil {
-		return cuptipcsampling.ReasonInventory{}, err
+		return cuptix.ReasonInventory{}, err
 	}
 	defer func() { err = errors.Join(err, disable()) }()
-	return cuptipcsampling.StallReasons(cuCtx, 1<<10)
+	return cuptix.StallReasons(cuCtx, 1<<10)
 }
 
 func TestCUDAPCProfile(t *testing.T) {
@@ -163,7 +163,7 @@ func TestCUDAPCProfile(t *testing.T) {
 	if err != nil {
 		t.Skipf("retain primary context: %v", err)
 	}
-	defer cuCtx.Release()
+	defer cuCtx.Close()
 
 	// Check CUPTI stall reasons
 	inv, err := queryStallReasons(cuCtx.Raw())
@@ -239,7 +239,7 @@ func TestCUDAPCProfile(t *testing.T) {
 	for _, reason := range inv.Reasons {
 		config.ReasonIDs = append(config.ReasonIDs, reason.Index)
 	}
-	session, err := cuptipcsampling.Start(cuCtx.Raw(), config)
+	session, err := cuptix.StartPCSampling(cuCtx.Raw(), config)
 	if err != nil {
 		t.Fatalf("start pc sampling: %v", err)
 	}
@@ -288,11 +288,11 @@ func TestCUDAPCProfile(t *testing.T) {
 	// Disassemble CUBIN using nvdisasm
 	nvdisasmPath := findNvdisasm()
 	t.Logf("disassembling CUBIN using %s...", nvdisasmPath)
-	d := cudasass.Disassembler{Path: nvdisasmPath, TempDir: t.TempDir()}
+	d := sass.Disassembler{Path: nvdisasmPath, TempDir: t.TempDir()}
 	disCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	assembly, err := d.Disassemble(disCtx, cubin, cudasass.Options{PrintCode: true, InlineLines: true, PTXLines: true})
+	assembly, err := d.Disassemble(disCtx, cubin, sass.Options{PrintCode: true, InlineLines: true, PTXLines: true})
 	if err != nil {
 		t.Fatalf("nvdisasm failed: %v", err)
 	}
@@ -327,9 +327,9 @@ func TestCUDAPCProfile(t *testing.T) {
 		sources = append(sources, name)
 	}
 
-	cap := &cudacapture.Capture{
+	cap := &cudaprof.Capture{
 		Files: capFiles,
-		Code: cudacapture.CodeFiles{
+		Code: cudaprof.CodeFiles{
 			Source:  "ds4_math.cu",
 			Sources: sources,
 			PTX:     "ds4_math.ptx",
@@ -338,7 +338,7 @@ func TestCUDAPCProfile(t *testing.T) {
 		},
 	}
 
-	code, err := cudacapture.LoadCode(cap)
+	code, err := cudaprof.LoadCode(cap)
 	if err != nil {
 		t.Fatalf("load code: %v", err)
 	}
@@ -355,7 +355,7 @@ func TestCUDAPCProfile(t *testing.T) {
 		}
 	}
 
-	virtual, err := cudaptx.ParseString(ptx)
+	virtual, err := isaptx.ParseString(ptx)
 	if err != nil {
 		t.Fatalf("parse virtual ptx: %v", err)
 	}
@@ -411,8 +411,8 @@ func TestCUDAPCProfile(t *testing.T) {
 	prof.AddComment("measurement: hardware PC sampling")
 	prof.AddComment("attribution: hardware PC samples attributed to SASS, PTX and source")
 
-	resolver := cuptipcsampling.NewCaptureResolverFromCubin(code, cubin)
-	bridge := &cuptipcsampling.ProfileBridge{
+	resolver := cuptix.NewCaptureResolverFromCubin(code, cubin)
+	bridge := &cuptix.ProfileBridge{
 		Session:   prof,
 		Inventory: inv,
 		Resolver:  resolver,
@@ -430,7 +430,7 @@ func TestCUDAPCProfile(t *testing.T) {
 	kernelCounts := make(map[string]int)
 	kernelSampleCounts := make(map[string]uint64)
 
-	drainBatch := func(b cuptipcsampling.Batch) {
+	drainBatch := func(b cuptix.Batch) {
 		if b.HardwareBufferFull != 0 {
 			hardwareBufferFull = true
 		}
@@ -472,7 +472,7 @@ func TestCUDAPCProfile(t *testing.T) {
 				continue
 			}
 			ownPCs++
-			loc := resolver.ResolvePC(cuptipcsampling.ModuleID{CRC: pc.CRC}, pc.Name, pc.Offset)
+			loc := resolver.ResolvePC(cuptix.ModuleID{CRC: pc.CRC}, pc.Name, pc.Offset)
 			if loc.PTXLine > 0 {
 				pcsResolvedToPTX++
 			}
@@ -789,7 +789,7 @@ func TestCUDAPCProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create %s: %v", outFile, err)
 	}
-	if err := cudacapture.Write(fOut, cap); err != nil {
+	if err := cudaprof.Write(fOut, cap); err != nil {
 		fOut.Close()
 		t.Fatalf("write capture: %v", err)
 	}
@@ -810,7 +810,7 @@ func TestCUDAPCProfile(t *testing.T) {
 // kernelPCSamples reports the base-reason sample total for one PC. The
 // _not_issued companions count a subset of the cycles their base reason
 // already counted, so including them would double the total.
-func kernelPCSamples(inv cuptipcsampling.ReasonInventory, pc cuptipcsampling.PC) uint64 {
+func kernelPCSamples(inv cuptix.ReasonInventory, pc cuptix.PC) uint64 {
 	var n uint64
 	for _, r := range pc.Reasons {
 		if !strings.HasSuffix(strings.ToLower(inv.Lookup(r.Index)), "_not_issued") {

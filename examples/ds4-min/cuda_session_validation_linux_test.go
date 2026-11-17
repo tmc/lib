@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Invalid batches must fail before evaluating a valid prefix. This runtime has
@@ -26,7 +26,7 @@ func TestCUDASessionBatchPreflight(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := cudaRuntime{
-				arena:  new(cudamem.Arena),
+				arena:  new(cuda.Arena),
 				model:  &cudaModel{},
 				ctx:    5,
 				pos:    3,
@@ -50,7 +50,7 @@ func TestCUDASessionBatchPreflight(t *testing.T) {
 
 func TestCUDASessionBatchUnavailable(t *testing.T) {
 	failed := errors.New("prior evaluation failed")
-	for _, r := range []*cudaRuntime{nil, {}, {arena: new(cudamem.Arena), failed: failed}} {
+	for _, r := range []*cudaRuntime{nil, {}, {arena: new(cuda.Arena), failed: failed}} {
 		if err := r.EvalBatch(nil, 0); err == nil {
 			t.Fatal("accepted batch on unavailable runtime")
 		}

@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/spanschema"
+	"github.com/tmc/lib/nvidia/x/host/otlp"
 )
 
 // TestServeKernelRole checks that every op of a hand-written step, BF16 and
 // FP8, prefill and decode, has a registered kernel.role.
 func TestServeKernelRole(t *testing.T) {
 	cfg := ModelConfig{HiddenSize: 2048, IntermediateSize: 8192, NumHiddenLayers: 2, NumAttentionHeads: 32, NumKeyValueHeads: 8, VocabSize: 128256}
-	roles := spanschema.KernelRoles()
+	roles := otlp.KernelRoles()
 	for _, fp8 := range []bool{false, true} {
 		for _, sh := range []serveShape{{rows: 1, outputs: 1, singles: 1}, {rows: 64, outputs: 1, tiles: true}} {
 			t.Run(fmt.Sprintf("fp8=%v/rows=%d", fp8, sh.rows), func(t *testing.T) {

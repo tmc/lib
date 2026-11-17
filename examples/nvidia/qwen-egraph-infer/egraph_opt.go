@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 // hasOp returns whether expr or any of its descendants has the given operator.
@@ -397,11 +397,11 @@ func OptimizeAndCompileQwen(dev *cuda.Device, cfg *QwenConfig) (*FusedQwenEngine
 		return nil, fmt.Errorf("generate megakernels from plan: %w", err)
 	}
 
-	opts := []nvrtcx.Option{
-		nvrtcx.WithName("qwen_megakernels.cu"),
-		nvrtcx.WithDeviceArch(dev),
+	opts := []nvrtc.Option{
+		nvrtc.WithName("qwen_megakernels.cu"),
+		nvrtc.WithDeviceArch(dev),
 	}
-	compiled, err := nvrtcx.Compile(cudaSrc, opts...)
+	compiled, err := nvrtc.Compile(cudaSrc, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("compile megakernels: %w", err)
 	}

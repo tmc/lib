@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // TestServeMegakernelFalseAbortRate runs megakernel decode steps with no
@@ -28,7 +28,7 @@ func TestServeMegakernelFalseAbortRate(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	steps := 1000
@@ -79,7 +79,7 @@ func TestServeMegakernelFalseAbortRate(t *testing.T) {
 			var abort *serveMegaAbortError
 			switch {
 			case err == nil:
-			case errors.As(err, &abort) && abort.Cause == stepdesc.AbortDeadline:
+			case errors.As(err, &abort) && abort.Cause == mega.AbortDeadline:
 				aborts++
 			default:
 				t.Fatalf("budget %v, step %d: %v", budget, i, err)

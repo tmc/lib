@@ -7,14 +7,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // runDescriptor runs the step d describes and returns the next token of
 // each of its output rows, in order. Every per-step setting comes from d:
 // the executor reads neither the environment nor the profiler's state, and
 // it checks that d's graph key matches the rows' launch geometry.
-func (s *serveStep) runDescriptor(ctx context.Context, d *stepdesc.Descriptor) ([]int32, error) {
+func (s *serveStep) runDescriptor(ctx context.Context, d *mega.Descriptor) ([]int32, error) {
 	// In-kernel tracing is compiled into the step's kernels and captured
 	// graphs, and its export reads flags and the environment each step,
 	// so a descriptor-driven executor is built without it, and without
@@ -29,7 +29,7 @@ func (s *serveStep) runDescriptor(ctx context.Context, d *stepdesc.Descriptor) (
 	if d.Abort != 0 {
 		return nil, fmt.Errorf("serve step %d: aborted with cause %d", d.StepID, d.Abort)
 	}
-	if d.Flags&stepdesc.Trace != 0 {
+	if d.Flags&mega.Trace != 0 {
 		return nil, fmt.Errorf("serve step %d: descriptor asks for in-kernel tracing", d.StepID)
 	}
 	if len(d.Rows) == 0 {
@@ -67,10 +67,10 @@ func (s *serveStep) descTracing() error {
 // serveDescRows returns rows as descriptor rows. Each row's Seq is the
 // sequence generation captured when the row was packed, so a slot released
 // or reused while the step waits does not change whom the row is blamed on.
-func serveDescRows(rows []serveRow) []stepdesc.Row {
-	d := make([]stepdesc.Row, len(rows))
+func serveDescRows(rows []serveRow) []mega.Row {
+	d := make([]mega.Row, len(rows))
 	for i, r := range rows {
-		d[i] = stepdesc.Row{Token: r.token, Pos: int32(r.pos), Slot: int32(r.slot), Seq: uint32(r.seq)}
+		d[i] = mega.Row{Token: r.token, Pos: int32(r.pos), Slot: int32(r.slot), Seq: uint32(r.seq)}
 	}
 	return d
 }

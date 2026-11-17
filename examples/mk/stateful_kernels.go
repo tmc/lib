@@ -7,8 +7,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudamoe"
-	"github.com/tmc/lib/nvidia/x/cudaquant"
+	cudamoe "github.com/tmc/lib/nvidia/x/nn/moe"
+	cudaquant "github.com/tmc/lib/nvidia/x/nn/quant"
 )
 
 // ActivationQuantFormat identifies the dynamic GPU activation quantization format.

@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tmc/lib/nvidia/x/rope"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 // RoPEScalingConfig holds the optional Hugging Face rope_scaling parameters.

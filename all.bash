@@ -1,7 +1,7 @@
 #!/bin/bash
 # all.bash vets every tracked Go module standalone, with GOWORK=off.
 # With the nvidia module it also runs the kernel budget tests,
-# TestKernelSites and TestKernelBudgets in nvidia/x/kernelbudget.
+# TestKernelSites and TestKernelBudgets in nvidia/x/compile/budget.
 #
 # Usage: ./all.bash [moduledir...]
 #
@@ -67,11 +67,11 @@ main() {
 		# there. -count=1 runs them every time.
 		n=$((n + 1))
 		t0=$(date +%s)
-		if out=$(cd nvidia && GOWORK=off go test -count=1 -run '^(TestKernelSites|TestKernelBudgets)$' ./x/kernelbudget 2>&1); then
-			echo "PASS  nvidia/x/kernelbudget kernel budgets  $(($(date +%s) - t0))s"
+		if out=$(cd nvidia && GOWORK=off go test -count=1 -run '^(TestKernelSites|TestKernelBudgets)$' ./x/compile/budget 2>&1); then
+			echo "PASS  nvidia/x/compile/budget kernel budgets  $(($(date +%s) - t0))s"
 			pass=$((pass + 1))
 		else
-			echo "FAIL  nvidia/x/kernelbudget kernel budgets"
+			echo "FAIL  nvidia/x/compile/budget kernel budgets"
 			# Drop the coverage table and the refusals the inventory
 			# expects, so that the errors show.
 			echo "$out" | grep -Ev 'refused, as the inventory expects|occurrences by area|^ +area +shipped|^ +[^ ]+ +[0-9]+ +[0-9]+ +[0-9]+' |

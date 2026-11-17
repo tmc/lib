@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestParseIKETTraceOptions(t *testing.T) {
@@ -160,7 +160,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 
 	// Simulate two GPU steps (prefill 45 ms, decode 44.5 ms) separated by measured host
 	// drain + layout work and an optional unattributed inter-step sleep.
-	runSessionCapture := func(injectedInterstepSleep time.Duration) ([]cudaotlp.Span, float64, error) {
+	runSessionCapture := func(injectedInterstepSleep time.Duration) ([]cudaprof.Span, float64, error) {
 		const (
 			pStartNs     = uint64(1_000_000)
 			pEndNs       = uint64(46_000_000) // 45.00 ms prefill
@@ -172,7 +172,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 		dStartNs := pEndNs + uint64(drainWallNs+layoutWallNs) + residualNs + uint64(injectedInterstepSleep.Nanoseconds())
 		dEndNs := dStartNs + dDurNs
 
-		session := cudaotlp.Span{
+		session := cudaprof.Span{
 			TraceID:  traceID,
 			SpanID:   sessionID,
 			ParentID: "",
@@ -180,14 +180,14 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 			Start:    pStartNs,
 			End:      dEndNs,
 			Attrs: map[string]any{
-				"span_kind":                  cudaotlp.SpanKindCapture,
+				"span_kind":                  cudaprof.SpanKindCapture,
 				"cuda.hierarchy_level":       "session",
 				"session.kind":               "iket_capture",
 				"session.steps":              "prefill(P=32)+decode(M=1)",
 				"session.is_request_latency": false,
 			},
 		}
-		prefill := cudaotlp.Span{
+		prefill := cudaprof.Span{
 			TraceID:  traceID,
 			SpanID:   "1111111111111111",
 			ParentID: sessionID,
@@ -195,11 +195,11 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 			Start:    pStartNs,
 			End:      pEndNs,
 			Attrs: map[string]any{
-				"span_kind":            cudaotlp.SpanKindPrefill,
+				"span_kind":            cudaprof.SpanKindPrefill,
 				"cuda.hierarchy_level": "step",
 			},
 		}
-		decode := cudaotlp.Span{
+		decode := cudaprof.Span{
 			TraceID:  traceID,
 			SpanID:   "2222222222222222",
 			ParentID: sessionID,
@@ -207,7 +207,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 			Start:    dStartNs,
 			End:      dEndNs,
 			Attrs: map[string]any{
-				"span_kind":            cudaotlp.SpanKindStep,
+				"span_kind":            cudaprof.SpanKindStep,
 				"cuda.hierarchy_level": "step",
 			},
 		}
@@ -217,7 +217,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 			drainWallNs, layoutWallNs,
 			262144, 512,
 		)
-		spans := []cudaotlp.Span{session, prefill, drain, layout, decode}
+		spans := []cudaprof.Span{session, prefill, drain, layout, decode}
 		cov, _, _, err := validateSessionSpanCoverage(spans, 0.95)
 		return spans, cov, err
 	}
@@ -227,7 +227,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runSessionCapture(0) failed: %v", err)
 	}
-	if _, err := cudaotlp.InspectExport(spans); err != nil {
+	if _, err := cudaprof.InspectExport(spans); err != nil {
 		t.Fatalf("cudaotlp.InspectExport(spans) failed: %v", err)
 	}
 	if cov >= 1.0 || cov < 0.95 || math.Abs(cov-(89_960_000.0/90_440_000.0)) > 1e-6 {
@@ -264,7 +264,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 	t.Logf("injected-sleep mutant rejected as expected: coverage=%.4f err=%v", sleepCov, err)
 
 	// 3. Mutation test: stretching a host span beyond host.wall_duration_ns to tile the gap MUST fail.
-	stretched := make([]cudaotlp.Span, len(spans))
+	stretched := make([]cudaprof.Span, len(spans))
 	copy(stretched, spans)
 	stretched[3].End = stretched[4].Start
 	if _, _, _, err := validateSessionSpanCoverage(stretched, 0.95); err == nil {
@@ -272,14 +272,14 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 	}
 
 	// 4. Interval union test: overlapping non-host children cannot push coverage above their union duration.
-	overlapping := []cudaotlp.Span{
+	overlapping := []cudaprof.Span{
 		{
 			TraceID: traceID,
 			SpanID:  sessionID,
 			Name:    "llama_infer.session",
 			Start:   0,
 			End:     100_000_000,
-			Attrs:   map[string]any{"span_kind": cudaotlp.SpanKindCapture, "cuda.hierarchy_level": "session"},
+			Attrs:   map[string]any{"span_kind": cudaprof.SpanKindCapture, "cuda.hierarchy_level": "session"},
 		},
 		{
 			TraceID:  traceID,
@@ -288,7 +288,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 			Name:     "llama_infer.step.prefill",
 			Start:    0,
 			End:      60_000_000,
-			Attrs:    map[string]any{"span_kind": cudaotlp.SpanKindPrefill, "cuda.hierarchy_level": "step"},
+			Attrs:    map[string]any{"span_kind": cudaprof.SpanKindPrefill, "cuda.hierarchy_level": "step"},
 		},
 		{
 			TraceID:  traceID,
@@ -297,7 +297,7 @@ func TestSessionSpanCoverageGateAndSleepMutation(t *testing.T) {
 			Name:     "llama_infer.step.decode",
 			Start:    20_000_000,
 			End:      80_000_000,
-			Attrs:    map[string]any{"span_kind": cudaotlp.SpanKindStep, "cuda.hierarchy_level": "step"},
+			Attrs:    map[string]any{"span_kind": cudaprof.SpanKindStep, "cuda.hierarchy_level": "step"},
 		},
 	}
 	unionCov, _, _, unionErr := validateSessionSpanCoverage(overlapping, 0.95)

@@ -43,12 +43,11 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 const (
@@ -62,7 +61,7 @@ const (
 // rather than compiling its own.
 type fp8KVRuntime struct {
 	dev     *cuda.Device
-	tracker *cudamem.Tracker
+	tracker *cuda.Tracker
 	mod     *cuda.Module
 	store   *cuda.Kernel
 	dequant *cuda.Kernel
@@ -71,7 +70,7 @@ type fp8KVRuntime struct {
 
 	// kScratch and vScratch are [maxSeqLen, kvHeads, headDim], the dense
 	// layout the attention kernel expects.
-	kScratch, vScratch cudamem.Slice[float32]
+	kScratch, vScratch cuda.Slice[float32]
 
 	// layout is that of each layer's K and V buffer in the caches the
 	// kernels were compiled for.
@@ -81,7 +80,7 @@ type fp8KVRuntime struct {
 	scale                                       float32
 }
 
-func newFP8KVRuntime(dev *cuda.Device, tracker *cudamem.Tracker, rope *cuda.Kernel, attn *boundedKernel,
+func newFP8KVRuntime(dev *cuda.Device, tracker *cuda.Tracker, rope *cuda.Kernel, attn *boundedKernel,
 	layers, qHeads, kvHeads, headDim, maxSeqLen int, scale float32) (*fp8KVRuntime, error) {
 	if dev == nil || rope == nil || attn == nil {
 		return nil, errors.New("fp8 kv: nil device or kernel")
@@ -95,7 +94,7 @@ func newFP8KVRuntime(dev *cuda.Device, tracker *cudamem.Tracker, rope *cuda.Kern
 	if err != nil {
 		return nil, err
 	}
-	compiled, err := nvrtcx.Compile(src, nvrtcx.WithName("fp8_kv.cu"), nvrtcx.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(src, nvrtc.WithName("fp8_kv.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return nil, fmt.Errorf("fp8 kv: compile kernels: %w", err)
 	}
@@ -117,10 +116,10 @@ func newFP8KVRuntime(dev *cuda.Device, tracker *cudamem.Tracker, rope *cuda.Kern
 		return fail(fmt.Errorf("fp8 kv: %w", err))
 	}
 	n := int(layout.Elements())
-	if r.kScratch, err = cudamem.AllocTracked[float32](dev, tracker, n); err != nil {
+	if r.kScratch, err = cuda.AllocTracked[float32](dev, tracker, n); err != nil {
 		return fail(fmt.Errorf("fp8 kv: alloc K scratch: %w", err))
 	}
-	if r.vScratch, err = cudamem.AllocTracked[float32](dev, tracker, n); err != nil {
+	if r.vScratch, err = cuda.AllocTracked[float32](dev, tracker, n); err != nil {
 		return fail(fmt.Errorf("fp8 kv: alloc V scratch: %w", err))
 	}
 	return r, nil
@@ -167,7 +166,7 @@ func (r *fp8KVRuntime) bindable(cache *cudakv.FP8Cache) error {
 }
 
 // storeRow quantizes one token's k and v into row pos of cache's layer.
-func (r *fp8KVRuntime) storeRow(stream *cuda.Stream, counter *cudalaunch.Counter, cache *cudakv.FP8Cache, layer int, k, v cudamem.Slice[float32], pos int) error {
+func (r *fp8KVRuntime) storeRow(stream *cuda.Stream, counter *cuda.Counter, cache *cudakv.FP8Cache, layer int, k, v cuda.Slice[float32], pos int) error {
 	if err := r.bindable(cache); err != nil {
 		return err
 	}
@@ -184,12 +183,12 @@ func (r *fp8KVRuntime) storeRow(stream *cuda.Stream, counter *cudalaunch.Counter
 		return fmt.Errorf("fp8 kv: position %d outside the %d-token context window", pos, r.maxSeqLen)
 	}
 	grid := uint32((kvDim + fp8StoreThreads - 1) / fp8StoreThreads)
-	return cudalaunch.OwnedKernel(r.store).Grid(grid, 1, 1).Block(fp8StoreThreads, 1, 1).On(stream).Count(counter).
+	return cuda.OwnedKernel(r.store).Grid(grid, 1, 1).Block(fp8StoreThreads, 1, 1).On(stream).Count(counter).
 		Launch(k, v, lc.K, lc.V, lc.KScale, lc.VScale, int32(pos))
 }
 
 // dequantize expands rows 0..seqLen-1 of cache's layer into the scratch.
-func (r *fp8KVRuntime) dequantize(stream *cuda.Stream, counter *cudalaunch.Counter, cache *cudakv.FP8Cache, layer, seqLen int) error {
+func (r *fp8KVRuntime) dequantize(stream *cuda.Stream, counter *cuda.Counter, cache *cudakv.FP8Cache, layer, seqLen int) error {
 	if err := r.bindable(cache); err != nil {
 		return err
 	}
@@ -203,20 +202,20 @@ func (r *fp8KVRuntime) dequantize(stream *cuda.Stream, counter *cudalaunch.Count
 	_, _, tokenStride, _ := r.layout.Strides()
 	total := seqLen * int(tokenStride)
 	grid := uint32(min((total+fp8DequantThreads-1)/fp8DequantThreads, fp8DequantBlocks))
-	return cudalaunch.OwnedKernel(r.dequant).Grid(grid, 1, 1).Block(fp8DequantThreads, 1, 1).On(stream).Count(counter).
+	return cuda.OwnedKernel(r.dequant).Grid(grid, 1, 1).Block(fp8DequantThreads, 1, 1).On(stream).Count(counter).
 		Launch(lc.K, lc.V, lc.KScale, lc.VScale, r.kScratch, r.vScratch, int32(seqLen))
 }
 
 // attend is one row's attention for one layer: RoPE on q and k, the FP8
 // store of k and v at pos, the dequantize of positions 0..pos, and the dense
 // attention kernel over the scratch into out.
-func (r *fp8KVRuntime) attend(stream *cuda.Stream, counter *cudalaunch.Counter, cache *cudakv.FP8Cache, layer int,
-	q, k, v, out cudamem.Slice[float32], pos int, invFreq cudamem.Slice[float32]) error {
+func (r *fp8KVRuntime) attend(stream *cuda.Stream, counter *cuda.Counter, cache *cudakv.FP8Cache, layer int,
+	q, k, v, out cuda.Slice[float32], pos int, invFreq cuda.Slice[float32]) error {
 	if cache == nil {
 		return errors.New("fp8 kv: nil cache")
 	}
-	launcher := func(fn *cuda.Kernel) *cudalaunch.Launcher {
-		return cudalaunch.OwnedKernel(fn).On(stream).Count(counter)
+	launcher := func(fn *cuda.Kernel) *cuda.Launcher {
+		return cuda.OwnedKernel(fn).On(stream).Count(counter)
 	}
 	if err := launcher(r.rope).Grid(uint32(r.qHeads), 1, 1).Block(uint32(r.headDim/2), 1, 1).
 		Launch(q, k, int32(pos), int32(r.qHeads), int32(r.kvHeads), int32(r.headDim), invFreq); err != nil {
@@ -245,10 +244,10 @@ func (r *fp8KVRuntime) Close() error {
 	}
 	var errs []error
 	if r.kScratch.Len() != 0 {
-		errs = append(errs, r.kScratch.Free())
+		errs = append(errs, r.kScratch.Close())
 	}
 	if r.vScratch.Len() != 0 {
-		errs = append(errs, r.vScratch.Free())
+		errs = append(errs, r.vScratch.Close())
 	}
 	if r.mod != nil {
 		errs = append(errs, r.mod.Close())
@@ -291,8 +290,8 @@ func (s *fp8Step) bind(caches []*cudakv.FP8Cache, positions []int) error {
 
 // attend runs layer for every bound row. q and out hold rows of
 // qHeads*headDim, k and v rows of kvHeads*headDim.
-func (s *fp8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int,
-	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32]) error {
+func (s *fp8Step) attend(stream *cuda.Stream, counter *cuda.Counter, layer int,
+	q, k, v, out cuda.Slice[float32], rows int, invFreq cuda.Slice[float32]) error {
 	if rows != len(s.caches) {
 		return fmt.Errorf("fp8 kv: forward has %d rows, step bound %d", rows, len(s.caches))
 	}

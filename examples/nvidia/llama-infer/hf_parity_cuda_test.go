@@ -16,11 +16,11 @@ import (
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudasample"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // TestHFParity compares llama-infer's full-vocabulary logits with a

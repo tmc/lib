@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 	"io"
 	"math/rand/v2"
 	"os"
@@ -20,26 +20,25 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
 )
 
-func newFlightTest(t *testing.T) (*serveFlightRecorder, *fr.TailRecorder, chan error) {
+func newFlightTest(t *testing.T) (*serveFlightRecorder, *iket.TailRecorder, chan error) {
 	return newFlightTestWithEncode(t, nil)
 }
-func newFlightTestWithEncode(t *testing.T, encode func(context.Context, io.Writer, fr.TailDecision) error) (*serveFlightRecorder, *fr.TailRecorder, chan error) {
+func newFlightTestWithEncode(t *testing.T, encode func(context.Context, io.Writer, iket.TailDecision) error) (*serveFlightRecorder, *iket.TailRecorder, chan error) {
 	t.Helper()
-	rec, err := fr.New(fr.Config{Capacity: 8})
+	rec, err := iket.New(iket.FlightConfig{Capacity: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rec.Stop() })
 	// Remain disarmed: tests exercise host coordination without native acquisition.
-	coord, err := fr.NewEscalationCoordinator(rec, fr.DefaultBudgets())
+	coord, err := iket.NewEscalationCoordinator(rec, iket.DefaultBudgets())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { coord.Stop() })
-	tail, err := fr.NewTailRecorder(rec, coord, fr.TailConfig{EncodeSnapshot: encode, MaxSteps: 4, MaxBytes: 4096, Predecessors: 1, SnapshotsPerMinute: 2, TTFTTarget: time.Millisecond, SampleEvery: 100, TenantID: "host-test"})
+	tail, err := iket.NewTailRecorder(rec, coord, iket.TailConfig{EncodeSnapshot: encode, MaxSteps: 4, MaxBytes: 4096, Predecessors: 1, SnapshotsPerMinute: 2, TTFTTarget: time.Millisecond, SampleEvery: 100, TenantID: "host-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +59,7 @@ func TestFlightWaitsForDrain(t *testing.T) {
 	if tail.Stats().Suppressed != 0 {
 		t.Fatal("completion preceded drain")
 	}
-	if err := f.record(context.Background(), fr.TailStep{ID: 1, StartNs: 1, EndNs: 2, RequestIDs: []string{"r"}, IKET: []byte{1}}, true); err != nil {
+	if err := f.record(context.Background(), iket.TailStep{ID: 1, StartNs: 1, EndNs: 2, RequestIDs: []string{"r"}, IKET: []byte{1}}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.close(); err != nil {
@@ -69,7 +68,7 @@ func TestFlightWaitsForDrain(t *testing.T) {
 	if tail.Stats().Suppressed != 1 {
 		t.Fatal(tail.Stats())
 	}
-	if err := <-reports; !errors.Is(err, fr.ErrEscalationRefused) {
+	if err := <-reports; !errors.Is(err, iket.ErrEscalationRefused) {
 		t.Fatal("missing disarmed receipt", err)
 	}
 }
@@ -170,8 +169,8 @@ func TestFlightSpanSampleRatesAndBudget(t *testing.T) {
 	}{{1, true}, {100, true}, {1, false}, {100, false}} {
 		rate := tc.rate
 		e := &flightSpanEncoder{cfg: cfg}
-		link := cudaotlp.SpanLink{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7", TraceState: "vendor=opaque", Attrs: map[string]any{"request.id": "known", "batch.row": 0, "slot_id": 1, "seq.pos": 7}}
-		d := fr.TailDecision{RequestID: "unknown", Keep: true, SampleRate: rate, Reason: "test", Steps: []fr.TailStep{{ID: 1, StartNs: 1, EndNs: 100, RequestIDs: []string{"known", "unknown"}, RequestLinks: []cudaotlp.SpanLink{link}, IKET: raw, Calibration: cal, TestDelayTicks: [2]uint64{30, 70}}}}
+		link := cudaprof.SpanLink{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7", TraceState: "vendor=opaque", Attrs: map[string]any{"request.id": "known", "batch.row": 0, "slot_id": 1, "seq.pos": 7}}
+		d := iket.TailDecision{RequestID: "unknown", Keep: true, SampleRate: rate, Reason: "test", Steps: []iket.TailStep{{ID: 1, StartNs: 1, EndNs: 100, RequestIDs: []string{"known", "unknown"}, RequestLinks: []cudaprof.SpanLink{link}, IKET: raw, Calibration: cal, TestDelayTicks: [2]uint64{30, 70}}}}
 		status, unknownCount, linkCount := "partial", "1", 1
 		if !tc.known {
 			d.Steps[0].RequestLinks = nil
@@ -181,11 +180,11 @@ func TestFlightSpanSampleRatesAndBudget(t *testing.T) {
 		if err := e.encode(context.Background(), &out, d); err != nil {
 			t.Fatal(err)
 		}
-		spans, err := cudaotlp.ReadSpansJSONL(&out)
+		spans, err := cudaprof.ReadSpansJSONL(&out)
 		if err != nil || len(spans) == 0 {
 			t.Fatal(err)
 		}
-		if _, err := cudaotlp.InspectExport(spans); err != nil {
+		if _, err := cudaprof.InspectExport(spans); err != nil {
 			t.Fatal(err)
 		}
 		delaySeen := false
@@ -222,7 +221,7 @@ func TestFlightSpanSampleRatesAndBudget(t *testing.T) {
 		// incidents keep all of it, whatever healthy captures have used.
 		e.used, e.healthyUsed = 15000, 15000
 		d.Reason = "healthy"
-		if err := e.encode(context.Background(), &out, d); !errors.Is(err, fr.ErrEscalationRefused) {
+		if err := e.encode(context.Background(), &out, d); !errors.Is(err, iket.ErrEscalationRefused) {
 			t.Fatal("healthy capture exceeded its half of the budget", err)
 		}
 		e.used, e.healthyUsed = 0, 0
@@ -238,7 +237,7 @@ func TestFlightSpanSampleRatesAndBudget(t *testing.T) {
 			t.Fatal("incident refused with the total under the budget", err)
 		}
 		e.used, e.healthyUsed = 15000, 15000
-		if err := e.encode(context.Background(), &out, d); !errors.Is(err, fr.ErrEscalationRefused) {
+		if err := e.encode(context.Background(), &out, d); !errors.Is(err, iket.ErrEscalationRefused) {
 			t.Fatal("volume budget bypassed", err)
 		}
 	}
@@ -329,11 +328,11 @@ func TestFlightHeaderQueueClosesSuppressedReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(raw))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cudaotlp.InspectExport(spans); err != nil {
+	if _, err := cudaprof.InspectExport(spans); err != nil {
 		t.Fatal(err)
 	}
 	if fmt.Sprint(spans[0].Attrs["request.suppressed_steps.flight_export_queue"]) != "1" {
@@ -368,14 +367,14 @@ func TestFlightUsesServingStepNumber(t *testing.T) {
 }
 
 func TestFlightOverflowMarksIncomplete(t *testing.T) {
-	decisions := make(chan fr.TailDecision, 1)
-	f, _, _ := newFlightTestWithEncode(t, func(_ context.Context, _ io.Writer, d fr.TailDecision) error { decisions <- d; return nil })
+	decisions := make(chan iket.TailDecision, 1)
+	f, _, _ := newFlightTestWithEncode(t, func(_ context.Context, _ io.Writer, d iket.TailDecision) error { decisions <- d; return nil })
 	f.maxSteps = 1
 	for id := uint64(1); id <= 2; id++ {
 		if err := f.plan(id, []string{"r"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.record(context.Background(), fr.TailStep{ID: id, StartNs: 1, EndNs: 2, RequestIDs: []string{"r"}}, true); err != nil {
+		if err := f.record(context.Background(), iket.TailStep{ID: id, StartNs: 1, EndNs: 2, RequestIDs: []string{"r"}}, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -423,8 +422,8 @@ func TestFlightWaitsForEveryDrain(t *testing.T) {
 
 type hostFlightCapture struct{}
 
-func (hostFlightCapture) Capture(context.Context, *fr.Recorder, fr.TriggerRequest, func()) (fr.CaptureReport, error) {
-	return fr.CaptureReport{Provider: "host_fake", Closed: true}, nil
+func (hostFlightCapture) Capture(context.Context, *iket.Recorder, iket.TriggerRequest, func()) (iket.CaptureReport, error) {
+	return iket.CaptureReport{Provider: "host_fake", Closed: true}, nil
 }
 
 // TestFlightDefaultTailAfterHealthy checks that under the serve-path default
@@ -439,7 +438,7 @@ func TestFlightDefaultTailAfterHealthy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, err := fr.New(fr.Config{Capacity: 8})
+	rec, err := iket.New(iket.FlightConfig{Capacity: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,8 +446,8 @@ func TestFlightDefaultTailAfterHealthy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rec.Stop() })
-	clock := fr.NewFakeClock(time.Unix(1, 0))
-	coord, err := fr.NewEscalationCoordinator(rec, opts.budgets(), fr.WithClock(clock), fr.WithResourceSampler(&fr.FakeResourceSampler{}), fr.WithCUPTINegotiator(&fr.FakeCUPTINegotiator{}), fr.WithIncidentCapture(hostFlightCapture{}))
+	clock := iket.NewFakeClock(time.Unix(1, 0))
+	coord, err := iket.NewEscalationCoordinator(rec, opts.budgets(), iket.WithClock(clock), iket.WithResourceSampler(&iket.FakeResourceSampler{}), iket.WithCUPTINegotiator(&iket.FakeCUPTINegotiator{}), iket.WithIncidentCapture(hostFlightCapture{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +455,7 @@ func TestFlightDefaultTailAfterHealthy(t *testing.T) {
 	if err := coord.Arm(); err != nil {
 		t.Fatal(err)
 	}
-	tail, err := fr.NewTailRecorder(rec, coord, opts.tailConfig(opts.Ring))
+	tail, err := iket.NewTailRecorder(rec, coord, opts.tailConfig(opts.Ring))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +466,7 @@ func TestFlightDefaultTailAfterHealthy(t *testing.T) {
 	}
 	for i, members := range [][]string{healthy, {"slow"}} {
 		id := uint64(i + 1)
-		if _, err := tail.Record(fr.TailStep{ID: id, StartNs: int64(id) * 1000, EndNs: int64(id)*1000 + 1, RequestIDs: members}); err != nil {
+		if _, err := tail.Record(iket.TailStep{ID: id, StartNs: int64(id) * 1000, EndNs: int64(id)*1000 + 1, RequestIDs: members}); err != nil {
 			t.Fatal(err)
 		}
 	}

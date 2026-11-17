@@ -9,9 +9,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_steering.cu
@@ -19,7 +18,7 @@ var cudaSteeringSource string
 
 type cudaSteering struct {
 	r                 *cudaRuntime
-	directions        cudamem.Slice[float32]
+	directions        cuda.Slice[float32]
 	module            driver.Module
 	function          driver.Function
 	attention, ffn    float32
@@ -61,9 +60,9 @@ func (s *cudaRequestState) loadSteering(v *steeringVectors, attention, ffn float
 }
 
 func (g *cudaSteering) load(v *steeringVectors) (err error) {
-	g.directions, err = cudamem.Alloc[float32](g.r.device, len(v.values))
+	g.directions, err = cuda.Alloc[float32](g.r.device, len(v.values))
 	if g.directions.Ptr() != 0 {
-		g.releaseDirections = g.directions.Free
+		g.releaseDirections = g.directions.Close
 	}
 	if err != nil {
 		return err
@@ -71,22 +70,22 @@ func (g *cudaSteering) load(v *steeringVectors) (err error) {
 	if err = g.directions.CopyFromHost(v.values); err != nil {
 		return err
 	}
-	compiled, err := nvrtcx.Compile(cudaSteeringSource, nvrtcx.WithName("cuda_steering.cu"), nvrtcx.WithDeviceArch(g.r.device))
+	compiled, err := nvrtc.Compile(cudaSteeringSource, nvrtc.WithName("cuda_steering.cu"), nvrtc.WithDeviceArch(g.r.device))
 	if err != nil {
 		return err
 	}
-	g.module, _, err = compiled.LoadOutputWithLog(g.r.device, nvrtcx.OutputCUBIN)
+	g.module, _, err = compiled.LoadOutputWithLog(g.r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		return err
 	}
 	return g.r.device.WithContext(func() error { g.function, err = g.module.Function("ds4_directional_project"); return err })
 }
 
-func (g *cudaSteering) project(x cudamem.Slice[float32], layer int, scale float32) error {
+func (g *cudaSteering) project(x cuda.Slice[float32], layer int, scale float32) error {
 	return g.projectRows(x, layer, 1, scale)
 }
 
-func (g *cudaSteering) projectRows(x cudamem.Slice[float32], layer, rows int, scale float32) error {
+func (g *cudaSteering) projectRows(x cuda.Slice[float32], layer, rows int, scale float32) error {
 	if g == nil || scale == 0 {
 		return nil
 	}
@@ -94,7 +93,7 @@ func (g *cudaSteering) projectRows(x cudamem.Slice[float32], layer, rows int, sc
 		return errors.New("invalid CUDA steering projection")
 	}
 	return g.r.device.WithContext(func() error {
-		return cudalaunch.Kernel(g.function).Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(g.r.stream()).Launch(x, g.directions, uint32(layer), uint32(cudaWidth), uint32(rows), scale)
+		return cuda.RawKernel(g.function).Grid(uint32(rows), 1, 1).Block(256, 1, 1).On(g.r.stream()).Launch(x, g.directions, uint32(layer), uint32(cudaWidth), uint32(rows), scale)
 	})
 }
 
@@ -132,7 +131,7 @@ func (g *cudaSteering) closeWithModuleUnload(unload func(driver.Module) error) e
 		if releaseErr := g.releaseDirections(); releaseErr != nil {
 			err = errors.Join(err, releaseErr)
 		} else {
-			g.directions = cudamem.Slice[float32]{}
+			g.directions = cuda.Slice[float32]{}
 			g.releaseDirections = nil
 		}
 	}
@@ -201,14 +200,14 @@ func (r *cudaRuntime) invalidateSteeringGraphs() error {
 	for _, set := range sets {
 		for i := range set {
 			if set[i].qkv != nil {
-				if err := set[i].qkv.Destroy(); err != nil {
+				if err := set[i].qkv.Close(); err != nil {
 					errs = append(errs, err)
 				} else {
 					set[i].qkv = nil
 				}
 			}
 			if set[i].ffn != nil {
-				if err := set[i].ffn.Destroy(); err != nil {
+				if err := set[i].ffn.Close(); err != nil {
 					errs = append(errs, err)
 				} else {
 					set[i].ffn = nil

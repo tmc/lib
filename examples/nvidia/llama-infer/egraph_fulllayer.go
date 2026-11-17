@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // FullLayerMegakernelConfig configures a 1-kernel-per-layer or

@@ -7,12 +7,6 @@ package main
 
 import (
 	"fmt"
-	"log"
-	"net"
-	"runtime"
-	"sync"
-	"unsafe"
-
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/cudnn"
@@ -26,9 +20,14 @@ import (
 	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/nvrtc"
-	"github.com/tmc/lib/nvidia/x/moonep"
-	"github.com/tmc/lib/nvidia/x/nvlshm"
-	"github.com/tmc/lib/nvidia/x/nvlshm/tcpboot"
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+	"github.com/tmc/lib/nvidia/x/fabric/nvlshm"
+	"github.com/tmc/lib/nvidia/x/fabric/nvlshm/tcpboot"
+	"log"
+	"net"
+	"runtime"
+	"sync"
+	"unsafe"
 )
 
 func main() {
@@ -371,7 +370,7 @@ func nvlshmFeature(dev driver.Device) error {
 }
 
 func moonepFeature() error {
-	l, err := moonep.NewLayout(moonep.Config{S: 8, H: 16, K: 2, E: 4, R: 1}, 64*1024, 64*1024)
+	l, err := ncclx.NewLayout(ncclx.Config{S: 8, H: 16, K: 2, E: 4, R: 1}, 64*1024, 64*1024)
 	if err != nil {
 		return err
 	}

@@ -38,7 +38,7 @@ mkdir -p "$out"
 if [[ ${DS4_ABBA_BUILD:-0} == 1 ]]; then
   mkdir -p "$out/bin"
   (cd "$repo/examples" && GOWORK=off go build -o "$out/bin/ds4-min" ./ds4-min)
-  (cd "$repo/nvidia" && GOWORK=off go build -o "$out/bin/cudaprof" ./x/cmd/cudaprof)
+  (cd "$repo/nvidia/x/cmd" && GOWORK=off go build -o "$out/bin/cudaprof" ./cudaprof)
   "$repo/nvidia/internal/cudainject/native/build_agent.sh" "$out/bin"
   DS4_GO_RUNNER=$out/bin/ds4-min
   CUDAPROF=$out/bin/cudaprof

@@ -7,8 +7,7 @@ import (
 	"errors"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_indexer.cu
@@ -18,7 +17,7 @@ var cudaShapeIndexerSource string
 // The 64x128 query/score consumers are common to both pinned families; only
 // selection differs (512 Flash, 1024 Pro). This route does not accept the
 // Flash-only encodeIndexer shape predicate or fixed-k selector.
-func encodeShapeIndexer(state *cudaShapeForward, selectEntry driver.Function, layer int, position uint32, rows int, queryScratch, mask cudamem.Slice[float32], invalid cudamem.Slice[uint32]) error {
+func encodeShapeIndexer(state *cudaShapeForward, selectEntry driver.Function, layer int, position uint32, rows int, queryScratch, mask cuda.Slice[float32], invalid cuda.Slice[uint32]) error {
 	if state == nil || state.closed || selectEntry == 0 || state.cache == nil || state.cache.r != state.r {
 		return errors.New("cuda shape indexer: invalid owner or entry")
 	}
@@ -45,7 +44,7 @@ func encodeShapeIndexer(state *cudaShapeForward, selectEntry driver.Function, la
 		return errors.New("cuda shape indexer: truncated operands")
 	}
 	var ranges []mxfp4DeviceRange
-	for _, v := range []cudamem.Slice[float32]{cache, q, weights, scores, queryScratch, mask} {
+	for _, v := range []cuda.Slice[float32]{cache, q, weights, scores, queryScratch, mask} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len()) * 4})
 	}
 	ranges = append(ranges, mxfp4DeviceRange{uint64(invalid.Ptr()), 4})
@@ -57,14 +56,14 @@ func encodeShapeIndexer(state *cudaShapeForward, selectEntry driver.Function, la
 			return err
 		}
 		if rows > c.IndexerTopK {
-			if err := cudalaunch.Kernel(state.r.indexerQueryFn).Grid(uint32(c.IndexerHeads), 1, 1).Block(uint32(c.IndexerHeadDim), 1, 1).On(state.r.stream()).Launch(q, queryScratch, position); err != nil {
+			if err := cuda.RawKernel(state.r.indexerQueryFn).Grid(uint32(c.IndexerHeads), 1, 1).Block(uint32(c.IndexerHeadDim), 1, 1).On(state.r.stream()).Launch(q, queryScratch, position); err != nil {
 				return err
 			}
-			if err := cudalaunch.Kernel(state.r.indexerScoreFn).Grid(uint32((rows+cudaIndexRowsPerBlock-1)/cudaIndexRowsPerBlock), 1, 1).Block(32*cudaIndexRowsPerBlock, 1, 1).On(state.r.stream()).Launch(queryScratch, weights, cache, scores, uint32(rows)); err != nil {
+			if err := cuda.RawKernel(state.r.indexerScoreFn).Grid(uint32((rows+cudaIndexRowsPerBlock-1)/cudaIndexRowsPerBlock), 1, 1).Block(32*cudaIndexRowsPerBlock, 1, 1).On(state.r.stream()).Launch(queryScratch, weights, cache, scores, uint32(rows)); err != nil {
 				return err
 			}
 		}
-		return cudalaunch.Kernel(selectEntry).Grid(1, 1, 1).Block(32, 1, 1).On(state.r.stream()).Launch(scores, mask, invalid, uint32(rows), uint32(c.IndexerTopK))
+		return cuda.RawKernel(selectEntry).Grid(1, 1, 1).Block(32, 1, 1).On(state.r.stream()).Launch(scores, mask, invalid, uint32(rows), uint32(c.IndexerTopK))
 	}); err != nil {
 		return err
 	}

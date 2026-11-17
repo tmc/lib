@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 func TestM1ContinualSearchLoop(t *testing.T) {
@@ -64,7 +64,7 @@ func TestM1ContinualSearchLoop(t *testing.T) {
 		}
 		candSrc := strings.Replace(serveStepCUDA, "#define WARP 32", "#define WARP 32 // m1-cand3-ptx-hotswap", 1)
 		var progCleaner nvrtcxProgramCleaner
-		compiled, compErr := nvrtcx.Compile(candSrc, nvrtcx.WithName("serve_step_m1_cand3.cu"), nvrtcx.WithDeviceArch(step.dev))
+		compiled, compErr := nvrtc.Compile(candSrc, nvrtc.WithName("serve_step_m1_cand3.cu"), nvrtc.WithDeviceArch(step.dev))
 		if compErr != nil {
 			t.Fatalf("nvrtcx.Compile: %v", compErr)
 		}

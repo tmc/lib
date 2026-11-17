@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestCUDADeterminismF16PairBatch checks production projection shapes against
@@ -22,12 +22,12 @@ func TestCUDADeterminismF16PairBatch(t *testing.T) {
 			ta := cudaSynthTensor(t, r, "repeat batch A", 1, dims, a)
 			tb := cudaSynthTensor(t, r, "repeat batch B", 1, dims, b)
 			in := cudaSynthUpload(t, r, x)
-			out := [2]cudamem.Slice[float32]{cudaTestAlloc(t, r, batch*rows), cudaTestAlloc(t, r, batch*rows)}
-			var tokenIn [batch]cudamem.Slice[float32]
-			var ref [batch][2]cudamem.Slice[float32]
+			out := [2]cuda.Slice[float32]{cudaTestAlloc(t, r, batch*rows), cudaTestAlloc(t, r, batch*rows)}
+			var tokenIn [batch]cuda.Slice[float32]
+			var ref [batch][2]cuda.Slice[float32]
 			for token := range batch {
 				tokenIn[token] = cudaSynthUpload(t, r, x[token*cols:(token+1)*cols])
-				ref[token] = [2]cudamem.Slice[float32]{cudaTestAlloc(t, r, rows), cudaTestAlloc(t, r, rows)}
+				ref[token] = [2]cuda.Slice[float32]{cudaTestAlloc(t, r, rows), cudaTestAlloc(t, r, rows)}
 			}
 			var baseline [2][]byte
 			for _, mode := range []string{"queued", "stage_sync"} {

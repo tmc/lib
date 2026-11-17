@@ -16,8 +16,8 @@ import (
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // TestServeStepTiming reports the wall time of serving steps: a prefill of
@@ -100,7 +100,7 @@ func TestServeStepTiming(t *testing.T) {
 	t.Logf("mixed 16 decode and %d prompt rows: median %v", len(mixed)-16, d)
 	opTimes(t, step, mixed, mixedOuts)
 	opTimes(t, step, prompt, []int{ctxLen - 1})
-	for _, m := range []int{stepdesc.PadRows(16), stepdesc.PadRows(ctxLen)} {
+	for _, m := range []int{mega.PadRows(16), mega.PadRows(ctxLen)} {
 		planTimes(t, step, m)
 	}
 }
@@ -175,7 +175,7 @@ func TestServePlanTimes(t *testing.T) {
 			if step.fp8 {
 				normX, attn, act, resD = step.normXFP8.Ptr(), step.attnFP8.Ptr(), step.actFP8.Ptr(), step.qkv.Ptr()
 			}
-			widths := stepdesc.PadWidths(serveDecodeRows)
+			widths := mega.PadWidths(serveDecodeRows)
 			err = step.dev.WithContext(func() error {
 				for _, g := range []struct {
 					name   string
@@ -189,7 +189,7 @@ func TestServePlanTimes(t *testing.T) {
 					{"o", step.oP, widths, 1, attn, resD, func(l serveLayer) driver.DevicePtr { return l.o }},
 					{"gate-up", step.guP, widths, 1, normX, step.gu.Ptr(), func(l serveLayer) driver.DevicePtr { return l.gateUp }},
 					{"down", step.downP, widths, 1, act, resD, func(l serveLayer) driver.DevicePtr { return l.down }},
-					{"lm-head", step.headP, stepdesc.PadWidths(serveOutputRows), max(1, len(step.layers)), normX, step.logits.Ptr(), func(serveLayer) driver.DevicePtr { return step.lmHead }},
+					{"lm-head", step.headP, mega.PadWidths(serveOutputRows), max(1, len(step.layers)), normX, step.logits.Ptr(), func(serveLayer) driver.DevicePtr { return step.lmHead }},
 				} {
 					tunedByWidth := map[int]time.Duration{}
 					for _, m := range g.widths {
@@ -317,7 +317,7 @@ func opDeviceTimes(t *testing.T, step *serveStep, rows []serveRow, outs []int) o
 func (s *serveStep) opGraphTime(ops []serveOp, reps int, start, end *cuda.Event) (time.Duration, error) {
 	err := s.dev.WithContext(func() error {
 		var err error
-		g, cerr := cudagraph.CaptureWithMode(s.stream, driver.StreamCaptureModeThreadLocal, func() {
+		g, cerr := graph.CaptureWithMode(s.stream, driver.StreamCaptureModeThreadLocal, func() {
 			for range reps {
 				for _, op := range ops {
 					if err = op.run(); err != nil {
@@ -327,7 +327,7 @@ func (s *serveStep) opGraphTime(ops []serveOp, reps int, start, end *cuda.Event)
 			}
 		})
 		if g != nil {
-			defer g.Destroy()
+			defer g.Close()
 		}
 		if err = errors.Join(err, cerr); err != nil {
 			return fmt.Errorf("capture: %w", err)
@@ -336,7 +336,7 @@ func (s *serveStep) opGraphTime(ops []serveOp, reps int, start, end *cuda.Event)
 		if err != nil {
 			return fmt.Errorf("instantiate: %w", err)
 		}
-		defer e.Destroy()
+		defer e.Close()
 		if err := e.Launch(s.stream); err != nil {
 			return err
 		}

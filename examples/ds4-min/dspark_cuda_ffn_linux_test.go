@@ -17,9 +17,8 @@ import (
 	"github.com/tmc/lib/lm/quant"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestDSparkFFNConstructorCleanupOwner(t *testing.T) {
@@ -371,8 +370,8 @@ func dsparkFFNValueGate(t *testing.T, got []float32, want []float64) {
 
 func dsparkFFNModule(t *testing.T, r *cudaFoundation, source string) func(string) driver.Function {
 	t.Helper()
-	opts := append(cudaMathHeaderOptions(), nvrtcx.WithName("dspark-ffn-native-gate.cu"), nvrtcx.WithFlag("--gpu-architecture=sm_121"))
-	program, err := nvrtcx.Compile(cudaMathCompilationSource()+source, opts...)
+	opts := append(cudaMathHeaderOptions(), nvrtc.WithName("dspark-ffn-native-gate.cu"), nvrtc.WithFlag("--gpu-architecture=sm_121"))
+	program, err := nvrtc.Compile(cudaMathCompilationSource()+source, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +379,7 @@ func dsparkFFNModule(t *testing.T, r *cudaFoundation, source string) func(string
 	if len(image) == 0 {
 		t.Fatal("empty CUBIN")
 	}
-	module, _, err := program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	module, _, err := program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,12 +435,12 @@ func TestCUDADSparkFFNRoutedMMQValueAndMutants(t *testing.T) {
 	}
 	dlogits := cudaSynthUpload(t, r, logits)
 	dbias := cudaSynthTensor(t, r, "router bias", 0, []uint64{experts}, biasBytes)
-	ids, err := cudamem.Alloc[int32](r.device, tokens*slots)
+	ids, err := cuda.Alloc[int32](r.device, tokens*slots)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := ids.Free(); err != nil {
+		if err := ids.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -478,7 +477,7 @@ func TestCUDADSparkFFNRoutedMMQValueAndMutants(t *testing.T) {
 	down := cudaSynthTensor(t, r, "native Q2 down", 10, []uint64{rows, outRows, experts}, d)
 	goOut, upOut, mid := cudaTestAlloc(t, r, tokens*slots*rows), cudaTestAlloc(t, r, tokens*slots*rows), cudaTestAlloc(t, r, tokens*slots*rows)
 	launchIQ := func(fn driver.Function) error {
-		return cudalaunch.Kernel(fn).Grid(tokens*slots*rows, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, q, goOut, upOut, uint32(cols), uint32(rows), uint32(tokens), uint32(slots), uint32(experts))
+		return cuda.RawKernel(fn).Grid(tokens*slots*rows, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, q, goOut, upOut, uint32(cols), uint32(rows), uint32(tokens), uint32(slots), uint32(experts))
 	}
 	cudaQualificationMeasure(t, r, func() error { return launchIQ(bind("ds4_dspark_ffn_iq2_mmq")) })
 	wantG, wantU := dsparkIQ2D4Reference(t, g, codes, actualIDs, cols, rows, tokens, slots), dsparkIQ2D4Reference(t, u, codes, actualIDs, cols, rows, tokens, slots)
@@ -486,7 +485,7 @@ func TestCUDADSparkFFNRoutedMMQValueAndMutants(t *testing.T) {
 	dsparkFFNValueGate(t, cudaTestRead(t, upOut), wantU)
 	actualG, actualU, actualW := cudaTestRead(t, goOut), cudaTestRead(t, upOut), cudaTestRead(t, weights)
 	cudaQualificationMeasure(t, r, func() error {
-		return cudalaunch.Kernel(bind("ds4_dspark_ffn_weighted_mid")).Grid(tokens*slots*rows/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(goOut, upOut, weights, mid, uint32(rows), uint32(tokens*slots))
+		return cuda.RawKernel(bind("ds4_dspark_ffn_weighted_mid")).Grid(tokens*slots*rows/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(goOut, upOut, weights, mid, uint32(rows), uint32(tokens*slots))
 	})
 	wantMid := make([]float32, mid.Len())
 	for pair := 0; pair < tokens*slots; pair++ {
@@ -501,7 +500,7 @@ func TestCUDADSparkFFNRoutedMMQValueAndMutants(t *testing.T) {
 	}
 	qm := cudaExpertAllocBytes(t, r, rows/128*tokens*slots*144)
 	cudaQualificationMeasure(t, r, func() error {
-		return cudalaunch.Kernel(bind("ds4_dspark_ffn_quant_d2s6")).Grid(rows/128*tokens*slots, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(mid, qm, uint32(rows), uint32(tokens*slots))
+		return cuda.RawKernel(bind("ds4_dspark_ffn_quant_d2s6")).Grid(rows/128*tokens*slots, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(mid, qm, uint32(rows), uint32(tokens*slots))
 	})
 	mcodes := make([]byte, qm.Len())
 	if err := qm.CopyToHost(mcodes); err != nil {
@@ -522,7 +521,7 @@ func TestCUDADSparkFFNRoutedMMQValueAndMutants(t *testing.T) {
 		mutant := dsparkFFNModule(t, r, source)
 		changed := cudaExpertAllocBytes(t, r, qm.Len())
 		cudaQualificationMeasure(t, r, func() error {
-			return cudalaunch.Kernel(mutant("ds4_dspark_ffn_quant_d2s6")).Grid(rows/128*tokens*slots, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(mid, changed, uint32(rows), uint32(tokens*slots))
+			return cuda.RawKernel(mutant("ds4_dspark_ffn_quant_d2s6")).Grid(rows/128*tokens*slots, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(mid, changed, uint32(rows), uint32(tokens*slots))
 		})
 		got := make([]byte, changed.Len())
 		if err := changed.CopyToHost(got); err != nil {
@@ -534,7 +533,7 @@ func TestCUDADSparkFFNRoutedMMQValueAndMutants(t *testing.T) {
 	}
 	dout := cudaTestAlloc(t, r, tokens*slots*outRows)
 	launchQ2 := func(fn driver.Function) error {
-		return cudalaunch.Kernel(fn).Grid(tokens*slots*outRows, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(down.device, ids, qm, dout, uint32(rows), uint32(outRows), uint32(tokens*slots), uint32(experts))
+		return cuda.RawKernel(fn).Grid(tokens*slots*outRows, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(down.device, ids, qm, dout, uint32(rows), uint32(outRows), uint32(tokens*slots), uint32(experts))
 	}
 	cudaQualificationMeasure(t, r, func() error { return launchQ2(bind("ds4_dspark_ffn_q2_mmq")) })
 	wantDown := make([]float64, dout.Len())
@@ -554,7 +553,7 @@ func TestCUDADSparkFFNRoutedMMQValueAndMutants(t *testing.T) {
 	}
 	dg, du, clamped := cudaSynthUpload(t, r, gs), cudaSynthUpload(t, r, us), cudaTestAlloc(t, r, len(gs))
 	cudaQualificationMeasure(t, r, func() error {
-		return cudalaunch.Kernel(bind("ds4_dspark_ffn_weighted_mid")).Grid(tokens*slots*rows/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(dg, du, weights, clamped, uint32(rows), uint32(tokens*slots))
+		return cuda.RawKernel(bind("ds4_dspark_ffn_weighted_mid")).Grid(tokens*slots*rows/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(dg, du, weights, clamped, uint32(rows), uint32(tokens*slots))
 	})
 	wantClamp := make([]float32, len(gs))
 	for pair := 0; pair < tokens*slots; pair++ {
@@ -619,12 +618,12 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids, err := cudamem.Alloc[int32](r.device, slots)
+	ids, err := cuda.Alloc[int32](r.device, slots)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := ids.Free(); err != nil {
+		if err := ids.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -667,7 +666,7 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 	for _, o := range []struct {
 		name string
 		raw  []byte
-		out  cudamem.Slice[float32]
+		out  cuda.Slice[float32]
 	}{{"gate", g, gout}, {"up", u, uout}} {
 		want := cudaExpertIQ2Q81Reference(t, o.raw, actualQ, cols, midRows, actualIDs)
 		if err := cudaQualificationClose(cudaTestRead(t, o.out), want, 1e-4, 1e-4); err != nil {
@@ -719,8 +718,8 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 	if mutant == source {
 		t.Fatal("selected same-site mutation did not apply")
 	}
-	opts := append(cudaMathCompileOptions(12, 1), nvrtcx.WithHeader(cudaSourceRoot+"cuda_experts_q81.cu", mutant))
-	program, err := nvrtcx.Compile(cudaMathCompilationSource(), opts...)
+	opts := append(cudaMathCompileOptions(12, 1), nvrtc.WithHeader(cudaSourceRoot+"cuda_experts_q81.cu", mutant))
+	program, err := nvrtc.Compile(cudaMathCompilationSource(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +727,7 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 		t.Fatal("selected mutant emitted no CUBIN")
 	}
 	t.Logf("selected production headers SHA256=%x selected header SHA256=%x mutant header SHA256=%x mutant CUBIN SHA256=%x", sha256.Sum256([]byte(cudaMathSource)), sha256.Sum256([]byte(source)), sha256.Sum256([]byte(mutant)), sha256.Sum256(program.CUBIN()))
-	module, _, err := program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	module, _, err := program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,7 +741,7 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 		t.Fatal(err)
 	}
 	cudaQualificationMeasure(t, r, func() error {
-		return cudalaunch.Kernel(fn).Grid(slots*midRows/2, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, q, gout, uout, uint32(cols), uint32(midRows), uint32(slots), uint32(experts))
+		return cuda.RawKernel(fn).Grid(slots*midRows/2, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(gate.device, up.device, ids, q, gout, uout, uint32(cols), uint32(midRows), uint32(slots), uint32(experts))
 	})
 	wantGate := cudaExpertIQ2Q81Reference(t, g, actualQ, cols, midRows, actualIDs)
 	changed := cudaTestRead(t, gout)
@@ -762,8 +761,8 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 	if q2mutant == source {
 		t.Fatal("Q2 same-site mutation did not apply")
 	}
-	q2opts := append(cudaMathCompileOptions(12, 1), nvrtcx.WithHeader(cudaSourceRoot+"cuda_experts_q81.cu", q2mutant))
-	q2program, err := nvrtcx.Compile(cudaMathCompilationSource(), q2opts...)
+	q2opts := append(cudaMathCompileOptions(12, 1), nvrtc.WithHeader(cudaSourceRoot+"cuda_experts_q81.cu", q2mutant))
+	q2program, err := nvrtc.Compile(cudaMathCompilationSource(), q2opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,7 +770,7 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 		t.Fatal("Q2 mutant emitted no CUBIN")
 	}
 	t.Logf("Q2 mutant header SHA256=%x CUBIN SHA256=%x", sha256.Sum256([]byte(q2mutant)), sha256.Sum256(q2program.CUBIN()))
-	q2module, _, err := q2program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	q2module, _, err := q2program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -785,7 +784,7 @@ func TestCUDADSparkFFNSelectedValueAndMutant(t *testing.T) {
 		t.Fatal(err)
 	}
 	cudaQualificationMeasure(t, r, func() error {
-		return cudalaunch.Kernel(q2fn).Grid((slots*outRows+1)/2, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(down.device, ids, qMid, dout, uint32(midRows), uint32(outRows), uint32(slots), uint32(experts))
+		return cuda.RawKernel(q2fn).Grid((slots*outRows+1)/2, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(down.device, ids, qMid, dout, uint32(midRows), uint32(outRows), uint32(slots), uint32(experts))
 	})
 	bad = 0
 	for i, v := range cudaTestRead(t, dout) {
@@ -873,7 +872,7 @@ func TestCUDADSparkFFNSharedMMQValueAndMutant(t *testing.T) {
 				t.Fatal("mutant did not apply")
 			}
 		}
-		program, err := nvrtcx.Compile(cudaMathCompilationSource()+source, append(cudaMathHeaderOptions(), nvrtcx.WithName("dspark_ffn_mmq_gate.cu"), nvrtcx.WithDeviceArch(r.device))...)
+		program, err := nvrtc.Compile(cudaMathCompilationSource()+source, append(cudaMathHeaderOptions(), nvrtc.WithName("dspark_ffn_mmq_gate.cu"), nvrtc.WithDeviceArch(r.device))...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -881,7 +880,7 @@ func TestCUDADSparkFFNSharedMMQValueAndMutant(t *testing.T) {
 			t.Fatal("sm_121 compiler emitted no CUBIN")
 		}
 		t.Logf("mutant=%v source SHA256=%x CUBIN SHA256=%x", mutant, sha256.Sum256([]byte(source)), sha256.Sum256(program.CUBIN()))
-		module, _, err := program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+		module, _, err := program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -890,7 +889,7 @@ func TestCUDADSparkFFNSharedMMQValueAndMutant(t *testing.T) {
 			t.Fatal(err)
 		}
 		cudaQualificationMeasure(t, r, func() error {
-			return cudalaunch.Kernel(fn).Grid(rows*tokens, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(wt, q, out, uint32(cols), uint32(rows), uint32(tokens))
+			return cuda.RawKernel(fn).Grid(rows*tokens, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(wt, q, out, uint32(cols), uint32(rows), uint32(tokens))
 		})
 		got := make([]float32, len(want))
 		if err := out.CopyToHost(got); err != nil {
@@ -1095,11 +1094,11 @@ func TestCUDADSparkFFNSumValueAndMutant(t *testing.T) {
 				t.Fatal("mutant did not apply")
 			}
 		}
-		program, err := nvrtcx.Compile(cudaMathCompilationSource()+source, append(cudaMathHeaderOptions(), nvrtcx.WithName("dspark_ffn_sum_gate.cu"), nvrtcx.WithDeviceArch(r.device))...)
+		program, err := nvrtc.Compile(cudaMathCompilationSource()+source, append(cudaMathHeaderOptions(), nvrtc.WithName("dspark_ffn_sum_gate.cu"), nvrtc.WithDeviceArch(r.device))...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		module, _, err := program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+		module, _, err := program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1109,7 +1108,7 @@ func TestCUDADSparkFFNSumValueAndMutant(t *testing.T) {
 			t.Fatal(err)
 		}
 		cudaQualificationMeasure(t, r, func() error {
-			return cudalaunch.Kernel(fn).Grid(2, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(in, sh, out, uint32(width), uint32(6))
+			return cuda.RawKernel(fn).Grid(2, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(in, sh, out, uint32(width), uint32(6))
 		})
 		got := make([]float32, width)
 		if err := out.CopyToHost(got); err != nil {
@@ -1139,14 +1138,14 @@ func cudaDSparkFFNGateFoundation(t *testing.T) *cudaFoundation {
 		t.Fatalf("literal gate requires sm_121, got sm_%d%d", r.major, r.minor)
 	}
 	source := cudaMathCompilationSource()
-	program, err := nvrtcx.Compile(source, cudaMathCompileOptions(12, 1)...)
+	program, err := nvrtc.Compile(source, cudaMathCompileOptions(12, 1)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(program.CUBIN()) == 0 {
 		t.Fatal("foundation emitted no sm_121 CUBIN")
 	}
-	module, _, err := program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	module, _, err := program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}

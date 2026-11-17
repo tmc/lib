@@ -13,7 +13,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	"github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // errFakeAbort is the error a fake megakernel step returns when its
@@ -76,7 +76,7 @@ func (d *fakeStepDevice) speculate(context.Context, *continuousbatch.State, *con
 	return false
 }
 
-func (d *fakeStepDevice) run(ctx context.Context, rows []serveRow, outputs []int, _ []cudasample.SampleRowParams, _ *serveStepTrace) ([]int32, error) {
+func (d *fakeStepDevice) run(ctx context.Context, rows []serveRow, outputs []int, _ []sample.SampleRowParams, _ *serveStepTrace) ([]int32, error) {
 	d.mu.Lock()
 	d.steps = append(d.steps, slices.Clone(rows))
 	hold, onStep, n := d.hold, d.onStep, len(d.steps)-1

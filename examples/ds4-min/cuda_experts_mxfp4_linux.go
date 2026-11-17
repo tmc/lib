@@ -9,9 +9,8 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_experts_mxfp4.cu
@@ -36,11 +35,11 @@ func compileCUDAMXFP4Selected(r *cudaFoundation, source string) (*cudaMXFP4Selec
 		return nil, errors.New("cuda MXFP4: missing foundation")
 	}
 	s := &cudaMXFP4Selected{r: r}
-	program, err := nvrtcx.Compile(source, nvrtcx.WithName("cuda_experts_mxfp4.cu"), nvrtcx.WithDeviceArch(r.device))
+	program, err := nvrtc.Compile(source, nvrtc.WithName("cuda_experts_mxfp4.cu"), nvrtc.WithDeviceArch(r.device))
 	if err != nil {
 		return nil, err
 	}
-	s.module, _, err = program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	s.module, _, err = program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if s.module != 0 {
 		s.lifetime.synchronize = func() error { return r.device.WithContext(func() error { return syncStream(r.stream()) }) }
 		s.lifetime.unload = func() error {
@@ -74,7 +73,7 @@ func (s *cudaMXFP4Selected) Close() error {
 	return nil
 }
 
-func (s *cudaMXFP4Selected) Encode(t cudaModelTensor, ids cudamem.Slice[int32], input cudamem.Slice[byte], output cudamem.Slice[float32], slotted bool) error {
+func (s *cudaMXFP4Selected) Encode(t cudaModelTensor, ids cuda.Slice[int32], input cuda.Slice[byte], output cuda.Slice[float32], slotted bool) error {
 	if s == nil || s.lifetime.closed || s.module == 0 {
 		return errors.New("cuda MXFP4: closed consumer")
 	}
@@ -106,7 +105,7 @@ func (s *cudaMXFP4Selected) Encode(t cudaModelTensor, ids cudamem.Slice[int32], 
 		perSlot = 1
 	}
 	return s.r.device.WithContext(func() error {
-		if err := cudalaunch.Kernel(s.fn).Grid(uint32(m), uint32(n), 1).Block(32, 1, 1).On(s.r.stream()).Launch(t.device, ids, input, output, uint32(k), uint32(m), uint32(e), uint32(n), perSlot); err != nil {
+		if err := cuda.RawKernel(s.fn).Grid(uint32(m), uint32(n), 1).Block(32, 1, 1).On(s.r.stream()).Launch(t.device, ids, input, output, uint32(k), uint32(m), uint32(e), uint32(n), perSlot); err != nil {
 			return fmt.Errorf("cuda MXFP4: launch: %w", err)
 		}
 		return nil

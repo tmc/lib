@@ -3,11 +3,10 @@ package main
 
 import (
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/fabric/nvlshm/tcpboot"
 	"log"
 	"net"
 	"sync"
-
-	"github.com/tmc/lib/nvidia/x/nvlshm/tcpboot"
 )
 
 func main() {

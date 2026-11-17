@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 func TestResolveTarget(t *testing.T) {
@@ -62,21 +62,21 @@ func TestScoreCandidatePeakPrecision(t *testing.T) {
 // has a cudaroofline ceiling, and that ceiling may price it only when it
 // is named or is its architecture's only product.
 func TestCeilingsForTwinProducts(t *testing.T) {
-	h200, err := cudadevicetable.LookupProfile("H200")
+	h200, err := devicetable.LookupProfile("H200")
 	if err != nil {
 		t.Fatal(err)
 	}
 	twin := h200
 	twin.Product = "H200 twin"
-	both := []cudadevicetable.Profile{h200, twin}
+	both := []devicetable.Profile{h200, twin}
 	tests := []struct {
 		name       string
 		device     string
-		products   []cudadevicetable.Profile
+		products   []devicetable.Profile
 		wantSource string
 	}{
 		{"named", "NVIDIA H200", both, "cudaroofline NVIDIA H200"},
-		{"only product", "", []cudadevicetable.Profile{h200}, "cudaroofline NVIDIA H200"},
+		{"only product", "", []devicetable.Profile{h200}, "cudaroofline NVIDIA H200"},
 		{"unnamed twin", "", both, "cudadevicetable H200 H200 twin"},
 	}
 	for _, tt := range tests {

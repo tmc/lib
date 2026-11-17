@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // steadyGPU is an NVML device at a fixed state.
@@ -25,9 +25,9 @@ func (steadyGPU) CurrentClocksEventReasons() (uint64, error)          { return 0
 // spans get windows of 10 steps (100 ms), never of one, and that the log
 // gets a GPU_TELEMETRY line for each 10 s of steps.
 func TestGPUMonitorGroups(t *testing.T) {
-	clock := nvtelemetry.NewFakeClock(0, 0)
+	clock := telemetry.NewFakeClock(0, 0)
 	var log bytes.Buffer
-	g := newGPUMonitor(nvtelemetry.NewMonitor(steadyGPU{}, nvtelemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond}), "", &log)
+	g := newGPUMonitor(telemetry.NewMonitor(steadyGPU{}, telemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond}), "", &log)
 	defer g.close()
 	var windows, steps int
 	for range 2500 {

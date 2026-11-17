@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestAfmoeTensorCoreEmbeddedSource(t *testing.T) {
@@ -411,7 +411,7 @@ func TestAfmoeTensorCoreKernelLaunchContracts(t *testing.T) {
 	wDown := afmoeCoreTestWeight(t, 0x60000, hidden*intermediate)
 
 	var launched int
-	emit := func(_ *cudalaunch.Launcher, _ ...any) error {
+	emit := func(_ *cuda.Launcher, _ ...any) error {
 		launched++
 		return nil
 	}

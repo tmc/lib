@@ -9,9 +9,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_group.cu
@@ -24,29 +23,29 @@ type cudaShapeGrouping struct {
 	plan                                   shapeGroupingPlan
 	module                                 driver.Module
 	fn                                     driver.Function
-	offsets, pairs, active, count, invalid cudamem.Slice[int32]
+	offsets, pairs, active, count, invalid cuda.Slice[int32]
 	closed                                 bool
 	ops                                    shapeGroupingOperations
 }
 
 type shapeGroupingOperations struct {
-	alloc         func(int) (cudamem.Slice[int32], error)
+	alloc         func(int) (cuda.Slice[int32], error)
 	load          func() (driver.Module, driver.Function, error)
 	run, closeRun func(func() error) error
 	drain         func() error
-	free          func(*cudamem.Slice[int32]) error
+	free          func(*cuda.Slice[int32]) error
 	unload        func(driver.Module) error
 }
 
 func shapeGroupingDefaults(r *cudaFoundation) shapeGroupingOperations {
 	return shapeGroupingOperations{
-		alloc: func(n int) (cudamem.Slice[int32], error) { return cudamem.Alloc[int32](r.device, n) },
+		alloc: func(n int) (cuda.Slice[int32], error) { return cuda.Alloc[int32](r.device, n) },
 		load: func() (driver.Module, driver.Function, error) {
-			program, err := nvrtcx.Compile(cudaShapeGroupSource, nvrtcx.WithName("cuda_shape_group.cu"), nvrtcx.WithDeviceArch(r.device))
+			program, err := nvrtc.Compile(cudaShapeGroupSource, nvrtc.WithName("cuda_shape_group.cu"), nvrtc.WithDeviceArch(r.device))
 			if err != nil {
 				return 0, 0, err
 			}
-			module, _, err := program.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+			module, _, err := program.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 			if err != nil {
 				return module, 0, err
 			}
@@ -56,7 +55,7 @@ func shapeGroupingDefaults(r *cudaFoundation) shapeGroupingOperations {
 		},
 		run: r.withContext, closeRun: r.device.WithContext,
 		drain:  func() error { return syncStream(r.stream()) },
-		free:   func(v *cudamem.Slice[int32]) error { return v.Free() },
+		free:   func(v *cuda.Slice[int32]) error { return v.Close() },
 		unload: func(m driver.Module) error { return m.Close() },
 	}
 }
@@ -87,7 +86,7 @@ func newCUDAShapeGroupingWithOperations(r *cudaFoundation, c dsv4shape.Config, t
 		return nil, finishBackendCleanup(err, s)
 	}
 	for _, a := range []struct {
-		dst *cudamem.Slice[int32]
+		dst *cuda.Slice[int32]
 		n   int
 	}{{&s.offsets, p.offsets}, {&s.pairs, p.pairs}, {&s.active, p.active}, {&s.count, 1}, {&s.invalid, 1}} {
 		v, err := ops.alloc(a.n)
@@ -111,7 +110,7 @@ func newCUDAShapeGroupingWithOperations(r *cudaFoundation, c dsv4shape.Config, t
 
 // EncodeAndValidate groups the ids and drains the owning stream to reject
 // invalid ids before any expert consumer. The original ids remain caller-owned.
-func (s *cudaShapeGrouping) EncodeAndValidate(ids cudamem.Slice[int32]) error {
+func (s *cudaShapeGrouping) EncodeAndValidate(ids cuda.Slice[int32]) error {
 	if s == nil || s.closed || s.module == 0 || s.fn == 0 || ids.Len() != s.plan.pairs || ids.Ptr() == 0 {
 		return errors.New("cuda shape grouping: invalid or closed operands")
 	}
@@ -119,14 +118,14 @@ func (s *cudaShapeGrouping) EncodeAndValidate(ids cudamem.Slice[int32]) error {
 		return err
 	}
 	ranges := []mxfp4DeviceRange{{uint64(ids.Ptr()), uint64(ids.Len()) * 4}}
-	for _, v := range []cudamem.Slice[int32]{s.offsets, s.pairs, s.active, s.count, s.invalid} {
+	for _, v := range []cuda.Slice[int32]{s.offsets, s.pairs, s.active, s.count, s.invalid} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len()) * 4})
 	}
 	if err := checkMXFP4DeviceRanges(ranges...); err != nil {
 		return err
 	}
 	err := s.ops.run(func() error {
-		return cudalaunch.Kernel(s.fn).Grid(1, 1, 1).Block(1, 1, 1).On(s.r.stream()).Launch(ids, s.offsets, s.pairs, s.active, s.count, s.invalid, uint32(s.plan.pairs), uint32(s.plan.experts))
+		return cuda.RawKernel(s.fn).Grid(1, 1, 1).Block(1, 1, 1).On(s.r.stream()).Launch(ids, s.offsets, s.pairs, s.active, s.count, s.invalid, uint32(s.plan.pairs), uint32(s.plan.experts))
 	})
 	if err != nil {
 		s.closed = true
@@ -163,14 +162,14 @@ func (s *cudaShapeGrouping) Close() error {
 		return err
 	}
 	var errs []error
-	for _, p := range []*cudamem.Slice[int32]{&s.offsets, &s.pairs, &s.active, &s.count, &s.invalid} {
+	for _, p := range []*cuda.Slice[int32]{&s.offsets, &s.pairs, &s.active, &s.count, &s.invalid} {
 		if p.Ptr() == 0 {
 			continue
 		}
 		if err := s.ops.free(p); err != nil {
 			errs = append(errs, err)
 		} else {
-			*p = cudamem.Slice[int32]{}
+			*p = cuda.Slice[int32]{}
 		}
 	}
 	if s.module != 0 {

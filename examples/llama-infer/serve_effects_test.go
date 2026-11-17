@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudapdl"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // servePDLDefines are the preprocessor definitions of the serve.pdl build.
@@ -115,7 +115,7 @@ func formatServeKernelEffects(effects map[string][]serveParamEffect) string {
 				b.WriteString(", ")
 			}
 			switch e.access {
-			case cudapdl.AccessNone:
+			case mega.AccessNone:
 				b.WriteString("{}")
 			case sR:
 				fmt.Fprintf(&b, "{sR, %v, %v}", e.afterWait, e.nonCoherent)
@@ -199,7 +199,7 @@ func TestServeTraceHazards(t *testing.T) {
 	defer func() { serveKernelEffects = saved }()
 	serveKernelEffects = before
 	launches := trace.stream()
-	hazards := cudapdl.CheckStream(launches)
+	hazards := mega.CheckStream(launches)
 	readers := map[string]bool{}
 	for _, h := range hazards {
 		if !strings.Contains(h.Reason, "non-coherent path") {
@@ -230,14 +230,14 @@ func TestServeTraceStream(t *testing.T) {
 	type acc struct {
 		ptr, alloc driver.DevicePtr
 		bytes      uint64
-		mode       cudapdl.AccessMode
+		mode       mega.AccessMode
 		afterWait  bool
 	}
 	want := []struct {
 		waits bool
 		accs  []acc
 	}{
-		{false, []acc{{0x10100, 0x10000, 0xf00, sR, false}, {0x90000, 0, 0, sR, false}, {0x20000, 0x20000, 0x1000, cudapdl.AccessWrite, false}}},
+		{false, []acc{{0x10100, 0x10000, 0xf00, sR, false}, {0x90000, 0, 0, sR, false}, {0x20000, 0x20000, 0x1000, mega.AccessWrite, false}}},
 		{false, []acc{{0x10000, 0x10000, 0x1000, sR, false}, {0x90000, 0, 0, sR, false}, {0x20000, 0x20000, 0x1000, sRW, false}}},
 		{true, []acc{{0x20000, 0x20000, 0x1000, sR, true}, {0x10000, 0x10000, 0x1000, sRW, true}}},
 		{false, []acc{{0x20000, 0x20000, 0x1000, sRW, false}, {0x10000, 0x10000, 0x1000, sRW, false}}},

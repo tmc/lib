@@ -13,13 +13,11 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
-func shapeNativeUpload[T any](t *testing.T, device *cuda.Device, owner *shapeStateNativeOwner, values []T) cudamem.Slice[T] {
+func shapeNativeUpload[T any](t *testing.T, device *cuda.Device, owner *shapeStateNativeOwner, values []T) cuda.Slice[T] {
 	t.Helper()
 	var zero T
 	switch any(zero).(type) {
@@ -30,8 +28,8 @@ func shapeNativeUpload[T any](t *testing.T, device *cuda.Device, owner *shapeSta
 	if len(values) == 0 || len(values) > 1<<20 {
 		t.Fatal("native fixture allocation envelope")
 	}
-	buffer, err := cudamem.Alloc[T](device, len(values))
-	owner.retainAllocation(buffer.Ptr() != 0, buffer.Free, err)
+	buffer, err := cuda.Alloc[T](device, len(values))
+	owner.retainAllocation(buffer.Ptr() != 0, buffer.Close, err)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +60,7 @@ func TestShapeRouterNativeValues(t *testing.T) {
 		}
 		source = string(b)
 	}
-	program, err := nvrtcx.Compile(source, nvrtcx.WithName("shape_router_value.cu"), nvrtcx.WithDeviceArch(device), nvrtcx.WithNoCache())
+	program, err := nvrtc.Compile(source, nvrtc.WithName("shape_router_value.cu"), nvrtc.WithDeviceArch(device), nvrtc.WithNoCache())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +72,7 @@ func TestShapeRouterNativeValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("ROUTER_COMPILE_PASS")
-	module, _, err := program.LoadOutputWithLog(device, nvrtcx.OutputCUBIN)
+	module, _, err := program.LoadOutputWithLog(device, nvrtc.OutputCUBIN)
 	if module != 0 {
 		owner.children = append(owner.children, shapeStateNativeCloseFunc(func() error {
 			if module == 0 {
@@ -148,7 +146,7 @@ func TestShapeRouterNativeValues(t *testing.T) {
 				}
 				l, b, p, h, selectedGPU, w, invalid := shapeNativeUpload(t, device, owner, logits), shapeNativeUpload(t, device, owner, bias), shapeNativeUpload(t, device, owner, probabilities), shapeNativeUpload(t, device, owner, hash), shapeNativeUpload(t, device, owner, selected), shapeNativeUpload(t, device, owner, weights), shapeNativeUpload(t, device, owner, []uint32{0})
 				if err := device.WithContext(func() error {
-					if err := cudalaunch.Kernel(entry).Grid(1, 1, 1).Block(32, 1, 1).Launch(selectedGPU, w, p, b, h, l, driver.DevicePtr(0), int32(0), uint32(1), uint32(1), int32(1), int32(hashMode), uint32(experts), scale, invalid); err != nil {
+					if err := cuda.RawKernel(entry).Grid(1, 1, 1).Block(32, 1, 1).Launch(selectedGPU, w, p, b, h, l, driver.DevicePtr(0), int32(0), uint32(1), uint32(1), int32(1), int32(hashMode), uint32(experts), scale, invalid); err != nil {
 						return err
 					}
 					return driver.CtxSynchronize()

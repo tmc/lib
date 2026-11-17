@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 var fp8TestConfig = Config{
@@ -70,16 +70,16 @@ func TestFP8KVKernelMatchesHost(t *testing.T) {
 		k[i], v[i] = sample(), sample()
 	}
 	k[0], v[0], k[1], v[1] = 0, float32(math.Copysign(0, -1)), 1000, -1000
-	devK, err := cudamem.AllocTracked[float32](eng.dev, eng.memory, rows*kvDim)
+	devK, err := cuda.AllocTracked[float32](eng.dev, eng.memory, rows*kvDim)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer devK.Free()
-	devV, err := cudamem.AllocTracked[float32](eng.dev, eng.memory, rows*kvDim)
+	defer devK.Close()
+	devV, err := cuda.AllocTracked[float32](eng.dev, eng.memory, rows*kvDim)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer devV.Free()
+	defer devV.Close()
 	if err := devK.CopyFromHost(k); err != nil {
 		t.Fatal(err)
 	}

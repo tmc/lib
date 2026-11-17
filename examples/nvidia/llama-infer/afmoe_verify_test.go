@@ -8,8 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func afmoeVerifySyntheticBF16(n int, seed int) []float32 {
@@ -453,7 +452,7 @@ func TestAfmoeVerifyModuleAndLaunchContracts(t *testing.T) {
 	tapOut := afmoeCoreTestSlice[float32](t, 0x800000, tokens*3*hidden)
 
 	var launched int
-	emit := func(_ *cudalaunch.Launcher, args ...any) error {
+	emit := func(_ *cuda.Launcher, args ...any) error {
 		launched++
 		if len(args) == 0 {
 			t.Fatal("empty kernel args")
@@ -474,7 +473,7 @@ func TestAfmoeVerifyModuleAndLaunchContracts(t *testing.T) {
 		t.Fatalf("launched = %d, want 3", launched)
 	}
 
-	badEmit := func(*cudalaunch.Launcher, ...any) error {
+	badEmit := func(*cuda.Launcher, ...any) error {
 		t.Fatal("invalid launch reached emitter")
 		return nil
 	}
@@ -487,7 +486,7 @@ func TestAfmoeVerifyModuleAndLaunchContracts(t *testing.T) {
 	if err := m.emitTapHiddenConcat(xHidden, tapOut, tokens, hidden, 3, 3, badEmit); err == nil {
 		t.Fatal("accepted out-of-range tap slot in emitTapHiddenConcat")
 	}
-	if err := (*afmoeVerifyModule)(nil).emitVerifyMQA(q, keys, vals, cudamem.Slice[float32]{}, out, shape, tokens, startPos, maxPos, 0, 0, badEmit); err == nil {
+	if err := (*afmoeVerifyModule)(nil).emitVerifyMQA(q, keys, vals, cuda.Slice[float32]{}, out, shape, tokens, startPos, maxPos, 0, 0, badEmit); err == nil {
 		t.Fatal("accepted nil module")
 	}
 }

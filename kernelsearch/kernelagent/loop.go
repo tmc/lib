@@ -12,11 +12,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudasearch"
-	"github.com/tmc/lib/nvidia/x/cudatrial"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	cudasearch "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // Mode separates synthetic host adapters from native execution admission.
@@ -81,8 +81,8 @@ type Config struct {
 	Baseline            cudasearch.Executable // borrowed; caller retains and closes it
 	Compile             func(context.Context, *egraph.Expr, cudasearch.WorkloadBindings) (cudasearch.Executable, error)
 	Observe             func(context.Context) (DeviceState, error)
-	Model               *cudaroofline.Model
-	Operation           cudaroofline.Operation
+	Model               *diag.Model
+	Operation           diag.Operation
 	CostModel           egraph.CostModel
 	Catalog             map[string]*egraph.Rewrite
 	Proposer            Proposer
@@ -93,7 +93,7 @@ type Config struct {
 	BeamWidth           int
 	Seed                int64
 	Rounds              int
-	Timing              cudatrial.TimingKind
+	Timing              timing.TimingKind
 	CompileTimeout      time.Duration
 	MaxEvidenceElements int // bound before copying input/reference FP32 bits
 }
@@ -158,7 +158,7 @@ func NewLoop(a *Archive, cfg Config) (*Loop, error) {
 			}
 		}
 	}
-	if cfg.Model == nil || cudaroofline.ValidateCeiling(cfg.Model.Ceiling) != nil || cfg.Model.Ceiling.Architecture != cfg.Identity.SM || cfg.Operation.Name != n.Operation || cfg.Model.Floor(cfg.Operation).Basis == cudaroofline.FloorAbsent {
+	if cfg.Model == nil || diag.ValidateCeiling(cfg.Model.Ceiling) != nil || cfg.Model.Ceiling.Architecture != cfg.Identity.SM || cfg.Operation.Name != n.Operation || cfg.Model.Floor(cfg.Operation).Basis == diag.FloorAbsent {
 		return nil, fmt.Errorf("kernelagent: missing or mismatched roofline authority")
 	}
 	if cfg.Strategy != "beam" && cfg.Strategy != "mcts" {
@@ -167,7 +167,7 @@ func NewLoop(a *Archive, cfg Config) (*Loop, error) {
 	if cfg.Rounds < 2 || cfg.Rounds > 1024 || cfg.Rounds%2 != 0 || cfg.CompileTimeout <= 0 || cfg.Budget.Timeout <= 0 || cfg.Budget.MaxEvaluations <= 0 {
 		return nil, fmt.Errorf("kernelagent: finite evaluation, compile and epoch bounds required")
 	}
-	if cfg.Timing != cudatrial.TimingSummedKernel && cfg.Timing != cudatrial.TimingGPUBusy {
+	if cfg.Timing != timing.TimingSummedKernel && cfg.Timing != timing.TimingGPUBusy {
 		return nil, cudasearch.ErrTimingKindMismatch
 	}
 	if len(cfg.Prompt) > maxProposalBytes || cfg.Prompt == "" || cfg.ExpectedModel.Name == "" || len(cfg.ExpectedModel.Name) > 1024 || cfg.ExpectedModel.Version == "" || len(cfg.ExpectedModel.Version) > 1024 || (cfg.ExpectedModel.Kind != "fixed" && cfg.ExpectedModel.Kind != "model") {
@@ -242,8 +242,8 @@ func (l *Loop) runEpoch(ctx context.Context, epoch string, initial *egraph.Searc
 		return err
 	}
 	if c.Identity.Mode == Native && !nativeLease() {
-		_, archiveErr := l.archive.append(Record{Epoch: epoch, Kind: "admission", Outcome: "rejected", Reason: cudatrial.ErrHardwareLockRequired.Error()})
-		return errors.Join(cudatrial.ErrHardwareLockRequired, archiveErr)
+		_, archiveErr := l.archive.append(Record{Epoch: epoch, Kind: "admission", Outcome: "rejected", Reason: timing.ErrHardwareLockRequired.Error()})
+		return errors.Join(timing.ErrHardwareLockRequired, archiveErr)
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.Budget.Timeout)
 	defer cancel()
@@ -352,7 +352,7 @@ func (l *Loop) Close() error {
 	return nil
 }
 
-func nativeLease() bool { _, err := cudalock.Inherited(os.Getenv); return err == nil }
+func nativeLease() bool { _, err := lock.Inherited(os.Getenv); return err == nil }
 
 func validState(s DeviceState, mode Mode) error {
 	if s.Observed.IsZero() || s.Source == "" || (mode == HostStub && s.Source != "synthetic") || s.ThermalThrottle == nil || *s.ThermalThrottle {
@@ -418,7 +418,7 @@ func (l *Loop) evaluator(epoch, phase string, binding Evaluation, proposal *Prop
 		return x, err
 	}
 	e.Baseline = c.Baseline
-	e.Run = func(ctx context.Context, arm string, x cudasearch.Executable) (cudatrial.Receipt, error) {
+	e.Run = func(ctx context.Context, arm string, x cudasearch.Executable) (timing.Receipt, error) {
 		return o.run(ctx, arm, x)
 	}
 	l.pending = append(l.pending, e)
@@ -494,7 +494,7 @@ func (o *archiveObserver) FinishEvaluation(_ context.Context, f cudasearch.Evalu
 		}
 		// Some real adapters populate the owner's specific duration fields rather
 		// than Timings. Preserve their owner-defined availability as well.
-		for _, kind := range []cudatrial.TimingKind{cudatrial.TimingSummedKernel, cudatrial.TimingGPUBusy, cudatrial.TimingWallElapsed, cudatrial.TimingAPICall} {
+		for _, kind := range []timing.TimingKind{timing.TimingSummedKernel, timing.TimingGPUBusy, timing.TimingWallElapsed, timing.TimingAPICall} {
 			if trial.TimingKind == kind || trial.HasTiming(kind) {
 				if d, err := trial.DurationFor(kind); err == nil {
 					t.Timings[string(kind)] = int64(d)
@@ -524,7 +524,7 @@ func (o *archiveObserver) FinishEvaluation(_ context.Context, f cudasearch.Evalu
 
 // run records conditions around the original owner's Run. The concrete
 // evaluator retains the original executable and its optional capabilities.
-func (a *archiveObserver) run(ctx context.Context, arm string, x cudasearch.Executable) (receipt cudatrial.Receipt, err error) {
+func (a *archiveObserver) run(ctx context.Context, arm string, x cudasearch.Executable) (receipt timing.Receipt, err error) {
 	c := a.loop.cfg
 	if a.current == nil {
 		return receipt, fmt.Errorf("kernelagent: measurement outside a recorded attempt")
@@ -537,7 +537,7 @@ func (a *archiveObserver) run(ctx context.Context, arm string, x cudasearch.Exec
 		a.current.Samples = append(a.current.Samples, s)
 	}()
 	if c.Identity.Mode == Native && !nativeLease() {
-		return receipt, cudatrial.ErrHardwareLockRequired
+		return receipt, timing.ErrHardwareLockRequired
 	}
 	s.Before, err = c.Observe(ctx)
 	if err != nil {
@@ -559,12 +559,12 @@ func (a *archiveObserver) run(ctx context.Context, arm string, x cudasearch.Exec
 	}
 	if receipt.TimingKind != c.Timing || !receipt.HasTiming(c.Timing) {
 		s.Status = "unmeasured"
-		return receipt, cudatrial.ErrTimingUnavailable
+		return receipt, timing.ErrTimingUnavailable
 	}
 	d, err := receipt.DurationFor(c.Timing)
 	if err != nil {
 		s.Status = "unmeasured"
-		return receipt, cudatrial.ErrTimingUnavailable
+		return receipt, timing.ErrTimingUnavailable
 	}
 	if arm == "candidate" {
 		a.current.Unmeasured = false
@@ -573,7 +573,7 @@ func (a *archiveObserver) run(ctx context.Context, arm string, x cudasearch.Exec
 		return receipt, fmt.Errorf("kernelagent: invalid negative device duration")
 	}
 	s.Floor = c.Model.Judge(c.Operation, uint64(d.Nanoseconds()))
-	if s.Floor.Verdict != cudaroofline.VerdictAccepted {
+	if s.Floor.Verdict != diag.VerdictAccepted {
 		return receipt, fmt.Errorf("kernelagent: measurement artifact: %s", s.Floor.Reason)
 	}
 	s.Status = "accepted"
@@ -588,7 +588,7 @@ func (a *archiveObserver) run(ctx context.Context, arm string, x cudasearch.Exec
 	return receipt, nil
 }
 
-func validTrials(trials []cudatrial.Receipt, id string, kind cudatrial.TimingKind) error {
+func validTrials(trials []timing.Receipt, id string, kind timing.TimingKind) error {
 	if len(trials) < 4 || len(trials)%4 != 0 {
 		return fmt.Errorf("kernelagent: uninterleaved comparison")
 	}
@@ -601,7 +601,7 @@ func validTrials(trials []cudatrial.Receipt, id string, kind cudatrial.TimingKin
 			return fmt.Errorf("kernelagent: uninterleaved or invalid comparison")
 		}
 		if d, err := t.DurationFor(kind); err != nil || d <= 0 {
-			return cudatrial.ErrTimingUnavailable
+			return timing.ErrTimingUnavailable
 		}
 		if t.Provenance["kernelagent_conditions_before"] == "" || t.Provenance["kernelagent_conditions_after"] == "" {
 			return fmt.Errorf("kernelagent: missing per-measurement conditions")

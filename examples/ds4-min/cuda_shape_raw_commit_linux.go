@@ -7,7 +7,7 @@ import (
 	"errors"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_raw_commit.cu
@@ -60,7 +60,7 @@ func commitShapeRaw(state *cudaShapeForward, entry driver.Function, layer int, p
 		return err
 	}
 	if err := state.r.withContext(func() error {
-		return cudalaunch.Kernel(entry).Grid(1, 1, 1).Block(64, 1, 1).On(state.r.stream()).Launch(kv, raw, capacity, position, uint32(c.HeadDim), uint32(c.RopeDim))
+		return cuda.RawKernel(entry).Grid(1, 1, 1).Block(64, 1, 1).On(state.r.stream()).Launch(kv, raw, capacity, position, uint32(c.HeadDim), uint32(c.RopeDim))
 	}); err != nil {
 		return err
 	}

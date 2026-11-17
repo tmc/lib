@@ -7,9 +7,9 @@ import (
 	"context"
 	"encoding/binary"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
+
 	"math"
 	"os"
 	"strconv"
@@ -96,9 +96,9 @@ func TestCUDAHMMTensorViews(t *testing.T) {
 	// Choose tensors whose file offsets span the model, then sample separate
 	// pages at each tensor's beginning, middle, and end.
 	wantAt := []int{0, len(r.gguf.Tensors) / 2, len(r.gguf.Tensors) - 1}
-	compiled, err := nvrtcx.Compile(cudaProbeSource,
-		nvrtcx.WithName("ds4_hmm_views.cu"),
-		nvrtcx.WithArch(r.major, r.minor),
+	compiled, err := nvrtc.Compile(cudaProbeSource,
+		nvrtc.WithName("ds4_hmm_views.cu"),
+		nvrtc.WithArch(r.major, r.minor),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -113,18 +113,18 @@ func TestCUDAHMMTensorViews(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		out, err := cudamem.Alloc[uint32](r.device, 1)
+		out, err := cuda.Alloc[uint32](r.device, 1)
 		if err != nil {
 			return err
 		}
-		defer out.Free()
+		defer out.Close()
 		for _, index := range wantAt {
 			tensor, err := r.tensor(r.gguf.Tensors[index].Name)
 			if err != nil {
 				return err
 			}
 			for _, sample := range []uint64{0, tensor.bytes / 2, tensor.bytes - 1} {
-				if err := cudalaunch.Kernel(fn).Launch(tensor.device, sample, out); err != nil {
+				if err := cuda.RawKernel(fn).Launch(tensor.device, sample, out); err != nil {
 					return err
 				}
 				if err := driver.CtxSynchronize(); err != nil {
@@ -192,16 +192,16 @@ func TestCUDAQ80Row(t *testing.T) {
 	for i := range x {
 		x[i] = float32(i%17-8) / 64
 	}
-	dx, err := cudamem.Alloc[float32](r.device, len(x))
+	dx, err := cuda.Alloc[float32](r.device, len(x))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = dx.Free() })
-	dout, err := cudamem.Alloc[float32](r.device, 1)
+	t.Cleanup(func() { _ = dx.Close() })
+	dout, err := cuda.Alloc[float32](r.device, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = dout.Free() })
+	t.Cleanup(func() { _ = dout.Close() })
 	if err := dx.CopyFromHost(x); err != nil {
 		t.Fatal(err)
 	}
@@ -249,16 +249,16 @@ func TestCUDAQ80Matvec(t *testing.T) {
 	for i := range x {
 		x[i] = float32((i*37+11)%257-128) / 128
 	}
-	dx, err := cudamem.Alloc[float32](r.device, len(x))
+	dx, err := cuda.Alloc[float32](r.device, len(x))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = dx.Free() })
-	dout, err := cudamem.Alloc[float32](r.device, int(r.probeRows))
+	t.Cleanup(func() { _ = dx.Close() })
+	dout, err := cuda.Alloc[float32](r.device, int(r.probeRows))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = dout.Free() })
+	t.Cleanup(func() { _ = dout.Close() })
 	if err := dx.CopyFromHost(x); err != nil {
 		t.Fatal(err)
 	}
@@ -414,17 +414,17 @@ func cudaTestTensor(t *testing.T, r *cudaFoundation, name string) cudaModelTenso
 	return tensor
 }
 
-func cudaTestAlloc(t *testing.T, r *cudaFoundation, n int) cudamem.Slice[float32] {
+func cudaTestAlloc(t *testing.T, r *cudaFoundation, n int) cuda.Slice[float32] {
 	t.Helper()
-	s, err := cudamem.Alloc[float32](r.device, n)
+	s, err := cuda.Alloc[float32](r.device, n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Free() })
+	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
 
-func cudaTestRead(t *testing.T, s cudamem.Slice[float32]) []float32 {
+func cudaTestRead(t *testing.T, s cuda.Slice[float32]) []float32 {
 	t.Helper()
 	v := make([]float32, s.Len())
 	if err := s.CopyToHost(v); err != nil {

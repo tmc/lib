@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 type afmoeExportDevice struct {
@@ -33,7 +33,7 @@ type afmoeExportBuf struct {
 
 func (b *afmoeExportBuf) Ptr() driver.DevicePtr { return 1 }
 
-func (b *afmoeExportBuf) Free() error {
+func (b *afmoeExportBuf) Close() error {
 	*b.log = append(*b.log, b.name)
 	return nil
 }

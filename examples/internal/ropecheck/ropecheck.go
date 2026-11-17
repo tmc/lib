@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // Bound is the largest absolute error Check accepts. The host evaluates
@@ -79,10 +79,10 @@ __global__ void ropecheck(const float* pos, const float* inv_freq, float* turns,
 	for i := range poison {
 		poison[i] = 0xff
 	}
-	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+	res, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
 		Source: prog,
 		Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, ropecheck, pos, inv_freq, turns, s, c, %d)", n),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "pos", CType: "float", Data: f32Bytes(pos)},
 			{Name: "inv_freq", CType: "float", Data: f32Bytes(freq)},
 			{Name: "turns", CType: "float", Data: poison},
@@ -90,7 +90,7 @@ __global__ void ropecheck(const float* pos, const float* inv_freq, float* turns,
 			{Name: "c", CType: "float", Data: poison},
 		},
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; RoPE helpers not run")
 	}
 	if err != nil {

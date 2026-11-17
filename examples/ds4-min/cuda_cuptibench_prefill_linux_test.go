@@ -8,9 +8,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cuptibench"
-	"github.com/tmc/lib/nvidia/x/cuptirange"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // BenchmarkCUDAPrefill evaluates prompt chunks from a fresh session using
@@ -38,16 +37,16 @@ func BenchmarkCUDAPrefill(b *testing.B) {
 			if err := r.Reset(); err != nil {
 				b.Fatal(err)
 			}
-			metrics, err := cuptibench.Resolve("launches")
+			metrics, err := cuptix.Resolve("launches")
 			if err != nil {
 				b.Fatal(err)
 			}
-			plan, err := cuptibench.New(r.device, cuptibench.Config{
+			plan, err := cuptix.New(r.device, cuptix.BenchConfig{
 				Metrics:     metrics,
-				Mode:        cuptibench.Whole,
+				Mode:        cuptix.BenchWhole,
 				Operations:  1,
-				CachePolicy: cuptirange.CachePreserve,
-				Limits: cuptirange.Limits{
+				CachePolicy: cuptix.CachePreserve,
+				Limits: cuptix.Limits{
 					MaxRanges:         64,
 					MaxRangeTreeNodes: 128,
 					MaxCounterBytes:   16 << 20,
@@ -66,16 +65,16 @@ func BenchmarkCUDAPrefill(b *testing.B) {
 				b.Fatal(err)
 			}
 			var hostLaunches uint64
-			work := cuptibench.Workload{
+			work := cuptix.Workload{
 				View:        "full",
 				Streams:     []*cuda.Stream{r.stream()},
 				Preparation: "reset runtime state before prefill",
 				Prepare:     func() error { return r.Reset() },
 				Synchronize: func() error { return syncStream(r.stream()) },
-				Run: func(s *cuptibench.Scope) error {
-					before := cudalaunch.TotalLaunches()
+				Run: func(s *cuptix.BenchScope) error {
+					before := cuda.TotalLaunches()
 					err := r.EvalBatch(tokens, 0)
-					hostLaunches = cudalaunch.TotalLaunches() - before
+					hostLaunches = cuda.TotalLaunches() - before
 					return err
 				},
 			}

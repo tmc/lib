@@ -6,11 +6,10 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 // FullComparisonResult holds performance numbers across both execution engines.
@@ -49,48 +48,48 @@ func RunBenchmarkComparison(batchSize, steps int, budget egraph.AutotuneBudget) 
 	kvDim := 512
 
 	// Allocate GPU memory
-	xBuf, _ := cudamem.Alloc[float32](dev, batchSize*hiddenDim)
-	wNormBuf, _ := cudamem.Alloc[float32](dev, hiddenDim)
-	normOutBuf, _ := cudamem.Alloc[float32](dev, batchSize*hiddenDim)
+	xBuf, _ := cuda.Alloc[float32](dev, batchSize*hiddenDim)
+	wNormBuf, _ := cuda.Alloc[float32](dev, hiddenDim)
+	normOutBuf, _ := cuda.Alloc[float32](dev, batchSize*hiddenDim)
 
-	wqBuf, _ := cudamem.Alloc[float32](dev, hiddenDim*hiddenDim)
-	wkBuf, _ := cudamem.Alloc[float32](dev, hiddenDim*kvDim)
-	wvBuf, _ := cudamem.Alloc[float32](dev, hiddenDim*kvDim)
+	wqBuf, _ := cuda.Alloc[float32](dev, hiddenDim*hiddenDim)
+	wkBuf, _ := cuda.Alloc[float32](dev, hiddenDim*kvDim)
+	wvBuf, _ := cuda.Alloc[float32](dev, hiddenDim*kvDim)
 
-	qBuf, _ := cudamem.Alloc[float32](dev, batchSize*hiddenDim)
-	kBuf, _ := cudamem.Alloc[float32](dev, batchSize*kvDim)
-	vBuf, _ := cudamem.Alloc[float32](dev, batchSize*kvDim)
+	qBuf, _ := cuda.Alloc[float32](dev, batchSize*hiddenDim)
+	kBuf, _ := cuda.Alloc[float32](dev, batchSize*kvDim)
+	vBuf, _ := cuda.Alloc[float32](dev, batchSize*kvDim)
 
-	wGateBuf, _ := cudamem.Alloc[float32](dev, hiddenDim*intermediateDim)
-	wUpBuf, _ := cudamem.Alloc[float32](dev, hiddenDim*intermediateDim)
-	wDownBuf, _ := cudamem.Alloc[float32](dev, intermediateDim*hiddenDim)
+	wGateBuf, _ := cuda.Alloc[float32](dev, hiddenDim*intermediateDim)
+	wUpBuf, _ := cuda.Alloc[float32](dev, hiddenDim*intermediateDim)
+	wDownBuf, _ := cuda.Alloc[float32](dev, intermediateDim*hiddenDim)
 
-	gateBuf, _ := cudamem.Alloc[float32](dev, batchSize*intermediateDim)
-	upBuf, _ := cudamem.Alloc[float32](dev, batchSize*intermediateDim)
-	ffnOutBuf, _ := cudamem.Alloc[float32](dev, batchSize*hiddenDim)
-	layerOutBuf, _ := cudamem.Alloc[float32](dev, batchSize*hiddenDim)
+	gateBuf, _ := cuda.Alloc[float32](dev, batchSize*intermediateDim)
+	upBuf, _ := cuda.Alloc[float32](dev, batchSize*intermediateDim)
+	ffnOutBuf, _ := cuda.Alloc[float32](dev, batchSize*hiddenDim)
+	layerOutBuf, _ := cuda.Alloc[float32](dev, batchSize*hiddenDim)
 
 	defer func() {
-		xBuf.Free()
-		wNormBuf.Free()
-		normOutBuf.Free()
-		wqBuf.Free()
-		wkBuf.Free()
-		wvBuf.Free()
-		qBuf.Free()
-		kBuf.Free()
-		vBuf.Free()
-		wGateBuf.Free()
-		wUpBuf.Free()
-		wDownBuf.Free()
-		gateBuf.Free()
-		upBuf.Free()
-		ffnOutBuf.Free()
-		layerOutBuf.Free()
+		xBuf.Close()
+		wNormBuf.Close()
+		normOutBuf.Close()
+		wqBuf.Close()
+		wkBuf.Close()
+		wvBuf.Close()
+		qBuf.Close()
+		kBuf.Close()
+		vBuf.Close()
+		wGateBuf.Close()
+		wUpBuf.Close()
+		wDownBuf.Close()
+		gateBuf.Close()
+		upBuf.Close()
+		ffnOutBuf.Close()
+		layerOutBuf.Close()
 	}()
 
 	// JIT compile kernels
-	mod, err := nvrtcx.Compile(benchKernelsCU, nvrtcx.WithDeviceArch(dev))
+	mod, err := nvrtc.Compile(benchKernelsCU, nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return nil, fmt.Errorf("nvrtcx compile: %w", err)
 	}
@@ -115,30 +114,30 @@ func RunBenchmarkComparison(batchSize, steps int, budget egraph.AutotuneBudget) 
 	// 1. Unfused Schedule (Multiple intermediate allocations & kernel launch transitions)
 	t0 := time.Now()
 	for s := 0; s < steps; s++ {
-		_ = cudalaunch.Kernel(kRMSNorm).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kRMSNorm).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(xBuf, wNormBuf, normOutBuf, int32(hiddenDim), float32(1e-5))
 
-		_ = cudalaunch.Kernel(kGEMV).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kGEMV).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(normOutBuf, wqBuf, qBuf, int32(hiddenDim), int32(hiddenDim))
-		_ = cudalaunch.Kernel(kGEMV).Grid(uint32((kvDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kGEMV).Grid(uint32((kvDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(normOutBuf, wkBuf, kBuf, int32(hiddenDim), int32(kvDim))
-		_ = cudalaunch.Kernel(kGEMV).Grid(uint32((kvDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kGEMV).Grid(uint32((kvDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(normOutBuf, wvBuf, vBuf, int32(hiddenDim), int32(kvDim))
 
-		_ = cudalaunch.Kernel(kGEMV).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kGEMV).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(xBuf, wGateBuf, gateBuf, int32(hiddenDim), int32(intermediateDim))
-		_ = cudalaunch.Kernel(kGEMV).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kGEMV).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(xBuf, wUpBuf, upBuf, int32(hiddenDim), int32(intermediateDim))
 
-		_ = cudalaunch.Kernel(kSiLU).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kSiLU).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(gateBuf, gateBuf, int32(intermediateDim))
-		_ = cudalaunch.Kernel(kMul).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kMul).Grid(uint32((intermediateDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(gateBuf, upBuf, gateBuf, int32(intermediateDim))
 
-		_ = cudalaunch.Kernel(kGEMV).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kGEMV).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(gateBuf, wDownBuf, ffnOutBuf, int32(intermediateDim), int32(hiddenDim))
 
-		_ = cudalaunch.Kernel(kAdd).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kAdd).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(qBuf, ffnOutBuf, layerOutBuf, int32(hiddenDim))
 	}
 	_ = stream.Synchronize(ctx)
@@ -148,18 +147,18 @@ func RunBenchmarkComparison(batchSize, steps int, budget egraph.AutotuneBudget) 
 	t1 := time.Now()
 	for s := 0; s < steps; s++ {
 		// (a) Fused RMSNorm + QKV Projection
-		_ = cudalaunch.Kernel(kFusedRMSNormGEMV).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kFusedRMSNormGEMV).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(xBuf, wNormBuf, wqBuf, wkBuf, wvBuf,
 				qBuf, kBuf, vBuf,
 				int32(hiddenDim), int32(hiddenDim), int32(kvDim), float32(1e-5))
 
 		// (b) Fused SwiGLU Block (Zero intermediate DRAM writes)
-		_ = cudalaunch.Kernel(kFusedSwiGLU).Grid(uint32(hiddenDim), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kFusedSwiGLU).Grid(uint32(hiddenDim), 1, 1).Block(128, 1, 1).
 			Launch(gateBuf, upBuf, wDownBuf, ffnOutBuf,
 				int32(hiddenDim), int32(intermediateDim))
 
 		// (c) Residual Add
-		_ = cudalaunch.Kernel(kAdd).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
+		_ = cuda.RawKernel(kAdd).Grid(uint32((hiddenDim+127)/128), 1, 1).Block(128, 1, 1).
 			Launch(qBuf, ffnOutBuf, layerOutBuf, int32(hiddenDim))
 	}
 	_ = stream.Synchronize(ctx)

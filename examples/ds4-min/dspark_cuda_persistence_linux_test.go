@@ -14,7 +14,6 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/gguf"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 var cudaSupportPersistenceRetained []error
@@ -23,7 +22,7 @@ type cudaSupportPersistenceOwner struct {
 	state     *cudaRequestState
 	device    *cuda.Device
 	file      *os.File
-	arenas    []*cudamem.Arena
+	arenas    []*cuda.Arena
 	snapshots []io.Closer
 }
 
@@ -40,7 +39,7 @@ func (o *cudaSupportPersistenceOwner) Close() error {
 		}
 	}
 	for len(o.arenas) != 0 {
-		if err := o.arenas[0].Free(); err != nil {
+		if err := o.arenas[0].Close(); err != nil {
 			return err
 		}
 		o.arenas = o.arenas[1:]
@@ -87,7 +86,7 @@ func cudaSupportPersistenceFixture(t *testing.T, position int) (*cudaRequestStat
 	r := &cudaRuntime{cudaFoundation: &cudaFoundation{device: d, file: file, gguf: &gguf.File{}, stateIdentity: new(modelStateIdentityCache)}, ctx: 3, pos: position}
 	s := &cudaRequestState{runtime: r, generation: 8}
 	o.state = s
-	a := cudamem.NewArena(d)
+	a := cuda.NewArena(d)
 	o.arenas = append(o.arenas, a)
 	rows, values, err := dsparkFeatureJournalShape(r.ctx, 1, 2, Flash.Embed)
 	if err != nil {
@@ -104,9 +103,9 @@ func cudaSupportPersistenceFixture(t *testing.T, position int) (*cudaRequestStat
 	}
 	f := &cudaDSparkFeatures{r: r, request: s, modelSHA: strings.Repeat("a", 64), block: 1, targets: []int{0, 1}, captured: make([]bool, 2), position: -1, token: -1}
 	s.dspark = f
-	f.features = cudamem.AllocIn[float32](a, "support-features", 2*Flash.Embed)
-	f.status = cudamem.AllocIn[uint32](a, "support-status", 1)
-	f.history = &cudaDSparkHistory{owner: f, values: cudamem.AllocIn[float32](a, "support-history", values), journal: j, width: 2 * Flash.Embed}
+	f.features = cuda.AllocIn[float32](a, "support-features", 2*Flash.Embed)
+	f.status = cuda.AllocIn[uint32](a, "support-status", 1)
+	f.history = &cudaDSparkHistory{owner: f, values: cuda.AllocIn[float32](a, "support-history", values), journal: j, width: 2 * Flash.Embed}
 	if err := a.Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -163,12 +162,12 @@ func TestCUDASupportAdapterRoundTripAndFaults(t *testing.T) {
 				}
 				if err == nil && (name == "stage" || ((name == "backup-cleanup" || name == "success-cleanup") && calls == 2)) {
 					closed := false
-					v.(*cudaStateSnapshot).closeArena = func(a *cudamem.Arena) error {
+					v.(*cudaStateSnapshot).closeArena = func(a *cuda.Arena) error {
 						if !closed {
 							closed = true
 							return fault
 						}
-						return a.Free()
+						return a.Close()
 					}
 				}
 				return v, err

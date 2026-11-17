@@ -10,9 +10,8 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_v41_pool.cu
@@ -29,8 +28,8 @@ type cudaV41Pool struct {
 	r               *cudaFoundation
 	module          driver.Module
 	pool, carry     driver.Function
-	kv, scores      cudamem.Slice[float32]
-	pending         []cudamem.Slice[float32]
+	kv, scores      cuda.Slice[float32]
+	pending         []cuda.Slice[float32]
 	width, position uint32
 	valid, closing  bool
 }
@@ -44,11 +43,11 @@ func compileCUDAV41Pool(r *cudaFoundation, width uint32, source string) (*cudaV4
 		return nil, errors.New("V4.1 CUDA pool: invalid foundation or width")
 	}
 	s := &cudaV41Pool{r: r, width: width}
-	p, err := compileCUDAV41Device(source, nvrtcx.WithName("cuda_v41_pool.cu"), nvrtcx.WithDeviceArch(r.device))
+	p, err := compileCUDAV41Device(source, nvrtc.WithName("cuda_v41_pool.cu"), nvrtc.WithDeviceArch(r.device))
 	if err != nil {
 		return nil, err
 	}
-	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err == nil {
 		err = r.device.WithContext(func() error {
 			var e error
@@ -61,10 +60,10 @@ func compileCUDAV41Pool(r *cudaFoundation, width uint32, source string) (*cudaV4
 		})
 	}
 	if err == nil {
-		s.kv, err = cudamem.Alloc[float32](r.device, int(width))
+		s.kv, err = cuda.Alloc[float32](r.device, int(width))
 	}
 	if err == nil {
-		s.scores, err = cudamem.Alloc[float32](r.device, int(width))
+		s.scores, err = cuda.Alloc[float32](r.device, int(width))
 	}
 	if err == nil {
 		err = s.Reset()
@@ -92,7 +91,7 @@ func (s *cudaV41Pool) Reset() error {
 		if err := syncStream(s.r.stream()); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(s.carry).Grid((s.width+255)/256, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.kv, s.scores, s.kv, s.scores, s.width, uint32(0), uint32(1)); err != nil {
+		if err := cuda.RawKernel(s.carry).Grid((s.width+255)/256, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.kv, s.scores, s.kv, s.scores, s.width, uint32(0), uint32(1)); err != nil {
 			return err
 		}
 		return syncStream(s.r.stream())
@@ -106,7 +105,7 @@ func (s *cudaV41Pool) Reset() error {
 	return nil
 }
 
-func (s *cudaV41Pool) Append(out, kv, scores cudamem.Slice[float32], start uint32) error {
+func (s *cudaV41Pool) Append(out, kv, scores cuda.Slice[float32], start uint32) error {
 	if s == nil {
 		return errors.New("V4.1 CUDA pool: closed")
 	}
@@ -131,7 +130,7 @@ func (s *cudaV41Pool) Append(out, kv, scores cudamem.Slice[float32], start uint3
 		return errors.New("V4.1 CUDA pool: invalid output")
 	}
 	// Carry is private. Distinct inputs/outputs avoid writes changing later reads.
-	views := []cudamem.Slice[float32]{out, kv, scores, s.kv, s.scores}
+	views := []cuda.Slice[float32]{out, kv, scores, s.kv, s.scores}
 	for i, a := range views {
 		if a.Len() == 0 {
 			continue
@@ -154,16 +153,16 @@ func (s *cudaV41Pool) Append(out, kv, scores cudamem.Slice[float32], start uint3
 		}
 	}
 	s.valid = false
-	s.pending = []cudamem.Slice[float32]{out, kv, scores}
+	s.pending = []cuda.Slice[float32]{out, kv, scores}
 	err := s.r.device.WithContext(func() error {
 		if pairs != 0 {
-			if err := cudalaunch.Kernel(s.pool).Grid(uint32((count+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(out, kv, scores, s.kv, s.scores, s.width, uint32(pairs), start&1); err != nil {
+			if err := cuda.RawKernel(s.pool).Grid(uint32((count+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(out, kv, scores, s.kv, s.scores, s.width, uint32(pairs), start&1); err != nil {
 				return err
 			}
 		}
 		last := (uint64(start) + rows - 1) &^ uint64(1)
 		if last >= uint64(start) {
-			if err := cudalaunch.Kernel(s.carry).Grid((s.width+255)/256, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.kv, s.scores, kv, scores, s.width, uint32(last-uint64(start)), uint32(0)); err != nil {
+			if err := cuda.RawKernel(s.carry).Grid((s.width+255)/256, 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.kv, s.scores, kv, scores, s.width, uint32(last-uint64(start)), uint32(0)); err != nil {
 				return err
 			}
 		}
@@ -203,15 +202,15 @@ func (s *cudaV41Pool) Close() error {
 	}
 	s.pending = nil
 	var failures []error
-	if err := s.kv.Free(); err != nil {
+	if err := s.kv.Close(); err != nil {
 		failures = append(failures, err)
 	} else {
-		s.kv = cudamem.Slice[float32]{}
+		s.kv = cuda.Slice[float32]{}
 	}
-	if err := s.scores.Free(); err != nil {
+	if err := s.scores.Close(); err != nil {
 		failures = append(failures, err)
 	} else {
-		s.scores = cudamem.Slice[float32]{}
+		s.scores = cuda.Slice[float32]{}
 	}
 	if len(failures) != 0 {
 		return errors.Join(failures...)

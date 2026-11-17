@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tmc/lib/nvidia/x/nvtx"
+	"github.com/tmc/lib/nvidia/x/cuda/nvtx"
 )
 
 func getBenchmarkEngine(cfg Config) (*ModelEngine, error) { return GetOrCompileCudaEngine(cfg) }

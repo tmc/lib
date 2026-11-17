@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudatrace"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 var (
@@ -116,12 +116,12 @@ func TestEncodePromptTraceError(t *testing.T) {
 	var buf bytes.Buffer
 	for _, tt := range []struct {
 		name    string
-		tracer  *cudatrace.Tracer
+		tracer  *cudaprof.Tracer
 		wantErr bool
 	}{
 		{"positive control: no tracer", nil, false},
-		{"positive control: tracer", cudatrace.New(&buf), false},
-		{"trace write fails", cudatrace.New(failWriter{}), true},
+		{"positive control: tracer", cudaprof.NewTraceCollector(&buf), false},
+		{"trace write fails", cudaprof.NewTraceCollector(failWriter{}), true},
 	} {
 		got, err := encodePrompt(tt.tracer, tok, "abc")
 		if tt.wantErr {
@@ -163,12 +163,12 @@ func TestRunCPUInferenceErrors(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		tok    Tokenizer
-		tracer *cudatrace.Tracer
+		tracer *cudaprof.Tracer
 		want   error
 	}{
-		{"positive control", NewByteTokenizer(), cudatrace.New(&buf), nil},
+		{"positive control", NewByteTokenizer(), cudaprof.NewTraceCollector(&buf), nil},
 		{"decode fails", decodeFailing{NewByteTokenizer()}, nil, errFakeDecode},
-		{"trace write fails", NewByteTokenizer(), cudatrace.New(failWriter{}), errFakeWrite},
+		{"trace write fails", NewByteTokenizer(), cudaprof.NewTraceCollector(failWriter{}), errFakeWrite},
 	} {
 		err := runCPUInference(w, &cfg, tt.tok, []int32{1, 2}, tt.tracer, nil)
 		if tt.want == nil && err != nil || !errors.Is(err, tt.want) {

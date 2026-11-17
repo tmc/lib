@@ -7,29 +7,29 @@ import (
 	"path/filepath"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // encLayer holds one ModernBERT encoder layer on the device. Weights keep the
 // safetensors [out, in] row-major layout; the GEMM helper transposes in cuBLAS.
 type encLayer struct {
-	AttnNorm cudamem.Slice[float32] // zero for layer 0, where it is the identity
+	AttnNorm cuda.Slice[float32] // zero for layer 0, where it is the identity
 	Wqkv     tensor
 	Wo       tensor
-	MLPNorm  cudamem.Slice[float32]
+	MLPNorm  cuda.Slice[float32]
 	Wi       tensor
 	Wo2      tensor
 }
 
 // headLayer holds one nn.TransformerEncoderLayer of the decision head.
 type headLayer struct {
-	Norm1W, Norm1B cudamem.Slice[float32]
-	Norm2W, Norm2B cudamem.Slice[float32]
+	Norm1W, Norm1B cuda.Slice[float32]
+	Norm2W, Norm2B cuda.Slice[float32]
 	InW, OutW      tensor
 	L1W, L2W       tensor
-	InB, OutB      cudamem.Slice[float32]
-	L1B, L2B       cudamem.Slice[float32]
+	InB, OutB      cuda.Slice[float32]
+	L1B, L2B       cuda.Slice[float32]
 }
 
 // weights is the full model resident in device memory, plus the small host-side
@@ -38,11 +38,11 @@ type headLayer struct {
 // biases and type embedding are float32 in every precision.
 type weights struct {
 	Emb       tensor
-	EmbNorm   cudamem.Slice[float32]
-	FinalNorm cudamem.Slice[float32]
+	EmbNorm   cuda.Slice[float32]
+	FinalNorm cuda.Slice[float32]
 	Layers    []encLayer
 	Head      []headLayer
-	TypeEmb   cudamem.Slice[float32]
+	TypeEmb   cuda.Slice[float32]
 
 	// Scorer and action head run on the host: a few hundred kFLOP each.
 	ScLNW, ScLNB []float32
@@ -78,10 +78,10 @@ func loadWeights(dir string, dev *cuda.Device, c *config, half bool) (*weights, 
 		return v, nil
 	}
 	// dvc uploads a tensor to the device.
-	dvc := func(name string, want int) (cudamem.Slice[float32], error) {
+	dvc := func(name string, want int) (cuda.Slice[float32], error) {
 		v, err := host(name, want)
 		if err != nil {
-			return cudamem.Slice[float32]{}, err
+			return cuda.Slice[float32]{}, err
 		}
 		return upload(dev, v)
 	}
@@ -116,12 +116,12 @@ func loadWeights(dir string, dev *cuda.Device, c *config, half bool) (*weights, 
 		if want > 0 && len(h) != want {
 			return tensor{}, fmt.Errorf("tensor %s: have %d elements, want %d", name, len(h), want)
 		}
-		s, err := cudamem.Alloc[uint16](dev, len(h))
+		s, err := cuda.Alloc[uint16](dev, len(h))
 		if err != nil {
 			return tensor{}, err
 		}
 		if err := s.CopyFromHost(h); err != nil {
-			s.Free()
+			s.Close()
 			return tensor{}, err
 		}
 		return tensor{f16: s}, nil
@@ -193,7 +193,7 @@ func loadWeights(dir string, dev *cuda.Device, c *config, half bool) (*weights, 
 		p := fmt.Sprintf("head.layers.%d.", i)
 		H := &w.Head[i]
 		for _, e := range []struct {
-			dst  *cudamem.Slice[float32]
+			dst  *cuda.Slice[float32]
 			name string
 			n    int
 		}{
@@ -259,14 +259,14 @@ func loadWeights(dir string, dev *cuda.Device, c *config, half bool) (*weights, 
 	return w, nil
 }
 
-func upload(dev *cuda.Device, v []float32) (cudamem.Slice[float32], error) {
-	s, err := cudamem.Alloc[float32](dev, len(v))
+func upload(dev *cuda.Device, v []float32) (cuda.Slice[float32], error) {
+	s, err := cuda.Alloc[float32](dev, len(v))
 	if err != nil {
-		return cudamem.Slice[float32]{}, err
+		return cuda.Slice[float32]{}, err
 	}
 	if err := s.CopyFromHost(v); err != nil {
-		s.Free()
-		return cudamem.Slice[float32]{}, err
+		s.Close()
+		return cuda.Slice[float32]{}, err
 	}
 	return s, nil
 }

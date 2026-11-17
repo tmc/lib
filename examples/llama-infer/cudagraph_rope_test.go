@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaattn"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
 // TestDecodeGraphRoPEMatchesForward checks that the decode graph's RoPE

@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudatrace"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // copyBytes is large enough that the device interval clears the calibration
@@ -47,7 +47,7 @@ func run() error {
 	if err := pw.WriteClockSnapshot(now, now); err != nil {
 		return err
 	}
-	tracer := cudatrace.New(f)
+	tracer := cudaprof.NewTraceCollector(f)
 	if _, err := tracer.RegisterStream(nil, "host"); err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func run() error {
 
 // traceDeviceCopy records a device-to-device copy as a span whose timestamps
 // come from CUDA events mapped onto the host clock.
-func traceDeviceCopy(tracer *cudatrace.Tracer) error {
+func traceDeviceCopy(tracer *cudaprof.Tracer) error {
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		fmt.Printf("no CUDA device (%v); trace holds host spans only\n", err)
@@ -102,21 +102,21 @@ func traceDeviceCopy(tracer *cudatrace.Tracer) error {
 	}
 	anchor, start, end := events[0], events[1], events[2]
 
-	clock, err := cudatrace.Calibrate(context.Background(), stream, anchor)
+	clock, err := cudaprof.Calibrate(context.Background(), stream, anchor)
 	if err != nil {
 		return err
 	}
 
-	src, err := cudamem.Alloc[byte](dev, copyBytes)
+	src, err := cuda.Alloc[byte](dev, copyBytes)
 	if err != nil {
 		return err
 	}
-	defer src.Free()
-	dst, err := cudamem.Alloc[byte](dev, copyBytes)
+	defer src.Close()
+	dst, err := cuda.Alloc[byte](dev, copyBytes)
 	if err != nil {
 		return err
 	}
-	defer dst.Free()
+	defer dst.Close()
 
 	trackID, err := tracer.RegisterStream(stream, "device")
 	if err != nil {

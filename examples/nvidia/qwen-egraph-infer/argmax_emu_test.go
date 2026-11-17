@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // argmaxCase plants the largest logit at each index of at (the first
@@ -35,7 +35,7 @@ var argmaxCases = []argmaxCase{
 func argmaxRun(t *testing.T, src string, n int) []int {
 	t.Helper()
 	r := rand.New(rand.NewPCG(3, 4))
-	var bufs []cudahostemu.Buffer
+	var bufs []hostemu.Buffer
 	var launch []string
 	for c, tt := range argmaxCases {
 		logits := make([]float32, qwenVocab)
@@ -46,8 +46,8 @@ func argmaxRun(t *testing.T, src string, n int) []int {
 			logits[i] = 100
 		}
 		bufs = append(bufs,
-			cudahostemu.Buffer{Name: fmt.Sprint("l", c), CType: "float", Data: f32Bytes(logits)},
-			cudahostemu.Buffer{Name: fmt.Sprint("tok", c), CType: "int", Data: cudahostemu.Poison(4)},
+			hostemu.Buffer{Name: fmt.Sprint("l", c), CType: "float", Data: f32Bytes(logits)},
+			hostemu.Buffer{Name: fmt.Sprint("tok", c), CType: "int", Data: hostemu.Poison(4)},
 		)
 		launch = append(launch, fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, QwenArgmaxSampling, l%d, tok%d, %d)", c, c, n))
 	}

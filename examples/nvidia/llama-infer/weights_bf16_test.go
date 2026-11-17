@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestRoundBF16(t *testing.T) {
@@ -79,7 +79,7 @@ type fakeBuffer struct {
 
 func (b *fakeBuffer) Ptr() driver.DevicePtr { return 1 }
 
-func (b *fakeBuffer) Free() error {
+func (b *fakeBuffer) Close() error {
 	if b.fails > 0 {
 		b.fails--
 		return b.err
@@ -133,8 +133,8 @@ func layerMatrices(l *GPULayerWeights) []*deviceWeight {
 
 // layerVectors returns pointers to l's norms and biases in the order free
 // frees them.
-func layerVectors(l *GPULayerWeights) []*cudamem.Slice[float32] {
-	return []*cudamem.Slice[float32]{&l.InputNorm, &l.PostNorm, &l.QBias, &l.KBias, &l.VBias}
+func layerVectors(l *GPULayerWeights) []*cuda.Slice[float32] {
+	return []*cuda.Slice[float32]{&l.InputNorm, &l.PostNorm, &l.QBias, &l.KBias, &l.VBias}
 }
 
 // ownershipFailures returns how free departs from releasing each allocation
@@ -232,7 +232,7 @@ func TestGPUModelWeightsFreeControls(t *testing.T) {
 			var errs []error
 			for _, m := range w.matrices() {
 				if m.buf != nil && !m.borrowed {
-					errs = append(errs, m.buf.Free())
+					errs = append(errs, m.buf.Close())
 				}
 			}
 			return errors.Join(errs...)
@@ -241,7 +241,7 @@ func TestGPUModelWeightsFreeControls(t *testing.T) {
 			var errs []error
 			for _, m := range w.matrices() {
 				if m.buf != nil && !m.borrowed {
-					errs = append(errs, m.buf.Free())
+					errs = append(errs, m.buf.Close())
 				}
 				*m = deviceWeight{}
 			}
@@ -314,11 +314,11 @@ func TestRoundedModel(t *testing.T) {
 func TestCheckDTypesStorage(t *testing.T) {
 	var log []string
 	w := fakeModel(&log, false, 0)
-	w.Layers[0].WV = deviceWeight{buf: cudamem.Slice[float32]{}, dtype: weightBF16}
+	w.Layers[0].WV = deviceWeight{buf: cuda.Slice[float32]{}, dtype: weightBF16}
 	if err := w.checkDTypes(); err == nil {
 		t.Error("float32 buffer labelled bf16 accepted")
 	}
-	w.Layers[0].WV = deviceWeight{buf: cudamem.Slice[uint16]{}, dtype: weightBF16}
+	w.Layers[0].WV = deviceWeight{buf: cuda.Slice[uint16]{}, dtype: weightBF16}
 	if err := w.checkDTypes(); err != nil {
 		t.Errorf("bfloat16 buffer labelled bf16 refused: %v", err)
 	}
@@ -465,16 +465,16 @@ func TestScratchpadFree(t *testing.T) {
 // slot in fails fails its first free with that error and stays owned; a
 // successful free leaves the slot zero, so freeing it again does nothing.
 type fakeSlots[T any] struct {
-	fails    map[*cudamem.Slice[T]]error
-	attempts map[*cudamem.Slice[T]]int
-	frees    map[*cudamem.Slice[T]]int
+	fails    map[*cuda.Slice[T]]error
+	attempts map[*cuda.Slice[T]]int
+	frees    map[*cuda.Slice[T]]int
 }
 
-func newFakeSlots[T any](fails map[*cudamem.Slice[T]]error) *fakeSlots[T] {
-	return &fakeSlots[T]{fails: fails, attempts: make(map[*cudamem.Slice[T]]int), frees: make(map[*cudamem.Slice[T]]int)}
+func newFakeSlots[T any](fails map[*cuda.Slice[T]]error) *fakeSlots[T] {
+	return &fakeSlots[T]{fails: fails, attempts: make(map[*cuda.Slice[T]]int), frees: make(map[*cuda.Slice[T]]int)}
 }
 
-func (f *fakeSlots[T]) free(s *cudamem.Slice[T]) error {
+func (f *fakeSlots[T]) free(s *cuda.Slice[T]) error {
 	f.attempts[s]++
 	if err, ok := f.fails[s]; ok {
 		delete(f.fails, s)
@@ -488,7 +488,7 @@ func (f *fakeSlots[T]) free(s *cudamem.Slice[T]) error {
 
 // check reports each slot not attempted exactly attempts times, or not
 // freed once unless it is in failed.
-func (f *fakeSlots[T]) check(round string, slots []*cudamem.Slice[T], attempts int, failed ...*cudamem.Slice[T]) []string {
+func (f *fakeSlots[T]) check(round string, slots []*cuda.Slice[T], attempts int, failed ...*cuda.Slice[T]) []string {
 	var bad []string
 	for i, s := range slots {
 		if f.attempts[s] != attempts {
@@ -522,16 +522,16 @@ var errFakeVec = errors.New("fake vector free failed")
 // buffers failing, every buffer attempted once and the three errors
 // joined with their identity; a retry that frees the three and reports
 // nothing; and a repeat that frees nothing.
-func scratchReleaseFailures(release func(*GPUScratchpad, func(*cudamem.Slice[float32]) error, func(*cudamem.Slice[int32]) error) error) []string {
+func scratchReleaseFailures(release func(*GPUScratchpad, func(*cuda.Slice[float32]) error, func(*cuda.Slice[int32]) error) error) []string {
 	var sp GPUScratchpad
-	f32s := []*cudamem.Slice[float32]{&sp.X, &sp.NormX, &sp.Q, &sp.K, &sp.V, &sp.AttnOut, &sp.Gate, &sp.Up,
+	f32s := []*cuda.Slice[float32]{&sp.X, &sp.NormX, &sp.Q, &sp.K, &sp.V, &sp.AttnOut, &sp.Gate, &sp.Up,
 		&sp.FFNAct, &sp.FFNOut, &sp.Logits}
-	i32s := []*cudamem.Slice[int32]{&sp.TokenIn, &sp.TokenOut}
-	f32 := newFakeSlots(map[*cudamem.Slice[float32]]error{&sp.Q: cudamem.ErrInUse, &sp.Logits: errFakeFree})
-	i32 := newFakeSlots(map[*cudamem.Slice[int32]]error{&sp.TokenOut: errFakeVec})
+	i32s := []*cuda.Slice[int32]{&sp.TokenIn, &sp.TokenOut}
+	f32 := newFakeSlots(map[*cuda.Slice[float32]]error{&sp.Q: cuda.ErrInUse, &sp.Logits: errFakeFree})
+	i32 := newFakeSlots(map[*cuda.Slice[int32]]error{&sp.TokenOut: errFakeVec})
 
 	err := release(&sp, f32.free, i32.free)
-	bad := wantJoined("failed free", err, cudamem.ErrInUse, errFakeFree, errFakeVec)
+	bad := wantJoined("failed free", err, cuda.ErrInUse, errFakeFree, errFakeVec)
 	bad = append(bad, f32.check("failed free", f32s, 1, &sp.Q, &sp.Logits)...)
 	bad = append(bad, i32.check("failed free", i32s, 1, &sp.TokenOut)...)
 	for i, round := range []string{"retry", "repeat"} {
@@ -553,27 +553,27 @@ func TestScratchpadRelease(t *testing.T) {
 	}
 	for _, m := range []struct {
 		name    string
-		release func(*GPUScratchpad, func(*cudamem.Slice[float32]) error, func(*cudamem.Slice[int32]) error) error
+		release func(*GPUScratchpad, func(*cuda.Slice[float32]) error, func(*cuda.Slice[int32]) error) error
 	}{
-		{"S1 stops at the first failure", func(sp *GPUScratchpad, f32 func(*cudamem.Slice[float32]) error, i32 func(*cudamem.Slice[int32]) error) error {
-			for _, s := range []*cudamem.Slice[float32]{&sp.X, &sp.NormX, &sp.Q, &sp.K, &sp.V, &sp.AttnOut, &sp.Gate, &sp.Up, &sp.FFNAct, &sp.FFNOut, &sp.Logits} {
+		{"S1 stops at the first failure", func(sp *GPUScratchpad, f32 func(*cuda.Slice[float32]) error, i32 func(*cuda.Slice[int32]) error) error {
+			for _, s := range []*cuda.Slice[float32]{&sp.X, &sp.NormX, &sp.Q, &sp.K, &sp.V, &sp.AttnOut, &sp.Gate, &sp.Up, &sp.FFNAct, &sp.FFNOut, &sp.Logits} {
 				if err := f32(s); err != nil {
 					return err
 				}
 			}
 			return errors.Join(i32(&sp.TokenIn), i32(&sp.TokenOut))
 		}},
-		{"S2 error replaced", func(sp *GPUScratchpad, f32 func(*cudamem.Slice[float32]) error, i32 func(*cudamem.Slice[int32]) error) error {
+		{"S2 error replaced", func(sp *GPUScratchpad, f32 func(*cuda.Slice[float32]) error, i32 func(*cuda.Slice[int32]) error) error {
 			if err := sp.release(f32, i32); err != nil {
 				return errors.New("free scratchpad failed")
 			}
 			return nil
 		}},
-		{"S3 error dropped", func(sp *GPUScratchpad, f32 func(*cudamem.Slice[float32]) error, i32 func(*cudamem.Slice[int32]) error) error {
+		{"S3 error dropped", func(sp *GPUScratchpad, f32 func(*cuda.Slice[float32]) error, i32 func(*cuda.Slice[int32]) error) error {
 			sp.release(f32, i32)
 			return nil
 		}},
-		{"S4 free functions bypassed", func(sp *GPUScratchpad, f32 func(*cudamem.Slice[float32]) error, i32 func(*cudamem.Slice[int32]) error) error {
+		{"S4 free functions bypassed", func(sp *GPUScratchpad, f32 func(*cuda.Slice[float32]) error, i32 func(*cuda.Slice[int32]) error) error {
 			return sp.Free()
 		}},
 	} {
@@ -583,7 +583,7 @@ func TestScratchpadRelease(t *testing.T) {
 	}
 }
 
-type weightsFreeFunc func(*GPUModelWeights, func(*cudamem.Slice[float32]) error) error
+type weightsFreeFunc func(*GPUModelWeights, func(*cuda.Slice[float32]) error) error
 
 // weightsFreeFailures returns how free departs from, for a two-layer
 // model: with the embedding table and two vectors failing, every matrix
@@ -595,14 +595,14 @@ func weightsFreeFailures(free weightsFreeFunc) []string {
 	var log []string
 	w := fakeModel(&log, true, 1)
 	w.Layers = append(w.Layers, fakeLayer(&log, "1"))
-	vecs := []*cudamem.Slice[float32]{&w.Norm}
+	vecs := []*cuda.Slice[float32]{&w.Norm}
 	var mats []*deviceWeight
 	for i := range w.Layers {
 		vecs = append(vecs, layerVectors(&w.Layers[i])...)
 		mats = append(mats, layerMatrices(&w.Layers[i])...)
 	}
 	l := &w.Layers[1]
-	vec := newFakeSlots(map[*cudamem.Slice[float32]]error{&w.Norm: cudamem.ErrInUse, &l.VBias: errFakeVec})
+	vec := newFakeSlots(map[*cuda.Slice[float32]]error{&w.Norm: cuda.ErrInUse, &l.VBias: errFakeVec})
 	frees := func(round string, want []string) []string {
 		if !slices.Equal(log, want) {
 			return []string{fmt.Sprintf("%s: matrix frees %q, want %q", round, log, want)}
@@ -611,7 +611,7 @@ func weightsFreeFailures(free weightsFreeFunc) []string {
 	}
 
 	err := free(w, vec.free)
-	bad := wantJoined("failed free", err, errFakeFree, cudamem.ErrInUse, errFakeVec)
+	bad := wantJoined("failed free", err, errFakeFree, cuda.ErrInUse, errFakeVec)
 	want := append(fakeLayerFrees(""), fakeLayerFrees("1")...)
 	bad = append(bad, frees("failed free", want)...)
 	if w.EmbedTokens.buf == nil {
@@ -648,17 +648,17 @@ func TestGPUModelWeightsFreeVectors(t *testing.T) {
 		name string
 		free weightsFreeFunc
 	}{
-		{"W1 error dropped", func(w *GPUModelWeights, vec func(*cudamem.Slice[float32]) error) error {
+		{"W1 error dropped", func(w *GPUModelWeights, vec func(*cuda.Slice[float32]) error) error {
 			w.free(vec)
 			return nil
 		}},
-		{"W2 error replaced", func(w *GPUModelWeights, vec func(*cudamem.Slice[float32]) error) error {
+		{"W2 error replaced", func(w *GPUModelWeights, vec func(*cuda.Slice[float32]) error) error {
 			if err := w.free(vec); err != nil {
 				return errors.New("free weights failed")
 			}
 			return nil
 		}},
-		{"W3 stops at the first vector failure", func(w *GPUModelWeights, vec func(*cudamem.Slice[float32]) error) error {
+		{"W3 stops at the first vector failure", func(w *GPUModelWeights, vec func(*cuda.Slice[float32]) error) error {
 			var errs []error
 			for _, m := range w.matrices() {
 				errs = append(errs, m.release())
@@ -670,17 +670,17 @@ func TestGPUModelWeightsFreeVectors(t *testing.T) {
 			}
 			return errors.Join(errs...)
 		}},
-		{"W4 vectors skipped", func(w *GPUModelWeights, vec func(*cudamem.Slice[float32]) error) error {
+		{"W4 vectors skipped", func(w *GPUModelWeights, vec func(*cuda.Slice[float32]) error) error {
 			var errs []error
 			for _, m := range w.matrices() {
 				errs = append(errs, m.release())
 			}
 			return errors.Join(errs...)
 		}},
-		{"W5 vector free bypassed", func(w *GPUModelWeights, vec func(*cudamem.Slice[float32]) error) error {
+		{"W5 vector free bypassed", func(w *GPUModelWeights, vec func(*cuda.Slice[float32]) error) error {
 			return w.Free()
 		}},
-		{"W6 first layer for every layer", func(w *GPUModelWeights, vec func(*cudamem.Slice[float32]) error) error {
+		{"W6 first layer for every layer", func(w *GPUModelWeights, vec func(*cuda.Slice[float32]) error) error {
 			errs := []error{w.EmbedTokens.release(), w.LMHead.release()}
 			for range w.Layers {
 				for _, m := range layerMatrices(&w.Layers[0]) {
@@ -709,8 +709,8 @@ var freeDelegations = []struct {
 	recv, method string
 	args         []string
 }{
-	{"GPUScratchpad", "release", []string{"freeOwned[cudamem.Slice[float32]]", "freeOwned[cudamem.Slice[int32]]"}},
-	{"GPUModelWeights", "free", []string{"freeOwned[cudamem.Slice[float32]]"}},
+	{"GPUScratchpad", "release", []string{"freeOwned[cuda.Slice[float32]]", "freeOwned[cuda.Slice[int32]]"}},
+	{"GPUModelWeights", "free", []string{"freeOwned[cuda.Slice[float32]]"}},
 }
 
 // findMethod returns the declaration of the method (*recv).name in f, or nil.
@@ -732,7 +732,7 @@ func findMethod(f *ast.File, recv, name string) *ast.FuncDecl {
 // receiver, and each private method that assigns to anything but errs.
 // Zeroing a buffer is the job of the free function the method is passed,
 // which keeps a buffer whose free fails; the fakes cannot see a zero
-// cudamem.Slice zeroed again.
+// cuda.Slice zeroed again.
 func freeDelegationFailures(src string) ([]string, error) {
 	f, err := parser.ParseFile(token.NewFileSet(), "gpu_model.go", src, 0)
 	if err != nil {
@@ -798,18 +798,18 @@ func TestFreeDelegates(t *testing.T) {
 		t.Error(f)
 	}
 	const (
-		sp  = "return sp.release(freeOwned[cudamem.Slice[float32]], freeOwned[cudamem.Slice[int32]])"
-		w   = "return w.free(freeOwned[cudamem.Slice[float32]])"
+		sp  = "return sp.release(freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])"
+		w   = "return w.free(freeOwned[cuda.Slice[float32]])"
 		vec = "errs = append(errs, vec(v))"
 	)
 	for _, m := range []struct{ name, old, new string }{
-		{"D1 scratchpad error dropped", sp, "_ = sp.release(freeOwned[cudamem.Slice[float32]], freeOwned[cudamem.Slice[int32]])\n\treturn nil"},
-		{"D2 weights error dropped", w, "w.free(freeOwned[cudamem.Slice[float32]])\n\treturn nil"},
-		{"D3 weights error wrapped", w, `return fmt.Errorf("free weights: %w", w.free(freeOwned[cudamem.Slice[float32]]))`},
-		{"D4 vectors not zeroed", w, "return w.free(func(s *cudamem.Slice[float32]) error { return s.Free() })"},
-		{"D5 scratchpad functions swapped", sp, "return sp.release(freeOwned[cudamem.Slice[float32]], func(s *cudamem.Slice[int32]) error { return s.Free() })"},
+		{"D1 scratchpad error dropped", sp, "_ = sp.release(freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])\n\treturn nil"},
+		{"D2 weights error dropped", w, "w.free(freeOwned[cuda.Slice[float32]])\n\treturn nil"},
+		{"D3 weights error wrapped", w, `return fmt.Errorf("free weights: %w", w.free(freeOwned[cuda.Slice[float32]]))`},
+		{"D4 vectors not zeroed", w, "return w.free(func(s *cuda.Slice[float32]) error { return s.Close() })"},
+		{"D5 scratchpad functions swapped", sp, "return sp.release(freeOwned[cuda.Slice[float32]], func(s *cuda.Slice[int32]) error { return s.Close() })"},
 		{"D6 Free renamed", "func (w *GPUModelWeights) Free()", "func (w *GPUModelWeights) FreeAll()"},
-		{"D7 failed vector zeroed", vec, vec + "\n\t\t*v = cudamem.Slice[float32]{}"},
+		{"D7 failed vector zeroed", vec, vec + "\n\t\t*v = cuda.Slice[float32]{}"},
 		{"D8 private method renamed", "func (w *GPUModelWeights) free(", "func (w *GPUModelWeights) freeAll("},
 	} {
 		if !strings.Contains(src, m.old) {
@@ -826,14 +826,14 @@ func TestFreeDelegates(t *testing.T) {
 }
 
 // fakeOwned is an owner whose first *fails frees fail. Its zero value frees
-// as a no-op, as a zero cudamem.Slice does.
+// as a no-op, as a zero cuda.Slice does.
 type fakeOwned struct {
 	name  string
 	fails *int
 	log   *[]string
 }
 
-func (f fakeOwned) Free() error {
+func (f fakeOwned) Close() error {
 	if f.log == nil {
 		return nil
 	}
@@ -883,19 +883,19 @@ func TestFreeOwned(t *testing.T) {
 		free func(*fakeOwned) error
 	}{
 		{"R1 zeroed before the free is checked", func(s *fakeOwned) error {
-			err := s.Free()
+			err := s.Close()
 			*s = fakeOwned{}
 			return err
 		}},
-		{"R2 never zeroed", func(s *fakeOwned) error { return s.Free() }},
+		{"R2 never zeroed", func(s *fakeOwned) error { return s.Close() }},
 		{"R3 error dropped", func(s *fakeOwned) error {
-			if s.Free() == nil {
+			if s.Close() == nil {
 				*s = fakeOwned{}
 			}
 			return nil
 		}},
 		{"R4 error wrapped", func(s *fakeOwned) error {
-			if err := s.Free(); err != nil {
+			if err := s.Close(); err != nil {
 				return fmt.Errorf("free: %w", err)
 			}
 			*s = fakeOwned{}
@@ -917,7 +917,7 @@ type fakeAlloc[T any] struct {
 }
 
 func (a fakeAlloc[T]) Ptr() driver.DevicePtr { return a.ptr }
-func (a fakeAlloc[T]) Free() error           { return nil }
+func (a fakeAlloc[T]) Close() error          { return nil }
 
 func (a fakeAlloc[T]) CopyFromHost(src []T) error {
 	*a.log = append(*a.log, fmt.Sprintf("copy %T %v", src, src))

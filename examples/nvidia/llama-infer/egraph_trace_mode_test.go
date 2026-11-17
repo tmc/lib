@@ -4,19 +4,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func TestResolveEgraphTracing(t *testing.T) {
-	mode := func(s string) cudaotlp.TraceMode {
-		m, err := cudaotlp.ParseTraceMode(s)
+	mode := func(s string) cudaprof.TraceMode {
+		m, err := cudaprof.ParseTraceMode(s)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return m
 	}
-	sample := func(s string) cudaotlp.TraceSample {
-		v, err := cudaotlp.ParseTraceSample(s)
+	sample := func(s string) cudaprof.TraceSample {
+		v, err := cudaprof.ParseTraceSample(s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -30,37 +30,37 @@ func TestResolveEgraphTracing(t *testing.T) {
 	}{
 		{"no mode", egraphTraceInputs{}, egraphTracing{}, ""},
 		{"old egraph-iket", egraphTraceInputs{EgraphIKET: "t.jsonl"},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, IKETOut: "t.jsonl"}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETKernel, IKETOut: "t.jsonl"}, ""},
 		{"old egraph-iket mega", egraphTraceInputs{EgraphIKET: "t.jsonl", Mega: true},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETStage, IKETOut: "t.jsonl", Stages: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETStage, IKETOut: "t.jsonl", Stages: true}, ""},
 		{"old step-times", egraphTraceInputs{StepTimes: true},
-			egraphTracing{Mode: cudaotlp.TraceModeStep, StepTimes: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeStep, StepTimes: true}, ""},
 		{"off", egraphTraceInputs{Mode: mode("off"), ModeSet: true},
-			egraphTracing{Mode: cudaotlp.TraceModeOff, ModeSet: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeOff, ModeSet: true}, ""},
 		{"off with telemetry", egraphTraceInputs{Mode: mode("off"), ModeSet: true, Telemetry: true},
-			egraphTracing{Mode: cudaotlp.TraceModeOff, ModeSet: true, Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeOff, ModeSet: true, Telemetry: true}, ""},
 		{"old egraph-iket with telemetry", egraphTraceInputs{EgraphIKET: "t.jsonl", Telemetry: true},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, IKETOut: "t.jsonl", Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETKernel, IKETOut: "t.jsonl", Telemetry: true}, ""},
 		{"telemetry", egraphTraceInputs{Mode: mode("telemetry"), ModeSet: true},
-			egraphTracing{Mode: cudaotlp.TraceModeTelemetry, ModeSet: true, Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeTelemetry, ModeSet: true, Telemetry: true}, ""},
 		{"step to perfetto", egraphTraceInputs{Mode: mode("step"), ModeSet: true, TraceOut: "s.pftrace"},
-			egraphTracing{Mode: cudaotlp.TraceModeStep, ModeSet: true, Trace: "s.pftrace", StepTimes: true, Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeStep, ModeSet: true, Trace: "s.pftrace", StepTimes: true, Telemetry: true}, ""},
 		{"step alone", egraphTraceInputs{Mode: mode("step"), ModeSet: true},
-			egraphTracing{Mode: cudaotlp.TraceModeStep, ModeSet: true, StepTimes: true, Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeStep, ModeSet: true, StepTimes: true, Telemetry: true}, ""},
 		{"host", egraphTraceInputs{Mode: mode("host"), ModeSet: true},
-			egraphTracing{Mode: cudaotlp.TraceModeHost, ModeSet: true, Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeHost, ModeSet: true, Telemetry: true}, ""},
 		{"kernel-timestamps with step timer", egraphTraceInputs{Mode: mode("kernel-timestamps"), ModeSet: true, StepTimes: true},
-			egraphTracing{Mode: cudaotlp.TraceModeKernelTimestamps, ModeSet: true, StepTimes: true, Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeKernelTimestamps, ModeSet: true, StepTimes: true, Telemetry: true}, ""},
 		{"iket-kernel", egraphTraceInputs{Mode: mode("iket-kernel"), ModeSet: true, TraceOut: "k.jsonl"},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Telemetry: true}, ""},
 		{"iket-kernel mega drops stages", egraphTraceInputs{Mode: mode("iket-kernel"), ModeSet: true, TraceOut: "k.jsonl", Mega: true},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Telemetry: true}, ""},
 		{"iket-kernel same egraph-iket", egraphTraceInputs{Mode: mode("iket-kernel"), ModeSet: true, TraceOut: "k.jsonl", EgraphIKET: "k.jsonl"},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Telemetry: true}, ""},
 		{"iket-kernel every:4", egraphTraceInputs{Mode: mode("iket-kernel"), ModeSet: true, EgraphIKET: "k.jsonl", Sample: sample("every:4")},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Sample: sample("every:4"), Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETKernel, ModeSet: true, IKETOut: "k.jsonl", Sample: sample("every:4"), Telemetry: true}, ""},
 		{"iket-stage mega", egraphTraceInputs{Mode: mode("iket-stage"), ModeSet: true, TraceOut: "s.jsonl", Mega: true},
-			egraphTracing{Mode: cudaotlp.TraceModeIKETStage, ModeSet: true, IKETOut: "s.jsonl", Stages: true, Telemetry: true}, ""},
+			egraphTracing{Mode: cudaprof.TraceModeIKETStage, ModeSet: true, IKETOut: "s.jsonl", Stages: true, Telemetry: true}, ""},
 
 		{"off refuses egraph-iket", egraphTraceInputs{Mode: mode("off"), ModeSet: true, EgraphIKET: "t.jsonl"}, egraphTracing{}, "compiles IKET out"},
 		{"off refuses step timer", egraphTraceInputs{Mode: mode("off"), ModeSet: true, StepTimes: true}, egraphTracing{}, "off contradicts"},

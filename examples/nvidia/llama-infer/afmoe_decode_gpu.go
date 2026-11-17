@@ -7,10 +7,8 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 //go:embed afmoe_decode.cu
@@ -48,8 +46,8 @@ type afmoeDecodeModule struct {
 }
 
 func compileAfmoeDecodeModule(dev *cuda.Device) (*afmoeDecodeModule, error) {
-	compiled, err := nvrtcx.Compile(afmoeAttentionCUDA+"\n"+afmoeDecodeCUDA,
-		nvrtcx.WithName("afmoe_decode.cu"), nvrtcx.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(afmoeAttentionCUDA+"\n"+afmoeDecodeCUDA,
+		nvrtc.WithName("afmoe_decode.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return nil, fmt.Errorf("compile afmoe decode: %w", releaseErrorOwner(err))
 	}
@@ -121,8 +119,8 @@ func (m *afmoeDecodeModule) ready(fn driver.Function, emit afmoeKernelEmitter) b
 // block) followed by the argmax counter, which starts at zero and which the
 // kernel returns to zero.
 type afmoeDecodeScratch struct {
-	scores cudamem.Slice[float32]
-	ints   cudamem.Slice[int32]
+	scores cuda.Slice[float32]
+	ints   cuda.Slice[int32]
 }
 
 func afmoeDecodeScratchInts(context int) int {
@@ -136,10 +134,10 @@ func newAfmoeDecodeScratch(dev *cuda.Device, s afmoeAttentionShape, context int)
 			err = errors.Join(err, sc.Close())
 		}
 	}()
-	if sc.scores, err = cudamem.Alloc[float32](dev, afmoeMaxPagedBatch*s.Heads*context); err != nil {
+	if sc.scores, err = cuda.Alloc[float32](dev, afmoeMaxPagedBatch*s.Heads*context); err != nil {
 		return sc, err
 	}
-	if sc.ints, err = cudamem.Alloc[int32](dev, afmoeDecodeScratchInts(context)); err != nil {
+	if sc.ints, err = cuda.Alloc[int32](dev, afmoeDecodeScratchInts(context)); err != nil {
 		return sc, err
 	}
 	err = dev.WithContext(func() error {
@@ -151,40 +149,40 @@ func newAfmoeDecodeScratch(dev *cuda.Device, s afmoeAttentionShape, context int)
 	return sc, err
 }
 
-func (sc *afmoeDecodeScratch) argmaxPartial() cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) argmaxPartial() cuda.Slice[int32] {
 	return sc.ints.Slice(0, 3*afmoeArgmaxBlocks)
 }
 
-func (sc *afmoeDecodeScratch) argmaxCounter() cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) argmaxCounter() cuda.Slice[int32] {
 	return sc.ints.Slice(3*afmoeArgmaxBlocks, 3*afmoeArgmaxBlocks+1)
 }
 
-func (sc *afmoeDecodeScratch) batchedArgmaxPartial(batch int) cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) batchedArgmaxPartial(batch int) cuda.Slice[int32] {
 	base := 3*afmoeArgmaxBlocks + 1
 	return sc.ints.Slice(base, base+batch*3*afmoeArgmaxBlocks)
 }
 
-func (sc *afmoeDecodeScratch) batchedArgmaxCounter(batch int) cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) batchedArgmaxCounter(batch int) cuda.Slice[int32] {
 	base := (3*afmoeArgmaxBlocks + 1) + afmoeMaxPagedBatch*3*afmoeArgmaxBlocks
 	return sc.ints.Slice(base, base+batch)
 }
 
-func (sc *afmoeDecodeScratch) pagedTokensIn(batch int) cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) pagedTokensIn(batch int) cuda.Slice[int32] {
 	base := (3*afmoeArgmaxBlocks + 1) + afmoeMaxPagedBatch*(3*afmoeArgmaxBlocks+1)
 	return sc.ints.Slice(base, base+batch)
 }
 
-func (sc *afmoeDecodeScratch) pagedTokensOut(batch int) cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) pagedTokensOut(batch int) cuda.Slice[int32] {
 	base := (3*afmoeArgmaxBlocks + 1) + afmoeMaxPagedBatch*(3*afmoeArgmaxBlocks+1) + afmoeMaxPagedBatch
 	return sc.ints.Slice(base, base+batch)
 }
 
-func (sc *afmoeDecodeScratch) pagedSeqLens(batch int) cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) pagedSeqLens(batch int) cuda.Slice[int32] {
 	base := (3*afmoeArgmaxBlocks + 1) + afmoeMaxPagedBatch*(3*afmoeArgmaxBlocks+1) + 2*afmoeMaxPagedBatch
 	return sc.ints.Slice(base, base+batch)
 }
 
-func (sc *afmoeDecodeScratch) pagedBlockTable(n int) cudamem.Slice[int32] {
+func (sc *afmoeDecodeScratch) pagedBlockTable(n int) cuda.Slice[int32] {
 	base := (3*afmoeArgmaxBlocks + 1) + afmoeMaxPagedBatch*(3*afmoeArgmaxBlocks+1) + 3*afmoeMaxPagedBatch
 	return sc.ints.Slice(base, base+n)
 }
@@ -200,7 +198,7 @@ func afmoeValidEps(eps float32) bool {
 // emitEmbedNormAt writes the scaled embedding row of *token into x and its
 // RMS norm with weight into out, bit-identical to emitEmbeddingAt followed
 // by emitHeadNorm with one head.
-func (m *afmoeDecodeModule) emitEmbedNormAt(table deviceWeight, x, out, weight cudamem.Slice[float32], token cudamem.Slice[int32], vocab, hidden int, scale, eps float32, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitEmbedNormAt(table deviceWeight, x, out, weight cuda.Slice[float32], token cuda.Slice[int32], vocab, hidden int, scale, eps float32, emit afmoeKernelEmitter) error {
 	if !m.ready(m.embedNormAt, emit) {
 		return fmt.Errorf("afmoe embed norm: module or emitter unavailable")
 	}
@@ -213,13 +211,13 @@ func (m *afmoeDecodeModule) emitEmbedNormAt(table deviceWeight, x, out, weight c
 	if afmoeCoreOverlap(x.Ptr(), hidden*4, out.Ptr(), hidden*4) || afmoeCoreOverlap(token.Ptr(), 4, x.Ptr(), hidden*4) || afmoeCoreOverlap(table.Ptr(), vocab*hidden*2, x.Ptr(), hidden*4) {
 		return fmt.Errorf("afmoe embed norm: overlapping buffers")
 	}
-	return emit(cudalaunch.Kernel(m.embedNormAt).Grid(1, 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.embedNormAt).Grid(1, 1, 1).Block(256, 1, 1),
 		table, x, out, weight, token, int32(vocab), int32(hidden), scale, eps)
 }
 
 // emitAddNorm computes x = Residual(x, HeadNorm(y, wy)) and out =
 // HeadNorm(x, wx) for one row, bit-identical to the three launches.
-func (m *afmoeDecodeModule) emitAddNorm(y, wy, x, wx, out cudamem.Slice[float32], eps float32, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitAddNorm(y, wy, x, wx, out cuda.Slice[float32], eps float32, emit afmoeKernelEmitter) error {
 	if !m.ready(m.addNorm, emit) {
 		return fmt.Errorf("afmoe add norm: module or emitter unavailable")
 	}
@@ -231,13 +229,13 @@ func (m *afmoeDecodeModule) emitAddNorm(y, wy, x, wx, out cudamem.Slice[float32]
 	if afmoeCoreOverlap(y.Ptr(), n*4, x.Ptr(), n*4) || afmoeCoreOverlap(y.Ptr(), n*4, out.Ptr(), n*4) || afmoeCoreOverlap(x.Ptr(), n*4, out.Ptr(), n*4) {
 		return fmt.Errorf("afmoe add norm: overlapping buffers")
 	}
-	return emit(cudalaunch.Kernel(m.addNorm).Grid(1, 1, 1).Block(256, 1, 1), y, wy, x, wx, out, int32(n), eps)
+	return emit(cuda.RawKernel(m.addNorm).Grid(1, 1, 1).Block(256, 1, 1), y, wy, x, wx, out, int32(n), eps)
 }
 
 // emitAddNormTokens is emitAddNorm for tokens token-major rows of y, x and
 // out, n values each, with weights wy and wx of n values. Each row is
 // bit-identical to emitAddNorm on it.
-func (m *afmoeDecodeModule) emitAddNormTokens(y, wy, x, wx, out cudamem.Slice[float32], n, tokens int, eps float32, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitAddNormTokens(y, wy, x, wx, out cuda.Slice[float32], n, tokens int, eps float32, emit afmoeKernelEmitter) error {
 	if !m.ready(m.addNorm, emit) {
 		return fmt.Errorf("afmoe add norm tokens: module or emitter unavailable")
 	}
@@ -249,13 +247,13 @@ func (m *afmoeDecodeModule) emitAddNormTokens(y, wy, x, wx, out cudamem.Slice[fl
 	if afmoeCoreOverlap(y.Ptr(), size, x.Ptr(), size) || afmoeCoreOverlap(y.Ptr(), size, out.Ptr(), size) || afmoeCoreOverlap(x.Ptr(), size, out.Ptr(), size) {
 		return fmt.Errorf("afmoe add norm tokens: overlapping buffers")
 	}
-	return emit(cudalaunch.Kernel(m.addNorm).Grid(uint32(tokens), 1, 1).Block(256, 1, 1), y, wy, x, wx, out, int32(n), eps)
+	return emit(cuda.RawKernel(m.addNorm).Grid(uint32(tokens), 1, 1).Block(256, 1, 1), y, wy, x, wx, out, int32(n), eps)
 }
 
 // emitQKNormRoPETokens normalizes tokens token-major rows of query heads in
 // q and key heads in keys and, if rope, rotates both with row t at position
 // pos+t, bit-identical to emitHeadNorm of each and emitRoPETokens of each.
-func (m *afmoeDecodeModule) emitQKNormRoPETokens(q, keys, qWeight, kWeight cudamem.Slice[float32], pos, tokens int, s afmoeAttentionShape, eps, theta float32, rope bool, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitQKNormRoPETokens(q, keys, qWeight, kWeight cuda.Slice[float32], pos, tokens int, s afmoeAttentionShape, eps, theta float32, rope bool, emit afmoeKernelEmitter) error {
 	if !m.ready(m.qkNormRoPETokens, emit) {
 		return fmt.Errorf("afmoe qk norm tokens: module or emitter unavailable")
 	}
@@ -277,14 +275,14 @@ func (m *afmoeDecodeModule) emitQKNormRoPETokens(q, keys, qWeight, kWeight cudam
 	if rope {
 		r = 1
 	}
-	return emit(cudalaunch.Kernel(m.qkNormRoPETokens).Grid(uint32(s.Heads+s.KVHeads), uint32(tokens), 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.qkNormRoPETokens).Grid(uint32(s.Heads+s.KVHeads), uint32(tokens), 1).Block(256, 1, 1),
 		q, keys, qWeight, kWeight, int32(pos), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), eps, theta, r)
 }
 
 // emitQKVGAt projects in through wq, wk, wv and wg into q, row *pos of keys
 // and values, and gate, bit-identical to emitLinear, emitLinearAt,
 // emitLinearAt and emitLinear with rounded output.
-func (m *afmoeDecodeModule) emitQKVGAt(wq, wk, wv, wg deviceWeight, in, q, keys, values, gate cudamem.Slice[float32], pos cudamem.Slice[int32], maxPos, qRows, kvRows, cols int, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitQKVGAt(wq, wk, wv, wg deviceWeight, in, q, keys, values, gate cuda.Slice[float32], pos cuda.Slice[int32], maxPos, qRows, kvRows, cols int, emit afmoeKernelEmitter) error {
 	if !m.ready(m.qkvgAt, emit) {
 		return fmt.Errorf("afmoe qkvg: module or emitter unavailable")
 	}
@@ -314,14 +312,14 @@ func (m *afmoeDecodeModule) emitQKVGAt(wq, wk, wv, wg deviceWeight, in, q, keys,
 			}
 		}
 	}
-	return emit(cudalaunch.Kernel(m.qkvgAt).Grid(uint32(2*qRows+2*kvRows), 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.qkvgAt).Grid(uint32(2*qRows+2*kvRows), 1, 1).Block(256, 1, 1),
 		wq, wk, wv, wg, in, q, keys, values, gate, pos, int32(maxPos), int32(qRows), int32(kvRows), int32(cols))
 }
 
 // emitQKNormRoPEAt normalizes the query heads in q and the key heads at row
 // *pos of keys and, if rope, rotates both, bit-identical to emitHeadNorm,
 // emitHeadNormAt and two emitRoPEAt launches.
-func (m *afmoeDecodeModule) emitQKNormRoPEAt(q, keys, qWeight, kWeight cudamem.Slice[float32], pos cudamem.Slice[int32], maxPos int, s afmoeAttentionShape, eps, theta float32, rope bool, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitQKNormRoPEAt(q, keys, qWeight, kWeight cuda.Slice[float32], pos cuda.Slice[int32], maxPos int, s afmoeAttentionShape, eps, theta float32, rope bool, emit afmoeKernelEmitter) error {
 	if !m.ready(m.qkNormRoPEAt, emit) {
 		return fmt.Errorf("afmoe qk norm: module or emitter unavailable")
 	}
@@ -343,13 +341,13 @@ func (m *afmoeDecodeModule) emitQKNormRoPEAt(q, keys, qWeight, kWeight cudamem.S
 	if rope {
 		r = 1
 	}
-	return emit(cudalaunch.Kernel(m.qkNormRoPEAt).Grid(uint32(s.Heads+s.KVHeads), 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.qkNormRoPEAt).Grid(uint32(s.Heads+s.KVHeads), 1, 1).Block(256, 1, 1),
 		q, keys, qWeight, kWeight, pos, int32(maxPos), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), eps, theta, r)
 }
 
 // emitArgmax writes to token the index emitArgmax of the core module would:
 // -1 if any logit is nonfinite, otherwise the lowest index of the maximum.
-func (m *afmoeDecodeModule) emitArgmax(logits cudamem.Slice[float32], sc *afmoeDecodeScratch, token cudamem.Slice[int32], emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitArgmax(logits cuda.Slice[float32], sc *afmoeDecodeScratch, token cuda.Slice[int32], emit afmoeKernelEmitter) error {
 	if !m.ready(m.argmax, emit) || sc == nil {
 		return fmt.Errorf("afmoe argmax: module, scratch or emitter unavailable")
 	}
@@ -361,7 +359,7 @@ func (m *afmoeDecodeModule) emitArgmax(logits cudamem.Slice[float32], sc *afmoeD
 	if afmoeCoreOverlap(logits.Ptr(), n*4, token.Ptr(), 4) || afmoeCoreOverlap(sc.ints.Ptr(), sc.ints.Len()*4, token.Ptr(), 4) || afmoeCoreOverlap(sc.ints.Ptr(), sc.ints.Len()*4, logits.Ptr(), n*4) {
 		return fmt.Errorf("afmoe argmax: overlapping buffers")
 	}
-	return emit(cudalaunch.Kernel(m.argmax).Grid(afmoeArgmaxBlocks, 1, 1).Block(256, 1, 1), logits, int32(n), partial, counter, token)
+	return emit(cuda.RawKernel(m.argmax).Grid(afmoeArgmaxBlocks, 1, 1).Block(256, 1, 1), logits, int32(n), partial, counter, token)
 }
 
 // afmoeSplitAttention reports whether emitAttentionAt supports s.
@@ -373,7 +371,7 @@ func afmoeSplitAttention(s afmoeAttentionShape) bool {
 // in two launches that spread each KV head over several blocks: scores, then
 // softmax and values. It reproduces the exact kernel's softmax but sums in a
 // different order; see AfmoeAttentionOutputAt.
-func (m *afmoeDecodeModule) emitAttentionAt(q, keys, values, out, gate cudamem.Slice[float32], pos cudamem.Slice[int32], maxPos int, s afmoeAttentionShape, window int, sc *afmoeDecodeScratch, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitAttentionAt(q, keys, values, out, gate cuda.Slice[float32], pos cuda.Slice[int32], maxPos int, s afmoeAttentionShape, window int, sc *afmoeDecodeScratch, emit afmoeKernelEmitter) error {
 	if !m.ready(m.scoresAt, emit) || m.outputAt == 0 || sc == nil {
 		return fmt.Errorf("afmoe split attention: module, scratch or emitter unavailable")
 	}
@@ -406,11 +404,11 @@ func (m *afmoeDecodeModule) emitAttentionAt(q, keys, values, out, gate cudamem.S
 		afmoeCoreOverlap(out.Ptr(), width*4, pos.Ptr(), 4) || (gatePtr != 0 && afmoeCoreOverlap(out.Ptr(), width*4, gatePtr, width*4)) {
 		return fmt.Errorf("afmoe split attention: overlapping buffers")
 	}
-	grid := cudalaunch.Kernel(m.scoresAt).Grid(uint32(s.KVHeads), afmoeAttentionSplits, 1).Block(256, 1, 1)
+	grid := cuda.RawKernel(m.scoresAt).Grid(uint32(s.KVHeads), afmoeAttentionSplits, 1).Block(256, 1, 1)
 	if err := emit(grid, q, keys, sc.scores, pos, int32(maxPos), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(window), int32(maxPos)); err != nil {
 		return err
 	}
-	return emit(cudalaunch.Kernel(m.outputAt).Grid(uint32(s.KVHeads), uint32(s.HeadDim/8), 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.outputAt).Grid(uint32(s.KVHeads), uint32(s.HeadDim/8), 1).Block(256, 1, 1),
 		sc.scores, values, out, gatePtr, pos, int32(maxPos), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(window), int32(maxPos))
 }
 
@@ -418,7 +416,7 @@ func (m *afmoeDecodeModule) emitAttentionAt(q, keys, values, out, gate cudamem.S
 // kNew and vNew into physical page blocks of keys and values at pos = seqLens[seq]-1
 // via blockTable[seq*blockTableStride + pos/blockSize], normalizes the written key
 // heads, and if rope is true rotates both Q and K at pos.
-func (m *afmoeDecodeModule) emitPagedQKNormRoPEAppend(q, kNew, vNew, keys, values, qWeight, kWeight cudamem.Slice[float32], blockTable, seqLens cudamem.Slice[int32], batch, blockTableStride, blockSize, numBlocks int, s afmoeAttentionShape, eps, theta float32, rope bool, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitPagedQKNormRoPEAppend(q, kNew, vNew, keys, values, qWeight, kWeight cuda.Slice[float32], blockTable, seqLens cuda.Slice[int32], batch, blockTableStride, blockSize, numBlocks int, s afmoeAttentionShape, eps, theta float32, rope bool, emit afmoeKernelEmitter) error {
 	if !m.ready(m.pagedQKNormRoPEAppend, emit) {
 		return fmt.Errorf("afmoe paged qk norm append: module or emitter unavailable")
 	}
@@ -444,14 +442,14 @@ func (m *afmoeDecodeModule) emitPagedQKNormRoPEAppend(q, kNew, vNew, keys, value
 	if rope {
 		r = 1
 	}
-	return emit(cudalaunch.Kernel(m.pagedQKNormRoPEAppend).Grid(uint32(s.Heads+s.KVHeads), uint32(batch), 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.pagedQKNormRoPEAppend).Grid(uint32(s.Heads+s.KVHeads), uint32(batch), 1).Block(256, 1, 1),
 		q, kNew, vNew, keys, values, qWeight, kWeight, blockTable, seqLens,
 		int32(blockTableStride), int32(blockSize), int32(numBlocks), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), eps, theta, r)
 }
 
 // emitPagedAttentionAt computes split paged decode attention + optional gate
 // for batch sequences reading keys and values from physical blocks via blockTable.
-func (m *afmoeDecodeModule) emitPagedAttentionAt(q, keys, values, out, gate cudamem.Slice[float32], blockTable, seqLens cudamem.Slice[int32], batch, blockTableStride, blockSize, numBlocks int, s afmoeAttentionShape, window int, sc *afmoeDecodeScratch, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitPagedAttentionAt(q, keys, values, out, gate cuda.Slice[float32], blockTable, seqLens cuda.Slice[int32], batch, blockTableStride, blockSize, numBlocks int, s afmoeAttentionShape, window int, sc *afmoeDecodeScratch, emit afmoeKernelEmitter) error {
 	if !m.ready(m.pagedScoresAt, emit) || m.pagedOutputAt == 0 || sc == nil {
 		return fmt.Errorf("afmoe paged split attention: module, scratch or emitter unavailable")
 	}
@@ -484,17 +482,17 @@ func (m *afmoeDecodeModule) emitPagedAttentionAt(q, keys, values, out, gate cuda
 		}
 	}
 	scores := sc.scores.Slice(0, batch*s.Heads*maxPos)
-	gridScores := cudalaunch.Kernel(m.pagedScoresAt).Grid(uint32(s.KVHeads), afmoeAttentionSplits, uint32(batch)).Block(256, 1, 1)
+	gridScores := cuda.RawKernel(m.pagedScoresAt).Grid(uint32(s.KVHeads), afmoeAttentionSplits, uint32(batch)).Block(256, 1, 1)
 	if err := emit(gridScores, q, keys, scores, blockTable, seqLens, int32(blockTableStride), int32(blockSize), int32(numBlocks), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(window), int32(maxPos)); err != nil {
 		return err
 	}
-	gridOut := cudalaunch.Kernel(m.pagedOutputAt).Grid(uint32(s.KVHeads), uint32(s.HeadDim/8), uint32(batch)).Block(256, 1, 1)
+	gridOut := cuda.RawKernel(m.pagedOutputAt).Grid(uint32(s.KVHeads), uint32(s.HeadDim/8), uint32(batch)).Block(256, 1, 1)
 	return emit(gridOut, scores, values, out, gatePtr, blockTable, seqLens, int32(blockTableStride), int32(blockSize), int32(numBlocks), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(window), int32(maxPos))
 }
 
 // emitBatchedArgmax writes to tokens[0..batch-1] the greedy argmax token IDs
 // across batch rows of vocab logits.
-func (m *afmoeDecodeModule) emitBatchedArgmax(logits cudamem.Slice[float32], sc *afmoeDecodeScratch, tokens cudamem.Slice[int32], batch, vocab int, emit afmoeKernelEmitter) error {
+func (m *afmoeDecodeModule) emitBatchedArgmax(logits cuda.Slice[float32], sc *afmoeDecodeScratch, tokens cuda.Slice[int32], batch, vocab int, emit afmoeKernelEmitter) error {
 	if !m.ready(m.batchedArgmax, emit) || sc == nil {
 		return fmt.Errorf("afmoe batched argmax: module, scratch or emitter unavailable")
 	}
@@ -511,6 +509,6 @@ func (m *afmoeDecodeModule) emitBatchedArgmax(logits cudamem.Slice[float32], sc 
 		afmoeCoreOverlap(counter.Ptr(), counter.Len()*4, tokens.Ptr(), tokens.Len()*4) {
 		return fmt.Errorf("afmoe batched argmax: overlapping buffers")
 	}
-	return emit(cudalaunch.Kernel(m.batchedArgmax).Grid(afmoeArgmaxBlocks, uint32(batch), 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.batchedArgmax).Grid(afmoeArgmaxBlocks, uint32(batch), 1).Block(256, 1, 1),
 		logits, int32(vocab), partial, counter, tokens)
 }

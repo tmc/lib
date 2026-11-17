@@ -5,14 +5,14 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // encodeAttentionOutput consumes native noncausal attention values and
 // emits draft-only HC rows. The preserved feature row stays with the caller.
 // Every workspace is private to this request and remains live through stream
 // completion. A failed enqueue invalidates the caller's partial proposal.
-func (w *cudaDSparkWeights) encodeAttentionOutput(r *cudaRuntime, stage, position int, input, heads, low, projection, output cudamem.Slice[float32]) error {
+func (w *cudaDSparkWeights) encodeAttentionOutput(r *cudaRuntime, stage, position int, input, heads, low, projection, output cuda.Slice[float32]) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}

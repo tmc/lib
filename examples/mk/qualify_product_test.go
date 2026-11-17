@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // TestParseHardwareSnapshotL4 checks that an L4 is recognised by product
@@ -11,15 +11,15 @@ import (
 // peak, and that an L40S, which cudaroofline does not hold, takes only its
 // datasheet bandwidth from cudadevicetable.
 func TestParseHardwareSnapshotL4(t *testing.T) {
-	c, err := cudaroofline.LookupDeviceCeiling("NVIDIA L4", cudaroofline.DeviceResident)
+	c, err := diag.LookupDeviceCeiling("NVIDIA L4", diag.DeviceResident)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bf16, _, err := cudaroofline.NewModelWithCeiling(c).PeakTFLOPSFor(cudaroofline.BF16Tensor)
+	bf16, _, err := diag.NewModelWithCeiling(c).PeakTFLOPSFor(diag.BF16Tensor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fp8, _, err := cudaroofline.NewModelWithCeiling(c).PeakTFLOPSFor(cudaroofline.FP8Tensor)
+	fp8, _, err := diag.NewModelWithCeiling(c).PeakTFLOPSFor(diag.FP8Tensor)
 	if err != nil {
 		t.Fatal(err)
 	}

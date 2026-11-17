@@ -5,16 +5,16 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/spanschema"
+	"github.com/tmc/lib/nvidia/x/host/otlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.Span, error) {
+func filterRequestTrace(input []cudaprof.Span, o IKETTraceOptions) ([]cudaprof.Span, error) {
 	byID := make(map[string]int, len(input))
 	for i, s := range input {
 		byID[s.SpanID] = i
 	}
-	kernelOf := func(s cudaotlp.Span) (int, bool) {
+	kernelOf := func(s cudaprof.Span) (int, bool) {
 		for n := 0; n < len(input); n++ {
 			i, ok := byID[s.ParentID]
 			if !ok {
@@ -28,7 +28,7 @@ func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.S
 		return 0, false
 	}
 	allowed := make(map[string]bool, len(input))
-	var scoped []cudaotlp.Span
+	var scoped []cudaprof.Span
 	// Layer filtering follows actual parents rather than copying a layer index
 	// onto every warp. Iterate until children of kept layers can be classified.
 	for _, s := range input {
@@ -77,7 +77,7 @@ func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.S
 			}
 		}
 		s.Attrs = maps.Clone(s.Attrs)
-		s.Events = append([]cudaotlp.Event(nil), s.Events...)
+		s.Events = append([]cudaprof.Event(nil), s.Events...)
 		if !o.Payloads {
 			deletePayloadAttrs(s.Attrs)
 			for i := range s.Events {
@@ -90,13 +90,13 @@ func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.S
 	if o.Level != IKETLevelExemplar {
 		return scoped, nil
 	}
-	aggregated, _, err := cudaotlp.PrepareExport(scoped, cudaotlp.ExportOptions{MaxSpans: len(scoped) + 1})
+	aggregated, _, err := cudaprof.PrepareExport(scoped, cudaprof.ExportOptions{MaxSpans: len(scoped) + 1})
 	if err != nil {
 		return nil, err
 	}
 	// One slowest coarse warp per owning kernel; keep its coarse spans and
 	// requested descendants. Percentile events still summarize every warp.
-	winners := make(map[int]cudaotlp.Span)
+	winners := make(map[int]cudaprof.Span)
 	for _, s := range scoped {
 		if s.Attrs["span_kind"] != "iket_stage" {
 			continue
@@ -122,7 +122,7 @@ func filterRequestTrace(input []cudaotlp.Span, o IKETTraceOptions) ([]cudaotlp.S
 			stage, _ := ev.Attrs["iket.stage.name"].(string)
 			for _, q := range []string{"p50_ns", "p99_ns", "max_ns"} {
 				key := "iket." + stage + "." + q
-				if spanschema.Valid(key) {
+				if otlp.Valid(key) {
 					s.Attrs[key] = ev.Attrs["iket.stage."+q]
 				}
 			}

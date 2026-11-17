@@ -6,13 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudasample"
 )
 
 // serveOutputRows is the most rows of one step that produce a token:

@@ -11,7 +11,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Preregistered after the frozen candidate04 model repeat changed logits.
@@ -23,8 +23,8 @@ const cudaDeterminismRepeats = 32
 
 type cudaDeterminismBuffer struct {
 	name   string
-	floats cudamem.Slice[float32]
-	bytes  cudamem.Slice[byte]
+	floats cuda.Slice[float32]
+	bytes  cuda.Slice[byte]
 }
 
 type cudaDeterminismStage struct {
@@ -33,11 +33,11 @@ type cudaDeterminismStage struct {
 	outputs []cudaDeterminismBuffer
 }
 
-func cudaDeterminismFloats(name string, d cudamem.Slice[float32]) cudaDeterminismBuffer {
+func cudaDeterminismFloats(name string, d cuda.Slice[float32]) cudaDeterminismBuffer {
 	return cudaDeterminismBuffer{name: name, floats: d}
 }
 
-func cudaDeterminismBytes(name string, d cudamem.Slice[byte]) cudaDeterminismBuffer {
+func cudaDeterminismBytes(name string, d cuda.Slice[byte]) cudaDeterminismBuffer {
 	return cudaDeterminismBuffer{name: name, bytes: d}
 }
 
@@ -176,7 +176,7 @@ func TestCUDADeterminismQ80Scratch(t *testing.T) {
 		stages = append(stages, cudaDeterminismStage{
 			name: fmt.Sprintf("step%d-cols%d", step, cols),
 			encode: func() error {
-				if err := runtime.encodeQ80Native(weight, cudamem.Slice[byte]{}, input, out); err != nil {
+				if err := runtime.encodeQ80Native(weight, cuda.Slice[byte]{}, input, out); err != nil {
 					return err
 				}
 				return snapshot.CopyDeviceToDeviceAsync(scratch.Slice(0, snapshot.Len()), r.device.DefaultStream())
@@ -211,12 +211,12 @@ func TestCUDADeterminismF16(t *testing.T) {
 func TestCUDADeterminismQ81Experts(t *testing.T) {
 	r := cudaSynthFoundation(t)
 	const cols, hidden, rows, experts, slots = 4096, 2048, 129, 9, 6
-	ids, err := cudamem.Alloc[int32](r.device, slots)
+	ids, err := cuda.Alloc[int32](r.device, slots)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := ids.Free(); err != nil {
+		if err := ids.Close(); err != nil {
 			t.Error(err)
 		}
 	})

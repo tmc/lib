@@ -6,10 +6,10 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // llama3InvFreq64 is the llama3 rotary inverse frequency of pair i in
@@ -133,7 +133,7 @@ func TestDecodeRoPEAppliesLlama3Scaling(t *testing.T) {
 		return k
 	}
 
-	gpuW, err := UploadModelToGPU(dev, &cudamem.Tracker{}, hostW, &cfg)
+	gpuW, err := UploadModelToGPU(dev, &cuda.Tracker{}, hostW, &cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,12 +190,12 @@ func TestDecodeRoPEAppliesLlama3Scaling(t *testing.T) {
 	}
 	var paths []path
 	for _, name := range []string{"eager", "graph"} {
-		kv, err := cudakv.NewTracked(dev, &cudamem.Tracker{}, cfg.NumHiddenLayers, cfg.NumKeyValueHeads, hd, cfg.MaxSeqLen)
+		kv, err := cudakv.NewTracked(dev, &cuda.Tracker{}, cfg.NumHiddenLayers, cfg.NumKeyValueHeads, hd, cfg.MaxSeqLen)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer kv.Close()
-		sp, err := NewGPUScratchpad(dev, &cudamem.Tracker{}, &cfg)
+		sp, err := NewGPUScratchpad(dev, &cuda.Tracker{}, &cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

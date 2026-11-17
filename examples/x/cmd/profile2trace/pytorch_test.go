@@ -20,7 +20,7 @@ import (
 
 func pytorchFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile("../../../../nvidia/x/nvtelemetry/testdata/" + name)
+	b, err := os.ReadFile("../../../../nvidia/x/obs/telemetry/testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}

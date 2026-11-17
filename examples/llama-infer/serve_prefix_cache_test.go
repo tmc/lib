@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 func makeServePrefixTokens(n int, seed int32) []int32 {

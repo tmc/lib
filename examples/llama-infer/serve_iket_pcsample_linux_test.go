@@ -15,10 +15,10 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalineinfo"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
+	isasass "github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // TestServeIKETPCSampleStallAttribution runs a prefill and a decode step
@@ -83,7 +83,7 @@ func TestServeIKETPCSampleStallAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cuCtx.Release()
+	defer cuCtx.Close()
 	inv, err := serveStallReasons(cuCtx.Raw())
 	if err != nil {
 		t.Fatalf("stall reasons: %v", err)
@@ -104,15 +104,15 @@ func TestServeIKETPCSampleStallAttribution(t *testing.T) {
 		{"decode", []serveRow{{token: 42, slot: 0, pos: 16}}, []int{0}, "llama_serve_decode_step"},
 	}
 	traceID := deriveServeHexID("llama-infer-pcsample:"+time.Now().Format(time.RFC3339Nano), 16)
-	var spans []cudaotlp.Span
+	var spans []cudaprof.Span
 	pcfg := servePCSamplingConfig(len(inv.Reasons), period)
 	for _, r := range inv.Reasons {
 		pcfg.ReasonIDs = append(pcfg.ReasonIDs, r.Index)
 	}
-	report, err := cuptipcsampling.CapturePhase(context.Background(), cuCtx.Raw(),
-		cuptipcsampling.PhaseConfig{
+	report, err := cuptix.CapturePhase(context.Background(), cuCtx.Raw(),
+		cuptix.PhaseConfig{
 			Config: pcfg,
-			Limits: cuptipcsampling.PhaseLimits{MaxBatches: 1 << 12, DrainTimeout: 30 * time.Second, PollInterval: 5 * time.Millisecond},
+			Limits: cuptix.PhaseLimits{MaxBatches: 1 << 12, DrainTimeout: 30 * time.Second, PollInterval: 5 * time.Millisecond},
 		},
 		cuCtx.Synchronize,
 		func(context.Context) error {
@@ -173,7 +173,7 @@ func TestServeIKETPCSampleStallAttribution(t *testing.T) {
 		var found bool
 		for _, sp := range spans {
 			a := sp.Attrs
-			if a["span_kind"] != cudaotlp.SpanKindIKETStage || a["kernel_name"] != want.kernel || a["stage_name"] != want.stage {
+			if a["span_kind"] != cudaprof.SpanKindIKETStage || a["kernel_name"] != want.kernel || a["stage_name"] != want.stage {
 				continue
 			}
 			found = true
@@ -196,7 +196,7 @@ func TestServeIKETPCSampleStallAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cudaotlp.WriteSpansJSONL(f, spans); err != nil {
+	if err := cudaprof.WriteSpansJSONL(f, spans); err != nil {
 		f.Close()
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func checkServePhysicalLinesSameCode(t *testing.T, dev *cuda.Device) {
 			t.Fatalf("compile serve.cu (physical lines %q): %v", physical, err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		res, err := cudasass.Disassembler{TempDir: t.TempDir()}.Disassemble(ctx, cm.CUBIN(), cudasass.Options{PrintCode: true})
+		res, err := isasass.Disassembler{TempDir: t.TempDir()}.Disassemble(ctx, cm.CUBIN(), isasass.Options{PrintCode: true})
 		cancel()
 		if err != nil {
 			t.Fatalf("nvdisasm: %v", err)
@@ -243,13 +243,13 @@ func (s *serveStep) attentionKernelName() string {
 // checkServePCSamplePartition checks that every kernel span's samples are
 // its stages' samples plus its unstaged ones: no sample is counted twice or
 // lost between the levels.
-func checkServePCSamplePartition(t *testing.T, spans []cudaotlp.Span) {
+func checkServePCSamplePartition(t *testing.T, spans []cudaprof.Span) {
 	t.Helper()
 	type key struct{ parent, stage string }
 	stageTotals := make(map[key]int64)
 	for _, sp := range spans {
 		a := sp.Attrs
-		if a["span_kind"] != cudaotlp.SpanKindIKETStage || a["iket_depth"] != 0 {
+		if a["span_kind"] != cudaprof.SpanKindIKETStage || a["iket_depth"] != 0 {
 			continue
 		}
 		if n, ok := a["pcsamp.total_samples"].(int64); ok {
@@ -259,7 +259,7 @@ func checkServePCSamplePartition(t *testing.T, spans []cudaotlp.Span) {
 	for _, sp := range spans {
 		a := sp.Attrs
 		total, ok := a["pcsamp.total_samples"].(int64)
-		if a["span_kind"] != cudaotlp.SpanKindKernel || !ok {
+		if a["span_kind"] != cudaprof.SpanKindKernel || !ok {
 			continue
 		}
 		sum, _ := a["pcsamp.unstaged_samples"].(int64)
@@ -277,23 +277,23 @@ func checkServePCSamplePartition(t *testing.T, spans []cudaotlp.Span) {
 // serveLineResolver compiles serve.cu as the step does, disassembles the
 // image, and returns a resolver from its PCs to lines of src with the
 // image's CUPTI CRC.
-func serveLineResolver(t *testing.T, src string, compile func() ([]byte, string, error)) (*cudalineinfo.Resolver, uint64) {
+func serveLineResolver(t *testing.T, src string, compile func() ([]byte, string, error)) (*lineinfo.Resolver, uint64) {
 	t.Helper()
 	cubin, ptx, err := compile()
 	if err != nil {
 		t.Fatalf("compile serve.cu: %v", err)
 	}
-	id, err := cuptipcsampling.IdentifyCubin(cubin, len(cubin))
+	id, err := cuptix.IdentifyCubin(cubin, len(cubin))
 	if err != nil {
 		t.Fatalf("identify cubin: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := cudasass.Disassembler{TempDir: t.TempDir()}.Disassemble(ctx, cubin, cudasass.Options{PrintCode: true, SourceLines: true})
+	res, err := isasass.Disassembler{TempDir: t.TempDir()}.Disassemble(ctx, cubin, isasass.Options{PrintCode: true, SourceLines: true})
 	if err != nil {
 		t.Fatalf("nvdisasm: %v", err)
 	}
-	dis, err := cudasass.ParseString(string(res.Stdout))
+	dis, err := isasass.ParseString(string(res.Stdout))
 	if err != nil {
 		t.Fatalf("parse disassembly: %v", err)
 	}
@@ -304,8 +304,8 @@ func serveLineResolver(t *testing.T, src string, compile func() ([]byte, string,
 			kernels = append(kernels, name)
 		}
 	}
-	unit := cudalineinfo.Unit{Name: strings.TrimSuffix(serveSourceName, ".cu"), Source: src, Kernels: kernels}
-	r, err := cudalineinfo.NewResolver(cudalineinfo.Attribute(unit, ptx, dis), cubin)
+	unit := lineinfo.Unit{Name: strings.TrimSuffix(serveSourceName, ".cu"), Source: src, Kernels: kernels}
+	r, err := lineinfo.NewResolver(lineinfo.Attribute(unit, ptx, dis), cubin)
 	if err != nil {
 		t.Fatalf("resolver: %v", err)
 	}
@@ -320,15 +320,15 @@ type servePCSampleStats struct {
 // servePCSampleLines resolves the samples of batches to lines. Serve
 // kernels are those whose names start with "Serve"; their samples are
 // counted in stats.
-func servePCSampleLines(batches []cuptipcsampling.Batch, inv cuptipcsampling.ReasonInventory, r *cudalineinfo.Resolver, crc uint64) ([]cudaotlp.PCSampleLine, servePCSampleStats) {
-	var out []cudaotlp.PCSampleLine
+func servePCSampleLines(batches []cuptix.Batch, inv cuptix.ReasonInventory, r *lineinfo.Resolver, crc uint64) ([]cudaprof.PCSampleLine, servePCSampleStats) {
+	var out []cudaprof.PCSampleLine
 	var stats servePCSampleStats
 	for _, b := range batches {
 		if !b.Valid {
 			continue
 		}
 		for _, pc := range b.PCs {
-			s := cudaotlp.PCSampleLine{Function: pc.Name, Reasons: make(map[string]uint64)}
+			s := cudaprof.PCSampleLine{Function: pc.Name, Reasons: make(map[string]uint64)}
 			for _, rs := range pc.Reasons {
 				name := inv.Lookup(rs.Index)
 				s.Reasons[name] += uint64(rs.Samples)
@@ -339,11 +339,11 @@ func servePCSampleLines(batches []cuptipcsampling.Batch, inv cuptipcsampling.Rea
 			if s.Samples == 0 {
 				continue
 			}
-			loc := r.ResolvePC(cuptipcsampling.ModuleID{CRC: pc.CRC}, pc.Name, pc.Offset)
+			loc := r.ResolvePC(cuptix.ModuleID{CRC: pc.CRC}, pc.Name, pc.Offset)
 			if loc.Resolved {
 				s.File, s.Line = loc.SourceFile, int(loc.SourceLine)
 				for _, in := range loc.InlinedAt {
-					s.InlinedAt = append(s.InlinedAt, cudaotlp.SourceLine{File: in.File, Line: in.Line})
+					s.InlinedAt = append(s.InlinedAt, cudaprof.SourceLine{File: in.File, Line: in.Line})
 				}
 			}
 			if strings.HasPrefix(pc.Name, "Serve") {
@@ -363,25 +363,25 @@ func servePCSampleLines(batches []cuptipcsampling.Batch, inv cuptipcsampling.Rea
 
 // serveStallReasons reads the native reason inventory, which is readable
 // only while sampling is enabled on the context.
-func serveStallReasons(cuCtx driver.Context) (inv cuptipcsampling.ReasonInventory, err error) {
-	disable, err := cuptipcsampling.Enable(cuCtx)
+func serveStallReasons(cuCtx driver.Context) (inv cuptix.ReasonInventory, err error) {
+	disable, err := cuptix.Enable(cuCtx)
 	if disable != nil {
 		defer func() { err = errors.Join(err, disable()) }()
 	}
 	if err != nil {
 		return inv, err
 	}
-	return cuptipcsampling.StallReasons(cuCtx, 1<<10)
+	return cuptix.StallReasons(cuCtx, 1<<10)
 }
 
 // servePCSamplingConfig sizes the collector as examples/nvidia/laya-infer
 // does for a whole request: two output buffers of 64 bytes per PC plus 8 per
 // reason, for every serve kernel and every cuBLASLt kernel a step runs.
-func servePCSamplingConfig(reasons int, period uint32) cuptipcsampling.Config {
+func servePCSamplingConfig(reasons int, period uint32) cuptix.PCSamplingConfig {
 	const outputBytes = 8 << 20
 	stride := uint64(64) + uint64(reasons)*8
 	capacity := min((outputBytes/2-80)/stride, 1<<14)
-	return cuptipcsampling.Config{
+	return cuptix.PCSamplingConfig{
 		Period:            period,
 		WorkerSleepMS:     5,
 		MaxReasons:        reasons,

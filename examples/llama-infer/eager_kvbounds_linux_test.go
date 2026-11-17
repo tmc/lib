@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // kvGuardSentinel fills every KV row of a guarded cache before a test writes
@@ -80,7 +80,7 @@ func (g *guardedKV) fill(t *testing.T) {
 	for i := range fill {
 		fill[i] = kvGuardSentinel
 	}
-	g.each(t, func(_ string, buf cudamem.Slice[float32]) {
+	g.each(t, func(_ string, buf cuda.Slice[float32]) {
 		if err := buf.CopyFromHost(fill); err != nil {
 			t.Fatalf("fill: %v", err)
 		}
@@ -92,7 +92,7 @@ func (g *guardedKV) fill(t *testing.T) {
 func (g *guardedKV) written(t *testing.T, check func(name string, row, written int)) {
 	t.Helper()
 	got := make([]float32, g.rows*g.kvDim)
-	g.each(t, func(name string, buf cudamem.Slice[float32]) {
+	g.each(t, func(name string, buf cuda.Slice[float32]) {
 		if err := buf.CopyToHost(got); err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
@@ -108,7 +108,7 @@ func (g *guardedKV) written(t *testing.T, check func(name string, row, written i
 	})
 }
 
-func (g *guardedKV) each(t *testing.T, f func(name string, buf cudamem.Slice[float32])) {
+func (g *guardedKV) each(t *testing.T, f func(name string, buf cuda.Slice[float32])) {
 	t.Helper()
 	for l := 0; l < g.layers; l++ {
 		layer, err := g.seq.Cache.Layer(l)

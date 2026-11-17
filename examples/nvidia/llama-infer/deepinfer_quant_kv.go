@@ -3,9 +3,9 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudakvrot"
-	"github.com/tmc/lib/nvidia/x/cudaquant"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudakvrot "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudaquant "github.com/tmc/lib/nvidia/x/nn/quant"
 )
 
 // quantizeWeightFP8UE8M0 quantizes a [rows, cols] row-major float32 weight

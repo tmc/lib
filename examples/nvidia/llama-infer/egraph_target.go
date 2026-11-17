@@ -8,8 +8,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // deviceProfile returns the profile of dev: its product's datasheet
@@ -17,21 +17,21 @@ import (
 // memory limits and L2 size read from dev. A device whose name names no listed
 // product, of a target whose products differ in bandwidth, as an sm_89
 // device not named L4, L40S or RTX 4090, is an error.
-func deviceProfile(dev *cuda.Device) (cudadevicetable.Profile, error) {
+func deviceProfile(dev *cuda.Device) (devicetable.Profile, error) {
 	name, err := dev.Name()
 	if err != nil {
-		return cudadevicetable.Profile{}, fmt.Errorf("device name: %w", err)
+		return devicetable.Profile{}, fmt.Errorf("device name: %w", err)
 	}
 	major, minor, err := dev.ComputeCapability()
 	if err != nil {
-		return cudadevicetable.Profile{}, fmt.Errorf("device compute capability: %w", err)
+		return devicetable.Profile{}, fmt.Errorf("device compute capability: %w", err)
 	}
-	p, err := cudadevicetable.LookupDevice(name, major, minor)
+	p, err := devicetable.LookupDevice(name, major, minor)
 	if err != nil {
-		return cudadevicetable.Profile{}, err
+		return devicetable.Profile{}, err
 	}
 	for _, a := range []struct {
-		v    *cudadevicetable.Value
+		v    *devicetable.Value
 		attr driver.DeviceAttribute
 		name string
 	}{
@@ -43,9 +43,9 @@ func deviceProfile(dev *cuda.Device) (cudadevicetable.Profile, error) {
 	} {
 		n, err := dev.Attribute(a.attr)
 		if err != nil {
-			return cudadevicetable.Profile{}, fmt.Errorf("read %s: %w", a.name, err)
+			return devicetable.Profile{}, fmt.Errorf("read %s: %w", a.name, err)
 		}
-		*a.v = cudadevicetable.Value{Value: int64(n), Source: cudadevicetable.Probed, Instrument: a.name}
+		*a.v = devicetable.Value{Value: int64(n), Source: devicetable.Probed, Instrument: a.name}
 	}
 	return p, nil
 }
@@ -57,7 +57,7 @@ func deviceProfile(dev *cuda.Device) (cudadevicetable.Profile, error) {
 // nvidia/x/cmd/cudacompilecheck to see each kernel's registers, spills
 // and shared memory for that target.
 func emitEgraph(dir, target string, cfg *ModelConfig, opt egraphOptions) error {
-	p, err := cudadevicetable.LookupProfile(target)
+	p, err := devicetable.LookupProfile(target)
 	if err != nil {
 		return err
 	}

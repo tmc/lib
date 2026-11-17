@@ -14,7 +14,7 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestShapeOutputHCAdmission(t *testing.T) {
@@ -49,7 +49,7 @@ func TestShapeOutputHCAdmission(t *testing.T) {
 			}
 			// Nil binding is the next safe admission boundary. Invalid owners
 			// must be rejected before even this boundary, never context/launch.
-			err := encodeShapeOutput(state, nil, hc, collapse, 1, shapeOutputWeights{}, cudamem.Slice[byte]{}, cudamem.Slice[float32]{}, 1e-6, 1e-6)
+			err := encodeShapeOutput(state, nil, hc, collapse, 1, shapeOutputWeights{}, cuda.Slice[byte]{}, cuda.Slice[float32]{}, 1e-6, 1e-6)
 			if err == nil {
 				t.Fatal("invalid output admitted")
 			}
@@ -64,7 +64,7 @@ func TestShapeOutputHCAdmission(t *testing.T) {
 	}
 }
 
-func mixTestHalfSlice(t *testing.T, n int) cudamem.Slice[uint16] {
+func mixTestHalfSlice(t *testing.T, n int) cuda.Slice[uint16] {
 	t.Helper()
 	type header struct {
 		ptr      driver.DevicePtr
@@ -72,7 +72,7 @@ func mixTestHalfSlice(t *testing.T, n int) cudamem.Slice[uint16] {
 		elemSize uintptr
 		alloc    unsafe.Pointer
 	}
-	var v cudamem.Slice[uint16]
+	var v cuda.Slice[uint16]
 	typ := reflect.TypeOf(v)
 	if typ.NumField() != 5 || unsafe.Sizeof(v) != unsafe.Sizeof(header{}) {
 		t.Fatal("half slice layout changed")
@@ -105,7 +105,7 @@ func TestShapeHCMixOwnership(t *testing.T) {
 			failed := true
 			allocs, frees, unloads := 0, 0, 0
 			ops := shapeHCMixOperations{
-				alloc: func(n int) (cudamem.Slice[float32], error) {
+				alloc: func(n int) (cuda.Slice[float32], error) {
 					allocs++
 					v := cacheTestSlice(t, n, allocs)
 					if failed && fault == "allocation" {
@@ -134,12 +134,12 @@ func TestShapeHCMixOwnership(t *testing.T) {
 					}
 					return nil
 				},
-				free: func(v *cudamem.Slice[float32]) error {
+				free: func(v *cuda.Slice[float32]) error {
 					frees++
 					if failed && (fault == "free" || fault == "allocation") {
 						return cause
 					}
-					*v = cudamem.Slice[float32]{}
+					*v = cuda.Slice[float32]{}
 					return nil
 				},
 				unload: func(driver.Module) error {

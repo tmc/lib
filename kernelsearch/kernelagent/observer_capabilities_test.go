@@ -2,8 +2,8 @@ package kernelagent
 
 import (
 	"context"
-	"github.com/tmc/lib/nvidia/x/cudasearch"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	cudasearch "github.com/tmc/lib/nvidia/x/ir/rank"
 	"testing"
 )
 

@@ -13,9 +13,9 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // Count every completed step as the backend does, then exercise the production
@@ -26,13 +26,13 @@ func TestServeTelemetryExportIncludesUntracedSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock := nvtelemetry.NewFakeClock(0, 0)
-	monitor := newGPUMonitor(nvtelemetry.NewMonitor(steadyGPU{}, nvtelemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond}), "", nil)
+	clock := telemetry.NewFakeClock(0, 0)
+	monitor := newGPUMonitor(telemetry.NewMonitor(steadyGPU{}, telemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond}), "", nil)
 	defer monitor.close()
 	s := &serveStep{runtimeSnapshot: m.Snapshot(), telemetry: monitor, serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}}
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 	tr := syntheticServeTrace(s, sh)
-	s.iket = &serveIKET{traceID: cudaotlp.DeterministicTraceID("telemetry"), sessionSpanID: cudaotlp.DeterministicSpanID("telemetry"), otlpOut: out, probes: &serveProbeOps{set: func(driver.DevicePtr) error { return nil }, reset: func(*cuda.Stream) error { return nil }, drain: func(string) (*iket.Trace, error) { return tr, nil }}}
+	s.iket = &serveIKET{traceID: cudaprof.DeterministicTraceID("telemetry"), sessionSpanID: cudaprof.DeterministicSpanID("telemetry"), otlpOut: out, probes: &serveProbeOps{set: func(driver.DevicePtr) error { return nil }, reset: func(*cuda.Stream) error { return nil }, drain: func(string) (*iket.Trace, error) { return tr, nil }}}
 	for i := 0; i < 17; i++ {
 		s.traceStepID = uint64(i)
 		s.traceSelectionValid = false
@@ -50,7 +50,7 @@ func TestServeTelemetryExportIncludesUntracedSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil {
 		t.Fatal(err)
 	}

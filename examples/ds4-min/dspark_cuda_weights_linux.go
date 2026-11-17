@@ -12,7 +12,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // cudaDSparkWeights owns resident immutable support bytes on the target
@@ -24,7 +23,7 @@ type cudaDSparkWeights struct {
 	device        *cuda.Device
 	model         *dsparkModel
 	tensors       map[string]cudaModelTensor
-	storage       []cudamem.Slice[byte]
+	storage       []cuda.Slice[byte]
 	closed        bool
 	module        driver.Module
 	moduleCleanup []driver.Module
@@ -63,7 +62,7 @@ func newCUDADSparkWeights(device *cuda.Device, model *dsparkModel) (_ *cudaDSpar
 		if e != nil {
 			return nil, e
 		}
-		memory, e := cudamem.Alloc[byte](device, int(bytes))
+		memory, e := cuda.Alloc[byte](device, int(bytes))
 		if memory.Ptr() != 0 {
 			w.storage = append(w.storage, memory)
 		}
@@ -158,7 +157,7 @@ func (w *cudaDSparkWeights) close() error {
 		return cleanupErr
 	}
 	var err error
-	w.storage, err = releaseDSparkHandles(w.storage, func(memory cudamem.Slice[byte]) error { return memory.Free() })
+	w.storage, err = releaseDSparkHandles(w.storage, func(memory cuda.Slice[byte]) error { return memory.Close() })
 	if err != nil {
 		return err
 	}

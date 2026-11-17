@@ -6,7 +6,7 @@ import (
 	"log"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 func main() {

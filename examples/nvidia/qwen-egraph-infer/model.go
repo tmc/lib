@@ -5,29 +5,29 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // GPULayerWeights holds GPU-allocated parameter buffers for one transformer layer.
 type GPULayerWeights struct {
-	InputNorm cudamem.Slice[float32]
-	PostNorm  cudamem.Slice[float32]
-	WQ        cudamem.Slice[float32]
-	WK        cudamem.Slice[float32]
-	WV        cudamem.Slice[float32]
-	WO        cudamem.Slice[float32]
-	WGate     cudamem.Slice[float32]
-	WUp       cudamem.Slice[float32]
-	WDown     cudamem.Slice[float32]
+	InputNorm cuda.Slice[float32]
+	PostNorm  cuda.Slice[float32]
+	WQ        cuda.Slice[float32]
+	WK        cuda.Slice[float32]
+	WV        cuda.Slice[float32]
+	WO        cuda.Slice[float32]
+	WGate     cuda.Slice[float32]
+	WUp       cuda.Slice[float32]
+	WDown     cuda.Slice[float32]
 }
 
 // GPUModelWeights holds all model weights residing in GPU device memory.
 type GPUModelWeights struct {
-	EmbedTokens cudamem.Slice[float32]
+	EmbedTokens cuda.Slice[float32]
 	Layers      []GPULayerWeights
-	Norm        cudamem.Slice[float32]
-	LMHead      cudamem.Slice[float32] // EmbedTokens itself when tied
+	Norm        cuda.Slice[float32]
+	LMHead      cuda.Slice[float32] // EmbedTokens itself when tied
 
 	tied bool // LMHead is EmbedTokens
 }
@@ -35,24 +35,24 @@ type GPUModelWeights struct {
 // Free releases all GPU memory buffers.
 func (mw *GPUModelWeights) Free() {
 	if mw.EmbedTokens.Len() > 0 {
-		mw.EmbedTokens.Free()
+		mw.EmbedTokens.Close()
 	}
 	for _, l := range mw.Layers {
-		l.InputNorm.Free()
-		l.PostNorm.Free()
-		l.WQ.Free()
-		l.WK.Free()
-		l.WV.Free()
-		l.WO.Free()
-		l.WGate.Free()
-		l.WUp.Free()
-		l.WDown.Free()
+		l.InputNorm.Close()
+		l.PostNorm.Close()
+		l.WQ.Close()
+		l.WK.Close()
+		l.WV.Close()
+		l.WO.Close()
+		l.WGate.Close()
+		l.WUp.Close()
+		l.WDown.Close()
 	}
 	if mw.Norm.Len() > 0 {
-		mw.Norm.Free()
+		mw.Norm.Close()
 	}
 	if mw.LMHead.Len() > 0 && !mw.tied {
-		mw.LMHead.Free()
+		mw.LMHead.Close()
 	}
 }
 
@@ -182,30 +182,30 @@ func LoadGPUModel(dev *cuda.Device, modelDir string, cfg *QwenConfig) (*GPUModel
 		want[s.name] = true
 	}
 
-	upload := func(data []float32) (cudamem.Slice[float32], error) {
-		s, err := cudamem.Alloc[float32](dev, len(data))
+	upload := func(data []float32) (cuda.Slice[float32], error) {
+		s, err := cuda.Alloc[float32](dev, len(data))
 		if err != nil {
-			return cudamem.Slice[float32]{}, err
+			return cuda.Slice[float32]{}, err
 		}
 		if err := s.CopyFromHost(data); err != nil {
-			s.Free()
-			return cudamem.Slice[float32]{}, err
+			s.Close()
+			return cuda.Slice[float32]{}, err
 		}
 		return s, nil
 	}
 	var loadErr error
-	getTensor := func(name string) cudamem.Slice[float32] {
+	getTensor := func(name string) cuda.Slice[float32] {
 		if loadErr != nil {
-			return cudamem.Slice[float32]{}
+			return cuda.Slice[float32]{}
 		}
 		if !want[name] {
 			loadErr = fmt.Errorf("tensor %s is not in modelTensors", name)
-			return cudamem.Slice[float32]{}
+			return cuda.Slice[float32]{}
 		}
 		t, err := sw.Tensor(name)
 		if err != nil {
 			loadErr = err
-			return cudamem.Slice[float32]{}
+			return cuda.Slice[float32]{}
 		}
 		s, err := upload(decodeTensorToFloat32(t.Data, string(t.Dtype)))
 		if err != nil {

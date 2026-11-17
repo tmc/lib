@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type shapeIndexerWeights struct {
@@ -22,7 +22,7 @@ type shapeDecodeWeights struct {
 	ffn                           []shapeFFNWeights
 	compressor, indexerCompressor []shapeCompressorWeights
 	indexer                       []shapeIndexerWeights
-	sinks                         []cudamem.Slice[float32]
+	sinks                         []cuda.Slice[float32]
 	output                        shapeOutputWeights
 }
 
@@ -151,7 +151,7 @@ func validateShapeDecodeTensor(c dsv4shape.Config, binding *dsv4shape.Binding, t
 // some cache writes may already have been enqueued; retrying the position would
 // duplicate compressor updates. Logits are a borrowed view valid until Step or
 // Close. Finiteness gates currently synchronize and read full block outputs.
-func (s *cudaShapeDecode) Step(token uint32, rmsEpsilon, hcEpsilon float32) (logits cudamem.Slice[float32], err error) {
+func (s *cudaShapeDecode) Step(token uint32, rmsEpsilon, hcEpsilon float32) (logits cuda.Slice[float32], err error) {
 	if s == nil {
 		return logits, errors.New("cuda shape decode: nil state")
 	}

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // KVSession names the agent branch a request belongs to, so that the

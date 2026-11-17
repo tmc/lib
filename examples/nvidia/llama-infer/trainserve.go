@@ -5,8 +5,8 @@ import (
 	"math"
 	"sync"
 
-	"github.com/tmc/lib/nvidia/x/cudamega"
-	"github.com/tmc/lib/nvidia/x/cudaoptim"
+	"github.com/tmc/lib/nvidia/x/nn/train"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // trainServe serves greedy completions while it trains. Each completion
@@ -18,8 +18,8 @@ import (
 type trainServe struct {
 	cfg   *ModelConfig
 	model *llamaF64
-	ring  *cudamega.WeightShadowRing
-	opt   cudaoptim.Config
+	ring  *mega.WeightShadowRing
+	opt   train.Config
 
 	mu      sync.Mutex // serializes training steps; guards the fields below
 	step    int
@@ -29,7 +29,7 @@ type trainServe struct {
 }
 
 // newTrainServe publishes w as epoch 1.
-func newTrainServe(cfg *ModelConfig, w *ModelWeights, opt cudaoptim.Config) (*trainServe, error) {
+func newTrainServe(cfg *ModelConfig, w *ModelWeights, opt train.Config) (*trainServe, error) {
 	model, err := newLlamaF64(cfg, w)
 	if err != nil {
 		return nil, fmt.Errorf("train serve: %w", err)
@@ -38,7 +38,7 @@ func newTrainServe(cfg *ModelConfig, w *ModelWeights, opt cudaoptim.Config) (*tr
 	if err != nil {
 		return nil, fmt.Errorf("train serve: %w", err)
 	}
-	ring, err := cudamega.NewWeightShadowRing(cudamega.WeightShadowConfig{FuncPrefix: "llama", TotalParams: model.size, ElemBytes: 4, Banks: 2})
+	ring, err := mega.NewWeightShadowRing(mega.WeightShadowConfig{FuncPrefix: "llama", TotalParams: model.size, ElemBytes: 4, Banks: 2})
 	if err != nil {
 		return nil, fmt.Errorf("train serve: %w", err)
 	}
@@ -119,7 +119,7 @@ func (s *trainServe) trainStep(tokens, targets []int) (epoch uint32, loss float6
 		}
 	}
 	master, m, v := clone32(s.master), clone32(s.m), clone32(s.v)
-	if err := cudaoptim.StepAdamWMasterToBF16(master, grad, m, v, s.scratch, s.step+1, s.opt); err != nil {
+	if err := train.StepAdamWMasterToBF16(master, grad, m, v, s.scratch, s.step+1, s.opt); err != nil {
 		return 0, loss, fmt.Errorf("train serve: %w", err)
 	}
 	epoch, _, err = s.ring.PublishStep(master)

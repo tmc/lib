@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // jitterStepBuffers returns the buffers eg's kernels would leave after one
@@ -120,7 +120,7 @@ func TestEgraphIKETGolden(t *testing.T) {
 // across steps, as egraphIKET.read does.
 func BenchmarkEgraphIKETStep(b *testing.B) {
 	cfg := llama32_1B
-	p, err := cudadevicetable.LookupProfile("L4")
+	p, err := devicetable.LookupProfile("L4")
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/fabric/nvl72"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,9 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamultimem"
 )
 
 func TestPartitionReportIKETAndGreenContextIntegration(t *testing.T) {
@@ -137,7 +136,7 @@ func TestPlanUnicastTMARingAndDeviceAllReduce(t *testing.T) {
 		t.Errorf("generated CUDA source missing function name")
 	}
 
-	mm121, err := PlanDeviceAllReduce("sm_121a", 2, 0, 1024, cudamultimem.PrecBF16x2)
+	mm121, err := PlanDeviceAllReduce("sm_121a", 2, 0, 1024, nvl72.PrecBF16x2)
 	if err != nil {
 		t.Fatalf("PlanDeviceAllReduce(sm_121a): %v", err)
 	}
@@ -145,7 +144,7 @@ func TestPlanUnicastTMARingAndDeviceAllReduce(t *testing.T) {
 		t.Errorf("sm_121a plan UsesHardwareMultimem() = true, want false (P2P fallback)")
 	}
 
-	mm100, err := PlanDeviceAllReduce("sm_100a", 4, 0, 1024, cudamultimem.PrecBF16x2)
+	mm100, err := PlanDeviceAllReduce("sm_100a", 4, 0, 1024, nvl72.PrecBF16x2)
 	if err != nil {
 		t.Fatalf("PlanDeviceAllReduce(sm_100a): %v", err)
 	}

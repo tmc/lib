@@ -7,10 +7,8 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 //go:embed afmoe_attention.cu
@@ -37,8 +35,8 @@ type afmoeAttentionModule struct {
 }
 
 func compileAfmoeAttentionModule(dev *cuda.Device) (*afmoeAttentionModule, error) {
-	compiled, err := nvrtcx.Compile(afmoeAttentionCUDA,
-		nvrtcx.WithName("afmoe_attention.cu"), nvrtcx.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(afmoeAttentionCUDA,
+		nvrtc.WithName("afmoe_attention.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return nil, fmt.Errorf("compile afmoe attention: %w", releaseErrorOwner(err))
 	}
@@ -112,13 +110,13 @@ func (m *afmoeAttentionModule) close(unload func(*driver.Module) error) error {
 	return nil
 }
 
-type afmoeKernelEmitter func(*cudalaunch.Launcher, ...any) error
+type afmoeKernelEmitter func(*cuda.Launcher, ...any) error
 
 // emitHeadNorm normalizes in into out, which must be the same buffer or
 // disjoint from it. It requires BF16-rounded input and BF16-valued norm
 // weights in float32 buffers. It rounds normalized values before multiplying
 // the weights.
-func (m *afmoeAttentionModule) emitHeadNorm(in, out, weight cudamem.Slice[float32], heads, headDim int, eps float32, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitHeadNorm(in, out, weight cuda.Slice[float32], heads, headDim int, eps float32, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.headNorm == 0 || emit == nil {
 		return fmt.Errorf("afmoe head norm: module or emitter unavailable")
 	}
@@ -128,11 +126,11 @@ func (m *afmoeAttentionModule) emitHeadNorm(in, out, weight cudamem.Slice[float3
 	if in.Ptr() != out.Ptr() && afmoeCoreOverlap(in.Ptr(), in.Len()*4, out.Ptr(), out.Len()*4) {
 		return fmt.Errorf("afmoe head norm: partially overlapping input and output")
 	}
-	return emit(cudalaunch.Kernel(m.headNorm).Grid(uint32(heads), 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.headNorm).Grid(uint32(heads), 1, 1).Block(256, 1, 1),
 		in, out, weight, int32(heads), int32(headDim), eps)
 }
 
-func (m *afmoeAttentionModule) emitHeadNormAt(cache, weight cudamem.Slice[float32], pos cudamem.Slice[int32], maxPos, heads, headDim int, eps float32, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitHeadNormAt(cache, weight cuda.Slice[float32], pos cuda.Slice[int32], maxPos, heads, headDim int, eps float32, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.headNormAt == 0 || emit == nil {
 		return fmt.Errorf("afmoe head norm: module or emitter unavailable")
 	}
@@ -146,22 +144,22 @@ func (m *afmoeAttentionModule) emitHeadNormAt(cache, weight cudamem.Slice[float3
 	if afmoeCoreOverlap(cache.Ptr(), cache.Len()*4, weight.Ptr(), weight.Len()*4) || afmoeCoreOverlap(cache.Ptr(), cache.Len()*4, pos.Ptr(), 4) {
 		return fmt.Errorf("afmoe head norm: overlapping buffers")
 	}
-	return emit(cudalaunch.Kernel(m.headNormAt).Grid(uint32(heads), 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.headNormAt).Grid(uint32(heads), 1, 1).Block(256, 1, 1),
 		cache, weight, pos, int32(maxPos), int32(heads), int32(headDim), eps)
 }
 
-func (m *afmoeAttentionModule) emitRoPE(x cudamem.Slice[float32], heads, headDim, pos int, theta float32, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitRoPE(x cuda.Slice[float32], heads, headDim, pos int, theta float32, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.rope == 0 || emit == nil {
 		return fmt.Errorf("afmoe rope: module or emitter unavailable")
 	}
 	if heads <= 0 || headDim <= 0 || headDim%2 != 0 || heads > math.MaxInt32/headDim || x.Len() != heads*headDim || pos < 0 || pos > math.MaxInt32 || theta <= 0 || math.IsNaN(float64(theta)) || math.IsInf(float64(theta), 0) {
 		return fmt.Errorf("afmoe rope: invalid dimensions, position or theta")
 	}
-	return emit(cudalaunch.Kernel(m.rope).Grid(uint32((heads*(headDim/2)+255)/256), 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.rope).Grid(uint32((heads*(headDim/2)+255)/256), 1, 1).Block(256, 1, 1),
 		x, int32(heads), int32(headDim), int32(pos), theta)
 }
 
-func (m *afmoeAttentionModule) emitRoPEAt(x cudamem.Slice[float32], pos cudamem.Slice[int32], maxPos int, rowIndexed bool, heads, headDim int, theta float32, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitRoPEAt(x cuda.Slice[float32], pos cuda.Slice[int32], maxPos int, rowIndexed bool, heads, headDim int, theta float32, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.ropeAt == 0 || emit == nil {
 		return fmt.Errorf("afmoe rope: module or emitter unavailable")
 	}
@@ -179,7 +177,7 @@ func (m *afmoeAttentionModule) emitRoPEAt(x cudamem.Slice[float32], pos cudamem.
 	if x.Len() != wantLen || x.Len() > math.MaxInt/4 || afmoeCoreOverlap(x.Ptr(), x.Len()*4, pos.Ptr(), 4) {
 		return fmt.Errorf("afmoe rope: invalid or overlapping buffers")
 	}
-	return emit(cudalaunch.Kernel(m.ropeAt).Grid(uint32((heads*(headDim/2)+255)/256), 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.ropeAt).Grid(uint32((heads*(headDim/2)+255)/256), 1, 1).Block(256, 1, 1),
 		x, pos, int32(maxPos), row, int32(heads), int32(headDim), theta)
 }
 
@@ -187,7 +185,7 @@ func (m *afmoeAttentionModule) emitRoPEAt(x cudamem.Slice[float32], pos cudamem.
 // window includes that token. It uses at most 48 KiB shared memory, so longer
 // contexts need a different attention implementation rather than an oversized
 // launch. Q/K/V and gate projections must already have rounded to BF16.
-func (m *afmoeAttentionModule) emitDecode(q, keys, values, out cudamem.Slice[float32], s afmoeAttentionShape, pos, window int, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitDecode(q, keys, values, out cuda.Slice[float32], s afmoeAttentionShape, pos, window int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.decode == 0 || emit == nil {
 		return fmt.Errorf("afmoe attention: module or emitter unavailable")
 	}
@@ -206,14 +204,14 @@ func (m *afmoeAttentionModule) emitDecode(q, keys, values, out cudamem.Slice[flo
 	if shared > 48*1024 {
 		return fmt.Errorf("afmoe attention: %d shared bytes exceed baseline limit", shared)
 	}
-	return emit(cudalaunch.Kernel(m.decode).Grid(uint32(s.Heads), 1, 1).Block(256, 1, 1).SharedMem(uint32(shared)),
+	return emit(cuda.RawKernel(m.decode).Grid(uint32(s.Heads), 1, 1).Block(256, 1, 1).SharedMem(uint32(shared)),
 		q, keys, values, out, int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(pos), int32(window))
 }
 
 // emitDecodeTokens is emitDecode for tokens token-major rows of q and out:
 // row t is the query at position pos+t. It must run after the cache rows
 // through pos+tokens-1 are written; row t reads rows at most pos+t.
-func (m *afmoeAttentionModule) emitDecodeTokens(q, keys, values, out cudamem.Slice[float32], s afmoeAttentionShape, pos, tokens, window int, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitDecodeTokens(q, keys, values, out cuda.Slice[float32], s afmoeAttentionShape, pos, tokens, window int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.decodeTokens == 0 || emit == nil {
 		return fmt.Errorf("afmoe attention tokens: module or emitter unavailable")
 	}
@@ -239,7 +237,7 @@ func (m *afmoeAttentionModule) emitDecodeTokens(q, keys, values, out cudamem.Sli
 	if shared > 48*1024 {
 		return fmt.Errorf("afmoe attention tokens: %d shared bytes exceed baseline limit", shared)
 	}
-	return emit(cudalaunch.Kernel(m.decodeTokens).Grid(uint32(s.Heads), uint32(tokens), 1).Block(256, 1, 1).SharedMem(uint32(shared)),
+	return emit(cuda.RawKernel(m.decodeTokens).Grid(uint32(s.Heads), uint32(tokens), 1).Block(256, 1, 1).SharedMem(uint32(shared)),
 		q, keys, values, out, int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(pos), int32(window))
 }
 
@@ -253,7 +251,7 @@ func afmoePrefillFits(s afmoeAttentionShape) bool {
 // out when gate is not the zero slice. Its outputs keep the BF16 rounding
 // points of those kernels but sum in a different order, so they may differ
 // from them by BF16 rounding. The caller checks afmoePrefillFits(s).
-func (m *afmoeAttentionModule) emitPrefill(q, keys, values, gate, out cudamem.Slice[float32], s afmoeAttentionShape, pos, tokens, window int, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitPrefill(q, keys, values, gate, out cuda.Slice[float32], s afmoeAttentionShape, pos, tokens, window int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.prefill == 0 || emit == nil {
 		return fmt.Errorf("afmoe attention prefill: module or emitter unavailable")
 	}
@@ -275,7 +273,7 @@ func (m *afmoeAttentionModule) emitPrefill(q, keys, values, gate, out cudamem.Sl
 			return fmt.Errorf("afmoe attention prefill: unaligned buffer")
 		}
 	}
-	for _, in := range []cudamem.Slice[float32]{q, keys, values} {
+	for _, in := range []cuda.Slice[float32]{q, keys, values} {
 		if afmoeCoreOverlap(out.Ptr(), out.Len()*4, in.Ptr(), in.Len()*4) {
 			return fmt.Errorf("afmoe attention prefill: overlapping attention buffers")
 		}
@@ -288,11 +286,11 @@ func (m *afmoeAttentionModule) emitPrefill(q, keys, values, gate, out cudamem.Sl
 		gatePtr = gate.Ptr()
 	}
 	perBlock := 64 / (s.Heads / s.KVHeads)
-	return emit(cudalaunch.Kernel(m.prefill).Grid(uint32(s.KVHeads), afmoeTiles(tokens, perBlock), 1).Block(128, 1, 1),
+	return emit(cuda.RawKernel(m.prefill).Grid(uint32(s.KVHeads), afmoeTiles(tokens, perBlock), 1).Block(128, 1, 1),
 		q, keys, values, gatePtr, out, int32(s.Heads), int32(s.KVHeads), int32(pos), int32(tokens), int32(window))
 }
 
-func (m *afmoeAttentionModule) emitDecodeAt(q, keys, values, out cudamem.Slice[float32], pos cudamem.Slice[int32], maxPos int, s afmoeAttentionShape, window int, emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitDecodeAt(q, keys, values, out cuda.Slice[float32], pos cuda.Slice[int32], maxPos int, s afmoeAttentionShape, window int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.decodeAt == 0 || emit == nil {
 		return fmt.Errorf("afmoe attention: module or emitter unavailable")
 	}
@@ -317,17 +315,17 @@ func (m *afmoeAttentionModule) emitDecodeAt(q, keys, values, out cudamem.Slice[f
 	if shared > 48*1024 {
 		return fmt.Errorf("afmoe attention: %d shared bytes exceed baseline limit", shared)
 	}
-	return emit(cudalaunch.Kernel(m.decodeAt).Grid(uint32(s.Heads), 1, 1).Block(256, 1, 1).SharedMem(uint32(shared)),
+	return emit(cuda.RawKernel(m.decodeAt).Grid(uint32(s.Heads), 1, 1).Block(256, 1, 1).SharedMem(uint32(shared)),
 		q, keys, values, out, pos, int32(maxPos), int32(s.Heads), int32(s.KVHeads), int32(s.HeadDim), int32(window))
 }
 
-func (m *afmoeAttentionModule) emitGate(out, gate cudamem.Slice[float32], emit afmoeKernelEmitter) error {
+func (m *afmoeAttentionModule) emitGate(out, gate cuda.Slice[float32], emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.gate == 0 || emit == nil {
 		return fmt.Errorf("afmoe attention gate: module or emitter unavailable")
 	}
 	if out.Len() <= 0 || out.Len() != gate.Len() || out.Len() > math.MaxInt32-255 {
 		return fmt.Errorf("afmoe attention gate: invalid dimensions")
 	}
-	return emit(cudalaunch.Kernel(m.gate).Grid(uint32((out.Len()+255)/256), 1, 1).Block(256, 1, 1),
+	return emit(cuda.RawKernel(m.gate).Grid(uint32((out.Len()+255)/256), 1, 1).Block(256, 1, 1),
 		out, gate, int32(out.Len()))
 }

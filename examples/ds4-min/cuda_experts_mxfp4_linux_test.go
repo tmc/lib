@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAMXFP4SelectedValueAndMutants(t *testing.T) {
@@ -64,11 +64,11 @@ func TestCUDAMXFP4SelectedValueAndMutants(t *testing.T) {
 				}
 			})
 			tensor := cudaSynthTensor(t, r, "mxfp4-fixture", typeMXFP4, []uint64{k, m, e}, weights)
-			dIDs, err := cudamem.Alloc[int32](r.device, len(ids))
+			dIDs, err := cuda.Alloc[int32](r.device, len(ids))
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = dIDs.Free() })
+			t.Cleanup(func() { _ = dIDs.Close() })
 			if err := dIDs.CopyFromHost(ids); err != nil {
 				t.Fatal(err)
 			}
@@ -77,11 +77,11 @@ func TestCUDAMXFP4SelectedValueAndMutants(t *testing.T) {
 				if !slotted {
 					input = x[:k/32*36]
 				}
-				dInput, err := cudamem.Alloc[byte](r.device, len(input))
+				dInput, err := cuda.Alloc[byte](r.device, len(input))
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer dInput.Free()
+				defer dInput.Close()
 				if err := dInput.CopyFromHost(input); err != nil {
 					t.Fatal(err)
 				}
@@ -136,11 +136,11 @@ func testCUDAMXFP4ZeroScale(t *testing.T, r *cudaFoundation, consumer *cudaMXFP4
 		raw[255*17+i] = 0x22
 	}
 	tensor := cudaSynthTensor(t, r, "mxfp4-zero", typeMXFP4, []uint64{32, 1, 256}, raw)
-	ids, err := cudamem.Alloc[int32](r.device, 1)
+	ids, err := cuda.Alloc[int32](r.device, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ids.Free()
+	defer ids.Close()
 	if err := ids.CopyFromHost([]int32{255}); err != nil {
 		t.Fatal(err)
 	}
@@ -149,11 +149,11 @@ func testCUDAMXFP4ZeroScale(t *testing.T, r *cudaFoundation, consumer *cudaMXFP4
 	for i := 4; i < 36; i++ {
 		input[i] = 1
 	}
-	x, err := cudamem.Alloc[byte](r.device, 36)
+	x, err := cuda.Alloc[byte](r.device, 36)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer x.Free()
+	defer x.Close()
 	if err := x.CopyFromHost(input); err != nil {
 		t.Fatal(err)
 	}

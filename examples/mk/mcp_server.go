@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // KernelReportEntry summarizes a single kernel's profiling metrics in a

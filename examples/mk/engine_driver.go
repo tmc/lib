@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 // DefaultHotReloadMaxFirstStepDuration is the M1 / Phase 6b budget (< 5.0 s)
@@ -141,7 +141,7 @@ type CandidateControlResponse struct {
 }
 
 type hotswapSlotSnapshot struct {
-	state      cudahotswap.State
+	state      hotswap.State
 	digest     string
 	registered bool
 }
@@ -152,7 +152,7 @@ type hotswapSlotSnapshot struct {
 type EngineCandidateDriver struct {
 	mu               sync.Mutex
 	engine           *BatchEngine
-	hotswapSvc       *cudahotswap.Service
+	hotswapSvc       *hotswap.Service
 	hotswapSlotName  string
 	activeSlot       hotswapSlotSnapshot
 	championSlot     hotswapSlotSnapshot
@@ -171,7 +171,7 @@ func NewEngineCandidateDriver(engine *BatchEngine) *EngineCandidateDriver {
 
 // BindHotswapService attaches a live cudahotswap.Service for C1(a) PTX/CUBIN
 // module management alongside the engine's step kernels.
-func (d *EngineCandidateDriver) BindHotswapService(svc *cudahotswap.Service, slotName string) {
+func (d *EngineCandidateDriver) BindHotswapService(svc *hotswap.Service, slotName string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.hotswapSvc = svc
@@ -242,7 +242,7 @@ func (d *EngineCandidateDriver) LoadAndRecapture(ctx context.Context, spec Candi
 		if srcText == "" {
 			srcText = string(spec.PTX)
 		}
-		hsSource := cudahotswap.Source{
+		hsSource := hotswap.Source{
 			Code:     srcText,
 			Filename: "serve_step_candidate.cu",
 			Entry:    syms[0],
@@ -253,8 +253,8 @@ func (d *EngineCandidateDriver) LoadAndRecapture(ctx context.Context, spec Candi
 			if err != nil {
 				return CandidateControlResponse{}, fmt.Errorf("candidate driver: cudahotswap register: %w", err)
 			}
-			if _, err := d.hotswapSvc.SetCheck(d.hotswapSlotName, cudahotswap.CheckConfig{
-				Checker: func(_ context.Context, _ cudahotswap.State) error { return nil },
+			if _, err := d.hotswapSvc.SetCheck(d.hotswapSlotName, hotswap.CheckConfig{
+				Checker: func(_ context.Context, _ hotswap.State) error { return nil },
 			}, "candidate-driver-check"); err != nil {
 				return CandidateControlResponse{}, fmt.Errorf("candidate driver: cudahotswap set check: %w", err)
 			}

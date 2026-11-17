@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAQualificationQ81BatchQuantize(t *testing.T) {
@@ -58,8 +58,8 @@ func TestCUDAQualificationQ81BatchQuantize(t *testing.T) {
 	out := cudaExpertAllocBytes(t, r, batch*cols/32*36)
 	for _, bad := range []struct {
 		name                string
-		in                  cudamem.Slice[float32]
-		out                 cudamem.Slice[byte]
+		in                  cuda.Slice[float32]
+		out                 cuda.Slice[byte]
 		cols, stride, batch int
 	}{
 		{"zero batch", in, out, cols, stride, 0},

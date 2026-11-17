@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // A stepTracer brackets the prefill and the decode steps of the run it
@@ -83,7 +83,7 @@ type egraphIKETTracer struct {
 
 	eg     *egraphDecoder
 	cfg    *ModelConfig
-	sample cudaotlp.TraceSample
+	sample cudaprof.TraceSample
 	tele   *gpuTelemetry // nil without telemetry
 }
 

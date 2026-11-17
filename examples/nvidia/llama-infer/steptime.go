@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudatrace"
-	"github.com/tmc/lib/nvidia/x/perfetto"
+
+	"github.com/tmc/lib/nvidia/x/host/perfetto"
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // stepTimer measures one forward pass on the device with CUDA events and
@@ -27,10 +27,10 @@ type stepTimer struct {
 	// its work. A retried close does not probe the stream again, since a
 	// close that failed may already have destroyed it.
 	drained bool
-	clock   *cudatrace.Clock
+	clock   *obs_cudaprof.Clock
 	track   uint64
-	prof    *cudaprof.Session
-	tracer  *cudatrace.Tracer
+	prof    *obs_cudaprof.Session
+	tracer  *obs_cudaprof.Tracer
 	source  string
 	// steps holds the wall and event interval of every measured step,
 	// in order.
@@ -58,7 +58,7 @@ var errTimerClosed = errors.New("step timer closed")
 // If building fails, newStepTimer releases what it built. If that release
 // fails too, it returns the partly built timer along with both errors, and
 // the caller must close it.
-func newStepTimer(dev *cuda.Device, prof *cudaprof.Session, tracer *cudatrace.Tracer, source string) (*stepTimer, error) {
+func newStepTimer(dev *cuda.Device, prof *obs_cudaprof.Session, tracer *obs_cudaprof.Tracer, source string) (*stepTimer, error) {
 	st := &stepTimer{prof: prof, tracer: tracer, source: source}
 	return st.build(dev.NewStream, dev.NewEvent, st.setup, st.close)
 }
@@ -97,7 +97,7 @@ func (st *stepTimer) build(newStream func() (*cuda.Stream, error), newEvent func
 // setup calibrates the timer's clock and registers its stream with the
 // tracer, if any.
 func (st *stepTimer) setup() error {
-	clock, err := cudatrace.Calibrate(context.Background(), st.stream, st.anchor)
+	clock, err := obs_cudaprof.Calibrate(context.Background(), st.stream, st.anchor)
 	if err != nil {
 		return err
 	}
@@ -236,7 +236,7 @@ func (st *stepTimer) measure(ctx context.Context, name string, annotations []per
 	}
 	st.steps = append(st.steps, stepTime{wall: time.Since(t0), event: d})
 	if st.prof != nil {
-		st.prof.RecordDetailedSample(ctx, "GPUForwardPass", st.source, 0, 0, cudaprof.SampleValues{
+		st.prof.RecordDetailedSample(ctx, "GPUForwardPass", st.source, 0, 0, obs_cudaprof.SampleValues{
 			Samples:  1,
 			GPUNanos: int64(d),
 		})

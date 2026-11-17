@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4expertcache"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 type cudaStreamingTestLoadError struct {
@@ -80,8 +79,8 @@ func TestCUDAStreamingRuntimeCloseRetainsReader(t *testing.T) {
 		t.Fatal("missing completion fault")
 	}
 	arenaFrees := 0
-	r := &cudaRuntime{streamingRequest: q, arena: new(cudamem.Arena), cleanupOps: &cudaChildCleanupOperations{
-		arena: func(*cudamem.Arena) error { arenaFrees++; return nil },
+	r := &cudaRuntime{streamingRequest: q, arena: new(cuda.Arena), cleanupOps: &cudaChildCleanupOperations{
+		arena: func(*cuda.Arena) error { arenaFrees++; return nil },
 	}}
 	if err := r.Close(); err == nil || r.arena == nil || q.pending != consumer || arenaFrees != 0 {
 		t.Fatal("runtime released activation owner before reader")

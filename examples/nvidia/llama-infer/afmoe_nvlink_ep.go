@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 //go:embed afmoe_nvlink_ep.cu

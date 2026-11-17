@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // scheduledSteps returns the steps the request took part in.
@@ -39,9 +39,9 @@ func waitDone(t *testing.T, tr *requestTrace) {
 }
 
 // inspectTrace checks a request trace against the cudaotlp vocabulary.
-func inspectTrace(t *testing.T, spans []cudaotlp.Span) cudaotlp.ExportStats {
+func inspectTrace(t *testing.T, spans []cudaprof.Span) cudaprof.ExportStats {
 	t.Helper()
-	stats, err := cudaotlp.InspectExport(spans)
+	stats, err := cudaprof.InspectExport(spans)
 	if err != nil {
 		t.Fatalf("InspectExport: %v", err)
 	}
@@ -283,9 +283,9 @@ func TestRequestTraceWrite(t *testing.T) {
 		t.Fatal("trace written with a step pending")
 	case <-time.After(50 * time.Millisecond):
 	}
-	step := cudaotlp.Span{TraceID: tr.TraceID, SpanID: "1111111111111111", ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2,
-		Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep, "step.index": 7, "request.id": "req-1"}}
-	tr.endStep([]cudaotlp.Span{step}, nil)
+	step := cudaprof.Span{TraceID: tr.TraceID, SpanID: "1111111111111111", ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2,
+		Attrs: map[string]any{"span_kind": cudaprof.SpanKindStep, "step.index": 7, "request.id": "req-1"}}
+	tr.endStep([]cudaprof.Span{step}, nil)
 	waitDone(t, tr)
 	if tr.err != nil {
 		t.Fatal(tr.err)
@@ -297,7 +297,7 @@ func TestRequestTraceWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans, err := cudaotlp.ReadSpansJSONL(bytes.NewReader(data))
+	spans, err := cudaprof.ReadSpansJSONL(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,8 +309,8 @@ func TestRequestTraceWrite(t *testing.T) {
 			t.Errorf("%s = %v, want %s", k, got, want)
 		}
 	}
-	if stats := inspectTrace(t, spans); stats.ByKind[cudaotlp.SpanKindRequest] != 1 {
-		t.Errorf("request spans = %d, want 1", stats.ByKind[cudaotlp.SpanKindRequest])
+	if stats := inspectTrace(t, spans); stats.ByKind[cudaprof.SpanKindRequest] != 1 {
+		t.Errorf("request spans = %d, want 1", stats.ByKind[cudaprof.SpanKindRequest])
 	}
 	if m := tracer.metrics(); m.Written != 1 {
 		t.Errorf("written = %d, want 1", m.Written)
@@ -366,8 +366,8 @@ func TestJoinStepHoldsTraceOpen(t *testing.T) {
 		t.Fatal("trace written while a joined step was pending")
 	case <-time.After(50 * time.Millisecond):
 	}
-	step := cudaotlp.Span{TraceID: tr.TraceID, SpanID: "2222222222222222", ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2}
-	tr.endStep([]cudaotlp.Span{step}, nil)
+	step := cudaprof.Span{TraceID: tr.TraceID, SpanID: "2222222222222222", ParentID: tr.SpanID, Name: "llama_infer.step.decode", Start: 1, End: 2}
+	tr.endStep([]cudaprof.Span{step}, nil)
 	waitDone(t, tr)
 	if tr.err != nil {
 		t.Fatal(tr.err)

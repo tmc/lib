@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/pdsim"
-	"github.com/tmc/lib/nvidia/x/goodput"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 func TestGPUThetaEncoding(t *testing.T) {
@@ -112,7 +112,7 @@ func TestBadThetaLosesCells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
+	slo := timing.SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
 	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo}
 	res, err := Search(sim, cands, gpuCells())
 	if err != nil {
@@ -170,7 +170,7 @@ func TestChunkAboveStepCap(t *testing.T) {
 // the cost model's envelope is rejected even when it meets the SLO, and
 // that a model with no envelope is reported as owed.
 func TestExtrapolatedRunScoresNoGoodput(t *testing.T) {
-	loose := goodput.SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
+	loose := timing.SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
 	cell := Cell{Name: "long/c8", Requests: pdsim.GenerateServebenchSet("extrap", 1, 1, 8, pdsim.FixedDist(1500), pdsim.FixedDist(8)), Concurrency: 8}
 	eval := func(m *pdsim.CostModel, chunk int) (*Result, Score) {
 		t.Helper()
@@ -209,7 +209,7 @@ func TestGreenSplitRejectedWithoutFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loose := goodput.SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
+	loose := timing.SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
 	sc, err := (&Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: loose}).Evaluate(c, gpuCells()[0])
 	if err != nil {
 		t.Fatal(err)

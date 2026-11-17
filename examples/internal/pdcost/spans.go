@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // ReadSpans converts a complete serial-kernel OTLP JSONL capture into fit
@@ -18,7 +18,7 @@ import (
 // IKET warp spans are never summed as operation wall times.
 func ReadSpans(r io.Reader, provenance Provenance) (Capture, error) {
 	out := Capture{Provenance: provenance}
-	spans, err := cudaotlp.ReadSpansJSONL(r)
+	spans, err := cudaprof.ReadSpansJSONL(r)
 	if err != nil {
 		return out, err
 	}
@@ -147,10 +147,10 @@ func ReadSpans(r io.Reader, provenance Provenance) (Capture, error) {
 			parent = identity{parent.trace, spans[i].ParentID}
 		}
 	}
-	if _, err := cudaotlp.InspectExport(spans); err != nil {
+	if _, err := cudaprof.InspectExport(spans); err != nil {
 		return out, fmt.Errorf("pdcost: span schema: %w", err)
 	}
-	intervals := map[int][]cudaotlp.Span{}
+	intervals := map[int][]cudaprof.Span{}
 	for _, s := range spans {
 		if s.Attrs["span_kind"] != "kernel" {
 			continue

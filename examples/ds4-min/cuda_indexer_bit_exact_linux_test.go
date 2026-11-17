@@ -7,7 +7,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Reference transcription of the indexer scoring loop.
@@ -186,7 +186,7 @@ func TestCUDAIndexerTieBreakingByLowestIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := r.device.WithContext(func() error {
-		return cudalaunch.Kernel(r.indexerSelectFn).Grid(1, 1, 1).Block(512, 1, 1).On(r.device.DefaultStream()).Launch(ds, allowed, uint32(count))
+		return cuda.RawKernel(r.indexerSelectFn).Grid(1, 1, 1).Block(512, 1, 1).On(r.device.DefaultStream()).Launch(ds, allowed, uint32(count))
 	})
 	if err != nil {
 		t.Fatalf("indexerSelectFn: %v", err)
@@ -330,7 +330,7 @@ func TestCUDASelectIndexerRowsMatchesTheScan(t *testing.T) {
 			cudaCompressedUpload(t, ds, scores)
 
 			err := r.device.WithContext(func() error {
-				return cudalaunch.Kernel(r.indexerSelectFn).Grid(1, 1, 1).Block(512, 1, 1).On(r.device.DefaultStream()).Launch(ds, allowed, uint32(count))
+				return cuda.RawKernel(r.indexerSelectFn).Grid(1, 1, 1).Block(512, 1, 1).On(r.device.DefaultStream()).Launch(ds, allowed, uint32(count))
 			})
 			if err != nil {
 				t.Fatalf("indexerSelectFn: %v", err)

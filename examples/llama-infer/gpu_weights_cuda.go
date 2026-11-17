@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // A WeightSlice is device storage for one weight tensor.
@@ -26,8 +25,8 @@ import (
 type WeightSlice struct {
 	dtype WeightDType
 	elems int
-	f32   cudamem.Slice[float32]
-	half  cudamem.Slice[uint16]
+	f32   cuda.Slice[float32]
+	half  cuda.Slice[uint16]
 }
 
 // Ptr returns the device address of the weight data.
@@ -60,7 +59,7 @@ func (w WeightSlice) DType() WeightDType { return w.dtype }
 // A checkpoint tensor that is already stored in d's dtype is copied through
 // without conversion; only a float32 source is rounded, and only once. host is
 // the float32 view, which is what the reference loader produces.
-func uploadWeights(arena *cudamem.Arena, d WeightDType, host []float32) (WeightSlice, error) {
+func uploadWeights(arena *cuda.Arena, d WeightDType, host []float32) (WeightSlice, error) {
 	if err := d.check(); err != nil {
 		return WeightSlice{}, err
 	}
@@ -68,7 +67,7 @@ func uploadWeights(arena *cudamem.Arena, d WeightDType, host []float32) (WeightS
 		return WeightSlice{dtype: d}, nil
 	}
 	if d == WeightF32 {
-		s := cudamem.AllocIn[float32](arena, "model-weight", len(host))
+		s := cuda.AllocIn[float32](arena, "model-weight", len(host))
 		if err := arena.Err(); err != nil {
 			return WeightSlice{}, err
 		}
@@ -104,12 +103,12 @@ func packHalf(d WeightDType, host []float32) []uint16 {
 // allocation and returns a view of each, in order. The serving step reads
 // adjacent query, key and value views, and gate and up views, as one
 // concatenated projection (see adjacentHalf), so it needs no copy of them.
-func uploadAdjacent(arena *cudamem.Arena, d WeightDType, parts ...[]uint16) ([]WeightSlice, error) {
+func uploadAdjacent(arena *cuda.Arena, d WeightDType, parts ...[]uint16) ([]WeightSlice, error) {
 	n := 0
 	for _, p := range parts {
 		n += len(p)
 	}
-	s := cudamem.AllocIn[uint16](arena, "model-weight", n)
+	s := cuda.AllocIn[uint16](arena, "model-weight", n)
 	if err := arena.Err(); err != nil {
 		return nil, err
 	}
@@ -129,7 +128,7 @@ func uploadAdjacent(arena *cudamem.Arena, d WeightDType, parts ...[]uint16) ([]W
 // uploadGroup uploads hosts in mode d, adjacently in one allocation when d
 // is half precision and every tensor is present (see uploadAdjacent), and
 // one allocation each otherwise.
-func uploadGroup(arena *cudamem.Arena, d WeightDType, hosts ...[]float32) ([]WeightSlice, error) {
+func uploadGroup(arena *cuda.Arena, d WeightDType, hosts ...[]float32) ([]WeightSlice, error) {
 	adjacent := d != WeightF32
 	for _, h := range hosts {
 		adjacent = adjacent && len(h) > 0
@@ -153,20 +152,20 @@ func uploadGroup(arena *cudamem.Arena, d WeightDType, hosts ...[]float32) ([]Wei
 
 // adjacentHalf returns ws as one slice if they are half-precision views,
 // in order and without gaps, of one allocation; see adjacentSpans.
-func adjacentHalf(ws ...WeightSlice) (cudamem.Slice[uint16], bool) {
+func adjacentHalf(ws ...WeightSlice) (cuda.Slice[uint16], bool) {
 	if len(ws) == 0 || ws[0].dtype == WeightF32 {
-		return cudamem.Slice[uint16]{}, false
+		return cuda.Slice[uint16]{}, false
 	}
 	spans := make([]weightSpan, len(ws))
 	for i, w := range ws {
 		if w.dtype != ws[0].dtype || w.half.Len() != w.elems {
-			return cudamem.Slice[uint16]{}, false
+			return cuda.Slice[uint16]{}, false
 		}
 		spans[i] = weightSpan{ptr: uint64(w.half.Ptr()), elems: w.elems, cap: w.half.Cap()}
 	}
 	n, ok := adjacentSpans(spans)
 	if !ok {
-		return cudamem.Slice[uint16]{}, false
+		return cuda.Slice[uint16]{}, false
 	}
 	return ws[0].half.Slice(0, n), true
 }
@@ -326,7 +325,7 @@ func (w WeightSlice) CopyFromHost(src []float32) error {
 // float32 copy of the tensor exists on either side of the transfer. Otherwise
 // the tensor is widened once and rounded once, which is the only conversion any
 // weight undergoes.
-func uploadRetainedWeights(arena *cudamem.Arena, d WeightDType, t *RetainedTensor) (WeightSlice, error) {
+func uploadRetainedWeights(arena *cuda.Arena, d WeightDType, t *RetainedTensor) (WeightSlice, error) {
 	if err := d.check(); err != nil {
 		return WeightSlice{}, err
 	}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // attentionCase is one ServeAttention launch: a KV cache of maxSeq
@@ -121,7 +121,7 @@ func attentionInputs(tt attentionCase, seed uint64) (q []float32, kc, vc []uint1
 // host for tt with slot 0 of a one-layer cache and returns its output.
 func emuAttention(t *testing.T, src string, tt attentionCase, q []float32, kc, vc []uint16) []float64 {
 	t.Helper()
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skipf("cudahostemu: %v", err)
 	}
 	const decl = "extern __shared__ float scores[];"
@@ -134,17 +134,17 @@ func emuAttention(t *testing.T, src string, tt attentionCase, q []float32, kc, v
 	scale := float32(1 / math.Sqrt(float64(tt.hd)))
 	rows := len(tt.pos)
 	outLen := rows * tt.qHeads * tt.hd
-	out, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+	out, err := hostemu.Run(context.Background(), t.TempDir(), hostemu.Program{
 		Source: src,
 		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d, %d), dim3(%d), %d, ServeAttention, qkv, kc, vc, slots, pos, out, %d, %d, %d, %d, %d, 0, 1, __uint_as_float(%#xu))",
 			tt.kvHeads, rows, tt.threads, shared, tt.qHeads, tt.kvHeads, tt.hd, tt.maxSeq, tt.tile, math.Float32bits(scale)),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "qkv", CType: "float", Data: leBytes(q)},
 			{Name: "kc", CType: "unsigned short", Data: leBytes(kc)},
 			{Name: "vc", CType: "unsigned short", Data: leBytes(vc)},
 			{Name: "slots", CType: "int", Data: make([]byte, 4*rows)},
 			{Name: "pos", CType: "int", Data: leBytes(tt.pos)},
-			{Name: "out", CType: "unsigned short", Data: cudahostemu.Poison(2 * outLen)},
+			{Name: "out", CType: "unsigned short", Data: hostemu.Poison(2 * outLen)},
 		},
 	})
 	if err != nil {

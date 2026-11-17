@@ -15,22 +15,22 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
-func decodeRows(n int) []stepdesc.Row {
-	rows := make([]stepdesc.Row, n)
+func decodeRows(n int) []mega.Row {
+	rows := make([]mega.Row, n)
 	for i := range rows {
-		rows[i] = stepdesc.Row{Token: 1, Pos: int32(10 + i), Slot: int32(i), Seq: uint32(i + 1)}
+		rows[i] = mega.Row{Token: 1, Pos: int32(10 + i), Slot: int32(i), Seq: uint32(i + 1)}
 	}
 	return rows
 }
 
-func promptRows(slot, start, n int) []stepdesc.Row {
-	rows := make([]stepdesc.Row, n)
+func promptRows(slot, start, n int) []mega.Row {
+	rows := make([]mega.Row, n)
 	for i := range rows {
-		rows[i] = stepdesc.Row{Token: 2, Pos: int32(start + i), Slot: int32(slot), Seq: 99}
+		rows[i] = mega.Row{Token: 2, Pos: int32(start + i), Slot: int32(slot), Seq: 99}
 	}
 	return rows
 }
@@ -38,7 +38,7 @@ func promptRows(slot, start, n int) []stepdesc.Row {
 func TestServePlanGraphKey(t *testing.T) {
 	tests := []struct {
 		name    string
-		rows    []stepdesc.Row
+		rows    []mega.Row
 		outputs int
 		tiled   bool
 		want    uint64
@@ -51,7 +51,7 @@ func TestServePlanGraphKey(t *testing.T) {
 		{"tile and single", promptRows(0, 0, 17), 1, true, serveGraphKey(24, 1, 1, true)},
 		{"mixed", append(decodeRows(2), promptRows(5, 0, 6)...), 3, true, serveGraphKey(8, 4, 2, true)},
 		// Rows of one slot at nonconsecutive positions are not a tile.
-		{"gap", []stepdesc.Row{{Slot: 0, Pos: 0}, {Slot: 0, Pos: 2}}, 0, true, serveGraphKey(2, 0, 2, false)},
+		{"gap", []mega.Row{{Slot: 0, Pos: 0}, {Slot: 0, Pos: 2}}, 0, true, serveGraphKey(2, 0, 2, false)},
 		{"no outputs", promptRows(0, 0, 4), 0, true, serveGraphKey(4, 0, 0, true)},
 	}
 	for _, tt := range tests {
@@ -65,9 +65,9 @@ func TestServePlanGraphKey(t *testing.T) {
 
 func TestServeGraphKeyInjective(t *testing.T) {
 	seen := map[uint64][4]int{}
-	for _, rows := range stepdesc.PadWidths(2048) {
-		for _, outs := range append([]int{0}, stepdesc.PadWidths(128)...) {
-			for _, singles := range append([]int{0}, stepdesc.PadWidths(64)...) {
+	for _, rows := range mega.PadWidths(2048) {
+		for _, outs := range append([]int{0}, mega.PadWidths(128)...) {
+			for _, singles := range append([]int{0}, mega.PadWidths(64)...) {
 				for tiles := range 2 {
 					k := serveGraphKey(rows, outs, singles, tiles == 1)
 					v := [4]int{rows, outs, singles, tiles}
@@ -89,7 +89,7 @@ func TestServeDescPlanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.StepID != 1 || d.Epoch != 1 || d.Flags != stepdesc.Eager || !d.Active(0) || d.RankTokens[0] != 5 {
+	if d.StepID != 1 || d.Epoch != 1 || d.Flags != mega.Eager || !d.Active(0) || d.RankTokens[0] != 5 {
 		t.Fatalf("header = %+v", d.Header)
 	}
 	if d.GraphKey != servePlanGraphKey(rows, 3, true, 16) || !slices.Equal(d.Outputs, []uint32{0, 1, 4}) || !slices.Equal(d.Rows, rows) {
@@ -103,7 +103,7 @@ func TestServeDescPlanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.StepID != 2 || d.Flags != stepdesc.Eager|stepdesc.Correlate || len(d.Rows) != 1 || d.RankTokens[0] != 1 {
+	if d.StepID != 2 || d.Flags != mega.Eager|mega.Correlate || len(d.Rows) != 1 || d.RankTokens[0] != 1 {
 		t.Fatalf("second step header = %+v", d.Header)
 	}
 	if _, err := p.plan(rows, []int{5}); err == nil {
@@ -139,15 +139,15 @@ func TestDescriptorSettingMidRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Flags&stepdesc.Correlate == 0 || !serveStepControlOf(d).correlating() {
+	if d.Flags&mega.Correlate == 0 || !serveStepControlOf(d).correlating() {
 		t.Fatal("the next descriptor does not carry the change")
 	}
 }
 
 func TestServeStepControlOf(t *testing.T) {
-	for _, f := range []stepdesc.Flags{0, stepdesc.Eager, stepdesc.Correlate, stepdesc.Eager | stepdesc.Correlate} {
-		c := serveStepControlOf(&stepdesc.Descriptor{Header: stepdesc.Header{Flags: f, GraphKey: 7}})
-		if c.eager != (f&stepdesc.Eager != 0) || c.correlating() != (f&stepdesc.Correlate != 0) || c.graphKey != 7 {
+	for _, f := range []mega.Flags{0, mega.Eager, mega.Correlate, mega.Eager | mega.Correlate} {
+		c := serveStepControlOf(&mega.Descriptor{Header: mega.Header{Flags: f, GraphKey: 7}})
+		if c.eager != (f&mega.Eager != 0) || c.correlating() != (f&mega.Correlate != 0) || c.graphKey != 7 {
 			t.Errorf("flags %v: control %+v", f, c)
 		}
 	}

@@ -10,9 +10,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
 // emuFP8Step is the FP8 KV step emulated on a dense engine: the engine's
@@ -31,13 +30,13 @@ type emuFP8Step struct {
 	skip func(layer, row, pos int) bool
 }
 
-func (s *emuFP8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int,
-	q, k, v, out cudamem.Slice[float32], rows int, invFreq cudamem.Slice[float32]) error {
+func (s *emuFP8Step) attend(stream *cuda.Stream, counter *cuda.Counter, layer int,
+	q, k, v, out cuda.Slice[float32], rows int, invFreq cuda.Slice[float32]) error {
 	cfg := &s.eng.mCfg
 	qHeads, kvHeads, headDim := cfg.NumAttentionHeads, cfg.NumKeyValueHeads, cfg.HeadDim()
 	qDim, kvDim := qHeads*headDim, kvHeads*headDim
-	launcher := func(fn *cuda.Kernel) *cudalaunch.Launcher {
-		return cudalaunch.OwnedKernel(fn).On(stream).Count(counter)
+	launcher := func(fn *cuda.Kernel) *cuda.Launcher {
+		return cuda.OwnedKernel(fn).On(stream).Count(counter)
 	}
 	host := make([]float32, kvDim)
 	for row := range rows {
@@ -51,7 +50,7 @@ func (s *emuFP8Step) attend(stream *cuda.Stream, counter *cudalaunch.Counter, la
 			if err := stream.Synchronize(context.Background()); err != nil {
 				return err
 			}
-			for _, x := range []cudamem.Slice[float32]{kr, vr} {
+			for _, x := range []cuda.Slice[float32]{kr, vr} {
 				if err := x.CopyToHost(host); err != nil {
 					return err
 				}

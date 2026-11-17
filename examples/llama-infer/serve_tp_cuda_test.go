@@ -14,8 +14,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 func isAncestorPIDOnLinux(targetPID int) bool {
@@ -82,7 +81,7 @@ func requireNativeTPTestDevice(t *testing.T) *cuda.Device {
 	if !required {
 		t.Skip("skipping native TP=2 test; set LLAMA_TP2_NATIVE_REQUIRED=1 or LLAMA_NATIVE_TESTS=1 to run")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate open without inherited GPU lock (GPU_LOCK_HELD): %v", err)
 	}
 	verifyDualGPULocksIfMultiGPU(t)
@@ -94,12 +93,12 @@ func requireNativeTPTestDevice(t *testing.T) *cuda.Device {
 	return dev
 }
 
-func buildTPTestWeights(t *testing.T, dev *cuda.Device, tracker *cudamem.Tracker, cfg ModelConfig) *GPUModelWeights {
+func buildTPTestWeights(t *testing.T, dev *cuda.Device, tracker *cuda.Tracker, cfg ModelConfig) *GPUModelWeights {
 	t.Helper()
 	if tracker == nil {
-		tracker = &cudamem.Tracker{}
+		tracker = &cuda.Tracker{}
 	}
-	arena := cudamem.NewTrackedArena(dev, tracker)
+	arena := cuda.NewTrackedArena(dev, tracker)
 	hd := cfg.HeadDim()
 	qDim := cfg.NumAttentionHeads * hd
 	kvDim := cfg.NumKeyValueHeads * hd
@@ -208,7 +207,7 @@ func TestServeTP2Parity(t *testing.T) {
 		t.Fatalf("step1.setScaleLogits: %v", err)
 	}
 
-	dev0Tracker := &cudamem.Tracker{}
+	dev0Tracker := &cuda.Tracker{}
 	w2 := buildTPTestWeights(t, dev0, dev0Tracker, cfg)
 	defer w2.Free()
 	unshardedBytes := dev0Tracker.Reset()

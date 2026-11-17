@@ -2,11 +2,11 @@
 
 package main
 
-import "github.com/tmc/lib/nvidia/x/cudaprecompiled"
+import "github.com/tmc/lib/nvidia/x/compile/fatbin"
 
 // serveImage returns the precompiled serve.cu for serveKernelOptions with
 // the same disableIKET.
-func serveImage(disableIKET bool) *cudaprecompiled.Module {
+func serveImage(disableIKET bool) *fatbin.Module {
 	if disableIKET {
 		return serveAOT
 	}

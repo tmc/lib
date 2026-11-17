@@ -8,8 +8,6 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4expertcache"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // cudaExpertAddressLaunch owns the route tables and the borrowed selection
@@ -18,7 +16,7 @@ import (
 type cudaExpertAddressLaunch struct {
 	selection            *dsv4expertcache.CUDASelection
 	stream               *cuda.Stream
-	tables               [6]cudamem.Slice[uint64]
+	tables               [6]cuda.Slice[uint64]
 	width, hidden, slots int
 	closing, finished    bool
 }
@@ -39,7 +37,7 @@ func newCUDAExpertAddressLaunch(selection *dsv4expertcache.CUDASelection, stream
 	}
 	o := &cudaExpertAddressLaunch{selection: selection, stream: stream, width: width, hidden: hidden, slots: slots}
 	for i, host := range [][]uint64{a.gate, a.up, a.down, a.gateBytes, a.upBytes, a.downBytes} {
-		o.tables[i], err = cudamem.Alloc[uint64](stream.Device(), len(host))
+		o.tables[i], err = cuda.Alloc[uint64](stream.Device(), len(host))
 		if err == nil {
 			err = o.tables[i].CopyFromHost(host)
 		}
@@ -51,7 +49,7 @@ func newCUDAExpertAddressLaunch(selection *dsv4expertcache.CUDASelection, stream
 	return o, nil
 }
 
-func (o *cudaExpertAddressLaunch) gateUp(kernel *cuda.Kernel, input, gate, up cudamem.Slice[float32]) error {
+func (o *cudaExpertAddressLaunch) gateUp(kernel *cuda.Kernel, input, gate, up cuda.Slice[float32]) error {
 	if o == nil || o.closing || o.finished || kernel == nil {
 		return errors.New("selected expert launch closed")
 	}
@@ -66,10 +64,10 @@ func (o *cudaExpertAddressLaunch) gateUp(kernel *cuda.Kernel, input, gate, up cu
 	if err := o.selection.CheckStream(o.stream); err != nil {
 		return err
 	}
-	return cudalaunch.OwnedKernel(kernel).Grid(uint32(gate.Len()), 1, 1).Block(256, 1, 1).On(o.stream).Launch(o.tables[0], o.tables[1], o.tables[3], o.tables[4], input, gate, up, uint32(o.width), uint32(o.hidden), uint32(o.slots), uint64(input.Len()), uint64(gate.Len()))
+	return cuda.OwnedKernel(kernel).Grid(uint32(gate.Len()), 1, 1).Block(256, 1, 1).On(o.stream).Launch(o.tables[0], o.tables[1], o.tables[3], o.tables[4], input, gate, up, uint32(o.width), uint32(o.hidden), uint32(o.slots), uint64(input.Len()), uint64(gate.Len()))
 }
 
-func (o *cudaExpertAddressLaunch) down(kernel *cuda.Kernel, input, out cudamem.Slice[float32]) error {
+func (o *cudaExpertAddressLaunch) down(kernel *cuda.Kernel, input, out cuda.Slice[float32]) error {
 	if o == nil || o.closing || o.finished || kernel == nil {
 		return errors.New("selected expert launch closed")
 	}
@@ -82,7 +80,7 @@ func (o *cudaExpertAddressLaunch) down(kernel *cuda.Kernel, input, out cudamem.S
 	if err := o.selection.CheckStream(o.stream); err != nil {
 		return err
 	}
-	return cudalaunch.OwnedKernel(kernel).Grid(uint32(out.Len()), 1, 1).Block(256, 1, 1).On(o.stream).Launch(o.tables[2], o.tables[5], input, out, uint32(o.hidden), uint32(o.width), uint32(o.slots), uint64(input.Len()), uint64(out.Len()))
+	return cuda.OwnedKernel(kernel).Grid(uint32(out.Len()), 1, 1).Block(256, 1, 1).On(o.stream).Launch(o.tables[2], o.tables[5], input, out, uint32(o.hidden), uint32(o.width), uint32(o.slots), uint64(input.Len()), uint64(out.Len()))
 }
 
 // Close records final-reader completion before releasing either the expert
@@ -95,10 +93,10 @@ func (o *cudaExpertAddressLaunch) Close() error {
 	var free [6]func() error
 	for i := range o.tables {
 		free[i] = func() error {
-			if err := o.tables[i].Free(); err != nil {
+			if err := o.tables[i].Close(); err != nil {
 				return err
 			}
-			o.tables[i] = cudamem.Slice[uint64]{}
+			o.tables[i] = cuda.Slice[uint64]{}
 			return nil
 		}
 	}

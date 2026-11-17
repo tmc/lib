@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // UploadRetainedModelToGPU uploads a model that was loaded in its source
@@ -14,7 +13,7 @@ import (
 //
 // This is the reference upload, and it is what the engine uses unless a half
 // mode is selected explicitly.
-func UploadRetainedModelToGPU(dev *cuda.Device, tracker *cudamem.Tracker, m *RetainedModel, cfg *ModelConfig) (*GPUModelWeights, error) {
+func UploadRetainedModelToGPU(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, cfg *ModelConfig) (*GPUModelWeights, error) {
 	return UploadRetainedModelToGPUAs(dev, tracker, m, cfg, WeightF32)
 }
 
@@ -27,22 +26,22 @@ func UploadRetainedModelToGPU(dev *cuda.Device, tracker *cudamem.Tracker, m *Ret
 // any other dtype is widened once and rounded once here, at the upload
 // boundary. Either way the device holds exactly d.Bytes() bytes per weight, and
 // no float32 copy of the model is materialized for a half upload.
-func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cudamem.Tracker, m *RetainedModel, cfg *ModelConfig, d WeightDType) (*GPUModelWeights, error) {
+func UploadRetainedModelToGPUAs(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, cfg *ModelConfig, d WeightDType) (*GPUModelWeights, error) {
 	return uploadRetainedModel(dev, tracker, m, d, nil)
 }
 
 // uploadRetainedModel places every tensor of m on dev in dtype d. When place
 // is not nil it is offered each tensor first, and a tensor it places (ok true)
 // is not uploaded.
-func uploadRetainedModel(dev *cuda.Device, tracker *cudamem.Tracker, m *RetainedModel, d WeightDType, place func(*RetainedTensor) (WeightSlice, bool, error)) (*GPUModelWeights, error) {
+func uploadRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, d WeightDType, place func(*RetainedTensor) (WeightSlice, bool, error)) (*GPUModelWeights, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
-	arena := cudamem.NewTrackedArena(dev, tracker)
+	arena := cuda.NewTrackedArena(dev, tracker)
 	committed := false
 	defer func() {
 		if !committed {
-			_ = arena.Free()
+			_ = arena.Close()
 		}
 	}()
 	upload := func(name string, t *RetainedTensor) (WeightSlice, error) {
@@ -129,7 +128,7 @@ func uploadRetainedModel(dev *cuda.Device, tracker *cudamem.Tracker, m *Retained
 // uploadRetainedGroup uploads src into dst, adjacently in one allocation
 // when d is half precision and every tensor is present (see
 // uploadAdjacent), and one allocation each otherwise.
-func uploadRetainedGroup(arena *cudamem.Arena, d WeightDType, dst []*WeightSlice, src []*RetainedTensor) error {
+func uploadRetainedGroup(arena *cuda.Arena, d WeightDType, dst []*WeightSlice, src []*RetainedTensor) error {
 	adjacent := d != WeightF32
 	for _, t := range src {
 		adjacent = adjacent && t != nil && t.Elems() > 0

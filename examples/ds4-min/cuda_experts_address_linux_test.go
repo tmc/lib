@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4expertcache"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // Explicit admission keeps an ordinary host suite from allocating a device.
@@ -74,7 +74,7 @@ func TestCUDAExpertAddressNativeOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := nvrtcx.Compile(cudaProbeSource+cudaExpertSource+cudaExpertAddressSource, nvrtcx.WithDeviceArch(r.device), nvrtcx.WithNoCache())
+	compiled, err := nvrtc.Compile(cudaProbeSource+cudaExpertSource+cudaExpertAddressSource, nvrtc.WithDeviceArch(r.device), nvrtc.WithNoCache())
 	if err != nil {
 		t.Fatal(err)
 	}

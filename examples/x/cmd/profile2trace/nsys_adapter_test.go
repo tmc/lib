@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nsightsystems"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // A header-only file is sufficient for process-fault controls: no fake success
@@ -136,13 +136,13 @@ func TestNSYSUnavailableIsNotFailure(t *testing.T) {
 		{"missing table", func(_ context.Context, _ string, _ []string, out, _ io.Writer) error {
 			_, err := io.WriteString(out, "[]")
 			return err
-		}, nsightsystems.ErrUnavailable},
+		}, telemetry.ErrUnavailable},
 		{"query failure", func(context.Context, string, []string, io.Writer, io.Writer) error { return fail }, fail},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := faultReader(t, tt.process)
 			_, err := r.ReadTable(context.Background(), "StringIds", 10)
-			if !errors.Is(err, tt.want) || errors.Is(err, nsightsystems.ErrUnavailable) != (tt.want == nsightsystems.ErrUnavailable) {
+			if !errors.Is(err, tt.want) || errors.Is(err, telemetry.ErrUnavailable) != (tt.want == telemetry.ErrUnavailable) {
 				t.Fatalf("table status: %v", err)
 			}
 		})
@@ -192,7 +192,7 @@ func TestNSYSFixedReadOnlyArguments(t *testing.T) {
 		_, err := io.WriteString(out, "[]")
 		return err
 	})
-	if _, err := r.ReadTable(context.Background(), "StringIds", 10); !errors.Is(err, nsightsystems.ErrUnavailable) {
+	if _, err := r.ReadTable(context.Background(), "StringIds", 10); !errors.Is(err, telemetry.ErrUnavailable) {
 		t.Fatal(err)
 	}
 	prefix := []string{"-readonly", "-batch", "-init", "/dev/null", "-json", "-cmd", "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;", "--"}

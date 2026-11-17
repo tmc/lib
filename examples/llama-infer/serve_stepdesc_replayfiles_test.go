@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // TestServeReplayStaleSegments checks that a replay of a log replays only
@@ -18,14 +18,14 @@ import (
 func TestServeReplayStaleSegments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "steps.log")
 	run := func(model string, steps int) {
-		l, err := stepdesc.OpenLog(path, stepdesc.Preamble{ModelHash: model}, 1, 4) // rotate after every step
+		l, err := mega.OpenLog(path, mega.Preamble{ModelHash: model}, 1, 4) // rotate after every step
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := range steps {
-			d := &stepdesc.Descriptor{Header: stepdesc.Header{Epoch: 1, StepID: uint64(i + 1)}, Rows: []stepdesc.Row{{Seq: 1, Pos: int32(i)}}, Outputs: []uint32{0}}
+			d := &mega.Descriptor{Header: mega.Header{Epoch: 1, StepID: uint64(i + 1)}, Rows: []mega.Row{{Seq: 1, Pos: int32(i)}}, Outputs: []uint32{0}}
 			d.SetActive(0, 1)
-			if err := l.WriteStep(d, stepdesc.Result{StepID: d.StepID, Tokens: []int32{7}}); err != nil {
+			if err := l.WriteStep(d, mega.Result{StepID: d.StepID, Tokens: []int32{7}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -49,9 +49,9 @@ func TestServeReplayStaleSegments(t *testing.T) {
 		rs = append(rs, fh)
 	}
 	var checked []string
-	rep, err := stepdesc.Replay(context.Background(), stepdesc.NewLogReader(io.MultiReader(rs...)),
-		stepdesc.ExecutorFunc(func(context.Context, *stepdesc.Descriptor) ([]int32, error) { return []int32{7}, nil }),
-		func(p stepdesc.Preamble) error { checked = append(checked, p.ModelHash); return nil })
+	rep, err := mega.Replay(context.Background(), mega.NewLogReader(io.MultiReader(rs...)),
+		mega.ReplayExecutorFunc(func(context.Context, *mega.Descriptor) ([]int32, error) { return []int32{7}, nil }),
+		func(p mega.Preamble) error { checked = append(checked, p.ModelHash); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

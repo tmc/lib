@@ -23,17 +23,17 @@ import (
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/lm/speculative"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudagrammar"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudasample"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/cudatrace"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/rankgroup"
+
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+	"github.com/tmc/lib/nvidia/x/host/grammar"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 var engineStepTimesFlag = flag.Bool("engine-step-times", false, "record synchronized CPU-wall input-to-host-token steps (requires explicit tokens, greedy N128)")
@@ -166,25 +166,25 @@ func run() (rerr error) {
 		})
 	}
 
-	var tracer *cudatrace.Tracer
+	var tracer *obs_cudaprof.Tracer
 	if *tracePath != "" {
 		f, err := os.Create(*tracePath)
 		if err != nil {
 			return fmt.Errorf("create trace file: %w", err)
 		}
 		defer closeInto(&rerr, f, "close trace file")
-		tracer = cudatrace.New(f)
+		tracer = obs_cudaprof.NewTraceCollector(f)
 		fmt.Printf("[Observability] Timeline trace enabled -> %s\n", *tracePath)
 	}
 
-	var profSession *cudaprof.Session
+	var profSession *obs_cudaprof.Session
 	if *profilePath != "" {
 		f, err := os.Create(*profilePath)
 		if err != nil {
 			return fmt.Errorf("create profile file: %w", err)
 		}
 		defer closeInto(&rerr, f, "close profile file")
-		profSession = cudaprof.NewSession(f)
+		profSession = obs_cudaprof.NewSession(f)
 		// Registered after the file's, so the session flushes into the
 		// file before the file closes.
 		defer closeInto(&rerr, profSession, "close profile session")
@@ -350,8 +350,8 @@ func runGPUInference(
 	tokenizer Tokenizer,
 	promptTokens []int32,
 	major, minor int,
-	tracer *cudatrace.Tracer,
-	prof *cudaprof.Session,
+	tracer *obs_cudaprof.Tracer,
+	prof *obs_cudaprof.Session,
 ) (rerr error) {
 	// The deferred releases below record their errors in td, which is
 	// joined into the result last. Once the step timer reports that its
@@ -367,11 +367,11 @@ func runGPUInference(
 	targetSet := false
 	flag.Visit(func(f *flag.Flag) { targetSet = targetSet || f.Name == "egraph-target" })
 	if *egraphFlag && targetSet {
-		want, err := cudadevicetable.LookupProfile(*egraphTargetFlag)
+		want, err := devicetable.LookupProfile(*egraphTargetFlag)
 		if err != nil {
 			return fmt.Errorf("e-graph target: %w", err)
 		}
-		if err := checkEgraphTarget(cudadevicetable.TargetName(major, minor), want); err != nil {
+		if err := checkEgraphTarget(devicetable.TargetName(major, minor), want); err != nil {
 			return err
 		}
 	}
@@ -510,7 +510,7 @@ func runGPUInference(
 	}
 	var tpd *tpDecoder
 	if *tpFlag > 0 {
-		mode, err := rankgroup.ParseMode(*tpModeFlag)
+		mode, err := ncclx.ParseMode(*tpModeFlag)
 		if err != nil {
 			return err
 		}
@@ -731,8 +731,8 @@ func runGPUInference(
 	prefill := func(tokID int32, pos int) (int32, error) {
 		var tok int32
 		var err error
-		labels := cudaprof.Labels("phase", "prefill", "pos", fmt.Sprintf("%d", pos), "token_id", fmt.Sprintf("%d", tokID))
-		cudaprof.Do(context.Background(), labels, func(stepCtx context.Context) {
+		labels := obs_cudaprof.Labels("phase", "prefill", "pos", fmt.Sprintf("%d", pos), "token_id", fmt.Sprintf("%d", tokID))
+		obs_cudaprof.Do(context.Background(), labels, func(stepCtx context.Context) {
 			if timer == nil {
 				tok, err = GPUForwardPass(gpuWeights, cfg, kvCache, scratch, gm, attnFn, sampleFn, tokID, pos)
 				return
@@ -772,8 +772,8 @@ func runGPUInference(
 	decode := func(step int, nextTokID int32, curPos int) (int32, error) {
 		var tok int32
 		var err error
-		labels := cudaprof.Labels("phase", "decode", "step", fmt.Sprintf("%d", step+1), "pos", fmt.Sprintf("%d", curPos), "token_id", fmt.Sprintf("%d", nextTokID))
-		cudaprof.Do(context.Background(), labels, func(stepCtx context.Context) {
+		labels := obs_cudaprof.Labels("phase", "decode", "step", fmt.Sprintf("%d", step+1), "pos", fmt.Sprintf("%d", curPos), "token_id", fmt.Sprintf("%d", nextTokID))
+		obs_cudaprof.Do(context.Background(), labels, func(stepCtx context.Context) {
 			if tpd != nil {
 				tok, err = tpd.step(nextTokID, curPos, cfg.MaxSeqLen)
 				return
@@ -898,8 +898,8 @@ func runCPUInference(
 	cfg *ModelConfig,
 	tokenizer Tokenizer,
 	promptTokens []int32,
-	tracer *cudatrace.Tracer,
-	prof *cudaprof.Session,
+	tracer *obs_cudaprof.Tracer,
+	prof *obs_cudaprof.Session,
 ) error {
 	headDim := cfg.HeadDim()
 	kvDim := cfg.NumKeyValueHeads * headDim
@@ -918,10 +918,10 @@ func runCPUInference(
 	curPos := len(promptTokens)
 	generatedTokens := make([]int32, 0, *stepsFlag)
 
-	var grammarMatcher *cudagrammar.Matcher
-	var grammarVocab *cudagrammar.Vocabulary
+	var grammarMatcher *grammar.Matcher
+	var grammarVocab *grammar.Vocabulary
 	if *jsonSchemaFlag != "" {
-		g, gerr := cudagrammar.CompileString(*jsonSchemaFlag)
+		g, gerr := grammar.CompileString(*jsonSchemaFlag)
 		if gerr != nil {
 			return fmt.Errorf("compile -json-schema: %w", gerr)
 		}
@@ -1007,7 +1007,7 @@ func runCPUInference(
 // encodePrompt encodes prompt with tok. If tracer is not nil, it records
 // the encoding as a span and returns an error if the span cannot be
 // written; the encoding may not have run.
-func encodePrompt(tracer *cudatrace.Tracer, tok Tokenizer, prompt string) ([]int32, error) {
+func encodePrompt(tracer *obs_cudaprof.Tracer, tok Tokenizer, prompt string) ([]int32, error) {
 	if tracer == nil {
 		return tok.Encode(prompt)
 	}
@@ -1140,11 +1140,11 @@ func printKernelDisassembly(targetKernel, mode string) (rerr error) {
 		}
 	}
 
-	opts := []nvrtcx.Option{
-		nvrtcx.WithName("llama_forward.cu"),
-		nvrtcx.WithArch(archMajor, archMinor),
+	opts := []nvrtc.Option{
+		nvrtc.WithName("llama_forward.cu"),
+		nvrtc.WithArch(archMajor, archMinor),
 	}
-	mod, err := nvrtcx.Compile(ForwardKernelsCUDA, opts...)
+	mod, err := nvrtc.Compile(ForwardKernelsCUDA, opts...)
 	if err != nil {
 		return fmt.Errorf("compile for disasm: %w", releaseErrorOwner(err))
 	}
@@ -1195,7 +1195,7 @@ func printKernelDisassembly(targetKernel, mode string) (rerr error) {
 var forwardSASS string
 
 func printSASSDisassembly(targetKernel string) error {
-	d, err := cudasass.ParseString(forwardSASS)
+	d, err := sass.ParseString(forwardSASS)
 	if err != nil {
 		return fmt.Errorf("parse SASS disassembly: %w", err)
 	}

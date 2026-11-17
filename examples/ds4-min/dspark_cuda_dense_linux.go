@@ -8,9 +8,8 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/nvidia/driver"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_dspark_dense.cu
@@ -44,11 +43,11 @@ func (w *cudaDSparkWeights) loadMathLocked() error {
 	if w.module != 0 {
 		return nil
 	}
-	compiled, err := nvrtcx.Compile(cudaDSparkDenseSource+"\n"+cudaDSparkAttentionSource+"\n"+cudaDSparkInputSource+"\n"+cudaDSparkHeadSource, nvrtcx.WithName("cuda_dspark_math.cu"), nvrtcx.WithDeviceArch(w.device))
+	compiled, err := nvrtc.Compile(cudaDSparkDenseSource+"\n"+cudaDSparkAttentionSource+"\n"+cudaDSparkInputSource+"\n"+cudaDSparkHeadSource, nvrtc.WithName("cuda_dspark_math.cu"), nvrtc.WithDeviceArch(w.device))
 	if err != nil {
 		return err
 	}
-	module, _, err := compiled.LoadOutputWithLog(w.device, nvrtcx.OutputCUBIN)
+	module, _, err := compiled.LoadOutputWithLog(w.device, nvrtc.OutputCUBIN)
 	var matrix = w.matrix
 	module, retained, err := admitDSparkHandle(module, err, func(module driver.Module) error {
 		return w.device.WithContext(func() error {
@@ -86,13 +85,13 @@ func (w *cudaDSparkWeights) loadMathLocked() error {
 // module publication/close, but enqueues on the consuming request's stream.
 // F32 uses its own device reduction; F16/Q8_0 use the existing native math.
 // None of these paths invokes the CPU support reference.
-func (w *cudaDSparkWeights) encodeDense(r *cudaRuntime, name string, input, output cudamem.Slice[float32]) error {
+func (w *cudaDSparkWeights) encodeDense(r *cudaRuntime, name string, input, output cuda.Slice[float32]) error {
 	return w.encodeDenseRange(r, name, 0, output.Len(), input, output)
 }
 
 // encodeDenseRange selects contiguous output rows without repacking the
 // immutable weights. Grouped attention A uses one rank slice per head group.
-func (w *cudaDSparkWeights) encodeDenseRange(r *cudaRuntime, name string, first, count int, input, output cudamem.Slice[float32]) error {
+func (w *cudaDSparkWeights) encodeDenseRange(r *cudaRuntime, name string, first, count int, input, output cuda.Slice[float32]) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -122,6 +121,6 @@ func (w *cudaDSparkWeights) encodeDenseRange(r *cudaRuntime, name string, first,
 		return err
 	}
 	return r.withContext(func() error {
-		return cudalaunch.Kernel(w.matrix).Grid(uint32(tensor.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(tensor.device, input, output, uint32(tensor.dimensions[0]))
+		return cuda.RawKernel(w.matrix).Grid(uint32(tensor.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(tensor.device, input, output, uint32(tensor.dimensions[0]))
 	})
 }

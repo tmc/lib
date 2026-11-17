@@ -5,8 +5,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 const (
@@ -21,8 +20,8 @@ const (
 )
 
 func (r *cudaFoundation) encodeTokentileDenseBuild(
-	records cudamem.Slice[byte],
-	counts cudamem.Slice[uint32],
+	records cuda.Slice[byte],
+	counts cuda.Slice[uint32],
 	pos0, nTokens, ratio, nComp, recStride int,
 ) error {
 	if nTokens <= 0 || records.Len() < ((nTokens+tokentileTileTokens-1)/tokentileTileTokens)*recStride*8 {
@@ -33,7 +32,7 @@ func (r *cudaFoundation) encodeTokentileDenseBuild(
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.tokentileDenseBuildFn).
+		if err := cuda.RawKernel(r.tokentileDenseBuildFn).
 			Grid(nTiles, 1, 1).
 			Block(tokentileThreads, 1, 1).
 			On(r.stream()).
@@ -45,8 +44,8 @@ func (r *cudaFoundation) encodeTokentileDenseBuild(
 }
 
 func (r *cudaFoundation) encodeTokentileRawMirror(
-	dst cudamem.Slice[byte],
-	raw, out cudamem.Slice[float32],
+	dst cuda.Slice[byte],
+	raw, out cuda.Slice[float32],
 	basePosition, nTokens, rawCap, rawRowMin int,
 ) error {
 	nMirrorRows := nTokens + tokentileRawWindow - 1
@@ -57,7 +56,7 @@ func (r *cudaFoundation) encodeTokentileRawMirror(
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.tokentileRawMirrorFn).
+		if err := cuda.RawKernel(r.tokentileRawMirrorFn).
 			Grid(uint32(nMirrorRows), 1, 1).
 			Block(256, 1, 1).
 			On(r.stream()).
@@ -69,8 +68,8 @@ func (r *cudaFoundation) encodeTokentileRawMirror(
 }
 
 func (r *cudaFoundation) encodeTokentileCompMirror(
-	dst cudamem.Slice[byte],
-	compKV cudamem.Slice[float32],
+	dst cuda.Slice[byte],
+	compKV cuda.Slice[float32],
 	nComp int,
 ) error {
 	if nComp <= 0 {
@@ -83,7 +82,7 @@ func (r *cudaFoundation) encodeTokentileCompMirror(
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.tokentileCompMirrorFn).
+		if err := cuda.RawKernel(r.tokentileCompMirrorFn).
 			Grid(uint32(nComp), 1, 1).
 			Block(256, 1, 1).
 			On(r.stream()).
@@ -95,11 +94,11 @@ func (r *cudaFoundation) encodeTokentileCompMirror(
 }
 
 func (r *cudaFoundation) encodeTokentileHMMA(
-	heads cudamem.Slice[float32],
+	heads cuda.Slice[float32],
 	sinks cudaModelTensor,
-	q cudamem.Slice[float32],
-	rawKV, compKV, records cudamem.Slice[byte],
-	counts cudamem.Slice[uint32],
+	q cuda.Slice[float32],
+	rawKV, compKV, records cuda.Slice[byte],
+	counts cuda.Slice[uint32],
 	basePosition, qStride, headsStride, recStride, nTokens, nHead, rawRowMin int,
 	denseRoPE bool,
 ) error {
@@ -116,7 +115,7 @@ func (r *cudaFoundation) encodeTokentileHMMA(
 		if denseRoPE {
 			dense = 1
 		}
-		if err := cudalaunch.Kernel(r.tokentileHMMAFn).
+		if err := cuda.RawKernel(r.tokentileHMMAFn).
 			Grid(nTiles, gridY, 1).
 			Block(tokentileThreads, 1, 1).
 			SharedMem(tokentileSmemBudget).

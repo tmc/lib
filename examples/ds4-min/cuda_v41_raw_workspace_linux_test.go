@@ -16,9 +16,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 var v41RawWorkspaceOutput = flag.String("v41-raw-output", "", "new absolute raw-attention vector directory")
@@ -94,15 +93,15 @@ func (c *v41RawWorkspaceCapture) write(group, name string, b []byte) error {
 	return nil
 }
 
-func (c *v41RawWorkspaceCapture) compiled(group string, r *cudaFoundation, p *nvrtcx.CompiledModule) error {
+func (c *v41RawWorkspaceCapture) compiled(group string, r *cudaFoundation, p *nvrtc.CompiledModule) error {
 	if len(p.CUBIN()) == 0 {
 		return errors.New("executed NVRTC CUBIN missing")
 	}
-	flags, err := nvrtcx.CompileFlags(nvrtcx.WithName("cuda_v41_raw_attention.cu"), nvrtcx.WithDeviceArch(r.device), nvrtcx.WithNoCache())
+	flags, err := nvrtc.CompileFlags(nvrtc.WithName("cuda_v41_raw_attention.cu"), nvrtc.WithDeviceArch(r.device), nvrtc.WithNoCache())
 	if err != nil {
 		return err
 	}
-	meta, err := json.MarshalIndent(map[string]any{"flags": flags, "implicit_toolkit_include": nvrtcx.ToolkitIncludeDir(), "dependencies": p.Dependencies(), "note": "flags exclude automatic source-triggered include insertion; retain toolkit closure"}, "", "  ")
+	meta, err := json.MarshalIndent(map[string]any{"flags": flags, "implicit_toolkit_include": nvrtc.ToolkitIncludeDir(), "dependencies": p.Dependencies(), "note": "flags exclude automatic source-triggered include insertion; retain toolkit closure"}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -117,13 +116,13 @@ func (c *v41RawWorkspaceCapture) compiled(group string, r *cudaFoundation, p *nv
 	return nil
 }
 
-func captureV41RawReplay(t *testing.T, c *v41RawWorkspaceCapture, resources *v41RawCleanup, s *cudaV41RawAttention, out, sinks cudamem.Slice[float32], prefix string, position uint32) {
+func captureV41RawReplay(t *testing.T, c *v41RawWorkspaceCapture, resources *v41RawCleanup, s *cudaV41RawAttention, out, sinks cuda.Slice[float32], prefix string, position uint32) {
 	t.Helper()
 	// The primary Append result and scratch are already retained. This replay
 	// reads that exact post-RoPE query/ring and executes its actual loaded image.
-	s.pending = []cudamem.Slice[float32]{out, sinks}
+	s.pending = []cuda.Slice[float32]{out, sinks}
 	err := s.r.device.WithContext(func() error {
-		return cudalaunch.Kernel(s.attend).Grid(2, 1, 1).Block(32, 1, 1).On(s.r.stream()).Launch(out, s.q, s.ring, sinks, s.scores, position)
+		return cuda.RawKernel(s.attend).Grid(2, 1, 1).Block(32, 1, 1).On(s.r.stream()).Launch(out, s.q, s.ring, sinks, s.scores, position)
 	})
 	drain := s.r.device.WithContext(func() error { return syncStream(s.r.stream()) })
 	if drain == nil {
@@ -137,7 +136,7 @@ func captureV41RawReplay(t *testing.T, c *v41RawWorkspaceCapture, resources *v41
 	}
 	for _, v := range []struct {
 		name string
-		dev  cudamem.Slice[float32]
+		dev  cuda.Slice[float32]
 	}{{"executed-heads", out}, {"executed-q", s.q}, {"executed-kv", s.kv}} {
 		x := make([]float32, v.dev.Len())
 		if err := v.dev.CopyToHost(x); err != nil {
@@ -245,7 +244,7 @@ func checkV41RawScores(t *testing.T, c *v41RawWorkspaceCapture, s *cudaV41RawAtt
 
 // Source mutation of the workspace admission guard must be rejected before a
 // launch, without touching validity/frontier. Device ranges stay real.
-func testV41RawWorkspaceAdmission(t *testing.T, s *cudaV41RawAttention, q, kv, sinks, out cudamem.Slice[float32]) {
+func testV41RawWorkspaceAdmission(t *testing.T, s *cudaV41RawAttention, q, kv, sinks, out cuda.Slice[float32]) {
 	t.Helper()
 	old := s.scores
 	s.scores = s.ring.Slice(0, 64*128)

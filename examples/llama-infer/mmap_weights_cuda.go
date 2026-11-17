@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // uploadMappedRetainedModel places m on dev with every tensor that mc can
@@ -18,7 +17,7 @@ import (
 // Registration refuses a device without coherent unified memory, and a
 // checkpoint none of whose tensors can be read in place is refused rather than
 // uploaded in full, since that would be an ordinary load under another name.
-func uploadMappedRetainedModel(dev *cuda.Device, tracker *cudamem.Tracker, m *RetainedModel, mc *mappedCheckpoint, d WeightDType) (_ *GPUModelWeights, err error) {
+func uploadMappedRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *RetainedModel, mc *mappedCheckpoint, d WeightDType) (_ *GPUModelWeights, err error) {
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, mc.Close())
@@ -51,7 +50,7 @@ func uploadMappedRetainedModel(dev *cuda.Device, tracker *cudamem.Tracker, m *Re
 		if err != nil {
 			return WeightSlice{}, false, err
 		}
-		half, err := cudamem.Reinterpret[uint16](raw)
+		half, err := cuda.Reinterpret[uint16](raw)
 		if err != nil {
 			return WeightSlice{}, false, err
 		}

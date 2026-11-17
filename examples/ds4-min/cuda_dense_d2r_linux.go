@@ -6,8 +6,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // denseQ8AlignedBytes returns the byte capacity needed to store an aligned
@@ -23,7 +22,7 @@ func denseQ8AlignedBytes(m, k int) int {
 
 // repackQ80 repacks raw 34-byte block_q8_0 weights into separate aligned
 // half scale (dq) and int8 quant (qs) planes.
-func (r *cudaFoundation) repackQ80(dst cudamem.Slice[byte], src driver.DevicePtr, nblk uint64) error {
+func (r *cudaFoundation) repackQ80(dst cuda.Slice[byte], src driver.DevicePtr, nblk uint64) error {
 	dqBytes := (nblk*2 + 63) & ^uint64(63)
 	qsBytes := nblk * 32
 	if uint64(dst.Len()) < dqBytes+qsBytes {
@@ -36,7 +35,7 @@ func (r *cudaFoundation) repackQ80(dst cudamem.Slice[byte], src driver.DevicePtr
 		dq := dst.Slice(0, int(dqBytes))
 		qs := dst.Slice(int(dqBytes), int(dqBytes+qsBytes))
 		grid := uint32((nblk*2 + 255) / 256)
-		if err := cudalaunch.Kernel(r.repackQ80Fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.repackQ80Fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			dq, qs, src, nblk); err != nil {
 			return fmt.Errorf("cuda: launch repack Q8_0: %w", err)
 		}
@@ -47,9 +46,9 @@ func (r *cudaFoundation) repackQ80(dst cudamem.Slice[byte], src driver.DevicePtr
 // encodeDenseQ8D2R executes a dense matrix-matrix multiplication on Turing/Ampere/Blackwell
 // INT8 Tensor Cores using m16n8k32 MMA instructions directly against block_q8_1_mmq activations.
 func (r *cudaFoundation) encodeDenseQ8D2R(
-	wAligned cudamem.Slice[byte],
-	q8 cudamem.Slice[byte],
-	out cudamem.Slice[float32],
+	wAligned cuda.Slice[byte],
+	q8 cuda.Slice[byte],
+	out cuda.Slice[float32],
 	m, n, k, outStride int,
 ) error {
 	if m <= 0 || m%128 != 0 || n <= 0 || k <= 0 || k%1024 != 0 {
@@ -83,7 +82,7 @@ func (r *cudaFoundation) encodeDenseQ8D2R(
 		grid := uint32(numM * numN)
 		block := [3]uint32{32, 16, 1}
 		const smem = 69120
-		if err := cudalaunch.Kernel(r.denseQ8D2RFn).Grid(grid, 1, 1).Block(block[0], block[1], block[2]).SharedMem(smem).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.denseQ8D2RFn).Grid(grid, 1, 1).Block(block[0], block[1], block[2]).SharedMem(smem).On(r.stream()).Launch(
 			wdPlane, wqPlane, q8, out, int32(m), int32(n), int32(k), groupM, int32(outStride)); err != nil {
 			return fmt.Errorf("cuda: launch dense Q8 D2R: %w", err)
 		}
@@ -96,9 +95,9 @@ func (r *cudaFoundation) encodeDenseQ8D2R(
 // Turing/Ampere/Blackwell INT8 Tensor Cores with numBlocks independent (m x k) @ (k x n) matrix products
 // in a single kernel launch.
 func (r *cudaFoundation) encodeDenseQ8D2RBlockDiag(
-	wAligned cudamem.Slice[byte],
-	q8 cudamem.Slice[byte],
-	out cudamem.Slice[float32],
+	wAligned cuda.Slice[byte],
+	q8 cuda.Slice[byte],
+	out cuda.Slice[float32],
 	m, n, k, outStride, numBlocks int,
 ) error {
 	if m <= 0 || m%128 != 0 || n <= 0 || k <= 0 || k%1024 != 0 || numBlocks <= 0 {
@@ -134,7 +133,7 @@ func (r *cudaFoundation) encodeDenseQ8D2RBlockDiag(
 		grid := uint32(ctasPerBlock * numBlocks)
 		block := [3]uint32{32, 16, 1}
 		const smem = 69120
-		if err := cudalaunch.Kernel(r.denseQ8D2RBlockDiagFn).Grid(grid, 1, 1).Block(block[0], block[1], block[2]).SharedMem(smem).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.denseQ8D2RBlockDiagFn).Grid(grid, 1, 1).Block(block[0], block[1], block[2]).SharedMem(smem).On(r.stream()).Launch(
 			wAligned, q8, out, int32(m), int32(n), int32(k), groupM, int32(outStride),
 			int32(numBlocks), uint64(blockWBytes), uint64(blockQBlocks)); err != nil {
 			return fmt.Errorf("cuda: launch dense Q8 D2R blockdiag: %w", err)
@@ -184,7 +183,7 @@ func (r *cudaFoundation) repackLayerAttnQ8(l *cudaLayer, d *cudaBatchDense) erro
 	for _, w := range []struct {
 		name string
 		t    cudaModelTensor
-		dst  cudamem.Slice[byte]
+		dst  cuda.Slice[byte]
 		m, k int
 	}{
 		{"attnQA", l.attnQA, d.denseAttnQA, cudaQLoraWidth, cudaWidth},
@@ -207,16 +206,16 @@ func (r *cudaFoundation) repackLayerAttnQ8(l *cudaLayer, d *cudaBatchDense) erro
 // group. The eight matrices are the same for every token in the group and do
 // not depend on the batch, so nothing but the repack cost made them scratch.
 type cudaDenseArtifact struct {
-	gate, up, down         cudamem.Slice[byte]
-	attnOutB, attnOutA     cudamem.Slice[byte]
-	attnQA, attnQB, attnKV cudamem.Slice[byte]
+	gate, up, down         cuda.Slice[byte]
+	attnOutB, attnOutA     cuda.Slice[byte]
+	attnQA, attnQB, attnKV cuda.Slice[byte]
 }
 
 func (a *cudaDenseArtifact) built() bool { return a.gate.Len() > 0 }
 
 // slices returns the eight planes in the order buildDenseArtifact fills them.
-func (a *cudaDenseArtifact) slices() []*cudamem.Slice[byte] {
-	return []*cudamem.Slice[byte]{&a.gate, &a.up, &a.down, &a.attnOutB, &a.attnOutA, &a.attnQA, &a.attnQB, &a.attnKV}
+func (a *cudaDenseArtifact) slices() []*cuda.Slice[byte] {
+	return []*cuda.Slice[byte]{&a.gate, &a.up, &a.down, &a.attnOutB, &a.attnOutA, &a.attnQA, &a.attnQB, &a.attnKV}
 }
 
 // digest folds a strided sample of every plane into one FNV-1a value. It is
@@ -250,7 +249,7 @@ func (a *cudaDenseArtifact) free() error {
 
 func (a *cudaDenseArtifact) Close() error { return a.free() }
 
-func (a *cudaDenseArtifact) freeWith(release func(*cudamem.Slice[byte]) error) error {
+func (a *cudaDenseArtifact) freeWith(release func(*cuda.Slice[byte]) error) error {
 	return freeCUDAByteSlices(a.slices(), release)
 }
 
@@ -280,7 +279,7 @@ const (
 // The mapping is not released here. The output projection is the one dense
 // matvec that still has a fallback reading the model mapping, and dropping the
 // pages would make that fallback fault them straight back in.
-func (r *cudaFoundation) buildDenseTensor(dst *cudamem.Slice[byte], src *cudaModelTensor, s *cudaMoEStage) error {
+func (r *cudaFoundation) buildDenseTensor(dst *cuda.Slice[byte], src *cudaModelTensor, s *cudaMoEStage) error {
 	if src.typeID != 8 || len(src.dimensions) != 2 || src.dimensions[0]%32 != 0 {
 		return fmt.Errorf("dense tensor %s: want 2-D Q8_0 with a multiple of 32 columns, have %v type %d",
 			src.name, src.dimensions, src.typeID)
@@ -290,7 +289,7 @@ func (r *cudaFoundation) buildDenseTensor(dst *cudamem.Slice[byte], src *cudaMod
 	if src.bytes != nblk*34 {
 		return fmt.Errorf("dense tensor %s: want %d bytes of Q8_0, have %d", src.name, nblk*34, src.bytes)
 	}
-	out, err := cudamem.Alloc[byte](r.device, denseQ8AlignedBytes(int(m), int(k)))
+	out, err := cuda.Alloc[byte](r.device, denseQ8AlignedBytes(int(m), int(k)))
 	*dst = out
 	if err != nil {
 		return fmt.Errorf("allocate %s artifact: %w", src.name, err)
@@ -316,7 +315,7 @@ func (r *cudaFoundation) buildDenseArtifact(l *cudaLayer, a *cudaDenseArtifact, 
 	// attnOutA is eight diagonal blocks in one tensor, repacked block by block.
 	const aBlocks = 8
 	for _, part := range []struct {
-		dst    *cudamem.Slice[byte]
+		dst    *cuda.Slice[byte]
 		src    *cudaModelTensor
 		m, k   int
 		blocks int
@@ -336,7 +335,7 @@ func (r *cudaFoundation) buildDenseArtifact(l *cudaLayer, a *cudaDenseArtifact, 
 				part.src.name, uint64(part.blocks)*nblk*34, part.src.bytes, part.src.typeID)
 		}
 		aligned := denseQ8AlignedBytes(part.m, part.k)
-		dst, err := cudamem.Alloc[byte](r.device, part.blocks*aligned)
+		dst, err := cuda.Alloc[byte](r.device, part.blocks*aligned)
 		*part.dst = dst
 		if err != nil {
 			return fmt.Errorf("allocate %s artifact: %w", part.src.name, err)

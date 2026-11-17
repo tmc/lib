@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/compile/fatbin"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaprecompiled"
-	"github.com/tmc/lib/nvidia/x/elfinspect"
-	"github.com/tmc/lib/nvidia/x/nvfatbinx"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // TestAOTImageMatchesNVRTC compiles each kernel module with the NVRTC path
@@ -25,7 +25,7 @@ import (
 // since the image names its source serve.cu rather than llama_serve.cu.
 // It needs a llamaaot build with generated images, a device and NVRTC:
 //
-//	go generate -run cudaprecompile && LLAMA_AOT_TEST=1 go test -tags llamaaot -run TestAOTImageMatchesNVRTC
+//	go generate -run precompile && LLAMA_AOT_TEST=1 go test -tags llamaaot -run TestAOTImageMatchesNVRTC
 func TestAOTImageMatchesNVRTC(t *testing.T) {
 	if os.Getenv("LLAMA_AOT_TEST") != "1" {
 		t.Skip("LLAMA_AOT_TEST=1 requires generated images, a GPU and NVRTC")
@@ -39,16 +39,16 @@ func TestAOTImageMatchesNVRTC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := nvrtcx.NativeTarget(major, minor)
+	target := nvrtc.NativeTarget(major, minor)
 	tests := []struct {
 		name    string
-		aot     *cudaprecompiled.Module
-		compile func() (*nvrtcx.CompiledModule, error)
+		aot     *fatbin.Module
+		compile func() (*nvrtc.CompiledModule, error)
 	}{
-		{"serve", serveImage(true), func() (*nvrtcx.CompiledModule, error) { return compileServeKernels(dev, true) }},
-		{"serve IKET", serveImage(false), func() (*nvrtcx.CompiledModule, error) { return compileServeKernels(dev, false) }},
-		{"forward", forwardAOT, func() (*nvrtcx.CompiledModule, error) {
-			return nvrtcx.Compile(ForwardKernelsCUDA, forwardKernelOptions(nvrtcx.WithDeviceArch(dev))...)
+		{"serve", serveImage(true), func() (*nvrtc.CompiledModule, error) { return compileServeKernels(dev, true) }},
+		{"serve IKET", serveImage(false), func() (*nvrtc.CompiledModule, error) { return compileServeKernels(dev, false) }},
+		{"forward", forwardAOT, func() (*nvrtc.CompiledModule, error) {
+			return nvrtc.Compile(ForwardKernelsCUDA, forwardKernelOptions(nvrtc.WithDeviceArch(dev))...)
 		}},
 	}
 	for _, tt := range tests {
@@ -83,12 +83,12 @@ func TestAOTImageMatchesNVRTC(t *testing.T) {
 
 func imageCubin(t *testing.T, image []byte, arch string) []byte {
 	t.Helper()
-	entries, err := nvfatbinx.Inspect(image)
+	entries, err := fatbin.Inspect(image)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.Kind == nvfatbinx.CUBIN && e.Arch == arch {
+		if e.Kind == fatbin.CUBIN && e.Arch == arch {
 			if e.Compressed {
 				t.Fatalf("sm_%s cubin is compressed; compare with cuobjdump -sass instead", arch)
 			}

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestEgraphIKETReplay checks that a decode step priced as replayed, with
@@ -14,9 +14,9 @@ import (
 // that rate only when the step's bytes fit in L2, and says which level it
 // chose and why.
 func TestEgraphIKETReplay(t *testing.T) {
-	probed := func(bytes int64) cudadevicetable.Profile {
+	probed := func(bytes int64) devicetable.Profile {
 		p := mustProfile(t, "GB10")
-		p.L2Bytes = cudadevicetable.Value{Value: bytes, Source: cudadevicetable.Probed, Instrument: "DevAttrL2CacheSize"}
+		p.L2Bytes = devicetable.Value{Value: bytes, Source: devicetable.Probed, Instrument: "DevAttrL2CacheSize"}
 		return p
 	}
 	// predicted returns the step span's memory level and the kernel
@@ -36,10 +36,10 @@ func TestEgraphIKETReplay(t *testing.T) {
 		var ns []int64
 		for _, s := range ik.spans(eg, 0, 9, ts) {
 			switch s.Attrs["span_kind"] {
-			case cudaotlp.SpanKindStep:
+			case cudaprof.SpanKindStep:
 				level, _ = s.Attrs["egraph.memory_level"].(string)
 				reason, _ = s.Attrs["egraph.memory_level_reason"].(string)
-			case cudaotlp.SpanKindKernel:
+			case cudaprof.SpanKindKernel:
 				if s.Attrs["kernel.category"] == "egraph_generated" {
 					n, _ := s.Attrs["egraph.predicted_ns"].(int64)
 					ns = append(ns, n)
@@ -59,8 +59,8 @@ func TestEgraphIKETReplay(t *testing.T) {
 		reason string
 		faster bool // every kernel predicted faster than a first pass
 	}{
-		{"step over L2", 24 << 20, cudalower.LevelDRAM, "over the L2 capacity of 25165824", false},
-		{"step within L2", 1 << 40, cudalower.LevelL2, "within the L2 capacity", true},
+		{"step over L2", 24 << 20, lower.LevelDRAM, "over the L2 capacity of 25165824", false},
+		{"step within L2", 1 << 40, lower.LevelL2, "within the L2 capacity", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

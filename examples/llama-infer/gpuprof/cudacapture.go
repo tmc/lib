@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Sample type and label names written by cudaprof captures.
@@ -68,7 +68,7 @@ type CaptureSummary struct {
 // Reading uses the cudacapture package defaults, which bound how much of an
 // untrusted artifact is held in memory.
 func ReadCaptureSummary(path string) (*CaptureSummary, error) {
-	return ReadCaptureSummaryLimits(path, cudacapture.Limits{})
+	return ReadCaptureSummaryLimits(path, cudaprof.Limits{})
 }
 
 // ReadCaptureSummaryLimits is ReadCaptureSummary with explicit read bounds.
@@ -77,15 +77,15 @@ func ReadCaptureSummary(path string) (*CaptureSummary, error) {
 // so raise them only for a capture produced by this host's own run. A serving
 // capture retains one journal per process generation and can exceed the
 // default per-file bound.
-func ReadCaptureSummaryLimits(path string, limits cudacapture.Limits) (*CaptureSummary, error) {
+func ReadCaptureSummaryLimits(path string, limits cudaprof.Limits) (*CaptureSummary, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("gpuprof: stat capture: %w", err)
 	}
 
-	var c *cudacapture.Capture
+	var c *cudaprof.Capture
 	if info.IsDir() {
-		c, err = cudacapture.ReadDirLimits(path, limits)
+		c, err = cudaprof.ReadDirLimits(path, limits)
 	} else {
 		var f *os.File
 		f, err = os.Open(path)
@@ -93,7 +93,7 @@ func ReadCaptureSummaryLimits(path string, limits cudacapture.Limits) (*CaptureS
 			return nil, fmt.Errorf("gpuprof: open capture: %w", err)
 		}
 		defer f.Close()
-		c, err = cudacapture.ReadLimits(f, limits)
+		c, err = cudaprof.ReadLimits(f, limits)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("gpuprof: read capture %s: %w", path, err)
@@ -103,7 +103,7 @@ func ReadCaptureSummaryLimits(path string, limits cudacapture.Limits) (*CaptureS
 
 // summarizeCapture walks the capture profile once and accumulates the sample
 // types cudaprof writes.
-func summarizeCapture(c *cudacapture.Capture) (*CaptureSummary, error) {
+func summarizeCapture(c *cudaprof.Capture) (*CaptureSummary, error) {
 	if c == nil || c.Profile == nil {
 		return nil, errors.New("gpuprof: capture carries no profile")
 	}

@@ -6,8 +6,7 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed afmoe_tensorcore.cu
@@ -80,7 +79,7 @@ func ResolveAfmoeTensorCoreKernels(lookup func(name string) (driver.Function, er
 // EmitGemvBF16Vec8 launches afmoe_gemv_bf16_vec8 with 1 row per CTA and 256
 // threads (8 warps, each thread loading 8 BF16 elements per uint4 transaction).
 func (k *AfmoeTensorCoreKernels) EmitGemvBF16Vec8(
-	weight deviceWeight, x, out cudamem.Slice[float32],
+	weight deviceWeight, x, out cuda.Slice[float32],
 	rows, cols int, roundOutput bool, emit afmoeKernelEmitter,
 ) error {
 	if k == nil || k.GemvBF16Vec8 == 0 || emit == nil {
@@ -99,7 +98,7 @@ func (k *AfmoeTensorCoreKernels) EmitGemvBF16Vec8(
 		round = 1
 	}
 	return emit(
-		cudalaunch.Kernel(k.GemvBF16Vec8).Grid(uint32(rows), 1, 1).Block(256, 1, 1),
+		cuda.RawKernel(k.GemvBF16Vec8).Grid(uint32(rows), 1, 1).Block(256, 1, 1),
 		weight, x, out, int32(rows), int32(cols), round,
 	)
 }
@@ -107,7 +106,7 @@ func (k *AfmoeTensorCoreKernels) EmitGemvBF16Vec8(
 // EmitGemvGateUpBF16Vec8 launches afmoe_gemv_gate_up_bf16_vec8 with 1 row per
 // CTA and 256 threads to fuse gate_proj, up_proj, and SwiGLU at M=1 decode.
 func (k *AfmoeTensorCoreKernels) EmitGemvGateUpBF16Vec8(
-	x cudamem.Slice[float32], gate, up deviceWeight, activation cudamem.Slice[float32],
+	x cuda.Slice[float32], gate, up deviceWeight, activation cuda.Slice[float32],
 	hidden, intermediate int, emit afmoeKernelEmitter,
 ) error {
 	if k == nil || k.GemvGateUpBF16Vec8 == 0 || emit == nil {
@@ -125,7 +124,7 @@ func (k *AfmoeTensorCoreKernels) EmitGemvGateUpBF16Vec8(
 		return fmt.Errorf("afmoe gemv gate_up bf16 vec8: invalid weight storage or overlapping output")
 	}
 	return emit(
-		cudalaunch.Kernel(k.GemvGateUpBF16Vec8).Grid(uint32(intermediate), 1, 1).Block(256, 1, 1),
+		cuda.RawKernel(k.GemvGateUpBF16Vec8).Grid(uint32(intermediate), 1, 1).Block(256, 1, 1),
 		x, gate, up, activation, int32(hidden), int32(intermediate),
 	)
 }
@@ -133,7 +132,7 @@ func (k *AfmoeTensorCoreKernels) EmitGemvGateUpBF16Vec8(
 // EmitGemvMXFP8Vec16 launches afmoe_gemv_mxfp8_vec16 with 1 row per CTA and 256
 // threads for MXFP8 (E4M3 weights + E8M0 per-32 block scales) GEMV on GB300.
 func (k *AfmoeTensorCoreKernels) EmitGemvMXFP8Vec16(
-	weightE4M3, scaleE8M0 cudamem.Slice[uint8], x, out cudamem.Slice[float32],
+	weightE4M3, scaleE8M0 cuda.Slice[uint8], x, out cuda.Slice[float32],
 	rows, cols int, roundOutput bool, emit afmoeKernelEmitter,
 ) error {
 	if k == nil || k.GemvMXFP8Vec16 == 0 || emit == nil {
@@ -153,7 +152,7 @@ func (k *AfmoeTensorCoreKernels) EmitGemvMXFP8Vec16(
 		round = 1
 	}
 	return emit(
-		cudalaunch.Kernel(k.GemvMXFP8Vec16).Grid(uint32(rows), 1, 1).Block(256, 1, 1),
+		cuda.RawKernel(k.GemvMXFP8Vec16).Grid(uint32(rows), 1, 1).Block(256, 1, 1),
 		weightE4M3, scaleE8M0, x, out, int32(rows), int32(cols), round,
 	)
 }
@@ -162,7 +161,7 @@ func (k *AfmoeTensorCoreKernels) EmitGemvMXFP8Vec16(
 // (128 threads) per CTA, where each warp computes a 16x8 output tile via
 // mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32.
 func (k *AfmoeTensorCoreKernels) EmitMMALinearTokensBF16(
-	weight deviceWeight, x, out cudamem.Slice[float32],
+	weight deviceWeight, x, out cuda.Slice[float32],
 	rows, cols, tokens int, roundOutput bool, emit afmoeKernelEmitter,
 ) error {
 	if k == nil || k.MMALinearTokensBF16 == 0 || emit == nil {
@@ -185,7 +184,7 @@ func (k *AfmoeTensorCoreKernels) EmitMMALinearTokensBF16(
 	gridX := uint32((rows + nPerBlock - 1) / nPerBlock)
 	gridY := uint32((tokens + 15) / 16)
 	return emit(
-		cudalaunch.Kernel(k.MMALinearTokensBF16).Grid(gridX, gridY, 1).Block(warpsPerBlock*32, 1, 1),
+		cuda.RawKernel(k.MMALinearTokensBF16).Grid(gridX, gridY, 1).Block(warpsPerBlock*32, 1, 1),
 		weight, x, out, int32(rows), int32(cols), int32(tokens), round,
 	)
 }
@@ -193,8 +192,8 @@ func (k *AfmoeTensorCoreKernels) EmitMMALinearTokensBF16(
 // EmitGroupedMoEGateUpMMABF16 launches afmoe_grouped_moe_gate_up_mma_bf16 as a
 // single persistent tile-scheduled launch across all active experts.
 func (k *AfmoeTensorCoreKernels) EmitGroupedMoEGateUpMMABF16(
-	x cudamem.Slice[float32], gateTable, upTable cudamem.Slice[uint64],
-	expertOffsets, sortedTokenSlots cudamem.Slice[int32], activation cudamem.Slice[float32],
+	x cuda.Slice[float32], gateTable, upTable cuda.Slice[uint64],
+	expertOffsets, sortedTokenSlots cuda.Slice[int32], activation cuda.Slice[float32],
 	hidden, intermediate, numExperts, topK int, emit afmoeKernelEmitter,
 ) error {
 	if k == nil || k.GroupedMoEGateUpMMABF16 == 0 || emit == nil {
@@ -212,7 +211,7 @@ func (k *AfmoeTensorCoreKernels) EmitGroupedMoEGateUpMMABF16(
 	const persistentCTAs = 256
 	const threadsPerCTA = 128
 	return emit(
-		cudalaunch.Kernel(k.GroupedMoEGateUpMMABF16).Grid(persistentCTAs, 1, 1).Block(threadsPerCTA, 1, 1),
+		cuda.RawKernel(k.GroupedMoEGateUpMMABF16).Grid(persistentCTAs, 1, 1).Block(threadsPerCTA, 1, 1),
 		x, gateTable, upTable, expertOffsets, sortedTokenSlots, activation,
 		int32(hidden), int32(intermediate), int32(numExperts), int32(topK),
 	)
@@ -221,8 +220,8 @@ func (k *AfmoeTensorCoreKernels) EmitGroupedMoEGateUpMMABF16(
 // EmitGroupedMoEDownMMABF16 launches afmoe_grouped_moe_down_mma_bf16 as a
 // single persistent tile-scheduled launch across all active experts.
 func (k *AfmoeTensorCoreKernels) EmitGroupedMoEDownMMABF16(
-	activation cudamem.Slice[float32], downTable cudamem.Slice[uint64],
-	expertOffsets, sortedTokenSlots cudamem.Slice[int32], output cudamem.Slice[float32],
+	activation cuda.Slice[float32], downTable cuda.Slice[uint64],
+	expertOffsets, sortedTokenSlots cuda.Slice[int32], output cuda.Slice[float32],
 	intermediate, hidden, numExperts int, emit afmoeKernelEmitter,
 ) error {
 	if k == nil || k.GroupedMoEDownMMABF16 == 0 || emit == nil {
@@ -240,7 +239,7 @@ func (k *AfmoeTensorCoreKernels) EmitGroupedMoEDownMMABF16(
 	const persistentCTAs = 256
 	const threadsPerCTA = 128
 	return emit(
-		cudalaunch.Kernel(k.GroupedMoEDownMMABF16).Grid(persistentCTAs, 1, 1).Block(threadsPerCTA, 1, 1),
+		cuda.RawKernel(k.GroupedMoEDownMMABF16).Grid(persistentCTAs, 1, 1).Block(threadsPerCTA, 1, 1),
 		activation, downTable, expertOffsets, sortedTokenSlots, output,
 		int32(intermediate), int32(hidden), int32(numExperts),
 	)
@@ -249,9 +248,9 @@ func (k *AfmoeTensorCoreKernels) EmitGroupedMoEDownMMABF16(
 // EmitGroupedMoEGateUpMXFP8 launches afmoe_grouped_moe_gate_up_mxfp8 as a
 // single persistent tile-scheduled launch across all active MXFP8 experts.
 func (k *AfmoeTensorCoreKernels) EmitGroupedMoEGateUpMXFP8(
-	x cudamem.Slice[float32],
-	gateE4M3Table, gateScaleTable, upE4M3Table, upScaleTable cudamem.Slice[uint64],
-	expertOffsets, sortedTokenSlots cudamem.Slice[int32], activation cudamem.Slice[float32],
+	x cuda.Slice[float32],
+	gateE4M3Table, gateScaleTable, upE4M3Table, upScaleTable cuda.Slice[uint64],
+	expertOffsets, sortedTokenSlots cuda.Slice[int32], activation cuda.Slice[float32],
 	hidden, intermediate, numExperts, topK int, emit afmoeKernelEmitter,
 ) error {
 	if k == nil || k.GroupedMoEGateUpMXFP8 == 0 || emit == nil {
@@ -273,7 +272,7 @@ func (k *AfmoeTensorCoreKernels) EmitGroupedMoEGateUpMXFP8(
 	const persistentCTAs = 256
 	const threadsPerCTA = 128
 	return emit(
-		cudalaunch.Kernel(k.GroupedMoEGateUpMXFP8).Grid(persistentCTAs, 1, 1).Block(threadsPerCTA, 1, 1),
+		cuda.RawKernel(k.GroupedMoEGateUpMXFP8).Grid(persistentCTAs, 1, 1).Block(threadsPerCTA, 1, 1),
 		x, gateE4M3Table, gateScaleTable, upE4M3Table, upScaleTable,
 		expertOffsets, sortedTokenSlots, activation,
 		int32(hidden), int32(intermediate), int32(numExperts), int32(topK),

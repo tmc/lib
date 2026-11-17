@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Frozen preparation from 884fb2c, with only a function rename, an extra
@@ -188,8 +188,8 @@ func TestCUDAAttentionScoreParallelBits(t *testing.T) {
 		t.Helper()
 		// Exact comparisons require the same architecture and arithmetic flags
 		// as the production math module, not a driver-JITed virtual PTX arm.
-		opts := append(cudaMathCompileOptions(r.major, r.minor), nvrtcx.WithName(name+".cu"))
-		program, err := nvrtcx.Compile(source, opts...)
+		opts := append(cudaMathCompileOptions(r.major, r.minor), nvrtc.WithName(name+".cu"))
+		program, err := nvrtc.Compile(source, opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -198,7 +198,7 @@ func TestCUDAAttentionScoreParallelBits(t *testing.T) {
 			t.Fatal("attention score control has no native CUBIN")
 		}
 		t.Logf("%s: sm_%d%d CUBIN bytes=%d sha256=%x source_sha256=%x", name, r.major, r.minor, len(cubin), sha256.Sum256(cubin), sha256.Sum256([]byte(source)))
-		module, err := program.LoadOutput(r.device, nvrtcx.OutputCUBIN)
+		module, err := program.LoadOutput(r.device, nvrtc.OutputCUBIN)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -284,12 +284,12 @@ func TestCUDAAttentionScoreParallelBits(t *testing.T) {
 		var rawScores []float32
 		cudaQualificationMeasure(t, r, func() error {
 			if old {
-				return cudalaunch.Kernel(reference).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(dq, dk, sink.device, dr, dc, allowed, scores, denominators, out, unscaled, uint32(position), uint32(2), uint32(capacity), uint32(n))
+				return cuda.RawKernel(reference).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(dq, dk, sink.device, dr, dc, allowed, scores, denominators, out, unscaled, uint32(position), uint32(2), uint32(capacity), uint32(n))
 			}
-			if err := cudalaunch.Kernel(r.mixedAttentionPrepareFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(dq, dk, sink.device, dr, dc, allowed, scores, denominators, out, uint32(position), uint32(2), uint32(capacity), uint32(n)); err != nil {
+			if err := cuda.RawKernel(r.mixedAttentionPrepareFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(dq, dk, sink.device, dr, dc, allowed, scores, denominators, out, uint32(position), uint32(2), uint32(capacity), uint32(n)); err != nil {
 				return err
 			}
-			return cudalaunch.Kernel(scoreFn).Grid(64, uint32((total+63)/64), 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(dr, dc, allowed, scores, out, uint32(position), uint32(capacity), uint32(n))
+			return cuda.RawKernel(scoreFn).Grid(64, uint32((total+63)/64), 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(dr, dc, allowed, scores, out, uint32(position), uint32(capacity), uint32(n))
 		})
 		if old {
 			rawScores = cudaTestRead(t, unscaled)[:64*total]
@@ -299,11 +299,11 @@ func TestCUDAAttentionScoreParallelBits(t *testing.T) {
 		// This diagnostic boundary exposes raw scores; it is not a performance run.
 		cudaQualificationMeasure(t, r, func() error {
 			if !old {
-				if err := cudalaunch.Kernel(r.mixedAttentionNormalizeFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(sink.device, allowed, scores, denominators, uint32(position), uint32(capacity), uint32(n)); err != nil {
+				if err := cuda.RawKernel(r.mixedAttentionNormalizeFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.device.DefaultStream()).Launch(sink.device, allowed, scores, denominators, uint32(position), uint32(capacity), uint32(n)); err != nil {
 					return err
 				}
 			}
-			return cudalaunch.Kernel(r.mixedAttentionValuesFn).Grid(64, 1, 1).Block(256, 1, 1).On(r.device.DefaultStream()).Launch(dr, dc, allowed, scores, denominators, out, uint32(position), uint32(capacity), uint32(n))
+			return cuda.RawKernel(r.mixedAttentionValuesFn).Grid(64, 1, 1).Block(256, 1, 1).On(r.device.DefaultStream()).Launch(dr, dc, allowed, scores, denominators, out, uint32(position), uint32(capacity), uint32(n))
 		})
 		return cudaAttentionScoreResult{cudaTestRead(t, out), cudaTestRead(t, dr), rawScores, cudaTestRead(t, scores)[:64*total], cudaTestRead(t, denominators)}
 	}

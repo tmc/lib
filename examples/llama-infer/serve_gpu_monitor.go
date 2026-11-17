@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // gpuTelemetryLogEvery is the shortest window a GPU_TELEMETRY server log
@@ -23,16 +23,16 @@ const gpuTelemetryLogEvery = 10 * time.Second
 // a GPU_TELEMETRY line in the server log, in every mode. With no Monitor,
 // telemetry is unavailable for the reason recorded, and serving goes on.
 type gpuMonitor struct {
-	m      *nvtelemetry.Monitor
+	m      *telemetry.Monitor
 	reason string
-	spans  *nvtelemetry.StepGroups
-	log    *nvtelemetry.StepGroups
+	spans  *telemetry.StepGroups
+	log    *telemetry.StepGroups
 	out    io.Writer
 }
 
 // newGPUMonitor returns telemetry from m, or, if m is nil, telemetry
 // unavailable for reason. Log lines go to out.
-func newGPUMonitor(m *nvtelemetry.Monitor, reason string, out io.Writer) *gpuMonitor {
+func newGPUMonitor(m *telemetry.Monitor, reason string, out io.Writer) *gpuMonitor {
 	t := &gpuMonitor{m: m, reason: reason, out: out}
 	if m != nil {
 		t.spans = m.StepGroups(0)
@@ -47,7 +47,7 @@ func openGPUMonitor(busID string, busErr error, out io.Writer) *gpuMonitor {
 	if busErr != nil {
 		return newGPUMonitor(nil, fmt.Sprintf("pci bus id: %v", busErr), out)
 	}
-	m, err := nvtelemetry.OpenMonitorPCI(busID, nvtelemetry.MonitorConfig{})
+	m, err := telemetry.OpenMonitorPCI(busID, telemetry.MonitorConfig{})
 	if err != nil {
 		return newGPUMonitor(nil, err.Error(), out)
 	}

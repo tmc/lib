@@ -8,26 +8,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/loadprofile"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 // profile has four requests over 3s: three in the first second, one in
 // the second, and none in the third. Request 2 is still decoding at the
 // end, so its output length does not bound the regime.
-func profile() *loadprofile.Profile {
+func profile() *timing.LoadProfile {
 	at := func(ms int64) time.Time { return time.Unix(0, ms*1e6).UTC() }
-	return &loadprofile.Profile{
-		Source: loadprofile.Source{SHA256: "ab", Records: 9, EndNs: 3000 * 1e6},
-		Run:    &loadprofile.Run{Commit: "c", Model: "m", Device: "d"},
-		Requests: []loadprofile.Request{
+	return &timing.LoadProfile{
+		Source: timing.Source{SHA256: "ab", Records: 9, EndNs: 3000 * 1e6},
+		Run:    &timing.LoadRun{Commit: "c", Model: "m", Device: "d"},
+		Requests: []timing.Request{
 			{ID: "0", Arrival: at(0), PromptTokens: 100, OutputTokens: 40, Complete: true},
 			{ID: "1", Arrival: at(100), PromptTokens: 300, OutputTokens: 20, Complete: true},
 			{ID: "2", Arrival: at(200), PromptTokens: 200, OutputTokens: 999, Complete: false},
 			{ID: "3", Arrival: at(1500), PromptTokens: 150, OutputTokens: 60, Complete: true},
 		},
-		Shapes:         []loadprofile.Shape{{DecodeRows: 2, PromptRows: 0, Steps: 5}, {DecodeRows: 1, PromptRows: 0, Steps: 2}, {DecodeRows: 2, PromptRows: 64, Steps: 1}, {DecodeRows: 0, PromptRows: 100, Steps: 1}},
-		DecodeContexts: []loadprofile.ContextBucket{{Lo: 128, Hi: 256, Rows: 13}},
-		Owed:           []loadprofile.Owed{{Input: "prefix_hit_rate"}, {Input: "contention"}},
+		Shapes:         []timing.LoadShape{{DecodeRows: 2, PromptRows: 0, Steps: 5}, {DecodeRows: 1, PromptRows: 0, Steps: 2}, {DecodeRows: 2, PromptRows: 64, Steps: 1}, {DecodeRows: 0, PromptRows: 100, Steps: 1}},
+		DecodeContexts: []timing.ContextBucket{{Lo: 128, Hi: 256, Rows: 13}},
+		Owed:           []timing.Owed{{Input: "prefix_hit_rate"}, {Input: "contention"}},
 	}
 }
 
@@ -67,22 +67,22 @@ func TestFromProfile(t *testing.T) {
 func TestFromProfileOwed(t *testing.T) {
 	tests := []struct {
 		name   string
-		edit   func(*loadprofile.Profile)
+		edit   func(*timing.LoadProfile)
 		span   time.Duration
 		owed   bool
 		reason string
 	}{
-		{"no run", func(p *loadprofile.Profile) { p.Run = nil }, time.Second, true, "run_identity"},
-		{"run owed", func(p *loadprofile.Profile) { p.Owed = append(p.Owed, loadprofile.Owed{Input: "run_identity"}) }, time.Second, true, "run_identity"},
-		{"arrivals owed", func(p *loadprofile.Profile) { p.Owed = append(p.Owed, loadprofile.Owed{Input: "arrivals"}) }, time.Second, true, "arrivals"},
-		{"outputs owed", func(p *loadprofile.Profile) { p.Owed = append(p.Owed, loadprofile.Owed{Input: "output_tokens"}) }, time.Second, true, "output_tokens"},
-		{"none complete", func(p *loadprofile.Profile) {
+		{"no run", func(p *timing.LoadProfile) { p.Run = nil }, time.Second, true, "run_identity"},
+		{"run owed", func(p *timing.LoadProfile) { p.Owed = append(p.Owed, timing.Owed{Input: "run_identity"}) }, time.Second, true, "run_identity"},
+		{"arrivals owed", func(p *timing.LoadProfile) { p.Owed = append(p.Owed, timing.Owed{Input: "arrivals"}) }, time.Second, true, "arrivals"},
+		{"outputs owed", func(p *timing.LoadProfile) { p.Owed = append(p.Owed, timing.Owed{Input: "output_tokens"}) }, time.Second, true, "output_tokens"},
+		{"none complete", func(p *timing.LoadProfile) {
 			for i := range p.Requests {
 				p.Requests[i].Complete = false
 			}
 		}, time.Second, true, "output_tokens"},
-		{"no full window", func(*loadprofile.Profile) {}, time.Hour, true, "arrivals"},
-		{"no span", func(*loadprofile.Profile) {}, 0, false, "invalid span"},
+		{"no full window", func(*timing.LoadProfile) {}, time.Hour, true, "arrivals"},
+		{"no span", func(*timing.LoadProfile) {}, 0, false, "invalid span"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -104,7 +104,7 @@ func TestCalibration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cal := Calibration{Span: Duration(time.Second), Regimes: []Calibrated{c1}, Owed: []loadprofile.Owed{{Input: "long_prompt", Reason: "r"}}}
+	cal := Calibration{Span: Duration(time.Second), Regimes: []Calibrated{c1}, Owed: []timing.Owed{{Input: "long_prompt", Reason: "r"}}}
 	b, err := json.Marshal(cal)
 	if err != nil {
 		t.Fatal(err)
@@ -138,11 +138,11 @@ func TestCalibration(t *testing.T) {
 // multiple of the calibration span, ending at any arrival of the recorded
 // load, reads features inside the regime FromProfile returns for it.
 func TestFromProfileBoundsWindow(t *testing.T) {
-	b, err := os.ReadFile("../../../nvidia/x/loadprofile/testdata/lane58_l4_poisson_var.profile.json")
+	b, err := os.ReadFile("../../../nvidia/x/host/timing/testdata/lane58_l4_poisson_var.profile.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var p loadprofile.Profile
+	var p timing.LoadProfile
 	if err := json.Unmarshal(b, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -177,16 +177,16 @@ func TestFromProfileBoundsWindow(t *testing.T) {
 }
 
 func TestPeakArrivals(t *testing.T) {
-	at := func(ms ...int64) []loadprofile.Request {
-		var rs []loadprofile.Request
+	at := func(ms ...int64) []timing.Request {
+		var rs []timing.Request
 		for _, m := range ms {
-			rs = append(rs, loadprofile.Request{Arrival: time.Unix(0, m*1e6)})
+			rs = append(rs, timing.Request{Arrival: time.Unix(0, m*1e6)})
 		}
 		return rs
 	}
 	tests := []struct {
 		name string
-		rs   []loadprofile.Request
+		rs   []timing.Request
 		want int
 	}{
 		{"none", nil, 0},

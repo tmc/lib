@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // TestServePrefillTiming reports the wall time of whole prefills of a few
@@ -63,6 +63,6 @@ func TestServePrefillTiming(t *testing.T) {
 		t.Logf("prefill %d tokens: median %v [%v, %v]", n, ds[len(ds)/2], ds[0], ds[len(ds)-1])
 		last := prompt[(n-1)/step.prefillRows*step.prefillRows:]
 		opTimes(t, step, last, []int{len(last) - 1})
-		planTimes(t, step, stepdesc.PadRows(len(last)))
+		planTimes(t, step, mega.PadRows(len(last)))
 	}
 }

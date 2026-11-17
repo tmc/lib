@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAQualificationQ80StridedQuantization(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCUDAQualificationQ80StridedQuantization(t *testing.T) {
 				// Odd numbers of Q8_0 blocks occupy a multiple of four bytes,
 				// but kernel pointer arguments require eight-byte alignment.
 				// Allocate each scalar reference row independently.
-				want := make([]cudamem.Slice[byte], batch)
+				want := make([]cuda.Slice[byte], batch)
 				for row := range want {
 					want[row] = cudaExpertAllocBytes(t, r, qstride)
 				}

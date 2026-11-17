@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
 )
 
 const maxProposalBytes = 16 << 10

@@ -4,13 +4,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // embedGatherCUDA is the prefill embedding lookup: one block per prompt
@@ -49,14 +48,14 @@ type egraphPrefill struct {
 	flash                []egraphLaunch   // per layer, with plans' flash; chunk arguments set per chunk
 	gather               driver.Function
 
-	tokens    cudamem.Slice[int32] // the prompt
-	positions cudamem.Slice[int32] // positions[i] = i
-	seqLens   cudamem.Slice[int32] // per attention group, for the whole prompt
-	seqIDs    cudamem.Slice[int32] // zeros
-	pages     cudamem.Slice[int32] // identity page table, one row per group
-	x         [2]cudamem.Slice[float32]
-	qkv, q    cudamem.Slice[uint16]
-	attnOut   cudamem.Slice[uint16]
+	tokens    cuda.Slice[int32] // the prompt
+	positions cuda.Slice[int32] // positions[i] = i
+	seqLens   cuda.Slice[int32] // per attention group, for the whole prompt
+	seqIDs    cuda.Slice[int32] // zeros
+	pages     cuda.Slice[int32] // identity page table, one row per group
+	x         [2]cuda.Slice[float32]
+	qkv, q    cuda.Slice[uint16]
+	attnOut   cuda.Slice[uint16]
 }
 
 // prefillSeqLenCapacity bounds the metadata for chunks of at least rows
@@ -181,7 +180,7 @@ func (eg *egraphDecoder) bindPrefill(dev *cuda.Device, cfg *ModelConfig, gpuW *G
 	// default; the attention kernels may.
 	for _, ls := range [][]egraphLaunch{pf.attnIn[0], pf.post[0], pf.narrowIn[0], pf.narrowPost[0], pf.attn[:1], pf.narrowAttn[:1]} {
 		for _, l := range ls {
-			if err := cudalaunch.Kernel(l.fn).SharedMem(l.smem).PrepareSharedMem(dev); err != nil {
+			if err := cuda.RawKernel(l.fn).SharedMem(l.smem).PrepareSharedMem(dev); err != nil {
 				return fmt.Errorf("prefill shared memory: %w", err)
 			}
 		}
@@ -257,7 +256,7 @@ func (eg *egraphDecoder) prefill(gpuW *GPUModelWeights, cfg *ModelConfig, sp *GP
 
 	h := cfg.HiddenSize
 	launch := func(l egraphLaunch) error {
-		k := cudalaunch.Kernel(l.fn).Grid(l.grid[0], l.grid[1], l.grid[2]).Block(l.block[0], l.block[1], l.block[2]).SharedMem(l.smem)
+		k := cuda.RawKernel(l.fn).Grid(l.grid[0], l.grid[1], l.grid[2]).Block(l.block[0], l.block[1], l.block[2]).SharedMem(l.smem)
 		if eg.programmatic(l.fn) {
 			k = k.WithProgrammaticStreamSerialization(true)
 		}
@@ -360,7 +359,7 @@ func (eg *egraphDecoder) prefill(gpuW *GPUModelWeights, cfg *ModelConfig, sp *GP
 			return 0, err
 		}
 	}
-	if err := cudalaunch.Kernel(sampleFn).Grid(cudasample.ArgmaxBlocks(cfg.VocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1).Launch(sp.Logits, sp.TokenOut, int32(cfg.VocabSize)); err != nil {
+	if err := cuda.RawKernel(sampleFn).Grid(cudasample.ArgmaxBlocks(cfg.VocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1).Launch(sp.Logits, sp.TokenOut, int32(cfg.VocabSize)); err != nil {
 		return 0, err
 	}
 	if err := driver.CtxSynchronize(); err != nil {

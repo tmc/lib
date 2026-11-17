@@ -8,23 +8,23 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type cudaShapeCache struct {
 	r       *cudaFoundation
 	plan    shapeCachePlan
-	buffers []cudamem.Slice[float32]
+	buffers []cuda.Slice[float32]
 	ops     shapeCacheOperations
 	closed  bool
 }
 
 type shapeCacheOperations struct {
 	available  func() (uint64, error)
-	alloc      func(int) (cudamem.Slice[float32], error)
-	initialize func(cudamem.Slice[float32], uint32) error
+	alloc      func(int) (cuda.Slice[float32], error)
+	initialize func(cuda.Slice[float32], uint32) error
 	drain      func() error
-	free       func(*cudamem.Slice[float32]) error
+	free       func(*cuda.Slice[float32]) error
 }
 
 func newCUDAShapeCache(r *cudaFoundation, c dsv4shape.Config, context, reserve uint64) (*cudaShapeCache, error) {
@@ -40,14 +40,14 @@ func newCUDAShapeCache(r *cudaFoundation, c dsv4shape.Config, context, reserve u
 			err := r.withContext(func() error { var err error; free, _, err = driver.MemGetInfo(); return err })
 			return uint64(free), err
 		},
-		alloc: func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](r.device, n) },
-		initialize: func(v cudamem.Slice[float32], bits uint32) error {
+		alloc: func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](r.device, n) },
+		initialize: func(v cuda.Slice[float32], bits uint32) error {
 			return r.withContext(func() error {
 				return r.stream().WithHandle(func(h driver.Stream) error { return v.Ptr().MemsetD32Async(bits, uint(v.Len()), h) })
 			})
 		},
 		drain: func() error { return r.device.WithContext(func() error { return syncStream(r.stream()) }) },
-		free:  func(v *cudamem.Slice[float32]) error { return v.Free() },
+		free:  func(v *cuda.Slice[float32]) error { return v.Close() },
 	}
 	return newCUDAShapeCacheWithOperations(r, c, context, reserve, ops)
 }
@@ -64,7 +64,7 @@ func newCUDAShapeCacheWithOperations(r *cudaFoundation, c dsv4shape.Config, cont
 	if err != nil {
 		return nil, err
 	}
-	s := &cudaShapeCache{r: r, plan: plan, ops: ops, buffers: make([]cudamem.Slice[float32], len(plan.buffers))}
+	s := &cudaShapeCache{r: r, plan: plan, ops: ops, buffers: make([]cuda.Slice[float32], len(plan.buffers))}
 	fail := func(err error) (*cudaShapeCache, error) { return nil, finishBackendCleanup(err, s) }
 	for i, p := range plan.buffers {
 		s.buffers[i], err = ops.alloc(p.elements)
@@ -108,7 +108,7 @@ func (s *cudaShapeCache) Close() error {
 		if err := s.ops.free(v); err != nil {
 			errs = append(errs, err)
 		} else {
-			*v = cudamem.Slice[float32]{}
+			*v = cuda.Slice[float32]{}
 		}
 	}
 	return errors.Join(errs...)

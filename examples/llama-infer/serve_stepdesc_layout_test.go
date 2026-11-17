@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // TestPlanGraphKeyMatchesLayout checks, without a GPU, that the planner's
@@ -18,16 +18,16 @@ func TestPlanGraphKeyMatchesLayout(t *testing.T) {
 	for _, tiled := range []bool{true, false} {
 		s := &serveStep{serveShared: serveShared{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R}, hostIO: make([]int32, ioOut*R), tiled: tiled}
 		for trial := range 2000 {
-			var rows []stepdesc.Row
+			var rows []mega.Row
 			slot := 0
 			for decode := r.IntN(64); decode > 0 && slot < 64; decode-- {
-				rows = append(rows, stepdesc.Row{Token: 1, Pos: int32(r.IntN(4000)), Slot: int32(slot)})
+				rows = append(rows, mega.Row{Token: 1, Pos: int32(r.IntN(4000)), Slot: int32(slot)})
 				slot++
 			}
 			for slot < 64 && len(rows) < 512 && r.IntN(3) > 0 {
 				start, n := r.IntN(2000), 1+r.IntN(min(100, 512-len(rows)))
 				for j := range n {
-					rows = append(rows, stepdesc.Row{Token: 2, Pos: int32(start + j), Slot: int32(slot)})
+					rows = append(rows, mega.Row{Token: 2, Pos: int32(start + j), Slot: int32(slot)})
 				}
 				slot++
 			}

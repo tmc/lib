@@ -7,10 +7,8 @@ import (
 	"log"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 const source = `
@@ -31,7 +29,7 @@ func run() error {
 		return err
 	}
 	defer dev.Close()
-	compiled, err := nvrtcx.Compile(source, nvrtcx.WithName("add.cu"), nvrtcx.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(source, nvrtc.WithName("add.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return err
 	}
@@ -55,28 +53,28 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		da, err := cudamem.Alloc[float32](dev, n)
+		da, err := cuda.Alloc[float32](dev, n)
 		if err != nil {
 			return err
 		}
-		defer da.Free()
-		db, err := cudamem.Alloc[float32](dev, n)
+		defer da.Close()
+		db, err := cuda.Alloc[float32](dev, n)
 		if err != nil {
 			return err
 		}
-		defer db.Free()
-		dc, err := cudamem.Alloc[float32](dev, n)
+		defer db.Close()
+		dc, err := cuda.Alloc[float32](dev, n)
 		if err != nil {
 			return err
 		}
-		defer dc.Free()
+		defer dc.Close()
 		if err := da.CopyFromHost(a); err != nil {
 			return err
 		}
 		if err := db.CopyFromHost(b); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(fn).Grid((n+255)/256, 1, 1).Block(256, 1, 1).Launch(da, db, dc, int32(n)); err != nil {
+		if err := cuda.RawKernel(fn).Grid((n+255)/256, 1, 1).Block(256, 1, 1).Launch(da, db, dc, int32(n)); err != nil {
 			return err
 		}
 		if err := driver.CtxSynchronize(); err != nil {

@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/cudalayer"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaprofile"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	cudalayer "github.com/tmc/lib/nvidia/x/nn/attn"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/obs/iket/ring"
 )
 
 // Tier1EvalStatus classifies the outcome of a Tier 1 k-layer fast screen.
@@ -423,8 +424,8 @@ func buildStepProfilerAndIKET(
 	stageShares := [6]uint64{6, 20, 8, 24, 14, 28} // sums to 100
 
 	var cursor uint64 = 10_000
-	var records []cuptiactivity.Record
-	var iketEvents []cudaprofile.Event
+	var records []cuptix.ActivityRecord
+	var iketEvents []ring.Event
 	stageNames := cudalayer.DecoderIKETEventNames()
 	stageOrder := []struct {
 		id   uint16
@@ -451,13 +452,13 @@ func buildStepProfilerAndIKET(
 				cudaprof.RecordExternalLabels(extID, map[string]string{"step": phase, "op": st.name})
 			}
 			records = append(records,
-				cuptiactivity.Record{
+				cuptix.ActivityRecord{
 					Kind:          cupti.ActivityKindExternalCorrelation,
 					CorrelationID: corrID,
 					ExternalKind:  cupti.ExternalCorrelationKindCustom0,
 					ExternalID:    extID,
 				},
-				cuptiactivity.Record{
+				cuptix.ActivityRecord{
 					Kind:          cupti.ActivityKindConcurrentKernel,
 					Name:          "mk_" + phase + "_" + st.name,
 					Start:         start,
@@ -465,7 +466,7 @@ func buildStepProfilerAndIKET(
 					CorrelationID: corrID,
 				},
 			)
-			iketEvents = append(iketEvents, cudaprofile.Event{
+			iketEvents = append(iketEvents, ring.Event{
 				Start: start,
 				End:   end,
 				SM:    0,
@@ -484,13 +485,13 @@ func buildStepProfilerAndIKET(
 		cudaprof.RecordExternalLabels(headExtID, map[string]string{"step": phase, "op": "lm_head"})
 	}
 	records = append(records,
-		cuptiactivity.Record{
+		cuptix.ActivityRecord{
 			Kind:          cupti.ActivityKindExternalCorrelation,
 			CorrelationID: headCorrID,
 			ExternalKind:  cupti.ExternalCorrelationKindCustom0,
 			ExternalID:    headExtID,
 		},
-		cuptiactivity.Record{
+		cuptix.ActivityRecord{
 			Kind:          cupti.ActivityKindConcurrentKernel,
 			Name:          "mk_" + phase + "_lm_head",
 			Start:         cursor,
@@ -511,8 +512,8 @@ func buildStepProfilerAndIKET(
 		return nil, nil, err
 	}
 
-	rawTrace := &cudaprofile.Trace{
-		Config: cudaprofile.Config{Rings: 1, Capacity: len(iketEvents)},
+	rawTrace := &ring.Trace{
+		Config: ring.Config{Rings: 1, Capacity: len(iketEvents)},
 		Events: iketEvents,
 	}
 	it, err := iket.FromSpanTrace(rawTrace, "mk_tier1_"+phase+"_"+cand.ID, [3]int{max(layersK, 1), 1, 1}, [3]int{max(cand.BlockThreads, 64), 1, 1}, stageNames)

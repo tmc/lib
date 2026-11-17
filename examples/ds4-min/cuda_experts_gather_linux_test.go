@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaMoERouting is one adversarial expert assignment. Random selections at a
@@ -169,14 +169,14 @@ func cudaMoEGroupReference(ids []int32, experts int) (offsets, pairs, active []i
 	return offsets, pairs, active
 }
 
-func cudaMoEUploadIDs(t *testing.T, r *cudaFoundation, ids []int32) cudamem.Slice[int32] {
+func cudaMoEUploadIDs(t *testing.T, r *cudaFoundation, ids []int32) cuda.Slice[int32] {
 	t.Helper()
-	d, err := cudamem.Alloc[int32](r.device, len(ids))
+	d, err := cuda.Alloc[int32](r.device, len(ids))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := d.Free(); err != nil {
+		if err := d.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -202,7 +202,7 @@ func cudaMoEGroup(t *testing.T, r *cudaFoundation, ids []int32, experts int) *cu
 	return g
 }
 
-func cudaMoEReadInts(t *testing.T, s cudamem.Slice[int32]) []int32 {
+func cudaMoEReadInts(t *testing.T, s cuda.Slice[int32]) []int32 {
 	t.Helper()
 	v := make([]int32, s.Len())
 	if err := s.CopyToHost(v); err != nil {
@@ -259,21 +259,21 @@ func TestCUDAMoEIDsHelper(t *testing.T) {
 			}
 
 			dIDs := cudaMoEUploadIDs(t, r, rc.ids)
-			dIdsSrc, err := cudamem.Alloc[int32](r.device, len(rc.ids))
+			dIdsSrc, err := cuda.Alloc[int32](r.device, len(rc.ids))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dIdsSrc.Free()
-			dPairs, err := cudamem.Alloc[int32](r.device, len(rc.ids))
+			defer dIdsSrc.Close()
+			dPairs, err := cuda.Alloc[int32](r.device, len(rc.ids))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dPairs.Free()
-			dOffsets, err := cudamem.Alloc[int32](r.device, rc.experts+2)
+			defer dPairs.Close()
+			dOffsets, err := cuda.Alloc[int32](r.device, rc.experts+2)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dOffsets.Free()
+			defer dOffsets.Close()
 
 			cudaQualificationMeasure(t, r, func() error {
 				return r.encodeMoEIDsHelper(dIDs, dIdsSrc, dPairs, dOffsets, rc.tokens, rc.experts, rc.slots)
@@ -327,7 +327,7 @@ func cudaMoEBitsEqual(t *testing.T, name string, got, want []float32) {
 // cudaMoEFill writes a distinguishable non-signaling pattern over a result
 // buffer. It is not the invalid-expert poison, so an output the gather kernel
 // never wrote cannot be mistaken for one it deliberately poisoned.
-func cudaMoEFill(t *testing.T, s cudamem.Slice[float32]) {
+func cudaMoEFill(t *testing.T, s cuda.Slice[float32]) {
 	t.Helper()
 	v := make([]float32, s.Len())
 	unwritten := math.Float32frombits(0x7ff00001)
@@ -403,7 +403,7 @@ func cudaMoEGatherResults(t *testing.T, r *cudaFoundation, cols int, rc cudaMoER
 
 	// Per-pair reference: one launch per token, exactly as prefill runs today.
 	refGate, refUp, refDown := cudaTestAlloc(t, r, pairs*rows), cudaTestAlloc(t, r, pairs*rows), cudaTestAlloc(t, r, pairs*rows)
-	for _, out := range []cudamem.Slice[float32]{refGate, refUp, refDown} {
+	for _, out := range []cuda.Slice[float32]{refGate, refUp, refDown} {
 		cudaMoEFill(t, out)
 	}
 	ids := cudaMoEUploadIDs(t, r, rc.ids)
@@ -424,7 +424,7 @@ func cudaMoEGatherResults(t *testing.T, r *cudaFoundation, cols int, rc cudaMoER
 	// Expert-major gather: one launch for the whole group.
 	g := cudaMoEGroup(t, r, gatherIDs, rc.experts)
 	gotGate, gotUp, gotDown := cudaTestAlloc(t, r, pairs*rows), cudaTestAlloc(t, r, pairs*rows), cudaTestAlloc(t, r, pairs*rows)
-	for _, out := range []cudamem.Slice[float32]{gotGate, gotUp, gotDown} {
+	for _, out := range []cuda.Slice[float32]{gotGate, gotUp, gotDown} {
 		cudaMoEFill(t, out)
 	}
 	cudaQualificationMeasure(t, r, func() error {

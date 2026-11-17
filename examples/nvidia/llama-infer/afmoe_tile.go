@@ -3,7 +3,7 @@ package main
 import (
 	_ "embed"
 
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // afmoeTileCUDA is the register-tiled dot product engine shared by the
@@ -22,8 +22,8 @@ const (
 )
 
 // afmoeTileHeader makes afmoe_tile.cuh includable by a module's source.
-func afmoeTileHeader() nvrtcx.Option {
-	return nvrtcx.WithHeader("afmoe_tile.cuh", afmoeTileCUDA)
+func afmoeTileHeader() nvrtc.Option {
+	return nvrtc.WithHeader("afmoe_tile.cuh", afmoeTileCUDA)
 }
 
 // afmoeTiles returns the number of tiles of size per covering n.

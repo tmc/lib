@@ -8,8 +8,6 @@ import (
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // flashVisionGraph borrows a dedicated encoder stream, cuBLAS handle, immutable
@@ -19,13 +17,13 @@ type flashVisionGraph struct {
 	blas       cublas.Handle
 	stream     *cuda.Stream
 	kernels    map[string]driver.Function
-	weights    map[string]cudamem.Slice[uint16]
-	buffer     map[string]cudamem.Slice[float32]
-	activation cudamem.Slice[uint16]
+	weights    map[string]cuda.Slice[uint16]
+	buffer     map[string]cuda.Slice[float32]
+	activation cuda.Slice[uint16]
 }
 
-func (g *flashVisionGraph) encode(gridH, gridW int) (cudamem.Slice[float32], error) {
-	var zero cudamem.Slice[float32]
+func (g *flashVisionGraph) encode(gridH, gridW int) (cuda.Slice[float32], error) {
+	var zero cuda.Slice[float32]
 	if g == nil || g.stream == nil || gridH < 1 || gridW < 1 || gridH > 16384 || gridW > 16384 {
 		return zero, fmt.Errorf("vision encoder: invalid grid")
 	}
@@ -67,7 +65,7 @@ func (g *flashVisionGraph) encode(gridH, gridW int) (cudamem.Slice[float32], err
 		return zero, fmt.Errorf("vision encoder: activation scratch too small")
 	}
 	launch := func(name string, grid [3]uint32, block uint32, args ...any) error {
-		if err := cudalaunch.Kernel(g.kernels[name]).Grid(grid[0], grid[1], grid[2]).Block(block, 1, 1).On(g.stream).Launch(args...); err != nil {
+		if err := cuda.RawKernel(g.kernels[name]).Grid(grid[0], grid[1], grid[2]).Block(block, 1, 1).On(g.stream).Launch(args...); err != nil {
 			return fmt.Errorf("vision %s: %w", name, err)
 		}
 		return nil
@@ -75,11 +73,11 @@ func (g *flashVisionGraph) encode(gridH, gridW int) (cudamem.Slice[float32], err
 	flat := func(name string, count int, args ...any) error {
 		return launch(name, [3]uint32{uint32((count + 255) / 256), 1, 1}, 256, args...)
 	}
-	round := func(x cudamem.Slice[float32], count int) error { return flat("round_bf16", count, x, uint64(count)) }
+	round := func(x cuda.Slice[float32], count int) error { return flat("round_bf16", count, x, uint64(count)) }
 	mat := func(dst, weight, src string, in, out, n int) error {
 		return flashVisionMatmul(g.blas, g.stream, g.kernels["matvec_bf16"], g.kernels["f32_to_bf16"], g.weights[weight], g.buffer[src], g.buffer[dst], g.activation, in, out, n)
 	}
-	bias := func(dst, weight string, residual cudamem.Slice[float32], count, width int) error {
+	bias := func(dst, weight string, residual cuda.Slice[float32], count, width int) error {
 		return flat("bias", count, g.buffer[dst], g.weights[weight], residual, uint64(count), uint32(width))
 	}
 	norm := func(dst, src, weight string) error {

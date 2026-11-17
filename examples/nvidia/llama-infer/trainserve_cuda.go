@@ -6,16 +6,12 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"unsafe"
 
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaoptim"
-	"github.com/tmc/lib/nvidia/x/egraph/train"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/nn/train"
 )
 
 // cudaTrainer runs [trainServe]'s training step on the GPU in float32. The
@@ -31,23 +27,23 @@ type cudaTrainer struct {
 	blas   cublas.Handle
 	mod    *cuda.Module
 	k      map[string]*cuda.Kernel
-	opt    *cudaoptim.AdamW
-	arena  *cudamem.Arena
+	opt    *train.AdamW
+	arena  *cuda.Arena
 
-	params, grads, m, v cudamem.Slice[float32]
-	ones, invFreq       cudamem.Slice[float32]
-	ids, targets        cudamem.Slice[int32]
-	dloss, losses       cudamem.Slice[float32]
-	xs                  []cudamem.Slice[float32] // residual stream into each layer, then the final one
+	params, grads, m, v cuda.Slice[float32]
+	ones, invFreq       cuda.Slice[float32]
+	ids, targets        cuda.Slice[int32]
+	dloss, losses       cuda.Slice[float32]
+	xs                  []cuda.Slice[float32] // residual stream into each layer, then the final one
 	layers              []cudaLayerActs
-	f, logits, dlogits  cudamem.Slice[float32]
+	f, logits, dlogits  cuda.Slice[float32]
 	// Backward scratch.
-	dx, dy, dh, da, dact, dgu, do_, dq, dk, dv cudamem.Slice[float32]
+	dx, dy, dh, da, dact, dgu, do_, dq, dk, dv cuda.Slice[float32]
 }
 
 // cudaLayerActs holds one layer's forward activations, which backward reads.
 type cudaLayerActs struct {
-	a, q, k, v, o, lse, y, b, gu, act cudamem.Slice[float32]
+	a, q, k, v, o, lse, y, b, gu, act cuda.Slice[float32]
 }
 
 // cudaTrainerKernels lists the kernels of [cudaTrainerSource].
@@ -68,15 +64,15 @@ func cudaTrainerSource(cfg *ModelConfig) (string, error) {
 	b.WriteString(train.Prelude)
 	for _, k := range []interface{ CUDA() (string, error) }{
 		train.Embedding{Name: "llama_embed", Cols: h},
-		train.RMSNorm{Name: "llama_rmsnorm", Cols: h, Eps: cfg.RmsNormEps, DType: cudadtype.F32},
+		train.RMSNorm{Name: "llama_rmsnorm", Cols: h, Eps: cfg.RmsNormEps, DType: cuda.F32},
 		train.RoPE{Name: "llama_rope_q", Heads: cfg.NumAttentionHeads, HeadDim: hd},
 		train.RoPE{Name: "llama_rope_k", Heads: cfg.NumKeyValueHeads, HeadDim: hd},
 		attn,
-		train.SwiGLU{Name: "llama_swiglu", Cols: cfg.IntermediateSize, DType: cudadtype.F32},
-		train.CrossEntropySoftcapBackward{Name: "llama_ce", Vocab: cfg.VocabSize, DType: cudadtype.F32},
+		train.SwiGLU{Name: "llama_swiglu", Cols: cfg.IntermediateSize, DType: cuda.F32},
+		train.CrossEntropySoftcapBackward{Name: "llama_ce", Vocab: cfg.VocabSize, DType: cuda.F32},
 		attnBwd,
-		train.SwiGLUBackward{Name: "llama_swiglu_bwd", Cols: cfg.IntermediateSize, DType: cudadtype.F32},
-		train.RMSNormBackward{Name: "llama_rmsnorm_bwd", Cols: h, Eps: cfg.RmsNormEps, DType: cudadtype.F32},
+		train.SwiGLUBackward{Name: "llama_swiglu_bwd", Cols: cfg.IntermediateSize, DType: cuda.F32},
+		train.RMSNormBackward{Name: "llama_rmsnorm_bwd", Cols: h, Eps: cfg.RmsNormEps, DType: cuda.F32},
 		train.EmbeddingBackward{Name: "llama_embed_bwd", Cols: h},
 	} {
 		src, err := k.CUDA()
@@ -101,8 +97,8 @@ func newCUDATrainer(dev *cuda.Device, s *trainServe) (*cudaTrainer, error) {
 
 func newCUDATrainerFromSource(dev *cuda.Device, s *trainServe, src string) (_ *cudaTrainer, err error) {
 	cfg := s.cfg
-	cm, err := nvrtcx.Compile(src, nvrtcx.WithName("llama_train.cu"), nvrtcx.WithDeviceArch(dev),
-		nvrtcx.WithNameExpressions(cudaTrainerKernels...))
+	cm, err := nvrtc.Compile(src, nvrtc.WithName("llama_train.cu"), nvrtc.WithDeviceArch(dev),
+		nvrtc.WithNameExpressions(cudaTrainerKernels...))
 	if err != nil {
 		return nil, fmt.Errorf("cuda trainer: compile: %w", releaseErrorOwner(err))
 	}
@@ -144,13 +140,13 @@ func newCUDATrainerFromSource(dev *cuda.Device, s *trainServe, src string) (_ *c
 
 	n, h, hd, inter := cfg.MaxSeqLen, cfg.HiddenSize, cfg.HeadDim(), cfg.IntermediateSize
 	qd, kvd := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
-	a := cudamem.NewArena(dev)
+	a := cuda.NewArena(dev)
 	c.arena = a
-	f32 := func(name string, k int) cudamem.Slice[float32] { return cudamem.AllocIn[float32](a, name, k) }
+	f32 := func(name string, k int) cuda.Slice[float32] { return cuda.AllocIn[float32](a, name, k) }
 	size := s.model.size
 	c.params, c.grads, c.m, c.v = f32("params", size), f32("grads", size), f32("m", size), f32("v", size)
 	c.ones, c.invFreq = f32("ones", n), f32("inv freq", hd/2)
-	c.ids, c.targets = cudamem.AllocIn[int32](a, "ids", n), cudamem.AllocIn[int32](a, "targets", n)
+	c.ids, c.targets = cuda.AllocIn[int32](a, "ids", n), cuda.AllocIn[int32](a, "targets", n)
 	c.dloss, c.losses = f32("dloss", n), f32("losses", n)
 	for range cfg.NumHiddenLayers + 1 {
 		c.xs = append(c.xs, f32("x", n*h))
@@ -181,15 +177,15 @@ func newCUDATrainerFromSource(dev *cuda.Device, s *trainServe, src string) (_ *c
 		c.ones.CopyFromHost(ones), c.invFreq.CopyFromHost(freq)); err != nil {
 		return nil, fmt.Errorf("cuda trainer: upload: %w", err)
 	}
-	c.opt, err = cudaoptim.NewAdamW(dev, []cudaoptim.Group{{
-		Tensors: []cudaoptim.Tensor{{Param: c.params, Grad: c.grads, M: c.m, V: c.v}},
+	c.opt, err = train.NewAdamW(dev, []train.Group{{
+		Tensors: []train.Tensor{{Param: c.params, Grad: c.grads, M: c.m, V: c.v}},
 		LRScale: 1, WeightDecay: s.opt.WeightDecay,
 	}}, s.opt)
 	if err != nil {
 		return nil, fmt.Errorf("cuda trainer: %w", err)
 	}
 	// Continue s's step count, so the bias corrections agree with the host.
-	st := []cudaoptim.State{{Step: int32(s.step), LR: s.opt.LR, ClipScale: 1}}
+	st := []train.State{{Step: int32(s.step), LR: s.opt.LR, ClipScale: 1}}
 	if err := c.opt.State().CopyFromHost(st); err != nil {
 		return nil, fmt.Errorf("cuda trainer: %w", err)
 	}
@@ -206,7 +202,7 @@ func (c *cudaTrainer) Close() error {
 		errs = append(errs, c.opt.Close())
 	}
 	if c.arena != nil {
-		errs = append(errs, c.arena.Free())
+		errs = append(errs, c.arena.Close())
 	}
 	if c.blas != 0 {
 		errs = append(errs, c.dev.WithContext(c.blas.Close))
@@ -485,7 +481,7 @@ func (c *cudaTrainer) axpy(y, x driver.DevicePtr, n int) error {
 	return c.blas.Saxpy(int32(n), &one, x, 1, y, 1)
 }
 
-func (c *cudaTrainer) copy(dst, src cudamem.Slice[float32], n int) error {
+func (c *cudaTrainer) copy(dst, src cuda.Slice[float32], n int) error {
 	return dst.Slice(0, n).CopyDeviceToDeviceAsync(src.Slice(0, n), c.stream)
 }
 
@@ -497,20 +493,14 @@ func (c *cudaTrainer) launch(name string, gx, gy int, args ...any) error {
 	if strings.HasPrefix(name, "llama_attn") {
 		block = 128
 	}
-	ptrs := make([]unsafe.Pointer, len(args))
 	for i, a := range args {
-		switch a := a.(type) {
-		case driver.DevicePtr:
-			ptrs[i] = unsafe.Pointer(&a)
-		case int32:
-			ptrs[i] = unsafe.Pointer(&a)
-		case float32:
-			ptrs[i] = unsafe.Pointer(&a)
+		switch a.(type) {
+		case driver.DevicePtr, int32, float32:
 		default:
 			return fmt.Errorf("launch %s: argument %d has type %T", name, i, a)
 		}
 	}
-	if err := c.k[name].Launch([3]uint32{uint32(gx), uint32(gy), 1}, [3]uint32{block, 1, 1}, 0, c.stream.Raw(), ptrs); err != nil {
+	if err := c.k[name].Grid(uint32(gx), uint32(gy), 1).Block(block, 1, 1).On(c.stream).Launch(args...); err != nil {
 		return fmt.Errorf("launch %s: %w", name, err)
 	}
 	return nil

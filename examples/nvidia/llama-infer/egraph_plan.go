@@ -7,9 +7,9 @@ import (
 	"os/exec"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // egraphPlans are the decode-step kernels the e-graph generator
@@ -57,7 +57,7 @@ type egraphOptions struct {
 	// Profile is the GPU the plans are built for. Its Target is the PTX
 	// target the kernels are emitted for, and its shared memory limits
 	// and SM count choose tile heights and attention splits.
-	Profile cudadevicetable.Profile
+	Profile devicetable.Profile
 
 	// TempBytes limits the shared generated-plan temporary arena; 0 is unlimited.
 	TempBytes uint64

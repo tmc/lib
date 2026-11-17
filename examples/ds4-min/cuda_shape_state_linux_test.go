@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestShapeStateCloseRetainsBorrowGraph(t *testing.T) {
@@ -48,14 +48,14 @@ func TestShapeStatePartialConstruction(t *testing.T) {
 			cause := errors.New("construction fault")
 			blocked := true
 			freed := 0
-			forward := &cudaShapeForward{scratch: map[string]cudamem.Slice[float32]{"cur": cacheTestSlice(t, 7168*4, 1)}, ops: shapeForwardOperations{
+			forward := &cudaShapeForward{scratch: map[string]cuda.Slice[float32]{"cur": cacheTestSlice(t, 7168*4, 1)}, ops: shapeForwardOperations{
 				drain: func() error {
 					if blocked {
 						return cause
 					}
 					return nil
 				},
-				free: func(v *cudamem.Slice[float32]) error { freed++; *v = cudamem.Slice[float32]{}; return nil },
+				free: func(v *cuda.Slice[float32]) error { freed++; *v = cuda.Slice[float32]{}; return nil },
 			}}
 			ops := shapeStateOperations{
 				forward: func() (*cudaShapeForward, error) {

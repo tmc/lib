@@ -4,7 +4,7 @@ package main
 
 import (
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"testing"
 	"time"
 )
@@ -52,10 +52,10 @@ func TestServeTracingFromSettings(t *testing.T) {
 			if tc.request && got.Tracing.RequestsDir != "trace" {
 				t.Fatal("request output not mapped", got.Tracing.RequestsDir)
 			}
-			if tc.sample == "every:4" && (got.Sample.Kind != cudaotlp.SampleEvery || got.Sample.N != 4) {
+			if tc.sample == "every:4" && (got.Sample.Kind != cudaprof.SampleEvery || got.Sample.N != 4) {
 				t.Fatal(got.Sample)
 			}
-			if got.Sample.Kind == cudaotlp.SampleTail {
+			if got.Sample.Kind == cudaprof.SampleTail {
 				opts, err := flightOptionsFromSettings(m.Snapshot(), serveFlightOptions{})
 				if err != nil || opts.StepThreshold != 12*time.Millisecond {
 					t.Fatal("flight threshold mapping", opts, err)

@@ -6,8 +6,8 @@ import (
 	"sort"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // A serveWeightFormat is the format of the projection weights a step's
@@ -24,7 +24,7 @@ const (
 // and extents of one layout, so graphs form one set per layout, and within
 // a set one graph per shape.
 type serveLayout struct {
-	kv      cudakv.Layout
+	kv      kv.Layout
 	weights serveWeightFormat
 }
 
@@ -75,14 +75,14 @@ func (sh serveShape) graphKey() serveShape {
 
 // serveShapeOfGeometry returns the shape of a step laid out as g. A
 // geometry carries no sampling and no sequence lengths.
-func serveShapeOfGeometry(g stepdesc.Geometry) serveShape {
+func serveShapeOfGeometry(g mega.Geometry) serveShape {
 	return serveShape{rows: g.Rows, outputs: g.Outputs, singles: g.Singles, tiles: g.Tiles}
 }
 
 // serveShapeForCounts returns the shape of a step with the given unpadded
 // counts, padded as stepdesc.Pad pads them.
 func serveShapeForCounts(rows, outputs, singles int, tiles bool) serveShape {
-	return serveShapeOfGeometry(stepdesc.Pad(rows, outputs, singles, tiles))
+	return serveShapeOfGeometry(mega.Pad(rows, outputs, singles, tiles))
 }
 
 // specVerifyShapes is the small startup graph set needed by n-gram
@@ -92,7 +92,7 @@ func specVerifyShapes(k int) []serveShape {
 		return nil
 	}
 	var shapes []serveShape
-	for _, rows := range stepdesc.PadWidths(k + 1) {
+	for _, rows := range mega.PadWidths(k + 1) {
 		shapes = append(shapes, serveShape{rows: rows, outputs: rows, singles: rows})
 	}
 	return shapes
@@ -101,7 +101,7 @@ func specVerifyShapes(k int) []serveShape {
 // fp8DecodeWarmShapes returns the power-of-two decode graph shapes captured
 // for FP8 serving steps when eager mode is disabled.
 func fp8DecodeWarmShapes() []serveShape {
-	widths := stepdesc.PadWidths(serveDecodeRows)
+	widths := mega.PadWidths(serveDecodeRows)
 	shapes := make([]serveShape, len(widths))
 	for i, m := range widths {
 		shapes[i] = serveShape{rows: m, outputs: m, singles: m}
@@ -183,7 +183,7 @@ func settingsWarmShapes(next *servesettings.Snapshot, tiled bool, slots int) []s
 	}
 	// Opening prefills with no leftover singleton tail (singles == 0 when
 	// tiled) across all padded widths up to the chunk/burst frontier.
-	for _, rows := range stepdesc.PadWidths(max(next.Prefill.ChunkRows, next.Prefill.BurstPrefillTokens)) {
+	for _, rows := range mega.PadWidths(max(next.Prefill.ChunkRows, next.Prefill.BurstPrefillTokens)) {
 		for _, outputs := range shapeWidths(0, min(slots, rows)) {
 			if !tiled {
 				add(rows, outputs, rows, false)
@@ -233,7 +233,7 @@ func shapeWidths(lo, hi int) []int {
 	for n := lo; n <= hi; n++ {
 		w := 0
 		if n > 0 {
-			w = stepdesc.PadRows(n)
+			w = mega.PadRows(n)
 		}
 		if len(widths) == 0 || widths[len(widths)-1] != w {
 			widths = append(widths, w)

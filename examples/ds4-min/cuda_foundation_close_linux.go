@@ -31,7 +31,7 @@ func defaultCUDAFoundationCloseOperations() cudaFoundationCloseOperations {
 		synchronize:        syncStream,
 		synchronizeContext: driver.CtxSynchronize,
 		unload:             func(m driver.Module) error { return m.Close() },
-		freeResident:       func(r *cudaFoundation) error { return r.resident.Free() },
+		freeResident:       func(r *cudaFoundation) error { return r.resident.Close() },
 		unregister:         driver.MemHostUnregister,
 		unmap:              syscall.Munmap,
 		destroy:            func(s *cuda.Stream) error { return s.Close() },

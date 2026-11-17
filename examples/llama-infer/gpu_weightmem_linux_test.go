@@ -7,8 +7,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // TestCUDAHalfWeightsHalveDeviceMemory measures the device memory a weight
@@ -50,9 +48,9 @@ func TestCUDAHalfWeightsHalveDeviceMemory(t *testing.T) {
 	}
 
 	measure := func(d WeightDType) (tracked, allocation uint64, freeDrop int64) {
-		var tracker cudamem.Tracker
-		arena := cudamem.NewTrackedArena(dev, &tracker)
-		defer arena.Free()
+		var tracker cuda.Tracker
+		arena := cuda.NewTrackedArena(dev, &tracker)
+		defer arena.Close()
 
 		freeBefore := deviceFreeBytes(t, dev)
 		dw, err := uploadWeights(arena, d, host)
@@ -188,12 +186,12 @@ func TestCUDAStoreKVCacheOffsetActivationBase(t *testing.T) {
 	k := deterministicFloats(rows*kvDim, 11)
 	v := deterministicFloats(rows*kvDim, 12)
 
-	arena := cudamem.NewArena(dev)
-	defer arena.Free()
-	dk := cudamem.AllocIn[float32](arena, "k", len(k))
-	dv := cudamem.AllocIn[float32](arena, "v", len(v))
-	kCache := cudamem.AllocIn[float32](arena, "kcache", rows*kvDim)
-	vCache := cudamem.AllocIn[float32](arena, "vcache", rows*kvDim)
+	arena := cuda.NewArena(dev)
+	defer arena.Close()
+	dk := cuda.AllocIn[float32](arena, "k", len(k))
+	dv := cuda.AllocIn[float32](arena, "v", len(v))
+	kCache := cuda.AllocIn[float32](arena, "kcache", rows*kvDim)
+	vCache := cuda.AllocIn[float32](arena, "vcache", rows*kvDim)
 	if err := arena.Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +215,7 @@ func TestCUDAStoreKVCacheOffsetActivationBase(t *testing.T) {
 	ksrc := dk.Slice(srcRow*kvDim, (srcRow+1)*kvDim)
 	vsrc := dv.Slice(srcRow*kvDim, (srcRow+1)*kvDim)
 
-	if err := cudalaunch.OwnedKernel(modules.StoreKV).Grid(2, 1, 1).Block(64, 1, 1).On(stream).
+	if err := cuda.OwnedKernel(modules.StoreKV).Grid(2, 1, 1).Block(64, 1, 1).On(stream).
 		Launch(ksrc, vsrc, kCache, vCache, pos, numKVHeads, headDim); err != nil {
 		t.Fatalf("launch: %v", err)
 	}

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 func TestCUDAProbeCompilePolicy(t *testing.T) {
@@ -17,22 +17,22 @@ func TestCUDAProbeCompilePolicy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			physical, outputs, compiles, loads := 0, 0, 0, 0
 			ops := cudaProbeCompileOperations{
-				physical: func(*cuda.Device) nvrtcx.Option { physical++; return nvrtcx.WithPhysicalArch(12, 1) },
-				output: func(kind nvrtcx.OutputKind) nvrtcx.Option {
+				physical: func(*cuda.Device) nvrtc.Option { physical++; return nvrtc.WithPhysicalArch(12, 1) },
+				output: func(kind nvrtc.OutputKind) nvrtc.Option {
 					outputs++
-					if kind != nvrtcx.OutputCUBIN {
+					if kind != nvrtc.OutputCUBIN {
 						t.Fatalf("compile output %v", kind)
 					}
-					return nvrtcx.WithOutput(kind)
+					return nvrtc.WithOutput(kind)
 				},
-				compile: func(source string, opts ...nvrtcx.Option) (*nvrtcx.CompiledModule, error) {
+				compile: func(source string, opts ...nvrtc.Option) (*nvrtc.CompiledModule, error) {
 					compiles++
 					if source != cudaProbeSource || len(opts) != 3 {
 						t.Fatal("probe source/options")
 					}
-					return &nvrtcx.CompiledModule{}, nil
+					return &nvrtc.CompiledModule{}, nil
 				},
-				load: func(*nvrtcx.CompiledModule, *cuda.Device, nvrtcx.OutputKind) (driver.Module, error) {
+				load: func(*nvrtc.CompiledModule, *cuda.Device, nvrtc.OutputKind) (driver.Module, error) {
 					loads++
 					return 0, failure
 				},
@@ -41,9 +41,9 @@ func TestCUDAProbeCompilePolicy(t *testing.T) {
 			if err != nil || compiled == nil {
 				t.Fatal(compiled, err)
 			}
-			ops.load = func(_ *nvrtcx.CompiledModule, _ *cuda.Device, kind nvrtcx.OutputKind) (driver.Module, error) {
+			ops.load = func(_ *nvrtc.CompiledModule, _ *cuda.Device, kind nvrtc.OutputKind) (driver.Module, error) {
 				loads++
-				if kind != nvrtcx.OutputCUBIN {
+				if kind != nvrtc.OutputCUBIN {
 					t.Fatalf("load output %v", kind)
 				}
 				return 0, failure
@@ -52,7 +52,7 @@ func TestCUDAProbeCompilePolicy(t *testing.T) {
 			if module != 0 || !errors.Is(err, failure) || physical != 1 || outputs != 1 || compiles != 1 || loads != 1 {
 				t.Fatalf("module=%v err=%v physical/output/compile/load=%d/%d/%d/%d", module, err, physical, outputs, compiles, loads)
 			}
-			ops.compile = func(string, ...nvrtcx.Option) (*nvrtcx.CompiledModule, error) { return nil, failure }
+			ops.compile = func(string, ...nvrtc.Option) (*nvrtc.CompiledModule, error) { return nil, failure }
 			if _, err := compileCUDAProbe(nil, name, ops); !errors.Is(err, failure) {
 				t.Fatal("compile refusal lost", err)
 			}

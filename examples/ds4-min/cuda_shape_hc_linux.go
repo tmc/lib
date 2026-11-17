@@ -8,9 +8,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_hc.cu
@@ -46,11 +45,11 @@ func newCUDAShapeHC(r *cudaFoundation, c dsv4shape.Config) (*cudaShapeHC, error)
 	}
 	ops := shapeHCOperations{
 		load: func() (driver.Module, driver.Function, driver.Function, error) {
-			p, e := nvrtcx.Compile(cudaShapeHCSource, nvrtcx.WithName("cuda_shape_hc.cu"), nvrtcx.WithDeviceArch(r.device))
+			p, e := nvrtc.Compile(cudaShapeHCSource, nvrtc.WithName("cuda_shape_hc.cu"), nvrtc.WithDeviceArch(r.device))
 			if e != nil {
 				return 0, 0, 0, e
 			}
-			m, _, e := p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+			m, _, e := p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 			if e != nil {
 				return m, 0, 0, e
 			}
@@ -105,7 +104,7 @@ func (s *cudaShapeHC) checkState(state *cudaShapeForward) error {
 
 // Collapse reads the actual HC current state into the attention/FFN input.
 // Split weights are borrowed and must contain at least the four pre weights.
-func (s *cudaShapeHC) Collapse(state *cudaShapeForward, phase string, pre cudamem.Slice[float32]) error {
+func (s *cudaShapeHC) Collapse(state *cudaShapeForward, phase string, pre cuda.Slice[float32]) error {
 	if err := s.checkState(state); err != nil {
 		return err
 	}
@@ -120,13 +119,13 @@ func (s *cudaShapeHC) Collapse(state *cudaShapeForward, phase string, pre cudame
 		return err
 	}
 	return s.r.withContext(func() error {
-		return cudalaunch.Kernel(s.collapse).Grid(uint32((s.config.Embed+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(out, x, pre, uint32(s.config.Embed), uint32(s.config.HC), uint32(1), uint32(pre.Len()))
+		return cuda.RawKernel(s.collapse).Grid(uint32((s.config.Embed+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(out, x, pre, uint32(s.config.Embed), uint32(s.config.HC), uint32(1), uint32(pre.Len()))
 	})
 }
 
 // Expand combines the actual block output and current residual into next.
 // post and comb are separate borrowed buffers produced by the HC split.
-func (s *cudaShapeHC) Expand(state *cudaShapeForward, phase string, post, comb cudamem.Slice[float32]) error {
+func (s *cudaShapeHC) Expand(state *cudaShapeForward, phase string, post, comb cuda.Slice[float32]) error {
 	if err := s.checkState(state); err != nil {
 		return err
 	}
@@ -138,14 +137,14 @@ func (s *cudaShapeHC) Expand(state *cudaShapeForward, phase string, post, comb c
 		return errors.New("cuda shape HC: invalid expand extents")
 	}
 	ranges := []mxfp4DeviceRange{}
-	for _, v := range []cudamem.Slice[float32]{block, residual, out, post, comb} {
+	for _, v := range []cuda.Slice[float32]{block, residual, out, post, comb} {
 		ranges = append(ranges, mxfp4DeviceRange{uint64(v.Ptr()), uint64(v.Len()) * 4})
 	}
 	if err := checkMXFP4DeviceRanges(ranges...); err != nil {
 		return err
 	}
 	return s.r.withContext(func() error {
-		return cudalaunch.Kernel(s.expand).Grid(uint32((s.config.HC*s.config.Embed+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(out, block, block, block, residual, post, comb, uint32(s.config.Embed), uint32(s.config.HC), uint32(1), uint32(post.Len()), uint32(comb.Len()), int32(0), int32(0))
+		return cuda.RawKernel(s.expand).Grid(uint32((s.config.HC*s.config.Embed+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(out, block, block, block, residual, post, comb, uint32(s.config.Embed), uint32(s.config.HC), uint32(1), uint32(post.Len()), uint32(comb.Len()), int32(0), int32(0))
 	})
 }
 

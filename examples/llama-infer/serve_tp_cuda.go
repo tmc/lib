@@ -12,11 +12,10 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudasample"
-	"github.com/tmc/lib/nvidia/x/rankgroup"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+
+	"github.com/tmc/lib/nvidia/x/fabric/ncclx"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // GPUWeights aliases GPUModelWeights for tensor-parallel sharding helpers.
@@ -42,11 +41,11 @@ func readBF16WeightSliceToHost(srcDev *cuda.Device, ws WeightSlice) ([]uint16, e
 	return out, nil
 }
 
-func allocBF16WeightSlice(arena *cudamem.Arena, name string, host []uint16) (WeightSlice, error) {
+func allocBF16WeightSlice(arena *cuda.Arena, name string, host []uint16) (WeightSlice, error) {
 	if len(host) == 0 {
 		return WeightSlice{dtype: WeightBF16}, nil
 	}
-	s := cudamem.AllocIn[uint16](arena, name, len(host))
+	s := cuda.AllocIn[uint16](arena, name, len(host))
 	if err := arena.Err(); err != nil {
 		return WeightSlice{}, err
 	}
@@ -193,17 +192,17 @@ func tpExtractHostShard(w *GPUWeights, cfg ModelConfig, rank, tp int) (*tpHostWe
 // separateStaging is true, WQ, WK, WV, WGate, and WUp are allocated in a
 // separate stagingArena that releaseTPStagingWeights frees once newServeStep
 // has packed them into its contiguous QKV and GateUp buffers.
-func tpUploadHostShard(hs *tpHostWeightsShard, rank int, dev *cuda.Device, tracker *cudamem.Tracker, separateStaging bool) (_ *GPUWeights, _ *cudamem.Arena, err error) {
+func tpUploadHostShard(hs *tpHostWeightsShard, rank int, dev *cuda.Device, tracker *cuda.Tracker, separateStaging bool) (_ *GPUWeights, _ *cuda.Arena, err error) {
 	if hs == nil {
 		return nil, nil, errors.New("tpShardGPUWeights: nil host shard")
 	}
 	if dev == nil {
 		return nil, nil, errors.New("tpShardGPUWeights: nil device")
 	}
-	arena := cudamem.NewTrackedArena(dev, tracker)
+	arena := cuda.NewTrackedArena(dev, tracker)
 	stagingArena := arena
 	if separateStaging {
-		stagingArena = cudamem.NewTrackedArena(dev, tracker)
+		stagingArena = cuda.NewTrackedArena(dev, tracker)
 	}
 	out := &GPUModelWeights{
 		dtype:  WeightBF16,
@@ -213,7 +212,7 @@ func tpUploadHostShard(hs *tpHostWeightsShard, rank int, dev *cuda.Device, track
 	defer func() {
 		if err != nil {
 			if separateStaging && stagingArena != nil {
-				_ = stagingArena.Free()
+				_ = stagingArena.Close()
 			}
 			out.Free()
 		}
@@ -278,7 +277,7 @@ func tpUploadHostShard(hs *tpHostWeightsShard, rank int, dev *cuda.Device, track
 //   - WQ, WK, WV, WGate, WUp are sharded by output rows (head / intermediate dimension).
 //   - WO and WDown are sharded by input columns.
 //   - EmbedTokens, InputNorm, PostNorm, Norm, and LMHead are replicated.
-func tpShardGPUWeights(w *GPUWeights, cfg ModelConfig, rank, tp int, dev *cuda.Device, tracker *cudamem.Tracker) (_ *GPUWeights, err error) {
+func tpShardGPUWeights(w *GPUWeights, cfg ModelConfig, rank, tp int, dev *cuda.Device, tracker *cuda.Tracker) (_ *GPUWeights, err error) {
 	out, _, err := tpShardGPUWeightsWithStaging(w, cfg, rank, tp, dev, tracker, false)
 	return out, err
 }
@@ -287,7 +286,7 @@ func tpShardGPUWeights(w *GPUWeights, cfg ModelConfig, rank, tp int, dev *cuda.D
 // separateStaging is true, WQ, WK, WV, WGate, and WUp are allocated in a
 // separate stagingArena that releaseTPStagingWeights frees once newServeStep
 // has packed them into its contiguous QKV and GateUp buffers.
-func tpShardGPUWeightsWithStaging(w *GPUWeights, cfg ModelConfig, rank, tp int, dev *cuda.Device, tracker *cudamem.Tracker, separateStaging bool) (_ *GPUWeights, _ *cudamem.Arena, err error) {
+func tpShardGPUWeightsWithStaging(w *GPUWeights, cfg ModelConfig, rank, tp int, dev *cuda.Device, tracker *cuda.Tracker, separateStaging bool) (_ *GPUWeights, _ *cuda.Arena, err error) {
 	if dev == nil {
 		return nil, nil, errors.New("tpShardGPUWeights: nil device")
 	}
@@ -301,10 +300,10 @@ func tpShardGPUWeightsWithStaging(w *GPUWeights, cfg ModelConfig, rank, tp int, 
 // releaseTPStagingWeights frees the temporary unpacked WQ, WK, WV, WGate, WUp
 // staging arena after newServeStep has packed them into contiguous QKV and
 // GateUp buffers.
-func releaseTPStagingWeights(w *GPUModelWeights, stagingArena *cudamem.Arena) error {
+func releaseTPStagingWeights(w *GPUModelWeights, stagingArena *cuda.Arena) error {
 	var err error
 	if stagingArena != nil {
-		err = stagingArena.Free()
+		err = stagingArena.Close()
 	}
 	if w != nil {
 		for i := range w.Layers {
@@ -338,19 +337,19 @@ func releaseUnshardedTPWeights(w *GPUModelWeights) {
 // serveTPStep coordinates single-process TP=2 execution across two ranks using
 // rankgroup.Group and rankgroup.DeviceAllReduce.
 type serveTPStep struct {
-	group        *rankgroup.Group
-	allReduce    *rankgroup.DeviceAllReduce
+	group        *ncclx.Group
+	allReduce    *ncclx.DeviceAllReduce
 	ownedDev1    *cuda.Device
 	ranks        [2]*serveStep
 	weights      [2]*GPUModelWeights
-	partial      [2]cudamem.Slice[float32]
+	partial      [2]cuda.Slice[float32]
 	oNoAccumP    [2]map[int]*servePlan
 	downNoAccumP [2]map[int]*servePlan
 	syncEvents   [2]driver.Event
 	shardedCfg   ModelConfig
 }
 
-func newServeTPStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (*serveStep, error) {
+func newServeTPStepWithSettingsIKET(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (*serveStep, error) {
 	tp, err := newServeTPStep(dev, nil, tracker, w, cfg, slots, snapshot, withIKET)
 	if err != nil {
 		return nil, err
@@ -358,7 +357,7 @@ func newServeTPStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, 
 	return tp.ranks[0], nil
 }
 
-func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (_ *serveTPStep, err error) {
+func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (_ *serveTPStep, err error) {
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
@@ -385,9 +384,9 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 
 	if len(explicitDevs) == 2 {
 		if explicitDevs[0].Ordinal() == explicitDevs[1].Ordinal() {
-			tp.group, err = rankgroup.OnDevice(explicitDevs[0], 2, rankgroup.Streams)
+			tp.group, err = ncclx.OnDevice(explicitDevs[0], 2, ncclx.Streams)
 		} else {
-			tp.group, err = rankgroup.OnDevices(explicitDevs)
+			tp.group, err = ncclx.OnDevices(explicitDevs)
 		}
 	} else {
 		count, cerr := cuda.DeviceCount()
@@ -404,9 +403,9 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 				return nil, fmt.Errorf("serve tp=2: open peer device %d: %w", peerOrd, derr)
 			}
 			tp.ownedDev1 = dev1
-			tp.group, err = rankgroup.OnDevices([]*cuda.Device{dev0, dev1})
+			tp.group, err = ncclx.OnDevices([]*cuda.Device{dev0, dev1})
 		} else {
-			tp.group, err = rankgroup.OnDevice(dev0, 2, rankgroup.Streams)
+			tp.group, err = ncclx.OnDevice(dev0, 2, ncclx.Streams)
 		}
 	}
 	if err != nil {
@@ -415,7 +414,7 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 
 	if err := tp.group.Do(func() error {
 		var aerr error
-		tp.allReduce, aerr = rankgroup.NewDeviceAllReduce(tp.group)
+		tp.allReduce, aerr = ncclx.NewDeviceAllReduce(tp.group)
 		return aerr
 	}); err != nil {
 		return nil, fmt.Errorf("serve tp=2: all-reduce init: %w", err)
@@ -425,7 +424,7 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 	qDim := shardedCfg.NumAttentionHeads * shardedCfg.HeadDim()
 	inter := shardedCfg.IntermediateSize
 
-	buildRank := func(r int, hs *tpHostWeightsShard, rankTracker *cudamem.Tracker) error {
+	buildRank := func(r int, hs *tpHostWeightsShard, rankTracker *cuda.Tracker) error {
 		devR := tp.group.Device(r)
 		wR, stagingArena, werr := tpUploadHostShard(hs, r, devR, rankTracker, true)
 		if werr != nil {
@@ -451,7 +450,7 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 
 		if err := devR.WithContext(func() error {
 			var perr error
-			tp.partial[r], perr = cudamem.Alloc[float32](devR, stepR.maxRows*h)
+			tp.partial[r], perr = cuda.Alloc[float32](devR, stepR.maxRows*h)
 			if perr != nil {
 				return perr
 			}
@@ -461,7 +460,7 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 			}
 			tp.oNoAccumP[r] = make(map[int]*servePlan)
 			tp.downNoAccumP[r] = make(map[int]*servePlan)
-			for _, m := range stepdesc.PadWidths(stepR.maxRows) {
+			for _, m := range mega.PadWidths(stepR.maxRows) {
 				if tp.oNoAccumP[r][m], perr = newServePlan(stepR.lt, m, h, qDim, false, true); perr != nil {
 					return perr
 				}
@@ -614,7 +613,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 	qH, kvH := cfg.NumAttentionHeads, cfg.NumKeyValueHeads
 	layers, maxSeq := int32(cfg.NumHiddenLayers), int32(cfg.MaxSeqLen)
 	scale := float32(1 / math.Sqrt(float64(hd)))
-	var noRows cudamem.Slice[int32]
+	var noRows cuda.Slice[int32]
 	splits := r0.attentionSplits(m)
 	var noScale driver.DevicePtr
 
@@ -681,7 +680,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 		for _, sr := range tp.ranks {
 			if err := sr.dev.WithContext(func() error {
 				tokens := sr.io.Slice(ioTokens*R, (ioTokens+1)*R)
-				k := cudalaunch.OwnedKernel(sr.k.Embed).On(sr.stream)
+				k := cuda.OwnedKernel(sr.k.Embed).On(sr.stream)
 				return k.Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(sr.embed, tokens, sr.x, int32(h))
 			}); err != nil {
 				return err
@@ -692,10 +691,10 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 			for r, sr := range tp.ranks {
 				l := sr.layers[i]
 				if err := sr.dev.WithContext(func() error {
-					io := func(idx int) cudamem.Slice[int32] { return sr.io.Slice(idx*R, (idx+1)*R) }
+					io := func(idx int) cuda.Slice[int32] { return sr.io.Slice(idx*R, (idx+1)*R) }
 					slots, pos := io(ioSlots), io(ioPos)
 					tiles, single, ntiles := io(ioTiles), io(ioSingle), sr.io.Slice(ioTiles*R+R-1, ioTiles*R+R)
-					k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(sr.stream) }
+					k := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(sr.stream) }
 
 					if err := k(sr.k.RMSNorm).Grid(uint32(m), 1, 1).Block(normThreads, 1, 1).
 						Launch(sr.x, noRows, l.inNorm, sr.normX, int32(h), cfg.RmsNormEps); err != nil {
@@ -739,7 +738,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 			for r, sr := range tp.ranks {
 				l := sr.layers[i]
 				if err := sr.dev.WithContext(func() error {
-					k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(sr.stream) }
+					k := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(sr.stream) }
 					if err := k(sr.k.RMSNorm).Grid(uint32(m), 1, 1).Block(normThreads, 1, 1).
 						Launch(sr.x, noRows, l.postNorm, sr.normX, int32(h), cfg.RmsNormEps); err != nil {
 						return err
@@ -768,7 +767,7 @@ func (tp *serveTPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 			if err := r0.dev.WithContext(func() error {
 				outIdx := r0.io.Slice(ioOutputs*R, (ioOutputs+1)*R)
 				outTokens := r0.io.Slice(ioOut*R, (ioOut+1)*R)
-				k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(r0.stream) }
+				k := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(r0.stream) }
 				if err := k(r0.k.RMSNorm).Grid(uint32(mo), 1, 1).Block(normThreads, 1, 1).
 					Launch(r0.x, outIdx, r0.norm, r0.normX, int32(h), cfg.RmsNormEps); err != nil {
 					return err
@@ -865,8 +864,8 @@ func (tp *serveTPStep) closePeer() error {
 		}
 		tp.downNoAccumP[r] = nil
 		if tp.partial[r].Ptr() != 0 {
-			errs = append(errs, devR.WithContext(tp.partial[r].Free))
-			tp.partial[r] = cudamem.Slice[float32]{}
+			errs = append(errs, devR.WithContext(tp.partial[r].Close))
+			tp.partial[r] = cuda.Slice[float32]{}
 		}
 		if tp.syncEvents[r] != 0 {
 			ev := tp.syncEvents[r]

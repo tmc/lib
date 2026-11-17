@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestCUDAQualificationQ80BlockDiagBatchMatvec pins the batched block-diagonal
@@ -179,7 +179,7 @@ func TestQ80BlockDiagBatchInvalidExtents(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tensor := cudaModelTensor{typeID: 8, device: 1, dimensions: []uint64{tt.cols, tt.rows}, bytes: tt.bytes}
 			var r cudaFoundation
-			if err := r.encodeQ80MatvecQuantizedBlockDiagBatch(tensor, cudamem.Slice[byte]{}, cudamem.Slice[float32]{}, tt.diag, tt.batch); err == nil {
+			if err := r.encodeQ80MatvecQuantizedBlockDiagBatch(tensor, cuda.Slice[byte]{}, cuda.Slice[float32]{}, tt.diag, tt.batch); err == nil {
 				t.Fatal("accepted invalid extent")
 			}
 		})

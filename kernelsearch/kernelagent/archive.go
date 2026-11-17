@@ -9,10 +9,10 @@ import (
 	"os"
 	"sync"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudasearch"
-	"github.com/tmc/lib/nvidia/x/egraph"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	cudasearch "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // archiveVersion is the only Record version OpenArchive resumes.
@@ -32,18 +32,18 @@ type Record struct {
 	Version, Generation                           int
 	Sequence, Attempt, OwnerAttempt               uint64
 	Epoch, Kind, Phase, CandidateID, StructuralID string
-	Evaluation, BaselineID, ConfirmationOf        string                  `json:",omitempty"`
-	MeasurementReused                             bool                    `json:",omitempty"`
-	Identity                                      *Identity               `json:",omitempty"`
-	Proposal                                      *ProposalEvidence       `json:",omitempty"`
-	Diagnostics                                   *Summary                `json:",omitempty"`
-	Inputs, References                            map[string][]uint32     `json:",omitempty"`
-	WorkloadKey                                   string                  `json:",omitempty"`
-	Workload                                      *WorkloadEvidence       `json:",omitempty"`
-	Roofline                                      *cudaroofline.Ceiling   `json:",omitempty"`
-	Operation                                     *cudaroofline.Operation `json:",omitempty"`
-	Numerical                                     *NumericalDeclaration   `json:",omitempty"`
-	Derivation                                    []egraph.Action         `json:",omitempty"`
+	Evaluation, BaselineID, ConfirmationOf        string                `json:",omitempty"`
+	MeasurementReused                             bool                  `json:",omitempty"`
+	Identity                                      *Identity             `json:",omitempty"`
+	Proposal                                      *ProposalEvidence     `json:",omitempty"`
+	Diagnostics                                   *Summary              `json:",omitempty"`
+	Inputs, References                            map[string][]uint32   `json:",omitempty"`
+	WorkloadKey                                   string                `json:",omitempty"`
+	Workload                                      *WorkloadEvidence     `json:",omitempty"`
+	Roofline                                      *diag.Ceiling         `json:",omitempty"`
+	Operation                                     *diag.Operation       `json:",omitempty"`
+	Numerical                                     *NumericalDeclaration `json:",omitempty"`
+	Derivation                                    []egraph.Action       `json:",omitempty"`
 	Compile, Verification, Outcome, Reason        string
 	VerificationArm, VerificationIdentity         string
 	Unmeasured                                    bool
@@ -52,7 +52,7 @@ type Record struct {
 	Trials                                        []Trial                       `json:",omitempty"`
 	Samples                                       []Sample                      `json:",omitempty"`
 	Comparison                                    map[string]Comparison         `json:",omitempty"`
-	Policy                                        *cudacache.SearchPolicyID     `json:",omitempty"`
+	Policy                                        *nvrtc.SearchPolicyID         `json:",omitempty"`
 	Promotion                                     *cudasearch.PromotionProposal `json:",omitempty"`
 }
 
@@ -70,7 +70,7 @@ type Trial struct {
 type Sample struct {
 	Identity, Status, Error string
 	Before, After           DeviceState
-	Floor                   cudaroofline.Judgment
+	Floor                   diag.Judgment
 }
 
 // Comparison preserves nonfinite rejected deviations as text, not invalid JSON.

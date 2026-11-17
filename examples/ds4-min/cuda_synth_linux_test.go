@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // cudaSynthFoundation binds CUDA device 0 with no model mapping. The result
@@ -55,11 +54,11 @@ func cudaSynthFoundation(t *testing.T) *cudaFoundation {
 // binding does, so the encode methods cannot tell the difference.
 func cudaSynthTensor(t *testing.T, r *cudaFoundation, name string, typeID uint32, dimensions []uint64, host []byte) cudaModelTensor {
 	t.Helper()
-	d, err := cudamem.Alloc[byte](r.device, len(host))
+	d, err := cuda.Alloc[byte](r.device, len(host))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.Free() })
+	t.Cleanup(func() { _ = d.Close() })
 	if err := d.CopyFromHost(host); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +132,7 @@ func cudaSynthVector(rnd *rand.Rand, n int, scale float32) []float32 {
 	return v
 }
 
-func cudaSynthUpload(t *testing.T, r *cudaFoundation, v []float32) cudamem.Slice[float32] {
+func cudaSynthUpload(t *testing.T, r *cudaFoundation, v []float32) cuda.Slice[float32] {
 	t.Helper()
 	d := cudaTestAlloc(t, r, len(v))
 	if err := d.CopyFromHost(v); err != nil {
@@ -422,11 +421,11 @@ func TestCUDASynthRouters(t *testing.T) {
 	dLogits := cudaSynthUpload(t, r, logits)
 	dScores := cudaTestAlloc(t, r, 256)
 	dWeights := cudaTestAlloc(t, r, 6)
-	dSelected, err := cudamem.Alloc[int32](r.device, 6)
+	dSelected, err := cuda.Alloc[int32](r.device, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = dSelected.Free() })
+	t.Cleanup(func() { _ = dSelected.Close() })
 	gotSelected := make([]int32, 6)
 
 	biasBytes, biasV := cudaSynthF32(rnd, 256, 1)

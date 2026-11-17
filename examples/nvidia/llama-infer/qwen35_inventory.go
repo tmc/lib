@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/ckptbind"
-	"github.com/tmc/lib/nvidia/x/modelopt"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	ckptbind "github.com/tmc/lib/nvidia/x/nn/ckpt"
+	modelopt "github.com/tmc/lib/nvidia/x/nn/ckpt"
 )
 
 // Tensor-name prefixes of the pinned checkpoint.

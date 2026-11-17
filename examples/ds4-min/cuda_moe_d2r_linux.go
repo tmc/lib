@@ -11,8 +11,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 const (
@@ -21,7 +19,7 @@ const (
 )
 
 // encodeQuantMMQ quantizes float activations into column-chunked block_q8_1_mmq.
-func (r *cudaFoundation) encodeQuantMMQ(in cudamem.Slice[float32], out cudamem.Slice[byte], stride, cols, nTokens int) error {
+func (r *cudaFoundation) encodeQuantMMQ(in cuda.Slice[float32], out cuda.Slice[byte], stride, cols, nTokens int) error {
 	if cols <= 0 || cols%128 != 0 || stride < cols || nTokens <= 0 ||
 		uint64(out.Len()) < uint64(cols/128)*uint64(nTokens)*144 {
 		return fmt.Errorf("cuda: quantize MMQ Q8_1: invalid shape")
@@ -32,7 +30,7 @@ func (r *cudaFoundation) encodeQuantMMQ(in cudamem.Slice[float32], out cudamem.S
 		}
 		grid := [3]uint32{uint32(nTokens), uint32(cols / 128), 1}
 		block := [3]uint32{32, 1, 1}
-		if err := cudalaunch.Kernel(r.quantMMQFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.quantMMQFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
 			in, out, int64(stride), int64(cols), int32(nTokens)); err != nil {
 			return fmt.Errorf("cuda: launch quantize MMQ Q8_1: %w", err)
 		}
@@ -43,7 +41,7 @@ func (r *cudaFoundation) encodeQuantMMQ(in cudamem.Slice[float32], out cudamem.S
 // encodeQuantMMQBlocks quantizes nSlices independent activation slices in
 // one launch. The slices are separated by sliceStride input elements and the
 // output is laid out as one block-major quantized region per slice.
-func (r *cudaFoundation) encodeQuantMMQBlocks(in cudamem.Slice[float32], out cudamem.Slice[byte], stride, cols, nTokens, sliceStride, nSlices int) error {
+func (r *cudaFoundation) encodeQuantMMQBlocks(in cuda.Slice[float32], out cuda.Slice[byte], stride, cols, nTokens, sliceStride, nSlices int) error {
 	if cols <= 0 || cols%128 != 0 || stride < cols || nTokens <= 0 || nSlices <= 0 || sliceStride < cols ||
 		uint64(out.Len()) < uint64(cols/128)*uint64(nTokens)*uint64(nSlices)*144 {
 		return fmt.Errorf("cuda: quantize MMQ Q8_1 blocks: invalid shape")
@@ -54,7 +52,7 @@ func (r *cudaFoundation) encodeQuantMMQBlocks(in cudamem.Slice[float32], out cud
 		}
 		grid := [3]uint32{uint32(nTokens), uint32(cols / 128), 1}
 		block := [3]uint32{32, 1, 1}
-		if err := cudalaunch.Kernel(r.quantMMQBlocksFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.quantMMQBlocksFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
 			in, out, int64(stride), int64(cols), int32(nTokens), int64(sliceStride), int32(nSlices)); err != nil {
 			return fmt.Errorf("cuda: launch quantize MMQ Q8_1 blocks: %w", err)
 		}
@@ -63,7 +61,7 @@ func (r *cudaFoundation) encodeQuantMMQBlocks(in cudamem.Slice[float32], out cud
 }
 
 // encodeD2RMakeIdsSrc converts assignment pair IDs to token source row indices.
-func (r *cudaFoundation) encodeD2RMakeIdsSrc(pairs cudamem.Slice[int32], idsSrc cudamem.Slice[int32], nAssign int) error {
+func (r *cudaFoundation) encodeD2RMakeIdsSrc(pairs cuda.Slice[int32], idsSrc cuda.Slice[int32], nAssign int) error {
 	if nAssign <= 0 || pairs.Len() < nAssign || idsSrc.Len() < nAssign {
 		return fmt.Errorf("cuda: D2R make ids_src: invalid shape")
 	}
@@ -72,7 +70,7 @@ func (r *cudaFoundation) encodeD2RMakeIdsSrc(pairs cudamem.Slice[int32], idsSrc 
 			return err
 		}
 		grid := uint32((nAssign + 255) / 256)
-		if err := cudalaunch.Kernel(r.d2rMakeIdsSrcFn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.d2rMakeIdsSrcFn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			pairs, idsSrc, int32(nAssign)); err != nil {
 			return fmt.Errorf("cuda: launch D2R make ids_src: %w", err)
 		}
@@ -81,7 +79,7 @@ func (r *cudaFoundation) encodeD2RMakeIdsSrc(pairs cudamem.Slice[int32], idsSrc 
 }
 
 // encodeD2RBuildWorklist32 builds the 32-column tile worklist for Gate/Up GEMMs.
-func (r *cudaFoundation) encodeD2RBuildWorklist32(expertBounds, work, nItems cudamem.Slice[int32], nExperts int) error {
+func (r *cudaFoundation) encodeD2RBuildWorklist32(expertBounds, work, nItems cuda.Slice[int32], nExperts int) error {
 	if nExperts <= 0 || expertBounds.Len() < nExperts+1 || work.Len() == 0 || nItems.Len() == 0 {
 		return fmt.Errorf("cuda: D2R build worklist 32: invalid shape")
 	}
@@ -89,7 +87,7 @@ func (r *cudaFoundation) encodeD2RBuildWorklist32(expertBounds, work, nItems cud
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.d2rBuild32Fn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.d2rBuild32Fn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			expertBounds, work, nItems, int32(nExperts)); err != nil {
 			return fmt.Errorf("cuda: launch D2R build worklist 32: %w", err)
 		}
@@ -98,7 +96,7 @@ func (r *cudaFoundation) encodeD2RBuildWorklist32(expertBounds, work, nItems cud
 }
 
 // encodeD2RBuildWorklist64 builds the 64-column tile worklist for Down GEMMs.
-func (r *cudaFoundation) encodeD2RBuildWorklist64(expertBounds, work, nItems cudamem.Slice[int32], nExperts int) error {
+func (r *cudaFoundation) encodeD2RBuildWorklist64(expertBounds, work, nItems cuda.Slice[int32], nExperts int) error {
 	if nExperts <= 0 || expertBounds.Len() < nExperts+1 || work.Len() == 0 || nItems.Len() == 0 {
 		return fmt.Errorf("cuda: D2R build worklist 64: invalid shape")
 	}
@@ -106,7 +104,7 @@ func (r *cudaFoundation) encodeD2RBuildWorklist64(expertBounds, work, nItems cud
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.d2rBuild64Fn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.d2rBuild64Fn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			expertBounds, work, nItems, int32(nExperts)); err != nil {
 			return fmt.Errorf("cuda: launch D2R build worklist 64: %w", err)
 		}
@@ -116,12 +114,12 @@ func (r *cudaFoundation) encodeD2RBuildWorklist64(expertBounds, work, nItems cud
 
 // encodeGateUpD2R executes fused Gate + Up GEMMs, SwiGLU, router weighting, and Q8_1 quantization.
 func (r *cudaFoundation) encodeGateUpD2R(
-	gateSoa, upSoa cudamem.Slice[byte],
-	inputQ8 cudamem.Slice[byte],
-	idsSrc, idsDst, expertBounds cudamem.Slice[int32],
-	routerWeights cudamem.Slice[float32],
-	work, nItems cudamem.Slice[int32],
-	downQ8 cudamem.Slice[byte],
+	gateSoa, upSoa cuda.Slice[byte],
+	inputQ8 cuda.Slice[byte],
+	idsSrc, idsDst, expertBounds cuda.Slice[int32],
+	routerWeights cuda.Slice[float32],
+	work, nItems cuda.Slice[int32],
+	downQ8 cuda.Slice[byte],
 	m, k, nAssign, nTokens, nExperts int,
 	clamp float32,
 ) error {
@@ -139,7 +137,7 @@ func (r *cudaFoundation) encodeGateUpD2R(
 		}
 		grid := [3]uint32{uint32(m / 128), uint32(capacity32), 1}
 		block := [3]uint32{32, 8, 1}
-		if err := cudalaunch.Kernel(r.gateupD2RFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.gateupD2RFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
 			gateSoa, upSoa, inputQ8, idsSrc, idsDst, expertBounds, routerWeights,
 			work, nItems, downQ8, int32(m), int32(k), int32(nAssign), int32(nTokens), int32(nExperts), clamp); err != nil {
 			return fmt.Errorf("cuda: launch D2R gate/up: %w", err)
@@ -151,11 +149,11 @@ func (r *cudaFoundation) encodeGateUpD2R(
 // encodeGateUpD2RMid uses the profiling-only entry point. mid is token-major,
 // selected-slot-major and contains the actual weighted values before Q8_1.
 func (r *cudaFoundation) encodeGateUpD2RMid(
-	gateSoa, upSoa, inputQ8 cudamem.Slice[byte],
-	idsSrc, idsDst, expertBounds cudamem.Slice[int32],
-	routerWeights cudamem.Slice[float32], work, nItems cudamem.Slice[int32],
-	downQ8 cudamem.Slice[byte], m, k, nAssign, nTokens, nExperts int,
-	clamp float32, mid cudamem.Slice[float32],
+	gateSoa, upSoa, inputQ8 cuda.Slice[byte],
+	idsSrc, idsDst, expertBounds cuda.Slice[int32],
+	routerWeights cuda.Slice[float32], work, nItems cuda.Slice[int32],
+	downQ8 cuda.Slice[byte], m, k, nAssign, nTokens, nExperts int,
+	clamp float32, mid cuda.Slice[float32],
 ) error {
 	capacity := (nAssign+31)/32 + nExperts
 	if m <= 0 || m%128 != 0 || k <= 0 || k%256 != 0 || nAssign <= 0 || nTokens <= 0 || nExperts <= 0 ||
@@ -170,7 +168,7 @@ func (r *cudaFoundation) encodeGateUpD2RMid(
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.gateupD2RMidFn).Grid(uint32(m/128), uint32(capacity), 1).Block(32, 8, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.gateupD2RMidFn).Grid(uint32(m/128), uint32(capacity), 1).Block(32, 8, 1).On(r.stream()).Launch(
 			gateSoa, upSoa, inputQ8, idsSrc, idsDst, expertBounds, routerWeights,
 			work, nItems, downQ8, int32(m), int32(k), int32(nAssign), int32(nTokens), int32(nExperts), clamp, mid); err != nil {
 			return fmt.Errorf("cuda: launch D2R gate/up mid: %w", err)
@@ -181,10 +179,10 @@ func (r *cudaFoundation) encodeGateUpD2RMid(
 
 // encodeDownD2R executes the fused Down GEMM reading downQ8 directly.
 func (r *cudaFoundation) encodeDownD2R(
-	wSoa cudamem.Slice[byte],
-	q8 cudamem.Slice[byte],
-	idsDst, expertBounds, work, nItems cudamem.Slice[int32],
-	out cudamem.Slice[float32],
+	wSoa cuda.Slice[byte],
+	q8 cuda.Slice[byte],
+	idsDst, expertBounds, work, nItems cuda.Slice[int32],
+	out cuda.Slice[float32],
 	m, k, nAssign, nExperts int,
 ) error {
 	capacity64 := (nAssign+63)/64 + nExperts
@@ -200,7 +198,7 @@ func (r *cudaFoundation) encodeDownD2R(
 		}
 		grid := [3]uint32{uint32((m + 127) / 128), uint32(capacity64), 1}
 		block := [3]uint32{32, 8, 1}
-		if err := cudalaunch.Kernel(r.downD2RFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.downD2RFn).Grid(grid[0], grid[1], grid[2]).Block(block[0], block[1], block[2]).On(r.stream()).Launch(
 			wSoa, q8, idsDst, expertBounds, work, nItems, out,
 			int32(m), int32(k), int32(nAssign), int32(nExperts)); err != nil {
 			return fmt.Errorf("cuda: launch D2R down: %w", err)
@@ -210,7 +208,7 @@ func (r *cudaFoundation) encodeDownD2R(
 }
 
 // repackIQ2 repacks raw IQ2_XXS expert weights into SOA format.
-func (r *cudaFoundation) repackIQ2(dst cudamem.Slice[byte], src driver.DevicePtr, nblk uint64) error {
+func (r *cudaFoundation) repackIQ2(dst cuda.Slice[byte], src driver.DevicePtr, nblk uint64) error {
 	dqBytes := (nblk*2 + 63) & ^uint64(63)
 	qsBytes := nblk * 8 * 8
 	if uint64(dst.Len()) < dqBytes+qsBytes {
@@ -223,7 +221,7 @@ func (r *cudaFoundation) repackIQ2(dst cudamem.Slice[byte], src driver.DevicePtr
 		dq := dst.Slice(0, int(dqBytes))
 		qs := dst.Slice(int(dqBytes), int(dqBytes+qsBytes))
 		grid := uint32((nblk*8 + 255) / 256)
-		if err := cudalaunch.Kernel(r.repackIQ2Fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.repackIQ2Fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			dq, qs, src, nblk); err != nil {
 			return fmt.Errorf("cuda: launch repack IQ2_XXS: %w", err)
 		}
@@ -232,7 +230,7 @@ func (r *cudaFoundation) repackIQ2(dst cudamem.Slice[byte], src driver.DevicePtr
 }
 
 // repackQ2K repacks raw Q2_K expert weights into SOA format.
-func (r *cudaFoundation) repackQ2K(dst cudamem.Slice[byte], src driver.DevicePtr, g0, cblk uint64, nbRow, nrows uint32) error {
+func (r *cudaFoundation) repackQ2K(dst cuda.Slice[byte], src driver.DevicePtr, g0, cblk uint64, nbRow, nrows uint32) error {
 	npair := uint64(256) * uint64(nrows/2) * uint64(nbRow)
 	dmBytes := (npair*8 + 63) & ^uint64(63)
 	scBytes := (npair*32 + 63) & ^uint64(63)
@@ -248,7 +246,7 @@ func (r *cudaFoundation) repackQ2K(dst cudamem.Slice[byte], src driver.DevicePtr
 		sc4 := dst.Slice(int(dmBytes), int(dmBytes+scBytes))
 		qs2 := dst.Slice(int(dmBytes+scBytes), int(dmBytes+scBytes+qsBytes))
 		grid := uint32((cblk*16 + 255) / 256)
-		if err := cudalaunch.Kernel(r.repackQ2KFn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.repackQ2KFn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			dm2, sc4, qs2, src, g0, cblk, nbRow, nrows); err != nil {
 			return fmt.Errorf("cuda: launch repack Q2_K: %w", err)
 		}
@@ -257,7 +255,7 @@ func (r *cudaFoundation) repackQ2K(dst cudamem.Slice[byte], src driver.DevicePtr
 }
 
 // repackLayerMoE repacks one layer's Gate, Up, and Down MoE weights into the provided SOA scratch buffers.
-func (r *cudaFoundation) repackLayerMoE(l *cudaLayer, gateDst, upDst, downDst cudamem.Slice[byte]) error {
+func (r *cudaFoundation) repackLayerMoE(l *cudaLayer, gateDst, upDst, downDst cuda.Slice[byte]) error {
 	const (
 		iq2Nblk  = 256 * 2048 * 16
 		q2kCblk  = 256 * 4096 * 8
@@ -287,7 +285,7 @@ func (r *cudaFoundation) repackLayerMoE(l *cudaLayer, gateDst, upDst, downDst cu
 // again. What it buys is the repack itself, which the layer loop otherwise pays
 // once per layer per prefill group.
 type cudaMoEArtifact struct {
-	gate, up, down cudamem.Slice[byte]
+	gate, up, down cuda.Slice[byte]
 }
 
 func (a *cudaMoEArtifact) built() bool { return a.gate.Len() > 0 }
@@ -298,7 +296,7 @@ func (a *cudaMoEArtifact) built() bool { return a.gate.Len() > 0 }
 // GiB keeps it usable at every layer count.
 func (a *cudaMoEArtifact) digest(buf []byte) (uint64, error) {
 	h := uint64(14695981039346656037)
-	for _, s := range []cudamem.Slice[byte]{a.gate, a.up, a.down} {
+	for _, s := range []cuda.Slice[byte]{a.gate, a.up, a.down} {
 		const samples = 64
 		step := s.Len() / samples
 		for i := range samples {
@@ -320,8 +318,8 @@ func (a *cudaMoEArtifact) free() error {
 
 func (a *cudaMoEArtifact) Close() error { return a.free() }
 
-func (a *cudaMoEArtifact) freeWith(release func(*cudamem.Slice[byte]) error) error {
-	return freeCUDAByteSlices([]*cudamem.Slice[byte]{&a.gate, &a.up, &a.down}, release)
+func (a *cudaMoEArtifact) freeWith(release func(*cuda.Slice[byte]) error) error {
+	return freeCUDAByteSlices([]*cuda.Slice[byte]{&a.gate, &a.up, &a.down}, release)
 }
 
 // cudaMoEArtifactBytes is what one layer's artifact occupies.
@@ -334,8 +332,8 @@ const cudaMoEArtifactBytes = 2*cudaIQ2XXSRepackedBytes + cudaQ2KRepackedBytes
 // the same integrated memory, and the result is reclaim -- which costs
 // throughput and, measurably, correctness.
 type cudaMoEStage struct {
-	dev     cudamem.Slice[byte]
-	release func(*cudamem.Slice[byte]) error
+	dev     cuda.Slice[byte]
+	release func(*cuda.Slice[byte]) error
 	// host is aligned to cudaDirectAlign and longer than the largest tensor,
 	// because an O_DIRECT read needs an aligned buffer and a range rounded
 	// outward to alignment at both ends. See stageDirect.
@@ -352,10 +350,10 @@ const cudaDirectAlign = 1 << 16
 const cudaMoEStageBytes = cudaQ2KRepackedBytes
 
 func newCUDAMoEStage(dev *cuda.Device) (*cudaMoEStage, error) {
-	return newCUDAMoEStageWithOperations(dev, cudamem.Alloc[byte], defaultCUDAChildCleanupOperations().bytes)
+	return newCUDAMoEStageWithOperations(dev, cuda.Alloc[byte], defaultCUDAChildCleanupOperations().bytes)
 }
 
-func newCUDAMoEStageWithOperations(dev *cuda.Device, allocate func(*cuda.Device, int) (cudamem.Slice[byte], error), release func(*cudamem.Slice[byte]) error) (*cudaMoEStage, error) {
+func newCUDAMoEStageWithOperations(dev *cuda.Device, allocate func(*cuda.Device, int) (cuda.Slice[byte], error), release func(*cuda.Slice[byte]) error) (*cudaMoEStage, error) {
 	d, err := allocate(dev, cudaMoEStageBytes)
 	s := &cudaMoEStage{dev: d, release: release}
 	if err != nil {
@@ -381,7 +379,7 @@ func (s *cudaMoEStage) Close() error {
 	if err := release(&s.dev); err != nil {
 		return err
 	}
-	s.dev, s.host = cudamem.Slice[byte]{}, nil
+	s.dev, s.host = cuda.Slice[byte]{}, nil
 	return nil
 }
 
@@ -480,7 +478,7 @@ func (r *cudaFoundation) buildMoEArtifact(l *cudaLayer, a *cudaMoEArtifact, s *c
 		q2kNrows = 4096
 	)
 	for _, part := range []struct {
-		dst *cudamem.Slice[byte]
+		dst *cuda.Slice[byte]
 		src *cudaModelTensor
 		n   int
 	}{
@@ -488,7 +486,7 @@ func (r *cudaFoundation) buildMoEArtifact(l *cudaLayer, a *cudaMoEArtifact, s *c
 		{&a.up, &l.expertUp, cudaIQ2XXSRepackedBytes},
 		{&a.down, &l.expertDown, cudaQ2KRepackedBytes},
 	} {
-		dst, err := cudamem.Alloc[byte](r.device, part.n)
+		dst, err := cuda.Alloc[byte](r.device, part.n)
 		*part.dst = dst
 		if err != nil {
 			return fmt.Errorf("allocate %s artifact: %w", part.src.name, err)

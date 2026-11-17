@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 func TestNativeMoEOpsKernelsAndPipelines(t *testing.T) {
@@ -1324,16 +1324,16 @@ func verifyNativeBatchedPagedLongContext(t *testing.T, kt *MoEOpsKernelTable, st
 		{maxSeqLen: 32768, itersPerRun: 10},
 	}
 
-	gb10Ceiling, err := cudaroofline.LookupDeviceCeiling("NVIDIA GB10", cudaroofline.DeviceResident)
+	gb10Ceiling, err := diag.LookupDeviceCeiling("NVIDIA GB10", diag.DeviceResident)
 	if err != nil {
 		return fmt.Errorf("LookupDeviceCeiling(NVIDIA GB10): %w", err)
 	}
-	rooflineModel := cudaroofline.NewModelWithCeiling(gb10Ceiling)
+	rooflineModel := diag.NewModelWithCeiling(gb10Ceiling)
 
 	// Measure GB10 cold-ring LPDDR5X bandwidth on a 128 MiB transfer rotated across
 	// a >=512 MiB working set using cudaroofline.ColdRingPlan + CheckColdBenchmark.
 	const sustainedCopyBytes = int64(128 * 1024 * 1024)
-	ringSlots, ringTotalBytes, err := cudaroofline.ColdRingPlan(sustainedCopyBytes, cudaroofline.DefaultMinWorkingSetBytes)
+	ringSlots, ringTotalBytes, err := diag.ColdRingPlan(sustainedCopyBytes, diag.DefaultMinWorkingSetBytes)
 	if err != nil {
 		return fmt.Errorf("ColdRingPlan: %w", err)
 	}
@@ -1390,7 +1390,7 @@ func verifyNativeBatchedPagedLongContext(t *testing.T, kt *MoEOpsKernelTable, st
 		sustainedSamplesUS = append(sustainedSamplesUS, us)
 	}
 	sustMedUS, sustMinUS, sustMaxUS := medianAndSpread(sustainedSamplesUS)
-	coldCopyCheck, err := rooflineModel.CheckColdBenchmark(cudaroofline.ColdCheckInput{
+	coldCopyCheck, err := rooflineModel.CheckColdBenchmark(diag.ColdCheckInput{
 		Name:              "mk_kv_copy_bw_bf16",
 		BytesPerIter:      sustainedCopyBytes,
 		DistinctBuffers:   ringSlots,

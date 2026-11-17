@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudagreen"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
 )
 
 // With serve.green_decode_sms set, the serving backend splits the device's
@@ -28,33 +28,33 @@ const (
 // partition gets at least the SMs split asks for, rounded up to the split
 // granule; the prefill partition gets the rest of what the device can
 // split, at least one granule.
-func serveGreenPlan(split servesettings.GreenSplit, arch string, total int, g cudagreen.Granularity) (cudagreen.Plan, error) {
+func serveGreenPlan(split servesettings.GreenSplit, arch string, total int, g graph.Granularity) (graph.Plan, error) {
 	if split.Off() {
-		return cudagreen.Plan{}, fmt.Errorf("serve green plan: no split")
+		return graph.Plan{}, fmt.Errorf("serve green plan: no split")
 	}
 	if total <= 0 {
-		return cudagreen.Plan{}, fmt.Errorf("serve green plan: %d SMs", total)
+		return graph.Plan{}, fmt.Errorf("serve green plan: %d SMs", total)
 	}
 	decode := split.SMs
 	if split.Percent > 0 {
 		decode = max(1, int(math.Round(split.Percent*float64(total)/100)))
 	}
 	frac := float64(decode) / float64(total)
-	plan, err := cudagreen.ComputePlan(arch, total, g, []cudagreen.Spec{
-		serveGreenPrefill: {Role: cudagreen.RoleCompute, Fraction: 1 - frac},
-		serveGreenDecode:  {Role: cudagreen.RoleDecode, MinSMs: decode, Fraction: frac},
+	plan, err := graph.ComputePlan(arch, total, g, []graph.Spec{
+		serveGreenPrefill: {Role: graph.RoleCompute, Fraction: 1 - frac},
+		serveGreenDecode:  {Role: graph.RoleDecode, MinSMs: decode, Fraction: frac},
 	})
 	if err != nil {
-		return cudagreen.Plan{}, fmt.Errorf("serve green plan: %d decode SMs of %d: %w", decode, total, err)
+		return graph.Plan{}, fmt.Errorf("serve green plan: %d decode SMs of %d: %w", decode, total, err)
 	}
-	if err := cudagreen.VerifyPlan(plan); err != nil {
-		return cudagreen.Plan{}, fmt.Errorf("serve green plan: %w", err)
+	if err := graph.VerifyPlan(plan); err != nil {
+		return graph.Plan{}, fmt.Errorf("serve green plan: %w", err)
 	}
 	return plan, nil
 }
 
 // serveGreenSummary describes plan for the startup log.
-func serveGreenSummary(plan cudagreen.Plan) string {
+func serveGreenSummary(plan graph.Plan) string {
 	p, d := plan.Partitions[serveGreenPrefill], plan.Partitions[serveGreenDecode]
 	return fmt.Sprintf("serve: green contexts on %s: prefill %d SMs, decode %d SMs, %d of %d SMs unassigned (granule %d)",
 		plan.Arch, p.SMs, d.SMs, plan.Unassigned, plan.TotalSMs, plan.Granularity.Granule())

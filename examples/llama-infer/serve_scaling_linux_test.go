@@ -17,12 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 type dramCeilingMeasurement struct {
@@ -207,10 +206,10 @@ func measureGB10DRAMCeiling(dev *cuda.Device, stream *cuda.Stream) (dramCeilingM
 		copyUint4s = copyBytes / 16
 		trials     = 5
 	)
-	compiled, err := nvrtcx.Compile(
+	compiled, err := nvrtc.Compile(
 		dramCeilingKernelCUDA,
-		nvrtcx.WithName("bench_dram_ceiling.cu"),
-		nvrtcx.WithDeviceArch(dev),
+		nvrtc.WithName("bench_dram_ceiling.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		return dramCeilingMeasurement{}, err
@@ -230,10 +229,10 @@ func measureGB10DRAMCeiling(dev *cuda.Device, stream *cuda.Stream) (dramCeilingM
 		return dramCeilingMeasurement{}, err
 	}
 
-	arena := cudamem.NewArena(dev)
-	defer arena.Free()
-	buf := cudamem.AllocIn[byte](arena, "dram-ceiling-buf", int(totalBytes))
-	sink := cudamem.AllocIn[uint32](arena, "dram-ceiling-sink", 256)
+	arena := cuda.NewArena(dev)
+	defer arena.Close()
+	buf := cuda.AllocIn[byte](arena, "dram-ceiling-buf", int(totalBytes))
+	sink := cuda.AllocIn[uint32](arena, "dram-ceiling-sink", 256)
 	ts, err := newServeTimestampBracket(dev, arena)
 	if err != nil {
 		return dramCeilingMeasurement{}, err
@@ -249,10 +248,10 @@ func measureGB10DRAMCeiling(dev *cuda.Device, stream *cuda.Stream) (dramCeilingM
 		srcHalf := buf.Slice(0, int(copyBytes))
 		dstHalf := buf.Slice(int(copyBytes), int(totalBytes))
 		for w := 0; w < 2; w++ {
-			if err := cudalaunch.OwnedKernel(copyFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(srcHalf, dstHalf, int64(copyUint4s)); err != nil {
+			if err := cuda.OwnedKernel(copyFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(srcHalf, dstHalf, int64(copyUint4s)); err != nil {
 				return err
 			}
-			if err := cudalaunch.OwnedKernel(readFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(buf, sink, int64(readUint4s)); err != nil {
+			if err := cuda.OwnedKernel(readFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(buf, sink, int64(readUint4s)); err != nil {
 				return err
 			}
 		}
@@ -264,7 +263,7 @@ func measureGB10DRAMCeiling(dev *cuda.Device, stream *cuda.Stream) (dramCeilingM
 			if err := ts.stamp(stream, 0); err != nil {
 				return err
 			}
-			if err := cudalaunch.OwnedKernel(readFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(buf, sink, int64(readUint4s)); err != nil {
+			if err := cuda.OwnedKernel(readFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(buf, sink, int64(readUint4s)); err != nil {
 				return err
 			}
 			if err := ts.stamp(stream, 1); err != nil {
@@ -285,7 +284,7 @@ func measureGB10DRAMCeiling(dev *cuda.Device, stream *cuda.Stream) (dramCeilingM
 			if err := ts.stamp(stream, 0); err != nil {
 				return err
 			}
-			if err := cudalaunch.OwnedKernel(copyFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(srcHalf, dstHalf, int64(copyUint4s)); err != nil {
+			if err := cuda.OwnedKernel(copyFn).On(stream).Grid(1024, 1, 1).Block(256, 1, 1).Launch(srcHalf, dstHalf, int64(copyUint4s)); err != nil {
 				return err
 			}
 			if err := ts.stamp(stream, 1); err != nil {
@@ -1026,7 +1025,7 @@ func TestServeModelScaling(t *testing.T) {
 				sessionSpan.Attrs["session.uncovered_ns"] = int64(uncoveredNs)
 				sessionSpan.Attrs["session.gpu_step_coverage"] = gpuStepCoverage
 
-				allSpans := make([]cudaotlp.Span, 0, 3+len(pSpans)+len(d1Spans))
+				allSpans := make([]cudaprof.Span, 0, 3+len(pSpans)+len(d1Spans))
 				allSpans = append(allSpans, sessionSpan)
 				allSpans = append(allSpans, pSpans...)
 				allSpans = append(allSpans, drainHostSpan, layoutHostSpan)
@@ -1043,7 +1042,7 @@ func TestServeModelScaling(t *testing.T) {
 				if covErr != nil {
 					t.Fatalf("[%s %s] session coverage check failed: %v", sp.key, dtype, covErr)
 				}
-				if _, err := cudaotlp.InspectExport(allSpans); err != nil {
+				if _, err := cudaprof.InspectExport(allSpans); err != nil {
 					t.Fatalf("[%s %s] cudaotlp.InspectExport failed: %v", sp.key, dtype, err)
 				}
 				byHL, byKind := countSpansByHierarchy(allSpans)
@@ -1066,7 +1065,7 @@ func TestServeModelScaling(t *testing.T) {
 				var traceFile string
 				if outDir != "" {
 					var buf bytes.Buffer
-					if err := cudaotlp.WriteSpansJSONL(&buf, allSpans); err != nil {
+					if err := cudaprof.WriteSpansJSONL(&buf, allSpans); err != nil {
 						t.Fatalf("WriteSpansJSONL: %v", err)
 					}
 					traceFile = filepath.Join(outDir, fmt.Sprintf("%s_%s_iket.jsonl", sp.traceSlug, dtype))

@@ -7,8 +7,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func TestSampleLossReport(t *testing.T) {
@@ -18,9 +18,9 @@ func TestSampleLossReport(t *testing.T) {
 		period uint32
 		want   string
 	}{
-		{"counts", sampleReport{PhaseReport: cuptipcsampling.PhaseReport{DroppedSamples: 7, RemainingPCs: 11}}, 16,
+		{"counts", sampleReport{PhaseReport: cuptix.PhaseReport{DroppedSamples: 7, RemainingPCs: 11}}, 16,
 			"  lost: 7 samples dropped, 11 PC records reported remaining (summed over reads), drain limited false; raise the period above 2^16\n"},
-		{"limited", sampleReport{PhaseReport: cuptipcsampling.PhaseReport{DrainLimited: true}}, 20,
+		{"limited", sampleReport{PhaseReport: cuptix.PhaseReport{DrainLimited: true}}, 20,
 			"  lost: 0 samples dropped, 0 PC records reported remaining (summed over reads), drain limited true; raise the period above 2^20\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,7 +45,7 @@ func (w errorWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestLaunchAndScalarContracts(t *testing.T) {
 	// Describe and host scalar construction do not submit a kernel or load a library.
-	l := cudalaunch.Kernel(driver.Function(1)).Grid(3, 2, 1).Block(128, 1, 1)
+	l := cuda.RawKernel(driver.Function(1)).Grid(3, 2, 1).Block(128, 1, 1)
 	d, err := l.Describe()
 	if err != nil {
 		t.Fatal(err)

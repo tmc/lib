@@ -31,7 +31,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
+	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
 	"github.com/tmc/modelir"
 	"github.com/tmc/modelir/config"
 )

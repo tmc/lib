@@ -4,7 +4,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // serveFlightOptions is the typed seam for lane63's live Tracing resource.
@@ -51,20 +51,20 @@ func (o serveFlightOptions) withDefaults() serveFlightOptions {
 		o.ITLTarget = 50 * time.Millisecond
 	}
 	if o.ReproducerKV == "" {
-		o.ReproducerKV = cudaflightrecorder.KVPrefill
+		o.ReproducerKV = iket.KVPrefill
 	}
 	return o
 }
 func (o serveFlightOptions) validate() error {
-	if (o.TestDelayStep == 0) != (o.TestDelay == 0) || o.TestDelay < 0 || o.TestDelay > time.Second || o.Dir == "" || o.Ring < 2 || o.Ring > 64 || o.MaxBytes < 4096 || o.MaxBytes > 1<<30 || o.PerMinute < 1 || o.PerMinute > 60 || o.StepThreshold < 0 || o.TTFTTarget < 0 || o.ITLTarget < 0 || o.Reproducers && (o.StepThreshold == 0 || o.ReproducerKV != cudaflightrecorder.KVPrefill && o.ReproducerKV != cudaflightrecorder.KVPages) {
+	if (o.TestDelayStep == 0) != (o.TestDelay == 0) || o.TestDelay < 0 || o.TestDelay > time.Second || o.Dir == "" || o.Ring < 2 || o.Ring > 64 || o.MaxBytes < 4096 || o.MaxBytes > 1<<30 || o.PerMinute < 1 || o.PerMinute > 60 || o.StepThreshold < 0 || o.TTFTTarget < 0 || o.ITLTarget < 0 || o.Reproducers && (o.StepThreshold == 0 || o.ReproducerKV != iket.KVPrefill && o.ReproducerKV != iket.KVPages) {
 		return errors.New("serve flight recorder: invalid configuration")
 	}
 	return nil
 }
 
 // budgets returns the escalation budgets of the recorder's coordinator.
-func (o serveFlightOptions) budgets() cudaflightrecorder.Budgets {
-	b := cudaflightrecorder.DefaultBudgets()
+func (o serveFlightOptions) budgets() iket.Budgets {
+	b := iket.DefaultBudgets()
 	b.HysteresisCount = 1
 	b.MaxRetainedBytes = int64(o.MaxBytes) + 2<<20
 	b.MaxTenantCapturesPerHour = o.PerMinute * 60
@@ -73,6 +73,6 @@ func (o serveFlightOptions) budgets() cudaflightrecorder.Budgets {
 
 // tailConfig returns the tail recorder policy for a ring of n device
 // buffers. The caller supplies EncodeSnapshot.
-func (o serveFlightOptions) tailConfig(n int) cudaflightrecorder.TailConfig {
-	return cudaflightrecorder.TailConfig{MaxSteps: n + 1, MaxBytes: o.MaxBytes, Predecessors: n, SnapshotsPerMinute: o.PerMinute, StepThreshold: o.StepThreshold, TTFTTarget: o.TTFTTarget, ITLTarget: o.ITLTarget, SampleEvery: o.SampleEvery, TenantID: "llama-serve"}
+func (o serveFlightOptions) tailConfig(n int) iket.TailConfig {
+	return iket.TailConfig{MaxSteps: n + 1, MaxBytes: o.MaxBytes, Predecessors: n, SnapshotsPerMinute: o.PerMinute, StepThreshold: o.StepThreshold, TTFTTarget: o.TTFTTarget, ITLTarget: o.ITLTarget, SampleEvery: o.SampleEvery, TenantID: "llama-serve"}
 }

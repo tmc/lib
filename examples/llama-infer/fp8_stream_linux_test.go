@@ -15,9 +15,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // fp8GPUTestConfig is small enough to write to disk and wide enough for
@@ -89,24 +88,24 @@ func TestFP8StreamMatchesInStepGPU(t *testing.T) {
 	}
 	cfg.MaxSeqLen = 64
 
-	bulk, err := UploadRetainedModelToGPUAs(dev, new(cudamem.Tracker), retained, cfg, WeightBF16)
+	bulk, err := UploadRetainedModelToGPUAs(dev, new(cuda.Tracker), retained, cfg, WeightBF16)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer bulk.Free()
 	bulk.fp8 = true
-	streamed, _, err := loadFP8Weights(dev, new(cudamem.Tracker), dir, cfg)
+	streamed, _, err := loadFP8Weights(dev, new(cuda.Tracker), dir, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer streamed.Free()
 
-	a, err := newServeStep(dev, new(cudamem.Tracker), bulk, *cfg, 1)
+	a, err := newServeStep(dev, new(cuda.Tracker), bulk, *cfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.close()
-	b, err := newServeStep(dev, new(cudamem.Tracker), streamed, *cfg, 1)
+	b, err := newServeStep(dev, new(cuda.Tracker), streamed, *cfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +170,7 @@ func TestFP8StreamPeakTracked(t *testing.T) {
 	dir := t.TempDir()
 	cfg := fp8GPUTestConfig
 	writeBF16Checkpoint(t, dir, cfg)
-	tracker := new(cudamem.Tracker)
+	tracker := new(cuda.Tracker)
 	w, _, err := loadFP8Weights(dev, tracker, dir, &cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -212,18 +211,18 @@ func TestServeSwiGLUFP8WideGPU(t *testing.T) {
 	var k struct {
 		SwiGLU *cuda.Kernel `cuda:"ServeSwiGLUFP8"`
 	}
-	if err := cudalaunch.BindOwned(mod, &k); err != nil {
+	if err := cuda.Bind(mod, &k); err != nil {
 		t.Fatal(err)
 	}
 	run := func(in swigluInput, block int) []byte {
-		a := cudamem.NewArena(dev)
-		defer a.Free()
-		gu := cudamem.AllocIn[float32](a, "gu", len(in.gu))
-		slots := cudamem.AllocIn[int32](a, "slots", in.rows)
-		xs := cudamem.AllocIn[float32](a, "x-scale", in.rows)
-		ws := cudamem.AllocIn[float32](a, "w-scale", len(in.wScale))
-		out := cudamem.AllocIn[byte](a, "out", in.rows*in.inter)
-		scale := cudamem.AllocIn[float32](a, "scale", in.rows)
+		a := cuda.NewArena(dev)
+		defer a.Close()
+		gu := cuda.AllocIn[float32](a, "gu", len(in.gu))
+		slots := cuda.AllocIn[int32](a, "slots", in.rows)
+		xs := cuda.AllocIn[float32](a, "x-scale", in.rows)
+		ws := cuda.AllocIn[float32](a, "w-scale", len(in.wScale))
+		out := cuda.AllocIn[byte](a, "out", in.rows*in.inter)
+		scale := cuda.AllocIn[float32](a, "scale", in.rows)
 		if err := a.Err(); err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +233,7 @@ func TestServeSwiGLUFP8WideGPU(t *testing.T) {
 		}
 		err := dev.WithContext(func() error {
 			s := dev.DefaultStream()
-			if err := cudalaunch.OwnedKernel(k.SwiGLU).On(s).Grid(uint32(in.rows), 1, 1).Block(uint32(block), 1, 1).
+			if err := cuda.OwnedKernel(k.SwiGLU).On(s).Grid(uint32(in.rows), 1, 1).Block(uint32(block), 1, 1).
 				Launch(gu, slots, xs, ws, out, scale, int32(in.inter)); err != nil {
 				return err
 			}

@@ -8,8 +8,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Blocks 1 and 71 are copied from the pinned layer0 oracle attention heads,
@@ -100,7 +100,7 @@ func TestCUDAQualificationQ80OracleQuantizer(t *testing.T) {
 		check(got, want)
 	}
 	// The default compiler mode is only a negative control, not a production route.
-	compiled, err := nvrtcx.Compile(cudaQ80QuantSource, nvrtcx.WithName("q80_default_negative.cu"), nvrtcx.WithArch(r.major, r.minor))
+	compiled, err := nvrtc.Compile(cudaQ80QuantSource, nvrtc.WithName("q80_default_negative.cu"), nvrtc.WithArch(r.major, r.minor))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestCUDAQualificationQ80OracleQuantizer(t *testing.T) {
 			return err
 		}
 		cudaQualificationMeasure(t, r, func() error {
-			return cudalaunch.Kernel(fn).Grid(uint32(len(blocks)), 1, 1).Block(32, 1, 1).On(r.device.DefaultStream()).Launch(in, out)
+			return cuda.RawKernel(fn).Grid(uint32(len(blocks)), 1, 1).Block(32, 1, 1).On(r.device.DefaultStream()).Launch(in, out)
 		})
 		wrong = make([]byte, out.Len())
 		return out.CopyToHost(wrong)

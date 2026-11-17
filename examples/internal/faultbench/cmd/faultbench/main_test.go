@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/faultbench"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // rule names each class alone, as a perfect advise would.

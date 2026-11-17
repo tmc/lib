@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // A checkpoint reads a model's tensors by name. *safetensors.Sharded and
@@ -65,9 +65,9 @@ const streamChunk = 64 << 20
 func streamModel(dev *cuda.Device, ck checkpoint, cfg *ModelConfig, tied bool, dtype weightDType) (*GPUModelWeights, error) {
 	return streamModelWith(ck, cfg, tied, dtype, make([]byte, streamChunk),
 		func(n int, dtype weightDType) (deviceWeight, error) { return allocWeight(dev, n, dtype) },
-		func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) },
+		func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) },
 		writeDevice,
-		freeOwned[cudamem.Slice[float32]])
+		freeOwned[cuda.Slice[float32]])
 }
 
 // allocWeight allocates a matrix weight of n elements of dtype on dev. As
@@ -76,9 +76,9 @@ func streamModel(dev *cuda.Device, ck checkpoint, cfg *ModelConfig, tied bool, d
 func allocWeight(dev *cuda.Device, n int, dtype weightDType) (deviceWeight, error) {
 	switch dtype {
 	case weightF32:
-		return allocAs(dtype, n, func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) })
+		return allocAs(dtype, n, func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) })
 	case weightBF16:
-		return allocAs(dtype, n, func(n int) (cudamem.Slice[uint16], error) { return cudamem.Alloc[uint16](dev, n) })
+		return allocAs(dtype, n, func(n int) (cuda.Slice[uint16], error) { return cuda.Alloc[uint16](dev, n) })
 	}
 	return deviceWeight{}, fmt.Errorf("unknown weight dtype %q", dtype)
 }
@@ -96,13 +96,13 @@ func allocAs[S deviceBuffer](dtype weightDType, n int, alloc func(n int) (S, err
 // writeDevice copies b to dst, a cudamem.Slice of uint16 or float32,
 // starting off bytes in.
 func writeDevice(dst deviceBuffer, off int, b []byte) error {
-	var s cudamem.Slice[byte]
+	var s cuda.Slice[byte]
 	var err error
 	switch d := dst.(type) {
-	case cudamem.Slice[uint16]:
-		s, err = cudamem.Reinterpret[byte](d)
-	case cudamem.Slice[float32]:
-		s, err = cudamem.Reinterpret[byte](d)
+	case cuda.Slice[uint16]:
+		s, err = cuda.Reinterpret[byte](d)
+	case cuda.Slice[float32]:
+		s, err = cuda.Reinterpret[byte](d)
 	default:
 		return fmt.Errorf("write to %T", dst)
 	}
@@ -122,9 +122,9 @@ func writeDevice(dst deviceBuffer, off int, b []byte) error {
 // must zero only when the free succeeds, as freeOwned does.
 func streamModelWith(ck checkpoint, cfg *ModelConfig, tied bool, dtype weightDType, buf []byte,
 	allocMatrix func(n int, dtype weightDType) (deviceWeight, error),
-	allocVector func(n int) (cudamem.Slice[float32], error),
+	allocVector func(n int) (cuda.Slice[float32], error),
 	write func(dst deviceBuffer, off int, b []byte) error,
-	free func(*cudamem.Slice[float32]) error) (res *GPUModelWeights, err error) {
+	free func(*cuda.Slice[float32]) error) (res *GPUModelWeights, err error) {
 	esize := map[weightDType]int{weightF32: 4, weightBF16: 2}[dtype]
 	if esize == 0 {
 		return nil, fmt.Errorf("unknown weight dtype %q", dtype)
@@ -207,7 +207,7 @@ func streamModelWith(ck checkpoint, cfg *ModelConfig, tied bool, dtype weightDTy
 	}
 	// vector uploads the named tensor into a new float32 vector, *dst. An
 	// absent optional tensor leaves *dst zero.
-	vector := func(dst *cudamem.Slice[float32], name string, n int, optional bool) error {
+	vector := func(dst *cuda.Slice[float32], name string, n int, optional bool) error {
 		if _, ok := ck.Info(name); !ok && optional {
 			return nil
 		}

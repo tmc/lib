@@ -42,7 +42,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/faultbench"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 func main() {

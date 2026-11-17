@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 func afmoeBF16(v float32) float32 {

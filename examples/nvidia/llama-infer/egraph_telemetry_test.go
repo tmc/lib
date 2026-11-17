@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 // fakeGPU is an NVML device at a fixed state.
@@ -28,8 +28,8 @@ func (fakeGPU) CurrentClocksEventReasons() (uint64, error) {
 // five 20 ms periods), never on a single step, and that the session
 // window covers the run.
 func TestGPUTelemetryGroups(t *testing.T) {
-	clock := nvtelemetry.NewFakeClock(0, 0)
-	g := &gpuTelemetry{m: nvtelemetry.NewMonitor(fakeGPU{}, nvtelemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond})}
+	clock := telemetry.NewFakeClock(0, 0)
+	g := &gpuTelemetry{m: telemetry.NewMonitor(fakeGPU{}, telemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond})}
 	t.Cleanup(func() {
 		if err := g.close(); err != nil {
 			t.Error(err)
@@ -117,7 +117,7 @@ func TestEgraphIKETTelemetryAttrs(t *testing.T) {
 			if s.Attrs["gpu.telemetry.samples"] != int64(4) {
 				t.Errorf("session gpu.telemetry.samples = %v", s.Attrs["gpu.telemetry.samples"])
 			}
-		case s.Attrs["span_kind"] == cudaotlp.SpanKindStep:
+		case s.Attrs["span_kind"] == cudaprof.SpanKindStep:
 			want := any(nil)
 			if s.Attrs["step.index"] == 2 {
 				want = 3

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/cudaroofline/streamread"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
+	"github.com/tmc/lib/nvidia/x/obs/diag/streamread"
 )
 
 // TestDecodeFloor reports the device span of the serving step's decode at
@@ -125,8 +125,8 @@ func TestDecodeFloor(t *testing.T) {
 		lo, hi := slices.Min(span[ai]), slices.Max(span[ai])
 		t.Logf("%s at context %d: device %.1f us/step (range %.1f-%.1f over %d rounds)", a.name, ctxLen, perStep/1e3, lo/float64(a.launches)/1e3, hi/float64(a.launches)/1e3, rounds)
 		t.Logf("  %s", f.Report(perStep))
-		j := model.Judge(cudaroofline.Operation{Name: "decode_step", Bytes: bytes}, uint64(perStep))
-		if j.Verdict != cudaroofline.VerdictAccepted {
+		j := model.Judge(diag.Operation{Name: "decode_step", Bytes: bytes}, uint64(perStep))
+		if j.Verdict != diag.VerdictAccepted {
 			t.Errorf("%s: device time %.0f ns judged %s: %s", a.name, perStep, j.Verdict, j.Reason)
 		}
 	}
@@ -134,7 +134,7 @@ func TestDecodeFloor(t *testing.T) {
 
 // decodeFloorModel returns the roofline model of step's device at device
 // residency, with this host's measured bandwidth record.
-func decodeFloorModel(t *testing.T, step *serveStep) *cudaroofline.Model {
+func decodeFloorModel(t *testing.T, step *serveStep) *diag.Model {
 	t.Helper()
 	name, err := step.dev.Name()
 	if err != nil {
@@ -144,11 +144,11 @@ func decodeFloorModel(t *testing.T, step *serveStep) *cudaroofline.Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := cudaroofline.BandwidthRecordDir()
+	dir, err := diag.BandwidthRecordDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, err := cudaroofline.ReadBandwidthRecords(dir)
+	records, err := diag.ReadBandwidthRecords(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +156,11 @@ func decodeFloorModel(t *testing.T, step *serveStep) *cudaroofline.Model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := cudaroofline.NewHostModel(host, name, arch, cudaroofline.DeviceResident, records)
+	m, err := diag.NewHostModel(host, name, arch, diag.DeviceResident, records)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Ceiling.MemoryBasis() != cudaroofline.HostMeasuredCeiling {
+	if m.Ceiling.MemoryBasis() != diag.HostMeasuredCeiling {
 		t.Fatalf("no device-resident bandwidth record for %s in %s; run nvidia/x/cmd/streamceiling", name, dir)
 	}
 	return m
@@ -173,16 +173,16 @@ func launchSyncTime(t *testing.T, step *serveStep) time.Duration {
 	t.Helper()
 	var ds []time.Duration
 	err := step.dev.WithContext(func() error {
-		g, err := cudagraph.New(step.dev)
+		g, err := graph.New(step.dev)
 		if err != nil {
 			return err
 		}
-		defer g.Destroy()
+		defer g.Close()
 		e, err := g.Instantiate()
 		if err != nil {
 			return err
 		}
-		defer e.Destroy()
+		defer e.Close()
 		for i := range 220 {
 			start := time.Now()
 			if err := e.Launch(step.stream); err != nil {

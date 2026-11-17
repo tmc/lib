@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	obs_telemetry "github.com/tmc/lib/nvidia/x/obs/telemetry"
 	"reflect"
 	"testing"
 	"time"
@@ -34,14 +34,14 @@ func (d *countedIKETStepIO) iketEnd(_ *ModelConfig, step, _ int) error {
 func TestEgraphIKETTracerEveryFour(t *testing.T) {
 	for _, telemetry := range []bool{false, true} {
 		t.Run(map[bool]string{false: "trace", true: "telemetry"}[telemetry], func(t *testing.T) {
-			sample, err := cudaotlp.ParseTraceSample("every:4")
+			sample, err := cudaprof.ParseTraceSample("every:4")
 			if err != nil {
 				t.Fatal(err)
 			}
-			clock := nvtelemetry.NewFakeClock(0, 0)
+			clock := obs_telemetry.NewFakeClock(0, 0)
 			var tele *gpuTelemetry
 			if telemetry {
-				tele = &gpuTelemetry{m: nvtelemetry.NewMonitor(fakeGPU{}, nvtelemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond})}
+				tele = &gpuTelemetry{m: obs_telemetry.NewMonitor(fakeGPU{}, obs_telemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond})}
 				t.Cleanup(func() {
 					if err := tele.close(); err != nil {
 						t.Error(err)

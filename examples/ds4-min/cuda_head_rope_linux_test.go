@@ -8,7 +8,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestCUDAHeadRMSRoPEBatch checks that the fused query path, headRMSRoPEBatch
@@ -19,19 +19,19 @@ import (
 func TestCUDAHeadRMSRoPEBatch(t *testing.T) {
 	r := cudaSynthFoundation(t)
 	const n = 5
-	alloc := func(count int) cudamem.Slice[float32] {
-		d, err := cudamem.Alloc[float32](r.device, count)
+	alloc := func(count int) cuda.Slice[float32] {
+		d, err := cuda.Alloc[float32](r.device, count)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			if err := d.Free(); err != nil {
+			if err := d.Close(); err != nil {
 				t.Error(err)
 			}
 		})
 		return d
 	}
-	download := func(d cudamem.Slice[float32]) []float32 {
+	download := func(d cuda.Slice[float32]) []float32 {
 		if err := r.device.WithContext(func() error {
 			return r.device.DefaultStream().Synchronize(context.Background())
 		}); err != nil {

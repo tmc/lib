@@ -12,8 +12,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // TestAfmoePromptForward checks that generateAfmoe, driven through
@@ -76,7 +74,7 @@ func TestAfmoePrefillUnprepared(t *testing.T) {
 	var core *afmoeCoreModule
 	var attn *afmoeAttentionModule
 	var moe *afmoeMoEKernels
-	var zeroF32 cudamem.Slice[float32]
+	var zeroF32 cuda.Slice[float32]
 	if core.emitLinearTokens(deviceWeight{}, zeroF32, zeroF32, 1, 1, 1, true, nil) == nil ||
 		attn.emitRoPETokens(zeroF32, 1, 2, 1, 0, 1, nil) == nil ||
 		moe.emitDenseMLPTokens(deviceWeight{}, deviceWeight{}, deviceWeight{}, zeroF32, zeroF32, zeroF32, 1, 1, 1, nil, nil) == nil ||
@@ -128,7 +126,7 @@ func TestAfmoePrefillScratch(t *testing.T) {
 			var ranges []afmoeMemoryRange
 			for _, item := range []struct {
 				name string
-				sl   cudamem.Slice[int32]
+				sl   cuda.Slice[int32]
 			}{
 				{"token", tok}, {"ids", ids}, {"pairs", pairs}, {"offsets", offsets},
 			} {
@@ -344,9 +342,9 @@ func TestAFMoEEmitMoETokensFallbackAndExperts(t *testing.T) {
 				m.selectedGateMMATokensFn = fnSelGateMMA
 				m.selectedDownMMATokensFn = fnSelDownMMA
 			}
-			var launches []*cudalaunch.Launcher
+			var launches []*cuda.Launcher
 			var launchArgs [][]any
-			emit := func(l *cudalaunch.Launcher, args ...any) error {
+			emit := func(l *cuda.Launcher, args ...any) error {
 				launches = append(launches, l)
 				launchArgs = append(launchArgs, args)
 				return nil
@@ -364,8 +362,8 @@ func TestAFMoEEmitMoETokensFallbackAndExperts(t *testing.T) {
 				wantGateGridX, wantDownGridX = uint32((tc.inter+31)/32), uint32((tc.h+31)/32)
 				wantRouteGridZ = uint32(min(max((routes+31)/32, 1), 4))
 			}
-			wantGateLauncher := cudalaunch.Kernel(wantGateFn).Grid(wantGateGridX, uint32(tc.experts), wantRouteGridZ).Block(128, 1, 1)
-			wantDownLauncher := cudalaunch.Kernel(wantDownFn).Grid(wantDownGridX, uint32(tc.experts), wantRouteGridZ).Block(128, 1, 1)
+			wantGateLauncher := cuda.RawKernel(wantGateFn).Grid(wantGateGridX, uint32(tc.experts), wantRouteGridZ).Block(128, 1, 1)
+			wantDownLauncher := cuda.RawKernel(wantDownFn).Grid(wantDownGridX, uint32(tc.experts), wantRouteGridZ).Block(128, 1, 1)
 			if !reflect.DeepEqual(launches[6], wantGateLauncher) {
 				t.Fatalf("launch[6] = %+v, want %+v", launches[6], wantGateLauncher)
 			}

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 const baselineServeCUSHA256 = "2711e2a972206e39545628e04d919b608343aec0204625bcdd7c0b7353bc5854"
@@ -186,7 +186,7 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	err := segmentTraceIntoExpectedOpsWithGEMMTicks(tr, opsInverted, [][2]uint64{
 		{1600, 1550},
 	})
-	if !errors.Is(err, cudaotlp.ErrInvertedStageSpan) {
+	if !errors.Is(err, cudaprof.ErrInvertedStageSpan) {
 		t.Fatalf("segmentTraceIntoExpectedOpsWithGEMMTicks(inverted) err = %v, want ErrInvertedStageSpan", err)
 	}
 
@@ -227,11 +227,11 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	}
 
 	var gotGEMMDurNs []int64
-	var stepSpan *cudaotlp.Span
+	var stepSpan *cudaprof.Span
 	customKernels := 0
 	for i := range spans {
 		sp := &spans[i]
-		if sp.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+		if sp.Attrs["span_kind"] == cudaprof.SpanKindStep {
 			stepSpan = sp
 		}
 		if sp.Attrs["kernel.category"] == "custom_cuda" {
@@ -296,7 +296,7 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 			if len(written) == 0 {
 				continue
 			}
-			decoded, err := cudaotlp.ReadSpansJSONL(&buf)
+			decoded, err := cudaprof.ReadSpansJSONL(&buf)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -319,12 +319,12 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 }
 
 func TestServingRooflineEnrichment(t *testing.T) {
-	s := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 8, NumAttentionHeads: 2, NumKeyValueHeads: 1, IntermediateSize: 16, VocabSize: 32}}, rooflineCeiling: &cudaotlp.RooflineCeiling{Architecture: "sm_89", Residency: "device", PeakMemoryGBps: 300, PeakTFLOPS: 30, MemoryProvenance: "unverified", ComputeProvenance: "unverified"}, kernelResources: map[string]serveKernelResource{"ServeEmbed": {resource: cudaoccupancy.KernelResource{Registers: 32}, maxThreads: 256}}}
-	spans := []cudaotlp.Span{
-		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep}},
-		{SpanID: "layer", ParentID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindLayer}},
-		{SpanID: "custom", ParentID: "layer", Start: 1, End: 5001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "ServeEmbed", "block_dim_x": 256, "block_dim_y": 1, "block_dim_z": 1}},
-		{SpanID: "gemm", ParentID: "layer", Start: 5001, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "cublaslt.qkv_gemm", "kernel.category": "cublaslt_gemm", "gemm.bytes": int64(128), "gemm.flops": int64(256)}},
+	s := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 8, NumAttentionHeads: 2, NumKeyValueHeads: 1, IntermediateSize: 16, VocabSize: 32}}, rooflineCeiling: &cudaprof.RooflineCeiling{Architecture: "sm_89", Residency: "device", PeakMemoryGBps: 300, PeakTFLOPS: 30, MemoryProvenance: "unverified", ComputeProvenance: "unverified"}, kernelResources: map[string]serveKernelResource{"ServeEmbed": {resource: sass.KernelResource{Registers: 32}, maxThreads: 256}}}
+	spans := []cudaprof.Span{
+		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindStep}},
+		{SpanID: "layer", ParentID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindLayer}},
+		{SpanID: "custom", ParentID: "layer", Start: 1, End: 5001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "kernel.name": "ServeEmbed", "block_dim_x": 256, "block_dim_y": 1, "block_dim_z": 1}},
+		{SpanID: "gemm", ParentID: "layer", Start: 5001, End: 10001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "kernel.name": "cublaslt.qkv_gemm", "kernel.category": "cublaslt_gemm", "gemm.bytes": int64(128), "gemm.flops": int64(256)}},
 	}
 	if err := s.enrichServingSpans(spans, serveShape{rows: 2, singles: 2, sequenceTokens: 12}); err != nil {
 		t.Fatal(err)
@@ -343,7 +343,7 @@ func TestServingRooflineEnrichment(t *testing.T) {
 			t.Fatalf("wrong rollup: %v", spans[i])
 		}
 	}
-	attention := []cudaotlp.Span{{SpanID: "attention", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.name": "ServeAttention4"}}}
+	attention := []cudaprof.Span{{SpanID: "attention", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "kernel.name": "ServeAttention4"}}}
 	if err := s.enrichServingSpans(attention, serveShape{rows: 2, singles: 2, sequenceTokens: 12}); err != nil {
 		t.Fatal(err)
 	}
@@ -400,12 +400,12 @@ func TestServeIKETEnginePath(t *testing.T) {
 			t.Errorf("%s (%s): engine.path %v, want handwritten", s.Name, kind, got)
 		}
 	}
-	for _, kind := range []string{cudaotlp.SpanKindCapture, "host", cudaotlp.SpanKindStep, cudaotlp.SpanKindLayer, cudaotlp.SpanKindKernel, cudaotlp.SpanKindIKETStage} {
+	for _, kind := range []string{cudaprof.SpanKindCapture, "host", cudaprof.SpanKindStep, cudaprof.SpanKindLayer, cudaprof.SpanKindKernel, cudaprof.SpanKindIKETStage} {
 		if kinds[kind] == 0 {
 			t.Errorf("no %s span checked (checked %v)", kind, kinds)
 		}
 	}
-	if _, err := cudaotlp.InspectExport(spans); err != nil {
+	if _, err := cudaprof.InspectExport(spans); err != nil {
 		t.Error(err)
 	}
 }
@@ -450,7 +450,7 @@ func TestServeIKETPayloadSummaries(t *testing.T) {
 		}
 		got := make(map[string][]any)
 		for _, s := range spans {
-			if s.Attrs["span_kind"] != cudaotlp.SpanKindKernel {
+			if s.Attrs["span_kind"] != cudaprof.SpanKindKernel {
 				continue
 			}
 			for _, k := range []string{"iket.rmsnorm.payload_p50", "iket.rmsnorm.payload_max", "iket.argmax_reduce.payload_max"} {
@@ -470,7 +470,7 @@ func TestServeIKETPayloadSummaries(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("payloads=%v: kernel payload summaries %v, want %v", payloads, got, want)
 		}
-		if _, err := cudaotlp.InspectExport(spans); err != nil {
+		if _, err := cudaprof.InspectExport(spans); err != nil {
 			t.Error(err)
 		}
 	}

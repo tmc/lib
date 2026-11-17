@@ -7,21 +7,21 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudapdl"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // A serveParamEffect is how a serve.cu kernel accesses what one of its
 // parameters points to.
 type serveParamEffect struct {
-	access      cudapdl.AccessMode // cudapdl.AccessNone for a scalar
-	afterWait   bool               // only after griddepcontrol.wait
-	nonCoherent bool               // a const __restrict__ pointer or __ldg load
+	access      mega.AccessMode // cudapdl.AccessNone for a scalar
+	afterWait   bool            // only after griddepcontrol.wait
+	nonCoherent bool            // a const __restrict__ pointer or __ldg load
 }
 
 const (
-	sR  = cudapdl.AccessRead
-	sRW = cudapdl.AccessReadWrite
+	sR  = mega.AccessRead
+	sRW = mega.AccessReadWrite
 )
 
 // serveKernelEffects lists, for each serve.cu kernel in the serve.pdl
@@ -77,8 +77,8 @@ func (t *serveTrace) gemm(x, w, d driver.DevicePtr, accumulate bool) {
 // argument whose allocation holds it. A kernel serveKernelEffects does
 // not list, or lists with another parameter count, reads and writes
 // every pointer argument from its start.
-func (t *serveTrace) stream() []cudapdl.StreamLaunch {
-	var allocs cudalaunch.Allocations
+func (t *serveTrace) stream() []mega.StreamLaunch {
+	var allocs cuda.Allocations
 	for _, l := range t.launches {
 		for _, arg := range l.args {
 			if a, ok := arg.(interface {
@@ -90,11 +90,11 @@ func (t *serveTrace) stream() []cudapdl.StreamLaunch {
 			}
 		}
 	}
-	launches := make([]cudapdl.StreamLaunch, len(t.launches))
+	launches := make([]mega.StreamLaunch, len(t.launches))
 	for i, tl := range t.launches {
 		effects, known := serveKernelEffects[tl.name]
 		known = known && len(effects) == len(tl.args)
-		l := cudapdl.StreamLaunch{
+		l := mega.StreamLaunch{
 			Name:         tl.name,
 			Programmatic: tl.programmatic,
 			Waits:        known && slices.Contains(servePDLKernels, tl.name),
@@ -104,12 +104,12 @@ func (t *serveTrace) stream() []cudapdl.StreamLaunch {
 			if !ok {
 				continue
 			}
-			a := cudapdl.StreamAccess{Range: r, Access: sRW}
+			a := mega.StreamAccess{Range: r, Access: sRW}
 			switch {
 			case tl.gemm && j < 2:
 				a.Access = sR
 			case tl.gemm && !tl.accumulate:
-				a.Access = cudapdl.AccessWrite
+				a.Access = mega.AccessWrite
 			case known:
 				e := effects[j]
 				a.Access, a.AfterWait, a.NonCoherent = e.access, e.afterWait, e.nonCoherent
@@ -124,7 +124,7 @@ func (t *serveTrace) stream() []cudapdl.StreamLaunch {
 // check returns an error describing each hazard in the recorded launches.
 func (t *serveTrace) check() error {
 	var errs []error
-	for _, h := range cudapdl.CheckStream(t.stream()) {
+	for _, h := range mega.CheckStream(t.stream()) {
 		errs = append(errs, errors.New(h.String()))
 	}
 	return errors.Join(errs...)

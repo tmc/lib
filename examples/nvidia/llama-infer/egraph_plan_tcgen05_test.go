@@ -2,18 +2,17 @@ package main
 
 import (
 	"bytes"
+	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/tmc/lib/nvidia/nvrtc"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudasass"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
 // TestBuildEgraphPlansTCGen05 builds Llama-3-8B's plans for the datacenter
@@ -91,7 +90,7 @@ func TestEgraphPlansTCGen05Compiled(t *testing.T) {
 				if err := cmd.Run(); err != nil {
 					t.Fatalf("nvcc: %v\n%s", err, stderr.Bytes())
 				}
-				rep, err := ptxasinfo.Parse(&stderr)
+				rep, err := ptx.ParsePTXASInfo(&stderr)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -106,7 +105,7 @@ func TestEgraphPlansTCGen05Compiled(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				d, err := cudasass.DisassembleCUBIN(bin)
+				d, err := sass.DisassembleCUBIN(bin)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -114,7 +113,7 @@ func TestEgraphPlansTCGen05Compiled(t *testing.T) {
 					if k.UMMA == nil {
 						continue
 					}
-					var fn *cudasass.Function
+					var fn *sass.Function
 					for _, f := range d.Functions {
 						if strings.Contains(f.Name, k.UMMA.Name+"i14CUtensorMap") {
 							fn = f
@@ -124,13 +123,13 @@ func TestEgraphPlansTCGen05Compiled(t *testing.T) {
 						t.Errorf("no SASS for %s", k.UMMA.Name)
 						continue
 					}
-					s := cudasass.SummarizeSM100Function(*fn)
+					s := sass.SummarizeSM100Function(*fn)
 					t.Logf("COMPILED %s %s: %d registers; %d MMAs (%d block-scaled), %d TMA loads, %d scale copies, %d commits, %d TMEM loads",
 						target, k.UMMA.Name, regs[fn.Name], s.UTMMA, s.BlockScaled, s.UTMALDG, s.UTMACP, s.UTMACMDFLUSH, s.LDTM)
 					if s.UTMMA == 0 || s.UTMALDG == 0 || s.UTMACMDFLUSH == 0 || s.LDTM == 0 {
 						t.Errorf("%s: SASS lacks tcgen05 MMA, TMA, commit or TMEM load: %+v", k.UMMA.Name, s)
 					}
-					if f := cudasass.AuditSM100Function(*fn); len(f) != 0 {
+					if f := sass.AuditSM100Function(*fn); len(f) != 0 {
 						t.Errorf("%s: SASS audit: %v", k.UMMA.Name, f)
 					}
 				}
@@ -144,7 +143,7 @@ func TestEgraphPlansTCGen05Compiled(t *testing.T) {
 // needed), and checks that every UMMAGEMM kernel's SASS issues tcgen05
 // MMAs, TMA loads, commits and TMEM loads. Without NVRTC it skips.
 func TestEgraphSourceNVRTCTCGen05(t *testing.T) {
-	if err := nvrtc.Load(""); err != nil {
+	if err := rawnvrtc.Load(""); err != nil {
 		t.Skipf("no NVRTC: %v", err)
 	}
 	for _, target := range []string{"sm_100a", "sm_103a"} {
@@ -158,15 +157,15 @@ func TestEgraphSourceNVRTCTCGen05(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cm, err := nvrtcx.Compile(src,
-				nvrtcx.WithName("llama_egraph.cu"),
-				nvrtcx.WithPhysicalArchTarget(target),
-				nvrtcx.WithStandard("c++20"),
-				nvrtcx.WithNameExpressions(names...))
+			cm, err := nvrtc.Compile(src,
+				nvrtc.WithName("llama_egraph.cu"),
+				nvrtc.WithPhysicalArchTarget(target),
+				nvrtc.WithStandard("c++20"),
+				nvrtc.WithNameExpressions(names...))
 			if err != nil {
 				t.Fatalf("nvrtc: %v", releaseErrorOwner(err))
 			}
-			d, err := cudasass.DisassembleCUBIN(cm.CUBIN())
+			d, err := sass.DisassembleCUBIN(cm.CUBIN())
 			if err != nil {
 				t.Skipf("no SASS disassembler: %v", err)
 			}
@@ -176,7 +175,7 @@ func TestEgraphSourceNVRTCTCGen05(t *testing.T) {
 					if k.UMMA == nil {
 						continue
 					}
-					var fn *cudasass.Function
+					var fn *sass.Function
 					for _, f := range d.Functions {
 						if strings.Contains(f.Name, k.UMMA.Name+"i7eg_tmap") {
 							fn = f
@@ -186,7 +185,7 @@ func TestEgraphSourceNVRTCTCGen05(t *testing.T) {
 						t.Errorf("no SASS for %s", k.UMMA.Name)
 						continue
 					}
-					s := cudasass.SummarizeSM100Function(*fn)
+					s := sass.SummarizeSM100Function(*fn)
 					if s.UTMMA == 0 || s.UTMALDG == 0 || s.UTMACMDFLUSH == 0 || s.LDTM == 0 {
 						t.Errorf("%s: SASS lacks tcgen05 MMA, TMA, commit or TMEM load: %+v", k.UMMA.Name, s)
 					}
@@ -201,13 +200,13 @@ func TestEgraphSourceNVRTCTCGen05(t *testing.T) {
 // targetProfile returns the profile LookupProfile gives target, or the
 // profile of the product targetProducts names for it where the target's
 // products differ in SM count.
-func targetProfile(t *testing.T, target string) cudadevicetable.Profile {
+func targetProfile(t *testing.T, target string) devicetable.Profile {
 	t.Helper()
 	name := target
 	if product, ok := targetProducts[target]; ok {
 		name = product
 	}
-	p, err := cudadevicetable.LookupProfile(name)
+	p, err := devicetable.LookupProfile(name)
 	if err != nil {
 		t.Fatal(err)
 	}

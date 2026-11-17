@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudasample"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // The BF16 gates are bit equality, preregistered before any device run.
@@ -51,11 +51,11 @@ func bf16Activations(r *rand.Rand, n int) []float32 {
 	return x
 }
 
-func uploadBF16(d *parityDevice, host []uint16) cudamem.Slice[uint16] {
+func uploadBF16(d *parityDevice, host []uint16) cuda.Slice[uint16] {
 	d.t.Helper()
-	s, err := cudamem.Alloc[uint16](d.dev, len(host))
+	s, err := cuda.Alloc[uint16](d.dev, len(host))
 	d.t.Cleanup(func() {
-		if err := s.Free(); err != nil {
+		if err := s.Close(); err != nil {
 			d.t.Error(err)
 		}
 	})
@@ -68,11 +68,11 @@ func uploadBF16(d *parityDevice, host []uint16) cudamem.Slice[uint16] {
 	return s
 }
 
-func runGEMV(d *parityDevice, fn driver.Function, x cudamem.Slice[float32], w any, in, out int) []float32 {
+func runGEMV(d *parityDevice, fn driver.Function, x cuda.Slice[float32], w any, in, out int) []float32 {
 	d.t.Helper()
 	o := d.upload(make([]float32, out))
 	if err := d.dev.WithContext(func() error {
-		return cudalaunch.Kernel(fn).Grid(uint32(out), 1, 1).Block(128, 1, 1).
+		return cuda.RawKernel(fn).Grid(uint32(out), 1, 1).Block(128, 1, 1).
 			Launch(x, w, nullDevicePtr, o, int32(in), int32(out))
 	}); err != nil {
 		d.t.Fatal(err)
@@ -167,7 +167,7 @@ func convertMismatches(d *parityDevice, gm *GPUModules) int {
 	din := uploadBF16(d, in)
 	o := d.upload(make([]float32, n))
 	if err := d.dev.WithContext(func() error {
-		return cudalaunch.Kernel(gm.convertBF16Fn).Grid(n/256, 1, 1).Block(256, 1, 1).
+		return cuda.RawKernel(gm.convertBF16Fn).Grid(n/256, 1, 1).Block(256, 1, 1).
 			Launch(din, o, int32(n))
 	}); err != nil {
 		d.t.Fatal(err)
@@ -201,9 +201,9 @@ func embedBF16Mismatch(d *parityDevice, gm, ref *GPUModules, vocab, hidden, tok 
 	for i, b := range w16 {
 		w32[i] = bf16Widen(b)
 	}
-	dt, err := cudamem.Alloc[int32](d.dev, 1)
+	dt, err := cuda.Alloc[int32](d.dev, 1)
 	d.t.Cleanup(func() {
-		if err := dt.Free(); err != nil {
+		if err := dt.Close(); err != nil {
 			d.t.Error(err)
 		}
 	})
@@ -216,7 +216,7 @@ func embedBF16Mismatch(d *parityDevice, gm, ref *GPUModules, vocab, hidden, tok 
 	run := func(fn driver.Function, table any) []float32 {
 		o := d.upload(make([]float32, hidden))
 		if err := d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(256, 1, 1).
+			return cuda.RawKernel(fn).Grid(1, 1, 1).Block(256, 1, 1).
 				Launch(table, dt, o, int32(hidden))
 		}); err != nil {
 			d.t.Fatal(err)
@@ -283,7 +283,7 @@ func fusedQKVBF16Mismatch(d *parityDevice, gm, ref *GPUModules, in, qDim, kvDim 
 		ok := d.upload(make([]float32, kvDim))
 		ov := d.upload(make([]float32, kvDim))
 		if err := d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(uint32(qDim+2*kvDim), 1, 1).Block(128, 1, 1).
+			return cuda.RawKernel(fn).Grid(uint32(qDim+2*kvDim), 1, 1).Block(128, 1, 1).
 				Launch(dx, dg, wq, wk, wv, bq, bk, bv, oq, ok, ov,
 					int32(in), int32(qDim), int32(kvDim), float32(qkvParityEps))
 		}); err != nil {
@@ -333,7 +333,7 @@ func fusedSwiGLUBF16Mismatch(d *parityDevice, gm, ref *GPUModules, hidden, inter
 	run := func(fn driver.Function, w any) []float32 {
 		o := d.upload(make([]float32, hidden))
 		if err := d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
+			return cuda.RawKernel(fn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1).
 				Launch(dg, du, w, o, int32(hidden), int32(inter))
 		}); err != nil {
 			d.t.Fatal(err)
@@ -784,7 +784,7 @@ func TestBF16ModelControls(t *testing.T) {
 	}
 }
 
-func runGEMVWide(d *parityDevice, fn driver.Function, x cudamem.Slice[float32], w any, in, out int) []float32 {
+func runGEMVWide(d *parityDevice, fn driver.Function, x cuda.Slice[float32], w any, in, out int) []float32 {
 	d.t.Helper()
 	o := d.upload(make([]float32, out))
 	grid := uint32((out + 1) / 2)
@@ -792,7 +792,7 @@ func runGEMVWide(d *parityDevice, fn driver.Function, x cudamem.Slice[float32], 
 		grid = 1
 	}
 	if err := d.dev.WithContext(func() error {
-		return cudalaunch.Kernel(fn).Grid(grid, 1, 1).Block(128, 1, 1).
+		return cuda.RawKernel(fn).Grid(grid, 1, 1).Block(128, 1, 1).
 			Launch(x, w, nullDevicePtr, o, int32(in), int32(out))
 	}); err != nil {
 		d.t.Fatal(err)

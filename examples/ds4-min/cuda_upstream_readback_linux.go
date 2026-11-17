@@ -8,7 +8,7 @@ import (
 	"math"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4kvstore"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // verifyCUDAUpstreamImport reads the imported values before their first use.
@@ -62,7 +62,7 @@ func verifyCUDAUpstreamImport(payload []byte, layout dsv4kvstore.UpstreamPayload
 			return fmt.Errorf("import readback: invalid layer %d", section.Layer)
 		}
 		l := &state.layers[section.Layer]
-		var src cudamem.Slice[float32]
+		var src cuda.Slice[float32]
 		switch section.Name {
 		case "raw":
 			src = l.rawKV

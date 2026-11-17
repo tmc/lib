@@ -12,8 +12,7 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAV41AlignedQ8Route(t *testing.T) {
@@ -100,10 +99,10 @@ func testCUDAV41AlignedQ8ValuesAndMutants(t *testing.T, shapes []v41AlignedShape
 						copy(wantAligned[scaleBytes+b*32:scaleBytes+(b+1)*32], raw[b*34+2:(b+1)*34])
 					}
 					capture.save(t, "reference-aligned", wantAligned)
-					dRaw, e := cudamem.Alloc[byte](r.device, len(raw))
+					dRaw, e := cuda.Alloc[byte](r.device, len(raw))
 					if dRaw.Ptr() != 0 {
 						t.Cleanup(func() {
-							if e := dRaw.Free(); e != nil {
+							if e := dRaw.Close(); e != nil {
 								t.Error(e)
 							}
 						})
@@ -127,7 +126,7 @@ func testCUDAV41AlignedQ8ValuesAndMutants(t *testing.T, shapes []v41AlignedShape
 						t.Fatal(e)
 					}
 					// Repack is a one-time owned copy: raw can be freed before Eval.
-					if e := dRaw.Free(); e != nil {
+					if e := dRaw.Close(); e != nil {
 						t.Fatal(e)
 					}
 					aligned := make([]byte, op.aligned.Len())
@@ -186,10 +185,10 @@ func testCUDAV41AlignedQ8ValuesAndMutants(t *testing.T, shapes []v41AlignedShape
 						t.Fatal("half-scale tie fixture degenerate")
 					}
 					dx, out := cudaSynthUpload(t, r, x), cudaSynthUpload(t, r, make([]float32, shape.m))
-					refAligned, e := cudamem.Alloc[byte](r.device, len(wantAligned))
+					refAligned, e := cuda.Alloc[byte](r.device, len(wantAligned))
 					if refAligned.Ptr() != 0 {
 						t.Cleanup(func() {
-							if e := refAligned.Free(); e != nil {
+							if e := refAligned.Close(); e != nil {
 								t.Error(e)
 							}
 						})
@@ -200,10 +199,10 @@ func testCUDAV41AlignedQ8ValuesAndMutants(t *testing.T, shapes []v41AlignedShape
 					if e := refAligned.CopyFromHost(wantAligned); e != nil {
 						t.Fatal(e)
 					}
-					refPacked, e := cudamem.Alloc[byte](r.device, len(packed))
+					refPacked, e := cuda.Alloc[byte](r.device, len(packed))
 					if refPacked.Ptr() != 0 {
 						t.Cleanup(func() {
-							if e := refPacked.Free(); e != nil {
+							if e := refPacked.Close(); e != nil {
 								t.Error(e)
 							}
 						})
@@ -212,10 +211,10 @@ func testCUDAV41AlignedQ8ValuesAndMutants(t *testing.T, shapes []v41AlignedShape
 						t.Fatal(e)
 					}
 					refOut := cudaSynthUpload(t, r, make([]float32, shape.m))
-					dDots, e := cudamem.Alloc[int32](r.device, nblk)
+					dDots, e := cuda.Alloc[int32](r.device, nblk)
 					if dDots.Ptr() != 0 {
 						t.Cleanup(func() {
-							if e := dDots.Free(); e != nil {
+							if e := dDots.Close(); e != nil {
 								t.Error(e)
 							}
 						})
@@ -234,10 +233,10 @@ func testCUDAV41AlignedQ8ValuesAndMutants(t *testing.T, shapes []v41AlignedShape
 							t.Fatal(e)
 						}
 						if e := r.device.WithContext(func() error {
-							if e := cudalaunch.Kernel(literalQuantize).Grid(uint32((shape.k+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(dx, refPacked, int64(shape.k), int64(shape.k), int64(shape.k), int64(shape.k), int64(shape.k), uint32(1), uint32(1)); e != nil {
+							if e := cuda.RawKernel(literalQuantize).Grid(uint32((shape.k+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(dx, refPacked, int64(shape.k), int64(shape.k), int64(shape.k), int64(shape.k), int64(shape.k), uint32(1), uint32(1)); e != nil {
 								return e
 							}
-							return cudalaunch.Kernel(literalMatvec).Grid(uint32((shape.m+int(op.warps)-1)/int(op.warps)), 1, 1).Block(op.warps*32, 1, 1).On(r.stream()).Launch(refOut, driver.DevicePtr(uint64(refAligned.Ptr())+op.scaleBytes), refAligned, refPacked, int32(shape.m), int32(blocks))
+							return cuda.RawKernel(literalMatvec).Grid(uint32((shape.m+int(op.warps)-1)/int(op.warps)), 1, 1).Block(op.warps*32, 1, 1).On(r.stream()).Launch(refOut, driver.DevicePtr(uint64(refAligned.Ptr())+op.scaleBytes), refAligned, refPacked, int32(shape.m), int32(blocks))
 						}); e != nil {
 							t.Fatal(e)
 						}
@@ -278,7 +277,7 @@ func testCUDAV41AlignedQ8ValuesAndMutants(t *testing.T, shapes []v41AlignedShape
 							t.Fatal("canonical activation code/half-d/half-s mismatch")
 						}
 						if e := r.device.WithContext(func() error {
-							return cudalaunch.Kernel(op.dots).Grid(uint32((nblk+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(dDots, op.aligned, op.activation, uint32(shape.m), uint32(blocks), op.scaleBytes)
+							return cuda.RawKernel(op.dots).Grid(uint32((nblk+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(dDots, op.aligned, op.activation, uint32(shape.m), uint32(blocks), op.scaleBytes)
 						}); e != nil {
 							t.Fatal(e)
 						}

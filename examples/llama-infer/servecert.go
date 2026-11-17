@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tmc/lib/nvidia/x/cudaadmit"
-	"github.com/tmc/lib/nvidia/x/servecert"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/nn/serve/cert"
 )
 
 // servingCertSettings is the encoding of the settings a certificate binds:
@@ -20,7 +20,7 @@ func servingCertSettings(precision string) []byte {
 // loadServingCert reads the certificate at path, refuses it unless its ID
 // is id, and checks that it covers the model configuration in modelPath
 // and the settings of precision.
-func loadServingCert(path, id, modelPath, precision string) (*servecert.Manifest, error) {
+func loadServingCert(path, id, modelPath, precision string) (*cert.Manifest, error) {
 	if id == "" {
 		return nil, errors.New("-serve-cert requires -serve-cert-id")
 	}
@@ -29,7 +29,7 @@ func loadServingCert(path, id, modelPath, precision string) (*servecert.Manifest
 		return nil, err
 	}
 	defer f.Close()
-	m, err := servecert.Load(f, id)
+	m, err := cert.Load(f, id)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +37,7 @@ func loadServingCert(path, id, modelPath, precision string) (*servecert.Manifest
 	if err != nil {
 		return nil, err
 	}
-	if err := m.Check(servecert.Image{Model: model, Settings: servingCertSettings(precision)}); err != nil {
+	if err := m.Check(cert.Image{Model: model, Settings: servingCertSettings(precision)}); err != nil {
 		return nil, fmt.Errorf("serving certificate %.12s: %w", id, err)
 	}
 	return m, nil
@@ -49,8 +49,8 @@ func loadServingCert(path, id, modelPath, precision string) (*servecert.Manifest
 // cudaadmit.Default, which then refuses a module whose cubin the
 // certificate does not cover, and one loaded from PTX: what would run is
 // not known until the driver compiles it.
-func admitModule(r *cudaadmit.Registry, cubin []byte) error {
-	if err := r.Admit(cudaadmit.Subject{Point: cudaadmit.Load, Native: cubin}); err != nil {
+func admitModule(r *kernel.Registry, cubin []byte) error {
+	if err := r.Admit(kernel.Subject{Point: kernel.Load, Native: cubin}); err != nil {
 		return fmt.Errorf("module admission: %w", err)
 	}
 	return nil

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Tracing is chosen with -trace-mode, -trace-sample and -trace-out, the
@@ -59,7 +59,7 @@ import (
 // the old switches alone decide, as before.
 var (
 	traceModeFlag   traceModeValue
-	traceSampleFlag cudaotlp.TraceSample
+	traceSampleFlag cudaprof.TraceSample
 	traceOutFlag    = flag.String("trace-out", "", "output of -trace-mode: the Perfetto timeline for step, OTLP JSONL for the iket modes")
 )
 
@@ -71,7 +71,7 @@ func init() {
 // traceModeValue is a [cudaotlp.TraceMode] flag that remembers whether it
 // was set, so that no -trace-mode leaves the old switches in charge.
 type traceModeValue struct {
-	mode cudaotlp.TraceMode
+	mode cudaprof.TraceMode
 	set  bool
 }
 
@@ -101,9 +101,9 @@ var tracing egraphTracing
 
 // egraphTraceInputs holds the switches tracing is resolved from.
 type egraphTraceInputs struct {
-	Mode       cudaotlp.TraceMode
+	Mode       cudaprof.TraceMode
 	ModeSet    bool
-	Sample     cudaotlp.TraceSample
+	Sample     cudaprof.TraceSample
 	TraceOut   string // -trace-out
 	EgraphIKET string // -egraph-iket
 	Trace      string // -trace
@@ -116,9 +116,9 @@ type egraphTraceInputs struct {
 type egraphTracing struct {
 	// Mode is the -trace-mode value, or the mode the old switches amount
 	// to; ModeSet reports that it came from -trace-mode.
-	Mode    cudaotlp.TraceMode
+	Mode    cudaprof.TraceMode
 	ModeSet bool
-	Sample  cudaotlp.TraceSample
+	Sample  cudaprof.TraceSample
 	// IKETOut is the -egraph-iket output; empty means no IKET code.
 	IKETOut string
 	// Stages exports megakernel stage spans.
@@ -153,9 +153,9 @@ func resolveEgraphTracing(in egraphTraceInputs) (egraphTracing, error) {
 	trace := strings.TrimSpace(in.Trace)
 
 	switch in.Sample.Kind {
-	case cudaotlp.SampleRequest:
+	case cudaprof.SampleRequest:
 		return egraphTracing{}, errors.New("-trace-sample=request needs requests to trace; this command serves none (use the hand-written serve path, examples/llama-infer)")
-	case cudaotlp.SampleTail:
+	case cudaprof.SampleTail:
 		return egraphTracing{}, errors.New("-trace-sample=tail needs the lane 50 flight recorder, which is not on this branch")
 	}
 
@@ -166,13 +166,13 @@ func resolveEgraphTracing(in egraphTraceInputs) (egraphTracing, error) {
 		t := egraphTracing{Sample: in.Sample, IKETOut: iketOut, Stages: in.Mega, Trace: trace, StepTimes: in.StepTimes, Telemetry: in.Telemetry}
 		switch {
 		case iketOut != "" && in.Mega:
-			t.Mode = cudaotlp.TraceModeIKETStage
+			t.Mode = cudaprof.TraceModeIKETStage
 		case iketOut != "":
-			t.Mode = cudaotlp.TraceModeIKETKernel
+			t.Mode = cudaprof.TraceModeIKETKernel
 		case trace != "" || in.StepTimes:
-			t.Mode = cudaotlp.TraceModeStep
+			t.Mode = cudaprof.TraceModeStep
 		}
-		if in.Sample.Kind != cudaotlp.SampleAll && iketOut == "" {
+		if in.Sample.Kind != cudaprof.SampleAll && iketOut == "" {
 			return egraphTracing{}, fmt.Errorf("-trace-sample=%s needs IKET tracing (-egraph-iket)", in.Sample)
 		}
 		return t, nil
@@ -180,17 +180,17 @@ func resolveEgraphTracing(in egraphTraceInputs) (egraphTracing, error) {
 
 	mode := in.Mode
 	t := egraphTracing{Mode: mode, ModeSet: true, Sample: in.Sample, Trace: trace, StepTimes: in.StepTimes, Telemetry: mode.Telemetry() || in.Telemetry}
-	if mode == cudaotlp.TraceModeOff && (trace != "" || in.StepTimes) {
+	if mode == cudaprof.TraceModeOff && (trace != "" || in.StepTimes) {
 		return egraphTracing{}, errors.New("-trace-mode=off contradicts -trace and -step-times")
 	}
 	if !mode.IKET() {
 		if iketOut != "" {
 			return egraphTracing{}, fmt.Errorf("-trace-mode=%s compiles IKET out, but -egraph-iket asks for IKET", mode)
 		}
-		if in.Sample.Kind != cudaotlp.SampleAll {
+		if in.Sample.Kind != cudaprof.SampleAll {
 			return egraphTracing{}, fmt.Errorf("-trace-sample=%s needs an IKET -trace-mode, not %s", in.Sample, mode)
 		}
-		if mode == cudaotlp.TraceModeStep {
+		if mode == cudaprof.TraceModeStep {
 			if traceOut != "" && trace != "" && traceOut != trace {
 				return egraphTracing{}, fmt.Errorf("-trace-out %s and -trace %s name two timelines", traceOut, trace)
 			}
@@ -207,9 +207,9 @@ func resolveEgraphTracing(in egraphTraceInputs) (egraphTracing, error) {
 	}
 
 	switch mode {
-	case cudaotlp.TraceModeIKETWarps:
+	case cudaprof.TraceModeIKETWarps:
 		return egraphTracing{}, errors.New("-trace-mode=iket-warps is not supported on the e-graph path, which exports no per-warp spans (use iket-stage with -egraph-mega)")
-	case cudaotlp.TraceModeIKETStage:
+	case cudaprof.TraceModeIKETStage:
 		if !in.Mega {
 			return egraphTracing{}, errors.New("-trace-mode=iket-stage needs -egraph-mega: only a megakernel has stages on the e-graph path (use iket-kernel)")
 		}
@@ -224,7 +224,7 @@ func resolveEgraphTracing(in egraphTraceInputs) (egraphTracing, error) {
 	if t.IKETOut == "" {
 		return egraphTracing{}, fmt.Errorf("-trace-mode=%s needs an output: set -trace-out", mode)
 	}
-	t.Stages = mode == cudaotlp.TraceModeIKETStage
+	t.Stages = mode == cudaprof.TraceModeIKETStage
 	return t, nil
 }
 
@@ -258,9 +258,9 @@ func (t egraphTracing) describe() string {
 		b.WriteString(" telemetry")
 	}
 	switch t.Mode {
-	case cudaotlp.TraceModeKernelTimestamps:
+	case cudaprof.TraceModeKernelTimestamps:
 		b.WriteString(" (kernel timestamps come from an external capture: cudaprof capture --capture-range -o x.pprof -- llama-infer ...)")
-	case cudaotlp.TraceModeHost:
+	case cudaprof.TraceModeHost:
 		b.WriteString(" (host intervals come from an external probe: cudatracehost -pid <pid> -library <libcuda.so.1>)")
 	}
 	return b.String()

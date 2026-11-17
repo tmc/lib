@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/mxfp4"
+	"github.com/tmc/lib/nvidia/x/nn/quant"
 )
 
 // AfmoeResidencyPlan says how much of an AFMoE model fits in one device's
@@ -97,21 +97,21 @@ type afmoeMXFP4Expert struct {
 
 func quantizeAfmoeExpertMXFP4(e afmoeExpertFullF32) (afmoeMXFP4Expert, error) {
 	n := e.Hidden * e.Inter
-	if e.Hidden <= 0 || e.Inter <= 0 || e.Hidden%mxfp4.DefaultGroupSize != 0 || e.Inter%mxfp4.DefaultGroupSize != 0 {
-		return afmoeMXFP4Expert{}, fmt.Errorf("afmoe mxfp4 expert: hidden %d and inter %d must be positive multiples of %d", e.Hidden, e.Inter, mxfp4.DefaultGroupSize)
+	if e.Hidden <= 0 || e.Inter <= 0 || e.Hidden%quant.DefaultGroupSize != 0 || e.Inter%quant.DefaultGroupSize != 0 {
+		return afmoeMXFP4Expert{}, fmt.Errorf("afmoe mxfp4 expert: hidden %d and inter %d must be positive multiples of %d", e.Hidden, e.Inter, quant.DefaultGroupSize)
 	}
 	if len(e.GateProj) != n || len(e.UpProj) != n || len(e.DownProj) != n {
 		return afmoeMXFP4Expert{}, fmt.Errorf("afmoe mxfp4 expert: projection lengths %d, %d, %d, want %d", len(e.GateProj), len(e.UpProj), len(e.DownProj), n)
 	}
 	q := afmoeMXFP4Expert{Hidden: e.Hidden, Inter: e.Inter}
 	var err error
-	if q.Gate, err = mxfp4.PackOCPBlocks(e.GateProj); err != nil {
+	if q.Gate, err = quant.PackOCPBlocks(e.GateProj); err != nil {
 		return afmoeMXFP4Expert{}, fmt.Errorf("afmoe mxfp4 expert gate: %w", err)
 	}
-	if q.Up, err = mxfp4.PackOCPBlocks(e.UpProj); err != nil {
+	if q.Up, err = quant.PackOCPBlocks(e.UpProj); err != nil {
 		return afmoeMXFP4Expert{}, fmt.Errorf("afmoe mxfp4 expert up: %w", err)
 	}
-	if q.Down, err = mxfp4.PackOCPBlocks(e.DownProj); err != nil {
+	if q.Down, err = quant.PackOCPBlocks(e.DownProj); err != nil {
 		return afmoeMXFP4Expert{}, fmt.Errorf("afmoe mxfp4 expert down: %w", err)
 	}
 	return q, nil
@@ -124,7 +124,7 @@ func afmoeMXFP4Linear(x []float32, w []byte, rows, cols int) ([]float32, error) 
 	if len(x) != cols {
 		return nil, fmt.Errorf("afmoe mxfp4 linear: input length %d, want %d", len(x), cols)
 	}
-	deq, err := mxfp4.UnpackOCPBlocks(w, rows*cols)
+	deq, err := quant.UnpackOCPBlocks(w, rows*cols)
 	if err != nil {
 		return nil, fmt.Errorf("afmoe mxfp4 linear: %w", err)
 	}

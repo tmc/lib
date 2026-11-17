@@ -13,9 +13,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cublasltx"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cublasltx "github.com/tmc/lib/nvidia/x/cuda/cublaslt"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // tunedPlansTolerance is the largest difference from a plan's default
@@ -58,13 +58,13 @@ func TestServeTunedPlansAgree(t *testing.T) {
 	err = step.dev.WithContext(func() error {
 		if step.fp8 {
 			normX, attn, act, resD = step.normXFP8.Ptr(), step.attnFP8.Ptr(), step.actFP8.Ptr(), step.qkv
-			for _, b := range []cudamem.Slice[byte]{step.normXFP8, step.attnFP8, step.actFP8} {
+			for _, b := range []cuda.Slice[byte]{step.normXFP8, step.attnFP8, step.actFP8} {
 				if err := b.CopyFromHostAsync(serveTuneInputFP8(b.Len(), r), step.stream); err != nil {
 					return err
 				}
 			}
 		} else {
-			for _, b := range []cudamem.Slice[uint16]{step.normX, step.attn, step.act} {
+			for _, b := range []cuda.Slice[uint16]{step.normX, step.attn, step.act} {
 				if err := b.CopyFromHostAsync(serveTuneInputBF16(b.Len(), r), step.stream); err != nil {
 					return err
 				}
@@ -76,7 +76,7 @@ func TestServeTunedPlansAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := step.layers[len(step.layers)-1]
-	run := func(p *servePlan, algo cublaslt.MatmulAlgo, ws uint, x, w driver.DevicePtr, d cudamem.Slice[float32]) ([]float32, error) {
+	run := func(p *servePlan, algo cublaslt.MatmulAlgo, ws uint, x, w driver.DevicePtr, d cuda.Slice[float32]) ([]float32, error) {
 		saved, savedWS := p.algo, p.workspace
 		defer func() { p.algo, p.workspace = saved, savedWS }()
 		p.algo, p.workspace = algo, ws
@@ -100,13 +100,13 @@ func TestServeTunedPlansAgree(t *testing.T) {
 			plans  map[int]*servePlan
 			widths []int
 			x, w   driver.DevicePtr
-			d      cudamem.Slice[float32]
+			d      cuda.Slice[float32]
 		}{
-			{"qkv", step.qkvP, stepdesc.PadWidths(servePrefillRows), normX, last.qkv, step.qkv},
-			{"o", step.oP, stepdesc.PadWidths(servePrefillRows), attn, last.o, resD},
-			{"gate-up", step.guP, stepdesc.PadWidths(servePrefillRows), normX, last.gateUp, step.gu},
-			{"down", step.downP, stepdesc.PadWidths(servePrefillRows), act, last.down, resD},
-			{"lm-head", step.headP, stepdesc.PadWidths(serveOutputRows), normX, step.lmHead, step.logits},
+			{"qkv", step.qkvP, mega.PadWidths(servePrefillRows), normX, last.qkv, step.qkv},
+			{"o", step.oP, mega.PadWidths(servePrefillRows), attn, last.o, resD},
+			{"gate-up", step.guP, mega.PadWidths(servePrefillRows), normX, last.gateUp, step.gu},
+			{"down", step.downP, mega.PadWidths(servePrefillRows), act, last.down, resD},
+			{"lm-head", step.headP, mega.PadWidths(serveOutputRows), normX, step.lmHead, step.logits},
 		} {
 			for _, m := range g.widths {
 				p := g.plans[m]

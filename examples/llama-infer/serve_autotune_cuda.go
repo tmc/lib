@@ -14,9 +14,9 @@ import (
 
 	"github.com/tmc/lib/examples/internal/regime"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/changeadmission"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/host/eval"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // A serveAutotuneWorkload is the input every autotune trial runs: Rows
@@ -184,7 +184,7 @@ func (e *serveAutotuneCUDA) Parity(ctx context.Context, incumbent, c serveAutotu
 	return nil
 }
 
-func (e *serveAutotuneCUDA) Session(ctx context.Context, c serveAutotuneCandidate) ([]cudaotlp.Span, error) {
+func (e *serveAutotuneCUDA) Session(ctx context.Context, c serveAutotuneCandidate) ([]cudaprof.Span, error) {
 	e.liveMu.Lock()
 	defer e.liveMu.Unlock()
 	s := e.shadow
@@ -203,7 +203,7 @@ func (e *serveAutotuneCUDA) Session(ctx context.Context, c serveAutotuneCandidat
 	e.seq++
 	traceID := deriveServeHexID(fmt.Sprintf("llama-infer-autotune:%d:%d:%s", os.Getpid(), e.seq, c.ID), 16)
 	sessionID := deriveServeHexID("session:"+traceID, 8)
-	var spans []cudaotlp.Span
+	var spans []cudaprof.Span
 	for i := range e.work.Steps {
 		sh, err := s.layout(rows, outs)
 		if err != nil {
@@ -238,7 +238,7 @@ func (e *serveAutotuneCUDA) Session(ctx context.Context, c serveAutotuneCandidat
 		start, end = min(start, sp.Start), max(end, sp.End)
 	}
 	session := s.buildSessionSpan(traceID, sessionID, start, end, &ServeStepOTLPOptions{TraceID: traceID, SessionSpanID: sessionID, Calibration: e.cal})
-	return append([]cudaotlp.Span{session}, spans...), nil
+	return append([]cudaprof.Span{session}, spans...), nil
 }
 
 func (e *serveAutotuneCUDA) Swap(ctx context.Context, c serveAutotuneCandidate) error {
@@ -323,7 +323,7 @@ func writeServeAutotuneLineage(path string, round *serveAutotuneRound, start tim
 	if err != nil {
 		return err
 	}
-	err = cudaotlp.WriteSpansJSONL(f, spans)
+	err = cudaprof.WriteSpansJSONL(f, spans)
 	return errors.Join(err, f.Close())
 }
 
@@ -343,16 +343,16 @@ func (b *serveBackend) startRegimeWatch(c servesettings.Compiler) error {
 		log.Printf("serve regime: disabled: tensor-parallel or request-traced steps")
 		return nil
 	}
-	w, err := newServeRegimeWatcher(func(ctx context.Context, f regime.Features) (changeadmission.Verdict, string) {
+	w, err := newServeRegimeWatcher(func(ctx context.Context, f regime.Features) (eval.AdmissionVerdict, string) {
 		work := defaultServeAutotuneWorkload
 		n, err := serveRegimeContext(f, work.ParityTokens, b.engine.mCfg.MaxSeqLen)
 		if err != nil {
-			return changeadmission.Withheld, err.Error()
+			return eval.Withheld, err.Error()
 		}
 		work.Context = n
 		round, err := b.autotune(ctx, c.ContinualAutotuneOut, work)
 		if err != nil {
-			return changeadmission.Withheld, err.Error()
+			return eval.Withheld, err.Error()
 		}
 		return round.verdict()
 	}, nil, nil)

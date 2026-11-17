@@ -50,7 +50,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // defaultPort is below the Linux ephemeral range and unassigned by IANA.

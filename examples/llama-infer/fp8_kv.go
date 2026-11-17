@@ -12,7 +12,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // fp8KVEnabled reports whether the FP8 KV path was explicitly requested. Like

@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvrtc"
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // llama32_1B is Llama-3.2-1B's shape: 16 layers.
@@ -65,7 +65,7 @@ func newBoundIKETDecoder(t testing.TB, cfg *ModelConfig, opt egraphOptions) *egr
 		plans:   plans,
 		megas:   make(map[*cudalower.Plan]cudalower.Megakernel),
 		fns:     make(map[string]driver.Function),
-		ready:   make(map[*cudalower.Plan]cudamem.Slice[uint64]),
+		ready:   make(map[*cudalower.Plan]cuda.Slice[uint64]),
 		tempPtr: make(map[string]driver.DevicePtr),
 		posKind: make(map[driver.Function]string),
 		posArgs: make(map[driver.Function][]egraphPosArg),
@@ -256,7 +256,7 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 	if testing.Short() {
 		t.Skip("compiles generated sources on the host")
 	}
-	nvrtcErr := nvrtc.Load("")
+	nvrtcErr := rawnvrtc.Load("")
 	for _, target := range []string{"GB10", "L4"} {
 		for _, mega := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/mega=%v", target, mega), func(t *testing.T) {
@@ -299,8 +299,8 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 					name, src string
 					names     []string
 				}{{"decode", src, names}, {"every", every, everyNames}} {
-					if _, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{Source: s.src, Launch: "(void)0"}); err != nil {
-						if errors.Is(err, cudahostemu.ErrNoCompiler) {
+					if _, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{Source: s.src, Launch: "(void)0"}); err != nil {
+						if errors.Is(err, hostemu.ErrNoCompiler) {
 							t.Skip("no host C++ compiler")
 						}
 						t.Fatalf("%s: host compile: %v", s.name, err)
@@ -308,8 +308,8 @@ func TestEgraphIKETSourceCompiles(t *testing.T) {
 					if nvrtcErr != nil {
 						continue
 					}
-					_, err := nvrtcx.Compile(s.src, nvrtcx.WithName("llama_egraph.cu"), nvrtcx.WithPhysicalArchTarget(opt.Profile.Target),
-						nvrtcx.WithStandard("c++20"), nvrtcx.WithNameExpressions(s.names...))
+					_, err := nvrtc.Compile(s.src, nvrtc.WithName("llama_egraph.cu"), nvrtc.WithPhysicalArchTarget(opt.Profile.Target),
+						nvrtc.WithStandard("c++20"), nvrtc.WithNameExpressions(s.names...))
 					if err != nil {
 						t.Fatalf("%s: nvrtc: %v", s.name, releaseErrorOwner(err))
 					}
@@ -462,7 +462,7 @@ func TestEgraphIKETSpanBudget(t *testing.T) {
 				if s.Attrs["engine.path"] != "egraph" || s.Attrs["SampleRate"] != 1 {
 					t.Errorf("%s: engine.path %v SampleRate %v", s.Name, s.Attrs["engine.path"], s.Attrs["SampleRate"])
 				}
-				if s.Attrs["span_kind"] != cudaotlp.SpanKindKernel {
+				if s.Attrs["span_kind"] != cudaprof.SpanKindKernel {
 					continue
 				}
 				kernels++
@@ -572,7 +572,7 @@ func TestEgraphIKETEmulated(t *testing.T) {
 	if testing.Short() {
 		t.Skip("emulates a decode step on the host")
 	}
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip("no host C++ compiler; emulated decode not run")
 	}
 	cfg := tcgen05Config
@@ -613,7 +613,7 @@ func TestEgraphIKETEmulated(t *testing.T) {
 	spans := ik.spans(on.eg, 0, 0, ts)
 	kernels := 0
 	for _, s := range spans {
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindKernel {
+		if s.Attrs["span_kind"] == cudaprof.SpanKindKernel {
 			kernels++
 		}
 	}
@@ -654,7 +654,7 @@ func TestEgraphIKETLongRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var all []cudaotlp.Span
+	var all []cudaprof.Span
 	for step := range steps {
 		spans := ik.spans(eg, step, step, ts)
 		all = append(all, spans...)
@@ -663,7 +663,7 @@ func TestEgraphIKETLongRun(t *testing.T) {
 		}
 	}
 	// The control: unsampled, the run is over the limit.
-	if _, _, err := cudaotlp.PrepareExport(append([]cudaotlp.Span{ik.sessionSpan(&cfg)}, all...), cudaotlp.ExportOptions{FullDetail: true}); err == nil {
+	if _, _, err := cudaprof.PrepareExport(append([]cudaprof.Span{ik.sessionSpan(&cfg)}, all...), cudaprof.ExportOptions{FullDetail: true}); err == nil {
 		t.Fatalf("%d unsampled spans passed PrepareExport", len(all)+1)
 	}
 	out, _, err := ik.export(&cfg)
@@ -681,20 +681,20 @@ func TestEgraphIKETLongRun(t *testing.T) {
 	}
 	stepOf := make(map[string]int) // step span ID -> index
 	for _, s := range out[1:] {
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+		if s.Attrs["span_kind"] == cudaprof.SpanKindStep {
 			stepOf[s.SpanID] = s.Attrs["step.index"].(int)
 		}
 	}
 	layers := 0
 	for _, s := range out[1:] {
 		want := ik.rate
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindStep {
+		if s.Attrs["span_kind"] == cudaprof.SpanKindStep {
 			want = 1
 		}
 		if s.Attrs["SampleRate"] != want {
 			t.Fatalf("%s: SampleRate %v, want %d", s.Name, s.Attrs["SampleRate"], want)
 		}
-		if s.Attrs["span_kind"] == cudaotlp.SpanKindLayer {
+		if s.Attrs["span_kind"] == cudaprof.SpanKindLayer {
 			layers++
 			if i := stepOf[s.ParentID]; i%ik.rate != 0 {
 				t.Errorf("layer span of step %d, not a multiple of the rate %d", i, ik.rate)
@@ -706,7 +706,7 @@ func TestEgraphIKETLongRun(t *testing.T) {
 	}
 	t.Logf("LONGRUN %d steps of %d spans: rate %d, kept %d steps' bodies, %d spans", steps, body+1, ik.rate, kept, len(out))
 
-	over := make([]cudaotlp.Span, egraphIKETStepSpanBudget)
+	over := make([]cudaprof.Span, egraphIKETStepSpanBudget)
 	if err := ik.keep(steps, over[:1], over[1:], egraphStepTimes{begin: 1}); err == nil {
 		t.Errorf("a step of %d spans and its host spans passed the budget of %d", len(over), egraphIKETStepSpanBudget)
 	}
@@ -720,8 +720,8 @@ func TestEgraphIKETTruncate(t *testing.T) {
 	ik.traceID = egraphSpanID("test", "trace", 0)
 	const steps = 400
 	for step := range steps {
-		head := make([]cudaotlp.Span, 100)
-		head[0] = cudaotlp.Span{Start: uint64(step) * 10, End: uint64(step)*10 + 5}
+		head := make([]cudaprof.Span, 100)
+		head[0] = cudaprof.Span{Start: uint64(step) * 10, End: uint64(step)*10 + 5}
 		if err := ik.keep(step, head, nil, egraphStepTimes{}); err != nil {
 			t.Fatal(err)
 		}
@@ -759,14 +759,14 @@ func TestEgraphIKETProvenance(t *testing.T) {
 			rewritten := 0
 			for _, s := range ik.spans(eg, 0, 9, ts) {
 				kind := s.Attrs["span_kind"]
-				if kind != cudaotlp.SpanKindKernel && kind != cudaotlp.SpanKindIKETStage {
+				if kind != cudaprof.SpanKindKernel && kind != cudaprof.SpanKindIKETStage {
 					continue
 				}
 				if ns, _ := s.Attrs["egraph.predicted_ns"].(int64); ns <= 0 {
 					t.Errorf("%s: egraph.predicted_ns %v", s.Name, s.Attrs["egraph.predicted_ns"])
 				}
 				cat, _ := s.Attrs["kernel.category"].(string)
-				if kind == cudaotlp.SpanKindKernel {
+				if kind == cudaprof.SpanKindKernel {
 					categories[cat]++
 				}
 				if cat == "egraph_attention" {
@@ -904,7 +904,7 @@ func TestEgraphIKETCrossLayerNames(t *testing.T) {
 				}
 				named := make(map[string]bool)
 				for _, s := range ik.spans(eg, 0, 9, ts) {
-					if s.Attrs["span_kind"] != cudaotlp.SpanKindKernel {
+					if s.Attrs["span_kind"] != cudaprof.SpanKindKernel {
 						continue
 					}
 					if r, _ := s.Attrs["kernel.role"].(string); r == "" {
@@ -935,11 +935,11 @@ func TestEgraphIKETSampleEvery(t *testing.T) {
 	eg := newBoundIKETDecoder(t, &cfg, egraphOptions{Profile: mustProfile(t, "L4"), Attn: true, AttnSplits: -1, IKET: true})
 	ik := eg.ik
 	ik.traceID = egraphSpanID("test", "trace", 0)
-	every, err := cudaotlp.ParseTraceSample("every:4")
+	every, err := cudaprof.ParseTraceSample("every:4")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ik.tracing = egraphTracing{Mode: cudaotlp.TraceModeIKETKernel, ModeSet: true, Sample: every}
+	ik.tracing = egraphTracing{Mode: cudaprof.TraceModeIKETKernel, ModeSet: true, Sample: every}
 	for step := range 11 {
 		if !every.Keep(step) {
 			ik.untracedBegin()
@@ -1005,9 +1005,9 @@ func TestEgraphIKETKernelLevelDropsStages(t *testing.T) {
 		}
 		for _, s := range eg.ik.spans(eg, 0, 9, ts) {
 			switch s.Attrs["span_kind"] {
-			case cudaotlp.SpanKindKernel:
+			case cudaprof.SpanKindKernel:
 				kernels++
-			case cudaotlp.SpanKindIKETStage:
+			case cudaprof.SpanKindIKETStage:
 				stageSpans++
 			}
 		}

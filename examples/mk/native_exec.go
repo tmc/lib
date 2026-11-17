@@ -19,10 +19,10 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudaplan"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 // CUDAContextStats tracks OS-thread and CUDA context bind/unbind balance across native execution calls.
@@ -215,7 +215,7 @@ func RequireMKNativeLock(getenv func(string) string, gateVar string) error {
 	if getenv("GPU_LOCK_DISABLED") != "" {
 		return nil
 	}
-	if _, err := cudalock.Inherited(getenv); err != nil {
+	if _, err := lock.Inherited(getenv); err != nil {
 		return fmt.Errorf("mk: native gate %s open without inherited gpu lock (%w): %w", gateVar, ErrGPULockRequired, err)
 	}
 	return nil
@@ -234,7 +234,7 @@ func RequireGPULockForNativeCLI(getenv func(string) string) error {
 	if getenv("GPU_LOCK_DISABLED") != "" {
 		return nil
 	}
-	if _, err := cudalock.Inherited(getenv); err != nil {
+	if _, err := lock.Inherited(getenv); err != nil {
 		return fmt.Errorf("mk: -native requires running under gpu-lock (%w): %w", ErrGPULockRequired, err)
 	}
 	return nil
@@ -2134,7 +2134,7 @@ func OpenNativeExecutionSession(requireLock bool) (*NativeExecutionSession, erro
 		DeviceName: name,
 		Major:      maj,
 		Minor:      min,
-		TargetArch: cudadevicetable.TargetName(maj, min),
+		TargetArch: devicetable.TargetName(maj, min),
 	}, nil
 }
 

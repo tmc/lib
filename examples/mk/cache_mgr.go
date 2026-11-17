@@ -15,8 +15,8 @@ import (
 	"sync"
 	"text/tabwriter"
 
-	"github.com/tmc/lib/nvidia/x/cudacache"
-	"github.com/tmc/lib/nvidia/x/cudakernel"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 )
 
 func init() {
@@ -397,7 +397,7 @@ func VerifyCachedExecutableMatch(entry CachedExecutableEntry, loaded LoadedExecu
 	}
 
 	targetArch := strings.TrimSpace(entry.Arch)
-	if targetArch == "" || cudakernel.ValidateTargetArch(targetArch) != nil {
+	if targetArch == "" || kernel.ValidateTargetArch(targetArch) != nil {
 		targetArch = "sm_90a"
 	}
 
@@ -408,7 +408,7 @@ func VerifyCachedExecutableMatch(entry CachedExecutableEntry, loaded LoadedExecu
 		expectedRaw = []byte("expected-ptx-sha256:" + ver.ExpectedPTXSHA256)
 	}
 
-	schema, err := cudakernel.NewSchema(cudakernel.Param{Name: "ptr", Type: "ptr", IsPointer: true})
+	schema, err := kernel.NewSchema(kernel.Param{Name: "ptr", Type: "ptr", IsPointer: true})
 	if err != nil {
 		ver.MismatchReason = err.Error()
 		return ver, fmt.Errorf("%w: %w", ErrCachedExecutableMismatch, err)
@@ -421,14 +421,14 @@ func VerifyCachedExecutableMatch(entry CachedExecutableEntry, loaded LoadedExecu
 	if entry.SharedMemBytes > 0 {
 		wantSharedMem = uint32(entry.SharedMemBytes)
 	}
-	cachedArt, err := cudakernel.NewArtifact(
-		cudakernel.KindPTX,
+	cachedArt, err := kernel.NewArtifact(
+		kernel.KindPTX,
 		expectedRaw,
 		ver.EntrySymbol,
 		schema,
 		targetArch,
-		cudakernel.WithJIT(cudakernel.JITOptions{ThreadsPerBlock: wantThreads}),
-		cudakernel.WithResources(cudakernel.ResourceRequirements{DynamicSharedMemory: wantSharedMem}),
+		kernel.WithJIT(kernel.JITOptions{ThreadsPerBlock: wantThreads}),
+		kernel.WithResources(kernel.ResourceRequirements{DynamicSharedMemory: wantSharedMem}),
 	)
 	if err != nil {
 		ver.MismatchReason = err.Error()
@@ -447,18 +447,18 @@ func VerifyCachedExecutableMatch(entry CachedExecutableEntry, loaded LoadedExecu
 	if loaded.SharedMemBytes > 0 {
 		gotSharedMem = uint32(loaded.SharedMemBytes)
 	}
-	loadedDesc := cudacache.LoadedModuleSummary{
-		Kind:       cudakernel.KindPTX,
+	loadedDesc := nvrtc.LoadedModuleSummary{
+		Kind:       kernel.KindPTX,
 		RawImage:   rawLoaded,
 		EntryPoint: strings.TrimSpace(loaded.EntrySymbol),
 		Target:     targetArch,
-		Launch: cudacache.LaunchContract{
+		Launch: nvrtc.LaunchContract{
 			BlockThreads:          [3]uint32{gotThreads, 1, 1},
 			DynamicSharedMemBytes: gotSharedMem,
 		},
 	}
 
-	report, verifyErr := cudacache.VerifyLoadedArtifact(cachedArt, loadedDesc)
+	report, verifyErr := nvrtc.VerifyLoadedArtifact(cachedArt, loadedDesc)
 	if verifyErr != nil || !report.Verified {
 		ver.MismatchReason = report.Reason
 		if ver.MismatchReason == "" && verifyErr != nil {

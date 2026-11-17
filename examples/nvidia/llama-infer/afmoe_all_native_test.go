@@ -9,9 +9,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // afmoeNativePrepareSuiteModule compiles a CUDA source string for dev's compute
@@ -183,7 +183,7 @@ func TestAFMoENativeUnifiedSuite(t *testing.T) {
 		logitsDev := afmoeNativeUpload(t, dev, logitsHost)
 		draftDev := afmoeNativeUpload(t, dev, []int32{-1, -1})
 		if err := emit(
-			cudalaunch.Kernel(argmaxFn).Grid(1, 1, 1).Block(256, 1, 1),
+			cuda.RawKernel(argmaxFn).Grid(1, 1, 1).Block(256, 1, 1),
 			logitsDev, draftDev, int32(0), int32(2), int32(len(logitsHost)),
 		); err != nil {
 			t.Fatal(err)

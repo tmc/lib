@@ -13,12 +13,11 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // Only the test constructs opaque slice identities; no driver operation may
 // receive them. Check the private layout before using the approved fault seam.
-func shapeTestSlice(t *testing.T, n int) cudamem.Slice[int32] {
+func shapeTestSlice(t *testing.T, n int) cuda.Slice[int32] {
 	t.Helper()
 	type header struct {
 		ptr      driver.DevicePtr
@@ -26,7 +25,7 @@ func shapeTestSlice(t *testing.T, n int) cudamem.Slice[int32] {
 		size     uintptr
 		alloc    unsafe.Pointer
 	}
-	var v cudamem.Slice[int32]
+	var v cuda.Slice[int32]
 	typ := reflect.TypeOf(v)
 	if typ.NumField() != 5 {
 		t.Fatal("slice field count changed")
@@ -54,7 +53,7 @@ func TestShapeGroupingOwnership(t *testing.T) {
 			frees, unloads := 0, 0
 			run := func(fn func() error) error { return fn() }
 			ops := shapeGroupingOperations{
-				alloc: func(n int) (cudamem.Slice[int32], error) {
+				alloc: func(n int) (cuda.Slice[int32], error) {
 					v := shapeTestSlice(t, n)
 					if failed && fault == "allocation" {
 						return v, cause
@@ -82,7 +81,7 @@ func TestShapeGroupingOwnership(t *testing.T) {
 					}
 					return nil
 				},
-				free: func(*cudamem.Slice[int32]) error {
+				free: func(*cuda.Slice[int32]) error {
 					frees++
 					if failed && (fault == "free" || fault == "allocation") {
 						return cause
@@ -157,10 +156,10 @@ func TestShapeGroupingSuccessfulOwnerAdmission(t *testing.T) {
 			allocations, frees, unloads := 0, 0, 0
 			run := func(fn func() error) error { return fn() }
 			ops := shapeGroupingOperations{
-				alloc: func(n int) (cudamem.Slice[int32], error) {
+				alloc: func(n int) (cuda.Slice[int32], error) {
 					allocations++
 					if fault == "null allocation" {
-						return cudamem.Slice[int32]{}, nil
+						return cuda.Slice[int32]{}, nil
 					}
 					if fault == "short allocation" {
 						n--
@@ -184,7 +183,7 @@ func TestShapeGroupingSuccessfulOwnerAdmission(t *testing.T) {
 					return 1, 2, nil
 				},
 				run: run, closeRun: run, drain: func() error { return nil },
-				free:   func(*cudamem.Slice[int32]) error { frees++; return nil },
+				free:   func(*cuda.Slice[int32]) error { frees++; return nil },
 				unload: func(driver.Module) error { unloads++; return nil },
 			}
 			c, _ := dsv4shape.For(dsv4shape.Pro)
@@ -231,7 +230,7 @@ func TestShapeGroupingConsumedFree(t *testing.T) {
 	run := func(fn func() error) error { return fn() }
 	frees, drains := 0, 0
 	s.ops = shapeGroupingOperations{closeRun: run, drain: func() error { drains++; return nil },
-		free: func(p *cudamem.Slice[int32]) error { frees++; *p = cudamem.Slice[int32]{}; return cause }}
+		free: func(p *cuda.Slice[int32]) error { frees++; *p = cuda.Slice[int32]{}; return cause }}
 	if err := s.Close(); !errors.Is(err, cause) {
 		t.Fatal(err)
 	}

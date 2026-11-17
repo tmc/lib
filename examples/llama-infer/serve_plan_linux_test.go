@@ -13,7 +13,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cublasltx"
+	cublasltx "github.com/tmc/lib/nvidia/x/cuda/cublaslt"
 )
 
 // TestServeGateUpUnsplit checks that no gate and up plan splits the k

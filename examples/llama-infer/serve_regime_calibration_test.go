@@ -16,7 +16,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/regime"
-	"github.com/tmc/lib/nvidia/x/loadprofile"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 var updateRegimes = flag.Bool("update-regimes", false, "rewrite serve_regimes.json from the recorded load profiles")
@@ -24,7 +24,7 @@ var updateRegimes = flag.Bool("update-regimes", false, "rewrite serve_regimes.js
 // serveRegimeProfiles names the recorded load profile each calibrated
 // regime is read from.
 var serveRegimeProfiles = []struct{ name, path string }{
-	{"chat", "../../nvidia/x/loadprofile/testdata/lane58_l4_poisson_var.profile.json"},
+	{"chat", "../../nvidia/x/host/timing/testdata/lane58_l4_poisson_var.profile.json"},
 }
 
 // serveRegimeCalibrationSpan is the window span arrival rates are read
@@ -32,7 +32,7 @@ var serveRegimeProfiles = []struct{ name, path string }{
 const serveRegimeCalibrationSpan = 5 * time.Second
 
 // serveRegimesOwed are the thresholds no recorded load supplies.
-var serveRegimesOwed = []loadprofile.Owed{
+var serveRegimesOwed = []timing.Owed{
 	{Input: "long_prompt", Reason: "no recorded load with prompts over 401 tokens; such load is outside every regime and re-extracts"},
 	{Input: "decode_heavy", Reason: "no recorded load with outputs over 256 tokens; such load is outside every regime and re-extracts"},
 	{Input: "chat.arrival_rate.min", Reason: "no recording shows a plan that differs at low arrival rates"},
@@ -49,7 +49,7 @@ func buildServeRegimeCalibration(t *testing.T) []byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var p loadprofile.Profile
+		var p timing.LoadProfile
 		if err := json.Unmarshal(b, &p); err != nil {
 			t.Fatalf("%s: %v", rp.path, err)
 		}
@@ -59,7 +59,7 @@ func buildServeRegimeCalibration(t *testing.T) []byte {
 		}
 		cal.Regimes = append(cal.Regimes, c)
 		for _, o := range p.Owed {
-			cal.Owed = append(cal.Owed, loadprofile.Owed{Input: rp.name + "." + o.Input, Reason: o.Reason})
+			cal.Owed = append(cal.Owed, timing.Owed{Input: rp.name + "." + o.Input, Reason: o.Reason})
 		}
 	}
 	b, err := json.MarshalIndent(cal, "", "\t")
@@ -176,7 +176,7 @@ func TestServeRegimeReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var p loadprofile.Profile
+			var p timing.LoadProfile
 			if err := json.Unmarshal(b, &p); err != nil {
 				t.Fatal(err)
 			}

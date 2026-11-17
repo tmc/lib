@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-func afmoeCoreTestSlice[T any](t *testing.T, ptr driver.DevicePtr, n int) cudamem.Slice[T] {
+func afmoeCoreTestSlice[T any](t *testing.T, ptr driver.DevicePtr, n int) cuda.Slice[T] {
 	t.Helper()
 	s, ok := fakeDeviceSliceLen[T](ptr, n)
 	if !ok {
@@ -69,7 +68,7 @@ func TestAfmoeCoreLaunchContracts(t *testing.T) {
 	weight := afmoeCoreTestWeight(t, 0x100000, 12)
 	pos := afmoeCoreTestSlice[int32](t, 0x50000, 1)
 	var args []any
-	emit := func(_ *cudalaunch.Launcher, a ...any) error { args = a; return nil }
+	emit := func(_ *cuda.Launcher, a ...any) error { args = a; return nil }
 	for _, round := range []bool{false, true} {
 		if err := m.emitLinear(weight, in, out, 3, 4, round, emit); err != nil {
 			t.Fatal(err)
@@ -114,7 +113,7 @@ func TestAfmoeCoreLaunchContracts(t *testing.T) {
 	}
 	launchErr := errors.New("launch failed")
 	if err := m.emitLinear(weight, in, out, 3, 4, true,
-		func(*cudalaunch.Launcher, ...any) error { return launchErr }); !errors.Is(err, launchErr) {
+		func(*cuda.Launcher, ...any) error { return launchErr }); !errors.Is(err, launchErr) {
 		t.Fatalf("lost launch failure: %v", err)
 	}
 }
@@ -126,7 +125,7 @@ func TestAfmoeCoreRejectsInvalidLaunches(t *testing.T) {
 	cache := afmoeCoreTestSlice[float32](t, 0x28000, 6)
 	pos := afmoeCoreTestSlice[int32](t, 0x50000, 1)
 	w := afmoeCoreTestWeight(t, 0x100000, 12)
-	emit := func(*cudalaunch.Launcher, ...any) error { t.Fatal("invalid launch reached emitter"); return nil }
+	emit := func(*cuda.Launcher, ...any) error { t.Fatal("invalid launch reached emitter"); return nil }
 	for _, tc := range []struct {
 		name string
 		call func() error
@@ -144,10 +143,10 @@ func TestAfmoeCoreRejectsInvalidLaunches(t *testing.T) {
 		{"embedding nan scale", func() error { return m.emitEmbedding(w, in, 0, 3, 4, float32(math.NaN()), emit) }},
 		{"embedding wrong length", func() error { return m.emitEmbedding(w, out, 0, 3, 4, 2, emit) }},
 		{"embeddingAt token overlap", func() error { return m.emitEmbeddingAt(w, in, afmoeCoreTestSlice[int32](t, 0x10000, 1), 3, 4, 2, emit) }},
-		{"embeddingAt missing token", func() error { return m.emitEmbeddingAt(w, in, cudamem.Slice[int32]{}, 3, 4, 2, emit) }},
+		{"embeddingAt missing token", func() error { return m.emitEmbeddingAt(w, in, cuda.Slice[int32]{}, 3, 4, 2, emit) }},
 		{"residual partial alias", func() error { return m.emitResidual(in, afmoeCoreTestSlice[float32](t, 0x10004, 4), in, emit) }},
 		{"argmax output alias", func() error { return m.emitArgmax(out, afmoeCoreTestSlice[int32](t, 0x20000, 1), emit) }},
-		{"argmax missing scalar", func() error { return m.emitArgmax(out, cudamem.Slice[int32]{}, emit) }},
+		{"argmax missing scalar", func() error { return m.emitArgmax(out, cuda.Slice[int32]{}, emit) }},
 		{"missing module", func() error { return (*afmoeCoreModule)(nil).emitLinear(w, in, out, 3, 4, true, emit) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

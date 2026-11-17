@@ -204,8 +204,8 @@ var ownerReturning = map[string]bool{
 	"NewGPUScratchpad": true, "newGPUScratchpadWith": true,
 	"CompileGPUModules": true, "compileGPUModules": true,
 	"NewDecodeGraph": true, "newDecodeGraphWith": true,
-	"newEgraphDecoder":  true,
-	libX + "cudakv.New": true, libX + "cudamem.Alloc": false,
+	"newEgraphDecoder": true,
+	libX + "nn/kv.New": true, libX + "cuda.Alloc": false,
 }
 
 // calleeName returns the name of the function call calls, as pkg.Name for
@@ -302,42 +302,42 @@ var ownerSites = []struct {
 		"hands the owner and error to the callers of UploadModelToGPU, whose calls are checked"},
 	{ownerSite{"gpu_model.go", "uploadModel", "uploadModelWith", "return"}, 1, "",
 		"hands the owner and error to the callers of uploadModel, whose calls are checked"},
-	{ownerSite{"gpu_model.go", "uploadModel", libX + "cudamem.Alloc", "allocator for uploadModelWith"}, 1, "TestUploadModelWith",
+	{ownerSite{"gpu_model.go", "uploadModel", libX + "cuda.Alloc", "allocator for uploadModelWith"}, 1, "TestUploadModelWith",
 		"uploadModelWith stores what alloc returns in the weights its deferred free releases on error; " +
 			"its fakes return only zero slices, so a nonzero slice returned with an error is not exercised"},
 	{ownerSite{"weights_stream.go", "streamModel", "streamModelWith", "return"}, 1, "",
 		"hands the owner and error to the callers of streamModel, whose calls are checked"},
-	{ownerSite{"weights_stream.go", "streamModel", libX + "cudamem.Alloc", "allocator for streamModelWith"}, 1, "TestStreamModelWithErrors",
+	{ownerSite{"weights_stream.go", "streamModel", libX + "cuda.Alloc", "allocator for streamModelWith"}, 1, "TestStreamModelWithErrors",
 		"streamModelWith stores what allocVector returns, with its error too, in the weights its deferred free releases on error"},
-	{ownerSite{"weights_stream.go", "allocWeight", libX + "cudamem.Alloc", "allocator for allocAs"}, 2, "TestStreamModelWithErrors",
+	{ownerSite{"weights_stream.go", "allocWeight", libX + "cuda.Alloc", "allocator for allocAs"}, 2, "TestStreamModelWithErrors",
 		"allocAs returns a nonzero slice with its allocation error, and streamModelWith stores it in the weights " +
 			"its deferred free releases on error"},
 	{ownerSite{"weights_stream_test.go", "streamFake", "streamModelWith", "call"}, 1, "TestStreamModelWith",
 		"called with fake device operations, so nothing is allocated on a device"},
 	{ownerSite{"gpu_model.go", "NewGPUScratchpad", "newGPUScratchpadWith", "return"}, 1, "",
 		"hands the owner and error to the callers of NewGPUScratchpad, whose calls are checked"},
-	{ownerSite{"gpu_model.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "allocator for newGPUScratchpadWith"}, 2, "TestNewGPUScratchpadWith",
+	{ownerSite{"gpu_model.go", "NewGPUScratchpad", libX + "cuda.Alloc", "allocator for newGPUScratchpadWith"}, 2, "TestNewGPUScratchpadWith",
 		"newGPUScratchpadWith stores what each allocator returns, with its error too, in the scratchpad " +
 			"its deferred release frees on error"},
 	{ownerSite{"decode_graph.go", "NewDecodeGraph", "newDecodeGraphWith", "return"}, 1, "",
 		"hands the owner and error to the callers of NewDecodeGraph, whose calls are checked"},
-	{ownerSite{"egraph_gpu.go", "newEgraphDecoder", libX + "cudamem.Alloc", "owner field"}, 28, "",
+	{ownerSite{"egraph_gpu.go", "newEgraphDecoder", libX + "cuda.Alloc", "owner field"}, 28, "",
 		"each buffer lies in eg, which the constructor's deferred eg.Close frees on error"},
-	{ownerSite{"egraph_iket.go", "alloc", libX + "cudamem.Alloc", "call"}, 1, "",
+	{ownerSite{"egraph_iket.go", "alloc", libX + "cuda.Alloc", "call"}, 1, "",
 		"each buffer lies in ik.bufs before Alloc returns, and eg.Close, which newEgraphDecoder defers on error, frees it through ik.close"},
-	{ownerSite{"egraph_iket_clock.go", "allocStamps", libX + "cudamem.Alloc", "call"}, 1, "",
+	{ownerSite{"egraph_iket_clock.go", "allocStamps", libX + "cuda.Alloc", "call"}, 1, "",
 		"the buffer lies in ik.stamps, which eg.Close, deferred by newEgraphDecoder on error, frees through ik.close"},
-	{ownerSite{"afmoe_moe_launch.go", "newAFMoEExpertTables", libX + "cudamem.Alloc", "call"}, 1, "TestAFMoEMoERejectsUnpreparedLaunch",
+	{ownerSite{"afmoe_moe_launch.go", "newAFMoEExpertTables", libX + "cuda.Alloc", "call"}, 1, "TestAFMoEMoERejectsUnpreparedLaunch",
 		"each table lies in t, which the constructor's deferred t.Close frees on error"},
-	{ownerSite{"afmoe_runtime.go", "newAfmoeDecoder", libX + "cudamem.Alloc", "call"}, 7, "TestAfmoeRuntimeClosedWithoutPreparation",
+	{ownerSite{"afmoe_runtime.go", "newAfmoeDecoder", libX + "cuda.Alloc", "call"}, 7, "TestAfmoeRuntimeClosedWithoutPreparation",
 		"each buffer lies in d, which the constructor's deferred d.Close frees on error"},
-	{ownerSite{"afmoe_decode_gpu.go", "newAfmoeDecodeScratch", libX + "cudamem.Alloc", "call"}, 2, "",
+	{ownerSite{"afmoe_decode_gpu.go", "newAfmoeDecodeScratch", libX + "cuda.Alloc", "call"}, 2, "",
 		"each buffer lies in sc, which the constructor's deferred sc.Close frees on error"},
 	{ownerSite{"main.go", "runGPUInference", "NewDecodeGraph", "call"}, 1, "TestCloseDecodeGraph",
 		"runGPUInference defers closeDecodeGraph(td, &dg) before calling NewDecodeGraph, which closes a non-nil dg when !td.held() and records its error in td"},
 	{ownerSite{"decode_graph_test.go", "build", "newDecodeGraphWith", "call"}, 1, "TestDecodeGraphCloseAndSetupErrors",
 		"called with fake graph operations, so nothing is allocated on a device"},
-	{ownerSite{"weights_bf16.go", "uploadWeight", libX + "cudamem.Alloc", "allocator for uploadWeightWith"}, 2, "TestUploadWeightWith",
+	{ownerSite{"weights_bf16.go", "uploadWeight", libX + "cuda.Alloc", "allocator for uploadWeightWith"}, 2, "TestUploadWeightWith",
 		"uploadWeightWith passes it to uploadAs, which returns a nonzero slice with its allocation error " +
 			"(control W1 here, A1 in TestUploadAs)"},
 	{ownerSite{"gpu_model_test.go", "TestUploadModelWith", "uploadModelWith", "value"}, 2, "TestUploadModelWith",
@@ -966,12 +966,12 @@ func rewriteDiffs(t *testing.T, check func(name, src string) (callCount, []strin
 // controlImports imports, under the names the must-fail controls use, the
 // packages whose functions the checks match.
 const controlImports = `import (
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	mem "github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	nv "github.com/tmc/lib/nvidia/x/nvrtcx"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	mem "github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	nv "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"regexp"
 	other "example.com/other"
 )
@@ -1079,7 +1079,7 @@ func TestCallersReleaseReturnedOwners(t *testing.T) {
 		{"released", "kv, err := cudakv.New(dev, 1, 1, 1, 1)\nif kv != nil {\ndefer kv.Close()\n}\nreturn err", false},
 		{"error first", "kv, err := cudakv.New(dev, 1, 1, 1, 1)\nif err != nil {\nreturn err\n}\nreturn kv.Close()", true},
 		{"returned", "return NewGPUScratchpad(dev, cfg)", true},
-		{"function value", "alloc := cudamem.Alloc[float32]\n_ = alloc\nreturn nil", true},
+		{"function value", "alloc := cuda.Alloc[float32]\n_ = alloc\nreturn nil", true},
 	} {
 		dir := packageWith(t, "extra.go", "package main\n"+controlImports+"func f() error {\n"+tt.body+"\n}\n")
 		got, bad, err := scanDir(dir, releasesFirst)
@@ -1137,7 +1137,7 @@ func TestCallersReleaseReturnedOwners(t *testing.T) {
 			return err
 		}`, false},
 		{"positive control: t.Cleanup reporting the error", `
-		s, err := cudamem.Alloc[int32](dev, 1)
+		s, err := cuda.Alloc[int32](dev, 1)
 		t.Cleanup(func() {
 			if err := s.Free(); err != nil {
 				t.Error(err)
@@ -1165,7 +1165,7 @@ func TestCallersReleaseReturnedOwners(t *testing.T) {
 		}
 		defer kv.Close()`, true},
 		{"generic allocation, error first", `
-		s, err := cudamem.Alloc[int32](dev, 1)
+		s, err := cuda.Alloc[int32](dev, 1)
 		if err != nil {
 			return err
 		}
@@ -1263,7 +1263,7 @@ func TestCallersReleaseReturnedOwners(t *testing.T) {
 		{"var sp, err = NewGPUScratchpad(dev, cfg)", callCount{1, 0}},
 		{"if sp, err = NewGPUScratchpad(dev, cfg); err != nil {\nreturn err\n}", callCount{1, 0}},
 		{"return NewGPUScratchpad(dev, cfg)", callCount{1, 0}},
-		{"alloc := cudamem.Alloc[float32]", callCount{1, 0}},
+		{"alloc := cuda.Alloc[float32]", callCount{1, 0}},
 		{"alloc := mem.Alloc[float32]", callCount{1, 0}},
 		{"newKV := cudakv.New\nkv, err := newKV(dev, 1, 1, 1, 1)\nif kv != nil {\ndefer kv.Close()\n}", callCount{1, 0}},
 		{"upload := uploadModelWith", callCount{1, 0}},
@@ -1275,7 +1275,7 @@ func TestCallersReleaseReturnedOwners(t *testing.T) {
 			t.Errorf("%q: %+v calls, %q, %v; want %+v, flagged %v", tt.body, n, bad, err, tt.want, tt.want.calls > 0)
 		}
 	}
-	src := "package p\nimport . \"github.com/tmc/lib/nvidia/x/cudamem\"\nfunc f() {\n_, _ = Alloc[float32](dev, 1)\n}\n"
+	src := "package p\nimport . \"github.com/tmc/lib/nvidia/x/cuda\"\nfunc f() {\n_, _ = Alloc[float32](dev, 1)\n}\n"
 	if _, bad, err := releasesFirst("control.go", src); err != nil || len(bad) == 0 {
 		t.Errorf("dot import: %q, %v; want flagged", bad, err)
 	}
@@ -1299,17 +1299,17 @@ func TestOwnerSiteForms(t *testing.T) {
 	}()
 `
 		allocs = `	for _, b := range []struct {
-		dst *cudamem.Slice[float32]
+		dst *cuda.Slice[float32]
 		n   int
 	}{
 		{&sp.X, 1},
 		{dst: &sp.Q, n: 2},
 	} {
-		if *b.dst, err = cudamem.Alloc[float32](dev, b.n); err != nil {
+		if *b.dst, err = cuda.Alloc[float32](dev, b.n); err != nil {
 			return nil, err
 		}
 	}
-	if sp.TokenIn, err = cudamem.Alloc[int32](dev, 1); err != nil {
+	if sp.TokenIn, err = cuda.Alloc[int32](dev, 1); err != nil {
 		return nil, err
 	}
 `
@@ -1317,16 +1317,16 @@ func TestOwnerSiteForms(t *testing.T) {
 		scratch = head + release + allocs + tail
 	)
 	field := func(fn string) map[ownerSite]int {
-		return map[ownerSite]int{{"control.go", fn, libX + "cudamem.Alloc", "owner field"}: 2}
+		return map[ownerSite]int{{"control.go", fn, libX + "cuda.Alloc", "owner field"}: 2}
 	}
 	call := func(fn string, n int) map[ownerSite]int {
-		return map[ownerSite]int{{"control.go", fn, libX + "cudamem.Alloc", "call"}: n}
+		return map[ownerSite]int{{"control.go", fn, libX + "cuda.Alloc", "call"}: n}
 	}
 	// oneField is scratch's sites with the token buffer's call not
 	// accepted as an owner field.
 	oneField := map[ownerSite]int{
-		{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "owner field"}: 1,
-		{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "call"}:        1,
+		{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "owner field"}: 1,
+		{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "call"}:        1,
 	}
 	// wrapFree puts the deferred release inside the block opened by open.
 	wrapFree := func(open string) string {
@@ -1345,20 +1345,20 @@ func TestOwnerSiteForms(t *testing.T) {
 		{"defer releases on success", strings.Replace(scratch, "\t\tif err != nil {\n\t\t\tif ferr", "\t\tif err == nil {\n\t\t\tif ferr", 1), call("NewGPUScratchpad", 2)},
 		{"error result not named err", strings.Replace(scratch, "res *GPUScratchpad, err error", "res *GPUScratchpad, e error", 1), call("NewGPUScratchpad", 2)},
 		{"condition on success", strings.Replace(scratch, "dev, 1); err != nil", "dev, 1); err == nil", 1), map[ownerSite]int{
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "owner field"}: 1,
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "call"}:        1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "owner field"}: 1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "call"}:        1,
 		}},
 		{"stored outside the owner", strings.Replace(scratch, "if sp.TokenIn, err", "if tok, err", 1), map[ownerSite]int{
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "owner field"}: 1,
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "call"}:        1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "owner field"}: 1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "call"}:        1,
 		}},
 		{"positional element outside the owner", strings.Replace(scratch, "{&sp.X, 1}", "{&other.X, 1}", 1), map[ownerSite]int{
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "owner field"}: 1,
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "call"}:        1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "owner field"}: 1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "call"}:        1,
 		}},
 		{"keyed element outside the owner", strings.Replace(scratch, "{dst: &sp.Q, n: 2}", "{dst: &other.Q, n: 2}", 1), map[ownerSite]int{
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "owner field"}: 1,
-			{"control.go", "NewGPUScratchpad", libX + "cudamem.Alloc", "call"}:        1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "owner field"}: 1,
+			{"control.go", "NewGPUScratchpad", libX + "cuda.Alloc", "call"}:        1,
 		}},
 		{"positive control: wrapped error returned", strings.Replace(scratch, tokenReturn, "dev, 1); err != nil {\n\t\treturn nil, fmt.Errorf(\"alloc: %w\", err)\n", 1), field("NewGPUScratchpad")},
 		{"error swallowed", strings.Replace(scratch, tokenReturn, "dev, 1); err != nil {\n\t\treturn nil, nil\n", 1), oneField},
@@ -1374,14 +1374,14 @@ func TestOwnerSiteForms(t *testing.T) {
 			map[ownerSite]int{{"control.go", "upload", "uploadModel", "call"}: 1}},
 		{"returned from a nested block", "func UploadModelToGPU() (*GPUModelWeights, error) {\nif ok {\nreturn uploadModel(dev, w, cfg, weightF32)\n}\nreturn nil, nil\n}",
 			map[ownerSite]int{{"control.go", "UploadModelToGPU", "uploadModel", "call"}: 1}},
-		{"positive control: allocator", "func g() {\ntake(func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) })\n}",
-			map[ownerSite]int{{"control.go", "g", libX + "cudamem.Alloc", "allocator for take"}: 1}},
-		{"allocator with another statement", "func g() {\ntake(func(n int) (cudamem.Slice[float32], error) { n++; return cudamem.Alloc[float32](dev, n) })\n}",
+		{"positive control: allocator", "func g() {\ntake(func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) })\n}",
+			map[ownerSite]int{{"control.go", "g", libX + "cuda.Alloc", "allocator for take"}: 1}},
+		{"allocator with another statement", "func g() {\ntake(func(n int) (cuda.Slice[float32], error) { n++; return cuda.Alloc[float32](dev, n) })\n}",
 			call("g", 1)},
-		{"allocator kept, not passed", "func g() {\nalloc := func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) }\n_ = alloc\n}",
+		{"allocator kept, not passed", "func g() {\nalloc := func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) }\n_ = alloc\n}",
 			call("g", 1)},
-		{"function value", "func g() {\ntake(cudamem.Alloc[float32])\n}",
-			map[ownerSite]int{{"control.go", "g", libX + "cudamem.Alloc", "value"}: 1}},
+		{"function value", "func g() {\ntake(cuda.Alloc[float32])\n}",
+			map[ownerSite]int{{"control.go", "g", libX + "cuda.Alloc", "value"}: 1}},
 	} {
 		if tt.src == scratch && tt.name != "positive control: owner fields" {
 			t.Fatalf("%s: control does not apply", tt.name)
@@ -1535,7 +1535,7 @@ func TestCallErrorsReleased(t *testing.T) {
 		{"released", "m, err := c.Load(dev)\nif err != nil {\nreturn releaseErrorOwner(err)\n}\n_ = m\nreturn nil", false},
 		{"error returned unreleased", "m, err := c.Load(dev)\nif err != nil {\nreturn err\n}\n_ = m\nreturn nil", true},
 		{"returned", "return c.Load(dev)", false},
-		{"function value", "compile := nvrtcx.CompileContext\n_ = compile\nreturn nil", false},
+		{"function value", "compile := nvrtc.CompileContext\n_ = compile\nreturn nil", false},
 	} {
 		dir := packageWith(t, "extra.go", "package main\n"+controlImports+"func f() error {\n"+tt.body+"\n}\n")
 		got, bad, err := scanDir(dir, callErrorsReleased, "gen.go")
@@ -1575,16 +1575,16 @@ func TestCallErrorsReleased(t *testing.T) {
 		call string
 		want callCount
 	}{
-		{"nvrtcx.CompileContext(ctx, src)", callCount{1, 1}},
-		{"nvrtcx.SpliceAndCompile(dev, tmpl, nil)", callCount{1, 1}},
+		{"nvrtc.CompileContext(ctx, src)", callCount{1, 1}},
+		{"nvrtc.SpliceAndCompile(dev, tmpl, nil)", callCount{1, 1}},
 		{"nv.Compile(src)", callCount{1, 1}},
 		{"cudaattn.CompilePaged(8, 0)", callCount{1, 1}},
 		{"cudaattn.LoadIndexedAttention(dev, c, a)", callCount{1, 1}},
 		{"c.LoadModule(dev)", callCount{1, 1}},
 		{"c.LoadOutput(dev, kind)", callCount{1, 1}},
 		{"c.Bind(dev, &k)", callCount{1, 1}},
-		{"nvrtcx.CompileFlags()", callCount{0, 0}},
-		{"nvrtcx.WithFastCompile(\"0\")", callCount{0, 0}},
+		{"nvrtc.CompileFlags()", callCount{0, 0}},
+		{"nvrtc.WithFastCompile(\"0\")", callCount{0, 0}},
 		{"regexp.Compile(src)", callCount{0, 0}},
 		{"other.Load(dev)", callCount{0, 0}},
 	} {
@@ -1607,7 +1607,7 @@ func TestCallErrorsReleased(t *testing.T) {
 			t.Errorf("%q: %+v loads, %v; want 1 call, 0 checked", body, n, err)
 		}
 	}
-	src := "package p\nimport . \"github.com/tmc/lib/nvidia/x/nvrtcx\"\nfunc f() {\n_, _ = Compile(src)\n}\n"
+	src := "package p\nimport . \"github.com/tmc/lib/nvidia/x/compile/nvrtc\"\nfunc f() {\n_, _ = Compile(src)\n}\n"
 	if _, bad, err := callErrorsReleased("control.go", src); err != nil || len(bad) == 0 {
 		t.Errorf("dot import: %q, %v; want flagged", bad, err)
 	}
@@ -1624,13 +1624,15 @@ const libRoot = "../../../nvidia/x"
 func loadEntries(root string, match func(string) bool) (matched, near []string, err error) {
 	fset := token.NewFileSet()
 	for p := range loadPackages {
+		rel := strings.TrimPrefix(p, libX)
 		pkg := path.Base(p)
-		paths, err := filepath.Glob(filepath.Join(root, pkg, "*.go"))
+		dir := filepath.Join(root, filepath.FromSlash(rel))
+		paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			return nil, nil, err
 		}
 		if len(paths) == 0 {
-			return nil, nil, fmt.Errorf("no .go files in %s", filepath.Join(root, pkg))
+			return nil, nil, fmt.Errorf("no .go files in %s", dir)
 		}
 		for _, file := range paths {
 			if strings.HasSuffix(file, "_test.go") {
@@ -1659,7 +1661,9 @@ func loadEntries(root string, match func(string) bool) (matched, near []string, 
 		}
 	}
 	slices.Sort(matched)
+	matched = slices.Compact(matched)
 	slices.Sort(near)
+	near = slices.Compact(near)
 	return matched, near, nil
 }
 
@@ -1681,36 +1685,48 @@ func recvString(e ast.Expr) string {
 
 // loadEntryPoints are the entry points isLoadName matches in the library
 // source, and loadNearMisses those whose names resemble one but compile
-// and load nothing: CompileFlags resolves options to flags,
-// ValidateJITFusionCompilerVersion checks a version number, and
-// WithFastCompile returns an Option.
+// and load no GPU module: CompileFlags and CompilerOptions resolve options,
+// ValidateJITFusionCompilerVersion checks a version number, WithFastCompile
+// returns an Option, and the cache, strategy, and DSO helpers read or hash
+// host artifacts without opening a driver module.
 var (
 	loadEntryPoints = []string{
-		"cudaattn.Compile",
-		"cudaattn.CompileIndexedArtifact",
-		"cudaattn.CompileIndexedAttention",
-		"cudaattn.CompileKDA",
-		"cudaattn.CompilePaged",
-		"cudaattn.LoadIndexedAttention",
-		"cudasample.Compile",
-		"cudasample.CompileSampler",
-		"nvrtcx.(*CompiledModule).Bind",
-		"nvrtcx.(*CompiledModule).Load",
-		"nvrtcx.(*CompiledModule).LoadModule",
-		"nvrtcx.(*CompiledModule).LoadOutput",
-		"nvrtcx.(*CompiledModule).LoadOutputModule",
-		"nvrtcx.(*CompiledModule).LoadOutputWithLog",
-		"nvrtcx.(*CompiledModule).LoadOwnedOutput",
-		"nvrtcx.(*Prepared).Compile",
-		"nvrtcx.Compile",
-		"nvrtcx.CompileContext",
-		"nvrtcx.SpliceAndCompile",
+		"attn.Compile",
+		"attn.CompileIndexedArtifact",
+		"attn.CompileIndexedAttention",
+		"attn.CompileKDA",
+		"attn.CompileLayer",
+		"attn.CompilePaged",
+		"attn.LoadIndexedAttention",
+		"nvrtc.(*CompiledModule).Bind",
+		"nvrtc.(*CompiledModule).Load",
+		"nvrtc.(*CompiledModule).LoadModule",
+		"nvrtc.(*CompiledModule).LoadOutput",
+		"nvrtc.(*CompiledModule).LoadOutputModule",
+		"nvrtc.(*CompiledModule).LoadOutputWithLog",
+		"nvrtc.(*CompiledModule).LoadOwnedOutput",
+		"nvrtc.(*Prepared).Compile",
+		"nvrtc.(*StrategyKnowledgeBase).Load",
+		"nvrtc.Compile",
+		"nvrtc.CompileContext",
+		"nvrtc.SpliceAndCompile",
+		"sample.Compile",
+		"sample.CompileArgmax",
+		"sample.CompileSampler",
 	}
 	loadNearMisses = []string{
-		"nvrtcx.(*CompiledModule).CompilerOptions",
-		"nvrtcx.CompileFlags",
-		"nvrtcx.ValidateJITFusionCompilerVersion",
-		"nvrtcx.WithFastCompile",
+		"attn.Compile3DParallelSchedule",
+		"nvrtc.(*Cache).GetAndVerifyLoaded",
+		"nvrtc.(*CompiledModule).CompilerOptions",
+		"nvrtc.(*NVRTCAdapter).GetOrCompile",
+		"nvrtc.(*StrategyKnowledgeBase).LoadFile",
+		"nvrtc.(*StrategyKnowledgeBase).LoadKernelBlaster",
+		"nvrtc.CompileFlags",
+		"nvrtc.CompilerCacheKey",
+		"nvrtc.LoadedLibraryPath",
+		"nvrtc.ValidateJITFusionCompilerVersion",
+		"nvrtc.VerifyLoadedArtifact",
+		"nvrtc.WithFastCompile",
 	}
 )
 
@@ -1738,12 +1754,12 @@ func TestLoadEntryPoints(t *testing.T) {
 	}
 	root := t.TempDir()
 	for p := range loadPackages {
-		dir := filepath.Join(root, path.Base(p))
-		if err := os.Mkdir(dir, 0o755); err != nil {
+		dir := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(p, libX)))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		src := "package " + path.Base(p) + "\nfunc Compile() {}\n"
-		if path.Base(p) == "nvrtcx" {
+		if path.Base(p) == "nvrtc" {
 			src += "func BuildAndLoad() {}\nfunc LoadAll() {}\n"
 		}
 		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o644); err != nil {
@@ -1751,7 +1767,7 @@ func TestLoadEntryPoints(t *testing.T) {
 		}
 	}
 	matched, near, err = loadEntries(root, isLoadName)
-	if err != nil || !slices.Contains(matched, "nvrtcx.LoadAll") || !slices.Equal(near, []string{"nvrtcx.BuildAndLoad"}) {
+	if err != nil || !slices.Contains(matched, "nvrtc.LoadAll") || !slices.Equal(near, []string{"nvrtc.BuildAndLoad"}) {
 		t.Errorf("must-fail control, added entry points: %q, %q, %v", matched, near, err)
 	}
 }
@@ -1760,18 +1776,20 @@ func TestLoadEntryPoints(t *testing.T) {
 // entry points, named per isLoadName, return an error that may hold a
 // module or program to release (see TestLoadEntryPoints).
 var loadPackages = map[string]bool{
-	libX + "nvrtcx":     true,
-	libX + "cudaattn":   true,
-	libX + "cudasample": true,
+	libX + "compile/nvrtc": true,
+	libX + "nn/attn":       true,
+	libX + "nn/sample":     true,
 }
 
 // isLoadName reports whether name is that of a compile or load entry
 // point: Compile or Load followed by anything, Bind, or SpliceAndCompile,
-// but not CompileFlags, CompilerOptions, or LoadVerified, which only resolve
-// options or read on-disk PGO cache blobs.
+// but not Compile3DParallelSchedule, CompileFlags, CompilerCacheKey,
+// CompilerOptions, LoadFile, LoadKernelBlaster, LoadVerified, or
+// LoadedLibraryPath, which only plan schedules, resolve options, compute
+// cache keys, inspect DSO paths, or read on-disk strategy or PGO cache blobs.
 func isLoadName(name string) bool {
 	switch name {
-	case "CompileFlags", "CompilerOptions", "LoadVerified":
+	case "Compile3DParallelSchedule", "CompileFlags", "CompilerCacheKey", "CompilerOptions", "LoadFile", "LoadKernelBlaster", "LoadVerified", "LoadedLibraryPath":
 		return false
 	case "Bind", "SpliceAndCompile":
 		return true
@@ -1916,12 +1934,12 @@ func TestGenReleasesCompileError(t *testing.T) {
 		{"As on another error", strings.Replace(ok, "errors.As(err, &c)", "errors.As(other, &c)", 1), true},
 		{"retry error dropped", strings.Replace(ok, "err = errors.Join(err, cerr)", "_ = cerr", 1), true},
 		{"calls the program's helper", "if err != nil {\nreturn releaseErrorOwner(err)\n}", true},
-		{"second compile, if initializer", ok + "\nif _, err := nvrtcx.Compile(src); err != nil {\nreturn err\n}", true},
-		{"compile returned", ok + "\nreturn nvrtcx.Compile(src)", true},
+		{"second compile, if initializer", ok + "\nif _, err := nvrtc.Compile(src); err != nil {\nreturn err\n}", true},
+		{"compile returned", ok + "\nreturn nvrtc.Compile(src)", true},
 		{"load, var declaration", ok + "\nvar m, lerr = mod.Load(dev)", true},
-		{"entry point as a value", ok + "\ncompile := nvrtcx.CompileContext", true},
+		{"entry point as a value", ok + "\ncompile := nvrtc.CompileContext", true},
 	} {
-		src := "package p\nimport \"github.com/tmc/lib/nvidia/x/nvrtcx\"\nfunc f() error {\nmod, err := nvrtcx.Compile(src)\n" + tt.branch + "\n_ = mod\nreturn nil\n}\n"
+		src := "package p\nimport \"github.com/tmc/lib/nvidia/x/compile/nvrtc\"\nfunc f() error {\nmod, err := nvrtc.Compile(src)\n" + tt.branch + "\n_ = mod\nreturn nil\n}\n"
 		bad, err := genReleaseFailures(src)
 		if err != nil || (len(bad) > 0) != tt.bad {
 			t.Errorf("%s: %q, %v; want flagged %v", tt.name, bad, err, tt.bad)
@@ -1932,7 +1950,7 @@ func TestGenReleasesCompileError(t *testing.T) {
 // genReleaseFailures returns how src departs from: no use of
 // releaseErrorOwner, no dot import of a loadPackages package, and exactly
 // one reference to a compile or load entry point (see isLoad), called or
-// not, which is "x, err := nvrtcx.Compile(...)" followed by "if err != nil"
+// not, which is "x, err := nvrtc.Compile(...)" followed by "if err != nil"
 // whose body passes err to errors.As with &c, calls c.Close(), and joins
 // the Close error into err.
 func genReleaseFailures(src string) ([]string, error) {
@@ -1963,7 +1981,7 @@ func genReleaseFailures(src string) ([]string, error) {
 				continue
 			}
 			call, ok := as.Rhs[0].(*ast.CallExpr)
-			if !ok || refName(call.Fun, imports) != libX+"nvrtcx.Compile" {
+			if !ok || refName(call.Fun, imports) != libX+"compile/nvrtc.Compile" {
 				continue
 			}
 			compiles++

@@ -9,13 +9,13 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/egraph"
-	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/model"
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
-	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
+	"github.com/tmc/lib/nvidia/x/ir/egraph"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	model "github.com/tmc/lib/nvidia/x/ir/plan"
+	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	specdecode "github.com/tmc/lib/nvidia/x/nn/spec"
 )
 
 // AutonomousDecodeConfig configures the end-to-end autonomous flight pipeline
@@ -45,7 +45,7 @@ type AutonomousDecodeConfig struct {
 	PTXASCompiler    qualify.PTXASCompiler
 	PTXASGate        qualify.StaticGate
 	MaxPTXASIters    int
-	HotSwapService   *cudahotswap.Service
+	HotSwapService   *hotswap.Service
 	BucketController *specdecode.AdaptiveBucketController
 	BucketConfig     *specdecode.AdaptiveBucketConfig
 	KernelName       string
@@ -59,7 +59,7 @@ type AutonomousDecodeEngine struct {
 	Config               AutonomousDecodeConfig
 	Cache                *autotune.VerifiedPGOCache
 	BucketController     *specdecode.AdaptiveBucketController
-	HotSwapService       *cudahotswap.Service
+	HotSwapService       *hotswap.Service
 	PostGraph            *egraph.EGraph
 	PostRoot             egraph.Id
 	LayerLPostPlan       *cudalower.Plan
@@ -439,12 +439,12 @@ func (e *AutonomousDecodeEngine) ObserveAndSelectBucket(draftTokens int, accepta
 
 // RestorePrevious rolls the engine's hot-swap service and bucket controller
 // back to the immediate prior retained version using lastResult.
-func (e *AutonomousDecodeEngine) RestorePrevious(ctx context.Context, lastResult *model.AutonomousPipelineResult) (cudahotswap.State, error) {
+func (e *AutonomousDecodeEngine) RestorePrevious(ctx context.Context, lastResult *model.AutonomousPipelineResult) (hotswap.State, error) {
 	if lastResult != nil {
 		return lastResult.RestorePrevious(ctx)
 	}
 	if e == nil || e.BucketController == nil {
-		return cudahotswap.State{}, errors.New("autonomous decode engine: nil result and bucket controller")
+		return hotswap.State{}, errors.New("autonomous decode engine: nil result and bucket controller")
 	}
 	return e.BucketController.RestorePrevious(ctx)
 }

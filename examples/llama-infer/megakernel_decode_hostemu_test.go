@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // serveMegaEmuLaunch builds every buffer of a one-layer toy model and
@@ -67,7 +67,7 @@ type serveMegaEmuResult struct {
 
 func runServeMegaEmu(t *testing.T, r serveMegaEmuRun) serveMegaEmuResult {
 	t.Helper()
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip(err)
 	}
 	launch := "run([](auto... a) { eg_emu_launch(a...); });"
@@ -79,14 +79,14 @@ func runServeMegaEmu(t *testing.T, r serveMegaEmuRun) serveMegaEmuResult {
 	// budgets, which the result's abort word and elapsed time check.
 	ctx := testDeadlineContext(t)
 	abort := binary.LittleEndian.AppendUint32(make([]byte, 0, 4*(serveMegaAbortCTA0+r.ctas)), r.abort)[:4*(serveMegaAbortCTA0+r.ctas)]
-	out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
+	out, err := hostemu.Run(ctx, t.TempDir(), hostemu.Program{
 		Source: "#include <thread>\n" + serveMegakernelSource,
 		Launch: fmt.Sprintf(serveMegaEmuLaunch, r.host, r.ctas, uint64(r.budget), launch),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "abort_word", CType: "unsigned int", Data: abort},
 			{Name: "ready", CType: "unsigned long long", Data: make([]byte, 8)},
 			{Name: "elapsed", CType: "unsigned long long", Data: make([]byte, 8)},
-			{Name: "norm_x", CType: "unsigned short", Data: cudahostemu.Poison(64 * 2)},
+			{Name: "norm_x", CType: "unsigned short", Data: hostemu.Poison(64 * 2)},
 		},
 	})
 	if ctx.Err() != nil {
@@ -127,8 +127,8 @@ func TestServeMegakernelHostEmuStalledPeer(t *testing.T) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }`
 	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, budget: budget, host: host})
-	if got.abort != stepdesc.AbortDeadline {
-		t.Fatalf("abort word %d, want AbortDeadline (%d)", got.abort, stepdesc.AbortDeadline)
+	if got.abort != mega.AbortDeadline {
+		t.Fatalf("abort word %d, want AbortDeadline (%d)", got.abort, mega.AbortDeadline)
 	}
 	if got.ready != 1 {
 		t.Errorf("ready counter %#x, want 1: one arrival, no release and no later barrier", got.ready)
@@ -155,8 +155,8 @@ func TestServeMegakernelHostEmuAbortMidRun(t *testing.T) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         std::atomic_ref<unsigned>(*abort_word).store(1u);`
 	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, budget: time.Hour, host: host})
-	if got.abort != stepdesc.AbortHostRequest {
-		t.Fatalf("abort word %d, want AbortHostRequest (%d)", got.abort, stepdesc.AbortHostRequest)
+	if got.abort != mega.AbortHostRequest {
+		t.Fatalf("abort word %d, want AbortHostRequest (%d)", got.abort, mega.AbortHostRequest)
 	}
 	if got.ready != 1 {
 		t.Errorf("ready counter %#x, want 1: one arrival, no release and no later barrier", got.ready)
@@ -274,7 +274,7 @@ const serveMegaEmuRowsLaunch = `
 // serveMegaMaxRows is refused with AbortBadLaunch rather than run as a
 // smaller M.
 func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip(err)
 	}
 	for _, tc := range []struct{ m, head int }{{2, 0}, {5, 0}, {16, 0}, {17, 0}, {1, 1}, {5, 1}, {16, 1}} {
@@ -285,15 +285,15 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 			// the test's deadline, not a fixed timeout.
 			ctx := testDeadlineContext(t)
 			const h = 64
-			out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
+			out, err := hostemu.Run(ctx, t.TempDir(), hostemu.Program{
 				Source: "#include <cmath>\n#include <cstring>\n" + serveMegakernelSource,
 				Launch: fmt.Sprintf("#define HEAD %d\n", head) + fmt.Sprintf(serveMegaEmuRowsLaunch, m),
-				Buffers: []cudahostemu.Buffer{
+				Buffers: []hostemu.Buffer{
 					{Name: "abort_word", CType: "unsigned int", Data: make([]byte, 4)},
-					{Name: "batch", CType: "unsigned short", Data: cudahostemu.Poison(m * h * 2)},
-					{Name: "single", CType: "unsigned short", Data: cudahostemu.Poison(m * h * 2)},
-					{Name: "head_tokens", CType: "int", Data: cudahostemu.Poison(m * 4)},
-					{Name: "ref_tokens", CType: "int", Data: cudahostemu.Poison(m * 4)},
+					{Name: "batch", CType: "unsigned short", Data: hostemu.Poison(m * h * 2)},
+					{Name: "single", CType: "unsigned short", Data: hostemu.Poison(m * h * 2)},
+					{Name: "head_tokens", CType: "int", Data: hostemu.Poison(m * 4)},
+					{Name: "ref_tokens", CType: "int", Data: hostemu.Poison(m * 4)},
 					{Name: "margin", CType: "float", Data: make([]byte, m*4)},
 				},
 			})
@@ -305,8 +305,8 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 			}
 			abort := binary.LittleEndian.Uint32(out["abort_word"])
 			if m > serveMegaMaxRows {
-				if abort != stepdesc.AbortBadLaunch {
-					t.Fatalf("m=%d: abort word %d, want AbortBadLaunch (%d)", m, abort, stepdesc.AbortBadLaunch)
+				if abort != mega.AbortBadLaunch {
+					t.Fatalf("m=%d: abort word %d, want AbortBadLaunch (%d)", m, abort, mega.AbortBadLaunch)
 				}
 				for i := 0; i < m*h*2; i++ {
 					if out["batch"][i] != 0xff {
@@ -324,7 +324,7 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 				if !bytes.Equal(row(batch), row(single)) {
 					t.Fatalf("m=%d row %d: batched final norm differs from the one-row launch", m, r)
 				}
-				if bytes.Equal(row(batch), cudahostemu.Poison(h*2)) {
+				if bytes.Equal(row(batch), hostemu.Poison(h*2)) {
 					t.Fatalf("m=%d row %d: never written", m, r)
 				}
 			}

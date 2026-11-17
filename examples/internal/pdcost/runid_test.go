@@ -5,26 +5,26 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/runid"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 )
 
-func runFor(p Provenance, settings string) *runid.ID {
-	return &runid.ID{Driver: p.Driver, Config: p.Shape.ConfigSHA256, Settings: settings, Arch: "sm_89"}
+func runFor(p Provenance, settings string) *sys.ID {
+	return &sys.ID{Driver: p.Driver, Config: p.Shape.ConfigSHA256, Settings: settings, Arch: "sm_89"}
 }
 
 func TestProvenanceRunIdentity(t *testing.T) {
 	base := fixture().Provenance
 	for _, tt := range []struct {
 		name string
-		run  func(Provenance) *runid.ID
+		run  func(Provenance) *sys.ID
 		want string // error substring; empty for valid
 	}{
-		{"none", func(Provenance) *runid.ID { return nil }, ""},
-		{"consistent", func(p Provenance) *runid.ID { return runFor(p, strings.Repeat("1", 64)) }, ""},
-		{"driver", func(p Provenance) *runid.ID { r := runFor(p, ""); r.Driver = "590.1"; return r }, "driver"},
-		{"config", func(p Provenance) *runid.ID { r := runFor(p, ""); r.Config = strings.Repeat("c", 64); return r }, "config"},
-		{"commit", func(p Provenance) *runid.ID { r := runFor(p, ""); r.Commit = strings.Repeat("a", 40); return r }, "commit"},
-		{"malformed", func(p Provenance) *runid.ID { r := runFor(p, ""); r.Weights = "xyz"; return r }, "run identity"},
+		{"none", func(Provenance) *sys.ID { return nil }, ""},
+		{"consistent", func(p Provenance) *sys.ID { return runFor(p, strings.Repeat("1", 64)) }, ""},
+		{"driver", func(p Provenance) *sys.ID { r := runFor(p, ""); r.Driver = "590.1"; return r }, "driver"},
+		{"config", func(p Provenance) *sys.ID { r := runFor(p, ""); r.Config = strings.Repeat("c", 64); return r }, "config"},
+		{"commit", func(p Provenance) *sys.ID { r := runFor(p, ""); r.Commit = strings.Repeat("a", 40); return r }, "commit"},
+		{"malformed", func(p Provenance) *sys.ID { r := runFor(p, ""); r.Weights = "xyz"; return r }, "run identity"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := base

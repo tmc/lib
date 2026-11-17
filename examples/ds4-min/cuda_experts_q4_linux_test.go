@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4tools"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAQ4Resources(t *testing.T) {
@@ -64,7 +64,7 @@ func TestCUDAQ4KSelectedQ8K(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := cudaQ4TestMutation(t)
-			compiled, err := nvrtcx.Compile(source, cudaMathCompileOptions(r.major, r.minor)...)
+			compiled, err := nvrtc.Compile(source, cudaMathCompileOptions(r.major, r.minor)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,11 +82,11 @@ func TestCUDAQ4KSelectedQ8K(t *testing.T) {
 			}
 		}
 		weights := cudaSynthTensor(t, r, "q4-experts", typeQ4K, []uint64{cols, rows, experts}, raw)
-		dIDs, err := cudamem.Alloc[int32](r.device, len(ids))
+		dIDs, err := cuda.Alloc[int32](r.device, len(ids))
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = dIDs.Free() })
+		t.Cleanup(func() { _ = dIDs.Close() })
 		if err := dIDs.CopyFromHost(ids); err != nil {
 			t.Fatal(err)
 		}
@@ -96,11 +96,11 @@ func TestCUDAQ4KSelectedQ8K(t *testing.T) {
 				input = x
 			}
 			dInput := cudaSynthUpload(t, r, input)
-			q, err := cudamem.Alloc[byte](r.device, len(input)/256*292)
+			q, err := cuda.Alloc[byte](r.device, len(input)/256*292)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = q.Free() })
+			t.Cleanup(func() { _ = q.Close() })
 			out := cudaSynthUpload(t, r, make([]float32, rows*len(ids)))
 			err = r.encodeQuantQ8K(dInput, q, cols)
 			if err != nil {

@@ -10,10 +10,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // TestServeArgmaxDifferential needs no model weights. Both input buffers are
@@ -108,7 +106,7 @@ func TestServeArgmaxScanMutants(t *testing.T) {
 
 func serveArgmaxKernel(t *testing.T, dev *cuda.Device, src string) (*cuda.Kernel, func()) {
 	t.Helper()
-	compiled, err := nvrtcx.Compile(src, nvrtcx.WithName("llama_serve_argmax.cu"), nvrtcx.WithDeviceArch(dev), nvrtcx.WithDefines("CUDAPROFILE_DISABLE=1"))
+	compiled, err := nvrtc.Compile(src, nvrtc.WithName("llama_serve_argmax.cu"), nvrtc.WithDeviceArch(dev), nvrtc.WithDefines("CUDAPROFILE_DISABLE=1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +115,7 @@ func serveArgmaxKernel(t *testing.T, dev *cuda.Device, src string) (*cuda.Kernel
 		t.Fatal(err)
 	}
 	var kernels serveKernels
-	if err := cudalaunch.BindOwned(mod, &kernels); err != nil {
+	if err := cuda.Bind(mod, &kernels); err != nil {
 		mod.Close()
 		t.Fatal(err)
 	}
@@ -129,39 +127,39 @@ func runServeArgmax(t *testing.T, dev *cuda.Device, k *cuda.Kernel, logits, scal
 	rows := len(logits) / vocab
 	got := make([]int32, rows)
 	err := dev.WithContext(func() error {
-		in, err := cudamem.Alloc[float32](dev, len(logits)+rowOffset)
+		in, err := cuda.Alloc[float32](dev, len(logits)+rowOffset)
 		if err != nil {
 			return err
 		}
-		defer in.Free()
+		defer in.Close()
 		row := in.Slice(rowOffset, in.Len())
 		if err := row.CopyFromHost(logits); err != nil {
 			return err
 		}
 		var ws driver.DevicePtr
 		if scales != nil {
-			buf, err := cudamem.Alloc[float32](dev, len(scales)+scaleOffset)
+			buf, err := cuda.Alloc[float32](dev, len(scales)+scaleOffset)
 			if err != nil {
 				return err
 			}
-			defer buf.Free()
+			defer buf.Close()
 			w := buf.Slice(scaleOffset, buf.Len())
 			if err := w.CopyFromHost(scales); err != nil {
 				return err
 			}
 			ws = w.Ptr()
 		}
-		out, err := cudamem.Alloc[int32](dev, rows)
+		out, err := cuda.Alloc[int32](dev, rows)
 		if err != nil {
 			return err
 		}
-		defer out.Free()
+		defer out.Close()
 		stream, err := dev.NewStream()
 		if err != nil {
 			return err
 		}
 		defer stream.Close()
-		if err := cudalaunch.OwnedKernel(k).On(stream).Grid(uint32(rows), 1, 1).Block(1024, 1, 1).Launch(row, ws, out, int32(vocab)); err != nil {
+		if err := cuda.OwnedKernel(k).On(stream).Grid(uint32(rows), 1, 1).Block(1024, 1, 1).Launch(row, ws, out, int32(vocab)); err != nil {
 			return err
 		}
 		if err := out.CopyToHostAsync(got, stream); err != nil {

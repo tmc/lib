@@ -10,7 +10,7 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // openAfmoeCheckpoint reads the original shared HF shards. It never writes

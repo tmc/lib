@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestCUDAMatvecQ80BlockDiagMatchesLoop pins the attention output projection's
@@ -53,22 +53,22 @@ func TestCUDAMatvecQ80BlockDiagMatchesLoop(t *testing.T) {
 	for i := range inHost {
 		inHost[i] = float32(math.Sin(float64(i) * 0.37))
 	}
-	inDev, err := cudamem.Alloc[float32](r.device, len(inHost))
+	inDev, err := cuda.Alloc[float32](r.device, len(inHost))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = inDev.Free() })
+	t.Cleanup(func() { _ = inDev.Close() })
 	if err := inDev.CopyFromHost(inHost); err != nil {
 		t.Fatal(err)
 	}
 
 	run := func(t *testing.T, fused bool) []float32 {
 		t.Helper()
-		outDev, err := cudamem.Alloc[float32](r.device, diag*rows)
+		outDev, err := cuda.Alloc[float32](r.device, diag*rows)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = outDev.Free() })
+		t.Cleanup(func() { _ = outDev.Close() })
 
 		poison := make([]float32, diag*rows)
 		for i := range poison {
@@ -79,11 +79,11 @@ func TestCUDAMatvecQ80BlockDiagMatchesLoop(t *testing.T) {
 		}
 
 		if fused {
-			qAll, err := cudamem.Alloc[byte](r.device, diag*cols/32*36)
+			qAll, err := cuda.Alloc[byte](r.device, diag*cols/32*36)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = qAll.Free() })
+			t.Cleanup(func() { _ = qAll.Close() })
 			if err := r.encodeQuantQ80(inDev, qAll, inDev.Len()); err != nil {
 				t.Fatal(err)
 			}
@@ -91,11 +91,11 @@ func TestCUDAMatvecQ80BlockDiagMatchesLoop(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
-			qGroup, err := cudamem.Alloc[byte](r.device, cols/32*36)
+			qGroup, err := cuda.Alloc[byte](r.device, cols/32*36)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = qGroup.Free() })
+			t.Cleanup(func() { _ = qGroup.Close() })
 			for group := range diag {
 				w, err := cudaTensorRows(weights, group*rows, rows)
 				if err != nil {

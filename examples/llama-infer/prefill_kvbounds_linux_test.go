@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // prefillPastEnd lists batched prefills that end past a cache of maxSeqLen
@@ -30,7 +30,7 @@ func boundsPrompt(n, vocab int) []int32 {
 }
 
 // eachDenseKV calls f with every layer's K and V of a dense sequence cache.
-func eachDenseKV(t *testing.T, eng *ModelEngine, seq *SequenceKVCache, f func(name string, buf cudamem.Slice[float32])) {
+func eachDenseKV(t *testing.T, eng *ModelEngine, seq *SequenceKVCache, f func(name string, buf cuda.Slice[float32])) {
 	t.Helper()
 	for l := 0; l < eng.mCfg.NumHiddenLayers; l++ {
 		layer, err := seq.Cache.Layer(l)
@@ -71,7 +71,7 @@ func TestBatchedPrefillKVGuardPastMaxSeqLen(t *testing.T) {
 	}
 	t.Cleanup(seq.Free)
 	kvDim := eng.mCfg.NumKeyValueHeads * eng.mCfg.HeadDim()
-	eachDenseKV(t, eng, seq, func(_ string, buf cudamem.Slice[float32]) {
+	eachDenseKV(t, eng, seq, func(_ string, buf cuda.Slice[float32]) {
 		fill := make([]float32, buf.Len())
 		for i := range fill {
 			fill[i] = kvBoundsSentinel
@@ -82,7 +82,7 @@ func TestBatchedPrefillKVGuardPastMaxSeqLen(t *testing.T) {
 	})
 	written := func(check func(name string, row, n int)) {
 		t.Helper()
-		eachDenseKV(t, eng, seq, func(name string, buf cudamem.Slice[float32]) {
+		eachDenseKV(t, eng, seq, func(name string, buf cuda.Slice[float32]) {
 			got := make([]float32, buf.Len())
 			if err := buf.CopyToHost(got); err != nil {
 				t.Fatalf("read %s: %v", name, err)

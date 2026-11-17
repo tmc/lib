@@ -14,7 +14,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/runid"
+	"github.com/tmc/lib/nvidia/x/host/sys"
 )
 
 // Shape identifies the model and KV layout a cost model describes.
@@ -46,14 +46,14 @@ const (
 // Run, when present, is the measured run's full identity; its commit,
 // driver and model config must agree with the fields here.
 type Provenance struct {
-	Kind     string    `json:"measurement_kind"`
-	Commit   string    `json:"commit"`
-	GPU      string    `json:"gpu"`
-	Driver   string    `json:"driver"`
-	Workload string    `json:"workload"`
-	Shape    Shape     `json:"shape"`
-	Sources  []Source  `json:"sources"`
-	Run      *runid.ID `json:"run,omitempty"`
+	Kind     string   `json:"measurement_kind"`
+	Commit   string   `json:"commit"`
+	GPU      string   `json:"gpu"`
+	Driver   string   `json:"driver"`
+	Workload string   `json:"workload"`
+	Shape    Shape    `json:"shape"`
+	Sources  []Source `json:"sources"`
+	Run      *sys.ID  `json:"run,omitempty"`
 }
 
 // Composition is the token-row composition of one step. ContextTokens is

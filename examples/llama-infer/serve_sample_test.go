@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 func TestStepSamplers(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/stepreproducer"
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // runReplayReproducer replays the step reproducer bundle at path on the
@@ -75,9 +75,9 @@ func runReplayReproducer(ctx context.Context, cfg Config, path string, runs int,
 	}
 	shadow := stepreproducer.NewShadow(step.slots, step.cfg.MaxSeqLen)
 	switch r.KVSource {
-	case fr.KVPages:
+	case iket.KVPages:
 		err = step.writeKV(ranges, pages)
-	case fr.KVPrefill:
+	case iket.KVPrefill:
 		for _, rows := range plan.Rebuild {
 			if _, err = step.run(ctx, serveRowsOf(rows), nil); err != nil {
 				break
@@ -94,7 +94,7 @@ func runReplayReproducer(ctx context.Context, cfg Config, path string, runs int,
 	}
 	kvHash := hex.EncodeToString(h.Sum(nil))
 	if kvHash != r.KVHash {
-		return fmt.Errorf("replay reproducer: refused: %w: kv hash %s after %s restore, recorded %s", fr.ErrReproducerMismatch, kvHash, r.KVSource, r.KVHash)
+		return fmt.Errorf("replay reproducer: refused: %w: kv hash %s after %s restore, recorded %s", iket.ErrReproducerMismatch, kvHash, r.KVSource, r.KVHash)
 	}
 
 	// Recompute the input hash from what this replay loaded.
@@ -123,7 +123,7 @@ func runReplayReproducer(ctx context.Context, cfg Config, path string, runs int,
 		return fmt.Errorf("replay reproducer: %w", err)
 	}
 	if loaded.InputHash != r.InputHash {
-		return fmt.Errorf("replay reproducer: refused: %w: input hash %s, recorded %s; differs in %s", fr.ErrReproducerMismatch, loaded.InputHash, r.InputHash, stepreproducer.Diff(r, loaded))
+		return fmt.Errorf("replay reproducer: refused: %w: input hash %s, recorded %s; differs in %s", iket.ErrReproducerMismatch, loaded.InputHash, r.InputHash, stepreproducer.Diff(r, loaded))
 	}
 
 	ctl := &serveStepControl{eager: r.Eager, correlating: serveCorrelateOff, graphKey: graphKey}

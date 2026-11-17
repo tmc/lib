@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudagrammar"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	"github.com/tmc/lib/nvidia/x/host/grammar"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // sampleConfig configures deterministic Philox-4x32-10 token sampling for a
@@ -20,7 +20,7 @@ type sampleConfig struct {
 
 // buildGrammarVocabulary constructs a cudagrammar.Vocabulary of size vocabSize
 // by decoding each token ID in [0, vocabSize) with tok.
-func buildGrammarVocabulary(tok Tokenizer, vocabSize int) (*cudagrammar.Vocabulary, error) {
+func buildGrammarVocabulary(tok Tokenizer, vocabSize int) (*grammar.Vocabulary, error) {
 	if tok == nil {
 		return nil, fmt.Errorf("build grammar vocabulary: nil tokenizer")
 	}
@@ -35,7 +35,7 @@ func buildGrammarVocabulary(tok Tokenizer, vocabSize int) (*cudagrammar.Vocabula
 		}
 		tokens[i] = s
 	}
-	return cudagrammar.NewVocabulary(tokens), nil
+	return grammar.NewVocabulary(tokens), nil
 }
 
 // sampleStepLogits samples one token ID from logits at decode step using
@@ -68,7 +68,7 @@ func sampleStepLogits(logits []float32, step int, cfg sampleConfig) (int32, erro
 // speculativeGrammarMasks computes the per-step vocabulary bitmasks for a
 // speculative draft chain using matcher.SpeculativeMasks, rolling back the
 // matcher to its initial state before returning.
-func speculativeGrammarMasks(matcher *cudagrammar.Matcher, vocab *cudagrammar.Vocabulary, drafts []int32) ([]*cudagrammar.Bitmask, error) {
+func speculativeGrammarMasks(matcher *grammar.Matcher, vocab *grammar.Vocabulary, drafts []int32) ([]*grammar.Bitmask, error) {
 	if matcher == nil {
 		return nil, fmt.Errorf("speculative grammar masks: nil matcher")
 	}
@@ -88,8 +88,8 @@ func verifySeededSpeculativeStep(
 	draftTokens []int32,
 	seqSeed uint64,
 	baseStepOffset uint64,
-	matcher *cudagrammar.Matcher,
-	vocab *cudagrammar.Vocabulary,
+	matcher *grammar.Matcher,
+	vocab *grammar.Vocabulary,
 ) (accepted []int32, bonus int32, err error) {
 	accepted, bonus, err = cudasample.VerifySpeculativeSeededCPU(targetProbs, draftProbs, draftTokens, seqSeed, baseStepOffset)
 	if err != nil {

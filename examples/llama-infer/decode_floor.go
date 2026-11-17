@@ -2,9 +2,8 @@ package main
 
 import (
 	"fmt"
-
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // A decodeWork is the data one decode step must move: rows sequences each
@@ -59,14 +58,14 @@ type decodeFloor struct {
 // memory ceiling must have been measured on this host: a nominal or
 // datasheet figure is refused, since a floor below what the host can do
 // overstates every gap against it.
-func newDecodeFloor(m *cudaroofline.Model, bytes uint64, launchSyncNs float64) (decodeFloor, error) {
-	if b := m.Ceiling.MemoryBasis(); b != cudaroofline.HostMeasuredCeiling {
-		return decodeFloor{}, fmt.Errorf("decode floor: memory ceiling is %s, want %s (run streamceiling)", b, cudaroofline.HostMeasuredCeiling)
+func newDecodeFloor(m *diag.Model, bytes uint64, launchSyncNs float64) (decodeFloor, error) {
+	if b := m.Ceiling.MemoryBasis(); b != diag.HostMeasuredCeiling {
+		return decodeFloor{}, fmt.Errorf("decode floor: memory ceiling is %s, want %s (run streamceiling)", b, diag.HostMeasuredCeiling)
 	}
 	if launchSyncNs < 0 {
 		return decodeFloor{}, fmt.Errorf("decode floor: launch and sync time %v ns", launchSyncNs)
 	}
-	j := m.Floor(cudaroofline.Operation{Name: "decode_step", Bytes: bytes})
+	j := m.Floor(diag.Operation{Name: "decode_step", Bytes: bytes})
 	if j.MemoryFloorNs < 0 {
 		return decodeFloor{}, fmt.Errorf("decode floor: no memory floor at %s residency", m.Ceiling.Residency)
 	}

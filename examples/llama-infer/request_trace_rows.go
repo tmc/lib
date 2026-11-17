@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"strconv"
 )
 
@@ -13,10 +13,10 @@ type traceRowBinding struct {
 	RequestID, TraceID, SpanID, TraceState string
 }
 
-func requestRowLinks(rows []traceRowBinding) []cudaotlp.SpanLink {
-	links := make([]cudaotlp.SpanLink, 0, len(rows))
+func requestRowLinks(rows []traceRowBinding) []cudaprof.SpanLink {
+	links := make([]cudaprof.SpanLink, 0, len(rows))
 	for _, r := range rows {
-		links = append(links, cudaotlp.SpanLink{TraceID: r.TraceID, SpanID: r.SpanID, TraceState: r.TraceState, Attrs: map[string]any{"batch.row": r.Row, "request.id": r.RequestID, "slot_id": r.Slot, "seq.pos": r.Pos}})
+		links = append(links, cudaprof.SpanLink{TraceID: r.TraceID, SpanID: r.SpanID, TraceState: r.TraceState, Attrs: map[string]any{"batch.row": r.Row, "request.id": r.RequestID, "slot_id": r.Slot, "seq.pos": r.Pos}})
 	}
 	return links
 }

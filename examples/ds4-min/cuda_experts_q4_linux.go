@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func cudaModelNeedsQ4(m *cudaModel) bool {
@@ -31,7 +30,7 @@ func (r *cudaRuntime) needsMoED2RScratch() bool {
 	return false
 }
 
-func (r *cudaFoundation) encodeMatvecQ4KSelectedQ8K(t cudaModelTensor, ids cudamem.Slice[int32], in cudamem.Slice[byte], out cudamem.Slice[float32], slotted bool) error {
+func (r *cudaFoundation) encodeMatvecQ4KSelectedQ8K(t cudaModelTensor, ids cuda.Slice[int32], in cuda.Slice[byte], out cuda.Slice[float32], slotted bool) error {
 	if err := cudaExpertProfile(t, typeQ4K, 144); err != nil {
 		return err
 	}
@@ -51,7 +50,7 @@ func (r *cudaFoundation) encodeMatvecQ4KSelectedQ8K(t cudaModelTensor, ids cudam
 		if slotted {
 			perSlot = 1
 		}
-		return cudalaunch.Kernel(r.q4KSelectedQ8KFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, ids, in, out, uint32(cols), uint32(rows), uint32(experts), perSlot)
+		return cuda.RawKernel(r.q4KSelectedQ8KFn).Grid(uint32(rows*slots), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, ids, in, out, uint32(cols), uint32(rows), uint32(experts), perSlot)
 	})
 }
 

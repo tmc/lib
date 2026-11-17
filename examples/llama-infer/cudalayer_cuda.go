@@ -8,9 +8,8 @@ import (
 	"os"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudalayer"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
+	cudalayer "github.com/tmc/lib/nvidia/x/nn/attn"
 )
 
 // cudalayerEnabled reports whether batched decode should run its per-layer
@@ -63,19 +62,19 @@ type cudalayerRuntime struct {
 	gateUp   *cuda.Kernel
 	down     *cuda.Kernel
 
-	tokenRows cudamem.Slice[int32]
-	rowGen    cudamem.Slice[uint64]
-	tokenGen  cudamem.Slice[uint64]
-	rowStatus cudamem.Slice[int32]
+	tokenRows cuda.Slice[int32]
+	rowGen    cuda.Slice[uint64]
+	tokenGen  cuda.Slice[uint64]
+	rowStatus cuda.Slice[int32]
 	hostRows  []int32
 
 	capacity int
-	arena    *cudamem.Arena
+	arena    *cuda.Arena
 }
 
 // newCudalayerRuntime compiles the kernels for dev and allocates the row
 // tables for capacity rows.
-func newCudalayerRuntime(dev *cuda.Device, tracker *cudamem.Tracker, capacity int) (_ *cudalayerRuntime, resultErr error) {
+func newCudalayerRuntime(dev *cuda.Device, tracker *cuda.Tracker, capacity int) (_ *cudalayerRuntime, resultErr error) {
 	if dev == nil || capacity <= 0 {
 		return nil, errors.New("cudalayer runtime: invalid configuration")
 	}
@@ -83,7 +82,7 @@ func newCudalayerRuntime(dev *cuda.Device, tracker *cudamem.Tracker, capacity in
 	if err != nil {
 		return nil, fmt.Errorf("cudalayer runtime: compute capability: %w", err)
 	}
-	compiled, err := cudalayer.Compile(major, minor)
+	compiled, err := cudalayer.CompileLayer(major, minor)
 	if err != nil {
 		return nil, fmt.Errorf("cudalayer runtime: %w", err)
 	}
@@ -91,7 +90,7 @@ func newCudalayerRuntime(dev *cuda.Device, tracker *cudamem.Tracker, capacity in
 	if err != nil {
 		return nil, fmt.Errorf("cudalayer runtime: %w", err)
 	}
-	r := &cudalayerRuntime{mod: mod, capacity: capacity, arena: cudamem.NewTrackedArena(dev, tracker)}
+	r := &cudalayerRuntime{mod: mod, capacity: capacity, arena: cuda.NewTrackedArena(dev, tracker)}
 	defer func() {
 		if resultErr != nil {
 			_ = r.close()
@@ -111,10 +110,10 @@ func newCudalayerRuntime(dev *cuda.Device, tracker *cudamem.Tracker, capacity in
 		}
 	}
 
-	r.tokenRows = cudamem.AllocIn[int32](r.arena, "cudalayer-token-rows", capacity)
-	r.rowGen = cudamem.AllocIn[uint64](r.arena, "cudalayer-row-generations", capacity)
-	r.tokenGen = cudamem.AllocIn[uint64](r.arena, "cudalayer-token-generations", capacity)
-	r.rowStatus = cudamem.AllocIn[int32](r.arena, "cudalayer-row-status", capacity)
+	r.tokenRows = cuda.AllocIn[int32](r.arena, "cudalayer-token-rows", capacity)
+	r.rowGen = cuda.AllocIn[uint64](r.arena, "cudalayer-row-generations", capacity)
+	r.tokenGen = cuda.AllocIn[uint64](r.arena, "cudalayer-token-generations", capacity)
+	r.rowStatus = cuda.AllocIn[int32](r.arena, "cudalayer-row-status", capacity)
 	if err := r.arena.Err(); err != nil {
 		return nil, fmt.Errorf("cudalayer runtime: %w", err)
 	}
@@ -151,7 +150,7 @@ func (r *cudalayerRuntime) applies(w *GPULayerWeights, batch int, prefill bool) 
 }
 
 // qkv runs the input norm and the Q, K and V projections for batch rows.
-func (r *cudalayerRuntime) qkv(launcher func(*cuda.Kernel) *cudalaunch.Launcher, sp *GPUBatchScratchpad, w *GPULayerWeights, cfg *ModelConfig, batch int) error {
+func (r *cudalayerRuntime) qkv(launcher func(*cuda.Kernel) *cuda.Launcher, sp *GPUBatchScratchpad, w *GPULayerWeights, cfg *ModelConfig, batch int) error {
 	dim := cfg.HiddenSize
 	qDim := cfg.NumAttentionHeads * cfg.HeadDim()
 	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()
@@ -165,7 +164,7 @@ func (r *cudalayerRuntime) qkv(launcher func(*cuda.Kernel) *cudalaunch.Launcher,
 // launch launches kernel k, the cudalayer entry named entry, with one block
 // of cudalayerThreads per batch row and the dynamic shared memory cudalayer
 // says the entry needs.
-func (r *cudalayerRuntime) launch(launcher func(*cuda.Kernel) *cudalaunch.Launcher, k *cuda.Kernel, entry string, cfg *ModelConfig, batch int, args ...any) error {
+func (r *cudalayerRuntime) launch(launcher func(*cuda.Kernel) *cuda.Launcher, k *cuda.Kernel, entry string, cfg *ModelConfig, batch int, args ...any) error {
 	shared, err := cudalayer.ProjectionNormConfig{Dim: cfg.HiddenSize, Threads: cudalayerThreads, Epsilon: cfg.RmsNormEps}.KernelSharedMemoryBytes(entry)
 	if err != nil {
 		return fmt.Errorf("cudalayer: %w", err)
@@ -177,7 +176,7 @@ func (r *cudalayerRuntime) launch(launcher func(*cuda.Kernel) *cudalaunch.Launch
 // with its residual and post norm, gate/up with SiLU, and down with its
 // residual. sp.X is updated in place; both residual kernels read only the
 // element they write.
-func (r *cudalayerRuntime) ffn(launcher func(*cuda.Kernel) *cudalaunch.Launcher, sp *GPUBatchScratchpad, w *GPULayerWeights, cfg *ModelConfig, batch int) error {
+func (r *cudalayerRuntime) ffn(launcher func(*cuda.Kernel) *cuda.Launcher, sp *GPUBatchScratchpad, w *GPULayerWeights, cfg *ModelConfig, batch int) error {
 	dim := cfg.HiddenSize
 	inter := cfg.IntermediateSize
 	// ProjectionResidualRMSNorm reads attention rows and W_O rows of dim.
@@ -231,7 +230,7 @@ func (r *cudalayerRuntime) close() error {
 	}
 	var errs []error
 	if r.arena != nil {
-		errs = append(errs, r.arena.Free())
+		errs = append(errs, r.arena.Close())
 		r.arena = nil
 	}
 	if r.mod != nil {

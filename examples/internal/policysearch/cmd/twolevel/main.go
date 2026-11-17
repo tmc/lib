@@ -24,7 +24,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/pdsim"
 	"github.com/tmc/lib/examples/internal/policysearch"
-	"github.com/tmc/lib/nvidia/x/goodput"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 var (
@@ -88,7 +88,7 @@ type scope struct {
 func main() {
 	log.SetFlags(0)
 	flag.Parse()
-	slo := goodput.SLO{TTFTP99: *ttft, ITLP99: *itl}
+	slo := timing.SLO{TTFTP99: *ttft, ITLP99: *itl}
 	m := pdsim.DefaultL4Llama1BCostModel()
 
 	gpuHand, err := policysearch.HandGrid(m)
@@ -125,9 +125,9 @@ func main() {
 	}
 }
 
-func run(sc scope, rg regime, slo goodput.SLO) row {
+func run(sc scope, rg regime, slo timing.SLO) row {
 	start := time.Now()
-	ladder := goodput.Ladder{Lo: 0.25, Hi: 64, Tol: 0.05, Runs: 2, Requests: *requests, SLO: slo}
+	ladder := timing.Ladder{Lo: 0.25, Hi: 64, Tol: 0.05, Runs: 2, Requests: *requests, SLO: slo}
 	sim := &policysearch.Simulator{Config: sc.cfg, SLO: slo}
 	search := &policysearch.RateEvaluator{Sim: sim, Ladder: ladder}
 	held := &policysearch.RateEvaluator{Sim: sim, Ladder: ladder, Seed: *heldOut}

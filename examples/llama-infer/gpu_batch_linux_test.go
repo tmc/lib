@@ -6,8 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDABatchArgmaxTieAndLowestFiniteValue(t *testing.T) {
@@ -30,20 +29,20 @@ func TestCUDABatchArgmaxTieAndLowestFiniteValue(t *testing.T) {
 	// Indices 1 and 257 are reduced by different threads. Equal maxima must
 	// choose the lowest vocabulary index, matching the scalar sampler.
 	logits[1], logits[257] = 7, 7
-	deviceLogits, err := cudamem.Alloc[float32](dev, len(logits))
+	deviceLogits, err := cuda.Alloc[float32](dev, len(logits))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer deviceLogits.Free()
-	deviceTokens, err := cudamem.Alloc[int32](dev, rows)
+	defer deviceLogits.Close()
+	deviceTokens, err := cuda.Alloc[int32](dev, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer deviceTokens.Free()
+	defer deviceTokens.Close()
 	if err := deviceLogits.CopyFromHost(logits); err != nil {
 		t.Fatal(err)
 	}
-	if err := cudalaunch.OwnedKernel(modules.BatchArgmax).Grid(rows, 1, 1).Block(256, 1, 1).On(stream).
+	if err := cuda.OwnedKernel(modules.BatchArgmax).Grid(rows, 1, 1).Block(256, 1, 1).On(stream).
 		Launch(deviceLogits, deviceTokens, int32(vocab), int32(rows)); err != nil {
 		t.Fatal(err)
 	}

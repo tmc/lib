@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 var errAfmoeTest = errors.New("injected afmoe failure")
@@ -20,7 +20,7 @@ type afmoeTestBuffer struct {
 }
 
 func (b *afmoeTestBuffer) Ptr() driver.DevicePtr { return 1 }
-func (b *afmoeTestBuffer) Free() error {
+func (b *afmoeTestBuffer) Close() error {
 	if b.failFree {
 		b.failFree = false
 		return errAfmoeTest

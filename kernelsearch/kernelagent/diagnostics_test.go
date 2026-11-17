@@ -3,11 +3,11 @@ package kernelagent
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func diagnosticFixture() *DiagnosticInput {
-	return &DiagnosticInput{IncumbentID: "base", WorkloadKey: "work", Target: "sm_fixture", Source: "synthetic caller-bound fixture", Inventory: cuptipcsampling.ReasonInventory{CUPTIVersion: 27, Reasons: []cuptipcsampling.StallReason{{Index: 1, Name: "memory"}, {Index: 2, Name: "selected-zero"}, {Index: 3, Name: "not-selected"}}}, Selected: []uint32{1, 2}, Batch: cuptipcsampling.Batch{CUPTIVersion: 27, Valid: true, TotalSamples: 10, PCs: []cuptipcsampling.PC{{Reasons: []cuptipcsampling.StallSamples{{Index: 1, Samples: 10}, {Index: 2, Samples: 0}}}}}}
+	return &DiagnosticInput{IncumbentID: "base", WorkloadKey: "work", Target: "sm_fixture", Source: "synthetic caller-bound fixture", Inventory: cuptix.ReasonInventory{CUPTIVersion: 27, Reasons: []cuptix.StallReason{{Index: 1, Name: "memory"}, {Index: 2, Name: "selected-zero"}, {Index: 3, Name: "not-selected"}}}, Selected: []uint32{1, 2}, Batch: cuptix.Batch{CUPTIVersion: 27, Valid: true, TotalSamples: 10, PCs: []cuptix.PC{{Reasons: []cuptix.StallSamples{{Index: 1, Samples: 10}, {Index: 2, Samples: 0}}}}}}
 }
 
 func TestStallCounterAbsentNotZero(t *testing.T) {
@@ -39,7 +39,7 @@ func TestInferredBottleneckLabeledInferred(t *testing.T) {
 }
 
 func TestDiagnosticBoundsAndIdentity(t *testing.T) {
-	for _, change := range []func(*DiagnosticInput){func(x *DiagnosticInput) { x.IncumbentID = "stale" }, func(x *DiagnosticInput) { x.WorkloadKey = "stale" }, func(x *DiagnosticInput) { x.Target = "stale" }, func(x *DiagnosticInput) { x.Batch.Valid = false }, func(x *DiagnosticInput) { x.Batch.PCs = make([]cuptipcsampling.PC, 257) }, func(x *DiagnosticInput) { x.Batch.PCs[0].Reasons[0].Index = 99 }} {
+	for _, change := range []func(*DiagnosticInput){func(x *DiagnosticInput) { x.IncumbentID = "stale" }, func(x *DiagnosticInput) { x.WorkloadKey = "stale" }, func(x *DiagnosticInput) { x.Target = "stale" }, func(x *DiagnosticInput) { x.Batch.Valid = false }, func(x *DiagnosticInput) { x.Batch.PCs = make([]cuptix.PC, 257) }, func(x *DiagnosticInput) { x.Batch.PCs[0].Reasons[0].Index = 99 }} {
 		in := diagnosticFixture()
 		change(in)
 		if _, err := Summarize(in, "base", "work", "sm_fixture", []string{"memory"}); err == nil {

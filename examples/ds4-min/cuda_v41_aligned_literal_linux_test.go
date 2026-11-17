@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // Builds literal pinned C kernels with bounded single-column ABI adaptation.
@@ -78,11 +78,11 @@ func v41AlignedLiteralModule(t *testing.T, r *cudaFoundation) (driver.Module, dr
 		t.Fatal("owned type prefix absent")
 	}
 	source := cudaV41AlignedQ8Source[:prefixEnd] + "\n#define WARP_SIZE 32\n#define QK8_1 32\n#define CUDA_QUANTIZE_BLOCK_SIZE 256\n#define ggml_cuda_dp4a __dp4a\ntypedef v41_q81 block_q8_1;\n" + max + sum + q + m
-	p, e := compileCUDAV41Device(source, nvrtcx.WithName("literal_v41_aligned_q8.cu"), nvrtcx.WithDeviceArch(r.device), nvrtcx.WithFlag("--use_fast_math"))
+	p, e := compileCUDAV41Device(source, nvrtc.WithName("literal_v41_aligned_q8.cu"), nvrtc.WithDeviceArch(r.device), nvrtc.WithFlag("--use_fast_math"))
 	if e != nil {
 		t.Fatal(e)
 	}
-	module, _, e := p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	module, _, e := p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if module != 0 {
 		t.Cleanup(func() {
 			if e := r.device.WithContext(func() error {

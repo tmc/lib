@@ -6,7 +6,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestAFMoENativeAttentionPrefill compares the tensor-core prompt attention
@@ -56,9 +56,9 @@ func TestAFMoENativeAttentionPrefill(t *testing.T) {
 			gh := afmoeNativeRandom(r, tt.tokens*width, 2)
 			q, keys, values := afmoeNativeUpload(t, dev, qh), afmoeNativeUpload(t, dev, kh), afmoeNativeUpload(t, dev, vh)
 			gate := afmoeNativeUpload(t, dev, gh)
-			alloc := func() cudamem.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, tt.tokens*width)) }
+			alloc := func() cuda.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, tt.tokens*width)) }
 			oldOut, oldGated, newOut, newGated := alloc(), alloc(), alloc(), alloc()
-			old := func(out cudamem.Slice[float32], gated bool) func() error {
+			old := func(out cuda.Slice[float32], gated bool) func() error {
 				return func() error {
 					if err := m.emitDecodeTokens(q, keys, values, out, s, tt.pos, tt.tokens, tt.window, emit); err != nil || !gated {
 						return err
@@ -66,10 +66,10 @@ func TestAFMoENativeAttentionPrefill(t *testing.T) {
 					return m.emitGate(out, gate, emit)
 				}
 			}
-			tc := func(out, g cudamem.Slice[float32]) func() error {
+			tc := func(out, g cuda.Slice[float32]) func() error {
 				return func() error { return m.emitPrefill(q, keys, values, g, out, s, tt.pos, tt.tokens, tt.window, emit) }
 			}
-			for _, f := range []func() error{old(oldOut, false), old(oldGated, true), tc(newOut, cudamem.Slice[float32]{}), tc(newGated, gate)} {
+			for _, f := range []func() error{old(oldOut, false), old(oldGated, true), tc(newOut, cuda.Slice[float32]{}), tc(newGated, gate)} {
 				if err := f(); err != nil {
 					t.Fatal(err)
 				}

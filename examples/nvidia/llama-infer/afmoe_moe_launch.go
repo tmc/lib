@@ -6,15 +6,13 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // afmoeExpertTables owns three device pointer tables and holds leases on their
 // original BF16 matrices. Closing tables before weights prevents an indirect
 // kernel argument from outliving its underlying allocation.
 type afmoeExpertTables struct {
-	gate, up, down cudamem.Slice[uint64]
+	gate, up, down cuda.Slice[uint64]
 	dev            *cuda.Device
 	hidden         int
 	intermediate   int
@@ -55,7 +53,7 @@ func newAFMoEExpertTables(dev *cuda.Device, gate, up, down []deviceWeight, hidde
 	}()
 	for i, item := range []struct {
 		weights []deviceWeight
-		dst     *cudamem.Slice[uint64]
+		dst     *cuda.Slice[uint64]
 	}{
 		{gate, &t.gate}, {up, &t.up}, {down, &t.down},
 	} {
@@ -77,7 +75,7 @@ func newAFMoEExpertTables(dev *cuda.Device, gate, up, down []deviceWeight, hidde
 			}
 			t.matrices = append(t.matrices, r)
 		}
-		if *item.dst, err = cudamem.Alloc[uint64](dev, experts); err != nil {
+		if *item.dst, err = cuda.Alloc[uint64](dev, experts); err != nil {
 			return nil, fmt.Errorf("afmoe expert tables: allocate table: %w", err)
 		}
 		if err := item.dst.CopyFromHost(addresses); err != nil {
@@ -112,10 +110,10 @@ func (t *afmoeExpertTables) Close() error {
 	return nil
 }
 
-func afmoeBF16Matrix(w deviceWeight, dev *cuda.Device, elements int) (cudamem.Slice[uint16], error) {
-	b, ok := w.buf.(cudamem.Slice[uint16])
+func afmoeBF16Matrix(w deviceWeight, dev *cuda.Device, elements int) (cuda.Slice[uint16], error) {
+	b, ok := w.buf.(cuda.Slice[uint16])
 	if !ok || w.dtype != weightBF16 || elements < 1 || b.Len() != elements || b.Ptr() == 0 || b.Device() != dev {
-		return cudamem.Slice[uint16]{}, fmt.Errorf("invalid BF16 matrix, size or device")
+		return cuda.Slice[uint16]{}, fmt.Errorf("invalid BF16 matrix, size or device")
 	}
 	return b, nil
 }
@@ -123,11 +121,11 @@ func afmoeBF16Matrix(w deviceWeight, dev *cuda.Device, elements int) (cudamem.Sl
 // emitDenseMLP emits the first dense layers' SwiGLU, with BF16 rounding after
 // each linear, the SiLU and the gate/up multiplication. It uses the dense
 // intermediate width (Mini6144), independently of the routed width (1024).
-func (m *afmoeMoEKernels) emitDenseMLP(gate, up, down deviceWeight, input, activation, output cudamem.Slice[float32], hidden, intermediate int, emit afmoeKernelEmitter) error {
+func (m *afmoeMoEKernels) emitDenseMLP(gate, up, down deviceWeight, input, activation, output cuda.Slice[float32], hidden, intermediate int, emit afmoeKernelEmitter) error {
 	if m == nil || m.mod == 0 || m.dev == nil || m.gateUpFn == 0 || m.downFn == 0 || emit == nil || hidden < 1 || hidden > 32768 || intermediate < 1 || intermediate > 32768 {
 		return fmt.Errorf("afmoe dense mlp: invalid module, emitter or dimensions")
 	}
-	var matrices [3]cudamem.Slice[uint16]
+	var matrices [3]cuda.Slice[uint16]
 	var ranges []afmoeMemoryRange
 	for i, w := range []deviceWeight{gate, up, down} {
 		b, err := afmoeBF16Matrix(w, m.dev, hidden*intermediate)
@@ -143,7 +141,7 @@ func (m *afmoeMoEKernels) emitDenseMLP(gate, up, down deviceWeight, input, activ
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[float32]
+		s    cuda.Slice[float32]
 		n    int
 	}{
 		{"dense input", input, hidden}, {"dense activation", activation, intermediate}, {"dense output", output, hidden},
@@ -160,10 +158,10 @@ func (m *afmoeMoEKernels) emitDenseMLP(gate, up, down deviceWeight, input, activ
 	if err := afmoeDisjointMemory(ranges); err != nil {
 		return err
 	}
-	if err := emit(cudalaunch.Kernel(m.gateUpFn).Grid(uint32(intermediate), 1, 1).Block(128, 1, 1), input, matrices[0], matrices[1], activation, int32(hidden), int32(intermediate)); err != nil {
+	if err := emit(cuda.RawKernel(m.gateUpFn).Grid(uint32(intermediate), 1, 1).Block(128, 1, 1), input, matrices[0], matrices[1], activation, int32(hidden), int32(intermediate)); err != nil {
 		return fmt.Errorf("emit afmoe dense gate/up: %w", err)
 	}
-	if err := emit(cudalaunch.Kernel(m.downFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1), activation, matrices[2], output, int32(intermediate), int32(hidden)); err != nil {
+	if err := emit(cuda.RawKernel(m.downFn).Grid(uint32(hidden), 1, 1).Block(128, 1, 1), activation, matrices[2], output, int32(intermediate), int32(hidden)); err != nil {
 		return fmt.Errorf("emit afmoe dense down: %w", err)
 	}
 	return nil
@@ -173,11 +171,11 @@ func (m *afmoeMoEKernels) emitDenseMLP(gate, up, down deviceWeight, input, activ
 // except Weights stores FP32 routing weights. Every buffer must be distinct
 // and on the tables' device.
 type afmoeMoEBuffers struct {
-	Input, Logits, Weights cudamem.Slice[float32]
-	SharedAct, SharedOut   cudamem.Slice[float32]
-	RoutedAct, RoutedOut   cudamem.Slice[float32]
-	Output                 cudamem.Slice[float32]
-	IDs, Fault             cudamem.Slice[int32]
+	Input, Logits, Weights cuda.Slice[float32]
+	SharedAct, SharedOut   cuda.Slice[float32]
+	RoutedAct, RoutedOut   cuda.Slice[float32]
+	Output                 cuda.Slice[float32]
+	IDs, Fault             cuda.Slice[int32]
 }
 
 // emitMoE emits one ordered scalar-token shared+routed MLP. emit must retain
@@ -186,7 +184,7 @@ type afmoeMoEBuffers struct {
 // and stream synchronization, afmoeCheckFaults must succeed before any result
 // derived from Output reaches the host. Emission does not initialize CUDA or
 // run any kernel by itself.
-func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bias cudamem.Slice[float32], sharedGate, sharedUp, sharedDown deviceWeight, b *afmoeMoEBuffers, topK int, normalize bool, epsilon, scale float32, wide bool, emit func(*cudalaunch.Launcher, ...any) error) error {
+func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bias cuda.Slice[float32], sharedGate, sharedUp, sharedDown deviceWeight, b *afmoeMoEBuffers, topK int, normalize bool, epsilon, scale float32, wide bool, emit func(*cuda.Launcher, ...any) error) error {
 	if m == nil || m.mod == 0 || m.dev == nil || emit == nil || t == nil || b == nil {
 		return fmt.Errorf("afmoe emit moe: missing module, tables, buffers or emitter")
 	}
@@ -230,7 +228,7 @@ func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bia
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[float32]
+		s    cuda.Slice[float32]
 		n    int
 	}{
 		{"input", b.Input, h}, {"logits", b.Logits, experts}, {"route weights", b.Weights, topK},
@@ -244,7 +242,7 @@ func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bia
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[int32]
+		s    cuda.Slice[int32]
 		n    int
 	}{
 		{"route IDs", b.IDs, topK}, {"fault", b.Fault, 1},
@@ -255,7 +253,7 @@ func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bia
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[uint64]
+		s    cuda.Slice[uint64]
 	}{
 		{"gate table", t.gate}, {"up table", t.up}, {"down table", t.down},
 	} {
@@ -265,7 +263,7 @@ func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bia
 	}
 	for _, item := range []struct {
 		name string
-		s    cudamem.Slice[uint16]
+		s    cuda.Slice[uint16]
 	}{
 		{"router matrix", routerBuffer}, {"shared gate", gateBuffer},
 		{"shared up", upBuffer}, {"shared down", downBuffer},
@@ -287,17 +285,17 @@ func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bia
 		accumulation = 1
 	}
 	for _, launch := range []struct {
-		l    *cudalaunch.Launcher
+		l    *cuda.Launcher
 		args []any
 	}{
-		{cudalaunch.Kernel(m.clearFaultFn).Grid(1, 1, 1).Block(1, 1, 1), []any{b.Fault}},
-		{cudalaunch.Kernel(m.routerLinearFn).Grid(uint32(experts), 1, 1).Block(128, 1, 1), []any{b.Input, routerBuffer, b.Logits, int32(h), int32(experts)}},
-		{cudalaunch.Kernel(m.routeFn).Grid(1, 1, 1).Block(128, 1, 1), []any{b.Logits, bias, b.IDs, b.Weights, b.Fault, int32(experts), int32(topK), norm, epsilon, scale}},
-		{cudalaunch.Kernel(m.gateUpFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1), []any{b.Input, gateBuffer, upBuffer, b.SharedAct, int32(h), int32(inter)}},
-		{cudalaunch.Kernel(m.downFn).Grid(uint32(h), 1, 1).Block(128, 1, 1), []any{b.SharedAct, downBuffer, b.SharedOut, int32(inter), int32(h)}},
-		{cudalaunch.Kernel(m.selectedGateFn).Grid(uint32(inter), uint32(topK), 1).Block(128, 1, 1), []any{b.Input, t.gate, t.up, b.IDs, b.RoutedAct, int32(h), int32(inter), int32(topK), b.Fault}},
-		{cudalaunch.Kernel(m.selectedDownFn).Grid(uint32(h), uint32(topK), 1).Block(128, 1, 1), []any{b.RoutedAct, t.down, b.IDs, b.RoutedOut, int32(inter), int32(h), int32(topK), b.Fault}},
-		{cudalaunch.Kernel(m.combineFn).Grid(uint32((h+127)/128), 1, 1).Block(128, 1, 1), []any{b.SharedOut, b.RoutedOut, b.IDs, b.Weights, b.Output, int32(h), int32(topK), accumulation, b.Fault}},
+		{cuda.RawKernel(m.clearFaultFn).Grid(1, 1, 1).Block(1, 1, 1), []any{b.Fault}},
+		{cuda.RawKernel(m.routerLinearFn).Grid(uint32(experts), 1, 1).Block(128, 1, 1), []any{b.Input, routerBuffer, b.Logits, int32(h), int32(experts)}},
+		{cuda.RawKernel(m.routeFn).Grid(1, 1, 1).Block(128, 1, 1), []any{b.Logits, bias, b.IDs, b.Weights, b.Fault, int32(experts), int32(topK), norm, epsilon, scale}},
+		{cuda.RawKernel(m.gateUpFn).Grid(uint32(inter), 1, 1).Block(128, 1, 1), []any{b.Input, gateBuffer, upBuffer, b.SharedAct, int32(h), int32(inter)}},
+		{cuda.RawKernel(m.downFn).Grid(uint32(h), 1, 1).Block(128, 1, 1), []any{b.SharedAct, downBuffer, b.SharedOut, int32(inter), int32(h)}},
+		{cuda.RawKernel(m.selectedGateFn).Grid(uint32(inter), uint32(topK), 1).Block(128, 1, 1), []any{b.Input, t.gate, t.up, b.IDs, b.RoutedAct, int32(h), int32(inter), int32(topK), b.Fault}},
+		{cuda.RawKernel(m.selectedDownFn).Grid(uint32(h), uint32(topK), 1).Block(128, 1, 1), []any{b.RoutedAct, t.down, b.IDs, b.RoutedOut, int32(inter), int32(h), int32(topK), b.Fault}},
+		{cuda.RawKernel(m.combineFn).Grid(uint32((h+127)/128), 1, 1).Block(128, 1, 1), []any{b.SharedOut, b.RoutedOut, b.IDs, b.Weights, b.Output, int32(h), int32(topK), accumulation, b.Fault}},
 	} {
 		if err := emit(launch.l, launch.args...); err != nil {
 			return fmt.Errorf("emit afmoe moe kernel: %w", err)
@@ -309,7 +307,7 @@ func (m *afmoeMoEKernels) emitMoE(t *afmoeExpertTables, router deviceWeight, bia
 // afmoeCheckFaults reads the per-layer fault words after stream
 // synchronization. Word i belongs to layer first+i; the first nonzero word
 // is reported, since a fault corrupts every later layer's input.
-func afmoeCheckFaults(faults cudamem.Slice[int32], first int) error {
+func afmoeCheckFaults(faults cuda.Slice[int32], first int) error {
 	if faults.Len() < 1 || faults.Ptr() == 0 {
 		return fmt.Errorf("afmoe moe: missing fault buffer")
 	}

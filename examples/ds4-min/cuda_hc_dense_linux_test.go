@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/lm/quant"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Frozen before the first physical run. This extends the existing HC gate to
@@ -171,7 +171,7 @@ func TestCUDAHCDenseProjection(t *testing.T) {
 
 // Added after attempt12: poisoning and the explicit +/-8 assertion strengthen
 // missing-store and fixture-drift controls without changing values or tolerances.
-func cudaHCDensePoison(t *testing.T, out cudamem.Slice[float32]) {
+func cudaHCDensePoison(t *testing.T, out cuda.Slice[float32]) {
 	t.Helper()
 	poison := make([]float32, out.Len())
 	for i := range poison {

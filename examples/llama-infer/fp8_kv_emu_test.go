@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 func float32Bytes(x []float32) []byte {
@@ -43,19 +43,19 @@ func TestFP8KVKernelsFollowLayout(t *testing.T) {
 				k[i] = float32(i) - 3.5
 				v[i] = 2 * float32(i%5)
 			}
-			out := emuRun(t, cudahostemu.Program{
+			out := emuRun(t, hostemu.Program{
 				Source: src,
 				Launch: "eg_emu_launch(dim3(1), dim3(" + strconv.Itoa(heads*dim) + "), 0, FP8StoreKV, k, v, kc, vc, ks, vs, " + strconv.Itoa(pos) + ");\n" +
 					"    eg_emu_launch(dim3(2), dim3(8), 0, FP8DequantKV, kc, vc, ks, vs, ko, vo, " + strconv.Itoa(pos+1) + ")",
-				Buffers: []cudahostemu.Buffer{
+				Buffers: []hostemu.Buffer{
 					{Name: "k", CType: "float", Data: float32Bytes(k)},
 					{Name: "v", CType: "float", Data: float32Bytes(v)},
 					{Name: "kc", CType: "unsigned char", Data: make([]byte, l.Elements())},
 					{Name: "vc", CType: "unsigned char", Data: make([]byte, l.Elements())},
 					{Name: "ks", CType: "float", Data: float32Bytes(scales)},
 					{Name: "vs", CType: "float", Data: float32Bytes(scales)},
-					{Name: "ko", CType: "float", Data: cudahostemu.Poison(4 * (pos + 1) * heads * dim)},
-					{Name: "vo", CType: "float", Data: cudahostemu.Poison(4 * (pos + 1) * heads * dim)},
+					{Name: "ko", CType: "float", Data: hostemu.Poison(4 * (pos + 1) * heads * dim)},
+					{Name: "vo", CType: "float", Data: hostemu.Poison(4 * (pos + 1) * heads * dim)},
 				},
 			})
 			f32 := func(name string, i int) float32 {

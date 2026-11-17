@@ -11,8 +11,7 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_shape_output.cu
@@ -25,7 +24,7 @@ type shapeOutputWeights struct {
 // encodeShapeOutput consumes the current four HC lanes and writes all logits.
 // The module owner must keep weightEntry and the borrowed weights/buffers live
 // until stream completion. No head is admitted through metadata alone.
-func encodeShapeOutput(state *cudaShapeForward, binding *dsv4shape.Binding, hc *cudaShapeHCMix, collapse *cudaShapeHC, weightEntry driver.Function, w shapeOutputWeights, quant cudamem.Slice[byte], logits cudamem.Slice[float32], rmsEpsilon, hcEpsilon float32) error {
+func encodeShapeOutput(state *cudaShapeForward, binding *dsv4shape.Binding, hc *cudaShapeHCMix, collapse *cudaShapeHC, weightEntry driver.Function, w shapeOutputWeights, quant cuda.Slice[byte], logits cuda.Slice[float32], rmsEpsilon, hcEpsilon float32) error {
 	if state == nil || state.closed || hc == nil || hc.closed || hc.module == 0 || hc.norm == 0 || hc.project == 0 || weightEntry == 0 || hc.r != state.r || hc.config != state.plan.config {
 		return errors.New("cuda shape output: invalid state or module")
 	}
@@ -93,16 +92,16 @@ func encodeShapeOutput(state *cudaShapeForward, binding *dsv4shape.Binding, hc *
 	r := state.r
 	if err := r.withContext(func() error {
 		stream := r.stream()
-		if err := cudalaunch.Kernel(hc.norm).Grid(1, 1, 1).Block(256, 1, 1).On(stream).Launch(state.scratch["output_flat"], state.scratch["cur"], uint32(c.HC*c.Embed), uint32(1), rmsEpsilon); err != nil {
+		if err := cuda.RawKernel(hc.norm).Grid(1, 1, 1).Block(256, 1, 1).On(stream).Launch(state.scratch["output_flat"], state.scratch["cur"], uint32(c.HC*c.Embed), uint32(1), rmsEpsilon); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(hc.project).Grid(uint32(c.HC), 1, 1).Block(32, 1, 1).On(stream).Launch(state.scratch["output_pre"], w.fn.device, state.scratch["output_flat"], uint64(c.HC*c.Embed), uint64(c.HC), uint64(1)); err != nil {
+		if err := cuda.RawKernel(hc.project).Grid(uint32(c.HC), 1, 1).Block(32, 1, 1).On(stream).Launch(state.scratch["output_pre"], w.fn.device, state.scratch["output_flat"], uint64(c.HC*c.Embed), uint64(c.HC), uint64(1)); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(weightEntry).Grid(1, 1, 1).Block(256, 1, 1).On(stream).Launch(state.scratch["output_weights"], state.scratch["output_pre"], w.scale.device, w.base.device, uint32(c.HC), uint32(1), hcEpsilon); err != nil {
+		if err := cuda.RawKernel(weightEntry).Grid(1, 1, 1).Block(256, 1, 1).On(stream).Launch(state.scratch["output_weights"], state.scratch["output_pre"], w.scale.device, w.base.device, uint32(c.HC), uint32(1), hcEpsilon); err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(collapse.collapse).Grid(uint32((c.Embed+255)/256), 1, 1).Block(256, 1, 1).On(stream).Launch(state.scratch["output_embd"], state.scratch["cur"], state.scratch["output_weights"], uint32(c.Embed), uint32(c.HC), uint32(1), uint32(c.HC))
+		return cuda.RawKernel(collapse.collapse).Grid(uint32((c.Embed+255)/256), 1, 1).Block(256, 1, 1).On(stream).Launch(state.scratch["output_embd"], state.scratch["cur"], state.scratch["output_weights"], uint32(c.Embed), uint32(c.HC), uint32(1), uint32(c.HC))
 	}); err != nil {
 		return err
 	}

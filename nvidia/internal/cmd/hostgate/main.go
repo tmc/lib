@@ -38,7 +38,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/gotest"
-	"github.com/tmc/lib/nvidia/x/hoststate"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 type checkResult struct {
@@ -52,7 +52,7 @@ type checkResult struct {
 	Detail   string        `json:"detail,omitempty"`
 	Output   string        `json:"output,omitempty"`
 
-	Host *hoststate.State `json:"host,omitempty"` // sampled when the check started
+	Host *timing.State `json:"host,omitempty"` // sampled when the check started
 
 	report *gotest.Report // go test checks only
 }
@@ -111,7 +111,7 @@ func main() {
 	startAll := time.Now()
 	for _, c := range checks {
 		fmt.Fprintf(os.Stdout, "==> %s\n", c.name)
-		host, hostErr := hoststate.Sample()
+		host, hostErr := timing.Sample()
 		t0 := time.Now()
 		res := c.fn()
 		res.Name = c.name
@@ -133,7 +133,7 @@ func main() {
 	if *stressFlag {
 		printStress(os.Stdout, results)
 	}
-	host, err := hoststate.Sample()
+	host, err := timing.Sample()
 	printHost(os.Stdout, host, err)
 	if *jsonFlag {
 		enc := json.NewEncoder(os.Stdout)
@@ -152,7 +152,7 @@ const busyLoadPerCPU = 1.0
 // printHost reports the host's state, so a failure on a busy host is not
 // read as a defect without a second look, and a pass on one is not read as
 // proof the code tolerates no load.
-func printHost(w io.Writer, s hoststate.State, err error) {
+func printHost(w io.Writer, s timing.State, err error) {
 	switch {
 	case err != nil:
 		fmt.Fprintf(w, "HOST: unknown (%v)\n", err)
@@ -178,13 +178,24 @@ func goTestCheck(name, dir, run string, pkgs ...string) namedCheck {
 	return namedCheck{name: name, fn: func() checkResult { return test(1, 1, nil) }, test: test}
 }
 
+func hasGoMod(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, "go.mod"))
+	return err == nil && !info.IsDir()
+}
+
 func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	nvidiaDir := filepath.Join(root, "nvidia")
+	xCmdDir := filepath.Join(nvidiaDir, "x", "cmd")
+	mcpDir := filepath.Join(xCmdDir, "cudahotswapmcp")
 	examplesDir := filepath.Join(root, "examples")
 	nvidiaPkgs := []string{"./..."}
+	xCmdPkgs := []string{"./..."}
+	mcpPkgs := []string{"./..."}
 	examplesPkgs := []string{"./mk/...", "./llama-infer/...", "./nvidia/...", "./x/...", "./internal/..."}
 	if pkgOverride != "" {
 		nvidiaPkgs = strings.Split(pkgOverride, ",")
+		xCmdPkgs = strings.Split(pkgOverride, ",")
+		mcpPkgs = strings.Split(pkgOverride, ",")
 		examplesPkgs = strings.Split(pkgOverride, ",")
 	}
 
@@ -200,10 +211,17 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 		fn:   func() checkResult { return runGofmt(root, "nvidia", "examples") },
 	})
 
-	for _, mod := range []struct{ name, dir string }{
-		{"nvidia", nvidiaDir},
-		{"examples", examplesDir},
-	} {
+	type modEntry struct{ name, dir string }
+	mods := []modEntry{{"nvidia", nvidiaDir}}
+	if hasGoMod(xCmdDir) {
+		mods = append(mods, modEntry{"x/cmd", xCmdDir})
+	}
+	if hasGoMod(mcpDir) {
+		mods = append(mods, modEntry{"x/cmd/cudahotswapmcp", mcpDir})
+	}
+	mods = append(mods, modEntry{"examples", examplesDir})
+
+	for _, mod := range mods {
 		for _, target := range targets {
 			mod := mod
 			target := target
@@ -226,8 +244,14 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 		},
 		goTestCheck("upstream/TestUpstreamOutputs", nvidiaDir, "^TestUpstreamOutputs$", "."),
 		goTestCheck("test/nvidia", nvidiaDir, testRun, nvidiaPkgs...),
-		goTestCheck("test/examples", examplesDir, testRun, examplesPkgs...),
 	)
+	if hasGoMod(xCmdDir) {
+		checks = append(checks, goTestCheck("test/x/cmd", xCmdDir, testRun, xCmdPkgs...))
+	}
+	if hasGoMod(mcpDir) {
+		checks = append(checks, goTestCheck("test/x/cmd/cudahotswapmcp", mcpDir, testRun, mcpPkgs...))
+	}
+	checks = append(checks, goTestCheck("test/examples", examplesDir, testRun, examplesPkgs...))
 	return checks
 }
 

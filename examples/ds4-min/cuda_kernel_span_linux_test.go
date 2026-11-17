@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // kernelSpan accumulates one kernel name's device occupancy.
@@ -92,7 +92,7 @@ func TestCUDAKernelSpan(t *testing.T) {
 	if err != nil {
 		t.Skipf("retain primary context: %v", err)
 	}
-	defer cuCtx.Release()
+	defer cuCtx.Close()
 
 	r, err := newCUDARuntime(modelPath, 4096)
 	if err != nil {
@@ -119,7 +119,7 @@ func TestCUDAKernelSpan(t *testing.T) {
 		t.Fatalf("synchronize after warmup: %v", err)
 	}
 
-	session, err := cuptiactivity.Start(cuptiactivity.Config{
+	session, err := cuptix.StartActivity(cuptix.ActivityConfig{
 		Kinds:       []cupti.ActivityKind{cupti.ActivityKindConcurrentKernel},
 		BufferBytes: 8 << 20,
 		MaxBuffers:  256,
@@ -303,7 +303,7 @@ func TestCUDADecodeKernelSpan(t *testing.T) {
 	if err != nil {
 		t.Skipf("retain primary context: %v", err)
 	}
-	defer cuCtx.Release()
+	defer cuCtx.Close()
 
 	r, err := newCUDARuntime(modelPath, 4096)
 	if err != nil {
@@ -336,7 +336,7 @@ func TestCUDADecodeKernelSpan(t *testing.T) {
 		t.Fatalf("synchronize after warmup: %v", err)
 	}
 
-	session, err := cuptiactivity.Start(cuptiactivity.Config{
+	session, err := cuptix.StartActivity(cuptix.ActivityConfig{
 		Kinds:       []cupti.ActivityKind{cupti.ActivityKindConcurrentKernel},
 		BufferBytes: 8 << 20,
 		MaxBuffers:  256,

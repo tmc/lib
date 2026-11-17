@@ -5,8 +5,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // A weightDType is the device storage type of the matrix weights: the
@@ -31,7 +31,7 @@ func parseWeightDType(s string) (weightDType, error) {
 // satisfies it.
 type deviceBuffer interface {
 	Ptr() driver.DevicePtr
-	Free() error
+	Close() error
 }
 
 // A deviceWeight is a matrix weight in device memory. A borrowed weight is a
@@ -61,9 +61,9 @@ func (w deviceWeight) borrow() deviceWeight {
 // view returns a borrowed view of elements [lo, hi) of w.
 func (w deviceWeight) view(lo, hi int) (deviceWeight, error) {
 	switch b := w.buf.(type) {
-	case cudamem.Slice[uint16]:
+	case cuda.Slice[uint16]:
 		w.buf = b.Slice(lo, hi)
-	case cudamem.Slice[float32]:
+	case cuda.Slice[float32]:
 		w.buf = b.Slice(lo, hi)
 	case interface{ view(lo, hi int) deviceBuffer }:
 		w.buf = b.view(lo, hi)
@@ -81,7 +81,7 @@ func (w *deviceWeight) release() error {
 		return nil
 	}
 	if !w.borrowed {
-		if err := w.buf.Free(); err != nil {
+		if err := w.buf.Close(); err != nil {
 			return err
 		}
 	}
@@ -105,8 +105,8 @@ func roundBF16(host []float32) []uint16 {
 // caller to release.
 func uploadWeight(dev *cuda.Device, host []float32, dtype weightDType) (deviceWeight, error) {
 	return uploadWeightWith(host, dtype,
-		func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) },
-		func(n int) (cudamem.Slice[uint16], error) { return cudamem.Alloc[uint16](dev, n) })
+		func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) },
+		func(n int) (cuda.Slice[uint16], error) { return cuda.Alloc[uint16](dev, n) })
 }
 
 // A hostBuffer is device memory that host values of type T copy into.
@@ -147,9 +147,9 @@ func uploadAs[T any, S hostBuffer[T]](dtype weightDType, host []T, alloc func(n 
 // storedAs reports the dtype w's buffer holds, when its type says.
 func (w deviceWeight) storedAs() (weightDType, bool) {
 	switch w.buf.(type) {
-	case cudamem.Slice[float32]:
+	case cuda.Slice[float32]:
 		return weightF32, true
-	case cudamem.Slice[uint16]:
+	case cuda.Slice[uint16]:
 		return weightBF16, true
 	}
 	return "", false

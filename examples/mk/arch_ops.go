@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/rope"
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 //go:embed arch_ops.cu

@@ -14,10 +14,10 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudamoe"
-	"github.com/tmc/lib/nvidia/x/cudaplan"
-	"github.com/tmc/lib/nvidia/x/cudaquant"
+	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	cudamoe "github.com/tmc/lib/nvidia/x/nn/moe"
+	cudaquant "github.com/tmc/lib/nvidia/x/nn/quant"
 )
 
 // ExecutionMode selects between native GPU execution and explicit host reference simulation.
@@ -1113,7 +1113,7 @@ func ProbeNativeEnvironment() (targetArch string, retErr error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: query compute capability: %v", ErrNativeUnavailable, err)
 	}
-	return cudadevicetable.TargetName(maj, min), nil
+	return devicetable.TargetName(maj, min), nil
 }
 
 // ExecuteCandidateNativeGPU executes the live step's projection, owned activation quantization,
@@ -1159,7 +1159,7 @@ func ExecuteCandidateNativeGPU(
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("%w: candidate %s compute capability: %v", ErrNativeUnavailable, entry.CandidateID, err)
 	}
-	target := cudadevicetable.TargetName(maj, min)
+	target := devicetable.TargetName(maj, min)
 	if target == "" {
 		target = entry.Arch
 	}

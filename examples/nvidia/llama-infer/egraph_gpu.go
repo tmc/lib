@@ -7,18 +7,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // An egraphLaunch is one generated kernel launch with its arguments bound.
@@ -104,17 +103,17 @@ type egraphDecoder struct {
 	// pdl holds the functions that wait for their predecessor grid at
 	// entry ([cudalower.AddPDLEntry]), which may launch programmatically.
 	pdl         map[driver.Function]bool
-	ready       map[*cudalower.Plan]cudamem.Slice[uint64]
+	ready       map[*cudalower.Plan]cuda.Slice[uint64]
 	epoch       uint32
 	deviceEpoch bool
 
-	bqkv     []cudamem.Slice[float32]
-	qkv, x2  cudamem.Slice[float32]
-	xn       cudamem.Slice[uint16]             // the normalized residual a layer reads
-	temps32  map[string]cudamem.Slice[float32] // by name
-	temps16  map[string]cudamem.Slice[uint16]
-	temps8   map[string]cudamem.Slice[uint8] // NVFP4 activations and scales
-	tempsI32 map[string]cudamem.Slice[int32] // gemm tail counters
+	bqkv     []cuda.Slice[float32]
+	qkv, x2  cuda.Slice[float32]
+	xn       cuda.Slice[uint16]             // the normalized residual a layer reads
+	temps32  map[string]cuda.Slice[float32] // by name
+	temps16  map[string]cuda.Slice[uint16]
+	temps8   map[string]cuda.Slice[uint8] // NVFP4 activations and scales
+	tempsI32 map[string]cuda.Slice[int32] // gemm tail counters
 	tempPtr  map[string]driver.DevicePtr
 
 	attnIn, post, cross [][]egraphLaunch // per layer (cross: boundaries 0..L-2)
@@ -124,26 +123,26 @@ type egraphDecoder struct {
 	// With plans.attn: the BF16 KV cache, the rotary cos|sin table, the
 	// page tables and seqlens the emitted kernels read, q in BF16, and the
 	// per-layer rotary and attention launches.
-	kc, vc     []cudamem.Slice[uint16]
-	cs         cudamem.Slice[float32]
-	ropePage   cudamem.Slice[int32] // {0}
-	seqLen1    cudamem.Slice[int32] // {1}
-	pages      cudamem.Slice[int32] // identity page table
-	qbf        cudamem.Slice[uint16]
+	kc, vc     []cuda.Slice[uint16]
+	cs         cuda.Slice[float32]
+	ropePage   cuda.Slice[int32] // {0}
+	seqLen1    cuda.Slice[int32] // {1}
+	pages      cuda.Slice[int32] // identity page table
+	qbf        cuda.Slice[uint16]
 	rope, sdpa []egraphLaunch
-	ws         cudamem.Slice[float32] // split attention partials
-	combine    []egraphLaunch         // with splits: merges ws into sp.AttnOut
+	ws         cuda.Slice[float32] // split attention partials
+	combine    []egraphLaunch      // with splits: merges ws into sp.AttnOut
 	posKind    map[driver.Function]string
 	posArgs    map[driver.Function][]egraphPosArg
 
 	pf *egraphPrefill // with plans.pf
 	// pfWS is the Stream-K workspace the prefill tile gemms share, when
 	// any of them uses Stream-K.
-	pfWS cudamem.Slice[float32]
+	pfWS cuda.Slice[float32]
 	// mmaWS holds a workspace for each split-K skinny mma, at mmaOff[name]
 	// floats. Every layer's launch of a kernel shares its workspace: they
 	// run one after another, and each leaves the counters zero.
-	mmaWS  cudamem.Slice[float32]
+	mmaWS  cuda.Slice[float32]
 	mmaOff map[string]int
 
 	// tmaps are the tensor maps of the tcgen05 gemms ([cudalower.UMMAGEMM]),
@@ -208,7 +207,7 @@ func (eg *egraphDecoder) clearKV(cfg *ModelConfig) error {
 		return err
 	}
 	for i := range eg.kc {
-		for _, c := range []cudamem.Slice[uint16]{eg.kc[i], eg.vc[i]} {
+		for _, c := range []cuda.Slice[uint16]{eg.kc[i], eg.vc[i]} {
 			if c.Len() != n {
 				return fmt.Errorf("egraph layer %d kv cache has %d elements, want %d", i, c.Len(), n)
 			}
@@ -286,7 +285,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 	if err != nil {
 		return nil, fmt.Errorf("read compute capability: %w", err)
 	}
-	if err := checkEgraphTarget(cudadevicetable.TargetName(major, minor), opt.Profile); err != nil {
+	if err := checkEgraphTarget(devicetable.TargetName(major, minor), opt.Profile); err != nil {
 		return nil, err
 	}
 	bias := len(gpuW.Layers) > 0 && gpuW.Layers[0].QBias.Len() > 0
@@ -310,12 +309,12 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 		megas:       make(map[*cudalower.Plan]cudalower.Megakernel),
 		fns:         make(map[string]driver.Function),
 		pdl:         make(map[driver.Function]bool),
-		ready:       make(map[*cudalower.Plan]cudamem.Slice[uint64]),
+		ready:       make(map[*cudalower.Plan]cuda.Slice[uint64]),
 		deviceEpoch: opt.Mega,
-		temps32:     make(map[string]cudamem.Slice[float32]),
-		temps16:     make(map[string]cudamem.Slice[uint16]),
-		temps8:      make(map[string]cudamem.Slice[uint8]),
-		tempsI32:    make(map[string]cudamem.Slice[int32]),
+		temps32:     make(map[string]cuda.Slice[float32]),
+		temps16:     make(map[string]cuda.Slice[uint16]),
+		temps8:      make(map[string]cuda.Slice[uint8]),
+		tempsI32:    make(map[string]cuda.Slice[int32]),
 		tempPtr:     make(map[string]driver.DevicePtr),
 		posKind:     make(map[driver.Function]string),
 		posArgs:     make(map[driver.Function][]egraphPosArg),
@@ -343,7 +342,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			}
 			eg.megas[p] = m
 			words := max(m.ReadyWords(), len(m.Stages)+1)
-			if eg.ready[p], err = cudamem.Alloc[uint64](dev, words); err != nil {
+			if eg.ready[p], err = cuda.Alloc[uint64](dev, words); err != nil {
 				return nil, fmt.Errorf("alloc %s ready counters: %w", m.Name, err)
 			}
 			if err := eg.ready[p].CopyFromHost(make([]uint64, words)); err != nil {
@@ -364,11 +363,11 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 	}
 
 	if bias {
-		eg.bqkv = make([]cudamem.Slice[float32], len(gpuW.Layers))
+		eg.bqkv = make([]cuda.Slice[float32], len(gpuW.Layers))
 		for i := range gpuW.Layers {
 			l := &gpuW.Layers[i]
 			q, k, v := l.QBias.Len(), l.KBias.Len(), l.VBias.Len()
-			if eg.bqkv[i], err = cudamem.Alloc[float32](dev, q+k+v); err != nil {
+			if eg.bqkv[i], err = cuda.Alloc[float32](dev, q+k+v); err != nil {
 				return nil, fmt.Errorf("alloc layer %d qkv bias: %w", i, err)
 			}
 			b := eg.bqkv[i]
@@ -380,13 +379,13 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			}
 		}
 	}
-	if eg.qkv, err = cudamem.Alloc[float32](dev, plans.attnIn.Output.Shape[1]); err != nil {
+	if eg.qkv, err = cuda.Alloc[float32](dev, plans.attnIn.Output.Shape[1]); err != nil {
 		return nil, fmt.Errorf("alloc qkv: %w", err)
 	}
-	if eg.x2, err = cudamem.Alloc[float32](dev, cfg.HiddenSize); err != nil {
+	if eg.x2, err = cuda.Alloc[float32](dev, cfg.HiddenSize); err != nil {
 		return nil, fmt.Errorf("alloc residual: %w", err)
 	}
-	if eg.xn, err = cudamem.Alloc[uint16](dev, cfg.HiddenSize); err != nil {
+	if eg.xn, err = cuda.Alloc[uint16](dev, cfg.HiddenSize); err != nil {
 		return nil, fmt.Errorf("alloc normalized residual: %w", err)
 	}
 	for _, p := range eg.planList() {
@@ -404,22 +403,22 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			}
 			switch t.DType {
 			case cudalower.F32:
-				if eg.temps32[t.Name], err = cudamem.Alloc[float32](dev, n); err != nil {
+				if eg.temps32[t.Name], err = cuda.Alloc[float32](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
 				eg.tempPtr[t.Name] = eg.temps32[t.Name].Ptr()
 			case cudalower.BF16:
-				if eg.temps16[t.Name], err = cudamem.Alloc[uint16](dev, n); err != nil {
+				if eg.temps16[t.Name], err = cuda.Alloc[uint16](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
 				eg.tempPtr[t.Name] = eg.temps16[t.Name].Ptr()
 			case cudalower.U8:
-				if eg.temps8[t.Name], err = cudamem.Alloc[uint8](dev, n); err != nil {
+				if eg.temps8[t.Name], err = cuda.Alloc[uint8](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
 				eg.tempPtr[t.Name] = eg.temps8[t.Name].Ptr()
 			case cudalower.I32:
-				if eg.tempsI32[t.Name], err = cudamem.Alloc[int32](dev, n); err != nil {
+				if eg.tempsI32[t.Name], err = cuda.Alloc[int32](dev, n); err != nil {
 					return nil, fmt.Errorf("alloc %s: %w", t.Name, err)
 				}
 				if counters[t.Name] {
@@ -441,33 +440,33 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			slots = plans.pf.cacheSlots
 		}
 		n := slots * cfg.NumKeyValueHeads * hd
-		eg.kc = make([]cudamem.Slice[uint16], cfg.NumHiddenLayers)
-		eg.vc = make([]cudamem.Slice[uint16], cfg.NumHiddenLayers)
+		eg.kc = make([]cuda.Slice[uint16], cfg.NumHiddenLayers)
+		eg.vc = make([]cuda.Slice[uint16], cfg.NumHiddenLayers)
 		for i := range cfg.NumHiddenLayers {
-			if eg.kc[i], err = cudamem.Alloc[uint16](dev, n); err != nil {
+			if eg.kc[i], err = cuda.Alloc[uint16](dev, n); err != nil {
 				return nil, fmt.Errorf("alloc layer %d k cache: %w", i, err)
 			}
-			if eg.vc[i], err = cudamem.Alloc[uint16](dev, n); err != nil {
+			if eg.vc[i], err = cuda.Alloc[uint16](dev, n); err != nil {
 				return nil, fmt.Errorf("alloc layer %d v cache: %w", i, err)
 			}
 		}
-		if eg.cs, err = cudamem.Alloc[float32](dev, cfg.MaxSeqLen*hd); err != nil {
+		if eg.cs, err = cuda.Alloc[float32](dev, cfg.MaxSeqLen*hd); err != nil {
 			return nil, fmt.Errorf("alloc rope table: %w", err)
 		}
-		if eg.ropePage, err = cudamem.Alloc[int32](dev, 1); err != nil {
+		if eg.ropePage, err = cuda.Alloc[int32](dev, 1); err != nil {
 			return nil, fmt.Errorf("alloc rope page table: %w", err)
 		}
-		if eg.seqLen1, err = cudamem.Alloc[int32](dev, 1); err != nil {
+		if eg.seqLen1, err = cuda.Alloc[int32](dev, 1); err != nil {
 			return nil, fmt.Errorf("alloc seqlens: %w", err)
 		}
-		if eg.pages, err = cudamem.Alloc[int32](dev, plans.sdpa.MaxPages); err != nil {
+		if eg.pages, err = cuda.Alloc[int32](dev, plans.sdpa.MaxPages); err != nil {
 			return nil, fmt.Errorf("alloc attention page table: %w", err)
 		}
-		if eg.qbf, err = cudamem.Alloc[uint16](dev, cfg.NumAttentionHeads*hd); err != nil {
+		if eg.qbf, err = cuda.Alloc[uint16](dev, cfg.NumAttentionHeads*hd); err != nil {
 			return nil, fmt.Errorf("alloc q: %w", err)
 		}
 		if n := plans.sdpa.WorkspaceFloats(1); n > 0 {
-			if eg.ws, err = cudamem.Alloc[float32](dev, n); err != nil {
+			if eg.ws, err = cuda.Alloc[float32](dev, n); err != nil {
 				return nil, fmt.Errorf("alloc attention workspace: %w", err)
 			}
 		}
@@ -535,34 +534,34 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 		maxGroups := (cfg.MaxSeqLen+pl.qtok-1)/pl.qtok + (cfg.MaxSeqLen+pl.rows-1)/pl.rows + (pl.narrow+pl.narrowQTok-1)/pl.narrowQTok
 		maxGroups = max(maxGroups, prefillGroups)
 		eg.pf = &egraphPrefill{rows: pl.rows, qtok: pl.qtok, narrow: pl.narrow, narrowQTok: pl.narrowQTok, gather: eg.fns[embedGatherName]}
-		if eg.pf.tokens, err = cudamem.Alloc[int32](dev, cfg.MaxSeqLen); err != nil {
+		if eg.pf.tokens, err = cuda.Alloc[int32](dev, cfg.MaxSeqLen); err != nil {
 			return nil, fmt.Errorf("alloc prefill tokens: %w", err)
 		}
-		if eg.pf.positions, err = cudamem.Alloc[int32](dev, cfg.MaxSeqLen); err != nil {
+		if eg.pf.positions, err = cuda.Alloc[int32](dev, cfg.MaxSeqLen); err != nil {
 			return nil, fmt.Errorf("alloc prefill positions: %w", err)
 		}
-		if eg.pf.seqLens, err = cudamem.Alloc[int32](dev, maxGroups); err != nil {
+		if eg.pf.seqLens, err = cuda.Alloc[int32](dev, maxGroups); err != nil {
 			return nil, fmt.Errorf("alloc prefill seq lens: %w", err)
 		}
-		if eg.pf.seqIDs, err = cudamem.Alloc[int32](dev, pl.rows); err != nil {
+		if eg.pf.seqIDs, err = cuda.Alloc[int32](dev, pl.rows); err != nil {
 			return nil, fmt.Errorf("alloc prefill seq ids: %w", err)
 		}
-		if eg.pf.pages, err = cudamem.Alloc[int32](dev, groups*pl.attn.MaxPages); err != nil {
+		if eg.pf.pages, err = cuda.Alloc[int32](dev, groups*pl.attn.MaxPages); err != nil {
 			return nil, fmt.Errorf("alloc prefill page table: %w", err)
 		}
 		for i := range eg.pf.x {
-			if eg.pf.x[i], err = cudamem.Alloc[float32](dev, pl.rows*h); err != nil {
+			if eg.pf.x[i], err = cuda.Alloc[float32](dev, pl.rows*h); err != nil {
 				return nil, fmt.Errorf("alloc prefill residual: %w", err)
 			}
 		}
-		if eg.pf.qkv, err = cudamem.Alloc[uint16](dev, pl.rows*(qDim+2*kvDim)); err != nil {
+		if eg.pf.qkv, err = cuda.Alloc[uint16](dev, pl.rows*(qDim+2*kvDim)); err != nil {
 			return nil, fmt.Errorf("alloc prefill qkv: %w", err)
 		}
 		// Attention reads and writes whole groups.
-		if eg.pf.q, err = cudamem.Alloc[uint16](dev, groups*pl.qtok*qDim); err != nil {
+		if eg.pf.q, err = cuda.Alloc[uint16](dev, groups*pl.qtok*qDim); err != nil {
 			return nil, fmt.Errorf("alloc prefill q: %w", err)
 		}
-		if eg.pf.attnOut, err = cudamem.Alloc[uint16](dev, groups*pl.qtok*qDim); err != nil {
+		if eg.pf.attnOut, err = cuda.Alloc[uint16](dev, groups*pl.qtok*qDim); err != nil {
 			return nil, fmt.Errorf("alloc prefill attention: %w", err)
 		}
 		n := 0
@@ -575,7 +574,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			}
 		}
 		if n > 0 {
-			if eg.mmaWS, err = cudamem.Alloc[float32](dev, n); err != nil {
+			if eg.mmaWS, err = cuda.Alloc[float32](dev, n); err != nil {
 				return nil, fmt.Errorf("alloc prefill skinny mma workspace: %w", err)
 			}
 			if err := eg.mmaWS.CopyFromHost(make([]float32, n)); err != nil {
@@ -583,7 +582,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			}
 		}
 		if n := prefillWorkspaceFloats(pl); n > 0 {
-			if eg.pfWS, err = cudamem.Alloc[float32](dev, n); err != nil {
+			if eg.pfWS, err = cuda.Alloc[float32](dev, n); err != nil {
 				return nil, fmt.Errorf("alloc prefill stream-k workspace: %w", err)
 			}
 			if err := eg.pfWS.CopyFromHost(make([]float32, n)); err != nil {
@@ -606,7 +605,7 @@ func (eg *egraphDecoder) uploadAttention(cfg *ModelConfig) error {
 	// token; a NaN there would still poison the output (0·NaN), so start
 	// from zeros.
 	for i := range eg.kc {
-		for _, c := range []cudamem.Slice[uint16]{eg.kc[i], eg.vc[i]} {
+		for _, c := range []cuda.Slice[uint16]{eg.kc[i], eg.vc[i]} {
 			if err := c.CopyFromHost(make([]uint16, c.Len())); err != nil {
 				return fmt.Errorf("zero layer %d kv cache: %w", i, err)
 			}
@@ -636,7 +635,7 @@ func (eg *egraphDecoder) uploadAttention(cfg *ModelConfig) error {
 		pages[i] = int32(i)
 	}
 	for _, t := range []struct {
-		s cudamem.Slice[int32]
+		s cuda.Slice[int32]
 		v []int32
 	}{{eg.ropePage, []int32{0}}, {eg.seqLen1, []int32{1}}, {eg.pages, pages}} {
 		if err := t.s.CopyFromHost(t.v); err != nil {
@@ -1004,11 +1003,11 @@ func (eg *egraphDecoder) compile(dev *cuda.Device, pdl bool) error {
 			waits[name] = true
 		}
 	}
-	cm, err := nvrtcx.Compile(cu,
-		nvrtcx.WithName("llama_egraph.cu"),
-		nvrtcx.WithDeviceArch(dev),
-		nvrtcx.WithStandard("c++20"),
-		nvrtcx.WithNameExpressions(names...))
+	cm, err := nvrtc.Compile(cu,
+		nvrtc.WithName("llama_egraph.cu"),
+		nvrtc.WithDeviceArch(dev),
+		nvrtc.WithStandard("c++20"),
+		nvrtc.WithNameExpressions(names...))
 	if err != nil {
 		return fmt.Errorf("compile e-graph kernels: %w", releaseErrorOwner(err))
 	}
@@ -1214,7 +1213,7 @@ func encodeTensorMap(tm cudalower.TensorMap2D, base driver.DevicePtr) (*driver.T
 
 // checkEgraphTarget reports whether plans for p can run on a device whose
 // target is dev: NVRTC compiles them for the device, so p must name it.
-func checkEgraphTarget(dev string, p cudadevicetable.Profile) error {
+func checkEgraphTarget(dev string, p devicetable.Profile) error {
 	if p.Target == dev {
 		return nil
 	}
@@ -1304,10 +1303,10 @@ func (eg *egraphDecoder) emitStep(
 	gm *GPUModules,
 	attnFn driver.Function,
 	sampleFn driver.Function,
-	tokenSrc cudamem.Slice[int32],
+	tokenSrc cuda.Slice[int32],
 	pos int,
 	attnShared uint32,
-	emit func(l *cudalaunch.Launcher, args ...any) error,
+	emit func(l *cuda.Launcher, args ...any) error,
 ) error {
 	if err := checkPos(pos, cfg.MaxSeqLen); err != nil {
 		return err
@@ -1332,7 +1331,7 @@ func (eg *egraphDecoder) emitStep(
 				args = slices.Clone(l.args)
 				setPos(args, l.args, l.pos, pos)
 			}
-			if err := emit(cudalaunch.Kernel(l.fn).Grid(l.grid[0], l.grid[1], l.grid[2]).Block(l.block[0], l.block[1], l.block[2]).SharedMem(l.smem), args...); err != nil {
+			if err := emit(cuda.RawKernel(l.fn).Grid(l.grid[0], l.grid[1], l.grid[2]).Block(l.block[0], l.block[1], l.block[2]).SharedMem(l.smem), args...); err != nil {
 				return err
 			}
 		}
@@ -1345,12 +1344,12 @@ func (eg *egraphDecoder) emitStep(
 		if eg.ik == nil {
 			return nil
 		}
-		return emit(cudalaunch.Kernel(eg.ik.stampFn).Grid(1, 1, 1).Block(1, 1, 1), eg.ik.stamps.Ptr(), slot)
+		return emit(cuda.RawKernel(eg.ik.stampFn).Grid(1, 1, 1).Block(1, 1, 1), eg.ik.stamps.Ptr(), slot)
 	}
 	if err := stamp(stampEmbedStart); err != nil {
 		return err
 	}
-	if err := emit(cudalaunch.Kernel(gm.embedBF16Fn).Grid(1, 1, 1).Block(256, 1, 1),
+	if err := emit(cuda.RawKernel(gm.embedBF16Fn).Grid(1, 1, 1).Block(256, 1, 1),
 		gpuW.EmbedTokens, tokenSrc, sp.X, int32(cfg.HiddenSize)); err != nil {
 		return err
 	}
@@ -1379,22 +1378,22 @@ func (eg *egraphDecoder) emitStep(
 		}
 		if cfg.RoPEScaling.hasLlama3Params() {
 			rs := cfg.RoPEScaling
-			if err := emit(cudalaunch.Kernel(gm.ropeScaledFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
+			if err := emit(cuda.RawKernel(gm.ropeScaledFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
 				q, k, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim),
 				cfg.RopeTheta, rs.Factor, rs.LowFreqFactor, rs.HighFreqFactor, int32(rs.OriginalMaxPositionEmbeddings)); err != nil {
 				return err
 			}
 		} else {
-			if err := emit(cudalaunch.Kernel(gm.ropeFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
+			if err := emit(cuda.RawKernel(gm.ropeFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
 				q, k, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim), cfg.RopeTheta); err != nil {
 				return err
 			}
 		}
-		if err := emit(cudalaunch.Kernel(gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1),
+		if err := emit(cuda.RawKernel(gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1),
 			k, v, lkv.K, lkv.V, int32(pos), int32(kvHeads), int32(headDim)); err != nil {
 			return err
 		}
-		if err := emit(cudalaunch.Kernel(attnFn).Grid(uint32(qHeads), 1, 1).Block(attnThreads, 1, 1).SharedMem(attnShared),
+		if err := emit(cuda.RawKernel(attnFn).Grid(uint32(qHeads), 1, 1).Block(attnThreads, 1, 1).SharedMem(attnShared),
 			q, lkv.K, lkv.V, sp.AttnOut, int32(pos), int32(cfg.MaxSeqLen), int32(qHeads), int32(kvHeads), int32(headDim), attnCfg.Scale); err != nil {
 			return err
 		}
@@ -1414,7 +1413,7 @@ func (eg *egraphDecoder) emitStep(
 	if err := stamp(stampArgmaxStart); err != nil {
 		return err
 	}
-	if err := emit(cudalaunch.Kernel(sampleFn).Grid(cudasample.ArgmaxBlocks(cfg.VocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1),
+	if err := emit(cuda.RawKernel(sampleFn).Grid(cudasample.ArgmaxBlocks(cfg.VocabSize), 1, 1).Block(cudasample.ArgmaxBlockDim, 1, 1),
 		sp.Logits, sp.TokenOut, int32(cfg.VocabSize)); err != nil {
 		return err
 	}

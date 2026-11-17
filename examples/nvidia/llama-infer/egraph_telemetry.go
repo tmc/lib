@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 var telemetryFlag = flag.Bool("telemetry", false, "sample the GPU's SM clock, temperature and clocks-event reasons through NVML during the measured run and report them on a GPU_TELEMETRY line and the IKET session span (every -trace-mode but off turns it on)")
@@ -19,10 +19,10 @@ var telemetryFlag = flag.Bool("telemetry", false, "sample the GPU's SM clock, te
 // ([nvtelemetry.StepGroups]). With no Monitor, telemetry is unavailable
 // for the reason recorded, and the run goes on without it.
 type gpuTelemetry struct {
-	m      *nvtelemetry.Monitor
+	m      *telemetry.Monitor
 	reason string
 	start  int64
-	groups *nvtelemetry.StepGroups
+	groups *telemetry.StepGroups
 }
 
 // openGPUTelemetry starts sampling dev, which it finds in NVML by its PCI
@@ -33,7 +33,7 @@ func openGPUTelemetry(dev *cuda.Device) *gpuTelemetry {
 	if err != nil {
 		return &gpuTelemetry{reason: fmt.Sprintf("pci bus id: %v", err)}
 	}
-	m, err := nvtelemetry.OpenMonitorPCI(bus, nvtelemetry.MonitorConfig{})
+	m, err := telemetry.OpenMonitorPCI(bus, telemetry.MonitorConfig{})
 	if err != nil {
 		return &gpuTelemetry{reason: err.Error()}
 	}
@@ -79,7 +79,7 @@ func (g *gpuTelemetry) session() map[string]any {
 		return map[string]any{"gpu.telemetry.unavailable": g.reason}
 	}
 	if g.groups == nil {
-		return map[string]any{"gpu.telemetry.unavailable": nvtelemetry.ReasonNoSamples}
+		return map[string]any{"gpu.telemetry.unavailable": telemetry.ReasonNoSamples}
 	}
 	return g.m.Window(g.start, g.m.Now()).Attrs()
 }

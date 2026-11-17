@@ -24,9 +24,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/rope"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/host/shape/rope"
 )
 
 func TestPagedKVMatchesDense(t *testing.T) {
@@ -97,7 +97,7 @@ func TestPagedKVMatchesDense(t *testing.T) {
 		t.Fatal(err)
 	}
 	dfreq := pagedKVUpload(t, dev, invFreq)
-	defer dfreq.Free()
+	defer dfreq.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -114,7 +114,7 @@ func TestPagedKVMatchesDense(t *testing.T) {
 		dv := pagedKVUpload(t, dev, v)
 		dqr := pagedKVZeros[float32](t, dev, len(q))
 		dout := pagedKVZeros[float32](t, dev, len(seqLens)*qHeads*headDim)
-		for _, free := range []func() error{dq.Free, dk.Free, dv.Free, dqr.Free, dout.Free} {
+		for _, free := range []func() error{dq.Close, dk.Close, dv.Close, dqr.Close, dout.Close} {
 			defer free()
 		}
 
@@ -141,7 +141,7 @@ func TestPagedKVMatchesDense(t *testing.T) {
 			base += int(seqLen)
 		}
 		dcurrent := pagedKVUpload(t, dev, currentQ)
-		defer dcurrent.Free()
+		defer dcurrent.Close()
 
 		if err := rt.UploadBatch(stream, seqIndex, positions, seqLens, blockTable); err != nil {
 			t.Fatalf("layer %d re-upload: %v", layer, err)
@@ -221,8 +221,8 @@ func TestPagedKVRejectsBadBlockTable(t *testing.T) {
 	}
 	currentQ := pagedKVZeros[float32](t, dev, qHeads*headDim)
 	out := pagedKVZeros[float32](t, dev, qHeads*headDim)
-	defer currentQ.Free()
-	defer out.Free()
+	defer currentQ.Close()
+	defer out.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -246,25 +246,25 @@ func pagedKVSeries(n, stride, modulus int) []float32 {
 	return out
 }
 
-func pagedKVUpload[T any](t *testing.T, dev *cuda.Device, values []T) cudamem.Slice[T] {
+func pagedKVUpload[T any](t *testing.T, dev *cuda.Device, values []T) cuda.Slice[T] {
 	t.Helper()
-	s, err := cudamem.Alloc[T](dev, len(values))
+	s, err := cuda.Alloc[T](dev, len(values))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := dev.WithContext(func() error { return s.CopyFromHost(values) }); err != nil {
-		_ = s.Free()
+		_ = s.Close()
 		t.Fatal(err)
 	}
 	return s
 }
 
-func pagedKVZeros[T any](t *testing.T, dev *cuda.Device, n int) cudamem.Slice[T] {
+func pagedKVZeros[T any](t *testing.T, dev *cuda.Device, n int) cuda.Slice[T] {
 	t.Helper()
 	return pagedKVUpload(t, dev, make([]T, n))
 }
 
-func pagedKVDownload(t *testing.T, dev *cuda.Device, s cudamem.Slice[float32]) []float32 {
+func pagedKVDownload(t *testing.T, dev *cuda.Device, s cuda.Slice[float32]) []float32 {
 	t.Helper()
 	out := make([]float32, s.Len())
 	if err := dev.WithContext(func() error { return s.CopyToHost(out) }); err != nil {

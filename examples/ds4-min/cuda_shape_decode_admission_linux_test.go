@@ -12,7 +12,7 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/gguf"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func shapeTestRopeMetadata() *gguf.File {
@@ -27,7 +27,7 @@ func TestShapeDecodeEpsilonAdmission(t *testing.T) {
 	for _, bad := range []float32{0, -1, 2e-6, float32(math.NaN()), float32(math.Inf(1))} {
 		for _, phase := range []string{"rms", "hc"} {
 			s := &cudaShapeDecode{forward: &cudaShapeForward{plan: shapeForwardPlan{config: c, context: 8}}, position: 3, raw: []shapeRawProgress{{next: 3, rows: 3}}, compressed: []shapeCompressorProgress{{next: 3}}, indexer: []shapeCompressorProgress{{next: 3}}}
-			s.forward.scratch = map[string]cudamem.Slice[float32]{"cur": cacheTestSlice(t, c.HC*c.Embed, 1)}
+			s.forward.scratch = map[string]cuda.Slice[float32]{"cur": cacheTestSlice(t, c.HC*c.Embed, 1)}
 			raw, compressed, indexer := slices.Clone(s.raw), slices.Clone(s.compressed), slices.Clone(s.indexer)
 			rms, hc := float32(1e-6), float32(1e-6)
 			if phase == "rms" {
@@ -80,7 +80,7 @@ func TestShapeDecodeRequiredEntriesAndRoutes(t *testing.T) {
 		}
 		tensors[spec.Name] = cudaModelTensor{name: spec.Name, typeID: kind, bytes: n, dimensions: slices.Clone(spec.Dimensions), device: driver.DevicePtr(4096 + i*64)}
 	}
-	w := shapeDecodeWeights{embedding: tensors["token_embd.weight"], attention: make([]shapeAttentionWeights, c.Layers), ffn: make([]shapeFFNWeights, c.Layers), compressor: make([]shapeCompressorWeights, c.Layers), indexerCompressor: make([]shapeCompressorWeights, c.Layers), indexer: make([]shapeIndexerWeights, c.Layers), sinks: make([]cudamem.Slice[float32], c.Layers), output: shapeOutputWeights{tensors["output_hc_fn.weight"], tensors["output_hc_scale.weight"], tensors["output_hc_base.weight"], tensors["output_norm.weight"], tensors["output.weight"]}}
+	w := shapeDecodeWeights{embedding: tensors["token_embd.weight"], attention: make([]shapeAttentionWeights, c.Layers), ffn: make([]shapeFFNWeights, c.Layers), compressor: make([]shapeCompressorWeights, c.Layers), indexerCompressor: make([]shapeCompressorWeights, c.Layers), indexer: make([]shapeIndexerWeights, c.Layers), sinks: make([]cuda.Slice[float32], c.Layers), output: shapeOutputWeights{tensors["output_hc_fn.weight"], tensors["output_hc_scale.weight"], tensors["output_hc_base.weight"], tensors["output_norm.weight"], tensors["output.weight"]}}
 	for layer := 0; layer < c.Layers; layer++ {
 		prefix := fmt.Sprintf("blk.%d.", layer)
 		at := func(name string) cudaModelTensor { return tensors[prefix+name] }
@@ -169,7 +169,7 @@ func TestShapeDecodeRequiredEntriesAndRoutes(t *testing.T) {
 			case "indexer-query":
 				bad.indexer[60].query = cudaModelTensor{}
 			case "sinks":
-				bad.sinks[60] = cudamem.Slice[float32]{}
+				bad.sinks[60] = cuda.Slice[float32]{}
 			}
 			if s, err := attach(bad); err == nil || s != nil {
 				t.Fatalf("missing final layer route admitted: %s", fault)

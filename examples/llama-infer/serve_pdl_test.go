@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 // stripServePDL removes the SERVE_PDL_* macro calls from serve.cu source,
@@ -252,7 +252,7 @@ func TestServePDLOnlyWhenEnabled(t *testing.T) {
 }
 
 func TestServePDLKernelOptions(t *testing.T) {
-	flags, err := nvrtcx.CompileFlags(servePDLKernelOptions(nvrtcx.WithPhysicalArch(12, 1))...)
+	flags, err := nvrtc.CompileFlags(servePDLKernelOptions(nvrtc.WithPhysicalArch(12, 1))...)
 	if err != nil {
 		t.Fatal(err)
 	}

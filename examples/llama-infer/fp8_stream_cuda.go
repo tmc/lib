@@ -9,16 +9,15 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // loadFP8Weights loads the checkpoint in dir for the fp8 serving step. The
 // embedding table and norms are uploaded in bfloat16 and the projections
 // in float8_e4m3fn, one tensor at a time, so that the device never holds
 // more than the result and one bfloat16 projection.
-func loadFP8Weights(dev *cuda.Device, tracker *cudamem.Tracker, dir string, cfg *ModelConfig) (_ *GPUModelWeights, _ CheckpointReceipt, err error) {
+func loadFP8Weights(dev *cuda.Device, tracker *cuda.Tracker, dir string, cfg *ModelConfig) (_ *GPUModelWeights, _ CheckpointReceipt, err error) {
 	sw, err := safetensors.OpenSharded(dir)
 	if err != nil {
 		return nil, CheckpointReceipt{}, fmt.Errorf("open safetensors: %w", err)
@@ -40,11 +39,11 @@ func loadFP8Weights(dev *cuda.Device, tracker *cudamem.Tracker, dir string, cfg 
 		return nil, receipt, fmt.Errorf("fp8 serving: %w", err)
 	}
 
-	d := &cudaFP8Device{dev: dev, tracker: tracker, arena: cudamem.NewTrackedArena(dev, tracker)}
+	d := &cudaFP8Device{dev: dev, tracker: tracker, arena: cuda.NewTrackedArena(dev, tracker)}
 	defer func() {
 		err = errors.Join(err, d.close())
 		if err != nil {
-			err = errors.Join(err, d.arena.Free())
+			err = errors.Join(err, d.arena.Close())
 		}
 	}()
 	if d.stream, err = dev.NewStream(); err != nil {
@@ -57,7 +56,7 @@ func loadFP8Weights(dev *cuda.Device, tracker *cudamem.Tracker, dir string, cfg 
 	if d.mod, err = loadCUDAProgram(dev, compiled); err != nil {
 		return nil, receipt, fmt.Errorf("fp8 load: %w", err)
 	}
-	if err := cudalaunch.BindOwned(d.mod, &d.k); err != nil {
+	if err := cuda.Bind(d.mod, &d.k); err != nil {
 		return nil, receipt, fmt.Errorf("fp8 load: %w", err)
 	}
 	minW, err := streamFP8Weights(sw, cfg, d, serveFP8SmoothMinW)
@@ -88,34 +87,34 @@ func loadFP8Weights(dev *cuda.Device, tracker *cudamem.Tracker, dir string, cfg 
 // cudaFP8Device is the fp8Device of a CUDA device.
 type cudaFP8Device struct {
 	dev     *cuda.Device
-	tracker *cudamem.Tracker
+	tracker *cuda.Tracker
 	stream  *cuda.Stream
 	mod     *cuda.Module
 	k       struct {
 		Quant *cuda.Kernel `cuda:"ServeQuantRowsBF16ToFP8"`
 	}
 
-	arena            *cudamem.Arena // the model's weights; kept on success
+	arena            *cuda.Arena // the model's weights; kept on success
 	w                *fp8Weights
-	embed, norm      cudamem.Slice[uint16]
-	inNorm, postNorm []cudamem.Slice[uint16]
+	embed, norm      cuda.Slice[uint16]
+	inNorm, postNorm []cuda.Slice[uint16]
 
-	stageArena *cudamem.Arena
-	stageBuf   cudamem.Slice[uint16]
+	stageArena *cuda.Arena
+	stageBuf   cuda.Slice[uint16]
 }
 
 func (d *cudaFP8Device) allocWeights(l fp8Layout) error {
 	a := d.arena
 	d.w = &fp8Weights{layout: l}
 	for m := range fp8Matrices {
-		d.w.mats[m] = cudamem.AllocIn[byte](a, "fp8-"+fp8MatrixNames[m], l.bytes(m))
+		d.w.mats[m] = cuda.AllocIn[byte](a, "fp8-"+fp8MatrixNames[m], l.bytes(m))
 	}
-	d.w.scales = cudamem.AllocIn[float32](a, "fp8-scales", l.numScales())
-	d.embed = cudamem.AllocIn[uint16](a, "embed-tokens", l.vocab*l.hidden)
-	d.norm = cudamem.AllocIn[uint16](a, "norm", l.hidden)
+	d.w.scales = cuda.AllocIn[float32](a, "fp8-scales", l.numScales())
+	d.embed = cuda.AllocIn[uint16](a, "embed-tokens", l.vocab*l.hidden)
+	d.norm = cuda.AllocIn[uint16](a, "norm", l.hidden)
 	for range l.layers {
-		d.inNorm = append(d.inNorm, cudamem.AllocIn[uint16](a, "input-norm", l.hidden))
-		d.postNorm = append(d.postNorm, cudamem.AllocIn[uint16](a, "post-norm", l.hidden))
+		d.inNorm = append(d.inNorm, cuda.AllocIn[uint16](a, "input-norm", l.hidden))
+		d.postNorm = append(d.postNorm, cuda.AllocIn[uint16](a, "post-norm", l.hidden))
 	}
 	return a.Err()
 }
@@ -123,24 +122,24 @@ func (d *cudaFP8Device) allocWeights(l fp8Layout) error {
 var fp8MatrixNames = [fp8Matrices]string{"qkv", "o", "gate-up", "down", "lm-head"}
 
 func (d *cudaFP8Device) allocStage(n int) error {
-	d.stageArena = cudamem.NewTrackedArena(d.dev, d.tracker)
-	d.stageBuf = cudamem.AllocIn[uint16](d.stageArena, "fp8-staging", n)
+	d.stageArena = cuda.NewTrackedArena(d.dev, d.tracker)
+	d.stageBuf = cuda.AllocIn[uint16](d.stageArena, "fp8-staging", n)
 	return d.stageArena.Err()
 }
 
 func (d *cudaFP8Device) freeStage() error {
 	a := d.stageArena
-	d.stageArena, d.stageBuf = nil, cudamem.Slice[uint16]{}
+	d.stageArena, d.stageBuf = nil, cuda.Slice[uint16]{}
 	if a == nil {
 		return nil
 	}
-	return a.Free()
+	return a.Close()
 }
 
 func (d *cudaFP8Device) hostBuffer(n int) []byte { return make([]byte, n) }
 
 func (d *cudaFP8Device) putResident(t fp8Resident, layer, off int, bf16 []byte) error {
-	var s cudamem.Slice[uint16]
+	var s cuda.Slice[uint16]
 	switch t {
 	case fp8Embed:
 		s = d.embed
@@ -172,8 +171,8 @@ func (d *cudaFP8Device) quantize(op fp8Op, r0, n int, minW float32) error {
 	scale := d.w.scales.Slice(op.scale+r0, op.scale+r0+n)
 	src := d.stageBuf.Slice(0, n*op.cols)
 	return d.dev.WithContext(func() error {
-		var noSlots cudamem.Slice[int32]
-		err := cudalaunch.OwnedKernel(d.k.Quant).On(d.stream).Grid(uint32(n), 1, 1).Block(256, 1, 1).
+		var noSlots cuda.Slice[int32]
+		err := cuda.OwnedKernel(d.k.Quant).On(d.stream).Grid(uint32(n), 1, 1).Block(256, 1, 1).
 			Launch(src, noSlots, norm, minW, dst, scale, int32(op.cols), serveFP8ScaleMutant)
 		if err != nil {
 			return err
@@ -204,8 +203,8 @@ func (d *cudaFP8Device) close() error {
 }
 
 // copyBytesTo copies little-endian 16-bit values to dst.
-func copyBytesTo(dst cudamem.Slice[uint16], src []byte) error {
-	b, err := cudamem.Reinterpret[byte](dst)
+func copyBytesTo(dst cuda.Slice[uint16], src []byte) error {
+	b, err := cuda.Reinterpret[byte](dst)
 	if err != nil {
 		return err
 	}
@@ -247,12 +246,12 @@ func (s *serveStep) adoptFP8(w *GPUModelWeights) error {
 
 // allocFP8Activations allocates the step's fp8 activation buffers and their
 // scales for R rows.
-func (s *serveStep) allocFP8Activations(a *cudamem.Arena, R, h, qDim, inter int) {
-	s.normXFP8 = cudamem.AllocIn[byte](a, "serve-norm-x-fp8", R*h)
-	s.attnFP8 = cudamem.AllocIn[byte](a, "serve-attn-fp8", R*qDim)
-	s.actFP8 = cudamem.AllocIn[byte](a, "serve-act-fp8", R*inter)
-	s.xScales = cudamem.AllocIn[float32](a, "serve-x-scales", R)
-	s.outScales = cudamem.AllocIn[float32](a, "serve-out-scales", R)
+func (s *serveStep) allocFP8Activations(a *cuda.Arena, R, h, qDim, inter int) {
+	s.normXFP8 = cuda.AllocIn[byte](a, "serve-norm-x-fp8", R*h)
+	s.attnFP8 = cuda.AllocIn[byte](a, "serve-attn-fp8", R*qDim)
+	s.actFP8 = cuda.AllocIn[byte](a, "serve-act-fp8", R*inter)
+	s.xScales = cuda.AllocIn[float32](a, "serve-x-scales", R)
+	s.outScales = cuda.AllocIn[float32](a, "serve-out-scales", R)
 }
 
 // errFP8ServeOnly reports a forward pass over weights that hold their

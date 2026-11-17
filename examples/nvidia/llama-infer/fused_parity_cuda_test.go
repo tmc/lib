@@ -14,12 +14,11 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudasample"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 type parityDevice struct {
@@ -44,13 +43,13 @@ func newParityDevice(t *testing.T) *parityDevice {
 	return &parityDevice{t: t, dev: dev, gm: gm}
 }
 
-func (d *parityDevice) upload(host []float32) cudamem.Slice[float32] {
+func (d *parityDevice) upload(host []float32) cuda.Slice[float32] {
 	d.t.Helper()
 	// A nonzero slice returned with an error is ours; a zero one frees as
 	// a no-op.
-	s, err := cudamem.Alloc[float32](d.dev, len(host))
+	s, err := cuda.Alloc[float32](d.dev, len(host))
 	d.t.Cleanup(func() {
-		if err := s.Free(); err != nil {
+		if err := s.Close(); err != nil {
 			d.t.Error(err)
 		}
 	})
@@ -63,7 +62,7 @@ func (d *parityDevice) upload(host []float32) cudamem.Slice[float32] {
 	return s
 }
 
-func (d *parityDevice) download(s cudamem.Slice[float32]) []float32 {
+func (d *parityDevice) download(s cuda.Slice[float32]) []float32 {
 	d.t.Helper()
 	host := make([]float32, s.Len())
 	if err := s.CopyToHost(host); err != nil {
@@ -79,7 +78,7 @@ func TestFusedRMSNormQKVParity(t *testing.T) {
 			t.Run(tt.name+"/bias "+bias, func(t *testing.T) {
 				f := newQKVFixture(tt.in, tt.qDim, tt.kvDim, bias)
 				dx, dg := d.upload(f.x), d.upload(f.g)
-				dw := []cudamem.Slice[float32]{d.upload(f.wq), d.upload(f.wk), d.upload(f.wv)}
+				dw := []cuda.Slice[float32]{d.upload(f.wq), d.upload(f.wk), d.upload(f.wv)}
 				ptr := func(b []float32) any {
 					if b == nil {
 						return nullDevicePtr
@@ -89,10 +88,10 @@ func TestFusedRMSNormQKVParity(t *testing.T) {
 				dims := []int{tt.qDim, tt.kvDim, tt.kvDim}
 
 				// Fused kernel.
-				fused := []cudamem.Slice[float32]{d.upload(make([]float32, tt.qDim)), d.upload(make([]float32, tt.kvDim)), d.upload(make([]float32, tt.kvDim))}
+				fused := []cuda.Slice[float32]{d.upload(make([]float32, tt.qDim)), d.upload(make([]float32, tt.kvDim)), d.upload(make([]float32, tt.kvDim))}
 				bq, bk, bv := ptr(f.bq), ptr(f.bk), ptr(f.bv)
 				if err := d.dev.WithContext(func() error {
-					return cudalaunch.Kernel(d.gm.fusedQKVFn).Grid(uint32(tt.qDim+2*tt.kvDim), 1, 1).Block(128, 1, 1).
+					return cuda.RawKernel(d.gm.fusedQKVFn).Grid(uint32(tt.qDim+2*tt.kvDim), 1, 1).Block(128, 1, 1).
 						Launch(dx, dg, dw[0], dw[1], dw[2], bq, bk, bv, fused[0], fused[1], fused[2],
 							int32(tt.in), int32(tt.qDim), int32(tt.kvDim), float32(qkvParityEps))
 				}); err != nil {
@@ -101,17 +100,17 @@ func TestFusedRMSNormQKVParity(t *testing.T) {
 				// Unfused path: RMSNorm then one LinearGEMV per projection.
 				dn := d.upload(make([]float32, tt.in))
 				if err := d.dev.WithContext(func() error {
-					return cudalaunch.Kernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
+					return cuda.RawKernel(d.gm.normFn).Grid(1, 1, 1).Block(256, 1, 1).
 						Launch(dx, dg, dn, int32(tt.in), float32(qkvParityEps))
 				}); err != nil {
 					t.Fatal(err)
 				}
-				unfused := make([]cudamem.Slice[float32], 3)
+				unfused := make([]cuda.Slice[float32], 3)
 				for i, b := range [][]float32{f.bq, f.bk, f.bv} {
 					unfused[i] = d.upload(make([]float32, dims[i]))
 					db := ptr(b)
 					if err := d.dev.WithContext(func() error {
-						return cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(dims[i]), 1, 1).Block(128, 1, 1).
+						return cuda.RawKernel(d.gm.gemvFn).Grid(uint32(dims[i]), 1, 1).Block(128, 1, 1).
 							Launch(dn, dw[i], db, unfused[i], int32(tt.in), int32(dims[i]))
 					}); err != nil {
 						t.Fatal(err)
@@ -149,20 +148,20 @@ func TestFusedSwiGLUDownParity(t *testing.T) {
 			dg, du, dw := d.upload(f.gate), d.upload(f.up), d.upload(f.w)
 			fused := d.upload(make([]float32, tt.hidden))
 			if err := d.dev.WithContext(func() error {
-				return cudalaunch.Kernel(d.gm.fusedSwiGLUFn).Grid(uint32(tt.hidden), 1, 1).Block(128, 1, 1).
+				return cuda.RawKernel(d.gm.fusedSwiGLUFn).Grid(uint32(tt.hidden), 1, 1).Block(128, 1, 1).
 					Launch(dg, du, dw, fused, int32(tt.hidden), int32(tt.inter))
 			}); err != nil {
 				t.Fatal(err)
 			}
 			da, unfused := d.upload(make([]float32, tt.inter)), d.upload(make([]float32, tt.hidden))
 			if err := d.dev.WithContext(func() error {
-				return cudalaunch.Kernel(d.gm.swigluFn).Grid(1, 1, 1).Block(256, 1, 1).
+				return cuda.RawKernel(d.gm.swigluFn).Grid(1, 1, 1).Block(256, 1, 1).
 					Launch(dg, du, da, int32(tt.inter))
 			}); err != nil {
 				t.Fatal(err)
 			}
 			if err := d.dev.WithContext(func() error {
-				return cudalaunch.Kernel(d.gm.gemvFn).Grid(uint32(tt.hidden), 1, 1).Block(128, 1, 1).
+				return cuda.RawKernel(d.gm.gemvFn).Grid(uint32(tt.hidden), 1, 1).Block(128, 1, 1).
 					Launch(da, dw, nullDevicePtr, unfused, int32(tt.inter), int32(tt.hidden))
 			}); err != nil {
 				t.Fatal(err)
@@ -191,9 +190,9 @@ func TestOddRowCopies(t *testing.T) {
 	const hidden, vocab, token = 7, 5, 3
 	table := parityValues(hidden*vocab, 1)
 	dTable, dOut := d.upload(table), d.upload(make([]float32, hidden))
-	dTok, err := cudamem.Alloc[int32](d.dev, 1)
+	dTok, err := cuda.Alloc[int32](d.dev, 1)
 	t.Cleanup(func() {
-		if err := dTok.Free(); err != nil {
+		if err := dTok.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -204,7 +203,7 @@ func TestOddRowCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := d.dev.WithContext(func() error {
-		return cudalaunch.Kernel(d.gm.embedFn).Grid(1, 1, 1).Block(256, 1, 1).
+		return cuda.RawKernel(d.gm.embedFn).Grid(1, 1, 1).Block(256, 1, 1).
 			Launch(dTable, dTok, dOut, int32(hidden))
 	}); err != nil {
 		t.Fatal(err)
@@ -225,7 +224,7 @@ func TestOddRowCopies(t *testing.T) {
 	}
 	dk, dv, kc, vc := d.upload(k), d.upload(v), d.upload(cache), d.upload(cache)
 	if err := d.dev.WithContext(func() error {
-		return cudalaunch.Kernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).
+		return cuda.RawKernel(d.gm.storeKVFn).Grid(1, 1, 1).Block(128, 1, 1).
 			Launch(dk, dv, kc, vc, int32(pos), int32(kvHeads), int32(headDim))
 	}); err != nil {
 		t.Fatal(err)
@@ -488,7 +487,7 @@ func uncontextualizedLaunches(name string, src []byte) (launches int, bad []stri
 		switch x := n.(type) {
 		case *ast.SelectorExpr:
 			pkg, ok := x.X.(*ast.Ident)
-			if !ok || pkg.Name != "cudalaunch" || x.Sel.Name != "Kernel" {
+			if !ok || pkg.Name != "cuda" || x.Sel.Name != "RawKernel" {
 				break
 			}
 			launches++
@@ -497,17 +496,17 @@ func uncontextualizedLaunches(name string, src []byte) (launches int, bad []stri
 				kcall, _ = stack[len(stack)-1].(*ast.CallExpr)
 			}
 			if kcall == nil || kcall.Fun != x {
-				bad = append(bad, fmt.Sprintf("%s: cudalaunch.Kernel referenced without calling it", fset.Position(x.Pos())))
+				bad = append(bad, fmt.Sprintf("%s: cuda.RawKernel referenced without calling it", fset.Position(x.Pos())))
 				return false
 			}
 			lcall := isEnclosingLaunchChain(stack[:len(stack)-1], kcall)
 			if lcall == nil {
-				bad = append(bad, fmt.Sprintf("%s: cudalaunch.Kernel without chained .Launch", fset.Position(x.Pos())))
+				bad = append(bad, fmt.Sprintf("%s: cuda.RawKernel without chained .Launch", fset.Position(x.Pos())))
 				return false
 			}
 			lit := withContextBody(stack)
 			if lit == nil {
-				bad = append(bad, fmt.Sprintf("%s: cudalaunch.Kernel.Launch outside WithContext", fset.Position(lcall.Pos())))
+				bad = append(bad, fmt.Sprintf("%s: cuda.RawKernel.Launch outside WithContext", fset.Position(lcall.Pos())))
 				return false
 			}
 			if containsUploadCall(lit) {
@@ -647,7 +646,7 @@ func TestApplyRoPEScaledParity(t *testing.T) {
 	dq := d.upload(qInit)
 	dk := d.upload(kInit)
 	if err := d.dev.WithContext(func() error {
-		return cudalaunch.Kernel(d.gm.ropeScaledFn).Grid(qHeads, 1, 1).Block(headDim/2, 1, 1).
+		return cuda.RawKernel(d.gm.ropeScaledFn).Grid(qHeads, 1, 1).Block(headDim/2, 1, 1).
 			Launch(dq, dk, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim),
 				theta, scaling.Factor, scaling.LowFreqFactor, scaling.HighFreqFactor, int32(scaling.OriginalMaxPositionEmbeddings))
 	}); err != nil {
@@ -675,7 +674,7 @@ func TestUncontextualizedLaunchesControls(t *testing.T) {
 	}{
 		{"positive control: Kernel.Launch in WithContext", `
 		_ = d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(x)
+			return cuda.RawKernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(x)
 		})`, 1, false},
 		{"positive control: GPUForwardPass in WithContext", `
 		_ = d.dev.WithContext(func() error {
@@ -685,20 +684,20 @@ func TestUncontextualizedLaunchesControls(t *testing.T) {
 		{"positive control: nil GPUForwardPass refusal check", `
 		_, _ = GPUForwardPass(nil, nil, nil, nil, nil, 0, 0, 0, 0)`, 0, false},
 		{"Kernel.Launch outside WithContext", `
-		_ = cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(x)`, 1, true},
+		_ = cuda.RawKernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(x)`, 1, true},
 		{"GPUForwardPass outside WithContext", `
 		_, _ = GPUForwardPass(gw, &cfg, kv, sp, gm, attnFn, sampleFn, tok, pos)`, 1, true},
 		{"upload inside WithContext closure", `
 		_ = d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(d.upload(x))
+			return cuda.RawKernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(d.upload(x))
 		})`, 1, true},
 		{"uploadBF16 inside WithContext closure", `
 		_ = d.dev.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(uploadBF16(d, x))
+			return cuda.RawKernel(fn).Grid(1, 1, 1).Block(128, 1, 1).Launch(uploadBF16(d, x))
 		})`, 1, true},
-		{"cudalaunch.Kernel without Launch", `
+		{"cuda.RawKernel without Launch", `
 		_ = d.dev.WithContext(func() error {
-			_ = cudalaunch.Kernel(fn)
+			_ = cuda.RawKernel(fn)
 			return nil
 		})`, 1, true},
 		{"GPUForwardPass referenced as value", `

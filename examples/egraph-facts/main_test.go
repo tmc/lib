@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
+	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
 )
 
 func TestRun(t *testing.T) {
@@ -57,11 +57,11 @@ func TestRun(t *testing.T) {
 // corpus, so egcompile's TestOutputDigests pins the output of this route.
 func TestLlamaFactsInEgcompileCorpus(t *testing.T) {
 	var facts, errBuf bytes.Buffer
-	config := filepath.Join("..", "..", "nvidia", "x", "egraph", "frontend", "testdata", "layerref", "Llama-3.2-1B-Instruct.config.json")
+	config := filepath.Join("..", "..", "nvidia", "x", "ir", "lower", "testdata", "layerref", "Llama-3.2-1B-Instruct.config.json")
 	if code := run([]string{config}, &facts, &errBuf); code != 0 {
 		t.Fatalf("egraph-facts %s = %d: %s", config, code, errBuf.String())
 	}
-	corpus := filepath.Join("..", "..", "nvidia", "x", "egraph", "cmd", "egcompile", "testdata", "llama-3.2-1b-instruct.facts.json")
+	corpus := filepath.Join("..", "..", "nvidia", "x", "cmd", "eg", "internal", "egcompilecmd", "testdata", "llama-3.2-1b-instruct.facts.json")
 	want, err := os.ReadFile(corpus)
 	if err != nil {
 		t.Fatal(err)
@@ -85,13 +85,15 @@ func TestLlamaThroughEgcompile(t *testing.T) {
 		t.Fatalf("go command: %v", err)
 	}
 	dir := t.TempDir()
-	egcompile := filepath.Join(dir, "egcompile")
-	if out, err := exec.Command(gocmd, "build", "-o", egcompile, "github.com/tmc/lib/nvidia/x/egraph/cmd/egcompile").CombinedOutput(); err != nil {
-		t.Fatalf("go build egcompile: %v\n%s", err, out)
+	eg := filepath.Join(dir, "eg")
+	buildCmd := exec.Command(gocmd, "build", "-C", filepath.Join("..", "..", "nvidia", "x", "cmd"), "-o", eg, "./eg")
+	buildCmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build eg: %v\n%s", err, out)
 	}
 
 	var facts, errBuf bytes.Buffer
-	config := filepath.Join("..", "..", "nvidia", "x", "egraph", "frontend", "testdata", "layerref", "Llama-3.2-1B-Instruct.config.json")
+	config := filepath.Join("..", "..", "nvidia", "x", "ir", "lower", "testdata", "layerref", "Llama-3.2-1B-Instruct.config.json")
 	if code := run([]string{config}, &facts, &errBuf); code != 0 {
 		t.Fatalf("egraph-facts %s = %d: %s", config, code, errBuf.String())
 	}
@@ -100,7 +102,7 @@ func TestLlamaThroughEgcompile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := exec.Command(egcompile, "-facts", factsPath, "-device", "NVIDIA H200", "-format", "json", "-m", "1,16").Output()
+	out, err := exec.Command(eg, "compile", "-facts", factsPath, "-device", "NVIDIA H200", "-format", "json", "-m", "1,16").Output()
 	if err != nil {
 		t.Fatalf("egcompile -facts: %v", err)
 	}

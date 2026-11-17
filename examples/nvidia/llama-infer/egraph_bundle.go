@@ -16,11 +16,12 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
-	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	irplan "github.com/tmc/lib/nvidia/x/ir/plan"
+	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	specdecode "github.com/tmc/lib/nvidia/x/nn/spec"
 )
 
 const (
@@ -220,7 +221,7 @@ func defaultLlamaBundleWeightSpecs(cfg *ModelConfig, mw *ModelWeights, layerL, l
 	encodeBF16 := func(vals []float32) []byte {
 		buf := make([]byte, 2*len(vals))
 		for i, v := range vals {
-			binary.LittleEndian.PutUint16(buf[2*i:], cudadtype.BF16bits(v))
+			binary.LittleEndian.PutUint16(buf[2*i:], cuda.BF16bits(v))
 		}
 		return buf
 	}
@@ -384,7 +385,7 @@ func buildLlamaMultiBucketController(buckets []int) (*specdecode.AdaptiveBucketC
 	})
 }
 
-func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerNext int, fullLayer bool, arch string, sms int) specdecode.BucketPlanBuilder {
+func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerNext int, fullLayer bool, arch string, sms int) irplan.BucketPlanBuilder {
 	return func(bucketM int, regime specdecode.BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
 		if fullLayer {
 			plan, mega, err := BuildLlamaFullLayerMegakernel(FullLayerMegakernelConfig{
@@ -434,7 +435,7 @@ func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerN
 		}
 
 		regimeSuffix := "skinny"
-		if regime == specdecode.RegimeTensorCoreTile || regime == specdecode.RegimeTilePrefill || bucketM >= 4 {
+		if regime == irplan.RegimeTensorCoreTile || regime == specdecode.RegimeTilePrefill || bucketM >= 4 {
 			regimeSuffix = "tc_verify"
 		}
 		glue := cudalower.CrossLayerGlue{
@@ -477,7 +478,7 @@ func writeBundleFileAtomic(dstPath string, data []byte) error {
 
 // BuildAndExportLlamaBundle compiles the multi-bucket (M in {1, 2, 4, 8})
 // cross-layer or full-layer LLaMA megakernel table via
-// [specdecode.NewMultiBucketMegakernelTable], runs
+// [irplan.NewMultiBucketMegakernelTable], runs
 // [qualify.VerifyMegakernelBarrierSafety] on every bucket's megakernel, aligns
 // all Safetensors weight tensors and PGO cubin slices to 4096-byte page
 // boundaries, computes SHA-256 digests over every section, and atomically
@@ -536,7 +537,7 @@ func BuildAndExportLlamaBundle(cfg LlamaAOTBundleConfig, bundlePath string) (*Ll
 	}
 	builder := buildLlamaBucketBuilder(modelCfg, cfg.QKVBias, layerL, layerNext, cfg.FullLayer, arch, cfg.DeviceSMs)
 
-	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{
+	table, err := irplan.NewMultiBucketMegakernelTable(irplan.MultiBucketTableConfig{
 		Arch:          arch,
 		DriverVersion: driverVer,
 		CUDAVersion:   cudaVer,

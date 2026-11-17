@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // buildCrossLayerDecodeMegakernel builds the persistent cross-layer decode

@@ -7,11 +7,11 @@ import (
 
 	"github.com/tmc/lib/examples/internal/pdsim"
 	"github.com/tmc/lib/examples/internal/policysearch"
-	"github.com/tmc/lib/nvidia/x/goodput"
+	"github.com/tmc/lib/nvidia/x/host/timing"
 )
 
 func Example() {
-	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
+	slo := timing.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
 	sim := &policysearch.Simulator{
 		Config: pdsim.DefaultSimConfig(pdsim.DefaultL4Llama1BCostModel(), pdsim.LevelNode, 2),
 		SLO:    slo,
@@ -39,7 +39,7 @@ func Example() {
 
 func ExampleTwoLevelSearch() {
 	m := pdsim.DefaultL4Llama1BCostModel()
-	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
+	slo := timing.SLO{TTFTP99: time.Second, ITLP99: 15 * time.Millisecond}
 	sim := &policysearch.Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo}
 	structs, err := policysearch.GPUStructures(m, slo.ITLP99)
 	if err != nil {

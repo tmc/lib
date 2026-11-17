@@ -5,40 +5,40 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // parseSyncGuardMode parses the -sync-guard CLI flag into a cudacapture.SyncMode.
 // An empty string or "allow" maps to SyncAllow; "warn" maps to SyncWarn;
 // "reject" maps to SyncReject.
-func parseSyncGuardMode(s string) (cudacapture.SyncMode, error) {
+func parseSyncGuardMode(s string) (cudaprof.SyncMode, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "allow":
-		return cudacapture.SyncAllow, nil
+		return cudaprof.SyncAllow, nil
 	case "warn":
-		return cudacapture.SyncWarn, nil
+		return cudaprof.SyncWarn, nil
 	case "reject":
-		return cudacapture.SyncReject, nil
+		return cudaprof.SyncReject, nil
 	default:
-		return cudacapture.SyncAllow, fmt.Errorf("unknown sync-guard mode %q (want allow, warn, or reject)", s)
+		return cudaprof.SyncAllow, fmt.Errorf("unknown sync-guard mode %q (want allow, warn, or reject)", s)
 	}
 }
 
 // newDecodeSyncArbiter creates a cudacapture.SyncArbiter configured with a
 // forbidden-sync scope when mode is SyncWarn or SyncReject. When mode is
 // SyncAllow, it returns nil so no sync checks are enforced.
-func newDecodeSyncArbiter(mode cudacapture.SyncMode, onWarn func(cudacapture.SyncViolation)) *cudacapture.SyncArbiter {
-	if mode == cudacapture.SyncAllow {
+func newDecodeSyncArbiter(mode cudaprof.SyncMode, onWarn func(cudaprof.SyncViolation)) *cudaprof.SyncArbiter {
+	if mode == cudaprof.SyncAllow {
 		return nil
 	}
-	return cudacapture.NewSyncArbiter(mode, onWarn)
+	return cudaprof.NewSyncArbiter(mode, onWarn)
 }
 
 // SetSyncArbiter attaches an optional host-synchronization guard arbiter to dg.
 // When non-nil, synchronous Enqueue (stream == nil) and Step calls consult
 // a.CheckSync before blocking the host on device completion.
-func (dg *DecodeGraph) SetSyncArbiter(a *cudacapture.SyncArbiter) {
+func (dg *DecodeGraph) SetSyncArbiter(a *cudaprof.SyncArbiter) {
 	if dg == nil {
 		return
 	}
@@ -49,7 +49,7 @@ func (dg *DecodeGraph) SetSyncArbiter(a *cudacapture.SyncArbiter) {
 // target EventRecordNodes to dg. Before each graph launch in Enqueue, dg calls
 // timer.PrepareReplay(exec, nodes) to swap the active event bank and harvest
 // the previous replay's elapsed durations without host-blocking on the first launch.
-func (dg *DecodeGraph) AttachPingPongTimer(timer *cudagraph.PingPongTimer, exec driver.GraphExec, nodes []cudagraph.EventRecordNode) error {
+func (dg *DecodeGraph) AttachPingPongTimer(timer *graph.PingPongTimer, exec driver.GraphExec, nodes []graph.EventRecordNode) error {
 	if dg == nil {
 		return fmt.Errorf("attach ping-pong timer: nil DecodeGraph")
 	}
@@ -69,7 +69,7 @@ func (dg *DecodeGraph) AttachPingPongTimer(timer *cudagraph.PingPongTimer, exec 
 	}
 	dg.pingPong = timer
 	dg.eventExec = exec
-	dg.eventNodes = append([]cudagraph.EventRecordNode(nil), nodes...)
+	dg.eventNodes = append([]graph.EventRecordNode(nil), nodes...)
 	return nil
 }
 
@@ -86,11 +86,11 @@ func (dg *DecodeGraph) LastReplayDurationsMS() []float64 {
 // newDecodeBucketRunner creates a cudagraph.BucketRunner over DeepInfer's
 // piecewise batch-size buckets up to maxBsz and registers dg for every
 // configured bucket so padded batch sizes resolve to a ready graph handle.
-func newDecodeBucketRunner(maxBsz int, dg *DecodeGraph) (*cudagraph.BucketRunner[*DecodeGraph], error) {
+func newDecodeBucketRunner(maxBsz int, dg *DecodeGraph) (*graph.BucketRunner[*DecodeGraph], error) {
 	if dg == nil {
 		return nil, fmt.Errorf("decode bucket runner: nil DecodeGraph")
 	}
-	runner, err := cudagraph.NewBucketRunnerFromPolicy[*DecodeGraph](cudagraph.BucketPolicy{
+	runner, err := graph.NewBucketRunnerFromPolicy[*DecodeGraph](graph.BucketPolicy{
 		MaxBsz: maxBsz,
 	})
 	if err != nil {
@@ -106,9 +106,9 @@ func newDecodeBucketRunner(maxBsz int, dg *DecodeGraph) (*cudagraph.BucketRunner
 
 // selectDecodeBucket resolves actualBsz to the smallest configured CUDA graph
 // bucket >= actualBsz in runner and returns the bound DecodeGraph and padding.
-func selectDecodeBucket(runner *cudagraph.BucketRunner[*DecodeGraph], actualBsz int) (*DecodeGraph, cudagraph.BucketPadding, error) {
+func selectDecodeBucket(runner *graph.BucketRunner[*DecodeGraph], actualBsz int) (*DecodeGraph, graph.BucketPadding, error) {
 	if runner == nil {
-		return nil, cudagraph.BucketPadding{}, fmt.Errorf("select decode bucket: nil BucketRunner")
+		return nil, graph.BucketPadding{}, fmt.Errorf("select decode bucket: nil BucketRunner")
 	}
 	return runner.Select(actualBsz)
 }

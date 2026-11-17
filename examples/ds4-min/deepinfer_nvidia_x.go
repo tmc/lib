@@ -1,17 +1,17 @@
 package main
 
 import (
-	"github.com/tmc/lib/nvidia/x/cudaagreement"
-	"github.com/tmc/lib/nvidia/x/cudabatch"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudaquant"
-	"github.com/tmc/lib/nvidia/x/cudaspec"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+	cudaagreement "github.com/tmc/lib/nvidia/x/ir/plan"
+	cudabatch "github.com/tmc/lib/nvidia/x/nn/batch"
+	cudaquant "github.com/tmc/lib/nvidia/x/nn/quant"
+	cudaspec "github.com/tmc/lib/nvidia/x/nn/spec"
 )
 
 // ds4GraphBatchBuckets builds piecewise CUDA Graph batch-size buckets up to
 // maxBsz using github.com/tmc/lib/nvidia/x/cudagraph.
 func ds4GraphBatchBuckets(maxBsz int) ([]int, error) {
-	return cudagraph.BuildBatchBuckets(cudagraph.BucketPolicy{
+	return graph.BuildBatchBuckets(graph.BucketPolicy{
 		MaxBsz:    maxBsz,
 		SmallStep: 4,
 		MedStep:   8,
@@ -20,8 +20,8 @@ func ds4GraphBatchBuckets(maxBsz int) ([]int, error) {
 }
 
 // ds4ResolveGraphBucket maps an active batch size to its padded CUDA Graph bucket.
-func ds4ResolveGraphBucket(buckets []int, actualBsz int) (cudagraph.BucketPadding, error) {
-	return cudagraph.ResolveBucket(buckets, actualBsz)
+func ds4ResolveGraphBucket(buckets []int, actualBsz int) (graph.BucketPadding, error) {
+	return graph.ResolveBucket(buckets, actualBsz)
 }
 
 // ds4ConfidenceVarlenSchedule computes the confidence-ranked varlen seqlens_q

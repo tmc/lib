@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
 )
 
 func init() {
@@ -152,7 +152,7 @@ func ParseHardwareSnapshot(inputs RawHardwareInputs) (*HardwareSnapshot, error) 
 }
 
 func inferArchFromName(gpuName, raw string) string {
-	if p, err := cudadevicetable.LookupDeviceName(gpuName); err == nil {
+	if p, err := devicetable.LookupDeviceName(gpuName); err == nil {
 		return p.Target
 	}
 	combined := strings.ToUpper(gpuName + " " + raw)

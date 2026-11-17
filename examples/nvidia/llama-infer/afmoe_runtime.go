@@ -9,10 +9,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // afmoeDecoder borrows the original BF16 weights and owns its modules,
@@ -26,22 +25,22 @@ type afmoeDecoder struct {
 	core              *afmoeCoreModule
 	attn              *afmoeAttentionModule
 	moe               *afmoeMoEKernels
-	decodeGraph       *cudagraph.Graph
-	decodeExec        *cudagraph.Exec
+	decodeGraph       *graph.Graph
+	decodeExec        *graph.Exec
 	context           int
 	wide              bool
 	closed            bool
 	embedding, lmHead deviceWeight
-	finalNorm         cudamem.Slice[float32]
+	finalNorm         cuda.Slice[float32]
 	layers            []afmoeBoundLayer
-	f32               map[string]cudamem.Slice[float32]
-	token             cudamem.Slice[int32]
-	routes            cudamem.Slice[int32]
-	fault             cudamem.Slice[int32]
+	f32               map[string]cuda.Slice[float32]
+	token             cuda.Slice[int32]
+	routes            cuda.Slice[int32]
+	fault             cuda.Slice[int32]
 	// tile is the most prompt positions prefill runs at once. The f32
 	// buffers prefixed "tokens_" and tokenInts hold its scratch.
 	tile      int
-	tokenInts cudamem.Slice[int32]
+	tokenInts cuda.Slice[int32]
 	// mma holds prefill's tensor-core kernels. With exactPrefill set,
 	// prefill runs the CUDA-core kernels instead, which reproduce forward
 	// bit for bit.
@@ -59,13 +58,13 @@ type afmoeDecoder struct {
 
 type afmoeBoundLayer struct {
 	q, k, v, gate, o                     deviceWeight
-	inputNorm, postAttn, preMLP, postMLP cudamem.Slice[float32]
-	qNorm, kNorm                         cudamem.Slice[float32]
+	inputNorm, postAttn, preMLP, postMLP cuda.Slice[float32]
+	qNorm, kNorm                         cuda.Slice[float32]
 	gateMLP, upMLP, downMLP              deviceWeight
 	router                               deviceWeight
-	bias                                 cudamem.Slice[float32]
+	bias                                 cuda.Slice[float32]
 	tables                               *afmoeExpertTables
-	keys, values                         cudamem.Slice[float32]
+	keys, values                         cuda.Slice[float32]
 }
 
 func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, context int, wide bool) (res *afmoeDecoder, err error) {
@@ -76,10 +75,10 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 		return nil, err
 	}
 	d := &afmoeDecoder{dev: dev, cfg: cfg, weights: weights, context: context, wide: wide,
-		layers: make([]afmoeBoundLayer, cfg.NumHiddenLayers), f32: make(map[string]cudamem.Slice[float32])}
+		layers: make([]afmoeBoundLayer, cfg.NumHiddenLayers), f32: make(map[string]cuda.Slice[float32])}
 	d.embedding = weights.Tensors["model.embed_tokens.weight"]
 	d.lmHead = weights.Tensors["lm_head.weight"]
-	d.finalNorm = weights.Tensors["model.norm.weight"].buf.(cudamem.Slice[float32])
+	d.finalNorm = weights.Tensors["model.norm.weight"].buf.(cuda.Slice[float32])
 	defer func() {
 		if err != nil {
 			if cerr := d.Close(); cerr != nil {
@@ -119,31 +118,31 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 	d.tile = min(afmoePrefillTile, context)
 	maps.Copy(scratch, afmoePrefillScratch(cfg, d.tile))
 	for name, n := range scratch {
-		if d.f32[name], err = cudamem.Alloc[float32](dev, n); err != nil {
+		if d.f32[name], err = cuda.Alloc[float32](dev, n); err != nil {
 			return nil, fmt.Errorf("allocate afmoe %s: %w", name, err)
 		}
 	}
 	// d.token holds [sampled_token, step_token, step_pos] so decode graph
 	// nodes read token and position from device memory.
-	if d.token, err = cudamem.Alloc[int32](dev, 3); err != nil {
+	if d.token, err = cuda.Alloc[int32](dev, 3); err != nil {
 		return nil, err
 	}
-	if d.routes, err = cudamem.Alloc[int32](dev, cfg.NumExpertsPerTok); err != nil {
+	if d.routes, err = cuda.Alloc[int32](dev, cfg.NumExpertsPerTok); err != nil {
 		return nil, err
 	}
-	if d.tokenInts, err = cudamem.Alloc[int32](dev, afmoePrefillInts(cfg, d.tile)); err != nil {
+	if d.tokenInts, err = cuda.Alloc[int32](dev, afmoePrefillInts(cfg, d.tile)); err != nil {
 		return nil, err
 	}
 	// One fault word per MoE layer, so that no layer clears another's fault
 	// before the end-of-token check.
-	if d.fault, err = cudamem.Alloc[int32](dev, cfg.NumHiddenLayers-cfg.NumDenseLayers); err != nil {
+	if d.fault, err = cuda.Alloc[int32](dev, cfg.NumHiddenLayers-cfg.NumDenseLayers); err != nil {
 		return nil, err
 	}
-	vector := func(name string, n int) (cudamem.Slice[float32], error) {
+	vector := func(name string, n int) (cuda.Slice[float32], error) {
 		w, ok := weights.Tensors[name]
-		s, valid := w.buf.(cudamem.Slice[float32])
+		s, valid := w.buf.(cuda.Slice[float32])
 		if !ok || !valid || s.Len() != n || s.Device() != dev {
-			return cudamem.Slice[float32]{}, fmt.Errorf("afmoe decoder: invalid vector %s", name)
+			return cuda.Slice[float32]{}, fmt.Errorf("afmoe decoder: invalid vector %s", name)
 		}
 		return s, nil
 	}
@@ -172,7 +171,7 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 		for _, item := range []struct {
 			name string
 			n    int
-			dst  *cudamem.Slice[float32]
+			dst  *cuda.Slice[float32]
 		}{{"input_layernorm.weight", h, &l.inputNorm}, {"post_attention_layernorm.weight", h, &l.postAttn}, {"pre_mlp_layernorm.weight", h, &l.preMLP}, {"post_mlp_layernorm.weight", h, &l.postMLP}, {"self_attn.q_norm.weight", cfg.HeadDim(), &l.qNorm}, {"self_attn.k_norm.weight", cfg.HeadDim(), &l.kNorm}} {
 			if *item.dst, err = vector(pre+item.name, item.n); err != nil {
 				return nil, err
@@ -213,10 +212,10 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 				return nil, err
 			}
 		}
-		if l.keys, err = cudamem.Alloc[float32](dev, context*kv); err != nil {
+		if l.keys, err = cuda.Alloc[float32](dev, context*kv); err != nil {
 			return nil, err
 		}
-		if l.values, err = cudamem.Alloc[float32](dev, context*kv); err != nil {
+		if l.values, err = cuda.Alloc[float32](dev, context*kv); err != nil {
 			return nil, err
 		}
 	}
@@ -227,18 +226,18 @@ func newAfmoeDecoder(dev *cuda.Device, cfg *afmoeConfig, weights *afmoeWeights, 
 }
 
 func (d *afmoeDecoder) initDecodeGraph() error {
-	g, err := cudagraph.New(d.dev)
+	g, err := graph.New(d.dev)
 	if err != nil {
 		return fmt.Errorf("afmoe decode graph: %w", err)
 	}
 	d.decodeGraph = g
-	var prev []*cudagraph.Node
-	emit := func(l *cudalaunch.Launcher, args ...any) error {
+	var prev []*graph.Node
+	emit := func(l *cuda.Launcher, args ...any) error {
 		node, err := g.AddLauncher(l, args, prev...)
 		if err != nil {
 			return err
 		}
-		prev = []*cudagraph.Node{node}
+		prev = []*graph.Node{node}
 		return nil
 	}
 	if err := d.emitDecodeStep(emit); err != nil {
@@ -341,13 +340,13 @@ func (d *afmoeDecoder) Close() error {
 		return errors.Join(errReleasesHeld, fmt.Errorf("afmoe drain before release: %w", err))
 	}
 	if d.decodeExec != nil {
-		if err := d.decodeExec.Destroy(); err != nil {
+		if err := d.decodeExec.Close(); err != nil {
 			return errors.Join(errReleasesHeld, fmt.Errorf("afmoe destroy decode graph exec: %w", err))
 		}
 		d.decodeExec = nil
 	}
 	if d.decodeGraph != nil {
-		if err := d.decodeGraph.Destroy(); err != nil {
+		if err := d.decodeGraph.Close(); err != nil {
 			return errors.Join(errReleasesHeld, fmt.Errorf("afmoe destroy decode graph: %w", err))
 		}
 		d.decodeGraph = nil
@@ -377,7 +376,7 @@ func (d *afmoeDecoder) forward(token int32, pos int, sample bool) (int32, error)
 	}
 	var result int32
 	err := d.dev.WithContext(func() error {
-		emit := func(l *cudalaunch.Launcher, args ...any) error { return l.Launch(args...) }
+		emit := func(l *cuda.Launcher, args ...any) error { return l.Launch(args...) }
 		c := d.cfg
 		if sample {
 			step := [2]int32{token, int32(pos)}
@@ -397,7 +396,7 @@ func (d *afmoeDecoder) forward(token int32, pos int, sample bool) (int32, error)
 			if err := d.core.emitEmbedding(d.embedding, x, int(token), c.VocabSize, h, float32(math.Sqrt(float64(h))), emit); err != nil {
 				return err
 			}
-			norm := func(src, weights, dst cudamem.Slice[float32], width int) error {
+			norm := func(src, weights, dst cuda.Slice[float32], width int) error {
 				return d.attn.emitHeadNorm(src, dst, weights, 1, width, c.RmsNormEps, emit)
 			}
 			for i := range d.layers {
@@ -409,7 +408,7 @@ func (d *afmoeDecoder) forward(token int32, pos int, sample bool) (int32, error)
 				key, value := l.keys.Slice(pos*kv, (pos+1)*kv), l.values.Slice(pos*kv, (pos+1)*kv)
 				for _, item := range []struct {
 					w    deviceWeight
-					out  cudamem.Slice[float32]
+					out  cuda.Slice[float32]
 					rows int
 				}{{l.q, d.f32["q"], q}, {l.k, key, kv}, {l.v, value, kv}, {l.gate, d.f32["gate"], q}} {
 					if err := d.core.emitLinear(item.w, d.f32["norm"], item.out, item.rows, h, true, emit); err != nil {
@@ -516,7 +515,7 @@ func validateAfmoeDeviceWeights(dev *cuda.Device, cfg *afmoeConfig, weights *afm
 			n *= d
 		}
 		if len(spec.Shape) == 1 {
-			s, valid := w.buf.(cudamem.Slice[float32])
+			s, valid := w.buf.(cuda.Slice[float32])
 			if !valid || w.dtype != weightF32 || s.Ptr() == 0 || s.Device() != dev || s.Len() != n {
 				return fmt.Errorf("afmoe weights: invalid vector %s", spec.Name)
 			}
@@ -538,7 +537,7 @@ func (d *afmoeDecoder) reset() error {
 	}
 	return d.dev.WithContext(func() error {
 		for _, l := range d.layers {
-			for _, s := range []cudamem.Slice[float32]{l.keys, l.values} {
+			for _, s := range []cuda.Slice[float32]{l.keys, l.values} {
 				if err := s.Ptr().MemsetD32(0, uint(s.Len())); err != nil {
 					return err
 				}
@@ -573,7 +572,7 @@ func (d *afmoeDecoder) emitBatchedPagedDecodeStep(batch, blockSize, blockTableSt
 	h, hd, k := c.HiddenSize, c.HeadDim(), c.NumExpertsPerTok
 	q, kv := c.NumAttentionHeads*hd, c.NumKeyValueHeads*hd
 	shape := d.attentionShape()
-	buf := func(name string, width int) cudamem.Slice[float32] {
+	buf := func(name string, width int) cuda.Slice[float32] {
 		return d.f32["tokens_"+name].Slice(0, batch*width)
 	}
 	x, normed := buf("x", h), buf("norm", h)
@@ -595,7 +594,7 @@ func (d *afmoeDecoder) emitBatchedPagedDecodeStep(batch, blockSize, blockTableSt
 	}
 	for i := range d.layers {
 		l := &d.layers[i]
-		if err := d.linear4Tokens([4]deviceWeight{l.q, l.k, l.v, l.gate}, normed, [4]cudamem.Slice[float32]{query, kNew, vNew, gate}, [4]int{q, kv, kv, q}, h, batch, emit); err != nil {
+		if err := d.linear4Tokens([4]deviceWeight{l.q, l.k, l.v, l.gate}, normed, [4]cuda.Slice[float32]{query, kNew, vNew, gate}, [4]int{q, kv, kv, q}, h, batch, emit); err != nil {
 			return err
 		}
 		window, sliding := 0, c.LayerTypes[i] == "sliding_attention"
@@ -645,32 +644,32 @@ func (d *afmoeDecoder) emitBatchedPagedDecodeStep(batch, blockSize, blockTableSt
 	return d.dec.emitBatchedArgmax(logits, &d.decScratch, tokensOut, batch, c.VocabSize, emit)
 }
 
-func (d *afmoeDecoder) buildPagedDecodeGraph(batch, blockSize, blockTableStride int) (*cudagraph.Graph, *cudagraph.Exec, error) {
+func (d *afmoeDecoder) buildPagedDecodeGraph(batch, blockSize, blockTableStride int) (*graph.Graph, *graph.Exec, error) {
 	if d == nil || d.closed || d.dev == nil {
 		return nil, nil, fmt.Errorf("afmoe build paged decode graph: decoder unavailable")
 	}
-	g, err := cudagraph.New(d.dev)
+	g, err := graph.New(d.dev)
 	if err != nil {
 		return nil, nil, fmt.Errorf("afmoe paged decode graph B=%d: %w", batch, err)
 	}
-	var prev []*cudagraph.Node
-	emit := func(l *cudalaunch.Launcher, args ...any) error {
+	var prev []*graph.Node
+	emit := func(l *cuda.Launcher, args ...any) error {
 		node, err := g.AddLauncher(l, args, prev...)
 		if err != nil {
 			return err
 		}
-		prev = []*cudagraph.Node{node}
+		prev = []*graph.Node{node}
 		return nil
 	}
 	if err := d.emitBatchedPagedDecodeStep(batch, blockSize, blockTableStride, emit); err != nil {
-		if derr := g.Destroy(); derr != nil {
+		if derr := g.Close(); derr != nil {
 			return nil, nil, errors.Join(err, derr)
 		}
 		return nil, nil, fmt.Errorf("afmoe paged decode graph build B=%d: %w", batch, err)
 	}
 	exec, err := g.Instantiate()
 	if err != nil {
-		if derr := g.Destroy(); derr != nil {
+		if derr := g.Close(); derr != nil {
 			return nil, nil, errors.Join(err, derr)
 		}
 		return nil, nil, fmt.Errorf("afmoe paged decode graph instantiate B=%d: %w", batch, err)
@@ -680,7 +679,7 @@ func (d *afmoeDecoder) buildPagedDecodeGraph(batch, blockSize, blockTableStride 
 
 // stepPagedDecode runs one batched paged decode step for batch sequences (via
 // exec if non-nil, otherwise eagerly) and returns the greedy sampled tokens.
-func (d *afmoeDecoder) stepPagedDecode(tokens, seqLens, blockTable []int32, batch, blockSize, blockTableStride int, exec *cudagraph.Exec) ([]int32, error) {
+func (d *afmoeDecoder) stepPagedDecode(tokens, seqLens, blockTable []int32, batch, blockSize, blockTableStride int, exec *graph.Exec) ([]int32, error) {
 	if d == nil || d.closed || d.cfg == nil || d.dev == nil {
 		return nil, fmt.Errorf("afmoe paged decode step: decoder unavailable")
 	}
@@ -708,7 +707,7 @@ func (d *afmoeDecoder) stepPagedDecode(tokens, seqLens, blockTable []int32, batc
 				return err
 			}
 		} else {
-			emit := func(l *cudalaunch.Launcher, args ...any) error { return l.Launch(args...) }
+			emit := func(l *cuda.Launcher, args ...any) error { return l.Launch(args...) }
 			if err := d.emitBatchedPagedDecodeStep(batch, blockSize, blockTableStride, emit); err != nil {
 				return err
 			}
@@ -742,8 +741,8 @@ type afmoePagedBatchDecodeSession struct {
 	seqLengths      map[string]int
 	seqIDMap        map[string]int64
 	nextSeqID       int64
-	graphs          map[int]*cudagraph.Graph
-	execs           map[int]*cudagraph.Exec
+	graphs          map[int]*graph.Graph
+	execs           map[int]*graph.Exec
 }
 
 func newAfmoePagedBatchDecodeSession(dec *afmoeDecoder, blockSize, maxBlocksPerSeq int, captureBuckets []int) (sess *afmoePagedBatchDecodeSession, err error) {
@@ -765,8 +764,8 @@ func newAfmoePagedBatchDecodeSession(dec *afmoeDecoder, blockSize, maxBlocksPerS
 		maxBlocksPerSeq: maxBlocksPerSeq,
 		seqLengths:      make(map[string]int),
 		seqIDMap:        make(map[string]int64),
-		graphs:          make(map[int]*cudagraph.Graph, len(captureBuckets)),
-		execs:           make(map[int]*cudagraph.Exec, len(captureBuckets)),
+		graphs:          make(map[int]*graph.Graph, len(captureBuckets)),
+		execs:           make(map[int]*graph.Exec, len(captureBuckets)),
 	}
 	defer func() {
 		if err != nil {
@@ -806,7 +805,7 @@ func (s *afmoePagedBatchDecodeSession) Close() error {
 	}
 	for b, exec := range s.execs {
 		if exec != nil {
-			if derr := exec.Destroy(); derr != nil {
+			if derr := exec.Close(); derr != nil {
 				err = errors.Join(err, derr)
 			} else {
 				delete(s.execs, b)
@@ -815,7 +814,7 @@ func (s *afmoePagedBatchDecodeSession) Close() error {
 	}
 	for b, g := range s.graphs {
 		if g != nil {
-			if derr := g.Destroy(); derr != nil {
+			if derr := g.Close(); derr != nil {
 				err = errors.Join(err, derr)
 			} else {
 				delete(s.graphs, b)
@@ -977,7 +976,7 @@ func (s *afmoePagedBatchDecodeSession) DecodeStepWithStride(seqIDs []string, tok
 			bt = bt[:needed]
 		}
 	}
-	var exec *cudagraph.Exec
+	var exec *graph.Exec
 	if useGraph && blockTableStride == s.maxBlocksPerSeq {
 		exec = s.execs[len(seqIDs)]
 	}

@@ -11,7 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) error {
@@ -23,7 +23,7 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	if rt == nil {
 		return errors.New("serve flight recorder: requires request trace device ring and conflicts with legacy IKET mode")
 	}
-	rec, err := fr.New(fr.Config{Capacity: len(rt.bufs), MaxSnapshotBytes: int64(maxBytes) + 1<<20})
+	rec, err := iket.New(iket.FlightConfig{Capacity: len(rt.bufs), MaxSnapshotBytes: int64(maxBytes) + 1<<20})
 	if err != nil {
 		return err
 	}
@@ -31,7 +31,7 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	if err := rec.Start(); err != nil {
 		return fail(err)
 	}
-	coord, err := fr.NewEscalationCoordinator(rec, opts.budgets(), fr.WithCaptureWriterFactory(fr.NewDirectoryWriterFactory(opts.Dir)))
+	coord, err := iket.NewEscalationCoordinator(rec, opts.budgets(), iket.WithCaptureWriterFactory(iket.NewDirectoryWriterFactory(opts.Dir)))
 	if err != nil {
 		return fail(err)
 	}
@@ -41,7 +41,7 @@ func (s *serveStep) enableFlightRecorder(slots int, opts serveFlightOptions) err
 	}
 	tcfg := opts.tailConfig(len(rt.bufs))
 	tcfg.EncodeSnapshot = (&flightSpanEncoder{cfg: rt.cfg, budget: opts.eventBudget}).encode
-	tail, err := fr.NewTailRecorder(rec, coord, tcfg)
+	tail, err := iket.NewTailRecorder(rec, coord, tcfg)
 	if err != nil {
 		return errors.Join(err, cleanup())
 	}

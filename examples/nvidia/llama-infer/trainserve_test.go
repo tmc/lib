@@ -6,10 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaoptim"
+	"github.com/tmc/lib/nvidia/x/nn/train"
 )
 
-var trainServeOpt = cudaoptim.Config{LR: 1e-2, Beta1: 0.9, Beta2: 0.999, Eps: 1e-8}
+var trainServeOpt = train.Config{LR: 1e-2, Beta1: 0.9, Beta2: 0.999, Eps: 1e-8}
 
 // TestTrainServeLearns trains on one sequence until greedy decoding
 // reproduces it.
@@ -192,7 +192,7 @@ func TestTrainServeAdamW(t *testing.T) {
 		for i, x := range g {
 			grad[i] = float32(x)
 		}
-		if err := cudaoptim.StepAdamWMasterToBF16(master, grad, m, v, scratch, step, trainServeOpt); err != nil {
+		if err := train.StepAdamWMasterToBF16(master, grad, m, v, scratch, step, trainServeOpt); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(s.master, master) {

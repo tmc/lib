@@ -12,10 +12,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 func TestCUDACollectorComparisonRejectsNonFinite(t *testing.T) {
@@ -59,7 +57,7 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	baselineCompiled, err := nvrtcx.Compile(cudaMathCompilationSource(), cudaMathCompileOptions(major, minor)...)
+	baselineCompiled, err := nvrtc.Compile(cudaMathCompilationSource(), cudaMathCompileOptions(major, minor)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +65,7 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 	if len(baselineImage) == 0 {
 		t.Fatal("baseline CUBIN unavailable")
 	}
-	baselineMod, err := baselineCompiled.LoadOutput(dev, nvrtcx.OutputCUBIN)
+	baselineMod, err := baselineCompiled.LoadOutput(dev, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +91,7 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 	const m, k, experts, tokens, assign = 128, 256, 2, 2, 4
 	gateRaw := cudaExpertFixture(16, k, m, experts, 17)
 	upRaw := cudaExpertFixture(16, k, m, experts, 29)
-	repack := func(raw []byte) cudamem.Slice[byte] {
+	repack := func(raw []byte) cuda.Slice[byte] {
 		src := cudaExpertAllocBytes(t, r, len(raw))
 		if err := src.CopyFromHost(raw); err != nil {
 			t.Fatal(err)
@@ -105,13 +103,13 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 		return dst
 	}
 	gate, up := repack(gateRaw), repack(upRaw)
-	floats := func(v []float32) cudamem.Slice[float32] {
-		d, err := cudamem.Alloc[float32](r.device, len(v))
+	floats := func(v []float32) cuda.Slice[float32] {
+		d, err := cuda.Alloc[float32](r.device, len(v))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			if err := d.Free(); err != nil {
+			if err := d.Close(); err != nil {
 				t.Error(err)
 			}
 		})
@@ -156,13 +154,13 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 			want[i] = float32(g / (1 + math.Exp(-g)) * u * float64(weights[pair]))
 		}
 	}
-	ints := func(v []int32) cudamem.Slice[int32] {
-		d, err := cudamem.Alloc[int32](r.device, len(v))
+	ints := func(v []int32) cuda.Slice[int32] {
+		d, err := cuda.Alloc[int32](r.device, len(v))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			if err := d.Free(); err != nil {
+			if err := d.Close(); err != nil {
 				t.Error(err)
 			}
 		})
@@ -189,7 +187,7 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 			args = append(args, storage.Slice(1, 1+assign*m))
 		}
 		if err := r.device.WithContext(func() error {
-			return cudalaunch.Kernel(fn).Grid(1, 3, 1).Block(32, 8, 1).On(r.stream()).Launch(args...)
+			return cuda.RawKernel(fn).Grid(1, 3, 1).Block(32, 8, 1).On(r.stream()).Launch(args...)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -234,11 +232,11 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 			}
 			source = strings.Replace(source, old, strings.TrimSuffix(old, ";")+" + 1.0f;", 1)
 		}
-		opts = append(opts, nvrtcx.WithHeader(cudaSourceRoot+name, source))
+		opts = append(opts, nvrtc.WithHeader(cudaSourceRoot+name, source))
 		_, _ = mutantSourceHash.Write([]byte(name + "\x00"))
 		_, _ = mutantSourceHash.Write([]byte(source))
 	}
-	compiled, err := nvrtcx.Compile(cudaMathCompilationSource(), opts...)
+	compiled, err := nvrtc.Compile(cudaMathCompilationSource(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +245,7 @@ func TestCUDACollectorD2RMidValues(t *testing.T) {
 		t.Fatal("mutant CUBIN unavailable")
 	}
 	t.Logf("mutant image=CUBIN bytes=%d image_sha256=%x source_sha256=%x", len(mutantImage), sha256.Sum256(mutantImage), mutantSourceHash.Sum(nil))
-	mod, err := compiled.LoadOutput(r.device, nvrtcx.OutputCUBIN)
+	mod, err := compiled.LoadOutput(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}

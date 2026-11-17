@@ -12,9 +12,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_v41_aligned_q8.cu
@@ -44,10 +43,10 @@ type cudaV41AlignedMatrix struct {
 	descriptor                            dsv41.TensorDescriptor
 	module                                driver.Module
 	clear, repack, quantize, matvec, dots driver.Function
-	aligned                               cudamem.Slice[byte]
+	aligned                               cuda.Slice[byte]
 	scaleBytes                            uint64
 	warps                                 uint32
-	raw                                   cudamem.Slice[byte]
+	raw                                   cuda.Slice[byte]
 	users                                 int
 	ready, closing                        bool
 }
@@ -60,12 +59,12 @@ type cudaV41AlignedQ8 struct {
 	descriptor                            dsv41.TensorDescriptor
 	module                                driver.Module
 	clear, repack, quantize, matvec, dots driver.Function
-	aligned, activation                   cudamem.Slice[byte]
+	aligned, activation                   cuda.Slice[byte]
 	scaleBytes                            uint64
 	warps                                 uint32
 	valid, closing, ready                 bool
-	pendingRaw                            cudamem.Slice[byte]
-	pending                               []cudamem.Slice[float32]
+	pendingRaw                            cuda.Slice[byte]
+	pending                               []cuda.Slice[float32]
 	matrix                                *cudaV41AlignedMatrix
 	ownedMatrix                           *cudaV41AlignedMatrix // only legacy standalone constructors
 }
@@ -117,11 +116,11 @@ func compileCUDAV41AlignedMatrix(r *cudaFoundation, w cudaV41Layer0Q8Weight, sou
 	if major == 12 && minor == 1 {
 		s.warps = 16
 	}
-	p, err := compileCUDAV41Device(source, nvrtcx.WithName("cuda_v41_aligned_q8.cu"), nvrtcx.WithDeviceArch(r.device), nvrtcx.WithFlag("--use_fast_math"))
+	p, err := compileCUDAV41Device(source, nvrtc.WithName("cuda_v41_aligned_q8.cu"), nvrtc.WithDeviceArch(r.device), nvrtc.WithFlag("--use_fast_math"))
 	if err != nil {
 		return nil, err
 	}
-	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err == nil {
 		err = r.device.WithContext(func() error {
 			for _, v := range []struct {
@@ -144,14 +143,14 @@ func compileCUDAV41AlignedMatrix(r *cudaFoundation, w cudaV41Layer0Q8Weight, sou
 		err = errors.Join(err, errors.New("V4.1 aligned Q8: artifact overflow"))
 	}
 	if err == nil {
-		s.aligned, err = cudamem.Alloc[byte](r.device, int(nbytes))
+		s.aligned, err = cuda.Alloc[byte](r.device, int(nbytes))
 	}
 	if err == nil {
 		err = r.device.WithContext(func() error {
-			if e := cudalaunch.Kernel(s.clear).Grid(uint32((nbytes+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.aligned, nbytes); e != nil {
+			if e := cuda.RawKernel(s.clear).Grid(uint32((nbytes+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.aligned, nbytes); e != nil {
 				return e
 			}
-			return cudalaunch.Kernel(s.repack).Grid(uint32((nblk*34+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.aligned, w.Data, nblk, s.scaleBytes)
+			return cuda.RawKernel(s.repack).Grid(uint32((nblk*34+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.aligned, w.Data, nblk, s.scaleBytes)
 		})
 	}
 	if err == nil {
@@ -209,7 +208,7 @@ func (m *cudaV41AlignedMatrix) NewEvaluator() (*cudaV41AlignedQ8, error) {
 	s := &cudaV41AlignedQ8{r: m.r, descriptor: d, module: m.module, clear: m.clear, repack: m.repack, quantize: m.quantize, matvec: m.matvec, dots: m.dots, aligned: m.aligned, scaleBytes: m.scaleBytes, warps: m.warps, matrix: m}
 	m.users++
 	var err error
-	s.activation, err = cudamem.Alloc[byte](m.r.device, int(d.Dimensions[0]/32*36))
+	s.activation, err = cuda.Alloc[byte](m.r.device, int(d.Dimensions[0]/32*36))
 	if err != nil {
 		if s.activation.Ptr() != 0 {
 			return s, err
@@ -237,30 +236,30 @@ func (m *cudaV41AlignedMatrix) Close() error {
 	m.closing = true
 	m.ready = false
 	if m.module == 0 && m.aligned.Ptr() == 0 {
-		m.raw = cudamem.Slice[byte]{}
+		m.raw = cuda.Slice[byte]{}
 		return nil
 	}
 	if err := m.r.device.WithContext(func() error { return syncStream(m.r.stream()) }); err != nil {
 		return err
 	}
-	if err := m.aligned.Free(); err != nil {
+	if err := m.aligned.Close(); err != nil {
 		return err
 	}
-	m.aligned = cudamem.Slice[byte]{}
+	m.aligned = cuda.Slice[byte]{}
 	if m.module != 0 {
 		if err := m.r.device.WithContext(m.module.Close); err != nil {
 			return err
 		}
 		m.module = 0
 	}
-	m.raw = cudamem.Slice[byte]{}
+	m.raw = cuda.Slice[byte]{}
 	return nil
 }
 
 // Eval executes the named canonical activation route synchronously. The caller
 // applies BF16 at the graph boundary. Runtime failure invalidates the owner;
 // failed drain retains borrow obligations until Reset/Close succeeds.
-func (s *cudaV41AlignedQ8) Eval(out, x cudamem.Slice[float32]) error {
+func (s *cudaV41AlignedQ8) Eval(out, x cuda.Slice[float32]) error {
 	if s == nil {
 		return errors.New("V4.1 aligned Q8: closed")
 	}
@@ -304,12 +303,12 @@ func (s *cudaV41AlignedQ8) Eval(out, x cudamem.Slice[float32]) error {
 		}
 	}
 	s.valid = false
-	s.pending = []cudamem.Slice[float32]{out, x}
+	s.pending = []cuda.Slice[float32]{out, x}
 	err := s.r.device.WithContext(func() error {
-		if e := cudalaunch.Kernel(s.quantize).Grid(uint32((k+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.activation, x, uint32(k)); e != nil {
+		if e := cuda.RawKernel(s.quantize).Grid(uint32((k+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(s.activation, x, uint32(k)); e != nil {
 			return e
 		}
-		return cudalaunch.Kernel(s.matvec).Grid(uint32((m+uint64(s.warps)-1)/uint64(s.warps)), 1, 1).Block(s.warps*32, 1, 1).On(s.r.stream()).Launch(out, s.aligned, s.activation, uint32(m), uint32(k/32), s.scaleBytes)
+		return cuda.RawKernel(s.matvec).Grid(uint32((m+uint64(s.warps)-1)/uint64(s.warps)), 1, 1).Block(s.warps*32, 1, 1).On(s.r.stream()).Launch(out, s.aligned, s.activation, uint32(m), uint32(k/32), s.scaleBytes)
 	})
 	drain := s.r.device.WithContext(func() error { return syncStream(s.r.stream()) })
 	if drain == nil {
@@ -343,7 +342,7 @@ func (s *cudaV41AlignedQ8) Reset() error {
 		return e
 	}
 	s.pending = nil
-	s.pendingRaw = cudamem.Slice[byte]{}
+	s.pendingRaw = cuda.Slice[byte]{}
 	s.valid = true
 	return nil
 }
@@ -363,15 +362,15 @@ func (s *cudaV41AlignedQ8) Close() error {
 			m.mu.Unlock()
 			return e
 		}
-		if e := s.activation.Free(); e != nil {
+		if e := s.activation.Close(); e != nil {
 			m.mu.Unlock()
 			return e
 		}
-		s.activation = cudamem.Slice[byte]{}
+		s.activation = cuda.Slice[byte]{}
 		s.pending = nil
-		s.pendingRaw = cudamem.Slice[byte]{}
+		s.pendingRaw = cuda.Slice[byte]{}
 		s.module = 0
-		s.aligned = cudamem.Slice[byte]{}
+		s.aligned = cuda.Slice[byte]{}
 		s.matrix = nil
 		m.users--
 		m.mu.Unlock()

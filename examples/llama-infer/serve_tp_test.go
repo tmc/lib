@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudalock"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // tpFloat32ToBF16 converts a float32 to round-to-nearest-even bfloat16.
@@ -319,7 +319,7 @@ func resolveDualGPULockDirs(getenv func(string) string) (outerDir, innerDir stri
 	}
 	outerDir = strings.TrimSpace(getenv("GPU_LOCKDIR"))
 	if outerDir == "" {
-		outerDir = strings.TrimSpace(cudalock.DefaultDir())
+		outerDir = strings.TrimSpace(lock.DefaultDir())
 	}
 	innerDir = strings.TrimSpace(getenv("GPU_LOCKDIR"))
 	if home := strings.TrimSpace(getenv("HOME")); home != "" {
@@ -350,7 +350,7 @@ func verifyDualGPULockOwners(outerDir, innerDir string, isAncestor func(int) boo
 		if err != nil {
 			return fmt.Errorf("multi-GPU TP=2 test requires both GPU locks held; missing %s: %w", ownerPath, err)
 		}
-		owner, err := cudalock.ParseOwner(data)
+		owner, err := lock.ParseOwner(data)
 		if err != nil {
 			return fmt.Errorf("invalid owner in %s (%q): %w", ownerPath, strings.TrimSpace(string(data)), err)
 		}

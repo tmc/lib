@@ -5,7 +5,7 @@ package main
 import (
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // TestMainSequence checks that the single-stream sequence a nil-cache call

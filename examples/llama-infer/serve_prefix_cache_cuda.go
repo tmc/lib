@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 const serveCopyKVBlocksCUDA = `
@@ -80,8 +78,8 @@ type servePrefixBlockTransfer struct {
 // without adding explicit cross-stream event synchronization.
 type servePrefixGPU struct {
 	state            *servePrefixCacheState
-	tracker          *cudamem.Tracker
-	arena            *cudamem.Arena
+	tracker          *cuda.Tracker
+	arena            *cuda.Arena
 	mod              *cuda.Module
 	copyKernel       *cuda.Kernel
 	poolBlocks       int
@@ -92,9 +90,9 @@ type servePrefixGPU struct {
 	allocated        bool
 	remapRestoreSlot map[int]int
 
-	kPool     cudamem.Slice[uint16]
-	vPool     cudamem.Slice[uint16]
-	pairs     cudamem.Slice[int32]
+	kPool     cuda.Slice[uint16]
+	vPool     cuda.Slice[uint16]
+	pairs     cuda.Slice[int32]
 	hostPairs []int32
 
 	pendingRestores []servePrefixBlockTransfer
@@ -104,7 +102,7 @@ type servePrefixGPU struct {
 // initPrefixCache sets up the prefix cache's host state, evicting in the
 // named order (see setEvictionOrder). The device pool is allocated on
 // first use.
-func (s *serveStep) initPrefixCache(tracker *cudamem.Tracker, eviction string) error {
+func (s *serveStep) initPrefixCache(tracker *cuda.Tracker, eviction string) error {
 	hd := s.cfg.HeadDim()
 	kvDim := s.cfg.NumKeyValueHeads * hd
 	bytesPerBlock := int64(2) * int64(s.cfg.NumHiddenLayers) * int64(servePrefixBlockTokens) * int64(kvDim) * 2
@@ -130,10 +128,10 @@ func (s *serveStep) ensurePrefixPool() error {
 	if pg == nil || pg.allocated {
 		return nil
 	}
-	compiled, err := nvrtcx.Compile(
+	compiled, err := nvrtc.Compile(
 		serveCopyKVBlocksCUDA,
-		nvrtcx.WithName("serve_prefix_copy.cu"),
-		nvrtcx.WithDeviceArch(s.dev),
+		nvrtc.WithName("serve_prefix_copy.cu"),
+		nvrtc.WithDeviceArch(s.dev),
 	)
 	if err != nil {
 		return fmt.Errorf("compile prefix copy kernel: %w", err)
@@ -147,14 +145,14 @@ func (s *serveStep) ensurePrefixPool() error {
 		_ = mod.Close()
 		return fmt.Errorf("lookup ServeCopyKVBlocks: %w", err)
 	}
-	a := cudamem.NewTrackedArena(s.dev, pg.tracker)
+	a := cuda.NewTrackedArena(s.dev, pg.tracker)
 	poolElems := pg.poolBlocks * pg.layers * servePrefixBlockTokens * pg.kvDim
 	totalPairInts := 4 * pg.maxPairsPerHalf
-	pg.kPool = cudamem.AllocIn[uint16](a, "serve-k-prefix-pool", poolElems)
-	pg.vPool = cudamem.AllocIn[uint16](a, "serve-v-prefix-pool", poolElems)
-	pg.pairs = cudamem.AllocIn[int32](a, "serve-prefix-pairs", totalPairInts)
+	pg.kPool = cuda.AllocIn[uint16](a, "serve-k-prefix-pool", poolElems)
+	pg.vPool = cuda.AllocIn[uint16](a, "serve-v-prefix-pool", poolElems)
+	pg.pairs = cuda.AllocIn[int32](a, "serve-prefix-pairs", totalPairInts)
 	if err := a.Err(); err != nil {
-		_ = a.Free()
+		_ = a.Close()
 		_ = mod.Close()
 		return fmt.Errorf("allocate prefix cache pool: %w", err)
 	}
@@ -172,7 +170,7 @@ func (s *serveStep) closePrefixCache() error {
 	}
 	var err error
 	if s.prefixGPU.arena != nil {
-		err = errors.Join(err, s.prefixGPU.arena.Free())
+		err = errors.Join(err, s.prefixGPU.arena.Close())
 		s.prefixGPU.arena = nil
 	}
 	if s.prefixGPU.mod != nil {
@@ -261,7 +259,7 @@ func (s *serveStep) launchPrefixTransfersAsync(transfers []servePrefixBlockTrans
 			continue
 		}
 		pairSlice := pg.pairs.Slice(tr.off, tr.off+2*tr.count)
-		err := cudalaunch.OwnedKernel(pg.copyKernel).On(s.stream).
+		err := cuda.OwnedKernel(pg.copyKernel).On(s.stream).
 			Grid(uint32(tr.count), uint32(pg.layers), 1).
 			Block(256, 1, 1).
 			Launch(

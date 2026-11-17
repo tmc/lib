@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cuda"
+
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // The timestamp kernels -egraph-iket adds to the decode module, after
@@ -125,7 +125,7 @@ func (ik *egraphIKET) calibrate() error {
 	host := make([]uint64, egraphIKETStampSlots)
 	err := ik.dev.WithContext(func() error {
 		if c.tickNs == 0 {
-			if err := cudalaunch.Kernel(ik.ticksFn).Grid(1, 1, 1).Block(32, 1, 1).Launch(ik.stamps.Ptr(), int32(len(host))); err != nil {
+			if err := cuda.RawKernel(ik.ticksFn).Grid(1, 1, 1).Block(32, 1, 1).Launch(ik.stamps.Ptr(), int32(len(host))); err != nil {
 				return err
 			}
 			if err := driver.CtxSynchronize(); err != nil {
@@ -138,7 +138,7 @@ func (ik *egraphIKET) calibrate() error {
 		}
 		for range iket.DefaultCalibrationSamples {
 			h0 := monotonic()
-			if err := cudalaunch.Kernel(ik.stampFn).Grid(1, 1, 1).Block(1, 1, 1).Launch(ik.stamps.Ptr(), int32(0)); err != nil {
+			if err := cuda.RawKernel(ik.stampFn).Grid(1, 1, 1).Block(1, 1, 1).Launch(ik.stamps.Ptr(), int32(0)); err != nil {
 				return err
 			}
 			if err := driver.CtxSynchronize(); err != nil {
@@ -175,7 +175,7 @@ func (ik *egraphIKET) allocStamps(eg *egraphDecoder) error {
 		return fmt.Errorf("e-graph iket: no %s kernel", egraphIKETTicksName)
 	}
 	var err error
-	if ik.stamps, err = cudamem.Alloc[uint64](ik.dev, egraphIKETStampSlots); err != nil {
+	if ik.stamps, err = cuda.Alloc[uint64](ik.dev, egraphIKETStampSlots); err != nil {
 		return fmt.Errorf("alloc e-graph iket timestamps: %w", err)
 	}
 	return nil

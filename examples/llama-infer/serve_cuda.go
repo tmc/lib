@@ -21,17 +21,15 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/cublaslt"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cublasltx"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprof"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/cudasample"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	cublasltx "github.com/tmc/lib/nvidia/x/cuda/cublaslt"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
+	obs_cudaprof "github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
+	"github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 //go:embed serve.cu
@@ -109,8 +107,8 @@ type serveShared struct {
 
 	embed, lmHead, norm driver.DevicePtr
 	layers              []serveLayer
-	invFreq             cudamem.Slice[float32]
-	kCache, vCache      cudamem.Slice[uint16]
+	invFreq             cuda.Slice[float32]
+	kCache, vCache      cuda.Slice[uint16]
 	kvLayout            cudakv.Layout // of kCache and of vCache, as serve.cu addresses them
 }
 
@@ -127,7 +125,7 @@ type serveStep struct {
 	telemetry           *gpuMonitor
 	verifying           bool // consecutive speculative rows use the single-row causal attention path
 	kernelResources     map[string]serveKernelResource
-	rooflineCeiling     *cudaotlp.RooflineCeiling
+	rooflineCeiling     *obs_cudaprof.RooflineCeiling
 	rooflineErrors      uint64
 	rooflineUnavailable string // why rooflineCeiling is nil
 	dev                 *cuda.Device
@@ -139,21 +137,21 @@ type serveStep struct {
 	k       serveKernels
 	// attention is the attention kernel for the model's group size.
 	attention *cuda.Kernel
-	arena     *cudamem.Arena
+	arena     *cuda.Arena
 
-	x, qkv, gu, logits cudamem.Slice[float32]
-	partial            cudamem.Slice[float32] // split attention results
-	normX, attn, act   cudamem.Slice[uint16]
+	x, qkv, gu, logits cuda.Slice[float32]
+	partial            cuda.Slice[float32] // split attention results
+	normX, attn, act   cuda.Slice[uint16]
 	fp8                bool
 	scaleLogits        bool // run ServeScaleLogitsFP8 after lm-head for raw logit reads
 	// gemmMinRows, if above 1, is the least row count a bf16 projection
 	// multiply runs at: a narrower step multiplies its padding rows too,
-	// on the wider plan. It must be a width stepdesc.PadWidths returns.
+	// on the wider plan. It must be a width mega.PadWidths returns.
 	gemmMinRows       int
-	normXFP8, attnFP8 cudamem.Slice[byte]
-	actFP8            cudamem.Slice[byte]
-	wScales, xScales  cudamem.Slice[float32]
-	outScales         cudamem.Slice[float32]
+	normXFP8, attnFP8 cuda.Slice[byte]
+	actFP8            cuda.Slice[byte]
+	wScales, xScales  cuda.Slice[float32]
+	outScales         cuda.Slice[float32]
 	headScale         driver.DevicePtr
 	// mu serializes steps, which share the storage below.
 	mu sync.Mutex
@@ -161,9 +159,9 @@ type serveStep struct {
 	// positions, output row indices, attention tiles, the indices of the
 	// rows attended one at a time, and output tokens; the tile count follows
 	// the tiles. hostIO is everything but the output tokens.
-	io          cudamem.Slice[int32]
-	hostIOAlloc cudamem.HostAllocation[int32]
-	outAlloc    cudamem.HostAllocation[int32]
+	io          cuda.Slice[int32]
+	hostIOAlloc cuda.HostAllocation[int32]
+	outAlloc    cuda.HostAllocation[int32]
 	hostIO      []int32
 	out         []int32
 	pageable    bool
@@ -174,7 +172,7 @@ type serveStep struct {
 	// graphs holds the captured steps, one set per layout and one graph
 	// per shape in a set (see captureKey). Eager steps are launched
 	// directly.
-	graphs map[serveCaptureKey]*cudagraph.Exec
+	graphs map[serveCaptureKey]*graph.Exec
 	eager  bool
 
 	// pdl launches pdlKernels with programmatic stream serialization, in
@@ -184,7 +182,7 @@ type serveStep struct {
 	// holds the shapes whose launches checkPDL has passed.
 	pdl         bool
 	pdlKernels  map[*cuda.Kernel]bool
-	pdlLaunches cudalaunch.Counter
+	pdlLaunches cuda.Counter
 	pdlEdges    map[serveShape]int
 	pdlChecked  map[serveShape]bool
 	// kernelNames names the bound serve.cu kernels. trace, while set,
@@ -203,7 +201,7 @@ type serveStep struct {
 	tiled bool
 
 	lt                          cublaslt.Handle
-	workspace                   cudamem.Slice[byte]
+	workspace                   cuda.Slice[byte]
 	qkvP, oP, guP, downP, headP map[int]*servePlan
 	iket                        *serveIKET
 	mega                        *serveMegakernel
@@ -413,18 +411,18 @@ func (p *servePlan) close() error {
 // newServeStepIKET builds the step over the uploaded bfloat16 weights, with
 // a pool of slots sequences of up to cfg.MaxSeqLen positions. IKET is
 // compiled into the kernels if withIKET is set.
-func newServeStepIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, withIKET bool) (*serveStep, error) {
+func newServeStepIKET(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, withIKET bool) (*serveStep, error) {
 	return newServeStepWithSettingsIKET(dev, tracker, w, cfg, slots, defaultServeSettingsSnapshot(), withIKET)
 }
 
-func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (*serveStep, error) {
+func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (*serveStep, error) {
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
 	return newServeStepWithSettings(dev, tracker, w, cfg, slots, snapshot, withIKET)
 }
 
-func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET ...bool) (_ *serveStep, err error) {
+func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET ...bool) (_ *serveStep, err error) {
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
@@ -469,7 +467,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	}
 	s := &serveStep{dev: dev,
 		serveShared:     serveShared{cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, kvLayout: kvLayout},
-		runtimeSnapshot: snapshot, graphs: map[serveCaptureKey]*cudagraph.Exec{},
+		runtimeSnapshot: snapshot, graphs: map[serveCaptureKey]*graph.Exec{},
 		eager:    snapshot.Prefill.Eager,
 		tiled:    hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
 		fp8:      w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
@@ -509,7 +507,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
-	if err := cudalaunch.BindOwned(s.mod, &s.k); err != nil {
+	if err := cuda.Bind(s.mod, &s.k); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
 	s.kernelNames = serveKernelNames(&s.k)
@@ -531,16 +529,16 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 
 	R := s.maxRows
 	cacheLen := int(s.kvLayout.Elements())
-	a := cudamem.NewTrackedArena(dev, tracker)
+	a := cuda.NewTrackedArena(dev, tracker)
 	s.arena = a
-	s.invFreq = cudamem.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
-	s.kCache = cudamem.AllocIn[uint16](a, "serve-k-cache", cacheLen)
-	s.vCache = cudamem.AllocIn[uint16](a, "serve-v-cache", cacheLen)
+	s.invFreq = cuda.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
+	s.kCache = cuda.AllocIn[uint16](a, "serve-k-cache", cacheLen)
+	s.vCache = cuda.AllocIn[uint16](a, "serve-v-cache", cacheLen)
 	s.allocActivations(a)
 	var (
-		qkvW, guW           cudamem.Slice[uint16]
-		qkvFP8, oFP8, guFP8 cudamem.Slice[byte]
-		downFP8, headFP8    cudamem.Slice[byte]
+		qkvW, guW           cuda.Slice[uint16]
+		qkvFP8, oFP8, guFP8 cuda.Slice[byte]
+		downFP8, headFP8    cuda.Slice[byte]
 	)
 	// Weights uploaded adjacently are read in place; otherwise, as for
 	// tensor-parallel shards, the step copies them into its own buffers.
@@ -549,24 +547,24 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		s.allocFP8Activations(a, R, h, qDim, inter)
 	} else if s.fp8 {
 		numW := 4 + cfg.NumHiddenLayers*(qkvDim+2*h+2*inter) + vocab
-		s.normXFP8 = cudamem.AllocIn[byte](a, "serve-norm-x-fp8", R*h)
-		s.attnFP8 = cudamem.AllocIn[byte](a, "serve-attn-fp8", R*qDim)
-		s.actFP8 = cudamem.AllocIn[byte](a, "serve-act-fp8", R*inter)
-		s.wScales = cudamem.AllocIn[float32](a, "serve-w-scales", numW)
-		s.xScales = cudamem.AllocIn[float32](a, "serve-x-scales", R)
-		s.outScales = cudamem.AllocIn[float32](a, "serve-out-scales", R)
+		s.normXFP8 = cuda.AllocIn[byte](a, "serve-norm-x-fp8", R*h)
+		s.attnFP8 = cuda.AllocIn[byte](a, "serve-attn-fp8", R*qDim)
+		s.actFP8 = cuda.AllocIn[byte](a, "serve-act-fp8", R*inter)
+		s.wScales = cuda.AllocIn[float32](a, "serve-w-scales", numW)
+		s.xScales = cuda.AllocIn[float32](a, "serve-x-scales", R)
+		s.outScales = cuda.AllocIn[float32](a, "serve-out-scales", R)
 		if inPlace == nil {
-			qkvW = cudamem.AllocIn[uint16](a, "serve-qkv-staging", qkvDim*h)
-			guW = cudamem.AllocIn[uint16](a, "serve-gate-up-staging", 2*inter*h)
+			qkvW = cuda.AllocIn[uint16](a, "serve-qkv-staging", qkvDim*h)
+			guW = cuda.AllocIn[uint16](a, "serve-gate-up-staging", 2*inter*h)
 		}
-		qkvFP8 = cudamem.AllocIn[byte](a, "serve-qkv-weights-fp8", cfg.NumHiddenLayers*qkvDim*h)
-		oFP8 = cudamem.AllocIn[byte](a, "serve-o-weights-fp8", cfg.NumHiddenLayers*h*qDim)
-		guFP8 = cudamem.AllocIn[byte](a, "serve-gate-up-weights-fp8", cfg.NumHiddenLayers*2*inter*h)
-		downFP8 = cudamem.AllocIn[byte](a, "serve-down-weights-fp8", cfg.NumHiddenLayers*h*inter)
-		headFP8 = cudamem.AllocIn[byte](a, "serve-lm-head-weights-fp8", vocab*h)
+		qkvFP8 = cuda.AllocIn[byte](a, "serve-qkv-weights-fp8", cfg.NumHiddenLayers*qkvDim*h)
+		oFP8 = cuda.AllocIn[byte](a, "serve-o-weights-fp8", cfg.NumHiddenLayers*h*qDim)
+		guFP8 = cuda.AllocIn[byte](a, "serve-gate-up-weights-fp8", cfg.NumHiddenLayers*2*inter*h)
+		downFP8 = cuda.AllocIn[byte](a, "serve-down-weights-fp8", cfg.NumHiddenLayers*h*inter)
+		headFP8 = cuda.AllocIn[byte](a, "serve-lm-head-weights-fp8", vocab*h)
 	} else if inPlace == nil {
-		qkvW = cudamem.AllocIn[uint16](a, "serve-qkv-weights", cfg.NumHiddenLayers*qkvDim*h)
-		guW = cudamem.AllocIn[uint16](a, "serve-gate-up-weights", cfg.NumHiddenLayers*2*inter*h)
+		qkvW = cuda.AllocIn[uint16](a, "serve-qkv-weights", cfg.NumHiddenLayers*qkvDim*h)
+		guW = cuda.AllocIn[uint16](a, "serve-gate-up-weights", cfg.NumHiddenLayers*2*inter*h)
 	}
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("serve step: allocate: %w", err)
@@ -590,11 +588,11 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	// gate and up, over weights concatenated by output row.
 	s.embed, s.lmHead, s.norm = w.EmbedTokens.Ptr(), w.LMHead.Ptr(), w.Norm.Ptr()
 	wScaleOff := 4
-	quantW := func(src cudamem.Slice[uint16], colNorm driver.DevicePtr, minW float32, dst cudamem.Slice[byte], rows, cols int) (driver.DevicePtr, error) {
+	quantW := func(src cuda.Slice[uint16], colNorm driver.DevicePtr, minW float32, dst cuda.Slice[byte], rows, cols int) (driver.DevicePtr, error) {
 		scale := s.wScales.Slice(wScaleOff, wScaleOff+rows)
 		wScaleOff += rows
-		var noSlots cudamem.Slice[int32]
-		k := func(fn *cuda.Kernel) *cudalaunch.Launcher { return cudalaunch.OwnedKernel(fn).On(s.stream) }
+		var noSlots cuda.Slice[int32]
+		k := func(fn *cuda.Kernel) *cuda.Launcher { return cuda.OwnedKernel(fn).On(s.stream) }
 		if err := k(s.k.QuantRowsFP8).Grid(uint32(rows), 1, 1).Block(256, 1, 1).Launch(src, noSlots, colNorm, minW, dst, scale, int32(cols), serveFP8ScaleMutant); err != nil {
 			return 0, err
 		}
@@ -608,7 +606,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		layers = nil
 	}
 	for i, l := range layers {
-		var q, g cudamem.Slice[uint16]
+		var q, g cuda.Slice[uint16]
 		switch {
 		case inPlace != nil:
 			q, g = inPlace[i].qkv, inPlace[i].gateUp
@@ -620,7 +618,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		}
 		if inPlace == nil {
 			for _, c := range []struct {
-				dst cudamem.Slice[uint16]
+				dst cuda.Slice[uint16]
 				src WeightSlice
 			}{
 				{q.Slice(0, qDim*h), l.WQ},
@@ -743,23 +741,23 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 
 // allocActivations allocates in a the step's activations, its io block
 // and its cuBLASLt workspace, sized for s.maxRows rows.
-func (s *serveStep) allocActivations(a *cudamem.Arena) {
+func (s *serveStep) allocActivations(a *cuda.Arena) {
 	cfg, R := s.cfg, s.maxRows
 	hd := cfg.HeadDim()
 	group := cfg.NumAttentionHeads / cfg.NumKeyValueHeads
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
-	s.x = cudamem.AllocIn[float32](a, "serve-x", R*h)
-	s.normX = cudamem.AllocIn[uint16](a, "serve-norm-x", R*h)
-	s.qkv = cudamem.AllocIn[float32](a, "serve-qkv", R*qkvDim)
-	s.attn = cudamem.AllocIn[uint16](a, "serve-attn", R*qDim)
-	s.gu = cudamem.AllocIn[float32](a, "serve-gate-up", R*2*inter)
-	s.act = cudamem.AllocIn[uint16](a, "serve-act", R*inter)
-	s.logits = cudamem.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
-	s.partial = cudamem.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+group+1))
-	s.io = cudamem.AllocIn[int32](a, "serve-io", ioOut*R+R)
-	s.workspace = cudamem.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
+	s.x = cuda.AllocIn[float32](a, "serve-x", R*h)
+	s.normX = cuda.AllocIn[uint16](a, "serve-norm-x", R*h)
+	s.qkv = cuda.AllocIn[float32](a, "serve-qkv", R*qkvDim)
+	s.attn = cuda.AllocIn[uint16](a, "serve-attn", R*qDim)
+	s.gu = cuda.AllocIn[float32](a, "serve-gate-up", R*2*inter)
+	s.act = cuda.AllocIn[uint16](a, "serve-act", R*inter)
+	s.logits = cuda.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
+	s.partial = cuda.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+group+1))
+	s.io = cuda.AllocIn[int32](a, "serve-io", ioOut*R+R)
+	s.workspace = cuda.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
 }
 
 // allocHostIO allocates the step's host staging for its io block and
@@ -773,10 +771,10 @@ func (s *serveStep) allocHostIO() error {
 	}
 	err := s.dev.WithContext(func() error {
 		var err error
-		if s.hostIOAlloc, err = cudamem.AllocHost[int32](ioOut * R); err != nil {
+		if s.hostIOAlloc, err = cuda.AllocHost[int32](ioOut * R); err != nil {
 			return err
 		}
-		if s.outAlloc, err = cudamem.AllocHost[int32](R); err != nil {
+		if s.outAlloc, err = cuda.AllocHost[int32](R); err != nil {
 			return err
 		}
 		return nil
@@ -803,7 +801,7 @@ func (s *serveStep) buildPlans(autotune bool) error {
 		return fmt.Errorf("create cuBLASLt handle: %w", err)
 	}
 	s.qkvP, s.oP, s.guP, s.downP, s.headP = map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}
-	for _, m := range stepdesc.PadWidths(R) {
+	for _, m := range mega.PadWidths(R) {
 		for _, p := range []struct {
 			plans              map[int]*servePlan
 			n, k               int
@@ -827,7 +825,7 @@ func (s *serveStep) buildPlans(autotune bool) error {
 			}
 		}
 	}
-	for _, m := range stepdesc.PadWidths(serveOutputRows) {
+	for _, m := range mega.PadWidths(serveOutputRows) {
 		if s.fp8 {
 			s.headP[m], err = newServePlanFP8(s.lt, m, vocab, h, false, true, s.wScales.Ptr())
 		} else {
@@ -859,7 +857,7 @@ func (s *serveStep) setScaleLogits(on bool) error {
 	s.scaleLogits = on
 	var err error
 	for sh, e := range s.graphs {
-		err = errors.Join(err, e.Destroy())
+		err = errors.Join(err, e.Close())
 		delete(s.graphs, sh)
 	}
 	return err
@@ -944,7 +942,7 @@ func (s *serveStep) setAttentionVariant(splits int, combineMutant bool) error {
 		return nil
 	}
 	oldGraphs, oldSplits, oldMutant := s.graphs, s.splitsOverride, s.combineMutant
-	s.graphs = make(map[serveCaptureKey]*cudagraph.Exec, len(oldGraphs))
+	s.graphs = make(map[serveCaptureKey]*graph.Exec, len(oldGraphs))
 	s.splitsOverride, s.combineMutant = splits, combineMutant
 	err := s.dev.WithContext(func() error {
 		for k := range oldGraphs {
@@ -956,13 +954,13 @@ func (s *serveStep) setAttentionVariant(splits int, combineMutant bool) error {
 	})
 	if err != nil {
 		for _, g := range s.graphs {
-			err = errors.Join(err, g.Destroy())
+			err = errors.Join(err, g.Close())
 		}
 		s.graphs, s.splitsOverride, s.combineMutant = oldGraphs, oldSplits, oldMutant
 		return fmt.Errorf("recapture serving graphs: %w", err)
 	}
 	for _, g := range oldGraphs {
-		_ = g.Destroy() // the new variant is already live
+		_ = g.Close() // the new variant is already live
 	}
 	return nil
 }
@@ -1025,7 +1023,7 @@ func (s *serveStep) close() error {
 		s.iket = nil
 	}
 	for _, e := range s.graphs {
-		err = errors.Join(err, e.Destroy())
+		err = errors.Join(err, e.Close())
 	}
 	if s.mega != nil {
 		err = errors.Join(err, s.mega.close())
@@ -1046,13 +1044,13 @@ func (s *serveStep) close() error {
 	}
 	if s.hostIOAlloc.Ptr() != 0 || s.outAlloc.Ptr() != 0 {
 		err = errors.Join(err, s.dev.WithContext(func() error {
-			return errors.Join(s.hostIOAlloc.Free(), s.outAlloc.Free())
+			return errors.Join(s.hostIOAlloc.Close(), s.outAlloc.Close())
 		}))
-		s.hostIOAlloc = cudamem.HostAllocation[int32]{}
-		s.outAlloc = cudamem.HostAllocation[int32]{}
+		s.hostIOAlloc = cuda.HostAllocation[int32]{}
+		s.outAlloc = cuda.HostAllocation[int32]{}
 	}
 	if s.arena != nil {
-		err = errors.Join(err, s.arena.Free())
+		err = errors.Join(err, s.arena.Close())
 		s.arena = nil
 	}
 	err = errors.Join(err, s.closePrefixCache())
@@ -1083,7 +1081,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 		}
 	}
 	R := s.maxRows
-	m := stepdesc.PadRows(n)
+	m := mega.PadRows(n)
 	io := func(i int) []int32 { return s.hostIO[i*R : (i+1)*R] }
 	tokens, slots, pos, outIdx, tiles, single := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioTiles), io(ioSingle)
 	for i := range m {
@@ -1105,7 +1103,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 	if s.tiled && !s.verifying {
 		tile = servePrefillTile
 	}
-	stepdesc.Runs(n, tile, func(i int) bool {
+	mega.Runs(n, tile, func(i int) bool {
 		return rows[i].slot == rows[i-1].slot && rows[i].pos == rows[i-1].pos+1
 	}, func(i, k int) {
 		if k > 1 {
@@ -1285,12 +1283,12 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 	if s.runHook != nil {
 		return s.runHook(rows, outputs)
 	}
-	extID := cudaprof.DoID(ctx, cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
+	extID := obs_cudaprof.DoID(ctx, obs_cudaprof.Labels(labelPairs...), func(stepCtx context.Context) {
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
 			if e := s.graphs[s.captureKey(sh)]; e != nil && s.faults.recapture(sh.rows) {
-				e.Destroy()
+				e.Close()
 				delete(s.graphs, s.captureKey(sh))
 			}
 			hadGraph := s.graphs[s.captureKey(sh)] != nil
@@ -1334,7 +1332,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 				t0 = time.Now()
 			}
 			if s.correlating() {
-				cudaprof.DoOp(stepCtx, "io_h2d", func(context.Context) {
+				obs_cudaprof.DoOp(stepCtx, "io_h2d", func(context.Context) {
 					err = s.io.Slice(0, ioOut*R).CopyFromHostAsync(s.hostIO, s.stream)
 				})
 			} else {
@@ -1346,7 +1344,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if err == nil && s.iket != nil && (s.runtimeSnapshot == nil || s.tracingSettings().IKETEnabled) {
 
 				if s.correlating() {
-					cudaprof.DoOp(stepCtx, "iket_reset", func(context.Context) {
+					obs_cudaprof.DoOp(stepCtx, "iket_reset", func(context.Context) {
 						_, err = s.iket.beginStep(s.runtimeSnapshot, s.traceStepID, s.stream)
 					})
 				} else {
@@ -1379,7 +1377,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if err == nil {
 				if exec != nil {
 					if s.correlating() {
-						cudaprof.DoOp(stepCtx, "graph_launch", func(context.Context) {
+						obs_cudaprof.DoOp(stepCtx, "graph_launch", func(context.Context) {
 							err = exec.Launch(s.stream)
 						})
 					} else {
@@ -1419,7 +1417,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			}
 			if err == nil && sh.outputs > 0 {
 				if s.correlating() {
-					cudaprof.DoOp(stepCtx, "io_d2h", func(context.Context) {
+					obs_cudaprof.DoOp(stepCtx, "io_d2h", func(context.Context) {
 						err = s.io.Slice(ioOut*R, ioOut*R+sh.outputs).CopyToHostAsync(s.out[:sh.outputs], s.stream)
 					})
 				} else {
@@ -1603,12 +1601,12 @@ func (s *serveStep) correlating() bool {
 
 // graph returns the captured step of shape sh, capturing it on first use.
 // It returns nil when steps run eagerly.
-func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
+func (s *serveStep) graph(sh serveShape) (*graph.Exec, error) {
 	return s.graphFor(sh, s.eager)
 }
 
 // graphFor is graph, returning nil when eager is set.
-func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error) {
+func (s *serveStep) graphFor(sh serveShape, eager bool) (*graph.Exec, error) {
 	sh = sh.graphKey()
 	key := s.captureKey(sh)
 
@@ -1621,10 +1619,10 @@ func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error)
 	m := sh.rows
 	var err error
 	s.capturingGraph = true
-	g, cerr := cudagraph.CaptureWithMode(s.stream, driver.StreamCaptureModeThreadLocal, func() { err = s.launch(sh) })
+	g, cerr := graph.CaptureWithMode(s.stream, driver.StreamCaptureModeThreadLocal, func() { err = s.launch(sh) })
 	s.capturingGraph = false
 	if g != nil {
-		defer g.Destroy()
+		defer g.Close()
 	}
 	if err = errors.Join(err, cerr); err != nil {
 		return nil, fmt.Errorf("capture %d rows: %w", m, err)
@@ -1639,7 +1637,7 @@ func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error)
 	e, err := g.Instantiate()
 	if err != nil {
 		if e != nil {
-			e.Destroy()
+			e.Close()
 		}
 		return nil, fmt.Errorf("instantiate %d rows: %w", m, err)
 	}
@@ -1664,7 +1662,7 @@ func (s *serveStep) launch(sh serveShape) error {
 	for _, op := range s.ops(sh) {
 		var err error
 		if correlating {
-			cudaprof.DoOp(baseCtx, op.name, func(context.Context) {
+			obs_cudaprof.DoOp(baseCtx, op.name, func(context.Context) {
 				err = op.run()
 			})
 		} else {
@@ -1705,8 +1703,8 @@ func (s *serveStep) checkPDL(sh serveShape) error {
 
 // launcher returns a launcher of fn on the step's stream, programmatic if
 // fn is one of pdlKernels, that a trace records instead of running.
-func (s *serveStep) launcher(fn *cuda.Kernel) *cudalaunch.Launcher {
-	l := cudalaunch.OwnedKernel(fn).On(s.stream)
+func (s *serveStep) launcher(fn *cuda.Kernel) *cuda.Launcher {
+	l := cuda.OwnedKernel(fn).On(s.stream)
 	programmatic := s.pdlKernels[fn]
 	if programmatic {
 		l.WithProgrammaticStreamSerialization(true).Count(&s.pdlLaunches)
@@ -1747,7 +1745,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 	gm, gmo := s.gemmRows(m), s.gemmRows(mo)
 	cfg := &s.cfg
 	R := s.maxRows
-	io := func(i int) cudamem.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
+	io := func(i int) cuda.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
 	tokens, slots, pos, outIdx, outTokens := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioOut)
 	tiles, single, ntiles := io(ioTiles), io(ioSingle), s.io.Slice(ioTiles*R+R-1, ioTiles*R+R)
 	k := s.launcher
@@ -1756,11 +1754,11 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 	qH, kvH := cfg.NumAttentionHeads, cfg.NumKeyValueHeads
 	layers, maxSeq := int32(cfg.NumHiddenLayers), int32(cfg.MaxSeqLen)
 	scale := float32(1 / math.Sqrt(float64(hd)))
-	var noRows cudamem.Slice[int32]
+	var noRows cuda.Slice[int32]
 	splits := s.attentionSplits(m)
 
 	qDim := qH * hd
-	normOp := func(name string, rows int, rowIdx cudamem.Slice[int32], res, resWScale, w driver.DevicePtr, minW float32, outScale cudamem.Slice[float32]) serveOp {
+	normOp := func(name string, rows int, rowIdx cuda.Slice[int32], res, resWScale, w driver.DevicePtr, minW float32, outScale cuda.Slice[float32]) serveOp {
 		if !s.fp8 {
 			return serveOp{name, func() error {
 				return k(s.k.RMSNorm).Grid(uint32(rows), 1, 1).Block(normThreads, 1, 1).Launch(s.x, rowIdx, w, s.normX, int32(h), cfg.RmsNormEps)
@@ -1922,7 +1920,7 @@ func (s *serveStep) gemmAt(gemmIdx int, p *servePlan, x, w, d driver.DevicePtr) 
 	}
 	var err error
 	if s.runCtx != nil && s.correlating() {
-		cudaprof.DoOp(s.runCtx, "cublaslt_gemm", func(context.Context) {
+		obs_cudaprof.DoOp(s.runCtx, "cublaslt_gemm", func(context.Context) {
 			err = s.lt.Matmul(p.desc, cublaslt.Float32Scalar(1), w, p.w, x, p.x, beta, d, p.d, d, p.d,
 				&p.algo, s.workspace.Ptr(), p.workspace, s.stream.Raw())
 		})
@@ -2008,13 +2006,13 @@ func (s *serveStep) tunePlans() error {
 		}
 		r := rand.New(rand.NewPCG(1, 2))
 		if s.fp8 {
-			for _, b := range []cudamem.Slice[byte]{s.normXFP8, s.attnFP8, s.actFP8} {
+			for _, b := range []cuda.Slice[byte]{s.normXFP8, s.attnFP8, s.actFP8} {
 				if err := b.CopyFromHostAsync(serveTuneInputFP8(b.Len(), r), s.stream); err != nil {
 					return fmt.Errorf("write tuning input: %w", err)
 				}
 			}
 		} else {
-			for _, b := range []cudamem.Slice[uint16]{s.normX, s.attn, s.act} {
+			for _, b := range []cuda.Slice[uint16]{s.normX, s.attn, s.act} {
 				if err := b.CopyFromHostAsync(serveTuneInputBF16(b.Len(), r), s.stream); err != nil {
 					return fmt.Errorf("write tuning input: %w", err)
 				}
@@ -2029,7 +2027,7 @@ func (s *serveStep) tunePlans() error {
 
 	// output runs p with algorithm c on x and w into d and copies D into
 	// dst. It reports false if the multiply does not launch.
-	output := func(p *servePlan, c cublaslt.MatmulHeuristicResult, x, w driver.DevicePtr, d cudamem.Slice[float32], dst []float32) (bool, error) {
+	output := func(p *servePlan, c cublaslt.MatmulHeuristicResult, x, w driver.DevicePtr, d cuda.Slice[float32], dst []float32) (bool, error) {
 		p.algo, p.workspace = c.Algo, c.WorkspaceSize
 		d = d.Slice(0, p.m*p.n)
 		if err := d.MemsetAsync(0, s.stream); err != nil {
@@ -2046,7 +2044,7 @@ func (s *serveStep) tunePlans() error {
 	}
 
 	var ref, got []float32
-	tuneOne := func(p *servePlan, x driver.DevicePtr, d cudamem.Slice[float32], weights []driver.DevicePtr) error {
+	tuneOne := func(p *servePlan, x driver.DevicePtr, d cuda.Slice[float32], weights []driver.DevicePtr) error {
 		if p == nil || len(p.candidates) <= 1 || len(weights) == 0 || weights[0] == 0 || x == 0 || d.Ptr() == 0 {
 			return nil
 		}
@@ -2187,7 +2185,7 @@ func (s *serveStep) tunePlans() error {
 		for i, l := range s.layers {
 			qkvW[i], oW[i], guW[i], downW[i] = l.qkv, l.o, l.gateUp, l.down
 		}
-		for _, m := range stepdesc.PadWidths(servePrefillRows) {
+		for _, m := range mega.PadWidths(servePrefillRows) {
 			if err := tuneOne(s.qkvP[m], normX, s.qkv, qkvW); err != nil {
 				return err
 			}
@@ -2203,7 +2201,7 @@ func (s *serveStep) tunePlans() error {
 		}
 	}
 	headW := []driver.DevicePtr{s.lmHead}
-	for _, m := range stepdesc.PadWidths(serveOutputRows) {
+	for _, m := range mega.PadWidths(serveOutputRows) {
 		if err := tuneOne(s.headP[m], normX, s.logits, headW); err != nil {
 			return err
 		}
@@ -2214,7 +2212,7 @@ func (s *serveStep) tunePlans() error {
 // serveLayerWeights is one layer's concatenated query-key-value and
 // gate-up projections.
 type serveLayerWeights struct {
-	qkv, gateUp cudamem.Slice[uint16]
+	qkv, gateUp cuda.Slice[uint16]
 }
 
 // serveProjectionsInPlace returns every layer's concatenated projections

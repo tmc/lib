@@ -12,11 +12,8 @@ import (
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudagreen"
-	"github.com/tmc/lib/nvidia/x/cudalane"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	cudagreen "github.com/tmc/lib/nvidia/x/cuda/graph"
+	cudalane "github.com/tmc/lib/nvidia/x/cuda/lane"
 )
 
 // serveGreen holds a serving backend's green contexts. The backend's step
@@ -35,7 +32,7 @@ type serveGreen struct {
 // asks, moves step onto the decode partition and builds the prefill lane
 // on the other. It returns nil with the split off. On error it closes
 // step, which may by then run on a partition.
-func openServeGreen(dev *cuda.Device, tracker *cudamem.Tracker, step *serveStep, snapshot *servesettings.Snapshot) (_ *serveGreen, err error) {
+func openServeGreen(dev *cuda.Device, tracker *cuda.Tracker, step *serveStep, snapshot *servesettings.Snapshot) (_ *serveGreen, err error) {
 	gr := &serveGreen{}
 	defer func() {
 		if err != nil {
@@ -154,7 +151,7 @@ func (s *serveStep) rebindStream(st *cuda.Stream) error {
 // module and arena and everything the step builds; closing the lane closes
 // the step. newLane takes ownership of stream. The step traces nothing and
 // has no prefix cache. s must be a single-rank bfloat16 step.
-func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (*serveStep, *cudalane.Lane, error) {
+func (s *serveStep) newLane(stream *cuda.Stream, tracker *cuda.Tracker) (*serveStep, *cudalane.Lane, error) {
 	if s.fp8 || s.tp != nil {
 		return nil, nil, errors.Join(errors.New("serve lane: needs a single-rank bfloat16 step"), stream.Close())
 	}
@@ -178,7 +175,7 @@ func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (*ser
 			l.stream, l.mod, l.arena = nil, nil, nil
 			return l.close()
 		})
-		if err := cudalaunch.BindOwned(l.mod, &l.k); err != nil {
+		if err := cuda.Bind(l.mod, &l.k); err != nil {
 			return err
 		}
 		l.kernelNames = serveKernelNames(&l.k)
@@ -216,7 +213,7 @@ func (s *serveStep) laneStep() *serveStep {
 		serveShared:     s.serveShared,
 		dev:             s.dev,
 		runtimeSnapshot: s.runtimeSnapshot,
-		graphs:          map[serveCaptureKey]*cudagraph.Exec{},
+		graphs:          map[serveCaptureKey]*cudagreen.Exec{},
 		eager:           s.eager,
 		tiled:           s.tiled,
 		pageable:        s.pageable,

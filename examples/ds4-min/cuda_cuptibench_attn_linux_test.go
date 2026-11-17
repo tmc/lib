@@ -10,9 +10,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cuptibench"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // BenchmarkCUDAAttention measures isolated mixed attention score tiles and finalize
@@ -48,13 +47,13 @@ type cudaAttentionFixture struct {
 	total        int
 	tileGridX    uint32
 	shmemFinal   uint32
-	dr           cudamem.Slice[float32]
-	dc           cudamem.Slice[float32]
+	dr           cuda.Slice[float32]
+	dc           cuda.Slice[float32]
 	sink         cudaModelTensor
-	allowed      cudamem.Slice[uint32]
-	scores       cudamem.Slice[float32]
-	denominators cudamem.Slice[float32]
-	out          cudamem.Slice[float32]
+	allowed      cuda.Slice[uint32]
+	scores       cuda.Slice[float32]
+	denominators cuda.Slice[float32]
+	out          cuda.Slice[float32]
 }
 
 func newCUDAAttentionFixture(b *testing.B, r *cudaFoundation, tokens int) *cudaAttentionFixture {
@@ -128,7 +127,7 @@ func cudaCUPTIAttentionScoresTile(b *testing.B, tokens int) {
 
 	launch := func() error {
 		return r.device.WithContext(func() error {
-			return cudalaunch.Kernel(r.mixedAttentionTileScoresFn).Grid(f.tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.stream()).Launch(
+			return cuda.RawKernel(r.mixedAttentionTileScoresFn).Grid(f.tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.stream()).Launch(
 				f.dr, f.dc, f.allowed, f.scores, f.out, uint32(f.position), uint32(f.capacity), uint32(f.nComp))
 		})
 	}
@@ -146,13 +145,13 @@ func cudaCUPTIAttentionScoresTile(b *testing.B, tokens int) {
 		return f.scores.CopyFromHost(poison)
 	}
 
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable KV activations; scores poisoned before each iteration",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }
 
@@ -162,7 +161,7 @@ func cudaCUPTIAttentionFinalize(b *testing.B, tokens int) {
 
 	// Populate scores before benchmarking finalize.
 	if err := r.device.WithContext(func() error {
-		return cudalaunch.Kernel(r.mixedAttentionTileScoresFn).Grid(f.tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.stream()).Launch(
+		return cuda.RawKernel(r.mixedAttentionTileScoresFn).Grid(f.tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.stream()).Launch(
 			f.dr, f.dc, f.allowed, f.scores, f.out, uint32(f.position), uint32(f.capacity), uint32(f.nComp))
 	}); err != nil {
 		b.Fatal(err)
@@ -173,7 +172,7 @@ func cudaCUPTIAttentionFinalize(b *testing.B, tokens int) {
 
 	launch := func() error {
 		return r.device.WithContext(func() error {
-			return cudalaunch.Kernel(r.mixedAttentionFinalizeFn).Grid(64/cudaFinalizeHeadsPerBlock, 1, 1).Block(512, 1, 1).SharedMem(f.shmemFinal).On(r.stream()).Launch(
+			return cuda.RawKernel(r.mixedAttentionFinalizeFn).Grid(64/cudaFinalizeHeadsPerBlock, 1, 1).Block(512, 1, 1).SharedMem(f.shmemFinal).On(r.stream()).Launch(
 				f.sink.device, f.dr, f.dc, f.allowed, f.scores, f.denominators, f.out, uint32(f.position), uint32(f.capacity), uint32(f.nComp))
 		})
 	}
@@ -195,13 +194,13 @@ func cudaCUPTIAttentionFinalize(b *testing.B, tokens int) {
 		return f.denominators.CopyFromHost(poisonDenom)
 	}
 
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable activations; out and denominators poisoned before each iteration",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }
 
@@ -211,11 +210,11 @@ func cudaCUPTIAttentionFused(b *testing.B, tokens int) {
 
 	launch := func() error {
 		return r.device.WithContext(func() error {
-			if err := cudalaunch.Kernel(r.mixedAttentionTileScoresFn).Grid(f.tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.stream()).Launch(
+			if err := cuda.RawKernel(r.mixedAttentionTileScoresFn).Grid(f.tileGridX, 4, 1).Block(256, 1, 1).SharedMem(cudaScoreTileShared).On(r.stream()).Launch(
 				f.dr, f.dc, f.allowed, f.scores, f.out, uint32(f.position), uint32(f.capacity), uint32(f.nComp)); err != nil {
 				return err
 			}
-			return cudalaunch.Kernel(r.mixedAttentionFinalizeFn).Grid(64/cudaFinalizeHeadsPerBlock, 1, 1).Block(512, 1, 1).SharedMem(f.shmemFinal).On(r.stream()).Launch(
+			return cuda.RawKernel(r.mixedAttentionFinalizeFn).Grid(64/cudaFinalizeHeadsPerBlock, 1, 1).Block(512, 1, 1).SharedMem(f.shmemFinal).On(r.stream()).Launch(
 				f.sink.device, f.dr, f.dc, f.allowed, f.scores, f.denominators, f.out, uint32(f.position), uint32(f.capacity), uint32(f.nComp))
 		})
 	}
@@ -237,12 +236,12 @@ func cudaCUPTIAttentionFused(b *testing.B, tokens int) {
 		return f.scores.CopyFromHost(poisonScores)
 	}
 
-	cudaCUPTIRunWorkload(b, r, tokens, cuptibench.Workload{
+	cudaCUPTIRunWorkload(b, r, tokens, cuptix.Workload{
 		View:        "isolated",
 		Streams:     []*cuda.Stream{r.stream()},
 		Preparation: "synthetic device-resident immutable activations; scores and out poisoned before each iteration",
 		Prepare:     prepare,
 		Synchronize: func() error { return syncStream(r.stream()) },
-		Run:         func(*cuptibench.Scope) error { return launch() },
+		Run:         func(*cuptix.BenchScope) error { return launch() },
 	})
 }

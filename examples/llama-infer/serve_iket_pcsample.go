@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // serveSourceName is the file name NVRTC compiles serve.cu under, and so the
@@ -58,25 +58,25 @@ func serveIKETSymbols(src string) map[string]uint32 {
 // serveIKETSourceMap returns the line range of every IKET stage in src, the
 // serve.cu text a module was compiled from, keyed to the stage names the
 // stage spans carry.
-func serveIKETSourceMap(src string) (cudaotlp.IKETSourceMap, error) {
-	ranges, err := cudaotlp.ParseIKETSourceStageLineRanges([]byte(src), serveIKETSymbols(src))
+func serveIKETSourceMap(src string) (cudaprof.IKETSourceMap, error) {
+	ranges, err := cudaprof.ParseIKETSourceStageLineRanges([]byte(src), serveIKETSymbols(src))
 	if err != nil {
-		return cudaotlp.IKETSourceMap{}, fmt.Errorf("serve.cu stage lines: %w", err)
+		return cudaprof.IKETSourceMap{}, fmt.Errorf("serve.cu stage lines: %w", err)
 	}
 	names := make(map[uint32]string)
 	for id, name := range serveIKETStageNames() {
 		names[uint32(id)] = name
 	}
-	return cudaotlp.IKETSourceMap{File: serveSourceName, Ranges: ranges, StageNames: names}, nil
+	return cudaprof.IKETSourceMap{File: serveSourceName, Ranges: ranges, StageNames: names}, nil
 }
 
 // attachServePCSamples adds PC sampling stall shares to the kernel and IKET
 // stage spans of a serving trace. The samples must have been taken in a
 // module compiled from src.
-func attachServePCSamples(spans []cudaotlp.Span, src string, samples []cudaotlp.PCSampleLine) (cudaotlp.PCSampleReport, error) {
+func attachServePCSamples(spans []cudaprof.Span, src string, samples []cudaprof.PCSampleLine) (cudaprof.PCSampleReport, error) {
 	m, err := serveIKETSourceMap(src)
 	if err != nil {
-		return cudaotlp.PCSampleReport{}, err
+		return cudaprof.PCSampleReport{}, err
 	}
-	return cudaotlp.AttachIKETPCSamples(spans, m, samples)
+	return cudaprof.AttachIKETPCSamples(spans, m, samples)
 }

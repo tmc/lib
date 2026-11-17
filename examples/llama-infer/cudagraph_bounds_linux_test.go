@@ -7,11 +7,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // TestDecodeGraphStepRejectsPosition checks that the graph step refuses a
@@ -39,7 +38,7 @@ func TestDecodeGraphKVGuardPastMaxSeqLen(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" && os.Getenv("LLAMA_SERVE_IKET_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 
@@ -93,7 +92,7 @@ func TestDecodeGraphKVGuardPastMaxSeqLen(t *testing.T) {
 		}
 	}
 
-	tracker := &cudamem.Tracker{}
+	tracker := &cuda.Tracker{}
 	gpuW, err := UploadModelToGPU(dev, tracker, hostW, &cfg)
 	if err != nil {
 		t.Fatalf("UploadModelToGPU: %v", err)
@@ -121,7 +120,7 @@ extern "C" __global__ void TestArgmaxSample(const float* __restrict__ logits, in
     }
 }
 `
-	sampleCompiled, err := nvrtcx.Compile(argmaxSrc, nvrtcx.WithName("sample.cu"), nvrtcx.WithDeviceArch(dev))
+	sampleCompiled, err := nvrtc.Compile(argmaxSrc, nvrtc.WithName("sample.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		t.Fatalf("Compile sample.cu: %v", err)
 	}
@@ -160,7 +159,7 @@ extern "C" __global__ void TestArgmaxSample(const float* __restrict__ logits, in
 		if err != nil {
 			t.Fatalf("kv.Layer(%d): %v", l, err)
 		}
-		for _, buf := range []cudamem.Slice[float32]{layer.K, layer.V} {
+		for _, buf := range []cuda.Slice[float32]{layer.K, layer.V} {
 			if err := buf.CopyFromHost(fill); err != nil {
 				t.Fatalf("fill layer %d: %v", l, err)
 			}
@@ -204,7 +203,7 @@ extern "C" __global__ void TestArgmaxSample(const float* __restrict__ logits, in
 		if err != nil {
 			t.Fatalf("kv.Layer(%d): %v", l, err)
 		}
-		for name, buf := range map[string]cudamem.Slice[float32]{"K": layer.K, "V": layer.V} {
+		for name, buf := range map[string]cuda.Slice[float32]{"K": layer.K, "V": layer.V} {
 			if err := buf.CopyToHost(got); err != nil {
 				t.Fatalf("read layer %d %s: %v", l, name, err)
 			}

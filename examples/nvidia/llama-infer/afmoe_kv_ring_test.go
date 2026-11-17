@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func afmoeTestBF16Vec(seed int, n int) []float32 {
@@ -358,7 +358,7 @@ func TestAfmoeKVRingModuleAndLaunchContracts(t *testing.T) {
 	newV := afmoeCoreTestSlice[float32](t, 0xfc0000, draft*kvWidth)
 
 	var gotArgs []any
-	emit := func(_ *cudalaunch.Launcher, a ...any) error {
+	emit := func(_ *cuda.Launcher, a ...any) error {
 		gotArgs = a
 		return nil
 	}
@@ -400,7 +400,7 @@ func TestAfmoeKVRingModuleAndLaunchContracts(t *testing.T) {
 		t.Fatalf("emitDecodeRingAt 128K full args: %v", gotArgs)
 	}
 
-	badEmit := func(*cudalaunch.Launcher, ...any) error {
+	badEmit := func(*cuda.Launcher, ...any) error {
 		t.Fatal("invalid launch reached emitter")
 		return nil
 	}

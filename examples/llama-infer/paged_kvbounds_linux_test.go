@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // kvBoundsSentinel fills KV storage before a bounds test writes it, so an
@@ -47,7 +47,7 @@ func newPagedBoundsEngine(t *testing.T) (*ModelEngine, Config) {
 // kvBoundsSentinel.
 func fillPagedPool(t *testing.T, rt *pagedKVRuntime) {
 	t.Helper()
-	eachPagedPool(t, rt, func(_ string, buf cudamem.Slice[float32]) {
+	eachPagedPool(t, rt, func(_ string, buf cuda.Slice[float32]) {
 		fill := make([]float32, buf.Len())
 		for i := range fill {
 			fill[i] = kvBoundsSentinel
@@ -70,7 +70,7 @@ func checkPagedPool(t *testing.T, rt *pagedKVRuntime, seq *pagedSequence, check 
 	for i, b := range seq.table() {
 		index[b] = i
 	}
-	eachPagedPool(t, rt, func(name string, buf cudamem.Slice[float32]) {
+	eachPagedPool(t, rt, func(name string, buf cuda.Slice[float32]) {
 		got := make([]float32, buf.Len())
 		if err := buf.CopyToHost(got); err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -92,7 +92,7 @@ func checkPagedPool(t *testing.T, rt *pagedKVRuntime, seq *pagedSequence, check 
 	})
 }
 
-func eachPagedPool(t *testing.T, rt *pagedKVRuntime, f func(name string, buf cudamem.Slice[float32])) {
+func eachPagedPool(t *testing.T, rt *pagedKVRuntime, f func(name string, buf cuda.Slice[float32])) {
 	t.Helper()
 	for l := 0; l < rt.layers; l++ {
 		k, v, err := rt.layerPool(l)

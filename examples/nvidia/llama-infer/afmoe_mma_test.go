@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // TestAFMoEMMASharedMemory checks that the tensor-core blocks fit GB10's
@@ -45,7 +45,7 @@ func TestAFMoEMMAFits(t *testing.T) {
 // that prefill uses the tensor-core module unless exactPrefill is set.
 func TestAFMoEMMAUnavailable(t *testing.T) {
 	var m *afmoeMMAModule
-	var zero cudamem.Slice[float32]
+	var zero cuda.Slice[float32]
 	if m.emitLinearTokens(deviceWeight{}, zero, zero, 1, 8, 1, true, nil) == nil {
 		t.Error("nil module emitted a linear projection")
 	}

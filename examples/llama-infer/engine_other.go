@@ -18,11 +18,10 @@ import (
 	"github.com/tmc/lib/examples/llama-infer/gpuprof"
 	"github.com/tmc/lib/lm/speculative"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // BatchedQKVResult is unavailable on non-Metal platforms.
@@ -157,7 +156,7 @@ type ModelEngine struct {
 	generateMu      sync.Mutex
 	Plan            *ExecutionPlan
 	consumption     CheckpointReceipt
-	memory          *cudamem.Tracker
+	memory          *cuda.Tracker
 	benchmarkSerial bool
 	tracer          *cudaTracer
 	closed          bool
@@ -723,7 +722,7 @@ func compileCudaEngineLocked(key cudaEngineKey, cfg Config) (_ *ModelEngine, res
 		}
 	}
 	var consumption CheckpointReceipt
-	memory := new(cudamem.Tracker)
+	memory := new(cuda.Tracker)
 	if fp8Serve && cfg.ModelPath != "" {
 		gpuWeights, consumption, err = loadFP8Weights(dev, memory, cfg.ModelPath, &mCfg)
 	} else if mapped != nil {
@@ -1054,7 +1053,7 @@ func gpuSerialPrefillPassKVMeasured(eng *ModelEngine, cfg Config, skv *SequenceK
 	if len(promptTokens) > eng.mCfg.MaxSeqLen {
 		return 0, 0, fmt.Errorf("prefill pass: prompt of %d tokens exceeds KV cache of %d positions", len(promptTokens), eng.mCfg.MaxSeqLen)
 	}
-	var launches cudalaunch.Counter
+	var launches cuda.Counter
 	kv, err := eng.sequenceKV(skv)
 	if err != nil {
 		return 0, 0, err

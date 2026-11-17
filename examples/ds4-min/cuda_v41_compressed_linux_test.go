@@ -10,19 +10,18 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/examples/ds4-min/dsv4cpu"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
-func vcUpload[T any](t *testing.T, r *cudaFoundation, x []T) cudamem.Slice[T] {
+func vcUpload[T any](t *testing.T, r *cudaFoundation, x []T) cuda.Slice[T] {
 	t.Helper()
 	if len(x) == 0 {
-		return cudamem.Slice[T]{}
+		return cuda.Slice[T]{}
 	}
-	a, e := cudamem.Alloc[T](r.device, len(x))
+	a, e := cuda.Alloc[T](r.device, len(x))
 	if a.Ptr() != 0 {
 		t.Cleanup(func() {
-			if e := a.Free(); e != nil {
+			if e := a.Close(); e != nil {
 				t.Error(e)
 			}
 		})
@@ -35,7 +34,7 @@ func vcUpload[T any](t *testing.T, r *cudaFoundation, x []T) cudamem.Slice[T] {
 	}
 	return a
 }
-func vcCheck(t *testing.T, a cudamem.Slice[float32], want []float32) int {
+func vcCheck(t *testing.T, a cuda.Slice[float32], want []float32) int {
 	t.Helper()
 	got := make([]float32, a.Len())
 	if e := a.CopyToHost(got); e != nil {
@@ -248,7 +247,7 @@ func TestCUDAV41CompressedProducerReader(t *testing.T) {
 							copy(want[i*512:], caches[owner][id*512:(id+1)*512])
 						}
 						out, dids := vcUpload(t, r, make([]float32, len(want))), vcUpload(t, r, make([]int32, top))
-						inputs := []cudamem.Slice[float32]{in.PoolKV, in.PoolScore, in.Query, in.Weight}
+						inputs := []cuda.Slice[float32]{in.PoolKV, in.PoolScore, in.Query, in.Weight}
 						snapshots := make([][]float32, len(inputs))
 						for i, a := range inputs {
 							snapshots[i] = make([]float32, a.Len())
@@ -327,7 +326,7 @@ func TestCUDAV41CompressedProducerReader(t *testing.T) {
 				if e := op.Reset(); e != nil {
 					t.Fatal(e)
 				}
-				if e := op.Step(cudamem.Slice[float32]{}, cudamem.Slice[int32]{}, cudaV41CompressedInput{}, 3, 0); e == nil {
+				if e := op.Step(cuda.Slice[float32]{}, cuda.Slice[int32]{}, cudaV41CompressedInput{}, 3, 0); e == nil {
 					t.Fatal("layer gap admitted")
 				}
 				testVCFailure(t, r, op)
@@ -473,7 +472,7 @@ func TestCUDAV41CompressedMaskTieAndCausal(t *testing.T) {
 			launch := func(layer uint32) {
 				t.Helper()
 				if e := r.device.WithContext(func() error {
-					return cudalaunch.Kernel(op.pick).Grid(1, 1, 1).Block(1, 1, 1).On(r.stream()).Launch(op.ids, op.scores, op.mask, op.blocks, op.used, uint32(n), layer)
+					return cuda.RawKernel(op.pick).Grid(1, 1, 1).Block(1, 1, 1).On(r.stream()).Launch(op.ids, op.scores, op.mask, op.blocks, op.used, uint32(n), layer)
 				}); e != nil {
 					t.Fatal(e)
 				}
@@ -549,7 +548,7 @@ func TestCUDAV41CompressedMaskTieAndCausal(t *testing.T) {
 			// Actual scores kernel's causal guard: only one visible key at position0.
 			q, weight, key := vcUpload(t, r, make([]float32, 4096)), vcUpload(t, r, make([]float32, 32)), vcUpload(t, r, make([]float32, 3*128))
 			if e := r.device.WithContext(func() error {
-				return cudalaunch.Kernel(op.score).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(op.scores, q, weight, key, uint32(3), uint32(0), uint32(1))
+				return cuda.RawKernel(op.score).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(op.scores, q, weight, key, uint32(3), uint32(0), uint32(1))
 			}); e != nil {
 				t.Fatal(e)
 			}
@@ -572,7 +571,7 @@ func testVCFailure(t *testing.T, r *cudaFoundation, op *cudaV41Compressed) {
 			t.Error(e)
 		}
 	})
-	if e := op.Step(cudamem.Slice[float32]{}, cudamem.Slice[int32]{}, cudaV41CompressedInput{PoolKV: pk, PoolScore: pk}, 2, 0); e == nil {
+	if e := op.Step(cuda.Slice[float32]{}, cuda.Slice[int32]{}, cudaV41CompressedInput{PoolKV: pk, PoolScore: pk}, 2, 0); e == nil {
 		t.Fatal("input alias admitted")
 	}
 	if !op.valid || op.position != 0 || op.layer != 2 {
@@ -581,8 +580,8 @@ func testVCFailure(t *testing.T, r *cudaFoundation, op *cudaV41Compressed) {
 	for layer := 2; layer < 40; layer++ {
 		l, _ := dsv41.Schedule(layer)
 		var in cudaV41CompressedInput
-		var dst cudamem.Slice[float32]
-		var selected cudamem.Slice[int32]
+		var dst cuda.Slice[float32]
+		var selected cuda.Slice[int32]
 		if l.PublishKV {
 			in.PoolKV = pk
 			if l.Ratio == 2 {
@@ -620,7 +619,7 @@ func testVCFailure(t *testing.T, r *cudaFoundation, op *cudaV41Compressed) {
 	if op.position != 0 || op.layer != 2 || op.pool[0].position != 0 {
 		t.Fatal("reset parent/child frontier drift")
 	}
-	if e := op.Step(cudamem.Slice[float32]{}, cudamem.Slice[int32]{}, cudaV41CompressedInput{PoolKV: pk, PoolScore: ps}, 2, 0); e != nil {
+	if e := op.Step(cuda.Slice[float32]{}, cuda.Slice[int32]{}, cudaV41CompressedInput{PoolKV: pk, PoolScore: ps}, 2, 0); e != nil {
 		t.Fatal(e)
 	}
 	if vcCheck(t, op.cache[0], make([]float32, op.cache[0].Len())) != 0 {

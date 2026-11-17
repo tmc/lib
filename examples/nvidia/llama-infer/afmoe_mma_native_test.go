@@ -10,8 +10,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // The tests in this file compare the tensor-core prefill kernels with the
@@ -190,9 +188,9 @@ func afmoeNativeTime(t *testing.T, dev *cuda.Device, iters int, launch func()) f
 }
 
 // afmoeNativeMMAEmit fails the test on a launch error.
-func afmoeNativeMMAEmit(t *testing.T, dev *cuda.Device) func(l *cudalaunch.Launcher, args ...any) {
+func afmoeNativeMMAEmit(t *testing.T, dev *cuda.Device) func(l *cuda.Launcher, args ...any) {
 	emit := afmoeNativeEmit(dev)
-	return func(l *cudalaunch.Launcher, args ...any) {
+	return func(l *cuda.Launcher, args ...any) {
 		t.Helper()
 		if err := emit(l, args...); err != nil {
 			t.Fatal(err)
@@ -259,7 +257,7 @@ func TestAFMoENativeMMALinear4(t *testing.T) {
 		t.Run(fmt.Sprintf("rows%v_cols%d_tokens%d", tt.rows, tt.cols, tt.tokens), func(t *testing.T) {
 			in := afmoeNativeUpload(t, dev, afmoeNativeRandom(r, tt.tokens*tt.cols, 1))
 			var w [4]deviceWeight
-			var got, want [4]cudamem.Slice[float32]
+			var got, want [4]cuda.Slice[float32]
 			for i, rows := range tt.rows {
 				w[i] = afmoeNativeMatrix(t, dev, afmoeNativeRandom(r, rows*tt.cols, 0.05))
 				got[i] = afmoeNativeUpload(t, dev, make([]float32, tt.tokens*rows))
@@ -311,7 +309,7 @@ func TestAFMoENativeMMADenseMLP(t *testing.T) {
 			gate, up := afmoeNativeMatrix(t, dev, gv), afmoeNativeMatrix(t, dev, uv)
 			down := afmoeNativeMatrix(t, dev, afmoeNativeRandom(r, h*inter, 0.05))
 			in := afmoeNativeUpload(t, dev, xv)
-			alloc := func(n int) cudamem.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
+			alloc := func(n int) cuda.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
 			act, out, wantAct, wantOut, downOut := alloc(tt.tokens*inter), alloc(tt.tokens*h), alloc(tt.tokens*inter), alloc(tt.tokens*h), alloc(tt.tokens*h)
 			tc := func() {
 				if err := moe.emitDenseMLPTokens(gate, up, down, in, act, out, h, inter, tt.tokens, m, emit); err != nil {
@@ -446,8 +444,8 @@ func afmoeNativeMMARouted(t *testing.T, dev *cuda.Device, moe *afmoeMoEKernels, 
 	}
 	t.Logf("routes per expert: %d experts without routes, max %d, median %d", zero, counts[127], counts[64])
 
-	alloc := func(n int) cudamem.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
-	allocInt := func(n int) cudamem.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
+	alloc := func(n int) cuda.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
+	allocInt := func(n int) cuda.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
 	xv := afmoeNativeRandom(r, tokens*h, 1)
 	b := &afmoeMoETokenBuffers{
 		Input: afmoeNativeUpload(t, dev, xv),
@@ -459,13 +457,13 @@ func afmoeNativeMMARouted(t *testing.T, dev *cuda.Device, moe *afmoeMoEKernels, 
 		RoutedAct: alloc(routes * inter), RoutedOut: alloc(routes * h),
 	}
 	emit := afmoeNativeMMAEmit(t, dev)
-	emit(cudalaunch.Kernel(moe.bucketFn).Grid(1, 1, 1).Block(128, 1, 1), b.IDs, int32(routes), b.Offsets, b.Pairs, b.Fault, int32(128))
+	emit(cuda.RawKernel(moe.bucketFn).Grid(1, 1, 1).Block(128, 1, 1), b.IDs, int32(routes), b.Offsets, b.Pairs, b.Fault, int32(128))
 	exactGateUp := func() {
-		emit(cudalaunch.Kernel(moe.selectedGateTokensFn).Grid(afmoeTiles(inter, afmoeTileRows/2), 128, 1).Block(128, 1, 1),
+		emit(cuda.RawKernel(moe.selectedGateTokensFn).Grid(afmoeTiles(inter, afmoeTileRows/2), 128, 1).Block(128, 1, 1),
 			b.Input, tables.gate, tables.up, b.Offsets, b.Pairs, want.RoutedAct, int32(h), int32(inter), int32(topK), int32(128))
 	}
 	exactDown := func() {
-		emit(cudalaunch.Kernel(moe.selectedDownTokensFn).Grid(afmoeTiles(h, afmoeTileRows), 128, 1).Block(128, 1, 1),
+		emit(cuda.RawKernel(moe.selectedDownTokensFn).Grid(afmoeTiles(h, afmoeTileRows), 128, 1).Block(128, 1, 1),
 			want.RoutedAct, tables.down, b.Offsets, b.Pairs, want.RoutedOut, int32(inter), int32(h), int32(128))
 	}
 	tcLaunches := m.routedLaunches(tables, b, h, inter, topK, tokens)
@@ -545,8 +543,8 @@ func TestAFMoENativeMMAMoETokens(t *testing.T) {
 			routes := tokens * topK
 			xv := afmoeNativeRandom(r, tokens*h, 1)
 			x := afmoeNativeUpload(t, dev, xv)
-			alloc := func(n int) cudamem.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
-			allocInt := func(n int) cudamem.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
+			alloc := func(n int) cuda.Slice[float32] { return afmoeNativeUpload(t, dev, make([]float32, n)) }
+			allocInt := func(n int) cuda.Slice[int32] { return afmoeNativeUpload(t, dev, make([]int32, n)) }
 			buffers := func() *afmoeMoETokenBuffers {
 				return &afmoeMoETokenBuffers{
 					Input: x, Logits: alloc(tokens * 128), Weights: alloc(routes),
@@ -563,7 +561,7 @@ func TestAFMoENativeMMAMoETokens(t *testing.T) {
 				t.Fatal(err)
 			}
 			afmoeNativeSync(t, dev)
-			for _, f := range []cudamem.Slice[int32]{got.Fault, want.Fault} {
+			for _, f := range []cuda.Slice[int32]{got.Fault, want.Fault} {
 				if err := afmoeCheckFaults(f, 0); err != nil {
 					t.Fatal(err)
 				}
@@ -584,7 +582,7 @@ func TestAFMoENativeMMAMoETokens(t *testing.T) {
 			// projection; check them against their RMS instead of per ulp.
 			for _, item := range []struct {
 				name      string
-				got, want cudamem.Slice[float32]
+				got, want cuda.Slice[float32]
 			}{{"shared output", got.SharedOut, want.SharedOut}, {"routed output", got.RoutedOut, want.RoutedOut}, {"output", got.Output, want.Output}} {
 				afmoeNativeRMSClose(t, item.name, afmoeNativeDownload(t, item.got), afmoeNativeDownload(t, item.want), 1.0/64)
 			}

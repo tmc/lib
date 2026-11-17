@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAQualificationSpeculativeBatchContract(t *testing.T) {
@@ -59,11 +59,11 @@ func TestCUDAQualificationSpeculativeSelectedSmallBatch(t *testing.T) {
 					ids[token*slots+slot] = int32((token*3 + slot*2 + 1) % experts)
 				}
 			}
-			dIDs, err := cudamem.Alloc[int32](r.device, len(ids))
+			dIDs, err := cuda.Alloc[int32](r.device, len(ids))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dIDs.Free()
+			defer dIDs.Close()
 			if err := dIDs.CopyFromHost(ids); err != nil {
 				t.Fatal(err)
 			}
@@ -76,9 +76,9 @@ func TestCUDAQualificationSpeculativeSelectedSmallBatch(t *testing.T) {
 				slotIn[i] = float32((i*19+i/11)%257-128) / 103
 			}
 			dIn := cudaSynthUpload(t, r, in)
-			defer dIn.Free()
+			defer dIn.Close()
 			dSlotIn := cudaSynthUpload(t, r, slotIn)
-			defer dSlotIn.Free()
+			defer dSlotIn.Close()
 
 			gotGate := cudaTestAlloc(t, r, batch*slots*rows)
 			gotUp := cudaTestAlloc(t, r, batch*slots*rows)

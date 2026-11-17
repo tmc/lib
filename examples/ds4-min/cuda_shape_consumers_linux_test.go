@@ -11,7 +11,7 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type shapeConsumerPartialLoadOwner struct {
@@ -34,13 +34,13 @@ func TestShapeConsumerPartialErrorOwner(t *testing.T) {
 	allocs, frees := 0, 0
 	ops := shapeConsumerOperations{
 		available: func() (uint64, error) { return math.MaxUint64, nil },
-		alloc: func(n int) (cudamem.Slice[byte], error) {
+		alloc: func(n int) (cuda.Slice[byte], error) {
 			allocs++
-			return cudamem.Reinterpret[byte](cacheTestSlice(t, n/4, allocs))
+			return cuda.Reinterpret[byte](cacheTestSlice(t, n/4, allocs))
 		},
 		load:  func(string, string) (driver.Module, driver.Function, error) { return 0, 0, partial },
 		drain: func() error { return nil },
-		free:  func(v *cudamem.Slice[byte]) error { frees++; *v = cudamem.Slice[byte]{}; return nil },
+		free:  func(v *cuda.Slice[byte]) error { frees++; *v = cuda.Slice[byte]{}; return nil },
 	}
 	s, err := newCUDAShapeConsumersWithOperations(new(cudaFoundation), c, 8, 0, ops)
 	if s != nil || err == nil {
@@ -69,17 +69,17 @@ func TestShapeConsumerPartialErrorOwner(t *testing.T) {
 }
 
 func TestShapeConsumerConsumedFreeError(t *testing.T) {
-	v, err := cudamem.Reinterpret[byte](cacheTestSlice(t, 1, 1))
+	v, err := cuda.Reinterpret[byte](cacheTestSlice(t, 1, 1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("restore fault")
 	frees := 0
-	s := &cudaShapeConsumers{buffers: map[string]cudamem.Slice[byte]{"one": v}, ops: shapeConsumerOperations{
+	s := &cudaShapeConsumers{buffers: map[string]cuda.Slice[byte]{"one": v}, ops: shapeConsumerOperations{
 		drain: func() error { return nil },
-		free: func(v *cudamem.Slice[byte]) error {
+		free: func(v *cuda.Slice[byte]) error {
 			frees++
-			*v = cudamem.Slice[byte]{}
+			*v = cuda.Slice[byte]{}
 			return cause
 		},
 	}}
@@ -104,9 +104,9 @@ func TestShapeConsumerOwnership(t *testing.T) {
 			allocs, frees, loads, unloads, drains := 0, 0, 0, 0, 0
 			ops := shapeConsumerOperations{
 				available: func() (uint64, error) { return math.MaxUint64, nil },
-				alloc: func(n int) (cudamem.Slice[byte], error) {
+				alloc: func(n int) (cuda.Slice[byte], error) {
 					allocs++
-					v, err := cudamem.Reinterpret[byte](cacheTestSlice(t, n/4, allocs))
+					v, err := cuda.Reinterpret[byte](cacheTestSlice(t, n/4, allocs))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -136,7 +136,7 @@ func TestShapeConsumerOwnership(t *testing.T) {
 					drained = true
 					return nil
 				},
-				free: func(v *cudamem.Slice[byte]) error {
+				free: func(v *cuda.Slice[byte]) error {
 					if !drained {
 						t.Fatal("free before drain")
 					}
@@ -212,14 +212,14 @@ func TestShapeConsumerRetainedAllocation(t *testing.T) {
 	failed := true
 	ops := shapeConsumerOperations{
 		available: func() (uint64, error) { return math.MaxUint64, nil },
-		alloc: func(n int) (cudamem.Slice[byte], error) {
-			v, err := cudamem.Reinterpret[byte](cacheTestSlice(t, n/4, 1))
+		alloc: func(n int) (cuda.Slice[byte], error) {
+			v, err := cuda.Reinterpret[byte](cacheTestSlice(t, n/4, 1))
 			if err != nil {
 				t.Fatal(err)
 			}
 			return v, cause
 		},
-		drain: func() error { return nil }, free: func(v *cudamem.Slice[byte]) error {
+		drain: func() error { return nil }, free: func(v *cuda.Slice[byte]) error {
 			if failed {
 				return cause
 			}

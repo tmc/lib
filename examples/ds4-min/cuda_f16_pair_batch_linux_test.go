@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/lm/quant"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // cudaF16PairBatchFixture builds one weight pair and batch token-major
@@ -73,7 +73,7 @@ func testCUDAQualificationF16PairOrderedBatch(t *testing.T, r *cudaFoundation, c
 	in := cudaSynthUpload(t, r, x)
 
 	batchedA, batchedB := cudaTestAlloc(t, r, batch*rows), cudaTestAlloc(t, r, batch*rows)
-	for _, out := range []cudamem.Slice[float32]{batchedA, batchedB} {
+	for _, out := range []cuda.Slice[float32]{batchedA, batchedB} {
 		if err := out.CopyFromHost(makeNaNs(batch * rows)); err != nil {
 			t.Fatal(err)
 		}
@@ -86,12 +86,12 @@ func testCUDAQualificationF16PairOrderedBatch(t *testing.T, r *cudaFoundation, c
 	// kernel runs. That bound belongs to the argument packer, not to the
 	// kernel under test, and slicing here would let it pick which column
 	// widths this test is allowed to cover.
-	tokenIn := make([]cudamem.Slice[float32], batch)
-	tokenA, tokenB := make([]cudamem.Slice[float32], batch), make([]cudamem.Slice[float32], batch)
+	tokenIn := make([]cuda.Slice[float32], batch)
+	tokenA, tokenB := make([]cuda.Slice[float32], batch), make([]cuda.Slice[float32], batch)
 	for token := range batch {
 		tokenIn[token] = cudaSynthUpload(t, r, x[token*cols:(token+1)*cols])
 		tokenA[token], tokenB[token] = cudaTestAlloc(t, r, rows), cudaTestAlloc(t, r, rows)
-		for _, out := range []cudamem.Slice[float32]{tokenA[token], tokenB[token]} {
+		for _, out := range []cuda.Slice[float32]{tokenA[token], tokenB[token]} {
 			if err := out.CopyFromHost(makeNaNs(rows)); err != nil {
 				t.Fatal(err)
 			}

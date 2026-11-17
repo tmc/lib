@@ -16,10 +16,10 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 var errFakeUpload = errors.New("fake upload failed")
@@ -82,7 +82,7 @@ func clearTensors(w *ModelWeights, ids []float32) {
 // fakeDevice provides the device operations uploadModelWith takes. Its
 // upload returns fake buffers named "m" and the matrix id, which log their
 // frees in log; the embedding table's buffer fails its first embedFails
-// frees. Vectors are zero cudamem.Slices, so free identifies one by its
+// frees. Vectors are zero cuda.Slices, so free identifies one by its
 // slot: the slot filled first fails its first vecFails frees. The *Fail
 // fields fail that call of the operation, counting from 1; 0 fails none.
 // A failed upload returns its buffer with the error if ownedOnFail is set.
@@ -96,8 +96,8 @@ type fakeDevice struct {
 	bufs     []string  // names of the buffers upload handed over
 	allocs   []int     // lengths allocated, in order
 	fills    []float32 // ids of the vectors filled, in order
-	filled   []*cudamem.Slice[float32]
-	attempts map[*cudamem.Slice[float32]]int
+	filled   []*cuda.Slice[float32]
+	attempts map[*cuda.Slice[float32]]int
 	log      []string // matrix frees
 	bad      []string
 }
@@ -126,15 +126,15 @@ func (d *fakeDevice) upload(host []float32, dtype weightDType) (deviceWeight, er
 	return deviceWeight{buf: buf, dtype: dtype}, nil
 }
 
-func (d *fakeDevice) alloc(n int) (cudamem.Slice[float32], error) {
+func (d *fakeDevice) alloc(n int) (cuda.Slice[float32], error) {
 	d.allocs = append(d.allocs, n)
 	if len(d.allocs) == d.allocFail {
-		return cudamem.Slice[float32]{}, errFakeAlloc
+		return cuda.Slice[float32]{}, errFakeAlloc
 	}
-	return cudamem.Slice[float32]{}, nil
+	return cuda.Slice[float32]{}, nil
 }
 
-func (d *fakeDevice) fill(dst *cudamem.Slice[float32], host []float32) error {
+func (d *fakeDevice) fill(dst *cuda.Slice[float32], host []float32) error {
 	d.filled = append(d.filled, dst)
 	if len(host) == 0 {
 		d.bad = append(d.bad, "filled an empty vector")
@@ -147,7 +147,7 @@ func (d *fakeDevice) fill(dst *cudamem.Slice[float32], host []float32) error {
 	return nil
 }
 
-func (d *fakeDevice) free(s *cudamem.Slice[float32]) error {
+func (d *fakeDevice) free(s *cuda.Slice[float32]) error {
 	d.attempts[s]++
 	if d.vecFails > 0 && len(d.filled) > 0 && s == d.filled[0] {
 		d.vecFails--
@@ -158,9 +158,9 @@ func (d *fakeDevice) free(s *cudamem.Slice[float32]) error {
 
 type uploadModelFunc func(w *ModelWeights, cfg *ModelConfig, dtype weightDType,
 	upload func([]float32, weightDType) (deviceWeight, error),
-	alloc func(int) (cudamem.Slice[float32], error),
-	fill func(*cudamem.Slice[float32], []float32) error,
-	free func(*cudamem.Slice[float32]) error) (*GPUModelWeights, error)
+	alloc func(int) (cuda.Slice[float32], error),
+	fill func(*cuda.Slice[float32], []float32) error,
+	free func(*cuda.Slice[float32]) error) (*GPUModelWeights, error)
 
 // uploadModelFailures returns how up departs from uploadModelWith, for a
 // two-layer model, tied and untied, with a matrix upload, a vector
@@ -177,7 +177,7 @@ type uploadModelFunc func(w *ModelWeights, cfg *ModelConfig, dtype weightDType,
 //
 // It cannot see a vector allocation stored in the wrong slot, or a nonzero
 // vector returned with an allocation error, since the fake vectors are all
-// zero cudamem.Slices.
+// zero cuda.Slices.
 func uploadModelFailures(up uploadModelFunc) []string {
 	const layers = 2
 	var bad []string
@@ -213,7 +213,7 @@ func uploadModelFailures(up uploadModelFunc) []string {
 		clearTensors(w, tt.absent)
 		d := &fakeDevice{dtype: weightBF16, uploadFail: tt.uploadFail, allocFail: tt.allocFail, fillFail: tt.fillFail,
 			ownedOnFail: tt.ownedOnFail, embedFails: tt.embedFails, vecFails: tt.vecFails,
-			attempts: make(map[*cudamem.Slice[float32]]int)}
+			attempts: make(map[*cuda.Slice[float32]]int)}
 		res, err := up(w, cfg, weightBF16, d.upload, d.alloc, d.fill, d.free)
 		bad = append(bad, d.bad...)
 		bad = append(bad, wantJoined(tt.name, err, tt.want...)...)
@@ -340,7 +340,7 @@ func uploadModelFailures(up uploadModelFunc) []string {
 	}
 
 	w, cfg := hostModel(1, false)
-	d := &fakeDevice{attempts: make(map[*cudamem.Slice[float32]]int)}
+	d := &fakeDevice{attempts: make(map[*cuda.Slice[float32]]int)}
 	cfg.NumHiddenLayers = 2
 	if res, err := up(w, cfg, weightBF16, d.upload, d.alloc, d.fill, d.free); res != nil || err == nil || len(d.uploads) != 0 {
 		bad = append(bad, fmt.Sprintf("layer count mismatch: %v, %v after %d uploads", res, err, len(d.uploads)))
@@ -368,9 +368,9 @@ func TestUploadModelWith(t *testing.T) {
 	}
 	type (
 		upF    = func([]float32, weightDType) (deviceWeight, error)
-		allocF = func(int) (cudamem.Slice[float32], error)
-		fillF  = func(*cudamem.Slice[float32], []float32) error
-		freeF  = func(*cudamem.Slice[float32]) error
+		allocF = func(int) (cuda.Slice[float32], error)
+		fillF  = func(*cuda.Slice[float32], []float32) error
+		freeF  = func(*cuda.Slice[float32]) error
 	)
 	for _, m := range []struct {
 		name string
@@ -387,7 +387,7 @@ func TestUploadModelWith(t *testing.T) {
 		}},
 		{"U2 fill error ignored", func(up uploadModelFunc) uploadModelFunc {
 			return func(w *ModelWeights, cfg *ModelConfig, dtype weightDType, upload upF, alloc allocF, fill fillF, free freeF) (*GPUModelWeights, error) {
-				return up(w, cfg, dtype, upload, alloc, func(s *cudamem.Slice[float32], host []float32) error {
+				return up(w, cfg, dtype, upload, alloc, func(s *cuda.Slice[float32], host []float32) error {
 					fill(s, host)
 					return nil
 				}, free)
@@ -395,7 +395,7 @@ func TestUploadModelWith(t *testing.T) {
 		}},
 		{"U3 alloc error ignored", func(up uploadModelFunc) uploadModelFunc {
 			return func(w *ModelWeights, cfg *ModelConfig, dtype weightDType, upload upF, alloc allocF, fill fillF, free freeF) (*GPUModelWeights, error) {
-				return up(w, cfg, dtype, upload, func(n int) (cudamem.Slice[float32], error) {
+				return up(w, cfg, dtype, upload, func(n int) (cuda.Slice[float32], error) {
 					s, _ := alloc(n)
 					return s, nil
 				}, fill, free)
@@ -403,7 +403,7 @@ func TestUploadModelWith(t *testing.T) {
 		}},
 		{"U4 vectors not freed", func(up uploadModelFunc) uploadModelFunc {
 			return func(w *ModelWeights, cfg *ModelConfig, dtype weightDType, upload upF, alloc allocF, fill fillF, free freeF) (*GPUModelWeights, error) {
-				return up(w, cfg, dtype, upload, alloc, fill, func(*cudamem.Slice[float32]) error { return nil })
+				return up(w, cfg, dtype, upload, alloc, fill, func(*cuda.Slice[float32]) error { return nil })
 			}
 		}},
 		{"U5 failed upload's buffer dropped", func(up uploadModelFunc) uploadModelFunc {
@@ -424,13 +424,13 @@ func TestUploadModelWith(t *testing.T) {
 	}
 }
 
-// fakeDeviceSlice returns a cudamem.Slice[T] with device pointer p and
+// fakeDeviceSlice returns a cuda.Slice[T] with device pointer p and
 // nothing allocated behind it, for fakes that never hand it to cudamem.
 // cudamem makes a nonzero Slice only by allocating on a device, so this
 // sets the unexported pointer field; it reports false if there is no such
 // field or Ptr does not then return p.
-func fakeDeviceSlice[T any](p driver.DevicePtr) (cudamem.Slice[T], bool) {
-	var s cudamem.Slice[T]
+func fakeDeviceSlice[T any](p driver.DevicePtr) (cuda.Slice[T], bool) {
+	var s cuda.Slice[T]
 	f := reflect.ValueOf(&s).Elem().FieldByName("ptr")
 	if !f.IsValid() || f.Type() != reflect.TypeFor[driver.DevicePtr]() {
 		return s, false
@@ -456,16 +456,16 @@ type fakeScratchDevice struct {
 	bad    []string
 }
 
-func fakeScratchAlloc[T any](d *fakeScratchDevice, kind string) func(int) (cudamem.Slice[T], error) {
-	return func(n int) (cudamem.Slice[T], error) {
+func fakeScratchAlloc[T any](d *fakeScratchDevice, kind string) func(int) (cuda.Slice[T], error) {
+	return func(n int) (cuda.Slice[T], error) {
 		d.allocs = append(d.allocs, fmt.Sprintf("%s %d", kind, n))
 		s, ok := fakeDeviceSlice[T](driver.DevicePtr(len(d.allocs)))
 		if !ok {
-			d.bad = append(d.bad, "cannot make a fake cudamem.Slice")
+			d.bad = append(d.bad, "cannot make a fake cuda.Slice")
 		}
 		if len(d.allocs) == d.allocFail {
 			if !d.ownedOnFail {
-				return cudamem.Slice[T]{}, errFakeAlloc
+				return cuda.Slice[T]{}, errFakeAlloc
 			}
 			return s, errFakeAlloc
 		}
@@ -473,8 +473,8 @@ func fakeScratchAlloc[T any](d *fakeScratchDevice, kind string) func(int) (cudam
 	}
 }
 
-func fakeScratchFree[T any](d *fakeScratchDevice) func(*cudamem.Slice[T]) error {
-	return func(s *cudamem.Slice[T]) error {
+func fakeScratchFree[T any](d *fakeScratchDevice) func(*cuda.Slice[T]) error {
+	return func(s *cuda.Slice[T]) error {
 		p := s.Ptr()
 		if p == 0 {
 			return nil
@@ -484,7 +484,7 @@ func fakeScratchFree[T any](d *fakeScratchDevice) func(*cudamem.Slice[T]) error 
 			return errFakeFree
 		}
 		d.freed = append(d.freed, p)
-		*s = cudamem.Slice[T]{}
+		*s = cuda.Slice[T]{}
 		return nil
 	}
 }
@@ -501,10 +501,10 @@ func scratchBuffers(sp *GPUScratchpad) map[string]driver.DevicePtr {
 }
 
 type scratchpadFunc func(cfg *ModelConfig,
-	allocF32 func(int) (cudamem.Slice[float32], error),
-	allocI32 func(int) (cudamem.Slice[int32], error),
-	freeF32 func(*cudamem.Slice[float32]) error,
-	freeI32 func(*cudamem.Slice[int32]) error) (*GPUScratchpad, error)
+	allocF32 func(int) (cuda.Slice[float32], error),
+	allocI32 func(int) (cuda.Slice[int32], error),
+	freeF32 func(*cuda.Slice[float32]) error,
+	freeI32 func(*cuda.Slice[int32]) error) (*GPUScratchpad, error)
 
 // scratchpadFailures returns how newSP departs from newGPUScratchpadWith:
 // each buffer allocated once, with the type and length its role takes
@@ -642,10 +642,10 @@ func TestNewGPUScratchpadWith(t *testing.T) {
 		t.Error(f)
 	}
 	type (
-		allocF32 = func(int) (cudamem.Slice[float32], error)
-		allocI32 = func(int) (cudamem.Slice[int32], error)
-		freeF32  = func(*cudamem.Slice[float32]) error
-		freeI32  = func(*cudamem.Slice[int32]) error
+		allocF32 = func(int) (cuda.Slice[float32], error)
+		allocI32 = func(int) (cuda.Slice[int32], error)
+		freeF32  = func(*cuda.Slice[float32]) error
+		freeI32  = func(*cuda.Slice[int32]) error
 	)
 	for _, m := range []struct {
 		name string
@@ -662,10 +662,10 @@ func TestNewGPUScratchpadWith(t *testing.T) {
 		}},
 		{"N2 buffer returned with its error dropped", func(newSP scratchpadFunc) scratchpadFunc {
 			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
-				return newSP(cfg, func(n int) (cudamem.Slice[float32], error) {
+				return newSP(cfg, func(n int) (cuda.Slice[float32], error) {
 					s, err := a32(n)
 					if err != nil {
-						return cudamem.Slice[float32]{}, err
+						return cuda.Slice[float32]{}, err
 					}
 					return s, nil
 				}, a1, f32, f1)
@@ -673,12 +673,12 @@ func TestNewGPUScratchpadWith(t *testing.T) {
 		}},
 		{"N3 token buffers not freed", func(newSP scratchpadFunc) scratchpadFunc {
 			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
-				return newSP(cfg, a32, a1, f32, func(*cudamem.Slice[int32]) error { return nil })
+				return newSP(cfg, a32, a1, f32, func(*cuda.Slice[int32]) error { return nil })
 			}
 		}},
 		{"N4 token buffer of length 2", func(newSP scratchpadFunc) scratchpadFunc {
 			return func(cfg *ModelConfig, a32 allocF32, a1 allocI32, f32 freeF32, f1 freeI32) (*GPUScratchpad, error) {
-				return newSP(cfg, a32, func(n int) (cudamem.Slice[int32], error) { return a1(2 * n) }, f32, f1)
+				return newSP(cfg, a32, func(n int) (cuda.Slice[int32], error) { return a1(2 * n) }, f32, f1)
 			}
 		}},
 	} {
@@ -704,23 +704,23 @@ var deviceClosures = []struct {
 }{
 	{
 		"weights_bf16.go", "uploadWeight",
-		"uploadWeightWith(host, dtype, (func(n int) (cudamem.Slice[float32], error) literal), (func(n int) (cudamem.Slice[uint16], error) literal))",
-		[]string{"cudamem.Alloc[float32](dev, %[1]s)", "cudamem.Alloc[uint16](dev, %[1]s)"},
+		"uploadWeightWith(host, dtype, (func(n int) (cuda.Slice[float32], error) literal), (func(n int) (cuda.Slice[uint16], error) literal))",
+		[]string{"cuda.Alloc[float32](dev, %[1]s)", "cuda.Alloc[uint16](dev, %[1]s)"},
 	},
 	{
 		"gpu_model.go", "uploadModel",
-		"uploadModelWith(w, cfg, dtype, (func(host []float32, dtype weightDType) (deviceWeight, error) literal), (func(n int) (cudamem.Slice[float32], error) literal), (*cudamem.Slice[float32]).CopyFromHost, freeOwned[cudamem.Slice[float32]])",
-		[]string{"uploadWeight(dev, %[1]s, %[2]s)", "cudamem.Alloc[float32](dev, %[1]s)"},
+		"uploadModelWith(w, cfg, dtype, (func(host []float32, dtype weightDType) (deviceWeight, error) literal), (func(n int) (cuda.Slice[float32], error) literal), (*cuda.Slice[float32]).CopyFromHost, freeOwned[cuda.Slice[float32]])",
+		[]string{"uploadWeight(dev, %[1]s, %[2]s)", "cuda.Alloc[float32](dev, %[1]s)"},
 	},
 	{
 		"weights_stream.go", "streamModel",
-		"streamModelWith(ck, cfg, tied, dtype, make([]byte, streamChunk), (func(n int, dtype weightDType) (deviceWeight, error) literal), (func(n int) (cudamem.Slice[float32], error) literal), writeDevice, freeOwned[cudamem.Slice[float32]])",
-		[]string{"allocWeight(dev, %[1]s, %[2]s)", "cudamem.Alloc[float32](dev, %[1]s)"},
+		"streamModelWith(ck, cfg, tied, dtype, make([]byte, streamChunk), (func(n int, dtype weightDType) (deviceWeight, error) literal), (func(n int) (cuda.Slice[float32], error) literal), writeDevice, freeOwned[cuda.Slice[float32]])",
+		[]string{"allocWeight(dev, %[1]s, %[2]s)", "cuda.Alloc[float32](dev, %[1]s)"},
 	},
 	{
 		"gpu_model.go", "NewGPUScratchpad",
-		"newGPUScratchpadWith(cfg, (func(n int) (cudamem.Slice[float32], error) literal), (func(n int) (cudamem.Slice[int32], error) literal), freeOwned[cudamem.Slice[float32]], freeOwned[cudamem.Slice[int32]])",
-		[]string{"cudamem.Alloc[float32](dev, %[1]s)", "cudamem.Alloc[int32](dev, %[1]s)"},
+		"newGPUScratchpadWith(cfg, (func(n int) (cuda.Slice[float32], error) literal), (func(n int) (cuda.Slice[int32], error) literal), freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])",
+		[]string{"cuda.Alloc[float32](dev, %[1]s)", "cuda.Alloc[int32](dev, %[1]s)"},
 	},
 }
 
@@ -822,24 +822,24 @@ func TestDeviceClosures(t *testing.T) {
 	}
 	// vec is uploadModel's vector allocator, which NewGPUScratchpad's
 	// float32 allocator repeats word for word.
-	const vec = "return uploadWeight(dev, host, dtype) },\n\t\tfunc(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) }"
+	const vec = "return uploadWeight(dev, host, dtype) },\n\t\tfunc(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) }"
 	for _, m := range []struct{ name, file, old, new string }{
-		{"C1 f32 allocates n+1", "weights_bf16.go", "return cudamem.Alloc[float32](dev, n) }", "return cudamem.Alloc[float32](dev, n+1) }"},
-		{"C2 bf16 allocates n+1", "weights_bf16.go", "return cudamem.Alloc[uint16](dev, n) }", "return cudamem.Alloc[uint16](dev, n+1) }"},
-		{"C3 parameter renamed, length fixed", "weights_bf16.go", "func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) }", "func(m int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, len(host)) }"},
+		{"C1 f32 allocates n+1", "weights_bf16.go", "return cuda.Alloc[float32](dev, n) }", "return cuda.Alloc[float32](dev, n+1) }"},
+		{"C2 bf16 allocates n+1", "weights_bf16.go", "return cuda.Alloc[uint16](dev, n) }", "return cuda.Alloc[uint16](dev, n+1) }"},
+		{"C3 parameter renamed, length fixed", "weights_bf16.go", "func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) }", "func(m int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, len(host)) }"},
 		{"C4 vector allocates n+1", "gpu_model.go", vec, strings.Replace(vec, "(dev, n) }", "(dev, n+1) }", 1)},
 		{"C5 matrices uploaded as f32", "gpu_model.go", "return uploadWeight(dev, host, dtype) }", "return uploadWeight(dev, host, weightF32) }"},
-		{"C6 vector fill skipped", "gpu_model.go", "(*cudamem.Slice[float32]).CopyFromHost,", "func(*cudamem.Slice[float32], []float32) error { return nil },"},
-		{"C7 vector free does not zero", "gpu_model.go", "\t\tfreeOwned[cudamem.Slice[float32]])\n}", "\t\tfunc(s *cudamem.Slice[float32]) error { return s.Free() })\n}"},
-		{"C8 statement before the return", "gpu_model.go", vec, strings.Replace(vec, "{ return cudamem.Alloc", "{ n++; return cudamem.Alloc", 1)},
-		{"C9 f32 closure size doubled", "weights_bf16.go", "func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) }", "func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, 2*n) }"},
-		{"C10 scratch f32 allocates n+1", "gpu_model.go", "\treturn newGPUScratchpadWith(cfg,\n\t\tfunc(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) }", "\treturn newGPUScratchpadWith(cfg,\n\t\tfunc(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n+1) }"},
-		{"C11 token allocates 2*n", "gpu_model.go", "return cudamem.Alloc[int32](dev, n) }", "return cudamem.Alloc[int32](dev, 2*n) }"},
-		{"C12 token free does not zero", "gpu_model.go", "freeOwned[cudamem.Slice[int32]])\n}", "func(s *cudamem.Slice[int32]) error { return s.Free() })\n}"},
+		{"C6 vector fill skipped", "gpu_model.go", "(*cuda.Slice[float32]).CopyFromHost,", "func(*cuda.Slice[float32], []float32) error { return nil },"},
+		{"C7 vector free does not zero", "gpu_model.go", "\t\tfreeOwned[cuda.Slice[float32]])\n}", "\t\tfunc(s *cuda.Slice[float32]) error { return s.Free() })\n}"},
+		{"C8 statement before the return", "gpu_model.go", vec, strings.Replace(vec, "{ return cuda.Alloc", "{ n++; return cuda.Alloc", 1)},
+		{"C9 f32 closure size doubled", "weights_bf16.go", "func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) }", "func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, 2*n) }"},
+		{"C10 scratch f32 allocates n+1", "gpu_model.go", "\treturn newGPUScratchpadWith(cfg,\n\t\tfunc(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) }", "\treturn newGPUScratchpadWith(cfg,\n\t\tfunc(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n+1) }"},
+		{"C11 token allocates 2*n", "gpu_model.go", "return cuda.Alloc[int32](dev, n) }", "return cuda.Alloc[int32](dev, 2*n) }"},
+		{"C12 token free does not zero", "gpu_model.go", "freeOwned[cuda.Slice[int32]])\n}", "func(s *cuda.Slice[int32]) error { return s.Free() })\n}"},
 		{"C14 streamed matrices allocated as f32", "weights_stream.go", "return allocWeight(dev, n, dtype) }", "return allocWeight(dev, n, weightF32) }"},
-		{"C15 streamed vector allocates n+1", "weights_stream.go", "{ return cudamem.Alloc[float32](dev, n) },\n\t\twriteDevice", "{ return cudamem.Alloc[float32](dev, n+1) },\n\t\twriteDevice"},
-		{"C16 streamed vector free does not zero", "weights_stream.go", "\t\tfreeOwned[cudamem.Slice[float32]])\n}", "\t\tfunc(s *cudamem.Slice[float32]) error { return s.Free() })\n}"},
-		{"C13 scratchpad frees dropped", "gpu_model.go", "freeOwned[cudamem.Slice[float32]], freeOwned[cudamem.Slice[int32]])\n}", "func(*cudamem.Slice[float32]) error { return nil }, freeOwned[cudamem.Slice[int32]])\n}"},
+		{"C15 streamed vector allocates n+1", "weights_stream.go", "{ return cuda.Alloc[float32](dev, n) },\n\t\twriteDevice", "{ return cuda.Alloc[float32](dev, n+1) },\n\t\twriteDevice"},
+		{"C16 streamed vector free does not zero", "weights_stream.go", "\t\tfreeOwned[cuda.Slice[float32]])\n}", "\t\tfunc(s *cuda.Slice[float32]) error { return s.Free() })\n}"},
+		{"C13 scratchpad frees dropped", "gpu_model.go", "freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])\n}", "func(*cuda.Slice[float32]) error { return nil }, freeOwned[cuda.Slice[int32]])\n}"},
 	} {
 		src := srcs[m.file]
 		if !strings.Contains(src, m.old) {
@@ -1088,9 +1088,9 @@ func TestForwardKernelDispatch(t *testing.T) {
 	}
 }
 
-// fakeDeviceSliceLen returns a cudamem.Slice[T] with device pointer p and
+// fakeDeviceSliceLen returns a cuda.Slice[T] with device pointer p and
 // length n and nothing allocated behind it.
-func fakeDeviceSliceLen[T any](p driver.DevicePtr, n int) (cudamem.Slice[T], bool) {
+func fakeDeviceSliceLen[T any](p driver.DevicePtr, n int) (cuda.Slice[T], bool) {
 	s, ok := fakeDeviceSlice[T](p)
 	if !ok {
 		return s, false
@@ -1108,10 +1108,10 @@ type fakePtrBuffer struct {
 }
 
 func (b fakePtrBuffer) Ptr() driver.DevicePtr { return b.ptr }
-func (b fakePtrBuffer) Free() error           { return nil }
+func (b fakePtrBuffer) Close() error          { return nil }
 
 type emittedStepKernel struct {
-	desc cudalaunch.Description
+	desc cuda.Description
 	args []any
 }
 
@@ -1147,7 +1147,7 @@ func newStepTestFixture(t *testing.T, dtype weightDType) *stepTestFixture {
 		nextPtr++
 		return deviceWeight{buf: fakePtrBuffer{ptr: nextPtr}, dtype: dtype}
 	}
-	vec := func(n int) cudamem.Slice[float32] {
+	vec := func(n int) cuda.Slice[float32] {
 		nextPtr++
 		s, ok := fakeDeviceSliceLen[float32](nextPtr, n)
 		if !ok {
@@ -1155,7 +1155,7 @@ func newStepTestFixture(t *testing.T, dtype weightDType) *stepTestFixture {
 		}
 		return s
 	}
-	tokSlice := func() cudamem.Slice[int32] {
+	tokSlice := func() cuda.Slice[int32] {
 		nextPtr++
 		s, ok := fakeDeviceSliceLen[int32](nextPtr, 1)
 		if !ok {
@@ -1247,11 +1247,11 @@ func (f *stepTestFixture) layerKV(i int) (cudakv.LayerCache, error) {
 }
 
 // wantEmittedKernels returns the expected sequence of emittedStepKernel for f.
-func (f *stepTestFixture) wantEmittedKernels(fused bool, tokenSrc cudamem.Slice[int32], pos int, attnShared uint32) []emittedStepKernel {
+func (f *stepTestFixture) wantEmittedKernels(fused bool, tokenSrc cuda.Slice[int32], pos int, attnShared uint32) []emittedStepKernel {
 	return f.wantEmittedKernelsMode(fused, false, tokenSrc, pos, attnShared)
 }
 
-func (f *stepTestFixture) wantEmittedKernelsMode(fused, fuseDecode bool, tokenSrc cudamem.Slice[int32], pos int, attnShared uint32) []emittedStepKernel {
+func (f *stepTestFixture) wantEmittedKernelsMode(fused, fuseDecode bool, tokenSrc cuda.Slice[int32], pos int, attnShared uint32) []emittedStepKernel {
 	gemv, embed := f.gm.gemvFn, f.gm.embedFn
 	fusedQKV, fusedSwiGLU := f.gm.fusedQKVFn, f.gm.fusedSwiGLUFn
 	fusedQKVRoPEStore, fusedOutProjRes := f.gm.fusedQKVRoPEStoreFn, f.gm.fusedOutProjResFn
@@ -1279,7 +1279,7 @@ func (f *stepTestFixture) wantEmittedKernelsMode(fused, fuseDecode bool, tokenSr
 		ropeOrigMax = int32(rs.OriginalMaxPositionEmbeddings)
 	}
 	nullPtr := driver.DevicePtr(0)
-	biasPtr := func(s cudamem.Slice[float32]) driver.DevicePtr {
+	biasPtr := func(s cuda.Slice[float32]) driver.DevicePtr {
 		if s.Len() == 0 {
 			return 0
 		}
@@ -1287,7 +1287,7 @@ func (f *stepTestFixture) wantEmittedKernelsMode(fused, fuseDecode bool, tokenSr
 	}
 	mk := func(fn driver.Function, gx, bx, smem uint32, args ...any) emittedStepKernel {
 		return emittedStepKernel{
-			desc: cudalaunch.Description{
+			desc: cuda.Description{
 				Function:  fn,
 				Grid:      driver.Dim3{X: gx, Y: 1, Z: 1},
 				Block:     driver.Dim3{X: bx, Y: 1, Z: 1},
@@ -1413,7 +1413,7 @@ func TestEmitForwardStep(t *testing.T) {
 					const attnShared = 4096
 
 					var got []emittedStepKernel
-					err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, tokenSrc, pos, attnShared, func(l *cudalaunch.Launcher, args ...any) error {
+					err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, tokenSrc, pos, attnShared, func(l *cuda.Launcher, args ...any) error {
 						desc, err := l.Describe()
 						if err != nil {
 							return err
@@ -1455,7 +1455,7 @@ func TestEmitForwardStep(t *testing.T) {
 						cfg1 := f.cfg
 						cfg1.NumHiddenLayers = 1
 						var got1 []emittedStepKernel
-						if err := emitForwardStep(f.gpuW, &cfg1, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, tokenSrc, pos, attnShared, func(l *cudalaunch.Launcher, args ...any) error {
+						if err := emitForwardStep(f.gpuW, &cfg1, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, tokenSrc, pos, attnShared, func(l *cuda.Launcher, args ...any) error {
 							desc, err := l.Describe()
 							if err != nil {
 								return err
@@ -1489,7 +1489,7 @@ func TestEmitForwardStep(t *testing.T) {
 					errEmit := errors.New("emit failed")
 					for failAt := 1; failAt <= wantCount; failAt++ {
 						calls := 0
-						err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, tokenSrc, pos, attnShared, func(l *cudalaunch.Launcher, args ...any) error {
+						err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, tokenSrc, pos, attnShared, func(l *cuda.Launcher, args ...any) error {
 							calls++
 							if calls == failAt {
 								return errEmit
@@ -1508,11 +1508,11 @@ func TestEmitForwardStep(t *testing.T) {
 	// Refusal checks on unqualified -fuse-egraph / -fuse-decode, out-of-range pos, and layerKV error.
 	f := newStepTestFixture(t, weightBF16)
 	*fuseEGraphFlag, *fuseDecodeFlag, fusedKernelsQualified = true, false, false
-	if err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 0, 1024, func(*cudalaunch.Launcher, ...any) error { return nil }); err == nil || !strings.Contains(err.Error(), "not qualified") {
+	if err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 0, 1024, func(*cuda.Launcher, ...any) error { return nil }); err == nil || !strings.Contains(err.Error(), "not qualified") {
 		t.Errorf("unqualified -fuse-egraph: got %v, want not qualified", err)
 	}
 	*fuseEGraphFlag, *fuseDecodeFlag, fusedKernelsQualified = false, true, false
-	if err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 0, 1024, func(*cudalaunch.Launcher, ...any) error { return nil }); err == nil || !strings.Contains(err.Error(), "-fuse-decode: fused kernels are not qualified") {
+	if err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 0, 1024, func(*cuda.Launcher, ...any) error { return nil }); err == nil || !strings.Contains(err.Error(), "-fuse-decode: fused kernels are not qualified") {
 		t.Errorf("unqualified -fuse-decode: got %v, want not qualified", err)
 	}
 	if _, err := enqueueGPUForwardPass(f.gpuW, &f.cfg, nil, nil, nil, 0, 0, -1, 0, nil); err == nil || !strings.Contains(err.Error(), "-fuse-decode: fused kernels are not qualified") {
@@ -1521,7 +1521,7 @@ func TestEmitForwardStep(t *testing.T) {
 	*fuseEGraphFlag, *fuseDecodeFlag, fusedKernelsQualified = false, false, true
 	for _, badPos := range []int{-1, f.cfg.MaxSeqLen, f.cfg.MaxSeqLen + 1} {
 		called := false
-		err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, badPos, 1024, func(*cudalaunch.Launcher, ...any) error {
+		err := emitForwardStep(f.gpuW, &f.cfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, badPos, 1024, func(*cuda.Launcher, ...any) error {
 			called = true
 			return nil
 		})
@@ -1536,7 +1536,7 @@ func TestEmitForwardStep(t *testing.T) {
 			return cudakv.LayerCache{}, errKV
 		}
 		return f.layerKV(i)
-	}, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 0, 1024, func(*cudalaunch.Launcher, ...any) error {
+	}, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 0, 1024, func(*cuda.Launcher, ...any) error {
 		calls++
 		return nil
 	})
@@ -1557,7 +1557,7 @@ func TestEmitForwardStep(t *testing.T) {
 	}
 	f.gm.ropeScaledFn = 23
 	ropeScaledCount := 0
-	if err := emitForwardStep(f.gpuW, &rsCfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 5, 1024, func(l *cudalaunch.Launcher, args ...any) error {
+	if err := emitForwardStep(f.gpuW, &rsCfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 5, 1024, func(l *cuda.Launcher, args ...any) error {
 		desc, err := l.Describe()
 		if err != nil {
 			return err
@@ -1588,7 +1588,7 @@ func TestEmitForwardStep(t *testing.T) {
 	// and pos at index 15.
 	*fuseDecodeFlag = true
 	fusedQKVCount := 0
-	if err := emitForwardStep(f.gpuW, &rsCfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 5, 1024, func(l *cudalaunch.Launcher, args ...any) error {
+	if err := emitForwardStep(f.gpuW, &rsCfg, f.layerKV, f.sp, f.gm, f.attnFn, f.sampleFn, f.sp.TokenIn, 5, 1024, func(l *cuda.Launcher, args ...any) error {
 		desc, err := l.Describe()
 		if err != nil {
 			return err
@@ -1672,7 +1672,7 @@ func TestStreamedBytesPerToken(t *testing.T) {
 			return deviceWeight{}
 		}
 	}
-	makeVec := func(elems int) cudamem.Slice[float32] {
+	makeVec := func(elems int) cuda.Slice[float32] {
 		nextPtr++
 		s, ok := fakeDeviceSliceLen[float32](nextPtr, elems)
 		if !ok {

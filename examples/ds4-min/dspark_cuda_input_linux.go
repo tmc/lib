@@ -5,14 +5,13 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // encodeInput binds published selected-layer means to the actual support
 // projection, seed embedding, and noise embeddings. It does not reread host
 // model bytes or substitute terminal HC for selected features.
-func (w *cudaDSparkWeights) encodeInput(f *cudaDSparkFeatures, seed int, output cudamem.Slice[float32]) error {
+func (w *cudaDSparkWeights) encodeInput(f *cudaDSparkFeatures, seed int, output cuda.Slice[float32]) error {
 	if w == nil || w.closed || w.model == nil || !f.bound() || !f.published || f.modelSHA != w.model.sha256 || f.r.device != w.device || f.request.generation != f.generation+1 || f.r.pos != f.position+1 || seed != f.token || seed < 0 || seed >= Flash.Vocab || output.Len() != (w.model.block+1)*Flash.HC*Flash.Embed {
 		return fmt.Errorf("cuda dspark input: unpublished or foreign feature frontier")
 	}
@@ -54,6 +53,6 @@ func (w *cudaDSparkWeights) encodeInput(f *cudaDSparkFeatures, seed int, output 
 		if err != nil {
 			return err
 		}
-		return cudalaunch.Kernel(fn).Grid(16, uint32(w.model.block+1), 1).Block(256, 1, 1).On(r.stream()).Launch(output)
+		return cuda.RawKernel(fn).Grid(16, uint32(w.model.block+1), 1).Block(256, 1, 1).On(r.stream()).Launch(output)
 	})
 }

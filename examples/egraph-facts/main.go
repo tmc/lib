@@ -16,7 +16,7 @@ import (
 	"os"
 
 	"github.com/tmc/lib/examples/internal/egraphfacts"
-	"github.com/tmc/lib/nvidia/x/egraph/modelfacts"
+	modelfacts "github.com/tmc/lib/nvidia/x/ir/graph"
 )
 
 func main() {

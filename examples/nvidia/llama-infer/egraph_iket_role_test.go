@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/spanschema"
+	"github.com/tmc/lib/nvidia/x/host/otlp"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // TestEgraphIKETRoles checks that every kernel and stage span of a traced
 // decode step has a registered kernel.role and a span name built from the
 // plan's fused ops, while kernel.name keeps the generated name.
 func TestEgraphIKETRoles(t *testing.T) {
-	roles := spanschema.KernelRoles()
+	roles := otlp.KernelRoles()
 	for _, tt := range []struct {
 		target string
 		opt    egraphOptions
@@ -45,7 +45,7 @@ func TestEgraphIKETRoles(t *testing.T) {
 			byRole := make(map[string]int)
 			for _, s := range ik.spans(eg, 0, 9, ts) {
 				kind := s.Attrs["span_kind"]
-				if kind != cudaotlp.SpanKindKernel && kind != cudaotlp.SpanKindIKETStage {
+				if kind != cudaprof.SpanKindKernel && kind != cudaprof.SpanKindIKETStage {
 					continue
 				}
 				role, _ := s.Attrs["kernel.role"].(string)

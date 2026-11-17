@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 func TestKVSessionDecode(t *testing.T) {

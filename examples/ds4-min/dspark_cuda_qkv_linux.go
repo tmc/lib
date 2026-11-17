@@ -5,14 +5,14 @@ package main
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // encodeStageQKV consumes feature HC followed by all draft HC rows. Every
 // operand and temporary belongs to the consuming request; the target cache
 // and target HC are never scratch. Subsequent stages preserve feature HC.
 // The owner must remain open through completion of the request stream.
-func (w *cudaDSparkWeights) encodeStageQKV(r *cudaRuntime, stage, position int, input, hcWork, low, queries, kv cudamem.Slice[float32]) error {
+func (w *cudaDSparkWeights) encodeStageQKV(r *cudaRuntime, stage, position int, input, hcWork, low, queries, kv cuda.Slice[float32]) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}

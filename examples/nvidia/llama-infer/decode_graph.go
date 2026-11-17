@@ -10,10 +10,10 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudacapture"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // posNode records one position-dependent kernel node in a DecodeGraph
@@ -41,7 +41,7 @@ type DecodeGraph struct {
 	sp          *GPUScratchpad
 	maxSeq      int
 	posNodes    []posNode
-	syncArbiter *cudacapture.SyncArbiter
+	syncArbiter *cudaprof.SyncArbiter
 	pingPong    *cudagraph.PingPongTimer
 	eventExec   driver.GraphExec
 	eventNodes  []cudagraph.EventRecordNode
@@ -67,10 +67,10 @@ func NewDecodeGraph(
 	return newDecodeGraphWith(
 		gpuW, cfg, kv.Layer, sp, gm, attnFn, sampleFn,
 		func(shared uint32) error {
-			return cudalaunch.Kernel(attnFn).SharedMem(shared).PrepareSharedMem(dev)
+			return cuda.RawKernel(attnFn).SharedMem(shared).PrepareSharedMem(dev)
 		},
 		func() (*cudagraph.Graph, error) { return cudagraph.New(dev) },
-		func(g *cudagraph.Graph, l *cudalaunch.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error) {
+		func(g *cudagraph.Graph, l *cuda.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error) {
 			return g.AddLauncher(l, args, deps...)
 		},
 		(*cudagraph.Graph).Instantiate,
@@ -88,8 +88,8 @@ func NewDecodeGraph(
 			}
 			return sp.TokenOut.CopyToHost(sp.HostTokenOut)
 		},
-		func(e *cudagraph.Exec) error { return e.Destroy() },
-		func(g *cudagraph.Graph) error { return g.Destroy() },
+		func(e *cudagraph.Exec) error { return e.Close() },
+		func(g *cudagraph.Graph) error { return g.Close() },
 	)
 }
 
@@ -103,7 +103,7 @@ func newDecodeGraphWith(
 	sampleFn driver.Function,
 	prepareAttn func(shared uint32) error,
 	newGraph func() (*cudagraph.Graph, error),
-	addNode func(g *cudagraph.Graph, l *cudalaunch.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error),
+	addNode func(g *cudagraph.Graph, l *cuda.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error),
 	instantiate func(g *cudagraph.Graph) (*cudagraph.Exec, error),
 	setParams func(e *cudagraph.Exec, node *cudagraph.Node, params *driver.KernelNodeParams) error,
 	launchExec func(e *cudagraph.Exec, stream *cuda.Stream) error,
@@ -161,7 +161,7 @@ func newDecodeGraphWith(
 	if gm != nil && gm.eg != nil && len(gm.eg.megas) > 0 {
 		gm.eg.deviceEpoch = true
 	}
-	if err = emitForwardStep(gpuW, cfg, layerKV, sp, gm, attnFn, sampleFn, sp.TokenOut, 0, attnShared, func(l *cudalaunch.Launcher, args ...any) error {
+	if err = emitForwardStep(gpuW, cfg, layerKV, sp, gm, attnFn, sampleFn, sp.TokenOut, 0, attnShared, func(l *cuda.Launcher, args ...any) error {
 		desc, derr := l.Describe()
 		if derr != nil {
 			return derr
@@ -292,7 +292,7 @@ func (dg *DecodeGraph) setNodePosition(p *posNode, pos int) error {
 	} else {
 		p.args[p.posIdx] = int32(pos)
 	}
-	packed, err := cudalaunch.PackArgs(p.args...)
+	packed, err := cuda.PackArgs(p.args...)
 	if err != nil {
 		return fmt.Errorf("layer %d %s pack args at position %d: %w", p.layer, p.kind, pos, err)
 	}
@@ -375,8 +375,8 @@ func (dg *DecodeGraph) Step(pos int, stream *cuda.Stream) (int32, error) {
 // attempt it again.
 func (dg *DecodeGraph) Close() error {
 	return dg.close(
-		func(e *cudagraph.Exec) error { return e.Destroy() },
-		func(g *cudagraph.Graph) error { return g.Destroy() },
+		func(e *cudagraph.Exec) error { return e.Close() },
+		func(g *cudagraph.Graph) error { return g.Close() },
 	)
 }
 

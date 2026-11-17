@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 func TestPrefillSeqLens(t *testing.T) {
@@ -57,7 +57,7 @@ func TestPrefillAttentionCausal(t *testing.T) {
 	bf := func(n int) []uint16 {
 		v := make([]uint16, n)
 		for i := range v {
-			v[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
+			v[i] = cuda.BF16bits(float32(r.NormFloat64()))
 		}
 		return v
 	}
@@ -75,19 +75,19 @@ func TestPrefillAttentionCausal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+	res, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
 		Source: src,
 		Launch: fmt.Sprintf("%s_launch(%d, q, k_cache, v_cache, page_table, seqlens, nullptr, out, nullptr)", a.Name, groups),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "q", CType: "uint16_t", Data: u16le(q)},
 			{Name: "k_cache", CType: "uint16_t", Data: u16le(k)},
 			{Name: "v_cache", CType: "uint16_t", Data: u16le(v)},
 			{Name: "page_table", CType: "int32_t", Data: i32le(pages)},
 			{Name: "seqlens", CType: "int32_t", Data: i32le(lens)},
-			{Name: "out", CType: "uint16_t", Data: cudahostemu.Poison(2 * len(q))},
+			{Name: "out", CType: "uint16_t", Data: hostemu.Poison(2 * len(q))},
 		},
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; emulated kernel not run")
 	}
 	if err != nil {
@@ -99,12 +99,12 @@ func TestPrefillAttentionCausal(t *testing.T) {
 		for h := range hq {
 			qv := make([]float64, d)
 			for e := range qv {
-				qv[e] = float64(cudadtype.BF16frombits(q[(row*hq+h)*d+e]))
+				qv[e] = float64(cuda.BF16frombits(q[(row*hq+h)*d+e]))
 			}
 			want := causalAttention(qv, k, v, hkv, h/(hq/hkv), pos+1, func(p int) int { return p })
 			for e := range d {
 				i := (row*hq+h)*d + e
-				got := float64(cudadtype.BF16frombits(binary.LittleEndian.Uint16(out[2*i:])))
+				got := float64(cuda.BF16frombits(binary.LittleEndian.Uint16(out[2*i:])))
 				if math.Abs(got-want[e]) > 0.02+0.01*math.Abs(want[e]) {
 					t.Fatalf("row %d (position %d) head %d dim %d = %g, want %g", row, pos, h, e, got, want[e])
 				}
@@ -123,7 +123,7 @@ func causalAttention(q []float64, k, v []uint16, hkv, kvh, n int, slot func(int)
 	for j := range s {
 		row := (slot(j)*hkv + kvh) * d
 		for e := range d {
-			s[j] += q[e] * float64(cudadtype.BF16frombits(k[row+e]))
+			s[j] += q[e] * float64(cuda.BF16frombits(k[row+e]))
 		}
 		s[j] /= math.Sqrt(float64(d))
 		mx = max(mx, s[j])
@@ -137,7 +137,7 @@ func causalAttention(q []float64, k, v []uint16, hkv, kvh, n int, slot func(int)
 	for j := range s {
 		row := (slot(j)*hkv + kvh) * d
 		for e := range d {
-			out[e] += s[j] * float64(cudadtype.BF16frombits(v[row+e])) / sum
+			out[e] += s[j] * float64(cuda.BF16frombits(v[row+e])) / sum
 		}
 	}
 	return out
@@ -172,8 +172,8 @@ func TestDecodeAttentionSplits(t *testing.T) {
 	k := make([]uint16, maxPages*page*hkv*d)
 	v := make([]uint16, len(k))
 	for i := range k {
-		k[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
-		v[i] = cudadtype.BF16bits(float32(r.NormFloat64()))
+		k[i] = cuda.BF16bits(float32(r.NormFloat64()))
+		v[i] = cuda.BF16bits(float32(r.NormFloat64()))
 	}
 	q := make([]float32, hq*d)
 	for i := range q {
@@ -181,19 +181,19 @@ func TestDecodeAttentionSplits(t *testing.T) {
 	}
 	for _, n := range []int{1, 15, 16, 17, 2000} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
-			res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+			res, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
 				Source: src,
 				Launch: fmt.Sprintf("%s_launch(1, q, k_pages, v_pages, nullptr, nullptr, page_table, ws, out, %d)", a.Name, n),
-				Buffers: []cudahostemu.Buffer{
+				Buffers: []hostemu.Buffer{
 					{Name: "q", CType: "float", Data: f32le(q)},
 					{Name: "k_pages", CType: "uint8_t", Data: u16le(k)},
 					{Name: "v_pages", CType: "uint8_t", Data: u16le(v)},
 					{Name: "page_table", CType: "int32_t", Data: i32le(pages)},
-					{Name: "ws", CType: "float", Data: cudahostemu.Poison(4 * a.WorkspaceFloats(1))},
-					{Name: "out", CType: "float", Data: cudahostemu.Poison(4 * len(q))},
+					{Name: "ws", CType: "float", Data: hostemu.Poison(4 * a.WorkspaceFloats(1))},
+					{Name: "out", CType: "float", Data: hostemu.Poison(4 * len(q))},
 				},
 			})
-			if errors.Is(err, cudahostemu.ErrNoCompiler) {
+			if errors.Is(err, hostemu.ErrNoCompiler) {
 				t.Skip("no host C++ compiler; emulated kernel not run")
 			}
 			if err != nil {

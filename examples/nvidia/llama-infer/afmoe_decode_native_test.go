@@ -14,10 +14,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
 // The tests in this file compare the fused decode kernels of
@@ -306,7 +305,7 @@ func TestAFMoENativeDecodeFusions(t *testing.T) {
 			in := afmoeNativeUpload(t, dev, afmoeNativeRandom(r, tt.cols, 1))
 			pos := afmoeNativeUpload(t, dev, []int32{int32(tt.pos)})
 			cache := afmoeNativeRandom(r, tt.maxPos*tt.kv, 1)
-			type outs struct{ q, g, k, v cudamem.Slice[float32] }
+			type outs struct{ q, g, k, v cuda.Slice[float32] }
 			alloc := func() outs {
 				return outs{afmoeNativeUpload(t, dev, make([]float32, tt.q)), afmoeNativeUpload(t, dev, make([]float32, tt.q)),
 					afmoeNativeUpload(t, dev, cache), afmoeNativeUpload(t, dev, cache)}
@@ -488,7 +487,7 @@ func TestAFMoENativeDecodeAttention(t *testing.T) {
 			sc := afmoeNativeDecodeScratch(t, dev, s, maxPos)
 			oldOut, newOut := afmoeNativeUpload(t, dev, make([]float32, width)), afmoeNativeUpload(t, dev, make([]float32, width))
 			oldGated, newGated := afmoeNativeUpload(t, dev, make([]float32, width)), afmoeNativeUpload(t, dev, make([]float32, width))
-			oldRun := func(out cudamem.Slice[float32], gated bool) func() error {
+			oldRun := func(out cuda.Slice[float32], gated bool) func() error {
 				return func() error {
 					if err := attn.emitDecodeAt(q, keys, values, out, posPtr, maxPos, s, tt.window, emit); err != nil {
 						return err
@@ -499,12 +498,12 @@ func TestAFMoENativeDecodeAttention(t *testing.T) {
 					return nil
 				}
 			}
-			newRun := func(out cudamem.Slice[float32], g cudamem.Slice[float32]) func() error {
+			newRun := func(out cuda.Slice[float32], g cuda.Slice[float32]) func() error {
 				return func() error {
 					return m.emitAttentionAt(q, keys, values, out, g, posPtr, maxPos, s, tt.window, sc, emit)
 				}
 			}
-			for _, f := range []func() error{oldRun(oldOut, false), oldRun(oldGated, true), newRun(newOut, cudamem.Slice[float32]{}), newRun(newGated, gate)} {
+			for _, f := range []func() error{oldRun(oldOut, false), oldRun(oldGated, true), newRun(newOut, cuda.Slice[float32]{}), newRun(newGated, gate)} {
 				if err := f(); err != nil {
 					t.Fatal(err)
 				}
@@ -622,11 +621,11 @@ func TestAFMoENativeDecodeGraph(t *testing.T) {
 		}
 		if exact {
 			d.exactAttention = true
-			if err := d.decodeExec.Destroy(); err != nil {
+			if err := d.decodeExec.Close(); err != nil {
 				t.Fatal(err)
 			}
 			d.decodeExec = nil
-			if err := d.decodeGraph.Destroy(); err != nil {
+			if err := d.decodeGraph.Close(); err != nil {
 				t.Fatal(err)
 			}
 			d.decodeGraph = nil
@@ -647,7 +646,7 @@ func TestAFMoENativeDecodeGraph(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := dev.WithContext(func() error {
-			emit := func(l *cudalaunch.Launcher, args ...any) error { return l.Launch(args...) }
+			emit := func(l *cuda.Launcher, args ...any) error { return l.Launch(args...) }
 			if err := old.attn.emitHeadNorm(old.f32["x"], old.f32["final"], old.finalNorm, 1, h, cfg.RmsNormEps, emit); err != nil {
 				return err
 			}
@@ -731,7 +730,7 @@ func TestAFMoEBatchedPagedDecodeScratchLayout(t *testing.T) {
 	}
 	regions := []struct {
 		name string
-		s    cudamem.Slice[int32]
+		s    cuda.Slice[int32]
 	}{
 		{"argmaxPartial", sc.argmaxPartial()},
 		{"argmaxCounter", sc.argmaxCounter()},
@@ -1000,7 +999,7 @@ func TestAFMoEBatchedPagedDecodeParityAndBuckets(t *testing.T) {
 
 		top2StatsAtStep0 := func() (top1ID, top2ID int, top1Val, top2Val, margin float32) {
 			if err := dec.dev.WithContext(func() error {
-				emit := func(l *cudalaunch.Launcher, args ...any) error { return l.Launch(args...) }
+				emit := func(l *cuda.Launcher, args ...any) error { return l.Launch(args...) }
 				if err := dec.core.emitLinearTokens(dec.lmHead, dec.f32["tokens_norm"].Slice(0, cfg.HiddenSize), dec.f32["paged_logits"].Slice(0, cfg.VocabSize), cfg.VocabSize, cfg.HiddenSize, 1, false, emit); err != nil {
 					return err
 				}
@@ -1237,7 +1236,7 @@ func TestAFMoEBatchedPagedDecodeParityAndBuckets(t *testing.T) {
 				if err := dec.decScratch.pagedBlockTable(B * maxBlocksPerSeq).CopyFromHost(bt); err != nil {
 					return err
 				}
-				emit := func(l *cudalaunch.Launcher, args ...any) error { return l.Launch(args...) }
+				emit := func(l *cuda.Launcher, args ...any) error { return l.Launch(args...) }
 				runEager := func() (time.Duration, error) {
 					if err := driver.CtxSynchronize(); err != nil {
 						return 0, err
@@ -1354,20 +1353,20 @@ func TestAFMoEBatchedPagedDecodeParityAndBuckets(t *testing.T) {
 		//     30 * (128*2048 + 9 * 3 * 1536 * 2048) * 2 = 3.415 GB
 		//   Total active weight bytes per token at B=1 = 6.106 GB (~6.11 GB decimal, 5.69 GiB binary).
 		const activeWeightBytesB1 = 6_106_000_000
-		ceiling, err := cudaroofline.LookupDeviceCeiling("NVIDIA GB10", cudaroofline.DeviceResident)
+		ceiling, err := diag.LookupDeviceCeiling("NVIDIA GB10", diag.DeviceResident)
 		if err != nil {
 			t.Fatalf("missing cudaroofline ceiling for NVIDIA GB10 DeviceResident: %v", err)
 		}
-		if ceiling.MemoryProvenance != cudaroofline.Measured {
-			t.Fatalf("cudaroofline ceiling MemoryProvenance = %s, want %s", ceiling.MemoryProvenance, cudaroofline.Measured)
+		if ceiling.MemoryProvenance != diag.Measured {
+			t.Fatalf("cudaroofline ceiling MemoryProvenance = %s, want %s", ceiling.MemoryProvenance, diag.Measured)
 		}
-		rooflineModel := cudaroofline.NewModelWithCeiling(ceiling)
-		b1ColdCheck, err := rooflineModel.CheckColdBenchmark(cudaroofline.ColdCheckInput{
+		rooflineModel := diag.NewModelWithCeiling(ceiling)
+		b1ColdCheck, err := rooflineModel.CheckColdBenchmark(diag.ColdCheckInput{
 			Name:               "trinity_mini_b1_decode_step",
 			BytesPerIter:       activeWeightBytesB1,
 			DistinctBuffers:    32, // 32 distinct transformer layers streamed per decode step
 			WorkingSetBytes:    activeWeightBytesB1,
-			MinWorkingSetBytes: cudaroofline.DefaultMinWorkingSetBytes,
+			MinWorkingSetBytes: diag.DefaultMinWorkingSetBytes,
 			DurationPerIterNs:  b1GraphMedMS * 1e6,
 		})
 		if err != nil {

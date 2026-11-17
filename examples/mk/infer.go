@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 func init() {

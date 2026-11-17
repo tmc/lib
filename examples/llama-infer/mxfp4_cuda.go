@@ -8,9 +8,8 @@ import (
 	"os"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/mxfp4"
+
+	mxfp4 "github.com/tmc/lib/nvidia/x/nn/quant"
 )
 
 // mxfp4Enabled reports whether the single-stream decode should run its linear
@@ -44,7 +43,7 @@ const mxfp4GroupSize = 32
 // mode is low by one per projection.
 type mxfp4Weights struct {
 	engine *mxfp4.Engine
-	arena  *cudamem.Arena
+	arena  *cuda.Arena
 	layers []mxfp4Layer
 	lmHead mxfp4Matrix
 }
@@ -56,8 +55,8 @@ type mxfp4Layer struct {
 
 // mxfp4Matrix is one [outDim, inDim] weight matrix on the device.
 type mxfp4Matrix struct {
-	packed cudamem.Slice[uint8]
-	scales cudamem.Slice[float32]
+	packed cuda.Slice[uint8]
+	scales cuda.Slice[float32]
 	inDim  int
 	outDim int
 }
@@ -131,7 +130,7 @@ func (m *mxfp4Weights) layer(i int) *mxfp4Layer {
 // uploadMXFP4 quantizes every linear projection of w on the host and uploads
 // the packed weights and scales. Each matrix's input dimension must be a
 // multiple of the group size, which is checked before anything is allocated.
-func uploadMXFP4(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeights, cfg *ModelConfig) (_ *mxfp4Weights, resultErr error) {
+func uploadMXFP4(dev *cuda.Device, tracker *cuda.Tracker, w *ModelWeights, cfg *ModelConfig) (_ *mxfp4Weights, resultErr error) {
 	if dev == nil || w == nil || cfg == nil {
 		return nil, errors.New("mxfp4 upload: nil argument")
 	}
@@ -155,7 +154,7 @@ func uploadMXFP4(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeights, cf
 	if err != nil {
 		return nil, fmt.Errorf("mxfp4 upload: %w", err)
 	}
-	arena := cudamem.NewTrackedArena(dev, tracker)
+	arena := cuda.NewTrackedArena(dev, tracker)
 	m := &mxfp4Weights{engine: engine, arena: arena}
 	defer func() {
 		if resultErr != nil {
@@ -168,8 +167,8 @@ func uploadMXFP4(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeights, cf
 		if err != nil {
 			return mxfp4Matrix{}, fmt.Errorf("%s: %w", name, err)
 		}
-		packed := cudamem.AllocIn[uint8](arena, "mxfp4-packed", len(q.Packed))
-		scales := cudamem.AllocIn[float32](arena, "mxfp4-scales", len(q.Scales))
+		packed := cuda.AllocIn[uint8](arena, "mxfp4-packed", len(q.Packed))
+		scales := cuda.AllocIn[float32](arena, "mxfp4-scales", len(q.Scales))
 		if err := arena.Err(); err != nil {
 			return mxfp4Matrix{}, fmt.Errorf("%s: %w", name, err)
 		}
@@ -215,7 +214,7 @@ func uploadMXFP4(dev *cuda.Device, tracker *cudamem.Tracker, w *ModelWeights, cf
 
 // linear computes out = W x + bias for one projection on stream, reading W
 // from its MXFP4 copy. bias may be empty.
-func (m *mxfp4Weights) linear(stream *cuda.Stream, launcher func(*cuda.Kernel) *cudalaunch.Launcher, gm *GPUModules, x cudamem.Slice[float32], mat *mxfp4Matrix, bias WeightSlice, out cudamem.Slice[float32]) error {
+func (m *mxfp4Weights) linear(stream *cuda.Stream, launcher func(*cuda.Kernel) *cuda.Launcher, gm *GPUModules, x cuda.Slice[float32], mat *mxfp4Matrix, bias WeightSlice, out cuda.Slice[float32]) error {
 	if m == nil || mat == nil {
 		return errors.New("mxfp4 linear: no weights")
 	}
@@ -237,7 +236,7 @@ func (m *mxfp4Weights) close() error {
 	}
 	var errs []error
 	if m.arena != nil {
-		errs = append(errs, m.arena.Free())
+		errs = append(errs, m.arena.Close())
 		m.arena = nil
 	}
 	if m.engine != nil {

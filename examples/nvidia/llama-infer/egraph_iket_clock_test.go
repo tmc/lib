@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // TestEgraphIKETWallClock exports a step timed on a device clock 5 s behind
@@ -98,7 +98,7 @@ func TestEgraphIKETTickFloor(t *testing.T) {
 		below, above := 0, 0
 		for _, s := range ik.spans(eg, 0, 9, ts) {
 			kind := s.Attrs["span_kind"]
-			if kind != cudaotlp.SpanKindKernel && kind != cudaotlp.SpanKindIKETStage {
+			if kind != cudaprof.SpanKindKernel && kind != cudaprof.SpanKindIKETStage {
 				continue
 			}
 			ns := s.Attrs["duration_ns"].(int64)

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise/advisecheck"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise/advisecheck"
 )
 
 // Tokens returns the strings whose presence in an analysed artifact voids

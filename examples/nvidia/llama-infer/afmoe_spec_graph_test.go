@@ -9,9 +9,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 func TestAfmoeSpecGraphEmbeddedCUDA(t *testing.T) {
@@ -599,22 +599,22 @@ func TestAfmoeSpecGraphBuilderAndLifecycle(t *testing.T) {
 		State:                  state,
 		EmitSeparateFaultLatch: true,
 		DraftStage: func(emit afmoeKernelEmitter) error {
-			return emit(cudalaunch.Kernel(201).Grid(1, 1, 1).Block(128, 1, 1), state.StepMeta, state.ActiveTap, state.DraftTokens)
+			return emit(cuda.RawKernel(201).Grid(1, 1, 1).Block(128, 1, 1), state.StepMeta, state.ActiveTap, state.DraftTokens)
 		},
 		VerifyStage: func(emit afmoeKernelEmitter) error {
-			return emit(cudalaunch.Kernel(202).Grid(uint32(verifyToks), 1, 1).Block(256, 1, 1), state.DraftTokens, state.VerifyLogitsF32, state.VerifyTaps)
+			return emit(cuda.RawKernel(202).Grid(uint32(verifyToks), 1, 1).Block(256, 1, 1), state.DraftTokens, state.VerifyLogitsF32, state.VerifyTaps)
 		},
 	}
 
 	var launches int
 	var syncs int
 	wg, err := builder.BuildWholeStepGraphWith(
-		func() (*cudagraph.Graph, error) { return new(cudagraph.Graph), nil },
-		func(_ *cudagraph.Graph, _ *cudalaunch.Launcher, _ []any, _ ...*cudagraph.Node) (*cudagraph.Node, error) {
-			return new(cudagraph.Node), nil
+		func() (*graph.Graph, error) { return new(graph.Graph), nil },
+		func(_ *graph.Graph, _ *cuda.Launcher, _ []any, _ ...*graph.Node) (*graph.Node, error) {
+			return new(graph.Node), nil
 		},
-		func(*cudagraph.Graph) (*cudagraph.Exec, error) { return new(cudagraph.Exec), nil },
-		func(*cudagraph.Exec, *cuda.Stream) error {
+		func(*graph.Graph) (*graph.Exec, error) { return new(graph.Exec), nil },
+		func(*graph.Exec, *cuda.Stream) error {
 			launches++
 			return nil
 		},
@@ -629,8 +629,8 @@ func TestAfmoeSpecGraphBuilderAndLifecycle(t *testing.T) {
 				StepMeta:     [4]int32{13, 19, 3, 2},
 			}, nil
 		},
-		func(*cudagraph.Exec) error { return nil },
-		func(*cudagraph.Graph) error { return nil },
+		func(*graph.Exec) error { return nil },
+		func(*graph.Graph) error { return nil },
 	)
 	if err != nil {
 		t.Fatalf("BuildWholeStepGraphWith: %v", err)

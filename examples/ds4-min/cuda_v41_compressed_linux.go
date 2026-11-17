@@ -11,9 +11,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_v41_compressed.cu
@@ -22,10 +21,10 @@ var cudaV41CompressedSource string
 // Preprojected compressor KV/score and indexer query/weight operands are the
 // explicit seam. Projection producers outside this seam are not implemented.
 // Every input is finite; query/weight projection outputs are already BF16.
-type cudaV41CompressedInput struct{ PoolKV, PoolScore, Query, Weight cudamem.Slice[float32] }
+type cudaV41CompressedInput struct{ PoolKV, PoolScore, Query, Weight cuda.Slice[float32] }
 type cudaV41CompressedWeights struct {
-	Norm, IndexNorm cudamem.Slice[float32]
-	Index           cudamem.Slice[uint16]
+	Norm, IndexNorm cuda.Slice[float32]
+	Index           cuda.Slice[uint16]
 }
 
 // cudaV41Compressed owns four persistent compressed/index caches, three pair
@@ -40,12 +39,12 @@ type cudaV41Compressed struct {
 	copy, idcopy, norm, index, score, pick, gather driver.Function
 	ops                                            *cudaV41Ops
 	pool                                           [3]*cudaV41Pool
-	cache, keys                                    [4]cudamem.Slice[float32]
-	latent, key, query, frequency, scores, blocks  cudamem.Slice[float32]
-	ids                                            cudamem.Slice[int32]
-	mask, used                                     cudamem.Slice[uint32]
-	pending                                        []cudamem.Slice[float32]
-	pendingIDs                                     cudamem.Slice[int32]
+	cache, keys                                    [4]cuda.Slice[float32]
+	latent, key, query, frequency, scores, blocks  cuda.Slice[float32]
+	ids                                            cuda.Slice[int32]
+	mask, used                                     cuda.Slice[uint32]
+	pending                                        []cuda.Slice[float32]
+	pendingIDs                                     cuda.Slice[int32]
 	context, position, layer                       uint32
 	valid, closing                                 bool
 }
@@ -60,11 +59,11 @@ func compileCUDAV41Compressed(r *cudaFoundation, w [4]cudaV41CompressedWeights, 
 		}
 	}
 	s := &cudaV41Compressed{r: r, w: w, context: context, layer: 2}
-	p, err := compileCUDAV41Device(source, nvrtcx.WithName("cuda_v41_compressed.cu"), nvrtcx.WithDeviceArch(r.device))
+	p, err := compileCUDAV41Device(source, nvrtc.WithName("cuda_v41_compressed.cu"), nvrtc.WithDeviceArch(r.device))
 	if err != nil {
 		return nil, err
 	}
-	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtcx.OutputCUBIN)
+	s.module, _, err = p.LoadOutputWithLog(r.device, nvrtc.OutputCUBIN)
 	if err == nil {
 		err = r.device.WithContext(func() error {
 			for _, v := range []struct {
@@ -88,9 +87,9 @@ func compileCUDAV41Compressed(r *cudaFoundation, w [4]cudaV41CompressedWeights, 
 			s.pool[i], err = newCUDAV41Pool(r, 512)
 		}
 	}
-	alloc := func(dst *cudamem.Slice[float32], n int) {
+	alloc := func(dst *cuda.Slice[float32], n int) {
 		if err == nil {
-			*dst, err = cudamem.Alloc[float32](r.device, n)
+			*dst, err = cuda.Alloc[float32](r.device, n)
 		}
 	}
 	for i := range s.cache {
@@ -108,13 +107,13 @@ func compileCUDAV41Compressed(r *cudaFoundation, w [4]cudaV41CompressedWeights, 
 	alloc(&s.scores, int(context))
 	alloc(&s.blocks, int((context+7)/8))
 	if err == nil {
-		s.ids, err = cudamem.Alloc[int32](r.device, 512)
+		s.ids, err = cuda.Alloc[int32](r.device, 512)
 	}
 	if err == nil {
-		s.mask, err = cudamem.Alloc[uint32](r.device, int((context+7)/8))
+		s.mask, err = cuda.Alloc[uint32](r.device, int((context+7)/8))
 	}
 	if err == nil {
-		s.used, err = cudamem.Alloc[uint32](r.device, int(context))
+		s.used, err = cuda.Alloc[uint32](r.device, int(context))
 	}
 	if err == nil {
 		err = s.frequency.CopyFromHost(cudaV41Frequencies(true))
@@ -160,7 +159,7 @@ func (s *cudaV41Compressed) reset() error {
 		return err
 	}
 	s.pending = nil
-	s.pendingIDs = cudamem.Slice[int32]{}
+	s.pendingIDs = cuda.Slice[int32]{}
 	s.position = 0
 	s.layer = 2
 	s.valid = true
@@ -177,7 +176,7 @@ func (s *cudaV41Compressed) Reset() error {
 	}
 	return s.reset()
 }
-func (s *cudaV41Compressed) copyValues(dst, src cudamem.Slice[float32], clear bool) error {
+func (s *cudaV41Compressed) copyValues(dst, src cuda.Slice[float32], clear bool) error {
 	if dst.Len() == 0 {
 		return nil
 	}
@@ -186,7 +185,7 @@ func (s *cudaV41Compressed) copyValues(dst, src cudamem.Slice[float32], clear bo
 		z = 1
 	}
 	return s.r.device.WithContext(func() error {
-		return cudalaunch.Kernel(s.copy).Grid(uint32((dst.Len()+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(dst, src, uint32(dst.Len()), z)
+		return cuda.RawKernel(s.copy).Grid(uint32((dst.Len()+255)/256), 1, 1).Block(256, 1, 1).On(s.r.stream()).Launch(dst, src, uint32(dst.Len()), z)
 	})
 }
 
@@ -194,7 +193,7 @@ func (s *cudaV41Compressed) copyValues(dst, src cudamem.Slice[float32], clear bo
 // Non-refresh layers reuse the preceding IDs. A runtime failure invalidates
 // this owner even if a child carry/cache changed; Reset is mandatory. Caller
 // borrows must survive until successful drain/Reset/Close, not just Go reachability.
-func (s *cudaV41Compressed) Step(out cudamem.Slice[float32], selected cudamem.Slice[int32], in cudaV41CompressedInput, layer, position uint32) error {
+func (s *cudaV41Compressed) Step(out cuda.Slice[float32], selected cuda.Slice[int32], in cudaV41CompressedInput, layer, position uint32) error {
 	if s == nil {
 		return errors.New("V4.1 compressed: closed")
 	}
@@ -237,7 +236,7 @@ func (s *cudaV41Compressed) Step(out cudamem.Slice[float32], selected cudamem.Sl
 			ranges = append(ranges, extent{p, uint64(n) * size})
 		}
 	}
-	for _, a := range []cudamem.Slice[float32]{out, in.PoolKV, in.PoolScore, in.Query, in.Weight, s.latent, s.key, s.query, s.frequency, s.scores, s.blocks} {
+	for _, a := range []cuda.Slice[float32]{out, in.PoolKV, in.PoolScore, in.Query, in.Weight, s.latent, s.key, s.query, s.frequency, s.scores, s.blocks} {
 		add(uint64(a.Ptr()), a.Len(), 4)
 	}
 	add(uint64(selected.Ptr()), selected.Len(), 4)
@@ -245,13 +244,13 @@ func (s *cudaV41Compressed) Step(out cudamem.Slice[float32], selected cudamem.Sl
 	add(uint64(s.mask.Ptr()), s.mask.Len(), 4)
 	add(uint64(s.used.Ptr()), s.used.Len(), 4)
 	for i := range s.cache {
-		for _, a := range []cudamem.Slice[float32]{s.cache[i], s.keys[i], s.w[i].Norm, s.w[i].IndexNorm} {
+		for _, a := range []cuda.Slice[float32]{s.cache[i], s.keys[i], s.w[i].Norm, s.w[i].IndexNorm} {
 			add(uint64(a.Ptr()), a.Len(), 4)
 		}
 		add(uint64(s.w[i].Index.Ptr()), s.w[i].Index.Len(), 2)
 	}
 	for _, p := range s.pool {
-		for _, a := range []cudamem.Slice[float32]{p.kv, p.scores} {
+		for _, a := range []cuda.Slice[float32]{p.kv, p.scores} {
 			add(uint64(a.Ptr()), a.Len(), 4)
 		}
 	}
@@ -266,19 +265,19 @@ func (s *cudaV41Compressed) Step(out cudamem.Slice[float32], selected cudamem.Sl
 		}
 	}
 	s.valid = false
-	s.pending = []cudamem.Slice[float32]{out, in.PoolKV, in.PoolScore, in.Query, in.Weight}
+	s.pending = []cuda.Slice[float32]{out, in.PoolKV, in.PoolScore, in.Query, in.Weight}
 	s.pendingIDs = selected
 	run := func(fn driver.Function, grid, block uint32, args ...any) {
 		if e == nil {
 			e = s.r.device.WithContext(func() error {
-				return cudalaunch.Kernel(fn).Grid(grid, 1, 1).Block(block, 1, 1).On(s.r.stream()).Launch(args...)
+				return cuda.RawKernel(fn).Grid(grid, 1, 1).Block(block, 1, 1).On(s.r.stream()).Launch(args...)
 			})
 		}
 	}
 	owner := l.Owner
 	if l.PublishKV {
 		if l.Ratio == 2 {
-			var dst cudamem.Slice[float32]
+			var dst cuda.Slice[float32]
 			if n*2 == position+1 {
 				dst = s.latent
 			}
@@ -332,7 +331,7 @@ func (s *cudaV41Compressed) Step(out cudamem.Slice[float32], selected cudamem.Sl
 	d := s.drain()
 	if d == nil {
 		s.pending = nil
-		s.pendingIDs = cudamem.Slice[int32]{}
+		s.pendingIDs = cuda.Slice[int32]{}
 	}
 	if e != nil || d != nil {
 		return fmt.Errorf("V4.1 compressed step: %w", errors.Join(e, d))
@@ -361,7 +360,7 @@ func (s *cudaV41Compressed) Close() error {
 		return e
 	}
 	s.pending = nil
-	s.pendingIDs = cudamem.Slice[int32]{}
+	s.pendingIDs = cuda.Slice[int32]{}
 	for i, p := range s.pool {
 		if p != nil {
 			if e := p.Close(); e != nil {
@@ -377,23 +376,23 @@ func (s *cudaV41Compressed) Close() error {
 		s.ops = nil
 	}
 	var failures []error
-	for _, a := range []*cudamem.Slice[float32]{&s.cache[0], &s.cache[1], &s.cache[2], &s.cache[3], &s.keys[0], &s.keys[1], &s.keys[2], &s.keys[3], &s.latent, &s.key, &s.query, &s.frequency, &s.scores, &s.blocks} {
-		if e := a.Free(); e != nil {
+	for _, a := range []*cuda.Slice[float32]{&s.cache[0], &s.cache[1], &s.cache[2], &s.cache[3], &s.keys[0], &s.keys[1], &s.keys[2], &s.keys[3], &s.latent, &s.key, &s.query, &s.frequency, &s.scores, &s.blocks} {
+		if e := a.Close(); e != nil {
 			failures = append(failures, e)
 		} else {
-			*a = cudamem.Slice[float32]{}
+			*a = cuda.Slice[float32]{}
 		}
 	}
-	if e := s.ids.Free(); e != nil {
+	if e := s.ids.Close(); e != nil {
 		failures = append(failures, e)
 	} else {
-		s.ids = cudamem.Slice[int32]{}
+		s.ids = cuda.Slice[int32]{}
 	}
-	for _, a := range []*cudamem.Slice[uint32]{&s.mask, &s.used} {
-		if e := a.Free(); e != nil {
+	for _, a := range []*cuda.Slice[uint32]{&s.mask, &s.used} {
+		if e := a.Close(); e != nil {
 			failures = append(failures, e)
 		} else {
-			*a = cudamem.Slice[uint32]{}
+			*a = cuda.Slice[uint32]{}
 		}
 	}
 	if len(failures) > 0 {

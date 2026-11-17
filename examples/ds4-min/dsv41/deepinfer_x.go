@@ -1,11 +1,11 @@
 package dsv41
 
 import (
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudakvrot"
-	"github.com/tmc/lib/nvidia/x/cudamoe"
-	"github.com/tmc/lib/nvidia/x/mxfp4"
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudakvrot "github.com/tmc/lib/nvidia/x/nn/kv"
+	cudamoe "github.com/tmc/lib/nvidia/x/nn/moe"
+	mxfp4 "github.com/tmc/lib/nvidia/x/nn/quant"
 )
 
 // YoCoTopology builds the 40-layer You-Only-Cache-Once (YoCo) shared KV topology

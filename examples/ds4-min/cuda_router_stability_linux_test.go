@@ -8,7 +8,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Frozen before the edge-case device run. Pinned ds4_cuda.cu:12019 uses
@@ -21,12 +21,12 @@ const cudaRouterStabilityRTol = 1e-4
 func TestCUDARouterStability(t *testing.T) {
 	r := cudaSynthFoundation(t)
 	dl, ds, dw := cudaTestAlloc(t, r, 256), cudaTestAlloc(t, r, 256), cudaTestAlloc(t, r, 6)
-	selected, err := cudamem.Alloc[int32](r.device, 6)
+	selected, err := cuda.Alloc[int32](r.device, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := selected.Free(); err != nil {
+		if err := selected.Close(); err != nil {
 			t.Error(err)
 		}
 	})

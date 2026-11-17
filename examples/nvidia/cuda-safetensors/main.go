@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudasafetensors"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
+	cudasafetensors "github.com/tmc/lib/nvidia/x/nn/ckpt"
 )
 
 func main() {
@@ -48,7 +48,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		defer gpu.Free()
+		defer gpu.Close()
 
 		got := make([]float32, gpu.Len())
 		if err := gpu.CopyToHost(got); err != nil {

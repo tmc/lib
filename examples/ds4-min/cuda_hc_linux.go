@@ -11,8 +11,7 @@ import (
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // The projection follows pinned ds4_cuda.cu:15887-15927. The full 24-row mix
@@ -26,10 +25,10 @@ var cudaHCSource string
 // and stream must outlive it. A second pre transform invalidates the old split.
 type cudaHC struct {
 	r                      *cudaFoundation
-	arena                  *cudamem.Arena
+	arena                  *cuda.Arena
 	blas                   cublas.Handle
-	normalized, mix, split cudamem.Slice[float32]
-	half                   cudamem.Slice[uint16]
+	normalized, mix, split cuda.Slice[float32]
+	half                   cuda.Slice[uint16]
 	residual               driver.DevicePtr
 	ready                  bool
 	closing, closeDrained  bool
@@ -43,16 +42,16 @@ func newCUDAHC(r *cudaFoundation) (_ *cudaHC, err error) {
 	if r == nil || r.device == nil {
 		return nil, errors.New("cuda hc: missing device")
 	}
-	h := &cudaHC{r: r, arena: cudamem.NewArena(r.device)}
+	h := &cudaHC{r: r, arena: cuda.NewArena(r.device)}
 	defer func() {
 		if err != nil {
 			err = finishBackendCleanup(err, h)
 		}
 	}()
-	h.normalized = cudamem.AllocIn[float32](h.arena, "hc-normalized", 16384)
-	h.half = cudamem.AllocIn[uint16](h.arena, "hc-half", 16384)
-	h.mix = cudamem.AllocIn[float32](h.arena, "hc-mix", 24)
-	h.split = cudamem.AllocIn[float32](h.arena, "hc-split", 24)
+	h.normalized = cuda.AllocIn[float32](h.arena, "hc-normalized", 16384)
+	h.half = cuda.AllocIn[uint16](h.arena, "hc-half", 16384)
+	h.mix = cuda.AllocIn[float32](h.arena, "hc-mix", 24)
+	h.split = cuda.AllocIn[float32](h.arena, "hc-split", 24)
 	if err := h.arena.Err(); err != nil {
 		return nil, err
 	}
@@ -100,7 +99,7 @@ func (h *cudaHC) Close() error {
 	return nil
 }
 
-func (h *cudaHC) project(state cudamem.Slice[float32], fn cudaModelTensor, rows int) error {
+func (h *cudaHC) project(state cuda.Slice[float32], fn cudaModelTensor, rows int) error {
 	if h != nil && h.closing {
 		return dsv4.ErrClosed
 	}
@@ -120,7 +119,7 @@ func (h *cudaHC) project(state cudamem.Slice[float32], fn cudaModelTensor, rows 
 		if err := h.r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(h.r.hcHalfFn).Grid(64, 1, 1).Block(256, 1, 1).On(h.r.stream()).Launch(h.normalized, h.half); err != nil {
+		if err := cuda.RawKernel(h.r.hcHalfFn).Grid(64, 1, 1).Block(256, 1, 1).On(h.r.stream()).Launch(h.normalized, h.half); err != nil {
 			return fmt.Errorf("cuda hc: convert activation: %w", err)
 		}
 		// cuBLAS reads the scalars through the pointers while the call runs.
@@ -139,7 +138,7 @@ func (h *cudaHC) project(state cudamem.Slice[float32], fn cudaModelTensor, rows 
 	})
 }
 
-func (h *cudaHC) pre(state cudamem.Slice[float32], fn, scale, base, norm cudaModelTensor, out cudamem.Slice[float32], head bool) error {
+func (h *cudaHC) pre(state cuda.Slice[float32], fn, scale, base, norm cudaModelTensor, out cuda.Slice[float32], head bool) error {
 	if h != nil && h.closing {
 		return dsv4.ErrClosed
 	}
@@ -164,10 +163,10 @@ func (h *cudaHC) pre(state cudamem.Slice[float32], fn, scale, base, norm cudaMod
 	}
 	if err := h.r.withContext(func() error {
 		stream := h.r.stream()
-		if err := cudalaunch.Kernel(h.r.hcSplitFn).Grid(1, 1, 1).Block(32, 1, 1).On(stream).Launch(h.mix, scale.device, base.device, h.split, headArg); err != nil {
+		if err := cuda.RawKernel(h.r.hcSplitFn).Grid(1, 1, 1).Block(32, 1, 1).On(stream).Launch(h.mix, scale.device, base.device, h.split, headArg); err != nil {
 			return fmt.Errorf("cuda hc: split: %w", err)
 		}
-		return cudalaunch.Kernel(h.r.hcCollapseFn).Grid(16, 1, 1).Block(256, 1, 1).On(stream).Launch(state, h.split, out)
+		return cuda.RawKernel(h.r.hcCollapseFn).Grid(16, 1, 1).Block(256, 1, 1).On(stream).Launch(state, h.split, out)
 	}); err != nil {
 		return err
 	}
@@ -178,7 +177,7 @@ func (h *cudaHC) pre(state cudamem.Slice[float32], fn, scale, base, norm cudaMod
 	return nil
 }
 
-func (h *cudaHC) post(state, block, out cudamem.Slice[float32]) error {
+func (h *cudaHC) post(state, block, out cuda.Slice[float32]) error {
 	if h != nil && h.closing {
 		return dsv4.ErrClosed
 	}
@@ -190,7 +189,7 @@ func (h *cudaHC) post(state, block, out cudamem.Slice[float32]) error {
 		return errors.New("cuda hc: invalid residual or output")
 	}
 	return h.r.withContext(func() error {
-		if err := cudalaunch.Kernel(h.r.hcExpandFn).Grid(64, 1, 1).Block(256, 1, 1).On(h.r.stream()).Launch(state, block, h.split, out); err != nil {
+		if err := cuda.RawKernel(h.r.hcExpandFn).Grid(64, 1, 1).Block(256, 1, 1).On(h.r.stream()).Launch(state, block, h.split, out); err != nil {
 			return fmt.Errorf("cuda hc: expand: %w", err)
 		}
 		return nil
@@ -203,8 +202,8 @@ func (h *cudaHC) post(state, block, out cudamem.Slice[float32]) error {
 type cudaHCBatch struct {
 	h                                                *cudaHC
 	capacity                                         int
-	half                                             cudamem.Slice[uint16]
-	mix, split, norm                                 cudamem.Slice[float32]
+	half                                             cuda.Slice[uint16]
+	mix, split, norm                                 cuda.Slice[float32]
 	rmsHalfFn, splitFn, collapseFn, expandFn, normFn driver.Function
 	residual                                         driver.DevicePtr
 	ready                                            int
@@ -225,10 +224,10 @@ func newCUDAHCBatch(r *cudaFoundation, capacity int) (_ *cudaHCBatch, err error)
 			err = finishBackendCleanup(err, b)
 		}
 	}()
-	b.half = cudamem.AllocIn[uint16](h.arena, "hc-batch-half", capacity*16384)
-	b.mix = cudamem.AllocIn[float32](h.arena, "hc-batch-mix", capacity*24)
-	b.split = cudamem.AllocIn[float32](h.arena, "hc-batch-split", capacity*24)
-	b.norm = cudamem.AllocIn[float32](h.arena, "hc-batch-norm", capacity*4096)
+	b.half = cuda.AllocIn[uint16](h.arena, "hc-batch-half", capacity*16384)
+	b.mix = cuda.AllocIn[float32](h.arena, "hc-batch-mix", capacity*24)
+	b.split = cuda.AllocIn[float32](h.arena, "hc-batch-split", capacity*24)
+	b.norm = cuda.AllocIn[float32](h.arena, "hc-batch-norm", capacity*4096)
 	if err := h.arena.Err(); err != nil {
 		return nil, err
 	}
@@ -269,7 +268,7 @@ func (b *cudaHCBatch) Close() error {
 
 // pre writes n interleaved [collapsed, normalized] rows of 8192 floats.
 // State contains n adjacent rows of 16384 floats. Output-head HC stays scalar.
-func (b *cudaHCBatch) pre(state cudamem.Slice[float32], fn, scale, base, norm cudaModelTensor, out cudamem.Slice[float32], n int) error {
+func (b *cudaHCBatch) pre(state cuda.Slice[float32], fn, scale, base, norm cudaModelTensor, out cuda.Slice[float32], n int) error {
 	if b != nil && b.h != nil && b.h.closing {
 		return dsv4.ErrClosed
 	}
@@ -286,7 +285,7 @@ func (b *cudaHCBatch) pre(state cudamem.Slice[float32], fn, scale, base, norm cu
 	}
 	r := b.h.r
 	if err := r.withContext(func() error {
-		if err := cudalaunch.Kernel(b.rmsHalfFn).Grid(uint32(n), 1, 1).Block(1024, 1, 1).On(r.stream()).Launch(state, b.half, uint32(16384)); err != nil {
+		if err := cuda.RawKernel(b.rmsHalfFn).Grid(uint32(n), 1, 1).Block(1024, 1, 1).On(r.stream()).Launch(state, b.half, uint32(16384)); err != nil {
 			return fmt.Errorf("cuda hc batch: normalize activation: %w", err)
 		}
 		var pin runtime.Pinner
@@ -320,15 +319,15 @@ func (b *cudaHCBatch) pre(state cudamem.Slice[float32], fn, scale, base, norm cu
 		} else if err := project(0, n); err != nil {
 			return fmt.Errorf("cuda hc batch: project %d rows: %w", n, err)
 		}
-		if err := cudalaunch.Kernel(b.splitFn).Grid(1, uint32(n), 1).Block(32, 1, 1).On(r.stream()).Launch(b.mix, scale.device, base.device, b.split, uint32(0)); err != nil {
+		if err := cuda.RawKernel(b.splitFn).Grid(1, uint32(n), 1).Block(32, 1, 1).On(r.stream()).Launch(b.mix, scale.device, base.device, b.split, uint32(0)); err != nil {
 			return fmt.Errorf("cuda hc batch: split: %w", err)
 		}
 		// Collapse and normalize in place in out's interleaved rows. The
 		// batched compressor reads the normalized rows packed, from b.norm.
-		if err := cudalaunch.Kernel(b.collapseFn).Grid(16, uint32(n), 1).Block(256, 1, 1).On(r.stream()).Launch(state, b.split, out, uint32(8192)); err != nil {
+		if err := cuda.RawKernel(b.collapseFn).Grid(16, uint32(n), 1).Block(256, 1, 1).On(r.stream()).Launch(state, b.split, out, uint32(8192)); err != nil {
 			return fmt.Errorf("cuda hc batch: collapse: %w", err)
 		}
-		if err := cudalaunch.Kernel(b.normFn).Grid(uint32(n), 1, 1).Block(1024, 1, 1).On(r.stream()).Launch(out, norm.device, b.norm); err != nil {
+		if err := cuda.RawKernel(b.normFn).Grid(uint32(n), 1, 1).Block(1024, 1, 1).On(r.stream()).Launch(out, norm.device, b.norm); err != nil {
 			return fmt.Errorf("cuda hc batch: normalize: %w", err)
 		}
 		return nil
@@ -340,7 +339,7 @@ func (b *cudaHCBatch) pre(state cudamem.Slice[float32], fn, scale, base, norm cu
 	return nil
 }
 
-func (b *cudaHCBatch) post(state, block, out cudamem.Slice[float32], n int) error {
+func (b *cudaHCBatch) post(state, block, out cuda.Slice[float32], n int) error {
 	if b != nil && b.h != nil && b.h.closing {
 		return dsv4.ErrClosed
 	}
@@ -353,7 +352,7 @@ func (b *cudaHCBatch) post(state, block, out cudamem.Slice[float32], n int) erro
 		return errors.New("cuda hc batch: invalid residual or output")
 	}
 	return b.h.r.withContext(func() error {
-		if err := cudalaunch.Kernel(b.expandFn).Grid(64, uint32(n), 1).Block(256, 1, 1).On(b.h.r.stream()).Launch(state, block, b.split, out); err != nil {
+		if err := cuda.RawKernel(b.expandFn).Grid(64, uint32(n), 1).Block(256, 1, 1).On(b.h.r.stream()).Launch(state, block, b.split, out); err != nil {
 			return fmt.Errorf("cuda hc batch: expand: %w", err)
 		}
 		return nil

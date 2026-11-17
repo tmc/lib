@@ -19,10 +19,10 @@ import (
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	tilemega "github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 // TestServeTuneExactAB measures what the default bit-exact autotuning rule
@@ -47,7 +47,7 @@ func TestServeTuneExactAB(t *testing.T) {
 	if os.Getenv("LLAMA_SERVE_TUNE_EXACT_AB") != "1" {
 		t.Skip("LLAMA_SERVE_TUNE_EXACT_AB=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	if os.Getenv("LLAMA_MODEL_PATH") == "" {
@@ -119,26 +119,26 @@ func TestServeTuneExactAB(t *testing.T) {
 				m    int
 				p    *servePlan
 				x    driver.DevicePtr
-				d    cudamem.Slice[float32]
+				d    cuda.Slice[float32]
 				w    driver.DevicePtr
 				pick int
 				same [2]bool
 			}
 			var plans []*plan
 			l := s.layers[0]
-			for _, m := range stepdesc.PadWidths(servePrefillRows) {
+			for _, m := range tilemega.PadWidths(servePrefillRows) {
 				plans = append(plans,
 					&plan{op: "qkv", m: m, p: s.qkvP[m], x: s.normX.Ptr(), d: s.qkv, w: l.qkv},
 					&plan{op: "o", m: m, p: s.oP[m], x: s.attn.Ptr(), d: s.x, w: l.o},
 					&plan{op: "gu", m: m, p: s.guP[m], x: s.normX.Ptr(), d: s.gu, w: l.gateUp},
 					&plan{op: "down", m: m, p: s.downP[m], x: s.act.Ptr(), d: s.x, w: l.down})
 			}
-			for _, m := range stepdesc.PadWidths(serveOutputRows) {
+			for _, m := range tilemega.PadWidths(serveOutputRows) {
 				plans = append(plans, &plan{op: "head", m: m, p: s.headP[m], x: s.normX.Ptr(), d: s.logits, w: s.lmHead})
 			}
 			err := dev.WithContext(func() error {
 				// output runs p with algorithm c into d and returns D.
-				output := func(p *servePlan, c cublaslt.MatmulHeuristicResult, x, w driver.DevicePtr, d cudamem.Slice[float32]) ([]float32, error) {
+				output := func(p *servePlan, c cublaslt.MatmulHeuristicResult, x, w driver.DevicePtr, d cuda.Slice[float32]) ([]float32, error) {
 					algo, ws := p.algo, p.workspace
 					defer func() { p.algo, p.workspace = algo, ws }()
 					p.algo, p.workspace = c.Algo, c.WorkspaceSize
@@ -168,7 +168,7 @@ func TestServeTuneExactAB(t *testing.T) {
 				// and order. Input 1 is another draw.
 				for in, seed := range [][2]uint64{{1, 2}, {3, 4}} {
 					r := rand.New(rand.NewPCG(seed[0], seed[1]))
-					for _, b := range []cudamem.Slice[uint16]{s.normX, s.attn, s.act} {
+					for _, b := range []cuda.Slice[uint16]{s.normX, s.attn, s.act} {
 						if err := b.CopyFromHostAsync(serveTuneInputBF16(b.Len(), r), s.stream); err != nil {
 							return err
 						}
@@ -276,7 +276,7 @@ func TestServeTuneExactAB(t *testing.T) {
 		}
 		var picks []string
 		for _, m := range []int{1, 4, 8, 16} {
-			p := s.headP[stepdesc.PadRows(m)]
+			p := s.headP[tilemega.PadRows(m)]
 			picks = append(picks, fmt.Sprintf("head%d=%d", m, slices.IndexFunc(p.candidates, func(c cublaslt.MatmulHeuristicResult) bool { return c.Algo.Data == p.algo.Data })))
 		}
 		t.Logf("STEP_ARM %s rule=%s mega_head=%v picks=%v", a.name, rule, s.mega.head, picks)
@@ -431,7 +431,7 @@ func TestServeTuneExactAB(t *testing.T) {
 			if err := dev.WithContext(driver.CtxSynchronize); err != nil {
 				t.Fatalf("pre-CUPTI sync: %v", err)
 			}
-			sess, err := cuptiactivity.Start(cuptiactivity.Config{
+			sess, err := cuptix.StartActivity(cuptix.ActivityConfig{
 				Kinds:       []cupti.ActivityKind{cupti.ActivityKindConcurrentKernel},
 				BufferBytes: 4 << 20,
 				MaxBuffers:  32,
@@ -458,7 +458,7 @@ func TestServeTuneExactAB(t *testing.T) {
 				t.Fatalf("unclean CUPTI result: closed=%v pending=%d dropped=%d incomplete=%d err=%v",
 					res.Closed, res.PendingBuffers, res.DroppedRecords, res.IncompleteRecords, res.FirstError)
 			}
-			var recs []cuptiactivity.Record
+			var recs []cuptix.ActivityRecord
 			for _, r := range res.Records {
 				if r.Kind == cupti.ActivityKindConcurrentKernel {
 					if !r.Complete || r.End < r.Start {
@@ -467,7 +467,7 @@ func TestServeTuneExactAB(t *testing.T) {
 					recs = append(recs, r)
 				}
 			}
-			slices.SortFunc(recs, func(a, b cuptiactivity.Record) int {
+			slices.SortFunc(recs, func(a, b cuptix.ActivityRecord) int {
 				switch {
 				case a.Start < b.Start:
 					return -1
@@ -567,7 +567,7 @@ func TestServeTuneDecodeHashes(t *testing.T) {
 	if out == "" {
 		t.Skip("LLAMA_SERVE_TUNE_DECODE_HASHES=path required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	dir := os.Getenv("LLAMA_SERVE_TUNE_CACHE_DIR")
@@ -596,7 +596,7 @@ func TestServeTuneDecodeHashes(t *testing.T) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "autotune=%v tolerance=%v megakernel=%v fp8=%v\n", c.CUBLASLtAutotune, c.CUBLASLtAutotuneTolerance, s.mega != nil, s.fp8)
 	for _, m := range []int{1, 4, 8, 16} {
-		p := s.headP[stepdesc.PadRows(m)]
+		p := s.headP[tilemega.PadRows(m)]
 		t.Logf("HEAD_PICK m=%d pick=%d", m, slices.IndexFunc(p.candidates, func(c cublaslt.MatmulHeuristicResult) bool { return c.Algo.Data == p.algo.Data }))
 	}
 	ctx := context.Background()

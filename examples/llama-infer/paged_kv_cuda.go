@@ -57,10 +57,9 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // pagedKVRuntime owns the block pool and the two paged kernels.
@@ -81,15 +80,15 @@ type pagedKVRuntime struct {
 
 	// Scratch device buffers for the int32 side tables the kernels read.
 	// They are sized once for the largest batch the pool can hold.
-	blockTable cudamem.Slice[int32]
-	seqIndex   cudamem.Slice[int32]
-	positions  cudamem.Slice[int32]
-	seqLens    cudamem.Slice[int32]
-	status     cudamem.Slice[int32]
+	blockTable cuda.Slice[int32]
+	seqIndex   cuda.Slice[int32]
+	positions  cuda.Slice[int32]
+	seqLens    cuda.Slice[int32]
+	status     cuda.Slice[int32]
 
 	// qRoped receives the rotated queries of one step, one row per sequence
 	// entry; PagedRoPEStoreKV does not rotate q in place.
-	qRoped cudamem.Slice[float32]
+	qRoped cuda.Slice[float32]
 
 	maxSeqs   int
 	maxTokens int
@@ -101,7 +100,7 @@ type pagedKVRuntime struct {
 // The pool and the side tables are charged to tracker, which may be nil.
 // maxSeqs bounds the sequence entries of one step: serving rows, or the rows of
 // one prefill tile.
-func newPagedKVRuntime(dev *cuda.Device, tracker *cudamem.Tracker, cfg pagedKVConfig, layers, qHeads, kvHeads, headDim, maxSeqLen, maxSeqs int) (r *pagedKVRuntime, err error) {
+func newPagedKVRuntime(dev *cuda.Device, tracker *cuda.Tracker, cfg pagedKVConfig, layers, qHeads, kvHeads, headDim, maxSeqLen, maxSeqs int) (r *pagedKVRuntime, err error) {
 	if dev == nil {
 		return nil, errors.New("paged kv: nil device")
 	}
@@ -143,29 +142,29 @@ func newPagedKVRuntime(dev *cuda.Device, tracker *cudamem.Tracker, cfg pagedKVCo
 	if rt.cache, err = cudakv.NewPagedCacheTracked(dev, tracker, layers, kvHeads, headDim, cfg.BlockSize, cfg.TotalBlocks); err != nil {
 		return nil, fmt.Errorf("paged kv: block pool: %w", err)
 	}
-	if rt.blockTable, err = cudamem.AllocTracked[int32](dev, tracker, maxSeqs*cfg.MaxBlocksPerSeq); err != nil {
+	if rt.blockTable, err = cuda.AllocTracked[int32](dev, tracker, maxSeqs*cfg.MaxBlocksPerSeq); err != nil {
 		return nil, fmt.Errorf("paged kv: block table: %w", err)
 	}
-	if rt.seqIndex, err = cudamem.AllocTracked[int32](dev, tracker, rt.maxTokens); err != nil {
+	if rt.seqIndex, err = cuda.AllocTracked[int32](dev, tracker, rt.maxTokens); err != nil {
 		return nil, fmt.Errorf("paged kv: sequence index: %w", err)
 	}
-	if rt.positions, err = cudamem.AllocTracked[int32](dev, tracker, rt.maxTokens); err != nil {
+	if rt.positions, err = cuda.AllocTracked[int32](dev, tracker, rt.maxTokens); err != nil {
 		return nil, fmt.Errorf("paged kv: positions: %w", err)
 	}
-	if rt.seqLens, err = cudamem.AllocTracked[int32](dev, tracker, maxSeqs); err != nil {
+	if rt.seqLens, err = cuda.AllocTracked[int32](dev, tracker, maxSeqs); err != nil {
 		return nil, fmt.Errorf("paged kv: sequence lengths: %w", err)
 	}
-	if rt.status, err = cudamem.AllocTracked[int32](dev, tracker, 1); err != nil {
+	if rt.status, err = cuda.AllocTracked[int32](dev, tracker, 1); err != nil {
 		return nil, fmt.Errorf("paged kv: status: %w", err)
 	}
-	if rt.qRoped, err = cudamem.AllocTracked[float32](dev, tracker, maxSeqs*qHeads*headDim); err != nil {
+	if rt.qRoped, err = cuda.AllocTracked[float32](dev, tracker, maxSeqs*qHeads*headDim); err != nil {
 		return nil, fmt.Errorf("paged kv: rotated queries: %w", err)
 	}
 	return rt, nil
 }
 
 // layerPool returns whole-pool views of one layer's K and V storage.
-func (r *pagedKVRuntime) layerPool(layer int) (k, v cudamem.Slice[float32], err error) {
+func (r *pagedKVRuntime) layerPool(layer int) (k, v cuda.Slice[float32], err error) {
 	pool, err := r.cache.LayerPool(layer)
 	if err != nil {
 		return k, v, fmt.Errorf("paged kv: layer %d pool: %w", layer, err)
@@ -184,8 +183,8 @@ func (r *pagedKVRuntime) Close() error {
 		errs = append(errs, r.cache.Close())
 		r.cache = nil
 	}
-	for _, s := range []interface{ Free() error }{r.blockTable, r.seqIndex, r.positions, r.seqLens, r.status, r.qRoped} {
-		if err := s.Free(); err != nil {
+	for _, s := range []interface{ Close() error }{r.blockTable, r.seqIndex, r.positions, r.seqLens, r.status, r.qRoped} {
+		if err := s.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -224,7 +223,7 @@ func (r *pagedKVRuntime) UploadBatch(stream *cuda.Stream, seqIndex, positions, s
 	// copy from pageable memory is staged before the async call returns.
 	return r.dev.WithContext(func() error {
 		for _, up := range []struct {
-			dst cudamem.Slice[int32]
+			dst cuda.Slice[int32]
 			src []int32
 		}{
 			{r.seqIndex, seqIndex},
@@ -249,7 +248,7 @@ func (r *pagedKVRuntime) UploadBatch(stream *cuda.Stream, seqIndex, positions, s
 // headDim/2 rotary inverse frequencies, GPUScratchpad.InvFreq. qRoped
 // receives the rotated queries; the kernel does not write q in place.
 // Launches are counted on counter, which may be nil.
-func (r *pagedKVRuntime) StoreKV(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, qRoped cudamem.Slice[float32], tokens, seqs int, invFreq cudamem.Slice[float32]) error {
+func (r *pagedKVRuntime) StoreKV(stream *cuda.Stream, counter *cuda.Counter, layer int, q, k, v, qRoped cuda.Slice[float32], tokens, seqs int, invFreq cuda.Slice[float32]) error {
 	if invFreq.Len() != r.headDim/2 {
 		return fmt.Errorf("paged kv: %d inverse frequencies for head dimension %d", invFreq.Len(), r.headDim)
 	}
@@ -262,7 +261,7 @@ func (r *pagedKVRuntime) StoreKV(stream *cuda.Stream, counter *cudalaunch.Counte
 		width = kv
 	}
 	gridX := uint32((width + pagedThreads - 1) / pagedThreads)
-	return cudalaunch.OwnedKernel(r.store).Grid(gridX, uint32(tokens), 1).Block(pagedThreads, 1, 1).On(stream).Count(counter).Launch(
+	return cuda.OwnedKernel(r.store).Grid(gridX, uint32(tokens), 1).Block(pagedThreads, 1, 1).On(stream).Count(counter).Launch(
 		q, k, v, qRoped, kPool, vPool, r.blockTable, r.seqIndex, r.positions,
 		int32(tokens), int32(r.cfg.MaxBlocksPerSeq), int32(r.cfg.BlockSize),
 		int32(r.qHeads), int32(r.kvHeads), int32(r.headDim),
@@ -277,7 +276,7 @@ func (r *pagedKVRuntime) StoreKV(stream *cuda.Stream, counter *cudalaunch.Counte
 // The shared-memory request is sized from the context window, so it is the
 // same on every step and is checked against the kernel's raised ceiling
 // through the same boundedKernel the dense sites use.
-func (r *pagedKVRuntime) Decode(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, currentQ, out cudamem.Slice[float32], seqs int) error {
+func (r *pagedKVRuntime) Decode(stream *cuda.Stream, counter *cuda.Counter, layer int, currentQ, out cuda.Slice[float32], seqs int) error {
 	kPool, vPool, err := r.layerPool(layer)
 	if err != nil {
 		return err
@@ -291,7 +290,7 @@ func (r *pagedKVRuntime) Decode(stream *cuda.Stream, counter *cudalaunch.Counter
 		return fmt.Errorf("paged kv: attention over %d tokens: %w", r.maxSeqLen, err)
 	}
 	scale := float32(1 / math.Sqrt(float64(r.headDim)))
-	return cudalaunch.OwnedKernel(r.decode.fn).Grid(uint32(r.qHeads), uint32(seqs), 1).Block(pagedThreads, 1, 1).SharedMem(sharedMem).On(stream).Count(counter).Launch(
+	return cuda.OwnedKernel(r.decode.fn).Grid(uint32(r.qHeads), uint32(seqs), 1).Block(pagedThreads, 1, 1).SharedMem(sharedMem).On(stream).Count(counter).Launch(
 		currentQ, kPool, vPool, r.blockTable, r.seqLens, out,
 		int32(r.cfg.MaxBlocksPerSeq), int32(r.cfg.BlockSize),
 		int32(r.qHeads), int32(r.kvHeads), int32(r.headDim),

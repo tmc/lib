@@ -16,22 +16,21 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudamega"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cuptiactivity"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
-	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
+	tilemega "github.com/tmc/lib/nvidia/x/tile/mega"
 )
 
 func TestDecodeGraphZeroUpdateReplay(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" && os.Getenv("LLAMA_SERVE_IKET_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 
@@ -84,7 +83,7 @@ func TestDecodeGraphZeroUpdateReplay(t *testing.T) {
 		}
 	}
 
-	tracker := &cudamem.Tracker{}
+	tracker := &cuda.Tracker{}
 	gpuW, err := UploadModelToGPU(dev, tracker, hostW, &cfg)
 	if err != nil {
 		t.Fatalf("UploadModelToGPU: %v", err)
@@ -97,9 +96,9 @@ func TestDecodeGraphZeroUpdateReplay(t *testing.T) {
 	}
 	defer gm.Close()
 
-	attnCompiled, err := nvrtcx.Compile(cudaattn.CausalFlashAttentionTemplate,
-		nvrtcx.WithName("attn.cu"),
-		nvrtcx.WithDeviceArch(dev),
+	attnCompiled, err := nvrtc.Compile(cudaattn.CausalFlashAttentionTemplate,
+		nvrtc.WithName("attn.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		t.Fatalf("Compile attn.cu: %v", err)
@@ -133,9 +132,9 @@ extern "C" __global__ void TestArgmaxSample(const float* __restrict__ logits, in
     }
 }
 `
-	sampleCompiled, err := nvrtcx.Compile(argmaxSrc,
-		nvrtcx.WithName("sample.cu"),
-		nvrtcx.WithDeviceArch(dev),
+	sampleCompiled, err := nvrtc.Compile(argmaxSrc,
+		nvrtc.WithName("sample.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		t.Fatalf("Compile sample.cu: %v", err)
@@ -234,7 +233,7 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" && os.Getenv("LLAMA_SERVE_IKET_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 
@@ -262,7 +261,7 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	// logits, which the in-kernel head does not write; the head has its
 	// own host emulation test.
 	megaStep.mega.head = false
-	if _, err := cudamega.PrepareCooperativeGrid(
+	if _, err := tilemega.PrepareCooperativeGrid(
 		megaStep.mega.grid.CTAs,
 		megaStep.mega.grid.ThreadsPerCTA,
 		megaStep.mega.grid.SharedBytes,
@@ -424,7 +423,7 @@ func TestServeMegakernelAbortNative(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	dev, tracker, w, cfg, cleanup := loadOrBuildServeTestModel(t)
@@ -465,7 +464,7 @@ func TestServeMegakernelAbortNative(t *testing.T) {
 		cause uint32
 	}{
 		{"host cause before launch", func() { m.abort.HostSlice()[0] = 42 }, func() {}, 42},
-		{"one-nanosecond sync budget", func() { setBudget(1) }, func() { setBudget(serveMegaSyncBudget) }, stepdesc.AbortDeadline},
+		{"one-nanosecond sync budget", func() { setBudget(1) }, func() { setBudget(serveMegaSyncBudget) }, tilemega.AbortDeadline},
 	}
 	for pos, tt := range tests {
 		tt.setup()
@@ -497,7 +496,7 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_L4_QUAL") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_L4_QUAL=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	modelPath := os.Getenv("LLAMA_MODEL_PATH")
@@ -634,7 +633,7 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 				t.Fatalf("%s pre-CUPTI sync: %v", label, err)
 			}
 
-			sess, err := cuptiactivity.Start(cuptiactivity.Config{
+			sess, err := cuptix.StartActivity(cuptix.ActivityConfig{
 				Kinds: []cupti.ActivityKind{
 					cupti.ActivityKindConcurrentKernel,
 					cupti.ActivityKindDriver,
@@ -1225,7 +1224,7 @@ func TestServeMegakernelCooperativeNative(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" {
 		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
 	}
 	dev, tracker, w, cfg, cleanup := loadOrBuildServeTestModel(t)
@@ -1242,7 +1241,7 @@ func TestServeMegakernelCooperativeNative(t *testing.T) {
 	}
 	t.Logf("SERVE grid %d CTAs of %d threads, %d per SM on %d SMs", m.grid.CTAs, m.grid.ThreadsPerCTA, m.grid.MaxActivePerSM, m.grid.MultiProcessorCount)
 	// Room in the abort record for the extra CTA, in case it runs.
-	big, err := cudamem.AllocMapped[uint32](dev, serveMegaAbortCTA0+int(m.grid.CTAs)+1)
+	big, err := cuda.AllocMapped[uint32](dev, serveMegaAbortCTA0+int(m.grid.CTAs)+1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1250,7 +1249,7 @@ func TestServeMegakernelCooperativeNative(t *testing.T) {
 	m.abort = big
 	defer func() {
 		m.abort = old
-		_ = big.Free()
+		_ = big.Close()
 	}()
 
 	ctx := context.Background()

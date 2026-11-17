@@ -18,7 +18,7 @@ import (
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/pdsim"
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // Two-GPU prefill/decode roles (serve.pd_roles).
@@ -478,7 +478,7 @@ func (r *servePDRouter) Close() error {
 
 // traceID names the router's trace: one per server start.
 func (r *servePDRouter) traceID() string {
-	return cudaotlp.DeterministicTraceID("llama-infer", "pd_roles", strconv.FormatInt(r.start.UnixNano(), 10))
+	return cudaprof.DeterministicTraceID("llama-infer", "pd_roles", strconv.FormatInt(r.start.UnixNano(), 10))
 }
 
 // handleRuntimePD reports the two-GPU roles' hand-offs and role changes
@@ -498,7 +498,7 @@ func (s *TelemetryServer) handleRuntimePD(w http.ResponseWriter, r *http.Request
 				return
 			}
 			w.Header().Set("Content-Type", "application/jsonl")
-			_ = cudaotlp.WriteSpansJSONL(w, spans)
+			_ = cudaprof.WriteSpansJSONL(w, spans)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/lm/quant"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // The aligned IQ2 source truncates each scaled integer subgroup dot before
@@ -23,12 +23,12 @@ func TestCUDAQualificationExpertsQ81(t *testing.T) {
 			r := cudaSynthFoundation(t)
 			const rows, experts = 17, 9
 			ids := []int32{8, 2, 5, 0, 2, 7}
-			dIDs, err := cudamem.Alloc[int32](r.device, len(ids))
+			dIDs, err := cuda.Alloc[int32](r.device, len(ids))
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := dIDs.Free(); err != nil {
+				if err := dIDs.Close(); err != nil {
 					t.Error(err)
 				}
 			})
@@ -54,7 +54,7 @@ func TestCUDAQualificationExpertsQ81(t *testing.T) {
 			for i := range poison {
 				poison[i] = float32(math.NaN())
 			}
-			for _, out := range []cudamem.Slice[float32]{gout, uout, dout} {
+			for _, out := range []cuda.Slice[float32]{gout, uout, dout} {
 				if err := out.CopyFromHost(poison); err != nil {
 					t.Fatal(err)
 				}
@@ -67,7 +67,7 @@ func TestCUDAQualificationExpertsQ81(t *testing.T) {
 				typeID              uint32
 				input               []float32
 				slotted             bool
-				device              cudamem.Slice[float32]
+				device              cuda.Slice[float32]
 			}{
 				{"gate", g, rawQ, 16, x, false, gout}, {"up", u, rawQ, 16, x, false, uout}, {"down", d, rawSQ, 10, slotX, true, dout},
 			} {
@@ -132,7 +132,7 @@ func TestCUDAQualificationExpertsQ81(t *testing.T) {
 	}
 }
 
-func cudaExpertQ81Upload(t *testing.T, r *cudaFoundation, x []float32, cols int) cudamem.Slice[byte] {
+func cudaExpertQ81Upload(t *testing.T, r *cudaFoundation, x []float32, cols int) cuda.Slice[byte] {
 	t.Helper()
 	in := cudaSynthUpload(t, r, x)
 	out := cudaExpertAllocBytes(t, r, len(x)/32*36)
@@ -231,12 +231,12 @@ func TestCUDAQualificationIQ2Q81IntegerTruncation(t *testing.T) {
 	if err := input.CopyFromHost(act); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := cudamem.Alloc[int32](r.device, 1)
+	ids, err := cuda.Alloc[int32](r.device, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := ids.Free(); err != nil {
+		if err := ids.Close(); err != nil {
 			t.Error(err)
 		}
 	})

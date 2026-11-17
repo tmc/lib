@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	tensorparallel "github.com/tmc/lib/nvidia/x/ir/lower"
 )
 
 // TestTPPlansBindable checks that Llama-3-8B's sharded decode plans use

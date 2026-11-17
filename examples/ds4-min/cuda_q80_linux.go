@@ -8,9 +8,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 //go:embed cuda_q80_layout.cu
@@ -34,7 +33,7 @@ var cudaQ80Source = cudaQ80QuantSource + cudaQ80MatvecBody
 // 32-element block occupies 36 bytes: one float32 scale and 32 signed bytes.
 // The isolated module uses the pinned NVCC fast-math quantizer semantics; the
 // matvec and other model kernels retain their existing compiler options.
-func (r *cudaFoundation) encodeQuantQ80(in cudamem.Slice[float32], out cudamem.Slice[byte], cols int) error {
+func (r *cudaFoundation) encodeQuantQ80(in cuda.Slice[float32], out cuda.Slice[byte], cols int) error {
 	if cols <= 0 || cols%32 != 0 || in.Len() == 0 || in.Len()%cols != 0 || uint64(in.Len()/32) > math.MaxInt32 || uint64(out.Len()) != uint64(in.Len()/32)*36 {
 		return fmt.Errorf("cuda: Q8_0 activation quantization: invalid shape")
 	}
@@ -42,7 +41,7 @@ func (r *cudaFoundation) encodeQuantQ80(in cudamem.Slice[float32], out cudamem.S
 		if err := r.loadQ80Quantizer(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.quantQ80Fn).Grid(uint32(in.Len()/32), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(in, out); err != nil {
+		if err := cuda.RawKernel(r.quantQ80Fn).Grid(uint32(in.Len()/32), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(in, out); err != nil {
 			return fmt.Errorf("cuda: launch Q8_0 activation quantization: %w", err)
 		}
 		return nil
@@ -50,7 +49,7 @@ func (r *cudaFoundation) encodeQuantQ80(in cudamem.Slice[float32], out cudamem.S
 }
 
 // encodeQ80MatvecQuantized projects Q8_0 weights using quantized activations.
-func (r *cudaFoundation) encodeQ80MatvecQuantized(t cudaModelTensor, in cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeQ80MatvecQuantized(t cudaModelTensor, in cuda.Slice[byte], out cuda.Slice[float32]) error {
 	if t.typeID != 8 || len(t.dimensions) != 2 || t.device == 0 {
 		return fmt.Errorf("cuda: quantized Q8_0 matvec %q: invalid tensor", t.name)
 	}
@@ -64,7 +63,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantized(t cudaModelTensor, in cudamem.
 		}
 		gridRows := (uint32(rows) + 7) / 8
 		r.countWeightBytes("ds4_q8_0_matvec_quantized", rows*cols/32*34)
-		if err := cudalaunch.Kernel(r.q80QuantizedFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, in, out, uint32(cols/32), uint32(rows)); err != nil {
+		if err := cuda.RawKernel(r.q80QuantizedFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, in, out, uint32(cols/32), uint32(rows)); err != nil {
 			return fmt.Errorf("cuda: launch quantized Q8_0 matvec %q: %w", t.name, err)
 		}
 		return nil
@@ -76,7 +75,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantized(t cudaModelTensor, in cudamem.
 // instead of the model mapping. See ds4_q8_0_matvec_q8_1_aligned in cuda_q81.cu
 // for why the two kernels are bit-identical and why the per-kernel gate, not
 // the argument, is what settles it.
-func (r *cudaFoundation) encodeQ80MatvecQuantizedAligned(aligned cudamem.Slice[byte], cols, rows uint64, in cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeQ80MatvecQuantizedAligned(aligned cuda.Slice[byte], cols, rows uint64, in cuda.Slice[byte], out cuda.Slice[float32]) error {
 	if cols == 0 || cols%32 != 0 || cols > math.MaxUint32 || rows == 0 || rows > math.MaxInt32 {
 		return fmt.Errorf("cuda: aligned quantized Q8_0 matvec: invalid shape %dx%d", cols, rows)
 	}
@@ -95,7 +94,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedAligned(aligned cudamem.Slice[b
 		}
 		gridRows := (uint32(rows) + 7) / 8
 		r.countWeightBytes("ds4_q8_0_matvec_quantized_aligned", rows*cols/32*34)
-		if err := cudalaunch.Kernel(r.q80QuantizedAlignedFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.q80QuantizedAlignedFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			aligned.Slice(0, dqBytes), aligned.Slice(dqBytes, aligned.Len()), in, out,
 			uint32(cols/32), uint32(rows)); err != nil {
 			return fmt.Errorf("cuda: launch aligned quantized Q8_0 matvec: %w", err)
@@ -108,7 +107,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedAligned(aligned cudamem.Slice[b
 // block-diagonal projection. buildDenseArtifact repacks each diagonal block
 // into its own aligned plane laid end to end, so the kernel takes the plane
 // stride rather than a row offset.
-func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiagAligned(aligned cudamem.Slice[byte], cols, totalRows uint64, in cudamem.Slice[byte], out cudamem.Slice[float32], diag int) error {
+func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiagAligned(aligned cuda.Slice[byte], cols, totalRows uint64, in cuda.Slice[byte], out cuda.Slice[float32], diag int) error {
 	if diag <= 0 || totalRows == 0 || totalRows%uint64(diag) != 0 {
 		return fmt.Errorf("cuda: aligned block-diagonal Q8_0 matvec: %d rows over %d diagonals", totalRows, diag)
 	}
@@ -131,7 +130,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiagAligned(aligned cudame
 		}
 		gridRows := (uint32(rows) + 7) / 8
 		r.countWeightBytes("ds4_q8_0_matvec_quantized_blockdiag_aligned", totalRows*cols/32*34)
-		if err := cudalaunch.Kernel(r.q80QuantizedBlockDiagAlignedFn).Grid(gridRows, uint32(diag), 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.q80QuantizedBlockDiagAlignedFn).Grid(gridRows, uint32(diag), 1).Block(256, 1, 1).On(r.stream()).Launch(
 			aligned, in, out, uint32(cols/32), uint32(rows),
 			uint64(plane), dqBytes); err != nil {
 			return fmt.Errorf("cuda: launch aligned block-diagonal Q8_0 matvec: %w", err)
@@ -153,7 +152,7 @@ const cudaQ80SmallMaxBatch = 8
 // against one weight matrix with a single launch. Input and output are
 // token-major: in holds batch consecutive quantized rows of cols/32 blocks and
 // out holds batch consecutive rows of rows floats.
-func (r *cudaFoundation) encodeQ80MatvecQuantizedBatch(t cudaModelTensor, in cudamem.Slice[byte], out cudamem.Slice[float32], batch int) error {
+func (r *cudaFoundation) encodeQ80MatvecQuantizedBatch(t cudaModelTensor, in cuda.Slice[byte], out cuda.Slice[float32], batch int) error {
 	if t.typeID != 8 || len(t.dimensions) != 2 || t.device == 0 || batch <= 0 {
 		return fmt.Errorf("cuda: batched quantized Q8_0 matvec %q: invalid tensor or batch %d", t.name, batch)
 	}
@@ -168,7 +167,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedBatch(t cudaModelTensor, in cud
 		}
 		if batch <= cudaQ80SmallMaxBatch {
 			gridRows := (uint32(rows) + 7) / 8
-			if err := cudalaunch.Kernel(r.q80QuantizedSmallFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+			if err := cuda.RawKernel(r.q80QuantizedSmallFn).Grid(gridRows, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 				t.device, in, out, uint32(cols/32), uint32(rows), uint32(batch)); err != nil {
 				return fmt.Errorf("cuda: launch small batched quantized Q8_0 matvec %q: %w", t.name, err)
 			}
@@ -176,7 +175,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedBatch(t cudaModelTensor, in cud
 		}
 		gridRows := (uint32(rows) + 7) / 8
 		gridBatches := (uint32(batch) + cudaQ80MaxBatch - 1) / cudaQ80MaxBatch
-		if err := cudalaunch.Kernel(r.q80QuantizedBatchFn).Grid(gridRows, gridBatches, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.q80QuantizedBatchFn).Grid(gridRows, gridBatches, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, in, out, uint32(cols/32), uint32(rows), uint32(batch)); err != nil {
 			return fmt.Errorf("cuda: launch batched quantized Q8_0 matvec %q: %w", t.name, err)
 		}
@@ -185,7 +184,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedBatch(t cudaModelTensor, in cud
 }
 
 // encodeQ80MatvecQuantizedBlockDiag projects block-diagonal Q8_0 weights using quantized activations.
-func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiag(t cudaModelTensor, in cudamem.Slice[byte], out cudamem.Slice[float32], diag int) error {
+func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiag(t cudaModelTensor, in cuda.Slice[byte], out cuda.Slice[float32], diag int) error {
 	if t.typeID != 8 || len(t.dimensions) != 2 || t.device == 0 || diag <= 0 {
 		return fmt.Errorf("cuda: quantized Q8_0 block-diagonal matvec %q: invalid tensor", t.name)
 	}
@@ -206,7 +205,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiag(t cudaModelTensor, in
 		// Every diagonal block reads its own rows, so the launch reads the
 		// whole plane, not the rows one block covers.
 		r.countWeightBytes("ds4_q8_0_matvec_quantized_blockdiag", totalRows*cols/32*34)
-		if err := cudalaunch.Kernel(r.q80QuantizedBlockDiagFn).Grid(gridRows, uint32(diag), 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, in, out, uint32(cols/32), uint32(rows)); err != nil {
+		if err := cuda.RawKernel(r.q80QuantizedBlockDiagFn).Grid(gridRows, uint32(diag), 1).Block(256, 1, 1).On(r.stream()).Launch(t.device, in, out, uint32(cols/32), uint32(rows)); err != nil {
 			return fmt.Errorf("cuda: launch quantized Q8_0 block-diagonal matvec %q: %w", t.name, err)
 		}
 		return nil
@@ -227,7 +226,7 @@ const cudaQ80BlockDiagMaxBatch = 8
 // groups of diag*cols/32 blocks, out holds batch consecutive groups of
 // diag*rows floats, and each group has the layout encodeQ80MatvecQuantizedBlockDiag
 // uses for one token.
-func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiagBatch(t cudaModelTensor, in cudamem.Slice[byte], out cudamem.Slice[float32], diag, batch int) error {
+func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiagBatch(t cudaModelTensor, in cuda.Slice[byte], out cuda.Slice[float32], diag, batch int) error {
 	if t.typeID != 8 || len(t.dimensions) != 2 || t.device == 0 || diag <= 0 || diag > math.MaxUint16 ||
 		batch <= 0 || batch > math.MaxUint16*cudaQ80BlockDiagMaxBatch {
 		return fmt.Errorf("cuda: batched quantized Q8_0 block-diagonal matvec %q: invalid tensor, diagonal count, or batch %d", t.name, batch)
@@ -249,7 +248,7 @@ func (r *cudaFoundation) encodeQ80MatvecQuantizedBlockDiagBatch(t cudaModelTenso
 		}
 		gridRows := (uint32(rows) + 7) / 8
 		gridBatches := (uint32(batch) + cudaQ80BlockDiagMaxBatch - 1) / cudaQ80BlockDiagMaxBatch
-		if err := cudalaunch.Kernel(r.q80BlockDiagBatchFn).Grid(gridRows, uint32(diag), gridBatches).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.q80BlockDiagBatchFn).Grid(gridRows, uint32(diag), gridBatches).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, in, out, uint32(cols/32), uint32(rows), uint32(diag), uint32(batch)); err != nil {
 			return fmt.Errorf("cuda: launch batched quantized Q8_0 block-diagonal matvec %q: %w", t.name, err)
 		}
@@ -285,11 +284,11 @@ func (r *cudaFoundation) loadQ80Quantizer() error {
 		// The C oracle compiles with nvcc, which honors all of them. The two
 		// implementations therefore differ in which configurations they can
 		// reach, not merely in which they chose.
-		compiled, err := nvrtcx.Compile(cudaQ80QuantSource,
-			nvrtcx.WithName(cudaSourceRoot+"ds4_quant_q8_0.cu"),
-			nvrtcx.WithFlag(fmt.Sprintf("--gpu-architecture=sm_%d%d", r.major, r.minor)),
-			nvrtcx.WithFlag("--generate-line-info"),
-			nvrtcx.WithFlag("--use_fast_math"),
+		compiled, err := nvrtc.Compile(cudaQ80QuantSource,
+			nvrtc.WithName(cudaSourceRoot+"ds4_quant_q8_0.cu"),
+			nvrtc.WithFlag(fmt.Sprintf("--gpu-architecture=sm_%d%d", r.major, r.minor)),
+			nvrtc.WithFlag("--generate-line-info"),
+			nvrtc.WithFlag("--use_fast_math"),
 		)
 		if err != nil {
 			return fmt.Errorf("cuda: compile Q8_0 quantizer: %w", err)

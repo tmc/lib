@@ -53,7 +53,7 @@ func(r *fakeRuntime)stream()*fakeRuntime{return r}
 func syncStream(r *fakeRuntime)error{r.syncs++;if r.failSync&&r.syncs==1{return syncFailure};return nil}
 type fakeRequest struct{runtime *fakeRuntime}
 type fakeArena struct { frees int; released bool }
-func(a *fakeArena)Free()error{a.frees++;if a.frees==1{return freeFailure};a.released=true;return nil}
+func(a *fakeArena)Close()error{a.frees++;if a.frees==1{return freeFailure};a.released=true;return nil}
 type fakeFFN struct{}
 func(*fakeFFN)close()error{return nil}
 type cudaDSparkForward struct { target *fakeRequest; arena *fakeArena; ffn *fakeFFN; closed bool }

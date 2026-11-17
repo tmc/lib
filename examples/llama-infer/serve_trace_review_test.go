@@ -13,10 +13,10 @@ import (
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func TestServeTraceLegacyPause(t *testing.T) {
@@ -46,7 +46,7 @@ func TestServeTraceLegacyBaselineTail(t *testing.T) {
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 	tr := syntheticServeTrace(s, sh)
 	resets, drains, parks := 0, 0, 0
-	s.iket = &serveIKET{traceID: cudaotlp.DeterministicTraceID("baseline-tail"), sessionSpanID: cudaotlp.DeterministicSpanID("baseline-tail"), otlpOut: out, probes: &serveProbeOps{
+	s.iket = &serveIKET{traceID: cudaprof.DeterministicTraceID("baseline-tail"), sessionSpanID: cudaprof.DeterministicSpanID("baseline-tail"), otlpOut: out, probes: &serveProbeOps{
 		set: func(driver.DevicePtr) error { parks++; return nil }, reset: func(*cuda.Stream) error { resets++; return nil }, drain: func(string) (*iket.Trace, error) { drains++; return tr, nil },
 	}}
 	s.traceTTFTStart = time.Now().Add(-time.Hour)
@@ -69,7 +69,7 @@ func TestServeTraceLegacyBaselineTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	spans, err := cudaotlp.ReadSpansJSONL(f)
+	spans, err := cudaprof.ReadSpansJSONL(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestServeTraceRequestSubstageBuild(t *testing.T) {
 	if !compiled {
 		t.Fatal("request substages were compiled out")
 	}
-	flags, err := nvrtcx.CompileFlags(serveKernelOptions(nvrtcx.WithPhysicalArch(8, 9), false, !compiled)...)
+	flags, err := nvrtc.CompileFlags(serveKernelOptions(nvrtc.WithPhysicalArch(8, 9), false, !compiled)...)
 	if err != nil {
 		t.Fatal(err)
 	}

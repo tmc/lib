@@ -14,15 +14,15 @@ import (
 
 	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
-	"github.com/tmc/lib/nvidia/x/egraph/autotune"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
-	"github.com/tmc/lib/nvidia/x/pairedtiming"
-	"github.com/tmc/lib/nvidia/x/ptxasinfo"
+
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	autotune "github.com/tmc/lib/nvidia/x/ir/rank"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	isaptx "github.com/tmc/lib/nvidia/x/isa/ptx"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 func testFlightModelConfig() *ModelConfig {
@@ -38,9 +38,9 @@ func testFlightModelConfig() *ModelConfig {
 	}
 }
 
-func testReasonInventory() cuptipcsampling.ReasonInventory {
-	return cuptipcsampling.ReasonInventory{
-		Reasons: []cuptipcsampling.StallReason{
+func testReasonInventory() cuptix.ReasonInventory {
+	return cuptix.ReasonInventory{
+		Reasons: []cuptix.StallReason{
 			{Index: 1, Name: "smsp__pcsamp_warps_issue_stalled_long_scoreboard"},
 			{Index: 2, Name: "smsp__pcsamp_warps_issue_stalled_long_scoreboard_not_issued"},
 			{Index: 3, Name: "smsp__pcsamp_warps_issue_stalled_mio_throttle"},
@@ -97,12 +97,12 @@ func TestEGraphFlightStageAttributionAndRanking(t *testing.T) {
 	pc0 := loop.stages[0].PCRange.Start
 	pc1 := loop.stages[1].PCRange.Start
 	pc2 := loop.stages[2].PCRange.Start
-	batches := []cuptipcsampling.Batch{{
-		PCs: []cuptipcsampling.PC{
+	batches := []cuptix.Batch{{
+		PCs: []cuptix.PC{
 			{
 				Offset: pc0,
 				Name:   loop.name,
-				Reasons: []cuptipcsampling.StallSamples{
+				Reasons: []cuptix.StallSamples{
 					{Index: 1, Samples: 20},
 					{Index: 2, Samples: 999}, // _not_issued must be ignored
 				},
@@ -110,7 +110,7 @@ func TestEGraphFlightStageAttributionAndRanking(t *testing.T) {
 			{
 				Offset: pc1,
 				Name:   loop.name,
-				Reasons: []cuptipcsampling.StallSamples{
+				Reasons: []cuptix.StallSamples{
 					{Index: 1, Samples: 140}, // LongScoreboard on stage 1 (gate_up)
 					{Index: 5, Samples: 20},
 				},
@@ -118,14 +118,14 @@ func TestEGraphFlightStageAttributionAndRanking(t *testing.T) {
 			{
 				Offset: pc2,
 				Name:   loop.name,
-				Reasons: []cuptipcsampling.StallSamples{
+				Reasons: []cuptix.StallSamples{
 					{Index: 3, Samples: 50},
 				},
 			},
 			{
 				Offset: 0x8, // outside stage ranges -> autotune.Unattributed
 				Name:   loop.name,
-				Reasons: []cuptipcsampling.StallSamples{
+				Reasons: []cuptix.StallSamples{
 					{Index: 4, Samples: 7},
 				},
 			},
@@ -188,11 +188,11 @@ func TestEGraphFlightGuidedCandidateGeneration(t *testing.T) {
 
 	// Inject high MIOThrottle stall samples on the target TileGEMM stage.
 	inv := testReasonInventory()
-	batches := []cuptipcsampling.Batch{{
-		PCs: []cuptipcsampling.PC{{
+	batches := []cuptix.Batch{{
+		PCs: []cuptix.PC{{
 			Offset: targetStage.PCRange.Start,
 			Name:   loop.name,
-			Reasons: []cuptipcsampling.StallSamples{
+			Reasons: []cuptix.StallSamples{
 				{Index: 3, Samples: 180}, // MIOThrottle (75% share >= 0.15)
 				{Index: 5, Samples: 60},  // MathThrottle
 			},
@@ -208,7 +208,7 @@ func TestEGraphFlightGuidedCandidateGeneration(t *testing.T) {
 
 	// Provide a causal observation (register spills from ptxas) alongside the stall samples.
 	causalObs := qualify.ObservationFromCountersAndPTXAS(
-		ptxasinfo.Function{
+		isaptx.Function{
 			Name:        targetStage.StageName,
 			Registers:   196,
 			SpillStores: 16,
@@ -260,11 +260,11 @@ func TestEGraphFlightGuidedCandidateGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newEGraphFlightLoop decode post: %v", err)
 	}
-	decBatches := []cuptipcsampling.Batch{{
-		PCs: []cuptipcsampling.PC{{
+	decBatches := []cuptix.Batch{{
+		PCs: []cuptix.PC{{
 			Offset: decLoop.stages[1].PCRange.Start,
 			Name:   decLoop.name,
-			Reasons: []cuptipcsampling.StallSamples{
+			Reasons: []cuptix.StallSamples{
 				{Index: 1, Samples: 200}, // LongScoreboard -> BottleneckMemoryBoundKV -> Prefetch
 			},
 		}},
@@ -316,13 +316,13 @@ func TestEGraphFlightTwoStageHoldoutGateAndABBABridge(t *testing.T) {
 		Identity:  id,
 		Reference: "v1",
 		Candidate: "v2",
-		Blocks: []pairedtiming.Block{
+		Blocks: []timing.Block{
 			{A1: 100, B1: 90, B2: 90, A2: 100},
 			{A1: 100, B1: 89, B2: 91, A2: 100},
 			{A1: 100, B1: 90, B2: 90, A2: 100},
 		},
 	}
-	aaNullBlocks := []pairedtiming.Block{
+	aaNullBlocks := []timing.Block{
 		{A1: 100, B1: 100, B2: 100, A2: 100},
 		{A1: 100, B1: 101, B2: 99, A2: 100},
 		{A1: 100, B1: 100, B2: 100, A2: 100},
@@ -346,7 +346,7 @@ func TestEGraphFlightTwoStageHoldoutGateAndABBABridge(t *testing.T) {
 	}
 
 	// 2. Full 6-block held-out ABBA + A/A null + exact token-ID match promotes and bridges to EvaluateABBAPairs.
-	holdoutBlocks := []pairedtiming.Block{
+	holdoutBlocks := []timing.Block{
 		{A1: 100, B1: 90, B2: 91, A2: 100},
 		{A1: 100, B1: 89, B2: 90, A2: 100},
 		{A1: 100, B1: 90, B2: 90, A2: 100},
@@ -385,13 +385,13 @@ func TestEGraphFlightTokenIDDivergenceRejection(t *testing.T) {
 		Identity:  id,
 		Reference: "v1",
 		Candidate: "v2",
-		Blocks: []pairedtiming.Block{
+		Blocks: []timing.Block{
 			{A1: 100, B1: 88, B2: 88, A2: 100},
 			{A1: 100, B1: 88, B2: 88, A2: 100},
 			{A1: 100, B1: 88, B2: 88, A2: 100},
 		},
 	}
-	holdoutBlocks := []pairedtiming.Block{
+	holdoutBlocks := []timing.Block{
 		{A1: 100, B1: 88, B2: 88, A2: 100},
 		{A1: 100, B1: 88, B2: 88, A2: 100},
 		{A1: 100, B1: 88, B2: 88, A2: 100},
@@ -429,8 +429,8 @@ type flightTestKernel struct {
 	closed int
 }
 
-func (k *flightTestKernel) Raw() driver.Function                   { return k.raw }
-func (k *flightTestKernel) Launch(cudalaunch.Config, ...any) error { return nil }
+func (k *flightTestKernel) Raw() driver.Function             { return k.raw }
+func (k *flightTestKernel) Launch(cuda.Config, ...any) error { return nil }
 func (k *flightTestKernel) Wait(context.Context, *cuda.Stream) error {
 	return nil
 }
@@ -444,20 +444,20 @@ type flightTestLoader struct {
 	loads  int
 }
 
-func (l *flightTestLoader) Compile(_ context.Context, src cudahotswap.Source) (*cudahotswap.Compilation, error) {
+func (l *flightTestLoader) Compile(_ context.Context, src hotswap.Source) (*hotswap.Compilation, error) {
 	if src.Entry == "" || src.Code == "" {
 		return nil, errors.New("empty source or entry")
 	}
 	ptx := fmt.Sprintf(".version 8.0\n.target sm_90\n.address_size 64\n.visible .entry %s(\n\t.param .u64 p0\n)\n{\n\tret;\n}\n", src.Entry)
 	sum := sha256.Sum256([]byte(src.Code))
-	return &cudahotswap.Compilation{
+	return &hotswap.Compilation{
 		PTX:   ptx,
 		Key:   fmt.Sprintf("key-%x", sum[:6]),
 		Entry: src.Entry,
 	}, nil
 }
 
-func (l *flightTestLoader) Load(context.Context, *cudahotswap.Compilation) (cudahotswap.Kernel, error) {
+func (l *flightTestLoader) Load(context.Context, *hotswap.Compilation) (hotswap.Kernel, error) {
 	l.loads++
 	l.nextFn++
 	return &flightTestKernel{raw: l.nextFn}, nil
@@ -465,7 +465,7 @@ func (l *flightTestLoader) Load(context.Context, *cudahotswap.Compilation) (cuda
 
 type noopCollector struct{}
 
-func (noopCollector) SampleKernel(context.Context, autotune.Variant, int) (autotune.ProfileObservation, autotune.StallHistogram, error) {
+func (noopCollector) SampleKernel(context.Context, autotune.TuneVariant, int) (autotune.ProfileObservation, autotune.StallHistogram, error) {
 	return autotune.ProfileObservation{MedianUS: 10}, autotune.StallHistogram{}, nil
 }
 
@@ -486,7 +486,7 @@ func TestEGraphFlightHotSwapAndMultiStepRollback(t *testing.T) {
 		t.Fatalf("llamaegraph.Layer: %v", err)
 	}
 	loader := &flightTestLoader{}
-	svc, err := cudahotswap.NewService(loader)
+	svc, err := hotswap.NewService(loader)
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
@@ -537,13 +537,13 @@ func TestEGraphFlightHotSwapAndMultiStepRollback(t *testing.T) {
 			Identity:  id,
 			Reference: "v1",
 			Candidate: "v2",
-			Blocks: []pairedtiming.Block{
+			Blocks: []timing.Block{
 				{A1: 100, B1: 88, B2: 88, A2: 100},
 				{A1: 100, B1: 88, B2: 88, A2: 100},
 				{A1: 100, B1: 88, B2: 88, A2: 100},
 			},
 		},
-		HoldoutBlocks: []pairedtiming.Block{
+		HoldoutBlocks: []timing.Block{
 			{A1: 100, B1: 88, B2: 88, A2: 100},
 			{A1: 100, B1: 88, B2: 88, A2: 100},
 			{A1: 100, B1: 88, B2: 88, A2: 100},
@@ -605,7 +605,7 @@ func TestEGraphFlightHotSwapAndMultiStepRollback(t *testing.T) {
 	// Also verify that if a new candidate v4 fails its post-swap Checker while on v2,
 	// cudahotswap.Service rolls back to v2 (not v1).
 	checkFailErr := errors.New("post-swap latency regression")
-	resV4, _, err := loop.PromoteCandidate(ctx, "v4-bad", loop.source+"\n// v4", gateCfg, goodEv, verify, func(context.Context, cudahotswap.State) error {
+	resV4, _, err := loop.PromoteCandidate(ctx, "v4-bad", loop.source+"\n// v4", gateCfg, goodEv, verify, func(context.Context, hotswap.State) error {
 		return checkFailErr
 	})
 	if !errors.Is(err, checkFailErr) {

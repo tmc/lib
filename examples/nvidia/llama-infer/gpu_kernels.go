@@ -7,8 +7,8 @@ import (
 	"io"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // ForwardKernelsCUDA is the embedded CUDA C++ source defining all transformer layer primitives.
@@ -62,11 +62,11 @@ func CompileGPUModules(dev *cuda.Device) (*GPUModules, error) {
 // compileGPUModules compiles src, which must define every forward kernel,
 // and loads it onto dev.
 func compileGPUModules(dev *cuda.Device, src string) (*GPUModules, error) {
-	opts := []nvrtcx.Option{
-		nvrtcx.WithName("llama_forward.cu"),
-		nvrtcx.WithDeviceArch(dev),
+	opts := []nvrtc.Option{
+		nvrtc.WithName("llama_forward.cu"),
+		nvrtc.WithDeviceArch(dev),
 	}
-	mod, err := nvrtcx.Compile(src, opts...)
+	mod, err := nvrtc.Compile(src, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("compile forward kernels: %w", releaseErrorOwner(err))
 	}

@@ -8,8 +8,6 @@ import (
 	"math"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // cudaExpertGatherSource holds the expert-major MoE gather kernels. They
@@ -43,10 +41,10 @@ const cudaExpertGatherWarps = 2
 //
 // The zero value is not usable; call newCUDAMoEGrouping.
 type cudaMoEGrouping struct {
-	offsets cudamem.Slice[int32] // experts+2, bin b spans [offsets[b], offsets[b+1])
-	pairs   cudamem.Slice[int32] // pairs, sorted by bin then by pair id
-	active  cudamem.Slice[int32] // experts+1, the non-empty bins, ascending
-	count   cudamem.Slice[int32] // 1, the number of non-empty bins
+	offsets cuda.Slice[int32] // experts+2, bin b spans [offsets[b], offsets[b+1])
+	pairs   cuda.Slice[int32] // pairs, sorted by bin then by pair id
+	active  cuda.Slice[int32] // experts+1, the non-empty bins, ascending
+	count   cuda.Slice[int32] // 1, the number of non-empty bins
 	npairs  int
 	experts int
 }
@@ -59,7 +57,7 @@ func newCUDAMoEGrouping(dev *cuda.Device, experts, pairs int) (*cudaMoEGrouping,
 	}
 	g := &cudaMoEGrouping{npairs: pairs, experts: experts}
 	for _, alloc := range []struct {
-		dst    *cudamem.Slice[int32]
+		dst    *cuda.Slice[int32]
 		length int
 	}{
 		{&g.offsets, experts + 2},
@@ -67,7 +65,7 @@ func newCUDAMoEGrouping(dev *cuda.Device, experts, pairs int) (*cudaMoEGrouping,
 		{&g.active, experts + 1},
 		{&g.count, 1},
 	} {
-		s, err := cudamem.Alloc[int32](dev, alloc.length)
+		s, err := cuda.Alloc[int32](dev, alloc.length)
 		*alloc.dst = s
 		if err != nil {
 			return nil, finishBackendCleanup(fmt.Errorf("cuda: MoE grouping: %w", err), g)
@@ -78,23 +76,23 @@ func newCUDAMoEGrouping(dev *cuda.Device, experts, pairs int) (*cudaMoEGrouping,
 
 // Free releases every buffer, reporting the first failure.
 func (g *cudaMoEGrouping) Free() error {
-	return g.freeWith(func(s *cudamem.Slice[int32]) error { return s.Free() })
+	return g.freeWith(func(s *cuda.Slice[int32]) error { return s.Close() })
 }
 
 func (g *cudaMoEGrouping) Close() error { return g.Free() }
 
-func (g *cudaMoEGrouping) freeWith(release func(*cudamem.Slice[int32]) error) error {
+func (g *cudaMoEGrouping) freeWith(release func(*cuda.Slice[int32]) error) error {
 	if g == nil {
 		return nil
 	}
-	for _, s := range []*cudamem.Slice[int32]{&g.offsets, &g.pairs, &g.active, &g.count} {
+	for _, s := range []*cuda.Slice[int32]{&g.offsets, &g.pairs, &g.active, &g.count} {
 		if s.Len() == 0 {
 			continue
 		}
 		if err := release(s); err != nil {
 			return err
 		}
-		*s = cudamem.Slice[int32]{}
+		*s = cuda.Slice[int32]{}
 	}
 	g.npairs, g.experts = 0, 0
 	return nil
@@ -116,7 +114,7 @@ func (g *cudaMoEGrouping) profile(experts uint64) error {
 
 // encodeMoEGroupCSR appends the counting sort that groups ids by expert. ids
 // is token-major and its length is the number of (token, slot) pairs.
-func (r *cudaFoundation) encodeMoEGroupCSR(ids cudamem.Slice[int32], g *cudaMoEGrouping) error {
+func (r *cudaFoundation) encodeMoEGroupCSR(ids cuda.Slice[int32], g *cudaMoEGrouping) error {
 	if g == nil || ids.Len() != g.npairs {
 		return fmt.Errorf("cuda: MoE group CSR: invalid shape")
 	}
@@ -124,15 +122,15 @@ func (r *cudaFoundation) encodeMoEGroupCSR(ids cudamem.Slice[int32], g *cudaMoEG
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.moeGroupCountFn).Grid(uint32(g.experts+1), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.moeGroupCountFn).Grid(uint32(g.experts+1), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			ids, g.offsets, uint32(g.npairs), uint32(g.experts)); err != nil {
 			return fmt.Errorf("cuda: launch MoE group count: %w", err)
 		}
-		if err := cudalaunch.Kernel(r.moeGroupPrefixFn).Grid(1, 1, 1).Block(1, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.moeGroupPrefixFn).Grid(1, 1, 1).Block(1, 1, 1).On(r.stream()).Launch(
 			g.offsets, g.offsets, g.active, g.count, uint32(g.experts)); err != nil {
 			return fmt.Errorf("cuda: launch MoE group prefix: %w", err)
 		}
-		if err := cudalaunch.Kernel(r.moeGroupFillFn).Grid(uint32(g.experts+1), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.moeGroupFillFn).Grid(uint32(g.experts+1), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			ids, g.offsets, g.pairs, uint32(g.npairs), uint32(g.experts)); err != nil {
 			return fmt.Errorf("cuda: launch MoE group fill: %w", err)
 		}
@@ -144,7 +142,7 @@ func (r *cudaFoundation) encodeMoEGroupCSR(ids cudamem.Slice[int32], g *cudaMoEG
 // idsSrc (token index per pair), idsDst (pair index per sorted position),
 // and expertBounds (CSR offsets per expert) in a single launch.
 func (r *cudaFoundation) encodeMoEIDsHelper(
-	ids, idsSrc, idsDst, expertBounds cudamem.Slice[int32],
+	ids, idsSrc, idsDst, expertBounds cuda.Slice[int32],
 	nTokens, nExperts, nExpertUsed int,
 ) error {
 	if nTokens <= 0 || nExperts <= 0 || nExpertUsed <= 0 {
@@ -171,7 +169,7 @@ func (r *cudaFoundation) encodeMoEIDsHelper(
 		if expertBounds.Len() >= nExperts+2 {
 			grid = uint32(nExperts + 1)
 		}
-		if err := cudalaunch.Kernel(r.moeIDsHelperFn).Grid(grid, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.moeIDsHelperFn).Grid(grid, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(
 			ids, idsSrc, idsDst, expertBounds,
 			uint32(nTokens), uint32(nExperts), uint32(nExpertUsed),
 		); err != nil {
@@ -199,7 +197,7 @@ func (g *cudaMoEGrouping) gatherGrid(rows uint64) (uint32, uint32) {
 // shared by that token's slots; outputs are pair-major, pair p being token
 // p/slots slot p%slots, which is what the per-token kernel writes when its
 // outputs are concatenated in token order.
-func (r *cudaFoundation) encodeMatvecIQ2SelectedQ81Gather(gate, up cudaModelTensor, g *cudaMoEGrouping, slots int, in cudamem.Slice[byte], gateOut, upOut cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeMatvecIQ2SelectedQ81Gather(gate, up cudaModelTensor, g *cudaMoEGrouping, slots int, in cuda.Slice[byte], gateOut, upOut cuda.Slice[float32]) error {
 	if err := cudaExpertProfile(gate, 16, 66); err != nil {
 		return err
 	}
@@ -228,7 +226,7 @@ func (r *cudaFoundation) encodeMatvecIQ2SelectedQ81Gather(gate, up cudaModelTens
 			return err
 		}
 		x, y := g.gatherGrid(rows)
-		if err := cudalaunch.Kernel(r.iq2GatherQ81Fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.iq2GatherQ81Fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
 			gate.device, up.device, g.offsets, g.pairs, g.active, g.count, in, gateOut, upOut,
 			uint32(cols), uint32(rows), uint32(slots), uint32(experts)); err != nil {
 			return fmt.Errorf("cuda: launch IQ2 Q8_1 gather: %w", err)
@@ -240,7 +238,7 @@ func (r *cudaFoundation) encodeMatvecIQ2SelectedQ81Gather(gate, up cudaModelTens
 // encodeMatvecQ2KSelectedQ81Gather appends the grouped Q2_K projection for a
 // token group. Q2 reads one Q8_1 activation row per pair, so both the
 // activation and the output are pair-major.
-func (r *cudaFoundation) encodeMatvecQ2KSelectedQ81Gather(t cudaModelTensor, g *cudaMoEGrouping, in cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeMatvecQ2KSelectedQ81Gather(t cudaModelTensor, g *cudaMoEGrouping, in cuda.Slice[byte], out cuda.Slice[float32]) error {
 	if err := cudaExpertProfile(t, 10, 84); err != nil {
 		return err
 	}
@@ -257,7 +255,7 @@ func (r *cudaFoundation) encodeMatvecQ2KSelectedQ81Gather(t cudaModelTensor, g *
 			return err
 		}
 		x, y := g.gatherGrid(rows)
-		if err := cudalaunch.Kernel(r.q2KGatherQ81Fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.q2KGatherQ81Fn).Grid(x, y, 1).Block(32*cudaExpertGatherWarps, 1, 1).On(r.stream()).Launch(
 			t.device, g.offsets, g.pairs, g.active, g.count, in, out,
 			uint32(cols), uint32(rows), uint32(experts)); err != nil {
 			return fmt.Errorf("cuda: launch Q2_K Q8_1 gather: %w", err)

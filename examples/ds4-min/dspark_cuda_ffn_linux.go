@@ -8,10 +8,8 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 //go:embed cuda_dspark_ffn.cu
@@ -22,15 +20,15 @@ var cudaDSparkFFNSource string
 // Partial output after an enqueue failure is never a published draft.
 type cudaDSparkFFN struct {
 	device                                               *cuda.Device
-	floats                                               cudamem.Slice[float32]
-	bytes                                                cudamem.Slice[byte]
-	ids                                                  cudamem.Slice[int32]
-	pre, logits, scores, weights                         cudamem.Slice[float32]
-	gate, up, down, sharedGate, sharedUp, sharedOut, sum cudamem.Slice[float32]
-	qInput, qExperts, qShared                            cudamem.Slice[byte]
-	norms, sharedMid                                     cudamem.Slice[float32]
+	floats                                               cuda.Slice[float32]
+	bytes                                                cuda.Slice[byte]
+	ids                                                  cuda.Slice[int32]
+	pre, logits, scores, weights                         cuda.Slice[float32]
+	gate, up, down, sharedGate, sharedUp, sharedOut, sum cuda.Slice[float32]
+	qInput, qExperts, qShared                            cuda.Slice[byte]
+	norms, sharedMid                                     cuda.Slice[float32]
 	module                                               driver.Module
-	mid                                                  cudamem.Slice[float32]
+	mid                                                  cuda.Slice[float32]
 	iqFn, q2Fn, midFn, quantD2Fn                         driver.Function
 	sumFn                                                driver.Function
 	copyFn, mmqFn                                        driver.Function
@@ -53,14 +51,14 @@ func newCUDADSparkFFN(device *cuda.Device) (_ *cudaDSparkFFN, err error) {
 	const floatCount = 8192 + 5*256 + 256 + 30 + 3*30*2048 + 30*4096 + 2*5*2048 + 5*4096 + 4096 + 5*4096 + 5*2048
 	err = s.acquire(func() (func() error, error) {
 		var e error
-		s.floats, e = cudamem.Alloc[float32](device, floatCount)
-		return func() error { return s.floats.Free() }, e
+		s.floats, e = cuda.Alloc[float32](device, floatCount)
+		return func() error { return s.floats.Close() }, e
 	})
 	if err != nil {
 		return nil, err
 	}
 	at := 0
-	take := func(n int) cudamem.Slice[float32] { v := s.floats.Slice(at, at+n); at += n; return v }
+	take := func(n int) cuda.Slice[float32] { v := s.floats.Slice(at, at+n); at += n; return v }
 	s.pre, s.logits, s.scores, s.weights = take(8192), take(5*256), take(256), take(30)
 	s.gate, s.up, s.down, s.mid = take(30*2048), take(30*2048), take(30*4096), take(30*2048)
 	s.sharedGate, s.sharedUp, s.sharedOut, s.sum = take(5*2048), take(5*2048), take(5*4096), take(4096)
@@ -70,8 +68,8 @@ func newCUDADSparkFFN(device *cuda.Device) (_ *cudaDSparkFFN, err error) {
 	const sharedBytes = 4096 / 128 * 5 * 144
 	err = s.acquire(func() (func() error, error) {
 		var e error
-		s.bytes, e = cudamem.Alloc[byte](device, inputBytes+expertBytes+sharedBytes)
-		return func() error { return s.bytes.Free() }, e
+		s.bytes, e = cuda.Alloc[byte](device, inputBytes+expertBytes+sharedBytes)
+		return func() error { return s.bytes.Close() }, e
 	})
 	if err != nil {
 		return nil, err
@@ -81,18 +79,18 @@ func newCUDADSparkFFN(device *cuda.Device) (_ *cudaDSparkFFN, err error) {
 	s.qShared = s.bytes.Slice(inputBytes+expertBytes, s.bytes.Len())
 	err = s.acquire(func() (func() error, error) {
 		var e error
-		s.ids, e = cudamem.Alloc[int32](device, 30)
-		return func() error { return s.ids.Free() }, e
+		s.ids, e = cuda.Alloc[int32](device, 30)
+		return func() error { return s.ids.Close() }, e
 	})
 	if err != nil {
 		return nil, err
 	}
-	opts := append(cudaMathHeaderOptions(), nvrtcx.WithName("cuda_dspark_ffn.cu"), nvrtcx.WithDeviceArch(device))
-	program, err := nvrtcx.Compile(cudaMathCompilationSource()+cudaDSparkFFNSource, opts...)
+	opts := append(cudaMathHeaderOptions(), nvrtc.WithName("cuda_dspark_ffn.cu"), nvrtc.WithDeviceArch(device))
+	program, err := nvrtc.Compile(cudaMathCompilationSource()+cudaDSparkFFNSource, opts...)
 	if err != nil {
 		return nil, err
 	}
-	s.module, _, err = program.LoadOutputWithLog(device, nvrtcx.OutputCUBIN)
+	s.module, _, err = program.LoadOutputWithLog(device, nvrtc.OutputCUBIN)
 	if s.module != 0 {
 		s.releases = append(s.releases, func() error {
 			return s.releaseModule(s.device.WithContext, func(module driver.Module) error { return module.Close() })
@@ -199,7 +197,7 @@ func (s *cudaDSparkFFN) enqueue(op func() error) error {
 
 // encode consumes actual admitted support tensors. Rows are evaluated on one
 // request stream; no device buffer is shared with target State or another draft.
-func (s *cudaDSparkFFN) encode(w *cudaDSparkWeights, r *cudaRuntime, stage int, input, output cudamem.Slice[float32]) (err error) {
+func (s *cudaDSparkFFN) encode(w *cudaDSparkWeights, r *cudaRuntime, stage int, input, output cuda.Slice[float32]) (err error) {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -233,7 +231,7 @@ func (s *cudaDSparkFFN) encode(w *cudaDSparkWeights, r *cudaRuntime, stage int, 
 	return s.enqueue(func() error { return s.encodeRows(w, r, stage, input, output, t) })
 }
 
-func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage int, input, output cudamem.Slice[float32], t []cudaModelTensor) error {
+func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage int, input, output cuda.Slice[float32], t []cudaModelTensor) error {
 	if err := dsparkRequestOpen(r); err != nil {
 		return err
 	}
@@ -242,7 +240,7 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 			return err
 		}
 		if err := r.withContext(func() error {
-			return cudalaunch.Kernel(s.copyFn).Grid(16, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.pre.Slice(4096, 8192), s.norms.Slice(row*4096, (row+1)*4096), uint32(4096))
+			return cuda.RawKernel(s.copyFn).Grid(16, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.pre.Slice(4096, 8192), s.norms.Slice(row*4096, (row+1)*4096), uint32(4096))
 		}); err != nil {
 			return err
 		}
@@ -250,9 +248,9 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 	if err := r.encodeQuantMMQ(s.norms, s.qShared, 4096, 4096, 5); err != nil {
 		return err
 	}
-	project := func(t cudaModelTensor, q cudamem.Slice[byte], out cudamem.Slice[float32]) error {
+	project := func(t cudaModelTensor, q cuda.Slice[byte], out cuda.Slice[float32]) error {
 		return r.withContext(func() error {
-			return cudalaunch.Kernel(s.mmqFn).Grid(uint32(t.dimensions[1]*5), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t.device, q, out, uint32(t.dimensions[0]), uint32(t.dimensions[1]), uint32(5))
+			return cuda.RawKernel(s.mmqFn).Grid(uint32(t.dimensions[1]*5), 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t.device, q, out, uint32(t.dimensions[0]), uint32(t.dimensions[1]), uint32(5))
 		})
 	}
 	if err := project(t[4], s.qShared, s.logits); err != nil {
@@ -267,22 +265,22 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 		}
 	}
 	if err := r.withContext(func() error {
-		return cudalaunch.Kernel(s.iqFn).Grid(30*2048, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[6].device, t[7].device, s.ids, s.qInput, s.gate, s.up, uint32(4096), uint32(2048), uint32(5), uint32(6), uint32(256))
+		return cuda.RawKernel(s.iqFn).Grid(30*2048, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[6].device, t[7].device, s.ids, s.qInput, s.gate, s.up, uint32(4096), uint32(2048), uint32(5), uint32(6), uint32(256))
 	}); err != nil {
 		return err
 	}
 	if err := r.withContext(func() error {
-		return cudalaunch.Kernel(s.midFn).Grid(30*2048/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.gate, s.up, s.weights, s.mid, uint32(2048), uint32(30))
+		return cuda.RawKernel(s.midFn).Grid(30*2048/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.gate, s.up, s.weights, s.mid, uint32(2048), uint32(30))
 	}); err != nil {
 		return err
 	}
 	if err := r.withContext(func() error {
-		return cudalaunch.Kernel(s.quantD2Fn).Grid(30*2048/128, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(s.mid, s.qExperts, uint32(2048), uint32(30))
+		return cuda.RawKernel(s.quantD2Fn).Grid(30*2048/128, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(s.mid, s.qExperts, uint32(2048), uint32(30))
 	}); err != nil {
 		return err
 	}
 	if err := r.withContext(func() error {
-		return cudalaunch.Kernel(s.q2Fn).Grid(30*4096, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[8].device, s.ids, s.qExperts, s.down, uint32(2048), uint32(4096), uint32(30), uint32(256))
+		return cuda.RawKernel(s.q2Fn).Grid(30*4096, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(t[8].device, s.ids, s.qExperts, s.down, uint32(2048), uint32(4096), uint32(30), uint32(256))
 	}); err != nil {
 		return err
 	}
@@ -304,7 +302,7 @@ func (s *cudaDSparkFFN) encodeRows(w *cudaDSparkWeights, r *cudaRuntime, stage i
 	for row := 0; row < w.model.block; row++ {
 		in, out := input.Slice(row*16384, (row+1)*16384), output.Slice(row*16384, (row+1)*16384)
 		if err := r.withContext(func() error {
-			return cudalaunch.Kernel(s.sumFn).Grid(16, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.down.Slice(row*6*4096, (row+1)*6*4096), s.sharedOut.Slice(row*4096, (row+1)*4096), s.sum, uint32(4096), uint32(6))
+			return cuda.RawKernel(s.sumFn).Grid(16, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(s.down.Slice(row*6*4096, (row+1)*6*4096), s.sharedOut.Slice(row*4096, (row+1)*4096), s.sum, uint32(4096), uint32(6))
 		}); err != nil {
 			return err
 		}

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // A RetainedTensor holds a checkpoint tensor in the dtype the checkpoint

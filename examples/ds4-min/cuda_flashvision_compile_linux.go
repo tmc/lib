@@ -2,7 +2,7 @@
 
 package main
 
-import "github.com/tmc/lib/nvidia/x/nvrtcx"
+import "github.com/tmc/lib/nvidia/x/compile/nvrtc"
 
 const flashVisionDeviceStdint = `
 #ifndef DS4_VISION_DEVICE_STDINT_H
@@ -25,7 +25,7 @@ static_assert(sizeof(float)==4, "float width");
 // compileFlashVisionCUDA supplies only integer widths and exact positive
 // float32 infinity. Both actual and literal reference kernels use this support;
 // host libc headers are neither required nor admitted by NVRTC.
-func compileFlashVisionCUDA(source string, options ...nvrtcx.Option) (*nvrtcx.CompiledModule, error) {
-	options = append(options, nvrtcx.WithHeader("stdint.h", flashVisionDeviceStdint))
-	return nvrtcx.Compile(flashVisionCompilePrefix+source, options...)
+func compileFlashVisionCUDA(source string, options ...nvrtc.Option) (*nvrtc.CompiledModule, error) {
+	options = append(options, nvrtc.WithHeader("stdint.h", flashVisionDeviceStdint))
+	return nvrtc.Compile(flashVisionCompilePrefix+source, options...)
 }

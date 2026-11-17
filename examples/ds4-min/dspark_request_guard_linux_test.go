@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Closing owners must be refused before shape validation, compilation,
@@ -15,7 +15,7 @@ import (
 func TestDSparkRequestClosingAdmission(t *testing.T) {
 	r := &cudaRuntime{cudaFoundation: &cudaFoundation{closing: true}}
 	w := &cudaDSparkWeights{closed: true}
-	var empty cudamem.Slice[float32]
+	var empty cuda.Slice[float32]
 	for _, test := range []struct {
 		name string
 		call func() error

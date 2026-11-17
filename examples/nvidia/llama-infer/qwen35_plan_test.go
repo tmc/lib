@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // TestQwen35PlanRoutedSum is the precision plan's contract for the
@@ -26,7 +26,7 @@ import (
 func TestQwen35PlanRoutedSum(t *testing.T) {
 	const tokens, k, width = 3, 8, 256
 	r := rand.New(rand.NewPCG(35, 20))
-	bf := func(f float64) float32 { return cudadtype.BF16.Round(float32(f)) }
+	bf := func(f float64) float32 { return cuda.BF16.Round(float32(f)) }
 
 	// Rows of y in ascending expert order per token; slots list them
 	// shuffled, as the router's top-k does, and ExpertSum sorts them back.
@@ -54,10 +54,10 @@ func TestQwen35PlanRoutedSum(t *testing.T) {
 
 	plans := []struct {
 		name string
-		plan cudadtype.Plan
+		plan cuda.Plan
 	}{
-		{"bf16_acc", cudadtype.Plan{"moe.routed": {Store: cudadtype.BF16, Acc: cudadtype.BF16}}},
-		{"f32_acc", cudadtype.Plan{"moe.routed": {Store: cudadtype.BF16, Acc: cudadtype.F32}}},
+		{"bf16_acc", cuda.Plan{"moe.routed": {Store: cuda.BF16, Acc: cuda.BF16}}},
+		{"f32_acc", cuda.Plan{"moe.routed": {Store: cuda.BF16, Acc: cuda.F32}}},
 	}
 	var host, gpu [][]float32
 	for _, p := range plans {
@@ -108,7 +108,7 @@ func runQwen35ExpertSum(t *testing.T, s cudalower.ExpertSum, tokens int, y []flo
 	}
 	yb := make([]byte, 2*len(y))
 	for i, v := range y {
-		binary.LittleEndian.PutUint16(yb[2*i:], cudadtype.BF16bits(v))
+		binary.LittleEndian.PutUint16(yb[2*i:], cuda.BF16bits(v))
 	}
 	sb := make([]byte, 4*len(slots))
 	for i, v := range slots {
@@ -119,17 +119,17 @@ func runQwen35ExpertSum(t *testing.T, s cudalower.ExpertSum, tokens int, y []flo
 		binary.LittleEndian.PutUint32(wb[4*i:], math.Float32bits(v))
 	}
 	grid, block := s.Grid(tokens)
-	out, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+	out, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
 		Source: cudalower.Prelude + src,
 		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(%d), 0, %s, %d, y, slots, weights, out)", grid[0], block[0], s.Name, tokens),
-		Buffers: []cudahostemu.Buffer{
+		Buffers: []hostemu.Buffer{
 			{Name: "y", CType: "uint16_t", Data: yb},
 			{Name: "slots", CType: "int32_t", Data: sb},
 			{Name: "weights", CType: "float", Data: wb},
 			{Name: "out", CType: map[cudalower.DType]string{cudalower.BF16: "uint16_t", cudalower.F32: "float"}[s.Out], Data: make([]byte, tokens*s.Width*s.Out.Bits()/8)},
 		},
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; emulated kernel not run")
 	}
 	if err != nil {
@@ -139,7 +139,7 @@ func runQwen35ExpertSum(t *testing.T, s cudalower.ExpertSum, tokens int, y []flo
 	got := make([]float32, tokens*s.Width)
 	for i := range got {
 		if s.Out == cudalower.BF16 {
-			got[i] = cudadtype.BF16frombits(binary.LittleEndian.Uint16(b[2*i:]))
+			got[i] = cuda.BF16frombits(binary.LittleEndian.Uint16(b[2*i:]))
 		} else {
 			got[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
 		}
@@ -204,16 +204,16 @@ func TestQwen35FP32PlanUnchanged(t *testing.T) {
 }
 
 func TestQwen35SetPlan(t *testing.T) {
-	ok := cudadtype.Site{Store: cudadtype.F32, Acc: cudadtype.F64}
+	ok := cuda.Site{Store: cuda.F32, Acc: cuda.F64}
 	tests := []struct {
 		name string
-		plan cudadtype.Plan
+		plan cuda.Plan
 		err  string
 	}{
 		{"fp32", qwen35FP32Plan, ""},
-		{"missing", cudadtype.Plan{}, `no site "moe.routed"`},
-		{"unread", cudadtype.Plan{"moe.routed": ok, "moe.shared": ok}, `"moe.shared" is not read`},
-		{"invalid", cudadtype.Plan{"moe.routed": {Store: cudadtype.F32, Acc: cudadtype.BF16}}, "narrower"},
+		{"missing", cuda.Plan{}, `no site "moe.routed"`},
+		{"unread", cuda.Plan{"moe.routed": ok, "moe.shared": ok}, `"moe.shared" is not read`},
+		{"invalid", cuda.Plan{"moe.routed": {Store: cuda.F32, Acc: cuda.BF16}}, "narrower"},
 	}
 	for _, tt := range tests {
 		err := new(qwen35Layer).setPlan(tt.plan)

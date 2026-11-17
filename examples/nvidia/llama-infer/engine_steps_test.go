@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestEngineStepBoundaries(t *testing.T) {
@@ -273,8 +273,8 @@ func TestClearEgraphKVRejectsIncomplete(t *testing.T) {
 	for _, eg := range []*egraphDecoder{
 		{},
 		{plans: &egraphPlans{attn: true}},
-		{plans: &egraphPlans{}, kc: make([]cudamem.Slice[uint16], 1)},
-		{plans: &egraphPlans{attn: true}, kc: make([]cudamem.Slice[uint16], cfg.NumHiddenLayers), vc: make([]cudamem.Slice[uint16], cfg.NumHiddenLayers)},
+		{plans: &egraphPlans{}, kc: make([]cuda.Slice[uint16], 1)},
+		{plans: &egraphPlans{attn: true}, kc: make([]cuda.Slice[uint16], cfg.NumHiddenLayers), vc: make([]cuda.Slice[uint16], cfg.NumHiddenLayers)},
 	} {
 		if err := eg.clearKV(&cfg); err == nil {
 			t.Errorf("clearKV(%+v) succeeded on an incomplete cache", eg)

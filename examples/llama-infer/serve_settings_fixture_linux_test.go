@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // testServeSettings translates the native tests' environment, the TestEnv
@@ -61,7 +60,7 @@ func assertTestServeStepSettings(t *testing.T, s *serveStep, w *GPUModelWeights,
 	}
 }
 
-func newTestServeStep(t *testing.T, dev *cuda.Device, tracker *cudamem.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int) (*serveStep, error) {
+func newTestServeStep(t *testing.T, dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int) (*serveStep, error) {
 	t.Helper()
 	snapshot := testServeSettings(t, slots).Snapshot()
 	step, err := newServeStepWithSettings(dev, tracker, w, cfg, slots, snapshot)

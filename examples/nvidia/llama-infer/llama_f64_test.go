@@ -4,7 +4,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudagradcheck"
+	"github.com/tmc/lib/nvidia/x/nn/train"
 )
 
 // llamaF64Cases are small models covering each feature [Forward] has:
@@ -82,7 +82,7 @@ func TestLlamaF64MatchesForward(t *testing.T) {
 			kv := NewKVCacheState(cfg.NumHiddenLayers, cfg.MaxSeqLen, cfg.NumKeyValueHeads*cfg.HeadDim())
 			for pos, tok := range tokens {
 				got := Forward(w, cfg, kv, int32(tok), pos)
-				if _, err := cudagradcheck.Compare(got, tape.logits[pos], cudagradcheck.Tolerance{Atol: 1e-4, Rtol: 1e-4}); err != nil {
+				if _, err := train.Compare(got, tape.logits[pos], train.Tolerance{Atol: 1e-4, Rtol: 1e-4}); err != nil {
 					t.Fatalf("position %d: Forward against float64: %v", pos, err)
 				}
 			}
@@ -124,7 +124,7 @@ func TestLlamaF64Grad(t *testing.T) {
 			if l := f(p); l != loss {
 				t.Fatalf("loss %v, lossAndGrad reported %v", l, loss)
 			}
-			r, err := cudagradcheck.CheckGrad(f, p, g, cudagradcheck.GradOptions{Eps: 1e-6, Tolerance: cudagradcheck.Tolerance{Atol: 1e-7, Rtol: 1e-5}})
+			r, err := train.CheckGrad(f, p, g, train.GradOptions{Eps: 1e-6, Tolerance: train.Tolerance{Atol: 1e-7, Rtol: 1e-5}})
 			if err != nil {
 				t.Fatalf("%d parameters: %v", len(p), err)
 			}

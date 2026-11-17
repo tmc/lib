@@ -47,6 +47,7 @@ cuFile, for example, is a Linux-only package.
 | [nvdec](nvdec/) | NVDEC (nv-codec-headers) | hardware video decoding: parser, decoder, surface mapping |
 | [nvenc](nvenc/) | NVENC (nv-codec-headers) | hardware video encoding through the driver's function table |
 | [fabricmanager](fabricmanager/) | NVIDIA Fabric Manager | NVSwitch fabric partitions |
+| [nscq](nscq/) | NSCQ (`libnvidia-nscq`) | NVSwitch state, temperatures, NVLink port status and counters |
 | x/... | — | idiomatic layer over the raw bindings; see the [generated package inventory](x/README.md) |
 
 ## Depending on this module
@@ -134,7 +135,7 @@ exercise Linux-only cuFile on macOS, or opt-in hardware tests behind build
 tags. Compilation, an unavailable-library return path and a successful native
 workflow are different checks.
 
-The [PTX/SASS trace example](x/examples/ptx-sass-trace/) demonstrates a
+The [PTX/SASS trace example](../examples/nvidia/ptx-sass-trace/) demonstrates a
 larger compile-and-launch workflow. The [x package inventory](x/README.md)
 lists higher-level memory, compilation, graph and tracing helpers.
 

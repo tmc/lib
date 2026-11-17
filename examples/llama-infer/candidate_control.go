@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/compile/hotswap"
 )
 
 // DefaultHotReloadMaxFirstStepDuration is the M1 / Phase 6b budget (< 5.0 s)
@@ -151,11 +151,11 @@ type CandidateControlResponse struct {
 type CandidateController struct {
 	mu               sync.Mutex
 	srv              *TelemetryServer
-	hotswapSvc       *cudahotswap.Service
+	hotswapSvc       *hotswap.Service
 	hotswapSlotName  string
 	slotRegistered   bool
-	activeHotswapSt  cudahotswap.State
-	champHotswapSt   cudahotswap.State
+	activeHotswapSt  hotswap.State
+	champHotswapSt   hotswap.State
 	activeDigest     string
 	champDigest      string
 	generation       uint64
@@ -198,7 +198,7 @@ func NewCandidateController(srv *TelemetryServer) *CandidateController {
 }
 
 // BindHotswapService attaches a live cudahotswap.Service for C1(a) kernel management.
-func (c *CandidateController) BindHotswapService(svc *cudahotswap.Service, slotName string) {
+func (c *CandidateController) BindHotswapService(svc *hotswap.Service, slotName string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.hotswapSvc = svc
@@ -288,7 +288,7 @@ func (c *CandidateController) LoadAndRecapture(ctx context.Context, spec Candida
 		if srcText == "" {
 			srcText = string(spec.PTX)
 		}
-		hsSource := cudahotswap.Source{
+		hsSource := hotswap.Source{
 			Code:     srcText,
 			Filename: "llama_forward_candidate.cu",
 			Entry:    entry,
@@ -299,8 +299,8 @@ func (c *CandidateController) LoadAndRecapture(ctx context.Context, spec Candida
 			if err != nil {
 				return CandidateControlResponse{}, fmt.Errorf("candidate controller: cudahotswap register: %w", err)
 			}
-			if _, err := c.hotswapSvc.SetCheck(c.hotswapSlotName, cudahotswap.CheckConfig{
-				Checker: func(_ context.Context, _ cudahotswap.State) error { return nil },
+			if _, err := c.hotswapSvc.SetCheck(c.hotswapSlotName, hotswap.CheckConfig{
+				Checker: func(_ context.Context, _ hotswap.State) error { return nil },
 			}, "candidate-control-check"); err != nil {
 				return CandidateControlResponse{}, fmt.Errorf("candidate controller: cudahotswap set check: %w", err)
 			}

@@ -6,7 +6,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 const (

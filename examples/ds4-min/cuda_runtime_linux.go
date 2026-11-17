@@ -14,10 +14,8 @@ import (
 
 	"github.com/tmc/lib/gguf"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // cudaSourceFS is the source-of-truth for the CUDA fragments compiled by the
@@ -89,27 +87,27 @@ func cudaMathCompilationSource() string {
 	return b.String()
 }
 
-func cudaMathHeaderOptions() []nvrtcx.Option {
-	opts := make([]nvrtcx.Option, 0, len(cudaMathFiles))
+func cudaMathHeaderOptions() []nvrtc.Option {
+	opts := make([]nvrtc.Option, 0, len(cudaMathFiles))
 	for _, name := range cudaMathFiles {
 		data, err := cudaSourceFS.ReadFile(name)
 		if err != nil {
 			panic(fmt.Sprintf("ds4-min: embedded CUDA source %q: %v", name, err))
 		}
-		opts = append(opts, nvrtcx.WithHeader(cudaSourceRoot+name, string(data)))
+		opts = append(opts, nvrtc.WithHeader(cudaSourceRoot+name, string(data)))
 	}
 	return opts
 }
 
 // cudaMathCompileOptions are the NVRTC options for the math module on a
 // device of compute capability major.minor.
-func cudaMathCompileOptions(major, minor int) []nvrtcx.Option {
+func cudaMathCompileOptions(major, minor int) []nvrtc.Option {
 	return append(cudaMathHeaderOptions(),
-		nvrtcx.WithName(cudaSourceRoot+"ds4_math.cu"),
-		nvrtcx.WithFlag(fmt.Sprintf("--gpu-architecture=sm_%d%d", major, minor)),
-		nvrtcx.WithFlag("--use_fast_math"),
-		nvrtcx.WithFlag("--generate-line-info"),
-		nvrtcx.WithFlag("--extra-device-vectorization"),
+		nvrtc.WithName(cudaSourceRoot+"ds4_math.cu"),
+		nvrtc.WithFlag(fmt.Sprintf("--gpu-architecture=sm_%d%d", major, minor)),
+		nvrtc.WithFlag("--use_fast_math"),
+		nvrtc.WithFlag("--generate-line-info"),
+		nvrtc.WithFlag("--extra-device-vectorization"),
 	)
 }
 
@@ -165,7 +163,7 @@ type cudaFoundation struct {
 	// resident holds residentSet's spans in device memory. When it is set,
 	// modelRange serves every range from it and none from the file mapping.
 	// See loadResidentSet.
-	resident           cudamem.Slice[byte]
+	resident           cuda.Slice[byte]
 	residentStageClose func() error
 	residentClose      func() error
 	residentOps        *cudaResidentOperations
@@ -197,7 +195,7 @@ type cudaFoundation struct {
 	probePtr                       driver.DevicePtr
 	matrixMod                      driver.Module
 	quantQ80Mod                    driver.Module
-	mathCompiled                   *nvrtcx.CompiledModule
+	mathCompiled                   *nvrtc.CompiledModule
 	matrixFn                       driver.Function
 	quantQ80Fn                     driver.Function
 	quantQ80StridedFn              driver.Function
@@ -677,12 +675,12 @@ func (r *cudaFoundation) probe() error {
 		if err != nil {
 			return fmt.Errorf("cuda: find probe: %w", err)
 		}
-		buf, err := cudamem.Alloc[float32](r.device, 1)
-		cleanup.buffer = buf.Free
+		buf, err := cuda.Alloc[float32](r.device, 1)
+		cleanup.buffer = buf.Close
 		if err != nil {
 			return fmt.Errorf("cuda: allocate probe: %w", err)
 		}
-		if err := cudalaunch.Kernel(fn).Launch(buf); err != nil {
+		if err := cuda.RawKernel(fn).Launch(buf); err != nil {
 			return fmt.Errorf("cuda: launch probe: %w", err)
 		}
 		if err := driver.CtxSynchronize(); err != nil {
@@ -797,12 +795,12 @@ func (r *cudaFoundation) probeModel(g *gguf.File) error {
 		if err != nil {
 			return fmt.Errorf("cuda: find model probe: %w", err)
 		}
-		out, err := cudamem.Alloc[uint32](r.device, 1)
-		cleanup.buffer = out.Free
+		out, err := cuda.Alloc[uint32](r.device, 1)
+		cleanup.buffer = out.Close
 		if err != nil {
 			return fmt.Errorf("cuda: allocate model probe: %w", err)
 		}
-		if err := cudalaunch.Kernel(fn).Launch(ptr, out); err != nil {
+		if err := cuda.RawKernel(fn).Launch(ptr, out); err != nil {
 			return fmt.Errorf("cuda: launch model probe: %w", err)
 		}
 		if err := driver.CtxSynchronize(); err != nil {
@@ -829,7 +827,7 @@ func (r *cudaFoundation) probeModel(g *gguf.File) error {
 
 // q80Matvec multiplies the registered Q8_0 matrix by x. The caller owns both
 // x and out; the foundation owns only the bounded registered model tensor.
-func (r *cudaFoundation) q80Matvec(x, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) q80Matvec(x, out cuda.Slice[float32]) error {
 	if r.probePtr == 0 || r.probeCols == 0 || r.probeRows == 0 {
 		return fmt.Errorf("cuda: Q8_0 matrix is not bound")
 	}
@@ -840,7 +838,7 @@ func (r *cudaFoundation) q80Matvec(x, out cudamem.Slice[float32]) error {
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.matrixFn).Grid(r.probeRows, 1, 1).Block(256, 1, 1).Launch(r.probePtr, x, out, r.probeCols, r.probeRows); err != nil {
+		if err := cuda.RawKernel(r.matrixFn).Grid(r.probeRows, 1, 1).Block(256, 1, 1).Launch(r.probePtr, x, out, r.probeCols, r.probeRows); err != nil {
 			return fmt.Errorf("cuda: launch Q8_0 matrix: %w", err)
 		}
 		if err := driver.CtxSynchronize(); err != nil {
@@ -852,7 +850,7 @@ func (r *cudaFoundation) q80Matvec(x, out cudamem.Slice[float32]) error {
 
 // encodeQ80Matvec appends a matrix-vector product to the foundation's CUDA
 // stream. It does not synchronize or copy results to the host.
-func (r *cudaFoundation) encodeQ80Matvec(t cudaModelTensor, x, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeQ80Matvec(t cudaModelTensor, x, out cuda.Slice[float32]) error {
 	if t.typeID != 8 || len(t.dimensions) != 2 || t.dimensions[0]%32 != 0 ||
 		uint64(x.Len()) != t.dimensions[0] || uint64(out.Len()) != t.dimensions[1] {
 		return fmt.Errorf("cuda: matvec %q: invalid Q8_0 tensor or input", t.name)
@@ -861,7 +859,7 @@ func (r *cudaFoundation) encodeQ80Matvec(t cudaModelTensor, x, out cudamem.Slice
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.matrixFn).Grid(uint32(t.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.matrixFn).Grid(uint32(t.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, x, out, uint32(t.dimensions[0]), uint32(t.dimensions[1])); err != nil {
 			return fmt.Errorf("cuda: launch matvec %q: %w", t.name, err)
 		}
@@ -871,7 +869,7 @@ func (r *cudaFoundation) encodeQ80Matvec(t cudaModelTensor, x, out cudamem.Slice
 
 // encodeRMS appends grouped RMS normalization to the foundation's CUDA
 // stream. Weight must be an F32 vector when weighted is true.
-func (r *cudaFoundation) encodeRMS(x cudamem.Slice[float32], weight cudaModelTensor, out cudamem.Slice[float32], groups int, weighted bool) error {
+func (r *cudaFoundation) encodeRMS(x cuda.Slice[float32], weight cudaModelTensor, out cuda.Slice[float32], groups int, weighted bool) error {
 	if x.Len() == 0 || out.Len() != x.Len() || groups <= 0 || x.Len()%groups != 0 ||
 		(weighted && (weight.typeID != 0 || len(weight.dimensions) != 1 || weight.dimensions[0] != uint64(x.Len()/groups))) {
 		return fmt.Errorf("cuda: RMS: invalid input, weight, or groups")
@@ -895,7 +893,7 @@ func (r *cudaFoundation) encodeRMS(x cudamem.Slice[float32], weight cudaModelTen
 		} else if width == 128 {
 			threads = 128
 		}
-		if err := cudalaunch.Kernel(r.rmsFn).Grid(uint32(groups), 1, 1).Block(uint32(threads), 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.rmsFn).Grid(uint32(groups), 1, 1).Block(uint32(threads), 1, 1).On(r.stream()).Launch(
 			x, weightPtr, out, uint32(width), uint32(groups), weightedArg); err != nil {
 			return fmt.Errorf("cuda: launch RMS: %w", err)
 		}
@@ -906,8 +904,8 @@ func (r *cudaFoundation) encodeRMS(x cudamem.Slice[float32], weight cudaModelTen
 // encodeRMSPair appends concurrent RMS normalization of two independent tensors
 // (e.g. qLora and kvRaw) to the foundation's CUDA stream using a Grid(2) launch.
 func (r *cudaFoundation) encodeRMSPair(
-	x0 cudamem.Slice[float32], weight0 cudaModelTensor, out0 cudamem.Slice[float32],
-	x1 cudamem.Slice[float32], weight1 cudaModelTensor, out1 cudamem.Slice[float32],
+	x0 cuda.Slice[float32], weight0 cudaModelTensor, out0 cuda.Slice[float32],
+	x1 cuda.Slice[float32], weight1 cudaModelTensor, out1 cuda.Slice[float32],
 ) error {
 	weighted0 := weight0.device != 0
 	if x0.Len() == 0 || out0.Len() != x0.Len() ||
@@ -930,7 +928,7 @@ func (r *cudaFoundation) encodeRMSPair(
 		if weighted1 {
 			weight1Ptr = weight1.device
 		}
-		if err := cudalaunch.Kernel(r.rmsPairFn).Grid(2, 1, 1).Block(1024, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.rmsPairFn).Grid(2, 1, 1).Block(1024, 1, 1).On(r.stream()).Launch(
 			x0, weight0Ptr, out0, uint32(x0.Len()),
 			x1, weight1Ptr, out1, uint32(x1.Len()),
 		); err != nil {
@@ -941,7 +939,7 @@ func (r *cudaFoundation) encodeRMSPair(
 }
 
 // encodeF16Matvec appends an F16 matrix-vector product to the default stream.
-func (r *cudaFoundation) encodeF16Matvec(t cudaModelTensor, x, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeF16Matvec(t cudaModelTensor, x, out cuda.Slice[float32]) error {
 	if t.typeID != 1 || len(t.dimensions) != 2 || uint64(x.Len()) != t.dimensions[0] || uint64(out.Len()) != t.dimensions[1] {
 		return fmt.Errorf("cuda: matvec %q: invalid F16 tensor or input", t.name)
 	}
@@ -949,7 +947,7 @@ func (r *cudaFoundation) encodeF16Matvec(t cudaModelTensor, x, out cudamem.Slice
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.f16Fn).Grid(uint32(t.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.f16Fn).Grid(uint32(t.dimensions[1]), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, x, out, uint32(t.dimensions[0]), uint32(t.dimensions[1])); err != nil {
 			return fmt.Errorf("cuda: launch matvec %q: %w", t.name, err)
 		}
@@ -959,11 +957,11 @@ func (r *cudaFoundation) encodeF16Matvec(t cudaModelTensor, x, out cudamem.Slice
 
 // encodeHCPre appends the DS4 hyper-connection input transform. Out contains
 // the current stream followed by its attention-normalized form.
-func (r *cudaFoundation) encodeHCPre(state cudamem.Slice[float32], hcFn, scale, base, norm cudaModelTensor, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeHCPre(state cuda.Slice[float32], hcFn, scale, base, norm cudaModelTensor, out cuda.Slice[float32]) error {
 	return r.encodeHCPrePrecision(state, hcFn, scale, base, norm, out, false)
 }
 
-func (r *cudaFoundation) encodeHCPrePrecision(state cudamem.Slice[float32], hcFn, scale, base, norm cudaModelTensor, out cudamem.Slice[float32], halfInput bool) error {
+func (r *cudaFoundation) encodeHCPrePrecision(state cuda.Slice[float32], hcFn, scale, base, norm cudaModelTensor, out cuda.Slice[float32], halfInput bool) error {
 	half := uint32(0)
 	if halfInput {
 		half = 1
@@ -977,7 +975,7 @@ func (r *cudaFoundation) encodeHCPrePrecision(state cudamem.Slice[float32], hcFn
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.hcPreFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.hcPreFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			state, hcFn.device, scale.device, base.device, norm.device, out, half); err != nil {
 			return fmt.Errorf("cuda: launch HC pre: %w", err)
 		}
@@ -988,11 +986,11 @@ func (r *cudaFoundation) encodeHCPrePrecision(state cudamem.Slice[float32], hcFn
 // cudaKernels names every kernel the layer loop needs, in load order.
 // encodeHCPost appends the DS4 hyper-connection residual update, folding one
 // block output back into the four-stream state.
-func (r *cudaFoundation) encodeHCPost(state, block cudamem.Slice[float32], hcFn, scale, base cudaModelTensor, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeHCPost(state, block cuda.Slice[float32], hcFn, scale, base cudaModelTensor, out cuda.Slice[float32]) error {
 	return r.encodeHCPostPrecision(state, block, hcFn, scale, base, out, false)
 }
 
-func (r *cudaFoundation) encodeHCPostPrecision(state, block cudamem.Slice[float32], hcFn, scale, base cudaModelTensor, out cudamem.Slice[float32], halfInput bool) error {
+func (r *cudaFoundation) encodeHCPostPrecision(state, block cuda.Slice[float32], hcFn, scale, base cudaModelTensor, out cuda.Slice[float32], halfInput bool) error {
 	half := uint32(0)
 	if halfInput {
 		half = 1
@@ -1007,7 +1005,7 @@ func (r *cudaFoundation) encodeHCPostPrecision(state, block cudamem.Slice[float3
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.hcPostFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.hcPostFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			state, block, hcFn.device, scale.device, base.device, out, half); err != nil {
 			return fmt.Errorf("cuda: launch HC post: %w", err)
 		}
@@ -1023,14 +1021,14 @@ func (r *cudaFoundation) encodeHCPostPrecision(state, block cudamem.Slice[float3
 // streams through the first four projection rows and normalize the result. The
 // head's own gate and base vectors are shorter than a layer's, so its tensor
 // profile is checked here rather than in encodeHCPre.
-func (r *cudaFoundation) encodeOutputHead(state cudamem.Slice[float32], out cudaOutput, mixed, logits cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeOutputHead(state cuda.Slice[float32], out cudaOutput, mixed, logits cuda.Slice[float32]) error {
 	if err := r.encodeOutputTransform(state, out, mixed, logits, false); err != nil {
 		return err
 	}
 	return r.encodeQ80Matvec(out.weight, mixed.Slice(4096, 8192), logits)
 }
 
-func (r *cudaFoundation) encodeOutputTransform(state cudamem.Slice[float32], out cudaOutput, mixed, logits cudamem.Slice[float32], halfInput bool) error {
+func (r *cudaFoundation) encodeOutputTransform(state cuda.Slice[float32], out cudaOutput, mixed, logits cuda.Slice[float32], halfInput bool) error {
 	half := uint32(0)
 	if halfInput {
 		half = 1
@@ -1048,7 +1046,7 @@ func (r *cudaFoundation) encodeOutputTransform(state cudamem.Slice[float32], out
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.hcPreFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.hcPreFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			state, out.hcFn.device, out.hcScale.device, out.hcBase.device, out.norm.device, mixed, half); err != nil {
 			return fmt.Errorf("cuda: launch output transform: %w", err)
 		}
@@ -1057,7 +1055,7 @@ func (r *cudaFoundation) encodeOutputTransform(state cudamem.Slice[float32], out
 }
 
 // encodeEmbeddingRow appends the widening of one F16 embedding row.
-func (r *cudaFoundation) encodeEmbeddingRow(t cudaModelTensor, row uint32, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeEmbeddingRow(t cudaModelTensor, row uint32, out cuda.Slice[float32]) error {
 	if t.typeID != 1 || len(t.dimensions) != 2 || uint64(out.Len()) != t.dimensions[0] || uint64(row) >= t.dimensions[1] {
 		return fmt.Errorf("cuda: embedding row %d of %q: invalid tensor or row", row, t.name)
 	}
@@ -1066,7 +1064,7 @@ func (r *cudaFoundation) encodeEmbeddingRow(t cudaModelTensor, row uint32, out c
 			return err
 		}
 		cols := uint32(t.dimensions[0])
-		if err := cudalaunch.Kernel(r.rowFn).Grid((cols+255)/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.rowFn).Grid((cols+255)/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, out, row, cols); err != nil {
 			return fmt.Errorf("cuda: launch embedding row: %w", err)
 		}
@@ -1074,7 +1072,7 @@ func (r *cudaFoundation) encodeEmbeddingRow(t cudaModelTensor, row uint32, out c
 	})
 }
 
-func (r *cudaFoundation) encodeEmbeddingRows(t cudaModelTensor, rows cudamem.Slice[uint32], n int, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeEmbeddingRows(t cudaModelTensor, rows cuda.Slice[uint32], n int, out cuda.Slice[float32]) error {
 	if n <= 0 || rows.Len() < n || t.typeID != 1 || len(t.dimensions) != 2 || out.Len() < n*4*int(t.dimensions[0]) {
 		return fmt.Errorf("cuda: embedding rows: invalid tensor or rows")
 	}
@@ -1084,7 +1082,7 @@ func (r *cudaFoundation) encodeEmbeddingRows(t cudaModelTensor, rows cudamem.Sli
 		}
 		cols := uint32(t.dimensions[0])
 		blocks := (cols + 255) / 256
-		if err := cudalaunch.Kernel(r.rowBatchFn).Grid(uint32(n*4)*blocks, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.rowBatchFn).Grid(uint32(n*4)*blocks, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			t.device, rows.Slice(0, n), out.Slice(0, n*4*int(cols)), uint32(n), cols); err != nil {
 			return fmt.Errorf("cuda: launch embedding rows: %w", err)
 		}
@@ -1095,7 +1093,7 @@ func (r *cudaFoundation) encodeEmbeddingRows(t cudaModelTensor, rows cudamem.Sli
 // encodeRawAttention appends the uncompressed rotary attention used by layers
 // 0 and 1. Out holds the rotated queries, the stored key-value row, and the
 // inverse-rotated head outputs, in that order.
-func (r *cudaFoundation) encodeRawAttention(q, kv cudamem.Slice[float32], sinks cudaModelTensor, cache, scores, out cudamem.Slice[float32], position int) error {
+func (r *cudaFoundation) encodeRawAttention(q, kv cuda.Slice[float32], sinks cudaModelTensor, cache, scores, out cuda.Slice[float32], position int) error {
 	if q.Len() != 64*512 || kv.Len() != 512 || sinks.typeID != 0 || len(sinks.dimensions) != 1 || sinks.dimensions[0] != 64 ||
 		cache.Len() == 0 || cache.Len()%512 != 0 || scores.Len() != 64*(cache.Len()/512) ||
 		out.Len() != 32768+512+32768 || position < 0 {
@@ -1106,18 +1104,18 @@ func (r *cudaFoundation) encodeRawAttention(q, kv cudamem.Slice[float32], sinks 
 			return err
 		}
 		if r.rawAttentionPrepareFn != 0 && r.rawAttentionEvalFn != 0 && !r.disableRawAttentionFused {
-			if err := cudalaunch.Kernel(r.rawAttentionPrepareFn).Grid(64, 1, 1).Block(512, 1, 1).On(r.stream()).Launch(
+			if err := cuda.RawKernel(r.rawAttentionPrepareFn).Grid(64, 1, 1).Block(512, 1, 1).On(r.stream()).Launch(
 				q, kv, cache, out, uint32(position), uint32(cache.Len()/512)); err != nil {
 				return fmt.Errorf("cuda: launch raw attention prepare: %w", err)
 			}
 			shmem := uint32((cache.Len() / 512) * 4)
-			if err := cudalaunch.Kernel(r.rawAttentionEvalFn).Grid(64, 1, 1).Block(512, 1, 1).SharedMem(shmem).On(r.stream()).Launch(
+			if err := cuda.RawKernel(r.rawAttentionEvalFn).Grid(64, 1, 1).Block(512, 1, 1).SharedMem(shmem).On(r.stream()).Launch(
 				sinks.device, cache, scores, out, uint32(position), uint32(cache.Len()/512)); err != nil {
 				return fmt.Errorf("cuda: launch raw attention eval: %w", err)
 			}
 			return nil
 		}
-		if err := cudalaunch.Kernel(r.rawAttentionFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.rawAttentionFn).Grid(1, 1, 1).Block(64, 1, 1).On(r.stream()).Launch(
 			q, kv, sinks.device, cache, scores, out, uint32(position), uint32(cache.Len()/512)); err != nil {
 			return fmt.Errorf("cuda: launch raw attention: %w", err)
 		}
@@ -1127,7 +1125,7 @@ func (r *cudaFoundation) encodeRawAttention(q, kv cudamem.Slice[float32], sinks 
 
 // encodeRouterHash appends the dense-layer expert selection, which reads the
 // token's row of the identity map.
-func (r *cudaFoundation) encodeRouterHash(logits cudamem.Slice[float32], table cudaModelTensor, scores cudamem.Slice[float32], selected cudamem.Slice[int32], weights cudamem.Slice[float32], token uint32) error {
+func (r *cudaFoundation) encodeRouterHash(logits cuda.Slice[float32], table cudaModelTensor, scores cuda.Slice[float32], selected cuda.Slice[int32], weights cuda.Slice[float32], token uint32) error {
 	if logits.Len() != 256 || scores.Len() != 256 || selected.Len() != 6 || weights.Len() != 6 ||
 		table.typeID != 26 || len(table.dimensions) != 2 || table.dimensions[0] != 6 || uint64(token) >= table.dimensions[1] {
 		return fmt.Errorf("cuda: router hash: invalid tensor profile")
@@ -1136,7 +1134,7 @@ func (r *cudaFoundation) encodeRouterHash(logits cudamem.Slice[float32], table c
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.routerHashFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.routerHashFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			logits, table.device, scores, selected, weights, token); err != nil {
 			return fmt.Errorf("cuda: launch router hash: %w", err)
 		}
@@ -1146,7 +1144,7 @@ func (r *cudaFoundation) encodeRouterHash(logits cudamem.Slice[float32], table c
 
 // encodeRouterBiased appends the routed-layer expert selection. Bias picks the
 // six experts; their unbiased scores set the mixture weights.
-func (r *cudaFoundation) encodeRouterBiased(logits cudamem.Slice[float32], bias cudaModelTensor, scores cudamem.Slice[float32], selected cudamem.Slice[int32], weights cudamem.Slice[float32]) error {
+func (r *cudaFoundation) encodeRouterBiased(logits cuda.Slice[float32], bias cudaModelTensor, scores cuda.Slice[float32], selected cuda.Slice[int32], weights cuda.Slice[float32]) error {
 	if logits.Len() != 256 || scores.Len() != 256 || selected.Len() != 6 || weights.Len() != 6 ||
 		bias.typeID != 0 || len(bias.dimensions) != 1 || bias.dimensions[0] != 256 {
 		return fmt.Errorf("cuda: router biased: invalid tensor profile")
@@ -1155,7 +1153,7 @@ func (r *cudaFoundation) encodeRouterBiased(logits cudamem.Slice[float32], bias 
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.routerBiasedFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.routerBiasedFn).Grid(1, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			logits, bias.device, scores, selected, weights); err != nil {
 			return fmt.Errorf("cuda: launch router biased: %w", err)
 		}
@@ -1164,7 +1162,7 @@ func (r *cudaFoundation) encodeRouterBiased(logits cudamem.Slice[float32], bias 
 }
 
 // encodeRouterHashBatch appends the dense-layer expert selection across batch tokens.
-func (r *cudaFoundation) encodeRouterHashBatch(logits cudamem.Slice[float32], table cudaModelTensor, scores cudamem.Slice[float32], selected cudamem.Slice[int32], weights cudamem.Slice[float32], tokens cudamem.Slice[uint32], batch int) error {
+func (r *cudaFoundation) encodeRouterHashBatch(logits cuda.Slice[float32], table cudaModelTensor, scores cuda.Slice[float32], selected cuda.Slice[int32], weights cuda.Slice[float32], tokens cuda.Slice[uint32], batch int) error {
 	if batch <= 0 || logits.Len() < batch*256 || scores.Len() < batch*256 || selected.Len() < batch*6 || weights.Len() < batch*6 || tokens.Len() < batch ||
 		table.typeID != 26 || len(table.dimensions) != 2 || table.dimensions[0] != 6 {
 		return fmt.Errorf("cuda: router hash batch: invalid profile")
@@ -1173,7 +1171,7 @@ func (r *cudaFoundation) encodeRouterHashBatch(logits cudamem.Slice[float32], ta
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.routerHashBatchFn).Grid(uint32(batch), 1, 1).Block(1, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.routerHashBatchFn).Grid(uint32(batch), 1, 1).Block(1, 1, 1).On(r.stream()).Launch(
 			logits, table.device, scores, selected, weights, tokens, uint32(batch)); err != nil {
 			return fmt.Errorf("cuda: launch router hash batch: %w", err)
 		}
@@ -1182,7 +1180,7 @@ func (r *cudaFoundation) encodeRouterHashBatch(logits cudamem.Slice[float32], ta
 }
 
 // encodeRouterBiasedBatch appends the routed-layer expert selection across batch tokens.
-func (r *cudaFoundation) encodeRouterBiasedBatch(logits cudamem.Slice[float32], bias cudaModelTensor, scores cudamem.Slice[float32], selected cudamem.Slice[int32], weights cudamem.Slice[float32], batch int) error {
+func (r *cudaFoundation) encodeRouterBiasedBatch(logits cuda.Slice[float32], bias cudaModelTensor, scores cuda.Slice[float32], selected cuda.Slice[int32], weights cuda.Slice[float32], batch int) error {
 	if batch <= 0 || logits.Len() < batch*256 || scores.Len() < batch*256 || selected.Len() < batch*6 || weights.Len() < batch*6 ||
 		bias.typeID != 0 || len(bias.dimensions) != 1 || bias.dimensions[0] != 256 {
 		return fmt.Errorf("cuda: router biased batch: invalid profile")
@@ -1191,7 +1189,7 @@ func (r *cudaFoundation) encodeRouterBiasedBatch(logits cudamem.Slice[float32], 
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.routerBiasedBatchFn).Grid(uint32(batch), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.routerBiasedBatchFn).Grid(uint32(batch), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			logits, bias.device, scores, selected, weights, uint32(batch)); err != nil {
 			return fmt.Errorf("cuda: launch router biased batch: %w", err)
 		}
@@ -1200,14 +1198,14 @@ func (r *cudaFoundation) encodeRouterBiasedBatch(logits cudamem.Slice[float32], 
 }
 
 // encodeSwiGLU appends the clamped SwiGLU activation scaled by one weight.
-func (r *cudaFoundation) encodeSwiGLU(gate, up, out cudamem.Slice[float32], weight float32) error {
-	return r.encodeSwiGLUSlots(gate, up, cudamem.Slice[float32]{}, out, 1, weight)
+func (r *cudaFoundation) encodeSwiGLU(gate, up, out cuda.Slice[float32], weight float32) error {
+	return r.encodeSwiGLUSlots(gate, up, cuda.Slice[float32]{}, out, 1, weight)
 }
 
 // encodeSwiGLUSlots appends the clamped SwiGLU activation over slots adjacent
 // expert lanes. A non-empty weights vector supplies one weight per slot and
 // keeps the mixture weights on the device.
-func (r *cudaFoundation) encodeSwiGLUSlots(gate, up, weights, out cudamem.Slice[float32], slots int, weight float32) error {
+func (r *cudaFoundation) encodeSwiGLUSlots(gate, up, weights, out cuda.Slice[float32], slots int, weight float32) error {
 	if slots <= 0 || gate.Len() == 0 || gate.Len()%slots != 0 || up.Len() != gate.Len() || out.Len() != gate.Len() ||
 		(weights.Len() != 0 && weights.Len() != slots) {
 		return fmt.Errorf("cuda: SwiGLU: invalid shape")
@@ -1217,7 +1215,7 @@ func (r *cudaFoundation) encodeSwiGLUSlots(gate, up, weights, out cudamem.Slice[
 			return err
 		}
 		n := uint32(gate.Len())
-		if err := cudalaunch.Kernel(r.swigluFn).Grid((n+255)/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.swigluFn).Grid((n+255)/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			gate, up, out, n/uint32(slots), uint32(slots), weight, weights); err != nil {
 			return fmt.Errorf("cuda: launch SwiGLU: %w", err)
 		}
@@ -1226,7 +1224,7 @@ func (r *cudaFoundation) encodeSwiGLUSlots(gate, up, weights, out cudamem.Slice[
 }
 
 // encodeSumVectors appends a reduction across count adjacent vectors.
-func (r *cudaFoundation) encodeSumVectors(in, out cudamem.Slice[float32], count int) error {
+func (r *cudaFoundation) encodeSumVectors(in, out cuda.Slice[float32], count int) error {
 	if count <= 0 || in.Len() == 0 || in.Len()%count != 0 || out.Len() != in.Len()/count {
 		return fmt.Errorf("cuda: sum vectors: invalid shape")
 	}
@@ -1235,7 +1233,7 @@ func (r *cudaFoundation) encodeSumVectors(in, out cudamem.Slice[float32], count 
 			return err
 		}
 		width := uint32(out.Len())
-		if err := cudalaunch.Kernel(r.sumVectorsFn).Grid((width+255)/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.sumVectorsFn).Grid((width+255)/256, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			in, out, width, uint32(count)); err != nil {
 			return fmt.Errorf("cuda: launch sum vectors: %w", err)
 		}
@@ -1244,7 +1242,7 @@ func (r *cudaFoundation) encodeSumVectors(in, out cudamem.Slice[float32], count 
 }
 
 // encodeSwiGLUQuantQ81 fuses clamped SwiGLU activation and Q8_1 quantization.
-func (r *cudaFoundation) encodeSwiGLUQuantQ81(gate, up, weights cudamem.Slice[float32], out cudamem.Slice[byte], width, slots int) error {
+func (r *cudaFoundation) encodeSwiGLUQuantQ81(gate, up, weights cuda.Slice[float32], out cuda.Slice[byte], width, slots int) error {
 	if width <= 0 || width%32 != 0 || slots <= 0 || gate.Len() != width*slots || up.Len() != width*slots || weights.Len() != slots || out.Len() != (width*slots/32)*36 {
 		return fmt.Errorf("cuda: SwiGLU quant Q8_1: invalid shape")
 	}
@@ -1253,7 +1251,7 @@ func (r *cudaFoundation) encodeSwiGLUQuantQ81(gate, up, weights cudamem.Slice[fl
 			return err
 		}
 		blocks := uint32(width * slots / 32)
-		if err := cudalaunch.Kernel(r.swigluQuantQ81Fn).Grid(blocks, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.swigluQuantQ81Fn).Grid(blocks, 1, 1).Block(32, 1, 1).On(r.stream()).Launch(
 			gate, up, weights, out, uint32(width)); err != nil {
 			return fmt.Errorf("cuda: launch SwiGLU quant Q8_1: %w", err)
 		}
@@ -1262,7 +1260,7 @@ func (r *cudaFoundation) encodeSwiGLUQuantQ81(gate, up, weights cudamem.Slice[fl
 }
 
 // encodeSwiGLUQuantQ80 fuses clamped SwiGLU activation and Q8_0 quantization.
-func (r *cudaFoundation) encodeSwiGLUQuantQ80(gate, up cudamem.Slice[float32], out cudamem.Slice[byte], width int, weight float32) error {
+func (r *cudaFoundation) encodeSwiGLUQuantQ80(gate, up cuda.Slice[float32], out cuda.Slice[byte], width int, weight float32) error {
 	if width <= 0 || width%32 != 0 || gate.Len() != width || up.Len() != width || uint64(out.Len()) != uint64(width/32)*36 {
 		return fmt.Errorf("cuda: SwiGLU quant Q8_0: invalid shape")
 	}
@@ -1272,7 +1270,7 @@ func (r *cudaFoundation) encodeSwiGLUQuantQ80(gate, up cudamem.Slice[float32], o
 		}
 		blocks := uint32(width / 32)
 		grid := (blocks + 7) / 8
-		if err := cudalaunch.Kernel(r.swigluQuantQ80Fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.swigluQuantQ80Fn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			gate, up, out, blocks, weight); err != nil {
 			return fmt.Errorf("cuda: launch SwiGLU quant Q8_0: %w", err)
 		}
@@ -1281,7 +1279,7 @@ func (r *cudaFoundation) encodeSwiGLUQuantQ80(gate, up cudamem.Slice[float32], o
 }
 
 // encodeSumRoutedShared sums 6 routed expert outputs and 1 shared output directly into out.
-func (r *cudaFoundation) encodeSumRoutedShared(experts, shared, out cudamem.Slice[float32], width int) error {
+func (r *cudaFoundation) encodeSumRoutedShared(experts, shared, out cuda.Slice[float32], width int) error {
 	if width <= 0 || width%256 != 0 || experts.Len() != width*6 || shared.Len() != width || out.Len() != width {
 		return fmt.Errorf("cuda: sum routed shared: invalid shape")
 	}
@@ -1289,7 +1287,7 @@ func (r *cudaFoundation) encodeSumRoutedShared(experts, shared, out cudamem.Slic
 		if err := r.loadMathKernels(); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(r.sumRoutedSharedFn).Grid(uint32(width/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.sumRoutedSharedFn).Grid(uint32(width/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			experts, shared, out, uint32(width)); err != nil {
 			return fmt.Errorf("cuda: launch sum routed shared: %w", err)
 		}
@@ -1298,7 +1296,7 @@ func (r *cudaFoundation) encodeSumRoutedShared(experts, shared, out cudamem.Slic
 }
 
 // encodeSumRoutedSharedBatch sums 6 routed expert outputs and 1 shared output for each of n tokens.
-func (r *cudaFoundation) encodeSumRoutedSharedBatch(experts, shared, out cudamem.Slice[float32], width, n int) error {
+func (r *cudaFoundation) encodeSumRoutedSharedBatch(experts, shared, out cuda.Slice[float32], width, n int) error {
 	if width <= 0 || width%256 != 0 || n <= 0 || experts.Len() != width*6*n || shared.Len() != width*n || out.Len() != width*n {
 		return fmt.Errorf("cuda: sum routed shared batch: invalid shape")
 	}
@@ -1308,7 +1306,7 @@ func (r *cudaFoundation) encodeSumRoutedSharedBatch(experts, shared, out cudamem
 		}
 		total := uint32(width * n)
 		grid := (total + 255) / 256
-		if err := cudalaunch.Kernel(r.sumRoutedSharedBatchFn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
+		if err := cuda.RawKernel(r.sumRoutedSharedBatchFn).Grid(grid, 1, 1).Block(256, 1, 1).On(r.stream()).Launch(
 			experts, shared, out, uint32(width), uint32(n)); err != nil {
 			return fmt.Errorf("cuda: launch sum routed shared batch: %w", err)
 		}
@@ -1439,7 +1437,7 @@ func (r *cudaFoundation) loadMathKernels() error {
 	if r.matrixMod != 0 {
 		return nil
 	}
-	compiled, err := nvrtcx.Compile(cudaMathCompilationSource(), cudaMathCompileOptions(r.major, r.minor)...)
+	compiled, err := nvrtc.Compile(cudaMathCompilationSource(), cudaMathCompileOptions(r.major, r.minor)...)
 	if err != nil {
 		return fmt.Errorf("cuda: compile math kernels: %w", err)
 	}
@@ -1502,7 +1500,7 @@ func (r *cudaFoundation) loadMathKernels() error {
 	return nil
 }
 
-func (r *cudaFoundation) MathCompiled() *nvrtcx.CompiledModule {
+func (r *cudaFoundation) MathCompiled() *nvrtc.CompiledModule {
 	if r == nil {
 		return nil
 	}
@@ -1517,7 +1515,7 @@ func (r *cudaFoundation) clearMathKernels() {
 
 // q80Row computes the first registered Q8_0 tensor row. The caller owns x and
 // out; this foundation owns only the bounded, registered model row.
-func (r *cudaFoundation) q80Row(x, out cudamem.Slice[float32]) error {
+func (r *cudaFoundation) q80Row(x, out cuda.Slice[float32]) error {
 	if err := r.checkOpen(); err != nil {
 		return err
 	}
@@ -1543,7 +1541,7 @@ func (r *cudaFoundation) q80Row(x, out cudamem.Slice[float32]) error {
 		if err != nil {
 			return fmt.Errorf("cuda: find Q8_0 row: %w", err)
 		}
-		if err := cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(256, 1, 1).Launch(r.probePtr, x, out, r.probeCols, uint32(1)); err != nil {
+		if err := cuda.RawKernel(fn).Grid(1, 1, 1).Block(256, 1, 1).Launch(r.probePtr, x, out, r.probeCols, uint32(1)); err != nil {
 			return fmt.Errorf("cuda: launch Q8_0 row: %w", err)
 		}
 		if err := driver.CtxSynchronize(); err != nil {
@@ -1619,7 +1617,7 @@ func (r *cudaFoundation) Close() error {
 		if err := free(); err != nil {
 			return fmt.Errorf("cuda: free resident weights: %w", err)
 		}
-		r.resident = cudamem.Slice[byte]{}
+		r.resident = cuda.Slice[byte]{}
 		r.residentClose = nil
 		r.residentReleased = true
 	}

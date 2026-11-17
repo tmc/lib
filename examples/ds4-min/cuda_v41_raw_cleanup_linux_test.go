@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
 	"io"
 	"sync"
 	"testing"
@@ -124,11 +124,11 @@ func registerV41RawCleanup(t *testing.T, c *v41RawCleanup) {
 	})
 }
 
-func v41RawUpload(t *testing.T, r *cudaFoundation, c *v41RawCleanup, host []float32) cudamem.Slice[float32] {
+func v41RawUpload(t *testing.T, r *cudaFoundation, c *v41RawCleanup, host []float32) cuda.Slice[float32] {
 	t.Helper()
-	d, err := cudamem.Alloc[float32](r.device, len(host))
+	d, err := cuda.Alloc[float32](r.device, len(host))
 	if d.Ptr() != 0 {
-		c.releases = append(c.releases, d.Free)
+		c.releases = append(c.releases, d.Close)
 	}
 	if err != nil {
 		t.Fatal(err)

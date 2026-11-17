@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudair"
-	"github.com/tmc/lib/nvidia/x/cudaplan"
+	"github.com/tmc/lib/nvidia/x/ir/graph"
+	cudaplan "github.com/tmc/lib/nvidia/x/ir/plan"
 )
 
 func exampleSearch() (*fixture, *Loop, *Result, func()) {
@@ -31,8 +31,8 @@ func exampleSearch() (*fixture, *Loop, *Result, func()) {
 }
 
 func examplePlan() *cudaplan.ExecutablePlan {
-	g := cudair.NewGraph()
-	x := g.AddInput("x", []int{2}, cudair.Float32)
+	g := graph.NewGraph()
+	x := g.AddInput("x", []int{2}, graph.Float32)
 	y := g.AddUnary("relu", x)
 	if err := g.SetOutputs(y); err != nil {
 		panic(err)

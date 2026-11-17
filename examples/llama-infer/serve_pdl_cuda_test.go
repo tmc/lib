@@ -15,7 +15,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/parity"
+	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 // TestServePDLSetMembers checks that servePDLSet picks exactly the bound
@@ -183,7 +183,7 @@ type serveStepResult struct {
 
 // serveRunPrompts prefills each reference prompt into its own slot, then
 // decodes all of them together for decodeSteps greedy steps.
-func serveRunPrompts(t *testing.T, s *serveStep, ref *parity.HFGreedy, decodeSteps int) []serveStepResult {
+func serveRunPrompts(t *testing.T, s *serveStep, ref *eval.HFGreedy, decodeSteps int) []serveStepResult {
 	t.Helper()
 	// Both steps read the same scaled logits; bfloat16 steps ignore it.
 	if err := s.setScaleLogits(true); err != nil {

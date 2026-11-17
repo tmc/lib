@@ -8,9 +8,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagradcheck"
-	"github.com/tmc/lib/nvidia/x/cudalock"
-	"github.com/tmc/lib/nvidia/x/cudaoptim"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/nn/train"
 )
 
 // Token 1 repeats, so the embedding backward must accumulate, and one
@@ -25,7 +24,7 @@ func newTrainNativeDevice(t *testing.T) *cuda.Device {
 	if os.Getenv("LLAMA_TRAIN_NATIVE_TEST") != "1" {
 		t.Skip("LLAMA_TRAIN_NATIVE_TEST is not 1: device training not executed")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+	if _, err := lock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("LLAMA_TRAIN_NATIVE_TEST=1 needs an inherited gpu-lock: %v", err)
 	}
 	dev, err := cuda.NewDevice(0)
@@ -73,13 +72,13 @@ func newCUDATrainServe(t *testing.T, dev *cuda.Device, i int, src string) (*trai
 // by the largest gradient element. On the GB10 the worst element of the
 // four llamaF64Cases used 0.065 of it; the mutants exceed it 7000x or
 // more.
-func cudaGradTol(cfg *ModelConfig, n int, want []float64) cudagradcheck.Tolerance {
+func cudaGradTol(cfg *ModelConfig, n int, want []float64) train.Tolerance {
 	k := max(cfg.VocabSize, cfg.HiddenSize, cfg.IntermediateSize, cfg.NumAttentionHeads*cfg.HeadDim(), n)
 	var scale float64
 	for _, w := range want {
 		scale = max(scale, math.Abs(w))
 	}
-	t := cudagradcheck.Accumulated(cudagradcheck.Float32Roundoff, k, scale)
+	t := train.Accumulated(train.Float32Roundoff, k, scale)
 	t.Atol *= 16
 	t.Rtol *= 16
 	return t
@@ -87,7 +86,7 @@ func cudaGradTol(cfg *ModelConfig, n int, want []float64) cudagradcheck.Toleranc
 
 // checkCUDAGrad compares the device loss and gradient for the fixed tokens
 // with llamaF64's at the same weights.
-func checkCUDAGrad(t *testing.T, s *trainServe, c *cudaTrainer) (cudagradcheck.Report, error) {
+func checkCUDAGrad(t *testing.T, s *trainServe, c *cudaTrainer) (train.Report, error) {
 	t.Helper()
 	loss, got, err := c.grad(cudaTrainTokens, cudaTrainTargets)
 	if err != nil {
@@ -110,9 +109,9 @@ func checkCUDAGrad(t *testing.T, s *trainServe, c *cudaTrainer) (cudagradcheck.R
 	t.Logf("%d parameters: loss %.9g want %.9g (diff %.3g); grad max|err| %.3g, max|g| %.3g, tol %+v",
 		len(want), loss, wantLoss, loss-wantLoss, maxAbs, maxG, tol)
 	if d := math.Abs(loss - wantLoss); d > 1e-5*math.Abs(wantLoss) {
-		return cudagradcheck.Report{}, fmt.Errorf("loss %.9g, want %.9g", loss, wantLoss)
+		return train.Report{}, fmt.Errorf("loss %.9g, want %.9g", loss, wantLoss)
 	}
-	return cudagradcheck.Compare(got, want, tol)
+	return train.Compare(got, want, tol)
 }
 
 // TestCUDATrainerGradNative checks every element of the device gradient
@@ -185,7 +184,7 @@ func TestCUDATrainerAdamWNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			want, m, v := clone32(s.master), clone32(s.m), clone32(s.v)
-			if err := cudaoptim.StepAdamWMasterToBF16(want, g, m, v, make([]uint16, len(want)), 1, s.opt); err != nil {
+			if err := train.StepAdamWMasterToBF16(want, g, m, v, make([]uint16, len(want)), 1, s.opt); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.opt.Step(c.stream); err != nil {
@@ -195,7 +194,7 @@ func TestCUDATrainerAdamWNative(t *testing.T) {
 			if err := c.params.CopyToHost(got); err != nil {
 				t.Fatal(err)
 			}
-			if r, err := cudagradcheck.Compare(got, f64s32(want), cudagradcheck.Tolerance{Atol: 1e-7, Rtol: 1e-6}); err != nil {
+			if r, err := train.Compare(got, f64s32(want), train.Tolerance{Atol: 1e-7, Rtol: 1e-6}); err != nil {
 				t.Fatalf("device AdamW against host AdamW on one gradient: %v", err)
 			} else {
 				t.Logf("one optimizer step from one gradient: worst %v", r)
@@ -221,7 +220,7 @@ func TestCUDATrainerAdamWNative(t *testing.T) {
 				for j, x := range s.master {
 					maxAbs = max(maxAbs, math.Abs(float64(x)-float64(host.master[j])))
 				}
-				r, err := cudagradcheck.Compare(s.master, f64s32(host.master), cudaStepTol(step))
+				r, err := train.Compare(s.master, f64s32(host.master), cudaStepTol(step))
 				t.Logf("step %d: epoch %d loss device %.9g host %.9g; weights max|diff| %.3g, worst %v",
 					step, de, dl, hl, maxAbs, r)
 				if err != nil {
@@ -250,8 +249,8 @@ const cudaTrainSteps = 5
 // fraction of the learning rate. The bound allows 1e-3 of LR per step; on
 // the GB10 the models used 0.3 of it at most, while a wrong step count or
 // learning rate moves weights by about LR.
-func cudaStepTol(step int) cudagradcheck.Tolerance {
-	return cudagradcheck.Tolerance{Atol: float64(step+1) * 1e-3 * float64(trainServeOpt.LR)}
+func cudaStepTol(step int) train.Tolerance {
+	return train.Tolerance{Atol: float64(step+1) * 1e-3 * float64(trainServeOpt.LR)}
 }
 
 func f64s32(v []float32) []float64 {

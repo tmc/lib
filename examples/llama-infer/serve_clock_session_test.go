@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // TestStepOTLPMeasuresHostClockSlew checks that a step's raw host-end
@@ -48,7 +48,7 @@ func TestStepOTLPMeasuresHostClockSlew(t *testing.T) {
 	end := iket.HostInstant{MonoNs: hostEnd, RawNs: rawBase + (hostEnd - hostBase) + 100_000, ErrNs: 60}
 	opts := func(withRaw bool) *ServeStepOTLPOptions {
 		o := &ServeStepOTLPOptions{
-			TraceID: cudaotlp.DeterministicTraceID("slew"), SessionSpanID: cudaotlp.DeterministicSpanID("slew"),
+			TraceID: cudaprof.DeterministicTraceID("slew"), SessionSpanID: cudaprof.DeterministicSpanID("slew"),
 			BatchRows: 1, Phase: "decode", Calibration: &cal,
 			HostStartNs: hostBase + elapsed - 200_000, HostEndNs: hostEnd,
 		}
@@ -66,7 +66,7 @@ func TestStepOTLPMeasuresHostClockSlew(t *testing.T) {
 		t.Fatalf("with the raw reading: %v", err)
 	}
 	for _, s := range spans {
-		if s.Attrs["span_kind"] != cudaotlp.SpanKindStep {
+		if s.Attrs["span_kind"] != cudaprof.SpanKindStep {
 			continue
 		}
 		u, _ := s.Attrs["step.device_to_host_gap_uncertainty_ns"].(int64)

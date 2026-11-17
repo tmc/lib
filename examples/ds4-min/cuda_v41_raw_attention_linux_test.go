@@ -12,8 +12,8 @@ import (
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
 	"github.com/tmc/lib/examples/ds4-min/dsv4cpu"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAV41RawAttentionValuesAndMutants(t *testing.T) {
@@ -40,7 +40,7 @@ func TestCUDAV41RawAttentionValuesAndMutants(t *testing.T) {
 				source = strings.Replace(source, variant.old, variant.new, 1)
 			}
 			capture.saveBytes(t, "source", []byte(source))
-			op, err := compileCUDAV41RawAttentionCaptured(r, 130, source, func(p *nvrtcx.CompiledModule) error { return capture.compiled(t.Name(), r, p) })
+			op, err := compileCUDAV41RawAttentionCaptured(r, 130, source, func(p *nvrtc.CompiledModule) error { return capture.compiled(t.Name(), r, p) })
 			if op != nil {
 				resources.ownerClose = op.Close
 			}
@@ -155,7 +155,7 @@ func TestCUDAV41RawAttentionValuesAndMutants(t *testing.T) {
 					}
 					boundary++
 					for _, v := range []struct {
-						dev  cudamem.Slice[float32]
+						dev  cuda.Slice[float32]
 						want []float32
 					}{{dq, q}, {dk, kv}, {ds, sinks}} {
 						read := make([]float32, len(v.want))
@@ -247,7 +247,7 @@ func v41RawReferenceRope(x []float32, position int, inverse bool) {
 	}
 }
 
-func testV41RawAdmission(t *testing.T, op *cudaV41RawAttention, q, kv, sinks, out cudamem.Slice[float32]) {
+func testV41RawAdmission(t *testing.T, op *cudaV41RawAttention, q, kv, sinks, out cuda.Slice[float32]) {
 	t.Helper()
 	if err := op.Append(out, q, kv, sinks, 130); err == nil {
 		t.Fatal("context bound ignored")
@@ -265,7 +265,7 @@ func testV41RawAdmission(t *testing.T, op *cudaV41RawAttention, q, kv, sinks, ou
 	if err := op.Append(q, q, kv, sinks, 0); err == nil {
 		t.Fatal("overlap accepted")
 	}
-	var empty cudamem.Slice[float32]
+	var empty cuda.Slice[float32]
 	if err := op.Append(out, empty, kv, sinks, 0); err == nil {
 		t.Fatal("missing query accepted")
 	}
@@ -293,7 +293,7 @@ func testV41RawAdmission(t *testing.T, op *cudaV41RawAttention, q, kv, sinks, ou
 	}
 	hq, hkv, hs := make([]float32, q.Len()), make([]float32, kv.Len()), make([]float32, sinks.Len())
 	for _, v := range []struct {
-		dev  cudamem.Slice[float32]
+		dev  cuda.Slice[float32]
 		host []float32
 	}{{q, hq}, {kv, hkv}, {sinks, hs}} {
 		if err := v.dev.CopyToHost(v.host); err != nil {

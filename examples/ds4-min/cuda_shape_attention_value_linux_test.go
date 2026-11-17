@@ -12,9 +12,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // This model-free gate is opt-in. A sealed outer admission driver must verify
@@ -48,7 +47,7 @@ func TestShapeAttentionNativeValues(t *testing.T) {
 		}
 		source = string(b)
 	}
-	program, err := nvrtcx.Compile(source, nvrtcx.WithName("shape_attention_value.cu"), nvrtcx.WithDeviceArch(device), nvrtcx.WithNoCache())
+	program, err := nvrtc.Compile(source, nvrtc.WithName("shape_attention_value.cu"), nvrtc.WithDeviceArch(device), nvrtc.WithNoCache())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +59,7 @@ func TestShapeAttentionNativeValues(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(receipts, "attention.cubin"), program.CUBIN(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	module, _, err := program.LoadOutputWithLog(device, nvrtcx.OutputCUBIN)
+	module, _, err := program.LoadOutputWithLog(device, nvrtc.OutputCUBIN)
 	if module != 0 {
 		owner.children = append(owner.children, shapeStateNativeCloseFunc(func() error {
 			if module == 0 {
@@ -91,10 +90,10 @@ func TestShapeAttentionNativeValues(t *testing.T) {
 		t.Fatal("missing entry")
 	}
 	t.Log("ATTENTION_LOAD_PASS")
-	upload := func(t *testing.T, values []float32) cudamem.Slice[float32] {
+	upload := func(t *testing.T, values []float32) cuda.Slice[float32] {
 		t.Helper()
-		buffer, err := cudamem.Alloc[float32](device, len(values))
-		owner.retainAllocation(buffer.Ptr() != 0, buffer.Free, err)
+		buffer, err := cuda.Alloc[float32](device, len(values))
+		owner.retainAllocation(buffer.Ptr() != 0, buffer.Close, err)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +119,7 @@ func TestShapeAttentionNativeValues(t *testing.T) {
 			}
 			out := upload(t, values)
 			if err := device.WithContext(func() error {
-				if err := cudalaunch.Kernel(entry).Grid(1, uint32(tc.heads), 1).Block(512, 1, 1).Launch(out, sink, query, rawKV, compKV, add, uint32(1), uint32(1), uint32(tc.position), uint32(3), uint32(3), uint32(0), uint32(2), uint32(128), uint32(tc.ratio), uint32(tc.heads), uint32(512), uint32(tc.lanes)); err != nil {
+				if err := cuda.RawKernel(entry).Grid(1, uint32(tc.heads), 1).Block(512, 1, 1).Launch(out, sink, query, rawKV, compKV, add, uint32(1), uint32(1), uint32(tc.position), uint32(3), uint32(3), uint32(0), uint32(2), uint32(128), uint32(tc.ratio), uint32(tc.heads), uint32(512), uint32(tc.lanes)); err != nil {
 					return err
 				}
 				return driver.CtxSynchronize()

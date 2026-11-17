@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/changeadmission"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/spanschema"
+	"github.com/tmc/lib/nvidia/x/host/eval"
+	"github.com/tmc/lib/nvidia/x/host/otlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 // fakeAutotuneEngine models a serving step whose step time depends on the
@@ -57,7 +57,7 @@ func (f *fakeAutotuneEngine) Swap(_ context.Context, c serveAutotuneCandidate) e
 	return nil
 }
 
-func (f *fakeAutotuneEngine) Session(_ context.Context, c serveAutotuneCandidate) ([]cudaotlp.Span, error) {
+func (f *fakeAutotuneEngine) Session(_ context.Context, c serveAutotuneCandidate) ([]cudaprof.Span, error) {
 	if f.sessions == nil {
 		f.sessions = map[string]int{}
 	}
@@ -97,16 +97,16 @@ func (f *fakeAutotuneEngine) Session(_ context.Context, c serveAutotuneCandidate
 
 // fakeAutotuneSession returns a capture span with steps decode steps of
 // stepNs each, every step one attention kernel, separated by host gaps.
-func fakeAutotuneSession(id string, start uint64, steps int, stepNs uint64) []cudaotlp.Span {
-	sid := cudaotlp.DeterministicSpanID(id, "session")
-	trace := cudaotlp.DeterministicTraceID(id)
-	spans := []cudaotlp.Span{{TraceID: trace, SpanID: sid, Name: "llama_infer.session", Start: start, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindCapture}}}
+func fakeAutotuneSession(id string, start uint64, steps int, stepNs uint64) []cudaprof.Span {
+	sid := cudaprof.DeterministicSpanID(id, "session")
+	trace := cudaprof.DeterministicTraceID(id)
+	spans := []cudaprof.Span{{TraceID: trace, SpanID: sid, Name: "llama_infer.session", Start: start, Attrs: map[string]any{"span_kind": cudaprof.SpanKindCapture}}}
 	t := start
 	for i := range steps {
-		st := cudaotlp.DeterministicSpanID(id, "step", fmt.Sprint(i))
+		st := cudaprof.DeterministicSpanID(id, "step", fmt.Sprint(i))
 		spans = append(spans,
-			cudaotlp.Span{TraceID: trace, SpanID: st, ParentID: sid, Name: fmt.Sprintf("step %d", i), Start: t, End: t + stepNs, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep}},
-			cudaotlp.Span{TraceID: trace, SpanID: cudaotlp.DeterministicSpanID(id, "kernel", fmt.Sprint(i)), ParentID: st, Name: "ServeAttention4", Start: t, End: t + stepNs/2, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "kernel.op": "attention"}},
+			cudaprof.Span{TraceID: trace, SpanID: st, ParentID: sid, Name: fmt.Sprintf("step %d", i), Start: t, End: t + stepNs, Attrs: map[string]any{"span_kind": cudaprof.SpanKindStep}},
+			cudaprof.Span{TraceID: trace, SpanID: cudaprof.DeterministicSpanID(id, "kernel", fmt.Sprint(i)), ParentID: st, Name: "ServeAttention4", Start: t, End: t + stepNs/2, Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "kernel.op": "attention"}},
 		)
 		t += stepNs + 50_000 // the host gap the step sum excludes
 	}
@@ -313,7 +313,7 @@ func TestServeAutotuneLineage(t *testing.T) {
 			t.Errorf("%s: parent span %s, want a root", id, s.ParentID)
 		}
 		for k := range s.Attrs {
-			if !spanschema.Valid(k) {
+			if !otlp.Valid(k) {
 				t.Errorf("%s: unregistered attribute %q", id, k)
 			}
 		}
@@ -352,12 +352,12 @@ func TestServeAutotuneVerdict(t *testing.T) {
 	tests := []struct {
 		name  string
 		round *serveAutotuneRound
-		want  changeadmission.Verdict
+		want  eval.AdmissionVerdict
 	}{
-		{"no round", nil, changeadmission.Withheld},
-		{"no trials", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "a"}}, changeadmission.Withheld},
-		{"none promoted", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "a"}, Trials: []serveAutotuneTrial{failed, failed}}, changeadmission.Rejected},
-		{"one promoted", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "b"}, Trials: []serveAutotuneTrial{failed, promoted}}, changeadmission.Retained},
+		{"no round", nil, eval.Withheld},
+		{"no trials", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "a"}}, eval.Withheld},
+		{"none promoted", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "a"}, Trials: []serveAutotuneTrial{failed, failed}}, eval.Rejected},
+		{"one promoted", &serveAutotuneRound{Champion: serveAutotuneCandidate{ID: "b"}, Trials: []serveAutotuneTrial{failed, promoted}}, eval.Retained},
 	}
 	for _, tt := range tests {
 		if got, why := tt.round.verdict(); got != tt.want || why == "" {

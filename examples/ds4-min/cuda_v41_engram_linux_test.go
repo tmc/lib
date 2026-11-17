@@ -19,10 +19,8 @@ import (
 	"github.com/tmc/lib/lm/quant"
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 func cudaEngramRows(t *testing.T) *dsv41.EngramRows {
@@ -79,7 +77,7 @@ func TestCUDAV41EngramCleanup(t *testing.T) {
 				}
 				return nil
 			}
-			s.cleanup = &cudaV41EngramCleanup{drain: func() error { return call("drain") }, destroy: func(cublas.Handle) error { return call("destroy") }, unload: func(driver.Module) error { return call("unload") }, freeFloat: func(cudamem.Slice[float32]) error { return call("free") }, freeHalf: func(cudamem.Slice[uint16]) error { return call("free") }}
+			s.cleanup = &cudaV41EngramCleanup{drain: func() error { return call("drain") }, destroy: func(cublas.Handle) error { return call("destroy") }, unload: func(driver.Module) error { return call("unload") }, freeFloat: func(cuda.Slice[float32]) error { return call("free") }, freeHalf: func(cuda.Slice[uint16]) error { return call("free") }}
 			err := s.Close()
 			if fault != "none" {
 				if !errors.Is(err, cause) || !s.closing || s.valid || s.rows == nil {
@@ -215,11 +213,11 @@ func TestCUDAV41EngramHalfValues(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	p, err := compileCUDAV41Device(cudaV41EngramSource, nvrtcx.WithName("cuda_v41_engram.cu"), nvrtcx.WithDeviceArch(dev), nvrtcx.WithFastMath())
+	p, err := compileCUDAV41Device(cudaV41EngramSource, nvrtc.WithName("cuda_v41_engram.cu"), nvrtc.WithDeviceArch(dev), nvrtc.WithFastMath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	module, _, err := p.LoadOutputWithLog(dev, nvrtcx.OutputCUBIN)
+	module, _, err := p.LoadOutputWithLog(dev, nvrtc.OutputCUBIN)
 	if module != 0 {
 		t.Cleanup(func() {
 			if err := dev.WithContext(func() error {
@@ -252,17 +250,17 @@ func TestCUDAV41EngramHalfValues(t *testing.T) {
 	}
 	input = append(input, 65519, 65520, -65519, -65520, math.SmallestNonzeroFloat32, -math.SmallestNonzeroFloat32)
 	x := cudaSynthUpload(t, r, input)
-	out, err := cudamem.Alloc[uint16](dev, len(input))
+	out, err := cuda.Alloc[uint16](dev, len(input))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := out.Free(); err != nil {
+		if err := out.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	if err := dev.WithContext(func() error {
-		if err := cudalaunch.Kernel(fn).Grid(uint32((len(input)+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(out, x, uint32(len(input))); err != nil {
+		if err := cuda.RawKernel(fn).Grid(uint32((len(input)+255)/256), 1, 1).Block(256, 1, 1).On(r.stream()).Launch(out, x, uint32(len(input))); err != nil {
 			return err
 		}
 		return syncStream(r.stream())
@@ -326,9 +324,9 @@ func TestCUDAV41EngramValues(t *testing.T) {
 		}
 	}
 	var s *cudaV41Engram
-	var borrowed []cudamem.Slice[float32]
-	var secondProjection cudamem.Slice[uint16]
-	dw, err := cudamem.Alloc[uint16](dev, len(weights))
+	var borrowed []cuda.Slice[float32]
+	var secondProjection cuda.Slice[uint16]
+	dw, err := cuda.Alloc[uint16](dev, len(weights))
 	// Close the component before releasing any borrowed input/weight, even
 	// when a launch or drain failed. A failed close leaves all borrows retained.
 	t.Cleanup(func() {
@@ -342,22 +340,22 @@ func TestCUDAV41EngramValues(t *testing.T) {
 			return
 		}
 		for _, x := range borrowed {
-			if err := x.Free(); err != nil {
+			if err := x.Close(); err != nil {
 				t.Error(err)
 			}
 		}
-		if err := dw.Free(); err != nil {
+		if err := dw.Close(); err != nil {
 			t.Error(err)
 		}
-		if err := secondProjection.Free(); err != nil {
+		if err := secondProjection.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	upload := func(values []float32) cudamem.Slice[float32] {
-		x, e := cudamem.Alloc[float32](dev, len(values))
+	upload := func(values []float32) cuda.Slice[float32] {
+		x, e := cuda.Alloc[float32](dev, len(values))
 		borrowed = append(borrowed, x)
 		if e != nil {
 			t.Fatal(e)
@@ -370,7 +368,7 @@ func TestCUDAV41EngramValues(t *testing.T) {
 	if err := dw.CopyFromHost(weights); err != nil {
 		t.Fatal(err)
 	}
-	secondProjection, err = cudamem.Alloc[uint16](dev, len(weights))
+	secondProjection, err = cuda.Alloc[uint16](dev, len(weights))
 	if err != nil {
 		t.Fatal(err)
 	}

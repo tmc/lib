@@ -3,7 +3,7 @@ package sampler
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // SamplePhilox performs batch-invariant, position-keyed token sampling using

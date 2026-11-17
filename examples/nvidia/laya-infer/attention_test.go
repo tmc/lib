@@ -10,10 +10,9 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudaref"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
+	"github.com/tmc/lib/nvidia/x/nn/ref"
 )
 
 // attnCase is one attention geometry: B sequences of T padded positions with
@@ -44,7 +43,7 @@ type rowFunc func(scores []float64, masked []bool, v []float64) ([]float64, erro
 
 // oracleRow is cudaref's float64 attention oracle for flashHeadDim columns.
 func oracleRow(scores []float64, masked []bool, v []float64) ([]float64, error) {
-	return cudaref.Attention{HeadDim: flashHeadDim}.Row(scores, masked, v)
+	return ref.Attention{HeadDim: flashHeadDim}.Row(scores, masked, v)
 }
 
 // online32 adapts one of cudaref's float32 online-attention mutants to a
@@ -148,12 +147,12 @@ func attnRun(t *testing.T, dev *cuda.Device, k *kernels, c attnCase, q, kk, v []
 			var s tensor
 			var err error
 			if half {
-				s.f16, err = cudamem.Alloc[uint16](dev, len(src))
+				s.f16, err = cuda.Alloc[uint16](dev, len(src))
 				if err == nil {
 					err = s.f16.CopyFromHost(toHalf(src))
 				}
 			} else {
-				s.f32, err = cudamem.Alloc[float32](dev, len(src))
+				s.f32, err = cuda.Alloc[float32](dev, len(src))
 				if err == nil {
 					err = s.f32.CopyFromHost(src)
 				}
@@ -177,15 +176,15 @@ func attnRun(t *testing.T, dev *cuda.Device, k *kernels, c attnCase, q, kk, v []
 		if err != nil {
 			return err
 		}
-		dl, err := cudamem.Alloc[int32](dev, c.B)
+		dl, err := cuda.Alloc[int32](dev, c.B)
 		if err != nil {
 			return err
 		}
-		free = append(free, dl.Free)
+		free = append(free, dl.Close)
 		if err := dl.CopyFromHost(c.lens); err != nil {
 			return err
 		}
-		if err := cudalaunch.Kernel(fn).
+		if err := cuda.RawKernel(fn).
 			Grid(uint32((c.T+flashTile-1)/flashTile), uint32(c.nh), uint32(c.B)).
 			Block(128, 1, 1).On(stream).
 			Launch(dq, dk, dv, dl, do,
@@ -338,8 +337,8 @@ func TestFlashAttentionMutants(t *testing.T) {
 		name string
 		fn   rowFunc
 	}{
-		{"rescale", online32(cudaref.OnlineAttentionRowMutantRescale)},
-		{"no_normalizer", online32(cudaref.OnlineAttentionRowMutantNoNormalizer)},
+		{"rescale", online32(ref.OnlineAttentionRowMutantRescale)},
+		{"no_normalizer", online32(ref.OnlineAttentionRowMutantNoNormalizer)},
 	} {
 		for _, kc := range attnKernels {
 			t.Run(kc.name+"/"+mut.name, func(t *testing.T) {

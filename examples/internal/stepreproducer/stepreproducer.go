@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
-	"github.com/tmc/lib/nvidia/x/cudakv"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // A Row is one token row of a serving step: the token, the slot whose KV
@@ -139,7 +139,7 @@ type Meta struct {
 	KVHash      string
 	GraphKey    uint64
 	Eager       bool
-	Kernels     []fr.ReproducerKernel
+	Kernels     []iket.ReproducerKernel
 	WeightsHash string
 	DType       string
 	Settings    json.RawMessage
@@ -153,14 +153,14 @@ type Meta struct {
 // row i has Seq i, so a replay that runs row i on slot i lays the step
 // out the same way. With fr.KVPrefill, each row's prefix is read from
 // shadow.
-func Build(rows []Row, outputs []int, shadow *Shadow, m Meta) (*fr.Reproducer, []int, error) {
+func Build(rows []Row, outputs []int, shadow *Shadow, m Meta) (*iket.Reproducer, []int, error) {
 	gs, err := groups(rows, outputs)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reproducer: %w", err)
 	}
 	slots := make([]int, len(gs))
-	r := &fr.Reproducer{
-		Version:     fr.ReproducerVersion,
+	r := &iket.Reproducer{
+		Version:     iket.ReproducerVersion,
 		StepID:      m.StepID,
 		KVSource:    m.KVSource,
 		KVFile:      m.KVFile,
@@ -180,20 +180,20 @@ func Build(rows []Row, outputs []int, shadow *Shadow, m Meta) (*fr.Reproducer, [
 	}
 	for i, g := range gs {
 		slots[i] = g.slot
-		row := fr.ReproducerRow{
-			Kind:   fr.RowDecode,
+		row := iket.ReproducerRow{
+			Kind:   iket.RowDecode,
 			Seq:    uint32(i),
 			Pos:    int32(rows[g.first].Pos),
 			SeqLen: int32(rows[g.first].Pos + g.n),
 			Output: g.output,
 		}
 		if g.prompt {
-			row.Kind = fr.RowPrompt
+			row.Kind = iket.RowPrompt
 		}
 		for _, x := range rows[g.first : g.first+g.n] {
 			row.Tokens = append(row.Tokens, x.Token)
 		}
-		if m.KVSource == fr.KVPrefill {
+		if m.KVSource == iket.KVPrefill {
 			if row.Prefix, err = shadow.Prefix(g.slot, int(row.Pos)); err != nil {
 				return nil, nil, fmt.Errorf("reproducer: %w", err)
 			}
@@ -212,7 +212,7 @@ type KVSpan struct{ Slot, N int }
 
 // Spans returns the KV span of each of r's rows, where row i runs on
 // slot slots[i].
-func Spans(r *fr.Reproducer, slots []int) []KVSpan {
+func Spans(r *iket.Reproducer, slots []int) []KVSpan {
 	spans := make([]KVSpan, len(r.Rows))
 	for i, row := range r.Rows {
 		spans[i] = KVSpan{Slot: slots[i], N: int(row.Pos)}
@@ -300,7 +300,7 @@ type Plan struct {
 // row i slot i, and rebuilds its KV in prefill steps of at most chunk
 // rows. It refuses a reproducer whose row i does not have Seq i, as
 // Build writes them.
-func PlanReplay(r *fr.Reproducer, slots, chunk int) (Plan, error) {
+func PlanReplay(r *iket.Reproducer, slots, chunk int) (Plan, error) {
 	if len(r.Rows) > slots {
 		return Plan{}, fmt.Errorf("replay: %d reproducer rows, step has %d slots", len(r.Rows), slots)
 	}
@@ -314,7 +314,7 @@ func PlanReplay(r *fr.Reproducer, slots, chunk int) (Plan, error) {
 			return Plan{}, fmt.Errorf("replay: row %d has seq %d", i, row.Seq)
 		}
 		p.Slots = append(p.Slots, i)
-		prompt := row.Kind == fr.RowPrompt
+		prompt := row.Kind == iket.RowPrompt
 		for j, tok := range row.Tokens {
 			p.Rows = append(p.Rows, Row{Token: tok, Slot: i, Pos: int(row.Pos) + j, Prompt: prompt})
 		}
@@ -338,12 +338,12 @@ func PlanReplay(r *fr.Reproducer, slots, chunk int) (Plan, error) {
 // Load reads the bundle at path and returns its validated reproducer and
 // its KV pages, if it carries them. It refuses a bundle whose recorded
 // input or KV page hash does not match.
-func Load(path string) (*fr.Reproducer, []byte, error) {
+func Load(path string) (*iket.Reproducer, []byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	b, err := fr.ReadBundle(bytes.NewReader(data))
+	b, err := iket.ReadBundle(bytes.NewReader(data))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -352,7 +352,7 @@ func Load(path string) (*fr.Reproducer, []byte, error) {
 		return nil, nil, err
 	}
 	var kv []byte
-	if r.KVSource == fr.KVPages {
+	if r.KVSource == iket.KVPages {
 		kv = b.Files[r.KVFile]
 	}
 	return r, kv, nil
@@ -379,7 +379,7 @@ type Report struct {
 }
 
 // NewReport returns the report of a replay of r, with no timings yet.
-func NewReport(r *fr.Reproducer) *Report {
+func NewReport(r *iket.Reproducer) *Report {
 	return &Report{StepID: r.StepID, InputHash: r.InputHash, KVSource: r.KVSource, Cause: r.Cause, Tracing: r.Tracing, CapturedNs: r.StepTimeNs}
 }
 
@@ -451,7 +451,7 @@ func WeightsHash(modelHash string) (string, error) {
 
 // Diff names the hashed input fields in which got differs from want,
 // comma-separated, for a refusal message, or returns "no field".
-func Diff(want, got *fr.Reproducer) string {
+func Diff(want, got *iket.Reproducer) string {
 	var d []string
 	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 	if want.Version != got.Version {

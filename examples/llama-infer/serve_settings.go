@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
@@ -287,11 +287,11 @@ func flightOptionsFromSettings(snapshot *servesettings.Snapshot, base serveFligh
 	t := snapshot.Tracing
 	base.TTFTTarget = time.Duration(t.TailTTFTThresholdMS * float64(time.Millisecond))
 	base.ITLTarget = time.Duration(t.TailITLThresholdMS * float64(time.Millisecond))
-	sample, err := cudaotlp.ParseTraceSample(t.Sample)
+	sample, err := cudaprof.ParseTraceSample(t.Sample)
 	if err != nil {
 		return base, err
 	}
-	if sample.Kind == cudaotlp.SampleTail {
+	if sample.Kind == cudaprof.SampleTail {
 		base.StepThreshold = sample.Threshold
 	}
 	base.ignoreErrors = !t.TailKeepOnError

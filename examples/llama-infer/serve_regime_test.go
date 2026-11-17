@@ -9,7 +9,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/regime"
-	"github.com/tmc/lib/nvidia/x/changeadmission"
+	"github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 type fakeRegimeClock struct {
@@ -43,20 +43,20 @@ type regimeHarness struct {
 	clock   *fakeRegimeClock
 	calls   atomic.Int32
 	started chan regime.Features
-	release chan changeadmission.Verdict
+	release chan eval.AdmissionVerdict
 }
 
 func newRegimeHarness(t *testing.T) *regimeHarness {
 	t.Helper()
-	h := &regimeHarness{clock: &fakeRegimeClock{t: time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)}, started: make(chan regime.Features, 8), release: make(chan changeadmission.Verdict)}
-	w, err := newServeRegimeWatcher(func(ctx context.Context, f regime.Features) (changeadmission.Verdict, string) {
+	h := &regimeHarness{clock: &fakeRegimeClock{t: time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)}, started: make(chan regime.Features, 8), release: make(chan eval.AdmissionVerdict)}
+	w, err := newServeRegimeWatcher(func(ctx context.Context, f regime.Features) (eval.AdmissionVerdict, string) {
 		h.calls.Add(1)
 		h.started <- f
 		select {
 		case v := <-h.release:
 			return v, "test"
 		case <-ctx.Done():
-			return changeadmission.Withheld, ctx.Err().Error()
+			return eval.Withheld, ctx.Err().Error()
 		}
 	}, h.clock.now, t.Logf)
 	if err != nil {
@@ -146,7 +146,7 @@ func TestServeRegimeReextract(t *testing.T) {
 	if s.Admitted != 0 || cur != "chat" || s.Fallbacks == 0 {
 		t.Errorf("pending: stats %+v, current %s; want fallbacks on chat, nothing admitted", s, cur)
 	}
-	h.release <- changeadmission.Retained
+	h.release <- eval.Retained
 	h.wait(t, func(s regime.Stats) bool { return s.Admitted == 1 })
 	h.feed(5*time.Minute, 50000, 100)
 	s, cur = h.stats()
@@ -159,7 +159,7 @@ func TestServeRegimeReextract(t *testing.T) {
 // RETAINED: a round that could not run, and one that ran but promoted no
 // candidate.
 func TestServeRegimeRefused(t *testing.T) {
-	for _, v := range []changeadmission.Verdict{changeadmission.Withheld, changeadmission.Rejected} {
+	for _, v := range []eval.AdmissionVerdict{eval.Withheld, eval.Rejected} {
 		t.Run(string(v), func(t *testing.T) {
 			h := newRegimeHarness(t)
 			h.feed(5*time.Minute, 50000, 100)

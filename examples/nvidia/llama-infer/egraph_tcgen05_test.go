@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudadevicetable"
-	"github.com/tmc/lib/nvidia/x/cudadtype"
-	"github.com/tmc/lib/nvidia/x/cudahostemu"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
-	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
+	"github.com/tmc/lib/nvidia/x/isa/devicetable"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 func TestCheckEgraphTarget(t *testing.T) {
@@ -38,7 +38,7 @@ func TestCheckEgraphTarget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.dev+"/"+tt.target, func(t *testing.T) {
-			p, err := cudadevicetable.LookupProfile(tt.target)
+			p, err := devicetable.LookupProfile(tt.target)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +85,7 @@ func TestEgraphDecoderTCGen05Emulated(t *testing.T) {
 	if testing.Short() {
 		t.Skip("emulates a whole decode step on the host")
 	}
-	if _, err := cudahostemu.Compiler(); err != nil {
+	if _, err := hostemu.Compiler(); err != nil {
 		t.Skip("no host C++ compiler; emulated decode not run")
 	}
 	cfg := tcgen05Config
@@ -151,7 +151,7 @@ func TestEgraphDecoderTCGen05Emulated(t *testing.T) {
 type emuDecoder struct {
 	eg       *egraphDecoder
 	cfg      *ModelConfig
-	bufs     []cudahostemu.Buffer
+	bufs     []hostemu.Buffer
 	names    map[driver.Function]string
 	maps     map[*driver.TensorMap]string // map → eg_umma_tmap_2d arguments
 	mapOrder []*driver.TensorMap
@@ -230,7 +230,7 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOp
 			for _, d := range tmp.Shape {
 				n *= d
 			}
-			init := cudahostemu.Poison(n)
+			init := hostemu.Poison(n)
 			if counters[tmp.Name] {
 				init = make([]byte, n)
 			}
@@ -252,20 +252,20 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOp
 	}
 	e.alloc("embed", bf16le(w.EmbedTokens))
 	e.b = egraphBuffers{
-		x:        e.alloc("x", cudahostemu.Poison(4*h)),
-		x2:       e.alloc("x2", cudahostemu.Poison(4*h)),
-		xn:       e.alloc("xn", cudahostemu.Poison(2*h)),
-		qkv:      e.alloc("qkv", cudahostemu.Poison(2*(qDim+2*kvDim))),
-		attnOut:  e.alloc("attn_out", cudahostemu.Poison(4*qDim)),
+		x:        e.alloc("x", hostemu.Poison(4*h)),
+		x2:       e.alloc("x2", hostemu.Poison(4*h)),
+		xn:       e.alloc("xn", hostemu.Poison(2*h)),
+		qkv:      e.alloc("qkv", hostemu.Poison(2*(qDim+2*kvDim))),
+		attnOut:  e.alloc("attn_out", hostemu.Poison(4*qDim)),
 		norm:     e.alloc("norm", f32le(w.Norm)),
 		lmHead:   e.alloc("lm_head", bf16le(w.LMHead)),
-		logits:   e.alloc("logits", cudahostemu.Poison(4*cfg.VocabSize)),
-		qbf:      e.alloc("qbf", cudahostemu.Poison(2*qDim)),
+		logits:   e.alloc("logits", hostemu.Poison(4*cfg.VocabSize)),
+		qbf:      e.alloc("qbf", hostemu.Poison(2*qDim)),
 		cs:       e.alloc("cos_sin", f32le(cs)),
 		ropePage: e.alloc("rope_page", i32le([]int32{0})),
 		seqLen1:  e.alloc("seqlen1", i32le([]int32{1})),
 		pages:    e.alloc("pages", i32le(pages)),
-		ws:       e.alloc("ws", cudahostemu.Poison(4*plans.sdpa.WorkspaceFloats(1))),
+		ws:       e.alloc("ws", hostemu.Poison(4*plans.sdpa.WorkspaceFloats(1))),
 	}
 	weights[e.b.lmHead] = true
 	for i, l := range w.Layers {
@@ -315,7 +315,7 @@ func newEmuDecoder(t *testing.T, cfg *ModelConfig, w *ModelWeights, opt egraphOp
 
 // alloc adds a buffer holding data and returns its synthetic address.
 func (e *emuDecoder) alloc(name string, data []byte) driver.DevicePtr {
-	e.bufs = append(e.bufs, cudahostemu.Buffer{Name: name, CType: "uint8_t", Data: data})
+	e.bufs = append(e.bufs, hostemu.Buffer{Name: name, CType: "uint8_t", Data: data})
 	return driver.DevicePtr(len(e.bufs)) << 32
 }
 
@@ -423,14 +423,14 @@ memcpy((float*)emu_logits + pos * %d, lg, %d);
 tok = best;
 }`, cfg.VocabSize, cfg.VocabSize, 4*cfg.VocabSize)
 	bufs := append(slices.Clone(e.bufs),
-		cudahostemu.Buffer{Name: "emu_logits", CType: "uint8_t", Data: cudahostemu.Poison(4 * steps * cfg.VocabSize)},
-		cudahostemu.Buffer{Name: "emu_tokens", CType: "uint8_t", Data: make([]byte, 4*steps)})
-	res, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+		hostemu.Buffer{Name: "emu_logits", CType: "uint8_t", Data: hostemu.Poison(4 * steps * cfg.VocabSize)},
+		hostemu.Buffer{Name: "emu_tokens", CType: "uint8_t", Data: make([]byte, 4*steps)})
+	res, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
 		Source:  src + emuCall,
 		Launch:  b.String(),
 		Buffers: bufs,
 	})
-	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+	if errors.Is(err, hostemu.ErrNoCompiler) {
 		t.Skip("no host C++ compiler; emulated decode not run")
 	}
 	if err != nil {
@@ -484,7 +484,7 @@ func randomBF16Weights(cfg *ModelConfig, r *rand.Rand) *ModelWeights {
 func bf16le(v []float32) []byte {
 	b := make([]byte, 2*len(v))
 	for i, f := range v {
-		binary.LittleEndian.PutUint16(b[2*i:], cudadtype.BF16bits(f))
+		binary.LittleEndian.PutUint16(b[2*i:], cuda.BF16bits(f))
 	}
 	return b
 }

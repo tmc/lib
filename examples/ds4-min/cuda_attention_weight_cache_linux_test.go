@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
 
 const cudaAttentionWeightCacheNew = `  float denom=expf(sinks[head]-maximum);
@@ -36,7 +36,7 @@ const cudaAttentionWeightCacheOld = `  float denom=expf(sinks[head]-maximum);
 
 func cudaAttentionKernel(t *testing.T, r *cudaFoundation, source, name string) driver.Function {
 	t.Helper()
-	program, err := nvrtcx.Compile(source, nvrtcx.WithName(name+".cu"), nvrtcx.WithArch(r.major, r.minor))
+	program, err := nvrtc.Compile(source, nvrtc.WithName(name+".cu"), nvrtc.WithArch(r.major, r.minor))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/egraph/qualify"
-	"github.com/tmc/lib/nvidia/x/nvtelemetry"
-	"github.com/tmc/lib/nvidia/x/pairedtiming"
+	"github.com/tmc/lib/nvidia/x/host/timing"
+	qualify "github.com/tmc/lib/nvidia/x/ir/rank"
+	"github.com/tmc/lib/nvidia/x/obs/telemetry"
 )
 
 type flightClockMonitor struct {
@@ -18,7 +18,7 @@ type flightClockMonitor struct {
 	candidateClock float64
 	unavailable    bool
 	mismatch       bool
-	windows        []nvtelemetry.SpanWindow
+	windows        []telemetry.SpanWindow
 	arms           []bool
 	failAt         int
 	failure        error
@@ -37,14 +37,14 @@ func (m *flightClockMonitor) run(candidate bool) (time.Duration, error) {
 	}
 	return 100 * time.Microsecond, nil
 }
-func (m *flightClockMonitor) Window(start, end int64) nvtelemetry.SpanWindow {
+func (m *flightClockMonitor) Window(start, end int64) telemetry.SpanWindow {
 	clock := 2000.0
 	if m.candidate {
 		clock = m.candidateClock
 	}
-	w := nvtelemetry.SpanWindow{Start: start, End: end, Period: 20 * time.Millisecond, Samples: 5, Coverage: 1, SMClockMHz: nvtelemetry.FieldSummary{Samples: 5, Min: uint64(clock), Max: uint64(clock), Mean: clock}}
+	w := telemetry.SpanWindow{Start: start, End: end, Period: 20 * time.Millisecond, Samples: 5, Coverage: 1, SMClockMHz: telemetry.FieldSummary{Samples: 5, Min: uint64(clock), Max: uint64(clock), Mean: clock}}
 	if m.unavailable {
-		w.Unavailable = nvtelemetry.ReasonNoSamples
+		w.Unavailable = telemetry.ReasonNoSamples
 	}
 	if m.mismatch {
 		w.Start++
@@ -54,8 +54,8 @@ func (m *flightClockMonitor) Window(start, end int64) nvtelemetry.SpanWindow {
 }
 func flightClockEvidence() (HoldoutGateConfig, qualify.HoldoutCandidateEvidence) {
 	id := qualify.MeasuredIdentity{Context: sha256.Sum256([]byte("clock context")), Admission: sha256.Sum256([]byte("clock admission"))}
-	block := pairedtiming.Block{A1: 100, B1: 90, B2: 90, A2: 100}
-	ev := qualify.HoldoutCandidateEvidence{Screen: qualify.MeasuredPair{Identity: id, Reference: "baseline", Candidate: "candidate", Blocks: []pairedtiming.Block{block, block, block}}, HoldoutBlocks: []pairedtiming.Block{block, block, block, block, block, block}, ReferenceTokens: []int{1, 2}, CandidateTokens: []int{1, 2}}
+	block := timing.Block{A1: 100, B1: 90, B2: 90, A2: 100}
+	ev := qualify.HoldoutCandidateEvidence{Screen: qualify.MeasuredPair{Identity: id, Reference: "baseline", Candidate: "candidate", Blocks: []timing.Block{block, block, block}}, HoldoutBlocks: []timing.Block{block, block, block, block, block, block}, ReferenceTokens: []int{1, 2}, CandidateTokens: []int{1, 2}}
 	return HoldoutGateConfig{Identity: id, PairTimeUnit: time.Microsecond}, ev
 }
 func TestSelectMeasuredHoldoutTelemetry(t *testing.T) {
@@ -72,7 +72,7 @@ func TestSelectMeasuredHoldoutTelemetry(t *testing.T) {
 			// Historical holdout timings cannot pass. Requested telemetry must
 			// measure fresh arms rather than stamp windows onto these old blocks.
 			for i := range ev.HoldoutBlocks {
-				ev.HoldoutBlocks[i] = pairedtiming.Block{A1: 100, B1: 100, B2: 100, A2: 100}
+				ev.HoldoutBlocks[i] = timing.Block{A1: 100, B1: 100, B2: 100, A2: 100}
 			}
 			monitor := &flightClockMonitor{candidateClock: tc.clock, unavailable: tc.unavailable}
 			cfg.Telemetry = &HoldoutTelemetry{Monitor: monitor, RunArm: monitor.run}
@@ -112,7 +112,7 @@ func TestSelectMeasuredHoldoutTelemetryMissingAndErrors(t *testing.T) {
 			case "no monitor":
 				cfg.Telemetry.Monitor = nil
 			case "typed nil monitor":
-				cfg.Telemetry.Monitor = (*nvtelemetry.Monitor)(nil)
+				cfg.Telemetry.Monitor = (*telemetry.Monitor)(nil)
 			case "no runner":
 				cfg.Telemetry.RunArm = nil
 			case "trial failure":
@@ -150,19 +150,19 @@ func ExampleHoldoutTelemetry() {
 }
 
 func TestHoldoutGPUBlockMapping(t *testing.T) {
-	block := pairedtiming.Block{A1: 100, B1: 90, B2: 91, A2: 101}
+	block := timing.Block{A1: 100, B1: 90, B2: 91, A2: 101}
 	gpu := holdoutGPUBlock{}
 	for i := range gpu {
 		gpu[i].Start = int64(i + 1)
 	}
-	pairs, err := HoldoutBlocksToABBAPairs([]pairedtiming.Block{block}, time.Microsecond, true, gpu)
+	pairs, err := HoldoutBlocksToABBAPairs([]timing.Block{block}, time.Microsecond, true, gpu)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pairs[0].BaselineGPU.Start != 1 || pairs[0].CandidateGPU.Start != 2 || pairs[1].CandidateGPU.Start != 3 || pairs[1].BaselineGPU.Start != 4 {
 		t.Fatalf("wrong arm mapping: %+v %+v", pairs[0], pairs[1])
 	}
-	if _, err := HoldoutBlocksToABBAPairs([]pairedtiming.Block{block, block}, time.Microsecond, true, gpu); err == nil {
+	if _, err := HoldoutBlocksToABBAPairs([]timing.Block{block, block}, time.Microsecond, true, gpu); err == nil {
 		t.Fatal("accepted missing telemetry block")
 	}
 }

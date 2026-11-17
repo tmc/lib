@@ -8,9 +8,8 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudasample"
+
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
 // A serveSampler draws the tokens of a step's sampled output rows with
@@ -28,8 +27,8 @@ type serveSampler struct {
 	// params holds each output row's parameters; a sampled step copies
 	// serveStep.sampleHost to it before it launches, so a captured graph
 	// serves any parameters.
-	params  cudamem.Slice[cudasample.SampleRowParams]
-	scratch cudamem.Slice[uint32]
+	params  cuda.Slice[cudasample.SampleRowParams]
+	scratch cuda.Slice[uint32]
 }
 
 // ensureSampler compiles and loads SampleRows and allocates its buffers
@@ -50,11 +49,11 @@ func (s *serveStep) ensureSampler() error {
 	if sp.mod, err = loadCUDAProgram(s.dev, compiled); err != nil {
 		return fmt.Errorf("sampler: %w", err)
 	}
-	if err := cudalaunch.BindOwned(sp.mod, &sp.k); err != nil {
+	if err := cuda.Bind(sp.mod, &sp.k); err != nil {
 		return errors.Join(fmt.Errorf("sampler: %w", err), sp.mod.Close())
 	}
-	sp.params = cudamem.AllocIn[cudasample.SampleRowParams](s.arena, "serve-sample-params", serveOutputRows)
-	sp.scratch = cudamem.AllocIn[uint32](s.arena, "serve-sample-scratch", serveOutputRows*cudasample.SampleScratchWords)
+	sp.params = cuda.AllocIn[cudasample.SampleRowParams](s.arena, "serve-sample-params", serveOutputRows)
+	sp.scratch = cuda.AllocIn[uint32](s.arena, "serve-sample-scratch", serveOutputRows*cudasample.SampleScratchWords)
 	if err := s.arena.Err(); err != nil {
 		return errors.Join(fmt.Errorf("sampler: %w", err), sp.mod.Close())
 	}
@@ -67,7 +66,7 @@ func (s *serveStep) ensureSampler() error {
 
 // sampleOps returns the SampleRows launches of a sampled step with mo
 // output rows, whose argmax tokens are in outTokens.
-func (s *serveStep) sampleOps(mo int, outTokens cudamem.Slice[int32]) []serveOp {
+func (s *serveStep) sampleOps(mo int, outTokens cuda.Slice[int32]) []serveOp {
 	vocab := s.cfg.VocabSize
 	ops := make([]serveOp, cudasample.SamplePasses)
 	for pass := range ops {

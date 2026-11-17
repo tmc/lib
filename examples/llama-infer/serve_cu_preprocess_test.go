@@ -5,7 +5,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -107,7 +107,7 @@ func TestServeTraceCompileDefines(t *testing.T) {
 		{false, false, []string{"-DLLAMA_SERVE_IKET=1"}},
 		{false, true, []string{"-DLLAMA_SERVE_IKET=1", "-DSERVE_IKET_NO_SUBSTAGES=1"}},
 	} {
-		flags, err := nvrtcx.CompileFlags(serveKernelOptions(nvrtcx.WithPhysicalArch(8, 9), tc.disable, tc.noSub)...)
+		flags, err := nvrtc.CompileFlags(serveKernelOptions(nvrtc.WithPhysicalArch(8, 9), tc.disable, tc.noSub)...)
 		if err != nil {
 			t.Fatal(err)
 		}

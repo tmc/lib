@@ -10,10 +10,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagraph"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	cudagraph "github.com/tmc/lib/nvidia/x/cuda/graph"
+
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 //go:embed afmoe_spec_graph.cu
@@ -100,19 +99,19 @@ type AfmoeWholeStepState struct {
 	NumMoELayers     int
 	MaxSeqLen        int
 	MaxOutputTokens  int
-	StepMeta         cudamem.Slice[int32]
-	DraftTokens      cudamem.Slice[int32]
-	VerifyLogitsF32  cudamem.Slice[float32]
-	VerifyLogitsBF16 cudamem.Slice[uint16]
-	TargetArgmax     cudamem.Slice[int32]
-	VerifyTaps       cudamem.Slice[float32]
-	ActiveTap        cudamem.Slice[float32]
-	OutputTokens     cudamem.Slice[int32]
-	OutputLen        cudamem.Slice[int32]
-	LayerFaults      cudamem.Slice[int32]
-	StickyFault      cudamem.Slice[int32]
-	Halted           cudamem.Slice[int32]
-	EOSTokens        cudamem.Slice[int32]
+	StepMeta         cuda.Slice[int32]
+	DraftTokens      cuda.Slice[int32]
+	VerifyLogitsF32  cuda.Slice[float32]
+	VerifyLogitsBF16 cuda.Slice[uint16]
+	TargetArgmax     cuda.Slice[int32]
+	VerifyTaps       cuda.Slice[float32]
+	ActiveTap        cuda.Slice[float32]
+	OutputTokens     cuda.Slice[int32]
+	OutputLen        cuda.Slice[int32]
+	LayerFaults      cuda.Slice[int32]
+	StickyFault      cuda.Slice[int32]
+	Halted           cuda.Slice[int32]
+	EOSTokens        cuda.Slice[int32]
 }
 
 // VerifyTokens returns the number of tokens verified per graph replay
@@ -289,7 +288,7 @@ func (b *AfmoeWholeStepGraphBuilder) EmitClearLayerFaults(emit afmoeKernelEmitte
 	}
 	grid := uint32((n + 255) / 256)
 	return emit(
-		cudalaunch.Kernel(b.Kernels.ClearLayerFaults).Grid(grid, 1, 1).Block(256, 1, 1),
+		cuda.RawKernel(b.Kernels.ClearLayerFaults).Grid(grid, 1, 1).Block(256, 1, 1),
 		b.State.LayerFaults, int32(n),
 	)
 }
@@ -313,7 +312,7 @@ func (b *AfmoeWholeStepGraphBuilder) EmitArgmax(emit afmoeKernelEmitter) error {
 			return errors.New("afmoe spec graph: invalid VerifyLogitsBF16 slice")
 		}
 		return emit(
-			cudalaunch.Kernel(b.Kernels.ArgmaxTokensBF16).Grid(uint32(numTokens), 1, 1).Block(256, 1, 1),
+			cuda.RawKernel(b.Kernels.ArgmaxTokensBF16).Grid(uint32(numTokens), 1, 1).Block(256, 1, 1),
 			s.VerifyLogitsBF16, s.TargetArgmax, int32(numTokens), int32(s.VocabSize),
 		)
 	}
@@ -324,7 +323,7 @@ func (b *AfmoeWholeStepGraphBuilder) EmitArgmax(emit afmoeKernelEmitter) error {
 		return errors.New("afmoe spec graph: invalid VerifyLogitsF32 slice")
 	}
 	return emit(
-		cudalaunch.Kernel(b.Kernels.ArgmaxTokensF32).Grid(uint32(numTokens), 1, 1).Block(256, 1, 1),
+		cuda.RawKernel(b.Kernels.ArgmaxTokensF32).Grid(uint32(numTokens), 1, 1).Block(256, 1, 1),
 		s.VerifyLogitsF32, s.TargetArgmax, int32(numTokens), int32(s.VocabSize),
 	)
 }
@@ -342,7 +341,7 @@ func (b *AfmoeWholeStepGraphBuilder) EmitFaultLatch(emit afmoeKernelEmitter) err
 		return errors.New("afmoe spec graph: missing LayerFaults or StickyFault slice")
 	}
 	return emit(
-		cudalaunch.Kernel(b.Kernels.FaultLatchAt).Grid(1, 1, 1).Block(256, 1, 1),
+		cuda.RawKernel(b.Kernels.FaultLatchAt).Grid(1, 1, 1).Block(256, 1, 1),
 		s.LayerFaults, int32(s.NumMoELayers), s.StickyFault, int32(s.StickyFault.Len()), int32(0),
 	)
 }
@@ -362,7 +361,7 @@ func (b *AfmoeWholeStepGraphBuilder) EmitSpecAccept(emit afmoeKernelEmitter) err
 	}
 	s := b.State
 	return emit(
-		cudalaunch.Kernel(fn).Grid(1, 1, 1).Block(256, 1, 1),
+		cuda.RawKernel(fn).Grid(1, 1, 1).Block(256, 1, 1),
 		s.DraftTokens,
 		s.TargetArgmax,
 		int32(s.DraftCount),
@@ -486,7 +485,7 @@ func (b *AfmoeWholeStepGraphBuilder) BuildWholeStepGraph(dev *cuda.Device) (*Afm
 	}
 	return b.BuildWholeStepGraphWith(
 		func() (*cudagraph.Graph, error) { return cudagraph.New(dev) },
-		func(g *cudagraph.Graph, l *cudalaunch.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error) {
+		func(g *cudagraph.Graph, l *cuda.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error) {
 			return g.AddLauncher(l, args, deps...)
 		},
 		(*cudagraph.Graph).Instantiate,
@@ -498,8 +497,8 @@ func (b *AfmoeWholeStepGraphBuilder) BuildWholeStepGraph(dev *cuda.Device) (*Afm
 			return driver.CtxSynchronize()
 		},
 		nil,
-		func(e *cudagraph.Exec) error { return e.Destroy() },
-		func(g *cudagraph.Graph) error { return g.Destroy() },
+		func(e *cudagraph.Exec) error { return e.Close() },
+		func(g *cudagraph.Graph) error { return g.Close() },
 	)
 }
 
@@ -507,7 +506,7 @@ func (b *AfmoeWholeStepGraphBuilder) BuildWholeStepGraph(dev *cuda.Device) (*Afm
 // using caller-supplied graph construction, launch, sync, and readout callbacks.
 func (b *AfmoeWholeStepGraphBuilder) BuildWholeStepGraphWith(
 	newGraph func() (*cudagraph.Graph, error),
-	addNode func(g *cudagraph.Graph, l *cudalaunch.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error),
+	addNode func(g *cudagraph.Graph, l *cuda.Launcher, args []any, deps ...*cudagraph.Node) (*cudagraph.Node, error),
 	instantiate func(g *cudagraph.Graph) (*cudagraph.Exec, error),
 	launchExec func(e *cudagraph.Exec, stream *cuda.Stream) error,
 	syncEpoch func(stream *cuda.Stream) error,
@@ -543,7 +542,7 @@ func (b *AfmoeWholeStepGraphBuilder) BuildWholeStepGraphWith(
 	}()
 
 	var prev []*cudagraph.Node
-	if err = b.EmitWholeStep(func(l *cudalaunch.Launcher, args ...any) error {
+	if err = b.EmitWholeStep(func(l *cuda.Launcher, args ...any) error {
 		desc, derr := l.Describe()
 		if derr != nil {
 			return derr

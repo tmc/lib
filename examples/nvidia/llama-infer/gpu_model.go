@@ -5,14 +5,13 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/cudasample"
+	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
-	"github.com/tmc/lib/nvidia/x/cudakv"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+
+	cudaattn "github.com/tmc/lib/nvidia/x/nn/attn"
+	cudakv "github.com/tmc/lib/nvidia/x/nn/kv"
 )
 
 // GPULayerWeights holds GPU-resident parameter slices for one transformer layer.
@@ -23,14 +22,14 @@ import (
 // e-graph decoder reads them; WQ, WK, WV, WGate and WUp are borrowed views
 // of them. Otherwise WQKV and WGateUp are zero.
 type GPULayerWeights struct {
-	InputNorm cudamem.Slice[float32]
-	PostNorm  cudamem.Slice[float32]
+	InputNorm cuda.Slice[float32]
+	PostNorm  cuda.Slice[float32]
 	WQ        deviceWeight
 	WK        deviceWeight
 	WV        deviceWeight
-	QBias     cudamem.Slice[float32]
-	KBias     cudamem.Slice[float32]
-	VBias     cudamem.Slice[float32]
+	QBias     cuda.Slice[float32]
+	KBias     cuda.Slice[float32]
+	VBias     cuda.Slice[float32]
 	WO        deviceWeight
 	WGate     deviceWeight
 	WUp       deviceWeight
@@ -45,25 +44,25 @@ type GPUModelWeights struct {
 	DType       weightDType
 	EmbedTokens deviceWeight
 	Layers      []GPULayerWeights
-	Norm        cudamem.Slice[float32]
+	Norm        cuda.Slice[float32]
 	LMHead      deviceWeight
 }
 
 // GPUScratchpad holds intermediate GPU-resident activation and logit buffers.
 type GPUScratchpad struct {
-	X            cudamem.Slice[float32]
-	NormX        cudamem.Slice[float32]
-	Q            cudamem.Slice[float32]
-	K            cudamem.Slice[float32]
-	V            cudamem.Slice[float32]
-	AttnOut      cudamem.Slice[float32]
-	Gate         cudamem.Slice[float32]
-	Up           cudamem.Slice[float32]
-	FFNAct       cudamem.Slice[float32]
-	FFNOut       cudamem.Slice[float32]
-	Logits       cudamem.Slice[float32]
-	TokenIn      cudamem.Slice[int32]
-	TokenOut     cudamem.Slice[int32]
+	X            cuda.Slice[float32]
+	NormX        cuda.Slice[float32]
+	Q            cuda.Slice[float32]
+	K            cuda.Slice[float32]
+	V            cuda.Slice[float32]
+	AttnOut      cuda.Slice[float32]
+	Gate         cuda.Slice[float32]
+	Up           cuda.Slice[float32]
+	FFNAct       cuda.Slice[float32]
+	FFNOut       cuda.Slice[float32]
+	Logits       cuda.Slice[float32]
+	TokenIn      cuda.Slice[int32]
+	TokenOut     cuda.Slice[int32]
 	HostTokenIn  []int32
 	HostTokenOut []int32
 }
@@ -73,9 +72,9 @@ type GPUScratchpad struct {
 // the scratchpad holding the buffers it could not free, with both errors.
 func NewGPUScratchpad(dev *cuda.Device, cfg *ModelConfig) (*GPUScratchpad, error) {
 	return newGPUScratchpadWith(cfg,
-		func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) },
-		func(n int) (cudamem.Slice[int32], error) { return cudamem.Alloc[int32](dev, n) },
-		freeOwned[cudamem.Slice[float32]], freeOwned[cudamem.Slice[int32]])
+		func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) },
+		func(n int) (cuda.Slice[int32], error) { return cuda.Alloc[int32](dev, n) },
+		freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])
 }
 
 // newGPUScratchpadWith is NewGPUScratchpad with its device operations as
@@ -84,10 +83,10 @@ func NewGPUScratchpad(dev *cuda.Device, cfg *ModelConfig) (*GPUScratchpad, error
 // succeeds, as freeOwned does. A buffer an allocation returns with its
 // error is kept, and freed with the rest.
 func newGPUScratchpadWith(cfg *ModelConfig,
-	allocF32 func(n int) (cudamem.Slice[float32], error),
-	allocI32 func(n int) (cudamem.Slice[int32], error),
-	freeF32 func(*cudamem.Slice[float32]) error,
-	freeI32 func(*cudamem.Slice[int32]) error) (res *GPUScratchpad, err error) {
+	allocF32 func(n int) (cuda.Slice[float32], error),
+	allocI32 func(n int) (cuda.Slice[int32], error),
+	freeF32 func(*cuda.Slice[float32]) error,
+	freeI32 func(*cuda.Slice[int32]) error) (res *GPUScratchpad, err error) {
 	headDim := cfg.HeadDim()
 	qDim := cfg.NumAttentionHeads * headDim
 	kvDim := cfg.NumKeyValueHeads * headDim
@@ -105,7 +104,7 @@ func newGPUScratchpadWith(cfg *ModelConfig,
 		}
 	}()
 	for _, b := range []struct {
-		dst *cudamem.Slice[float32]
+		dst *cuda.Slice[float32]
 		n   int
 	}{
 		{&sp.X, cfg.HiddenSize},
@@ -133,11 +132,11 @@ func newGPUScratchpadWith(cfg *ModelConfig,
 	return sp, nil
 }
 
-// freeOwned frees *s and then zeroes it. If the free fails, *s is kept
+// freeOwned closes *s and then zeroes it. If the close fails, *s is kept
 // unchanged, so that the caller still owns it and can retry, and the error
-// is returned as is. A zero cudamem.Slice frees as a no-op.
-func freeOwned[S interface{ Free() error }](s *S) error {
-	if err := (*s).Free(); err != nil {
+// is returned as is. A zero cudamem.Slice closes as a no-op.
+func freeOwned[S interface{ Close() error }](s *S) error {
+	if err := (*s).Close(); err != nil {
 		return err
 	}
 	var zero S
@@ -150,14 +149,14 @@ func freeOwned[S interface{ Free() error }](s *S) error {
 // joined and keep their identity for errors.Is. After a successful Free,
 // calling it again does nothing.
 func (sp *GPUScratchpad) Free() error {
-	return sp.release(freeOwned[cudamem.Slice[float32]], freeOwned[cudamem.Slice[int32]])
+	return sp.release(freeOwned[cuda.Slice[float32]], freeOwned[cuda.Slice[int32]])
 }
 
 // release frees every scratchpad buffer with the given functions, which
 // must zero a buffer only when its free succeeds, as freeOwned does.
-func (sp *GPUScratchpad) release(f32 func(*cudamem.Slice[float32]) error, i32 func(*cudamem.Slice[int32]) error) error {
+func (sp *GPUScratchpad) release(f32 func(*cuda.Slice[float32]) error, i32 func(*cuda.Slice[int32]) error) error {
 	var errs []error
-	for _, s := range []*cudamem.Slice[float32]{
+	for _, s := range []*cuda.Slice[float32]{
 		&sp.X, &sp.NormX, &sp.Q, &sp.K, &sp.V, &sp.AttnOut,
 		&sp.Gate, &sp.Up, &sp.FFNAct, &sp.FFNOut, &sp.Logits,
 	} {
@@ -188,8 +187,8 @@ func (w *GPUModelWeights) fused() []*deviceWeight {
 }
 
 // vectors returns pointers to every norm and bias in w, in upload order.
-func (w *GPUModelWeights) vectors() []*cudamem.Slice[float32] {
-	v := []*cudamem.Slice[float32]{&w.Norm}
+func (w *GPUModelWeights) vectors() []*cuda.Slice[float32] {
+	v := []*cuda.Slice[float32]{&w.Norm}
 	for i := range w.Layers {
 		l := &w.Layers[i]
 		v = append(v, &l.InputNorm, &l.PostNorm, &l.QBias, &l.KBias, &l.VBias)
@@ -204,9 +203,9 @@ func (w deviceWeight) Bytes() int64 {
 		return 0
 	}
 	switch b := w.buf.(type) {
-	case cudamem.Slice[float32]:
+	case cuda.Slice[float32]:
 		return int64(b.Len()) * 4
-	case cudamem.Slice[uint16]:
+	case cuda.Slice[uint16]:
 		return int64(b.Len()) * 2
 	case interface{ Bytes() int64 }:
 		return b.Bytes()
@@ -245,12 +244,12 @@ func (w *GPUModelWeights) StreamedBytesPerToken() int64 {
 // joined and keep their identity for errors.Is. After a successful Free,
 // calling it again does nothing.
 func (w *GPUModelWeights) Free() error {
-	return w.free(freeOwned[cudamem.Slice[float32]])
+	return w.free(freeOwned[cuda.Slice[float32]])
 }
 
 // free releases every matrix and frees every vector with vec, which must
 // zero a vector only when its free succeeds, as freeOwned does.
-func (w *GPUModelWeights) free(vec func(*cudamem.Slice[float32]) error) error {
+func (w *GPUModelWeights) free(vec func(*cuda.Slice[float32]) error) error {
 	var errs []error
 	// Release the views of the fused weights before the fused weights.
 	for _, m := range append(w.matrices(), w.fused()...) {
@@ -281,9 +280,9 @@ func tiedHead(w *ModelWeights) bool {
 func uploadModel(dev *cuda.Device, w *ModelWeights, cfg *ModelConfig, dtype weightDType) (*GPUModelWeights, error) {
 	return uploadModelWith(w, cfg, dtype,
 		func(host []float32, dtype weightDType) (deviceWeight, error) { return uploadWeight(dev, host, dtype) },
-		func(n int) (cudamem.Slice[float32], error) { return cudamem.Alloc[float32](dev, n) },
-		(*cudamem.Slice[float32]).CopyFromHost,
-		freeOwned[cudamem.Slice[float32]])
+		func(n int) (cuda.Slice[float32], error) { return cuda.Alloc[float32](dev, n) },
+		(*cuda.Slice[float32]).CopyFromHost,
+		freeOwned[cuda.Slice[float32]])
 }
 
 // uploadModelWith is uploadModel with its device operations as arguments:
@@ -292,9 +291,9 @@ func uploadModel(dev *cuda.Device, w *ModelWeights, cfg *ModelConfig, dtype weig
 // must zero only when the free succeeds, as freeOwned does.
 func uploadModelWith(w *ModelWeights, cfg *ModelConfig, dtype weightDType,
 	upload func(host []float32, dtype weightDType) (deviceWeight, error),
-	alloc func(n int) (cudamem.Slice[float32], error),
-	fill func(dst *cudamem.Slice[float32], host []float32) error,
-	free func(*cudamem.Slice[float32]) error) (res *GPUModelWeights, err error) {
+	alloc func(n int) (cuda.Slice[float32], error),
+	fill func(dst *cuda.Slice[float32], host []float32) error,
+	free func(*cuda.Slice[float32]) error) (res *GPUModelWeights, err error) {
 	if len(w.Layers) != cfg.NumHiddenLayers {
 		return nil, fmt.Errorf("model has %d layers, config says %d", len(w.Layers), cfg.NumHiddenLayers)
 	}
@@ -489,7 +488,7 @@ func enqueueGPUForwardPass(
 	// Check it against the device limit and raise the kernel attribute once per
 	// step; an oversized request fails here instead of at launch.
 	if attnShared > 0 {
-		attnPrep := cudalaunch.Kernel(attnFn).SharedMem(attnShared)
+		attnPrep := cuda.RawKernel(attnFn).SharedMem(attnShared)
 		if stream != nil {
 			attnPrep = attnPrep.On(stream)
 		}
@@ -498,7 +497,7 @@ func enqueueGPUForwardPass(
 		}
 	}
 
-	if err := emitForwardStep(gpuW, cfg, kv.Layer, sp, gm, attnFn, sampleFn, sp.TokenIn, pos, attnShared, func(l *cudalaunch.Launcher, args ...any) error {
+	if err := emitForwardStep(gpuW, cfg, kv.Layer, sp, gm, attnFn, sampleFn, sp.TokenIn, pos, attnShared, func(l *cuda.Launcher, args ...any) error {
 		if stream != nil {
 			l = l.On(stream)
 		}
@@ -548,10 +547,10 @@ func emitForwardStep(
 	gm *GPUModules,
 	attnFn driver.Function,
 	sampleFn driver.Function,
-	tokenSrc cudamem.Slice[int32],
+	tokenSrc cuda.Slice[int32],
 	pos int,
 	attnShared uint32,
-	emit func(l *cudalaunch.Launcher, args ...any) error,
+	emit func(l *cuda.Launcher, args ...any) error,
 ) error {
 	if *fuseEGraphFlag && !fusedKernelsQualified {
 		return fmt.Errorf("-fuse-egraph: fused kernels are not qualified on a device; run without it")
@@ -592,14 +591,14 @@ func emitForwardStep(
 		ropeOrigMax = int32(rs.OriginalMaxPositionEmbeddings)
 	}
 
-	ptrOrNull := func(s cudamem.Slice[float32]) driver.DevicePtr {
+	ptrOrNull := func(s cuda.Slice[float32]) driver.DevicePtr {
 		if s.Len() == 0 {
 			return driver.DevicePtr(0)
 		}
 		return s.Ptr()
 	}
 	nullPtr := driver.DevicePtr(0)
-	launcher := cudalaunch.Kernel
+	launcher := cuda.RawKernel
 
 	// 1. Embedding lookup
 	if err := emit(launcher(embed).Grid(1, 1, 1).Block(256, 1, 1),
@@ -677,7 +676,7 @@ func emitForwardStep(
 		// Step 2c: RoPE
 		if cfg.RoPEScaling.hasLlama3Params() && gm.ropeScaledFn != 0 {
 			rs := cfg.RoPEScaling
-			if err := emit(cudalaunch.Kernel(gm.ropeScaledFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
+			if err := emit(cuda.RawKernel(gm.ropeScaledFn).Grid(uint32(qHeads), 1, 1).Block(uint32(headDim/2), 1, 1),
 				sp.Q, sp.K, int32(pos), int32(qHeads), int32(kvHeads), int32(headDim),
 				cfg.RopeTheta, rs.Factor, rs.LowFreqFactor, rs.HighFreqFactor, int32(rs.OriginalMaxPositionEmbeddings)); err != nil {
 				return err

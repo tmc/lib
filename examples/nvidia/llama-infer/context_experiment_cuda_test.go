@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudatest"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // contextProbeBallast is the size of contextProbeSource's device global,
@@ -79,9 +79,9 @@ func current() driver.Context {
 // its kernel and unloads it with run, which runs each call under the arm's
 // context. It must be called on a goroutine locked to its OS thread.
 func probeModule(dev *cuda.Device, run func(func() error) error) (p contextProbe) {
-	cm, err := nvrtcx.Compile(contextProbeSource,
-		nvrtcx.WithName("context_probe.cu"),
-		nvrtcx.WithDeviceArch(dev),
+	cm, err := nvrtc.Compile(contextProbeSource,
+		nvrtc.WithName("context_probe.cu"),
+		nvrtc.WithDeviceArch(dev),
 	)
 	if err != nil {
 		p.loadErr = fmt.Errorf("compile context probe: %w", releaseErrorOwner(err))

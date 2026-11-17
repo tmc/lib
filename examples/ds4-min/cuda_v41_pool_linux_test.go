@@ -9,8 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv41"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestCUDAV41PoolPartitionsAndMutants(t *testing.T) {
@@ -74,7 +73,7 @@ func TestCUDAV41PoolPartitionsAndMutants(t *testing.T) {
 							t.Fatal(err)
 						}
 						k, s := cudaSynthUpload(t, r, kv[start:end]), cudaSynthUpload(t, r, scores[start:end])
-						var out cudamem.Slice[float32]
+						var out cuda.Slice[float32]
 						if n != 0 {
 							out = cudaSynthUpload(t, r, make([]float32, n))
 						}
@@ -141,7 +140,7 @@ func testCUDAV41PoolAdmission(t *testing.T, pool *cudaV41Pool, r *cudaFoundation
 		input[i] = float32(i) / 16
 	}
 	k, s := cudaSynthUpload(t, r, input), cudaSynthUpload(t, r, input)
-	var empty cudamem.Slice[float32]
+	var empty cuda.Slice[float32]
 	for _, call := range []func() error{
 		func() error { return pool.Append(empty, empty, empty, 0) },
 		func() error { return pool.Append(empty, k, s, 1) },
@@ -197,7 +196,7 @@ func testCUDAV41PoolAdmission(t *testing.T, pool *cudaV41Pool, r *cudaFoundation
 	out := cudaSynthUpload(t, r, make([]float32, width))
 	function := pool.carry
 	pool.carry = 0
-	launches := cudalaunch.TotalLaunches()
+	launches := cuda.TotalLaunches()
 	err := pool.Append(out, k2, s2, 0)
 	pool.carry = function
 	if err == nil {
@@ -206,7 +205,7 @@ func testCUDAV41PoolAdmission(t *testing.T, pool *cudaV41Pool, r *cudaFoundation
 	if pool.valid || pool.position != 0 {
 		t.Fatal("failed launch published frontier")
 	}
-	if cudalaunch.TotalLaunches()-launches != 1 {
+	if cuda.TotalLaunches()-launches != 1 {
 		t.Fatal("error control did not enqueue exactly one real pooling kernel")
 	}
 	if len(pool.pending) != 0 {

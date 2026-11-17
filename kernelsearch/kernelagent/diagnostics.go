@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 )
 
 // DiagnosticInput binds an already collected PC sampling batch to its caller's
@@ -13,9 +13,9 @@ import (
 // No collector is started. This is caller-bound evidence, not native attestation.
 type DiagnosticInput struct {
 	IncumbentID, WorkloadKey, Target, Source string
-	Inventory                                cuptipcsampling.ReasonInventory
+	Inventory                                cuptix.ReasonInventory
 	Selected                                 []uint32
-	Batch                                    cuptipcsampling.Batch
+	Batch                                    cuptix.Batch
 }
 
 // StallCount distinguishes an unsupported/unselected counter from measured zero.

@@ -11,9 +11,8 @@ import (
 	"sync"
 	"time"
 
-	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
-	"github.com/tmc/lib/nvidia/x/cudaotlp"
-	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
+	"github.com/tmc/lib/nvidia/x/obs/iket"
 )
 
 // flightSpanEncoder converts only selected snapshots. Its half of the shared
@@ -33,7 +32,7 @@ type flightSpanEncoder struct {
 	cfg         iket.Config
 }
 
-func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDecision) error {
+func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d iket.TailDecision) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := time.Now()
@@ -57,19 +56,19 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 			return fmt.Errorf("serve flight recorder: calibration: %w", err)
 		}
 		parent := deriveServeHexID(fmt.Sprintf("%s:%d", traceID, step.ID), 8)
-		spans, _, err := cudaotlp.IKETChildSpans(traceID, parent, tr, &cal, &cudaotlp.IKETOptions{Engine: "llama-infer", Pass: "flight", CaptureID: traceID})
+		spans, _, err := cudaprof.IKETChildSpans(traceID, parent, tr, &cal, &cudaprof.IKETOptions{Engine: "llama-infer", Pass: "flight", CaptureID: traceID})
 		if err != nil {
 			return err
 		}
 		stepID := deriveServeHexID(parent+":step", 8)
 		// The kernel parent is explicitly an aggregate envelope, not attribution to
 		// an individual launch. The raw buffer remains authoritative for reprocessing.
-		spans = append([]cudaotlp.Span{
-			{TraceID: traceID, SpanID: stepID, Name: "serve_step", Start: uint64(step.StartNs), End: uint64(step.EndNs), Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep, "step.index": step.ID, "flight.batch_request_ids": flightRequestIDs(step.RequestIDs), "flight.clock_domain": "monotonic"}},
-			{TraceID: traceID, SpanID: parent, ParentID: stepID, Name: "iket_capture_envelope", Start: uint64(step.StartNs), End: uint64(step.EndNs), Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "flight.timing_source": "host_step_envelope", "flight.kernel_attribution": "aggregate_capture", "flight.clock_domain": "monotonic"}},
+		spans = append([]cudaprof.Span{
+			{TraceID: traceID, SpanID: stepID, Name: "serve_step", Start: uint64(step.StartNs), End: uint64(step.EndNs), Attrs: map[string]any{"span_kind": cudaprof.SpanKindStep, "step.index": step.ID, "flight.batch_request_ids": flightRequestIDs(step.RequestIDs), "flight.clock_domain": "monotonic"}},
+			{TraceID: traceID, SpanID: parent, ParentID: stepID, Name: "iket_capture_envelope", Start: uint64(step.StartNs), End: uint64(step.EndNs), Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "flight.timing_source": "host_step_envelope", "flight.kernel_attribution": "aggregate_capture", "flight.clock_domain": "monotonic"}},
 		}, spans...)
 		if tick := step.TestDelayTicks; tick[1] > tick[0] {
-			spans = append(spans, cudaotlp.Span{TraceID: traceID, SpanID: deriveServeHexID(parent+":delay", 8), ParentID: stepID, Name: "flight_test_delay", Start: cal.MapTimestamp(tick[0]), End: cal.MapTimestamp(tick[1]), Attrs: map[string]any{"span_kind": cudaotlp.SpanKindKernel, "flight.timing_source": "globaltimer_bracket", "flight.test_control": true}})
+			spans = append(spans, cudaprof.Span{TraceID: traceID, SpanID: deriveServeHexID(parent+":delay", 8), ParentID: stepID, Name: "flight_test_delay", Start: cal.MapTimestamp(tick[0]), End: cal.MapTimestamp(tick[1]), Attrs: map[string]any{"span_kind": cudaprof.SpanKindKernel, "flight.timing_source": "globaltimer_bracket", "flight.test_control": true}})
 		}
 		known := make(map[string]bool)
 		for _, link := range step.RequestLinks {
@@ -104,13 +103,13 @@ func (e *flightSpanEncoder) encode(ctx context.Context, w io.Writer, d fr.TailDe
 			}
 			count += 1 + len(spans[i].Events)
 		}
-		if _, err := cudaotlp.InspectExport(spans); err != nil {
+		if _, err := cudaprof.InspectExport(spans); err != nil {
 			return fmt.Errorf("serve flight recorder: span schema: %w", err)
 		}
 		if err := e.admitLocked(d.Reason == "healthy", count); err != nil {
 			return err
 		}
-		if err := cudaotlp.WriteSpansJSONL(w, spans); err != nil {
+		if err := cudaprof.WriteSpansJSONL(w, spans); err != nil {
 			return err
 		}
 	}
@@ -132,10 +131,10 @@ func (e *flightSpanEncoder) admitLocked(healthy bool, count int) error {
 		budget = 30000
 	}
 	if e.used+e.healthyUsed+count > budget {
-		return fmt.Errorf("%w: flight spans and events per minute", fr.ErrEscalationRefused)
+		return fmt.Errorf("%w: flight spans and events per minute", iket.ErrEscalationRefused)
 	}
 	if healthy && e.healthyUsed+count > budget/2 {
-		return fmt.Errorf("%w: flight spans and events per minute reserved for incidents", fr.ErrEscalationRefused)
+		return fmt.Errorf("%w: flight spans and events per minute reserved for incidents", iket.ErrEscalationRefused)
 	}
 	return nil
 }
@@ -155,13 +154,13 @@ func flightRequestIDs(ids []string) string { raw, _ := json.Marshal(ids); return
 
 // Freeze only validated contexts supplied by lane43's row bindings. Unknown
 // rows remain batch members without links; no context is synthesized for them.
-func flightRequestLinks(rows []traceRowBinding) []cudaotlp.SpanLink {
+func flightRequestLinks(rows []traceRowBinding) []cudaprof.SpanLink {
 	var known []traceRowBinding
 	for _, r := range rows {
-		if cudaotlp.FormatTraceparent(r.TraceID, r.SpanID, true) == "" {
+		if cudaprof.FormatTraceparent(r.TraceID, r.SpanID, true) == "" {
 			continue
 		}
-		if _, err := cudaotlp.TraceStateValue(r.TraceState, ""); err != nil {
+		if _, err := cudaprof.TraceStateValue(r.TraceState, ""); err != nil {
 			continue
 		}
 		known = append(known, r)

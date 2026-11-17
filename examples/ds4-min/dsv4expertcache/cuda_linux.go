@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
 // CUDAUpload owns one bounded pinned stage and three uniform device slabs.
@@ -230,8 +229,8 @@ func (u *CUDAUpload) destroyEvents() error {
 type cudaUploadDevice struct {
 	device  *cuda.Device
 	stream  *cuda.Stream
-	host    cudamem.HostAllocation[byte]
-	slabs   [3]cudamem.Slice[byte]
+	host    cuda.HostAllocation[byte]
+	slabs   [3]cuda.Slice[byte]
 	strides [3]int
 }
 
@@ -243,12 +242,12 @@ func (b *cudaUploadDevice) allocate(slots int, strides [3]int) error {
 		if err != nil {
 			return err
 		}
-		b.host, err = cudamem.AllocHost[byte](max(strides[0], strides[1], strides[2]))
+		b.host, err = cuda.AllocHost[byte](max(strides[0], strides[1], strides[2]))
 		if err != nil {
 			return err
 		}
 		for i, n := range strides {
-			b.slabs[i], err = cudamem.Alloc[byte](b.device, slots*n)
+			b.slabs[i], err = cuda.Alloc[byte](b.device, slots*n)
 			if err != nil {
 				return err
 			}
@@ -283,17 +282,17 @@ func (b *cudaUploadDevice) drain() error {
 	return b.stream.Synchronize(context.Background())
 }
 func (b *cudaUploadDevice) freeSlab(i int) error {
-	if err := b.slabs[i].Free(); err != nil {
+	if err := b.slabs[i].Close(); err != nil {
 		return err
 	}
-	b.slabs[i] = cudamem.Slice[byte]{}
+	b.slabs[i] = cuda.Slice[byte]{}
 	return nil
 }
 func (b *cudaUploadDevice) freeStage() error {
-	if err := b.host.Free(); err != nil {
+	if err := b.host.Close(); err != nil {
 		return err
 	}
-	b.host = cudamem.HostAllocation[byte]{}
+	b.host = cuda.HostAllocation[byte]{}
 	return nil
 }
 func (b *cudaUploadDevice) destroyStream() error {

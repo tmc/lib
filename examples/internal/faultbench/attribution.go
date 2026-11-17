@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	"github.com/tmc/lib/examples/internal/itltail"
-	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/advise"
 )
 
 // An Attribution is what one tool said about one blinded run, reduced to

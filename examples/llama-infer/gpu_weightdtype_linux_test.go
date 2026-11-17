@@ -8,9 +8,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/cudatest"
+
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // Native acceptance tests for half weight storage.
@@ -135,11 +134,11 @@ func TestCUDAWeightDTypeGEMVMatchesRoundedOracle(t *testing.T) {
 				w := deterministicFloats(dim.in*dim.out, 2)
 				rw := d.RoundTrip(w) // what the device will hold, exactly
 
-				var tracker cudamem.Tracker
-				arena := cudamem.NewTrackedArena(dev, &tracker)
-				defer arena.Free()
-				dx := cudamem.AllocIn[float32](arena, "x", len(x))
-				dout := cudamem.AllocIn[float32](arena, "out", dim.out)
+				var tracker cuda.Tracker
+				arena := cuda.NewTrackedArena(dev, &tracker)
+				defer arena.Close()
+				dx := cuda.AllocIn[float32](arena, "x", len(x))
+				dout := cuda.AllocIn[float32](arena, "out", dim.out)
 				if err := arena.Err(); err != nil {
 					t.Fatal(err)
 				}
@@ -162,7 +161,7 @@ func TestCUDAWeightDTypeGEMVMatchesRoundedOracle(t *testing.T) {
 				}
 
 				var noBias WeightSlice
-				if err := cudalaunch.OwnedKernel(modules.GEMV).Grid(uint32(dim.out), 1, 1).Block(256, 1, 1).On(stream).
+				if err := cuda.OwnedKernel(modules.GEMV).Grid(uint32(dim.out), 1, 1).Block(256, 1, 1).On(stream).
 					Launch(dx, dw, noBias, dout, dim.in, dim.out); err != nil {
 					t.Fatalf("launch: %v", err)
 				}
@@ -210,10 +209,10 @@ func TestCUDAWeightDTypeGEMVNegativeControl(t *testing.T) {
 			corrupt := append([]float32(nil), w...)
 			corrupt[in+7] += 4 // a term the oracle will not have
 
-			arena := cudamem.NewArena(dev)
-			defer arena.Free()
-			dx := cudamem.AllocIn[float32](arena, "x", len(x))
-			dout := cudamem.AllocIn[float32](arena, "out", out)
+			arena := cuda.NewArena(dev)
+			defer arena.Close()
+			dx := cuda.AllocIn[float32](arena, "x", len(x))
+			dout := cuda.AllocIn[float32](arena, "out", out)
 			if err := arena.Err(); err != nil {
 				t.Fatal(err)
 			}
@@ -225,7 +224,7 @@ func TestCUDAWeightDTypeGEMVNegativeControl(t *testing.T) {
 				t.Fatal(err)
 			}
 			var noBias WeightSlice
-			if err := cudalaunch.OwnedKernel(modules.GEMV).Grid(uint32(out), 1, 1).Block(256, 1, 1).On(stream).
+			if err := cuda.OwnedKernel(modules.GEMV).Grid(uint32(out), 1, 1).Block(256, 1, 1).On(stream).
 				Launch(dx, dw, noBias, dout, in, out); err != nil {
 				t.Fatal(err)
 			}
@@ -314,17 +313,17 @@ func TestCUDADeviceConversionMatchesGo(t *testing.T) {
 				patterns[i] = uint16(i)
 			}
 
-			arena := cudamem.NewArena(dev)
-			defer arena.Free()
-			dw := cudamem.AllocIn[uint16](arena, "patterns", n)
-			dout := cudamem.AllocIn[float32](arena, "out", n)
+			arena := cuda.NewArena(dev)
+			defer arena.Close()
+			dw := cuda.AllocIn[uint16](arena, "patterns", n)
+			dout := cuda.AllocIn[float32](arena, "out", n)
 			if err := arena.Err(); err != nil {
 				t.Fatal(err)
 			}
 			if err := dw.CopyFromHost(patterns); err != nil {
 				t.Fatal(err)
 			}
-			if err := cudalaunch.OwnedKernel(probe).Grid(256, 1, 1).Block(256, 1, 1).On(stream).
+			if err := cuda.OwnedKernel(probe).Grid(256, 1, 1).Block(256, 1, 1).On(stream).
 				Launch(dw, dout, n); err != nil {
 				t.Fatalf("launch probe: %v", err)
 			}
@@ -433,12 +432,12 @@ func TestCUDASingleAndBatchFusedAgreeOnOddDimensions(t *testing.T) {
 				up := deterministicFloats(dim.inter, 4)
 				down := deterministicFloats(dim.hidden*dim.inter, 5)
 
-				arena := cudamem.NewArena(dev)
-				defer arena.Free()
-				dg := cudamem.AllocIn[float32](arena, "gate", len(gate))
-				du := cudamem.AllocIn[float32](arena, "up", len(up))
-				single := cudamem.AllocIn[float32](arena, "single", dim.hidden)
-				batched := cudamem.AllocIn[float32](arena, "batched", dim.hidden)
+				arena := cuda.NewArena(dev)
+				defer arena.Close()
+				dg := cuda.AllocIn[float32](arena, "gate", len(gate))
+				du := cuda.AllocIn[float32](arena, "up", len(up))
+				single := cuda.AllocIn[float32](arena, "single", dim.hidden)
+				batched := cuda.AllocIn[float32](arena, "batched", dim.hidden)
 				if err := arena.Err(); err != nil {
 					t.Fatal(err)
 				}
@@ -453,12 +452,12 @@ func TestCUDASingleAndBatchFusedAgreeOnOddDimensions(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				if err := cudalaunch.OwnedKernel(modules.FusedSwiGLU).
+				if err := cuda.OwnedKernel(modules.FusedSwiGLU).
 					Grid(uint32(dim.hidden), 1, 1).Block(256, 1, 1).On(stream).
 					Launch(dg, du, dw, single, dim.hidden, dim.inter); err != nil {
 					t.Fatalf("single launch: %v", err)
 				}
-				if err := cudalaunch.OwnedKernel(modules.BatchFusedSwiGLU).
+				if err := cuda.OwnedKernel(modules.BatchFusedSwiGLU).
 					Grid(uint32(dim.hidden), 1, 1).Block(256, 1, 1).On(stream).
 					Launch(dg, du, dw, batched, dim.hidden, dim.inter, 1); err != nil {
 					t.Fatalf("batch launch: %v", err)
@@ -549,10 +548,10 @@ func TestCUDAEmbeddingLookupOddStride(t *testing.T) {
 					table := deterministicFloats(vocab*hidden, 7)
 					rt := d.RoundTrip(table)
 
-					arena := cudamem.NewArena(dev)
-					defer arena.Free()
-					dtok := cudamem.AllocIn[int32](arena, "tok", 1)
-					dout := cudamem.AllocIn[float32](arena, "out", hidden)
+					arena := cuda.NewArena(dev)
+					defer arena.Close()
+					dtok := cuda.AllocIn[int32](arena, "tok", 1)
+					dout := cuda.AllocIn[float32](arena, "out", hidden)
 					if err := arena.Err(); err != nil {
 						t.Fatal(err)
 					}
@@ -563,7 +562,7 @@ func TestCUDAEmbeddingLookupOddStride(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := cudalaunch.OwnedKernel(modules.Embed).Grid(4, 1, 1).Block(64, 1, 1).On(stream).
+					if err := cuda.OwnedKernel(modules.Embed).Grid(4, 1, 1).Block(64, 1, 1).On(stream).
 						Launch(dw, dtok, dout, hidden); err != nil {
 						t.Fatalf("launch: %v", err)
 					}

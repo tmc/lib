@@ -19,7 +19,7 @@ func TestUntaggedBuildHasNoAOT(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if slices.Contains(pkg.Imports, "github.com/tmc/lib/nvidia/x/cudaprecompiled") {
+		if slices.Contains(pkg.Imports, "github.com/tmc/lib/nvidia/x/compile/fatbin") {
 			t.Errorf("%s: untagged build imports cudaprecompiled", goos)
 		}
 		for _, f := range []string{"serve_aot.go", "serve_iket_aot.go", "forward_aot.go", "kernels_aot_cuda.go", "kernels_aot_tagged.go"} {

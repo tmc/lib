@@ -14,10 +14,9 @@ import (
 
 	"github.com/tmc/lib/nvidia/cublas"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvrtc"
+	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // This is a physical gate, not a host skip counted as qualification. The
@@ -34,18 +33,18 @@ func TestCUDAFlashVisionMatmul(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if err := nvrtc.Load(os.Getenv("DS4_VISION_NVRTC_LIBRARY")); err != nil {
+	if err := rawnvrtc.Load(os.Getenv("DS4_VISION_NVRTC_LIBRARY")); err != nil {
 		t.Fatal(err)
 	}
-	major, minor, err := nvrtc.Version()
+	major, minor, err := rawnvrtc.Version()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib, err := os.ReadFile(nvrtc.Path())
+	lib, err := os.ReadFile(rawnvrtc.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("actual NVRTC library=%s SHA256=%x version=%d.%d", nvrtc.Path(), sha256.Sum256(lib), major, minor)
+	t.Logf("actual NVRTC library=%s SHA256=%x version=%d.%d", rawnvrtc.Path(), sha256.Sum256(lib), major, minor)
 	c, err := os.ReadFile(os.Getenv("DS4_VISION_MATMUL_ORACLE"))
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +107,7 @@ func TestCUDAFlashVisionMatmul(t *testing.T) {
 		source = strings.Replace(source, old, "__float2bfloat16(x[i] + 1.0f)", 1)
 	}
 	load := func(src string) (driver.Module, error) {
-		cm, err := compileFlashVisionCUDA(src, nvrtcx.WithDeviceArch(dev), nvrtcx.WithFlag("--use_fast_math"), nvrtcx.WithFlag("--include-path="+os.Getenv("DS4_VISION_CUDA_INCLUDE")), nvrtcx.WithNoCache())
+		cm, err := compileFlashVisionCUDA(src, nvrtc.WithDeviceArch(dev), nvrtc.WithFlag("--use_fast_math"), nvrtc.WithFlag("--include-path="+os.Getenv("DS4_VISION_CUDA_INCLUDE")), nvrtc.WithNoCache())
 		if err != nil {
 			return 0, err
 		}
@@ -158,13 +157,13 @@ func TestCUDAFlashVisionMatmul(t *testing.T) {
 	for _, rows := range []int{1, 8, 9} {
 		t.Run(fmt.Sprint(rows), func(t *testing.T) {
 			const in, out = 588, 1024
-			a := cudamem.NewArena(dev)
+			a := cuda.NewArena(dev)
 			defer func() {
 				if err := stream.Synchronize(context.Background()); err != nil {
 					t.Error(err)
 					return // preserve storage still referenced by failed work
 				}
-				if err := a.Free(); err != nil {
+				if err := a.Close(); err != nil {
 					t.Error(err)
 				}
 			}()
@@ -176,11 +175,11 @@ func TestCUDAFlashVisionMatmul(t *testing.T) {
 			for i := range x {
 				x[i] = float32((i%37)-18) * 0.018321
 			}
-			wd := cudamem.AllocIn[uint16](a, "weights", len(w))
-			xd := cudamem.AllocIn[float32](a, "input", len(x))
-			gd := cudamem.AllocIn[float32](a, "got", rows*out)
-			cd := cudamem.AllocIn[float32](a, "oracle", rows*out)
-			scratch := cudamem.AllocIn[uint16](a, "activation", len(x))
+			wd := cuda.AllocIn[uint16](a, "weights", len(w))
+			xd := cuda.AllocIn[float32](a, "input", len(x))
+			gd := cuda.AllocIn[float32](a, "got", rows*out)
+			cd := cuda.AllocIn[float32](a, "oracle", rows*out)
+			scratch := cuda.AllocIn[uint16](a, "activation", len(x))
 			if err := a.Err(); err != nil {
 				t.Fatal(err)
 			}

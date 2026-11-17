@@ -5,7 +5,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
-	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"os"
 	"strconv"
 	"testing"
@@ -146,11 +146,11 @@ func TestCUDARouters(t *testing.T) {
 	dLogits := cudaTestAlloc(t, r, 256)
 	dScores := cudaTestAlloc(t, r, 256)
 	dWeights := cudaTestAlloc(t, r, 6)
-	dSelected, err := cudamem.Alloc[int32](r.device, 6)
+	dSelected, err := cuda.Alloc[int32](r.device, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = dSelected.Free() })
+	t.Cleanup(func() { _ = dSelected.Close() })
 	if err := dLogits.CopyFromHost(logits); err != nil {
 		t.Fatal(err)
 	}

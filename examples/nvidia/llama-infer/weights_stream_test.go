@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudamem"
-	"github.com/tmc/lib/nvidia/x/safetensors"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/safetensors"
 )
 
 // memBuffer is a fake device matrix held in host memory. A view shares
@@ -28,7 +28,7 @@ type memBuffer struct {
 
 func (m *memBuffer) Ptr() driver.DevicePtr { return 1 }
 
-func (m *memBuffer) Free() error {
+func (m *memBuffer) Close() error {
 	*m.log = append(*m.log, m.name)
 	return nil
 }
@@ -67,9 +67,9 @@ func (d *memDevice) allocMatrix(n int, dtype weightDType) (deviceWeight, error) 
 	return deviceWeight{buf: m, dtype: dtype}, nil
 }
 
-func (d *memDevice) allocVector(n int) (cudamem.Slice[float32], error) {
+func (d *memDevice) allocVector(n int) (cuda.Slice[float32], error) {
 	if len(d.vecs)+1 == d.vecFail {
-		return cudamem.Slice[float32]{}, errFakeAlloc
+		return cuda.Slice[float32]{}, errFakeAlloc
 	}
 	s, ok := fakeDeviceSlice[float32](driver.DevicePtr(len(d.vecs) + 1))
 	if !ok {
@@ -88,7 +88,7 @@ func (d *memDevice) write(dst deviceBuffer, off int, b []byte) error {
 	switch dst := dst.(type) {
 	case *memBuffer:
 		mem = dst.b
-	case cudamem.Slice[float32]:
+	case cuda.Slice[float32]:
 		mem = d.vecs[dst.Ptr()]
 	}
 	if off+len(b) > len(mem) {
@@ -99,11 +99,11 @@ func (d *memDevice) write(dst deviceBuffer, off int, b []byte) error {
 	return nil
 }
 
-func (d *memDevice) free(s *cudamem.Slice[float32]) error {
+func (d *memDevice) free(s *cuda.Slice[float32]) error {
 	if p := s.Ptr(); p != 0 {
 		d.vfreed[p]++
 	}
-	*s = cudamem.Slice[float32]{}
+	*s = cuda.Slice[float32]{}
 	return nil
 }
 
@@ -227,7 +227,7 @@ func TestStreamModelWith(t *testing.T) {
 					t.Errorf("%s: %d device bytes differ from the %d uploadWeight stores", what, len(bytesOf(got)), len(want))
 				}
 			}
-			checkVec := func(what string, got cudamem.Slice[float32], host []float32) {
+			checkVec := func(what string, got cuda.Slice[float32], host []float32) {
 				t.Helper()
 				if len(host) == 0 {
 					if got.Ptr() != 0 {

@@ -5,8 +5,8 @@ package main
 import (
 	"fmt"
 
+	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
 // loadServeKernels compiles serve.cu for dev, with or without IKET
@@ -22,8 +22,8 @@ func loadServeKernels(dev *cuda.Device, disableIKET bool, noSub ...bool) (*cuda.
 
 // loadForwardKernels compiles forward.cu for dev and loads it, returning
 // the compiler output.
-func loadForwardKernels(dev *cuda.Device) (*cuda.Module, *nvrtcx.CompiledModule, error) {
-	mod, err := nvrtcx.Compile(ForwardKernelsCUDA, forwardKernelOptions(nvrtcx.WithDeviceArch(dev))...)
+func loadForwardKernels(dev *cuda.Device) (*cuda.Module, *nvrtc.CompiledModule, error) {
+	mod, err := nvrtc.Compile(ForwardKernelsCUDA, forwardKernelOptions(nvrtc.WithDeviceArch(dev))...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("compile forward kernels: %w", err)
 	}
