@@ -1,0 +1,146 @@
+// pmprobe reads the SM performance-monitor special registers %pm0_64..%pm7_64
+// and %clock64 at three points around a known instruction mix: set 0 before
+// an FFMA loop, set 1 after it, set 2 after a barrier. Data dependences pin
+// the order: the loop bound depends on set 0, the barrier (bar.red.popc)
+// takes a predicate computed from set 1, and sets 1 and 2 are read only on
+// branches that depend on the loop's and the barrier's results.
+//
+// out[t*27 + set*9 + i] holds %pm<i>_64 of set for global thread t, and
+// out[t*27 + set*9 + 8] holds %clock64. out2[t] holds the FFMA result.
+.version 9.0
+.target sm_121a
+.address_size 64
+
+.visible .entry pmprobe(.param .u64 out, .param .u64 out2, .param .u32 iters, .param .f32 seed)
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<16>;
+	.reg .f32 %f<8>;
+	.reg .b64 %rd<8>;
+	.reg .b64 %s<27>;
+	.reg .b64 %x<4>;
+	ld.param.u64 %rd1, [out];
+	cvta.to.global.u64 %rd1, %rd1;
+	ld.param.u64 %rd4, [out2];
+	cvta.to.global.u64 %rd4, %rd4;
+	ld.param.u32 %r1, [iters];
+	ld.param.f32 %f6, [seed];
+	mov.u32 %r2, %tid.x;
+	mov.u32 %r3, %ctaid.x;
+	mov.u32 %r4, %ntid.x;
+	mad.lo.s32 %r5, %r3, %r4, %r2;
+	cvt.rn.f32.u32 %f7, %r5;
+	add.f32 %f1, %f6, %f7;
+	mul.f32 %f2, %f1, 0f3F000000;
+	add.f32 %f3, %f1, 0f3F800000;
+	sub.f32 %f4, %f1, 0f3F800000;
+	mov.u64 %s0, %pm0_64;
+	mov.u64 %s1, %pm1_64;
+	mov.u64 %s2, %pm2_64;
+	mov.u64 %s3, %pm3_64;
+	mov.u64 %s4, %pm4_64;
+	mov.u64 %s5, %pm5_64;
+	mov.u64 %s6, %pm6_64;
+	mov.u64 %s7, %pm7_64;
+	mov.u64 %s8, %clock64;
+	xor.b64 %x1, %s0, %s1;
+	xor.b64 %x1, %x1, %s2;
+	xor.b64 %x1, %x1, %s3;
+	xor.b64 %x1, %x1, %s4;
+	xor.b64 %x1, %x1, %s5;
+	xor.b64 %x1, %x1, %s6;
+	xor.b64 %x1, %x1, %s7;
+	xor.b64 %x1, %x1, %s8;
+	setp.eq.u64 %p1, %x1, 0x5eedc0de5eedc0de;
+	selp.u32 %r8, 1, 0, %p1;
+	add.u32 %r1, %r1, %r8;
+	mov.u32 %r6, 0;
+LOOP:
+	.pragma "nounroll";
+	setp.ge.u32 %p0, %r6, %r1;
+	@%p0 bra DONE;
+	fma.rn.f32 %f1, %f1, %f2, %f3;
+	fma.rn.f32 %f2, %f2, %f3, %f4;
+	fma.rn.f32 %f3, %f3, %f4, %f1;
+	fma.rn.f32 %f4, %f4, %f1, %f2;
+	fma.rn.f32 %f1, %f1, %f2, %f3;
+	fma.rn.f32 %f2, %f2, %f3, %f4;
+	fma.rn.f32 %f3, %f3, %f4, %f1;
+	fma.rn.f32 %f4, %f4, %f1, %f2;
+	add.u32 %r6, %r6, 1;
+	bra LOOP;
+DONE:
+	mov.b32 %r10, %f1;
+	setp.eq.u32 %p3, %r10, 0x7fc00001;
+	@%p3 bra SKIP1;
+	mov.u64 %s9, %pm0_64;
+	mov.u64 %s10, %pm1_64;
+	mov.u64 %s11, %pm2_64;
+	mov.u64 %s12, %pm3_64;
+	mov.u64 %s13, %pm4_64;
+	mov.u64 %s14, %pm5_64;
+	mov.u64 %s15, %pm6_64;
+	mov.u64 %s16, %pm7_64;
+	mov.u64 %s17, %clock64;
+SKIP1:
+	xor.b64 %x2, %s9, %s10;
+	xor.b64 %x2, %x2, %s11;
+	xor.b64 %x2, %x2, %s12;
+	xor.b64 %x2, %x2, %s13;
+	xor.b64 %x2, %x2, %s14;
+	xor.b64 %x2, %x2, %s15;
+	xor.b64 %x2, %x2, %s16;
+	xor.b64 %x2, %x2, %s17;
+	setp.eq.u64 %p2, %x2, 0x5eedc0de5eedc0de;
+	bar.red.popc.u32 %r9, 0, %p2;
+	setp.eq.u32 %p3, %r9, 0x7fffffff;
+	@%p3 bra SKIP;
+	mov.u64 %s18, %pm0_64;
+	mov.u64 %s19, %pm1_64;
+	mov.u64 %s20, %pm2_64;
+	mov.u64 %s21, %pm3_64;
+	mov.u64 %s22, %pm4_64;
+	mov.u64 %s23, %pm5_64;
+	mov.u64 %s24, %pm6_64;
+	mov.u64 %s25, %pm7_64;
+	mov.u64 %s26, %clock64;
+SKIP:
+	mul.wide.u32 %rd2, %r5, 216;
+	add.s64 %rd3, %rd1, %rd2;
+	st.global.u64 [%rd3+0], %s0;
+	st.global.u64 [%rd3+8], %s1;
+	st.global.u64 [%rd3+16], %s2;
+	st.global.u64 [%rd3+24], %s3;
+	st.global.u64 [%rd3+32], %s4;
+	st.global.u64 [%rd3+40], %s5;
+	st.global.u64 [%rd3+48], %s6;
+	st.global.u64 [%rd3+56], %s7;
+	st.global.u64 [%rd3+64], %s8;
+	st.global.u64 [%rd3+72], %s9;
+	st.global.u64 [%rd3+80], %s10;
+	st.global.u64 [%rd3+88], %s11;
+	st.global.u64 [%rd3+96], %s12;
+	st.global.u64 [%rd3+104], %s13;
+	st.global.u64 [%rd3+112], %s14;
+	st.global.u64 [%rd3+120], %s15;
+	st.global.u64 [%rd3+128], %s16;
+	st.global.u64 [%rd3+136], %s17;
+	st.global.u64 [%rd3+144], %s18;
+	st.global.u64 [%rd3+152], %s19;
+	st.global.u64 [%rd3+160], %s20;
+	st.global.u64 [%rd3+168], %s21;
+	st.global.u64 [%rd3+176], %s22;
+	st.global.u64 [%rd3+184], %s23;
+	st.global.u64 [%rd3+192], %s24;
+	st.global.u64 [%rd3+200], %s25;
+	st.global.u64 [%rd3+208], %s26;
+	add.f32 %f5, %f1, %f2;
+	add.f32 %f5, %f5, %f3;
+	add.f32 %f5, %f5, %f4;
+	cvt.rn.f32.u32 %f7, %r9;
+	add.f32 %f5, %f5, %f7;
+	mul.wide.u32 %rd5, %r5, 4;
+	add.s64 %rd6, %rd4, %rd5;
+	st.global.f32 [%rd6], %f5;
+	ret;
+}

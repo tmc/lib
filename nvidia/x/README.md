@@ -76,6 +76,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/train](nn/train/) | Package train provides reverse-mode autograd, optimizer state update kernels (AdamW, Muon/Newton-Schulz, RL policy updates), block/multi-GPU reductions, sparse-teacher distillation, DualPipe bidirectional schedules, activation rematerialization, and float64 finite-difference gradient checking. |
 | [obs/bpf](obs/bpf/) | Package bpf provides host eBPF policy budgets, device-side BPF launch records, and host-GPU trace collection. |
 | [obs/cudapmpred](obs/cudapmpred/) | Package cudapmpred provides SASS pm_pred per-instruction event counting and PTX %pm0..%pm7 baseline counter auditing for NVIDIA sm_121a (GB10). |
+| [obs/cudapmreg](obs/cudapmreg/) | Package cudapmreg reads the SM performance-monitor special registers SR_PM0..SR_PM7 (and their high halves) on sm_121a, with and without a profiling session, and retargets the reads to the SR_SNAP_PM snapshot bank. |
 | [obs/cudaprof](obs/cudaprof/) | Package cudaprof captures, correlates, analyzes, and exports CUDA profiles, traces, OTLP spans, and profile history. |
 | [obs/cudaprof/advise](obs/cudaprof/advise/) | Package advise evaluates CUDA profiles, hardware counters, and timelines against diagnostic performance rules. |
 | [obs/cudaprof/advise/advisecheck](obs/cudaprof/advise/advisecheck/) | Package advisecheck validates advise rule citations, emission sites, and corpus scorecards. |
