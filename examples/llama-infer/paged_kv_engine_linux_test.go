@@ -78,6 +78,16 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
+	// logitTol bounds |paged - dense| per logit, absolute plus relative.
+	// On the GB10 the largest difference over 12 runs (6 each with NVRTC
+	// 13.0.88 and 13.5.37) was 2.0e-7, the same on every run; the bound is
+	// ten times that. A paged kernel rotating the second half of each
+	// head by inv_freq[0] exceeds it. Taking sinf and cosf of the float32
+	// angle in place of sincos_2pi(rope_turns) does not: positions here
+	// stay below MaxSeqLen, 64, where the two agree within that noise.
+	// TestPagedRoPEStoreKVScaledTable in nvidia/x/cudaattn rotates at
+	// position 8000 and catches it.
+	const logitTol = 2e-6
 	closeLogits := func(t *testing.T, what string, got, want []float32) {
 		t.Helper()
 		if len(got) != len(want) {
@@ -86,7 +96,7 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 		worst := 0.0
 		for i := range got {
 			d := math.Abs(float64(got[i]) - float64(want[i]))
-			if math.IsNaN(d) || d > 1e-3+1e-3*math.Abs(float64(want[i])) {
+			if math.IsNaN(d) || d > logitTol+logitTol*math.Abs(float64(want[i])) {
 				t.Fatalf("%s: logit %d is %g, want %g", what, i, got[i], want[i])
 			}
 			worst = max(worst, d)
@@ -213,7 +223,7 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 		closeLogits(t, fmt.Sprintf("batch token %d logits", i), gotLogits[i], wantLogits[i])
 		if g, w := gotTokens[i], wantTokens[i]; g != w {
 			a, b := float64(wantLogits[i][g]), float64(wantLogits[i][w])
-			if math.Abs(a-b) > 1e-3+1e-3*math.Abs(b) {
+			if math.Abs(a-b) > logitTol+logitTol*math.Abs(b) {
 				t.Fatalf("batch token %d is %d, want %d (dense logits %g and %g)", i, g, w, a, b)
 			}
 			ties++
