@@ -33,7 +33,7 @@ const (
 	tearThreads   = 1024 // 32 readers per SM
 	tearSeconds   = 2.5  // window length at the 3,003 MHz max clock
 	tearLead      = 800 * time.Millisecond
-	tearDelay     = 2000 // cycles between LO and HI in the delayed control
+	tearDelay     = 8000 // cycles between LO and HI in the delayed control
 	rateNS        = 1_000_000_000
 	ratePeriod    = 1_000_000 // series sample period, ns
 	rateSeries    = 2048
@@ -139,6 +139,7 @@ type report struct {
 	Loops    map[string][]string `json:"loop_reads"` // timer reads of each kernel's loops
 	Steps    map[string]stepOut  `json:"steps"`
 	Nanos    []nanosOut          `json:"nanos"`
+	Unit     unitOut             `json:"unit"`
 	Tears    map[string]tearOut  `json:"tears"`
 	Rate     []rateOut           `json:"rate"`
 	Release  map[string]relOut   `json:"release"`
@@ -158,6 +159,15 @@ type nanosOut struct {
 	Arm              string
 	DeviceNS, HostNS uint64
 	Ratio            float64
+}
+
+type unitOut struct {
+	Launches          int
+	HostSpanNS        int64
+	DeviceSpanNS      uint64
+	Rate, Uncertainty float64 // endpoints
+	SlopeRate         float64 // least squares over all launches
+	MaxHalfBracketNS  int64
 }
 
 type tearOut struct {
@@ -331,6 +341,7 @@ func TestNative(t *testing.T) {
 
 	tick := probeSteps(d, r)
 	probeRate(d, r)
+	probeUnit(d, r)
 	probeRelease(d, r)
 	probePing(d, r, tick)
 	probeTears(d, r)
@@ -381,7 +392,7 @@ var sassWant = map[string]struct{ want, forbid []string }{
 	"timer_tear_gtretry":    {[]string{"GLOBALTIMERHI.32", "GLOBALTIMERLO.32", "GLOBALTIMERHI.32"}, []string{"GLOBALTIMERLO.64"}},
 	"timer_tear_gtdelayed":  {[]string{"GLOBALTIMERLO.32", "GLOBALTIMERHI.32"}, []string{"GLOBALTIMERLO.64"}},
 	"timer_tear_clocksplit": {[]string{"CLOCKLO.32", "CLOCKHI.32"}, []string{"GLOBALTIMERLO.64"}},
-	"timer_tear_clock64":    {nil, []string{"CLOCKLO.32", "CLOCKHI.32", "GLOBALTIMERLO.64"}},
+	"timer_tear_clock64":    {[]string{"CLOCKLO.64"}, []string{"CLOCKLO.32", "CLOCKHI.32", "GLOBALTIMERLO.64"}},
 	"timer_steps":           {[]string{"GLOBALTIMERLO.64"}, []string{"GLOBALTIMERLO.32"}},
 }
 
@@ -397,7 +408,7 @@ func checkSASS(t *testing.T, cubin []byte, out string) map[string][]string {
 		t.Fatal(err)
 	}
 	loops := map[string][]string{}
-	for name, w := range sassWant {
+	for name := range sassWant {
 		fn := dis.Function(name)
 		if fn == nil {
 			t.Errorf("SASS gate: no function %s", name)
@@ -408,30 +419,42 @@ func checkSASS(t *testing.T, cubin []byte, out string) map[string][]string {
 			t.Errorf("SASS gate: %s: %v", name, err)
 			continue
 		}
-		found := w.want == nil
 		for i, reads := range ls {
 			loops[fmt.Sprintf("%s/%d", name, i)] = reads
-			var kept []string
-			for _, r := range reads {
-				if r != "CLOCKLO.64" || name == "timer_tear_clock64" {
-					kept = append(kept, r)
-				}
-				if slices.Contains(w.forbid, r) {
-					t.Errorf("SASS gate: %s loop %d reads %s: %v", name, i, r, reads)
-				}
-			}
-			if w.want != nil && containsRun(kept, w.want) {
-				found = true
-			}
 		}
-		if name == "timer_tear_clock64" && !slices.ContainsFunc(ls, func(r []string) bool { return slices.Contains(r, "CLOCKLO.64") }) {
-			found = false
-		}
-		if !found {
-			t.Errorf("SASS gate: %s: no loop reads %v; loops %v", name, w.want, ls)
+		if err := judgeLoops(name, ls); err != nil {
+			t.Errorf("SASS gate: %v", err)
 		}
 	}
 	return loops
+}
+
+// judgeLoops checks one kernel's loop reads against sassWant: no loop
+// may hold a forbidden read, and some loop must hold the wanted reads
+// contiguously once 64-bit clock reads (loop exits, spins) are dropped,
+// unless the 64-bit clock read is what is wanted.
+func judgeLoops(name string, loops [][]string) error {
+	w, ok := sassWant[name]
+	if !ok {
+		return fmt.Errorf("%s: no expectation", name)
+	}
+	found := false
+	for i, reads := range loops {
+		var kept []string
+		for _, r := range reads {
+			if slices.Contains(w.forbid, r) {
+				return fmt.Errorf("%s: loop %d reads %s: %v", name, i, r, reads)
+			}
+			if r != "CLOCKLO.64" || slices.Contains(w.want, r) {
+				kept = append(kept, r)
+			}
+		}
+		found = found || containsRun(kept, w.want)
+	}
+	if !found {
+		return fmt.Errorf("%s: no loop reads %v; loops %v", name, w.want, loops)
+	}
+	return nil
 }
 
 func containsRun(s, run []string) bool {
@@ -595,7 +618,63 @@ func probeRate(d *device, r *report) {
 	}
 	r.record("clock/rate", "SM cycles per globaltimer ns equal the NVML SM clock within 2%", okRate, fmt.Sprintf("%.4f", r.Rate[1].Ratio), strings.Join(detail, "; "))
 	r.record("clock/per-sm-rate", "under load every SM's clock runs within 1% of the others", okSM, fmt.Sprintf("%.4f-%.4f GHz", r.Rate[1].MinBlockGHz, r.Rate[1].MaxBlockGHz), strings.Join(detail, "; "))
-	r.record("globaltimer/unit", "globaltimer advances one count per host nanosecond (device/host span in [0.998, 1])", okNS, fmt.Sprintf("%.6f", r.Nanos[0].Ratio), strings.Join(nsDetail, "; "))
+	r.record("globaltimer/unit-bracket", "a 1 s globaltimer spin fits in its host launch bracket (device/host span in [0.998, 1])", okNS, fmt.Sprintf("%.6f", r.Nanos[0].Ratio), strings.Join(nsDetail, "; "))
+}
+
+// Unit probe sizes (PREREG amendment 1).
+const (
+	unitLaunches = 40
+	unitPeriod   = 125 * time.Millisecond
+)
+
+// probeUnit compares globaltimer with the host's monotonic clock over
+// about 5 s of one-read launches (H2'): the launch latency appears only
+// in the two endpoint brackets, not in the span.
+func probeUnit(d *device, r *report) {
+	t := d.t
+	buf := d.alloc(1)
+	var host []float64
+	var dev []uint64
+	var halfFirst, halfLast, halfMax int64
+	t0 := time.Now()
+	for i := range unitLaunches {
+		time.Sleep(time.Until(t0.Add(time.Duration(i) * unitPeriod)))
+		h0 := time.Now()
+		d.launch("timer_steps", 1, 32, 0, buf, uint32(1), uint32(0), uint32(0))
+		h1 := time.Now()
+		half := h1.Sub(h0).Nanoseconds() / 2
+		host = append(host, float64(h0.Sub(t0).Nanoseconds()+half))
+		dev = append(dev, d.read(buf, 1)[0])
+		if i == 0 {
+			halfFirst = half
+		}
+		halfLast, halfMax = half, max(halfMax, half)
+	}
+	n := len(host)
+	hs := host[n-1] - host[0]
+	ds := dev[n-1] - dev[0]
+	o := unitOut{Launches: n, HostSpanNS: int64(hs), DeviceSpanNS: ds, Rate: float64(ds) / hs,
+		Uncertainty: float64(halfFirst+halfLast+32) / hs, MaxHalfBracketNS: halfMax}
+	var mx, my float64
+	for i := range n {
+		mx += host[i]
+		my += float64(dev[i] - dev[0])
+	}
+	mx, my = mx/float64(n), my/float64(n)
+	var sxy, sxx float64
+	for i := range n {
+		x, y := host[i]-mx, float64(dev[i]-dev[0])-my
+		sxy += x * y
+		sxx += x * x
+	}
+	o.SlopeRate = sxy / sxx
+	r.Unit = o
+	t.Logf("unit %+v", o)
+	ok := math.Abs(o.Rate-1) <= 1e-4 && math.Abs(o.Rate-1) <= o.Uncertainty+50e-6
+	r.record("globaltimer/unit", "globaltimer advances one count per host CLOCK_MONOTONIC nanosecond within 100 ppm", ok,
+		fmt.Sprintf("%.7f +- %.7f", o.Rate, o.Uncertainty),
+		fmt.Sprintf("%d launches over %d host ns: device %d ns; endpoint rate %.7f +- %.7f, least-squares %.7f, max half bracket %d ns",
+			n, o.HostSpanNS, ds, o.Rate, o.Uncertainty, o.SlopeRate, halfMax))
 }
 
 // probeRelease measures first reads after a flag release (H5a), with and
