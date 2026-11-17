@@ -40,7 +40,9 @@ func newHostSlotKVTestBackend(t *testing.T, slots int, extra map[string]any) (*s
 	s.cfg.NumAttentionHeads = 32
 	s.cfg.NumKeyValueHeads = 8
 	s.cfg.HiddenSize = 2048
-	s.initPrefixCache(nil)
+	if err := s.initPrefixCache(nil, mgr.Snapshot().Model.PrefixEviction); err != nil {
+		t.Fatal(err)
+	}
 	s.runHook = func(_ []serveRow, outputs []int) ([]int32, error) {
 		return make([]int32, len(outputs)), nil
 	}

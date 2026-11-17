@@ -39,6 +39,7 @@ type fakeStepDevice struct {
 	snapshot *servesettings.Snapshot
 	steps    [][]serveRow
 	logged   []*serveStepRecord
+	ended    []*servePrompt // prompts passed to endPrompt
 }
 
 func newFakeStepDevice() *fakeStepDevice {
@@ -55,7 +56,12 @@ func (d *fakeStepDevice) promptRows(limit int) int                           { r
 func (d *fakeStepDevice) prefixCache() bool                                  { return false }
 func (d *fakeStepDevice) preparePromptLocked(p *servePrompt, _ bool)         { p.prefixChecked = true }
 func (d *fakeStepDevice) queuePrefixStores(*servePrompt, bool)               {}
-func (d *fakeStepDevice) timed() bool                                        { return false }
+func (d *fakeStepDevice) endPrompt(p *servePrompt) {
+	d.mu.Lock()
+	d.ended = append(d.ended, p)
+	d.mu.Unlock()
+}
+func (d *fakeStepDevice) timed() bool { return false }
 func (d *fakeStepDevice) noteHost(int, time.Duration, time.Duration, time.Duration) {
 }
 func (d *fakeStepDevice) exec() (*serveStepExecStats, serveGraphWarmStats) {
@@ -240,6 +246,18 @@ func TestServeLoopRequestCancel(t *testing.T) {
 			l.mu.Unlock()
 			if len(free) != 1 || free[0] == seq.slot {
 				t.Errorf("free slots = %v after the cancel; want the long prompt's slot freed and short's (%d) held", free, seq.slot)
+			}
+			// Both prompts, finished and cancelled, end once each, so a
+			// branch's last request releases its counts either way.
+			dev.mu.Lock()
+			var ended []string
+			for _, p := range dev.ended {
+				ended = append(ended, p.state.ID)
+			}
+			dev.mu.Unlock()
+			slices.Sort(ended)
+			if want := []string{"long", "short"}; !slices.Equal(ended, want) {
+				t.Errorf("ended prompts = %v, want %v", ended, want)
 			}
 		})
 	}

@@ -525,7 +525,9 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if group <= 4 {
 		s.attention = s.k.Attention4
 	}
-	s.initPrefixCache(tracker)
+	if err := s.initPrefixCache(tracker, snapshot.Model.PrefixEviction); err != nil {
+		return nil, fmt.Errorf("serve step: %w", err)
+	}
 
 	R := s.maxRows
 	cacheLen := int(s.kvLayout.Elements())

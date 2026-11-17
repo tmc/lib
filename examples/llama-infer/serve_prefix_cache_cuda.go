@@ -101,7 +101,10 @@ type servePrefixGPU struct {
 	pendingStores   []servePrefixBlockTransfer
 }
 
-func (s *serveStep) initPrefixCache(tracker *cudamem.Tracker) {
+// initPrefixCache sets up the prefix cache's host state, evicting in the
+// named order (see setEvictionOrder). The device pool is allocated on
+// first use.
+func (s *serveStep) initPrefixCache(tracker *cudamem.Tracker, eviction string) error {
 	hd := s.cfg.HeadDim()
 	kvDim := s.cfg.NumKeyValueHeads * hd
 	bytesPerBlock := int64(2) * int64(s.cfg.NumHiddenLayers) * int64(servePrefixBlockTokens) * int64(kvDim) * 2
@@ -116,6 +119,10 @@ func (s *serveStep) initPrefixCache(tracker *cudamem.Tracker) {
 		kvDim:           kvDim,
 		maxPairsPerHalf: maxPairsPerHalf,
 	}
+	if err := s.prefixGPU.state.setEvictionOrder(eviction); err != nil {
+		return fmt.Errorf("kv.prefix_eviction: %w", err)
+	}
+	return nil
 }
 
 func (s *serveStep) ensurePrefixPool() error {
@@ -277,6 +284,7 @@ func (b *serveBackend) preparePromptPrefixLocked(p *servePrompt, enabled bool) {
 		b.slotKV.invalidateSlot(p.seq.slot)
 		return
 	}
+	b.step.prefixGPU.state.attachBranch(p.ctx, p.tokens)
 	slotCached := min(p.slotMatched, b.slotKV.matchedPrefix(p.seq.slot, p.tokens))
 	cachedTokens, usePool, match := b.step.prefixGPU.state.observePromptWithSlot(p.tokens, slotCached, true)
 	if cachedTokens <= 0 {

@@ -241,6 +241,12 @@ func (d serveCUDADevice) queuePrefixStores(p *servePrompt, enabled bool) {
 	d.b.queuePromptPrefixStores(p, enabled)
 }
 
+func (d serveCUDADevice) endPrompt(p *servePrompt) {
+	if d.b.step != nil && d.b.step.prefixGPU != nil {
+		d.b.step.prefixGPU.state.endBranch(p.ctx)
+	}
+}
+
 // run runs the step on the descriptor executor when steps run as
 // descriptors, and on the serving step otherwise, which takes its
 // tensor-parallel, megakernel or plain path.

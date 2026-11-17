@@ -59,6 +59,10 @@ type stepDevice interface {
 	preparePromptLocked(p *servePrompt, enabled bool)
 	// queuePrefixStores queues the stores of p's rows to the prefix cache.
 	queuePrefixStores(p *servePrompt, enabled bool)
+	// endPrompt is called once for each prompt the loop finishes, with or
+	// without an error. It releases p's branch counts in the prefix cache
+	// if p's request is its branch's last.
+	endPrompt(p *servePrompt)
 	// run runs one step over rows and returns the token after each row
 	// listed in outputs, drawing output row i from sample[i] when it is
 	// sampled. ctx belongs to the batch owner, never to one request, so
@@ -356,6 +360,7 @@ func (l *serveLoop) StartPrefill(requests []continuousbatch.PrefillRequest, repo
 // finishPrompt reports a prompt whose last row has run, or whose step
 // failed with err.
 func (l *serveLoop) finishPrompt(p *servePrompt, snapshot *servesettings.Snapshot, err error) time.Duration {
+	l.dev.endPrompt(p)
 	if err != nil {
 		l.invalidateSlotKV(p.seq.slot)
 		l.release(p.seq)

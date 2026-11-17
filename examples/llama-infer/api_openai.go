@@ -64,6 +64,9 @@ type ChatCompletionRequest struct {
 	// ExecutionNodeID selects where this request runs. An omitted value or
 	// "local" runs on this server; a registered peer ID runs remotely.
 	ExecutionNodeID string `json:"execution_node_id,omitempty"`
+	// KVSession names the agent branch the request belongs to, for
+	// branch-aware prefix cache eviction.
+	KVSession *KVSession `json:"kv_session,omitempty"`
 }
 
 // StreamOptions configures a streaming response.
@@ -380,6 +383,11 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		writeInvalidRequest(w, "", fmt.Errorf("invalid JSON payload: %w", err))
 		return
 	}
+	if err := req.KVSession.validate(); err != nil {
+		writeInvalidRequest(w, "kv_session", err)
+		return
+	}
+	reqCtx = withKVSession(reqCtx, req.KVSession)
 
 	// Format prompt from messages
 	isLlama3 := strings.Contains(strings.ToLower(s.cfg.Name), "llama-3") || strings.Contains(strings.ToLower(s.cfg.Name), "llama3")
