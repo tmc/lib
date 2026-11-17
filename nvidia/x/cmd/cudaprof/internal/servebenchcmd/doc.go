@@ -87,6 +87,13 @@
 // with every run's p99s, and each run's prompt-set hash and summary.
 // Ladder does not read /metrics or sample the GPU.
 //
+// A stream that reaches [DONE] with no text is a failure, unless its usage
+// reports generated tokens: a server that decodes only special tokens shows
+// none of them. Such a request completes with outcome empty_visible_output,
+// takes its token count from usage, adds no TTFT, TPOT or ITL sample, and
+// is counted in the summary (empty_visible_output, and empty_visible= in
+// the report and trace lines).
+//
 // A load point with any failed request, any short output under
 // -ignore-eos, a prefix-cache hit rate above 1%, missing prefix-cache
 // metrics from vLLM or SGLang, or no requests is invalid: its summary is

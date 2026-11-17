@@ -117,7 +117,7 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 		FailedTasks: res.Failed, Skipped: res.Skipped, WallS: wall.Seconds(),
 		TokensPerBlock: *perBlock, PoolSize: len(pool), PrefixBlock: *prefixBlock,
 		Server:       prefixCache(before, after, errBefore, errAfter),
-		PromptChecks: s.checks, PromptMismatches: s.mismatches,
+		PromptChecks: s.checks, PromptMismatches: s.mismatches, EmptyVisible: s.emptyVisible,
 	}
 	for _, r := range res.Records {
 		sum.Requests++
@@ -170,6 +170,7 @@ type traceSummary struct {
 	FailedTasks      int               `json:"failed_tasks"`
 	Requests         int               `json:"requests"`
 	FailedRequests   int               `json:"failed_requests"`
+	EmptyVisible     int               `json:"empty_visible_output_requests"` // completed, no visible text
 	Warmups          int               `json:"warmup_requests"`
 	Skipped          int               `json:"skipped_generates"`
 	WallS            float64           `json:"wall_s"`
@@ -219,8 +220,8 @@ func (s *traceSummary) line() string {
 	} else if s.Server != nil {
 		h = "n/a (" + s.Server.Reason + ")"
 	}
-	return fmt.Sprintf("c=%d tasks=%d requests=%d failed=%d warmups=%d skipped=%d h=%s h*=%s h*_recorded=%s lost=%s prompt_mismatches=%d/%d",
-		s.Concurrency, s.Admitted, s.Requests, s.FailedRequests, s.Warmups, s.Skipped, h, f(s.IdealAll.Rate), f(s.CeilingRecorded.Rate), f(s.LostReuse), s.PromptMismatches, s.PromptChecks)
+	return fmt.Sprintf("c=%d tasks=%d requests=%d failed=%d empty_visible=%d warmups=%d skipped=%d h=%s h*=%s h*_recorded=%s lost=%s prompt_mismatches=%d/%d",
+		s.Concurrency, s.Admitted, s.Requests, s.FailedRequests, s.EmptyVisible, s.Warmups, s.Skipped, h, f(s.IdealAll.Rate), f(s.CeilingRecorded.Rate), f(s.LostReuse), s.PromptMismatches, s.PromptChecks)
 }
 
 func loadTraceTasks(path, synth string, n int, seed uint64) ([]*agenttrace.Task, error) {
@@ -341,9 +342,10 @@ type traceSender struct {
 	timeout time.Duration
 	offset  int
 
-	mu         sync.Mutex
-	checks     int
-	mismatches int
+	mu           sync.Mutex
+	checks       int
+	mismatches   int
+	emptyVisible int // completions with no visible text; see outcomeEmptyVisible
 }
 
 func (s *traceSender) Send(ctx context.Context, q *agenttrace.Request) (*agenttrace.Response, error) {
@@ -396,7 +398,13 @@ func (s *traceSender) Send(ctx context.Context, q *agenttrace.Request) (*agenttr
 		PromptTokens:     r.UsagePrompt,
 		CompletionTokens: r.OutputTokens,
 		Start:            t0,
-		FirstToken:       t0.Add(time.Duration(r.TTFT * float64(time.Second))),
+	}
+	if r.Outcome == outcomeEmptyVisible {
+		s.mu.Lock()
+		s.emptyVisible++
+		s.mu.Unlock()
+	} else {
+		resp.FirstToken = t0.Add(time.Duration(r.TTFT * float64(time.Second)))
 	}
 	if q.Tokens != nil && r.UsagePrompt >= 0 {
 		s.mu.Lock()

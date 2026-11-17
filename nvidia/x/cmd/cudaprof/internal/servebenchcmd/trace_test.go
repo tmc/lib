@@ -2,14 +2,18 @@ package servebenchcmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/host/eval/agenttrace"
 )
 
 // writeVocab writes a tokenizer.json whose vocabulary holds 26*26
@@ -109,5 +113,27 @@ func TestFlattenMessages(t *testing.T) {
 		if m["content"] != want[i] {
 			t.Errorf("message %d content %q, want %q", i, m["content"], want[i])
 		}
+	}
+}
+
+// TestTraceSendEmptyVisibleOutput checks that a completion with no
+// visible text is a response without a first token, and is counted.
+func TestTraceSendEmptyVisibleOutput(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"text\":\"\",\"finish_reason\":\"length\"}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	s := &traceSender{client: srv.Client(), base: srv.URL, model: "m", words: map[int]string{1: " a", 2: " b"}, offset: 1}
+	resp, err := s.Send(context.Background(), &agenttrace.Request{Tokens: []int{1, 2}, MaxTokens: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.CompletionTokens != 5 || !resp.FirstToken.IsZero() {
+		t.Errorf("completion tokens %d first token %v, want 5 and zero", resp.CompletionTokens, resp.FirstToken)
+	}
+	if s.emptyVisible != 1 {
+		t.Errorf("empty visible count %d, want 1", s.emptyVisible)
 	}
 }

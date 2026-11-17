@@ -227,6 +227,7 @@ type Request struct {
 	UsageOutput        int       `json:"usage_completion_tokens"` // -1 if not reported
 	UsagePrompt        int       `json:"usage_prompt_tokens"`     // -1 if not reported
 	OutputTokens       int       `json:"output_tokens"`
+	Outcome            string    `json:"outcome,omitempty"` // outcomeEmptyVisible, or empty for a normal completion
 	Error              string    `json:"error,omitempty"`
 }
 

@@ -15,6 +15,11 @@ type Summary struct {
 	Short    int     `json:"short"` // output_tokens < max_tokens under ignore_eos
 	Duration float64 `json:"duration_s"`
 
+	// EmptyVisible counts completed requests with no visible text (see
+	// outcomeEmptyVisible). They add no TTFT, TPOT or ITL sample and do
+	// not count toward goodput.
+	EmptyVisible int `json:"empty_visible_output"`
+
 	OutputTokens     int     `json:"output_tokens"`
 	PromptTokens     int     `json:"prompt_tokens"`  // -1 if the server reported no usage
 	UsageMismatch    int     `json:"usage_mismatch"` // requests whose usage count != stream tokens
@@ -88,7 +93,7 @@ func summarize(reqs []Request, duration float64, w *Workload) (*Summary, string)
 		if w.IgnoreEOS && r.OutputTokens < r.MaxTokens {
 			s.Short++
 		}
-		if r.UsageOutput >= 0 && r.UsageOutput != r.StreamTokens {
+		if r.UsageOutput >= 0 && r.UsageOutput != r.StreamTokens && r.Outcome != outcomeEmptyVisible {
 			s.UsageMismatch++
 		}
 		if r.UsagePrompt < 0 || s.PromptTokens < 0 {
@@ -97,8 +102,12 @@ func summarize(reqs []Request, duration float64, w *Workload) (*Summary, string)
 			s.PromptTokens += r.UsagePrompt
 		}
 		s.OutputTokens += r.OutputTokens
-		ttft = append(ttft, r.TTFT)
 		e2e = append(e2e, r.E2E)
+		if r.Outcome == outcomeEmptyVisible {
+			s.EmptyVisible++
+			continue
+		}
+		ttft = append(ttft, r.TTFT)
 		itl = append(itl, r.ITL...)
 		if r.OutputTokens >= 2 {
 			tpot = append(tpot, r.TPOT())

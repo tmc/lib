@@ -46,6 +46,10 @@ func (c *chunk) text() string {
 	return b.String()
 }
 
+// outcomeEmptyVisible is the outcome of a request whose stream reached
+// [DONE] with no text but whose usage reports generated tokens.
+const outcomeEmptyVisible = "empty_visible_output"
+
 // do sends one streaming request and measures it. Times are measured from
 // just before the request is written. r.Error is set on any failure; the
 // timings of a failed request are not used.
@@ -53,6 +57,10 @@ func (c *chunk) text() string {
 // A text chunk counts as len(token_step_ids) tokens when it carries them,
 // as the growth of usage.completion_tokens when it carries a running usage
 // count (vLLM's continuous_usage_stats), and as one token otherwise.
+//
+// A stream with no text is a failure unless its usage reports generated
+// tokens; then r.Outcome is outcomeEmptyVisible, r.OutputTokens comes from
+// usage, and r.TTFT is zero.
 func do(ctx context.Context, client *http.Client, url string, body []byte, r *Request) {
 	r.UsageOutput, r.UsagePrompt = -1, -1
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
@@ -172,12 +180,19 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 		r.Error = "stream ended without [DONE]"
 		return
 	}
+	r.E2E = doneAt.Sub(start).Seconds()
 	if r.Chunks == 0 {
-		r.Error = "no generated text"
+		if r.UsageOutput <= 0 {
+			r.Error = "no generated text"
+			return
+		}
+		// The server generated tokens but showed none of them, as when
+		// it decodes only special tokens. There is no first token to time.
+		r.Outcome = outcomeEmptyVisible
+		r.OutputTokens = r.UsageOutput
 		return
 	}
 	r.TTFT = ttft.Seconds()
-	r.E2E = doneAt.Sub(start).Seconds()
 	r.OutputSHA256 = hex.EncodeToString(out.Sum(nil))
 	r.OutputTokens = r.StreamTokens
 	if r.UsageOutput >= 0 {
