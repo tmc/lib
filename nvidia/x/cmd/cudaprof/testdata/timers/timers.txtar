@@ -1,0 +1,67 @@
+# cudaprof timers: scoreboard placement of clock and %globaltimer reads.
+# $HOIST is ../../isa/sass/testdata/timers/hoist.sm_121a.sass, nvdisasm -hex
+# output of hoist.cu built by nvcc 13.0.88 -O3 for sm_121a.
+
+# The reproduction: every function misplaces a read, so the gate fails.
+! exec cudaprof timers $HOIST
+stdout 'load_bare +violation +end_read_before_wait +0x80 +0x70 LDG.E R9'
+stdout 'store_bare +violation +store_unfenced +0x90 +0x80 STG.E'
+stdout 'store_bare +iket +iket unseparated_timer_pair@0x00a0'
+! stdout 'store_fenced +violation +store_unfenced'
+stderr 'timers: 4 functions with misplaced timer reads'
+
+# JSON names each violation's kind, read and producer.
+! exec cudaprof timers -json $HOIST
+stdout '"kind": "end_read_before_wait"'
+stdout '"producer_inst": "LDG.E R9, desc\[UR4\]\[R2.64\]"'
+stdout '"status": "violations"'
+! stdout '"status": "clean"'
+
+# Two reads with no work between them, with encodings: checked and clean.
+exec cudaprof timers clean.sass
+stdout 'clean +clean'
+stdout 'clean.sass +sm_121a +1 +1 +1 +0 +0 '
+
+# The same listing without encodings cannot be checked, and fails.
+! exec cudaprof timers nohex.sass
+stdout 'nohex +unchecked +.*no encoding captured'
+stderr '1 unchecked'
+
+# A function without timer reads has no verdict.
+exec cudaprof timers untimed.sass
+stdout 'untimed.sass +sm_121a +1 +0 +0 +0 +0 '
+! stdout 'untimed +clean'
+
+# IKET violations fail only under -iket.
+! exec cudaprof timers -json -iket $HOIST
+stderr '1 with IKET schedule violations'
+
+-- clean.sass --
+	.target	sm_121a
+
+	.section	.text.clean,"ax",@progbits
+clean:
+.text.clean:
+        /*0000*/                   CS2R R4, SR_CLOCKLO ;                     /* 0x0000000000047805 */
+                                                                             /* 0x000fe20000015000 */
+        /*0010*/                   CS2R R2, SR_CLOCKLO ;                     /* 0x0000000000027805 */
+                                                                             /* 0x001fe20000015000 */
+        /*0020*/                   EXIT ;                                    /* 0x000000000000794d */
+                                                                             /* 0x000fea0003800000 */
+-- nohex.sass --
+	.target	sm_121a
+
+	.section	.text.nohex,"ax",@progbits
+nohex:
+.text.nohex:
+        /*0000*/                   CS2R R4, SR_CLOCKLO ;
+        /*0010*/                   CS2R R2, SR_CLOCKLO ;
+        /*0020*/                   EXIT ;
+-- untimed.sass --
+	.target	sm_121a
+
+	.section	.text.untimed,"ax",@progbits
+untimed:
+.text.untimed:
+        /*0000*/                   EXIT ;                                    /* 0x000000000000794d */
+                                                                             /* 0x000fea0003800000 */

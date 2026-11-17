@@ -84,6 +84,9 @@ To write or verify a serving-image certificate for captured or standalone module
 To list device-side wait loops and gate on a deadline exit for each:
   cudaprof waits [-json] [-library REGEXP] capture.pprof|module.cubin|listing.sass...
 
+To check where clock and global timer reads sit relative to the work they bracket:
+  cudaprof timers [-json] [-iket] capture.pprof|module.cubin|listing.sass...
+
 To view automated kernel optimization advice:
   cudaprof advise [-e] [-limit N] capture.pprof
   cudaprof inspect --advise capture.pprof
@@ -339,6 +342,7 @@ func commands() []command {
 		{name: "certify", usage: certifyUsage, run: func(args []string) error { return runCertifyCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "pressure", usage: pressureUsage, run: runPressureCommand},
 		{name: "waits", usage: waitsUsage, run: func(args []string) error { return runWaitsCommand(args[1:], os.Stdout) }},
+		{name: "timers", usage: timersUsage, run: func(args []string) error { return runTimersCommand(args[1:], os.Stdout) }},
 		{name: "-extract", usage: extractUsage, run: runExtractCommand},
 		{name: "-pack", usage: packUsage, run: runPackCommand},
 		{name: "version", usage: versionUsage, run: runVersionCommand},

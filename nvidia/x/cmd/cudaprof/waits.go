@@ -72,7 +72,7 @@ func runWaitsCommand(args []string, w io.Writer) error {
 	}
 	var mods []*waitModule
 	for _, path := range fs.Args() {
-		m, err := readWaitModules(path)
+		m, err := readWaitModules(path, false)
 		if err != nil {
 			return err
 		}
@@ -94,8 +94,10 @@ func runWaitsCommand(args []string, w io.Writer) error {
 }
 
 // readWaitModules reads the modules at path: a capture's retained modules,
-// a CUBIN or an nvdisasm listing.
-func readWaitModules(path string) ([]*waitModule, error) {
+// a CUBIN or an nvdisasm listing. If encodings is set, a capture's CUBIN is
+// preferred to its listing, which may not have instruction encodings; a
+// CUBIN is always read with them.
+func readWaitModules(path string, encodings bool) ([]*waitModule, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -133,6 +135,9 @@ func readWaitModules(path string) ([]*waitModule, error) {
 		if len(cubin) == 0 && len(listing) == 0 {
 			mods = append(mods, &waitModule{Name: name, Unread: "code not captured"})
 			continue
+		}
+		if encodings && len(cubin) > 0 {
+			listing = nil
 		}
 		mods = append(mods, cubinWaitModule(name, cubin, listing))
 	}
