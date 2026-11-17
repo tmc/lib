@@ -60,7 +60,7 @@ const outcomeEmptyVisible = "empty_visible_output"
 //
 // A stream with no text is a failure unless its usage reports generated
 // tokens; then r.Outcome is outcomeEmptyVisible, r.OutputTokens comes from
-// usage, and r.TTFT is zero.
+// usage, r.OutputSHA256 is the hash of the empty text, and r.TTFT is zero.
 func do(ctx context.Context, client *http.Client, url string, body []byte, r *Request) {
 	r.UsageOutput, r.UsagePrompt = -1, -1
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
@@ -188,8 +188,11 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 		}
 		// The server generated tokens but showed none of them, as when
 		// it decodes only special tokens. There is no first token to time.
+		// Its output hash is that of the empty text it showed, so that
+		// compare pairs it with another server's output.
 		r.Outcome = outcomeEmptyVisible
 		r.OutputTokens = r.UsageOutput
+		r.OutputSHA256 = hex.EncodeToString(out.Sum(nil))
 		return
 	}
 	r.TTFT = ttft.Seconds()

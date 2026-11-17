@@ -1,6 +1,12 @@
 package servebenchcmd
 
-import "testing"
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestOutputDivergence(t *testing.T) {
 	// rec returns a one-point record with prompt set ps whose request i
@@ -53,6 +59,53 @@ func TestOutputDivergence(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := outputDivergence(tt.a, tt.b, 0); got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestOutputDivergenceEmptyVisible measures one request against a server
+// that shows text and against one that shows none (outcome
+// empty_visible_output): compare must flag the pair, not skip it.
+func TestOutputDivergenceEmptyVisible(t *testing.T) {
+	serve := func(events ...string) Request {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, e := range events {
+				fmt.Fprintf(w, "data: %s\n\n", e)
+			}
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+		var r Request
+		do(context.Background(), srv.Client(), srv.URL, []byte(`{}`), &r)
+		if r.Error != "" {
+			t.Fatal(r.Error)
+		}
+		return r
+	}
+	usage := `{"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2}}`
+	text := serve(`{"choices":[{"text":" a"}]}`, `{"choices":[{"text":" b"}]}`, usage)
+	empty := serve(`{"choices":[{"text":"","finish_reason":"length"}]}`, usage)
+	if empty.Outcome != outcomeEmptyVisible {
+		t.Fatalf("outcome %q, want %q", empty.Outcome, outcomeEmptyVisible)
+	}
+	rec := func(q Request) *Record {
+		return &Record{Points: []Point{{PromptSet: "p", Requests: []Request{q}}}}
+	}
+	tests := []struct {
+		name string
+		a, b Request
+		want string
+	}{
+		{"text vs empty", text, empty, "outputs: 1 of 1 paired requests differ: a vs b requests 0"},
+		{"empty vs empty", empty, empty, "outputs: all 1 paired requests match"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &side{names: []string{"a"}, recs: []*Record{rec(tt.a)}}
+			b := &side{names: []string{"b"}, recs: []*Record{rec(tt.b)}}
+			if got := outputDivergence(a, b, 0); got != tt.want {
 				t.Errorf("got  %q\nwant %q", got, tt.want)
 			}
 		})
