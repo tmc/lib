@@ -319,3 +319,18 @@ func TestDefaultReturnTableMatchesReference(t *testing.T) {
 		}
 	}
 }
+
+// TestInterpolateReturnAnchors checks anchors whose interpolated values are
+// not multiples of 0.1, which the default anchors never produce, against
+// interpolate_anchors of EvolvingInfra's retention_order.py at 503650d.
+func TestInterpolateReturnAnchors(t *testing.T) {
+	const want = "0.0,0.3,0.7,1.0,1.1,1.3,1.4,1.6,1.7,1.9,2.0,2.3,2.7,3.0,3.0,3.0"
+	anchors := [][2]float64{{0, 0}, {3, 1}, {10, 2}, {13, 3}}
+	var got []string
+	for _, v := range InterpolateReturnAnchors(anchors, 16) {
+		got = append(got, strconv.FormatFloat(v, 'f', 1, 64))
+	}
+	if s := strings.Join(got, ","); s != want {
+		t.Errorf("InterpolateReturnAnchors = %s\nwant %s", s, want)
+	}
+}
