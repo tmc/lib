@@ -1,0 +1,180 @@
+pkg nscq, const APIVersionMajor = 2
+pkg nscq, const APIVersionMajor ideal-int
+pkg nscq, const APIVersionMinor = 0
+pkg nscq, const APIVersionMinor ideal-int
+pkg nscq, const APIVersionPatch = 0
+pkg nscq, const APIVersionPatch ideal-int
+pkg nscq, const DeviceTypeGPU = 1
+pkg nscq, const DeviceTypeGPU DeviceType
+pkg nscq, const DeviceTypeSwitch = 2
+pkg nscq, const DeviceTypeSwitch DeviceType
+pkg nscq, const NVLinkStateActive = 2
+pkg nscq, const NVLinkStateActive NVLinkState
+pkg nscq, const NVLinkStateError = 3
+pkg nscq, const NVLinkStateError NVLinkState
+pkg nscq, const NVLinkStateOff = 0
+pkg nscq, const NVLinkStateOff NVLinkState
+pkg nscq, const NVLinkStateSafe = 1
+pkg nscq, const NVLinkStateSafe NVLinkState
+pkg nscq, const NVLinkStateSleep = 4
+pkg nscq, const NVLinkStateSleep NVLinkState
+pkg nscq, const NVLinkStateUnknown = -1
+pkg nscq, const NVLinkStateUnknown NVLinkState
+pkg nscq, const ObserverFlagWatch = 1
+pkg nscq, const ObserverFlagWatch ObserverFlag
+pkg nscq, const ResultErrorDrv = -7
+pkg nscq, const ResultErrorDrv Result
+pkg nscq, const ResultErrorExt = -127
+pkg nscq, const ResultErrorExt Result
+pkg nscq, const ResultErrorInvalidUUID = -2
+pkg nscq, const ResultErrorInvalidUUID Result
+pkg nscq, const ResultErrorNotImplemented = -1
+pkg nscq, const ResultErrorNotImplemented Result
+pkg nscq, const ResultErrorOverflow = -4
+pkg nscq, const ResultErrorOverflow Result
+pkg nscq, const ResultErrorResourceNotMountable = -3
+pkg nscq, const ResultErrorResourceNotMountable Result
+pkg nscq, const ResultErrorTimeout = -8
+pkg nscq, const ResultErrorTimeout Result
+pkg nscq, const ResultErrorUnexpectedValue = -5
+pkg nscq, const ResultErrorUnexpectedValue Result
+pkg nscq, const ResultErrorUnspecified = -128
+pkg nscq, const ResultErrorUnspecified Result
+pkg nscq, const ResultErrorUnsupportedDrv = -6
+pkg nscq, const ResultErrorUnsupportedDrv Result
+pkg nscq, const ResultSuccess = 0
+pkg nscq, const ResultSuccess Result
+pkg nscq, const ResultWarningRDTInitFailure = 1
+pkg nscq, const ResultWarningRDTInitFailure Result
+pkg nscq, const SessionFlagMountDevices = 1
+pkg nscq, const SessionFlagMountDevices SessionFlag
+pkg nscq, func BindFailures() []BindFailure
+pkg nscq, func Close() error
+pkg nscq, func Has(string) bool
+pkg nscq, func HasObserverDeregister() bool
+pkg nscq, func HasObserverObserve() bool
+pkg nscq, func HasSessionCreate() bool
+pkg nscq, func HasSessionDestroy() bool
+pkg nscq, func HasSessionMount() bool
+pkg nscq, func HasSessionObserve() bool
+pkg nscq, func HasSessionPathObserve() bool
+pkg nscq, func HasSessionPathRegisterObserver() bool
+pkg nscq, func HasSessionUnmount() bool
+pkg nscq, func HasUUIDToLabel() bool
+pkg nscq, func Load(string) error
+pkg nscq, func Loaded() bool
+pkg nscq, func NewSession(SessionFlag) (*Session, error)
+pkg nscq, func Observe[$0 interface{}](*Session, Field[$0]) ([]Sample[$0], error)
+pkg nscq, func Path() string
+pkg nscq, func RegisterObserver[$0 interface{}](*Session, Field[$0], ObserverFlag, func(Sample[$0])) (*Observer, error)
+pkg nscq, method (*Error) Error() string
+pkg nscq, method (*LibraryConflictError) Error() string
+pkg nscq, method (*LibraryError) Error() string
+pkg nscq, method (*LibraryError) Unwrap() []error
+pkg nscq, method (*Observer) Close() error
+pkg nscq, method (*Observer) Observe() error
+pkg nscq, method (*Session) Close() error
+pkg nscq, method (*Session) Mount(UUID) error
+pkg nscq, method (*Session) Observe() error
+pkg nscq, method (*Session) Unmount(UUID) error
+pkg nscq, method (*SymbolError) Error() string
+pkg nscq, method (*SymbolError) Unwrap() error
+pkg nscq, method (DeviceType) String() string
+pkg nscq, method (Field[$0]) Path() string
+pkg nscq, method (NVLinkState) String() string
+pkg nscq, method (Result) IsError() bool
+pkg nscq, method (Result) IsWarning() bool
+pkg nscq, method (Result) String() string
+pkg nscq, method (UUID) Label() (string, error)
+pkg nscq, method (UUID) String() string
+pkg nscq, type BindFailure struct
+pkg nscq, type BindFailure struct, Err error
+pkg nscq, type BindFailure struct, Symbol string
+pkg nscq, type DeviceType uint8
+pkg nscq, type Error struct
+pkg nscq, type Error struct, Op string
+pkg nscq, type Error struct, Result Result
+pkg nscq, type Field[$0 interface{}] struct
+pkg nscq, type LibraryAttempt struct
+pkg nscq, type LibraryAttempt struct, Err error
+pkg nscq, type LibraryAttempt struct, Name string
+pkg nscq, type LibraryConflictError struct
+pkg nscq, type LibraryConflictError struct, Implicit bool
+pkg nscq, type LibraryConflictError struct, Loaded string
+pkg nscq, type LibraryConflictError struct, Requested string
+pkg nscq, type LibraryError struct
+pkg nscq, type LibraryError struct, Attempts []LibraryAttempt
+pkg nscq, type LibraryError struct, Env string
+pkg nscq, type LibraryError struct, Hint string
+pkg nscq, type LibraryError struct, Library string
+pkg nscq, type LibraryError struct, Path string
+pkg nscq, type LinkThroughput struct
+pkg nscq, type LinkThroughput struct, Rx uint64
+pkg nscq, type LinkThroughput struct, Tx uint64
+pkg nscq, type NVLinkCurrentInfo struct
+pkg nscq, type NVLinkCurrentInfo struct, Iddq uint32
+pkg nscq, type NVLinkCurrentInfo struct, IddqDvdd uint32
+pkg nscq, type NVLinkCurrentInfo struct, IddqRev uint32
+pkg nscq, type NVLinkState int8
+pkg nscq, type NVLinkVoltageInfo struct
+pkg nscq, type NVLinkVoltageInfo struct, VoltageMvolt uint32
+pkg nscq, type NVSwitchPower struct
+pkg nscq, type NVSwitchPower struct, DvddW uint32
+pkg nscq, type NVSwitchPower struct, HvddW uint32
+pkg nscq, type NVSwitchPower struct, VddW uint32
+pkg nscq, type Observer struct
+pkg nscq, type ObserverFlag uint32
+pkg nscq, type PCIeLocation struct
+pkg nscq, type PCIeLocation struct, Bus uint8
+pkg nscq, type PCIeLocation struct, Device uint8
+pkg nscq, type PCIeLocation struct, Domain uint32
+pkg nscq, type PCIeLocation struct, Function uint8
+pkg nscq, type Result int8
+pkg nscq, type Sample[$0 interface{}] struct
+pkg nscq, type Sample[$0 interface{}] struct, Device UUID
+pkg nscq, type Sample[$0 interface{}] struct, Lane uint32
+pkg nscq, type Sample[$0 interface{}] struct, Port uint32
+pkg nscq, type Sample[$0 interface{}] struct, Result Result
+pkg nscq, type Sample[$0 interface{}] struct, Value $0
+pkg nscq, type Session struct
+pkg nscq, type SessionFlag uint32
+pkg nscq, type SymbolError struct
+pkg nscq, type SymbolError struct, Err error
+pkg nscq, type SymbolError struct, Symbol string
+pkg nscq, type UUID struct
+pkg nscq, type UUID struct, Bytes [16]uint8
+pkg nscq, type VCLatency struct
+pkg nscq, type VCLatency struct, Count uint64
+pkg nscq, type VCLatency struct, High uint64
+pkg nscq, type VCLatency struct, Low uint64
+pkg nscq, type VCLatency struct, Medium uint64
+pkg nscq, type VCLatency struct, Panic uint64
+pkg nscq, var ErrClosed error
+pkg nscq, var FieldDeviceBlacklisted Field[bool]
+pkg nscq, var FieldLaneCRCErrorCount Field[uint64]
+pkg nscq, var FieldLaneECCErrorCount Field[uint64]
+pkg nscq, var FieldNVLinkCurrentInfo Field[NVLinkCurrentInfo]
+pkg nscq, var FieldNVLinkID Field[uint64]
+pkg nscq, var FieldNVLinkVoltageInfo Field[NVLinkVoltageInfo]
+pkg nscq, var FieldPCIeLocation Field[PCIeLocation]
+pkg nscq, var FieldPhysID Field[uint32]
+pkg nscq, var FieldPortFlitErrorCount Field[uint64]
+pkg nscq, var FieldPortLaneCRCErrorCount Field[uint64]
+pkg nscq, var FieldPortLaneECCErrorCount Field[uint64]
+pkg nscq, var FieldPortLinkStatus Field[NVLinkState]
+pkg nscq, var FieldPortRecoveryCount Field[uint64]
+pkg nscq, var FieldPortRemoteDeviceLink Field[uint64]
+pkg nscq, var FieldPortRemoteDeviceNVLink Field[uint64]
+pkg nscq, var FieldPortRemoteDevicePCIeLocation Field[PCIeLocation]
+pkg nscq, var FieldPortRemoteDeviceType Field[DeviceType]
+pkg nscq, var FieldPortRemoteDeviceUUID Field[UUID]
+pkg nscq, var FieldPortReplayCount Field[uint64]
+pkg nscq, var FieldPortThroughputCounters Field[LinkThroughput]
+pkg nscq, var FieldPower Field[NVSwitchPower]
+pkg nscq, var FieldResetRequired Field[uint64]
+pkg nscq, var FieldTemperatureCurrent Field[int32]
+pkg nscq, var FieldTemperatureLimitShutdown Field[int32]
+pkg nscq, var FieldTemperatureLimitSlowdown Field[int32]
+pkg nscq, var FieldThroughputCounters Field[LinkThroughput]
+pkg nscq, var FieldUUID Field[UUID]
+pkg nscq, var FieldVCLatency Field[VCLatency]

@@ -3,7 +3,7 @@ package nscq_test
 import (
 	"fmt"
 
-	"github.com/tmc/lib/nvidia/x/nscq"
+	"github.com/tmc/lib/nvidia/nscq"
 )
 
 func ExampleUUID_String() {

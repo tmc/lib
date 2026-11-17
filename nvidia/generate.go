@@ -119,6 +119,4 @@ package nvidia
 //go:generate nvgen nvdec
 //go:generate nvgen nvenc
 //go:generate nvgen nvjpeg2k
-
-// Experimental packages under x that wrap an NVIDIA library.
-//go:generate nvgen x/nscq
+//go:generate nvgen nscq

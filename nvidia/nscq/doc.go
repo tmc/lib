@@ -23,7 +23,7 @@
 // https://github.com/NVIDIA/DCGM/tree/64df9f894541e426e416131a9820cae97aa4dd81/sdk/nvidia/nscq
 // and checked by sha256. To regenerate, run in libgen
 // cmd/gen-nscq/headers/fetch.sh, then go generate in github.com/tmc/lib/nvidia,
-// whose nvgen x/nscq directive runs gen-nscq; nvgen -diff -output . x/nscq
+// whose nvgen nscq directive runs gen-nscq; nvgen -diff -output . nscq
 // reports drift without writing.
 // path.h gives no value types, so each Field's type is the one DCGM v4.6.1
 // reads the path with, cited on the variable. Paths DCGM does not read are
@@ -49,7 +49,7 @@
 // NSCQ_REQUIRE_SWITCH (expected; confirm on hardware). On a host with
 // switches and NVIDIA's libnvidia-nscq package installed, run
 //
-//	NSCQ_REQUIRE_LIBRARY=1 NSCQ_REQUIRE_SWITCH=1 go test -count=1 -v github.com/tmc/lib/nvidia/x/nscq
+//	NSCQ_REQUIRE_LIBRARY=1 NSCQ_REQUIRE_SWITCH=1 go test -count=1 -v github.com/tmc/lib/nvidia/nscq
 //
 // as a user allowed to open the switch devices. The two variables turn the
 // tests' skips into failures, so a pass means the library loaded, every
@@ -60,7 +60,4 @@
 // agreement checks these bindings against DCGM's reading of it, not the
 // library itself. Report the driver version, the library path (Path), and
 // the test log.
-//
-// This package is outside the compatibility promise of
-// github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package nscq

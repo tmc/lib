@@ -25,6 +25,7 @@
       "ncclep",
       "ncclll",
       "ncclm2n",
+      "nscq",
       "nvcomp",
       "nvdec",
       "nvenc",
@@ -37,7 +38,7 @@
       "nvvm",
       "sanitizer"
     ],
-    "recorded_argv": 35,
+    "recorded_argv": 36,
     "missing_argv": null,
     "meaning": "Directory inventory and presence of recorded argv only; not a regeneration, provenance verification, or runtime qualification."
   },
@@ -14786,6 +14787,136 @@
       ],
       "note": "Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept."
     },
+    "nscq": {
+      "generation": {
+        "argv": [
+          "go",
+          "run",
+          "./cmd/gen-nscq",
+          "-headers",
+          "cmd/gen-nscq/headers/include",
+          "-upstream-version",
+          "2.0.0",
+          "-output",
+          "${OUTPUT_DIR}"
+        ],
+        "cwd": "${CODEGEN_REPO}",
+        "environment": {
+          "GOWORK": "off",
+          "GOTOOLCHAIN": "go1.27.0"
+        },
+        "outputs": [
+          {
+            "path": "nvidia/nscq/api.gen.go",
+            "sha256": "f4f2152b2ab72817c8b77789983ff0bd5d1cc8a76e9174bb66a9cd301f417b8a"
+          },
+          {
+            "path": "nvidia/nscq/callbacks.gen.go",
+            "sha256": "92a5815f85cec87f8ebdf55d90032fa359eb4fbee2033d2b32d22d7586259683"
+          },
+          {
+            "path": "nvidia/nscq/callbacks.gen_test.go",
+            "sha256": "70ff60ef3ad79c1824b6f01e5f46395c856bf0da005a4794ab34e26665459727"
+          },
+          {
+            "path": "nvidia/nscq/consts.gen.go",
+            "sha256": "557d1bd0cc1402f86c46b7bb6f97f0c3748b17246b5c063c8c794950902d464f"
+          },
+          {
+            "path": "nvidia/nscq/funcs.gen.go",
+            "sha256": "03daceeebd6ee419f3bcb82b4a60b89d3b82730f825b34ae35ea5f0c8b38e977"
+          },
+          {
+            "path": "nvidia/nscq/handles.gen.go",
+            "sha256": "208ba37044611d5ae09a90d9ccff383cbbe9e2e32d6a8ea36a12ab4def33ae87"
+          },
+          {
+            "path": "nvidia/nscq/init.gen.go",
+            "sha256": "b33eaec9e29eefc9655b8d3128d8f6a0109b81d1e1a7d9c1d15ac85721a41cd6"
+          },
+          {
+            "path": "nvidia/nscq/layout.gen_test.go",
+            "sha256": "ba959d0ff78bdbb2e3996a3715c5873707ec0e41af8191f337b78dd84368795e"
+          },
+          {
+            "path": "nvidia/nscq/loader.gen_test.go",
+            "sha256": "a5ff859d3c9844d20f4623a33bd0871b3e51a53518e6eca787f60d4f70e905ae"
+          },
+          {
+            "path": "nvidia/nscq/loader_unix.gen.go",
+            "sha256": "9dd2354190c8361f53deb1992e76a7e2f5626297294a98e7659c1330c8c6fddf"
+          },
+          {
+            "path": "nvidia/nscq/loader_windows.gen.go",
+            "sha256": "a4d81f80cacf9bc961cb3cc7b1e2024db7e93bdfd29ef83dd915d36e9e109a3f"
+          },
+          {
+            "path": "nvidia/nscq/paths.gen.go",
+            "sha256": "d0be5897989ce6d07b6a04ec868354e1a55b9d77d54519e33f207f52e1f51bd6"
+          },
+          {
+            "path": "nvidia/nscq/provenance.gen.go",
+            "sha256": "aaf8b0bb3e7c2eb8c0adfae039eb56c896dcf2db8a8b5b4a8c8195a859f722bb"
+          },
+          {
+            "path": "nvidia/nscq/provenance.json",
+            "sha256": "f8e04444614aa7dd1a8dc873bed5f6ce282706ad5156e3293a5694fd693d480a"
+          },
+          {
+            "path": "nvidia/nscq/structs.gen.go",
+            "sha256": "e685e5bb88b767d6bb4e6f9df041992813e503ad2a29cee36b7efd69df91116d"
+          },
+          {
+            "path": "nvidia/nscq/symbols.gen_test.go",
+            "sha256": "87cdad5a8dc4e10ac1fb55c419be0156f701a4a940aef2bb5f0772620abd195d"
+          }
+        ],
+        "toolchain": {
+          "go": "go version go1.27.0 darwin/arm64"
+        }
+      },
+      "headers": [
+        {
+          "path": "cmd/gen-nscq/headers/include/nscq.h",
+          "repository": "codegen",
+          "sha256": "b6e58883999cae5e5f2887d1051eca3c81cff288b56833842527a993edcd9f55"
+        },
+        {
+          "path": "cmd/gen-nscq/headers/include/path.h",
+          "repository": "codegen",
+          "sha256": "49a4c2d187b02ad3ab08df019e14c2da31ccf7b16c9f4ff950e6dbccd69d93a2"
+        }
+      ],
+      "note": "Promoted from nvidia/x/nscq to nvidia/nscq and regenerated from NVIDIA/DCGM v4.6.1 NSCQ 2.0.0 headers via nvgen nscq at libgen 8a0242fc.",
+      "package": "github.com/tmc/lib/nvidia/nscq",
+      "repositories": {
+        "codegen": {
+          "commit": "8a0242fcb1d89f98d1f386db5035c8ce57f8c80f",
+          "tree": "751065fc6de305689da8bd93aed0b9a081862cba",
+          "url": "https://github.com/tmc/libgen.git"
+        },
+        "lib": {
+          "commit": "dda9744ced2a971ee962e68354afa31b25c88c0b",
+          "tree": "3c4a946794d3f09d9142112332e5dbbe125e7c11",
+          "url": "https://github.com/tmc/lib.git"
+        },
+        "headers": {
+          "commit": "12ba7fe3e9bac77168c5cefef1a044969a63f913",
+          "tree": "707622542636f9eb2bc9b7476b907a155dc82ca7",
+          "url": "https://github.com/tmc/cuda-headers.git"
+        }
+      },
+      "status": "generation-reproduced",
+      "vendor": {
+        "product": "libnvidia-nscq",
+        "source": {
+          "revision": "64df9f894541e426e416131a9820cae97aa4dd81",
+          "url": "https://github.com/NVIDIA/DCGM"
+        },
+        "verification": "Fetched nscq.h and path.h from NVIDIA/DCGM v4.6.1 via cmd/gen-nscq/headers/fetch.sh and verified SHA-256 digests against cmd/gen-nscq/headers/SHA256SUMS.txt.",
+        "version": "2.0.0"
+      }
+    },
     "nvcomp": {
       "documentation": {
         "note": "This generator takes no documentation directory and reads no header outside the recorded codegen commit; its documentation text is embedded in codegen."
@@ -17856,6 +17987,6 @@
   },
   "recorded_at": "2026-09-07",
   "schema_version": 1,
-  "scope": "Inventoried 35 generated package directories; 35 have recorded generation argv and 0 have no recorded argv. Existing package receipts and their limitations are preserved.",
+  "scope": "Inventoried 36 generated package directories; 36 have recorded generation argv and 0 have no recorded argv. Existing package receipts and their limitations are preserved.",
   "status": "partial-provenance"
 }
