@@ -84,7 +84,13 @@ func TestSamePatched(t *testing.T) {
 		t.Errorf("patch of every read: %v", err)
 	}
 	// A patch that also changed a destination register must be refused.
-	bad, err := Census(strings.Replace(patched, "S2R R7, SR_CLOCKLO", "S2R R6, SR_CLOCKLO", 1))
+	read := after[0].Reads[0].Text
+	wrong := strings.Replace(read, "S2R R", "S2R R1", 1)
+	mutated := strings.Replace(patched, read+" ;", wrong+" ;", 1)
+	if wrong == read || mutated == patched {
+		t.Fatalf("mutation of %q did not apply", read)
+	}
+	bad, err := Census(mutated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,4 +114,53 @@ func TestPTXDeclaresLoops(t *testing.T) {
 	if _, err := Arms()[0].PTX(0); err == nil {
 		t.Errorf("PTX(0) succeeded")
 	}
+}
+
+func TestCheckTailTimers(t *testing.T) {
+	fadd := readListing(t, "fadd.k4.sass")
+	patched := readListing(t, "s2ur.clock.k4.sass")
+	tailGT := "CS2R R16, SR_GLOBALTIMERLO ;"
+	if !strings.Contains(fadd, tailGT) {
+		t.Fatalf("fadd.k4.sass lacks %q", tailGT)
+	}
+	tests := []struct {
+		name    string
+		listing string
+		ok      bool
+	}{
+		{"fadd", fadd, true},
+		{"patched", patched, true},
+		{"no tail globaltimer", strings.Replace(fadd, tailGT, "NOP ;", 1), false},
+		// A read moved above the tail loop's back branch closes the window early.
+		{"globaltimer hoisted", hoist(t, fadd, tailGT), false},
+		{"no loop", "        /*0000*/                   EXIT ;\n", false},
+	}
+	for _, tt := range tests {
+		if err := CheckTailTimers(tt.listing); (err == nil) != tt.ok {
+			t.Errorf("%s: CheckTailTimers = %v, want ok=%v", tt.name, err, tt.ok)
+		}
+	}
+}
+
+// hoist returns listing with the instruction text inst swapped with the
+// instruction before the last backward branch, keeping offsets in place.
+func hoist(t *testing.T, listing, inst string) string {
+	t.Helper()
+	lines := strings.Split(listing, "\n")
+	at, bra := -1, -1
+	for i, l := range lines {
+		if strings.Contains(l, inst) {
+			at = i
+		}
+		if strings.Contains(l, "BRA.U") {
+			bra = i
+		}
+	}
+	if at < 0 || bra < 0 || bra > at {
+		t.Fatalf("hoist: %q at line %d, last BRA.U at %d", inst, at, bra)
+	}
+	ins := func(l string) string { _, s, _ := strings.Cut(l, "*/"); return s }
+	off := func(l string) string { p, _, _ := strings.Cut(l, "*/"); return p + "*/" }
+	lines[at], lines[bra-1] = off(lines[at])+ins(lines[bra-1]), off(lines[bra-1])+ins(lines[at])
+	return strings.Join(lines, "\n")
 }

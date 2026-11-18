@@ -13,8 +13,10 @@
 // %smid kernels with the special-register selector of each loop read
 // rewritten by [PatchSelector]. Every kernel passes [Census] before it runs:
 // its loop body must hold exactly K of the instruction under test and no other
-// special-register read. Every launch's last loop value is checked against
-// the register it should have read; see [Arm.CheckValue].
+// special-register read, and the timer reads that close the tail loop's
+// window must follow it ([CheckTailTimers]). Every launch's last tail-loop
+// value is checked against the register it should have read; see
+// [Arm.CheckValue].
 //
 // [Fit] reduces per-launch samples to a slope of cost against warp count
 // with a confidence interval over independent processes.

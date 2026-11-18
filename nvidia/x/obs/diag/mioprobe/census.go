@@ -33,6 +33,53 @@ var (
 // kernel, in program order. A loop is the instructions from the target of a
 // backward branch to that branch.
 func Census(listing string) ([]LoopCensus, error) {
+	insts, spans, err := parseListing(listing)
+	if err != nil {
+		return nil, err
+	}
+	var loops []LoopCensus
+	for _, sp := range spans {
+		c := LoopCensus{Body: insts[sp[0] : sp[1]+1], Ops: map[string]int{}}
+		for _, in := range c.Body {
+			if in.Reg != "" {
+				c.Reads = append(c.Reads, in)
+			}
+			op, _, _ := strings.Cut(in.Mnemonic, ".")
+			c.Ops[op]++
+		}
+		loops = append(loops, c)
+	}
+	return loops, nil
+}
+
+// CheckTailTimers reports an error unless an nvdisasm -c listing reads
+// SR_CLOCKLO and SR_GLOBALTIMERLO after the back branch of its last loop.
+// Those reads close the tail loop's windows, which [Arm.CheckValue] tests
+// the loop's last value against; a read that ptxas hoisted above the loop
+// would close the window early.
+func CheckTailTimers(listing string) error {
+	insts, spans, err := parseListing(listing)
+	if err != nil {
+		return err
+	}
+	if len(spans) == 0 {
+		return fmt.Errorf("tail timers: listing has no loop")
+	}
+	end := spans[len(spans)-1][1]
+	clock, timer := false, false
+	for _, in := range insts[end+1:] {
+		clock = clock || in.Reg == "SR_CLOCKLO"
+		timer = timer || in.Reg == "SR_GLOBALTIMERLO"
+	}
+	if !clock || !timer {
+		return fmt.Errorf("tail timers: after the last loop's back branch at %#x, SR_CLOCKLO read %v, SR_GLOBALTIMERLO read %v; want both", insts[end].Offset, clock, timer)
+	}
+	return nil
+}
+
+// parseListing returns the instructions of an nvdisasm -c listing and the
+// [first, last] instruction indices of each loop, in program order.
+func parseListing(listing string) ([]Inst, [][2]int, error) {
 	var (
 		insts  []Inst
 		labels = map[string]int{} // label -> index of the next instruction
@@ -49,7 +96,7 @@ func Census(listing string) ([]LoopCensus, error) {
 		}
 		off, err := strconv.ParseUint(m[1], 16, 64)
 		if err != nil {
-			return nil, fmt.Errorf("census: offset %q: %w", m[1], err)
+			return nil, nil, fmt.Errorf("census: offset %q: %w", m[1], err)
 		}
 		if b := branchTo.FindStringSubmatch(m[2]); b != nil {
 			// A branch to itself is the trailing trap after EXIT, not a loop.
@@ -59,19 +106,7 @@ func Census(listing string) ([]LoopCensus, error) {
 		}
 		insts = append(insts, parseInst(off, m[2]))
 	}
-	var loops []LoopCensus
-	for _, sp := range spans {
-		c := LoopCensus{Body: insts[sp[0] : sp[1]+1], Ops: map[string]int{}}
-		for _, in := range c.Body {
-			if in.Reg != "" {
-				c.Reads = append(c.Reads, in)
-			}
-			op, _, _ := strings.Cut(in.Mnemonic, ".")
-			c.Ops[op]++
-		}
-		loops = append(loops, c)
-	}
-	return loops, nil
+	return insts, spans, nil
 }
 
 // CheckLoops reports whether loops are the timed and tail loops of arm a

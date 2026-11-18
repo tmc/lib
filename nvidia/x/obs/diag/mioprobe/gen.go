@@ -9,10 +9,9 @@ import (
 const Kernel = "mio"
 
 // Words is the number of 64-bit words each warp's lane 0 writes:
-// %clock64 before and after the timed loop and after the tail loop,
-// %globaltimer before and after the timed loop, the loops' accumulator and
-// the last value they produced.
-const Words = 7
+// %clock64 and %globaltimer before and after the timed loop and after the
+// tail loop, the loops' accumulator and the last value they produced.
+const Words = 8
 
 // Indices of a warp's words in the output.
 const (
@@ -23,6 +22,7 @@ const (
 	WordG1
 	WordAcc
 	WordLast
+	WordG2
 )
 
 // Special-register selectors of sm_121a S2R, as nvdisasm 13.x names them.
@@ -136,7 +136,7 @@ func (a Arm) PTX(k int) (string, error) {
 	p("{")
 	p("  .reg .b32 tid, warp, lane, n, acc, last, b, sa, a<%d>;", k+1)
 	p("  .reg .f32 f<%d>;", k+1)
-	p("  .reg .b64 p, q, w, t0, t1, t2, g0, g1, v;")
+	p("  .reg .b64 p, q, w, t0, t1, t2, g0, g1, g2, v;")
 	p("  .reg .pred pr;")
 	p("  mov.u32 tid, %%tid.x;")
 	p("  shr.u32 warp, tid, 5;")
@@ -171,6 +171,7 @@ func (a Arm) PTX(k int) (string, error) {
 		return "", err
 	}
 	p("  mov.u64 t2, %%clock64;")
+	p("  mov.u64 g2, %%globaltimer;")
 	switch a.body {
 	case bodyFADD:
 		for i := 2; i <= k; i++ {
@@ -194,6 +195,7 @@ func (a Arm) PTX(k int) (string, error) {
 	p("  st.global.u64 [q+%d], v;", WordAcc*8)
 	p("  cvt.u64.u32 v, last;")
 	p("  st.global.u64 [q+%d], v;", WordLast*8)
+	p("  st.global.u64 [q+%d], g2;", WordG2*8)
 	p("DONE:")
 	p("  ret;")
 	p("}")

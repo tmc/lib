@@ -6,8 +6,12 @@ import (
 )
 
 func TestCheckValue(t *testing.T) {
-	w := Warp{T0: 0x1_0000_1000, T1: 0x1_0000_9000, G0: 5_000_000, G1: 5_004_000}
-	wrap := Warp{T0: 0xffff_f000, T1: 0x1_0000_1000}
+	w := Warp{T0: 0x1_0000_1000, T1: 0x1_0000_9000, T2: 0x1_0001_1000, G0: 5_000_000, G1: 5_004_000, G2: 5_008_000}
+	wrap := Warp{T1: 0xffff_f000, T2: 0x1_0000_1000}
+	// Warp 0 of a GB10 launch of cs2r.clock at k=4 (lane 189 sweep 1, proc
+	// 0, rep 0). The launch did not record T2; it is T1 plus the timed
+	// loop's 29118 ticks, which the tail loop repeats.
+	dev := Warp{T0: 0x94b585bb, T1: 0x94b5f779, T2: 0x94b5f779 + 29118}
 	tests := []struct {
 		name string
 		arm  string
@@ -15,18 +19,23 @@ func TestCheckValue(t *testing.T) {
 		last uint64
 		ok   bool
 	}{
-		{"clock inside", "s2r.clock", w, 0x5000, true},
-		{"clock at start", "s2r.clock", w, 0x1000, true},
-		{"clock at end", "s2r.clock", w, 0x9000, true},
-		{"clock after", "s2r.clock", w, 0x9001, false},
+		{"clock inside tail", "s2r.clock", w, 0xd000, true},
+		{"clock at tail start", "s2r.clock", w, 0x9000, true},
+		{"clock at tail end", "s2r.clock", w, 0x1_1000, true},
+		{"clock after tail", "s2r.clock", w, 0x1_1001, false},
+		// The last value comes from the tail loop, never the timed one.
+		{"clock in timed loop", "s2r.clock", w, 0x5000, false},
 		{"clock wraps", "cs2r.clock", wrap, 0x10, true},
+		{"clock device record", "cs2r.clock", dev, 0x94b66770, true},
 		// An ignored patch reads the SM index: the gate must fire.
 		{"clock arm reads smid", "s2r.clock", w, 3, false},
-		{"globaltimer inside", "s2ur.gt", w, 5_002_000, true},
+		{"globaltimer inside tail", "s2ur.gt", w, 5_006_000, true},
+		{"globaltimer in timed loop", "s2ur.gt", w, 5_002_000, false},
+		{"globaltimer after tail", "s2ur.gt", w, 5_008_001, false},
 		{"globaltimer arm reads smid", "s2ur.gt", w, 3, false},
 		{"smid", "s2r.smid", w, 47, true},
 		{"smid too large", "s2r.smid", w, 48, false},
-		{"smid arm reads clock", "s2r.smid", w, 0x5000, false},
+		{"smid arm reads clock", "s2r.smid", w, 0xd000, false},
 		{"no register", "fadd", w, 12345, true},
 	}
 	for _, tt := range tests {
@@ -71,7 +80,7 @@ func TestDecode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Warp{T0: 7, T1: 8, T2: 9, G0: 10, G1: 11, Acc: 12, Last: 13}
+	want := Warp{T0: 8, T1: 9, T2: 10, G0: 11, G1: 12, Acc: 13, Last: 14, G2: 15}
 	if ws[1] != want {
 		t.Errorf("warp 1 = %+v, want %+v", ws[1], want)
 	}

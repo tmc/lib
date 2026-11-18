@@ -9,8 +9,9 @@ type Warp struct {
 	T0, T1 uint64 // %clock64 before and after the timed loop
 	T2     uint64 // %clock64 after the tail loop
 	G0, G1 uint64 // %globaltimer before and after the timed loop
+	G2     uint64 // %globaltimer after the tail loop
 	Acc    uint64 // the loop's accumulator
-	Last   uint64 // the last value the loop produced, zero-extended
+	Last   uint64 // the tail loop's last value, zero-extended
 }
 
 // Ticks returns the SM clock ticks the warp's timed loop took.
@@ -26,7 +27,7 @@ func Decode(words []uint64, warps int) ([]Warp, error) {
 		r := words[i*Words:]
 		ws[i] = Warp{
 			T0: r[WordT0], T1: r[WordT1], T2: r[WordT2],
-			G0: r[WordG0], G1: r[WordG1],
+			G0: r[WordG0], G1: r[WordG1], G2: r[WordG2],
 			Acc: r[WordAcc], Last: r[WordLast],
 		}
 	}
@@ -34,22 +35,25 @@ func Decode(words []uint64, warps int) ([]Warp, error) {
 }
 
 // CheckValue reports an error unless w's last loop value could have come
-// from the register a reads: a %clock value inside the warp's own %clock64
-// window, a %globaltimer value inside its %globaltimer window, or an SM
-// index below sms. Arms that read no special register always pass.
+// from the register a reads: a %clock value inside the warp's %clock64
+// window of the tail loop, which produced it, a %globaltimer value inside
+// the tail loop's %globaltimer window, or an SM index below sms. Arms that
+// read no special register always pass.
 //
 // It is the gate that a patch took effect: an S2R whose selector change
 // the device ignored reads the SM index, which falls in neither window.
+// It checks the tail loop's reads only; the timed loop's are the same
+// instructions, which [Census] and the patch's decode check establish.
 func (a Arm) CheckValue(w Warp, sms int) error {
 	v := uint32(w.Last)
 	switch a.Reg {
 	case "SR_CLOCKLO":
-		if v-uint32(w.T0) > uint32(w.T1-w.T0) {
-			return fmt.Errorf("arm %s: last value %#x outside clock window [%#x, %#x]", a.Name, v, uint32(w.T0), uint32(w.T1))
+		if v-uint32(w.T1) > uint32(w.T2-w.T1) {
+			return fmt.Errorf("arm %s: last value %#x outside tail clock window [%#x, %#x]", a.Name, v, uint32(w.T1), uint32(w.T2))
 		}
 	case "SR_GLOBALTIMERLO":
-		if v-uint32(w.G0) > uint32(w.G1-w.G0) {
-			return fmt.Errorf("arm %s: last value %#x outside globaltimer window [%#x, %#x]", a.Name, v, uint32(w.G0), uint32(w.G1))
+		if v-uint32(w.G1) > uint32(w.G2-w.G1) {
+			return fmt.Errorf("arm %s: last value %#x outside tail globaltimer window [%#x, %#x]", a.Name, v, uint32(w.G1), uint32(w.G2))
 		}
 	case "SR_VIRTUALSMID":
 		if int(v) >= sms {

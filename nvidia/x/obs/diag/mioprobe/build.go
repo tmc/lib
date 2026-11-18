@@ -28,7 +28,8 @@ type Built struct {
 }
 
 // Build compiles a's kernel with k instructions under test, patches it if a
-// is patched, and checks the census of the kernel that will run.
+// is patched, and checks the census of the kernel that will run and that
+// its tail-loop timers follow the tail loop.
 func (tc Toolchain) Build(ctx context.Context, a Arm, k int) (*Built, error) {
 	src, err := a.PTX(k)
 	if err != nil {
@@ -69,6 +70,9 @@ func (tc Toolchain) Build(ctx context.Context, a Arm, k int) (*Built, error) {
 				return nil, fmt.Errorf("arm %s k=%d patched: %w", a.Name, k, err)
 			}
 		}
+	}
+	if err := CheckTailTimers(sass); err != nil {
+		return nil, fmt.Errorf("arm %s k=%d: %w", a.Name, k, err)
 	}
 	return &Built{Arm: a, K: k, PTX: src, Cubin: cubin, SASS: sass, Loops: c}, nil
 }
