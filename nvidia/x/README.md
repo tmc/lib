@@ -83,6 +83,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/cudaprof/timeline](obs/cudaprof/timeline/) | Package timeline reconstructs ordered host and device execution timelines from CUDA capture journals. |
 | [obs/cudaprof/tracecontract](obs/cudaprof/tracecontract/) | Package tracecontract defines portable trace binding and artifact contracts shared across CUDA profiling and telemetry pipelines. |
 | [obs/cudas2r](obs/cudas2r/) | Package cudas2r provides a telemetry oracle for NVIDIA SASS special registers (SR 0..255) accessible via S2R, CS2R, and S2UR instructions on sm_121a (GB10). |
+| [obs/cudatimer](obs/cudatimer/) | Package cudatimer measures what the SM timer registers mean: the tick of %globaltimer, whether a split LO/HI read can tear, the SM clock rate against %globaltimer, and whether %globaltimer agrees across SMs. |
 | [obs/cuptix](obs/cuptix/) | Package cuptix provides CUPTI activity, callback, checkpoint, PC sampling, PM sampling, range profiling, SASS counter, and benchmark collection on NVIDIA GPUs. |
 | [obs/cuptix/benchfmt](obs/cuptix/benchfmt/) | Package benchfmt reads and formats GPU benchmark records in Go benchmark and JSON interchange layouts. |
 | [obs/cuptix/dutycycle](obs/cuptix/dutycycle/) | Package dutycycle computes active and idle GPU duty-cycle intervals from PM sampling streams. |
