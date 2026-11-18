@@ -24,7 +24,7 @@ __device__ __forceinline__ u32 gthi() {
     asm volatile("mov.u32 %0, %%globaltimer_hi;" : "=r"(v) :: "memory");
     return v;
 }
-__device__ __forceinline__ u64 clk64() {
+__device__ __forceinline__ u64 sm_clock64() {
     u64 c;
     asm volatile("mov.u64 %0, %%clock64;" : "=l"(c) :: "memory");
     return c;
@@ -50,8 +50,8 @@ __device__ __forceinline__ u32 smid() {
     return v;
 }
 __device__ __forceinline__ void spin(u64 cycles) {
-    u64 c0 = clk64();
-    while (clk64() - c0 < cycles) {
+    u64 c0 = sm_clock64();
+    while (sm_clock64() - c0 < cycles) {
     }
 }
 __device__ __forceinline__ u32 reader() {
@@ -72,7 +72,7 @@ extern "C" __global__ void timer_steps(u64 *out, u32 n, u32 source, u32 gap) {
         }
     } else {
         for (u32 i = 0; i < n; i++) {
-            o[i] = clk64();
+            o[i] = sm_clock64();
             if (gap)
                 spin(gap);
         }
@@ -110,7 +110,7 @@ template <int M> __device__ __forceinline__ u64 readTimer(u32 delay) {
         u32 hi = clkhi();
         return (u64)hi << 32 | lo;
     }
-    return clk64();
+    return sm_clock64();
 }
 
 // TearWindow is the number of reads kept around the first change of the
@@ -126,7 +126,7 @@ template <int M> __device__ void tear(u64 *rows, u64 cycles, u32 delay) {
         return;
     u64 *row = rows + (u64)reader() * TEAR_ROW;
     u64 *win = row + 8;
-    u64 c0 = clk64();
+    u64 c0 = sm_clock64();
     u64 v = readTimer<M>(delay);
     u32 hi0 = (u32)(v >> 32);
     u64 p1 = v, p2 = v, n = 1, back = 0, fp = 0, fc = 0, maxback = 0;
@@ -153,7 +153,7 @@ template <int M> __device__ void tear(u64 *rows, u64 cycles, u32 delay) {
             win[kept++] = v;
         p2 = p1;
         p1 = v;
-        if (clk64() - c0 >= cycles)
+        if (sm_clock64() - c0 >= cycles)
             break;
     }
     row[0] = n;
@@ -183,7 +183,7 @@ extern "C" __global__ void timer_rate(u64 *rows, u64 *series, u32 nseries, u64 p
         return;
     bool stamp = threadIdx.x == 0;
     bool sample = stamp && blockIdx.x == 0;
-    u64 c0 = clk64(), t0 = gt64();
+    u64 c0 = sm_clock64(), t0 = gt64();
     u32 s0 = smid();
     CUDAPHASE_MARK(rows, 0, c0);
     CUDAPHASE_MARK(rows, 8, t0);
@@ -197,7 +197,7 @@ extern "C" __global__ void timer_rate(u64 *rows, u64 *series, u32 nseries, u64 p
             for (int i = 0; i < 256; i++)
                 a = a * b + c;
         }
-        u64 cy = clk64();
+        u64 cy = sm_clock64();
         t = gt64();
         if (sample && t >= next && k < nseries) {
             series[2 * k] = cy;
@@ -208,7 +208,7 @@ extern "C" __global__ void timer_rate(u64 *rows, u64 *series, u32 nseries, u64 p
         if (t - t0 >= ns)
             break;
     }
-    u64 c1 = clk64(), t1 = gt64();
+    u64 c1 = sm_clock64(), t1 = gt64();
     CUDAPHASE_MARK(rows, 3, c1);
     CUDAPHASE_MARK(rows, 9, t1);
     CUDAPHASE_MARK(rows, 11, smid() + 1);
@@ -236,9 +236,9 @@ extern "C" __global__ void timer_release(u64 *out, u32 *arrive, u32 *flag, u32 i
             *f = i + 1;
             released = 1;
         }
-        u64 c0 = clk64();
+        u64 c0 = sm_clock64();
         while (*f < i + 1) {
-            if (clk64() - c0 > SPIN_LIMIT) {
+            if (sm_clock64() - c0 > SPIN_LIMIT) {
                 atomicOr(err, 1);
                 return;
             }
@@ -269,14 +269,15 @@ extern "C" __global__ void timer_pingpong(u64 *rows, u64 *mail, u32 rounds, u32 
     if (blockIdx.x == 0) {
         rows[3] = smid() + 1;
         for (u32 k = 1; k < gridDim.x; k++) {
-            volatile u64 *ping = mail + 2 * k, *pong = ping + 1;
+            volatile u64 *ping = mail + 2 * k;
+            volatile u64 *pong = ping + 1;
             for (u32 r = 0; r < rounds; r++) {
                 u64 tag = (u64)(r + 1) << 48;
                 u64 t1 = gt64();
                 *ping = tag | (t1 & low);
-                u64 c0 = clk64();
+                u64 c0 = sm_clock64();
                 while ((*pong & ~low) != tag) {
-                    if (clk64() - c0 > SPIN_LIMIT) {
+                    if (sm_clock64() - c0 > SPIN_LIMIT) {
                         atomicOr(err, 2);
                         return;
                     }
@@ -290,12 +291,13 @@ extern "C" __global__ void timer_pingpong(u64 *rows, u64 *mail, u32 rounds, u32 
         return;
     }
     u32 k = blockIdx.x;
-    volatile u64 *ping = mail + 2 * k, *pong = ping + 1;
-    u64 c0 = clk64();
+    volatile u64 *ping = mail + 2 * k;
+    volatile u64 *pong = ping + 1;
+    u64 c0 = sm_clock64();
     for (u32 r = 0; r < rounds; r++) {
         u64 tag = (u64)(r + 1) << 48;
         while ((*ping & ~low) != tag) {
-            if (clk64() - c0 > 4 * SPIN_LIMIT) {
+            if (sm_clock64() - c0 > 4 * SPIN_LIMIT) {
                 atomicOr(err, 4);
                 return;
             }
