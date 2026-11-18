@@ -498,8 +498,9 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 	releaseUnshardedTPWeights(w)
 
 	// 3. In 1-GPU stream fallback mode, build Rank 1 now that w is freed.
+	// It lives on dev0, so dev0's tracker accounts for it.
 	if hs1 != nil {
-		if err := buildRank(1, hs1, nil); err != nil {
+		if err := buildRank(1, hs1, tracker); err != nil {
 			return nil, err
 		}
 		hs1 = nil
