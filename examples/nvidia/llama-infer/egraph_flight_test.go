@@ -478,7 +478,7 @@ func TestEGraphFlightHotSwapAndMultiStepRollback(t *testing.T) {
 	if err := os.MkdirAll(lockParent, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GPU_LOCKDIR", filepath.Join(lockParent, "gpu.lock"))
+	isolateGPULock(t, filepath.Join(lockParent, "gpu.lock"))
 
 	cfg := testFlightModelConfig()
 	_, post, err := llamaegraph.Layer(egraphDims(cfg, false), llamaegraph.LayerOptions{Prefix: "llama", Rows: 1, Attn: true, AttnDType: cudalower.BF16, Target: "sm_121a", Chain: true})

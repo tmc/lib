@@ -103,7 +103,7 @@ func testAutonomousHoldoutEvidence(id qualify.MeasuredIdentity) qualify.HoldoutC
 }
 
 func TestEGraphAutonomousColdAndWarmStart(t *testing.T) {
-	t.Setenv("GPU_LOCKDIR", filepath.Join(t.TempDir(), "gpu.lock"))
+	isolateGPULock(t, filepath.Join(t.TempDir(), "gpu.lock"))
 	ctx := context.Background()
 
 	modelCfg := ModelConfig{
@@ -286,7 +286,7 @@ func TestEGraphAutonomousColdAndWarmStart(t *testing.T) {
 }
 
 func TestEGraphAutonomousRollbackAndBucketAdaptation(t *testing.T) {
-	t.Setenv("GPU_LOCKDIR", filepath.Join(t.TempDir(), "gpu.lock"))
+	isolateGPULock(t, filepath.Join(t.TempDir(), "gpu.lock"))
 	ctx := context.Background()
 
 	modelCfg := ModelConfig{
