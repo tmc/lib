@@ -1,6 +1,7 @@
 package rank
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -644,63 +645,74 @@ func (s *FleetThroughputSurrogate) RankCandidatesZeroShot(
 	return indices, scores, nil
 }
 
-// MergeFederatedPGOCaches merges verified PGO cache entries from remote into
-// local across a fleet of machines.
+// A FederatedPGOCandidate is a remote cache entry that a node may test
+// against its own incumbent.
+type FederatedPGOCandidate struct {
+	Key   PGOCacheKey
+	Proof PGOPromotionProof // the remote's proof; its ratios are the remote's own claim
+	Cubin []byte
+
+	// Incumbent is the local entry for Key, or nil if local has none.
+	Incumbent *PGOPromotionProof
+}
+
+// FederatedPGOCandidates returns the entries of remote that local should
+// test. It never modifies local.
 //
-// An entry in remote is admitted into local if and only if:
-//  1. It passes full cryptographic cubin SHA-256 and statistical holdout gate
-//     verification via [VerifiedPGOCache.LoadVerified].
-//  2. Its promotion proof carries a non-zero SourceSHA256 digest.
-//  3. Either local does not yet contain the key (counted in added), or remote's
-//     HoldoutRatio (HoldoutSpeedup) is strictly greater than local's existing
-//     HoldoutRatio (counted in updated).
-func MergeFederatedPGOCaches(local, remote *VerifiedPGOCache) (added, updated int, err error) {
+// A remote entry's ratios are measurements its author made and reports
+// about itself, so they cannot decide whether local adopts it: a node
+// that overstates its speedups would win every key. Instead each entry
+// becomes a candidate for a local tournament, and only a local
+// measurement can promote it (with [VerifiedPGOCache.Store] and the
+// local node's own proof).
+//
+// An entry is a candidate if it passes [VerifiedPGOCache.LoadVerified]
+// on remote, carries a non-zero SourceSHA256, and its cubin differs from
+// local's entry for the same key. Candidates are ordered by the remote's
+// claimed HoldoutRatio, highest first, then by cache ID and cubin digest:
+// claims order the queue, measurements decide.
+func FederatedPGOCandidates(local, remote *VerifiedPGOCache) ([]FederatedPGOCandidate, error) {
 	if local == nil || local.Dir == "" {
-		return 0, 0, errors.New("merge federated pgo caches: invalid local cache")
+		return nil, errors.New("federated pgo candidates: invalid local cache")
 	}
 	if remote == nil || remote.Dir == "" {
-		return 0, 0, errors.New("merge federated pgo caches: invalid remote cache")
+		return nil, errors.New("federated pgo candidates: invalid remote cache")
 	}
 
 	remoteKeys, err := remote.List()
 	if err != nil {
-		return 0, 0, fmt.Errorf("merge federated pgo caches: list remote: %w", err)
+		return nil, fmt.Errorf("federated pgo candidates: list remote: %w", err)
 	}
 
+	var cands []FederatedPGOCandidate
 	for _, key := range remoteKeys {
-		remoteProof, remoteCubin, err := remote.LoadVerified(key)
+		proof, cubin, err := remote.LoadVerified(key)
 		if err != nil {
-			return added, updated, fmt.Errorf("merge federated pgo caches: verify remote key %s: %w", key.CacheID(), err)
+			return nil, fmt.Errorf("federated pgo candidates: verify remote key %s: %w", key.CacheID(), err)
 		}
-		// Require a valid non-zero SHA-256 source digest.
-		if remoteProof.SourceSHA256 == ([32]byte{}) {
+		if proof.SourceSHA256 == ([32]byte{}) {
 			continue
 		}
-
-		localProof, _, localErr := local.LoadVerified(key)
-		if localErr != nil {
-			// Not present locally -> admit as new federated entry.
-			if err := local.Store(key, remoteProof, remoteCubin); err != nil {
-				return added, updated, fmt.Errorf("merge federated pgo caches: store new key %s: %w", key.CacheID(), err)
+		c := FederatedPGOCandidate{Key: key, Proof: proof, Cubin: cubin}
+		if localProof, _, err := local.LoadVerified(key); err == nil {
+			if localProof.CubinSHA256 == proof.CubinSHA256 {
+				continue
 			}
-			added++
-			continue
+			c.Incumbent = &localProof
 		}
-
-		// Present locally -> only overwrite if remote has strictly higher HoldoutRatio
-		// and matching source digest when local also specifies a source digest.
-		if localProof.SourceSHA256 != ([32]byte{}) && remoteProof.SourceSHA256 != localProof.SourceSHA256 {
-			continue
-		}
-		if remoteProof.HoldoutRatio > localProof.HoldoutRatio {
-			if err := local.Store(key, remoteProof, remoteCubin); err != nil {
-				return added, updated, fmt.Errorf("merge federated pgo caches: update key %s: %w", key.CacheID(), err)
-			}
-			updated++
-		}
+		cands = append(cands, c)
 	}
 
-	return added, updated, nil
+	slices.SortFunc(cands, func(a, b FederatedPGOCandidate) int {
+		if c := cmp.Compare(b.Proof.HoldoutRatio, a.Proof.HoldoutRatio); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Key.CacheID(), b.Key.CacheID()); c != 0 {
+			return c
+		}
+		return bytes.Compare(a.Proof.CubinSHA256[:], b.Proof.CubinSHA256[:])
+	})
+	return cands, nil
 }
 
 func solveLinearSystem18(a [surrogateFeatureDim][surrogateFeatureDim]float64, b [surrogateFeatureDim]float64) ([surrogateFeatureDim]float64, error) {

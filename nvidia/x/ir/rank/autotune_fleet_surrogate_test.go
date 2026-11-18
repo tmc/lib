@@ -1,9 +1,11 @@
 package rank
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	nvrtc "github.com/tmc/lib/nvidia/x/compile/nvrtc"
+	"slices"
 	"testing"
 
 	cudalower "github.com/tmc/lib/nvidia/x/ir/lower"
@@ -211,44 +213,24 @@ func TestFleetSurrogateRankCandidatesZeroShot(t *testing.T) {
 	}
 }
 
-func TestFleetSurrogateMergeFederatedPGOCaches(t *testing.T) {
-	localDir := t.TempDir()
-	remoteDir := t.TempDir()
-	local := NewVerifiedPGOCache(localDir)
-	remote := NewVerifiedPGOCache(remoteDir)
+func TestFederatedPGOCandidates(t *testing.T) {
+	local := NewVerifiedPGOCache(t.TempDir())
+	remote := NewVerifiedPGOCache(t.TempDir())
 
-	keyShared := PGOCacheKey{
-		Arch:          cudalower.TargetSM121A,
-		DriverVersion: "570.00",
-		CUDAVersion:   "12.8",
-		WeightDigest:  "sha256:weights_v1",
-		PlanKey:       "cross_l0_l1",
-		ShapeBucket:   16,
+	key := func(arch string, bucket int) PGOCacheKey {
+		return PGOCacheKey{
+			Arch:          arch,
+			DriverVersion: "570.00",
+			CUDAVersion:   "12.8",
+			WeightDigest:  "sha256:weights_v1",
+			PlanKey:       "cross_l0_l1",
+			ShapeBucket:   bucket,
+		}
 	}
-	keyNewRemote := PGOCacheKey{
-		Arch:          cudalower.TargetSM100A,
-		DriverVersion: "570.00",
-		CUDAVersion:   "12.8",
-		WeightDigest:  "sha256:weights_v1",
-		PlanKey:       "cross_l0_l1",
-		ShapeBucket:   32,
-	}
-	keyMissingSrcDigest := PGOCacheKey{
-		Arch:          cudalower.TargetSM90A,
-		DriverVersion: "570.00",
-		CUDAVersion:   "12.8",
-		WeightDigest:  "sha256:weights_v1",
-		PlanKey:       "cross_l0_l1",
-		ShapeBucket:   16,
-	}
-
-	srcSumShared := sha256.Sum256([]byte((nvrtc.KernelAttr + " void cross_l0_l1_mega() {}")))
-	srcSumNew := sha256.Sum256([]byte((nvrtc.KernelAttr + " void cross_l0_l1_sm100_mega() {}")))
-
-	cubinLocal := []byte("ELF_CUBIN_LOCAL_V1")
-	cubinRemoteFaster := []byte("ELF_CUBIN_REMOTE_FASTER_V2")
-	cubinRemoteNew := []byte("ELF_CUBIN_REMOTE_SM100")
-	cubinMissingSrc := []byte("ELF_CUBIN_NO_SOURCE_SHA")
+	keyShared := key(cudalower.TargetSM121A, 16)
+	keyNew := key(cudalower.TargetSM100A, 32)
+	keyNoSource := key(cudalower.TargetSM90A, 16)
+	keySame := key(cudalower.TargetSM121A, 64)
 
 	telJSON, err := json.Marshal(FleetTelemetrySample{
 		Arch:                     cudalower.TargetSM121A,
@@ -256,120 +238,122 @@ func TestFleetSurrogateMergeFederatedPGOCaches(t *testing.T) {
 		NumStages:                5,
 		RegsPerThread:            112,
 		SharedBytes:              32768,
-		SpillBytes:               0,
 		LongScoreboardStallRatio: 0.14,
 		BarrierStallRatio:        0.07,
-		HoldoutSpeedup:           1.48,
+		HoldoutSpeedup:           1.20,
 	})
 	if err != nil {
 		t.Fatalf("json.Marshal telemetry: %v", err)
 	}
-
-	// Store initial entry in local with HoldoutRatio = 1.20.
-	if err := local.Store(keyShared, PGOPromotionProof{
-		Key:            keyShared,
-		CandidateName:  "local_v1",
-		ScheduleJSON:   telJSON,
-		CubinSHA256:    sha256.Sum256(cubinLocal),
-		SourceSHA256:   srcSumShared,
-		ScreenBlocks:   6,
-		HoldoutBlocks:  8,
-		ScreenRatio:    1.22,
-		HoldoutRatio:   1.20,
-		OneSidedPValue: 0.0039,
-		TokensMatched:  true,
-	}, cubinLocal); err != nil {
-		t.Fatalf("local.Store: %v", err)
+	source := sha256.Sum256([]byte(nvrtc.KernelAttr + " void cross_l0_l1_mega() {}"))
+	store := func(c *VerifiedPGOCache, k PGOCacheKey, name string, cubin []byte, src [32]byte, ratio float64) {
+		t.Helper()
+		err := c.Store(k, PGOPromotionProof{
+			Key:            k,
+			CandidateName:  name,
+			ScheduleJSON:   telJSON,
+			CubinSHA256:    sha256.Sum256(cubin),
+			SourceSHA256:   src,
+			ScreenBlocks:   6,
+			HoldoutBlocks:  8,
+			ScreenRatio:    ratio,
+			HoldoutRatio:   ratio,
+			OneSidedPValue: 0.0039,
+			TokensMatched:  true,
+		}, cubin)
+		if err != nil {
+			t.Fatalf("Store(%s): %v", name, err)
+		}
 	}
 
-	// Store faster entry for keyShared in remote (HoldoutRatio = 1.48 > 1.20).
-	if err := remote.Store(keyShared, PGOPromotionProof{
-		Key:            keyShared,
-		CandidateName:  "remote_v2_faster",
-		ScheduleJSON:   telJSON,
-		CubinSHA256:    sha256.Sum256(cubinRemoteFaster),
-		SourceSHA256:   srcSumShared,
-		ScreenBlocks:   6,
-		HoldoutBlocks:  8,
-		ScreenRatio:    1.50,
-		HoldoutRatio:   1.48,
-		OneSidedPValue: 0.0039,
-		TokensMatched:  true,
-	}, cubinRemoteFaster); err != nil {
-		t.Fatalf("remote.Store(keyShared): %v", err)
-	}
+	store(local, keyShared, "local_v1", []byte("ELF_LOCAL_V1"), source, 1.20)
+	store(local, keySame, "local_same", []byte("ELF_SAME"), source, 1.10)
 
-	// Store brand-new entry for keyNewRemote with valid SourceSHA256.
-	if err := remote.Store(keyNewRemote, PGOPromotionProof{
-		Key:            keyNewRemote,
-		CandidateName:  "remote_sm100_winner",
-		ScheduleJSON:   telJSON,
-		CubinSHA256:    sha256.Sum256(cubinRemoteNew),
-		SourceSHA256:   srcSumNew,
-		ScreenBlocks:   6,
-		HoldoutBlocks:  8,
-		ScreenRatio:    1.65,
-		HoldoutRatio:   1.61,
-		OneSidedPValue: 0.0039,
-		TokensMatched:  true,
-	}, cubinRemoteNew); err != nil {
-		t.Fatalf("remote.Store(keyNewRemote): %v", err)
-	}
+	// A remote that claims 10x on the shared key must not replace the
+	// local entry, however large the claim.
+	store(remote, keyShared, "remote_liar", []byte("ELF_REMOTE_LIAR"), source, 10)
+	store(remote, keyNew, "remote_new", []byte("ELF_REMOTE_NEW"), source, 1.61)
+	store(remote, keyNoSource, "remote_no_source", []byte("ELF_NO_SOURCE"), [32]byte{}, 1.35)
+	store(remote, keySame, "remote_same", []byte("ELF_SAME"), source, 3)
 
-	// Store entry with zero SourceSHA256 in remote (must be skipped during merge).
-	if err := remote.Store(keyMissingSrcDigest, PGOPromotionProof{
-		Key:            keyMissingSrcDigest,
-		CandidateName:  "remote_no_src_digest",
-		CubinSHA256:    sha256.Sum256(cubinMissingSrc),
-		SourceSHA256:   [32]byte{},
-		ScreenBlocks:   6,
-		HoldoutBlocks:  8,
-		ScreenRatio:    1.40,
-		HoldoutRatio:   1.35,
-		OneSidedPValue: 0.0039,
-		TokensMatched:  true,
-	}, cubinMissingSrc); err != nil {
-		t.Fatalf("remote.Store(keyMissingSrcDigest): %v", err)
-	}
-
-	added, updated, err := MergeFederatedPGOCaches(local, remote)
+	cands, err := FederatedPGOCandidates(local, remote)
 	if err != nil {
-		t.Fatalf("MergeFederatedPGOCaches: %v", err)
+		t.Fatalf("FederatedPGOCandidates: %v", err)
 	}
-	if added != 1 || updated != 1 {
-		t.Fatalf("MergeFederatedPGOCaches added=%d updated=%d, want added=1 updated=1", added, updated)
+	type summary struct {
+		key       PGOCacheKey
+		name      string
+		incumbent string
+	}
+	var got []summary
+	for _, c := range cands {
+		s := summary{key: c.Key, name: c.Proof.CandidateName}
+		if c.Incumbent != nil {
+			s.incumbent = c.Incumbent.CandidateName
+		}
+		if !bytes.Equal(c.Cubin, []byte("ELF_REMOTE_LIAR")) && !bytes.Equal(c.Cubin, []byte("ELF_REMOTE_NEW")) {
+			t.Errorf("candidate %s carries cubin %q", s.name, c.Cubin)
+		}
+		got = append(got, s)
+	}
+	// Ordered by claimed ratio; the no-source entry and the entry whose
+	// cubin local already holds are not candidates.
+	want := []summary{
+		{keyShared, "remote_liar", "local_v1"},
+		{keyNew, "remote_new", ""},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("candidates = %+v, want %+v", got, want)
 	}
 
-	// Verify keyShared was updated to remote_v2_faster (HoldoutRatio = 1.48).
+	// Local is unchanged: nothing is adopted on a remote's word.
 	gotShared, _, err := local.LoadVerified(keyShared)
 	if err != nil {
 		t.Fatalf("local.LoadVerified(keyShared): %v", err)
 	}
-	if gotShared.CandidateName != "remote_v2_faster" || gotShared.HoldoutRatio != 1.48 {
-		t.Fatalf("gotShared = %+v, want CandidateName=remote_v2_faster HoldoutRatio=1.48", gotShared)
+	if gotShared.CandidateName != "local_v1" || gotShared.HoldoutRatio != 1.20 {
+		t.Fatalf("local keyShared = %s at %v, want local_v1 at 1.20", gotShared.CandidateName, gotShared.HoldoutRatio)
+	}
+	for _, k := range []PGOCacheKey{keyNew, keyNoSource} {
+		if _, _, err := local.LoadVerified(k); err == nil {
+			t.Errorf("local gained %s without a local measurement", k.CacheID())
+		}
 	}
 
-	// Verify keyMissingSrcDigest was NOT merged into local.
-	if _, _, err := local.LoadVerified(keyMissingSrcDigest); err == nil {
-		t.Fatalf("expected keyMissingSrcDigest with zero SourceSHA256 to be rejected during federated merge")
+	// Only a local measurement promotes a candidate. Here the local
+	// tournament found the new kernel worth 1.05, not the claimed 1.61.
+	store(local, keyNew, "remote_new_local_proof", cands[1].Cubin, source, 1.05)
+	gotNew, _, err := local.LoadVerified(keyNew)
+	if err != nil || gotNew.HoldoutRatio != 1.05 {
+		t.Fatalf("local keyNew = %+v, %v; want local ratio 1.05", gotNew, err)
 	}
 
-	// Re-merging the same remote cache should be a no-op (added=0, updated=0).
-	added2, updated2, err := MergeFederatedPGOCaches(local, remote)
-	if err != nil {
-		t.Fatalf("second MergeFederatedPGOCaches: %v", err)
-	}
-	if added2 != 0 || updated2 != 0 {
-		t.Fatalf("second MergeFederatedPGOCaches added=%d updated=%d, want 0, 0", added2, updated2)
-	}
-
-	// Ingest merged local cache into FleetThroughputSurrogate.
 	surrogate := NewFleetThroughputSurrogate(0.05)
 	count, err := surrogate.IngestVerifiedCache(local)
 	if err != nil {
 		t.Fatalf("IngestVerifiedCache: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("IngestVerifiedCache count = %d, want 2", count)
+	if count != 3 {
+		t.Fatalf("IngestVerifiedCache count = %d, want 3", count)
+	}
+}
+
+func TestFederatedPGOCandidatesInvalid(t *testing.T) {
+	ok := NewVerifiedPGOCache(t.TempDir())
+	tests := []struct {
+		name          string
+		local, remote *VerifiedPGOCache
+	}{
+		{"nil local", nil, ok},
+		{"empty local dir", &VerifiedPGOCache{}, ok},
+		{"nil remote", ok, nil},
+		{"empty remote dir", ok, &VerifiedPGOCache{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := FederatedPGOCandidates(tt.local, tt.remote); err == nil {
+				t.Fatal("FederatedPGOCandidates succeeded, want error")
+			}
+		})
 	}
 }
