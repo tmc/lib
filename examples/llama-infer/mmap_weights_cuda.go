@@ -26,6 +26,18 @@ func uploadMappedRetainedModel(dev *cuda.Device, tracker *cuda.Tracker, m *Retai
 	if d == WeightF32 {
 		return nil, errors.New("mmap weights: f32 storage widens every weight; select the checkpoint's bf16 or f16 precision")
 	}
+	// Refuse a checkpoint that would map nothing before registering it: the
+	// refusal names the remedy, and registration can fail for other reasons
+	// on a stock checkpoint.
+	aligned := false
+	m.each(func(_ string, t *RetainedTensor) {
+		if _, ok := mc.placement(t, d); ok {
+			aligned = true
+		}
+	})
+	if !aligned {
+		return nil, fmt.Errorf("mmap weights: no tensor is %d-byte aligned in its file; repack the checkpoint with -mmap-pack", mmapWeightAlign)
+	}
 	for name, mf := range mc.files {
 		if err := mf.Register(dev); err != nil {
 			return nil, fmt.Errorf("mmap weights: register %s: %w", name, err)
