@@ -316,3 +316,25 @@ gpu-lock cudabin verify triton-vecadd-b128_w4_a16.receipt.json
 #    from `go generate -run gensasstables ./x/isa/sass`)
 cudabin verify -static triton-vecadd-b128_w4_a16.receipt.json
 ```
+
+---
+
+## 6. Measured `sm_121a` Receipt & Cross-Machine Verification
+
+Measured on NVIDIA GB10 (`sm_121a`, driver `580.173.02`, CUDA driver `13.0`,
+`nvidia-smi` compute-app count `0` before and after inside `gpu-lock`) comparing
+Triton 3.7.1 tutorial `01-vector-add` baseline (`tutorial.cubin.hex`,
+`elems_per_program=1024`, `threads=128`, 28 registers, 16-byte global alignment)
+against the `BLOCK_SIZE=128, num_warps=4` winner (`b128_w4_a16.cubin.hex`,
+`elems_per_program=128`, `threads=128`, 14 registers, 4-byte global alignment)
+over $n = 2^{26} = 67{,}108{,}864$ `float32` elements (`warmup=20`,
+`rounds=200`, `seed=1`, `threshold=1.02`):
+
+| Artifact / Run | Observed Result |
+|---|---|
+| Baseline SHA-256 (`tutorial.cubin.hex`) | `sha256:537ae4eb25080eec2c4a06ec04f1dba0c6cf80b4d7b9a00f9c8bc8f49c2b94a1` |
+| Candidate SHA-256 (`b128_w4_a16.cubin.hex`) | `sha256:06b08d2964d7d1495c521cf2b772eac1c7c477aca7fb6ad5dad8a4ba6a27f1eb` |
+| Run 1 (`gpu-lock cudabin receipt`, `linux/arm64` GB10) | `PASS` (`faster in isolation, not verified end to end`): `0` parity mismatches (`0` ULP); baseline median `3650.14 us`, candidate median `3508.40 us`, median speedup `1.0407x`, 95% CI `[1.0392, 1.0416]` $\ge 1.02$ |
+| Run 2 (`gpu-lock cudabin verify`, clean dir on `linux/arm64` GB10) | Exit `0` (`verify: AGREE`): 37/37 fields agree; independent paired-timing run measured `3644.93 us` vs `3493.26 us`, median speedup `1.0435x`, 95% CI `[1.0423, 1.0441]` $\ge 1.02$ |
+| Run 3 (`cudabin verify -static`, `darwin/arm64` CPU-only host, no GPU, no `nvdisasm`, no `.sass` files) | Exit `0` (`verify: AGREE`): 30/30 static/schema/digest/ELF/SASS fields agree (`skipped: device-parity, paired-timing (mode=static)`); running without `-static` exits `2`; swapped cubins, flipped `verdict`, widened `ci95`, and tampered ELF register counts exit `1` (`DISAGREE`) |
+
