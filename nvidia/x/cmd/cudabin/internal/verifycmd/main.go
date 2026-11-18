@@ -1,0 +1,191 @@
+package verifycmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
+)
+
+// Run executes "cudabin verify".
+func Run(args []string) int {
+	return run(args, os.Stdout, os.Stderr)
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	baseFlag := fs.String("base", "", "baseline `cubin` (.cubin or .cubin.hex); default resolves in receipt directory")
+	candFlag := fs.String("cand", "", "candidate `cubin` (.cubin or .cubin.hex); default resolves in receipt directory")
+	baseSASS := fs.String("base-sass", "", "optional nvdisasm -hex .sass listing for baseline")
+	candSASS := fs.String("cand-sass", "", "optional nvdisasm -hex .sass listing for candidate")
+	staticOnly := fs.Bool("static", false, "verify static ELF/SASS contracts, digests, and schema without a GPU")
+	asJSON := fs.Bool("json", false, "emit verification report as JSON")
+
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-json] <receipt.json>")
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return 2
+	}
+
+	receiptPath := fs.Arg(0)
+	rawReceipt, err := os.ReadFile(receiptPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+		return 2
+	}
+	r, err := receipt.Parse(rawReceipt)
+	if err != nil {
+		fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+		return 2
+	}
+
+	receiptDir := filepath.Dir(receiptPath)
+	basePath, baseCubin, err := resolveCubin(*baseFlag, receiptDir, r.Baseline, "baseline")
+	if err != nil {
+		fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+		return 2
+	}
+	candPath, candCubin, err := resolveCubin(*candFlag, receiptDir, r.Candidate, "candidate")
+	if err != nil {
+		fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+		return 2
+	}
+
+	runner := kernelcheck.VerifierRunner{
+		StaticOnly: *staticOnly,
+		BaseSASS:   kernelcheck.ResolveSASSSidecar(basePath, *baseSASS),
+		CandSASS:   kernelcheck.ResolveSASSSidecar(candPath, *candSASS),
+	}
+
+	rep, err := receipt.Verify(context.Background(), r, baseCubin, candCubin, runner)
+	if err != nil {
+		fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+		return 2
+	}
+
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+			return 2
+		}
+	} else {
+		printText(stdout, rep)
+	}
+
+	if !rep.Agree {
+		return 1
+	}
+	return 0
+}
+
+func resolveCubin(explicitPath, dir string, ka receipt.KernelArtifact, role string) (string, []byte, error) {
+	if explicitPath != "" {
+		b, err := kernelcheck.ReadCubin(explicitPath)
+		if err != nil {
+			return "", nil, fmt.Errorf("read %s cubin: %w", role, err)
+		}
+		return explicitPath, b, nil
+	}
+	if ka.SourceHint != "" && !strings.ContainsAny(ka.SourceHint, `/\`) && ka.SourceHint != "." && ka.SourceHint != ".." {
+		cand := filepath.Join(dir, ka.SourceHint)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			b, err := kernelcheck.ReadCubin(cand)
+			if err != nil {
+				return "", nil, fmt.Errorf("read %s cubin %s: %w", role, ka.SourceHint, err)
+			}
+			return cand, b, nil
+		}
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", nil, fmt.Errorf("locate %s cubin: %w", role, err)
+	}
+	var scanned []string
+	var firstBytes []byte
+	var firstPath string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		low := strings.ToLower(e.Name())
+		if !strings.HasSuffix(low, ".cubin") && !strings.HasSuffix(low, ".cubin.hex") {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		b, err := kernelcheck.ReadCubin(p)
+		if err != nil {
+			continue
+		}
+		scanned = append(scanned, p)
+		if firstPath == "" {
+			firstPath, firstBytes = p, b
+		}
+		if receipt.DigestBytes(b) == ka.SHA256 {
+			return p, b, nil
+		}
+	}
+	if len(scanned) == 1 {
+		// Pass the single candidate cubin to receipt.Verify so a tampered SHA256
+		// produces a field-level DISAGREE (exit 1) rather than a missing-file error.
+		return firstPath, firstBytes, nil
+	}
+	return "", nil, fmt.Errorf("cannot locate %s cubin in %s (pass -%s)", role, dir, role[:4])
+}
+
+func printText(w io.Writer, rep *receipt.VerifyReport) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	for _, f := range rep.Fields {
+		status := "AGREE"
+		if !f.Agree {
+			status = "DISAGREE"
+		}
+		extra := ""
+		if !f.Agree {
+			extra = fmt.Sprintf("recorded=%s observed=%s", f.Recorded, f.Observed)
+			if f.Detail != "" {
+				extra += " (" + f.Detail + ")"
+			}
+		} else if f.Field == "timing.verdict" && f.Observed != "" {
+			extra = f.Observed
+		}
+		if extra != "" {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", status, f.Field, extra)
+		} else {
+			fmt.Fprintf(tw, "%s\t%s\n", status, f.Field)
+		}
+	}
+	tw.Flush()
+	if len(rep.Skipped) > 0 {
+		fmt.Fprintf(w, "skipped: %s (mode=%s)\n", strings.Join(rep.Skipped, ", "), rep.Mode)
+	}
+	if rep.Agree {
+		fmt.Fprintf(w, "verify: AGREE (receipt=%s, %s)\n", rep.Verdict, rep.StatusNote)
+	} else {
+		fmt.Fprintf(w, "verify: DISAGREE\n")
+	}
+}

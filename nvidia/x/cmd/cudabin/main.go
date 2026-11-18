@@ -18,8 +18,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/lockcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/mutatecmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/precompilecmd"
+	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/receiptcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/sassequivcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/stagetextcmd"
+	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/verifycmd"
 )
 
 const usage = `Usage: cudabin <command> [flags] [args...]
@@ -38,8 +40,10 @@ Commands:
   lock          Acquire and hold the host GPU lock around a command
   mutate        Run bounded mutation sweeps over Go/CUDA packages
   precompile    Precompile CUDA sources into embedded fatbins
+  receipt       Check a candidate cubin against a baseline and emit a receipt
   sassequiv     Check semantic equivalence of two SASS listings
   stagetext     Derive per-stage kernel text byte upper bounds from line info
+  verify        Re-check a kernelreceipt/v0 receipt against local cubins
   help          Show this help text
 `
 
@@ -57,8 +61,10 @@ var subcommands = map[string]func([]string) int{
 	"lock":         lockcmd.Run,
 	"mutate":       mutatecmd.Run,
 	"precompile":   precompilecmd.Run,
+	"receipt":      receiptcmd.Run,
 	"sassequiv":    sassequivcmd.Run,
 	"stagetext":    stagetextcmd.Run,
+	"verify":       verifycmd.Run,
 }
 
 func main() {
