@@ -26,6 +26,7 @@ the others are unreleased.
 | `gguf` | `github.com/tmc/lib/gguf` | GGUF model container reading |
 | `egraphcore` | `github.com/tmc/lib/egraphcore` | Backend-neutral e-graph storage, matching, scheduling, and extraction |
 | `kernelsearch` | `github.com/tmc/lib/kernelsearch` | Beam and MCTS search over CUDA kernel schedule edits |
+| `nvidia/x/cmd` | `github.com/tmc/lib/nvidia/x/cmd` | Command-line tools for CUDA profiling, binary inspection, vetting, binding generation, hot-swap, telemetry, and e-graph compilation |
 | `nvidia/x/cmd/cudahotswapmcp` | `github.com/tmc/lib/nvidia/x/cmd/cudahotswapmcp` | MCP proxy for the CUDA hot-swap HTTP service |
 | `examples` | `github.com/tmc/lib/examples` | Programs that span modules; not released |
 
@@ -44,13 +45,29 @@ because there is no root module.
 go get github.com/tmc/lib/nvidia@latest
 ```
 
-## Development
+## Quick Demo (Bring Your Own Cubin)
 
-`go.work` is not checked in. Create one that uses every module:
+Load a public-source Triton `sm_121a` cubin, verify its `.nv.info` launch ABI
+and 6-clause SASS contract (including catching a 4-byte misaligned slice into a
+128-bit `LDG.E.128` vector load), and run bounded SASS equivalence on any host
+with no GPU or CUDA toolkit required:
 
 ```bash
-go work init
-go work use -r .
+cd examples && GOWORK=off go run ./nvidia/vet-triton-cubin
+```
+
+## Development
+
+`go.work` is not checked in. Create one that uses the NVIDIA workspace modules
+(plus workspace `replace` entries until `v0.1.0` module tags are published):
+
+```bash
+go work init ./ebpfhost ./egraphcore ./gguf ./nvidia ./nvidia/x/cmd ./nvidia/x/cmd/cudahotswapmcp
+go work edit \
+  -replace=github.com/tmc/lib/ebpfhost@v0.1.0=./ebpfhost \
+  -replace=github.com/tmc/lib/egraphcore@v0.1.0=./egraphcore \
+  -replace=github.com/tmc/lib/gguf@v0.1.0=./gguf \
+  -replace=github.com/tmc/lib/nvidia@v0.1.0=./nvidia
 ```
 
 Build and test a module from its directory:
@@ -59,16 +76,17 @@ Build and test a module from its directory:
 cd nvidia && go build ./... && go test ./...
 ```
 
-To check a module without workspace dependency selection:
+`nvidia`, `nvidia/x/cmd`, and `nvidia/x/cmd/cudahotswapmcp` carry no committed
+relative `replace` directives; until their `v0.1.0` tags and sibling leaf tags
+(`ebpfhost`, `egraphcore`, `gguf`) are published, local builds resolve sibling
+modules through `go.work`. Leaf modules can also be checked without workspace
+dependency selection:
 
 ```bash
-cd nvidia && GOWORK=off go build ./... && GOWORK=off go test ./...
+cd ebpfhost && GOWORK=off go build ./... && GOWORK=off go test ./...
 ```
 
-Some modules still use relative `replace` directives and unpublished dependency
-versions. Building them in this checkout does not prove that consumers can
-install them.
-
-To vet every module standalone, run `./all.bash` from the repository root.
-It prints one line per module and a summary; modules whose local `replace`
+To vet every module, run `./all.bash` from the repository root. Leaf modules are
+vetted standalone (`GOWORK=off`), while in-repo dependent modules use a
+hermetic workspace over the tracked modules; modules whose local `replace`
 targets are missing are reported as skipped, not passed.

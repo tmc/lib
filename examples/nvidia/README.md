@@ -28,6 +28,7 @@ The higher-level `x` packages have focused workflows too:
 | Package | Demo |
 | --- | --- |
 | `x/cudaattn` | `cuda-attention-compile` |
+| `x/host/elf` and `x/isa/sass` | `vet-triton-cubin` |
 | `x/cudakv` | `cuda-kv-cache` |
 | `x/cudasafetensors` | `cuda-safetensors` |
 | `x/cudasample` | `cuda-token-sampling` |
