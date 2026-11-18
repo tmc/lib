@@ -397,13 +397,18 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 	// host time, which a loaded host can exceed. An attempt in which the
 	// host itself saw a stamp's launch and synchronize take longer cannot
 	// be judged by that bound, so it is retried; the first attempt within
-	// it must verify.
-	const maxTurnaroundNs = 40_000
+	// it must verify. In GB10 package runs the first attempts have taken
+	// 41 to 46 us and later ones 7 to 12 us; the switch has come as late as
+	// the eighth attempt, and some runs saw ten slow attempts.
+	const (
+		maxTurnaroundNs = 40_000
+		maxAttempts     = 100
+	)
 	var devBefore, devAfter, hostBeforeSleep, hostAfterSleep uint64
 	var turnarounds []uint64
 	for attempt := 0; ; attempt++ {
-		if attempt == 10 {
-			t.Fatalf("live sleep bracket: no attempt of 10 launched and synchronized both stamps within %d ns; turnarounds %v ns", maxTurnaroundNs, turnarounds)
+		if attempt == maxAttempts {
+			t.Fatalf("live sleep bracket: no attempt of %d launched and synchronized both stamps within %d ns; turnarounds %v ns", maxAttempts, maxTurnaroundNs, turnarounds)
 		}
 		var launch0, done1 uint64
 		err = dev.WithContext(func() error {
