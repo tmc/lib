@@ -414,6 +414,31 @@ func GenerateDeterministicWeights(cfg *ModelConfig) *ModelWeights {
 // Forward computes the step-for-step forward pass of the LLaMA model for a single token at position pos.
 // It returns nil if cfg's rotary parameters are invalid (see [ModelConfig.RopeInvFreq]).
 func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID int32, pos int) []float32 {
+	normedOut := forwardNorm(weights, cfg, kv, tokenID, pos)
+	if normedOut == nil {
+		return nil
+	}
+	return matmulVec(normedOut, weights.LMHead, cfg.HiddenSize, cfg.VocabSize)
+}
+
+// forwardNorm is [Forward] up to the final RMSNorm: it returns the hidden
+// state the LM head reads.
+func forwardNorm(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID int32, pos int) []float32 {
+	return forwardNormRounded(weights, cfg, kv, tokenID, pos, nil)
+}
+
+// forwardNormRounded is [forwardNorm] that, if round is not nil, applies
+// round to every value the bfloat16 serving step stores in bfloat16: each
+// normalized activation, the key and value written to kv, the attention
+// output, the SwiGLU product and the final norm. The residual stream and
+// every accumulation stay float32.
+func forwardNormRounded(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID int32, pos int, round func([]float32)) []float32 {
+	rnd := func(v []float32) []float32 {
+		if round != nil {
+			round(v)
+		}
+		return v
+	}
 	invFreq, err := cfg.RopeInvFreq()
 	if err != nil {
 		return nil
@@ -436,7 +461,7 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		layer := &weights.Layers[layerIdx]
 
 		// Attention Pre-Normalization (RMSNorm)
-		normX := rmsNorm(x, layer.InputNorm, cfg.RmsNormEps)
+		normX := rnd(rmsNorm(x, layer.InputNorm, cfg.RmsNormEps))
 
 		// Q, K, V Projections
 		q := matmulVec(normX, layer.WQ, cfg.HiddenSize, qHeads*headDim)
@@ -470,6 +495,8 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		applyRoPE(k, pos, kvHeads, headDim, invFreq)
 
 		// Store in KV cache
+		rnd(k)
+		rnd(v)
 		if pos < len(kv.K[layerIdx]) {
 			copy(kv.K[layerIdx][pos], k)
 			copy(kv.V[layerIdx][pos], v)
@@ -522,13 +549,14 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 		}
 
 		// Output Projection & Residual 1
+		rnd(attnOut)
 		attnProj := matmulVec(attnOut, layer.WO, qHeads*headDim, cfg.HiddenSize)
 		for i := range x {
 			x[i] += attnProj[i]
 		}
 
 		// SwiGLU Feed-Forward Network & Residual 2
-		normH := rmsNorm(x, layer.PostNorm, cfg.RmsNormEps)
+		normH := rnd(rmsNorm(x, layer.PostNorm, cfg.RmsNormEps))
 		gate := matmulVec(normH, layer.WGate, cfg.HiddenSize, cfg.IntermediateSize)
 		up := matmulVec(normH, layer.WUp, cfg.HiddenSize, cfg.IntermediateSize)
 
@@ -539,6 +567,7 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 			ffnAct[i] = silu * up[i]
 		}
 
+		rnd(ffnAct)
 		ffnOut := matmulVec(ffnAct, layer.WDown, cfg.IntermediateSize, cfg.HiddenSize)
 		for i := range x {
 			x[i] += ffnOut[i]
@@ -546,11 +575,7 @@ func Forward(weights *ModelWeights, cfg *ModelConfig, kv *KVCacheState, tokenID 
 	}
 
 	// 3. Final RMSNorm
-	normedOut := rmsNorm(x, weights.Norm, cfg.RmsNormEps)
-
-	// 4. LM Head Logits Projection
-	logits := matmulVec(normedOut, weights.LMHead, cfg.HiddenSize, cfg.VocabSize)
-	return logits
+	return rnd(rmsNorm(x, weights.Norm, cfg.RmsNormEps))
 }
 
 func rmsNorm(x, weight []float32, eps float32) []float32 {
