@@ -94,6 +94,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag/icacheprobe](obs/diag/icacheprobe/) | Package icacheprobe measures GPU instruction-cache capacity and miss boundaries across loop footprints. |
 | [obs/diag/kernelcheck](obs/diag/kernelcheck/) | Package kernelcheck checks compiled NVIDIA CUBIN artifacts against their static ELF/SASS launch contracts, IEEE-754 float32 numerical parity, and CUDA-event interleaved paired timing, producing and verifying kernelreceipt/v0 receipts. |
 | [obs/diag/launchprobe](obs/diag/launchprobe/) | Package launchprobe measures CUDA kernel launch latency and queue overhead. |
+| [obs/diag/mioprobe](obs/diag/mioprobe/) | Package mioprobe measures whether reading a special register costs more when many warps on one SM read special registers at once. |
 | [obs/diag/obsevidence](obs/diag/obsevidence/) | Package obsevidence holds portable measurement evidence records and claim verdicts re-exported by x/obs/diag and x/obs/diag/obsmodel. |
 | [obs/diag/obsmodel](obs/diag/obsmodel/) | Package obsmodel provides hardware-neutral GPU roofline ceiling models and kernel execution census analysis. |
 | [obs/diag/prefetchprobe](obs/diag/prefetchprobe/) | Package prefetchprobe measures L2 and global memory prefetch latency and SM rank behavior. |
