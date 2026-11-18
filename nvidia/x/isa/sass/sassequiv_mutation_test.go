@@ -63,41 +63,46 @@ func TestSingleOperandMutationSweep(t *testing.T) {
 		}
 	}
 
-	cubinFixtures := []string{
-		filepath.Join("testdata", "roundtrip", "sm121a-roundtrip.cubin.hex"),
-		filepath.Join("testdata", "effects-sm90.cubin.hex"),
-		filepath.Join("testdata", "align", "align.cubin.hex"),
-		filepath.Join("testdata", "waits", "bounded.sm_121a.cubin.hex"),
-		filepath.Join("testdata", "fault", "fault.cubin.hex"),
-		filepath.Join("testdata", "hierarchy", "control.sm_121a.cubin.hex"),
-	}
-	for _, path := range cubinFixtures {
-		raw := mustReadCubinHex(t, path)
-		d1, err := DecodeCUBIN(raw)
-		if err != nil {
-			t.Fatalf("DecodeCUBIN(%s): %v", path, err)
+	minFloor := 1000
+	if hasNativeISATables() {
+		cubinFixtures := []string{
+			filepath.Join("testdata", "roundtrip", "sm121a-roundtrip.cubin.hex"),
+			filepath.Join("testdata", "effects-sm90.cubin.hex"),
+			filepath.Join("testdata", "align", "align.cubin.hex"),
+			filepath.Join("testdata", "waits", "bounded.sm_121a.cubin.hex"),
+			filepath.Join("testdata", "fault", "fault.cubin.hex"),
+			filepath.Join("testdata", "hierarchy", "control.sm_121a.cubin.hex"),
 		}
-		d2, err := DecodeCUBIN(raw)
-		if err != nil {
-			t.Fatalf("DecodeCUBIN(%s): %v", path, err)
-		}
-		for i, fn := range d1.Functions {
-			// Only include functions that self-compare Equal (i.e. have no
-			// unmodeled side-effecting instructions).
-			if CompareEquiv(fn, d2.Functions[i]).Verdict == Equal {
-				pairs = append(pairs, equivFuncPair{
-					name:   filepath.Base(path) + ":" + fn.Name,
-					before: fn,
-					after:  d2.Functions[i],
-				})
+		for _, path := range cubinFixtures {
+			raw := mustReadCubinHex(t, path)
+			d1, err := DecodeCUBIN(raw)
+			if err != nil {
+				t.Fatalf("DecodeCUBIN(%s): %v", path, err)
+			}
+			d2, err := DecodeCUBIN(raw)
+			if err != nil {
+				t.Fatalf("DecodeCUBIN(%s): %v", path, err)
+			}
+			for i, fn := range d1.Functions {
+				// Only include functions that self-compare Equal (i.e. have no
+				// unmodeled side-effecting instructions).
+				if CompareEquiv(fn, d2.Functions[i]).Verdict == Equal {
+					pairs = append(pairs, equivFuncPair{
+						name:   filepath.Base(path) + ":" + fn.Name,
+						before: fn,
+						after:  d2.Functions[i],
+					})
+				}
 			}
 		}
+	} else {
+		minFloor = 500
 	}
 
 	total, diff, unk := runSingleOperandMutationSweep(t, pairs, 1100)
 	t.Logf("single-operand mutation sweep: total=%d different=%d unknown=%d equal=0", total, diff, unk)
-	if total < 1000 {
-		t.Fatalf("mutation sweep ran %d comparisons, want >= 1000", total)
+	if total < minFloor {
+		t.Fatalf("mutation sweep ran %d comparisons, want >= %d", total, minFloor)
 	}
 	if diff == 0 {
 		t.Fatalf("mutation sweep produced 0 Different verdicts out of %d", total)

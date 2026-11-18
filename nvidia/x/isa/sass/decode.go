@@ -171,6 +171,21 @@ func (d DecodedInst) DefsUses() (defs, uses []Register) {
 	return defs, uses
 }
 
+// isaTableSM90, isaTableSM100, and isaTableSM120 hold the compiled native ISA
+// decoder tables when isa_sm*.gen.go are present and !release is active. When
+// built with -tags release or from a release module archive that omits
+// isa_sm*.gen.go, they remain zero-valued and [Decode] returns
+// [cuda.ErrUnsupported] without requiring downstream consumers to set a tag.
+var (
+	isaTableSM90  isaArchTable
+	isaTableSM100 isaArchTable
+	isaTableSM120 isaArchTable
+)
+
+func hasNativeISATables() bool {
+	return len(isaTableSM90.dispatch) > 0 && len(isaTableSM100.dispatch) > 0 && len(isaTableSM120.dispatch) > 0
+}
+
 func tableForSM(sm string) (*isaArchTable, error) {
 	s := strings.ToLower(strings.TrimSpace(sm))
 	if strings.HasPrefix(s, "sm") && !strings.HasPrefix(s, "sm_") {
@@ -180,16 +195,21 @@ func tableForSM(sm string) (*isaArchTable, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode %q: %w", sm, cuda.ErrUnsupported)
 	}
+	var tbl *isaArchTable
 	switch t.SM {
 	case 90:
-		return &isaTableSM90, nil
+		tbl = &isaTableSM90
 	case 100:
-		return &isaTableSM100, nil
+		tbl = &isaTableSM100
 	case 120, 121:
-		return &isaTableSM120, nil
+		tbl = &isaTableSM120
 	default:
 		return nil, fmt.Errorf("decode %s: %w", sm, cuda.ErrUnsupported)
 	}
+	if len(tbl.dispatch) == 0 {
+		return nil, fmt.Errorf("decode %s: native ISA tables excluded in release build: %w", sm, cuda.ErrUnsupported)
+	}
+	return tbl, nil
 }
 
 func extractWordField(lo, hi uint64, ranges []isaBitRange) uint64 {

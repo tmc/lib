@@ -41,8 +41,11 @@ func TestThirdPartyFixturesProvenance(t *testing.T) {
 	stems := []string{
 		"triton_add_vec4",
 		"triton_add_scalar",
-		"cutedsl_add_vec4",
-		"cutedsl_add_scalar",
+	}
+	for _, optional := range []string{"cutedsl_add_vec4", "cutedsl_add_scalar"} {
+		if _, err := os.Stat(filepath.Join(dir, optional+".cubin.hex")); err == nil {
+			stems = append(stems, optional)
+		}
 	}
 	for _, stem := range stems {
 		cubinHexPath := filepath.Join(dir, stem+".cubin.hex")
@@ -140,8 +143,6 @@ func TestCubinVetTritonAndCuTeDSL(t *testing.T) {
 	dir := "../testdata/thirdparty"
 	tritonVec := filepath.Join(dir, "triton_add_vec4.cubin.hex")
 	tritonScalar := filepath.Join(dir, "triton_add_scalar.cubin.hex")
-	cuteVec := filepath.Join(dir, "cutedsl_add_vec4.cubin.hex")
-	cuteScalar := filepath.Join(dir, "cutedsl_add_scalar.cubin.hex")
 	alignFixture := "../../isa/sass/testdata/align/align.cubin.hex"
 
 	cases := []struct {
@@ -193,22 +194,10 @@ func TestCubinVetTritonAndCuTeDSL(t *testing.T) {
 			wantSub:  `EIATTR_REGCOUNT=22 exceeds host register limit 16`,
 		},
 		{
-			name:     "cutedsl_vec4_clean",
-			args:     []string{"-json", "-params", "8,8,8", "-offsets", "0,0,0", "-block", "256", cuteVec},
-			wantCode: 0,
-			wantSub:  `"ok": true`,
-		},
-		{
-			name:     "cutedsl_vec4_misaligned_keyed_offset",
-			args:     []string{"-json", "-offsets", "2=4", cuteVec},
+			name:     "triton_vec4_misaligned_keyed_offset",
+			args:     []string{"-json", "-offsets", "2=4", tritonVec},
 			wantCode: 1,
 			wantSub:  `param 2 offset 4B is not 16-byte aligned: STG.E.128`,
-		},
-		{
-			name:     "cutedsl_scalar_control_admits_4byte_slice",
-			args:     []string{"-json", "-offsets", "4,4,4", cuteScalar},
-			wantCode: 0,
-			wantSub:  `"ok": true`,
 		},
 		{
 			name:     "align_fixture_scale4guarded_admits_4byte_slice",
@@ -413,6 +402,15 @@ func TestCubinVetFatbinAndContractHazards(t *testing.T) {
 	stderr.Reset()
 	if code := runCubinVet([]string{"-json", "-sass", ldgstsSASS, "-offsets", "4,0,0", tritonHex}, &stdout, &stderr); code != 1 || !strings.Contains(stdout.String(), "LDGSTS.E.128 at add_kernel+0x40") {
 		t.Fatalf("ldgsts fault PC: code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+
+	// Explicit empty -params or -offsets must be rejected (exit 2), never silently skipped.
+	for _, flagName := range []string{"-params", "-offsets", "-block"} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := runCubinVet([]string{flagName, "", tritonHex}, &stdout, &stderr); code != 2 {
+			t.Fatalf("empty %s got code=%d, want 2 (stderr=%s)", flagName, code, stderr.String())
+		}
 	}
 }
 

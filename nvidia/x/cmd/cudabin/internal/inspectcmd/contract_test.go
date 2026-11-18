@@ -44,6 +44,9 @@ func TestContractCommand(t *testing.T) {
 	})
 
 	t.Run("cutedsl_complete", func(t *testing.T) {
+		if _, err := os.Stat(cuteVec); err != nil {
+			t.Skip("CuTeDSL compiled cubin fixture held back pending EULA review; run gen.sh locally")
+		}
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"contract", "-require", "target,resources,alignment,access,async,waits", cuteVec}, &stdout, &stderr)
 		if code != exitOK {

@@ -1,3 +1,5 @@
+//go:build !release
+
 package sass_test
 
 import (

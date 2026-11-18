@@ -233,6 +233,9 @@ func TestSM121aLatenciesOnFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 		dis, err := sass.DecodeCUBIN(cb)
+		if errors.Is(err, cuda.ErrUnsupported) {
+			continue
+		}
 		if err != nil {
 			t.Fatalf("%s: DecodeCUBIN: %v", p, err)
 		}

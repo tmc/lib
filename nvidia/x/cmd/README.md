@@ -62,7 +62,6 @@ Derive the six-clause SASS contract (`target`, `resources`, `alignment`,
 
 ```sh
 cudabin inspect contract -require all triton_add_vec4.cubin
-cudabin inspect contract -require all cutedsl_add_vec4.cubin
 ```
 
 ```json
@@ -108,24 +107,24 @@ targets, parameter alignments, async waits, and wait-loop bounds alongside
 
 ```sh
 cudaprof certify -model config.json -settings settings.cfg \
-  -o manifest.json triton_add_vec4.cubin cutedsl_add_vec4.cubin
-# stderr: manifest <64-hex-id>: 2 kernels, 0 refused by Check, 0 data modules
+  -o manifest.json triton_add_vec4.cubin
+# stderr: manifest <64-hex-id>: 1 kernels, 0 refused by Check, 0 data modules
 
 cudaprof certify -verify manifest.json -id "$MANIFEST_ID" \
   -model config.json -settings settings.cfg -json \
-  triton_add_vec4.cubin cutedsl_add_vec4.cubin
+  triton_add_vec4.cubin
 ```
 
 ## Third-Party Fixtures, Licenses, and Provenance
 
 `testdata/thirdparty/` holds `sm_121a` hex-encoded cubins and `nvdisasm -hex`
 listings built offline (`CUDA_VISIBLE_DEVICES=""`) from public open-source
-Triton (`triton_add.py`, tag `v3.7.1`, MIT, redistributable) and CuTeDSL
-(`cutedsl_add.py`, BSD-3-Clause from `NVIDIA/cutlass` `dc45f97`; compiled
-offline via `nvidia-cutlass-dsl` 4.6.2 under the NVIDIA Software License
-Agreement for NVIDIA CUTLASS DSLs — redistribution of the compiled CuTeDSL
-outputs is pending EULA review and excluded from any Lane 229 release until
-decided; no SDK package files, cuBLAS, or cuDNN binaries are included).
+Triton (`triton_add.py`, tag `v3.7.1`, MIT, redistributable), plus the
+BSD-3-Clause CuTeDSL source (`cutedsl_add.py` from `NVIDIA/cutlass` `dc45f97`)
+and `./gen.sh` (compiled `cutedsl_add_*.{cubin.hex,sass}` outputs from
+`nvidia-cutlass-dsl` 4.6.2 under the NVIDIA Software License Agreement for
+NVIDIA CUTLASS DSLs are omitted pending EULA review; no SDK package files,
+cuBLAS, or cuDNN binaries are included).
 
 - **Static ELF/SASS numbers above** (`registers: 22`, `param_bytes: 48`,
   `req_ntid: [128, 1, 1]`, `required_align: 16`, `LDG.E.128 at add_kernel+0x120`):

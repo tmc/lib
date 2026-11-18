@@ -30,9 +30,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -115,6 +117,17 @@ func parseCubin(path string, data []byte) (*sass.Disassembly, error) {
 	if !errors.Is(err, cuda.ErrUnsupported) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	sidecar := cubinSidecarPath(path)
+	if text, sErr := os.ReadFile(sidecar); sErr == nil {
+		sd, pErr := sass.ParseString(string(text))
+		if pErr != nil {
+			return nil, fmt.Errorf("parse %s: %w", filepath.Base(sidecar), pErr)
+		}
+		if vErr := verifyCubinSidecar(data, sd); vErr != nil {
+			return nil, fmt.Errorf("%s does not match %s: %w", filepath.Base(sidecar), filepath.Base(path), vErr)
+		}
+		return sd, nil
+	}
 	res, disErr := (sass.Disassembler{}).Disassemble(context.Background(), data, sass.Options{PrintCode: true, PrintHex: true})
 	if disErr != nil {
 		return nil, fmt.Errorf("%s: %w", path, errors.Join(err, disErr))
@@ -124,6 +137,60 @@ func parseCubin(path string, data []byte) (*sass.Disassembly, error) {
 		return nil, fmt.Errorf("%s: %w", path, parseErr)
 	}
 	return d, nil
+}
+
+func cubinSidecarPath(path string) string {
+	base := path
+	if strings.HasSuffix(strings.ToLower(base), ".hex") {
+		base = base[:len(base)-len(".hex")]
+	}
+	if strings.HasSuffix(strings.ToLower(base), ".cubin") {
+		base = base[:len(base)-len(".cubin")]
+	}
+	return base + ".sass"
+}
+
+func verifyCubinSidecar(cubin []byte, dis *sass.Disassembly) error {
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
+	if err != nil {
+		return err
+	}
+	defer ef.Close()
+	ks, err := elfinspect.Kernels(ef)
+	if err != nil {
+		return err
+	}
+	for _, k := range ks {
+		fn := dis.Function(k.Name)
+		if fn == nil {
+			return fmt.Errorf("missing function %s", k.Name)
+		}
+		sec := ef.Section(".text." + k.Name)
+		if sec == nil {
+			return fmt.Errorf("missing .text.%s", k.Name)
+		}
+		code, err := sec.Data()
+		if err != nil {
+			return err
+		}
+		if len(fn.Instructions)*16 != len(code) {
+			return fmt.Errorf("%s lists %d instructions, .text.%s has %d", fn.Name, len(fn.Instructions), k.Name, len(code)/16)
+		}
+		for i, in := range fn.Instructions {
+			wantAddr := uint64(i) * 16
+			if in.Address != wantAddr {
+				return fmt.Errorf("%s[%d] address %#x, want %#x", fn.Name, i, in.Address, wantAddr)
+			}
+			if !in.Encoding.Present() {
+				return fmt.Errorf("%s+%#x missing 16-byte encoding", fn.Name, in.Address)
+			}
+			b := in.Encoding.Bytes()
+			if !bytes.Equal(code[wantAddr:wantAddr+16], b[:]) {
+				return fmt.Errorf("%s+%#x encoding disagrees with .text.%s", fn.Name, in.Address, k.Name)
+			}
+		}
+	}
+	return nil
 }
 
 type jsonResult struct {

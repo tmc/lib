@@ -77,7 +77,7 @@ func TestCertifyStandaloneCubinsAndVerify(t *testing.T) {
 	thirdParty := "../testdata/thirdparty"
 	tritonVec := filepath.Join(thirdParty, "triton_add_vec4.cubin.hex")
 	tritonScalar := filepath.Join(thirdParty, "triton_add_scalar.cubin.hex")
-	cuteVec := filepath.Join(thirdParty, "cutedsl_add_vec4.cubin.hex")
+	effectsSM90 := "../../isa/sass/testdata/effects-sm90.cubin.hex"
 	boundedMutant := "../../isa/sass/testdata/waits/bounded.mutant.sm_121a.cubin.hex"
 	boundedMutantSASS := "../../isa/sass/testdata/waits/bounded.mutant.sm_121a.sass"
 
@@ -92,23 +92,23 @@ func TestCertifyStandaloneCubinsAndVerify(t *testing.T) {
 	settings := write("settings.cfg", "dtype=f32\n")
 	manifestPath := filepath.Join(dir, "manifest.json")
 
-	// Emit serving certificate over both standalone Triton and CuTeDSL cubins
-	// (including a duplicate path, which must deduplicate to 2 kernels).
+	// Emit serving certificate over multiple standalone cubins (including a
+	// duplicate path, which must deduplicate cleanly).
 	var stdout, stderr bytes.Buffer
-	err := runCertifyCommand([]string{"-model", model, "-settings", settings, "-o", manifestPath, tritonVec, cuteVec, tritonVec}, &stdout, &stderr)
+	err := runCertifyCommand([]string{"-model", model, "-settings", settings, "-o", manifestPath, tritonVec, effectsSM90, tritonVec}, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("certify standalone cubins: %v", err)
 	}
 	id, ok := strings.CutPrefix(stderr.String(), "manifest ")
 	id, _, _ = strings.Cut(id, ":")
-	if !ok || !strings.Contains(stderr.String(), ": 2 kernels, 0 refused by Check") {
+	if !ok || !strings.Contains(stderr.String(), ": 3 kernels, 0 refused by Check") {
 		t.Fatalf("unexpected stderr: %q", stderr.String())
 	}
 
 	// Verify pinned certificate against both modules, model, and settings.
 	stdout.Reset()
 	stderr.Reset()
-	err = runCertifyCommand([]string{"-verify", manifestPath, "-id", id, "-model", model, "-settings", settings, "-json", tritonVec, cuteVec}, &stdout, &stderr)
+	err = runCertifyCommand([]string{"-verify", manifestPath, "-id", id, "-model", model, "-settings", settings, "-json", tritonVec, effectsSM90}, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("verify valid modules: %v\nstdout:\n%s", err, stdout.String())
 	}
@@ -116,7 +116,7 @@ func TestCertifyStandaloneCubinsAndVerify(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &vrep); err != nil {
 		t.Fatalf("unmarshal verify report: %v", err)
 	}
-	if !vrep.OK || vrep.Kernels != 2 || vrep.ModulesChecked != 2 {
+	if !vrep.OK || vrep.Kernels != 3 || vrep.ModulesChecked != 2 {
 		t.Fatalf("unexpected verify report: %+v", vrep)
 	}
 

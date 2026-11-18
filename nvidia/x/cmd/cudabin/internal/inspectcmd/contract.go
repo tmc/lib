@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/lineinfo"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
@@ -289,12 +290,16 @@ func buildContractReport(cubinFile, sassFile, archFilter, symbol string, limit i
 func loadContractDisassembly(cubinFile, sassFile string, cubin []byte) (*sass.Disassembly, error) {
 	p := sassFile
 	if p == "" {
-		base := strings.TrimSuffix(cubinFile, ".hex")
+		base := cubinFile
+		if strings.HasSuffix(strings.ToLower(base), ".hex") {
+			base = base[:len(base)-len(".hex")]
+		}
+		lower := strings.ToLower(base)
 		switch {
-		case strings.HasSuffix(base, ".cubin"):
-			base = strings.TrimSuffix(base, ".cubin")
-		case strings.HasSuffix(base, ".fatbin"):
-			base = strings.TrimSuffix(base, ".fatbin")
+		case strings.HasSuffix(lower, ".cubin"):
+			base = base[:len(base)-len(".cubin")]
+		case strings.HasSuffix(lower, ".fatbin"):
+			base = base[:len(base)-len(".fatbin")]
 		}
 		sidecar := base + ".sass"
 		if _, err := os.Stat(sidecar); err == nil {
@@ -312,7 +317,10 @@ func loadContractDisassembly(cubinFile, sassFile string, cubin []byte) (*sass.Di
 		}
 		return dis, nil
 	}
-	dis, err := sass.DisassembleCUBIN(cubin)
+	dis, err := sass.DecodeCUBIN(cubin)
+	if errors.Is(err, cuda.ErrUnsupported) {
+		dis, err = sass.DisassembleCUBIN(cubin)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("disassemble %s: %w (or supply -sass)", filepath.Base(cubinFile), err)
 	}

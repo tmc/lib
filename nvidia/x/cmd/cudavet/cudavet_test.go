@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/hex"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,7 +16,9 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 // TestAnalyzers runs each check over the fixture package named after it,
@@ -335,6 +338,9 @@ func TestCubinAlignToolkitFree(t *testing.T) {
 	cubinBytes, err := hex.DecodeString(strings.Join(strings.Fields(string(hexRaw)), ""))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := cudasass.DecodeCUBIN(cubinBytes); errors.Is(err, cuda.ErrUnsupported) {
+		t.Skip("native ISA tables excluded in -tags release build")
 	}
 	// Write raw align.cubin ONLY (no align.sass sidecar).
 	if err := os.WriteFile(filepath.Join(pkgDir, "align.cubin"), cubinBytes, 0o600); err != nil {

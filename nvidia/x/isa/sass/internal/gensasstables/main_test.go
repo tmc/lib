@@ -33,6 +33,9 @@ func TestGeneratorReproducible(t *testing.T) {
 			t.Fatalf("read generated %s: %v", sm, err)
 		}
 		want, err := os.ReadFile(filepath.Join(parentDir, sm))
+		if os.IsNotExist(err) {
+			t.Skipf("%s excluded from release tree", sm)
+		}
 		if err != nil {
 			t.Fatalf("read committed %s: %v", sm, err)
 		}

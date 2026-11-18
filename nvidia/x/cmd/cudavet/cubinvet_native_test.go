@@ -119,19 +119,22 @@ func TestThirdPartyCubinNative(t *testing.T) {
 		}
 	}
 
-	// 1. CuTeDSL vectorized cubin (aligned).
-	rep, err := vetCubinFile("../testdata/thirdparty/cutedsl_add_vec4.cubin.hex", "", "", HostLaunchSpec{}, "")
-	if err != nil {
-		t.Fatal(err)
+	// 1. Optional CuTeDSL vectorized cubin (aligned), if locally regenerated via gen.sh.
+	const cuteVecPath = "../testdata/thirdparty/cutedsl_add_vec4.cubin.hex"
+	if _, err := os.Stat(cuteVecPath); err == nil {
+		rep, err := vetCubinFile(cuteVecPath, "", "", HostLaunchSpec{}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cuteVecFn := loadFn(cuteVecPath, rep.Kernels[0].Name)
+		if err := dev.WithContext(func() error {
+			return cuda.RawKernel(cuteVecFn).Grid(1, 1, 1).Block(256, 1, 1).
+				Launch(a.Slice(0, n), b.Slice(0, n), out.Slice(0, n))
+		}); err != nil {
+			t.Fatalf("cutedsl_add_vec4 aligned: %v", err)
+		}
+		checkSum("cutedsl_add_vec4 aligned", n, 0)
 	}
-	cuteVecFn := loadFn("../testdata/thirdparty/cutedsl_add_vec4.cubin.hex", rep.Kernels[0].Name)
-	if err := dev.WithContext(func() error {
-		return cuda.RawKernel(cuteVecFn).Grid(1, 1, 1).Block(256, 1, 1).
-			Launch(a.Slice(0, n), b.Slice(0, n), out.Slice(0, n))
-	}); err != nil {
-		t.Fatalf("cutedsl_add_vec4 aligned: %v", err)
-	}
-	checkSum("cutedsl_add_vec4 aligned", n, 0)
 
 	// 2. Triton scalar control with 4-byte slice offset (admitted).
 	tritonScalarFn := loadFn("../testdata/thirdparty/triton_add_scalar.cubin.hex", "add_kernel")

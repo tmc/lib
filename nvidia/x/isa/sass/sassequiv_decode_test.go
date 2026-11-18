@@ -36,100 +36,102 @@ func mustReadCubinHex(t *testing.T, path string) []byte {
 // with side effects abstain with Unknown.
 func TestDecodeLiftsPureOpsAndRefusesSideEffects(t *testing.T) {
 	// 1. Native DecodeCUBIN vs Parse equivalence and decoded 64-bit register
-	// width sensitivity on sm121a-roundtrip.cubin.hex.
-	cb := mustReadCubinHex(t, "testdata/roundtrip/sm121a-roundtrip.cubin.hex")
-	nativeDis, err := DecodeCUBIN(cb)
-	if err != nil {
-		t.Fatalf("DecodeCUBIN: %v", err)
-	}
-	sassBytes, err := os.ReadFile("testdata/roundtrip/sm121a-roundtrip.sass")
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	textDis, err := Parse(bytes.NewReader(sassBytes))
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	for _, res := range CompareAll(nativeDis, textDis) {
-		if res.Verdict != Equal || len(res.Assumes) > 0 {
-			t.Fatalf("DecodeCUBIN vs Parse on %s: got %v, want Equal", res.Function, res)
+	// width sensitivity on sm121a-roundtrip.cubin.hex (when ISA tables are linked).
+	if hasNativeISATables() {
+		cb := mustReadCubinHex(t, "testdata/roundtrip/sm121a-roundtrip.cubin.hex")
+		nativeDis, err := DecodeCUBIN(cb)
+		if err != nil {
+			t.Fatalf("DecodeCUBIN: %v", err)
 		}
-	}
-
-	// Mutating the high register R3 of the 64-bit addend R2 in encoded
-	// IMAD.WIDE.U32 R2, R7, 0x4, R2 must be caught via Decode's dop.Width == 2.
-	intmixOrig := nativeDis.Function("intmix")
-	if intmixOrig == nil {
-		t.Fatal("missing intmix in sm121a-roundtrip.cubin.hex")
-	}
-	intmixHiMut := *intmixOrig
-	intmixHiMut.Instructions = make([]Instruction, 0, len(intmixOrig.Instructions)+1)
-	insertedHi := false
-	for _, in := range intmixOrig.Instructions {
-		intmixHiMut.Instructions = append(intmixHiMut.Instructions, in)
-		if strings.HasPrefix(in.Opcode, "LDC.64") && strings.HasPrefix(in.Operands, "R2,") {
-			// Clobber R3 (high 32-bit word of R2 pair) right before IMAD.WIDE.U32.
-			intmixHiMut.Instructions = append(intmixHiMut.Instructions, Instruction{
-				Address:  in.Address + 4,
-				Opcode:   "MOV",
-				Operands: "R3, 0x1",
-			})
-			insertedHi = true
+		sassBytes, err := os.ReadFile("testdata/roundtrip/sm121a-roundtrip.sass")
+		if err != nil {
+			t.Fatalf("ReadFile: %v", err)
 		}
-	}
-	for i := range intmixHiMut.Instructions {
-		intmixHiMut.Instructions[i].Address = uint64(i) * 0x10
-	}
-	if !insertedHi {
-		t.Fatal("did not find LDC.64 R2 in intmix")
-	}
-	if got := CompareEquiv(intmixOrig, &intmixHiMut); got.Verdict != Different {
-		t.Fatalf("high-word clobber before encoded IMAD.WIDE: got %v, want Different", got)
-	}
+		textDis, err := Parse(bytes.NewReader(sassBytes))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		for _, res := range CompareAll(nativeDis, textDis) {
+			if res.Verdict != Equal || len(res.Assumes) > 0 {
+				t.Fatalf("DecodeCUBIN vs Parse on %s: got %v, want Equal", res.Function, res)
+			}
+		}
 
-	// SM90a HGMMA gdesc[UR12] must decode as gdesc[UR12] with UR12..UR15 read,
-	// so mutating UR14 (matrix B descriptor low word) never compares Equal.
-	hgmmaWord := Encoding{Lo: 0x01e000000c1879f0, Hi: 0x000fe20008701818}
-	decHGMMA, err := Decode("sm_90a", hgmmaWord.Bytes())
-	if err != nil {
-		t.Fatalf("Decode(sm_90a HGMMA): %v", err)
-	}
-	if len(decHGMMA.Operands) != 3 || decHGMMA.Operands[1].Text != "gdesc[UR12]" || decHGMMA.Operands[1].Role != OperandAddress {
-		t.Fatalf("Decode(sm_90a HGMMA) operands = %+v, want gdesc[UR12] OperandAddress", decHGMMA.Operands)
-	}
-	if decHGMMA.Operands[0].Width != 64 || decHGMMA.Operands[2].Width != 64 {
-		t.Fatalf("Decode(sm_90a HGMMA) Rd/Rc widths = (%d, %d), want (64, 64)", decHGMMA.Operands[0].Width, decHGMMA.Operands[2].Width)
-	}
-	if defs, uses := decHGMMA.DefsUses(); len(defs) != 64 || len(uses) != 68 {
-		t.Fatalf("Decode(sm_90a HGMMA) DefsUses counts = (%d, %d), want (64, 68)", len(defs), len(uses))
-	}
-	hgmmaBase := mustParseEquiv(t, sass(prologue+`
+		// Mutating the high register R3 of the 64-bit addend R2 in encoded
+		// IMAD.WIDE.U32 R2, R7, 0x4, R2 must be caught via Decode's dop.Width == 2.
+		intmixOrig := nativeDis.Function("intmix")
+		if intmixOrig == nil {
+			t.Fatal("missing intmix in sm121a-roundtrip.cubin.hex")
+		}
+		intmixHiMut := *intmixOrig
+		intmixHiMut.Instructions = make([]Instruction, 0, len(intmixOrig.Instructions)+1)
+		insertedHi := false
+		for _, in := range intmixOrig.Instructions {
+			intmixHiMut.Instructions = append(intmixHiMut.Instructions, in)
+			if strings.HasPrefix(in.Opcode, "LDC.64") && strings.HasPrefix(in.Operands, "R2,") {
+				// Clobber R3 (high 32-bit word of R2 pair) right before IMAD.WIDE.U32.
+				intmixHiMut.Instructions = append(intmixHiMut.Instructions, Instruction{
+					Address:  in.Address + 4,
+					Opcode:   "MOV",
+					Operands: "R3, 0x1",
+				})
+				insertedHi = true
+			}
+		}
+		for i := range intmixHiMut.Instructions {
+			intmixHiMut.Instructions[i].Address = uint64(i) * 0x10
+		}
+		if !insertedHi {
+			t.Fatal("did not find LDC.64 R2 in intmix")
+		}
+		if got := CompareEquiv(intmixOrig, &intmixHiMut); got.Verdict != Different {
+			t.Fatalf("high-word clobber before encoded IMAD.WIDE: got %v, want Different", got)
+		}
+
+		// SM90a HGMMA gdesc[UR12] must decode as gdesc[UR12] with UR12..UR15 read,
+		// so mutating UR14 (matrix B descriptor low word) never compares Equal.
+		hgmmaWord := Encoding{Lo: 0x01e000000c1879f0, Hi: 0x000fe20008701818}
+		decHGMMA, err := Decode("sm_90a", hgmmaWord.Bytes())
+		if err != nil {
+			t.Fatalf("Decode(sm_90a HGMMA): %v", err)
+		}
+		if len(decHGMMA.Operands) != 3 || decHGMMA.Operands[1].Text != "gdesc[UR12]" || decHGMMA.Operands[1].Role != OperandAddress {
+			t.Fatalf("Decode(sm_90a HGMMA) operands = %+v, want gdesc[UR12] OperandAddress", decHGMMA.Operands)
+		}
+		if decHGMMA.Operands[0].Width != 64 || decHGMMA.Operands[2].Width != 64 {
+			t.Fatalf("Decode(sm_90a HGMMA) Rd/Rc widths = (%d, %d), want (64, 64)", decHGMMA.Operands[0].Width, decHGMMA.Operands[2].Width)
+		}
+		if defs, uses := decHGMMA.DefsUses(); len(defs) != 64 || len(uses) != 68 {
+			t.Fatalf("Decode(sm_90a HGMMA) DefsUses counts = (%d, %d), want (64, 68)", len(defs), len(uses))
+		}
+		hgmmaBase := mustParseEquiv(t, sass(prologue+`
 ULDC.64 UR12, c[0x0][0x220]
 ULDC.64 UR14, c[0x0][0x228]
 MOV R24, RZ
 STG.E desc[UR4][R4.64], R24
 EXIT`)).Functions[0]
-	// Splice the binary-encoded HGMMA.64x128x16.F32.BF16 before STG.E.
-	withHGMMA := func(clobberUR14 bool) *Function {
-		fn := cloneFunction(hgmmaBase)
-		var ins []Instruction
-		for _, in := range fn.Instructions {
-			if BaseOpcode(in.Opcode) == "STG" {
-				if clobberUR14 {
-					ins = append(ins, Instruction{Opcode: "UMOV", Operands: "UR14, 0x80000"})
+		// Splice the binary-encoded HGMMA.64x128x16.F32.BF16 before STG.E.
+		withHGMMA := func(clobberUR14 bool) *Function {
+			fn := cloneFunction(hgmmaBase)
+			var ins []Instruction
+			for _, in := range fn.Instructions {
+				if BaseOpcode(in.Opcode) == "STG" {
+					if clobberUR14 {
+						ins = append(ins, Instruction{Opcode: "UMOV", Operands: "UR14, 0x80000"})
+					}
+					ins = append(ins, decHGMMA.Instruction(0, hgmmaWord))
 				}
-				ins = append(ins, decHGMMA.Instruction(0, hgmmaWord))
+				ins = append(ins, in)
 			}
-			ins = append(ins, in)
+			for i := range ins {
+				ins[i].Address = uint64(i) * 0x10
+			}
+			fn.Instructions = ins
+			return fn
 		}
-		for i := range ins {
-			ins[i].Address = uint64(i) * 0x10
+		if got := CompareEquiv(withHGMMA(false), withHGMMA(true)); got.Verdict == Equal {
+			t.Fatalf("UR14 clobber before encoded SM90a HGMMA gdesc[UR12] compared Equal: %v", got)
 		}
-		fn.Instructions = ins
-		return fn
-	}
-	if got := CompareEquiv(withHGMMA(false), withHGMMA(true)); got.Verdict == Equal {
-		t.Fatalf("UR14 clobber before encoded SM90a HGMMA gdesc[UR12] compared Equal: %v", got)
 	}
 
 	// 2. Pure uninterpreted ops and UR/UP <-> R/P migration compare Equal when

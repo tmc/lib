@@ -104,6 +104,17 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+	for _, nonEmpty := range []string{"params", "offsets", "block", "sass", "arch", "kernel"} {
+		if visited[nonEmpty] && strings.TrimSpace(fs.Lookup(nonEmpty).Value.String()) == "" {
+			fmt.Fprintf(stderr, "cudavet cubin: -%s cannot be empty\n", nonEmpty)
+			return 2
+		}
+	}
+
 	var spec HostLaunchSpec
 	spec.KernelName = *kernelName
 	spec.ParamBytes = *paramBytes
@@ -218,7 +229,10 @@ func vetCubinFile(cubinPath, sassPath, archFilter string, spec HostLaunchSpec, o
 			return nil, fmt.Errorf("parse %s: %w", filepath.Base(p), err)
 		}
 	} else if needDisasm {
-		dis, err = cudasass.DisassembleCUBIN(data)
+		dis, err = cudasass.DecodeCUBIN(data)
+		if errors.Is(err, cuda.ErrUnsupported) {
+			dis, err = cudasass.DisassembleCUBIN(data)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("disassemble %s: %w (or supply -sass)", filepath.Base(cubinPath), err)
 		}
@@ -632,12 +646,16 @@ func targetMatchesFilter(label string, want cudasass.Target) bool {
 }
 
 func cubinListingPath(path string) string {
-	base := strings.TrimSuffix(path, ".hex")
+	base := path
+	if strings.HasSuffix(strings.ToLower(base), ".hex") {
+		base = base[:len(base)-len(".hex")]
+	}
+	lower := strings.ToLower(base)
 	switch {
-	case strings.HasSuffix(base, ".cubin"):
-		base = strings.TrimSuffix(base, ".cubin")
-	case strings.HasSuffix(base, ".fatbin"):
-		base = strings.TrimSuffix(base, ".fatbin")
+	case strings.HasSuffix(lower, ".cubin"):
+		base = base[:len(base)-len(".cubin")]
+	case strings.HasSuffix(lower, ".fatbin"):
+		base = base[:len(base)-len(".fatbin")]
 	}
 	return base + ".sass"
 }

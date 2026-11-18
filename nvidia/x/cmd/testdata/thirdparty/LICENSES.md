@@ -7,11 +7,11 @@ library binaries are included.
 
 - **Triton fixtures (`triton_add_*`):** Redistributable under the MIT License
   (both source and `triton` compiler).
-- **CuTeDSL fixtures (`cutedsl_add_*`):** The Python source (`cutedsl_add.py`)
-  is BSD-3-Clause, while the compiled `.cubin.hex` and `.sass` outputs were
-  produced by `nvidia-cutlass-dsl` under the NVIDIA Software License Agreement
-  (SLA). Redistribution of the compiled CuTeDSL outputs is **pending EULA
-  review** and excluded from any Lane 229 release until decided.
+- **CuTeDSL source (`cutedsl_add.py`):** The Python source (`cutedsl_add.py`)
+  is BSD-3-Clause, while compiled `.cubin.hex` and `.sass` outputs produced by
+  `nvidia-cutlass-dsl` under the NVIDIA Software License Agreement (SLA) are
+  **not distributed** here pending EULA review (run `./gen.sh` locally on a host
+  with `nvidia-cutlass-dsl` installed to materialize them).
 
 ## 1. Triton Fixtures (`triton_add_vec4`, `triton_add_scalar`)
 

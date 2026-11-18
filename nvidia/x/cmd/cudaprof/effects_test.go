@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/x/cuda"
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
@@ -153,6 +156,9 @@ func TestEffectsAndCertifyToolkitFree(t *testing.T) {
 	cubin, err := hex.DecodeString(strings.Join(strings.Fields(string(text)), ""))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := cudasass.DecodeCUBIN(cubin); errors.Is(err, cuda.ErrUnsupported) {
+		t.Skip("native ISA tables excluded in -tags release build")
 	}
 	cap := &cudaprof.Capture{
 		Profile:         cudaprof.BuildActivityProfile("", 0, nil, nil),

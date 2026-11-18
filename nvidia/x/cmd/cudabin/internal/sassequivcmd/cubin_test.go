@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 func TestRunNativeCubinToolkitFree(t *testing.T) {
@@ -40,6 +41,17 @@ func TestRunNativeCubinToolkitFree(t *testing.T) {
 	if err := os.WriteFile(rawCubinPath, rawCubin, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := sass.DecodeCUBIN(rawCubin); errors.Is(err, cuda.ErrUnsupported) {
+		// Under -tags release (no ISA tables), copy sidecar .sass beside raw .cubin
+		// to verify sidecar-backed CUBIN equivalence still works toolkit-free.
+		sassCopy, sErr := os.ReadFile(rtSassPath)
+		if sErr != nil {
+			t.Fatal(sErr)
+		}
+		if sErr := os.WriteFile(filepath.Join(dir, "sm121a-roundtrip.sass"), sassCopy, 0o644); sErr != nil {
+			t.Fatal(sErr)
+		}
+	}
 
 	// Native SM121a .cubin.hex and raw .cubin compare Equal against .sass
 	// without invoking nvdisasm.
@@ -48,6 +60,20 @@ func TestRunNativeCubinToolkitFree(t *testing.T) {
 	}
 	if code := Run([]string{"-json", rawCubinPath, rtSassPath}); code != 0 {
 		t.Fatalf("Run(-json, .cubin, .sass) = %d, want 0", code)
+	}
+	upperCubinPath := filepath.Join(dir, "UPPER.CUBIN")
+	if err := os.WriteFile(upperCubinPath, rawCubin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sassCopyForUpper, err := os.ReadFile(rtSassPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "UPPER.sass"), sassCopyForUpper, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{upperCubinPath, rtSassPath}); code != 0 {
+		t.Fatalf("Run(UPPER.CUBIN, .sass) = %d, want 0", code)
 	}
 	if _, err := os.Stat(sentinelLog); err == nil {
 		t.Fatal("nvdisasm sentinel was invoked for native sm_121a CUBIN")
