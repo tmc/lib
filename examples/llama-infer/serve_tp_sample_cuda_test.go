@@ -14,6 +14,20 @@ import (
 	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 )
 
+// requireTwoGPUs skips t unless at least two CUDA devices are visible.
+// With one, newServeTPStep runs both ranks on it, and tpSampleRanks
+// rejects that.
+func requireTwoGPUs(t *testing.T) {
+	t.Helper()
+	count, err := cuda.DeviceCount()
+	if err != nil {
+		t.Fatalf("cuda.DeviceCount: %v", err)
+	}
+	if count < 2 {
+		t.Skipf("native TP=2 sampling needs two GPUs; %d visible", count)
+	}
+}
+
 func tpSampleRanks(t *testing.T, tp *serveTPStep) {
 	t.Helper()
 	a, err := tp.ranks[0].dev.Raw().Uuid()
@@ -89,6 +103,7 @@ func tpSampleVariation(t *testing.T, a, b []float32) float64 {
 // replicated nonconstant full-vocabulary head still exercises real sampling.
 func TestServeTP2SampledEqualLogits(t *testing.T) {
 	dev := requireNativeTPTestDevice(t)
+	requireTwoGPUs(t)
 	cfg := ModelConfig{VocabSize: 256, HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 2, NumAttentionHeads: 8, NumKeyValueHeads: 2, MaxSeqLen: 64, RmsNormEps: 1e-5, RopeTheta: 500000}
 	w1 := buildTPTestWeights(t, dev, nil, cfg)
 	t.Cleanup(w1.Free)
@@ -194,6 +209,7 @@ func TestServeTP2SampledEqualLogits(t *testing.T) {
 // This avoids treating a stochastic difference as a greedy top-two tie.
 func TestServeTP2SampledCheckpoint(t *testing.T) {
 	requireNativeTPTestDevice(t)
+	requireTwoGPUs(t)
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" {
 		t.Fatal("pinned checkpoint required")
