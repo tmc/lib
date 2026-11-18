@@ -13,7 +13,8 @@
 // host, mutant, parity, paired and held-out (see package changeadmission).
 // The host gate runs gofmt -l on the touched directories, go vet for
 // darwin/arm64, linux/amd64 and linux/arm64, and go test -json on the
-// touched packages of each touched module, with GOWORK=off. Every test,
+// touched packages of each touched module (using a hermetic workspace for
+// in-repo sibling modules, or GOWORK=off for standalone modules). Every test,
 // example and fuzz target the patch adds must pass; a skipped one makes the
 // candidate WITHHELD. The other gates need a GPU runner and are not
 // implemented yet, so they are recorded as NOT_RUN and run ends with
@@ -244,6 +245,12 @@ func (h *hostGate) Run(ctx context.Context, _ *eval.Candidate) (eval.AdmissionRe
 	if len(mods) == 0 {
 		return eval.AdmissionResult{}, errors.New("patch touches no Go package")
 	}
+	goworkEnv := "GOWORK=off"
+	if wf, ok, err := writeTreeWorkspace(h.tree, filepath.Join(filepath.Dir(h.tree), "admit.work")); err != nil {
+		return eval.AdmissionResult{}, err
+	} else if ok {
+		goworkEnv = "GOWORK=" + wf
+	}
 	var res eval.AdmissionResult
 	res.Required = addedTests(h.patch)
 	toolkit := runtime.Version()
@@ -265,15 +272,19 @@ func (h *hostGate) Run(ctx context.Context, _ *eval.Candidate) (eval.AdmissionRe
 		res.Records = append(res.Records, &eval.Record{Name: name, Toolkit: toolkit, Start: start, End: time.Now(), Output: out, Format: format, ExitCode: exitCode(err)})
 	}
 	for _, m := range mods {
+		modWorkEnv := goworkEnv
+		if hasMissingLocalReplace(filepath.Join(m.dir, "go.mod"), m.dir) {
+			modWorkEnv = "GOWORK=off"
+		}
 		check("gofmt -l "+m.rel, m.dir, true, nil, append([]string{"gofmt", "-l"}, m.dirs...)...)
 		for _, target := range []string{"darwin/arm64", "linux/amd64", "linux/arm64"} {
 			goos, goarch, _ := strings.Cut(target, "/")
-			check("go vet "+target+" "+m.rel, m.dir, false, []string{"GOWORK=off", "GOOS=" + goos, "GOARCH=" + goarch},
+			check("go vet "+target+" "+m.rel, m.dir, false, []string{modWorkEnv, "GOOS=" + goos, "GOARCH=" + goarch},
 				append([]string{"go", "vet"}, m.pkgs...)...)
 		}
 		start := time.Now()
 		cmd := exec.CommandContext(ctx, "go", append([]string{"test", "-json", "-count=1"}, m.pkgs...)...)
-		cmd.Dir, cmd.Env = m.dir, append(os.Environ(), "GOWORK=off")
+		cmd.Dir, cmd.Env = m.dir, append(os.Environ(), modWorkEnv)
 		out, err := cmd.Output()
 		if counts, _ := eval.CountTestJSON(out, exitCode(err)); counts.Total == 0 {
 			return eval.AdmissionResult{}, fmt.Errorf("go test ran no tests in %s", m.rel)
@@ -445,6 +456,66 @@ func moduleRoot(tree, dir string) (string, bool) {
 }
 
 var addedTest = regexp.MustCompile(`(?m)^\+func ((?:Test|Example|Fuzz)\w*)\(`)
+
+func writeTreeWorkspace(tree, workPath string) (string, bool, error) {
+	var modDirs []string
+	err := filepath.WalkDir(tree, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && strings.HasPrefix(d.Name(), ".") && p != tree {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && d.Name() == "go.mod" {
+			modDirs = append(modDirs, filepath.Dir(p))
+		}
+		return nil
+	})
+	if err != nil || len(modDirs) <= 1 {
+		return "", false, err
+	}
+	var b strings.Builder
+	b.WriteString("go 1.27.0\n\nuse (\n")
+	for _, d := range modDirs {
+		if hasMissingLocalReplace(filepath.Join(d, "go.mod"), d) {
+			continue
+		}
+		fmt.Fprintf(&b, "\t%q\n", d)
+	}
+	b.WriteString(")\n\nreplace (\n")
+	for _, rel := range []string{"ebpfhost", "egraphcore", "gguf", "nvidia"} {
+		modDir := filepath.Join(tree, filepath.FromSlash(rel))
+		if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err == nil {
+			fmt.Fprintf(&b, "\tgithub.com/tmc/lib/%s v0.1.0 => %q\n", rel, modDir)
+		}
+	}
+	b.WriteString(")\n")
+	if err := os.WriteFile(workPath, []byte(b.String()), 0o600); err != nil {
+		return "", false, err
+	}
+	return workPath, true, nil
+}
+
+func hasMissingLocalReplace(goModPath, modDir string) bool {
+	raw, err := os.ReadFile(goModPath)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		code, _, _ := strings.Cut(line, "//")
+		_, rhs, ok := strings.Cut(code, "=>")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rhs)
+		if len(fields) > 0 && strings.HasPrefix(fields[0], ".") {
+			if _, err := os.Stat(filepath.Join(modDir, filepath.FromSlash(fields[0]))); err != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // addedTests returns the test, example and fuzz functions a patch adds or
 // changes the signature line of.

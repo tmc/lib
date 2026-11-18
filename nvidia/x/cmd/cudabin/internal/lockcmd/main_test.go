@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 )
 
 func TestCommandReleasesLock(t *testing.T) {
@@ -17,7 +19,7 @@ func TestCommandReleasesLock(t *testing.T) {
 	}
 	binary := filepath.Join(t.TempDir(), "cudabin")
 	cmd := exec.Command("go", "build", "-o", binary, "../..")
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = cmdwork.Env(t, os.Environ())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build cudabin: %v\n%s", err, out)
 	}

@@ -77,6 +77,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "hostgate: %v\n", err)
 		os.Exit(2)
 	}
+	cleanupWork, err := initRepoWorkspace(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hostgate: %v\n", err)
+		os.Exit(2)
+	}
+	defer cleanupWork()
 
 	var filters []string
 	if *filterFlag != "" {
@@ -191,12 +197,21 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 	nvidiaPkgs := []string{"./..."}
 	xCmdPkgs := []string{"./..."}
 	mcpPkgs := []string{"./..."}
+	examplesStandalone := hasMissingLocalReplace(examplesDir)
 	examplesPkgs := []string{"./mk/...", "./llama-infer/...", "./nvidia/...", "./x/...", "./internal/..."}
+	examplesVetPkgs := []string{"./..."}
+	examplesScanDir := examplesDir
+	if examplesStandalone {
+		examplesPkgs = []string{"./nvidia/..."}
+		examplesVetPkgs = []string{"./nvidia/..."}
+		examplesScanDir = filepath.Join(examplesDir, "nvidia")
+	}
 	if pkgOverride != "" {
 		nvidiaPkgs = strings.Split(pkgOverride, ",")
 		xCmdPkgs = strings.Split(pkgOverride, ",")
 		mcpPkgs = strings.Split(pkgOverride, ",")
 		examplesPkgs = strings.Split(pkgOverride, ",")
+		examplesVetPkgs = examplesPkgs
 	}
 
 	targets := []target{
@@ -211,15 +226,18 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 		fn:   func() checkResult { return runGofmt(root, "nvidia", "examples") },
 	})
 
-	type modEntry struct{ name, dir string }
-	mods := []modEntry{{"nvidia", nvidiaDir}}
+	type modEntry struct {
+		name, dir, scanDir string
+		vetPkgs            []string
+	}
+	mods := []modEntry{{"nvidia", nvidiaDir, nvidiaDir, []string{"./..."}}}
 	if hasGoMod(xCmdDir) {
-		mods = append(mods, modEntry{"x/cmd", xCmdDir})
+		mods = append(mods, modEntry{"x/cmd", xCmdDir, xCmdDir, []string{"./..."}})
 	}
 	if hasGoMod(mcpDir) {
-		mods = append(mods, modEntry{"x/cmd/cudahotswapmcp", mcpDir})
+		mods = append(mods, modEntry{"x/cmd/cudahotswapmcp", mcpDir, mcpDir, []string{"./..."}})
 	}
-	mods = append(mods, modEntry{"examples", examplesDir})
+	mods = append(mods, modEntry{"examples", examplesDir, examplesScanDir, examplesVetPkgs})
 
 	for _, mod := range mods {
 		for _, target := range targets {
@@ -228,12 +246,13 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 			name := fmt.Sprintf("vet/%s/%s-%s", mod.name, target.goos, target.goarch)
 			checks = append(checks, namedCheck{
 				name: name,
-				fn:   func() checkResult { return runGoVet(mod.dir, target.goos, target.goarch) },
+				fn:   func() checkResult { return runGoVet(mod.dir, target.goos, target.goarch, mod.vetPkgs...) },
 			})
 		}
+		mod := mod
 		checks = append(checks, namedCheck{
 			name: "vet-tags/" + mod.name,
-			fn:   func() checkResult { return runVetTags(mod.dir, targets) },
+			fn:   func() checkResult { return runVetTagsSubdir(mod.dir, mod.scanDir, targets) },
 		})
 	}
 
@@ -332,10 +351,99 @@ func runGofmt(root string, dirs ...string) checkResult {
 	}
 }
 
-func runGoVet(dir, goos, goarch string) checkResult {
-	cmd := exec.Command("go", "vet", "./...")
+var activeGoWork = "off"
+
+func initRepoWorkspace(root string) (func(), error) {
+	if realRoot, err := filepath.EvalSymlinks(root); err == nil {
+		root = realRoot
+	}
+	if !hasGoMod(filepath.Join(root, "egraphcore")) {
+		return func() {}, nil
+	}
+	_ = os.Unsetenv("PWD")
+	tmpDir, err := os.MkdirTemp("", "hostgate-work-*")
+	if err != nil {
+		return nil, err
+	}
+	candidates := []string{
+		"apple",
+		"ebpfhost",
+		"egraphcore",
+		"examples",
+		"gguf",
+		"hf/hfsync",
+		"hf/hftokenizer",
+		"kernelsearch",
+		"lldb",
+		"lm",
+		"nvidia",
+		"nvidia/x/cmd",
+		"nvidia/x/cmd/cudahotswapmcp",
+		"openxla",
+		"rocm",
+		"tpu",
+		"treesitter",
+	}
+	var b strings.Builder
+	b.WriteString("go 1.27.0\n\nuse (\n")
+	for _, rel := range candidates {
+		modDir := filepath.Join(root, filepath.FromSlash(rel))
+		if hasGoMod(modDir) && !hasMissingLocalReplace(modDir) {
+			fmt.Fprintf(&b, "\t%q\n", modDir)
+		}
+	}
+	b.WriteString(")\n\nreplace (\n")
+	for _, rel := range []string{"ebpfhost", "egraphcore", "gguf", "nvidia"} {
+		modDir := filepath.Join(root, filepath.FromSlash(rel))
+		if hasGoMod(modDir) {
+			fmt.Fprintf(&b, "\tgithub.com/tmc/lib/%s v0.1.0 => %q\n", rel, modDir)
+		}
+	}
+	b.WriteString(")\n")
+	workFile := filepath.Join(tmpDir, "go.work")
+	if err := os.WriteFile(workFile, []byte(b.String()), 0o600); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return nil, err
+	}
+	activeGoWork = workFile
+	return func() { _ = os.RemoveAll(tmpDir) }, nil
+}
+
+func hasMissingLocalReplace(modDir string) bool {
+	raw, err := os.ReadFile(filepath.Join(modDir, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		code, _, _ := strings.Cut(line, "//")
+		_, rhs, ok := strings.Cut(code, "=>")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rhs)
+		if len(fields) > 0 && strings.HasPrefix(fields[0], ".") {
+			if _, err := os.Stat(filepath.Join(modDir, filepath.FromSlash(fields[0]))); err != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func goWorkForModule(dir string) string {
+	if hasMissingLocalReplace(dir) {
+		return "off"
+	}
+	return activeGoWork
+}
+
+func runGoVet(dir, goos, goarch string, pkgs ...string) checkResult {
+	if len(pkgs) == 0 {
+		pkgs = []string{"./..."}
+	}
+	cmd := exec.Command("go", append([]string{"vet"}, pkgs...)...)
 	cmd.Dir = dir
-	cmd.Env = withEnv(os.Environ(), "GOWORK=off", "GOOS="+goos, "GOARCH="+goarch)
+	cmd.Env = withEnv(os.Environ(), "GOWORK="+goWorkForModule(dir), "GOOS="+goos, "GOARCH="+goarch)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return checkResult{
@@ -357,7 +465,7 @@ func runGoVet(dir, goos, goarch string) checkResult {
 func runXInventory(nvidiaDir string) checkResult {
 	cmd := exec.Command("go", "run", "./internal/cmd/xinventory", "-check")
 	cmd.Dir = nvidiaDir
-	cmd.Env = withEnv(os.Environ(), "GOWORK=off")
+	cmd.Env = withEnv(os.Environ(), "GOWORK="+activeGoWork)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return checkResult{
@@ -399,7 +507,7 @@ func runGoTest(dir, runRegex string, count, parallel int, env []string, pkgPatte
 			for range max(count, 1) {
 				cmd := exec.Command("go", args...)
 				cmd.Dir = dir
-				cmd.Env = withEnv(os.Environ(), append([]string{"GOWORK=off"}, env...)...)
+				cmd.Env = withEnv(os.Environ(), append([]string{"GOWORK=" + goWorkForModule(dir)}, env...)...)
 				cmd.Stdout = &outs[i]
 				cmd.Stderr = &errs[i]
 				if err := cmd.Run(); err != nil && runErrs[i] == nil {

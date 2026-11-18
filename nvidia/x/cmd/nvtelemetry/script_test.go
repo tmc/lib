@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	"time"
 
 	"rsc.io/script"
@@ -18,7 +20,7 @@ func TestScript(t *testing.T) {
 	}
 	bin := t.TempDir()
 	build := exec.Command("go", "build", "-mod=readonly", "-o", filepath.Join(bin, "nvtelemetry"), ".")
-	build.Env = append(os.Environ(), "GOWORK=off")
+	build.Env = cmdwork.Env(t, os.Environ())
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build nvtelemetry: %v\n%s", err, out)
 	}

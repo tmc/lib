@@ -56,9 +56,43 @@ func run(ctx context.Context, arch string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	absModRoot, err := filepath.Abs(moduleRoot)
+	if err != nil {
+		return err
+	}
+	if realModRoot, err := filepath.EvalSymlinks(absModRoot); err == nil {
+		absModRoot = realModRoot
+	}
+	gowork := "off"
+	repoRoot := filepath.Dir(absModRoot)
+	if _, err := os.Stat(filepath.Join(repoRoot, "egraphcore", "go.mod")); err == nil {
+		workFile := filepath.Join(dir, "go.work")
+		workBody := fmt.Sprintf("go 1.27.0\n\nuse (\n\t%q\n\t%q\n\t%q\n\t%q\n)\n\n"+
+			"replace (\n\tgithub.com/tmc/lib/ebpfhost v0.1.0 => %q\n"+
+			"\tgithub.com/tmc/lib/egraphcore v0.1.0 => %q\n"+
+			"\tgithub.com/tmc/lib/gguf v0.1.0 => %q\n)\n",
+			filepath.Join(repoRoot, "ebpfhost"),
+			filepath.Join(repoRoot, "egraphcore"),
+			filepath.Join(repoRoot, "gguf"),
+			absModRoot,
+			filepath.Join(repoRoot, "ebpfhost"),
+			filepath.Join(repoRoot, "egraphcore"),
+			filepath.Join(repoRoot, "gguf"),
+		)
+		if err := os.WriteFile(workFile, []byte(workBody), 0o600); err != nil {
+			return err
+		}
+		gowork = workFile
+	}
 	cmd := exec.CommandContext(ctx, "go", "run", "./x/isa/lineinfo/testdata/wiring", dir)
-	cmd.Dir = moduleRoot
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Dir = absModRoot
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GOWORK=") && !strings.HasPrefix(kv, "PWD=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, "GOWORK="+gowork)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("run wiring: %w", err)

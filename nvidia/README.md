@@ -52,35 +52,35 @@ cuFile, for example, is a Linux-only package.
 
 ## Depending on this module
 
-There is no tagged release yet, so `go get` records a pseudo-version.
+`nvidia` requires three sibling modules in this repository (`ebpfhost`,
+`egraphcore`, and `gguf`) at `v0.1.0` and carries no committed relative
+`replace` directives in `go.mod`.
 
-For this checkout, packages that use host telemetry or tracing also depend on
-`github.com/tmc/lib/ebpfhost`. That sibling module is currently required at
-`v0.0.0` and replaced with `../ebpfhost` in this module's `go.mod`. This is a
-local development dependency, not a published version. Go does not apply a
-dependency module's `replace` directives to a consumer.
-
-To build against this checkout from a separate module, add both replacements
-in the consumer's `go.mod`, adjusting the paths to your layout:
-
-```go
-replace github.com/tmc/lib/nvidia => ../lib/nvidia
-replace github.com/tmc/lib/ebpfhost => ../lib/ebpfhost
-```
-
-Then import the package you need and run `go mod tidy`. A workspace can instead
-include the consumer and both local modules:
+Until the `v0.1.0` module tags (`ebpfhost/v0.1.0`, `egraphcore/v0.1.0`,
+`gguf/v0.1.0`, and `nvidia/v0.1.0`) are published, build against a local
+checkout with a Go workspace that includes the consumer and the repository
+modules:
 
 ```sh
-go work init . ../lib/nvidia ../lib/ebpfhost
+go work init . ../lib/ebpfhost ../lib/egraphcore ../lib/gguf ../lib/nvidia
+go work edit \
+  -replace=github.com/tmc/lib/ebpfhost@v0.1.0=../lib/ebpfhost \
+  -replace=github.com/tmc/lib/egraphcore@v0.1.0=../lib/egraphcore \
+  -replace=github.com/tmc/lib/gguf@v0.1.0=../lib/gguf \
+  -replace=github.com/tmc/lib/nvidia@v0.1.0=../lib/nvidia
 ```
 
-These instructions require both checkouts. A program importing `driver` alone
-may not need the ebpfhost packages; telemetry and tracing imports can require
-them even on a host without CUDA. Replacing only nvidia does not make those
-packages available downstream. Tagging nvidia alone will not publish ebpfhost;
-its dependency version must also become resolvable before those consumers can
-install without a local checkout.
+Or add local `replace` directives in the consumer's `go.mod`, adjusting the
+paths to your layout:
+
+```go
+replace (
+	github.com/tmc/lib/ebpfhost => ../lib/ebpfhost
+	github.com/tmc/lib/egraphcore => ../lib/egraphcore
+	github.com/tmc/lib/gguf => ../lib/gguf
+	github.com/tmc/lib/nvidia => ../lib/nvidia
+)
+```
 
 ## Loading libraries
 

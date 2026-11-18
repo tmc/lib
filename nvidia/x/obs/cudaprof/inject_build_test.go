@@ -108,7 +108,8 @@ printf 'compiler fixture, not a native shared object' > "$out"
 }
 
 // localReplacements returns the module paths that module's go.mod replaces
-// with local directories, mapped to those directories.
+// with local directories, or requires from sibling modules in the enclosing
+// checkout, mapped to those directories.
 func localReplacements(t *testing.T, module string) map[string]string {
 	t.Helper()
 	cmd := exec.Command("go", "mod", "edit", "-json")
@@ -118,6 +119,9 @@ func localReplacements(t *testing.T, module string) map[string]string {
 		t.Fatalf("go mod edit -json: %v", err)
 	}
 	var mf struct {
+		Require []struct {
+			Path string
+		}
 		Replace []struct {
 			Old struct{ Path string }
 			New struct{ Path, Version string }
@@ -136,6 +140,17 @@ func localReplacements(t *testing.T, module string) map[string]string {
 			dir = filepath.Join(module, dir)
 		}
 		deps[r.Old.Path] = dir
+	}
+	repoRoot := filepath.Dir(module)
+	for _, req := range mf.Require {
+		if _, ok := deps[req.Path]; ok || !strings.HasPrefix(req.Path, "github.com/tmc/lib/") {
+			continue
+		}
+		rel := strings.TrimPrefix(req.Path, "github.com/tmc/lib/")
+		dir := filepath.Join(repoRoot, filepath.FromSlash(rel))
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			deps[req.Path] = dir
+		}
 	}
 	return deps
 }

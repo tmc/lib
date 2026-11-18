@@ -44,10 +44,14 @@ type tagScan struct {
 // to the plain vet checks. Directories named testdata, vendor, or starting
 // with . or _ are skipped, as are nested modules.
 func scanTags(dir string, targets []target, known func(string) bool) (tagScan, error) {
+	return scanTagsSubdir(dir, dir, targets, known)
+}
+
+func scanTagsSubdir(dir, walkDir string, targets []target, known func(string) bool) (tagScan, error) {
 	groups := make(map[string]map[string]bool) // tag set -> package dirs
 	var refusals []constraint.Expr
 	var scan tagScan
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(walkDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -229,11 +233,15 @@ func knownTags() (func(string) bool, error) {
 // packages holding those files. The plain vet checks build only untagged
 // configurations, so a tagged test that no longer compiles passes them.
 func runVetTags(dir string, targets []target) checkResult {
+	return runVetTagsSubdir(dir, dir, targets)
+}
+
+func runVetTagsSubdir(dir, walkDir string, targets []target) checkResult {
 	known, err := knownTags()
 	if err != nil {
 		return checkResult{Status: "FAIL", Failed: 1, Detail: err.Error()}
 	}
-	scan, err := scanTags(dir, targets, known)
+	scan, err := scanTagsSubdir(dir, walkDir, targets, known)
 	if err != nil {
 		return checkResult{Status: "FAIL", Failed: 1, Detail: fmt.Sprintf("scan build tags: %v", err)}
 	}
@@ -241,8 +249,9 @@ func runVetTags(dir string, targets []target) checkResult {
 	var out strings.Builder
 	var failed []string
 	empty := 0
+	gowork := goWorkForModule(dir)
 	for _, b := range scan.builds {
-		env := withEnv(os.Environ(), "GOWORK=off", "GOOS="+b.goos, "GOARCH="+b.goarch)
+		env := withEnv(os.Environ(), "GOWORK="+gowork, "GOOS="+b.goos, "GOARCH="+b.goarch)
 		tags := "-tags=" + strings.Join(b.tags, ",")
 		// A package with no file for this target cannot be vetted there.
 		list := exec.Command("go", append([]string{"list", "-e", tags, "-f", "{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}"}, b.dirs...)...)

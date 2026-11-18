@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
+
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
@@ -37,7 +39,7 @@ func TestThirdPartyWorkflowScript(t *testing.T) {
 	} {
 		outPath := filepath.Join(binDir, target.name)
 		cmd := exec.Command("go", "build", "-o", outPath, target.pkg)
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		cmd.Env = append(cmdwork.Env(t, os.Environ()), "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", target.name, err, out)
 		}

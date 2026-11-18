@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
+
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
@@ -137,7 +139,7 @@ func TestVerifyCaptureScript(t *testing.T) {
 	}
 	bin := t.TempDir()
 	build := exec.Command("go", "build", "-o", filepath.Join(bin, "cudaprof"), ".")
-	build.Env = append(os.Environ(), "GOWORK=off")
+	build.Env = cmdwork.Env(t, os.Environ())
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build cudaprof: %v\n%s", err, out)
 	}

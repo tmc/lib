@@ -107,13 +107,37 @@ func TestAdvisePlantedNative(t *testing.T) {
 		if out, err := cmdAgent.CombinedOutput(); err != nil {
 			t.Fatalf("build cupti_agent.so: %v\n%s", err, out)
 		}
+		gowork := "off"
+		repoRoot := filepath.Dir(nvidiaRoot)
+		if _, err := os.Stat(filepath.Join(repoRoot, "ebpfhost", "go.mod")); err == nil {
+			workFile := filepath.Join(workDir, "go.work")
+			workBody := fmt.Sprintf("go 1.27.0\n\nuse (\n\t%s\n\t%s\n\t%s\n\t%s\n\t%s\n)\n\n"+
+				"replace github.com/tmc/lib/ebpfhost v0.1.0 => %s\n"+
+				"replace github.com/tmc/lib/egraphcore v0.1.0 => %s\n"+
+				"replace github.com/tmc/lib/gguf v0.1.0 => %s\n"+
+				"replace github.com/tmc/lib/nvidia v0.1.0 => %s\n",
+				filepath.Join(repoRoot, "ebpfhost"),
+				filepath.Join(repoRoot, "egraphcore"),
+				filepath.Join(repoRoot, "gguf"),
+				nvidiaRoot,
+				filepath.Join(nvidiaRoot, "x", "cmd"),
+				filepath.Join(repoRoot, "ebpfhost"),
+				filepath.Join(repoRoot, "egraphcore"),
+				filepath.Join(repoRoot, "gguf"),
+				nvidiaRoot,
+			)
+			if err := os.WriteFile(workFile, []byte(workBody), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gowork = workFile
+		}
 		for _, b := range []struct{ out, dir, pkg string }{
 			{cudaprofBin, filepath.Join(nvidiaRoot, "x", "cmd"), "./cudaprof"},
 			{apBin, nvidiaRoot, "./internal/cmd/adviseplanted"},
 		} {
 			cmd := exec.CommandContext(ctx, "go", "build", "-o", b.out, b.pkg)
 			cmd.Dir = b.dir
-			cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+			cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK="+gowork)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("build %s: %v\n%s", b.pkg, err, out)
 			}

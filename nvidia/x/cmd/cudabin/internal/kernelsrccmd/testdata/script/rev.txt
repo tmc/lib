@@ -23,6 +23,11 @@ cmp stdout want-two.cu
 exec kernelsrc -repo repo -rev one -pkg example.com/gen/k/nested -call 'nested.Source()'
 stdout '^// nested$'
 
+# A module that requires an unpublished sibling repository module at v0.1.0
+# without a go.mod replace directive resolves via a synthesized workspace.
+exec kernelsrc -repo repo -rev one -pkg example.com/noreplace/nr -call 'nr.Source()'
+cmp stdout want-one.cu
+
 # -check compares with a copy, such as one kept in testdata.
 exec kernelsrc -repo repo -rev one -pkg example.com/gen/k -call 'k.Source("add")' -check want-one.cu
 ! stdout .
@@ -93,6 +98,20 @@ go 1.21
 package body
 
 const Add = "x[0] += 1;"
+-- repo/noreplace/go.mod --
+module example.com/noreplace
+
+go 1.21
+
+require example.com/body v0.1.0
+-- repo/noreplace/nr/nr.go --
+package nr
+
+import "example.com/body"
+
+func Source() (string, string, error) {
+	return "extern \"C\" __global__ void k_add(float *x) { " + body.Add + " }\n", "k_add", nil
+}
 -- two.go --
 package k
 

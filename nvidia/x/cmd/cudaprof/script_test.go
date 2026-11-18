@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
+
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
@@ -61,7 +63,7 @@ func TestLanguageStackScript(t *testing.T) {
 	// through scripttest's parallel children: Cleanup cancels it, not defer.
 	ctx := testdeadline.Context(t)
 	bin := filepath.Join(root, "bin", "cudaprof")
-	out, stderr, err := languageRun(ctx, goTool, []string{"build", "-mod=readonly", "-o", bin, "."}, "", env)
+	out, stderr, err := languageRun(ctx, goTool, []string{"build", "-mod=readonly", "-o", bin, "."}, "", cmdwork.Env(t, env))
 	if err != nil {
 		t.Fatalf("build cudaprof: %v\n%s%s", testdeadline.Err(ctx, err), out, stderr)
 	}
@@ -87,7 +89,7 @@ func TestIKETAndGINScript(t *testing.T) {
 	}
 	bin := t.TempDir()
 	build := exec.Command("go", "build", "-o", filepath.Join(bin, "cudaprof"), ".")
-	build.Env = append(os.Environ(), "GOWORK=off")
+	build.Env = cmdwork.Env(t, os.Environ())
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build cudaprof: %v\n%s", err, out)
 	}

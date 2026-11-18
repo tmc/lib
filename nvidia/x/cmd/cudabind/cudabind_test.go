@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/libclang"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 )
 
 func TestCamel(t *testing.T) {
@@ -34,8 +35,7 @@ func TestCamel(t *testing.T) {
 // TestGeneratedTypes checks the generated methods with the Go compiler. The
 // test uses an overlay so it can check bad calls without changing the fixture.
 func TestGeneratedTypes(t *testing.T) {
-	probe := filepath.Join("internal", "testvec", "typed_compile_probe_test.go")
-	probe, err := filepath.Abs(probe)
+	probe, err := cmdwork.Path(filepath.Join("internal", "testvec", "typed_compile_probe_test.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,10 @@ func generatedTypesCompile(m *vecModule, s *cuda.Stream, x cuda.Slice[float32]) 
 `
 	badScalar := strings.Replace(valid, "int32(4)", "float32(4)", 1)
 	badSlice := strings.Replace(valid, "Slice[float32]", "Slice[uint32]", 1)
-	packageDir := filepath.Join("internal", "testvec")
+	packageDir, err := cmdwork.Path(filepath.Join("internal", "testvec"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		name string
 		src  string
@@ -80,6 +83,7 @@ func generatedTypesCompile(m *vecModule, s *cuda.Stream, x cuda.Slice[float32]) 
 			}
 			cmd := exec.Command("go", "test", "-overlay", overlay, "-run", "^$", ".")
 			cmd.Dir = packageDir
+			cmd.Env = cmdwork.Env(t, os.Environ())
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tt.want {
 				t.Fatalf("go test error = %v, want success %v\n%s", err, tt.want, out)

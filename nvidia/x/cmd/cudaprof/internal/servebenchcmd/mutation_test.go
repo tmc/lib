@@ -14,6 +14,7 @@ import (
 	"golang.org/x/tools/txtar"
 	"rsc.io/script"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 )
 
@@ -58,7 +59,7 @@ func TestMutation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			origPath, err := filepath.Abs(tt.file)
+			origPath, err := cmdwork.Path(tt.file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +91,7 @@ func TestMutation(t *testing.T) {
 			bin := t.TempDir()
 			parentBin := filepath.Join(bin, "cudaprof-parent")
 			build := exec.Command("go", "build", "-overlay="+ovPath, "-o", parentBin, "../..")
-			build.Env = append(os.Environ(), "GOWORK=off")
+			build.Env = cmdwork.Env(t, os.Environ())
 			if out, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("build servebench: %v\n%s", err, out)
 			}
@@ -125,7 +126,7 @@ func TestMutation(t *testing.T) {
 
 func TestMinimalImports(t *testing.T) {
 	cmd := exec.Command("go", "list", "-f", "{{range .Imports}}{{.}}\n{{end}}", ".")
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = cmdwork.Env(t, os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v\n%s", err, out)

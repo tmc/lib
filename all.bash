@@ -1,13 +1,17 @@
 #!/bin/bash
-# all.bash vets every tracked Go module standalone, with GOWORK=off.
+# all.bash vets every tracked Go module.
+# Leaf modules (no unreplaced github.com/tmc/lib/* requires) are vetted
+# standalone with GOWORK=off; modules that require sibling repository modules
+# without committed replace directives are vetted against a hermetic temporary
+# go.work covering the tracked repository modules.
 # With the nvidia module it also runs the kernel budget tests,
 # TestKernelSites and TestKernelBudgets in nvidia/x/compile/budget.
 #
 # Usage: ./all.bash [moduledir...]
 #
-# A module whose go.mod has a local replace target that does not exist
-# is reported as SKIP, not PASS; for nvidia the kernel budget tests are
-# then not run. The summary counts always sum to the number of checks:
+# A module whose go.mod has a local replace target or sibling module that does
+# not exist is reported as SKIP, not PASS; for nvidia the kernel budget tests
+# are then not run. The summary counts always sum to the number of checks:
 # one per module, and one for the kernel budget tests when they run.
 
 set -u
@@ -26,9 +30,41 @@ missing_replace_target() {
 		done
 }
 
+# sibling_requires prints github.com/tmc/lib/<rel> paths required by $1/go.mod
+# that are not locally replaced in $1/go.mod.
+sibling_requires() {
+	local dir=$1
+	awk '
+		/^[[:space:]]*\/\// { next }
+		$1 == "replace" && $2 == "(" { in_rep = 1; next }
+		in_rep && $1 == ")" { in_rep = 0; next }
+		in_rep && NF >= 3 { rep[$1] = 1; next }
+		$1 == "replace" && NF >= 4 { rep[$2] = 1; next }
+		$1 == "require" && $2 == "(" { in_req = 1; next }
+		in_req && $1 == ")" { in_req = 0; next }
+		in_req && $1 ~ /^github\.com\/tmc\/lib\// { req[$1] = 1; next }
+		$1 == "require" && $2 ~ /^github\.com\/tmc\/lib\// { req[$2] = 1; next }
+		END {
+			for (m in req) {
+				if (!(m in rep)) {
+					sub(/^github\.com\/tmc\/lib\//, "", m)
+					print m
+				}
+			}
+		}
+	' "$dir/go.mod" | sort
+}
+
+ALL_BASH_WORKDIR=""
+cleanup_all_bash() {
+	[ -n "$ALL_BASH_WORKDIR" ] && rm -rf "$ALL_BASH_WORKDIR"
+}
+
 main() {
 	cd "$(dirname "$0")" || exit 2
-	local all mods m pass=0 fail=0 skip=0 n=0 t0 out target
+	local root all mods m pass=0 fail=0 skip=0 n=0 t0 out target sib missing_sib workfile vet_gowork
+	root=$(pwd -P)
+	cd "$root" || exit 2
 	all=$(git ls-files '*go.mod' | xargs -n1 dirname | sort)
 	if [ $# -gt 0 ]; then
 		for m in "$@"; do
@@ -42,6 +78,30 @@ main() {
 	else
 		mods=$all
 	fi
+
+	ALL_BASH_WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/all-bash-work.XXXXXX") || exit 2
+	trap cleanup_all_bash EXIT
+	workfile="$ALL_BASH_WORKDIR/go.work"
+	{
+		echo "go 1.27.0"
+		echo
+		echo "use ("
+		for m in $all; do
+			if [ -z "$(missing_replace_target "$m")" ]; then
+				printf '\t"%s/%s"\n' "$root" "$m"
+			fi
+		done
+		echo ")"
+		echo
+		echo "replace ("
+		for m in ebpfhost egraphcore gguf nvidia; do
+			if [ -f "$root/$m/go.mod" ]; then
+				printf '\tgithub.com/tmc/lib/%s v0.1.0 => "%s/%s"\n' "$m" "$root" "$m"
+			fi
+		done
+		echo ")"
+	} >"$workfile"
+
 	for m in $mods; do
 		m=${m%/}
 		n=$((n + 1))
@@ -51,8 +111,22 @@ main() {
 			skip=$((skip + 1))
 			continue
 		fi
+		missing_sib=""
+		vet_gowork="off"
+		for sib in $(sibling_requires "$m"); do
+			vet_gowork="$workfile"
+			if [ ! -f "$sib/go.mod" ]; then
+				missing_sib="$sib"
+				break
+			fi
+		done
+		if [ -n "$missing_sib" ]; then
+			echo "SKIP  $m  (missing sibling module $missing_sib)"
+			skip=$((skip + 1))
+			continue
+		fi
 		t0=$(date +%s)
-		if out=$(cd "$m" && GOWORK=off go vet ./... 2>&1); then
+		if out=$(cd "$m" && GOWORK="$vet_gowork" go vet ./... 2>&1); then
 			echo "PASS  $m  $(($(date +%s) - t0))s"
 			pass=$((pass + 1))
 		else
@@ -67,7 +141,7 @@ main() {
 		# there. -count=1 runs them every time.
 		n=$((n + 1))
 		t0=$(date +%s)
-		if out=$(cd nvidia && GOWORK=off go test -count=1 -run '^(TestKernelSites|TestKernelBudgets)$' ./x/compile/budget 2>&1); then
+		if out=$(cd nvidia && GOWORK="$vet_gowork" go test -count=1 -run '^(TestKernelSites|TestKernelBudgets)$' ./x/compile/budget 2>&1); then
 			echo "PASS  nvidia/x/compile/budget kernel budgets  $(($(date +%s) - t0))s"
 			pass=$((pass + 1))
 		else

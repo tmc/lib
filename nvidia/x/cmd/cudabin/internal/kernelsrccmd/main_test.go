@@ -21,6 +21,16 @@ func TestLocalModules(t *testing.T) {
 		}
 		return m
 	}
+	modReq := func(path string, reqs ...string) *goMod {
+		m := mod(path)
+		for i := 0; i < len(reqs); i += 2 {
+			m.Require = append(m.Require, struct {
+				Path    string
+				Version string
+			}{Path: reqs[i], Version: reqs[i+1]})
+		}
+		return m
+	}
 	tests := []struct {
 		name string
 		mods map[string]*goMod
@@ -31,6 +41,11 @@ func TestLocalModules(t *testing.T) {
 		{"transitive", map[string]*goMod{
 			"a":   mod("x/a", "x/b", "../b"),
 			"b":   mod("x/b", "x/c", "../c/d", "x/a", "../a"),
+			"c/d": mod("x/c"),
+		}, []string{"a", "b", "c/d"}, ""},
+		{"sibling require without replace", map[string]*goMod{
+			"a":   modReq("x/a", "x/b", "v0.1.0", "ext.example/z", "v1.2.3"),
+			"b":   modReq("x/b", "x/c", "v0.1.0"),
 			"c/d": mod("x/c"),
 		}, []string{"a", "b", "c/d"}, ""},
 		{"module version", map[string]*goMod{"a": mod("x/a", "x/b", "example.com/b@v1.0.0")}, []string{"a"}, ""},

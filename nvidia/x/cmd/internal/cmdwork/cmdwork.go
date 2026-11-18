@@ -1,0 +1,126 @@
+// Package cmdwork prepares a Go workspace environment for CLI integration
+// tests in github.com/tmc/lib/nvidia/x/cmd so subprocess "go build" invocations
+// resolve sibling repository modules without committed replace directives.
+package cmdwork
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var repoModules = []string{
+	"ebpfhost",
+	"egraphcore",
+	"gguf",
+	"nvidia",
+	"nvidia/x/cmd",
+	"nvidia/x/cmd/cudahotswapmcp",
+}
+
+var preReleaseReplaces = []string{
+	"ebpfhost",
+	"egraphcore",
+	"gguf",
+	"nvidia",
+}
+
+// Env returns base environment entries with GOWORK set to a hermetic workspace
+// covering the local repository modules needed to build nvidia/x/cmd binaries.
+// PWD is removed so symlinked working directories (such as ~/tmp -> /Volumes/...)
+// resolve canonically via syscall.Getwd to the same paths written in go.work.
+func Env(t testing.TB, base []string) []string {
+	t.Helper()
+	workFile := WorkspaceFile(t)
+	out := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "GOWORK=") || strings.HasPrefix(kv, "PWD=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GOWORK="+workFile)
+}
+
+// Path returns the canonical symlink-resolved absolute path of p (or of p's
+// parent directory when p is a synthetic overlay target not on disk) so go
+// -overlay keys match the canonical working directory seen under [Env].
+func Path(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real, nil
+	}
+	if realDir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		return filepath.Join(realDir, filepath.Base(abs)), nil
+	}
+	return abs, nil
+}
+
+// WorkspaceFile writes a minimal go.work file in t.TempDir() pointing at the
+// canonical paths of the enclosing repository's sibling modules. Versioned
+// replace entries map v0.1.0 sibling requirements offline before v0.1.0 tags
+// are published on proxy.golang.org.
+func WorkspaceFile(t testing.TB) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("cmdwork: getwd: %v", err)
+	}
+	if realWD, err := filepath.EvalSymlinks(wd); err == nil {
+		wd = realWD
+	}
+	return workspaceFileFromWD(t, wd)
+}
+
+func workspaceFileFromWD(t testing.TB, wd string) string {
+	t.Helper()
+	root, err := findRepoRoot(wd)
+	if err != nil {
+		t.Fatalf("cmdwork: %v", err)
+	}
+	var b strings.Builder
+	b.WriteString("go 1.27.0\n\nuse (\n")
+	for _, rel := range repoModules {
+		modDir := filepath.Join(root, filepath.FromSlash(rel))
+		if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err == nil {
+			fmt.Fprintf(&b, "\t%q\n", modDir)
+		}
+	}
+	b.WriteString(")\n\nreplace (\n")
+	for _, rel := range preReleaseReplaces {
+		modDir := filepath.Join(root, filepath.FromSlash(rel))
+		if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err == nil {
+			fmt.Fprintf(&b, "\tgithub.com/tmc/lib/%s v0.1.0 => %q\n", rel, modDir)
+		}
+	}
+	b.WriteString(")\n")
+
+	tmpDir := t.TempDir()
+	if realTmp, err := filepath.EvalSymlinks(tmpDir); err == nil {
+		tmpDir = realTmp
+	}
+	workFile := filepath.Join(tmpDir, "go.work")
+	if err := os.WriteFile(workFile, []byte(b.String()), 0o600); err != nil {
+		t.Fatalf("cmdwork: write go.work: %v", err)
+	}
+	return workFile
+}
+
+func findRepoRoot(start string) (string, error) {
+	for dir := start; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "nvidia", "go.mod")); err == nil {
+			if _, err2 := os.Stat(filepath.Join(dir, "egraphcore", "go.mod")); err2 == nil {
+				return dir, nil
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("cannot locate repository root above %s", start)
+		}
+	}
+}

@@ -17,8 +17,6 @@ jobs:
   hostgate:
     name: Host CI Gate (nvidia + examples)
     runs-on: ubuntu-latest
-    env:
-      GOWORK: "off"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -27,6 +25,14 @@ jobs:
           cache-dependency-path: |
             nvidia/go.sum
             examples/go.sum
+      - name: Initialize workspace
+        run: |
+          go work init ./ebpfhost ./egraphcore ./gguf ./nvidia ./nvidia/x/cmd ./nvidia/x/cmd/cudahotswapmcp
+          go work edit \
+            -replace=github.com/tmc/lib/ebpfhost@v0.1.0=./ebpfhost \
+            -replace=github.com/tmc/lib/egraphcore@v0.1.0=./egraphcore \
+            -replace=github.com/tmc/lib/gguf@v0.1.0=./gguf \
+            -replace=github.com/tmc/lib/nvidia@v0.1.0=./nvidia
       - name: Run host CI gate
         working-directory: nvidia
         run: go run ./internal/cmd/hostgate

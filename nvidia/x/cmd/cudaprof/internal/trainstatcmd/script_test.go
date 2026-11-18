@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
+
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
@@ -28,7 +30,7 @@ func TestScript(t *testing.T) {
 		{bin, "golang.org/x/perf/cmd/benchstat"},
 	} {
 		build := exec.Command("go", "build", "-o", item.out, item.pkg)
-		build.Env = append(os.Environ(), "GOWORK=off")
+		build.Env = cmdwork.Env(t, os.Environ())
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", item.pkg, err, out)
 		}

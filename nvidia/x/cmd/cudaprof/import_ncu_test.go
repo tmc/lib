@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	"time"
 
 	"github.com/google/pprof/profile"
@@ -252,7 +254,7 @@ func TestImportNCUScript(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "cudaprof")
 	build := exec.CommandContext(ctx, "go", "build", "-o", bin, ".")
-	build.Env = append(os.Environ(), "GOWORK=off")
+	build.Env = cmdwork.Env(t, os.Environ())
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
