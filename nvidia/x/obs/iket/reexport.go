@@ -414,3 +414,60 @@ type ValidationReport = re_ikettrace.ValidationReport
 func ParseValidationReport(p0 io.Reader) (*re_ikettrace.ValidationReport, error) {
 	return re_ikettrace.ParseValidationReport(p0)
 }
+
+var FlightHeader = re_ikettrace.FlightHeader
+
+const FlightModeOff = re_ikettrace.FlightModeOff
+const FlightModeEntryExit = re_ikettrace.FlightModeEntryExit
+const FlightModeFull = re_ikettrace.FlightModeFull
+const FlightCfgSymbol = re_ikettrace.FlightCfgSymbol
+const FlightCfgSize = re_ikettrace.FlightCfgSize
+
+type FlightCfg = re_ikettrace.FlightConfig
+
+func ParseFlightConfig(p0 []byte) (re_ikettrace.FlightConfig, error) {
+	return re_ikettrace.ParseFlightConfig(p0)
+}
+
+const FlightRingMagic = re_ikettrace.FlightRingMagic
+const FlightRingVersion = re_ikettrace.FlightRingVersion
+const FlightRingHeaderSize = re_ikettrace.FlightRingHeaderSize
+const FlightRecordSize = re_ikettrace.FlightRecordSize
+const FlightRingWriteIdxOffset = re_ikettrace.FlightRingWriteIdxOffset
+const FlightRingCapacityOffset = re_ikettrace.FlightRingCapacityOffset
+const FlightFlagEntry = re_ikettrace.FlightFlagEntry
+const FlightFlagExit = re_ikettrace.FlightFlagExit
+const FlightFlagMark = re_ikettrace.FlightFlagMark
+const FlightFlagOverflow = re_ikettrace.FlightFlagOverflow
+const FlightValidFlagsMask = re_ikettrace.FlightValidFlagsMask
+const FlightRingFlagWrap = re_ikettrace.FlightRingFlagWrap
+const FlightRingFlagPowerOfTwo = re_ikettrace.FlightRingFlagPowerOfTwo
+const FlightRingValidFlagsMask = re_ikettrace.FlightRingValidFlagsMask
+
+var ErrFlightRingShortBuffer = re_ikettrace.ErrFlightRingShortBuffer
+var ErrFlightRingInvalidMagic = re_ikettrace.ErrFlightRingInvalidMagic
+var ErrFlightRingUnsupportedVersion = re_ikettrace.ErrFlightRingUnsupportedVersion
+var ErrFlightRingInvalidLayout = re_ikettrace.ErrFlightRingInvalidLayout
+
+type FlightRingHeader = re_ikettrace.FlightRingHeader
+type FlightRecord = re_ikettrace.FlightRecord
+type FlightRing = re_ikettrace.FlightRing
+
+func NewFlightRingHeader(p0 uint32, p1 re_ikettrace.FlightConfig) re_ikettrace.FlightRingHeader {
+	return re_ikettrace.NewFlightRingHeader(p0, p1)
+}
+func EncodeFlightRingHeader(p0 []byte, p1 re_ikettrace.FlightRingHeader) error {
+	return re_ikettrace.EncodeFlightRingHeader(p0, p1)
+}
+func DecodeFlightRingHeader(p0 []byte) (re_ikettrace.FlightRingHeader, error) {
+	return re_ikettrace.DecodeFlightRingHeader(p0)
+}
+func EncodeFlightRecord(p0 []byte, p1 re_ikettrace.FlightRecord) error {
+	return re_ikettrace.EncodeFlightRecord(p0, p1)
+}
+func DecodeFlightRecord(p0 []byte) (re_ikettrace.FlightRecord, error) {
+	return re_ikettrace.DecodeFlightRecord(p0)
+}
+func NewFlightRing(p0 uint32, p1 re_ikettrace.FlightConfig) (*re_ikettrace.FlightRing, error) {
+	return re_ikettrace.NewFlightRing(p0, p1)
+}

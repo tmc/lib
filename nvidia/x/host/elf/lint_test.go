@@ -18,11 +18,13 @@ import (
 // reads ELF reads a cubin and must open it with [OpenCubin], which reads the
 // legacy headers CUDA 12 nvcc writes.
 var rawNewFileAllowed = map[string]string{
-	"x/host/elf/cubin.go":                        "OpenCubin itself",
-	"x/host/elf/elf.go":                          "Read, the general ELF reader",
-	"x/host/elf/cubin_test.go":                   "checks that debug/elf rejects what OpenCubin reads",
-	"x/obs/bpf/tracehost_collector.go":           "a host shared library mapped into the process, not a cubin",
-	"x/obs/internal/obsprofcore/profile_test.go": "checks a synthesized host ELF binary, not a cubin",
+	"x/host/elf/cubin.go":                           "OpenCubin itself",
+	"x/host/elf/elf.go":                             "Read, the general ELF reader",
+	"x/host/elf/cubin_test.go":                      "checks that debug/elf rejects what OpenCubin reads",
+	"x/obs/bpf/tracehost_collector.go":              "a host shared library mapped into the process, not a cubin",
+	"x/obs/internal/obsprofcore/profile_test.go":    "checks a synthesized host ELF binary, not a cubin",
+	"x/compile/kernelhub/fatbin.go":                 "reads the .nv_fatbin section of a host extension module, not a cubin",
+	"x/compile/kernelhub/layer_norm_native_test.go": "reads the .nv_fatbin section of a host extension module, not a cubin",
 }
 
 // TestNoRawNewFile fails when a file in the nvidia module outside

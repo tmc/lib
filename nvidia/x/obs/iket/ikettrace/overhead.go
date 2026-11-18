@@ -22,15 +22,19 @@ type ABBASpanBlock struct {
 // OverheadSummary summarizes ABBA-ordered traced vs. untraced device
 // %globaltimer makespans across N blocks.
 type OverheadSummary struct {
-	Pairs            int
-	MedianUntracedNs float64
-	MedianTracedNs   float64
-	MedianDeltaNs    float64
-	OverheadPct      float64
-	TracedSlower     int
-	TracedFaster     int
-	Ties             int
-	SignPValue       float64
+	Pairs              int
+	MedianUntracedNs   float64
+	MedianTracedNs     float64
+	MedianDeltaNs      float64
+	P95UntracedNs      float64
+	P95TracedNs        float64
+	P95DeltaNs         float64
+	OverheadPct        float64
+	ClockUncertaintyNs float64
+	TracedSlower       int
+	TracedFaster       int
+	Ties               int
+	SignPValue         float64
 }
 
 // IKETOverheadSummary is an alias for [OverheadSummary].
@@ -87,12 +91,18 @@ func ComputeABBAOverhead(blocks []ABBASpanBlock) (OverheadSummary, error) {
 	medT := medianFloat64(traced)
 	medD := medianFloat64(deltas)
 	medPct := medianFloat64(pcts)
+	p95U := percentileFloat64(untraced, 95.0)
+	p95T := percentileFloat64(traced, 95.0)
+	p95D := percentileFloat64(deltas, 95.0)
 
 	return OverheadSummary{
 		Pairs:            len(blocks),
 		MedianUntracedNs: medU,
 		MedianTracedNs:   medT,
 		MedianDeltaNs:    medD,
+		P95UntracedNs:    p95U,
+		P95TracedNs:      p95T,
+		P95DeltaNs:       p95D,
 		OverheadPct:      medPct,
 		TracedSlower:     slower,
 		TracedFaster:     faster,
@@ -132,12 +142,16 @@ func MeasureIKETInstrumentationOverhead(blocks, control []ABBASpanBlock) (Overhe
 }
 
 func medianFloat64(xs []float64) float64 {
+	return percentileFloat64(xs, 50.0)
+}
+
+func percentileFloat64(xs []float64, pct float64) float64 {
 	if len(xs) == 0 {
 		return 0
 	}
 	cp := slices.Clone(xs)
 	slices.Sort(cp)
-	return timing.Median(cp)
+	return timing.Quantile(cp, pct/100.0, timing.Linear)
 }
 
 func twoSidedSignPValue(wins, losses int) float64 {

@@ -1,0 +1,62 @@
+package sass
+
+import "testing"
+
+func TestAuditDeterminism_CleanAndMutants(t *testing.T) {
+	// Clean kernel: uses SR_CTAID.X (block index) to index disjoint rows; no SR_NCTAID, no FP atomics.
+	const cleanSASS = `.section .text.rmsnorm_f16
+.text.rmsnorm_f16:
+/*0000*/ S2R R2, SR_CTAID.X ;
+/*0010*/ IMAD.WIDE R4, R2, 0x100, R6 ;
+/*0020*/ LDG.E.32 R8, [R4.64] ;
+/*0030*/ FFMA R10, R8, R8, R10 ;
+/*0040*/ STG.E [R4.64], R10 ;
+/*0050*/ EXIT ;
+`
+	d, err := ParseString(cleanSASS)
+	if err != nil {
+		t.Fatalf("ParseString(clean): %v", err)
+	}
+	rep := AuditDeterminism(d.Functions[0])
+	if !rep.Pass || len(rep.Findings) != 0 {
+		t.Fatalf("clean kernel failed AuditDeterminism: %+v", rep.Findings)
+	}
+
+	// Mutant 1: replace SR_CTAID.X with SR_NCTAID.X feeding IMAD -> FFMA reduction.
+	const taintedSASS = `.section .text.splitk_moe
+.text.splitk_moe:
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ IMAD R4, R2, 0x4, RZ ;
+/*0020*/ FFMA R10, R4, R8, R10 ;
+/*0030*/ EXIT ;
+`
+	dt, err := ParseString(taintedSASS)
+	if err != nil {
+		t.Fatalf("ParseString(tainted): %v", err)
+	}
+	trep := AuditDeterminism(dt.Functions[0])
+	if trep.Pass || len(trep.Findings) == 0 {
+		t.Fatalf("tainted kernel unexpectedly passed AuditDeterminism")
+	}
+	if trep.Findings[0].Kind != "grid-tainted-reduction" {
+		t.Errorf("got kind %q, want grid-tainted-reduction", trep.Findings[0].Kind)
+	}
+
+	// Mutant 2: add non-associative FP atomic REDG.E.ADD.BF16x2.
+	const atomicSASS = `.section .text.atomic_reduce
+.text.atomic_reduce:
+/*0000*/ REDG.E.ADD.BF16x2 [R12.64], R8 ;
+/*0010*/ EXIT ;
+`
+	da, err := ParseString(atomicSASS)
+	if err != nil {
+		t.Fatalf("ParseString(atomic): %v", err)
+	}
+	arep := AuditDeterminism(da.Functions[0])
+	if arep.Pass || len(arep.Findings) == 0 {
+		t.Fatalf("FP atomic kernel unexpectedly passed AuditDeterminism")
+	}
+	if arep.Findings[0].Kind != "fp-atomic" {
+		t.Errorf("got kind %q, want fp-atomic", arep.Findings[0].Kind)
+	}
+}

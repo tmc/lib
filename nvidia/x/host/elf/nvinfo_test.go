@@ -151,6 +151,7 @@ func TestKernelsTileiras(t *testing.T) {
 				FrameBytes:  -1, // this cubin has no module .nv.info
 				SharedBytes: 48,
 				ParamBytes:  24,
+				ParamBank:   0x380,
 				Params:      []Param{{0, 0, 8}, {1, 8, 8}, {2, 16, 8}},
 			}
 			if len(ks) != 1 || !reflect.DeepEqual(ks[0], want) {
@@ -207,6 +208,10 @@ func TestKernelsNVCC(t *testing.T) {
 		}
 		if k.ParamBytes == 0 || len(k.Params) == 0 {
 			t.Errorf("%s: no parameters decoded: %+v", name, k)
+		}
+		// The fixture is sm_121, where parameters start at c[0x0][0x380].
+		if k.ParamBank != 0x380 {
+			t.Errorf("%s: ParamBank = %#x, want 0x380", name, k.ParamBank)
 		}
 		end := 0
 		for i, p := range k.Params {

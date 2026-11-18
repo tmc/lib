@@ -216,6 +216,15 @@ To check that the kernels a capture launched carry out a step plan's launch ops:
 To plan an adaptive one-sided NCCL GIN collective across network rails:
   cudaprof gin [-ranks N] [-op alltoall|allreduce|reducescatter|allgather] [-bytes N] [-contexts N] [-rails N] [-degraded N] [-stalled N] [-json]
 
+To inspect SASS instruction waterfalls, ABI metadata, scoreboard blame arcs, determinism, optable, equivalence, and fault attribution:
+  cudaprof sass-waterfall [-json] [-kernel NAME] [-arch ARCH] [-warp-slots N] <file.sass|file.cubin>
+  cudaprof sass-abi [-json] [-kernel NAME] [-params SIZES] [-param-bytes N] [-smem N] [-regs N] [-block DIM] <file.cubin>
+  cudaprof sass-blame [-json] [-kernel NAME] [-arch ARCH] <file.sass|file.cubin>
+  cudaprof sass-determinism [-json] [-kernel NAME] [-arch ARCH] <file.sass|file.cubin>
+  cudaprof sass-optable [-json] [-kernel NAME] [-arch ARCH] <file.sass|file.cubin>
+  cudaprof sass-equiv [-json] [-kernel NAME] [-arch ARCH] [-scramble] <a.sass|a.cubin> <b.sass|b.cubin>
+  cudaprof sass-fault [-json] [-kernel NAME] [-arch ARCH] -pc HEX <file.sass|file.cubin>
+
 To print the usage of a command:
   cudaprof help [command]
 Additional profiling, tracing, benchmark, and qualification commands:
@@ -293,6 +302,13 @@ func commands() []command {
 		{name: "iket", usage: iketUsage, run: func(args []string) error { return runIKETCommand(args[1:], os.Stdout) }},
 		{name: "iket-diff", usage: iketDiffUsage, run: func(args []string) error { return runIKETDiffCommand(args[1:], os.Stdout) }},
 		{name: "gin", usage: ginUsage, run: func(args []string) error { return cmdGIN(context.Background(), os.Stdout, os.Stderr, args[1:]) }},
+		{name: "sass-waterfall", usage: sassWaterfallUsage, run: func(args []string) error { return runSASSWaterfallCommand(args[1:], os.Stdout) }},
+		{name: "sass-abi", usage: sassABIUsage, run: func(args []string) error { return runSASSABICommand(args[1:], os.Stdout) }},
+		{name: "sass-blame", usage: sassBlameUsage, run: func(args []string) error { return runSASSBlameCommand(args[1:], os.Stdout) }},
+		{name: "sass-determinism", usage: sassDeterminismUsage, run: func(args []string) error { return runSASSDeterminismCommand(args[1:], os.Stdout) }},
+		{name: "sass-optable", usage: sassOptableUsage, run: func(args []string) error { return runSASSOptableCommand(args[1:], os.Stdout) }},
+		{name: "sass-equiv", usage: sassEquivUsage, run: func(args []string) error { return runSASSEquivCommand(args[1:], os.Stdout) }},
+		{name: "sass-fault", usage: sassFaultUsage, run: func(args []string) error { return runSASSFaultCommand(args[1:], os.Stdout) }},
 		{name: "inspect", usage: inspectUsage, run: func(args []string) error { return runInspectCommand(args[1:]) }},
 		{name: "export-compare", run: func(args []string) error { return runTraceAlias("compare", args) }},
 		{name: "export", run: func(args []string) error { return runTraceAlias("export", args) }},

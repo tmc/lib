@@ -556,43 +556,82 @@ func TestDualClockCyclesHostEmu(t *testing.T) {
 	src := `#include "iket.cuh"` + "\n" + reg.HeaderDefines("ID_") + `
 __global__ void iket_dual_clock_kernel(unsigned char* prof) {
     // 1. push/pop with no start payload: 1000 ns, 2400 cycles (2.4 GHz)
-    iket_hostemu_set_clock(10000ull);
-    iket_hostemu_set_cycles(50000ull);
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(10000ull);
+        iket_hostemu_set_cycles(50000ull);
+    }
+    __syncthreads();
     iket_range_push(prof, ID_PUSH_POP_NO_PAYLOAD);
-    iket_hostemu_set_clock(11000ull);
-    iket_hostemu_set_cycles(52400ull);
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(11000ull);
+        iket_hostemu_set_cycles(52400ull);
+    }
+    __syncthreads();
     iket_range_pop(prof);
+    __syncthreads();
 
     // 2. push/pop with I32 start payload: 500 ns, 1200 cycles
-    iket_hostemu_set_clock(12000ull);
-    iket_hostemu_set_cycles(60000ull);
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(12000ull);
+        iket_hostemu_set_cycles(60000ull);
+    }
+    __syncthreads();
     iket_range_push(prof, ID_PUSH_POP_I32, (int)77);
-    iket_hostemu_set_clock(12500ull);
-    iket_hostemu_set_cycles(61200ull);
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(12500ull);
+        iket_hostemu_set_cycles(61200ull);
+    }
+    __syncthreads();
     iket_range_pop(prof);
+    __syncthreads();
 
     // 3. start/end with no payload: 800 ns, 1920 cycles
-    iket_hostemu_set_clock(13000ull);
-    iket_hostemu_set_cycles(70000ull);
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(13000ull);
+        iket_hostemu_set_cycles(70000ull);
+    }
+    __syncthreads();
     iket_range_token tok1 = iket_range_start(prof, ID_START_END_NO_PAYLOAD);
-    iket_hostemu_set_clock(13800ull);
-    iket_hostemu_set_cycles(71920ull);
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(13800ull);
+        iket_hostemu_set_cycles(71920ull);
+    }
+    __syncthreads();
     iket_range_end(prof, tok1);
+    __syncthreads();
 
     // 4. start/end with I32 start payload and no explicit end payload: 400 ns, 960 cycles
-    iket_hostemu_set_clock(14000ull);
-    iket_hostemu_set_cycles(80000ull);
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(14000ull);
+        iket_hostemu_set_cycles(80000ull);
+    }
+    __syncthreads();
     iket_range_token tok2 = iket_range_start(prof, ID_START_END_I32, (int)99);
-    iket_hostemu_set_clock(14400ull);
-    iket_hostemu_set_cycles(80960ull);
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(14400ull);
+        iket_hostemu_set_cycles(80960ull);
+    }
+    __syncthreads();
     iket_range_end(prof, tok2);
+    __syncthreads();
 
     // 5. start/end with explicit end payload: preserves explicit end payload (Cycles == 0)
-    iket_hostemu_set_clock(15000ull);
-    iket_hostemu_set_cycles(90000ull);
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(15000ull);
+        iket_hostemu_set_cycles(90000ull);
+    }
+    __syncthreads();
     iket_range_token tok3 = iket_range_start(prof, ID_START_END_EXPLICIT_END, (int)11);
-    iket_hostemu_set_clock(15500ull);
-    iket_hostemu_set_cycles(91200ull);
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        iket_hostemu_set_clock(15500ull);
+        iket_hostemu_set_cycles(91200ull);
+    }
+    __syncthreads();
     iket_range_end(prof, tok3, (int)11);
 }`
 	cfg := iket.Config{

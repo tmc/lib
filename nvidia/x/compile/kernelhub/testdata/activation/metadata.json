@@ -1,0 +1,43 @@
+{
+  "name": "activation",
+  "id": "_activation_cuda_8a730d9",
+  "version": 1,
+  "license": "Apache-2.0",
+  "python-depends": [],
+  "backend": {
+    "type": "cuda",
+    "archs": [
+      "10.0",
+      "11.0",
+      "12.0",
+      "12.1+PTX",
+      "7.5",
+      "8.0",
+      "8.6",
+      "8.7",
+      "8.9",
+      "9.0"
+    ]
+  },
+  "digest": {
+    "algorithm": "sha256",
+    "files": {
+      "__init__.py": "NQdhY7p9BPoMw0NQodMKFTPSQXBlrsX3yUdP8MEHyH0=",
+      "_activation_cuda_8a730d9.abi3.so": "tKz0HcGixMQsYj7UT+bWUhKrAkaXEvJgBJFTFZH/1/Q=",
+      "_ops.py": "R1/tL0d+pa9+vXgyEu8C5+3tLBzmyKFWJng/LlmXHGI=",
+      "activation/__init__.py": "DFYPlrhXwYjEqCl/8n0SmWGZV8NFml5DPhMjKfv98GY=",
+      "layers.py": "wWX07+W0BNFA7RyCE0jYH7aa2U3B8aiiIpu/Q4xsE0w="
+    }
+  },
+  "provenance": {
+    "kernel-builder": {
+      "version": "0.17.0-dev0",
+      "sha": "81580bb92577f2f7228661ca2a221fc052375709",
+      "dirty": false
+    },
+    "kernel": {
+      "sha": "8a730d96c37560ccf1d3e09f7bbccdc886818f33",
+      "dirty": false
+    }
+  }
+}

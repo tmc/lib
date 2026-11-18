@@ -1,0 +1,15 @@
+# cudaprof sass-abi: table, JSON, and mismatch failure.
+
+mkcubin test.cubin
+exec cudaprof sass-abi -kernel rmsnorm -params 8,8,4 -smem 4096 -regs 72 test.cubin
+stdout 'PASS'
+
+exec cudaprof sass-abi -kernel rmsnorm -params 8,8,4 -json test.cubin
+stdout '"status": "PASS"'
+
+! exec cudaprof sass-abi -kernel rmsnorm -params 8,4,4 test.cubin
+stdout 'FAIL'
+stderr 'failed launch ABI verification'
+
+! exec cudaprof sass-abi
+stderr 'usage: cudaprof sass-abi'

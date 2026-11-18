@@ -17,7 +17,7 @@ func splitEquivOperands(s string) []string {
 	if s == "" {
 		return nil
 	}
-	var out []string
+	out := make([]string, 0, 4)
 	depth, start := 0, 0
 	for i, r := range s {
 		switch r {
@@ -35,10 +35,68 @@ func splitEquivOperands(s string) []string {
 	return append(out, strings.TrimSpace(s[start:]))
 }
 
-var (
-	regRE  = regexp.MustCompile(`^(U?R\d+|RZ|URZ|SRZ|U?P\d|U?PT|PR)((?:\.[A-Z0-9_]+)*)$`)
-	sregRE = regexp.MustCompile(`^SR_[A-Za-z0-9_.]+$`)
-)
+var sregRE = regexp.MustCompile(`^SR_[A-Za-z0-9_.]+$`)
+
+func matchReg(s string) (core, suffix string, ok bool) {
+	dot := strings.IndexByte(s, '.')
+	if dot >= 0 {
+		core, suffix = s[:dot], s[dot:]
+		// Validate suffix matches (?:\.[A-Z0-9_]+)*
+		i := 0
+		for i < len(suffix) {
+			if suffix[i] != '.' {
+				return "", "", false
+			}
+			i++
+			start := i
+			for i < len(suffix) && suffix[i] != '.' {
+				c := suffix[i]
+				if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+					return "", "", false
+				}
+				i++
+			}
+			if i == start {
+				return "", "", false
+			}
+		}
+	} else {
+		core = s
+	}
+	switch core {
+	case "RZ", "URZ", "SRZ", "PT", "UPT", "PR":
+		return core, suffix, true
+	}
+	if len(core) >= 2 && (core[0] == 'R' || core[0] == 'P') {
+		if core[0] == 'P' {
+			if len(core) == 2 && core[1] >= '0' && core[1] <= '9' {
+				return core, suffix, true
+			}
+			return "", "", false
+		}
+		for i := 1; i < len(core); i++ {
+			if core[i] < '0' || core[i] > '9' {
+				return "", "", false
+			}
+		}
+		return core, suffix, true
+	}
+	if len(core) >= 3 && core[0] == 'U' && (core[1] == 'R' || core[1] == 'P') {
+		if core[1] == 'P' {
+			if len(core) == 3 && core[2] >= '0' && core[2] <= '9' {
+				return core, suffix, true
+			}
+			return "", "", false
+		}
+		for i := 2; i < len(core); i++ {
+			if core[i] < '0' || core[i] > '9' {
+				return "", "", false
+			}
+		}
+		return core, suffix, true
+	}
+	return "", "", false
+}
 
 // an operand split into its modifiers and its core.
 type operand struct {
@@ -61,8 +119,8 @@ func parseOperand(s string) operand {
 		s = s[1:end] + s[end+1:]
 	}
 	s = strings.ReplaceAll(s, ".reuse", "")
-	if m := regRE.FindStringSubmatch(s); m != nil {
-		o.core, o.suffix = m[1], m[2]
+	if core, suffix, ok := matchReg(s); ok {
+		o.core, o.suffix = core, suffix
 		return o
 	}
 	o.core = s
@@ -70,7 +128,10 @@ func parseOperand(s string) operand {
 }
 
 // isReg reports whether core names a register, predicate, or zero.
-func isReg(core string) bool { return regRE.MatchString(core) }
+func isReg(core string) bool {
+	_, _, ok := matchReg(core)
+	return ok
+}
 
 func isPred(core string) bool {
 	return strings.HasPrefix(core, "P") || strings.HasPrefix(core, "UP")

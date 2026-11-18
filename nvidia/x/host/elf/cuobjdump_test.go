@@ -149,6 +149,9 @@ func parseCuobjdump(t *testing.T, text string) (int, []Kernel) {
 			k.MaxReg = hexes(val)[0]
 		case "EIATTR_CBANK_PARAM_SIZE":
 			k.ParamBytes = hexes(val)[0]
+		case "EIATTR_PARAM_CBANK":
+			// The section symbol, then the size and offset as one word.
+			k.ParamBank = hexes(val)[1] & 0xffff
 		case "EIATTR_KPARAM_INFO":
 			f := map[string]int{}
 			for _, m := range cuobjdumpField.FindAllStringSubmatch(val, -1) {

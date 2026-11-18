@@ -1,0 +1,34 @@
+# cudaprof sass-waterfall human-readable, -json, -kernel, -arch, and malformed cubin tests.
+
+# Human-readable output.
+exec cudaprof sass-waterfall -kernel addk -arch sm_121a kernel.sass
+stdout 'Function: addk  Arch: sm_121a  Timing: stall-field order \(not latency\)  WarpSlots: 1'
+stdout '0x0000 LDG\.E'
+stdout '0x0010 FFMA'
+stdout 'Events: 2 instructions, 1 scoreboard flows'
+
+# Structured JSON output.
+exec cudaprof sass-waterfall -json -kernel addk -arch sm_121a kernel.sass
+stdout '"function": "addk"'
+stdout '"arch": "sm_121a"'
+stdout '"timing_model": "stall-field order \(not latency\)"'
+stdout '"ph": "X"'
+stdout '"ph": "s"'
+stdout '"ph": "f"'
+
+# Malformed cubin exits nonzero.
+! exec cudaprof sass-waterfall bad.cubin
+stderr 'cudaprof: sass-waterfall:'
+
+-- kernel.sass --
+	.target	sm_121a
+	.section	.text.addk,"ax",@progbits
+addk:
+.text.addk:
+        /*0000*/                   LDG.E R2, desc[UR4][R2.64] ;           /* 0x0000000402027981 */
+                                                                          /* 0x002f22000c1e1900 */
+        /*0010*/                   FFMA R9, R2, R5, 1 ;                   /* 0x3f80000002097423 */
+                                                                          /* 0x010fca0000000005 */
+
+-- bad.cubin --
+not a valid elf cubin

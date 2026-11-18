@@ -1,0 +1,42 @@
+# cudaprof sass-optable descriptor-table claim vs ptxas observation comparison.
+
+# Clean claims match observed ptxas latencies and report silicon unmeasured on host.
+exec cudaprof sass-optable -claims clean_claims.json sample.sass
+stdout 'Function: sample_kernel  Arch: sm_121a  Rows: 2'
+stdout 'FFMA\s+pipe=fma_pipe\s+sb=fixed\s+table_min_wait=5\s+ptxas_obs=5'
+stdout 'silicon=unmeasured \(host-only\)'
+! stdout 'MISMATCH'
+
+# Mutant claims flag structural disagreements.
+exec cudaprof sass-optable -claims mutant_claims.json sample.sass
+stdout 'FFMA.*\[MISMATCH: table MIN_WAIT_NEEDED=2 != ptxas observed=5\]'
+
+# Structured JSON output with -arch flag.
+exec cudaprof sass-optable -json -arch sm_121a -claims clean_claims.json sample.sass
+stdout '"function": "sample_kernel"'
+stdout '"arch": "sm_121a"'
+stdout '"opcode": "FFMA"'
+stdout '"observed_ptxas_latency": 5'
+stdout '"silicon_status": "unmeasured \(host-only\)"'
+
+# Malformed cubin exits nonzero.
+! exec cudaprof sass-optable malformed.cubin
+stderr 'load cubin'
+
+-- sample.sass --
+.section .text.sample_kernel
+.text.sample_kernel:
+/*0000*/ FFMA R8, R4, R6, R8 ;
+/*0010*/ LDG.E.32 R4, [R2.64] ;
+/*0020*/ EXIT ;
+-- clean_claims.json --
+[
+  {"Opcode": "FFMA", "Pipe": "fma_pipe", "ScoreboardType": "fixed", "MinWaitNeeded": 5},
+  {"Opcode": "LDG", "Pipe": "lsu_pipe", "ScoreboardType": "variable-barrier", "MinWaitNeeded": 0}
+]
+-- mutant_claims.json --
+[
+  {"Opcode": "FFMA", "Pipe": "fma_pipe", "ScoreboardType": "fixed", "MinWaitNeeded": 2}
+]
+-- malformed.cubin --
+not-an-elf-cubin

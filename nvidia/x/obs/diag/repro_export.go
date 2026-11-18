@@ -116,10 +116,45 @@ func WriteArtifactPackage(dir string, finding isa_ptx.SeedResult, reduction Redu
 	return ExportPackage(dir, finding, reduction, exportOpts)
 }
 
+// MinimalBundle contains the preserved in-memory artifact files and metadata
+// representing a reduced reproducer package.
+type MinimalBundle struct {
+	Finding   isa_ptx.SeedResult `json:"finding"`
+	Reduction Reduction          `json:"reduction"`
+	Options   ExportOptions      `json:"options"`
+	Files     map[string][]byte  `json:"files"`
+}
+
+// BuildMinimalBundle generates the in-memory artifact files for finding and
+// reduction without writing them to disk.
+func BuildMinimalBundle(finding isa_ptx.SeedResult, reduction Reduction, opts ExportOptions) (*MinimalBundle, error) {
+	files, err := ExportFiles(finding, reduction, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &MinimalBundle{
+		Finding:   finding,
+		Reduction: reduction,
+		Options:   opts,
+		Files:     files,
+	}, nil
+}
+
+// ExportFiles generates the file tree of a standalone reproducer package without writing to disk.
+func ExportFiles(finding isa_ptx.SeedResult, reduction Reduction, opts ExportOptions) (map[string][]byte, error) {
+	return exportFiles(finding, reduction, opts)
+}
+
 // maxAttemptTimeout bounds ExportOptions.AttemptTimeout.
 const maxAttemptTimeout = 10 * time.Minute
 
 func exportFiles(finding isa_ptx.SeedResult, reduction Reduction, opts ExportOptions) (map[string][]byte, error) {
+	if opts.PackageName == "" {
+		opts.PackageName = "reproducer"
+	}
+	if opts.DetectionProbability == 0 {
+		opts.DetectionProbability = 0.99
+	}
 	if opts.AttemptTimeout == 0 {
 		opts.AttemptTimeout = 30 * time.Second
 	}

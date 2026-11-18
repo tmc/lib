@@ -54,15 +54,8 @@ func (x *blockExec) distance(a, b int) (int64, bool) {
 		}
 	}
 	la, lb := x.lin(g.strip(na.args[n-1])), x.lin(g.strip(nb.args[n-1]))
-	for t, c := range la.terms {
-		if lb.terms[t] != c {
-			return 0, false
-		}
-	}
-	for t, c := range lb.terms {
-		if la.terms[t] != c {
-			return 0, false
-		}
+	if !slices.Equal(la.terms, lb.terms) {
+		return 0, false
 	}
 	return int64(int32(lb.k)) - int64(int32(la.k)), true
 }

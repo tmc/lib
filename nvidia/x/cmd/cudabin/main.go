@@ -11,6 +11,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/cubincheckcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/devicetablecmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/devlayoutcmd"
+	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/hubcheckcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/inspectcmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/kernelsrccmd"
 	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/lineinfocmd"
@@ -30,6 +31,7 @@ Commands:
   compilecheck  Compile CUDA kernels and report register/spill/smem budgets
   devicetable   Probe or measure GPU device capability records
   devlayout     Generate Go layout headers from .devlayout specs
+  hubcheck      Verify and inspect Hugging Face kernel hub variants
   inspect       Inspect PTX, SASS, and cubin artifacts
   kernelsrc     Extract and pin reproducible kernel source units
   lineinfo      Attribute compiled PTX and SASS instructions to source lines
@@ -48,6 +50,7 @@ var subcommands = map[string]func([]string) int{
 	"cubincheck":   cubincheckcmd.Run,
 	"devicetable":  devicetablecmd.Run,
 	"devlayout":    devlayoutcmd.Run,
+	"hubcheck":     hubcheckcmd.Run,
 	"inspect":      inspectcmd.Run,
 	"kernelsrc":    kernelsrccmd.Run,
 	"lineinfo":     lineinfocmd.Run,

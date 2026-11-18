@@ -1,0 +1,61 @@
+# cudaprof sass-fault backward parameter-slice diagnosis for a recorded fault PC.
+
+# sm_90a parameter bank (0x160): diagnoses param #3 and maps to PagedKVArgs.BlockTable.
+exec cudaprof sass-fault -pc 0x02c0 -param-bank 0x160 -params params.json -layout layout.json paged_attn.sass
+stdout 'Function: paged_attn_decode_v2  Arch: sm_121a  FaultPC: 0x02c0  Instruction: LDG.E.128 R16, \[R6.64\+0x0\]'
+stdout 'ParamBank: 0x160  ParamOrdinal: 3  ParamOffset: 0x178'
+stdout 'Field: PagedKVArgs.BlockTable \(cuda.Slice\[uint8\]\)'
+stdout 'Slice \(3 steps\):'
+
+# sm_121a parameter bank (0x380): diagnoses param #0 on sm_121a.
+exec cudaprof sass-fault -pc 0x0040 -param-bank 0x380 -params sm121_params.json -layout sm121_layout.json sm121_fault.sass
+stdout 'ParamBank: 0x380  ParamOrdinal: 0  ParamOffset: 0x380'
+stdout 'Field: KernelArgs.Dst \(\*float32\)'
+
+# Structured JSON output.
+exec cudaprof sass-fault -json -pc 0x02c0 -param-bank 0x160 -params params.json -layout layout.json paged_attn.sass
+stdout '"function": "paged_attn_decode_v2"'
+stdout '"param_bank": 352'
+stdout '"param_ordinal": 3'
+stdout '"Name": "PagedKVArgs.BlockTable"'
+
+# Missing parameter bank (0) fails cleanly.
+! exec cudaprof sass-fault -pc 0x02c0 -params params.json paged_attn.sass
+stderr 'no parameter bank'
+
+# Malformed cubin exits nonzero.
+! exec cudaprof sass-fault -pc 0x02c0 malformed.cubin
+stderr 'load cubin'
+
+-- paged_attn.sass --
+.section .text.paged_attn_decode_v2
+.text.paged_attn_decode_v2:
+/*0040*/ LDC.64 R2, c[0x0][0x178] ;
+/*0240*/ LDG.E.S32 R4, [R10.64] ;
+/*0290*/ IMAD.WIDE R6, R4, 0x80, R2 ;
+/*02c0*/ LDG.E.128 R16, [R6.64+0x0] ;
+/*02d0*/ EXIT ;
+-- params.json --
+[
+  {"Ordinal": 3, "Offset": 24, "Size": 8}
+]
+-- layout.json --
+[
+  {"Ordinal": 3, "Name": "PagedKVArgs.BlockTable", "GoType": "cuda.Slice[uint8]"}
+]
+-- sm121_fault.sass --
+.section .text.sm121_fault
+.text.sm121_fault:
+/*0000*/ LDC.64 R2, c[0x0][0x380] ;
+/*0040*/ STG.E [R2.64], R4 ;
+/*0050*/ EXIT ;
+-- sm121_params.json --
+[
+  {"Ordinal": 0, "Offset": 0, "Size": 8}
+]
+-- sm121_layout.json --
+[
+  {"Ordinal": 0, "Name": "KernelArgs.Dst", "GoType": "*float32"}
+]
+-- malformed.cubin --
+not-an-elf-cubin

@@ -26,7 +26,8 @@ type fn struct {
 	exits  map[int]int // the condition of each block's last exit
 	why    string      // why the function cannot be compared, if it cannot
 
-	assumed map[[2]int]int // memoizes assume
+	assumed  map[uint64]int // memoizes assume
+	branches []int          // branch condition per block, or -1
 }
 
 type phiRef struct {
@@ -124,8 +125,10 @@ func build(g *graph, side int, f *Function) (fx *fn) {
 	fx.outs = make([]map[string]int, n)
 	fx.ins = make([]map[string]int, n)
 	fx.state = make([]int, n)
+	fx.branches = make([]int, n)
 	for b := range n {
 		fx.ins[b] = map[string]int{}
+		fx.branches[b] = -1
 	}
 	for b := range n {
 		fx.run(b)
@@ -197,7 +200,7 @@ func (fx *fn) edgeCond(q, b int) int {
 	k := fx.kinds[[2]int{q, b}]
 	taken, fall := k[0], k[1]
 	cond := -1
-	if c, ok := fx.roots[fmt.Sprintf("branch:%d", q)]; ok {
+	if c := fx.branches[q]; c >= 0 {
 		cond = c
 	} else if c, ok := fx.exits[q]; ok {
 		cond = c
@@ -330,12 +333,13 @@ var effects = map[string]bool{
 	"FENCE": true, "UCGABAR_ARV": true, "UCGABAR_WAIT": true, "SYNCS": true,
 	"LDGSTS": true, "UTMALDG": true, "UTMASTG": true, "UBLKCP": true,
 	"UTMACMDFLUSH": true, "UTMAPF": true, "ARRIVES": true, "STSM": true,
+	"UGETNEXTWORKID": true,
 }
 
 // Opcodes that read memory into registers.
 var loads = map[string]bool{
 	"LD": true, "LDG": true, "LDS": true, "LDL": true, "LDSM": true, "LDTRAM": true, "HGMMA": true, "QGMMA": true, "IGMMA": true,
-	"BGMMA": true,
+	"BGMMA": true, "LDGMC": true,
 }
 
 // Opcodes the model cannot represent.
@@ -345,6 +349,11 @@ var unmodeled = map[string]bool{
 }
 
 // Special registers that read differently each time.
+func hasOpcodeMod(op, mod string) bool {
+	i := strings.Index(op, mod)
+	return i >= 0 && (i+len(mod) == len(op) || op[i+len(mod)] == '.')
+}
+
 var volatileSR = regexp.MustCompile(`^SR_(CLOCK|GLOBALTIMER)`)
 
 // Commuting operands: how many leading sources of an opcode commute.
@@ -367,7 +376,7 @@ func (x *blockExec) inst(in Instruction) {
 	// An .E access takes a 64-bit address in a register pair, though
 	// the listing may name only the first: LD.E R18, [R16] and
 	// ATOMG.E.CAS PT, RZ, [R2], R4, R5.
-	x.wide = pairAddress[BaseOpcode(in.Opcode)] && slices.Contains(strings.Split(in.Opcode, "."), "E")
+	x.wide = pairAddress[BaseOpcode(in.Opcode)] && hasOpcodeMod(in.Opcode, ".E")
 	x.guard = -1
 	guard := -1
 	switch p := strings.TrimSpace(in.Predicate); p {
@@ -415,6 +424,7 @@ func (x *blockExec) inst(in Instruction) {
 			// An unconditional transfer says nothing a block's edges
 			// do not.
 			x.fx.roots[fmt.Sprintf("branch:%d", x.b)] = cond
+			x.fx.branches[x.b] = cond
 		}
 		return
 	case base == "EXIT":
@@ -458,7 +468,7 @@ func (x *blockExec) inst(in Instruction) {
 	}
 	label := canonical(op, base)
 	label, comm = x.comparison(label, args, comm)
-	if loads[base] || volatileSR.MatchString(strings.Join(srcs, " ")) {
+	if loads[base] || (len(srcs) > 0 && (strings.HasPrefix(srcs[0], "SR_CLOCK") || strings.HasPrefix(srcs[0], "SR_GLOBALTIMER"))) {
 		args = append(args, x.read("MEM"))
 	}
 	if effects[base] {
@@ -626,13 +636,9 @@ func (x *blockExec) local(op, base string, ops []string, guard int) bool {
 	if base == "LDL" {
 		addr, reg = ops[1], ops[0]
 	}
-	m := regexp.MustCompile(`^\[R1(?:\+(0x[0-9a-f]+))?\]$`).FindStringSubmatch(addr)
-	if m == nil {
+	off, ok := parseStackAddr(addr)
+	if !ok {
 		return false
-	}
-	off := uint64(0)
-	if m[1] != "" {
-		off, _ = strconv.ParseUint(m[1][2:], 16, 64)
 	}
 	w := widthOf(op)
 	r := parseOperand(reg)
@@ -645,6 +651,27 @@ func (x *blockExec) local(op, base string, ops []string, guard int) bool {
 		}
 	}
 	return true
+}
+
+func parseStackAddr(addr string) (uint64, bool) {
+	if addr == "[R1]" {
+		return 0, true
+	}
+	if !strings.HasPrefix(addr, "[R1+0x") || !strings.HasSuffix(addr, "]") {
+		return 0, false
+	}
+	hex := addr[len("[R1+0x") : len(addr)-1]
+	if hex == "" {
+		return 0, false
+	}
+	for i := 0; i < len(hex); i++ {
+		c := hex[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return 0, false
+		}
+	}
+	off, err := strconv.ParseUint(hex, 16, 64)
+	return off, err == nil
 }
 
 func (x *blockExec) p2r(ops []string, guard int) {
@@ -716,12 +743,12 @@ func destinations(base string, ops []string) (dsts []operand, srcs []string) {
 
 var mmaShape = regexp.MustCompile(`^[HQIB]GMMA\.64x(\d+)x\d+\.(F32|F16|S32)`)
 
-// widthOf returns the register count a .64 or .128 opcode moves.
+// widthOf returns the register count a .64, .128, x2, or x4 opcode moves.
 func widthOf(op string) int {
 	switch {
-	case strings.Contains(op, ".128"):
+	case strings.Contains(op, ".128") || strings.Contains(op, "x4"):
 		return 4
-	case strings.Contains(op, ".64"):
+	case strings.Contains(op, ".64") || strings.Contains(op, "x2"):
 		return 2
 	}
 	return 1
@@ -779,7 +806,8 @@ func dstWidth(op, base string) int {
 func types(op string) []string {
 	var t []string
 	for _, s := range strings.Split(op, ".")[1:] {
-		if regexp.MustCompile(`^[FSU](8|16|32|64)$|^BF16$|^E4M3$|^E5M2$`).MatchString(s) {
+		switch s {
+		case "F8", "F16", "F32", "F64", "S8", "S16", "S32", "S64", "U8", "U16", "U32", "U64", "BF16", "E4M3", "E5M2":
 			t = append(t, s)
 		}
 	}
@@ -963,7 +991,7 @@ func (x *blockExec) core(o operand, width int) int {
 // offset beside it.
 func (x *blockExec) addr(s string) int {
 	s = strings.ReplaceAll(s, "+-", "+~")
-	sum := linear{terms: map[int]uint32{}}
+	var sum linear
 	var wide []int
 	for _, t := range strings.Split(s, "+") {
 		t = strings.TrimSpace(t)
@@ -1143,7 +1171,7 @@ func chain(blocks []BasicBlock, edges []FlowEdge) ([]BasicBlock, []FlowEdge) {
 // pairAddress lists the opcodes whose .E form addresses memory through a
 // register pair. LDGSTS is not among them: its bracketed register is a
 // 32-bit shared-memory address.
-var pairAddress = map[string]bool{"LD": true, "ST": true, "ATOM": true, "RED": true, "ATOMG": true, "REDG": true}
+var pairAddress = map[string]bool{"LD": true, "ST": true, "ATOM": true, "RED": true, "ATOMG": true, "REDG": true, "LDG": true, "LDGMC": true}
 
 // transfer lists the opcodes that end a block only to pass control.
 var transfer = map[string]bool{"BRA": true, "JMP": true, "CALL": true, "RET": true}

@@ -769,3 +769,22 @@ func (m *SnapshotDiskManager) RetainedBytes() int64 {
 	}
 	return total
 }
+
+// FlightRingSnapshot decodes and returns the [FlightRingSnapshot] stored in
+// b.Files["flight_ring.json"] or parsed from "flight_ring.bin".
+func (b *Bundle) FlightRingSnapshot() (*FlightRingSnapshot, error) {
+	if b == nil {
+		return nil, errors.New("cudaflightrecorder: nil bundle")
+	}
+	if raw, ok := b.Files["flight_ring.json"]; ok && len(raw) > 0 {
+		var snap FlightRingSnapshot
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			return nil, fmt.Errorf("cudaflightrecorder: unmarshal flight_ring.json: %w", err)
+		}
+		return &snap, nil
+	}
+	if bin, ok := b.Files["flight_ring.bin"]; ok && len(bin) > 0 {
+		return DecodeFlightRingSnapshot(bin, FlightRingDecodeOptions{})
+	}
+	return nil, fmt.Errorf("%w: bundle missing flight_ring.json or flight_ring.bin", ErrArtifactInvalid)
+}

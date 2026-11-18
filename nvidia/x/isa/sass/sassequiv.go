@@ -55,7 +55,7 @@ func (r Result) String() string {
 // Compare compares two compilations of one function.
 func CompareEquiv(before, after *Function) Result {
 	r := Result{Function: before.Name}
-	g := newGraph()
+	g := newGraphCap((len(before.Instructions) + len(after.Instructions)) * 3)
 	a, b := build(g, 0, before), build(g, 1, after)
 	switch {
 	case a.why != "":
@@ -280,8 +280,19 @@ func reordered(g *graph, class []int, d diff) bool {
 // memArg returns the index of a memory operation's memory state
 // argument, or -1.
 func memArg(g *graph, id int) int {
-	n := g.nodes[id]
-	base, _, _ := strings.Cut(n.label, ".")
+	n := &g.nodes[id]
+	if len(n.label) == 0 {
+		return -1
+	}
+	switch n.label[0] {
+	case 'L', 'S', 'A', 'R':
+	default:
+		return -1
+	}
+	base := n.label
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = base[:i]
+	}
 	switch {
 	case effects[base]:
 		return 1
@@ -346,7 +357,7 @@ Comm:
 func isMemory(g *graph, id int) bool {
 	base, _, _ := strings.Cut(g.nodes[id].label, ".")
 	switch base {
-	case "LD", "LDG", "LDS", "LDL", "LDC", "ST", "STG", "STS", "STL", "ATOM", "ATOMG", "ATOMS", "RED", "REDG":
+	case "LD", "LDG", "LDS", "LDL", "LDC", "ST", "STG", "STS", "STL", "ATOM", "ATOMG", "ATOMS", "RED", "REDG", "LDGMC", "UGETNEXTWORKID":
 		return true
 	}
 	return false

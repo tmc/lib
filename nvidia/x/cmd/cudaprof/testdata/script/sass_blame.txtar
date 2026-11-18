@@ -1,0 +1,30 @@
+# cudaprof sass-blame human-readable, -json, -kernel, -arch, and malformed cubin tests.
+
+# Human-readable output.
+exec cudaprof sass-blame -kernel addk -arch sm_121a kernel.sass
+stdout 'Function: addk  Arch: sm_121a  Arcs: 1'
+stdout '0x0000 LDG\.E --\(b[0-5] write, regs=R2\)--> 0x0010 FFMA'
+
+# Structured JSON output.
+exec cudaprof sass-blame -json -kernel addk -arch sm_121a kernel.sass
+stdout '"function": "addk"'
+stdout '"arch": "sm_121a"'
+stdout '"WaiterOpcode": "FFMA"'
+stdout '"ProducerOpcode": "LDG\.E"'
+
+# Malformed cubin exits nonzero.
+! exec cudaprof sass-blame bad.cubin
+stderr 'cudaprof: sass-blame:'
+
+-- kernel.sass --
+	.target	sm_121a
+	.section	.text.addk,"ax",@progbits
+addk:
+.text.addk:
+        /*0000*/                   LDG.E R2, desc[UR4][R2.64] ;           /* 0x0000000402027981 */
+                                                                          /* 0x002f22000c1e1900 */
+        /*0010*/                   FFMA R9, R2, R5, 1 ;                   /* 0x3f80000002097423 */
+                                                                          /* 0x010fca0000000005 */
+
+-- bad.cubin --
+not a valid elf cubin

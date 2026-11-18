@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +80,7 @@ func TestLanguageStackScript(t *testing.T) {
 	scripttest.Test(t, ctx, engine, env, "testdata/script/language_stacks.txt")
 }
 
-// TestIKETAndGINScript runs txtar CLI integration scripts for "cudaprof iket" and "cudaprof gin".
+// TestIKETAndGINScript runs txtar CLI integration scripts for cudaprof subcommands.
 func TestIKETAndGINScript(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
@@ -90,8 +91,23 @@ func TestIKETAndGINScript(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build cudaprof: %v\n%s", err, out)
 	}
+	cmds := scripttest.DefaultCmds()
+	cmds["mkcubin"] = script.Command(
+		script.CmdUsage{Summary: "create synthetic cubin", Args: "path"},
+		func(s *script.State, args ...string) (script.WaitFunc, error) {
+			if len(args) != 1 {
+				return nil, errors.New("usage: mkcubin <path>")
+			}
+			p := s.Path(args[0])
+			data := syntheticCubinBytes("rmsnorm", []int{8, 8, 4}, 4096, 72)
+			if err := os.WriteFile(p, data, 0o600); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		},
+	)
 	engine := &script.Engine{
-		Cmds:  scripttest.DefaultCmds(),
+		Cmds:  cmds,
 		Conds: scripttest.DefaultConds(),
 	}
 	env := []string{

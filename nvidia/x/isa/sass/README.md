@@ -16,7 +16,7 @@ From the `nvidia` module directory:
 TMPDIR="$HOME/tmp" GOWORK=off \
   CUDASASS_TEST_CUBIN="$HOME/tmp/cuobjdump-fixture/addone.cubin" \
   NVDISASM=/usr/local/cuda/bin/nvdisasm \
-  go test -count=1 -v -run '^TestInstalledCancellation$' ./x/cudasass
+  go test -count=1 -v -run '^TestInstalledCancellation$' ./x/isa/sass
 ```
 
 The fixture recipe in `x/cudaobjdump/README.md` creates a real CUBIN without
@@ -39,3 +39,12 @@ committed nvdisasm basic-block graph in `testdata/roundtrip`, and, when
 `nvdisasm` is in `PATH`, with the output of `DisassembleCFG` for the same
 cubin. Without the tool the second comparison skips; that is a skip, not a
 pass.
+
+## Host-Only SASS Demos (D01, D04, D10, D14, D15, D17)
+
+- **D01 (`Function.WaterfallTrace`):** Real `sm_121a` 4-bit stall counts, barrier indices, and wait masks are decoded from the 128-bit instruction control word via `DecodeControl` and emitted as Chrome Trace Event JSON with one track per warp slot and scoreboard flow arrows. Event timestamps and durations use **stall-field order** as a heuristic display unit, not true hardware latency (no silicon latency tables exist).
+- **D04 (`CompareWithWitness` & `Scramble`):** `CompareWithWitness` builds the real `sassequiv` value-graph bisimulation over `Function` CFGs and emits the matched (or differing) root `WitnessPair` expressions and equivalence classes, while `Scramble` performs bijective GPR renaming of internal temporaries and dependency-checked reordering of adjacent independent instructions via `DefsUses`. `Scramble` operates at the disassembled instruction-listing level (without re-encoding 128-bit control words) and `CompareWithWitness` inherits `sassequiv`'s static value-graph scope, returning `Unknown` when integer expression forms or control-flow graphs differ.
+- **D10 (`ScoreboardBlame`):** Real control-word `WriteBarrier`/`ReadBarrier`/`WaitMask` bits and `DefsUses` register overlap link waiting instructions back to the barrier-arming producer in straight-line program order. Any arc that crosses a basic-block or branch boundary is explicitly marked `Uncertain: true` because static straight-line analysis does not prove which predecessor path executed.
+- **D14 (`DiagnoseFaultPC`):** Real `DefsUses` backward def-use slicing from a recorded fault PC's `[...]` memory operand traces address registers back to `c[0x0][offset]` parameter loads and maps them through `elf.Param` ordinals to Go `FieldLayout` entries. It operates purely on a recorded PC and assumes intra-procedural straight-line register flow without live GPU fault state.
+- **D15 (`AuditDeterminism`):** Real `DefsUses` forward taint propagation tracks `SR_NCTAID` (grid-size) reads into floating-point accumulation/reduction instructions and flags non-associative `RED`/`REDG`/`ATOM`/`ATOMG` float atomics while leaving `SR_CTAID` (block-index) row indexing untainted. It is a conservative static over-approximation over program order and does not prove runtime value invariance for complex predicated loops.
+- **D17 (`CompareOpTables`):** Real `ObservedLatencies()` (derived from `ptxas` separations in committed `sm_121a` fixtures) and `DecodeControl` barrier/stall observations are compared against caller-supplied `OpTableClaim` entries. The silicon column is explicitly left `unmeasured (host-only)` with `cuda.ErrHardwarePending`; no hardware numbers are invented.

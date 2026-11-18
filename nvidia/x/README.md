@@ -16,6 +16,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [compile/hotswap](compile/hotswap/) | Package cudahotswap checks and replaces CUDA kernels in a retained service. |
 | [compile/hotswap/httpapi](compile/hotswap/httpapi/) | Package httpapi exposes cudahotswap.Service as bounded JSON over HTTP. |
 | [compile/hotswap/stage](compile/hotswap/stage/) | Package stage builds and pins CUDA host-glue libraries with the entry ABI int stage(struct stage_ctx *). |
+| [compile/kernelhub](compile/kernelhub/) | Package kernelhub reads GPU kernels published on the Hugging Face kernel hub, so that Go programs can check and launch them. |
 | [compile/nvjitlink](compile/nvjitlink/) | Package nvjitlink links device PTX, CUBIN, fatbin, and LTO-IR inputs via libnvJitLink. |
 | [compile/nvrtc](compile/nvrtc/) | Package nvrtc compiles CUDA C++ sources via libnvrtc and provides a content-addressed on-disk artifact cache for compiled PTX, CUBIN, and LTO-IR outputs. |
 | [compile/nvvm](compile/nvvm/) | Package nvvm lowers NVVM IR modules and compiles them to PTX via libnvvm, including address-space def-use specialization passes. |
@@ -73,12 +74,14 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/spec](nn/spec/) | Package spec provides speculative decoding verification, draft-tree mask construction, multi-token prediction (MTP) paged attention, EAGLE-3/MCTS reasoning trees, early-exit confidence probes, and adaptive flight buckets. |
 | [nn/train](nn/train/) | Package train provides reverse-mode autograd, optimizer state update kernels (AdamW, Muon/Newton-Schulz, RL policy updates), block/multi-GPU reductions, sparse-teacher distillation, DualPipe bidirectional schedules, activation rematerialization, and float64 finite-difference gradient checking. |
 | [obs/bpf](obs/bpf/) | Package bpf provides host eBPF policy budgets, device-side BPF launch records, and host-GPU trace collection. |
+| [obs/cudapmpred](obs/cudapmpred/) | Package cudapmpred provides SASS pm_pred per-instruction event counting and PTX %pm0..%pm7 baseline counter auditing for NVIDIA sm_121a (GB10). |
 | [obs/cudaprof](obs/cudaprof/) | Package cudaprof captures, correlates, analyzes, and exports CUDA profiles, traces, OTLP spans, and profile history. |
 | [obs/cudaprof/advise](obs/cudaprof/advise/) | Package advise evaluates CUDA profiles, hardware counters, and timelines against diagnostic performance rules. |
 | [obs/cudaprof/advise/advisecheck](obs/cudaprof/advise/advisecheck/) | Package advisecheck validates advise rule citations, emission sites, and corpus scorecards. |
 | [obs/cudaprof/iteration](obs/cudaprof/iteration/) | Package iteration segments CUDA timeline streams into deterministic training and serving step iterations. |
 | [obs/cudaprof/timeline](obs/cudaprof/timeline/) | Package timeline reconstructs ordered host and device execution timelines from CUDA capture journals. |
 | [obs/cudaprof/tracecontract](obs/cudaprof/tracecontract/) | Package tracecontract defines portable trace binding and artifact contracts shared across CUDA profiling and telemetry pipelines. |
+| [obs/cudas2r](obs/cudas2r/) | Package cudas2r provides a telemetry oracle for NVIDIA SASS special registers (SR 0..255) accessible via S2R, CS2R, and S2UR instructions on sm_121a (GB10). |
 | [obs/cuptix](obs/cuptix/) | Package cuptix provides CUPTI activity, callback, checkpoint, PC sampling, PM sampling, range profiling, SASS counter, and benchmark collection on NVIDIA GPUs. |
 | [obs/cuptix/benchfmt](obs/cuptix/benchfmt/) | Package benchfmt reads and formats GPU benchmark records in Go benchmark and JSON interchange layouts. |
 | [obs/cuptix/dutycycle](obs/cuptix/dutycycle/) | Package dutycycle computes active and idle GPU duty-cycle intervals from PM sampling streams. |

@@ -1,0 +1,59 @@
+# cudaprof sass-equiv symbolic value-graph equivalence, witness, and scramble.
+
+# Identical / register-renamed functions compare equal with witness pairs.
+exec cudaprof sass-equiv -witness orig.sass renamed.sass
+stdout 'add_mul: equal'
+stdout 'Witness pairs:'
+
+# Rounding-mode mutant compares different.
+exec cudaprof sass-equiv orig.sass mutant.sass
+stdout 'add_mul: different'
+
+# Scramble mode renames/reorders a single function and proves equivalence with witness.
+exec cudaprof sass-equiv -scramble -scramble-seed 42 orig.sass
+stdout 'ScrambleSeed: 42  Arch: sm_121a'
+stdout 'add_mul: equal'
+stdout 'Witness pairs:'
+
+# Structured JSON output.
+exec cudaprof sass-equiv -json -witness orig.sass renamed.sass
+stdout '"function": "add_mul"'
+stdout '"verdict": "equal"'
+stdout '"witness": \['
+
+# Malformed cubin exits nonzero.
+! exec cudaprof sass-equiv malformed.cubin orig.sass
+stderr 'load cubin'
+
+-- orig.sass --
+.section .text.add_mul
+.text.add_mul:
+/*0000*/ LDC R2, c[0x0][0x160] ;
+/*0010*/ LDC R3, c[0x0][0x164] ;
+/*0020*/ FADD.FTZ.RN R4, R2, R3 ;
+/*0030*/ FMUL.FTZ.RN R5, R2, 0x3f800000 ;
+/*0040*/ FADD.FTZ.RN R6, R4, R5 ;
+/*0050*/ STG.E [R0.64], R6 ;
+/*0060*/ EXIT ;
+-- renamed.sass --
+.section .text.add_mul
+.text.add_mul:
+/*0000*/ LDC R12, c[0x0][0x160] ;
+/*0010*/ LDC R13, c[0x0][0x164] ;
+/*0020*/ FMUL.FTZ.RN R15, R12, 0x3f800000 ;
+/*0030*/ FADD.FTZ.RN R14, R12, R13 ;
+/*0040*/ FADD.FTZ.RN R16, R14, R15 ;
+/*0050*/ STG.E [R0.64], R16 ;
+/*0060*/ EXIT ;
+-- mutant.sass --
+.section .text.add_mul
+.text.add_mul:
+/*0000*/ LDC R2, c[0x0][0x160] ;
+/*0010*/ LDC R3, c[0x0][0x164] ;
+/*0020*/ FADD.FTZ.RZ R4, R2, R3 ;
+/*0030*/ FMUL.FTZ.RN R5, R2, 0x3f800000 ;
+/*0040*/ FADD.FTZ.RN R6, R4, R5 ;
+/*0050*/ STG.E [R0.64], R6 ;
+/*0060*/ EXIT ;
+-- malformed.cubin --
+not-an-elf-cubin

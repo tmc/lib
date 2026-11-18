@@ -22,6 +22,7 @@ const (
 // EIATTR attributes that [Kernels] decodes.
 const (
 	AttrMaxThreads     = 0x05 // EIATTR_MAX_THREADS: maximum CTA shape, three uint32
+	AttrParamCBank     = 0x0a // EIATTR_PARAM_CBANK: where the parameters sit in constant bank 0
 	AttrReqNTID        = 0x10 // EIATTR_REQNTID: required CTA shape, three uint32
 	AttrFrameSize      = 0x11 // EIATTR_FRAME_SIZE: per-thread stack frame bytes, in .nv.info
 	AttrKParamInfo     = 0x17 // EIATTR_KPARAM_INFO: one kernel parameter
@@ -83,12 +84,19 @@ type Kernel struct {
 	// MaxNTID is the largest CTA shape (.maxntid); all zero when absent.
 	MaxNTID [3]int
 
-	MaxReg      int     // register ceiling (EIATTR_MAXREG_COUNT); 0 when absent
-	Registers   int     // registers per thread (EIATTR_REGCOUNT); 0 when absent
-	FrameBytes  int     // per-thread stack frame (EIATTR_FRAME_SIZE); -1 when absent
-	SharedBytes int     // static shared memory: the size of .nv.shared.<name>
-	ParamBytes  int     // parameter bytes (EIATTR_CBANK_PARAM_SIZE); 0 when absent
-	Params      []Param // parameters (EIATTR_KPARAM_INFO), in ordinal order
+	MaxReg      int // register ceiling (EIATTR_MAXREG_COUNT); 0 when absent
+	Registers   int // registers per thread (EIATTR_REGCOUNT); 0 when absent
+	FrameBytes  int // per-thread stack frame (EIATTR_FRAME_SIZE); -1 when absent
+	SharedBytes int // static shared memory: the size of .nv.shared.<name>
+	ParamBytes  int // parameter bytes (EIATTR_CBANK_PARAM_SIZE); 0 when absent
+
+	// ParamBank is the offset of the parameters in constant bank 0
+	// (EIATTR_PARAM_CBANK), so parameter Offset o is read as
+	// c[0x0][ParamBank+o]. It is 0x160 through Hopper and 0x380 on
+	// sm_100 and later, and 0 when the attribute is absent.
+	ParamBank int
+
+	Params []Param // parameters (EIATTR_KPARAM_INFO), in ordinal order
 }
 
 // A Param is one kernel parameter's place in the parameter buffer.
@@ -212,6 +220,13 @@ func (k *Kernel) decode(recs []NVInfoRecord) error {
 			} else {
 				k.ParamBytes = int(binary.LittleEndian.Uint16(v))
 			}
+		case AttrParamCBank:
+			// Section symbol index (4 bytes), then the offset (2) and the
+			// size (2) of the parameters in the bank.
+			if r.Format != FormatSVal || len(v) != 8 {
+				return fmt.Errorf("%w: EIATTR_PARAM_CBANK: want 8 bytes, have %d", ErrNVInfo, len(v))
+			}
+			k.ParamBank = int(binary.LittleEndian.Uint16(v[4:]))
 		case AttrKParamInfo:
 			// Index (4 bytes), ordinal (2), offset (2), then a word whose
 			// top 14 bits are the size in bytes.

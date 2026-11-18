@@ -50,3 +50,14 @@ type allocation struct{}
 func (s Slice[T]) Close() error                                    { return nil }
 func (s Slice[T]) CopyFromHostAsync(src []T, stream *Stream) error { return nil }
 func (s Slice[T]) CopyToHostAsync(dst []T, stream *Stream) error   { return nil }
+
+func (s Slice[T]) Slice(low, high int) Slice[T] { return s }
+func (s Slice[T]) Len() int                     { return 0 }
+
+type Launcher struct{}
+
+func RawKernel(fn driver.Function) *Launcher         { return nil }
+func (l *Launcher) Grid(x, y, z uint32) *Launcher    { return l }
+func (l *Launcher) Block(x, y, z uint32) *Launcher   { return l }
+func (l *Launcher) SharedMem(bytes uint32) *Launcher { return l }
+func (l *Launcher) Launch(args ...any) error         { return nil }

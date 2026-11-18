@@ -3,6 +3,7 @@
 // Checks:
 //
 //	cargalign          kernel parameter layouts that disagree with cudakernel.Schema
+//	cubinalign         a launch pointer offset that a kernel's SASS cannot load aligned
 //	unpinned           Go memory handed to asynchronous DMA without a runtime.Pinner
 //	leak               handles created and never released
 //
@@ -75,6 +76,8 @@ import (
 
 var analyzers = []*analysis.Analyzer{
 	cargalignAnalyzer,
+	cubinABIAnalyzer,
+	cubinAlignAnalyzer,
 	unpinnedAnalyzer,
 	leakAnalyzer,
 

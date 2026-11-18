@@ -22,6 +22,16 @@ import (
 //go:embed iket.cuh
 var Header string
 
+// FlightHeader is iket_flight.cuh, the Gear-0 uniform-gated flight recorder
+// companion header for [Header]: iket_flight_cfg, __iket_flight_cfg,
+// iket_flight_begin, iket_flight_end, iket_flight_mark,
+// iket_flight_range_push, iket_flight_range_pop, iket_staging_ring, and
+// iket_flight_step. Keep it separate from [Header] so existing kernels that
+// include only [Header] incur zero .nv.global footprint.
+//
+//go:embed iket_flight.cuh
+var FlightHeader string
+
 // Layout and protocol constants shared with [Header].
 const (
 	// Magic is the 32-bit little-endian header magic ("IKET") of a buffer
@@ -50,7 +60,51 @@ const (
 	FlagRingWrap uint32 = 1 << 1
 	// ValidFlagsMask is the bitmask of all defined iket_buffer_header.flags bits.
 	ValidFlagsMask uint32 = FlagSubStages | FlagRingWrap
+
+	// FlightModeOff (0) disables flight recording; trampolines and markers
+	// exit in a single uniform branch without calling warp intrinsics or
+	// writing global memory records.
+	FlightModeOff uint32 = 0
+	// FlightModeEntryExit (1) records only warp entry and exit timestamps,
+	// plus intermediate steps whose cycle latency exceeds a caller threshold.
+	FlightModeEntryExit uint32 = 1
+	// FlightModeFull (2) records all warp lifetimes, markers, and range events.
+	FlightModeFull uint32 = 2
+
+	// FlightCfgSymbol is the .nv.global symbol name for the flight recorder control block.
+	FlightCfgSymbol = "__iket_flight_cfg"
+	// FlightCfgSize is the ABI size (16 bytes) of [FlightCfgSymbol].
+	FlightCfgSize = 16
 )
+
+// FlightConfig describes the 16-byte .nv.global [FlightCfgSymbol] layout:
+// uint64 ring_ptr (0..7), uint32 mode (8..11), uint32 mask (12..15).
+type FlightConfig struct {
+	RingPtr uint64
+	Mode    uint32
+	Mask    uint32
+}
+
+// Bytes serializes c into a 16-byte little-endian slice matching [FlightCfgSymbol] ABI.
+func (c FlightConfig) Bytes() []byte {
+	b := make([]byte, FlightCfgSize)
+	binary.LittleEndian.PutUint64(b[0:8], c.RingPtr)
+	binary.LittleEndian.PutUint32(b[8:12], c.Mode)
+	binary.LittleEndian.PutUint32(b[12:16], c.Mask)
+	return b
+}
+
+// ParseFlightConfig parses a 16-byte buffer into a [FlightConfig].
+func ParseFlightConfig(b []byte) (FlightConfig, error) {
+	if len(b) < FlightCfgSize {
+		return FlightConfig{}, fmt.Errorf("iket: flight config requires %d bytes, got %d", FlightCfgSize, len(b))
+	}
+	return FlightConfig{
+		RingPtr: binary.LittleEndian.Uint64(b[0:8]),
+		Mode:    binary.LittleEndian.Uint32(b[8:12]),
+		Mask:    binary.LittleEndian.Uint32(b[12:16]),
+	}, nil
+}
 
 const (
 	iketBufferHeaderSize = 64

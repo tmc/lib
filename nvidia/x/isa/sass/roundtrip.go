@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda/lock"
@@ -245,6 +246,28 @@ var forms = []*form{
 			// fixtures, plus the control code.
 			hi := uint64(0x0f8e0000)
 			return EncodeControl(Encoding{Lo: lo, Hi: hi}, c, SM121a)
+		},
+	},
+	{
+		name:   "BRA",
+		opcode: 0x947,
+		match: func(inst Instruction) bool {
+			return BaseOpcode(inst.Opcode) == "BRA"
+		},
+		encode: func(f *form, inst Instruction, c ControlCode) (Encoding, error) {
+			target, ok := DecodeBranchTarget(inst)
+			if !ok {
+				ops := strings.TrimSpace(inst.Operands)
+				ops = strings.Trim(ops, "()`")
+				if val, err := strconv.ParseUint(strings.TrimPrefix(ops, "0x"), 16, 64); err == nil {
+					target = val
+					ok = true
+				}
+			}
+			if !ok {
+				return Encoding{}, fmt.Errorf("branch target %q at %#x cannot be resolved", inst.Operands, inst.Address)
+			}
+			return EncodeBRA(inst.Address, target, inst.Predicate, c)
 		},
 	},
 }

@@ -11,31 +11,60 @@ import (
 // A linear form is const + sum(coef * atom) modulo 2^32: the value of an
 // integer expression that ptxas may compute with IADD3, IMAD, LEA,
 // LEA.HI, VIADD or a left shift, in any grouping.
+type linTerm struct {
+	atom int
+	coef uint32
+}
+
 type linear struct {
 	k     uint32
-	terms map[int]uint32 // atom node -> coefficient
+	terms []linTerm // sorted by atom, non-zero coef
+}
+
+func (l linear) addTerm(atom int, coef uint32) linear {
+	if coef == 0 {
+		return l
+	}
+	for i := range l.terms {
+		if l.terms[i].atom == atom {
+			c := l.terms[i].coef + coef
+			if c == 0 {
+				l.terms = slices.Delete(l.terms, i, i+1)
+			} else {
+				l.terms[i].coef = c
+			}
+			return l
+		}
+		if l.terms[i].atom > atom {
+			l.terms = slices.Insert(l.terms, i, linTerm{atom, coef})
+			return l
+		}
+	}
+	l.terms = append(l.terms, linTerm{atom, coef})
+	return l
 }
 
 func (x *blockExec) lin(v int) linear {
-	l := linear{terms: map[int]uint32{}}
+	var l linear
 	n := x.fx.g.nodes[v]
 	switch {
 	case strings.HasPrefix(n.label, "imm:"):
 		u, _ := strconv.ParseUint(strings.TrimPrefix(n.label, "imm:0x"), 16, 64)
 		l.k = uint32(u)
 	case n.label == "lin":
+		l.terms = make([]linTerm, 0, n.comm)
 		for _, t := range n.args[:n.comm] {
 			term := x.fx.g.nodes[t]
-			l.terms[term.args[1]] += x.immVal(term.args[0])
+			l = l.addTerm(term.args[1], x.immVal(term.args[0]))
 		}
 		l.k = x.immVal(n.args[len(n.args)-1])
-	case strings.HasPrefix(n.label, "mod:-") && n.label == "mod:-":
+	case n.label == "mod:-":
 		l = x.lin(n.args[0]).scale(^uint32(0))
 	case n.label == "mod:~":
 		l = x.lin(n.args[0]).scale(^uint32(0))
 		l.k--
 	default:
-		l.terms[v] = 1
+		l.terms = []linTerm{{v, 1}}
 	}
 	return l
 }
@@ -46,30 +75,51 @@ func (x *blockExec) immVal(v int) uint32 {
 }
 
 func (l linear) scale(c uint32) linear {
-	m := linear{k: l.k * c, terms: map[int]uint32{}}
-	for a, k := range l.terms {
-		m.terms[a] = k * c
+	if c == 0 {
+		return linear{}
 	}
-	return m
+	terms := make([]linTerm, len(l.terms))
+	for i, t := range l.terms {
+		terms[i] = linTerm{t.atom, t.coef * c}
+	}
+	return linear{k: l.k * c, terms: terms}
 }
 
 func (l linear) plus(m linear) linear {
-	r := linear{k: l.k + m.k, terms: map[int]uint32{}}
-	for a, k := range l.terms {
-		r.terms[a] += k
+	if len(l.terms) == 0 {
+		return linear{k: l.k + m.k, terms: slices.Clone(m.terms)}
 	}
-	for a, k := range m.terms {
-		r.terms[a] += k
+	if len(m.terms) == 0 {
+		return linear{k: l.k + m.k, terms: slices.Clone(l.terms)}
 	}
+	r := linear{k: l.k + m.k, terms: make([]linTerm, 0, len(l.terms)+len(m.terms))}
+	i, j := 0, 0
+	for i < len(l.terms) && j < len(m.terms) {
+		a, b := l.terms[i], m.terms[j]
+		switch {
+		case a.atom < b.atom:
+			r.terms = append(r.terms, a)
+			i++
+		case b.atom < a.atom:
+			r.terms = append(r.terms, b)
+			j++
+		default:
+			if c := a.coef + b.coef; c != 0 {
+				r.terms = append(r.terms, linTerm{a.atom, c})
+			}
+			i++
+			j++
+		}
+	}
+	r.terms = append(r.terms, l.terms[i:]...)
+	r.terms = append(r.terms, m.terms[j:]...)
 	return r
 }
 
 // constant reports whether l has no atoms, and its value.
 func (l linear) constant() (uint32, bool) {
-	for _, c := range l.terms {
-		if c != 0 {
-			return 0, false
-		}
+	if len(l.terms) > 0 {
+		return 0, false
 	}
 	return l.k, true
 }
@@ -79,55 +129,58 @@ func (l linear) single() (t struct {
 	atom int
 	coef uint32
 }, ok bool) {
-	for a, c := range l.terms {
-		if c == 0 {
-			continue
-		}
-		if ok {
-			return t, false
-		}
-		t.atom, t.coef, ok = a, c, true
+	if len(l.terms) != 1 {
+		return t, false
 	}
-	return t, ok
+	return struct {
+		atom int
+		coef uint32
+	}{l.terms[0].atom, l.terms[0].coef}, true
 }
 
 // node returns l as a value: an immediate, a lone atom, or a lin node of
 // commuting terms coef*atom and then the constant.
 func (x *blockExec) node(l linear) int {
-	var atoms []int
-	for a, c := range l.terms {
-		if c != 0 {
-			atoms = append(atoms, a)
-		}
-	}
-	slices.Sort(atoms)
-	if len(atoms) == 0 {
+	if len(l.terms) == 0 {
 		return x.imm(uint64(l.k))
 	}
-	if len(atoms) == 1 && l.k == 0 && l.terms[atoms[0]] == 1 {
-		return atoms[0]
+	if len(l.terms) == 1 && l.k == 0 && l.terms[0].coef == 1 {
+		return l.terms[0].atom
 	}
 	// A coefficient with t trailing zeros discards the atom's top t
 	// bits; simplify each atom to the bits that remain.
-	demanded := linear{k: l.k, terms: map[int]uint32{}}
 	changed := false
-	for _, a := range atoms {
-		c := l.terms[a]
-		d := a
-		if tz := bits.TrailingZeros32(c); tz > 0 {
-			d = x.demand(a, 32-tz)
+	for _, t := range l.terms {
+		if tz := bits.TrailingZeros32(t.coef); tz > 0 {
+			if d := x.demand(t.atom, 32-tz); d != t.atom {
+				changed = true
+				break
+			}
 		}
-		changed = changed || d != a
-		demanded.terms[d] += c
 	}
 	if changed {
+		demanded := linear{k: l.k, terms: make([]linTerm, 0, len(l.terms))}
+		for _, t := range l.terms {
+			d := t.atom
+			if tz := bits.TrailingZeros32(t.coef); tz > 0 {
+				d = x.demand(t.atom, 32-tz)
+			}
+			demanded = demanded.addTerm(d, t.coef)
+		}
 		return x.node(demanded)
 	}
+	var buf [8]int
 	var args []int
-	for _, a := range atoms {
-		args = append(args, x.add("term", 0, x.imm(uint64(l.terms[a])), a))
+	if len(l.terms)+1 <= len(buf) {
+		args = buf[:0]
+	} else {
+		args = make([]int, 0, len(l.terms)+1)
 	}
-	return x.add("lin", len(args), append(args, x.imm(uint64(l.k)))...)
+	for _, t := range l.terms {
+		args = append(args, x.add("term", 0, x.imm(uint64(t.coef)), t.atom))
+	}
+	args = append(args, x.imm(uint64(l.k)))
+	return x.add("lin", len(l.terms), args...)
 }
 
 // demand returns a value whose low n bits equal v's, simplified by

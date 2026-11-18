@@ -20,8 +20,10 @@ type node struct {
 }
 
 type graph struct {
-	nodes  []node
-	intern map[string]int
+	nodes      []node
+	argArena   []int
+	intern     map[uint64]int
+	nextIntern []int
 	// edges holds, for each phi, the condition under which control
 	// arrives with each argument, or -1 for an unconditional edge.
 	edges     map[int][]int
@@ -32,7 +34,19 @@ type graph struct {
 }
 
 func newGraph() *graph {
-	return &graph{intern: map[string]int{}, edges: map[int][]int{}, invariant: map[int]bool{}, low: map[int]int{}}
+	return newGraphCap(0)
+}
+
+func newGraphCap(capHint int) *graph {
+	return &graph{
+		nodes:      make([]node, 0, capHint),
+		argArena:   make([]int, 0, capHint*2),
+		nextIntern: make([]int, 0, capHint),
+		intern:     make(map[uint64]int, capHint),
+		edges:      map[int][]int{},
+		invariant:  map[int]bool{},
+		low:        map[int]int{},
+	}
 }
 
 // once reports whether a value is computed at most once per run of the
@@ -59,10 +73,9 @@ func (g *graph) negation(c int) int {
 	if n := g.nodes[c]; n.label == "not" {
 		return g.resolve(n.args[0])
 	}
-	var k strings.Builder
-	k.WriteString("not\x000,")
-	k.WriteString(strconv.Itoa(c))
-	if id, ok := g.intern[k.String()]; ok {
+	var arg [1]int
+	arg[0] = c
+	if _, id, ok := g.lookup("not", 0, arg[:]); ok {
 		return g.resolve(id)
 	}
 	return -1
@@ -136,24 +149,56 @@ func (g *graph) setAlias(i, t int) bool {
 	return true
 }
 
+func hashNode(label string, comm int, args []int) uint64 {
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(label); i++ {
+		h ^= uint64(label[i])
+		h *= 1099511628211
+	}
+	h ^= uint64(comm)
+	h *= 1099511628211
+	for _, a := range args {
+		h ^= uint64(a)
+		h *= 1099511628211
+	}
+	return h
+}
+
+func (g *graph) lookup(label string, comm int, args []int) (uint64, int, bool) {
+	h := hashNode(label, comm, args)
+	if head, ok := g.intern[h]; ok {
+		for id := head; id >= 0; id = g.nextIntern[id] {
+			n := &g.nodes[id]
+			if n.label == label && n.comm == comm && slices.Equal(n.args, args) {
+				return h, id, true
+			}
+		}
+	}
+	return h, -1, false
+}
+
 // add returns the node for label applied to args, creating it once.
 func (g *graph) add(side int, pc uint64, label string, comm int, args ...int) int {
-	var k strings.Builder
-	k.WriteString(label)
-	k.WriteByte(0)
-	k.WriteString(strconv.Itoa(comm))
-	for _, a := range args {
-		k.WriteByte(',')
-		k.WriteString(strconv.Itoa(a))
-	}
-	if id, ok := g.intern[k.String()]; ok {
+	h, id, ok := g.lookup(label, comm, args)
+	if ok {
 		g.mark(id, side, pc)
 		return id
 	}
-	id := len(g.nodes)
-	g.nodes = append(g.nodes, node{label: label, args: slices.Clone(args), comm: comm, alias: -1})
+	id = len(g.nodes)
+	var cloned []int
+	if len(args) > 0 {
+		start := len(g.argArena)
+		g.argArena = append(g.argArena, args...)
+		cloned = g.argArena[start : start+len(args) : start+len(args)]
+	}
+	g.nodes = append(g.nodes, node{label: label, args: cloned, comm: comm, alias: -1})
 	g.mark(id, side, pc)
-	g.intern[k.String()] = id
+	head, has := g.intern[h]
+	if !has {
+		head = -1
+	}
+	g.nextIntern = append(g.nextIntern, head)
+	g.intern[h] = id
 	return id
 }
 
@@ -162,6 +207,7 @@ func (g *graph) add(side int, pc uint64, label string, comm int, args ...int) in
 func (g *graph) fresh(side int, pc uint64, label string) int {
 	id := len(g.nodes)
 	g.nodes = append(g.nodes, node{label: label, alias: -1})
+	g.nextIntern = append(g.nextIntern, -1)
 	g.mark(id, side, pc)
 	return id
 }
@@ -228,53 +274,238 @@ func (g *graph) joinParts(class []int) bool {
 // trivial phis.
 func (g *graph) refine() []int {
 	g.removeTrivialPhis()
-	class := make([]int, len(g.nodes))
-	ids := map[string]int{}
-	for i, n := range g.nodes {
-		k := fmt.Sprintf("%s\x00%d\x00%d", n.label, len(n.args), n.comm)
+	n := len(g.nodes)
+	class := make([]int, n)
+	if n == 0 {
+		return class
+	}
+	type initKey struct {
+		label string
+		nargs int
+		comm  int
+	}
+	ids := make(map[initKey]int, n)
+	size := make([]int, 0, n/2+1)
+	userHead := make([]int, n)
+	for i := range userHead {
+		userHead[i] = -1
+	}
+	type userEdge struct {
+		node int
+		next int
+	}
+	userEdges := make([]userEdge, 0, n*2)
+	for i := range g.nodes {
+		nd := &g.nodes[i]
+		if nd.alias >= 0 {
+			continue
+		}
+		k := initKey{nd.label, len(nd.args), nd.comm}
 		c, ok := ids[k]
 		if !ok {
-			c = len(ids)
+			c = len(size)
 			ids[k] = c
+			size = append(size, 0)
 		}
 		class[i] = c
-	}
-	count := len(ids)
-	sig := make([]int, 0, 8)
-	for {
-		next := make([]int, len(g.nodes))
-		ids := map[string]int{}
-		var k strings.Builder
-		for i, n := range g.nodes {
-			sig = sig[:0]
-			for _, a := range n.args {
-				sig = append(sig, class[a])
+		size[c]++
+		for _, a := range nd.args {
+			if h := userHead[a]; h < 0 || userEdges[h].node != i {
+				userHead[a] = len(userEdges)
+				userEdges = append(userEdges, userEdge{node: i, next: h})
 			}
-			slices.Sort(sig[:n.comm])
-			k.Reset()
-			k.WriteString(strconv.Itoa(class[i]))
-			for _, s := range sig {
-				k.WriteByte(',')
-				k.WriteString(strconv.Itoa(s))
-			}
-			c, ok := ids[k.String()]
-			if !ok {
-				c = len(ids)
-				ids[k.String()] = c
-			}
-			next[i] = c
 		}
-		class = next
-		if len(ids) == count {
-			for i, n := range g.nodes {
-				if n.alias >= 0 {
-					class[i] = class[g.resolve(i)]
+	}
+
+	worklist := make([]int, 0, n)
+	for i := range g.nodes {
+		nd := &g.nodes[i]
+		if nd.alias < 0 && len(nd.args) > 0 && size[class[i]] > 1 {
+			worklist = append(worklist, i)
+		}
+	}
+
+	nextWork := make([]int, 0, n)
+	queued := make([]int, n)
+	round := 0
+	enqueueUsers := func(u int) {
+		for e := userHead[u]; e >= 0; e = userEdges[e].next {
+			p := userEdges[e].node
+			if size[class[p]] > 1 && queued[p] != round {
+				queued[p] = round
+				nextWork = append(nextWork, p)
+			}
+		}
+	}
+
+	classHead := make([]int, n)
+	for i := range classHead {
+		classHead[i] = -1
+	}
+	classNext := make([]int, n)
+	touched := make([]int, 0, 64)
+	bucket := make([]int, 0, 64)
+	sigBuf := make([]int, 0, 256)
+
+	type sigGroup struct {
+		off   int
+		head  int
+		count int
+	}
+	var groups []sigGroup
+	var groupNext []int
+
+	for len(worklist) > 0 {
+		round++
+		touched = touched[:0]
+		for _, u := range worklist {
+			if size[class[u]] <= 1 {
+				continue
+			}
+			c := class[u]
+			if classHead[c] == -1 {
+				touched = append(touched, c)
+			}
+			classNext[u] = classHead[c]
+			classHead[c] = u
+		}
+
+		for _, c := range touched {
+			bucket = bucket[:0]
+			for u := classHead[c]; u != -1; u = classNext[u] {
+				bucket = append(bucket, u)
+			}
+			classHead[c] = -1
+			k := len(bucket)
+			if size[c] <= 1 {
+				continue
+			}
+			if k == 1 && size[c] > 1 {
+				u := bucket[0]
+				size[c]--
+				newC := len(size)
+				size = append(size, 1)
+				class[u] = newC
+				enqueueUsers(u)
+				continue
+			}
+
+			nargs := len(g.nodes[bucket[0]].args)
+			comm := g.nodes[bucket[0]].comm
+			need := k * nargs
+			if cap(sigBuf) < need {
+				sigBuf = make([]int, need)
+			} else {
+				sigBuf = sigBuf[:need]
+			}
+			if cap(groupNext) < k {
+				groupNext = make([]int, k)
+			} else {
+				groupNext = groupNext[:k]
+			}
+
+			groups = groups[:0]
+			var hashTab map[uint64][]int
+			if k > 16 {
+				hashTab = make(map[uint64][]int, k)
+			}
+			for idx, u := range bucket {
+				off := idx * nargs
+				sig := sigBuf[off : off+nargs]
+				for j, a := range g.nodes[u].args {
+					sig[j] = class[a]
+				}
+				if comm > 1 {
+					slices.Sort(sig[:comm])
+				}
+				placed := false
+				if hashTab == nil {
+					for gIdx := range groups {
+						if slices.Equal(sigBuf[groups[gIdx].off:groups[gIdx].off+nargs], sig) {
+							groupNext[idx] = groups[gIdx].head
+							groups[gIdx].head = idx
+							groups[gIdx].count++
+							placed = true
+							break
+						}
+					}
+				} else {
+					h := hashInts(sig)
+					for _, gIdx := range hashTab[h] {
+						if slices.Equal(sigBuf[groups[gIdx].off:groups[gIdx].off+nargs], sig) {
+							groupNext[idx] = groups[gIdx].head
+							groups[gIdx].head = idx
+							groups[gIdx].count++
+							placed = true
+							break
+						}
+					}
+					if !placed {
+						hashTab[h] = append(hashTab[h], len(groups))
+					}
+				}
+				if !placed {
+					groupNext[idx] = -1
+					groups = append(groups, sigGroup{off: off, head: idx, count: 1})
 				}
 			}
-			return class
+
+			if len(groups) == 1 && k == size[c] {
+				continue
+			}
+			if k < size[c] {
+				size[c] -= k
+				for gIdx := range groups {
+					newC := len(size)
+					size = append(size, groups[gIdx].count)
+					for idx := groups[gIdx].head; idx >= 0; idx = groupNext[idx] {
+						u := bucket[idx]
+						class[u] = newC
+						enqueueUsers(u)
+					}
+				}
+				continue
+			}
+
+			best := 0
+			for gIdx := 1; gIdx < len(groups); gIdx++ {
+				if groups[gIdx].count > groups[best].count {
+					best = gIdx
+				}
+			}
+			size[c] = groups[best].count
+			for gIdx := range groups {
+				if gIdx == best {
+					continue
+				}
+				newC := len(size)
+				size = append(size, groups[gIdx].count)
+				for idx := groups[gIdx].head; idx >= 0; idx = groupNext[idx] {
+					u := bucket[idx]
+					class[u] = newC
+					enqueueUsers(u)
+				}
+			}
 		}
-		count = len(ids)
+
+		worklist, nextWork = nextWork, worklist[:0]
 	}
+
+	for i := range g.nodes {
+		if g.nodes[i].alias >= 0 {
+			class[i] = class[g.resolve(i)]
+		}
+	}
+	return class
+}
+
+func hashInts(s []int) uint64 {
+	h := uint64(14695981039346656037)
+	for _, v := range s {
+		h ^= uint64(v)
+		h *= 1099511628211
+	}
+	return h
 }
 
 // expr renders node id to a bounded depth, for reports.
@@ -315,14 +546,17 @@ func (g *graph) resolve(id int) int {
 // that is the same on every path into a block, such as a thread index
 // kept in a register around a loop instead of read again inside it.
 func (g *graph) removeTrivialPhis() {
-	for again := true; again; {
+	for {
 		g.simplify()
 		// An assume no edge resolves is the identity.
-		again = false
+		again := false
 		for i := range g.nodes {
 			if n := g.nodes[i]; n.label == "assume" && n.alias < 0 {
 				again = g.setAlias(i, n.args[0]) || again
 			}
+		}
+		if !again {
+			break
 		}
 	}
 	for i := range g.nodes {
@@ -335,41 +569,74 @@ func (g *graph) removeTrivialPhis() {
 // simplify aliases trivial phis, selections of one value and resolvable
 // assumes until none remain.
 func (g *graph) simplify() {
-	for changed := true; changed; {
-		changed = g.rehash()
-		for i := range g.nodes {
-			n := &g.nodes[i]
-			if n.alias >= 0 {
-				continue
-			}
-			switch {
-			case strings.HasPrefix(n.label, "phi:"):
-				// A phi of one value and itself is that value.
-				only := -1
-				trivial := true
-				for _, a := range n.args {
-					a = g.strip(a)
-					if a == i || a == only {
-						continue
-					}
-					if only >= 0 {
-						trivial = false
-						break
-					}
-					only = a
-				}
-				if trivial && only >= 0 {
-					changed = g.setAlias(i, only) || changed
-				}
-			case n.label == "assume":
-				changed = g.gate(i) || changed
-			case n.label == "lin":
-				changed = g.flatten(i) || changed
-			case n.label == "sel" && len(n.args) == 3:
-				if g.resolve(n.args[1]) == g.resolve(n.args[2]) {
-					changed = g.setAlias(i, g.resolve(n.args[1])) || changed
+	seen := make(map[uint64]int, len(g.nodes))
+	var nextSame []int
+	isSimplifiable := func(n *node) bool {
+		return n.alias < 0 && (n.label == "assume" || n.label == "lin" || (n.label == "sel" && len(n.args) == 3) || strings.HasPrefix(n.label, "phi:"))
+	}
+	work := make([]int, 0, len(g.nodes)/4+8)
+	for i := range g.nodes {
+		if isSimplifiable(&g.nodes[i]) {
+			work = append(work, i)
+		}
+	}
+	scanned := len(g.nodes)
+	for {
+		innerChanged := true
+		for innerChanged {
+			innerChanged = false
+			for ; scanned < len(g.nodes); scanned++ {
+				if isSimplifiable(&g.nodes[scanned]) {
+					work = append(work, scanned)
 				}
 			}
+			w := 0
+			for j := 0; j < len(work); j++ {
+				i := work[j]
+				n := &g.nodes[i]
+				if n.alias >= 0 {
+					continue
+				}
+				work[w] = i
+				w++
+				switch {
+				case strings.HasPrefix(n.label, "phi:"):
+					// A phi of one value and itself is that value.
+					only := -1
+					trivial := true
+					for _, a := range n.args {
+						a = g.strip(a)
+						if a == i || a == only {
+							continue
+						}
+						if only >= 0 {
+							trivial = false
+							break
+						}
+						only = a
+					}
+					if trivial && only >= 0 {
+						innerChanged = g.setAlias(i, only) || innerChanged
+					}
+				case n.label == "assume":
+					innerChanged = g.gate(i) || innerChanged
+				case n.label == "lin":
+					innerChanged = g.flatten(i) || innerChanged
+				case n.label == "sel" && len(n.args) == 3:
+					if g.resolve(n.args[1]) == g.resolve(n.args[2]) {
+						innerChanged = g.setAlias(i, g.resolve(n.args[1])) || innerChanged
+					}
+				}
+			}
+			work = work[:w]
+		}
+		if len(nextSame) < len(g.nodes) {
+			nextSame = make([]int, len(g.nodes))
+		}
+		rehashed := g.rehash(seen, nextSame)
+		clear(seen)
+		if !rehashed {
+			return
 		}
 	}
 }
@@ -377,28 +644,38 @@ func (g *graph) simplify() {
 // rehash aliases each node to an earlier one with its label and resolved
 // arguments, as add would have had the arguments been known, and reports
 // whether it aliased any. Phis are never shared.
-func (g *graph) rehash() bool {
+func (g *graph) rehash(seen map[uint64]int, nextSame []int) bool {
 	changed := false
-	seen := map[string]int{}
-	var k strings.Builder
 	for i := range g.nodes {
 		n := &g.nodes[i]
 		if n.alias >= 0 || strings.HasPrefix(n.label, "phi:") {
 			continue
 		}
-		k.Reset()
-		k.WriteString(n.label)
-		k.WriteByte(0)
-		k.WriteString(strconv.Itoa(n.comm))
-		for _, a := range n.args {
-			k.WriteByte(',')
-			k.WriteString(strconv.Itoa(g.resolve(a)))
+		for idx, a := range n.args {
+			n.args[idx] = g.resolve(a)
 		}
-		if j, ok := seen[k.String()]; ok && g.setAlias(i, j) {
-			changed = true
+		h := hashNode(n.label, n.comm, n.args)
+		head, ok := seen[h]
+		if !ok {
+			nextSame[i] = -1
+			seen[h] = i
 			continue
 		}
-		seen[k.String()] = i
+		matched := false
+		for j := head; j >= 0; j = nextSame[j] {
+			nj := &g.nodes[j]
+			if nj.label == n.label && nj.comm == n.comm && slices.Equal(nj.args, n.args) {
+				if g.setAlias(i, j) {
+					changed = true
+				}
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			nextSame[i] = head
+			seen[h] = i
+		}
 	}
 	return changed
 }

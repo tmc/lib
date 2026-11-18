@@ -1,0 +1,62 @@
+# cudaprof sass-determinism static batch-size nondeterminism audit.
+
+# Clean kernel using SR_CTAID.X passes cleanly.
+exec cudaprof sass-determinism clean.sass
+stdout 'Function: rmsnorm_f16  Arch: sm_121a  Pass: true  Findings: 0'
+stdout 'no determinism hazards found'
+
+# Grid-tainted reduction (SR_NCTAID.X -> IMAD -> FFMA) fails with grid-tainted-reduction.
+exec cudaprof sass-determinism tainted.sass
+stdout 'Function: splitk_moe  Arch: sm_121a  Pass: false  Findings: 1'
+stdout '\[grid-tainted-reduction\]'
+
+# Non-associative FP atomic (REDG.E.ADD.BF16x2) fails with fp-atomic.
+exec cudaprof sass-determinism atomic.sass
+stdout 'Function: atomic_reduce  Arch: sm_121a  Pass: false  Findings: 1'
+stdout '\[fp-atomic\]'
+
+# Structured JSON output with -kernel filter.
+exec cudaprof sass-determinism -json -kernel splitk_moe multi.sass
+stdout '"Function": "splitk_moe"'
+stdout '"Pass": false'
+stdout '"Kind": "grid-tainted-reduction"'
+
+# Malformed cubin exits nonzero.
+! exec cudaprof sass-determinism malformed.cubin
+stderr 'load cubin'
+
+-- clean.sass --
+.section .text.rmsnorm_f16
+.text.rmsnorm_f16:
+/*0000*/ S2R R2, SR_CTAID.X ;
+/*0010*/ IMAD.WIDE R4, R2, 0x100, R6 ;
+/*0020*/ LDG.E.32 R8, [R4.64] ;
+/*0030*/ FFMA R10, R8, R8, R10 ;
+/*0040*/ STG.E [R4.64], R10 ;
+/*0050*/ EXIT ;
+-- tainted.sass --
+.section .text.splitk_moe
+.text.splitk_moe:
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ IMAD R4, R2, 0x4, RZ ;
+/*0020*/ FFMA R10, R4, R8, R10 ;
+/*0030*/ EXIT ;
+-- atomic.sass --
+.section .text.atomic_reduce
+.text.atomic_reduce:
+/*0000*/ REDG.E.ADD.BF16x2 [R12.64], R8 ;
+/*0010*/ EXIT ;
+-- multi.sass --
+.section .text.rmsnorm_f16
+.text.rmsnorm_f16:
+/*0000*/ S2R R2, SR_CTAID.X ;
+/*0010*/ EXIT ;
+
+.section .text.splitk_moe
+.text.splitk_moe:
+/*0000*/ S2R R2, SR_NCTAID.X ;
+/*0010*/ IMAD R4, R2, 0x4, RZ ;
+/*0020*/ FFMA R10, R4, R8, R10 ;
+/*0030*/ EXIT ;
+-- malformed.cubin --
+not-an-elf-cubin
