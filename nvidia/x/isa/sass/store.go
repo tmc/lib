@@ -16,13 +16,49 @@ var plainStores = map[string]bool{"ST": true, "STG": true, "STS": true, "STL": t
 func (x *blockExec) store(label string, guard, mem int, args []int) int {
 	g := x.fx.g
 	m := g.nodes[mem]
-	if x.plain(label) && m.label == label && len(args) == 2 && len(m.args) == 4 {
-		if d, ok := x.distance(m.args[2], args[0]); ok && d < 0 && disjoint(d, bytesOf(label), bytesOf(label)) {
+	if x.plain(label) && x.plain(m.label) && len(args) == 2 && len(m.args) == 4 {
+		if storeSpace(m.label) == storeSpace(label) {
+			if d, ok := x.distance(m.args[2], args[0]); ok && d < 0 && disjoint(d, bytesOf(m.label), bytesOf(label)) {
+				inner := x.store(label, guard, m.args[1], args)
+				return x.add(m.label, 0, append([]int{m.args[0], inner}, m.args[2:]...)...)
+			}
+		} else if r1, r2 := memSpaceRank(m.label), memSpaceRank(label); r1 > 0 && r2 > 0 && r2 < r1 {
+			// Plain stores to distinct non-generic hardware spaces (shared,
+			// local, global) cannot alias; canonicalize STS < STL < STG.
 			inner := x.store(label, guard, m.args[1], args)
 			return x.add(m.label, 0, append([]int{m.args[0], inner}, m.args[2:]...)...)
 		}
 	}
 	return x.add(label, 0, append([]int{guard, mem}, args...)...)
+}
+
+// storeSpace strips width tokens so plain stores of different widths in
+// the same space and cache mode can commute when disjoint.
+func storeSpace(label string) string {
+	var out []string
+	for i, s := range strings.Split(label, ".") {
+		if i > 0 && (s == "32" || s == "64" || s == "128" || s == "U8" || s == "S8" || s == "U16" || s == "S16") {
+			continue
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, ".")
+}
+
+// memSpaceRank orders non-generic hardware address spaces (shared < local <
+// global). Generic ST returns 0 and never commutes across spaces.
+func memSpaceRank(label string) int {
+	base, _, _ := strings.Cut(label, ".")
+	switch base {
+	case "STS":
+		return 1
+	case "STL":
+		return 2
+	case "STG":
+		return 3
+	default:
+		return 0
+	}
 }
 
 // plain reports whether label is a plain store with no ordering of its

@@ -2,7 +2,6 @@ package sass
 
 import (
 	"fmt"
-	"math/bits"
 	"regexp"
 	"slices"
 	"strconv"
@@ -28,6 +27,8 @@ type fn struct {
 
 	assumed  map[uint64]int // memoizes assume
 	branches []int          // branch condition per block, or -1
+	postExit [][]int        // negated conditions of guarded exits per block
+	sm       string         // target SM for Decode when encodings are present
 }
 
 type phiRef struct {
@@ -44,7 +45,52 @@ func unknownf(format string, args ...any) {
 
 // build constructs the value graph of f on side side of g.
 func build(g *graph, side int, f *Function) (fx *fn) {
-	fx = &fn{g: g, side: side, f: f, roots: map[string]int{}, exits: map[int]int{}}
+	return buildTarget(g, side, f, "")
+}
+
+// resolveDecodeSM returns a supported Decode target for f when f carries
+// 128-bit instruction encodings, probing the known table architectures when
+// the caller did not supply one.
+func resolveDecodeSM(f *Function, sm string) string {
+	if sm != "" {
+		if _, err := tableForSM(sm); err == nil {
+			return sm
+		}
+	}
+	var sample []Instruction
+	for _, in := range f.Instructions {
+		if in.Encoding.Present() {
+			sample = append(sample, in)
+			if len(sample) == 16 {
+				break
+			}
+		}
+	}
+	if len(sample) == 0 {
+		return ""
+	}
+	for _, cand := range []string{"sm_90a", "sm_121a", "sm_100a"} {
+		ok := true
+		for _, in := range sample {
+			d, err := Decode(cand, in.Encoding.Bytes())
+			if err != nil || (in.Opcode != "" && BaseOpcode(d.Opcode) != BaseOpcode(in.Opcode)) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return cand
+		}
+	}
+	return ""
+}
+
+func buildTarget(g *graph, side int, f *Function, sm string) (fx *fn) {
+	return buildTargetCFG(g, side, f, sm, false)
+}
+
+func buildTargetCFG(g *graph, side int, f *Function, sm string, foldDiamonds bool) (fx *fn) {
+	fx = &fn{g: g, side: side, f: f, sm: resolveDecodeSM(f, sm), roots: map[string]int{}, exits: map[int]int{}}
 	defer func() {
 		if r := recover(); r != nil {
 			e, ok := r.(errUnknown)
@@ -62,6 +108,9 @@ func build(g *graph, side int, f *Function) (fx *fn) {
 		unknownf("indirect branch at %#x", cfg.Blocks[cfg.Indirect[0]].Instructions[len(cfg.Blocks[cfg.Indirect[0]].Instructions)-1].Address)
 	}
 	blocks, edges := chain(inline(cfg))
+	if foldDiamonds {
+		blocks, edges = foldSkipBranches(blocks, edges)
+	}
 	// Number the blocks in depth-first preorder, fall-through edges
 	// first, so that two layouts of one control flow graph, such as
 	// subroutines placed in another order, number alike.
@@ -126,6 +175,7 @@ func build(g *graph, side int, f *Function) (fx *fn) {
 	fx.ins = make([]map[string]int, n)
 	fx.state = make([]int, n)
 	fx.branches = make([]int, n)
+	fx.postExit = make([][]int, n)
 	for b := range n {
 		fx.ins[b] = map[string]int{}
 		fx.branches[b] = -1
@@ -221,12 +271,19 @@ func (fx *fn) edgeCond(q, b int) int {
 // condition holds carries values selected by that condition.
 func (fx *fn) along(q, b, v int) int {
 	cond := fx.edgeCond(q, b)
-	if cond < 0 {
+	pe := fx.postExit[q]
+	if cond < 0 && len(pe) == 0 {
 		return v
 	}
 	ins := fx.blocks[q].Instructions
 	x := &blockExec{fx: fx, b: q, pc: ins[len(ins)-1].Address, guard: -1}
-	return x.assume(v, cond)
+	for _, nc := range pe {
+		v = x.assume(v, nc)
+	}
+	if cond >= 0 {
+		v = x.assume(v, cond)
+	}
+	return v
 }
 
 // out is the value of key at the end of block b.
@@ -356,11 +413,55 @@ func hasOpcodeMod(op, mod string) bool {
 
 var volatileSR = regexp.MustCompile(`^SR_(CLOCK|GLOBALTIMER)`)
 
+// pathConds returns edge conditions that hold along the single-predecessor
+// chain leading into block b.
+func (fx *fn) pathConds(b int) []int {
+	var conds []int
+	for cur := b; cur != 0 && len(fx.preds[cur]) == 1; {
+		q := fx.preds[cur][0]
+		if ec := fx.edgeCond(q, cur); ec >= 0 {
+			conds = append(conds, ec)
+		}
+		cur = q
+	}
+	return conds
+}
+
+// Opcodes with unmodeled memory, surface, texture, tensor-memory, or CTA
+// side effects that must never be treated as pure register operations.
+var sideEffectOps = map[string]bool{
+	"SULD": true, "SUST": true, "SUATOM": true, "SURED": true,
+	"TEX": true, "TLD": true, "TLD4": true, "TMML": true, "TXD": true, "TXQ": true, "TXA": true,
+	"LDTM": true, "STTM": true, "UTMMA": true, "UTMACP": true, "UTMADC": true, "UTMAREDG": true,
+	"GRIDDEPCONTROL": true, "PREEXIT": true, "ACQBULK": true, "CCTLL": true, "TRAP": true,
+	"SETCTAID": true, "SETLMEMBASE": true, "GETLMEMBASE": true,
+	"USETMAXREG": true, "USETSHMSZ": true, "WARPGROUPSET": true,
+}
+
+func hasUnmodeledSideEffect(base string, dsts []operand, srcs []string) bool {
+	if sideEffectOps[base] || len(dsts) == 0 {
+		return true
+	}
+	for _, s := range srcs {
+		c := parseOperand(s).core
+		if strings.HasPrefix(c, "[") || strings.HasPrefix(c, "desc[") || strings.HasPrefix(c, "gdesc[") || strings.HasPrefix(c, "tmem[") {
+			return true
+		}
+	}
+	return false
+}
+
 // Commuting operands: how many leading sources of an opcode commute.
 func commuting(op, base string) int {
 	switch base {
 	case "FADD", "FMUL", "FFMA", "DADD", "DMUL", "DFMA", "HADD2", "HMUL2",
-		"HFMA2", "IMAD", "FMNMX", "IMNMX", "VIMNMX", "UIMAD", "IMUL", "DMNMX":
+		"HFMA2", "IMAD", "FMNMX", "IMNMX", "VIMNMX", "UIMNMX", "UVIMNMX",
+		"UIMAD", "IMUL", "DMNMX", "VIADD", "UVIADD":
+		return 2
+	case "IADD", "UIADD":
+		if strings.Contains(op, ".X") {
+			return 0
+		}
 		return 2
 	case "IADD3", "UIADD3":
 		if strings.Contains(op, ".X") {
@@ -388,6 +489,15 @@ func (x *blockExec) inst(in Instruction) {
 		guard = x.read(o.core)
 		if strings.Contains(o.prefix, "!") {
 			guard = x.not(guard)
+		}
+		for _, ec := range x.fx.pathConds(x.b) {
+			if implies(x.fx.g, ec, guard) {
+				guard = -1
+				break
+			}
+			if x.fx.g.contradicts(ec, guard) || implies(x.fx.g, ec, x.not(guard)) {
+				return
+			}
 		}
 		x.guard = guard
 	}
@@ -429,8 +539,12 @@ func (x *blockExec) inst(in Instruction) {
 		return
 	case base == "EXIT":
 		// A block can hold several guarded exits, each a root.
-		x.fx.roots[fmt.Sprintf("exit:%d.%d", x.b, x.exits)] = x.add("exit", 0, x.cond(guard), x.read("MEM"))
-		x.fx.exits[x.b] = x.cond(guard)
+		ec := x.cond(guard)
+		x.fx.roots[fmt.Sprintf("exit:%d.%d", x.b, x.exits)] = x.add("exit", 0, ec, x.read("MEM"))
+		x.fx.exits[x.b] = ec
+		if guard >= 0 && x.fx.g.nodes[ec].label != "true" {
+			x.fx.postExit[x.b] = append(x.fx.postExit[x.b], x.not(ec))
+		}
 		x.exits++
 		return
 	}
@@ -446,11 +560,15 @@ func (x *blockExec) inst(in Instruction) {
 			return
 		}
 	case "P2R":
-		x.p2r(ops, guard)
-		return
+		if op == "P2R" {
+			x.p2r(ops, guard)
+			return
+		}
 	case "R2P":
-		x.r2p(ops, guard)
-		return
+		if op == "R2P" {
+			x.r2p(ops, guard)
+			return
+		}
 	case "PLOP3", "UPLOP3":
 		if x.plop3(ops, guard) {
 			return
@@ -458,6 +576,15 @@ func (x *blockExec) inst(in Instruction) {
 	}
 	dsts, srcs := destinations(base, ops)
 	widths := srcWidths(op, base, srcs)
+	var dWidths []int
+	if !effects[base] && !loads[base] && x.fx.sm != "" && in.Encoding.Present() {
+		if dd, dw, ds, sw, ok := x.decodedSignature(in, op, base, ops); ok {
+			dsts, dWidths, srcs, widths = dd, dw, ds, sw
+		}
+	}
+	if !effects[base] && !loads[base] && hasUnmodeledSideEffect(base, dsts, srcs) {
+		unknownf("unmodeled instruction %s at %#x", op, in.Address)
+	}
 	var args []int
 	for i, s := range srcs {
 		args = append(args, x.val(s, widths[i]))
@@ -474,49 +601,255 @@ func (x *blockExec) inst(in Instruction) {
 	if effects[base] {
 		var mem int
 		if len(dsts) == 0 {
+			if x.plain(label) && len(args) == 2 {
+				switch bytesOf(label) {
+				case 1:
+					args[1] = x.and(args[1], 0xff)
+				case 2:
+					args[1] = x.and(args[1], 0xffff)
+				}
+			}
 			mem = x.store(label, x.cond(guard), x.read("MEM"), args)
 		} else {
 			mem = x.add(label, 0, append([]int{x.cond(guard), x.read("MEM")}, args...)...)
 		}
 		x.st["MEM"] = mem
-		x.writeDsts(op, base, dsts, x.add("result", 0, mem), -1)
+		x.writeDsts(op, base, dsts, nil, x.add("result", 0, mem), -1)
 		return
 	}
-	if len(dsts) == 1 && !isPred(dsts[0].core) {
+	if len(dsts) == 1 && !isPred(dsts[0].core) && (dWidths == nil || dWidths[0] == 1) && dstWidth(op, base) == 1 {
 		if v, ok := x.integer(label, args); ok {
-			x.writeDsts(op, base, dsts, v, guard)
+			x.writeDsts(op, base, dsts, dWidths, v, guard)
 			return
 		}
 	}
-	if label == "LEA" && len(dsts) == 2 && !isPred(dsts[0].core) && isPred(dsts[1].core) {
-		// LEA d, P, ...: d is the sum in canonical form, P its carry,
-		// which depends on how the sum was grouped.
+	if len(dsts) == 2 && !isPred(dsts[0].core) && isPred(dsts[1].core) && (dWidths == nil || dWidths[0] == 1) && dstWidth(op, base) == 1 {
+		// LEA or IADD3 d, P, ...: d is the sum in canonical form, P its
+		// carry, which depends on how the sum was grouped.
 		if v, ok := x.integer(label, args); ok {
 			x.write(dsts[0].core, v, guard)
-			x.write(dsts[1].core, x.part(x.add(label, comm, args...), 1000), guard)
+			carry := x.part(x.add(label, comm, args...), 1000)
+			if x.zeroCarry(label, args) {
+				carry = x.leaf("false")
+			}
+			x.write(dsts[1].core, carry, guard)
+			return
+		}
+	}
+	if len(dsts) == 3 && !isPred(dsts[0].core) && isPred(dsts[1].core) && isPred(dsts[2].core) && (dWidths == nil || dWidths[0] == 1) && dstWidth(op, base) == 1 {
+		// IADD3 d, P0, P1, a, b, c: d is the sum in canonical form, P0 and
+		// P1 its two carry bits.
+		if v, ok := x.integer(label, args); ok {
+			x.write(dsts[0].core, v, guard)
+			raw := x.add(label, comm, args...)
+			c1, c2 := x.part(raw, 1000), x.part(raw, 2000)
+			if x.zeroCarry(label, args) {
+				c1, c2 = x.leaf("false"), x.leaf("false")
+			} else if label == "IADD3" && len(args) == 3 {
+				for _, a := range args {
+					if x.fx.g.nodes[a].label == "imm:0x0" {
+						c2 = x.leaf("false")
+						break
+					}
+				}
+			}
+			x.write(dsts[1].core, c1, guard)
+			x.write(dsts[2].core, c2, guard)
 			return
 		}
 	}
 	if (label == "LOP3.LUT" || label == "PLOP3.LUT") && len(dsts) == 2 && isPred(dsts[0].core) && !isPred(dsts[1].core) {
 		// LOP3.LUT P, R, ...: R is the result, P whether it is nonzero.
-		v := x.add(label, comm, args...)
+		v, ok := x.integer(label, args)
+		if !ok {
+			v = x.add(label, comm, args...)
+		}
 		x.write(dsts[1].core, v, guard)
-		x.write(dsts[0].core, x.add("ISETP.NE.AND", 2, v, x.imm(0), x.leaf("true")), guard)
+		pArgs := []int{v, x.imm(0), x.leaf("true")}
+		p, ok := x.p2rBit("ISETP.NE.AND", pArgs)
+		if !ok {
+			p = x.add("ISETP.NE.AND", 2, pArgs...)
+		}
+		x.write(dsts[0].core, p, guard)
 		return
 	}
+	if len(dsts) >= 1 && isPred(dsts[0].core) && (len(dsts) == 1 || dsts[1].core == "PT" || dsts[1].core == "UPT") {
+		if v, ok := x.setpCombine(label, comm, args); ok {
+			x.write(dsts[0].core, v, guard)
+			return
+		}
+	}
 	if v, ok := x.p2rBit(label, args); ok {
-		x.writeDsts(op, base, dsts, v, guard)
+		x.writeDsts(op, base, dsts, dWidths, v, guard)
+		return
+	}
+	if label == "SEL" && len(args) == 3 && (dWidths == nil || dWidths[0] == 1) && dstWidth(op, base) == 1 {
+		var sv int
+		switch x.fx.g.nodes[args[2]].label {
+		case "true":
+			sv = args[0]
+		case "false":
+			sv = args[1]
+		default:
+			sv = x.add("sel", 0, args[2], args[0], args[1])
+		}
+		x.writeDsts(op, base, dsts, dWidths, sv, guard)
 		return
 	}
 	v := x.add(label, comm, args...)
-	x.writeDsts(op, base, dsts, v, guard)
+	x.writeDsts(op, base, dsts, dWidths, v, guard)
 }
 
-// p2rBit recognizes ISETP.NE r, 0 where r = P2R PR, RZ, 1<<k: a
-// predicate saved to a register and restored, which is Pk.
+func (x *blockExec) decodedSignature(in Instruction, op, base string, ops []string) (dsts []operand, dWidths []int, srcs []string, sWidths []int, ok bool) {
+	d, err := Decode(x.fx.sm, in.Encoding.Bytes())
+	if err != nil || BaseOpcode(d.Opcode) != base || len(d.Operands) != len(ops) {
+		return nil, nil, nil, nil, false
+	}
+	for i, dop := range d.Operands {
+		switch dop.Role {
+		case OperandAddress, OperandTarget:
+			unknownf("unmodeled instruction %s at %#x", op, in.Address)
+		case OperandDef:
+			o := parseOperand(ops[i])
+			if !isReg(o.core) || o.core == "PR" || o.prefix != "" {
+				return nil, nil, nil, nil, false
+			}
+			w := max(1, dop.Width)
+			if isPred(o.core) {
+				w = 1
+			}
+			dsts = append(dsts, o)
+			dWidths = append(dWidths, w)
+		default:
+			srcs = append(srcs, ops[i])
+			sWidths = append(sWidths, max(1, dop.Width))
+		}
+	}
+	first := slices.IndexFunc(dsts, func(d operand) bool { return !isPred(d.core) })
+	if first >= 0 {
+		if tw := dstWidth(op, base); tw > 0 {
+			dWidths[first] = max(dWidths[first], tw)
+		}
+	}
+	tws := srcWidths(op, base, srcs)
+	for i := range sWidths {
+		sWidths[i] = max(sWidths[i], tws[i])
+	}
+	return dsts, dWidths, srcs, sWidths, true
+}
+
+func (x *blockExec) zeroCarry(label string, args []int) bool {
+	g := x.fx.g
+	switch label {
+	case "IADD3":
+		if len(args) == 3 {
+			z := 0
+			for _, a := range args {
+				if g.nodes[a].label == "imm:0x0" {
+					z++
+				}
+			}
+			return z >= 2
+		}
+	case "LEA":
+		if len(args) == 3 {
+			return g.nodes[args[0]].label == "imm:0x0" || (g.nodes[args[1]].label == "imm:0x0" && g.nodes[args[2]].label == "imm:0x0")
+		}
+	}
+	return false
+}
+
+// setpCombine normalizes SETP instructions whose third source combines a
+// second predicate via .OR or .AND, so (A || B) and (B || A) match.
+func (x *blockExec) setpCombine(label string, comm int, args []int) (int, bool) {
+	if len(args) != 3 {
+		return 0, false
+	}
+	parts := strings.Split(label, ".")
+	switch parts[0] {
+	case "ISETP", "FSETP", "DSETP", "HSETP2":
+	default:
+		return 0, false
+	}
+	combIdx := -1
+	for i := 2; i < len(parts); i++ {
+		if parts[i] == "AND" || parts[i] == "OR" {
+			combIdx = i
+			break
+		}
+	}
+	if combIdx < 0 {
+		return 0, false
+	}
+	comb := parts[combIdx]
+	if comb == "AND" && x.fx.g.nodes[args[2]].label == "true" {
+		return 0, false
+	}
+	baseParts := slices.Clone(parts)
+	baseParts[combIdx] = "AND"
+	baseLabel := strings.Join(baseParts, ".")
+	baseArgs := []int{args[0], args[1], x.leaf("true")}
+	p0, ok := x.p2rBit(baseLabel, baseArgs)
+	if !ok {
+		p0 = x.add(baseLabel, comm, baseArgs...)
+	}
+	if comb == "OR" {
+		return x.predBool("pred.or", p0, args[2]), true
+	}
+	return x.predBool("pred.and", p0, args[2]), true
+}
+
+func (x *blockExec) predBool(kind string, a, b int) int {
+	g := x.fx.g
+	absorb, ident := "true", "false"
+	if kind == "pred.and" {
+		absorb, ident = "false", "true"
+	}
+	var items []int
+	var collect func(v int) bool
+	collect = func(v int) bool {
+		v = g.resolve(v)
+		n := g.nodes[v]
+		switch n.label {
+		case absorb:
+			return true
+		case ident:
+			return false
+		case kind:
+			for _, c := range n.args {
+				if collect(c) {
+					return true
+				}
+			}
+			return false
+		}
+		items = append(items, v)
+		return false
+	}
+	if collect(a) || collect(b) {
+		return x.leaf(absorb)
+	}
+	slices.Sort(items)
+	items = slices.Compact(items)
+	for _, u := range items {
+		if slices.Contains(items, g.resolve(x.not(u))) {
+			return x.leaf(absorb)
+		}
+	}
+	switch len(items) {
+	case 0:
+		return x.leaf(ident)
+	case 1:
+		return items[0]
+	}
+	return x.add(kind, len(items), items...)
+}
+
+// p2rBit recognizes comparisons against zero of a predicate saved into a
+// GPR via P2R or 0/non-zero selection.
 func (x *blockExec) p2rBit(label string, args []int) (int, bool) {
 	g := x.fx.g
-	if label != "ISETP.NE.AND" || len(args) != 3 || g.nodes[args[2]].label != "true" {
+	if (label != "ISETP.NE.AND" && label != "ISETP.EQ.AND") || len(args) != 3 || g.nodes[args[2]].label != "true" {
 		return 0, false
 	}
 	r := args[0]
@@ -525,15 +858,14 @@ func (x *blockExec) p2rBit(label string, args []int) (int, bool) {
 	} else if g.nodes[args[1]].label != "imm:0x0" {
 		return 0, false
 	}
-	n := g.nodes[r]
-	if n.label != "P2R" || len(n.args) != 9 || g.nodes[n.args[0]].label != "imm:0x0" || !isImm(g, n.args[1]) {
+	p, ok := g.nonzeroPred(r)
+	if !ok {
 		return 0, false
 	}
-	m := x.immVal(n.args[1])
-	if m == 0 || m&(m-1) != 0 || m >= 1<<7 {
-		return 0, false
+	if label == "ISETP.EQ.AND" {
+		return x.not(p), true
 	}
-	return n.args[2+bits.TrailingZeros32(m)], true
+	return p, true
 }
 
 // cond is guard as a value: true when the instruction is unguarded.
@@ -544,17 +876,21 @@ func (x *blockExec) cond(guard int) int {
 	return guard
 }
 
-func (x *blockExec) writeDsts(op, base string, dsts []operand, v, guard int) {
+func (x *blockExec) writeDsts(op, base string, dsts []operand, dWidths []int, v, guard int) {
 	// The opcode's width is its first register destination's, which
 	// follows a predicate in ATOMG PT, R14, ...
 	first := slices.IndexFunc(dsts, func(d operand) bool { return !isPred(d.core) })
 	for i, d := range dsts {
 		w := 1
 		if i == first {
-			w = dstWidth(op, base)
+			tw := dstWidth(op, base)
+			if tw < 0 {
+				unknownf("%s at %#x: unknown destination width", op, x.pc)
+			}
+			w = tw
 		}
-		if w < 0 {
-			unknownf("%s at %#x: unknown destination width", op, x.pc)
+		if i < len(dWidths) {
+			w = max(w, dWidths[i])
 		}
 		for k := range w {
 			part := v
@@ -595,6 +931,16 @@ func (x *blockExec) move(op, base string, ops []string, guard int) bool {
 		return true
 	case (op == "S2R" || op == "S2UR") && len(ops) == 2:
 		src = ops[1]
+	case (op == "MOV.64" || op == "UMOV.64") && len(ops) == 2:
+		s := parseOperand(ops[1])
+		if s.prefix != "" || s.abs || (s.suffix != "" && s.suffix != ".64") {
+			return false
+		}
+		v := x.val(ops[1], 2)
+		for k := range 2 {
+			x.write(regN(d.core, k), x.part(v, k), guard)
+		}
+		return true
 	case op == "MOV" || op == "UMOV" || op == "R2UR" || op == "MOV.SPILL":
 		if len(ops) != 2 && !(len(ops) == 3 && ops[2] == "0xf") {
 			return false
@@ -637,7 +983,7 @@ func (x *blockExec) local(op, base string, ops []string, guard int) bool {
 		addr, reg = ops[1], ops[0]
 	}
 	off, ok := parseStackAddr(addr)
-	if !ok {
+	if !ok || bytesOf(op) < 4 || off%4 != 0 {
 		return false
 	}
 	w := widthOf(op)
@@ -793,8 +1139,9 @@ func dstWidth(op, base string) int {
 		return 2
 	case base == "DADD" || base == "DMUL" || base == "DFMA" || base == "DMNMX":
 		return 2
-	case base == "F2F" || base == "I2F" || base == "F2I" || base == "I2FP" || base == "F2IP":
-		if dst, _ := conversion(op, base); strings.HasSuffix(dst, "64") {
+	case base == "F2F" || base == "I2F" || base == "F2I" || base == "I2FP" || base == "F2IP" ||
+		base == "UF2F" || base == "UI2F" || base == "UF2I" || base == "UI2FP" || base == "UF2IP" || base == "UI2IP" || base == "UF2FP":
+		if dst, _ := conversion(op, strings.TrimPrefix(base, "U")); strings.HasSuffix(dst, "64") {
 			return 2
 		}
 		return 1
@@ -860,10 +1207,22 @@ func srcWidths(op, base string, srcs []string) []int {
 		for i := range w {
 			w[i] = 2
 		}
-	case strings.HasPrefix(op, "IMAD.WIDE") || strings.HasPrefix(op, "UIMAD.WIDE"):
+	case (base == "SEL" || base == "USEL" || base == "IMNMX" || base == "UIMNMX") && hasOpcodeMod(op, ".64"):
+		set(0, 2)
+		set(1, 2)
+	case (base == "IADD" || base == "UIADD" || base == "IADD3" || base == "UIADD3") && hasOpcodeMod(op, ".64"):
+		set(0, 2)
+		set(1, 2)
 		set(2, 2)
-	case base == "F2F" || base == "F2I" || base == "F2IP" || base == "I2F" || base == "I2FP":
-		if _, src := conversion(op, base); strings.HasSuffix(src, "64") {
+	case (base == "ISETP" || base == "UISETP") && (hasOpcodeMod(op, ".S64") || hasOpcodeMod(op, ".U64") || hasOpcodeMod(op, ".64")):
+		set(0, 2)
+		set(1, 2)
+	case strings.HasPrefix(op, "IMAD.WIDE") || strings.HasPrefix(op, "UIMAD.WIDE") ||
+		strings.HasPrefix(op, "IMAD.HI") || strings.HasPrefix(op, "UIMAD.HI"):
+		set(2, 2)
+	case base == "F2F" || base == "F2I" || base == "F2IP" || base == "I2F" || base == "I2FP" ||
+		base == "UF2F" || base == "UF2I" || base == "UF2IP" || base == "UI2F" || base == "UI2FP" || base == "UI2IP" || base == "UF2FP":
+		if _, src := conversion(op, strings.TrimPrefix(base, "U")); strings.HasSuffix(src, "64") {
 			set(0, 2)
 		}
 	case base == "HMMA":
@@ -881,9 +1240,11 @@ func srcWidths(op, base string, srcs []string) []int {
 		// A in registers (4) or with B in a gdesc, then C.
 		d := dstWidth(op, base)
 		if n > 0 && strings.HasPrefix(srcs[0], "gdesc") {
+			set(0, 4)
 			set(1, d)
 		} else {
 			set(0, 4)
+			set(1, 2)
 			set(2, d)
 		}
 	case base == "ST" || base == "STG" || base == "STS" || base == "STL" || base == "STSM":
@@ -975,7 +1336,7 @@ func (x *blockExec) core(o operand, width int) int {
 		end := strings.Index(c, "]")
 		r := parseOperand(c[len("gdesc["):end])
 		label := "gdesc" + c[end+1:]
-		return x.add(label, 0, x.core(r, 4), x.read("MEM"))
+		return x.add(label, 0, x.core(r, max(width, 2)), x.read("MEM"))
 	case strings.HasPrefix(c, "["):
 		return x.addr(strings.TrimSuffix(strings.TrimPrefix(c, "["), "]"))
 	}
@@ -1166,6 +1527,154 @@ func chain(blocks []BasicBlock, edges []FlowEdge) ([]BasicBlock, []FlowEdge) {
 		}
 	}
 	return out, outEdges
+}
+
+// foldSkipBranches converts single-block forward conditional skips
+// (@P BRA join; body; join:) into predicated instructions (@!P body) when
+// every instruction in body is safe to predicate under !P without altering
+// warp-collective behavior or redefining P.
+func foldSkipBranches(blocks []BasicBlock, edges []FlowEdge) ([]BasicBlock, []FlowEdge) {
+	for {
+		var changed bool
+		blocks, edges, changed = foldSkipBranchOnce(blocks, edges)
+		if !changed {
+			return blocks, edges
+		}
+		blocks, edges = chain(blocks, edges)
+	}
+}
+
+func invertPredGuard(pred string) (neg, core string, ok bool) {
+	p := strings.TrimSpace(pred)
+	if !strings.HasPrefix(p, "@") {
+		return "", "", false
+	}
+	body := strings.TrimPrefix(p, "@")
+	negated := strings.HasPrefix(body, "!")
+	if negated {
+		body = strings.TrimPrefix(body, "!")
+	}
+	if !isPred(body) || body == "PT" || body == "UPT" {
+		return "", "", false
+	}
+	if negated {
+		return "@" + body, body, true
+	}
+	return "@!" + body, body, true
+}
+
+func foldSkipBranchOnce(blocks []BasicBlock, edges []FlowEdge) ([]BasicBlock, []FlowEdge, bool) {
+	n := len(blocks)
+	succs := make([][]FlowEdge, n)
+	npred := make([]int, n)
+	for _, e := range edges {
+		succs[e.From] = append(succs[e.From], e)
+		npred[e.To]++
+	}
+	for p := range n {
+		if len(succs[p]) != 2 || len(blocks[p].Instructions) == 0 {
+			continue
+		}
+		last := blocks[p].Instructions[len(blocks[p].Instructions)-1]
+		if BaseOpcode(last.Opcode) != "BRA" || len(splitOperands(last.Operands)) != 1 {
+			continue
+		}
+		negGuard, predCore, ok := invertPredGuard(last.Predicate)
+		if !ok {
+			continue
+		}
+		b, j := -1, -1
+		for _, e := range succs[p] {
+			if e.Kind == FallThrough {
+				b = e.To
+			} else if e.Kind == Taken {
+				j = e.To
+			}
+		}
+		if b <= 0 || j <= 0 || b == p || j == p || b == j || npred[b] != 1 || len(succs[b]) != 1 || succs[b][0].To != j {
+			continue
+		}
+		bIns := blocks[b].Instructions
+		if len(bIns) > 0 && transfer[BaseOpcode(bIns[len(bIns)-1].Opcode)] {
+			tp := strings.TrimSpace(bIns[len(bIns)-1].Predicate)
+			if tp != "" && tp != "@PT" && tp != "@UPT" {
+				continue
+			}
+			bIns = bIns[:len(bIns)-1]
+		}
+		safe := true
+		converted := make([]Instruction, len(bIns))
+		for idx, in := range bIns {
+			converted[idx] = in
+			ib := BaseOpcode(in.Opcode)
+			if ignored[ib] {
+				continue
+			}
+			switch ib {
+			case "SHFL", "VOTE", "VOTEU", "REDUX", "BAR", "MEMBAR", "FENCE",
+				"UCGABAR_ARV", "UCGABAR_WAIT", "SYNCS", "ARRIVES", "UGETNEXTWORKID",
+				"BRA", "JMP", "CALL", "RET", "EXIT", "BRX", "BRXU", "JMX", "JMXU",
+				"KILL", "BPT", "BREAK", "TRAP":
+				safe = false
+			}
+			if !safe || unmodeled[ib] || sideEffectOps[ib] {
+				safe = false
+				break
+			}
+			ip := strings.TrimSpace(in.Predicate)
+			switch ip {
+			case "@!PT", "@!UPT":
+				continue
+			case "", "@PT", "@UPT", negGuard:
+				converted[idx].Predicate = negGuard
+			default:
+				safe = false
+			}
+			if !safe {
+				break
+			}
+			ops := splitOperands(in.Operands)
+			if ib == "R2P" {
+				safe = false
+				break
+			}
+			if (ib == "PLOP3" || ib == "UPLOP3") && len(ops) >= 2 {
+				if parseOperand(ops[0]).core == predCore || parseOperand(ops[1]).core == predCore {
+					safe = false
+					break
+				}
+			}
+			dsts, _ := destinations(ib, ops)
+			for _, d := range dsts {
+				if d.core == predCore {
+					safe = false
+					break
+				}
+			}
+			if !safe {
+				break
+			}
+		}
+		if !safe {
+			continue
+		}
+		outBlocks := slices.Clone(blocks)
+		pIns := outBlocks[p].Instructions
+		outBlocks[p].Instructions = slices.Clone(pIns[:len(pIns)-1])
+		outBlocks[b].Instructions = converted
+		var outEdges []FlowEdge
+		for _, e := range edges {
+			if e.From == p {
+				if e.Kind == FallThrough {
+					outEdges = append(outEdges, e)
+				}
+				continue
+			}
+			outEdges = append(outEdges, e)
+		}
+		return outBlocks, outEdges, true
+	}
+	return blocks, edges, false
 }
 
 // pairAddress lists the opcodes whose .E form addresses memory through a

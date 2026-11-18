@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -79,11 +80,21 @@ func disassembleSASSCubin(path string, data []byte) (*cudasass.Disassembly, erro
 	if _, err := cudasass.OpenCubin(data); err != nil {
 		return nil, fmt.Errorf("load cubin %s: %w", path, err)
 	}
-	res, err := (cudasass.Disassembler{}).Disassemble(context.Background(), data, cudasass.Options{PrintCode: true, PrintHex: true})
-	if err != nil {
+	dis, err := cudasass.DecodeCUBIN(data)
+	if err == nil {
+		if len(dis.Functions) == 0 {
+			return nil, fmt.Errorf("disassemble cubin %s: no functions found", path)
+		}
+		return dis, nil
+	}
+	if !errors.Is(err, cuda.ErrUnsupported) {
 		return nil, fmt.Errorf("disassemble cubin %s: %w", path, err)
 	}
-	dis, err := cudasass.ParseString(string(res.Stdout))
+	res, disErr := (cudasass.Disassembler{}).Disassemble(context.Background(), data, cudasass.Options{PrintCode: true, PrintHex: true})
+	if disErr != nil {
+		return nil, fmt.Errorf("disassemble cubin %s: %w", path, errors.Join(err, disErr))
+	}
+	dis, err = cudasass.ParseString(string(res.Stdout))
 	if err != nil {
 		return nil, fmt.Errorf("parse disassembled cubin %s: %w", path, err)
 	}

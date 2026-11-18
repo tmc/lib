@@ -1,18 +1,19 @@
-// Command sassequiv reports whether two SASS listings of the same kernels
-// compute the same values.
+// Command sassequiv reports whether two SASS listings or CUBINs of the same
+// kernels compute the same values.
 //
 // Usage:
 //
-//	sassequiv [-json] before.sass after.sass
+//	sassequiv [-json] before.{sass,cubin} after.{sass,cubin}
 //
-// The listings are cuobjdump -sass or nvdisasm output. For each function
-// the command prints equal, different (with the first expressions that
-// differ and their instruction addresses) or unknown (with the reason),
-// as package github.com/tmc/lib/nvidia/x/sassequiv decides. An equal
-// that holds only if both compilations find the same values in registers
-// they read before writing names them: "equal (assumes identical
-// uninitialized R24, R25)". It exits 0 when every function is equal, 1
-// when any differs, and 3 when none differs but some are unknown.
+// Inputs may be cuobjdump -sass / nvdisasm text listings or raw .cubin /
+// .cubin.hex binaries (decoded natively on sm_90+, falling back to nvdisasm
+// on older targets). For each function the command prints equal, different
+// (with the first expressions that differ and their instruction addresses) or
+// unknown (with the reason), as package github.com/tmc/lib/nvidia/x/isa/sass
+// decides. An equal that holds only if both compilations find the same values
+// in registers they read before writing names them: "equal (assumes identical
+// uninitialized R24, R25)". It exits 0 when every function is equal, 1 when
+// any differs, and 3 when none differs but some are unknown.
 //
 // The -json flag prints each result as a JSON object with fields
 // function, verdict, and, when set, reason, before and after (hex
@@ -20,12 +21,18 @@
 package sassequivcmd
 
 import (
+	"bytes"
+	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -78,14 +85,43 @@ func Run(args []string) int {
 }
 
 func parse(path string) (*sass.Disassembly, error) {
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	d, err := sass.Parse(f)
+	lower := strings.ToLower(path)
+	if strings.HasSuffix(lower, ".cubin.hex") {
+		raw, err := hex.DecodeString(strings.Join(strings.Fields(string(data)), ""))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		return parseCubin(path, raw)
+	}
+	if strings.HasSuffix(lower, ".cubin") || bytes.HasPrefix(data, []byte("\x7fELF")) {
+		return parseCubin(path, data)
+	}
+	d, err := sass.Parse(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return d, nil
+}
+
+func parseCubin(path string, data []byte) (*sass.Disassembly, error) {
+	d, err := sass.DecodeCUBIN(data)
+	if err == nil {
+		return d, nil
+	}
+	if !errors.Is(err, cuda.ErrUnsupported) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	res, disErr := (sass.Disassembler{}).Disassemble(context.Background(), data, sass.Options{PrintCode: true, PrintHex: true})
+	if disErr != nil {
+		return nil, fmt.Errorf("%s: %w", path, errors.Join(err, disErr))
+	}
+	d, parseErr := sass.ParseString(string(res.Stdout))
+	if parseErr != nil {
+		return nil, fmt.Errorf("%s: %w", path, parseErr)
 	}
 	return d, nil
 }

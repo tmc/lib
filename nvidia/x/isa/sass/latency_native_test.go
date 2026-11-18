@@ -119,19 +119,7 @@ func TestSM121aLatencyProbeNative(t *testing.T) {
 		t.Fatalf("CopyFromHostPtr(dIn): %v", err)
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("UserHomeDir: %v", err)
-	}
-	tmpRoot := filepath.Join(home, "tmp", "wt-lane-232")
-	if err := os.MkdirAll(tmpRoot, 0o700); err != nil {
-		t.Fatalf("MkdirAll(%s): %v", tmpRoot, err)
-	}
-	workDir, err := os.MkdirTemp(tmpRoot, "cudasass-latency-")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	defer os.RemoveAll(workDir)
+	workDir := t.TempDir()
 
 	compilePTX := func(name, ptxSrc, optFlag string) []byte {
 		if optFlag == "" {

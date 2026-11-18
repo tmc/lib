@@ -1,0 +1,95 @@
+package sassequivcmd
+
+import (
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
+)
+
+func TestRunNativeCubinToolkitFree(t *testing.T) {
+	dir := t.TempDir()
+	fakeBin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sentinelLog := filepath.Join(dir, "nvdisasm-called")
+	fakeNVDisasm := "#!/bin/sh\necho called > \"" + sentinelLog + "\"\nexit 99\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte(fakeNVDisasm), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin)
+	t.Setenv("CUDA_HOME", dir)
+	t.Setenv("CUDA_PATH", dir)
+
+	rtHexPath := filepath.Join("..", "..", "..", "..", "isa", "sass", "testdata", "roundtrip", "sm121a-roundtrip.cubin.hex")
+	rtSassPath := filepath.Join("..", "..", "..", "..", "isa", "sass", "testdata", "roundtrip", "sm121a-roundtrip.sass")
+	hexBytes, err := os.ReadFile(rtHexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCubin, err := hex.DecodeString(strings.Join(strings.Fields(string(hexBytes)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCubinPath := filepath.Join(dir, "sm121a-roundtrip.cubin")
+	if err := os.WriteFile(rawCubinPath, rawCubin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Native SM121a .cubin.hex and raw .cubin compare Equal against .sass
+	// without invoking nvdisasm.
+	if code := Run([]string{rtHexPath, rtSassPath}); code != 0 {
+		t.Fatalf("Run(.cubin.hex, .sass) = %d, want 0", code)
+	}
+	if code := Run([]string{"-json", rawCubinPath, rtSassPath}); code != 0 {
+		t.Fatalf("Run(-json, .cubin, .sass) = %d, want 0", code)
+	}
+	if _, err := os.Stat(sentinelLog); err == nil {
+		t.Fatal("nvdisasm sentinel was invoked for native sm_121a CUBIN")
+	}
+
+	// Mutating astride scale in intmix returns 3 (Unknown), while mutating FADD
+	// to FMUL in addk returns 1 (Different).
+	sassBytes, err := os.ReadFile(rtSassPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unkSass := strings.Replace(string(sassBytes), "IMAD.WIDE.U32 R2, R7, 0x4, R2", "IMAD.WIDE.U32 R2, R7, 0x8, R2", 1)
+	if unkSass == string(sassBytes) {
+		t.Fatal("expected IMAD.WIDE.U32 instruction in sm121a-roundtrip.sass")
+	}
+	unkSassPath := filepath.Join(dir, "unknown.sass")
+	if err := os.WriteFile(unkSassPath, []byte(unkSass), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{rawCubinPath, unkSassPath}); code != 3 {
+		t.Fatalf("Run(.cubin, unknown.sass) = %d, want 3", code)
+	}
+
+	diffSass := strings.Replace(string(sassBytes), "FADD R9, R2, R5", "FMUL R9, R2, R5", 1)
+	if diffSass == string(sassBytes) {
+		t.Fatal("expected FADD R9, R2, R5 instruction in sm121a-roundtrip.sass")
+	}
+	diffSassPath := filepath.Join(dir, "diff.sass")
+	if err := os.WriteFile(diffSassPath, []byte(diffSass), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{rawCubinPath, diffSassPath}); code != 1 {
+		t.Fatalf("Run(.cubin, diff.sass) = %d, want 1", code)
+	}
+
+	// Unsupported pre-SM90 CUBIN falls back to nvdisasm and surfaces cuda.ErrUnsupported
+	// when nvdisasm fails.
+	sm75HexPath := filepath.Join("..", "..", "..", "..", "isa", "sass", "testdata", "tkinfo-nvasm-13.0-sm75.cubin.hex")
+	if _, err := parse(sm75HexPath); !errors.Is(err, cuda.ErrUnsupported) {
+		t.Fatalf("parse(sm_75) err = %v, want errors.Is(_, cuda.ErrUnsupported)", err)
+	}
+	if code := Run([]string{sm75HexPath, sm75HexPath}); code != 1 {
+		t.Fatalf("Run(sm_75, sm_75) = %d, want 1", code)
+	}
+}

@@ -612,7 +612,30 @@ func Decode(sm string, word [16]byte) (DecodedInst, error) {
 						primary.relOff = dop.relOff
 					}
 				}
-				if len(toks) > 0 {
+				if len(toks) == 2 && (toks[0] == "gdesc" || toks[0] == "idesc") {
+					regBase, modRest, hasDot := strings.Cut(toks[1], ".")
+					txt := fmt.Sprintf("%s[%s]", toks[0], regBase)
+					if hasDot {
+						txt += "." + modRest
+					}
+					var regs []Register
+					if r, ok := parseRegister(regBase); ok && !r.Sink() {
+						w := 1
+						if toks[0] == "gdesc" {
+							w = 2
+							if strings.HasSuffix(mnem, "GMMA") && len(decodedOps) == 1 {
+								w = 4
+							}
+						}
+						regs = appendWidth(nil, r, w)
+					}
+					decodedOps = append(decodedOps, DecodedOperand{
+						Name:     toks[0],
+						Role:     OperandAddress,
+						Text:     txt,
+						addrRegs: regs,
+					})
+				} else if len(toks) > 0 {
 					primary.Text = strings.Join(toks, " ")
 					decodedOps = append(decodedOps, primary)
 				}
@@ -1008,12 +1031,79 @@ func refineOperandWidths(mnem, fullOpcode string, ops []DecodedOperand) {
 				}
 			}
 		}
-	case "IADD", "UIADD3", "MOV", "UMOV", "SEL", "USEL", "ISETP", "UISETP", "IMNMX", "UIMNMX":
+	case "IADD", "UIADD", "IADD3", "UIADD3", "MOV", "UMOV", "SEL", "USEL", "ISETP", "UISETP", "IMNMX", "UIMNMX":
 		if hasMod("64", "S64", "U64") {
 			for i := range ops {
 				if ops[i].HasReg && (ops[i].Reg.Class == GPR || ops[i].Reg.Class == UGPR) {
 					ops[i].Width = 2
 				}
+			}
+		}
+	case "DADD", "DMUL", "DFMA", "DMNMX", "DSETP":
+		for i := range ops {
+			if ops[i].HasReg && (ops[i].Reg.Class == GPR || ops[i].Reg.Class == UGPR) {
+				ops[i].Width = max(ops[i].Width, 2)
+			}
+		}
+	case "LDSM", "STSM":
+		if dw := dstWidth(fullOpcode, base); dw > 1 {
+			for i := range ops {
+				if ops[i].HasReg && ops[i].Reg.Class == GPR {
+					ops[i].Width = max(ops[i].Width, dw)
+				}
+			}
+		}
+	case "HMMA":
+		dw := dstWidth(fullOpcode, base)
+		raW, rbW := 1, 1
+		switch {
+		case strings.HasPrefix(fullOpcode, "HMMA.16816"):
+			raW, rbW = 4, 2
+		case strings.HasPrefix(fullOpcode, "HMMA.1688"):
+			raW, rbW = 2, 1
+		}
+		useIdx := 0
+		for i := range ops {
+			if !ops[i].HasReg || ops[i].Reg.Class != GPR {
+				continue
+			}
+			if ops[i].Role == OperandDef && dw > 0 {
+				ops[i].Width = max(ops[i].Width, dw)
+			} else if ops[i].Role == OperandUse {
+				switch useIdx {
+				case 0:
+					ops[i].Width = max(ops[i].Width, raW)
+				case 1:
+					ops[i].Width = max(ops[i].Width, rbW)
+				case 2:
+					if dw > 0 {
+						ops[i].Width = max(ops[i].Width, dw)
+					}
+				}
+				useIdx++
+			}
+		}
+	case "HGMMA", "QGMMA", "IGMMA", "BGMMA":
+		if dw := dstWidth(fullOpcode, base); dw > 0 {
+			lastGPRUse := -1
+			firstGPRUse := -1
+			for i := range ops {
+				if ops[i].HasReg && ops[i].Reg.Class == GPR {
+					if ops[i].Role == OperandDef {
+						ops[i].Width = max(ops[i].Width, dw)
+					} else if ops[i].Role == OperandUse {
+						if firstGPRUse < 0 {
+							firstGPRUse = i
+						}
+						lastGPRUse = i
+					}
+				}
+			}
+			if firstGPRUse >= 0 && firstGPRUse != lastGPRUse {
+				ops[firstGPRUse].Width = max(ops[firstGPRUse].Width, 4)
+			}
+			if lastGPRUse >= 0 {
+				ops[lastGPRUse].Width = max(ops[lastGPRUse].Width, dw)
 			}
 		}
 	case "CS2R", "CS2UR":
@@ -1030,32 +1120,23 @@ func refineOperandWidths(mnem, fullOpcode string, ops []DecodedOperand) {
 				ops[i].Width = 2
 			}
 		}
-	case "F2F", "I2F", "F2I", "UI2F", "UF2F", "UF2I":
-		var types []int
-		for _, m := range mods {
-			switch m {
-			case "F16", "BF16", "F32", "U8", "S8", "U16", "S16", "U32", "S32":
-				types = append(types, 1)
-			case "F64", "U64", "S64":
-				types = append(types, 2)
-			}
+	case "F2F", "I2F", "F2I", "F2FP", "I2FP", "F2IP", "UI2F", "UF2F", "UF2I", "UI2FP", "UI2IP", "UF2FP", "UF2IP":
+		dst, src := conversion(fullOpcode, strings.TrimPrefix(base, "U"))
+		dstW, srcW := 1, 1
+		if strings.HasSuffix(dst, "64") {
+			dstW = 2
 		}
-		if len(types) == 2 {
-			for i := range ops {
-				if !ops[i].HasReg || (ops[i].Reg.Class != GPR && ops[i].Reg.Class != UGPR) {
-					continue
-				}
-				if ops[i].Role == OperandDef {
-					ops[i].Width = types[0]
-				} else if ops[i].Role == OperandUse {
-					ops[i].Width = types[1]
-				}
+		if strings.HasSuffix(src, "64") {
+			srcW = 2
+		}
+		for i := range ops {
+			if !ops[i].HasReg || (ops[i].Reg.Class != GPR && ops[i].Reg.Class != UGPR) {
+				continue
 			}
-		} else if len(types) == 1 && types[0] == 2 {
-			for i := range ops {
-				if ops[i].Role == OperandUse && ops[i].HasReg && (ops[i].Reg.Class == GPR || ops[i].Reg.Class == UGPR) {
-					ops[i].Width = 2
-				}
+			if ops[i].Role == OperandDef {
+				ops[i].Width = dstW
+			} else if ops[i].Role == OperandUse {
+				ops[i].Width = srcW
 			}
 		}
 	}

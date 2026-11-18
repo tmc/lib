@@ -2,7 +2,6 @@ package sass
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 )
 
@@ -31,18 +30,9 @@ func (w WitnessPair) String() string {
 // matched (or mismatched) value-graph root pairs as a witness.
 func CompareWithWitness(before, after *Function) (Result, []WitnessPair) {
 	r := Result{Function: before.Name}
-	g := newGraph()
-	a, b := build(g, 0, before), build(g, 1, after)
-	switch {
-	case a.why != "":
-		r.Reason = "before: " + a.why
-		return r, nil
-	case b.why != "":
-		r.Reason = "after: " + b.why
-		return r, nil
-	case len(a.blocks) != len(b.blocks) || !slices.Equal(a.edges, b.edges):
-		r.Reason = fmt.Sprintf("control flow differs: %d blocks, %d edges before; %d blocks, %d edges after",
-			len(a.blocks), len(a.edges), len(b.blocks), len(b.edges))
+	g, a, b, why := buildPair(before, after, "", "")
+	if why != "" {
+		r.Reason = why
 		return r, nil
 	}
 

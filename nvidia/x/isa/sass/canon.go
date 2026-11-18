@@ -7,25 +7,71 @@ import (
 
 // part is register k of a multi-register value: an element of a vector
 // built from separate words, or a projection of one result. The low word
-// of a 64-bit multiply-add by a constant is the 32-bit a*b + c, signed or
-// not.
+// of a 64-bit multiply-add or shift-add is the 32-bit low computation,
+// signed or not.
 func (x *blockExec) part(v, k int) int {
-	n := x.fx.g.nodes[v]
+	g := x.fx.g
+	v = g.resolve(v)
+	n := g.nodes[v]
 	switch {
 	case n.label == "vec" && k < len(n.args):
-		return n.args[k]
+		return g.resolve(n.args[k])
 	case k == 0 && (n.label == "mad64.u32" || n.label == "mad64.s32") && len(n.args) == 3:
-		a, b := n.args[0], n.args[1]
-		if isImm(x.fx.g, a) {
-			a, b = b, a
+		low, _ := x.integer("IMAD", []int{g.resolve(n.args[0]), g.resolve(n.args[1]), x.part(n.args[2], 0)})
+		g.low[v] = low
+		return low
+	case k == 0 && n.label == "shlAdd64" && len(n.args) == 3:
+		s := g.immVal(n.args[1])
+		low := x.node(x.lin(x.part(n.args[0], 0)).scale(1 << s).plus(x.lin(x.part(n.args[2], 0))))
+		g.low[v] = low
+		return low
+	case k == 0 && n.label == "add64" && len(n.args) >= 2:
+		var sum linear
+		for _, a := range n.args {
+			sum = sum.plus(x.lin(x.part(a, 0)))
 		}
-		if isImm(x.fx.g, b) {
-			low := x.node(x.lin(a).scale(x.immVal(b)).plus(x.lin(x.part(n.args[2], 0))))
-			x.fx.g.low[v] = low
-			return low
-		}
+		low := x.node(sum)
+		g.low[v] = low
+		return low
 	}
 	return x.add(fmt.Sprintf("part:%d", k), 0, v)
+}
+
+// shlAdd64 returns ({a, h} << s) + {blo, bhi} as a 64-bit value, reducing
+// zero- and sign-extended 32-bit inputs to mad64.u32 and mad64.s32.
+func (x *blockExec) shlAdd64(a, h int, s uint32, blo, bhi int) int {
+	g := x.fx.g
+	a, h, blo, bhi = g.resolve(a), g.resolve(h), g.resolve(blo), g.resolve(bhi)
+	var whole int
+	switch {
+	case g.nodes[h].label == "imm:0x0":
+		whole = x.add("mad64.u32", 2, a, x.imm(1<<s), x.vec([]int{blo, bhi}))
+	case h == g.resolve(x.shrS32(a, 31)):
+		whole = x.add("mad64.s32", 2, a, x.imm(1<<s), x.vec([]int{blo, bhi}))
+	default:
+		if hl := x.lin(h); len(hl.terms) > 1 || hl.k != 0 {
+			for _, t := range hl.terms {
+				if t.coef != 1 {
+					continue
+				}
+				p1 := g.nodes[g.resolve(t.atom)]
+				if p1.label != "part:1" {
+					continue
+				}
+				wholeM := g.resolve(p1.args[0])
+				if g.resolve(x.part(wholeM, 0)) == a {
+					extra := hl.addTerm(t.atom, ^uint32(0))
+					bhi2 := x.node(x.lin(bhi).plus(extra.scale(1 << s)))
+					whole = x.add("shlAdd64", 0, wholeM, x.imm(uint64(s)), x.vec([]int{blo, bhi2}))
+					x.part(whole, 0)
+					return whole
+				}
+			}
+		}
+		whole = x.add("shlAdd64", 0, x.vec([]int{a, h}), x.imm(uint64(s)), x.vec([]int{blo, bhi}))
+	}
+	x.part(whole, 0)
+	return whole
 }
 
 // vec returns a value held in consecutive registers. The registers of one
@@ -33,10 +79,13 @@ func (x *blockExec) part(v, k int) int {
 // with LEA and LEA.HI.X is the IMAD.WIDE it computes: (ext(a) << s) + base.
 func (x *blockExec) vec(parts []int) int {
 	g := x.fx.g
+	for i, p := range parts {
+		parts[i] = g.resolve(p)
+	}
 	if n := g.nodes[parts[len(parts)-1]]; len(parts) > 1 && n.label == fmt.Sprintf("part:%d", len(parts)-1) {
-		whole := n.args[0]
+		whole := g.resolve(n.args[0])
 		for k, p := range parts {
-			if p != x.part(whole, k) {
+			if g.resolve(p) != g.resolve(x.part(whole, k)) {
 				whole = -1
 				break
 			}
@@ -62,6 +111,15 @@ func (x *blockExec) lea64(lo, hi int) (int, bool) {
 	nh := g.nodes[hi]
 	c := -1
 	switch {
+	case nh.label == "SHF.L.U64.HI" && len(nh.args) == 3:
+		n, ok := x.shift(g.resolve(nh.args[1]))
+		if !ok {
+			return 0, false
+		}
+		if g.resolve(lo) == g.resolve(x.node(x.lin(nh.args[0]).scale(1<<n))) {
+			return x.shlAdd64(nh.args[0], nh.args[2], n, x.imm(0), x.imm(0)), true
+		}
+		return 0, false
 	case nh.label == "LEA.HI.X" && len(nh.args) == 5:
 		c = nh.args[4]
 	case nh.label == "LEA.HI.X.SX32" && len(nh.args) == 4:
@@ -80,36 +138,37 @@ func (x *blockExec) lea64(lo, hi int) (int, bool) {
 		return 0, false
 	}
 	a, blo, s := l.args[0], l.args[1], l.args[2]
-	var label string
-	switch {
-	case nh.label == "LEA.HI.X" && nh.args[0] == a && g.nodes[nh.args[2]].label == "imm:0x0" && nh.args[3] == s:
-		label = "mad64.u32"
-	case nh.label == "LEA.HI.X.SX32" && nh.args[0] == a && nh.args[2] == s:
-		label = "mad64.s32"
-	case nh.label == "LEA.HI.X" && nh.args[0] == a && nh.args[2] == x.add("shr.s32", 0, a, x.imm(31)) && nh.args[3] == s:
-		// The high word of a is its sign, as SHF.R.S32.HI computes it.
-		label = "mad64.s32"
-	default:
-		return 0, false
-	}
 	n, ok := x.shift(s)
 	if !ok {
 		return 0, false
 	}
-	return x.add(label, 2, a, x.imm(1<<n), x.vec([]int{blo, nh.args[1]})), true
+	switch {
+	case nh.label == "LEA.HI.X" && nh.args[0] == a && nh.args[3] == s:
+		return x.shlAdd64(a, nh.args[2], n, blo, nh.args[1]), true
+	case nh.label == "LEA.HI.X.SX32" && nh.args[0] == a && nh.args[2] == s:
+		return x.shlAdd64(a, x.shrS32(a, 31), n, blo, nh.args[1]), true
+	default:
+		return 0, false
+	}
 }
 
 // uniform lists the uniform-datapath opcodes that compute what their
 // vector namesakes do; ptxas moves work between the two freely.
 var uniform = map[string]bool{
-	"UIADD3": true, "UIMAD": true, "ULOP3": true, "USHF": true, "ULEA": true,
+	"UIADD": true, "UIADD3": true, "UIMAD": true, "ULOP3": true, "USHF": true, "ULEA": true,
 	"UISETP": true, "USEL": true, "UPRMT": true, "UFLO": true, "UPOPC": true,
 	"UBREV": true, "USGXT": true, "UBMSK": true, "UIABS": true, "UIMNMX": true,
+	"UVIADD": true, "UVIMNMX": true, "UVIADDMNMX": true, "UBFE": true, "UBFI": true,
+	"UI2F": true, "UI2FP": true, "UI2IP": true, "UF2I": true, "UF2IP": true,
+	"UF2F": true, "UF2FP": true, "UPLOP3": true,
 }
 
 // canonical returns the label an opcode's result carries.
 func canonical(op, base string) string {
 	if uniform[base] {
+		op = op[1:]
+	}
+	if strings.HasPrefix(op, "VIMNMX") && (len(op) == len("VIMNMX") || op[len("VIMNMX")] == '.') {
 		op = op[1:]
 	}
 	switch op {
