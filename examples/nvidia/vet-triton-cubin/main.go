@@ -9,24 +9,20 @@
 package main
 
 import (
-	"bytes"
-	"encoding/hex"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cuda"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
-	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
-	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
 // Verdict summarizes static vetting and parity checks for one cubin kernel.
@@ -49,8 +45,7 @@ type Verdict struct {
 }
 
 func main() {
-	code := runMain(os.Args[1:], os.Stdout, os.Stderr)
-	os.Exit(code)
+	os.Exit(runMain(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func runMain(args []string, stdout, stderr io.Writer) int {
@@ -84,8 +79,12 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	shape := launchShape{ElemsPerProgram: *elemsFlag, Threads: *threadsFlag}
-	v, err := evaluateCubin(cubinPath, sassPath, *offsetFlag, *deviceFlag, shape)
+	lp := kernelcheck.LaunchParams{
+		ElemsPerProgram: *elemsFlag,
+		Threads:         *threadsFlag,
+		Offset:          int(*offsetFlag),
+	}
+	v, err := evaluateCubin(cubinPath, sassPath, *deviceFlag, lp)
 	if err != nil {
 		fmt.Fprintf(stderr, "vet-triton-cubin: %v\n", err)
 		return 2
@@ -120,21 +119,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 
 func resolvePaths(cubinFlag, sassFlag string) (string, string, error) {
 	if cubinFlag != "" {
-		sassPath := sassFlag
-		if sassPath == "" {
-			base := cubinFlag
-			if strings.HasSuffix(strings.ToLower(base), ".hex") {
-				base = base[:len(base)-len(".hex")]
-			}
-			if strings.HasSuffix(strings.ToLower(base), ".cubin") {
-				base = base[:len(base)-len(".cubin")]
-			}
-			cand := base + ".sass"
-			if _, err := os.Stat(cand); err == nil {
-				sassPath = cand
-			}
-		}
-		return cubinFlag, sassPath, nil
+		return cubinFlag, kernelcheck.ResolveSASSSidecar(cubinFlag, sassFlag), nil
 	}
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -150,297 +135,60 @@ func resolvePaths(cubinFlag, sassFlag string) (string, string, error) {
 }
 
 func readCubin(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if strings.HasSuffix(strings.ToLower(path), ".hex") {
-		return hex.DecodeString(strings.Join(strings.Fields(string(raw)), ""))
-	}
-	return raw, nil
+	return kernelcheck.ReadCubin(path)
 }
 
-// A launchShape is how the kernel is launched: each program (block)
-// handles ElemsPerProgram elements with Threads threads.
-type launchShape struct {
-	ElemsPerProgram int
-	Threads         int
-}
-
-// errParityMismatch reports that the kernel ran but computed a wrong
-// answer: a verdict on the candidate, not a setup error.
-var errParityMismatch = errors.New("parity mismatch")
-
-func evaluateCubin(cubinPath, sassPath string, param0Offset int64, runDevice bool, shape launchShape) (*Verdict, error) {
-	cubinBytes, err := readCubin(cubinPath)
-	if err != nil {
-		return nil, err
-	}
-	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubinBytes))
-	if err != nil {
-		return nil, fmt.Errorf("open cubin: %w", err)
-	}
-	defer ef.Close()
-
-	kernels, err := elfinspect.Kernels(ef)
-	if err != nil {
-		return nil, fmt.Errorf("read .nv.info: %w", err)
-	}
-	if len(kernels) == 0 {
-		return nil, errors.New("cubin contains no kernels")
-	}
-	k := kernels[0]
-
-	im, err := sass.OpenCubin(cubinBytes)
+func evaluateCubin(cubinPath, sassPath string, runDevice bool, lp kernelcheck.LaunchParams) (*Verdict, error) {
+	lc := lp.LaunchContract()
+	cubinBytes, st, err := kernelcheck.CheckStaticFiles(cubinPath, sassPath, "", lc)
 	if err != nil {
 		return nil, err
 	}
 
-	var dis *sass.Disassembly
-	if sassPath != "" {
-		text, err := os.ReadFile(sassPath)
+	diags := slices.Clone(st.Diagnostics)
+	launchOK := st.Facts.LaunchOK
+	devParity := "hardware-pending (pass -device under gpu-lock on " + st.Target + ")"
+	if runDevice {
+		corr, devInfo, err := kernelcheck.CheckDeviceParity(
+			context.Background(),
+			cubinBytes,
+			st.Kernel,
+			lc,
+			receipt.InputSpec{
+				Generator: kernelcheck.GeneratorModularF32V1,
+				Seed:      0,
+				N:         4096,
+				DType:     "f32",
+			},
+			receipt.Tolerance{Mode: receipt.ToleranceBitExact},
+		)
 		if err != nil {
 			return nil, err
 		}
-		dis, err = sass.ParseString(string(text))
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", filepath.Base(sassPath), err)
-		}
-	} else {
-		dis, err = sass.DecodeCUBIN(cubinBytes)
-		if errors.Is(err, cuda.ErrUnsupported) {
-			dis, err = (sass.NvdisasmSource{}).DisassembleCUBIN(cubinBytes)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("disassemble cubin: %w (pass -sass on toolkit-free hosts)", err)
-		}
-	}
-
-	fn := dis.Function(k.Name)
-	if fn == nil {
-		return nil, fmt.Errorf("disassembly has no function %s", k.Name)
-	}
-	if err := verifyEncodings(ef.Section(".text."+k.Name), fn); err != nil {
-		return nil, err
-	}
-
-	contract, err := im.Contract(fn, k.Name)
-	if err != nil {
-		return nil, err
-	}
-	accesses, err := sass.AlignedAccesses(fn, k)
-	if err != nil && k.ParamBank != 0 {
-		return nil, err
-	}
-
-	var reqAlign []int
-	if contract.Effects != nil {
-		for _, pe := range contract.Effects.Params {
-			reqAlign = append(reqAlign, pe.Required())
-		}
-	}
-
-	checkOffset0 := func(off int64) []string {
-		var diags []string
-		for _, a := range accesses {
-			if a.ParamOrdinal == 0 && !a.Guarded && off%int64(a.Width) != 0 {
-				diags = append(diags, fmt.Sprintf("param 0 offset %dB is not %d-byte aligned: %s at %s+%#x",
-					off, a.Width, a.Opcode, k.Name, a.Address))
-				return diags
-			}
-		}
-		if contract.Effects != nil {
-			for _, pe := range contract.Effects.Params {
-				lp, ok := contract.Layout.Param(pe.Offset)
-				if !ok || lp.Ordinal != 0 {
-					continue
-				}
-				req := pe.Required()
-				if req > 1 && off%int64(req) != 0 {
-					msg := fmt.Sprintf("param 0 offset %dB is not %d-byte aligned", off, req)
-					if pc, op, ok := firstParamFaultPC(fn, k, 0, req); ok {
-						msg = fmt.Sprintf("%s: %s at %s+%#x", msg, op, k.Name, pc)
-					}
-					diags = append(diags, msg)
-				}
-			}
-		}
-		return diags
-	}
-
-	diags := checkOffset0(param0Offset)
-	misaligned := checkOffset0(4)
-	misalignedSummary := "not applicable (param 0 requires <= 4B alignment)"
-	if len(misaligned) > 0 {
-		misalignedSummary = "caught (" + misaligned[0] + ")"
-	}
-
-	// Static SASS bounded-equivalence self-parity (and cross-check against native
-	// DecodeCUBIN when ISA tables are compiled in).
-	otherFn := fn
-	if nativeDis, nErr := sass.DecodeCUBIN(cubinBytes); nErr == nil {
-		if nf := nativeDis.Function(k.Name); nf != nil {
-			otherFn = nf
-		}
-	}
-	eqRes := sass.CompareEquiv(fn, otherFn)
-
-	devParity, err := checkDeviceParity(cubinBytes, k.Name, contract.Target.String(), runDevice, shape)
-	switch {
-	case errors.Is(err, errParityMismatch):
-		devParity = "measured FAIL: " + err.Error()
-		diags = append(diags, "device "+err.Error())
-	case err != nil && !errors.Is(err, cuda.ErrHardwarePending):
-		return nil, err
-	}
-
-	targetStr := contract.Target.String()
-	if targetStr == "" {
-		if t, tErr := sass.ReadTarget(bytes.NewReader(cubinBytes)); tErr == nil {
-			targetStr = t.String()
+		if corr.Verdict == receipt.Pass {
+			devParity = fmt.Sprintf("measured PASS (%d float32 elements, 0 ULP on %s)", corr.Input.N, devInfo.Name)
+		} else {
+			devParity = "measured FAIL: " + corr.Detail
+			diags = append(diags, "device "+corr.Detail)
+			launchOK = false
 		}
 	}
 
 	return &Verdict{
 		Cubin:             filepath.Base(cubinPath),
-		Kernel:            k.Name,
-		Target:            targetStr,
-		Registers:         k.Registers,
-		ParamBytes:        k.ParamBytes,
-		ParamCount:        len(k.Params),
-		ReqNTID:           k.ReqNTID,
-		RequiredAlign:     reqAlign,
-		EncodingsVerified: true,
-		ContractComplete:  contract.Complete(),
-		LaunchOK:          len(diags) == 0,
+		Kernel:            st.Kernel,
+		Target:            st.Target,
+		Registers:         st.Facts.Registers,
+		ParamBytes:        st.Facts.ParamBytes,
+		ParamCount:        st.Facts.ParamCount,
+		ReqNTID:           st.Facts.ReqNTID,
+		RequiredAlign:     st.Facts.RequiredAlign,
+		EncodingsVerified: st.Facts.EncodingsVerified,
+		ContractComplete:  st.Facts.ContractComplete,
+		LaunchOK:          launchOK,
 		Diagnostics:       diags,
-		MisalignedControl: misalignedSummary,
-		SASSParity:        eqRes.Verdict.String(),
+		MisalignedControl: st.Facts.MisalignedControl,
+		SASSParity:        st.Facts.SASSParity,
 		DeviceParity:      devParity,
 	}, nil
-}
-
-func firstParamFaultPC(fn *sass.Function, k elfinspect.Kernel, ord, width int) (uint64, string, bool) {
-	for _, in := range fn.Instructions {
-		if !strings.Contains(in.Opcode, fmt.Sprintf(".%d", width*8)) {
-			continue
-		}
-		diag, err := sass.DiagnoseFaultPC(fn, in.Address, k, nil)
-		if err == nil && diag.ParamOrdinal == ord {
-			return in.Address, in.Opcode, true
-		}
-	}
-	return 0, "", false
-}
-
-func verifyEncodings(sec interface{ Data() ([]byte, error) }, fn *sass.Function) error {
-	if sec == nil {
-		return fmt.Errorf("missing .text.%s section", fn.Name)
-	}
-	code, err := sec.Data()
-	if err != nil {
-		return err
-	}
-	if len(fn.Instructions)*16 != len(code) {
-		return fmt.Errorf("SASS listing has %d instructions, .text.%s has %d", len(fn.Instructions), fn.Name, len(code)/16)
-	}
-	for i, in := range fn.Instructions {
-		wantAddr := uint64(i) * 16
-		if in.Address != wantAddr {
-			return fmt.Errorf("%s[%d] address %#x, want %#x", fn.Name, i, in.Address, wantAddr)
-		}
-		if !in.Encoding.Present() {
-			return fmt.Errorf("%s+%#x missing 16-byte encoding", fn.Name, in.Address)
-		}
-		b := in.Encoding.Bytes()
-		if !bytes.Equal(code[wantAddr:wantAddr+16], b[:]) {
-			return fmt.Errorf("%s+%#x encoding disagrees with .text.%s", fn.Name, in.Address, fn.Name)
-		}
-	}
-	return nil
-}
-
-func checkDeviceParity(cubin []byte, kernelName, target string, runDevice bool, shape launchShape) (string, error) {
-	if !runDevice {
-		return "hardware-pending (pass -device under gpu-lock on " + target + ")", fmt.Errorf("live parity on %s: %w", target, cuda.ErrHardwarePending)
-	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		return "", fmt.Errorf("-device requires an inherited gpu-lock lease: %w", err)
-	}
-	if err := driver.Load(""); err != nil {
-		return "", fmt.Errorf("load CUDA driver: %w", err)
-	}
-	if err := driver.Init(0); err != nil {
-		return "", fmt.Errorf("cuInit: %w", err)
-	}
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = dev.Close() }()
-
-	const n = 4096
-	hostA := make([]float32, n)
-	hostB := make([]float32, n)
-	nanFill := make([]float32, n)
-	nan := float32(math.NaN())
-	for i := range n {
-		hostA[i] = float32(i)*0.25 + 1.0
-		hostB[i] = float32(i)*0.5 - 3.0
-		nanFill[i] = nan
-	}
-
-	a, err := cuda.Alloc[float32](dev, n)
-	if err != nil {
-		return "", err
-	}
-	b, err := cuda.Alloc[float32](dev, n)
-	if err != nil {
-		return "", err
-	}
-	out, err := cuda.Alloc[float32](dev, n)
-	if err != nil {
-		return "", err
-	}
-	scratch, err := cuda.Alloc[uint8](dev, 64)
-	if err != nil {
-		return "", err
-	}
-	if err := a.CopyFromHost(hostA); err != nil {
-		return "", err
-	}
-	if err := b.CopyFromHost(hostB); err != nil {
-		return "", err
-	}
-	if err := out.CopyFromHost(nanFill); err != nil {
-		return "", err
-	}
-
-	mod, err := cuda.LoadModule(dev, cubin)
-	if err != nil {
-		return "", err
-	}
-	fn, err := mod.Function(kernelName)
-	if err != nil {
-		return "", err
-	}
-	if err := dev.WithContext(func() error {
-		grid := (n + shape.ElemsPerProgram - 1) / shape.ElemsPerProgram
-		return cuda.RawKernel(fn.Raw()).Grid(uint32(grid), 1, 1).Block(uint32(shape.Threads), 1, 1).
-			Launch(a, b, out, int32(n), scratch, scratch)
-	}); err != nil {
-		return "", err
-	}
-	got := make([]float32, n)
-	if err := out.CopyToHost(got); err != nil {
-		return "", err
-	}
-	for i := range n {
-		want := hostA[i] + hostB[i]
-		if math.Float32bits(got[i]) != math.Float32bits(want) {
-			return "", fmt.Errorf("%w at [%d]: got %v, want %v", errParityMismatch, i, got[i], want)
-		}
-	}
-	devName, _ := dev.Name()
-	return fmt.Sprintf("measured PASS (%d float32 elements, 0 ULP on %s)", n, devName), nil
 }

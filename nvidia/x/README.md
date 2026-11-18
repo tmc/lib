@@ -89,6 +89,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag](obs/diag/) | Package diag provides GPU roofline models, kernel census, evidence records, microbenchmark probes, reproducer reduction, sanitizer runners, and workload diagnostics. |
 | [obs/diag/bwprobe](obs/diag/bwprobe/) | Package bwprobe measures device memory and cache bandwidth ceilings, block shapes, stream/owned mixes, and read/write mixes using calibrated GPU microbenchmarks. |
 | [obs/diag/icacheprobe](obs/diag/icacheprobe/) | Package icacheprobe measures GPU instruction-cache capacity and miss boundaries across loop footprints. |
+| [obs/diag/kernelcheck](obs/diag/kernelcheck/) | Package kernelcheck checks compiled NVIDIA CUBIN artifacts against their static ELF/SASS launch contracts, IEEE-754 float32 numerical parity, and CUDA-event interleaved paired timing, producing and verifying kernelreceipt/v0 receipts. |
 | [obs/diag/launchprobe](obs/diag/launchprobe/) | Package launchprobe measures CUDA kernel launch latency and queue overhead. |
 | [obs/diag/obsevidence](obs/diag/obsevidence/) | Package obsevidence holds portable measurement evidence records and claim verdicts re-exported by x/obs/diag and x/obs/diag/obsmodel. |
 | [obs/diag/obsmodel](obs/diag/obsmodel/) | Package obsmodel provides hardware-neutral GPU roofline ceiling models and kernel execution census analysis. |

@@ -26,22 +26,15 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"math"
-	"math/rand/v2"
 	"os"
-	"slices"
-	"strings"
-	"time"
 
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cuda"
-	cudalock "github.com/tmc/lib/nvidia/x/cuda/lock"
+	"github.com/tmc/lib/nvidia/x/host/receipt"
+	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
 // A Report is the JSON output of pairtime.
@@ -96,257 +89,66 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pairtime: need -base, -cand, positive shapes and n, and -rounds >= 10")
 		return 2
 	}
-	r := &Report{
-		N: *n, Rounds: *rounds, MinSpeedup: *minSpeedup,
-		Base: Side{File: *base, ElemsPerProgram: *baseElems, Threads: *baseThreads},
-		Cand: Side{File: *cand, ElemsPerProgram: *candElems, Threads: *candThreads},
-	}
-	verdict, err := measure(r, *kernel, *warmup, *seed)
+
+	baseCubin, err := kernelcheck.ReadCubin(*base)
 	if err != nil {
 		fmt.Fprintf(stderr, "pairtime: %v\n", err)
 		return 2
 	}
+	candCubin, err := kernelcheck.ReadCubin(*cand)
+	if err != nil {
+		fmt.Fprintf(stderr, "pairtime: %v\n", err)
+		return 2
+	}
+
+	pt, err := kernelcheck.MeasurePaired(context.Background(), baseCubin, candCubin, kernelcheck.PairedTimingConfig{
+		Kernel:     *kernel,
+		N:          int64(*n),
+		Warmup:     *warmup,
+		Rounds:     *rounds,
+		Seed:       *seed,
+		MinSpeedup: *minSpeedup,
+		BaseLaunch: (kernelcheck.LaunchParams{ElemsPerProgram: *baseElems, Threads: *baseThreads}).LaunchContract(),
+		CandLaunch: (kernelcheck.LaunchParams{ElemsPerProgram: *candElems, Threads: *candThreads}).LaunchContract(),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "pairtime: %v\n", err)
+		return 2
+	}
+
+	r := &Report{
+		Device:        pt.Device.Name,
+		N:             *n,
+		Rounds:        *rounds,
+		MinSpeedup:    *minSpeedup,
+		MedianSpeedup: pt.Timing.MedianSpeedup,
+		CI95:          pt.Timing.CI95,
+		Pass:          pt.Correctness.Verdict == receipt.Pass && pt.Timing.Verdict == receipt.Pass,
+		Reason:        pt.Reason,
+		Base: Side{
+			File:            *base,
+			ElemsPerProgram: *baseElems,
+			Threads:         *baseThreads,
+			MedianUs:        pt.Timing.BaselineMedianUs,
+			GBps:            pt.BaseGBps,
+		},
+		Cand: Side{
+			File:            *cand,
+			ElemsPerProgram: *candElems,
+			Threads:         *candThreads,
+			MedianUs:        pt.Timing.CandidateMedianUs,
+			GBps:            pt.CandGBps,
+		},
+	}
+
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(r); err != nil {
 		fmt.Fprintf(stderr, "pairtime: %v\n", err)
 		return 2
 	}
-	if !verdict {
+	if !r.Pass {
 		return 1
 	}
 	return 0
-}
-
-type kernelSide struct {
-	fn   driver.Function
-	elem int
-	thr  int
-}
-
-func measure(r *Report, kernel string, warmup int, seed uint64) (bool, error) {
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		return false, fmt.Errorf("requires an inherited gpu-lock lease: %w", err)
-	}
-	if err := driver.Load(""); err != nil {
-		return false, fmt.Errorf("load CUDA driver: %w", err)
-	}
-	if err := driver.Init(0); err != nil {
-		return false, fmt.Errorf("cuInit: %w", err)
-	}
-	dev, err := cuda.NewDevice(0)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = dev.Close() }()
-	r.Device, _ = dev.Name()
-
-	n := r.N
-	hostA := make([]float32, n)
-	hostB := make([]float32, n)
-	for i := range n {
-		hostA[i] = float32(i%4096)*0.25 + 1.0
-		hostB[i] = float32(i%8192)*0.5 - 3.0
-	}
-	a, err := cuda.Alloc[float32](dev, n)
-	if err != nil {
-		return false, err
-	}
-	b, err := cuda.Alloc[float32](dev, n)
-	if err != nil {
-		return false, err
-	}
-	out, err := cuda.Alloc[float32](dev, n)
-	if err != nil {
-		return false, err
-	}
-	scratch, err := cuda.Alloc[uint8](dev, 64)
-	if err != nil {
-		return false, err
-	}
-	if err := a.CopyFromHost(hostA); err != nil {
-		return false, err
-	}
-	if err := b.CopyFromHost(hostB); err != nil {
-		return false, err
-	}
-
-	load := func(path string, elems, threads int) (kernelSide, error) {
-		bin, err := readCubin(path)
-		if err != nil {
-			return kernelSide{}, err
-		}
-		mod, err := cuda.LoadModule(dev, bin)
-		if err != nil {
-			return kernelSide{}, fmt.Errorf("load %s: %w", path, err)
-		}
-		fn, err := mod.Function(kernel)
-		if err != nil {
-			return kernelSide{}, fmt.Errorf("%s: %w", path, err)
-		}
-		return kernelSide{fn: fn.Raw(), elem: elems, thr: threads}, nil
-	}
-	bs, err := load(r.Base.File, r.Base.ElemsPerProgram, r.Base.Threads)
-	if err != nil {
-		return false, err
-	}
-	cs, err := load(r.Cand.File, r.Cand.ElemsPerProgram, r.Cand.Threads)
-	if err != nil {
-		return false, err
-	}
-
-	stream, err := dev.NewStream()
-	if err != nil {
-		return false, err
-	}
-	launch := func(k kernelSide) error {
-		grid := (n + k.elem - 1) / k.elem
-		return dev.WithContext(func() error {
-			return cuda.RawKernel(k.fn).Grid(uint32(grid), 1, 1).Block(uint32(k.thr), 1, 1).On(stream).
-				Launch(a, b, out, int32(n), scratch, scratch)
-		})
-	}
-
-	// Correctness first: each kernel must produce the exact float32 sums.
-	nan := make([]float32, n)
-	for i := range nan {
-		nan[i] = float32(math.NaN())
-	}
-	got := make([]float32, n)
-	for _, side := range []struct {
-		name string
-		k    kernelSide
-	}{{"base", bs}, {"cand", cs}} {
-		if err := out.CopyFromHost(nan); err != nil {
-			return false, err
-		}
-		if err := launch(side.k); err != nil {
-			return false, fmt.Errorf("launch %s: %w", side.name, err)
-		}
-		if err := stream.Synchronize(context.Background()); err != nil {
-			return false, err
-		}
-		if err := out.CopyToHost(got); err != nil {
-			return false, err
-		}
-		for i := range n {
-			if math.Float32bits(got[i]) != math.Float32bits(hostA[i]+hostB[i]) {
-				r.Reason = fmt.Sprintf("%s: wrong result at [%d]: got %v, want %v", side.name, i, got[i], hostA[i]+hostB[i])
-				return false, nil
-			}
-		}
-	}
-
-	for range warmup {
-		if err := launch(bs); err != nil {
-			return false, err
-		}
-		if err := launch(cs); err != nil {
-			return false, err
-		}
-	}
-	if err := stream.Synchronize(context.Background()); err != nil {
-		return false, err
-	}
-
-	start, err := dev.NewEvent()
-	if err != nil {
-		return false, err
-	}
-	end, err := dev.NewEvent()
-	if err != nil {
-		return false, err
-	}
-	timeOne := func(k kernelSide) (time.Duration, error) {
-		if err := start.Record(stream); err != nil {
-			return 0, err
-		}
-		if err := launch(k); err != nil {
-			return 0, err
-		}
-		if err := end.Record(stream); err != nil {
-			return 0, err
-		}
-		if err := stream.Synchronize(context.Background()); err != nil {
-			return 0, err
-		}
-		return end.ElapsedSince(start)
-	}
-
-	rng := rand.New(rand.NewPCG(seed, 0x9e3779b97f4a7c15))
-	tb := make([]float64, r.Rounds)
-	tc := make([]float64, r.Rounds)
-	ratios := make([]float64, r.Rounds)
-	for i := range r.Rounds {
-		var db, dc time.Duration
-		if rng.IntN(2) == 0 {
-			if db, err = timeOne(bs); err == nil {
-				dc, err = timeOne(cs)
-			}
-		} else {
-			if dc, err = timeOne(cs); err == nil {
-				db, err = timeOne(bs)
-			}
-		}
-		if err != nil {
-			return false, fmt.Errorf("round %d: %w", i, err)
-		}
-		if db <= 0 || dc <= 0 {
-			return false, fmt.Errorf("round %d: non-positive timing (base %v, cand %v)", i, db, dc)
-		}
-		tb[i] = float64(db) / 1e3
-		tc[i] = float64(dc) / 1e3
-		ratios[i] = float64(db) / float64(dc)
-	}
-
-	bytesMoved := float64(12 * n)
-	r.Base.MedianUs = median(tb)
-	r.Cand.MedianUs = median(tc)
-	r.Base.GBps = bytesMoved / (r.Base.MedianUs * 1e3)
-	r.Cand.GBps = bytesMoved / (r.Cand.MedianUs * 1e3)
-	r.MedianSpeedup = median(ratios)
-	r.CI95 = bootstrapMedianCI(ratios, 2000, rng)
-	r.Pass = r.CI95[0] >= r.MinSpeedup
-	if !r.Pass {
-		r.Reason = fmt.Sprintf("95%% interval lower bound %.4f below %.4f", r.CI95[0], r.MinSpeedup)
-	}
-	return r.Pass, nil
-}
-
-func readCubin(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if strings.HasSuffix(strings.ToLower(path), ".hex") {
-		out, err := hex.DecodeString(strings.TrimSpace(string(data)))
-		if err != nil {
-			return nil, fmt.Errorf("decode %s: %w", path, err)
-		}
-		return out, nil
-	}
-	return data, nil
-}
-
-func median(x []float64) float64 {
-	s := slices.Clone(x)
-	slices.Sort(s)
-	m := len(s) / 2
-	if len(s)%2 == 1 {
-		return s[m]
-	}
-	return (s[m-1] + s[m]) / 2
-}
-
-func bootstrapMedianCI(x []float64, resamples int, rng *rand.Rand) [2]float64 {
-	meds := make([]float64, resamples)
-	buf := make([]float64, len(x))
-	for i := range meds {
-		for j := range buf {
-			buf[j] = x[rng.IntN(len(x))]
-		}
-		meds[i] = median(buf)
-	}
-	slices.Sort(meds)
-	return [2]float64{meds[int(0.025*float64(resamples))], meds[int(0.975*float64(resamples))-1]}
 }
