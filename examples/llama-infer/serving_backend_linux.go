@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -263,10 +264,20 @@ func shardProbeWeights(w *GPUModelWeights, sharded ModelConfig) *GPUModelWeights
 	return &v
 }
 
-// deviceFree returns d's free memory.
+// deviceFree returns d's free memory. An integrated device's memory is the
+// host's, so its free memory also omits pages the Go heap has collected but
+// not yet returned, such as a serve step's host staging buffers; deviceFree
+// returns them first.
 func deviceFree(d *cuda.Device) (int64, error) {
+	integrated, err := d.Attribute(driver.DevAttrIntegrated)
+	if err != nil {
+		return 0, fmt.Errorf("device %d integrated attribute: %w", d.Ordinal(), err)
+	}
+	if integrated != 0 {
+		debug.FreeOSMemory()
+	}
 	var free uint
-	err := d.WithContext(func() error {
+	err = d.WithContext(func() error {
 		var err error
 		free, _, err = driver.MemGetInfo()
 		return err
