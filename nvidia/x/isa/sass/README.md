@@ -54,9 +54,24 @@ pass.
 `Decode`, `DecodeFunction`, `DecodeCUBIN`, and `Native` (`NativeSource`) decode
 128-bit SM90 (`sm_90`/`sm_90a`), SM100 (`sm_100`/`sm_100a`), and SM120
 (`sm_120`/`sm_121`/`sm_121a`) SASS instruction words directly in pure Go using
-compiled numeric tables (`isa_sm90.gen.go`, `isa_sm100.gen.go`,
+locally generated numeric tables (`isa_sm90.gen.go`, `isa_sm100.gen.go`,
 `isa_sm120.gen.go`), with `NvdisasmSource` providing the `nvdisasm -hex`
 differential oracle.
+
+The `isa_sm*.gen.go` files are gitignored and not checked into the repository.
+When they are absent, `Decode` and `DecodeCUBIN` return `ErrNoISATables`
+(wrapping `cuda.ErrUnsupported`), and CLI tools (`cudavet`, `cudabin`,
+`cudaprof`) automatically fall back to `.sass` sidecars or `DisassembleCUBIN`
+(`nvdisasm`). To generate the tables locally from a `sassgen` descriptor cache
+extracted from an installed CUDA `nvdisasm` binary, run from the `nvidia`
+module directory:
+
+```sh
+SASSGEN_CACHE=/path/to/sassgen/cache/13.5 go generate -run gensasstables ./x/isa/sass
+```
+
+(If `SASSGEN_CACHE` is unset, `gensasstables` defaults to
+`$HOME/go/src/github.com/tmc/sassgen/cache/13.5`.)
 
 `TestSM121aLatencyProbeNative` (gated on `CUDASASS_LATENCY_NATIVE=1` under an
 inherited `gpu-lock` lease on `NVIDIA GB10`, `sm_121a`) measures dependent

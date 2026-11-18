@@ -447,7 +447,7 @@ func loadCertDisassembly(cubinPath, sassFile string, cubin []byte, sm int, hasCo
 	case !hasCode:
 		return &sass.Disassembly{}, nil
 	default:
-		dis, err = sass.DisassembleCUBIN(cubin)
+		dis, err = decodeOrDisassembleCUBIN(cubin)
 		if err != nil {
 			return nil, err
 		}

@@ -26,6 +26,7 @@ func TestPythonSubprocessWrapper(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	localGenFiles, _ := filepath.Glob(filepath.Join("..", "..", "isa", "sass", "isa_sm*.gen.go"))
 	buildEnv := append(cmdwork.Env(t, os.Environ()), "CGO_ENABLED=0")
 	for _, tool := range []struct {
 		name string
@@ -35,22 +36,24 @@ func TestPythonSubprocessWrapper(t *testing.T) {
 		{"cudabin", "."},
 	} {
 		outBin := filepath.Join(binDir, tool.name)
-		cmd := exec.Command("go", "build", "-tags", "release", "-trimpath", "-ldflags=-s -w", "-o", outBin, tool.pkg)
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", outBin, tool.pkg)
 		cmd.Env = buildEnv
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build release %s: %v\n%s", tool.name, err, out)
+			t.Fatalf("build %s: %v\n%s", tool.name, err, out)
 		}
-		// Verify release-built binary does not embed the SM90/SM100/SM120 ISA strBlobs.
-		rawBin, err := os.ReadFile(outBin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, marker := range []string{
-			"al2p__RaNonRZAL2Pal2p__RaRZ",
-			"INVALIDATOMOP11INVALIDATOMOP12",
-		} {
-			if bytes.Contains(rawBin, []byte(marker)) {
-				t.Fatalf("release-built %s binary still embeds ISA table blob marker %q", tool.name, marker)
+		if len(localGenFiles) == 0 {
+			// Verify default clean-checkout binary does not embed ISA strBlobs.
+			rawBin, err := os.ReadFile(outBin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, marker := range []string{
+				"al2p__RaNonRZAL2Pal2p__RaRZ",
+				"INVALIDATOMOP11INVALIDATOMOP12",
+			} {
+				if bytes.Contains(rawBin, []byte(marker)) {
+					t.Fatalf("built %s binary embeds ISA table blob marker %q", tool.name, marker)
+				}
 			}
 		}
 	}

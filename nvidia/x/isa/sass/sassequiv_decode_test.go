@@ -36,8 +36,8 @@ func mustReadCubinHex(t *testing.T, path string) []byte {
 // with side effects abstain with Unknown.
 func TestDecodeLiftsPureOpsAndRefusesSideEffects(t *testing.T) {
 	// 1. Native DecodeCUBIN vs Parse equivalence and decoded 64-bit register
-	// width sensitivity on sm121a-roundtrip.cubin.hex (when ISA tables are linked).
-	if hasNativeISATables() {
+	// width sensitivity on sm121a-roundtrip.cubin.hex (when SM120 ISA tables are linked).
+	if _, err := tableForSM("sm_121a"); err == nil {
 		cb := mustReadCubinHex(t, "testdata/roundtrip/sm121a-roundtrip.cubin.hex")
 		nativeDis, err := DecodeCUBIN(cb)
 		if err != nil {
@@ -87,7 +87,9 @@ func TestDecodeLiftsPureOpsAndRefusesSideEffects(t *testing.T) {
 		if got := CompareEquiv(intmixOrig, &intmixHiMut); got.Verdict != Different {
 			t.Fatalf("high-word clobber before encoded IMAD.WIDE: got %v, want Different", got)
 		}
+	}
 
+	if _, err := tableForSM("sm_90a"); err == nil {
 		// SM90a HGMMA gdesc[UR12] must decode as gdesc[UR12] with UR12..UR15 read,
 		// so mutating UR14 (matrix B descriptor low word) never compares Equal.
 		hgmmaWord := Encoding{Lo: 0x01e000000c1879f0, Hi: 0x000fe20008701818}

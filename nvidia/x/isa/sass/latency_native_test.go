@@ -3,6 +3,7 @@ package sass_test
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -45,6 +46,9 @@ func TestSM121aLatencyProbeNative(t *testing.T) {
 	lease, err := lock.Inherited(os.Getenv)
 	if err != nil {
 		t.Fatalf("CUDASASS_LATENCY_NATIVE=1 requires an inherited gpu-lock lease: %v", err)
+	}
+	if _, err := sass.Decode("sm_121a", [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
+		t.Fatalf("CUDASASS_LATENCY_NATIVE=1 requires locally generated SM120 ISA tables: %v", err)
 	}
 	nvcc, ver := cudatest.NVCC(t)
 	ptxas := filepath.Join(filepath.Dir(nvcc), "ptxas")

@@ -171,11 +171,17 @@ func (d DecodedInst) DefsUses() (defs, uses []Register) {
 	return defs, uses
 }
 
+// ErrNoISATables reports that native SASS ISA decoder tables are not compiled
+// into the binary; run "go generate -run gensasstables ./x/isa/sass" to
+// generate isa_sm*.gen.go locally, or disassemble via [DisassembleCUBIN] or
+// [Parse]. It wraps [cuda.ErrUnsupported].
+var ErrNoISATables = fmt.Errorf("%w: native SASS ISA tables not generated; run go generate -run gensasstables ./x/isa/sass", cuda.ErrUnsupported)
+
 // isaTableSM90, isaTableSM100, and isaTableSM120 hold the compiled native ISA
-// decoder tables when isa_sm*.gen.go are present and !release is active. When
-// built with -tags release or from a release module archive that omits
-// isa_sm*.gen.go, they remain zero-valued and [Decode] returns
-// [cuda.ErrUnsupported] without requiring downstream consumers to set a tag.
+// decoder tables when isa_sm*.gen.go have been generated locally via
+// "go generate -run gensasstables ./x/isa/sass". In a clean checkout or module
+// archive without generated tables, they remain zero-valued and [Decode]
+// returns [ErrNoISATables] (wrapping [cuda.ErrUnsupported]).
 var (
 	isaTableSM90  isaArchTable
 	isaTableSM100 isaArchTable
@@ -184,6 +190,10 @@ var (
 
 func hasNativeISATables() bool {
 	return len(isaTableSM90.dispatch) > 0 && len(isaTableSM100.dispatch) > 0 && len(isaTableSM120.dispatch) > 0
+}
+
+func hasAnyNativeISATable() bool {
+	return len(isaTableSM90.dispatch) > 0 || len(isaTableSM100.dispatch) > 0 || len(isaTableSM120.dispatch) > 0
 }
 
 func tableForSM(sm string) (*isaArchTable, error) {
@@ -207,7 +217,7 @@ func tableForSM(sm string) (*isaArchTable, error) {
 		return nil, fmt.Errorf("decode %s: %w", sm, cuda.ErrUnsupported)
 	}
 	if len(tbl.dispatch) == 0 {
-		return nil, fmt.Errorf("decode %s: native ISA tables excluded in release build: %w", sm, cuda.ErrUnsupported)
+		return nil, fmt.Errorf("decode %s: %w", sm, ErrNoISATables)
 	}
 	return tbl, nil
 }
@@ -248,7 +258,8 @@ type matchedCand struct {
 
 // Decode decodes a 16-byte little-endian SASS instruction word (Lo in word[0:8],
 // Hi in word[8:16]) for target sm ("sm_90", "sm_90a", "sm_100a", "sm_120",
-// "sm_121", "sm_121a", ...). Unsupported targets wrap [cuda.ErrUnsupported].
+// "sm_121", "sm_121a", ...). Unsupported targets wrap [cuda.ErrUnsupported];
+// builds without locally generated ISA tables wrap [ErrNoISATables].
 func Decode(sm string, word [16]byte) (DecodedInst, error) {
 	tab, err := tableForSM(sm)
 	if err != nil {

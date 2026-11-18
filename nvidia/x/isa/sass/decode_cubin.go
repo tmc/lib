@@ -159,7 +159,8 @@ func readIndirectBranchTargets(ef *elf.File, kernel string) map[uint64][]uint64 
 }
 
 // DecodeCUBIN decodes all .text.<kernel> sections of a CUBIN ELF image in pure
-// Go without invoking nvdisasm.
+// Go without invoking nvdisasm. It wraps [ErrNoISATables] when local ISA tables
+// have not been generated via "go generate -run gensasstables ./x/isa/sass".
 func DecodeCUBIN(cubin []byte) (*Disassembly, error) {
 	if err := checkCUBIN(cubin); err != nil {
 		return nil, fmt.Errorf("read cubin: %w", err)

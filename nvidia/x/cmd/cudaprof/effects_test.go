@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cuda"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
@@ -157,8 +156,8 @@ func TestEffectsAndCertifyToolkitFree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cudasass.DecodeCUBIN(cubin); errors.Is(err, cuda.ErrUnsupported) {
-		t.Skip("native ISA tables excluded in -tags release build")
+	if _, err := cudasass.DecodeCUBIN(cubin); errors.Is(err, cudasass.ErrNoISATables) {
+		t.Skipf("skipping toolkit-free native CUBIN decode check: %v", err)
 	}
 	cap := &cudaprof.Capture{
 		Profile:         cudaprof.BuildActivityProfile("", 0, nil, nil),

@@ -191,7 +191,7 @@ func evaluateCubin(cubinPath, sassPath string, param0Offset int64, runDevice boo
 	} else {
 		dis, err = sass.DecodeCUBIN(cubinBytes)
 		if errors.Is(err, cuda.ErrUnsupported) {
-			dis, err = sass.DisassembleCUBIN(cubinBytes)
+			dis, err = (sass.NvdisasmSource{}).DisassembleCUBIN(cubinBytes)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("disassemble cubin: %w (pass -sass on toolkit-free hosts)", err)

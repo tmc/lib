@@ -160,3 +160,9 @@ outputs were actually regenerated.
 
 Use `-allow-api-removal` only for an intended, reviewed removal. An unexpected
 removal can indicate a wrong header pin or generator command.
+
+Native binary SASS decoder tables (`x/isa/sass/isa_sm*.gen.go`) are omitted from
+git and generated locally on demand via `go generate -run gensasstables ./x/isa/sass`
+from an `nvdisasm`-backed `SASSGEN_CACHE`; see [x/isa/sass/README.md](x/isa/sass/README.md).
+When absent, `sass.Decode` returns `sass.ErrNoISATables` and callers fall back
+to `.sass` listings or `nvdisasm`.

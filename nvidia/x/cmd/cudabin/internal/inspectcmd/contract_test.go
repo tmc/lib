@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -183,6 +184,53 @@ func TestContractCommand(t *testing.T) {
 		stderr.Reset()
 		if code := run([]string{"contract", "-arch", "sm_121a", "-require", "all", "-sass", filepath.Join(thirdParty, "triton_add_vec4.sass"), multiFB}, &stdout, &stderr); code != exitOK {
 			t.Fatalf("multi fatbin -arch sm_121a: code=%d stderr=%s", code, stderr.String())
+		}
+	})
+
+	t.Run("standalone_nvdisasm_fallback", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX shell fixture")
+		}
+		tmp := t.TempDir()
+		raw, err := readCubinBounded(tritonVec, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		standalonePath := filepath.Join(tmp, "standalone.cubin")
+		if err := os.WriteFile(standalonePath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sassText, err := os.ReadFile(filepath.Join(thirdParty, "triton_add_vec4.sass"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sassFixture := filepath.Join(tmp, "fixture.sass")
+		if err := os.WriteFile(sassFixture, sassText, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fakeBin := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\ncase \"$1\" in --version|--help|-V|-h) exit 1;; esac\n" +
+			"hex=0\nfor a in \"$@\"; do case \"$a\" in --print-instruction-encoding|-hex) hex=1;; esac; done\n" +
+			"if [ \"$hex\" = 1 ]; then cat '" + sassFixture + "'; else sed -E 's#/\\* 0x[0-9a-fA-F]+ \\*/##g' '" + sassFixture + "'; fi\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"contract", "-require", "all", standalonePath}, &stdout, &stderr)
+		if code != exitOK {
+			t.Fatalf("code = %d, want %d; stderr: %s", code, exitOK, stderr.String())
+		}
+		var rep ContractReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if !rep.Complete || !rep.EncodingsVerified {
+			t.Fatalf("standalone contract report: complete=%v encodings_verified=%v, want true/true", rep.Complete, rep.EncodingsVerified)
 		}
 	})
 

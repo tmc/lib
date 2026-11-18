@@ -1,5 +1,3 @@
-//go:build !release
-
 package sass
 
 import (
@@ -72,6 +70,9 @@ func instBodyEqual(a, b *Function) bool {
 //   - Native DecodeCUBIN matches text Parse verdicts; and
 //   - Single-operand mutations across the Equal corpus pairs never return Equal.
 func TestGoldenMaxRegCountCorpus(t *testing.T) {
+	if _, err := tableForSM("sm_121a"); err != nil {
+		t.Skipf("skipping native Decode golden corpus check: %v", err)
+	}
 	if testing.Short() && os.Getenv("SASSEQUIV_GOLDEN_DIR") == "" {
 		t.Skip("skipping live nvcc corpus build under -short without SASSEQUIV_GOLDEN_DIR")
 	}

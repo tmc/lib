@@ -1,5 +1,3 @@
-//go:build !release
-
 package sass_test
 
 import (
@@ -61,6 +59,11 @@ func normalizeListingTargets(ops string, fn *sass.Function) string {
 }
 
 func TestDecodeAgreementFixtures(t *testing.T) {
+	for _, reqSM := range []string{"sm_90a", "sm_100a", "sm_121a"} {
+		if _, err := sass.Decode(reqSM, [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
+			t.Skipf("skipping native Decode fixture agreement (%s): %v", reqSM, err)
+		}
+	}
 	cubinPairs := []struct {
 		sm    string
 		cubin string
@@ -288,25 +291,45 @@ func TestDecodeUnsupportedAndMalformed(t *testing.T) {
 	binary.LittleEndian.PutUint64(validNOP[8:16], 0x000fe20000000000)
 
 	for _, badSM := range []string{"", "sm_50", "sm_75", "sm_80", "sm_89", "unknown"} {
-		if _, err := sass.Decode(badSM, validNOP); !errors.Is(err, cuda.ErrUnsupported) {
+		_, err := sass.Decode(badSM, validNOP)
+		if !errors.Is(err, cuda.ErrUnsupported) {
 			t.Errorf("Decode(%q) err = %v, want errors.Is(_, cuda.ErrUnsupported)", badSM, err)
+		}
+		if errors.Is(err, sass.ErrNoISATables) {
+			t.Errorf("Decode(%q) err = %v, unexpectedly matched ErrNoISATables", badSM, err)
 		}
 	}
 
 	var zeroWord [16]byte
 	if _, err := sass.Decode("sm_121a", zeroWord); err == nil {
 		t.Error("Decode accepted all-zero 128-bit word")
+	} else if !errors.Is(err, sass.ErrNoISATables) && !strings.Contains(err.Error(), "zero") {
+		t.Errorf("Decode(zeroWord) err = %v, want zero instruction word error", err)
 	}
 
-	if _, err := sass.DecodeCUBIN(nil); err == nil {
-		t.Error("DecodeCUBIN(nil) succeeded")
+	stubFn := &sass.Function{
+		Name:         "k",
+		Instructions: []sass.Instruction{{Address: 0, Opcode: "NOP", Encoding: sass.Encoding{Lo: 0x7918, Hi: 0x000fe20000000000}}},
 	}
-	if _, err := sass.DecodeCUBIN([]byte("not an elf")); err == nil {
-		t.Error("DecodeCUBIN(non-ELF) succeeded")
+	if _, err := sass.DecodeFunction("sm_80", stubFn); !errors.Is(err, cuda.ErrUnsupported) || errors.Is(err, sass.ErrNoISATables) {
+		t.Errorf("DecodeFunction(\"sm_80\") err = %v, want cuda.ErrUnsupported without ErrNoISATables", err)
+	}
+	if _, err := sass.DecodeFunction("sm_121a", nil); err == nil || errors.Is(err, sass.ErrNoISATables) {
+		t.Errorf("DecodeFunction(nil) err = %v, want non-nil nil-function error", err)
+	}
+
+	if _, err := sass.DecodeCUBIN(nil); err == nil || errors.Is(err, sass.ErrNoISATables) {
+		t.Errorf("DecodeCUBIN(nil) err = %v, want non-nil malformed ELF error", err)
+	}
+	if _, err := sass.DecodeCUBIN([]byte("not an elf")); err == nil || errors.Is(err, sass.ErrNoISATables) {
+		t.Errorf("DecodeCUBIN(non-ELF) err = %v, want non-nil malformed ELF error", err)
 	}
 }
 
 func TestDecodeEdgeCasesAndRegressions(t *testing.T) {
+	if _, err := sass.Decode("sm_121a", [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
+		t.Skipf("skipping native Decode edge cases: %v", err)
+	}
 	// 1. 64-bit ATOMG must decode .64 (not .U64) so ExtractEffects and AlignedAccesses
 	// see an 8-byte global atomic rather than a 4-byte one.
 	var atomg64 [16]byte
@@ -495,7 +518,13 @@ func TestNoDescriptorTextCommitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if genCount < 3 {
-		t.Errorf("found %d .gen.go files, want >= 3 (isa_sm90, isa_sm100, isa_sm120)", genCount)
+	linkedCount := 0
+	for _, sm := range []string{"sm_90a", "sm_100a", "sm_121a"} {
+		if _, probeErr := sass.Decode(sm, [16]byte{}); !errors.Is(probeErr, sass.ErrNoISATables) {
+			linkedCount++
+		}
+	}
+	if genCount < linkedCount {
+		t.Errorf("found %d .gen.go files while %d ISA architecture tables are linked", genCount, linkedCount)
 	}
 }

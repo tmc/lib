@@ -16,7 +16,6 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
@@ -339,8 +338,8 @@ func TestCubinAlignToolkitFree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cudasass.DecodeCUBIN(cubinBytes); errors.Is(err, cuda.ErrUnsupported) {
-		t.Skip("native ISA tables excluded in -tags release build")
+	if _, err := cudasass.DecodeCUBIN(cubinBytes); errors.Is(err, cudasass.ErrNoISATables) {
+		t.Skipf("skipping toolkit-free native CUBIN decode check: %v", err)
 	}
 	// Write raw align.cubin ONLY (no align.sass sidecar).
 	if err := os.WriteFile(filepath.Join(pkgDir, "align.cubin"), cubinBytes, 0o600); err != nil {

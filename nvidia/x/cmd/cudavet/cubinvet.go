@@ -231,7 +231,7 @@ func vetCubinFile(cubinPath, sassPath, archFilter string, spec HostLaunchSpec, o
 	} else if needDisasm {
 		dis, err = cudasass.DecodeCUBIN(data)
 		if errors.Is(err, cuda.ErrUnsupported) {
-			dis, err = cudasass.DisassembleCUBIN(data)
+			dis, err = (cudasass.NvdisasmSource{}).DisassembleCUBIN(data)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("disassemble %s: %w (or supply -sass)", filepath.Base(cubinPath), err)

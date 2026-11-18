@@ -1,6 +1,7 @@
 package sass
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
@@ -63,8 +64,8 @@ func TestSingleOperandMutationSweep(t *testing.T) {
 		}
 	}
 
-	minFloor := 1000
-	if hasNativeISATables() {
+	minFloor := 500
+	if hasAnyNativeISATable() {
 		cubinFixtures := []string{
 			filepath.Join("testdata", "roundtrip", "sm121a-roundtrip.cubin.hex"),
 			filepath.Join("testdata", "effects-sm90.cubin.hex"),
@@ -73,9 +74,13 @@ func TestSingleOperandMutationSweep(t *testing.T) {
 			filepath.Join("testdata", "fault", "fault.cubin.hex"),
 			filepath.Join("testdata", "hierarchy", "control.sm_121a.cubin.hex"),
 		}
+		decodedAny := false
 		for _, path := range cubinFixtures {
 			raw := mustReadCubinHex(t, path)
 			d1, err := DecodeCUBIN(raw)
+			if errors.Is(err, ErrNoISATables) {
+				continue
+			}
 			if err != nil {
 				t.Fatalf("DecodeCUBIN(%s): %v", path, err)
 			}
@@ -83,6 +88,7 @@ func TestSingleOperandMutationSweep(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DecodeCUBIN(%s): %v", path, err)
 			}
+			decodedAny = true
 			for i, fn := range d1.Functions {
 				// Only include functions that self-compare Equal (i.e. have no
 				// unmodeled side-effecting instructions).
@@ -95,8 +101,12 @@ func TestSingleOperandMutationSweep(t *testing.T) {
 				}
 			}
 		}
-	} else {
-		minFloor = 500
+		if decodedAny {
+			minFloor = 900
+		}
+		if hasNativeISATables() {
+			minFloor = 1000
+		}
 	}
 
 	total, diff, unk := runSingleOperandMutationSweep(t, pairs, 1100)

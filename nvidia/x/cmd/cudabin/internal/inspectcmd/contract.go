@@ -319,7 +319,7 @@ func loadContractDisassembly(cubinFile, sassFile string, cubin []byte) (*sass.Di
 	}
 	dis, err := sass.DecodeCUBIN(cubin)
 	if errors.Is(err, cuda.ErrUnsupported) {
-		dis, err = sass.DisassembleCUBIN(cubin)
+		dis, err = (sass.NvdisasmSource{}).DisassembleCUBIN(cubin)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("disassemble %s: %w (or supply -sass)", filepath.Base(cubinFile), err)

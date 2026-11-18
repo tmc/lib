@@ -1,9 +1,8 @@
-//go:build !release
-
 package sass_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"reflect"
@@ -60,6 +59,11 @@ func assertContractsEqual(t *testing.T, label string, got, want *sass.Contract) 
 }
 
 func TestContractsIdenticalBothPaths(t *testing.T) {
+	for _, reqSM := range []string{"sm_90a", "sm_121a"} {
+		if _, err := sass.Decode(reqSM, [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
+			t.Skipf("skipping native Decode contract differential check (%s): %v", reqSM, err)
+		}
+	}
 	pairs := []struct {
 		cubin string
 		sass  string
@@ -147,6 +151,11 @@ func TestContractsIdenticalBothPaths(t *testing.T) {
 }
 
 func TestConsumersAgreeAcrossSources(t *testing.T) {
+	for _, reqSM := range []string{"sm_90a", "sm_121a"} {
+		if _, err := sass.Decode(reqSM, [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
+			t.Skipf("skipping native Decode consumer differential check (%s): %v", reqSM, err)
+		}
+	}
 	pairs := []struct {
 		cubin string
 		sass  string

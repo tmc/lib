@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 )
 
 func TestRunNativeCubinToolkitFree(t *testing.T) {
+	origPath := os.Getenv("PATH")
 	dir := t.TempDir()
 	fakeBin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
@@ -41,9 +43,9 @@ func TestRunNativeCubinToolkitFree(t *testing.T) {
 	if err := os.WriteFile(rawCubinPath, rawCubin, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sass.DecodeCUBIN(rawCubin); errors.Is(err, cuda.ErrUnsupported) {
-		// Under -tags release (no ISA tables), copy sidecar .sass beside raw .cubin
-		// to verify sidecar-backed CUBIN equivalence still works toolkit-free.
+	if _, err := sass.DecodeCUBIN(rawCubin); errors.Is(err, sass.ErrNoISATables) {
+		// When local ISA tables are not generated, copy sidecar .sass beside raw
+		// .cubin to verify sidecar-backed CUBIN equivalence still works toolkit-free.
 		sassCopy, sErr := os.ReadFile(rtSassPath)
 		if sErr != nil {
 			t.Fatal(sErr)
@@ -117,5 +119,27 @@ func TestRunNativeCubinToolkitFree(t *testing.T) {
 	}
 	if code := Run([]string{sm75HexPath, sm75HexPath}); code != 1 {
 		t.Fatalf("Run(sm_75, sm_75) = %d, want 1", code)
+	}
+
+	// Standalone .cubin without sidecar falls back to nvdisasm -hex when ISA tables are absent.
+	if runtime.GOOS != "windows" {
+		standalonePath := filepath.Join(dir, "standalone.cubin")
+		if err := os.WriteFile(standalonePath, rawCubin, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sassFixture := filepath.Join(dir, "fixture_no_sidecar.txt")
+		if err := os.WriteFile(sassFixture, sassBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		realFake := "#!/bin/sh\ncase \"$1\" in --version|--help|-V|-h) exit 1;; esac\n" +
+			"hex=0\nfor a in \"$@\"; do case \"$a\" in --print-instruction-encoding|-hex) hex=1;; esac; done\n" +
+			"if [ \"$hex\" = 1 ]; then cat '" + sassFixture + "'; else sed -E 's#/\\* 0x[0-9a-fA-F]+ \\*/##g' '" + sassFixture + "'; fi\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte(realFake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+origPath)
+		if code := Run([]string{standalonePath, rtSassPath}); code != 0 {
+			t.Fatalf("Run(standalone.cubin, .sass) = %d, want 0", code)
+		}
 	}
 }

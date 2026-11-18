@@ -146,8 +146,8 @@ class CudaCheckSubprocessTests(unittest.TestCase):
             self.assertEqual(unk_res.exit_code, 3)
             self.assertEqual(unk_res.verdict, "unknown")
 
-            # Also verify .cubin + .sass sidecar equivalence under -tags release
-            # (where embedded ISA tables are held back and sidecar encodings are verified).
+            # Also verify .cubin + .sass sidecar equivalence on clean builds
+            # (where ISA tables are omitted and sidecar encodings are verified).
             cubin_path = Path(tmp) / "triton_add_vec4.cubin"
             hex_text = (THIRDPARTY_DIR / "triton_add_vec4.cubin.hex").read_text(encoding="utf-8")
             raw_cubin = bytes.fromhex("".join(hex_text.split()))

@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
 func writeTempFile(t *testing.T, name, content string) string {
@@ -231,5 +236,115 @@ func TestSASSFaultCommand(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSASSCubinSidecarAndNvdisasmFallback(t *testing.T) {
+	dir := t.TempDir()
+	fakeBin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(dir, "nvdisasm-called")
+	failScript := "#!/bin/sh\necho called > '" + sentinel + "'\nexit 99\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte(failScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origPath := os.Getenv("PATH")
+	t.Setenv("PATH", fakeBin)
+	t.Setenv("CUDA_HOME", dir)
+	t.Setenv("CUDA_PATH", dir)
+
+	rtHex := filepath.Join("..", "..", "isa", "sass", "testdata", "roundtrip", "sm121a-roundtrip.cubin.hex")
+	rtSASS := filepath.Join("..", "..", "isa", "sass", "testdata", "roundtrip", "sm121a-roundtrip.sass")
+
+	// 1. .cubin.hex with adjacent .sass sidecar succeeds without invoking nvdisasm.
+	var out bytes.Buffer
+	if err := runSASSEquivCommand([]string{rtHex, rtSASS}, &out); err != nil {
+		t.Fatalf("sass-equiv(.cubin.hex, .sass): %v", err)
+	}
+	if !strings.Contains(out.String(), "intmix: equal") {
+		t.Fatalf("unexpected sass-equiv output:\n%s", out.String())
+	}
+
+	// 2. Raw .cubin with adjacent .sass sidecar succeeds without invoking nvdisasm,
+	// and rejects a tampered .text byte when sidecar verification runs.
+	hexBytes, err := os.ReadFile(rtHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCubin, err := hex.DecodeString(strings.Join(strings.Fields(string(hexBytes)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sassBytes, err := os.ReadFile(rtSASS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cubinPath := filepath.Join(dir, "kernel.cubin")
+	sidecarPath := filepath.Join(dir, "kernel.sass")
+	if err := os.WriteFile(cubinPath, rawCubin, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sidecarPath, sassBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runSASSEquivCommand([]string{cubinPath, rtSASS}, &out); err != nil {
+		t.Fatalf("sass-equiv(.cubin+sidecar, .sass): %v", err)
+	}
+	if _, err := os.Stat(sentinel); err == nil {
+		t.Fatal("nvdisasm was unexpectedly invoked when .sass sidecar was present")
+	}
+
+	if _, decErr := cudasass.DecodeCUBIN(rawCubin); errors.Is(decErr, cudasass.ErrNoISATables) {
+		parsed, pErr := cudasass.ParseString(string(sassBytes))
+		if pErr != nil {
+			t.Fatal(pErr)
+		}
+		enc := parsed.Functions[0].Instructions[0].Encoding.Bytes()
+		idx := bytes.Index(rawCubin, enc[:])
+		if idx < 0 {
+			t.Fatal("first instruction encoding not found in raw cubin")
+		}
+		tampered := bytes.Clone(rawCubin)
+		tampered[idx] ^= 0x01
+		tamperedCubin := filepath.Join(dir, "tampered.cubin")
+		if err := os.WriteFile(tamperedCubin, tampered, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tampered.sass"), sassBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		if err := runSASSEquivCommand([]string{tamperedCubin, rtSASS}, &out); err == nil || !strings.Contains(err.Error(), "disagrees with .text.") {
+			t.Fatalf("tampered .cubin with mismatched sidecar got err=%v, want encoding disagreement", err)
+		}
+	}
+
+	// 3. Standalone .cubin without sidecar falls back to nvdisasm -hex when ISA tables are absent.
+	if runtime.GOOS != "windows" {
+		standalone := filepath.Join(dir, "standalone.cubin")
+		if err := os.WriteFile(standalone, rawCubin, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sassFixture := filepath.Join(dir, "fixture_no_sidecar.txt")
+		if err := os.WriteFile(sassFixture, sassBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		realFake := "#!/bin/sh\ncase \"$1\" in --version|--help|-V|-h) exit 1;; esac\n" +
+			"hex=0\nfor a in \"$@\"; do case \"$a\" in --print-instruction-encoding|-hex) hex=1;; esac; done\n" +
+			"if [ \"$hex\" = 1 ]; then cat '" + sassFixture + "'; else sed -E 's#/\\* 0x[0-9a-fA-F]+ \\*/##g' '" + sassFixture + "'; fi\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte(realFake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+origPath)
+		out.Reset()
+		if err := runSASSEquivCommand([]string{standalone, rtSASS}, &out); err != nil {
+			t.Fatalf("standalone .cubin nvdisasm fallback: %v", err)
+		}
+		if !strings.Contains(out.String(), "intmix: equal") {
+			t.Fatalf("standalone .cubin output:\n%s", out.String())
+		}
 	}
 }

@@ -70,6 +70,11 @@ stderr 'model configuration hashes'
 ! exec cudaprof certify -model config.json -settings settings.cfg -sass empty.sass -o empty_manifest.json triton_add_vec4.cubin
 stderr 'has no function'
 
+# 4. cudaprof sass-equiv: verify .cubin + .sass sidecar equivalence on clean
+# builds without nvdisasm.
+exec cudaprof sass-equiv triton_add_vec4.cubin triton_add_vec4.cubin
+stdout 'add_kernel: equal'
+
 -- empty.sass --
 	.target	sm_121a
 -- config.json --

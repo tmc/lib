@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -67,5 +68,53 @@ func TestVetTritonCubinExample(t *testing.T) {
 	stderr.Reset()
 	if code := runMain([]string{"-cubin", corruptCubin, "-sass", sassPath}, &stdout, &stderr); code != 2 {
 		t.Fatalf("corrupt cubin code = %d, want 2 (stderr=%s)", code, stderr.String())
+	}
+
+	// 4. Standalone .cubin with no .sass sidecar falls back to nvdisasm -hex
+	// (--print-instruction-encoding) when local ISA tables are absent.
+	if runtime.GOOS != "windows" {
+		cleanRaw, err := readCubin(cubinPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		noSidecarDir := t.TempDir()
+		standaloneCubin := filepath.Join(noSidecarDir, "standalone.cubin")
+		if err := os.WriteFile(standaloneCubin, cleanRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fakeBin := filepath.Join(noSidecarDir, "bin")
+		if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sassText, err := os.ReadFile(sassPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sassFixture := filepath.Join(noSidecarDir, "fixture.sass")
+		if err := os.WriteFile(sassFixture, sassText, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Realistic fake nvdisasm: emits encoding hex comments only when
+		// --print-instruction-encoding (or -hex) is requested.
+		script := "#!/bin/sh\ncase \"$1\" in --version|--help|-V|-h) exit 1;; esac\n" +
+			"hex=0\nfor a in \"$@\"; do case \"$a\" in --print-instruction-encoding|-hex) hex=1;; esac; done\n" +
+			"if [ \"$hex\" = 1 ]; then cat '" + sassFixture + "'; else sed -E 's#/\\* 0x[0-9a-fA-F]+ \\*/##g' '" + sassFixture + "'; fi\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		stdout.Reset()
+		stderr.Reset()
+		if code := runMain([]string{"-json", "-cubin", standaloneCubin}, &stdout, &stderr); code != 0 {
+			t.Fatalf("standalone cubin nvdisasm fallback code = %d, want 0; stderr=%s", code, stderr.String())
+		}
+		var sv Verdict
+		if err := json.Unmarshal(stdout.Bytes(), &sv); err != nil {
+			t.Fatalf("unmarshal standalone verdict: %v", err)
+		}
+		if !sv.LaunchOK || !sv.EncodingsVerified || !sv.ContractComplete {
+			t.Fatalf("standalone verdict flags = %+v", sv)
+		}
 	}
 }

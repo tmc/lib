@@ -32,8 +32,9 @@ func (f localModFile) Lstat() (os.FileInfo, error)  { return f.info, nil }
 func (f localModFile) Open() (io.ReadCloser, error) { return os.Open(f.diskPath) }
 
 // TestReleaseReadinessAndProxyConsumer verifies release-prep invariants
-// (hold-back pending user decision on ISA decoder tables and CuTeDSL cubins)
-// and external GOWORK=off module consumer builds from a local file:// GOPROXY.
+// (generated SASS ISA decoder tables removed from git and CuTeDSL cubins
+// omitted) and external GOWORK=off module consumer builds from a local file://
+// GOPROXY.
 func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping release archive and proxy consumer test in -short mode")
@@ -79,8 +80,8 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 		}
 	}
 
-	// 3. Verify CuTeDSL compiled cubins/sass are absent from the tree and -tags release
-	// excludes all isa_sm*.gen.go tables.
+	// 3. Verify CuTeDSL compiled cubins/sass are absent from the tree and git
+	// tracks zero isa_sm*.gen.go files.
 	nvidiaRoot := filepath.Join(repoRoot, "nvidia")
 	secretRE := regexp.MustCompile(`(AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA|OPENSSH|EC) PRIVATE KEY-----|ghp_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{34})`)
 	err = filepath.WalkDir(nvidiaRoot, func(p string, d fs.DirEntry, err error) error {
@@ -112,14 +113,29 @@ func TestReleaseReadinessAndProxyConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	listCmd := exec.Command("go", "list", "-C", nvidiaRoot, "-tags", "release", "-f", "{{.GoFiles}}", "./x/isa/sass")
-	listCmd.Env = cmdwork.Env(t, os.Environ())
-	listOut, err := listCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list -tags release ./x/isa/sass: %v\n%s", err, listOut)
+	if _, gErr := exec.LookPath("git"); gErr == nil {
+		if revErr := exec.Command("git", "-C", repoRoot, "rev-parse", "--is-inside-work-tree").Run(); revErr == nil {
+			lsOut, lErr := exec.Command("git", "-C", repoRoot, "ls-files", "--", "*isa_sm*.gen.go").CombinedOutput()
+			if lErr != nil {
+				t.Fatalf("git ls-files *isa_sm*.gen.go: %v\n%s", lErr, lsOut)
+			}
+			if tracked := strings.TrimSpace(string(lsOut)); tracked != "" {
+				t.Fatalf("git ls-files still tracks isa_sm*.gen.go:\n%s", tracked)
+			}
+		}
 	}
-	if strings.Contains(string(listOut), "isa_sm") {
-		t.Fatalf("go list -tags release ./x/isa/sass still includes isa_sm*.gen.go: %s", strings.TrimSpace(string(listOut)))
+
+	localGenFiles, _ := filepath.Glob(filepath.Join(nvidiaRoot, "x", "isa", "sass", "isa_sm*.gen.go"))
+	if len(localGenFiles) == 0 {
+		listCmd := exec.Command("go", "list", "-C", nvidiaRoot, "-f", "{{.GoFiles}}", "./x/isa/sass")
+		listCmd.Env = cmdwork.Env(t, os.Environ())
+		listOut, err := listCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list ./x/isa/sass: %v\n%s", err, listOut)
+		}
+		if strings.Contains(string(listOut), "isa_sm") {
+			t.Fatalf("go list ./x/isa/sass unexpectedly includes isa_sm*.gen.go: %s", strings.TrimSpace(string(listOut)))
+		}
 	}
 
 	// 4. Assemble release-shaped v0.1.0 module archives (excluding isa_sm*.gen.go and
@@ -257,8 +273,8 @@ import (
 
 func main() {
 	_, _ = elfinspect.Arch(bytes.NewReader(nil))
-	if _, err := sass.Decode("sm_121a", [16]byte{}); !errors.Is(err, cuda.ErrUnsupported) {
-		panic(fmt.Sprintf("Decode err = %v, want cuda.ErrUnsupported", err))
+	if _, err := sass.Decode("sm_121a", [16]byte{}); !errors.Is(err, sass.ErrNoISATables) || !errors.Is(err, cuda.ErrUnsupported) {
+		panic(fmt.Sprintf("Decode err = %v, want wrapping sass.ErrNoISATables and cuda.ErrUnsupported", err))
 	}
 	d, err := sass.ParseString("\t.target sm_121a\n\t.section .text.k,\"ax\",@progbits\nk:\n\t/*0000*/ EXIT ;\n")
 	if err != nil || len(d.Functions) != 1 {
@@ -304,23 +320,18 @@ func main() {
 		t.Fatalf("external consumer GOWORK=off go mod tidy failed: %v\n%s", err, out)
 	}
 
-	// Verify external consumer builds cleanly BOTH with default tags (no -tags release)
-	// and with -tags release against the release-shaped module zip.
-	for _, buildArgs := range [][]string{
-		{"build", "-o", filepath.Join(consumerDir, "consumer-default"), "."},
-		{"build", "-tags", "release", "-o", filepath.Join(consumerDir, "consumer-release"), "."},
-	} {
-		consumerBin := buildArgs[len(buildArgs)-2]
-		buildCmd := exec.Command("go", buildArgs...)
-		buildCmd.Dir = consumerDir
-		buildCmd.Env = consumerEnv
-		if out, err := buildCmd.CombinedOutput(); err != nil {
-			t.Fatalf("external consumer GOWORK=off go %v failed: %v\n%s", buildArgs, err, out)
-		}
-		runOut, err := exec.Command(consumerBin).CombinedOutput()
-		if err != nil || strings.TrimSpace(string(runOut)) != "equal" {
-			t.Fatalf("external consumer run (%v): err=%v out=%q, want %q", buildArgs, err, string(runOut), "equal")
-		}
+	// Verify external consumer builds cleanly with plain go build . against the
+	// release-shaped module zip and observes sass.ErrNoISATables.
+	consumerBin := filepath.Join(consumerDir, "consumer")
+	buildCmd := exec.Command("go", "build", "-o", consumerBin, ".")
+	buildCmd.Dir = consumerDir
+	buildCmd.Env = consumerEnv
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("external consumer GOWORK=off go build . failed: %v\n%s", err, out)
+	}
+	runOut, err := exec.Command(consumerBin).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(runOut)) != "equal" {
+		t.Fatalf("external consumer run: err=%v out=%q, want %q", err, string(runOut), "equal")
 	}
 }
 

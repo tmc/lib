@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -271,6 +272,43 @@ func TestCubinVetTritonAndCuTeDSL(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := runCubinVet([]string{"-json", "-sass", filepath.Join(dir, "triton_add_vec4.sass"), "-offsets", "4,0,0", rawPath}, &stdout, &stderr); code != 1 {
 		t.Fatalf("raw .cubin misaligned exit = %d, want 1; stderr=%s", code, stderr.String())
+	}
+
+	// Standalone .cubin with no .sass sidecar falls back to nvdisasm -hex
+	// (--print-instruction-encoding) and verifies encodings when ISA tables are absent.
+	if runtime.GOOS != "windows" {
+		fakeBin := filepath.Join(tmp, "bin")
+		if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sassText, err := os.ReadFile(filepath.Join(dir, "triton_add_vec4.sass"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sassFixture := filepath.Join(tmp, "fixture.sass")
+		if err := os.WriteFile(sassFixture, sassText, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\ncase \"$1\" in --version|--help|-V|-h) exit 1;; esac\n" +
+			"hex=0\nfor a in \"$@\"; do case \"$a\" in --print-instruction-encoding|-hex) hex=1;; esac; done\n" +
+			"if [ \"$hex\" = 1 ]; then cat '" + sassFixture + "'; else sed -E 's#/\\* 0x[0-9a-fA-F]+ \\*/##g' '" + sassFixture + "'; fi\n"
+		if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		stdout.Reset()
+		stderr.Reset()
+		if code := runCubinVet([]string{"-json", "-offsets", "4,0,0", rawPath}, &stdout, &stderr); code != 1 {
+			t.Fatalf("standalone .cubin nvdisasm fallback exit = %d, want 1; stderr=%s", code, stderr.String())
+		}
+		var rep CubinVetReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal standalone report: %v", err)
+		}
+		if !rep.EncodingsVerified {
+			t.Fatal("standalone .cubin nvdisasm fallback left encodings_verified=false, want true")
+		}
 	}
 }
 

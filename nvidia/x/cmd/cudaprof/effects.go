@@ -21,7 +21,7 @@ import (
 func decodeOrDisassembleCUBIN(cubin []byte) (*sass.Disassembly, error) {
 	dis, err := sass.Native.DisassembleCUBIN(cubin)
 	if errors.Is(err, cuda.ErrUnsupported) {
-		return sass.DisassembleCUBIN(cubin)
+		return (sass.NvdisasmSource{}).DisassembleCUBIN(cubin)
 	}
 	return dis, err
 }

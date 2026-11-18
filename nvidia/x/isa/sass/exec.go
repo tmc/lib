@@ -52,6 +52,9 @@ func build(g *graph, side int, f *Function) (fx *fn) {
 // 128-bit instruction encodings, probing the known table architectures when
 // the caller did not supply one.
 func resolveDecodeSM(f *Function, sm string) string {
+	if !hasAnyNativeISATable() {
+		return ""
+	}
 	if sm != "" {
 		if _, err := tableForSM(sm); err == nil {
 			return sm
@@ -70,6 +73,9 @@ func resolveDecodeSM(f *Function, sm string) string {
 		return ""
 	}
 	for _, cand := range []string{"sm_90a", "sm_121a", "sm_100a"} {
+		if _, err := tableForSM(cand); err != nil {
+			continue
+		}
 		ok := true
 		for _, in := range sample {
 			d, err := Decode(cand, in.Encoding.Bytes())
@@ -701,6 +707,9 @@ func (x *blockExec) inst(in Instruction) {
 }
 
 func (x *blockExec) decodedSignature(in Instruction, op, base string, ops []string) (dsts []operand, dWidths []int, srcs []string, sWidths []int, ok bool) {
+	if x.fx.sm == "" {
+		return nil, nil, nil, nil, false
+	}
 	d, err := Decode(x.fx.sm, in.Encoding.Bytes())
 	if err != nil || BaseOpcode(d.Opcode) != base || len(d.Operands) != len(ops) {
 		return nil, nil, nil, nil, false

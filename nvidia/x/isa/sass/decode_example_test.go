@@ -1,9 +1,7 @@
-//go:build !release
-
 package sass_test
 
 import (
-	"encoding/binary"
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -15,17 +13,27 @@ import (
 )
 
 func ExampleDecode() {
-	var word [16]byte
-	binary.LittleEndian.PutUint64(word[0:8], 0x0000df00ff017b82)
-	binary.LittleEndian.PutUint64(word[8:16], 0x000fe40000000800)
-
-	inst, err := sass.Decode("sm_121a", word)
+	const listing = "\t.target sm_121a\n\t.section .text.k,\"ax\",@progbits\nk:\n" +
+		"\t/*0000*/ LDC R1, c[0x0][0x37c] ; /* 0x0000df00ff017b82 */\n" +
+		"\t                                 /* 0x000fe40000000800 */\n"
+	dis, err := sass.ParseString(listing)
 	if err != nil {
 		panic(err)
 	}
-	fmt.Printf("%s %s (stall=%d)\n", inst.Opcode, inst.Instruction(0, sass.Encoding{}).Operands, inst.Control.Stall)
+	in := dis.Functions[0].Instructions[0]
+
+	inst, err := sass.Decode("sm_121a", in.Encoding.Bytes())
+	switch {
+	case err == nil:
+		fmt.Printf("%s %s\n", inst.Opcode, inst.Instruction(0, in.Encoding).Operands)
+	case errors.Is(err, sass.ErrNoISATables):
+		// Without locally generated ISA tables, fall back to the parsed listing.
+		fmt.Printf("%s %s\n", in.Opcode, in.Operands)
+	default:
+		panic(err)
+	}
 	// Output:
-	// LDC R1, c[0x0][0x37c] (stall=2)
+	// LDC R1, c[0x0][0x37c]
 }
 
 func ExampleDecodeCUBIN() {
@@ -38,6 +46,13 @@ func ExampleDecodeCUBIN() {
 		panic(err)
 	}
 	dis, err := sass.DecodeCUBIN(cubin)
+	if errors.Is(err, sass.ErrNoISATables) {
+		sidecar, sErr := os.ReadFile("testdata/effects-sm90.sass")
+		if sErr != nil {
+			panic(sErr)
+		}
+		dis, err = sass.Parse(bytes.NewReader(sidecar))
+	}
 	if err != nil {
 		panic(err)
 	}
@@ -45,6 +60,12 @@ func ExampleDecodeCUBIN() {
 	fmt.Printf("target=%s kernel=%s first=%s\n", dis.Target, fn.Name, fn.Instructions[0].Opcode)
 	// Output:
 	// target=sm_90 kernel=fill first=LDC
+}
+
+func ExampleErrNoISATables() {
+	fmt.Println(errors.Is(sass.ErrNoISATables, cuda.ErrUnsupported))
+	// Output:
+	// true
 }
 
 func ExampleSM121aLatencies() {

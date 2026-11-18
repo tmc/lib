@@ -223,7 +223,7 @@ func loadCubinSASS(path string) (*cubinSASS, error) {
 	} else {
 		d, err = cudasass.Native.DisassembleCUBIN(data)
 		if errors.Is(err, cuda.ErrUnsupported) {
-			d, err = cudasass.DisassembleCUBIN(data)
+			d, err = (cudasass.NvdisasmSource{}).DisassembleCUBIN(data)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("disassemble %s: %w (or write %s with nvdisasm -hex)", base, err, filepath.Base(listing))

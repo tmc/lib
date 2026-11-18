@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -90,6 +92,20 @@ func disassembleSASSCubin(path string, data []byte) (*cudasass.Disassembly, erro
 	if !errors.Is(err, cuda.ErrUnsupported) {
 		return nil, fmt.Errorf("disassemble cubin %s: %w", path, err)
 	}
+	sidecar := sassCubinSidecarPath(path)
+	if text, sErr := os.ReadFile(sidecar); sErr == nil {
+		sd, pErr := cudasass.ParseString(string(text))
+		if pErr != nil {
+			return nil, fmt.Errorf("parse %s: %w", filepath.Base(sidecar), pErr)
+		}
+		if vErr := verifySASSCubinSidecar(data, sd); vErr != nil {
+			return nil, fmt.Errorf("%s does not match %s: %w", filepath.Base(sidecar), filepath.Base(path), vErr)
+		}
+		if len(sd.Functions) == 0 {
+			return nil, fmt.Errorf("disassemble cubin %s: no functions found", path)
+		}
+		return sd, nil
+	}
 	res, disErr := (cudasass.Disassembler{}).Disassemble(context.Background(), data, cudasass.Options{PrintCode: true, PrintHex: true})
 	if disErr != nil {
 		return nil, fmt.Errorf("disassemble cubin %s: %w", path, errors.Join(err, disErr))
@@ -102,6 +118,67 @@ func disassembleSASSCubin(path string, data []byte) (*cudasass.Disassembly, erro
 		return nil, fmt.Errorf("disassemble cubin %s: no functions found", path)
 	}
 	return dis, nil
+}
+
+func sassCubinSidecarPath(path string) string {
+	base := path
+	if strings.HasSuffix(strings.ToLower(base), ".hex") {
+		base = base[:len(base)-len(".hex")]
+	}
+	if strings.HasSuffix(strings.ToLower(base), ".cubin") {
+		base = base[:len(base)-len(".cubin")]
+	}
+	return base + ".sass"
+}
+
+func verifySASSCubinSidecar(cubin []byte, dis *cudasass.Disassembly) error {
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
+	if err != nil {
+		return err
+	}
+	defer ef.Close()
+	sm, _ := elfinspect.Arch(bytes.NewReader(cubin))
+	stride := uint64(16)
+	if sm > 0 && sm < 70 {
+		stride = 8
+	}
+	ks, err := elfinspect.Kernels(ef)
+	if err != nil {
+		return err
+	}
+	for _, k := range ks {
+		fn := dis.Function(k.Name)
+		if fn == nil {
+			return fmt.Errorf("missing function %s", k.Name)
+		}
+		sec := ef.Section(".text." + k.Name)
+		if sec == nil {
+			return fmt.Errorf("missing .text.%s", k.Name)
+		}
+		code, err := sec.Data()
+		if err != nil {
+			return err
+		}
+		if uint64(len(fn.Instructions))*stride != uint64(len(code)) {
+			return fmt.Errorf("%s lists %d instructions, .text.%s has %d", fn.Name, len(fn.Instructions), k.Name, uint64(len(code))/stride)
+		}
+		for i, in := range fn.Instructions {
+			wantAddr := uint64(i) * stride
+			if in.Address != wantAddr {
+				return fmt.Errorf("%s[%d] address %#x, want %#x", fn.Name, i, in.Address, wantAddr)
+			}
+			if stride == 16 {
+				if !in.Encoding.Present() {
+					return fmt.Errorf("%s+%#x missing 16-byte encoding", fn.Name, in.Address)
+				}
+				b := in.Encoding.Bytes()
+				if !bytes.Equal(code[wantAddr:wantAddr+16], b[:]) {
+					return fmt.Errorf("%s+%#x encoding disagrees with .text.%s", fn.Name, in.Address, k.Name)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // selectSASSFunctions returns the functions in dis matching kernel, or all
