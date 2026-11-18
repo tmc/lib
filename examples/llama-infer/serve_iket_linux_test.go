@@ -393,25 +393,10 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 		t.Fatalf("unexpected live calibration: %+v", liveCal)
 	}
 
-	// VerifySleepBracket bounds each stamp's launch turnaround by 40 us of
-	// host time, which a loaded host can exceed. An attempt in which the
-	// host itself saw a stamp's launch and synchronize take longer cannot
-	// be judged by that bound, so it is retried; the first attempt within
-	// it must verify. In GB10 package runs the first attempts have taken
-	// 41 to 46 us and later ones 7 to 12 us; the switch has come as late as
-	// the eighth attempt, and some runs saw ten slow attempts.
-	const (
-		maxTurnaroundNs = 40_000
-		maxAttempts     = 100
-	)
 	var devBefore, devAfter, hostBeforeSleep, hostAfterSleep uint64
-	var turnarounds []uint64
-	for attempt := 0; ; attempt++ {
-		if attempt == maxAttempts {
-			t.Fatalf("live sleep bracket: no attempt of %d launched and synchronized both stamps within %d ns; turnarounds %v ns", maxAttempts, maxTurnaroundNs, turnarounds)
-		}
+	turnarounds, err := firstQuickAttempt(func() (uint64, error) {
 		var launch0, done1 uint64
-		err = dev.WithContext(func() error {
+		err := dev.WithContext(func() error {
 			var err error
 			if launch0, err = iket.MonotonicNanos(); err != nil {
 				return err
@@ -443,14 +428,10 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 			devBefore, devAfter, err = tsBracket.readSpan(dev)
 			return err
 		})
-		if err != nil {
-			t.Fatalf("live sleep bracket execution: %v", err)
-		}
-		turn := max(hostBeforeSleep-launch0, done1-hostAfterSleep)
-		turnarounds = append(turnarounds, turn)
-		if turn <= maxTurnaroundNs {
-			break
-		}
+		return max(hostBeforeSleep-launch0, done1-hostAfterSleep), err
+	})
+	if err != nil {
+		t.Fatalf("live sleep bracket: %v", err)
 	}
 	t.Logf("live sleep bracket: %d attempts, launch turnarounds %v ns", len(turnarounds), turnarounds)
 	liveRes, err := liveCal.VerifySleepBracket(hostBeforeSleep, hostAfterSleep, devBefore, devAfter)
