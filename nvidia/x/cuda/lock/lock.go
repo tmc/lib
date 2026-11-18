@@ -43,6 +43,10 @@ type dirHold struct {
 	retiredInfo  os.FileInfo
 	ownerRemoved bool
 	cleanupOnly  bool
+
+	// priorHeld is the GPU_LOCK_HELD value a root acquisition replaced
+	// when it exported its own, restored on release.
+	priorHeld string
 }
 
 var (
@@ -256,8 +260,13 @@ func (h *Handle) releaseRoot(g *namespaceGuard, hold *dirHold, removeDir func(st
 	h.released = true
 	// A canceled admission never exported authority. Its cleanup must leave
 	// any preexisting or subsequently changed environment value intact.
+	// A released root restores the value its acquisition replaced.
 	if !hold.cleanupOnly && isDefaultDir(h.dir) && os.Getenv("GPU_LOCK_HELD") == strconv.Itoa(h.owner.PID) {
-		_ = os.Unsetenv("GPU_LOCK_HELD")
+		if hold.priorHeld != "" {
+			_ = os.Setenv("GPU_LOCK_HELD", hold.priorHeld)
+		} else {
+			_ = os.Unsetenv("GPU_LOCK_HELD")
+		}
 	}
 	return nil
 }
@@ -397,6 +406,7 @@ func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *
 		// Environment authority must not escape before BOTH guard operations
 		// succeed. A failed root admission retains only cleanup custody.
 		if handle != nil && !handle.isNested && isDefaultDir(handle.dir) {
+			handle.hold.priorHeld = os.Getenv("GPU_LOCK_HELD")
 			_ = os.Setenv("GPU_LOCK_HELD", strconv.Itoa(handle.owner.PID))
 		}
 	}()
