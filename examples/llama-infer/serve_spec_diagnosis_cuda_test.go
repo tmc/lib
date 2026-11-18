@@ -87,8 +87,11 @@ func TestServeSpecWidthDiagnosis(t *testing.T) {
 		t.Skip("native diagnostic")
 	}
 	arm := os.Getenv("LANE09_DIAGNOSTIC_ARM")
+	if arm == "" {
+		t.Skip("LANE09_DIAGNOSTIC_ARM is empty: diagnostic needs its source overlay to call specCaptureDiagnostic")
+	}
 	if arm != "margin" && arm != "no_rewarm" && arm != "serial_rewarm" {
-		t.Fatal("unknown diagnostic arm")
+		t.Fatalf("unknown diagnostic arm %q", arm)
 	}
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" {
