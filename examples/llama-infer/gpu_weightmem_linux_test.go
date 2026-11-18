@@ -92,11 +92,20 @@ func TestCUDAHalfWeightsHalveDeviceMemory(t *testing.T) {
 		t.Errorf("the driver sized the f16 allocation at %d bytes against f32's %d; want exactly half", f16Alloc, f32Alloc)
 	}
 
-	// Free memory has to fall by at least what was allocated, on any device.
-	// It may fall by more here, since this one shares its memory with the host
-	// and the half path packs into a host buffer; the implied ratio is logged
-	// rather than asserted for that reason.
-	if f32Free < int64(f32Tracked) || f16Free < int64(f16Tracked) {
+	// Free memory has to fall by at least what was allocated on a device
+	// with its own memory. On an integrated device, such as a GB10, it is
+	// the host's free memory, which moves by tens of megabytes within 50 ms
+	// with nothing allocating: more than the 16 MiB f16 allocation. There
+	// the drop is only logged; the tracker and driver sizes above still
+	// hold exactly. The implied ratio is logged on any device.
+	integrated, err := dev.Attribute(driver.DevAttrIntegrated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if integrated != 0 {
+		t.Logf("integrated device: free memory fell by %d and %d bytes for allocations of %d and %d (not asserted)",
+			f32Free, f16Free, f32Tracked, f16Tracked)
+	} else if f32Free < int64(f32Tracked) || f16Free < int64(f16Tracked) {
 		t.Errorf("free memory fell by %d and %d bytes for allocations of %d and %d; the allocations are not reaching the device",
 			f32Free, f16Free, f32Tracked, f16Tracked)
 	}
