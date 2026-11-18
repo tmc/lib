@@ -96,6 +96,10 @@ func TestServeMmapZeroCopyParityAndStartup(t *testing.T) {
 	if _, err := GetOrCompileEngine(stockCfg); err == nil || !strings.Contains(err.Error(), "-mmap-pack") {
 		t.Fatalf("stock checkpoint with -mmap-weights: err = %v, want a repack refusal", err)
 	}
+	// The compat libcuda (620.70 over kernel module 580.173 on the GB10)
+	// fails cuMemHostRegister with INVALID_VALUE on every read-only file
+	// mapping, aligned or not, where the system libcuda accepts them.
+	skipOnCUDACompatStack(t, "it refuses to register read-only file mappings")
 
 	upload, uploadTime := compileTimed(t, uploadCfg)
 	mapped, mappedTime := compileTimed(t, mappedCfg)
