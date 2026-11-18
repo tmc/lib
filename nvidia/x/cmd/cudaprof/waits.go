@@ -153,7 +153,7 @@ func cubinWaitModule(name string, cubin, listing []byte) *waitModule {
 	if len(listing) > 0 {
 		m.disasm, err = sass.ParseString(string(listing))
 	} else {
-		m.disasm, err = sass.DisassembleCUBIN(cubin)
+		m.disasm, err = decodeOrDisassembleCUBIN(cubin)
 	}
 	if err != nil {
 		m.Unread = err.Error()

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/hex"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -284,4 +286,74 @@ func read(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestCubinAlignToolkitFree runs cubinalign on a raw .cubin fixture with no
+// .sass sidecar and no nvdisasm on PATH, verifying native SASS decoding
+// catches misaligned launches and admits aligned and guarded ones.
+func TestCubinAlignToolkitFree(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("locate go binary: %v", err)
+	}
+	fakeRoot := t.TempDir()
+	onlyGoBin := filepath.Join(fakeRoot, "bin")
+	if err := os.MkdirAll(onlyGoBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(goBin, filepath.Join(onlyGoBin, "go")); err != nil {
+		t.Fatal(err)
+	}
+	// Isolate CUDA_HOME as well as PATH so Linux toolkit discovery cannot fall
+	// back to /usr/local/cuda/bin/nvdisasm; poison bin/nvdisasm to fail loudly if invoked.
+	nvdisasmSentinel := filepath.Join(fakeRoot, "nvdisasm_invoked")
+	poisonScript := "#!/bin/sh\necho invoked > '" + nvdisasmSentinel + "'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(onlyGoBin, "nvdisasm"), []byte(poisonScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", onlyGoBin)
+	t.Setenv("CUDA_HOME", fakeRoot)
+	t.Setenv("CUDA_PATH", "")
+	t.Setenv("CUDA_ROOT", "")
+
+	td := analysistest.TestData()
+	work := t.TempDir()
+	pkgDir := filepath.Join(work, "src", "cubinalign")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Symlink stub github.com/tmc/lib/nvidia packages from testdata/src/github.com
+	if err := os.Symlink(filepath.Join(td, "src", "github.com"), filepath.Join(work, "src", "github.com")); err != nil {
+		t.Fatal(err)
+	}
+
+	hexPath := filepath.Join("..", "..", "isa", "sass", "testdata", "align", "align.cubin.hex")
+	hexRaw, err := os.ReadFile(hexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cubinBytes, err := hex.DecodeString(strings.Join(strings.Fields(string(hexRaw)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Write raw align.cubin ONLY (no align.sass sidecar).
+	if err := os.WriteFile(filepath.Join(pkgDir, "align.cubin"), cubinBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srcBytes, err := os.ReadFile(filepath.Join(td, "src", "cubinalign", "cubinalign.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(srcBytes)
+	src = strings.ReplaceAll(src, "../../../../../isa/sass/testdata/align/align.cubin.hex", "align.cubin")
+	src = strings.ReplaceAll(src, "align.cubin.hex", "align.cubin")
+	if err := os.WriteFile(filepath.Join(pkgDir, "cubinalign.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	analysistest.Run(t, work, cubinAlignAnalyzer, "cubinalign")
+	if _, err := os.Stat(nvdisasmSentinel); err == nil {
+		t.Fatal("cubinalign unexpectedly invoked nvdisasm subprocess")
+	}
 }

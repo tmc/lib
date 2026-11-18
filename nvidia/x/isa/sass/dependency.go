@@ -405,11 +405,11 @@ var opcodeClasses = map[string]OpcodeClass{
 	"BSSY":      {Branch: true},
 	"BSYNC":     {Branch: true},
 	"BRA":       {Branch: true},
-	"BRX":       {Branch: true, Indirect: true},
-	"BRXU":      {Branch: true, Indirect: true},
+	"BRX":       {Branch: true, Indirect: true, width: pairs},
+	"BRXU":      {Branch: true, Indirect: true, width: pairs},
 	"JMP":       {Branch: true},
-	"JMX":       {Branch: true, Indirect: true},
-	"JMXU":      {Branch: true, Indirect: true},
+	"JMX":       {Branch: true, Indirect: true, width: pairs},
+	"JMXU":      {Branch: true, Indirect: true, width: pairs},
 	"KILL":      {Branch: true},
 	"CALL":      {Branch: true},
 	"RET":       {Branch: true, width: pairs}, // RET.REL.NODEC R14 returns to the address in R14:R15
@@ -1003,9 +1003,10 @@ func CanSwap(b BasicBlock, i, j int, arch Arch, policy NumericalPolicy) Legality
 		reasons = append(reasons, "floating-point accumulation order is not reassociable under the declared policy")
 	}
 	// Control codes must survive the move. A barrier the earlier instruction
-	// sets and the later waits on is already an edge above; what remains is
-	// whether the pair's control codes can be recomputed at all.
-	if _, _, err := RecomputeControl(a, c, arch); err != nil {
+	// sets and the later waits on is already an edge above; RecomputeSwap
+	// checks scoreboard waits and recomputes differing stall counts against
+	// [SM121aLatencies] and block-boundary live-in/live-out distances.
+	if _, _, err := RecomputeSwap(b, i, j, arch); err != nil {
 		reasons = append(reasons, "control codes cannot be recomputed: "+err.Error())
 	}
 	if len(reasons) > 0 {
@@ -1015,16 +1016,14 @@ func CanSwap(b BasicBlock, i, j int, arch Arch, policy NumericalPolicy) Legality
 }
 
 // RecomputeControl returns the control codes the two instructions must carry
-// after a and c exchange places, or an error if they cannot be recomputed with
-// confidence.
+// after a and c exchange places without surrounding block context, or an error
+// if they cannot be recomputed from the pair alone.
 //
-// The rule this model can state is narrow and it is stated as such. A barrier
-// index that an instruction sets travels with that instruction; a wait mask
-// travels with the waiter. What this model cannot do is recompute a stall
-// count, because the stall an instruction needs depends on the latency of the
-// instruction now preceding it and no latency table for sm_121a is available
-// here. A swap of two instructions whose stall counts differ is therefore
-// refused rather than approximated.
+// A barrier index that an instruction sets travels with that instruction; a
+// wait mask travels with the waiter. When stall counts differ, the stall each
+// instruction needs depends on surrounding producers, readers, and block
+// boundaries, which an isolated pair does not carry; use [RecomputeSwap] to
+// recompute differing stall counts across a [BasicBlock] with [SM121aLatencies].
 func RecomputeControl(a, c Instruction, arch Arch) (aAfter, cAfter ControlCode, err error) {
 	ca, err1 := DecodeControl(a.Encoding, arch)
 	cc, err2 := DecodeControl(c.Encoding, arch)
@@ -1032,7 +1031,7 @@ func RecomputeControl(a, c Instruction, arch Arch) (aAfter, cAfter ControlCode, 
 		return ControlCode{}, ControlCode{}, fmt.Errorf("decode controls for both instructions on %s: %w", arch, errors.Join(err1, err2))
 	}
 	if ca.Stall != cc.Stall {
-		return ControlCode{}, ControlCode{}, fmt.Errorf("stall counts differ (%d and %d) and no sm_121a latency table is available to recompute them", ca.Stall, cc.Stall)
+		return ControlCode{}, ControlCode{}, fmt.Errorf("stall counts differ (%d and %d); recomputing stalls requires block context (use RecomputeSwap)", ca.Stall, cc.Stall)
 	}
 	if ca.WaitMask != 0 || cc.WaitMask != 0 {
 		return ControlCode{}, ControlCode{}, fmt.Errorf("one instruction waits on a scoreboard barrier; moving it changes when the wait is observed")
@@ -1103,6 +1102,12 @@ func Liveness(b BasicBlock, liveOut LiveSet, arch Arch) ([]LiveSet, error) {
 		}
 		out[i] = cur
 		defs, uses, ok := DefsUses(b.Instructions[i])
+		if !ok && b.Instructions[i].Encoding.Present() {
+			if di, err := Decode(string(arch), b.Instructions[i].Encoding.Bytes()); err == nil && BaseOpcode(di.Opcode) == BaseOpcode(b.Instructions[i].Opcode) {
+				defs, uses = di.DefsUses()
+				ok = true
+			}
+		}
 		if !ok {
 			return nil, fmt.Errorf("instruction %d at %#x: opcode %q is outside the covered subset",
 				i, b.Instructions[i].Address, b.Instructions[i].Opcode)

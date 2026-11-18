@@ -15,7 +15,8 @@ access in the kernel's SASS needs (`cudasass.AlignedAccesses`):
 	16-byte aligned: LDG.E.128.CONSTANT at scale4+0xd0 in align.cubin.hex
 
 It reads the SASS from the `.sass` file beside the cubin and checks that file
-against the cubin's code; with no such file it runs nvdisasm. Offsets it cannot
+against the cubin's code; with no such file it decodes the cubin natively in
+pure Go (falling back to `nvdisasm` only on pre-SM90 targets). Offsets it cannot
 compute are not checked.
 
 On a GB10, `TestCubinAlignNative` (`-tags native`) runs the fixture's launches.

@@ -13,9 +13,18 @@ import (
 	"text/tabwriter"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
+
+func decodeOrDisassembleCUBIN(cubin []byte) (*sass.Disassembly, error) {
+	dis, err := sass.Native.DisassembleCUBIN(cubin)
+	if errors.Is(err, cuda.ErrUnsupported) {
+		return sass.DisassembleCUBIN(cubin)
+	}
+	return dis, err
+}
 
 const effectsUsage = `usage: cudaprof effects [-json] [-library REGEXP] [-min FRACTION] capture
 
@@ -189,7 +198,7 @@ func captureEffects(cap *cudaprof.Capture, lib *regexp.Regexp) (*effectsReport, 
 		if listing := cap.Files[mod.Code.SASS]; mod.Code.SASS != "" && len(listing) > 0 {
 			m.dis, m.err = sass.ParseString(string(listing))
 		} else {
-			m.dis, m.err = sass.DisassembleCUBIN(cubin)
+			m.dis, m.err = decodeOrDisassembleCUBIN(cubin)
 		}
 		return m
 	}

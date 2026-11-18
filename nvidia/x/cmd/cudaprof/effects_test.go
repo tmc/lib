@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -126,5 +127,73 @@ func TestEffectsCommand(t *testing.T) {
 				t.Errorf("effects %v: output lacks %q:\n%s", tt.args, want, text)
 			}
 		}
+	}
+}
+
+func TestEffectsAndCertifyToolkitFree(t *testing.T) {
+	fakeRoot := t.TempDir()
+	fakeBin := filepath.Join(fakeRoot, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(fakeRoot, "nvdisasm_invoked")
+	if err := os.WriteFile(filepath.Join(fakeBin, "nvdisasm"), []byte("#!/bin/sh\necho invoked > '"+sentinel+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin)
+	t.Setenv("CUDA_HOME", fakeRoot)
+	t.Setenv("CUDA_PATH", "")
+	t.Setenv("CUDA_ROOT", "")
+
+	// Load raw cubin with NO .sass listing in the capture.
+	text, err := os.ReadFile("../../isa/sass/testdata/align/align.cubin.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cubin, err := hex.DecodeString(strings.Join(strings.Fields(string(text)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := &cudaprof.Capture{
+		Profile:         cudaprof.BuildActivityProfile("", 0, nil, nil),
+		Files:           map[string][]byte{"m1.cubin": cubin},
+		CodeUnavailable: map[string]string{"sass": "omitted for toolkit-free test"},
+		Modules:         []cudaprof.Module{{ID: "m1", DriverID: 1, Code: cudaprof.CodeFiles{CUBIN: "m1.cubin"}}},
+	}
+	for _, k := range []string{"scale4", "scale1", "scale4guarded"} {
+		cap.Profile.Sample = append(cap.Profile.Sample, &profile.Sample{
+			Value: []int64{1000, 0, 0, 1},
+			Label: map[string][]string{"subtype": {"kernel"}, "name": {k}, "module_id": {"1"}},
+		})
+	}
+
+	r, err := captureEffects(cap, regexp.MustCompile(defaultLibrary))
+	if err != nil {
+		t.Fatalf("captureEffects toolkit-free: %v", err)
+	}
+	if r.Ours != 3 || r.Covered != 3 {
+		t.Fatalf("toolkit-free effects: ours=%d covered=%d, want 3, 3 (rows=%+v)", r.Ours, r.Covered, r.Kernels)
+	}
+
+	ks, _, err := captureKernels(cap)
+	if err != nil {
+		t.Fatalf("captureKernels toolkit-free: %v", err)
+	}
+	if len(ks) != 3 {
+		t.Fatalf("toolkit-free certify kernels=%d, want 3", len(ks))
+	}
+	for _, k := range ks {
+		if err := k.Check(); err != nil {
+			t.Errorf("kernel %s failed Check(): %v", k.Name, err)
+		}
+	}
+
+	wm := cubinWaitModule("align.cubin", cubin, nil)
+	censusWaits(wm, regexp.MustCompile(defaultLibrary))
+	if err := gateWaits([]*waitModule{wm}); err != nil {
+		t.Fatalf("toolkit-free waits failed: %v", err)
+	}
+	if _, err := os.Stat(sentinel); err == nil {
+		t.Fatal("cudaprof unexpectedly invoked nvdisasm subprocess")
 	}
 }

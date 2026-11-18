@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
@@ -15,6 +16,7 @@ import (
 
 	"golang.org/x/tools/go/analysis"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
@@ -46,7 +48,8 @@ var cubinAlignAnalyzer = &analysis.Analyzer{
 //
 // The cubin may be raw or, with a .hex suffix, hex text. Its SASS is read
 // from the file beside it with the .cubin or .cubin.hex suffix replaced by
-// .sass, which nvdisasm -hex writes; without that file nvdisasm is run. A
+// .sass, which nvdisasm -hex writes; without that file cubinalign decodes the
+// cubin natively (falling back to nvdisasm on unsupported pre-SM90 targets). A
 // listing whose encodings differ from the cubin's code is reported as stale.
 //
 // Allocations are at least 256-byte aligned, and a slice whose origin is not
@@ -217,8 +220,14 @@ func loadCubinSASS(path string) (*cubinSASS, error) {
 		if d, err = cudasass.ParseString(string(text)); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", filepath.Base(listing), err)
 		}
-	} else if d, err = cudasass.DisassembleCUBIN(data); err != nil {
-		return nil, fmt.Errorf("disassemble %s: %w (or write %s with nvdisasm -hex)", base, err, filepath.Base(listing))
+	} else {
+		d, err = cudasass.Native.DisassembleCUBIN(data)
+		if errors.Is(err, cuda.ErrUnsupported) {
+			d, err = cudasass.DisassembleCUBIN(data)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("disassemble %s: %w (or write %s with nvdisasm -hex)", base, err, filepath.Base(listing))
+		}
 	}
 	c := &cubinSASS{accesses: make(map[string][]cudasass.AlignedAccess)}
 	for _, k := range ks {

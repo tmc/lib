@@ -48,3 +48,18 @@ pass.
 - **D14 (`DiagnoseFaultPC`):** Real `DefsUses` backward def-use slicing from a recorded fault PC's `[...]` memory operand traces address registers back to `c[0x0][offset]` parameter loads and maps them through `elf.Param` ordinals to Go `FieldLayout` entries. It operates purely on a recorded PC and assumes intra-procedural straight-line register flow without live GPU fault state.
 - **D15 (`AuditDeterminism`):** Real `DefsUses` forward taint propagation tracks `SR_NCTAID` (grid-size) reads into floating-point accumulation/reduction instructions and flags non-associative `RED`/`REDG`/`ATOM`/`ATOMG` float atomics while leaving `SR_CTAID` (block-index) row indexing untainted. It is a conservative static over-approximation over program order and does not prove runtime value invariance for complex predicated loops.
 - **D17 (`CompareOpTables`):** Real `ObservedLatencies()` (derived from `ptxas` separations in committed `sm_121a` fixtures) and `DecodeControl` barrier/stall observations are compared against caller-supplied `OpTableClaim` entries. The silicon column is explicitly left `unmeasured (host-only)` with `cuda.ErrHardwarePending`; no hardware numbers are invented.
+
+## Native SASS Decoding and `sm_121a` Hardware Latencies
+
+`Decode`, `DecodeFunction`, `DecodeCUBIN`, and `Native` (`NativeSource`) decode
+128-bit SM90 (`sm_90`/`sm_90a`), SM100 (`sm_100`/`sm_100a`), and SM120
+(`sm_120`/`sm_121`/`sm_121a`) SASS instruction words directly in pure Go using
+compiled numeric tables (`isa_sm90.gen.go`, `isa_sm100.gen.go`,
+`isa_sm120.gen.go`), with `NvdisasmSource` providing the `nvdisasm -hex`
+differential oracle.
+
+`TestSM121aLatencyProbeNative` (gated on `CUDASASS_LATENCY_NATIVE=1` under an
+inherited `gpu-lock` lease on `NVIDIA GB10`, `sm_121a`) measures dependent
+chains, independent issue rates, and binary-patched hot/cold NOP differentials
+that populate `MeasuredSM121aLatencyRecords()`, `SM121aLatencies()`,
+`MeasuredLatencies`, and `RecomputeSwap`.

@@ -137,7 +137,7 @@ func captureKernels(cap *cudaprof.Capture) (ks []cert.Kernel, data []string, err
 		if listing := cap.Files[mod.Code.SASS]; mod.Code.SASS != "" && len(listing) > 0 {
 			dis, err = sass.ParseString(string(listing))
 		} else {
-			dis, err = sass.DisassembleCUBIN(cubin)
+			dis, err = decodeOrDisassembleCUBIN(cubin)
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("certify: module %s: %w", mod.ID, err)
