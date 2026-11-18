@@ -330,6 +330,7 @@ func TestGuardConcurrentPublicAcquireRelease(t *testing.T) {
 	for _, c := range children {
 		c.send(t, "go")
 	}
+	seen := make(map[*guardChild][]string)
 	for remaining := len(children); remaining > 0; remaining-- {
 		var winner *guardChild
 		deadline := time.Now().Add(4 * time.Second)
@@ -341,8 +342,9 @@ func TestGuardConcurrentPublicAcquireRelease(t *testing.T) {
 				select {
 				case line, ok := <-c.lines:
 					if !ok {
-						t.Fatal("contender exited without acquisition")
+						t.Fatalf("contender exited without acquisition: %s", strings.Join(seen[c], "\n"))
 					}
+					seen[c] = append(seen[c], line)
 					if line == "acquired" {
 						if winner != nil {
 							t.Fatal("two successful public holders coexist")
