@@ -263,33 +263,61 @@ func TestFP8ConversionsAndViews(t *testing.T) {
 	})
 
 	t.Run("f32 to E4M3 and E5M2", func(t *testing.T) {
-		const n = 16
+		const n = 32
 		lanes := []int64{n}
 		in := float32s(
-			0x00000000, // +0
-			0x80000000, // -0
-			math.Float32bits(1),
-			math.Float32bits(-1),
-			math.Float32bits(256),
-			math.Float32bits(448),
-			math.Float32bits(-448),
-			math.Float32bits(57344),
-			math.Float32bits(61439),
-			math.Float32bits(61440),
-			math.Float32bits(-61440),
-			math.Float32bits(1e6),
-			math.Float32bits(-1e6),
-			0x7f800000, // +inf
-			0xff800000, // -inf
-			0x7fc00000, // qnan
+			0x00000000,                             // 0: +0
+			0x80000000,                             // 1: -0
+			math.Float32bits(float32(1.0/65536.0)), // 2: 2^-16 (E5M2 min subnormal)
+			math.Float32bits(-float32(1.0/65536.0)), // 3: -2^-16
+			math.Float32bits(1),                     // 4: 1
+			math.Float32bits(-1),                    // 5: -1
+			math.Float32bits(1.5),                   // 6: 1.5
+			math.Float32bits(256),                   // 7: 256
+			math.Float32bits(448),                   // 8: 448 (E4M3 max finite)
+			math.Float32bits(-448),                  // 9: -448
+			math.Float32bits(49152),                 // 10: 49152
+			math.Float32bits(-49152),                // 11: -49152
+			math.Float32bits(57343),                 // 12: 57343 -> 57344
+			math.Float32bits(-57343),                // 13: -57343 -> -57344
+			math.Float32bits(57344),                 // 14: +57344 (E5M2 max finite)
+			math.Float32bits(-57344),                // 15: -57344
+			math.Float32bits(61439),                 // 16: +61439
+			math.Float32bits(-61439),                // 17: -61439
+			math.Float32bits(61440),                 // 18: +61440 (overflow midpoint -> satfinite 0x7b)
+			math.Float32bits(-61440),                // 19: -61440 -> satfinite 0xfb
+			math.Float32bits(65536),                 // 20: +65536 -> satfinite 0x7b
+			math.Float32bits(-65536),                // 21: -65536 -> satfinite 0xfb
+			math.Float32bits(1e6),                   // 22: +1e6 -> satfinite 0x7b
+			math.Float32bits(-1e6),                  // 23: -1e6 -> satfinite 0xfb
+			0x7f7fffff,                              // 24: +max_f32 -> satfinite 0x7b
+			0xff7fffff,                              // 25: -max_f32 -> satfinite 0xfb
+			0x7f800000,                              // 26: +Inf -> satfinite 0x7b
+			0xff800000,                              // 27: -Inf -> satfinite 0xfb
+			0x7fc00000,                              // 28: +qNaN -> 0x7f
+			0xffc00000,                              // 29: -qNaN -> 0x7f
+			0x7f800001,                              // 30: +sNaN -> 0x7f
+			0xff800001,                              // 31: -sNaN -> 0x7f
 		)
+		wantE4M3 := [n]uint8{
+			0x00, 0x80, 0x00, 0x80, 0x38, 0xb8, 0x3c, 0x78,
+			0x7e, 0xfe, 0x7e, 0xfe, 0x7e, 0xfe, 0x7e, 0xfe,
+			0x7e, 0xfe, 0x7e, 0xfe, 0x7e, 0xfe, 0x7e, 0xfe,
+			0x7e, 0xfe, 0x7e, 0xfe, 0x7f, 0x7f, 0x7f, 0x7f,
+		}
+		wantE5M2 := [n]uint8{
+			0x00, 0x80, 0x01, 0x81, 0x3c, 0xbc, 0x3e, 0x5c,
+			0x5f, 0xdf, 0x7a, 0xfa, 0x7b, 0xfb, 0x7b, 0xfb,
+			0x7b, 0xfb, 0x7b, 0xfb, 0x7b, 0xfb, 0x7b, 0xfb,
+			0x7b, 0xfb, 0x7b, 0xfb, 0x7f, 0x7f, 0x7f, 0x7f,
+		}
 		for _, tt := range []struct {
 			name string
 			out  tileir.Type
-			want func(float32) uint8
+			want [n]uint8
 		}{
-			{"f8E4M3FN", tileir.Float8E4M3, cuda.E4M3bits},
-			{"f8E5M2_satfinite", tileir.Float8E5M2, func(f float32) uint8 { return e5m2SatFiniteBits(f) }},
+			{"f8E4M3FN", tileir.Float8E4M3, wantE4M3},
+			{"f8E5M2_satfinite", tileir.Float8E5M2, wantE5M2},
 		} {
 			mod := typedKernel(n, tileir.Float32, tt.out, func(b *tilebuild.Builder, x, _ string) string {
 				return b.FToF(x, tileir.NewTile(lanes, tt.out))
@@ -302,8 +330,8 @@ func TestFP8ConversionsAndViews(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, f := range in {
-				if got, want := z[i], tt.want(f); got != want {
-					t.Errorf("%s[%d] (%v): got %#02x, want %#02x", tt.name, i, f, got, want)
+				if got, want := z[i], tt.want[i]; got != want {
+					t.Errorf("%s[%d] (%v / %#08x): got %#02x, want %#02x", tt.name, i, f, math.Float32bits(f), got, want)
 				}
 			}
 		}

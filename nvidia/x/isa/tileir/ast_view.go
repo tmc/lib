@@ -71,8 +71,9 @@ func dynamicDims(dims []int64) int {
 }
 
 // checkTensorView admits the tensor views the encoder writes: those
-// TensorViewType::verify (Types.cpp:608) accepts, of an element type that
-// a pointer the encoder writes can point to.
+// TensorViewType::verify (Types.cpp:608) accepts, of a canonical integer,
+// base float, public 8-bit float or f4E2M1FN element type, plus the
+// stricter 4-bit packing rules of Types.td:242-246.
 func checkTensorView(t *TensorViewType) error {
 	if t == nil {
 		return astUnsupported("nil tensor view type")
@@ -95,6 +96,10 @@ func checkTensorView(t *TensorViewType) error {
 		}
 	}
 	if elem.kind == KindFloat4E2M1 {
+		// Enforce the 4-bit packing rules stated in Types.td:242-246.
+		// This is stricter than tileiras 13.5 (V13.5.37), whose
+		// TensorViewType::verify (Types.cpp:198) accepts odd unit-stride
+		// f4E2M1FN views.
 		unitStride := false
 		for d, stride := range t.Strides {
 			if stride == 1 {
@@ -182,8 +187,10 @@ func checkViewTile(what string, tile []int64, view *TensorViewType, padding stri
 		}
 	}
 	if view.ElementType.Kind() == KindFloat4E2M1 {
-		// 4-bit elements pack along the unit-stride view dimension
-		// (Types.td:242-246), so that axis of the tile must stay even.
+		// Enforce Types.td:242-246: 4-bit elements pack along the
+		// unit-stride view dimension, so that axis of the tile must stay
+		// even. This is stricter than tileiras 13.5 (V13.5.37), which
+		// accepts odd unit-stride f4E2M1FN tiles (Types.cpp:391).
 		for d, stride := range view.Strides {
 			if stride == 1 && tile[d]%2 != 0 {
 				return astUnsupported("%s 4-bit tile dimension %d along unit-stride axis has odd extent %d", what, d, tile[d])

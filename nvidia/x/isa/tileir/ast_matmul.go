@@ -87,9 +87,6 @@ func checkMmai(name string, result Type, operands, returns []Type) error {
 // batch extent, f32 accumulator/result, matching input and scale element
 // types, and vendor K/Ks ratio V (keeping nonpublic f8E5M3FNU refused).
 func checkMmafScaled(name string, result Type, operands, returns []Type) error {
-	if len(operands) != 5 {
-		return astUnsupported("mmaf_scaled expects five operands, got %d", len(operands))
-	}
 	tile, err := numericResult(result)
 	if err != nil {
 		return err

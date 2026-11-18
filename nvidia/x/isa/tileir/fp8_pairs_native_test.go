@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -1046,7 +1045,7 @@ func TestFP8CrossPairsAndE5M2Device(t *testing.T) {
 			mod := buildFP8CrossPairModule(spec, int64(n))
 			fn, stage, aerr := tryAssemble(mod, spec.name)
 			if aerr != nil {
-				t.Logf("TILEIRAS_REFUSED pair=%s stage=%s err=%q", spec.name, stage, strings.TrimSpace(aerr.Error()))
+				t.Errorf("pair=%s assemble (%s) failed: %v", spec.name, stage, aerr)
 				continue
 			}
 			out, rerr := allocAndRunPairKernel(ctx, dev, stream, fn, spec, n)
@@ -1067,7 +1066,7 @@ func TestFP8CrossPairsAndE5M2Device(t *testing.T) {
 			mod := buildFP8CrossPairModule(spec, int64(n))
 			fn, stage, aerr := tryAssemble(mod, spec.name)
 			if aerr != nil {
-				t.Logf("TILEIRAS_REFUSED pair=%s stage=%s err=%q", spec.name, stage, strings.TrimSpace(aerr.Error()))
+				t.Errorf("pair=%s assemble (%s) failed: %v", spec.name, stage, aerr)
 				continue
 			}
 			out, rerr := allocAndRunPairKernel(ctx, dev, stream, fn, spec, n)

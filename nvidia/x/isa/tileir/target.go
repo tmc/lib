@@ -175,6 +175,10 @@ func chipFeature(sm int) Feature {
 // operation, and every element type that is newer than the dialect or
 // restricted to some chips. Versions are those of the cuda-tile TableGen
 // sources. The list is sorted by kind, then name.
+//
+// Note: f8E8M0FNU is present since bytecode 13.2, but tileiras V13.2.86 refuses
+// ftof to f8E8M0FNU with rounding_mode zero or positive_inf; use tileiras 13.3
+// or later.
 func Features() []Feature {
 	var fs []Feature
 	for sm := range chips {

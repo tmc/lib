@@ -65,6 +65,7 @@ func TestMmafScaled(t *testing.T) {
 	}{
 		{"wrong bytecode version 13.2", BytecodeVersion{Major: 13, Minor: 2}, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), nil, "requires bytecode version 13.3"},
 		{"arity 3 rejected", v133, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), []string{"%a", "%b", "%c"}, "want 5 to 5"},
+		{"arity 4 rejected", v133, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), []string{"%a", "%b", "%c", "%sa"}, "want 5 to 5"},
 		{"non-f32 acc", v133, tile(Float8E4M3, 16, 32), tile(Float8E4M3, 32, 8), tile(Float16, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float16, 16, 8), nil, "must be f32"},
 		{"mixed input types", v133, tile(Float8E4M3, 16, 32), tile(Float8E5M2, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 1), tile(Float8E8M0, 1, 8), tile(Float32, 16, 8), nil, "mmaf_scaled"},
 		{"mixed scale types", v133, tile(Float4E2M1, 16, 32), tile(Float4E2M1, 32, 8), tile(Float32, 16, 8), tile(Float8E8M0, 16, 2), tile(Float8E4M3, 2, 8), tile(Float32, 16, 8), nil, "mmaf_scaled"},

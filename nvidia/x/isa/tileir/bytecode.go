@@ -1364,6 +1364,9 @@ func (m *Module) EncodeBytecode() ([]byte, error) {
 
 // EncodeBytecodeVersion is like EncodeBytecode but writes bytecode version v.
 // ChooseBytecodeVersion picks v for a given tileiras.
+//
+// Note: tileiras V13.2.86 refuses ftof to f8E8M0FNU with rounding_mode zero or
+// positive_inf; use tileiras 13.3 or later.
 func (m *Module) EncodeBytecodeVersion(v BytecodeVersion) ([]byte, error) {
 	bm, err := astModule(m, v)
 	if err != nil {

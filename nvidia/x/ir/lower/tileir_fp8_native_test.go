@@ -1670,6 +1670,22 @@ func TestFP8InterpreterCrossPairsAndE5M2Host(t *testing.T) {
 							t.Errorf("%s lane[%02d] %s: got=0x%02x, want 0xff", spec.name, i, l.label, out[i])
 						}
 					}
+					continue
+				}
+				if spec.dst.Kind() == tileir.KindFloat8E5M2 {
+					switch l.label {
+					case "57343", "57344", "57344_plus_eps", "61184", "61408", "61440_minus_eps",
+						"61440", "61440_plus_eps", "65536", "1e6", "max_f16", "max_bf16", "max_f64",
+						"65536_f16sat", "2_127_max", "pos_inf":
+						if out[i] != 0x7b {
+							t.Errorf("%s lane[%02d] %s: got=0x%02x, want literal 0x7b", spec.name, i, l.label, out[i])
+						}
+					case "neg_57344", "neg_61440_m_eps", "neg_61440", "neg_65536",
+						"neg_max_f16", "neg_max_bf16", "neg_max_f64", "neg_inf":
+						if out[i] != 0xfb {
+							t.Errorf("%s lane[%02d] %s: got=0x%02x, want literal 0xfb", spec.name, i, l.label, out[i])
+						}
+					}
 				}
 			}
 		})
@@ -1686,10 +1702,68 @@ func TestFP8InterpreterCrossPairsAndE5M2Host(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("EvalBuffers(fp8_e5m2_roundtrip): %v", err)
 	}
+	wantE5M2Probes := [39]uint8{
+		0x00, // 00: pos_zero
+		0x80, // 01: neg_zero
+		0x01, // 02: min_subnormal
+		0x81, // 03: neg_min_sub
+		0x00, // 04: half_below_sub
+		0x01, // 05: above_half_sub
+		0x04, // 06: min_normal
+		0x3c, // 07: one
+		0xbc, // 08: neg_one
+		0x3e, // 09: 1.5
+		0x7a, // 10: 49152
+		0x7b, // 11: 57343
+		0x7b, // 12: 57344_max
+		0x7b, // 13: 57344.1
+		0x7b, // 14: 61439
+		0x7b, // 15: 61440
+		0x7b, // 16: 61440.1
+		0x7b, // 17: 65536
+		0x7b, // 18: 1e6
+		0x7b, // 19: max_f32
+		0xfb, // 20: neg_57343
+		0xfb, // 21: neg_57344_min
+		0xfb, // 22: neg_57344.1
+		0xfb, // 23: neg_61439
+		0xfb, // 24: neg_61440
+		0xfb, // 25: neg_61440.1
+		0xfb, // 26: neg_65536
+		0xfb, // 27: neg_1e6
+		0xfb, // 28: neg_max_f32
+		0x7b, // 29: pos_inf
+		0xfb, // 30: neg_inf
+		0x7f, // 31: pos_qnan_canon
+		0x7f, // 32: neg_qnan_canon
+		0x7f, // 33: pos_qnan_payload
+		0x7f, // 34: neg_qnan_payload
+		0x7f, // 35: pos_snan_low
+		0x7f, // 36: neg_snan_low
+		0x7f, // 37: pos_snan_mid
+		0x7f, // 38: neg_snan_mid
+	}
+	if len(probes) != len(wantE5M2Probes) {
+		t.Fatalf("len(probes) = %d, want %d", len(probes), len(wantE5M2Probes))
+	}
 	for i, p := range probes {
-		want8 := e5m2SatFiniteBits(in32[i])
+		want8 := wantE5M2Probes[i]
 		if out8[i] != want8 {
-			t.Errorf("E5M2 host probe[%02d] %s: out8=0x%02x, want 0x%02x", i, p.label, out8[i], want8)
+			t.Errorf("E5M2 host probe[%02d] %s: out8=0x%02x, want literal 0x%02x", i, p.label, out8[i], want8)
+		}
+		switch want8 {
+		case 0x7b:
+			if out32[i] != 57344 {
+				t.Errorf("E5M2 host probe[%02d] %s: out32=%v (%#08x), want 57344", i, p.label, out32[i], math.Float32bits(out32[i]))
+			}
+		case 0xfb:
+			if out32[i] != -57344 {
+				t.Errorf("E5M2 host probe[%02d] %s: out32=%v (%#08x), want -57344", i, p.label, out32[i], math.Float32bits(out32[i]))
+			}
+		case 0x7f:
+			if !math.IsNaN(float64(out32[i])) || math.Signbit(float64(out32[i])) {
+				t.Errorf("E5M2 host probe[%02d] %s: out32=%v (%#08x), want positive NaN", i, p.label, out32[i], math.Float32bits(out32[i]))
+			}
 		}
 	}
 
@@ -1842,7 +1916,7 @@ func TestFP8InterpreterCrossAndE5M2Device(t *testing.T) {
 			mod := buildLowerCrossPairModule(spec, int64(n))
 			fn, stage, aerr := tryAssemble(mod, spec.name)
 			if aerr != nil {
-				t.Logf("TILEIRAS_REFUSED pair=%s stage=%s err=%q", spec.name, stage, strings.TrimSpace(aerr.Error()))
+				t.Errorf("pair=%s assemble (%s) failed: %v", spec.name, stage, aerr)
 				continue
 			}
 			devOut, derr := allocAndRunLowerPairDevice(ctx, dev, stream, fn, spec, n)
@@ -2042,11 +2116,11 @@ func TestFP8InterpreterCrossAndE5M2Device(t *testing.T) {
 			interpNaN := math.IsNaN(float64(interpOut32[i]))
 			var m32 bool
 			if devNaN || interpNaN {
-				// Positive quiet NaN contract for E5M2 conversions: both NaN and matching !Signbit
+				// Positive quiet NaN contract for E5M2 conversions: both NaN and !Signbit
 				// (exact NaN payload bits like 0x7fffffff vs 0x7fc00000 may differ, while out8 is 0x7f).
-				m32 = devNaN && interpNaN && math.Signbit(float64(devOut32[i])) == math.Signbit(float64(interpOut32[i]))
+				m32 = devNaN && interpNaN && !math.Signbit(float64(devOut32[i])) && !math.Signbit(float64(interpOut32[i]))
 				if !m32 {
-					t.Errorf("PARITY_E5M2[%02d] %-18s NaN mismatch: devOut32=0x%08x interpOut32=0x%08x",
+					t.Errorf("PARITY_E5M2[%02d] %-18s positive NaN mismatch: devOut32=0x%08x interpOut32=0x%08x",
 						i, label, devBits, interpBits)
 				} else {
 					match32Count++
