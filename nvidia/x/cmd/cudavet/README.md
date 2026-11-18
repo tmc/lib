@@ -23,3 +23,18 @@ The aligned launch and the two launches cubinalign passes (scalar, and
 alignment-guarded) compute correct results. The launch it reports fails with
 CUDA_ERROR_MISALIGNED_ADDRESS. Under compute-sanitizer, all 1,023 errors are
 16-byte reads at scale4+0xd0.
+
+## Language-neutral standalone mode (`cudavet cubin`)
+
+Python and C++ callers can check a compiled `.cubin`, `.cubin.hex`, or
+uncompressed `.fatbin` (with `-arch` for multi-SM containers) directly without
+Go source files:
+
+	cudavet cubin -json -params 8,8,8,4,8,8 -offsets 4,0,0 -block 128 kernel.cubin
+
+`cudavet cubin` checks `.nv.info` launch ABI declarations (`-params`,
+`-param-bytes`, `-smem`, `-regs`, `-block`) and pointer byte `-offsets` against
+the kernel's SASS alignment contract, exiting `0` when clean, `1` when a
+mismatch or misalignment is detected, and `2` when an input or flag is invalid.
+See [../README.md](../README.md) for the end-to-end third-party Triton and
+CuTeDSL workflow.

@@ -77,8 +77,9 @@ To view register pressure:
 To list the effect contract each launched kernel's SASS gives, and its coverage:
   cudaprof effects [-json] [-library REGEXP] [-min FRACTION] capture.pprof
 
-To write a serving-image certificate for the modules a capture loaded:
-  cudaprof certify -model config.json -settings FILE [-receipt NAME=FILE:LABEL]... [-o FILE] capture.pprof
+To write or verify a serving-image certificate for captured or standalone modules:
+  cudaprof certify -model config.json -settings FILE [-receipt NAME=FILE:LABEL]... [-sass FILE] [-o FILE] capture.pprof|module.cubin...
+  cudaprof certify -verify manifest.json -id ID [-model config.json] [-settings FILE] [-json] [capture.pprof|module.cubin...]
 
 To list device-side wait loops and gate on a deadline exit for each:
   cudaprof waits [-json] [-library REGEXP] capture.pprof|module.cubin|listing.sass...

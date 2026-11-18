@@ -1,0 +1,99 @@
+# End-to-end "Bring Your Own Cubin" workflow over public-source Triton (MIT)
+# and CuTeDSL (BSD-3-Clause) sm_121a cubins on a clean machine (PATH holds only
+# cudavet, cudabin, and cudaprof; no nvdisasm, nvcc, go, or python3).
+
+# Materialize raw .cubin files alongside their .sass sidecars, as a Python or
+# C++ caller provides.
+unhex $THIRDPARTY/triton_add_vec4.cubin.hex triton_add_vec4.cubin
+cp $THIRDPARTY/triton_add_vec4.sass triton_add_vec4.sass
+unhex $THIRDPARTY/triton_add_scalar.cubin.hex triton_add_scalar.cubin
+cp $THIRDPARTY/triton_add_scalar.sass triton_add_scalar.sass
+unhex $THIRDPARTY/cutedsl_add_vec4.cubin.hex cutedsl_add_vec4.cubin
+cp $THIRDPARTY/cutedsl_add_vec4.sass cutedsl_add_vec4.sass
+unhex $THIRDPARTY/cutedsl_add_scalar.cubin.hex cutedsl_add_scalar.cubin
+cp $THIRDPARTY/cutedsl_add_scalar.sass cutedsl_add_scalar.sass
+
+# 1. cudavet cubin: clean launches pass for both Triton and CuTeDSL.
+exec cudavet cubin -json -params 8,8,8,4,8,8 -offsets 0,0,0 -block 128 triton_add_vec4.cubin
+stdout '"target": "sm_121a"'
+stdout '"encodings_verified": true'
+stdout '"ok": true'
+
+exec cudavet cubin -json -params 8,8,8 -offsets 0,0,0 -block 256 cutedsl_add_vec4.cubin
+stdout '"target": "sm_121a"'
+stdout '"encodings_verified": true'
+stdout '"ok": true'
+
+# Misaligned 4-byte slice offset fails on both 128-bit vectorized cubins, naming
+# the faulting instruction and PC, while passing on both scalar controls.
+! exec cudavet cubin -json -offsets 4,0,0 triton_add_vec4.cubin
+stdout '"ok": false'
+stdout 'param 0 offset 4B is not 16-byte aligned: LDG\.E\.128 at add_kernel\+0x120'
+
+exec cudavet cubin -json -offsets 4,0,0 triton_add_scalar.cubin
+stdout '"ok": true'
+
+! exec cudavet cubin -json -offsets 2=4 cutedsl_add_vec4.cubin
+stdout '"ok": false'
+stdout 'param 2 offset 4B is not 16-byte aligned: STG\.E\.128'
+
+exec cudavet cubin -json -offsets 4,4,4 cutedsl_add_scalar.cubin
+stdout '"ok": true'
+
+# Omitting Triton's two hidden 8-byte scratch pointers in .nv.info is caught.
+! exec cudavet cubin -json -params 8,8,8,4 triton_add_vec4.cubin
+stdout '"ok": false'
+stdout 'host passes 4 params, cubin \.nv\.info has 6'
+
+# 2. cudabin inspect: derive full 6-clause SASS contracts and static report JSON.
+exec cudabin help inspect
+stdout 'cudainspect contract'
+
+exec cudabin inspect contract -require all triton_add_vec4.cubin
+stdout '"complete": true'
+stdout '"encodings_verified": true'
+stdout '"required_align": 16'
+
+exec cudabin inspect contract -require all cutedsl_add_vec4.cubin
+stdout '"complete": true'
+stdout '"encodings_verified": true'
+stdout '"required_align": 16'
+
+exec cudabin inspect report -symbol add_kernel -require target,allocated_registers,opcode_histogram,memory_access_widths -sass triton_add_vec4.sass triton_add_vec4.cubin
+stdout '"result": "complete"'
+stdout 'SASS encodings equal \.text\.add_kernel bytes'
+
+# 3. cudaprof certify: emit a canonical serving certificate pinning both modules,
+# then verify admitted modules and refuse unpinned modules or drifted settings.
+exec cudaprof certify -model config.json -settings settings.cfg -receipt parity=parity.json:TESTED -o manifest.json triton_add_vec4.cubin cutedsl_add_vec4.cubin
+stderr '^manifest [0-9a-f]{64}: 2 kernels, 0 refused by Check, 0 data modules$'
+cp stderr certify.stderr
+certifypin certify.stderr
+
+exec cudaprof certify -verify manifest.json -id $MANIFEST_ID -model config.json -settings settings.cfg -json triton_add_vec4.cubin cutedsl_add_vec4.cubin
+stdout '"ok": true'
+stdout '"kernels": 2'
+stdout '"modules_checked": 2'
+
+! exec cudaprof certify -verify manifest.json -id $MANIFEST_ID -model config.json -settings settings.cfg -json triton_add_scalar.cubin
+stdout '"ok": false'
+stderr 'not in the certificate'
+
+! exec cudaprof certify -verify manifest.json -id $MANIFEST_ID -model bad_config.json -settings settings.cfg -json triton_add_vec4.cubin
+stdout '"ok": false'
+stderr 'model configuration hashes'
+
+! exec cudaprof certify -model config.json -settings settings.cfg -sass empty.sass -o empty_manifest.json triton_add_vec4.cubin
+stderr 'has no function'
+
+-- empty.sass --
+	.target	sm_121a
+-- config.json --
+{"architectures":["LlamaForCausalLM"],"hidden_size":2048,"dtype":"float32"}
+-- bad_config.json --
+{"architectures":["LlamaForCausalLM"],"hidden_size":4096,"dtype":"float32"}
+-- settings.cfg --
+precision=f32
+max_batch_size=16
+-- parity.json --
+{"status":"PASS","max_ulp":0}

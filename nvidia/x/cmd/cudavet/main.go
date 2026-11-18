@@ -58,11 +58,16 @@
 // Usage:
 //
 //	cudavet [flags] package...
+//	cudavet cubin [flags] file.cubin
 //
-// The checks take the flags of golang.org/x/tools/go/analysis/multichecker,
+// The package checks take the flags of golang.org/x/tools/go/analysis/multichecker,
 // so a single check runs as, for example,
 //
 //	cudavet -cargalign ./...
+//
+// The cubin subcommand checks a compiled .cubin, .cubin.hex, or .fatbin image
+// directly against launch parameter sizes, register/shared-memory budgets,
+// block shape, and pointer byte offsets without Go source files.
 //
 // cargalign computes no offsets of its own. Every offset it reports comes
 // from [cudakernel.NewSchema], so that kernel parameter alignment has one
@@ -70,6 +75,8 @@
 package main
 
 import (
+	"os"
+
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/multichecker"
 )
@@ -131,5 +138,8 @@ var analyzers = []*analysis.Analyzer{
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "cubin" {
+		os.Exit(runCubinVet(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	multichecker.Main(analyzers...)
 }
