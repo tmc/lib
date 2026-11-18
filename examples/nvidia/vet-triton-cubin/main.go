@@ -60,11 +60,17 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	sassFlag := fs.String("sass", "", "path to nvdisasm -hex .sass sidecar")
 	offsetFlag := fs.Int64("offset", 0, "byte offset into param 0 allocation to check")
 	deviceFlag := fs.Bool("device", false, "run live sm_121a numerical parity under gpu-lock")
+	elemsFlag := fs.Int("elems-per-program", 512, "elements each program handles (the kernel's BLOCK_SIZE); sets the grid")
+	threadsFlag := fs.Int("threads", 128, "threads per block (32 × num_warps)")
 	jsonFlag := fs.Bool("json", false, "emit verdict as JSON")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
+		return 2
+	}
+	if *elemsFlag <= 0 || *threadsFlag <= 0 {
+		fmt.Fprintln(stderr, "vet-triton-cubin: -elems-per-program and -threads must be positive")
 		return 2
 	}
 	if *offsetFlag < 0 {
@@ -78,7 +84,8 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	v, err := evaluateCubin(cubinPath, sassPath, *offsetFlag, *deviceFlag)
+	shape := launchShape{ElemsPerProgram: *elemsFlag, Threads: *threadsFlag}
+	v, err := evaluateCubin(cubinPath, sassPath, *offsetFlag, *deviceFlag, shape)
 	if err != nil {
 		fmt.Fprintf(stderr, "vet-triton-cubin: %v\n", err)
 		return 2
@@ -153,7 +160,18 @@ func readCubin(path string) ([]byte, error) {
 	return raw, nil
 }
 
-func evaluateCubin(cubinPath, sassPath string, param0Offset int64, runDevice bool) (*Verdict, error) {
+// A launchShape is how the kernel is launched: each program (block)
+// handles ElemsPerProgram elements with Threads threads.
+type launchShape struct {
+	ElemsPerProgram int
+	Threads         int
+}
+
+// errParityMismatch reports that the kernel ran but computed a wrong
+// answer: a verdict on the candidate, not a setup error.
+var errParityMismatch = errors.New("parity mismatch")
+
+func evaluateCubin(cubinPath, sassPath string, param0Offset int64, runDevice bool, shape launchShape) (*Verdict, error) {
 	cubinBytes, err := readCubin(cubinPath)
 	if err != nil {
 		return nil, err
@@ -267,8 +285,12 @@ func evaluateCubin(cubinPath, sassPath string, param0Offset int64, runDevice boo
 	}
 	eqRes := sass.CompareEquiv(fn, otherFn)
 
-	devParity, err := checkDeviceParity(cubinBytes, k.Name, contract.Target.String(), runDevice)
-	if err != nil && !errors.Is(err, cuda.ErrHardwarePending) {
+	devParity, err := checkDeviceParity(cubinBytes, k.Name, contract.Target.String(), runDevice, shape)
+	switch {
+	case errors.Is(err, errParityMismatch):
+		devParity = "measured FAIL: " + err.Error()
+		diags = append(diags, "device "+err.Error())
+	case err != nil && !errors.Is(err, cuda.ErrHardwarePending):
 		return nil, err
 	}
 
@@ -338,7 +360,7 @@ func verifyEncodings(sec interface{ Data() ([]byte, error) }, fn *sass.Function)
 	return nil
 }
 
-func checkDeviceParity(cubin []byte, kernelName, target string, runDevice bool) (string, error) {
+func checkDeviceParity(cubin []byte, kernelName, target string, runDevice bool, shape launchShape) (string, error) {
 	if !runDevice {
 		return "hardware-pending (pass -device under gpu-lock on " + target + ")", fmt.Errorf("live parity on %s: %w", target, cuda.ErrHardwarePending)
 	}
@@ -403,7 +425,8 @@ func checkDeviceParity(cubin []byte, kernelName, target string, runDevice bool) 
 		return "", err
 	}
 	if err := dev.WithContext(func() error {
-		return cuda.RawKernel(fn.Raw()).Grid(n/512, 1, 1).Block(128, 1, 1).
+		grid := (n + shape.ElemsPerProgram - 1) / shape.ElemsPerProgram
+		return cuda.RawKernel(fn.Raw()).Grid(uint32(grid), 1, 1).Block(uint32(shape.Threads), 1, 1).
 			Launch(a, b, out, int32(n), scratch, scratch)
 	}); err != nil {
 		return "", err
@@ -415,7 +438,7 @@ func checkDeviceParity(cubin []byte, kernelName, target string, runDevice bool) 
 	for i := range n {
 		want := hostA[i] + hostB[i]
 		if math.Float32bits(got[i]) != math.Float32bits(want) {
-			return "", fmt.Errorf("parity mismatch at [%d]: got %v, want %v", i, got[i], want)
+			return "", fmt.Errorf("%w at [%d]: got %v, want %v", errParityMismatch, i, got[i], want)
 		}
 	}
 	devName, _ := dev.Name()
