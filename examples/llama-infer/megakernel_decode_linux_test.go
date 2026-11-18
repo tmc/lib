@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -284,18 +286,38 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 		err := dev.WithContext(func() error { return baseStep.logits.Slice(0, n*cfg.VocabSize).CopyToHost(z) })
 		return z, err
 	}
+	const steps = 4
+	ref, emu := serveMegaRefNorms(t, dev, w, cfg, serveMegaMaxRows, steps)
+	if os.Getenv("LLAMA_MODEL_PATH") != "" {
+		checkServeMegaRefGolden(t, ref, cfg.VocabSize)
+	}
+	checkServeMegaConditioning(t, ref, emu)
 	ctx := context.Background()
+	h := cfg.HiddenSize
+	readMegaRow := func(r int) []uint16 {
+		raw := make([]uint16, h)
+		if err := dev.WithContext(func() error { return megaStep.normX.Slice(r*h, (r+1)*h).CopyToHost(raw) }); err != nil {
+			t.Fatalf("read megakernel final norm row %d: %v", r, err)
+		}
+		return raw
+	}
+	const invariantRow = 7
+	var atRow [steps][]uint16
 	for _, m := range []int{1, 2, 4, 5, 8, 16} {
-		for stepIdx := 0; stepIdx < 4; stepIdx++ {
+		for stepIdx := 0; stepIdx < steps; stepIdx++ {
 			rows := make([]serveRow, m)
 			outputs := make([]int, m)
+			stepRef := make([]float32, 0, m*cfg.HiddenSize)
+			stepEmu := make([]float32, 0, m*cfg.HiddenSize)
 			for r := 0; r < m; r++ {
 				rows[r] = serveRow{
-					token: int32((stepIdx*7 + r*5 + 3) % cfg.VocabSize),
+					token: serveMegaToken(stepIdx, r, cfg.VocabSize),
 					slot:  r,
 					pos:   stepIdx,
 				}
 				outputs[r] = r
+				stepRef = append(stepRef, ref[r][stepIdx]...)
+				stepEmu = append(stepEmu, emu[r][stepIdx]...)
 			}
 			want, err := baseStep.run(ctx, rows, outputs)
 			if err != nil {
@@ -305,8 +327,31 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 			if err != nil {
 				t.Fatalf("megaStep.run(m=%d, step=%d): %v", m, stepIdx, err)
 			}
-			if err := checkServeMegaParity(dev, baseStep, megaStep, lm, baseLogits, got, want, t.Logf); err != nil {
+			if err := checkServeMegaParity(dev, baseStep, megaStep, stepRef, stepEmu, lm, baseLogits, got, want, t.Logf); err != nil {
 				t.Fatalf("m=%d step=%d: %v", m, stepIdx, err)
+			}
+			if m == 8 {
+				atRow[stepIdx] = readMegaRow(invariantRow)
+			}
+		}
+	}
+
+	// The megakernel computes a row the same way at every row count and
+	// position, so row invariantRow of the m=8 steps, whose tokens are the
+	// ill-conditioned ones at step 1, must come out bit for bit again as
+	// the only row of m=1 steps on another slot.
+	for stepIdx := 0; stepIdx < steps; stepIdx++ {
+		rows := []serveRow{{token: serveMegaToken(stepIdx, invariantRow, cfg.VocabSize), slot: 0, pos: stepIdx}}
+		if _, err := megaStep.run(ctx, rows, []int{0}); err != nil {
+			t.Fatalf("megaStep.run(m=1, step=%d): %v", stepIdx, err)
+		}
+		alone := readMegaRow(0)
+		if !slices.Equal(alone, atRow[stepIdx]) {
+			for j := range alone {
+				if alone[j] != atRow[stepIdx][j] {
+					t.Fatalf("step %d: row %d's tokens alone on slot 0 give final norm element %d = %g, at m=8 row %d %g",
+						stepIdx, invariantRow, j, bfloat16ToFloat32(alone[j]), invariantRow, bfloat16ToFloat32(atRow[stepIdx][j]))
+				}
 			}
 		}
 	}
@@ -322,10 +367,210 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	}
 }
 
+// serveMegaToken is the token row r feeds at step s of
+// TestServeMegakernelDecodeParityAndZeroMemset.
+func serveMegaToken(s, r, vocab int) int32 { return int32((s*7 + r*5 + 3) % vocab) }
+
+// serveMegaRefNorms returns, as ref[r][s], the final norm the float32 host
+// forward pass ([forwardNorm]) gives for row r at step s of
+// TestServeMegakernelDecodeParityAndZeroMemset: slot r fed
+// serveMegaToken(s', r) at position s' for s' = 0..s. It reads the weights
+// back from w, so it uses the rounded values the kernels see. It returns as
+// emu[r][s] the same pass rounding to bfloat16 where the serving step
+// stores bfloat16 ([forwardNormRounded]).
+func serveMegaRefNorms(t *testing.T, dev *cuda.Device, w *GPUModelWeights, cfg ModelConfig, rows, steps int) (ref, emu [][][]float32) {
+	t.Helper()
+	start := time.Now()
+	hw, err := hostModelWeights(dev, w)
+	if err != nil {
+		t.Fatalf("read weights to host: %v", err)
+	}
+	ref, emu = make([][][]float32, rows), make([][][]float32, rows)
+	var wg sync.WaitGroup
+	for r := range rows {
+		for _, out := range []struct {
+			norms [][][]float32
+			round func([]float32)
+		}{{ref, nil}, {emu, roundBF16}} {
+			wg.Go(func() {
+				kv := NewKVCacheState(cfg.NumHiddenLayers, steps, cfg.NumKeyValueHeads*cfg.HeadDim())
+				for s := range steps {
+					out.norms[r] = append(out.norms[r], forwardNormRounded(hw, &cfg, kv, serveMegaToken(s, r, cfg.VocabSize), s, out.round))
+				}
+			})
+		}
+	}
+	wg.Wait()
+	for r := range rows {
+		for s := range steps {
+			if len(ref[r][s]) != cfg.HiddenSize || len(emu[r][s]) != cfg.HiddenSize {
+				t.Fatalf("host forward row %d step %d: %d and %d values, want %d", r, s, len(ref[r][s]), len(emu[r][s]), cfg.HiddenSize)
+			}
+		}
+	}
+	t.Logf("float32 host reference and its bfloat16 emulation: %d rows x %d steps in %v", rows, steps, time.Since(start).Round(time.Millisecond))
+	return ref, emu
+}
+
+// checkServeMegaConditioning logs each fixture row's conditioning, the
+// bf16 ulps of its largest element by which emu lies farthest from ref, and
+// fails if more than serveMegaIllConditionedRows rows exceed
+// serveMegaIllConditioned: the conditioning term widens the parity bound,
+// so a change that made every row ill-conditioned must not pass as one
+// that left them alone.
+func checkServeMegaConditioning(t *testing.T, ref, emu [][][]float32) {
+	t.Helper()
+	var ill []string
+	for r := range ref {
+		var b strings.Builder
+		for s := range ref[r] {
+			var top, c float64
+			for _, v := range ref[r][s] {
+				top = math.Max(top, math.Abs(float64(v)))
+			}
+			ulp := math.Ldexp(1, math.Ilogb(top)-7)
+			for i, v := range ref[r][s] {
+				c = math.Max(c, math.Abs(float64(emu[r][s][i])-float64(v))/ulp)
+			}
+			fmt.Fprintf(&b, " %.2f", c)
+			if c > serveMegaIllConditioned {
+				ill = append(ill, fmt.Sprintf("row %d step %d (%.2f)", r, s, c))
+			}
+		}
+		t.Logf("row %d conditioning by step:%s", r, b.String())
+	}
+	if len(ill) > serveMegaIllConditionedRows {
+		t.Fatalf("%d rows conditioned over %g bf16 ulps, want at most %d: %s", len(ill), float64(serveMegaIllConditioned), serveMegaIllConditionedRows, strings.Join(ill, ", "))
+	}
+}
+
+const (
+	// serveMegaIllConditioned is the conditioning, in bf16 ulps, above
+	// which a fixture row counts as ill-conditioned. On
+	// Llama-3.2-1B-Instruct the rows below it reach 8.76 (row 3, step 1).
+	serveMegaIllConditioned = 16
+	// serveMegaIllConditionedRows is how many fixture rows may be: on
+	// Llama-3.2-1B-Instruct, row 7 at step 1 (91 ulps).
+	serveMegaIllConditionedRows = 1
+)
+
+// roundBF16 rounds each element of v to bfloat16 in place.
+func roundBF16(v []float32) {
+	for i, x := range v {
+		v[i] = bfloat16ToFloat32(float32ToBfloat16(x))
+	}
+}
+
+// checkServeMegaRefGolden checks the float32 host reference against
+// Hugging Face transformers' float32 final norms for the same rows of
+// Llama-3.2-1B-Instruct, kept as a subset in
+// testdata/megakernel_hf_final_norm.json with their provenance: each
+// element must agree within serveMegaRefGoldenULPs bf16 ulps of the HF
+// row's largest element.
+func checkServeMegaRefGolden(t *testing.T, ref [][][]float32, vocab int) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/megakernel_hf_final_norm.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var golden struct {
+		Rows []struct {
+			Row, Step int
+			Tokens    []int32
+			Index     []int
+			Value     []float64
+		}
+	}
+	if err := json.Unmarshal(data, &golden); err != nil {
+		t.Fatalf("parse golden: %v", err)
+	}
+	if len(golden.Rows) == 0 {
+		t.Fatal("golden has no rows")
+	}
+	worst := 0.0
+	for _, g := range golden.Rows {
+		for k, tok := range g.Tokens {
+			if want := serveMegaToken(k, g.Row, vocab); tok != want {
+				t.Fatalf("golden row %d step %d token %d is %d, test feeds %d", g.Row, g.Step, k, tok, want)
+			}
+		}
+		x := ref[g.Row][g.Step]
+		var top float64
+		for _, v := range g.Value {
+			top = math.Max(top, math.Abs(v))
+		}
+		ulp := math.Ldexp(1, math.Ilogb(top)-7)
+		for j, i := range g.Index {
+			d := math.Abs(float64(x[i])-g.Value[j]) / ulp
+			worst = math.Max(worst, d)
+			if d > serveMegaRefGoldenULPs {
+				t.Fatalf("row %d step %d element %d: float32 host reference %g, HF %g: %.3f bf16 ulps of %g apart, want <= %g",
+					g.Row, g.Step, i, x[i], g.Value[j], d, top, serveMegaRefGoldenULPs)
+			}
+		}
+	}
+	t.Logf("float32 host reference within %.3f bf16 ulps of HF float32 on %d golden rows", worst, len(golden.Rows))
+}
+
+// serveMegaRefGoldenULPs bounds the float32 host reference's distance from
+// HF's float32 final norms, in bf16 ulps of the row's largest element.
+const serveMegaRefGoldenULPs = 0.05
+
+// hostModelWeights reads w back as float32 host weights in the layout
+// [UploadModelToGPU] takes.
+func hostModelWeights(dev *cuda.Device, w *GPUModelWeights) (*ModelWeights, error) {
+	read := func(s WeightSlice) ([]float32, error) {
+		if s.Len() == 0 {
+			return nil, nil
+		}
+		v := make([]float32, s.Len())
+		return v, dev.WithContext(func() error { return s.CopyToHost(v) })
+	}
+	var errs []error
+	get := func(s WeightSlice) []float32 {
+		v, err := read(s)
+		errs = append(errs, err)
+		return v
+	}
+	hw := &ModelWeights{
+		EmbedTokens: get(w.EmbedTokens),
+		Norm:        get(w.Norm),
+		Layers:      make([]LayerWeights, len(w.Layers)),
+	}
+	for i, l := range w.Layers {
+		hw.Layers[i] = LayerWeights{
+			InputNorm: get(l.InputNorm),
+			PostNorm:  get(l.PostNorm),
+			WQ:        get(l.WQ),
+			WK:        get(l.WK),
+			WV:        get(l.WV),
+			QBias:     get(l.QBias),
+			KBias:     get(l.KBias),
+			VBias:     get(l.VBias),
+			WO:        get(l.WO),
+			WGate:     get(l.WGate),
+			WUp:       get(l.WUp),
+			WDown:     get(l.WDown),
+		}
+	}
+	return hw, errors.Join(errs...)
+}
+
 // checkServeMegaParity compares a megakernel step with the baseline step
-// that ran the same rows. The two sum the residual stream in different
-// orders, so their final norms may differ by rounding at the scale of the
-// row's largest element; serveMegaNormULPs bounds that.
+// that ran the same rows, and both with ref, the float32 host reference
+// for those rows' final norms. The two steps sum the residual stream in
+// different orders, and the baseline's rounding moves with the NVRTC
+// version and the row count, so neither is the other's reference: each
+// megakernel element must be no farther from ref than the baseline's is,
+// plus serveMegaNormULPs bf16 ulps of the row's largest element, plus the
+// row's conditioning: the farthest emu, the host reference rounded to
+// bfloat16 where the steps store bfloat16, lies from ref. On most rows
+// that is under one ulp, but some token sequences amplify bfloat16 storage
+// rounding: on Llama-3.2-1B-Instruct, row 7 at step 1 (tokens 38, 45) has
+// emu 91 ulps from ref, Hugging Face bfloat16 125, and the baseline 70 at
+// one row and 11 at two or more, each stage of it within float32 rounding
+// of its own inputs. A fixed bound there would compare the megakernel with
+// the baseline's luck.
 // Tokens must then agree unless that norm difference, carried through the
 // LM head lm, closes the baseline's logit gap between them, which it reads
 // with baseLogits: the loadOrBuildServeTestModel fixture, sin(i+1) in every
@@ -342,7 +587,7 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 // about 6e-5. Such a bug must also leave the final norms within
 // serveMegaNormULPs, so it lies after the norm, in choosing or placing the
 // token.
-func checkServeMegaParity(dev *cuda.Device, base, mega *serveStep, lm []float32, baseLogits func(n int) ([]float32, error), got, want []int32, logf func(string, ...any)) error {
+func checkServeMegaParity(dev *cuda.Device, base, mega *serveStep, ref, emu, lm []float32, baseLogits func(n int) ([]float32, error), got, want []int32, logf func(string, ...any)) error {
 	h, vocab := base.cfg.HiddenSize, base.cfg.VocabSize
 	n := len(want)
 	read := func(s *serveStep) ([]float32, error) {
@@ -364,17 +609,38 @@ func checkServeMegaParity(dev *cuda.Device, base, mega *serveStep, lm []float32,
 	if err != nil {
 		return err
 	}
+	if len(ref) != n*h || len(emu) != n*h {
+		return fmt.Errorf("reference has %d and %d values, want %d", len(ref), len(emu), n*h)
+	}
+	worst, maxCond := math.Inf(-1), 0.0
+	var errs []error
+	var conds []string
 	for r := 0; r < n; r++ {
 		var top float64
 		for i := r * h; i < (r+1)*h; i++ {
 			top = math.Max(top, math.Max(math.Abs(float64(bn[i])), math.Abs(float64(mn[i]))))
 		}
 		ulp := math.Ldexp(1, math.Ilogb(top)-7)
+		var cond float64
 		for i := r * h; i < (r+1)*h; i++ {
-			if d := math.Abs(float64(mn[i] - bn[i])); d > serveMegaNormULPs*ulp {
-				return fmt.Errorf("row %d final norm element %d: megakernel %g, baseline %g, more than %d bf16 ulps of the row maximum %g apart", r, i-r*h, mn[i], bn[i], serveMegaNormULPs, top)
+			cond = math.Max(cond, math.Abs(float64(emu[i])-float64(ref[i]))/ulp)
+		}
+		maxCond = math.Max(maxCond, cond)
+		conds = append(conds, fmt.Sprintf("%.2f", cond))
+		for i := r * h; i < (r+1)*h; i++ {
+			dm := math.Abs(float64(mn[i]) - float64(ref[i]))
+			db := math.Abs(float64(bn[i]) - float64(ref[i]))
+			worst = math.Max(worst, (dm-db)/ulp)
+			if dm > db+(serveMegaNormULPs+cond)*ulp {
+				errs = append(errs, fmt.Errorf("row %d final norm element %d: megakernel %g is %.2f bf16 ulps of the row maximum %g from the float32 reference %g, more than %d plus the row's conditioning %.2f past the baseline %g (%.2f ulps)",
+					r, i-r*h, mn[i], dm/ulp, top, ref[i], serveMegaNormULPs, cond, bn[i], db/ulp))
+				break
 			}
 		}
+	}
+	logf("final norms: megakernel at most %.2f bf16 ulps farther from the float32 reference than the baseline; row conditioning %s", worst, strings.Join(conds, " "))
+	if err := errors.Join(errs...); err != nil {
+		return err
 	}
 	var logits []float32
 	for r := range want {
@@ -408,10 +674,11 @@ func checkServeMegaParity(dev *cuda.Device, base, mega *serveStep, lm []float32,
 	return nil
 }
 
-// serveMegaNormULPs bounds how far, in bf16 ulps of the row's largest
-// element, a megakernel final-norm element may be from the baseline's.
-// On a GB10 at m=1 they differ by at most one; small elements differ by
-// three ulps of their own size, so a per-element ulp bound is too tight.
+// serveMegaNormULPs bounds how much farther, in bf16 ulps of the row's
+// largest element, a megakernel final-norm element may be from the float32
+// reference than the baseline's, beyond the row's conditioning. Small
+// elements differ by three ulps of their own size, so a per-element ulp
+// bound is too tight.
 const serveMegaNormULPs = 2
 
 // TestServeMegakernelAbortNative checks the abort word on hardware: a cause
