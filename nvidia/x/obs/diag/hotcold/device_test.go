@@ -73,6 +73,26 @@ func (r *rig) load(name string, image []byte, kernel string) *module {
 	if err != nil {
 		r.t.Fatalf("load %s: %v", name, err)
 	}
+	return r.function(name, m, kernel)
+}
+
+// loadPatched is load for a patched (cold) image. It skips the test when
+// the CUDA forward-compatibility stack fails the load with
+// CUDA_ERROR_UNKNOWN; see compatLoadFailure.
+func (r *rig) loadPatched(name string, image []byte, kernel string) *module {
+	r.t.Helper()
+	m, err := cuda.LoadModule(r.dev, image)
+	if err != nil {
+		if s := liveDriverStack(r.t); compatLoadFailure(err, s) {
+			r.t.Skipf("CUDA compat stack: libcuda %s on kernel module %s fails to load patched image %s: %v", s.user, s.kernel, name, err)
+		}
+		r.t.Fatalf("load %s: %v", name, err)
+	}
+	return r.function(name, m, kernel)
+}
+
+func (r *rig) function(name string, m *cuda.Module, kernel string) *module {
+	r.t.Helper()
 	r.t.Cleanup(func() { m.Close() })
 	k, err := m.Function(kernel)
 	if err != nil {
@@ -227,9 +247,9 @@ func TestDeviceDifferential(t *testing.T) {
 	rsq := variants("hotcold_rsq", "MUFU.RSQ", hotcold.KeepStall)
 	hotR := r.load("rsq hot", rsq.hot, "hotcold_rsq")
 	hotR.tol, hotR.ref = 1e-3, 1.0
-	coldR := r.load("rsq cold", rsq.cold, "hotcold_rsq")
+	coldR := r.loadPatched("rsq cold", rsq.cold, "hotcold_rsq")
 	coldR.want = f(4.5)
-	coldR2 := r.load("rsq cold copy", rsq.cold, "hotcold_rsq")
+	coldR2 := r.loadPatched("rsq cold copy", rsq.cold, "hotcold_rsq")
 	coldR2.want = f(4.5)
 	comps = append(comps, r.compare("identity rsq cold/cold", coldR, coldR2))
 	comps = append(comps, r.compare("rsq hot/cold", coldR, hotR))
@@ -262,7 +282,7 @@ func TestDeviceDifferential(t *testing.T) {
 		v := variants("hotcold_imad", "IMAD", stall)
 		hot := r.load("imad hot", v.hot, "hotcold_imad")
 		hot.want = 17
-		cold := r.load(fmt.Sprintf("imad cold stall %d", stall), v.cold, "hotcold_imad")
+		cold := r.loadPatched(fmt.Sprintf("imad cold stall %d", stall), v.cold, "hotcold_imad")
 		cold.want = 2
 		comps = append(comps, r.compare(fmt.Sprintf("imad hot/cold stall %d", stall), cold, hot))
 	}
