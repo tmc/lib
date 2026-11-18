@@ -1,0 +1,120 @@
+package receipt_test
+
+import (
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/host/receipt"
+)
+
+func Example() {
+	baseBytes := []byte("synthetic-baseline-cubin")
+	candBytes := []byte("synthetic-candidate-cubin")
+	toolDigest := receipt.DigestBytes([]byte("cudabin-v0"))
+
+	corr := &receipt.Correctness{
+		Workload:  "vector_add_f32",
+		Reference: "ieee754_float32_sum",
+		Input: receipt.InputSpec{
+			Generator: "modular_linear_f32_v1",
+			Seed:      1,
+			N:         67108864,
+			DType:     "f32",
+		},
+		Tolerance: receipt.Tolerance{Mode: receipt.ToleranceBitExact},
+		Verdict:   receipt.Pass,
+	}
+	tim := &receipt.Timing{
+		N:                  67108864,
+		Warmup:             20,
+		Rounds:             200,
+		Seed:               1,
+		OrderRandomization: receipt.OrderInterleavedPCG64,
+		BootstrapResamples: receipt.DefaultBootstrapResamples,
+		BaselineMedianUs:   3400.0,
+		CandidateMedianUs:  3268.0,
+		MedianSpeedup:      1.0404,
+		CI95:               [2]float64{1.0394, 1.0412},
+		Threshold:          1.02,
+		DeviceName:         "NVIDIA GB10",
+		DriverVersion:      "580.173.02",
+		Verdict:            receipt.Pass,
+	}
+	r := &receipt.Receipt{
+		Format:    receipt.FormatVersion,
+		CreatedAt: "2026-11-18T00:00:00Z",
+		Verdict:   receipt.Pass,
+		Scope:     receipt.ScopeIsolatedKernel,
+		Baseline: receipt.KernelArtifact{
+			SHA256:     receipt.DigestBytes(baseBytes),
+			SourceHint: "tutorial.cubin.hex",
+			Kernel:     "add_kernel",
+			Launch: receipt.LaunchContract{
+				Grid:  receipt.CeilDiv1DGrid(1024),
+				Block: [3]uint32{128, 1, 1},
+			},
+		},
+		Candidate: receipt.KernelArtifact{
+			SHA256:     receipt.DigestBytes(candBytes),
+			SourceHint: "b128_w4_a16.cubin.hex",
+			Kernel:     "add_kernel",
+			Launch: receipt.LaunchContract{
+				Grid:  receipt.CeilDiv1DGrid(128),
+				Block: [3]uint32{128, 1, 1},
+			},
+		},
+		Checks: []receipt.Check{
+			{
+				Name:             receipt.CheckStaticContract,
+				DefinitionDigest: receipt.StaticContractGateDigest(),
+				Tool:             "cudabin",
+				ToolSHA256:       toolDigest,
+				Verdict:          receipt.Pass,
+			},
+			{
+				Name:             receipt.CheckDeviceParity,
+				DefinitionDigest: receipt.DeviceParityGateDigest(*corr),
+				Tool:             "cudabin",
+				ToolSHA256:       toolDigest,
+				Verdict:          receipt.Pass,
+			},
+			{
+				Name:             receipt.CheckPairedTiming,
+				DefinitionDigest: receipt.PairedTimingGateDigest(*tim),
+				Tool:             "cudabin",
+				ToolSHA256:       toolDigest,
+				Verdict:          receipt.Pass,
+			},
+		},
+		Correctness: corr,
+		Timing:      tim,
+	}
+
+	data, err := r.MarshalIndent()
+	if err != nil {
+		panic(err)
+	}
+	parsed, err := receipt.Parse(data)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(parsed.Format, parsed.Verdict, parsed.StatusNote())
+	// Output:
+	// kernelreceipt/v0 PASS faster in isolation, not verified end to end
+}
+
+func ExampleReceipt_StatusNote() {
+	r := &receipt.Receipt{Verdict: receipt.Pass}
+	fmt.Println(r.StatusNote())
+	// Output:
+	// faster in isolation, not verified end to end
+}
+
+func ExampleGridRule_GridDims() {
+	dims, err := receipt.CeilDiv1DGrid(128).GridDims(1000)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(dims)
+	// Output:
+	// [8 1 1]
+}

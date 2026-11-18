@@ -1,0 +1,474 @@
+package receipt
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+)
+
+var hostPathMarkers = []string{
+	"/Users/",
+	"/home/",
+	"/Volumes/",
+	`C:\Users\`,
+	"/var/folders/",
+}
+
+func containsHostPath(s string) (string, bool) {
+	for _, m := range hostPathMarkers {
+		if strings.Contains(s, m) {
+			return m, true
+		}
+	}
+	return "", false
+}
+
+func isFinitePositive(x float64) bool {
+	return !math.IsNaN(x) && !math.IsInf(x, 0) && x > 0
+}
+
+func isFiniteNonNegative(x float64) bool {
+	return !math.IsNaN(x) && !math.IsInf(x, 0) && x >= 0
+}
+
+func isPowerOfTwo(n int) bool {
+	return n > 0 && (n&(n-1)) == 0
+}
+
+// Validate checks that g is a well-formed [GridRule].
+func (g GridRule) Validate() error {
+	switch g.Mode {
+	case GridCeilDiv1D:
+		if g.ElemsPerProgram <= 0 {
+			return fmt.Errorf("ceil_div_1d grid requires elems_per_program > 0, got %d", g.ElemsPerProgram)
+		}
+		if g.Dims != ([3]uint32{}) {
+			return fmt.Errorf("ceil_div_1d grid must not set fixed dims %v", g.Dims)
+		}
+		if g.TileM != 0 || g.TileN != 0 {
+			return fmt.Errorf("ceil_div_1d grid must not set tile_m/tile_n (%d, %d)", g.TileM, g.TileN)
+		}
+	case GridFixed:
+		if g.Dims[0] == 0 || g.Dims[1] == 0 || g.Dims[2] == 0 {
+			return fmt.Errorf("fixed grid requires positive dims, got %v", g.Dims)
+		}
+		if g.ElemsPerProgram != 0 || g.TileM != 0 || g.TileN != 0 {
+			return errors.New("fixed grid must not set elems_per_program or tile_m/tile_n")
+		}
+	case GridTile2D:
+		if g.TileM <= 0 || g.TileN <= 0 {
+			return fmt.Errorf("tile_2d grid requires positive tile_m and tile_n, got (%d, %d)", g.TileM, g.TileN)
+		}
+		if g.ElemsPerProgram != 0 || g.Dims != ([3]uint32{}) {
+			return errors.New("tile_2d grid must not set elems_per_program or fixed dims")
+		}
+	default:
+		return fmt.Errorf("unknown grid mode %q", g.Mode)
+	}
+	return nil
+}
+
+// Validate checks that lc has positive launch dimensions, valid grid rules,
+// non-negative parameter offset, and valid argument descriptors.
+func (lc LaunchContract) Validate() error {
+	if err := lc.Grid.Validate(); err != nil {
+		return fmt.Errorf("grid: %w", err)
+	}
+	if lc.Block[0] == 0 || lc.Block[1] == 0 || lc.Block[2] == 0 {
+		return fmt.Errorf("block dimensions must be positive, got %v", lc.Block)
+	}
+	if lc.Cluster != nil {
+		if lc.Cluster[0] == 0 || lc.Cluster[1] == 0 || lc.Cluster[2] == 0 {
+			return fmt.Errorf("cluster dimensions must be positive, got %v", *lc.Cluster)
+		}
+	}
+	if lc.ParamOffset < 0 {
+		return fmt.Errorf("param_offset %d must be non-negative", lc.ParamOffset)
+	}
+	for i, a := range lc.Args {
+		switch a.Kind {
+		case ArgGlobalPtr, ArgScalar, ArgTensorMap:
+		default:
+			return fmt.Errorf("args[%d]: unknown kind %q", i, a.Kind)
+		}
+		if a.SizeBytes < 0 {
+			return fmt.Errorf("args[%d]: negative size_bytes %d", i, a.SizeBytes)
+		}
+		if a.AlignBytes < 0 || (a.AlignBytes > 0 && !isPowerOfTwo(a.AlignBytes)) {
+			return fmt.Errorf("args[%d]: align_bytes %d must be 0 or a power of two", i, a.AlignBytes)
+		}
+		if m, bad := containsHostPath(a.Name); bad {
+			return fmt.Errorf("args[%d].name contains host path %q", i, m)
+		}
+	}
+	return nil
+}
+
+func (ka KernelArtifact) validate(role string) error {
+	if !ValidDigest(ka.SHA256) {
+		return fmt.Errorf("%s.sha256: invalid sha256 digest %q", role, ka.SHA256)
+	}
+	if ka.SourceHint != "" {
+		if strings.ContainsAny(ka.SourceHint, `/\`) || ka.SourceHint == "." || ka.SourceHint == ".." || strings.Contains(ka.SourceHint, "..") {
+			return fmt.Errorf("%s.source_hint %q must be a plain basename without path separators", role, ka.SourceHint)
+		}
+	}
+	if strings.TrimSpace(ka.Kernel) == "" || strings.ContainsAny(ka.Kernel, " \t\r\n") {
+		return fmt.Errorf("%s.kernel %q must be a non-empty symbol name", role, ka.Kernel)
+	}
+	if err := ka.Launch.Validate(); err != nil {
+		return fmt.Errorf("%s.launch: %w", role, err)
+	}
+	return nil
+}
+
+func (tol Tolerance) validate() error {
+	switch tol.Mode {
+	case ToleranceBitExact:
+		if tol.MaxULP != nil && *tol.MaxULP != 0 {
+			return fmt.Errorf("bit_exact tolerance cannot set max_ulp=%d", *tol.MaxULP)
+		}
+		if tol.ATol != nil || tol.RTol != nil {
+			return errors.New("bit_exact tolerance cannot set atol or rtol")
+		}
+	case ToleranceULP:
+		if tol.MaxULP == nil {
+			return errors.New("ulp tolerance requires max_ulp")
+		}
+		if tol.ATol != nil || tol.RTol != nil {
+			return errors.New("ulp tolerance cannot set atol or rtol")
+		}
+	case ToleranceAbsRel:
+		if tol.ATol == nil || tol.RTol == nil {
+			return errors.New("abs_rel tolerance requires both atol and rtol")
+		}
+		if !isFiniteNonNegative(*tol.ATol) || !isFiniteNonNegative(*tol.RTol) {
+			return fmt.Errorf("abs_rel tolerance requires finite non-negative atol/rtol, got (%v, %v)", *tol.ATol, *tol.RTol)
+		}
+		if tol.MaxULP != nil {
+			return errors.New("abs_rel tolerance cannot set max_ulp")
+		}
+	default:
+		return fmt.Errorf("unknown tolerance mode %q", tol.Mode)
+	}
+	return nil
+}
+
+func (c *Correctness) validate() error {
+	if strings.TrimSpace(c.Workload) == "" {
+		return errors.New("correctness.workload is empty")
+	}
+	if strings.TrimSpace(c.Reference) == "" {
+		return errors.New("correctness.reference is empty")
+	}
+	if strings.TrimSpace(c.Input.Generator) == "" {
+		return errors.New("correctness.input.generator is empty")
+	}
+	if c.Input.N <= 0 {
+		return fmt.Errorf("correctness.input.n=%d must be positive", c.Input.N)
+	}
+	if strings.TrimSpace(c.Input.DType) == "" {
+		return errors.New("correctness.input.dtype is empty")
+	}
+	for i, d := range c.Input.Dims {
+		if d <= 0 {
+			return fmt.Errorf("correctness.input.dims[%d]=%d must be positive", i, d)
+		}
+	}
+	if err := c.Tolerance.validate(); err != nil {
+		return fmt.Errorf("correctness.tolerance: %w", err)
+	}
+	if !isFiniteNonNegative(c.MaxAbsDiff) {
+		return fmt.Errorf("correctness.max_abs_diff=%v must be finite and non-negative", c.MaxAbsDiff)
+	}
+	if c.Mismatches < 0 || c.Mismatches > c.Input.N {
+		return fmt.Errorf("correctness.mismatches=%d out of range [0, %d]", c.Mismatches, c.Input.N)
+	}
+	if !c.Verdict.Valid() {
+		return fmt.Errorf("correctness.verdict: invalid verdict %q", c.Verdict)
+	}
+	if m, bad := containsHostPath(c.Detail); bad {
+		return fmt.Errorf("correctness.detail contains host path %q", m)
+	}
+
+	var wantPass bool
+	switch c.Tolerance.Mode {
+	case ToleranceBitExact:
+		wantPass = c.Mismatches == 0 && c.MaxULP == 0 && c.MaxAbsDiff == 0
+	case ToleranceULP:
+		wantPass = c.Mismatches == 0 && c.MaxULP <= *c.Tolerance.MaxULP
+	case ToleranceAbsRel:
+		wantPass = c.Mismatches == 0
+	}
+	wantVerdict := Fail
+	if wantPass {
+		wantVerdict = Pass
+	}
+	if c.Verdict != wantVerdict {
+		return fmt.Errorf("correctness.verdict=%s contradicts observed metrics (mismatches=%d, max_ulp=%d, max_abs_diff=%v)",
+			c.Verdict, c.Mismatches, c.MaxULP, c.MaxAbsDiff)
+	}
+	return nil
+}
+
+func (t *Timing) validate() error {
+	if t.N <= 0 {
+		return fmt.Errorf("timing.n=%d must be positive", t.N)
+	}
+	if t.Warmup < 0 {
+		return fmt.Errorf("timing.warmup=%d must be non-negative", t.Warmup)
+	}
+	if t.Rounds < 10 {
+		return fmt.Errorf("timing.rounds=%d, want >= 10", t.Rounds)
+	}
+	if strings.TrimSpace(t.OrderRandomization) == "" {
+		return errors.New("timing.order_randomization is empty")
+	}
+	if t.BootstrapResamples < 100 {
+		return fmt.Errorf("timing.bootstrap_resamples=%d, want >= 100", t.BootstrapResamples)
+	}
+	if !isFinitePositive(t.BaselineMedianUs) {
+		return fmt.Errorf("timing.baseline_median_us=%v must be finite and positive", t.BaselineMedianUs)
+	}
+	if !isFinitePositive(t.CandidateMedianUs) {
+		return fmt.Errorf("timing.candidate_median_us=%v must be finite and positive", t.CandidateMedianUs)
+	}
+	if !isFinitePositive(t.MedianSpeedup) {
+		return fmt.Errorf("timing.median_speedup=%v must be finite and positive", t.MedianSpeedup)
+	}
+	if !isFinitePositive(t.CI95[0]) || !isFinitePositive(t.CI95[1]) {
+		return fmt.Errorf("timing.ci95=%v must have finite positive bounds", t.CI95)
+	}
+	if t.CI95[0] > t.MedianSpeedup || t.MedianSpeedup > t.CI95[1] {
+		return fmt.Errorf("timing.ci95=[%v, %v] does not bracket median_speedup=%v",
+			t.CI95[0], t.CI95[1], t.MedianSpeedup)
+	}
+	if !isFinitePositive(t.Threshold) {
+		return fmt.Errorf("timing.threshold=%v must be finite and positive", t.Threshold)
+	}
+	if strings.TrimSpace(t.DeviceName) == "" {
+		return errors.New("timing.device_name is empty")
+	}
+	if strings.TrimSpace(t.DriverVersion) == "" {
+		return errors.New("timing.driver_version is empty")
+	}
+	if m, bad := containsHostPath(t.DeviceName); bad {
+		return fmt.Errorf("timing.device_name contains host path %q", m)
+	}
+	if m, bad := containsHostPath(t.DriverVersion); bad {
+		return fmt.Errorf("timing.driver_version contains host path %q", m)
+	}
+	if m, bad := containsHostPath(t.Detail); bad {
+		return fmt.Errorf("timing.detail contains host path %q", m)
+	}
+	if !t.Verdict.Valid() {
+		return fmt.Errorf("timing.verdict: invalid verdict %q", t.Verdict)
+	}
+	wantVerdict := Fail
+	if t.CI95[0] >= t.Threshold {
+		wantVerdict = Pass
+	}
+	if t.Verdict != wantVerdict {
+		return fmt.Errorf("timing.verdict=%s contradicts ci95[0]=%v vs threshold=%v",
+			t.Verdict, t.CI95[0], t.Threshold)
+	}
+	return nil
+}
+
+func (e2e *EndToEnd) validate() error {
+	if strings.TrimSpace(e2e.Workload) == "" {
+		return errors.New("end_to_end.workload is empty")
+	}
+	if !isFiniteNonNegative(e2e.BaselineGoodput) || !isFiniteNonNegative(e2e.CandidateGoodput) {
+		return errors.New("end_to_end goodput values must be finite and non-negative")
+	}
+	if !e2e.Verdict.Valid() {
+		return fmt.Errorf("end_to_end.verdict: invalid verdict %q", e2e.Verdict)
+	}
+	if m, bad := containsHostPath(e2e.Detail); bad {
+		return fmt.Errorf("end_to_end.detail contains host path %q", m)
+	}
+	return nil
+}
+
+func (kf NVIDIAKernelFacts) validate(role string) error {
+	if kf.Registers < 0 || kf.ParamBytes < 0 || kf.ParamCount < 0 || kf.SharedBytes < 0 {
+		return fmt.Errorf("extensions.nvidia.%s: negative resource count", role)
+	}
+	for i, d := range kf.ReqNTID {
+		if d < 0 {
+			return fmt.Errorf("extensions.nvidia.%s.req_ntid[%d]=%d must be non-negative", role, i, d)
+		}
+	}
+	for i, a := range kf.RequiredAlign {
+		if a < 0 || (a > 0 && !isPowerOfTwo(a)) {
+			return fmt.Errorf("extensions.nvidia.%s.required_align[%d]=%d must be 0 or a power of two", role, i, a)
+		}
+	}
+	if m, bad := containsHostPath(kf.MisalignedControl); bad {
+		return fmt.Errorf("extensions.nvidia.%s.misaligned_control contains host path %q", role, m)
+	}
+	for i, td := range kf.TMADescriptors {
+		if td.ParamOrdinal < 0 || td.Rank <= 0 || td.ElemBytes < 0 {
+			return fmt.Errorf("extensions.nvidia.%s.tma_descriptors[%d]: invalid descriptor metadata", role, i)
+		}
+		for j, b := range td.BoxDims {
+			if b <= 0 {
+				return fmt.Errorf("extensions.nvidia.%s.tma_descriptors[%d].box_dims[%d]=%d must be positive", role, i, j, b)
+			}
+		}
+	}
+	return nil
+}
+
+func (nv *NVIDIAExtension) validate(overall Verdict) error {
+	if strings.TrimSpace(nv.SMTarget) == "" {
+		return errors.New("extensions.nvidia.sm_target is empty")
+	}
+	if m, bad := containsHostPath(nv.CUDADriverVersion); bad {
+		return fmt.Errorf("extensions.nvidia.cuda_driver_version contains host path %q", m)
+	}
+	if m, bad := containsHostPath(nv.ToolkitVersion); bad {
+		return fmt.Errorf("extensions.nvidia.toolkit_version contains host path %q", m)
+	}
+	if err := nv.Baseline.validate("baseline"); err != nil {
+		return err
+	}
+	if err := nv.Candidate.validate("candidate"); err != nil {
+		return err
+	}
+	if overall == Pass {
+		if !nv.Baseline.LaunchOK || !nv.Baseline.EncodingsVerified || !nv.Baseline.ContractComplete {
+			return errors.New("extensions.nvidia.baseline has incomplete or failing static contract in PASS receipt")
+		}
+		if !nv.Candidate.LaunchOK || !nv.Candidate.EncodingsVerified || !nv.Candidate.ContractComplete {
+			return errors.New("extensions.nvidia.candidate has incomplete or failing static contract in PASS receipt")
+		}
+	}
+	return nil
+}
+
+// Validate checks structural, digest, host-path hygiene, and statistical
+// self-consistency rules across r.
+func (r *Receipt) Validate() error {
+	if r == nil {
+		return errors.New("nil receipt")
+	}
+	if r.Format != FormatVersion {
+		return fmt.Errorf("format=%q, want %q", r.Format, FormatVersion)
+	}
+	ts, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("created_at %q is not RFC3339: %w", r.CreatedAt, err)
+	}
+	if _, off := ts.Zone(); off != 0 {
+		return fmt.Errorf("created_at %q must use UTC offset (Z)", r.CreatedAt)
+	}
+	if !r.Verdict.Valid() {
+		return fmt.Errorf("verdict: invalid verdict %q", r.Verdict)
+	}
+	if !r.Scope.Valid() {
+		return fmt.Errorf("scope: invalid scope %q", r.Scope)
+	}
+	if err := r.Baseline.validate("baseline"); err != nil {
+		return err
+	}
+	if err := r.Candidate.validate("candidate"); err != nil {
+		return err
+	}
+	if len(r.Checks) == 0 {
+		return errors.New("checks must not be empty")
+	}
+
+	seenChecks := make(map[string]Verdict, len(r.Checks))
+	allChecksPass := true
+	for i, c := range r.Checks {
+		if strings.TrimSpace(c.Name) == "" {
+			return fmt.Errorf("checks[%d].name is empty", i)
+		}
+		if _, dup := seenChecks[c.Name]; dup {
+			return fmt.Errorf("duplicate check %q", c.Name)
+		}
+		if !ValidDigest(c.DefinitionDigest) {
+			return fmt.Errorf("checks[%d] (%s): invalid definition_digest %q", i, c.Name, c.DefinitionDigest)
+		}
+		if strings.TrimSpace(c.Tool) == "" || strings.ContainsAny(c.Tool, `/\`) {
+			return fmt.Errorf("checks[%d] (%s): tool %q must be a non-empty basename without path separators", i, c.Name, c.Tool)
+		}
+		if !ValidDigest(c.ToolSHA256) {
+			return fmt.Errorf("checks[%d] (%s): invalid tool_sha256 %q", i, c.Name, c.ToolSHA256)
+		}
+		if !c.Verdict.Valid() {
+			return fmt.Errorf("checks[%d] (%s): invalid verdict %q", i, c.Name, c.Verdict)
+		}
+		if m, bad := containsHostPath(c.Detail); bad {
+			return fmt.Errorf("checks[%d].detail contains host path %q", i, m)
+		}
+		seenChecks[c.Name] = c.Verdict
+		if c.Verdict != Pass {
+			allChecksPass = false
+		}
+	}
+
+	if r.Correctness != nil {
+		if err := r.Correctness.validate(); err != nil {
+			return err
+		}
+		if v, ok := seenChecks[CheckDeviceParity]; ok && v != r.Correctness.Verdict {
+			return fmt.Errorf("check %q verdict=%s disagrees with correctness.verdict=%s",
+				CheckDeviceParity, v, r.Correctness.Verdict)
+		}
+	} else if _, ok := seenChecks[CheckDeviceParity]; ok {
+		return fmt.Errorf("check %q present without correctness section", CheckDeviceParity)
+	}
+
+	if r.Timing != nil {
+		if err := r.Timing.validate(); err != nil {
+			return err
+		}
+		if v, ok := seenChecks[CheckPairedTiming]; ok && v != r.Timing.Verdict {
+			return fmt.Errorf("check %q verdict=%s disagrees with timing.verdict=%s",
+				CheckPairedTiming, v, r.Timing.Verdict)
+		}
+	} else if _, ok := seenChecks[CheckPairedTiming]; ok {
+		return fmt.Errorf("check %q present without timing section", CheckPairedTiming)
+	}
+
+	switch r.Scope {
+	case ScopeIsolatedKernel:
+		if r.EndToEnd != nil {
+			return errors.New("scope is isolated_kernel, but end_to_end is populated")
+		}
+	case ScopeEndToEnd:
+		if r.EndToEnd == nil {
+			return errors.New("scope is end_to_end, but end_to_end is nil")
+		}
+	}
+	if r.EndToEnd != nil {
+		if err := r.EndToEnd.validate(); err != nil {
+			return err
+		}
+	}
+
+	if r.Extensions.NVIDIA != nil {
+		if err := r.Extensions.NVIDIA.validate(r.Verdict); err != nil {
+			return err
+		}
+	}
+
+	// Enforce exact biconditional between top-level Verdict and gate/evidence verdicts.
+	hasCompletePass := allChecksPass &&
+		r.Correctness != nil && r.Correctness.Verdict == Pass &&
+		r.Timing != nil && r.Timing.Verdict == Pass && r.Timing.CI95[0] >= r.Timing.Threshold &&
+		(r.Scope != ScopeEndToEnd || (r.EndToEnd != nil && r.EndToEnd.Verdict == Pass))
+
+	if r.Verdict == Pass && !hasCompletePass {
+		return errors.New("verdict is PASS, but required checks, correctness, or paired-timing evidence did not all pass")
+	}
+	if r.Verdict == Fail && hasCompletePass {
+		return errors.New("verdict is FAIL, but all checks, correctness, and paired-timing evidence passed")
+	}
+	return nil
+}

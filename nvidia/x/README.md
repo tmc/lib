@@ -41,6 +41,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [host/hf](host/hf/) | Package cudahf finds model files in the local Hugging Face hub cache. |
 | [host/otlp](host/otlp/) | Package otlp provides hardware-neutral OpenTelemetry trace wire encoding, schema validation, span tracing, claim checking, and collector test sinks. |
 | [host/perfetto](host/perfetto/) | Package perfetto implements a streaming wire-format encoder for Perfetto trace files (.pftrace) compatible with the Chrome / Perfetto UI trace viewer. |
+| [host/receipt](host/receipt/) | Package receipt defines the vendor-neutral kernelreceipt/v0 wire format, structural and statistical validation rules, gate definition digests, and re-execution verification engine for checked GPU kernels. |
 | [host/safetensors](host/safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
 | [host/shape](host/shape/) | Package cudashape provides checked multi-dimensional tensor shapes, overflow-checked byte size calculation, stride and layout analysis, and bounded symbolic dimension binding with equality and divisibility constraints. |
 | [host/shape/rope](host/shape/rope/) | Package rope computes rotary position embedding inverse frequencies the way Hugging Face transformers does. |

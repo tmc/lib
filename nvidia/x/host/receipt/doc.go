@@ -1,0 +1,16 @@
+// Package receipt defines the vendor-neutral kernelreceipt/v0 wire format,
+// structural and statistical validation rules, gate definition digests, and
+// re-execution verification engine for checked GPU kernels.
+//
+// A [Receipt] records whether a candidate kernel artifact is bit-exact (or
+// within declared numerical tolerance) against a reference implementation and
+// faster than a baseline kernel artifact by a statistically verified margin
+// under interleaved paired timing. Core fields make no vendor, instruction-set,
+// or driver assumptions; architecture-specific static facts such as NVIDIA ELF
+// .nv.info attributes and 6-clause SASS contracts live under [Extensions].
+//
+// Use [Parse] to decode a receipt strictly (rejecting unknown JSON fields) and
+// [Receipt.Validate] to check structural, digest, and statistical invariants.
+// Use [Verify] with a [Runner] implementation to re-run the checks named in a
+// receipt against candidate and baseline binaries on another machine.
+package receipt

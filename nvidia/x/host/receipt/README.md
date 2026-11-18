@@ -1,0 +1,318 @@
+# `kernelreceipt/v0` Specification
+
+Package `receipt` (`github.com/tmc/lib/nvidia/x/host/receipt`) implements the
+vendor-neutral **`kernelreceipt/v0`** JSON wire format, validation rules, gate
+definition digests, and re-execution verifier (`cudabin receipt` and
+`cudabin verify`). Package `receipt` imports only the Go standard library.
+
+A receipt answers two questions about a candidate GPU kernel relative to a
+baseline kernel:
+
+1. **Correctness:** Did the candidate produce bit-exact (or declared
+   within-tolerance) outputs on a deterministic input generator when the output
+   buffer was pre-filled with quiet `NaN`?
+2. **Speedup:** Under randomly interleaved device-event paired timing, did the
+   lower bound of the 95% bootstrap confidence interval for median speedup clear
+   the declared threshold?
+
+When `verdict` is `"PASS"` and `end_to_end` is absent (`scope` is
+`"isolated_kernel"`), `Receipt.StatusNote()` reports:
+
+```text
+faster in isolation, not verified end to end
+```
+
+---
+
+## 1. JSON Wire Format
+
+Receipts are UTF-8 JSON objects with `format` equal to `"kernelreceipt/v0"`.
+Conforming parsers MUST reject unknown fields and trailing tokens after the
+top-level JSON object. Conforming producers and validators MUST reject host
+filesystem prefixes (such as `/Users/`, `/home/`, `/Volumes/`, or `C:\Users\`)
+anywhere in string fields.
+
+```json
+{
+  "format": "kernelreceipt/v0",
+  "created_at": "2026-11-18T23:00:00Z",
+  "verdict": "PASS",
+  "scope": "isolated_kernel",
+  "baseline": {
+    "sha256": "sha256:<64-lowercase-hex>",
+    "source_hint": "tutorial.cubin.hex",
+    "kernel": "add_kernel",
+    "launch": {
+      "grid": { "mode": "ceil_div_1d", "elems_per_program": 1024 },
+      "block": [128, 1, 1],
+      "shared_mem_bytes": 0,
+      "param_offset": 0,
+      "args": [
+        { "name": "param_0", "kind": "global_ptr", "size_bytes": 8, "align_bytes": 16 }
+      ]
+    }
+  },
+  "candidate": {
+    "sha256": "sha256:<64-lowercase-hex>",
+    "source_hint": "b128_w4_a16.cubin.hex",
+    "kernel": "add_kernel",
+    "launch": {
+      "grid": { "mode": "ceil_div_1d", "elems_per_program": 128 },
+      "block": [128, 1, 1],
+      "shared_mem_bytes": 0,
+      "param_offset": 0,
+      "args": [
+        { "name": "param_0", "kind": "global_ptr", "size_bytes": 8, "align_bytes": 16 }
+      ]
+    }
+  },
+  "checks": [
+    {
+      "name": "static-contract",
+      "definition_digest": "sha256:e166d7c2b59d65a1a524445c0d0d0adf88a03ee4235a3408c06d9740376f36c2",
+      "tool": "cudabin",
+      "tool_sha256": "sha256:<64-lowercase-hex>",
+      "verdict": "PASS"
+    },
+    {
+      "name": "device-parity",
+      "definition_digest": "sha256:<64-lowercase-hex>",
+      "tool": "cudabin",
+      "tool_sha256": "sha256:<64-lowercase-hex>",
+      "verdict": "PASS"
+    },
+    {
+      "name": "paired-timing",
+      "definition_digest": "sha256:<64-lowercase-hex>",
+      "tool": "cudabin",
+      "tool_sha256": "sha256:<64-lowercase-hex>",
+      "verdict": "PASS"
+    }
+  ],
+  "correctness": {
+    "workload": "vector_add_f32",
+    "reference": "ieee754_float32_sum",
+    "input": {
+      "generator": "modular_linear_f32_v1",
+      "seed": 1,
+      "n": 67108864,
+      "dtype": "f32"
+    },
+    "tolerance": { "mode": "bit_exact" },
+    "max_abs_diff": 0,
+    "max_ulp": 0,
+    "mismatches": 0,
+    "verdict": "PASS"
+  },
+  "timing": {
+    "n": 67108864,
+    "warmup": 20,
+    "rounds": 200,
+    "seed": 1,
+    "order_randomization": "interleaved_bernoulli_pcg64",
+    "bootstrap_resamples": 2000,
+    "baseline_median_us": 3404.12,
+    "candidate_median_us": 3272.55,
+    "median_speedup": 1.0402,
+    "ci95": [1.0394, 1.0409],
+    "threshold": 1.02,
+    "device_name": "NVIDIA GB10",
+    "driver_version": "580.173.02",
+    "verdict": "PASS"
+  },
+  "extensions": {
+    "nvidia": {
+      "sm_target": "sm_121a",
+      "cuda_driver_version": "13.0",
+      "baseline": {
+        "registers": 22,
+        "param_bytes": 48,
+        "param_count": 6,
+        "shared_bytes": 0,
+        "req_ntid": [128, 1, 1],
+        "required_align": [16, 16, 16],
+        "encodings_verified": true,
+        "contract_complete": true,
+        "launch_ok": true,
+        "sass_parity": "equal",
+        "misaligned_control": "caught (param 0 offset 4B is not 16-byte aligned: LDG.E.128 at add_kernel+0x120)"
+      },
+      "candidate": {
+        "registers": 22,
+        "param_bytes": 48,
+        "param_count": 6,
+        "shared_bytes": 0,
+        "req_ntid": [128, 1, 1],
+        "required_align": [16, 16, 16],
+        "encodings_verified": true,
+        "contract_complete": true,
+        "launch_ok": true,
+        "sass_parity": "equal",
+        "misaligned_control": "caught (param 0 offset 4B is not 16-byte aligned: LDG.E.128 at add_kernel+0x120)"
+      }
+    }
+  }
+}
+```
+
+### Field Rules
+
+- **Top-level fields:**
+  - `format`: MUST be `"kernelreceipt/v0"`.
+  - `created_at`: RFC 3339 UTC timestamp (`Z` offset required).
+  - `verdict`: `"PASS"` or `"FAIL"`. MUST be `"PASS"` if and only if every
+    check in `checks` is `"PASS"`, `correctness` is present and `"PASS"`,
+    `timing` is present and `"PASS"` with `ci95[0] >= threshold`, and (when
+    `scope == "end_to_end"`) `end_to_end` is present and `"PASS"`. An early-gate
+    `"FAIL"` receipt (for example, rejected at `static-contract` or
+    `device-parity`) omits downstream unexecuted sections (`correctness` and/or
+    `timing`).
+  - `scope`: `"isolated_kernel"` (`end_to_end` MUST be omitted) or
+    `"end_to_end"` (`end_to_end` MUST be present).
+- **`baseline` and `candidate` (`KernelArtifact`):**
+  - `sha256`: `"sha256:<64-lowercase-hex>"` over the **raw decoded binary ELF
+    bytes** (after hex-decoding `.cubin.hex` if stored as hex text).
+  - `source_hint`: optional plain basename (no `/` or `\` or `..`).
+  - `kernel`: non-empty entry symbol name.
+  - `launch`:
+    - `grid`:
+      - `"ceil_div_1d"` (`elems_per_program > 0`): grid is
+        `[ceil(n / elems_per_program), 1, 1]`.
+      - `"fixed"` (`dims: [gx, gy, gz]`, all `> 0`).
+      - `"tile_2d"` (`tile_m > 0`, `tile_n > 0`): grid is
+        `[ceil(N / tile_n), ceil(M / tile_m), 1]`.
+    - `block`: `[bx, by, bz]`, all `> 0`.
+    - `cluster`: optional `[cx, cy, cz]`, all `> 0` (reserved for thread-block
+      cluster launches).
+    - `shared_mem_bytes`: dynamic shared memory bytes (`uint32`).
+    - `param_offset`: byte offset applied to parameter 0 (`>= 0`).
+    - `args`: optional parameter descriptors (`kind` in `"global_ptr"`,
+      `"scalar"`, `"tensor_map"`; `align_bytes` `0` or a power of two).
+- **`extensions.nvidia` (`NVIDIAExtension`):**
+  - Optional vendor-specific static facts (`sm_target`, `cuda_driver_version`,
+    `toolkit_version`, `baseline`, `candidate`, including optional
+    `tma_descriptors`). Core receipt validation works with `extensions` omitted.
+
+---
+
+## 2. Canonical Digests
+
+Every digest string has the form `"sha256:"` followed by 64 lowercase ASCII
+hexadecimal digits.
+
+### Gate `definition_digest`
+
+A gate's `definition_digest` hashes the compact UTF-8 JSON serialization (no
+whitespace, no trailing newline, no HTML escaping) of:
+
+```json
+{"name":"<gate-name>","params":{"<k1>":"<v1>","<k2>":"<v2>"}}
+```
+
+where `params` keys are sorted in ascending UTF-8 byte order (omitting `"params"`
+only when the map is empty). Standard gate parameter maps:
+
+1. **`static-contract`** (`sha256:e166d7c2b59d65a1a524445c0d0d0adf88a03ee4235a3408c06d9740376f36c2`):
+   `clauses="target,resources,alignment,access,async,waits"`,
+   `encodings="exact_16b"`, `misaligned_control_offset="4"`,
+   `sass_parity="bounded_equiv"`.
+2. **`device-parity`**: `dtype`, `generator`, `n` (base-10 integer),
+   `nan_prefill="true"`, `reference`, `tolerance`, `workload`.
+3. **`paired-timing`**: `bootstrap_resamples`, `clock="cuda_events"`,
+   `min_speedup` (`%g` shortest decimal), `n`, `order_randomization`,
+   `pcg_stream="0x9e3779b97f4a7c15"`, `rounds`,
+   `statistic="median_speedup_ci95_lower"`, `warmup`.
+
+Python reference implementation:
+
+```python
+import hashlib, json
+
+def gate_definition_digest(name: str, params: dict[str, str]) -> str:
+    obj = {"name": name}
+    if params:
+        obj["params"] = dict(sorted(params.items()))
+    raw = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+```
+
+---
+
+## 3. Correctness & Input Generator (`modular_linear_f32_v1`)
+
+For index $i \in [0, n)$ and unsigned 64-bit `seed`, let $k = i + \text{seed} \pmod{2^{64}}$:
+
+$$a[i] = \text{float32}(k \bmod 4096) \times 0.25 + 1.0$$
+$$b[i] = \text{float32}(k \bmod 8192) \times 0.5 - 3.0$$
+$$\text{want}[i] = \text{float32}(a[i] + b[i])$$
+
+All constants ($0.25 = 2^{-2}$, $0.5 = 2^{-1}$, $1.0$, $-3.0$) and bounded
+integer remainders are exact in IEEE-754 binary32. Before launching each kernel,
+the device output buffer MUST be filled with quiet `NaN` (`0x7fc00000`) so an
+unlaunched or short-grid kernel fails parity. Under `tolerance.mode == "bit_exact"`,
+every element MUST satisfy `Float32bits(got[i]) == Float32bits(want[i])`
+(`mismatches == 0`, `max_ulp == 0`, `max_abs_diff == 0`). Schema fields
+`ulp` (`max_ulp`) and `abs_rel` (`atol`, `rtol`) are reserved for matrix/tensor
+workloads; `kernelcheck` returns `cuda.ErrUnsupported` for non-`bit_exact`
+execution in v0.
+
+---
+
+## 4. Interleaved Paired Timing & Verification Rule
+
+1. **Trial order (`interleaved_bernoulli_pcg64`):** Seed Go's `math/rand/v2`
+   64-bit PCG-XSL-RR generator with `(seed, 0x9e3779b97f4a7c15)`. For each round
+   $r \in [0, \text{rounds})$ (`rounds >= 10`):
+   - Draw `coin = rng.IntN(2)`.
+   - If `coin == 0`, time one launch of `baseline` then one launch of
+     `candidate`; if `coin == 1`, time `candidate` then `baseline`.
+   - For `seed = 1`, the first 10 `rng.IntN(2)` draws are
+     `[1, 1, 1, 1, 1, 0, 1, 0, 1, 1]`.
+   - Each launch is bracketed by device stream events (`cuEventRecord` +
+     `cuEventElapsedTime`), never host wall-clock timers.
+   - Per-round speedup ratio is `ratio[r] = base_time[r] / cand_time[r]`.
+2. **Bootstrap 95% interval:** Continuing on the same `rng` state after the
+   `rounds` coin flips, draw `B = 2000` bootstrap resamples of length `rounds`
+   (`idx = rng.IntN(rounds)`), compute each resample's median, sort the `B`
+   medians ascending, and take `[meds[int(0.025*B)], meds[int(0.975*B)-1]]`
+   (indices `50` and `1949` for `B = 2000`).
+3. **Decision rule:** Timing passes (`"PASS"`) iff `ci95[0] >= threshold` (with
+   self-consistency invariant `ci95[0] <= median_speedup <= ci95[1]`).
+4. **Re-verification rule (`Verify` / `cudabin verify`):**
+   - Exact fields (`baseline.sha256`, `candidate.sha256`, `receipt.validate`,
+     `definition_digest`s, static ELF `.nv.info` counts, and 6-clause SASS
+     contract facts) MUST match byte-for-byte / value-for-value.
+   - Re-measured paired timing MUST **reproduce the verdict**
+     (`observed.ci95[0] >= recorded.threshold` agrees with `recorded.verdict`),
+     not identical raw microsecond medians.
+
+---
+
+## 5. CLI Usage & Exit Codes
+
+Both subcommands follow the standard three-code exit convention:
+
+| Exit code | `cudabin receipt` | `cudabin verify` |
+|---|---|---|
+| `0` | Candidate passed all gates (`verdict: "PASS"`) | Local re-check agreed with receipt (`verify: AGREE`) |
+| `1` | Candidate rejected (`verdict: "FAIL"`; receipt still written) | Disagreement or tampered receipt (`verify: DISAGREE`) |
+| `2` | Setup error (bad flags, missing file, no `gpu-lock` / GPU) | Setup error (missing file, malformed JSON, no `gpu-lock` / GPU without `-static`) |
+
+### Commands
+
+```sh
+# 1. Produce a receipt on an NVIDIA GPU host under gpu-lock:
+gpu-lock cudabin receipt \
+  -base baseline/tutorial.cubin.hex -base-launch baseline/tutorial.launch \
+  -cand candidates/b128_w4_a16.cubin.hex -cand-launch candidates/b128_w4_a16.launch \
+  -out triton-vecadd-b128_w4_a16.receipt.json
+
+# 2. Re-verify all static, numerical parity, and paired-timing gates on a GPU host:
+gpu-lock cudabin verify triton-vecadd-b128_w4_a16.receipt.json
+
+# 3. Verify SHA-256 digests, schema/statistical invariants, ELF .nv.info, and
+#    6-clause SASS contracts on any CPU-only machine (macOS/Linux, no GPU):
+#    (uses adjacent .sass sidecar, nvdisasm on PATH, or local pure-Go ISA tables
+#    from `go generate -run gensasstables ./x/isa/sass`)
+cudabin verify -static triton-vecadd-b128_w4_a16.receipt.json
+```

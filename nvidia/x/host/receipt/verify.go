@@ -1,0 +1,241 @@
+package receipt
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// ErrSkipCheck is returned by a [Runner] method when running in a partial
+// verification mode (such as static-only host verification on a machine
+// without a GPU) to record the check in [VerifyReport.Skipped].
+var ErrSkipCheck = errors.New("check skipped by runner mode")
+
+// StaticObservation holds the static artifact facts observed when re-running
+// [CheckStaticContract] during [Verify].
+type StaticObservation struct {
+	Verdict Verdict
+	Detail  string
+	NVIDIA  *NVIDIAExtension
+}
+
+// A Runner re-executes the checks named in a [Receipt] against candidate and
+// baseline kernel binaries on the local machine.
+type Runner interface {
+	RunStatic(ctx context.Context, r *Receipt, baseCubin, candCubin []byte) (*StaticObservation, error)
+	RunCorrectness(ctx context.Context, r *Receipt, baseCubin, candCubin []byte) (*Correctness, error)
+	RunTiming(ctx context.Context, r *Receipt, baseCubin, candCubin []byte) (*Timing, error)
+}
+
+// A FieldResult records whether one receipt field or check agreed during [Verify].
+type FieldResult struct {
+	Field    string `json:"field"`
+	Agree    bool   `json:"agree"`
+	Recorded string `json:"recorded,omitempty"`
+	Observed string `json:"observed,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+// VerifyReport summarizes field-by-field verification of a [Receipt].
+type VerifyReport struct {
+	Agree      bool          `json:"agree"`
+	Mode       string        `json:"mode"`
+	Verdict    Verdict       `json:"verdict"`
+	StatusNote string        `json:"status_note,omitempty"`
+	Skipped    []string      `json:"skipped,omitempty"`
+	Fields     []FieldResult `json:"fields"`
+}
+
+func (vr *VerifyReport) add(field string, agree bool, recorded, observed, detail string) {
+	vr.Fields = append(vr.Fields, FieldResult{
+		Field:    field,
+		Agree:    agree,
+		Recorded: recorded,
+		Observed: observed,
+		Detail:   detail,
+	})
+	if !agree {
+		vr.Agree = false
+	}
+}
+
+// Verify checks r's binary digests, structural and statistical invariants,
+// canonical gate digests, and re-executed checks via runner.
+//
+// Verify returns a non-nil error only for setup or runner execution errors
+// (such as a nil receipt, nil runner, or missing GPU when device gates are
+// requested). Tampered digests, schema/statistical inconsistencies, and
+// check disagreements are recorded in [VerifyReport.Fields] with Agree=false
+// and a nil error.
+func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner Runner) (*VerifyReport, error) {
+	if r == nil {
+		return nil, errors.New("verify receipt: nil receipt")
+	}
+	if runner == nil {
+		return nil, errors.New("verify receipt: nil runner")
+	}
+
+	rep := &VerifyReport{
+		Agree:      true,
+		Mode:       "full",
+		Verdict:    r.Verdict,
+		StatusNote: r.StatusNote(),
+	}
+
+	// 1. Verify baseline and candidate binary digests before running any check.
+	baseHash := DigestBytes(baseCubin)
+	rep.add("baseline.sha256", baseHash == r.Baseline.SHA256, r.Baseline.SHA256, baseHash, "")
+
+	candHash := DigestBytes(candCubin)
+	rep.add("candidate.sha256", candHash == r.Candidate.SHA256, r.Candidate.SHA256, candHash, "")
+
+	// 2. Validate structural, digest, and statistical self-consistency invariants.
+	if err := r.Validate(); err != nil {
+		rep.add("receipt.validate", false, string(r.Verdict), "INVALID", err.Error())
+	} else {
+		rep.add("receipt.validate", true, string(r.Verdict), "VALID", "")
+	}
+
+	// 3. Verify canonical gate definition digests for all standard gates.
+	for i, chk := range r.Checks {
+		if want, ok := ExpectedCheckDigest(r, chk.Name); ok {
+			rep.add(
+				fmt.Sprintf("checks[%d].definition_digest", i),
+				chk.DefinitionDigest == want,
+				chk.DefinitionDigest,
+				want,
+				chk.Name,
+			)
+		}
+	}
+
+	// If binary hashes do not match the receipt's artifacts or schema validation
+	// failed, stop before launching mismatched/tampered code on a device while
+	// still returning the disagreement report (exit 1, not setup error).
+	if !rep.Agree {
+		return rep, nil
+	}
+
+	// 4. Re-execute every check named in r.Checks in order.
+	for _, chk := range r.Checks {
+		switch chk.Name {
+		case CheckStaticContract:
+			obs, err := runner.RunStatic(ctx, r, baseCubin, candCubin)
+			if errors.Is(err, ErrSkipCheck) {
+				rep.Mode = "static"
+				rep.Skipped = append(rep.Skipped, chk.Name)
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("run %s: %w", chk.Name, err)
+			}
+			if obs == nil {
+				return nil, fmt.Errorf("run %s: nil observation", chk.Name)
+			}
+			rep.add("checks.static-contract.verdict", obs.Verdict == chk.Verdict, string(chk.Verdict), string(obs.Verdict), obs.Detail)
+			if r.Extensions.NVIDIA != nil && obs.NVIDIA != nil {
+				compareNVIDIAExtension(rep, r.Extensions.NVIDIA, obs.NVIDIA)
+			} else if r.Extensions.NVIDIA != nil && obs.NVIDIA == nil {
+				rep.add("extensions.nvidia", false, r.Extensions.NVIDIA.SMTarget, "absent", "runner returned no NVIDIA static facts")
+			}
+
+		case CheckDeviceParity:
+			obs, err := runner.RunCorrectness(ctx, r, baseCubin, candCubin)
+			if errors.Is(err, ErrSkipCheck) {
+				rep.Mode = "static"
+				rep.Skipped = append(rep.Skipped, chk.Name)
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("run %s: %w", chk.Name, err)
+			}
+			if obs == nil {
+				return nil, fmt.Errorf("run %s: nil correctness observation", chk.Name)
+			}
+			rep.add("checks.device-parity.verdict", obs.Verdict == chk.Verdict, string(chk.Verdict), string(obs.Verdict), obs.Detail)
+			if r.Correctness != nil {
+				rep.add("correctness.verdict", obs.Verdict == r.Correctness.Verdict, string(r.Correctness.Verdict), string(obs.Verdict), "")
+				rep.add("correctness.mismatches", obs.Mismatches == r.Correctness.Mismatches,
+					fmt.Sprintf("%d", r.Correctness.Mismatches), fmt.Sprintf("%d", obs.Mismatches), "")
+				if r.Correctness.Tolerance.Mode == ToleranceBitExact {
+					rep.add("correctness.max_ulp", obs.MaxULP == r.Correctness.MaxULP,
+						fmt.Sprintf("%d", r.Correctness.MaxULP), fmt.Sprintf("%d", obs.MaxULP), "")
+					rep.add("correctness.max_abs_diff", obs.MaxAbsDiff == r.Correctness.MaxAbsDiff,
+						fmt.Sprintf("%g", r.Correctness.MaxAbsDiff), fmt.Sprintf("%g", obs.MaxAbsDiff), "")
+				}
+			}
+
+		case CheckPairedTiming:
+			obs, err := runner.RunTiming(ctx, r, baseCubin, candCubin)
+			if errors.Is(err, ErrSkipCheck) {
+				rep.Mode = "static"
+				rep.Skipped = append(rep.Skipped, chk.Name)
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("run %s: %w", chk.Name, err)
+			}
+			if obs == nil {
+				return nil, fmt.Errorf("run %s: nil timing observation", chk.Name)
+			}
+			// Timing reproduces the verdict (whether the re-measured 95% CI lower
+			// bound clears r.Timing.Threshold), not identical raw microsecond numbers.
+			obsVerdict := Fail
+			if r.Timing != nil && obs.CI95[0] >= r.Timing.Threshold {
+				obsVerdict = Pass
+			}
+			rep.add("checks.paired-timing.verdict", obsVerdict == chk.Verdict, string(chk.Verdict), string(obsVerdict), "")
+			if r.Timing != nil {
+				recSummary := fmt.Sprintf("%s (ci95=[%.4f, %.4f], threshold=%.4f)",
+					r.Timing.Verdict, r.Timing.CI95[0], r.Timing.CI95[1], r.Timing.Threshold)
+				obsSummary := fmt.Sprintf("%s (ci95=[%.4f, %.4f], median=%.4f, base=%.2fus, cand=%.2fus)",
+					obsVerdict, obs.CI95[0], obs.CI95[1], obs.MedianSpeedup, obs.BaselineMedianUs, obs.CandidateMedianUs)
+				detail := ""
+				if obs.DeviceName != "" {
+					detail = fmt.Sprintf("device=%s driver=%s", obs.DeviceName, obs.DriverVersion)
+				}
+				rep.add("timing.verdict", obsVerdict == r.Timing.Verdict, recSummary, obsSummary, detail)
+			}
+
+		default:
+			return nil, fmt.Errorf("unsupported check %q: no runner registered", chk.Name)
+		}
+	}
+
+	return rep, nil
+}
+
+func compareNVIDIAExtension(rep *VerifyReport, rec, obs *NVIDIAExtension) {
+	rep.add("extensions.nvidia.sm_target", obs.SMTarget == rec.SMTarget, rec.SMTarget, obs.SMTarget, "")
+	compareNVIDIAFacts(rep, "extensions.nvidia.baseline", rec.Baseline, obs.Baseline)
+	compareNVIDIAFacts(rep, "extensions.nvidia.candidate", rec.Candidate, obs.Candidate)
+}
+
+func compareNVIDIAFacts(rep *VerifyReport, prefix string, rec, obs NVIDIAKernelFacts) {
+	rep.add(prefix+".registers", obs.Registers == rec.Registers,
+		fmt.Sprintf("%d", rec.Registers), fmt.Sprintf("%d", obs.Registers), "")
+	rep.add(prefix+".param_bytes", obs.ParamBytes == rec.ParamBytes,
+		fmt.Sprintf("%d", rec.ParamBytes), fmt.Sprintf("%d", obs.ParamBytes), "")
+	rep.add(prefix+".param_count", obs.ParamCount == rec.ParamCount,
+		fmt.Sprintf("%d", rec.ParamCount), fmt.Sprintf("%d", obs.ParamCount), "")
+	rep.add(prefix+".shared_bytes", obs.SharedBytes == rec.SharedBytes,
+		fmt.Sprintf("%d", rec.SharedBytes), fmt.Sprintf("%d", obs.SharedBytes), "")
+	rep.add(prefix+".req_ntid", obs.ReqNTID == rec.ReqNTID,
+		fmt.Sprintf("%v", rec.ReqNTID), fmt.Sprintf("%v", obs.ReqNTID), "")
+	rep.add(prefix+".required_align", slices.Equal(obs.RequiredAlign, rec.RequiredAlign),
+		fmt.Sprintf("%v", rec.RequiredAlign), fmt.Sprintf("%v", obs.RequiredAlign), "")
+	rep.add(prefix+".encodings_verified", obs.EncodingsVerified == rec.EncodingsVerified,
+		fmt.Sprintf("%v", rec.EncodingsVerified), fmt.Sprintf("%v", obs.EncodingsVerified), "")
+	rep.add(prefix+".contract_complete", obs.ContractComplete == rec.ContractComplete,
+		fmt.Sprintf("%v", rec.ContractComplete), fmt.Sprintf("%v", obs.ContractComplete), "")
+	rep.add(prefix+".launch_ok", obs.LaunchOK == rec.LaunchOK,
+		fmt.Sprintf("%v", rec.LaunchOK), fmt.Sprintf("%v", obs.LaunchOK), "")
+	if rec.SASSParity != "" || obs.SASSParity != "" {
+		rep.add(prefix+".sass_parity", obs.SASSParity == rec.SASSParity, rec.SASSParity, obs.SASSParity, "")
+	}
+	if rec.MisalignedControl != "" || obs.MisalignedControl != "" {
+		rep.add(prefix+".misaligned_control", obs.MisalignedControl == rec.MisalignedControl,
+			rec.MisalignedControl, obs.MisalignedControl, "")
+	}
+}
