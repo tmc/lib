@@ -23,11 +23,22 @@ func Run(args []string) int {
 	return run(args, os.Stdout, os.Stderr)
 }
 
-const usage = "usage: cudainspect report -symbol NAME [-require a,b] [-optional c] [-sass FILE] [-max-bytes N] FILE.cubin"
+const usage = "usage: cudainspect report -symbol NAME [-require a,b] [-optional c] [-sass FILE] [-max-bytes N] FILE.cubin\n       cudainspect contract [-arch ARCH] [-symbol NAME] [-require clauses] [-sass FILE] [-max-bytes N] FILE.cubin|FILE.fatbin"
 
 // run executes the command line args and returns the exit status.
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "report" {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return exitRefused
+	}
+	switch args[0] {
+	case "help", "-h", "-help", "--help":
+		fmt.Fprintln(stdout, usage)
+		return exitOK
+	case "contract":
+		return runContract(args[1:], stdout, stderr)
+	case "report":
+	default:
 		fmt.Fprintln(stderr, usage)
 		return exitRefused
 	}
@@ -43,6 +54,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	sassFile := fs.String("sass", "", "cuobjdump -sass or nvdisasm output for the image")
 	maxBytes := fs.Int64("max-bytes", 0, "image size bound (default and maximum 64 MiB)")
 	if err := fs.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
 		return exitRefused
 	}
 	if fs.NArg() != 1 {

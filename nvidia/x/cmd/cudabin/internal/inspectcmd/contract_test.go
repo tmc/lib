@@ -1,0 +1,200 @@
+package inspectcmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+)
+
+func TestContractCommand(t *testing.T) {
+	thirdParty := "../../../testdata/thirdparty"
+	tritonVec := filepath.Join(thirdParty, "triton_add_vec4.cubin.hex")
+	cuteVec := filepath.Join(thirdParty, "cutedsl_add_vec4.cubin.hex")
+	boundedMutant := "../../../../isa/sass/testdata/waits/bounded.mutant.sm_121a.cubin.hex"
+	boundedMutantSASS := "../../../../isa/sass/testdata/waits/bounded.mutant.sm_121a.sass"
+
+	t.Run("triton_complete", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"contract", "-require", "all", tritonVec}, &stdout, &stderr)
+		if code != exitOK {
+			t.Fatalf("code = %d, want %d; stderr: %s", code, exitOK, stderr.String())
+		}
+		var rep ContractReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal: %v\n%s", err, stdout.String())
+		}
+		if !rep.Complete || !rep.EncodingsVerified || rep.Target != "sm_121a" || len(rep.Kernels) != 1 {
+			t.Fatalf("unexpected report: %+v", rep)
+		}
+		kc := rep.Kernels[0]
+		if kc.Kernel != "add_kernel" || !kc.Complete || len(kc.Params) != 3 {
+			t.Fatalf("unexpected kernel contract: %+v", kc)
+		}
+		for i, wantAccess := range []string{"r", "r", "w"} {
+			if kc.Params[i].Access != wantAccess || kc.Params[i].RequiredAlign != 16 {
+				t.Errorf("param[%d] = %+v, want access=%s align=16", i, kc.Params[i], wantAccess)
+			}
+		}
+	})
+
+	t.Run("cutedsl_complete", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"contract", "-require", "target,resources,alignment,access,async,waits", cuteVec}, &stdout, &stderr)
+		if code != exitOK {
+			t.Fatalf("code = %d, want %d; stderr: %s", code, exitOK, stderr.String())
+		}
+		var rep ContractReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if !rep.Complete || !rep.EncodingsVerified || len(rep.Kernels) != 1 {
+			t.Fatalf("unexpected report: %+v", rep)
+		}
+		for i, wantAccess := range []string{"r", "r", "w"} {
+			if rep.Kernels[0].Params[i].Access != wantAccess || rep.Kernels[0].Params[i].RequiredAlign != 16 {
+				t.Errorf("param[%d] = %+v, want access=%s align=16", i, rep.Kernels[0].Params[i], wantAccess)
+			}
+		}
+	})
+
+	t.Run("unbounded_wait_fails_require", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"contract", "-symbol", "bounded", "-require", "waits", "-sass", boundedMutantSASS, boundedMutant}, &stdout, &stderr)
+		if code != exitRequired {
+			t.Fatalf("code = %d, want %d; stderr: %s", code, exitRequired, stderr.String())
+		}
+		var rep ContractReport
+		if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if rep.Complete || rep.Kernels[0].Clauses["waits"] == "" {
+			t.Fatalf("expected incomplete waits clause, got %+v", rep.Kernels[0])
+		}
+		if !strings.Contains(stderr.String(), "required clause unavailable") {
+			t.Errorf("stderr = %q, want required clause unavailable", stderr.String())
+		}
+	})
+
+	t.Run("tampered_encoding_refused", func(t *testing.T) {
+		tmp := t.TempDir()
+		raw, err := readCubinBounded(tritonVec, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sassText, err := os.ReadFile(filepath.Join(thirdParty, "triton_add_vec4.sass"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dis, err := sass.ParseString(string(sassText))
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc := dis.Functions[0].Instructions[0].Encoding.Bytes()
+		idx := bytes.Index(raw, enc[:])
+		if idx < 0 {
+			t.Fatal("encoding bytes not found in cubin")
+		}
+		raw[idx] ^= 0x01
+		mutPath := filepath.Join(tmp, "tampered.cubin")
+		if err := os.WriteFile(mutPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"contract", "-sass", filepath.Join(thirdParty, "triton_add_vec4.sass"), mutPath}, &stdout, &stderr)
+		if code != exitRefused || stdout.Len() != 0 || !strings.Contains(stderr.String(), "disagrees with .text.") {
+			t.Fatalf("code=%d stdout=%q stderr=%q, want refused encoding mismatch", code, stdout.String(), stderr.String())
+		}
+
+		// Omitting an instruction line (such as LDG.E.128 at 0x0120) from .sass
+		// must also be refused because .text.add_kernel is not covered.
+		var stripped []string
+		skipHex := false
+		for _, line := range strings.Split(string(sassText), "\n") {
+			if strings.Contains(line, "/*0120*/") {
+				skipHex = true
+				continue
+			}
+			if skipHex {
+				skipHex = false
+				continue
+			}
+			stripped = append(stripped, line)
+		}
+		strippedPath := filepath.Join(tmp, "stripped.sass")
+		if err := os.WriteFile(strippedPath, []byte(strings.Join(stripped, "\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		code = run([]string{"contract", "-sass", strippedPath, tritonVec}, &stdout, &stderr)
+		if code != exitRefused || stdout.Len() != 0 || !strings.Contains(stderr.String(), "lists 39 instructions, .text.add_kernel has 40") {
+			t.Fatalf("stripped .sass: code=%d stdout=%q stderr=%q, want refused instruction count", code, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("fatbin_and_help", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"-h"},
+			{"help"},
+			{"report", "-h"},
+			{"contract", "-h"},
+		} {
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != exitOK {
+				t.Errorf("help args %v: code=%d, want %d (stderr=%s)", args, code, exitOK, stderr.String())
+			}
+		}
+
+		tmp := t.TempDir()
+		raw121, err := readCubinBounded(tritonVec, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw90, err := readCubinBounded("../../../../isa/sass/testdata/effects-sm90.cubin.hex", 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fb121, err := elfinspect.WrapCubinFatbin(raw121, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fb90, err := elfinspect.WrapCubinFatbin(raw90, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		multiFB := filepath.Join(tmp, "multi.fatbin")
+		if err := os.WriteFile(multiFB, append(append([]byte{}, fb90...), fb121...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run([]string{"contract", multiFB}, &stdout, &stderr); code != exitRefused || !strings.Contains(stderr.String(), "select one with -arch") {
+			t.Fatalf("multi fatbin without -arch: code=%d stderr=%s", code, stderr.String())
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"contract", "-arch", "sm_121a", "-require", "all", "-sass", filepath.Join(thirdParty, "triton_add_vec4.sass"), multiFB}, &stdout, &stderr); code != exitOK {
+			t.Fatalf("multi fatbin -arch sm_121a: code=%d stderr=%s", code, stderr.String())
+		}
+	})
+
+	t.Run("refusals", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"contract"},
+			{"contract", "-require", "bogus", tritonVec},
+			{"contract", "-symbol", "missing_kernel", tritonVec},
+			{"contract", "-max-bytes", "64", tritonVec},
+			{"contract", "-max-bytes", "-1", tritonVec},
+		} {
+			var stdout, stderr bytes.Buffer
+			if code := run(args, &stdout, &stderr); code != exitRefused {
+				t.Errorf("args %v: code=%d, want %d", args, code, exitRefused)
+			}
+		}
+	})
+}

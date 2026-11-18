@@ -1,0 +1,5 @@
+triton: 3.7.1
+nvidia-cutlass-dsl: 4.6.2
+nvdisasm: Cuda compilation tools, release 13.5, V13.5.37
+cutlass-examples-commit: dc45f97 (BSD-3-Clause)
+triton-tutorial-source: v3.7.1 python/tutorials/01-vector-add.py (MIT)
