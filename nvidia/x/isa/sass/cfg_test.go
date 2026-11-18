@@ -342,6 +342,74 @@ var (
 	dotEdge   = regexp.MustCompile(`"([^"]+)"(?::\w+(?::\w+)?)?\s*->\s*"([^"]+)"`)
 )
 
+var (
+	dotLine = regexp.MustCompile(`([0-9a-f]{4}):(?:\\ )+(.*?);\\l`)
+	dotExit = regexp.MustCompile(`^(@!?U?P[0-9T]\\ )?EXIT\b`)
+)
+
+// dotExitBlocks returns the starts of the blocks in dot that hold a single
+// instruction, an EXIT, predicated or not.
+func dotExitBlocks(t *testing.T, dot string) map[uint64]bool {
+	t.Helper()
+	exits := map[uint64]bool{}
+	for _, m := range dotNode.FindAllStringSubmatch(dot, -1) {
+		lines := dotLine.FindAllStringSubmatch(m[2], -1)
+		if len(lines) != 1 || !dotExit.MatchString(lines[0][2]) {
+			continue
+		}
+		a, err := strconv.ParseUint(lines[0][1], 16, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exits[a] = true
+	}
+	return exits
+}
+
+// mergeExitSplits undoes a split nvdisasm 13.5 makes and earlier versions
+// do not: its -bbcfg graph starts a new block at every EXIT, predicated or
+// not, reached from the block before it by a fall-through edge alone. A
+// block in exits whose only predecessor is that block, which has no other
+// successor, is merged into it; a branch target or any other join is kept.
+func mergeExitSplits(exits map[uint64]bool, blocks []uint64, edges [][2]uint64) ([]uint64, [][2]uint64) {
+	for {
+		in, out := map[uint64][]uint64{}, map[uint64][]uint64{}
+		for _, e := range edges {
+			out[e[0]] = append(out[e[0]], e[1])
+			in[e[1]] = append(in[e[1]], e[0])
+		}
+		var s, p uint64
+		found := false
+		for _, b := range blocks {
+			if exits[b] && len(in[b]) == 1 && len(out[in[b][0]]) == 1 && in[b][0] < b {
+				s, p, found = b, in[b][0], true
+				break
+			}
+		}
+		if !found {
+			return blocks, edges
+		}
+		blocks = slices.DeleteFunc(blocks, func(b uint64) bool { return b == s })
+		var merged [][2]uint64
+		for _, e := range edges {
+			switch {
+			case e == [2]uint64{p, s}:
+			case e[0] == s:
+				merged = append(merged, [2]uint64{p, e[1]})
+			default:
+				merged = append(merged, e)
+			}
+		}
+		slices.SortFunc(merged, func(a, b [2]uint64) int {
+			if a[0] != b[0] {
+				return int(a[0]) - int(b[0])
+			}
+			return int(a[1]) - int(b[1])
+		})
+		edges = merged
+	}
+}
+
 // dotStructure reads the block starts and edges of one graph from DOT text,
 // either nvdisasm's or ours, naming each block by its first offset. Blocks
 // beyond limit, and edges touching them, are dropped.
@@ -412,7 +480,9 @@ func TestSASS_DOTExport_GraphvizStructure(t *testing.T) {
 				g := newCFG(t, fn)
 				dot := g.DOT()
 				_, last := nvdisasmLeaders(t, nv, name)
-				wantBlocks, wantEdges := dotStructure(t, nvdisasmCluster(t, nv, name), last)
+				cluster := nvdisasmCluster(t, nv, name)
+				wantBlocks, wantEdges := dotStructure(t, cluster, last)
+				wantBlocks, wantEdges = mergeExitSplits(dotExitBlocks(t, cluster), wantBlocks, wantEdges)
 				gotBlocks, gotEdges := dotStructure(t, dot, last)
 				if len(wantBlocks) == 0 {
 					t.Fatal("no blocks read from nvdisasm's graph")
