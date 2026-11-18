@@ -105,7 +105,9 @@ func WithLabel(label string) Option {
 	}
 }
 
-// WithPollInterval sets the interval between acquisition retries.
+// WithPollInterval sets the interval between acquisition retries. If d is
+// shorter than DefaultPollInterval, the returned handle's Release also waits
+// for the namespace guard at interval d.
 func WithPollInterval(d time.Duration) Option {
 	return func(c *config) {
 		c.pollInterval = d
@@ -134,6 +136,10 @@ type Handle struct {
 	released bool
 	isNested bool
 	hold     *dirHold
+	// poll is the Acquire poll interval. Release waits for the guard at the
+	// shorter of poll and DefaultPollInterval, so that contenders polling
+	// faster than the default cannot starve it.
+	poll time.Duration
 }
 
 // Dir returns the directory path of the acquired lock, with symbolic links
@@ -196,7 +202,11 @@ func (h *Handle) Release() (retErr error) {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, g.file.Close()) }()
-	if err := g.lock(context.Background(), DefaultPollInterval); err != nil {
+	poll := DefaultPollInterval
+	if h.poll > 0 && h.poll < poll {
+		poll = h.poll
+	}
+	if err := g.lock(context.Background(), poll); err != nil {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, guardUnlock(g.file)) }()
@@ -421,6 +431,7 @@ func acquire(ctx context.Context, ops acquireGuardOps, opts ...Option) (handle *
 		h, acquireErr := acquireGuarded(ctx, cfg, g)
 		owned = h
 		if h != nil {
+			h.poll = cfg.pollInterval
 			if err := ctx.Err(); err != nil {
 				cancelErr := cancelAdmission(h, g, err, os.Remove)
 				// The finalizer installs one owner with this call's guard ops.
