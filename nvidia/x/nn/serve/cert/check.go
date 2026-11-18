@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 
-	admit "github.com/tmc/lib/nvidia/x/cuda/kernel"
+	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -29,11 +29,11 @@ type Module struct {
 // every such entry records the target read from the cubin, suffix
 // included, and passes [Kernel.Check]. It recomputes every hash and
 // target from img rather than trusting a recorded one. Each violation is a
-// [*admit.Refusal] of kind "certificate"; Check joins them all.
+// [*kernel.Refusal] of kind "certificate"; Check joins them all.
 func (m *Manifest) Check(img Image) error {
 	var errs []error
-	refuse := func(kernel, format string, args ...any) {
-		errs = append(errs, &admit.Refusal{Kernel: kernel, Kind: "certificate", Param: -1, Reason: fmt.Sprintf(format, args...)})
+	refuse := func(kname, format string, args ...any) {
+		errs = append(errs, &kernel.Refusal{Kernel: kname, Kind: "certificate", Param: -1, Reason: fmt.Sprintf(format, args...)})
 	}
 	if got := sum(img.Model); got != m.Model.Covers {
 		refuse("model", "model configuration hashes to %.12s, the certificate covers %.12s", got, m.Model.Covers)
@@ -64,9 +64,9 @@ func (k Kernel) checkNative(cubin []byte) error {
 	t, err := sass.ReadTarget(bytes.NewReader(cubin))
 	switch {
 	case err != nil:
-		return &admit.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("target: %v", err)}
+		return &kernel.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("target: %v", err)}
 	case t.String() != k.Target:
-		return &admit.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin targets %s, the certificate records %q", t, k.Target)}
+		return &kernel.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin targets %s, the certificate records %q", t, k.Target)}
 	}
 	return k.Check()
 }
@@ -87,7 +87,7 @@ func (m *Manifest) kernel(h, name string) (Kernel, bool) {
 // could not classify.
 func (k Kernel) Check() error {
 	refuse := func(format string, args ...any) error {
-		return &admit.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf(format, args...)}
+		return &kernel.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf(format, args...)}
 	}
 	for _, cl := range sass.Clauses {
 		why, ok := k.Clauses[cl.String()]
@@ -118,10 +118,10 @@ func (k Kernel) Check() error {
 // cudahotswap's swap and bind subjects carry launch arguments, which the
 // kernel's contract clauses check, and a swap candidate's module has
 // already been admitted at load.
-func (m *Manifest) Clause() admit.Clause {
-	return admit.Func{Name: "certificate", Fn: func(s admit.Subject) error {
+func (m *Manifest) Clause() kernel.Clause {
+	return kernel.Func{Name: "certificate", Fn: func(s kernel.Subject) error {
 		if len(s.Native) == 0 {
-			if s.Point == admit.Load {
+			if s.Point == kernel.Load {
 				return fmt.Errorf("servecert: %s: no native image to check", cmp.Or(s.Kernel, "module"))
 			}
 			return nil
@@ -142,13 +142,13 @@ func (m *Manifest) Clause() admit.Clause {
 				}
 			}
 			if !found {
-				return &admit.Refusal{Kernel: s.Kernel, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin %.12s is not in the certificate", h)}
+				return &kernel.Refusal{Kernel: s.Kernel, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin %.12s is not in the certificate", h)}
 			}
 			return errors.Join(errs...)
 		}
 		k, ok := m.kernel(h, s.Kernel)
 		if !ok {
-			return &admit.Refusal{Kernel: s.Kernel, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin %.12s is not in the certificate with this kernel", h)}
+			return &kernel.Refusal{Kernel: s.Kernel, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin %.12s is not in the certificate with this kernel", h)}
 		}
 		return k.checkNative(s.Native)
 	}}

@@ -14,7 +14,7 @@
 // and refuses an image whose kernels, model or settings differ from the
 // record, a kernel whose contract is not fully derived, and a kernel with
 // a wait loop that is unbounded or unclassified. [Manifest.Clause] is the
-// same check as a [admit.Clause], for the load and swap admission
+// same check as a [kernel.Clause], for the load and swap admission
 // points: a module image is admitted only if its cubin is in the manifest,
 // with an entry for each of its functions or, if it holds no code, as a
 // data module.
