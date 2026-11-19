@@ -68,10 +68,20 @@ func newLlamaF64(cfg *ModelConfig, w *ModelWeights) (*llamaF64, error) {
 	if !m.tied {
 		m.head = next(v * h)
 	}
-	if _, err := m.params(w); err != nil {
+	if err := m.check(w); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// check reports whether every tensor of w has its span's length.
+func (m *llamaF64) check(w *ModelWeights) error {
+	for _, t := range m.tensors(w) {
+		if len(*t.t) != t.s.n {
+			return fmt.Errorf("llama f64: tensor has %d elements, want %d", len(*t.t), t.s.n)
+		}
+	}
+	return nil
 }
 
 // tensors returns each span of the layout paired with its tensor in w.
@@ -102,11 +112,11 @@ func (m *llamaF64) tensors(w *ModelWeights) []struct {
 
 // params flattens w into a new float64 parameter vector.
 func (m *llamaF64) params(w *ModelWeights) ([]float64, error) {
+	if err := m.check(w); err != nil {
+		return nil, err
+	}
 	p := make([]float64, m.size)
 	for _, t := range m.tensors(w) {
-		if len(*t.t) != t.s.n {
-			return nil, fmt.Errorf("llama f64: tensor has %d elements, want %d", len(*t.t), t.s.n)
-		}
 		for i, x := range *t.t {
 			p[t.s.off+i] = float64(x)
 		}

@@ -115,6 +115,9 @@ func main() {
 }
 
 func run() (rerr error) {
+	if *trainStepsFlag > 0 {
+		return runTrain(*modelPath)
+	}
 	var err error
 	if tracing, err = resolveEgraphTracing(egraphFlagTraceInputs()); err != nil {
 		return err
