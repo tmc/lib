@@ -3,8 +3,10 @@ package agenttrace
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -361,5 +363,59 @@ func TestIdealAtSendTime(t *testing.T) {
 	}
 	if u := res.Ideal(true); u.Prompt != 40 || u.Cached != 24 {
 		t.Errorf("ideal reuse = %+v, want 24 of 40", u)
+	}
+}
+
+// TestRecordID checks that a record's ID is its request's id in the
+// lifecycle log, and that two replays of one trace give the same IDs.
+func TestRecordID(t *testing.T) {
+	var buf bytes.Buffer
+	if err := Generate(&buf, SynthConfig{Shape: Dynamic, Tasks: 2, Seed: 1, BlockSize: 8}); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := ReadAll(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay := func() (ids []string, logged map[string]bool) {
+		var log bytes.Buffer
+		lc := NewLifecycleWriter(&log, "run", 2)
+		res, err := Replay(context.Background(), tasks, &recorder{}, Options{Concurrency: 2, DelayScale: -1, Pool: testPool(), Lifecycle: lc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		logged = map[string]bool{}
+		for _, line := range bytes.Split(bytes.TrimSpace(log.Bytes()), []byte("\n")) {
+			var row struct {
+				Event   string `json:"event"`
+				Request struct {
+					ID string `json:"experiment_request_id"`
+				} `json:"request"`
+			}
+			if err := json.Unmarshal(line, &row); err != nil {
+				t.Fatal(err)
+			}
+			if row.Event == "CLIENT_COMPLETE" {
+				logged[row.Request.ID] = true
+			}
+		}
+		for _, r := range res.Records {
+			ids = append(ids, r.ID)
+		}
+		slices.Sort(ids)
+		return ids, logged
+	}
+	a, logged := replay()
+	b, _ := replay()
+	if len(a) == 0 || !slices.Equal(a, b) {
+		t.Fatalf("record IDs differ between replays:\n%v\n%v", a, b)
+	}
+	for i, id := range a {
+		if !logged[id] {
+			t.Errorf("record ID %q is not a CLIENT_COMPLETE request id", id)
+		}
+		if i > 0 && a[i-1] == id {
+			t.Errorf("record ID %q repeats", id)
+		}
 	}
 }

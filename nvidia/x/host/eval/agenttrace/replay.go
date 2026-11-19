@@ -39,6 +39,9 @@ type Response struct {
 
 	Start      time.Time // just before the request was written
 	FirstToken time.Time // first token received; zero if none
+	End        time.Time // response complete; zero if unknown
+
+	OutputSHA256 string // hex SHA-256 of the generated text, if the sender computes it
 }
 
 // A Sender sends one request and waits for its response.
@@ -101,6 +104,10 @@ type Options struct {
 
 // A Record is the outcome of one request of a replay.
 type Record struct {
+	// ID is the request's experiment_request_id in the lifecycle log, a
+	// digest of its trace, replay cycle and generate position, so the
+	// same request of two replays of one trace has the same ID.
+	ID           string
 	Task, Agent  string
 	Cycle        uint64
 	Index        int
@@ -548,7 +555,7 @@ func (rp *replay) do(ctx context.Context, traceID string, r *Request) (*lifecycl
 		ideal = rp.reg.Match(r.Tokens)
 	}
 	resp, err := rp.send.Send(ctx, r)
-	rec := Record{Task: r.Task.ID, Agent: r.Agent.ID, Cycle: r.Cycle, Index: r.Index, Warmup: r.Warmup,
+	rec := Record{ID: id.ExperimentRequestID, Task: r.Task.ID, Agent: r.Agent.ID, Cycle: r.Cycle, Index: r.Index, Warmup: r.Warmup,
 		PromptTokens: len(r.Tokens), Ideal: ideal, Response: resp, Err: err}
 	rp.mu.Lock()
 	rp.res.Records = append(rp.res.Records, rec)
