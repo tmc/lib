@@ -1,0 +1,11 @@
+# Go planted mutants. Columns: name, file (relative to nvidia/), old, new; \n and \t are escapes. Each row must make go test ./x/host/receipt or the cudabin verifycmd/receiptcmd tests fail.
+G1-skip-candidate-digest	x/host/receipt/verify.go	candHash == r.Candidate.SHA256, r.Candidate.SHA256	true, r.Candidate.SHA256
+G2-ci-not-bracketing-median	x/host/receipt/validate.go	if t.CI95[0] > t.MedianSpeedup || t.MedianSpeedup > t.CI95[1] {	if false {
+G3-static-prints-speedup	x/host/receipt/verify.go	case rep.Timing == ClaimReproduced:	case rep.Timing != ClaimNotClaimed:
+G4-ignore-missing-device-name	x/host/receipt/validate.go	if strings.TrimSpace(t.DeviceName) == "" {	if false {
+G7-unchecked-shape-assumption	x/host/receipt/validate.go	if n%a.MultipleOf != 0 {	if false {
+G8-skipped-timing-counts-as-ran	x/host/receipt/verify.go	timSkipped = true	timSkipped, timRan = true, true
+G9-skip-baseline-digest	x/host/receipt/verify.go	baseHash == r.Baseline.SHA256, r.Baseline.SHA256	true, r.Baseline.SHA256
+G5-timing-without-paired-timing-check	x/host/receipt/validate.go	if !ok {\n\t\t\treturn fmt.Errorf("timing section present without %q check", CheckPairedTiming)\n\t\t}\n\t\tif v != r.Timing.Verdict {	if ok && v != r.Timing.Verdict {
+G6-correctness-without-device-parity-check	x/host/receipt/validate.go	if !ok {\n\t\t\treturn fmt.Errorf("correctness section present without %q check", CheckDeviceParity)\n\t\t}\n\t\tif v != r.Correctness.Verdict {	if ok && v != r.Correctness.Verdict {
+G10-status-on-disagree	x/host/receipt/verify.go	\t\tif rep.Agree {\n\t\t\trep.Timing	\t\tif true {\n\t\t\trep.Timing

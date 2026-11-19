@@ -1,0 +1,194 @@
+import ReceiptModel.Types
+import ReceiptModel.Str
+
+/-!
+# `Receipt.Validate`
+
+`valid r createdAtOK` is `true` iff validate.go's `Validate` returns nil.
+Each definition below mirrors one Go function; the order of the conjuncts
+does not matter, because `Verify` records only whether `Validate` failed,
+not which rule failed.
+-/
+
+namespace ReceiptModel
+open Str
+
+def pass : String := "PASS"
+def fail : String := "FAIL"
+
+def verdictValid (v : String) : Bool := v == pass || v == fail
+
+/-- `isPowerOfTwo`. -/
+def pow2 (n : Int) : Bool := 0 < n && (n.toNat &&& (n.toNat - 1)) == 0
+
+def allPos (l : List Int) : Bool := l.all (fun d => 0 < d)
+
+def GridRule.ok (g : GridRule) : Bool :=
+  let zeroDims := g.dims.all (· == 0)
+  if g.mode == "ceil_div_1d" then
+    0 < g.elemsPerProgram && zeroDims && g.tileM == 0 && g.tileN == 0
+  else if g.mode == "fixed" then
+    allPos g.dims && g.elemsPerProgram == 0 && g.tileM == 0 && g.tileN == 0
+  else if g.mode == "tile_2d" then
+    0 < g.tileM && 0 < g.tileN && g.elemsPerProgram == 0 && zeroDims
+  else false
+
+def ArgSpec.ok (a : ArgSpec) : Bool :=
+  (a.kind == "global_ptr" || a.kind == "scalar" || a.kind == "tensor_map") &&
+  0 ≤ a.sizeBytes &&
+  (a.alignBytes == 0 || pow2 a.alignBytes) &&
+  !hasHostPath a.name
+
+def LaunchContract.ok (lc : LaunchContract) : Bool :=
+  lc.grid.ok && allPos lc.block &&
+  (match lc.cluster with | some c => allPos c | none => true) &&
+  0 ≤ lc.paramOffset &&
+  lc.args.all ArgSpec.ok &&
+  lc.assumes.all (fun (p, m) => p == "n" && 0 < m)
+
+def KernelArtifact.ok (ka : KernelArtifact) : Bool :=
+  validDigest ka.sha256 &&
+  (ka.sourceHint == "" ||
+    !(containsAny ka.sourceHint ['/', '\\'] || ka.sourceHint == "." ||
+      ka.sourceHint == ".." || contains ka.sourceHint "..")) &&
+  !(blank ka.kernel || containsAny ka.kernel [' ', '\t', '\r', '\n']) &&
+  ka.launch.ok
+
+def Tolerance.ok (t : Tolerance) : Bool :=
+  if t.mode == "bit_exact" then
+    (match t.maxULP with | some u => u == 0 | none => true) &&
+    t.atol.isNone && t.rtol.isNone
+  else if t.mode == "ulp" then
+    t.maxULP.isSome && t.atol.isNone && t.rtol.isNone
+  else if t.mode == "abs_rel" then
+    (match t.atol, t.rtol with
+     | some a, some r => a.finiteNonNeg && r.finiteNonNeg
+     | _, _ => false) &&
+    t.maxULP.isNone
+  else false
+
+/-- The verdict the correctness metrics imply (the `wantPass` switch). -/
+def Correctness.wantPass (c : Correctness) : Bool :=
+  if c.tolerance.mode == "bit_exact" then
+    c.mismatches == 0 && c.maxULP == 0 && F64.eq c.maxAbsDiff F64.zero
+  else if c.tolerance.mode == "ulp" then
+    c.mismatches == 0 && (match c.tolerance.maxULP with
+      | some m => decide (c.maxULP ≤ m) | none => false)
+  else if c.tolerance.mode == "abs_rel" then
+    c.mismatches == 0
+  else false
+
+def Correctness.ok (c : Correctness) : Bool :=
+  !blank c.workload && !blank c.reference && !blank c.generator &&
+  0 < c.n && !blank c.dtype && allPos c.dims &&
+  c.tolerance.ok && c.maxAbsDiff.finiteNonNeg &&
+  0 ≤ c.mismatches && c.mismatches ≤ c.n &&
+  verdictValid c.verdict && !hasHostPath c.detail &&
+  (c.verdict == (if c.wantPass then pass else fail))
+
+/-- `Timing.validate`: the statistic-consistency predicate. -/
+def Timing.ok (t : Timing) : Bool :=
+  0 < t.n && 0 ≤ t.warmup && 10 ≤ t.rounds &&
+  !blank t.orderRandomization && 100 ≤ t.bootstrapResamples &&
+  t.baselineMedianUs.finitePos && t.candidateMedianUs.finitePos &&
+  t.medianSpeedup.finitePos && t.ci0.finitePos && t.ci1.finitePos &&
+  !(F64.lt t.medianSpeedup t.ci0 || F64.lt t.ci1 t.medianSpeedup) &&
+  t.threshold.finitePos &&
+  !blank t.deviceName && !blank t.driverVersion &&
+  !hasHostPath t.deviceName && !hasHostPath t.driverVersion &&
+  !hasHostPath t.detail &&
+  verdictValid t.verdict &&
+  (t.verdict == (if F64.le t.threshold t.ci0 then pass else fail))
+
+def EndToEnd.ok (e : EndToEnd) : Bool :=
+  !blank e.workload &&
+  e.baselineGoodput.finiteNonNeg && e.candidateGoodput.finiteNonNeg &&
+  verdictValid e.verdict && !hasHostPath e.detail
+
+def TMADescriptor.ok (d : TMADescriptor) : Bool :=
+  0 ≤ d.paramOrdinal && 0 < d.rank && 0 ≤ d.elemBytes && allPos d.boxDims
+
+def KernelFacts.ok (k : KernelFacts) : Bool :=
+  0 ≤ k.registers && 0 ≤ k.paramBytes && 0 ≤ k.paramCount && 0 ≤ k.sharedBytes &&
+  k.reqNTID.all (0 ≤ ·) &&
+  k.requiredAlign.all (fun a => a == 0 || pow2 a) &&
+  !hasHostPath k.misalignedControl &&
+  k.tma.all TMADescriptor.ok
+
+def KernelFacts.complete (k : KernelFacts) : Bool :=
+  k.launchOK && k.encodingsVerified && k.contractComplete
+
+def NVIDIAExt.ok (nv : NVIDIAExt) (overall : String) : Bool :=
+  !blank nv.smTarget &&
+  !hasHostPath nv.cudaDriverVersion && !hasHostPath nv.toolkitVersion &&
+  nv.baseline.ok && nv.candidate.ok &&
+  (overall != pass || (nv.baseline.complete && nv.candidate.complete))
+
+def Check.ok (c : Check) : Bool :=
+  !blank c.name && validDigest c.definitionDigest &&
+  !(blank c.tool || containsAny c.tool ['/', '\\']) &&
+  validDigest c.toolSHA256 && verdictValid c.verdict &&
+  !hasHostPath c.detail
+
+/-- The verdict of the first check with this name (names are distinct when
+the receipt is valid). -/
+def checkVerdict (cs : List Check) (name : String) : Option String :=
+  (cs.find? (·.name == name)).map (·.verdict)
+
+def namesDistinct (cs : List Check) : Bool :=
+  let rec go : List Check → List String → Bool
+    | [], _ => true
+    | c :: t, seen => !seen.contains c.name && go t (c.name :: seen)
+  go cs []
+
+/-- The section-versus-check rules: a `device-parity` check needs a
+correctness section and agrees with its verdict; likewise `paired-timing`
+and timing. -/
+def sectionsAgree (r : Receipt) : Bool :=
+  (match r.correctness, checkVerdict r.checks "device-parity" with
+   | some c, some v => v == c.verdict
+   | some _, none => false  -- correctness without device-parity
+   | none, some _ => false  -- device-parity without correctness
+   | none, none => true) &&
+  (match r.timing, checkVerdict r.checks "paired-timing" with
+   | some t, some v => v == t.verdict
+   | some _, none => false  -- timing without paired-timing
+   | none, some _ => false  -- paired-timing without timing
+   | none, none => true)
+
+def scopeAgrees (r : Receipt) : Bool :=
+  (r.scope != "isolated_kernel" || r.endToEnd.isNone) &&
+  (r.scope != "end_to_end" || r.endToEnd.isSome)
+
+/-- `validateAssumptions`: every tested n satisfies every stated
+assumption of both contracts. -/
+def assumptionsHold (r : Receipt) : Bool :=
+  let tested := (r.correctness.map (·.n)).toList ++ (r.timing.map (·.n)).toList
+  (r.baseline.launch.assumes ++ r.candidate.launch.assumes).all fun (_, m) =>
+    tested.all fun n => n % m == 0
+
+/-- `hasCompletePass`. -/
+def completePass (r : Receipt) : Bool :=
+  r.checks.all (·.verdict == pass) &&
+  (match r.correctness with | some c => c.verdict == pass | none => false) &&
+  (match r.timing with
+   | some t => t.verdict == pass && F64.le t.threshold t.ci0
+   | none => false) &&
+  (r.scope != "end_to_end" ||
+    match r.endToEnd with | some e => e.verdict == pass | none => false)
+
+/-- `Receipt.Validate` returns nil. -/
+def valid (r : Receipt) (createdAtOK : Bool) : Bool :=
+  r.format == "kernelreceipt/v0" && createdAtOK &&
+  verdictValid r.verdict &&
+  (r.scope == "isolated_kernel" || r.scope == "end_to_end") &&
+  r.baseline.ok && r.candidate.ok &&
+  !r.checks.isEmpty && r.checks.all Check.ok && namesDistinct r.checks &&
+  (match r.correctness with | some c => c.ok | none => true) &&
+  (match r.timing with | some t => t.ok | none => true) &&
+  sectionsAgree r && scopeAgrees r && assumptionsHold r &&
+  (match r.endToEnd with | some e => e.ok | none => true) &&
+  (match r.nvidia with | some nv => nv.ok r.verdict | none => true) &&
+  (r.verdict == pass) == completePass r
+
+end ReceiptModel

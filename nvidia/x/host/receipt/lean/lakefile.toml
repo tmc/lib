@@ -1,0 +1,10 @@
+name = "receiptmodel"
+version = "0.1.0"
+defaultTargets = ["ReceiptModel", "receiptmodel"]
+
+[[lean_lib]]
+name = "ReceiptModel"
+
+[[lean_exe]]
+name = "receiptmodel"
+root = "Main"

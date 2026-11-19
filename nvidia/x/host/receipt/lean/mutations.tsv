@@ -1,0 +1,11 @@
+# name	file	old	new   (lean-mutate.sh -suite mutations.tsv -build ReceiptModel.Proofs)
+L1-skip-base-digest	ReceiptModel/Verify.lean	("baseline.sha256", i.r.baseline.sha256 == i.baseDigest)	("baseline.sha256", true)
+L2-ci-no-bracket	ReceiptModel/Validate.lean	  !(F64.lt t.medianSpeedup t.ci0 || F64.lt t.ci1 t.medianSpeedup) &&	  true &&
+L3-skip-counts-as-reproduced	ReceiptModel/Verify.lean	  else if ran then .reproduced	  else if ran || listedCheck then .reproduced
+L4-ignore-missing-device	ReceiptModel/Validate.lean	  !blank t.deviceName && !blank t.driverVersion &&	  !blank t.driverVersion &&
+L5-timing-check-without-section	ReceiptModel/Validate.lean	   | none, some _ => false  -- paired-timing without timing	   | none, some _ => true  -- paired-timing without timing
+L6-accept-bad-pre	ReceiptModel/Verify.lean	  if !allAgree pre then	  if false then
+L7-verdict-rule-median	ReceiptModel/Validate.lean	  (t.verdict == (if F64.le t.threshold t.ci0 then pass else fail))	  (t.verdict == (if F64.le t.threshold t.medianSpeedup then pass else fail))
+L8-note-speedup-when-skipped	ReceiptModel/Verify.lean	    if r.verdict != pass then "rejected" else "timing unverified (static)"	    if r.verdict != pass then "rejected" else "faster in isolation, not verified end to end"
+L9-timing-section-without-check	ReceiptModel/Validate.lean	   | some _, none => false  -- timing without paired-timing	   | some _, none => true  -- timing without paired-timing
+L10-drop-assumption-check	ReceiptModel/Validate.lean	assumptionsHold r &&	true &&
