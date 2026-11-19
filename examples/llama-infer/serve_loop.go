@@ -789,8 +789,10 @@ func (l *serveLoop) stepLocked(ctx context.Context, decode []serveRow, decodeSta
 			rec.PromptIDs = append(rec.PromptIDs, reqID)
 			// A first chunk starts where preparePromptLocked left p.next:
 			// after the tokens the prefix cache matched.
-			rec.PromptParts = append(rec.PromptParts, newServeStepPromptPart(
-				reqID, len(pt.p.tokens), pt.startPos, pt.rows, pt.firstChunk, pt.last, pt.p.queuedAt, ex.wallStart))
+			part := newServeStepPromptPart(reqID, len(pt.p.tokens), pt.startPos, pt.rows, pt.firstChunk, pt.last, pt.p.queuedAt, ex.wallStart)
+			slot := pt.p.seq.slot
+			part.Slot = &slot
+			rec.PromptParts = append(rec.PromptParts, part)
 		}
 	}
 	for _, p := range done {

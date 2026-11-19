@@ -17,12 +17,14 @@ import (
 // QueuedWaitUs and PrefixMatchedTokens are set on a prompt's first chunk
 // only; a nil one is unrecorded, distinct from a recorded zero.
 type serveStepPromptPart struct {
-	ReqID      string `json:"req_id"`
-	PromptLen  int    `json:"prompt_len"`
-	StartPos   int    `json:"start_pos"`
-	Rows       int    `json:"rows"`
-	FirstChunk bool   `json:"first_chunk,omitempty"`
-	Finished   bool   `json:"finished,omitempty"`
+	ReqID string `json:"req_id"`
+	// Slot is the serving slot whose KV rows the request uses.
+	Slot       *int `json:"slot,omitempty"`
+	PromptLen  int  `json:"prompt_len"`
+	StartPos   int  `json:"start_pos"`
+	Rows       int  `json:"rows"`
+	FirstChunk bool `json:"first_chunk,omitempty"`
+	Finished   bool `json:"finished,omitempty"`
 	// QueuedWaitUs is the time from the request's submission to the
 	// start of the step, in microseconds.
 	QueuedWaitUs *float64 `json:"queued_wait_us,omitempty"`
