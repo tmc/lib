@@ -2,11 +2,11 @@ package lower
 
 import (
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/tile/tcgen05"
 	"math"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/tile/tcgen05"
 )
 
 // MaxNormalUE5M3 is the maximum finite value representable in PTX ISA 9.4's
@@ -114,16 +114,11 @@ func ToUE8M0(s float32) uint8 {
 	return uint8(e)
 }
 
-// FromUE8M0 decodes an unsigned 8-bit UE8M0 power-of-two scale byte (bias 127).
-// Code 0xff decodes as NaN; codes 0..254 decode as 2^(code - 127).
+// FromUE8M0 decodes an unsigned 8-bit UE8M0 power-of-two scale byte (bias 127)
+// via [cuda.E8M0frombits]. Code 0xff decodes as NaN; codes 0..254 decode
+// as 2^(code - 127).
 func FromUE8M0(code uint8) float32 {
-	if code == 0xff {
-		return float32(math.NaN())
-	}
-	if code == 0 {
-		return float32(math.Ldexp(1.0, -127))
-	}
-	return math.Float32frombits(uint32(code) << 23)
+	return cuda.E8M0frombits(code)
 }
 
 // ApplyPZO8 implements PTX ISA 9.4 §9.7.8.8 (.pzo, Positive-Zero-Only) on an

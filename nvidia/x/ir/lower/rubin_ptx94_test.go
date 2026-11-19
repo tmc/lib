@@ -3,10 +3,20 @@ package lower
 import (
 	"bytes"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"math"
 	"strings"
 	"testing"
 )
+
+func TestRubinUE8M0Parity(t *testing.T) {
+	for c := range 256 {
+		b := uint8(c)
+		if got, want := math.Float32bits(FromUE8M0(b)), math.Float32bits(cuda.E8M0frombits(b)); got != want {
+			t.Fatalf("FromUE8M0(%#02x) bits=%#08x, want %#08x", b, got, want)
+		}
+	}
+}
 
 func TestRubinUE5M3CodecAndPZO(t *testing.T) {
 	tests := []struct {
