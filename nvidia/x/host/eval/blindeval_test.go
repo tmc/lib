@@ -2,6 +2,7 @@ package eval
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -190,7 +191,10 @@ func TestHoldOut(t *testing.T) {
 	}
 	perfect, constant, noisy := make(Predictions), make(Predictions), make(Predictions)
 	r := rand.New(rand.NewPCG(7, 7))
-	for id, c := range l {
+	// Draw in id order: a map's order differs between runs, and with it
+	// which run each seeded draw lands on.
+	for _, id := range slices.Sorted(maps.Keys(l)) {
+		c := l[id]
 		perfect[id] = c
 		constant[id] = "class0"
 		noisy[id] = fmt.Sprint("class", r.IntN(4))
