@@ -20,11 +20,17 @@ import (
 // each with a leading BOS token, interleaved turn by turn across its
 // conversations as concurrent conversations reach a server.
 func longSessionPrompts(t *testing.T) [][]int32 {
+	return longSessionPromptsOf(t, 6, 6, 512)
+}
+
+// longSessionPromptsOf is longSessionPrompts for a trace of
+// conversations of turns turns, with the given median prompt length.
+func longSessionPromptsOf(t *testing.T, conversations, turns, median int) [][]int32 {
 	t.Helper()
 	c := agenttrace.DefaultLongSession()
-	c.MedianTokens, c.Turns = 512, 6
+	c.MedianTokens, c.Turns = median, turns
 	var b strings.Builder
-	if err := agenttrace.Generate(&b, agenttrace.SynthConfig{Shape: agenttrace.LongSession, Tasks: 6, Seed: 1, LongSession: &c}); err != nil {
+	if err := agenttrace.Generate(&b, agenttrace.SynthConfig{Shape: agenttrace.LongSession, Tasks: conversations, Seed: 1, LongSession: &c}); err != nil {
 		t.Fatal(err)
 	}
 	tasks, err := agenttrace.ReadAll(strings.NewReader(b.String()))
