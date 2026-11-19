@@ -147,10 +147,8 @@ func (in *interp) load(args []*tileValue, t *tileir.TileType) ([]*tileValue, err
 	for i, p := range ptr.ptr {
 		if mask != nil && mask.i[i] == 0 {
 			switch {
-			case pad != nil && v.f != nil:
-				v.f[i] = pad.f[i]
 			case pad != nil:
-				v.i[i] = pad.i[i]
+				move(v, i, pad, i)
 			case v.f != nil:
 				v.f[i] = math.NaN()
 			}

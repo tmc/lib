@@ -76,8 +76,17 @@ func TestCodecsMatchOld(t *testing.T) {
 		if got, want := cuda.F16bits(f), oldF16bits(f); got != want {
 			t.Fatalf("cuda.F16bits(%#08x) = %#04x, want %#04x", u, got, want)
 		}
-		if got, want := cuda.E4M3bits(f), oldE4M3bits(f); got != want {
-			t.Fatalf("cuda.E4M3bits(%#08x) = %#02x, want %#02x", u, got, want)
+		// Measured on NVIDIA GB10 (sm_121a, driver 580.173.02 / 13050, CUDA
+		// 13.5 V13.5.37; x/nn/quant TestNativeCvtSweep, x/isa/tileir
+		// TestFP8DeviceAndAssembler): hardware cvt.rn.satfinite.e4m3x2.f32 and
+		// cuda_tile.ftof map all negative NaNs to canonical 0x7f rather than
+		// oldE4M3bits's 0xff.
+		wantE4 := oldE4M3bits(f)
+		if u > 0xff800000 {
+			wantE4 = 0x7f
+		}
+		if got := cuda.E4M3bits(f); got != wantE4 {
+			t.Fatalf("cuda.E4M3bits(%#08x) = %#02x, want %#02x", u, got, wantE4)
 		}
 	}
 }
@@ -95,9 +104,10 @@ func TestCodecEdges(t *testing.T) {
 		{"+inf", 0x7f800000, 0x7f80, 0x7c00, 0x7e},
 		{"-inf", 0xff800000, 0xff80, 0xfc00, 0xfe},
 		{"nan signaling", 0x7f800001, 0x7fc0, 0x7e00, 0x7f},
+		{"-nan signaling", 0xff800001, 0xffc0, 0xfe00, 0x7f},
 		{"nan quiet", 0x7fc00000, 0x7fc0, 0x7e00, 0x7f},
 		{"nan payload", 0x7fbfffff, 0x7fc0, 0x7e00, 0x7f},
-		{"-nan payload", 0xffc12345, 0xffc0, 0xfe00, 0xff},
+		{"-nan payload", 0xffc12345, 0xffc0, 0xfe00, 0x7f},
 		{"max float32", 0x7f7fffff, 0x7f80, 0x7c00, 0x7e},
 		{"smallest float32 subnormal", 0x00000001, 0x0000, 0x0000, 0x00},
 		{"largest float32 subnormal", 0x807fffff, 0x8080, 0x8000, 0x80},
@@ -466,8 +476,9 @@ func TestE2M1frombits(t *testing.T) {
 	}
 }
 
-// TestRoundIdempotent checks that every encoding decodes to a value that
-// rounds back to itself, and every NaN to a NaN.
+// TestRoundIdempotent checks that every finite encoding decodes to a value
+// that rounds back to itself, E5M2 ±Inf saturates to ±57344, and every NaN
+// rounds to a NaN.
 func TestRoundIdempotent(t *testing.T) {
 	self := func(b uint32) uint32 { return b }
 	sweep(t, "bf16 round trip", eval.BFloat16, eval.ULP(eval.BFloat16, 0),
@@ -478,8 +489,14 @@ func TestRoundIdempotent(t *testing.T) {
 		if f := cuda.E4M3frombits(uint8(b)); f == f && cuda.E4M3bits(f) != uint8(b) {
 			t.Fatalf("e4m3 %#02x -> %v -> %#02x", b, f, cuda.E4M3bits(f))
 		}
-		if f := cuda.E5M2frombits(uint8(b)); f == f && cuda.E5M2bits(f) != uint8(b) {
-			t.Fatalf("e5m2 %#02x -> %v -> %#02x", b, f, cuda.E5M2bits(f))
+		if f := cuda.E5M2frombits(uint8(b)); f == f {
+			want := uint8(b)
+			if uint8(b)&0x7f == 0x7c {
+				want = (uint8(b) & 0x80) | 0x7b
+			}
+			if cuda.E5M2bits(f) != want {
+				t.Fatalf("e5m2 %#02x -> %v -> %#02x, want %#02x", b, f, cuda.E5M2bits(f), want)
+			}
 		}
 		if f := cuda.E8M0frombits(uint8(b)); f == f {
 			if got := cuda.E8M0bits(f); got != uint8(b) {

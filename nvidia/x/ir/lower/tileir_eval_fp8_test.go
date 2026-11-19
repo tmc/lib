@@ -39,11 +39,14 @@ func TestFP8Encoding(t *testing.T) {
 		t.Errorf("E8M0 floatOf(0xff) = %v, want NaN", got)
 	}
 
-	// Exhaustive 256-code decode/encode roundtrip for all three 8-bit float kinds.
-	for _, k := range []tileir.TypeKind{tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0} {
+	// Exhaustive 256-code value.setBits / value.bits roundtrip for all three
+	// 8-bit float kinds (data movement preserves raw bytes).
+	for _, prim := range []tileir.PrimitiveType{tileir.Float8E4M3, tileir.Float8E5M2, tileir.Float8E8M0} {
+		v := newValue(tileir.NewTile([]int64{1}, prim))
 		for b := range uint64(256) {
-			if got := floatBits(k, floatOf(k, b)); got != b {
-				t.Fatalf("%v: encoding %#02x comes back %#02x", k, b, got)
+			v.setBits(0, b)
+			if got := v.bits(0); got != b {
+				t.Fatalf("%v: encoding %#02x comes back %#02x", prim, b, got)
 			}
 		}
 	}
@@ -54,21 +57,25 @@ func TestFP8Encoding(t *testing.T) {
 		want uint64
 	}{
 		{tileir.KindFloat8E4M3, math.NaN(), 0x7f},
-		{tileir.KindFloat8E4M3, math.Copysign(math.NaN(), -1), 0xff},
+		{tileir.KindFloat8E4M3, math.Copysign(math.NaN(), -1), 0x7f},
 		{tileir.KindFloat8E4M3, math.Float64frombits(0x7ff0000000000001), 0x7f},
+		{tileir.KindFloat8E4M3, math.Float64frombits(0xfff0000000000001), 0x7f},
 		{tileir.KindFloat8E4M3, math.Copysign(0, -1), 0x80},
 		{tileir.KindFloat8E4M3, 448, 0x7e},
-		{tileir.KindFloat8E5M2, math.NaN(), 0x7e},
-		{tileir.KindFloat8E5M2, math.Copysign(math.NaN(), -1), 0xfe},
-		{tileir.KindFloat8E5M2, math.Float64frombits(0x7ff0000000000001), 0x7e},
-		{tileir.KindFloat8E5M2, math.Float64frombits(0xfff0000000000001), 0xfe},
-		{tileir.KindFloat8E5M2, math.Float64frombits(0x7ff4000000000000), 0x7d},
-		{tileir.KindFloat8E5M2, math.Inf(1), 0x7c},
-		{tileir.KindFloat8E5M2, math.Inf(-1), 0xfc},
-		{tileir.KindFloat8E5M2, 61440, 0x7c},
+		{tileir.KindFloat8E5M2, math.NaN(), 0x7f},
+		{tileir.KindFloat8E5M2, math.Copysign(math.NaN(), -1), 0x7f},
+		{tileir.KindFloat8E5M2, math.Float64frombits(0x7ff0000000000001), 0x7f},
+		{tileir.KindFloat8E5M2, math.Float64frombits(0xfff0000000000001), 0x7f},
+		{tileir.KindFloat8E5M2, math.Float64frombits(0x7ff4000000000000), 0x7f},
+		{tileir.KindFloat8E5M2, math.Inf(1), 0x7b},
+		{tileir.KindFloat8E5M2, math.Inf(-1), 0xfb},
+		{tileir.KindFloat8E5M2, 61440, 0x7b},
+		{tileir.KindFloat8E5M2, -61440, 0xfb},
 		{tileir.KindFloat8E8M0, math.NaN(), 0xff},
 		{tileir.KindFloat8E8M0, math.Copysign(math.NaN(), -1), 0xff},
 		{tileir.KindFloat8E8M0, 1.0, 0x7f},
+		{tileir.KindFloat8E8M0, -1.0, 0x7f},
+		{tileir.KindFloat8E8M0, math.Inf(-1), 0xfe},
 		{tileir.KindFloat8E8M0, math.Ldexp(1, -127), 0x00},
 		{tileir.KindFloat8E8M0, math.Ldexp(1, 127), 0xfe},
 	} {
@@ -462,6 +469,7 @@ func TestFP8ConversionsAndViews(t *testing.T) {
 			{tileir.Float8E4M3, tileir.PadNegZero, 0x80},
 			{tileir.Float8E4M3, tileir.PadNaN, 0x7f},
 			{tileir.Float8E5M2, tileir.PadPosInf, 0x7c},
+			{tileir.Float8E5M2, tileir.PadNegInf, 0xfc},
 		} {
 			tn := tensor{shape: []int64{2}, strides: []int64{1}, tile: []int64{n}, static: true, padding: tt.padding}
 			var b tilebuild.Builder
@@ -490,6 +498,79 @@ func TestFP8ConversionsAndViews(t *testing.T) {
 		err := EvalBuffers(mod, [3]int{1, 1, 1}, map[string]any{"x": make([]float32, n), "y": make([]uint8, n), "z": make([]uint8, n)})
 		if err == nil {
 			t.Fatal("expected buffer type error for []float32 holding f8E4M3FN, got nil")
+		}
+	})
+
+	t.Run("i32 and u32 itof to E4M3 and E5M2", func(t *testing.T) {
+		const n = 16
+		lanes := []int64{n}
+		inS32 := []int32{
+			0, 1, -1, 240,
+			448, 449, -448, -449,
+			57344, 61439, 61440, 65536,
+			-57344, -61440, math.MaxInt32, math.MinInt32,
+		}
+		wantS32E4M3 := [n]uint8{
+			0x00, 0x38, 0xb8, 0x77,
+			0x7e, 0x7e, 0xfe, 0xfe,
+			0x7e, 0x7e, 0x7e, 0x7e,
+			0xfe, 0xfe, 0x7e, 0xfe,
+		}
+		wantS32E5M2 := [n]uint8{
+			0x00, 0x3c, 0xbc, 0x5c,
+			0x5f, 0x5f, 0xdf, 0xdf,
+			0x7b, 0x7b, 0x7b, 0x7b,
+			0xfb, 0xfb, 0x7b, 0xfb,
+		}
+		for _, tc := range []struct {
+			name string
+			dst  tileir.Type
+			want [n]uint8
+		}{
+			{"s32->f8E4M3FN", tileir.Float8E4M3, wantS32E4M3},
+			{"s32->f8E5M2", tileir.Float8E5M2, wantS32E5M2},
+		} {
+			mod := typedKernel(n, tileir.Int32, tc.dst, func(b *tilebuild.Builder, x, _ string) string {
+				res := b.Name("itof")
+				b.Emit([]string{res}, "itof", []string{x}, "{signedness = signed, rounding_mode = nearest_even}", tileir.NewTile(lanes, tc.dst))
+				return res
+			})
+			got := make([]uint8, n)
+			if err := EvalBuffers(mod, [3]int{1, 1, 1}, map[string]any{"x": inS32, "y": inS32, "z": got}); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			for i := range n {
+				if got[i] != tc.want[i] {
+					t.Errorf("%s[%d] (%d): got 0x%02x, want 0x%02x", tc.name, i, inS32[i], got[i], tc.want[i])
+				}
+			}
+		}
+
+		inU32 := []uint32{
+			0, 1, 240, 248,
+			448, 449, 57344, 61439,
+			61440, 65536, 1_000_000, 0x7fffffff,
+			0x80000000, 0xffffffff, 255, 512,
+		}
+		wantU32E5M2 := [n]uint8{
+			0x00, 0x3c, 0x5c, 0x5c,
+			0x5f, 0x5f, 0x7b, 0x7b,
+			0x7b, 0x7b, 0x7b, 0x7b,
+			0x7b, 0x7b, 0x5c, 0x60,
+		}
+		modU32 := typedKernel(n, tileir.Int32, tileir.Float8E5M2, func(b *tilebuild.Builder, x, _ string) string {
+			res := b.Name("itof")
+			b.Emit([]string{res}, "itof", []string{x}, "{signedness = unsigned, rounding_mode = nearest_even}", tileir.NewTile(lanes, tileir.Float8E5M2))
+			return res
+		})
+		gotU32 := make([]uint8, n)
+		if err := EvalBuffers(modU32, [3]int{1, 1, 1}, map[string]any{"x": inU32, "y": inU32, "z": gotU32}); err != nil {
+			t.Fatalf("u32->f8E5M2: %v", err)
+		}
+		for i := range n {
+			if gotU32[i] != wantU32E5M2[i] {
+				t.Errorf("u32->f8E5M2[%d] (%d): got 0x%02x, want 0x%02x", i, inU32[i], gotU32[i], wantU32E5M2[i])
+			}
 		}
 	})
 }

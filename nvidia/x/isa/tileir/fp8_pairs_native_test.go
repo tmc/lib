@@ -685,17 +685,6 @@ func fp8E5M2RoundtripInputs() ([]fp8E5M2Probe, []float32, int) {
 	return probes, in32, oneIdx
 }
 
-func tileirSatFiniteE5M2Bits(f float32) uint8 {
-	b := cuda.E5M2bits(f)
-	if b&0x7f > 0x7c {
-		return 0x7f
-	}
-	if b&0x7f == 0x7c {
-		return (b & 0x80) | 0x7b
-	}
-	return b
-}
-
 func TestFP8CrossPairAndE5M2ModulesEncode(t *testing.T) {
 	v135 := tileir.BytecodeVersion{Major: 13, Minor: 5}
 	for _, spec := range slices.Concat(fp8E4M3CrossPairSpecs(), fp8E5M2E8M0CrossPairSpecs()) {
@@ -1203,14 +1192,13 @@ func TestFP8CrossPairsAndE5M2Device(t *testing.T) {
 		}
 
 		for i, p := range probes {
-			want8 := tileirSatFiniteE5M2Bits(in32[i])
-			ieee8 := cuda.E5M2bits(in32[i])
+			want8 := cuda.E5M2bits(in32[i])
 			want32FromDev8 := cuda.E5M2frombits(devOut8[i])
 			got32Bits := math.Float32bits(devOut32[i])
-			t.Logf("PROBE_E5M2[%02d] %-18s in32=0x%08x dev_e5m2=0x%02x want_sat=0x%02x cudadtype=0x%02x dev_f32=0x%08x (%g)",
-				i, p.label, p.bits, devOut8[i], want8, ieee8, got32Bits, devOut32[i])
+			t.Logf("PROBE_E5M2[%02d] %-18s in32=0x%08x dev_e5m2=0x%02x want_sat=0x%02x dev_f32=0x%08x (%g)",
+				i, p.label, p.bits, devOut8[i], want8, got32Bits, devOut32[i])
 			if devOut8[i] != want8 {
-				t.Errorf("PROBE_E5M2[%02d] %s: dev_e5m2=0x%02x != satfinite=0x%02x (cudadtype=0x%02x)", i, p.label, devOut8[i], want8, ieee8)
+				t.Errorf("PROBE_E5M2[%02d] %s: dev_e5m2=0x%02x != cudadtype=0x%02x", i, p.label, devOut8[i], want8)
 			}
 			if math.IsNaN(float64(want32FromDev8)) {
 				if !math.IsNaN(float64(devOut32[i])) || math.Signbit(float64(devOut32[i])) {
@@ -1297,4 +1285,542 @@ func TestFP8CrossPairsAndE5M2Device(t *testing.T) {
 		}
 		t.Logf("DECODE256_E5M2 summary: exact_bit_matches=%d/256", exact)
 	})
+}
+
+type fp8ItofSpec struct {
+	name       string
+	src        tileir.PrimitiveType
+	dst        tileir.PrimitiveType
+	signedness string
+	lanes      []fp8TypedLane
+}
+
+func buildFP8ItofModule(spec fp8ItofSpec, doubleBeforeConvert bool, n int64) *tileir.Module {
+	shape := []int64{n}
+	ptrSrc := tileir.NewTile(nil, tileir.NewPointer(spec.src))
+	ptrDst := tileir.NewTile(nil, tileir.NewPointer(spec.dst))
+	vPtrSrc := tileir.NewTile(shape, tileir.NewPointer(spec.src))
+	vPtrDst := tileir.NewTile(shape, tileir.NewPointer(spec.dst))
+	vi64 := tileir.NewTile(shape, tileir.Int64)
+	vSrc := tileir.NewTile(shape, spec.src)
+	vDst := tileir.NewTile(shape, spec.dst)
+	const weak = "{memory_ordering_semantics = weak}"
+	itofAttr := fmt.Sprintf("{signedness = %s, rounding_mode = nearest_even}", spec.signedness)
+
+	fn := &tileir.Function{
+		Name:  spec.name,
+		Entry: true,
+		Params: []*tileir.Param{
+			{Name: "%in", TypeVal: ptrSrc, Type: ptrSrc.String()},
+			{Name: "%out", TypeVal: ptrDst, Type: ptrDst.String()},
+		},
+	}
+	op := func(code string, typ tileir.Type, res, ops []string, attrs string) {
+		var ts string
+		if typ != nil {
+			ts = typ.String()
+		}
+		fn.Operations = append(fn.Operations, &tileir.Operation{
+			OpCode:     "cuda_tile." + code,
+			TypeVal:    typ,
+			Type:       ts,
+			Results:    res,
+			Operands:   ops,
+			Attributes: attrs,
+		})
+	}
+	op("make_token", tileir.Token, []string{"%t0"}, nil, "")
+	op("iota", vi64, []string{"%idx"}, nil, "")
+
+	op("reshape", tileir.NewTile([]int64{1}, tileir.NewPointer(spec.src)), []string{"%i1"}, []string{"%in"}, "")
+	op("broadcast", vPtrSrc, []string{"%ib"}, []string{"%i1"}, "")
+	op("offset", vPtrSrc, []string{"%ip"}, []string{"%ib", "%idx"}, "")
+
+	op("reshape", tileir.NewTile([]int64{1}, tileir.NewPointer(spec.dst)), []string{"%o1"}, []string{"%out"}, "")
+	op("broadcast", vPtrDst, []string{"%ob"}, []string{"%o1"}, "")
+	op("offset", vPtrDst, []string{"%op"}, []string{"%ob", "%idx"}, "")
+
+	op("load_ptr_tko", tileir.NewFunction(nil, []tileir.Type{vSrc, tileir.Token}), []string{"%in_tile", "%t1"}, []string{"%ip", "%t0"}, weak)
+	srcTile := "%in_tile"
+	if doubleBeforeConvert {
+		op("addi", vSrc, []string{"%in_dbl"}, []string{"%in_tile", "%in_tile"}, "{overflow = none}")
+		srcTile = "%in_dbl"
+	}
+	op("itof", vDst, []string{"%out_tile"}, []string{srcTile}, itofAttr)
+	op("store_ptr_tko", tileir.Token, []string{"%t2"}, []string{"%op", "%out_tile", "%t1"}, weak)
+	op("return", nil, nil, nil, "")
+	return &tileir.Module{Name: spec.name + "_mod", Producer: "lib/nvidia/x/tileir", Functions: []*tileir.Function{fn}}
+}
+
+func fp8ItofSpecs() []fp8ItofSpec {
+	s8 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"neg_one", uint64(uint8(0xff))},
+		{"two", 2},
+		{"neg_two", uint64(uint8(0xfe))},
+		{"15", 15},
+		{"16", 16},
+		{"17", 17},
+		{"31", 31},
+		{"33", 33},
+		{"64", 64},
+		{"120", 120},
+		{"127_max_s8", 127},
+		{"neg_64", uint64(uint8(0xc0))},
+		{"neg_127", uint64(uint8(0x81))},
+		{"neg_128_min_s8", uint64(uint8(0x80))},
+	}
+	u8 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"two", 2},
+		{"15", 15},
+		{"17", 17},
+		{"33", 33},
+		{"127", 127},
+		{"128", 128},
+		{"240", 240},
+		{"247", 247},
+		{"248", 248},
+		{"249", 249},
+		{"255_max_u8", 255},
+	}
+	s16 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"neg_one", uint64(uint16(0xffff))},
+		{"240", 240},
+		{"248", 248},
+		{"447", 447},
+		{"448_e4m3_max", 448},
+		{"449_over_e4m3", 449},
+		{"464", 464},
+		{"465", 465},
+		{"512", 512},
+		{"neg_448", uint64(uint16(0xfe40))},
+		{"neg_449", uint64(uint16(0xfe3f))},
+		{"neg_512", uint64(uint16(0xfe00))},
+		{"32767_max_s16", 32767},
+		{"neg_32768_min_s16", uint64(uint16(0x8000))},
+	}
+	u16 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"447", 447},
+		{"448_e4m3_max", 448},
+		{"449_over_e4m3", 449},
+		{"464", 464},
+		{"512", 512},
+		{"57343", 57343},
+		{"57344_e5m2_max", 57344},
+		{"59391", 59391},
+		{"59392", 59392},
+		{"61439", 61439},
+		{"61440_e5m2_tie_inf", 61440},
+		{"61441", 61441},
+		{"65535_max_u16", 65535},
+	}
+	s32 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"neg_one", uint64(uint32(0xffffffff))},
+		{"448_e4m3_max", 448},
+		{"449_over_e4m3", 449},
+		{"neg_448", uint64(uint32(0xfffffe40))},
+		{"neg_449", uint64(uint32(0xfffffe3f))},
+		{"57343", 57343},
+		{"57344_e5m2_max", 57344},
+		{"61439", 61439},
+		{"61440", 61440},
+		{"65536", 65536},
+		{"neg_57344", uint64(uint32(0xffff2000))},
+		{"neg_61439", uint64(uint32(0xffff1001))},
+		{"neg_61440", uint64(uint32(0xffff1000))},
+		{"neg_65536", uint64(uint32(0xffff0000))},
+		{"1e6", 1000000},
+		{"neg_1e6", uint64(uint32(0xfff0bdc0))},
+		{"max_s32", 0x7fffffff},
+		{"min_s32", 0x80000000},
+	}
+	u32 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"448", 448},
+		{"449", 449},
+		{"57344", 57344},
+		{"61439", 61439},
+		{"61440", 61440},
+		{"65536", 65536},
+		{"1e6", 1000000},
+		{"max_s32", 0x7fffffff},
+		{"2_31", 0x80000000},
+		{"max_u32", 0xffffffff},
+	}
+	s64 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"neg_one", 0xffffffffffffffff},
+		{"448", 448},
+		{"449", 449},
+		{"neg_448", uint64(^uint64(448) + 1)},
+		{"neg_449", uint64(^uint64(449) + 1)},
+		{"57344", 57344},
+		{"61439", 61439},
+		{"61440", 61440},
+		{"65536", 65536},
+		{"neg_57344", uint64(^uint64(57344) + 1)},
+		{"neg_61439", uint64(^uint64(61439) + 1)},
+		{"neg_61440", uint64(^uint64(61440) + 1)},
+		{"max_s64", 0x7fffffffffffffff},
+		{"min_s64", 0x8000000000000000},
+	}
+	u64 := []fp8TypedLane{
+		{"zero", 0},
+		{"one", 1},
+		{"448", 448},
+		{"449", 449},
+		{"57344", 57344},
+		{"61439", 61439},
+		{"61440", 61440},
+		{"65536", 65536},
+		{"max_s64", 0x7fffffffffffffff},
+		{"2_63", 0x8000000000000000},
+		{"max_u64", 0xffffffffffffffff},
+	}
+
+	var out []fp8ItofSpec
+	for _, dst := range []struct {
+		p   tileir.PrimitiveType
+		tag string
+	}{
+		{tileir.Float8E4M3, "f8E4M3FN"},
+		{tileir.Float8E5M2, "f8E5M2"},
+	} {
+		out = append(out,
+			fp8ItofSpec{"itof_s8_to_" + dst.tag, tileir.Int8, dst.p, "signed", s8},
+			fp8ItofSpec{"itof_u8_to_" + dst.tag, tileir.Int8, dst.p, "unsigned", u8},
+			fp8ItofSpec{"itof_s16_to_" + dst.tag, tileir.Int16, dst.p, "signed", s16},
+			fp8ItofSpec{"itof_u16_to_" + dst.tag, tileir.Int16, dst.p, "unsigned", u16},
+			fp8ItofSpec{"itof_s32_to_" + dst.tag, tileir.Int32, dst.p, "signed", s32},
+			fp8ItofSpec{"itof_u32_to_" + dst.tag, tileir.Int32, dst.p, "unsigned", u32},
+			fp8ItofSpec{"itof_s64_to_" + dst.tag, tileir.Int64, dst.p, "signed", s64},
+			fp8ItofSpec{"itof_u64_to_" + dst.tag, tileir.Int64, dst.p, "unsigned", u64},
+		)
+	}
+	return out
+}
+
+func itofLaneFloat32(srcKind tileir.TypeKind, signedness string, raw uint64) float32 {
+	if signedness == "signed" {
+		var s int64
+		switch srcKind {
+		case tileir.KindInt8:
+			s = int64(int8(raw))
+		case tileir.KindInt16:
+			s = int64(int16(raw))
+		case tileir.KindInt32:
+			s = int64(int32(raw))
+		case tileir.KindInt64:
+			s = int64(raw)
+		}
+		return float32(float64(s))
+	}
+	switch srcKind {
+	case tileir.KindInt8:
+		return float32(uint8(raw))
+	case tileir.KindInt16:
+		return float32(uint16(raw))
+	case tileir.KindInt32:
+		return float32(uint32(raw))
+	case tileir.KindInt64:
+		return float32(float64(raw))
+	}
+	return 0
+}
+
+func TestFP8ItofModulesEncode(t *testing.T) {
+	v132 := tileir.BytecodeVersion{Major: 13, Minor: 2}
+	v135 := tileir.BytecodeVersion{Major: 13, Minor: 5}
+	for _, spec := range fp8ItofSpecs() {
+		mod := buildFP8ItofModule(spec, false, 32)
+		if err := mod.CheckOpTableVersion(v132); err != nil {
+			t.Errorf("%s CheckOpTableVersion(13.2): %v", spec.name, err)
+			continue
+		}
+		if _, err := mod.EncodeBytecodeVersion(v132); err != nil {
+			t.Errorf("%s EncodeBytecodeVersion(13.2): %v", spec.name, err)
+		}
+		if _, err := mod.EncodeBytecodeVersion(v135); err != nil {
+			t.Errorf("%s EncodeBytecodeVersion(13.5): %v", spec.name, err)
+		}
+	}
+}
+
+func allocAndRunItofKernel(ctx context.Context, dev *cuda.Device, stream *cuda.Stream, fn *cuda.Kernel, srcKind tileir.TypeKind, lanes []fp8TypedLane, n int) ([]uint8, error) {
+	inLanes := make([]uint64, n)
+	for i, l := range lanes {
+		inLanes[i] = l.bits
+	}
+	var argIn any
+	var copyIn func() error
+	var frees []func() error
+	defer func() {
+		for _, f := range frees {
+			_ = f()
+		}
+	}()
+
+	switch srcKind {
+	case tileir.KindInt8:
+		buf := make([]uint8, n)
+		for i, v := range inLanes {
+			buf[i] = uint8(v)
+		}
+		d, err := cuda.Alloc[uint8](dev, n)
+		if err != nil {
+			return nil, err
+		}
+		frees = append(frees, d.Close)
+		argIn = d
+		copyIn = func() error { return d.CopyFromHost(buf) }
+	case tileir.KindInt16:
+		buf := make([]uint16, n)
+		for i, v := range inLanes {
+			buf[i] = uint16(v)
+		}
+		d, err := cuda.Alloc[uint16](dev, n)
+		if err != nil {
+			return nil, err
+		}
+		frees = append(frees, d.Close)
+		argIn = d
+		copyIn = func() error { return d.CopyFromHost(buf) }
+	case tileir.KindInt32:
+		buf := make([]uint32, n)
+		for i, v := range inLanes {
+			buf[i] = uint32(v)
+		}
+		d, err := cuda.Alloc[uint32](dev, n)
+		if err != nil {
+			return nil, err
+		}
+		frees = append(frees, d.Close)
+		argIn = d
+		copyIn = func() error { return d.CopyFromHost(buf) }
+	case tileir.KindInt64:
+		buf := make([]uint64, n)
+		copy(buf, inLanes)
+		d, err := cuda.Alloc[uint64](dev, n)
+		if err != nil {
+			return nil, err
+		}
+		frees = append(frees, d.Close)
+		argIn = d
+		copyIn = func() error { return d.CopyFromHost(buf) }
+	default:
+		return nil, fmt.Errorf("unsupported itof src kind %v", srcKind)
+	}
+
+	dOut, err := cuda.Alloc[uint8](dev, n)
+	if err != nil {
+		return nil, err
+	}
+	frees = append(frees, dOut.Close)
+	poison := make([]uint8, n)
+	for i := range poison {
+		poison[i] = 0xa5
+	}
+	if err := dev.WithContext(func() error { return dOut.CopyFromHost(poison) }); err != nil {
+		return nil, err
+	}
+	if err := dev.WithContext(copyIn); err != nil {
+		return nil, err
+	}
+	if err := cuda.OwnedKernel(fn).Grid(1, 1, 1).Block(1, 1, 1).On(stream).Launch(argIn, dOut); err != nil {
+		return nil, err
+	}
+	syncCtx, stopSync := context.WithTimeout(ctx, 15*time.Second)
+	defer stopSync()
+	if err := stream.Synchronize(syncCtx); err != nil {
+		return nil, err
+	}
+	got := make([]uint8, n)
+	if err := dev.WithContext(func() error { return dOut.CopyToHost(got) }); err != nil {
+		return nil, err
+	}
+	return got, nil
+}
+
+// TestFP8ItofDevice measures signed and unsigned itof from i8, i16, i32, and
+// i64 into f8E4M3FN and f8E5M2 on GB10 (plus tileiras 13.2 assembly acceptance
+// when TILEIRAS_13_2 is set).
+func TestFP8ItofDevice(t *testing.T) {
+	owner, ordinal, err := admitFP8NativeGate(os.Getenv)
+	if errors.Is(err, cuda.ErrHardwarePending) {
+		t.Skip(err.Error())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	nvccPath, nvccVer := cudatest.NVCC(t)
+
+	if err := driver.Load(""); err != nil {
+		t.Fatalf("driver.Load: %v", err)
+	}
+	if err := cuda.Init(); err != nil {
+		t.Fatalf("cuda.Init: %v", err)
+	}
+	drvVer, err := driver.DriverGetVersion()
+	if err != nil {
+		t.Fatalf("DriverGetVersion: %v", err)
+	}
+	dev, err := cuda.NewDevice(ordinal)
+	if err != nil {
+		t.Fatalf("cuda.NewDevice(%d): %v", ordinal, err)
+	}
+	t.Cleanup(func() {
+		if err := dev.Close(); err != nil {
+			t.Errorf("dev.Close: %v", err)
+		}
+	})
+	devName, err := dev.Name()
+	if err != nil {
+		t.Fatalf("dev.Name: %v", err)
+	}
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatalf("dev.ComputeCapability: %v", err)
+	}
+	target := fmt.Sprintf("sm_%d%d", major, minor)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	asPath, asVer, err := tileir.Version(ctx)
+	if err != nil {
+		t.Fatalf("tileiras.Version: %v", err)
+	}
+	readable, err := tileir.BytecodeVersions(ctx)
+	if err != nil {
+		t.Fatalf("tileiras.BytecodeVersions: %v", err)
+	}
+	chosen, err := tileir.ChooseBytecodeVersion(readable)
+	if err != nil {
+		t.Fatalf("ChooseBytecodeVersion(%v): %v", readable, err)
+	}
+	t.Logf("provenance: git_commit=%s device=%d name=%q arch=%s driver=%d nvcc=%s (%s) tileiras=%s (%q) chosen_bc=%s lease_pid=%d",
+		fp8NativeGitCommit, ordinal, devName, target, drvVer, nvccPath, nvccVer, asPath, asVer, chosen, owner.PID)
+
+	p132 := os.Getenv("TILEIRAS_13_2")
+	v132 := tileir.BytecodeVersion{Major: 13, Minor: 2}
+
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatalf("NewStream: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := stream.Close(); err != nil {
+			t.Errorf("stream.Close: %v", err)
+		}
+	})
+
+	assembleKernel := func(mod *tileir.Module, entry string) (*cuda.Kernel, error) {
+		bc, err := mod.EncodeBytecodeVersion(chosen)
+		if err != nil {
+			return nil, fmt.Errorf("encode: %w", err)
+		}
+		res, err := tileir.Assemble(ctx, bc, tileir.WithGPUName(target))
+		if err != nil {
+			return nil, fmt.Errorf("tileiras: %w", err)
+		}
+		cmod, err := cuda.LoadModule(dev, res.CUBIN)
+		if err != nil {
+			return nil, fmt.Errorf("load: %w", err)
+		}
+		t.Cleanup(func() { _ = cmod.Close() })
+		return cmod.Function(entry)
+	}
+
+	const n = 32
+	specs := fp8ItofSpecs()
+	var satMatchesAll int
+	for _, spec := range specs {
+		mod := buildFP8ItofModule(spec, false, n)
+		if p132 != "" {
+			bc132, encErr := mod.EncodeBytecodeVersion(v132)
+			if encErr != nil {
+				t.Logf("ITOF_13_2 pair=%-22s status=ENCODE_ERR err=%v", spec.name, encErr)
+			} else if res132, asErr := tileir.Assemble(ctx, bc132, tileir.WithPath(p132), tileir.WithGPUName(target)); asErr != nil {
+				t.Logf("ITOF_13_2 pair=%-22s status=REFUSED err=%q", spec.name, asErr.Error())
+			} else {
+				t.Logf("ITOF_13_2 pair=%-22s status=ACCEPTED cubin_bytes=%d", spec.name, len(res132.CUBIN))
+			}
+		}
+
+		fn, err := assembleKernel(mod, spec.name)
+		if err != nil {
+			t.Errorf("ITOF_13_5 pair=%s failed: %v", spec.name, err)
+			continue
+		}
+		got, err := allocAndRunItofKernel(ctx, dev, stream, fn, spec.src.Kind(), spec.lanes, n)
+		if err != nil {
+			t.Errorf("ITOF_RUN pair=%s failed: %v", spec.name, err)
+			continue
+		}
+		for idx, lane := range spec.lanes {
+			f := itofLaneFloat32(spec.src.Kind(), spec.signedness, lane.bits)
+			var want uint8
+			if spec.dst.Kind() == tileir.KindFloat8E4M3 {
+				want = cuda.E4M3bits(f)
+			} else {
+				want = cuda.E5M2bits(f)
+			}
+			if got[idx] == want {
+				satMatchesAll++
+			} else {
+				t.Errorf("ITOF_DEV_MISMATCH pair=%s idx=%02d label=%s in=0x%x (f32=%g): dev=0x%02x != cudadtype=0x%02x",
+					spec.name, idx, lane.label, lane.bits, f, got[idx], want)
+			}
+			t.Logf("ITOF_DEV pair=%-22s idx=%02d label=%-20s in=0x%x dev=0x%02x cudadtype=0x%02x",
+				spec.name, idx, lane.label, lane.bits, got[idx], want)
+		}
+
+		// Liveness control on itof_s32_to_f8E5M2: doubling input before itof turns 1 (0x3c) into 2 (0x40).
+		if spec.name == "itof_s32_to_f8E5M2" {
+			mutSpec := spec
+			mutSpec.name = "itof_s32_to_f8E5M2_dbl"
+			mutMod := buildFP8ItofModule(mutSpec, true, n)
+			mutFn, err := assembleKernel(mutMod, mutSpec.name)
+			if err != nil {
+				t.Fatalf("assemble %s: %v", mutSpec.name, err)
+			}
+			mutGot, err := allocAndRunItofKernel(ctx, dev, stream, mutFn, spec.src.Kind(), spec.lanes, n)
+			if err != nil {
+				t.Fatalf("run %s: %v", mutSpec.name, err)
+			}
+			if err := cudatest.Assert(
+				cudatest.Planted{
+					Site:     "itof_s32_to_f8E5M2 addi mutant lane[1]",
+					Reported: btoi(got[1] != mutGot[1]),
+					Ran:      true,
+				},
+				cudatest.Adjacent{
+					Site:     "itof_s32_to_f8E5M2 lane[0]=0",
+					Reported: btoi(got[0] != 0x00),
+					Ran:      true,
+				},
+				cudatest.Executed{
+					Site:      "itof_s32_to_f8E5M2 addi patch",
+					Predicted: fmt.Sprintf("%x", sha256.Sum256([]byte{0x40})),
+					Why:       "doubling input 1 before itof converts 2 -> 0x40 instead of 1 -> 0x3c",
+					Unpatched: fmt.Sprintf("%x", sha256.Sum256([]byte{got[1]})),
+					Patched:   fmt.Sprintf("%x", sha256.Sum256([]byte{mutGot[1]})),
+					Ran:       true,
+				},
+			); err != nil {
+				t.Errorf("itof cudaliveness.Assert: %v", err)
+			}
+		}
+	}
+	t.Logf("ITOF_SUMMARY pairs=%d satfinite_matches=%d", len(specs), satMatchesAll)
 }

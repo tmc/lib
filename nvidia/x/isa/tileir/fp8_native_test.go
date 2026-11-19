@@ -920,8 +920,8 @@ func TestFP8DeviceAndAssembler(t *testing.T) {
 			}
 		}
 		t.Logf("roundtrip summary: probes=%d cudadtype_diffs=%d", len(probes), satDiffs)
-		if satDiffs != 4 {
-			t.Errorf("cudadtype_diffs=%d, want 4 (negative NaN probes prior to cuda.E4M3bits canonicalization)", satDiffs)
+		if satDiffs != 0 {
+			t.Errorf("cudadtype_diffs=%d, want 0 (cudadtype.E4M3bits matches GB10 across all probes)", satDiffs)
 		}
 
 		// Exhaustive 256-code decode check on device.

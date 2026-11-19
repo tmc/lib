@@ -81,11 +81,11 @@ func combine(op, reduction string, old, arg, next *tileValue, i int) error {
 	k := next.typ.ElementType.Kind()
 	switch reduction {
 	case "add":
-		next.f[i] = round(k, old.f[i]+arg.f[i])
+		next.setFloat(i, round(k, old.f[i]+arg.f[i]))
 	case "min":
-		next.f[i] = math.Min(old.f[i], arg.f[i])
+		next.setFloat(i, math.Min(old.f[i], arg.f[i]))
 	case "max":
-		next.f[i] = math.Max(old.f[i], arg.f[i])
+		next.setFloat(i, math.Max(old.f[i], arg.f[i]))
 	default:
 		return fmt.Errorf("%s reduction %s of a floating-point tile", op, reduction)
 	}

@@ -121,23 +121,22 @@ func floatOf(k tileir.TypeKind, b uint64) float64 {
 }
 
 // floatBits returns the encoding of f as an element of the
-// floating-point type k, rounding to nearest even. The encoding of a NaN
-// has the sign and the leading fraction bits of f; if those bits are all
-// zero, which would encode an infinity, it is the quiet NaN.
+// floating-point type k, rounding to nearest even. For 8-bit floating-point
+// types it delegates directly to cuda; for 16- and 32-bit types the
+// encoding of a NaN keeps the sign and leading fraction bits of f (or quiet
+// NaN if those bits are zero).
 func floatBits(k tileir.TypeKind, f float64) uint64 {
-	if k == tileir.KindFloat64 {
+	switch k {
+	case tileir.KindFloat64:
 		return math.Float64bits(f)
-	}
-	if k == tileir.KindFloat8E8M0 {
-		if f != f {
-			return 0xff
-		}
+	case tileir.KindFloat8E8M0:
 		return uint64(cuda.E8M0bits(oddFloat32(f)))
+	case tileir.KindFloat8E4M3:
+		return uint64(cuda.E4M3bits(oddFloat32(f)))
+	case tileir.KindFloat8E5M2:
+		return uint64(cuda.E5M2bits(oddFloat32(f)))
 	}
 	if f != f {
-		if k == tileir.KindFloat8E4M3 {
-			return math.Float64bits(f)>>63<<7 | 0x7f
-		}
 		width, frac := elemBits(k), fracBits(k)
 		u := math.Float64bits(f)
 		m := u << 12 >> (64 - frac)
@@ -147,10 +146,6 @@ func floatBits(k tileir.TypeKind, f float64) uint64 {
 		return u>>63<<(width-1) | (1<<(width-1-frac)-1)<<frac | m
 	}
 	switch k {
-	case tileir.KindFloat8E4M3:
-		return uint64(cuda.E4M3bits(oddFloat32(f)))
-	case tileir.KindFloat8E5M2:
-		return uint64(cuda.E5M2bits(oddFloat32(f)))
 	case tileir.KindFloat16:
 		return uint64(cuda.F16bits(oddFloat32(f)))
 	case tileir.KindBFloat16:
@@ -163,15 +158,37 @@ func floatBits(k tileir.TypeKind, f float64) uint64 {
 func (v *tileValue) bits(i int) uint64 {
 	k := v.kind()
 	if isFloat(k) {
+		if v.rawSet != nil && v.rawSet[i] {
+			return v.raw[i]
+		}
 		return floatBits(k, v.f[i])
 	}
 	return unsigned(v.i[i], intBits(k))
+}
+
+// setFloat sets element i of v to the computed floating-point value f and
+// clears any preserved raw bit pattern at i.
+func (v *tileValue) setFloat(i int, f float64) {
+	v.f[i] = f
+	if v.rawSet != nil {
+		v.rawSet[i] = false
+	}
 }
 
 // setBits sets element i of v to the value with encoding b.
 func (v *tileValue) setBits(i int, b uint64) {
 	k := v.kind()
 	if isFloat(k) {
+		if v.rawSet == nil {
+			v.raw = make([]uint64, len(v.f))
+			v.rawSet = make([]bool, len(v.f))
+		}
+		w := elemBits(k)
+		if w < 64 {
+			b &= 1<<w - 1
+		}
+		v.raw[i] = b
+		v.rawSet[i] = true
 		v.f[i] = floatOf(k, b)
 		return
 	}

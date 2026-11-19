@@ -66,14 +66,7 @@ func broadcast(src *tileValue, t *tileir.TileType) (*tileValue, error) {
 			}
 			s = s*ext + c
 		}
-		switch {
-		case v.f != nil:
-			v.f[e] = src.f[s]
-		case v.ptr != nil:
-			v.ptr[e] = src.ptr[s]
-		default:
-			v.i[e] = src.i[s]
-		}
+		move(v, e, src, int(s))
 	}
 	return v, nil
 }
@@ -84,6 +77,16 @@ func move(dst *tileValue, d int, src *tileValue, s int) {
 	switch {
 	case dst.f != nil:
 		dst.f[d] = src.f[s]
+		if src.rawSet != nil && src.rawSet[s] {
+			if dst.rawSet == nil {
+				dst.raw = make([]uint64, len(dst.f))
+				dst.rawSet = make([]bool, len(dst.f))
+			}
+			dst.raw[d] = src.raw[s]
+			dst.rawSet[d] = true
+		} else if dst.rawSet != nil {
+			dst.rawSet[d] = false
+		}
 	case dst.ptr != nil:
 		dst.ptr[d] = src.ptr[s]
 	default:

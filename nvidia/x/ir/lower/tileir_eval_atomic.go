@@ -112,9 +112,9 @@ func tileUpdate(op, mode string, old, arg, next *tileValue, i int) error {
 	k := next.typ.ElementType.Kind()
 	switch {
 	case mode == "xchg" && old.f != nil:
-		next.f[i] = arg.f[i]
+		move(next, i, arg, i)
 	case mode == "addf" && old.f != nil:
-		next.f[i] = round(k, old.f[i]+arg.f[i])
+		next.setFloat(i, round(k, old.f[i]+arg.f[i]))
 	case old.f != nil:
 		return fmt.Errorf("%s mode %s of a floating-point tile", op, mode)
 	default:
@@ -186,13 +186,13 @@ func atomicRedView(c *call) ([]*tileValue, error) {
 		}
 		buf.load(old, i, off)
 		if ftz {
-			old.f[i] = flush(old.f[i])
+			old.setFloat(i, flush(old.f[i]))
 		}
 		if err := tileUpdate("atomic_red_view_tko", mode, old, arg, next, i); err != nil {
 			return err
 		}
 		if ftz {
-			next.f[i] = flush(next.f[i])
+			next.setFloat(i, flush(next.f[i]))
 		}
 		buf.store(next, i, off)
 		return nil

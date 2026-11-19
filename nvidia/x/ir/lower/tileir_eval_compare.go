@@ -62,14 +62,7 @@ func selectStep(c *call) ([]*tileValue, error) {
 		if cond.i[i] != 0 {
 			pick = t
 		}
-		switch {
-		case v.f != nil:
-			v.f[i] = pick.f[i]
-		case v.ptr != nil:
-			v.ptr[i] = pick.ptr[i]
-		default:
-			v.i[i] = pick.i[i]
-		}
+		move(v, i, pick, i)
 	}
 	return []*tileValue{v}, nil
 }

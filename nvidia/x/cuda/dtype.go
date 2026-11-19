@@ -17,8 +17,8 @@ const (
 	I64
 	F16  // IEEE binary16, round to nearest even
 	F64  // IEEE binary64
-	E5M2 // float8_e5m2, IEEE-style with ±inf and NaN
-	E8M0 // float8_e8m0fnu, unsigned 2^(b-127) with 0xff NaN
+	E5M2 // float8_e5m2, saturating to ±57344 on encode, ±inf and NaN on decode
+	E8M0 // float8_e8m0fnu, unsigned 2^(b-127) of |x| with 0xff NaN
 
 	numDTypes
 )

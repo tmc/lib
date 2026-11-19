@@ -120,13 +120,18 @@ func TestRound(t *testing.T) {
 		{E4M3, -1000, -448},
 		{E4M3, 1.0625, 1},            // tie, rounds to even
 		{E4M3, 1.0 / 512, 1.0 / 512}, // smallest subnormal
-		{E5M2, 100000, float32(math.Inf(1))},
-		{E5M2, -100000, float32(math.Inf(-1))},
+		{E5M2, 61440, 57344},         // saturates (cvt.rn.satfinite.e5m2x2.f32)
+		{E5M2, 100000, 57344},
+		{E5M2, -100000, -57344},
+		{E5M2, float32(math.Inf(1)), 57344},
+		{E5M2, float32(math.Inf(-1)), -57344},
 		{E5M2, 1.125, 1},                 // tie, rounds to even
 		{E5M2, 1.375, 1.5},               // tie, rounds to even
 		{E5M2, 1.0 / 65536, 1.0 / 65536}, // smallest subnormal
 		{E8M0, 1.5, 2},                   // positive_inf rounds up to 2^1
+		{E8M0, -1.5, 2},                  // |x| rounds up to 2^1
 		{E8M0, 1.0, 1},
+		{E8M0, float32(math.Inf(-1)), float32(math.Ldexp(1, 127))},
 		{E8M0, float32(math.Ldexp(1, -127)), float32(math.Ldexp(1, -127))},
 		{E8M0, float32(math.Ldexp(1, 127)), float32(math.Ldexp(1, 127))},
 	}

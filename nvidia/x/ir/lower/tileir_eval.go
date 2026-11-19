@@ -175,11 +175,13 @@ type ptrRef struct {
 // a tile's elements, chosen by the element type; a token has none, and a
 // view has view set.
 type tileValue struct {
-	typ  *tileir.TileType // nil for a token or a view
-	f    []float64
-	i    []int64
-	ptr  []ptrRef
-	view *tileView
+	typ    *tileir.TileType // nil for a token or a view
+	f      []float64
+	raw    []uint64 // exact loaded/moved bit patterns for floating-point elements
+	rawSet []bool
+	i      []int64
+	ptr    []ptrRef
+	view   *tileView
 }
 
 func (v *tileValue) kind() tileir.TypeKind {

@@ -59,21 +59,23 @@ func F16frombits(h uint16) float32 {
 
 // E4M3bits returns the float8_e4m3fn encoding of f, rounded to nearest even
 // and saturating finite values and infinities to ±448, as
-// cvt.rn.satfinite.e4m3x2.f32 does. NaN encodes as 0x7f with f's sign.
-// PyTorch's .to(torch.float8_e4m3fn) differs only above 464 in magnitude,
-// where it returns NaN.
+// cvt.rn.satfinite.e4m3x2.f32 and cuda_tile.ftof do. Every NaN (positive or
+// negative, quiet or signaling) encodes as canonical 0x7f.
+// PyTorch's .to(torch.float8_e4m3fn) differs above 464 in magnitude (where it
+// returns NaN) and on negative NaN (0xff).
 //
-// Measured on NVIDIA GB10 (sm_121, driver 580.173.02, CUDA 13.5 V13.5.37):
-// Tile IR ftof f32 -> f8E4M3FN saturates finite values >448 and ±Inf to ±448
-// (0x7e/0xfe), matching E4M3bits, whereas hardware conversion canonicalizes
-// every NaN input (including negative quiet and signaling NaNs) to 0x7f
-// instead of preserving the NaN sign bit as 0xff.
+// Measured exhaustively over all 2^32 float32 inputs on NVIDIA GB10 (sm_121a,
+// driver 580.173.02 / 13050, CUDA 13.5 V13.5.37; x/nn/quant
+// TestNativeCvtSweep, x/isa/tileir TestFP8DeviceAndAssembler and
+// TestFP8CrossPairsAndE5M2Device): hardware PTX cvt.rn.satfinite.e4m3x2.f32
+// and Tile IR ftof saturate finite values >448 and ±Inf to ±448 (0x7e/0xfe)
+// and map all 8,388,607 positive NaNs and all 8,388,607 negative NaNs to 0x7f.
 func E4M3bits(f float32) uint8 {
 	bits := math.Float32bits(f)
 	sign := uint8(bits>>24) & 0x80
 	a := bits & 0x7fffffff
 	if a > 0x7f800000 {
-		return sign | 0x7f
+		return 0x7f
 	}
 	if a >= 0x43e00000 { // 448
 		return sign | 0x7e
@@ -102,9 +104,9 @@ func E4M3bits(f float32) uint8 {
 // 0x7f and 0xff are NaN; every other encoding is finite.
 //
 // E4M3frombits preserves the sign bit of 0xff (-NaN, 0xffc00000); measured
-// NVIDIA GB10 (sm_121, driver 580.173.02, CUDA 13.5 V13.5.37) Tile IR ftof
-// f8E4M3FN -> f32 decodes both 0x7f and 0xff to positive canonical quiet NaN
-// (0x7fffffff).
+// NVIDIA GB10 (sm_121a, driver 580.173.02 / 13050, CUDA 13.5 V13.5.37;
+// x/isa/tileir TestFP8DeviceAndAssembler) Tile IR ftof f8E4M3FN -> f32 decodes
+// both 0x7f and 0xff to positive canonical quiet NaN (0x7fffffff).
 func E4M3frombits(b uint8) float32 {
 	e, m := int(b>>3)&15, int(b&7)
 	var v float32
@@ -122,23 +124,32 @@ func E4M3frombits(b uint8) float32 {
 	return v
 }
 
-// E5M2bits returns the IEEE-style float8_e5m2 encoding of f, rounded to
-// nearest even. Finite values at or above 61440 encode as infinity (0x7c or
-// 0xfc). NaN encodes as 0x7e with f's sign.
+// E5M2bits returns the float8_e5m2 encoding of f, rounded to nearest even and
+// saturating finite values at or above 61440 and infinities to ±57344
+// (0x7b or 0xfb), as cvt.rn.satfinite.e5m2x2.f32, cuda_tile.ftof, and
+// cuda_tile.itof do. Every NaN encodes as canonical 0x7f.
+//
+// Measured exhaustively over all 2^32 float32 inputs on NVIDIA GB10 (sm_121a,
+// driver 580.173.02 / 13050, CUDA 13.5 V13.5.37; x/nn/quant
+// TestNativeCvtSweep, x/isa/tileir TestFP8CrossPairsAndE5M2Device and
+// TestFP8ItofDevice).
 func E5M2bits(f float32) uint8 {
 	u := math.Float32bits(f)
 	s, a := uint8(u>>24)&0x80, u&0x7fffffff
 	switch {
 	case a > 0x7f800000:
-		return s | 0x7e
-	case a >= 0x47700000: // 57344 + 4096 (max finite + 0.5 ulp)
-		return s | 0x7c
+		return 0x7f
+	case a >= 0x47600000: // >= 57344 (including 61440 tie and +Inf): saturates to 57344
+		return s | 0x7b
 	case a < 0x38800000: // below 2^-14: subnormal, step 2^-16
 		return s | uint8(math.RoundToEven(float64(math.Float32frombits(a))*(1<<16)))
 	}
 	r := ((a>>23)-112)<<2 | (a>>21)&3
 	if rem := a & 0x1fffff; rem > 0x100000 || rem == 0x100000 && r&1 == 1 {
 		r++
+	}
+	if r >= 0x7c {
+		return s | 0x7b
 	}
 	return s | uint8(r)
 }
@@ -162,22 +173,28 @@ func E5M2frombits(b uint8) float32 {
 	return math.Float32frombits(s | (e+112)<<23 | m<<21)
 }
 
-// E8M0bits returns the float8_e8m0fnu encoding of f rounded toward positive
-// infinity (ceiling power of two), saturating values <= 2^-127 to 0x00 and
-// values >= 2^127 (including +Inf) to 0xfe. NaN encodes as 0xff.
+// E8M0bits returns the float8_e8m0fnu encoding of |f| rounded toward positive
+// infinity (ceiling power of two), saturating |f| <= 2^-127 (including ±0) to
+// 0x00 and |f| >= 2^127 (including ±Inf) to 0xfe, as
+// cvt.rp.satfinite.ue8m0x2.f32 and cuda_tile.ftof (rounding_mode =
+// positive_inf) do. NaN encodes as 0xff.
+//
+// Measured exhaustively over all 2^32 float32 inputs without fabsf on NVIDIA
+// GB10 (sm_121a, driver 580.173.02 / 13050, CUDA 13.5 V13.5.37; x/nn/quant
+// TestNativeCvtSweep, x/isa/tileir TestFP8CrossPairsAndE5M2Device).
 func E8M0bits(f float32) uint8 {
-	u := math.Float32bits(f)
-	if u&0x7fffffff > 0x7f800000 {
+	a := math.Float32bits(f) & 0x7fffffff
+	if a > 0x7f800000 {
 		return 0xff
 	}
-	if f <= 0 || u <= 0x00400000 {
+	if a <= 0x00400000 {
 		return 0x00
 	}
-	if u <= 0x00800000 {
+	if a <= 0x00800000 {
 		return 0x01
 	}
-	exp := (u >> 23) & 0xff
-	if u&0x7fffff != 0 && exp < 0xfe {
+	exp := (a >> 23) & 0xff
+	if a&0x7fffff != 0 && exp < 0xfe {
 		exp++
 	}
 	if exp > 0xfe {
@@ -186,18 +203,23 @@ func E8M0bits(f float32) uint8 {
 	return uint8(exp)
 }
 
-// E8M0bitsZero returns the float8_e8m0fnu encoding of f rounded toward zero
-// (floor power of two), saturating values < 2^-126 to 0x00 and values >= 2^127
-// (including +Inf) to 0xfe. NaN encodes as 0xff.
+// E8M0bitsZero returns the float8_e8m0fnu encoding of |f| rounded toward zero
+// (floor power of two), saturating |f| < 2^-126 (including ±0) to 0x00 and
+// |f| >= 2^127 (including ±Inf) to 0xfe, as cvt.rz.satfinite.ue8m0x2.f32 and
+// cuda_tile.ftof (rounding_mode = zero) do. NaN encodes as 0xff.
+//
+// Measured exhaustively over all 2^32 float32 inputs without fabsf on NVIDIA
+// GB10 (sm_121a, driver 580.173.02 / 13050, CUDA 13.5 V13.5.37; x/nn/quant
+// TestNativeCvtSweep, x/isa/tileir TestFP8CrossPairsAndE5M2Device).
 func E8M0bitsZero(f float32) uint8 {
-	u := math.Float32bits(f)
-	if u&0x7fffffff > 0x7f800000 {
+	a := math.Float32bits(f) & 0x7fffffff
+	if a > 0x7f800000 {
 		return 0xff
 	}
-	if f <= 0 || u < 0x00800000 {
+	if a < 0x00800000 {
 		return 0x00
 	}
-	exp := (u >> 23) & 0xff
+	exp := (a >> 23) & 0xff
 	if exp > 0xfe {
 		return 0xfe
 	}

@@ -35,8 +35,12 @@ func TestE5M2HandTable(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("%s: E5M2frombits(%#02x) = %#08x, want %#08x", tt.name, tt.code, got, tt.want)
 		}
-		if back := cuda.E5M2bits(math.Float32frombits(got)); back != tt.code {
-			t.Errorf("%s: E5M2bits(E5M2frombits(%#02x)) = %#02x", tt.name, tt.code, back)
+		wantBack := tt.code
+		if tt.code&0x7f == 0x7c {
+			wantBack = (tt.code & 0x80) | 0x7b
+		}
+		if back := cuda.E5M2bits(math.Float32frombits(got)); back != wantBack {
+			t.Errorf("%s: E5M2bits(E5M2frombits(%#02x)) = %#02x, want %#02x", tt.name, tt.code, back, wantBack)
 		}
 	}
 	for _, code := range []uint8{0x7d, 0x7e, 0x7f, 0xfd, 0xfe, 0xff} {
@@ -49,6 +53,11 @@ func TestE5M2HandTable(t *testing.T) {
 		}
 	}
 
+	// Measured on NVIDIA GB10 (sm_121a, driver 580.173.02 / 13050, CUDA 13.5
+	// V13.5.37; x/nn/quant TestNativeCvtSweep, x/isa/tileir
+	// TestFP8CrossPairsAndE5M2Device and TestFP8ItofDevice): E5M2 encode
+	// saturates |f| >= 61440 and ±Inf to ±57344 (0x7b/0xfb) and canonicalizes
+	// all NaNs to 0x7f.
 	encodeTests := []struct {
 		name string
 		in   uint32 // float32 bits
@@ -64,14 +73,18 @@ func TestE5M2HandTable(t *testing.T) {
 		{"1.125 tie down", math.Float32bits(1.125), 0x3c},
 		{"1.375 tie up", math.Float32bits(1.375), 0x3e},
 		{"1.875 tie to 2.0", math.Float32bits(1.875), 0x40},
+		{"57344 max finite", math.Float32bits(57344), 0x7b},
 		{"below 61440 stays finite", math.Float32bits(math.Nextafter32(61440, 0)), 0x7b},
-		{"61440 tie overflows to +inf", math.Float32bits(61440), 0x7c},
-		{"-61440 tie overflows to -inf", math.Float32bits(-61440), 0xfc},
-		{"+inf", 0x7f800000, 0x7c},
-		{"-inf", 0xff800000, 0xfc},
-		{"+snan", 0x7f800001, 0x7e},
-		{"+qnan", 0x7fc00000, 0x7e},
-		{"-nan", 0xffc12345, 0xfe},
+		{"61440 tie saturates to +57344", math.Float32bits(61440), 0x7b},
+		{"-61440 tie saturates to -57344", math.Float32bits(-61440), 0xfb},
+		{"max float32 saturates to +57344", 0x7f7fffff, 0x7b},
+		{"-max float32 saturates to -57344", 0xff7fffff, 0xfb},
+		{"+inf saturates to +57344", 0x7f800000, 0x7b},
+		{"-inf saturates to -57344", 0xff800000, 0xfb},
+		{"+snan", 0x7f800001, 0x7f},
+		{"-snan", 0xff800001, 0x7f},
+		{"+qnan", 0x7fc00000, 0x7f},
+		{"-nan", 0xffc12345, 0x7f},
 	}
 	for _, tt := range encodeTests {
 		if got := cuda.E5M2bits(math.Float32frombits(tt.in)); got != tt.want {
@@ -115,11 +128,11 @@ func TestE5M2MidpointsAndOracle(t *testing.T) {
 		u := math.Float32bits(f)
 		sign := uint8(u>>24) & 0x80
 		if math.IsNaN(float64(f)) {
-			return sign | 0x7e
+			return 0x7f
 		}
 		a := math.Abs(float64(f))
 		if a >= 61440 || math.IsInf(a, 1) {
-			return sign | 0x7c
+			return sign | 0x7b
 		}
 		best := 0
 		bestD := a
@@ -163,6 +176,10 @@ func TestE8M0HandTableAndBoundaries(t *testing.T) {
 	}
 
 	// Special values for both positive_inf (E8M0bits) and zero (E8M0bitsZero).
+	// Measured over all 2^32 float32 inputs without fabsf on NVIDIA GB10
+	// (sm_121a, driver 580.173.02 / 13050, CUDA 13.5 V13.5.37; x/nn/quant
+	// TestNativeCvtSweep, x/isa/tileir TestFP8CrossPairsAndE5M2Device): both modes
+	// operate on |x|.
 	minVal := float32(math.Ldexp(1, -127))
 	maxVal := float32(math.Ldexp(1, 127))
 	edgeTests := []struct {
@@ -173,11 +190,16 @@ func TestE8M0HandTableAndBoundaries(t *testing.T) {
 	}{
 		{"+0", 0, 0x00, 0x00},
 		{"-0", float32(math.Copysign(0, -1)), 0x00, 0x00},
-		{"-1", -1, 0x00, 0x00},
-		{"-inf", float32(math.Inf(-1)), 0x00, 0x00},
+		{"-1", -1, 0x7f, 0x7f},
+		{"-1.5", -1.5, 0x80, 0x7f},
+		{"-max float32", -math.MaxFloat32, 0xfe, 0xfe},
+		{"-inf", float32(math.Inf(-1)), 0xfe, 0xfe},
 		{"below 2^-127", float32(math.Ldexp(1, -128)), 0x00, 0x00},
+		{"-below 2^-127", -float32(math.Ldexp(1, -128)), 0x00, 0x00},
 		{"2^-127 exact", minVal, 0x00, 0x00},
+		{"-2^-127 exact", -minVal, 0x00, 0x00},
 		{"between 2^-127 and 2^-126", float32(math.Ldexp(1.5, -127)), 0x01, 0x00},
+		{"-between 2^-127 and 2^-126", -float32(math.Ldexp(1.5, -127)), 0x01, 0x00},
 		{"2^-126 exact", float32(math.Ldexp(1, -126)), 0x01, 0x01},
 		{"1.0 exact", 1.0, 0x7f, 0x7f},
 		{"1.5", 1.5, 0x80, 0x7f},
@@ -197,37 +219,39 @@ func TestE8M0HandTableAndBoundaries(t *testing.T) {
 		}
 	}
 
-	// Exhaustive boundary check across all 255 finite powers of two.
+	// Exhaustive boundary check across all 255 finite powers of two (both signs).
 	for b := 0; b < 0xfe; b++ {
 		lo, hi := cuda.E8M0frombits(uint8(b)), cuda.E8M0frombits(uint8(b+1))
 		mid := float32(float64(lo) * 1.5)
 		aboveLo := math.Nextafter32(lo, hi)
 		belowHi := math.Nextafter32(hi, lo)
 
-		if got := cuda.E8M0bits(lo); got != uint8(b) {
-			t.Fatalf("pos_inf exact %#02x: got %#02x", b, got)
-		}
-		if got := cuda.E8M0bits(aboveLo); got != uint8(b+1) {
-			t.Fatalf("pos_inf above %#02x: got %#02x", b, got)
-		}
-		if got := cuda.E8M0bits(mid); got != uint8(b+1) {
-			t.Fatalf("pos_inf mid %#02x: got %#02x", b, got)
-		}
-		if got := cuda.E8M0bits(belowHi); got != uint8(b+1) {
-			t.Fatalf("pos_inf below %#02x: got %#02x", b+1, got)
-		}
+		for _, s := range []float32{1, -1} {
+			if got := cuda.E8M0bits(s * lo); got != uint8(b) {
+				t.Fatalf("pos_inf exact %#02x (sign %g): got %#02x", b, s, got)
+			}
+			if got := cuda.E8M0bits(s * aboveLo); got != uint8(b+1) {
+				t.Fatalf("pos_inf above %#02x (sign %g): got %#02x", b, s, got)
+			}
+			if got := cuda.E8M0bits(s * mid); got != uint8(b+1) {
+				t.Fatalf("pos_inf mid %#02x (sign %g): got %#02x", b, s, got)
+			}
+			if got := cuda.E8M0bits(s * belowHi); got != uint8(b+1) {
+				t.Fatalf("pos_inf below %#02x (sign %g): got %#02x", b+1, s, got)
+			}
 
-		if got := cuda.E8M0bitsZero(lo); got != uint8(b) {
-			t.Fatalf("zero exact %#02x: got %#02x", b, got)
-		}
-		if got := cuda.E8M0bitsZero(aboveLo); got != uint8(b) {
-			t.Fatalf("zero above %#02x: got %#02x", b, got)
-		}
-		if got := cuda.E8M0bitsZero(mid); got != uint8(b) {
-			t.Fatalf("zero mid %#02x: got %#02x", b, got)
-		}
-		if got := cuda.E8M0bitsZero(belowHi); got != uint8(b) {
-			t.Fatalf("zero below %#02x: got %#02x", b+1, got)
+			if got := cuda.E8M0bitsZero(s * lo); got != uint8(b) {
+				t.Fatalf("zero exact %#02x (sign %g): got %#02x", b, s, got)
+			}
+			if got := cuda.E8M0bitsZero(s * aboveLo); got != uint8(b) {
+				t.Fatalf("zero above %#02x (sign %g): got %#02x", b, s, got)
+			}
+			if got := cuda.E8M0bitsZero(s * mid); got != uint8(b) {
+				t.Fatalf("zero mid %#02x (sign %g): got %#02x", b, s, got)
+			}
+			if got := cuda.E8M0bitsZero(s * belowHi); got != uint8(b) {
+				t.Fatalf("zero below %#02x (sign %g): got %#02x", b+1, s, got)
+			}
 		}
 	}
 }

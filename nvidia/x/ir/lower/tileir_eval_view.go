@@ -414,8 +414,18 @@ func (v *tileValue) pad(i int, padding string) error {
 	case tileir.PadNaN:
 		f = math.NaN()
 	case tileir.PadPosInf:
+		if v.kind() == tileir.KindFloat8E5M2 {
+			// f8E5M2 padding_value = pos_inf fills IEEE +Inf (0x7c), not satfinite 0x7b.
+			v.setBits(i, 0x7c)
+			return nil
+		}
 		f = math.Inf(1)
 	case tileir.PadNegInf:
+		if v.kind() == tileir.KindFloat8E5M2 {
+			// f8E5M2 padding_value = neg_inf fills IEEE -Inf (0xfc), not satfinite 0xfb.
+			v.setBits(i, 0xfc)
+			return nil
+		}
 		f = math.Inf(-1)
 	default:
 		return fmt.Errorf("unknown padding value %q", padding)
@@ -423,7 +433,7 @@ func (v *tileValue) pad(i int, padding string) error {
 	if v.f == nil {
 		return fmt.Errorf("padding value %s for an integer tile", padding)
 	}
-	v.f[i] = f
+	v.setFloat(i, f)
 	return nil
 }
 
