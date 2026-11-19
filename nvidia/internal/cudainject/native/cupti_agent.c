@@ -984,6 +984,12 @@ static void *drain_worker(void *arg) {
 		pthread_mutex_unlock(&pending_mu);
 		int args = args_waiting();
 		if (head == tail && !args) return NULL; /* stopping with nothing left */
+#ifdef CUDAPROF_TEST_HARNESS
+		/* A drain idle when the hold began is woken by the next record
+		   and must not take it. Read after the counts, the hold covers
+		   every record they include. */
+		if (atomic_load(&test_drain_held)) continue;
+#endif
 		if (head != tail) {
 			size_t n = head - tail;
 			if (n > DRAIN_BATCH) n = DRAIN_BATCH;
@@ -1011,13 +1017,18 @@ static void *drain_worker(void *arg) {
 static int drain_args(void) {
 	int err = 0;
 	size_t taken = atomic_load(&args_taken), n = atomic_load(&args_published) - taken;
+	size_t drops = atomic_load(&drops_taken), dn = atomic_load(&drops_published) - drops;
+#ifdef CUDAPROF_TEST_HARNESS
+	/* As in drain_worker: a hold read after the counts covers them. */
+	if (atomic_load(&test_drain_held)) return 0;
+#endif
 	if (n > 0) {
 		if (n > DRAIN_BATCH) n = DRAIN_BATCH;
 		err |= write_batch(args_ring, args_capacity, taken, n);
 		atomic_store(&args_taken, taken + n);
 	}
-	taken = atomic_load(&drops_taken);
-	n = atomic_load(&drops_published) - taken;
+	taken = drops;
+	n = dn;
 	if (n > 0) {
 		if (n > ARGS_DROP_BATCH) n = ARGS_DROP_BATCH;
 		uint64_t now = now_ns();

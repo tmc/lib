@@ -1456,6 +1456,10 @@ int main(int argc, char **argv) {
 			const cuLaunchKernel_params *p = plan[i] == 'B' ? &wide : &small;
 			fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, p, 501 + i);
 			fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, p, 501 + i);
+			/* Give a drain the launch woke time to run: the hold must
+			   keep it from taking anything. */
+			struct timespec pause = {0, 1000000};
+			nanosleep(&pause, NULL);
 		}
 		cudaprof_test_hold_drain(0);
 		int offered = 0;
