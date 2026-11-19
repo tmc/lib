@@ -168,9 +168,12 @@ func checkStridedView(t *StridedViewType) error {
 	if len(t.TraversalStrides) != len(t.TileShape) {
 		return astUnsupported("strided view tile of rank %d with %d traversal strides", len(t.TileShape), len(t.TraversalStrides))
 	}
-	for _, s := range t.TraversalStrides {
+	for d, s := range t.TraversalStrides {
 		if s <= 0 || s > math.MaxInt32 {
 			return astUnsupported("strided view traversal strides must be positive and fit in an i32")
+		}
+		if t.View.ElementType.Kind() == KindFloat4E2M1 && t.View.Strides[d] == 1 && s%2 != 0 {
+			return astUnsupported("strided view 4-bit traversal stride %d along unit-stride axis %d is odd", s, d)
 		}
 	}
 	return nil
@@ -187,6 +190,9 @@ func checkGatherScatterView(t *GatherScatterViewType) error {
 	}
 	if t.SparseDim < 0 || t.SparseDim >= len(t.TileShape) {
 		return astUnsupported("gather/scatter view sparse_dim %d outside a tensor view of rank %d", t.SparseDim, len(t.TileShape))
+	}
+	if t.View.ElementType.Kind() == KindFloat4E2M1 && t.View.Strides[t.SparseDim] == 1 {
+		return astUnsupported("gather/scatter view of f4E2M1FN cannot use unit-stride packing dimension %d as sparse_dim", t.SparseDim)
 	}
 	return nil
 }

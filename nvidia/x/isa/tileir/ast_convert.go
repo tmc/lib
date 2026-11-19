@@ -32,6 +32,11 @@ func float8(k TypeKind) bool {
 
 func publicFloat(k TypeKind) bool { return baseFloat(k) || float8(k) }
 
+// convFloat reports whether k is a public element type of cuda-tile's
+// CudaTile_FloatTileType (Types.td:1454-1459, Ops.td:2306, 2346 at v13.5.0),
+// which admits base floats, public 8-bit floats and f4E2M1FN.
+func convFloat(k TypeKind) bool { return publicFloat(k) || k == KindFloat4E2M1 }
+
 // memoryElement reports whether k is an element type that the pointer
 // memory route and tensor views admit: integers, base floats, and public
 // 8-bit floating-point types.
@@ -85,21 +90,22 @@ func checkConversion(name string, result Type, operands, returns []Type) error {
 	a, b := from.ElementType.Kind(), to.ElementType.Kind()
 	switch name {
 	case "ftof":
-		if !publicFloat(a) || !publicFloat(b) || a == b {
-			return astUnsupported("ftof supports only conversion between different base or 8-bit floats")
+		if !convFloat(a) || !convFloat(b) || a == b {
+			return astUnsupported("ftof supports only conversion between different base, 8-bit or 4-bit floats")
 		}
 	case "ftoi":
 		// Tileiras 13.5 (Cuda compilation tools, release 13.5, V13.5.37)
 		// compiles direct ftoi from f8E4M3FN, f8E5M2 and f8E8M0FNU, whereas
 		// tileiras 13.4 (Cuda compilation tools, release 13.4, V13.4.59)
 		// fails (exit status 5) on direct ftoi from any 8-bit float;
-		// callers targeting 13.4 widen through ftof to f32 first.
-		if !publicFloat(a) || !tileInt(b) {
-			return astUnsupported("ftoi needs a base or 8-bit floating-point operand and an integer result")
+		// callers targeting 13.4 widen 8-bit floats through ftof to f32
+		// first.
+		if !convFloat(a) || !tileInt(b) {
+			return astUnsupported("ftoi needs a base, 8-bit or 4-bit floating-point operand and an integer result")
 		}
 	case "itof":
-		if !tileInt(a) || (!baseFloat(b) && b != KindFloat8E4M3 && b != KindFloat8E5M2) {
-			return astUnsupported("itof needs an integer operand and a base float, f8E4M3FN or f8E5M2 result")
+		if !tileInt(a) || (!baseFloat(b) && b != KindFloat8E4M3 && b != KindFloat8E5M2 && b != KindFloat4E2M1) {
+			return astUnsupported("itof needs an integer operand and a base float, f8E4M3FN, f8E5M2 or f4E2M1FN result")
 		}
 	case "exti":
 		if !tileInt(a) || !tileInt(b) || bitWidth(b) <= bitWidth(a) {
