@@ -1,0 +1,11 @@
+name = "prefixisolation"
+version = "0.1.0"
+defaultTargets = ["PrefixIsolation", "prefixtrace"]
+
+[[lean_lib]]
+name = "PrefixIsolation"
+leanOptions = { autoImplicit = false }
+
+[[lean_exe]]
+name = "prefixtrace"
+root = "PrefixTrace"

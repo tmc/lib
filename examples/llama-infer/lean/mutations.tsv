@@ -1,0 +1,14 @@
+# Lean model mutations; run from this directory (preferably a scratch copy):
+#   lean-mutate.sh -suite mutations.tsv -build PrefixIsolation
+# P = permissive (accepts more), R = restrictive (reuses less).
+P1-no-tokens	PrefixIsolation/Model.lean	e.tokens = bt ∧ lineage p e prev = true	lineage p e prev = true
+P2-no-lineage	PrefixIsolation/Model.lean	e.tokens = bt ∧ lineage p e prev = true	e.tokens = bt
+P3-no-hash	PrefixIsolation/Model.lean	e.valid ∧ e.hash = h ∧ e.parentHash = parent	e.valid
+P4-no-valid	PrefixIsolation/Model.lean	e.valid ∧ e.hash = h ∧ e.parentHash = parent	e.hash = h ∧ e.parentHash = parent
+P5-no-parent-gen	PrefixIsolation/Model.lean	| some f => f.valid ∧ e.parentSlot = some q ∧ e.parentGen = f.gen	| some f => f.valid ∧ e.parentSlot = some q
+P6-slot-trust	PrefixIsolation/Model.lean	let l := if trust then maxCmp else lcp maxCmp e.tokens prompt	let l := maxCmp
+P7-no-abort-reset	PrefixIsolation/Model.lean	if pending && !sts.isEmpty then	if false then
+P8-commit-every-chunk	PrefixIsolation/Model.lean	      if pl.prompt ∧ pl.last then	      if pl.prompt then
+P9-keep-ledger-on-fail	PrefixIsolation/Model.lean	let h := { h with slots := h.slots.invalidate pl.slot }	let h := h
+R1-no-slot-reuse	PrefixIsolation/Model.lean	if prompt.length ≤ B then 0 else	if true then 0 else
+R2-no-pool-reuse	PrefixIsolation/Model.lean	if slotCached < l2 ∧ !blocks.isEmpty then (l2, true)	if false then (l2, true)
