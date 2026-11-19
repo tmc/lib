@@ -7,11 +7,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 func TestUE8M0AndFP6Packing(t *testing.T) {
-	// 1. Verify EncodeUE8M0 and DecodeUE8M0 across powers of two, non-powers, and NaN.
+	// 1. Verify EncodeUE8M0 and DecodeUE8M0 match cudadtype across all 256 codes and boundaries.
+	for c := range 256 {
+		b := uint8(c)
+		if got, want := math.Float32bits(DecodeUE8M0(b)), math.Float32bits(cuda.E8M0frombits(b)); got != want {
+			t.Fatalf("DecodeUE8M0(%#02x) bits=%#08x, want %#08x", b, got, want)
+		}
+	}
 	if got := EncodeUE8M0(1.0); got != 127 {
 		t.Fatalf("EncodeUE8M0(1.0) = %d, want 127", got)
 	}
@@ -20,6 +27,14 @@ func TestUE8M0AndFP6Packing(t *testing.T) {
 	}
 	if got := EncodeUE8M0(float32(math.NaN())); got != 0xFF {
 		t.Fatalf("EncodeUE8M0(NaN) = 0x%x, want 0xFF", got)
+	}
+	if got := EncodeUE8M0(math.Float32frombits(0xffc00001)); got != 0xFF {
+		t.Fatalf("EncodeUE8M0(-NaN) = 0x%x, want 0xFF", got)
+	}
+	for _, neg := range []float32{0, float32(math.Copysign(0, -1)), -1.0, float32(math.Inf(-1))} {
+		if got := EncodeUE8M0(neg); got != 0 {
+			t.Fatalf("EncodeUE8M0(%v) = %d, want 0", neg, got)
+		}
 	}
 	if !math.IsNaN(float64(DecodeUE8M0(0xFF))) {
 		t.Fatalf("DecodeUE8M0(0xFF) = %v, want NaN", DecodeUE8M0(0xFF))

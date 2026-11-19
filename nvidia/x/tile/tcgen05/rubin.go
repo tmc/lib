@@ -33,12 +33,7 @@ func (op CollectorOp) valid() bool {
 
 // FromUE8M0Bits decodes an 8-bit OCP UE8M0 biased exponent scale code to float32.
 func FromUE8M0Bits(code uint8) float32 {
-	return DecodeUE8M0(code)
-}
-
-// UE8M0Bits encodes a positive float32 scale factor into an 8-bit OCP UE8M0 code.
-func UE8M0Bits(scale float32) uint8 {
-	return EncodeUE8M0(scale)
+	return cuda.E8M0frombits(code)
 }
 
 // Quantize3BitLUTB compresses a weight matrix B [K, N] (where K is a positive

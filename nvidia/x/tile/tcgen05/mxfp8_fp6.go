@@ -23,38 +23,16 @@ const UE8M0NaN uint8 = 0xFF
 // exponent (bias = 127), returning the smallest power-of-two 2^(code-127) >= scale
 // (or 127 for 1.0, 0 for scale <= 2^-127, 254 for overflow, and 0xFF for NaN).
 func EncodeUE8M0(scale float32) uint8 {
-	f := float64(scale)
-	if math.IsNaN(f) {
-		return UE8M0NaN
-	}
-	if f <= 0 {
+	if scale <= 0 {
 		return 0
 	}
-	if math.IsInf(f, 1) {
-		return 254
-	}
-	frac, exp := math.Frexp(f)
-	e := exp
-	if frac == 0.5 {
-		e = exp - 1
-	}
-	code := e + UE8M0Bias
-	if code <= 0 {
-		return 0
-	}
-	if code >= 254 {
-		return 254
-	}
-	return uint8(code)
+	return cuda.E8M0bits(scale)
 }
 
 // DecodeUE8M0 decodes an 8-bit OCP UE8M0 scale code to float32 (2^(code-127)
-// for code in [0..254], or NaN for 0xFF).
+// for code in [0..254], or NaN for 0xFF) via [cuda.E8M0frombits].
 func DecodeUE8M0(code uint8) float32 {
-	if code == UE8M0NaN {
-		return float32(math.NaN())
-	}
-	return float32(math.Ldexp(1.0, int(code)-UE8M0Bias))
+	return cuda.E8M0frombits(code)
 }
 
 // QuantizeMXFP8E4M3 quantizes a slice of float32 values (length a multiple of 32)
