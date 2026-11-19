@@ -221,12 +221,21 @@ func (s *serveStep) flushPrefixRestoresAsync() error {
 // from active sequence slots into the device pool on s.stream after all layer
 // attention kernels complete. See the servePrefixGPU doc comment for the
 // one-stream restore-before-store ordering invariant.
-func (s *serveStep) flushPrefixStoresAsync() error {
+//
+// On error it resets the pool's host state: storeBlocks has already
+// published the step's blocks, evicting older ones to make room, and any
+// of the copies may not have run.
+func (s *serveStep) flushPrefixStoresAsync() (err error) {
 	pg := s.prefixGPU
 	if pg == nil || len(pg.pendingStores) == 0 {
 		return nil
 	}
-	defer func() { pg.pendingStores = pg.pendingStores[:0] }()
+	defer func() {
+		pg.pendingStores = pg.pendingStores[:0]
+		if err != nil {
+			pg.state.reset()
+		}
+	}()
 	if err := s.ensurePrefixPool(); err != nil {
 		return err
 	}
