@@ -630,6 +630,22 @@ func TestFP8ProbeModulesEncode(t *testing.T) {
 			}
 		})
 	}
+	v135 := tileir.BytecodeVersion{Major: 13, Minor: 5}
+	for _, tc := range f4RuleMatrixCases() {
+		t.Run("f4_matrix/"+tc.name, func(t *testing.T) {
+			_, err := tc.buildF4Mod().EncodeBytecodeVersion(v135)
+			if got := err == nil; got != tc.libAdmits13_5 {
+				t.Fatalf("EncodeBytecodeVersion(13.5) admitted=%v (err=%v), want libAdmits13_5=%v", got, err, tc.libAdmits13_5)
+			}
+			bc, err := tc.buildBytes()
+			if err != nil {
+				t.Fatalf("buildBytes: %v", err)
+			}
+			if _, err := tileir.DecodeBytecodeBytes(bc); err != nil {
+				t.Fatalf("DecodeBytecodeBytes: %v", err)
+			}
+		})
+	}
 }
 
 func float32sDigest(vals []float32) string {
@@ -899,7 +915,7 @@ func TestFP8DeviceAndAssembler(t *testing.T) {
 			diffMark := ""
 			if out8[i] != want8 {
 				satDiffs++
-				diffMark = fmt.Sprintf(" [diff_vs_cudadtype: want8=0x%02x]", want8)
+				diffMark = fmt.Sprintf(" [diff_vs_cuda: want8=0x%02x]", want8)
 			}
 			t.Logf("PROBE[%02d] %-18s in32=0x%08x (%g) -> dev_e4m3=0x%02x -> dev_out32=0x%08x (%g) decode_match=%v%s",
 				i, p.label, p.bits, in32[i], out8[i], math.Float32bits(out32[i]), out32[i], same32, diffMark)
@@ -919,9 +935,9 @@ func TestFP8DeviceAndAssembler(t *testing.T) {
 				}
 			}
 		}
-		t.Logf("roundtrip summary: probes=%d cudadtype_diffs=%d", len(probes), satDiffs)
+		t.Logf("roundtrip summary: probes=%d cuda_diffs=%d", len(probes), satDiffs)
 		if satDiffs != 0 {
-			t.Errorf("cudadtype_diffs=%d, want 0 (cudadtype.E4M3bits matches GB10 across all probes)", satDiffs)
+			t.Errorf("cuda_diffs=%d, want 0 (cuda.E4M3bits matches GB10 across all probes)", satDiffs)
 		}
 
 		// Exhaustive 256-code decode check on device.
@@ -964,7 +980,7 @@ func TestFP8DeviceAndAssembler(t *testing.T) {
 				exactMatches++
 			}
 			if (b >= 0x78 && b <= 0x7f) || (b >= 0xf8 && b <= 0xff) || gotBits != wantBits {
-				t.Logf("DECODE256 code=0x%02x dev_f32=0x%08x (%g) cudadtype=0x%08x (%g) exact=%v",
+				t.Logf("DECODE256 code=0x%02x dev_f32=0x%08x (%g) cuda=0x%08x (%g) exact=%v",
 					b, gotBits, devDec[b], wantBits, want, gotBits == wantBits)
 			}
 			if b == 0x7f || b == 0xff {
@@ -1180,6 +1196,110 @@ func buildF4OddViewPadZeroModule(name string, inShape, inStrides, outStrides []i
 	return &tileir.Module{Name: name + "_mod", Producer: "lib/nvidia/x/tileir", Functions: []*tileir.Function{fn}}
 }
 
+type f4RuleMatrixCase struct {
+	name          string
+	libAdmits13_5 bool
+	buildF4Mod    func() *tileir.Module
+	buildBytes    func() ([]byte, error)
+}
+
+func f4RuleMatrixCases() []f4RuleMatrixCase {
+	v133 := tileir.BytecodeVersion{Major: 13, Minor: 3}
+	substF4 := map[tileir.Type]tileir.Type{tileir.Int8: tileir.Float4E2M1}
+	return []f4RuleMatrixCase{
+		{
+			name:          "1_valid_even_16x16_s16x1_t2x2",
+			libAdmits13_5: true,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_16x16_s16x1", tileir.Float4E2M1, []int64{16, 16}, []int64{16, 1}, []int64{2, 2})
+			},
+			buildBytes: func() ([]byte, error) {
+				return probeViewCopyCustomModule("f4_16x16_s16x1", tileir.Float4E2M1, []int64{16, 16}, []int64{16, 1}, []int64{2, 2}).EncodeBytecodeVersion(v133)
+			},
+		},
+		{
+			name:          "2a_odd_view_16x3_s16x1_t2x2",
+			libAdmits13_5: true,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_16x3_s16x1", tileir.Float4E2M1, []int64{16, 3}, []int64{16, 1}, []int64{2, 2})
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x3_s16x1", tileir.Int8, []int64{16, 3}, []int64{16, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "2b_odd_view_3x16_s1x16_t2x2",
+			libAdmits13_5: true,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_3x16_s1x16", tileir.Float4E2M1, []int64{3, 16}, []int64{1, 16}, []int64{2, 2})
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_3x16_s1x16", tileir.Int8, []int64{3, 16}, []int64{1, 16}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "3a_multi_unit_16x16_s1x1_t2x2",
+			libAdmits13_5: false,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_16x16_s1x1", tileir.Float4E2M1, []int64{16, 16}, []int64{1, 1}, []int64{2, 2})
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s1x1", tileir.Int8, []int64{16, 16}, []int64{1, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "3b_multi_unit_degen_1x16_s1x1_t2x2",
+			libAdmits13_5: false,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_1x16_s1x1", tileir.Float4E2M1, []int64{1, 16}, []int64{1, 1}, []int64{2, 2})
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_1x16_s1x1", tileir.Int8, []int64{1, 16}, []int64{1, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "4a_zero_unit_16x16_s32x2_t2x2",
+			libAdmits13_5: false,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_16x16_s32x2", tileir.Float4E2M1, []int64{16, 16}, []int64{32, 2}, []int64{2, 2})
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s32x2", tileir.Int8, []int64{16, 16}, []int64{32, 2}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "4b_zero_unit_dyn_16xdyn_s16xdyn_t2x2",
+			libAdmits13_5: false,
+			buildF4Mod: func() *tileir.Module {
+				return buildF4DynamicDim1ViewModule("f4_16xdyn_s16xdyn", tileir.Float4E2M1)
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(buildF4DynamicDim1ViewModule("f4_16xdyn_s16xdyn", tileir.Int8), v133, substF4)
+			},
+		},
+		{
+			name:          "5_odd_nonunit_4x16_s3x1_t2x2",
+			libAdmits13_5: false,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_4x16_s3x1", tileir.Float4E2M1, []int64{4, 16}, []int64{3, 1}, []int64{2, 2})
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_4x16_s3x1", tileir.Int8, []int64{4, 16}, []int64{3, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "6_odd_tile_16x16_s16x1_t2x1",
+			libAdmits13_5: false,
+			buildF4Mod: func() *tileir.Module {
+				return probeViewCopyCustomModule("f4_16x16_s16x1_t2x1", tileir.Float4E2M1, []int64{16, 16}, []int64{16, 1}, []int64{2, 1})
+			},
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s16x1_t2x1", tileir.Int8, []int64{16, 16}, []int64{16, 1}, []int64{2, 1}), v133, substF4)
+			},
+		},
+	}
+}
+
 // TestF4ViewRulesTileirasAndDevice probes every cuda-tile v13.5.0 f4E2M1FN view
 // packing rule case (Types.td:619-635, 868-874 at cuda-tile v13.5.0) against
 // tileiras 13.3, 13.4, and 13.5 at bytecode 13.3, and executes odd-extent
@@ -1235,7 +1355,6 @@ func TestF4ViewRulesTileirasAndDevice(t *testing.T) {
 	v133 := tileir.BytecodeVersion{Major: 13, Minor: 3}
 	v134 := tileir.BytecodeVersion{Major: 13, Minor: 4}
 	v135 := tileir.BytecodeVersion{Major: 13, Minor: 5}
-	substF4 := map[tileir.Type]tileir.Type{tileir.Int8: tileir.Float4E2M1}
 
 	for _, oddSpec := range []struct {
 		name           string
@@ -1265,75 +1384,12 @@ func TestF4ViewRulesTileirasAndDevice(t *testing.T) {
 		}
 	}
 
-	type f4Case struct {
-		name          string
-		libAdmits13_5 bool
-		buildBytes    func() ([]byte, error)
-	}
-	cases := []f4Case{
-		{
-			name:          "1_valid_even_16x16_s16x1_t2x2",
-			libAdmits13_5: true,
-			buildBytes: func() ([]byte, error) {
-				return probeViewCopyCustomModule("f4_16x16_s16x1", tileir.Float4E2M1, []int64{16, 16}, []int64{16, 1}, []int64{2, 2}).EncodeBytecodeVersion(v133)
-			},
-		},
-		{
-			name:          "2a_odd_view_16x3_s16x1_t2x2",
-			libAdmits13_5: true,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x3_s16x1", tileir.Int8, []int64{16, 3}, []int64{16, 1}, []int64{2, 2}), v133, substF4)
-			},
-		},
-		{
-			name:          "2b_odd_view_3x16_s1x16_t2x2",
-			libAdmits13_5: true,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_3x16_s1x16", tileir.Int8, []int64{3, 16}, []int64{1, 16}, []int64{2, 2}), v133, substF4)
-			},
-		},
-		{
-			name:          "3a_multi_unit_16x16_s1x1_t2x2",
-			libAdmits13_5: false,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s1x1", tileir.Int8, []int64{16, 16}, []int64{1, 1}, []int64{2, 2}), v133, substF4)
-			},
-		},
-		{
-			name:          "3b_multi_unit_degen_1x16_s1x1_t2x2",
-			libAdmits13_5: false,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_1x16_s1x1", tileir.Int8, []int64{1, 16}, []int64{1, 1}, []int64{2, 2}), v133, substF4)
-			},
-		},
-		{
-			name:          "4a_zero_unit_16x16_s32x2_t2x2",
-			libAdmits13_5: false,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s32x2", tileir.Int8, []int64{16, 16}, []int64{32, 2}, []int64{2, 2}), v133, substF4)
-			},
-		},
-		{
-			name:          "4b_zero_unit_dyn_16xdyn_s16xdyn_t2x2",
-			libAdmits13_5: false,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(buildF4DynamicDim1ViewModule("f4_16xdyn_s16xdyn", tileir.Int8), v133, substF4)
-			},
-		},
-		{
-			name:          "5_odd_nonunit_4x16_s3x1_t2x2",
-			libAdmits13_5: false,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_4x16_s3x1", tileir.Int8, []int64{4, 16}, []int64{3, 1}, []int64{2, 2}), v133, substF4)
-			},
-		},
-		{
-			name:          "6_odd_tile_16x16_s16x1_t2x1",
-			libAdmits13_5: false,
-			buildBytes: func() ([]byte, error) {
-				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s16x1_t2x1", tileir.Int8, []int64{16, 16}, []int64{16, 1}, []int64{2, 1}), v133, substF4)
-			},
-		},
+	cases := f4RuleMatrixCases()
+	for _, tc := range cases {
+		_, err := tc.buildF4Mod().EncodeBytecodeVersion(v135)
+		if got := err == nil; got != tc.libAdmits13_5 {
+			t.Fatalf("%s EncodeBytecodeVersion(13.5) admitted=%v (err=%v), want libAdmits13_5=%v", tc.name, got, err, tc.libAdmits13_5)
+		}
 	}
 
 	tools, err := filepath.Glob("/usr/local/cuda-13.[345]/bin/tileiras")

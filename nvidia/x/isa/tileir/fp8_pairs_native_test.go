@@ -1198,7 +1198,7 @@ func TestFP8CrossPairsAndE5M2Device(t *testing.T) {
 			t.Logf("PROBE_E5M2[%02d] %-18s in32=0x%08x dev_e5m2=0x%02x want_sat=0x%02x dev_f32=0x%08x (%g)",
 				i, p.label, p.bits, devOut8[i], want8, got32Bits, devOut32[i])
 			if devOut8[i] != want8 {
-				t.Errorf("PROBE_E5M2[%02d] %s: dev_e5m2=0x%02x != cudadtype=0x%02x", i, p.label, devOut8[i], want8)
+				t.Errorf("PROBE_E5M2[%02d] %s: dev_e5m2=0x%02x != cuda=0x%02x", i, p.label, devOut8[i], want8)
 			}
 			if math.IsNaN(float64(want32FromDev8)) {
 				if !math.IsNaN(float64(devOut32[i])) || math.Signbit(float64(devOut32[i])) {
@@ -1270,7 +1270,7 @@ func TestFP8CrossPairsAndE5M2Device(t *testing.T) {
 			}
 			isSpec := (b >= 0x78 && b <= 0x7f) || (b >= 0xf8 && b <= 0xff)
 			if isSpec || gotBits != wantBits {
-				t.Logf("DECODE256_E5M2 code=0x%02x dev_f32=0x%08x (%g) cudadtype=0x%08x (%g) exact=%v",
+				t.Logf("DECODE256_E5M2 code=0x%02x dev_f32=0x%08x (%g) cuda=0x%08x (%g) exact=%v",
 					b, gotBits, devDec[b], wantBits, want, gotBits == wantBits)
 			}
 			if (b & 0x7f) > 0x7c {
@@ -1280,11 +1280,129 @@ func TestFP8CrossPairsAndE5M2Device(t *testing.T) {
 					t.Errorf("DECODE256_E5M2 code=0x%02x: dev_f32=0x%08x (%v), want positive NaN", b, gotBits, devDec[b])
 				}
 			} else if gotBits != wantBits {
-				t.Errorf("DECODE256_E5M2 code=0x%02x: dev_f32=0x%08x (%g) != cudadtype=0x%08x (%g)", b, gotBits, devDec[b], wantBits, want)
+				t.Errorf("DECODE256_E5M2 code=0x%02x: dev_f32=0x%08x (%g) != cuda=0x%08x (%g)", b, gotBits, devDec[b], wantBits, want)
 			}
 		}
 		t.Logf("DECODE256_E5M2 summary: exact_bit_matches=%d/256", exact)
 	})
+
+	t.Run("e5m2_view_padding_on_device", func(t *testing.T) {
+		runPad := func(entry, padding string, inLen int64) []uint8 {
+			mod := buildE5M2ViewPadModule(entry, padding, inLen)
+			kfn, stage, err := tryAssemble(mod, entry)
+			if err != nil {
+				t.Fatalf("%s %s failed: %v", entry, stage, err)
+			}
+			dIn, err := cuda.Alloc[uint8](dev, 8)
+			if err != nil {
+				t.Fatalf("alloc dIn: %v", err)
+			}
+			t.Cleanup(func() { _ = dIn.Close() })
+			dOut, err := cuda.Alloc[uint8](dev, 8)
+			if err != nil {
+				t.Fatalf("alloc dOut: %v", err)
+			}
+			t.Cleanup(func() { _ = dOut.Close() })
+			inBytes := []uint8{0x3c, 0x40, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55}
+			outPoison := []uint8{0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa}
+			if err := dev.WithContext(func() error {
+				if err := dIn.CopyFromHost(inBytes); err != nil {
+					return err
+				}
+				return dOut.CopyFromHost(outPoison)
+			}); err != nil {
+				t.Fatalf("copy in: %v", err)
+			}
+			if err := cuda.OwnedKernel(kfn).Grid(1, 1, 1).Block(1, 1, 1).On(stream).Launch(dIn, dOut); err != nil {
+				t.Fatalf("launch %s: %v", entry, err)
+			}
+			syncCtx, stopSync := context.WithTimeout(ctx, 15*time.Second)
+			defer stopSync()
+			if err := stream.Synchronize(syncCtx); err != nil {
+				t.Fatalf("sync %s: %v", entry, err)
+			}
+			got := make([]uint8, 8)
+			if err := dev.WithContext(func() error { return dOut.CopyToHost(got) }); err != nil {
+				t.Fatalf("copy out: %v", err)
+			}
+			return got
+		}
+		gotPos := runPad("e5m2_pad_pos_inf", tileir.PadPosInf, 2)
+		gotNeg := runPad("e5m2_pad_neg_inf", tileir.PadNegInf, 2)
+		gotCtrl := runPad("e5m2_pad_pos_ctrl", tileir.PadPosInf, 4)
+		t.Logf("E5M2_VIEW_PAD_DEV pos_inf=0x%02x neg_inf=0x%02x inbounds=[0x%02x, 0x%02x]",
+			gotPos[2], gotNeg[2], gotPos[0], gotPos[1])
+		if gotPos[0] != 0x3c || gotPos[1] != 0x40 || gotPos[2] != 0x7c || gotPos[3] != 0x7c {
+			t.Errorf("e5m2 PadPosInf got %#v, want [0x3c, 0x40, 0x7c, 0x7c]", gotPos[:4])
+		}
+		if gotNeg[0] != 0x3c || gotNeg[1] != 0x40 || gotNeg[2] != 0xfc || gotNeg[3] != 0xfc {
+			t.Errorf("e5m2 PadNegInf got %#v, want [0x3c, 0x40, 0xfc, 0xfc]", gotNeg[:4])
+		}
+		if err := cudatest.Assert(
+			cudatest.Planted{
+				Site:     "e5m2_pad_pos_inf OOB lane[2] vs in-bounds control",
+				Reported: btoi(gotPos[2] != gotCtrl[2]),
+				Ran:      true,
+			},
+			cudatest.Adjacent{
+				Site:     "e5m2_pad_pos_inf untouched byte[4] poison",
+				Reported: btoi(gotPos[4] != 0xaa),
+				Ran:      true,
+			},
+			cudatest.Executed{
+				Site:      "e5m2_pad_pos_inf extent 2->4 control",
+				Predicted: fmt.Sprintf("%x", sha256.Sum256([]byte{0x3c, 0x40, 0x55, 0x55})),
+				Why:       "widening tensor_view extent from 2 to 4 exposes in-bounds bytes 0x55 instead of IEEE +Inf 0x7c",
+				Unpatched: fmt.Sprintf("%x", sha256.Sum256(gotPos[:4])),
+				Patched:   fmt.Sprintf("%x", sha256.Sum256(gotCtrl[:4])),
+				Ran:       true,
+			},
+		); err != nil {
+			t.Errorf("e5m2_pad_pos_inf cudatest.Assert: %v", err)
+		}
+	})
+}
+
+func buildE5M2ViewPadModule(name, padding string, inLen int64) *tileir.Module {
+	ptr := tileir.NewTile(nil, tileir.NewPointer(tileir.Float8E5M2))
+	i32 := tileir.NewTile(nil, tileir.Int32)
+	tvIn := &tileir.TensorViewType{Shape: []int64{inLen}, Strides: []int64{1}, ElementType: tileir.Float8E5M2}
+	pvIn := &tileir.PartitionViewType{TileShape: []int64{4}, Padding: padding, View: tvIn}
+	tvOut := &tileir.TensorViewType{Shape: []int64{4}, Strides: []int64{1}, ElementType: tileir.Float8E5M2}
+	pvOut := &tileir.PartitionViewType{TileShape: []int64{4}, View: tvOut}
+	const weak = "{memory_ordering_semantics = weak}"
+	fn := &tileir.Function{
+		Name:  name,
+		Entry: true,
+		Params: []*tileir.Param{
+			{Name: "%in", TypeVal: ptr, Type: ptr.String()},
+			{Name: "%out", TypeVal: ptr, Type: ptr.String()},
+		},
+	}
+	op := func(code string, typ tileir.Type, res, ops []string, attrs string) {
+		var ts string
+		if typ != nil {
+			ts = typ.String()
+		}
+		fn.Operations = append(fn.Operations, &tileir.Operation{
+			OpCode:     "cuda_tile." + code,
+			TypeVal:    typ,
+			Type:       ts,
+			Results:    res,
+			Operands:   ops,
+			Attributes: attrs,
+		})
+	}
+	op("make_token", tileir.Token, []string{"%t0"}, nil, "")
+	op("constant", i32, []string{"%c0"}, nil, "{value = 0}")
+	op("make_tensor_view", tvIn, []string{"%tvin"}, []string{"%in"}, "")
+	op("make_partition_view", pvIn, []string{"%pvin"}, []string{"%tvin"}, "")
+	op("make_tensor_view", tvOut, []string{"%tvout"}, []string{"%out"}, "")
+	op("make_partition_view", pvOut, []string{"%pvout"}, []string{"%tvout"}, "")
+	op("load_view_tko", tileir.NewFunction(nil, []tileir.Type{pvIn.TileType(), tileir.Token}), []string{"%tile", "%t1"}, []string{"%pvin", "%c0", "%t0"}, weak)
+	op("store_view_tko", tileir.Token, []string{"%t2"}, []string{"%tile", "%pvout", "%c0", "%t1"}, weak)
+	op("return", nil, nil, nil, "")
+	return &tileir.Module{Name: name + "_mod", Producer: "lib/nvidia/x/tileir", Functions: []*tileir.Function{fn}}
 }
 
 type fp8ItofSpec struct {
@@ -1555,6 +1673,19 @@ func TestFP8ItofModulesEncode(t *testing.T) {
 			t.Errorf("%s EncodeBytecodeVersion(13.5): %v", spec.name, err)
 		}
 	}
+	for _, pad := range []string{tileir.PadPosInf, tileir.PadNegInf} {
+		m := buildE5M2ViewPadModule("e5m2_pad_"+pad, pad, 2)
+		for _, v := range tileir.ASTBytecodeVersions() {
+			bc, err := m.EncodeBytecodeVersion(v)
+			if err != nil {
+				t.Fatalf("e5m2_pad_%s encode %s: %v", pad, v, err)
+			}
+			bm, err := tileir.DecodeBytecodeBytes(bc)
+			if err != nil || bm.Functions[0].BodyDecodeError != nil {
+				t.Fatalf("e5m2_pad_%s decode %s: %v, %v", pad, v, err, bm.Functions[0].BodyDecodeError)
+			}
+		}
+	}
 }
 
 func allocAndRunItofKernel(ctx context.Context, dev *cuda.Device, stream *cuda.Stream, fn *cuda.Kernel, srcKind tileir.TypeKind, lanes []fp8TypedLane, n int) ([]uint8, error) {
@@ -1743,7 +1874,7 @@ func TestFP8ItofDevice(t *testing.T) {
 
 	const n = 32
 	specs := fp8ItofSpecs()
-	var satMatchesAll int
+	var satMatchesAll, ieeeDiffsAll int
 	for _, spec := range specs {
 		mod := buildFP8ItofModule(spec, false, n)
 		if p132 != "" {
@@ -1774,14 +1905,17 @@ func TestFP8ItofDevice(t *testing.T) {
 				want = cuda.E4M3bits(f)
 			} else {
 				want = cuda.E5M2bits(f)
+				if math.Abs(float64(f)) >= 61440 {
+					ieeeDiffsAll++
+				}
 			}
 			if got[idx] == want {
 				satMatchesAll++
 			} else {
-				t.Errorf("ITOF_DEV_MISMATCH pair=%s idx=%02d label=%s in=0x%x (f32=%g): dev=0x%02x != cudadtype=0x%02x",
+				t.Errorf("ITOF_DEV_MISMATCH pair=%s idx=%02d label=%s in=0x%x (f32=%g): dev=0x%02x != cuda=0x%02x",
 					spec.name, idx, lane.label, lane.bits, f, got[idx], want)
 			}
-			t.Logf("ITOF_DEV pair=%-22s idx=%02d label=%-20s in=0x%x dev=0x%02x cudadtype=0x%02x",
+			t.Logf("ITOF_DEV pair=%-22s idx=%02d label=%-20s in=0x%x dev=0x%02x cuda=0x%02x",
 				spec.name, idx, lane.label, lane.bits, got[idx], want)
 		}
 
@@ -1822,5 +1956,5 @@ func TestFP8ItofDevice(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("ITOF_SUMMARY pairs=%d satfinite_matches=%d", len(specs), satMatchesAll)
+	t.Logf("ITOF_SUMMARY pairs=%d satfinite_matches=%d ieee_diffs=%d", len(specs), satMatchesAll, ieeeDiffsAll)
 }

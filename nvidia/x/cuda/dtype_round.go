@@ -94,9 +94,6 @@ func E4M3bits(f float32) uint8 {
 			e++
 		}
 	}
-	if e > 15 || e == 15 && m == 7 {
-		return sign | 0x7e
-	}
 	return sign | uint8(e<<3) | uint8(m)
 }
 
@@ -148,9 +145,6 @@ func E5M2bits(f float32) uint8 {
 	if rem := a & 0x1fffff; rem > 0x100000 || rem == 0x100000 && r&1 == 1 {
 		r++
 	}
-	if r >= 0x7c {
-		return s | 0x7b
-	}
 	return s | uint8(r)
 }
 
@@ -190,7 +184,7 @@ func E8M0bits(f float32) uint8 {
 	if a <= 0x00400000 {
 		return 0x00
 	}
-	if a <= 0x00800000 {
+	if a < 0x00800000 {
 		return 0x01
 	}
 	exp := (a >> 23) & 0xff
