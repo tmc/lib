@@ -50,8 +50,8 @@ var (
 	minPFlag              = flag.Float64("min-p", 0.0, "min-p relative probability threshold in [0, 1]")
 	jsonSchemaFlag        = flag.String("json-schema", "", "optional JSON Schema constraining token sampling")
 	syncGuardFlag         = flag.String("sync-guard", "", "host synchronization guard mode for decode graph execution: allow, warn, or reject")
-	yocoProducersFlag     = flag.Int("yoco-producers", 0, "number of KV producer layers for YoCo cross-layer KV sharing topology (0 = disabled)")
-	swaWindowFlag         = flag.Int("swa-window", 0, "sliding-window attention (SWA) bounded replay window size (0 = disabled)")
+	yocoProducersFlag     = flag.Int("yoco-producers", 0, "print the YoCo cross-layer KV sharing plan for this many producer layers; decode does not apply it (0 = off)")
+	swaWindowFlag         = flag.Int("swa-window", 0, "print the sliding-window attention (SWA) bounded replay plan for this window; decode does not apply it (0 = off)")
 	tracePath             = flag.String("trace", "", "write Perfetto protobuf timeline trace to file (.pftrace)")
 	profilePath           = flag.String("profile", "", "write GPU SASS/PTX pprof profile to file (.pprof)")
 	disasmFlag            = flag.String("disasm", "", "print JIT-compiled disassembly for kernel (e.g. LinearGEMV, RMSNorm, all)")
@@ -302,7 +302,7 @@ func run() (rerr error) {
 		if yerr != nil {
 			return yerr
 		}
-		fmt.Printf("[KV Topology] YoCo cross-layer KV sharing enabled (%d/%d producer layers, %.1f%% memory savings)\n",
+		fmt.Printf("[KV Topology] YoCo cross-layer KV sharing plan, not applied to decode (%d/%d producer layers, %.1f%% memory savings)\n",
 			*yocoProducersFlag, cfg.NumHiddenLayers, topo.MemorySavingsRatio()*100)
 	}
 	if *swaWindowFlag > 0 {
@@ -310,7 +310,7 @@ func run() (rerr error) {
 		if serr != nil {
 			return serr
 		}
-		fmt.Printf("[KV Topology] SWA bounded replay active (window: %d, active: %d tokens, pages: %d)\n",
+		fmt.Printf("[KV Topology] SWA bounded replay plan, not applied to decode (window: %d, active: %d tokens, pages: %d)\n",
 			*swaWindowFlag, win.ActiveTokens, win.RequiredPages)
 	}
 
