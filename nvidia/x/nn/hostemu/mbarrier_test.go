@@ -40,6 +40,11 @@ __global__ void ring(const float* in, float* out) {
             eg_emu_mbar_arrive_expect_tx(&full[s], ELEMS * 4 - 16);
 #elif MUT == 6  // 6: expect 16 bytes too many
             eg_emu_mbar_arrive_expect_tx(&full[s], ELEMS * 4 + 16);
+#elif MUT == 7  // 7: arrive without expecting the bytes
+            eg_emu_mbar_arrive(&full[s]);
+#elif SPLIT_TX  // expect_tx and arrive as two instructions
+            eg_emu_mbar_expect_tx(&full[s], ELEMS * 4);
+            eg_emu_mbar_arrive(&full[s]);
 #else
             eg_emu_mbar_arrive_expect_tx(&full[s], ELEMS * 4);
 #endif
@@ -98,7 +103,7 @@ func TestMBarrierRing(t *testing.T) {
 	if _, err := Compiler(); err != nil {
 		t.Skip(err)
 	}
-	for _, flags := range [][]string{nil, {"-DEG_EMU_SYNC_MBAR"}} {
+	for _, flags := range [][]string{nil, {"-DEG_EMU_SYNC_MBAR"}, {"-DSPLIT_TX=1"}} {
 		ok, err := runRing(t, 0, flags...)
 		if err != nil || !ok {
 			t.Errorf("flags %v: correct ring: ok %v, err %v", flags, ok, err)
@@ -122,6 +127,7 @@ func TestMBarrierMutations(t *testing.T) {
 		{"no empty wait", 4},
 		{"expect_tx short", 5},
 		{"expect_tx long", 6},
+		{"no expect_tx", 7},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

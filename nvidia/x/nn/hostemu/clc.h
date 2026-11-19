@@ -254,23 +254,25 @@ inline uint32_t eg_emu_clc_query_first_ctaid_z(uint4 resp) {
 
 // --- MBarrier wrappers for CLC integration ---------------------------------
 
-inline void eg_emu_clc_mbar_arrive_expect_tx(uint64_t* bar, uint32_t tx) {
+// eg_emu_clc_mbar_arrive_expect_tx returns 0, which no state wait accepts,
+// for an arrival it leaves to the CLC response.
+inline uint64_t eg_emu_clc_mbar_arrive_expect_tx(uint64_t* bar, uint32_t tx) {
     bool is_clc = false;
     {
         std::lock_guard<std::mutex> lock(eg_emu_clc_mu);
         is_clc = (eg_emu_clc_mbars.find(bar) != eg_emu_clc_mbars.end());
     }
     if (is_clc) {
-        return;
+        return 0;
     }
     if (eg_emu_cur_block) {
         std::lock_guard<std::mutex> lock(eg_emu_cur_block->bar_mu);
         auto it = eg_emu_cur_block->mbars.find(bar);
         if (it != eg_emu_cur_block->mbars.end() && it->second.copies.empty() && tx == 16) {
-            return;
+            return 0;
         }
     }
-    eg_emu_mbar_arrive_expect_tx(bar, tx);
+    return eg_emu_mbar_arrive_expect_tx(bar, tx);
 }
 
 inline void eg_emu_clc_mbar_wait(uint64_t* bar, int phase_parity) {

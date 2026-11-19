@@ -26,7 +26,13 @@
 // satisfied wait returns only once no other thread of the block can run, so
 // a producer that refills a stage before its consumers release it shows up
 // too; EG_EMU_SYNC_MBAR, as a macro or environment variable, turns that
-// model off. sgl_mock.h adds the parts of SGLang's JIT headers and
+// model off. The rest of the mbarrier instructions are there too
+// (eg_emu_mbar_*: arrive with a count, arrive_drop, .noComplete,
+// expect_tx, complete_tx, waits on an arrival's state, a bounded
+// try_wait, pending_count and inval), as are the shared::cluster forms
+// that reach another CTA's mbarrier and the multicast arrive and copies;
+// a misuse the PTX ISA leaves undefined, such as a count out of range, a
+// stale state or a use after inval, fails the run. sgl_mock.h adds the parts of SGLang's JIT headers and
 // tvm-ffi that generated launcher structs use.
 //
 // [Run] compiles kernel source with a launch statement and named buffers,
@@ -146,6 +152,15 @@
 //	ldmatrix, mma.sync                             modeled       TestMMABF16
 //	wgmma                                          modeled       TestWGMMAAsync, TestWGMMAMissingWait
 //	mbarrier, cp.async.bulk, 2D TMA                modeled       TestMBarrierRing, TestTensorMap2D
+//	mbarrier arrive with a count, arrive_drop      modeled       TestMBarrierSingleThread, TestMBarrierArriveDrop
+//	mbarrier expect_tx, complete_tx                modeled       TestMBarrierSingleThread, TestMBarrierMutations
+//	mbarrier state wait, noComplete, pending_count modeled       TestMBarrierStateWait, TestMBarrierSingleThread
+//	mbarrier try_wait time limit                   approximated  TestMBarrierTryWait
+//	mbarrier inval, reinit, count ranges           rejected      TestMBarrierMisuse
+//	mbarrier of another CTA (shared::cluster)      modeled       TestMBarrierRemoteArrive
+//	multicast arrive, bulk copy and 2D TMA         modeled       TestMBarrierMulticast
+//	mbarrier .relaxed, .release, .acquire, scope   not modeled   untested
+//	layout::v1 mbarrier, cp.async.mbarrier.arrive  not modeled   untested
 //	cudaMalloc, cudaMemcpy, streams                approximated  TestRuntime
 //	launch configuration                           approximated  TestRuntime, TestRunErrors
 //
@@ -191,6 +206,30 @@
 // host threads on the host's memory model, so a write is never held back
 // the way a device may hold it: a kernel that omits the fence between
 // writing data and publishing a flag for it passes here.
+//
+// Mbarriers. The emulation follows the PTX ISA's .layout::v0 mbarrier: a
+// phase completes when its pending arrivals and its tx-count both reach
+// zero, the tx-count may go negative, and counts outside the ranges the
+// ISA gives fail the run. An arrival returns a state that names the
+// barrier's init and phase, so a wait with the state of another barrier,
+// of an earlier init, or of a phase before the preceding one fails. A
+// try_wait (eg_emu_mbar_try_wait) returns false at once the first time a
+// thread tries an incomplete phase, as a device may when its time limit
+// expires, and blocks on later tries; the emulation keeps no clock, and
+// the time hint changes nothing. Initializing a barrier again fails unless
+// it was invalidated or is unused. In a cluster, the shared::cluster forms
+// (eg_emu_mbar_arrive_cluster, eg_emu_mbar_expect_tx and the like) reach
+// another CTA's barrier through an address from eg_emu_map_shared_rank,
+// and the other forms fail on one. Multicast takes the barrier, and the
+// copy's destination, at the same CTA-relative offset in each CTA of the
+// mask, which must be in per-block shared memory (dynamic or
+// CUDAHOSTEMU_SHARED). The emulation does not model the .layout::v1
+// conditional phase and report, cp.async.mbarrier.arrive or
+// check_layout, and it does not check that multicast is used only on the
+// architectures that have it. Every arrival behaves as .release and every
+// wait as .acquire, at cluster scope, so a kernel that arrives .relaxed
+// where it needs .release, or at .cta scope where a peer CTA reads, passes
+// here.
 //
 // What an emulator run can expose: a lost update, a protocol that deadlocks
 // or releases a barrier or wait early, a read of memory never written, a

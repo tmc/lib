@@ -59,6 +59,7 @@
 #include <climits>
 #include <cmath>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -458,12 +459,17 @@ struct eg_emu_named_bar {
 
 // An mbarrier (eg_emu_mbar_*). phase is the current, incomplete phase; it
 // completes when pending arrivals and tx transaction bytes both reach zero.
+// count is the expected arrivals of each phase, which arrive_drop lowers.
+// id names this init of the barrier in the state tokens arrivals return.
 struct eg_emu_mbar_waiter;
 struct eg_emu_mbar {
     int count = 0;
     int pending = 0;
     int64_t tx = 0;
     int64_t phase = 0;
+    uint64_t id = 0;
+    bool inval = false;      // invalidated by eg_emu_mbar_inval
+    std::vector<int> timed_out;  // threads whose bounded try_wait returned false in this phase
     std::vector<std::pair<unsigned char*, uint64_t>> copies;  // undelivered bulk copies: dst, seq
     std::vector<std::pair<int64_t, std::function<void()>>> effects;  // undelivered arrival effects: phase, effect
     std::vector<eg_emu_mbar_waiter*> waiters;
@@ -601,6 +607,13 @@ inline thread_local eg_emu_cluster* eg_emu_cur_cluster;
 inline thread_local int eg_emu_rank;
 inline thread_local int& eg_emu_cluster_rank = eg_emu_rank;
 
+// eg_emu_in_cluster reports whether the current thread runs in a
+// thread-block cluster of two or more blocks.
+inline bool eg_emu_in_cluster() {
+    eg_emu_cluster* cl = eg_emu_cur_cluster;
+    return cl && !cl->grid && cl->blocks.size() > 1;
+}
+
 // --- schedule control ------------------------------------------------------
 //
 // These macros choose the schedule of an eg_emu_run launch. Each is a
@@ -735,9 +748,14 @@ inline void eg_emu_release_delayers(eg_emu_block* b) {
 
 // eg_emu_check_deadlock fails if every live thread of b waits for another
 // one. b->bar_mu must be held.
+//
+// In a cluster of two or more blocks a thread of another block may still
+// arrive on an mbarrier of b, so with an mbarrier waiter the check is left
+// to the waiters, which poll eg_emu_stuck.
 inline void eg_emu_check_deadlock(eg_emu_block* b, const char* what) {
     if (b->live_threads > 0 && b->delaying == 0 &&
         b->waiting_named + b->waiting_sync + b->waiting_mbar + b->warp_stalled.load() == b->live_threads) {
+        if (b->waiting_mbar > 0 && eg_emu_in_cluster()) return;
         std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) deadlock in %s: %d threads in named barriers, %d in __syncthreads, %d in mbarrier waits, %d in warp syncs\n",
                      blockIdx.x, blockIdx.y, blockIdx.z, what, b->waiting_named, b->waiting_sync, b->waiting_mbar, b->warp_stalled.load());
         std::fflush(stderr);
@@ -1574,15 +1592,112 @@ inline bool eg_emu_sync_mbar() {
 #endif
 }
 
+// The ranges of an mbarrier's counts (.layout::v0): expected and pending
+// arrivals, an arrival's count, and the magnitude of the tx-count.
+constexpr int64_t eg_emu_mbar_max_count = (1 << 20) - 1;
+constexpr int64_t eg_emu_mbar_max_tx = (1 << 20) - 1;
+
+inline std::atomic<uint64_t> eg_emu_mbar_ids{0};
+
+// eg_emu_mbar_fail reports a misuse of an mbarrier by the current thread's
+// block and ends the run.
+[[noreturn]] inline void eg_emu_mbar_fail(const char* format, ...) {
+    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) ", blockIdx.x, blockIdx.y, blockIdx.z);
+    va_list args;
+    va_start(args, format);
+    std::vfprintf(stderr, format, args);
+    va_end(args);
+    std::fputc('\n', stderr);
+    std::fflush(stderr);
+    std::_Exit(3);
+}
+
 inline eg_emu_mbar& eg_emu_mbar_get(eg_emu_block* b, uint64_t* bar, const char* op) {
     auto it = b->mbars.find(bar);
-    if (it == b->mbars.end()) {
-        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) %s: uninitialized mbarrier %p\n",
-                     blockIdx.x, blockIdx.y, blockIdx.z, op, (void*)bar);
-        std::fflush(stderr);
-        std::_Exit(3);
-    }
+    if (it == b->mbars.end()) eg_emu_mbar_fail("%s: uninitialized mbarrier %p", op, (void*)bar);
+    if (it->second.inval) eg_emu_mbar_fail("%s: mbarrier %p used after mbarrier.inval", op, (void*)bar);
     return it->second;
+}
+
+// An eg_emu_shared_loc is where an address lies in a cluster's per-block
+// shared memory: block rank's dynamic shared memory (key empty) or keyed
+// region key, size bytes long, at offset off. rank is -1 for any other
+// address, such as static __shared__ storage, which the emulation does not
+// place in a block.
+struct eg_emu_shared_loc {
+    int rank = -1;
+    std::string key;
+    size_t off = 0, size = 0;
+};
+
+inline eg_emu_shared_loc eg_emu_shared_find(const void* p) {
+    eg_emu_shared_loc loc;
+    std::vector<eg_emu_block*> blocks{eg_emu_cur_block};
+    if (eg_emu_in_cluster()) blocks = eg_emu_cur_cluster->blocks;
+    const unsigned char* q = (const unsigned char*)p;
+    for (int r = 0; r < (int)blocks.size(); ++r) {
+        eg_emu_block* b = blocks[r];
+        if (q >= b->smem.data() && q < b->smem.data() + b->smem.size()) {
+            loc.rank = r, loc.off = q - b->smem.data(), loc.size = b->smem.size();
+            return loc;
+        }
+        std::lock_guard<std::mutex> l(b->mu);
+        for (auto& [k, buf] : b->keyed)
+            if (q >= buf.data() && q < buf.data() + buf.size()) {
+                loc.rank = r, loc.key = k, loc.off = q - buf.data(), loc.size = buf.size();
+                return loc;
+            }
+    }
+    return loc;
+}
+
+// eg_emu_shared_rank returns the cluster rank of the block whose shared
+// memory holds p: the current block's for static __shared__ storage.
+inline int eg_emu_shared_rank(const void* p) {
+    if (!eg_emu_in_cluster()) return eg_emu_rank;
+    const int r = eg_emu_shared_find(p).rank;
+    return r < 0 ? eg_emu_rank : r;
+}
+
+// eg_emu_shared_at returns the address at p's CTA-relative offset in the
+// shared memory of cluster rank r (mapa), for the multicast forms.
+inline void* eg_emu_shared_at(const void* p, int r, const char* op) {
+    if (!eg_emu_in_cluster()) eg_emu_mbar_fail("%s: multicast outside a thread-block cluster", op);
+    eg_emu_shared_loc loc = eg_emu_shared_find(p);
+    if (loc.rank < 0) eg_emu_mbar_fail("%s: %p is not per-block shared memory (dynamic or CUDAHOSTEMU_SHARED)", op, p);
+    eg_emu_block* other = eg_emu_cur_cluster->blocks.at(r);
+    if (loc.key.empty()) return other->smem.data() + loc.off;
+    return (unsigned char*)other->get(loc.key, loc.size, eg_emu_smem_fill) + loc.off;
+}
+
+// eg_emu_mbar_owner returns the block whose shared memory holds the
+// mbarrier at bar. Only the shared::cluster forms (remote) may name an
+// mbarrier of another block of the cluster, and that block must not have
+// exited.
+inline eg_emu_block* eg_emu_mbar_owner(uint64_t* bar, bool remote, const char* op) {
+    if (!eg_emu_in_cluster()) return eg_emu_cur_block;
+    const int r = eg_emu_shared_rank(bar);
+    if (r == eg_emu_rank) return eg_emu_cur_block;
+    if (!remote)
+        eg_emu_mbar_fail("%s: mbarrier %p is in the shared memory of CTA rank %d, not this CTA (rank %d): "
+                         "only arrive, arrive_drop, expect_tx and complete_tx reach another CTA's mbarrier (shared::cluster)",
+                         op, (void*)bar, r, eg_emu_rank);
+    return eg_emu_cur_cluster->blocks[r];
+}
+
+// eg_emu_mbar_check_live fails an operation on block b, another block of the
+// cluster, after all of b's threads have exited. b->bar_mu must be held.
+inline void eg_emu_mbar_check_live(eg_emu_block* b, uint64_t* bar, const char* op) {
+    if (b != eg_emu_cur_block && b->live_threads == 0)
+        eg_emu_mbar_fail("%s: mbarrier %p belongs to a CTA of the cluster that has exited", op, (void*)bar);
+}
+
+// eg_emu_mbar_add_tx adds delta to m's tx-count, which must stay in range.
+inline void eg_emu_mbar_add_tx(eg_emu_mbar& m, int64_t delta, uint64_t* bar, const char* op) {
+    m.tx += delta;
+    if (m.tx > eg_emu_mbar_max_tx || m.tx < -eg_emu_mbar_max_tx)
+        eg_emu_mbar_fail("%s: mbarrier %p tx-count %lld outside [-%lld, %lld]", op, (void*)bar, (long long)m.tx,
+                         (long long)eg_emu_mbar_max_tx, (long long)eg_emu_mbar_max_tx);
 }
 
 // eg_emu_mbar_advance completes m's phase if nothing is pending. b->bar_mu
@@ -1591,6 +1706,7 @@ inline void eg_emu_mbar_advance(eg_emu_block* b, eg_emu_mbar& m) {
     if (m.pending > 0 || m.tx != 0) return;
     ++m.phase;
     m.pending = m.count;
+    m.timed_out.clear();
     std::vector<eg_emu_mbar_waiter*> rest;
     for (eg_emu_mbar_waiter* w : m.waiters) {
         if (w->target >= m.phase) {
@@ -1632,53 +1748,237 @@ inline void eg_emu_mbar_deliver(eg_emu_block* b, eg_emu_mbar& m, int64_t c) {
     m.effects.swap(later);
 }
 
-// eg_emu_mbar_init is mbarrier.init: count arrivals complete each phase.
-inline void eg_emu_mbar_init(uint64_t* bar, int count) {
-    eg_emu_block* b = eg_emu_cur_block;
-    if (!bar || (uintptr_t)bar % 8 != 0 || count < 1 || count >= (1 << 20)) {
-        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) eg_emu_mbar_init(%p, %d): bad barrier address or count\n",
-                     blockIdx.x, blockIdx.y, blockIdx.z, (void*)bar, count);
-        std::fflush(stderr);
-        std::_Exit(3);
+// eg_emu_mbar_inflight reports whether m tracks bytes of its current phase
+// that have not completed. b->bar_mu must be held.
+inline bool eg_emu_mbar_inflight(eg_emu_block* b, eg_emu_mbar& m) {
+    if (m.tx != 0) return true;
+    for (auto& [dst, seq] : m.copies) {
+        auto it = b->bulk.find(dst);
+        if (it != b->bulk.end() && it->second.seq == seq && it->second.phase >= m.phase) return true;
     }
+    return false;
+}
+
+// eg_emu_mbar_drop_copies forgets m's undelivered copies. b->bar_mu must be
+// held.
+inline void eg_emu_mbar_drop_copies(eg_emu_block* b, eg_emu_mbar& m) {
+    for (auto& [dst, seq] : m.copies) {
+        auto c = b->bulk.find(dst);
+        if (c != b->bulk.end() && c->second.seq == seq) b->bulk.erase(c);
+    }
+    m.copies.clear();
+}
+
+// eg_emu_mbar_init is mbarrier.init: count arrivals complete each phase.
+// Initializing an mbarrier again is allowed only after eg_emu_mbar_inval
+// or while it is as a fresh init leaves it.
+inline void eg_emu_mbar_init(uint64_t* bar, int count) {
+    if (!bar || (uintptr_t)bar % 8 != 0 || count < 1 || count > eg_emu_mbar_max_count)
+        eg_emu_mbar_fail("eg_emu_mbar_init(%p, %d): bad barrier address or count", (void*)bar, count);
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, "eg_emu_mbar_init");
     std::lock_guard<std::mutex> lock(b->bar_mu);
     auto it = b->mbars.find(bar);
     if (it != b->mbars.end()) {
-        if (!it->second.waiters.empty()) {
-            std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) eg_emu_mbar_init: mbarrier %p reinitialized with threads waiting on it\n",
-                         blockIdx.x, blockIdx.y, blockIdx.z, (void*)bar);
-            std::fflush(stderr);
-            std::_Exit(3);
-        }
-        for (auto& [dst, seq] : it->second.copies) {
-            auto c = b->bulk.find(dst);
-            if (c != b->bulk.end() && c->second.seq == seq) b->bulk.erase(c);
-        }
+        eg_emu_mbar& old = it->second;
+        if (!old.waiters.empty())
+            eg_emu_mbar_fail("eg_emu_mbar_init: mbarrier %p reinitialized with threads waiting on it", (void*)bar);
+        if (!old.inval && (old.phase != 0 || old.pending != old.count || old.tx != 0))
+            eg_emu_mbar_fail("eg_emu_mbar_init: mbarrier %p reinitialized while in use (phase %lld, %d of %d arrivals pending, "
+                             "tx-count %lld): invalidate it first (mbarrier.inval)",
+                             (void*)bar, (long long)old.phase, old.pending, old.count, (long long)old.tx);
+        eg_emu_mbar_drop_copies(b, old);
     }
     *bar = 0;
     eg_emu_mbar& m = b->mbars[bar];
     m = eg_emu_mbar{};
     m.count = count;
     m.pending = count;
+    m.id = (++eg_emu_mbar_ids) & 0x7fffff;
 }
 
-inline void eg_emu_mbar_arrive_tx(uint64_t* bar, uint32_t tx, const char* op) {
-    eg_emu_block* b = eg_emu_cur_block;
+// eg_emu_mbar_inval is mbarrier.inval. Every later operation on bar but
+// eg_emu_mbar_init fails. Invalidating an mbarrier that threads wait on or
+// whose current phase still expects transaction bytes fails too.
+inline void eg_emu_mbar_inval(uint64_t* bar) {
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, "eg_emu_mbar_inval");
     std::lock_guard<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, "eg_emu_mbar_inval");
+    if (!m.waiters.empty())
+        eg_emu_mbar_fail("eg_emu_mbar_inval: mbarrier %p invalidated with threads waiting on it", (void*)bar);
+    if (eg_emu_mbar_inflight(b, m))
+        eg_emu_mbar_fail("eg_emu_mbar_inval: mbarrier %p invalidated in phase %lld with %lld transaction bytes outstanding",
+                         (void*)bar, (long long)m.phase, (long long)m.tx);
+    eg_emu_mbar_drop_copies(b, m);
+    m.inval = true;
+}
+
+// An arrival's state token, opaque on a device, records the init of the
+// barrier (bits 41-63), whether the arrival was .noComplete (bit 40), the
+// phase before the arrival (bits 20-39) and the pending count before it
+// (bits 0-19).
+inline uint64_t eg_emu_mbar_token(const eg_emu_mbar& m, bool no_complete) {
+    return m.id << 41 | (uint64_t)no_complete << 40 | ((uint64_t)m.phase & 0xfffff) << 20 | (uint64_t)m.pending;
+}
+
+// eg_emu_mbar_token_phase returns the phase that state names: m's current
+// phase or the one before it, the only phases a wait may name.
+inline int64_t eg_emu_mbar_token_phase(const eg_emu_mbar& m, uint64_t state, uint64_t* bar, const char* op) {
+    if ((state >> 41) != m.id)
+        eg_emu_mbar_fail("%s: state %#llx is not from an arrival on mbarrier %p since its last init", op,
+                         (unsigned long long)state, (void*)bar);
+    const uint64_t p = (state >> 20) & 0xfffff;
+    if (p == ((uint64_t)m.phase & 0xfffff)) return m.phase;
+    if (m.phase > 0 && p == ((uint64_t)(m.phase - 1) & 0xfffff)) return m.phase - 1;
+    eg_emu_mbar_fail("%s: state from phase %llu of mbarrier %p, which is in phase %lld: "
+                     "a state names the current or the immediately preceding phase",
+                     op, (unsigned long long)p, (void*)bar, (long long)m.phase);
+}
+
+// eg_emu_mbar_arrive_on is an expect-tx of tx bytes followed by an arrive-on
+// of count arrivals on the mbarrier at bar in block b. drop first lowers
+// the expected arrivals of later phases by count (arrive_drop), and
+// no_complete forbids completing the phase. It returns the state token.
+// b->bar_mu must be held.
+inline uint64_t eg_emu_mbar_arrive_on(eg_emu_block* b, uint64_t* bar, uint32_t count, uint32_t tx, bool drop,
+                                      bool no_complete, const char* op) {
+    eg_emu_mbar_check_live(b, bar, op);
     eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
-    if (m.pending == 0) {
-        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) %s: more than %d arrivals in phase %lld\n",
-                     blockIdx.x, blockIdx.y, blockIdx.z, op, m.count, (long long)m.phase);
-        std::fflush(stderr);
-        std::_Exit(3);
+    if (count < 1 || count > eg_emu_mbar_max_count)
+        eg_emu_mbar_fail("%s: arrival count %u outside [1, %lld]", op, count, (long long)eg_emu_mbar_max_count);
+    eg_emu_mbar_add_tx(m, tx, bar, op);
+    if ((int64_t)count > m.pending)
+        eg_emu_mbar_fail("%s: %u arrivals with %d pending: more than %d arrivals in phase %lld", op, count, m.pending,
+                         m.count, (long long)m.phase);
+    if (drop) {
+        if (m.count - (int)count < 1)
+            eg_emu_mbar_fail("%s: dropping %u arrivals leaves mbarrier %p expecting %d", op, count, (void*)bar,
+                             m.count - (int)count);
+        m.count -= count;
     }
-    m.tx += tx;
-    --m.pending;
+    const uint64_t state = eg_emu_mbar_token(m, no_complete);
+    m.pending -= count;
+    if (no_complete && m.pending == 0 && m.tx == 0)
+        eg_emu_mbar_fail("%s: a .noComplete arrival completes phase %lld of mbarrier %p", op, (long long)m.phase,
+                         (void*)bar);
+    eg_emu_mbar_advance(b, m);
+    return state;
+}
+
+// eg_emu_mbar_arrive_at is an arrival on the mbarrier at bar, in this CTA
+// or, if remote, in any CTA of the cluster.
+inline uint64_t eg_emu_mbar_arrive_at(uint64_t* bar, uint32_t count, uint32_t tx, bool drop, bool no_complete,
+                                      bool remote, const char* op) {
+    eg_emu_block* b = eg_emu_mbar_owner(bar, remote, op);
+    std::lock_guard<std::mutex> lock(b->bar_mu);
+    return eg_emu_mbar_arrive_on(b, bar, count, tx, drop, no_complete, op);
+}
+
+// eg_emu_mbar_arrive is mbarrier.arrive.shared::cta with count arrivals. It
+// returns the state token that the _state waits take.
+inline uint64_t eg_emu_mbar_arrive(uint64_t* bar, uint32_t count = 1) {
+    return eg_emu_mbar_arrive_at(bar, count, 0, false, false, false, "eg_emu_mbar_arrive");
+}
+
+// eg_emu_mbar_arrive_expect_tx is mbarrier.arrive.expect_tx: the phase
+// also waits for tx more bytes of copies.
+inline uint64_t eg_emu_mbar_arrive_expect_tx(uint64_t* bar, uint32_t tx) {
+    return eg_emu_mbar_arrive_at(bar, 1, tx, false, false, false, "eg_emu_mbar_arrive_expect_tx");
+}
+
+// eg_emu_mbar_arrive_no_complete is mbarrier.arrive.noComplete, which must
+// not complete the phase.
+inline uint64_t eg_emu_mbar_arrive_no_complete(uint64_t* bar, uint32_t count) {
+    return eg_emu_mbar_arrive_at(bar, count, 0, false, true, false, "eg_emu_mbar_arrive_no_complete");
+}
+
+// eg_emu_mbar_arrive_drop is mbarrier.arrive_drop: count arrivals in this
+// phase, and count fewer expected in every later one.
+inline uint64_t eg_emu_mbar_arrive_drop(uint64_t* bar, uint32_t count = 1) {
+    return eg_emu_mbar_arrive_at(bar, count, 0, true, false, false, "eg_emu_mbar_arrive_drop");
+}
+
+// eg_emu_mbar_arrive_drop_expect_tx is mbarrier.arrive_drop.expect_tx.
+inline uint64_t eg_emu_mbar_arrive_drop_expect_tx(uint64_t* bar, uint32_t tx) {
+    return eg_emu_mbar_arrive_at(bar, 1, tx, true, false, false, "eg_emu_mbar_arrive_drop_expect_tx");
+}
+
+// eg_emu_mbar_arrive_drop_no_complete is mbarrier.arrive_drop.noComplete.
+inline uint64_t eg_emu_mbar_arrive_drop_no_complete(uint64_t* bar, uint32_t count) {
+    return eg_emu_mbar_arrive_at(bar, count, 0, true, true, false, "eg_emu_mbar_arrive_drop_no_complete");
+}
+
+// eg_emu_mbar_arrive_cluster is mbarrier.arrive.shared::cluster: bar may be
+// in the shared memory of any CTA of the cluster, as eg_emu_map_shared_rank
+// (mapa) returns it, and no state is returned.
+inline void eg_emu_mbar_arrive_cluster(uint64_t* bar, uint32_t count = 1) {
+    eg_emu_mbar_arrive_at(bar, count, 0, false, false, true, "eg_emu_mbar_arrive_cluster");
+}
+
+// eg_emu_mbar_arrive_expect_tx_cluster is mbarrier.arrive.expect_tx.
+// shared::cluster.
+inline void eg_emu_mbar_arrive_expect_tx_cluster(uint64_t* bar, uint32_t tx) {
+    eg_emu_mbar_arrive_at(bar, 1, tx, false, false, true, "eg_emu_mbar_arrive_expect_tx_cluster");
+}
+
+// eg_emu_mbar_arrive_drop_cluster is mbarrier.arrive_drop.shared::cluster.
+inline void eg_emu_mbar_arrive_drop_cluster(uint64_t* bar, uint32_t count = 1) {
+    eg_emu_mbar_arrive_at(bar, count, 0, true, false, true, "eg_emu_mbar_arrive_drop_cluster");
+}
+
+// eg_emu_cta_mask checks a multicast ctaMask against the cluster's size.
+inline void eg_emu_cta_mask(uint32_t mask, const char* op) {
+    if (!eg_emu_in_cluster()) eg_emu_mbar_fail("%s: multicast outside a thread-block cluster", op);
+    const size_t n = eg_emu_cur_cluster->blocks.size();
+    if (mask == 0 || (n < 32 && (mask >> n) != 0))
+        eg_emu_mbar_fail("%s: ctaMask %#x names no CTA, or a rank outside the cluster of %zu", op, mask, n);
+}
+
+// eg_emu_mbar_arrive_multicast is mbarrier.arrive.shared::cluster.
+// multicast::cluster: count arrivals on the mbarrier at bar's CTA-relative
+// offset in each CTA of the cluster whose rank is a bit of cta_mask.
+inline void eg_emu_mbar_arrive_multicast(uint64_t* bar, uint32_t count, uint32_t cta_mask) {
+    const char* op = "eg_emu_mbar_arrive_multicast";
+    eg_emu_cta_mask(cta_mask, op);
+    for (int r = 0; r < 32; ++r)
+        if (cta_mask >> r & 1) {
+            uint64_t* p = (uint64_t*)eg_emu_shared_at(bar, r, op);
+            eg_emu_block* b = eg_emu_cur_cluster->blocks[r];
+            std::lock_guard<std::mutex> lock(b->bar_mu);
+            eg_emu_mbar_arrive_on(b, p, count, 0, false, false, op);
+        }
+}
+
+// eg_emu_mbar_tx_at adds delta to the tx-count of the mbarrier at bar, in
+// any CTA of the cluster, and completes its phase if that leaves nothing
+// pending.
+inline void eg_emu_mbar_tx_at(uint64_t* bar, int64_t delta, const char* op) {
+    eg_emu_block* b = eg_emu_mbar_owner(bar, true, op);
+    std::lock_guard<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar_check_live(b, bar, op);
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
+    eg_emu_mbar_add_tx(m, delta, bar, op);
     eg_emu_mbar_advance(b, m);
 }
 
-// eg_emu_mbar_arrive is mbarrier.arrive.
-inline void eg_emu_mbar_arrive(uint64_t* bar) { eg_emu_mbar_arrive_tx(bar, 0, "eg_emu_mbar_arrive"); }
+// eg_emu_mbar_expect_tx is mbarrier.expect_tx: the current phase also waits
+// for tx bytes, with no arrival. bar may be in any CTA of the cluster.
+inline void eg_emu_mbar_expect_tx(uint64_t* bar, uint32_t tx) { eg_emu_mbar_tx_at(bar, tx, "eg_emu_mbar_expect_tx"); }
+
+// eg_emu_mbar_complete_tx is mbarrier.complete_tx: tx bytes of the current
+// phase complete without a copy, which may complete the phase. bar may be
+// in any CTA of the cluster.
+inline void eg_emu_mbar_complete_tx(uint64_t* bar, uint32_t tx) {
+    eg_emu_mbar_tx_at(bar, -(int64_t)tx, "eg_emu_mbar_complete_tx");
+}
+
+// eg_emu_mbar_pending_count is mbarrier.pending_count: the pending count
+// before the .noComplete arrival that returned state.
+inline uint32_t eg_emu_mbar_pending_count(uint64_t state) {
+    if ((state >> 41) == 0 || !(state >> 40 & 1))
+        eg_emu_mbar_fail("eg_emu_mbar_pending_count: state %#llx is not from a .noComplete arrival",
+                         (unsigned long long)state);
+    return (uint32_t)(state & 0xfffff);
+}
 
 // eg_emu_mbar_arrive_effect is an arrival on bar by an asynchronous
 // operation, such as tcgen05.commit, whose result effect makes visible. Like
@@ -1687,50 +1987,67 @@ inline void eg_emu_mbar_arrive(uint64_t* bar) { eg_emu_mbar_arrive_tx(bar, 0, "e
 // one; with EG_EMU_SYNC_MBAR defined it takes place at once. effect runs
 // with the block's barrier mutex held.
 inline void eg_emu_mbar_arrive_effect(uint64_t* bar, std::function<void()> effect) {
-    eg_emu_block* b = eg_emu_cur_block;
+    const char* op = "eg_emu_mbar_arrive_effect";
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::lock_guard<std::mutex> lock(b->bar_mu);
     if (eg_emu_sync_mbar()) {
-        std::lock_guard<std::mutex> lock(b->bar_mu);
         effect();
     } else {
-        std::lock_guard<std::mutex> lock(b->bar_mu);
-        eg_emu_mbar& m = eg_emu_mbar_get(b, bar, "eg_emu_mbar_arrive_effect");
+        eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
         m.effects.push_back({m.phase, std::move(effect)});
     }
-    eg_emu_mbar_arrive_tx(bar, 0, "eg_emu_mbar_arrive_effect");
+    eg_emu_mbar_arrive_on(b, bar, 1, 0, false, false, op);
 }
 
-// eg_emu_mbar_arrive_expect_tx is mbarrier.arrive.expect_tx: the phase
-// also waits for tx more bytes of copies.
-inline void eg_emu_mbar_arrive_expect_tx(uint64_t* bar, uint32_t tx) {
-    eg_emu_mbar_arrive_tx(bar, tx, "eg_emu_mbar_arrive_expect_tx");
+// eg_emu_mbar_poll_stuck fails a wait in a cluster of two or more blocks
+// once no thread of the cluster can run, or after eg_emu_wait_timeout. It
+// is called with lock, b->bar_mu, held and releases it meanwhile.
+inline void eg_emu_mbar_poll_stuck(std::unique_lock<std::mutex>& lock, eg_emu_block* b, eg_emu_mbar_waiter& w,
+                                   std::chrono::steady_clock::time_point t0) {
+    lock.unlock();
+    const bool stuck = eg_emu_stuck();
+    lock.lock();
+    if (w.done) return;
+    if (stuck)
+        eg_emu_mbar_fail("deadlock in mbarrier wait: no thread of the cluster can run (%d threads of this block in mbarrier waits)",
+                         b->waiting_mbar);
+    if (std::chrono::steady_clock::now() - t0 > eg_emu_wait_timeout())
+        eg_emu_mbar_fail("mbarrier wait timed out after EG_EMU_WAIT_TIMEOUT_MS");
 }
 
-// eg_emu_mbar_wait is a loop on mbarrier.try_wait.parity: it returns once
-// the phase with parity phase_parity (the current phase, if its parity is
-// phase_parity, else the one before it) has completed.
-inline void eg_emu_mbar_wait(uint64_t* bar, int phase_parity) {
-    eg_emu_block* b = eg_emu_cur_block;
-    if (phase_parity != 0 && phase_parity != 1) {
-        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) eg_emu_mbar_wait: phase parity %d is not 0 or 1\n",
-                     blockIdx.x, blockIdx.y, blockIdx.z, phase_parity);
-        std::fflush(stderr);
-        std::_Exit(3);
-    }
-    std::unique_lock<std::mutex> lock(b->bar_mu);
-    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, "eg_emu_mbar_wait");
+// eg_emu_mbar_await waits for the completion of phase target of m, the
+// mbarrier at bar in block b (lock holds b->bar_mu), and delivers it.
+// target is m.phase, the current phase, or m.phase - 1, which has
+// completed. A satisfied wait returns only once b is quiescent, as
+// eg_emu_mbar_wait describes. bounded makes it a try_wait, whose time limit
+// may expire before the phase completes: the first bounded wait of each
+// thread on an incomplete phase returns false at once, so a kernel that
+// takes one try_wait for a completed wait fails; the thread's next waits
+// on the phase block until it completes. It reports whether the phase
+// completed.
+inline bool eg_emu_mbar_await(std::unique_lock<std::mutex>& lock, eg_emu_block* b, eg_emu_mbar& m, int64_t target,
+                              bool bounded) {
     int64_t c;  // the completed phase the wait observes
     uint64_t gen;
-    if ((m.phase & 1) != phase_parity) {
-        c = m.phase - 1;
+    if (target < m.phase) {
+        c = target;
         gen = b->delay_gen;
         if (!eg_emu_sync_mbar()) ++b->delaying;
     } else {
+        if (bounded) {
+            const int tid = (int)(threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z));
+            if (std::find(m.timed_out.begin(), m.timed_out.end(), tid) == m.timed_out.end()) {
+                m.timed_out.push_back(tid);
+                return false;
+            }
+        }
         eg_emu_mbar_waiter w{m.phase};
         m.waiters.push_back(&w);
         ++b->waiting_mbar;
         eg_emu_check_deadlock(b, "mbarrier wait");
         eg_emu_release_delayers(b);
-        while (!w.done) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (unsigned polls = 1; !w.done; ++polls) {
             if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode && eg_emu_cur_warp->runnable_mask != (1u << eg_emu_lane)) {
                 eg_emu_cur_warp->yield_mbar(lock);
                 continue;
@@ -1742,6 +2059,7 @@ inline void eg_emu_mbar_wait(uint64_t* bar, int phase_parity) {
                 eg_emu_cur_warp->runnable_mask |= eg_emu_cur_warp->mbar_mask;
                 eg_emu_cur_warp->mbar_mask = 0;
             }
+            if (!w.done && polls % 16 == 0 && eg_emu_in_cluster()) eg_emu_mbar_poll_stuck(lock, b, w, t0);
         }
         c = w.target;
         gen = w.gen;
@@ -1769,25 +2087,94 @@ inline void eg_emu_mbar_wait(uint64_t* bar, int phase_parity) {
         eg_emu_cur_warp->finish_mbar(lock);
     }
     eg_emu_mbar_deliver(b, m, c);
+    return true;
+}
+
+// eg_emu_mbar_parity_phase returns the phase that phase_parity names: the
+// current phase, if its parity is phase_parity, else the one before it.
+inline int64_t eg_emu_mbar_parity_phase(const eg_emu_mbar& m, int phase_parity, const char* op) {
+    if (phase_parity != 0 && phase_parity != 1) eg_emu_mbar_fail("%s: phase parity %d is not 0 or 1", op, phase_parity);
+    return (m.phase & 1) == phase_parity ? m.phase : m.phase - 1;
+}
+
+// eg_emu_mbar_wait is a loop on mbarrier.try_wait.parity: it returns once
+// the phase with parity phase_parity (the current phase, if its parity is
+// phase_parity, else the one before it) has completed.
+inline void eg_emu_mbar_wait(uint64_t* bar, int phase_parity) {
+    const char* op = "eg_emu_mbar_wait";
+    if (phase_parity != 0 && phase_parity != 1) eg_emu_mbar_fail("%s: phase parity %d is not 0 or 1", op, phase_parity);
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::unique_lock<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
+    eg_emu_mbar_await(lock, b, m, eg_emu_mbar_parity_phase(m, phase_parity, op), false);
+}
+
+// eg_emu_mbar_wait_state is a loop on mbarrier.try_wait with the state an
+// arrival on bar returned: it returns once that arrival's phase completes.
+inline void eg_emu_mbar_wait_state(uint64_t* bar, uint64_t state) {
+    const char* op = "eg_emu_mbar_wait_state";
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::unique_lock<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
+    eg_emu_mbar_await(lock, b, m, eg_emu_mbar_token_phase(m, state, bar, op), false);
+}
+
+// eg_emu_mbar_try_wait is one mbarrier.try_wait.parity, with an optional
+// time hint in nanoseconds: it reports whether the phase with parity
+// phase_parity has completed, and may report false before it does (see
+// eg_emu_mbar_await). The emulation keeps no clock; time_hint_ns does not
+// change the result.
+inline bool eg_emu_mbar_try_wait(uint64_t* bar, int phase_parity, uint32_t time_hint_ns = 0) {
+    (void)time_hint_ns;
+    const char* op = "eg_emu_mbar_try_wait";
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::unique_lock<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
+    return eg_emu_mbar_await(lock, b, m, eg_emu_mbar_parity_phase(m, phase_parity, op), true);
+}
+
+// eg_emu_mbar_try_wait_state is one mbarrier.try_wait with a state token.
+inline bool eg_emu_mbar_try_wait_state(uint64_t* bar, uint64_t state, uint32_t time_hint_ns = 0) {
+    (void)time_hint_ns;
+    const char* op = "eg_emu_mbar_try_wait_state";
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::unique_lock<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
+    return eg_emu_mbar_await(lock, b, m, eg_emu_mbar_token_phase(m, state, bar, op), true);
 }
 
 // eg_emu_mbar_test_wait is mbarrier.test_wait.parity: it reports, without
 // blocking or delay, whether the phase with parity phase_parity has
 // completed.
 inline bool eg_emu_mbar_test_wait(uint64_t* bar, int phase_parity) {
-    eg_emu_block* b = eg_emu_cur_block;
+    const char* op = "eg_emu_mbar_test_wait";
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
     std::lock_guard<std::mutex> lock(b->bar_mu);
-    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, "eg_emu_mbar_test_wait");
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
     if ((m.phase & 1) == (phase_parity & 1)) return false;
     eg_emu_mbar_deliver(b, m, m.phase - 1);
     return true;
 }
 
-// eg_emu_bulk_issue queues data for dst against bar's current phase.
-inline void eg_emu_bulk_issue(unsigned char* dst, std::vector<unsigned char> data, uint64_t* bar, const char* op) {
-    eg_emu_block* b = eg_emu_cur_block;
+// eg_emu_mbar_test_wait_state is mbarrier.test_wait with a state token.
+inline bool eg_emu_mbar_test_wait_state(uint64_t* bar, uint64_t state) {
+    const char* op = "eg_emu_mbar_test_wait_state";
+    eg_emu_block* b = eg_emu_mbar_owner(bar, false, op);
+    std::lock_guard<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
+    const int64_t p = eg_emu_mbar_token_phase(m, state, bar, op);
+    if (p == m.phase) return false;
+    eg_emu_mbar_deliver(b, m, p);
+    return true;
+}
+
+// eg_emu_bulk_issue_in queues data for dst against the current phase of the
+// mbarrier at bar, both in block b.
+inline void eg_emu_bulk_issue_in(eg_emu_block* b, unsigned char* dst, std::vector<unsigned char> data, uint64_t* bar,
+                                 const char* op) {
     const size_t n = data.size();
     std::lock_guard<std::mutex> lock(b->bar_mu);
+    eg_emu_mbar_check_live(b, bar, op);
     eg_emu_mbar& m = eg_emu_mbar_get(b, bar, op);
     auto it = b->bulk.lower_bound(dst);
     if (it != b->bulk.begin()) {
@@ -1812,8 +2199,34 @@ inline void eg_emu_bulk_issue(unsigned char* dst, std::vector<unsigned char> dat
         b->bulk.emplace(dst, eg_emu_bulk{bar, m.phase, seq, std::move(data)});
         m.copies.push_back({dst, seq});
     }
-    m.tx -= rest;
+    eg_emu_mbar_add_tx(m, -rest, bar, op);
     eg_emu_mbar_advance(b, m);
+}
+
+// eg_emu_bulk_issue queues data for dst against bar's current phase. In a
+// cluster dst and bar may be in another CTA, but in the same one.
+inline void eg_emu_bulk_issue(unsigned char* dst, std::vector<unsigned char> data, uint64_t* bar, const char* op) {
+    eg_emu_block* b = eg_emu_cur_block;
+    if (eg_emu_in_cluster()) {
+        const int rd = eg_emu_shared_rank(dst), rb = eg_emu_shared_rank(bar);
+        if (rd != rb)
+            eg_emu_mbar_fail("%s: destination %p in CTA rank %d but mbarrier %p in CTA rank %d", op, (void*)dst, rd,
+                             (void*)bar, rb);
+        b = eg_emu_cur_cluster->blocks[rb];
+    }
+    eg_emu_bulk_issue_in(b, dst, std::move(data), bar, op);
+}
+
+// eg_emu_bulk_issue_multicast queues data, as eg_emu_bulk_issue does, at
+// dst's CTA-relative offset in each CTA of the cluster whose rank is a bit
+// of cta_mask, against the mbarrier at bar's offset in that CTA.
+inline void eg_emu_bulk_issue_multicast(unsigned char* dst, const std::vector<unsigned char>& data, uint64_t* bar,
+                                        uint32_t cta_mask, const char* op) {
+    eg_emu_cta_mask(cta_mask, op);
+    for (int r = 0; r < 32; ++r)
+        if (cta_mask >> r & 1)
+            eg_emu_bulk_issue_in(eg_emu_cur_cluster->blocks[r], (unsigned char*)eg_emu_shared_at(dst, r, op), data,
+                                 (uint64_t*)eg_emu_shared_at(bar, r, op), op);
 }
 
 // eg_emu_cp_async_bulk is cp.async.bulk.shared::cluster.global.mbarrier::
@@ -1828,6 +2241,20 @@ inline void eg_emu_cp_async_bulk(void* smem_dst, const void* gmem_src, uint32_t 
     }
     const unsigned char* src = (const unsigned char*)gmem_src;
     eg_emu_bulk_issue((unsigned char*)smem_dst, std::vector<unsigned char>(src, src + size), bar, "eg_emu_cp_async_bulk");
+}
+
+// eg_emu_cp_async_bulk_multicast is the .multicast::cluster form of
+// eg_emu_cp_async_bulk: the bytes land at smem_dst's CTA-relative offset in
+// each CTA of the cluster whose rank is a bit of cta_mask, and complete on
+// the mbarrier at bar's offset in that CTA.
+inline void eg_emu_cp_async_bulk_multicast(void* smem_dst, const void* gmem_src, uint32_t size, uint64_t* bar,
+                                           uint16_t cta_mask) {
+    const char* op = "eg_emu_cp_async_bulk_multicast";
+    if (size == 0 || size % 16 != 0 || (uintptr_t)smem_dst % 16 != 0 || (uintptr_t)gmem_src % 16 != 0)
+        eg_emu_mbar_fail("%s(%p, %p, %u): size must be a positive multiple of 16 and addresses 16-byte aligned", op,
+                         smem_dst, gmem_src, size);
+    const unsigned char* src = (const unsigned char*)gmem_src;
+    eg_emu_bulk_issue_multicast((unsigned char*)smem_dst, std::vector<unsigned char>(src, src + size), bar, cta_mask, op);
 }
 
 // An eg_emu_tensor_map stands in for a 2D CUtensorMap made by
@@ -1856,25 +2283,21 @@ inline eg_emu_tensor_map eg_emu_make_tensor_map_2d(const void* base, uint32_t el
     return {(const unsigned char*)base, elem_bytes, {inner, outer}, stride_bytes, {box_inner, box_outer}, swizzle_128b};
 }
 
-// eg_emu_cp_async_bulk_tensor_2d is cp.async.bulk.tensor.2d.shared::cluster.
-// global.tile.mbarrier::complete_tx::bytes: the box at element (c0, c1)
-// lands at smem_dst, rows box[0] elements apart, elements outside the tensor
-// zero, and with the 128-byte swizzle 16-byte chunk j of row r at chunk
-// j ^ (r % 8). A swizzled box must start 1024-byte aligned in dynamic
-// shared memory, so that the swizzle matches wgmma's.
-inline void eg_emu_cp_async_bulk_tensor_2d(void* smem_dst, const eg_emu_tensor_map* map, int c0, int c1, uint64_t* bar) {
+// eg_emu_tensor_box_2d returns the box of map at element (c0, c1) as it
+// lands in shared memory at smem_dst, rows box[0] elements apart, elements
+// outside the tensor zero, and with the 128-byte swizzle 16-byte chunk j
+// of row r at chunk j ^ (r % 8). A swizzled box must start 1024-byte
+// aligned in dynamic shared memory, so that the swizzle matches wgmma's.
+inline std::vector<unsigned char> eg_emu_tensor_box_2d(void* smem_dst, const eg_emu_tensor_map* map, int c0, int c1,
+                                                       const char* op) {
     // Alignment is relative to the start of dynamic shared memory, which the
     // emulation treats as 1024-byte aligned.
     unsigned char* dst = (unsigned char*)smem_dst;
     const unsigned char* smem = eg_emu_dynamic_smem();
     const bool dynamic = dst >= smem && dst < smem + eg_emu_cur_block->smem.size();
     const uintptr_t addr = dynamic ? (uintptr_t)(dst - smem) : (uintptr_t)dst;
-    if (addr % 128 != 0 || (map->swizzle_128b && (!dynamic || addr % 1024 != 0))) {
-        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) eg_emu_cp_async_bulk_tensor_2d: destination %p misaligned for the box\n",
-                     blockIdx.x, blockIdx.y, blockIdx.z, smem_dst);
-        std::fflush(stderr);
-        std::_Exit(3);
-    }
+    if (addr % 128 != 0 || (map->swizzle_128b && (!dynamic || addr % 1024 != 0)))
+        eg_emu_mbar_fail("%s: destination %p misaligned for the box", op, smem_dst);
     const uint32_t eb = map->elem_bytes, row = map->box[0] * eb;
     std::vector<unsigned char> data((size_t)row * map->box[1], 0);
     for (uint32_t r = 0; r < map->box[1]; ++r) {
@@ -1887,7 +2310,25 @@ inline void eg_emu_cp_async_bulk_tensor_2d(void* smem_dst, const eg_emu_tensor_m
             std::memcpy(&data[o], map->base + (uint64_t)y * map->stride + (uint64_t)x * eb, eb);
         }
     }
-    eg_emu_bulk_issue(dst, std::move(data), bar, "eg_emu_cp_async_bulk_tensor_2d");
+    return data;
+}
+
+// eg_emu_cp_async_bulk_tensor_2d is cp.async.bulk.tensor.2d.shared::cluster.
+// global.tile.mbarrier::complete_tx::bytes: the box at element (c0, c1)
+// lands at smem_dst as eg_emu_tensor_box_2d describes.
+inline void eg_emu_cp_async_bulk_tensor_2d(void* smem_dst, const eg_emu_tensor_map* map, int c0, int c1, uint64_t* bar) {
+    const char* op = "eg_emu_cp_async_bulk_tensor_2d";
+    eg_emu_bulk_issue((unsigned char*)smem_dst, eg_emu_tensor_box_2d(smem_dst, map, c0, c1, op), bar, op);
+}
+
+// eg_emu_cp_async_bulk_tensor_2d_multicast is the .multicast::cluster form
+// of eg_emu_cp_async_bulk_tensor_2d: the box lands at smem_dst's
+// CTA-relative offset in each CTA of the cluster whose rank is a bit of
+// cta_mask, and completes bytes on the mbarrier at bar's offset in that CTA.
+inline void eg_emu_cp_async_bulk_tensor_2d_multicast(void* smem_dst, const eg_emu_tensor_map* map, int c0, int c1,
+                                                     uint64_t* bar, uint16_t cta_mask) {
+    const char* op = "eg_emu_cp_async_bulk_tensor_2d_multicast";
+    eg_emu_bulk_issue_multicast((unsigned char*)smem_dst, eg_emu_tensor_box_2d(smem_dst, map, c0, c1, op), bar, cta_mask, op);
 }
 
 // --- conversions -----------------------------------------------------------

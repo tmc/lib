@@ -557,6 +557,29 @@ inline bool eg_emu_hazard_mbar_test_wait(uint64_t* bar, int phase_parity) {
     return ok;
 }
 
+inline void eg_emu_hazard_mbar_wait_state(uint64_t* bar, uint64_t state) {
+    eg_emu_mbar_wait_state(bar, state);
+    if (eg_emu_cur_hb) eg_emu_cur_hb->advance_epoch();
+}
+
+inline bool eg_emu_hazard_mbar_try_wait(uint64_t* bar, int phase_parity, uint32_t time_hint_ns = 0) {
+    bool ok = eg_emu_mbar_try_wait(bar, phase_parity, time_hint_ns);
+    if (ok && eg_emu_cur_hb) eg_emu_cur_hb->advance_epoch();
+    return ok;
+}
+
+inline bool eg_emu_hazard_mbar_try_wait_state(uint64_t* bar, uint64_t state, uint32_t time_hint_ns = 0) {
+    bool ok = eg_emu_mbar_try_wait_state(bar, state, time_hint_ns);
+    if (ok && eg_emu_cur_hb) eg_emu_cur_hb->advance_epoch();
+    return ok;
+}
+
+inline bool eg_emu_hazard_mbar_test_wait_state(uint64_t* bar, uint64_t state) {
+    bool ok = eg_emu_mbar_test_wait_state(bar, state);
+    if (ok && eg_emu_cur_hb) eg_emu_cur_hb->advance_epoch();
+    return ok;
+}
+
 inline void eg_emu_mbarrier_init(uint64_t* bar, int count) { eg_emu_mbar_init(bar, count); }
 inline void eg_emu_mbarrier_arrive(uint64_t* bar) { eg_emu_mbar_arrive(bar); }
 inline void eg_emu_mbarrier_arrive_expect_tx(uint64_t* bar, uint32_t tx) { eg_emu_mbar_arrive_expect_tx(bar, tx); }
@@ -978,6 +1001,10 @@ inline void eg_emu_syncthreads() { eg_emu_hazard_syncthreads(); }
 #define bar_sync eg_emu_hazard_bar_sync
 #define eg_emu_mbar_wait eg_emu_hazard_mbar_wait
 #define eg_emu_mbar_test_wait eg_emu_hazard_mbar_test_wait
+#define eg_emu_mbar_wait_state eg_emu_hazard_mbar_wait_state
+#define eg_emu_mbar_try_wait eg_emu_hazard_mbar_try_wait
+#define eg_emu_mbar_try_wait_state eg_emu_hazard_mbar_try_wait_state
+#define eg_emu_mbar_test_wait_state eg_emu_hazard_mbar_test_wait_state
 #define eg_emu_cluster_sync eg_emu_hazard_cluster_sync
 #define eg_emu_map_shared_rank eg_emu_hazard_map_shared_rank
 #define cooperative_groups eg_emu_hazard_cg
