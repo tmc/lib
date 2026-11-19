@@ -1325,14 +1325,20 @@ var ErrRegions = errors.New("tileir: operations with regions are not encoded fro
 // tileiras read. A tileiras refuses a file newer than itself.
 var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
 
-// ToBytecode serializes the supported straight-line numeric, token, vector and
-// pointer-memory subset, plus cuda_tile.for, cuda_tile.loop, cuda_tile.if,
-// cuda_tile.reduce and cuda_tile.scan, at DefaultBytecodeVersion. It preserves typed SSA operands,
+// ToBytecode serializes the supported straight-line numeric, token, vector,
+// pointer-memory and view-memory subset, plus cuda_tile.for, cuda_tile.loop,
+// cuda_tile.if, cuda_tile.reduce and cuda_tile.scan, at
+// DefaultBytecodeVersion. The view-memory operations are make_tensor_view,
+// make_partition_view, make_strided_view, make_gather_scatter_view,
+// get_tensor_shape, get_index_space_shape, load_view_tko and
+// store_view_tko; a partition or strided view must have the identity
+// dim_map. It preserves typed SSA operands,
 // constant bits, supported attributes and function return types. It refuses
 // constructs outside this subset, including other region operations,
 // attention, globals, location references and unknown attributes. It writes
-// the locations in Function.Loc and Operation.Loc as a debug section. Module
-// names, comments and SSA spelling are not wire identities.
+// the locations in Function.Loc and Operation.Loc as a debug section; a
+// module with no locations has no debug section. Module names, comments and
+// SSA spelling are not wire identities.
 //
 // It first checks m with [Module.CheckOpTableVersion]; a module that fails
 // that check is refused with an error matching both ErrUnsupportedASTEncoding
