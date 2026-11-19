@@ -18,6 +18,12 @@ import (
 // int array f of 8 results, and returns f.
 func runSingle(t *testing.T, body string) ([]uint32, error) {
 	t.Helper()
+	return runThreads(t, 1, body)
+}
+
+// runThreads is runSingle with a block of n threads.
+func runThreads(t *testing.T, n int, body string) ([]uint32, error) {
+	t.Helper()
 	src := fmt.Sprintf(`
 __global__ void k(int* f) {
     __shared__ uint64_t b, c;
@@ -25,7 +31,7 @@ __global__ void k(int* f) {
 }`, body)
 	res, err := Run(testdeadline.Context(t), t.TempDir(), Program{
 		Source:  src,
-		Launch:  "eg_emu_launch(dim3(1), dim3(1), 0, k, f)",
+		Launch:  fmt.Sprintf("eg_emu_launch(dim3(1), dim3(%d), 0, k, f)", n),
 		Buffers: []Buffer{{"f", "int", Poison(8 * 4)}},
 	})
 	if err != nil {
@@ -191,37 +197,58 @@ func TestMBarrierMisuse(t *testing.T) {
 		t.Skip(err)
 	}
 	tests := []struct {
-		name string
-		body string
-		want string
+		name    string
+		body    string
+		want    string
+		threads int // 0 means 1
 	}{
-		{"init count range", "eg_emu_mbar_init(&b, 1 << 20);", "bad barrier address or count"},
-		{"arrive count range", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive(&b, 1 << 20);", "arrival count 1048576 outside [1, 1048575]"},
-		{"arrive count zero", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive(&b, 0);", "arrival count 0 outside"},
-		{"arrive count over pending", "eg_emu_mbar_init(&b, 2); eg_emu_mbar_arrive(&b, 3);", "more than 2 arrivals"},
-		{"tx range", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_expect_tx(&b, 1 << 20);", "tx-count 1048576 outside"},
-		{"tx range summed", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_expect_tx(&b, 1 << 19); eg_emu_mbar_arrive_expect_tx(&b, 1 << 19);", "tx-count 1048576 outside"},
-		{"tx range negative", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_complete_tx(&b, 1 << 20);", "tx-count -1048576 outside"},
-		{"complete_tx short", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_expect_tx(&b, 32); eg_emu_mbar_arrive(&b); eg_emu_mbar_complete_tx(&b, 16);", "16 transaction bytes outstanding"},
-		{"drop to zero", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive_drop(&b);", "expecting 0"},
-		{"noComplete completes", "eg_emu_mbar_init(&b, 2); eg_emu_mbar_arrive_no_complete(&b, 2);", "noComplete arrival completes phase 0"},
-		{"pending_count of plain state", "eg_emu_mbar_init(&b, 2); f[0] = eg_emu_mbar_pending_count(eg_emu_mbar_arrive(&b));", "not from a .noComplete arrival"},
-		{"state of another barrier", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_init(&c, 2); eg_emu_mbar_wait_state(&b, eg_emu_mbar_arrive(&c));", "is not from an arrival on mbarrier"},
-		{"state across reinit", "eg_emu_mbar_init(&b, 2); uint64_t s = eg_emu_mbar_arrive(&b); eg_emu_mbar_inval(&b); eg_emu_mbar_init(&b, 2); f[0] = eg_emu_mbar_test_wait_state(&b, s);", "is not from an arrival on mbarrier"},
-		{"stale state", "eg_emu_mbar_init(&b, 1); uint64_t s = eg_emu_mbar_arrive(&b); eg_emu_mbar_arrive(&b); eg_emu_mbar_arrive(&b); f[0] = eg_emu_mbar_try_wait_state(&b, s);", "immediately preceding phase"},
-		{"arrive after inval", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_inval(&b); eg_emu_mbar_arrive(&b);", "used after mbarrier.inval"},
-		{"wait after inval", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_inval(&b); eg_emu_mbar_wait(&b, 0);", "used after mbarrier.inval"},
-		{"inval twice", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_inval(&b); eg_emu_mbar_inval(&b);", "used after mbarrier.inval"},
-		{"inval uninitialized", "eg_emu_mbar_inval(&b);", "uninitialized mbarrier"},
-		{"inval with bytes outstanding", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive_expect_tx(&b, 32); eg_emu_mbar_inval(&b);", "invalidated in phase 0 with 32 transaction bytes outstanding"},
-		{"reinit in use", "eg_emu_mbar_init(&b, 2); eg_emu_mbar_arrive(&b); eg_emu_mbar_init(&b, 2);", "reinitialized while in use"},
-		{"reinit after a phase", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive(&b); eg_emu_mbar_init(&b, 1);", "reinitialized while in use"},
-		{"try_wait parity", "eg_emu_mbar_init(&b, 1); f[0] = eg_emu_mbar_try_wait(&b, 2);", "not 0 or 1"},
+		{"init count range", "eg_emu_mbar_init(&b, 1 << 20);", "bad barrier address or count", 0},
+		{"arrive count range", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive(&b, 1 << 20);", "arrival count 1048576 outside [1, 1048575]", 0},
+		{"arrive count zero", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive(&b, 0);", "arrival count 0 outside", 0},
+		{"arrive count over pending", "eg_emu_mbar_init(&b, 2); eg_emu_mbar_arrive(&b, 3);", "more than 2 arrivals", 0},
+		{"tx range", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_expect_tx(&b, 1 << 20);", "tx-count 1048576 outside", 0},
+		{"tx range summed", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_expect_tx(&b, 1 << 19); eg_emu_mbar_arrive_expect_tx(&b, 1 << 19);", "tx-count 1048576 outside", 0},
+		{"tx range negative", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_complete_tx(&b, 1 << 20);", "tx-count -1048576 outside", 0},
+		{"complete_tx short", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_expect_tx(&b, 32); eg_emu_mbar_arrive(&b); eg_emu_mbar_complete_tx(&b, 16);", "16 transaction bytes outstanding", 0},
+		{"drop to zero", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive_drop(&b);", "expecting 0", 0},
+		{"noComplete completes", "eg_emu_mbar_init(&b, 2); eg_emu_mbar_arrive_no_complete(&b, 2);", "noComplete arrival completes phase 0", 0},
+		{"pending_count of plain state", "eg_emu_mbar_init(&b, 2); f[0] = eg_emu_mbar_pending_count(eg_emu_mbar_arrive(&b));", "not from a .noComplete arrival", 0},
+		{"state of another barrier", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_init(&c, 2); eg_emu_mbar_wait_state(&b, eg_emu_mbar_arrive(&c));", "is not from an arrival on mbarrier", 0},
+		{"state across reinit", "eg_emu_mbar_init(&b, 2); uint64_t s = eg_emu_mbar_arrive(&b); eg_emu_mbar_inval(&b); eg_emu_mbar_init(&b, 2); f[0] = eg_emu_mbar_test_wait_state(&b, s);", "is not from an arrival on mbarrier", 0},
+		{"stale state", "eg_emu_mbar_init(&b, 1); uint64_t s = eg_emu_mbar_arrive(&b); eg_emu_mbar_arrive(&b); eg_emu_mbar_arrive(&b); f[0] = eg_emu_mbar_try_wait_state(&b, s);", "immediately preceding phase", 0},
+		{"arrive after inval", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_inval(&b); eg_emu_mbar_arrive(&b);", "used after mbarrier.inval", 0},
+		{"wait after inval", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_inval(&b); eg_emu_mbar_wait(&b, 0);", "used after mbarrier.inval", 0},
+		{"inval twice", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_inval(&b); eg_emu_mbar_inval(&b);", "used after mbarrier.inval", 0},
+		{"inval uninitialized", "eg_emu_mbar_inval(&b);", "uninitialized mbarrier", 0},
+		{"inval with bytes outstanding", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive_expect_tx(&b, 32); eg_emu_mbar_inval(&b);", "invalidated in phase 0 with 32 transaction bytes outstanding", 0},
+		{"reinit in use", "eg_emu_mbar_init(&b, 2); eg_emu_mbar_arrive(&b); eg_emu_mbar_init(&b, 2);", "reinitialized while in use", 0},
+		{"reinit after a phase", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive(&b); eg_emu_mbar_init(&b, 1);", "reinitialized while in use", 0},
+		{"try_wait parity", "eg_emu_mbar_init(&b, 1); f[0] = eg_emu_mbar_try_wait(&b, 2);", "not 0 or 1", 0},
+		{"multicast outside a cluster", "eg_emu_mbar_init(&b, 1); eg_emu_mbar_arrive_multicast(&b, 1, 1);", "multicast outside a thread-block cluster", 0},
+		{
+			// Thread 0 invalidates b once thread 1 waits on it.
+			"inval with threads waiting",
+			`if (threadIdx.x == 0) eg_emu_mbar_init(&b, 1);
+    __syncthreads();
+    if (threadIdx.x == 1) {
+        eg_emu_mbar_wait(&b, 0);
+        return;
+    }
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> l(eg_emu_cur_block->bar_mu);
+            if (eg_emu_cur_block->waiting_mbar == 1) break;
+        }
+        __nanosleep(1000);
+    }
+    eg_emu_mbar_inval(&b);`,
+			"invalidated with threads waiting", 2,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := runSingle(t, tt.body)
+			_, err := runThreads(t, max(tt.threads, 1), tt.body)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want %q", err, tt.want)
 			}

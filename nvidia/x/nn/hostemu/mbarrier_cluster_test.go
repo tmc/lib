@@ -18,6 +18,20 @@ const remoteSrc = `
 #ifndef MUT
 #define MUT 0
 #endif
+// rank0_ready waits until every thread of CTA 0 waits on an mbarrier or,
+// with exited, has exited. It reads the emulator's state, so the order it
+// forces holds on every run.
+static void rank0_ready(bool exited) {
+    eg_emu_block* b0 = eg_emu_cur_cluster->blocks[0];
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> l(b0->bar_mu);
+            if (exited ? b0->live_threads == 0 : b0->live_threads > 0 && b0->waiting_mbar == b0->live_threads) return;
+        }
+        __nanosleep(1000);
+    }
+}
+
 __global__ void k(float* out) {
     unsigned char* sm = eg_emu_dynamic_smem();
     uint64_t* bar = (uint64_t*)sm;        // 2 arrivals, and tx bytes
@@ -42,7 +56,7 @@ __global__ void k(float* out) {
     uint64_t* peer = cl.map_shared_rank(bar, 0);
     uint64_t* peer2 = cl.map_shared_rank(bar2, 0);
     if (t == 0) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        rank0_ready(MUT == 4);
         float* d = cl.map_shared_rank(data, 0);
         for (int i = 0; i < 16; ++i) d[i] = 100 + i;
         eg_emu_mbar_expect_tx(peer, 64);
@@ -58,12 +72,12 @@ __global__ void k(float* out) {
 #endif
     }
     if (t == 1) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        rank0_ready(MUT == 4);
         eg_emu_mbar_complete_tx(peer, 64);
         eg_emu_mbar_arrive_drop_cluster(peer);
     }
     if (t == 2) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        rank0_ready(MUT == 4);
         eg_emu_mbar_arrive_expect_tx_cluster(peer2, 16);
         eg_emu_mbar_complete_tx(peer2, 16);
     }
@@ -147,6 +161,10 @@ __global__ void k(const float* in, const float* box, float* out) {
     }
     cl.sync();
     if (r == 0 && t == 0) {
+#if MUT == 2  // 2: multicast to a static __shared__ barrier, one object for the cluster
+        __shared__ uint64_t sbar;
+        eg_emu_mbar_arrive_multicast(&sbar, 1, ARRIVE_MASK);
+#endif
         eg_emu_mbar_arrive_multicast(bar, 1, ARRIVE_MASK);
         eg_emu_cp_async_bulk_multicast(data, in, 16 * 4, full, COPY_MASK);
         eg_emu_cp_async_bulk_tensor_2d_multicast(data + 32, &m, 0, 0, full, COPY_MASK);
@@ -177,13 +195,15 @@ func TestMBarrierMulticast(t *testing.T) {
 	tests := []struct {
 		name  string
 		flags []string
-		want  string // error, "wrong" for wrong output, or "" for success
+		want  string // error, "wrong" for wrong output or any error, or "" for success
 	}{
 		{"correct", nil, ""},
 		{"no wait for the copies", []string{"-DMUT=1"}, "wrong"},
 		{"arrive misses a CTA", []string{"-DARRIVE_MASK=0x6"}, "deadlock in mbarrier wait"},
 		{"copies miss a CTA", []string{"-DCOPY_MASK=0x7"}, "deadlock in mbarrier wait"},
 		{"mask outside the cluster", []string{"-DARRIVE_MASK=0x1e"}, "outside the cluster of 4"},
+		{"empty mask", []string{"-DARRIVE_MASK=0"}, "names no CTA"},
+		{"static barrier", []string{"-DMUT=2"}, "is not per-block shared memory"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -198,6 +218,12 @@ func TestMBarrierMulticast(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("err = %v, want %q", err, tt.want)
 				}
+				return
+			}
+			if err != nil && tt.want == "wrong" {
+				// The CTAs that do not wait may exit before CTA 0's copies
+				// reach them, which fails the run.
+				t.Logf("%s", outcome(false, err))
 				return
 			}
 			if err != nil {

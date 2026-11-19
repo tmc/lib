@@ -32,8 +32,9 @@
 // try_wait, pending_count and inval), as are the shared::cluster forms
 // that reach another CTA's mbarrier and the multicast arrive and copies;
 // a misuse the PTX ISA leaves undefined, such as a count out of range, a
-// stale state or a use after inval, fails the run. sgl_mock.h adds the parts of SGLang's JIT headers and
-// tvm-ffi that generated launcher structs use.
+// stale state or a use after inval, fails the run. sgl_mock.h adds the
+// parts of SGLang's JIT headers and tvm-ffi that generated launcher
+// structs use.
 //
 // [Run] compiles kernel source with a launch statement and named buffers,
 // runs it, and returns each buffer's final bytes. [WriteHeaders] writes the
@@ -209,28 +210,35 @@
 //
 // Mbarriers. The emulation follows the PTX ISA's .layout::v0 mbarrier: a
 // phase completes when its pending arrivals and its tx-count both reach
-// zero, the tx-count may go negative, and counts outside the ranges the
-// ISA gives fail the run. An arrival returns a state that names the
-// barrier's init and phase, so a wait with the state of another barrier,
-// of an earlier init, or of a phase before the preceding one fails. A
-// try_wait (eg_emu_mbar_try_wait) returns false at once the first time a
-// thread tries an incomplete phase, as a device may when its time limit
-// expires, and blocks on later tries; the emulation keeps no clock, and
-// the time hint changes nothing. Initializing a barrier again fails unless
-// it was invalidated or is unused. In a cluster, the shared::cluster forms
+// zero, the tx-count may go negative, and counts outside the ranges the ISA
+// gives fail the run. An arrival returns a state that names the barrier's
+// init and phase, so a wait with the state of another barrier, of an
+// earlier init, or of a phase before the preceding one fails. A try_wait
+// (eg_emu_mbar_try_wait) returns false at once the first time a thread
+// tries an incomplete phase, as a device may when its time limit expires,
+// and blocks on later tries; the emulation keeps no clock, and the time
+// hint changes nothing. That is an approximation: a correct kernel that
+// needs two false results in one phase, to poll two barriers in turn, say,
+// is reported deadlocked. Initializing a barrier again fails unless it was
+// invalidated or is unused. In a cluster, the shared::cluster forms
 // (eg_emu_mbar_arrive_cluster, eg_emu_mbar_expect_tx and the like) reach
-// another CTA's barrier through an address from eg_emu_map_shared_rank,
-// and the other forms fail on one. Multicast takes the barrier, and the
-// copy's destination, at the same CTA-relative offset in each CTA of the
-// mask, which must be in per-block shared memory (dynamic or
-// CUDAHOSTEMU_SHARED). The emulation does not model the .layout::v1
-// conditional phase and report, cp.async.mbarrier.arrive or
-// check_layout, and it does not check that multicast is used only on the
-// architectures that have it (ptxas 13.4 rejects the multicast arrive for
-// sm_121a). [MBarrierForms] lists the SASS that ptxas emits for each form. Every arrival behaves as .release and every
-// wait as .acquire, at cluster scope, so a kernel that arrives .relaxed
-// where it needs .release, or at .cta scope where a peer CTA reads, passes
-// here.
+// another CTA's barrier through an address from eg_emu_map_shared_rank, and
+// the other forms fail on one. Multicast takes the barrier, and the copy's
+// destination, at the same CTA-relative offset in each CTA of the mask,
+// which must be in per-block shared memory (dynamic or CUDAHOSTEMU_SHARED).
+// A block of a cluster whose threads all wait on its mbarriers fails once
+// no thread of the cluster can run, but while a peer waits in a cluster
+// barrier it fails only after EG_EMU_WAIT_TIMEOUT_MS. There are no
+// multicast forms of expect_tx, complete_tx, arrive.expect_tx or
+// arrive_drop, and no .cta_group::2 copies; clc.h reroutes only the parity
+// waits. The emulation does not model the .layout::v1 conditional phase and
+// report, cp.async.mbarrier.arrive or check_layout, and it does not check
+// that multicast is used only on the architectures that have it (ptxas 13.4
+// rejects the multicast arrive for sm_121a). [MBarrierForms] lists the SASS
+// that ptxas emits for each form. Every arrival behaves as .release and
+// every wait as .acquire, at cluster scope, so a kernel that arrives
+// .relaxed where it needs .release, or at .cta scope where a peer CTA
+// reads, passes here.
 //
 // What an emulator run can expose: a lost update, a protocol that deadlocks
 // or releases a barrier or wait early, a read of memory never written, a

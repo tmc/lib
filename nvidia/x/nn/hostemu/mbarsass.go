@@ -3,7 +3,7 @@ package hostemu
 // An MBarrierForm links a PTX mbarrier instruction to the cudahostemu.h
 // function that emulates it and to the SASS instruction ptxas emits for it.
 type MBarrierForm struct {
-	PTX  string // the instruction, with its operands as the probe wrote them
+	PTX  string // the instruction; count is a register, remote an address from mapa
 	Func string // the emulating function in cudahostemu.h
 	SASS string // the SYNCS instruction emitted, or "" if none is
 	Note string // other instructions emitted, or why there is no SASS
