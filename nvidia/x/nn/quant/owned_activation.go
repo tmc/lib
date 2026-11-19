@@ -401,6 +401,15 @@ func bf16ToFloat32(u uint16) float32 {
 // RoundTowardZero stays local on fp8E4M3PosTable as a host-only software
 // truncation mode: nvidia/x/cuda has no round-toward-zero E4M3 encoder, and PTX
 // cvt to e4m3x2 defines only .rn (no hardware .rz E4M3 instruction exists).
+//
+// The branch stays round-toward-zero because RoundTowardZero is a value of
+// [ActivationLayout.Rounding] that the caller selects (examples/mk maps its
+// QuantRoundTowardZero to it), documented as truncating magnitudes. The one
+// round to nearest even codec serves RoundNearestEven; rounding this branch
+// to nearest even would change the bytes of every RoundTowardZero layout.
+// The kernels of [OwnedActivationKernelSource] always round to nearest even,
+// so a RoundTowardZero layout gives different bytes on the host and on a
+// device.
 func float32ToFP8E4M3WithRounding(x float32, rounding RoundingContract) uint8 {
 	if rounding != RoundTowardZero {
 		return float32ToFP8E4M3(x)

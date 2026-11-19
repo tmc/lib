@@ -7,6 +7,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestOwnedActivationRoundTripOracle(t *testing.T) {
@@ -702,4 +704,55 @@ func oracleQuantFP8E4M3Float64(x float64, rne bool) float64 {
 		return sign * grid[lo]
 	}
 	return sign * grid[hi]
+}
+
+// TestOwnedActivationE4M3RoundTowardZero pins the RoundTowardZero branch of
+// float32ToFP8E4M3WithRounding. Each input is three quarters of the way from
+// one E4M3 code to the next, so round toward zero gives the lower code and
+// round to nearest even the upper one. The codes come from cuda.E4M3frombits,
+// not from the table the branch searches.
+func TestOwnedActivationE4M3RoundTowardZero(t *testing.T) {
+	const cols = 256
+	input := make([]float32, cols)
+	want := make([]uint8, cols)
+	input[0], want[0] = fp8E4M3Max, 0x7e // per-token scale of exactly 1
+	n := 1
+	for c := 1; c < 0x7e; c++ {
+		lo, hi := cuda.E4M3frombits(uint8(c)), cuda.E4M3frombits(uint8(c+1))
+		v := lo + 0.75*(hi-lo)
+		input[n], want[n] = v, uint8(c)
+		input[n+1], want[n+1] = -v, 0x80|uint8(c)
+		n += 2
+	}
+
+	for i, x := range input[1:n] {
+		if got := float32ToFP8E4M3WithRounding(x, RoundTowardZero); got != want[i+1] {
+			t.Errorf("float32ToFP8E4M3WithRounding(%v, RoundTowardZero) = %#02x, want %#02x", x, got, want[i+1])
+		}
+		if got := float32ToFP8E4M3WithRounding(x, RoundNearestEven); got != want[i+1]+1 {
+			t.Errorf("float32ToFP8E4M3WithRounding(%v, RoundNearestEven) = %#02x, want %#02x", x, got, want[i+1]+1)
+		}
+	}
+
+	layout, err := NewActivationLayout(ActFormatFP8PerToken, 1, cols, RoundTowardZero)
+	if err != nil {
+		t.Fatalf("NewActivationLayout: %v", err)
+	}
+	act, err := QuantizeActivation(input, layout)
+	if err != nil {
+		t.Fatalf("QuantizeActivation: %v", err)
+	}
+	defer func() {
+		if err := act.Release(); err != nil {
+			t.Errorf("Release: %v", err)
+		}
+	}()
+	if act.FP32Scales[0] != 1 {
+		t.Fatalf("scale = %v, want 1", act.FP32Scales[0])
+	}
+	for i, w := range want {
+		if got := act.Values[i]; got != w {
+			t.Errorf("Values[%d] (input %v) = %#02x, want %#02x", i, input[i], got, w)
+		}
+	}
 }
