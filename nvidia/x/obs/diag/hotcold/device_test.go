@@ -76,16 +76,17 @@ func (r *rig) load(name string, image []byte, kernel string) *module {
 	return r.function(name, m, kernel)
 }
 
-// loadPatched is load for a patched (cold) image. It skips the test when
-// the CUDA forward-compatibility stack fails the load with
-// CUDA_ERROR_UNKNOWN; see compatLoadFailure.
+// loadPatched is load for a patched (cold) image. The CUDA
+// forward-compatibility stack (libcuda 620 over kernel module 580 on the
+// GB10) fails cuModuleLoadData on these images with CUDA_ERROR_UNKNOWN,
+// while it loads the unpatched hot image of the same cubin; only that
+// failure, on that stack, skips the test. See
+// [cudatest.DriverStack.CompatLoadFailure].
 func (r *rig) loadPatched(name string, image []byte, kernel string) *module {
 	r.t.Helper()
 	m, err := cuda.LoadModule(r.dev, image)
 	if err != nil {
-		if s := liveDriverStack(r.t); compatLoadFailure(err, s) {
-			r.t.Skipf("CUDA compat stack: libcuda %s on kernel module %s fails to load patched image %s: %v", s.user, s.kernel, name, err)
-		}
+		cudatest.SkipOnCompatLoadFailure(r.t, err, "patched image "+name)
 		r.t.Fatalf("load %s: %v", name, err)
 	}
 	return r.function(name, m, kernel)

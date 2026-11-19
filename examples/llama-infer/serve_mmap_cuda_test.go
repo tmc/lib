@@ -17,6 +17,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cuda/cudatest"
 )
 
 // mmapTestCheckpoints returns the stock checkpoint and an aligned repack of
@@ -99,7 +100,7 @@ func TestServeMmapZeroCopyParityAndStartup(t *testing.T) {
 	// The compat libcuda (620.70 over kernel module 580.173 on the GB10)
 	// fails cuMemHostRegister with INVALID_VALUE on every read-only file
 	// mapping, aligned or not, where the system libcuda accepts them.
-	skipOnCUDACompatStack(t, "it refuses to register read-only file mappings")
+	cudatest.SkipOnCompatStack(t, "it refuses to register read-only file mappings")
 
 	upload, uploadTime := compileTimed(t, uploadCfg)
 	mapped, mappedTime := compileTimed(t, mappedCfg)

@@ -7,8 +7,9 @@
 // provenance in native gates, [Assert] to validate positive/negative liveness
 // controls, [RunBench] and [B] to time GPU event spans, [Observe] and
 // [CheckOutput] to verify two-fill output coverage, [RunLitmus] to run PTX
-// memory-model litmus suites, and [VerifyDeviceLayout] to check C++/Go struct
-// layouts on hardware.
+// memory-model litmus suites, [VerifyDeviceLayout] to check C++/Go struct
+// layouts on hardware, and [SkipOnCompatStack] and [SkipOnCompatLoadFailure]
+// to skip what the CUDA forward-compatibility stack is known to refuse.
 //
 // This package is outside the compatibility promise of github.com/tmc/lib/nvidia.
 package cudatest
