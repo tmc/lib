@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,9 @@ var (
 	// clock matches what a bounded wait checks besides the word it
 	// waits for, other than a poll count: a clock, a deadline or budget.
 	clock = regexp.MustCompile(`globaltimer|now_ns|clock64|deadline|budget|backstop`)
+	// clockRead matches a read of the global timer or an SM clock: the
+	// PTX special register or the CUDA builtin.
+	clockRead = regexp.MustCompile(`%(?:globaltimer|clock)|\bclock(?:64)?\s*\(`)
 	// step matches a variable the loop steps by one or by an amount.
 	step = regexp.MustCompile(`(?:\+\+|--)\s*(\w+)|\b(\w+)\s*(?:\+\+|--|[-+]=)`)
 	// qualifier matches what declares a device function, including the
@@ -237,6 +241,42 @@ scan:
 	return out
 }
 
+// clocks returns clock extended with a call of each function src defines
+// that reads a clock, directly or through another such function, so that
+// a wait bounded by a helper such as clk64() is recognised by what the
+// helper reads, not by its name.
+func clocks(src string) *regexp.Regexp {
+	reads, names := clockRead, []string(nil)
+	for {
+		n := len(names)
+		for _, m := range call.FindAllStringSubmatchIndex(src, -1) {
+			name := regexp.QuoteMeta(src[m[2]:m[3]])
+			switch name {
+			case "if", "for", "while", "switch", "return", "sizeof":
+				continue
+			}
+			if slices.Contains(names, name) {
+				continue
+			}
+			shut := closing(src, m[1]-1)
+			if shut < 0 || !strings.HasPrefix(strings.TrimLeft(src[shut+1:], " \t\r\n"), "{") {
+				continue // a call or a declaration, not a definition
+			}
+			if reads.MatchString(statement(src, shut+1)) {
+				names = append(names, name)
+			}
+		}
+		if len(names) == n {
+			break
+		}
+		reads = regexp.MustCompile(clockRead.String() + `|\b(?:` + strings.Join(names, "|") + `)\s*\(`)
+	}
+	if names == nil {
+		return clock
+	}
+	return regexp.MustCompile(clock.String() + `|\b(?:` + strings.Join(names, "|") + `)\s*\(`)
+}
+
 // Waits returns the polling loops in CUDA source src, whose first line is
 // line 1, in source order.
 //
@@ -249,9 +289,11 @@ scan:
 //
 // The loop is bounded if its text names a clock, a deadline or budget,
 // or compares a variable the loop steps against a limit, as eg_wait_ge
-// and eg_grid_barrier from [Header] do. A poll count bounds a loop only
-// where it is compared, whatever the variable's name. Comments neither
-// hide a loop nor bound one.
+// and eg_grid_barrier from [Header] do. A clock is the global timer or
+// an SM clock, or a call of a function src defines that reads one, so a
+// helper is known by what it reads, not by its name. A poll count bounds
+// a loop only where it is compared, whatever the variable's name.
+// Comments neither hide a loop nor bound one.
 //
 // The scan reads the text, not the compiled code: it is meant for
 // generated kernels and the sources in this tree, whose waits follow
@@ -264,6 +306,7 @@ func Waits(src string) []Wait {
 		alt := strings.Join(names, "|")
 		deref = regexp.MustCompile(`\*\s*(?:` + alt + `)\b|\b(?:` + alt + `)\s*(?:\[|->)`)
 	}
+	clk := clocks(src)
 	var loops []Wait
 	for _, m := range loopStart.FindAllStringSubmatchIndex(src, -1) {
 		open := m[1] - 1
@@ -314,7 +357,7 @@ func Waits(src string) []Wait {
 		loops = append(loops, Wait{
 			Line:    1 + strings.Count(src[:m[0]], "\n"),
 			Func:    fn,
-			Bounded: clock.MatchString(text) || counted(text),
+			Bounded: clk.MatchString(text) || counted(text),
 		})
 	}
 	return loops

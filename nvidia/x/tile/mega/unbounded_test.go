@@ -96,6 +96,22 @@ func TestWaits(t *testing.T) {
     while (*b == 0u) {}
     while (*c == 0u) {}
 }`, nil},
+		{"clock helper bound", `__device__ __forceinline__ unsigned long long clk() {
+    unsigned long long c;
+    asm volatile("mov.u64 %0, %%clock64;" : "=l"(c));
+    return c;
+}
+__device__ unsigned w(volatile unsigned* p) {
+    unsigned long long c0 = clk();
+    while (*p == 0u) { if (clk() - c0 > 100ull) return 1u; }
+    return 0u;
+}`, []Wait{{8, "w", true}}},
+		{"helper reading no clock", `__device__ unsigned long long clk() { return 0ull; }
+__device__ unsigned w(volatile unsigned* p) {
+    unsigned long long c0 = clk();
+    while (*p == 0u) { if (clk() - c0 > 100ull) return 1u; }
+    return 0u;
+}`, []Wait{{4, "w", false}}},
 	}
 	for _, tt := range tests {
 		got := Waits(tt.src)
