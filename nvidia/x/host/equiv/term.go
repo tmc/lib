@@ -532,20 +532,49 @@ func (b *Builder) fp(op Op, rm int, sort Sort, args ...*Term) *Term {
 	return b.intern(op, sort, 0, [2]int{rm}, "", args...)
 }
 
-func (b *Builder) FAdd(rm int, x, y *Term) *Term    { return b.fp(OpFPAdd, rm, x.sort, x, y) }
-func (b *Builder) FSub(rm int, x, y *Term) *Term    { return b.fp(OpFPSub, rm, x.sort, x, y) }
-func (b *Builder) FMul(rm int, x, y *Term) *Term    { return b.fp(OpFPMul, rm, x.sort, x, y) }
-func (b *Builder) FDiv(rm int, x, y *Term) *Term    { return b.fp(OpFPDiv, rm, x.sort, x, y) }
-func (b *Builder) FFma(rm int, x, y, z *Term) *Term { return b.fp(OpFPFma, rm, x.sort, x, y, z) }
-func (b *Builder) FSqrt(rm int, x *Term) *Term      { return b.fp(OpFPSqrt, rm, x.sort, x) }
-func (b *Builder) FNeg(x *Term) *Term               { return b.fp(OpFPNeg, 0, x.sort, x) }
-func (b *Builder) FAbs(x *Term) *Term               { return b.fp(OpFPAbs, 0, x.sort, x) }
-func (b *Builder) FIsNaN(x *Term) *Term             { return b.fp(OpFPIsNaN, 0, BoolSort, x) }
-func (b *Builder) FIsSubnormal(x *Term) *Term       { return b.fp(OpFPIsSubnormal, 0, BoolSort, x) }
-func (b *Builder) FIsNegative(x *Term) *Term        { return b.fp(OpFPIsNegative, 0, BoolSort, x) }
-func (b *Builder) FLt(x, y *Term) *Term             { return b.fp(OpFPLt, 0, BoolSort, x, y) }
-func (b *Builder) FLeq(x, y *Term) *Term            { return b.fp(OpFPLeq, 0, BoolSort, x, y) }
-func (b *Builder) FEq(x, y *Term) *Term             { return b.fp(OpFPEq, 0, BoolSort, x, y) }
+// FAdd, FMul and FFma order their commutative operands canonically, so
+// a+b and b+a are one term. IEEE 754 addition and multiplication commute
+// except for NaN payloads, which are not modeled.
+func (b *Builder) FAdd(rm int, x, y *Term) *Term {
+	x, y = order(x, y)
+	return b.fp(OpFPAdd, rm, x.sort, x, y)
+}
+func (b *Builder) FSub(rm int, x, y *Term) *Term { return b.fp(OpFPSub, rm, x.sort, x, y) }
+func (b *Builder) FMul(rm int, x, y *Term) *Term {
+	x, y = order(x, y)
+	return b.fp(OpFPMul, rm, x.sort, x, y)
+}
+func (b *Builder) FDiv(rm int, x, y *Term) *Term { return b.fp(OpFPDiv, rm, x.sort, x, y) }
+func (b *Builder) FFma(rm int, x, y, z *Term) *Term {
+	x, y = order(x, y)
+	return b.fp(OpFPFma, rm, x.sort, x, y, z)
+}
+
+// order orders two operands by the creation order of the bits they are
+// read from, which follows the kernel's loads rather than the operand
+// order an instruction happens to use.
+func order(x, y *Term) (*Term, *Term) {
+	if key(x) > key(y) {
+		return y, x
+	}
+	return x, y
+}
+
+func key(t *Term) int {
+	if t.op == OpFromBits {
+		return t.args[0].id
+	}
+	return t.id
+}
+func (b *Builder) FSqrt(rm int, x *Term) *Term { return b.fp(OpFPSqrt, rm, x.sort, x) }
+func (b *Builder) FNeg(x *Term) *Term          { return b.fp(OpFPNeg, 0, x.sort, x) }
+func (b *Builder) FAbs(x *Term) *Term          { return b.fp(OpFPAbs, 0, x.sort, x) }
+func (b *Builder) FIsNaN(x *Term) *Term        { return b.fp(OpFPIsNaN, 0, BoolSort, x) }
+func (b *Builder) FIsSubnormal(x *Term) *Term  { return b.fp(OpFPIsSubnormal, 0, BoolSort, x) }
+func (b *Builder) FIsNegative(x *Term) *Term   { return b.fp(OpFPIsNegative, 0, BoolSort, x) }
+func (b *Builder) FLt(x, y *Term) *Term        { return b.fp(OpFPLt, 0, BoolSort, x, y) }
+func (b *Builder) FLeq(x, y *Term) *Term       { return b.fp(OpFPLeq, 0, BoolSort, x, y) }
+func (b *Builder) FEq(x, y *Term) *Term        { return b.fp(OpFPEq, 0, BoolSort, x, y) }
 
 // FFromInt converts the bit vector x, read as signed if sign is set, to a
 // floating-point value of w bits with rounding mode rm.

@@ -18,6 +18,7 @@ type Kernel struct {
 	insts  []inst
 	widths map[string]int
 	loop   *loopShape
+	fused  string // why ptxas may contract mul and add, or ""
 }
 
 type loopShape struct {
@@ -62,6 +63,7 @@ func Parse(src []byte, name string) (*Kernel, error) {
 	for _, p := range pk.Params {
 		k.params = append(k.params, p.Name)
 	}
+	k.fused = contractible(insts)
 	for i, in := range insts {
 		if in.mnem == "bra" && in.target <= i {
 			if k.loop != nil {
@@ -97,10 +99,9 @@ type sym struct {
 	b    *equiv.Builder
 	th   *equiv.Thread
 	eff  *equiv.Effect
-	rec  bool                // record accesses
-	fmul map[*equiv.Term]int // unrounded f32 products, by line
-	inLp bool                // executing the loop body
-	post bool                // after the loop
+	rec  bool // record accesses
+	inLp bool // executing the loop body
+	post bool // after the loop
 	note map[string]bool
 }
 
@@ -117,7 +118,7 @@ func (k *Kernel) Effect(b *equiv.Builder, th *equiv.Thread) (*equiv.Effect, erro
 	if len(th.Params) != len(k.params) {
 		return nil, fmt.Errorf("%s has %d parameters, launch maps %d", k.name, len(k.params), len(th.Params))
 	}
-	x := &sym{k: k, b: b, th: th, eff: &equiv.Effect{}, rec: true, fmul: make(map[*equiv.Term]int), note: make(map[string]bool)}
+	x := &sym{k: k, b: b, th: th, eff: &equiv.Effect{}, rec: true, note: make(map[string]bool)}
 	cur := &state{pc: b.Bool(true), regs: make(map[string]*equiv.Term)}
 	pending := make(map[int][]*state)
 	for i := 0; i < len(k.insts); i++ {
@@ -144,8 +145,37 @@ func (k *Kernel) Effect(b *equiv.Builder, th *equiv.Thread) (*equiv.Effect, erro
 			return nil, fmt.Errorf("%s: branch past end", k.name)
 		}
 	}
+	if k.fused != "" {
+		x.unsupported("%s", k.fused)
+	}
 	sort.Strings(x.eff.Unsupported)
 	return x.eff, nil
+}
+
+// contractible reports whether ptxas may fuse a multiply and an add of
+// the kernel into fma: add, sub and mul without a rounding modifier may
+// be contracted (PTX ISA, add.f32 and mul.f32). It does not trace data
+// flow; any such mul and any such add or sub in one kernel count.
+func contractible(insts []inst) string {
+	mul, add := 0, 0
+	for _, in := range insts {
+		if in.typ() != "f32" {
+			continue
+		}
+		if _, explicit := rounding(&in); explicit {
+			continue
+		}
+		switch in.mnem {
+		case "mul":
+			mul = in.line
+		case "add", "sub":
+			add = in.line
+		}
+		if mul != 0 && add != 0 {
+			return fmt.Sprintf("line %d mul.f32 and line %d add.f32 or sub.f32 have no rounding modifier; ptxas may contract them into fma", mul, add)
+		}
+	}
+	return ""
 }
 
 func (x *sym) merge(ss []*state) *state {

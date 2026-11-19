@@ -15,8 +15,11 @@
 //
 // The proof is about the PTX. ptxas lowers it to SASS and is not part of
 // the proof. In particular add, sub and mul without a rounding modifier
-// may be contracted into fma by ptxas (PTX ISA, add.f32); a kernel that
-// feeds such a mul into such an add gets an unknown verdict.
+// may be contracted into fma by ptxas (PTX ISA, add.f32 and mul.f32), so
+// a kernel with both such a mul and such an add or sub gets an unknown
+// verdict. That rule and the full-width alignment rule for vector
+// accesses are recalled from the ISA document; the in-tree extract
+// (package ptx) does not include them.
 //
 // # Loops
 //

@@ -30,6 +30,7 @@ func TestFold(t *testing.T) {
 		{"ult", b.Ult(b.BV(0xffffffff, 32), b.BV(0, 32)), b.Bool(false)},
 		{"interned", b.Add(x, b.BV(3, 32)), b.Add(x, b.BV(3, 32))},
 		{"from to bits", b.FromBits(b.ToBits(b.FromBits(x))), b.FromBits(x)},
+		{"fadd commutes", b.FAdd(RNE, b.FromBits(b.Var("y", BVSort(32))), b.FromBits(x)), b.FAdd(RNE, b.FromBits(x), b.FromBits(b.Var("y", BVSort(32))))},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {

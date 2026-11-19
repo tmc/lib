@@ -15,7 +15,8 @@ documentation for the claim, the semantics and the trusted base.
   reproduced the violation.
 - **unknown**: anything else (timeout, unsupported instruction, a
   contraction `ptxas` may apply, a counterexample replay did not reproduce).
-- **modeled**: non-overlapping buffers, canonical NaN `0x7fffffff`,
+- **modeled**: non-overlapping buffers, full-width alignment of vector
+  accesses, NaN results are `0x7fffffff` (assumed, not verified),
   one-dimensional launches, generic = global addresses.
 - **tested**: the PTX-to-cubin step. `ptxas` is outside the proof.
 
@@ -47,7 +48,7 @@ by nvcc 13.0. Mutants are text edits applied by the test.
 | Case | Verdict | Evidence |
 |---|---|---|
 | identical | proved | |
-| commuted `add.f32` operands | proved | modeled canonical NaN |
+| commuted `add.f32` operands | proved | operands ordered by the term builder; NaN payloads not modeled |
 | reordered loads and address arithmetic | proved | |
 | block size 32 | proved | |
 | block size 96, n ≤ 2^31−96 | proved | |
@@ -62,6 +63,7 @@ by nvcc 13.0. Mutants are text edits applied by the test.
 | swapped operands of `sub` | refuted | replay: element values differ |
 | `fma.rn` versus `mul.rn` + `add.rn` | refuted | replay: values differ in the last bit |
 | store to shifted index | refuted | replay: store outside the output buffer |
+| byte load of a 4-byte element | unknown | access width outside the class |
 | `mul.f32` + `add.f32` without rounding modifiers | unknown | `ptxas` may contract them into `fma` |
 
 ## Triton vector-add candidates
@@ -72,10 +74,11 @@ Triton keeps the PTX in its cache; recompiling each cached PTX with Triton's
 own `ptxas-blackwell` (CUDA 13.1) and flags
 (`-lineinfo -suppress-debug-info -v --regAllocOptLevel=2 --gpu-name=sm_121a`)
 reproduces all 49 cubins (the baseline, 46 candidates and 2 planted ones)
-byte for byte, so the PTX is the cubin's source (tested). Third-party PTX stays out of this tree.
+byte for byte, so the PTX is the cubin's source (tested). Third-party PTX
+stays out of this tree.
 
-Against our `vector_add` (block 128, one element per thread), under each
-candidate's `.launch`:
+Eight of the 49 were run against our `vector_add` (block 128, one element
+per thread), each under its own `.launch`:
 
 | Candidate | n ≤ 2^31−1 | n % 16 == 0 |
 |---|---|---|

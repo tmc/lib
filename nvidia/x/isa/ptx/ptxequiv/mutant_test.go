@@ -182,6 +182,12 @@ func TestMutants(t *testing.T) {
 			wantFind: "store", wantWhy: "replay:",
 		},
 		{
+			name: "byte load of a 4-byte element (outside the class)", ref: "vector_add", cand: "vector_add",
+			edits:  []string{"ld.global.f32 \t%f1, [%rd8];", "ld.global.u8 \t%f1, [%rd8];"},
+			launch: oneElem(64), want: equiv.VerdictUnknown,
+			wantWhy: "match no input element size",
+		},
+		{
 			name: "mul and add without rounding modifiers (ptxas may contract)", ref: "axpy_unfused", cand: "axpy_unfused",
 			edits:  []string{"mul.rn.f32", "mul.f32", "add.rn.f32", "add.f32"},
 			launch: oneElem(64), want: equiv.VerdictUnknown,

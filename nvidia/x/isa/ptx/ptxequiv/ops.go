@@ -649,13 +649,12 @@ func (x *sym) float(s *state, in *inst) error {
 			return fmt.Errorf("unsupported %s", in.text)
 		}
 	}
-	var a, raw []*equiv.Term
+	var a []*equiv.Term
 	for i := 1; i <= nargs; i++ {
 		v, err := x.src(s, in, i, 32, false)
 		if err != nil {
 			return err
 		}
-		raw = append(raw, v)
 		f := b.FromBits(v)
 		if ftz {
 			f = x.flush(f)
@@ -686,20 +685,6 @@ func (x *sym) float(s *state, in *inst) error {
 	if ftz {
 		r = x.flush(r)
 	}
-	// add, sub and mul without a rounding modifier may be contracted
-	// into fma by the code generator (PTX ISA, add.f32 and mul.f32).
 	bits := b.ToBits(r)
-	if !explicit {
-		switch in.mnem {
-		case "mul":
-			x.fmul[bits] = in.line
-		case "add", "sub":
-			for _, o := range raw[:2] {
-				if line, ok := x.fmul[o]; ok {
-					x.unsupported("line %d mul.f32 feeds line %d %s.f32 without rounding modifiers; ptxas may contract them into fma", line, in.line, in.mnem)
-				}
-			}
-		}
-	}
 	return x.set(s, in, bits, false)
 }

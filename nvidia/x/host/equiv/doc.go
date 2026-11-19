@@ -42,17 +42,21 @@
 //
 //   - Buffers do not overlap, do not wrap the address space, and are
 //     aligned as the Launch says (CUDA allocations are 256-byte aligned).
-//   - A floating-point operation that produces a NaN writes the canonical
-//     NaN 0x7fffffff (NVIDIA behavior); NaN payloads are not modeled, so
-//     a+b and b+a are equal.
+//   - An access must be aligned to its full width, vector lanes included;
+//     a misaligned one counts as a violation.
+//   - A floating-point operation that produces a NaN writes the NaN
+//     0x7fffffff. This is assumed, not verified; NaN payloads are not
+//     modeled, so a+b and b+a are equal.
 //   - Launches are one-dimensional; generic and global addresses agree.
 //   - The front end's semantics of its instruction set (see ptxequiv).
 //
 // # Trusted base
 //
-// The front end that translates a kernel into an Effect, the SMT-LIB
-// emission in this package and the solver (z3, run as a subprocess) are
-// trusted. Counterexamples are cross-checked by a concrete interpreter
+// The front end that translates a kernel into an Effect, the term
+// simplifications and SMT-LIB emission in this package, and the solver
+// (z3, run as a subprocess) are trusted. The simplifications fold
+// constants and order the operands of IEEE add, multiply and fma, which
+// commute; z3 alone may time out proving a+b = b+a in binary32. Counterexamples are cross-checked by a concrete interpreter
 // written separately from the translator; proofs are not.
 //
 // Package equiv imports only the standard library.

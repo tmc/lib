@@ -236,8 +236,35 @@ func (ck *checker) instance(sd *side, prefix string, ctaid, tid, iter *Term) *in
 	th.Load = func(addr *Term, n int) *Term { return ck.load(sd, addr, n) }
 	in := &instance{sd: sd, th: th}
 	in.eff, in.err = sd.k.Effect(b, th)
+	if in.err == nil {
+		ck.checkWidths(in.eff)
+	}
 	in.launch = b.And(b.Ult(tid, th.NTID), b.Ult(ctaid, sd.grid))
 	return in
+}
+
+// checkWidths marks an effect inexact if an access's lane width is not
+// the element size of a buffer of its role: element indexing, coverage
+// and value comparison assume they agree.
+func (ck *checker) checkWidths(eff *Effect) {
+	ok := func(a Access, r Role) bool {
+		for _, arg := range ck.c.Args {
+			if arg.Role == r && arg.ElemBytes == a.ElemBytes {
+				return true
+			}
+		}
+		return false
+	}
+	for _, a := range eff.Loads {
+		if !ok(a, In) {
+			eff.Unsupported = append(eff.Unsupported, fmt.Sprintf("load %s: %d-byte lanes match no input element size", a.Site, a.ElemBytes))
+		}
+	}
+	for _, a := range eff.Stores {
+		if !ok(a, Out) {
+			eff.Unsupported = append(eff.Unsupported, fmt.Sprintf("store %s: %d-byte lanes do not match the output element size", a.Site, a.ElemBytes))
+		}
+	}
 }
 
 func (ck *checker) generic(sd *side, prefix string) *instance {
@@ -330,17 +357,17 @@ func (ck *checker) run() []Finding {
 		}()
 	}
 	wg.Wait()
-	// A front-end obligation makes its side's effect exact, so a
-	// counterexample that involves that side is only real if the
-	// obligation holds.
+	// A front-end obligation makes its side's effect exact, so every
+	// other verdict that involves that side rests on it, except a
+	// counterexample a concrete replay reproduced.
 	for i, j := range jobs {
 		if j.side == "" || out[i].Verdict == Proved {
 			continue
 		}
 		for k := range out {
-			if (out[k].Kernel == j.side || out[k].Kernel == "both") && out[k].Verdict == Refuted && jobs[k].side == "" && !jobs[k].replayed && k != 0 {
+			if (out[k].Kernel == j.side || out[k].Kernel == "both") && out[k].Verdict != VerdictUnknown && jobs[k].side == "" && !jobs[k].replayed && k != 0 {
 				out[k].Verdict = VerdictUnknown
-				out[k].Detail += "; not confirmed: " + j.f.Name + " is not proved"
+				out[k].Detail = strings.TrimPrefix(out[k].Detail+"; rests on unproved "+j.f.Name, "; ")
 			}
 		}
 	}
@@ -696,6 +723,9 @@ func (ck *checker) values() []*job {
 			var diff []*Term
 			for _, ra := range ri.eff.Stores {
 				for rl := 0; rl < ra.Lanes; rl++ {
+					if ra.Values[rl].sort != ca.Values[l].sort {
+						continue // inexact; checkWidths reported it
+					}
 					diff = append(diff, b.And(ra.Guard, b.Eq(off(ref, ra, rl), co), b.Not(b.Eq(ra.Values[rl], ca.Values[l]))))
 				}
 			}
