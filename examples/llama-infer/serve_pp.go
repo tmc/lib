@@ -116,3 +116,57 @@ func planServeLayerRangeStageOps(r serveLayerRange, total, outputs int, skipFina
 		HasHead:      hasHead,
 	}, nil
 }
+
+// partitionServeLayers splits [0, total) into stages contiguous non-empty
+// half-open layer ranges. Remainder layers are distributed one per stage from
+// stage 0 upward.
+func partitionServeLayers(total, stages int) ([]serveLayerRange, error) {
+	if total <= 0 {
+		return nil, fmt.Errorf("serve pp: invalid layer count %d", total)
+	}
+	if stages <= 0 || stages > total {
+		return nil, fmt.Errorf("serve pp: invalid stage count %d for %d layers", stages, total)
+	}
+	base, rem := total/stages, total%stages
+	out := make([]serveLayerRange, stages)
+	lo := 0
+	for i := range stages {
+		n := base
+		if i < rem {
+			n++
+		}
+		out[i] = serveLayerRange{lo: lo, hi: lo + n}
+		lo += n
+	}
+	return out, nil
+}
+
+// servePPHandoffMode selects how hidden states move between adjacent stages.
+type servePPHandoffMode int
+
+const (
+	// ppHandoffSameDeviceD2D uses an event-ordered async device-to-device copy
+	// between two streams on the same GPU.
+	ppHandoffSameDeviceD2D servePPHandoffMode = iota
+	// ppHandoffPeerAsync uses an event-ordered CopyFromPeerAsync between two
+	// distinct GPUs. UNTESTED on single-GPU hosts.
+	ppHandoffPeerAsync
+)
+
+func (m servePPHandoffMode) String() string {
+	switch m {
+	case ppHandoffSameDeviceD2D:
+		return "same-device-d2d"
+	case ppHandoffPeerAsync:
+		return "peer-async"
+	default:
+		return fmt.Sprintf("handoff-mode(%d)", int(m))
+	}
+}
+
+func selectPPHandoffMode(srcOrdinal, dstOrdinal int) servePPHandoffMode {
+	if srcOrdinal == dstOrdinal {
+		return ppHandoffSameDeviceD2D
+	}
+	return ppHandoffPeerAsync
+}

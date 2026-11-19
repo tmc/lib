@@ -200,3 +200,41 @@ func TestServeCUDALayerRangeWiring(t *testing.T) {
 		t.Error("(*serveStep).ops does not guard final-norm/lm-head with s.hasHead()")
 	}
 }
+
+func TestPartitionServeLayers(t *testing.T) {
+	tests := []struct {
+		name    string
+		total   int
+		stages  int
+		want    []serveLayerRange
+		wantErr bool
+	}{
+		{"16-by-2", 16, 2, []serveLayerRange{{0, 8}, {8, 16}}, false},
+		{"22-by-2", 22, 2, []serveLayerRange{{0, 11}, {11, 22}}, false},
+		{"16-by-3", 16, 3, []serveLayerRange{{0, 6}, {6, 11}, {11, 16}}, false},
+		{"16-by-4", 16, 4, []serveLayerRange{{0, 4}, {4, 8}, {8, 12}, {12, 16}}, false},
+		{"zero-stages", 16, 0, nil, true},
+		{"too-many-stages", 4, 5, nil, true},
+		{"zero-layers", 0, 2, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := partitionServeLayers(tt.total, tt.stages)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("partitionServeLayers(%d, %d) err=%v, wantErr=%v", tt.total, tt.stages, err, tt.wantErr)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("partitionServeLayers(%d, %d) = %v, want %v", tt.total, tt.stages, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSelectPPHandoffMode(t *testing.T) {
+	if got := selectPPHandoffMode(0, 0); got != ppHandoffSameDeviceD2D || got.String() != "same-device-d2d" {
+		t.Errorf("same device mode = %v (%q), want same-device-d2d", got, got.String())
+	}
+	if got := selectPPHandoffMode(0, 1); got != ppHandoffPeerAsync || got.String() != "peer-async" {
+		t.Errorf("distinct device mode = %v (%q), want peer-async", got, got.String())
+	}
+}
