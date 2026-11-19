@@ -8,11 +8,12 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/host/eval"
 	"github.com/tmc/lib/nvidia/x/tile/layout"
 )
 
 func TestUE8M0AndFP6Packing(t *testing.T) {
-	// 1. Verify EncodeUE8M0 and DecodeUE8M0 match cudadtype across all 256 codes and boundaries.
+	// 1. Verify EncodeUE8M0 and DecodeUE8M0 match cuda across all 256 codes and boundaries.
 	for c := range 256 {
 		b := uint8(c)
 		if got, want := math.Float32bits(DecodeUE8M0(b)), math.Float32bits(cuda.E8M0frombits(b)); got != want {
@@ -298,6 +299,78 @@ func TestEncodeE2M1(t *testing.T) {
 	for c := range uint8(16) {
 		if got := EncodeE2M1(FromE2M1(c)); got != c && !(c == 0x8 && got == 0x8) {
 			t.Errorf("EncodeE2M1(FromE2M1(%#x)) = %#x", c, got)
+		}
+	}
+}
+
+// TestEncodeUE8M0MatchesCudaSweep sweeps EncodeUE8M0 and FromUE8M0Bits against
+// x/cuda across Stride: 257 (16,711,936 float32 patterns across all 10 IEEE
+// classes) plus all 524,288 upper-16-bit binade/subnormal/tie/non-finite
+// boundary patterns, with eval.Control and a perturbed-reference Sweep check.
+func TestEncodeUE8M0MatchesCudaSweep(t *testing.T) {
+	for c := range 256 {
+		b := uint8(c)
+		if got, want := math.Float32bits(FromUE8M0Bits(b)), math.Float32bits(cuda.E8M0frombits(b)); got != want {
+			t.Fatalf("FromUE8M0Bits(%#02x) bits=%#08x, want %#08x", b, got, want)
+		}
+	}
+	wantUE8M0 := func(x uint32) uint32 {
+		f := math.Float32frombits(x)
+		if f <= 0 {
+			return 0
+		}
+		return uint32(cuda.E8M0bits(f))
+	}
+	spec := eval.Spec{
+		In:     eval.Float32,
+		Stride: 257,
+		Eval: func(in, out []uint32) error {
+			for i, x := range in {
+				out[i] = uint32(EncodeUE8M0(math.Float32frombits(x)))
+			}
+			return nil
+		},
+		Want: wantUE8M0,
+	}
+	controls := []uint32{
+		0x00000000, 0x80000000, 0x00400001, 0x80400001,
+		0x3f800000, 0xbf800000, 0x7f800000, 0xff800000,
+		0x7fc00000, 0xffc00001,
+	}
+	if err := eval.Control(spec, controls); err != nil {
+		t.Fatalf("Control: %v", err)
+	}
+	badSpec := spec
+	badSpec.Stride = 65537
+	badSpec.Want = func(x uint32) uint32 {
+		if x == 0x3f800000 || x == 0x00000000 {
+			return wantUE8M0(x) ^ 1
+		}
+		return wantUE8M0(x)
+	}
+	badTally, err := eval.Sweep(badSpec)
+	if err != nil {
+		t.Fatalf("perturbed Sweep: %v", err)
+	}
+	if badTally.Mismatches() == 0 {
+		t.Fatal("perturbed Sweep mismatches = 0, want > 0")
+	}
+
+	tally, err := eval.Sweep(spec)
+	if err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if err := tally.Err(); err != nil {
+		t.Fatalf("%v", err)
+	}
+
+	lows := []uint32{0x0000, 0x0001, 0x3fff, 0x4000, 0x7fff, 0x8000, 0x8001, 0xffff}
+	for hi := range uint32(1 << 16) {
+		for _, lo := range lows {
+			x := hi<<16 | lo
+			if g, w := uint32(EncodeUE8M0(math.Float32frombits(x))), wantUE8M0(x); g != w {
+				t.Fatalf("boundary %#08x: got %#02x, want %#02x", x, g, w)
+			}
 		}
 	}
 }

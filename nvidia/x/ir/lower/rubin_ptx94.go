@@ -83,35 +83,15 @@ func UnpackUE5M3x2(packed uint16) (lo, hi float32) {
 }
 
 // ToUE8M0 encodes a positive scale factor as an unsigned 8-bit exponent-only
-// UE8M0 byte (bias 127) by rounding up to the next power of two (ceil_pow2).
-// Non-positive inputs return 0x00 (2^-127); NaN returns 0xff.
+// UE8M0 byte (bias 127) via [cuda.E8M0bits] (ceil power of two, saturating
+// s <= 2^-127 to 0x00, subnormals in (2^-127, 2^-126) to 0x01, and s >= 2^127
+// including +Inf to 0xfe). Non-positive inputs (including -0.0 and -Inf)
+// return 0x00; NaN returns 0xff.
 func ToUE8M0(s float32) uint8 {
-	bits := math.Float32bits(s)
-	if bits&0x7fffffff > 0x7f800000 {
-		return 0xff
+	if s <= 0 {
+		return 0
 	}
-	if bits&0x80000000 != 0 || bits == 0 {
-		return 0x00
-	}
-	if s <= float32(math.Ldexp(1.0, -127)) {
-		return 0x00
-	}
-	exp := int((bits >> 23) & 0xff)
-	mant := bits & 0x7fffff
-	if exp == 0 {
-		return 0x00
-	}
-	if exp >= 0xff {
-		return 0xfe
-	}
-	e := exp
-	if mant != 0 {
-		e++
-	}
-	if e > 254 {
-		e = 254
-	}
-	return uint8(e)
+	return cuda.E8M0bits(s)
 }
 
 // FromUE8M0 decodes an unsigned 8-bit UE8M0 power-of-two scale byte (bias 127)

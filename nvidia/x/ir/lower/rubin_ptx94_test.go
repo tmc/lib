@@ -3,10 +3,12 @@ package lower
 import (
 	"bytes"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/cuda"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
+	hosteval "github.com/tmc/lib/nvidia/x/host/eval"
 )
 
 func TestRubinUE8M0Parity(t *testing.T) {
@@ -15,6 +17,111 @@ func TestRubinUE8M0Parity(t *testing.T) {
 		if got, want := math.Float32bits(FromUE8M0(b)), math.Float32bits(cuda.E8M0frombits(b)); got != want {
 			t.Fatalf("FromUE8M0(%#02x) bits=%#08x, want %#08x", b, got, want)
 		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		u    uint32
+		want uint8
+	}{
+		{"+0", 0x00000000, 0x00},
+		{"-0", 0x80000000, 0x00},
+		{"-1", 0xbf800000, 0x00},
+		{"-inf", 0xff800000, 0x00},
+		{"2^-127", 0x00400000, 0x00},
+		{"above 2^-127 subnormal", 0x00400001, 0x01},
+		{"max subnormal", 0x007fffff, 0x01},
+		{"min normal 2^-126", 0x00800000, 0x01},
+		{"1.0", 0x3f800000, 0x7f},
+		{"1.5", 0x3fc00000, 0x80},
+		{"+inf", 0x7f800000, 0xfe},
+		{"+qnan", 0x7fc00000, 0xff},
+		{"-qnan", 0xffc00000, 0xff},
+		{"-snan", 0xff800001, 0xff},
+	} {
+		if got := ToUE8M0(math.Float32frombits(tc.u)); got != tc.want {
+			t.Fatalf("ToUE8M0(%s %#08x) = %#02x, want %#02x", tc.name, tc.u, got, tc.want)
+		}
+	}
+}
+
+// TestRubinFP8HelpersMatchCudaSweep sweeps ToUE8M0 against x/cuda across a
+// prime stride (Stride: 257, 16,711,936 float32 patterns across all 10 IEEE
+// classes) plus all 524,288
+// upper-16-bit binade/subnormal/tie/non-finite boundary patterns, with both
+// hosteval.Control and an explicit perturbed-reference Sweep positive control.
+func TestRubinFP8HelpersMatchCudaSweep(t *testing.T) {
+	wantUE8M0 := func(x uint32) uint32 {
+		f := math.Float32frombits(x)
+		if f <= 0 {
+			return 0
+		}
+		return uint32(cuda.E8M0bits(f))
+	}
+	controls := []uint32{
+		0x00000000, 0x80000000, 0x00400001, 0x80400001,
+		0x3f800000, 0xbf800000, 0x7f800000, 0xff800000,
+		0x7fc00000, 0xffc00001,
+	}
+	lows := []uint32{0x0000, 0x0001, 0x3fff, 0x4000, 0x7fff, 0x8000, 0x8001, 0xffff}
+
+	for _, tc := range []struct {
+		name string
+		got  func(float32) uint8
+		want func(uint32) uint32
+	}{
+		{"ToUE8M0", ToUE8M0, wantUE8M0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := hosteval.Spec{
+				In:     hosteval.Float32,
+				Stride: 257,
+				Eval: func(in, out []uint32) error {
+					for i, x := range in {
+						out[i] = uint32(tc.got(math.Float32frombits(x)))
+					}
+					return nil
+				},
+				Want: tc.want,
+			}
+			if err := hosteval.Control(spec, controls); err != nil {
+				t.Fatalf("Control: %v", err)
+			}
+			// Explicit perturbed-reference Sweep positive control.
+			badSpec := spec
+			badSpec.Stride = 65537
+			badSpec.Want = func(x uint32) uint32 {
+				w := tc.want(x)
+				if x == 0x00000000 {
+					return w ^ 1
+				}
+				return w
+			}
+			badTally, err := hosteval.Sweep(badSpec)
+			if err != nil {
+				t.Fatalf("perturbed Sweep: %v", err)
+			}
+			if badTally.Mismatches() != 1 {
+				t.Fatalf("perturbed Sweep mismatches = %d, want 1", badTally.Mismatches())
+			}
+
+			tally, err := hosteval.Sweep(spec)
+			if err != nil {
+				t.Fatalf("Sweep: %v", err)
+			}
+			if err := tally.Err(); err != nil {
+				t.Fatalf("%v", err)
+			}
+
+			for hi := range uint32(1 << 16) {
+				for _, lo := range lows {
+					x := hi<<16 | lo
+					if g, w := uint32(tc.got(math.Float32frombits(x))), tc.want(x); g != w {
+						t.Fatalf("boundary %#08x: got %#02x, want %#02x", x, g, w)
+					}
+				}
+			}
+		})
 	}
 }
 
