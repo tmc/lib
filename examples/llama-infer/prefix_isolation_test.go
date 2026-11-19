@@ -497,7 +497,7 @@ func TestPrefixIsolationModel(t *testing.T) {
 	}{
 		{1, 4, 128, ^uint64(0)}, {2, 4, 128, ^uint64(0)}, {3, 4, 128, ^uint64(0)},
 		{1, 6, 256, ^uint64(0)}, {2, 6, 256, ^uint64(0)}, {3, 6, 256, ^uint64(0)},
-		{1, 4, 128, 0xff}, {2, 6, 256, 0xff}, {3, 4, 128, 3},
+		{1, 4, 128, 0xff}, {2, 6, 256, 0xff}, {3, 4, 128, 3}, {1, 4, 128, 0},
 	} {
 		seed := run.seed
 		kvHashMask = run.mask

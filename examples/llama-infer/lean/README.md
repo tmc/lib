@@ -72,10 +72,13 @@ it does not build, so the Go side of the tie is `isoServer` in
 - **Differential test.** TestPrefixIsolationModel (../prefix_isolation_test.go)
   builds `prefixtrace` with lake and runs long-session traces through the Go
   code and the model, then compares every slot choice, match, restore,
-  store, ledger and counter line on 9 long-session traces of 400 to 650
-  lines. Three cut kv's block hashes to 8 or 2 bits, so that hashes collide
-  and the token and lineage checks reject resident blocks. It skips when
-  lake is absent.
+  store, ledger and counter line on 10 long-session traces of 400 to 650
+  lines. Four cut kv's block hashes to 8, 2 or 0 bits, so that hashes
+  collide and the token and lineage checks reject resident blocks; with 0
+  bits every block hash is equal. It skips only when lake is not on PATH;
+  a failed lake build fails it. The examples module replaces go-iroh with
+  ../../go-iroh, so a lib worktree needs a go-iroh checkout beside it (or a
+  go.work) for the test to build at all.
 - **Planted mutants.** Each must make the Go code differ from the model on
   some trace, and agree with the model's own copy of the mutant on every
   trace: `servePrefixReuseMutant` (`-trust`), `servePrefixCounterMutant`
