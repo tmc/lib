@@ -33,6 +33,13 @@ func newServeSlotKV(numSlots int) *serveSlotKV {
 // least one suffix token always runs through prefill to produce next-token
 // logits.
 func (s *serveSlotKV) matchedPrefix(slot int, prompt []int32) int {
+	return s.prefix(slot, prompt, servePrefixReuseMutant)
+}
+
+// prefix returns matchedPrefix's match. With trust, the planted reuse
+// mutant, it stops comparing at the first differing token and counts every
+// resident token the prompt could have matched as matched.
+func (s *serveSlotKV) prefix(slot int, prompt []int32, trust bool) int {
 	if s == nil || slot < 0 || slot >= len(s.slots) || len(prompt) <= servePrefixBlockTokens {
 		return 0
 	}
@@ -45,6 +52,9 @@ func (s *serveSlotKV) matchedPrefix(slot int, prompt []int32) int {
 	lcp := 0
 	for lcp < maxCmp && e.tokens[lcp] == prompt[lcp] {
 		lcp++
+	}
+	if trust {
+		lcp = maxCmp
 	}
 	if lcp >= len(prompt) {
 		lcp = len(prompt) - 1
@@ -65,11 +75,11 @@ func (s *serveSlotKV) selectFreeSlot(free []int, prompt []int32, enabled bool) (
 		return bestIdx, 0
 	}
 	bestSlot := free[bestIdx]
-	bestMatch := s.matchedPrefix(bestSlot, prompt)
+	bestMatch := s.prefix(bestSlot, prompt, false)
 	bestLastUsed := s.slotLastUsed(bestSlot)
 	for i := len(free) - 2; i >= 0; i-- {
 		slot := free[i]
-		m := s.matchedPrefix(slot, prompt)
+		m := s.prefix(slot, prompt, false)
 		lu := s.slotLastUsed(slot)
 		if m > bestMatch || (m == bestMatch && lu < bestLastUsed) {
 			bestIdx = i
@@ -78,7 +88,7 @@ func (s *serveSlotKV) selectFreeSlot(free []int, prompt []int32, enabled bool) (
 			bestLastUsed = lu
 		}
 	}
-	return bestIdx, bestMatch
+	return bestIdx, s.matchedPrefix(bestSlot, prompt)
 }
 
 func (s *serveSlotKV) slotLastUsed(slot int) uint64 {

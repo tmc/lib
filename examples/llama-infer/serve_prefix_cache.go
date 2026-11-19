@@ -63,8 +63,12 @@ func (s *servePrefixCacheState) observePromptWithSlot(tokens []int32, slotCached
 		usePool = true
 	}
 	s.totalTokens.Add(uint64(len(tokens)))
-	if cachedTokens > 0 {
-		s.hitsTokens.Add(uint64(cachedTokens))
+	hits := cachedTokens
+	if servePrefixCounterMutant {
+		hits = len(tokens) - 1
+	}
+	if hits > 0 {
+		s.hitsTokens.Add(uint64(hits))
 		s.hitsPrompts.Add(1)
 	} else {
 		s.missPrompts.Add(1)
