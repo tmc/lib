@@ -5,8 +5,8 @@ package quant
 import (
 	"errors"
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"math"
-	"sort"
 )
 
 // Errors the block quantizers and decoders wrap, so that callers and
@@ -45,6 +45,8 @@ func (r ScaleRecipe) String() string {
 
 const fp8E4M3Max = 448.0
 
+// fp8E4M3PosTable retains the 127 non-NaN positive E4M3 magnitudes for
+// float32ToFP8E4M3WithRounding's RoundTowardZero branch.
 var fp8E4M3PosTable = func() [127]float64 {
 	var t [127]float64
 	for code := 0; code < 127; code++ {
@@ -60,46 +62,12 @@ var fp8E4M3PosTable = func() [127]float64 {
 }()
 
 func float32ToFP8E4M3(x float32) uint8 {
-	sign := uint8(0)
-	v := float64(x)
-	if math.Signbit(v) {
-		sign = 0x80
-		v = -v
-	}
-	if math.IsNaN(v) {
-		return sign | 0x7F
-	}
-	if v >= fp8E4M3Max {
-		return sign | 0x7E
-	}
-	if v == 0 {
-		return sign
-	}
-	hi := sort.Search(len(fp8E4M3PosTable), func(i int) bool {
-		return fp8E4M3PosTable[i] >= v
-	})
-	if hi == 0 {
-		return sign
-	}
-	lo := hi - 1
-	dl := v - fp8E4M3PosTable[lo]
-	du := fp8E4M3PosTable[hi] - v
-	if dl < du || (dl == du && lo%2 == 0) {
-		return sign | uint8(lo)
-	}
-	return sign | uint8(hi)
+	return cuda.E4M3bits(x)
 }
 
 func fp8E4M3ToFloat32(b uint8) (float32, bool) {
-	mag := b & 0x7F
-	if mag == 0x7F {
-		return float32(math.NaN()), false
-	}
-	val := float32(fp8E4M3PosTable[mag])
-	if b&0x80 != 0 {
-		val = -val
-	}
-	return val, true
+	v := cuda.E4M3frombits(b)
+	return v, !math.IsNaN(float64(v))
 }
 
 // QuantizeScaleUE8M0 returns the UE8M0 (OCP E8M0) biased exponent of the
