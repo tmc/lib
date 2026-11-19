@@ -14,6 +14,22 @@ func (b *Builder) MakeToken() string {
 	return tok
 }
 
+// JoinTokens joins tokens into one ordering token. It panics if tokens is
+// empty, returns tokens[0] unchanged when given one token, and emits
+// cuda_tile.join_tokens when given two or more.
+func (b *Builder) JoinTokens(tokens ...string) string {
+	switch len(tokens) {
+	case 0:
+		panic("tilebuild: JoinTokens with no tokens")
+	case 1:
+		return tokens[0]
+	default:
+		tok := b.Name("tok")
+		b.Emit([]string{tok}, "join_tokens", tokens, "", tileir.Token)
+		return tok
+	}
+}
+
 // OffsetPtr emits the pointers basePtr+idxI64 as a tile of the given
 // shape. basePtr is a scalar pointer to f32, reshaped and broadcast to
 // shape first; idxI64 is an i64 tile of that shape counting elements.
