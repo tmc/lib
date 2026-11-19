@@ -27,6 +27,9 @@ var (
 	// an acquire-load helper.
 	poll        = regexp.MustCompile(`volatile\s+[\w\s]*\*|\bld(\.\w+)*\.(acquire|relaxed|volatile)\b|ld_acquire|load_acquire`)
 	volatileVar = regexp.MustCompile(`volatile\s+[\w\s]*\*\s*(?:const\s+|__restrict__\s+)*(\w+)\s*[=,)]`)
+	// starred matches a later declarator that is a pointer, as *pong in
+	// volatile T *ping = p, *pong = ping + 1.
+	starred = regexp.MustCompile(`^\s*\*\s*(?:const\s+|__restrict__\s+|volatile\s+)*(\w+)`)
 	// clock matches what a bounded wait checks besides the word it
 	// waits for, other than a poll count: a clock, a deadline or budget.
 	clock = regexp.MustCompile(`globaltimer|now_ns|clock64|deadline|budget|backstop`)
@@ -173,6 +176,67 @@ func withoutLoops(text string) string {
 	return string(b)
 }
 
+// volatileNames returns, quoted for a regexp, the variables src declares
+// as volatile pointers: the first declarator after volatile, and each
+// later declarator of the same declaration that starts with *. A later
+// parameter is not one: it names its own type.
+func volatileNames(src string) []string {
+	var names []string
+	for _, m := range volatileVar.FindAllStringSubmatchIndex(src, -1) {
+		names = append(names, regexp.QuoteMeta(src[m[2]:m[3]]))
+		if src[m[1]-1] == ')' {
+			continue
+		}
+		for _, d := range declarators(src[m[1]-1:]) {
+			if v := starred.FindStringSubmatch(d); v != nil {
+				names = append(names, regexp.QuoteMeta(v[1]))
+			}
+		}
+	}
+	return names
+}
+
+// declarators returns the declarators that follow the first one in the
+// declaration or parameter list s continues, where s starts at the '=' or
+// ',' that ends the first declarator's name. It splits at commas outside
+// brackets and stops at a ';' or at the bracket that closes the list.
+func declarators(s string) []string {
+	var out []string
+	depth, start := 0, -1
+	if s[0] == ',' {
+		start = 1
+	}
+	end := len(s)
+scan:
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth < 0 {
+				end = i
+				break scan
+			}
+		case ';':
+			if depth == 0 {
+				end = i
+				break scan
+			}
+		case ',':
+			if depth == 0 {
+				if start >= 0 {
+					out = append(out, s[start:i])
+				}
+				start = i + 1
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, s[start:end])
+	}
+	return out
+}
+
 // Waits returns the polling loops in CUDA source src, whose first line is
 // line 1, in source order.
 //
@@ -196,11 +260,7 @@ func withoutLoops(text string) string {
 func Waits(src string) []Wait {
 	src = stripComments(src)
 	var deref *regexp.Regexp
-	if m := volatileVar.FindAllStringSubmatch(src, -1); m != nil {
-		var names []string
-		for _, v := range m {
-			names = append(names, regexp.QuoteMeta(v[1]))
-		}
+	if names := volatileNames(src); names != nil {
 		alt := strings.Join(names, "|")
 		deref = regexp.MustCompile(`\*\s*(?:` + alt + `)\b|\b(?:` + alt + `)\s*(?:\[|->)`)
 	}

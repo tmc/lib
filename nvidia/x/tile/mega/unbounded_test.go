@@ -87,6 +87,15 @@ func TestWaits(t *testing.T) {
     unsigned done = 0;
     while (!done) { asm volatile("mbarrier.try_wait.parity.shared::cta.b64 p, [%1], 0;" : "=r"(done) : "r"(s)); }
 }`, nil},
+		{"second volatile declarator", `__device__ void w(unsigned long long* mail) {
+    volatile unsigned long long *ping = mail + f(1, 2), *pong = ping + 1;
+    while (*pong == 0ull) {}
+}`, []Wait{{3, "w", false}}},
+		{"only starred declarators are volatile pointers", `__device__ void w(volatile unsigned* a, unsigned* b, unsigned* c) {
+    volatile unsigned *x = g(a, *c), y = 0u;
+    while (*b == 0u) {}
+    while (*c == 0u) {}
+}`, nil},
 	}
 	for _, tt := range tests {
 		got := Waits(tt.src)
