@@ -3,6 +3,7 @@ package tileir_test
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
@@ -106,37 +107,73 @@ func TestASTBytecodeFloat4Conversions(t *testing.T) {
 func TestASTBytecodeFloat4ViewRefusals(t *testing.T) {
 	v135 := tileir.BytecodeVersion{Major: 13, Minor: 5}
 	ptr := tileir.NewTile(nil, tileir.NewPointer(tileir.Float4E2M1))
+	i32 := tileir.NewTile(nil, tileir.Int32)
+	rows := tileir.NewTile([]int64{4}, tileir.Int32)
 	tv := &tileir.TensorViewType{Shape: []int64{8, 16}, Strides: []int64{16, 1}, ElementType: tileir.Float4E2M1}
+	pvOut := &tileir.PartitionViewType{TileShape: []int64{4, 8}, View: tv}
+	const weak = "{memory_ordering_semantics = weak}"
 
-	oddStep := &tileir.Module{Functions: []*tileir.Function{{
-		Name:   "odd_step",
-		Entry:  true,
-		Params: []*tileir.Param{{Name: "%p", TypeVal: ptr}},
-		Operations: []*tileir.Operation{
-			{OpCode: "cuda_tile.make_tensor_view", Results: []string{"%tv"}, Operands: []string{"%p"}, TypeVal: tv},
-			{OpCode: "cuda_tile.make_strided_view", Results: []string{"%sv"}, Operands: []string{"%tv"}, TypeVal: &tileir.StridedViewType{
-				TileShape: []int64{4, 8}, TraversalStrides: []int64{2, 3}, View: tv, Padding: tileir.PadZero,
-			}},
-			{OpCode: "cuda_tile.return"},
-		},
-	}}}
-	if data, err := oddStep.EncodeBytecodeVersion(v135); data != nil || !errors.Is(err, tileir.ErrUnsupportedASTEncoding) {
-		t.Fatalf("odd 4-bit strided_view packing step accepted: %x, %v", data, err)
+	stridedMod := func(packStep int64) *tileir.Module {
+		sv := &tileir.StridedViewType{
+			TileShape: []int64{4, 8}, TraversalStrides: []int64{2, packStep}, View: tv, Padding: tileir.PadZero,
+		}
+		loadRes := tileir.NewFunction(nil, []tileir.Type{sv.TileType(), tileir.Token})
+		return &tileir.Module{Name: "m", Functions: []*tileir.Function{{
+			Name:   "strided_f4",
+			Entry:  true,
+			Params: []*tileir.Param{{Name: "%in", TypeVal: ptr}, {Name: "%out", TypeVal: ptr}},
+			Operations: []*tileir.Operation{
+				{OpCode: "cuda_tile.make_token", Results: []string{"%t0"}, TypeVal: tileir.Token},
+				{OpCode: "cuda_tile.constant", Results: []string{"%c0"}, TypeVal: i32, Attributes: "{value = 0}"},
+				{OpCode: "cuda_tile.make_tensor_view", Results: []string{"%tvin"}, Operands: []string{"%in"}, TypeVal: tv},
+				{OpCode: "cuda_tile.make_strided_view", Results: []string{"%sv"}, Operands: []string{"%tvin"}, TypeVal: sv},
+				{OpCode: "cuda_tile.make_tensor_view", Results: []string{"%tvout"}, Operands: []string{"%out"}, TypeVal: tv},
+				{OpCode: "cuda_tile.make_partition_view", Results: []string{"%pv"}, Operands: []string{"%tvout"}, TypeVal: pvOut},
+				{OpCode: "cuda_tile.load_view_tko", Results: []string{"%x", "%t1"}, Operands: []string{"%sv", "%c0", "%c0", "%t0"}, Attributes: weak, TypeVal: loadRes},
+				{OpCode: "cuda_tile.store_view_tko", Results: []string{"%t2"}, Operands: []string{"%x", "%pv", "%c0", "%c0", "%t1"}, Attributes: weak, TypeVal: tileir.Token},
+				{OpCode: "cuda_tile.return"},
+			},
+		}}}
+	}
+	if _, err := stridedMod(4).EncodeBytecodeVersion(v135); err != nil {
+		t.Fatalf("even 4-bit strided_view packing step rejected: %v", err)
+	}
+	if data, err := stridedMod(3).EncodeBytecodeVersion(v135); data != nil || !errors.Is(err, tileir.ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "strided view 4-bit traversal stride 3 along unit-stride axis 1 is odd") {
+		t.Fatalf("odd 4-bit strided_view packing step = (%x, %v), want odd traversal stride refusal", data, err)
 	}
 
-	sparsePacking := &tileir.Module{Functions: []*tileir.Function{{
-		Name:   "sparse_packing",
-		Entry:  true,
-		Params: []*tileir.Param{{Name: "%p", TypeVal: ptr}},
-		Operations: []*tileir.Operation{
-			{OpCode: "cuda_tile.make_tensor_view", Results: []string{"%tv"}, Operands: []string{"%p"}, TypeVal: tv},
-			{OpCode: "cuda_tile.make_gather_scatter_view", Results: []string{"%gv"}, Operands: []string{"%tv"}, TypeVal: &tileir.GatherScatterViewType{
-				TileShape: []int64{4, 8}, View: tv, SparseDim: 1, Padding: tileir.PadZero,
-			}},
-			{OpCode: "cuda_tile.return"},
-		},
-	}}}
-	if data, err := sparsePacking.EncodeBytecodeVersion(v135); data != nil || !errors.Is(err, tileir.ErrUnsupportedASTEncoding) {
-		t.Fatalf("gather_scatter_view with sparse_dim on 4-bit packing dimension accepted: %x, %v", data, err)
+	gatherMod := func(sparseDim int) *tileir.Module {
+		gv := &tileir.GatherScatterViewType{
+			TileShape: []int64{4, 8}, View: tv, SparseDim: sparseDim, Padding: tileir.PadZero,
+		}
+		idxDim0, idxDim1 := "%idx", "%c0"
+		idxTy := rows
+		if sparseDim == 1 {
+			idxDim0, idxDim1 = "%c0", "%idx"
+			idxTy = tileir.NewTile([]int64{8}, tileir.Int32)
+		}
+		loadRes := tileir.NewFunction(nil, []tileir.Type{gv.TileType(), tileir.Token})
+		return &tileir.Module{Name: "m", Functions: []*tileir.Function{{
+			Name:   "gather_f4",
+			Entry:  true,
+			Params: []*tileir.Param{{Name: "%in", TypeVal: ptr}, {Name: "%out", TypeVal: ptr}, {Name: "%idx", TypeVal: idxTy}},
+			Operations: []*tileir.Operation{
+				{OpCode: "cuda_tile.make_token", Results: []string{"%t0"}, TypeVal: tileir.Token},
+				{OpCode: "cuda_tile.constant", Results: []string{"%c0"}, TypeVal: i32, Attributes: "{value = 0}"},
+				{OpCode: "cuda_tile.make_tensor_view", Results: []string{"%tvin"}, Operands: []string{"%in"}, TypeVal: tv},
+				{OpCode: "cuda_tile.make_gather_scatter_view", Results: []string{"%gv"}, Operands: []string{"%tvin"}, TypeVal: gv},
+				{OpCode: "cuda_tile.make_tensor_view", Results: []string{"%tvout"}, Operands: []string{"%out"}, TypeVal: tv},
+				{OpCode: "cuda_tile.make_partition_view", Results: []string{"%pv"}, Operands: []string{"%tvout"}, TypeVal: pvOut},
+				{OpCode: "cuda_tile.load_view_tko", Results: []string{"%x", "%t1"}, Operands: []string{"%gv", idxDim0, idxDim1, "%t0"}, Attributes: weak, TypeVal: loadRes},
+				{OpCode: "cuda_tile.store_view_tko", Results: []string{"%t2"}, Operands: []string{"%x", "%pv", "%c0", "%c0", "%t1"}, Attributes: weak, TypeVal: tileir.Token},
+				{OpCode: "cuda_tile.return"},
+			},
+		}}}
+	}
+	if _, err := gatherMod(0).EncodeBytecodeVersion(v135); err != nil {
+		t.Fatalf("non-packing sparse_dim 0 gather_scatter_view rejected: %v", err)
+	}
+	if data, err := gatherMod(1).EncodeBytecodeVersion(v135); data != nil || !errors.Is(err, tileir.ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "gather/scatter view of f4E2M1FN cannot use unit-stride packing dimension 1 as sparse_dim") {
+		t.Fatalf("packing sparse_dim 1 gather_scatter_view = (%x, %v), want packing sparse_dim refusal", data, err)
 	}
 }
