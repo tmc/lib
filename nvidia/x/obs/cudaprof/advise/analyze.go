@@ -162,6 +162,7 @@ func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceS
 	}
 	auditPreciseFloatMath(cap, report, mathKernels, math, frames)
 	auditElectedBulkCopies(report, disasm, modules)
+	auditSM121Codegen(report, disasm, modules, images)
 
 	if disasm != nil {
 		// No default: an occupancy figure computed for an architecture the
