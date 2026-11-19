@@ -21,6 +21,9 @@ func TestTypedOpTable(t *testing.T) {
 	}{
 		{"Const/i8", tileir.Int8, "cuda_tile.constant ", func(b *tilebuild.Builder, x string) { b.Const("c", tileir.Int8, 0x80, lanes) }},
 		{"Const/i1", tileir.Int1, "cuda_tile.constant ", func(b *tilebuild.Builder, x string) { b.Const("c", tileir.Int1, 1, lanes) }},
+		{"Const/f8e4m3", tileir.Float8E4M3, `dense<"0x38">`, func(b *tilebuild.Builder, x string) { b.Const("c", tileir.Float8E4M3, 0x38, lanes) }},
+		{"Const/f8e5m2", tileir.Float8E5M2, `dense<"0x3c">`, func(b *tilebuild.Builder, x string) { b.Const("c", tileir.Float8E5M2, 0x3c, lanes) }},
+		{"Const/f8e8m0", tileir.Float8E8M0, `dense<"0x7f">`, func(b *tilebuild.Builder, x string) { b.Const("c", tileir.Float8E8M0, 0x7f, lanes) }},
 		{"Const/f16", tileir.Float16, "cuda_tile.constant ", func(b *tilebuild.Builder, x string) { b.Const("c", tileir.Float16, 0x3c00, lanes) }},
 		{"Const/f64", tileir.Float64, "cuda_tile.constant ", func(b *tilebuild.Builder, x string) { b.Const("c", tileir.Float64, 0x3ff0000000000000, lanes) }},
 		{"WrapI/addi", tileir.Int16, "cuda_tile.addi %", func(b *tilebuild.Builder, x string) { b.WrapI("addi", x, x, tile(tileir.Int16)) }},

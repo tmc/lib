@@ -51,9 +51,9 @@ func (b *Builder) ConstI64(prefix string, val int64, shape []int64) string {
 
 // Const emits a constant tile of the given shape whose every element has
 // the encoding in the low bits of bits: two's complement for an integer
-// element type, and the IEEE 754 or bfloat16 bit pattern for a
-// floating-point one. An i1 element is true if bits is odd. The element
-// type must be an integer or f16, bf16, f32 or f64.
+// element type, and the floating-point bit pattern for a floating-point
+// one. An i1 element is true if bits is odd. The element type must be an
+// integer or f8E4M3FN, f8E5M2, f8E8M0FNU, f16, bf16, f32 or f64.
 func (b *Builder) Const(prefix string, elem tileir.Type, bits uint64, shape []int64) string {
 	if elem.Kind() == tileir.KindInt1 {
 		// One byte of all zeros or all ones is a splat.
@@ -72,8 +72,8 @@ func (b *Builder) Const(prefix string, elem tileir.Type, bits uint64, shape []in
 // the size of an element. A tile's dimension is a power of two, so the
 // global has len(bits) elements rounded up to one, and the elements
 // after bits are zero. The global is constant, which needs Tile IR 13.3.
-// The element type must be an integer of 8 bits or more, or f16, bf16,
-// f32 or f64.
+// The element type must be an integer of 8 bits or more, or f8E4M3FN,
+// f8E5M2, f8E8M0FNU, f16, bf16, f32 or f64.
 func Global(name string, elem tileir.Type, bits []uint64) *tileir.Global {
 	n := elemBytes(elem)
 	size := 1
@@ -99,7 +99,7 @@ func Global(name string, elem tileir.Type, bits []uint64) *tileir.Global {
 // elemBytes returns the size in bytes of a constant element of type elem.
 func elemBytes(elem tileir.Type) int {
 	switch elem.Kind() {
-	case tileir.KindInt1, tileir.KindInt8:
+	case tileir.KindInt1, tileir.KindInt8, tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
 		return 1
 	case tileir.KindInt16, tileir.KindFloat16, tileir.KindBFloat16:
 		return 2
