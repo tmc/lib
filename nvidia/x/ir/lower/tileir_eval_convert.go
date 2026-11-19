@@ -32,8 +32,11 @@ func convertSteps() []stepOp {
 // (math.IsNaN(x) && !math.Signbit(x)). On NVIDIA GB10 (sm_121a, driver
 // 580.173.02 / 13050, CUDA 13.5 V13.5.37; x/nn/quant TestNativeCvtSweep,
 // x/isa/tileir TestFP8CrossPairsAndE5M2Device):
-//   - -> f8E4M3FN, -> f8E5M2, and -> f8E8M0FNU go directly through
-//     cuda.E4M3bits, cuda.E5M2bits, and cuda.E8M0bits / E8M0bitsZero.
+//   - -> f8E4M3FN, -> f8E5M2, -> f8E8M0FNU, and -> f4E2M1FN go directly
+//     through cuda.E4M3bits, cuda.E5M2bits, cuda.E8M0bits / E8M0bitsZero, and
+//     cuda.E2M1bits (on GB10 sm_121, driver 13050, tileiras V13.4.59 &
+//     V13.5.37, TestF4ConversionsDeviceAndAssembler measured every +NaN/-NaN
+//     across f32/f64/f16/bf16 encoding to 0x7 = +6.0 in f4E2M1FN).
 //   - f8E4M3FN -> float and f8E5M2 -> float decode every NaN code (including
 //     negative 0xff and 0xfd..0xff) to positive quiet NaN.
 //

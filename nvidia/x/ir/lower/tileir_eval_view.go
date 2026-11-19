@@ -31,6 +31,8 @@ func viewSteps() []stepOp {
 // of part, strided and gather is set; none is for a tensor view.
 type tileView struct {
 	base    ptrRef
+	elem    tileir.TypeKind
+	packing int // unit-stride packing dimension for f4E2M1FN, or -1
 	shape   []uint64
 	strides []uint64
 	part    *tileir.PartitionViewType
@@ -110,7 +112,20 @@ func makeTensorView(c *call) ([]*tileValue, error) {
 	if len(dynamic) != 0 || len(shape) != len(strides) {
 		return nil, fmt.Errorf("make_tensor_view of %s has %d operands too many", t, len(dynamic))
 	}
-	return []*tileValue{{view: &tileView{base: c.args[0].ptr[0], shape: shape, strides: strides}}}, nil
+	packing := -1
+	if t.ElementType.Kind() == tileir.KindFloat4E2M1 {
+		for d, s := range t.Strides {
+			if s == 1 {
+				packing = d
+				if shape[d]%2 != 0 && versionBefore(c.in.version, tileir.BytecodeVersion{Major: 13, Minor: 5}) {
+					return nil, fmt.Errorf("make_tensor_view of %s has odd packing extent %d on dimension %d before Tile IR 13.5", t, shape[d], d)
+				}
+			} else if strides[d]%2 != 0 {
+				return nil, fmt.Errorf("make_tensor_view of %s has odd stride %d on dimension %d", t, strides[d], d)
+			}
+		}
+	}
+	return []*tileValue{{view: &tileView{base: c.args[0].ptr[0], elem: t.ElementType.Kind(), packing: packing, shape: shape, strides: strides}}}, nil
 }
 
 func makePartitionView(c *call) ([]*tileValue, error) {
@@ -357,6 +372,9 @@ func (a *tileAccess) each(in *interp, what string, f func(i int, off int, inside
 			overflow = overflow || hi != 0 || carry != 0
 		}
 		off := a.v.base.off + int64(delta)
+		if inside && a.v.packing >= 0 && a.v.shape[a.v.packing]%2 != 0 && coord[a.v.packing] == a.v.shape[a.v.packing]-1 {
+			return fmt.Errorf("%s of unpaired final element %v on odd 4-bit packing dimension %d (extent %d) is undefined", what, coord, a.v.packing, a.v.shape[a.v.packing])
+		}
 		if inside && (overflow || delta > math.MaxInt64 || off < a.v.base.off || off < 0 || off >= int64(buf.len())) {
 			return fmt.Errorf("%s of view element %v out of bounds [0,%d)", what, coord, buf.len())
 		}

@@ -17,6 +17,8 @@ import (
 // interpreter does not hold elements of that type.
 func elemBits(k tileir.TypeKind) uint {
 	switch k {
+	case tileir.KindFloat4E2M1:
+		return 4
 	case tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
 		return 8
 	case tileir.KindFloat16, tileir.KindBFloat16:
@@ -79,6 +81,8 @@ func fracBits(k tileir.TypeKind) uint {
 	switch k {
 	case tileir.KindFloat8E8M0:
 		return 0
+	case tileir.KindFloat4E2M1:
+		return 1
 	case tileir.KindFloat8E5M2:
 		return 2
 	case tileir.KindFloat8E4M3:
@@ -103,6 +107,8 @@ func floatOf(k tileir.TypeKind, b uint64) float64 {
 		return float64(cuda.E4M3frombits(uint8(b)))
 	case tileir.KindFloat8E8M0:
 		return float64(cuda.E8M0frombits(uint8(b)))
+	case tileir.KindFloat4E2M1:
+		return float64(cuda.E2M1frombits(uint8(b)))
 	}
 	width, frac := elemBits(k), fracBits(k)
 	exp := uint64(1)<<(width-1-frac) - 1
@@ -121,10 +127,10 @@ func floatOf(k tileir.TypeKind, b uint64) float64 {
 }
 
 // floatBits returns the encoding of f as an element of the
-// floating-point type k, rounding to nearest even. For 8-bit floating-point
-// types it delegates directly to cuda; for 16- and 32-bit types the
-// encoding of a NaN keeps the sign and leading fraction bits of f (or quiet
-// NaN if those bits are zero).
+// floating-point type k, rounding to nearest even. For 4- and 8-bit
+// floating-point types it delegates directly to cuda; for 16- and 32-bit
+// types the encoding of a NaN keeps the sign and leading fraction bits of f
+// (or quiet NaN if those bits are zero).
 func floatBits(k tileir.TypeKind, f float64) uint64 {
 	switch k {
 	case tileir.KindFloat64:
@@ -135,6 +141,8 @@ func floatBits(k tileir.TypeKind, f float64) uint64 {
 		return uint64(cuda.E4M3bits(oddFloat32(f)))
 	case tileir.KindFloat8E5M2:
 		return uint64(cuda.E5M2bits(oddFloat32(f)))
+	case tileir.KindFloat4E2M1:
+		return uint64(cuda.E2M1bits(oddFloat32(f)))
 	}
 	if f != f {
 		width, frac := elemBits(k), fracBits(k)
@@ -220,7 +228,7 @@ func newBuffer(data any, k tileir.TypeKind) (*buffer, error) {
 		ok = e == reflect.Float32
 	case tileir.KindFloat64:
 		ok = e == reflect.Float64
-	case tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
+	case tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0, tileir.KindFloat4E2M1:
 		ok = e == reflect.Uint8
 	case tileir.KindFloat16, tileir.KindBFloat16:
 		ok = e == reflect.Uint16
