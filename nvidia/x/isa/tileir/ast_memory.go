@@ -397,9 +397,8 @@ func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (str
 	if err := c.block(ops); err != nil {
 		return "", err
 	}
-	if len(c.live) > 1 {
-		return "", astUnsupported("broken memory predecessor token")
-	}
+	// Every encoded function ends in cuda_tile.return (ast_bytecode.go),
+	// where c.block has already enforced len(c.live) <= 1.
 	terminal, lastStore := c.terminalState()
 	if !lastStore {
 		return "", astUnsupported("memory entry without terminal store")

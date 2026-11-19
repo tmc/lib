@@ -21,14 +21,28 @@ func ExampleBuilder_JoinTokens() {
 }
 
 func TestJoinTokensBuilder(t *testing.T) {
-	t.Run("empty_panics", func(t *testing.T) {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("JoinTokens() did not panic on empty input")
-			}
-		}()
+	t.Run("empty_emits_and_is_refused", func(t *testing.T) {
 		var b tilebuild.Builder
 		b.JoinTokens()
+		b.Return()
+		ops := b.Ops()
+		if len(ops) != 2 || ops[0].OpCode != "cuda_tile.join_tokens" || len(ops[0].Operands) != 0 {
+			t.Fatalf("JoinTokens() emitted %v, want 0-operand cuda_tile.join_tokens + return", ops)
+		}
+		mod := &tileir.Module{
+			Name: "m",
+			Functions: []*tileir.Function{{
+				Name:       "empty_join",
+				Entry:      true,
+				Operations: ops,
+			}},
+		}
+		if _, shapes := mod.Verify(); len(shapes) == 0 {
+			t.Fatal("Verify accepted 0-operand join_tokens; want shape error")
+		}
+		if _, err := mod.EncodeBytecode(); err == nil {
+			t.Fatal("EncodeBytecode accepted 0-operand join_tokens; want error")
+		}
 	})
 
 	t.Run("single_returns_input_without_op", func(t *testing.T) {

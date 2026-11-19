@@ -602,6 +602,18 @@ func (f *Function) VerifyShapes() []ShapeError {
 		}
 	}
 
+	for _, op := range f.AllOperations() {
+		cleanOp := strings.TrimPrefix(strings.ToLower(op.OpCode), "cuda_tile.")
+		if cleanOp == "join_tokens" && len(op.Operands) < 2 {
+			errors = append(errors, ShapeError{
+				Op:       op,
+				Expected: "at least 2 token operands",
+				Actual:   fmt.Sprintf("%d operands", len(op.Operands)),
+				Reason:   "join_tokens requires two or more tokens",
+			})
+		}
+	}
+
 	return errors
 }
 

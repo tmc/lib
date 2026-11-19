@@ -399,6 +399,120 @@ func TestJoinTokensRefusals(t *testing.T) {
 			},
 			want: "memory entry must end in store",
 		},
+		{
+			name: "top_level_unconsumed_token_non_memory",
+			mod: func() *Module {
+				return &Module{Functions: []*Function{{
+					Name:  "unused_top_tok",
+					Entry: true,
+					Operations: []*Operation{
+						{OpCode: "cuda_tile.make_token", Results: []string{"%t0"}, TypeVal: Token},
+						{OpCode: "cuda_tile.return"},
+					},
+				}}}
+			},
+			want: "token %t0 must have at least one consumer",
+		},
+		{
+			name: "early_return_in_if_leaves_two_live_tokens_used_in_inner_print_loops",
+			mod: func() *Module {
+				m, err := ParseString(`cuda_tile.module @m {
+  cuda_tile.entry @k(%x: !cuda_tile.tile<!cuda_tile.ptr<f32>>, %z: !cuda_tile.tile<!cuda_tile.ptr<f32>>, %cond: !cuda_tile.tile<i1>) {
+    %t0 = cuda_tile.make_token : !cuda_tile.token
+    %zero = cuda_tile.constant {value = 0.0} : !cuda_tile.tile<f32>
+    cuda_tile.if %cond {
+    ^bb0:
+      %v1, %t1 = cuda_tile.load_ptr_tko %x, %t0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      %v2, %t2 = cuda_tile.load_ptr_tko %x, %t0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      cuda_tile.loop {
+      ^bb0:
+        %tp1 = cuda_tile.print_tko %t1, {str = "a"} : !cuda_tile.token
+        cuda_tile.return
+      }
+      cuda_tile.loop {
+      ^bb0:
+        %tp2 = cuda_tile.print_tko %t2, {str = "b"} : !cuda_tile.token
+        cuda_tile.return
+      }
+      cuda_tile.return
+    } {
+    }
+    %tend = cuda_tile.store_ptr_tko %z, %zero, %t0, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m
+			},
+			want: "broken memory predecessor token",
+		},
+		{
+			name: "loop_continue_carries_stale_token_past_inner_loop",
+			mod: func() *Module {
+				m, err := ParseString(`cuda_tile.module @m {
+  cuda_tile.entry @k(%x: !cuda_tile.tile<!cuda_tile.ptr<f32>>, %z: !cuda_tile.tile<!cuda_tile.ptr<f32>>) {
+    %t0 = cuda_tile.make_token : !cuda_tile.token
+    %zero = cuda_tile.constant {value = 0.0} : !cuda_tile.tile<f32>
+    %lt = cuda_tile.loop %t0 : !cuda_tile.token {
+    ^bb0(%ti: !cuda_tile.token):
+      %v, %t1 = cuda_tile.load_ptr_tko %x, %ti, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      cuda_tile.loop {
+      ^bb0:
+        %tp = cuda_tile.print_tko %t1, {str = "a"} : !cuda_tile.token
+        cuda_tile.return
+      }
+      cuda_tile.continue %ti
+    }
+    %tend = cuda_tile.store_ptr_tko %z, %zero, %lt, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m
+			},
+			want: "broken memory predecessor token",
+		},
+		{
+			name: "if_yield_leaves_two_live_tokens_used_in_inner_print_loops",
+			mod: func() *Module {
+				m, err := ParseString(`cuda_tile.module @m {
+  cuda_tile.entry @k(%x: !cuda_tile.tile<!cuda_tile.ptr<f32>>, %z: !cuda_tile.tile<!cuda_tile.ptr<f32>>, %cond: !cuda_tile.tile<i1>) {
+    %t0 = cuda_tile.make_token : !cuda_tile.token
+    %zero = cuda_tile.constant {value = 0.0} : !cuda_tile.tile<f32>
+    %it = cuda_tile.if %cond : !cuda_tile.token {
+    ^bb0:
+      %v1, %t1 = cuda_tile.load_ptr_tko %x, %t0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      %v2, %t2 = cuda_tile.load_ptr_tko %x, %t0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+      cuda_tile.loop {
+      ^bb0:
+        %tp1 = cuda_tile.print_tko %t1, {str = "a"} : !cuda_tile.token
+        cuda_tile.return
+      }
+      cuda_tile.loop {
+      ^bb0:
+        %tp2 = cuda_tile.print_tko %t2, {str = "b"} : !cuda_tile.token
+        cuda_tile.return
+      }
+      cuda_tile.yield %t0
+    } {
+    ^bb0:
+      cuda_tile.yield %t0
+    }
+    %tend = cuda_tile.store_ptr_tko %z, %zero, %it, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m
+			},
+			want: "broken memory predecessor token",
+		},
 	}
 
 	for _, tt := range tests {
@@ -510,6 +624,86 @@ func TestVerifyJoinTokensHazards(t *testing.T) {
 		}
 		if !foundWAW {
 			t.Errorf("expected HazardUnsynchronizedWrite on parallel stores to same base pointer, got %v", hazards)
+		}
+	})
+
+	t.Run("unsynchronized_parallel_atomic_rmw_detected", func(t *testing.T) {
+		mod, err := ParseString(`cuda_tile.module @m {
+  cuda_tile.entry @k(%z: !cuda_tile.tile<!cuda_tile.ptr<f32>>) {
+    %tok0 = cuda_tile.make_token : !cuda_tile.token
+    %i0 = cuda_tile.constant {value = 0} : !cuda_tile.tile<i64>
+    %v = cuda_tile.constant {value = 1.0} : !cuda_tile.tile<f32>
+    %p0 = cuda_tile.offset %z, %i0 : !cuda_tile.tile<!cuda_tile.ptr<f32>>
+    %old, %tok1 = cuda_tile.atomic_rmw_tko %p0, %v, %tok0, {memory_ordering_semantics = acq_rel, memory_scope = device, mode = addf} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+    %ld, %tok2 = cuda_tile.load_ptr_tko %z, %tok0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+    %tok3 = cuda_tile.join_tokens %tok1, %tok2 : !cuda_tile.token
+    cuda_tile.return
+  }
+}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hazards, _ := mod.Verify()
+		foundRAW := false
+		for _, h := range hazards {
+			if h.Kind == HazardUnsynchronizedRead {
+				foundRAW = true
+			}
+		}
+		if !foundRAW {
+			t.Errorf("expected HazardUnsynchronizedRead on parallel atomic_rmw_tko and load_ptr_tko, got %v", hazards)
+		}
+	})
+
+	t.Run("unsynchronized_parallel_atomic_cas_detected", func(t *testing.T) {
+		mod, err := ParseString(`cuda_tile.module @m {
+  cuda_tile.entry @k(%z: !cuda_tile.tile<!cuda_tile.ptr<i32>>) {
+    %tok0 = cuda_tile.make_token : !cuda_tile.token
+    %i0 = cuda_tile.constant {value = 0} : !cuda_tile.tile<i64>
+    %cmp = cuda_tile.constant {value = 0} : !cuda_tile.tile<i32>
+    %val = cuda_tile.constant {value = 1} : !cuda_tile.tile<i32>
+    %p0 = cuda_tile.offset %z, %i0 : !cuda_tile.tile<!cuda_tile.ptr<i32>>
+    %old, %tok1 = cuda_tile.atomic_cas_tko %p0, %cmp, %val, %tok0, {memory_ordering_semantics = acq_rel, memory_scope = device} : () -> (!cuda_tile.tile<i32>, !cuda_tile.token)
+    %ld, %tok2 = cuda_tile.load_ptr_tko %z, %tok0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<i32>, !cuda_tile.token)
+    %tok3 = cuda_tile.join_tokens %tok1, %tok2 : !cuda_tile.token
+    cuda_tile.return
+  }
+}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hazards, _ := mod.Verify()
+		foundRAW := false
+		for _, h := range hazards {
+			if h.Kind == HazardUnsynchronizedRead {
+				foundRAW = true
+			}
+		}
+		if !foundRAW {
+			t.Errorf("expected HazardUnsynchronizedRead on parallel atomic_cas_tko and load_ptr_tko, got %v", hazards)
+		}
+	})
+
+	t.Run("too_few_join_tokens_operands_shape_error", func(t *testing.T) {
+		for _, ops := range [][]*Operation{
+			{
+				{OpCode: "cuda_tile.join_tokens", Results: []string{"%j"}, TypeVal: Token},
+				{OpCode: "cuda_tile.return", Operands: []string{"%j"}},
+			},
+			{
+				{OpCode: "cuda_tile.make_token", Results: []string{"%a"}, TypeVal: Token},
+				{OpCode: "cuda_tile.join_tokens", Results: []string{"%j"}, Operands: []string{"%a"}, TypeVal: Token},
+				{OpCode: "cuda_tile.return", Operands: []string{"%j"}},
+			},
+		} {
+			mod := &Module{Functions: []*Function{{
+				Name:       "bad_join",
+				Returns:    []string{Token.String()},
+				Operations: ops,
+			}}}
+			if _, shapes := mod.Verify(); len(shapes) == 0 {
+				t.Errorf("Verify accepted join_tokens with %d operands; want ShapeError", len(ops[len(ops)-2].Operands))
+			}
 		}
 	})
 }

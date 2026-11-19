@@ -14,20 +14,18 @@ func (b *Builder) MakeToken() string {
 	return tok
 }
 
-// JoinTokens joins tokens into one ordering token. It panics if tokens is
-// empty, returns tokens[0] unchanged when given one token, and emits
-// cuda_tile.join_tokens when given two or more.
+// JoinTokens joins tokens into one ordering token. When given a single
+// token it returns tokens[0] unchanged without emitting an operation;
+// otherwise (including when tokens is empty) it emits
+// cuda_tile.join_tokens with tokens, leaving operand count checks to
+// [tileir.Module.Verify] and bytecode encoding.
 func (b *Builder) JoinTokens(tokens ...string) string {
-	switch len(tokens) {
-	case 0:
-		panic("tilebuild: JoinTokens with no tokens")
-	case 1:
+	if len(tokens) == 1 {
 		return tokens[0]
-	default:
-		tok := b.Name("tok")
-		b.Emit([]string{tok}, "join_tokens", tokens, "", tileir.Token)
-		return tok
 	}
+	tok := b.Name("tok")
+	b.Emit([]string{tok}, "join_tokens", tokens, "", tileir.Token)
+	return tok
 }
 
 // OffsetPtr emits the pointers basePtr+idxI64 as a tile of the given
