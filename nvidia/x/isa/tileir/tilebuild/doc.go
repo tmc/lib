@@ -29,4 +29,6 @@
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
+//
+// The import path of this package is provisional: the package may move.
 package tilebuild

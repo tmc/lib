@@ -21,6 +21,8 @@
 // has the width of its own type. The width applies to each element. A
 // conversion that does not fit its element is an error, where a device's
 // output is undefined.
+//
+// The import path of this package is provisional: the package may move.
 package tileprintf
 
 import (

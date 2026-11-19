@@ -12,6 +12,8 @@
 //
 // PowI and FMA are not functions of package math: they compute what the
 // Tile IR operations fpowi and fma compute.
+//
+// The import path of this package is provisional: the package may move.
 package refmath
 
 import (
