@@ -265,7 +265,15 @@ func (l *tcgen05Lowering) check() error {
 		return fmt.Errorf("TileN %d exceeds 512 TMEM columns", l.s.TileN)
 	}
 	desc := tcgen05.SharedDesc{LeadingByteOffset: 16, StrideByteOffset: 8 * uint32(l.s.SwizzleBytes), Swizzle: l.readerS}
-	reader := swizzleMode(int(tcgen05.DecodeSharedDesc(desc.Encode()).Swizzle))
+	enc, err := desc.Encode()
+	if err != nil {
+		return err
+	}
+	dec, err := tcgen05.DecodeSharedDesc(enc)
+	if err != nil {
+		return err
+	}
+	reader := swizzleMode(int(dec.Swizzle))
 	// E2M1 rows hold two codes per byte.
 	return checkSwizzle(l.s.TileM, l.s.TileK/2, l.s.SwizzleBytes, swizzleMode(l.s.SwizzleBytes), reader)
 }

@@ -1,8 +1,13 @@
 package tcgen05
 
 import (
+	"encoding/binary"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
 )
 
 // The want words below are computed by hand from PTX ISA 9.4 section
@@ -265,6 +270,143 @@ func TestInstDescValidateForTarget(t *testing.T) {
 	}
 }
 
+// sharedDescKnownAnswer holds hand-computed PTX ISA 9.4 section 9.7.18.4.1
+// known-answer vectors (computed directly from the PTX bit table, not from Encode).
+var sharedDescKnownAnswers = []struct {
+	name string
+	desc SharedDesc
+	want uint64
+}{
+	{
+		// All fields zero except fixed 0b001 at bits 46..48 (1<<46 = 0x0000400000000000).
+		name: "zero_none",
+		desc: SharedDesc{Swizzle: SwizzleNone},
+		want: 0x0000400000000000,
+	},
+	{
+		// BaseAddr 0x0400 >> 4 = 0x40 (bits 0..13),
+		// LBO 0x80 >> 4 = 0x08 << 16 = 0x00080000,
+		// SBO 0x400 >> 4 = 0x40 << 32 = 0x0000004000000000,
+		// fixed 0b001 at 46..48 = 0x0000400000000000,
+		// Swizzle128B = 2 (0b010) << 61 = 0x4000000000000000.
+		name: "swizzle_128b",
+		desc: SharedDesc{
+			BaseAddr:          0x0400,
+			LeadingByteOffset: 128,
+			StrideByteOffset:  1024,
+			Swizzle:           Swizzle128B,
+		},
+		want: 0x4000404000080040,
+	},
+	{
+		// BaseAddr 0x1000 >> 4 = 0x100,
+		// LBO 0x100 >> 4 = 0x10 << 16 = 0x00100000,
+		// SBO 0x800 >> 4 = 0x80 << 32 = 0x0000008000000000,
+		// fixed 0b001 at 46..48 = 0x0000400000000000,
+		// BaseOffset 5 (0b101) << 49 = 0x000a000000000000,
+		// Swizzle128B32B = 1 (0b001) << 61 = 0x2000000000000000.
+		name: "swizzle_128b_32b_atom_base_offset",
+		desc: SharedDesc{
+			BaseAddr:          0x1000,
+			LeadingByteOffset: 256,
+			StrideByteOffset:  2048,
+			BaseOffset:        5,
+			Swizzle:           Swizzle128B32B,
+		},
+		want: 0x200a408000100100,
+	},
+	{
+		// LBO 0x40010 >> 4 = 0x4001 << 16 = 0x40010000 (uses bit 30 in absolute mode),
+		// SBO 0x200 >> 4 = 0x20 << 32 = 0x0000002000000000,
+		// fixed 0b001 at 46..48 = 0x0000400000000000,
+		// BaseOffset 7 (0b111) << 49 = 0x000e000000000000,
+		// LBOMode 1 << 52 = 0x0010000000000000,
+		// LUTB 1 << 53 = 0x0020000000000000,
+		// Swizzle64B = 4 (0b100) << 61 = 0x8000000000000000.
+		name: "swizzle_64b_abs_lbo_lutb",
+		desc: SharedDesc{
+			BaseAddr:          0,
+			LeadingByteOffset: 0x40010,
+			StrideByteOffset:  0x200,
+			BaseOffset:        7,
+			LBOMode:           true,
+			LUTB:              true,
+			Swizzle:           Swizzle64B,
+		},
+		want: 0x803e402040010000,
+	},
+	{
+		// Max 14-bit address/LBO/SBO (0x3fff0 >> 4 = 0x3fff each),
+		// fixed 0b001 at 46..48 -> 0x4000 | 0x3fff = 0x7fff in bits 32..47,
+		// Swizzle32B = 6 (0b110) << 61 = 0xc000000000000000.
+		name: "swizzle_32b_max_14bit",
+		desc: SharedDesc{
+			BaseAddr:          0x3fff0,
+			LeadingByteOffset: 0x3fff0,
+			StrideByteOffset:  0x3fff0,
+			Swizzle:           Swizzle32B,
+		},
+		want: 0xc0007fff3fff3fff,
+	},
+}
+
+// encodeSharedDescWGMMAMutant preserves the buggy wgmma-layout encoder
+// (PTX 9.7.17.5.1: 2-bit swizzle at bits 62..63, no version bits at 46..48)
+// as a test-only mutant that must fail both the known-answer vectors and the
+// hostemu umma.h cross-check.
+func encodeSharedDescWGMMAMutant(d SharedDesc) uint64 {
+	var swCode uint64
+	switch d.Swizzle {
+	case Swizzle128B:
+		swCode = 1
+	case Swizzle64B:
+		swCode = 2
+	case Swizzle32B:
+		swCode = 3
+	default:
+		swCode = 0
+	}
+	base := uint64((d.BaseAddr & 0x3ffff) >> 4)
+	lbo := uint64((d.LeadingByteOffset & 0x3ffff) >> 4)
+	sbo := uint64((d.StrideByteOffset & 0x3ffff) >> 4)
+	return base | (lbo << 16) | (sbo << 32) | (swCode << 62)
+}
+
+func TestSharedDescKnownAnswerVectors(t *testing.T) {
+	for _, tc := range sharedDescKnownAnswers {
+		t.Run(tc.name, func(t *testing.T) {
+			enc, err := tc.desc.Encode()
+			if err != nil {
+				t.Fatalf("Encode() error = %v", err)
+			}
+			if enc != tc.want {
+				t.Fatalf("Encode() = 0x%016x, want 0x%016x", enc, tc.want)
+			}
+			got, err := DecodeSharedDesc(tc.want)
+			if err != nil {
+				t.Fatalf("DecodeSharedDesc(0x%016x) error = %v", tc.want, err)
+			}
+			if got != tc.desc {
+				t.Fatalf("DecodeSharedDesc(0x%016x) = %+v, want %+v", tc.want, got, tc.desc)
+			}
+		})
+	}
+}
+
+func TestSharedDescWGMMAMutantFailsKnownAnswer(t *testing.T) {
+	for _, tc := range sharedDescKnownAnswers {
+		t.Run(tc.name, func(t *testing.T) {
+			mut := encodeSharedDescWGMMAMutant(tc.desc)
+			if mut == tc.want {
+				t.Fatalf("wgmma mutant unexpectedly matched known-answer vector 0x%016x", tc.want)
+			}
+			if _, err := DecodeSharedDesc(mut); err == nil {
+				t.Fatalf("DecodeSharedDesc accepted wgmma mutant word 0x%016x", mut)
+			}
+		})
+	}
+}
+
 func TestSharedDescRoundTrip(t *testing.T) {
 	tests := []struct {
 		name string
@@ -285,6 +427,7 @@ func TestSharedDescRoundTrip(t *testing.T) {
 				BaseAddr:          0x0400,
 				LeadingByteOffset: 32,
 				StrideByteOffset:  256,
+				BaseOffset:        2,
 				Swizzle:           Swizzle32B,
 			},
 		},
@@ -294,6 +437,8 @@ func TestSharedDescRoundTrip(t *testing.T) {
 				BaseAddr:          0x2000,
 				LeadingByteOffset: 64,
 				StrideByteOffset:  512,
+				BaseOffset:        4,
+				LUTB:              true,
 				Swizzle:           Swizzle64B,
 			},
 		},
@@ -306,14 +451,206 @@ func TestSharedDescRoundTrip(t *testing.T) {
 				Swizzle:           Swizzle128B,
 			},
 		},
+		{
+			name: "swizzle_128b_32b_atom_abs_lbo",
+			desc: SharedDesc{
+				BaseAddr:          0x1200,
+				LeadingByteOffset: 0x7fff0,
+				StrideByteOffset:  4096,
+				BaseOffset:        7,
+				LBOMode:           true,
+				LUTB:              true,
+				Swizzle:           Swizzle128B32B,
+			},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			enc := tc.desc.Encode()
-			got := DecodeSharedDesc(enc)
+			enc, err := tc.desc.Encode()
+			if err != nil {
+				t.Fatalf("Encode() error = %v", err)
+			}
+			got, err := DecodeSharedDesc(enc)
+			if err != nil {
+				t.Fatalf("DecodeSharedDesc(0x%016x) error = %v", enc, err)
+			}
 			if got != tc.desc {
 				t.Fatalf("DecodeSharedDesc(Encode()) = %+v, want %+v (encoded 0x%016x)", got, tc.desc, enc)
+			}
+		})
+	}
+}
+
+func TestSharedDescDecodeRejectsInvalid(t *testing.T) {
+	validBase := uint64(1) << 46 // fixed 0b001 at bits 46..48
+
+	// Invalid 3-bit swizzle modes (3, 5, 7).
+	for _, swCode := range []uint64{3, 5, 7} {
+		t.Run(fmt.Sprintf("invalid_swizzle_%d", swCode), func(t *testing.T) {
+			w := validBase | (swCode << 61)
+			if _, err := DecodeSharedDesc(w); err == nil {
+				t.Fatalf("DecodeSharedDesc(0x%016x) succeeded for invalid swizzle mode %d", w, swCode)
+			}
+		})
+	}
+
+	// Missing or wrong version bits at 46..48 (anything != 0b001).
+	for ver := uint64(0); ver < 8; ver++ {
+		if ver == 1 {
+			continue
+		}
+		t.Run(fmt.Sprintf("bad_version_%03b", ver), func(t *testing.T) {
+			w := ver << 46
+			if _, err := DecodeSharedDesc(w); err == nil {
+				t.Fatalf("DecodeSharedDesc(0x%016x) succeeded for version 0b%03b", w, ver)
+			}
+		})
+	}
+
+	// Nonzero fixed zero bits (14, 15, 30 when LBOMode=false, 31, 54..60).
+	for _, bit := range []uint{14, 15, 30, 31, 54, 55, 56, 57, 58, 59, 60} {
+		t.Run(fmt.Sprintf("fixed_zero_bit_%d", bit), func(t *testing.T) {
+			w := validBase | (uint64(1) << bit)
+			if _, err := DecodeSharedDesc(w); err == nil {
+				t.Fatalf("DecodeSharedDesc(0x%016x) succeeded with fixed-zero bit %d set", w, bit)
+			}
+		})
+	}
+
+	// Bit 30 IS valid when LBOMode (bit 52) is set.
+	t.Run("bit_30_valid_with_lbo_mode", func(t *testing.T) {
+		w := validBase | (uint64(1) << 30) | (uint64(1) << 52)
+		got, err := DecodeSharedDesc(w)
+		if err != nil {
+			t.Fatalf("DecodeSharedDesc(0x%016x) error = %v", w, err)
+		}
+		if !got.LBOMode || got.LeadingByteOffset != 0x40000 {
+			t.Fatalf("got %+v, want LBOMode=true LeadingByteOffset=0x40000", got)
+		}
+	})
+}
+
+func TestSharedDescEncodeRejectsInvalid(t *testing.T) {
+	tests := []struct {
+		name string
+		desc SharedDesc
+	}{
+		{"unaligned_base", SharedDesc{BaseAddr: 8}},
+		{"overflow_base", SharedDesc{BaseAddr: 0x40000}},
+		{"unaligned_lbo", SharedDesc{LeadingByteOffset: 4}},
+		{"overflow_lbo_relative", SharedDesc{LeadingByteOffset: 0x40000}},
+		{"overflow_lbo_absolute", SharedDesc{LeadingByteOffset: 0x80000, LBOMode: true}},
+		{"unaligned_sbo", SharedDesc{StrideByteOffset: 12}},
+		{"overflow_sbo", SharedDesc{StrideByteOffset: 0x40000}},
+		{"overflow_base_offset", SharedDesc{BaseOffset: 8}},
+		{"invalid_swizzle", SharedDesc{Swizzle: Swizzle(99)}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if w, err := tc.desc.Encode(); err == nil {
+				t.Fatalf("Encode(%+v) = 0x%016x, nil; want error", tc.desc, w)
+			}
+		})
+	}
+}
+
+// TestSharedDescHostEmuUMMA cross-checks Go SharedDesc.Encode against
+// nvidia/x/nn/hostemu/umma.h's eg_umma_decode_sdesc, and verifies that the
+// old wgmma-layout mutant is rejected by umma.h.
+func TestSharedDescHostEmuUMMA(t *testing.T) {
+	if _, err := hostemu.Compiler(); err != nil {
+		t.Skip(err)
+	}
+
+	const probeSrc = `
+#include "umma.h"
+
+__global__ void sdesc_probe(uint64_t desc, int kbytes, uint32_t* out) {
+    if (threadIdx.x == 0) {
+        eg_umma_operand o = eg_umma_decode_sdesc(desc, kbytes, "sdesc_probe");
+        out[0] = o.start;
+        out[1] = o.lbo;
+        out[2] = o.sbo;
+        out[3] = o.swizzle128 ? 1u : 0u;
+    }
+}
+`
+	cases := []struct {
+		name    string
+		desc    SharedDesc
+		wantSw  uint32
+	}{
+		{
+			name: "swizzle_none",
+			desc: SharedDesc{
+				BaseAddr:          0x0100,
+				LeadingByteOffset: 128,
+				StrideByteOffset:  512,
+				Swizzle:           SwizzleNone,
+			},
+			wantSw: 0,
+		},
+		{
+			name: "swizzle_128b",
+			desc: SharedDesc{
+				BaseAddr:          0x0400,
+				LeadingByteOffset: 128,
+				StrideByteOffset:  1024,
+				Swizzle:           Swizzle128B,
+			},
+			wantSw: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			word, err := tc.desc.Encode()
+			if err != nil {
+				t.Fatalf("Encode() error = %v", err)
+			}
+			res, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
+				Source: probeSrc,
+				Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 4096, sdesc_probe, %#xull, 32, out)", word),
+				Buffers: []hostemu.Buffer{
+					{Name: "out", CType: "uint32_t", Data: hostemu.Poison(16)},
+				},
+			})
+			if errors.Is(err, hostemu.ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatalf("umma.h rejected valid Go SharedDesc 0x%016x: %v", word, err)
+			}
+			out := res["out"]
+			gotStart := binary.LittleEndian.Uint32(out[0:4])
+			gotLBO := binary.LittleEndian.Uint32(out[4:8])
+			gotSBO := binary.LittleEndian.Uint32(out[8:12])
+			gotSw := binary.LittleEndian.Uint32(out[12:16])
+			if gotStart != tc.desc.BaseAddr || gotLBO != tc.desc.LeadingByteOffset || gotSBO != tc.desc.StrideByteOffset || gotSw != tc.wantSw {
+				t.Fatalf("umma.h decoded (%#x, %d, %d, sw128=%d), want (%#x, %d, %d, sw128=%d)",
+					gotStart, gotLBO, gotSBO, gotSw,
+					tc.desc.BaseAddr, tc.desc.LeadingByteOffset, tc.desc.StrideByteOffset, tc.wantSw)
+			}
+		})
+
+		t.Run("mutant_rejected_"+tc.name, func(t *testing.T) {
+			mutWord := encodeSharedDescWGMMAMutant(tc.desc)
+			_, err := hostemu.Run(t.Context(), t.TempDir(), hostemu.Program{
+				Source: probeSrc,
+				Launch: fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 4096, sdesc_probe, %#xull, 32, out)", mutWord),
+				Buffers: []hostemu.Buffer{
+					{Name: "out", CType: "uint32_t", Data: hostemu.Poison(16)},
+				},
+			})
+			if errors.Is(err, hostemu.ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if err == nil {
+				t.Fatalf("umma.h unexpectedly accepted wgmma mutant 0x%016x", mutWord)
+			}
+			if !strings.Contains(err.Error(), "shared descriptor version 0, want 1") {
+				t.Fatalf("umma.h rejected wgmma mutant 0x%016x with unexpected error: %v", mutWord, err)
 			}
 		})
 	}

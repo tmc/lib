@@ -458,14 +458,16 @@ func (d InstDesc) ValidateForTarget(target string) error {
 	return nil
 }
 
-// Swizzle specifies the shared-memory swizzle pattern for a tcgen05 matrix descriptor.
+// Swizzle specifies the shared-memory swizzle pattern for a tcgen05 matrix
+// descriptor (PTX ISA 9.4 section 9.7.18.4.1, bits 61-63).
 type Swizzle uint8
 
 const (
-	SwizzleNone Swizzle = 0
-	Swizzle32B  Swizzle = 32
-	Swizzle64B  Swizzle = 64
-	Swizzle128B Swizzle = 128
+	SwizzleNone    Swizzle = 0   // 0b000: no swizzle
+	Swizzle32B     Swizzle = 32  // 0b110: 32B swizzle
+	Swizzle64B     Swizzle = 64  // 0b100: 64B swizzle
+	Swizzle128B    Swizzle = 128 // 0b010: 128B swizzle
+	Swizzle128B32B Swizzle = 129 // 0b001: 128B swizzle with 32B atomicity
 )
 
 func (s Swizzle) String() string {
@@ -478,59 +480,127 @@ func (s Swizzle) String() string {
 		return "64B"
 	case Swizzle128B:
 		return "128B"
+	case Swizzle128B32B:
+		return "128B/32B"
 	}
 	return fmt.Sprintf("Swizzle(%d)", uint8(s))
 }
 
 // SharedDesc models the 64-bit shared-memory matrix descriptor consumed by
-// tcgen05.mma and tcgen05.cp (PTX ISA 9.4 section 9.7.18.3).
+// tcgen05.mma and tcgen05.cp (PTX ISA 9.4 section 9.7.18.4.1).
+//
 // BaseAddr, LeadingByteOffset, and StrideByteOffset are 16-byte aligned byte
-// offsets within the 256 KB per-CTA shared memory window (18-bit byte range).
+// offsets. BaseAddr and StrideByteOffset have an 18-bit byte range (bits 4..17,
+// up to 0x3fff0). LeadingByteOffset has an 18-bit byte range in relative mode
+// (LBOMode false, bits 16..29) and a 19-bit byte range in absolute mode
+// (LBOMode true, bits 16..30, up to 0x7fff0). BaseOffset is a 3-bit matrix
+// base offset (0..7, bits 49..51). LUTB sets bit 53 (lut::b). Bits 46..48 are
+// fixed 0b001, and bits 14..15, 31, 54..60 (plus bit 30 when LBOMode is false)
+// are fixed 0.
 type SharedDesc struct {
 	BaseAddr          uint32
 	LeadingByteOffset uint32
 	StrideByteOffset  uint32
+	BaseOffset        uint8
+	LBOMode           bool
+	LUTB              bool
 	Swizzle           Swizzle
 }
 
-// Encode packs d into a 64-bit tcgen05 shared-memory descriptor word.
-func (d SharedDesc) Encode() uint64 {
+// Encode packs d into a 64-bit tcgen05 shared-memory descriptor word per
+// PTX ISA 9.4 section 9.7.18.4.1. It returns an error if any field is
+// misaligned, out of range, or holds an invalid swizzle mode.
+func (d SharedDesc) Encode() (uint64, error) {
+	if d.BaseAddr&0xf != 0 || d.BaseAddr > 0x3fff0 {
+		return 0, fmt.Errorf("tcgen05 shareddesc: base address 0x%x must be 16-byte aligned and <= 0x3fff0", d.BaseAddr)
+	}
+	maxLBO := uint32(0x3fff0)
+	if d.LBOMode {
+		maxLBO = 0x7fff0
+	}
+	if d.LeadingByteOffset&0xf != 0 || d.LeadingByteOffset > maxLBO {
+		return 0, fmt.Errorf("tcgen05 shareddesc: leading byte offset 0x%x must be 16-byte aligned and <= 0x%x", d.LeadingByteOffset, maxLBO)
+	}
+	if d.StrideByteOffset&0xf != 0 || d.StrideByteOffset > 0x3fff0 {
+		return 0, fmt.Errorf("tcgen05 shareddesc: stride byte offset 0x%x must be 16-byte aligned and <= 0x3fff0", d.StrideByteOffset)
+	}
+	if d.BaseOffset > 7 {
+		return 0, fmt.Errorf("tcgen05 shareddesc: base offset %d out of range 0..7", d.BaseOffset)
+	}
 	var swCode uint64
 	switch d.Swizzle {
-	case Swizzle128B:
-		swCode = 1
-	case Swizzle64B:
-		swCode = 2
-	case Swizzle32B:
-		swCode = 3
-	default:
+	case SwizzleNone:
 		swCode = 0
+	case Swizzle128B32B:
+		swCode = 1
+	case Swizzle128B:
+		swCode = 2
+	case Swizzle64B:
+		swCode = 4
+	case Swizzle32B:
+		swCode = 6
+	default:
+		return 0, fmt.Errorf("tcgen05 shareddesc: invalid swizzle %v", d.Swizzle)
 	}
-	base := uint64((d.BaseAddr & 0x3ffff) >> 4)
-	lbo := uint64((d.LeadingByteOffset & 0x3ffff) >> 4)
-	sbo := uint64((d.StrideByteOffset & 0x3ffff) >> 4)
-	return base | (lbo << 16) | (sbo << 32) | (swCode << 62)
+	w := uint64(d.BaseAddr>>4) |
+		uint64(d.LeadingByteOffset>>4)<<16 |
+		uint64(d.StrideByteOffset>>4)<<32 |
+		uint64(1)<<46 |
+		uint64(d.BaseOffset)<<49 |
+		swCode<<61
+	if d.LBOMode {
+		w |= 1 << 52
+	}
+	if d.LUTB {
+		w |= 1 << 53
+	}
+	return w, nil
 }
 
-// DecodeSharedDesc unpacks a 64-bit tcgen05 shared-memory descriptor word.
-func DecodeSharedDesc(w uint64) SharedDesc {
+// DecodeSharedDesc unpacks a 64-bit tcgen05 shared-memory descriptor word per
+// PTX ISA 9.4 section 9.7.18.4.1. It returns an error if the version bits
+// (46..48) are not 0b001, the swizzle mode (61..63) is invalid, or any fixed
+// zero bit is set.
+func DecodeSharedDesc(w uint64) (SharedDesc, error) {
+	if ver := (w >> 46) & 0x7; ver != 1 {
+		return SharedDesc{}, fmt.Errorf("tcgen05 shareddesc: decode 0x%016x: version bits 46..48 = 0b%03b, want 0b001", w, ver)
+	}
 	var sw Swizzle
-	switch (w >> 62) & 0x3 {
+	switch swCode := (w >> 61) & 0x7; swCode {
+	case 0:
+		sw = SwizzleNone
 	case 1:
-		sw = Swizzle128B
+		sw = Swizzle128B32B
 	case 2:
+		sw = Swizzle128B
+	case 4:
 		sw = Swizzle64B
-	case 3:
+	case 6:
 		sw = Swizzle32B
 	default:
-		sw = SwizzleNone
+		return SharedDesc{}, fmt.Errorf("tcgen05 shareddesc: decode 0x%016x: invalid swizzle mode %d", w, swCode)
+	}
+	lboMode := (w>>52)&1 != 0
+	fixedZeroMask := uint64(0x3)<<14 | uint64(1)<<31 | uint64(0x7f)<<54
+	if !lboMode {
+		fixedZeroMask |= uint64(1) << 30
+	}
+	if bad := w & fixedZeroMask; bad != 0 {
+		return SharedDesc{}, fmt.Errorf("tcgen05 shareddesc: decode 0x%016x: nonzero fixed bits 0x%016x", w, bad)
+	}
+	lboMask := uint64(0x3fff)
+	if lboMode {
+		lboMask = 0x7fff
 	}
 	return SharedDesc{
 		BaseAddr:          uint32((w & 0x3fff) << 4),
-		LeadingByteOffset: uint32(((w >> 16) & 0x3fff) << 4),
+		LeadingByteOffset: uint32(((w >> 16) & lboMask) << 4),
 		StrideByteOffset:  uint32(((w >> 32) & 0x3fff) << 4),
+		BaseOffset:        uint8((w >> 49) & 0x7),
+		LBOMode:           lboMode,
+		LUTB:              (w>>53)&1 != 0,
 		Swizzle:           sw,
-	}
+	}, nil
 }
 
 // TMEMAddr represents a 32-bit Tensor Memory address composed of a 16-bit lane
