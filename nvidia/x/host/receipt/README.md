@@ -22,6 +22,11 @@ When `verdict` is `"PASS"` and `end_to_end` is absent (`scope` is
 faster in isolation, not verified end to end
 ```
 
+What `cudabin verify` asserts, including when it may repeat that statement
+(only after re-timing), is specified in [VERIFY.md](VERIFY.md). The Lean
+model of that decision, its theorems, and what they do and do not cover are
+in [lean/README.md](lean/README.md).
+
 ---
 
 ## 1. JSON Wire Format
@@ -167,6 +172,8 @@ anywhere in string fields.
     `"FAIL"` receipt (for example, rejected at `static-contract` or
     `device-parity`) omits downstream unexecuted sections (`correctness` and/or
     `timing`).
+  - `checks`: a `timing` section MUST be backed by a `paired-timing` check,
+    and a `correctness` section by a `device-parity` check, and vice versa.
   - `scope`: `"isolated_kernel"` (`end_to_end` MUST be omitted) or
     `"end_to_end"` (`end_to_end` MUST be present).
 - **`baseline` and `candidate` (`KernelArtifact`):**
@@ -188,6 +195,10 @@ anywhere in string fields.
     - `param_offset`: byte offset applied to parameter 0 (`>= 0`).
     - `args`: optional parameter descriptors (`kind` in `"global_ptr"`,
       `"scalar"`, `"tensor_map"`; `align_bytes` `0` or a power of two).
+    - `assumes`: optional shape assumptions the kernel relies on, such as
+      `[{"param": "n", "multiple_of": 16}]`. Every tested `n`
+      (`correctness.input.n`, `timing.n`) MUST satisfy them. See
+      [VERIFY.md](VERIFY.md#shape-assumptions).
 - **`extensions.nvidia` (`NVIDIAExtension`):**
   - Optional vendor-specific static facts (`sm_target`, `cuda_driver_version`,
     `toolkit_version`, `baseline`, `candidate`, including optional
@@ -285,6 +296,10 @@ execution in v0.
    - Re-measured paired timing MUST **reproduce the verdict**
      (`observed.ci95[0] >= recorded.threshold` agrees with `recorded.verdict`),
      not identical raw microsecond medians.
+   - A verify that did not re-time (`-static`) asserts nothing about timing:
+     it reports `timing unverified (static)`, never a speedup. No digest
+     covers the timing numbers, so a consistently forged timing section
+     passes every static check (see [VERIFY.md](VERIFY.md)).
 
 ---
 
@@ -336,5 +351,5 @@ over $n = 2^{26} = 67{,}108{,}864$ `float32` elements (`warmup=20`,
 | Candidate SHA-256 (`b128_w4_a16.cubin.hex`) | `sha256:06b08d2964d7d1495c521cf2b772eac1c7c477aca7fb6ad5dad8a4ba6a27f1eb` |
 | Run 1 (`gpu-lock cudabin receipt`, `linux/arm64` GB10) | `PASS` (`faster in isolation, not verified end to end`): `0` parity mismatches (`0` ULP); baseline median `3650.14 us`, candidate median `3508.40 us`, median speedup `1.0407x`, 95% CI `[1.0392, 1.0416]` $\ge 1.02$ |
 | Run 2 (`gpu-lock cudabin verify`, clean dir on `linux/arm64` GB10) | Exit `0` (`verify: AGREE`): 37/37 fields agree; independent paired-timing run measured `3644.93 us` vs `3493.26 us`, median speedup `1.0435x`, 95% CI `[1.0423, 1.0441]` $\ge 1.02$ |
-| Run 3 (`cudabin verify -static`, `darwin/arm64` CPU-only host, no GPU, no `nvdisasm`, no `.sass` files) | Exit `0` (`verify: AGREE`): 30/30 static/schema/digest/ELF/SASS fields agree (`skipped: device-parity, paired-timing (mode=static)`); running without `-static` exits `2`; swapped cubins, flipped `verdict`, widened `ci95`, and tampered ELF register counts exit `1` (`DISAGREE`) |
+| Run 3 (`cudabin verify -static`, `darwin/arm64` CPU-only host, no GPU, no `nvdisasm`, no `.sass` files) | Exit `0` (`verify: AGREE`): 30/30 static/schema/digest/ELF/SASS fields agree (`skipped: device-parity, paired-timing (mode=static)`); running without `-static` exits `2`; swapped cubins, flipped `verdict`, widened `ci95`, and tampered ELF register counts exit `1` (`DISAGREE`). Run with the v0 verifier; v1 prints `timing unverified (static)` for this run, because static mode did not re-time |
 

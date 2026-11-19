@@ -147,6 +147,34 @@ type LaunchContract struct {
 	SharedMemBytes uint32     `json:"shared_mem_bytes"`
 	ParamOffset    int        `json:"param_offset"`
 	Args           []ArgSpec  `json:"args,omitempty"`
+	// Assumes lists shape constraints the kernel's correctness relies on.
+	// [Receipt.Validate] checks that every tested n satisfies them.
+	Assumes []ShapeAssumption `json:"assumes,omitempty"`
+}
+
+// A ShapeAssumption is a constraint on the problem shape that a kernel relies
+// on, such as n being a multiple of 16 for a kernel compiled with
+// divisibility hints. Param is "n", the only parameter defined so far.
+type ShapeAssumption struct {
+	Param      string `json:"param"`
+	MultipleOf int64  `json:"multiple_of"`
+}
+
+// String returns the assumption as an expression, such as "n % 16 == 0".
+func (a ShapeAssumption) String() string {
+	return fmt.Sprintf("%s %% %d == 0", a.Param, a.MultipleOf)
+}
+
+// Assumptions returns the shape assumptions of the baseline and candidate
+// launch contracts, baseline's first, with duplicates removed.
+func (r *Receipt) Assumptions() []string {
+	var out []string
+	for _, a := range append(slices.Clone(r.Baseline.Launch.Assumes), r.Candidate.Launch.Assumes...) {
+		if s := a.String(); !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // A GridRule computes 3D grid dimensions for a kernel launch.

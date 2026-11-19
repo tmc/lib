@@ -103,6 +103,14 @@ func (lc LaunchContract) Validate() error {
 			return fmt.Errorf("args[%d].name contains host path %q", i, m)
 		}
 	}
+	for i, a := range lc.Assumes {
+		if a.Param != "n" {
+			return fmt.Errorf("assumes[%d]: unknown param %q", i, a.Param)
+		}
+		if a.MultipleOf <= 0 {
+			return fmt.Errorf("assumes[%d]: multiple_of=%d must be positive", i, a.MultipleOf)
+		}
+	}
 	return nil
 }
 
@@ -416,7 +424,11 @@ func (r *Receipt) Validate() error {
 		if err := r.Correctness.validate(); err != nil {
 			return err
 		}
-		if v, ok := seenChecks[CheckDeviceParity]; ok && v != r.Correctness.Verdict {
+		v, ok := seenChecks[CheckDeviceParity]
+		if !ok {
+			return fmt.Errorf("correctness section present without %q check", CheckDeviceParity)
+		}
+		if v != r.Correctness.Verdict {
 			return fmt.Errorf("check %q verdict=%s disagrees with correctness.verdict=%s",
 				CheckDeviceParity, v, r.Correctness.Verdict)
 		}
@@ -428,7 +440,11 @@ func (r *Receipt) Validate() error {
 		if err := r.Timing.validate(); err != nil {
 			return err
 		}
-		if v, ok := seenChecks[CheckPairedTiming]; ok && v != r.Timing.Verdict {
+		v, ok := seenChecks[CheckPairedTiming]
+		if !ok {
+			return fmt.Errorf("timing section present without %q check", CheckPairedTiming)
+		}
+		if v != r.Timing.Verdict {
 			return fmt.Errorf("check %q verdict=%s disagrees with timing.verdict=%s",
 				CheckPairedTiming, v, r.Timing.Verdict)
 		}
@@ -452,6 +468,10 @@ func (r *Receipt) Validate() error {
 		}
 	}
 
+	if err := r.validateAssumptions(); err != nil {
+		return err
+	}
+
 	if r.Extensions.NVIDIA != nil {
 		if err := r.Extensions.NVIDIA.validate(r.Verdict); err != nil {
 			return err
@@ -469,6 +489,32 @@ func (r *Receipt) Validate() error {
 	}
 	if r.Verdict == Fail && hasCompletePass {
 		return errors.New("verdict is FAIL, but all checks, correctness, and paired-timing evidence passed")
+	}
+	return nil
+}
+
+// validateAssumptions checks that every tested n satisfies every shape
+// assumption of both launch contracts.
+func (r *Receipt) validateAssumptions() error {
+	check := func(field string, n int64) error {
+		for _, ka := range []KernelArtifact{r.Baseline, r.Candidate} {
+			for _, a := range ka.Launch.Assumes {
+				if n%a.MultipleOf != 0 {
+					return fmt.Errorf("launch assumption %s not satisfied by %s=%d", a, field, n)
+				}
+			}
+		}
+		return nil
+	}
+	if r.Correctness != nil {
+		if err := check("correctness.input.n", r.Correctness.Input.N); err != nil {
+			return err
+		}
+	}
+	if r.Timing != nil {
+		if err := check("timing.n", r.Timing.N); err != nil {
+			return err
+		}
 	}
 	return nil
 }

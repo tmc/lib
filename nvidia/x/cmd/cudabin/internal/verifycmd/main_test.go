@@ -165,7 +165,10 @@ func TestVerifyCLITamperAndExitCodes(t *testing.T) {
 	if code := run([]string{"-static", cleanPath}, &out, &errBuf); code != 0 {
 		t.Fatalf("clean verify -static exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out.String(), errBuf.String())
 	}
-	if !strings.Contains(out.String(), "verify: AGREE") || !strings.Contains(out.String(), "faster in isolation, not verified end to end") {
+	// Static mode re-times nothing, so it must not state a speedup.
+	if !strings.Contains(out.String(), "verify: AGREE (receipt=PASS, timing unverified (static))") ||
+		!strings.Contains(out.String(), "claims: timing=unverified correctness=unverified") ||
+		strings.Contains(out.String(), "faster") {
 		t.Fatalf("unexpected clean text output:\n%s", out.String())
 	}
 
@@ -178,8 +181,41 @@ func TestVerifyCLITamperAndExitCodes(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal VerifyReport: %v", err)
 	}
-	if !rep.Agree || rep.Mode != "static" {
+	if !rep.Agree || rep.Mode != "static" || rep.Timing != receipt.ClaimUnverified ||
+		rep.Correctness != receipt.ClaimUnverified || rep.StatusNote != "timing unverified (static)" {
 		t.Fatalf("unexpected JSON VerifyReport: %+v", rep)
+	}
+
+	// A consistently forged timing section (DECISIONS.md 2026-11-19 FINDING)
+	// still agrees statically: nothing covers the numbers. It must say the
+	// timing claim is unverified, never that the candidate is faster.
+	forged := buildValidTritonReceipt(t, basePath, candPath)
+	forged.Timing.MedianSpeedup = 1.30
+	forged.Timing.CI95 = [2]float64{1.28, 1.32}
+	forged.Timing.CandidateMedianUs = forged.Timing.BaselineMedianUs / 1.30
+	forgedPath := filepath.Join(dir, "forged.receipt.json")
+	writeReceiptFile(t, forgedPath, forged)
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"-static", forgedPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("forged-timing verify -static exit = %d, want 0\n%s%s", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "timing unverified (static)") || strings.Contains(out.String(), "faster") {
+		t.Fatalf("forged-timing receipt: static output claims more than it checked:\n%s", out.String())
+	}
+
+	// A stated shape assumption is checked against the tested n and named.
+	assumed := buildValidTritonReceipt(t, basePath, candPath)
+	assumed.Candidate.Launch.Assumes = []receipt.ShapeAssumption{{Param: "n", MultipleOf: 16}}
+	assumedPath := filepath.Join(dir, "assumed.receipt.json")
+	writeReceiptFile(t, assumedPath, assumed)
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"-static", assumedPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("assumed verify -static exit = %d, want 0\n%s%s", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "verify: AGREE (receipt=PASS, timing unverified (static), valid for n % 16 == 0)") {
+		t.Fatalf("assumption not named in AGREE line:\n%s", out.String())
 	}
 
 	// 2. Without -static and without gpu-lock / GPU, exits 2 (setup error).
@@ -264,6 +300,24 @@ func TestVerifyCLITamperAndExitCodes(t *testing.T) {
 			name: "TamperedLaunchBlockReqNTID",
 			mutate: func(r *receipt.Receipt) {
 				r.Candidate.Launch.Block = [3]uint32{256, 1, 1} // violates ReqNTID [128, 1, 1]!
+			},
+		},
+		{
+			name: "TimingWithoutPairedTimingCheck",
+			mutate: func(r *receipt.Receipt) {
+				r.Checks = r.Checks[:2]
+			},
+		},
+		{
+			name: "CorrectnessWithoutDeviceParityCheck",
+			mutate: func(r *receipt.Receipt) {
+				r.Checks = []receipt.Check{r.Checks[0], r.Checks[2]}
+			},
+		},
+		{
+			name: "UnmetShapeAssumption",
+			mutate: func(r *receipt.Receipt) {
+				r.Candidate.Launch.Assumes = []receipt.ShapeAssumption{{Param: "n", MultipleOf: 3}}
 			},
 		},
 		{

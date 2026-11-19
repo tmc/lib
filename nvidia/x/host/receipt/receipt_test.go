@@ -462,6 +462,37 @@ func TestValidateRejectsInvalidReceipts(t *testing.T) {
 			want:   "host path",
 		},
 		{
+			name:   "TimingWithoutPairedTimingCheck",
+			mutate: func(r *receipt.Receipt) { r.Checks = r.Checks[:2] },
+			want:   "timing section present without",
+		},
+		{
+			name:   "CorrectnessWithoutDeviceParityCheck",
+			mutate: func(r *receipt.Receipt) { r.Checks = []receipt.Check{r.Checks[0], r.Checks[2]} },
+			want:   "correctness section present without",
+		},
+		{
+			name: "UnmetShapeAssumption",
+			mutate: func(r *receipt.Receipt) {
+				r.Baseline.Launch.Assumes = []receipt.ShapeAssumption{{Param: "n", MultipleOf: 3}}
+			},
+			want: "n % 3 == 0 not satisfied by correctness.input.n",
+		},
+		{
+			name: "UnknownAssumptionParam",
+			mutate: func(r *receipt.Receipt) {
+				r.Candidate.Launch.Assumes = []receipt.ShapeAssumption{{Param: "m", MultipleOf: 16}}
+			},
+			want: "unknown param",
+		},
+		{
+			name: "ZeroAssumptionMultiple",
+			mutate: func(r *receipt.Receipt) {
+				r.Candidate.Launch.Assumes = []receipt.ShapeAssumption{{Param: "n", MultipleOf: 0}}
+			},
+			want: "multiple_of=0",
+		},
+		{
 			name:   "ZeroBlockDim",
 			mutate: func(r *receipt.Receipt) { r.Candidate.Launch.Block = [3]uint32{128, 0, 1} },
 			want:   "block dimensions",
@@ -597,7 +628,9 @@ func TestVerifyTamperMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clean Verify error: %v", err)
 	}
-	if !rep.Agree || rep.Mode != "full" || len(rep.Skipped) != 0 {
+	if !rep.Agree || rep.Mode != "full" || len(rep.Skipped) != 0 ||
+		rep.Timing != receipt.ClaimReproduced || rep.Correctness != receipt.ClaimReproduced ||
+		rep.StatusNote != "faster in isolation, not verified end to end" {
 		t.Fatalf("clean full Verify report = %+v", rep)
 	}
 
@@ -606,9 +639,26 @@ func TestVerifyTamperMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("static Verify error: %v", err)
 	}
-	if !srep.Agree || srep.Mode != "static" || len(srep.Skipped) != 2 {
+	if !srep.Agree || srep.Mode != "static" || len(srep.Skipped) != 2 ||
+		srep.Timing != receipt.ClaimUnverified || srep.Correctness != receipt.ClaimUnverified ||
+		srep.StatusNote != "timing unverified (static)" {
 		t.Fatalf("static Verify report = %+v", srep)
 	}
+
+	// A full verify of a receipt that lists no paired-timing check re-times
+	// nothing. v0 agreed and printed a speedup; v1 rejects the receipt.
+	t.Run("TimingClaimWithoutCheckFullMode", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		r.Checks = r.Checks[:1]
+		r.Timing.MedianSpeedup, r.Timing.CI95 = 1.30, [2]float64{1.28, 1.32}
+		rep, err := receipt.Verify(ctx, r, base, cand, matchingRunner(r, false))
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if rep.Agree || rep.Timing == receipt.ClaimReproduced || rep.StatusNote != "" {
+			t.Fatalf("receipt with an unlisted timing claim agreed or claimed a speedup: %+v", rep)
+		}
+	})
 
 	// 3. Tamper cases: every one must return err == nil and rep.Agree == false!
 	t.Run("TamperedCandidateSHA256", func(t *testing.T) {
@@ -695,6 +745,10 @@ func TestVerifyTamperMatrix(t *testing.T) {
 		}
 		if rep.Agree || !hasFailedField(rep, "timing.verdict") {
 			t.Fatalf("expected timing.verdict disagreement when re-run fails threshold, got %+v", rep)
+		}
+		// The re-run happened but did not reproduce: no status may say so.
+		if rep.Timing != "" || rep.Correctness != "" || rep.StatusNote != "" {
+			t.Fatalf("disagreeing report carries claim statuses: %+v", rep)
 		}
 	})
 }

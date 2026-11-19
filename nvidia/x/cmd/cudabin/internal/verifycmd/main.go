@@ -184,7 +184,12 @@ func printText(w io.Writer, rep *receipt.VerifyReport) {
 		fmt.Fprintf(w, "skipped: %s (mode=%s)\n", strings.Join(rep.Skipped, ", "), rep.Mode)
 	}
 	if rep.Agree {
-		fmt.Fprintf(w, "verify: AGREE (receipt=%s, %s)\n", rep.Verdict, rep.StatusNote)
+		note := rep.StatusNote
+		if len(rep.Assumptions) > 0 {
+			note += ", valid for " + strings.Join(rep.Assumptions, " and ")
+		}
+		fmt.Fprintf(w, "verify: AGREE (receipt=%s, %s)\n", rep.Verdict, note)
+		fmt.Fprintf(w, "claims: timing=%s correctness=%s\n", rep.Timing, rep.Correctness)
 	} else {
 		fmt.Fprintf(w, "verify: DISAGREE\n")
 	}

@@ -37,14 +37,38 @@ type FieldResult struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
+// A ClaimStatus says what an agreeing [Verify] call established about one
+// claim of a receipt: its timing or its correctness. A disagreeing report
+// carries no status.
+type ClaimStatus string
+
+const (
+	// ClaimReproduced means the claim's check was re-run during this Verify
+	// and reproduced the recorded verdict.
+	ClaimReproduced ClaimStatus = "reproduced"
+	// ClaimUnverified means the receipt makes the claim but this Verify did
+	// not re-run its check, for example in static mode.
+	ClaimUnverified ClaimStatus = "unverified"
+	// ClaimNotClaimed means the receipt has no section for the claim.
+	ClaimNotClaimed ClaimStatus = "not_claimed"
+)
+
 // VerifyReport summarizes field-by-field verification of a [Receipt].
+//
+// StatusNote states a speedup ("faster in isolation, not verified end to
+// end") only when Agree is true, Timing is [ClaimReproduced], and the receipt
+// verdict is [Pass]. A static verify of a PASS receipt reports
+// "timing unverified (static)". See VERIFY.md.
 type VerifyReport struct {
-	Agree      bool          `json:"agree"`
-	Mode       string        `json:"mode"`
-	Verdict    Verdict       `json:"verdict"`
-	StatusNote string        `json:"status_note,omitempty"`
-	Skipped    []string      `json:"skipped,omitempty"`
-	Fields     []FieldResult `json:"fields"`
+	Agree       bool          `json:"agree"`
+	Mode        string        `json:"mode"`
+	Verdict     Verdict       `json:"verdict"`
+	StatusNote  string        `json:"status_note,omitempty"`
+	Timing      ClaimStatus   `json:"timing,omitempty"`
+	Correctness ClaimStatus   `json:"correctness,omitempty"`
+	Assumptions []string      `json:"assumptions,omitempty"`
+	Skipped     []string      `json:"skipped,omitempty"`
+	Fields      []FieldResult `json:"fields"`
 }
 
 func (vr *VerifyReport) add(field string, agree bool, recorded, observed, detail string) {
@@ -77,11 +101,21 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 	}
 
 	rep := &VerifyReport{
-		Agree:      true,
-		Mode:       "full",
-		Verdict:    r.Verdict,
-		StatusNote: r.StatusNote(),
+		Agree:       true,
+		Mode:        "full",
+		Verdict:     r.Verdict,
+		Assumptions: r.Assumptions(),
 	}
+	var corrRan, timRan, timSkipped bool
+	defer func() {
+		// Statuses describe what an agreeing verify established; after a
+		// disagreement no claim was reproduced, so none is reported.
+		if rep.Agree {
+			rep.Timing = claimStatus(r.Timing != nil, timRan)
+			rep.Correctness = claimStatus(r.Correctness != nil, corrRan)
+		}
+		rep.StatusNote = statusNote(r, rep, timSkipped)
+	}()
 
 	// 1. Verify baseline and candidate binary digests before running any check.
 	baseHash := DigestBytes(baseCubin)
@@ -153,6 +187,7 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			if obs == nil {
 				return nil, fmt.Errorf("run %s: nil correctness observation", chk.Name)
 			}
+			corrRan = true
 			rep.add("checks.device-parity.verdict", obs.Verdict == chk.Verdict, string(chk.Verdict), string(obs.Verdict), obs.Detail)
 			if r.Correctness != nil {
 				rep.add("correctness.verdict", obs.Verdict == r.Correctness.Verdict, string(r.Correctness.Verdict), string(obs.Verdict), "")
@@ -171,6 +206,7 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			if errors.Is(err, ErrSkipCheck) {
 				rep.Mode = "static"
 				rep.Skipped = append(rep.Skipped, chk.Name)
+				timSkipped = true
 				continue
 			}
 			if err != nil {
@@ -179,6 +215,7 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			if obs == nil {
 				return nil, fmt.Errorf("run %s: nil timing observation", chk.Name)
 			}
+			timRan = true
 			// Timing reproduces the verdict (whether the re-measured 95% CI lower
 			// bound clears r.Timing.Threshold), not identical raw microsecond numbers.
 			obsVerdict := Fail
@@ -204,6 +241,34 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 	}
 
 	return rep, nil
+}
+
+func claimStatus(present, ran bool) ClaimStatus {
+	switch {
+	case !present:
+		return ClaimNotClaimed
+	case ran:
+		return ClaimReproduced
+	default:
+		return ClaimUnverified
+	}
+}
+
+// statusNote returns the qualification printed after an agreeing verify. Only
+// a reproduced timing claim on a PASS receipt yields a speedup statement.
+func statusNote(r *Receipt, rep *VerifyReport, timSkipped bool) string {
+	switch {
+	case !rep.Agree:
+		return ""
+	case r.Verdict != Pass:
+		return "rejected"
+	case rep.Timing == ClaimReproduced:
+		return r.StatusNote()
+	case timSkipped:
+		return "timing unverified (static)"
+	default:
+		return "timing unverified"
+	}
 }
 
 func compareNVIDIAExtension(rep *VerifyReport, rec, obs *NVIDIAExtension) {
