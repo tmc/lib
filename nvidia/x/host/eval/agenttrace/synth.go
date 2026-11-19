@@ -20,9 +20,12 @@ const (
 	// PrefillHeavy is one agent per task that appends a long new context
 	// each turn and generates short outputs.
 	PrefillHeavy
+	// LongSession is one long multi-turn conversation per task: see
+	// [LongSessionConfig].
+	LongSession
 )
 
-var shapeNames = []string{"decode-heavy", "dynamic", "prefill-heavy"}
+var shapeNames = []string{"decode-heavy", "dynamic", "prefill-heavy", "long-session"}
 
 func (s Shape) String() string {
 	if int(s) < len(shapeNames) {
@@ -46,10 +49,13 @@ type SynthConfig struct {
 	Shape     Shape
 	Tasks     int
 	Seed      uint64
-	BlockSize int // tokens per block; 0 means 64
+	BlockSize int // tokens per block; 0 means 64, or 16 for LongSession
 	// NoParentPrefix starts each sub-agent's prompt without its parent's
 	// prefix, as if the fork had no parent link.
 	NoParentPrefix bool
+	// LongSession sets the LongSession shape's parameters; nil means
+	// [DefaultLongSession].
+	LongSession *LongSessionConfig
 }
 
 type synthEvent struct {
@@ -114,6 +120,8 @@ type synth struct {
 	// prompts holds, per agent, each generate's prompt as block ids, as
 	// built rather than as written.
 	prompts map[string][][]uint64
+	// conv is the conversation plan of a LongSession task.
+	conv conversation
 }
 
 func (s *synth) blocks(n int) []uint64 {
@@ -178,8 +186,8 @@ func (a *agent) generate(extra, output int) int {
 	return len(a.tr.Events) - 1
 }
 
-func (a *agent) wait(seconds float64) {
-	a.tr.Events = append(a.tr.Events, synthEvent{Type: "wait", Seconds: &seconds, Actor: "tool"})
+func (a *agent) wait(seconds float64, actor string) {
+	a.tr.Events = append(a.tr.Events, synthEvent{Type: "wait", Seconds: &seconds, Actor: actor})
 	a.t += seconds
 }
 
@@ -191,9 +199,14 @@ func (a *agent) compact(keep, summary int) {
 	a.tr.Metadata.BranchVersion = a.version
 }
 
-func (s *synth) blockSize() int {
-	if s.cfg.BlockSize > 0 {
-		return s.cfg.BlockSize
+func (s *synth) blockSize() int { return s.cfg.blockSize() }
+
+func (cfg *SynthConfig) blockSize() int {
+	if cfg.BlockSize > 0 {
+		return cfg.BlockSize
+	}
+	if cfg.Shape == LongSession {
+		return 16
 	}
 	return 64
 }
@@ -215,7 +228,7 @@ func (s *synth) build(i int) {
 		m.prompt = sys
 		for turn := range 6 {
 			if turn > 0 {
-				m.wait(float64(s.between(1, 3)))
+				m.wait(float64(s.between(1, 3)), "tool")
 			}
 			m.generate(s.between(1, 2), s.between(256, 512))
 		}
@@ -224,7 +237,7 @@ func (s *synth) build(i int) {
 		m.prompt = sys
 		for turn := range 6 {
 			if turn > 0 {
-				m.wait(float64(s.between(1, 3)))
+				m.wait(float64(s.between(1, 3)), "tool")
 			}
 			m.generate(s.between(6, 10), s.between(16, 32))
 		}
@@ -234,7 +247,7 @@ func (s *synth) build(i int) {
 		var fork int
 		for turn := range 3 {
 			if turn > 0 {
-				m.wait(1)
+				m.wait(1, "tool")
 			}
 			fork = m.generate(s.between(1, 3), s.between(32, 96))
 		}
@@ -256,7 +269,7 @@ func (s *synth) build(i int) {
 			last := 0
 			for turn := range 3 {
 				if turn > 0 {
-					ch.wait(1)
+					ch.wait(1, "tool")
 				}
 				last = ch.generate(s.between(1, 2), s.between(32, 64))
 			}
@@ -266,7 +279,7 @@ func (s *synth) build(i int) {
 			m.t = max(m.t, ch.t)
 		}
 		// The main agent waits for both, then compacts and goes on.
-		m.wait(1)
+		m.wait(1, "tool")
 		joined := len(m.tr.Events)
 		for _, e := range ends {
 			s.task.Dependencies = append(s.task.Dependencies, synthDep{Before: e, After: synthRef{"main", joined}})
@@ -274,9 +287,11 @@ func (s *synth) build(i int) {
 		m.generate(2, s.between(32, 96))
 		m.compact(system, 2)
 		for range 2 {
-			m.wait(1)
+			m.wait(1, "tool")
 			m.generate(s.between(1, 3), s.between(32, 96))
 		}
+	case LongSession:
+		s.longSession(sys)
 	}
 }
 
@@ -284,6 +299,11 @@ func (s *synth) build(i int) {
 // trace format, one task per line. The same configuration always writes
 // the same bytes.
 func Generate(w io.Writer, cfg SynthConfig) error {
+	if cfg.Shape == LongSession {
+		if err := cfg.longSession().validate(); err != nil {
+			return err
+		}
+	}
 	for _, s := range synthesize(cfg) {
 		b, err := json.Marshal(&s.task)
 		if err != nil {
@@ -298,9 +318,16 @@ func Generate(w io.Writer, cfg SynthConfig) error {
 
 func synthesize(cfg SynthConfig) []*synth {
 	rng := rand.New(rand.NewPCG(cfg.Seed, uint64(cfg.Shape)))
+	var convs []conversation
+	if cfg.Shape == LongSession {
+		convs = planConversations(rng, cfg.longSession(), cfg.blockSize(), cfg.Tasks)
+	}
 	var out []*synth
 	for i := range cfg.Tasks {
 		s := &synth{rng: rng, cfg: cfg, prompts: map[string][][]uint64{}}
+		if convs != nil {
+			s.conv = convs[i]
+		}
 		s.build(i)
 		out = append(out, s)
 	}

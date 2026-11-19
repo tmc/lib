@@ -60,3 +60,28 @@ func ExampleGenerate() {
 	// dynamic-0000 3 agents, 4 edges
 	// dynamic-0001 3 agents, 4 edges
 }
+
+func ExampleDefaultLongSession() {
+	c := agenttrace.DefaultLongSession()
+	c.MedianTokens = 4096
+	var b strings.Builder
+	cfg := agenttrace.SynthConfig{Shape: agenttrace.LongSession, Tasks: 32, Seed: 1, LongSession: &c}
+	if err := agenttrace.Generate(&b, cfg); err != nil {
+		panic(err)
+	}
+	tasks, err := agenttrace.ReadAll(strings.NewReader(b.String()))
+	if err != nil {
+		panic(err)
+	}
+	pool := make([]int, 1000)
+	for i := range pool {
+		pool[i] = i
+	}
+	rep, err := agenttrace.Ceiling(tasks, 16, agenttrace.BlockPrompter(0, pool))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("%d requests, h* = %.2f\n", rep.Total.Requests, rep.Total.Rate())
+	// Output:
+	// 1272 requests, h* = 0.96
+}

@@ -27,8 +27,11 @@
 // recorded order; [Replay] computes it at send time over the requests it
 // sent. [LostReuse] is 1 - h/h* for a measured hit rate h.
 //
-// [Generate] writes synthetic tasks in the same format for three shapes:
-// decode-heavy, dynamic (sub-agents and compaction) and prefill-heavy.
+// [Generate] writes synthetic tasks in the same format for four shapes:
+// decode-heavy, dynamic (sub-agents and compaction), prefill-heavy, and
+// long-session, a scaled synthetic shape of long multi-turn conversations
+// with idle gaps, modelled on published aggregate statistics (see
+// [LongSessionConfig]).
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch

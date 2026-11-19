@@ -83,7 +83,7 @@ func (r *recorder) find(agent string, index int, warmup bool) *sentReq {
 // of the block ids the generator built, independent of how they were
 // encoded as runs.
 func TestSynthRoundTrip(t *testing.T) {
-	for _, shape := range []Shape{DecodeHeavy, Dynamic, PrefillHeavy} {
+	for _, shape := range []Shape{DecodeHeavy, Dynamic, PrefillHeavy, LongSession} {
 		t.Run(shape.String(), func(t *testing.T) {
 			cfg := SynthConfig{Shape: shape, Tasks: 3, Seed: 1, BlockSize: 8}
 			var buf bytes.Buffer
