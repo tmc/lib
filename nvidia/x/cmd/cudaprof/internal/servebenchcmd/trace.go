@@ -25,12 +25,18 @@ import (
 func traceCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	ls := agenttrace.DefaultLongSession()
+	fs.IntVar(&ls.MedianTokens, "session-median-tokens", ls.MedianTokens, "long-session: median prompt length over requests, in tokens at the trace's block size")
+	fs.IntVar(&ls.Turns, "session-turns", ls.Turns, "long-session: turns per conversation from its opening transcript on")
+	fs.DurationVar(&ls.TTL, "session-ttl", ls.TTL, "long-session: the idle time a long gap between turns exceeds")
+	fs.Float64Var(&ls.LongGaps, "session-long-gaps", ls.LongGaps, "long-session: fraction of gaps between turns longer than -session-ttl")
+	fs.Float64Var(&ls.ColdStarts, "session-cold-starts", ls.ColdStarts, "long-session: fraction of conversations that open with their whole opening transcript")
 	var (
 		url         = fs.String("url", "", "server base `URL`, without /v1 (required)")
 		model       = fs.String("model", "", "model name sent in requests (required)")
 		tracePath   = fs.String("trace", "", "trace `file`, one task per line")
-		synth       = fs.String("synth", "", "replay a synthetic `shape` instead: decode-heavy, dynamic or prefill-heavy")
-		tasksN      = fs.Int("tasks", 0, "use the first `n` tasks of the trace (0: all; -synth: 8)")
+		synth       = fs.String("synth", "", "replay a synthetic `shape` instead: decode-heavy, dynamic, prefill-heavy or long-session")
+		tasksN      = fs.Int("tasks", 0, "use the first `n` tasks of the trace (0: all; -synth: 8, or 32 for long-session)")
 		seed        = fs.Uint64("seed", 1, "seed of the warm-start draws and of -synth")
 		vocab       = fs.String("vocab", "", "tokenizer.json `file` whose single-token words form the token pool (required for token prompts)")
 		conc        = fs.Int("concurrency", 4, "concurrent task slots")
@@ -56,7 +62,19 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 	if *url == "" || *model == "" || *out == "" || (*tracePath == "") == (*synth == "") {
 		return errors.New("usage: servebench trace -url URL -model NAME -out DIR (-trace FILE | -synth SHAPE) [flags]")
 	}
-	tasks, err := loadTraceTasks(*tracePath, *synth, *tasksN, *seed)
+	var sessionFlags []string
+	fs.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "session-") {
+			sessionFlags = append(sessionFlags, "-"+f.Name)
+		}
+	})
+	var long *agenttrace.LongSessionConfig
+	if *synth == agenttrace.LongSession.String() {
+		long = &ls
+	} else if len(sessionFlags) > 0 {
+		return fmt.Errorf("%s apply only to -synth long-session", strings.Join(sessionFlags, ", "))
+	}
+	tasks, err := loadTraceTasks(*tracePath, *synth, *tasksN, *seed, long)
 	if err != nil {
 		return err
 	}
@@ -113,7 +131,8 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 	}
 
 	sum := traceSummary{
-		Trace: *tracePath, Synth: *synth, Tasks: len(tasks), Concurrency: *conc, Admitted: res.Admitted,
+		Trace: *tracePath, Synth: *synth, Seed: *seed, LongSession: longSessionJSON(long),
+		Tasks: len(tasks), Concurrency: *conc, Admitted: res.Admitted,
 		FailedTasks: res.Failed, Skipped: res.Skipped, WallS: wall.Seconds(),
 		TokensPerBlock: *perBlock, PoolSize: len(pool), PrefixBlock: *prefixBlock,
 		Server:       prefixCache(before, after, errBefore, errAfter),
@@ -164,6 +183,8 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 type traceSummary struct {
 	Trace            string            `json:"trace,omitempty"`
 	Synth            string            `json:"synth,omitempty"`
+	Seed             uint64            `json:"seed"`
+	LongSession      *longSession      `json:"long_session,omitempty"`
 	Tasks            int               `json:"tasks"`
 	Concurrency      int               `json:"concurrency"`
 	Admitted         int               `json:"admitted"`
@@ -187,6 +208,22 @@ type traceSummary struct {
 	LostReuse        *float64          `json:"lost_reuse"`
 	Score            *agenttrace.Score `json:"score,omitempty"`
 	ScoreError       string            `json:"score_error,omitempty"`
+}
+
+// longSession is the long-session parameters of a -synth long-session run.
+type longSession struct {
+	MedianTokens int     `json:"median_tokens"`
+	Turns        int     `json:"turns"`
+	TTLS         float64 `json:"ttl_s"`
+	LongGaps     float64 `json:"long_gaps"`
+	ColdStarts   float64 `json:"cold_starts"`
+}
+
+func longSessionJSON(c *agenttrace.LongSessionConfig) *longSession {
+	if c == nil {
+		return nil
+	}
+	return &longSession{MedianTokens: c.MedianTokens, Turns: c.Turns, TTLS: c.TTL.Seconds(), LongGaps: c.LongGaps, ColdStarts: c.ColdStarts}
 }
 
 type reuse struct {
@@ -224,7 +261,10 @@ func (s *traceSummary) line() string {
 		s.Concurrency, s.Admitted, s.Requests, s.FailedRequests, s.EmptyVisible, s.Warmups, s.Skipped, h, f(s.IdealAll.Rate), f(s.CeilingRecorded.Rate), f(s.LostReuse), s.PromptMismatches, s.PromptChecks)
 }
 
-func loadTraceTasks(path, synth string, n int, seed uint64) ([]*agenttrace.Task, error) {
+// loadTraceTasks reads the first n tasks of the trace at path, or
+// generates n tasks of the synthetic shape synth, with long as the
+// long-session parameters.
+func loadTraceTasks(path, synth string, n int, seed uint64, long *agenttrace.LongSessionConfig) ([]*agenttrace.Task, error) {
 	var r io.Reader
 	if synth != "" {
 		shape, err := agenttrace.ParseShape(synth)
@@ -233,9 +273,12 @@ func loadTraceTasks(path, synth string, n int, seed uint64) ([]*agenttrace.Task,
 		}
 		if n == 0 {
 			n = 8
+			if shape == agenttrace.LongSession {
+				n = 32
+			}
 		}
 		var b strings.Builder
-		if err := agenttrace.Generate(&b, agenttrace.SynthConfig{Shape: shape, Tasks: n, Seed: seed}); err != nil {
+		if err := agenttrace.Generate(&b, agenttrace.SynthConfig{Shape: shape, Tasks: n, Seed: seed, LongSession: long}); err != nil {
 			return nil, err
 		}
 		r = strings.NewReader(b.String())

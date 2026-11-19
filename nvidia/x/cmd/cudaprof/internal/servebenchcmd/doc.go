@@ -9,7 +9,7 @@
 //	servebench compare [-allow-contended] A.json[,A2.json...] B.json[,B2.json...]
 //	servebench summary R.json
 //	servebench mock [-addr A] [-ttft D] [-itl D] [-chunk N] [-diverge-at N] [-cache=false]
-//	servebench trace -url URL -model ID -out DIR (-trace FILE | -synth SHAPE) [-vocab tokenizer.json] [flags]
+//	servebench trace -url URL -model ID -out DIR (-trace FILE | -synth SHAPE) [-vocab tokenizer.json] [-session-* flags] [flags]
 //
 // Run sends streaming requests to URL/v1/chat/completions (or
 // URL/v1/completions with -api completions) at each concurrency level in
@@ -133,6 +133,22 @@
 // block to its leading tokens, which keeps the prefix structure and scales
 // prompt lengths down, and -max-prompt-tokens skips longer generates.
 // Message prompts are flattened to text and sent to /v1/chat/completions.
+//
+// -synth long-session generates agenttrace's long-session shape, a scaled
+// synthetic shape of long multi-turn conversations modelled on published
+// aggregate statistics, not anyone's traffic. -session-median-tokens,
+// -session-turns, -session-ttl, -session-long-gaps and -session-cold-starts
+// set its parameters, and other shapes refuse them. Its lengths are in
+// tokens at its 16-token block size: -tokens-per-block scales them by the
+// ratio. Every turn of a conversation is longer than the one before, so a
+// -max-prompt-tokens below the longest prompt (about 3.8 times the median,
+// plus up to 64 output tokens) skips the tail of the longest conversations
+// and changes both the length ratios and h*; leave it at 0 and start the
+// server with a context to match (llama-infer -max-seq-len 32768 for the
+// default median of 8192). The idle gaps that exceed -session-ttl are user
+// waits, which -max-user-delay clips (120 s by default): to keep them longer
+// than a server's TTL, pass -max-user-delay 0 and scale all waits together
+// with -delay-scale.
 // Trace writes the lifecycle log, trie-lifecycle-0.jsonl, scored as the
 // reference score.py scores it, and summary.json: the server's prefix-cache
 // hit rate over the run from /metrics (h), the ideal-cache hit rate over
