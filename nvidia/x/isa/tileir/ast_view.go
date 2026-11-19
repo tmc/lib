@@ -37,8 +37,8 @@ func memoryAccess(name string) bool {
 }
 
 // paddingValues are the padding values of a view in the order of the
-// vendor's PaddingValue enumeration (AttrDefs.td:1150), which is their
-// encoding.
+// vendor's PaddingValue enumeration (AttrDefs.td:1150 at cuda-tile v13.5.0),
+// which is their encoding.
 var paddingValues = []string{PadZero, PadNegZero, PadNaN, PadPosInf, PadNegInf}
 
 // dimMap returns the dimension map of p written out in full.
@@ -71,9 +71,9 @@ func dynamicDims(dims []int64) int {
 }
 
 // checkTensorView admits the tensor views the encoder writes: those
-// TensorViewType::verify (Types.cpp:608) accepts, of a canonical integer,
-// base float, public 8-bit float or f4E2M1FN element type, plus the
-// stricter 4-bit packing rules of Types.td:242-246.
+// TensorViewType::verify (Types.cpp:608 at cuda-tile v13.5.0) accepts, of a
+// canonical integer, base float, public 8-bit float or f4E2M1FN element type,
+// plus the 4-bit packing preconditions of cuda-tile v13.5.0 (Types.td:619-635).
 func checkTensorView(t *TensorViewType) error {
 	if t == nil {
 		return astUnsupported("nil tensor view type")
@@ -96,31 +96,52 @@ func checkTensorView(t *TensorViewType) error {
 		}
 	}
 	if elem.kind == KindFloat4E2M1 {
-		// Enforce the 4-bit packing rules stated in Types.td:242-246.
-		// This is stricter than tileiras 13.5 (V13.5.37), whose
-		// TensorViewType::verify (Types.cpp:198) accepts odd unit-stride
-		// f4E2M1FN views.
-		unitStride := false
+		// Enforce cuda-tile v13.5.0 4-bit packing preconditions
+		// (Types.td:619-635 at cuda-tile v13.5.0): exactly one static
+		// unit stride identifies the packing dimension, every
+		// non-packing static stride must be even, and the tensor-view
+		// extent in the packing dimension may be odd at bytecode 13.5+
+		// (accepted by tileiras 13.5 V13.5.37; refused by tileiras
+		// 13.3 V13.3.36 and 13.4 V13.4.59, so CheckTarget and astModule
+		// require version 13.5+; accessing a tile that includes the
+		// unpaired final element of an odd packing-dimension extent is
+		// undefined behavior per Types.td:633-635 at cuda-tile
+		// v13.5.0). TensorViewType::verify (Types.cpp:608 at cuda-tile
+		// v13.5.0) does not check strides on the type itself.
+		unitStrides := 0
 		for d, stride := range t.Strides {
 			if stride == 1 {
-				unitStride = true
-				if shape := t.Shape[d]; shape != DynamicDim && shape%2 != 0 {
-					return astUnsupported("4-bit tensor view unit-stride dimension %d has odd extent %d", d, shape)
-				}
+				unitStrides++
 			} else if stride != DynamicDim && stride%2 != 0 {
 				return astUnsupported("4-bit tensor view non-unit stride %d on dimension %d is odd", stride, d)
 			}
 		}
-		if !unitStride {
-			return astUnsupported("4-bit tensor view requires at least one unit-stride dimension")
+		if unitStrides != 1 {
+			return astUnsupported("4-bit tensor view requires exactly one static unit-stride dimension, got %d", unitStrides)
 		}
 	}
 	return nil
 }
 
+// hasOddF4PackingExtent reports whether t is a 4-bit floating-point tensor
+// view whose static unit-stride packing dimension has an odd positive extent.
+// tileiras 13.5 (V13.5.37) accepts such views while tileiras 13.3 (V13.3.36)
+// and 13.4 (V13.4.59) refuse them.
+func hasOddF4PackingExtent(t *TensorViewType) bool {
+	if t == nil || t.ElementType == nil || t.ElementType.Kind() != KindFloat4E2M1 || len(t.Shape) != len(t.Strides) {
+		return false
+	}
+	for d, stride := range t.Strides {
+		if stride == 1 && t.Shape[d] > 0 && t.Shape[d]%2 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // checkPartitionView admits the partition views the encoder writes:
-// those verifyPartitionViewLike (Types.cpp:800-890) accepts whose
-// dimension map is the identity.
+// those verifyPartitionViewLike (Types.cpp:807-890 at cuda-tile v13.5.0)
+// accepts whose dimension map is the identity.
 func checkPartitionView(t *PartitionViewType) error {
 	if t == nil || t.View == nil {
 		return astUnsupported("nil partition view type")
@@ -132,8 +153,8 @@ func checkPartitionView(t *PartitionViewType) error {
 }
 
 // checkStridedView admits the strided views the encoder writes: those
-// StridedViewType::verify (Types.cpp:785) accepts whose dimension map is
-// the identity.
+// StridedViewType::verify (Types.cpp:1023 at cuda-tile v13.5.0) accepts whose
+// dimension map is the identity.
 func checkStridedView(t *StridedViewType) error {
 	if t == nil || t.View == nil {
 		return astUnsupported("nil strided view type")
@@ -156,7 +177,7 @@ func checkStridedView(t *StridedViewType) error {
 }
 
 // checkGatherScatterView admits the gather/scatter views that
-// GatherScatterViewType::verify (Types.cpp:930) accepts.
+// GatherScatterViewType::verify (Types.cpp:1168 at cuda-tile v13.5.0) accepts.
 func checkGatherScatterView(t *GatherScatterViewType) error {
 	if t == nil || t.View == nil {
 		return astUnsupported("nil gather/scatter view type")
@@ -171,9 +192,9 @@ func checkGatherScatterView(t *GatherScatterViewType) error {
 }
 
 // checkViewTile checks what the partition, strided and gather/scatter
-// views share (verifyPartitionViewLike, Types.cpp:569): a tensor view the
-// encoder writes, a tile of its rank whose extents are positive powers of
-// two and a padding value that fits its element type.
+// views share (verifyPartitionViewLike, Types.cpp:807 at cuda-tile v13.5.0): a
+// tensor view the encoder writes, a tile of its rank whose extents are
+// positive powers of two and a padding value that fits its element type.
 func checkViewTile(what string, tile []int64, view *TensorViewType, padding string) error {
 	if err := checkTensorView(view); err != nil {
 		return err
@@ -187,10 +208,13 @@ func checkViewTile(what string, tile []int64, view *TensorViewType, padding stri
 		}
 	}
 	if view.ElementType.Kind() == KindFloat4E2M1 {
-		// Enforce Types.td:242-246: 4-bit elements pack along the
-		// unit-stride view dimension, so that axis of the tile must stay
-		// even. This is stricter than tileiras 13.5 (V13.5.37), which
-		// accepts odd unit-stride f4E2M1FN tiles (Types.cpp:391).
+		// Keep odd packing-dimension tiles such as tile=(2x1) over
+		// strides=[16,1] refused per Types.td:632, 868-874, 1121-1124,
+		// 1209-1213 at cuda-tile v13.5.0, although verifyPartitionViewLike
+		// (Types.cpp:807, 866 calling verifyConcreteTile at
+		// Types.cpp:137-155 at cuda-tile v13.5.0) checks only that some
+		// tile dimension is even and tileiras 13.5 (V13.5.37) accepts it
+		// (tileiras 13.3 V13.3.36 and 13.4 V13.4.59 refuse it).
 		for d, stride := range view.Strides {
 			if stride == 1 && tile[d]%2 != 0 {
 				return astUnsupported("%s 4-bit tile dimension %d along unit-stride axis has odd extent %d", what, d, tile[d])
@@ -200,10 +224,10 @@ func checkViewTile(what string, tile []int64, view *TensorViewType, padding stri
 	switch padding {
 	case "", PadZero:
 	case PadNegZero, PadNaN, PadPosInf, PadNegInf:
-		// verifyPartitionViewLike (Types.cpp:632-649) and
-		// GatherScatterViewType::verify (Types.cpp:973-990) check only
-		// llvm::isa<FloatType>, which includes f4E2M1FN, f8E4M3FN, and
-		// f8E8M0FNU.
+		// verifyPartitionViewLike (Types.cpp:870-887 at cuda-tile v13.5.0)
+		// and GatherScatterViewType::verify (Types.cpp:1211-1228 at
+		// cuda-tile v13.5.0) check only llvm::isa<FloatType>, which
+		// includes f4E2M1FN, f8E4M3FN, f8E5M2, and f8E8M0FNU.
 		if !view.ElementType.IsFloat() {
 			return astUnsupported("padding value %s on a view of %s, which is not floating-point", padding, view.ElementType)
 		}
@@ -226,7 +250,7 @@ func viewType(t Type) bool {
 // made from, or "" if it has none or t is not a view. The encoder writes
 // the loads, stores and atomic reductions of views only through views
 // without one; the vendor refuses multicast to them
-// (SharedVerifiers.h:390-402).
+// (SharedVerifiers.h:391-402 at cuda-tile v13.5.0).
 func viewPtrAttr(t Type) string {
 	switch v := t.(type) {
 	case *TensorViewType:
@@ -570,7 +594,7 @@ func decodeGatherScatterView(payload []byte, pool []Type) (*GatherScatterViewTyp
 
 // indexTiles reports an error unless types are rank-0 tiles of one
 // integer type, as view indices and dynamic extents must be
-// (Types.cpp:911, CudaTile.cpp:5441).
+// (Types.cpp:911, CudaTile.cpp:5441 at cuda-tile v13.5.0).
 func indexTiles(what string, types []Type) error {
 	for _, t := range types {
 		tile, ok := t.(*TileType)
@@ -618,8 +642,8 @@ func checkMakeTensorView(name string, result Type, operands, returns []Type) err
 	if !typeEqual(ptr.Pointee, view.ElementType) {
 		return astUnsupported("make_tensor_view of %s from a pointer to %s", view, ptr.Pointee)
 	}
-	// MakeTensorViewOp::verify (CudaTile.cpp:5460-5474): the view has
-	// the classification of its pointer, or neither has one.
+	// MakeTensorViewOp::verify (CudaTile.cpp:5460-5474 at cuda-tile v13.5.0):
+	// the view has the classification of its pointer, or neither has one.
 	if ptr.Attr != view.Attr {
 		return astUnsupported("make_tensor_view of %s from %s: the classifications differ", view, ptr)
 	}
@@ -727,7 +751,7 @@ func viewAccessGroups(before int) func(result Type, operands []Type) ([]int, err
 }
 
 // checkViewAccess checks the view, index and tile types of a view load or
-// store as verifyViewIndexTileMatch does (SharedVerifiers.h:103).
+// store as verifyViewIndexTileMatch does (SharedVerifiers.h:101 at cuda-tile v13.5.0).
 func checkViewAccess(before int, tile Type, operands []Type) error {
 	sizes, err := viewAccessGroups(before)(nil, operands)
 	if err != nil {
@@ -752,8 +776,8 @@ func checkViewAccess(before int, tile Type, operands []Type) error {
 }
 
 // gatherScatterIndices checks the index operands of an access through g
-// as GatherScatterViewType::verifyIndices does (Types.cpp:1006): a
-// rank-one integer tile of TileShape[SparseDim] element indices at
+// as GatherScatterViewType::verifyIndices does (Types.cpp:1244 at cuda-tile
+// v13.5.0): a rank-one integer tile of TileShape[SparseDim] element indices at
 // SparseDim and, at every other dimension, a scalar integer tile, all of
 // one type.
 func gatherScatterIndices(g *GatherScatterViewType, index []Type) error {
@@ -788,9 +812,9 @@ func checkStoreView(name string, result Type, operands, returns []Type) error {
 }
 
 // checkViewAttrs refuses the memory orderings other than weak, each of
-// which requires a memory scope (CudaTile.cpp:3956-3984), as the pointer
-// operations do. The scope and the optimization hints have no encoding
-// here and are refused where attributes are written and read.
+// which requires a memory scope (CudaTile.cpp:4371-4397 at cuda-tile v13.5.0),
+// as the pointer operations do. The scope and the optimization hints have no
+// encoding here and are refused where attributes are written and read.
 func checkViewAttrs(attrs map[string]string, text string) error {
 	if ordering := attrs["memory_ordering_semantics"]; ordering != "weak" {
 		return astUnsupported("memory ordering %q of a view access", ordering)

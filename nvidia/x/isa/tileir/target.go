@@ -166,6 +166,15 @@ func ptrAttrFeature(attr string) Feature {
 	return Feature{Kind: FeatureType, Name: "ptr_attr<" + attr + ">", Since: ptrAttrSince(attr)}
 }
 
+// f4OddViewFeature is the feature of a 4-bit floating-point tensor view whose
+// unit-stride packing dimension has an odd extent: accepted by tileiras 13.5
+// (V13.5.37) and refused by tileiras 13.3 (V13.3.36) and 13.4 (V13.4.59).
+var f4OddViewFeature = Feature{
+	Kind:  FeatureType,
+	Name:  "tensor_view odd f4E2M1FN packing extent",
+	Since: f4OddViewSinceVersion,
+}
+
 func chipFeature(sm int) Feature {
 	return Feature{Kind: FeatureChip, Name: fmt.Sprintf("sm_%d", sm), Since: chips[sm]}
 }
@@ -203,6 +212,7 @@ func Features() []Feature {
 	for _, attr := range PtrAttrs {
 		fs = append(fs, ptrAttrFeature(attr))
 	}
+	fs = append(fs, f4OddViewFeature)
 	sort.Slice(fs, func(i, j int) bool {
 		if fs[i].Kind != fs[j].Kind {
 			return fs[i].Kind < fs[j].Kind
@@ -443,6 +453,9 @@ func (c *targetCheck) typ(op *Operation, t Type, text string) {
 		c.typ(op, t.ElementType, "")
 	case *TensorViewType:
 		c.ptrAttr(op, t.Attr)
+		if hasOddF4PackingExtent(t) {
+			c.need(op, f4OddViewFeature)
+		}
 		c.typ(op, t.ElementType, "")
 	case *PartitionViewType:
 		if t.View != nil {

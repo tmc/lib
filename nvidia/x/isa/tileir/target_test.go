@@ -107,6 +107,12 @@ func TestCheckTarget(t *testing.T) {
 		{"i4 13.2", op("addi", "{overflow = none}", NewTile([]int64{4}, Int4), "%a", "%b"), Target{v(2), ""}, "k: type i4 needs Tile IR 13.3; the target is Tile IR 13.2"},
 		{"f4 sm_89", op("negf", "", NewTile([]int64{4}, Float4E2M1), "%a"), Target{v(4), "sm_89"}, "k: type f4E2M1FN needs sm_100 or later; the target is sm_89 (restriction from cutile-rs cutile-ir/src/requirements.rs, unverified)"},
 		{"f4 any chip", op("negf", "", NewTile([]int64{4}, Float4E2M1), "%a"), Target{v(4), ""}, ""},
+		{"f4 even view 13.3", op("make_tensor_view", "", &TensorViewType{Shape: []int64{16, 16}, Strides: []int64{16, 1}, ElementType: Float4E2M1}, "%p"), Target{v(3), ""}, ""},
+		{"f4 even packing col-major 13.4", op("make_tensor_view", "", &TensorViewType{Shape: []int64{16, 3}, Strides: []int64{1, 16}, ElementType: Float4E2M1}, "%p"), Target{v(4), ""}, ""},
+		{"f4 odd view 13.3", op("make_tensor_view", "", &TensorViewType{Shape: []int64{16, 3}, Strides: []int64{16, 1}, ElementType: Float4E2M1}, "%p"), Target{v(3), ""}, "k: type tensor_view odd f4E2M1FN packing extent needs Tile IR 13.5; the target is Tile IR 13.3"},
+		{"f4 odd view 13.4", op("make_tensor_view", "", &TensorViewType{Shape: []int64{16, 3}, Strides: []int64{16, 1}, ElementType: Float4E2M1}, "%p"), Target{v(4), ""}, "k: type tensor_view odd f4E2M1FN packing extent needs Tile IR 13.5; the target is Tile IR 13.4"},
+		{"f4 odd partition view 13.4", op("make_partition_view", "", &PartitionViewType{TileShape: []int64{2, 4}, View: &TensorViewType{Shape: []int64{3, 16}, Strides: []int64{1, 16}, ElementType: Float4E2M1}}, "%tv"), Target{v(4), ""}, "k: type tensor_view odd f4E2M1FN packing extent needs Tile IR 13.5; the target is Tile IR 13.4"},
+		{"f4 odd view 13.5", op("make_tensor_view", "", &TensorViewType{Shape: []int64{16, 3}, Strides: []int64{16, 1}, ElementType: Float4E2M1}, "%p"), Target{v(5), "sm_121"}, ""},
 		{"mmaf_scaled sm_90", op("mmaf_scaled", "", f32), Target{v(4), "sm_90"}, "k: operation cuda_tile.mmaf_scaled needs sm_100 or later; the target is sm_90"},
 		{"mmaf_scaled sm_121", op("mmaf_scaled", "", f32), Target{v(4), "sm_121"}, ""},
 		{"multimem sm_121", op("multimem_store_view_tko", "", f32), Target{v(5), "sm_121"}, "k: operation cuda_tile.multimem_store_view_tko needs sm_100, sm_103, sm_107; the target is sm_121"},
@@ -191,7 +197,7 @@ func TestCheckTargetAgrees(t *testing.T) {
 	}
 	// The table is generated: 108 operations, of which the counts below
 	// are what the cuda-tile sources at v13.5.0 hold.
-	if got, want := fmt.Sprint(n), "map[attribute:13 chip:12 operation:108 type:9 value:1]"; got != want {
+	if got, want := fmt.Sprint(n), "map[attribute:13 chip:12 operation:108 type:10 value:1]"; got != want {
 		t.Errorf("feature counts = %s, want %s", got, want)
 	}
 }

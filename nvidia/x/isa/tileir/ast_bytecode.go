@@ -313,8 +313,16 @@ func astResultType(op *Operation) (Type, error) {
 //   - Before 13.4 an i1 constant whose elements are all equal is one
 //     byte, 0xff or 0x00 (legacyI1Constant).
 //   - From 13.5 a function table entry has the form layout
-//     (funcFormVersion).
+//     (funcFormVersion), and a 4-bit floating-point tensor view may have
+//     an odd extent along its unit-stride packing dimension
+//     (f4OddViewSinceVersion).
 var astVersions = []BytecodeVersion{{Major: 13, Minor: 2}, {Major: 13, Minor: 3}, {Major: 13, Minor: 4}, {Major: 13, Minor: 5}}
+
+// f4OddViewSinceVersion is the first bytecode version whose assembler
+// (tileiras 13.5, V13.5.37) accepts an f4E2M1FN tensor view with an odd
+// extent along its unit-stride packing dimension; tileiras 13.3 (V13.3.36)
+// and 13.4 (V13.4.59) refuse it.
+var f4OddViewSinceVersion = BytecodeVersion{Major: 13, Minor: 5}
 
 func astVersion(v BytecodeVersion) bool {
 	for _, w := range astVersions {
@@ -458,6 +466,13 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			}
 		}
 		bm.Functions = append(bm.Functions, bfn)
+	}
+	if !versionAtLeast(version, f4OddViewSinceVersion) {
+		for _, t := range bm.Types {
+			if tv, ok := t.(*TensorViewType); ok && hasOddF4PackingExtent(tv) {
+				return nil, astUnsupported("4-bit tensor view %s with odd packing-dimension extent requires bytecode version %s, writing %s", tv, f4OddViewSinceVersion, version)
+			}
+		}
 	}
 	return bm, nil
 }

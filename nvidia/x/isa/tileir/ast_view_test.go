@@ -757,17 +757,39 @@ func TestViewF4(t *testing.T) {
 	}
 
 	t.Run("valid 4-bit views roundtrip", func(t *testing.T) {
+		v135 := BytecodeVersion{Major: 13, Minor: 5}
 		cases := []struct {
-			name string
-			mod  func() *Module
+			name    string
+			oddPack bool
+			mod     func() *Module
 		}{
-			{"row major 8x16 tile 1x2", func() *Module {
+			{"row major 8x16 tile 1x2", false, func() *Module {
 				return makeF4ViewMod([]int64{8, 16}, []int64{16, 1}, []int64{1, 2}, false)
 			}},
-			{"col major 16x3 tile 2x1", func() *Module {
+			{"col major 16x3 tile 2x1", false, func() *Module {
 				return makeF4ViewMod([]int64{16, 3}, []int64{1, 16}, []int64{2, 1}, false)
 			}},
-			{"dynamic dim0 with static even unit-stride dim1", func() *Module {
+			{"odd packing view extent row major 16x3 tile 4x2", true, func() *Module {
+				return makeF4ViewMod([]int64{16, 3}, []int64{16, 1}, []int64{4, 2}, false)
+			}},
+			{"odd packing view extent col major 3x16 tile 2x4", true, func() *Module {
+				return makeF4ViewMod([]int64{3, 16}, []int64{1, 16}, []int64{2, 4}, false)
+			}},
+			{"odd packing view extent 1D 3 tile 2", true, func() *Module {
+				m := viewCopy(1, false, "")
+				ops := m.Functions[0].Operations
+				tv := ops[1].TypeVal.(*TensorViewType)
+				pv := ops[2].TypeVal.(*PartitionViewType)
+				tv.ElementType = Float4E2M1
+				tv.Shape = []int64{3}
+				tv.Strides = []int64{1}
+				pv.TileShape = []int64{2}
+				m.Functions[0].Params[0].TypeVal = NewTile(nil, NewPointer(Float4E2M1))
+				ops[3].TypeVal = NewFunction(nil, []Type{pv.TileType(), Token})
+				retype(m)
+				return m
+			}},
+			{"dynamic dim0 with static even unit-stride dim1", false, func() *Module {
 				m := viewCopy(2, true, "")
 				ops := m.Functions[0].Operations
 				tv := ops[1].TypeVal.(*TensorViewType)
@@ -781,7 +803,7 @@ func TestViewF4(t *testing.T) {
 				retype(m)
 				return m
 			}},
-			{"1D dynamic shape unit stride", func() *Module {
+			{"1D dynamic shape unit stride", false, func() *Module {
 				m := viewCopy(1, true, "")
 				ops := m.Functions[0].Operations
 				tv := ops[1].TypeVal.(*TensorViewType)
@@ -801,6 +823,25 @@ func TestViewF4(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				m := tc.mod()
+				if tc.oddPack {
+					for _, oldVer := range []BytecodeVersion{{Major: 13, Minor: 2}, {Major: 13, Minor: 3}, {Major: 13, Minor: 4}} {
+						if _, err := m.EncodeBytecodeVersion(oldVer); !errors.Is(err, ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "requires bytecode version 13.5") {
+							t.Fatalf("EncodeBytecodeVersion(%s) = %v, want ErrUnsupportedASTEncoding mentioning 13.5", oldVer, err)
+						}
+					}
+					if _, err := m.EncodeBytecode(); !errors.Is(err, ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "requires bytecode version 13.5") {
+						t.Fatalf("EncodeBytecode() (13.4 default) = %v, want ErrUnsupportedASTEncoding mentioning 13.5", err)
+					}
+					data, err := m.EncodeBytecodeVersion(v135)
+					if err != nil {
+						t.Fatalf("EncodeBytecodeVersion(13.5): %v", err)
+					}
+					bm, err := DecodeBytecodeBytes(data)
+					if err != nil || bm.Functions[0].BodyDecodeError != nil {
+						t.Fatalf("decode 13.5: %v, %v", err, bm.Functions[0].BodyDecodeError)
+					}
+					return
+				}
 				data, err := m.EncodeBytecode()
 				if err != nil {
 					t.Fatalf("EncodeBytecode: %v", err)
@@ -817,17 +858,103 @@ func TestViewF4(t *testing.T) {
 		badViews := []struct {
 			name string
 			tv   *TensorViewType
+			mod  func() *Module
 		}{
-			{"0-D view", &TensorViewType{ElementType: Float4E2M1}},
-			{"odd static unit-stride dim0", &TensorViewType{Shape: []int64{3, 16}, Strides: []int64{1, 16}, ElementType: Float4E2M1}},
-			{"odd static unit-stride dim1", &TensorViewType{Shape: []int64{16, 3}, Strides: []int64{16, 1}, ElementType: Float4E2M1}},
-			{"odd non-unit static stride", &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{1, 3}, ElementType: Float4E2M1}},
-			{"no unit stride", &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{16, 2}, ElementType: Float4E2M1}},
-			{"dynamic strides only", &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{DynamicDim, DynamicDim}, ElementType: Float4E2M1}},
+			{
+				name: "0-D view",
+				tv:   &TensorViewType{ElementType: Float4E2M1},
+			},
+			{
+				name: "no unit stride 4x16 s=16,2",
+				tv:   &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{16, 2}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					return makeF4ViewMod([]int64{4, 16}, []int64{16, 2}, []int64{2, 2}, false)
+				},
+			},
+			{
+				name: "dynamic strides only 4x16 s=?,?",
+				tv:   &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{DynamicDim, DynamicDim}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					m := viewCopy(2, true, "")
+					ops := m.Functions[0].Operations
+					tv := ops[1].TypeVal.(*TensorViewType)
+					pv := ops[2].TypeVal.(*PartitionViewType)
+					tv.ElementType = Float4E2M1
+					tv.Shape = []int64{4, 16}
+					tv.Strides = []int64{DynamicDim, DynamicDim}
+					ops[1].Operands = []string{"%p", "%s0", "%s1"}
+					m.Functions[0].Params = []*Param{m.Functions[0].Params[0], m.Functions[0].Params[3], m.Functions[0].Params[4]}
+					pv.TileShape = []int64{2, 2}
+					m.Functions[0].Params[0].TypeVal = NewTile(nil, NewPointer(Float4E2M1))
+					ops[3].TypeVal = NewFunction(nil, []Type{pv.TileType(), Token})
+					retype(m)
+					return m
+				},
+			},
+			{
+				name: "no static unit stride 4x? s=4,?",
+				tv:   &TensorViewType{Shape: []int64{4, DynamicDim}, Strides: []int64{4, DynamicDim}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					m := viewCopy(2, true, "")
+					ops := m.Functions[0].Operations
+					tv := ops[1].TypeVal.(*TensorViewType)
+					pv := ops[2].TypeVal.(*PartitionViewType)
+					tv.ElementType = Float4E2M1
+					tv.Shape = []int64{4, DynamicDim}
+					tv.Strides = []int64{4, DynamicDim}
+					ops[1].Operands = []string{"%p", "%n", "%s1"}
+					m.Functions[0].Params = []*Param{m.Functions[0].Params[0], m.Functions[0].Params[2], m.Functions[0].Params[4]}
+					pv.TileShape = []int64{2, 2}
+					m.Functions[0].Params[0].TypeVal = NewTile(nil, NewPointer(Float4E2M1))
+					ops[3].TypeVal = NewFunction(nil, []Type{pv.TileType(), Token})
+					retype(m)
+					return m
+				},
+			},
+			{
+				name: "multiple static unit strides 16x16 s=1,1",
+				tv:   &TensorViewType{Shape: []int64{16, 16}, Strides: []int64{1, 1}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					return makeF4ViewMod([]int64{16, 16}, []int64{1, 1}, []int64{2, 2}, false)
+				},
+			},
+			{
+				name: "multiple static unit strides degenerate 1x16 s=1,1",
+				tv:   &TensorViewType{Shape: []int64{1, 16}, Strides: []int64{1, 1}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					return makeF4ViewMod([]int64{1, 16}, []int64{1, 1}, []int64{2, 2}, false)
+				},
+			},
+			{
+				name: "multiple static unit strides 3D 4x1x8 s=8,1,1",
+				tv:   &TensorViewType{Shape: []int64{4, 1, 8}, Strides: []int64{8, 1, 1}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					return makeF4ViewMod([]int64{4, 1, 8}, []int64{8, 1, 1}, []int64{2, 2, 2}, false)
+				},
+			},
+			{
+				name: "odd non-unit static stride 4x16 s=1,3",
+				tv:   &TensorViewType{Shape: []int64{4, 16}, Strides: []int64{1, 3}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					return makeF4ViewMod([]int64{4, 16}, []int64{1, 3}, []int64{2, 2}, false)
+				},
+			},
+			{
+				name: "odd non-unit static stride 16x4 s=3,1",
+				tv:   &TensorViewType{Shape: []int64{16, 4}, Strides: []int64{3, 1}, ElementType: Float4E2M1},
+				mod: func() *Module {
+					return makeF4ViewMod([]int64{16, 4}, []int64{3, 1}, []int64{2, 2}, false)
+				},
+			},
 		}
 		for _, tc := range badViews {
 			if err := checkTensorView(tc.tv); err == nil {
 				t.Errorf("%s: checkTensorView succeeded, want error", tc.name)
+			}
+			if tc.mod != nil {
+				if _, err := tc.mod().EncodeBytecode(); err == nil {
+					t.Errorf("%s: EncodeBytecode succeeded, want error", tc.name)
+				}
 			}
 		}
 
@@ -858,7 +985,8 @@ func TestViewF4(t *testing.T) {
 		if err := checkStridedView(svBad); err == nil {
 			t.Errorf("strided_view 2x1 over unit-stride dim1 accepted, want error")
 		}
-		// Special float padding values match vendor verifyPartitionViewLike (Types.cpp:632-649).
+		// Special float padding values match vendor verifyPartitionViewLike
+		// (Types.cpp:870-887 at cuda-tile v13.5.0).
 		for _, pad := range []string{PadNegZero, PadNaN, PadPosInf, PadNegInf} {
 			pvPad := &PartitionViewType{
 				TileShape: []int64{1, 2},

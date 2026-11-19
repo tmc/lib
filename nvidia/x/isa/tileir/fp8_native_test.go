@@ -921,7 +921,7 @@ func TestFP8DeviceAndAssembler(t *testing.T) {
 		}
 		t.Logf("roundtrip summary: probes=%d cudadtype_diffs=%d", len(probes), satDiffs)
 		if satDiffs != 4 {
-			t.Errorf("cudadtype_diffs=%d, want 4 (negative NaNs canonicalized to 0x7f on GB10)", satDiffs)
+			t.Errorf("cudadtype_diffs=%d, want 4 (negative NaN probes prior to cuda.E4M3bits canonicalization)", satDiffs)
 		}
 
 		// Exhaustive 256-code decode check on device.
@@ -1080,11 +1080,441 @@ func TestFP8DeviceAndAssembler(t *testing.T) {
 						}
 					case "raw_13_5_f4_view_odd_unit_16x3_s16x1", "raw_13_5_f4_view_odd_tile_2x1":
 						if aerr == nil {
-							t.Logf("NOTE: %s accepted by tileiras %s (OSS Types.cpp:198,391); Go AST stays stricter at Types.td:242-246", rspec.name, tver)
+							t.Logf("NOTE: %s accepted by tileiras %s (Types.cpp:608,807 at cuda-tile v13.5.0)", rspec.name, tver)
 						}
 					}
 				}
 			})
 		}
 	})
+}
+
+func buildF4DynamicDim1ViewModule(name string, elem tileir.Type) *tileir.Module {
+	ptr := tileir.NewTile(nil, tileir.NewPointer(elem))
+	i64 := tileir.NewTile(nil, tileir.Int64)
+	i32 := tileir.NewTile(nil, tileir.Int32)
+	tv := &tileir.TensorViewType{
+		Shape:       []int64{16, tileir.DynamicDim},
+		Strides:     []int64{16, tileir.DynamicDim},
+		ElementType: elem,
+	}
+	pv := &tileir.PartitionViewType{TileShape: []int64{2, 2}, View: tv}
+	const weak = "{memory_ordering_semantics = weak}"
+	fn := &tileir.Function{
+		Name:  name,
+		Entry: true,
+		Params: []*tileir.Param{
+			{Name: "%in", TypeVal: ptr, Type: ptr.String()},
+			{Name: "%out", TypeVal: ptr, Type: ptr.String()},
+			{Name: "%n", TypeVal: i64, Type: i64.String()},
+			{Name: "%s", TypeVal: i64, Type: i64.String()},
+		},
+	}
+	op := func(code string, typ tileir.Type, res, ops []string, attrs string) {
+		var ts string
+		if typ != nil {
+			ts = typ.String()
+		}
+		fn.Operations = append(fn.Operations, &tileir.Operation{
+			OpCode:     "cuda_tile." + code,
+			TypeVal:    typ,
+			Type:       ts,
+			Results:    res,
+			Operands:   ops,
+			Attributes: attrs,
+		})
+	}
+	op("make_token", tileir.Token, []string{"%t0"}, nil, "")
+	op("constant", i32, []string{"%c0"}, nil, "{value = 0}")
+	op("make_tensor_view", tv, []string{"%tvin"}, []string{"%in", "%n", "%s"}, "")
+	op("make_partition_view", pv, []string{"%pvin"}, []string{"%tvin"}, "")
+	op("make_tensor_view", tv, []string{"%tvout"}, []string{"%out", "%n", "%s"}, "")
+	op("make_partition_view", pv, []string{"%pvout"}, []string{"%tvout"}, "")
+	op("load_view_tko", tileir.NewFunction(nil, []tileir.Type{pv.TileType(), tileir.Token}), []string{"%tile", "%t1"}, []string{"%pvin", "%c0", "%c0", "%t0"}, weak)
+	op("store_view_tko", tileir.Token, []string{"%t2"}, []string{"%tile", "%pvout", "%c0", "%c0", "%t1"}, weak)
+	op("return", nil, nil, nil, "")
+	return &tileir.Module{Name: name + "_mod", Producer: "lib/nvidia/x/tileir", Functions: []*tileir.Function{fn}}
+}
+
+func buildF4OddViewPadZeroModule(name string, inShape, inStrides, outStrides []int64, idx0, idx1 int) *tileir.Module {
+	ptr := tileir.NewTile(nil, tileir.NewPointer(tileir.Float4E2M1))
+	i32 := tileir.NewTile(nil, tileir.Int32)
+	tvIn := &tileir.TensorViewType{Shape: slices.Clone(inShape), Strides: slices.Clone(inStrides), ElementType: tileir.Float4E2M1}
+	pvIn := &tileir.PartitionViewType{TileShape: []int64{2, 2}, Padding: tileir.PadZero, View: tvIn}
+	tvOut := &tileir.TensorViewType{Shape: []int64{2, 2}, Strides: slices.Clone(outStrides), ElementType: tileir.Float4E2M1}
+	pvOut := &tileir.PartitionViewType{TileShape: []int64{2, 2}, View: tvOut}
+	const weak = "{memory_ordering_semantics = weak}"
+	fn := &tileir.Function{
+		Name:  name,
+		Entry: true,
+		Params: []*tileir.Param{
+			{Name: "%in", TypeVal: ptr, Type: ptr.String()},
+			{Name: "%out", TypeVal: ptr, Type: ptr.String()},
+		},
+	}
+	op := func(code string, typ tileir.Type, res, ops []string, attrs string) {
+		var ts string
+		if typ != nil {
+			ts = typ.String()
+		}
+		fn.Operations = append(fn.Operations, &tileir.Operation{
+			OpCode:     "cuda_tile." + code,
+			TypeVal:    typ,
+			Type:       ts,
+			Results:    res,
+			Operands:   ops,
+			Attributes: attrs,
+		})
+	}
+	op("make_token", tileir.Token, []string{"%t0"}, nil, "")
+	op("constant", i32, []string{"%i0"}, nil, fmt.Sprintf("{value = %d}", idx0))
+	op("constant", i32, []string{"%i1"}, nil, fmt.Sprintf("{value = %d}", idx1))
+	op("constant", i32, []string{"%z0"}, nil, "{value = 0}")
+	op("make_tensor_view", tvIn, []string{"%tvin"}, []string{"%in"}, "")
+	op("make_partition_view", pvIn, []string{"%pvin"}, []string{"%tvin"}, "")
+	op("make_tensor_view", tvOut, []string{"%tvout"}, []string{"%out"}, "")
+	op("make_partition_view", pvOut, []string{"%pvout"}, []string{"%tvout"}, "")
+	op("load_view_tko", tileir.NewFunction(nil, []tileir.Type{pvIn.TileType(), tileir.Token}), []string{"%tile", "%t1"}, []string{"%pvin", "%i0", "%i1", "%t0"}, weak)
+	op("store_view_tko", tileir.Token, []string{"%t2"}, []string{"%tile", "%pvout", "%z0", "%z0", "%t1"}, weak)
+	op("return", nil, nil, nil, "")
+	return &tileir.Module{Name: name + "_mod", Producer: "lib/nvidia/x/tileir", Functions: []*tileir.Function{fn}}
+}
+
+// TestF4ViewRulesTileirasAndDevice probes every cuda-tile v13.5.0 f4E2M1FN view
+// packing rule case (Types.td:619-635, 868-874 at cuda-tile v13.5.0) against
+// tileiras 13.3, 13.4, and 13.5 at bytecode 13.3, and executes odd-extent
+// packing-dimension views (16x3 and 3x16) with PadZero on GB10.
+func TestF4ViewRulesTileirasAndDevice(t *testing.T) {
+	owner, ordinal, err := admitFP8NativeGate(os.Getenv)
+	if errors.Is(err, cuda.ErrHardwarePending) {
+		t.Skip(err.Error())
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	nvccPath, nvccVer := cudatest.NVCC(t)
+
+	if err := driver.Load(""); err != nil {
+		t.Fatalf("driver.Load: %v", err)
+	}
+	if err := cuda.Init(); err != nil {
+		t.Fatalf("cuda.Init: %v", err)
+	}
+	drvVer, err := driver.DriverGetVersion()
+	if err != nil {
+		t.Fatalf("DriverGetVersion: %v", err)
+	}
+	dev, err := cuda.NewDevice(ordinal)
+	if err != nil {
+		t.Fatalf("cuda.NewDevice(%d): %v", ordinal, err)
+	}
+	t.Cleanup(func() {
+		if err := dev.Close(); err != nil {
+			t.Errorf("dev.Close: %v", err)
+		}
+	})
+	devName, err := dev.Name()
+	if err != nil {
+		t.Fatalf("dev.Name: %v", err)
+	}
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatalf("dev.ComputeCapability: %v", err)
+	}
+	target := fmt.Sprintf("sm_%d%d", major, minor)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	asPath, asVer, err := tileir.Version(ctx)
+	if err != nil {
+		t.Fatalf("tileiras.Version: %v", err)
+	}
+	t.Logf("provenance: git_commit=%s device=%d name=%q arch=%s driver=%d nvcc=%s (%s) tileiras=%s (%q) lease_pid=%d",
+		fp8NativeGitCommit, ordinal, devName, target, drvVer, nvccPath, nvccVer, asPath, asVer, owner.PID)
+
+	v133 := tileir.BytecodeVersion{Major: 13, Minor: 3}
+	v134 := tileir.BytecodeVersion{Major: 13, Minor: 4}
+	v135 := tileir.BytecodeVersion{Major: 13, Minor: 5}
+	substF4 := map[tileir.Type]tileir.Type{tileir.Int8: tileir.Float4E2M1}
+
+	for _, oddSpec := range []struct {
+		name           string
+		shape, strides []int64
+	}{
+		{"f4_16x3_s16x1", []int64{16, 3}, []int64{16, 1}},
+		{"f4_3x16_s1x16", []int64{3, 16}, []int64{1, 16}},
+	} {
+		mod := probeViewCopyCustomModule(oddSpec.name, tileir.Float4E2M1, oddSpec.shape, oddSpec.strides, []int64{2, 2})
+		for _, oldVer := range []tileir.BytecodeVersion{v133, v134} {
+			if err := mod.CheckTarget(tileir.Target{Version: oldVer, Arch: target}); !errors.Is(err, tileir.ErrTarget) {
+				t.Fatalf("%s CheckTarget(%s): got %v, want ErrTarget", oddSpec.name, oldVer, err)
+			}
+			if _, err := mod.EncodeBytecodeVersion(oldVer); !errors.Is(err, tileir.ErrUnsupportedASTEncoding) {
+				t.Fatalf("%s EncodeBytecodeVersion(%s): got %v, want ErrUnsupportedASTEncoding", oddSpec.name, oldVer, err)
+			}
+		}
+		if err := mod.CheckTarget(tileir.Target{Version: v135, Arch: target}); err != nil {
+			t.Fatalf("%s CheckTarget(13.5): %v", oddSpec.name, err)
+		}
+		bc135, err := mod.EncodeBytecodeVersion(v135)
+		if err != nil {
+			t.Fatalf("%s EncodeBytecodeVersion(13.5): %v", oddSpec.name, err)
+		}
+		if _, err := tileir.Assemble(ctx, bc135, tileir.WithGPUName(target)); err != nil {
+			t.Fatalf("%s Assemble(bc=13.5): %v", oddSpec.name, err)
+		}
+	}
+
+	type f4Case struct {
+		name          string
+		libAdmits13_5 bool
+		buildBytes    func() ([]byte, error)
+	}
+	cases := []f4Case{
+		{
+			name:          "1_valid_even_16x16_s16x1_t2x2",
+			libAdmits13_5: true,
+			buildBytes: func() ([]byte, error) {
+				return probeViewCopyCustomModule("f4_16x16_s16x1", tileir.Float4E2M1, []int64{16, 16}, []int64{16, 1}, []int64{2, 2}).EncodeBytecodeVersion(v133)
+			},
+		},
+		{
+			name:          "2a_odd_view_16x3_s16x1_t2x2",
+			libAdmits13_5: true,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x3_s16x1", tileir.Int8, []int64{16, 3}, []int64{16, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "2b_odd_view_3x16_s1x16_t2x2",
+			libAdmits13_5: true,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_3x16_s1x16", tileir.Int8, []int64{3, 16}, []int64{1, 16}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "3a_multi_unit_16x16_s1x1_t2x2",
+			libAdmits13_5: false,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s1x1", tileir.Int8, []int64{16, 16}, []int64{1, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "3b_multi_unit_degen_1x16_s1x1_t2x2",
+			libAdmits13_5: false,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_1x16_s1x1", tileir.Int8, []int64{1, 16}, []int64{1, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "4a_zero_unit_16x16_s32x2_t2x2",
+			libAdmits13_5: false,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s32x2", tileir.Int8, []int64{16, 16}, []int64{32, 2}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "4b_zero_unit_dyn_16xdyn_s16xdyn_t2x2",
+			libAdmits13_5: false,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(buildF4DynamicDim1ViewModule("f4_16xdyn_s16xdyn", tileir.Int8), v133, substF4)
+			},
+		},
+		{
+			name:          "5_odd_nonunit_4x16_s3x1_t2x2",
+			libAdmits13_5: false,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_4x16_s3x1", tileir.Int8, []int64{4, 16}, []int64{3, 1}, []int64{2, 2}), v133, substF4)
+			},
+		},
+		{
+			name:          "6_odd_tile_16x16_s16x1_t2x1",
+			libAdmits13_5: false,
+			buildBytes: func() ([]byte, error) {
+				return rawEncodeWithElemSubst(probeViewCopyCustomModule("f4_16x16_s16x1_t2x1", tileir.Int8, []int64{16, 16}, []int64{16, 1}, []int64{2, 1}), v133, substF4)
+			},
+		},
+	}
+
+	tools, err := filepath.Glob("/usr/local/cuda-13.[345]/bin/tileiras")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(tools)
+	if len(tools) == 0 {
+		tools = []string{asPath}
+	}
+	for _, tool := range tools {
+		_, tver, verr := tileir.Version(ctx, tileir.WithPath(tool))
+		if verr != nil {
+			t.Fatalf("tileiras.Version(%s): %v", tool, verr)
+		}
+		is135 := strings.Contains(tver, "release 13.5")
+		for _, tc := range cases {
+			bc, berr := tc.buildBytes()
+			if berr != nil {
+				t.Fatalf("%s buildBytes: %v", tc.name, berr)
+			}
+			res, aerr := tileir.Assemble(ctx, bc, tileir.WithGPUName(target), tileir.WithPath(tool))
+			status := "ACCEPTED"
+			detail := ""
+			if aerr != nil {
+				status = "REFUSED"
+				detail = fmt.Sprintf("err=%q", strings.TrimSpace(aerr.Error()))
+			} else {
+				detail = fmt.Sprintf("cubin_bytes=%d", len(res.CUBIN))
+			}
+			t.Logf("F4_RULE_MATRIX tool=%s ver=%q lib_admits_13_5=%v case=%-38s bc=13.3 status=%s %s",
+				tool, tver, tc.libAdmits13_5, tc.name, status, detail)
+			wantAccept := tc.name == "1_valid_even_16x16_s16x1_t2x2"
+			if is135 {
+				wantAccept = tc.libAdmits13_5 || tc.name == "6_odd_tile_16x16_s16x1_t2x1"
+			}
+			if wantAccept && aerr != nil {
+				t.Errorf("%s unexpectedly refused by %s (%s): %v", tc.name, tool, tver, aerr)
+			}
+			if !wantAccept && aerr == nil {
+				t.Errorf("%s unexpectedly accepted by %s (%s)", tc.name, tool, tver)
+			}
+		}
+	}
+
+	// Execute both admitted odd-view-extent PadZero cases on GB10 and verify
+	// in-bounds nibble 0x5 + out-of-bounds PadZero nibble 0x0 -> byte 0x05.
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatalf("NewStream: %v", err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+
+	runOddPadZero := func(mod *tileir.Module, entry string) ([]uint8, error) {
+		bc, err := mod.EncodeBytecodeVersion(v135)
+		if err != nil {
+			return nil, fmt.Errorf("encode: %w", err)
+		}
+		res, err := tileir.Assemble(ctx, bc, tileir.WithGPUName(target))
+		if err != nil {
+			return nil, fmt.Errorf("assemble: %w", err)
+		}
+		cmod, err := cuda.LoadModule(dev, res.CUBIN)
+		if err != nil {
+			return nil, fmt.Errorf("load: %w", err)
+		}
+		defer func() { _ = cmod.Close() }()
+		fn, err := cmod.Function(entry)
+		if err != nil {
+			return nil, fmt.Errorf("function: %w", err)
+		}
+		dIn, err := cuda.Alloc[uint8](dev, 128)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = dIn.Close() }()
+		dOut, err := cuda.Alloc[uint8](dev, 16)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = dOut.Close() }()
+		inBytes := make([]uint8, 128)
+		for i := range inBytes {
+			inBytes[i] = 0x75 // low nibble 0x5 (in-bounds idx 2), high nibble 0x7 (poison at idx 3)
+		}
+		outPoison := make([]uint8, 16)
+		for i := range outPoison {
+			outPoison[i] = 0xaa
+		}
+		if err := dev.WithContext(func() error {
+			if err := dIn.CopyFromHost(inBytes); err != nil {
+				return err
+			}
+			return dOut.CopyFromHost(outPoison)
+		}); err != nil {
+			return nil, err
+		}
+		if err := cuda.OwnedKernel(fn).Grid(1, 1, 1).Block(1, 1, 1).On(stream).Launch(dIn, dOut); err != nil {
+			return nil, err
+		}
+		syncCtx, stopSync := context.WithTimeout(ctx, 15*time.Second)
+		defer stopSync()
+		if err := stream.Synchronize(syncCtx); err != nil {
+			return nil, err
+		}
+		got := make([]uint8, 16)
+		if err := dev.WithContext(func() error { return dOut.CopyToHost(got) }); err != nil {
+			return nil, err
+		}
+		return got, nil
+	}
+
+	// Execute admitted odd packing-dimension views on GB10:
+	// - in-bounds paired elements at tile (0,0) on 16x3 (strides=[16,1]) and
+	//   3x16 (strides=[1,16]) copy both packed nibbles (0x75, 0x75);
+	// - out-of-bounds PadZero along the non-packing axis on 3x3 (strides=[4,1],
+	//   tile=(1,0)) and 3x3 (strides=[1,4], tile=(0,1)) keeps paired packing-dim
+	//   elements [0,1] in-bounds (0x75) and zero-pads the out-of-bounds row/col
+	//   (0x00), avoiding the unpaired final packing-dim element declared
+	//   undefined behavior at Types.td:633-635 (cuda-tile v13.5.0).
+	got16x3, err := runOddPadZero(buildF4OddViewPadZeroModule("f4_in_16x3", []int64{16, 3}, []int64{16, 1}, []int64{2, 1}, 0, 0), "f4_in_16x3")
+	if err != nil {
+		t.Fatalf("f4_in_16x3: %v", err)
+	}
+	got3x16, err := runOddPadZero(buildF4OddViewPadZeroModule("f4_in_3x16", []int64{3, 16}, []int64{1, 16}, []int64{1, 2}, 0, 0), "f4_in_3x16")
+	if err != nil {
+		t.Fatalf("f4_in_3x16: %v", err)
+	}
+	got3x3RowPad, err := runOddPadZero(buildF4OddViewPadZeroModule("f4_pad_3x3_row", []int64{3, 3}, []int64{4, 1}, []int64{2, 1}, 1, 0), "f4_pad_3x3_row")
+	if err != nil {
+		t.Fatalf("f4_pad_3x3_row: %v", err)
+	}
+	got4x3Ctrl, err := runOddPadZero(buildF4OddViewPadZeroModule("f4_pad_4x3_ctrl", []int64{4, 3}, []int64{4, 1}, []int64{2, 1}, 1, 0), "f4_pad_4x3_ctrl")
+	if err != nil {
+		t.Fatalf("f4_pad_4x3_ctrl: %v", err)
+	}
+	got3x3ColPad, err := runOddPadZero(buildF4OddViewPadZeroModule("f4_pad_3x3_col", []int64{3, 3}, []int64{1, 4}, []int64{1, 2}, 0, 1), "f4_pad_3x3_col")
+	if err != nil {
+		t.Fatalf("f4_pad_3x3_col: %v", err)
+	}
+	t.Logf("F4_ODD_VIEW_DEV 16x3_in=[0x%02x, 0x%02x] 3x16_in=[0x%02x, 0x%02x] 3x3_row_pad=[0x%02x, 0x%02x] 4x3_ctrl=[0x%02x, 0x%02x] 3x3_col_pad=[0x%02x, 0x%02x]",
+		got16x3[0], got16x3[1], got3x16[0], got3x16[1], got3x3RowPad[0], got3x3RowPad[1], got4x3Ctrl[0], got4x3Ctrl[1], got3x3ColPad[0], got3x3ColPad[1])
+	if got16x3[0] != 0x75 || got16x3[1] != 0x75 {
+		t.Errorf("16x3 tile(0,0) load got [0x%02x, 0x%02x], want [0x75, 0x75]", got16x3[0], got16x3[1])
+	}
+	if got3x16[0] != 0x75 || got3x16[1] != 0x75 {
+		t.Errorf("3x16 tile(0,0) load got [0x%02x, 0x%02x], want [0x75, 0x75]", got3x16[0], got3x16[1])
+	}
+	if got3x3RowPad[0] != 0x75 || got3x3RowPad[1] != 0x00 {
+		t.Errorf("3x3 strides=[4,1] PadZero tile(1,0) load got [0x%02x, 0x%02x], want [0x75, 0x00]", got3x3RowPad[0], got3x3RowPad[1])
+	}
+	if got3x3ColPad[0] != 0x75 || got3x3ColPad[1] != 0x00 {
+		t.Errorf("3x3 strides=[1,4] PadZero tile(0,1) load got [0x%02x, 0x%02x], want [0x75, 0x00]", got3x3ColPad[0], got3x3ColPad[1])
+	}
+	if err := cudatest.Assert(
+		cudatest.Planted{
+			Site:     "f4_pad_3x3_row vs 4x3_ctrl PadZero row[3]",
+			Reported: btoi(got3x3RowPad[1] != got4x3Ctrl[1]),
+			Ran:      true,
+		},
+		cudatest.Adjacent{
+			Site:     "f4_pad_3x3_row untouched byte[2] poison",
+			Reported: btoi(got3x3RowPad[2] != 0xaa),
+			Ran:      true,
+		},
+		cudatest.Executed{
+			Site:      "f4_pad_3x3_row extent 3->4 control",
+			Predicted: fmt.Sprintf("%x", sha256.Sum256([]byte{0x75, 0x75})),
+			Why:       "widening non-packing extent from 3 to 4 exposes in-bounds row 3 byte 0x75 instead of PadZero 0x00",
+			Unpatched: fmt.Sprintf("%x", sha256.Sum256(got3x3RowPad[:2])),
+			Patched:   fmt.Sprintf("%x", sha256.Sum256(got4x3Ctrl[:2])),
+			Ran:       true,
+		},
+	); err != nil {
+		t.Errorf("f4_pad_3x3_row cudaliveness.Assert: %v", err)
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
