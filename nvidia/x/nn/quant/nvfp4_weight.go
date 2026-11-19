@@ -75,7 +75,7 @@ func PackNVFP4Weight(w []float32, rows, cols int) (*NVFP4Weight, error) {
 		}
 		code := encodeE4M3Scale(bmax / (e2m1MaxMagnitude * q.TensorScale))
 		q.Scales[b] = code
-		s := float32(nvfp4E4M3PosTable[code]) * q.TensorScale
+		s := cuda.E4M3frombits(code) * q.TensorScale
 		dst := q.Packed[b*NVFP4PackedBytes:]
 		for i := 0; i < NVFP4BlockElements; i += 2 {
 			dst[i/2] = cuda.E2M1bits(block[i]/s) | cuda.E2M1bits(block[i+1]/s)<<4

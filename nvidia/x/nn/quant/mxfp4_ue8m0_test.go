@@ -3,11 +3,18 @@
 package quant
 
 import (
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"math"
 	"testing"
 )
 
 func TestUE8M0Conversion(t *testing.T) {
+	for c := range 256 {
+		b := uint8(c)
+		if got, want := math.Float32bits(UE8M0(b).Float32()), math.Float32bits(cuda.E8M0frombits(b)); got != want {
+			t.Fatalf("UE8M0(%#02x).Float32() bits=%#08x, want %#08x", b, got, want)
+		}
+	}
 	if !UE8M0(0xFF).IsNaN() {
 		t.Fatal("UE8M0(0xFF).IsNaN() = false, want true")
 	}

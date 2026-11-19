@@ -98,3 +98,36 @@ func TestNVFP4E4M3RejectsMalformed(t *testing.T) {
 		t.Fatal("UnpackE2M1WithE4M3Scale(negative scale 0xbc) succeeded")
 	}
 }
+
+func TestEncodeE4M3ScaleNaNAndEdges(t *testing.T) {
+	tests := []struct {
+		name string
+		in   uint32
+		want uint8
+	}{
+		{"+0", 0x00000000, 0x00},
+		{"-0", 0x80000000, 0x00},
+		{"-1", math.Float32bits(-1.0), 0x00},
+		{"-inf", 0xff800000, 0x00},
+		{"min f32 subnormal clamps to 2^-9", 0x00000001, 0x01},
+		{"2^-10 clamps to 2^-9", math.Float32bits(float32(math.Ldexp(1, -10))), 0x01},
+		{"2^-9 exact", math.Float32bits(float32(math.Ldexp(1, -9))), 0x01},
+		{"3*2^-10 tie to 2*2^-9", math.Float32bits(float32(math.Ldexp(3, -10))), 0x02},
+		{"1.0", math.Float32bits(1.0), 0x38},
+		{"448 exact", math.Float32bits(448.0), 0x7e},
+		{"464 saturates to 448", math.Float32bits(464.0), 0x7e},
+		{"+inf saturates to 448", 0x7f800000, 0x7e},
+		{"+qnan", 0x7fc00000, 0x7f},
+		{"-qnan", 0xffc00000, 0x7f},
+		{"+snan", 0x7f800001, 0x7f},
+		{"-snan", 0xff800001, 0x7f},
+		{"+nan max payload", 0x7fffffff, 0x7f},
+		{"-nan max payload", 0xffffffff, 0x7f},
+	}
+	for _, tt := range tests {
+		got := encodeE4M3Scale(math.Float32frombits(tt.in))
+		if got != tt.want {
+			t.Errorf("%s: encodeE4M3Scale(%#08x) = %#02x, want %#02x", tt.name, tt.in, got, tt.want)
+		}
+	}
+}

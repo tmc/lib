@@ -41,12 +41,9 @@ func Float32ToUE8M0(v float32) UE8M0 {
 }
 
 // Float32 returns the float32 power-of-two value 2^(int(u)-127) represented by u,
-// or NaN when u is 0xFF.
+// or NaN when u is 0xFF, via [cuda.E8M0frombits].
 func (u UE8M0) Float32() float32 {
-	if u.IsNaN() {
-		return float32(math.NaN())
-	}
-	return float32(math.Ldexp(1.0, int(u)-127))
+	return cuda.E8M0frombits(uint8(u))
 }
 
 // IsNaN reports whether u encodes the OCP UE8M0 NaN sentinel (0xFF).

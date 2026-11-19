@@ -5,7 +5,6 @@ package quant
 import (
 	"fmt"
 	"math"
-	"sort"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
@@ -22,43 +21,17 @@ const (
 
 const nvfp4E4M3Max = 448.0
 
-var nvfp4E4M3PosTable = func() [127]float64 {
-	var t [127]float64
-	for code := 0; code < 127; code++ {
-		exp := (code >> 3) & 0x0F
-		mant := code & 0x07
-		if exp == 0 {
-			t[code] = float64(mant) * (1.0 / 512.0)
-		} else {
-			t[code] = math.Ldexp(1.0+float64(mant)/8.0, exp-7)
-		}
-	}
-	return t
-}()
-
 func encodeE4M3Scale(scale float32) uint8 {
-	v := float64(scale)
-	if v <= 0 {
-		return 0
+	if scale <= 0 {
+		return 0x00
 	}
-	if v >= nvfp4E4M3Max {
-		return 0x7E
-	}
-	hi := sort.Search(len(nvfp4E4M3PosTable), func(i int) bool {
-		return nvfp4E4M3PosTable[i] >= v
-	})
-	if hi <= 1 {
-		// Clamp tiny positive scales to the minimum positive E4M3 subnormal (2^-9)
-		// matching DeepInfer's clamp_min(FLOAT8E4M3_MIN_POSITIVE * FLOAT4_E2M1_MAX).
+	b := cuda.E4M3bits(scale)
+	if b == 0x00 {
+		// Clamp tiny positive scales in (0, 2^-9] to the minimum positive E4M3
+		// subnormal (2^-9) matching DeepInfer's clamp_min.
 		return 0x01
 	}
-	lo := hi - 1
-	dl := v - nvfp4E4M3PosTable[lo]
-	du := nvfp4E4M3PosTable[hi] - v
-	if dl < du || (dl == du && lo%2 == 0) {
-		return uint8(lo)
-	}
-	return uint8(hi)
+	return b
 }
 
 func decodeE4M3Scale(code uint8) (float32, error) {
@@ -69,7 +42,10 @@ func decodeE4M3Scale(code uint8) (float32, error) {
 	if code&0x80 != 0 && mag != 0 {
 		return 0, fmt.Errorf("mxfp4: negative E4M3 scale code %#02x", code)
 	}
-	return float32(nvfp4E4M3PosTable[mag]), nil
+	if code == 0x80 {
+		return 0, nil
+	}
+	return cuda.E4M3frombits(code), nil
 }
 
 // PackE2M1WithE4M3Scale quantizes src (whose length must be a positive multiple
@@ -105,7 +81,7 @@ func PackE2M1WithE4M3Scale(src []float32) (packedData []byte, e4m3Scales []uint8
 
 		scaleCode := encodeE4M3Scale(amax / e2m1MaxMagnitude)
 		e4m3Scales[b] = scaleCode
-		scaleVal := float32(nvfp4E4M3PosTable[scaleCode])
+		scaleVal := cuda.E4M3frombits(scaleCode)
 		invScale := 1.0 / scaleVal
 
 		packedStart := b * NVFP4PackedBytes
