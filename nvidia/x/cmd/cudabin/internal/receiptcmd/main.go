@@ -38,6 +38,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	kernel := fs.String("kernel", "add_kernel", "kernel symbol name")
 	n := fs.Int64("n", 1<<26, "elements per launch")
+	assumeMultiple := fs.Int64("assume-n-multiple", 0, "record that both kernels assume n is a multiple of `k` (for example 16 for Triton divisibility hints)")
 	rounds := fs.Int("rounds", 200, "paired timing rounds (>= 10)")
 	warmup := fs.Int("warmup", 20, "untimed warmup launches per kernel")
 	minSpeedup := fs.Float64("min-speedup", 1.02, "required lower bound of 95% speedup interval")
@@ -116,6 +117,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "cudabin receipt: require -n > 0, -rounds >= 10, -warmup >= 0, and -min-speedup > 0")
 		return 2
 	}
+	if *assumeMultiple < 0 || (*assumeMultiple > 0 && *n%*assumeMultiple != 0) {
+		fmt.Fprintf(stderr, "cudabin receipt: -n %d does not satisfy -assume-n-multiple %d\n", *n, *assumeMultiple)
+		return 2
+	}
 
 	r, err := kernelcheck.BuildReceipt(context.Background(), kernelcheck.ReceiptConfig{
 		BasePath:   *base,
@@ -135,6 +140,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "cudabin receipt: %v\n", err)
 		return 2
+	}
+	if *assumeMultiple > 0 {
+		a := []receipt.ShapeAssumption{{Param: "n", MultipleOf: *assumeMultiple}}
+		r.Baseline.Launch.Assumes = a
+		r.Candidate.Launch.Assumes = a
 	}
 
 	data, err := r.MarshalIndent()

@@ -36,6 +36,13 @@ func TestReceiptCLIFlagsAndStaticFail(t *testing.T) {
 		t.Fatalf("rounds=5 exit = %d, want 2", code)
 	}
 
+	// 3b. -n that violates -assume-n-multiple exits 2 before any check runs.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"-base", baseCubin, "-cand", candCubin, "-n", "20", "-assume-n-multiple", "16"}, &out, &errBuf); code != 2 {
+		t.Fatalf("-n 20 -assume-n-multiple 16 exit = %d, want 2", code)
+	}
+
 	// 4. Candidate failing static contract (4-byte misaligned offset via .launch file,
 	//    overridden/confirmed by CLI) exits 1 and writes a valid FAIL receipt!
 	dir := t.TempDir()
@@ -51,6 +58,7 @@ func TestReceiptCLIFlagsAndStaticFail(t *testing.T) {
 		"-base", baseCubin,
 		"-cand", candCubin,
 		"-cand-launch", candLaunch,
+		"-assume-n-multiple", "16",
 		"-out", receiptOut,
 	}, &out, &errBuf)
 	if code != 1 {
@@ -69,6 +77,9 @@ func TestReceiptCLIFlagsAndStaticFail(t *testing.T) {
 	}
 	if r.Verdict != receipt.Fail || r.Candidate.Launch.ParamOffset != 4 {
 		t.Fatalf("unexpected receipt verdict=%s offset=%d", r.Verdict, r.Candidate.Launch.ParamOffset)
+	}
+	if got := r.Assumptions(); len(got) != 1 || got[0] != "n % 16 == 0" {
+		t.Fatalf("receipt assumptions = %q, want [n %% 16 == 0]", got)
 	}
 	if !strings.Contains(r.Checks[0].Detail, "LDG.E.128 at add_kernel+0x120") {
 		t.Fatalf("expected LDG.E.128 fault PC in static check detail, got %q", r.Checks[0].Detail)
