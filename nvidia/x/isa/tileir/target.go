@@ -187,7 +187,10 @@ func chipFeature(sm int) Feature {
 //
 // Note: f8E8M0FNU is present since bytecode 13.2, but tileiras V13.2.86 refuses
 // ftof to f8E8M0FNU with rounding_mode zero or positive_inf; use tileiras 13.3
-// or later.
+// or later. Also, tileiras 13.4 (Cuda compilation tools, release 13.4,
+// V13.4.59) fails (exit status 5) on direct cuda_tile.ftoi from f8E4M3FN,
+// f8E5M2 or f8E8M0FNU and traps (SIGTRAP) on cuda_tile.load_view_tko of a
+// gather_scatter_view of f8E8M0FNU; tileiras 13.5 (V13.5.37) accepts both.
 func Features() []Feature {
 	var fs []Feature
 	for sm := range chips {

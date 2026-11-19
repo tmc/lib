@@ -226,6 +226,29 @@ func TestGlobalPadded(t *testing.T) {
 	}
 }
 
+// TestGlobalFloat8 checks that Global writes one byte per 8-bit float
+// element with alignment 1, and does not fall back to 8 bytes on a
+// 4-bit type with no byte-sized constant encoding.
+func TestGlobalFloat8(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		elem tileir.Type
+		ty   string
+	}{
+		{"e4m3", tileir.Float8E4M3, "!cuda_tile.tile<4xf8E4M3FN>"},
+		{"e5m2", tileir.Float8E5M2, "!cuda_tile.tile<4xf8E5M2>"},
+		{"e8m0", tileir.Float8E8M0, "!cuda_tile.tile<4xf8E8M0FNU>"},
+	} {
+		g := tilebuild.Global(tc.name, tc.elem, []uint64{0x38, 0x7e, 0xff})
+		if g.Type != tc.ty || g.Value != `dense<"0x387eff00">` || g.Alignment != 1 || !g.Constant {
+			t.Errorf("Global(%s) = %s (align %d, const %v)", tc.name, g, g.Alignment, g.Constant)
+		}
+	}
+	if g := tilebuild.Global("f4", tileir.Float4E2M1, []uint64{0x07, 0x0f}); g.Alignment != 0 || g.Value != `dense<"0x">` {
+		t.Errorf("Global(f4E2M1FN) = %s (align %d), want 0-byte unsupported encoding", g, g.Alignment)
+	}
+}
+
 // TestGlobalTarget checks that CheckTarget reports a constant or private
 // global at the get_global that uses it, as a feature of 13.3.
 func TestGlobalTarget(t *testing.T) {
@@ -255,7 +278,8 @@ func TestGlobalRoundTrip(t *testing.T) {
 	b := tilebuild.Global("b", tileir.Int16, []uint64{1, 2, 0xffff}) // padded to 4
 	b.Private = true
 	c := tilebuild.Global("c", tileir.Int64, []uint64{1 << 40}) // one element
-	m.Globals = append(m.Globals, b, c)
+	d := tilebuild.Global("d", tileir.Float8E4M3, []uint64{0x38, 0x7e, 0xff})
+	m.Globals = append(m.Globals, b, c, d)
 	for _, v := range []tileir.BytecodeVersion{v133, v134, v135} {
 		code, err := m.EncodeBytecodeVersion(v)
 		if err != nil {

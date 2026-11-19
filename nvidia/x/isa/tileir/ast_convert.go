@@ -89,6 +89,12 @@ func checkConversion(name string, result Type, operands, returns []Type) error {
 			return astUnsupported("ftof supports only conversion between different base or 8-bit floats")
 		}
 	case "ftoi":
+		// CudaTile.cpp admits f8E4M3FN, f8E5M2 and f8E8M0FNU here and
+		// tileiras 13.5 (Cuda compilation tools, release 13.5, V13.5.37)
+		// compiles them, whereas tileiras 13.4 (Cuda compilation tools,
+		// release 13.4, V13.4.59) fails (exit status 5) on direct ftoi from
+		// any 8-bit float; callers targeting 13.4 widen through ftof to f32
+		// first.
 		if !publicFloat(a) || !tileInt(b) {
 			return astUnsupported("ftoi needs a base or 8-bit floating-point operand and an integer result")
 		}

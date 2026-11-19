@@ -96,17 +96,25 @@ func Global(name string, elem tileir.Type, bits []uint64) *tileir.Global {
 	}
 }
 
-// elemBytes returns the size in bytes of a constant element of type elem.
+// elemBytes returns the size in bytes of a constant element of type
+// elem, or 0 if elem has no byte-sized constant encoding.
 func elemBytes(elem tileir.Type) int {
 	switch elem.Kind() {
-	case tileir.KindInt1, tileir.KindInt8, tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0:
+	case tileir.KindInt1, tileir.KindInt8, tileir.KindFloat8E4M3, tileir.KindFloat8E5M2, tileir.KindFloat8E8M0, tileir.KindFloat8E5M3:
 		return 1
 	case tileir.KindInt16, tileir.KindFloat16, tileir.KindBFloat16:
 		return 2
-	case tileir.KindInt32, tileir.KindFloat32:
+	case tileir.KindInt32, tileir.KindFloat32, tileir.KindTFloat32:
 		return 4
+	case tileir.KindInt64, tileir.KindFloat64:
+		return 8
+	case tileir.KindInt4, tileir.KindFloat4E2M1,
+		tileir.KindPointer, tileir.KindTile, tileir.KindTensorView, tileir.KindPartitionView,
+		tileir.KindFunction, tileir.KindToken, tileir.KindGatherScatter, tileir.KindStridedView:
+		return 0
+	default:
+		return 0
 	}
-	return 8
 }
 
 // BlockID emits cuda_tile.get_tile_block_id and returns the three scalar
