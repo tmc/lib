@@ -467,14 +467,30 @@ type OpcodeClass struct {
 type width int
 
 const (
-	scalar  width = iota // every register operand names one register
-	sized                // memory operation: data and destination widths from .64, .128 or a 64-bit type modifier
-	pairs                // 64-bit arithmetic: every register operand is a pair
-	pairs64              // as pairs, but only with a .64 modifier: IADD.64, MOV.64
-	counter              // CS2R, CS2UR: the destination is a pair unless .32
-	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs; with .HI, the addend alone
-	convert              // F2F.F64.F32, I2F.U64, F2I.U64.TRUNC: the destination has the first of two types' width, the source the last's
+	scalar    width = iota // every register operand names one register
+	sized                  // memory operation: data and destination widths from .64, .128 or a 64-bit type modifier
+	pairs                  // 64-bit arithmetic: every register operand is a pair
+	pairs64                // as pairs, but only with a .64 modifier: IADD.64, MOV.64
+	counter                // CS2R, CS2UR: the destination is a pair unless .32
+	wide                   // IMAD.WIDE: with .WIDE, the destination and the addend are pairs; with .HI, the addend alone
+	convert                // F2F.F64.F32, I2F.U64, F2I.U64.TRUNC: the destination has the first of two types' width, the source the last's
+	mma                    // HMMA, OMMA: D, A, B and C are vectors whose widths [mmaShapes] gives
+	matrix                 // LDSM.16.M88.4: the destination is .1, .2 or .4 registers
+	tensorMap              // UTMALDG.2D [URa], [URb]: see tensorMapRegisters
 )
+
+// mmaShapes gives, for each covered warp-level matrix multiply, the
+// registers of its D, A, B and C operands, which are the fragments of
+// mma.sync's PTX operands: m16n8k16 BF16 and m16n8k8 TF32 take four A
+// registers and two B registers and accumulate four F32 registers, and so
+// does block-scaled m16n8k64 FP4, whose further operands, the scale factors
+// and their selectors, name one register each. Classify covers HMMA and
+// OMMA only in these forms.
+var mmaShapes = map[string][4]int{
+	"HMMA.16816.F32.BF16":                  {4, 4, 2, 4},
+	"HMMA.1688.F32.TF32":                   {4, 4, 2, 4},
+	"OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X": {4, 4, 2, 4},
+}
 
 // opcodeClasses covers the instruction subset observed in the sm_121a
 // fixtures and in the sm_90 life-range fixture, the generic loads and stores
@@ -597,6 +613,20 @@ var opcodeClasses = map[string]OpcodeClass{
 	"ENDCOLLECTIVE": {Branch: true},                                     // closes the WARPSYNC.COLLECTIVE region of a divergent vote; control continues after it
 	"R2P":           {predMask: true},                                   // R2P PR, R2, 0x6 writes P1 and P2 from bits 1 and 2 of R2
 	"CGAERRBAR":     {Fence: true},                                      // after MEMBAR.SC.GPU and ERRBAR in __threadfence; names no register
+
+	// The opcodes below are covered on the witness of
+	// testdata/liverange/mma.cu's wide life ranges: the mainloop of a
+	// TMA-fed mma.sync GEMM, with the modifiers [opcodeModifiers] lists.
+	"HMMA":     {Defs: 1, FloatAccum: true, width: mma},            // HMMA.16816.F32.BF16 Rd, Ra, Rb, Rc; see mmaShapes
+	"OMMA":     {Defs: 1, FloatAccum: true, width: mma},            // OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X Rd, Ra, Rb, Rc, Rsfa, Rsfb, URZ
+	"LDSM":     {Defs: 1, Loads: true, width: matrix},              // LDSM.16.MT88.4 Rd, [Ra+0x800] writes Rd..Rd+3
+	"UTMALDG":  {Loads: true, Stores: true, width: tensorMap},      // UTMALDG.2D [URa], [URb]: a tensor-map copy into shared memory
+	"UTMACCTL": {Loads: true, width: tensorMap},                    // UTMACCTL.PF [URa] prefetches a tensor map
+	"SYNCS":    {Defs: 1, Loads: true, Stores: true, width: sized}, // SYNCS.PHASECHK.TRANS64.TRYWAIT P0, [UR41], R0; SYNCS.EXCH.64 URZ, [UR6], UR4
+	"FENCE":    {Fence: true},                                      // FENCE.VIEW.ASYNC.S orders generic-proxy writes before async-proxy reads
+	"ACQBULK":  {Fence: true},                                      // griddepcontrol.wait: waits for the grid this one depends on
+	"PREEXIT":  {},                                                 // griddepcontrol.launch_dependents
+	"ELECT":    {Defs: 2},                                          // ELECT P1, URZ, PT elects one lane
 }
 
 // opcodeModifiers lists, for some opcodes of [opcodeClasses], every
@@ -641,7 +671,15 @@ var opcodeModifiers = map[string]string{
 	"MATCH":         "ANY",
 	"REDUX":         "SUM S32 MAX OR",
 	"ATOMS":         "MAX POPC INC 32 ADD EXCH MIN S32 CAS 64",
-	"LDGSTS":        "E BYPASS 128",
+	"LDGSTS":        "E BYPASS 128 LTC128B 64",
+	"LDSM":          "16 M88 MT88 4",
+	"UTMALDG":       "2D 3D",
+	"UTMACCTL":      "PF",
+	"SYNCS":         "EXCH 64 ARRIVE TRANS64 PHASECHK TRYWAIT",
+	"FENCE":         "VIEW ASYNC S",
+	"ACQBULK":       "",
+	"PREEXIT":       "",
+	"ELECT":         "",
 	"LDGDEPBAR":     "",
 	"DEPBAR":        "LE",
 	"ENDCOLLECTIVE": "",
@@ -671,6 +709,11 @@ func Classify(opcode string) (OpcodeClass, bool) {
 	// another rounding, FTZ, NTZ or a second type.
 	if base == "F2I" && (strings.Contains(op, ".U64") || strings.Contains(op, ".S64")) && op != "F2I.U64.TRUNC" && op != "F2I.S64.TRUNC" {
 		return OpcodeClass{}, false
+	}
+	if c.width == mma {
+		if _, ok := mmaShapes[strings.ToUpper(strings.TrimSpace(opcode))]; !ok {
+			return OpcodeClass{}, false
+		}
 	}
 	if base == "WARPSYNC" && strings.Contains(op, ".COLLECTIVE") {
 		c.Branch = true
@@ -740,6 +783,31 @@ func addressRegisters(tok string) []Register {
 	return out
 }
 
+// tensorMapRegisters returns the uniform registers operand n of a tensor-map
+// instruction reads. The last bracketed operand holds the 64-bit address of
+// the tensor map. UTMALDG's first holds, from its register on, the
+// shared-memory destination, the mbarrier and one coordinate per dimension.
+func tensorMapRegisters(opcode string, n int, tok string) ([]Register, bool) {
+	regs := registersIn(tok)
+	if len(regs) != 1 || regs[0].Class != UGPR || regs[0].Sink() || strings.ContainsAny(tok, "+-") {
+		return nil, false
+	}
+	width := 2
+	if BaseOpcode(opcode) == "UTMALDG" && n == 0 {
+		dims := 0
+		for _, m := range strings.Split(opcode, ".")[1:] {
+			if len(m) == 2 && m[1] == 'D' && m[0] >= '1' && m[0] <= '5' {
+				dims = int(m[0] - '0')
+			}
+		}
+		if dims == 0 {
+			return nil, false
+		}
+		width = 2 + dims
+	}
+	return appendWidth(nil, regs[0], width), true
+}
+
 // appendWidth appends r and the n-1 registers after it in r's class.
 func appendWidth(out []Register, r Register, n int) []Register {
 	if r.Class == Pred || r.Class == UPred {
@@ -788,6 +856,14 @@ func regWidth(class OpcodeClass, opcode string, n, total int) int {
 		// __umulhi(a, b) + c by loading c into R7 and zeroing R6.
 		if strings.Contains(opcode, ".HI") && n == total-1 {
 			return 2
+		}
+	case mma:
+		if n < 4 {
+			return mmaShapes[strings.ToUpper(strings.TrimSpace(opcode))][n]
+		}
+	case matrix:
+		if n == 0 && strings.HasSuffix(opcode, ".4") {
+			return 4
 		}
 	case counter:
 		if n == 0 && !strings.Contains(opcode, ".32") {
@@ -889,6 +965,14 @@ func DefsUses(i Instruction) (defs, uses []Register, ok bool) {
 		first = 0
 	}
 	for n, tok := range ops {
+		if strings.Contains(tok, "[") && class.width == tensorMap {
+			regs, ok := tensorMapRegisters(i.Opcode, n, tok)
+			if !ok {
+				return nil, nil, false
+			}
+			uses = append(uses, regs...)
+			continue
+		}
 		if strings.Contains(tok, "[") {
 			// A memory operand, destination or not, is an address
 			// computation: its registers are uses.

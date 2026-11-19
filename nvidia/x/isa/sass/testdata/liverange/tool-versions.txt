@@ -2,3 +2,4 @@ nvcc: Cuda compilation tools, release 13.5, V13.5.37
 nvdisasm: Cuda compilation tools, release 13.5, V13.5.37
 image nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2 linux/arm64
 defsuses.*.wide.sass, defsuses.sm_121a.bbcfg.dot, convert.*.wide.sass, f2i64.*.wide.sass and tcgen05.cta1.sm_100a.wide.sass were recorded by the commands in gen.sh outside the image, on a linux/arm64 host with the same release (V13.5.37) installed at /usr/local/cuda-13.5
+mma.sm_121a.wide.sass was recorded the same way (2026-11-19)

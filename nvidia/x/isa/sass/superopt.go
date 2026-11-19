@@ -190,14 +190,17 @@ func wideRegisters(tok string, width int) []Register {
 // analysis, widened to the register pairs and quads 64-bit, 128-bit and
 // matrix operands occupy.
 func controlDefsUses(inst Instruction) (defs, uses []Register, class OpcodeClass, tensor, ok bool) {
+	c, found := controlOpcodes[BaseOpcode(inst.Opcode)]
 	class, ok = Classify(inst.Opcode)
 	if !ok {
-		c, found := controlOpcodes[BaseOpcode(inst.Opcode)]
 		if !found {
 			return nil, nil, OpcodeClass{}, false, false
 		}
-		class, tensor = c.OpcodeClass, c.Tensor
+		class = c.OpcodeClass
 	}
+	// The tensor pipe is a property of the opcode, whether or not DefsUses
+	// covers the form.
+	tensor = found && c.Tensor
 	if p := strings.TrimSpace(inst.Predicate); p != "" {
 		if reg, ok := parseRegister(strings.TrimPrefix(p, "@")); ok && !reg.Sink() {
 			uses = append(uses, reg)

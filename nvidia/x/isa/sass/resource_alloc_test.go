@@ -253,7 +253,7 @@ func TestAllocateCaveResources_UnclassifiedOpcodeAndSinks(t *testing.T) {
 	fn := &cudasass.Function{
 		Name: "unclassified",
 		Instructions: []cudasass.Instruction{
-			{Address: 0x0, Predicate: "@P2", Opcode: "HMMA.16816.F32.BF16", Operands: "R10, R12, R14, RZ"},
+			{Address: 0x0, Predicate: "@P2", Opcode: "HMMA.16816.F16", Operands: "R10, R12, R14, RZ"},
 			{Address: 0x10, Opcode: "EXIT", Operands: "URZ, PT"},
 		},
 	}

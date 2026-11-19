@@ -4,7 +4,8 @@
 # counts, inside the CUDA image the mnemonic controls use (see
 # ../mnemonics/gen.sh). defsuses.cu is recorded in wide mode instead, which
 # marks each register an instruction reads or writes, with nvdisasm's
-# basic-block control flow graph of its sm_121a build. convert.cu is
+# basic-block control flow graph of its sm_121a build. mma.cu is recorded
+# in wide mode for sm_121a only. convert.cu is
 # recorded in wide mode too, its sm_121a build again with -ftz=true, and so
 # are f2i64.cu and tcgen05.cta1.sm_100a.ptx from ..,
 # assembled for sm_100a. Nothing is launched. The .sass files are
@@ -19,6 +20,8 @@ docker run --rm --platform "$PLATFORM" --network none --user "$(id -u):$(id -g)"
 	-v "$SRC:/m" -v "$LOWERING:/lowering:ro" -w /m -e ARCHS="$ARCHS" "$IMAGE" sh -ec '
 for cu in *.cu; do
 	for arch in $ARCHS; do
+		# mma.cu uses block-scaled FP4 mma.sync, which sm_90 lacks.
+		[ "$cu" = mma.cu ] && [ "$arch" != sm_121a ] && continue
 		nvcc -cubin -arch="$arch" -o "/tmp/k.cubin" "$cu"
 		case $cu in
 		convert.cu|f2i64.cu)
@@ -27,6 +30,8 @@ for cu in *.cu; do
 				nvcc -cubin -arch="$arch" -ftz=true -o /tmp/k.cubin "$cu"
 				nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.ftz.wide.sass"
 			fi ;;
+		mma.cu)
+			nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.wide.sass" ;;
 		defsuses.cu)
 			nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.wide.sass"
 			if [ "$arch" = sm_121a ]; then
