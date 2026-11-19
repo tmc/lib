@@ -79,121 +79,28 @@ func Float32ToFloat16(f float32) uint16 {
 	return sign | uint16(value)
 }
 
-// Float32ToE4M3 converts float32 to FP8 E4M3FN format (1 sign, 4 exp bias 7, 3 mantissa).
+// Float32ToE4M3 converts v to FP8 E4M3FN (1 sign, 4 exp bias 7, 3 mantissa)
+// via [cuda.E4M3bits], rounding to nearest even, saturating finite values and
+// ±Inf to ±448 (0x7e/0xfe), and mapping every NaN to canonical 0x7f.
 func Float32ToE4M3(v float32) byte {
-	if math.IsNaN(float64(v)) {
-		return 0x7F
-	}
-	bits := math.Float32bits(v)
-	sign := byte((bits >> 24) & 0x80)
-	absVal := float32(math.Abs(float64(v)))
-
-	if absVal > 448.0 {
-		return sign | 0x7E // saturate to max finite
-	}
-	if absVal < 0.001953125 { // min subnormal 2^-9
-		return sign
-	}
-
-	exp := int((bits>>23)&0xFF) - 127
-	mant := bits & 0x007FFFFF
-
-	if exp < -6 {
-		// Subnormal in E4M3 (exp field = 0)
-		shift := -6 - exp
-		val := (mant | 0x00800000) >> (shift + 20)
-		return sign | byte(val&0x07)
-	}
-
-	expE4M3 := exp + 7
-	if expE4M3 > 15 {
-		return sign | 0x7E
-	}
-	mantE4M3 := byte((mant >> 20) & 0x07)
-	return sign | byte(expE4M3<<3) | mantE4M3
+	return cuda.E4M3bits(v)
 }
 
-// E4M3ToFloat32 converts FP8 E4M3FN to float32.
+// E4M3ToFloat32 converts an FP8 E4M3FN byte to float32 via [cuda.E4M3frombits].
 func E4M3ToFloat32(b byte) float32 {
-	sign := float32(1.0)
-	if (b & 0x80) != 0 {
-		sign = -1.0
-	}
-	exp := (b >> 3) & 0x0F
-	mant := b & 0x07
-
-	if exp == 0x0F && mant == 0x07 {
-		return float32(math.NaN())
-	}
-	if exp == 0 {
-		if mant == 0 {
-			return sign * 0.0
-		}
-		// Subnormal: 2^-6 * (mant / 8)
-		return sign * float32(math.Pow(2, -6)) * (float32(mant) / 8.0)
-	}
-	// Normal: 2^(exp - 7) * (1 + mant / 8)
-	return sign * float32(math.Pow(2, float64(int(exp)-7))) * (1.0 + float32(mant)/8.0)
+	return cuda.E4M3frombits(b)
 }
 
-// Float32ToE5M2 converts float32 to FP8 E5M2 format (1 sign, 5 exp bias 15, 2 mantissa).
+// Float32ToE5M2 converts v to FP8 E5M2 (1 sign, 5 exp bias 15, 2 mantissa)
+// via [cuda.E5M2bits], rounding to nearest even, saturating |v| >= 61440 and
+// ±Inf to ±57344 (0x7b/0xfb), and mapping every NaN to canonical 0x7f.
 func Float32ToE5M2(v float32) byte {
-	if math.IsNaN(float64(v)) {
-		return 0x7F
-	}
-	bits := math.Float32bits(v)
-	sign := byte((bits >> 24) & 0x80)
-	absVal := float32(math.Abs(float64(v)))
-
-	if math.IsInf(float64(v), 0) || absVal > 57344.0 {
-		return sign | 0x7C // Inf
-	}
-	if absVal < 0.0000152587890625 { // min subnormal 2^-16
-		return sign
-	}
-
-	exp := int((bits>>23)&0xFF) - 127
-	mant := bits & 0x007FFFFF
-
-	if exp < -14 {
-		// Subnormal
-		shift := -14 - exp
-		val := (mant | 0x00800000) >> (shift + 21)
-		return sign | byte(val&0x03)
-	}
-
-	expE5M2 := exp + 15
-	if expE5M2 >= 31 {
-		return sign | 0x7C
-	}
-	mantE5M2 := byte((mant >> 21) & 0x03)
-	return sign | byte(expE5M2<<2) | mantE5M2
+	return cuda.E5M2bits(v)
 }
 
-// E5M2ToFloat32 converts FP8 E5M2 to float32.
+// E5M2ToFloat32 converts an FP8 E5M2 byte to float32 via [cuda.E5M2frombits].
 func E5M2ToFloat32(b byte) float32 {
-	sign := float32(1.0)
-	if (b & 0x80) != 0 {
-		sign = -1.0
-	}
-	exp := (b >> 2) & 0x1F
-	mant := b & 0x03
-
-	if exp == 0x1F {
-		if mant == 0 {
-			return float32(math.Inf(int(sign)))
-		}
-		return float32(math.NaN())
-	}
-	if exp == 0 {
-		if mant == 0 {
-			return sign * 0.0
-		}
-		// Subnormal: 2^-14 * (mant / 4)
-		return sign * float32(math.Pow(2, -14)) * (float32(mant) / 4.0)
-	}
-	// Normal: 2^(exp - 15) * (1 + mant / 4)
-	return sign * float32(math.Pow(2, float64(int(exp)-15))) * (1.0 + float32(mant)/4.0)
+	return cuda.E5M2frombits(b)
 }
 
 // PackMXFP4 quantizes float32 values into 16-byte-aligned row-major MXFP4 payload
@@ -605,7 +512,10 @@ func UnpackIQ2_XXS(p *PrepackedTensor) ([]byte, error) {
 	return out, nil
 }
 
-// QuantizeFP8 converts a float32 matrix into 16-byte-aligned row-major FP8 E4M3 or E5M2 payload bytes with up to 128-byte box metadata.
+// QuantizeFP8 converts a float32 matrix into 16-byte-aligned row-major FP8 E4M3
+// or E5M2 payload bytes with up to 128-byte box metadata, rounding to nearest
+// even and saturating overflows and infinities via [Float32ToE4M3] and
+// [Float32ToE5M2].
 func QuantizeFP8(src []float32, rows, cols int, dt DataType) (*PrepackedTensor, error) {
 	if dt != TypeFP8_E4M3 && dt != TypeFP8_E5M2 {
 		return nil, fmt.Errorf("cudaprepack: unsupported FP8 type %s", dt)

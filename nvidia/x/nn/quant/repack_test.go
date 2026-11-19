@@ -624,8 +624,8 @@ func TestQuantOutputsUnchanged(t *testing.T) {
 	}{
 		{"MXFP4", func() (*PrepackedTensor, error) { return PackMXFP4(src, 3, 96, 32) }, "a9cb91c8e2d843f7d0f55572d3bc623c81ca97cd8079b74fdf9a48df8c05d990"},
 		{"IQ2_XXS", func() (*PrepackedTensor, error) { return RepackIQ2_XXS(raw, 3, 512) }, "aca3500def33a5ec5bd889616db3c2066243820b68eb4de22edb303bbbe1a19e"},
-		{"FP8_E4M3", func() (*PrepackedTensor, error) { return QuantizeFP8(src, 3, 96, TypeFP8_E4M3) }, "47b35eed9e195d93fcbe2af5afe01ead58b84f91e8b0def4aff7b0bd81783bd5"},
-		{"FP8_E5M2", func() (*PrepackedTensor, error) { return QuantizeFP8(src, 4, 72, TypeFP8_E5M2) }, "4386b8bca5dc51bc45f5c06711116d57c08be9a115ac4c6c3d938a486b23c6b1"},
+		{"FP8_E4M3", func() (*PrepackedTensor, error) { return QuantizeFP8(src, 3, 96, TypeFP8_E4M3) }, "79e908d65cbc3c76696949969bdfadffa864ecefbc42855e393f2ec6c7f311c1"},
+		{"FP8_E5M2", func() (*PrepackedTensor, error) { return QuantizeFP8(src, 4, 72, TypeFP8_E5M2) }, "ca28aadbb37a962846f56deae1aa11ddaad13eef565cdc7c22ed83643a9e00f6"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -683,6 +683,92 @@ func TestPackMXFP4Rounding(t *testing.T) {
 		}
 		if got := p.Payload[0] >> 4; got != tt.want {
 			t.Errorf("%s: code(%v) = %#x (%v), want %#x (%v)", tt.name, tt.in, got, e2m1Table[got], tt.want, e2m1Table[tt.want])
+		}
+	}
+}
+
+// TestQuantizeFP8Rounding checks that Float32ToE4M3, Float32ToE5M2, and
+// QuantizeFP8 round to nearest even, saturate finite overflows and infinities
+// to ±448 (E4M3 0x7e/0xfe) and ±57344 (E5M2 0x7b/0xfb), and map ±NaN to 0x7f,
+// matching cvt.rn.satfinite.e4m3x2.f32 and cvt.rn.satfinite.e5m2x2.f32.
+func TestQuantizeFP8Rounding(t *testing.T) {
+	posInf := float32(math.Inf(1))
+	negInf := float32(math.Inf(-1))
+	posNaN := float32(math.NaN())
+	negNaN := math.Float32frombits(0xffc00001)
+
+	e4Tests := []struct {
+		name string
+		in   float32
+		want byte
+	}{
+		{"+0", 0, 0x00},
+		{"-0", float32(math.Copysign(0, -1)), 0x80},
+		{"subnormal tie down 2^-10", float32(math.Ldexp(1, -10)), 0x00},
+		{"subnormal tie up 3*2^-10", float32(math.Ldexp(3, -10)), 0x02},
+		{"non-tie 0.37 rounds up to 0.375", 0.37, 0x2c}, // truncating gave 0x2b
+		{"tie down 1.0625 to 1.0", 1.0625, 0x38},
+		{"tie up 1.1875 to 1.25", 1.1875, 0x3a},
+		{"max finite 448", 448, 0x7e},
+		{"overflow 500 to 448", 500, 0x7e},
+		{"-overflow -500 to -448", -500, 0xfe},
+		{"+Inf to +448", posInf, 0x7e},
+		{"-Inf to -448", negInf, 0xfe},
+		{"+NaN to 0x7f", posNaN, 0x7f},
+		{"-NaN to 0x7f", negNaN, 0x7f},
+	}
+	srcE4 := make([]float32, len(e4Tests))
+	for i, tt := range e4Tests {
+		srcE4[i] = tt.in
+		if got := Float32ToE4M3(tt.in); got != tt.want {
+			t.Errorf("E4M3 %s: Float32ToE4M3(%v) = %#02x, want %#02x", tt.name, tt.in, got, tt.want)
+		}
+	}
+	pE4, err := QuantizeFP8(srcE4, 1, len(srcE4), TypeFP8_E4M3)
+	if err != nil {
+		t.Fatalf("QuantizeFP8 E4M3: %v", err)
+	}
+	for i, tt := range e4Tests {
+		if got := pE4.Payload[i]; got != tt.want {
+			t.Errorf("E4M3 %s: QuantizeFP8 payload[%d] = %#02x, want %#02x", tt.name, i, got, tt.want)
+		}
+	}
+
+	e5Tests := []struct {
+		name string
+		in   float32
+		want byte
+	}{
+		{"+0", 0, 0x00},
+		{"-0", float32(math.Copysign(0, -1)), 0x80},
+		{"subnormal tie down 2^-17", float32(math.Ldexp(1, -17)), 0x00},
+		{"subnormal tie up 3*2^-17", float32(math.Ldexp(3, -17)), 0x02},
+		{"non-tie 0.37 rounds up to 0.375", 0.37, 0x36}, // truncating gave 0x35
+		{"tie down 1.125 to 1.0", 1.125, 0x3c},
+		{"tie up 1.375 to 1.5", 1.375, 0x3e},
+		{"max finite 57344", 57344, 0x7b},
+		{"tie 61440 saturates to 57344", 61440, 0x7b}, // IEEE E5M2 gave 0x7c
+		{"overflow 65536 saturates to 57344", 65536, 0x7b},
+		{"-tie -61440 saturates to -57344", -61440, 0xfb},
+		{"+Inf saturates to +57344", posInf, 0x7b}, // IEEE E5M2 gave 0x7c
+		{"-Inf saturates to -57344", negInf, 0xfb}, // IEEE E5M2 gave 0xfc
+		{"+NaN to 0x7f", posNaN, 0x7f},
+		{"-NaN to 0x7f", negNaN, 0x7f},
+	}
+	srcE5 := make([]float32, len(e5Tests))
+	for i, tt := range e5Tests {
+		srcE5[i] = tt.in
+		if got := Float32ToE5M2(tt.in); got != tt.want {
+			t.Errorf("E5M2 %s: Float32ToE5M2(%v) = %#02x, want %#02x", tt.name, tt.in, got, tt.want)
+		}
+	}
+	pE5, err := QuantizeFP8(srcE5, 1, len(srcE5), TypeFP8_E5M2)
+	if err != nil {
+		t.Fatalf("QuantizeFP8 E5M2: %v", err)
+	}
+	for i, tt := range e5Tests {
+		if got := pE5.Payload[i]; got != tt.want {
+			t.Errorf("E5M2 %s: QuantizeFP8 payload[%d] = %#02x, want %#02x", tt.name, i, got, tt.want)
 		}
 	}
 }
