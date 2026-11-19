@@ -32,7 +32,7 @@ var (
 	nvdisasmFlag = flag.String("mio.nvdisasm", "", "nvdisasm `path`; empty searches PATH")
 	tmpFlag      = flag.String("mio.tmp", "", "scratch `dir` for ptxas and nvdisasm")
 	dumpFlag     = flag.String("mio.dump", "", "write each built kernel's PTX and SASS to this `dir`")
-	inFlag       = flag.String("mio.in", "", "JSONL `file` of samples for TestReport")
+	inFlag       = flag.String("mio.in", "", "JSONL `file` of samples for TestReport; empty reads testdata/smoke.jsonl")
 )
 
 func toolchain(t *testing.T) mioprobe.Toolchain {
@@ -268,11 +268,17 @@ func TestDeviceSweep(t *testing.T) {
 }
 
 // TestReport fits the samples in -mio.in and prints one row per arm.
+//
+// Without -mio.in it reads testdata/smoke.jsonl, the samples of one
+// TestDeviceSweep smoke run on a GB10 (-mio.out), and checks what that run
+// checked: every sample is valid and the atoms positive control costs more
+// than twice as much per op at 32 warps as at 1.
 func TestReport(t *testing.T) {
-	if *inFlag == "" {
-		t.Skip("SKIPPED, NOT VERIFIED: no -mio.in")
+	in, smoke := *inFlag, *inFlag == ""
+	if smoke {
+		in = filepath.Join("testdata", "smoke.jsonl")
 	}
-	f, err := os.Open(*inFlag)
+	f, err := os.Open(in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,5 +313,21 @@ func TestReport(t *testing.T) {
 		fmt.Printf("%-12s valid %4d/%4d slope %-34v high %-34v MHz %.0f[%.0f,%.0f] perOp%s\n",
 			f.Arm, f.Valid, f.Samples, f.Slope, f.SlopeHigh, f.MHz.Median, f.MHz.Min, f.MHz.Max, b.String())
 		fmt.Printf("%-12s slopes %.3f high %.3f\n", f.Arm, f.Slope.Values, f.SlopeHigh.Values)
+	}
+	if !smoke {
+		return
+	}
+	arms := map[string]bool{}
+	for _, f := range fits {
+		arms[f.Arm] = true
+		if f.Samples == 0 || f.Valid != f.Samples {
+			t.Errorf("%s: %d of %d samples valid, want all", f.Arm, f.Valid, f.Samples)
+		}
+		if f.Arm == "atoms" && !(f.PerOp[32].Median > 2*f.PerOp[1].Median) {
+			t.Errorf("positive control atoms: %.2f ticks/op at 32 warps, %.2f at 1; want more than double", f.PerOp[32].Median, f.PerOp[1].Median)
+		}
+	}
+	if !arms["fadd"] || !arms["atoms"] || !arms["cs2r.clock"] {
+		t.Errorf("fit arms %v, want fadd, atoms and cs2r.clock", arms)
 	}
 }
