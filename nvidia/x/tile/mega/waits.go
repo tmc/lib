@@ -34,6 +34,16 @@ var (
 	// clock matches what a bounded wait checks besides the word it
 	// waits for, other than a poll count: a clock, a deadline or budget.
 	clock = regexp.MustCompile(`globaltimer|now_ns|clock64|deadline|budget|backstop`)
+	// cmpOp matches a comparison operator, once shifts are blanked.
+	cmpOp = regexp.MustCompile(`[<>!=]=|[<>]`)
+	// asmStart matches the start of an inline asm statement, and asmOut
+	// one of its outputs.
+	asmStart = regexp.MustCompile(`\basm\s*(?:volatile\s*)?\(`)
+	asmOut   = regexp.MustCompile(`"=\w+"\s*\(\s*(\w+)\s*\)`)
+	// assign matches the variable an assignment stores to.
+	assign = regexp.MustCompile(`\b(\w+)\s*=[^=]`)
+	// shifts blanks the operators cmpOp would take for one.
+	shifts = strings.NewReplacer("->", "  ", "<<", "  ", ">>", "  ")
 	// clockRead matches a read of the global timer or an SM clock: the
 	// PTX special register or the CUDA builtin.
 	clockRead = regexp.MustCompile(`%(?:globaltimer|clock)|\bclock(?:64)?\s*\(`)
@@ -277,6 +287,47 @@ func clocks(src string) *regexp.Regexp {
 	return regexp.MustCompile(clock.String() + `|\b(?:` + strings.Join(names, "|") + `)\s*\(`)
 }
 
+// compared reports whether text compares something clk matches, or a
+// variable text assigns from one, as asm output or with =: whether such a
+// match shares a statement or condition, between the nearest ';', '{' or
+// '}' around it, with a comparison. A clock read that is only stored, or
+// stored to a variable never compared, bounds nothing.
+func compared(text string, clk *regexp.Regexp) bool {
+	var vars []string
+	for _, m := range asmStart.FindAllStringIndex(text, -1) {
+		if shut := closing(text, m[1]-1); shut >= 0 && clk.MatchString(text[m[1]:shut]) {
+			for _, o := range asmOut.FindAllStringSubmatch(text[m[1]:shut], -1) {
+				vars = append(vars, o[1])
+			}
+		}
+	}
+	for _, m := range assign.FindAllStringSubmatchIndex(text, -1) {
+		rhs := text[m[1]-1:]
+		if i := strings.IndexByte(rhs, ';'); i >= 0 {
+			rhs = rhs[:i]
+		}
+		if clk.MatchString(rhs) {
+			vars = append(vars, text[m[2]:m[3]])
+		}
+	}
+	if vars != nil {
+		clk = regexp.MustCompile(clk.String() + `|\b(?:` + strings.Join(vars, "|") + `)\b`)
+	}
+	for _, m := range clk.FindAllStringIndex(text, -1) {
+		start := strings.LastIndexAny(text[:m[0]], ";{}") + 1
+		end := strings.IndexAny(text[m[1]:], ";{}")
+		if end < 0 {
+			end = len(text)
+		} else {
+			end += m[1]
+		}
+		if cmpOp.MatchString(shifts.Replace(text[start:end])) {
+			return true
+		}
+	}
+	return false
+}
+
 // Waits returns the polling loops in CUDA source src, whose first line is
 // line 1, in source order.
 //
@@ -287,13 +338,14 @@ func clocks(src string) *regexp.Regexp {
 // acquire-load helper. A for loop is one only if it has no condition or
 // its condition holds such a load, so a counted for loop is not one.
 //
-// The loop is bounded if its text names a clock, a deadline or budget,
-// or compares a variable the loop steps against a limit, as eg_wait_ge
-// and eg_grid_barrier from [Header] do. A clock is the global timer or
-// an SM clock, or a call of a function src defines that reads one, so a
-// helper is known by what it reads, not by its name. A poll count bounds
-// a loop only where it is compared, whatever the variable's name.
-// Comments neither hide a loop nor bound one.
+// The loop is bounded if it compares a clock, a deadline or budget, or a
+// variable it steps against a limit, as eg_wait_ge and eg_grid_barrier
+// from [Header] do. A clock is the global timer or an SM clock, a call
+// of a function src defines that reads one, so that a helper is known by
+// what it reads, not by its name, or a variable the loop assigns from
+// one. A clock or a poll count bounds a loop only where it is compared:
+// a clock read that is only stored bounds nothing. Comments neither hide
+// a loop nor bound one.
 //
 // The scan reads the text, not the compiled code: it is meant for
 // generated kernels and the sources in this tree, whose waits follow
@@ -357,7 +409,7 @@ func Waits(src string) []Wait {
 		loops = append(loops, Wait{
 			Line:    1 + strings.Count(src[:m[0]], "\n"),
 			Func:    fn,
-			Bounded: clk.MatchString(text) || counted(text),
+			Bounded: compared(text, clk) || counted(text),
 		})
 	}
 	return loops

@@ -112,6 +112,16 @@ __device__ unsigned w(volatile unsigned* p) {
     while (*p == 0u) { if (clk() - c0 > 100ull) return 1u; }
     return 0u;
 }`, []Wait{{4, "w", false}}},
+		{"clock variable compared", `__device__ void w(volatile unsigned* p, unsigned long long t0) {
+    unsigned long long t;
+    while (*p == 0u) { t = clock64(); if (t - t0 > 99ull) break; }
+}`, []Wait{{3, "w", true}}},
+		{"clock read but never compared", `__device__ void w(volatile unsigned* p, unsigned long long* t) {
+    while (*p == 0u) { *t = clock64(); }
+    while (*p == 0u) { asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(*t)); }
+    unsigned long long budget = 0ull;
+    while (*p == 0u) { budget += 1ull; }
+}`, []Wait{{2, "w", false}, {3, "w", false}, {5, "w", false}}},
 	}
 	for _, tt := range tests {
 		got := Waits(tt.src)
