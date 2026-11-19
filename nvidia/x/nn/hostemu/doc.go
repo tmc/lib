@@ -226,7 +226,8 @@
 // CUDAHOSTEMU_SHARED). The emulation does not model the .layout::v1
 // conditional phase and report, cp.async.mbarrier.arrive or
 // check_layout, and it does not check that multicast is used only on the
-// architectures that have it. Every arrival behaves as .release and every
+// architectures that have it (ptxas 13.4 rejects the multicast arrive for
+// sm_121a). [MBarrierForms] lists the SASS that ptxas emits for each form. Every arrival behaves as .release and every
 // wait as .acquire, at cluster scope, so a kernel that arrives .relaxed
 // where it needs .release, or at .cta scope where a peer CTA reads, passes
 // here.

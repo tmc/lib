@@ -445,3 +445,23 @@ func TestMBarrierTryWait(t *testing.T) {
 		})
 	}
 }
+
+// TestMBarrierForms checks that each row of MBarrierForms names a function
+// the header defines and a SYNCS instruction or a reason there is none.
+func TestMBarrierForms(t *testing.T) {
+	hdr, err := Source(Header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range MBarrierForms {
+		if !strings.Contains(string(hdr), " "+f.Func+"(") {
+			t.Errorf("%s: %s is not a function of %s", f.PTX, f.Func, Header)
+		}
+		if f.SASS == "" && f.Note == "" || f.SASS != "" && !strings.HasPrefix(f.SASS, "SYNCS.") {
+			t.Errorf("%s: SASS %q, note %q", f.PTX, f.SASS, f.Note)
+		}
+		if !strings.HasPrefix(f.PTX, "mbarrier.") {
+			t.Errorf("%s: not an mbarrier instruction", f.PTX)
+		}
+	}
+}
