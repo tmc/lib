@@ -79,10 +79,46 @@ func (d *device) alloc(n int) driver.DevicePtr {
 		d.t.Fatal(err)
 	}
 	d.t.Cleanup(func() { p.Free() })
-	if err := p.MemsetD8(0, uint(8*n)); err != nil {
+	d.zero(p, 8*n)
+	return p
+}
+
+// zero clears n bytes at p on d.stream, ordered before the launches
+// that follow it. A cuMemsetD8 would run on the legacy stream, which a
+// non-blocking stream does not wait for, so a kernel could start on the
+// values a reset was meant to clear.
+func (d *device) zero(p driver.DevicePtr, n int) {
+	d.t.Helper()
+	if err := p.MemsetD8Async(0, uint(n), d.stream); err != nil {
 		d.t.Fatal(err)
 	}
-	return p
+}
+
+// checkResetOrder is the control for zero: a fresh buffer is cleared and
+// a one-read probe then stores the time in it, so a clear that ran after
+// the probe leaves 0. A cuMemsetD8 in zero lands after the probe in most
+// of these rounds on a GB10.
+func checkResetOrder(d *device) {
+	t := d.t
+	for i := range 8 {
+		rows, err := driver.MemAllocBytes(uint(8 * d.sms * tearThreads / 32 * TearRow))
+		if err != nil {
+			t.Fatal(err)
+		}
+		probe, err := driver.MemAllocBytes(8 * stepReads)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.zero(rows, 8*d.sms*tearThreads/32*TearRow)
+		d.zero(probe, 8*stepReads)
+		d.launch("timer_steps", 1, 32, 0, probe, uint32(1), uint32(0), uint32(0))
+		g := d.read(probe, 1)[0]
+		rows.Free()
+		probe.Free()
+		if g == 0 {
+			t.Fatalf("control: round %d: a buffer reset ran after the launch that follows it", i)
+		}
+	}
 }
 
 func (d *device) read(p driver.DevicePtr, n int) []uint64 {
@@ -381,6 +417,7 @@ func TestNative(t *testing.T) {
 	}
 	defer write()
 
+	checkResetOrder(d)
 	tick := probeSteps(d, r)
 	probeRate(d, r)
 	probeUnit(d, r)
@@ -608,8 +645,8 @@ func probeRate(d *device, r *report) {
 		if arm == "load" {
 			grid, block, load = uint32(d.sms), 1024, 1
 		}
-		rows.MemsetD8(0, uint(8*d.sms*16))
-		series.MemsetD8(0, 16*rateSeries)
+		d.zero(rows, 8*d.sms*16)
+		d.zero(series, 16*rateSeries)
 		stop := make(chan struct{})
 		nv := sampleNVML(t, stop)
 		h0 := time.Now()
@@ -728,8 +765,8 @@ func probeRelease(d *device, r *report) {
 	words := d.alloc(2) // arrive, flag
 	errw := d.alloc(1)
 	run := func(name string, late uint32, cycles uint64) relOut {
-		buf.MemsetD8(0, uint(8*releases*blocks*ReleaseRow))
-		words.MemsetD8(0, 16)
+		d.zero(buf, 8*releases*blocks*ReleaseRow)
+		d.zero(words, 16)
 		if err := d.launchTogether("timer_release", uint32(blocks), 64, d.dyn, buf, words, words+4, uint32(releases), late, cycles, errw); err != nil {
 			t.Fatal(err)
 		}
@@ -764,8 +801,8 @@ func probeRelease(d *device, r *report) {
 		t.Fatal(err)
 	}
 	t.Logf("timer_release: %d resident blocks per SM", perSM)
-	words.MemsetD8(0, 16)
-	errw.MemsetD8(0, 8)
+	d.zero(words, 16)
+	d.zero(errw, 8)
 	over := int(perSM)*d.sms + 1
 	big := d.alloc(releases * over * ReleaseRow)
 	err = d.launchTogether("timer_release", uint32(over), 64, d.dyn, big, words, words+4, uint32(releases), ^uint32(0), uint64(0), errw)
@@ -799,8 +836,8 @@ func probePing(d *device, r *report, tick uint64) {
 	mail := d.alloc(2 * blocks)
 	errw := d.alloc(1)
 	run := func(name string, slow uint32, cycles uint64) pingOut {
-		rows.MemsetD8(0, uint(8*blocks*pingRounds*PingRow))
-		mail.MemsetD8(0, uint(16*blocks))
+		d.zero(rows, 8*blocks*pingRounds*PingRow)
+		d.zero(mail, 16*blocks)
 		if err := d.launchTogether("timer_pingpong", uint32(blocks), 32, d.dyn, rows, mail, uint32(pingRounds), slow, cycles, errw); err != nil {
 			t.Fatal(err)
 		}
@@ -882,10 +919,11 @@ func probeTears(d *device, r *report) {
 			if time.Until(at) < tearLead {
 				at = at.Add(time.Duration(1 << 32))
 			}
+			t.Logf("tear %s: probe globaltimer %d, wrap in %v", k, g, time.Until(at))
 			time.Sleep(time.Until(at.Add(-tearLead)))
 			lead = tearLead.String()
 		}
-		rows.MemsetD8(0, uint(8*readers*TearRow))
+		d.zero(rows, 8*readers*TearRow)
 		d.launch(k, uint32(d.sms), tearThreads, d.dyn, rows, cycles, uint32(tearDelay))
 		ts, err := DecodeTears(d.read(rows, readers*TearRow))
 		if err != nil {
