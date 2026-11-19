@@ -76,13 +76,13 @@ func TestRegionMemoryRefusals(t *testing.T) {
       cuda_tile.continue %v
     }
     %t2 = cuda_tile.store_ptr_tko %p, %s, %t0, {memory_ordering_semantics = weak} : !cuda_tile.token
-`, "token %t1 must have exactly one consumer"},
+`, "token %t1 must have at least one consumer"},
 		{"continue of a stale token", `    %t2 = cuda_tile.for %lo, %hi, %st, %t0 : !cuda_tile.token {
     ^bb0(%i: !cuda_tile.tile<i64>, %t: !cuda_tile.token):
       %t1 = cuda_tile.store_ptr_tko %p, %z, %t, {memory_ordering_semantics = weak} : !cuda_tile.token
       cuda_tile.continue %t
     }
-`, "must have exactly one consumer"},
+`, "must have at least one consumer"},
 		{"store after a loop that drops the token", `    %t2 = cuda_tile.for %lo, %hi, %st, %t0 : !cuda_tile.token {
     ^bb0(%i: !cuda_tile.tile<i64>, %t: !cuda_tile.token):
       cuda_tile.continue %t
@@ -112,7 +112,7 @@ func TestRegionMemoryRefusals(t *testing.T) {
 
 // TestRegionMemoryDecodeTokens pins a loop that carries the memory token
 // to the layout of cuda-tile v13.5.0 and checks that the decoder, like the
-// encoder, refuses a body token without exactly one consumer: here the
+// encoder, refuses a body token without a consumer: here the
 // loop's f32 value is retyped as a second carried token that the body
 // never reads.
 func TestRegionMemoryDecodeTokens(t *testing.T) {
@@ -167,7 +167,7 @@ func TestRegionMemoryDecodeTokens(t *testing.T) {
 	b[29] = tok // its block argument
 	b[52] = 11  // and its continued value become tokens
 	ops, err := decodeASTBody(b, bm.Types, bm.Constants, bm.Strings, bm.Functions[0].Signature, bm.Version)
-	if want := "token value 7 must have exactly one consumer"; ops != nil || err == nil || !strings.Contains(err.Error(), want) {
+	if want := "token value 7 must have at least one consumer"; ops != nil || err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("decode = %v, want %q", err, want)
 	}
 }

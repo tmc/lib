@@ -333,24 +333,20 @@ func (e *astEncoder) region(body []byte, op *Operation, r astRegionOp, region *R
 	if err := checkCarried(term, types, carried); err != nil {
 		return nil, false, err
 	}
+	unconsumedAtReturn := 0
 	for _, name := range e.scope[scopeMark:] {
-		// The memory chain follows one token through the block; any
-		// other token, such as a second carried copy, must still be
-		// consumed exactly once. A block that returns from the function
-		// may leave its last token unused, as the function body may. A
-		// later value may reuse the name.
-		if n := e.tokenUses[name]; astTokenType(e.valueTypes[e.values[name]]) && n != 1 && !(n == 0 && term == "cuda_tile.return") {
-			return nil, false, astUnsupported("token %s must have exactly one consumer", name)
+		// Every token defined in the block must have at least one consumer;
+		// a block that returns from the function may leave its single final
+		// token unused, as the function body may.
+		if n := e.tokenUses[name]; astTokenType(e.valueTypes[e.values[name]]) && n == 0 {
+			if term == "cuda_tile.return" && unconsumedAtReturn == 0 {
+				unconsumedAtReturn++
+			} else {
+				return nil, false, astUnsupported("token %s must have at least one consumer", name)
+			}
 		}
 		delete(e.values, name)
 		delete(e.tokenUses, name)
-	}
-	// A token from outside the block has at most one consumer on the way
-	// through it.
-	for name, n := range e.tokenUses {
-		if n > 1 {
-			return nil, false, astUnsupported("token %s must have exactly one consumer", name)
-		}
 	}
 	e.scope, e.valueTypes = e.scope[:scopeMark], e.valueTypes[:mark]
 	e.depth--
@@ -505,19 +501,19 @@ func (d *astDecoder) region(ro astRegionOp, args []Type, optional bool) (*Region
 		return nil, false, err
 	}
 	blk.Operations = append(blk.Operations, t)
-	// As in the encoder, each token of the block has one consumer, unless
-	// the block returns, and a token from outside it at most one. The
-	// values that follow the block reuse its indices.
+	// As in the encoder, each token of the block has at least one consumer,
+	// unless the block returns (which may leave its final token unused).
+	// The values that follow the block reuse its indices.
+	unconsumedAtReturn := 0
 	for i := mark; i < len(d.values); i++ {
-		if n := d.tokenUses[uint64(i)]; astTokenType(d.values[i]) && n != 1 && !(n == 0 && term == "cuda_tile.return") {
-			return nil, false, astUnsupported("token value %d must have exactly one consumer", i)
+		if n := d.tokenUses[uint64(i)]; astTokenType(d.values[i]) && n == 0 {
+			if term == "cuda_tile.return" && unconsumedAtReturn == 0 {
+				unconsumedAtReturn++
+			} else {
+				return nil, false, astUnsupported("token value %d must have at least one consumer", i)
+			}
 		}
 		delete(d.tokenUses, uint64(i))
-	}
-	for i, n := range d.tokenUses {
-		if n > 1 {
-			return nil, false, astUnsupported("token value %d must have exactly one consumer", i)
-		}
 	}
 	d.values, d.names = d.values[:mark], d.names[:mark]
 	d.depth--

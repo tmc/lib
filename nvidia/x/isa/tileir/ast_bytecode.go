@@ -448,8 +448,8 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			return nil, err
 		}
 		for name, index := range e.values {
-			if astTokenType(e.valueTypes[index]) && e.tokenUses[name] != 1 && !(name == terminal && e.tokenUses[name] == 0) {
-				return nil, astUnsupported("token %s must have exactly one consumer", name)
+			if astTokenType(e.valueTypes[index]) && e.tokenUses[name] == 0 && name != terminal {
+				return nil, astUnsupported("token %s must have at least one consumer", name)
 			}
 		}
 		bfn.Operations, err = decodeASTBody(bfn.BodyBytes, bm.Types, bm.Constants, bm.Strings, sig, version)
@@ -596,6 +596,13 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	}
 	if err := ao.check(name, result, operandTypes, e.returns); err != nil {
 		return nil, err
+	}
+	if name == "join_tokens" {
+		for i, opnd := range op.Operands {
+			if slices.Contains(op.Operands[:i], opnd) {
+				return nil, astUnsupported("duplicate token operand %s in join_tokens", opnd)
+			}
+		}
 	}
 	if ao.typed != nil {
 		if err := ao.typed(attrs, result, operandTypes); err != nil {
@@ -1020,8 +1027,8 @@ func decodeASTBody(body []byte, types []Type, constants [][]byte, strs []string,
 		return nil, err
 	}
 	for i, t := range d.values {
-		if astTokenType(t) && d.tokenUses[uint64(i)] != 1 && !(d.names[i] == terminal && d.tokenUses[uint64(i)] == 0) {
-			return nil, astUnsupported("token value %d must have exactly one consumer", i)
+		if astTokenType(t) && d.tokenUses[uint64(i)] == 0 && d.names[i] != terminal {
+			return nil, astUnsupported("token value %d must have at least one consumer", i)
 		}
 	}
 	return ops, nil
@@ -1341,6 +1348,13 @@ func (d *astDecoder) op() (*Operation, error) {
 	}
 	if err := ao.check(short, result, operands, d.returns); err != nil {
 		return nil, err
+	}
+	if short == "join_tokens" {
+		for i, opnd := range op.Operands {
+			if slices.Contains(op.Operands[:i], opnd) {
+				return nil, astUnsupported("duplicate token operand %s in join_tokens", opnd)
+			}
+		}
 	}
 	if ao.typed != nil {
 		values, err := astAttributes(op.Attributes)

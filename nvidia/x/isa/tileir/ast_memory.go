@@ -10,8 +10,8 @@ import (
 // memoryOps returns the token, pointer, view, load and store operations.
 func memoryOps() []astOp {
 	return append([]astOp{
-		{name: "make_token", check: checkToken, region: outsideRegion},
-		{name: "join_tokens", check: checkToken, region: outsideRegion},
+		{name: "make_token", check: checkToken, region: outsideReduce},
+		{name: "join_tokens", check: checkToken, region: outsideReduce},
 		{name: "offset", check: checkOffset},
 		{name: "alloca", check: checkPointerSource, typed: checkAllocaAttrs, region: outsideReduce},
 		{name: "get_global", check: checkPointerSource},
@@ -21,7 +21,9 @@ func memoryOps() []astOp {
 }
 
 func checkToken(name string, result Type, operands, returns []Type) error {
-	if !astTokenType(result) || (name == "join_tokens" && len(operands) == 0) {
+	// CudaTile.cpp:4359-4364: join_tokens requires at least two tokens;
+	// make_token takes none.
+	if !astTokenType(result) || (name == "join_tokens" && len(operands) < 2) || (name == "make_token" && len(operands) != 0) {
 		return astUnsupported("invalid token operation")
 	}
 	for _, t := range operands {
@@ -366,20 +368,16 @@ func matchingMemoryType(t Type, pointer *TileType, kind TypeKind) bool {
 	return ok && tile != nil && tile.ElementType != nil && tile.ElementType.Kind() == kind && sameASTShape(tile, pointer)
 }
 
-// Memory entries admit a single complete token chain, of which the
+// Memory entries admit a token DAG rooted at make_token, of which the
 // atomic operations are part: each writes memory, as a store does.
-// Optional wire groups are represented faithfully by the frame helpers,
-// but an executable AST here requires every memory access to consume the
-// preceding token. A
-// cuda_tile.for or cuda_tile.loop whose body touches memory carries the
-// chain: the current token is one of its init values, the body continues
-// from the matching block argument and passes its last token to continue
-// or break, and the loop's matching result becomes the current token. A
-// cuda_tile.if whose branch touches memory yields the branch's last token,
-// both branches at one position, and the matching result becomes the
-// current token. The last operation of the body that touches memory is a
-// store, or an operation whose regions hold one, and only the token it
-// makes may be unused at the void kernel return.
+// Independent operations may fork from a live root token and rejoin with
+// cuda_tile.join_tokens. A cuda_tile.for or cuda_tile.loop whose body
+// touches memory carries one joined token as an init value, continues or
+// breaks with its joined token, and yields the matching result token. A
+// cuda_tile.if whose branch touches memory yields each arm's joined token
+// at one result position. At void kernel return, all active paths must
+// converge to a single unconsumed token that carries a store (or a region
+// operation holding one).
 func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (string, error) {
 	hasMemory := hasMemoryOps(ops)
 	for _, input := range inputs {
@@ -395,49 +393,166 @@ func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (str
 	if !entry || len(returns) != 0 {
 		return "", astUnsupported("memory route requires void kernel entry")
 	}
-	c := memoryChain{top: true}
+	c := newMemoryChain(true)
 	if err := c.block(ops); err != nil {
 		return "", err
 	}
-	if !c.lastStore {
+	if len(c.live) > 1 {
+		return "", astUnsupported("broken memory predecessor token")
+	}
+	terminal, lastStore := c.terminalState()
+	if !lastStore {
 		return "", astUnsupported("memory entry without terminal store")
 	}
-	return c.current, nil
+	return terminal, nil
 }
 
-// memoryChain follows the memory token chain through a block.
+type tokenState struct {
+	isStore bool
+}
+
+// memoryChain follows the memory token DAG through a block.
 type memoryChain struct {
-	current   string // the token the next memory access must consume
-	lastStore bool   // whether the last memory access was a store
-	top       bool   // the block is the function body
+	live      map[string]tokenState // unconsumed leaf tokens on the current path
+	forkRoots map[string]tokenState // active barrier/predecessor tokens from which sibling ops may fork
+	started   bool                  // whether top-level make_token has been seen
+	lastStore bool                  // store state when all paths exited early
+	loopToks  []int                 // carried token operand index of enclosing loops, innermost last
+	top       bool                  // the block is the function body
+}
+
+func newMemoryChain(top bool) memoryChain {
+	return memoryChain{
+		live:      make(map[string]tokenState),
+		forkRoots: make(map[string]tokenState),
+		top:       top,
+	}
+}
+
+func (c *memoryChain) clone() memoryChain {
+	cp := memoryChain{
+		live:      make(map[string]tokenState, len(c.live)),
+		forkRoots: make(map[string]tokenState, len(c.forkRoots)),
+		started:   c.started,
+		lastStore: c.lastStore,
+		loopToks:  slices.Clone(c.loopToks),
+	}
+	for k, v := range c.live {
+		cp.live[k] = v
+	}
+	for k, v := range c.forkRoots {
+		cp.forkRoots[k] = v
+	}
+	return cp
+}
+
+func (c *memoryChain) singleLive() (string, tokenState, bool) {
+	if len(c.live) != 1 {
+		return "", tokenState{}, false
+	}
+	for k, v := range c.live {
+		return k, v, true
+	}
+	return "", tokenState{}, false
+}
+
+func (c *memoryChain) terminalState() (string, bool) {
+	if tok, st, ok := c.singleLive(); ok {
+		return tok, st.isStore
+	}
+	if len(c.live) == 0 {
+		return "", c.lastStore
+	}
+	return "", false
+}
+
+func (c *memoryChain) stepOp(inTok, outTok string, isStore bool, preserveStore bool) error {
+	prev, inLive := c.live[inTok]
+	if !inLive {
+		var inFork bool
+		prev, inFork = c.forkRoots[inTok]
+		if !inFork {
+			return astUnsupported("broken memory predecessor token")
+		}
+	}
+	delete(c.live, inTok)
+	st := tokenState{isStore: isStore}
+	if preserveStore {
+		st.isStore = prev.isStore
+	}
+	if inLive && len(c.live) == 0 {
+		// Advancing from the unique frontier token closes any earlier
+		// ancestors behind inTok while still allowing siblings to fork
+		// directly from inTok.
+		c.forkRoots = map[string]tokenState{inTok: prev, outTok: st}
+	} else {
+		c.forkRoots[outTok] = st
+	}
+	c.live[outTok] = st
+	return nil
 }
 
 func (c *memoryChain) block(ops []*Operation) error {
 	for _, op := range ops {
 		switch op.OpCode {
 		case "cuda_tile.make_token":
-			if c.current != "" {
-				return astUnsupported("multiple initial memory tokens")
+			if c.top {
+				if c.started {
+					return astUnsupported("multiple initial memory tokens")
+				}
+				c.started = true
 			}
-			c.current = op.Results[0]
+			res := op.Results[0]
+			c.live[res] = tokenState{}
+			c.forkRoots[res] = tokenState{}
 		case "cuda_tile.join_tokens":
-			return astUnsupported("memory route requires one linear predecessor")
+			if len(op.Operands) == 0 {
+				return astUnsupported("broken memory predecessor token")
+			}
+			seen := make(map[string]bool, len(op.Operands))
+			var isStore bool
+			for _, inTok := range op.Operands {
+				if seen[inTok] {
+					return astUnsupported("broken memory predecessor token")
+				}
+				st, ok := c.live[inTok]
+				if !ok {
+					st, ok = c.forkRoots[inTok]
+					if !ok {
+						return astUnsupported("broken memory predecessor token")
+					}
+				}
+				seen[inTok] = true
+				delete(c.live, inTok)
+				isStore = isStore || st.isStore
+			}
+			res := op.Results[0]
+			st := tokenState{isStore: isStore}
+			c.live[res] = st
+			if len(c.live) == 1 {
+				c.forkRoots = map[string]tokenState{res: st}
+			} else {
+				c.forkRoots[res] = st
+			}
 		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko", "cuda_tile.load_view_tko", "cuda_tile.store_view_tko",
 			"cuda_tile.atomic_rmw_tko", "cuda_tile.atomic_cas_tko", "cuda_tile.atomic_red_view_tko",
 			"cuda_tile.gdc_wait_tko", "cuda_tile.gdc_launch_dependents_tko",
 			"cuda_tile.multimem_load_reduce_view_tko", "cuda_tile.multimem_reduce_view_tko", "cuda_tile.multimem_store_view_tko":
-			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
+			if len(op.Operands) == 0 {
 				return astUnsupported("broken memory predecessor token")
 			}
-			c.current = op.Results[len(op.Results)-1]
-			c.lastStore = memoryStore(op.OpCode)
+			if err := c.stepOp(op.Operands[len(op.Operands)-1], op.Results[len(op.Results)-1], memoryStore(op.OpCode), false); err != nil {
+				return err
+			}
 		case "cuda_tile.print_tko":
 			// A print follows the chain without being a memory access: it
 			// is not a store, and the last access may precede it.
-			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
+			if len(op.Operands) == 0 {
 				return astUnsupported("broken memory predecessor token")
 			}
-			c.current = op.Results[len(op.Results)-1]
+			if err := c.stepOp(op.Operands[len(op.Operands)-1], op.Results[len(op.Results)-1], false, true); err != nil {
+				return err
+			}
 		case "cuda_tile.for":
 			if err := c.loop(op, op.Operands[3:], 1); err != nil {
 				return err
@@ -450,9 +565,27 @@ func (c *memoryChain) block(ops []*Operation) error {
 			if err := c.branch(op); err != nil {
 				return err
 			}
+		case "cuda_tile.continue", "cuda_tile.break":
+			if len(c.loopToks) > 0 {
+				idx := c.loopToks[len(c.loopToks)-1]
+				if idx >= 0 {
+					tok, _, ok := c.singleLive()
+					if !ok || idx >= len(op.Operands) || op.Operands[idx] != tok {
+						return astUnsupported("broken memory predecessor token")
+					}
+				}
+			}
 		case "cuda_tile.return":
-			if len(op.Operands) != 0 || c.top && !c.lastStore {
+			if len(op.Operands) != 0 {
 				return astUnsupported("memory entry must end in store and void return")
+			}
+			if len(c.live) > 1 {
+				return astUnsupported("broken memory predecessor token")
+			}
+			if c.top {
+				if _, lastStore := c.terminalState(); !lastStore {
+					return astUnsupported("memory entry must end in store and void return")
+				}
 			}
 		}
 	}
@@ -467,39 +600,57 @@ func memoryStore(name string) bool {
 		name == "cuda_tile.multimem_reduce_view_tko" || name == "cuda_tile.multimem_store_view_tko"
 }
 
-// loop follows the chain through a cuda_tile.for or cuda_tile.loop with
+// loop follows the token DAG through a cuda_tile.for or cuda_tile.loop with
 // the init values init, whose block arguments are the iteration values
-// after skip others. A token defined in the body has exactly one consumer
-// there (astEncoder.region), so a body that touches memory must carry the
-// current token and continue the last one it makes.
+// after skip others.
 func (c *memoryChain) loop(op *Operation, init []string, skip int) error {
 	i := -1
-	if c.current != "" {
-		i = slices.Index(init, c.current)
-	}
-	if i < 0 || i >= len(op.Results) {
-		return nil
+	var initSt tokenState
+	if tok, st, ok := c.singleLive(); ok {
+		i = slices.Index(init, tok)
+		initSt = st
+	} else if len(c.live) > 1 {
+		for idx, name := range init {
+			if st, ok := c.live[name]; ok {
+				return astUnsupported("broken memory predecessor token: unjoined token alongside loop init %s (%v)", name, st)
+			}
+			_ = idx
+		}
 	}
 	blk := op.Regions[0].Blocks[0]
-	body := memoryChain{current: blk.Args[skip+i].Name}
+	if i < 0 || i >= len(op.Results) {
+		if len(c.live) > 1 && hasMemoryOps(blk.Operations) {
+			return astUnsupported("broken memory predecessor token")
+		}
+		return nil
+	}
+	argName := blk.Args[skip+i].Name
+	body := newMemoryChain(false)
+	body.live[argName] = initSt
+	body.forkRoots[argName] = initSt
+	body.loopToks = append(slices.Clone(c.loopToks), i)
 	if err := body.block(blk.Operations); err != nil {
 		return err
 	}
-	c.current = op.Results[i]
+	outSt := initSt
 	if hasMemoryOps(blk.Operations) {
-		c.lastStore = hasStore(blk.Operations)
+		outSt.isStore = hasStore(blk.Operations)
 	}
+	res := op.Results[i]
+	c.live = map[string]tokenState{res: outSt}
+	c.forkRoots = map[string]tokenState{res: outSt}
 	return nil
 }
 
-// branch follows the chain through a cuda_tile.if. Each branch starts
-// from the current token. A branch that yields hands its last token to
-// the result at the same position, which becomes the current token, and
-// the branches must agree on the position; one that leaves for a loop or
-// returns ends its path.
+// branch follows the token DAG through a cuda_tile.if. Each branch starts
+// from a clone of the outer live state. A branch that yields must converge
+// any tokens it created to one token at a consistent result position; one
+// that leaves via break, continue or return ends its path.
 func (c *memoryChain) branch(op *Operation) error {
 	at, yields := -1, 0
 	memory := false
+	anyYieldStore := false
+	_, outerSt, outerSingle := c.singleLive()
 	for _, r := range op.Regions {
 		if r == nil || len(r.Blocks) == 0 {
 			// No else branch: it yields nothing, the token included.
@@ -509,18 +660,24 @@ func (c *memoryChain) branch(op *Operation) error {
 			continue
 		}
 		blk := r.Blocks[0]
-		arm := memoryChain{current: c.current}
+		arm := c.clone()
 		if err := arm.block(blk.Operations); err != nil {
 			return err
 		}
-		memory = memory || hasMemoryOps(blk.Operations)
+		armMem := hasMemoryOps(blk.Operations)
+		memory = memory || armMem
 		term := blk.Operations[len(blk.Operations)-1]
 		if term.OpCode != "cuda_tile.yield" {
 			continue
 		}
 		i := -1
-		if arm.current != "" {
-			i = slices.Index(term.Operands, arm.current)
+		if tok, st, ok := arm.singleLive(); ok {
+			i = slices.Index(term.Operands, tok)
+			if i >= 0 {
+				anyYieldStore = anyYieldStore || st.isStore
+			}
+		} else if len(arm.live) > 1 {
+			return astUnsupported("broken memory predecessor token")
 		}
 		if yields++; yields > 1 && i != at {
 			return astUnsupported("branches of %s yield different memory tokens", op.OpCode)
@@ -528,9 +685,23 @@ func (c *memoryChain) branch(op *Operation) error {
 		at = i
 	}
 	if at >= 0 && at < len(op.Results) {
-		c.current = op.Results[at]
+		if !outerSingle && len(c.live) > 1 {
+			return astUnsupported("broken memory predecessor token")
+		}
+		outSt := tokenState{isStore: outerSt.isStore || anyYieldStore}
+		if memory {
+			outSt.isStore = hasStore([]*Operation{op})
+		}
+		res := op.Results[at]
+		c.live = map[string]tokenState{res: outSt}
+		c.forkRoots = map[string]tokenState{res: outSt}
+		return nil
 	}
-	if memory {
+	if yields == 0 && memory {
+		c.live = make(map[string]tokenState)
+		c.forkRoots = make(map[string]tokenState)
+		c.lastStore = hasStore([]*Operation{op})
+	} else if memory {
 		c.lastStore = hasStore([]*Operation{op})
 	}
 	return nil

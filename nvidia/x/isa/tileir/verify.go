@@ -233,9 +233,10 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			}
 		}
 
-		// A view is made without touching memory.
+		// A view or derived pointer names the underlying base memory.
 		switch cleanOp {
-		case "make_tensor_view", "make_partition_view", "make_strided_view", "make_gather_scatter_view":
+		case "make_tensor_view", "make_partition_view", "make_strided_view", "make_gather_scatter_view",
+			"offset", "reshape", "broadcast":
 			if len(op.Operands) > 0 {
 				for _, r := range op.Results {
 					viewBase[r] = base(op.Operands[0])
@@ -244,8 +245,11 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			continue
 		}
 
-		// Track async transfers (TMA loads / stores)
-		if op.IsTMA() || cleanOp == "load_view_tko" || cleanOp == "store_view_tko" || cleanOp == "load_ptr_tko" || cleanOp == "atomic_red_view_tko" || multimemOp("cuda_tile."+cleanOp) {
+		// Track async transfers and pointer/view memory accesses
+		if op.IsTMA() || cleanOp == "load_view_tko" || cleanOp == "store_view_tko" ||
+			cleanOp == "load_ptr_tko" || cleanOp == "store_ptr_tko" ||
+			cleanOp == "atomic_rmw_tko" || cleanOp == "atomic_cas_tko" || cleanOp == "atomic_red_view_tko" ||
+			multimemOp("cuda_tile."+cleanOp) {
 			outTok := ""
 			if len(producedTokens) > 0 {
 				outTok = producedTokens[0]
@@ -255,7 +259,9 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			// Record memory access
 			viewName := ""
 			tokenName := ""
-			isWrite := strings.Contains(cleanOp, "store") || cleanOp == "atomic_red_view_tko" || cleanOp == "multimem_reduce_view_tko"
+			isWrite := strings.Contains(cleanOp, "store") ||
+				cleanOp == "atomic_rmw_tko" || cleanOp == "atomic_cas_tko" || cleanOp == "atomic_red_view_tko" ||
+				cleanOp == "multimem_reduce_view_tko"
 
 			// A store through a view made in this function names the
 			// view second, after the tile, whatever the tile is called.
@@ -264,9 +270,11 @@ func (f *Function) VerifyTokens() []TokenHazard {
 					viewName = op.Operands[1]
 				}
 			}
-			// An atomic reduction and a multimem operation name the view
-			// first.
-			if len(op.Operands) >= 1 && (cleanOp == "atomic_red_view_tko" || multimemOp("cuda_tile."+cleanOp)) {
+			// Pointer loads/stores/atomics, atomic reductions, and multimem
+			// operations name the pointer or view first.
+			if len(op.Operands) >= 1 && (cleanOp == "load_ptr_tko" || cleanOp == "store_ptr_tko" ||
+				cleanOp == "atomic_rmw_tko" || cleanOp == "atomic_cas_tko" ||
+				cleanOp == "atomic_red_view_tko" || multimemOp("cuda_tile."+cleanOp)) {
 				viewName = op.Operands[0]
 			}
 			for _, opnd := range op.Operands {
@@ -352,11 +360,32 @@ func (f *Function) VerifyTokens() []TokenHazard {
 		}
 	}
 
+	// hasRealConsumer reports whether tok transitively reaches at least one
+	// consumer other than an unconsumed join_tokens.
+	var hasRealConsumer func(tok string, seen map[string]bool) bool
+	hasRealConsumer = func(tok string, seen map[string]bool) bool {
+		if seen[tok] {
+			return false
+		}
+		seen[tok] = true
+		for _, c := range tokenConsumers[tok] {
+			clean := strings.TrimPrefix(strings.ToLower(c.OpCode), "cuda_tile.")
+			if clean != "join_tokens" {
+				return true
+			}
+			for _, r := range c.Results {
+				if hasRealConsumer(r, seen) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
 	// Rule 3: Dangling Async Transfers - async operations pending at return
 	for _, transfer := range asyncTransfers {
 		if transfer.outToken != "" {
-			consumers := tokenConsumers[transfer.outToken]
-			if len(consumers) == 0 {
+			if !hasRealConsumer(transfer.outToken, make(map[string]bool)) {
 				hazards = append(hazards, TokenHazard{
 					Op:      transfer.op,
 					Kind:    HazardDanglingAsyncTransfer,

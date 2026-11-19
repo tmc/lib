@@ -366,12 +366,12 @@ func TestFlowEncoderRefusals(t *testing.T) {
 			b := block(ops(m)[2], 1)
 			st := &Operation{Results: []string{"%t9"}, OpCode: "cuda_tile.store_ptr_tko", Operands: []string{"%arg0", "%1", "%0"}, Attributes: "{memory_ordering_semantics = weak}", Type: "!cuda_tile.token", TypeVal: Token}
 			b.Operations = append([]*Operation{st}, b.Operations...)
-		}, "must have exactly one consumer"},
+		}, "must have at least one consumer"},
 		{"branch drops its token", "memory in if", func(m *Module) {
 			// The then branch loads and yields the token it was
 			// given, not the one the load made.
 			last(block(ops(m)[2], 0)).Operands[1] = "%0"
-		}, "must have exactly one consumer"},
+		}, "must have at least one consumer"},
 		{"store on a token a branch consumed", "memory in if", func(m *Module) {
 			// The final store goes back to the first token, which
 			// the first if has consumed on both paths.
