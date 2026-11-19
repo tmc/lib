@@ -5,8 +5,9 @@ package quant
 import (
 	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/cuda"
 	"math"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 // Errors the block quantizers and decoders wrap, so that callers and
@@ -45,8 +46,9 @@ func (r ScaleRecipe) String() string {
 
 const fp8E4M3Max = 448.0
 
-// fp8E4M3PosTable retains the 127 non-NaN positive E4M3 magnitudes for
-// float32ToFP8E4M3WithRounding's RoundTowardZero branch.
+// fp8E4M3PosTable retains the 127 non-NaN positive E4M3 magnitudes solely for
+// float32ToFP8E4M3WithRounding's host-only RoundTowardZero branch
+// (nvidia/x/cuda and PTX cvt define only .rn for E4M3).
 var fp8E4M3PosTable = func() [127]float64 {
 	var t [127]float64
 	for code := 0; code < 127; code++ {
@@ -84,38 +86,14 @@ func QuantizeScaleUE8M0(amax float32, fp8Max float32) uint8 {
 	if !(fp8Max > 0) || fp8Max > math.MaxFloat32 {
 		fp8Max = fp8E4M3Max
 	}
-	a := math.Float32frombits(math.Float32bits(amax) &^ (1 << 31))
-	return ue8m0Ceil(math.Float32bits(a / fp8Max))
-}
-
-// ue8m0Ceil returns the E8M0 exponent of the smallest power of two not
-// below the non-negative float32 with bits b, saturating at 254, and 255
-// for NaN. It uses only the bits: a normal value rounds its exponent up
-// when any mantissa bit is set, and a subnormal one lies in (0, 2^-126).
-func ue8m0Ceil(b uint32) uint8 {
-	switch {
-	case b > 0x7f800000:
-		return 0xff
-	case b < 0x00800000: // zero or subnormal
-		if b > 0x00400000 { // above 2^-127
-			return 1
-		}
-		return 0
-	}
-	return uint8(min((b+0x007fffff)>>23, 254))
+	return cuda.E8M0bits(amax / fp8Max)
 }
 
 // DequantizeScaleUE8M0 returns the scale 2^(int(exp)-127) that the UE8M0
-// (OCP E8M0) exponent exp encodes. Exponent 0 is 2^-127, a float32
-// subnormal; exponent 255 is NaN.
+// (OCP E8M0) exponent exp encodes via [cuda.E8M0frombits]. Exponent 0 is
+// 2^-127, a float32 subnormal; exponent 255 is NaN.
 func DequantizeScaleUE8M0(exp uint8) float32 {
-	switch exp {
-	case 0:
-		return math.Float32frombits(0x00400000)
-	case 0xff:
-		return float32(math.NaN())
-	}
-	return math.Float32frombits(uint32(exp) << 23)
+	return cuda.E8M0frombits(exp)
 }
 
 // PackUE8M0 packs unsigned 8-bit UE8M0 biased exponents into uint32 words in

@@ -395,6 +395,12 @@ func bf16ToFloat32(u uint16) float32 {
 	return math.Float32frombits(uint32(u) << 16)
 }
 
+// float32ToFP8E4M3WithRounding encodes x into FP8 E4M3FN under rounding.
+// RoundNearestEven delegates to [cuda.E4M3bits] (matching hardware
+// cvt.rn.satfinite.e4m3x2.f32, as emitted by OwnedActivationKernelSource).
+// RoundTowardZero stays local on fp8E4M3PosTable as a host-only software
+// truncation mode: nvidia/x/cuda has no round-toward-zero E4M3 encoder, and PTX
+// cvt to e4m3x2 defines only .rn (no hardware .rz E4M3 instruction exists).
 func float32ToFP8E4M3WithRounding(x float32, rounding RoundingContract) uint8 {
 	if rounding != RoundTowardZero {
 		return float32ToFP8E4M3(x)

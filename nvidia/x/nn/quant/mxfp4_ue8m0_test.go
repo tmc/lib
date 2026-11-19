@@ -3,9 +3,10 @@
 package quant
 
 import (
-	"github.com/tmc/lib/nvidia/x/cuda"
 	"math"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 func TestUE8M0Conversion(t *testing.T) {
@@ -24,14 +25,22 @@ func TestUE8M0Conversion(t *testing.T) {
 	if !Float32ToUE8M0(float32(math.NaN())).IsNaN() {
 		t.Fatal("Float32ToUE8M0(NaN) did not return 0xFF")
 	}
-	if !Float32ToUE8M0(float32(math.Inf(1))).IsNaN() {
-		t.Fatal("Float32ToUE8M0(+Inf) did not return 0xFF")
+	if !Float32ToUE8M0(math.Float32frombits(0xffc00001)).IsNaN() {
+		t.Fatal("Float32ToUE8M0(-NaN) did not return 0xFF")
 	}
-	if got := Float32ToUE8M0(0); got != 0 {
-		t.Fatalf("Float32ToUE8M0(0) = %d, want 0", got)
+	if got := Float32ToUE8M0(float32(math.Inf(1))); got != UE8M0(0xFE) {
+		t.Fatalf("Float32ToUE8M0(+Inf) = %#02x, want 0xFE", got)
 	}
-	if got := Float32ToUE8M0(-1.0); got != 0 {
-		t.Fatalf("Float32ToUE8M0(-1.0) = %d, want 0", got)
+	for _, nonPos := range []float32{0, float32(math.Copysign(0, -1)), -1.0, float32(math.Inf(-1))} {
+		if got := Float32ToUE8M0(nonPos); got != 0 {
+			t.Fatalf("Float32ToUE8M0(%v) = %d, want 0", nonPos, got)
+		}
+	}
+	if got := Float32ToUE8M0(math.Float32frombits(0x00400000)); got != 0 {
+		t.Fatalf("Float32ToUE8M0(2^-127) = %d, want 0", got)
+	}
+	if got := Float32ToUE8M0(math.Float32frombits(0x00400001)); got != 1 {
+		t.Fatalf("Float32ToUE8M0(0x00400001) = %d, want 1", got)
 	}
 
 	cases := []struct {

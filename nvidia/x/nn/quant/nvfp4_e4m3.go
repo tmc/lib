@@ -21,6 +21,11 @@ const (
 
 const nvfp4E4M3Max = 448.0
 
+// encodeE4M3Scale encodes a non-negative NVFP4 block scale in FP8 E4M3FN via
+// [cuda.E4M3bits], clamping non-positive scales to 0x00 and tiny positive
+// scales in (0, 2^-9] to 0x01. Direct NaN inputs encode as 0x7f, which
+// decodeE4M3Scale rejects with an error (PackE2M1WithE4M3Scale rejects
+// non-finite block elements upstream before calling encodeE4M3Scale).
 func encodeE4M3Scale(scale float32) uint8 {
 	if scale <= 0 {
 		return 0x00

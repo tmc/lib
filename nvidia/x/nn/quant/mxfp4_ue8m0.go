@@ -19,25 +19,16 @@ const OCPBlockBytes = 17
 
 const e2m1MaxMagnitude = 6.0
 
-// Float32ToUE8M0 converts a float32 scale factor v into a UE8M0 power-of-two
-// exponent by rounding up (ceil(log2(v)) + 127). Non-finite values (NaN or Inf)
-// map to 0xFF (NaN); non-positive values clamp to 0 (2^-127).
+// Float32ToUE8M0 converts a positive float32 scale factor v into a UE8M0
+// power-of-two exponent via [cuda.E8M0bits] (ceil(log2(v))+127, saturating
+// v <= 2^-127 to 0, subnormals in (2^-127, 2^-126) to 1, and v >= 2^127
+// including +Inf to 0xFE). Non-positive values (including -0 and -Inf) clamp
+// to 0; NaN maps to 0xFF.
 func Float32ToUE8M0(v float32) UE8M0 {
-	f := float64(v)
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return UE8M0(0xFF)
+	if v <= 0 {
+		return 0
 	}
-	if f <= 0 {
-		return UE8M0(0)
-	}
-	exp := int(math.Ceil(math.Log2(f))) + 127
-	if exp < 0 {
-		return UE8M0(0)
-	}
-	if exp > 254 {
-		return UE8M0(254)
-	}
-	return UE8M0(exp)
+	return UE8M0(cuda.E8M0bits(v))
 }
 
 // Float32 returns the float32 power-of-two value 2^(int(u)-127) represented by u,
