@@ -104,6 +104,7 @@ type serveShared struct {
 	cfg                  ModelConfig
 	slots                int
 	prefillRows, maxRows int
+	layerRange           serveLayerRange
 
 	embed, lmHead, norm driver.DevicePtr
 	layers              []serveLayer
@@ -193,8 +194,9 @@ type serveStep struct {
 	// see attentionSplits and setAttentionVariant. combineMutant, set only
 	// by tests, makes ServeAttentionCombine join one split fewer than
 	// attention wrote.
-	splitsOverride int
-	combineMutant  bool
+	splitsOverride      int
+	combineMutant       bool
+	skipFinalNormMutant bool
 	// tiled reports whether the attention shape suits ServePrefillAttention:
 	// head_dim 64 and servePrefillTile rows of query heads per key head
 	// filling its 64 queries.
@@ -415,14 +417,24 @@ func newServeStepIKET(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeight
 	return newServeStepWithSettingsIKET(dev, tracker, w, cfg, slots, defaultServeSettingsSnapshot(), withIKET)
 }
 
+func (s *serveStep) hasEmbed() bool        { return s.layerRange.hasEmbed() }
+func (s *serveStep) hasHead() bool         { return s.layerRange.hasHead(s.cfg.NumHiddenLayers) }
+func (s *serveStep) isPartialLayers() bool { return s.layerRange.isPartial(s.cfg.NumHiddenLayers) }
+
 func newServeStepWithSettingsIKET(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET bool) (*serveStep, error) {
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
-	return newServeStepWithSettings(dev, tracker, w, cfg, slots, snapshot, withIKET)
+	return newServeStepWithSettings(dev, tracker, w, cfg, slots, snapshot, serveWithIKET(withIKET))
 }
 
-func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, withIKET ...bool) (_ *serveStep, err error) {
+func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUModelWeights, cfg ModelConfig, slots int, snapshot *servesettings.Snapshot, opts ...serveStepOption) (_ *serveStep, err error) {
+	var stepCfg serveStepConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&stepCfg)
+		}
+	}
 	if snapshot == nil {
 		snapshot = defaultServeSettingsSnapshot()
 	}
@@ -444,10 +456,24 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	if err := checkServeShape(cfg, false); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
+	layerRange, err := resolveServeLayerRange(stepCfg.layerRange, stepCfg.hasLayerRange, cfg.NumHiddenLayers)
+	if err != nil {
+		return nil, err
+	}
+	numLayers := layerRange.count()
 	if slots <= 0 || slots > serveDecodeRows {
 		return nil, fmt.Errorf("serve step: %d slots, want 1 to %d", slots, serveDecodeRows)
 	}
-	for _, l := range w.Layers {
+	var srcLayers []GPULayerWeights
+	switch len(w.Layers) {
+	case cfg.NumHiddenLayers:
+		srcLayers = w.Layers[layerRange.lo:layerRange.hi]
+	case numLayers:
+		srcLayers = w.Layers
+	default:
+		return nil, fmt.Errorf("serve step: got %d weight layers for range %s of %d", len(w.Layers), layerRange, cfg.NumHiddenLayers)
+	}
+	for _, l := range srcLayers {
 		if l.QBias.Len() != 0 || l.KBias.Len() != 0 || l.VBias.Len() != 0 {
 			return nil, errors.New("serve step: projection biases are unsupported")
 		}
@@ -461,17 +487,18 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	h, inter, vocab := cfg.HiddenSize, cfg.IntermediateSize, cfg.VocabSize
 	qDim, kvDim := cfg.NumAttentionHeads*hd, cfg.NumKeyValueHeads*hd
 	qkvDim := qDim + 2*kvDim
-	kvLayout := cudakv.Layout{Codec: cudakv.BF16, Slots: slots, Layers: cfg.NumHiddenLayers, Tokens: cfg.MaxSeqLen, Heads: cfg.NumKeyValueHeads, HeadDim: hd}
+	kvLayout := cudakv.Layout{Codec: cudakv.BF16, Slots: slots, Layers: numLayers, Tokens: cfg.MaxSeqLen, Heads: cfg.NumKeyValueHeads, HeadDim: hd}
 	if err := kvLayout.Check(); err != nil {
 		return nil, fmt.Errorf("serve step: kv cache: %w", err)
 	}
 	s := &serveStep{dev: dev,
-		serveShared:     serveShared{cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, kvLayout: kvLayout},
-		runtimeSnapshot: snapshot, graphs: map[serveCaptureKey]*graph.Exec{},
-		eager:    snapshot.Prefill.Eager,
-		tiled:    hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
-		fp8:      w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
-		pageable: snapshot.Prefill.PageableIO, hostTiming: snapshot.Tracing.HostTiming}
+		serveShared:         serveShared{cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, layerRange: layerRange, kvLayout: kvLayout},
+		runtimeSnapshot:     snapshot, graphs: map[serveCaptureKey]*graph.Exec{},
+		eager:               snapshot.Prefill.Eager,
+		tiled:               hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
+		fp8:                 w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
+		skipFinalNormMutant: stepCfg.skipFinalNormMutant,
+		pageable:            snapshot.Prefill.PageableIO, hostTiming: snapshot.Tracing.HostTiming}
 	if err := checkServeShape(cfg, s.fp8); err != nil {
 		return nil, fmt.Errorf("serve step: %w", err)
 	}
@@ -484,7 +511,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		return nil, fmt.Errorf("serve step: stream: %w", err)
 	}
 	s.iketNoSubStages = !serveIKETCompileSubStages(snapshot)
-	disableIKET := !(len(withIKET) > 0 && withIKET[0]) && !t.RequestsEnabled && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == ""
+	disableIKET := !stepCfg.withIKET && !t.RequestsEnabled && !t.IKETEnabled && t.IKETOTLPOut == "" && t.IKETPerfettoOut == ""
 	s.iketKernels = !disableIKET
 	if s.pdl = snapshot.Compiler.PDL; s.pdl {
 		major, minor, err := dev.ComputeCapability()
@@ -523,8 +550,10 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	if group <= 4 {
 		s.attention = s.k.Attention4
 	}
-	if err := s.initPrefixCache(tracker, snapshot.Model.PrefixEviction); err != nil {
-		return nil, fmt.Errorf("serve step: %w", err)
+	if !s.isPartialLayers() {
+		if err := s.initPrefixCache(tracker, snapshot.Model.PrefixEviction); err != nil {
+			return nil, fmt.Errorf("serve step: %w", err)
+		}
 	}
 
 	R := s.maxRows
@@ -542,11 +571,15 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 	)
 	// Weights uploaded adjacently are read in place; otherwise, as for
 	// tensor-parallel shards, the step copies them into its own buffers.
-	inPlace := serveProjectionsInPlace(w.Layers, qDim, kvDim, inter, h)
+	inPlace := serveProjectionsInPlace(srcLayers, qDim, kvDim, inter, h)
 	if s.fp8 && w.fp8w != nil {
 		s.allocFP8Activations(a, R, h, qDim, inter)
 	} else if s.fp8 {
-		numW := 4 + cfg.NumHiddenLayers*(qkvDim+2*h+2*inter) + vocab
+		headScales := 0
+		if s.hasHead() {
+			headScales = vocab
+		}
+		numW := 4 + numLayers*(qkvDim+2*h+2*inter) + headScales
 		s.normXFP8 = cuda.AllocIn[byte](a, "serve-norm-x-fp8", R*h)
 		s.attnFP8 = cuda.AllocIn[byte](a, "serve-attn-fp8", R*qDim)
 		s.actFP8 = cuda.AllocIn[byte](a, "serve-act-fp8", R*inter)
@@ -557,14 +590,16 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 			qkvW = cuda.AllocIn[uint16](a, "serve-qkv-staging", qkvDim*h)
 			guW = cuda.AllocIn[uint16](a, "serve-gate-up-staging", 2*inter*h)
 		}
-		qkvFP8 = cuda.AllocIn[byte](a, "serve-qkv-weights-fp8", cfg.NumHiddenLayers*qkvDim*h)
-		oFP8 = cuda.AllocIn[byte](a, "serve-o-weights-fp8", cfg.NumHiddenLayers*h*qDim)
-		guFP8 = cuda.AllocIn[byte](a, "serve-gate-up-weights-fp8", cfg.NumHiddenLayers*2*inter*h)
-		downFP8 = cuda.AllocIn[byte](a, "serve-down-weights-fp8", cfg.NumHiddenLayers*h*inter)
-		headFP8 = cuda.AllocIn[byte](a, "serve-lm-head-weights-fp8", vocab*h)
+		qkvFP8 = cuda.AllocIn[byte](a, "serve-qkv-weights-fp8", numLayers*qkvDim*h)
+		oFP8 = cuda.AllocIn[byte](a, "serve-o-weights-fp8", numLayers*h*qDim)
+		guFP8 = cuda.AllocIn[byte](a, "serve-gate-up-weights-fp8", numLayers*2*inter*h)
+		downFP8 = cuda.AllocIn[byte](a, "serve-down-weights-fp8", numLayers*h*inter)
+		if s.hasHead() {
+			headFP8 = cuda.AllocIn[byte](a, "serve-lm-head-weights-fp8", vocab*h)
+		}
 	} else if inPlace == nil {
-		qkvW = cuda.AllocIn[uint16](a, "serve-qkv-weights", cfg.NumHiddenLayers*qkvDim*h)
-		guW = cuda.AllocIn[uint16](a, "serve-gate-up-weights", cfg.NumHiddenLayers*2*inter*h)
+		qkvW = cuda.AllocIn[uint16](a, "serve-qkv-weights", numLayers*qkvDim*h)
+		guW = cuda.AllocIn[uint16](a, "serve-gate-up-weights", numLayers*2*inter*h)
 	}
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("serve step: allocate: %w", err)
@@ -586,7 +621,12 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 
 	// The query, key and value projections run as one multiply, and so do
 	// gate and up, over weights concatenated by output row.
-	s.embed, s.lmHead, s.norm = w.EmbedTokens.Ptr(), w.LMHead.Ptr(), w.Norm.Ptr()
+	if s.hasEmbed() {
+		s.embed = w.EmbedTokens.Ptr()
+	}
+	if s.hasHead() {
+		s.lmHead, s.norm = w.LMHead.Ptr(), w.Norm.Ptr()
+	}
 	wScaleOff := 4
 	quantW := func(src cuda.Slice[uint16], colNorm driver.DevicePtr, minW float32, dst cuda.Slice[byte], rows, cols int) (driver.DevicePtr, error) {
 		scale := s.wScales.Slice(wScaleOff, wScaleOff+rows)
@@ -598,10 +638,16 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		}
 		return scale.Ptr(), nil
 	}
-	layers := w.Layers
+	layers := srcLayers
 	if s.fp8 && w.fp8w != nil {
 		if err := s.adoptFP8(w); err != nil {
 			return nil, fmt.Errorf("serve step: %w", err)
+		}
+		if s.isPartialLayers() {
+			s.layers = s.layers[layerRange.lo:layerRange.hi]
+			if !s.hasHead() {
+				s.lmHead, s.headScale = 0, 0
+			}
 		}
 		layers = nil
 	}
@@ -671,7 +717,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 		}
 		s.layers = append(s.layers, sl)
 	}
-	if s.fp8 && w.fp8w == nil {
+	if s.fp8 && w.fp8w == nil && s.hasHead() {
 		err := dev.WithContext(func() error {
 			var err error
 			if s.headScale, err = quantW(w.LMHead.half, 0, 0, headFP8, vocab, h); err != nil {
@@ -697,13 +743,13 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cuda.Tracker, w *GPUMod
 			return nil, fmt.Errorf("serve step: enable iket: %w", err)
 		}
 	}
-	if snapshot.Compiler.Megakernel && !s.fp8 && snapshot.Model.TensorParallel <= 1 && s.tp == nil {
+	if snapshot.Compiler.Megakernel && !s.fp8 && snapshot.Model.TensorParallel <= 1 && s.tp == nil && !s.isPartialLayers() {
 		if s.mega, err = newServeMegakernel(s); err != nil {
 			return nil, fmt.Errorf("serve step: megakernel: %w", err)
 		}
 		s.mega.head = snapshot.Compiler.MegakernelHead
 	}
-	if snapshot.Compiler.StepPlan {
+	if snapshot.Compiler.StepPlan && !s.isPartialLayers() {
 		if snapshot.Model.TensorParallel > 1 {
 			return nil, errors.New("serve step: serve.step_plan needs serve.tensor_parallel 1")
 		}
@@ -754,7 +800,9 @@ func (s *serveStep) allocActivations(a *cuda.Arena) {
 	s.attn = cuda.AllocIn[uint16](a, "serve-attn", R*qDim)
 	s.gu = cuda.AllocIn[float32](a, "serve-gate-up", R*2*inter)
 	s.act = cuda.AllocIn[uint16](a, "serve-act", R*inter)
-	s.logits = cuda.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
+	if s.hasHead() {
+		s.logits = cuda.AllocIn[float32](a, "serve-logits", serveOutputRows*vocab)
+	}
 	s.partial = cuda.AllocIn[float32](a, "serve-attention-partial", serveSplitBlocks*(qDim/cfg.NumKeyValueHeads+group+1))
 	s.io = cuda.AllocIn[int32](a, "serve-io", ioOut*R+R)
 	s.workspace = cuda.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
@@ -825,14 +873,16 @@ func (s *serveStep) buildPlans(autotune bool) error {
 			}
 		}
 	}
-	for _, m := range mega.PadWidths(serveOutputRows) {
-		if s.fp8 {
-			s.headP[m], err = newServePlanFP8(s.lt, m, vocab, h, false, true, s.wScales.Ptr())
-		} else {
-			s.headP[m], err = newServePlan(s.lt, m, vocab, h, false, true)
-		}
-		if err != nil {
-			return fmt.Errorf("plan %dx%dx%d: %w", m, vocab, h, err)
+	if s.hasHead() {
+		for _, m := range mega.PadWidths(serveOutputRows) {
+			if s.fp8 {
+				s.headP[m], err = newServePlanFP8(s.lt, m, vocab, h, false, true, s.wScales.Ptr())
+			} else {
+				s.headP[m], err = newServePlan(s.lt, m, vocab, h, false, true)
+			}
+			if err != nil {
+				return fmt.Errorf("plan %dx%dx%d: %w", m, vocab, h, err)
+			}
 		}
 	}
 	if autotune {
@@ -1752,7 +1802,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 	h, inter, hd := cfg.HiddenSize, cfg.IntermediateSize, cfg.HeadDim()
 	normThreads := uint32(h / 8)
 	qH, kvH := cfg.NumAttentionHeads, cfg.NumKeyValueHeads
-	layers, maxSeq := int32(cfg.NumHiddenLayers), int32(cfg.MaxSeqLen)
+	layers, maxSeq := int32(len(s.layers)), int32(cfg.MaxSeqLen)
 	scale := float32(1 / math.Sqrt(float64(hd)))
 	var noRows cuda.Slice[int32]
 	splits := s.attentionSplits(m)
@@ -1770,9 +1820,12 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 		}}
 	}
 
-	ops := []serveOp{{"embed", func() error {
-		return k(s.k.Embed).Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(s.embed, tokens, s.x, int32(h))
-	}}}
+	var ops []serveOp
+	if s.hasEmbed() {
+		ops = append(ops, serveOp{"embed", func() error {
+			return k(s.k.Embed).Grid(uint32(m), 1, 1).Block(256, 1, 1).Launch(s.embed, tokens, s.x, int32(h))
+		}})
+	}
 	for i, l := range s.layers {
 		var inRes, inResW driver.DevicePtr
 		if s.fp8 && i > 0 {
@@ -1858,7 +1911,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 			}},
 		)
 	}
-	if mo == 0 {
+	if mo == 0 || !s.hasHead() {
 		return ops
 	}
 	var lastDown driver.DevicePtr
@@ -1867,8 +1920,10 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 	}
 	vocab := cfg.VocabSize
 	headGEMMIdx := len(s.layers) * 4
+	if !s.skipFinalNormMutant {
+		ops = append(ops, normOp("final-norm", mo, outIdx, s.qkv.Ptr(), lastDown, s.norm, 0, s.outScales))
+	}
 	ops = append(ops,
-		normOp("final-norm", mo, outIdx, s.qkv.Ptr(), lastDown, s.norm, 0, s.outScales),
 		serveOp{"lm-head", func() error {
 			if !s.fp8 {
 				return s.gemmAt(headGEMMIdx, s.headP[gmo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
@@ -2200,10 +2255,12 @@ func (s *serveStep) tunePlans() error {
 			}
 		}
 	}
-	headW := []driver.DevicePtr{s.lmHead}
-	for _, m := range mega.PadWidths(serveOutputRows) {
-		if err := tuneOne(s.headP[m], normX, s.logits, headW); err != nil {
-			return err
+	if s.hasHead() {
+		headW := []driver.DevicePtr{s.lmHead}
+		for _, m := range mega.PadWidths(serveOutputRows) {
+			if err := tuneOne(s.headP[m], normX, s.logits, headW); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
