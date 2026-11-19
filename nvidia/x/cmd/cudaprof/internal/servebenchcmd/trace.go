@@ -1,6 +1,8 @@
 package servebenchcmd
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -129,6 +132,9 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 	if err := lf.Sync(); err != nil {
 		return err
 	}
+	if err := writeTraceRequests(filepath.Join(*out, "requests.jsonl"), res.Records); err != nil {
+		return err
+	}
 
 	sum := traceSummary{
 		Trace: *tracePath, Synth: *synth, Seed: *seed, LongSession: longSessionJSON(long),
@@ -208,6 +214,101 @@ type traceSummary struct {
 	LostReuse        *float64          `json:"lost_reuse"`
 	Score            *agenttrace.Score `json:"score,omitempty"`
 	ScoreError       string            `json:"score_error,omitempty"`
+}
+
+// traceRequestSchema names the format of a requests.jsonl row.
+const traceRequestSchema = "servebench.trace-request.v1"
+
+// A traceRequest is one row of requests.jsonl: one request of a trace
+// replay, warm-start requests included, keyed so that the rows of two
+// replays of the same trace and seed pair one to one. The fields from Key
+// to OutputSHA256 are the ones servepair reads; the rest identify the
+// request and say why it failed.
+type traceRequest struct {
+	Key     string `json:"key"` // experiment_request_id in trie-lifecycle-0.jsonl
+	Warmup  bool   `json:"warmup"`
+	Outcome string `json:"outcome"` // ok, empty_visible_output, failed or cancelled
+
+	PromptTokens       int  `json:"prompt_tokens"`        // tokens sent; 0 for chat prompts
+	CachedPromptTokens *int `json:"cached_prompt_tokens"` // usage.prompt_tokens_details.cached_tokens; null if not reported
+	IdealCachedTokens  int  `json:"ideal_cached_tokens"`  // what an ideal cache held at send time; 0 for chat prompts
+
+	TTFTNs           int64  `json:"ttft_ns"`           // 0 if no first token
+	E2ENs            int64  `json:"e2e_ns"`            // 0 if the request failed
+	CompletionTokens int    `json:"completion_tokens"` // 0 if the request failed
+	OutputSHA256     string `json:"output_sha256"`     // "sha256:<hex>" of the generated text; "" if the request failed
+
+	Schema             string `json:"schema"`
+	Task               string `json:"task"`
+	Agent              string `json:"agent"`
+	Cycle              uint64 `json:"cycle"`
+	Index              int    `json:"index"`                // position among the agent's generates
+	ServerPromptTokens *int   `json:"server_prompt_tokens"` // usage.prompt_tokens; null if not reported
+	Error              string `json:"error,omitempty"`
+}
+
+// traceRequestRow returns the row of r.
+func traceRequestRow(r *agenttrace.Record) traceRequest {
+	row := traceRequest{Key: r.ID, Warmup: r.Warmup, PromptTokens: r.PromptTokens,
+		Schema: traceRequestSchema, Task: r.Task, Agent: r.Agent, Cycle: r.Cycle, Index: r.Index}
+	if r.PromptTokens > 0 {
+		row.IdealCachedTokens = r.Ideal
+	}
+	q := r.Response
+	switch {
+	case errors.Is(r.Err, context.Canceled) || errors.Is(r.Err, context.DeadlineExceeded):
+		row.Outcome, row.Error = "cancelled", r.Err.Error()
+		return row
+	case r.Err != nil || q == nil:
+		row.Outcome = "failed"
+		if r.Err != nil {
+			row.Error = r.Err.Error()
+		}
+		return row
+	case q.FirstToken.IsZero():
+		row.Outcome = outcomeEmptyVisible
+	default:
+		row.Outcome = "ok"
+		row.TTFTNs = int64(q.FirstToken.Sub(q.Start))
+	}
+	if q.PromptTokens >= 0 {
+		row.ServerPromptTokens = ptr(q.PromptTokens)
+	}
+	if q.CachedTokens != nil {
+		row.CachedPromptTokens = ptr(*q.CachedTokens)
+	}
+	if !q.End.IsZero() {
+		row.E2ENs = int64(q.End.Sub(q.Start))
+	}
+	row.CompletionTokens = q.CompletionTokens
+	if q.OutputSHA256 != "" {
+		row.OutputSHA256 = "sha256:" + q.OutputSHA256
+	}
+	return row
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// writeTraceRequests writes the rows of recs to name, ordered by task,
+// cycle, agent and index, which identify a request (a warm-start request
+// takes the index of the generate it stands in for, which is not sent).
+func writeTraceRequests(name string, recs []agenttrace.Record) error {
+	rows := make([]traceRequest, len(recs))
+	for i := range recs {
+		rows[i] = traceRequestRow(&recs[i])
+	}
+	slices.SortFunc(rows, func(a, b traceRequest) int {
+		return cmp.Or(strings.Compare(a.Task, b.Task), cmp.Compare(a.Cycle, b.Cycle),
+			strings.Compare(a.Agent, b.Agent), cmp.Compare(a.Index, b.Index))
+	})
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	for i := range rows {
+		if err := enc.Encode(&rows[i]); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(name, b.Bytes(), 0o644)
 }
 
 // longSession is the long-session parameters of a -synth long-session run.
@@ -439,8 +540,11 @@ func (s *traceSender) Send(ctx context.Context, q *agenttrace.Request) (*agenttr
 	}
 	resp := &agenttrace.Response{
 		PromptTokens:     r.UsagePrompt,
+		CachedTokens:     r.UsageCached,
 		CompletionTokens: r.OutputTokens,
 		Start:            t0,
+		End:              t0.Add(time.Duration(r.E2E * float64(time.Second))),
+		OutputSHA256:     r.OutputSHA256,
 	}
 	if r.Outcome == outcomeEmptyVisible {
 		s.mu.Lock()

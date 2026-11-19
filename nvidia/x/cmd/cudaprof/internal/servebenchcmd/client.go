@@ -29,8 +29,11 @@ type chunk struct {
 		} `json:"delta"`
 	} `json:"choices"`
 	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
+		PromptTokens        int `json:"prompt_tokens"`
+		CompletionTokens    int `json:"completion_tokens"`
+		PromptTokensDetails *struct {
+			CachedTokens *int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error json.RawMessage `json:"error"`
 }
@@ -117,6 +120,10 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 		if c.Usage != nil {
 			r.UsagePrompt = c.Usage.PromptTokens
 			r.UsageOutput = c.Usage.CompletionTokens
+			if d := c.Usage.PromptTokensDetails; d != nil && d.CachedTokens != nil {
+				n := *d.CachedTokens
+				r.UsageCached = &n
+			}
 		}
 		if r.ServerReqID == "" && c.ID != "" {
 			r.ServerReqID = c.ID

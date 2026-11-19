@@ -158,9 +158,11 @@ func (s *mockServer) generate(w http.ResponseWriter, r *http.Request) {
 	id := s.nextID
 	s.requests++
 	s.prompt += promptTokens
+	cached := 0
 	if s.cfg.cache && s.seen[h] {
-		s.cached += promptTokens
+		cached = promptTokens
 	}
+	s.cached += cached
 	s.seen[h] = true
 	s.mu.Unlock()
 
@@ -183,6 +185,15 @@ func (s *mockServer) generate(w http.ResponseWriter, r *http.Request) {
 			return map[string]any{"index": 0, "delta": map[string]string{"content": s}, "finish_reason": finish}
 		}
 		return map[string]any{"index": 0, "text": s, "finish_reason": finish}
+	}
+	// usage reports the prompt's cached tokens as OpenAI and vLLM do.
+	usage := func(completion int) map[string]any {
+		return map[string]any{
+			"prompt_tokens":         promptTokens,
+			"completion_tokens":     completion,
+			"total_tokens":          promptTokens + completion,
+			"prompt_tokens_details": map[string]int{"cached_tokens": cached},
+		}
 	}
 	if chat {
 		send(map[string]any{"id": idStr, "choices": []any{map[string]any{"index": 0, "delta": map[string]string{"role": "assistant"}}}})
@@ -208,20 +219,12 @@ func (s *mockServer) generate(w http.ResponseWriter, r *http.Request) {
 		}
 		// A running usage count on each chunk, as vLLM sends with
 		// continuous_usage_stats, says how many tokens the chunk holds.
-		send(map[string]any{"id": idStr, "choices": []any{choice(b.String(), finish)}, "usage": map[string]int{
-			"prompt_tokens":     promptTokens,
-			"completion_tokens": end,
-			"total_tokens":      promptTokens + end,
-		}})
+		send(map[string]any{"id": idStr, "choices": []any{choice(b.String(), finish)}, "usage": usage(end)})
 		s.mu.Lock()
 		s.output += end - i
 		s.mu.Unlock()
 	}
-	send(map[string]any{"id": idStr, "choices": []any{}, "usage": map[string]int{
-		"prompt_tokens":     promptTokens,
-		"completion_tokens": q.MaxTokens,
-		"total_tokens":      promptTokens + q.MaxTokens,
-	}})
+	send(map[string]any{"id": idStr, "choices": []any{}, "usage": usage(q.MaxTokens)})
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	if fl != nil {
 		fl.Flush()
@@ -238,7 +241,8 @@ func (s *mockServer) models(w http.ResponseWriter, r *http.Request) {
 
 // metrics serves SGLang's request and token counters, which servebench
 // reads for the prefix-cache hit rate. The prefix cache works on whole
-// prompts: a prompt served before counts all its tokens as cached.
+// prompts: a prompt served before counts all its tokens as cached, in these
+// counters and in each response's usage.prompt_tokens_details.
 func (s *mockServer) metrics(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

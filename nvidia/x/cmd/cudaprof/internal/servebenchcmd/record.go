@@ -220,12 +220,13 @@ type Request struct {
 	TokenArrivalUnixNs []int64   `json:"token_arrival_unix_ns,omitempty"` // client arrival timestamp (unix ns) per emitted token
 	TTFT               float64   `json:"ttft_s"`
 	E2E                float64   `json:"e2e_s"`
-	ITL                []float64 `json:"itl_s"`                   // gaps between text-bearing chunks
-	Chunks             int       `json:"chunks"`                  // text-bearing chunks
-	StreamTokens       int       `json:"stream_tokens"`           // tokens counted from the stream (see do)
-	OutputSHA256       string    `json:"output_sha256,omitempty"` // SHA-256 of the generated text
-	UsageOutput        int       `json:"usage_completion_tokens"` // -1 if not reported
-	UsagePrompt        int       `json:"usage_prompt_tokens"`     // -1 if not reported
+	ITL                []float64 `json:"itl_s"`                                // gaps between text-bearing chunks
+	Chunks             int       `json:"chunks"`                               // text-bearing chunks
+	StreamTokens       int       `json:"stream_tokens"`                        // tokens counted from the stream (see do)
+	OutputSHA256       string    `json:"output_sha256,omitempty"`              // SHA-256 of the generated text
+	UsageOutput        int       `json:"usage_completion_tokens"`              // -1 if not reported
+	UsagePrompt        int       `json:"usage_prompt_tokens"`                  // -1 if not reported
+	UsageCached        *int      `json:"usage_cached_prompt_tokens,omitempty"` // usage.prompt_tokens_details.cached_tokens, if reported
 	OutputTokens       int       `json:"output_tokens"`
 	Outcome            string    `json:"outcome,omitempty"` // outcomeEmptyVisible, or empty for a normal completion
 	Error              string    `json:"error,omitempty"`

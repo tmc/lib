@@ -117,7 +117,8 @@
 // after -ttft and the rest -itl apart. With -diverge-at N, tokens from
 // index N on differ, as a server whose outputs break parity at that token
 // would. Its /metrics serves SGLang's token counters; its prefix cache
-// counts a repeated prompt as cached, unless -cache=false.
+// counts a repeated prompt as cached, unless -cache=false, in those counters
+// and in each response's usage.prompt_tokens_details.cached_tokens.
 //
 // Trace replays an agent trace in the Evolving Infra replay format (see
 // package agenttrace), or a synthetic one with -synth, with -concurrency
@@ -154,4 +155,31 @@
 // hit rate over the run from /metrics (h), the ideal-cache hit rate over
 // the same requests at send time (h*), the ideal ceiling of the tasks in
 // recorded order, and the lost reuse 1 - h/h*.
+//
+// Trace also writes requests.jsonl, one JSON object per request sent,
+// warm-start requests included, ordered by task, cycle, agent and index.
+// Its fields are the lifecycle log's measurements of the request, not a
+// second measurement:
+//
+//	key                   experiment_request_id in trie-lifecycle-0.jsonl
+//	warmup                a one-token -warm-start request
+//	outcome               ok, empty_visible_output, failed or cancelled
+//	prompt_tokens         tokens sent (0 for chat prompts)
+//	cached_prompt_tokens  usage.prompt_tokens_details.cached_tokens (null if not reported)
+//	ideal_cached_tokens   tokens an ideal cache held at send time (0 for chat prompts)
+//	ttft_ns               time to the first text chunk (0 if none)
+//	e2e_ns                time to [DONE] (0 if the request failed)
+//	completion_tokens     generated tokens (0 if the request failed)
+//	output_sha256         "sha256:" and the hex SHA-256 of the generated text ("" if the request failed)
+//	schema                "servebench.trace-request.v1"
+//	task, agent           the task and agent ids of the trace
+//	cycle                 the replay cycle (0 unless -duration re-admits a task)
+//	index                 the request's position among its agent's generates
+//	server_prompt_tokens  usage.prompt_tokens (null if not reported)
+//	error                 the failure, if any
+//
+// The key depends only on the trace and the request, so the rows of two
+// replays of the same trace with the same -seed and -warm-start pair one
+// to one. With -duration, which tasks are admitted and how often depends
+// on timing, and some rows may have no partner.
 package servebenchcmd
