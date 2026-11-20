@@ -22,6 +22,13 @@
 //     the coordinator sets e' = min_s e_s and trims richer stages while
 //     escrowing the extra suffix blocks. Convergence takes at most B_max + 1
 //     rounds.
+//   - Fast reuse hints (§4.3): optional per-stage [ShardedHintIndex] keyed by
+//     128-bit chained prefix hashes (Eq. 5), probed lock-free relative to the
+//     coordinator mutex with O(log N) gallop + bisect for dense attention
+//     blocks and reverse sparse scanning for recurrent checkpoints. Hints are
+//     purely advisory and may be stale under concurrent eviction;
+//     [Coordinator.AdmitWithHint] always runs the full authoritative walk,
+//     lease, reconciliation, and capacity escrow.
 //
 // Cancellation in any state (pending admission, admitted, mid-wave partially
 // materialized, or fully materialized) releases escrow before the lease on
@@ -53,12 +60,12 @@
 //
 // # Claim Scope
 //
-// Host tests and Lean proofs verify admission safety and termination. Single-GPU
-// P=2 runs on GB10 validate end-to-end serving correctness (greedy parity
-// judged against P=1 A/A spread, prefix reuse, mid-wave cancellation, and
-// zero-leak drain) alongside pdsim-modelled multi-stage cost. A single GB10
-// cannot demonstrate WavePP's multi-GPU throughput, so this package makes no
-// speedup claim.
+// Host tests and Lean proofs verify admission safety and termination. The
+// sharded hint index (§4.3) is measured on host CPU via paired timing with A/A
+// null controls (WAVEPP_BENCH_HINT=1). Single-GPU P=2 runs on GB10 validate
+// end-to-end serving correctness alongside pdsim-modelled multi-stage cost;
+// multi-GPU PP throughput scaling is deferred and no multi-GPU speedup claim
+// is made here.
 //
 // # Verification Scope
 //
@@ -70,6 +77,7 @@
 //     fuzztape/tlaplus against testdata/WavePPEscrow.tla.
 //   - TESTED: table-driven deterministic interleaving tests, fuzztape Machine +
 //     synctest Bubble/sched/budget/stats suites (including 100/100 deterministic
-//     replay and multi-block RadixTree granularity) across P in {2, 3, 4} with
-//     unequal stage layer counts, and 6 planted source mutants.
+//     replay, multi-block RadixTree granularity, and stale-hint admission
+//     fuzzing) across P in {2, 3, 4} with unequal stage layer counts, and 7
+//     planted source mutants (M1-M7) run via go test -overlay in t.TempDir().
 package wavepp

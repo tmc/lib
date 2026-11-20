@@ -460,6 +460,7 @@ func (c *Coordinator) evictVictimsForMaterializeLocked(stage int, req *requestSt
 		}
 		c.ledgerRelease("cache-pin")
 		c.ledgerRelease("escrow-victim")
+		c.hintRemoveLocked(stage, entry)
 		delete(st.cached, lid)
 		delete(st.physToLogical, entry.phys)
 		delete(st.victimOwner, lid)

@@ -54,6 +54,11 @@ type StageConfig struct {
 	// MaxEndpoint optionally caps the largest reuse endpoint <= candidate this
 	// stage can pin (for example, sparse recurrent-state checkpoints).
 	MaxEndpoint func(reqID int64, candidate int) int
+	// RecurrentCheckpoints optionally reports whether a 1-indexed block depth
+	// stores a sparse recurrent-state checkpoint on this stage. When non-nil
+	// and Config.HintShards > 0, the stage's ShardedHintIndex also indexes
+	// HintWindowRecurrent and performs reverse sparse scanning during HintEndpoint.
+	RecurrentCheckpoints func(depthBlocks int) bool
 }
 
 // Ledger records acquire and release events for WavePP resources (leases,
@@ -92,6 +97,12 @@ type Config struct {
 	// examples/llama-infer/prefix_cache_paged.go granularity) rather than one
 	// node per block.
 	MultiBlockNodes bool
+	// HintShards enables a per-stage ShardedHintIndex (WavePP §4.3) with the
+	// given shard count (rounded up to a power of two). Zero disables the
+	// advisory hint index.
+	HintShards int
+	// HintSalt is an optional salt mixed into chained prefix hashes (Eq. 5).
+	HintSalt uint64
 }
 
 // Admission describes a committed request admission across all P stages.
@@ -116,6 +127,8 @@ type Stats struct {
 	StageEvictions     int
 	TreeEvictions      int
 	OversizedBypasses  int
+	HintBoundedAdmits  int
+	HintStaleOver      int
 }
 
 // StageSnapshot summarizes one stage's observable pool state.
@@ -169,26 +182,30 @@ func (r *requestState) requiredSuffix(blockSize int) int {
 }
 
 type stagePool struct {
-	layers        int
-	alloc         *kv.BlockAllocator
-	floor         int
-	evictOrder    kv.EvictionOrder
-	maxEndpoint   func(reqID int64, candidate int) int
-	cached        map[int]*cachedBlock
-	physToLogical map[int]int
-	leaseCounts   map[int]int
-	seqCounts     map[int]int
-	victimOwner   map[int]int64
-	freeEscrowed  int
-	clock         uint64
+	layers               int
+	alloc                *kv.BlockAllocator
+	floor                int
+	evictOrder           kv.EvictionOrder
+	maxEndpoint          func(reqID int64, candidate int) int
+	recurrentCheckpoints func(depthBlocks int) bool
+	cached               map[int]*cachedBlock
+	physToLogical        map[int]int
+	leaseCounts          map[int]int
+	seqCounts            map[int]int
+	victimOwner          map[int]int64
+	freeEscrowed         int
+	clock                uint64
 }
 
 type cachedBlock struct {
-	logicalID int
-	phys      int
-	parentID  int
-	depth     int
-	lastUsed  uint64
+	logicalID      int
+	phys           int
+	parentID       int
+	depth          int
+	lastUsed       uint64
+	hintKey        HintKey
+	hasHint        bool
+	hasRecurrentPt bool
 }
 
 // Coordinator coordinates multi-stage WavePP prefix-cache admission over one
@@ -210,9 +227,12 @@ type Coordinator struct {
 
 	subLog           []SubstitutionEvent
 	subOrderViolated bool
-	observer         func(SubstitutionEvent)
-	ledger           Ledger
-	multiBlockNodes  bool
+	observer          func(SubstitutionEvent)
+	ledger            Ledger
+	multiBlockNodes   bool
+	hintIndices       []*ShardedHintIndex // immutable slice set in NewCoordinator
+	stageHasRecurrent []bool              // immutable slice set in NewCoordinator
+	hintSalt          uint64
 }
 
 func (c *Coordinator) ledgerAcquire(name string) {
@@ -256,8 +276,17 @@ func NewCoordinator(cfg Config) (*Coordinator, error) {
 	if cfg.MaxConcurrentLeases < 0 || cfg.WaveTokenBudget < 0 {
 		return nil, fmt.Errorf("wavepp: negative admission cap (leases=%d, budget=%d)", cfg.MaxConcurrentLeases, cfg.WaveTokenBudget)
 	}
+	if cfg.HintShards < 0 {
+		return nil, fmt.Errorf("wavepp: negative hint shards %d", cfg.HintShards)
+	}
 
 	stages := make([]*stagePool, len(cfg.Stages))
+	var hintIndices []*ShardedHintIndex
+	var stageHasRecurrent []bool
+	if cfg.HintShards > 0 {
+		hintIndices = make([]*ShardedHintIndex, len(cfg.Stages))
+		stageHasRecurrent = make([]bool, len(cfg.Stages))
+	}
 	maxCap := 0
 	for i, sc := range cfg.Stages {
 		alloc := sc.Allocator
@@ -283,16 +312,21 @@ func NewCoordinator(cfg Config) (*Coordinator, error) {
 			maxCap = alloc.TotalBlocks()
 		}
 		stages[i] = &stagePool{
-			layers:        layers,
-			alloc:         alloc,
-			floor:         sc.CapacityFloor,
-			evictOrder:    sc.EvictionOrder,
-			maxEndpoint:   sc.MaxEndpoint,
-			cached:        make(map[int]*cachedBlock),
-			physToLogical: make(map[int]int),
-			leaseCounts:   make(map[int]int),
-			seqCounts:     make(map[int]int),
-			victimOwner:   make(map[int]int64),
+			layers:               layers,
+			alloc:                alloc,
+			floor:                sc.CapacityFloor,
+			evictOrder:           sc.EvictionOrder,
+			maxEndpoint:          sc.MaxEndpoint,
+			recurrentCheckpoints: sc.RecurrentCheckpoints,
+			cached:               make(map[int]*cachedBlock),
+			physToLogical:        make(map[int]int),
+			leaseCounts:          make(map[int]int),
+			seqCounts:            make(map[int]int),
+			victimOwner:          make(map[int]int64),
+		}
+		if cfg.HintShards > 0 {
+			hintIndices[i] = NewShardedHintIndex(cfg.HintShards)
+			stageHasRecurrent[i] = sc.RecurrentCheckpoints != nil
 		}
 	}
 
@@ -319,6 +353,9 @@ func NewCoordinator(cfg Config) (*Coordinator, error) {
 		reqs:                make(map[int64]*requestState),
 		ledger:              cfg.Ledger,
 		multiBlockNodes:     cfg.MultiBlockNodes,
+		hintIndices:         hintIndices,
+		stageHasRecurrent:   stageHasRecurrent,
+		hintSalt:            cfg.HintSalt,
 	}, nil
 }
 
@@ -528,74 +565,7 @@ func (c *Coordinator) BeginAdmit(reqID int64, tokens []int32) (int, error) {
 }
 
 func (c *Coordinator) beginAdmitLocked(reqID int64, tokens []int32) error {
-	if len(tokens) == 0 {
-		return fmt.Errorf("wavepp: empty token slice for request %d", reqID)
-	}
-	if _, exists := c.reqs[reqID]; exists {
-		return fmt.Errorf("wavepp: request %d already active", reqID)
-	}
-	if c.maxConcurrentLeases > 0 && c.activeLeaseRequestsLocked() >= c.maxConcurrentLeases {
-		return ErrAdmissionCap
-	}
-
-	var matched int
-	var lids []int
-	var node *kv.RadixNode
-	if len(tokens) >= 2 {
-		matched, lids, node = c.tree.Acquire(tokens[:len(tokens)-1])
-	}
-	_ = matched
-	eCand := len(lids)
-
-	// Headroom budget check with single-oversized-request bypass when idle.
-	oversized := false
-	if c.waveTokenBudget > 0 {
-		headroom := 2 * len(c.stages) * c.waveTokenBudget
-		suffixToks := len(tokens) - eCand*c.blockSize
-		if len(c.reqs) == 0 {
-			oversized = suffixToks > headroom
-		} else if c.inFlightSuffixTokensLocked()+suffixToks > headroom {
-			c.tree.Release(node)
-			return ErrAdmissionCap
-		}
-	}
-
-	// Substitute any admitted request's escrowed victims that overlap lids on
-	// any stage BEFORE exposing treePins[lid] > 0.
-	if len(lids) > 0 {
-		for s := range c.stages {
-			if _, err := c.substituteVictimsLocked(s, lids, nil); err != nil {
-				c.tree.Release(node)
-				return err
-			}
-		}
-	}
-
-	for _, lid := range lids {
-		c.incTreePinLocked(lid)
-	}
-
-	p := len(c.stages)
-	req := &requestState{
-		id:              reqID,
-		tokens:          slices.Clone(tokens),
-		phase:           phasePending,
-		candEndpoint:    eCand,
-		oversizedBypass: oversized,
-		radixNode:       node,
-		radixLIDs:       slices.Clone(lids),
-		stageEndpoints:  make([]int, p),
-		stageLeased:     make([]bool, p),
-		leasedLIDs:      make([][]int, p),
-		leasedPhys:      make([][]int, p),
-		escrows:         make([]stageEscrow, p),
-		stageEscrowed:   make([]bool, p),
-		materialized:    make([]bool, p),
-		waves:           make([]int, p),
-		matTables:       make([][]int, p),
-	}
-	c.reqs[reqID] = req
-	return nil
+	return c.beginAdmitBoundedLocked(reqID, tokens, MaxReuseBlocks(len(tokens), c.blockSize))
 }
 
 // LeaseStage executes stage s's lease step for pending request reqID: it
@@ -1111,8 +1081,12 @@ func (c *Coordinator) Finish(reqID int64) error {
 // cacheFinishedBlocksLocked inserts req's nBlocks whole blocks into the shared
 // RadixTree and retains each stage's physical blocks in its local cache map.
 func (c *Coordinator) cacheFinishedBlocksLocked(req *requestState, nBlocks int) error {
+	var blockHashes []HintKey
+	if len(c.hintIndices) > 0 {
+		blockHashes = ChainAllBlockHashes(req.tokens[:nBlocks*c.blockSize], c.blockSize, 0, c.hintSalt)
+	}
 	if c.multiBlockNodes {
-		return c.cacheFinishedMultiBlockLocked(req, nBlocks)
+		return c.cacheFinishedMultiBlockLocked(req, nBlocks, blockHashes)
 	}
 	B := c.blockSize
 	lids := make([]int, 0, nBlocks)
@@ -1145,7 +1119,12 @@ func (c *Coordinator) cacheFinishedBlocksLocked(req *requestState, nBlocks int) 
 			}
 		}
 		lids = append(lids, lid)
-		if err := c.retainCachedBlockOnStagesLocked(req, i, lid, parentID); err != nil {
+		var hk HintKey
+		hasHint := i < len(blockHashes)
+		if hasHint {
+			hk = blockHashes[i]
+		}
+		if err := c.retainCachedBlockOnStagesLocked(req, i, lid, parentID, hk, hasHint); err != nil {
 			return err
 		}
 		parentID = lid
@@ -1155,7 +1134,7 @@ func (c *Coordinator) cacheFinishedBlocksLocked(req *requestState, nBlocks int) 
 
 // cacheFinishedMultiBlockLocked inserts all nBlocks whole blocks of req in a
 // single RadixTree.Insert call (matching prefix_cache_paged.go granularity).
-func (c *Coordinator) cacheFinishedMultiBlockLocked(req *requestState, nBlocks int) error {
+func (c *Coordinator) cacheFinishedMultiBlockLocked(req *requestState, nBlocks int, blockHashes []HintKey) error {
 	B := c.blockSize
 	fullToks := req.tokens[:nBlocks*B]
 	_, existing, _ := c.tree.MatchPrefix(fullToks)
@@ -1183,7 +1162,12 @@ func (c *Coordinator) cacheFinishedMultiBlockLocked(req *requestState, nBlocks i
 
 	parentID := 0
 	for i, lid := range lids {
-		if err := c.retainCachedBlockOnStagesLocked(req, i, lid, parentID); err != nil {
+		var hk HintKey
+		hasHint := i < len(blockHashes)
+		if hasHint {
+			hk = blockHashes[i]
+		}
+		if err := c.retainCachedBlockOnStagesLocked(req, i, lid, parentID, hk, hasHint); err != nil {
 			return err
 		}
 		parentID = lid
@@ -1191,7 +1175,7 @@ func (c *Coordinator) cacheFinishedMultiBlockLocked(req *requestState, nBlocks i
 	return nil
 }
 
-func (c *Coordinator) retainCachedBlockOnStagesLocked(req *requestState, depth, lid, parentID int) error {
+func (c *Coordinator) retainCachedBlockOnStagesLocked(req *requestState, depth, lid, parentID int, hintKey HintKey, hasHint bool) error {
 	for s, st := range c.stages {
 		if _, exists := st.cached[lid]; exists {
 			st.clock++
@@ -1208,14 +1192,19 @@ func (c *Coordinator) retainCachedBlockOnStagesLocked(req *requestState, depth, 
 		}
 		c.ledgerAcquire("cache-pin")
 		st.clock++
-		st.cached[lid] = &cachedBlock{
-			logicalID: lid,
-			phys:      phys,
-			parentID:  parentID,
-			depth:     depth,
-			lastUsed:  st.clock,
+		entry := &cachedBlock{
+			logicalID:      lid,
+			phys:           phys,
+			parentID:       parentID,
+			depth:          depth,
+			lastUsed:       st.clock,
+			hintKey:        hintKey,
+			hasHint:        hasHint,
+			hasRecurrentPt: hasHint && st.recurrentCheckpoints != nil && st.recurrentCheckpoints(depth+1),
 		}
+		st.cached[lid] = entry
 		st.physToLogical[phys] = lid
+		c.hintAddLocked(s, entry)
 	}
 	return nil
 }
@@ -1243,6 +1232,7 @@ func (c *Coordinator) onTreeEvictedLocked(evicted []int) error {
 				return fmt.Errorf("wavepp: stage %d release tree-evicted block %d: %w", s, entry.phys, err)
 			}
 			c.ledgerRelease("cache-pin")
+			c.hintRemoveLocked(s, entry)
 			delete(st.cached, lid)
 			delete(st.physToLogical, entry.phys)
 			if wasVictim {
@@ -1289,6 +1279,7 @@ func (c *Coordinator) EvictStage(stage, n int) (int, error) {
 			return evicted, fmt.Errorf("wavepp: stage %d evict block %d: %w", stage, entry.phys, err)
 		}
 		c.ledgerRelease("cache-pin")
+		c.hintRemoveLocked(stage, entry)
 		delete(st.cached, lid)
 		delete(st.physToLogical, entry.phys)
 		evicted++
@@ -1393,13 +1384,35 @@ func (c *Coordinator) CheckInvariants() error {
 			return fmt.Errorf("wavepp invariant: stage %d allocator check: %w", s, err)
 		}
 
-		// Bijection cached <-> physToLogical.
+		// Bijection cached <-> physToLogical (and advisory hint index sync).
 		if len(st.cached) != len(st.physToLogical) {
 			return fmt.Errorf("wavepp invariant: stage %d cached(%d) != physToLogical(%d)", s, len(st.cached), len(st.physToLogical))
 		}
+		hintCount := 0
+		recCount := 0
 		for lid, entry := range st.cached {
 			if st.physToLogical[entry.phys] != lid {
 				return fmt.Errorf("wavepp invariant: stage %d cached/physToLogical mismatch for lid=%d phys=%d", s, lid, entry.phys)
+			}
+			if len(c.hintIndices) > 0 && entry.hasHint {
+				hintCount++
+				if !c.hintIndices[s].Has(HintWindowAttention, entry.hintKey) {
+					return fmt.Errorf("wavepp invariant: stage %d cached block lid=%d missing from attention hint index", s, lid)
+				}
+				if entry.hasRecurrentPt {
+					recCount++
+					if !c.hintIndices[s].Has(HintWindowRecurrent, entry.hintKey) {
+						return fmt.Errorf("wavepp invariant: stage %d cached block lid=%d missing from recurrent hint index", s, lid)
+					}
+				}
+			}
+		}
+		if len(c.hintIndices) > 0 {
+			if got := c.hintIndices[s].TotalCount(HintWindowAttention); got != hintCount {
+				return fmt.Errorf("wavepp invariant: stage %d attention hint total=%d, want %d (leaked hint)", s, got, hintCount)
+			}
+			if got := c.hintIndices[s].TotalCount(HintWindowRecurrent); got != recCount {
+				return fmt.Errorf("wavepp invariant: stage %d recurrent hint total=%d, want %d (leaked hint)", s, got, recCount)
 			}
 		}
 

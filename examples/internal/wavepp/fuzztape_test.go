@@ -1025,3 +1025,178 @@ func TestConcurrentRaceStress(t *testing.T) {
 		}
 	}
 }
+
+func TestWavePPMachineHintIndex(t *testing.T) {
+	for _, multi := range []bool{false, true} {
+		name := "single-block"
+		if multi {
+			name = "multi-block"
+		}
+		t.Run(name, func(t *testing.T) {
+			m := fuzztape.Machine[*machineState]{
+				Name:   "FuzzWavePPMachineHint-" + name,
+				MaxOps: 96,
+				Init: func(t *fuzztape.T) *machineState {
+					blockSize, stages := drawStagesConfig(t.Tape)
+					led := new(budget.Ledger)
+					c, err := wavepp.NewCoordinator(wavepp.Config{
+						BlockSize:       blockSize,
+						Stages:          stages,
+						MaxNodes:        128,
+						Ledger:          led,
+						MultiBlockNodes: multi,
+						HintShards:      16,
+						HintSalt:        0x5a5a,
+					})
+					if err != nil {
+						t.Fatalf("NewCoordinator: %v", err)
+					}
+					st := &machineState{
+						coord:     c,
+						ledger:    led,
+						p:         len(stages),
+						blockSize: blockSize,
+						roots:     sharedPromptRoots(blockSize),
+						nextID:    1,
+					}
+					led.Balanced(t)
+					t.Cleanup(func() {
+						st.drain(t)
+						for stage := range st.p {
+							if n := st.coord.HintIndexLen(stage); n != 0 {
+								t.Errorf("stage %d leaked %d hint index entries after drain", stage, n)
+							}
+						}
+					})
+					return st
+				},
+				Ops: []fuzztape.Op[*machineState]{
+					{
+						Name:   "admit-hint",
+						Weight: 4,
+						Apply: func(t *fuzztape.T, s *machineState) {
+							toks := drawPrompt(t.Tape, s.blockSize, s.roots)
+							id := s.nextID
+							s.nextID++
+							hint, _ := s.coord.HintEndpoint(toks)
+							// Deliberately inject stale over-estimates and under-estimates on 50% of calls.
+							switch t.Tape.IntN(4) {
+							case 0:
+								hint += 1 + t.Tape.IntN(3)
+							case 1:
+								if hint > 0 {
+									hint--
+								}
+							}
+							adm, err := s.coord.AdmitWithHint(id, toks, hint)
+							if err != nil {
+								if !errors.Is(err, wavepp.ErrInsufficientCapacity) && !errors.Is(err, wavepp.ErrNoVictimReplacement) && !errors.Is(err, wavepp.ErrCapacityFloor) && !errors.Is(err, wavepp.ErrAdmissionCap) {
+									t.Fatalf("AdmitWithHint(%d, hint=%d) unexpected err: %v", id, hint, err)
+								}
+								return
+							}
+							if adm.Endpoint > hint {
+								t.Fatalf("AdmitWithHint(%d) endpoint=%d exceeded hint bound %d", id, adm.Endpoint, hint)
+							}
+							s.live = append(s.live, &machineReq{
+								id:     id,
+								mat:    make([]bool, s.p),
+								waves:  make([]int, s.p),
+								maxWav: 1 + t.Tape.IntN(2),
+							})
+						},
+					},
+					{
+						Name:   "wave-advance",
+						Weight: 4,
+						When:   func(s *machineState) bool { return len(s.live) > 0 },
+						Apply: func(t *fuzztape.T, s *machineState) {
+							idx := t.Tape.IntN(len(s.live))
+							r := s.live[idx]
+							stage := t.Tape.IntN(s.p)
+							if !r.mat[stage] {
+								if _, err := s.coord.MaterializeStage(r.id, stage); err != nil {
+									t.Fatalf("MaterializeStage(%d,%d): %v", r.id, stage, err)
+								}
+								r.mat[stage] = true
+								return
+							}
+							if stage == 0 || r.waves[stage-1] > r.waves[stage] {
+								if _, err := s.coord.AdvanceWave(r.id, stage); err != nil {
+									t.Fatalf("AdvanceWave(%d,%d): %v", r.id, stage, err)
+								}
+								r.waves[stage]++
+							}
+						},
+					},
+					{
+						Name:   "finish",
+						Weight: 2,
+						When: func(s *machineState) bool {
+							for _, r := range s.live {
+								if s.allMaterialized(r) {
+									return true
+								}
+							}
+							return false
+						},
+						Apply: func(t *fuzztape.T, s *machineState) {
+							for i, r := range s.live {
+								if s.allMaterialized(r) {
+									if err := s.coord.Finish(r.id); err != nil {
+										t.Fatalf("Finish(%d): %v", r.id, err)
+									}
+									s.removeLive(i)
+									return
+								}
+							}
+						},
+					},
+					{
+						Name:   "cancel",
+						Weight: 2,
+						When:   func(s *machineState) bool { return len(s.live) > 0 },
+						Apply: func(t *fuzztape.T, s *machineState) {
+							idx := t.Tape.IntN(len(s.live))
+							r := s.live[idx]
+							if err := s.coord.Cancel(r.id); err != nil {
+								t.Fatalf("Cancel(%d): %v", r.id, err)
+							}
+							s.removeLive(idx)
+						},
+					},
+					{
+						Name:   "evict",
+						Weight: 2,
+						When:   func(s *machineState) bool { return hasCachedBlocks(s.coord) },
+						Apply: func(t *fuzztape.T, s *machineState) {
+							if t.Tape.IntN(2) == 0 {
+								stage := t.Tape.IntN(s.p)
+								if _, err := s.coord.EvictStage(stage, 1+t.Tape.IntN(3)); err != nil {
+									t.Fatalf("EvictStage(%d): %v", stage, err)
+								}
+							} else {
+								if _, err := s.coord.EvictTree(1 + t.Tape.IntN(2)); err != nil {
+									t.Fatalf("EvictTree: %v", err)
+								}
+							}
+						},
+					},
+				},
+				Check: func(t *fuzztape.T, s *machineState) {
+					if err := s.coord.CheckInvariants(); err != nil {
+						t.Fatalf("CheckInvariants: %v", err)
+					}
+					s.checkLedger(t)
+				},
+			}
+			wrapped, rep := stats.Wrap(m.Ops)
+			m.Ops = wrapped
+			m.Run(t, 200)
+			rep.Log(t)
+			if missing := rep.Missing(); len(missing) > 0 {
+				t.Fatalf("hint-index fuzztape machine (%s) had missing ops: %v", name, missing)
+			}
+		})
+	}
+}

@@ -359,6 +359,104 @@ func TestMutantUnreconciledEndpoint(t *testing.T) {
 	drainAndVerifyNoLeaks(t, c)
 }
 
+// TestMutantStaleHintBypass catches M7: an advisory hintEndpoint from
+// ShardedHintIndex can become stale after concurrent eviction; AdmitWithHint
+// must still run authoritative per-stage leasing, monotone reconciliation, and
+// capacity escrow for the reconciled endpoint rather than trusting the stale
+// hint.
+func TestMutantStaleHintBypass(t *testing.T) {
+	c, err := wavepp.NewCoordinator(wavepp.Config{
+		BlockSize:  4,
+		HintShards: 8,
+		Stages: []wavepp.StageConfig{
+			{Layers: 8, TotalBlocks: 8},
+			{Layers: 16, TotalBlocks: 4},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pA := []int32{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	pB := []int32{1, 2, 3, 4, 5, 6, 7, 8, 99}
+	pC := []int32{20, 21, 22, 23, 24, 25, 26, 27} // 2 blocks
+
+	// Populate 2 cached blocks on both stages.
+	if _, err := c.Admit(1, pA); err != nil {
+		t.Fatal(err)
+	}
+	for s := range 2 {
+		if _, err := c.MaterializeStage(1, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Finish(1); err != nil {
+		t.Fatal(err)
+	}
+
+	// Obtain advisory hint BEFORE concurrent eviction (hint == 2).
+	staleHint, _ := c.HintEndpoint(pB)
+	if staleHint != 2 {
+		t.Fatalf("HintEndpoint(pB) = %d, want 2", staleHint)
+	}
+
+	// Concurrent stage-1 eviction invalidates block 2 on stage 1 while stage 0
+	// still holds 2 blocks; staleHint == 2 is now an over-estimate.
+	if ev, err := c.EvictStage(1, 1); err != nil || ev != 1 {
+		t.Fatalf("EvictStage(1,1) = (%d, %v), want (1, nil)", ev, err)
+	}
+
+	// 1. Honest AdmitWithHint must reconcile staleHint=2 down to Endpoint=1 and
+	// escrow SuffixBlocks=2 (never trusting staleHint=2).
+	adm, err := c.AdmitWithHint(2, pB, staleHint)
+	if err != nil {
+		t.Fatalf("AdmitWithHint with stale over-estimate failed: %v", err)
+	}
+	if adm.Endpoint != 1 || adm.SuffixBlocks != 2 {
+		t.Fatalf("AdmitWithHint = %+v, want Endpoint=1 SuffixBlocks=2", adm)
+	}
+	if c.Stats().HintStaleOver != 1 {
+		t.Fatalf("HintStaleOver=%d, want 1", c.Stats().HintStaleOver)
+	}
+	mustCheck(t, c, "after stale-hint reconciled admit")
+
+	for s := range 2 {
+		if _, err := c.MaterializeStage(2, s); err != nil {
+			t.Fatalf("MaterializeStage(2,%d): %v", s, err)
+		}
+	}
+	if err := c.Cancel(2); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Capacity-tight stale-hint rejection: occupy 2 free blocks on stage 1 so
+	// only 1 free block remains (enough for stale N_suf(2)=1, NOT enough for
+	// true N_suf(1)=2, and the 1 cached block is pinned by req 4's prefix).
+	if _, err := c.Admit(3, pC); err != nil {
+		t.Fatalf("Admit(3): %v", err)
+	}
+	if _, err := c.AdmitWithHint(4, pB, staleHint); !errors.Is(err, wavepp.ErrInsufficientCapacity) {
+		t.Fatalf("capacity-tight stale AdmitWithHint(4): err=%v, want ErrInsufficientCapacity", err)
+	}
+	mustCheck(t, c, "after capacity-tight stale-hint reject")
+	if err := c.Cancel(3); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Stale under-estimate (hint=0 when 1 block is cached) stays safe.
+	adm5, err := c.AdmitWithHint(5, pB, 0)
+	if err != nil {
+		t.Fatalf("AdmitWithHint(under=0): %v", err)
+	}
+	if adm5.Endpoint != 0 || adm5.SuffixBlocks != 3 {
+		t.Fatalf("AdmitWithHint(under=0) = %+v, want Endpoint=0 SuffixBlocks=3", adm5)
+	}
+	mustCheck(t, c, "after under-estimate hint admit")
+	if err := c.Cancel(5); err != nil {
+		t.Fatal(err)
+	}
+	drainAndVerifyNoLeaks(t, c)
+}
+
 // TestRunPlantedMutants applies every planted mutant in mutants.tsv to a
 // temporary copy in t.TempDir() and runs its named test via `go test -overlay`
 // so working-tree source files are never modified in place, verifying that
@@ -401,8 +499,8 @@ func TestRunPlantedMutants(t *testing.T) {
 			newStr:   unesc(cols[4]),
 		})
 	}
-	if len(mutants) != 6 {
-		t.Fatalf("expected 6 planted mutants in mutants.tsv, got %d", len(mutants))
+	if len(mutants) != 7 {
+		t.Fatalf("expected 7 planted mutants in mutants.tsv, got %d", len(mutants))
 	}
 
 	for _, m := range mutants {
