@@ -299,3 +299,39 @@ func TestLocalizeRef64(t *testing.T) {
 		}
 	}
 }
+
+// TestRescoreFromPromptBoundary checks that a completion's record is
+// rescored over its generated tokens only, and that one with its first
+// generated value dropped then fails as missing.
+func TestRescoreFromPromptBoundary(t *testing.T) {
+	w, cfg := logprobTestModel(1)
+	toks := logprobTestSequences(1, 12, cfg.VocabSize)[0]
+	all := &logprob.Record{Schema: logprob.Schema, Sequence: logprob.Sequence{TokenIDs: toks, PromptLen: 8}, Mode: "raw"}
+	ref, err := rescoreRef64(w, cfg, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ref.Pos) != len(toks)-1 {
+		t.Fatalf("record without positions: %d scored, want %d", len(ref.Pos), len(toks)-1)
+	}
+	got := &logprob.Record{Schema: logprob.Schema, Sequence: all.Sequence, Mode: "raw", Pos: ref.Pos[7:]}
+	ref2, err := rescoreRef64(w, cfg, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := logprob.Align(ref2, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Pairs) != 4 || len(a.Missing) != 0 || !logprob.ZeroDiff(a).Pass {
+		t.Fatalf("completion record: %d pairs, missing %v, zerodiff %v; want 4, none, pass", len(a.Pairs), a.Missing, logprob.ZeroDiff(a).Pass)
+	}
+	got.Pos = got.Pos[1:]
+	a, err = logprob.Align(ref2, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Missing) != 1 || a.Missing[0] != 8 {
+		t.Fatalf("dropped first value: missing %v, want [8]", a.Missing)
+	}
+}
