@@ -9,6 +9,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -34,20 +35,23 @@ const (
 // Target identifies a symbol and the evidence that associates it with a
 // particular artifact. A nonempty Symbol alone is only a lookup hint.
 type Target struct {
-	Symbol string
-	Kind   string
-	Path   string
-	Source string
-	Digest string
+	Symbol     string
+	Kind       string
+	Path       string
+	Source     string
+	Digest     string
+	Provenance string
 }
 
 // Site describes a launch and its directly visible argument packing.
 type Site struct {
-	Call   *ast.CallExpr
-	Pos    token.Pos
-	Form   Form
-	Target Target
-	Reason string
+	Call      *ast.CallExpr
+	Pos       token.Pos
+	Form      Form
+	Target    Target
+	Reason    string
+	Caller    string
+	InClosure bool
 }
 
 // Scan returns typed launch calls in source order. Files and info must be
@@ -58,7 +62,7 @@ func Scan(fset *token.FileSet, files []*ast.File, info *types.Info) []Site {
 
 // NewResolver indexes declarations for resolving launches in one package.
 func NewResolver(fset *token.FileSet, files []*ast.File, info *types.Info) *Resolver {
-	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target)}
+	r := &Resolver{fset: fset, info: info, bindings: make(map[*types.Var]binding), fields: make(map[*types.Var]Target), embeds: make(map[*types.Var]string)}
 	for _, f := range files {
 		if ast.IsGenerated(f) {
 			continue
@@ -75,14 +79,35 @@ func (r *Resolver) Scan(files []*ast.File) []Site {
 		if ast.IsGenerated(f) {
 			continue
 		}
+		type location struct {
+			caller    string
+			inClosure bool
+		}
+		stack := []location{{}}
 		ast.Inspect(f, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			at := stack[len(stack)-1]
+			switch n := n.(type) {
+			case *ast.FuncDecl:
+				if fn, ok := r.info.Defs[n.Name].(*types.Func); ok {
+					at.caller = fn.FullName()
+				}
+			case *ast.FuncLit:
+				at.inClosure = true
+			}
+			stack = append(stack, at)
 			c, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
 			form := r.form(c)
 			if form != "" {
-				sites = append(sites, r.site(c, form))
+				s := r.site(c, form)
+				s.Caller, s.InClosure = at.caller, at.inClosure
+				sites = append(sites, s)
 			}
 			return true
 		})
@@ -102,6 +127,7 @@ type Resolver struct {
 	info     *types.Info
 	bindings map[*types.Var]binding
 	fields   map[*types.Var]Target
+	embeds   map[*types.Var]string
 }
 
 func (r *Resolver) index(file *ast.File) {
@@ -129,11 +155,25 @@ func (r *Resolver) index(file *ast.File) {
 					r.write(name, x.Values[i])
 				}
 			}
+		case *ast.RangeStmt:
+			if x.Tok == token.ASSIGN {
+				if x.Key != nil {
+					r.write(x.Key, nil)
+				}
+				if x.Value != nil {
+					r.write(x.Value, nil)
+				}
+			}
+		case *ast.IncDecStmt:
+			r.write(x.X, nil)
 		case *ast.UnaryExpr:
 			if x.Op == token.AND {
 				r.write(x.X, nil)
 			}
 		case *ast.GenDecl:
+			if x.Tok == token.VAR {
+				r.indexEmbeds(x)
+			}
 			if x.Tok == token.TYPE {
 				for _, spec := range x.Specs {
 					if ts, ok := spec.(*ast.TypeSpec); ok {
@@ -186,7 +226,7 @@ func (r *Resolver) indexFields(doc *ast.CommentGroup, ts *ast.TypeSpec) {
 				if name == "" {
 					continue
 				}
-				filename := r.fset.Position(ts.Pos()).Filename
+				filename := r.fset.PositionFor(ts.Pos(), false).Filename
 				if filename == "" {
 					continue
 				}
@@ -218,7 +258,7 @@ func (r *Resolver) indexFields(doc *ast.CommentGroup, ts *ast.TypeSpec) {
 		for _, id := range f.Names {
 			v, ok := r.info.Defs[id].(*types.Var)
 			if ok && (namedType(v.Type(), "driver", "Function") || namedType(v.Type(), "x/cuda", "Kernel")) {
-				r.fields[v] = Target{Symbol: symbol, Kind: "cubin", Path: path}
+				r.fields[v] = Target{Symbol: symbol, Kind: "cubin", Path: path, Provenance: "cuda:cubin directive"}
 			}
 		}
 	}
@@ -400,7 +440,7 @@ func (r *Resolver) module(e ast.Expr, before token.Pos, depth int) Target {
 	if function(f, "driver", "ModuleLoad") && len(c.Args) == 1 {
 		path := r.stringValue(c.Args[0])
 		if filepath.IsAbs(path) && strings.HasSuffix(strings.ToLower(path), ".cubin") {
-			return Target{Kind: "cubin", Path: filepath.Clean(path)}
+			return Target{Kind: "cubin", Path: filepath.Clean(path), Provenance: "driver.ModuleLoad"}
 		}
 	}
 	for _, name := range []string{"Load", "LoadModule", "LoadOutput", "LoadOutputModule", "LoadOwnedOutput"} {
@@ -434,11 +474,11 @@ func (r *Resolver) compile(e ast.Expr, before token.Pos, depth int) Target {
 	if idx < 0 || len(c.Args) <= idx {
 		return Target{}
 	}
-	src := r.stringValue(c.Args[idx])
+	src, path := r.compileSource(c.Args[idx], c.Pos(), 0)
 	if src == "" {
 		return Target{}
 	}
-	return Target{Kind: "cuda", Source: src, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(src)))}
+	return Target{Kind: "cuda", Path: path, Source: src, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(src))), Provenance: "NVRTC compile input"}
 }
 
 func (r *Resolver) stringValue(e ast.Expr) string {
@@ -446,4 +486,68 @@ func (r *Resolver) stringValue(e ast.Expr) string {
 		return constant.StringVal(tv.Value)
 	}
 	return ""
+}
+
+// indexEmbeds records only single-file string embeds. Wildcard patterns,
+// exported variables, and []byte aliasing are outside this source model.
+func (r *Resolver) indexEmbeds(decl *ast.GenDecl) {
+	for _, spec := range decl.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 {
+			continue
+		}
+		v, ok := r.info.Defs[vs.Names[0]].(*types.Var)
+		if !ok || v.Exported() || !types.Identical(v.Type(), types.Typ[types.String]) {
+			continue
+		}
+		var patterns []string
+		docs := []*ast.CommentGroup{vs.Doc}
+		if len(decl.Specs) == 1 {
+			docs = append(docs, decl.Doc)
+		}
+		for _, doc := range docs {
+			if doc == nil {
+				continue
+			}
+			for _, c := range doc.List {
+				if args, ok := strings.CutPrefix(c.Text, "//go:embed "); ok {
+					patterns = append(patterns, strings.Fields(args)...)
+				}
+			}
+		}
+		if len(patterns) != 1 {
+			continue
+		}
+		path := patterns[0]
+		if !filepath.IsLocal(path) || !strings.HasSuffix(path, ".cu") || strings.ContainsAny(path, "\"'`*?[\\") {
+			continue
+		}
+		f := r.fset.PositionFor(v.Pos(), false).Filename
+		if f != "" {
+			r.embeds[v] = filepath.Join(filepath.Dir(f), path)
+		}
+	}
+}
+
+func (r *Resolver) compileSource(e ast.Expr, before token.Pos, depth int) (source, path string) {
+	if depth > 64 || e == nil {
+		return "", ""
+	}
+	if src := r.stringValue(e); src != "" {
+		return src, ""
+	}
+	v := r.value(e, before)
+	if v != e {
+		return r.compileSource(v, before, depth+1)
+	}
+	if id, ok := v.(*ast.Ident); ok {
+		if obj, ok := r.info.ObjectOf(id).(*types.Var); ok && r.bindings[obj].writes == 0 {
+			if path := r.embeds[obj]; path != "" {
+				if data, err := os.ReadFile(path); err == nil {
+					return string(data), path
+				}
+			}
+		}
+	}
+	return "", ""
 }
