@@ -255,9 +255,6 @@ func (d serveCUDADevice) run(ctx context.Context, rows []serveRow, outputs []int
 	b := d.b
 	var next []int32
 	err := checkSampledStep(sample, b.desc != nil)
-	if err == nil && b.desc != nil && *serveLogprobMode != "" {
-		err = errors.New("serve backend: -serve-logprobs cannot run with -serve-descriptors")
-	}
 	switch {
 	case err != nil:
 	case sample != nil:

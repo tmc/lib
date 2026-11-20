@@ -135,15 +135,21 @@ func TestCheckSampledStep(t *testing.T) {
 		name        string
 		sample      []cudasample.SampleRowParams
 		descriptors bool
+		logprobs    string
 		wantErr     bool
 	}{
 		{name: "greedy"},
 		{name: "greedy descriptors", descriptors: true},
 		{name: "sampled", sample: sampled},
 		{name: "sampled descriptors", sample: sampled, descriptors: true, wantErr: true},
+		{name: "logprobs", logprobs: "raw"},
+		{name: "logprobs descriptors", descriptors: true, logprobs: "raw", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			old := *serveLogprobMode
+			defer func() { *serveLogprobMode = old }()
+			*serveLogprobMode = tt.logprobs
 			if err := checkSampledStep(tt.sample, tt.descriptors); (err != nil) != tt.wantErr {
 				t.Fatalf("checkSampledStep = %v, wantErr %v", err, tt.wantErr)
 			}

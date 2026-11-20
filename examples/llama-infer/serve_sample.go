@@ -57,11 +57,15 @@ func stepSamplers(decode, finished []*continuousbatch.State) []cudasample.Sample
 
 // checkSampledStep reports an error if a step with output-row parameters
 // sample must run through step descriptors, which carry no sampling
-// parameters and would decode it greedily. serveBackend.samples refuses
-// such requests at the HTTP layer; this is the step-level backstop.
+// parameters and would decode it greedily, or if -serve-logprobs is set,
+// since descriptor steps record no logprobs. serveBackend.samples refuses
+// sampled requests at the HTTP layer; this is the step-level backstop.
 func checkSampledStep(sample []cudasample.SampleRowParams, descriptors bool) error {
-	if sample != nil && descriptors {
+	switch {
+	case sample != nil && descriptors:
 		return errors.New("serve backend: sampled steps cannot run with -serve-descriptors")
+	case descriptors && *serveLogprobMode != "":
+		return errors.New("serve backend: -serve-logprobs cannot run with -serve-descriptors")
 	}
 	return nil
 }
