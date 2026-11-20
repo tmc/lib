@@ -349,10 +349,10 @@ func (w *writer) segment(p *Prog) (off, filesz, memsz uint64) {
 		start = min(start, w.offs[i])
 		end = max(end, w.offs[i]+uint64(len(w.contents[i])))
 	}
-	if len(p.nobits) > 0 {
-		// The file part runs to the first section without file bytes,
+	for _, s := range p.nobits {
+		// The file part runs to the last section without file bytes,
 		// which may sit past the last file byte for alignment.
-		n := w.offs[w.index[p.nobits[0]]]
+		n := w.offs[w.index[s]]
 		start, end = min(start, n), max(end, n)
 	}
 	filesz = end - start
