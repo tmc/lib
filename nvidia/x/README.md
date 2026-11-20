@@ -35,6 +35,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [fabric/nvlshm](fabric/nvlshm/) | Package nvlshm provides cross-process NVLink shared GPU buffers built on the CUDA virtual memory management (VMM) API, with optional NVSwitch multicast mappings. |
 | [fabric/nvlshm/tcpboot](fabric/nvlshm/tcpboot/) | Package tcpboot provides a minimal TCP implementation of nvlshm.Bootstrap for single-host multi-process jobs and tests. |
 | [host/elf](host/elf/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
+| [host/equiv](host/equiv/) | Package equiv proves, with an SMT solver, that a candidate GPU kernel computes bit for bit what a reference kernel computes, for every input a launch contract allows. |
 | [host/eval](host/eval/) | Package eval provides numerical parity verdicts, floating-point bit sweeps, blind permutation evaluation gates, and multi-gate change admission receipts. |
 | [host/eval/agenttrace](host/eval/agenttrace/) | Package agenttrace reads, replays and scores agent workload traces in the replay format of the Evolving Infra benchmarks (the Trie client's schema-v2 traces and schema-v3 tasks, one JSON object per line). |
 | [host/grammar](host/grammar/) | Package cudagrammar constrains language model generation to JSON that conforms to a schema. |
@@ -57,6 +58,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [isa/devicetable](isa/devicetable/) | Package cudadevicetable holds GPU device facts that were read from a real device, separated from the ones that were not. |
 | [isa/lineinfo](isa/lineinfo/) | Package lineinfo attributes PTX and SASS instructions back to host and CUDA source lines, wraps cuobjdump/nvdisasm extraction, and inspects compiled kernel resource provenance. |
 | [isa/ptx](isa/ptx/) | Package ptx parses and audits NVIDIA PTX modules, parses ptxas -v resource diagnostics, and verifies PTX barrier/fence schedules and recorded-run campaign verdicts. |
+| [isa/ptx/ptxequiv](isa/ptx/ptxequiv/) | Package ptxequiv gives PTX kernels a bit-precise semantics for package equiv: Kernel.Effect translates a kernel into the guarded loads and stores of one symbolic thread, and Kernel.Run executes one thread on concrete values to replay counterexamples. |
 | [isa/sass](isa/sass/) | Package sass parses and analyzes NVIDIA SASS disassemblies, models SM occupancy and memory-hierarchy residency, extracts kernel parameter memory effects, wait bounds, and cubin contracts, audits PTX/LLVM-to-SASS lowering, and checks trace-free bounded SASS equivalence. |
 | [isa/tileir](isa/tileir/) | Package tileir builds, parses, validates, assembles, and disassembles CUDA Tile IR modules and bytecode. |
 | [nn/attn](nn/attn/) | Package attn provides scaled dot-product, paged GQA, Multi-head Latent Attention (MLA), split-K decode, Gated DeltaNet, Kimi Delta Attention (KDA), tree attention, manifold-constrained hyper-connections (mHC), attention residuals, context-parallel 3D pipelines, and fused transformer layers. |
