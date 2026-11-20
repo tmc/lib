@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cublas"
@@ -141,15 +144,41 @@ func nativeBackwardDevice(t *testing.T) (int, string) {
 	return ordinal, target
 }
 
-func TestNativeBackwardFixtureContract(t *testing.T) {
-	checkUnloaded := func() {
-		t.Helper()
-		if driver.Loaded() || nvrtc.Loaded() || cublas.Loaded() || cublaslt.Loaded() {
-			t.Fatal("host fixture loaded an NVIDIA library")
-		}
+// requireUnloadedNVIDIA checks that the test does not load any NVIDIA library.
+// Loading is process-wide, so when an earlier test in the same binary has
+// already loaded one, it runs the test alone in a fresh process and reports
+// true; the caller then returns.
+func requireUnloadedNVIDIA(t *testing.T) (ranInChild bool) {
+	t.Helper()
+	loaded := func() bool {
+		return driver.Loaded() || nvrtc.Loaded() || cublas.Loaded() || cublaslt.Loaded()
 	}
-	checkUnloaded()
-	defer checkUnloaded()
+	if loaded() {
+		if os.Getenv("TRAIN_UNLOADED_NVIDIA_CHILD") != "" {
+			t.Fatalf("NVIDIA library already loaded in fresh child: driver=%v nvrtc=%v cublas=%v cublaslt=%v",
+				driver.Loaded(), nvrtc.Loaded(), cublas.Loaded(), cublaslt.Loaded())
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), "TRAIN_UNLOADED_NVIDIA_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" ") {
+			t.Fatalf("%s in a fresh process: %v\n%s", t.Name(), err, out)
+		}
+		return true
+	}
+	t.Cleanup(func() {
+		if loaded() {
+			t.Errorf("host control loaded an NVIDIA library: driver=%v nvrtc=%v cublas=%v cublaslt=%v",
+				driver.Loaded(), nvrtc.Loaded(), cublas.Loaded(), cublaslt.Loaded())
+		}
+	})
+	return false
+}
+
+func TestNativeBackwardFixtureContract(t *testing.T) {
+	if requireUnloadedNVIDIA(t) {
+		return
+	}
 	f := newNativeBackwardFixture(t)
 	got, err := nnref.EvaluateSnapshot(f.snapshot, f.inputs)
 	if err != nil {

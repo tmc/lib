@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/lib/nvidia/driver"
-	rawnvrtc "github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 	cudakernel "github.com/tmc/lib/nvidia/x/cuda/kernel"
 	cudashape "github.com/tmc/lib/nvidia/x/host/shape"
@@ -215,14 +213,9 @@ func compileBackwardFixture(ctx context.Context, snapshot *irgraph.Snapshot, tar
 }
 
 func TestBackwardFixtureCompilerRecipe(t *testing.T) {
-	if driver.Loaded() || rawnvrtc.Loaded() {
-		t.Fatal("recipe control requires unloaded NVIDIA libraries")
+	if requireUnloadedNVIDIA(t) {
+		return
 	}
-	t.Cleanup(func() {
-		if driver.Loaded() || rawnvrtc.Loaded() {
-			t.Error("recipe control loaded an NVIDIA library")
-		}
-	})
 	for _, target := range []string{"sm_100a", "sm_121a"} {
 		t.Run(target, func(t *testing.T) {
 			options, output := backwardFixtureCompileOptions(target)
@@ -258,14 +251,9 @@ func retainBackwardCompilerError(t *testing.T, err error) {
 }
 
 func TestBackwardFixtureArtifactSource(t *testing.T) {
-	if driver.Loaded() || rawnvrtc.Loaded() {
-		t.Fatal("source control requires unloaded NVIDIA libraries")
+	if requireUnloadedNVIDIA(t) {
+		return
 	}
-	t.Cleanup(func() {
-		if driver.Loaded() || rawnvrtc.Loaded() {
-			t.Error("source control loaded an NVIDIA library")
-		}
-	})
 	f := newNativeBackwardFixture(t)
 	kernels, err := backwardFixtureSources(f.snapshot)
 	if err != nil {
