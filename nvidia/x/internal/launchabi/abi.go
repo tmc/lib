@@ -64,6 +64,15 @@ func PackedWidth(t types.Type, sizes types.Sizes) Width {
 	return Width{Fixed: true}
 }
 
+// StorageBytes returns the target size of a raw argument storage object.
+// An unresolved or empty layout returns zero.
+func StorageBytes(t types.Type, sizes types.Sizes) int64 {
+	if t == nil || sizes == nil {
+		return 0
+	}
+	return max(0, storageWidth(t, sizes))
+}
+
 // storageWidth rejects unresolved size parameters before calling go/types.
 func storageWidth(t types.Type, sizes types.Sizes) int64 {
 	if _, ok := types.Unalias(t).(*types.TypeParam); ok {

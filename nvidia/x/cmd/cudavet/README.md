@@ -160,9 +160,15 @@ coverage at the function level.
 
 `launchsmem` checks constant requests at inline launches with one
 unambiguous inventoried kernel and a recorded dynamic shared memory
-declaration. `launchargs` counts inline launcher chains without
-`WithSignature` or `WithCheck`. Its denominator excludes indirect chains
-and variadic forwarding.
+declaration. `launchargs` checks counts and packed widths when a typed launch
+resolves to a cubin with a usable parameter table. Its ABI coverage counts all
+recognized launch sites and distinguishes matched, mismatched, partially
+checked, and unvalidated sites. Dynamic targets, variadic forwarding, and
+value-dependent partition expansion stay unvalidated. Raw launches expose
+widths only for explicit addresses of Go storage in a literal argument slice.
+
+A separate tally counts inline launcher chains without `WithSignature` or
+`WithCheck`. That tally excludes indirect chains and variadic forwarding.
 
 The package checks also report elapsed-time queries on timing-disabled
 events (`eventtiming`), discarded graph update results
