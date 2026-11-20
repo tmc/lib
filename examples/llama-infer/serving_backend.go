@@ -19,13 +19,17 @@ var errServingBackendUnavailable = errors.New("serving backend unavailable")
 // Close is called only after the scheduler has drained all requests.
 // checkGenericServing refuses settings that only the bfloat16 serving
 // backend implements. The generic backend serves other weight dtypes; without
-// this check it would run without a requested step log or prefix cache and
-// report nothing.
+// this check it would run without a requested step log, prefix cache or
+// green-context SM split and report nothing.
 func checkGenericServing(dtype WeightDType, s *servesettings.Snapshot) error {
 	if s == nil {
 		return nil
 	}
 	t, err := effectiveServeTracingSettings(s)
+	if err != nil {
+		return err
+	}
+	green, err := servesettings.ParseGreenSplit(s.Scheduler.GreenDecodeSMs)
 	if err != nil {
 		return err
 	}
@@ -38,6 +42,8 @@ func checkGenericServing(dtype WeightDType, s *servesettings.Snapshot) error {
 		return fmt.Errorf("serve.prefix_cache requires bfloat16 serving weights, not %s", dtype)
 	case s.Model.NVFP4KV:
 		return fmt.Errorf("kv.nvfp4_enabled requires bfloat16 serving weights, not %s", dtype)
+	case !green.Off():
+		return fmt.Errorf("serve.green_decode_sms requires bfloat16 serving weights, not %s", dtype)
 	}
 	return nil
 }

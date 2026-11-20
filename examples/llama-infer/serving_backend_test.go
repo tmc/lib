@@ -21,6 +21,8 @@ func TestCheckGenericServing(t *testing.T) {
 		{"prefix cache", func(s *servesettings.Snapshot) { s.Prefill.PrefixCache = true }, "serve.prefix_cache"},
 		{"exact fp8", func(s *servesettings.Snapshot) { s.Compiler.FP8Exact = true }, "serve.fp8_exact"},
 		{"nvfp4 kv", func(s *servesettings.Snapshot) { s.Model.NVFP4KV = true }, "kv.nvfp4_enabled"},
+		{"green split off", func(s *servesettings.Snapshot) { s.Scheduler.GreenDecodeSMs = "off" }, ""},
+		{"green split", func(s *servesettings.Snapshot) { s.Scheduler.GreenDecodeSMs = "24" }, "serve.green_decode_sms"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
