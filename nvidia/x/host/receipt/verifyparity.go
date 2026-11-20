@@ -281,6 +281,7 @@ func (pv *parityVerify) rerun(ctx context.Context, rep *VerifyReport, runner Run
 		rep.add(f.Field, f.Agree, f.Recorded, f.Observed, f.Detail)
 	}
 	pv.ran, pv.device = true, run.Device
+	rep.EnvObserved = run.EnvObserved
 	for _, c := range pv.ev.parity.Cases {
 		if !slices.Contains(pv.ev.parity.Refutes, c.ID) {
 			rep.NotRerun = append(rep.NotRerun, c.ID)

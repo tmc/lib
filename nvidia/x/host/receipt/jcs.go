@@ -199,3 +199,13 @@ func abs(x int) int {
 	}
 	return x
 }
+
+// decodeValue decodes the JSON value data into any, keeping numbers as
+// [json.Number].
+func decodeValue(data []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v any
+	err := dec.Decode(&v)
+	return v, err
+}

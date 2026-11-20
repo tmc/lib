@@ -227,6 +227,19 @@ func (c *Case) value(name string) (TensorRecord, bool) {
 	return TensorRecord{}, false
 }
 
+// dims returns the dim names the inputs declare.
+func (in *Inputs) dims() map[string]bool {
+	out := make(map[string]bool)
+	for _, ds := range [][]TensorDecl{in.Tensors, in.Outputs} {
+		for _, d := range ds {
+			for _, n := range d.Dims {
+				out[n] = true
+			}
+		}
+	}
+	return out
+}
+
 // InputBlobs returns the digests of the input blobs case id needs for step
 // 3b: its own values and those of every case on its derived_from chain.
 func (in *Inputs) InputBlobs(id string) []string {

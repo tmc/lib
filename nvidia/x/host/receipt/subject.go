@@ -29,8 +29,11 @@ type RunFields struct {
 	Entry        string    `json:"entry,omitempty"`
 	Init         InitArgs  `json:"init,omitzero"`
 	Env          Env       `json:"env,omitzero"`
-	Process      *Process  `json:"process,omitempty"`
-	Replay       string    `json:"replay,omitempty"`
+	// EnvObserved is the environment the producer's run observed but did
+	// not pin. It is informational and outside the subjects gate digest.
+	EnvObserved *EnvObserved `json:"env_observed,omitempty"`
+	Process     *Process     `json:"process,omitempty"`
+	Replay      string       `json:"replay,omitempty"`
 }
 
 // Original identifies the unported file a port starts from.
@@ -181,7 +184,7 @@ func (a RunFields) isRun() bool { return a.Replay == ReplayRun }
 func (a RunFields) validateRun(field, sha256 string) error {
 	if a.Kind == "" {
 		if a.Original != nil || a.Port != nil || a.Runtime != nil || a.DriverSHA256 != "" || a.Entry != "" ||
-			a.Init != nil || a.Env != nil || a.Process != nil || a.Replay != "" {
+			a.Init != nil || a.Env != nil || a.EnvObserved != nil || a.Process != nil || a.Replay != "" {
 			return fmt.Errorf("%s: run-subject fields without kind", field)
 		}
 		return nil
@@ -200,6 +203,14 @@ func (a RunFields) validateRun(field, sha256 string) error {
 	}
 	if a.Runtime == nil {
 		return fmt.Errorf("%s: runtime is required", field)
+	}
+	if err := validatePinned(field, a.Env); err != nil {
+		return err
+	}
+	if a.EnvObserved != nil {
+		if err := a.EnvObserved.validate(field, a.Env); err != nil {
+			return err
+		}
 	}
 	if !ValidDigest(a.DriverSHA256) {
 		return fmt.Errorf("%s: invalid driver_sha256 %q", field, a.DriverSHA256)
@@ -237,6 +248,26 @@ func (a RunFields) validateRun(field, sha256 string) error {
 				return fmt.Errorf("%s.port.edits[%d]: invalid edit", field, i)
 			}
 			prev = e.Line
+		}
+	}
+	return nil
+}
+
+// validateInit checks an init template (SLICE1 §6.1): every element is
+// JSON, and an element {"dim": "<name>"} names a dim of the inputs.
+func validateInit(field string, init InitArgs, dims map[string]bool) error {
+	for i, raw := range init {
+		var ref map[string]json.RawMessage
+		if json.Unmarshal(raw, &ref) != nil {
+			continue // a literal
+		}
+		d, ok := ref["dim"]
+		if !ok {
+			continue
+		}
+		var name string
+		if len(ref) != 1 || json.Unmarshal(d, &name) != nil || !dims[name] {
+			return fmt.Errorf("%s.init[%d]: %s is not {\"dim\": <declared dim>}", field, i, raw)
 		}
 	}
 	return nil

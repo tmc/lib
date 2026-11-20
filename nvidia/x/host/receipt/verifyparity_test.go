@@ -108,9 +108,16 @@ func TestVerifyParityStatic(t *testing.T) {
 
 func TestVerifyParityRefuted(t *testing.T) {
 	f := newFixture(t)
-	rep := verifyParity(t, f.receipt(), rerunRunner{storeRunner: f.store(), run: f.honestRun()})
+	run := f.honestRun()
+	// The verifier's observed env differs from the producer's; it is
+	// reported and never changes agreement.
+	run.EnvObserved = map[string]*EnvObserved{"candidate": {Norm: EnvNormV1, Values: map[string]string{"CUDA_VISIBLE_DEVICES": "1"}}}
+	rep := verifyParity(t, f.receipt(), rerunRunner{storeRunner: f.store(), run: run})
 	if !rep.Agree || rep.Correctness != ClaimRefuted {
 		t.Fatalf("agree %v, status %q: %v", rep.Agree, rep.Correctness, failedFields(rep))
+	}
+	if rep.EnvObserved["candidate"] == nil {
+		t.Error("verifier's env_observed not reported")
 	}
 	if rep.StatusNote != "refuted on Test GPU: 1 case" || rep.Mode != "full" {
 		t.Errorf("note %q, mode %s", rep.StatusNote, rep.Mode)

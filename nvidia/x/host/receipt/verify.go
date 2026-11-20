@@ -86,12 +86,15 @@ type VerifyReport struct {
 	// derived claim assessment, one detection line per detection case,
 	// the blobs a full recompute lacked, and the cases a re-run did not
 	// cover.
-	ClaimScope      string        `json:"claim_scope,omitempty"`
-	ClaimAssessment string        `json:"claim_assessment,omitempty"`
-	Detection       []string      `json:"detection,omitempty"`
-	Missing         []string      `json:"missing,omitempty"`
-	NotRerun        []string      `json:"not_rerun,omitempty"`
-	Fields          []FieldResult `json:"fields"`
+	ClaimScope      string   `json:"claim_scope,omitempty"`
+	ClaimAssessment string   `json:"claim_assessment,omitempty"`
+	Detection       []string `json:"detection,omitempty"`
+	Missing         []string `json:"missing,omitempty"`
+	NotRerun        []string `json:"not_rerun,omitempty"`
+	// EnvObserved is the verifier's observed env per subject on a re-run,
+	// informational only.
+	EnvObserved map[string]*EnvObserved `json:"env_observed,omitempty"`
+	Fields      []FieldResult           `json:"fields"`
 }
 
 func (vr *VerifyReport) add(field string, agree bool, recorded, observed, detail string) {

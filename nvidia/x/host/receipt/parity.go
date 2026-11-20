@@ -35,6 +35,9 @@ type ParityRun struct {
 	Subjects map[string]map[string]map[int][]Tensor // subject -> case -> call -> outputs
 	Ports    map[string]bool                        // subject -> port re-applied and digest matched
 	Driver   string                                 // digest of the driver that ran
+	// EnvObserved is the verifier's own observed env per subject. Verify
+	// reports it next to the recorded one and never disagrees on it.
+	EnvObserved map[string]*EnvObserved
 }
 
 // ParityDevice identifies the device a parity section was measured on.
@@ -195,7 +198,7 @@ type ParityCase struct {
 	Comparative    *ComparativeResult       `json:"comparative,omitempty"`
 	Calls          []CallResult             `json:"calls,omitempty"`
 	Controls       map[string]Verdict       `json:"controls,omitempty"`
-	Oracles        map[string]Verdict       `json:"oracles,omitempty"`
+	Oracles        map[string]Verdict       `json:"oracles"`
 }
 
 // RegionMetrics are the metrics of one (case, region). Non-finite element
@@ -948,6 +951,9 @@ func (ev *parityEvidence) validateSubjects(scope *ClaimScope) error {
 	if err := ev.candidate.validateRun("candidate", ev.candidate.SHA256); err != nil {
 		return err
 	}
+	if err := validateInit("candidate", ev.candidate.Init, ev.inputs.dims()); err != nil {
+		return err
+	}
 	anyRun, anyPort := ev.candidate.isRun(), ev.candidate.Port != nil
 	ids := map[string]bool{SubjectCandidate: true}
 	for i, c := range ev.controls {
@@ -956,6 +962,9 @@ func (ev *parityEvidence) validateSubjects(scope *ClaimScope) error {
 		}
 		ids[c.ID] = true
 		if err := c.Subject.validateRun("controls."+c.ID, c.Subject.SHA256); err != nil {
+			return err
+		}
+		if err := validateInit("controls."+c.ID, c.Subject.Init, ev.inputs.dims()); err != nil {
 			return err
 		}
 		anyRun = anyRun || c.Subject.isRun()
@@ -1013,6 +1022,9 @@ func (ev *parityEvidence) validateOracles() error {
 		}
 		if !ValidDigest(o.Program.SHA256) || (o.Program.Source != SourceBundle && o.Program.Source != SourceEnvironment) || strings.TrimSpace(o.Program.Entry) == "" {
 			return fmt.Errorf("oracle %s: invalid program %+v", o.ID, o.Program)
+		}
+		if err := validateInit("oracles."+o.ID+".program", o.Program.Init, ev.inputs.dims()); err != nil {
+			return err
 		}
 		if !o.Precision.Valid() {
 			return fmt.Errorf("oracle %s: unknown precision %q", o.ID, o.Precision)
@@ -1777,7 +1789,7 @@ func (ev *parityEvidence) gateParams(scope *ClaimScope) (map[string]string, erro
 		"subjects": struct {
 			Candidate KernelArtifact `json:"candidate"`
 			Controls  []Control      `json:"controls"`
-		}{ev.candidate, ev.controls},
+		}{withoutObserved(ev.candidate), controlsWithoutObserved(ev.controls)},
 		"claim_scope": scope,
 	} {
 		d, err := DigestJCS(v)
@@ -1787,6 +1799,25 @@ func (ev *parityEvidence) gateParams(scope *ClaimScope) (map[string]string, erro
 		params[name] = d
 	}
 	return params, nil
+}
+
+// withoutObserved returns a without its observed env, which is outside the
+// subjects digest (SLICE1 §20.6).
+func withoutObserved(a KernelArtifact) KernelArtifact {
+	a.EnvObserved = nil
+	return a
+}
+
+func controlsWithoutObserved(cs []Control) []Control {
+	if cs == nil {
+		return nil
+	}
+	out := make([]Control, len(cs))
+	for i, c := range cs {
+		c.Subject = withoutObserved(c.Subject)
+		out[i] = c
+	}
+	return out
 }
 
 // scanSection walks a section's Go value and reports the first string

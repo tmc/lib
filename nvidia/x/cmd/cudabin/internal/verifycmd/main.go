@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -330,6 +332,11 @@ func printText(w io.Writer, rep *receipt.VerifyReport) {
 	}
 	if len(rep.Missing) > 0 {
 		fmt.Fprintf(w, "missing: %d blobs: %s\n", len(rep.Missing), strings.Join(rep.Missing, ", "))
+	}
+	for _, id := range slices.Sorted(maps.Keys(rep.EnvObserved)) {
+		if o := rep.EnvObserved[id]; o != nil {
+			fmt.Fprintf(w, "env_observed %s (verifier, informational): values=%v hashed=%v\n", id, o.Values, slices.Sorted(maps.Keys(o.Hashed)))
+		}
 	}
 	if len(rep.NotRerun) > 0 {
 		fmt.Fprintf(w, "not re-run (outside parity.refutes): %s\n", strings.Join(rep.NotRerun, ", "))
