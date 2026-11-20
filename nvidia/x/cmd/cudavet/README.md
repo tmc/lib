@@ -182,3 +182,8 @@ primary-context nodes launched on a green stream. `inflight` checks
 adjacent launches and updates of the same graph executable.
 `clusterdim` compares a constant launch cluster shape to the PTX
 entry named by a function's `//cuda:ptx <file> <entry>` directive.
+
+The landing review measured 407 launch sites in the NVIDIA module and found
+no usable recorded ELF layouts for them. All 407 remained unvalidated.
+The kernel census link count and the launch ABI validation count measure
+different things.
