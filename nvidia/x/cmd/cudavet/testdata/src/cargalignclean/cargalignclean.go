@@ -65,3 +65,13 @@ func runtimeBuilt(names []string) (kernel.Schema, error) {
 	}
 	return kernel.NewSchema(params...)
 }
+
+// Padded carries the tail padding cargalign's fix writes.
+//
+//cuda:kernelparams
+type Padded struct {
+	a uint32
+	b uint32
+	c uint32
+	_ [4]byte
+}

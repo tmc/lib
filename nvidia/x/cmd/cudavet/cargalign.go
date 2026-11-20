@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
@@ -169,7 +170,7 @@ func checkSchemaLit(pass *analysis.Pass, lit *ast.CompositeLit) {
 	// it never computes that field, so check it at the parameter literal.
 	for i, off := range offsets {
 		if off == nil {
-			offsets[i] = paramsLit.Elts[i]
+			offsets[i] = ast.Unparen(paramsLit.Elts[i])
 		}
 	}
 	checkLayout(pass, lit.Pos(), params, offsets, totalExpr, total)
@@ -189,14 +190,33 @@ func checkLayout(pass *analysis.Pass, pos token.Pos, params []kernel.Param, offs
 		if off == nil {
 			continue
 		}
-		if want := computed.Params[i].Offset; params[i].Offset != want {
-			pass.Reportf(off.Pos(), "parameter %s declares offset %d; cudakernel.Schema places it at offset %d",
-				params[i].Name, params[i].Offset, want)
+		want := computed.Params[i].Offset
+		if params[i].Offset == want {
+			continue
 		}
+		d := analysis.Diagnostic{
+			Pos:     off.Pos(),
+			Message: fmt.Sprintf("parameter %s declares offset %d; cudakernel.Schema places it at offset %d", params[i].Name, params[i].Offset, want),
+		}
+		if lit, ok := off.(*ast.CompositeLit); ok {
+			// An implicit zero Offset: write the field.
+			if edit, ok := appendElt(pass, lit, fmt.Sprintf("Offset: %d", want)); ok {
+				d.SuggestedFixes = fix(fmt.Sprintf("Add Offset: %d", want), edit)
+			}
+		} else {
+			d.SuggestedFixes = fix(fmt.Sprintf("Set offset to %d", want), replace(off, fmt.Sprint(want)))
+		}
+		pass.Report(d)
 	}
 	if totalExpr != nil && total != computed.TotalParamBytes {
-		pass.Reportf(totalExpr.Pos(), "layout declares %d total parameter bytes; cudakernel.Schema computes %d",
-			total, computed.TotalParamBytes)
+		d := analysis.Diagnostic{
+			Pos:     totalExpr.Pos(),
+			Message: fmt.Sprintf("layout declares %d total parameter bytes; cudakernel.Schema computes %d", total, computed.TotalParamBytes),
+		}
+		if _, ok := totalExpr.(*ast.CompositeLit); !ok {
+			d.SuggestedFixes = fix(fmt.Sprintf("Set TotalParamBytes to %d", computed.TotalParamBytes), replace(totalExpr, fmt.Sprint(computed.TotalParamBytes)))
+		}
+		pass.Report(d)
 	}
 }
 
@@ -232,6 +252,9 @@ func checkParamStruct(pass *analysis.Pass, spec *ast.TypeSpec, typ types.Type, s
 	supported := true
 	for i := range st.NumFields() {
 		f := st.Field(i)
+		if f.Name() == "_" {
+			continue // padding: it moves later fields but is no parameter
+		}
 		p, ok := paramForGoType(f.Name(), f.Type())
 		if !ok {
 			pass.Reportf(f.Pos(), "kernel parameter %s has Go type %s, which has no device parameter type",
@@ -251,15 +274,26 @@ func checkParamStruct(pass *analysis.Pass, spec *ast.TypeSpec, typ types.Type, s
 		return
 	}
 	goOffsets := pass.TypesSizes.Offsetsof(fields)
+	misplaced := false
 	for i, f := range fields {
 		if want := int64(computed.Params[i].Offset); goOffsets[i] != want {
 			pass.Reportf(f.Pos(), "kernel parameter %s is at Go offset %d; cudakernel.Schema places it at offset %d",
 				f.Name(), goOffsets[i], want)
+			misplaced = true
 		}
 	}
 	if size := pass.TypesSizes.Sizeof(typ); size != int64(computed.TotalParamBytes) {
-		pass.Reportf(spec.Pos(), "kernel parameter block %s is %d bytes in Go; cudakernel.Schema computes %d total parameter bytes",
-			spec.Name.Name, size, computed.TotalParamBytes)
+		d := analysis.Diagnostic{
+			Pos:     spec.Pos(),
+			Message: fmt.Sprintf("kernel parameter block %s is %d bytes in Go; cudakernel.Schema computes %d total parameter bytes", spec.Name.Name, size, computed.TotalParamBytes),
+		}
+		// Tail padding, when the fields are where the device reads them.
+		if sl, ok := spec.Type.(*ast.StructType); ok && !misplaced && size < int64(computed.TotalParamBytes) {
+			if edit, ok := padBefore(pass, sl.Fields.Closing, int64(computed.TotalParamBytes)-size); ok {
+				d.SuggestedFixes = fix(fmt.Sprintf("Pad %s to %d bytes", spec.Name.Name, computed.TotalParamBytes), edit)
+			}
+		}
+		pass.Report(d)
 	}
 }
 
@@ -416,4 +450,47 @@ func hasMarker(groups ...*ast.CommentGroup) bool {
 		}
 	}
 	return false
+}
+
+func fix(msg string, edits ...analysis.TextEdit) []analysis.SuggestedFix {
+	return []analysis.SuggestedFix{{Message: msg, TextEdits: edits}}
+}
+
+func replace(e ast.Expr, text string) analysis.TextEdit {
+	return analysis.TextEdit{Pos: e.Pos(), End: e.End(), NewText: []byte(text)}
+}
+
+// appendElt returns the edit that adds the keyed element elt to the end of
+// lit, written on one line.
+func appendElt(pass *analysis.Pass, lit *ast.CompositeLit, elt string) (analysis.TextEdit, bool) {
+	if len(lit.Elts) == 0 {
+		return analysis.TextEdit{Pos: lit.Rbrace, End: lit.Rbrace, NewText: []byte(elt)}, true
+	}
+	tf := pass.Fset.File(lit.Pos())
+	if tf == nil || tf.Line(lit.Lbrace) != tf.Line(lit.Rbrace) {
+		return analysis.TextEdit{}, false
+	}
+	last := lit.Elts[len(lit.Elts)-1].End()
+	return analysis.TextEdit{Pos: last, End: last, NewText: []byte(", " + elt)}, true
+}
+
+// padBefore returns the edit that adds a blank field of n bytes on its own
+// line before the closing brace of a struct type at pos, which must start
+// its line.
+func padBefore(pass *analysis.Pass, pos token.Pos, n int64) (analysis.TextEdit, bool) {
+	tf := pass.Fset.File(pos)
+	if tf == nil || pass.ReadFile == nil {
+		return analysis.TextEdit{}, false
+	}
+	src, err := pass.ReadFile(tf.Name())
+	if err != nil {
+		return analysis.TextEdit{}, false
+	}
+	start := tf.LineStart(tf.Line(pos))
+	indent := string(src[tf.Offset(start):tf.Offset(pos)])
+	if strings.TrimLeft(indent, " \t") != "" {
+		return analysis.TextEdit{}, false
+	}
+	text := fmt.Sprintf("%s\t_ [%d]byte\n", indent, n)
+	return analysis.TextEdit{Pos: start, End: start, NewText: []byte(text)}, true
 }

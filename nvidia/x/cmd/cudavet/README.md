@@ -63,6 +63,20 @@ facts (`headroom`, `resources`, `asyncwait`, `smembounds`, `barrier`) on every c
 with the check name as the diagnostic category. `-checks` accepts those
 names too: `cudavet -checks asyncwait ./...` runs only that.
 
+## Suggested fixes
+
+`cargalign` attaches a fix to each mechanical finding: it writes the
+offset and `TotalParamBytes` that `cudakernel.Schema` computes, adds the
+missing `Offset` to a raw `Schema` parameter, and pads a short
+`//cuda:kernelparams` struct with a trailing `_ [N]byte` (a blank field is
+padding, not a parameter). Apply them with either of
+
+	cudavet -checks cargalign -fix ./...
+	go fix -fixtool=$(which cudavet) ./...
+
+gopls runs only the analyzers built into it and has no way to load
+cudavet's, so the fixes do not appear as editor quick fixes.
+
 ## Host-Only Cubin ABI Check (D03)
 
 `cubinabi` (`CheckLaunchABI` and the `cubinABIAnalyzer` `go/analysis` pass) decodes real ELF64 cubin `.nv.info` / `.nv.info.<kernel>` records (`EIATTR_KPARAM_INFO`, `EIATTR_CBANK_PARAM_SIZE`, `EIATTR_REGCOUNT`, `EIATTR_REQNTID`) and `.nv.shared.<kernel>` section sizes via `elfinspect.Kernels` and flags mismatches against host-declared parameter sizes, shared-memory budgets, and register limits. The analyzer relies on explicit `//cuda:cubin ...` directives (or `HostLaunchSpec` inputs) rather than whole-program runtime control-flow reconstruction, and does not execute kernels on a GPU.

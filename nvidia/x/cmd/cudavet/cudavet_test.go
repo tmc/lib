@@ -362,3 +362,9 @@ func TestCubinAlignToolkitFree(t *testing.T) {
 		t.Fatal("cubinalign unexpectedly invoked nvdisasm subprocess")
 	}
 }
+
+// TestCargalignFixes applies cargalign's suggested fixes: the offset and
+// total the authority computes, and tail padding for a parameter struct.
+func TestCargalignFixes(t *testing.T) {
+	analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), cargalignAnalyzer, "cargalignfix")
+}
