@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"fmt"
 	"math"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -31,6 +32,9 @@ const (
 // matmulF32 launches y[r] (+)= x[r] · wᵀ for rows rows of k-value float32
 // x and n-by-k bfloat16 weights w.
 func (s *CheckpointServeStep) matmulF32(x driver.DevicePtr, w driver.DevicePtr, y driver.DevicePtr, rows, n, k int, accumulate bool) error {
+	if k%8 != 0 {
+		return fmt.Errorf("matmul f32: k %d is not a multiple of 8", k)
+	}
 	acc := int32(0)
 	if accumulate {
 		acc = 1

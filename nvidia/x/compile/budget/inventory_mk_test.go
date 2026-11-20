@@ -271,12 +271,15 @@ func mkUncompiled(file, v, accessor, tests string) string {
 }
 
 var mkSites = map[string]site{
-	mk + "/arch_ops.cu":       {n: 4, skip: mkUncompiled("arch_ops.cu", "archOpsCUSource", "ArchOpsCUSource", "arch_ops_test.go and arch_ops_rope_test.go (ropecheck.Check, a regexp check)")},
-	mk + "/kernels.cu":        {n: 23, units: []string{"mk/kernels"}},
-	mk + "/moe_ops.cu":        {n: 35, skip: mkTestOnly("moe_ops.cu", "embeddedMoEOpsKernelsCU", "MoEOpsKernelsCUSource", "moe_ops_native_test.go")},
-	mk + "/paged_kv.cu":       {n: 3, skip: mkUncompiled("paged_kv.cu", "pagedKVCUSource", "PagedKVCUSource", "paged_kv_test.go")},
-	mk + "/sampling.cu":       {n: 3, skip: mkUncompiled("sampling.cu", "samplingCUSource", "SamplingCUSource", "infer_test.go")},
-	mk + "/serve_step.cu":     {n: 7, units: []string{"mk/serve-step"}},
+	mk + "/arch_ops.cu":   {n: 4, skip: mkUncompiled("arch_ops.cu", "archOpsCUSource", "ArchOpsCUSource", "arch_ops_test.go and arch_ops_rope_test.go (ropecheck.Check, a regexp check)")},
+	mk + "/kernels.cu":    {n: 23, units: []string{"mk/kernels"}},
+	mk + "/moe_ops.cu":    {n: 35, skip: mkTestOnly("moe_ops.cu", "embeddedMoEOpsKernelsCU", "MoEOpsKernelsCUSource", "moe_ops_native_test.go")},
+	mk + "/paged_kv.cu":   {n: 3, skip: mkUncompiled("paged_kv.cu", "pagedKVCUSource", "PagedKVCUSource", "paged_kv_test.go")},
+	mk + "/sampling.cu":   {n: 3, skip: mkUncompiled("sampling.cu", "samplingCUSource", "SamplingCUSource", "infer_test.go")},
+	mk + "/serve_step.cu": {n: 7, units: []string{"mk/serve-step"}},
+	mk + "/serve_step_f32.cu": {n: 5, gap: "built at run time by NewCheckpointServeStep (serve_step.go) for the float32-compute step: " +
+		"NVRTC compiles serve_step.cu with serve_step_f32.cu appended, and launchGraphBodyF32 and matmulF32 (serve_step_f32.go) launch its kernels; " +
+		"needs a unit over that combined source and a census re-record"},
 	mk + "/ssm_ops.cu":        {n: 3, skip: mkUncompiled("ssm_ops.cu", "ssmOpsCUSource", "SSMOpsCUSource", "ssm_ops_test.go")},
 	mk + "/verify_kernels.cu": {n: 9, skip: mkTestOnly("verify_kernels.cu", "verifyKernelsCUSource", "VerifyKernelsCUSource", "native_test.go")},
 }
