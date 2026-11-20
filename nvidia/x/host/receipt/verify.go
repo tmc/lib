@@ -267,7 +267,10 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			// Like timing, quality reproduces the verdict (decided with the
 			// receipt's min_n and max_drop), not identical scores.
 			q := r.Quality
-			obsVerdict := DecideQuality(q.Metric, obs.N, q.MinN, obs.CI95, q.MaxDrop)
+			o := *obs
+			o.Metric, o.MinN, o.MaxDrop, o.MaxItemDrop = q.Metric, q.MinN, q.MaxDrop, q.MaxItemDrop
+			o.Power.PlantedVerdict = DecideQuality(q.Metric, o.N, q.MinN, o.Power.PlantedCI95, q.MaxDrop)
+			obsVerdict, _ := o.Decide()
 			rep.add("checks.paired-quality.verdict", qualityCheckVerdict(obsVerdict) == chk.Verdict,
 				string(chk.Verdict), string(qualityCheckVerdict(obsVerdict)), "")
 			rep.add("quality.n", obs.N == q.N, fmt.Sprintf("%d", q.N), fmt.Sprintf("%d", obs.N), "")

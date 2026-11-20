@@ -344,6 +344,10 @@ statistic is the mean over items of the change, candidate minus baseline.
   "mean_delta": -0.001,
   "ci95": [-0.007, 0.005],
   "max_drop": 0.02,
+  "power": {"planted_drop": 0.04, "planted_mean_delta": -0.025,
+            "planted_ci95": [-0.031, -0.019], "planted_verdict": "FAIL"},
+  "tail": {"n": 1000, "p99": 1, "max": 1, "over": 12},
+  "worst": [{"item": "add3-017", "base": 1, "cand": 0}, ...],
   "verdict": "PASS"
 }
 ```
@@ -362,9 +366,13 @@ statistic is the mean over items of the change, candidate minus baseline.
      is the baseline's FP64 logits. Lower is better, and the section
      records `"better": "lower"` (the field is absent for every other
      metric). It is a proxy, not a downstream evaluation: the section's
-     `detail` MUST be `proxy only`, and a speedup note says so (step 7).
+     `detail` MUST begin with `proxy only`, and a speedup note says so (step 8).
      The baseline's file holds its own divergence from the reference (zero,
-     or a rerun's noise); scores MUST be non-negative.
+     or a rerun's noise); scores MUST be non-negative. Each score is the
+     exact KL over the full vocabulary at each position, averaged over the
+     item's positions; sampled estimators (k1, k2, k3) are not accepted,
+     since k1 cancels across signs and k3 is not additive, and divergences
+     from different stages are never summed.
 
    `exact_match` and `recall_at_k` are *bounded*: every score lies in
    `[0, 1]`.
@@ -385,30 +393,60 @@ statistic is the mean over items of the change, candidate minus baseline.
    yet zero changes in `n` items still allow a rate of change up to about
    `3/n` at 95% confidence. With `max_drop = 0` a bounded metric can never
    PASS.
-5. **Verdict**, in order (for `kl_mean`, negate the interval first, so a
+5. **Evidence.** With `w[i]` the worsening of item `i` (`base - cand`, or
+   `cand - base` for `kl_mean`; positive is a loss):
+   - `power`: the comparison for a planted candidate `planted_drop =
+     2 * max_drop` worse than the baseline and as noisy as the real one:
+     `planted[i] = delta[i] - mean_delta + (plant(base[i]) - base[i])`,
+     where `plant` moves a score `planted_drop` in the worse direction,
+     clamped to `[0, 1]` for a bounded metric and to `>= 0` for `kl_mean`.
+     The interval uses the same seed; `planted_verdict` is the interval
+     rule below applied to `planted_ci95`. An item already at the floor
+     cannot degrade, so an evaluation the baseline scores 0 on has no
+     power.
+   - `tail`: `n`, the nearest-rank 99th percentile `p99` of `w` (index
+     `ceil(0.99 n) - 1` of `w` sorted ascending), `max`, and `over`, the
+     count of items with `w[i] > max_drop`. A mean hides one bad item; the
+     tail does not. Maxima compare only at equal `n`.
+   - `worst`: the `min(5, n)` items with the largest `w`, ties by item
+     order, each with its averaged `base` and `cand` scores.
+   - `max_item_drop` (optional, continuous metrics only): a single-item
+     floor.
+6. **Verdict**, in order (for `kl_mean`, negate each interval first, so a
    rise in divergence is a drop: PASS needs `ci95[1] <= max_drop` and FAIL
    `ci95[0] > max_drop`):
    - `WITHHELD` if `n < min_n`, even when the interval lies wholly below
      `-max_drop`;
-   - `PASS` if `ci95[0] >= -max_drop`;
+   - `FAIL` if `max_item_drop > 0` and `tail.max > max_item_drop`, detail
+     `item outlier`;
+   - `PASS` if `ci95[0] >= -max_drop` — unless `planted_verdict` is also
+     `PASS`, which is `WITHHELD` with detail `no detection power`: the
+     evaluation cannot tell a degradation of `planted_drop` from none;
    - `FAIL` if `ci95[1] < -max_drop`;
    - `WITHHELD` otherwise, because the interval straddles `-max_drop`.
 
-   An underpowered evaluation therefore never passes. The
+   `detail` is exactly the `"; "`-join of the tags that apply, in the order
+   `proxy only`, `item outlier`, `no detection power`. An underpowered
+   evaluation therefore never passes. The
    `paired-quality` check records `PASS` only for a `PASS` section, and
    `FAIL` for both `FAIL` and `WITHHELD`.
-6. **Consistency.**
+7. **Consistency.**
    - `ci95[0] <= mean_delta <= ci95[1]`, and all values are finite.
    - For a bounded metric, the means lie in `[0, 1]` and the interval
      in `[-1, 1]`.
    - `k` is set iff the metric is `recall_at_k`.
    - `better` is `lower` iff the metric is `kl_mean`, whose means are
-     non-negative and whose `detail` is `proxy only`.
-   - The verdict equals the rule above.
+     non-negative.
+   - `planted_drop = 2 * max_drop`; `planted_ci95` brackets
+     `planted_mean_delta`.
+   - `tail.n = n`, `p99 <= max`, `over > 0` iff `max > max_drop`;
+     `worst` holds `min(5, n)` items in order, the first worsening by
+     exactly `tail.max`.
+   - The verdict and detail equal the rule above.
 
    Conformance vectors (score files plus the section they produce) are in
    `testdata/quality/`.
-7. **Re-verification.** `cudabin verify -base-scores F -cand-scores G`
+8. **Re-verification.** `cudabin verify -base-scores F -cand-scores G`
    recomputes the section from the score files, with no GPU, and requires
    the same verdict and `n`. Without score files the quality claim is
    `unverified`, and no speedup is stated. For `kl_mean` a reproduced

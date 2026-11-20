@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -246,10 +247,10 @@ func TestQualityValidateRejects(t *testing.T) {
 		{"check without section", func(r *receipt.Receipt) { r.Quality = nil }, "present without quality section"},
 		{"check verdict", func(r *receipt.Receipt) { r.Checks[len(r.Checks)-1].Verdict = receipt.Fail }, "disagrees with quality.verdict"},
 		{"withheld claimed pass", func(r *receipt.Receipt) {
-			r.Quality.N = 20
+			r.Quality.N, r.Quality.Tail.N = 20, 20
 		}, "contradicts"},
 		{"withheld with PASS receipt", func(r *receipt.Receipt) {
-			r.Quality.N, r.Quality.Verdict = 20, receipt.QualityWithheld
+			r.Quality.N, r.Quality.Tail.N, r.Quality.Verdict = 20, 20, receipt.QualityWithheld
 			r.Checks[len(r.Checks)-1].Verdict = receipt.Fail
 		}, "verdict is PASS"},
 		{"min_n below floor", func(r *receipt.Receipt) { r.Quality.MinN = 299 }, "below the floor"},
@@ -270,9 +271,21 @@ func TestQualityValidateRejects(t *testing.T) {
 		{"empty scorer", func(r *receipt.Receipt) { r.Quality.Scorer = " " }, "quality.scorer is empty"},
 		{"host path", func(r *receipt.Receipt) { r.Quality.Eval = "/home/x/eval.jsonl" }, "host path"},
 		{"bad verdict", func(r *receipt.Receipt) { r.Quality.Verdict = "MAYBE" }, "invalid verdict"},
+		{"planted verdict", func(r *receipt.Receipt) {
+			if r.Quality.Power.PlantedVerdict == receipt.QualityFail {
+				r.Quality.Power.PlantedVerdict = receipt.QualityWithheld
+			} else {
+				r.Quality.Power.PlantedVerdict = receipt.QualityFail
+			}
+		}, "planted_verdict"},
+		{"planted drop", func(r *receipt.Receipt) { r.Quality.Power.PlantedDrop = r.Quality.MaxDrop }, "planted_drop"},
+		{"tail n", func(r *receipt.Receipt) { r.Quality.Tail.N++ }, "quality.tail.n"},
+		{"tail over", func(r *receipt.Receipt) { r.Quality.Tail.Over = 3 }, "quality.tail"},
+		{"worst count", func(r *receipt.Receipt) { r.Quality.Worst = r.Quality.Worst[:2] }, "quality.worst holds"},
+		{"tail max off the worst item", func(r *receipt.Receipt) { r.Quality.Tail.Max = r.Quality.MaxDrop / 2 }, "quality.worst[0]"},
+		{"max_item_drop bounded", func(r *receipt.Receipt) { r.Quality.MaxItemDrop = 0.5 }, "max_item_drop"},
 		{"better on a higher-is-better metric", func(r *receipt.Receipt) { r.Quality.Better = "lower" }, "quality.better"},
 		{"kl without better", func(r *receipt.Receipt) { r.Quality.Metric, r.Quality.Detail = receipt.MetricKLMean, receipt.QualityProxyOnly }, "quality.better"},
-		{"kl without proxy detail", func(r *receipt.Receipt) { r.Quality.Metric, r.Quality.Better = receipt.MetricKLMean, "lower" }, "proxy metric"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -311,6 +324,12 @@ func TestVerifyQualityProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The proxy detail is required.
+	dq := *q
+	dq.Detail = ""
+	if err := withQuality(t, &dq).Validate(); err == nil || !strings.Contains(err.Error(), "quality.detail") {
+		t.Errorf("kl section without proxy detail: Validate = %v", err)
+	}
 	// A divergence is never negative: a score file with one is refused.
 	neg := append([]float64{-1e-3}, small[1:]...)
 	nf := scoreFile(neg)
@@ -321,6 +340,28 @@ func TestVerifyQualityProxy(t *testing.T) {
 	want := r.StatusNote() + "; quality proxy only (kl_mean)"
 	if !rep.Agree || rep.Quality != receipt.ClaimReproduced || rep.StatusNote != want {
 		t.Fatalf("agree=%v quality=%s note=%q, want %q", rep.Agree, rep.Quality, rep.StatusNote, want)
+	}
+}
+
+// TestVerifyQualityNoPower checks that verify reproduces a verdict
+// withheld for lack of power: a baseline that never scores, so no drop
+// can show.
+func TestVerifyQualityNoPower(t *testing.T) {
+	ctx := context.Background()
+	bf := scoreFile(make([]float64, 600))
+	q := newQuality(receipt.MetricExactMatch, 0, 150, 0.02, bf, bf)
+	summarize(t, q, bf, bf)
+	if q.Verdict != receipt.QualityWithheld || q.Detail != "no detection power" {
+		t.Fatalf("floor section: %s %q", q.Verdict, q.Detail)
+	}
+	r := withQuality(t, q)
+	_, base, cand := sampleValidReceipt()
+	rep, err := receipt.Verify(ctx, r, base, cand, qualityRunner{matchingRunner(r, false), receipt.ScoreFiles{Base: bf, Cand: bf}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.Agree || rep.Quality != receipt.ClaimReproduced || rep.StatusNote != "rejected" {
+		t.Fatalf("agree=%v quality=%s note=%q fields=%+v", rep.Agree, rep.Quality, rep.StatusNote, rep.Fields)
 	}
 }
 
@@ -409,7 +450,7 @@ func TestVerifyQuality(t *testing.T) {
 	})
 	t.Run("n inflated", func(t *testing.T) {
 		tq := *q
-		tq.N = 5000
+		tq.N, tq.Tail.N = 5000, 5000
 		tr := withQuality(t, &tq)
 		rep, err := receipt.Verify(ctx, tr, base, cand, qualityRunner{matchingRunner(tr, false), receipt.ScoreFiles{Base: bf, Cand: bf}})
 		if err != nil {
@@ -524,6 +565,8 @@ func writeQualityVectors(t *testing.T) {
 		base    []float64
 		cand    []float64
 	}
+	// maxItem gives a vector a max_item_drop.
+	maxItem := map[string]float64{"mean_logprob_outlier": 0.5}
 	em := exactMatch(rng, 400, 0.6)
 	lp := make([]float64, 200)
 	lpc := make([]float64, len(lp))
@@ -552,6 +595,15 @@ func writeQualityVectors(t *testing.T) {
 		klc[i] = 0.004 + 0.003*rng.Float64()
 	}
 	vecs = append(vecs, vec{"kl_mean_proxy", receipt.MetricKLMean, 0, 100, 0.01, klb, klc})
+	// The baseline never scores: nothing can drop, so the planted
+	// degradation passes too and the verdict is withheld for lack of power.
+	vecs = append(vecs, vec{"exact_match_floor", receipt.MetricExactMatch, 0, 150, 0.02, make([]float64, 600), make([]float64, 600)})
+	// One item of 300 loses 2 nats; the mean barely moves.
+	out := slices.Clone(lp)
+	out = append(out, lp[:100]...)
+	outc := slices.Clone(out)
+	outc[137] -= 2
+	vecs = append(vecs, vec{"mean_logprob_outlier", receipt.MetricMeanLogprob, 0, 100, 0.01, out, outc})
 	for _, v := range vecs {
 		dir := filepath.Join("testdata/quality", v.name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -559,6 +611,7 @@ func writeQualityVectors(t *testing.T) {
 		}
 		bf, cf := scoreFile(v.base), scoreFile(v.cand)
 		q := newQuality(v.metric, v.k, v.minN, v.maxDrop, bf, cf)
+		q.MaxItemDrop = maxItem[v.name]
 		summarize(t, q, bf, cf)
 		for name, data := range map[string][]byte{
 			"base.jsonl":   bf,

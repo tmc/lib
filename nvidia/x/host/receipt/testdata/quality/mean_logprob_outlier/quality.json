@@ -1,0 +1,66 @@
+{
+  "eval": "synthetic-mean_logprob",
+  "eval_set_sha256": "sha256:b59343913a27f2169b4b9a6630d97edbe5904e67a0aed7b4f51fbc117d4c0320",
+  "scorer": "receipt-test/mean_logprob@1",
+  "eval_digest": "sha256:f4a512bdfa82a60707f0d37bb421a247ed366551f66bf0483b73064874a0eb14",
+  "metric": "mean_logprob",
+  "n": 300,
+  "min_n": 100,
+  "seed": 1,
+  "bootstrap_resamples": 2000,
+  "base_scores_sha256": "sha256:c90225a368b8835aa32d2e261cfba5c5442250420f317a98021fa0dbd6e28c91",
+  "cand_scores_sha256": "sha256:1bc5a963fbce6affc3fa0c849eb8f57b660e3a0a254494ffa829a4d7120baf31",
+  "base_mean": -2.5099854088826308,
+  "cand_mean": -2.5166520755492976,
+  "mean_delta": -0.006666666666666667,
+  "ci95": [
+    -0.02,
+    0
+  ],
+  "max_drop": 0.01,
+  "max_item_drop": 0.5,
+  "power": {
+    "planted_drop": 0.02,
+    "planted_mean_delta": -0.020000000000000084,
+    "planted_ci95": [
+      -0.03333333333333352,
+      -0.013333333333333197
+    ],
+    "planted_verdict": "FAIL"
+  },
+  "tail": {
+    "n": 300,
+    "p99": 0,
+    "max": 2,
+    "over": 1
+  },
+  "worst": [
+    {
+      "item": "q0137",
+      "base": -2.7225864485252824,
+      "cand": -4.722586448525282
+    },
+    {
+      "item": "q0000",
+      "base": -2.2323633124251896,
+      "cand": -2.2323633124251896
+    },
+    {
+      "item": "q0001",
+      "base": -2.570858508980682,
+      "cand": -2.570858508980682
+    },
+    {
+      "item": "q0002",
+      "base": -2.447679089774869,
+      "cand": -2.447679089774869
+    },
+    {
+      "item": "q0003",
+      "base": -2.728325544985878,
+      "cand": -2.728325544985878
+    }
+  ],
+  "verdict": "FAIL",
+  "detail": "item outlier"
+}

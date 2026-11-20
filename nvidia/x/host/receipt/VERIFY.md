@@ -114,10 +114,17 @@ A `quality` section records the paired evaluation of a lossy candidate (README
 
 ```
 WITHHELD  if n < min_n
+FAIL      if max_item_drop > 0 and tail.max > max_item_drop   (item outlier)
+WITHHELD  if ci95[0] >= -max_drop and planted_verdict = PASS  (no detection power)
 PASS      if ci95[0] >= -max_drop
 FAIL      if ci95[1] <  -max_drop
 WITHHELD  otherwise
 ```
+
+(intervals negated first for `kl_mean`). `planted_verdict` is the interval
+rule on `power.planted_ci95`, the interval for a candidate `2 * max_drop`
+worse than the baseline with the observed noise; Verify recomputes it from
+the score files.
 
 `min_n` must meet the floor: `min_n >= 100`, and `min_n * max_drop >= 3`
 (exactly) for a bounded metric. Rules:

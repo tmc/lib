@@ -150,11 +150,17 @@ func ExampleSummarizePairedQuality() {
 		BootstrapResamples: receipt.DefaultBootstrapResamples,
 		MaxDrop:            0.01,
 	}
-	if err := receipt.SummarizePairedQuality(base, cand, q); err != nil {
+	items := make([]string, len(base))
+	for i := range items {
+		items[i] = fmt.Sprintf("q%03d", i)
+	}
+	if err := receipt.SummarizePairedQuality(items, base, cand, q); err != nil {
 		fmt.Println(err)
 		return
 	}
 	fmt.Printf("n=%d mean_delta=%.3f verdict=%s\n", q.N, q.MeanDelta, q.Verdict)
+	fmt.Printf("worst item %s, %d items worse by more than max_drop\n", q.Worst[0].Item, q.Tail.Over)
 	// Output:
 	// n=400 mean_delta=-0.100 verdict=FAIL
+	// worst item q001, 40 items worse by more than max_drop
 }

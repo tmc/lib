@@ -18,5 +18,47 @@
     0.003
   ],
   "max_drop": 0.02,
+  "power": {
+    "planted_drop": 0.04,
+    "planted_mean_delta": -0.024239999999999876,
+    "planted_ci95": [
+      -0.03163999999999986,
+      -0.01760000000000013
+    ],
+    "planted_verdict": "WITHHELD"
+  },
+  "tail": {
+    "n": 1000,
+    "p99": 0,
+    "max": 1,
+    "over": 7
+  },
+  "worst": [
+    {
+      "item": "q0130",
+      "base": 1,
+      "cand": 0
+    },
+    {
+      "item": "q0325",
+      "base": 1,
+      "cand": 0
+    },
+    {
+      "item": "q0420",
+      "base": 1,
+      "cand": 0
+    },
+    {
+      "item": "q0460",
+      "base": 1,
+      "cand": 0
+    },
+    {
+      "item": "q0635",
+      "base": 1,
+      "cand": 0
+    }
+  ],
   "verdict": "PASS"
 }

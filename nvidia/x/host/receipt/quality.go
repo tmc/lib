@@ -101,7 +101,12 @@ func (v QualityVerdict) Valid() bool {
 // MeanDelta is the mean over items of candidate score minus baseline score,
 // and CI95 is a percentile bootstrap interval of that mean. Better is
 // "lower" for a lower-is-better metric, where a drop in quality is a rise
-// in MeanDelta, and empty otherwise. See [DecideQuality] for the verdict.
+// in MeanDelta, and empty otherwise.
+//
+// Power states the verdict's detection power, Tail the distribution of the
+// per-item worsening, and Worst the items that worsened most; see
+// [SummarizePairedQuality]. MaxItemDrop, if positive, fails the section
+// when any one item worsens by more. See [Quality.Decide] for the verdict.
 type Quality struct {
 	Eval               string         `json:"eval"`
 	EvalSetSHA256      string         `json:"eval_set_sha256"`
@@ -121,9 +126,61 @@ type Quality struct {
 	MeanDelta          float64        `json:"mean_delta"`
 	CI95               [2]float64     `json:"ci95"`
 	MaxDrop            float64        `json:"max_drop"`
+	MaxItemDrop        float64        `json:"max_item_drop,omitempty"`
+	Power              QualityPower   `json:"power"`
+	Tail               QualityTail    `json:"tail"`
+	Worst              []QualityItem  `json:"worst"`
 	Verdict            QualityVerdict `json:"verdict"`
 	Detail             string         `json:"detail,omitempty"`
 }
+
+// QualityPower is the outcome of the comparison for a planted candidate
+// that is [PlantedDropFactor] times max_drop worse than the baseline but
+// as noisy as the real one: its per-item difference is the observed
+// difference, recentred to mean zero, plus the change from moving the
+// baseline's score that much worse (clamped to the metric's range, so an
+// item at the floor cannot degrade). A verdict that cannot tell that
+// candidate from an acceptable one has no detection power:
+// [Quality.Decide] withholds a PASS whose planted verdict is also PASS.
+type QualityPower struct {
+	PlantedDrop      float64        `json:"planted_drop"`
+	PlantedMeanDelta float64        `json:"planted_mean_delta"`
+	PlantedCI95      [2]float64     `json:"planted_ci95"`
+	PlantedVerdict   QualityVerdict `json:"planted_verdict"`
+}
+
+// PlantedDropFactor scales max_drop to the planted degradation.
+const PlantedDropFactor = 2
+
+// QualityTail summarizes the per-item worsening w[i]: base minus candidate
+// for a higher-is-better metric, candidate minus base otherwise, so a
+// positive w[i] is a loss. A mean hides a single bad item; the tail does
+// not. P99 is the nearest-rank 99th percentile, Max the largest w[i], and
+// Over the number of items with w[i] > max_drop. Maxima are comparable
+// only between tails of equal N.
+type QualityTail struct {
+	N    int64   `json:"n"`
+	P99  float64 `json:"p99"`
+	Max  float64 `json:"max"`
+	Over int64   `json:"over"`
+}
+
+// A QualityItem is one of the items that worsened most: its ID and its
+// baseline and candidate scores (averaged over runs).
+type QualityItem struct {
+	Item string  `json:"item"`
+	Base float64 `json:"base"`
+	Cand float64 `json:"cand"`
+}
+
+// QualityWorstItems is the number of items Worst records.
+const QualityWorstItems = 5
+
+// Detail tags, joined by "; " in the order listed.
+const (
+	qualityTagOutlier = "item outlier"
+	qualityTagNoPower = "no detection power"
+)
 
 // QualityEvalDigest returns the digest that pins an evaluation: the
 // SHA-256 of the evaluation set's bytes, the scorer's name and version, the
@@ -153,9 +210,13 @@ func PairedQualityGateDigest(q Quality) string {
 		"pcg_stream":          "0x9e3779b97f4a7c15",
 		"seed":                strconv.FormatUint(q.Seed, 10),
 		"statistic":           "mean_paired_delta_ci95_percentile",
+		"power":               "planted_shift_" + strconv.Itoa(PlantedDropFactor) + "x_max_drop",
 	}
 	if q.K != 0 {
 		p["k"] = strconv.Itoa(q.K)
+	}
+	if q.MaxItemDrop != 0 {
+		p["max_item_drop"] = strconv.FormatFloat(q.MaxItemDrop, 'g', -1, 64)
 	}
 	return GateDefinitionDigest(CheckPairedQuality, p)
 }
@@ -214,6 +275,62 @@ func DecideQuality(metric QualityMetric, n, minN int64, ci95 [2]float64, maxDrop
 	}
 }
 
+// Decide returns the section's verdict and detail from its recorded
+// fields, in order of precedence:
+//
+//   - WITHHELD when n < min_n;
+//   - FAIL when max_item_drop > 0 and tail.max > max_item_drop: one item
+//     worsened by more than allowed, whatever the mean;
+//   - the interval's verdict, [DecideQuality], except that a PASS whose
+//     planted verdict is also PASS is WITHHELD: the evaluation cannot tell
+//     a degradation of planted_drop from none.
+//
+// The detail joins, with "; ", "proxy only" for a proxy metric, "item
+// outlier" for the second case and "no detection power" for the third.
+func (q *Quality) Decide() (QualityVerdict, string) {
+	var tags []string
+	if q.Metric.Proxy() {
+		tags = append(tags, QualityProxyOnly)
+	}
+	v := DecideQuality(q.Metric, q.N, q.MinN, q.CI95, q.MaxDrop)
+	switch {
+	case q.N < q.MinN:
+		v = QualityWithheld
+	case q.MaxItemDrop > 0 && q.Tail.Max > q.MaxItemDrop:
+		v = QualityFail
+		tags = append(tags, qualityTagOutlier)
+	case v == QualityPass && q.Power.PlantedVerdict == QualityPass:
+		v = QualityWithheld
+		tags = append(tags, qualityTagNoPower)
+	}
+	return v, strings.Join(tags, "; ")
+}
+
+// worsening returns how much worse c is than b under metric: positive is a
+// loss.
+func worsening(metric QualityMetric, b, c float64) float64 {
+	if metric.HigherIsBetter() {
+		return b - c
+	}
+	return c - b
+}
+
+// plant returns c degraded by drop under metric, within its range.
+func plant(metric QualityMetric, c, drop float64) float64 {
+	if metric.HigherIsBetter() {
+		c -= drop
+	} else {
+		c += drop
+	}
+	if metric.Bounded() {
+		c = min(max(c, 0), 1)
+	}
+	if metric == MetricKLMean {
+		c = max(c, 0)
+	}
+	return c
+}
+
 // BootstrapMeanCI95 computes a two-sided 95% percentile bootstrap confidence
 // interval for the mean of samples over resamples draws from rng, with the
 // same quantile indexing as [BootstrapMedianCI95].
@@ -257,13 +374,16 @@ func mean(v []float64) float64 {
 	return s / float64(len(v))
 }
 
-// SummarizePairedQuality fills q's N, BaseMean, CandMean, MeanDelta, CI95
-// and Verdict from paired per-item scores: base[i] and cand[i] score the
-// same item. It reads q's Metric, MinN, Seed, BootstrapResamples and
-// MaxDrop, and leaves the other fields alone.
-func SummarizePairedQuality(base, cand []float64, q *Quality) error {
-	if len(base) != len(cand) {
-		return fmt.Errorf("paired quality: length mismatch (%d vs %d)", len(base), len(cand))
+// SummarizePairedQuality fills q's N, Better, BaseMean, CandMean,
+// MeanDelta, CI95, Power, Tail, Worst, Verdict and Detail from paired
+// per-item scores: base[i] and cand[i] score item items[i]. It reads q's
+// Metric, MinN, Seed, BootstrapResamples, MaxDrop and MaxItemDrop, and
+// leaves the other fields alone.
+//
+// The planted interval uses the same seed and resamples the same items.
+func SummarizePairedQuality(items []string, base, cand []float64, q *Quality) error {
+	if len(base) != len(cand) || len(items) != len(base) {
+		return fmt.Errorf("paired quality: length mismatch (%d items, %d vs %d scores)", len(items), len(base), len(cand))
 	}
 	if len(base) == 0 {
 		return errors.New("paired quality: no items")
@@ -292,10 +412,46 @@ func SummarizePairedQuality(base, cand []float64, q *Quality) error {
 	q.MeanDelta = mean(delta)
 	q.CI95 = ci
 	q.Better = q.Metric.better()
-	q.Verdict = DecideQuality(q.Metric, q.N, q.MinN, ci, q.MaxDrop)
-	if q.Metric.Proxy() {
-		q.Detail = QualityProxyOnly
+
+	drop := PlantedDropFactor * q.MaxDrop
+	pd := make([]float64, len(base))
+	for i := range base {
+		pd[i] = delta[i] - q.MeanDelta + plant(q.Metric, base[i], drop) - base[i]
 	}
+	pci, err := BootstrapMeanCI95(pd, q.BootstrapResamples, NewPCG(q.Seed))
+	if err != nil {
+		return fmt.Errorf("paired quality: planted: %w", err)
+	}
+	q.Power = QualityPower{
+		PlantedDrop:      drop,
+		PlantedMeanDelta: mean(pd),
+		PlantedCI95:      pci,
+		PlantedVerdict:   DecideQuality(q.Metric, q.N, q.MinN, pci, q.MaxDrop),
+	}
+
+	order := make([]int, len(base))
+	w := make([]float64, len(base))
+	for i := range base {
+		order[i] = i
+		w[i] = worsening(q.Metric, base[i], cand[i])
+	}
+	// Worst first; ties by item, which is the input order.
+	slices.SortStableFunc(order, func(i, j int) int { return cmpFloat(w[j], w[i]) })
+	sorted := slices.Clone(w)
+	slices.Sort(sorted)
+	n := len(sorted)
+	q.Tail = QualityTail{N: int64(n), P99: sorted[(99*n+99)/100-1], Max: sorted[n-1]}
+	for _, x := range w {
+		if x > q.MaxDrop {
+			q.Tail.Over++
+		}
+	}
+	// A fresh slice: q may be a copy sharing the recorded section's.
+	q.Worst = make([]QualityItem, 0, QualityWorstItems)
+	for _, i := range order[:min(QualityWorstItems, n)] {
+		q.Worst = append(q.Worst, QualityItem{Item: items[i], Base: base[i], Cand: cand[i]})
+	}
+	q.Verdict, q.Detail = q.Decide()
 	return nil
 }
 
@@ -354,25 +510,26 @@ func itemID(raw json.RawMessage) (string, error) {
 	return "", errors.New("item must be a string or a number")
 }
 
-// PairScores averages each item's runs and returns the per-item baseline
-// and candidate scores, ordered by item. Both maps must hold the same items.
-func PairScores(base, cand map[string][]float64) (b, c []float64, err error) {
+// PairScores averages each item's runs and returns the items, ordered, and
+// their baseline and candidate scores. Both maps must hold the same items.
+func PairScores(base, cand map[string][]float64) (items []string, b, c []float64, err error) {
 	if len(base) != len(cand) {
-		return nil, nil, fmt.Errorf("pair scores: baseline scores %d items, candidate %d", len(base), len(cand))
+		return nil, nil, nil, fmt.Errorf("pair scores: baseline scores %d items, candidate %d", len(base), len(cand))
 	}
-	items := make([]string, 0, len(base))
+	keys := make([]string, 0, len(base))
 	for id := range base {
 		if _, ok := cand[id]; !ok {
-			return nil, nil, fmt.Errorf("pair scores: item %s scored for the baseline only", id[2:])
+			return nil, nil, nil, fmt.Errorf("pair scores: item %s scored for the baseline only", id[2:])
 		}
-		items = append(items, id)
+		keys = append(keys, id)
 	}
-	slices.Sort(items)
-	for _, id := range items {
+	slices.Sort(keys)
+	for _, id := range keys {
+		items = append(items, id[2:])
 		b = append(b, mean(base[id]))
 		c = append(c, mean(cand[id]))
 	}
-	return b, c, nil
+	return items, b, c, nil
 }
 
 // A QualityRunner re-runs the [CheckPairedQuality] check of a receipt and
@@ -412,11 +569,11 @@ func (s ScoreFiles) RunQuality(_ context.Context, r *Receipt) (*Quality, error) 
 	if err != nil {
 		return nil, fmt.Errorf("run quality: candidate %w", err)
 	}
-	b, c, err := PairScores(bs, cs)
+	items, b, c, err := PairScores(bs, cs)
 	if err != nil {
 		return nil, fmt.Errorf("run quality: %w", err)
 	}
-	if err := SummarizePairedQuality(b, c, &q); err != nil {
+	if err := SummarizePairedQuality(items, b, c, &q); err != nil {
 		return nil, fmt.Errorf("run quality: %w", err)
 	}
 	return &q, nil
@@ -461,8 +618,11 @@ func (q *Quality) validate() error {
 	if q.Better != q.Metric.better() {
 		return fmt.Errorf("quality.better=%q, want %q for metric %s", q.Better, q.Metric.better(), q.Metric)
 	}
-	if q.Metric.Proxy() && q.Detail != QualityProxyOnly {
-		return fmt.Errorf("quality.detail=%q, want %q for proxy metric %s", q.Detail, QualityProxyOnly, q.Metric)
+	if !isFiniteNonNegative(q.MaxItemDrop) {
+		return fmt.Errorf("quality.max_item_drop=%v must be finite and non-negative", q.MaxItemDrop)
+	}
+	if q.MaxItemDrop != 0 && q.Metric.Bounded() {
+		return fmt.Errorf("quality.max_item_drop is set for bounded metric %s, where one changed item is a whole unit", q.Metric)
 	}
 	if q.N <= 0 {
 		return fmt.Errorf("quality.n=%d must be positive", q.N)
@@ -511,9 +671,73 @@ func (q *Quality) validate() error {
 	if !q.Verdict.Valid() {
 		return fmt.Errorf("quality.verdict: invalid verdict %q", q.Verdict)
 	}
-	if want := DecideQuality(q.Metric, q.N, q.MinN, q.CI95, q.MaxDrop); q.Verdict != want {
-		return fmt.Errorf("quality.verdict=%s contradicts n=%d, min_n=%d, ci95=[%v, %v], max_drop=%v (want %s)",
-			q.Verdict, q.N, q.MinN, q.CI95[0], q.CI95[1], q.MaxDrop, want)
+	if err := q.validateEvidence(); err != nil {
+		return err
+	}
+	want, detail := q.Decide()
+	if q.Verdict != want {
+		return fmt.Errorf("quality.verdict=%s contradicts n=%d, min_n=%d, ci95=[%v, %v], max_drop=%v, tail.max=%v, planted_verdict=%s (want %s)",
+			q.Verdict, q.N, q.MinN, q.CI95[0], q.CI95[1], q.MaxDrop, q.Tail.Max, q.Power.PlantedVerdict, want)
+	}
+	if q.Detail != detail {
+		return fmt.Errorf("quality.detail=%q, want %q", q.Detail, detail)
 	}
 	return nil
+}
+
+// validateEvidence checks the power, tail and worst-item fields against
+// each other and the section.
+func (q *Quality) validateEvidence() error {
+	p := q.Power
+	if p.PlantedDrop != PlantedDropFactor*q.MaxDrop {
+		return fmt.Errorf("quality.power.planted_drop=%v, want %d*max_drop=%v", p.PlantedDrop, PlantedDropFactor, PlantedDropFactor*q.MaxDrop)
+	}
+	if !isFinite(p.PlantedMeanDelta) || !isFinite(p.PlantedCI95[0]) || !isFinite(p.PlantedCI95[1]) {
+		return errors.New("quality.power: planted statistics must be finite")
+	}
+	if p.PlantedCI95[0] > p.PlantedMeanDelta || p.PlantedMeanDelta > p.PlantedCI95[1] {
+		return fmt.Errorf("quality.power.planted_ci95=[%v, %v] does not bracket planted_mean_delta=%v", p.PlantedCI95[0], p.PlantedCI95[1], p.PlantedMeanDelta)
+	}
+	if want := DecideQuality(q.Metric, q.N, q.MinN, p.PlantedCI95, q.MaxDrop); p.PlantedVerdict != want {
+		return fmt.Errorf("quality.power.planted_verdict=%s, want %s", p.PlantedVerdict, want)
+	}
+	t := q.Tail
+	switch {
+	case t.N != q.N:
+		return fmt.Errorf("quality.tail.n=%d, want n=%d", t.N, q.N)
+	case !isFinite(t.P99) || !isFinite(t.Max) || t.P99 > t.Max:
+		return fmt.Errorf("quality.tail: p99=%v, max=%v must be finite with p99 <= max", t.P99, t.Max)
+	case t.Over < 0 || t.Over > t.N:
+		return fmt.Errorf("quality.tail.over=%d outside [0, %d]", t.Over, t.N)
+	case (t.Over > 0) != (t.Max > q.MaxDrop):
+		return fmt.Errorf("quality.tail: over=%d disagrees with max=%v and max_drop=%v", t.Over, t.Max, q.MaxDrop)
+	}
+	if want := min(int64(QualityWorstItems), q.N); int64(len(q.Worst)) != want {
+		return fmt.Errorf("quality.worst holds %d items, want %d", len(q.Worst), want)
+	}
+	prev := math.Inf(1)
+	for i, it := range q.Worst {
+		w := worsening(q.Metric, it.Base, it.Cand)
+		if !isFinite(w) || w > prev {
+			return fmt.Errorf("quality.worst[%d] is out of order", i)
+		}
+		if i == 0 && w != t.Max {
+			return fmt.Errorf("quality.worst[0] worsens by %v, want tail.max=%v", w, t.Max)
+		}
+		if m, bad := containsHostPath(it.Item); bad {
+			return fmt.Errorf("quality.worst[%d].item contains host path %q", i, m)
+		}
+		prev = w
+	}
+	return nil
+}
+
+func cmpFloat(a, b float64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
 }
