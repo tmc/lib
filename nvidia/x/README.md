@@ -136,6 +136,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [obs/diag/hotcold](obs/diag/hotcold/) | Package hotcold measures what one SASS instruction costs by timing a kernel against a copy of itself with that instruction replaced by a NOP. |
 | [obs/diag/icacheprobe](obs/diag/icacheprobe/) | Package icacheprobe measures GPU instruction-cache capacity and miss boundaries across loop footprints. |
 | [obs/diag/kernelcheck](obs/diag/kernelcheck/) | Package kernelcheck checks compiled NVIDIA CUBIN artifacts against their static ELF/SASS launch contracts, IEEE-754 float32 numerical parity, and CUDA-event interleaved paired timing, producing and verifying kernelreceipt/v0 receipts. |
+| [obs/diag/kernelcheck/launchplan](obs/diag/kernelcheck/launchplan/) | Package launchplan captures a GPU program's launches as a declarative plan and replays the plan without the program. |
 | [obs/diag/launchprobe](obs/diag/launchprobe/) | Package launchprobe measures CUDA kernel launch latency and queue overhead. |
 | [obs/diag/mioprobe](obs/diag/mioprobe/) | Package mioprobe measures whether reading a special register costs more when many warps on one SM read special registers at once. |
 | [obs/diag/obsevidence](obs/diag/obsevidence/) | Package obsevidence holds portable measurement evidence records and claim verdicts re-exported by x/obs/diag and x/obs/diag/obsmodel. |
