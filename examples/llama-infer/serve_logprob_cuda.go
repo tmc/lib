@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -216,3 +217,41 @@ func keptOf(row []float32, samp logprob.Sampling) (int, error) {
 	return r.Kept, nil
 }
 
+// teacherForce scores tokens[from:] on slot, reading tokens[:len-1] into
+// the slot's cache at positions start.. in steps of the given kind:
+// chunk > 1 reads up to chunk tokens a step with every row an output (a
+// prefill), and chunk 1 reads one token a step (a forced decode). batch
+// rows, if any, are added to every step after the scored rows, so the
+// scored rows share the step with them. tokens[0] sits at position
+// start. The positions returned are relative to tokens: position p holds
+// tokens[p], scored from the logits after tokens[:p]. It scores the
+// recorded tokens, never the ones the step draws.
+func (s *serveStep) teacherForce(ctx context.Context, slot, start int, tokens []int32, from, chunk int, batch []serveRow, sc logprob.Scorer) ([]logprob.Position, error) {
+	if from < 1 || from > len(tokens) {
+		return nil, fmt.Errorf("teacher force from %d of %d tokens", from, len(tokens))
+	}
+	chunk = max(1, min(chunk, serveOutputRows))
+	vocab := s.cfg.VocabSize
+	rows := make([][]float32, len(tokens)-1)
+	for p := 0; p < len(tokens)-1; p += chunk {
+		n := min(chunk, len(tokens)-1-p)
+		step := make([]serveRow, 0, n+len(batch))
+		outputs := make([]int, n)
+		for i := range n {
+			step = append(step, serveRow{token: tokens[p+i], slot: slot, pos: start + p + i, prompt: chunk > 1})
+			outputs[i] = i
+		}
+		step = append(step, batch...)
+		if _, err := s.run(ctx, step, outputs); err != nil {
+			return nil, err
+		}
+		host := make([]float32, n*vocab)
+		if err := s.dev.WithContext(func() error { return s.logits.Slice(0, n*vocab).CopyToHost(host) }); err != nil {
+			return nil, err
+		}
+		for i := range n {
+			rows[p+i] = host[i*vocab : (i+1)*vocab]
+		}
+	}
+	return sc.TeacherForce(rows, tokens, from)
+}
