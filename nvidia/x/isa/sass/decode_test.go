@@ -445,6 +445,7 @@ func TestDecodeEdgeCasesAndRegressions(t *testing.T) {
 var (
 	genStrBlobRE = regexp.MustCompile(`strBlob:\s*("(?:\\.|[^"\\])*"),`)
 	genStrOffRE  = regexp.MustCompile(`strOff:\s*\[\]uint32\{([^}]*)\}`)
+	genNameRE    = regexp.MustCompile(`^[A-Za-z0-9_.]*$`)
 )
 
 func TestNoDescriptorTextCommitted(t *testing.T) {
@@ -506,10 +507,12 @@ func TestNoDescriptorTextCommitted(t *testing.T) {
 					t.Fatalf("%s: parse strOff[%d]: %v", path, i, err)
 				}
 			}
+			// Every string is an opcode, enum, slot or field name. Anything
+			// else (operand syntax, expressions, prose) is descriptor text.
 			for i := 0; i+1 < len(offs); i++ {
 				s := blob[offs[i]:offs[i+1]]
-				if strings.ContainsAny(s, " |&`=<>()") {
-					t.Errorf("%s: strBlob[%d] = %q contains expression/whitespace characters", path, i, s)
+				if !genNameRE.MatchString(s) {
+					t.Errorf("%s: strBlob[%d] = %q is not a plain name", path, i, s)
 				}
 			}
 		}

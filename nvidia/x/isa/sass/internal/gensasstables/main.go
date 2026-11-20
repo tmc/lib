@@ -1407,17 +1407,17 @@ func parseTypeArg(typ, arg string) (omit string, force bool, hasDefImm bool, def
 	if arg == "" {
 		return "", false, false, 0
 	}
-	if m := immArgRE.FindStringSubmatch(arg); m != nil {
-		if m[2] != "" {
-			if v, err := strconv.ParseInt(m[2], 0, 64); err == nil {
-				return "", m[3] == "*", true, v
-			}
-		}
-		return "", false, false, 0
-	}
 	if strings.HasSuffix(arg, "/PRINT") {
 		force = true
 		arg = strings.TrimSuffix(arg, "/PRINT")
+	}
+	if m := immArgRE.FindStringSubmatch(arg); m != nil {
+		if m[2] != "" {
+			if v, err := strconv.ParseInt(m[2], 0, 64); err == nil {
+				return "", force || m[3] == "*", true, v
+			}
+		}
+		return "", force, false, 0
 	}
 	return strings.Trim(arg, `"`), force, false, 0
 }

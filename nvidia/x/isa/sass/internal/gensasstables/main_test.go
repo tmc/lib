@@ -60,3 +60,29 @@ func TestGeneratorReproducible(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTypeArg(t *testing.T) {
+	for _, tc := range []struct {
+		typ, arg   string
+		wantOmit   string
+		wantForce  bool
+		wantHasDef bool
+		wantDef    int64
+	}{
+		{"UImm", "", "", false, false, 0},
+		{"UImm", "4", "", false, false, 0},
+		{"UImm", "2/0", "", false, true, 0},
+		{"UImm", "2/0*", "", true, true, 0},
+		{"UImm", "2/0/PRINT", "", true, true, 0},
+		{"SImm", "11/0", "", false, true, 0},
+		{"SImm", "8/-0x10", "", false, true, -16},
+		{"REUSE", `"noreuse"`, "noreuse", false, false, 0},
+		{"Pred", `"PT"/PRINT`, "PT", true, false, 0},
+	} {
+		omit, force, hasDef, def := parseTypeArg(tc.typ, tc.arg)
+		if omit != tc.wantOmit || force != tc.wantForce || hasDef != tc.wantHasDef || def != tc.wantDef {
+			t.Errorf("parseTypeArg(%q, %q) = %q, %v, %v, %d; want %q, %v, %v, %d",
+				tc.typ, tc.arg, omit, force, hasDef, def, tc.wantOmit, tc.wantForce, tc.wantHasDef, tc.wantDef)
+		}
+	}
+}
