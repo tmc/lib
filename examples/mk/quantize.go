@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -640,7 +641,14 @@ func StreamRankShardsParallel(checkpointDir string, epRank, epDegree, numWorkers
 	return results, stats, nil
 }
 
+// discoverSafetensorsFiles returns the checkpoint's weight files: the
+// shards model.safetensors.index.json names when it exists, otherwise
+// every .safetensors file in dir. With an index, other .safetensors
+// files (such as a fused copy of the same weights) are never opened.
 func discoverSafetensorsFiles(dir string) ([]string, error) {
+	if indexed, err := indexedSafetensorsFiles(dir); err != nil || indexed != nil {
+		return indexed, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read checkpoint dir %s: %w", dir, err)
@@ -854,4 +862,42 @@ func runQuantizeCmd(args []string, stdout, stderr io.Writer) error {
 		"Converted %d tensors into %d shards (%d -> %d bytes, format=%s)\n",
 		stats.TensorsTotal, stats.NumShards, stats.InputBytes, stats.OutputBytes, *format)
 	return err
+}
+
+// indexedSafetensorsFiles returns the sorted shard paths named by
+// dir/model.safetensors.index.json, or nil when there is no index.
+func indexedSafetensorsFiles(dir string) ([]string, error) {
+	path := filepath.Join(dir, "model.safetensors.index.json")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read safetensors index: %w", err)
+	}
+	var idx SafetensorsIndex
+	if err := json.Unmarshal(b, &idx); err != nil {
+		return nil, fmt.Errorf("parse safetensors index %s: %w", path, err)
+	}
+	seen := make(map[string]bool)
+	var files []string
+	for tensor, shard := range idx.WeightMap {
+		if shard == "" || filepath.Base(shard) != shard {
+			return nil, fmt.Errorf("safetensors index %s: tensor %q maps to invalid shard %q", path, tensor, shard)
+		}
+		if seen[shard] {
+			continue
+		}
+		seen[shard] = true
+		p := filepath.Join(dir, shard)
+		if _, err := os.Stat(p); err != nil {
+			return nil, fmt.Errorf("safetensors index %s: shard for %q: %w", path, tensor, err)
+		}
+		files = append(files, p)
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("safetensors index %s: empty weight_map", path)
+	}
+	sort.Strings(files)
+	return files, nil
 }

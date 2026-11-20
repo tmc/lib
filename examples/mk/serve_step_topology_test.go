@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -187,5 +188,46 @@ func TestParityVerifiedOnlyAfterCheck(t *testing.T) {
 	host.recordParity(true)
 	if host.parityVerified {
 		t.Fatal("recordParity without a device step set parityVerified")
+	}
+}
+
+func TestDiscoverSafetensorsFilesUsesIndex(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteSyntheticCheckpointDir(dir, denseTopology(), 2); err != nil {
+		t.Fatal(err)
+	}
+	// A fused copy beside the shards, as some hub snapshots carry, must
+	// never be read when the index exists.
+	if err := os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("not safetensors"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := discoverSafetensorsFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range files {
+		names = append(names, filepath.Base(f))
+	}
+	want := []string{"model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("files = %v, want %v", names, want)
+	}
+	if _, err := checkpointRawHeaders(dir); err != nil {
+		t.Fatalf("headers read past the index: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(dir, "model-00002-of-00002.safetensors")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := discoverSafetensorsFiles(dir); err == nil {
+		t.Fatal("index naming a missing shard: no error")
+	}
+	if err := os.Remove(filepath.Join(dir, "model.safetensors.index.json")); err != nil {
+		t.Fatal(err)
+	}
+	files, err = discoverSafetensorsFiles(dir)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("without index: files = %v, %v; want the 2 .safetensors files", files, err)
 	}
 }
