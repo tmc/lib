@@ -203,11 +203,16 @@ type PromotionEvaluationReport struct {
 }
 
 // RunGate1GreedyParity executes Gate 1: greedy token parity against the transformers
-// fp32 reference with the <0.1 top-2 logit margin rule.
-func RunGate1GreedyParity(ctx context.Context, engine *BatchEngine, cfg PromotionGateConfig) (Gate1Report, error) {
+// fp32 reference with the <0.1 top-2 logit margin rule. With a device step
+// bound, it records the outcome: responses carry QualNativeVerified only
+// after a pass, until the weights or the active candidate change.
+func RunGate1GreedyParity(ctx context.Context, engine *BatchEngine, cfg PromotionGateConfig) (report Gate1Report, err error) {
 	if engine == nil {
 		return Gate1Report{}, errors.New("gate 1: nil engine")
 	}
+	defer func() {
+		engine.recordParity(err == nil && report.Passed)
+	}()
 	marginLimit := cfg.Top2LogitTieMargin
 	if marginLimit <= 0 {
 		marginLimit = DefaultTop2LogitTieMargin
@@ -239,7 +244,7 @@ func RunGate1GreedyParity(ctx context.Context, engine *BatchEngine, cfg Promotio
 		tokLimit = cfg.ParityTokenLimit
 	}
 
-	report := Gate1Report{
+	report = Gate1Report{
 		Passed:          true,
 		PromptsChecked:  promptCount,
 		TokensPerPrompt: tokLimit,
@@ -286,11 +291,6 @@ func RunGate1GreedyParity(ctx context.Context, engine *BatchEngine, cfg Promotio
 					i, divIdx, got[divIdx], p.Float32[divIdx], margin, marginLimit)
 				return report, nil
 			}
-		}
-		if engine.currentServeStep() != nil && resp.Qualification != QualNativeVerified {
-			report.Passed = false
-			report.FailureReason = fmt.Sprintf("prompt %d qualification downgraded to %q (want %q)", i, resp.Qualification, QualNativeVerified)
-			return report, nil
 		}
 	}
 	return report, nil

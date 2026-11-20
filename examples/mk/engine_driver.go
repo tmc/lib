@@ -703,6 +703,8 @@ func (e *BatchEngine) recordHostCandidateKernel(cubin []byte, symbol string) err
 	e.championLabel = e.candidateLabel
 	e.championStepPlan = *e.activeStepPlan.Clone()
 	e.championBuckets = append([]int(nil), e.recapturedBuckets...)
+	e.championParityVerified = e.parityVerified
+	e.parityVerified = false
 	e.candidateGen++
 	e.candidateLabel = fmt.Sprintf("kernel-%s-%d", symbol, e.candidateGen)
 	e.hostCandidateSym = symbol
@@ -742,7 +744,7 @@ func (e *BatchEngine) restoreChampionPlanState() {
 	e.hostSlotAliasMutant = false
 	wasCorrupted := e.hostWeightsCorrupted
 	e.hostWeightsCorrupted = false
-	e.parityVerified = true
+	e.parityVerified = e.championParityVerified
 	plan := e.activeStepPlan
 	e.mu.Unlock()
 
@@ -824,6 +826,7 @@ func (e *BatchEngine) ApplyCandidateSpec(ctx context.Context, label string, code
 	prevLabel := e.candidateLabel
 	prevPlan := *e.activeStepPlan.Clone()
 	prevBuckets := append([]int(nil), e.recapturedBuckets...)
+	prevParity := e.parityVerified
 	e.mu.Unlock()
 
 	if len(code) > 0 {
@@ -850,6 +853,8 @@ func (e *BatchEngine) ApplyCandidateSpec(ctx context.Context, label string, code
 	e.championLabel = prevLabel
 	e.championStepPlan = prevPlan
 	e.championBuckets = prevBuckets
+	e.championParityVerified = prevParity
+	e.parityVerified = false
 	if e.candidateGen <= prevGen {
 		e.candidateGen = prevGen + 1
 	}
@@ -875,6 +880,7 @@ func (e *BatchEngine) PromoteActiveToChampion() error {
 	e.championLabel = e.candidateLabel
 	e.championStepPlan = *e.activeStepPlan.Clone()
 	e.championBuckets = append([]int(nil), e.recapturedBuckets...)
+	e.championParityVerified = e.parityVerified
 	e.mu.Unlock()
 	if step := e.currentServeStep(); step != nil {
 		return step.PromoteActiveToChampion()

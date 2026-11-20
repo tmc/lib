@@ -669,6 +669,16 @@ func TestNativeServeGreedyParity(t *testing.T) {
 		}
 	}()
 
+	if _, qual := engine.effectiveModeAndQual(); qual == QualNativeVerified {
+		t.Fatalf("freshly bound checkpoint stamps %s before any parity check", QualNativeVerified)
+	}
+	gateCfg := DefaultPromotionGateConfig()
+	gateCfg.ParityReferencePath = filepath.Join("testdata", "serve_parity_ref_1b.json")
+	g1, err := RunGate1GreedyParity(context.Background(), engine, gateCfg)
+	if err != nil || !g1.Passed {
+		t.Fatalf("RunGate1GreedyParity = %+v, %v; want a pass", g1, err)
+	}
+
 	ts := httptest.NewServer(NewServer(engine))
 	defer ts.Close()
 

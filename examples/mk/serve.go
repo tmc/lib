@@ -790,15 +790,19 @@ type BatchEngine struct {
 	serveStep       *CheckpointServeStep
 	candidateDriver *EngineCandidateDriver
 
-	mu                   sync.Mutex
-	parityVerified       bool
-	activeSlots          int
-	maxActiveBatchSize   int
-	totalIterations      int64
-	totalSlotSteps       int64
-	totalRequests        int64
-	totalTokensGenerated int64
-	reqCounter           int64
+	mu sync.Mutex
+	// parityVerified records that RunGate1GreedyParity passed against the
+	// bound weights and the active candidate. It starts false.
+	// championParityVerified is the same for the champion.
+	parityVerified         bool
+	championParityVerified bool
+	activeSlots            int
+	maxActiveBatchSize     int
+	totalIterations        int64
+	totalSlotSteps         int64
+	totalRequests          int64
+	totalTokensGenerated   int64
+	reqCounter             int64
 
 	candidateGen         uint64
 	candidateLabel       string
@@ -879,7 +883,9 @@ func (e *BatchEngine) BindCheckpointDirectory(dir string, t *Topology, maxSeqLen
 	e.mu.Lock()
 	prev := e.serveStep
 	e.serveStep = step
-	e.parityVerified = true
+	// No check has run against these weights yet; RunGate1GreedyParity
+	// sets this when one passes.
+	e.parityVerified = false
 	e.cfg.Topology = step.topo
 	e.cfg.ExecutionMode = ModeNative
 	e.cfg.RequireNative = true
@@ -916,14 +922,14 @@ func (e *BatchEngine) CorruptWeightsForTest(corrupt bool) error {
 	}
 	e.mu.Lock()
 	e.hostWeightsCorrupted = corrupt
-	e.parityVerified = !corrupt
+	verified := !corrupt && (step == nil || e.parityVerified)
 	rt := e.policyRuntime
 	if rt == nil {
 		rt = e.PolicyRuntime
 	}
 	e.mu.Unlock()
 	if rt != nil {
-		rt.SetRealCheckpointStatus(true, !corrupt)
+		rt.SetRealCheckpointStatus(true, verified)
 	}
 	return nil
 }
@@ -2705,4 +2711,24 @@ func runServeCmd(args []string, stdout, stderr io.Writer) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return srv.Serve(ln)
+}
+
+// recordParity records the outcome of a parity check against the bound
+// device step's current weights and candidate.
+func (e *BatchEngine) recordParity(passed bool) {
+	e.mu.Lock()
+	if e.serveStep == nil {
+		e.mu.Unlock()
+		return
+	}
+	e.parityVerified = passed
+	step := e.serveStep
+	rt := e.policyRuntime
+	if rt == nil {
+		rt = e.PolicyRuntime
+	}
+	e.mu.Unlock()
+	if rt != nil {
+		rt.SetRealCheckpointStatus(true, passed && !step.WeightsCorrupted())
+	}
 }

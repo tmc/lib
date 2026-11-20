@@ -164,3 +164,28 @@ func TestNewCheckpointServeStepRefusesTopology(t *testing.T) {
 		t.Fatal("nil topology accepted")
 	}
 }
+
+func TestParityVerifiedOnlyAfterCheck(t *testing.T) {
+	e := &BatchEngine{serveStep: &CheckpointServeStep{}}
+	qual := func() string {
+		_, q := e.effectiveModeAndQual()
+		return q
+	}
+	if q := qual(); q == QualNativeVerified {
+		t.Fatalf("bound step without a check stamps %s", q)
+	}
+	e.recordParity(true)
+	if q := qual(); q != QualNativeVerified {
+		t.Fatalf("after a passed check: qualification %s, want %s", q, QualNativeVerified)
+	}
+	e.recordParity(false)
+	if q := qual(); q == QualNativeVerified {
+		t.Fatalf("after a failed check: qualification %s", q)
+	}
+
+	host := &BatchEngine{}
+	host.recordParity(true)
+	if host.parityVerified {
+		t.Fatal("recordParity without a device step set parityVerified")
+	}
+}
