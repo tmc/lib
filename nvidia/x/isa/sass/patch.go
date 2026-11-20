@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/host/cubin"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 )
 
@@ -30,9 +31,6 @@ const (
 
 	// FlightModeFull traces full instructions/events.
 	FlightModeFull uint32 = 2
-
-	// attrExitInstrOffsets is EIATTR_EXIT_INSTR_OFFSETS (0x1c) in .nv.info.
-	attrExitInstrOffsets = 0x1c
 
 	// maxArchGPR is the highest allocatable GPR index on sm_121a (R255 is RZ).
 	maxArchGPR = 255
@@ -220,97 +218,103 @@ func PatchCubinEntryExit(cubin []byte, kernelName string) ([]byte, error) {
 
 // PatchCubinEntryExitWithConfig injects entry and pre-EXIT BRA trampolines into the cubin
 // with the provided initial PatchConfig in __iket_flight_cfg.
-func PatchCubinEntryExitWithConfig(cubin []byte, kernelName string, cfg PatchConfig) ([]byte, error) {
+//
+// The cave is appended to .text.<kernelName> through [cubin.File.ReplaceText],
+// which updates the section and symbol sizes and lays out the sections after
+// it. The kernel's .nv.capmerc.text.<kernelName> section, which the new code
+// would leave stale, is stripped.
+func PatchCubinEntryExitWithConfig(image []byte, kernelName string, cfg PatchConfig) ([]byte, error) {
 	if cfg.Mode != FlightModeOff && cfg.Mode != FlightModeEntryExit {
 		return nil, fmt.Errorf("%w: %d", ErrUnsupportedFlightMode, cfg.Mode)
 	}
-	raw, err := parseRawELF(cubin)
+	f, err := cubin.Parse(image)
 	if err != nil {
 		return nil, fmt.Errorf("cudasass: parse cubin: %w", err)
 	}
+	if f.Header.Machine != elf.EM_CUDA {
+		return nil, fmt.Errorf("%w: %v", ErrUnsupportedMachine, f.Header.Machine)
+	}
 
 	textName := TextSectionName(kernelName)
-	textSec := raw.findSection(textName)
+	textSec := f.Section(textName)
 	if textSec == nil {
 		return nil, fmt.Errorf("%w: %s", ErrTextSectionAbsent, textName)
 	}
-	if textSec.shFlags&uint64(elf.SHF_EXECINSTR) == 0 {
+	if textSec.Flags&elf.SHF_EXECINSTR == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrSectionNotCode, textName)
 	}
-	if textSec.shType == uint32(elf.SHT_NOBITS) || len(textSec.data) == 0 {
+	if textSec.Type == elf.SHT_NOBITS || len(textSec.Data) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrSectionNotInFile, textName)
 	}
-	if len(textSec.data)%instructionSize != 0 {
-		return nil, fmt.Errorf("%w: %s size %d is not a multiple of instruction size", ErrPatchUnaligned, textName, len(textSec.data))
+	if len(textSec.Data)%instructionSize != 0 {
+		return nil, fmt.Errorf("%w: %s size %d is not a multiple of instruction size", ErrPatchUnaligned, textName, len(textSec.Data))
 	}
-	if raw.symtabIdx < 0 || raw.strtabIdx < 0 || raw.strtabIdx >= len(raw.sections) {
-		return nil, fmt.Errorf("%w: missing symbol table", ErrKernelSymbolAbsent)
-	}
-	if raw.findSymbol(kernelName) == nil {
+	if f.Symbol(kernelName) < 0 {
 		return nil, fmt.Errorf("%w: %s", ErrKernelSymbolAbsent, kernelName)
 	}
 	const caveDescConstEnd = 0x360
 	c0Name := ".nv.constant0." + kernelName
-	c0Sec := raw.findSection(c0Name)
-	if c0Sec == nil || c0Sec.shType == uint32(elf.SHT_NOBITS) || len(c0Sec.data) < caveDescConstEnd {
+	if c0 := f.Section(c0Name); c0 == nil || len(c0.Data) < caveDescConstEnd {
 		gotLen := 0
-		if c0Sec != nil {
-			gotLen = len(c0Sec.data)
+		if c0 != nil {
+			gotLen = len(c0.Data)
 		}
 		return nil, fmt.Errorf("%w: %s size %#x < %#x", ErrMissingConstant0Offset, c0Name, gotLen, caveDescConstEnd)
 	}
+	f.StripCapmerc(kernelName)
+	tx, err := f.Text(kernelName)
+	if err != nil {
+		return nil, fmt.Errorf("cudasass: %w", err)
+	}
+	code := tx.Code
 
 	// Locate and validate entry instruction at offset 0.
-	entryDisplaced := make([]byte, instructionSize)
-	copy(entryDisplaced, textSec.data[0:instructionSize])
+	entryDisplaced := bytes.Clone(code[:instructionSize])
 	if err := validateDisplacedEntry(0, entryDisplaced); err != nil {
 		return nil, err
 	}
 
 	// Locate and validate all EXIT instructions.
-	exits, err := raw.locateExits(kernelName, textSec)
+	exits, err := locateExits(textName, code, tx.CodeAttrs[cubin.AttrExitOffsets])
 	if err != nil {
 		return nil, fmt.Errorf("cudasass: locate exits for %s: %w", kernelName, err)
 	}
 
 	// Validate register budget against sm_121a arch limit.
-	currRegs, _ := raw.readRegCount(kernelName)
+	currRegs := regCount(f, kernelName)
 	const scratchRegsNeeded = 1
 	if currRegs+scratchRegsNeeded > maxArchGPR {
 		return nil, fmt.Errorf("%w: kernel %s needs %d + %d > %d", ErrRegCountExceeded, kernelName, currRegs, scratchRegsNeeded, maxArchGPR)
 	}
-	newRegCount := currRegs + scratchRegsNeeded
-	if newRegCount < caveMinRegs {
-		newRegCount = caveMinRegs
-	}
+	newRegCount := max(currRegs+scratchRegsNeeded, caveMinRegs)
 
 	// Build unconditional EXIT replay bytes because each EXIT site's BRA carries
 	// that site's original guarding predicate.
-	uncondExit := append([]byte(nil), exits[0].displaced...)
+	uncondExit := bytes.Clone(exits[0].displaced)
 	exitLo := binary.LittleEndian.Uint64(uncondExit[0:8])
 	exitLo = put(exitLo, fPred, fPredW, PTNum)
 	exitLo = put(exitLo, fPredNeg, 1, 0)
 	binary.LittleEndian.PutUint64(uncondExit[0:8], exitLo)
 
 	// Assemble sm_121a flight recorder code cave.
-	origTextLen := uint64(len(textSec.data))
-	caveOffset := origTextLen
+	caveOffset := uint64(len(code))
 	cave, err := AssembleFlightCave(caveOffset, entryDisplaced, uncondExit)
 	if err != nil {
 		return nil, err
 	}
 
-	// 3. Patch entry instruction at 0x0000 with BRA caveOffset + EntryOffset.
+	// Patch entry instruction at 0x0000 with BRA caveOffset + EntryOffset.
 	braEntry, err := EncodeBRA(0x0000, caveOffset+cave.EntryOffset, "", ControlCode{Stall: 10, WriteBarrier: NoBarrier, ReadBarrier: NoBarrier})
 	if err != nil {
 		return nil, fmt.Errorf("cudasass: encode entry BRA: %w", err)
 	}
-	braEntryBytes := braEntry.Bytes()
-	copy(textSec.data[0:instructionSize], braEntryBytes[:])
+	b := braEntry.Bytes()
+	copy(code[0:instructionSize], b[:])
 
-	// 4. Patch all EXIT sites with BRA caveOffset + ExitOffset, preserving each
-	// exit's guarding predicate.
-	newExitOffsets := make([]uint32, len(exits))
+	// Patch all EXIT sites with BRA caveOffset + ExitOffset, preserving each
+	// exit's guarding predicate. Every exit now leaves through the cave's
+	// replayed EXIT.
+	newExitOffsets := make([]byte, 0, 4*len(exits))
 	sharedExitReplay := uint32(caveOffset + cave.ExitReplayOffset)
 	for i, ex := range exits {
 		predStr := ""
@@ -325,368 +329,48 @@ func PatchCubinEntryExitWithConfig(cubin []byte, kernelName string, cfg PatchCon
 		if err != nil {
 			return nil, fmt.Errorf("cudasass: encode exit BRA[%d]: %w", i, err)
 		}
-		braExitBytes := braExit.Bytes()
-		copy(textSec.data[ex.offset:ex.offset+instructionSize], braExitBytes[:])
-		newExitOffsets[i] = sharedExitReplay
+		b := braExit.Bytes()
+		copy(code[ex.offset:ex.offset+instructionSize], b[:])
+		newExitOffsets = binary.LittleEndian.AppendUint32(newExitOffsets, sharedExitReplay)
+	}
+	tx.Code = append(code, cave.Code...)
+	if _, ok := tx.CodeAttrs[cubin.AttrExitOffsets]; ok {
+		tx.CodeAttrs[cubin.AttrExitOffsets] = newExitOffsets
 	}
 
-	// 5. Append cave to text section.
-	raw.insertBytesAt(textSec.shOffset+textSec.shSize, cave.Code, textSec.index)
-
-	// 6. Update .nv.info.<kernelName> EIATTR_EXIT_INSTR_OFFSETS for all exits.
-	raw.updateExitOffsets(kernelName, newExitOffsets)
-
-	// 7. Update .nv.info AttrRegCount.
-	raw.updateRegCount(kernelName, newRegCount)
-
-	// 8. Update symbol table kernel function size.
-	raw.updateKernelSymbolSize(kernelName, uint64(len(cave.Code)))
-
-	// 8. Add or update .nv.global symbol __iket_flight_cfg
-	raw.ensureFlightConfig(cfg)
-
-	// 10. Emit .rela.text.<kernelName> relocations for __iket_flight_cfg
-	if err := raw.ensureRelaTextSection(kernelName, cave.Relocs); err != nil {
-		return nil, fmt.Errorf("cudasass: emit relocations for %s: %w", kernelName, err)
+	if err := ensureFlightConfig(f, cfg); err != nil {
+		return nil, err
 	}
-
-	return raw.data, nil
+	for _, r := range cave.Relocs {
+		sym := f.Symbol(r.Symbol)
+		if sym < 0 {
+			return nil, fmt.Errorf("cudasass: relocation symbol %q not found in .symtab", r.Symbol)
+		}
+		tx.Relocs = append(tx.Relocs, cubin.Reloc{Offset: r.Offset, Sym: uint32(sym), Type: r.Type, Addend: r.Addend})
+	}
+	if err := f.ReplaceText(kernelName, tx); err != nil {
+		return nil, fmt.Errorf("cudasass: %w", err)
+	}
+	if currRegs < newRegCount && regCount(f, kernelName) > 0 {
+		if err := f.SetModuleAttr(kernelName, cubin.AttrRegCount, newRegCount); err != nil {
+			return nil, fmt.Errorf("cudasass: %w", err)
+		}
+	}
+	return f.Bytes()
 }
 
-// ReadFlightConfig reads the current __iket_flight_cfg from a patched cubin.
-func ReadFlightConfig(cubin []byte) (PatchConfig, error) {
-	raw, err := parseRawELF(cubin)
-	if err != nil {
-		return PatchConfig{}, fmt.Errorf("cudasass: parse cubin: %w", err)
+// regCount returns kernel's EIATTR_REGCOUNT, or 0.
+func regCount(f *cubin.File, kernel string) uint32 {
+	info, sym := f.Section(".nv.info"), f.Symbol(kernel)
+	if info == nil || sym < 0 {
+		return 0
 	}
-	sym := raw.findSymbol(FlightCfgSymbol)
-	if sym == nil {
-		return PatchConfig{}, fmt.Errorf("cudasass: symbol %s not found", FlightCfgSymbol)
-	}
-	if int(sym.stShndx) >= len(raw.sections) {
-		return PatchConfig{}, fmt.Errorf("cudasass: invalid section index %d for %s", sym.stShndx, FlightCfgSymbol)
-	}
-	sec := raw.sections[sym.stShndx]
-	if sym.stValue+FlightCfgSize > uint64(len(sec.data)) {
-		return PatchConfig{}, fmt.Errorf("cudasass: flight config data out of range in %s", sec.name)
-	}
-	return ParsePatchConfig(sec.data[sym.stValue : sym.stValue+FlightCfgSize])
-}
-
-// WriteFlightConfig updates __iket_flight_cfg in place within a patched cubin.
-func WriteFlightConfig(cubin []byte, cfg PatchConfig) ([]byte, error) {
-	raw, err := parseRawELF(cubin)
-	if err != nil {
-		return nil, fmt.Errorf("cudasass: parse cubin: %w", err)
-	}
-	sym := raw.findSymbol(FlightCfgSymbol)
-	if sym == nil {
-		return nil, fmt.Errorf("cudasass: symbol %s not found", FlightCfgSymbol)
-	}
-	if int(sym.stShndx) >= len(raw.sections) {
-		return nil, fmt.Errorf("cudasass: invalid section index %d for %s", sym.stShndx, FlightCfgSymbol)
-	}
-	sec := raw.sections[sym.stShndx]
-	fileOff := sec.shOffset + sym.stValue
-	if fileOff+FlightCfgSize > uint64(len(raw.data)) {
-		return nil, fmt.Errorf("cudasass: flight config file offset out of range")
-	}
-	cfgBytes := cfg.Bytes()
-	copy(raw.data[fileOff:fileOff+FlightCfgSize], cfgBytes)
-	copy(sec.data[sym.stValue:sym.stValue+FlightCfgSize], cfgBytes)
-	return raw.data, nil
-}
-
-// ---------------------------------------------------------------------------
-// Low-level raw ELF manipulation engine
-// ---------------------------------------------------------------------------
-
-type rawSection struct {
-	index       int
-	name        string
-	shName      uint32
-	shType      uint32
-	shFlags     uint64
-	shAddr      uint64
-	shOffset    uint64
-	shSize      uint64
-	shLink      uint32
-	shInfo      uint32
-	shAddralign uint64
-	shEntsize   uint64
-	data        []byte
-}
-
-type rawSymbol struct {
-	name    string
-	stName  uint32
-	stInfo  byte
-	stOther byte
-	stShndx uint16
-	stValue uint64
-	stSize  uint64
-}
-
-type rawELF struct {
-	data       []byte
-	ePhoff     uint64
-	ePhentsize uint16
-	ePhnum     uint16
-	eShoff     uint64
-	eShentsize uint16
-	eShnum     uint16
-	eShstrndx  uint16
-	sections   []*rawSection
-	symtabIdx  int
-	strtabIdx  int
-}
-
-func parseRawELF(cubin []byte) (*rawELF, error) {
-	if len(cubin) < 64 || string(cubin[:4]) != elf.ELFMAG {
-		return nil, errors.New("not a valid ELF image")
-	}
-	if cubin[elf.EI_CLASS] != byte(elf.ELFCLASS64) {
-		return nil, errors.New("only 64-bit ELF images supported")
-	}
-	if cubin[elf.EI_DATA] != byte(elf.ELFDATA2LSB) {
-		return nil, errors.New("only little-endian ELF images supported")
-	}
-	if m := elf.Machine(binary.LittleEndian.Uint16(cubin[18:20])); m != elf.EM_CUDA {
-		return nil, fmt.Errorf("%w: got %v, want %v", ErrUnsupportedMachine, m, elf.EM_CUDA)
-	}
-
-	data := make([]byte, len(cubin))
-	copy(data, cubin)
-
-	ePhoff := binary.LittleEndian.Uint64(data[32:40])
-	eShoff := binary.LittleEndian.Uint64(data[40:48])
-	ePhentsize := binary.LittleEndian.Uint16(data[54:56])
-	ePhnum := binary.LittleEndian.Uint16(data[56:58])
-	eShentsize := binary.LittleEndian.Uint16(data[58:60])
-	eShnum := binary.LittleEndian.Uint16(data[60:62])
-	eShstrndx := binary.LittleEndian.Uint16(data[62:64])
-
-	if eShentsize < 64 {
-		return nil, fmt.Errorf("unexpected section header size %d", eShentsize)
-	}
-	if eShnum == 0 || eShstrndx >= eShnum {
-		return nil, errors.New("invalid section header string table index")
-	}
-	shTableSize := uint64(eShnum) * uint64(eShentsize)
-	if eShoff > uint64(len(data)) || shTableSize > uint64(len(data))-eShoff {
-		return nil, errors.New("section header table truncated")
-	}
-	if ePhnum > 0 {
-		if ePhentsize < 56 {
-			return nil, fmt.Errorf("unexpected program header size %d", ePhentsize)
-		}
-		phTableSize := uint64(ePhnum) * uint64(ePhentsize)
-		if ePhoff > uint64(len(data)) || phTableSize > uint64(len(data))-ePhoff {
-			return nil, errors.New("program header table truncated")
+	for _, r := range info.Attrs {
+		if r.Attr == cubin.AttrRegCount && r.Format == elfinspect.FormatSVal && len(r.Value) == 8 && binary.LittleEndian.Uint32(r.Value) == uint32(sym) {
+			return binary.LittleEndian.Uint32(r.Value[4:])
 		}
 	}
-
-	// Read shstrtab first
-	shstrHdr := eShoff + uint64(eShstrndx)*uint64(eShentsize)
-	shstrOff := binary.LittleEndian.Uint64(data[shstrHdr+24 : shstrHdr+32])
-	shstrSz := binary.LittleEndian.Uint64(data[shstrHdr+32 : shstrHdr+40])
-	if shstrOff > uint64(len(data)) || shstrSz > uint64(len(data))-shstrOff {
-		return nil, errors.New("shstrtab section truncated")
-	}
-	shstrData := data[shstrOff : shstrOff+shstrSz]
-	getShstr := func(off uint32) string {
-		if int(off) >= len(shstrData) {
-			return ""
-		}
-		end := bytes.IndexByte(shstrData[off:], 0)
-		if end < 0 {
-			return string(shstrData[off:])
-		}
-		return string(shstrData[off : int(off)+end])
-	}
-
-	var sections []*rawSection
-	symtabIdx := -1
-	for i := 0; i < int(eShnum); i++ {
-		h := eShoff + uint64(i)*uint64(eShentsize)
-		shName := binary.LittleEndian.Uint32(data[h : h+4])
-		shType := binary.LittleEndian.Uint32(data[h+4 : h+8])
-		shFlags := binary.LittleEndian.Uint64(data[h+8 : h+16])
-		shAddr := binary.LittleEndian.Uint64(data[h+16 : h+24])
-		shOffset := binary.LittleEndian.Uint64(data[h+24 : h+32])
-		shSize := binary.LittleEndian.Uint64(data[h+32 : h+40])
-		shLink := binary.LittleEndian.Uint32(data[h+40 : h+44])
-		shInfo := binary.LittleEndian.Uint32(data[h+44 : h+48])
-		shAddralign := binary.LittleEndian.Uint64(data[h+48 : h+56])
-		shEntsize := binary.LittleEndian.Uint64(data[h+56 : h+64])
-
-		var secData []byte
-		if shType != uint32(elf.SHT_NOBITS) && shSize > 0 {
-			if shOffset > uint64(len(data)) || shSize > uint64(len(data))-shOffset {
-				return nil, fmt.Errorf("section %d data out of range", i)
-			}
-			secData = data[shOffset : shOffset+shSize]
-		}
-		s := &rawSection{
-			index:       i,
-			name:        getShstr(shName),
-			shName:      shName,
-			shType:      shType,
-			shFlags:     shFlags,
-			shAddr:      shAddr,
-			shOffset:    shOffset,
-			shSize:      shSize,
-			shLink:      shLink,
-			shInfo:      shInfo,
-			shAddralign: shAddralign,
-			shEntsize:   shEntsize,
-			data:        secData,
-		}
-		sections = append(sections, s)
-		if shType == uint32(elf.SHT_SYMTAB) {
-			symtabIdx = i
-		}
-	}
-
-	strtabIdx := -1
-	if symtabIdx >= 0 {
-		strtabIdx = int(sections[symtabIdx].shLink)
-	}
-
-	return &rawELF{
-		data:       data,
-		ePhoff:     ePhoff,
-		ePhentsize: ePhentsize,
-		ePhnum:     ePhnum,
-		eShoff:     eShoff,
-		eShentsize: eShentsize,
-		eShnum:     eShnum,
-		eShstrndx:  eShstrndx,
-		sections:   sections,
-		symtabIdx:  symtabIdx,
-		strtabIdx:  strtabIdx,
-	}, nil
-}
-
-func (e *rawELF) findSection(name string) *rawSection {
-	for _, s := range e.sections {
-		if s.name == name {
-			return s
-		}
-	}
-	return nil
-}
-
-func (e *rawELF) findSymbol(name string) *rawSymbol {
-	if e.symtabIdx < 0 || e.strtabIdx < 0 {
-		return nil
-	}
-	symSec := e.sections[e.symtabIdx]
-	strSec := e.sections[e.strtabIdx]
-	if symSec == nil || strSec == nil {
-		return nil
-	}
-	numSyms := len(symSec.data) / 24
-	for i := 0; i < numSyms; i++ {
-		ent := symSec.data[i*24 : (i+1)*24]
-		stName := binary.LittleEndian.Uint32(ent[0:4])
-		stInfo := ent[4]
-		stOther := ent[5]
-		stShndx := binary.LittleEndian.Uint16(ent[6:8])
-		stValue := binary.LittleEndian.Uint64(ent[8:16])
-		stSize := binary.LittleEndian.Uint64(ent[16:24])
-
-		if int(stName) >= len(strSec.data) {
-			continue
-		}
-		end := bytes.IndexByte(strSec.data[stName:], 0)
-		var symName string
-		if end >= 0 {
-			symName = string(strSec.data[stName : int(stName)+end])
-		} else {
-			symName = string(strSec.data[stName:])
-		}
-		if symName == name {
-			return &rawSymbol{
-				name:    symName,
-				stName:  stName,
-				stInfo:  stInfo,
-				stOther: stOther,
-				stShndx: stShndx,
-				stValue: stValue,
-				stSize:  stSize,
-			}
-		}
-	}
-	return nil
-}
-
-// insertBytesAt inserts extra bytes at offset in the raw ELF image, adjusting
-// section offsets, section sizes, and section header table pointers.
-func (e *rawELF) insertBytesAt(offset uint64, extra []byte, containingSecIdx int) {
-	n := uint64(len(extra))
-	if n == 0 {
-		return
-	}
-
-	var origSecOff, origSecSize uint64
-	if containingSecIdx >= 0 && containingSecIdx < len(e.sections) {
-		origSecOff = e.sections[containingSecIdx].shOffset
-		origSecSize = e.sections[containingSecIdx].shSize
-	}
-
-	newData := make([]byte, uint64(len(e.data))+n)
-	copy(newData[:offset], e.data[:offset])
-	copy(newData[offset:offset+n], extra)
-	copy(newData[offset+n:], e.data[offset:])
-	e.data = newData
-
-	// Update program header table offset in ELF header if it shifted
-	if e.ePhoff >= offset {
-		e.ePhoff += n
-		binary.LittleEndian.PutUint64(e.data[32:40], e.ePhoff)
-	}
-
-	// Update program headers
-	if e.ePhoff > 0 && e.ePhnum > 0 && e.ePhentsize >= 56 {
-		for i := 0; i < int(e.ePhnum); i++ {
-			ph := e.ePhoff + uint64(i)*uint64(e.ePhentsize)
-			if ph+56 > uint64(len(e.data)) {
-				break
-			}
-			pOff := binary.LittleEndian.Uint64(e.data[ph+8 : ph+16])
-			pFilesz := binary.LittleEndian.Uint64(e.data[ph+32 : ph+40])
-			pMemsz := binary.LittleEndian.Uint64(e.data[ph+40 : ph+48])
-			if containingSecIdx >= 0 && pFilesz > 0 && pOff <= origSecOff && origSecOff+origSecSize <= pOff+pFilesz {
-				binary.LittleEndian.PutUint64(e.data[ph+32:ph+40], pFilesz+n)
-				binary.LittleEndian.PutUint64(e.data[ph+40:ph+48], pMemsz+n)
-			} else if pOff >= offset {
-				binary.LittleEndian.PutUint64(e.data[ph+8:ph+16], pOff+n)
-			}
-		}
-	}
-
-	// Update section table offset in ELF header if it shifted
-	if e.eShoff >= offset {
-		e.eShoff += n
-		binary.LittleEndian.PutUint64(e.data[40:48], e.eShoff)
-	}
-
-	// Update section headers
-	for i, s := range e.sections {
-		h := e.eShoff + uint64(i)*uint64(e.eShentsize)
-		if containingSecIdx >= 0 && i == containingSecIdx {
-			s.shSize += n
-			binary.LittleEndian.PutUint64(e.data[h+32:h+40], s.shSize)
-			s.data = e.data[s.shOffset : s.shOffset+s.shSize]
-		} else if s.shType != uint32(elf.SHT_NOBITS) && s.shOffset >= offset {
-			s.shOffset += n
-			binary.LittleEndian.PutUint64(e.data[h+24:h+32], s.shOffset)
-			if s.shSize > 0 {
-				s.data = e.data[s.shOffset : s.shOffset+s.shSize]
-			}
-		}
-	}
+	return 0
 }
 
 type exitSite struct {
@@ -696,52 +380,34 @@ type exitSite struct {
 	predNeg   uint64
 }
 
-func (e *rawELF) locateExits(kernelName string, textSec *rawSection) ([]exitSite, error) {
+// locateExits returns the EXIT instructions of code: those the kernel's
+// EIATTR_EXIT_INSTR_OFFSETS payload lists, or, without one, those a scan
+// for the EXIT opcode finds.
+func locateExits(textName string, code, attr []byte) ([]exitSite, error) {
 	seen := make(map[uint64]bool)
 	var offsets []uint64
-
-	infoName := ".nv.info." + kernelName
-	infoSec := e.findSection(infoName)
-	if infoSec != nil && len(infoSec.data) > 0 {
-		recs, err := elfinspect.NVInfoRecords(infoSec.data)
-		if err == nil {
-			for _, r := range recs {
-				if r.Attr == attrExitInstrOffsets && r.Format == elfinspect.FormatSVal {
-					for off := 0; off+4 <= len(r.Value); off += 4 {
-						exitOff := uint64(binary.LittleEndian.Uint32(r.Value[off : off+4]))
-						if exitOff+instructionSize <= uint64(len(textSec.data)) && !seen[exitOff] {
-							seen[exitOff] = true
-							offsets = append(offsets, exitOff)
-						}
-					}
-				}
+	for off := 0; off+4 <= len(attr); off += 4 {
+		exitOff := uint64(binary.LittleEndian.Uint32(attr[off:]))
+		if exitOff+instructionSize <= uint64(len(code)) && !seen[exitOff] {
+			seen[exitOff] = true
+			offsets = append(offsets, exitOff)
+		}
+	}
+	if len(offsets) == 0 {
+		for off := 0; off+instructionSize <= len(code); off += instructionSize {
+			if binary.LittleEndian.Uint64(code[off:])&0xfff == 0x94d {
+				offsets = append(offsets, uint64(off))
 			}
 		}
 	}
-
-	// Fall back to scanning the text section for EXIT opcode (0x94d)
 	if len(offsets) == 0 {
-		for off := 0; off+instructionSize <= len(textSec.data); off += instructionSize {
-			lo := binary.LittleEndian.Uint64(textSec.data[off : off+8])
-			if lo&0xfff == 0x94d {
-				uoff := uint64(off)
-				if !seen[uoff] {
-					seen[uoff] = true
-					offsets = append(offsets, uoff)
-				}
-			}
-		}
-	}
-
-	if len(offsets) == 0 {
-		return nil, fmt.Errorf("%w in %s", ErrNoExitInstruction, textSec.name)
+		return nil, fmt.Errorf("%w in %s", ErrNoExitInstruction, textName)
 	}
 	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
 
 	sites := make([]exitSite, 0, len(offsets))
 	for _, exitOff := range offsets {
-		displaced := make([]byte, instructionSize)
-		copy(displaced, textSec.data[exitOff:exitOff+instructionSize])
+		displaced := bytes.Clone(code[exitOff : exitOff+instructionSize])
 		if err := validateDisplacedExit(exitOff, displaced); err != nil {
 			return nil, err
 		}
@@ -756,318 +422,104 @@ func (e *rawELF) locateExits(kernelName string, textSec *rawSection) ([]exitSite
 	return sites, nil
 }
 
-func (e *rawELF) updateExitOffsets(kernelName string, newExitOffsets []uint32) {
-	infoName := ".nv.info." + kernelName
-	infoSec := e.findSection(infoName)
-	if infoSec == nil || len(infoSec.data) == 0 || len(newExitOffsets) == 0 {
-		return
+// ensureFlightConfig sets __iket_flight_cfg to cfg, adding the symbol, and
+// the .nv.global.init section and a read-write segment for it, when f
+// lacks them.
+func ensureFlightConfig(f *cubin.File, cfg PatchConfig) error {
+	b := cfg.Bytes()
+	if sym := f.Symbol(FlightCfgSymbol); sym >= 0 {
+		return writeFlightConfig(f, sym, cfg)
 	}
-	idx := 0
-	for i := 0; i+4 <= len(infoSec.data); {
-		fmtVal := infoSec.data[i]
-		attrVal := infoSec.data[i+1]
-		if inHValOrBVal(fmtVal) {
-			i += 4
-			continue
+	sec := f.SectionIndex(GlobalSection)
+	var value uint64
+	if sec >= 0 {
+		s := f.Sections[sec]
+		if s.Data == nil {
+			return fmt.Errorf("cudasass: %s has no file bytes", GlobalSection)
 		}
-		if fmtVal == elfinspect.FormatSVal {
-			if i+4 > len(infoSec.data) {
-				break
+		value = uint64(len(s.Data))
+		s.Data = append(s.Data, b...)
+	} else {
+		sec = f.AddSection(&cubin.Section{
+			Name:  GlobalSection,
+			Type:  elf.SHT_PROGBITS,
+			Flags: elf.SHF_ALLOC | elf.SHF_WRITE,
+			Align: 8,
+			Data:  b,
+		})
+		// The CUDA loader allocates device memory for .nv.global.init
+		// only when a PT_LOAD segment maps it.
+		if len(f.Progs) > 0 {
+			if _, err := f.AddSegment(elf.PT_LOAD, elf.PF_R|elf.PF_W, sec); err != nil {
+				return fmt.Errorf("cudasass: %w", err)
 			}
-			sz := int(binary.LittleEndian.Uint16(infoSec.data[i+2 : i+4]))
-			if i+4+sz > len(infoSec.data) {
-				break
-			}
-			if attrVal == attrExitInstrOffsets {
-				for off := 0; off+4 <= sz && idx < len(newExitOffsets); off += 4 {
-					fileOff := infoSec.shOffset + uint64(i+4+off)
-					binary.LittleEndian.PutUint32(e.data[fileOff:fileOff+4], newExitOffsets[idx])
-					binary.LittleEndian.PutUint32(infoSec.data[i+4+off:i+8+off], newExitOffsets[idx])
-					idx++
-				}
-			}
-			i += 4 + sz
-		} else {
-			break
 		}
 	}
+	_, err := f.AddSymbol(cubin.Symbol{
+		Name:  FlightCfgSymbol,
+		Info:  elf.ST_INFO(elf.STB_GLOBAL, elf.STT_OBJECT),
+		Shndx: elf.SectionIndex(sec),
+		Value: value,
+		Size:  FlightCfgSize,
+	})
+	if err != nil {
+		return fmt.Errorf("cudasass: %w", err)
+	}
+	return nil
 }
 
-func inHValOrBVal(fmtVal byte) bool {
-	return fmtVal == elfinspect.FormatNVal || fmtVal == elfinspect.FormatBVal || fmtVal == elfinspect.FormatHVal
+// flightConfigData returns the bytes of __iket_flight_cfg in f.
+func flightConfigData(f *cubin.File, sym int) ([]byte, error) {
+	s := f.Symbols[sym]
+	if int(s.Shndx) >= len(f.Sections) || s.Shndx == elf.SHN_UNDEF {
+		return nil, fmt.Errorf("cudasass: invalid section index %d for %s", s.Shndx, FlightCfgSymbol)
+	}
+	sec := f.Sections[s.Shndx]
+	if s.Value+FlightCfgSize > uint64(len(sec.Data)) {
+		return nil, fmt.Errorf("cudasass: flight config data out of range in %s", sec.Name)
+	}
+	return sec.Data[s.Value : s.Value+FlightCfgSize], nil
 }
 
-func (e *rawELF) readRegCount(kernelName string) (uint32, bool) {
-	infoSec := e.findSection(".nv.info")
-	if infoSec == nil || len(infoSec.data) == 0 {
-		return 0, false
+func writeFlightConfig(f *cubin.File, sym int, cfg PatchConfig) error {
+	data, err := flightConfigData(f, sym)
+	if err != nil {
+		return err
 	}
-	sym := e.findSymbol(kernelName)
-	if sym == nil {
-		return 0, false
-	}
-	symIdx := uint32(0)
-	symSec := e.sections[e.symtabIdx]
-	numSyms := len(symSec.data) / 24
-	for i := 0; i < numSyms; i++ {
-		ent := symSec.data[i*24 : (i+1)*24]
-		stName := binary.LittleEndian.Uint32(ent[0:4])
-		if stName == sym.stName {
-			symIdx = uint32(i)
-			break
-		}
-	}
-	if symIdx == 0 {
-		return 0, false
-	}
-	for i := 0; i+4 <= len(infoSec.data); {
-		fmtVal := infoSec.data[i]
-		attrVal := infoSec.data[i+1]
-		if inHValOrBVal(fmtVal) {
-			i += 4
-			continue
-		}
-		if fmtVal == elfinspect.FormatSVal {
-			if i+4 > len(infoSec.data) {
-				break
-			}
-			sz := int(binary.LittleEndian.Uint16(infoSec.data[i+2 : i+4]))
-			if i+4+sz > len(infoSec.data) {
-				break
-			}
-			if attrVal == elfinspect.AttrRegCount && sz == 8 {
-				targetSym := binary.LittleEndian.Uint32(infoSec.data[i+4 : i+8])
-				if targetSym == symIdx {
-					return binary.LittleEndian.Uint32(infoSec.data[i+8 : i+12]), true
-				}
-			}
-			i += 4 + sz
-		} else {
-			break
-		}
-	}
-	return 0, false
+	copy(data, cfg.Bytes())
+	return nil
 }
 
-func (e *rawELF) updateRegCount(kernelName string, minRegs uint32) {
-	infoSec := e.findSection(".nv.info")
-	if infoSec == nil || len(infoSec.data) == 0 {
-		return
+// ReadFlightConfig reads the current __iket_flight_cfg from a patched cubin.
+func ReadFlightConfig(image []byte) (PatchConfig, error) {
+	f, err := cubin.Parse(image)
+	if err != nil {
+		return PatchConfig{}, fmt.Errorf("cudasass: parse cubin: %w", err)
 	}
-	sym := e.findSymbol(kernelName)
-	if sym == nil {
-		return
+	sym := f.Symbol(FlightCfgSymbol)
+	if sym < 0 {
+		return PatchConfig{}, fmt.Errorf("cudasass: symbol %s not found", FlightCfgSymbol)
 	}
-
-	// Determine 1-based symbol index
-	symIdx := uint32(0)
-	symSec := e.sections[e.symtabIdx]
-	numSyms := len(symSec.data) / 24
-	for i := 0; i < numSyms; i++ {
-		ent := symSec.data[i*24 : (i+1)*24]
-		stName := binary.LittleEndian.Uint32(ent[0:4])
-		if stName == sym.stName {
-			symIdx = uint32(i)
-			break
-		}
+	data, err := flightConfigData(f, sym)
+	if err != nil {
+		return PatchConfig{}, err
 	}
-	if symIdx == 0 {
-		return
-	}
-
-	for i := 0; i+4 <= len(infoSec.data); {
-		fmtVal := infoSec.data[i]
-		attrVal := infoSec.data[i+1]
-		if inHValOrBVal(fmtVal) {
-			i += 4
-			continue
-		}
-		if fmtVal == elfinspect.FormatSVal {
-			if i+4 > len(infoSec.data) {
-				break
-			}
-			sz := int(binary.LittleEndian.Uint16(infoSec.data[i+2 : i+4]))
-			if i+4+sz > len(infoSec.data) {
-				break
-			}
-			if attrVal == elfinspect.AttrRegCount && sz == 8 {
-				targetSym := binary.LittleEndian.Uint32(infoSec.data[i+4 : i+8])
-				if targetSym == symIdx {
-					curr := binary.LittleEndian.Uint32(infoSec.data[i+8 : i+12])
-					if curr < minRegs {
-						fileOff := infoSec.shOffset + uint64(i+8)
-						binary.LittleEndian.PutUint32(e.data[fileOff:fileOff+4], minRegs)
-						binary.LittleEndian.PutUint32(infoSec.data[i+8:i+12], minRegs)
-					}
-				}
-			}
-			i += 4 + sz
-		} else {
-			break
-		}
-	}
+	return ParsePatchConfig(data)
 }
 
-func (e *rawELF) updateKernelSymbolSize(kernelName string, extraSize uint64) {
-	if e.symtabIdx < 0 {
-		return
+// WriteFlightConfig updates __iket_flight_cfg in place within a patched
+// cubin. Only the 16 bytes of the configuration change.
+func WriteFlightConfig(image []byte, cfg PatchConfig) ([]byte, error) {
+	f, err := cubin.Parse(image)
+	if err != nil {
+		return nil, fmt.Errorf("cudasass: parse cubin: %w", err)
 	}
-	symSec := e.sections[e.symtabIdx]
-	strSec := e.sections[e.strtabIdx]
-	numSyms := len(symSec.data) / 24
-	for i := 0; i < numSyms; i++ {
-		ent := symSec.data[i*24 : (i+1)*24]
-		stName := binary.LittleEndian.Uint32(ent[0:4])
-		if int(stName) >= len(strSec.data) {
-			continue
-		}
-		end := bytes.IndexByte(strSec.data[stName:], 0)
-		var symName string
-		if end >= 0 {
-			symName = string(strSec.data[stName : int(stName)+end])
-		} else {
-			symName = string(strSec.data[stName:])
-		}
-		if symName == kernelName {
-			stSize := binary.LittleEndian.Uint64(ent[16:24])
-			newSize := stSize + extraSize
-			fileOff := symSec.shOffset + uint64(i*24+16)
-			binary.LittleEndian.PutUint64(e.data[fileOff:fileOff+8], newSize)
-			binary.LittleEndian.PutUint64(symSec.data[i*24+16:i*24+24], newSize)
-			break
-		}
+	sym := f.Symbol(FlightCfgSymbol)
+	if sym < 0 {
+		return nil, fmt.Errorf("cudasass: symbol %s not found", FlightCfgSymbol)
 	}
-}
-
-func (e *rawELF) ensureFlightConfig(cfg PatchConfig) {
-	cfgBytes := cfg.Bytes()
-	sym := e.findSymbol(FlightCfgSymbol)
-	globalSec := e.findSection(GlobalSection)
-
-	if sym != nil && globalSec != nil {
-		fileOff := globalSec.shOffset + sym.stValue
-		copy(e.data[fileOff:fileOff+FlightCfgSize], cfgBytes)
-		copy(globalSec.data[sym.stValue:sym.stValue+FlightCfgSize], cfgBytes)
-		return
+	if err := writeFlightConfig(f, sym, cfg); err != nil {
+		return nil, err
 	}
-
-	// If .nv.global exists but symbol is missing:
-	if globalSec != nil && sym == nil {
-		symOffset := uint64(len(globalSec.data))
-		e.insertBytesAt(globalSec.shOffset+globalSec.shSize, cfgBytes, globalSec.index)
-		// Add symbol in strtab and symtab
-		strSec := e.sections[e.strtabIdx]
-		strOffset := uint32(len(strSec.data))
-		e.insertBytesAt(strSec.shOffset+strSec.shSize, []byte(FlightCfgSymbol+"\x00"), e.strtabIdx)
-
-		symEnt := make([]byte, 24)
-		binary.LittleEndian.PutUint32(symEnt[0:4], strOffset)
-		symEnt[4] = (byte(elf.STB_GLOBAL) << 4) | byte(elf.STT_OBJECT)
-		binary.LittleEndian.PutUint16(symEnt[6:8], uint16(globalSec.index))
-		binary.LittleEndian.PutUint64(symEnt[8:16], symOffset)
-		binary.LittleEndian.PutUint64(symEnt[16:24], FlightCfgSize)
-
-		symSec := e.sections[e.symtabIdx]
-		e.insertBytesAt(symSec.shOffset+symSec.shSize, symEnt, e.symtabIdx)
-		return
-	}
-
-	// Neither .nv.global.init nor symbol exist: create section and symbol
-	shstrSec := e.sections[e.eShstrndx]
-	shstrNameOff := uint32(len(shstrSec.data))
-	nameBytes := []byte(GlobalSection + "\x00")
-	for len(nameBytes)%8 != 0 {
-		nameBytes = append(nameBytes, 0)
-	}
-	e.insertBytesAt(shstrSec.shOffset+shstrSec.shSize, nameBytes, int(e.eShstrndx))
-
-	strSec := e.sections[e.strtabIdx]
-	strNameOff := uint32(len(strSec.data))
-	e.insertBytesAt(strSec.shOffset+strSec.shSize, []byte(FlightCfgSymbol+"\x00"), e.strtabIdx)
-
-	newSecIdx := len(e.sections)
-
-	// Add symbol entry to symtab
-	symEnt := make([]byte, 24)
-	binary.LittleEndian.PutUint32(symEnt[0:4], strNameOff)
-	symEnt[4] = (byte(elf.STB_GLOBAL) << 4) | byte(elf.STT_OBJECT)
-	binary.LittleEndian.PutUint16(symEnt[6:8], uint16(newSecIdx))
-	binary.LittleEndian.PutUint64(symEnt[8:16], 0)
-	binary.LittleEndian.PutUint64(symEnt[16:24], FlightCfgSize)
-
-	symSec := e.sections[e.symtabIdx]
-	e.insertBytesAt(symSec.shOffset+symSec.shSize, symEnt, e.symtabIdx)
-
-	// Align to 8 bytes for global data before section headers
-	pad := (8 - (e.eShoff % 8)) % 8
-	if pad > 0 {
-		e.insertBytesAt(e.eShoff, make([]byte, pad), -1)
-	}
-
-	globalDataOff := e.eShoff
-	e.insertBytesAt(e.eShoff, cfgBytes, -1)
-
-	// Create section header for .nv.global
-	shdr := make([]byte, 64)
-	binary.LittleEndian.PutUint32(shdr[0:4], shstrNameOff)
-	binary.LittleEndian.PutUint32(shdr[4:8], uint32(elf.SHT_PROGBITS))
-	binary.LittleEndian.PutUint64(shdr[8:16], uint64(elf.SHF_ALLOC|elf.SHF_WRITE))
-	binary.LittleEndian.PutUint64(shdr[16:24], 0)
-	binary.LittleEndian.PutUint64(shdr[24:32], globalDataOff)
-	binary.LittleEndian.PutUint64(shdr[32:40], FlightCfgSize)
-	binary.LittleEndian.PutUint32(shdr[40:44], 0)
-	binary.LittleEndian.PutUint32(shdr[44:48], 0)
-	binary.LittleEndian.PutUint64(shdr[48:56], 8)
-	binary.LittleEndian.PutUint64(shdr[56:64], 0)
-
-	shdrInsertPos := e.eShoff + uint64(len(e.sections))*uint64(e.eShentsize)
-	e.insertBytesAt(shdrInsertPos, shdr, -1)
-
-	// Update e_shnum in ELF header
-	e.eShnum++
-	binary.LittleEndian.PutUint16(e.data[60:62], e.eShnum)
-
-	newSec := &rawSection{
-		index:       newSecIdx,
-		name:        GlobalSection,
-		shName:      shstrNameOff,
-		shType:      uint32(elf.SHT_PROGBITS),
-		shFlags:     uint64(elf.SHF_ALLOC | elf.SHF_WRITE),
-		shAddr:      0,
-		shOffset:    globalDataOff,
-		shSize:      FlightCfgSize,
-		shAddralign: 8,
-		data:        e.data[globalDataOff : globalDataOff+FlightCfgSize],
-	}
-	e.sections = append(e.sections, newSec)
-
-	// Map .nv.global in a PT_LOAD (RW) program header so the CUDA loader allocates device memory for it.
-	if e.ePhoff != 0 && e.ePhentsize == 56 && e.ePhnum > 0 {
-		phOff := e.ePhoff
-		phSz := uint64(e.ePhentsize)
-		for i := uint16(0); i < e.ePhnum; i++ {
-			off := phOff + uint64(i)*phSz
-			if off+phSz > uint64(len(e.data)) {
-				break
-			}
-			pType := elf.ProgType(binary.LittleEndian.Uint32(e.data[off : off+4]))
-			pOffset := binary.LittleEndian.Uint64(e.data[off+8 : off+16])
-			if pType == elf.PT_PHDR || (pType == elf.PT_LOAD && pOffset == phOff) {
-				filesz := binary.LittleEndian.Uint64(e.data[off+32 : off+40])
-				memsz := binary.LittleEndian.Uint64(e.data[off+40 : off+48])
-				binary.LittleEndian.PutUint64(e.data[off+32:off+40], filesz+phSz)
-				binary.LittleEndian.PutUint64(e.data[off+40:off+48], memsz+phSz)
-			}
-		}
-		phdr := make([]byte, phSz)
-		binary.LittleEndian.PutUint32(phdr[0:4], uint32(elf.PT_LOAD))
-		binary.LittleEndian.PutUint32(phdr[4:8], uint32(elf.PF_R|elf.PF_W))
-		binary.LittleEndian.PutUint64(phdr[8:16], globalDataOff)
-		binary.LittleEndian.PutUint64(phdr[32:40], FlightCfgSize)
-		binary.LittleEndian.PutUint64(phdr[40:48], FlightCfgSize)
-		binary.LittleEndian.PutUint64(phdr[48:56], 8)
-		e.insertBytesAt(phOff+uint64(e.ePhnum)*phSz, phdr, -1)
-		e.ePhnum++
-		binary.LittleEndian.PutUint16(e.data[56:58], e.ePhnum)
-	}
+	return f.Bytes()
 }

@@ -3,6 +3,7 @@ package sass_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,10 +247,30 @@ func testPatchCubinLineInfoFallback(t *testing.T) {
 			}
 			oData, _ := sec.Data()
 			pData, _ := pSec.Data()
+			if sec.Name == ".debug_frame" {
+				// The kernel's frame entry spans the grown text.
+				oData = frameRangeFixed(oData, pData, origTextLen, patchedTextSec.Size)
+			}
 			if !bytes.Equal(oData, pData) {
 				t.Errorf("debug section %s modified in patched cubin", sec.Name)
 			}
 		}
 	}
 	t.Logf("verified fallback lineinfo/ELF section preservation on embedded cubin fixture (origTextLen=%#x patchedTextLen=%#x)", origTextLen, patchedTextSec.Size)
+}
+
+// frameRangeFixed returns orig with each 8-byte little-endian value equal
+// to oldLen replaced by newLen where patched holds newLen, the one change
+// patching makes to .debug_frame: the address range of the kernel's FDE.
+func frameRangeFixed(orig, patched []byte, oldLen, newLen uint64) []byte {
+	if len(orig) != len(patched) {
+		return orig
+	}
+	out := bytes.Clone(orig)
+	for i := 0; i+8 <= len(out); i++ {
+		if binary.LittleEndian.Uint64(out[i:]) == oldLen && binary.LittleEndian.Uint64(patched[i:]) == newLen {
+			binary.LittleEndian.PutUint64(out[i:], newLen)
+		}
+	}
+	return out
 }

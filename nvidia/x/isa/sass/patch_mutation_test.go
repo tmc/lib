@@ -308,8 +308,8 @@ func TestPatchCubinEntryExit_MutationsDetected(t *testing.T) {
 				cut     int
 				wantSub string
 			}{
-				{"empty", 0, "not a valid ELF image"},
-				{"partial_ehdr", 32, "not a valid ELF image"},
+				{"empty", 0, "not an ELF image"},
+				{"partial_ehdr", 32, "not an ELF image"},
 				{"mid_shdr_table", int(eShoff) + 32, "section header table truncated"},
 				{"mid_phdr_table", len(origCubin) - 16, "program header table truncated"},
 			}
