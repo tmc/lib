@@ -170,7 +170,23 @@ func writeGPULogits(prompt []int32, vocab int, sp *GPUScratchpad, dg *DecodeGrap
 	if err != nil {
 		return fmt.Errorf("-logits-at: %w", err)
 	}
-	step := func(tok int32, pos int) error {
+	step, read := decodeStep(vocab, sp, dg, forward)
+	rows, err := teacherForce(prompt, at, step, read)
+	if err != nil {
+		return err
+	}
+	if err := writeLogits(*logitsOutFlag, prompt, at, rows, "gpu decode step"); err != nil {
+		return err
+	}
+	fmt.Printf("LOGITS: %d positions of %d prompt tokens, decode step, to %s\n", len(at), len(prompt), *logitsOutFlag)
+	return nil
+}
+
+// decodeStep returns a teacher-forced step through the decode step, the
+// CUDA graph when there is one, else forward, and a read of the logits
+// it leaves in sp.Logits.
+func decodeStep(vocab int, sp *GPUScratchpad, dg *DecodeGraph, forward func(tok int32, pos int) (int32, error)) (step func(tok int32, pos int) error, read func() ([]float32, error)) {
+	step = func(tok int32, pos int) error {
 		if dg == nil {
 			_, err := forward(tok, pos)
 			return err
@@ -183,17 +199,9 @@ func writeGPULogits(prompt []int32, vocab int, sp *GPUScratchpad, dg *DecodeGrap
 		_, err := dg.Step(pos, nil)
 		return err
 	}
-	read := func() ([]float32, error) {
+	read = func() ([]float32, error) {
 		row := make([]float32, vocab)
 		return row, sp.Logits.CopyToHost(row)
 	}
-	rows, err := teacherForce(prompt, at, step, read)
-	if err != nil {
-		return err
-	}
-	if err := writeLogits(*logitsOutFlag, prompt, at, rows, "gpu decode step"); err != nil {
-		return err
-	}
-	fmt.Printf("LOGITS: %d positions of %d prompt tokens, decode step, to %s\n", len(at), len(prompt), *logitsOutFlag)
-	return nil
+	return step, read
 }

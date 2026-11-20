@@ -293,6 +293,9 @@ func run() (rerr error) {
 	if *logitsOutFlag == "" && *logitsRefFlag {
 		return errors.New("-logits-ref needs -logits-out")
 	}
+	if (*scoreTextFlag == "") != (*scoreOutFlag == "") || *scoreTextFlag != "" && (*logitsOutFlag != "" || *specDraftFlag > 0) {
+		return errors.New("-score-text needs -score-out, and neither -logits-out nor -draft")
+	}
 	if *logitsRefFlag {
 		if weights == nil {
 			if weights, _, err = loadWeights(effectivePath); err != nil {
@@ -771,6 +774,10 @@ func runGPUInference(
 	}
 	if *logitsOutFlag != "" {
 		return writeGPULogits(promptTokens, cfg.VocabSize, scratch, dg, forward)
+	}
+	if *scoreTextFlag != "" {
+		step, read := decodeStep(cfg.VocabSize, scratch, dg, forward)
+		return writeScores(tokenizer, cfg.MaxSeqLen, step, read)
 	}
 	if gm.eg != nil && gm.eg.pf != nil {
 		// The batched prefill runs the whole prompt when its last token
