@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/nn/logprob"
 	cudasample "github.com/tmc/lib/nvidia/x/nn/sample"
 	"sync"
 	"sync/atomic"
@@ -150,6 +151,9 @@ type stepLabel struct {
 //     boundary, before that step takes rows, and its slot is freed.
 type serveLoop struct {
 	dev stepDevice
+	// decodeLogprobs holds the recorded log-probabilities of the last
+	// step's output rows, decode rows first; nil when none are recorded.
+	decodeLogprobs []*logprob.Position
 	// maxSeqLen is the KV positions of each slot.
 	maxSeqLen int
 	// eos reports whether a token ends a sequence.
@@ -231,8 +235,9 @@ type servePrompt struct {
 	seq              serveSequence
 	state            *continuousbatch.State
 	tokens           []int32
-	next             int   // first position not yet computed
-	first            int32 // the token after the prompt, once done
+	next             int               // first position not yet computed
+	first            int32             // the token after the prompt, once done
+	firstLogprob     *logprob.Position // first's recorded log-probability, if any
 	slotMatched      int
 	prepareGen       uint64
 	prefixChecked    bool
@@ -388,7 +393,7 @@ func (l *serveLoop) finishPrompt(p *servePrompt, snapshot *servesettings.Snapsho
 	}
 	p.state.KV = p.seq
 	p.state.Position = len(p.tokens)
-	tok := continuousbatch.Token{ID: p.first, Text: text}
+	tok := continuousbatch.Token{ID: p.first, Text: text, LogProb: p.firstLogprob}
 	tok.StepID = p.firstTokenStepID
 	tok.AdmissionStepID = p.admissionStepID
 	tok.SettingsGeneration = snapshot.Generation
@@ -689,6 +694,8 @@ func (l *serveLoop) stepLocked(ctx context.Context, decode []serveRow, decodeSta
 		}
 	}
 	next, err := l.dev.run(ctx, rows, outputs, stepSamplers(decodeStates, finished), plan)
+	lps := stepLogprobs(l.dev)
+	l.decodeLogprobs = lps
 	l.mu.Lock()
 	if err != nil {
 		for _, r := range decode {
@@ -703,6 +710,7 @@ func (l *serveLoop) stepLocked(ctx context.Context, decode []serveRow, decodeSta
 			l.slotKV.invalidateSlot(pt.p.seq.slot)
 		case pt.last:
 			pt.p.first = next[j]
+			pt.p.firstLogprob = logprobAt(lps, j)
 			j++
 			if snapshot.Prefill.PrefixCache && snapshot.Generation == pt.p.prepareGen {
 				l.slotKV.commitPrompt(pt.p.seq.slot, pt.p.tokens)
@@ -906,7 +914,7 @@ func (l *serveLoop) DecodeBatch(ctx context.Context, states []*continuousbatch.S
 			text, derr = l.Detokenize(next[j])
 			detokDur += time.Since(t0)
 		}
-		tok := continuousbatch.Token{ID: next[j], Text: text}
+		tok := continuousbatch.Token{ID: next[j], Text: text, LogProb: logprobAt(l.decodeLogprobs, j)}
 		tok.SettingsGeneration = l.snapshot.Generation
 		tok.StepID = l.stepIDs.Load()
 		seq, _ := states[i].KV.(serveSequence)
