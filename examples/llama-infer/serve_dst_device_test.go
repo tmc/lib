@@ -84,6 +84,17 @@ type dstDevice struct {
 	spun string
 	// ledger, if set, is released once for each prompt endPrompt ends.
 	ledger *budget.Ledger
+	// epoch is the weights epoch: a reload of weights or an adapter
+	// changes every token KV computes, so KV of an older epoch is stale.
+	epoch int
+	// bySeq maps each prepared sequence to its request.
+	bySeq map[dstSeqKey]*continuousbatch.State
+	// emitted records, per sequence, the token the device returned
+	// after each position: the sequence's token at the next position.
+	emitted map[dstSeqKey]map[int]int32
+	// inflight is the step whose finished result a dstHold fault holds
+	// back from the loop, or nil.
+	inflight *dstStep
 	// violations are the invariants a step broke.
 	violations []string
 }
@@ -121,6 +132,13 @@ const dstSpinLimit = 256
 type dstKV struct {
 	valid bool
 	hash  uint64
+	epoch int
+}
+
+// A dstSeqKey names a sequence by its slot and generation.
+type dstSeqKey struct {
+	slot int
+	gen  uint64
 }
 
 type dstTransfer struct {
@@ -158,10 +176,14 @@ const (
 	dstFailAfter
 	// dstSlow makes the step take delay of virtual time.
 	dstSlow
+	// dstHold holds a finished step's result back from the loop until
+	// release is closed: the result is in flight, computed on the
+	// device and not yet reported.
+	dstHold
 )
 
 func (k dstFaultKind) String() string {
-	return [...]string{"none", "fail-restore", "fail-compute", "fail-store", "fail-after", "slow"}[k]
+	return [...]string{"none", "fail-restore", "fail-compute", "fail-store", "fail-after", "slow", "hold"}[k]
 }
 
 type dstFault struct {
@@ -169,6 +191,8 @@ type dstFault struct {
 	// stores is how many store transfers dstFailStore copies.
 	stores int
 	delay  time.Duration
+	// release ends a dstHold.
+	release chan struct{}
 }
 
 var (
@@ -197,6 +221,9 @@ var (
 	// dstDropLog drops every other step record, as a step log writer
 	// that loses records would.
 	dstDropLog bool
+	// dstRestoreShift restores each pool block one position late, so
+	// that the restored KV is misaligned with the prompt's positions.
+	dstRestoreShift bool
 )
 
 func newDSTDevice(slots, maxSeq, poolBlocks int, snap *servesettings.Snapshot) *dstDevice {
@@ -209,6 +236,8 @@ func newDSTDevice(slots, maxSeq, poolBlocks int, snap *servesettings.Snapshot) *
 		ended:    make(map[*continuousbatch.State]int),
 		prepared: make(map[*continuousbatch.State]int),
 		seqs:     make(map[*continuousbatch.State]serveSequence),
+		bySeq:    make(map[dstSeqKey]*continuousbatch.State),
+		emitted:  make(map[dstSeqKey]map[int]int32),
 	}
 	for i := range d.kv {
 		d.kv[i] = make([]dstKV, maxSeq)
@@ -246,14 +275,26 @@ func dstToken(h uint64) int32 {
 	return 2 + int32(h%4093)
 }
 
-// dstNext is the reference: the token a correct step returns after tokens.
-func dstNext(tokens []int32) int32 {
-	h := dstRoot
+// dstRootAt is the hash before position 0 under weights epoch e.
+func dstRootAt(e int) uint64 {
+	if e == 0 {
+		return dstRoot
+	}
+	return dstChain(dstRoot, int32(-e))
+}
+
+// dstHash is the hash of KV computed from tokens under weights epoch e.
+func dstHash(e int, tokens []int32) uint64 {
+	h := dstRootAt(e)
 	for _, t := range tokens {
 		h = dstChain(h, t)
 	}
-	return dstToken(h)
+	return h
 }
+
+// dstNext is the reference: the token a correct step under weights epoch
+// e returns after tokens.
+func dstNext(e int, tokens []int32) int32 { return dstToken(dstHash(e, tokens)) }
 
 func (d *dstDevice) violate(format string, args ...any) {
 	d.violations = append(d.violations, fmt.Sprintf(format, args...))
@@ -305,6 +346,7 @@ func (d *dstDevice) preparePromptLocked(p *servePrompt, enabled bool) {
 	defer d.mu.Unlock()
 	d.prepared[p.state]++
 	d.seqs[p.state] = p.seq
+	d.bySeq[dstSeqKey{p.seq.slot, p.seq.gen}] = p.state
 	p.prefixChecked = true
 	if !enabled || d.generic {
 		p.slotMatched = 0
@@ -430,7 +472,11 @@ func (d *dstDevice) abort() {
 func (d *dstDevice) flushRestores() {
 	for _, tr := range d.pendingRestores {
 		for _, pr := range tr.pairs {
-			copy(d.kv[tr.slot][pr[0]*servePrefixBlockTokens:], d.pool[pr[1]][:])
+			off := pr[0] * servePrefixBlockTokens
+			if dstRestoreShift {
+				off++
+			}
+			copy(d.kv[tr.slot][off:], d.pool[pr[1]][:])
 		}
 	}
 	d.pendingRestores = d.pendingRestores[:0]
@@ -472,7 +518,7 @@ func (d *dstDevice) run(ctx context.Context, rows []serveRow, outputs []int, _ [
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.busy--
+	defer func() { d.busy-- }()
 	next, err := d.runLocked(rows, outputs, gens, fault)
 	step.err = err
 	step.logged = !d.generic && d.snap.Tracing.StepLogPath != ""
@@ -496,7 +542,88 @@ func (d *dstDevice) run(ctx context.Context, rows []serveRow, outputs []int, _ [
 	default:
 		dstCover("step-prefill")
 	}
+	if fault.kind == dstHold {
+		d.inflight = &step
+		d.mu.Unlock()
+		<-fault.release
+		d.mu.Lock()
+		d.inflight = nil
+	}
 	return next, err
+}
+
+// inflightFor returns the number of tokens for st that the held step has
+// computed and not reported, and whether a step is held.
+func (d *dstDevice) inflightFor(st *continuousbatch.State) (int, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inflight == nil || d.inflight.err != nil {
+		return 0, d.inflight != nil
+	}
+	seq, ok := d.seqs[st]
+	if !ok {
+		return 0, true
+	}
+	n := 0
+	for _, o := range d.inflight.outputs {
+		if r := d.inflight.rows[o]; r.slot == seq.slot && r.seq == seq.gen {
+			n++
+		}
+	}
+	return n, true
+}
+
+// disarm clears an armed fault no step took.
+func (d *dstDevice) disarm() {
+	d.mu.Lock()
+	d.fault = dstFault{}
+	d.mu.Unlock()
+}
+
+// checkRecord checks a computing row against its sequence's token record:
+// the prompt, then the tokens the device returned for it. The row must
+// carry the record's token at its position, and the KV it attends to, at
+// positions before it, must have been computed from the record's tokens
+// under the current weights. A position or mask off by one, KV restored
+// misaligned, or KV kept across a weights reload breaks it even when
+// every token the step returns is a valid one.
+func (d *dstDevice) checkRecord(i int, r serveRow) {
+	key := dstSeqKey{r.slot, r.seq}
+	st := d.bySeq[key]
+	if st == nil {
+		return
+	}
+	dstCover("record-checked")
+	prompt := st.PromptTokenIDs
+	record := make([]int32, 0, r.pos+1)
+	for pos := 0; pos <= r.pos; pos++ {
+		if pos < len(prompt) {
+			record = append(record, prompt[pos])
+			continue
+		}
+		tok, ok := d.emitted[key][pos]
+		if !ok {
+			d.violate("step %d row %d: %s has a row at position %d, past its record of %d tokens", d.cur.id, i, st.ID, r.pos, pos)
+			return
+		}
+		record = append(record, tok)
+	}
+	if record[r.pos] != r.token {
+		d.violate("step %d row %d: %s carries token %d at position %d; its record has %d", d.cur.id, i, st.ID, r.token, r.pos, record[r.pos])
+		return
+	}
+	if r.pos == 0 {
+		return
+	}
+	kv := d.kv[r.slot][r.pos-1]
+	switch {
+	case !kv.valid:
+		d.violate("step %d row %d: %s at position %d attends to KV other than its own tokens: position %d was never computed", d.cur.id, i, st.ID, r.pos, r.pos-1)
+	case kv.epoch != d.epoch:
+		d.violate("step %d row %d: %s at position %d attends to KV other than its own tokens: stale KV from weights epoch %d under epoch %d", d.cur.id, i, st.ID, r.pos, kv.epoch, d.epoch)
+	case kv.hash != dstHash(d.epoch, record[:r.pos]):
+		d.violate("step %d row %d: %s at position %d attends to KV other than its own tokens 0..%d", d.cur.id, i, st.ID, r.pos, r.pos-1)
+	}
 }
 
 func (d *dstDevice) runLocked(rows []serveRow, outputs []int, gens []uint64, fault dstFault) ([]int32, error) {
@@ -521,15 +648,16 @@ func (d *dstDevice) runLocked(rows []serveRow, outputs []int, gens []uint64, fau
 		return nil, errDSTRestore
 	}
 	d.flushRestores()
-	for _, r := range rows {
-		prev := dstRoot
+	for i, r := range rows {
+		d.checkRecord(i, r)
+		prev := dstRootAt(d.epoch)
 		if r.pos > 0 {
 			prev = dstPoison
 			if kv := d.kv[r.slot][r.pos-1]; kv.valid {
 				prev = kv.hash
 			}
 		}
-		d.kv[r.slot][r.pos] = dstKV{valid: true, hash: dstChain(prev, r.token)}
+		d.kv[r.slot][r.pos] = dstKV{valid: true, hash: dstChain(prev, r.token), epoch: d.epoch}
 	}
 	if fault.kind == dstFailCompute {
 		d.abort()
@@ -551,6 +679,11 @@ func (d *dstDevice) runLocked(rows []serveRow, outputs []int, gens []uint64, fau
 	for i, o := range outputs {
 		r := rows[o]
 		next[i] = dstToken(d.kv[r.slot][r.pos].hash)
+		key := dstSeqKey{r.slot, r.seq}
+		if d.emitted[key] == nil {
+			d.emitted[key] = make(map[int]int32)
+		}
+		d.emitted[key][r.pos+1] = next[i]
 	}
 	return next, nil
 }

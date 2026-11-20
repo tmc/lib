@@ -39,6 +39,13 @@ import (
 //     request's own tokens, which no request can produce from KV it did not
 //     compute (see dstDevice);
 //   - no row runs outside its slot, or on a slot another sequence holds;
+//   - each row carries its sequence's recorded token at its position and
+//     attends to KV computed from the recorded tokens before it, under
+//     the current weights: no position, mask or restore is misaligned,
+//     and no KV outlives a weights reload;
+//   - a request resumed after a preemption carries exactly the tokens
+//     the preempted request was delivered, even when the preemption came
+//     with a step result in flight;
 //   - every request that failed had a reason to: its context ended, it was
 //     refused at admission for a reason that held, a step it was in
 //     failed, or a detokenization failed;
@@ -55,6 +62,12 @@ import (
 // When the sequence ends, the machine drains every request, checks that
 // each terminated, stops the loop, and the bubble's exit check reports any
 // goroutine left behind.
+//
+// serveLoop has no preemption and no weights reload; the batch owner
+// plays both, as a scheduler would, so that the properties above hold of
+// serveLoop under them. The outcomes of the requests are counted by prompt
+// length (dstOutcomeTable), since long requests are refused, cut off and
+// preempted most, and leaving them out of a measurement skews its lengths.
 
 // The machine dstMachine builds with knownBugs set adds draws that reach known,
 // unfixed bugs, so that the default machine passes until they are fixed:
@@ -83,7 +96,27 @@ var (
 	// checkGenericServing, which de0304c692 added: a requested step log
 	// or prefix cache is silently not served.
 	dstF32Bypass bool
+	// dstResumeEarly resumes a preempted request without waiting for its
+	// step result in flight: it counts the in-flight token, which the
+	// token list does not hold yet, and takes that many tokens off the
+	// end of the list, carrying [p, a, b] for [a, b, c].
+	dstResumeEarly bool
+	// dstPosSkew decodes at the position one before the sequence's
+	// next, once it has two tokens: a position off by one.
+	dstPosSkew bool
+	// dstReloadLive reloads weights with sequences still decoding,
+	// which go on attending to KV of the old weights.
+	dstReloadLive bool
+	// dstReloadKeepPrefix keeps the prefix block pool across a reload.
+	dstReloadKeepPrefix bool
+	// dstReloadKeepSlots keeps the slots' resident prompt prefixes
+	// across a reload.
+	dstReloadKeepSlots bool
 )
+
+// errDSTPreempted ends a request the batch owner preempted; a resumed
+// request continues it.
+var errDSTPreempted = errors.New("dst: preempted")
 
 const (
 	dstMaxSeq   = 64
@@ -110,6 +143,14 @@ type dstReq struct {
 	// collateral is set when a decode call failed the request after a
 	// step without its rows failed.
 	collateral bool
+	// epoch is the weights epoch the request was submitted under.
+	epoch int
+	// preempted is set when the batch owner preempted the request.
+	preempted bool
+	// origin is the preempted request this one resumes, with carried
+	// the tokens of origin the resume carried as delivered.
+	origin  *dstReq
+	carried []int32
 }
 
 // A dstSystem is the system under test of the serving machine.
@@ -143,12 +184,13 @@ type dstSystem struct {
 // device that holds only its own KV.
 type dstRef struct{}
 
-// stream returns the first n tokens a request with prompt receives.
-func (dstRef) stream(prompt []int32, n int) []int32 {
+// stream returns the first n tokens a request with prompt receives under
+// weights epoch e.
+func (dstRef) stream(e int, prompt []int32, n int) []int32 {
 	seq := slices.Clone(prompt)
 	var out []int32
 	for range n {
-		tok := dstNext(seq)
+		tok := dstNext(e, seq)
 		out = append(out, tok)
 		seq = append(seq, tok)
 	}
@@ -169,7 +211,7 @@ var dstOutputs = model.EqualFunc(
 	func(m *dstRefView) []string {
 		var out []string
 		for _, r := range m.reqs {
-			out = append(out, fmt.Sprint(r.id, m.ref.stream(r.prompt, len(r.tokens))))
+			out = append(out, fmt.Sprint(r.id, m.ref.stream(r.epoch, r.prompt, len(r.tokens))))
 		}
 		return out
 	},
@@ -184,6 +226,7 @@ type dstRefView struct {
 
 type dstRefReq struct {
 	id     string
+	epoch  int
 	prompt []int32
 	tokens []int32
 }
@@ -315,6 +358,10 @@ type dstSubmit struct {
 	after                   time.Duration
 	session                 int // 0 none, else session id
 	end                     bool
+	// A resume submits prompt, continuing origin after carried.
+	prompt  []int32
+	origin  *dstReq
+	carried []int32
 }
 
 // pick returns a choice of n drawn from one tape byte. The machine's
@@ -340,6 +387,9 @@ func drawSubmit(t *fuzztape.T, maxSeq int) dstSubmit {
 }
 
 func (s *dstSystem) prompt(d dstSubmit) []int32 {
+	if d.prompt != nil {
+		return d.prompt
+	}
 	p := slices.Clone(s.families[d.family][:min(d.length, len(s.families[d.family]))])
 	if d.diverge > 0 && d.diverge <= len(p) {
 		p[d.diverge-1] += 7
@@ -354,9 +404,13 @@ func (s *dstSystem) submit(t *fuzztape.T, subs []dstSubmit) {
 	s.waitQuiet()
 	var batch []continuousbatch.PrefillRequest
 	var reqs []*dstReq
+	s.dev.mu.Lock()
+	epoch := s.dev.epoch
+	s.dev.mu.Unlock()
 	s.mu.Lock()
 	for _, d := range subs {
-		r := &dstReq{id: fmt.Sprintf("r%d", len(s.reqs)+1), prompt: s.prompt(d), limit: d.limit, api: d.api}
+		r := &dstReq{id: fmt.Sprintf("r%d", len(s.reqs)+1), prompt: s.prompt(d), limit: d.limit, api: d.api,
+			epoch: epoch, origin: d.origin, carried: d.carried}
 		s.reqs = append(s.reqs, r)
 		if d.api && !dstAdmitPastLimit {
 			if err := checkContextLength(len(r.prompt), r.limit, s.maxSeq); err != nil {
@@ -479,12 +533,27 @@ func (s *dstSystem) reap() {
 func (s *dstSystem) decode() bool {
 	s.reap()
 	s.waitQuiet()
+	ok := s.decodeStep()
+	if ok {
+		s.reap()
+		s.settle()
+	}
+	return ok
+}
+
+// decodeStep runs the decode step of decode, without the batch owner's
+// releases and waits around it, so that it can run on a goroutine of its
+// own while the owner waits.
+func (s *dstSystem) decodeStep() bool {
 	s.mu.Lock()
 	var live []*dstReq
 	var states []*continuousbatch.State
 	for _, r := range s.reqs {
 		if r.prefilled && !r.done && len(states) < serveDecodeRows {
 			r.state.Position = len(r.prompt) + len(r.tokens) - 1
+			if dstPosSkew && len(r.tokens) >= 2 {
+				r.state.Position--
+			}
 			if seq, ok := r.state.KV.(serveSequence); ok {
 				r.lastSeq = seq
 			}
@@ -526,8 +595,6 @@ func (s *dstSystem) decode() bool {
 		}
 	}
 	s.mu.Unlock()
-	s.reap()
-	s.settle()
 	return true
 }
 
@@ -651,7 +718,7 @@ func (s *dstSystem) refView() *dstRefView {
 	defer s.mu.Unlock()
 	v := &dstRefView{ref: s.ref}
 	for _, r := range s.reqs {
-		v.reqs = append(v.reqs, dstRefReq{r.id, r.prompt, slices.Clone(r.tokens)})
+		v.reqs = append(v.reqs, dstRefReq{r.id, r.epoch, r.prompt, slices.Clone(r.tokens)})
 	}
 	return v
 }
@@ -663,7 +730,19 @@ func (s *dstSystem) checkRequests(t *fuzztape.T) {
 	defer s.mu.Unlock()
 	eofs := 0
 	for _, r := range s.reqs {
-		want := s.ref.stream(r.prompt, len(r.tokens))
+		want := s.ref.stream(r.epoch, r.prompt, len(r.tokens))
+		if o := r.origin; o != nil {
+			// The resume's output is what its origin delivered and then
+			// its own tokens, and must be the origin's stream.
+			got := append(slices.Clone(r.carried), r.tokens...)
+			want := s.ref.stream(o.epoch, o.prompt, len(got))
+			for i, tok := range got {
+				if tok != want[i] {
+					t.Fatalf("%s resumes %s: output token %d is %d, want %d: the resume carried tokens %v, and %s delivered %v",
+						r.id, o.id, i, tok, want[i], r.carried, o.id, o.tokens)
+				}
+			}
+		}
 		for i, tok := range r.tokens {
 			if tok != want[i] {
 				t.Fatalf("%s: token %d is %d, want %d: the step computed it from KV other than the request's own %d tokens", r.id, i, tok, want[i], len(r.prompt)+i)
@@ -703,6 +782,7 @@ func (s *dstSystem) checkRequests(t *fuzztape.T) {
 			}
 		case errors.Is(err, io.EOF):
 			eofs++
+		case errors.Is(err, errDSTPreempted) && r.preempted:
 		case errors.Is(err, errDSTRestore), errors.Is(err, errDSTCompute), errors.Is(err, errDSTStore), errors.Is(err, errDSTAfter):
 			if !s.inFailedStep(r) && (s.strict || !r.collateral) {
 				t.Fatalf("%s failed with %v but ran in no failed step", r.id, err)
@@ -886,7 +966,7 @@ func (s *dstSystem) checkStepLog(t *fuzztape.T) {
 			}
 			// The token may be one the request did not receive, when its
 			// detokenization failed; it must still be the right one.
-			want := s.ref.stream(r.prompt, e.TokenIdx+1)[e.TokenIdx]
+			want := s.ref.stream(r.epoch, r.prompt, e.TokenIdx+1)[e.TokenIdx]
 			if e.TokenID != want {
 				t.Fatalf("step log: step %d emitted token %d=%d for %s; want %d", rec.StepID, e.TokenIdx, e.TokenID, e.ReqID, want)
 			}
@@ -915,21 +995,9 @@ func (s *dstSystem) finish(t *fuzztape.T) {
 		s.loop.stop()
 		return
 	}
-	for i := 0; ; i++ {
-		s.waitQuiet()
-		s.reap()
-		s.waitQuiet()
-		if !s.decoding() && !s.reapable() {
-			// With no sequence decoding, drains run what is pending; a
-			// prompt still pending now is stuck.
-			break
-		}
-		if i > 4*s.maxSeq {
-			t.Fatalf("sequences still decoding after %d steps", i)
-		}
-		s.decode()
-	}
+	s.drainIdle(t)
 	s.check(t)
+	s.countOutcomes()
 	s.mu.Lock()
 	var stuck []string
 	for _, r := range s.reqs {
@@ -952,6 +1020,192 @@ func (s *dstSystem) finish(t *fuzztape.T) {
 	}
 	s.loop.stop()
 	s.settle()
+}
+
+// drainIdle decodes until no sequence decodes and none awaits release.
+// With no sequence decoding, drains run what is pending, so a prompt
+// still pending after it is stuck.
+func (s *dstSystem) drainIdle(t *fuzztape.T) {
+	for i := 0; ; i++ {
+		s.waitQuiet()
+		s.reap()
+		s.waitQuiet()
+		if !s.decoding() && !s.reapable() {
+			return
+		}
+		if i > 4*s.maxSeq {
+			t.Fatalf("sequences still decoding after %d steps", i)
+		}
+		s.decode()
+	}
+}
+
+// preempt runs a decode step whose result the device holds in flight,
+// preempts a decoding request while it is held, and resumes it as a new
+// request whose prompt is the old one's prompt and delivered tokens, as
+// a scheduler that frees a preempted sequence's KV and recomputes it
+// does. The resume waits for the result in flight, so that what it
+// carries is what the request was delivered.
+func (s *dstSystem) preempt(t *fuzztape.T) {
+	s.reap()
+	s.waitQuiet()
+	s.mu.Lock()
+	var open []*dstReq
+	for _, r := range s.reqs {
+		if r.prefilled && !r.done {
+			open = append(open, r)
+		}
+	}
+	s.mu.Unlock()
+	if len(open) == 0 {
+		t.Reject("nothing decoding")
+	}
+	r := open[pick(t, len(open))]
+	release := make(chan struct{})
+	s.dev.arm(dstFault{kind: dstHold, release: release})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.decodeStep()
+	}()
+	s.settle()
+	inflight, held := s.dev.inflightFor(r.state)
+	var carried []int32
+	early := dstResumeEarly && inflight > 0
+	if early {
+		s.mu.Lock()
+		seq := append(slices.Clone(r.prompt), r.tokens...)
+		carried = slices.Clone(seq[len(seq)-(len(r.tokens)+inflight):])
+		s.mu.Unlock()
+	}
+	close(release)
+	<-done
+	if !held {
+		s.dev.disarm()
+	}
+	s.settle()
+	if inflight > 0 {
+		dstCover("preempt-inflight")
+	}
+	s.mu.Lock()
+	if r.done {
+		s.mu.Unlock()
+		return
+	}
+	if !early {
+		carried = slices.Clone(r.tokens)
+	}
+	r.done, r.err, r.preempted = true, errDSTPreempted, true
+	limit := r.limit - len(carried)
+	sub := dstSubmit{api: r.api, limit: limit, origin: r, carried: carried,
+		prompt: append(slices.Clone(r.prompt), carried...)}
+	s.mu.Unlock()
+	s.reap()
+	if limit <= 0 || carried[len(carried)-1] == dstEOS {
+		return
+	}
+	dstCover("resume")
+	s.submit(t, []dstSubmit{sub})
+}
+
+// reload swaps the model's weights, as a weights or adapter reload does:
+// it lets the sequences decoding finish under the old weights, then
+// changes the weights epoch and forgets the KV every cache holds, which
+// the new weights would not have computed.
+func (s *dstSystem) reload(t *fuzztape.T) {
+	if !dstReloadLive {
+		s.drainIdle(t)
+	}
+	s.waitQuiet()
+	s.dev.mu.Lock()
+	s.dev.epoch++
+	if !dstReloadKeepPrefix {
+		s.dev.prefix.reset()
+	}
+	s.dev.mu.Unlock()
+	if !dstReloadKeepSlots {
+		for slot := range s.slots {
+			s.loop.invalidateSlotKV(slot)
+		}
+	}
+	dstCover("reload")
+}
+
+// dstOutcomes counts requests by prompt length and outcome, across the
+// inputs of a test. Long requests are refused, cut off and preempted
+// more often; dropping them from a measurement skews its lengths.
+var dstOutcomes struct {
+	mu sync.Mutex
+	n  map[[2]string]int
+}
+
+func dstCountOutcome(length int, outcome string) {
+	b := "65+"
+	for _, hi := range []int{16, 32, 48, 64} {
+		if length <= hi {
+			b = fmt.Sprintf("<=%d", hi)
+			break
+		}
+	}
+	dstOutcomes.mu.Lock()
+	if dstOutcomes.n == nil {
+		dstOutcomes.n = make(map[[2]string]int)
+	}
+	dstOutcomes.n[[2]string{b, outcome}]++
+	dstOutcomes.mu.Unlock()
+}
+
+// dstOutcomeTable returns the counts as lines, one per length bucket,
+// and resets them.
+func dstOutcomeTable() []string {
+	dstOutcomes.mu.Lock()
+	n := dstOutcomes.n
+	dstOutcomes.n = nil
+	dstOutcomes.mu.Unlock()
+	byBucket := make(map[string][]string)
+	for k, c := range n {
+		byBucket[k[0]] = append(byBucket[k[0]], fmt.Sprintf("%s=%d", k[1], c))
+	}
+	var lines []string
+	for _, b := range []string{"<=16", "<=32", "<=48", "<=64", "65+"} {
+		slices.Sort(byBucket[b])
+		lines = append(lines, fmt.Sprintf("prompt %s: %s", b, strings.Join(byBucket[b], " ")))
+	}
+	return lines
+}
+
+// countOutcomes counts each request's outcome by its prompt length. A
+// resume is counted with the request it resumes, as preempted.
+func (s *dstSystem) countOutcomes() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.reqs {
+		if r.origin != nil {
+			continue
+		}
+		dstCountOutcome(len(r.prompt), dstClassify(r.err, len(r.tokens), r.limit, r.preempted))
+	}
+}
+
+// dstClassify names a request's outcome.
+func dstClassify(err error, tokens, limit int, preempted bool) string {
+	switch {
+	case preempted:
+		return "preempted"
+	case err == nil && tokens >= limit:
+		return "complete"
+	case err == nil:
+		return "eos"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "canceled"
+	case strings.Contains(err.Error(), "exceeds cache capacity"):
+		return "truncated"
+	case strings.Contains(err.Error(), "maximum context length"), strings.Contains(err.Error(), "does not fit"),
+		strings.Contains(err.Error(), "no free KV slot"), errors.Is(err, continuousbatch.ErrQueueFull):
+		return "dropped"
+	default:
+		return "failed"
+	}
 }
 
 // dstMachine returns the serving machine. With knownBugs, its policies
@@ -1015,6 +1269,12 @@ func dstMachine(name string, knownBugs bool) fuzztape.Machine[*dstSystem] {
 			}
 			s.dev.arm(f)
 		}},
+		{Name: "preempt", Weight: 2, When: func(s *dstSystem) bool { return s.quiet() && s.decoding() }, Apply: func(t *fuzztape.T, s *dstSystem) {
+			s.preempt(t)
+		}},
+		{Name: "reload", When: (*dstSystem).quiet, Apply: func(t *fuzztape.T, s *dstSystem) {
+			s.reload(t)
+		}},
 		{Name: "detok-eof", When: func(s *dstSystem) bool { return s.refused == nil && s.loop.syncDetok }, Apply: func(t *fuzztape.T, s *dstSystem) {
 			s.dev.mu.Lock()
 			if !s.dev.detokFail {
@@ -1052,6 +1312,9 @@ func TestServeDST(t *testing.T) {
 	}
 	cov := dstCovered()
 	t.Logf("coverage: %v", cov)
+	for _, line := range dstOutcomeTable() {
+		t.Logf("outcomes: %s", line)
+	}
 	for _, event := range dstEvents {
 		if cov[event] == 0 {
 			t.Errorf("no input reached %s", event)
@@ -1065,6 +1328,7 @@ var dstEvents = []string{
 	"fault-fail-restore", "fault-fail-compute", "fault-fail-store", "fault-fail-after", "fault-slow",
 	"step-mixed", "step-decode", "step-prefill",
 	"capacity-error", "cancel-queued", "at-limit", "no-free-slot", "detok-eof",
+	"preempt-inflight", "resume", "reload", "record-checked",
 }
 
 func FuzzServeDST(f *testing.F) { dstMachine("FuzzServeDST", false).Fuzz(f) }

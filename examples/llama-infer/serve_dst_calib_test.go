@@ -93,7 +93,7 @@ var dstMutants = []dstMutant{
 	},
 	{
 		name: "prefixmutant_reuse", label: "TESTED", plant: setFlag(&servePrefixReuseMutant),
-		want: "from KV other than",
+		want: "KV other than",
 	},
 	{
 		name: "prefixmutant_counter", label: "TESTED", plant: setFlag(&servePrefixCounterMutant),
@@ -101,7 +101,7 @@ var dstMutants = []dstMutant{
 	},
 	{
 		name: "revert-d9cd1207db", label: "MODELED", plant: setFlag(&dstNoFlushReset),
-		want: "from KV other than",
+		want: "KV other than",
 	},
 	{
 		name: "hash-only-match", label: "MODELED",
@@ -109,7 +109,33 @@ var dstMutants = []dstMutant{
 			dstHashOnly, kvHashMask = true, 0xff
 			return func() { dstHashOnly, kvHashMask = false, ^uint64(0) }
 		},
-		want: "from KV other than",
+		want: "KV other than",
+	},
+	{
+		// Validated by forcing the trigger: every preempt holds a
+		// finished step result in flight (event preempt-inflight).
+		name: "resume-counts-inflight-token", label: "MODELED", plant: setFlag(&dstResumeEarly),
+		want: "the resume carried",
+	},
+	{
+		name: "decode-position-skew", label: "MODELED", plant: setFlag(&dstPosSkew),
+		want: "its record has",
+	},
+	{
+		name: "restore-misaligned", label: "MODELED", plant: setFlag(&dstRestoreShift),
+		want: "attends to KV other than",
+	},
+	{
+		name: "reload-with-live-sequences", label: "MODELED", plant: setFlag(&dstReloadLive),
+		want: "stale KV",
+	},
+	{
+		name: "reload-keeps-prefix-pool", label: "MODELED", plant: setFlag(&dstReloadKeepPrefix),
+		want: "stale KV",
+	},
+	{
+		name: "reload-keeps-slot-prefixes", label: "MODELED", plant: setFlag(&dstReloadKeepSlots),
+		want: "stale KV",
 	},
 	{
 		name: "step-log-drops-records", label: "MODELED", plant: setFlag(&dstDropLog),
@@ -120,7 +146,7 @@ var dstMutants = []dstMutant{
 		// restore-evicted-same-step), so most kills come from blocks
 		// stored before the rows that fill them ran.
 		name: "store-flush-before-layer-loop", label: "MODELED", plant: setFlag(&dstStoreFirst),
-		want: "from KV other than",
+		want: "KV other than",
 	},
 }
 
