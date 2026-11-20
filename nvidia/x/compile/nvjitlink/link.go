@@ -37,7 +37,8 @@ type linkResources struct {
 }
 
 // Close retries native destruction after a cleanup failure. It is safe to call
-// repeatedly or concurrently. Successful Link already closed its native resources.
+// repeatedly or concurrently. nvJitLink binds a handle to the thread that
+// created it, so a retry from another thread may itself fail. Successful Link already closed its native resources.
 // A Result returned with an error must be closed if its initial cleanup failed;
 // until then it retains the linker and input pins.
 func (r *Result) Close() error {
@@ -135,6 +136,12 @@ func link(inputs []Input, options []string, create func([]string) (linkHandle, e
 		}
 		pins.Pin(&owned[i].Data[0])
 	}
+	// nvJitLink binds a handle to the thread that created it: calling it
+	// from another thread, which a goroutine may move to at any call,
+	// crashes the library (TestLinkThreadAffinity). Keep the whole handle
+	// lifetime on one thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	h, err := create(append([]string(nil), options...))
 	if err != nil {
 		return nil, fmt.Errorf("nvjitlinkx: create: %w", err)

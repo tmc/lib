@@ -21,6 +21,10 @@ func CompilePTX(ptx []byte, arch string, opts ...string) (cubin []byte, info str
 		return nil, "", err
 	}
 	options := append([]string{"-arch=" + arch}, opts...)
+	// nvJitLink binds a handle to the thread that created it; a goroutine
+	// that moves threads between calls crashes the library.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	h, err := Create(options...)
 	if err != nil {
 		return nil, info, fmt.Errorf("nvjitlink: create compiler: %w", err)
