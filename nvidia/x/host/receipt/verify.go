@@ -267,7 +267,7 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			// Like timing, quality reproduces the verdict (decided with the
 			// receipt's min_n and max_drop), not identical scores.
 			q := r.Quality
-			obsVerdict := DecideQuality(obs.N, q.MinN, obs.CI95, q.MaxDrop)
+			obsVerdict := DecideQuality(q.Metric, obs.N, q.MinN, obs.CI95, q.MaxDrop)
 			rep.add("checks.paired-quality.verdict", qualityCheckVerdict(obsVerdict) == chk.Verdict,
 				string(chk.Verdict), string(qualityCheckVerdict(obsVerdict)), "")
 			rep.add("quality.n", obs.N == q.N, fmt.Sprintf("%d", q.N), fmt.Sprintf("%d", obs.N), "")
@@ -306,6 +306,10 @@ func statusNote(r *Receipt, rep *VerifyReport, timSkipped bool) string {
 		// A speedup bought with an unverified quality cost is not stated.
 		if r.Quality != nil && rep.Quality != ClaimReproduced {
 			return "quality unverified"
+		}
+		if r.Quality != nil && r.Quality.Metric.Proxy() {
+			// A proxy-only quality cost is stated as one.
+			return r.StatusNote() + "; quality " + QualityProxyOnly + " (" + string(r.Quality.Metric) + ")"
 		}
 		return r.StatusNote()
 	case timSkipped:

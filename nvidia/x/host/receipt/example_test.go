@@ -122,10 +122,10 @@ func ExampleGridRule_GridDims() {
 func ExampleDecideQuality() {
 	// 20 items with no change: the interval is [0, 0], but 20 items cannot
 	// show a drop of at most 1%.
-	fmt.Println(receipt.DecideQuality(20, 300, [2]float64{0, 0}, 0.01))
-	fmt.Println(receipt.DecideQuality(1000, 300, [2]float64{-0.004, 0.003}, 0.01))
-	fmt.Println(receipt.DecideQuality(1000, 300, [2]float64{-0.03, -0.02}, 0.01))
-	fmt.Println(receipt.DecideQuality(1000, 300, [2]float64{-0.02, 0}, 0.01))
+	fmt.Println(receipt.DecideQuality(receipt.MetricExactMatch, 20, 300, [2]float64{0, 0}, 0.01))
+	fmt.Println(receipt.DecideQuality(receipt.MetricExactMatch, 1000, 300, [2]float64{-0.004, 0.003}, 0.01))
+	fmt.Println(receipt.DecideQuality(receipt.MetricExactMatch, 1000, 300, [2]float64{-0.03, -0.02}, 0.01))
+	fmt.Println(receipt.DecideQuality(receipt.MetricExactMatch, 1000, 300, [2]float64{-0.02, 0}, 0.01))
 	// Output:
 	// WITHHELD
 	// PASS

@@ -63,7 +63,9 @@ receipt verdict is `PASS`. Otherwise a PASS receipt's AGREE note is
 `timing unverified (static)` when the runner skipped `paired-timing`, or
 `timing unverified` otherwise; a PASS receipt with a quality section whose
 timing was reproduced but whose quality was not reproduced has the note
-`quality unverified`, and no speedup statement; a FAIL receipt's note is `rejected`; a
+`quality unverified`, and no speedup statement; one whose quality metric is a
+proxy (`kl_mean`) and was reproduced has the speedup statement followed by
+`; quality proxy only (kl_mean)`; a FAIL receipt's note is `rejected`; a
 DISAGREE has no note.
 
 `Validate` also requires the check that backs each claim: a timing section
@@ -232,4 +234,5 @@ serializes byte for byte as before. What `cudabin verify` and
    the claims line ends `quality=<status>`, `-json` gains `quality`, and a
    speedup statement needs the quality claim reproduced
    (`-base-scores`/`-cand-scores`); otherwise the note is
-   `quality unverified`.
+   `quality unverified`. A `kl_mean` section is a proxy: its speedup note
+   ends `; quality proxy only (kl_mean)`.

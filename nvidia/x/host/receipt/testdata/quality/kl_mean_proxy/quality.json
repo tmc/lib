@@ -1,0 +1,24 @@
+{
+  "eval": "synthetic-kl_mean",
+  "eval_set_sha256": "sha256:b21e15b0f0de6d84e6ef9f18bc396a078cb60457656c1c9bfcc6461a89c24b9c",
+  "scorer": "receipt-test/kl_mean@1",
+  "eval_digest": "sha256:da17392031c91674fe9ab0117f4fa37b271c531778f9a32898a7668af6a9e33b",
+  "metric": "kl_mean",
+  "better": "lower",
+  "n": 200,
+  "min_n": 100,
+  "seed": 1,
+  "bootstrap_resamples": 2000,
+  "base_scores_sha256": "sha256:7b8eff2380eab237166a9bff1b2bb324218475b1396ab8fb83c922cc052b0172",
+  "cand_scores_sha256": "sha256:153f42a58263ef3d7d0f6293917b451ab92c9e4a8a313dce2fae5d522d53c966",
+  "base_mean": 0.000048792319930623473,
+  "cand_mean": 0.0055268300287786495,
+  "mean_delta": 0.005478037708848022,
+  "ci95": [
+    0.005363171144566511,
+    0.0056005186250458385
+  ],
+  "max_drop": 0.01,
+  "verdict": "PASS",
+  "detail": "proxy only"
+}

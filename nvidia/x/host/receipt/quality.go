@@ -23,7 +23,8 @@ const CheckPairedQuality = "paired-quality"
 const MinQualityN = 100
 
 // A QualityMetric names how each evaluation item is scored. Every metric's
-// score is higher-is-better.
+// score is higher-is-better except [MetricKLMean]'s, which is
+// lower-is-better; a section with that metric says so in its Better field.
 type QualityMetric string
 
 const (
@@ -38,11 +39,37 @@ const (
 	// neighbours (by the baseline's embeddings) that the candidate's
 	// embeddings also place in the top k.
 	MetricRecallAtK QualityMetric = "recall_at_k"
+	// MetricKLMean scores an item by the mean per-token KL divergence
+	// KL(reference || model), in nats, of the next-token distributions on a
+	// fixed text, teacher-forced; the reference is the baseline. Lower is
+	// better. It is a proxy for downstream quality, not a measure of it: a
+	// section with this metric records [QualityProxyOnly] as its detail.
+	MetricKLMean QualityMetric = "kl_mean"
 )
+
+// QualityProxyOnly is the detail of every section whose metric is a proxy
+// ([QualityMetric.Proxy]): its verdict, PASS included, says nothing about
+// a downstream evaluation.
+const QualityProxyOnly = "proxy only"
 
 // Valid reports whether m is a defined [QualityMetric].
 func (m QualityMetric) Valid() bool {
-	return m == MetricExactMatch || m == MetricMeanLogprob || m == MetricRecallAtK
+	return m == MetricExactMatch || m == MetricMeanLogprob || m == MetricRecallAtK || m == MetricKLMean
+}
+
+// HigherIsBetter reports whether a larger score under m is better.
+func (m QualityMetric) HigherIsBetter() bool { return m != MetricKLMean }
+
+// Proxy reports whether m stands in for a downstream evaluation rather
+// than being one.
+func (m QualityMetric) Proxy() bool { return m == MetricKLMean }
+
+// better returns the Better field a section with metric m records.
+func (m QualityMetric) better() string {
+	if m.HigherIsBetter() {
+		return ""
+	}
+	return "lower"
 }
 
 // Bounded reports whether every item's score under m lies in [0, 1].
@@ -72,14 +99,16 @@ func (v QualityVerdict) Valid() bool {
 // lossy candidate: one whose outputs differ from the baseline's on purpose.
 //
 // MeanDelta is the mean over items of candidate score minus baseline score,
-// and CI95 is a percentile bootstrap interval of that mean. See
-// [DecideQuality] for the verdict.
+// and CI95 is a percentile bootstrap interval of that mean. Better is
+// "lower" for a lower-is-better metric, where a drop in quality is a rise
+// in MeanDelta, and empty otherwise. See [DecideQuality] for the verdict.
 type Quality struct {
 	Eval               string         `json:"eval"`
 	EvalSetSHA256      string         `json:"eval_set_sha256"`
 	Scorer             string         `json:"scorer"`
 	EvalDigest         string         `json:"eval_digest"`
 	Metric             QualityMetric  `json:"metric"`
+	Better             string         `json:"better,omitempty"`
 	K                  int            `json:"k,omitempty"`
 	N                  int64          `json:"n"`
 	MinN               int64          `json:"min_n"`
@@ -156,22 +185,29 @@ func QualityFloor(metric QualityMetric, n int64, maxDrop float64) bool {
 }
 
 // DecideQuality returns the verdict for n items with interval ci95 of the
-// mean paired change, against the largest accepted drop maxDrop:
+// mean paired change under metric, against the largest accepted drop
+// maxDrop. For a higher-is-better metric it is
 //
 //   - WITHHELD when n < minN, whatever the interval;
 //   - PASS when ci95[0] >= -maxDrop;
 //   - FAIL when ci95[1] < -maxDrop;
 //   - WITHHELD otherwise: the interval straddles -maxDrop.
 //
-// An underpowered evaluation therefore never passes, and a candidate fails
-// only when it is worse than allowed with 95% confidence.
-func DecideQuality(n, minN int64, ci95 [2]float64, maxDrop float64) QualityVerdict {
+// For a lower-is-better metric the interval is negated first, so PASS needs
+// ci95[1] <= maxDrop and FAIL ci95[0] > maxDrop. An underpowered evaluation
+// therefore never passes, and a candidate fails only when it is worse than
+// allowed with 95% confidence.
+func DecideQuality(metric QualityMetric, n, minN int64, ci95 [2]float64, maxDrop float64) QualityVerdict {
+	lo, hi := ci95[0], ci95[1]
+	if !metric.HigherIsBetter() {
+		lo, hi = -hi, -lo
+	}
 	switch {
 	case n < minN:
 		return QualityWithheld
-	case ci95[0] >= -maxDrop:
+	case lo >= -maxDrop:
 		return QualityPass
-	case ci95[1] < -maxDrop:
+	case hi < -maxDrop:
 		return QualityFail
 	default:
 		return QualityWithheld
@@ -241,6 +277,9 @@ func SummarizePairedQuality(base, cand []float64, q *Quality) error {
 		if q.Metric.Bounded() && (b < 0 || b > 1 || c < 0 || c > 1) {
 			return fmt.Errorf("paired quality: %s score outside [0, 1] at item %d (base=%v, cand=%v)", q.Metric, i, b, c)
 		}
+		if q.Metric == MetricKLMean && (b < 0 || c < 0) {
+			return fmt.Errorf("paired quality: negative %s score at item %d (base=%v, cand=%v)", q.Metric, i, b, c)
+		}
 		delta[i] = c - b
 	}
 	ci, err := BootstrapMeanCI95(delta, q.BootstrapResamples, NewPCG(q.Seed))
@@ -252,7 +291,11 @@ func SummarizePairedQuality(base, cand []float64, q *Quality) error {
 	q.CandMean = mean(cand)
 	q.MeanDelta = mean(delta)
 	q.CI95 = ci
-	q.Verdict = DecideQuality(q.N, q.MinN, ci, q.MaxDrop)
+	q.Better = q.Metric.better()
+	q.Verdict = DecideQuality(q.Metric, q.N, q.MinN, ci, q.MaxDrop)
+	if q.Metric.Proxy() {
+		q.Detail = QualityProxyOnly
+	}
 	return nil
 }
 
@@ -415,6 +458,12 @@ func (q *Quality) validate() error {
 	} else if q.K != 0 {
 		return fmt.Errorf("quality.k=%d is set for metric %s", q.K, q.Metric)
 	}
+	if q.Better != q.Metric.better() {
+		return fmt.Errorf("quality.better=%q, want %q for metric %s", q.Better, q.Metric.better(), q.Metric)
+	}
+	if q.Metric.Proxy() && q.Detail != QualityProxyOnly {
+		return fmt.Errorf("quality.detail=%q, want %q for proxy metric %s", q.Detail, QualityProxyOnly, q.Metric)
+	}
 	if q.N <= 0 {
 		return fmt.Errorf("quality.n=%d must be positive", q.N)
 	}
@@ -453,13 +502,16 @@ func (q *Quality) validate() error {
 			return fmt.Errorf("quality.ci95=[%v, %v] must lie in [-1, 1] for %s", q.CI95[0], q.CI95[1], q.Metric)
 		}
 	}
+	if q.Metric == MetricKLMean && (q.BaseMean < 0 || q.CandMean < 0) {
+		return fmt.Errorf("quality: %s means (%v, %v) must be non-negative", q.Metric, q.BaseMean, q.CandMean)
+	}
 	if m, bad := containsHostPath(q.Detail); bad {
 		return fmt.Errorf("quality.detail contains host path %q", m)
 	}
 	if !q.Verdict.Valid() {
 		return fmt.Errorf("quality.verdict: invalid verdict %q", q.Verdict)
 	}
-	if want := DecideQuality(q.N, q.MinN, q.CI95, q.MaxDrop); q.Verdict != want {
+	if want := DecideQuality(q.Metric, q.N, q.MinN, q.CI95, q.MaxDrop); q.Verdict != want {
 		return fmt.Errorf("quality.verdict=%s contradicts n=%d, min_n=%d, ci95=[%v, %v], max_drop=%v (want %s)",
 			q.Verdict, q.N, q.MinN, q.CI95[0], q.CI95[1], q.MaxDrop, want)
 	}

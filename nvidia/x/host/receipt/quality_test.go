@@ -53,26 +53,34 @@ func TestQualityFloor(t *testing.T) {
 }
 
 func TestDecideQuality(t *testing.T) {
+	em, kl := receipt.MetricExactMatch, receipt.MetricKLMean
 	tests := []struct {
 		name    string
+		metric  receipt.QualityMetric
 		n, minN int64
 		ci      [2]float64
 		maxDrop float64
 		want    receipt.QualityVerdict
 	}{
-		{"underpowered beats a clean interval", 20, 300, [2]float64{0, 0}, 0.01, receipt.QualityWithheld},
-		{"underpowered beats a clear failure", 20, 300, [2]float64{-0.5, -0.4}, 0.01, receipt.QualityWithheld},
-		{"pass at the margin", 300, 300, [2]float64{-0.01, 0.02}, 0.01, receipt.QualityPass},
-		{"gain", 300, 300, [2]float64{0.01, 0.02}, 0.01, receipt.QualityPass},
-		{"straddle", 300, 300, [2]float64{-0.02, 0}, 0.01, receipt.QualityWithheld},
-		{"upper bound at the margin straddles", 300, 300, [2]float64{-0.02, -0.01}, 0.01, receipt.QualityWithheld},
-		{"fail", 300, 300, [2]float64{-0.03, -0.0101}, 0.01, receipt.QualityFail},
-		{"zero margin pass needs ci0 >= 0", 100, 100, [2]float64{0, 0}, 0, receipt.QualityPass},
-		{"zero margin small drop straddles", 100, 100, [2]float64{-1e-9, 0}, 0, receipt.QualityWithheld},
+		{"underpowered beats a clean interval", em, 20, 300, [2]float64{0, 0}, 0.01, receipt.QualityWithheld},
+		{"underpowered beats a clear failure", em, 20, 300, [2]float64{-0.5, -0.4}, 0.01, receipt.QualityWithheld},
+		{"pass at the margin", em, 300, 300, [2]float64{-0.01, 0.02}, 0.01, receipt.QualityPass},
+		{"gain", em, 300, 300, [2]float64{0.01, 0.02}, 0.01, receipt.QualityPass},
+		{"straddle", em, 300, 300, [2]float64{-0.02, 0}, 0.01, receipt.QualityWithheld},
+		{"upper bound at the margin straddles", em, 300, 300, [2]float64{-0.02, -0.01}, 0.01, receipt.QualityWithheld},
+		{"fail", em, 300, 300, [2]float64{-0.03, -0.0101}, 0.01, receipt.QualityFail},
+		{"zero margin pass needs ci0 >= 0", em, 100, 100, [2]float64{0, 0}, 0, receipt.QualityPass},
+		{"zero margin small drop straddles", em, 100, 100, [2]float64{-1e-9, 0}, 0, receipt.QualityWithheld},
+		{"kl: no divergence passes", kl, 300, 300, [2]float64{0, 0}, 0.01, receipt.QualityPass},
+		{"kl: rise within the margin passes", kl, 300, 300, [2]float64{0.002, 0.01}, 0.01, receipt.QualityPass},
+		{"kl: rise past the margin fails", kl, 300, 300, [2]float64{0.0101, 0.03}, 0.01, receipt.QualityFail},
+		{"kl: straddle", kl, 300, 300, [2]float64{0.005, 0.02}, 0.01, receipt.QualityWithheld},
+		{"kl: a fall is not a drop", kl, 300, 300, [2]float64{-0.5, -0.4}, 0.01, receipt.QualityPass},
+		{"kl: underpowered", kl, 20, 300, [2]float64{0, 0}, 0.01, receipt.QualityWithheld},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := receipt.DecideQuality(tt.n, tt.minN, tt.ci, tt.maxDrop); got != tt.want {
+			if got := receipt.DecideQuality(tt.metric, tt.n, tt.minN, tt.ci, tt.maxDrop); got != tt.want {
 				t.Errorf("DecideQuality = %s, want %s", got, tt.want)
 			}
 		})
@@ -262,6 +270,9 @@ func TestQualityValidateRejects(t *testing.T) {
 		{"empty scorer", func(r *receipt.Receipt) { r.Quality.Scorer = " " }, "quality.scorer is empty"},
 		{"host path", func(r *receipt.Receipt) { r.Quality.Eval = "/home/x/eval.jsonl" }, "host path"},
 		{"bad verdict", func(r *receipt.Receipt) { r.Quality.Verdict = "MAYBE" }, "invalid verdict"},
+		{"better on a higher-is-better metric", func(r *receipt.Receipt) { r.Quality.Better = "lower" }, "quality.better"},
+		{"kl without better", func(r *receipt.Receipt) { r.Quality.Metric, r.Quality.Detail = receipt.MetricKLMean, receipt.QualityProxyOnly }, "quality.better"},
+		{"kl without proxy detail", func(r *receipt.Receipt) { r.Quality.Metric, r.Quality.Better = receipt.MetricKLMean, "lower" }, "proxy metric"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -273,6 +284,43 @@ func TestQualityValidateRejects(t *testing.T) {
 				t.Fatalf("Validate = %v, want error containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestVerifyQualityProxy checks that a speedup whose only quality evidence
+// is a proxy (kl_mean) is stated as proxy only, PASS or not.
+func TestVerifyQualityProxy(t *testing.T) {
+	ctx := context.Background()
+	n := 200
+	zero, small := make([]float64, n), make([]float64, n)
+	for i := range small {
+		small[i] = 0.001 * float64(i%5)
+	}
+	bf, cf := scoreFile(zero), scoreFile(small)
+	q := newQuality(receipt.MetricKLMean, 0, 100, 0.01, bf, cf)
+	summarize(t, q, bf, cf)
+	if q.Verdict != receipt.QualityPass || q.Better != "lower" || q.Detail != receipt.QualityProxyOnly {
+		t.Fatalf("kl section: verdict %s better %q detail %q", q.Verdict, q.Better, q.Detail)
+	}
+	r := withQuality(t, q)
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	_, base, cand := sampleValidReceipt()
+	rep, err := receipt.Verify(ctx, r, base, cand, qualityRunner{matchingRunner(r, false), receipt.ScoreFiles{Base: bf, Cand: cf}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A divergence is never negative: a score file with one is refused.
+	neg := append([]float64{-1e-3}, small[1:]...)
+	nf := scoreFile(neg)
+	nq := newQuality(receipt.MetricKLMean, 0, 100, 0.01, bf, nf)
+	if _, err := (receipt.ScoreFiles{Base: bf, Cand: nf}).RunQuality(ctx, &receipt.Receipt{Quality: nq}); err == nil || !strings.Contains(err.Error(), "negative kl_mean") {
+		t.Errorf("negative kl score: RunQuality error %v", err)
+	}
+	want := r.StatusNote() + "; quality proxy only (kl_mean)"
+	if !rep.Agree || rep.Quality != receipt.ClaimReproduced || rep.StatusNote != want {
+		t.Fatalf("agree=%v quality=%s note=%q, want %q", rep.Agree, rep.Quality, rep.StatusNote, want)
 	}
 }
 
@@ -497,6 +545,13 @@ func writeQualityVectors(t *testing.T) {
 	}
 	big := exactMatch(rng, 1000, 0.6)
 	vecs = append(vecs, vec{"exact_match_pass", receipt.MetricExactMatch, 0, 150, 0.02, big, flip(rng, big, 0.01, 0.01)})
+	klb := make([]float64, 200)
+	klc := make([]float64, len(klb))
+	for i := range klb {
+		klb[i] = 1e-4 * rng.Float64()
+		klc[i] = 0.004 + 0.003*rng.Float64()
+	}
+	vecs = append(vecs, vec{"kl_mean_proxy", receipt.MetricKLMean, 0, 100, 0.01, klb, klc})
 	for _, v := range vecs {
 		dir := filepath.Join("testdata/quality", v.name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {

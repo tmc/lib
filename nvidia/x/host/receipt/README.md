@@ -348,7 +348,7 @@ statistic is the mean over items of the change, candidate minus baseline.
 }
 ```
 
-1. **Metrics.** Every score is higher-is-better.
+1. **Metrics.** Every score is higher-is-better except `kl_mean`'s.
    - `exact_match`: 1 if the output equals the reference answer, else 0.
    - `mean_logprob`: the mean natural-log probability per token of a fixed
      text; perplexity is `exp(-score)`.
@@ -357,6 +357,14 @@ statistic is the mean over items of the change, candidate minus baseline.
      candidate's top `k`. The baseline scores 1. This metric exists because
      a cosine similarity of 0.99 between embeddings can still reorder
      neighbours.
+   - `kl_mean`: the mean per-token `KL(reference || model)`, in nats, of the
+     next-token distributions on a fixed text, teacher-forced; the reference
+     is the baseline's FP64 logits. Lower is better, and the section
+     records `"better": "lower"` (the field is absent for every other
+     metric). It is a proxy, not a downstream evaluation: the section's
+     `detail` MUST be `proxy only`, and a speedup note says so (step 7).
+     The baseline's file holds its own divergence from the reference (zero,
+     or a rerun's noise); scores MUST be non-negative.
 
    `exact_match` and `recall_at_k` are *bounded*: every score lies in
    `[0, 1]`.
@@ -377,7 +385,9 @@ statistic is the mean over items of the change, candidate minus baseline.
    yet zero changes in `n` items still allow a rate of change up to about
    `3/n` at 95% confidence. With `max_drop = 0` a bounded metric can never
    PASS.
-5. **Verdict**, in order:
+5. **Verdict**, in order (for `kl_mean`, negate the interval first, so a
+   rise in divergence is a drop: PASS needs `ci95[1] <= max_drop` and FAIL
+   `ci95[0] > max_drop`):
    - `WITHHELD` if `n < min_n`, even when the interval lies wholly below
      `-max_drop`;
    - `PASS` if `ci95[0] >= -max_drop`;
@@ -392,6 +402,8 @@ statistic is the mean over items of the change, candidate minus baseline.
    - For a bounded metric, the means lie in `[0, 1]` and the interval
      in `[-1, 1]`.
    - `k` is set iff the metric is `recall_at_k`.
+   - `better` is `lower` iff the metric is `kl_mean`, whose means are
+     non-negative and whose `detail` is `proxy only`.
    - The verdict equals the rule above.
 
    Conformance vectors (score files plus the section they produce) are in
@@ -399,8 +411,11 @@ statistic is the mean over items of the change, candidate minus baseline.
 7. **Re-verification.** `cudabin verify -base-scores F -cand-scores G`
    recomputes the section from the score files, with no GPU, and requires
    the same verdict and `n`. Without score files the quality claim is
-   `unverified`, and no speedup is stated. The score files are not checked
-   for truth: a verifier that wants that re-runs the evaluation.
+   `unverified`, and no speedup is stated. For `kl_mean` a reproduced
+   speedup statement is followed by `; quality proxy only (kl_mean)`: a
+   proxy alone never certifies downstream accuracy. The score files are
+   not checked for truth: a verifier that wants that re-runs the
+   evaluation.
 
 ---
 
