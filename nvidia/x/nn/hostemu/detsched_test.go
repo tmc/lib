@@ -1,0 +1,751 @@
+package hostemu
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"math"
+	"strings"
+	"testing"
+	"time"
+)
+
+func f32Bytes(xs []float32) []byte {
+	b := make([]byte, 4*len(xs))
+	for i, x := range xs {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(x))
+	}
+	return b
+}
+
+func bytesToF32(b []byte) []float32 {
+	xs := make([]float32, len(b)/4)
+	for i := range xs {
+		xs[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	return xs
+}
+
+func u32Bytes(xs []uint32) []byte {
+	b := make([]byte, 4*len(xs))
+	for i, x := range xs {
+		binary.LittleEndian.PutUint32(b[4*i:], x)
+	}
+	return b
+}
+
+func bytesToU32(b []byte) []uint32 {
+	xs := make([]uint32, len(b)/4)
+	for i := range xs {
+		xs[i] = binary.LittleEndian.Uint32(b[4*i:])
+	}
+	return xs
+}
+
+func countNonZero(b []byte) int {
+	n := 0
+	for _, v := range b {
+		if v != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func compileDetOrSkip(t *testing.T, k DetKernel) *DetWorker {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	w, err := CompileDetWorker(ctx, t.TempDir(), k)
+	if errors.Is(err, ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatalf("CompileDetWorker: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	return w
+}
+
+// TestDetSchedReplayDeterministic verifies that both tape mode and seed mode
+// replay identically 100/100 times, and that changing one byte changes the
+// schedule hash.
+func TestDetSchedReplayDeterministic(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void order_ticket(unsigned* next, unsigned* ticket) {
+    if (threadIdx.x == 0) {
+        ticket[blockIdx.x] = atomicAdd(next, 1u);
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "order_ticket",
+		Buffers: []DetBufferSpec{
+			{Name: "next", CType: "unsigned"},
+			{Name: "ticket", CType: "unsigned"},
+		},
+		SanCov: true,
+	})
+
+	ctx := context.Background()
+	tapeA := []byte{3, 1, 5, 2, 0, 4, 7, 2, 1, 6, 3, 0, 2, 5, 1, 4}
+	tapeB := bytes.Clone(tapeA)
+	tapeB[0] = 6
+
+	launch := func(tape []byte, useSeed bool, seed uint64) *DetResult {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:    Dim3{X: 8, Y: 1, Z: 1},
+			Block:   Dim3{X: 1, Y: 1, Z: 1},
+			SMCount: 48,
+			Tape:    tape,
+			UseSeed: useSeed,
+			Seed:    seed,
+			Buffers: [][]byte{make([]byte, 4), make([]byte, 4*8)},
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if r.Status != DetOK {
+			t.Fatalf("status = %v, want ok", r.Status)
+		}
+		return r
+	}
+
+	first := launch(tapeA, false, 0)
+	if first.TapeUsed == 0 {
+		t.Fatal("expected nonzero TapeUsed")
+	}
+	for i := range 100 {
+		got := launch(tapeA, false, 0)
+		if got.ScheduleHash != first.ScheduleHash || !bytes.Equal(got.Buffers[1], first.Buffers[1]) {
+			t.Fatalf("tape replay %d diverged: hash %#x vs %#x, tickets %v vs %v",
+				i, got.ScheduleHash, first.ScheduleHash, bytesToU32(got.Buffers[1]), bytesToU32(first.Buffers[1]))
+		}
+		if !bytes.Equal(got.L1, first.L1) || !bytes.Equal(got.L2, first.L2) {
+			t.Fatalf("tape replay %d coverage diverged", i)
+		}
+	}
+
+	other := launch(tapeB, false, 0)
+	if other.ScheduleHash == first.ScheduleHash {
+		t.Fatalf("flipping tape[0] did not change ScheduleHash (%#x)", first.ScheduleHash)
+	}
+
+	seedFirst := launch(nil, true, 42)
+	for i := range 100 {
+		got := launch(nil, true, 42)
+		if got.ScheduleHash != seedFirst.ScheduleHash || !bytes.Equal(got.Buffers[1], seedFirst.Buffers[1]) {
+			t.Fatalf("seed replay %d diverged", i)
+		}
+	}
+	seedOther := launch(nil, true, 43)
+	if seedOther.ScheduleHash == seedFirst.ScheduleHash {
+		t.Fatalf("seed 42 and 43 produced identical ScheduleHash %#x", seedFirst.ScheduleHash)
+	}
+}
+
+// TestDetWorkerCounterResetAndDigest checks that L1/L2 counters reset cleanly
+// between inputs and that the build digest is deterministic and sensitive to
+// kernel edits.
+func TestDetWorkerCounterResetAndDigest(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void branchy(unsigned* out, unsigned* shared_flag, int mode) {
+    if (mode == 1) {
+        atomicAdd(shared_flag, 1u);
+        if (blockIdx.x % 2 == 0) {
+            eg_det_store(&out[blockIdx.x], 11u);
+        } else {
+            eg_det_store(&out[blockIdx.x], 22u);
+        }
+    } else if (mode == 2) {
+        for (int k = 0; k < 4; ++k) {
+            if (k == 3) eg_det_store(&out[blockIdx.x], 33u);
+        }
+    } else {
+        out[blockIdx.x] = 0u;
+    }
+}
+`
+	k := DetKernel{
+		Source:     src,
+		KernelName: "branchy",
+		Buffers: []DetBufferSpec{
+			{Name: "out", CType: "unsigned"},
+			{Name: "shared_flag", CType: "unsigned"},
+		},
+		Scalars: []DetScalarSpec{
+			{Name: "mode", CType: "int"},
+		},
+		SanCov:     true,
+		L2Counters: 1024,
+	}
+	w1 := compileDetOrSkip(t, k)
+	w2 := compileDetOrSkip(t, k)
+
+	l1, l2 := w1.Layout(), w2.Layout()
+	if l1.L1Counters == 0 {
+		t.Fatalf("SanCov enabled but L1Counters = 0")
+	}
+	if l1 != l2 {
+		t.Fatalf("same kernel compiled to different layouts: %+v vs %+v", l1, l2)
+	}
+
+	kMod := k
+	kMod.Source += "\n// edited\n"
+	w3 := compileDetOrSkip(t, kMod)
+	if w3.Layout().Digest == l1.Digest {
+		t.Fatalf("modified source kept identical digest %s", l1.Digest)
+	}
+
+	ctx := context.Background()
+	runMode := func(mode uint64) *DetResult {
+		r, err := w1.Run(ctx, DetLaunch{
+			Grid:    Dim3{X: 4, Y: 1, Z: 1},
+			Block:   Dim3{X: 1, Y: 1, Z: 1},
+			SMCount: 48,
+			Scalars: []uint64{mode},
+			Buffers: [][]byte{make([]byte, 16), make([]byte, 4)},
+		})
+		if err != nil {
+			t.Fatalf("Run(mode=%d): %v", mode, err)
+		}
+		if r.Status != DetOK {
+			t.Fatalf("Run(mode=%d) status=%v", mode, r.Status)
+		}
+		return r
+	}
+
+	r1 := runMode(1)
+	r0 := runMode(0)
+	if countNonZero(r1.L1) <= countNonZero(r0.L1) {
+		t.Fatalf("L1 did not reset or distinguish paths: mode1=%d mode0=%d", countNonZero(r1.L1), countNonZero(r0.L1))
+	}
+	if countNonZero(r1.L2) == 0 || countNonZero(r0.L2) != 0 {
+		t.Fatalf("L2 did not reset: mode1=%d mode0=%d", countNonZero(r1.L2), countNonZero(r0.L2))
+	}
+}
+
+// TestDetSchedVectorClockReleaseAcquire checks global WAR race detection on
+// unordered resets, zero false positives under release/acquire + acquire fence,
+// and catches a missing acquire fence mutant.
+func TestDetSchedVectorClockReleaseAcquire(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void partial_reset(unsigned* acc, unsigned* reads, unsigned* seen, int k, int with_fence) {
+    auto grid = cooperative_groups::this_grid();
+    cuda::atomic_ref<unsigned, cuda::thread_scope_device> ann(*reads);
+    const int b = (int)blockIdx.x;
+    if (b == 0) eg_det_store(acc, 42u);
+    grid.sync();
+
+    unsigned v = __ldcg(acc);
+    seen[b] = v;
+    if (b < k) {
+        ann.fetch_add(1u, cuda::memory_order_release);
+    }
+    if (b == 0) {
+        while (ann.load(cuda::memory_order_relaxed) < (unsigned)k) {
+            __nanosleep(1);
+        }
+        if (with_fence) {
+            cuda::atomic_thread_fence(cuda::memory_order_acquire, cuda::thread_scope_device);
+        }
+        eg_det_store(acc, 0u);
+    }
+    grid.sync();
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "partial_reset",
+		Buffers: []DetBufferSpec{
+			{Name: "acc", CType: "unsigned"},
+			{Name: "reads", CType: "unsigned"},
+			{Name: "seen", CType: "unsigned"},
+		},
+		Scalars: []DetScalarSpec{
+			{Name: "k", CType: "int"},
+			{Name: "with_fence", CType: "int"},
+		},
+		SanCov: true,
+	})
+
+	ctx := context.Background()
+	runCase := func(k, withFence uint64) *DetResult {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:    Dim3{X: 4, Y: 1, Z: 1},
+			Block:   Dim3{X: 1, Y: 1, Z: 1},
+			SMCount: 48,
+			Scalars: []uint64{k, withFence},
+			Buffers: [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 16)},
+		})
+		if err != nil {
+			t.Fatalf("Run(k=%d, fence=%d): %v", k, withFence, err)
+		}
+		if r.Status != DetOK {
+			t.Fatalf("Run(k=%d, fence=%d) status=%v", k, withFence, r.Status)
+		}
+		return r
+	}
+
+	// Fixed: all 4 blocks announce + acquire fence -> 0 races.
+	clean := runCase(4, 1)
+	if len(clean.Hazards) != 0 {
+		t.Fatalf("clean release/acquire reported false-positive hazards: %+v", clean.Hazards)
+	}
+
+	// Partial: only first 2 blocks announce -> blocks 2,3 race with block 0 reset.
+	partial := runCase(2, 1)
+	if len(partial.Hazards) == 0 {
+		t.Fatal("partial ordering (k=2 of 4) missed WAR race on blocks >= 2")
+	}
+	for _, h := range partial.Hazards {
+		if h.Kind != HazardGlobalRace {
+			t.Errorf("unexpected hazard kind %v, want %v", h.Kind, HazardGlobalRace)
+		}
+		if h.BlockA < 2 && h.BlockB < 2 {
+			t.Errorf("false positive between ordered blocks %d and %d: %+v", h.BlockA, h.BlockB, h)
+		}
+	}
+
+	// Missing acquire fence mutant: even with k=4, relaxed loads without acquire
+	// fence do not establish happens-before -> race reported.
+	noFence := runCase(4, 0)
+	if len(noFence.Hazards) == 0 {
+		t.Fatal("missing acquire fence mutant was not caught")
+	}
+}
+
+// TestDetSchedWatchdogAndDeadlock checks the deterministic step-budget hang
+// watchdog, oversubscribed grid.sync() deadlock detection, SM count reporting,
+// and Go context timeout kill+restart recovery.
+func TestDetSchedWatchdogAndDeadlock(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void spin_or_sync(unsigned* out, int mode) {
+    if (mode == 0) {
+        // Return observed SM count.
+        if (threadIdx.x == 0) out[blockIdx.x] = eg_det_sm_count();
+    } else if (mode == 1) {
+        // Livelock spin with yield points -> hits deterministic MaxSteps watchdog.
+        while (out[0] == 0u) {
+            __nanosleep(1);
+        }
+    } else if (mode == 2) {
+        // Cooperative grid.sync() -> deadlocks if grid > sm_count * blocks_per_sm.
+        cooperative_groups::this_grid().sync();
+        out[blockIdx.x] = 7u;
+    } else {
+        // Tight unyielding spin -> hits Go context timeout watchdog.
+        volatile unsigned* p = out;
+        while (*p == 0u) {}
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "spin_or_sync",
+		Buffers:    []DetBufferSpec{{Name: "out", CType: "unsigned"}},
+		Scalars:    []DetScalarSpec{{Name: "mode", CType: "int"}},
+	})
+
+	ctx := context.Background()
+
+	// SM count 48 vs 188.
+	for _, sm := range []int{48, 188} {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:    Dim3{X: 2, Y: 1, Z: 1},
+			Block:   Dim3{X: 1, Y: 1, Z: 1},
+			SMCount: sm,
+			Scalars: []uint64{0},
+			Buffers: [][]byte{make([]byte, 8)},
+		})
+		if err != nil || r.Status != DetOK {
+			t.Fatalf("sm=%d: err=%v status=%v", sm, err, r)
+		}
+		if got := bytesToU32(r.Buffers[0])[0]; int(got) != sm {
+			t.Fatalf("eg_det_sm_count() = %d, want %d", got, sm)
+		}
+	}
+
+	// Deterministic step-budget hang watchdog.
+	hangRes, err := w.Run(ctx, DetLaunch{
+		Grid:     Dim3{X: 2, Y: 1, Z: 1},
+		Block:    Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:  48,
+		MaxSteps: 200,
+		Scalars:  []uint64{1},
+		Buffers:  [][]byte{make([]byte, 8)},
+	})
+	if err != nil {
+		t.Fatalf("hang run error: %v", err)
+	}
+	if hangRes.Status != DetHang {
+		t.Fatalf("livelock status = %v, want %v", hangRes.Status, DetHang)
+	}
+
+	// Oversubscribed cooperative grid.sync() deadlock (grid=4 > sm=2*1).
+	dlRes, err := w.Run(ctx, DetLaunch{
+		Grid:        Dim3{X: 4, Y: 1, Z: 1},
+		Block:       Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:     2,
+		BlocksPerSM: 1,
+		Scalars:     []uint64{2},
+		Buffers:     [][]byte{make([]byte, 16)},
+	})
+	if err != nil {
+		t.Fatalf("deadlock run error: %v", err)
+	}
+	if dlRes.Status != DetDeadlock {
+		t.Fatalf("oversubscribed grid.sync status = %v, want %v", dlRes.Status, DetDeadlock)
+	}
+
+	// Go-side wall-clock timeout kills hung worker and restarts cleanly.
+	tctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if _, err := w.Run(tctx, DetLaunch{
+		Grid:    Dim3{X: 1, Y: 1, Z: 1},
+		Block:   Dim3{X: 1, Y: 1, Z: 1},
+		SMCount: 48,
+		Scalars: []uint64{3},
+		Buffers: [][]byte{make([]byte, 4)},
+	}); !errors.Is(err, ErrWorkerTimeout) {
+		t.Fatalf("unyielding spin err = %v, want %v", err, ErrWorkerTimeout)
+	}
+
+	// Worker must recover and run cleanly after a timeout kill.
+	recRes, err := w.Run(ctx, DetLaunch{
+		Grid:    Dim3{X: 2, Y: 1, Z: 1},
+		Block:   Dim3{X: 1, Y: 1, Z: 1},
+		SMCount: 48,
+		Scalars: []uint64{0},
+		Buffers: [][]byte{make([]byte, 8)},
+	})
+	if err != nil || recRes.Status != DetOK || bytesToU32(recRes.Buffers[0])[0] != 48 {
+		t.Fatalf("post-timeout recovery failed: err=%v res=%+v", err, recRes)
+	}
+}
+
+// TestDetSchedScopeEnforcement verifies memory-scope-aware vector clocks:
+//   - .cta release/acquire and fences synchronize within the same CTA (0 races),
+//   - .cta release/acquire and fences do NOT synchronize across different CTAs (race detected),
+//   - .gpu and .sys release/acquire and fences synchronize across CTAs (0 races),
+//   - omitting the acquire fence is caught as a race in both same-CTA and cross-CTA modes.
+func TestDetSchedScopeEnforcement(t *testing.T) {
+	t.Parallel()
+	// Modes:
+	//  0: direct .cta atomic_ref release/acquire
+	//  1: __threadfence_block + relaxed .cta atomic_ref
+	//  2: atomic_thread_fence(.cta) + relaxed .gpu atomic_ref (both sides .cta fence)
+	//  3: __threadfence_block (release) + relaxed .gpu atomic_ref -> relaxed .gpu + __threadfence (acquire)
+	//  4: __threadfence (release) + relaxed .gpu atomic_ref -> relaxed .gpu + __threadfence_block (acquire)
+	//  5: mixed direct .cta release -> .gpu acquire
+	//  6: direct .gpu atomic_ref release/acquire
+	//  7: __threadfence + relaxed .gpu atomic_ref
+	//  8: atomic_thread_fence(.gpu) + relaxed .gpu atomic_ref
+	//  9: direct .sys atomic_ref + __threadfence_system
+	// 10: missing acquire fence mutant (.gpu release fence + relaxed .gpu load, no acquire fence)
+	// 11: missing acquire fence mutant (.cta release fence + relaxed .cta load, no acquire fence)
+	const src = `
+__global__ void scope_handoff(unsigned* data, unsigned* flag, unsigned* seen, int mode) {
+    const bool is_prod = (blockIdx.x == 0 && threadIdx.x == 0);
+    const bool is_cons = (gridDim.x > 1)
+        ? (blockIdx.x == 1 && threadIdx.x == 0)
+        : (blockIdx.x == 0 && threadIdx.x == 1);
+    if (!is_prod && !is_cons) return;
+
+    cuda::atomic_ref<unsigned, cuda::thread_scope_block>  f_cta(*flag);
+    cuda::atomic_ref<unsigned, cuda::thread_scope_device> f_gpu(*flag);
+    cuda::atomic_ref<unsigned, cuda::thread_scope_system> f_sys(*flag);
+
+    if (is_prod) {
+        eg_det_store(data, 0x12345678u);
+        switch (mode) {
+            case 0:
+                f_cta.store(1u, cuda::memory_order_release);
+                break;
+            case 1:
+                __threadfence_block();
+                f_cta.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 2:
+                cuda::atomic_thread_fence(cuda::memory_order_release, cuda::thread_scope_block);
+                f_gpu.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 3:
+                __threadfence_block();
+                f_gpu.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 4:
+                __threadfence();
+                f_gpu.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 5:
+                f_cta.store(1u, cuda::memory_order_release);
+                break;
+            case 6:
+                f_gpu.store(1u, cuda::memory_order_release);
+                break;
+            case 7:
+                __threadfence();
+                f_gpu.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 8:
+                cuda::atomic_thread_fence(cuda::memory_order_release, cuda::thread_scope_device);
+                f_gpu.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 9:
+                __threadfence_system();
+                f_sys.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 10:
+                cuda::atomic_thread_fence(cuda::memory_order_release, cuda::thread_scope_device);
+                f_gpu.store(1u, cuda::memory_order_relaxed);
+                break;
+            case 11:
+                __threadfence_block();
+                f_cta.store(1u, cuda::memory_order_relaxed);
+                break;
+        }
+    } else {
+        switch (mode) {
+            case 0:
+                while (f_cta.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                break;
+            case 1:
+                while (f_cta.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                __threadfence_block();
+                break;
+            case 2:
+                while (f_gpu.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                cuda::atomic_thread_fence(cuda::memory_order_acquire, cuda::thread_scope_block);
+                break;
+            case 3:
+                while (f_gpu.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                __threadfence();
+                break;
+            case 4:
+                while (f_gpu.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                __threadfence_block();
+                break;
+            case 5:
+                while (f_gpu.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                break;
+            case 6:
+                while (f_gpu.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                break;
+            case 7:
+                while (f_gpu.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                __threadfence();
+                break;
+            case 8:
+                while (f_gpu.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                cuda::atomic_thread_fence(cuda::memory_order_acquire, cuda::thread_scope_device);
+                break;
+            case 9:
+                while (f_sys.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                __threadfence_system();
+                break;
+            case 10:
+                while (f_gpu.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                // Missing acquire fence mutant (cross-CTA).
+                break;
+            case 11:
+                while (f_cta.load(cuda::memory_order_relaxed) == 0u) __nanosleep(1);
+                // Missing acquire fence mutant (same-CTA).
+                break;
+        }
+        seen[0] = eg_det_load(data);
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "scope_handoff",
+		Buffers: []DetBufferSpec{
+			{Name: "data", CType: "unsigned"},
+			{Name: "flag", CType: "unsigned"},
+			{Name: "seen", CType: "unsigned"},
+		},
+		Scalars: []DetScalarSpec{{Name: "mode", CType: "int"}},
+	})
+
+	ctx := context.Background()
+	sameCTA := struct{ grid, block Dim3 }{Dim3{X: 1, Y: 1, Z: 1}, Dim3{X: 2, Y: 1, Z: 1}}
+	crossCTA := struct{ grid, block Dim3 }{Dim3{X: 2, Y: 1, Z: 1}, Dim3{X: 1, Y: 1, Z: 1}}
+
+	cases := []struct {
+		name     string
+		dims     struct{ grid, block Dim3 }
+		mode     uint64
+		wantRace bool
+	}{
+		// Same-CTA .cta sync -> 0 races.
+		{name: "same_cta_direct_cta_atomic", dims: sameCTA, mode: 0, wantRace: false},
+		{name: "same_cta_threadfence_block", dims: sameCTA, mode: 1, wantRace: false},
+		{name: "same_cta_cta_fence_gpu_atomic", dims: sameCTA, mode: 2, wantRace: false},
+		{name: "same_cta_rel_cta_fence_acq_gpu_fence", dims: sameCTA, mode: 3, wantRace: false},
+		{name: "same_cta_rel_gpu_fence_acq_cta_fence", dims: sameCTA, mode: 4, wantRace: false},
+		{name: "same_cta_mixed_cta_rel_gpu_acq", dims: sameCTA, mode: 5, wantRace: false},
+
+		// Cross-CTA .cta sync -> race MUST be detected!
+		{name: "cross_cta_direct_cta_atomic_race", dims: crossCTA, mode: 0, wantRace: true},
+		{name: "cross_cta_threadfence_block_race", dims: crossCTA, mode: 1, wantRace: true},
+		{name: "cross_cta_cta_fence_gpu_atomic_race", dims: crossCTA, mode: 2, wantRace: true},
+		{name: "cross_cta_rel_cta_fence_acq_gpu_fence_race", dims: crossCTA, mode: 3, wantRace: true},
+		{name: "cross_cta_rel_gpu_fence_acq_cta_fence_race", dims: crossCTA, mode: 4, wantRace: true},
+		{name: "cross_cta_mixed_cta_rel_gpu_acq_race", dims: crossCTA, mode: 5, wantRace: true},
+
+		// Cross-CTA .gpu / .sys sync -> 0 races.
+		{name: "cross_cta_direct_gpu_atomic", dims: crossCTA, mode: 6, wantRace: false},
+		{name: "cross_cta_threadfence", dims: crossCTA, mode: 7, wantRace: false},
+		{name: "cross_cta_gpu_fence_api", dims: crossCTA, mode: 8, wantRace: false},
+		{name: "cross_cta_sys_fence_and_atomic", dims: crossCTA, mode: 9, wantRace: false},
+
+		// Missing acquire fence mutants -> race MUST be detected!
+		{name: "cross_cta_missing_acq_fence_mutant", dims: crossCTA, mode: 10, wantRace: true},
+		{name: "same_cta_missing_acq_fence_mutant", dims: sameCTA, mode: 11, wantRace: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := w.Run(ctx, DetLaunch{
+				Grid:    tc.dims.grid,
+				Block:   tc.dims.block,
+				SMCount: 48,
+				Scalars: []uint64{tc.mode},
+				Buffers: [][]byte{make([]byte, 4), make([]byte, 4), make([]byte, 4)},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if r.Status != DetOK {
+				t.Fatalf("status = %v, want ok (hazards=%+v)", r.Status, r.Hazards)
+			}
+			if got := bytesToU32(r.Buffers[2])[0]; got != 0x12345678 {
+				t.Fatalf("seen = %#x, want 0x12345678", got)
+			}
+			hasRawDataRace := false
+			for _, h := range r.Hazards {
+				if h.Kind == HazardGlobalRace && h.ConflictKind == DetConflictRAW {
+					hasRawDataRace = true
+				}
+			}
+			if tc.wantRace && !hasRawDataRace {
+				t.Fatalf("expected RAW global race hazard, got %+v", r.Hazards)
+			}
+			if !tc.wantRace && len(r.Hazards) != 0 {
+				t.Fatalf("expected 0 hazards, got %+v", r.Hazards)
+			}
+		})
+	}
+}
+
+// TestDetSchedExactAllocASanAndMultiWave verifies:
+//   - exact-size eg_det_buf allocations catch 1-byte OOB under ASan even after
+//     a larger prior request (no std::vector capacity slack hiding OOB),
+//   - ASan + mmap guard-paged fiber stacks survive hang aborts and recover cleanly,
+//   - multi-wave launches with a smaller tail wave complete cleanly under ASan.
+func TestDetSchedExactAllocASanAndMultiWave(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void asan_probe(uint8_t* buf, int n, int mode) {
+    if (mode == 0) {
+        // In-bounds write of every byte across all blocks.
+        if (threadIdx.x == 0 && (int)blockIdx.x < n) {
+            eg_det_store(&buf[blockIdx.x], static_cast<uint8_t>(blockIdx.x + 1));
+        }
+    } else if (mode == 1) {
+        // Deliberate 1-byte out-of-bounds write past exact buffer size n.
+        if (blockIdx.x == 0 && threadIdx.x == 0) {
+            buf[n] = 0x5au;
+        }
+    } else {
+        // Yielding spin to exercise abandoned-fiber stack cleanup under ASan.
+        while (buf[0] == 0u) {
+            __nanosleep(1);
+        }
+    }
+}
+`
+	ctx := context.Background()
+	w, err := CompileDetWorker(ctx, t.TempDir(), DetKernel{
+		Source:     src,
+		KernelName: "asan_probe",
+		Buffers:    []DetBufferSpec{{Name: "buf", CType: "uint8_t"}},
+		Scalars: []DetScalarSpec{
+			{Name: "n", CType: "int"},
+			{Name: "mode", CType: "int"},
+		},
+		Flags: []string{"-fsanitize=address"},
+	})
+	if errors.Is(err, ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatalf("CompileDetWorker(-fsanitize=address): %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+
+	// 1. Large prior request (1024 bytes) + multi-wave with smaller tail wave (5 blocks, SM=2 -> 2+2+1).
+	r1, err := w.Run(ctx, DetLaunch{
+		Grid:        Dim3{X: 5, Y: 1, Z: 1},
+		Block:       Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:     2,
+		BlocksPerSM: 1,
+		Scalars:     []uint64{1024, 0},
+		Buffers:     [][]byte{make([]byte, 1024)},
+	})
+	if err != nil || r1.Status != DetOK {
+		t.Fatalf("multi-wave large run failed: err=%v res=%+v", err, r1)
+	}
+	for i := range 5 {
+		if r1.Buffers[0][i] != byte(i+1) {
+			t.Fatalf("buf[%d] = %d, want %d", i, r1.Buffers[0][i], i+1)
+		}
+	}
+
+	// 2. Hang abort under ASan (abandons suspended fibers safely), followed by clean run.
+	rHang, err := w.Run(ctx, DetLaunch{
+		Grid:     Dim3{X: 3, Y: 1, Z: 1},
+		Block:    Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:  48,
+		MaxSteps: 100,
+		Scalars:  []uint64{16, 2},
+		Buffers:  [][]byte{make([]byte, 16)},
+	})
+	if err != nil || rHang.Status != DetHang {
+		t.Fatalf("hang run under ASan: err=%v res=%+v, want DetHang", err, rHang)
+	}
+
+	// 3. Smaller request (16 bytes) with 1-byte OOB write at buf[16]: ASan MUST catch it!
+	_, oobErr := w.Run(ctx, DetLaunch{
+		Grid:    Dim3{X: 1, Y: 1, Z: 1},
+		Block:   Dim3{X: 1, Y: 1, Z: 1},
+		SMCount: 48,
+		Scalars: []uint64{16, 1},
+		Buffers: [][]byte{make([]byte, 16)},
+	})
+	if oobErr == nil {
+		t.Fatal("expected ASan heap-buffer-overflow on 1-byte OOB write after 1024-byte request, got nil")
+	}
+	if !strings.Contains(oobErr.Error(), "heap-buffer-overflow") && !strings.Contains(oobErr.Error(), "AddressSanitizer") {
+		t.Fatalf("expected AddressSanitizer heap-buffer-overflow in error, got: %v", oobErr)
+	}
+
+	// 4. Worker must restart cleanly after ASan trap and pass an in-bounds 16-byte run.
+	rRec, err := w.Run(ctx, DetLaunch{
+		Grid:    Dim3{X: 4, Y: 1, Z: 1},
+		Block:   Dim3{X: 1, Y: 1, Z: 1},
+		SMCount: 48,
+		Scalars: []uint64{16, 0},
+		Buffers: [][]byte{make([]byte, 16)},
+	})
+	if err != nil || rRec.Status != DetOK {
+		t.Fatalf("post-ASan recovery run failed: err=%v res=%+v", err, rRec)
+	}
+}

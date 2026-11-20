@@ -1,0 +1,1748 @@
+// detsched.h: single-OS-thread, tape-fed deterministic fiber scheduler,
+// memory-scope-aware vector-clock race detector, and L1/L2 coverage bridge
+// for hostemu.
+//
+// Self-contained: does not include cudahostemu.h, uses zero host threads,
+// zero mutexes, and zero host wall-clock timers. Every scheduling decision
+// is drawn either front-to-back from a byte tape (for fuzztape / libFuzzer)
+// or from SplitMix64 (for uint64 seed replay).
+//
+// Memory scopes modeled for release/acquire atomics and fences:
+//   - cuda::thread_scope_thread (.thread): single fiber only; never syncs across fibers.
+//   - cuda::thread_scope_block  (.cta):    same CTA only (block_a == block_b).
+//   - cuda::thread_scope_device (.gpu):    all blocks in the grid.
+//   - cuda::thread_scope_system (.sys):    all blocks in the grid (same as .gpu within a launch).
+// Thread-block cluster scope (.cluster) is not modeled because detsched does
+// not model cluster dimensions; cross-CTA sync requires .gpu or .sys scope.
+//
+// Two-TU compilation for Route E (clean L1 kernel coverage):
+//   - kernel.cc: #define EG_DET_KERNEL_TU 1, #include "detsched.h", compiled
+//     with clang++ -fsanitize-coverage=inline-8bit-counters,pc-table.
+//   - worker.cc: #define EG_DET_WORKER_TU 1, #include "detsched.h", compiled
+//     without -fsanitize-coverage so L1 counts only kernel basic blocks.
+//
+// Single-TU compilation for Route C (libFuzzer + ASan + UBSan):
+//   - #define EG_DET_LIBFUZZER 1, compiled with
+//     clang++ -fsanitize=fuzzer-no-link,address,undefined and linked with the
+//     Go c-archive (-tags=libfuzzer -gcflags=all=-d=libfuzzer).
+//
+// Memory safety under ASan:
+//   - Fiber stacks are allocated via mmap with PROT_NONE guard pages at both
+//     ends and switch with __sanitizer_{start,finish}_switch_fiber inside
+//     no_sanitize_address wrappers.
+//   - Worker buffers use exact-size std::malloc allocations (eg_det_buf) per
+//     request so std::vector capacity slack never hides 1-byte OOB accesses.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#if !defined(EG_DET_KERNEL_TU)
+#include <functional>
+#include <memory>
+#include <string>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <unordered_map>
+
+#if defined(__SANITIZE_ADDRESS__)
+#define EG_DET_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define EG_DET_ASAN 1
+#endif
+#endif
+
+#ifdef EG_DET_ASAN
+#include <sanitizer/asan_interface.h>
+#include <sanitizer/common_interface_defs.h>
+#endif
+#endif  // !EG_DET_KERNEL_TU
+
+// --- CUDA qualifiers & vector types ----------------------------------------
+
+#ifndef __global__
+#define __global__
+#endif
+#ifndef __device__
+#define __device__
+#endif
+#ifndef __host__
+#define __host__
+#endif
+#ifndef __forceinline__
+#define __forceinline__ inline
+#endif
+#ifndef __noinline__
+#define __noinline__ __attribute__((noinline))
+#endif
+#ifndef __launch_bounds__
+#define __launch_bounds__(...)
+#endif
+#ifndef __shared__
+#define __shared__
+#endif
+
+struct dim3 {
+    unsigned x, y, z;
+    constexpr dim3(unsigned vx = 1, unsigned vy = 1, unsigned vz = 1) : x(vx), y(vy), z(vz) {}
+};
+
+struct uint3 {
+    unsigned x, y, z;
+};
+
+// Exact-size heap buffer allocated with std::malloc so ASan places redzones
+// immediately before byte 0 and after byte size() with no vector capacity slack.
+struct eg_det_buf {
+    uint8_t* ptr_ = nullptr;
+    size_t len_ = 0;
+
+    eg_det_buf() = default;
+    explicit eg_det_buf(size_t n) { reset(n); }
+    ~eg_det_buf() { std::free(ptr_); }
+    eg_det_buf(const eg_det_buf&) = delete;
+    eg_det_buf& operator=(const eg_det_buf&) = delete;
+    eg_det_buf(eg_det_buf&& o) noexcept : ptr_(o.ptr_), len_(o.len_) {
+        o.ptr_ = nullptr;
+        o.len_ = 0;
+    }
+    eg_det_buf& operator=(eg_det_buf&& o) noexcept {
+        if (this != &o) {
+            std::free(ptr_);
+            ptr_ = o.ptr_;
+            len_ = o.len_;
+            o.ptr_ = nullptr;
+            o.len_ = 0;
+        }
+        return *this;
+    }
+
+    // Allocates a fresh exact-size block on every call (never reuses prior capacity).
+    void reset(size_t n) {
+        std::free(ptr_);
+        ptr_ = nullptr;
+        len_ = n;
+        if (n > 0) {
+            ptr_ = static_cast<uint8_t*>(std::malloc(n));
+            if (!ptr_) std::abort();
+        }
+    }
+
+    uint8_t* data() { return ptr_; }
+    const uint8_t* data() const { return ptr_; }
+    size_t size() const { return len_; }
+    bool empty() const { return len_ == 0; }
+};
+
+#ifndef EG_DET_L2_SIZE
+#define EG_DET_L2_SIZE 4096
+#endif
+
+// Exported global built-ins and opaque runtime pointer (shared across TUs).
+struct eg_det_runtime;
+extern eg_det_runtime* eg_det_rt;
+extern dim3 blockIdx;
+extern dim3 threadIdx;
+extern dim3 gridDim;
+extern dim3 blockDim;
+
+// Deterministic compile-time site hash using only filename basename + line
+// so temporary build directory paths never alter site IDs.
+constexpr uint32_t eg_det_site_id(const char* file, unsigned line) {
+    const char* base = file;
+    for (const char* p = file; p && *p; ++p) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    uint32_t h = 2166136261u;
+    for (const char* p = base; p && *p; ++p) {
+        h ^= static_cast<uint8_t>(*p);
+        h *= 16777619u;
+    }
+    h ^= line;
+    h *= 16777619u;
+    return h ? h : 1u;
+}
+
+// Runtime entry points implemented in the non-kernel TU.
+void eg_det_sched_point_impl(uint32_t site);
+void eg_det_syncthreads_impl(uint32_t site);
+void eg_det_grid_sync_impl(uint32_t site);
+void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool is_write,
+                              bool is_atomic, int mem_order, int scope, uint32_t site);
+void eg_det_fence_impl(int mem_order, int scope, uint32_t site);
+void* eg_det_dynamic_smem_impl();
+void* eg_det_keyed_smem_impl(const char* key, size_t bytes);
+unsigned eg_det_sm_count_impl();
+unsigned eg_det_smid_impl();
+
+// --- CUDA-like memory-order constants, scopes & atomics --------------------
+
+namespace cuda {
+enum memory_order : int {
+    memory_order_relaxed = 0,
+    memory_order_acquire = 1,
+    memory_order_release = 2,
+    memory_order_acq_rel = 3,
+    memory_order_seq_cst = 4,
+};
+
+// Note: thread-block cluster scope (.cluster) is not modeled; only .thread,
+// .cta (thread_scope_block), .gpu (thread_scope_device), and .sys
+// (thread_scope_system, equivalent to .gpu within one launch) are modeled.
+enum thread_scope : int {
+    thread_scope_thread = 0,
+    thread_scope_block = 1,
+    thread_scope_device = 2,
+    thread_scope_system = 3,
+};
+
+inline void atomic_thread_fence(memory_order order, thread_scope scope = thread_scope_device,
+                                const char* file = __builtin_FILE(),
+                                unsigned line = __builtin_LINE()) {
+    eg_det_fence_impl(static_cast<int>(order), static_cast<int>(scope), eg_det_site_id(file, line));
+}
+
+template <typename T, thread_scope Scope = thread_scope_device>
+class atomic_ref {
+    T* ptr_;
+public:
+    explicit atomic_ref(T& ref) : ptr_(&ref) {}
+
+    T load(memory_order order = memory_order_seq_cst,
+           const char* file = __builtin_FILE(),
+           unsigned line = __builtin_LINE()) const {
+        const uint32_t site = eg_det_site_id(file, line);
+        eg_det_sched_point_impl(site);
+        eg_det_track_access_impl(ptr_, sizeof(T), true, false, true,
+                                 static_cast<int>(order), static_cast<int>(Scope), site);
+        return *ptr_;
+    }
+
+    void store(T v, memory_order order = memory_order_seq_cst,
+               const char* file = __builtin_FILE(),
+               unsigned line = __builtin_LINE()) const {
+        const uint32_t site = eg_det_site_id(file, line);
+        eg_det_sched_point_impl(site);
+        eg_det_track_access_impl(ptr_, sizeof(T), false, true, true,
+                                 static_cast<int>(order), static_cast<int>(Scope), site);
+        *ptr_ = v;
+    }
+
+    T fetch_add(T v, memory_order order = memory_order_seq_cst,
+                const char* file = __builtin_FILE(),
+                unsigned line = __builtin_LINE()) const {
+        const uint32_t site = eg_det_site_id(file, line);
+        eg_det_sched_point_impl(site);
+        eg_det_track_access_impl(ptr_, sizeof(T), true, true, true,
+                                 static_cast<int>(order), static_cast<int>(Scope), site);
+        T old = *ptr_;
+        *ptr_ = old + v;
+        return old;
+    }
+
+    T fetch_sub(T v, memory_order order = memory_order_seq_cst,
+                const char* file = __builtin_FILE(),
+                unsigned line = __builtin_LINE()) const {
+        const uint32_t site = eg_det_site_id(file, line);
+        eg_det_sched_point_impl(site);
+        eg_det_track_access_impl(ptr_, sizeof(T), true, true, true,
+                                 static_cast<int>(order), static_cast<int>(Scope), site);
+        T old = *ptr_;
+        *ptr_ = old - v;
+        return old;
+    }
+
+    T exchange(T v, memory_order order = memory_order_seq_cst,
+               const char* file = __builtin_FILE(),
+               unsigned line = __builtin_LINE()) const {
+        const uint32_t site = eg_det_site_id(file, line);
+        eg_det_sched_point_impl(site);
+        eg_det_track_access_impl(ptr_, sizeof(T), true, true, true,
+                                 static_cast<int>(order), static_cast<int>(Scope), site);
+        T old = *ptr_;
+        *ptr_ = v;
+        return old;
+    }
+
+    bool compare_exchange_strong(T& expected, T desired,
+                                 memory_order success = memory_order_seq_cst,
+                                 memory_order failure = memory_order_seq_cst,
+                                 const char* file = __builtin_FILE(),
+                                 unsigned line = __builtin_LINE()) const {
+        const uint32_t site = eg_det_site_id(file, line);
+        eg_det_sched_point_impl(site);
+        const bool matched = (*ptr_ == expected);
+        eg_det_track_access_impl(ptr_, sizeof(T), true, matched, true,
+                                 static_cast<int>(matched ? success : failure),
+                                 static_cast<int>(Scope), site);
+        if (matched) {
+            *ptr_ = desired;
+            return true;
+        }
+        expected = *ptr_;
+        return false;
+    }
+};
+}  // namespace cuda
+
+namespace cooperative_groups {
+struct thread_block {
+    void sync(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) const {
+        eg_det_syncthreads_impl(eg_det_site_id(file, line));
+    }
+};
+inline thread_block this_thread_block() { return {}; }
+
+struct grid_group {
+    void sync(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) const {
+        eg_det_grid_sync_impl(eg_det_site_id(file, line));
+    }
+    unsigned size() const {
+        return gridDim.x * gridDim.y * gridDim.z * blockDim.x * blockDim.y * blockDim.z;
+    }
+    unsigned num_blocks() const { return gridDim.x * gridDim.y * gridDim.z; }
+    unsigned block_rank() const {
+        return (blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
+    }
+};
+inline grid_group this_grid() { return {}; }
+}  // namespace cooperative_groups
+
+inline void __syncthreads(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) {
+    eg_det_syncthreads_impl(eg_det_site_id(file, line));
+}
+
+inline void __threadfence(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) {
+    eg_det_fence_impl(static_cast<int>(cuda::memory_order_acq_rel),
+                      static_cast<int>(cuda::thread_scope_device),
+                      eg_det_site_id(file, line));
+}
+
+inline void __threadfence_block(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) {
+    eg_det_fence_impl(static_cast<int>(cuda::memory_order_acq_rel),
+                      static_cast<int>(cuda::thread_scope_block),
+                      eg_det_site_id(file, line));
+}
+
+inline void __threadfence_system(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) {
+    eg_det_fence_impl(static_cast<int>(cuda::memory_order_acq_rel),
+                      static_cast<int>(cuda::thread_scope_system),
+                      eg_det_site_id(file, line));
+}
+
+inline void __nanosleep(unsigned ns, const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) {
+    (void)ns;
+    eg_det_sched_point_impl(eg_det_site_id(file, line));
+}
+
+inline void eg_det_yield(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) {
+    eg_det_sched_point_impl(eg_det_site_id(file, line));
+}
+
+inline unsigned eg_det_sm_count() { return eg_det_sm_count_impl(); }
+inline unsigned eg_det_smid() { return eg_det_smid_impl(); }
+inline void* eg_det_dynamic_smem() { return eg_det_dynamic_smem_impl(); }
+inline void* eg_emu_dynamic_smem() { return eg_det_dynamic_smem_impl(); }
+
+#define EG_DET_STR2(x) #x
+#define EG_DET_STR(x) EG_DET_STR2(x)
+#define CUDAHOSTEMU_SHARED(T, name, dims) \
+    auto& name = *reinterpret_cast<T(*) dims>(eg_det_keyed_smem_impl(#name ":" EG_DET_STR(__LINE__), sizeof(T dims)))
+
+// --- Tracked loads, stores, and classic CUDA atomics -----------------------
+
+template <typename T>
+inline T eg_det_load(const T* p,
+                     const char* file = __builtin_FILE(),
+                     unsigned line = __builtin_LINE()) {
+    const uint32_t site = eg_det_site_id(file, line);
+    eg_det_sched_point_impl(site);
+    eg_det_track_access_impl(p, sizeof(T), true, false, false, 0,
+                             static_cast<int>(cuda::thread_scope_thread), site);
+    return *p;
+}
+
+template <typename T>
+inline void eg_det_store(T* p, T v,
+                         const char* file = __builtin_FILE(),
+                         unsigned line = __builtin_LINE()) {
+    const uint32_t site = eg_det_site_id(file, line);
+    eg_det_sched_point_impl(site);
+    eg_det_track_access_impl(p, sizeof(T), false, true, false, 0,
+                             static_cast<int>(cuda::thread_scope_thread), site);
+    *p = v;
+}
+
+template <typename T> inline T __ldcg(const T* p, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_load(p, f, l); }
+template <typename T> inline T __ldg(const T* p, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE())  { return eg_det_load(p, f, l); }
+template <typename T> inline T __ldca(const T* p, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_load(p, f, l); }
+template <typename T> inline T __ldcs(const T* p, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_load(p, f, l); }
+template <typename T> inline void __stcg(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { eg_det_store(p, v, f, l); }
+template <typename T> inline void __stwb(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { eg_det_store(p, v, f, l); }
+template <typename T> inline void __stcs(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { eg_det_store(p, v, f, l); }
+template <typename T> inline void __stwt(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { eg_det_store(p, v, f, l); }
+
+template <cuda::thread_scope Scope, typename T, typename Fn>
+inline T eg_det_atomic_rmw(T* p, Fn&& fn, const char* file, unsigned line) {
+    const uint32_t site = eg_det_site_id(file, line);
+    eg_det_sched_point_impl(site);
+    eg_det_track_access_impl(p, sizeof(T), true, true, true,
+                             static_cast<int>(cuda::memory_order_relaxed),
+                             static_cast<int>(Scope), site);
+    T old = *p;
+    *p = fn(old);
+    return old;
+}
+
+template <cuda::thread_scope Scope, typename T>
+inline T eg_det_atomic_cas(T* p, T compare, T val, const char* file, unsigned line) {
+    const uint32_t site = eg_det_site_id(file, line);
+    eg_det_sched_point_impl(site);
+    T old = *p;
+    const bool matched = (old == compare);
+    eg_det_track_access_impl(p, sizeof(T), true, matched, true,
+                             static_cast<int>(cuda::memory_order_relaxed),
+                             static_cast<int>(Scope), site);
+    if (matched) *p = val;
+    return old;
+}
+
+template <typename T> inline T atomicAdd(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_device>(p, [&](T o) { return o + v; }, f, l); }
+template <typename T> inline T atomicSub(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_device>(p, [&](T o) { return o - v; }, f, l); }
+template <typename T> inline T atomicExch(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_device>(p, [&](T) { return v; }, f, l); }
+template <typename T> inline T atomicCAS(T* p, T c, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_cas<cuda::thread_scope_device>(p, c, v, f, l); }
+template <typename T> inline T atomicMin(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_device>(p, [&](T o) { return v < o ? v : o; }, f, l); }
+template <typename T> inline T atomicMax(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_device>(p, [&](T o) { return v > o ? v : o; }, f, l); }
+template <typename T> inline T atomicOr(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_device>(p, [&](T o) { return o | v; }, f, l); }
+template <typename T> inline T atomicAnd(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_device>(p, [&](T o) { return o & v; }, f, l); }
+
+template <typename T> inline T atomicAdd_block(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_block>(p, [&](T o) { return o + v; }, f, l); }
+template <typename T> inline T atomicExch_block(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_block>(p, [&](T) { return v; }, f, l); }
+template <typename T> inline T atomicCAS_block(T* p, T c, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_cas<cuda::thread_scope_block>(p, c, v, f, l); }
+
+template <typename T> inline T atomicAdd_system(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_system>(p, [&](T o) { return o + v; }, f, l); }
+template <typename T> inline T atomicExch_system(T* p, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_rmw<cuda::thread_scope_system>(p, [&](T) { return v; }, f, l); }
+template <typename T> inline T atomicCAS_system(T* p, T c, T v, const char* f = __builtin_FILE(), unsigned l = __builtin_LINE()) { return eg_det_atomic_cas<cuda::thread_scope_system>(p, c, v, f, l); }
+
+// --- Arithmetic intrinsics -------------------------------------------------
+
+inline float __uint_as_float(uint32_t u) { float f; std::memcpy(&f, &u, 4); return f; }
+inline uint32_t __float_as_uint(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
+inline float __int_as_float(int i) { float f; std::memcpy(&f, &i, 4); return f; }
+inline int __float_as_int(float f) { int i; std::memcpy(&i, &f, 4); return i; }
+inline float __expf(float x) { return std::exp(x); }
+inline float __fdividef(float a, float b) { return a / b; }
+inline float __frcp_rn(float x) { return 1.0f / x; }
+inline float rsqrtf(float x) { return 1.0f / std::sqrt(x); }
+inline float __fmul_rn(float a, float b) { return a * b; }
+inline float __fadd_rn(float a, float b) { return a + b; }
+inline float __fsub_rn(float a, float b) { return a - b; }
+inline float __fdiv_rn(float a, float b) { return a / b; }
+inline float __fsqrt_rn(float x) { return std::sqrt(x); }
+inline int __float2int_rn(float x) { return static_cast<int>(std::nearbyint(x)); }
+inline int __popc(unsigned v) { return __builtin_popcount(v); }
+using std::max;
+using std::min;
+
+// --- Runtime implementation (compiled ONLY in worker / standalone TU) ------
+
+#if !defined(EG_DET_KERNEL_TU)
+
+// --- Context switch (arm64 & x86_64 SysV) ----------------------------------
+
+struct eg_det_ctx {
+    uint64_t regs[22] = {};
+};
+
+#if defined(__aarch64__)
+extern "C" void eg_det_ctx_swap(eg_det_ctx* from, const eg_det_ctx* to) __asm__("eg_det_ctx_swap");
+extern "C" void eg_det_fiber_trampoline() __asm__("eg_det_fiber_trampoline");
+#if defined(__APPLE__)
+#define EG_DET_ASM_FUNC(name) ".globl " name "\n.weak_definition " name "\n.private_extern " name "\n.p2align 2\n" name ":\n"
+#else
+#define EG_DET_ASM_FUNC(name) ".weak " name "\n.hidden " name "\n.type " name ", %function\n.p2align 2\n" name ":\n"
+#endif
+__asm__(
+    ".text\n"
+    EG_DET_ASM_FUNC("eg_det_ctx_swap")
+    "stp x19, x20, [x0, #0]\n"
+    "stp x21, x22, [x0, #16]\n"
+    "stp x23, x24, [x0, #32]\n"
+    "stp x25, x26, [x0, #48]\n"
+    "stp x27, x28, [x0, #64]\n"
+    "stp x29, x30, [x0, #80]\n"
+    "mov x2, sp\n"
+    "str x2, [x0, #96]\n"
+    "stp d8, d9, [x0, #104]\n"
+    "stp d10, d11, [x0, #120]\n"
+    "stp d12, d13, [x0, #136]\n"
+    "stp d14, d15, [x0, #152]\n"
+    "ldp x19, x20, [x1, #0]\n"
+    "ldp x21, x22, [x1, #16]\n"
+    "ldp x23, x24, [x1, #32]\n"
+    "ldp x25, x26, [x1, #48]\n"
+    "ldp x27, x28, [x1, #64]\n"
+    "ldp x29, x30, [x1, #80]\n"
+    "ldr x2, [x1, #96]\n"
+    "mov sp, x2\n"
+    "ldp d8, d9, [x1, #104]\n"
+    "ldp d10, d11, [x1, #120]\n"
+    "ldp d12, d13, [x1, #136]\n"
+    "ldp d14, d15, [x1, #152]\n"
+    "ret\n"
+    EG_DET_ASM_FUNC("eg_det_fiber_trampoline")
+    "mov x0, x20\n"
+    "blr x19\n"
+    "brk #0\n");
+#undef EG_DET_ASM_FUNC
+#elif defined(__x86_64__)
+extern "C" void eg_det_ctx_swap(eg_det_ctx* from, const eg_det_ctx* to) __asm__("eg_det_ctx_swap");
+extern "C" void eg_det_fiber_trampoline() __asm__("eg_det_fiber_trampoline");
+#if defined(__APPLE__)
+#define EG_DET_ASM_FUNC(name) ".globl " name "\n.weak_definition " name "\n.private_extern " name "\n.p2align 4\n" name ":\n"
+#else
+#define EG_DET_ASM_FUNC(name) ".weak " name "\n.hidden " name "\n.type " name ", @function\n.p2align 4\n" name ":\n"
+#endif
+__asm__(
+    ".text\n"
+    EG_DET_ASM_FUNC("eg_det_ctx_swap")
+    "movq %rbx, 0(%rdi)\n"
+    "movq %rbp, 8(%rdi)\n"
+    "movq %r12, 16(%rdi)\n"
+    "movq %r13, 24(%rdi)\n"
+    "movq %r14, 32(%rdi)\n"
+    "movq %r15, 40(%rdi)\n"
+    "movq (%rsp), %rax\n"
+    "movq %rax, 56(%rdi)\n"
+    "leaq 8(%rsp), %rax\n"
+    "movq %rax, 48(%rdi)\n"
+    "movq 0(%rsi), %rbx\n"
+    "movq 8(%rsi), %rbp\n"
+    "movq 16(%rsi), %r12\n"
+    "movq 24(%rsi), %r13\n"
+    "movq 32(%rsi), %r14\n"
+    "movq 40(%rsi), %r15\n"
+    "movq 48(%rsi), %rsp\n"
+    "jmpq *56(%rsi)\n"
+    EG_DET_ASM_FUNC("eg_det_fiber_trampoline")
+    "movq %r13, %rdi\n"
+    "callq *%r12\n"
+    "ud2\n");
+#undef EG_DET_ASM_FUNC
+#else
+#error "detsched.h requires arm64 or x86_64"
+#endif
+
+// --- Guard-paged fiber stack -----------------------------------------------
+
+#if defined(MAP_ANONYMOUS)
+#define EG_DET_MAP_ANON MAP_ANONYMOUS
+#elif defined(MAP_ANON)
+#define EG_DET_MAP_ANON MAP_ANON
+#else
+#error "detsched.h requires MAP_ANONYMOUS or MAP_ANON"
+#endif
+
+static constexpr size_t EG_DET_FIBER_STACK_BYTES = 65536;
+
+struct eg_det_fiber_stack {
+    uint8_t* mapping_ = nullptr;
+    size_t mapping_size_ = 0;
+    uint8_t* bottom_ = nullptr;
+    size_t usable_size_ = 0;
+
+    eg_det_fiber_stack() = default;
+    explicit eg_det_fiber_stack(size_t min_bytes) { allocate(min_bytes); }
+    ~eg_det_fiber_stack() { release(); }
+    eg_det_fiber_stack(const eg_det_fiber_stack&) = delete;
+    eg_det_fiber_stack& operator=(const eg_det_fiber_stack&) = delete;
+    eg_det_fiber_stack(eg_det_fiber_stack&& o) noexcept
+        : mapping_(o.mapping_), mapping_size_(o.mapping_size_),
+          bottom_(o.bottom_), usable_size_(o.usable_size_) {
+        o.mapping_ = nullptr;
+        o.mapping_size_ = 0;
+        o.bottom_ = nullptr;
+        o.usable_size_ = 0;
+    }
+    eg_det_fiber_stack& operator=(eg_det_fiber_stack&& o) noexcept {
+        if (this != &o) {
+            release();
+            mapping_ = o.mapping_;
+            mapping_size_ = o.mapping_size_;
+            bottom_ = o.bottom_;
+            usable_size_ = o.usable_size_;
+            o.mapping_ = nullptr;
+            o.mapping_size_ = 0;
+            o.bottom_ = nullptr;
+            o.usable_size_ = 0;
+        }
+        return *this;
+    }
+
+    void allocate(size_t min_bytes) {
+        release();
+        long ps = ::sysconf(_SC_PAGESIZE);
+        const size_t page = (ps > 0) ? static_cast<size_t>(ps) : 4096u;
+        const size_t usable = ((min_bytes + page - 1) / page) * page;
+        const size_t total = usable + 2 * page;  // bottom + top PROT_NONE guard pages
+        void* p = ::mmap(nullptr, total, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | EG_DET_MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) std::abort();
+        auto* base = static_cast<uint8_t*>(p);
+        if (::mprotect(base, page, PROT_NONE) != 0 ||
+            ::mprotect(base + page + usable, page, PROT_NONE) != 0) {
+            ::munmap(base, total);
+            std::abort();
+        }
+        mapping_ = base;
+        mapping_size_ = total;
+        bottom_ = base + page;
+        usable_size_ = usable;
+    }
+
+    void unpoison() const {
+#ifdef EG_DET_ASAN
+        if (bottom_ && usable_size_ > 0) {
+            __asan_unpoison_memory_region(bottom_, usable_size_);
+        }
+#endif
+    }
+
+    void release() {
+        if (mapping_) {
+            unpoison();
+            ::munmap(mapping_, mapping_size_);
+            mapping_ = nullptr;
+            mapping_size_ = 0;
+            bottom_ = nullptr;
+            usable_size_ = 0;
+        }
+    }
+
+    uint8_t* bottom() const { return bottom_; }
+    uint8_t* top() const { return bottom_ + usable_size_; }
+    size_t size() const { return usable_size_; }
+    explicit operator bool() const { return bottom_ != nullptr; }
+};
+
+// --- Runtime types & state -------------------------------------------------
+
+enum eg_det_status : uint32_t {
+    EG_DET_STATUS_OK = 0,
+    EG_DET_STATUS_DEADLOCK = 1,
+    EG_DET_STATUS_HANG = 2,
+    EG_DET_STATUS_TRAP = 3,
+    EG_DET_STATUS_INVALID = 4,
+};
+
+enum eg_det_hazard_kind : uint32_t {
+    EG_DET_HAZARD_GLOBAL_RACE = 1,
+    EG_DET_HAZARD_SHARED_RACE = 2,
+    EG_DET_HAZARD_DEADLOCK = 3,
+};
+
+enum eg_det_conflict_kind : uint32_t {
+    EG_DET_CONFLICT_RAW = 1,
+    EG_DET_CONFLICT_WAR = 2,
+    EG_DET_CONFLICT_WAW = 3,
+};
+
+struct eg_det_hazard {
+    uint32_t kind = 0;
+    uint32_t block_a = 0;
+    uint32_t fiber_a = 0;
+    uint32_t block_b = 0;
+    uint32_t fiber_b = 0;
+    uint32_t site_a = 0;
+    uint32_t site_b = 0;
+    uint32_t conflict_kind = 0;
+    std::string detail;
+};
+
+struct eg_det_tape {
+    const uint8_t* data = nullptr;
+    size_t len = 0;
+    size_t pos = 0;
+    bool overrun = false;
+    bool seed_mode = false;
+    uint64_t rng = 0;
+
+    static uint64_t splitmix64(uint64_t& x) {
+        uint64_t z = (x += 0x9e3779b97f4a7c15ull);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        return z ^ (z >> 31);
+    }
+
+    void reset_tape(const uint8_t* p, size_t n) {
+        data = p;
+        len = n;
+        pos = 0;
+        overrun = false;
+        seed_mode = false;
+        rng = 0;
+    }
+
+    void reset_seed(uint64_t s) {
+        data = nullptr;
+        len = 0;
+        pos = 0;
+        overrun = false;
+        seed_mode = true;
+        rng = s ? s : 0x9e3779b97f4a7c15ull;
+    }
+
+    uint8_t next_byte() {
+        if (seed_mode) {
+            return static_cast<uint8_t>(splitmix64(rng) & 0xffu);
+        }
+        if (pos >= len) {
+            overrun = true;
+            return 0;
+        }
+        return data[pos++];
+    }
+};
+
+struct eg_det_access {
+    int fiber = -1;
+    int block = -1;
+    uint32_t site = 0;
+    uint32_t tick = 0;
+    bool is_atomic = false;
+    int scope = cuda::thread_scope_thread;
+};
+
+struct eg_det_shadow_word {
+    bool has_write = false;
+    eg_det_access last_write;
+    std::vector<eg_det_access> reads;
+    // Scope-separated release clocks:
+    // - rel_vc_gpu: releases at .gpu/.sys scope (visible to .gpu/.sys acquires in any block).
+    // - rel_vc_cta: per-CTA release clocks keyed by origin linear_block (visible only to
+    //   acquires executing in the same block; populated by both .cta and .gpu/.sys releases).
+    std::vector<uint32_t> rel_vc_gpu;
+    std::unordered_map<int, std::vector<uint32_t>> rel_vc_cta;
+};
+
+struct eg_det_block_state {
+    int linear_id = 0;
+    dim3 bidx;
+    int nthreads = 0;
+    int live_threads = 0;
+    int sync_arrived = 0;
+    std::vector<int> sync_waiters;
+    std::vector<uint8_t> smem;
+    size_t smem_req = 0;
+    std::unordered_map<std::string, std::vector<uint8_t>> keyed_smem;
+};
+
+struct eg_det_fiber {
+    int id = 0;
+    int block_idx = 0;  // index in wave blocks
+    int linear_block = 0;
+    int tid_in_block = 0;
+    dim3 bidx;
+    dim3 tidx;
+    bool started = false;
+    bool done = false;
+    bool blocked = false;
+    eg_det_ctx ctx;
+    eg_det_fiber_stack stack;
+    void* fake_stack = nullptr;
+    std::vector<uint32_t> vc;
+    // Scope-separated pending clocks for fence + relaxed-atomic patterns:
+    // - pending_acq_vc_cta: stashed from same-CTA releases; promoted by .cta or .gpu/.sys acquire fence.
+    // - pending_acq_vc_gpu: stashed from .gpu/.sys releases via .gpu/.sys relaxed reads;
+    //   promoted ONLY by .gpu/.sys acquire fence (never by .cta fence).
+    // - pending_rel_vc_cta: snapshotted by .cta or .gpu/.sys release fence.
+    // - pending_rel_vc_gpu: snapshotted ONLY by .gpu/.sys release fence.
+    std::vector<uint32_t> pending_acq_vc_cta;
+    std::vector<uint32_t> pending_acq_vc_gpu;
+    std::vector<uint32_t> pending_rel_vc_cta;
+    std::vector<uint32_t> pending_rel_vc_gpu;
+    bool has_pending_acq_cta = false;
+    bool has_pending_acq_gpu = false;
+    bool has_pending_rel_cta = false;
+    bool has_pending_rel_gpu = false;
+};
+
+struct eg_det_runtime {
+    dim3 grid;
+    dim3 block;
+    unsigned sm_count = 48;
+    unsigned blocks_per_sm = 1;
+    size_t shared_bytes = 0;
+    uint64_t max_steps = 200000;
+    bool record_l2 = true;
+
+    eg_det_tape tape;
+    eg_det_status status = EG_DET_STATUS_OK;
+    uint64_t steps = 0;
+    uint64_t schedule_hash = 0xcbf29ce484222325ull;
+
+    dim3 cur_blockIdx;
+    dim3 cur_threadIdx;
+    dim3 cur_gridDim;
+    dim3 cur_blockDim;
+
+    int cur_fiber = -1;
+    int wave_fiber_count = 0;
+    int wave_live_fibers = 0;
+    int non_resident_fibers = 0;  // grid fibers outside current wave (>0 => grid.sync deadlocks)
+    int grid_sync_arrived = 0;
+    std::vector<int> grid_sync_waiters;
+
+    eg_det_ctx sched_ctx;
+    void* sched_fake_stack = nullptr;
+    const void* sched_stack_bottom = nullptr;
+    size_t sched_stack_size = 0;
+
+    std::function<void()> body;
+    std::vector<eg_det_block_state> blocks;
+    std::vector<std::unique_ptr<eg_det_fiber>> fibers;
+    std::vector<eg_det_fiber_stack> stack_pool;
+    std::vector<int> runnable;
+
+    std::unordered_map<uintptr_t, eg_det_shadow_word> shadow;
+    std::vector<eg_det_hazard> hazards;
+    std::unordered_map<uint64_t, bool> hazard_dedup;
+
+    // Fixed-size L2 counter array, reset per input.
+    std::array<uint8_t, EG_DET_L2_SIZE> l2{};
+    bool abort_wave = false;
+};
+
+eg_det_runtime* eg_det_rt = nullptr;
+dim3 blockIdx;
+dim3 threadIdx;
+dim3 gridDim;
+dim3 blockDim;
+
+// --- L1 / L2 coverage bridge -----------------------------------------------
+
+#if defined(EG_DET_LIBFUZZER)
+extern "C" void __sanitizer_cov_8bit_counters_init(uint8_t* start, uint8_t* stop);
+extern "C" void __sanitizer_cov_pcs_init(const uintptr_t* pcs_beg, const uintptr_t* pcs_end);
+
+static uint8_t eg_det_libfuzzer_l2[EG_DET_L2_SIZE];
+static uintptr_t eg_det_libfuzzer_l2_pcs[2 * EG_DET_L2_SIZE];
+
+__attribute__((constructor)) static void eg_det_register_l2_module() {
+    const char* dis = std::getenv("EG_DET_DISABLE_L2");
+    if (dis && std::strcmp(dis, "1") == 0) {
+        return;
+    }
+    __sanitizer_cov_8bit_counters_init(eg_det_libfuzzer_l2, eg_det_libfuzzer_l2 + EG_DET_L2_SIZE);
+    for (size_t i = 0; i < EG_DET_L2_SIZE; ++i) {
+        eg_det_libfuzzer_l2_pcs[2 * i] = reinterpret_cast<uintptr_t>(&eg_det_libfuzzer_l2[i]);
+        eg_det_libfuzzer_l2_pcs[2 * i + 1] = 0;
+    }
+    __sanitizer_cov_pcs_init(eg_det_libfuzzer_l2_pcs, eg_det_libfuzzer_l2_pcs + 2 * EG_DET_L2_SIZE);
+}
+
+inline void eg_det_sync_l2_to_libfuzzer(const std::array<uint8_t, EG_DET_L2_SIZE>& l2) {
+    for (size_t i = 0; i < EG_DET_L2_SIZE; ++i) {
+        if (l2[i] > eg_det_libfuzzer_l2[i]) {
+            eg_det_libfuzzer_l2[i] = l2[i];
+        }
+    }
+}
+
+inline void eg_det_reset_l1() {}
+inline size_t eg_det_l1_total() { return 0; }
+inline void eg_det_copy_l1(std::vector<uint8_t>& out) { out.clear(); }
+
+#else  // Route E / standalone worker
+
+static std::vector<std::pair<uint8_t*, uint8_t*>>& eg_det_l1_regions() {
+    static std::vector<std::pair<uint8_t*, uint8_t*>> regions;
+    return regions;
+}
+
+extern "C" void __sanitizer_cov_8bit_counters_init(uint8_t* start, uint8_t* stop) {
+    if (stop > start) {
+        eg_det_l1_regions().push_back({start, stop});
+    }
+}
+
+extern "C" void __sanitizer_cov_pcs_init(const uintptr_t* pcs_beg, const uintptr_t* pcs_end) {
+    (void)pcs_beg;
+    (void)pcs_end;
+}
+
+inline size_t eg_det_l1_total() {
+    size_t n = 0;
+    for (auto [s, e] : eg_det_l1_regions()) n += static_cast<size_t>(e - s);
+    return n;
+}
+
+inline void eg_det_reset_l1() {
+    for (auto [s, e] : eg_det_l1_regions()) {
+        std::memset(s, 0, static_cast<size_t>(e - s));
+    }
+}
+
+inline void eg_det_copy_l1(std::vector<uint8_t>& out) {
+    out.resize(eg_det_l1_total());
+    size_t off = 0;
+    for (auto [s, e] : eg_det_l1_regions()) {
+        const size_t n = static_cast<size_t>(e - s);
+        std::memcpy(out.data() + off, s, n);
+        off += n;
+    }
+}
+#endif
+
+// --- Vector clock & scope helpers ------------------------------------------
+
+inline void eg_det_vc_join(std::vector<uint32_t>& dst, const std::vector<uint32_t>& src) {
+    if (src.size() > dst.size()) dst.resize(src.size(), 0);
+    for (size_t i = 0; i < src.size(); ++i) {
+        if (src[i] > dst[i]) dst[i] = src[i];
+    }
+}
+
+inline uint32_t eg_det_vc_get(const std::vector<uint32_t>& vc, int idx) {
+    if (idx < 0 || static_cast<size_t>(idx) >= vc.size()) return 0;
+    return vc[static_cast<size_t>(idx)];
+}
+
+inline bool eg_det_is_acquire(int mem_order) {
+    return mem_order == cuda::memory_order_acquire ||
+           mem_order == cuda::memory_order_acq_rel ||
+           mem_order == cuda::memory_order_seq_cst;
+}
+
+inline bool eg_det_is_release(int mem_order) {
+    return mem_order == cuda::memory_order_release ||
+           mem_order == cuda::memory_order_acq_rel ||
+           mem_order == cuda::memory_order_seq_cst;
+}
+
+inline bool eg_det_scope_is_cta_or_wider(int scope) {
+    return scope == cuda::thread_scope_block ||
+           scope == cuda::thread_scope_device ||
+           scope == cuda::thread_scope_system;
+}
+
+inline bool eg_det_scope_is_gpu_or_wider(int scope) {
+    return scope == cuda::thread_scope_device ||
+           scope == cuda::thread_scope_system;
+}
+
+inline bool eg_det_scope_covers(int scope, int origin_block, int origin_fiber,
+                                int target_block, int target_fiber) {
+    if (origin_fiber == target_fiber) return true;
+    switch (scope) {
+        case cuda::thread_scope_block:
+            return origin_block == target_block;
+        case cuda::thread_scope_device:
+        case cuda::thread_scope_system:
+            return true;
+        default:
+            return false;
+    }
+}
+
+inline bool eg_det_morally_strong(bool atomic_a, int scope_a, int block_a, int fiber_a,
+                                  bool atomic_b, int scope_b, int block_b, int fiber_b) {
+    if (!atomic_a || !atomic_b) return false;
+    return eg_det_scope_covers(scope_a, block_a, fiber_a, block_b, fiber_b) &&
+           eg_det_scope_covers(scope_b, block_b, fiber_b, block_a, fiber_a);
+}
+
+inline const char* eg_det_scope_name(int scope) {
+    switch (scope) {
+        case cuda::thread_scope_thread: return ".thread";
+        case cuda::thread_scope_block:  return ".cta";
+        case cuda::thread_scope_device: return ".gpu";
+        case cuda::thread_scope_system: return ".sys";
+        default:                        return ".unknown";
+    }
+}
+
+inline uint64_t eg_det_mix64(uint64_t h, uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h;
+}
+
+inline void eg_det_bump_l2(eg_det_runtime* rt, uint32_t site_a, uint32_t site_b,
+                           uint32_t conflict_kind, bool ordered, bool same_block,
+                           uint32_t block_a, uint32_t block_b) {
+    if (!rt || !rt->record_l2) return;
+    uint64_t h = 0xcbf29ce484222325ull;
+    h = eg_det_mix64(h, site_a);
+    h = eg_det_mix64(h, site_b);
+    uint64_t order = static_cast<uint64_t>(conflict_kind) |
+                     (static_cast<uint64_t>(ordered ? 1u : 0u) << 3) |
+                     (static_cast<uint64_t>(same_block ? 1u : 0u) << 4) |
+                     (static_cast<uint64_t>(block_a & 0xffu) << 8) |
+                     (static_cast<uint64_t>(block_b & 0xffu) << 16);
+    h = eg_det_mix64(h, order);
+    uint8_t& c = rt->l2[h % EG_DET_L2_SIZE];
+    if (c < 255) ++c;
+}
+
+inline bool eg_det_is_smem_ptr(const eg_det_runtime* rt, const void* ptr) {
+    const auto* p = static_cast<const uint8_t*>(ptr);
+    for (const auto& b : rt->blocks) {
+        if (!b.smem.empty() && p >= b.smem.data() && p < b.smem.data() + b.smem.size()) {
+            return true;
+        }
+        for (const auto& [k, v] : b.keyed_smem) {
+            (void)k;
+            if (!v.empty() && p >= v.data() && p < v.data() + v.size()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+inline void eg_det_record_hazard(eg_det_runtime* rt, uint32_t kind,
+                                 uint32_t block_a, uint32_t fiber_a,
+                                 uint32_t block_b, uint32_t fiber_b,
+                                 uint32_t site_a, uint32_t site_b,
+                                 uint32_t conflict_kind, const std::string& detail) {
+    uint64_t key = eg_det_mix64(kind, site_a);
+    key = eg_det_mix64(key, site_b);
+    key = eg_det_mix64(key, (static_cast<uint64_t>(block_a) << 32) | block_b);
+    key = eg_det_mix64(key, conflict_kind);
+    if (rt->hazard_dedup.count(key)) return;
+    rt->hazard_dedup[key] = true;
+    rt->hazards.push_back(eg_det_hazard{
+        kind, block_a, fiber_a, block_b, fiber_b, site_a, site_b, conflict_kind, detail,
+    });
+}
+
+inline void eg_det_release_barrier(eg_det_runtime* rt, std::vector<int>& waiters, int skip_id) {
+    std::vector<uint32_t> joined(static_cast<size_t>(rt->wave_fiber_count), 0);
+    for (int wid : waiters) eg_det_vc_join(joined, rt->fibers[static_cast<size_t>(wid)]->vc);
+    for (int wid : waiters) {
+        eg_det_fiber* wf = rt->fibers[static_cast<size_t>(wid)].get();
+        eg_det_vc_join(wf->vc, joined);
+        wf->vc[static_cast<size_t>(wid)]++;
+        if (wid != skip_id) {
+            wf->blocked = false;
+            rt->runnable.push_back(wid);
+        }
+    }
+    waiters.clear();
+}
+
+// --- ASan-safe fiber context switches --------------------------------------
+
+#ifdef EG_DET_ASAN
+#define EG_DET_NO_ASAN __attribute__((noinline, no_sanitize_address))
+#else
+#define EG_DET_NO_ASAN __noinline__
+#endif
+
+EG_DET_NO_ASAN static void eg_det_switch_to_fiber(eg_det_runtime* rt, eg_det_fiber* nf) {
+#ifdef EG_DET_ASAN
+    __sanitizer_start_switch_fiber(&rt->sched_fake_stack, nf->stack.bottom(), nf->stack.size());
+#endif
+    eg_det_ctx_swap(&rt->sched_ctx, &nf->ctx);
+#ifdef EG_DET_ASAN
+    __sanitizer_finish_switch_fiber(rt->sched_fake_stack, nullptr, nullptr);
+#endif
+}
+
+EG_DET_NO_ASAN static void eg_det_switch_to_scheduler(eg_det_runtime* rt) {
+    eg_det_fiber* cur = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+#ifdef EG_DET_ASAN
+    __sanitizer_start_switch_fiber(&cur->fake_stack, rt->sched_stack_bottom, rt->sched_stack_size);
+#endif
+    eg_det_ctx_swap(&cur->ctx, &rt->sched_ctx);
+#ifdef EG_DET_ASAN
+    __sanitizer_finish_switch_fiber(cur->fake_stack, nullptr, nullptr);
+#endif
+}
+
+EG_DET_NO_ASAN static void eg_det_exit_to_scheduler(eg_det_runtime* rt) {
+    eg_det_fiber* cur = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+#ifdef EG_DET_ASAN
+    __sanitizer_start_switch_fiber(nullptr, rt->sched_stack_bottom, rt->sched_stack_size);
+#endif
+    eg_det_ctx_swap(&cur->ctx, &rt->sched_ctx);
+}
+
+__noinline__ static void eg_det_fiber_run(eg_det_runtime* rt) {
+    // Mandatory entry yield before instruction 0 so the tape chooses which
+    // block/fiber executes first.
+    eg_det_sched_point_impl(0x00000001u);
+
+    if (!rt->abort_wave) {
+        rt->body();
+    }
+
+    // Fiber exit: release any block/grid barriers if live count drops.
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    eg_det_block_state& blk = rt->blocks[static_cast<size_t>(f->block_idx)];
+    blk.live_threads--;
+    rt->wave_live_fibers--;
+    f->done = true;
+
+    if (blk.sync_arrived > 0 && blk.sync_arrived >= blk.live_threads) {
+        eg_det_release_barrier(rt, blk.sync_waiters, -1);
+        blk.sync_arrived = 0;
+    }
+    if (rt->grid_sync_arrived > 0 &&
+        rt->grid_sync_arrived >= rt->wave_live_fibers + rt->non_resident_fibers) {
+        eg_det_release_barrier(rt, rt->grid_sync_waiters, -1);
+        rt->grid_sync_arrived = 0;
+    }
+}
+
+EG_DET_NO_ASAN static void eg_det_fiber_entry(void* arg) {
+    auto* rt = static_cast<eg_det_runtime*>(arg);
+#ifdef EG_DET_ASAN
+    const void* prev_bottom = nullptr;
+    size_t prev_size = 0;
+    __sanitizer_finish_switch_fiber(nullptr, &prev_bottom, &prev_size);
+    if (prev_bottom) {
+        rt->sched_stack_bottom = prev_bottom;
+        rt->sched_stack_size = prev_size;
+    }
+#endif
+    eg_det_fiber_run(rt);
+    eg_det_exit_to_scheduler(rt);
+}
+
+inline void eg_det_init_fiber_ctx(eg_det_fiber* f, eg_det_runtime* rt) {
+    f->ctx = eg_det_ctx{};
+    uintptr_t top = reinterpret_cast<uintptr_t>(f->stack.top());
+    top &= ~uintptr_t(15);
+#if defined(__aarch64__)
+    f->ctx.regs[0] = reinterpret_cast<uint64_t>(&eg_det_fiber_entry);       // x19
+    f->ctx.regs[1] = reinterpret_cast<uint64_t>(rt);                        // x20
+    f->ctx.regs[10] = 0;                                                    // x29 fp
+    f->ctx.regs[11] = reinterpret_cast<uint64_t>(&eg_det_fiber_trampoline); // x30 lr
+    f->ctx.regs[12] = static_cast<uint64_t>(top);                           // sp
+#elif defined(__x86_64__)
+    f->ctx.regs[1] = 0;                                                     // rbp
+    f->ctx.regs[2] = reinterpret_cast<uint64_t>(&eg_det_fiber_entry);       // r12
+    f->ctx.regs[3] = reinterpret_cast<uint64_t>(rt);                        // r13
+    f->ctx.regs[6] = static_cast<uint64_t>(top);                            // rsp
+    f->ctx.regs[7] = reinterpret_cast<uint64_t>(&eg_det_fiber_trampoline);  // rip
+#endif
+}
+
+// --- Scheduler, barrier, fence, and memory-access runtime hooks ------------
+
+void eg_det_sched_point_impl(uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return;
+    if (rt->abort_wave) {
+        eg_det_switch_to_scheduler(rt);
+        return;
+    }
+    rt->steps++;
+    if (rt->steps > rt->max_steps) {
+        rt->status = EG_DET_STATUS_HANG;
+        rt->abort_wave = true;
+        eg_det_switch_to_scheduler(rt);
+        return;
+    }
+    eg_det_fiber* cur = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    if (!cur->blocked && !cur->done) {
+        rt->runnable.push_back(cur->id);
+    }
+    (void)site;
+    eg_det_switch_to_scheduler(rt);
+}
+
+void eg_det_syncthreads_impl(uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return;
+    eg_det_sched_point_impl(site);
+    if (rt->abort_wave) return;
+
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    eg_det_block_state& blk = rt->blocks[static_cast<size_t>(f->block_idx)];
+    blk.sync_arrived++;
+    blk.sync_waiters.push_back(f->id);
+    if (blk.sync_arrived >= blk.live_threads) {
+        eg_det_release_barrier(rt, blk.sync_waiters, f->id);
+        blk.sync_arrived = 0;
+        return;
+    }
+    f->blocked = true;
+    eg_det_switch_to_scheduler(rt);
+}
+
+void eg_det_grid_sync_impl(uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return;
+    eg_det_sched_point_impl(site);
+    if (rt->abort_wave) return;
+
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    rt->grid_sync_arrived++;
+    rt->grid_sync_waiters.push_back(f->id);
+    if (rt->grid_sync_arrived >= rt->wave_live_fibers + rt->non_resident_fibers) {
+        eg_det_release_barrier(rt, rt->grid_sync_waiters, f->id);
+        rt->grid_sync_arrived = 0;
+        return;
+    }
+    f->blocked = true;
+    eg_det_switch_to_scheduler(rt);
+}
+
+void eg_det_fence_impl(int mem_order, int scope, uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return;
+    eg_det_sched_point_impl(site);
+    if (rt->abort_wave) return;
+    if (!eg_det_scope_is_cta_or_wider(scope)) return;
+
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    const bool is_gpu = eg_det_scope_is_gpu_or_wider(scope);
+
+    // Acquire fence promotes pending relaxed-read release clocks at matching scope.
+    if (eg_det_is_acquire(mem_order)) {
+        if (f->has_pending_acq_cta) {
+            eg_det_vc_join(f->vc, f->pending_acq_vc_cta);
+        }
+        if (is_gpu && f->has_pending_acq_gpu) {
+            eg_det_vc_join(f->vc, f->pending_acq_vc_gpu);
+        }
+        f->vc[static_cast<size_t>(f->id)]++;
+    }
+
+    // Release fence snapshots this fiber's VC for subsequent relaxed atomic writes/RMWs.
+    if (eg_det_is_release(mem_order)) {
+        f->pending_rel_vc_cta = f->vc;
+        f->has_pending_rel_cta = true;
+        if (is_gpu) {
+            f->pending_rel_vc_gpu = f->vc;
+            f->has_pending_rel_gpu = true;
+        }
+        f->vc[static_cast<size_t>(f->id)]++;
+    }
+}
+
+void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool is_write,
+                              bool is_atomic, int mem_order, int scope, uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0 || !ptr || bytes == 0) return;
+    eg_det_fiber* cur = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+
+    const bool is_smem = eg_det_is_smem_ptr(rt, ptr);
+    const uint32_t race_kind = is_smem ? EG_DET_HAZARD_SHARED_RACE : EG_DET_HAZARD_GLOBAL_RACE;
+    const bool scope_cta = eg_det_scope_is_cta_or_wider(scope);
+    const bool scope_gpu = eg_det_scope_is_gpu_or_wider(scope);
+
+    const uintptr_t start = reinterpret_cast<uintptr_t>(ptr) & ~uintptr_t(3);
+    const uintptr_t end = (reinterpret_cast<uintptr_t>(ptr) + bytes + 3) & ~uintptr_t(3);
+    bool bump_vc = false;
+
+    for (uintptr_t addr = start; addr < end; addr += 4) {
+        eg_det_shadow_word& sw = rt->shadow[addr];
+
+        // 1. Check conflict against prior write (RAW / WAW).
+        if (sw.has_write && sw.last_write.fiber != cur->id) {
+            const eg_det_access& pw = sw.last_write;
+            const bool ordered = pw.tick <= eg_det_vc_get(cur->vc, pw.fiber);
+            const bool same_blk = (pw.block == cur->linear_block);
+            const uint32_t ckind = is_write ? EG_DET_CONFLICT_WAW : EG_DET_CONFLICT_RAW;
+            eg_det_bump_l2(rt, pw.site, site, ckind, ordered, same_blk,
+                           static_cast<uint32_t>(pw.block), static_cast<uint32_t>(cur->linear_block));
+            const bool strong = eg_det_morally_strong(
+                pw.is_atomic, pw.scope, pw.block, pw.fiber,
+                is_atomic, scope, cur->linear_block, cur->id);
+            if (!ordered && !strong) {
+                char buf[192];
+                if (is_atomic && pw.is_atomic) {
+                    std::snprintf(buf, sizeof(buf),
+                                  "%s scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
+                                  is_write ? "WAW" : "RAW", eg_det_scope_name(pw.scope),
+                                  eg_det_scope_name(scope), pw.block, pw.fiber,
+                                  cur->linear_block, cur->id);
+                } else {
+                    std::snprintf(buf, sizeof(buf), "%s race: block %d fiber %d vs block %d fiber %d",
+                                  is_write ? "WAW" : "RAW", pw.block, pw.fiber,
+                                  cur->linear_block, cur->id);
+                }
+                eg_det_record_hazard(rt, race_kind,
+                                     static_cast<uint32_t>(pw.block), static_cast<uint32_t>(pw.fiber),
+                                     static_cast<uint32_t>(cur->linear_block), static_cast<uint32_t>(cur->id),
+                                     pw.site, site, ckind, buf);
+            }
+        }
+
+        // 2. If this is a write, check conflict against prior reads (WAR).
+        if (is_write) {
+            for (const eg_det_access& pr : sw.reads) {
+                if (pr.fiber == cur->id) continue;
+                const bool ordered = pr.tick <= eg_det_vc_get(cur->vc, pr.fiber);
+                const bool same_blk = (pr.block == cur->linear_block);
+                eg_det_bump_l2(rt, pr.site, site, EG_DET_CONFLICT_WAR, ordered, same_blk,
+                               static_cast<uint32_t>(pr.block), static_cast<uint32_t>(cur->linear_block));
+                const bool strong = eg_det_morally_strong(
+                    pr.is_atomic, pr.scope, pr.block, pr.fiber,
+                    is_atomic, scope, cur->linear_block, cur->id);
+                if (!ordered && !strong) {
+                    char buf[192];
+                    if (is_atomic && pr.is_atomic) {
+                        std::snprintf(buf, sizeof(buf),
+                                      "WAR scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
+                                      eg_det_scope_name(pr.scope), eg_det_scope_name(scope),
+                                      pr.block, pr.fiber, cur->linear_block, cur->id);
+                    } else {
+                        std::snprintf(buf, sizeof(buf), "WAR race: block %d fiber %d vs block %d fiber %d",
+                                      pr.block, pr.fiber, cur->linear_block, cur->id);
+                    }
+                    eg_det_record_hazard(rt, race_kind,
+                                         static_cast<uint32_t>(pr.block), static_cast<uint32_t>(pr.fiber),
+                                         static_cast<uint32_t>(cur->linear_block), static_cast<uint32_t>(cur->id),
+                                         pr.site, site, EG_DET_CONFLICT_WAR, buf);
+                }
+            }
+        }
+
+        // 3. Scope-aware atomic happens-before edges.
+        if (is_atomic) {
+            // 3a. Acquire / relaxed-read side (loads and RMWs only; pure stores do not acquire).
+            if (is_read && scope_cta) {
+                auto cta_it = sw.rel_vc_cta.find(cur->linear_block);
+                const bool has_cta = (cta_it != sw.rel_vc_cta.end() && !cta_it->second.empty());
+                const bool has_gpu = (scope_gpu && !sw.rel_vc_gpu.empty());
+                if (eg_det_is_acquire(mem_order)) {
+                    if (has_cta) {
+                        eg_det_vc_join(cur->vc, cta_it->second);
+                        bump_vc = true;
+                    }
+                    if (has_gpu) {
+                        eg_det_vc_join(cur->vc, sw.rel_vc_gpu);
+                        bump_vc = true;
+                    }
+                } else {
+                    if (has_cta) {
+                        eg_det_vc_join(cur->pending_acq_vc_cta, cta_it->second);
+                        cur->has_pending_acq_cta = true;
+                    }
+                    if (has_gpu) {
+                        eg_det_vc_join(cur->pending_acq_vc_gpu, sw.rel_vc_gpu);
+                        cur->has_pending_acq_gpu = true;
+                    }
+                }
+            }
+
+            // 3b. Release / fenced-write side (stores and RMWs only; pure loads do not release).
+            if (is_write) {
+                // A pure store starts a fresh release sequence; RMWs extend the existing one.
+                if (!is_read) {
+                    sw.rel_vc_gpu.clear();
+                    sw.rel_vc_cta.clear();
+                }
+                if (scope_cta) {
+                    if (eg_det_is_release(mem_order)) {
+                        eg_det_vc_join(sw.rel_vc_cta[cur->linear_block], cur->vc);
+                        if (scope_gpu) {
+                            eg_det_vc_join(sw.rel_vc_gpu, cur->vc);
+                        }
+                        bump_vc = true;
+                    } else {
+                        if (cur->has_pending_rel_cta) {
+                            eg_det_vc_join(sw.rel_vc_cta[cur->linear_block], cur->pending_rel_vc_cta);
+                        }
+                        if (scope_gpu && cur->has_pending_rel_gpu) {
+                            eg_det_vc_join(sw.rel_vc_gpu, cur->pending_rel_vc_gpu);
+                        }
+                    }
+                }
+            }
+        } else if (is_write) {
+            // Plain write overwrites any prior atomic release clock on this word.
+            sw.rel_vc_gpu.clear();
+            sw.rel_vc_cta.clear();
+        }
+
+        // 4. Update shadow state for this word.
+        eg_det_access acc{cur->id, cur->linear_block, site,
+                          cur->vc[static_cast<size_t>(cur->id)], is_atomic, scope};
+        if (is_write) {
+            sw.has_write = true;
+            sw.last_write = acc;
+            sw.reads.erase(
+                std::remove_if(sw.reads.begin(), sw.reads.end(), [&](const eg_det_access& r) {
+                    return r.fiber == cur->id || r.tick <= eg_det_vc_get(cur->vc, r.fiber);
+                }),
+                sw.reads.end());
+        } else {
+            bool updated = false;
+            for (auto& r : sw.reads) {
+                if (r.fiber == cur->id) {
+                    r = acc;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) sw.reads.push_back(acc);
+        }
+    }
+
+    if (bump_vc) {
+        cur->vc[static_cast<size_t>(cur->id)]++;
+    }
+}
+
+void* eg_det_dynamic_smem_impl() {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return nullptr;
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    return rt->blocks[static_cast<size_t>(f->block_idx)].smem.data();
+}
+
+void* eg_det_keyed_smem_impl(const char* key, size_t bytes) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return nullptr;
+    eg_det_fiber* f = rt->fibers[static_cast<size_t>(rt->cur_fiber)].get();
+    auto& m = rt->blocks[static_cast<size_t>(f->block_idx)].keyed_smem;
+    auto it = m.find(key);
+    if (it != m.end()) return it->second.data();
+    auto& buf = m[key];
+    buf.assign(bytes, 0xffu);
+    return buf.data();
+}
+
+unsigned eg_det_sm_count_impl() {
+    return eg_det_rt ? eg_det_rt->sm_count : 48u;
+}
+
+unsigned eg_det_smid_impl() {
+    if (!eg_det_rt || eg_det_rt->cur_fiber < 0) return 0u;
+    unsigned sm = eg_det_rt->sm_count ? eg_det_rt->sm_count : 1u;
+    return static_cast<unsigned>(eg_det_rt->fibers[static_cast<size_t>(eg_det_rt->cur_fiber)]->linear_block) % sm;
+}
+
+// --- Deterministic single-OS-thread launch runner --------------------------
+
+template <typename F>
+inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block, F&& body) {
+    const long nblocks = static_cast<long>(grid.x) * grid.y * grid.z;
+    const long nthreads = static_cast<long>(block.x) * block.y * block.z;
+    if (nblocks <= 0 || nthreads <= 0 || nthreads > 1024 || nblocks > 4096) {
+        rt.status = EG_DET_STATUS_INVALID;
+        return rt.status;
+    }
+
+    rt.grid = grid;
+    rt.block = block;
+    rt.cur_gridDim = grid;
+    rt.cur_blockDim = block;
+    gridDim = grid;
+    blockDim = block;
+    rt.status = EG_DET_STATUS_OK;
+    rt.steps = 0;
+    rt.schedule_hash = 0xcbf29ce484222325ull;
+    rt.shadow.clear();
+    rt.hazards.clear();
+    rt.hazard_dedup.clear();
+    rt.l2.fill(0);
+    rt.abort_wave = false;
+    rt.body = std::forward<F>(body);
+
+    eg_det_reset_l1();
+    eg_det_rt = &rt;
+
+    // Resident wave capacity: sm_count * blocks_per_sm blocks run concurrently.
+    const long resident_cap = std::max<long>(1, static_cast<long>(rt.sm_count) *
+                                                std::max<unsigned>(1u, rt.blocks_per_sm));
+
+    for (long wave_start = 0; wave_start < nblocks && rt.status == EG_DET_STATUS_OK;
+         wave_start += resident_cap) {
+        const long wave_blocks = std::min<long>(resident_cap, nblocks - wave_start);
+        const int wave_fibers = static_cast<int>(wave_blocks * nthreads);
+
+        rt.shadow.clear();
+        rt.wave_fiber_count = wave_fibers;
+        rt.wave_live_fibers = wave_fibers;
+        rt.non_resident_fibers = static_cast<int>((nblocks - wave_blocks) * nthreads);
+        rt.grid_sync_arrived = 0;
+        rt.grid_sync_waiters.clear();
+        rt.runnable.clear();
+        rt.blocks.clear();
+        rt.blocks.resize(static_cast<size_t>(wave_blocks));
+        rt.fibers.clear();
+        rt.fibers.reserve(static_cast<size_t>(wave_fibers));
+
+        if (static_cast<int>(rt.stack_pool.size()) < wave_fibers) {
+            rt.stack_pool.resize(static_cast<size_t>(wave_fibers));
+        }
+
+        const size_t smem_alloc = std::max<size_t>(rt.shared_bytes, 4096) + 256;
+        int fid = 0;
+        for (long bi = 0; bi < wave_blocks; ++bi) {
+            const long linear_b = wave_start + bi;
+            const unsigned bx = static_cast<unsigned>(linear_b % grid.x);
+            const unsigned by = static_cast<unsigned>((linear_b / grid.x) % grid.y);
+            const unsigned bz = static_cast<unsigned>(linear_b / (grid.x * grid.y));
+            eg_det_block_state& bs = rt.blocks[static_cast<size_t>(bi)];
+            bs.linear_id = static_cast<int>(linear_b);
+            bs.bidx = dim3(bx, by, bz);
+            bs.nthreads = static_cast<int>(nthreads);
+            bs.live_threads = static_cast<int>(nthreads);
+            bs.smem_req = rt.shared_bytes;
+            bs.smem.assign(smem_alloc, 0xffu);
+
+            for (long ti = 0; ti < nthreads; ++ti) {
+                const unsigned tx = static_cast<unsigned>(ti % block.x);
+                const unsigned ty = static_cast<unsigned>((ti / block.x) % block.y);
+                const unsigned tz = static_cast<unsigned>(ti / (block.x * block.y));
+                auto f = std::make_unique<eg_det_fiber>();
+                f->id = fid;
+                f->block_idx = static_cast<int>(bi);
+                f->linear_block = static_cast<int>(linear_b);
+                f->tid_in_block = static_cast<int>(ti);
+                f->bidx = bs.bidx;
+                f->tidx = dim3(tx, ty, tz);
+                if (!rt.stack_pool[static_cast<size_t>(fid)]) {
+                    rt.stack_pool[static_cast<size_t>(fid)].allocate(EG_DET_FIBER_STACK_BYTES);
+                }
+                f->stack = std::move(rt.stack_pool[static_cast<size_t>(fid)]);
+                f->vc.assign(static_cast<size_t>(wave_fibers), 0);
+                f->vc[static_cast<size_t>(fid)] = 1;
+                f->pending_acq_vc_cta.assign(static_cast<size_t>(wave_fibers), 0);
+                f->pending_acq_vc_gpu.assign(static_cast<size_t>(wave_fibers), 0);
+                eg_det_init_fiber_ctx(f.get(), &rt);
+                rt.runnable.push_back(fid);
+                rt.fibers.push_back(std::move(f));
+                fid++;
+            }
+        }
+
+        // Main cooperative scheduler loop (single OS thread).
+        int last_ran = -1;
+        while (!rt.abort_wave) {
+            if (rt.runnable.empty()) {
+                if (rt.wave_live_fibers > 0) {
+                    rt.status = EG_DET_STATUS_DEADLOCK;
+                    char buf[160];
+                    std::snprintf(buf, sizeof(buf),
+                                  "deadlock: %d live fibers blocked (grid_sync=%d/%d)",
+                                  rt.wave_live_fibers, rt.grid_sync_arrived,
+                                  rt.wave_live_fibers + rt.non_resident_fibers);
+                    eg_det_record_hazard(&rt, EG_DET_HAZARD_DEADLOCK, 0, 0, 0, 0, 0, 0, 0, buf);
+                }
+                break;
+            }
+
+            size_t pick = 0;
+            uint8_t b = 0;
+            const size_t r = rt.runnable.size();
+            if (r > 1) {
+                b = rt.tape.next_byte();
+                if (b == 0) {
+                    pick = 0;  // Canonical FIFO round-robin.
+                } else if (b == 1 && last_ran >= 0 && rt.runnable.back() == last_ran) {
+                    pick = r - 1;  // Fast-forward: stay on the fiber that just yielded.
+                } else {
+                    pick = static_cast<size_t>(b - 1) % r;  // Explicit runnable selection.
+                }
+            }
+
+            const int next_id = rt.runnable[pick];
+            rt.runnable.erase(rt.runnable.begin() + static_cast<std::ptrdiff_t>(pick));
+            rt.schedule_hash = eg_det_mix64(
+                rt.schedule_hash, static_cast<uint64_t>(next_id) | (static_cast<uint64_t>(b) << 32));
+            last_ran = next_id;
+
+            eg_det_fiber* nf = rt.fibers[static_cast<size_t>(next_id)].get();
+            rt.cur_fiber = next_id;
+            blockIdx = nf->bidx;
+            threadIdx = nf->tidx;
+            gridDim = grid;
+            blockDim = block;
+            nf->started = true;
+
+            eg_det_switch_to_fiber(&rt, nf);
+            rt.cur_fiber = -1;
+        }
+
+        // Check dynamic shared-memory guard tail on clean completion.
+        if (rt.status == EG_DET_STATUS_OK && rt.shared_bytes > 0) {
+            for (const auto& bs : rt.blocks) {
+                for (size_t i = bs.smem_req; i < bs.smem.size(); ++i) {
+                    if (bs.smem[i] != 0xffu) {
+                        rt.status = EG_DET_STATUS_TRAP;
+                        char buf[128];
+                        std::snprintf(buf, sizeof(buf), "block %d wrote dynamic smem byte %zu past size %zu",
+                                      bs.linear_id, i, bs.smem_req);
+                        eg_det_record_hazard(&rt, EG_DET_HAZARD_SHARED_RACE,
+                                             static_cast<uint32_t>(bs.linear_id), 0, 0, 0, 0, 0, 0, buf);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Return cleanly exited/unused stacks to pool; discard stacks of abandoned fibers
+        // (hang/deadlock) so no stale frames or ASan shadow poison survive into the next launch.
+        for (int i = 0; i < wave_fibers; ++i) {
+            eg_det_fiber* f = rt.fibers[static_cast<size_t>(i)].get();
+            if (!f->started || f->done) {
+                f->stack.unpoison();
+                rt.stack_pool[static_cast<size_t>(i)] = std::move(f->stack);
+            }
+        }
+        rt.fibers.clear();
+    }
+
+#if defined(EG_DET_LIBFUZZER)
+    eg_det_sync_l2_to_libfuzzer(rt.l2);
+#endif
+    eg_det_rt = nullptr;
+    return rt.status;
+}
+
+// --- Persistent pipe worker helpers (Route E) ------------------------------
+
+#if defined(EG_DET_WORKER_TU)
+
+inline bool eg_det_read_exact(FILE* f, void* buf, size_t n) {
+    if (n == 0) return true;
+    return std::fread(buf, 1, n, f) == n;
+}
+
+inline bool eg_det_write_exact(FILE* f, const void* buf, size_t n) {
+    if (n == 0) return true;
+    return std::fwrite(buf, 1, n, f) == n;
+}
+
+inline bool eg_det_read_u32(FILE* f, uint32_t& v) { return eg_det_read_exact(f, &v, 4); }
+inline bool eg_det_read_u64(FILE* f, uint64_t& v) { return eg_det_read_exact(f, &v, 8); }
+inline bool eg_det_write_u32(FILE* f, uint32_t v) { return eg_det_write_exact(f, &v, 4); }
+inline bool eg_det_write_u64(FILE* f, uint64_t v) { return eg_det_write_exact(f, &v, 8); }
+
+template <typename DispatchFn>
+inline int eg_det_worker_main(uint32_t num_buffers, DispatchFn dispatch) {
+    // Hello frame: "DET1" | l1_count | l2_count | num_buffers.
+    const char hello[4] = {'D', 'E', 'T', '1'};
+    if (!eg_det_write_exact(stdout, hello, 4) ||
+        !eg_det_write_u32(stdout, static_cast<uint32_t>(eg_det_l1_total())) ||
+        !eg_det_write_u32(stdout, static_cast<uint32_t>(EG_DET_L2_SIZE)) ||
+        !eg_det_write_u32(stdout, num_buffers)) {
+        return 1;
+    }
+    std::fflush(stdout);
+
+    eg_det_runtime rt;
+    std::vector<uint8_t> tape_buf;
+    std::vector<uint64_t> scalars;
+    std::vector<uint8_t> l1_out;
+
+    for (;;) {
+        char magic[4];
+        if (!eg_det_read_exact(stdin, magic, 4)) {
+            break;  // Clean EOF closes worker.
+        }
+        if (std::memcmp(magic, "REQ1", 4) != 0) {
+            std::fprintf(stderr, "detsched worker: bad request magic\n");
+            return 2;
+        }
+        uint32_t gx, gy, gz, bx, by, bz;
+        uint32_t sm_count, blocks_per_sm, shared_bytes, max_steps;
+        uint32_t mode, flags, tape_len, num_scalars, req_bufs;
+        uint64_t seed;
+        if (!eg_det_read_u32(stdin, gx) || !eg_det_read_u32(stdin, gy) || !eg_det_read_u32(stdin, gz) ||
+            !eg_det_read_u32(stdin, bx) || !eg_det_read_u32(stdin, by) || !eg_det_read_u32(stdin, bz) ||
+            !eg_det_read_u32(stdin, sm_count) || !eg_det_read_u32(stdin, blocks_per_sm) ||
+            !eg_det_read_u32(stdin, shared_bytes) || !eg_det_read_u32(stdin, max_steps) ||
+            !eg_det_read_u32(stdin, mode) || !eg_det_read_u64(stdin, seed) ||
+            !eg_det_read_u32(stdin, flags) || !eg_det_read_u32(stdin, tape_len)) {
+            return 2;
+        }
+        tape_buf.resize(tape_len);
+        if (!eg_det_read_exact(stdin, tape_buf.data(), tape_len)) return 2;
+
+        if (!eg_det_read_u32(stdin, num_scalars)) return 2;
+        scalars.resize(num_scalars);
+        for (uint32_t i = 0; i < num_scalars; ++i) {
+            if (!eg_det_read_u64(stdin, scalars[i])) return 2;
+        }
+
+        if (!eg_det_read_u32(stdin, req_bufs)) return 2;
+        // Allocate each request buffer fresh at exact byte size via std::malloc
+        // so ASan catches 1-byte OOB even after larger prior requests.
+        std::vector<eg_det_buf> bufs(req_bufs);
+        for (uint32_t i = 0; i < req_bufs; ++i) {
+            uint32_t blen = 0;
+            if (!eg_det_read_u32(stdin, blen)) return 2;
+            bufs[i].reset(blen);
+            if (!eg_det_read_exact(stdin, bufs[i].data(), blen)) return 2;
+        }
+
+        rt.sm_count = sm_count ? sm_count : 48u;
+        rt.blocks_per_sm = blocks_per_sm ? blocks_per_sm : 1u;
+        rt.shared_bytes = shared_bytes;
+        rt.max_steps = max_steps ? max_steps : 200000u;
+        rt.record_l2 = (flags & 2u) != 0;
+        if (mode == 1) {
+            rt.tape.reset_seed(seed);
+        } else {
+            rt.tape.reset_tape(tape_buf.data(), tape_buf.size());
+        }
+
+        eg_det_status st = eg_det_run_launch(rt, dim3(gx, gy, gz), dim3(bx, by, bz), [&] {
+            dispatch(bufs, scalars);
+        });
+        eg_det_copy_l1(l1_out);
+
+        const char rsp[4] = {'R', 'S', 'P', '1'};
+        if (!eg_det_write_exact(stdout, rsp, 4) ||
+            !eg_det_write_u32(stdout, static_cast<uint32_t>(st)) ||
+            !eg_det_write_u32(stdout, static_cast<uint32_t>(rt.tape.pos)) ||
+            !eg_det_write_u32(stdout, rt.tape.overrun ? 1u : 0u) ||
+            !eg_det_write_u64(stdout, rt.schedule_hash) ||
+            !eg_det_write_u64(stdout, rt.steps) ||
+            !eg_det_write_u32(stdout, static_cast<uint32_t>(rt.hazards.size()))) {
+            return 3;
+        }
+        for (const auto& h : rt.hazards) {
+            if (!eg_det_write_u32(stdout, h.kind) ||
+                !eg_det_write_u32(stdout, h.block_a) ||
+                !eg_det_write_u32(stdout, h.fiber_a) ||
+                !eg_det_write_u32(stdout, h.block_b) ||
+                !eg_det_write_u32(stdout, h.fiber_b) ||
+                !eg_det_write_u32(stdout, h.site_a) ||
+                !eg_det_write_u32(stdout, h.site_b) ||
+                !eg_det_write_u32(stdout, h.conflict_kind) ||
+                !eg_det_write_u32(stdout, static_cast<uint32_t>(h.detail.size())) ||
+                !eg_det_write_exact(stdout, h.detail.data(), h.detail.size())) {
+                return 3;
+            }
+        }
+        if (!eg_det_write_u32(stdout, static_cast<uint32_t>(l1_out.size())) ||
+            !eg_det_write_exact(stdout, l1_out.data(), l1_out.size()) ||
+            !eg_det_write_u32(stdout, static_cast<uint32_t>(rt.l2.size())) ||
+            !eg_det_write_exact(stdout, rt.l2.data(), rt.l2.size()) ||
+            !eg_det_write_u32(stdout, static_cast<uint32_t>(bufs.size()))) {
+            return 3;
+        }
+        for (const auto& b : bufs) {
+            if (!eg_det_write_u32(stdout, static_cast<uint32_t>(b.size())) ||
+                !eg_det_write_exact(stdout, b.data(), b.size())) {
+                return 3;
+            }
+        }
+        std::fflush(stdout);
+    }
+    return 0;
+}
+
+#endif  // EG_DET_WORKER_TU
+#endif  // !EG_DET_KERNEL_TU
