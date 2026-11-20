@@ -1086,7 +1086,9 @@ CUptiResult cudaprof_test_mock_short_graph_trace_struct_size(CUpti_ActivityKind 
    13's per-context state caching: cuptiPCSamplingEnable allocates per-context
    state once and caches the stall-reason count produced at that moment,
    returning the cached count on subsequent calls until cuptiPCSamplingDisable
-   tears the state down. */
+   tears the state down. As on a device, there is nothing to sample until a
+   kernel launches: a started sampler returns no PCs before the first
+   cudaprof_test_launch_context, so no sample can precede its module's load. */
 static int pcsampling_stub_mode;
 static int pcsampling_stub_ready_after;
 static size_t pcsampling_stub_num_reasons;
@@ -1096,6 +1098,7 @@ static int pcsampling_stub_enable_calls;
 static size_t pcsampling_stub_cached_reasons;
 static size_t pcsampling_stub_configured_reasons;
 static int pcsampling_stub_started;
+static atomic_int pcsampling_stub_launched;
 static size_t pcsampling_stub_emitted_pcs;
 static CUpti_PCSamplingData *pcsampling_stub_output_buf;
 
@@ -1109,6 +1112,7 @@ void cudaprof_test_configure_pcsampling(int ready_after_calls, size_t num_reason
 	pcsampling_stub_cached_reasons = 0;
 	pcsampling_stub_configured_reasons = 0;
 	pcsampling_stub_started = 0;
+	atomic_store(&pcsampling_stub_launched, 0);
 	pcsampling_stub_emitted_pcs = 0;
 	pcsampling_stub_output_buf = NULL;
 }
@@ -1145,6 +1149,7 @@ int cudaprof_test_activate_context(CUcontext ctx, unsigned cbid) {
 }
 
 int cudaprof_test_launch_context(CUcontext ctx, unsigned domain, unsigned cbid) {
+	atomic_store(&pcsampling_stub_launched, 1);
 	if (!subscriber_live || subscriber_cb == NULL) return 0;
 	if (!cudaprof_test_callback_enabled(domain, cbid)) return 0;
 	CUpti_CallbackData data;
@@ -1225,7 +1230,7 @@ CUptiResult cuptiPCSamplingEnable(CUpti_PCSamplingEnableParams *pParams) {
 CUptiResult cuptiPCSamplingDisable(CUpti_PCSamplingDisableParams *pParams) {
 	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (pParams == NULL || pParams->ctx == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
-	if (pcsampling_stub_started && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
+	if (pcsampling_stub_started && atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
 		pcsampling_stub_write_sample(pcsampling_stub_output_buf);
 	}
 	pcsampling_stub_started = 0;
@@ -1251,7 +1256,7 @@ CUptiResult cuptiPCSamplingGetData(CUpti_PCSamplingGetDataParams *pParams) {
 	if (!pcsampling_stub_mode) return CUPTI_ERROR_NOT_SUPPORTED;
 	if (pParams == NULL || pParams->pcSamplingData == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
 	CUpti_PCSamplingData *d = (CUpti_PCSamplingData *)pParams->pcSamplingData;
-	if (pcsampling_stub_started && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
+	if (pcsampling_stub_started && atomic_load(&pcsampling_stub_launched) && pcsampling_stub_emitted_pcs < pcsampling_stub_target_pcs()) {
 		pcsampling_stub_write_sample(d);
 		return CUPTI_SUCCESS;
 	}

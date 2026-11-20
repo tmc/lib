@@ -1667,12 +1667,20 @@ int main(int argc, char **argv) {
 		unsigned ready_after = arg_uint(argc, argv, 2, 0);
 		unsigned num_reasons = arg_uint(argc, argv, 3, 4);
 		unsigned only_not_issued = arg_uint(argc, argv, 4, 0);
+		/* load_pause_ms holds the module load back so that a sampler
+		   started at context creation drains before the module, and the
+		   CRC its samples carry, exist. */
+		unsigned load_pause_ms = arg_uint(argc, argv, 5, 0);
 		static const char image[16] = "\x7f" "ELF-test-cubin";
 		CUcontext ctx = (CUcontext)(uintptr_t)0x7000;
 		int fired = 0;
 
 		cudaprof_test_configure_pcsampling((int)ready_after, (size_t)num_reasons, (int)only_not_issued);
 		fired += cudaprof_test_create_context(ctx);
+		if (load_pause_ms > 0) {
+			struct timespec ts = {load_pause_ms / 1000, (long)(load_pause_ms % 1000) * 1000000L};
+			nanosleep(&ts, NULL);
+		}
 		fired += cudaprof_test_load_module(22, image, sizeof image);
 		fired += cudaprof_test_activate_context(ctx, CUPTI_DRIVER_TRACE_CBID_cuCtxSetCurrent);
 		fired += cudaprof_test_launch_context(ctx, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);

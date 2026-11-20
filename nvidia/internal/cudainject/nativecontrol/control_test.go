@@ -4258,6 +4258,7 @@ func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
 		readyAfter      string
 		numReasons      string
 		onlyNotIssued   string
+		loadPauseMS     string // delays the module load past drains of a started sampler
 		wantEnableCalls uint
 		wantConfigured  uint64
 		wantFailure     bool
@@ -4267,6 +4268,16 @@ func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
 			readyAfter:      "0",
 			numReasons:      "4",
 			onlyNotIssued:   "0",
+			wantEnableCalls: 1,
+			wantConfigured:  2,
+			wantFailure:     false,
+		},
+		{
+			name:            "immediate on context created, module loaded after drains",
+			readyAfter:      "0",
+			numReasons:      "4",
+			onlyNotIssued:   "0",
+			loadPauseMS:     "50",
 			wantEnableCalls: 1,
 			wantConfigured:  2,
 			wantFailure:     false,
@@ -4309,7 +4320,11 @@ func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res, status, captures := runBuilt(t, bin, env, "pcsampling", tc.readyAfter, tc.numReasons, tc.onlyNotIssued)
+			args := []string{"pcsampling", tc.readyAfter, tc.numReasons, tc.onlyNotIssued}
+			if tc.loadPauseMS != "" {
+				args = append(args, tc.loadPauseMS)
+			}
+			res, status, captures := runBuilt(t, bin, env, args...)
 			c := only(t, captures)
 			if !status.Exited() || status.ExitStatus() != 0 {
 				t.Fatalf("status=%v", status)
