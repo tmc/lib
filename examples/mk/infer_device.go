@@ -23,14 +23,18 @@ type stepRunner interface {
 }
 
 // deviceDecode runs one greedy request for prompt on slot 0 of step and
-// returns its emissions at llmbench's timing boundary: each emission is
-// measured from the start of prefill to the moment its token reaches the
-// host. It stops after maxTokens tokens, or at an EOS token unless
-// ignoreEOS is set. Any step error is returned; there is no fallback.
+// returns its emissions at the boundary of Luminal's benchmark, which
+// llmbench uses: a token is emitted once the model has ingested it, so
+// each emission is measured from the start of prefill to the end of the
+// decode step that consumes its token. TTFT therefore includes prefill and
+// one decode step, and the last token costs one more step whose output is
+// discarded. Decoding stops after maxTokens tokens, or at an EOS token
+// unless ignoreEOS is set. Any step error is returned; there is no
+// fallback.
 //
-// When logits is non-nil, each generated token's logits row (the row it
-// is the argmax of) is appended to *logits. That adds a copy per token,
-// so a timed run passes nil.
+// When logits is non-nil, each emitted token's logits row (the row it is
+// the argmax of) is appended to *logits. That adds a copy per step, so a
+// timed run passes nil.
 func deviceDecode(ctx context.Context, step stepRunner, topo *Topology, prompt []int32, maxTokens int, ignoreEOS bool, logits *[][]float32) (llmbench.Run, error) {
 	if len(prompt) == 0 {
 		return llmbench.Run{}, errors.New("device decode: empty prompt")
@@ -78,18 +82,22 @@ func deviceDecode(ctx context.Context, step stepRunner, topo *Topology, prompt [
 		}
 	}
 	for {
-		run.Emissions = append(run.Emissions, time.Since(start))
-		run.Tokens = append(run.Tokens, int(next))
-		if len(run.Tokens) == maxTokens || !ignoreEOS && topo.IsEOS(next) {
-			return run, nil
-		}
-		pos := len(prompt) + len(run.Tokens) - 1
+		pos := len(prompt) + len(run.Tokens)
 		out, err := run1([]serveRow{{token: next, slot: 0, pos: pos}}, []int{0})
 		if err != nil {
 			return llmbench.Run{}, fmt.Errorf("device decode: token %d: %w", len(run.Tokens), err)
 		}
 		if len(out) != 1 {
 			return llmbench.Run{}, fmt.Errorf("device decode: token %d: step returned %d tokens, want 1", len(run.Tokens), len(out))
+		}
+		run.Emissions = append(run.Emissions, time.Since(start))
+		run.Tokens = append(run.Tokens, int(next))
+		if len(run.Tokens) == maxTokens || !ignoreEOS && topo.IsEOS(next) {
+			if logits != nil {
+				// The last step's row chose a token that is never emitted.
+				*logits = (*logits)[:len(run.Tokens)]
+			}
+			return run, nil
 		}
 		next = out[0]
 	}

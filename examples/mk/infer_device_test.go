@@ -111,14 +111,15 @@ func TestDeviceDecode(t *testing.T) {
 					t.Fatalf("prefill call %d outputs = %v", i, f.outs[i])
 				}
 			}
-			// Decode feeds each token back at the next position.
+			// Decode feeds each token back at the next position, and each
+			// token is ingested, the last one included, before it is emitted.
 			for i, c := range f.calls[3:] {
 				if len(c) != 1 || c[0].pos != len(prompt)+i || int(c[0].token) != run.Tokens[i] {
 					t.Fatalf("decode call %d = %+v, want token %d at %d", i, c, run.Tokens[i], len(prompt)+i)
 				}
 			}
-			if len(f.calls) != 3+len(tt.want)-1 {
-				t.Fatalf("%d step calls, want %d", len(f.calls), 3+len(tt.want)-1)
+			if len(f.calls) != 3+len(tt.want) {
+				t.Fatalf("%d step calls, want %d", len(f.calls), 3+len(tt.want))
 			}
 			for i := 1; i < len(run.Emissions); i++ {
 				if run.Emissions[i] < run.Emissions[i-1] {
@@ -148,8 +149,8 @@ func TestDeviceBench(t *testing.T) {
 	if len(p.Warm) != 3 {
 		t.Fatalf("%d measured runs, want 3 (warmup discarded)", len(p.Warm))
 	}
-	if len(f.calls) != 5*(1+3) {
-		t.Fatalf("%d step calls, want %d for 5 requests", len(f.calls), 5*4)
+	if len(f.calls) != 5*(1+4) {
+		t.Fatalf("%d step calls, want %d for 5 requests", len(f.calls), 5*5)
 	}
 	if !slices.Equal(p.Prompt, []int{1, 2, 3}) || p.Arm != "mk" {
 		t.Fatalf("process = %+v", p)
