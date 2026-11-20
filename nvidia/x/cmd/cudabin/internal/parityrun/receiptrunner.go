@@ -1,14 +1,15 @@
-//go:build parity_stub
-
 package parityrun
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
-// VerifyOptions configures the ParityRunner verify uses.
+// VerifyOptions configures the [receipt.ParityRunner] verify uses.
 type VerifyOptions struct {
 	Options
 	// EnvDirs are the directories holding environment-supplied files
@@ -19,10 +20,10 @@ type VerifyOptions struct {
 	CPUParallel int
 }
 
-// NewParityRunner returns the ParityRunner plain verify uses: it re-runs
-// the candidate, every control and every oracle on the cases in
-// parity.refutes, through the embedded driver.
-func NewParityRunner(opts VerifyOptions) ParityRunner {
+// NewParityRunner returns the [receipt.ParityRunner] plain verify uses:
+// it re-runs the candidate, every control and every oracle on the cases
+// in parity.refutes, through the embedded driver.
+func NewParityRunner(opts VerifyOptions) receipt.ParityRunner {
 	return &receiptRunner{opts: opts}
 }
 
@@ -30,12 +31,12 @@ type receiptRunner struct {
 	opts VerifyOptions
 }
 
-func (rr *receiptRunner) RunParity(ctx context.Context, r *Receipt, b *Bundle) (*ParityRun, error) {
+func (rr *receiptRunner) RunParity(ctx context.Context, r *receipt.Receipt, b *receipt.Bundle) (*receipt.ParityRun, error) {
 	env, err := IndexDirs(rr.opts.EnvDirs...)
 	if err != nil {
 		return nil, err
 	}
-	files := MultiFiles{b, env}
+	files := MultiFiles{bundleFiles{b}, env}
 	plan, err := planFor(r, files)
 	if err != nil {
 		return nil, err
@@ -52,32 +53,74 @@ func (rr *receiptRunner) RunParity(ctx context.Context, r *Receipt, b *Bundle) (
 	if err != nil {
 		return nil, err
 	}
-	return &ParityRun{
-		Device:   ParityDevice{Name: res.DeviceName, DriverVersion: res.GPUDriver},
-		Oracles:  res.Oracles,
-		Subjects: res.Subjects,
-		Ports:    res.Ports,
-		Driver:   res.Driver,
-	}, nil
+	pr := &receipt.ParityRun{
+		Device:      receipt.ParityDevice{Name: res.DeviceName, DriverVersion: res.GPUDriver},
+		Oracles:     make(map[string]map[string][]receipt.Tensor),
+		Subjects:    make(map[string]map[string]map[int][]receipt.Tensor),
+		Ports:       res.Ports,
+		Driver:      res.Driver,
+		EnvObserved: res.EnvObserved,
+	}
+	for id, byCase := range res.Oracles {
+		pr.Oracles[id] = make(map[string][]receipt.Tensor)
+		for c, ts := range byCase {
+			pr.Oracles[id][c] = tensors(ts)
+		}
+	}
+	for id, byCase := range res.Subjects {
+		pr.Subjects[id] = make(map[string]map[int][]receipt.Tensor)
+		for c, byCall := range byCase {
+			pr.Subjects[id][c] = make(map[int][]receipt.Tensor)
+			for call, ts := range byCall {
+				pr.Subjects[id][c][call] = tensors(ts)
+			}
+		}
+	}
+	return pr, nil
+}
+
+// initJSON returns args as the driver's --init JSON list, or nil if absent.
+func initJSON(args receipt.InitArgs) json.RawMessage {
+	if args == nil {
+		return nil
+	}
+	data, _ := json.Marshal(args) // a list of raw JSON values always marshals
+	return data
+}
+
+func tensors(ts []Tensor) []receipt.Tensor {
+	out := make([]receipt.Tensor, len(ts))
+	for i, t := range ts {
+		out[i] = receipt.Tensor{Name: t.Name, DType: receipt.DType(t.DType), Shape: t.Shape, Data: t.Data}
+	}
+	return out
+}
+
+// bundleFiles reads a receipt bundle as Files.
+type bundleFiles struct{ b *receipt.Bundle }
+
+func (f bundleFiles) Open(digest string) ([]byte, error) {
+	data, err := f.b.Open(digest)
+	var missing *receipt.MissingBlobError
+	if errors.As(err, &missing) {
+		return nil, fmt.Errorf("%w %s in the bundle", ErrNoFile, digest)
+	}
+	return data, err
 }
 
 // planFor builds the re-run plan for a receipt: every subject and oracle
 // on every case in parity.refutes.
-func planFor(r *Receipt, files Files) (Plan, error) {
+func planFor(r *receipt.Receipt, files Files) (Plan, error) {
 	var p Plan
-	if r.Parity == nil {
+	switch {
+	case r.Parity == nil:
 		return p, errors.New("receipt has no parity section")
-	}
-	if r.Inputs == nil {
+	case r.Inputs == nil:
 		return p, errors.New("receipt has no inputs section")
-	}
-	if len(r.Parity.Refutes) == 0 {
+	case len(r.Parity.Refutes) == 0:
 		return p, errors.New("parity.refutes is empty: nothing to re-run")
 	}
-	if r.Candidate == nil {
-		return p, errors.New("receipt has no candidate")
-	}
-	byID := make(map[string]*InputCase)
+	byID := make(map[string]*receipt.Case)
 	for i := range r.Inputs.Cases {
 		byID[r.Inputs.Cases[i].ID] = &r.Inputs.Cases[i]
 	}
@@ -92,18 +135,17 @@ func planFor(r *Receipt, files Files) (Plan, error) {
 			if err != nil {
 				return p, fmt.Errorf("case %s input %s: %w", id, v.Name, err)
 			}
-			v.Data = data
-			c.Inputs = append(c.Inputs, v)
+			c.Inputs = append(c.Inputs, Tensor{Name: v.Name, DType: string(v.DType), Shape: v.Shape, SHA256: v.SHA256, Data: data})
 		}
 		p.Cases = append(p.Cases, c)
 	}
 
 	var outputs []Output
 	for _, o := range r.Inputs.Outputs {
-		outputs = append(outputs, Output{Name: o.Name, DType: o.DType})
+		outputs = append(outputs, Output{Name: o.Name, DType: string(o.DType)})
 	}
-	subject := func(id string, k *KernelArtifact) (Subject, error) {
-		s := Subject{ID: id, SHA256: k.SHA256, Hint: k.SourceHint, Entry: k.Entry, Init: k.Init, Env: k.Env, Outputs: outputs}
+	subject := func(id string, k *receipt.KernelArtifact) (Subject, error) {
+		s := Subject{ID: id, SHA256: k.SHA256, Hint: k.SourceHint, Entry: k.Entry, Init: initJSON(k.Init), Env: k.Env, Outputs: outputs}
 		switch {
 		case k.Kind != "program" || k.Replay != "run":
 			return s, fmt.Errorf("subject %s: kind %q replay %q, want a program with replay run", id, k.Kind, k.Replay)
@@ -114,16 +156,18 @@ func planFor(r *Receipt, files Files) (Plan, error) {
 		case k.Env == nil:
 			return s, fmt.Errorf("subject %s: no env", id)
 		}
-		s.Runtime, s.Calls = *k.Runtime, k.Process.Calls
+		s.Runtime, s.Calls = Runtime(k.Runtime), k.Process.Calls
 		if k.Original != nil {
 			s.Original = k.Original.SHA256
 		}
 		if k.Port != nil {
-			s.Edits = k.Port.Edits
+			for _, e := range k.Port.Edits {
+				s.Edits = append(s.Edits, Edit{Line: e.Line, Old: e.Old, New: e.New})
+			}
 		}
 		return s, nil
 	}
-	cand, err := subject("candidate", r.Candidate)
+	cand, err := subject("candidate", &r.Candidate)
 	if err != nil {
 		return p, err
 	}
@@ -142,10 +186,10 @@ func planFor(r *Receipt, files Files) (Plan, error) {
 		}
 		var outs []Output
 		for _, t := range pinned {
-			outs = append(outs, Output{Name: t.Name, DType: t.DType})
+			outs = append(outs, Output{Name: t.Name, DType: string(t.DType)})
 		}
 		p.Oracles = append(p.Oracles, Oracle{ID: o.ID, SHA256: o.Program.SHA256, Hint: o.Program.Hint,
-			Entry: o.Program.Entry, Init: o.Program.Init, Device: o.Device, Runtime: cand.Runtime, Outputs: outs})
+			Entry: o.Program.Entry, Init: initJSON(o.Program.Init), Device: o.Device, Runtime: cand.Runtime, Outputs: outs})
 	}
 	return p, nil
 }

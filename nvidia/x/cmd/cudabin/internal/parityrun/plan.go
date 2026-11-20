@@ -68,7 +68,7 @@ type Subject struct {
 	Hint string
 
 	Entry string
-	// Init is a JSON list; a string element "$X" names case dim X.
+	// Init is a JSON list; an element {"dim": "X"} names case dim X.
 	Init  json.RawMessage
 	Env   map[string]string
 	Calls int
@@ -93,21 +93,24 @@ type Oracle struct {
 
 // Info is what a run observed, from the driver's run.json.
 type Info struct {
-	Exit          int                 `json:"exit"`
-	ErrorType     string              `json:"error_type,omitempty"`
-	DriverVersion string              `json:"driver_version"`
-	DriverSHA256  string              `json:"driver_sha256"`
-	Mode          string              `json:"mode"`
-	DeviceName    string              `json:"device_name"`
-	GPUDriver     string              `json:"gpu_driver_version,omitempty"`
-	Python        string              `json:"python"`
-	Torch         string              `json:"torch"`
-	TorchCUDA     string              `json:"torch_cuda"`
-	CUDAToolkit   string              `json:"cuda_toolkit"`
-	Threads       int                 `json:"threads"`
-	Calls         int                 `json:"calls"`
-	EnvKeys       []string            `json:"env_keys"`
-	Outputs       map[string][]Tensor `json:"outputs"`
+	Exit          int      `json:"exit"`
+	ErrorType     string   `json:"error_type,omitempty"`
+	DriverVersion string   `json:"driver_version"`
+	DriverSHA256  string   `json:"driver_sha256"`
+	Mode          string   `json:"mode"`
+	DeviceName    string   `json:"device_name"`
+	GPUDriver     string   `json:"gpu_driver_version,omitempty"`
+	Python        string   `json:"python"`
+	Torch         string   `json:"torch"`
+	TorchCUDA     string   `json:"torch_cuda"`
+	CUDAToolkit   string   `json:"cuda_toolkit"`
+	Threads       int      `json:"threads"`
+	Calls         int      `json:"calls"`
+	EnvKeys       []string `json:"env_keys"`
+	// Env is the environment the runner gave the driver. It is not part
+	// of run.json.
+	Env     map[string]string   `json:"-"`
+	Outputs map[string][]Tensor `json:"outputs"`
 }
 
 // Runtime returns the versions the run observed.

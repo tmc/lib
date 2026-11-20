@@ -260,6 +260,11 @@ func (r *Runner) run(ctx context.Context, mode, id, hint string, src []byte, env
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", what, err)
 	}
+	info.Env = make(map[string]string, len(cmdEnv))
+	for _, kv := range cmdEnv {
+		k, v, _ := strings.Cut(kv, "=")
+		info.Env[k] = v
+	}
 	return info, outs, nil
 }
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
 // A Plan is everything one verify re-runs.
@@ -31,6 +33,9 @@ type Result struct {
 	// its original and gave its recorded digest. A subject whose port
 	// fails is not run; the caller reports the mismatch.
 	Ports map[string]bool
+	// EnvObserved maps each subject that ran to the environment it
+	// observed (SLICE1 §20.6). It is the same on every case.
+	EnvObserved map[string]*receipt.EnvObserved
 }
 
 // RunPlan runs every subject and oracle on every case. GPU runs go one at
@@ -43,6 +48,8 @@ func (r *Runner) RunPlan(ctx context.Context, p Plan) (*Result, error) {
 		Subjects: make(map[string]map[string]map[int][]Tensor),
 		Oracles:  make(map[string]map[string][]Tensor),
 		Ports:    make(map[string]bool),
+
+		EnvObserved: make(map[string]*receipt.EnvObserved),
 	}
 	var mu sync.Mutex
 	device := func(info *Info) error {
@@ -139,8 +146,13 @@ func (r *Runner) RunPlan(ctx context.Context, p Plan) (*Result, error) {
 				if err := device(info); err != nil {
 					return err
 				}
+				obs, err := ObserveEnv(info, s.Env)
+				if err != nil {
+					return fmt.Errorf("subject %s on %s: %w", s.ID, c.ID, err)
+				}
 				mu.Lock()
 				res.Subjects[s.ID][c.ID] = outs
+				res.EnvObserved[s.ID] = obs
 				mu.Unlock()
 			}
 		}
