@@ -1,0 +1,22 @@
+{
+  "eval": "synthetic-exact_match",
+  "eval_set_sha256": "sha256:1e7dd32ed90a04adf4f3c1725141ebbe1ddf7a5eabaf7550ee1e4181e2ecbfa8",
+  "scorer": "receipt-test/exact_match@1",
+  "eval_digest": "sha256:8d63bff09826b684313cb8d24a9b9bca771edae429fdd3c4fdcfe196a38404cd",
+  "metric": "exact_match",
+  "n": 400,
+  "min_n": 150,
+  "seed": 1,
+  "bootstrap_resamples": 2000,
+  "base_scores_sha256": "sha256:52004a086831d1d17d79536f2e12c025fd3b69b59d37610663381125cc1e13b7",
+  "cand_scores_sha256": "sha256:b032f4c6145a0702cb08e59f0f89f15d22ca8cbd1fb6d6301b25a0be5aa12609",
+  "base_mean": 0.6225,
+  "cand_mean": 0.6,
+  "mean_delta": -0.0225,
+  "ci95": [
+    -0.05,
+    0.0075
+  ],
+  "max_drop": 0.02,
+  "verdict": "WITHHELD"
+}

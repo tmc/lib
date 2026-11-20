@@ -93,6 +93,7 @@ type Receipt struct {
 	Checks      []Check        `json:"checks"`
 	Correctness *Correctness   `json:"correctness,omitempty"`
 	Timing      *Timing        `json:"timing,omitempty"`
+	Quality     *Quality       `json:"quality,omitempty"`
 	EndToEnd    *EndToEnd      `json:"end_to_end,omitempty"`
 	Extensions  Extensions     `json:"extensions,omitzero"`
 }
@@ -490,6 +491,11 @@ func ExpectedCheckDigest(r *Receipt, checkName string) (string, bool) {
 			return "", false
 		}
 		return PairedTimingGateDigest(*r.Timing), true
+	case CheckPairedQuality:
+		if r.Quality == nil {
+			return "", false
+		}
+		return PairedQualityGateDigest(*r.Quality), true
 	default:
 		return "", false
 	}

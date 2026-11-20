@@ -16,7 +16,9 @@ what neither covers.
   an observation, `ErrSkipCheck` (the check was not run), or an error.
   `cudabin verify -static` uses a runner that runs `static-contract` and
   skips `device-parity` and `paired-timing`. `cudabin verify` (re-timing
-  mode, GPU and gpu-lock required) runs all three.
+  mode, GPU and gpu-lock required) runs all three. `paired-quality` runs
+  only when the runner also implements `QualityRunner` (`cudabin verify
+  -base-scores F -cand-scores G`, in either mode); otherwise it is skipped.
 
 ## Outcomes
 
@@ -50,6 +52,7 @@ was reproduced:
 |---|---|---|---|
 | timing | `paired-timing` was re-run in this verify and its observed `ci95[0] >= threshold` agreed with the recorded verdict | the receipt has a timing section, but this verify did not re-time it | the receipt has no timing section |
 | correctness | `device-parity` was re-run and agreed | the receipt has a correctness section, but it was not re-run | no correctness section |
+| quality | `paired-quality` was re-run and its verdict, decided with the recorded `min_n` and `max_drop`, and its `n` agreed | the receipt has a quality section, but it was not re-run | no quality section (the status is then omitted) |
 
 ## The v1 rule
 
@@ -58,7 +61,9 @@ A speedup statement ("faster in isolation, not verified end to end", or
 only when the outcome is AGREE, the timing status is `reproduced` and the
 receipt verdict is `PASS`. Otherwise a PASS receipt's AGREE note is
 `timing unverified (static)` when the runner skipped `paired-timing`, or
-`timing unverified` otherwise; a FAIL receipt's note is `rejected`; a
+`timing unverified` otherwise; a PASS receipt with a quality section whose
+timing was reproduced but whose quality was not reproduced has the note
+`quality unverified`, and no speedup statement; a FAIL receipt's note is `rejected`; a
 DISAGREE has no note.
 
 `Validate` also requires the check that backs each claim: a timing section
@@ -99,6 +104,39 @@ correct only when `n % 16 == 0`; this is where that goes. Rules:
 `verify` cannot tell that a kernel relies on an assumption the contract does
 not state; only the tested `n` are run. `cudabin equiv` (kernel-equiv lane)
 is the tool that refutes a kernel for general `n`.
+
+## Quality
+
+A `quality` section records the paired evaluation of a lossy candidate (README
+§5). Its verdict is three-valued and is a function of recorded fields:
+
+```
+WITHHELD  if n < min_n
+PASS      if ci95[0] >= -max_drop
+FAIL      if ci95[1] <  -max_drop
+WITHHELD  otherwise
+```
+
+`min_n` must meet the floor: `min_n >= 100`, and `min_n * max_drop >= 3`
+(exactly) for a bounded metric. Rules:
+
+- Step 2: `Validate` checks the section's consistency (README §5) and that a
+  `paired-quality` check is listed iff the section is present. The check's
+  verdict is `PASS` iff `quality.verdict` is `PASS`, and the top-level verdict
+  needs it.
+- Step 3: `quality.eval_digest` equals `QualityEvalDigest` of
+  `eval_set_sha256`, `scorer`, `metric` and `k`. The `paired-quality`
+  definition digest is compared like the other standard digests.
+- Step 4: `ScoreFiles` recomputes the section from the two score files. It is
+  a setup error (exit 2) if their digests differ from the recorded ones.
+  Agreement means the observed verdict and `n` match; like timing, the
+  numbers need not.
+
+Like timing, the quality numbers are covered by no digest unless the
+score files are supplied. A consistent forgery (verdict, interval and mean
+rewritten together) passes steps 1–3. With the score files it is caught,
+because the statistics are recomputed from them. Without them the claim is
+`unverified`.
 
 ## Consistency predicates
 
@@ -158,6 +196,12 @@ For the Lean model of the decision:
 - SHA-256, the canonical gate-digest encoding, and RFC 3339 parsing are inputs
   to the model, not modelled.
 
+- Whether quality scores are true. Score files are tied to the receipt by
+  digest and the statistics are recomputed from them, but the scores
+  themselves are re-checked only by re-running the evaluation.
+- Whether the evaluation set is representative of the workload the speedup
+  is claimed for. `eval_digest` pins which set it was, not whether it fits.
+
 ## v0 → v1 behaviour changes
 
 Receipts keep `format: "kernelreceipt/v0"`; a receipt without `assumes`
@@ -183,3 +227,9 @@ serializes byte for byte as before. What `cudabin verify` and
    assumptions.
 7. `cudabin receipt -assume-n-multiple K` records `n % K == 0` in both
    contracts. Without the flag, output is unchanged.
+8. An optional `quality` section with a `paired-quality` check (README §5).
+   Receipts without one serialize, verify and print as before. With one:
+   the claims line ends `quality=<status>`, `-json` gains `quality`, and a
+   speedup statement needs the quality claim reproduced
+   (`-base-scores`/`-cand-scores`); otherwise the note is
+   `quality unverified`.

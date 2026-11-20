@@ -452,6 +452,22 @@ func (r *Receipt) Validate() error {
 		return fmt.Errorf("check %q present without timing section", CheckPairedTiming)
 	}
 
+	if r.Quality != nil {
+		if err := r.Quality.validate(); err != nil {
+			return err
+		}
+		v, ok := seenChecks[CheckPairedQuality]
+		if !ok {
+			return fmt.Errorf("quality section present without %q check", CheckPairedQuality)
+		}
+		if want := qualityCheckVerdict(r.Quality.Verdict); v != want {
+			return fmt.Errorf("check %q verdict=%s disagrees with quality.verdict=%s (want %s)",
+				CheckPairedQuality, v, r.Quality.Verdict, want)
+		}
+	} else if _, ok := seenChecks[CheckPairedQuality]; ok {
+		return fmt.Errorf("check %q present without quality section", CheckPairedQuality)
+	}
+
 	switch r.Scope {
 	case ScopeIsolatedKernel:
 		if r.EndToEnd != nil {
@@ -482,15 +498,25 @@ func (r *Receipt) Validate() error {
 	hasCompletePass := allChecksPass &&
 		r.Correctness != nil && r.Correctness.Verdict == Pass &&
 		r.Timing != nil && r.Timing.Verdict == Pass && r.Timing.CI95[0] >= r.Timing.Threshold &&
-		(r.Scope != ScopeEndToEnd || (r.EndToEnd != nil && r.EndToEnd.Verdict == Pass))
+		(r.Scope != ScopeEndToEnd || (r.EndToEnd != nil && r.EndToEnd.Verdict == Pass)) &&
+		(r.Quality == nil || r.Quality.Verdict == QualityPass)
 
 	if r.Verdict == Pass && !hasCompletePass {
-		return errors.New("verdict is PASS, but required checks, correctness, or paired-timing evidence did not all pass")
+		return errors.New("verdict is PASS, but required checks, correctness, paired-timing, or quality evidence did not all pass")
 	}
 	if r.Verdict == Fail && hasCompletePass {
-		return errors.New("verdict is FAIL, but all checks, correctness, and paired-timing evidence passed")
+		return errors.New("verdict is FAIL, but all checks, correctness, paired-timing, and quality evidence passed")
 	}
 	return nil
+}
+
+// qualityCheckVerdict returns the [CheckPairedQuality] check verdict that
+// records quality verdict v: PASS only for [QualityPass].
+func qualityCheckVerdict(v QualityVerdict) Verdict {
+	if v == QualityPass {
+		return Pass
+	}
+	return Fail
 }
 
 // validateAssumptions checks that every tested n satisfies every shape

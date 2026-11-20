@@ -118,3 +118,43 @@ func ExampleGridRule_GridDims() {
 	// Output:
 	// [8 1 1]
 }
+
+func ExampleDecideQuality() {
+	// 20 items with no change: the interval is [0, 0], but 20 items cannot
+	// show a drop of at most 1%.
+	fmt.Println(receipt.DecideQuality(20, 300, [2]float64{0, 0}, 0.01))
+	fmt.Println(receipt.DecideQuality(1000, 300, [2]float64{-0.004, 0.003}, 0.01))
+	fmt.Println(receipt.DecideQuality(1000, 300, [2]float64{-0.03, -0.02}, 0.01))
+	fmt.Println(receipt.DecideQuality(1000, 300, [2]float64{-0.02, 0}, 0.01))
+	// Output:
+	// WITHHELD
+	// PASS
+	// FAIL
+	// WITHHELD
+}
+
+func ExampleSummarizePairedQuality() {
+	base := make([]float64, 400)
+	cand := make([]float64, 400)
+	for i := range base {
+		base[i] = float64(i % 2)
+		cand[i] = base[i]
+		if i%10 == 1 {
+			cand[i] = 0 // the candidate loses one answer in ten that the baseline got
+		}
+	}
+	q := &receipt.Quality{
+		Metric:             receipt.MetricExactMatch,
+		MinN:               300,
+		Seed:               1,
+		BootstrapResamples: receipt.DefaultBootstrapResamples,
+		MaxDrop:            0.01,
+	}
+	if err := receipt.SummarizePairedQuality(base, cand, q); err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Printf("n=%d mean_delta=%.3f verdict=%s\n", q.N, q.MeanDelta, q.Verdict)
+	// Output:
+	// n=400 mean_delta=-0.100 verdict=FAIL
+}

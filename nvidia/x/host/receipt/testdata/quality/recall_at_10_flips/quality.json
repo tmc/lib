@@ -1,0 +1,23 @@
+{
+  "eval": "synthetic-recall_at_k",
+  "eval_set_sha256": "sha256:9642d903ae796c231604d1dc8113a50e0eef5e9fcf607af3ef32c70edae12655",
+  "scorer": "receipt-test/recall_at_k@1",
+  "eval_digest": "sha256:e01e44c1cd3f1a43fa38d5ddbcec4adc999a3b604857d917b129124cca9eafdb",
+  "metric": "recall_at_k",
+  "k": 10,
+  "n": 150,
+  "min_n": 150,
+  "seed": 1,
+  "bootstrap_resamples": 2000,
+  "base_scores_sha256": "sha256:51e7e2257a449acee887d4f1190c84401c2afb78d5f54ef10175619f094c4859",
+  "cand_scores_sha256": "sha256:2879b11a43ca6bc33b4fdb6a11e592c0d3ef87e5e53c667cb3b835e4afd7cb1c",
+  "base_mean": 1,
+  "cand_mean": 0.8846666666666672,
+  "mean_delta": -0.11533333333333315,
+  "ci95": [
+    -0.1279999999999998,
+    -0.10199999999999981
+  ],
+  "max_drop": 0.02,
+  "verdict": "FAIL"
+}

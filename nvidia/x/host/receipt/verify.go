@@ -56,8 +56,10 @@ const (
 // VerifyReport summarizes field-by-field verification of a [Receipt].
 //
 // StatusNote states a speedup ("faster in isolation, not verified end to
-// end") only when Agree is true, Timing is [ClaimReproduced], and the receipt
-// verdict is [Pass]. A static verify of a PASS receipt reports
+// end") only when Agree is true, Timing is [ClaimReproduced], Quality is
+// [ClaimReproduced] or the receipt has no quality section, and the receipt
+// verdict is [Pass]. With timing reproduced and quality not, it is
+// "quality unverified". A static verify of a PASS receipt reports
 // "timing unverified (static)". See VERIFY.md.
 type VerifyReport struct {
 	Agree       bool          `json:"agree"`
@@ -66,6 +68,7 @@ type VerifyReport struct {
 	StatusNote  string        `json:"status_note,omitempty"`
 	Timing      ClaimStatus   `json:"timing,omitempty"`
 	Correctness ClaimStatus   `json:"correctness,omitempty"`
+	Quality     ClaimStatus   `json:"quality,omitempty"`
 	Assumptions []string      `json:"assumptions,omitempty"`
 	Skipped     []string      `json:"skipped,omitempty"`
 	Fields      []FieldResult `json:"fields"`
@@ -106,13 +109,16 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 		Verdict:     r.Verdict,
 		Assumptions: r.Assumptions(),
 	}
-	var corrRan, timRan, timSkipped bool
+	var corrRan, timRan, timSkipped, qualRan bool
 	defer func() {
 		// Statuses describe what an agreeing verify established; after a
 		// disagreement no claim was reproduced, so none is reported.
 		if rep.Agree {
 			rep.Timing = claimStatus(r.Timing != nil, timRan)
 			rep.Correctness = claimStatus(r.Correctness != nil, corrRan)
+			if r.Quality != nil {
+				rep.Quality = claimStatus(true, qualRan)
+			}
 		}
 		rep.StatusNote = statusNote(r, rep, timSkipped)
 	}()
@@ -142,6 +148,11 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 				chk.Name,
 			)
 		}
+	}
+
+	if r.Quality != nil {
+		want := QualityEvalDigest(r.Quality.EvalSetSHA256, r.Quality.Scorer, r.Quality.Metric, r.Quality.K)
+		rep.add("quality.eval_digest", r.Quality.EvalDigest == want, r.Quality.EvalDigest, want, "")
 	}
 
 	// If binary hashes do not match the receipt's artifacts or schema validation
@@ -235,6 +246,35 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 				rep.add("timing.verdict", obsVerdict == r.Timing.Verdict, recSummary, obsSummary, detail)
 			}
 
+		case CheckPairedQuality:
+			qr, ok := runner.(QualityRunner)
+			if !ok {
+				rep.Skipped = append(rep.Skipped, chk.Name)
+				continue
+			}
+			obs, err := qr.RunQuality(ctx, r)
+			if errors.Is(err, ErrSkipCheck) {
+				rep.Skipped = append(rep.Skipped, chk.Name)
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("run %s: %w", chk.Name, err)
+			}
+			if obs == nil {
+				return nil, fmt.Errorf("run %s: nil quality observation", chk.Name)
+			}
+			qualRan = true
+			// Like timing, quality reproduces the verdict (decided with the
+			// receipt's min_n and max_drop), not identical scores.
+			q := r.Quality
+			obsVerdict := DecideQuality(obs.N, q.MinN, obs.CI95, q.MaxDrop)
+			rep.add("checks.paired-quality.verdict", qualityCheckVerdict(obsVerdict) == chk.Verdict,
+				string(chk.Verdict), string(qualityCheckVerdict(obsVerdict)), "")
+			rep.add("quality.n", obs.N == q.N, fmt.Sprintf("%d", q.N), fmt.Sprintf("%d", obs.N), "")
+			rep.add("quality.verdict", obsVerdict == q.Verdict,
+				fmt.Sprintf("%s (mean_delta=%.4g, ci95=[%.4g, %.4g], max_drop=%g)", q.Verdict, q.MeanDelta, q.CI95[0], q.CI95[1], q.MaxDrop),
+				fmt.Sprintf("%s (mean_delta=%.4g, ci95=[%.4g, %.4g])", obsVerdict, obs.MeanDelta, obs.CI95[0], obs.CI95[1]), "")
+
 		default:
 			return nil, fmt.Errorf("unsupported check %q: no runner registered", chk.Name)
 		}
@@ -263,6 +303,10 @@ func statusNote(r *Receipt, rep *VerifyReport, timSkipped bool) string {
 	case r.Verdict != Pass:
 		return "rejected"
 	case rep.Timing == ClaimReproduced:
+		// A speedup bought with an unverified quality cost is not stated.
+		if r.Quality != nil && rep.Quality != ClaimReproduced {
+			return "quality unverified"
+		}
 		return r.StatusNote()
 	case timSkipped:
 		return "timing unverified (static)"

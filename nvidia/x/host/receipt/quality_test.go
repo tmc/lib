@@ -1,0 +1,519 @@
+package receipt_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/host/receipt"
+)
+
+var updateQuality = flag.Bool("update-quality", false, "rewrite testdata/quality vectors")
+
+func TestQualityFloor(t *testing.T) {
+	tests := []struct {
+		name    string
+		metric  receipt.QualityMetric
+		n       int64
+		maxDrop float64
+		want    bool
+	}{
+		{"below MinQualityN", receipt.MetricMeanLogprob, 99, 1, false},
+		{"unbounded at MinQualityN", receipt.MetricMeanLogprob, 100, 0, true},
+		{"n=20 never", receipt.MetricExactMatch, 20, 1, false},
+		{"rule of three exact", receipt.MetricExactMatch, 300, 0.01, true},
+		{"rule of three short", receipt.MetricExactMatch, 299, 0.01, false},
+		{"max_drop 0 bounded", receipt.MetricRecallAtK, 1 << 40, 0, false},
+		{"max_drop 0.02 at 150", receipt.MetricRecallAtK, 150, 0.02, true},
+		{"NaN", receipt.MetricExactMatch, 1000, math.NaN(), false},
+		{"Inf", receipt.MetricExactMatch, 1000, math.Inf(1), false},
+		{"negative", receipt.MetricExactMatch, 1000, -1, false},
+		// 0.1 is slightly above 1/10 in binary64, so 30 * 0.1 >= 3 exactly.
+		{"0.1 at 30 fails MinQualityN", receipt.MetricExactMatch, 30, 0.1, false},
+		{"0.1 at 100", receipt.MetricExactMatch, 100, 0.1, true},
+		// 0.03 is slightly below 3/100, so 100 * 0.03 < 3: exact, not rounded.
+		{"0.03 at 100 is below", receipt.MetricExactMatch, 100, 0.03, false},
+		{"0.03 at 101", receipt.MetricExactMatch, 101, 0.03, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := receipt.QualityFloor(tt.metric, tt.n, tt.maxDrop); got != tt.want {
+				t.Errorf("QualityFloor(%s, %d, %v) = %v, want %v", tt.metric, tt.n, tt.maxDrop, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecideQuality(t *testing.T) {
+	tests := []struct {
+		name    string
+		n, minN int64
+		ci      [2]float64
+		maxDrop float64
+		want    receipt.QualityVerdict
+	}{
+		{"underpowered beats a clean interval", 20, 300, [2]float64{0, 0}, 0.01, receipt.QualityWithheld},
+		{"underpowered beats a clear failure", 20, 300, [2]float64{-0.5, -0.4}, 0.01, receipt.QualityWithheld},
+		{"pass at the margin", 300, 300, [2]float64{-0.01, 0.02}, 0.01, receipt.QualityPass},
+		{"gain", 300, 300, [2]float64{0.01, 0.02}, 0.01, receipt.QualityPass},
+		{"straddle", 300, 300, [2]float64{-0.02, 0}, 0.01, receipt.QualityWithheld},
+		{"upper bound at the margin straddles", 300, 300, [2]float64{-0.02, -0.01}, 0.01, receipt.QualityWithheld},
+		{"fail", 300, 300, [2]float64{-0.03, -0.0101}, 0.01, receipt.QualityFail},
+		{"zero margin pass needs ci0 >= 0", 100, 100, [2]float64{0, 0}, 0, receipt.QualityPass},
+		{"zero margin small drop straddles", 100, 100, [2]float64{-1e-9, 0}, 0, receipt.QualityWithheld},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := receipt.DecideQuality(tt.n, tt.minN, tt.ci, tt.maxDrop); got != tt.want {
+				t.Errorf("DecideQuality = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// scoreFile renders per-item scores in the score-file format.
+func scoreFile(scores []float64) []byte {
+	var b bytes.Buffer
+	for i, s := range scores {
+		fmt.Fprintf(&b, "{\"item\":\"q%04d\",\"score\":%s}\n", i, jsonFloat(s))
+	}
+	return b.Bytes()
+}
+
+func jsonFloat(x float64) string {
+	b, err := json.Marshal(x)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// exactMatch returns n 0/1 scores, each 1 with probability p.
+func exactMatch(rng *rand.Rand, n int, p float64) []float64 {
+	s := make([]float64, n)
+	for i := range s {
+		if rng.Float64() < p {
+			s[i] = 1
+		}
+	}
+	return s
+}
+
+// flip returns a copy of s with each item, with probability lose, set to 0
+// if it was 1, and with probability gain set to 1 if it was 0.
+func flip(rng *rand.Rand, s []float64, lose, gain float64) []float64 {
+	out := make([]float64, len(s))
+	for i, x := range s {
+		out[i] = x
+		r := rng.Float64()
+		if x == 1 && r < lose {
+			out[i] = 0
+		}
+		if x == 0 && r < gain {
+			out[i] = 1
+		}
+	}
+	return out
+}
+
+func newQuality(metric receipt.QualityMetric, k int, minN int64, maxDrop float64, base, cand []byte) *receipt.Quality {
+	q := &receipt.Quality{
+		Eval:               "synthetic-" + string(metric),
+		EvalSetSHA256:      receipt.DigestBytes([]byte("eval set " + string(metric))),
+		Scorer:             "receipt-test/" + string(metric) + "@1",
+		Metric:             metric,
+		K:                  k,
+		MinN:               minN,
+		Seed:               1,
+		BootstrapResamples: receipt.DefaultBootstrapResamples,
+		BaseScoresSHA256:   receipt.DigestBytes(base),
+		CandScoresSHA256:   receipt.DigestBytes(cand),
+		MaxDrop:            maxDrop,
+	}
+	q.EvalDigest = receipt.QualityEvalDigest(q.EvalSetSHA256, q.Scorer, q.Metric, q.K)
+	return q
+}
+
+// summarize fills q from the score files it names.
+func summarize(t *testing.T, q *receipt.Quality, base, cand []byte) {
+	t.Helper()
+	r := &receipt.Receipt{Quality: q}
+	obs, err := receipt.ScoreFiles{Base: base, Cand: cand}.RunQuality(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*q = *obs
+}
+
+// withQuality returns a copy of the sample receipt carrying q, its check,
+// and the top-level verdict that q implies.
+func withQuality(t *testing.T, q *receipt.Quality) *receipt.Receipt {
+	t.Helper()
+	r, _, _ := sampleValidReceipt()
+	r.Quality = q
+	v := receipt.Fail
+	if q.Verdict == receipt.QualityPass {
+		v = receipt.Pass
+	}
+	r.Checks = append(r.Checks, receipt.Check{
+		Name:             receipt.CheckPairedQuality,
+		DefinitionDigest: receipt.PairedQualityGateDigest(*q),
+		Tool:             "qualitypair",
+		ToolSHA256:       receipt.DigestBytes([]byte("qualitypair-test-binary")),
+		Verdict:          v,
+		Detail:           string(q.Verdict),
+	})
+	r.Verdict = v
+	return r
+}
+
+// TestQualityPlanted runs the planted cases: base vs base must PASS, an
+// underpowered evaluation must be WITHHELD, and lossy candidates must FAIL
+// or be WITHHELD, never PASS.
+func TestQualityPlanted(t *testing.T) {
+	tests := []struct {
+		name    string
+		n       int
+		lose    float64
+		gain    float64
+		maxDrop float64
+		want    []receipt.QualityVerdict
+	}{
+		{"base vs base", 1000, 0, 0, 0.01, []receipt.QualityVerdict{receipt.QualityPass}},
+		{"n=20 identical", 20, 0, 0, 0.01, []receipt.QualityVerdict{receipt.QualityWithheld}},
+		{"n=20 broken", 20, 1, 0, 0.01, []receipt.QualityVerdict{receipt.QualityWithheld}},
+		{"5% lost", 1000, 0.05, 0, 0.01, []receipt.QualityVerdict{receipt.QualityFail}},
+		{"churn hides a 1.5% net drop", 1000, 0.1, 0.1, 0.01, []receipt.QualityVerdict{receipt.QualityFail, receipt.QualityWithheld}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(7, 7))
+			b := exactMatch(rng, tt.n, 0.6)
+			c := flip(rng, b, tt.lose, tt.gain)
+			bf, cf := scoreFile(b), scoreFile(c)
+			q := newQuality(receipt.MetricExactMatch, 0, 300, tt.maxDrop, bf, cf)
+			summarize(t, q, bf, cf)
+			found := false
+			for _, w := range tt.want {
+				found = found || q.Verdict == w
+			}
+			if !found {
+				t.Fatalf("verdict %s (mean_delta=%v ci95=%v), want one of %v", q.Verdict, q.MeanDelta, q.CI95, tt.want)
+			}
+			r := withQuality(t, q)
+			if err := r.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+		})
+	}
+}
+
+func TestQualityValidateRejects(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 3))
+	b := exactMatch(rng, 400, 0.6)
+	bf := scoreFile(b)
+	good := newQuality(receipt.MetricExactMatch, 0, 300, 0.01, bf, bf)
+	summarize(t, good, bf, bf)
+	if good.Verdict != receipt.QualityPass {
+		t.Fatalf("base vs base: %s", good.Verdict)
+	}
+	if err := withQuality(t, good).Validate(); err != nil {
+		t.Fatalf("valid receipt rejected: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(r *receipt.Receipt)
+		want   string
+	}{
+		{"no check", func(r *receipt.Receipt) { r.Checks = r.Checks[:len(r.Checks)-1] }, "without \"paired-quality\" check"},
+		{"check without section", func(r *receipt.Receipt) { r.Quality = nil }, "present without quality section"},
+		{"check verdict", func(r *receipt.Receipt) { r.Checks[len(r.Checks)-1].Verdict = receipt.Fail }, "disagrees with quality.verdict"},
+		{"withheld claimed pass", func(r *receipt.Receipt) {
+			r.Quality.N = 20
+		}, "contradicts"},
+		{"withheld with PASS receipt", func(r *receipt.Receipt) {
+			r.Quality.N, r.Quality.Verdict = 20, receipt.QualityWithheld
+			r.Checks[len(r.Checks)-1].Verdict = receipt.Fail
+		}, "verdict is PASS"},
+		{"min_n below floor", func(r *receipt.Receipt) { r.Quality.MinN = 299 }, "below the floor"},
+		{"min_n below MinQualityN", func(r *receipt.Receipt) { r.Quality.MinN, r.Quality.MaxDrop = 20, 1 }, "below the floor"},
+		{"max_drop zero bounded", func(r *receipt.Receipt) { r.Quality.MaxDrop = 0 }, "below the floor"},
+		{"max_drop NaN", func(r *receipt.Receipt) { r.Quality.MaxDrop = math.NaN() }, "max_drop"},
+		{"bad metric", func(r *receipt.Receipt) { r.Quality.Metric = "bleu" }, "unknown metric"},
+		{"k on exact_match", func(r *receipt.Receipt) { r.Quality.K = 5 }, "is set for metric"},
+		{"recall without k", func(r *receipt.Receipt) { r.Quality.Metric = receipt.MetricRecallAtK }, "must be positive for recall_at_k"},
+		{"ci does not bracket", func(r *receipt.Receipt) { r.Quality.MeanDelta = 0.5 }, "does not bracket"},
+		{"bounded mean", func(r *receipt.Receipt) { r.Quality.BaseMean = 1.5 }, "must lie in [0, 1]"},
+		{"bounded ci", func(r *receipt.Receipt) { r.Quality.CI95 = [2]float64{-2, 0}; r.Quality.MeanDelta = -1 }, "must lie in [-1, 1]"},
+		{"nonfinite delta", func(r *receipt.Receipt) { r.Quality.MeanDelta = math.Inf(1) }, "must be finite"},
+		{"resamples", func(r *receipt.Receipt) { r.Quality.BootstrapResamples = 99 }, "bootstrap_resamples"},
+		{"n", func(r *receipt.Receipt) { r.Quality.N = 0 }, "quality.n"},
+		{"eval digest form", func(r *receipt.Receipt) { r.Quality.EvalDigest = "sha256:x" }, "eval_digest"},
+		{"scores digest form", func(r *receipt.Receipt) { r.Quality.CandScoresSHA256 = "" }, "cand_scores_sha256"},
+		{"empty scorer", func(r *receipt.Receipt) { r.Quality.Scorer = " " }, "quality.scorer is empty"},
+		{"host path", func(r *receipt.Receipt) { r.Quality.Eval = "/home/x/eval.jsonl" }, "host path"},
+		{"bad verdict", func(r *receipt.Receipt) { r.Quality.Verdict = "MAYBE" }, "invalid verdict"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			q := *good
+			r := withQuality(t, &q)
+			tt.mutate(r)
+			err := r.Validate()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate = %v, want error containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// qualityRunner is matchingRunner plus a QualityRunner.
+type qualityRunner struct {
+	fakeRunner
+	q receipt.QualityRunner
+}
+
+func (qr qualityRunner) RunQuality(ctx context.Context, r *receipt.Receipt) (*receipt.Quality, error) {
+	return qr.q.RunQuality(ctx, r)
+}
+
+func TestVerifyQuality(t *testing.T) {
+	ctx := context.Background()
+	rng := rand.New(rand.NewPCG(5, 5))
+	b := exactMatch(rng, 1000, 0.6)
+	bf := scoreFile(b)
+	q := newQuality(receipt.MetricExactMatch, 0, 300, 0.01, bf, bf)
+	summarize(t, q, bf, bf)
+	r := withQuality(t, q)
+	_, base, cand := sampleValidReceipt()
+
+	t.Run("score files reproduce", func(t *testing.T) {
+		rep, err := receipt.Verify(ctx, r, base, cand, qualityRunner{matchingRunner(r, false), receipt.ScoreFiles{Base: bf, Cand: bf}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.Agree || rep.Quality != receipt.ClaimReproduced || rep.StatusNote != r.StatusNote() {
+			t.Fatalf("agree=%v quality=%s note=%q fields=%+v", rep.Agree, rep.Quality, rep.StatusNote, rep.Fields)
+		}
+	})
+	t.Run("no quality runner", func(t *testing.T) {
+		rep, err := receipt.Verify(ctx, r, base, cand, matchingRunner(r, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.Agree || rep.Quality != receipt.ClaimUnverified || rep.Timing != receipt.ClaimReproduced || rep.StatusNote != "quality unverified" {
+			t.Fatalf("agree=%v quality=%s timing=%s note=%q", rep.Agree, rep.Quality, rep.Timing, rep.StatusNote)
+		}
+	})
+	t.Run("static", func(t *testing.T) {
+		rep, err := receipt.Verify(ctx, r, base, cand, matchingRunner(r, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.Agree || rep.Quality != receipt.ClaimUnverified || rep.StatusNote != "timing unverified (static)" {
+			t.Fatalf("agree=%v quality=%s note=%q", rep.Agree, rep.Quality, rep.StatusNote)
+		}
+	})
+	t.Run("forged pass", func(t *testing.T) {
+		// The candidate really lost 5% of its answers; the receipt claims
+		// the base-vs-base numbers and names the real candidate scores.
+		cf := scoreFile(flip(rand.New(rand.NewPCG(9, 9)), b, 0.05, 0))
+		fq := *q
+		fq.CandScoresSHA256 = receipt.DigestBytes(cf)
+		fr := withQuality(t, &fq)
+		if err := fr.Validate(); err != nil {
+			t.Fatalf("forgery should be internally consistent: %v", err)
+		}
+		rep, err := receipt.Verify(ctx, fr, base, cand, qualityRunner{matchingRunner(fr, false), receipt.ScoreFiles{Base: bf, Cand: cf}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "quality.verdict") || rep.StatusNote != "" {
+			t.Fatalf("forged PASS agreed: %+v", rep)
+		}
+	})
+	t.Run("wrong score file", func(t *testing.T) {
+		other := scoreFile(exactMatch(rng, 1000, 0.6))
+		if _, err := receipt.Verify(ctx, r, base, cand, qualityRunner{matchingRunner(r, false), receipt.ScoreFiles{Base: bf, Cand: other}}); err == nil {
+			t.Fatal("Verify accepted a score file the receipt does not name")
+		}
+	})
+	t.Run("eval digest tampered", func(t *testing.T) {
+		tq := *q
+		tq.Scorer = "receipt-test/exact_match@2"
+		tr := withQuality(t, &tq)
+		rep, err := receipt.Verify(ctx, tr, base, cand, matchingRunner(tr, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "quality.eval_digest") {
+			t.Fatalf("tampered eval digest agreed: %+v", rep.Fields)
+		}
+	})
+	t.Run("n inflated", func(t *testing.T) {
+		tq := *q
+		tq.N = 5000
+		tr := withQuality(t, &tq)
+		rep, err := receipt.Verify(ctx, tr, base, cand, qualityRunner{matchingRunner(tr, false), receipt.ScoreFiles{Base: bf, Cand: bf}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "quality.n") {
+			t.Fatalf("inflated n agreed: %+v", rep.Fields)
+		}
+	})
+	t.Run("gate digest tampered", func(t *testing.T) {
+		tr := withQuality(t, q)
+		tr.Checks[len(tr.Checks)-1].DefinitionDigest = receipt.DigestBytes([]byte("other"))
+		rep, err := receipt.Verify(ctx, tr, base, cand, matchingRunner(tr, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "definition_digest") {
+			t.Fatalf("tampered gate digest agreed: %+v", rep.Fields)
+		}
+	})
+}
+
+func TestQualityAbsentKeepsBytes(t *testing.T) {
+	r, _, _ := sampleValidReceipt()
+	data, err := r.MarshalIndent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("quality")) {
+		t.Fatalf("receipt without quality mentions it:\n%s", data)
+	}
+	rep, err := receipt.Verify(context.Background(), r, nil, nil, matchingRunner(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, _ := json.Marshal(rep)
+	if bytes.Contains(js, []byte("quality")) {
+		t.Fatalf("verify report without quality mentions it: %s", js)
+	}
+}
+
+// TestQualityVectors checks the conformance vectors in testdata/quality.
+// Each vector directory holds base.jsonl, cand.jsonl and quality.json, the
+// section a conforming implementation computes from them with the
+// parameters recorded in quality.json. ais/internal/quality checks the same
+// files.
+func TestQualityVectors(t *testing.T) {
+	if *updateQuality {
+		writeQualityVectors(t)
+	}
+	dirs, err := filepath.Glob("testdata/quality/*")
+	if err != nil || len(dirs) == 0 {
+		t.Fatalf("no vectors: %v", err)
+	}
+	for _, dir := range dirs {
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			bf := readFile(t, filepath.Join(dir, "base.jsonl"))
+			cf := readFile(t, filepath.Join(dir, "cand.jsonl"))
+			want := readFile(t, filepath.Join(dir, "quality.json"))
+			var q receipt.Quality
+			dec := json.NewDecoder(bytes.NewReader(want))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&q); err != nil {
+				t.Fatal(err)
+			}
+			if got := receipt.QualityEvalDigest(q.EvalSetSHA256, q.Scorer, q.Metric, q.K); got != q.EvalDigest {
+				t.Errorf("eval_digest %s, recomputed %s", q.EvalDigest, got)
+			}
+			obs, err := receipt.ScoreFiles{Base: bf, Cand: cf}.RunQuality(context.Background(), &receipt.Receipt{Quality: &q})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := marshalQuality(t, obs); !bytes.Equal(got, want) {
+				t.Errorf("recomputed section differs:\n got %s\nwant %s", got, want)
+			}
+			if got := readFile(t, filepath.Join(dir, "gate_digest")); string(got) != receipt.PairedQualityGateDigest(q)+"\n" {
+				t.Errorf("gate digest %s, want %s", got, receipt.PairedQualityGateDigest(q))
+			}
+		})
+	}
+}
+
+func readFile(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func marshalQuality(t *testing.T, q *receipt.Quality) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(q); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func writeQualityVectors(t *testing.T) {
+	rng := rand.New(rand.NewPCG(2026, 1119))
+	type vec struct {
+		name    string
+		metric  receipt.QualityMetric
+		k       int
+		minN    int64
+		maxDrop float64
+		base    []float64
+		cand    []float64
+	}
+	em := exactMatch(rng, 400, 0.6)
+	lp := make([]float64, 200)
+	lpc := make([]float64, len(lp))
+	for i := range lp {
+		lp[i] = -2 - rng.Float64()
+		lpc[i] = lp[i] - 0.004 + 0.01*rng.NormFloat64()
+	}
+	rk := make([]float64, 150)
+	rkc := make([]float64, len(rk))
+	for i := range rk {
+		rk[i] = 1
+		rkc[i] = float64(10-rng.IntN(3)) / 10
+	}
+	vecs := []vec{
+		{"exact_match_churn", receipt.MetricExactMatch, 0, 150, 0.02, em, flip(rng, em, 0.08, 0.06)},
+		{"mean_logprob_drift", receipt.MetricMeanLogprob, 0, 100, 0.002, lp, lpc},
+		{"recall_at_10_flips", receipt.MetricRecallAtK, 10, 150, 0.02, rk, rkc},
+		{"exact_match_n20", receipt.MetricExactMatch, 0, 300, 0.01, em[:20], em[:20]},
+	}
+	big := exactMatch(rng, 1000, 0.6)
+	vecs = append(vecs, vec{"exact_match_pass", receipt.MetricExactMatch, 0, 150, 0.02, big, flip(rng, big, 0.01, 0.01)})
+	for _, v := range vecs {
+		dir := filepath.Join("testdata/quality", v.name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bf, cf := scoreFile(v.base), scoreFile(v.cand)
+		q := newQuality(v.metric, v.k, v.minN, v.maxDrop, bf, cf)
+		summarize(t, q, bf, cf)
+		for name, data := range map[string][]byte{
+			"base.jsonl":   bf,
+			"cand.jsonl":   cf,
+			"quality.json": marshalQuality(t, q),
+			"gate_digest":  []byte(receipt.PairedQualityGateDigest(*q) + "\n"),
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

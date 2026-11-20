@@ -9,6 +9,11 @@
 // or driver assumptions; architecture-specific static facts such as NVIDIA ELF
 // .nv.info attributes and 6-clause SASS contracts live under [Extensions].
 //
+// A lossy candidate, one whose outputs differ from the baseline's on purpose,
+// also carries a [Quality] section: a paired evaluation whose verdict
+// ([DecideQuality]) is PASS, FAIL or WITHHELD, and is WITHHELD whenever the
+// evaluation is too small to decide.
+//
 // Use [Parse] to decode a receipt strictly (rejecting unknown JSON fields) and
 // [Receipt.Validate] to check structural, digest, and statistical invariants.
 // Use [Verify] with a [Runner] implementation to re-run the checks named in a

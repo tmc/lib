@@ -1,0 +1,22 @@
+{
+  "eval": "synthetic-mean_logprob",
+  "eval_set_sha256": "sha256:b59343913a27f2169b4b9a6630d97edbe5904e67a0aed7b4f51fbc117d4c0320",
+  "scorer": "receipt-test/mean_logprob@1",
+  "eval_digest": "sha256:f4a512bdfa82a60707f0d37bb421a247ed366551f66bf0483b73064874a0eb14",
+  "metric": "mean_logprob",
+  "n": 200,
+  "min_n": 100,
+  "seed": 1,
+  "bootstrap_resamples": 2000,
+  "base_scores_sha256": "sha256:60985323fdcf96047230b5cc50f6f6b686e21923b4851f838cd9baef68933d2e",
+  "cand_scores_sha256": "sha256:5f3fb21652021cc92c920fe35fbf03e183b1dcc4a72335cad56a52b30cf04649",
+  "base_mean": -2.50336877533607,
+  "cand_mean": -2.505553417794191,
+  "mean_delta": -0.0021846424581204536,
+  "ci95": [
+    -0.003551679465871347,
+    -0.0008338224082054135
+  ],
+  "max_drop": 0.002,
+  "verdict": "WITHHELD"
+}

@@ -167,13 +167,15 @@ anywhere in string fields.
   - `created_at`: RFC 3339 UTC timestamp (`Z` offset required).
   - `verdict`: `"PASS"` or `"FAIL"`. MUST be `"PASS"` if and only if every
     check in `checks` is `"PASS"`, `correctness` is present and `"PASS"`,
-    `timing` is present and `"PASS"` with `ci95[0] >= threshold`, and (when
+    `timing` is present and `"PASS"` with `ci95[0] >= threshold`, `quality`
+    (when present) is `"PASS"`, and (when
     `scope == "end_to_end"`) `end_to_end` is present and `"PASS"`. An early-gate
     `"FAIL"` receipt (for example, rejected at `static-contract` or
     `device-parity`) omits downstream unexecuted sections (`correctness` and/or
     `timing`).
   - `checks`: a `timing` section MUST be backed by a `paired-timing` check,
-    and a `correctness` section by a `device-parity` check, and vice versa.
+    a `correctness` section by a `device-parity` check, and a `quality`
+    section by a `paired-quality` check, and vice versa.
   - `scope`: `"isolated_kernel"` (`end_to_end` MUST be omitted) or
     `"end_to_end"` (`end_to_end` MUST be present).
 - **`baseline` and `candidate` (`KernelArtifact`):**
@@ -199,6 +201,11 @@ anywhere in string fields.
       `[{"param": "n", "multiple_of": 16}]`. Every tested `n`
       (`correctness.input.n`, `timing.n`) MUST satisfy them. See
       [VERIFY.md](VERIFY.md#shape-assumptions).
+- **`quality` (`Quality`, optional):** the paired evaluation of a lossy
+  candidate, one whose outputs differ from the baseline's on purpose
+  (quantized weights, FP8 attention, skipped steps). See
+  [§5](#5-paired-quality-lossy-candidates). Receipts without it serialize
+  exactly as before.
 - **`extensions.nvidia` (`NVIDIAExtension`):**
   - Optional vendor-specific static facts (`sm_target`, `cuda_driver_version`,
     `toolkit_version`, `baseline`, `candidate`, including optional
@@ -233,6 +240,15 @@ only when the map is empty). Standard gate parameter maps:
    `min_speedup` (`%g` shortest decimal), `n`, `order_randomization`,
    `pcg_stream="0x9e3779b97f4a7c15"`, `rounds`,
    `statistic="median_speedup_ci95_lower"`, `warmup`.
+4. **`paired-quality`**: `bootstrap_resamples`, `eval_digest`, `k` (only for
+   `recall_at_k`), `max_drop` (`%g` shortest decimal), `metric`, `min_n`,
+   `n`, `pcg_stream="0x9e3779b97f4a7c15"`, `seed`,
+   `statistic="mean_paired_delta_ci95_percentile"`.
+
+`quality.eval_digest` uses the same encoding with name `"quality-eval"` and
+params `eval_set` (`quality.eval_set_sha256`), `k` (only for `recall_at_k`),
+`metric` and `scorer`. It pins the evaluation set's bytes, the scorer and its
+version, the metric and k.
 
 Python reference implementation:
 
@@ -303,7 +319,92 @@ execution in v0.
 
 ---
 
-## 5. CLI Usage & Exit Codes
+## 5. Paired Quality (Lossy Candidates)
+
+A speedup bought by changing outputs is a result only with its quality cost.
+The `quality` section records that cost as a paired comparison: the
+baseline and the candidate are scored on the same evaluation items, and the
+statistic is the mean over items of the change, candidate minus baseline.
+
+```json
+"quality": {
+  "eval": "synthetic-exact_match",
+  "eval_set_sha256": "sha256:<64-lowercase-hex>",
+  "scorer": "receipt-test/exact_match@1",
+  "eval_digest": "sha256:<64-lowercase-hex>",
+  "metric": "exact_match",
+  "n": 1000,
+  "min_n": 150,
+  "seed": 1,
+  "bootstrap_resamples": 2000,
+  "base_scores_sha256": "sha256:<64-lowercase-hex>",
+  "cand_scores_sha256": "sha256:<64-lowercase-hex>",
+  "base_mean": 0.604,
+  "cand_mean": 0.603,
+  "mean_delta": -0.001,
+  "ci95": [-0.007, 0.005],
+  "max_drop": 0.02,
+  "verdict": "PASS"
+}
+```
+
+1. **Metrics.** Every score is higher-is-better.
+   - `exact_match`: 1 if the output equals the reference answer, else 0.
+   - `mean_logprob`: the mean natural-log probability per token of a fixed
+     text; perplexity is `exp(-score)`.
+   - `recall_at_k` (`k > 0`): for one query, the fraction of its `k` nearest
+     neighbours under the baseline's embeddings that are also in the
+     candidate's top `k`. The baseline scores 1. This metric exists because
+     a cosine similarity of 0.99 between embeddings can still reorder
+     neighbours.
+
+   `exact_match` and `recall_at_k` are *bounded*: every score lies in
+   `[0, 1]`.
+2. **Score files.** One JSON object per line, `{"item": ID, "score": X}`,
+   where ID is a string or a number. An item listed more than once (several
+   runs) is averaged. Both files must score the same items. `n` is the
+   number of items. `base_scores_sha256` and `cand_scores_sha256` are the
+   digests of the two files' bytes.
+3. **Interval.** `delta[i] = cand[i] - base[i]` over items in sorted ID
+   order. Seed the PCG with `(seed, 0x9e3779b97f4a7c15)`. Draw
+   `bootstrap_resamples` resamples of length `n` (`idx = rng.IntN(n)`), sum
+   each in draw order and divide by `n`, sort the means, and take
+   `[means[int(0.025*B)], means[int(0.975*B)-1]]`. Means are computed the
+   same way, by summing in order.
+4. **Floor.** `min_n` MUST satisfy `min_n >= 100` and, for a bounded metric,
+   `min_n * max_drop >= 3`, computed exactly. The second condition is the
+   rule of three. When no item changes, the interval collapses to `[0, 0]`,
+   yet zero changes in `n` items still allow a rate of change up to about
+   `3/n` at 95% confidence. With `max_drop = 0` a bounded metric can never
+   PASS.
+5. **Verdict**, in order:
+   - `WITHHELD` if `n < min_n`, even when the interval lies wholly below
+     `-max_drop`;
+   - `PASS` if `ci95[0] >= -max_drop`;
+   - `FAIL` if `ci95[1] < -max_drop`;
+   - `WITHHELD` otherwise, because the interval straddles `-max_drop`.
+
+   An underpowered evaluation therefore never passes. The
+   `paired-quality` check records `PASS` only for a `PASS` section, and
+   `FAIL` for both `FAIL` and `WITHHELD`.
+6. **Consistency.**
+   - `ci95[0] <= mean_delta <= ci95[1]`, and all values are finite.
+   - For a bounded metric, the means lie in `[0, 1]` and the interval
+     in `[-1, 1]`.
+   - `k` is set iff the metric is `recall_at_k`.
+   - The verdict equals the rule above.
+
+   Conformance vectors (score files plus the section they produce) are in
+   `testdata/quality/`.
+7. **Re-verification.** `cudabin verify -base-scores F -cand-scores G`
+   recomputes the section from the score files, with no GPU, and requires
+   the same verdict and `n`. Without score files the quality claim is
+   `unverified`, and no speedup is stated. The score files are not checked
+   for truth: a verifier that wants that re-runs the evaluation.
+
+---
+
+## 6. CLI Usage & Exit Codes
 
 Both subcommands follow the standard three-code exit convention:
 
@@ -334,7 +435,7 @@ cudabin verify -static triton-vecadd-b128_w4_a16.receipt.json
 
 ---
 
-## 6. Measured `sm_121a` Receipt & Cross-Machine Verification
+## 7. Measured `sm_121a` Receipt & Cross-Machine Verification
 
 Measured on NVIDIA GB10 (`sm_121a`, driver `580.173.02`, CUDA driver `13.0`,
 `nvidia-smi` compute-app count `0` before and after inside `gpu-lock`) comparing

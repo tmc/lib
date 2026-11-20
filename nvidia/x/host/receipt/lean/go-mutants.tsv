@@ -9,3 +9,16 @@ G9-skip-baseline-digest	x/host/receipt/verify.go	baseHash == r.Baseline.SHA256, 
 G5-timing-without-paired-timing-check	x/host/receipt/validate.go	if !ok {\n\t\t\treturn fmt.Errorf("timing section present without %q check", CheckPairedTiming)\n\t\t}\n\t\tif v != r.Timing.Verdict {	if ok && v != r.Timing.Verdict {
 G6-correctness-without-device-parity-check	x/host/receipt/validate.go	if !ok {\n\t\t\treturn fmt.Errorf("correctness section present without %q check", CheckDeviceParity)\n\t\t}\n\t\tif v != r.Correctness.Verdict {	if ok && v != r.Correctness.Verdict {
 G10-status-on-disagree	x/host/receipt/verify.go	\t\tif rep.Agree {\n\t\t\trep.Timing	\t\tif true {\n\t\t\trep.Timing
+Q1-underpowered-can-pass	x/host/receipt/quality.go	case n < minN:	case false:
+Q2-floor-skips-rule-of-three	x/host/receipt/quality.go	return x.Cmp(big.NewRat(3, 1)) >= 0	return x.Sign() >= 0
+Q3-straddle-passes	x/host/receipt/quality.go	\tdefault:\n\t\treturn QualityWithheld	\tdefault:\n\t\treturn QualityPass
+Q4-quality-without-paired-quality-check	x/host/receipt/validate.go	if !ok {\n\t\t\treturn fmt.Errorf("quality section present without %q check", CheckPairedQuality)\n\t\t}\n\t\tif want := qualityCheckVerdict(r.Quality.Verdict); v != want {	if want := qualityCheckVerdict(r.Quality.Verdict); ok && v != want {
+Q6-withheld-check-passes	x/host/receipt/validate.go	if v == QualityPass {	if v != QualityFail {
+Q7-skip-eval-digest	x/host/receipt/verify.go	r.Quality.EvalDigest == want, r.Quality.EvalDigest	true, r.Quality.EvalDigest
+Q8-quality-unverified-states-speedup	x/host/receipt/verify.go	if r.Quality != nil && rep.Quality != ClaimReproduced {	if false {
+Q9-verify-trusts-recorded-quality-verdict	x/host/receipt/verify.go	obsVerdict := DecideQuality(obs.N, q.MinN, obs.CI95, q.MaxDrop)	obsVerdict := q.Verdict
+Q10-score-file-digest-unchecked	x/host/receipt/quality.go	if d := DigestBytes(s.Cand); d != q.CandScoresSHA256 {	if d := DigestBytes(s.Cand); d == "" {
+Q11-quality-verdict-not-recomputed	x/host/receipt/quality.go	q.MaxDrop); q.Verdict != want {	q.MaxDrop); false && q.Verdict != want {
+Q12-bootstrap-drops-last-item	x/host/receipt/quality.go	s += samples[rng.IntN(len(samples))]	s += samples[rng.IntN(max(1, len(samples)-1))]
+Q13-quality-n-unchecked	x/host/receipt/verify.go	rep.add("quality.n", obs.N == q.N,	rep.add("quality.n", true,
+Q14-skipped-quality-counts-as-ran	x/host/receipt/verify.go	if !ok {\n\t\t\t\trep.Skipped = append(rep.Skipped, chk.Name)\n\t\t\t\tcontinue	if !ok {\n\t\t\t\trep.Skipped, qualRan = append(rep.Skipped, chk.Name), true\n\t\t\t\tcontinue
