@@ -174,8 +174,8 @@ func record(r io.Reader) (*Record, *llmbench.Process, error) {
 		PromptTokens: len(p.Prompt),
 		OutputTokens: len(p.Warm[0].Tokens),
 		WarmRuns:     len(p.Warm),
-		TTFTMillis:   float64(p.TTFT().Microseconds()) / 1e3,
-		TPOTMillis:   float64(p.TPOT().Microseconds()) / 1e3,
+		TTFTMillis:   p.TTFT().Seconds() * 1e3,
+		TPOTMillis:   p.TPOT().Seconds() * 1e3,
 	}, p, nil
 }
 
