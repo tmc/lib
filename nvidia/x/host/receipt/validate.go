@@ -165,6 +165,9 @@ func (b *BoundRef) validate() error {
 	if b.Certified <= 0 {
 		return fmt.Errorf("bound.certified=%d must be positive", b.Certified)
 	}
+	if b.Uncertified < 0 {
+		return fmt.Errorf("bound.uncertified=%d must not be negative", b.Uncertified)
+	}
 	if !(isFinitePositive(b.MaxLooseness) && b.MaxLooseness <= 1) {
 		return fmt.Errorf("bound.max_looseness=%v must be in (0, 1]", b.MaxLooseness)
 	}

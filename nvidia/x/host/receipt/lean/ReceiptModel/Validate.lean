@@ -66,7 +66,7 @@ def BoundRef.ok (b : BoundRef) : Bool :=
   !blank b.source && !blank b.algorithm &&
   [p.input, p.operand, p.compute, p.accumulate, p.output].all (boundFormats.contains ·) &&
   p.mathUnits.finitePos &&
-  0 < b.certified &&
+  0 < b.certified && 0 ≤ b.uncertified &&
   b.maxLooseness.finitePos && F64.le b.maxLooseness F64.one &&
   b.looseness.finiteNonNeg && F64.le b.looseness b.maxLooseness
 

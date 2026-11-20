@@ -42,6 +42,10 @@ func TestToleranceBound(t *testing.T) {
 		{"errbound format name", func(c *receipt.Correctness) { c.Tolerance.Bound.Precision.Input = "fp32" }, false},
 		{"math_units zero", func(c *receipt.Correctness) { c.Tolerance.Bound.Precision.MathUnits = 0 }, false},
 		{"math_units inf", func(c *receipt.Correctness) { c.Tolerance.Bound.Precision.MathUnits = math.Inf(1) }, false},
+		{"negative uncertified", func(c *receipt.Correctness) {
+			c.Input.N = 5
+			c.Tolerance.Bound.Certified, c.Tolerance.Bound.Uncertified = 7, -2
+		}, false},
 		{"counts short of n", func(c *receipt.Correctness) { c.Tolerance.Bound.Uncertified = 0 }, false},
 		{"nothing certified", func(c *receipt.Correctness) {
 			c.Tolerance.Bound.Certified, c.Tolerance.Bound.Uncertified = 0, c.Input.N
