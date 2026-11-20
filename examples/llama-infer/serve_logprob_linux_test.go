@@ -52,7 +52,7 @@ func TestServeLogprobs(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer step.close()
-			check := func(mutant bool) (bitDiffs int) {
+			check := func(mutant bool) (bitDiffs, flagged int) {
 				mutantLogprobRow = mutant
 				defer func() { mutantLogprobRow = false }()
 				got, err := step.runSampled(ctx, rows, outputs, params, nil)
@@ -93,19 +93,28 @@ func TestServeLogprobs(t *testing.T) {
 							t.Errorf("row %d: recorded logprob %v, LogProbsCPU of the step's logits %v", i, rec.Position.LogProb, lp)
 						}
 					}
-					if p.Temperature > 0 && (rec.DeviceKept != r.Kept || slices.Contains(rec.Position.Flags, "support-mismatch")) {
-						t.Errorf("row %d: device support %d, LogProbsCPU %d, flags %v", i, rec.DeviceKept, r.Kept, rec.Position.Flags)
+					if p.Temperature > 0 && rec.DeviceKept != r.Kept {
+						t.Errorf("row %d: device support %d, LogProbsCPU %d", i, rec.DeviceKept, r.Kept)
+					}
+					// The recorder compares the device's support with the
+					// row it scored; misaligned, they differ unless the two
+					// rows' supports happen to be the same size.
+					if slices.Contains(rec.Position.Flags, "support-mismatch") {
+						flagged++
+						if !mutant {
+							t.Errorf("row %d: flagged support-mismatch", i)
+						}
 					}
 				}
-				return bitDiffs
+				return bitDiffs, flagged
 			}
-			if n := check(false); n != 0 {
+			if n, _ := check(false); n != 0 {
 				t.Fatalf("%d rows differ without the mutant", n)
 			}
-			if n := check(true); n == 0 {
+			if n, f := check(true); n == 0 {
 				t.Error("row-misalignment mutant survives")
 			} else {
-				t.Logf("row-misalignment mutant: %d of 3 shifted rows differ", n)
+				t.Logf("row-misalignment mutant: %d of 3 shifted rows differ; %d flagged support-mismatch", n, f)
 			}
 		})
 	}
