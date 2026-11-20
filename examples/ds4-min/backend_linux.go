@@ -28,14 +28,11 @@ func openSessionBackend(cfg config) (sessionBackend, io.Closer, error) {
 	if err := validatePower(defaultPower(cfg.power), cfg.family); err != nil {
 		return nil, nil, err
 	}
+	if cfg.family == "v41" {
+		return openV41SessionBackend(cfg)
+	}
 	if err := cfg.streaming.validate(cfg.backend); err != nil {
 		return nil, nil, err
-	}
-	if cfg.family == "v41" {
-		if cfg.streaming.enabled {
-			return nil, nil, errors.New("ssd-streaming V41 execution unsupported")
-		}
-		return openV41SessionBackend(cfg)
 	}
 	if cfg.backend != "cuda" {
 		return nil, nil, fmt.Errorf("%s backend execution not implemented", cfg.backend)

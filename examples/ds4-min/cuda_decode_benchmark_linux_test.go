@@ -56,12 +56,19 @@ func calcStats(vals []float64) (med, minVal, maxVal float64) {
 }
 
 func TestCUDADecodeBenchmark(t *testing.T) {
+	gate := os.Getenv("DS4_CUDA_DECODE_BENCH_GATE")
+	if gate == "" {
+		t.Skip("DS4_CUDA_DECODE_BENCH_GATE is not set")
+	}
+	if gate != "1" || os.Getenv("GPU_LOCK_HELD") == "" {
+		t.Fatal("DS4_CUDA_DECODE_BENCH_GATE=1 and a GPU lock are required")
+	}
 	modelPath := os.Getenv("DS4_MODEL")
 	if modelPath == "" {
 		modelPath = defaultCUDAModelPath()
 	}
 	if _, err := os.Stat(modelPath); err != nil {
-		t.Skipf("model not accessible: %v", err)
+		t.Fatalf("model not accessible: %v", err)
 	}
 
 	r, err := newCUDARuntime(modelPath, 1024)

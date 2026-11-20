@@ -188,9 +188,16 @@ func TestCUDAPrefillQ81LaunchBudget(t *testing.T) {
 		t.Fatalf("evalLayerFFNShared encodes %d unbatched Q8_1 matvecs, want 2 (shared gate, shared up)", n)
 	}
 
-	batched := cudaQ81BatchWeights(t, functions["evalLayerBatch"])
+	batched, envelope := cudaQ81BatchWeights(t, functions["evalLayerBatch"])
 	if !slices.Equal(batched, cudaQ81BatchTensors) {
 		t.Fatalf("evalLayerBatch batches %v, want %v", batched, cudaQ81BatchTensors)
+	}
+	wantEnvelope := []string{"l.attnQA", "l.attnKV"}
+	if !slices.Equal(envelope, wantEnvelope) {
+		t.Fatalf("evalLayerBatch qkvD2R envelope fallback batches %v, want %v", envelope, wantEnvelope)
+	}
+	if slices.Contains(reachable, "encodeObservedOutputHead") {
+		t.Errorf("evalLayerBatch reaches encodeObservedOutputHead")
 	}
 
 	// Count what the prefill path still encodes per token per layer, from the
@@ -249,43 +256,77 @@ func cudaQ81LaunchesPerGroup(width int) int {
 }
 
 // cudaQ81BatchWeights returns the weight expression of each direct
-// encodeQ80MatvecQ81Batch call in decls, in source order.
-func cudaQ81BatchWeights(t *testing.T, decls []*ast.FuncDecl) []string {
+// encodeQ80MatvecQ81Batch call in decls, in source order. Calls inside the
+// mutually-exclusive "if qkvD2R { ... return ... }" envelope-fallback branch
+// are returned separately after verifying that the branch unconditionally returns.
+func cudaQ81BatchWeights(t *testing.T, decls []*ast.FuncDecl) (batched, envelope []string) {
 	t.Helper()
-	var weights []string
+	extractWeight := func(call *ast.CallExpr) (string, bool) {
+		target, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || target.Sel.Name != "encodeQ80MatvecQ81Batch" || len(call.Args) == 0 {
+			return "", false
+		}
+		arg, ok := call.Args[0].(*ast.SelectorExpr)
+		if !ok {
+			t.Fatalf("encodeQ80MatvecQ81Batch weight argument is not a field selector")
+		}
+		base, ok := arg.X.(*ast.Ident)
+		if !ok {
+			t.Fatalf("encodeQ80MatvecQ81Batch weight argument has no simple base")
+		}
+		return base.Name + "." + arg.Sel.Name, true
+	}
 	for _, fn := range decls {
 		ast.Inspect(fn, func(n ast.Node) bool {
+			if stmt, ok := n.(*ast.IfStmt); ok {
+				if cond, ok := stmt.Cond.(*ast.Ident); ok && cond.Name == "qkvD2R" && stmt.Else == nil {
+					if len(stmt.Body.List) == 0 {
+						t.Fatalf("if qkvD2R body is empty")
+					}
+					if _, returns := stmt.Body.List[len(stmt.Body.List)-1].(*ast.ReturnStmt); !returns {
+						t.Fatalf("if qkvD2R branch must end with return to stay mutually exclusive with the fallback matvec arm")
+					}
+					ast.Inspect(stmt.Body, func(inner ast.Node) bool {
+						if call, ok := inner.(*ast.CallExpr); ok {
+							if w, ok := extractWeight(call); ok {
+								envelope = append(envelope, w)
+							}
+						}
+						return true
+					})
+					return false
+				}
+			}
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			target, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || target.Sel.Name != "encodeQ80MatvecQ81Batch" || len(call.Args) == 0 {
-				return true
+			if w, ok := extractWeight(call); ok {
+				batched = append(batched, w)
 			}
-			arg, ok := call.Args[0].(*ast.SelectorExpr)
-			if !ok {
-				t.Fatalf("encodeQ80MatvecQ81Batch weight argument is not a field selector")
-			}
-			base, ok := arg.X.(*ast.Ident)
-			if !ok {
-				t.Fatalf("encodeQ80MatvecQ81Batch weight argument has no simple base")
-			}
-			weights = append(weights, base.Name+"."+arg.Sel.Name)
 			return true
 		})
 	}
-	return weights
+	return batched, envelope
 }
 
 // TestCUDAQ81UnbatchedEncoderIsConfined keeps the unbatched encoder from
-// acquiring a caller in a file the launch budget does not read.
+// acquiring a caller in a file the launch budget does not read. The head
+// observer and shape-decode files serve single-token paths outside Flash prefill.
 func TestCUDAQ81UnbatchedEncoderIsConfined(t *testing.T) {
 	names, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatalf("glob: %v", err)
 	}
-	want := []string{"cuda_q81_linux.go", cudaSessionSource}
+	want := []string{
+		"cuda_head_observer_linux.go",
+		"cuda_q81_linux.go",
+		cudaSessionSource,
+		"cuda_shape_attention_projection_linux.go",
+		"cuda_shape_decode_linux.go",
+		"cuda_shape_ffn_linux.go",
+		"cuda_shape_output_linux.go",
+	}
 	slices.Sort(want)
 	var found []string
 	for _, name := range names {

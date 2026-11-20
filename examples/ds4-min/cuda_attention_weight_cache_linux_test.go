@@ -36,11 +36,15 @@ const cudaAttentionWeightCacheOld = `  float denom=expf(sinks[head]-maximum);
 
 func cudaAttentionKernel(t *testing.T, r *cudaFoundation, source, name string) driver.Function {
 	t.Helper()
-	program, err := nvrtc.Compile(source, nvrtc.WithName(name+".cu"), nvrtc.WithArch(r.major, r.minor))
+	// Exact comparisons require the same architecture and arithmetic flags as
+	// the production math module, not a driver-JITed virtual PTX arm without
+	// --use_fast_math.
+	opts := append(cudaMathCompileOptions(r.major, r.minor), nvrtc.WithName(name+".cu"))
+	program, err := nvrtc.Compile(source, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	module, err := program.Load(r.device)
+	module, err := program.LoadOutput(r.device, nvrtc.OutputCUBIN)
 	if err != nil {
 		t.Fatal(err)
 	}

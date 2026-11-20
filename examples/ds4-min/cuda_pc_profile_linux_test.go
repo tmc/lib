@@ -109,6 +109,13 @@ func queryStallReasons(cuCtx driver.Context) (inv cuptix.ReasonInventory, err er
 }
 
 func TestCUDAPCProfile(t *testing.T) {
+	gate := os.Getenv("DS4_CUDA_PC_PROFILE_GATE")
+	if gate == "" {
+		t.Skip("DS4_CUDA_PC_PROFILE_GATE is not set")
+	}
+	if gate != "1" || os.Getenv("GPU_LOCK_HELD") == "" {
+		t.Fatal("DS4_CUDA_PC_PROFILE_GATE=1 and a GPU lock are required")
+	}
 	phase := os.Getenv("DS4_CUDA_PC_PROFILE_PHASE")
 	if phase == "" {
 		phase = "decode"
@@ -139,7 +146,7 @@ func TestCUDAPCProfile(t *testing.T) {
 		modelPath = defaultCUDAModelPath()
 	}
 	if _, err := os.Stat(modelPath); err != nil {
-		t.Skipf("model not accessible: %v", err)
+		t.Fatalf("model not accessible: %v", err)
 	}
 
 	dev, err := cuda.NewDevice(0)

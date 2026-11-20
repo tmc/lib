@@ -143,6 +143,8 @@ var oracleGates = []oracleGate{
 	{"DS4_CUDA_RELEASE_MAPPED_ARTIFACTS", "dropping a tensor's pages from the model mapping once its artifact is on the device (1 madvise, 2 also the page cache)"},
 	{"DS4_CUDA_MAPPED_MODEL", "control arm: kernels read the file mapping instead of the resident spans and artifacts"},
 	{"DS4_CUDA_WARM_MODEL", "faulting the whole model mapping in before the first kernel"},
+	{"DS4_CUDA_DECODE_BENCH_GATE", "opt-in 81 GiB CUDA decode benchmark tests under the GPU lock"},
+	{"DS4_CUDA_PC_PROFILE_GATE", "opt-in 81 GiB CUDA CUPTI PC sampling profile test under the GPU lock"},
 	{"DS4_CUDA_PC_PROFILE_PERIOD", "the PC sampling period the profile test asks CUPTI for"},
 	{"DS4_STATE_SNAPSHOT_GATE", "CUDA request State snapshot/restore and speculative rollback"},
 	{"DS4_STATE_SAVELOAD_GATE", "CUDA request State serialized save/load and replay"},

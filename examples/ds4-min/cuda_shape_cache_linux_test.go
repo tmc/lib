@@ -30,7 +30,7 @@ func cacheTestSlice(t *testing.T, n, identity int) cuda.Slice[float32] {
 		t.Fatal("float slice test layout changed")
 	}
 	names := []string{"ptr", "len", "cap", "elemSize", "alloc"}
-	types := []string{"driver.DevicePtr", "int", "int", "uintptr", "*cudamem.allocation"}
+	types := []string{"driver.DevicePtr", "int", "int", "uintptr", "*cuda.allocation"}
 	for i, offset := range []uintptr{unsafe.Offsetof(header{}.ptr), unsafe.Offsetof(header{}.len), unsafe.Offsetof(header{}.cap), unsafe.Offsetof(header{}.elemSize), unsafe.Offsetof(header{}.alloc)} {
 		f := typ.Field(i)
 		if f.Offset != offset || f.Name != names[i] || f.Type.String() != types[i] {

@@ -42,11 +42,12 @@ func TestCUDAAttentionFusedBits(t *testing.T) {
 
 	compile := func(source, name string) attentionFns {
 		t.Helper()
-		program, err := nvrtc.Compile(source, nvrtc.WithName(name+".cu"), nvrtc.WithArch(r.major, r.minor))
+		opts := append(cudaMathCompileOptions(r.major, r.minor), nvrtc.WithName(name+".cu"))
+		program, err := nvrtc.Compile(source, opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		module, err := program.Load(r.device)
+		module, err := program.LoadOutput(r.device, nvrtc.OutputCUBIN)
 		if err != nil {
 			t.Fatal(err)
 		}

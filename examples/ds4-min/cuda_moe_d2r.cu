@@ -2892,7 +2892,7 @@ extern "C" __global__ void ds4_quantize_mmq_q8_1(
         amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, 32));
     }
 
-    const float d_inv = (amax == 0.0f) ? 0.0f : (127.0f / amax);
+    const float d_inv = (amax == 0.0f) ? 0.0f : __fdiv_rn(127.0f, amax);
     char4 q;
     q.x = (signed char)roundf(xi.x * d_inv);
     q.y = (signed char)roundf(xi.y * d_inv);
@@ -2903,7 +2903,7 @@ extern "C" __global__ void ds4_quantize_mmq_q8_1(
     reinterpret_cast<char4 *>(y[ib].qs)[lane] = q;
 
     if ((lane & 7) == 0) {
-        const float d = (d_inv == 0.0f) ? 0.0f : (1.0f / d_inv);
+        const float d = (d_inv == 0.0f) ? 0.0f : __fdiv_rn(1.0f, d_inv);
         y[ib].d4[lane >> 3] = d;
     }
 }
@@ -2942,7 +2942,7 @@ extern "C" __global__ void ds4_quantize_mmq_q8_1_blocks(
             amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, offset, 32));
         }
 
-        const float d_inv = (amax == 0.0f) ? 0.0f : (127.0f / amax);
+        const float d_inv = (amax == 0.0f) ? 0.0f : __fdiv_rn(127.0f, amax);
         char4 q;
         q.x = (signed char)roundf(xi.x * d_inv);
         q.y = (signed char)roundf(xi.y * d_inv);
@@ -2954,7 +2954,7 @@ extern "C" __global__ void ds4_quantize_mmq_q8_1_blocks(
         reinterpret_cast<char4 *>(y[ib].qs)[lane] = q;
 
         if ((lane & 7) == 0) {
-            const float d = (d_inv == 0.0f) ? 0.0f : (1.0f / d_inv);
+            const float d = (d_inv == 0.0f) ? 0.0f : __fdiv_rn(1.0f, d_inv);
             y[ib].d4[lane >> 3] = d;
         }
     }

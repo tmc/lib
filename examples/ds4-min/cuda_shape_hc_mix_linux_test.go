@@ -78,7 +78,7 @@ func mixTestHalfSlice(t *testing.T, n int) cuda.Slice[uint16] {
 		t.Fatal("half slice layout changed")
 	}
 	names := []string{"ptr", "len", "cap", "elemSize", "alloc"}
-	types := []string{"driver.DevicePtr", "int", "int", "uintptr", "*cudamem.allocation"}
+	types := []string{"driver.DevicePtr", "int", "int", "uintptr", "*cuda.allocation"}
 	for i, off := range []uintptr{unsafe.Offsetof(header{}.ptr), unsafe.Offsetof(header{}.len), unsafe.Offsetof(header{}.cap), unsafe.Offsetof(header{}.elemSize), unsafe.Offsetof(header{}.alloc)} {
 		f := typ.Field(i)
 		if f.Offset != off || f.Name != names[i] || f.Type.String() != types[i] {

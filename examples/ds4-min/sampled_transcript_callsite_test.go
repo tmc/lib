@@ -108,6 +108,7 @@ func TestSampleTranscriptCallSite(t *testing.T) {
 	}
 	cmd := exec.Command(goTool, "test", "-mod=readonly", "-count=1", "-timeout=30s", "-v", ".")
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("production call-site gate: %v\n%s", err, out)

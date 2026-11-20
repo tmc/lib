@@ -73,7 +73,16 @@ func TestCUDAV41RawRegisteredCleanupChild(t *testing.T) {
 }
 
 func TestCUDAV41RawRegisteredCleanupRetainsRoot(t *testing.T) {
-	capture := newV41RawWorkspaceCapture(t)
+	var capture *v41RawWorkspaceCapture
+	if *v41RawWorkspaceOutput != "" {
+		capture = newV41RawWorkspaceCapture(t)
+	} else {
+		root := filepath.Join(t.TempDir(), "v41-raw-root")
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		capture = &v41RawWorkspaceCapture{root: root}
+	}
 	path := filepath.Join(capture.root, "registered-root.json")
 	ctx := testDeadlineContext(t)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCUDAV41RawRegisteredCleanupChild$", "-test.count=1", "-test.v", "-v41-raw-root-child="+path)

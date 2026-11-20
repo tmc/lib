@@ -19,7 +19,7 @@ type cudaStreamingTestLoadError struct {
 
 func TestCUDAStreamingV41Refusal(t *testing.T) {
 	_, _, err := openSessionBackend(config{backend: "cuda", family: "v41", streaming: streamingOptions{enabled: true, budget: "6"}})
-	if err == nil || !strings.Contains(err.Error(), "V41 execution unsupported") {
+	if err == nil || !strings.Contains(err.Error(), "V4.1 streaming") {
 		t.Fatal("V41 ignored streaming admission", err)
 	}
 }

@@ -31,7 +31,7 @@ func shapeTestSlice(t *testing.T, n int) cuda.Slice[int32] {
 		t.Fatal("slice field count changed")
 	}
 	names := []string{"ptr", "len", "cap", "elemSize", "alloc"}
-	types := []string{"driver.DevicePtr", "int", "int", "uintptr", "*cudamem.allocation"}
+	types := []string{"driver.DevicePtr", "int", "int", "uintptr", "*cuda.allocation"}
 	for i, want := range []uintptr{unsafe.Offsetof(header{}.ptr), unsafe.Offsetof(header{}.len), unsafe.Offsetof(header{}.cap), unsafe.Offsetof(header{}.size), unsafe.Offsetof(header{}.alloc)} {
 		if typ.Field(i).Offset != want || typ.Field(i).Name != names[i] || typ.Field(i).Type.String() != types[i] {
 			t.Fatal("slice test layout changed")
