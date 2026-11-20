@@ -1,7 +1,10 @@
 package mega_test
 
 import (
+	"os"
+	"os/exec"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -187,7 +190,39 @@ func TestPublishedDetached(t *testing.T) {
 	}
 }
 
+// requireUnloadedCUDA checks that the test does not load the CUDA driver or
+// NVRTC. Loading is process-wide, so when an earlier test in the same binary
+// has already loaded either library, it runs the test alone in a fresh process
+// and reports true; the caller then returns.
+func requireUnloadedCUDA(t *testing.T) (ranInChild bool) {
+	t.Helper()
+	loaded := func() bool {
+		return driver.Loaded() || nvrtc.Loaded()
+	}
+	if loaded() {
+		if os.Getenv("MEGA_UNLOADED_CUDA_CHILD") != "" {
+			t.Fatalf("CUDA library already loaded in fresh child: driver=%v nvrtc=%v", driver.Loaded(), nvrtc.Loaded())
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), "MEGA_UNLOADED_CUDA_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" ") {
+			t.Fatalf("%s in a fresh process: %v\n%s", t.Name(), err, out)
+		}
+		return true
+	}
+	t.Cleanup(func() {
+		if loaded() {
+			t.Errorf("host publication loaded CUDA libraries: driver=%v nvrtc=%v", driver.Loaded(), nvrtc.Loaded())
+		}
+	})
+	return false
+}
+
 func TestPublishedConcurrent(t *testing.T) {
+	if requireUnloadedCUDA(t) {
+		return
+	}
 	s, _, _ := mega.GenerateFixture()
 	r := registerResources()
 	var wg sync.WaitGroup
@@ -204,7 +239,4 @@ func TestPublishedConcurrent(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if driver.Loaded() || nvrtc.Loaded() {
-		t.Fatal("host publication loaded CUDA libraries")
-	}
 }
