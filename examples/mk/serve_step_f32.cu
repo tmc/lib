@@ -1,0 +1,247 @@
+// Kernels for the float32-compute serving step (serve_step_f32.go).
+//
+// NVRTC compiles this file appended to serve_step.cu, whose helpers it
+// uses.
+//
+// These kernels run the step with every activation a matrix multiply
+// reads, and the KV cache, in float32 rather than bfloat16; only the
+// weights stay bfloat16. They mirror serve_step.cu's kernels, which stay
+// as they are so the bfloat16 step's code does not change.
+
+// ServeRMSNormF32 is ServeRMSNorm writing float32.
+extern "C" __global__ void ServeRMSNormF32(const float* __restrict__ x, const int* __restrict__ rows,
+    const bf16* __restrict__ w, float* __restrict__ out, int hidden, float eps) {
+    __shared__ float red[WARP];
+    int r = blockIdx.x;
+    const float* xr = x + (long long)(rows ? rows[r] : r) * hidden;
+    float* o = out + (long long)r * hidden;
+    float ss = 0.0f;
+    for (int i = threadIdx.x; i < hidden; i += blockDim.x) ss += xr[i] * xr[i];
+    float scale = rsqrtf(block_sum(ss, red) / hidden + eps);
+    for (int i = threadIdx.x; i < hidden; i += blockDim.x) o[i] = xr[i] * scale * bf(w[i]);
+}
+
+// ServeRoPEStoreF32 is ServeRoPEStore with a float32 cache.
+extern "C" __global__ void ServeRoPEStoreF32(float* __restrict__ qkv, const float* __restrict__ inv_freq,
+    const int* __restrict__ slots, const int* __restrict__ pos,
+    float* __restrict__ k_cache, float* __restrict__ v_cache,
+    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers) {
+    int r = blockIdx.x;
+    int slot = slots[r];
+    if (slot < 0) return;
+    int p = pos[r], half = head_dim / 2, kv_dim = kv_heads * head_dim;
+    float* row = qkv + (long long)r * (q_heads + 2 * kv_heads) * head_dim;
+    long long base = (((long long)slot * layers + layer) * max_seq + p) * kv_dim;
+    int pairs = (q_heads + kv_heads) * half;
+    for (int t = threadIdx.x; t < pairs; t += blockDim.x) {
+        int h = t / half, i = t % half;
+        float s, c;
+        sincosf((float)p * inv_freq[i], &s, &c);
+        float* v = row + h * head_dim;
+        float a = v[i], b = v[i + half];
+        float ra = a * c - b * s, rb = b * c + a * s;
+        if (h < q_heads) {
+            v[i] = ra;
+            v[i + half] = rb;
+        } else {
+            int kh = h - q_heads;
+            k_cache[base + kh * head_dim + i] = ra;
+            k_cache[base + kh * head_dim + i + half] = rb;
+        }
+    }
+    const float* vrow = row + (q_heads + kv_heads) * head_dim;
+    for (int t = threadIdx.x; t < kv_dim; t += blockDim.x) v_cache[base + t] = vrow[t];
+}
+
+// ServeAttentionF32 is ServeAttention over a float32 cache, writing
+// float32. Grid, block and shared memory are as for ServeAttention.
+extern "C" __global__ void ServeAttentionF32(const float* __restrict__ qkv,
+    const float* __restrict__ k_cache, const float* __restrict__ v_cache,
+    const int* __restrict__ slots, const int* __restrict__ pos, float* __restrict__ out,
+    int q_heads, int kv_heads, int head_dim, int max_seq, int tile, int layer, int layers, float scale) {
+    extern __shared__ float scores[];
+    __shared__ float red[WARP];
+    __shared__ float qs[8 * 128];
+    int kh = blockIdx.x, r = blockIdx.y;
+    int slot = slots[r];
+    if (slot < 0) return;
+    int n = pos[r] + 1, group = q_heads / kv_heads, kv_dim = kv_heads * head_dim;
+    const float* q = qkv + (long long)r * (q_heads + 2 * kv_heads) * head_dim + kh * group * head_dim;
+    for (int t = threadIdx.x; t < group * head_dim; t += blockDim.x) qs[t] = q[t] * scale;
+    __syncthreads();
+    long long base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim;
+    const float* kb = k_cache + base;
+    const float* vb = v_cache + base;
+    int lane = threadIdx.x % WARP, wid = threadIdx.x / WARP, nw = blockDim.x / WARP;
+
+    float m = -3.402823466e+38f;
+    float local_sum[8];
+    float a0[2][8], a1[2][8];
+    #pragma unroll
+    for (int g = 0; g < 8; g++) {
+        local_sum[g] = 0.0f;
+        a0[0][g] = a1[0][g] = a0[1][g] = a1[1][g] = 0.0f;
+    }
+    for (int t0 = 0; t0 < n; t0 += tile) {
+        int tn = min(tile, n - t0);
+        float local_max = -3.402823466e+38f;
+        for (int i = threadIdx.x; i < tn; i += blockDim.x) {
+            const float4* k4 = reinterpret_cast<const float4*>(kb + (long long)(t0 + i) * kv_dim);
+            float acc[8];
+            #pragma unroll
+            for (int g = 0; g < 8; g++) acc[g] = 0.0f;
+            for (int c = 0; c < head_dim / 8; c++) {
+                float4 u = k4[2 * c], w = k4[2 * c + 1];
+                float k[8] = {u.x, u.y, u.z, u.w, w.x, w.y, w.z, w.w};
+                #pragma unroll
+                for (int g = 0; g < 8; g++) {
+                    if (g < group) {
+                        const float* qg = qs + g * head_dim + c * 8;
+                        #pragma unroll
+                        for (int j = 0; j < 8; j++) acc[g] += qg[j] * k[j];
+                    }
+                }
+            }
+            #pragma unroll
+            for (int g = 0; g < 8; g++) {
+                if (g < group) {
+                    scores[g * tile + i] = acc[g];
+                    local_max = fmaxf(local_max, acc[g]);
+                }
+            }
+        }
+        float tm = block_max(local_max, red);
+        float mt = fmaxf(m, tm);
+        float alpha = expf(m - mt);
+        m = mt;
+        #pragma unroll
+        for (int g = 0; g < 8; g++) {
+            local_sum[g] *= alpha;
+            a0[0][g] *= alpha;
+            a1[0][g] *= alpha;
+            a0[1][g] *= alpha;
+            a1[1][g] *= alpha;
+        }
+        for (int i = threadIdx.x; i < tn; i += blockDim.x) {
+            #pragma unroll
+            for (int g = 0; g < 8; g++) {
+                if (g < group) {
+                    float e = expf(scores[g * tile + i] - m);
+                    scores[g * tile + i] = e;
+                    local_sum[g] += e;
+                }
+            }
+        }
+        __syncthreads();
+        for (int i = wid; i < tn; i += nw) {
+            const float* vp = vb + (long long)(t0 + i) * kv_dim;
+            #pragma unroll
+            for (int c = 0; c < 2; c++) {
+                int d = lane * 2 + c * WARP * 2;
+                if (d < head_dim) {
+                    float2 v = *reinterpret_cast<const float2*>(vp + d);
+                    #pragma unroll
+                    for (int g = 0; g < 8; g++) {
+                        if (g < group) {
+                            float w = scores[g * tile + i];
+                            a0[c][g] += w * v.x;
+                            a1[c][g] += w * v.y;
+                        }
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    __shared__ float sums[8];
+    #pragma unroll
+    for (int g = 0; g < 8; g++) {
+        if (g < group) {
+            float s = block_sum(local_sum[g], red);
+            if (threadIdx.x == 0) sums[g] = s;
+        }
+    }
+    float* part = scores + group * tile;
+    #pragma unroll
+    for (int c = 0; c < 2; c++) {
+        int d = lane * 2 + c * WARP * 2;
+        if (d < head_dim) {
+            #pragma unroll
+            for (int g = 0; g < 8; g++) {
+                if (g < group) {
+                    part[(wid * group + g) * head_dim + d] = a0[c][g];
+                    part[(wid * group + g) * head_dim + d + 1] = a1[c][g];
+                }
+            }
+        }
+    }
+    __syncthreads();
+    float* o = out + (long long)r * q_heads * head_dim + kh * group * head_dim;
+    for (int t = threadIdx.x; t < group * head_dim; t += blockDim.x) {
+        int g = t / head_dim;
+        float a = 0.0f;
+        for (int w = 0; w < nw; w++) a += part[w * group * head_dim + t];
+        o[t] = a / sums[g];
+    }
+}
+
+// ServeSwiGLUF32 is ServeSwiGLU writing float32.
+extern "C" __global__ void ServeSwiGLUF32(const float* __restrict__ gu, float* __restrict__ out, int inter) {
+    int r = blockIdx.y;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= inter) return;
+    const float* row = gu + (long long)r * 2 * inter;
+    float g = row[i];
+    out[(long long)r * inter + i] = g / (1.0f + expf(-g)) * row[inter + i];
+}
+
+#define MATMUL_ROWS 8
+
+// ServeMatmulW16 computes y[r][j] = sum_i x[r][i] * w[j][i] in float32 for
+// rows r of float32 x and bfloat16 weights w of n rows of k values, adding
+// to y when accumulate is nonzero. One warp computes one output column for
+// up to MATMUL_ROWS rows, reading each weight once per row tile.
+// k must be a multiple of 8, and x and w 16-byte aligned.
+// Grid: (ceil(n / warps per block), ceil(rows / MATMUL_ROWS)). Block: a
+// multiple of 32.
+extern "C" __global__ void ServeMatmulW16(const float* __restrict__ x, const bf16* __restrict__ w,
+    float* __restrict__ y, int rows, int n, int k, int accumulate) {
+    int lane = threadIdx.x % WARP;
+    int j = blockIdx.x * (blockDim.x / WARP) + threadIdx.x / WARP;
+    int r0 = blockIdx.y * MATMUL_ROWS;
+    if (j >= n) return;
+    int nr = min(MATMUL_ROWS, rows - r0);
+    const uint4* wr = reinterpret_cast<const uint4*>(w + (long long)j * k);
+    float acc[MATMUL_ROWS];
+    #pragma unroll
+    for (int t = 0; t < MATMUL_ROWS; t++) acc[t] = 0.0f;
+    for (int c = lane; c < k / 8; c += WARP) {
+        uint4 u = wr[c];
+        float wv[8] = {
+            __uint_as_float(u.x << 16), __uint_as_float(u.x & 0xffff0000u),
+            __uint_as_float(u.y << 16), __uint_as_float(u.y & 0xffff0000u),
+            __uint_as_float(u.z << 16), __uint_as_float(u.z & 0xffff0000u),
+            __uint_as_float(u.w << 16), __uint_as_float(u.w & 0xffff0000u),
+        };
+        #pragma unroll
+        for (int t = 0; t < MATMUL_ROWS; t++) {
+            if (t < nr) {
+                const float4* xr = reinterpret_cast<const float4*>(x + (long long)(r0 + t) * k) + 2 * c;
+                float4 a = xr[0], b = xr[1];
+                acc[t] += a.x * wv[0] + a.y * wv[1] + a.z * wv[2] + a.w * wv[3] +
+                          b.x * wv[4] + b.y * wv[5] + b.z * wv[6] + b.w * wv[7];
+            }
+        }
+    }
+    #pragma unroll
+    for (int t = 0; t < MATMUL_ROWS; t++) {
+        if (t < nr) {
+            float v = warp_sum(acc[t]);
+            if (lane == 0) {
+                float* yp = y + (long long)(r0 + t) * n + j;
+                *yp = accumulate ? *yp + v : v;
+            }
+        }
+    }
+}

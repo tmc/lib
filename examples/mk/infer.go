@@ -2047,6 +2047,7 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 	runs := fs.Int("runs", 1, "with -device, measured requests")
 	ignoreEOS := fs.Bool("ignore-eos", false, "with -device, generate -max-tokens tokens even past EOS")
 	outDir := fs.String("out", "", "with -device, directory to write llmbench.json into")
+	computeDType := fs.String("compute-dtype", "bf16", "with -device, activation, KV cache and matmul dtype: bf16, or f32 over the bf16 weights")
 	logitsOut := fs.String("logits-out", "", "with -device, file to write each generated token's float32 logits row to, from one extra untimed request")
 
 	if err := fs.Parse(args); err != nil {
@@ -2054,19 +2055,20 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	if *device {
 		return runDeviceInfer(fs, deviceInferFlags{
-			model:     strings.TrimSpace(*modelDir),
-			config:    *configPath,
-			prompt:    *prompt,
-			promptIDs: *promptIDs,
-			out:       *outDir,
-			logitsOut: *logitsOut,
-			maxTokens: *maxTokens,
-			warmup:    *warmup,
-			runs:      *runs,
-			ignoreEOS: *ignoreEOS,
+			model:        strings.TrimSpace(*modelDir),
+			config:       *configPath,
+			prompt:       *prompt,
+			promptIDs:    *promptIDs,
+			out:          *outDir,
+			logitsOut:    *logitsOut,
+			computeDType: *computeDType,
+			maxTokens:    *maxTokens,
+			warmup:       *warmup,
+			runs:         *runs,
+			ignoreEOS:    *ignoreEOS,
 		}, stdout)
 	}
-	for _, name := range []string{"prompt-ids", "warmup", "runs", "ignore-eos", "out", "logits-out"} {
+	for _, name := range []string{"prompt-ids", "warmup", "runs", "ignore-eos", "out", "logits-out", "compute-dtype"} {
 		if hasFlag(args, "-"+name) || hasFlag(args, "--"+name) {
 			return fmt.Errorf("infer: -%s requires -device", name)
 		}

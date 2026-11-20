@@ -252,6 +252,14 @@ type CheckpointServeStep struct {
 	x, qkv, gu, logits cuda.Slice[float32]
 	normX, attn, act   cuda.Slice[uint16]
 
+	// f32 selects the float32-compute step: bfloat16 weights, with the
+	// activations matrix multiplies read and the KV cache in float32,
+	// held in the F32 buffers instead of their bfloat16 counterparts.
+	f32                       bool
+	kf                        serveStepF32Kernels
+	kCacheF32, vCacheF32      cuda.Slice[float32]
+	normXF32, attnF32, actF32 cuda.Slice[float32]
+
 	mu       sync.Mutex
 	io       cuda.Slice[int32]
 	hostIO   []int32
@@ -294,7 +302,19 @@ type CheckpointServeStep struct {
 // positions. The step executes topology t, not dir/config.json; see
 // [LoadCheckpointTopology]. It refuses a topology its fixed device body
 // cannot run, naming the field, and t is not modified.
-func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *CheckpointServeStep, err error) {
+func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (*CheckpointServeStep, error) {
+	return newCheckpointServeStep(dir, t, slots, maxSeqLen, serveStepOptions{})
+}
+
+// serveStepOptions selects step variants that Topology does not yet name.
+type serveStepOptions struct {
+	// computeF32 runs the float32-compute step: bfloat16 weights, float32
+	// activations and KV cache, and every matrix multiply in float32 by
+	// ServeMatmulW16 rather than cuBLASLt.
+	computeF32 bool
+}
+
+func newCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int, opts serveStepOptions) (_ *CheckpointServeStep, err error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("checkpoint serve step: empty checkpoint directory")
 	}
@@ -398,6 +418,7 @@ func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *C
 		attnThreads:      serveAttentionThreads,
 		splitKVFactor:    1,
 		weightsLoadCount: 1,
+		f32:              opts.computeF32,
 	}
 	for i := slots - 1; i >= 0; i-- {
 		s.freeSlot = append(s.freeSlot, i)
@@ -413,7 +434,7 @@ func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *C
 	}
 
 	var progCleaner nvrtcxProgramCleaner
-	compiled, err := nvrtc.Compile(serveStepCUDA, nvrtc.WithName("serve_step.cu"), nvrtc.WithDeviceArch(dev))
+	compiled, err := nvrtc.Compile(serveStepCUDA+serveStepF32CUDA, nvrtc.WithName("serve_step.cu"), nvrtc.WithDeviceArch(dev))
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint serve step compile kernels: %w", err)
 	}
@@ -428,6 +449,11 @@ func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *C
 	if err := cuda.Bind(s.mod, &s.k); err != nil {
 		return nil, fmt.Errorf("checkpoint serve step bind kernels: %w", err)
 	}
+	if s.f32 {
+		if err := cuda.Bind(s.mod, &s.kf); err != nil {
+			return nil, fmt.Errorf("checkpoint serve step bind float32 kernels: %w", err)
+		}
+	}
 
 	h, inter, vocab := topo.HiddenSize, topo.IntermediateSize, topo.VocabSize
 	qDim, kvDim := topo.NumAttentionHeads*hd, topo.NumKeyValueHeads*hd
@@ -438,14 +464,22 @@ func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *C
 	a := cuda.NewArena(dev)
 	s.arena = a
 	s.invFreq = cuda.AllocIn[float32](a, "serve-inv-freq", len(invFreq))
-	s.kCache = cuda.AllocIn[uint16](a, "serve-k-cache", cacheLen)
-	s.vCache = cuda.AllocIn[uint16](a, "serve-v-cache", cacheLen)
+	if s.f32 {
+		s.kCacheF32 = cuda.AllocIn[float32](a, "serve-k-cache-f32", cacheLen)
+		s.vCacheF32 = cuda.AllocIn[float32](a, "serve-v-cache-f32", cacheLen)
+		s.normXF32 = cuda.AllocIn[float32](a, "serve-norm-x-f32", R*h)
+		s.attnF32 = cuda.AllocIn[float32](a, "serve-attn-f32", R*qDim)
+		s.actF32 = cuda.AllocIn[float32](a, "serve-act-f32", R*inter)
+	} else {
+		s.kCache = cuda.AllocIn[uint16](a, "serve-k-cache", cacheLen)
+		s.vCache = cuda.AllocIn[uint16](a, "serve-v-cache", cacheLen)
+		s.normX = cuda.AllocIn[uint16](a, "serve-norm-x", R*h)
+		s.attn = cuda.AllocIn[uint16](a, "serve-attn", R*qDim)
+		s.act = cuda.AllocIn[uint16](a, "serve-act", R*inter)
+	}
 	s.x = cuda.AllocIn[float32](a, "serve-x", R*h)
-	s.normX = cuda.AllocIn[uint16](a, "serve-norm-x", R*h)
 	s.qkv = cuda.AllocIn[float32](a, "serve-qkv", R*qkvDim)
-	s.attn = cuda.AllocIn[uint16](a, "serve-attn", R*qDim)
 	s.gu = cuda.AllocIn[float32](a, "serve-gate-up", R*2*inter)
-	s.act = cuda.AllocIn[uint16](a, "serve-act", R*inter)
 	s.logits = cuda.AllocIn[float32](a, "serve-logits", serveDecodeRows*vocab)
 	s.io = cuda.AllocIn[int32](a, "serve-io", 5*R)
 	s.workspace = cuda.AllocIn[byte](a, "serve-workspace", serveWorkspaceBytes)
@@ -621,7 +655,11 @@ func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *C
 		return nil, fmt.Errorf("checkpoint serve step plans: %w", err)
 	}
 
-	if s.k.attnMaxThreads, s.k.attnBudget, err = s.fitAttention(s.k.Attention); err != nil {
+	attnKernel := s.k.Attention
+	if s.f32 {
+		attnKernel = s.kf.Attention
+	}
+	if s.k.attnMaxThreads, s.k.attnBudget, err = s.fitAttention(attnKernel); err != nil {
 		return nil, fmt.Errorf("checkpoint serve step: %w", err)
 	}
 	s.championK = s.k
@@ -1010,6 +1048,14 @@ func (s *CheckpointServeStep) launch(m, mo int, submitted *bool) error {
 			return exec.Launch(s.stream)
 		}
 	}
+	return s.body(m, mo)
+}
+
+// body launches one step's kernels for m rows and mo outputs.
+func (s *CheckpointServeStep) body(m, mo int) error {
+	if s.f32 {
+		return s.launchGraphBodyF32(m, mo)
+	}
 	return s.launchGraphBody(m, mo)
 }
 
@@ -1187,7 +1233,7 @@ func (s *CheckpointServeStep) RecaptureGraphs(buckets []int) error {
 			}
 			// Run one warmup pass with slots=-1 so cuBLASLt initializes lazy descriptors
 			// outside stream capture while leaving kCache/vCache untouched.
-			if err := s.launchGraphBody(m, mo); err != nil {
+			if err := s.body(m, mo); err != nil {
 				return fmt.Errorf("recapture warmup bucket %d: %w", b, err)
 			}
 			if err := s.stream.Synchronize(context.Background()); err != nil {
@@ -1195,7 +1241,7 @@ func (s *CheckpointServeStep) RecaptureGraphs(buckets []int) error {
 			}
 			var bodyErr error
 			graph, capErr := cudagraph.CaptureWithMode(s.stream, driver.StreamCaptureModeRelaxed, func() {
-				bodyErr = s.launchGraphBody(m, mo)
+				bodyErr = s.body(m, mo)
 			})
 			if capErr != nil || bodyErr != nil {
 				var destroyErr error
@@ -1358,6 +1404,9 @@ func (s *CheckpointServeStep) RunStepLayersProfiled(
 ) ([]int32, error) {
 	if s == nil {
 		return nil, errors.New("checkpoint serve step: nil step")
+	}
+	if s.f32 {
+		return nil, errors.New("checkpoint serve step: the float32-compute step has no profiled layer path")
 	}
 	n := len(rows)
 	R := s.stepMaxRows()
@@ -1880,6 +1929,9 @@ func (e *BatchEngine) LoadCandidate(cubin []byte, symbol string) error {
 	step := e.currentServeStep()
 	if step == nil {
 		return e.recordHostCandidateKernel(cubin, symbol)
+	}
+	if step.f32 {
+		return errors.New("load candidate: the float32-compute step does not take candidate kernels")
 	}
 	step.mu.Lock()
 	defer step.mu.Unlock()

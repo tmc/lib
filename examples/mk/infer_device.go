@@ -156,6 +156,7 @@ type deviceInferFlags struct {
 	model, config, prompt, promptIDs, out, logitsOut string
 	maxTokens, warmup, runs                          int
 	ignoreEOS                                        bool
+	computeDType                                     string
 }
 
 // runDeviceInfer is mk infer -device: greedy decode on the device serving
@@ -195,7 +196,15 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 		}
 	}
 	maxSeq := max(len(prompt), len(f.prompt)) + f.maxTokens + 1
-	step, err := NewCheckpointServeStep(f.model, topo, 1, maxSeq)
+	var opts serveStepOptions
+	switch f.computeDType {
+	case "", "bf16":
+	case "f32":
+		opts.computeF32 = true
+	default:
+		return fmt.Errorf("infer -device: -compute-dtype %q: want bf16 or f32", f.computeDType)
+	}
+	step, err := newCheckpointServeStep(f.model, topo, 1, maxSeq, opts)
 	if err != nil {
 		return fmt.Errorf("infer -device: %w", err)
 	}
