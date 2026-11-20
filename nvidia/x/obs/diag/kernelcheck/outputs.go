@@ -20,7 +20,8 @@ type Output struct {
 
 	// Ref and Bound are the FP64 reference and each element's allowed
 	// |Got-Ref|, for a [receipt.ToleranceBound] tolerance, which ignores
-	// Want. A +Inf bound leaves its element uncertified.
+	// Want. A +Inf bound leaves its element uncertified; a NaN or negative
+	// bound is an error.
 	Ref   []float64
 	Bound []float64
 }
@@ -217,6 +218,9 @@ func checkBound(c *OutputCheck) (*receipt.Correctness, []OutputViolation, error)
 	for _, o := range c.Outputs {
 		for i, got := range o.Got {
 			ref, e := o.Ref[i], o.Bound[i]
+			if !(e >= 0) {
+				return nil, nil, fmt.Errorf("check outputs: %s[%d]: bound %v is not a bound", o.Name, i, e)
+			}
 			if math.IsInf(e, 1) {
 				b.Uncertified++
 				continue

@@ -97,6 +97,9 @@ func TestCheckOutputsBoundErrors(t *testing.T) {
 		{"no max looseness", func(c *OutputCheck) { c.Tolerance.Bound.MaxLooseness = 0 }, "max_looseness"},
 		{"no bound object", func(c *OutputCheck) { c.Tolerance.Bound = nil }, "requires bound"},
 		{"short bounds", func(c *OutputCheck) { c.Outputs[0].Bound = nil }, "bounds"},
+		{"nan bound", func(c *OutputCheck) { c.Outputs[0].Bound[0] = math.NaN() }, "not a bound"},
+		{"negative bound", func(c *OutputCheck) { c.Outputs[0].Bound[0] = -0.1 }, "not a bound"},
+		{"-inf bound", func(c *OutputCheck) { c.Outputs[0].Bound[0] = math.Inf(-1) }, "not a bound"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,5 +157,46 @@ func TestBoundOutputsReceipt(t *testing.T) {
 	}
 	if b := corr.Tolerance.Bound; b.Certified+b.Uncertified != corr.Input.N || b.Looseness > b.MaxLooseness {
 		t.Errorf("certified %d uncertified %d n %d looseness %v", b.Certified, b.Uncertified, corr.Input.N, b.Looseness)
+	}
+}
+
+// TestCheckOutputsMatchesCertify ties CheckOutputs to errbound.Certify
+// element by element, with bounds on both sides of each element's
+// err·(1+2⁻⁴⁰) boundary.
+func TestCheckOutputsMatchesCertify(t *testing.T) {
+	var got []float32
+	var ref, bound []float64
+	for i, g := range []float32{1, -3, 0.1, 1e-30, 7e5, float32(math.NaN()), float32(math.Inf(-1))} {
+		r := float64(g) + float64(i+1)*0x1p-30
+		d := math.Abs(float64(g) - r)
+		if math.IsNaN(d) || math.IsInf(d, 0) {
+			r, d = 1, 1
+		}
+		for _, e := range []float64{d / boundSlack, math.Nextafter(d/boundSlack, 0), math.Nextafter(d/boundSlack, 1), d, 0, 1, math.Inf(1)} {
+			got, ref, bound = append(got, g), append(ref, r), append(bound, e)
+		}
+	}
+	b := &errbound.Bounds{Ref: [][]float64{ref}, Err: [][]float64{bound}, MaxLooseness: 1}
+	g64 := make([]float64, len(got))
+	for i, g := range got {
+		g64[i] = float64(g)
+	}
+	cert, err := b.Certify([][]float64{g64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := CheckOutputs(boundCheck(Output{Name: "out", Got: got, Ref: ref, Bound: bound}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb := c.Tolerance.Bound
+	if cb.Certified != int64(cert.Certified) || c.Mismatches != int64(cert.Violations) ||
+		cb.Uncertified != int64(cert.Elements-cert.Certified) || cb.Looseness != cert.Looseness {
+		t.Errorf("CheckOutputs certified %d mismatches %d uncertified %d looseness %v; Certify %d, %d, %d, %v",
+			cb.Certified, c.Mismatches, cb.Uncertified, cb.Looseness,
+			cert.Certified, cert.Violations, cert.Elements-cert.Certified, cert.Looseness)
+	}
+	if cert.Violations == 0 || cert.Violations == cert.Certified {
+		t.Errorf("%d of %d certified elements violate; the cases do not straddle the boundary", cert.Violations, cert.Certified)
 	}
 }
