@@ -1,6 +1,7 @@
 package sass
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -318,7 +319,11 @@ func (f *symFlow) guardedBarriers(b, blockX int) []BarrierIssue {
 // that shape has meet it differently. Two cases are checked:
 //
 //   - A BAR.SYNC or BAR.ARV whose immediate thread count is more than the
-//     block has, than maxThreads, or than 1024, can never complete.
+//     block has, than maxThreads, or than 1024, can never complete. It is
+//     proved only if a thread that exists reaches it: its block is on
+//     every path from the entry, nothing earlier in the block can leave,
+//     and it is unguarded or its guard is an ISETP that holds for that
+//     thread. Otherwise it is unproved.
 //   - A BAR.SYNC of the whole CTA that one side of a branch runs and the
 //     other does not, followed by a BAR.SYNC with the same id that both
 //     sides then run. The branch is on every path from the entry and not
@@ -332,6 +337,9 @@ func (f *symFlow) guardedBarriers(b, blockX int) []BarrierIssue {
 //
 // The same structure under a condition the analysis cannot evaluate, or
 // with a block shape that is not known, is reported unproved.
+//
+// A zero block means the shape is not known; otherwise a zero dimension
+// counts as 1, so [3]int{256} is a block of 256 threads.
 func CheckBarriers(fn *Function, block [3]int, maxThreads int) ([]BarrierIssue, error) {
 	g, err := NewCFG(fn)
 	if err != nil {
@@ -340,28 +348,62 @@ func CheckBarriers(fn *Function, block [3]int, maxThreads int) ([]BarrierIssue, 
 	if g.IsDegenerate {
 		return nil, ErrDegenerate
 	}
-	threads := int64(block[0]) * int64(block[1]) * int64(block[2])
-	var out []BarrierIssue
-	for _, inst := range fn.Instructions {
-		if guardNever(inst.Predicate) {
-			continue
-		}
-		_, count, ok := barrierOperands(inst)
-		if !ok || count == 0 {
-			continue
-		}
-		switch {
-		case count > 1024:
-			out = append(out, BarrierIssue{inst.Address, inst.Opcode, true, fmt.Sprintf("waits for %d threads, more than a CTA can have", count)})
-		case threads > 0 && count > threads:
-			out = append(out, BarrierIssue{inst.Address, inst.Opcode, true, fmt.Sprintf("waits for %d threads, more than the %d of the block", count, threads)})
-		case maxThreads > 0 && count > int64(maxThreads):
-			out = append(out, BarrierIssue{inst.Address, inst.Opcode, true, fmt.Sprintf("waits for %d threads, more than the %d a block of this kernel can have", count, maxThreads)})
-		}
+	if fn == nil {
+		return nil, fmt.Errorf("check barriers: nil function")
 	}
+	if block[0] > 0 {
+		block = [3]int{block[0], max(block[1], 1), max(block[2], 1)}
+	}
+	threads := int64(block[0]) * int64(block[1]) * int64(block[2])
 	f, err := newSymFlow(g)
 	if err != nil {
 		return nil, err
+	}
+	exist := int64(0) // highest threadIdx.x every launch has
+	if block[0] > 0 {
+		exist = int64(block[0]) - 1
+	}
+	var out []BarrierIssue
+	for b := range g.Blocks {
+		if !f.seen[b] {
+			continue
+		}
+		all := f.postDominates(b, 0)
+		f.each(b, func(i int, inst Instruction, c *instCtx) {
+			_, count, ok := barrierOperands(inst)
+			if !ok || count == 0 {
+				return
+			}
+			var why string
+			switch {
+			case count > 1024:
+				why = fmt.Sprintf("waits for %d threads, more than a CTA can have", count)
+			case threads > 0 && count > threads:
+				why = fmt.Sprintf("waits for %d threads, more than the %d of the block", count, threads)
+			case maxThreads > 0 && count > int64(maxThreads):
+				why = fmt.Sprintf("waits for %d threads, more than the %d a block of this kernel can have", count, maxThreads)
+			default:
+				return
+			}
+			is := BarrierIssue{inst.Address, inst.Opcode, false, why}
+			defer func() { out = append(out, is) }()
+			if !all || !f.reaches(b, i) {
+				is.Reason += ", but it is not shown that a thread reaches it"
+				return
+			}
+			cond, ok := c.guardCond(inst.Predicate)
+			if !ok {
+				is.Reason += ", but its guard is not known"
+				return
+			}
+			for t := range exist + 1 {
+				if run, ok := cond.eval(t); ok && run {
+					is.Proved = true
+					return
+				}
+			}
+			is.Reason += ", but no thread every launch has is shown to pass its guard"
+		})
 	}
 	for d := range g.Blocks {
 		if is, ok := f.divergentBarrier(d, block[0]); ok {
@@ -369,7 +411,7 @@ func CheckBarriers(fn *Function, block [3]int, maxThreads int) ([]BarrierIssue, 
 		}
 		out = append(out, f.guardedBarriers(d, block[0])...)
 	}
-	slices.SortStableFunc(out, func(a, b BarrierIssue) int { return int(a.Address) - int(b.Address) })
+	slices.SortStableFunc(out, func(a, b BarrierIssue) int { return cmp.Compare(a.Address, b.Address) })
 	return out, nil
 }
 

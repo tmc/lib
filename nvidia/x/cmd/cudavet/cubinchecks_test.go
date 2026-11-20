@@ -213,15 +213,13 @@ func TestSelectChecks(t *testing.T) {
 		args     []string
 		want     []string // analyzer names
 		wantRest []string
-		kernel   []string // kernelChecks, nil for all
 	}{
 		{args: []string{"./..."}, wantRest: []string{"./..."}},
 		{args: []string{"-checks", "leak,cargalign", "-json", "./..."}, want: []string{"cargalign", "leak"}, wantRest: []string{"-json", "./..."}},
-		{args: []string{"-json", "-checks=asyncwait", "./..."}, want: []string{"cubinkernel"}, wantRest: []string{"-json", "./..."}, kernel: []string{"asyncwait"}},
+		{args: []string{"-json", "-checks=barrier,asyncwait", "./..."}, want: []string{"cubinkernel"}, wantRest: []string{"-cubinkernel.checks=asyncwait,barrier", "-json", "./..."}},
 		{args: []string{"./...", "--checks=cubinkernel"}, want: []string{"cubinkernel"}, wantRest: []string{"./..."}},
 	}
 	for _, tt := range tests {
-		kernelChecks = nil
 		as, rest, err := selectChecks(analyzers, tt.args)
 		if err != nil {
 			t.Fatalf("selectChecks(%q): %v", tt.args, err)
@@ -237,17 +235,7 @@ func TestSelectChecks(t *testing.T) {
 		if !slices.Equal(got, tt.want) || !slices.Equal(rest, tt.wantRest) {
 			t.Errorf("selectChecks(%q) = %q, %q; want %q, %q", tt.args, got, rest, tt.want, tt.wantRest)
 		}
-		var kc []string
-		for _, name := range kernelSide {
-			if kernelChecks != nil && kernelChecks[name] {
-				kc = append(kc, name)
-			}
-		}
-		if !slices.Equal(kc, tt.kernel) {
-			t.Errorf("selectChecks(%q) kernel checks = %q, want %q", tt.args, kc, tt.kernel)
-		}
 	}
-	kernelChecks = nil
 	if _, _, err := selectChecks(analyzers, []string{"-checks", "nosuch"}); err == nil {
 		t.Error("selectChecks accepted an unknown check")
 	}

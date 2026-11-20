@@ -192,6 +192,64 @@ func TestCheckBarriers(t *testing.T) {
 			want:  []string{"0x0 proved 256 threads, more than the 128", "0x20 proved more than a CTA can have"},
 		},
 		{
+			// A one-dimensional block, as a Go caller writes it.
+			name: "named barrier count, 1D block",
+			body: `
+        /*0000*/                   BAR.SYNC 0x1, 0x100 ;
+        /*0010*/                   EXIT ;
+`,
+			block: [3]int{128},
+			want:  []string{"0x0 proved 256 threads, more than the 128"},
+		},
+		{
+			// if (threadIdx.x >= 512) under a block of 128: no thread waits.
+			name: "named barrier count, guard no thread passes",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GE.U32.AND P0, PT, R0, 0x200, PT ;
+        /*0020*/               @P0 BAR.SYNC 0x1, 0x200 ;
+        /*0030*/                   EXIT ;
+`,
+			block: [3]int{128, 1, 1},
+			want:  []string{"0x20 unknown no thread every launch has"},
+		},
+		{
+			// The guard comes from a parameter: blockDim may make it false.
+			name: "named barrier count, unknown guard",
+			body: `
+        /*0000*/                   LDC R0, c[0x0][0x0] ;
+        /*0010*/                   ISETP.GE.U32.AND P0, PT, R0, 0x200, PT ;
+        /*0020*/               @P0 BAR.SYNC 0x1, 0x200 ;
+        /*0030*/                   EXIT ;
+`,
+			block: [3]int{128, 1, 1},
+			want:  []string{"0x20 unknown"},
+		},
+		{
+			name: "named barrier count, guarded thread 0",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.NE.U32.AND P0, PT, R0, RZ, PT ;
+        /*0020*/              @!P0 BAR.SYNC 0x1, 0x200 ;
+        /*0030*/                   EXIT ;
+`,
+			block: [3]int{128, 1, 1},
+			want:  []string{"0x20 proved 512 threads"},
+		},
+		{
+			name: "named barrier count, branched around",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GE.U32.AND P0, PT, R0, 0x40, PT ;
+        /*0020*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0030*/                   BAR.SYNC 0x1, 0x200 ;
+.L_x_0:
+        /*0040*/                   EXIT ;
+`,
+			block: [3]int{128, 1, 1},
+			want:  []string{"0x30 unknown not shown that a thread reaches it"},
+		},
+		{
 			name: "named barrier count over launch bounds",
 			body: `
         /*0000*/                   BAR.SYNC 0x1, 0x100 ;

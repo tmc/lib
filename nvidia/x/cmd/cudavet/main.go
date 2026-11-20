@@ -170,8 +170,9 @@ func main() {
 }
 
 // selectChecks removes a -checks flag from args and returns the analyzers
-// it names. A cubin check name in the list selects cubinkernel, running
-// only the named cubin checks. Without -checks, every analyzer runs.
+// it names. A cubin check name in the list selects cubinkernel and adds
+// -cubinkernel.checks to the arguments, so that it runs only the named
+// cubin checks. Without -checks, every analyzer runs.
 func selectChecks(all []*analysis.Analyzer, args []string) ([]*analysis.Analyzer, []string, error) {
 	var list string
 	found := false
@@ -217,17 +218,15 @@ func selectChecks(all []*analysis.Analyzer, args []string) ([]*analysis.Analyzer
 			out = append(out, a)
 		}
 	}
-	var kc checkSet
+	var kc []string
 	for _, name := range kernelSide {
 		if set[name] {
-			if kc == nil {
-				kc = make(checkSet)
-			}
-			kc[name] = true
+			kc = append(kc, name)
 		}
 	}
 	if kc != nil {
-		kernelChecks = kc
+		// Flags come before the packages.
+		rest = append([]string{"-cubinkernel.checks=" + strings.Join(kc, ",")}, rest...)
 		if !slices.Contains(out, cubinKernelAnalyzer) {
 			out = append(out, cubinKernelAnalyzer)
 		}

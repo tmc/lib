@@ -38,8 +38,10 @@ func (v SharedVerdict) String() string {
 		return "in bounds"
 	case SharedOutOfBounds:
 		return "out of bounds"
+	case SharedUnknown:
+		return "unknown"
 	}
-	return "unknown"
+	return fmt.Sprintf("SharedVerdict(%d)", int(v))
 }
 
 // A SharedAccess is the verdict on one instruction that reads or writes
@@ -169,6 +171,9 @@ func span(s sym, lo, hi int64) (int64, int64, string, bool) {
 // LDGSTS. Bulk copies (UBLKCP, UTMALDG) and mbarrier operations (SYNCS)
 // are not checked.
 func CheckSharedBounds(fn *Function, lim SharedLimit) ([]SharedAccess, error) {
+	if fn == nil {
+		return nil, fmt.Errorf("check shared bounds: nil function")
+	}
 	g, err := NewCFG(fn)
 	if err != nil {
 		return nil, err
