@@ -462,11 +462,13 @@ func (a *Agent) startTarget(t *runningTarget) {
 	go func() {
 		_, err := t.collector.Run(t.ctx)
 		t.collectorErr = err
-		close(t.collectorDone)
-		h := a.getMetricsHandler()
-		if h != nil {
+		// Invalidate before reporting done: a reload waits on collectorDone
+		// and then starts a replacement, whose first sample must not be
+		// cleared by this one's exit.
+		if h := a.getMetricsHandler(); h != nil {
 			h.Invalidate()
 		}
+		close(t.collectorDone)
 		if !t.stopping.Load() && !a.shuttingDown.Load() {
 			select {
 			case a.targetFatalErr <- err:
