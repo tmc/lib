@@ -109,7 +109,7 @@ func TestCheckServeStepTopology(t *testing.T) {
 		{"global every n", func(t *Topology) { t.GlobalAttnEveryN = 4 }, "global_attn_every_n"},
 		{"sliding layer", func(t *Topology) { t.Layers[1].Attn = AttnSliding }, "layers[1].attn"},
 		{"moe layer", func(t *Topology) { t.Layers[0].FFN = FFNMoE }, "layers[0].ffn"},
-		{"gelu", func(t *Topology) { t.Activation = ActGELU }, "activation"},
+		{"gelu", func(t *Topology) { t.Activation = ActGELUTanh }, "activation"},
 		{"f32", func(t *Topology) { t.DType = DTypeF32 }, "dtype"},
 		{"fp8 dtype", func(t *Topology) { t.DType = DTypeFP8E4M3 }, "dtype"},
 		{"fp8 quant", func(t *Topology) { t.Quant = &QuantSpec{Method: "fp8"} }, "quant.method"},

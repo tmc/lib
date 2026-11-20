@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,7 +86,11 @@ type ActKind string
 
 const (
 	ActSiLU ActKind = "silu"
-	ActGELU ActKind = "gelu"
+	// ActGELUTanh is GELU in its tanh approximation,
+	// 0.5x(1+tanh(sqrt(2/pi)(x+0.044715x^3))), which transformers names
+	// gelu_pytorch_tanh or gelu_new. mk does not implement the exact (erf)
+	// GELU that transformers names gelu.
+	ActGELUTanh ActKind = "gelu_tanh"
 )
 
 // LayerSpec describes the attention and feed-forward operator kinds for a single transformer block.
@@ -319,6 +324,12 @@ type rawConfigUnion struct {
 // ParseTopologyJSON parses either a native mk Topology JSON document or infers a
 // Topology automatically from a generic config.json structure without inspecting
 // any model family name.
+//
+// A document with a "layers" key is native Topology JSON, and it is decoded
+// strictly: an unknown or misspelled key is an error. Any other document is
+// a model config.json, whose keys mk does not use are ignored. In both, an
+// unrecognized dtype, activation or quantization method is an error, as is
+// a dtype that contradicts the quantization.
 func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 	if r == nil {
 		return nil, errors.New("nil reader")
@@ -326,6 +337,18 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("read topology json: %w", err)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return nil, fmt.Errorf("decode topology json: %w", err)
+	}
+	if _, native := keys["layers"]; native {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		var strict Topology
+		if err := dec.Decode(&strict); err != nil {
+			return nil, fmt.Errorf("decode native topology json: %w", err)
+		}
 	}
 	var raw rawConfigUnion
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -366,19 +389,19 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 		t.HeadDim = t.HiddenSize / t.NumAttentionHeads
 	}
 
-	actStr := strings.ToLower(strings.TrimSpace(firstNonEmpty(raw.Activation, raw.HiddenAct)))
-	switch {
-	case strings.Contains(actStr, "gelu"):
-		t.Activation = ActGELU
-	default:
-		t.Activation = ActSiLU
+	act, err := parseActivation(firstNonEmpty(raw.Activation, raw.HiddenAct))
+	if err != nil {
+		return nil, err
 	}
+	t.Activation = act
 
 	dtypeStr := firstNonEmpty(raw.DType, raw.TorchDType)
 	if dtypeStr != "" {
-		if dt, err := ParseDType(dtypeStr); err == nil {
-			t.DType = dt
+		dt, err := ParseDType(dtypeStr)
+		if err != nil {
+			return nil, fmt.Errorf("dtype: %w", err)
 		}
+		t.DType = dt
 	}
 	if t.DType == "" {
 		t.DType = DTypeBF16
@@ -406,6 +429,14 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 			}
 			t.DType = DTypeMXFP8
 		}
+		switch method {
+		case "mxfp8":
+		case "fp8":
+			// Stored as float8 e4m3, however the scales are laid out.
+			t.DType = DTypeFP8E4M3
+		default:
+			return nil, fmt.Errorf("quantization_config: unsupported quant_method %q", method)
+		}
 		t.Quant = &QuantSpec{
 			Method:      method,
 			BlockSize:   blockSize,
@@ -420,6 +451,9 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 			DataFormat:  "e4m3",
 			ScaleFormat: "ue8m0",
 		}
+	}
+	if t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8") && raw.DType != "" && t.DType != DTypeMXFP8 {
+		return nil, fmt.Errorf("dtype %q contradicts quant.method %q", raw.DType, t.Quant.Method)
 	}
 	if t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8") && raw.DType == "" {
 		t.DType = DTypeMXFP8
@@ -497,6 +531,21 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 	}
 
 	return t, nil
+}
+
+// parseActivation maps an mk or transformers activation name to an ActKind.
+// Empty means silu.
+func parseActivation(s string) (ActKind, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "silu", "swish":
+		return ActSiLU, nil
+	case "gelu_tanh", "gelu_pytorch_tanh", "gelu_new":
+		return ActGELUTanh, nil
+	case "gelu":
+		return "", errors.New(`activation "gelu" (exact, erf form) is not implemented; mk implements gelu_tanh`)
+	default:
+		return "", fmt.Errorf("unsupported activation %q", s)
+	}
 }
 
 // PopulateLayers synthesizes the per-layer schedule if Layers is empty.
@@ -703,6 +752,9 @@ func (t *Topology) Validate() error {
 		}
 	}
 
+	if err := t.validateQuant(); err != nil {
+		return err
+	}
 	isMXFP8 := t.DType == DTypeMXFP8 || (t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8"))
 	if isMXFP8 {
 		if t.Quant != nil && t.Quant.BlockSize != 0 && t.Quant.BlockSize != 32 {
@@ -1239,4 +1291,42 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// validateQuant checks that dtype and quant agree: mxfp8 storage is
+// quant.method mxfp8 with e4m3 data and ue8m0 scales on 32-element blocks,
+// and fp8_e4m3 storage is quant.method fp8.
+func (t *Topology) validateQuant() error {
+	switch {
+	case t.DType != "" && t.DType != DTypeBF16 && t.DType != DTypeF32 && t.DType != DTypeFP8E4M3 && t.DType != DTypeMXFP8:
+		return fmt.Errorf("unsupported dtype %q", t.DType)
+	case t.Quant == nil:
+		if t.DType == DTypeFP8E4M3 {
+			return errors.New("dtype fp8_e4m3 needs quant.method fp8")
+		}
+		return nil
+	}
+	q := t.Quant
+	switch strings.ToLower(q.Method) {
+	case "mxfp8":
+		if t.DType != DTypeMXFP8 {
+			return fmt.Errorf("dtype %q contradicts quant.method mxfp8", t.DType)
+		}
+		if f := strings.ToLower(q.DataFormat); f != "" && f != "e4m3" {
+			return fmt.Errorf("quant.data_format %q: mxfp8 stores e4m3", q.DataFormat)
+		}
+		if f := strings.ToLower(q.ScaleFormat); f != "" && f != "ue8m0" && f != "e8m0" {
+			return fmt.Errorf("quant.scale_format %q: mxfp8 scales are ue8m0", q.ScaleFormat)
+		}
+	case "fp8":
+		if t.DType != DTypeFP8E4M3 {
+			return fmt.Errorf("dtype %q contradicts quant.method fp8", t.DType)
+		}
+		if f := strings.ToLower(q.DataFormat); f != "" && f != "e4m3" && f != "float8_e4m3fn" {
+			return fmt.Errorf("quant.data_format %q: fp8 stores e4m3", q.DataFormat)
+		}
+	default:
+		return fmt.Errorf("unsupported quant.method %q", q.Method)
+	}
+	return nil
 }

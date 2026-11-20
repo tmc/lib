@@ -735,7 +735,7 @@ func TestLayerExecutorAndRunCLI(t *testing.T) {
 		t.Fatalf("PresetTopology(small): %v", err)
 	}
 	softmaxTopo.VocabSize = 128
-	softmaxTopo.Activation = ActGELU
+	softmaxTopo.Activation = ActGELUTanh
 	softmaxTopo.MoE.Score = ScoreSoftmax
 
 	cases := []struct {

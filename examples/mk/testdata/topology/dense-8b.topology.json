@@ -1,0 +1,180 @@
+{
+  "hidden_size": 4096,
+  "intermediate_size": 14336,
+  "num_layers": 32,
+  "num_attention_heads": 32,
+  "num_key_value_heads": 8,
+  "head_dim": 128,
+  "vocab_size": 128256,
+  "max_seq_len": 8192,
+  "rope_theta": 500000,
+  "norm_eps": 0.00001,
+  "dtype": "bf16",
+  "activation": "silu",
+  "tie_word_embeddings": false,
+  "eos_token_ids": [
+    128009
+  ],
+  "layers": [
+    {
+      "index": 0,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 1,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 2,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 3,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 4,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 5,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 6,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 7,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 8,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 9,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 10,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 11,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 12,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 13,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 14,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 15,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 16,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 17,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 18,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 19,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 20,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 21,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 22,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 23,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 24,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 25,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 26,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 27,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 28,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 29,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 30,
+      "attn": "full",
+      "ffn": "dense"
+    },
+    {
+      "index": 31,
+      "attn": "full",
+      "ffn": "dense"
+    }
+  ]
+}
