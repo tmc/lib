@@ -60,8 +60,8 @@ func TestBaselineFlags(t *testing.T) {
 // setting, serve.prefix_cache. Everything the search ranks is priced by
 // the L4 cost model, so the agreement is [model], not a measurement.
 func TestGB10Extraction(t *testing.T) {
-	if testing.Short() {
-		t.Skip("prices every legal strategy on the full workload")
+	if testing.Short() || raceEnabled {
+		t.Skip("prices every legal strategy on the full workload, in one goroutine; run without -short and -race")
 	}
 	w, err := LongSessionGB10()
 	if err != nil {
@@ -81,7 +81,7 @@ func TestGB10Extraction(t *testing.T) {
 	if got := Diff(Baseline(), best.Strategy); len(got) != 1 || got[0].Name != "prefix" {
 		t.Errorf("extracted diff from baseline %v, want prefix only", got)
 	}
-	if best.Tol.Rank() != 1 {
+	if best.Tol.String() != BatchVariant.String() {
 		t.Errorf("extracted tolerance %s, want batch-variant", best.Tol)
 	}
 	t.Logf("derivations %d, strategies %d: ranked %d, illegal %d, unpriced %d, over tolerance %d",

@@ -202,7 +202,10 @@ var checks = []legality{
 		return ""
 	}},
 	{ReasonBatchInvariant, func(s Strategy, _ Hardware) string {
-		if v := Kernels(s).variant(); s.BatchInvariant && len(v) > 0 {
+		if !s.BatchInvariant {
+			return ""
+		}
+		if v := Kernels(s).variant(); len(v) > 0 {
 			return "batch-invariant execution, but these kernels are not: " + strings.Join(v, " ")
 		}
 		return ""

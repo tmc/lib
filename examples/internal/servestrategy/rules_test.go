@@ -104,7 +104,7 @@ func TestToyDistinguishesClasses(t *testing.T) {
 	}
 	chunk := b
 	chunk.ChunkRows, chunk.PromptRowsPerStep = 256, 256
-	if got := toyClass(b, chunk); got.Rank() != 1 {
+	if got := toyClass(b, chunk); got.String() != BatchVariant.String() {
 		t.Errorf("chunk 512 -> 256: %s, want batch-variant", got)
 	}
 	fp8 := b
@@ -121,7 +121,7 @@ func TestToyDistinguishesClasses(t *testing.T) {
 	}
 	b4 := b
 	b4.Slots = 4
-	if got := toyClass(b, b4); got.Rank() != 1 {
+	if got := toyClass(b, b4); got.String() != BatchVariant.String() {
 		t.Errorf("slots 8 -> 4: %s, want batch-variant", got)
 	}
 }

@@ -2,6 +2,7 @@ package servestrategy
 
 import (
 	"crypto/sha256"
+	"flag"
 	"fmt"
 	"slices"
 	"sort"
@@ -247,6 +248,9 @@ func listDiff(got, want []string) string {
 // same pipeline: the extracted best is the argmin over every legal,
 // priced strategy the rules reach.
 func TestSearchMatchesBruteForce(t *testing.T) {
+	if raceEnabled {
+		t.Skip("prices every reachable strategy in one goroutine; run without -race")
+	}
 	hw := GB10()
 	w := shortWorkload(t, 48)
 	res, err := Search(BaselineTerm(), Rules(), hw, w, Options{Prune: true})
@@ -287,13 +291,16 @@ func TestSearchMatchesBruteForce(t *testing.T) {
 	t.Logf("%d ranked, best %s goodput %.0f %s", len(want), res.Best.Strategy, res.Best.Cost.Goodput, res.Best.Cost.GoodputBasis)
 }
 
+var determinismRuns = flag.Int("servestrategy.determinism", 3, "runs of TestGraphDeterministic; 100 for the soak")
+
 // TestGraphDeterministic builds, saturates and enumerates the standard
-// graph (pruned for GB10, as Search does) 100 times and requires the
-// same derivations, tolerances and rewrite counts each time.
+// graph (pruned for GB10, as Search does) -servestrategy.determinism
+// times and requires the same derivations, tolerances and rewrite
+// counts each time.
 func TestGraphDeterministic(t *testing.T) {
 	hw := GB10()
 	var first [32]byte
-	for i := range 100 {
+	for i := range max(2, *determinismRuns) {
 		g, err := NewGraph(BaselineTerm())
 		if err != nil {
 			t.Fatal(err)
@@ -330,8 +337,12 @@ func TestGraphDeterministic(t *testing.T) {
 	}
 }
 
-// TestPriceDeterministic prices one strategy 100 times.
+// TestPriceDeterministic prices one strategy 100 times (10 under -race).
 func TestPriceDeterministic(t *testing.T) {
+	runs := 100
+	if raceEnabled {
+		runs = 10
+	}
 	w := shortWorkload(t, 48)
 	s := Baseline()
 	s.Prefix = "block"
@@ -339,7 +350,7 @@ func TestPriceDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range 100 {
+	for i := range runs {
 		got, err := Price(s, w, GB10())
 		if err != nil {
 			t.Fatal(err)

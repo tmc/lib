@@ -111,13 +111,17 @@ func (a Tol) Covers(b Tol) bool {
 	return true
 }
 
-// Rank orders tolerances for extraction: exact, batch-shape and
-// batch-variant, then by the number of form and lossy changes.
+// Rank orders tolerances for extraction: exact, batch-shape,
+// batch-variant, then by the number of form and lossy changes. Shape
+// ranks below Batch so that, of two derivations of one strategy, the
+// batch-shape one is kept: it may resolve to exact.
 func (a Tol) Rank() int {
 	switch {
 	case a.Approx() > 0:
-		return 1 + a.Approx()
-	case a.Batch, a.Shape:
+		return 2 + a.Approx()
+	case a.Batch:
+		return 2
+	case a.Shape:
 		return 1
 	}
 	return 0
