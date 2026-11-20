@@ -23,10 +23,10 @@ agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validat
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	n % 4 == 0
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:0	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -150,7 +150,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 error	-	-	-	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	m % 0 == 0
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:0	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:0,timing.verdict:0	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % 3 == 0
@@ -175,13 +175,12 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:0,checks.paired-timing.verdict:1,timing.verdict:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,checks.paired-timing.verdict:1,timing.verdict:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:0	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % 7 == 0
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -248,9 +247,9 @@ agree	unverified	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validat
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:0,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:0,timing.verdict:0	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
@@ -264,7 +263,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
@@ -300,32 +299,33 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[1].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 error	-	-	-	-	-
+error	-	-	-	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % -16 == 0
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:0,checks.paired-timing.verdict:0,timing.verdict:0	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1	-	m % -16 == 0
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:0	-	-
-error	-	-	-	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	n % 4 == 0
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[3].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	m % 0 == 0
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:0,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	n % 3 == 0
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	rejected	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -334,7 +334,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 error	-	-	-	-	-
@@ -367,10 +367,10 @@ agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validat
 disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:0	-	-
 error	-	-	-	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:0	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:0	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -409,7 +409,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:0,timing.verdict:0	-	-
@@ -478,8 +478,8 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
@@ -511,7 +511,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	n % 4 == 0
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
@@ -549,18 +549,18 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	rejected	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1	rejected	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:0	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -593,21 +593,21 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.static-contract.verdict:1,static.facts:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	n % 4 == 0
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % -16 == 0
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % -16 == 0
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:0	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
@@ -624,7 +624,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:0	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -649,10 +649,10 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:0	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % 0 == 0
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
@@ -687,9 +687,10 @@ agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validat
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -705,16 +706,15 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	 % 4 == 0
-disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:0	-	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % 0 == 0
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:0,timing.verdict:0	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	n % 0 == 0
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
@@ -727,14 +727,13 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
-agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	m % -16 == 0
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	rejected	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:0,timing.verdict:0	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -815,7 +814,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
@@ -844,7 +843,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	 % 16 == 0
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:0,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -853,33 +852,32 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	 % 0 == 0
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % 67108864 == 0;n % 7 == 0
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:0	-	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % 3 == 0
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	rejected	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks[3].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	n % 0 == 0
+agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -926,18 +924,18 @@ agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validat
 error	-	-	-	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
-agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:0	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	 % 3 == 0
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:0	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -952,7 +950,7 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].d
 agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:0,checks[2].definition_digest:1	-	n % 7 == 0
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	m % -16 == 0
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
@@ -976,9 +974,9 @@ agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validat
 agree	reproduced	reproduced	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	faster in isolation, not verified end to end	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1,checks.device-parity.verdict:1,correctness.verdict:1,correctness.mismatches:1,correctness.max_ulp:1,correctness.max_abs_diff:1,checks.paired-timing.verdict:1,timing.verdict:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
-disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+disagree	-	-	baseline.sha256:0,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	rejected	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:0,static.facts:1	-	-
@@ -998,3 +996,5 @@ disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].d
 disagree	-	-	baseline.sha256:1,candidate.sha256:1,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 disagree	-	-	baseline.sha256:0,candidate.sha256:0,receipt.validate:0,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
 error	-	-	-	-	-
+disagree	-	-	baseline.sha256:1,candidate.sha256:0,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1	-	-
+agree	unverified	unverified	baseline.sha256:1,candidate.sha256:1,receipt.validate:1,checks[0].definition_digest:1,checks[1].definition_digest:1,checks[2].definition_digest:1,checks.static-contract.verdict:1,static.facts:1	timing unverified (static)	-

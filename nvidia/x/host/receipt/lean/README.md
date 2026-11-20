@@ -73,7 +73,7 @@ Checker rows covered (lean-code-verification): accept-spec (all AGREE ⇒ …
 rows), reject (the `inconsistent_*` rows, and the Go tamper tests),
 totality (above). Completeness (an honest receipt with agreeing
 observations AGREEs) is not proved; it is TESTED by the Go tests and the
-differential corpus, which contains 201 agreeing cases.
+differential corpus, which contains 202 agreeing cases.
 
 `agree_valid` states the rules as `valid i.r i.createdAtOK = true`, where
 `valid` mirrors the Go code; the readable predicates (`TimingSpec`,

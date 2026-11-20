@@ -706,7 +706,7 @@ var tieMutations = []func(*rand.Rand, *tieCase){
 		}
 		cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBound, Bound: b}
 		cr.MaxULP = 0
-		switch rng.IntN(16) {
+		switch rng.IntN(17) {
 		case 0: // honest
 		case 1:
 			cr.Tolerance.Bound = nil
@@ -737,8 +737,8 @@ var tieMutations = []func(*rand.Rand, *tieCase){
 		case 11:
 			b.Looseness = pickF(rng, -1, 0.25, 0.26, math.NaN(), math.Copysign(0, -1))
 		case 12:
-			cr.Mismatches = pick(rng, int64(1), b.Certified, b.Certified+1)
 			b.Certified, b.Uncertified = cr.Input.N-1, 1
+			cr.Mismatches = pick(rng, int64(1), b.Certified, b.Certified+1)
 		case 13:
 			a, r := 1e-6, 0.0
 			cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceAbsRel, ATol: &a, RTol: &r, Bound: b}
@@ -746,10 +746,23 @@ var tieMutations = []func(*rand.Rand, *tieCase){
 			cr.Tolerance = receipt.Tolerance{Mode: receipt.ToleranceBitExact, Bound: b}
 		case 15:
 			cr.Mismatches = pick[int64](rng, 0, 1)
+		case 16:
+			b.Certified, b.Uncertified = 0, cr.Input.N
 		}
 		cr.Verdict = receipt.Pass
 		if cr.Mismatches > 0 && rng.IntN(4) != 0 {
 			cr.Verdict = receipt.Fail
+		}
+		// Keep the device-parity check and the top-level verdict in step,
+		// so a bound rule is not masked by a cross-section one.
+		c.r.Checks = slices.Clone(c.r.Checks)
+		for i := range c.r.Checks {
+			if c.r.Checks[i].Name == receipt.CheckDeviceParity {
+				c.r.Checks[i].Verdict = cr.Verdict
+			}
+		}
+		if cr.Verdict == receipt.Fail {
+			c.r.Verdict = receipt.Fail
 		}
 	},
 	// Timing.
