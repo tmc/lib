@@ -4,8 +4,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 )
 
 var errServingBackendUnavailable = errors.New("serving backend unavailable")
@@ -15,6 +17,27 @@ var errServingBackendUnavailable = errors.New("serving backend unavailable")
 // order. They observe cancellation before submission; after submission they
 // wait for device completion before publishing results or releasing state.
 // Close is called only after the scheduler has drained all requests.
+// checkGenericServing refuses settings that only the bfloat16 serving
+// backend implements. The generic backend serves other weight dtypes; without
+// this check it would run without a requested step log or prefix cache and
+// report nothing.
+func checkGenericServing(dtype WeightDType, s *servesettings.Snapshot) error {
+	if s == nil {
+		return nil
+	}
+	t, err := effectiveServeTracingSettings(s)
+	if err != nil {
+		return err
+	}
+	switch {
+	case t.StepLogPath != "":
+		return fmt.Errorf("serve.step_log_path requires bfloat16 serving weights, not %s", dtype)
+	case s.Prefill.PrefixCache:
+		return fmt.Errorf("serve.prefix_cache requires bfloat16 serving weights, not %s", dtype)
+	}
+	return nil
+}
+
 type servingBackend interface {
 	continuousbatch.Backend
 	continuousbatch.BatchPrefiller

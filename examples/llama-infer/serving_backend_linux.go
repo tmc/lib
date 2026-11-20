@@ -307,6 +307,11 @@ func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (s
 	if cfg.FlightRecorder.Dir != "" || cfg.Settings != nil && cfg.Settings.Snapshot().Compiler.FlightDir != "" {
 		return nil, errors.New("flight recording requires the CUDA bfloat16 serving backend")
 	}
+	if cfg.Settings != nil {
+		if err := checkGenericServing(engine.weights.DType(), cfg.Settings.Snapshot()); err != nil {
+			return nil, fmt.Errorf("cuda serving backend: %w", err)
+		}
+	}
 	if cfg.Settings != nil && cfg.Settings.Snapshot().Model.TensorParallel > 1 {
 		return nil, fmt.Errorf("cuda serving backend: serve.tensor_parallel=%d requires bfloat16 serving weights", cfg.Settings.Snapshot().Model.TensorParallel)
 	}
