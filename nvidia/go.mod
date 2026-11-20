@@ -1,3 +1,5 @@
+// GOWORK=off is unsupported until the sibling v0.1.0 module tags ship on origin;
+// use a workspace (see ./all.bash and nvidia/README.md).
 module github.com/tmc/lib/nvidia
 
 go 1.27.0
