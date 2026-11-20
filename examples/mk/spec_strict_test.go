@@ -53,6 +53,12 @@ func TestParseTopologyStrict(t *testing.T) {
 		{"compute f32 over f32", `{` + nativeHead + `,"dtype":"f32","compute_dtype":"f32"}`, "compute_dtype f32 needs dtype bf16", nil},
 		{"compute fp8", `{` + nativeHead + `,"compute_dtype":"fp8_e4m3"}`, `unsupported compute_dtype "fp8_e4m3"`, nil},
 		{"compute fp16", `{` + nativeHead + `,"compute_dtype":"fp16"}`, `compute_dtype: unsupported dtype "fp16"`, nil},
+		{"kv fp8", `{` + strings.Replace(nativeHead, `"head_dim":16`, `"head_dim":32`, 1) + `,"kv_dtype":"fp8_e4m3"}`, "", func(t *Topology) bool { return t.EffectiveKVDType() == DTypeFP8E4M3 }},
+		{"kv fp8 head_dim 16", `{` + nativeHead + `,"kv_dtype":"fp8_e4m3"}`, "needs head_dim (16) divisible by 32", nil},
+		{"kv default", `{` + nativeHead + `,"compute_dtype":"f32"}`, "", func(t *Topology) bool { return t.EffectiveKVDType() == DTypeF32 }},
+		{"kv f32 over bf16 compute", `{` + nativeHead + `,"kv_dtype":"f32"}`, "kv_dtype f32 needs compute_dtype f32", nil},
+		{"kv mxfp8", `{` + nativeHead + `,"kv_dtype":"mxfp8"}`, `unsupported kv_dtype "mxfp8"`, nil},
+		{"kv fp16", `{` + nativeHead + `,"kv_dtype":"fp16"}`, `kv_dtype: unsupported dtype "fp16"`, nil},
 		{"native unknown quant", `{` + nativeHead + `,"quant":{"method":"int4"}}`, `unsupported quant.method "int4"`, nil},
 	}
 	for _, tt := range tests {

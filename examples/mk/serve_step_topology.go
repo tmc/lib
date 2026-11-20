@@ -65,6 +65,13 @@ func checkServeStepTopology(t *Topology) error {
 	if t.DType != DTypeBF16 && t.DType != DTypeMXFP8 {
 		return fmt.Errorf("dtype %q: the device step stores bf16 or mxfp8 weights and computes in bfloat16 or float32", t.DType)
 	}
+	compute := DTypeBF16
+	if t.ComputeDType == DTypeF32 {
+		compute = DTypeF32
+	}
+	if kv := t.EffectiveKVDType(); kv != compute {
+		return fmt.Errorf("kv_dtype %q: the device step holds the KV cache in its compute dtype, %s", kv, compute)
+	}
 	if t.Quant != nil && !strings.EqualFold(t.Quant.Method, "mxfp8") {
 		return fmt.Errorf("quant.method %q: the device step dequantizes only mxfp8 block-scaled weights", t.Quant.Method)
 	}

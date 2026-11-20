@@ -111,6 +111,8 @@ func TestCheckServeStepTopology(t *testing.T) {
 		{"moe layer", func(t *Topology) { t.Layers[0].FFN = FFNMoE }, "layers[0].ffn"},
 		{"gelu", func(t *Topology) { t.Activation = ActGELUTanh }, "activation"},
 		{"f32", func(t *Topology) { t.DType = DTypeF32 }, "dtype"},
+		{"fp8 kv", func(t *Topology) { t.KVDType = DTypeFP8E4M3 }, "kv_dtype"},
+		{"bf16 kv under f32 compute", func(t *Topology) { t.ComputeDType, t.KVDType = DTypeF32, DTypeBF16 }, "kv_dtype"},
 		{"fp8 dtype", func(t *Topology) { t.DType = DTypeFP8E4M3 }, "dtype"},
 		{"fp8 quant", func(t *Topology) { t.Quant = &QuantSpec{Method: "fp8"} }, "quant.method"},
 		{"head dim", func(t *Topology) { t.HeadDim = 256 }, "head_dim"},

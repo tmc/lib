@@ -199,7 +199,12 @@ type Topology struct {
 	DType             DType        `json:"dtype"`
 	// ComputeDType is the dtype of activations, KV cache and matrix
 	// multiplies: bf16 (or empty), or f32 over bf16 weights.
-	ComputeDType      DType       `json:"compute_dtype,omitempty"`
+	ComputeDType DType `json:"compute_dtype,omitempty"`
+	// KVDType is the dtype of the KV cache. Empty means the compute
+	// dtype. fp8_e4m3 holds e4m3 values with a ue8m0 scale per 32-element
+	// block of head_dim. It is the single source of the KV dtype: a
+	// serving policy may choose one only when it is empty.
+	KVDType           DType       `json:"kv_dtype,omitempty"`
 	Activation        ActKind     `json:"activation,omitempty"`
 	TieWordEmbeddings bool        `json:"tie_word_embeddings,omitempty"`
 	EOSTokenIDs       []int32     `json:"eos_token_ids,omitempty"`
@@ -274,6 +279,7 @@ type rawConfigUnion struct {
 	DType             string          `json:"dtype"`
 	TorchDType        string          `json:"torch_dtype"`
 	ComputeDType      string          `json:"compute_dtype"`
+	KVDType           string          `json:"kv_dtype"`
 	Activation        string          `json:"activation"`
 	HiddenAct         string          `json:"hidden_act"`
 	TieWordEmbeddings bool            `json:"tie_word_embeddings"`
@@ -407,6 +413,13 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 			return nil, fmt.Errorf("compute_dtype: %w", err)
 		}
 		t.ComputeDType = dt
+	}
+	if raw.KVDType != "" {
+		dt, err := ParseDType(raw.KVDType)
+		if err != nil {
+			return nil, fmt.Errorf("kv_dtype: %w", err)
+		}
+		t.KVDType = dt
 	}
 
 	if t.Quant == nil && len(raw.QuantizationConfig) > 0 {
@@ -815,6 +828,19 @@ func (t *Topology) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unsupported compute_dtype %q: want bf16 or f32", t.ComputeDType)
+	}
+	switch t.KVDType {
+	case "", DTypeBF16:
+	case DTypeF32:
+		if t.ComputeDType != DTypeF32 {
+			return errors.New("kv_dtype f32 needs compute_dtype f32")
+		}
+	case DTypeFP8E4M3:
+		if t.HeadDim%32 != 0 {
+			return fmt.Errorf("kv_dtype fp8_e4m3 needs head_dim (%d) divisible by 32", t.HeadDim)
+		}
+	default:
+		return fmt.Errorf("unsupported kv_dtype %q: want bf16, f32 or fp8_e4m3", t.KVDType)
 	}
 	isMXFP8 := t.DType == DTypeMXFP8 || (t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8"))
 	if isMXFP8 {
@@ -1400,9 +1426,12 @@ func (t *Topology) validateQuant() error {
 	return nil
 }
 
-// EffectiveKVDType returns the dtype the KV cache is held in: the compute
-// dtype, bf16 unless compute_dtype is f32.
+// EffectiveKVDType returns the dtype the KV cache is held in: kv_dtype,
+// or else the compute dtype, bf16 unless compute_dtype is f32.
 func (t *Topology) EffectiveKVDType() DType {
+	if t.KVDType != "" {
+		return t.KVDType
+	}
 	if t.ComputeDType == DTypeF32 {
 		return DTypeF32
 	}
