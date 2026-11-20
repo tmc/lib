@@ -84,7 +84,10 @@ func (c *Certificate) String() string {
 // slack absorbs rounding in the FP64 arithmetic that computes the bounds.
 const slack = 1 + 0x1p-40
 
-// Certify checks a kernel's outputs, in output order, against b.
+// Certify checks a kernel's outputs, in output order, against b. An
+// element passes iff |got-ref| <= err·(1+2⁻⁴⁰); a NaN output fails. An
+// element with a +Inf bound is uncertified, and a NaN or negative bound is
+// an error.
 func (b *Bounds) Certify(outputs [][]float64) (*Certificate, error) {
 	if len(outputs) != len(b.Ref) {
 		return nil, fmt.Errorf("got %d outputs, want %d", len(outputs), len(b.Ref))
@@ -99,13 +102,16 @@ func (b *Bounds) Certify(outputs [][]float64) (*Certificate, error) {
 		for i, got := range out {
 			c.Elements++
 			e := Element{Output: k, Index: i, Got: got, Ref: b.Ref[k][i], Bound: b.Err[k][i]}
+			if !(e.Bound >= 0) {
+				return nil, fmt.Errorf("output %d element %d: bound %v is not a bound", k, i, e.Bound)
+			}
 			d := math.Abs(got - e.Ref)
 			if math.IsInf(e.Bound, 1) {
 				continue
 			}
 			c.Certified++
-			errSq += e.Bound * e.Bound
-			refSq += e.Ref * e.Ref
+			errSq += float64(e.Bound * e.Bound) // no fused multiply-add
+			refSq += float64(e.Ref * e.Ref)
 			bad := !(d <= e.Bound*slack) // NaN output is bad
 			if bad {
 				c.Violations++
