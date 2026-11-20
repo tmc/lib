@@ -58,6 +58,12 @@ func TestRun(t *testing.T) {
 	empty := record(toks, base)
 	empty.Pos = nil
 	emptyFile := write(t, "empty.jsonl", empty)
+	// Power is measured on a held-out input, a different prompt: the
+	// gate was calibrated on toks's.
+	held := []int32{9, 8, 3, 4, 5, 6}
+	heldRef := write(t, "held-ref.jsonl", record(held, base))
+	heldJumped := write(t, "held-jump.jsonl", record(held, jump))
+	heldShifted := write(t, "held-shift.jsonl", record(held, shift))
 	other := write(t, "other.jsonl", record([]int32{1, 2, 9, 4, 5, 6}, base))
 	gate := filepath.Join(t.TempDir(), "gate.json")
 
@@ -92,7 +98,8 @@ func TestRun(t *testing.T) {
 			}},
 		{name: "rescore-gated-jump", args: []string{"rescore", "-gate", gate, ref, jumped},
 			check: func(t *testing.T, out []byte) { wantReading(t, out, "detection power not measured") }},
-		{name: "power", args: []string{"power", "-gate", gate, "-plant", "weight_row_scale", "-o", gate, "1", ref, jumped, "0.001", ref, shifted}, pass: true,
+		{name: "power-on-calibration-input", args: []string{"power", "-gate", gate, "-plant", "weight_row_scale", "-o", gate, "1", ref, jumped}, wantErr: true},
+		{name: "power", args: []string{"power", "-gate", gate, "-plant", "weight_row_scale", "-o", gate, "1", heldRef, heldJumped, "0.001", heldRef, heldShifted}, pass: true,
 			check: func(t *testing.T, out []byte) {
 				var v struct{ Detection logprob.Detection }
 				if err := json.Unmarshal(out, &v); err != nil {

@@ -61,6 +61,8 @@ What each check rules out, and where it lives:
 - Generator vs reference: rescore against ref64. The gate's threshold
   comes from an A/A run and its allowed over-count from null replicates
   of the same N. Its power is measured with a planted weight-row error
+  on prompts the gate was not calibrated on; `power` refuses a planted
+  comparison whose prompt is a calibration input
   (`TestLogprobGateCalibration`).
 - Sampling: frequencies against exact probabilities, and joint 2- and
   3-token frequencies (`TestSampleFreq*`).

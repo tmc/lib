@@ -298,6 +298,7 @@ func alignFiles(refName, gotName string) (*logprob.Aligned, error) {
 			all.Missing = append(all.Missing, m+off)
 		}
 		all.Unverified += a.Unverified
+		all.Inputs = append(all.Inputs, a.Inputs...)
 	}
 	return all, nil
 }

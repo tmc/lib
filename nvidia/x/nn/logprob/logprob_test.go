@@ -444,7 +444,7 @@ func TestAlignWeights(t *testing.T) {
 // size below which nothing larger was missed.
 func TestGateMeasureFloor(t *testing.T) {
 	aligned := func(d float64) *Aligned {
-		var a Aligned
+		a := Aligned{Inputs: []string{"sha256:held-out"}}
 		for i := range 4 {
 			var r, g Position
 			r.SetLogProb(-1)
@@ -453,7 +453,7 @@ func TestGateMeasureFloor(t *testing.T) {
 		}
 		return &a
 	}
-	g := Gate{Threshold: 0.01, N: 4}
+	g := Gate{Threshold: 0.01, N: 4, Inputs: []string{"sha256:aa"}}
 	// 0.3 is missed although 0.1 is detected: the floor stays at 1.
 	d, err := g.Measure("weight_row_scale", []float64{0.1, 1, 0.3}, []*Aligned{aligned(0.5), aligned(0.5), aligned(0)})
 	if err != nil {
@@ -471,6 +471,12 @@ func TestGateMeasureFloor(t *testing.T) {
 	}
 	if g.Detection = none; none.Floor != nil || !strings.Contains(g.Reading(), "no detection power") {
 		t.Errorf("no power: %+v, reading %q", none, g.Reading())
+	}
+	// An error planted on a calibration input is refused.
+	onAA := aligned(0.5)
+	onAA.Inputs = []string{"sha256:aa"}
+	if _, err := g.Measure("weight_row_scale", []float64{1}, []*Aligned{onAA}); err == nil {
+		t.Error("power measured on a calibration input")
 	}
 }
 

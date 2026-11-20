@@ -3,9 +3,13 @@
 package logprob
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -35,6 +39,19 @@ type Aligned struct {
 	// Unverified counts the record pairs not both carrying a weights
 	// digest: nothing shows they ran the same weights.
 	Unverified int
+	// Inputs lists the [InputDigest] of each compared sequence.
+	Inputs []string
+}
+
+// InputDigest returns the digest of a sequence's input, its prompt
+// tokens: two records of one prompt have the same input whatever their
+// IDs or completions.
+func InputDigest(s Sequence) string {
+	h := sha256.New()
+	for _, t := range s.TokenIDs[:s.PromptLen] {
+		h.Write(binary.LittleEndian.AppendUint32(nil, uint32(t)))
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 // Align pairs ref and got. A record with no positions leaves every
@@ -63,7 +80,7 @@ func Align(ref, got *Record) (*Aligned, error) {
 	if len(ref.Pos) == 0 && len(got.Pos) == 0 {
 		return nil, errors.New("neither record has scored positions")
 	}
-	a := new(Aligned)
+	a := &Aligned{Inputs: []string{InputDigest(ref.Sequence)}}
 	if rw == nil || gw == nil {
 		a.Unverified = 1
 	}
@@ -155,6 +172,8 @@ type Gate struct {
 	FalseFailBound float64 `json:"false_fail_bound"`
 	// Detection is the gate's measured power; nil if never measured.
 	Detection *Detection `json:"detection,omitempty"`
+	// Inputs lists the inputs of the A/A and null comparisons, sorted.
+	Inputs []string `json:"calibration_inputs"`
 }
 
 // A Detection is a gate's power against one kind of planted error at its
@@ -167,6 +186,13 @@ type Detection struct {
 	N        int       `json:"n"`
 	Detected []float64 `json:"detected"`
 	Missed   []float64 `json:"missed"`
+	// CalibrationInputs and DetectionInputs list the inputs the gate was
+	// calibrated on and the inputs the errors were planted on. They are
+	// disjoint: an error planted on a calibration input is measured
+	// against a threshold fitted to that input's own noise and looks
+	// detected at any size.
+	CalibrationInputs []string `json:"calibration_inputs"`
+	DetectionInputs   []string `json:"detection_inputs"`
 	// Floor is the smallest e detected such that every larger e tried
 	// was detected too; nil if none was.
 	Floor *float64 `json:"floor"`
@@ -178,7 +204,18 @@ func (g Gate) Measure(plant string, sizes []float64, planted []*Aligned) (*Detec
 	if len(sizes) != len(planted) {
 		return nil, fmt.Errorf("%d sizes for %d comparisons", len(sizes), len(planted))
 	}
-	d := &Detection{Plant: plant, N: g.N, Detected: []float64{}, Missed: []float64{}}
+	d := &Detection{Plant: plant, N: g.N, Detected: []float64{}, Missed: []float64{}, CalibrationInputs: g.Inputs}
+	if len(g.Inputs) == 0 {
+		return nil, errors.New("gate records no calibration inputs")
+	}
+	var in []string
+	for _, a := range planted {
+		in = append(in, a.Inputs...)
+	}
+	d.DetectionInputs = sortedSet(in)
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
 	idx := make([]int, len(sizes))
 	for i := range idx {
 		idx[i] = i
@@ -204,6 +241,26 @@ func (g Gate) Measure(plant string, sizes []float64, planted []*Aligned) (*Detec
 	return d, nil
 }
 
+// Validate reports an error if d's detection inputs are missing or
+// overlap its calibration inputs.
+func (d *Detection) Validate() error {
+	if len(d.DetectionInputs) == 0 {
+		return errors.New("detection records no inputs")
+	}
+	for _, x := range d.DetectionInputs {
+		if slices.Contains(d.CalibrationInputs, x) {
+			return fmt.Errorf("input %s is both a calibration and a detection input: measure power on inputs the gate was not calibrated on", x)
+		}
+	}
+	return nil
+}
+
+func sortedSet(s []string) []string {
+	s = slices.Clone(s)
+	slices.Sort(s)
+	return slices.Compact(s)
+}
+
 // Reading states what a PASS of g means given its detection power.
 func (g Gate) Reading() string {
 	d := g.Detection
@@ -227,6 +284,11 @@ func Calibrate(aa *Aligned, nulls ...*Aligned) (Gate, error) {
 	}
 	g := Gate{Threshold: s.Max, N: s.N}
 	g.AA, _ = baseline(aa, g.Threshold)
+	in := slices.Clone(aa.Inputs)
+	for _, n := range nulls {
+		in = append(in, n.Inputs...)
+	}
+	g.Inputs = sortedSet(in)
 	for i, n := range nulls {
 		ns, err := baseline(n, g.Threshold)
 		if err != nil {
