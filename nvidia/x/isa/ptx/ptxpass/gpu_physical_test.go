@@ -14,7 +14,6 @@ package ptxpass
 
 import (
 	"math"
-	"os"
 	"runtime"
 	"slices"
 	"testing"
@@ -24,66 +23,7 @@ import (
 	rawnvjitlink "github.com/tmc/lib/nvidia/nvjitlink"
 	"github.com/tmc/lib/nvidia/x/compile/nvjitlink"
 	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxast"
-	"github.com/tmc/lib/nvidia/x/isa/ptx/ptxbuild"
 )
-
-func arch() string {
-	if a := os.Getenv("PTXPASS_ARCH"); a != "" {
-		return a
-	}
-	return "sm_121a"
-}
-
-// vectorAdd builds c[i] = a[i] + b[i] for i < n. With dead, it also
-// computes values nothing stores, which DeadRegs must delete: it returns
-// how many instructions those are.
-func vectorAdd(t *testing.T, dead bool) (*ptxast.Module, int) {
-	t.Helper()
-	m := ptxbuild.NewModule("8.8", arch())
-	f := m.Entry("vadd")
-	var bases [3]*ptxbuild.Ptr
-	for i, name := range []string{"a", "b", "c"} {
-		bases[i] = f.GlobalPtr(f.Param(ptxbuild.U64, name))
-	}
-	n := f.Reg(ptxbuild.U32)
-	f.Inst("ld.param.u32", n, ptxbuild.Addr(f.Param(ptxbuild.U32, "n"), 0))
-	i := f.GlobalThreadIndex()
-	done := f.Label("done")
-	p := f.Reg(ptxbuild.Pred)
-	f.Inst("setp.ge.u32", p, i, n)
-	f.If(p).Inst("bra.uni", done)
-	planted := 0
-	if dead {
-		x, y, z := f.Reg(ptxbuild.U32), f.Reg(ptxbuild.U32), f.Reg(ptxbuild.F32)
-		f.Inst("mul.lo.s32", x, i, ptxbuild.Imm(7))
-		f.Inst("add.s32", y, x, n)
-		f.Inst("cvt.rn.f32.u32", z, y)
-		planted = 3
-	}
-	off := f.Reg(ptxbuild.U64)
-	f.Inst("mul.wide.u32", off, i, ptxbuild.Imm(4))
-	var x [3]*ptxbuild.Ptr
-	for k := range x {
-		x[k] = f.Index(bases[k], off)
-	}
-	a, b, c := f.Reg(ptxbuild.F32), f.Reg(ptxbuild.F32), f.Reg(ptxbuild.F32)
-	f.Inst("ld.global.f32", a, x[0].Addr(0))
-	f.Inst("ld.global.f32", b, x[1].Addr(0))
-	if dead {
-		w := f.Reg(ptxbuild.F32)
-		f.Inst("mul.rn.f32", w, a, b)
-		planted++
-	}
-	f.Inst("add.rn.f32", c, a, b)
-	f.Inst("st.global.f32", x[2].Addr(0), c)
-	f.Mark(done)
-	f.Inst("ret")
-	mod, err := m.Module()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return mod, planted
-}
 
 func check(t *testing.T, err error) {
 	t.Helper()
@@ -128,6 +68,18 @@ func run(t *testing.T, mod *ptxast.Module, a, b []float32) (c []float32, probe [
 		hasProbe = true
 	}
 	return c, probe, hasProbe
+}
+
+// TestPhysicalLink compiles the vector-add variants with nvJitLink
+// without a device, so a host without a GPU lease can check them.
+func TestPhysicalLink(t *testing.T) {
+	for _, v := range variants(t) {
+		cubin, err := link([]byte(v.mod.String()), arch())
+		if err != nil {
+			t.Fatalf("%s: %v", v.name, err)
+		}
+		t.Logf("%s: %d-byte %s cubin", v.name, len(cubin), arch())
+	}
 }
 
 func TestPhysical(t *testing.T) {
@@ -175,8 +127,8 @@ func TestPhysical(t *testing.T) {
 		if removed != planted {
 			t.Fatalf("DeadRegs deleted %d instructions, planted %d", removed, planted)
 		}
-		got := opcodes(f)
-		if exp := opcodes(base.Func("vadd")); !slices.Equal(got, exp) {
+		got := instrs(f)
+		if exp := instrs(base.Func("vadd")); !slices.Equal(got, exp) {
 			t.Fatalf("after DeadRegs:\n%q\nwant\n%q", got, exp)
 		}
 		c, _, _ := run(t, mod, a, b)
@@ -208,14 +160,6 @@ func TestPhysical(t *testing.T) {
 		}
 		t.Logf("%d exits, mean %.1f ns per thread (%%globaltimer); output bit-identical", probe[1], float64(probe[0])/float64(probe[1]))
 	})
-}
-
-func opcodes(f *ptxast.Func) []string {
-	var ops []string
-	for _, in := range ptxast.Instrs(f.Body) {
-		ops = append(ops, in.Opcode())
-	}
-	return ops
 }
 
 func bitsEqual(x, y []float32) bool {

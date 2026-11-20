@@ -8,6 +8,10 @@ import (
 // flattened: a "{ }" scope in PTX does not change control flow.
 type CFG struct {
 	Blocks []*Block // Blocks[0] is the entry
+
+	// Returns holds the function's .reg return parameters, which are
+	// read by every ret.
+	Returns []string
 }
 
 // A Block is a basic block: a run of instructions entered only at the
@@ -43,6 +47,13 @@ func NewCFG(f *ptxast.Func) *CFG {
 		return true
 	})
 	g := new(CFG)
+	for _, v := range f.Returns {
+		if v.Space == "reg" {
+			for _, d := range v.Declared {
+				g.Returns = append(g.Returns, d.Name)
+			}
+		}
+	}
 	if len(items) == 0 {
 		g.Blocks = []*Block{{}}
 		return g
@@ -134,6 +145,11 @@ func NewLiveness(g *CFG) *Liveness {
 		for i := n - 1; i >= 0; i-- {
 			b := g.Blocks[i]
 			out := Set{}
+			if len(b.Instrs) > 0 && b.Instrs[len(b.Instrs)-1].Mnemonic == "ret" {
+				for _, r := range g.Returns {
+					out[r] = true
+				}
+			}
 			for _, s := range b.Succs {
 				for r := range lv.In[s.Index] {
 					out[r] = true

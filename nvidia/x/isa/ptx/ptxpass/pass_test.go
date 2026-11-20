@@ -230,3 +230,27 @@ $L_end:
 		t.Errorf("missing function: %v", err)
 	}
 }
+
+func TestDeadRegsKeepsReturnRegs(t *testing.T) {
+	m, err := ptxast.ParseString(`.version 8.8
+.target sm_121a
+.address_size 64
+.func (.reg .b32 %out) f(.reg .b32 %x)
+{
+	.reg .b32 %r<2>;
+	add.s32 %out, %x, 1;
+	mul.lo.s32 %r1, %x, 3;
+	ret;
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := m.Func("f")
+	if n := RemoveDeadRegs(f); n != 1 {
+		t.Fatalf("deleted %d instructions, want 1 (the mul)", n)
+	}
+	if ins := ptxast.Instrs(f.Body); ins[0].Opcode() != "add.s32" {
+		t.Fatalf("add writing the return register was deleted: %v", ins)
+	}
+}
