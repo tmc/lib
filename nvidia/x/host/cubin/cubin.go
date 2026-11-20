@@ -49,7 +49,8 @@ type File struct {
 
 	ehsize, phentsize uint16
 	phoff             uint64 // e_phoff, kept when there are no program headers
-	shpad, phpad      uint64 // zero bytes before the header tables
+	shpad, phpad      gap    // bytes before the header tables
+	trail             []byte // nonzero bytes after the last table, if any
 	shrank, phrank    int    // places of the header tables in the layout order
 }
 
@@ -106,7 +107,7 @@ type Section struct {
 	off     uint64   // sh_offset as read
 	alias   *Section // section whose bytes this one shares, or nil
 	aliasAt uint64   // offset of the shared bytes in alias
-	pad     uint64   // zero bytes before the section beyond its alignment
+	pad     gap      // bytes before the section beyond its alignment
 	rank    int      // place in the file's layout order
 }
 
@@ -194,8 +195,11 @@ func Parse(data []byte) (*File, error) {
 	if shnum > 0 && shentsize != shdrSize || phnum > 0 && f.phentsize != phdrSize {
 		return nil, fmt.Errorf("%w: header entry sizes %d and %d", ErrFormat, shentsize, f.phentsize)
 	}
-	if !inside(data, shoff, uint64(shnum)*shdrSize) || !inside(data, f.phoff, uint64(phnum)*phdrSize) {
-		return nil, fmt.Errorf("%w: header tables out of range", ErrFormat)
+	if !inside(data, shoff, uint64(shnum)*shdrSize) {
+		return nil, fmt.Errorf("%w: section header table truncated", ErrFormat)
+	}
+	if !inside(data, f.phoff, uint64(phnum)*phdrSize) {
+		return nil, fmt.Errorf("%w: program header table truncated", ErrFormat)
 	}
 
 	for i := range shnum {
@@ -223,7 +227,7 @@ func Parse(data []byte) (*File, error) {
 	}
 	if shnum > 0 {
 		if int(f.Header.Shstrndx) >= shnum || f.Sections[f.Header.Shstrndx].Type != elf.SHT_STRTAB {
-			return nil, fmt.Errorf("%w: e_shstrndx %d", ErrFormat, f.Header.Shstrndx)
+			return nil, fmt.Errorf("%w: invalid section header string table index %d", ErrFormat, f.Header.Shstrndx)
 		}
 		names := f.Sections[f.Header.Shstrndx].Data
 		for i, s := range f.Sections {
@@ -293,10 +297,11 @@ func cstring(b []byte, off uint32) (string, bool) {
 	return string(b[off : off+uint32(n)]), true
 }
 
-// findPadding records the order of the file's contents and the zero
-// bytes it holds beyond what alignment requires, before each section and
-// before the header tables, so that the writer keeps both. nvcc leaves
-// such gaps, for example after .shstrtab.
+// findPadding records the order of the file's contents and the bytes it
+// holds beyond what alignment requires, before each section and before
+// the header tables, so that the writer keeps both. nvcc leaves zero
+// gaps, for example after .shstrtab; gaps holding other bytes are kept
+// too, while the layout around them is unchanged.
 func (f *File) findPadding(data []byte, shoff, phnum uint64) error {
 	const (
 		shTable = -1
@@ -324,29 +329,33 @@ func (f *File) findPadding(data []byte, shoff, phnum uint64) error {
 		}
 		return cmp.Compare(min(0, a.i), min(0, b.i)) * -1
 	})
-	pos := uint64(ehdrSize)
-	gap := func(off, align uint64, what string) (uint64, error) {
+	// pos is the next free offset, and end the end of the last bytes
+	// placed; they differ after a section without file bytes moves pos
+	// to its alignment.
+	pos, end := uint64(ehdrSize), uint64(ehdrSize)
+	lead := func(off, align uint64, what string) (gap, error) {
 		exp := alignUp(pos, align)
 		if off < exp {
-			return 0, fmt.Errorf("%w: %s at %#x overlaps the bytes before it (next free offset %#x)", ErrFormat, what, off, exp)
+			return gap{}, fmt.Errorf("%w: %s at %#x overlaps the bytes before it (next free offset %#x)", ErrFormat, what, off, exp)
 		}
-		if !allZero(data[pos:off]) {
-			return 0, fmt.Errorf("%w: nonzero bytes before %s at %#x", ErrFormat, what, off)
+		g := gap{n: off - exp}
+		if !allZero(data[end:off]) {
+			g.fill = bytes.Clone(data[end:off])
 		}
-		return off - exp, nil
+		return g, nil
 	}
 	for rank, it := range items {
 		var err error
 		switch it.i {
 		case shTable:
 			f.shrank = rank
-			if f.shpad, err = gap(shoff, 1, "section header table"); err != nil {
+			if f.shpad, err = lead(shoff, 1, "section header table"); err != nil {
 				return err
 			}
 			pos = shoff + uint64(len(f.Sections))*shdrSize
 		case phTable:
 			f.phrank = rank
-			if f.phpad, err = gap(f.phoff, 1, "program header table"); err != nil {
+			if f.phpad, err = lead(f.phoff, 1, "program header table"); err != nil {
 				return err
 			}
 			pos = f.phoff + phnum*phdrSize
@@ -362,16 +371,25 @@ func (f *File) findPadding(data []byte, shoff, phnum uint64) error {
 			if s.off < alignUp(pos, s.Align) && f.findAlias(it.i) {
 				continue
 			}
-			if s.pad, err = gap(s.off, s.Align, fmt.Sprintf("section %d", it.i)); err != nil {
+			if s.pad, err = lead(s.off, s.Align, fmt.Sprintf("section %d", it.i)); err != nil {
 				return err
 			}
 			pos = s.off + uint64(len(s.Data))
 		}
+		end = pos
 	}
-	if !allZero(data[pos:]) {
-		return fmt.Errorf("%w: nonzero bytes after the last table at %#x", ErrFormat, pos)
+	if !allZero(data[end:]) {
+		f.trail = bytes.Clone(data[end:])
 	}
 	return nil
+}
+
+// A gap is the space before a section or header table beyond what its
+// alignment requires: n bytes, and the bytes from the end of the
+// previous contents when they are not all zero.
+type gap struct {
+	n    uint64
+	fill []byte
 }
 
 // findAlias records that section i lies inside the file bytes of an

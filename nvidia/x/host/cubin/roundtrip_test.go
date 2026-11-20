@@ -92,7 +92,7 @@ func TestRoundTrip(t *testing.T) {
 			continue
 		}
 		n++
-		if f.shpad != 0 || f.phpad != 0 || slices.ContainsFunc(f.Sections, func(s *Section) bool { return s.pad != 0 }) {
+		if f.shpad.n != 0 || f.phpad.n != 0 || slices.ContainsFunc(f.Sections, func(s *Section) bool { return s.pad.n != 0 }) {
 			padded++
 		}
 		if slices.ContainsFunc(f.Sections, func(s *Section) bool { return s.alias != nil }) {

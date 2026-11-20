@@ -136,7 +136,6 @@ func TestParseErrors(t *testing.T) {
 		{"big endian", mut(func(b []byte) { b[elf.EI_DATA] = byte(elf.ELFDATA2MSB) })},
 		{"section table past end", mut(func(b []byte) { b[40+3] = 0x7f })},
 		{"bad shstrndx", mut(func(b []byte) { b[62], b[63] = 0xff, 0x00 })},
-		{"trailing garbage", append(bytes.Clone(good), 1)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,6 +143,32 @@ func TestParseErrors(t *testing.T) {
 				t.Errorf("Parse = %v, want ErrFormat", err)
 			}
 		})
+	}
+}
+
+// TestNonzeroGaps checks that bytes the layout does not account for, in
+// a gap or after the last table, survive a round trip.
+func TestNonzeroGaps(t *testing.T) {
+	good := readHex(t, kernelsSM121a)
+	f, err := Parse(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The bytes before .text.bigparam's 128-byte alignment are padding.
+	s := f.Section(".text.bigparam")
+	gap := bytes.Clone(good)
+	gap[s.off-1] = 0xaa
+	gap = append(gap, 0xbb, 0xcc)
+	g, err := Parse(gap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out, gap) {
+		t.Errorf("round trip differs: %s", firstDiff(out, gap))
 	}
 }
 

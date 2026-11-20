@@ -70,6 +70,14 @@ type writer struct {
 	index    map[*Section]int
 	shoff    uint64
 	phoff    uint64
+	fills    []filler
+	end      uint64 // end of the last contents
+}
+
+// A filler is nonzero gap bytes the writer keeps at off.
+type filler struct {
+	off  uint64
+	data []byte
 }
 
 // names assigns name offsets, appending names that the string tables
@@ -246,16 +254,26 @@ func (w *writer) layout() error {
 	for i, s := range f.Sections {
 		w.index[s] = i
 	}
-	pos := uint64(ehdrSize)
+	pos, end := uint64(ehdrSize), uint64(ehdrSize)
+	w.fills = w.fills[:0]
+	fill := func(off uint64, g gap) {
+		if g.fill != nil && off-end == uint64(len(g.fill)) {
+			w.fills = append(w.fills, filler{end, g.fill})
+		}
+	}
 	for _, i := range order {
 		switch i {
 		case shTable:
-			w.shoff = pos + f.shpad
+			w.shoff = pos + f.shpad.n
+			fill(w.shoff, f.shpad)
 			pos = w.shoff + uint64(len(f.Sections))*shdrSize
+			end = pos
 			continue
 		case phTable:
-			w.phoff = pos + f.phpad
+			w.phoff = pos + f.phpad.n
+			fill(w.phoff, f.phpad)
 			pos = w.phoff + uint64(len(f.Progs))*phdrSize
+			end = pos
 			continue
 		}
 		s := f.Sections[i]
@@ -269,8 +287,10 @@ func (w *writer) layout() error {
 		case w.shares(i):
 			w.offs[i] = w.offs[w.index[s.alias]] + s.aliasAt
 		default:
-			w.offs[i] = alignUp(pos, s.Align) + s.pad
+			w.offs[i] = alignUp(pos, s.Align) + s.pad.n
+			fill(w.offs[i], s.pad)
 			pos = w.offs[i] + uint64(len(w.contents[i]))
+			end = pos
 		}
 	}
 	if len(f.Sections) > 0 {
@@ -279,6 +299,7 @@ func (w *writer) layout() error {
 	if len(f.Progs) == 0 {
 		w.phoff = f.phoff
 	}
+	w.end = end
 	if pos > maxFile || w.phoff > maxFile {
 		return fmt.Errorf("cubin: image exceeds %d bytes", uint64(maxFile))
 	}
@@ -334,7 +355,16 @@ func (w *writer) emit() []byte {
 	for i, b := range w.contents {
 		size = max(size, w.offs[i]+uint64(len(b)))
 	}
+	if w.f.trail != nil && size == w.end {
+		size += uint64(len(w.f.trail))
+	}
 	out := make([]byte, size)
+	if w.f.trail != nil && size == w.end+uint64(len(w.f.trail)) {
+		copy(out[w.end:], w.f.trail)
+	}
+	for _, x := range w.fills {
+		copy(out[x.off:], x.data)
+	}
 
 	h := out[:ehdrSize]
 	copy(h, f.Header.Ident[:])
