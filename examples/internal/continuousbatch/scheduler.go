@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/nn/logprob"
 )
 
 // Wave identifies one scheduler prefill or decode step wave and the request IDs
@@ -53,6 +54,9 @@ type Token struct {
 	StepID             uint64
 	AdmissionStepID    uint64
 	SettingsGeneration uint64
+	// LogProb is the token's log-probability as the step that drew it
+	// recorded it, or nil when the backend records none.
+	LogProb *logprob.Position
 }
 
 // State is the per-request state owned by the scheduler and passed to Backend.
