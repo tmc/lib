@@ -75,3 +75,12 @@ type Padded struct {
 	c uint32
 	_ [4]byte
 }
+
+// Interior pads a u32 out to where the device reads the pointer after it.
+//
+//cuda:kernelparams
+type Interior struct {
+	n uint32
+	_ [4]byte
+	p *byte
+}

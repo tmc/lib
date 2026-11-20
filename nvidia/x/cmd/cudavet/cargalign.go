@@ -249,9 +249,14 @@ func checkParamStructs(pass *analysis.Pass, decl *ast.GenDecl) {
 func checkParamStruct(pass *analysis.Pass, spec *ast.TypeSpec, typ types.Type, st *types.Struct) {
 	params := make([]kernel.Param, 0, st.NumFields())
 	fields := make([]*types.Var, 0, st.NumFields())
+	all := make([]*types.Var, st.NumFields())
+	var goOffsets []int64 // of fields, in the struct with its padding
 	supported := true
 	for i := range st.NumFields() {
-		f := st.Field(i)
+		all[i] = st.Field(i)
+	}
+	allOffsets := pass.TypesSizes.Offsetsof(all)
+	for i, f := range all {
 		if f.Name() == "_" {
 			continue // padding: it moves later fields but is no parameter
 		}
@@ -264,6 +269,7 @@ func checkParamStruct(pass *analysis.Pass, spec *ast.TypeSpec, typ types.Type, s
 		}
 		params = append(params, p)
 		fields = append(fields, f)
+		goOffsets = append(goOffsets, allOffsets[i])
 	}
 	if !supported || len(params) == 0 {
 		return
@@ -273,7 +279,6 @@ func checkParamStruct(pass *analysis.Pass, spec *ast.TypeSpec, typ types.Type, s
 		pass.Reportf(spec.Pos(), "cudakernel.NewSchema rejects these parameters: %v", err)
 		return
 	}
-	goOffsets := pass.TypesSizes.Offsetsof(fields)
 	misplaced := false
 	for i, f := range fields {
 		if want := int64(computed.Params[i].Offset); goOffsets[i] != want {

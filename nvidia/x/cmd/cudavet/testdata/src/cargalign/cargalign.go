@@ -67,3 +67,12 @@ type Counted struct {
 //
 //cuda:kernelparams
 type NotAStruct uint64 // want `NotAStruct is marked cuda:kernelparams but is not a struct type`
+
+// Overpadded puts the pointer at Go offset 16, where the device reads 8.
+//
+//cuda:kernelparams
+type Overpadded struct { // want `kernel parameter block Overpadded is 24 bytes in Go; cudakernel.Schema computes 16 total parameter bytes`
+	n uint32
+	_ [12]byte
+	p *byte // want `kernel parameter p is at Go offset 16; cudakernel.Schema places it at offset 8`
+}
