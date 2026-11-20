@@ -252,15 +252,16 @@ func TestZeroFile(t *testing.T) {
 	}
 }
 
-// TestConstructedSections checks that sections a caller builds and
-// appends to Sections are written from their Attrs and Relocs and placed
-// after the sections read.
+// TestConstructedSections checks that sections a caller builds, whether
+// appended to Sections directly or with AddSection, are written from
+// their Attrs and Relocs and placed after the sections read.
 func TestConstructedSections(t *testing.T) {
 	for _, add := range []struct {
 		name string
 		add  func(f *File, s *Section)
 	}{
 		{"append", func(f *File, s *Section) { f.Sections = append(f.Sections, s) }},
+		{"AddSection", func(f *File, s *Section) { f.AddSection(s) }},
 	} {
 		t.Run(add.name, func(t *testing.T) {
 			good := readHex(t, kernelsSM121a)
@@ -270,7 +271,7 @@ func TestConstructedSections(t *testing.T) {
 			}
 			n := len(f.Sections)
 			symtab := uint32(f.SectionIndex(".symtab"))
-			attrs := []elfinspect.NVInfoRecord{{Format: elfinspect.FormatSVal, Attr: 0x05, Value: []byte{1, 0, 0, 0, 32, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}}}
+			attrs := []elfinspect.NVInfoRecord{SVal(AttrMaxThreads, 1, 32, 1, 1)}
 			relocs := []Reloc{{Offset: 0x10, Sym: 1, Type: 0x38, Addend: 8}, {Offset: 0x20, Sym: 2, Type: 0x39}}
 			add.add(f, &Section{Name: ".nv.info.extra", Type: SHT_CUDA_INFO, Link: symtab, Align: 4, Attrs: attrs})
 			add.add(f, &Section{Name: ".rela.extra", Type: elf.SHT_RELA, Link: symtab, Align: 8, Entsize: relaSize, Relocs: relocs})
