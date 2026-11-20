@@ -30,7 +30,8 @@ func TestNativeServeStepF32Parity(t *testing.T) {
 		t.Fatal(err)
 	}
 	topo := mustCheckpointTopology(t, dir)
-	step, err := newCheckpointServeStep(dir, topo, 1, 2048, serveStepOptions{computeF32: true})
+	topo.ComputeDType = DTypeF32
+	step, err := NewCheckpointServeStep(dir, topo, 1, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}

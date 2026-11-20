@@ -63,7 +63,7 @@ func checkServeStepTopology(t *Topology) error {
 		return fmt.Errorf("activation %q: the device step runs SwiGLU (silu) only", t.Activation)
 	}
 	if t.DType != DTypeBF16 && t.DType != DTypeMXFP8 {
-		return fmt.Errorf("dtype %q: the device step stores bf16 or mxfp8 weights and computes in bfloat16", t.DType)
+		return fmt.Errorf("dtype %q: the device step stores bf16 or mxfp8 weights and computes in bfloat16 or float32", t.DType)
 	}
 	if t.Quant != nil && !strings.EqualFold(t.Quant.Method, "mxfp8") {
 		return fmt.Errorf("quant.method %q: the device step dequantizes only mxfp8 block-scaled weights", t.Quant.Method)

@@ -197,15 +197,18 @@ type Topology struct {
 	RopeScaling       *RopeScaling `json:"rope_scaling,omitempty"`
 	NormEps           float64      `json:"norm_eps"`
 	DType             DType        `json:"dtype"`
-	Activation        ActKind      `json:"activation,omitempty"`
-	TieWordEmbeddings bool         `json:"tie_word_embeddings,omitempty"`
-	EOSTokenIDs       []int32      `json:"eos_token_ids,omitempty"`
-	SlidingWindow     int          `json:"sliding_window,omitempty"`
-	GlobalAttnEveryN  int          `json:"global_attn_every_n,omitempty"`
-	Layers            []LayerSpec  `json:"layers"`
-	MoE               *MoESpec     `json:"moe,omitempty"`
-	Quant             *QuantSpec   `json:"quant,omitempty"`
-	Draft             *DraftSpec   `json:"draft,omitempty"`
+	// ComputeDType is the dtype of activations, KV cache and matrix
+	// multiplies: bf16 (or empty), or f32 over bf16 weights.
+	ComputeDType      DType       `json:"compute_dtype,omitempty"`
+	Activation        ActKind     `json:"activation,omitempty"`
+	TieWordEmbeddings bool        `json:"tie_word_embeddings,omitempty"`
+	EOSTokenIDs       []int32     `json:"eos_token_ids,omitempty"`
+	SlidingWindow     int         `json:"sliding_window,omitempty"`
+	GlobalAttnEveryN  int         `json:"global_attn_every_n,omitempty"`
+	Layers            []LayerSpec `json:"layers"`
+	MoE               *MoESpec    `json:"moe,omitempty"`
+	Quant             *QuantSpec  `json:"quant,omitempty"`
+	Draft             *DraftSpec  `json:"draft,omitempty"`
 }
 
 // TensorSpec describes an expected checkpoint or runtime tensor on a specific EP rank.
@@ -269,6 +272,7 @@ type rawConfigUnion struct {
 	LayerNormEps      float64         `json:"layer_norm_eps"`
 	DType             string          `json:"dtype"`
 	TorchDType        string          `json:"torch_dtype"`
+	ComputeDType      string          `json:"compute_dtype"`
 	Activation        string          `json:"activation"`
 	HiddenAct         string          `json:"hidden_act"`
 	TieWordEmbeddings bool            `json:"tie_word_embeddings"`
@@ -395,6 +399,13 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 	}
 	if t.DType == "" {
 		t.DType = DTypeBF16
+	}
+	if raw.ComputeDType != "" {
+		dt, err := ParseDType(raw.ComputeDType)
+		if err != nil {
+			return nil, fmt.Errorf("compute_dtype: %w", err)
+		}
+		t.ComputeDType = dt
 	}
 
 	if t.Quant == nil && len(raw.QuantizationConfig) > 0 {
@@ -794,6 +805,15 @@ func (t *Topology) Validate() error {
 
 	if err := t.validateQuant(); err != nil {
 		return err
+	}
+	switch t.ComputeDType {
+	case "", DTypeBF16:
+	case DTypeF32:
+		if t.DType != DTypeBF16 {
+			return fmt.Errorf("compute_dtype f32 needs dtype bf16, got %q", t.DType)
+		}
+	default:
+		return fmt.Errorf("unsupported compute_dtype %q: want bf16 or f32", t.ComputeDType)
 	}
 	isMXFP8 := t.DType == DTypeMXFP8 || (t.Quant != nil && strings.EqualFold(t.Quant.Method, "mxfp8"))
 	if isMXFP8 {

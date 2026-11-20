@@ -302,19 +302,11 @@ type CheckpointServeStep struct {
 // positions. The step executes topology t, not dir/config.json; see
 // [LoadCheckpointTopology]. It refuses a topology its fixed device body
 // cannot run, naming the field, and t is not modified.
-func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (*CheckpointServeStep, error) {
-	return newCheckpointServeStep(dir, t, slots, maxSeqLen, serveStepOptions{})
-}
-
-// serveStepOptions selects step variants that Topology does not yet name.
-type serveStepOptions struct {
-	// computeF32 runs the float32-compute step: bfloat16 weights, float32
-	// activations and KV cache, and every matrix multiply in float32 by
-	// ServeMatmulW16 rather than cuBLASLt.
-	computeF32 bool
-}
-
-func newCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int, opts serveStepOptions) (_ *CheckpointServeStep, err error) {
+//
+// With t.ComputeDType f32 the step keeps bfloat16 weights but holds
+// activations and KV cache in float32 and runs every matrix multiply in
+// float32 (ServeMatmulW16 rather than cuBLASLt).
+func NewCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int) (_ *CheckpointServeStep, err error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("checkpoint serve step: empty checkpoint directory")
 	}
@@ -418,7 +410,7 @@ func newCheckpointServeStep(dir string, t *Topology, slots, maxSeqLen int, opts 
 		attnThreads:      serveAttentionThreads,
 		splitKVFactor:    1,
 		weightsLoadCount: 1,
-		f32:              opts.computeF32,
+		f32:              topo.ComputeDType == DTypeF32,
 	}
 	for i := slots - 1; i >= 0; i-- {
 		s.freeSlot = append(s.freeSlot, i)

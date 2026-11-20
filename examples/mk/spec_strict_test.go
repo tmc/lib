@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,12 @@ func TestParseTopologyStrict(t *testing.T) {
 		{"native fp8 scale format", `{` + nativeHead + `,"dtype":"fp8_e4m3","quant":{"method":"fp8","scale_format":"f32"}}`, "no mk loader reads fp8 scale formats", nil},
 		{"native fp8 block", `{` + nativeHead + `,"dtype":"fp8_e4m3","quant":{"method":"fp8","block_size":128}}`, "per-tensor fp8 scales only", nil},
 		{"native fp8 without quant", `{` + nativeHead + `,"dtype":"fp8_e4m3"}`, "needs quant.method fp8", nil},
+		{"compute f32", `{` + nativeHead + `,"compute_dtype":"f32"}`, "", func(t *Topology) bool { return t.ComputeDType == DTypeF32 && t.DType == DTypeBF16 }},
+		{"compute absent", `{` + nativeHead + `}`, "", func(t *Topology) bool { return t.ComputeDType == "" }},
+		{"compute f32 over mxfp8", `{` + nativeHead + `,"compute_dtype":"f32","quant":{"method":"mxfp8"}}`, "compute_dtype f32 needs dtype bf16", nil},
+		{"compute f32 over f32", `{` + nativeHead + `,"dtype":"f32","compute_dtype":"f32"}`, "compute_dtype f32 needs dtype bf16", nil},
+		{"compute fp8", `{` + nativeHead + `,"compute_dtype":"fp8_e4m3"}`, `unsupported compute_dtype "fp8_e4m3"`, nil},
+		{"compute fp16", `{` + nativeHead + `,"compute_dtype":"fp16"}`, `compute_dtype: unsupported dtype "fp16"`, nil},
 		{"native unknown quant", `{` + nativeHead + `,"quant":{"method":"int4"}}`, `unsupported quant.method "int4"`, nil},
 	}
 	for _, tt := range tests {
@@ -85,5 +92,23 @@ func TestExternalTopologyFixture(t *testing.T) {
 	}
 	if err := checkServeStepTopology(topo); err != nil {
 		t.Fatalf("device step refuses the fixture: %v", err)
+	}
+}
+
+func TestTopologyComputeDTypeRoundTrip(t *testing.T) {
+	topo, err := ParseTopologyJSON(strings.NewReader(`{` + nativeHead + `,"compute_dtype":"f32"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(topo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"compute_dtype":"f32"`) {
+		t.Errorf("marshaled topology %s lacks compute_dtype", b)
+	}
+	topo.ComputeDType = ""
+	if b, _ = json.Marshal(topo); strings.Contains(string(b), "compute_dtype") {
+		t.Errorf("bf16-default topology marshals compute_dtype: %s", b)
 	}
 }

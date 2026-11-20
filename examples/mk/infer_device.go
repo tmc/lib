@@ -196,15 +196,14 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 		}
 	}
 	maxSeq := max(len(prompt), len(f.prompt)) + f.maxTokens + 1
-	var opts serveStepOptions
-	switch f.computeDType {
-	case "", "bf16":
-	case "f32":
-		opts.computeF32 = true
-	default:
-		return fmt.Errorf("infer -device: -compute-dtype %q: want bf16 or f32", f.computeDType)
+	if f.computeDType != "" {
+		dt, err := ParseDType(f.computeDType)
+		if err != nil {
+			return fmt.Errorf("infer -device: -compute-dtype: %w", err)
+		}
+		topo.ComputeDType = dt
 	}
-	step, err := newCheckpointServeStep(f.model, topo, 1, maxSeq, opts)
+	step, err := NewCheckpointServeStep(f.model, topo, 1, maxSeq)
 	if err != nil {
 		return fmt.Errorf("infer -device: %w", err)
 	}
