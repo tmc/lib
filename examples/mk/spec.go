@@ -1439,13 +1439,13 @@ func (t *Topology) EffectiveKVDType() DType {
 }
 
 // kvCacheBytes returns the bytes that elems KV cache elements of dtype dt
-// occupy. fp8_e4m3 (and mxfp8) KV holds one byte per element and a ue8m0
-// scale byte per 32-element block.
+// occupy, for dt a KV dtype Topology.Validate accepts. fp8_e4m3 KV holds
+// one byte per element and a ue8m0 scale byte per 32-element block.
 func kvCacheBytes(elems int64, dt DType) int64 {
 	switch dt {
 	case DTypeF32:
 		return 4 * elems
-	case DTypeFP8E4M3, DTypeMXFP8:
+	case DTypeFP8E4M3:
 		return elems + (elems+31)/32
 	default:
 		return 2 * elems
