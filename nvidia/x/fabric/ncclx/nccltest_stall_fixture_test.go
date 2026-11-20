@@ -3,16 +3,19 @@ package ncclx
 import (
 	"context"
 	"errors"
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nccl"
-	"github.com/tmc/lib/nvidia/nvml"
-	"github.com/tmc/lib/nvidia/x/cuda/lock"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/nccl"
+	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/cuda/lock"
 )
 
 // withTwoCUDALease admits the native helper's first driver call only after
@@ -25,15 +28,39 @@ func withTwoCUDALease(getenv func(string) string, run func()) error {
 	return nil
 }
 
-func TestTwoCUDAInheritedAdmission(t *testing.T) {
-	checkUnloaded := func() {
-		t.Helper()
-		if driver.Loaded() || nvml.Loaded() || nccl.Loaded() {
+// requireNoNativeLibs checks that the test runs without loading CUDA, NVML, or
+// NCCL. Library loading is process-wide, so when an earlier test in the same
+// binary has already loaded one, it runs the test alone in a fresh process and
+// reports true; the caller then returns.
+func requireNoNativeLibs(t *testing.T) (ranInChild bool) {
+	t.Helper()
+	loaded := func() bool {
+		return driver.Loaded() || nvml.Loaded() || nccl.Loaded()
+	}
+	if loaded() {
+		if os.Getenv("NCCLX_NO_NATIVE_LIBS_CHILD") != "" {
+			t.Fatalf("native libraries already loaded in fresh child: driver=%v nvml=%v nccl=%v", driver.Loaded(), nvml.Loaded(), nccl.Loaded())
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), "NCCLX_NO_NATIVE_LIBS_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" ") {
+			t.Fatalf("%s in a fresh process: %v\n%s", t.Name(), err, out)
+		}
+		return true
+	}
+	t.Cleanup(func() {
+		if loaded() {
 			t.Errorf("native libraries loaded: driver=%v nvml=%v nccl=%v", driver.Loaded(), nvml.Loaded(), nccl.Loaded())
 		}
+	})
+	return false
+}
+
+func TestTwoCUDAInheritedAdmission(t *testing.T) {
+	if requireNoNativeLibs(t) {
+		return
 	}
-	checkUnloaded()
-	t.Cleanup(checkUnloaded)
 	dir := filepath.Join(t.TempDir(), "lock")
 	lease, err := lock.Acquire(context.Background(), lock.WithDir(dir), lock.WithLabel(t.Name()))
 	if err != nil {
