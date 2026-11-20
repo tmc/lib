@@ -39,6 +39,10 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 		model       = fs.String("model", "", "model name sent in requests (required)")
 		tracePath   = fs.String("trace", "", "trace `file`, one task per line")
 		synth       = fs.String("synth", "", "replay a synthetic `shape` instead: decode-heavy, dynamic, prefill-heavy or long-session")
+		mooncake    = fs.String("mooncake", "", "replay a Mooncake FAST'25 `trace` instead, at its recorded arrivals: toolagent (downloaded into -mooncake-dir) or a trace file; -tasks takes its first n requests")
+		mooncakeDir = fs.String("mooncake-dir", defaultMooncakeDir(), "`dir` the -mooncake trace is downloaded into")
+		sloTTFT     = fs.Duration("slo-ttft", 0, "with -slo-itl, the time to first token a request must meet to attain the SLO")
+		sloITL      = fs.Duration("slo-itl", 0, "with -slo-ttft, the mean inter-token latency a request must meet to attain the SLO")
 		tasksN      = fs.Int("tasks", 0, "use the first `n` tasks of the trace (0: all; -synth: 8, or 32 for long-session)")
 		seed        = fs.Uint64("seed", 1, "seed of the warm-start draws and of -synth")
 		vocab       = fs.String("vocab", "", "tokenizer.json `file` whose single-token words form the token pool (required for token prompts)")
@@ -62,8 +66,17 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *url == "" || *model == "" || *out == "" || (*tracePath == "") == (*synth == "") {
-		return errors.New("usage: servebench trace -url URL -model NAME -out DIR (-trace FILE | -synth SHAPE) [flags]")
+	sources := 0
+	for _, s := range []string{*tracePath, *synth, *mooncake} {
+		if s != "" {
+			sources++
+		}
+	}
+	if *url == "" || *model == "" || *out == "" || sources != 1 {
+		return errors.New("usage: servebench trace -url URL -model NAME -out DIR (-trace FILE | -synth SHAPE | -mooncake TRACE) [flags]")
+	}
+	if (*sloTTFT > 0) != (*sloITL > 0) {
+		return errors.New("-slo-ttft and -slo-itl go together")
 	}
 	var sessionFlags []string
 	fs.Visit(func(f *flag.Flag) {
@@ -77,7 +90,14 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 	} else if len(sessionFlags) > 0 {
 		return fmt.Errorf("%s apply only to -synth long-session", strings.Join(sessionFlags, ", "))
 	}
-	tasks, err := loadTraceTasks(*tracePath, *synth, *tasksN, *seed, long)
+	var tasks []*agenttrace.Task
+	var err error
+	if *mooncake != "" {
+		tasks, err = loadMooncake(*mooncake, *mooncakeDir, *tasksN, *seed)
+		*tracePath = *mooncake
+	} else {
+		tasks, err = loadTraceTasks(*tracePath, *synth, *tasksN, *seed, long)
+	}
 	if err != nil {
 		return err
 	}
@@ -153,6 +173,7 @@ func traceCmd(args []string, stdout, stderr io.Writer) error {
 			sum.Warmups++
 		}
 	}
+	sum.LongestStallMs, sum.SLO = latencySLO(res.Records, *sloTTFT, *sloITL)
 	all, noWarm := res.Ideal(true), res.Ideal(false)
 	sum.IdealAll = reuseJSON(all)
 	sum.IdealNoWarmup = reuseJSON(noWarm)
@@ -212,6 +233,8 @@ type traceSummary struct {
 	CeilingRecorded  reuse             `json:"ceiling_recorded_order"`
 	CeilingError     string            `json:"ceiling_error,omitempty"`
 	LostReuse        *float64          `json:"lost_reuse"`
+	LongestStallMs   float64           `json:"longest_decode_stall_ms"` // longest wait between streamed tokens of a measured request
+	SLO              *slo              `json:"slo,omitempty"`
 	Score            *agenttrace.Score `json:"score,omitempty"`
 	ScoreError       string            `json:"score_error,omitempty"`
 }
@@ -235,6 +258,7 @@ type traceRequest struct {
 
 	TTFTNs           int64  `json:"ttft_ns"`           // 0 if no first token
 	E2ENs            int64  `json:"e2e_ns"`            // 0 if the request failed
+	MaxITLNs         int64  `json:"max_itl_ns"`        // longest wait between streamed tokens; 0 if fewer than two
 	CompletionTokens int    `json:"completion_tokens"` // 0 if the request failed
 	OutputSHA256     string `json:"output_sha256"`     // "sha256:<hex>" of the generated text; "" if the request failed
 
@@ -280,6 +304,7 @@ func traceRequestRow(r *agenttrace.Record) traceRequest {
 	if !q.End.IsZero() {
 		row.E2ENs = int64(q.End.Sub(q.Start))
 	}
+	row.MaxITLNs = int64(q.MaxTokenGap)
 	row.CompletionTokens = q.CompletionTokens
 	if q.OutputSHA256 != "" {
 		row.OutputSHA256 = "sha256:" + q.OutputSHA256
@@ -358,8 +383,12 @@ func (s *traceSummary) line() string {
 	} else if s.Server != nil {
 		h = "n/a (" + s.Server.Reason + ")"
 	}
-	return fmt.Sprintf("c=%d tasks=%d requests=%d failed=%d empty_visible=%d warmups=%d skipped=%d h=%s h*=%s h*_recorded=%s lost=%s prompt_mismatches=%d/%d",
-		s.Concurrency, s.Admitted, s.Requests, s.FailedRequests, s.EmptyVisible, s.Warmups, s.Skipped, h, f(s.IdealAll.Rate), f(s.CeilingRecorded.Rate), f(s.LostReuse), s.PromptMismatches, s.PromptChecks)
+	line := fmt.Sprintf("c=%d tasks=%d requests=%d failed=%d empty_visible=%d warmups=%d skipped=%d h=%s h*=%s h*_recorded=%s lost=%s prompt_mismatches=%d/%d longest_stall_ms=%.1f",
+		s.Concurrency, s.Admitted, s.Requests, s.FailedRequests, s.EmptyVisible, s.Warmups, s.Skipped, h, f(s.IdealAll.Rate), f(s.CeilingRecorded.Rate), f(s.LostReuse), s.PromptMismatches, s.PromptChecks, s.LongestStallMs)
+	if s.SLO != nil {
+		line += fmt.Sprintf(" slo=%d/%d", s.SLO.Attained, s.SLO.Requests)
+	}
+	return line
 }
 
 // loadTraceTasks reads the first n tasks of the trace at path, or
@@ -546,6 +575,9 @@ func (s *traceSender) Send(ctx context.Context, q *agenttrace.Request) (*agenttr
 		End:              t0.Add(time.Duration(r.E2E * float64(time.Second))),
 		OutputSHA256:     r.OutputSHA256,
 	}
+	for _, g := range r.ITL {
+		resp.MaxTokenGap = max(resp.MaxTokenGap, time.Duration(g*float64(time.Second)))
+	}
 	if r.Outcome == outcomeEmptyVisible {
 		s.mu.Lock()
 		s.emptyVisible++
@@ -609,4 +641,84 @@ func flattenMessages(raw []json.RawMessage) ([]map[string]string, error) {
 		out = append(out, map[string]string{"role": msg.Role, "content": b.String()})
 	}
 	return out, nil
+}
+
+// An slo is the latency SLO attainment of a replay's measured requests
+// (warm-start requests excluded): the fraction whose time to first token
+// and mean inter-token latency both meet their bounds. A failed request
+// does not attain it.
+type slo struct {
+	TTFTMs     float64 `json:"ttft_ms"`
+	MeanITLMs  float64 `json:"mean_itl_ms"`
+	Requests   int     `json:"requests"`
+	Attained   int     `json:"attained"`
+	Attainment float64 `json:"attainment"`
+}
+
+// latencySLO returns the longest decode stall of recs' measured requests,
+// in milliseconds, and their attainment of the SLO ttft and itl, or nil
+// when they are zero.
+func latencySLO(recs []agenttrace.Record, ttft, itl time.Duration) (float64, *slo) {
+	var stall time.Duration
+	var s *slo
+	if ttft > 0 {
+		s = &slo{TTFTMs: ms(ttft), MeanITLMs: ms(itl)}
+	}
+	for i := range recs {
+		r := &recs[i]
+		if r.Warmup {
+			continue
+		}
+		q := r.Response
+		if q != nil {
+			stall = max(stall, q.MaxTokenGap)
+		}
+		if s == nil {
+			continue
+		}
+		s.Requests++
+		if r.Err != nil || q == nil || q.FirstToken.IsZero() || q.End.IsZero() {
+			continue
+		}
+		mean := time.Duration(0)
+		if q.CompletionTokens > 1 {
+			mean = q.End.Sub(q.FirstToken) / time.Duration(q.CompletionTokens-1)
+		}
+		if q.FirstToken.Sub(q.Start) <= ttft && mean <= itl {
+			s.Attained++
+		}
+	}
+	if s != nil && s.Requests > 0 {
+		s.Attainment = float64(s.Attained) / float64(s.Requests)
+	}
+	return ms(stall), s
+}
+
+func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+
+// loadMooncake reads the first n requests of the Mooncake trace name (see
+// mooncakeTrace), all of them if n is 0, as one task.
+func loadMooncake(name, dir string, n int, seed uint64) ([]*agenttrace.Task, error) {
+	path, err := mooncakeTrace(name, dir)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	t, err := agenttrace.ReadMooncake(f, n, seed)
+	if err != nil {
+		return nil, err
+	}
+	return []*agenttrace.Task{t}, nil
+}
+
+func defaultMooncakeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "mooncake-fast25"
+	}
+	return filepath.Join(home, "tmp", "mooncake-fast25")
 }

@@ -41,6 +41,11 @@ type Response struct {
 	FirstToken time.Time // first token received; zero if none
 	End        time.Time // response complete; zero if unknown
 
+	// MaxTokenGap is the longest wait between two consecutive streamed
+	// tokens, a decode stall the client saw; zero if fewer than two
+	// arrived.
+	MaxTokenGap time.Duration
+
 	OutputSHA256 string // hex SHA-256 of the generated text, if the sender computes it
 }
 

@@ -9,7 +9,7 @@
 //	servebench compare [-allow-contended] [-allow-clock-drift] [-require-environment] A.json[,A2.json...] B.json[,B2.json...]
 //	servebench summary R.json
 //	servebench mock [-addr A] [-ttft D] [-itl D] [-chunk N] [-diverge-at N] [-cache=false]
-//	servebench trace -url URL -model ID -out DIR (-trace FILE | -synth SHAPE) [-vocab tokenizer.json] [-session-* flags] [flags]
+//	servebench trace -url URL -model ID -out DIR (-trace FILE | -synth SHAPE | -mooncake TRACE) [-vocab tokenizer.json] [-session-* flags] [flags]
 //
 // Run sends streaming requests to URL/v1/chat/completions (or
 // URL/v1/completions with -api completions) at each concurrency level in
@@ -172,11 +172,27 @@
 // waits, which -max-user-delay clips (120 s by default): to keep them longer
 // than a server's TTL, pass -max-user-delay 0 and scale all waits together
 // with -delay-scale.
+//
+// -mooncake replays a Mooncake FAST'25 trace (agenttrace.ReadMooncake):
+// "toolagent" downloads the tool-and-agent trace from
+// github.com/kvcache-ai/Mooncake at a pinned commit into -mooncake-dir
+// (default ~/tmp/mooncake-fast25) and checks its SHA-256; it is never
+// vendored. Any other value is a trace file. Its requests go out at their
+// recorded arrivals, an open loop that -concurrency does not limit;
+// -delay-scale compresses time, -tasks takes the first n requests, and
+// -tokens-per-block scales the 512-token blocks down as it does any
+// trace's.
+//
 // Trace writes the lifecycle log, trie-lifecycle-0.jsonl, scored as the
 // reference score.py scores it, and summary.json: the server's prefix-cache
 // hit rate over the run from /metrics (h), the ideal-cache hit rate over
 // the same requests at send time (h*), the ideal ceiling of the tasks in
-// recorded order, and the lost reuse 1 - h/h*.
+// recorded order, the lost reuse 1 - h/h*, and the longest decode stall,
+// the longest wait between two streamed tokens of any measured
+// (not warm-start) request. With -slo-ttft and -slo-itl, it adds the SLO
+// attainment: the fraction of measured requests whose time to first token
+// and mean inter-token latency both meet their bounds, failed requests
+// counting as misses.
 //
 // Trace also writes requests.jsonl, one JSON object per request sent,
 // warm-start requests included, ordered by task, cycle, agent and index.
@@ -191,6 +207,7 @@
 //	ideal_cached_tokens   tokens an ideal cache held at send time (0 for chat prompts)
 //	ttft_ns               time to the first text chunk (0 if none)
 //	e2e_ns                time to [DONE] (0 if the request failed)
+//	max_itl_ns            the longest wait between streamed tokens (0 if fewer than two)
 //	completion_tokens     generated tokens (0 if the request failed)
 //	output_sha256         "sha256:" and the hex SHA-256 of the generated text ("" if the request failed)
 //	schema                "servebench.trace-request.v1"
