@@ -197,12 +197,13 @@
 // eg_emu_mbar_wait_sem and others in mbarsem.h) take EG_EMU_RELAXED and
 // EG_EMU_SCOPE_CLUSTER. Run ignores them, as a host thread sees every
 // write after any wait; CheckHazards gives a .relaxed arrive or wait no
-// edge unless eg_emu_fence_acq_rel promotes it, and an arrive from another
-// CTA an edge only at .cluster scope. ptxas emits the same SASS on sm_121a
-// for .relaxed and .release CTA arrives, so a GPU run cannot show the
-// difference. A .release.cluster arrive from another CTA observed by a .cta
-// wait synchronizes unless [Launch.StrictScopes] is set: the letter of the
-// PTX memory model says it does not, but cluster pipelines rely on it.
+// edge unless eg_emu_fence_acq_rel promotes it, at the narrower of the
+// fence's scope and its own, and an arrive from another CTA an edge only
+// when both it and the wait are .cluster scope. ptxas emits the same SASS
+// on sm_121a for .relaxed and .release CTA arrives, so a GPU run cannot
+// show the difference. [Launch.PermissiveScopes] lets a .release.cluster
+// arrive from another CTA synchronize with a .cta wait, as some cluster
+// pipelines assume; the PTX memory model gives that pair no edge.
 //
 // Under [Schedule.Fibers] on arm64 the lanes of a warp are fibers on one
 // host thread and switch only at warp and block synchronization, spin

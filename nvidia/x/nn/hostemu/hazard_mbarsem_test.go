@@ -34,7 +34,8 @@ __global__ void k(float* out) {
 
 // clusterSemSrc has thread 0 of CTA rank 1 write CTA rank 0's shared
 // memory and arrive on rank 0's mbarrier, with qualifiers ARRIVE, and
-// thread 0 of rank 0 wait, with WAIT, and read it.
+// thread 0 of rank 0 wait, with WAIT, and read it. ARRIVE_FENCE and
+// WAIT_FENCE add a fence.acq_rel.cluster on either side.
 const clusterSemSrc = `
 __global__ void k(int* out) {
     __shared__ int data[32];
@@ -45,10 +46,16 @@ __global__ void k(int* out) {
     if (rank == 1 && threadIdx.x == 0) {
         auto peer = eg_emu_map_shared_rank(data, 0);
         peer[0] = 5;
+#if ARRIVE_FENCE
+        eg_emu_fence_acq_rel(EG_EMU_SCOPE_CLUSTER);
+#endif
         eg_emu_mbar_arrive_cluster_sem(eg_emu_map_shared_rank(&bar[0], 0), 1, ARRIVE);
     }
     if (rank == 0 && threadIdx.x == 0) {
         eg_emu_mbar_wait_sem(&bar[0], 0, WAIT);
+#if WAIT_FENCE
+        eg_emu_fence_acq_rel(EG_EMU_SCOPE_CLUSTER);
+#endif
         out[0] = data[0];
     }
     eg_emu_cluster_sync();
@@ -57,7 +64,8 @@ __global__ void k(int* out) {
 // TestHazardMBarrierOrdering checks the mbarrier ordering model: a
 // .relaxed arrive or wait makes no happens-before edge unless a
 // fence.acq_rel promotes it, and an arrive from another CTA synchronizes
-// only at .cluster scope. On sm_121a ptxas emits the same SASS for .relaxed
+// only at .cluster scope. A fence promotes a relaxed operation only to
+// the narrower of its own scope and the operation's. On sm_121a ptxas emits the same SASS for .relaxed
 // and .release CTA arrives, so the model is the only check of these
 // qualifiers. The mutate cases break one rule in the detector and must flip
 // their case's verdict.
@@ -65,7 +73,7 @@ func TestHazardMBarrierOrdering(t *testing.T) {
 	tests := []struct {
 		name     string
 		cluster  bool
-		strict   bool
+		loose    bool
 		flags    []string
 		wantRace bool
 		wantWhy  string
@@ -79,8 +87,12 @@ func TestHazardMBarrierOrdering(t *testing.T) {
 		{name: "cluster arrive, cluster wait", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "EG_EMU_SCOPE_CLUSTER"), wantRace: false},
 		{name: "cta arrive to peer CTA", cluster: true, flags: sem("0", "EG_EMU_SCOPE_CLUSTER"), wantRace: true, wantWhy: "is .cta-scoped and does not reach"},
 		{name: "mutate: no scope rule", cluster: true, flags: sem("0", "EG_EMU_SCOPE_CLUSTER", "-DEG_EMU_HB_MUTATE=2"), wantRace: false},
-		{name: "cluster arrive, cta wait", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "0"), wantRace: false},
-		{name: "cluster arrive, cta wait, strict", cluster: true, strict: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "0"), wantRace: true, wantWhy: "wait is .cta-scoped"},
+		{name: "cluster arrive, cta wait", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "0"), wantRace: true, wantWhy: "wait is .cta-scoped"},
+		{name: "cluster arrive, cta wait, permissive", cluster: true, loose: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "0"), wantRace: false},
+		{name: "cluster fence then relaxed cluster arrive", cluster: true, flags: sem("EG_EMU_RELAXED|EG_EMU_SCOPE_CLUSTER", "EG_EMU_SCOPE_CLUSTER", "-DARRIVE_FENCE=1"), wantRace: false},
+		{name: "cluster fence then relaxed cta arrive", cluster: true, flags: sem("EG_EMU_RELAXED", "EG_EMU_SCOPE_CLUSTER", "-DARRIVE_FENCE=1"), wantRace: true, wantWhy: "is .cta-scoped and does not reach"},
+		{name: "relaxed cluster wait then cluster fence", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "EG_EMU_RELAXED|EG_EMU_SCOPE_CLUSTER", "-DWAIT_FENCE=1"), wantRace: false},
+		{name: "relaxed cta wait then cluster fence", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "EG_EMU_RELAXED", "-DWAIT_FENCE=1"), wantRace: true, wantWhy: "wait is .cta-scoped"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,7 +102,7 @@ func TestHazardMBarrierOrdering(t *testing.T) {
 				src, launch = clusterSemSrc, Launch{Grid: Dim3{X: 2}, Block: Dim3{X: 32}, Cluster: 2, SharedBytes: 1024}
 			}
 			launch.Flags = tt.flags
-			launch.StrictScopes = tt.strict
+			launch.PermissiveScopes = tt.loose
 			rep := checkHazards(t, src, launch)
 			if got := rep.Has(HazardSharedRace); got != tt.wantRace {
 				t.Fatalf("Has(%q) = %v, want %v (hazards: %+v)", HazardSharedRace, got, tt.wantRace, rep.Hazards)
@@ -106,5 +118,5 @@ func TestHazardMBarrierOrdering(t *testing.T) {
 }
 
 func sem(arrive, wait string, extra ...string) []string {
-	return append([]string{fmt.Sprintf("-DARRIVE=%s", arrive), fmt.Sprintf("-DWAIT=%s", wait)}, extra...)
+	return append([]string{fmt.Sprintf("-DARRIVE=(%s)", arrive), fmt.Sprintf("-DWAIT=(%s)", wait)}, extra...)
 }

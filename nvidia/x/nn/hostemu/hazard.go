@@ -99,9 +99,12 @@ type Launch struct {
 	Flags       []string // extra C++ compiler flags
 	Mock        bool     // also include sgl_mock.h
 
-	// StrictScopes makes a .release.cluster mbarrier arrive from another
-	// CTA, observed by a .cta-scoped wait, not synchronize.
-	StrictScopes bool
+	// PermissiveScopes makes a .release.cluster mbarrier arrive from
+	// another CTA, observed by a .cta-scoped wait, synchronize. The PTX
+	// memory model gives that pair no edge, and by default the checker
+	// reports the accesses it would order; some cluster pipelines rely on
+	// it all the same.
+	PermissiveScopes bool
 }
 
 // Arg describes a kernel argument passed to CheckHazards.
@@ -168,8 +171,8 @@ func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (
 	fullSrc.WriteString(instrumented)
 
 	flags := append([]string{"-DEG_EMU_HAZARD_CHECK"}, launch.Flags...)
-	if launch.StrictScopes {
-		flags = append(flags, "-DEG_EMU_STRICT_SCOPES")
+	if launch.PermissiveScopes {
+		flags = append(flags, "-DEG_EMU_PERMISSIVE_SCOPES")
 	}
 	_, runErr := Run(ctx, dir, Program{
 		Source:  fullSrc.String(),

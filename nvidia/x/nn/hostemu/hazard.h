@@ -384,12 +384,13 @@ inline thread_local int eg_emu_tid = 0;
 
 // Per-thread state of the mbarrier ordering model: the clock a release
 // fence published for later relaxed arrives, the contributions a relaxed
-// wait observed for a later acquire fence, and the edges that the
+// wait observed for a later acquire fence, each with the wait's scope,
+// and the edges that the
 // qualifiers dropped, kept to explain a race.
 inline thread_local eg_emu_vc eg_emu_hb_fence_rel;
 inline thread_local bool eg_emu_hb_fence_rel_valid = false;
 inline thread_local unsigned eg_emu_hb_fence_rel_scope = 0;
-inline thread_local std::vector<eg_emu_mbar_release> eg_emu_hb_relaxed_acq;
+inline thread_local std::vector<std::pair<eg_emu_mbar_release, unsigned>> eg_emu_hb_relaxed_acq;
 inline thread_local std::vector<std::pair<eg_emu_vc, std::string>> eg_emu_hb_dropped;
 inline thread_local int eg_emu_gid = 0;
 inline thread_local eg_emu_hazard_block* eg_emu_cur_hb = nullptr;
@@ -475,9 +476,11 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
             << (write ? "writer " : "reader ") << eg_emu_hb_who(me) << " and " << (earlier_write ? "writer " : "reader ")
             << eg_emu_hb_who(e) << ": no happens-before edge";
         if (!(me.agent & eg_emu_agent_async))
-            for (const auto& [vc, why] : eg_emu_hb_dropped)
-                if (e.clk <= vc.get(e.agent)) {
-                    oss << "; an mbarrier edge would order them, but " << why;
+            // The newest drop first: a fence that promotes a relaxed wait
+            // may drop its edge again, for a narrower reason.
+            for (auto it = eg_emu_hb_dropped.rbegin(); it != eg_emu_hb_dropped.rend(); ++it)
+                if (e.clk <= it->first.get(e.agent)) {
+                    oss << "; an mbarrier edge would order them, but " << it->second;
                     break;
                 }
         eg_emu_record_hazard("shared_memory_race", hb->cta_id, me.tid, e.tid, off, oss.str());
@@ -849,10 +852,9 @@ inline void eg_emu_hb_mbar_tx(eg_emu_block* b, const void* bar, int64_t phase, i
 // gives it: the arrive must be a release, and each side's scope must
 // include the other thread. Otherwise why says what dropped the edge.
 //
-// One pairing is permissive unless EG_EMU_STRICT_SCOPES is defined: a
-// .release.cluster arrive from another CTA, observed by a .cta wait. It
-// is a race by the letter of the rule, but cluster pipelines rely on it,
-// and whether it is meant to synchronize is not settled.
+// A .release.cluster arrive from another CTA, observed by a .cta wait, is
+// a race by the letter of the rule; EG_EMU_PERMISSIVE_SCOPES makes it
+// synchronize, for cluster pipelines that rely on it.
 inline bool eg_emu_hb_synchronizes(const eg_emu_mbar_release& r, unsigned wait_scope, std::string* why) {
     if (r.agent) return true;
     const bool same_cta = r.rank == eg_emu_rank;
@@ -867,7 +869,7 @@ inline bool eg_emu_hb_synchronizes(const eg_emu_mbar_release& r, unsigned wait_s
         oss << "the arrive of thread " << r.gid % eg_emu_cur_hc->nthreads << " in CTA rank " << r.rank
             << " is .cta-scoped and does not reach CTA rank " << eg_emu_rank;
     } else if (!wait_cluster) {
-#ifdef EG_EMU_STRICT_SCOPES
+#ifndef EG_EMU_PERMISSIVE_SCOPES
         oss << "the wait is .cta-scoped and does not include the .release.cluster arrive of CTA rank " << r.rank;
 #else
         return true;
@@ -922,7 +924,7 @@ inline void eg_emu_hb_mbar_acquire(eg_emu_block* b, const void* bar, int64_t pha
     }
     if (sem & EG_EMU_RELAXED) {
         for (const eg_emu_mbar_release& r : rs) {
-            eg_emu_hb_relaxed_acq.push_back(r);
+            eg_emu_hb_relaxed_acq.push_back({r, sem & EG_EMU_SCOPE_CLUSTER});
             eg_emu_hb_drop(r.vc, "the wait is .relaxed (no fence.acq_rel after it)");
         }
         return;
@@ -931,14 +933,15 @@ inline void eg_emu_hb_mbar_acquire(eg_emu_block* b, const void* bar, int64_t pha
 }
 
 // eg_emu_hazard_fence_acq_rel is fence.acq_rel at scope: the relaxed waits
-// before it become acquires at that scope, and the relaxed arrives after it
-// release the clock it publishes.
+// before it become acquires, and the relaxed arrives after it release the
+// clock it publishes. Each promoted operation keeps the narrower of its own
+// scope and the fence's, as both must include the other thread.
 inline void eg_emu_hazard_fence_acq_rel(unsigned scope) {
     eg_emu_vc* c = eg_emu_cur_vc();
     if (!c) return;
-    std::vector<eg_emu_mbar_release> rs;
+    std::vector<std::pair<eg_emu_mbar_release, unsigned>> rs;
     rs.swap(eg_emu_hb_relaxed_acq);
-    eg_emu_hb_join_releases(c, rs, scope & EG_EMU_SCOPE_CLUSTER);
+    for (const auto& [r, wait_scope] : rs) eg_emu_hb_join_releases(c, {r}, wait_scope & scope & EG_EMU_SCOPE_CLUSTER);
     eg_emu_hb_fence_rel = *c;
     eg_emu_hb_fence_rel_valid = true;
     eg_emu_hb_fence_rel_scope = scope & EG_EMU_SCOPE_CLUSTER;
@@ -947,14 +950,15 @@ inline void eg_emu_hazard_fence_acq_rel(unsigned scope) {
 
 // eg_emu_hb_arrive_release records an arrive with qualifiers sem on the
 // current phase of the mbarrier at bar in block b. A .relaxed arrive after
-// a fence.acq_rel releases the fence's clock at the fence's scope.
+// a fence.acq_rel releases the fence's clock at the narrower of the two
+// scopes.
 inline void eg_emu_hb_arrive_release(eg_emu_block* b, uint64_t* bar, unsigned sem, uint32_t tx, const char* op) {
     eg_emu_vc* c = eg_emu_cur_vc();
     if (!c) return;
     const int64_t phase = eg_emu_mbar_get(b, bar, op).phase;
     if (tx) eg_emu_hb_mbar_tx(b, bar, phase, tx, 0);
     if ((sem & EG_EMU_RELAXED) && eg_emu_hb_fence_rel_valid)
-        eg_emu_hb_mbar_release(b, bar, phase, eg_emu_hb_fence_rel, eg_emu_hb_fence_rel_scope);
+        eg_emu_hb_mbar_release(b, bar, phase, eg_emu_hb_fence_rel, eg_emu_hb_fence_rel_scope & sem & EG_EMU_SCOPE_CLUSTER);
     else
         eg_emu_hb_mbar_release(b, bar, phase, *c, sem);
     eg_emu_hb_tick();
