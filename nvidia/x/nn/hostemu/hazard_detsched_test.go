@@ -91,6 +91,41 @@ __global__ void k(float* out, int* flag, int c) {
         if (t == 0) atomicAdd(&s[3], 1.0f);
         if (t == 32) atomicAdd(&s[3], 2.0f);
         break;
+    case 16: // a plain read, then an atomicAdd
+        if (t == 32) { out[0] = LD(s, 3); POST(flag, 0); }
+        if (t == 0) { WAIT(flag, 0); atomicAdd(&s[3], 1.0f); }
+        break;
+    case 17: // an atomicExch, then a plain read
+        if (t == 0) { atomicExch(&s[3], 1.0f); POST(flag, 0); }
+        if (t == 32) { WAIT(flag, 0); out[0] = LD(s, 3); }
+        break;
+    case 18: // a shared memory histogram
+        if (t < 4) ST(s, t, 0.0f);
+        __syncthreads();
+        atomicAdd(&s[t % 4], 1.0f);
+        __syncthreads();
+        out[t] = LD(s, t % 4);
+        break;
+    case 19: // case 18 without its second barrier
+        if (t < 4) ST(s, t, 0.0f);
+        __syncthreads();
+        atomicAdd(&s[t % 4], 1.0f);
+        out[t] = LD(s, t % 4);
+        break;
+    case 20: { // an atomicCAS that writes, then a plain read
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 3, 5u);
+        __syncthreads();
+        if (t == 0) { atomicCAS(&u[3], 5u, 1u); POST(flag, 0); }
+        if (t == 32) { WAIT(flag, 0); out[0] = (float)LD(u, 3); }
+        break; }
+    case 21: { // an atomicCAS that fails, a read alone, and a plain read
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 3, 5u);
+        __syncthreads();
+        if (t == 0) { atomicCAS(&u[3], 0u, 1u); POST(flag, 0); }
+        if (t == 32) { WAIT(flag, 0); out[0] = (float)LD(u, 3); }
+        break; }
     }
 }
 `
@@ -124,21 +159,15 @@ type diffVerdict struct {
 // detectors agree on whether shared memory races and on its conflict
 // kinds and threads. It is what keeps hazard.h's happens-before rules the
 // ones detsched.h states, for the operations both model: shared memory
-// loads and stores and __syncthreads. detsched runs each kernel under
+// loads and stores, atomics and __syncthreads. detsched runs each kernel under
 // several seeds, which must not change its verdict.
-//
-// Where the detectors are known to disagree, the case says so and gives
-// CheckHazards' verdict separately, so that a change to either detector
-// that closes or widens the gap fails here until the case is updated.
 func TestHazardMatchesDetsched(t *testing.T) {
 	tests := []struct {
-		c       int
-		grid    int
-		want    []string // conflict kinds detsched reports, and CheckHazards unless diverge is set; nil for no race
-		pair    [2]int   // the first race's threads; zero to skip the check
-		blind   bool     // the order of the racing accesses is not fixed, so only the verdict is compared
-		diverge string   // why CheckHazards differs; its verdict is then hazard
-		hazard  []string
+		c     int
+		grid  int
+		want  []string // conflict kinds both must report; nil for no race
+		pair  [2]int   // the first race's threads; zero to skip the check
+		blind bool     // the order of the racing accesses is not fixed, so only the verdict is compared
 	}{
 		{c: 0, want: []string{"write-after-write"}, pair: [2]int{0, 32}},
 		{c: 1},
@@ -154,11 +183,14 @@ func TestHazardMatchesDetsched(t *testing.T) {
 		{c: 11, grid: 2},
 		{c: 12, want: []string{"write-after-read"}, pair: [2]int{0, 32}},
 		{c: 13},
-		{
-			c: 14, want: []string{"write-after-write"}, pair: [2]int{0, 32},
-			diverge: "hazard.h does not track atomics, so it misses an atomic racing a plain access",
-		},
+		{c: 14, want: []string{"write-after-write"}, pair: [2]int{0, 32}},
 		{c: 15},
+		{c: 16, want: []string{"write-after-read"}, pair: [2]int{0, 32}},
+		{c: 17, want: []string{"read-after-write"}, pair: [2]int{0, 32}},
+		{c: 18},
+		{c: 19, want: []string{"any"}, blind: true},
+		{c: 20, want: []string{"read-after-write"}, pair: [2]int{0, 32}},
+		{c: 21},
 	}
 
 	cxx, err := Compiler()
@@ -213,10 +245,6 @@ func TestHazardMatchesDetsched(t *testing.T) {
 				slices.Sort(v.kinds)
 				if len(rep.Hazards) != len(rep.Races()) {
 					t.Errorf("hazards other than races: %+v", rep.Hazards)
-				}
-				if tt.diverge != "" {
-					checkDiffVerdict(t, "CheckHazards (diverges: "+tt.diverge+")", v, tt.hazard, [2]int{}, false)
-					return
 				}
 				checkDiffVerdict(t, "CheckHazards", v, tt.want, tt.pair, tt.blind)
 				if !tt.blind && (!slices.Equal(v.kinds, det.kinds) || v.pair != det.pair) {

@@ -128,6 +128,131 @@ __global__ void k(float* out) {
 	}
 }
 
+// TestHazardAtomics checks atomics on shared memory against one another
+// and against plain accesses. Two atomics never race, but an atomic that
+// does not race with another must not hide it from a third thread. Warps
+// 1 and 2 synchronize on named barrier 1 without warp 0; an untracked
+// host atomic (step) orders the accesses in real time only.
+func TestHazardAtomics(t *testing.T) {
+	const pre = `
+static std::atomic<int> step{0};
+#define AFTER(n) do { while (step.load() < (n)) std::this_thread::yield(); } while (0)
+`
+	tests := []struct {
+		name string
+		body string
+		want string // the conflict; empty for no race
+		peer int
+	}{
+		{
+			name: "two atomicAdds, then a read ordered after the second only",
+			body: `
+    if (t == 0) { atomicAdd(&u[3], 1u); step.store(1); }
+    if (t == 32) { AFTER(1); atomicAdd(&u[3], 1u); }
+    if (t / 32 == 1) eg_emu_bar_sync(1, 64);
+    if (t / 32 == 2) { eg_emu_bar_sync(1, 64); if (t == 64) out[0] = u[3]; }`,
+			want: "read-after-write",
+			peer: 0,
+		},
+		{
+			name: "two atomicAdds, then a read ordered after both",
+			body: `
+    if (t == 0) { atomicAdd(&u[3], 1u); step.store(1); }
+    if (t == 32) { AFTER(1); atomicAdd(&u[3], 1u); }
+    __syncthreads();
+    if (t == 64) out[0] = u[3];`,
+		},
+		{
+			name: "two failed atomicCASes, then a write ordered after the second only",
+			body: `
+    if (t == 0) { atomicCAS(&u[3], 7u, 1u); step.store(1); }
+    if (t == 32) { AFTER(1); atomicCAS(&u[3], 7u, 1u); }
+    if (t / 32 == 1) eg_emu_bar_sync(1, 64);
+    if (t / 32 == 2) { eg_emu_bar_sync(1, 64); if (t == 64) u[3] = 2u; }`,
+			want: "write-after-read",
+			peer: 0,
+		},
+		{
+			name: "atomics of different sizes overlapping",
+			body: `
+    if (t == 0) { atomicAdd(&u[3], 1u); step.store(1); }
+    if (t == 32) { AFTER(1); atomicAdd((unsigned long long*)&u[2], 1ull); }`,
+			want: "write-after-write",
+			peer: 0,
+		},
+		{
+			name: "atomics of one size at one address",
+			body: `
+    if (t == 0) { atomicAdd(&u[3], 1u); step.store(1); }
+    if (t == 32) { AFTER(1); atomicExch(&u[3], 5u); }`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			src := pre + `
+__global__ void k(unsigned* out) {
+    unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+    const int t = threadIdx.x;
+    if (t == 1) for (int i = 0; i < 8; i++) u[i] = 0;
+    __syncthreads();` + tt.body + `
+}`
+			for _, no := range []bool{false, true} {
+				rep := checkHazards(t, src, Launch{Grid: Dim3{X: 1}, Block: Dim3{X: 96}, SharedBytes: 1024, NoRawPointers: no},
+					ZeroBufferArg("out", "unsigned", 4))
+				races := rep.Races()
+				if len(rep.Hazards) != len(races) {
+					t.Fatalf("NoRawPointers %v: hazards %+v", no, rep.Hazards)
+				}
+				if tt.want == "" {
+					if len(races) != 0 {
+						t.Errorf("NoRawPointers %v: races %+v, want none", no, races)
+					}
+					continue
+				}
+				if len(races) == 0 || races[0].Conflict != tt.want || races[0].Peer != tt.peer {
+					t.Errorf("NoRawPointers %v: races %+v, want %s with thread %d", no, races, tt.want, tt.peer)
+				}
+			}
+		})
+	}
+}
+
+// TestHazardFenceFlagFalsePositive pins a known false positive. Thread 0
+// writes data, fences, and sets a flag with an atomic; thread 32 spins on
+// the flag with atomics, fences, and reads the data. Under the PTX memory
+// model the two fences synchronize, so the handoff is correct, but
+// CheckHazards does not model __threadfence and reports the read as a
+// race. When fences are modelled this test should fail and be inverted.
+func TestHazardFenceFlagFalsePositive(t *testing.T) {
+	const src = `
+__global__ void k(float* out) {
+    float* s = (float*)eg_emu_dynamic_smem();
+    unsigned* flag = (unsigned*)eg_emu_dynamic_smem() + 8;
+    if (threadIdx.x == 0) {
+        s[3] = 1.0f;
+        __threadfence();
+        atomicExch(flag, 1u);
+    }
+    if (threadIdx.x == 32) {
+        while (atomicAdd(flag, 0u) == 0) std::this_thread::yield();
+        __threadfence();
+        out[0] = s[3];
+    }
+}`
+	for _, no := range []bool{false, true} {
+		rep := checkHazards(t, src, Launch{Grid: Dim3{X: 1}, Block: Dim3{X: 64}, SharedBytes: 1024, NoRawPointers: no},
+			ZeroBufferArg("out", "float", 4))
+		races := rep.Races()
+		if len(races) != 1 || len(rep.Hazards) != 1 {
+			t.Fatalf("NoRawPointers %v: hazards %+v, want the one known false positive", no, rep.Hazards)
+		}
+		if r := races[0]; r.Conflict != "read-after-write" || r.Offset != 12 || r.Thread != 32 || r.Peer != 0 {
+			t.Errorf("NoRawPointers %v: race %+v, want read-after-write at offset 12, thread 32 after thread 0", no, r)
+		}
+	}
+}
+
 func TestHazardDSMEMBeforeWait(t *testing.T) {
 	tests := []struct {
 		name      string

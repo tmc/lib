@@ -170,12 +170,16 @@ struct eg_emu_epoch {
     uint32_t clk = 0;
     int tid = -1;
     int rank = 0;
+    bool atomic = false;
+    uintptr_t base = 0;  // an atomic's address and size
+    size_t size = 0;
     bool valid() const { return agent != ~0ull; }
 };
 
 struct eg_emu_shadow_byte {
-    eg_emu_epoch w;
-    std::vector<eg_emu_epoch> r;
+    eg_emu_epoch w;               // the last plain write
+    std::vector<eg_emu_epoch> r;  // reads since it, plain and atomic
+    std::vector<eg_emu_epoch> a;  // atomic writes since it
 };
 
 #ifndef EG_EMU_RELAXED
@@ -462,7 +466,19 @@ inline std::string eg_emu_hb_who(const eg_emu_epoch& e) {
 // shadow of the block that owns ptr and records it. c is the clock that
 // orders the access: the accessing thread's, or for a copy agent its
 // issuer's at the issue.
+//
+// An atomic access (me.atomic) is relaxed, so it orders nothing, but two
+// atomics of the same size at the same address never race with each
+// other: they are morally strong, since every thread that reaches a
+// CTA's shared memory is within the scope of the other's atomic. An
+// atomic races a conflicting plain access, or a partly overlapping
+// atomic, that it is not ordered with.
+//
+// The exemption decides only whether to report. The shadow drops an
+// earlier access only when it happens before this one and every later
+// access that would race with the earlier one races with this one too.
 inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg_emu_vc& c, const eg_emu_epoch& me) {
+    const bool atomic = me.atomic;
     eg_emu_hazard_block* hb = eg_emu_owner_hb(ptr);
     if (!hb) return;
     eg_emu_count((me.agent & eg_emu_agent_async) ? eg_emu_cov_copy_bytes
@@ -471,12 +487,20 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
                  static_cast<long long>(bytes));
     std::lock_guard<std::mutex> lock(hb->smem_mu);
     const int base_off = hb->offset_of(ptr);
-    auto ordered = [&](const eg_emu_epoch& e) { return e.agent == me.agent || e.clk <= c.get(e.agent); };
+    auto before = [&](const eg_emu_epoch& e) { return e.agent == me.agent || e.clk <= c.get(e.agent); };
+    auto strong = [&](const eg_emu_epoch& e) {
+        return atomic && e.atomic && e.base == me.base && e.size == me.size;
+    };
+    auto ordered = [&](const eg_emu_epoch& e) { return before(e) || strong(e); };
+    auto covered = [&](const eg_emu_epoch& e) {
+        return before(e) && (!atomic || strong(e));
+    };
     auto report = [&](const eg_emu_epoch& e, bool earlier_write, int off) {
         std::ostringstream oss;
         oss << eg_emu_hb_kind(earlier_write, write) << " shared memory race at byte offset " << off << " between "
-            << (write ? "writer " : "reader ") << eg_emu_hb_who(me) << " and " << (earlier_write ? "writer " : "reader ")
-            << eg_emu_hb_who(e) << ": no happens-before edge";
+            << (atomic ? "atomic " : write ? "writer " : "reader ") << eg_emu_hb_who(me) << " and "
+            << (e.atomic ? "atomic " : earlier_write ? "writer " : "reader ") << eg_emu_hb_who(e)
+            << ": no happens-before edge";
         if (!(me.agent & eg_emu_agent_async))
             // The newest drop first: a fence that promotes a relaxed wait
             // may drop its edge again, for a narrower reason.
@@ -498,6 +522,12 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
             report(sb.w, true, off);
             reported = true;
         }
+        for (const eg_emu_epoch& a : sb.a) {
+            if (!reported && !ordered(a)) {
+                report(a, true, off);
+                reported = true;
+            }
+        }
         if (write) {
             for (const eg_emu_epoch& r : sb.r) {
                 if (!reported && !ordered(r)) {
@@ -505,13 +535,22 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
                     reported = true;
                 }
             }
+        }
+        if (write && atomic) {
+            sb.a.erase(std::remove_if(sb.a.begin(), sb.a.end(), [&](const eg_emu_epoch& a) { return covered(a); }),
+                       sb.a.end());
+            sb.a.push_back(me);
+            continue;
+        }
+        if (write) {
             sb.w = me;
             sb.r.clear();
+            sb.a.clear();
             continue;
         }
         // Keep one read per agent, and drop reads this one is ordered after:
         // a later write unordered with them is unordered with this one too.
-        sb.r.erase(std::remove_if(sb.r.begin(), sb.r.end(), [&](const eg_emu_epoch& r) { return ordered(r); }),
+        sb.r.erase(std::remove_if(sb.r.begin(), sb.r.end(), [&](const eg_emu_epoch& r) { return covered(r); }),
                    sb.r.end());
         sb.r.push_back(me);
     }
@@ -532,6 +571,19 @@ inline void eg_emu_smem_write(const void* ptr, size_t bytes) {
     eg_emu_vc* c = eg_emu_cur_vc();
     if (!c) return;
     eg_emu_hb_access(ptr, bytes, true, *c, eg_emu_hb_self());
+}
+
+// eg_emu_smem_atomic checks an atomic access of shared memory: a
+// read-modify-write, or a read alone for a compare-and-swap that failed.
+inline void eg_emu_smem_atomic(const void* ptr, size_t bytes, bool write) {
+    if (!ptr || bytes == 0) return;
+    eg_emu_vc* c = eg_emu_cur_vc();
+    if (!c) return;
+    eg_emu_epoch me = eg_emu_hb_self();
+    me.atomic = true;
+    me.base = reinterpret_cast<uintptr_t>(ptr);
+    me.size = bytes;
+    eg_emu_hb_access(ptr, bytes, write, *c, me);
 }
 
 inline void eg_emu_smem_read(const void* ptr, size_t bytes) {
@@ -1830,3 +1882,27 @@ inline void eg_emu_syncthreads() { eg_emu_hazard_syncthreads(); }
 #define CUDAHOSTEMU_SHARED(T, name, dims) eg_emu_smem_ptr<std::remove_extent_t<T dims>> name(reinterpret_cast<std::remove_extent_t<T dims>*>(eg_emu_keyed_shared<T dims>(#name ":" EG_EMU_STR(__LINE__), 0)))
 #define MOE8_SHARED(T, name, dims) CUDAHOSTEMU_SHARED(T, name, dims)
 #define EG_EMU_SHARED(T, name, dims) eg_emu_smem_ptr<std::remove_extent_t<T dims>> name(reinterpret_cast<std::remove_extent_t<T dims>*>(eg_emu_shared<T dims>(#name ":" EG_EMU_STR(__LINE__))))
+
+// The kernel source's atomics are checked as atomic accesses before they
+// run, and atomicCAS after, when it is known whether it wrote;
+// eg_emu_smem_atomic ignores those outside shared memory. The
+// parenthesized name calls the emulator's function, not the macro.
+template <typename T>
+inline T* eg_emu_hazard_atomic(T* p) {
+    eg_emu_smem_atomic((const void*)p, sizeof(T), true);
+    return p;
+}
+
+template <typename T, typename C, typename V>
+inline T eg_emu_hazard_atomic_cas(T* p, C cmp, V v) {
+    T old = (atomicCAS)(p, static_cast<T>(cmp), static_cast<T>(v));
+    eg_emu_smem_atomic((const void*)p, sizeof(T), old == static_cast<T>(cmp));
+    return old;
+}
+#define atomicAdd(p, ...) (atomicAdd)(eg_emu_hazard_atomic(p), __VA_ARGS__)
+#define atomicAnd(p, ...) (atomicAnd)(eg_emu_hazard_atomic(p), __VA_ARGS__)
+#define atomicCAS(p, ...) eg_emu_hazard_atomic_cas((p), __VA_ARGS__)
+#define atomicExch(p, ...) (atomicExch)(eg_emu_hazard_atomic(p), __VA_ARGS__)
+#define atomicMax(p, ...) (atomicMax)(eg_emu_hazard_atomic(p), __VA_ARGS__)
+#define atomicMin(p, ...) (atomicMin)(eg_emu_hazard_atomic(p), __VA_ARGS__)
+#define atomicOr(p, ...) (atomicOr)(eg_emu_hazard_atomic(p), __VA_ARGS__)

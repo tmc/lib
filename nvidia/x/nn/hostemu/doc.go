@@ -190,10 +190,20 @@
 // one warp. Under clang every shared memory access the kernel source
 // makes is tracked, through raw pointers too; with another compiler, or
 // [Launch.NoRawPointers], only the shared arrays the checker can rewrite.
-// The copies it wraps are tracked either way; global memory, atomics and
-// fences other than eg_emu_fence_acq_rel are not, nor are tensor-core
-// operand reads. [HazardReport.Coverage] counts what was and says which
-// mode ran.
+// The copies it wraps are tracked either way, and so are the atomic
+// functions' accesses to shared memory. An atomic is relaxed, ordering
+// nothing. It races a plain access it is not ordered with, and an atomic
+// that overlaps it at another address or size, but never an atomic of
+// the same size at the same address. An atomicCAS that fails only reads.
+// The checker wraps the atomic functions in macros, so a qualified call
+// such as ::atomicAdd(...) does not compile, and a call that names its
+// template argument, as in atomicAdd<float>(...), or goes through a
+// pointer such as &atomicAdd<float>, is not checked. Global memory and
+// fences other than eg_emu_fence_acq_rel are not tracked, nor are
+// tensor-core operand reads. One consequence is a known false positive:
+// a handoff through an atomic flag with __threadfence on each side,
+// which the PTX memory model orders, is reported as a race.
+// [HazardReport.Coverage] counts what was and says which mode ran.
 // [HazardReport.Races] gives the races as [Race] values, for tools that
 // gate on them.
 //
