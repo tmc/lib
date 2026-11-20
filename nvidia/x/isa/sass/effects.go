@@ -129,7 +129,9 @@ func smNumber(target string) (int, error) {
 //
 // Every asynchronous copy must be committed (LDGDEPBAR) and waited for
 // (DEPBAR) before any shared memory read (LDS, LDSM) on every path that
-// touches its bytes, or be waited for through an mbarrier. A DEPBAR is
+// touches its bytes, or be waited for through an mbarrier. A subroutine
+// that issues a copy returns with it outstanding at an unknown address,
+// and so does a CALL to code outside fn. A DEPBAR is
 // taken to wait for every committed group. A copy still in flight at a
 // read is compared with it by address, followed symbolically from
 // threadIdx.x, constant bank words and loop-carried uniform registers:

@@ -230,6 +230,53 @@ func TestAsyncAddresses(t *testing.T) {
         /*0120*/                   LDS.128 R8, [R5+R7] ;
         /*0130*/                   EXIT ;
 `, "unproved"},
+		// A copy the callee issues is still in flight when it returns.
+		{"copy in a subroutine", head + `
+        /*0060*/                   CALL.REL.NOINC ` + "`" + `(.L_x_9) ;
+        /*0070*/                   LDS.128 R8, [UR4] ;
+        /*0080*/                   EXIT ;
+.L_x_9:
+        /*0090*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00a0*/                   LDGDEPBAR ;
+        /*00b0*/                   RET.REL.NODEC R20 ` + "`" + `(k) ;
+`, "unproved"},
+		{"subroutine copy waited for after the call", head + `
+        /*0060*/                   CALL.REL.NOINC ` + "`" + `(.L_x_9) ;
+        /*0070*/                   LDGDEPBAR ;
+        /*0080*/                   DEPBAR.LE SB0, 0x0 ;
+        /*0090*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*00a0*/                   LDS.128 R8, [UR4] ;
+        /*00b0*/                   EXIT ;
+.L_x_9:
+        /*00c0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00d0*/                   RET.REL.NODEC R20 ` + "`" + `(k) ;
+`, ""},
+		{"subroutine with no copy", head + `
+        /*0060*/                   CALL.REL.NOINC ` + "`" + `(.L_x_9) ;
+        /*0070*/                   LDS.128 R8, [UR4] ;
+        /*0080*/                   EXIT ;
+.L_x_9:
+        /*0090*/                   IADD3 R7, R5, 0x10, RZ ;
+        /*00a0*/                   RET.REL.NODEC R20 ` + "`" + `(k) ;
+`, ""},
+		// A call to code outside the function may issue copies.
+		{"call outside the function", head + `
+        /*0060*/                   CALL.ABS.NOINC 0x1000 ;
+        /*0070*/                   LDS.128 R8, [UR4] ;
+        /*0080*/                   EXIT ;
+`, "unproved"},
+		// Threads on the other side of a divergent branch call code that
+		// may copy into the bytes this side reads.
+		{"call on the other side", head + `
+        /*0060*/                   ISETP.GE.AND P0, PT, R0, 0x40, PT ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   CALL.ABS.NOINC 0x1000 ;
+        /*0090*/                   BRA ` + "`" + `(.L_x_1) ;
+.L_x_0:
+        /*00a0*/                   LDS.128 R8, [UR4] ;
+.L_x_1:
+        /*00b0*/                   EXIT ;
+`, "unproved"},
 		// A per-thread value from memory picks the tile.
 		{"loaded tile", head + `
         /*0060*/                   LDG.E R7, desc[UR6][R2.64] ;
@@ -735,6 +782,53 @@ func TestAsyncThreads(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAsyncReportStable checks that the copy an unproved read names does
+// not change from run to run: here the other side of the divergent branch
+// has copies in several blocks, and the lowest is named.
+func TestAsyncReportStable(t *testing.T) {
+	l := sass.ParamLayout{Base: 0x210, Size: 8, Params: ptrs(1)}
+	body := `
+        /*0000*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*0010*/                   S2R R0, SR_TID.X ;
+        /*0020*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0030*/                   UMOV UR4, 0x400 ;
+        /*0040*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0050*/                   LEA R5, R0, UR4, 0x4 ;
+        /*0060*/                   ISETP.GE.AND P0, PT, R0, 0x40, PT ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   ISETP.GE.AND P1, PT, R0, 0x20, PT ;
+        /*0090*/               @P1 BRA ` + "`" + `(.L_x_2) ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*00b0*/                   BRA ` + "`" + `(.L_x_3) ;
+.L_x_2:
+        /*00c0*/                   LDGSTS.E.BYPASS.128 [R5+0x10], desc[UR6][R2.64] ;
+.L_x_3:
+        /*00d0*/                   LDGSTS.E.BYPASS.128 [R5+0x20], desc[UR6][R2.64] ;
+        /*00e0*/                   LDGDEPBAR ;
+        /*00f0*/                   BRA ` + "`" + `(.L_x_1) ;
+.L_x_0:
+        /*0100*/                   LDS.128 R8, [R5+0x4000] ;
+.L_x_1:
+        /*0110*/                   EXIT ;
+`
+	var first string
+	for i := range 50 {
+		_, err := sass.ExtractEffects(parseListing(t, "k", body), l)
+		var uw *sass.UnprovedWaitError
+		if !errors.As(err, &uw) {
+			t.Fatalf("err = %v, want an unproved wait", err)
+		}
+		if uw.Copy != 0xa0 {
+			t.Errorf("run %d: names the copy at %#x, want the first, 0xa0", i, uw.Copy)
+		}
+		if i == 0 {
+			first = err.Error()
+		} else if err.Error() != first {
+			t.Fatalf("run %d: %v, run 0: %v", i, err, first)
+		}
 	}
 }
 

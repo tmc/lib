@@ -1165,6 +1165,7 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 			succ[ed.From] = append(succ[ed.From], ed.To)
 		}
 	}
+	calls := calleeCopies(g, succ)
 	newState := func() asyncState {
 		s := newAsyncState()
 		s.tid = tidRange{0, int64(threads - 1)}
@@ -1189,6 +1190,12 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 			op, mods, _ := strings.Cut(inst.Opcode, ".")
 			always, _ := guard(inst.Predicate)
 			switch {
+			case op == "CALL":
+				// The callee's copies are still outstanding on return,
+				// in any state its own commits and waits leave them.
+				if bits := calls[inst.Address]; bits != 0 {
+					st.flights[inst.Address] = flight{addr: symUnknown, guarded: true, tid: st.guardTid(inst.Predicate), bits: bits}
+				}
 			case op == "LDGSTS":
 				ops := splitOperands(inst.Operands)
 				f := flight{addr: symUnknown, width: accessWidth(op, mods), guarded: !always, tid: st.guardTid(inst.Predicate), bits: uncommitted}
@@ -1323,7 +1330,7 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 			work.add(s)
 		}
 	}
-	markBlind(g, succ, ipdom, divergent, blind)
+	markBlind(g, succ, ipdom, divergent, blind, calls)
 	for b := range g.Blocks {
 		if !seen[b] {
 			in[b] = newState() // unreachable; its copies and waits still count
@@ -1337,6 +1344,78 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 		return open
 	}
 	return nil
+}
+
+// calleeCopies returns, for each CALL in g whose callee may issue an
+// asynchronous copy, the states that copy may be in when the callee
+// returns. A call with no Call edge enters code outside g, which may do
+// anything.
+func calleeCopies(g *CFG, succ [][]int) map[uint64]int {
+	const any = uncommitted | committed | barriered | selfWaited
+	out := make(map[uint64]int)
+	entry := make(map[int]int) // block of each CALL -> its callee's entry, or -1
+	for b, blk := range g.Blocks {
+		if n := len(blk.Instructions); n > 0 && BaseOpcode(blk.Instructions[n-1].Opcode) == "CALL" {
+			entry[b] = -1
+		}
+	}
+	for _, e := range g.Edges {
+		if e.Kind == Call {
+			entry[e.From] = e.To
+		}
+	}
+	memo := make(map[int]int) // callee entry -> bits, or -1 for no copy
+	for b, to := range entry {
+		blk := g.Blocks[b].Instructions
+		call := blk[len(blk)-1]
+		if to < 0 {
+			out[call.Address] = any
+			continue
+		}
+		if bits, ok := memo[to]; ok {
+			if bits >= 0 {
+				out[call.Address] = bits
+			}
+			continue
+		}
+		bits, copies := 0, false
+		seen := map[int]bool{to: true}
+		for work := []int{to}; len(work) > 0; {
+			x := work[0]
+			work = work[1:]
+			for _, inst := range g.Blocks[x].Instructions {
+				op, mods, _ := strings.Cut(inst.Opcode, ".")
+				switch {
+				case op == "LDGSTS":
+					copies = true
+					bits |= uncommitted | committed
+				case op == "UBLKCP" || op == "UTMALDG":
+					copies = true
+					bits |= barriered
+				case op == "ARRIVES" && strings.Contains(mods, "LDGSTSBAR"):
+					bits |= barriered
+				case op == "DEPBAR":
+					bits |= selfWaited
+				case op == "CALL":
+					if _, ok := entry[x]; ok && entry[x] < 0 {
+						copies, bits = true, any
+					}
+				}
+			}
+			for _, y := range succ[x] {
+				if !seen[y] {
+					seen[y] = true
+					work = append(work, y)
+				}
+			}
+		}
+		memo[to] = -1
+		if copies {
+			out[call.Address] = bits
+			memo[to] = bits
+		}
+	}
+	return out
 }
 
 // refine returns the state o at the end of block p as it reaches block b:
@@ -1506,11 +1585,11 @@ func region(succ [][]int, d, p int, start ...int) []int {
 // another side issues that copy and does not reach x. A thread at x
 // cannot see the copy in its own path, but another thread may have it in
 // flight.
-func markBlind(g *CFG, succ [][]int, ipdom []int, divergent []int, blind []uint64) {
+func markBlind(g *CFG, succ [][]int, ipdom []int, divergent []int, blind []uint64, calls map[uint64]int) {
 	copyAt := func(b int) (uint64, bool) {
 		for _, inst := range g.Blocks[b].Instructions {
 			op, _, _ := strings.Cut(inst.Opcode, ".")
-			if (op == "LDGSTS" || op == "UBLKCP" || op == "UTMALDG") && !guardNever(inst.Predicate) {
+			if (op == "LDGSTS" || op == "UBLKCP" || op == "UTMALDG" || op == "CALL" && calls[inst.Address] != 0) && !guardNever(inst.Predicate) {
 				return inst.Address, true
 			}
 		}
@@ -1527,17 +1606,22 @@ func markBlind(g *CFG, succ [][]int, ipdom []int, divergent []int, blind []uint6
 			}
 			arms = append(arms, arm)
 		}
+		// The copy each arm names is the one in its lowest block, so
+		// the report does not depend on map order.
+		first := make([]uint64, len(arms)) // 1 + a copy, or 0
+		for j, other := range arms {
+			for _, y := range slices.Sorted(maps.Keys(other)) {
+				if c, ok := copyAt(y); ok {
+					first[j] = c + 1
+					break
+				}
+			}
+		}
 		for i, a := range arms {
 			for x := range a {
 				for j, other := range arms {
-					if i == j || other[x] || blind[x] != 0 {
-						continue
-					}
-					for y := range other {
-						if c, ok := copyAt(y); ok {
-							blind[x] = c + 1
-							break
-						}
+					if i != j && !other[x] && blind[x] == 0 && first[j] != 0 {
+						blind[x] = first[j]
 					}
 				}
 			}
