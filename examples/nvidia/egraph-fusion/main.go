@@ -15,7 +15,7 @@ func main() {
 	batchSize := flag.Int("batch", 1, "Batch size for decoding evaluation")
 	flag.Parse()
 
-	fmt.Println("=== Pure-Go E-Graph Megakernel Optimizer vs. Luminal Benchmark ===")
+	fmt.Println("=== Pure-Go E-Graph Megakernel Optimizer: fused vs. unfused plan ===")
 
 	eg := egraph.New()
 
