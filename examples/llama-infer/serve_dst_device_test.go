@@ -189,9 +189,10 @@ var (
 	// token comparison MatchPrompt makes.
 	dstHashOnly bool
 	// dstStoreFirst flushes a step's stores before its restores and
-	// rows, which the servePrefixGPU comment forbids: a block matched for
-	// a restore and evicted for a store in the same step is restored
-	// with its new occupant.
+	// rows, which the servePrefixGPU comment forbids: blocks are stored
+	// before the rows that fill them run, and a block matched for a
+	// restore and evicted for a store in the same step is restored with
+	// its new occupant.
 	dstStoreFirst bool
 	// dstDropLog drops every other step record, as a step log writer
 	// that loses records would.
@@ -399,6 +400,24 @@ func (d *dstDevice) endPrompt(p *servePrompt) {
 	}
 }
 
+// coverSharedSlots counts a step that restores from a pool slot it also
+// stores to: a block matched for a restore and evicted for a store, which
+// the one-stream order makes safe.
+func (d *dstDevice) coverSharedSlots() {
+	for _, rt := range d.pendingRestores {
+		for _, rp := range rt.pairs {
+			for _, st := range d.pendingStores {
+				for _, sp := range st.pairs {
+					if rp[1] == sp[1] {
+						dstCover("restore-evicted-same-step")
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
 // abort mirrors serveStep.abortPrefixStep.
 func (d *dstDevice) abort() {
 	d.pendingRestores = d.pendingRestores[:0]
@@ -493,6 +512,7 @@ func (d *dstDevice) runLocked(rows []serveRow, outputs []int, gens []uint64, fau
 			d.violate("step %d row %d: row of sequence %d runs on slot %d, held by sequence %d", d.cur.id, i, r.seq, r.slot, gens[r.slot])
 		}
 	}
+	d.coverSharedSlots()
 	if dstStoreFirst {
 		d.flushStores(-1)
 	}

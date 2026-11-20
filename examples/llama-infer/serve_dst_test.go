@@ -59,8 +59,9 @@ import (
 // The machine dstMachine builds with knownBugs set adds draws that reach known,
 // unfixed bugs, so that the default machine passes until they are fixed:
 //
-//   - a step policy that plans no prompt rows for a prefill-only step,
-//     with which drain spins (serve_loop.go drain with promptLimit 0);
+//   - a StepPlanner with fallback 0 whose cost model predicts no
+//     prefill-only step: it plans no prompt rows for one, and drain
+//     spins (serve_loop.go drain with promptLimit 0);
 //   - a live serve.prefix_cache change on the generic backend, which
 //     hostSettingsTransition accepts and the generic backend does not
 //     serve;
@@ -281,6 +282,18 @@ func (s *dstSystem) decoding() bool {
 	return false
 }
 
+// coverErr counts the error a request ended with.
+func coverErr(r *dstReq, err error) {
+	switch {
+	case errors.Is(err, io.EOF):
+		dstCover("detok-eof")
+	case strings.Contains(err.Error(), "exceeds cache capacity"):
+		dstCover("capacity-error")
+	case errors.Is(err, context.Canceled) && len(r.tokens) == 0:
+		dstCover("cancel-queued")
+	}
+}
+
 // reapable reports whether a sequence awaits release.
 func (s *dstSystem) reapable() bool {
 	s.mu.Lock()
@@ -398,6 +411,7 @@ func (s *dstSystem) prefilled(r *dstReq, res continuousbatch.Result) {
 		r.done, r.err = true, res.Err
 		s.ledger.Release("prompt")
 		if strings.Contains(res.Err.Error(), "no free KV slot") {
+			dstCover("no-free-slot")
 			s.loop.mu.Lock()
 			s.noSlotOK[r] = len(s.loop.free) == 0
 			s.loop.mu.Unlock()
@@ -410,6 +424,7 @@ func (s *dstSystem) prefilled(r *dstReq, res continuousbatch.Result) {
 	}
 	if res.Err != nil {
 		r.done, r.err = true, res.Err
+		coverErr(r, res.Err)
 		return
 	}
 	r.tokens = append(r.tokens, res.Token.ID)
@@ -497,6 +512,7 @@ func (s *dstSystem) decode() bool {
 		if res.Err != nil {
 			r.done, r.err = true, res.Err
 			r.collateral = failed
+			coverErr(r, res.Err)
 			continue
 		}
 		r.tokens = append(r.tokens, res.Token.ID)
@@ -551,8 +567,8 @@ const (
 	dstPolicyRows5
 	dstPolicySeparate16
 	dstPolicyPlanner
-	// The known-bug policies plan no prompt rows for a prefill-only step.
-	dstPolicyRows0
+	// dstPolicyPlannerHold plans no prompt rows for a prefill-only step,
+	// a known bug; see dstMachine.
 	dstPolicyPlannerHold
 )
 
@@ -566,31 +582,37 @@ func (s *dstSystem) setPolicy(p dstPolicy) {
 		s.loop.policy.Set("rows5", promptRowsPolicy{rows: 5})
 	case dstPolicySeparate16:
 		s.loop.policy.Set("separate16", promptRowsPolicy{rows: 16, separate: true})
-	case dstPolicyPlanner, dstPolicyPlannerHold:
-		// A planner whose cost model is calibrated only for decode steps
-		// of up to 2 rows and prompts of up to 8; with fallback 0 it holds
-		// prompts it cannot predict, which NewStepPlanner documents.
-		fallback := 8
-		if p == dstPolicyPlannerHold {
-			fallback = 0
-		}
-		pl, err := continuousbatch.NewStepPlanner(dstCost{}, 50, []int{4, 8, 32}, fallback)
+	case dstPolicyPlanner:
+		// A planner whose cost model is calibrated for steps of up to 2
+		// decode rows and 8 prompt rows, falling back to 8 prompt rows
+		// outside that.
+		pl, err := continuousbatch.NewStepPlanner(dstCost{}, 50, []int{4, 8, 32}, 8)
 		if err != nil {
 			panic(err)
 		}
-		s.loop.policy.Set(fmt.Sprintf("planner%d", fallback), pl)
-	case dstPolicyRows0:
-		s.loop.policy.Set("rows0", promptRowsPolicy{rows: 0})
+		s.loop.policy.Set("planner", pl)
+	case dstPolicyPlannerHold:
+		// A planner whose cost model was fit on steps that carried decode
+		// rows, so that it predicts no prefill-only step, with fallback 0,
+		// which NewStepPlanner documents as holding prompts. With no
+		// sequence decoding it plans no prompt rows.
+		pl, err := continuousbatch.NewStepPlanner(dstCost{decodeOnly: true}, 50, []int{4, 8, 32}, 0)
+		if err != nil {
+			panic(err)
+		}
+		s.loop.policy.Set("planner-hold", pl)
 	}
 }
 
-// dstCost is a step cost model calibrated for decode steps of at most 2
-// rows with at most 8 prompt rows.
-type dstCost struct{}
+// dstCost is a step cost model calibrated for steps of at most 2 decode
+// rows and 8 prompt rows. With decodeOnly, its calibration had no
+// prefill-only step either.
+type dstCost struct{ decodeOnly bool }
 
-func (dstCost) Predict(c pdcost.Composition) (pdcost.Prediction, error) {
-	ms := 5 + 2*float64(c.DecodeRows) + 0.5*float64(c.PromptRows)
-	return pdcost.Prediction{StepMS: ms, Extrapolated: c.DecodeRows > 2 || c.PromptRows > 8}, nil
+func (c dstCost) Predict(comp pdcost.Composition) (pdcost.Prediction, error) {
+	ms := 5 + 2*float64(comp.DecodeRows) + 0.5*float64(comp.PromptRows)
+	out := comp.DecodeRows > 2 || comp.PromptRows > 8 || c.decodeOnly && comp.DecodeRows == 0
+	return pdcost.Prediction{StepMS: ms, Extrapolated: out}, nil
 }
 
 // check is the machine's invariant.
@@ -659,9 +681,6 @@ func (s *dstSystem) checkRequests(t *fuzztape.T) {
 		err := r.err
 		switch {
 		case r.ctx != nil && r.ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
-			if !r.prefilled && len(r.tokens) == 0 && r.accepted {
-				dstCover("cancel-queued")
-			}
 		case strings.Contains(err.Error(), "maximum context length") && !r.accepted:
 			if !r.api || len(r.prompt)+r.limit <= s.maxSeq {
 				t.Fatalf("%s: refused as too long: %v", r.id, err)
@@ -675,7 +694,6 @@ func (s *dstSystem) checkRequests(t *fuzztape.T) {
 				t.Fatalf("%s: refused for want of a slot with slots free: %v", r.id, err)
 			}
 		case strings.Contains(err.Error(), "exceeds cache capacity"):
-			dstCover("capacity-error")
 			if r.api {
 				t.Fatalf("%s: admitted with a prompt of %d and a limit of %d, then cut off after %d tokens at the context limit %d: %v",
 					r.id, len(r.prompt), r.limit, len(r.tokens), s.maxSeq, err)
@@ -941,7 +959,7 @@ func (s *dstSystem) finish(t *fuzztape.T) {
 func dstMachine(name string, knownBugs bool) fuzztape.Machine[*dstSystem] {
 	policies := []dstPolicy{dstPolicyNone, dstPolicyRows1, dstPolicyRows5, dstPolicySeparate16, dstPolicyPlanner}
 	if knownBugs {
-		policies = append(policies, dstPolicyRows0, dstPolicyPlannerHold)
+		policies = append(policies, dstPolicyPlannerHold)
 	}
 	ops := []fuzztape.Op[*dstSystem]{
 		{Name: "submit", Weight: 4, When: (*dstSystem).quiet, Apply: func(t *fuzztape.T, s *dstSystem) {
@@ -1046,7 +1064,7 @@ var dstEvents = []string{
 	"slot-reuse", "pool-restore", "pool-overwrite",
 	"fault-fail-restore", "fault-fail-compute", "fault-fail-store", "fault-fail-after", "fault-slow",
 	"step-mixed", "step-decode", "step-prefill",
-	"capacity-error", "cancel-queued", "at-limit",
+	"capacity-error", "cancel-queued", "at-limit", "no-free-slot", "detok-eof",
 }
 
 func FuzzServeDST(f *testing.F) { dstMachine("FuzzServeDST", false).Fuzz(f) }

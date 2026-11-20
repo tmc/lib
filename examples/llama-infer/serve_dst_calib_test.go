@@ -41,11 +41,15 @@ func dstInputs(n int) [][]byte {
 // catch.
 type dstMutant struct {
 	name string
-	// label says what a kill shows: TESTED when the bug is in the code
-	// serveLoop runs, MODELED when it is in the harness's mirror of
-	// cuda-only code, which the kill shows the machine would catch.
+	// label says what a kill shows: TESTED when the bug is in code the
+	// machine runs unmodified, MODELED when the harness plants it, in its
+	// mirror of cuda-only code or in its stand-in for code it does not
+	// run, which the kill shows the machine would catch there.
 	label string
-	// knownBugs builds the machine with the draws that reach known bugs.
+	// knownBugs marks a bug in the code as it is, reached by the draws
+	// dstMachine adds with knownBugs. Such a row fails once the bug is
+	// fixed: then move the draw into the default machine and delete the
+	// row.
 	knownBugs bool
 	// plant plants the bug and returns a function that removes it.
 	plant func() func()
@@ -67,7 +71,10 @@ var dstMutants = []dstMutant{
 		want:  "drain spun",
 	},
 	{
-		name: "generic-live-prefix-cache", label: "TESTED", knownBugs: true,
+		// The transition accepting the setting is TESTED (see
+		// TestServeDSTGenericTransition); that the generic backend then
+		// ignores it is ARGUED from de0304c692 and modeled by the device.
+		name: "generic-live-prefix-cache", label: "MODELED", knownBugs: true,
 		plant: func() func() { return func() {} },
 		want:  "prefix cache the generic backend does not have",
 	},
@@ -77,11 +84,11 @@ var dstMutants = []dstMutant{
 		want:  "ran in no failed step",
 	},
 	{
-		name: "f32-bypass", label: "TESTED", plant: setFlag(&dstF32Bypass),
+		name: "f32-bypass", label: "MODELED", plant: setFlag(&dstF32Bypass),
 		want: "generic backend",
 	},
 	{
-		name: "admit-past-limit", label: "TESTED", plant: setFlag(&dstAdmitPastLimit),
+		name: "admit-past-limit", label: "MODELED", plant: setFlag(&dstAdmitPastLimit),
 		want: "cut off",
 	},
 	{
@@ -109,7 +116,10 @@ var dstMutants = []dstMutant{
 		want: "has no record",
 	},
 	{
-		name: "match-then-evict-no-pin", label: "MODELED", plant: setFlag(&dstStoreFirst),
+		// Few inputs restore a block evicted in the same step (event
+		// restore-evicted-same-step), so most kills come from blocks
+		// stored before the rows that fill them ran.
+		name: "store-flush-before-layer-loop", label: "MODELED", plant: setFlag(&dstStoreFirst),
 		want: "from KV other than",
 	},
 }
@@ -150,12 +160,22 @@ func TestServeDSTCalibration(t *testing.T) {
 		t.Run(mu.name, func(t *testing.T) {
 			defer mu.plant()()
 			m := dstMachine("", mu.knownBugs)
+			// other counts the failures other than the one sought, by
+			// their first words: under knownBugs, each is another known
+			// bug, a new finding or a harness bug.
+			other := make(map[string]int)
+			defer func() {
+				if len(other) > 0 {
+					t.Logf("%s: other failures before the kill: %v", mu.name, other)
+				}
+			}()
 			for i, in := range inputs {
 				res := dstExec(t, m, in)
 				if res.Failure == nil {
 					continue
 				}
 				if !strings.Contains(res.Failure.Message, mu.want) {
+					other[dstFailureClass(res.Failure.Message)]++
 					continue
 				}
 				first := *res.Failure
@@ -169,7 +189,48 @@ func TestServeDSTCalibration(t *testing.T) {
 					mu.name, mu.label, i, len(in), len(res.Records), first.Phase, first.Op, first.Message)
 				return
 			}
+			if mu.knownBugs {
+				t.Errorf("%s survived %d inputs: if the bug is fixed, move its draw into the default machine (dstMachine) and delete this row", mu.name, len(inputs))
+				return
+			}
 			t.Errorf("%s survived %d inputs", mu.name, len(inputs))
 		})
+	}
+}
+
+// dstFailureClass names a failure by its message with request names,
+// numbers and token lists removed.
+func dstFailureClass(msg string) string {
+	f := strings.FieldsFunc(msg, func(r rune) bool { return r == ' ' || r == ':' })
+	var words []string
+	for _, w := range f {
+		if strings.ContainsAny(w, "0123456789[]") {
+			continue
+		}
+		words = append(words, w)
+		if len(words) == 6 {
+			break
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// TestServeDSTGenericTransition records what the generic-live-prefix-cache
+// row relies on: the settings transition the server installs for the
+// generic backend accepts a live serve.prefix_cache that
+// checkGenericServing refuses when the backend is built. It logs which
+// holds; it does not fail, so that a fix does not break it.
+func TestServeDSTGenericTransition(t *testing.T) {
+	prev := *defaultServeSettingsSnapshot()
+	next := prev
+	next.Prefill.PrefixCache = true
+	next.Generation++
+	refused := checkGenericServing(WeightF32, &next)
+	activated := false
+	err := hostSettingsTransition(t.Context(), &prev, &next, func() { activated = true })
+	t.Logf("checkGenericServing(f32, prefix_cache=true) = %v", refused)
+	t.Logf("hostSettingsTransition(prefix_cache false->true) = %v, activated %v", err, activated)
+	if refused != nil && err == nil && activated {
+		t.Logf("the generic backend's live settings path accepts what its construction refuses")
 	}
 }
