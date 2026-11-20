@@ -17,7 +17,9 @@
 // ([hostemu.DetSpinStuck]), a two-layer hang watchdog, and AddressSanitizer /
 // UBSan under Route C (see the libfuzzer subpackage). [DefaultCheatCorpus] and
 // [ScoreChecker] score checkers against seven planted cheat families and clean
-// positive controls.
+// positive controls. [InspectCubin] and [FuzzCubinInputs] inspect and fuzz
+// external third-party cubin binaries kept outside the repository under
+// [github.com/tmc/lib/nvidia/x/obs/sanpatch.Oracle].
 //
 // Two engines share the same tape layout so crashes replay across engines:
 //   - Route E (primary): native go test -fuzz feeding L1+L2 counters via
