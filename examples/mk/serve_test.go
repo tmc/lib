@@ -672,6 +672,17 @@ func TestNativeServeGreedyParity(t *testing.T) {
 	if _, qual := engine.effectiveModeAndQual(); qual == QualNativeVerified {
 		t.Fatalf("freshly bound checkpoint stamps %s before any parity check", QualNativeVerified)
 	}
+	// Tokens served before Gate 1 passes carry no verified stamp.
+	pre, err := engine.Submit(context.Background(), GenerateRequest{
+		RequestID: "pre-gate", PromptTokens: append([]int32(nil), ref.Prompts[0].IDs...),
+		MaxNewTokens: 4, MinTokens: 4, IgnoreEOS: true,
+	})
+	if err != nil {
+		t.Fatalf("Submit before Gate 1: %v", err)
+	}
+	if pre.Qualification != QualSyntheticKernel {
+		t.Fatalf("response before Gate 1 has qualification %q, want %s", pre.Qualification, QualSyntheticKernel)
+	}
 	gateCfg := DefaultPromotionGateConfig()
 	gateCfg.ParityReferencePath = filepath.Join("testdata", "serve_parity_ref_1b.json")
 	g1, err := RunGate1GreedyParity(context.Background(), engine, gateCfg)

@@ -190,3 +190,19 @@ func TestLoadDeviceParityReferenceRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestServeStepQualification(t *testing.T) {
+	for _, tt := range []struct {
+		verified, corrupted bool
+		want                string
+	}{
+		{false, false, QualSyntheticKernel},
+		{true, false, QualNativeVerified},
+		{false, true, QualSimulated},
+		{true, true, QualSimulated},
+	} {
+		if got := serveStepQualification(tt.verified, tt.corrupted); got != tt.want {
+			t.Errorf("serveStepQualification(verified %v, corrupted %v) = %s, want %s", tt.verified, tt.corrupted, got, tt.want)
+		}
+	}
+}

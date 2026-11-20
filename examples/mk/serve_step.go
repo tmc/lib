@@ -1733,10 +1733,10 @@ func (e *BatchEngine) executeCheckpointServeBatch(step *CheckpointServeStep, liv
 			}
 			return false
 		}
-		qual := QualNativeVerified
-		if step.WeightsCorrupted() {
-			qual = QualSimulated
-		}
+		e.mu.Lock()
+		verified := e.parityVerified
+		e.mu.Unlock()
+		qual := serveStepQualification(verified, step.WeightsCorrupted())
 		for i, seq := range batchSeqs {
 			if aborted[seq] {
 				continue

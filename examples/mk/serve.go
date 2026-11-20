@@ -896,7 +896,7 @@ func (e *BatchEngine) BindCheckpointDirectory(dir string, t *Topology, maxSeqLen
 	e.mu.Unlock()
 	if rt != nil {
 		rt.SetExecutionMode(ModeNative, true)
-		rt.SetRealCheckpointStatus(true, true)
+		rt.SetRealCheckpointStatus(true, false)
 	}
 	if prev != nil {
 		if closeErr := prev.Close(); closeErr != nil {
@@ -922,7 +922,7 @@ func (e *BatchEngine) CorruptWeightsForTest(corrupt bool) error {
 	}
 	e.mu.Lock()
 	e.hostWeightsCorrupted = corrupt
-	verified := !corrupt && (step == nil || e.parityVerified)
+	verified := !corrupt && e.parityVerified
 	rt := e.policyRuntime
 	if rt == nil {
 		rt = e.PolicyRuntime
@@ -962,15 +962,27 @@ func (e *BatchEngine) isNativeMode() bool {
 	return false
 }
 
+// serveStepQualification is the qualification of tokens from a bound
+// device step: QualNativeVerified only after Gate 1 passed on it
+// (verified) and while its weights are intact, QualSimulated when they
+// were corrupted, and QualSyntheticKernel otherwise.
+func serveStepQualification(verified, corrupted bool) string {
+	switch {
+	case corrupted:
+		return QualSimulated
+	case verified:
+		return QualNativeVerified
+	default:
+		return QualSyntheticKernel
+	}
+}
+
 func (e *BatchEngine) effectiveModeAndQual() (string, string) {
 	if step := e.currentServeStep(); step != nil {
 		e.mu.Lock()
 		verified := e.parityVerified
 		e.mu.Unlock()
-		if verified && !step.WeightsCorrupted() {
-			return string(ModeNative), QualNativeVerified
-		}
-		return string(ModeNative), QualSyntheticKernel
+		return string(ModeNative), serveStepQualification(verified, step.WeightsCorrupted())
 	}
 	if e.isNativeMode() {
 		if rt := e.currentPolicyRuntime(); rt != nil {
