@@ -239,22 +239,19 @@ type parityEvidence struct {
 	inputs    *Inputs
 	oracles   []Oracle
 	agreement string
-	controls  []evControl
-	candidate runSubject
+	controls  []Control
+	candidate KernelArtifact
 	parity    *Parity
 }
 
-// A runSubject is the digest and run fields of a subject.
-type runSubject struct {
-	sha256 string
-	RunFields
-}
-
-// An evControl is a control as grading sees it.
-type evControl struct {
-	ID       string
-	Subject  runSubject
-	MustPass *bool
+// evidence returns the slice-1 sections of r as grading reads them, or nil
+// when r has no parity section.
+func (r *Receipt) evidence() *parityEvidence {
+	if r.Parity == nil {
+		return nil
+	}
+	return &parityEvidence{inputs: r.Inputs, oracles: r.Oracles, agreement: r.OracleAgreement,
+		controls: r.Controls, candidate: r.Candidate, parity: r.Parity}
 }
 
 func (ev *parityEvidence) primary() *Oracle {
@@ -267,7 +264,7 @@ func (ev *parityEvidence) primary() *Oracle {
 }
 
 // recordedCall returns the recorded call of a subject, 1 by default.
-func recordedCall(a runSubject) int {
+func recordedCall(a KernelArtifact) int {
 	if a.Process != nil && a.Process.RecordedCall > 0 {
 		return a.Process.RecordedCall
 	}
@@ -364,7 +361,7 @@ func (s *bundleSource) subject(id, caseID string, call int) (map[string]decoded,
 	return nil, fmt.Errorf("case %s: no call %d", caseID, call)
 }
 
-func (s *bundleSource) subjectArtifact(id string) runSubject {
+func (s *bundleSource) subjectArtifact(id string) KernelArtifact {
 	if id == SubjectCandidate {
 		return s.ev.candidate
 	}
@@ -373,7 +370,7 @@ func (s *bundleSource) subjectArtifact(id string) runSubject {
 			return c.Subject
 		}
 	}
-	return runSubject{}
+	return KernelArtifact{}
 }
 
 func (s *bundleSource) calls(id, caseID string) []int {
@@ -671,7 +668,7 @@ func detect(ev *parityEvidence, src outputSource, gp *gradedParity) (map[string]
 	if det.Plant != PlantUniformRel || det.Search != SearchBisectF64 {
 		return nil, fmt.Errorf("detection: unknown plant %q or search %q", det.Plant, det.Search)
 	}
-	var ctl *evControl
+	var ctl *Control
 	for i := range ev.controls {
 		if ev.controls[i].ID == det.On {
 			ctl = &ev.controls[i]
@@ -948,7 +945,7 @@ func (ev *parityEvidence) validate(scope *ClaimScope, claim *Claim) error {
 }
 
 func (ev *parityEvidence) validateSubjects(scope *ClaimScope) error {
-	if err := ev.candidate.validateRun("candidate", ev.candidate.sha256); err != nil {
+	if err := ev.candidate.validateRun("candidate", ev.candidate.SHA256); err != nil {
 		return err
 	}
 	anyRun, anyPort := ev.candidate.isRun(), ev.candidate.Port != nil
@@ -958,7 +955,7 @@ func (ev *parityEvidence) validateSubjects(scope *ClaimScope) error {
 			return fmt.Errorf("controls[%d]: empty or duplicate id %q", i, c.ID)
 		}
 		ids[c.ID] = true
-		if err := c.Subject.validateRun("controls."+c.ID, c.Subject.sha256); err != nil {
+		if err := c.Subject.validateRun("controls."+c.ID, c.Subject.SHA256); err != nil {
 			return err
 		}
 		anyRun = anyRun || c.Subject.isRun()
@@ -1239,7 +1236,7 @@ func (ev *parityEvidence) validateSpec() error {
 	// program nor an oracle's recorded output.
 	for _, ctl := range ev.controls {
 		for _, o := range ev.oracles {
-			if ctl.Subject.sha256 == o.Program.SHA256 {
+			if ctl.Subject.SHA256 == o.Program.SHA256 {
 				return fmt.Errorf("control %s is oracle %s's program", ctl.ID, o.ID)
 			}
 			for caseID, recs := range p.ControlOutputs[ctl.ID] {
@@ -1257,7 +1254,7 @@ func (ev *parityEvidence) validateSpec() error {
 		if det.Plant != PlantUniformRel || det.Search != SearchBisectF64 || !isFinitePositive(det.MaxE) || len(det.Cases) == 0 {
 			return fmt.Errorf("parity.detection: invalid %+v", *det)
 		}
-		if !slices.ContainsFunc(ev.controls, func(c evControl) bool { return c.ID == det.On }) {
+		if !slices.ContainsFunc(ev.controls, func(c Control) bool { return c.ID == det.On }) {
 			return fmt.Errorf("parity.detection.on %q is not a control", det.On)
 		}
 		for _, id := range det.Cases {
@@ -1512,7 +1509,7 @@ func (s *runSource) subject(id, caseID string, call int) (map[string]decoded, er
 	return decodeTensors(ts)
 }
 
-func (s *runSource) subjectFields(id string) runSubject {
+func (s *runSource) subjectFields(id string) KernelArtifact {
 	if id == SubjectCandidate {
 		return s.ev.candidate
 	}
@@ -1521,7 +1518,7 @@ func (s *runSource) subjectFields(id string) runSubject {
 			return c.Subject
 		}
 	}
-	return runSubject{}
+	return KernelArtifact{}
 }
 
 func (s *runSource) calls(id, caseID string) []int {
@@ -1552,12 +1549,12 @@ func checkRerun(ev *parityEvidence, b *Bundle, run *ParityRun) ([]FieldResult, e
 	p := ev.parity
 	subjects := []struct {
 		id string
-		s  runSubject
+		s  KernelArtifact
 	}{{SubjectCandidate, ev.candidate}}
 	for _, c := range ev.controls {
 		subjects = append(subjects, struct {
 			id string
-			s  runSubject
+			s  KernelArtifact
 		}{c.ID, c.Subject})
 	}
 	for _, s := range subjects {
@@ -1747,11 +1744,12 @@ type paritySpecDigest struct {
 	} `json:"detection,omitempty"`
 }
 
-// parityGateParams returns the device-parity gate v2 parameters (SLICE1
+// gateParams returns the device-parity gate v2 parameters (SLICE1
 // §8): JCS digests of the inputs, the oracles and agreement rule, the
 // verdict-deciding spec, the subjects (candidate and controls, which carry
 // env, process, ports and the driver digest) and the claim scope.
-func parityGateParams(inputs *Inputs, oracles []Oracle, agreement string, p *Parity, candidate, controls any, scope *ClaimScope) (map[string]string, error) {
+func (ev *parityEvidence) gateParams(scope *ClaimScope) (map[string]string, error) {
+	p := ev.parity
 	spec := paritySpecDigest{Compare: p.Compare, PerCase: p.PerCase, Regions: p.Regions, Masks: p.Masks,
 		Discrimination: p.Discrimination, Comparative: p.Comparative}
 	if d := p.Detection; d != nil {
@@ -1765,16 +1763,16 @@ func parityGateParams(inputs *Inputs, oracles []Oracle, agreement string, p *Par
 	}
 	params := map[string]string{"gate_version": GateVersionParity, "grading": GradingF64Unfused}
 	for name, v := range map[string]any{
-		"inputs": inputs,
+		"inputs": ev.inputs,
 		"oracles": struct {
 			Oracles   []Oracle `json:"oracles"`
 			Agreement string   `json:"oracle_agreement"`
-		}{oracles, agreement},
+		}{ev.oracles, ev.agreement},
 		"spec": spec,
 		"subjects": struct {
-			Candidate any `json:"candidate"`
-			Controls  any `json:"controls"`
-		}{candidate, controls},
+			Candidate KernelArtifact `json:"candidate"`
+			Controls  []Control      `json:"controls"`
+		}{ev.candidate, ev.controls},
 		"claim_scope": scope,
 	} {
 		d, err := DigestJCS(v)

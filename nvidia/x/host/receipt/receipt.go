@@ -95,18 +95,28 @@ const (
 // A Receipt is a versioned, vendor-neutral record of static, numerical, and
 // paired-timing checks comparing a candidate kernel against a baseline.
 type Receipt struct {
-	Format      string         `json:"format"`
-	CreatedAt   string         `json:"created_at"`
-	Verdict     Verdict        `json:"verdict"`
-	Scope       Scope          `json:"scope"`
-	Baseline    KernelArtifact `json:"baseline"`
-	Candidate   KernelArtifact `json:"candidate"`
-	Checks      []Check        `json:"checks"`
-	Correctness *Correctness   `json:"correctness,omitempty"`
-	Timing      *Timing        `json:"timing,omitempty"`
-	Quality     *Quality       `json:"quality,omitempty"`
-	EndToEnd    *EndToEnd      `json:"end_to_end,omitempty"`
-	Extensions  Extensions     `json:"extensions,omitzero"`
+	Format    string         `json:"format"`
+	CreatedAt string         `json:"created_at"`
+	Verdict   Verdict        `json:"verdict"`
+	Scope     Scope          `json:"scope"`
+	Baseline  KernelArtifact `json:"baseline,omitzero"`
+	Candidate KernelArtifact `json:"candidate"`
+	// Controls, ClaimScope, Claim, Inputs, Oracles, OracleAgreement and
+	// Parity are the refutation-receipt sections (SLICE1). A receipt
+	// without them serializes as before.
+	Controls        []Control    `json:"controls,omitempty"`
+	ClaimScope      *ClaimScope  `json:"claim_scope,omitempty"`
+	Claim           *Claim       `json:"claim,omitempty"`
+	Inputs          *Inputs      `json:"inputs,omitempty"`
+	Oracles         []Oracle     `json:"oracles,omitempty"`
+	OracleAgreement string       `json:"oracle_agreement,omitempty"`
+	Checks          []Check      `json:"checks"`
+	Correctness     *Correctness `json:"correctness,omitempty"`
+	Parity          *Parity      `json:"parity,omitempty"`
+	Timing          *Timing      `json:"timing,omitempty"`
+	Quality         *Quality     `json:"quality,omitempty"`
+	EndToEnd        *EndToEnd    `json:"end_to_end,omitempty"`
+	Extensions      Extensions   `json:"extensions,omitzero"`
 }
 
 // StatusNote returns a concise qualification of the receipt's verdict scope.
@@ -142,12 +152,15 @@ func (r *Receipt) MarshalIndent() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// A KernelArtifact identifies one compiled kernel binary and its launch ABI.
+// A KernelArtifact identifies one compiled kernel binary and its launch ABI,
+// or, with Kind [SubjectProgram], a program run through the verifier's
+// driver. Kernel and Launch are required when Kind is absent.
 type KernelArtifact struct {
 	SHA256     string         `json:"sha256"`
 	SourceHint string         `json:"source_hint,omitempty"`
-	Kernel     string         `json:"kernel"`
-	Launch     LaunchContract `json:"launch"`
+	Kernel     string         `json:"kernel,omitempty"`
+	Launch     LaunchContract `json:"launch,omitzero"`
+	RunFields
 }
 
 // A LaunchContract specifies the grid rule, thread-block shape, optional

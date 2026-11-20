@@ -62,7 +62,7 @@ func TestParityValidateMutants(t *testing.T) {
 			return fxScope()
 		}, "output is oracle upstream_reference"},
 		{"control-is-oracle-program", func(f *fixture) *ClaimScope {
-			f.ev.controls[0].Subject.sha256 = f.ev.oracles[1].Program.SHA256
+			f.ev.controls[0].Subject.SHA256 = f.ev.oracles[1].Program.SHA256
 			return fxScope()
 		}, "program"},
 		{"no-author-oracle", func(f *fixture) *ClaimScope {
@@ -189,7 +189,7 @@ func TestParityValidateClaim(t *testing.T) {
 func TestParityGateDigestCoverage(t *testing.T) {
 	f := newFixture(t)
 	digest := func() string {
-		params, err := parityGateParams(f.ev.inputs, f.ev.oracles, f.ev.agreement, f.ev.parity, f.ev.candidate.RunFields, f.ev.controls, fxScope())
+		params, err := f.ev.gateParams(fxScope())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,6 +223,10 @@ func TestParityGateDigestCoverage(t *testing.T) {
 		{"port", func() { f.ev.candidate.Port = &Port{Reason: "arch", Edits: []PortEdit{{Line: 9, Old: "a", New: "b"}}} }},
 		{"driver", func() { f.ev.candidate.DriverSHA256 = DigestBytes([]byte("other driver")) }},
 		{"control", func() { no := false; f.ev.controls[0].MustPass = &no }},
+		{"candidate-sha256", func() { f.ev.candidate.SHA256 = DigestBytes([]byte("other neon.py")) }},
+		{"control-sha256", func() { f.ev.controls[0].Subject.SHA256 = DigestBytes([]byte("other carbon.py")) }},
+		{"init", func() { f.ev.candidate.Init = InitArgs{json.RawMessage(`{"dim":"H"}`)} }},
+		{"runtime", func() { f.ev.candidate.Runtime = Runtime{"python": "3.13"} }},
 	}
 	for _, m := range moves {
 		f = newFixture(t)

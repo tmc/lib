@@ -122,13 +122,13 @@ func (f *fixture) build() {
 		p.Cases = append(p.Cases, ParityCase{ID: id, Calls: []CallResult{{Call: 2, Outputs: map[string]string{"o": c2.SHA256}}}})
 	}
 	tr := true
-	subj := func(src string) runSubject {
-		return runSubject{sha256: DigestBytes([]byte(src)), RunFields: RunFields{Kind: SubjectProgram, Entry: "Model", Init: InitArgs{json.RawMessage(`{"dim":"B"}`)},
+	subj := func(src string) KernelArtifact {
+		return KernelArtifact{SHA256: DigestBytes([]byte(src)), RunFields: RunFields{Kind: SubjectProgram, Entry: "Model", Init: InitArgs{json.RawMessage(`{"dim":"B"}`)},
 			Runtime: Runtime{"python": "3.12"}, DriverSHA256: DigestBytes([]byte("driver")), Env: Env{},
 			Process: &Process{Mode: ProcessFreshPerCase, Calls: 2, RecordedCall: 1}, Replay: ReplayRun}}
 	}
 	f.ev = &parityEvidence{inputs: in, oracles: []Oracle{prim, auth}, agreement: OracleAgreementAllVerdicts,
-		candidate: subj("neon.py"), controls: []evControl{{ID: "carbon", Subject: subj("carbon.py"), MustPass: &tr}}, parity: p}
+		candidate: subj("neon.py"), controls: []Control{{ID: "carbon", Subject: subj("carbon.py"), MustPass: &tr}}, parity: p}
 	gp, err := gradeParity(f.ev, &bundleSource{ev: f.ev, b: f.b})
 	if err != nil {
 		f.t.Fatal(err)
