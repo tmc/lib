@@ -335,6 +335,16 @@ struct eg_emu_hazard_block {
     }
 };
 
+// An eg_emu_atomic_release is the clock of thread gid's last fence,
+// released to an atomic location by the atomic writes after the fence, at
+// scope: the fence's, as the atomic functions' own (.gpu) includes it.
+struct eg_emu_atomic_release {
+    eg_emu_vc vc;
+    int gid = -1;
+    int rank = 0;
+    unsigned scope = 0;
+};
+
 struct eg_emu_hazard_cluster {
     int cluster_size = 1;
     int nthreads = 0;  // per block
@@ -350,6 +360,13 @@ struct eg_emu_hazard_cluster {
     // Vector clocks by cluster thread id. A thread updates its own; a
     // barrier's last arriver updates the participants', which are blocked.
     std::vector<eg_emu_vc> vc;
+    // Release clocks of atomic locations by address and size, at most one
+    // per releasing thread and scope; eg_emu_hazard_atomic_mu guards them, and
+    // atomic_n counts the locations so a plain write can skip the lock
+    // when there are none. Clocks are per cluster, so these are too.
+    std::map<std::pair<uintptr_t, size_t>, std::vector<eg_emu_atomic_release>> atomic_rel;
+    std::atomic<size_t> atomic_n{0};
+
     // Clocks published by cluster_arrive, and the threads waiting in
     // cluster_wait, guarded by mu.
     std::vector<eg_emu_vc> cluster_snap;
@@ -400,12 +417,46 @@ inline thread_local bool eg_emu_hb_fence_rel_valid = false;
 inline thread_local unsigned eg_emu_hb_fence_rel_scope = 0;
 inline thread_local std::vector<std::pair<eg_emu_mbar_release, unsigned>> eg_emu_hb_relaxed_acq;
 inline thread_local std::vector<std::pair<eg_emu_vc, std::string>> eg_emu_hb_dropped;
+// The release clocks this thread's atomics observed, for its next fence
+// that reaches them, at most one per releasing thread and scope.
+inline thread_local std::vector<eg_emu_atomic_release> eg_emu_hb_atomic_acq;
 inline thread_local int eg_emu_gid = 0;
 inline thread_local eg_emu_hazard_block* eg_emu_cur_hb = nullptr;
 inline thread_local eg_emu_hazard_cluster* eg_emu_cur_hc = nullptr;
 
 inline eg_emu_vc* eg_emu_cur_vc() {
     return eg_emu_cur_hc ? &eg_emu_cur_hc->vc[eg_emu_gid] : nullptr;
+}
+
+// eg_emu_hazard_atomic_mu orders each atomic function with its update of the
+// release clocks, so the clocks change in the location's modification
+// order: a read cannot take a clock from a write it did not observe.
+inline std::mutex eg_emu_hazard_atomic_mu;
+
+// eg_emu_atomic_rel_clear_locked drops the release clocks of every atomic
+// location that bytes at p overlap, other than keep. A write there that is
+// not an atomic of that location ends the chain of atomics through which
+// a later atomic read could observe a fenced write (PTX observation
+// order). The caller holds eg_emu_hazard_atomic_mu.
+inline void eg_emu_atomic_rel_clear_locked(eg_emu_hazard_cluster* hc, uintptr_t p, size_t bytes,
+                                           std::pair<uintptr_t, size_t> keep) {
+    for (auto it = hc->atomic_rel.begin(); it != hc->atomic_rel.end();) {
+        const auto [b, n] = it->first;
+        if (it->first != keep && b < p + bytes && p < b + n) {
+            it = hc->atomic_rel.erase(it);
+            --hc->atomic_n;
+        } else {
+            ++it;
+        }
+    }
+}
+
+// eg_emu_atomic_rel_clear is a plain or copy write of bytes at ptr.
+inline void eg_emu_atomic_rel_clear(const void* ptr, size_t bytes) {
+    eg_emu_hazard_cluster* hc = eg_emu_cur_hc;
+    if (!hc || bytes == 0 || hc->atomic_n.load(std::memory_order_relaxed) == 0) return;
+    std::lock_guard<std::mutex> lock(eg_emu_hazard_atomic_mu);
+    eg_emu_atomic_rel_clear_locked(hc, reinterpret_cast<uintptr_t>(ptr), bytes, {0, 0});
 }
 
 // eg_emu_hb_tick advances the current thread's own clock component, after
@@ -511,7 +562,7 @@ inline void eg_emu_hb_access(const void* ptr, size_t bytes, bool write, const eg
             // may drop its edge again, for a narrower reason.
             for (auto it = eg_emu_hb_dropped.rbegin(); it != eg_emu_hb_dropped.rend(); ++it)
                 if (e.clk <= it->first.get(e.agent)) {
-                    oss << "; an mbarrier edge would order them, but " << it->second;
+                    oss << "; an edge would order them, but " << it->second;
                     break;
                 }
         std::string tags = eg_emu_hb_kind(earlier_write, write);
@@ -576,6 +627,7 @@ inline void eg_emu_smem_write(const void* ptr, size_t bytes) {
     if (!ptr || bytes == 0) return;
     eg_emu_vc* c = eg_emu_cur_vc();
     if (!c) return;
+    eg_emu_atomic_rel_clear(ptr, bytes);
     eg_emu_hb_access(ptr, bytes, true, *c, eg_emu_hb_self());
 }
 
@@ -610,7 +662,12 @@ inline void eg_emu_smem_read(const void* ptr, size_t bytes) {
 // emulator's critical sections; nor do the accesses the rewritten arrays
 // check already, which happen inside this header.
 inline void eg_emu_raw_access(uintptr_t a, size_t n, bool write) {
-    if (n == 0 || !eg_emu_cur_vc() || !eg_emu_owner_hb(reinterpret_cast<const void*>(a))) return;
+    if (n == 0 || !eg_emu_cur_vc()) return;
+    if (!eg_emu_owner_hb(reinterpret_cast<const void*>(a))) {
+        // Not checked, but a write still ends an atomic location's chain.
+        if (write) eg_emu_atomic_rel_clear(reinterpret_cast<const void*>(a), n);
+        return;
+    }
     if (write) eg_emu_smem_write(reinterpret_cast<const void*>(a), n);
     else eg_emu_smem_read(reinterpret_cast<const void*>(a), n);
 }
@@ -1045,16 +1102,82 @@ inline void eg_emu_hb_mbar_acquire(eg_emu_block* b, const void* bar, int64_t pha
     eg_emu_hb_join_releases(c, rs, sem & EG_EMU_SCOPE_CLUSTER);
 }
 
+// eg_emu_atomic_synchronizes reports whether the fence that released r
+// synchronizes with a fence at fence_scope in the current thread, after
+// an atomic read that observed r: both fences must include both threads.
+inline bool eg_emu_atomic_synchronizes(const eg_emu_atomic_release& r, unsigned fence_scope, std::string* why) {
+    if (r.rank == eg_emu_rank || ((r.scope & fence_scope) & EG_EMU_SCOPE_CLUSTER)) return true;
+    std::ostringstream oss;
+    oss << "an atomic read observed a fenced atomic write by thread " << r.gid % eg_emu_cur_hc->nthreads
+        << " of CTA rank " << r.rank << ", but ";
+    if (!(r.scope & EG_EMU_SCOPE_CLUSTER))
+        oss << "that thread's fence is .cta-scoped and does not reach CTA rank " << eg_emu_rank;
+    else
+        oss << "the fence after the read is .cta-scoped and does not reach CTA rank " << r.rank;
+    if (why) *why = oss.str();
+    return false;
+}
+
+// eg_emu_atomic_order_locked applies an atomic of bytes at ptr to the
+// release clocks, under eg_emu_hazard_atomic_mu with the atomic itself. Every
+// atomic function reads: it keeps the location's clocks for the thread's
+// next fence (PTX acquire pattern 3). One that writes ends other atomic
+// locations it overlaps and, after a fence, releases the fence's clock
+// (release pattern 3); being a read-modify-write, it keeps the clocks of
+// the writes it follows (observation order).
+inline void eg_emu_atomic_order_locked(const void* ptr, size_t bytes, bool write) {
+    eg_emu_hazard_cluster* hc = eg_emu_cur_hc;
+    if (!hc || !eg_emu_cur_vc() || bytes == 0) return;
+    const std::pair<uintptr_t, size_t> key{reinterpret_cast<uintptr_t>(ptr), bytes};
+    if (auto it = hc->atomic_rel.find(key); it != hc->atomic_rel.end()) {
+        for (const eg_emu_atomic_release& r : it->second) {
+            auto same = [&](const eg_emu_atomic_release& a) { return a.gid == r.gid && a.scope == r.scope; };
+            auto acq = std::find_if(eg_emu_hb_atomic_acq.begin(), eg_emu_hb_atomic_acq.end(), same);
+            if (acq == eg_emu_hb_atomic_acq.end()) eg_emu_hb_atomic_acq.push_back(r);
+            else acq->vc.join(r.vc);
+        }
+    }
+    if (!write) return;
+    eg_emu_atomic_rel_clear_locked(hc, key.first, bytes, key);
+    if (!eg_emu_hb_fence_rel_valid) return;
+    auto& rs = hc->atomic_rel[key];
+    if (rs.empty()) ++hc->atomic_n;
+    for (eg_emu_atomic_release& r : rs) {
+        if (r.gid == eg_emu_gid && r.scope == eg_emu_hb_fence_rel_scope) {
+            r.vc.join(eg_emu_hb_fence_rel);
+            return;
+        }
+    }
+    eg_emu_atomic_release r;
+    r.vc = eg_emu_hb_fence_rel;
+    r.gid = eg_emu_gid;
+    r.rank = eg_emu_rank;
+    r.scope = eg_emu_hb_fence_rel_scope;
+    rs.push_back(std::move(r));
+}
+
 // eg_emu_hazard_fence_acq_rel is fence.acq_rel at scope: the relaxed waits
 // before it become acquires, and the relaxed arrives after it release the
 // clock it publishes. Each promoted operation keeps the narrower of its own
-// scope and the fence's, as both must include the other thread.
+// scope and the fence's, as both must include the other thread. So do the
+// release clocks that atomic reads before it observed; one it does not
+// reach stays for a later fence that does.
 inline void eg_emu_hazard_fence_acq_rel(unsigned scope) {
     eg_emu_vc* c = eg_emu_cur_vc();
     if (!c) return;
     std::vector<std::pair<eg_emu_mbar_release, unsigned>> rs;
     rs.swap(eg_emu_hb_relaxed_acq);
     for (const auto& [r, wait_scope] : rs) eg_emu_hb_join_releases(c, {r}, wait_scope & scope & EG_EMU_SCOPE_CLUSTER);
+    for (auto it = eg_emu_hb_atomic_acq.begin(); it != eg_emu_hb_atomic_acq.end();) {
+        std::string why;
+        if (eg_emu_atomic_synchronizes(*it, scope, &why)) {
+            c->join(it->vc);
+            it = eg_emu_hb_atomic_acq.erase(it);
+        } else {
+            eg_emu_hb_drop(it->vc, why);
+            ++it;
+        }
+    }
     eg_emu_hb_fence_rel = *c;
     eg_emu_hb_fence_rel_valid = true;
     eg_emu_hb_fence_rel_scope = scope & EG_EMU_SCOPE_CLUSTER;
@@ -1448,6 +1571,7 @@ inline eg_emu_vc eg_emu_hb_copy_write(uint64_t agent, const void* dst, size_t by
     me.clk = tick;
     me.tid = eg_emu_tid;
     me.rank = eg_emu_rank;
+    eg_emu_atomic_rel_clear(dst, bytes);
     eg_emu_hb_access(dst, bytes, true, order, me);
     a.set(agent, tick);
     return a;
@@ -1928,24 +2052,44 @@ inline void eg_emu_syncthreads() { eg_emu_hazard_syncthreads(); }
 
 // The kernel source's atomics are checked as atomic accesses before they
 // run, and atomicCAS after, when it is known whether it wrote;
-// eg_emu_smem_atomic ignores those outside shared memory. The
-// parenthesized name calls the emulator's function, not the macro.
-template <typename T>
-inline T* eg_emu_hazard_atomic(T* p) {
+// eg_emu_smem_atomic ignores those outside shared memory. Each runs under
+// eg_emu_hazard_atomic_mu with its update of the release clocks. Its
+// operands are the wrapper's arguments, evaluated before it takes the
+// lock, as they may call atomic functions too. The parenthesized name
+// calls the emulator's function, not the macro.
+template <typename Op, typename T, typename... A>
+inline auto eg_emu_hazard_atomic(Op op, T* p, A... a) {
     eg_emu_smem_atomic((const void*)p, sizeof(T), true);
-    return p;
+    std::lock_guard<std::mutex> lock(eg_emu_hazard_atomic_mu);
+    auto old = op(p, a...);
+    eg_emu_atomic_order_locked((const void*)p, sizeof(T), true);
+    return old;
 }
 
 template <typename T, typename C, typename V>
 inline T eg_emu_hazard_atomic_cas(T* p, C cmp, V v) {
-    T old = (atomicCAS)(p, static_cast<T>(cmp), static_cast<T>(v));
+    T old;
+    {
+        std::lock_guard<std::mutex> lock(eg_emu_hazard_atomic_mu);
+        old = (atomicCAS)(p, static_cast<T>(cmp), static_cast<T>(v));
+        eg_emu_atomic_order_locked((const void*)p, sizeof(T), old == static_cast<T>(cmp));
+    }
     eg_emu_smem_atomic((const void*)p, sizeof(T), old == static_cast<T>(cmp));
     return old;
 }
-#define atomicAdd(p, ...) (atomicAdd)(eg_emu_hazard_atomic(p), __VA_ARGS__)
-#define atomicAnd(p, ...) (atomicAnd)(eg_emu_hazard_atomic(p), __VA_ARGS__)
+#define EG_EMU_HAZARD_ATOMIC(f, p, ...) \
+    eg_emu_hazard_atomic([](auto* eg_emu_p, auto... eg_emu_a) { return (f)(eg_emu_p, eg_emu_a...); }, (p), __VA_ARGS__)
+#define atomicAdd(p, ...) EG_EMU_HAZARD_ATOMIC(atomicAdd, p, __VA_ARGS__)
+#define atomicAnd(p, ...) EG_EMU_HAZARD_ATOMIC(atomicAnd, p, __VA_ARGS__)
 #define atomicCAS(p, ...) eg_emu_hazard_atomic_cas((p), __VA_ARGS__)
-#define atomicExch(p, ...) (atomicExch)(eg_emu_hazard_atomic(p), __VA_ARGS__)
-#define atomicMax(p, ...) (atomicMax)(eg_emu_hazard_atomic(p), __VA_ARGS__)
-#define atomicMin(p, ...) (atomicMin)(eg_emu_hazard_atomic(p), __VA_ARGS__)
-#define atomicOr(p, ...) (atomicOr)(eg_emu_hazard_atomic(p), __VA_ARGS__)
+#define atomicExch(p, ...) EG_EMU_HAZARD_ATOMIC(atomicExch, p, __VA_ARGS__)
+#define atomicMax(p, ...) EG_EMU_HAZARD_ATOMIC(atomicMax, p, __VA_ARGS__)
+#define atomicMin(p, ...) EG_EMU_HAZARD_ATOMIC(atomicMin, p, __VA_ARGS__)
+#define atomicOr(p, ...) EG_EMU_HAZARD_ATOMIC(atomicOr, p, __VA_ARGS__)
+
+// __threadfence_block and __threadfence are fence.sc.cta and fence.sc.gpu
+// (membar.cta and membar.gl), modelled as fence.acq_rel at those scopes,
+// .gpu capped at the cluster: the edges a fence.sc adds beyond that, by
+// its total order alone, are left out.
+#define __threadfence_block() (eg_emu_hazard_fence_acq_rel(0), (__threadfence_block)())
+#define __threadfence() (eg_emu_hazard_fence_acq_rel(EG_EMU_SCOPE_CLUSTER), (__threadfence)())

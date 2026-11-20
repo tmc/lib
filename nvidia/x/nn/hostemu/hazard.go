@@ -97,7 +97,7 @@ type Race struct {
 	Thread   int    // thread of the later access, or the issuer of its copy
 	Peer     int    // thread of the earlier access, or the issuer of its copy
 	Copy     bool   // either access is a cp.async or bulk copy's write
-	Detail   string // the checker's account, naming any ordering edge an mbarrier qualifier dropped
+	Detail   string // the checker's account, naming any ordering edge an mbarrier qualifier or a fence scope dropped
 }
 
 // Races returns the shared memory races in r, in the order found. A

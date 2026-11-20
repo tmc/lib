@@ -10,9 +10,9 @@ import (
 
 // detschedDiffSrc holds kernels written once against a shim that both
 // race detectors define: LD and ST are tracked shared memory accesses,
-// and POST and WAIT order two threads in real time through an untracked
-// flag in global memory, which is no GPU synchronization. Case c selects
-// the kernel.
+// POST and WAIT order two threads in real time through an untracked
+// flag in global memory, which is no GPU synchronization, and SPIN(c)
+// waits for c, yielding. Case c selects the kernel.
 const detschedDiffSrc = `
 __global__ void k(float* out, int* flag, int c) {
     float* s = (float*)eg_emu_dynamic_smem();
@@ -126,6 +126,49 @@ __global__ void k(float* out, int* flag, int c) {
         if (t == 0) { atomicCAS(&u[3], 0u, 1u); POST(flag, 0); }
         if (t == 32) { WAIT(flag, 0); out[0] = (float)LD(u, 3); }
         break; }
+    case 22: { // a flag handoff with __threadfence on both sides
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 8, 0u);
+        __syncthreads();
+        if (t == 0) { ST(s, 3, 1.0f); __threadfence(); atomicExch(&u[8], 1u); }
+        if (t == 32) { SPIN(atomicAdd(&u[8], 0u) != 0); __threadfence(); out[0] = LD(s, 3); }
+        break; }
+    case 23: { // case 22 without the producer's fence
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 8, 0u);
+        __syncthreads();
+        if (t == 0) { ST(s, 3, 1.0f); atomicExch(&u[8], 1u); }
+        if (t == 32) { SPIN(atomicAdd(&u[8], 0u) != 0); __threadfence(); out[0] = LD(s, 3); }
+        break; }
+    case 24: { // case 22 without the consumer's fence
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 8, 0u);
+        __syncthreads();
+        if (t == 0) { ST(s, 3, 1.0f); __threadfence(); atomicExch(&u[8], 1u); }
+        if (t == 32) { SPIN(atomicAdd(&u[8], 0u) != 0); out[0] = LD(s, 3); }
+        break; }
+    case 25: { // case 22 with the producer's fence after the flag
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 8, 0u);
+        __syncthreads();
+        if (t == 0) { ST(s, 3, 1.0f); atomicExch(&u[8], 1u); __threadfence(); }
+        if (t == 32) { SPIN(atomicAdd(&u[8], 0u) != 0); __threadfence(); out[0] = LD(s, 3); }
+        break; }
+    case 26: { // case 22 with the consumer's fence before the spin
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 8, 0u);
+        __syncthreads();
+        if (t == 0) { ST(s, 3, 1.0f); __threadfence(); atomicExch(&u[8], 1u); }
+        if (t == 32) { __threadfence(); SPIN(atomicAdd(&u[8], 0u) != 0); out[0] = LD(s, 3); }
+        break; }
+    case 27: { // two producers' fenced atomicAdds, one consumer
+        unsigned* u = (unsigned*)eg_emu_dynamic_smem();
+        if (t == 1) ST(u, 8, 0u);
+        __syncthreads();
+        if (t == 0) { ST(s, 3, 1.0f); __threadfence(); atomicAdd(&u[8], 1u); }
+        if (t == 32) { ST(s, 4, 1.0f); __threadfence(); atomicAdd(&u[8], 1u); }
+        if (t == 63) { SPIN(atomicAdd(&u[8], 0u) == 2); __threadfence(); out[0] = LD(s, 3) + LD(s, 4); }
+        break; }
     }
 }
 `
@@ -138,12 +181,14 @@ const (
 #define ST(a, i, v) eg_det_store(&(a)[i], (v))
 #define POST(f, i) (((volatile int*)(f))[i] = 1)
 #define WAIT(f, i) eg_det_spin_until([&] { return ((volatile int*)(f))[i] != 0; })
+#define SPIN(c) do { while (!(c)) eg_det_yield(); } while (0)
 `
 	hazardShim = `
 #define LD(a, i) ((a)[i])
 #define ST(a, i, v) ((a)[i] = (v))
 #define POST(f, i) std::atomic_ref<int>((f)[i]).store(1)
 #define WAIT(f, i) do { while (std::atomic_ref<int>((f)[i]).load() == 0) std::this_thread::yield(); } while (0)
+#define SPIN(c) do { while (!(c)) std::this_thread::yield(); } while (0)
 `
 )
 
@@ -159,7 +204,7 @@ type diffVerdict struct {
 // detectors agree on whether shared memory races and on its conflict
 // kinds and threads. It is what keeps hazard.h's happens-before rules the
 // ones detsched.h states, for the operations both model: shared memory
-// loads and stores, atomics and __syncthreads. detsched runs each kernel under
+// loads and stores, atomics, __threadfence and __syncthreads. detsched runs each kernel under
 // several seeds, which must not change its verdict.
 func TestHazardMatchesDetsched(t *testing.T) {
 	tests := []struct {
@@ -191,6 +236,12 @@ func TestHazardMatchesDetsched(t *testing.T) {
 		{c: 19, want: []string{"any"}, blind: true},
 		{c: 20, want: []string{"read-after-write"}, pair: [2]int{0, 32}},
 		{c: 21},
+		{c: 22},
+		{c: 23, want: []string{"read-after-write"}, pair: [2]int{0, 32}},
+		{c: 24, want: []string{"read-after-write"}, pair: [2]int{0, 32}},
+		{c: 25, want: []string{"read-after-write"}, pair: [2]int{0, 32}},
+		{c: 26, want: []string{"read-after-write"}, pair: [2]int{0, 32}},
+		{c: 27},
 	}
 
 	cxx, err := Compiler()

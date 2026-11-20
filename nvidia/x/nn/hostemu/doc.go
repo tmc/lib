@@ -201,17 +201,31 @@
 // The checker wraps the atomic functions in macros, so a qualified call
 // such as ::atomicAdd(...) does not compile, and a call that names its
 // template argument, as in atomicAdd<float>(...), or goes through a
-// pointer such as &atomicAdd<float>, is not checked. Global memory and
-// fences other than eg_emu_fence_acq_rel are not tracked, nor are
-// tensor-core operand reads, except through eg_emu_hazard_umma_read and
-// eg_emu_hazard_umma_commit, which no header calls yet: there a
-// tcgen05.mma reads its shared-memory operands until the arrival of the
-// tcgen05.commit that covers it, so a write to an operand races with the
-// MMA unless the writer observed that commit's phase complete, the
-// issuer's own write included. One consequence is a known false positive:
-// a handoff through an atomic flag with __threadfence on each side,
-// which the PTX memory model orders, is reported as a race.
+// pointer such as &atomicAdd<float>, is not checked. Global memory is
+// not tracked. Tensor-core operand reads are only tracked through
+// eg_emu_hazard_umma_read and eg_emu_hazard_umma_commit, which no header
+// calls yet. A tcgen05.mma reads its shared-memory operands until the
+// covering tcgen05.commit arrives. Even the issuer races with that read
+// if it writes before observing the commit's phase complete.
 // [HazardReport.Coverage] counts what was and says which mode ran.
+//
+// Fences. __threadfence_block and __threadfence are fence.sc.cta and
+// fence.sc.gpu, checked as fence.acq_rel at those scopes. A fence before
+// an atomic write synchronizes with a fence after an atomic read of the
+// same location, of the same size, that observes that write or a
+// read-modify-write after it, when both fences' scopes include both
+// threads; the edges fence.sc adds by its total order alone are left
+// out. The atomic location can be in global memory. A plain or copy write
+// over part of it ends what a later read can observe; under
+// [Launch.NoRawPointers] or another compiler than clang, a plain write to
+// global memory is not seen, so a race-free plain reset of a global flag
+// does not end it, and a later read can be ordered by a write it did not
+// observe. Clocks are per cluster and clusters run one at a time, so a
+// handoff between clusters cannot be checked: a kernel that waits on
+// another cluster does not finish. A thread that spins on a volatile load
+// is reported as racing even when PTX orders it, as the checker sees a
+// plain read, which is not strong. A fence also promotes .relaxed
+// mbarrier operations, as eg_emu_fence_acq_rel does.
 // [HazardReport.Races] gives the races as [Race] values, for tools that
 // gate on them.
 //

@@ -218,41 +218,6 @@ __global__ void k(unsigned* out) {
 	}
 }
 
-// TestHazardFenceFlagFalsePositive pins a known false positive. Thread 0
-// writes data, fences, and sets a flag with an atomic; thread 32 spins on
-// the flag with atomics, fences, and reads the data. Under the PTX memory
-// model the two fences synchronize, so the handoff is correct, but
-// CheckHazards does not model __threadfence and reports the read as a
-// race. When fences are modelled this test should fail and be inverted.
-func TestHazardFenceFlagFalsePositive(t *testing.T) {
-	const src = `
-__global__ void k(float* out) {
-    float* s = (float*)eg_emu_dynamic_smem();
-    unsigned* flag = (unsigned*)eg_emu_dynamic_smem() + 8;
-    if (threadIdx.x == 0) {
-        s[3] = 1.0f;
-        __threadfence();
-        atomicExch(flag, 1u);
-    }
-    if (threadIdx.x == 32) {
-        while (atomicAdd(flag, 0u) == 0) std::this_thread::yield();
-        __threadfence();
-        out[0] = s[3];
-    }
-}`
-	for _, no := range []bool{false, true} {
-		rep := checkHazards(t, src, Launch{Grid: Dim3{X: 1}, Block: Dim3{X: 64}, SharedBytes: 1024, NoRawPointers: no},
-			ZeroBufferArg("out", "float", 4))
-		races := rep.Races()
-		if len(races) != 1 || len(rep.Hazards) != 1 {
-			t.Fatalf("NoRawPointers %v: hazards %+v, want the one known false positive", no, rep.Hazards)
-		}
-		if r := races[0]; r.Conflict != "read-after-write" || r.Offset != 12 || r.Thread != 32 || r.Peer != 0 {
-			t.Errorf("NoRawPointers %v: race %+v, want read-after-write at offset 12, thread 32 after thread 0", no, r)
-		}
-	}
-}
-
 func TestHazardDSMEMBeforeWait(t *testing.T) {
 	tests := []struct {
 		name      string
