@@ -145,7 +145,13 @@ func NewLiveness(g *CFG) *Liveness {
 		for i := n - 1; i >= 0; i-- {
 			b := g.Blocks[i]
 			out := Set{}
-			if len(b.Instrs) > 0 && b.Instrs[len(b.Instrs)-1].Mnemonic == "ret" {
+			last := ""
+			if len(b.Instrs) > 0 {
+				last = b.Instrs[len(b.Instrs)-1].Mnemonic
+			}
+			// A function returns at a ret, guarded or not, and where
+			// control falls off its end.
+			if last == "ret" || len(b.Succs) == 0 && last != "exit" && last != "trap" {
 				for _, r := range g.Returns {
 					out[r] = true
 				}

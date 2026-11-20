@@ -166,7 +166,9 @@ func deleteInstrs(b *ptxast.Block, dead map[*ptxast.Instr]bool) {
 // number of exits. Their quotient is the mean time per thread.
 //
 // A guarded ret or exit is probed under the same guard. A function that
-// ends without ret or exit is not probed at its end.
+// ends without ret or exit is not probed at its end. Every exiting thread
+// performs its own red.global.add on the same two addresses, so on a large
+// grid the probe's atomics serialize and add to the time they measure.
 type TimingProbe struct {
 	Clock string   // a 64-bit clock register; "" means %globaltimer (ns)
 	Funcs []string // the functions to instrument; nil means every kernel

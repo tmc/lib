@@ -51,7 +51,9 @@ func (f *Func) check() []error {
 				}
 				walk(s.Stmts, inner)
 			case *ptxast.Var:
-				local[s.Declared[0].Name] = true
+				for _, d := range s.Declared {
+					local[d.Name] = true
+				}
 			case *ptxast.Instr:
 				n++
 				for _, err := range f.checkInstr(s, func(name string) bool { return syms[name] || local[name] }, funcs) {

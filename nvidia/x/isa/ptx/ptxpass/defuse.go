@@ -39,7 +39,9 @@ var destFirst = map[string]bool{"ld": true, "ldu": true, "atom": true}
 // If exact is true, the instruction writes every register in defs
 // whenever it runs. Otherwise defs are only registers it may write: the
 // instruction is guarded, or its operand roles are not known to this
-// package, in which case every register operand is also in uses.
+// package. For an instruction with unknown roles, defs holds only the
+// registers of its first operand, and every register operand, the first
+// included, is also in uses.
 func Access(in *ptxast.Instr) (defs, uses []string, exact bool) {
 	add := func(list *[]string) func(*ptxast.Reg) {
 		return func(r *ptxast.Reg) {

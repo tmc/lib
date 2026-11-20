@@ -10,6 +10,8 @@ func TestIsInstructionQualifier(t *testing.T) {
 		{"ld", ".global", true},
 		{"ld", "global", true},
 		{"LD", ".v4", true},
+		{"tcgen05", ".scale_vec::4X", true},
+		{"tcgen05", ".scale_vec::4x", false},
 		{"ld", ".shared::cta", true},
 		{"ld", ".glob", false},
 		{"ld", "", false},
