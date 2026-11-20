@@ -77,15 +77,15 @@ func arms(blocks int, speed float64, edit func(i int, p *Point)) (a, b []*Point)
 }
 
 func TestComparePoints(t *testing.T) {
-	a, b := arms(5, 1.25, nil)
+	a, b := arms(6, 1.25, nil)
 	r, err := ComparePoints(a, b, (*Point).TPOT)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Blocks != 5 || r.Wins != 5 || r.Ratio < 1.24 || r.Ratio > 1.26 || !r.Beats(0.05) {
-		t.Errorf("result %+v, want 5 wins at ratio 1.25 beating a 5%% floor", r)
+	if r.Blocks != 6 || r.Wins != 6 || r.Ratio < 1.24 || r.Ratio > 1.26 || !r.Beats(0.05) {
+		t.Errorf("result %+v, want 6 wins at ratio 1.25 beating a 5%% floor", r)
 	}
-	a, b = arms(5, 1, nil)
+	a, b = arms(6, 1, nil)
 	aa, err := ComparePoints(a, b, (*Point).TPOT)
 	if err != nil {
 		t.Fatal(err)
@@ -104,29 +104,29 @@ func TestComparePointsRefuses(t *testing.T) {
 		trim   bool // drop one candidate point
 		err    string
 	}{
-		{"four blocks", 4, nil, false, "at least 10"},
-		{"one block", 1, nil, false, "at least 10"},
-		{"unequal counts", 5, nil, true, "10 baseline and 9 candidate"},
-		{"different prompt set", 5, func(i int, p *Point) {
+		{"five blocks", 5, nil, false, "at least 12"},
+		{"one block", 1, nil, false, "at least 12"},
+		{"unequal counts", 6, nil, true, "12 baseline and 11 candidate"},
+		{"different prompt set", 6, func(i int, p *Point) {
 			if i == 3 {
 				*p = *testPoint("b", 4, 8, 10*time.Millisecond, 1)
 			}
-		}, false, "point 13: prompt set differs"},
-		{"reordered prompts", 5, func(i int, p *Point) {
+		}, false, "point 15: prompt set differs"},
+		{"reordered prompts", 6, func(i int, p *Point) {
 			if i == 0 {
 				p.Requests[0], p.Requests[1] = p.Requests[1], p.Requests[0]
 			}
-		}, false, "point 10: prompt set differs"},
-		{"different concurrency", 5, func(i int, p *Point) {
+		}, false, "point 12: prompt set differs"},
+		{"different concurrency", 6, func(i int, p *Point) {
 			if i == 9 {
 				p.Concurrency = 8
 			}
-		}, false, "point 19: concurrency 8"},
-		{"invalid point", 5, func(i int, p *Point) {
+		}, false, "point 21: concurrency 8"},
+		{"invalid point", 6, func(i int, p *Point) {
 			if i == 2 {
 				p.Requests[0].PromptSHA256 = HashPrompt([]int{1})
 			}
-		}, false, "point 12: point: request 0: prompt hash"},
+		}, false, "point 14: point: request 0: prompt hash"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,11 +163,11 @@ func TestPointsRoundTrip(t *testing.T) {
 	}
 }
 
-// ExampleComparePoints compares two arms over 5 ABBA blocks of one load
+// ExampleComparePoints compares two arms over 6 ABBA blocks of one load
 // point, the candidate decoding 20% faster.
 func ExampleComparePoints() {
 	var a, b []*Point
-	for i := range 10 {
+	for i := range 12 {
 		tpot := time.Duration(10000+50*i) * time.Microsecond
 		a = append(a, testPoint("sglang", 16, 32, tpot, 0))
 		b = append(b, testPoint("mk", 16, 32, time.Duration(float64(tpot)/1.2), 0))
@@ -178,5 +178,5 @@ func ExampleComparePoints() {
 		return
 	}
 	fmt.Printf("ratio %.2f, %d of %d blocks won\n", r.Ratio, r.Wins, r.Blocks)
-	// Output: ratio 1.20, 5 of 5 blocks won
+	// Output: ratio 1.20, 6 of 6 blocks won
 }

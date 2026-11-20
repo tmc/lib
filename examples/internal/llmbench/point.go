@@ -116,10 +116,10 @@ func (p *Point) median(f func(*Request) time.Duration) time.Duration {
 // (*Point).TPOT or (*Point).TTFT.
 type PointMetric func(*Point) time.Duration
 
-// minPointBlocks is the fewest ABBA blocks [ComparePoints] accepts: with
-// fewer, the bootstrap interval of the block ratios cannot reach its
-// stated 95% coverage.
-const minPointBlocks = 5
+// minPointBlocks is the fewest ABBA blocks [ComparePoints] accepts. With
+// n blocks the attainable two-sided coverage is 1-2^(1-n): 93.75% at 5
+// blocks, 96.9% at 6, so 6 is the fewest that can state a 95% interval.
+const minPointBlocks = 6
 
 // ComparePoints pairs the points of baseline a and candidate b, measured
 // in processes started in the order [Schedule] returns, exactly as
