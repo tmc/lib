@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,8 +87,30 @@ func TestLlamaThroughEgcompile(t *testing.T) {
 	}
 	dir := t.TempDir()
 	eg := filepath.Join(dir, "eg")
-	buildCmd := exec.Command(gocmd, "build", "-C", filepath.Join("..", "..", "nvidia", "x", "cmd"), "-o", eg, "./eg")
-	buildCmd.Env = append(os.Environ(), "GOWORK=off")
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(repoRoot); err == nil {
+		repoRoot = resolved
+	}
+	cmdDir := filepath.Join(repoRoot, "nvidia", "x", "cmd")
+	workFile := filepath.Join(dir, "go.work")
+	var work strings.Builder
+	work.WriteString("go 1.27.0\n\nuse (\n")
+	for _, mod := range []string{"ebpfhost", "egraphcore", "gguf", "nvidia", filepath.Join("nvidia", "x", "cmd")} {
+		fmt.Fprintf(&work, "\t%q\n", filepath.Join(repoRoot, mod))
+	}
+	work.WriteString(")\n\nreplace (\n")
+	for _, mod := range []string{"ebpfhost", "egraphcore", "gguf", "nvidia"} {
+		fmt.Fprintf(&work, "\tgithub.com/tmc/lib/%s v0.1.0 => %q\n", mod, filepath.Join(repoRoot, mod))
+	}
+	work.WriteString(")\n")
+	if err := os.WriteFile(workFile, []byte(work.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	buildCmd := exec.Command(gocmd, "build", "-C", cmdDir, "-o", eg, "./eg")
+	buildCmd.Env = append(os.Environ(), "GOWORK="+workFile)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build eg: %v\n%s", err, out)
 	}
