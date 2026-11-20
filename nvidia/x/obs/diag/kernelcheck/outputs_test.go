@@ -68,7 +68,7 @@ func TestCheckOutputsErrors(t *testing.T) {
 		{"no outputs", OutputCheck{Tolerance: bitExact}, nil},
 		{"length", OutputCheck{Tolerance: bitExact, Outputs: []Output{{Got: []float32{1}, Want: []float32{1, 2}}}}, nil},
 		{"mode", OutputCheck{Tolerance: receipt.Tolerance{Mode: "fuzzy"}, Outputs: []Output{{Got: []float32{1}, Want: []float32{1}}}}, errors.ErrUnsupported},
-		{"bound", OutputCheck{Tolerance: bitExact, Outputs: []Output{{Got: []float32{1}, Want: []float32{1}, Bound: []float64{0}}}}, errors.ErrUnsupported},
+		{"bound without bound mode", OutputCheck{Tolerance: bitExact, Outputs: []Output{{Got: []float32{1}, Want: []float32{1}, Bound: []float64{0}}}}, nil},
 		{"ulp without max", OutputCheck{Tolerance: receipt.Tolerance{Mode: receipt.ToleranceULP}, Outputs: []Output{{Got: []float32{1}, Want: []float32{1}}}}, nil},
 	}
 	for _, tt := range tests {

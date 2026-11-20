@@ -7,6 +7,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/diag/errbound"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
 
@@ -71,4 +72,28 @@ func ExampleCheckOutputs() {
 	// FAIL 1
 	// out 1
 	// probe unaligned: 1 of 3 elements outside abs_rel tolerance; worst out[1] got 2.004 want 2 |diff| 0.004 (×4)
+}
+
+func ExampleBoundOutputs() {
+	// Bound a row sum, then judge a kernel's FP32 result against it.
+	g := errbound.NewGraph()
+	x := g.Input("x", 2, 4)
+	g.Output(x.Sum(-1))
+	b, err := g.Bound(errbound.FP32, [][]float64{{1, 2, 3, 4, 0.5, 0.25, 0.125, 0.0625}})
+	if err != nil {
+		log.Fatal(err)
+	}
+	got := []float32{10, 0.9375}
+	outs, tol, err := kernelcheck.BoundOutputs(b, got)
+	if err != nil {
+		log.Fatal(err)
+	}
+	c, _, err := kernelcheck.CheckOutputs(&kernelcheck.OutputCheck{
+		Workload: "rowsum", Reference: "errbound", Tolerance: tol, Outputs: outs,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Verdict, c.Tolerance.Bound.Algorithm, c.Tolerance.Bound.Certified)
+	// Output: PASS errbound/v1 2
 }
