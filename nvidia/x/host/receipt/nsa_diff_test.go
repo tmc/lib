@@ -166,10 +166,17 @@ func TestNSAErrDifferential(t *testing.T) {
 			check("max_abs", fp64.MaxAbs, w.MaxAbs)
 			check("no_max", no.MaxAbs, w.NoMax)
 			check("no_n", no.N, w.NoN)
-			// no_mean is torch.sum()/n in an unspecified order. Bound it by
-			// the a-priori recursive-summation error (n-1)u·Σ|x|, divided
-			// by n, plus one rounding of each division.
-			bound := float64(no.N-1)*u*no.MeanAbs + 2*u*no.MeanAbs
+			// no_mean is torch.sum()/n in an unspecified order, n the
+			// divisor (kept elements). SLICE1 §5 bound (ARGUED, a hand
+			// derivation): |m_torch - m| <= (n+1)·u·m·(1+2^-19) for
+			// n·u <= 2^-20. The first-order (n+1)·u·m is (n-1)u·Σ|x|/n
+			// plus one rounding of each division; the slack factor covers
+			// the O(n·u) higher-order terms, the rounding of our own mean
+			// (fsum/n, within u of the exact one) and of the bound itself.
+			if float64(no.N)*u > 0x1p-20 {
+				t.Fatalf("%s %s: n=%d exceeds 2^33; the mean bound does not apply", m.ID, k, no.N)
+			}
+			bound := float64(no.N+1) * u * no.MeanAbs * (1 + 0x1p-19)
 			diff := math.Abs(no.MeanAbs - w.NoMean)
 			compared++
 			if diff > bound {
