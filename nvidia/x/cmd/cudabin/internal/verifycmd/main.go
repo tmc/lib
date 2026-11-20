@@ -31,9 +31,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	candSASS := fs.String("cand-sass", "", "optional nvdisasm -hex .sass listing for candidate")
 	staticOnly := fs.Bool("static", false, "verify static ELF/SASS contracts, digests, and schema without a GPU")
 	asJSON := fs.Bool("json", false, "emit verification report as JSON")
+	baseScores := fs.String("base-scores", "", "baseline per-item score `file` (JSONL) named by the receipt's quality section")
+	candScores := fs.String("cand-scores", "", "candidate per-item score `file` (JSONL) named by the receipt's quality section")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-json] <receipt.json>")
+		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-json] [-base-scores file -cand-scores file] <receipt.json>")
 		fs.PrintDefaults()
 	}
 
@@ -72,10 +74,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	runner := kernelcheck.VerifierRunner{
+	var runner receipt.Runner = kernelcheck.VerifierRunner{
 		StaticOnly: *staticOnly,
 		BaseSASS:   kernelcheck.ResolveSASSSidecar(basePath, *baseSASS),
 		CandSASS:   kernelcheck.ResolveSASSSidecar(candPath, *candSASS),
+	}
+	if (*baseScores == "") != (*candScores == "") {
+		fmt.Fprintln(stderr, "cudabin verify: -base-scores and -cand-scores go together")
+		return 2
+	}
+	if *baseScores != "" {
+		var sf receipt.ScoreFiles
+		if sf.Base, err = os.ReadFile(*baseScores); err == nil {
+			sf.Cand, err = os.ReadFile(*candScores)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+			return 2
+		}
+		runner = qualityRunner{runner, sf}
 	}
 
 	rep, err := receipt.Verify(context.Background(), r, baseCubin, candCubin, runner)
@@ -100,6 +117,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// qualityRunner adds a score-file [receipt.QualityRunner] to a runner.
+type qualityRunner struct {
+	receipt.Runner
+	receipt.ScoreFiles
 }
 
 func resolveCubin(explicitPath, dir string, ka receipt.KernelArtifact, role string) (string, []byte, error) {
@@ -189,7 +212,11 @@ func printText(w io.Writer, rep *receipt.VerifyReport) {
 			note += ", valid for " + strings.Join(rep.Assumptions, " and ")
 		}
 		fmt.Fprintf(w, "verify: AGREE (receipt=%s, %s)\n", rep.Verdict, note)
-		fmt.Fprintf(w, "claims: timing=%s correctness=%s\n", rep.Timing, rep.Correctness)
+		fmt.Fprintf(w, "claims: timing=%s correctness=%s", rep.Timing, rep.Correctness)
+		if rep.Quality != "" {
+			fmt.Fprintf(w, " quality=%s", rep.Quality)
+		}
+		fmt.Fprintln(w)
 	} else {
 		fmt.Fprintf(w, "verify: DISAGREE\n")
 	}

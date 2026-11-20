@@ -349,3 +349,94 @@ func TestVerifyCLITamperAndExitCodes(t *testing.T) {
 		})
 	}
 }
+
+// TestVerifyCLIQuality checks -base-scores/-cand-scores against the
+// conformance vectors in package receipt's testdata.
+func TestVerifyCLIQuality(t *testing.T) {
+	const vectors = "../../../../host/receipt/testdata/quality/"
+	dir := t.TempDir()
+	var paths []string
+	for _, src := range []string{
+		"../../../testdata/thirdparty/triton_add_scalar.cubin.hex",
+		"../../../testdata/thirdparty/triton_add_scalar.sass",
+		"../../../testdata/thirdparty/triton_add_vec4.cubin.hex",
+		"../../../testdata/thirdparty/triton_add_vec4.sass",
+	} {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(dir, filepath.Base(src))
+		if err := os.WriteFile(dst, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, dst)
+	}
+	withQuality := func(vector string, edit func(*receipt.Quality)) string {
+		var q receipt.Quality
+		raw, err := os.ReadFile(vectors + vector + "/quality.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &q); err != nil {
+			t.Fatal(err)
+		}
+		if edit != nil {
+			edit(&q)
+		}
+		r := buildValidTritonReceipt(t, paths[0], paths[2])
+		r.Quality = &q
+		v := receipt.Fail
+		if q.Verdict == receipt.QualityPass {
+			v = receipt.Pass
+		}
+		r.Checks = append(r.Checks, receipt.Check{
+			Name:             receipt.CheckPairedQuality,
+			DefinitionDigest: receipt.PairedQualityGateDigest(q),
+			Tool:             "qualitypair",
+			ToolSHA256:       receipt.DigestBytes([]byte("qualitypair")),
+			Verdict:          v,
+		})
+		r.Verdict = v
+		p := filepath.Join(dir, vector+".receipt.json")
+		writeReceiptFile(t, p, r)
+		return p
+	}
+	scores := func(vector string) []string {
+		return []string{"-base-scores", vectors + vector + "/base.jsonl", "-cand-scores", vectors + vector + "/cand.jsonl"}
+	}
+	runCLI := func(args ...string) (int, string) {
+		var out, errBuf bytes.Buffer
+		code := run(args, &out, &errBuf)
+		return code, out.String() + errBuf.String()
+	}
+
+	pass := withQuality("exact_match_pass", nil)
+	code, out := runCLI(append(append([]string{"-static"}, scores("exact_match_pass")...), pass)...)
+	if code != 0 || !strings.Contains(out, "quality=reproduced") || !strings.Contains(out, "timing unverified (static)") {
+		t.Fatalf("score files: exit %d\n%s", code, out)
+	}
+	code, out = runCLI("-static", pass)
+	if code != 0 || !strings.Contains(out, "quality=unverified") {
+		t.Fatalf("no score files: exit %d\n%s", code, out)
+	}
+	if code, out = runCLI("-static", "-base-scores", vectors+"exact_match_pass/base.jsonl", pass); code != 2 {
+		t.Fatalf("one score file: exit %d, want 2\n%s", code, out)
+	}
+	if code, out = runCLI(append(append([]string{"-static"}, scores("exact_match_churn")...), pass)...); code != 2 {
+		t.Fatalf("score files the receipt does not name: exit %d, want 2\n%s", code, out)
+	}
+
+	// A WITHHELD evaluation rewritten as a consistent PASS: Validate cannot
+	// see it, the score files can.
+	forged := withQuality("exact_match_churn", func(q *receipt.Quality) {
+		q.MeanDelta, q.CI95, q.Verdict = 0, [2]float64{-0.01, 0.01}, receipt.QualityPass
+	})
+	if code, out = runCLI("-static", forged); code != 0 {
+		t.Fatalf("forged quality without score files: exit %d, want 0 (unverified)\n%s", code, out)
+	}
+	code, out = runCLI(append(append([]string{"-static"}, scores("exact_match_churn")...), forged)...)
+	if code != 1 || !strings.Contains(out, "DISAGREE  quality.verdict") {
+		t.Fatalf("forged quality with score files: exit %d, want 1\n%s", code, out)
+	}
+}
