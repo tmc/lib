@@ -2,8 +2,10 @@ package kernelcheck_test
 
 import (
 	"fmt"
+	"log"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/host/receipt"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/diag/kernelcheck"
 )
@@ -45,4 +47,28 @@ func ExampleChecker() {
 	fmt.Println(res.Kernel, res.Facts.ContractComplete)
 	// Output:
 	// addk true
+}
+
+func ExampleCheckOutputs() {
+	atol, rtol := 1e-3, 0.0
+	c, vs, err := kernelcheck.CheckOutputs(&kernelcheck.OutputCheck{
+		Workload:  "rmsnorm_f32",
+		Reference: "fp64",
+		Probe:     "unaligned",
+		Input:     receipt.InputSpec{Generator: "normal", Seed: 1, DType: "f32"},
+		Tolerance: receipt.Tolerance{Mode: receipt.ToleranceAbsRel, ATol: &atol, RTol: &rtol},
+		Outputs: []kernelcheck.Output{
+			{Name: "out", Got: []float32{1, 2.004, 3}, Want: []float32{1, 2, 3}},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(c.Verdict, c.Mismatches)
+	fmt.Println(vs[0].Output, vs[0].Index)
+	fmt.Println(c.Detail)
+	// Output:
+	// FAIL 1
+	// out 1
+	// probe unaligned: 1 of 3 elements outside abs_rel tolerance; worst out[1] got 2.004 want 2 |diff| 0.004 (×4)
 }
