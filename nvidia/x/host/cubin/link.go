@@ -35,6 +35,7 @@ const (
 	relCallAbs    = 0x4b // absolute call target
 	relConstULDC  = 0x73 // 16-bit offset in a constant bank, at bit 37
 	shtRelConst0  = elf.SectionType(0x70000064)
+	shtRelConst2  = elf.SectionType(0x70000066)
 	shtRelConst3  = elf.SectionType(0x70000067)
 	shtRelGInit   = elf.SectionType(0x70000008)
 	shtPrototype  = elf.SectionType(0x70000002)
@@ -60,10 +61,11 @@ const (
 //
 // Link handles only the sections, relocations and attributes whose
 // meaning has been checked against nvJitLink; for anything else, such
-// as jump tables, or a function's global definition after a weak one,
-// it returns an [*UnsupportedError]. Shared memory is laid out
-// differently from nvJitLink: each kernel's variables get offsets of
-// Link's choosing, which nvJitLink's may not equal.
+// as a jump table in a function that is not a kernel, or a function's
+// global definition after a weak one, it returns an
+// [*UnsupportedError]. Shared memory is laid out differently from
+// nvJitLink: each kernel's variables get offsets of Link's choosing,
+// which nvJitLink's may not equal.
 func Link(objs ...*File) (*File, error) {
 	if len(objs) == 0 {
 		return nil, errors.New("cubin: link: no objects")
@@ -117,6 +119,7 @@ type linker struct {
 	keepRela     map[int]bool // output relocation sections kept though empty
 
 	texts, infos, const0s, relaTexts, shareds []int // output sections, parallel
+	const2s, relaConst2s                      []int // output sections, parallel
 	symtab, debugFrame, relaFrame             int
 	const3, global, ginit, callgraph          int
 	proto, modinfo, debugShared               int
@@ -149,6 +152,8 @@ const (
 	kPrototype
 	kShared      // a kernel's .nv.shared
 	kDebugShared // .nv_debug.shared
+	kConst2      // a kernel's .nv.constant2, such as its jump tables
+	kRelaConst2  // relocations of a kernel's .nv.constant2
 )
 
 func (l *linker) unsupported(obj int, format string, args ...any) error {
@@ -238,6 +243,15 @@ func (l *linker) kind(o, i int, s *Section) (secKind, error) {
 		return kShared, nil
 	case s.Type == shtRelShared && name == ".nv_debug.shared":
 		return kDebugShared, nil
+	case s.Type == shtRelConst2 && strings.HasPrefix(name, ".nv.constant2.") && int(s.Info) < len(f.Sections):
+		return kConst2, nil
+	case s.Type == elf.SHT_RELA && strings.HasPrefix(name, ".rela.nv.constant2.") && int(s.Info) < len(f.Sections):
+		// The tables seen hold offsets from the start of the
+		// function, which need no relocation.
+		if len(s.Relocs) > 0 {
+			return 0, l.unsupported(o, "relocations in %s", name)
+		}
+		return kRelaConst2, nil
 	}
 	return 0, l.unsupported(o, "section %s (type %#x)", name, uint32(s.Type))
 }
@@ -398,10 +412,18 @@ func (l *linker) sections() {
 		}
 		l.place[o][i] = place{l.proto, 0}
 	})
+	l.const2s = make([]int, len(fns))
+	l.relaConst2s = make([]int, len(fns))
 	for n, fn := range fns {
 		l.relaTexts[n] = none
 		if j := related(fn.o, kRelaText, fn.text); j >= 0 {
 			l.relaTexts[n] = copySec(fn.o, j, elf.SHT_RELA)
+		}
+		l.relaConst2s[n] = none
+		if c := related(fn.o, kConst2, fn.text); c >= 0 {
+			if j := related(fn.o, kRelaConst2, c); j >= 0 {
+				l.relaConst2s[n] = copySec(fn.o, j, elf.SHT_RELA)
+			}
 		}
 	}
 	l.each(kRelaFrame, func(o, i int, s *Section) {
@@ -411,6 +433,12 @@ func (l *linker) sections() {
 		l.place[o][i] = place{l.relaFrame, 0}
 	})
 	l.const3 = merge(kConst3, Section{Name: ".nv.constant3", Type: elf.SHT_PROGBITS})
+	for n, fn := range fns {
+		l.const2s[n] = none
+		if j := related(fn.o, kConst2, fn.text); j >= 0 {
+			l.const2s[n] = copySec(fn.o, j, elf.SHT_PROGBITS)
+		}
+	}
 	for n, fn := range fns {
 		l.texts[n] = copySec(fn.o, fn.text, elf.SHT_PROGBITS)
 	}
@@ -516,9 +544,10 @@ func (l *linker) symbols() error {
 			}
 			for i, s := range f.Symbols[1:] {
 				i++
-				if (s.Bind() == elf.STB_LOCAL) != local || s.Shndx == elf.SHN_UNDEF || l.isSharedVar(o, i) {
-					// Shared variables are not written; the code
-					// refers to them by offset.
+				if (s.Bind() == elf.STB_LOCAL) != local || s.Shndx == elf.SHN_UNDEF || l.isSharedVar(o, i) || l.isConst2Var(o, i) {
+					// Shared variables and the tables of constant
+					// bank 2 are not written; the code refers to
+					// them by offset.
 					continue
 				}
 				if s.Type() == elf.STT_SECTION {
@@ -634,13 +663,13 @@ func (l *linker) contents() error {
 				t.Data = bytes.Clone(s.Data)
 			case kShared:
 				t.Info = uint32(l.place[o][int(s.Info)].sec)
-			case kInfo, kConst0, kRelaText:
+			case kInfo, kConst0, kRelaText, kConst2, kRelaConst2:
 				q, ok := l.place[o][int(s.Info)]
 				if !ok {
 					return l.unsupported(o, "section %s for missing section %d", s.Name, s.Info)
 				}
 				t.Info = uint32(q.sec)
-				if l.kinds[o][i] == kConst0 {
+				if k := l.kinds[o][i]; k == kConst0 || k == kConst2 {
 					t.Data = bytes.Clone(s.Data)
 				} else {
 					t.Link = uint32(l.symtab)
@@ -718,6 +747,12 @@ func (l *linker) relocText(o int, rs *Section) error {
 			}
 			continue
 		}
+		if int(r.Sym) < len(f.Symbols) && l.const2Sym(o, int(r.Sym)) {
+			if err := l.relocConst2(o, rs, ts, r); err != nil {
+				return err
+			}
+			continue
+		}
 		t, err := l.sym(o, r.Sym)
 		if err != nil {
 			return err
@@ -738,6 +773,43 @@ func (l *linker) relocText(o int, rs *Section) error {
 		default:
 			return l.unsupported(o, "relocation type %#x in %s", r.Type, rs.Name)
 		}
+	}
+	return nil
+}
+
+// const2Sym reports whether symbol i of object o is in a constant
+// bank 2 section, as its section symbol or a table in it.
+func (l *linker) const2Sym(o, i int) bool {
+	s := l.objs[o].Symbols[i]
+	return s.Shndx != elf.SHN_UNDEF && int(s.Shndx) < len(l.kinds[o]) && l.kinds[o][s.Shndx] == kConst2
+}
+
+// isConst2Var reports whether symbol i of object o is a table in a
+// constant bank 2 section.
+func (l *linker) isConst2Var(o, i int) bool {
+	return l.const2Sym(o, i) && l.objs[o].Symbols[i].Type() != elf.STT_SECTION
+}
+
+// relocConst2 applies relocation r, against the constant bank 2 of the
+// function whose code is ts, to that code. The bank stays the
+// function's own, so the offset is the symbol's.
+func (l *linker) relocConst2(o int, rs, ts *Section, r Reloc) error {
+	f := l.objs[o]
+	s := f.Symbols[r.Sym]
+	if f.Sections[s.Shndx].Info != rs.Info {
+		return l.unsupported(o, "relocation in %s against %s of another function", rs.Name, f.Sections[s.Shndx].Name)
+	}
+	if r.Type != relConstLDC {
+		return l.unsupported(o, "relocation type %#x against %s", r.Type, s.Name)
+	}
+	// nvcc biases the offset by -0x8000, which the field holds as
+	// 16 bits, two's complement, as in nvJitLink's output.
+	v := int64(s.Value) + r.Addend
+	if v < -1<<15 || v >= 1<<15 {
+		return l.unsupported(o, "relocation at %s+%#x: offset %#x", ts.Name, r.Offset, v)
+	}
+	if err := patchField(ts.Data, r.Offset, r.Type, v&(1<<16-1)); err != nil {
+		return l.unsupported(o, "relocation %#x at %s+%#x: %v", r.Type, ts.Name, r.Offset, err)
 	}
 	return nil
 }
@@ -1085,8 +1157,14 @@ func (l *linker) segments() {
 	}
 	add(elf.PT_PHDR, elf.PF_R, true, nil)
 	add(elf.PT_LOAD, elf.PF_R, true, nil)
-	if l.const3 >= 0 {
-		add(elf.PT_LOAD, elf.PF_R, false, []*Section{out.Sections[l.const3]})
+	var consts []*Section
+	for _, i := range append([]int{l.const3}, l.const2s...) {
+		if i >= 0 {
+			consts = append(consts, out.Sections[i])
+		}
+	}
+	if len(consts) > 0 {
+		add(elf.PT_LOAD, elf.PF_R, false, consts)
 	}
 	add(elf.PT_LOAD, elf.PF_R|elf.PF_X, false, code)
 	add(elf.PT_LOAD, elf.PF_R|elf.PF_W, false, data)
@@ -1120,7 +1198,7 @@ func (l *linker) removeSections(drop []int) error {
 		}
 		switch {
 		case s.Type == elf.SHT_RELA, s.Type == SHT_CUDA_INFO && s.Name != ".nv.info",
-			strings.HasPrefix(s.Name, ".nv.constant0."), strings.HasPrefix(s.Name, ".nv.shared."):
+			strings.HasPrefix(s.Name, ".nv.constant0."), strings.HasPrefix(s.Name, ".nv.constant2."), strings.HasPrefix(s.Name, ".nv.shared."):
 			if s.Info != 0 {
 				s.Info = uint32(newIdx[s.Info])
 			}
@@ -1143,7 +1221,7 @@ func (l *linker) removeSections(drop []int) error {
 	for _, p := range []*int{&l.symtab, &l.debugFrame, &l.relaFrame, &l.const3, &l.global, &l.ginit, &l.callgraph, &l.proto, &l.modinfo, &l.debugShared} {
 		remap(p)
 	}
-	for _, xs := range [][]int{l.texts, l.infos, l.const0s, l.relaTexts, l.shareds} {
+	for _, xs := range [][]int{l.texts, l.infos, l.const0s, l.relaTexts, l.shareds, l.const2s, l.relaConst2s} {
 		for i := range xs {
 			remap(&xs[i])
 		}
@@ -1240,10 +1318,29 @@ func (l *linker) prune() error {
 			l.kinds[o][sec] = kDrop
 			for j, s := range f.Sections {
 				switch l.kinds[o][j] {
-				case kInfo, kRelaText, kConst0, kShared:
+				case kInfo, kRelaText, kConst0, kShared, kConst2:
 					if int(s.Info) == sec {
 						l.kinds[o][j] = kDrop
 					}
+				}
+			}
+		}
+		// A constant bank 2 is a kernel's: the bank of a function a
+		// kernel calls would be merged into the kernel's, which Link
+		// does not do.
+		for j, s := range f.Sections {
+			switch l.kinds[o][j] {
+			case kConst2:
+				t := f.Sections[s.Info]
+				sym := int(t.Info & codeInfoSym)
+				if l.kinds[o][s.Info] != kText || sym >= len(f.Symbols) || f.Symbols[sym].Other&stoCUDAEntry == 0 {
+					return l.unsupported(o, "%s of a function that is not a kernel", s.Name)
+				}
+			case kRelaConst2:
+				if l.kinds[o][s.Info] == kDrop {
+					l.kinds[o][j] = kDrop
+				} else if l.kinds[o][s.Info] != kConst2 {
+					return l.unsupported(o, "%s for section %s", s.Name, f.Sections[s.Info].Name)
 				}
 			}
 		}

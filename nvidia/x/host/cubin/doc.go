@@ -31,13 +31,13 @@
 //
 // [Link] links relocatable cubins, as nvcc -rdc writes them, into an
 // executable cubin, as nvJitLink does for the cases it handles: calls,
-// device globals, constant-bank variables and shared memory across
-// objects. It lays out shared memory its own way, not as nvJitLink
-// does. It returns an [*UnsupportedError] for the rest, such as jump
-// tables and weak definitions, so that a caller can fall back to
-// nvJitLink. Its output keeps the code
-// the objects hold, where nvJitLink sometimes rewrites it, and leaves out
-// the .nv.merc and .nv.capmerc sections.
+// device globals, constant-bank variables, shared memory, weak
+// definitions and kernels' jump tables across objects. It lays out
+// shared memory its own way, not as nvJitLink does. It returns an
+// [*UnsupportedError] for the rest, such as a jump table in a function
+// that is not a kernel, so that a caller can fall back to nvJitLink.
+// Its output keeps the code the objects hold, where nvJitLink sometimes
+// rewrites it, and leaves out the .nv.merc and .nv.capmerc sections.
 //
 // The layout facts the package relies on, such as which section types
 // hold no file bytes and which attributes hold symbol indices or code

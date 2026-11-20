@@ -308,6 +308,9 @@ func checkConstRelocs(t *testing.T, f *File, objs []*File) {
 				continue
 			}
 			code := f.Section(strings.TrimPrefix(s.Name, ".rela"))
+			if code == nil {
+				continue // a function left out
+			}
 			for _, r := range s.Relocs {
 				var shift, width uint
 				switch r.Type {
@@ -321,6 +324,17 @@ func checkConstRelocs(t *testing.T, f *File, objs []*File) {
 					continue
 				}
 				sym := o.Symbols[r.Sym]
+				if bank := o.Sections[sym.Shndx]; strings.HasPrefix(bank.Name, ".nv.constant2.") {
+					// A function's constant bank 2 is its own, kept
+					// whole, and the field holds 16 bits of the
+					// biased offset.
+					got := le.Uint64(code.Data[r.Offset:]) >> shift & (1<<width - 1)
+					want := (sym.Value + uint64(r.Addend)) & (1<<width - 1)
+					if out := f.Section(bank.Name); out == nil || !bytes.Equal(out.Data, bank.Data) || got != want {
+						t.Errorf("%s+%#x: field %#x in bank %s, want %s%+#x = %#x", s.Name, r.Offset, got, bank.Name, sym.Name, r.Addend, want)
+					}
+					continue
+				}
 				j := f.SymbolIndex(sym.Name)
 				if sym.Type() == elf.STT_SECTION || j < 0 {
 					t.Errorf("%s+%#x: relocation against %s", s.Name, r.Offset, sym.Name)
@@ -371,6 +385,34 @@ func TestLinkFixture(t *testing.T) {
 		if got := binary.LittleEndian.Uint32(c3.Data[s.Value:]); got != math.Float32bits(v.want) {
 			t.Errorf("%s = %#x, want %v", v.name, got, v.want)
 		}
+	}
+}
+
+// TestLinkJumpTable links testdata/link/t0.cu and t1.cu, whose kernels
+// switch through jump tables in their constant bank 2.
+func TestLinkJumpTable(t *testing.T) {
+	objs := linkFixture(t, "t0.cubin.hex", "t1.cubin.hex")
+	want := linkFixture(t, "t.nvjitlink.cubin.hex")[0]
+	if v := checkLinked(t, objs, want); v != linkControl {
+		t.Errorf("link %s", v)
+	}
+	f, err := Link(objs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"ja", "jb"} {
+		if s := f.Section(".nv.constant2." + k); s == nil || s.Type != elf.SHT_PROGBITS || f.Sections[s.Info].Name != ".text."+k {
+			t.Errorf("%s: constant bank 2 %v", k, s)
+		}
+	}
+
+	// The bank of a function that is not a kernel is refused.
+	objs = linkFixture(t, "t0.cubin.hex", "t1.cubin.hex")
+	o := objs[1]
+	o.Section(".nv.constant2.jb").Info = uint32(o.SectionIndex(".text._Z6helperf"))
+	var u *UnsupportedError
+	if _, err := Link(objs...); !errors.As(err, &u) {
+		t.Errorf("Link with a callee's bank = %v, want UnsupportedError", err)
 	}
 }
 

@@ -2,10 +2,14 @@ package cubin_test
 
 import (
 	"context"
+	"debug/elf"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -34,6 +38,7 @@ var linkPrograms = []struct {
 	name    string
 	sources []string
 	setup   map[string]func(i int) float32 // constant arrays to fill before the launch
+	check   func(objs []*cubin.File) error // what the objects must hold to test their case
 	runs    []linkRun
 }{
 	{
@@ -102,7 +107,7 @@ extern __constant__ int ival;
 __constant__ float own = 0.25f;
 extern "C" __global__ void kc(float *x) {
 	int i = threadIdx.x;
-	// No switch: nvcc would make it a jump table, which Link refuses.
+	// No switch, which nvcc would make a jump table: see jump-tables.
 	float v = pad[i * 250] + own;
 	v += i == 1 ? pad[1] : 0;
 	v += i == 2 ? pad[100] : 0;
@@ -215,12 +220,131 @@ template <int N> __device__ __noinline__ float twice(float v) { return v * N + 7
 template <int N> __global__ void scale(float *x) { x[threadIdx.x] = twice<N>(x[threadIdx.x]) + 100; }
 template __global__ void scale<3>(float *);
 extern "C" __global__ void wb(float *x) { x[threadIdx.x] = twice<2>(x[threadIdx.x]) + 5; }`},
+		check: func(objs []*cubin.File) error {
+			return each(objs, func(f *cubin.File) bool {
+				s := f.Symbol("_Z5twiceILi2EEff")
+				return s != nil && s.Bind() == elf.STB_WEAK && s.Shndx != elf.SHN_UNDEF
+			}, "a weak definition of twice<2>")
+		},
 		runs: []linkRun{
 			{kernel: "wa", want: affine(2, 1)},
 			{kernel: "wb", want: affine(2, 6)},
 			{kernel: "_Z5scaleILi3EEvPf", want: affine(3, 1)},
 		},
 	},
+	{
+		name: "jump-tables",
+		// Switches that ptxas makes jump tables, in each kernel's
+		// constant bank 2, with constants of both units in bank 3.
+		// The loop counts and switch keys depend on reps, which the
+		// compiler cannot fold.
+		sources: []string{`
+extern __device__ float helper(float v);
+__constant__ float bias = 0.5f;
+__constant__ int reps = 2;
+extern "C" __global__ void ja(float *x) {
+	int i = threadIdx.x, n = reps + (i & 1);
+	float v = x[i];
+	switch ((i + reps) % 8) {
+	case 0: for (int k = 0; k < n; k++) v = v * 3 + 1; break;
+	case 1: for (int k = 0; k < n; k++) v = v * 2 - 1; break;
+	case 2: for (int k = 0; k < n; k++) v = v - 7 * k; break;
+	case 3: for (int k = 0; k < n; k++) v = v * 0.5f + k; break;
+	case 4: for (int k = 0; k < n; k++) v = v * 0.25f + 2; break;
+	case 5: for (int k = 0; k < n; k++) v = k - v; break;
+	case 6: for (int k = 0; k < n; k++) v = v + 100; break;
+	case 7: for (int k = 0; k < n; k++) v = v * 11 - k; break;
+	}
+	x[i] = helper(v) + bias;
+}`, `
+__constant__ float scale = 2.0f;
+extern __constant__ int reps;
+__device__ __noinline__ float helper(float v) { return v * scale; }
+extern "C" __global__ void jb(float *x) {
+	int i = threadIdx.x, n = reps + (i & 1);
+	float v = x[i];
+	switch ((i + reps) % 6) {
+	case 0: for (int k = 0; k < n; k++) v = v * 2 + k; break;
+	case 1: for (int k = 0; k < n; k++) v = v + 9; break;
+	case 2: for (int k = 0; k < n; k++) v = v * 0.5f - k; break;
+	case 3: for (int k = 0; k < n; k++) v = v - 4 * k; break;
+	case 4: for (int k = 0; k < n; k++) v = v * 0.25f + 1; break;
+	case 5: for (int k = 0; k < n; k++) v = v + 1000 - k; break;
+	}
+	x[i] = v;
+}`},
+		check: func(objs []*cubin.File) error {
+			return each(objs, func(f *cubin.File) bool {
+				return slices.ContainsFunc(f.Sections, func(s *cubin.Section) bool {
+					return strings.HasPrefix(s.Name, ".nv.constant2.")
+				})
+			}, "a jump table in constant bank 2")
+		},
+		runs: []linkRun{
+			{kernel: "ja", want: func(in []float32) []float32 {
+				out := make([]float32, len(in))
+				for i, v := range in {
+					for j := range 2 + i&1 {
+						k := float32(j)
+						switch (i + 2) % 8 {
+						case 0:
+							v = v*3 + 1
+						case 1:
+							v = v*2 - 1
+						case 2:
+							v -= 7 * k
+						case 3:
+							v = v*0.5 + k
+						case 4:
+							v = v*0.25 + 2
+						case 5:
+							v = k - v
+						case 6:
+							v += 100
+						case 7:
+							v = v*11 - k
+						}
+					}
+					out[i] = v*2 + 0.5
+				}
+				return out
+			}},
+			{kernel: "jb", want: func(in []float32) []float32 {
+				out := make([]float32, len(in))
+				for i, v := range in {
+					for j := range 2 + i&1 {
+						k := float32(j)
+						switch (i + 2) % 6 {
+						case 0:
+							v = v*2 + k
+						case 1:
+							v += 9
+						case 2:
+							v = v*0.5 - k
+						case 3:
+							v -= 4 * k
+						case 4:
+							v = v*0.25 + 1
+						case 5:
+							v = v + 1000 - k
+						}
+					}
+					out[i] = v
+				}
+				return out
+			}},
+		},
+	},
+}
+
+// each returns an error naming what if some object fails ok.
+func each(objs []*cubin.File, ok func(*cubin.File) bool, what string) error {
+	for i, f := range objs {
+		if !ok(f) {
+			return fmt.Errorf("unit %d has no %s", i, what)
+		}
+	}
+	return nil
 }
 
 // affine returns the function setting each element x to a*x + b.
@@ -289,6 +413,11 @@ func TestNativeLink(t *testing.T) {
 				}
 				objs = append(objs, f)
 				ins = append(ins, nvjitlink.Input{Name: o, Kind: rawnvjitlink.InputCubin, Data: data})
+			}
+			if p.check != nil {
+				if err := p.check(objs); err != nil {
+					t.Fatalf("nvcc output does not test the case: %v", err)
+				}
 			}
 			f, err := cubin.Link(objs...)
 			if err != nil {
