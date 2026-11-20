@@ -47,10 +47,10 @@ const testSpec = `{
  "receipt": {"oracle_agreement": "all_verdicts", "parity": {"compare": {"formula": "allclose_rtol_cand_v1"}}}
 }`
 
-func writeTestSpec(t *testing.T) string {
-	dir := t.TempDir()
-	files := map[string]string{
-		"spec.json":           testSpec,
+// testFiles returns the files of the test spec, by path relative to it.
+func testFiles(spec string) map[string]string {
+	return map[string]string{
+		"spec.json":           spec,
 		"cand.py":             "A = 120\nclass Model: pass\n",
 		"ctl.py":              "class Model: pass\n",
 		"oracle.py":           "def f(x): return {'o': x}\n",
@@ -58,16 +58,28 @@ func writeTestSpec(t *testing.T) string {
 		"cases/nominal/x.bin": "\x01\x00\x02\x00\x03\x00\x04\x00",
 		"cases/big/x.bin":     "\x02\x00\x04\x00\x06\x00\x08\x00",
 	}
+}
+
+// writeFiles writes files under dir and returns the spec's path.
+func writeFiles(dir string, files map[string]string) (string, error) {
 	for name, data := range files {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
+			return "", err
 		}
 		if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
-			t.Fatal(err)
+			return "", err
 		}
 	}
-	return filepath.Join(dir, "spec.json")
+	return filepath.Join(dir, "spec.json"), nil
+}
+
+func writeTestSpec(t *testing.T) string {
+	p, err := writeFiles(t.TempDir(), testFiles(testSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func testOptions(t *testing.T, out string) Options {

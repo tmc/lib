@@ -10,23 +10,22 @@ import (
 	"github.com/tmc/lib/nvidia/x/host/receipt"
 )
 
-// finalSpec is testSpec with a gradeable parity section and allowlisted
-// pinned env.
-func finalSpec(t *testing.T) string {
-	p := writeTestSpec(t)
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := strings.Replace(string(data), `"env": {"K": "16"}`, `"env": {"NSA_CHUNK_Q": "0"}`, 1)
-	s = strings.Replace(s, `"receipt": {"oracle_agreement": "all_verdicts", "parity": {"compare": {"formula": "allclose_rtol_cand_v1"}}}`,
+// finalSpecText is testSpec with a gradeable parity section and
+// allowlisted pinned env.
+func finalSpecText() string {
+	s := strings.Replace(testSpec, `"env": {"K": "16"}`, `"env": {"NSA_CHUNK_Q": "0"}`, 1)
+	return strings.Replace(s, `"receipt": {"oracle_agreement": "all_verdicts", "parity": {"compare": {"formula": "allclose_rtol_cand_v1"}}}`,
 		`"receipt": {"format": "kernelreceipt/v0", "scope": "isolated_kernel", "oracle_agreement": "all_verdicts",
   "claim_scope": {"cases_only": true, "ported": true, "process_model": "fresh_per_case", "statement": "covers the listed cases only"},
   "parity": {"compare": {"mode": "abs_rel", "formula": "allclose_rtol_cand_v1", "against": "o", "atol": 0.1, "rtol": 0.1,
     "nonfinite_candidate": "bad", "source": "author"},
    "regions": [{"name": "graded", "select": {"all": true}, "carries_verdict": true}],
    "discrimination": "all_controls_pass"}}`, 1)
-	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+}
+
+func finalSpec(t *testing.T) string {
+	p, err := writeFiles(t.TempDir(), testFiles(finalSpecText()))
+	if err != nil {
 		t.Fatal(err)
 	}
 	return p

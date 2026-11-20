@@ -34,7 +34,17 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	minimal := fs.String("minimal", "", "also write a minimal bundle to `dir`")
 	minimalOracle := fs.String("minimal-oracle", "", "also write a minimal+oracle bundle to `dir`")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: cudabin receipt -parity spec.json -out dir [flags]")
+		fmt.Fprint(stderr, `usage: cudabin receipt -parity spec.json -out dir [flags]
+
+GPU runs need the GPU lock, so run the producer under gpu-lock, which
+takes no flags of its own. For example, the NSA refutation bundle:
+
+	gpu-lock cudabin receipt -parity nsa-spec.json -out bundle \
+		-python .venv/bin/python -cuda-home /usr/local/cuda-13.5 \
+		-minimal bundle-minimal -minimal-oracle bundle-minimal-oracle
+
+Flags:
+`)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

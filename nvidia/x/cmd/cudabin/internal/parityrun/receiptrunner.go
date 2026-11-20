@@ -31,6 +31,8 @@ type receiptRunner struct {
 	opts VerifyOptions
 }
 
+var _ receipt.ParityRunner = (*receiptRunner)(nil)
+
 func (rr *receiptRunner) RunParity(ctx context.Context, r *receipt.Receipt, b *receipt.Bundle) (*receipt.ParityRun, error) {
 	env, err := IndexDirs(rr.opts.EnvDirs...)
 	if err != nil {
