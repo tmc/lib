@@ -1,0 +1,117 @@
+package launchgo
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"path/filepath"
+	"testing"
+)
+
+type imports map[string]*types.Package
+
+func (i imports) Import(path string) (*types.Package, error) { return i[path], nil }
+
+func TestScan(t *testing.T) {
+	fs := token.NewFileSet()
+	info := &types.Info{
+		Types: make(map[ast.Expr]types.TypeAndValue), Defs: make(map[*ast.Ident]types.Object),
+		Uses: make(map[*ast.Ident]types.Object), Selections: make(map[*ast.SelectorExpr]*types.Selection),
+	}
+	packages := make(imports)
+	check := func(path, filename, source string) *ast.File {
+		t.Helper()
+		f, err := parser.ParseFile(fs, filename, source, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conf := types.Config{Importer: packages}
+		pkg, err := conf.Check(path, fs, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		packages[path] = pkg
+		return f
+	}
+	check(nvidia+"driver", "driver.go", `package driver
+ type Function int
+ type Module int
+ func (m Module) Function(string)(Function,error){return 0,nil}
+ func (f Function) LaunchKernel(int,int,int,int,[]int)error{return nil}
+ func ModuleLoad(string)(Module,error){return 0,nil}
+ `)
+	check(nvidia+"x/cuda", "cuda.go", `package cuda
+ import "github.com/tmc/lib/nvidia/driver"
+ type Launcher struct{}
+ func RawKernel(driver.Function)*Launcher{return nil}
+ func (l *Launcher) Grid(int,int,int)*Launcher{return l}
+ func (l *Launcher) Launch(...any)error{return nil}
+ `)
+	check(nvidia+"x/compile/nvrtc", "nvrtc.go", `package nvrtc
+ import "github.com/tmc/lib/nvidia/driver"
+ type CompiledModule struct{}
+ func Compile(string)(*CompiledModule,error){return nil,nil}
+ func (c *CompiledModule) Load(int)(driver.Module,error){return 0,nil}
+ `)
+	dir := filepath.Join(string(filepath.Separator), "fixtures")
+	f := check("fixture", filepath.Join(dir, "host.go"), `package fixture
+ import (
+  "github.com/tmc/lib/nvidia/driver"
+  "github.com/tmc/lib/nvidia/x/cuda"
+  "github.com/tmc/lib/nvidia/x/compile/nvrtc"
+ )
+ //cuda:cubin fixture.cubin
+ type tagged struct{ F driver.Function `+"\x60"+`cuda:"same"`+"\x60"+` }
+ type local struct{}
+ func (local) LaunchKernel(int,int,int,int,[]int)error{return nil}
+ func test(k tagged, fallback driver.Module, dynamic string) {
+  _ = cuda.RawKernel(k.F).Grid(1,1,1).Launch()
+  a,_:=driver.ModuleLoad("/one.cubin")
+  b,_:=driver.ModuleLoad("/two.cubin")
+  fa,_:=a.Function("same")
+  fb,_:=b.Function("same")
+  _=fa.LaunchKernel(0,0,0,0,nil)
+  _=fb.LaunchKernel(0,0,0,0,nil)
+  u,_:=fallback.Function("same")
+  _=u.LaunchKernel(0,0,0,0,nil)
+  d,_:=a.Function(dynamic)
+  _=d.LaunchKernel(0,0,0,0,nil)
+  c,_:=nvrtc.Compile("kernel source")
+  m,_:=c.Load(0)
+  fn,_:=m.Function("source")
+  run:=func(){_ = cuda.RawKernel(fn).Launch()}
+  run()
+  _=local{}.LaunchKernel(0,0,0,0,nil)
+  z:=fa
+  z=fb
+  _=z.LaunchKernel(0,0,0,0,nil)
+ }
+ `)
+	sites := Scan(fs, []*ast.File{f}, info)
+	want := []struct {
+		form               Form
+		symbol, path, kind string
+		unresolved         bool
+	}{
+		{Launcher, "same", filepath.Join(dir, "fixture.cubin"), "cubin", false},
+		{DriverKernel, "same", "/one.cubin", "cubin", false},
+		{DriverKernel, "same", "/two.cubin", "cubin", false},
+		{DriverKernel, "same", "", "", true},
+		{DriverKernel, "", "", "", true},
+		{Launcher, "source", "", "cuda", false},
+		{DriverKernel, "", "", "", true},
+	}
+	if len(sites) != len(want) {
+		t.Fatalf("got %d sites, want %d: %+v", len(sites), len(want), sites)
+	}
+	for i, w := range want {
+		s := sites[i]
+		if s.Form != w.form || s.Target.Symbol != w.symbol || s.Target.Path != w.path || s.Target.Kind != w.kind || (s.Reason != "") != w.unresolved {
+			t.Errorf("site %d = %+v, want %+v", i, s, w)
+		}
+	}
+	if sites[5].Target.Source != "kernel source" || sites[5].Target.Digest == "" {
+		t.Errorf("source provenance = %+v", sites[5].Target)
+	}
+}
