@@ -1605,6 +1605,11 @@ func checkRerun(ev *parityEvidence, b *Bundle, run *ParityRun) ([]FieldResult, e
 			}
 		}
 	}
+	if len(p.Refutes) == 0 {
+		// gradeCases reads nil as every case; a section that refutes
+		// nothing has nothing to re-grade.
+		return res, nil
+	}
 	gp, err := gradeCases(ev, &runSource{ev: ev, run: run}, p.Refutes)
 	if err != nil {
 		return nil, err

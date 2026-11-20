@@ -54,6 +54,14 @@ const (
 	ClaimUnverified ClaimStatus = "unverified"
 	// ClaimNotClaimed means the receipt has no section for the claim.
 	ClaimNotClaimed ClaimStatus = "not_claimed"
+	// ClaimRecomputed means every recorded parity result was recomputed
+	// from the bundle's stored outputs, with no GPU, and agreed exactly.
+	// Nothing was re-run.
+	ClaimRecomputed ClaimStatus = "recomputed"
+	// ClaimRefuted means this Verify re-ran the oracles, the candidate and
+	// every control through its own driver, and every refuted case failed
+	// under every oracle while every control passed it (SLICE1 §7).
+	ClaimRefuted ClaimStatus = "refuted"
 )
 
 // VerifyReport summarizes field-by-field verification of a [Receipt].
@@ -65,16 +73,25 @@ const (
 // "quality unverified". A static verify of a PASS receipt reports
 // "timing unverified (static)". See VERIFY.md.
 type VerifyReport struct {
-	Agree       bool          `json:"agree"`
-	Mode        string        `json:"mode"`
-	Verdict     Verdict       `json:"verdict"`
-	StatusNote  string        `json:"status_note,omitempty"`
-	Timing      ClaimStatus   `json:"timing,omitempty"`
-	Correctness ClaimStatus   `json:"correctness,omitempty"`
-	Quality     ClaimStatus   `json:"quality,omitempty"`
-	Assumptions []string      `json:"assumptions,omitempty"`
-	Skipped     []string      `json:"skipped,omitempty"`
-	Fields      []FieldResult `json:"fields"`
+	Agree       bool        `json:"agree"`
+	Mode        string      `json:"mode"`
+	Verdict     Verdict     `json:"verdict"`
+	StatusNote  string      `json:"status_note,omitempty"`
+	Timing      ClaimStatus `json:"timing,omitempty"`
+	Correctness ClaimStatus `json:"correctness,omitempty"`
+	Quality     ClaimStatus `json:"quality,omitempty"`
+	Assumptions []string    `json:"assumptions,omitempty"`
+	Skipped     []string    `json:"skipped,omitempty"`
+	// For a receipt with a parity section: its claim scope statement, the
+	// derived claim assessment, one detection line per detection case,
+	// the blobs a full recompute lacked, and the cases a re-run did not
+	// cover.
+	ClaimScope      string        `json:"claim_scope,omitempty"`
+	ClaimAssessment string        `json:"claim_assessment,omitempty"`
+	Detection       []string      `json:"detection,omitempty"`
+	Missing         []string      `json:"missing,omitempty"`
+	NotRerun        []string      `json:"not_rerun,omitempty"`
+	Fields          []FieldResult `json:"fields"`
 }
 
 func (vr *VerifyReport) add(field string, agree bool, recorded, observed, detail string) {
@@ -113,6 +130,7 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 		Assumptions: r.Assumptions(),
 	}
 	var corrRan, timRan, timSkipped, qualRan bool
+	pv := newParityVerify(r, runner)
 	defer func() {
 		// Statuses describe what an agreeing verify established; after a
 		// disagreement no claim was reproduced, so none is reported.
@@ -122,16 +140,45 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			if r.Quality != nil {
 				rep.Quality = claimStatus(true, qualRan)
 			}
+			if pv != nil {
+				rep.Correctness = pv.status()
+				rep.ClaimAssessment = pv.assessment(rep.Correctness)
+			}
 		}
 		rep.StatusNote = statusNote(r, rep, timSkipped)
+		if pv != nil && rep.Agree && r.Verdict != Pass {
+			// A FAIL receipt never states a speedup; its note is the
+			// parity status.
+			rep.StatusNote = pv.note(rep.Correctness)
+		}
 	}()
+	if pv != nil {
+		if r.ClaimScope != nil {
+			rep.ClaimScope = r.ClaimScope.Statement
+		}
+		rep.Detection = pv.detection()
+		defer func() {
+			slices.Sort(pv.missing)
+			rep.Missing = pv.missing
+		}()
+	}
 
-	// 1. Verify baseline and candidate binary digests before running any check.
-	baseHash := DigestBytes(baseCubin)
-	rep.add("baseline.sha256", baseHash == r.Baseline.SHA256, r.Baseline.SHA256, baseHash, "")
-
-	candHash := DigestBytes(candCubin)
-	rep.add("candidate.sha256", candHash == r.Candidate.SHA256, r.Candidate.SHA256, candHash, "")
+	// 1. Verify baseline and candidate binary digests before running any
+	// check. A program candidate's digest is checked against its port or
+	// the bundle instead.
+	if r.Baseline.SHA256 != "" || baseCubin != nil {
+		baseHash := DigestBytes(baseCubin)
+		rep.add("baseline.sha256", baseHash == r.Baseline.SHA256, r.Baseline.SHA256, baseHash, "")
+	}
+	if r.Candidate.Kind == "" {
+		candHash := DigestBytes(candCubin)
+		rep.add("candidate.sha256", candHash == r.Candidate.SHA256, r.Candidate.SHA256, candHash, "")
+	}
+	if pv != nil {
+		if err := pv.checkFiles(rep); err != nil {
+			return nil, fmt.Errorf("verify receipt: %w", err)
+		}
+	}
 
 	// 2. Validate structural, digest, and statistical self-consistency invariants.
 	if err := r.Validate(); err != nil {
@@ -156,6 +203,17 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 	if r.Quality != nil {
 		want := QualityEvalDigest(r.Quality.EvalSetSHA256, r.Quality.Scorer, r.Quality.Metric, r.Quality.K)
 		rep.add("quality.eval_digest", r.Quality.EvalDigest == want, r.Quality.EvalDigest, want, "")
+	}
+
+	// 3b and the parity recompute read only bytes, so they run before the
+	// early stop. A schema-invalid parity section is not graded.
+	if pv != nil && rep.Agree {
+		if err := pv.checkInputs(rep); err != nil {
+			return nil, fmt.Errorf("verify receipt: %w", err)
+		}
+		if err := pv.recompute(rep); err != nil {
+			return nil, fmt.Errorf("verify receipt: %w", err)
+		}
 	}
 
 	// If binary hashes do not match the receipt's artifacts or schema validation
@@ -189,6 +247,17 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			}
 
 		case CheckDeviceParity:
+			if pv != nil {
+				ran, err := pv.rerun(ctx, rep, runner)
+				if err != nil {
+					return nil, fmt.Errorf("run %s: %w", chk.Name, err)
+				}
+				if !ran {
+					rep.Mode = "static"
+					rep.Skipped = append(rep.Skipped, chk.Name)
+				}
+				continue
+			}
 			obs, err := runner.RunCorrectness(ctx, r, baseCubin, candCubin)
 			if errors.Is(err, ErrSkipCheck) {
 				rep.Mode = "static"
