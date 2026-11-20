@@ -1,0 +1,116 @@
+//go:build unix
+
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// fakeReport has the shape of a Luminal llm_chat report with synthetic
+// values.
+const fakeReport = `{"model":"Llama3","source":{"repo":"r","revision":"v"},"dtype":"F32",
+"input_tokens":2,"output_tokens":3,"prefill_chunk":8,"prompt_tokens":[1,2],
+"runs":[{"warm":false,"emission_timestamps_ms":[50,60,70],"generated_tokens":[4,5,6]},
+{"warm":true,"emission_timestamps_ms":[10,20,30],"generated_tokens":[4,5,6]}]}`
+
+// fakeBenchmark writes a script that records its arguments and
+// environment, then writes fakeReport to the path after --report.
+func fakeBenchmark(t *testing.T, dir string) string {
+	t.Helper()
+	report := filepath.Join(dir, "fake-report.json")
+	if err := os.WriteFile(report, []byte(fakeReport), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+echo "$@" > "` + dir + `/args"
+echo "$LD_LIBRARY_PATH $CUDARC_CUDA_VERSION" > "` + dir + `/env"
+while [ $# -gt 0 ]; do
+	if [ "$1" = --report ]; then cp "` + report + `" "$2"; fi
+	shift
+done
+`
+	bin := filepath.Join(dir, "benchmark")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func fakeCUDA(t *testing.T, dir string) string {
+	t.Helper()
+	root := filepath.Join(dir, "cuda-13.0")
+	if err := os.MkdirAll(filepath.Join(root, "targets", "sbsa-linux", "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "version.json"), []byte(`{"cuda":{"version":"13.0.3"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestRun(t *testing.T) {
+	dir := t.TempDir()
+	bin := fakeBenchmark(t, dir)
+	out := filepath.Join(dir, "out")
+	rec, err := run(bin, out, fakeCUDA(t, dir), []string{"--model", "llama3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.TTFTMillis != 10 || rec.TPOTMillis != 10 || rec.WarmRuns != 1 || rec.OutputTokens != 3 {
+		t.Errorf("record = %+v, want ttft 10, tpot 10, 1 warm run, 3 output tokens", rec)
+	}
+	if len(rec.BinarySHA256) != 64 {
+		t.Errorf("binary sha256 %q", rec.BinarySHA256)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	if !strings.HasPrefix(string(args), "--model llama3 --report "+filepath.Join(out, reportName)) {
+		t.Errorf("benchmark args = %q", args)
+	}
+	env, _ := os.ReadFile(filepath.Join(dir, "env"))
+	if !strings.Contains(string(env), "cuda-13.0/lib64") || !strings.HasSuffix(strings.TrimSpace(string(env)), " 13000") {
+		t.Errorf("benchmark env = %q, want the cuda-13.0 libraries and CUDARC_CUDA_VERSION 13000", env)
+	}
+	b, err := os.ReadFile(filepath.Join(out, recordName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Record
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Config.DType != "F32" || !slices.Contains(got.Env, "CUDARC_CUDA_VERSION=13000") {
+		t.Errorf("process.json = %+v", got)
+	}
+}
+
+func TestRunRefusesReservedFlags(t *testing.T) {
+	dir := t.TempDir()
+	bin := fakeBenchmark(t, dir)
+	for _, arg := range []string{"--report", "--plan-report=x"} {
+		if _, err := run(bin, dir, "", []string{arg}); err == nil {
+			t.Errorf("run with %s = nil error, want refusal", arg)
+		}
+	}
+}
+
+func TestCUDAEnv(t *testing.T) {
+	dir := t.TempDir()
+	if env, err := cudaEnv(""); err != nil || env != nil {
+		t.Errorf(`cudaEnv("") = %v, %v; want nil, nil`, env, err)
+	}
+	if _, err := cudaEnv(dir); err == nil {
+		t.Error("cudaEnv without a version file = nil error")
+	}
+	txt := filepath.Join(dir, "txt")
+	os.MkdirAll(txt, 0o755)
+	os.WriteFile(filepath.Join(txt, "version.txt"), []byte("CUDA Version 12.8.1\n"), 0o644)
+	env, err := cudaEnv(txt)
+	if err != nil || env[1] != "CUDARC_CUDA_VERSION=12080" {
+		t.Errorf("cudaEnv(version.txt 12.8.1) = %v, %v", env, err)
+	}
+}
