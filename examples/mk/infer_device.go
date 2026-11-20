@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tmc/lib/examples/internal/llmbench"
@@ -17,6 +18,7 @@ import (
 // stepRunner is the part of CheckpointServeStep that device decode uses.
 type stepRunner interface {
 	RunStep(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error)
+	RunStepLogits(ctx context.Context, rows []serveRow, outputs []int, logits []float32) ([]int32, error)
 	stepMaxRows() int
 }
 
@@ -25,7 +27,11 @@ type stepRunner interface {
 // measured from the start of prefill to the moment its token reaches the
 // host. It stops after maxTokens tokens, or at an EOS token unless
 // ignoreEOS is set. Any step error is returned; there is no fallback.
-func deviceDecode(ctx context.Context, step stepRunner, topo *Topology, prompt []int32, maxTokens int, ignoreEOS bool) (llmbench.Run, error) {
+//
+// When logits is non-nil, each generated token's logits row (the row it
+// is the argmax of) is appended to *logits. That adds a copy per token,
+// so a timed run passes nil.
+func deviceDecode(ctx context.Context, step stepRunner, topo *Topology, prompt []int32, maxTokens int, ignoreEOS bool, logits *[][]float32) (llmbench.Run, error) {
 	if len(prompt) == 0 {
 		return llmbench.Run{}, errors.New("device decode: empty prompt")
 	}
@@ -35,6 +41,17 @@ func deviceDecode(ctx context.Context, step stepRunner, topo *Topology, prompt [
 	chunk := step.stepMaxRows()
 	if chunk <= 0 {
 		return llmbench.Run{}, fmt.Errorf("device decode: step accepts %d rows", chunk)
+	}
+	run1 := func(rows []serveRow, outputs []int) ([]int32, error) {
+		if logits == nil || len(outputs) == 0 {
+			return step.RunStep(ctx, rows, outputs)
+		}
+		row := make([]float32, len(outputs)*topo.VocabSize)
+		out, err := step.RunStepLogits(ctx, rows, outputs, row)
+		if err == nil {
+			*logits = append(*logits, row)
+		}
+		return out, err
 	}
 	var run llmbench.Run
 	start := time.Now()
@@ -49,7 +66,7 @@ func deviceDecode(ctx context.Context, step stepRunner, topo *Topology, prompt [
 		if hi == len(prompt) {
 			outputs = []int{len(rows) - 1}
 		}
-		out, err := step.RunStep(ctx, rows, outputs)
+		out, err := run1(rows, outputs)
 		if err != nil {
 			return llmbench.Run{}, fmt.Errorf("device decode: prefill rows %d-%d: %w", lo, hi, err)
 		}
@@ -67,7 +84,7 @@ func deviceDecode(ctx context.Context, step stepRunner, topo *Topology, prompt [
 			return run, nil
 		}
 		pos := len(prompt) + len(run.Tokens) - 1
-		out, err := step.RunStep(ctx, []serveRow{{token: next, slot: 0, pos: pos}}, []int{0})
+		out, err := run1([]serveRow{{token: next, slot: 0, pos: pos}}, []int{0})
 		if err != nil {
 			return llmbench.Run{}, fmt.Errorf("device decode: token %d: %w", len(run.Tokens), err)
 		}
@@ -89,7 +106,7 @@ func deviceBench(ctx context.Context, step stepRunner, topo *Topology, prompt []
 		p.Prompt[i] = int(t)
 	}
 	for i := 0; i < warmup+runs; i++ {
-		r, err := deviceDecode(ctx, step, topo, prompt, maxTokens, ignoreEOS)
+		r, err := deviceDecode(ctx, step, topo, prompt, maxTokens, ignoreEOS, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -128,9 +145,9 @@ func readPromptIDs(path string) ([]int32, error) {
 
 // deviceInferFlags are the mk infer flags that -device reads.
 type deviceInferFlags struct {
-	model, config, prompt, promptIDs, out string
-	maxTokens, warmup, runs               int
-	ignoreEOS                             bool
+	model, config, prompt, promptIDs, out, logitsOut string
+	maxTokens, warmup, runs                          int
+	ignoreEOS                                        bool
 }
 
 // runDeviceInfer is mk infer -device: greedy decode on the device serving
@@ -185,6 +202,11 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 	if err != nil {
 		return err
 	}
+	if f.logitsOut != "" {
+		if err := writeDeviceLogits(context.Background(), step, step.Topology(), prompt, f.maxTokens, f.ignoreEOS, p, f.logitsOut); err != nil {
+			return err
+		}
+	}
 	if f.out != "" {
 		if err := os.MkdirAll(f.out, 0o755); err != nil {
 			return fmt.Errorf("infer -device: %w", err)
@@ -205,4 +227,28 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 		len(prompt), len(p.Warm), len(p.Warm[0].Tokens),
 		float64(p.TTFT())/1e6, float64(p.TPOT())/1e6)
 	return err
+}
+
+// writeDeviceLogits runs one more, untimed request that captures every
+// generated token's logits row and writes the rows to path in llmbench's
+// raw float32 format, for llmbench gate. Its tokens must equal those of
+// the measured runs in p.
+func writeDeviceLogits(ctx context.Context, step stepRunner, topo *Topology, prompt []int32, maxTokens int, ignoreEOS bool, p *llmbench.Process, path string) error {
+	var rows [][]float32
+	r, err := deviceDecode(ctx, step, topo, prompt, maxTokens, ignoreEOS, &rows)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(r.Tokens, p.Warm[0].Tokens) {
+		return errors.New("infer -device: the logits request generated different tokens from the measured runs")
+	}
+	w, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("infer -device: %w", err)
+	}
+	if err := llmbench.WriteLogits(w, rows); err != nil {
+		w.Close()
+		return fmt.Errorf("infer -device: write logits: %w", err)
+	}
+	return w.Close()
 }

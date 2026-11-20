@@ -917,6 +917,21 @@ func (s *CheckpointServeStep) stepMaxRows() int {
 // RunStep computes one forward pass over rows and returns the argmax next token
 // for each row index listed in outputs.
 func (s *CheckpointServeStep) RunStep(ctx context.Context, rows []serveRow, outputs []int) ([]int32, error) {
+	return s.runStep(ctx, rows, outputs, nil)
+}
+
+// RunStepLogits is RunStep that also copies the float32 logits row of each
+// output to logits, which must hold len(outputs) times vocab_size values:
+// row i, at logits[i*vocab_size:], is the row output i's token is the
+// argmax of. The copy adds a device-to-host transfer to the step.
+func (s *CheckpointServeStep) RunStepLogits(ctx context.Context, rows []serveRow, outputs []int, logits []float32) ([]int32, error) {
+	if want := len(outputs) * s.topo.VocabSize; len(logits) != want {
+		return nil, fmt.Errorf("checkpoint serve step: logits buffer has %d values, want %d", len(logits), want)
+	}
+	return s.runStep(ctx, rows, outputs, logits)
+}
+
+func (s *CheckpointServeStep) runStep(ctx context.Context, rows []serveRow, outputs []int, logits []float32) ([]int32, error) {
 	n := len(rows)
 	R := s.stepMaxRows()
 	if n == 0 || n > R || len(outputs) > serveDecodeRows {
@@ -967,6 +982,9 @@ func (s *CheckpointServeStep) RunStep(ctx context.Context, rows []serveRow, outp
 		err := s.launch(m, mo, &submitted)
 		if err == nil && mo > 0 {
 			err = s.io.Slice(4*R, 4*R+mo).CopyToHostAsync(s.out[:mo], s.stream)
+		}
+		if err == nil && len(logits) > 0 {
+			err = s.logits.Slice(0, len(logits)).CopyToHostAsync(logits, s.stream)
 		}
 		if submitted {
 			err = errors.Join(err, s.stream.Synchronize(ctx))

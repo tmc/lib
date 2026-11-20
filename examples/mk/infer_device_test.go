@@ -35,6 +35,42 @@ func (f *fakeStep) RunStep(_ context.Context, rows []serveRow, outputs []int) ([
 	return toks, nil
 }
 
+// RunStepLogits writes, for each output, a row that is one-hot at the
+// token RunStep returns for it.
+func (f *fakeStep) RunStepLogits(ctx context.Context, rows []serveRow, outputs []int, logits []float32) ([]int32, error) {
+	toks, err := f.RunStep(ctx, rows, outputs)
+	if err != nil {
+		return nil, err
+	}
+	vocab := len(logits) / len(outputs)
+	clear(logits)
+	for i, tok := range toks {
+		logits[i*vocab+int(tok)] = 1
+	}
+	return toks, nil
+}
+
+func TestDeviceDecodeLogits(t *testing.T) {
+	f := &fakeStep{rows: 2}
+	topo := denseTopology()
+	var rows [][]float32
+	run, err := deviceDecode(context.Background(), f, topo, []int32{1, 2, 3}, 4, true, &rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != len(run.Tokens) {
+		t.Fatalf("%d logits rows for %d tokens", len(rows), len(run.Tokens))
+	}
+	for i, row := range rows {
+		if len(row) != topo.VocabSize {
+			t.Fatalf("row %d has %d values, want %d", i, len(row), topo.VocabSize)
+		}
+		if am := slices.Index(row, slices.Max(row)); am != run.Tokens[i] {
+			t.Fatalf("row %d argmax %d, token %d", i, am, run.Tokens[i])
+		}
+	}
+}
+
 func TestDeviceDecode(t *testing.T) {
 	topo := denseTopology()
 	topo.EOSTokenIDs = []int32{109}
@@ -52,7 +88,7 @@ func TestDeviceDecode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeStep{rows: 3}
-			run, err := deviceDecode(context.Background(), f, topo, prompt, tt.maxTokens, tt.ignoreEOS)
+			run, err := deviceDecode(context.Background(), f, topo, prompt, tt.maxTokens, tt.ignoreEOS, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,7 +132,7 @@ func TestDeviceDecode(t *testing.T) {
 func TestDeviceDecodeFailsOnDeviceError(t *testing.T) {
 	for _, fail := range []int{1, 3, 5} {
 		f := &fakeStep{rows: 4, fail: fail}
-		_, err := deviceDecode(context.Background(), f, denseTopology(), []int32{1, 2, 3, 4, 5}, 8, true)
+		_, err := deviceDecode(context.Background(), f, denseTopology(), []int32{1, 2, 3, 4, 5}, 8, true, nil)
 		if err == nil || !strings.Contains(err.Error(), "injected device fault") {
 			t.Errorf("fault on call %d: err = %v, want the device error", fail, err)
 		}
@@ -160,6 +196,7 @@ func TestInferDeviceRefusals(t *testing.T) {
 		{[]string{"-device"}, "-model is required"},
 		{[]string{"-model", dir, "-runs", "3"}, "-runs requires -device"},
 		{[]string{"-model", dir, "-prompt-ids", "x.json"}, "-prompt-ids requires -device"},
+		{[]string{"-model", dir, "-logits-out", "x.f32"}, "-logits-out requires -device"},
 	}
 	for _, tt := range tests {
 		err := runInferCmd(tt.args, io.Discard, io.Discard)
