@@ -106,7 +106,10 @@ func (v QualityVerdict) Valid() bool {
 // Power states the verdict's detection power, Tail the distribution of the
 // per-item worsening, and Worst the items that worsened most; see
 // [SummarizePairedQuality]. MaxItemDrop, if positive, fails the section
-// when any one item worsens by more. See [Quality.Decide] for the verdict.
+// when any one item worsens by more. MinBaseMean, if positive, is the
+// accuracy the baseline must reach for the evaluation to accept a
+// candidate: a broken reference, such as one whose every answer is empty,
+// agrees with a broken candidate. See [Quality.Decide] for the verdict.
 type Quality struct {
 	Eval               string         `json:"eval"`
 	EvalSetSHA256      string         `json:"eval_set_sha256"`
@@ -127,6 +130,7 @@ type Quality struct {
 	CI95               [2]float64     `json:"ci95"`
 	MaxDrop            float64        `json:"max_drop"`
 	MaxItemDrop        float64        `json:"max_item_drop,omitempty"`
+	MinBaseMean        float64        `json:"min_base_mean,omitempty"`
 	Power              QualityPower   `json:"power"`
 	Tail               QualityTail    `json:"tail"`
 	Worst              []QualityItem  `json:"worst"`
@@ -180,6 +184,7 @@ const QualityWorstItems = 5
 const (
 	qualityTagOutlier = "item outlier"
 	qualityTagNoPower = "no detection power"
+	qualityTagBase    = "reference below floor"
 )
 
 // QualityEvalDigest returns the digest that pins an evaluation: the
@@ -217,6 +222,9 @@ func PairedQualityGateDigest(q Quality) string {
 	}
 	if q.MaxItemDrop != 0 {
 		p["max_item_drop"] = strconv.FormatFloat(q.MaxItemDrop, 'g', -1, 64)
+	}
+	if q.MinBaseMean != 0 {
+		p["min_base_mean"] = strconv.FormatFloat(q.MinBaseMean, 'g', -1, 64)
 	}
 	return GateDefinitionDigest(CheckPairedQuality, p)
 }
@@ -281,12 +289,15 @@ func DecideQuality(metric QualityMetric, n, minN int64, ci95 [2]float64, maxDrop
 //   - WITHHELD when n < min_n;
 //   - FAIL when max_item_drop > 0 and tail.max > max_item_drop: one item
 //     worsened by more than allowed, whatever the mean;
-//   - the interval's verdict, [DecideQuality], except that a PASS whose
-//     planted verdict is also PASS is WITHHELD: the evaluation cannot tell
-//     a degradation of planted_drop from none.
+//   - the interval's verdict, [DecideQuality], except that a PASS is
+//     WITHHELD when min_base_mean > 0 and base_mean < min_base_mean, since
+//     the reference itself fails the evaluation, or else when its planted
+//     verdict is also PASS, since the evaluation cannot tell a degradation
+//     of planted_drop from none.
 //
 // The detail joins, with "; ", "proxy only" for a proxy metric, "item
-// outlier" for the second case and "no detection power" for the third.
+// outlier" for the second case, and "reference below floor" or "no
+// detection power" for the third.
 func (q *Quality) Decide() (QualityVerdict, string) {
 	var tags []string
 	if q.Metric.Proxy() {
@@ -299,6 +310,9 @@ func (q *Quality) Decide() (QualityVerdict, string) {
 	case q.MaxItemDrop > 0 && q.Tail.Max > q.MaxItemDrop:
 		v = QualityFail
 		tags = append(tags, qualityTagOutlier)
+	case v == QualityPass && q.MinBaseMean > 0 && q.BaseMean < q.MinBaseMean:
+		v = QualityWithheld
+		tags = append(tags, qualityTagBase)
 	case v == QualityPass && q.Power.PlantedVerdict == QualityPass:
 		v = QualityWithheld
 		tags = append(tags, qualityTagNoPower)
@@ -377,8 +391,8 @@ func mean(v []float64) float64 {
 // SummarizePairedQuality fills q's N, Better, BaseMean, CandMean,
 // MeanDelta, CI95, Power, Tail, Worst, Verdict and Detail from paired
 // per-item scores: base[i] and cand[i] score item items[i]. It reads q's
-// Metric, MinN, Seed, BootstrapResamples, MaxDrop and MaxItemDrop, and
-// leaves the other fields alone.
+// Metric, MinN, Seed, BootstrapResamples, MaxDrop, MaxItemDrop and
+// MinBaseMean, and leaves the other fields alone.
 //
 // The planted interval uses the same seed and resamples the same items.
 func SummarizePairedQuality(items []string, base, cand []float64, q *Quality) error {
@@ -623,6 +637,9 @@ func (q *Quality) validate() error {
 	}
 	if q.MaxItemDrop != 0 && q.Metric.Bounded() {
 		return fmt.Errorf("quality.max_item_drop is set for bounded metric %s, where one changed item is a whole unit", q.Metric)
+	}
+	if q.MinBaseMean != 0 && !(q.Metric.Bounded() && q.Metric.HigherIsBetter() && q.MinBaseMean > 0 && q.MinBaseMean <= 1) {
+		return fmt.Errorf("quality.min_base_mean=%v: want 0, or a floor in (0, 1] for a bounded higher-is-better metric, not %s", q.MinBaseMean, q.Metric)
 	}
 	if q.N <= 0 {
 		return fmt.Errorf("quality.n=%d must be positive", q.N)

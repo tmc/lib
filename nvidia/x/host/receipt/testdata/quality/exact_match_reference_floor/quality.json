@@ -1,0 +1,66 @@
+{
+  "eval": "synthetic-exact_match",
+  "eval_set_sha256": "sha256:1e7dd32ed90a04adf4f3c1725141ebbe1ddf7a5eabaf7550ee1e4181e2ecbfa8",
+  "scorer": "receipt-test/exact_match@1",
+  "eval_digest": "sha256:8d63bff09826b684313cb8d24a9b9bca771edae429fdd3c4fdcfe196a38404cd",
+  "metric": "exact_match",
+  "n": 600,
+  "min_n": 150,
+  "seed": 1,
+  "bootstrap_resamples": 2000,
+  "base_scores_sha256": "sha256:d20fddb6ffef2cf1fe260f3371b7317930e6ed7fc40a3c8011f061c9690bbf91",
+  "cand_scores_sha256": "sha256:d20fddb6ffef2cf1fe260f3371b7317930e6ed7fc40a3c8011f061c9690bbf91",
+  "base_mean": 0.7283333333333334,
+  "cand_mean": 0.7283333333333334,
+  "mean_delta": 0,
+  "ci95": [
+    0,
+    0
+  ],
+  "max_drop": 0.02,
+  "min_base_mean": 0.8,
+  "power": {
+    "planted_drop": 0.04,
+    "planted_mean_delta": -0.029133333333333008,
+    "planted_ci95": [
+      -0.030466666666666312,
+      -0.027666666666666374
+    ],
+    "planted_verdict": "FAIL"
+  },
+  "tail": {
+    "n": 600,
+    "p99": 0,
+    "max": 0,
+    "over": 0
+  },
+  "worst": [
+    {
+      "item": "q0000",
+      "base": 1,
+      "cand": 1
+    },
+    {
+      "item": "q0001",
+      "base": 0,
+      "cand": 0
+    },
+    {
+      "item": "q0002",
+      "base": 1,
+      "cand": 1
+    },
+    {
+      "item": "q0003",
+      "base": 1,
+      "cand": 1
+    },
+    {
+      "item": "q0004",
+      "base": 0,
+      "cand": 0
+    }
+  ],
+  "verdict": "WITHHELD",
+  "detail": "reference below floor"
+}

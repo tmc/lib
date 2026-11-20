@@ -284,8 +284,17 @@ func TestQualityValidateRejects(t *testing.T) {
 		{"worst count", func(r *receipt.Receipt) { r.Quality.Worst = r.Quality.Worst[:2] }, "quality.worst holds"},
 		{"tail max off the worst item", func(r *receipt.Receipt) { r.Quality.Tail.Max = r.Quality.MaxDrop / 2 }, "quality.worst[0]"},
 		{"max_item_drop bounded", func(r *receipt.Receipt) { r.Quality.MaxItemDrop = 0.5 }, "max_item_drop"},
+		{"min_base_mean above 1", func(r *receipt.Receipt) { r.Quality.MinBaseMean = 1.5 }, "min_base_mean"},
+		{"min_base_mean negative", func(r *receipt.Receipt) { r.Quality.MinBaseMean = -0.1 }, "min_base_mean"},
+		{"min_base_mean NaN", func(r *receipt.Receipt) { r.Quality.MinBaseMean = math.NaN() }, "min_base_mean"},
+		{"min_base_mean on a continuous metric", func(r *receipt.Receipt) {
+			r.Quality.Metric, r.Quality.MinBaseMean = receipt.MetricMeanLogprob, 0.5
+		}, "min_base_mean"},
+		{"pass below the reference floor", func(r *receipt.Receipt) { r.Quality.MinBaseMean = 1 }, "quality.verdict"},
 		{"better on a higher-is-better metric", func(r *receipt.Receipt) { r.Quality.Better = "lower" }, "quality.better"},
-		{"kl without better", func(r *receipt.Receipt) { r.Quality.Metric, r.Quality.Detail = receipt.MetricKLMean, receipt.QualityProxyOnly }, "quality.better"},
+		{"kl without better", func(r *receipt.Receipt) {
+			r.Quality.Metric, r.Quality.Detail = receipt.MetricKLMean, receipt.QualityProxyOnly
+		}, "quality.better"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -362,6 +371,48 @@ func TestVerifyQualityNoPower(t *testing.T) {
 	}
 	if !rep.Agree || rep.Quality != receipt.ClaimReproduced || rep.StatusNote != "rejected" {
 		t.Fatalf("agree=%v quality=%s note=%q fields=%+v", rep.Agree, rep.Quality, rep.StatusNote, rep.Fields)
+	}
+}
+
+// TestVerifyQualityBaseFloor checks that a reference below min_base_mean
+// cannot accept a candidate: two configs that both answer every item
+// wrong agree perfectly. The power rule already withholds an exact_match
+// PASS on a reference below 50% accuracy, since the planted degradation
+// moves only its correct items; the floor holds a stated, higher bar.
+func TestVerifyQualityBaseFloor(t *testing.T) {
+	ctx := context.Background()
+	rng := rand.New(rand.NewPCG(7, 7))
+	bf := scoreFile(exactMatch(rng, 1000, 0.7))
+	tests := []struct {
+		floor   float64
+		verdict receipt.QualityVerdict
+		detail  string
+	}{
+		{0, receipt.QualityPass, ""},
+		{0.6, receipt.QualityPass, ""},
+		{0.8, receipt.QualityWithheld, "reference below floor"},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.floor), func(t *testing.T) {
+			q := newQuality(receipt.MetricExactMatch, 0, 300, 0.01, bf, bf)
+			q.MinBaseMean = tt.floor
+			summarize(t, q, bf, bf)
+			if q.Verdict != tt.verdict || q.Detail != tt.detail {
+				t.Fatalf("base_mean %v floor %v: %s %q, want %s %q", q.BaseMean, tt.floor, q.Verdict, q.Detail, tt.verdict, tt.detail)
+			}
+			r := withQuality(t, q)
+			if err := r.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			_, base, cand := sampleValidReceipt()
+			rep, err := receipt.Verify(ctx, r, base, cand, qualityRunner{matchingRunner(r, false), receipt.ScoreFiles{Base: bf, Cand: bf}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !rep.Agree || rep.Quality != receipt.ClaimReproduced {
+				t.Fatalf("agree=%v quality=%s fields=%+v", rep.Agree, rep.Quality, rep.Fields)
+			}
+		})
 	}
 }
 
@@ -567,6 +618,8 @@ func writeQualityVectors(t *testing.T) {
 	}
 	// maxItem gives a vector a max_item_drop.
 	maxItem := map[string]float64{"mean_logprob_outlier": 0.5}
+	// minBase gives a vector a min_base_mean.
+	minBase := map[string]float64{"exact_match_reference_floor": 0.8}
 	em := exactMatch(rng, 400, 0.6)
 	lp := make([]float64, 200)
 	lpc := make([]float64, len(lp))
@@ -604,6 +657,10 @@ func writeQualityVectors(t *testing.T) {
 	outc := slices.Clone(out)
 	outc[137] -= 2
 	vecs = append(vecs, vec{"mean_logprob_outlier", receipt.MetricMeanLogprob, 0, 100, 0.01, out, outc})
+	// The candidate matches a reference that is right 70% of the time,
+	// below its 80% floor.
+	weak := exactMatch(rng, 600, 0.7)
+	vecs = append(vecs, vec{"exact_match_reference_floor", receipt.MetricExactMatch, 0, 150, 0.02, weak, weak})
 	for _, v := range vecs {
 		dir := filepath.Join("testdata/quality", v.name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -612,6 +669,7 @@ func writeQualityVectors(t *testing.T) {
 		bf, cf := scoreFile(v.base), scoreFile(v.cand)
 		q := newQuality(v.metric, v.k, v.minN, v.maxDrop, bf, cf)
 		q.MaxItemDrop = maxItem[v.name]
+		q.MinBaseMean = minBase[v.name]
 		summarize(t, q, bf, cf)
 		for name, data := range map[string][]byte{
 			"base.jsonl":   bf,

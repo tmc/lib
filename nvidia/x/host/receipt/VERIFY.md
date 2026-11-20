@@ -115,7 +115,9 @@ A `quality` section records the paired evaluation of a lossy candidate (README
 ```
 WITHHELD  if n < min_n
 FAIL      if max_item_drop > 0 and tail.max > max_item_drop   (item outlier)
-WITHHELD  if ci95[0] >= -max_drop and planted_verdict = PASS  (no detection power)
+WITHHELD  if ci95[0] >= -max_drop and base_mean < min_base_mean  (reference below floor;
+                                                                min_base_mean > 0)
+WITHHELD  if ci95[0] >= -max_drop and planted_verdict = PASS     (no detection power)
 PASS      if ci95[0] >= -max_drop
 FAIL      if ci95[1] <  -max_drop
 WITHHELD  otherwise

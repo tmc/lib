@@ -33,3 +33,8 @@ Q22-planted-drop-unscaled	x/host/receipt/quality.go	drop := PlantedDropFactor * 
 Q23-plant-unclamped	x/host/receipt/quality.go	c = min(max(c, 0), 1)	c = max(c, -1e9)
 Q24-tail-max-unchecked	x/host/receipt/quality.go	if i == 0 && w != t.Max {	if false {
 Q25-verify-planted-from-runner	x/host/receipt/verify.go	o.Power.PlantedVerdict = DecideQuality(q.Metric, o.N, q.MinN, o.Power.PlantedCI95, q.MaxDrop)	o.Power.PlantedVerdict = QualityFail
+Q26-no-reference-floor	x/host/receipt/quality.go	case v == QualityPass && q.MinBaseMean > 0 && q.BaseMean < q.MinBaseMean:	case false:
+Q27-reference-floor-flipped	x/host/receipt/quality.go	q.BaseMean < q.MinBaseMean:	q.BaseMean > q.MinBaseMean:
+Q28-floor-off-digest	x/host/receipt/quality.go	p["min_base_mean"] = strconv.FormatFloat(q.MinBaseMean, 'g', -1, 64)	_ = q.MinBaseMean
+Q29-floor-unvalidated	x/host/receipt/quality.go	if q.MinBaseMean != 0 && !(q.Metric.Bounded()	if false && !(q.Metric.Bounded()
+Q30-verify-floor-from-runner	x/host/receipt/verify.go	o.MinBaseMean = q.Metric, q.MinN, q.MaxDrop, q.MaxItemDrop, q.MinBaseMean	o.MinBaseMean = q.Metric, q.MinN, q.MaxDrop, q.MaxItemDrop, 0

@@ -268,7 +268,7 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 			// receipt's min_n and max_drop), not identical scores.
 			q := r.Quality
 			o := *obs
-			o.Metric, o.MinN, o.MaxDrop, o.MaxItemDrop = q.Metric, q.MinN, q.MaxDrop, q.MaxItemDrop
+			o.Metric, o.MinN, o.MaxDrop, o.MaxItemDrop, o.MinBaseMean = q.Metric, q.MinN, q.MaxDrop, q.MaxItemDrop, q.MinBaseMean
 			o.Power.PlantedVerdict = DecideQuality(q.Metric, o.N, q.MinN, o.Power.PlantedCI95, q.MaxDrop)
 			obsVerdict, _ := o.Decide()
 			rep.add("checks.paired-quality.verdict", qualityCheckVerdict(obsVerdict) == chk.Verdict,

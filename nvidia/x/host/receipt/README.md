@@ -412,6 +412,13 @@ statistic is the mean over items of the change, candidate minus baseline.
      order, each with its averaged `base` and `cand` scores.
    - `max_item_drop` (optional, continuous metrics only): a single-item
      floor.
+   - `min_base_mean` (optional, `exact_match` and `recall_at_k` only, in
+     `(0, 1]`): the score the baseline must reach. Two configs that both
+     answer every item wrong agree perfectly; a stated reference floor
+     keeps that agreement from accepting anything. Fix it from a
+     baseline-only run before comparing any candidate. (For
+     `exact_match` the power rule already withholds every `PASS` on a
+     baseline below 0.5, since the planted drop moves only correct items.)
 6. **Verdict**, in order (for `kl_mean`, negate each interval first, so a
    rise in divergence is a drop: PASS needs `ci95[1] <= max_drop` and FAIL
    `ci95[0] > max_drop`):
@@ -419,14 +426,17 @@ statistic is the mean over items of the change, candidate minus baseline.
      `-max_drop`;
    - `FAIL` if `max_item_drop > 0` and `tail.max > max_item_drop`, detail
      `item outlier`;
-   - `PASS` if `ci95[0] >= -max_drop` — unless `planted_verdict` is also
-     `PASS`, which is `WITHHELD` with detail `no detection power`: the
-     evaluation cannot tell a degradation of `planted_drop` from none;
+   - `PASS` if `ci95[0] >= -max_drop` — unless `min_base_mean > 0` and
+     `base_mean < min_base_mean`, which is `WITHHELD` with detail
+     `reference below floor`, or else `planted_verdict` is also `PASS`,
+     which is `WITHHELD` with detail `no detection power`: the evaluation
+     cannot tell a degradation of `planted_drop` from none;
    - `FAIL` if `ci95[1] < -max_drop`;
    - `WITHHELD` otherwise, because the interval straddles `-max_drop`.
 
    `detail` is exactly the `"; "`-join of the tags that apply, in the order
-   `proxy only`, `item outlier`, `no detection power`. An underpowered
+   `proxy only`, `item outlier`, `reference below floor`, `no detection
+   power`. An underpowered
    evaluation therefore never passes. The
    `paired-quality` check records `PASS` only for a `PASS` section, and
    `FAIL` for both `FAIL` and `WITHHELD`.
