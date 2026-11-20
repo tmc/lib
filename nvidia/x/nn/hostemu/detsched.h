@@ -824,7 +824,7 @@ struct eg_det_access {
     int scope = cuda::thread_scope_thread;
 };
 
-struct eg_det_shadow_word {
+struct eg_det_shadow_byte {
     bool has_write = false;
     eg_det_access last_write;
     std::vector<eg_det_access> reads;
@@ -833,7 +833,29 @@ struct eg_det_shadow_word {
     // - rel_vc_cta: per-CTA release clocks keyed by origin linear_block (visible only to
     //   acquires executing in the same block; populated by both .cta and .gpu/.sys releases).
     std::vector<uint32_t> rel_vc_gpu;
-    std::unordered_map<int, std::vector<uint32_t>> rel_vc_cta;
+    std::vector<std::pair<int, std::vector<uint32_t>>> rel_vc_cta;
+
+    const std::vector<uint32_t>* find_rel_cta(int blk) const {
+        for (const auto& kv : rel_vc_cta) {
+            if (kv.first == blk) return &kv.second;
+        }
+        return nullptr;
+    }
+
+    std::vector<uint32_t>& rel_cta_for(int blk) {
+        for (auto& kv : rel_vc_cta) {
+            if (kv.first == blk) return kv.second;
+        }
+        rel_vc_cta.emplace_back(blk, std::vector<uint32_t>{});
+        return rel_vc_cta.back().second;
+    }
+};
+
+// 4-byte aligned shadow bucket with 4 independent per-byte lanes so aligned
+// 1-, 2-, and 4-byte accesses perform a single hash lookup while tracking
+// races, happens-before clocks, and L2 conflicts at exact byte granularity.
+struct eg_det_shadow_word {
+    eg_det_shadow_byte lanes[4];
 };
 
 struct eg_det_block_state {
@@ -1684,153 +1706,222 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
     const bool scope_cta = eg_det_scope_is_cta_or_wider(scope);
     const bool scope_gpu = eg_det_scope_is_gpu_or_wider(scope);
 
-    const uintptr_t start = reinterpret_cast<uintptr_t>(ptr) & ~uintptr_t(3);
-    const uintptr_t end = (reinterpret_cast<uintptr_t>(ptr) + bytes + 3) & ~uintptr_t(3);
-    bool bump_vc = false;
+    const uintptr_t raw_beg = reinterpret_cast<uintptr_t>(ptr);
+    const uintptr_t raw_end = raw_beg + bytes;
+    const uintptr_t first_word = raw_beg & ~uintptr_t(3);
 
-    for (uintptr_t addr = start; addr < end; addr += 4) {
-        eg_det_shadow_word& sw = rt->shadow[addr];
-
-        // 1. Check conflict against prior write (RAW / WAW).
-        if (sw.has_write && sw.last_write.fiber != cur->id) {
-            const eg_det_access& pw = sw.last_write;
-            const bool ordered = pw.tick <= eg_det_vc_get(cur->vc, pw.fiber);
-            const bool same_blk = (pw.block == cur->linear_block);
-            const uint32_t ckind = is_write ? EG_DET_CONFLICT_WAW : EG_DET_CONFLICT_RAW;
-            eg_det_bump_l2(rt, pw.site, site, ckind, ordered, same_blk,
-                           static_cast<uint32_t>(pw.block), static_cast<uint32_t>(cur->linear_block));
-            const bool strong = eg_det_morally_strong(
-                pw.is_atomic, pw.scope, pw.block, pw.fiber,
-                is_atomic, scope, cur->linear_block, cur->id);
-            if (!ordered && !strong) {
-                char buf[192];
-                if (is_atomic && pw.is_atomic) {
-                    std::snprintf(buf, sizeof(buf),
-                                  "%s scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
-                                  is_write ? "WAW" : "RAW", eg_det_scope_name(pw.scope),
-                                  eg_det_scope_name(scope), pw.block, pw.fiber,
-                                  cur->linear_block, cur->id);
-                } else {
-                    std::snprintf(buf, sizeof(buf), "%s race: block %d fiber %d vs block %d fiber %d",
-                                  is_write ? "WAW" : "RAW", pw.block, pw.fiber,
-                                  cur->linear_block, cur->id);
-                }
-                eg_det_record_hazard(rt, race_kind,
-                                     static_cast<uint32_t>(pw.block), static_cast<uint32_t>(pw.fiber),
-                                     static_cast<uint32_t>(cur->linear_block), static_cast<uint32_t>(cur->id),
-                                     pw.site, site, ckind, buf);
+    // Deduplicate L2 conflict bumps across byte lanes of one multi-byte access
+    // so an aligned multi-byte conflict counts once per distinct peer/site
+    // while distinct overlapping subword peers still record separately.
+    struct l2_dedup_key {
+        int fiber;
+        uint32_t site;
+        uint32_t ckind;
+        bool ordered;
+    };
+    constexpr size_t kL2DedupCap = 32;
+    l2_dedup_key l2_seen[kL2DedupCap];
+    size_t l2_seen_n = 0;
+    auto bump_l2_once = [&](const eg_det_access& peer, uint32_t ckind, bool ordered) {
+        for (size_t i = 0; i < l2_seen_n; ++i) {
+            if (l2_seen[i].fiber == peer.fiber && l2_seen[i].site == peer.site &&
+                l2_seen[i].ckind == ckind && l2_seen[i].ordered == ordered) {
+                return;
             }
         }
+        if (l2_seen_n < kL2DedupCap) {
+            l2_seen[l2_seen_n++] = l2_dedup_key{peer.fiber, peer.site, ckind, ordered};
+        }
+        const bool same_blk = (peer.block == cur->linear_block);
+        eg_det_bump_l2(rt, peer.site, site, ckind, ordered, same_blk,
+                       static_cast<uint32_t>(peer.block), static_cast<uint32_t>(cur->linear_block));
+    };
 
-        // 2. If this is a write, check conflict against prior reads (WAR).
-        if (is_write) {
-            for (const eg_det_access& pr : sw.reads) {
-                if (pr.fiber == cur->id) continue;
-                const bool ordered = pr.tick <= eg_det_vc_get(cur->vc, pr.fiber);
-                const bool same_blk = (pr.block == cur->linear_block);
-                eg_det_bump_l2(rt, pr.site, site, EG_DET_CONFLICT_WAR, ordered, same_blk,
-                               static_cast<uint32_t>(pr.block), static_cast<uint32_t>(cur->linear_block));
+    // Resolve shadow buckets once (1 hash lookup for aligned 1/2/4-byte accesses).
+    // std::unordered_map preserves element addresses across insertions.
+    struct word_slice {
+        eg_det_shadow_word* word;
+        size_t lane_beg;
+        size_t lane_end;
+    };
+    constexpr size_t kInlineWords = 8;
+    word_slice inline_slices[kInlineWords];
+    std::vector<word_slice> heap_slices;
+    size_t num_slices = 0;
+    for (uintptr_t word_addr = first_word; word_addr < raw_end; word_addr += 4u) {
+        const size_t lane_beg = (raw_beg > word_addr) ? static_cast<size_t>(raw_beg - word_addr) : 0u;
+        const uintptr_t word_lim = word_addr + 4u;
+        const size_t lane_end = (raw_end < word_lim) ? static_cast<size_t>(raw_end - word_addr) : 4u;
+        word_slice ws{&rt->shadow[word_addr], lane_beg, lane_end};
+        if (heap_slices.empty() && num_slices < kInlineWords) {
+            inline_slices[num_slices++] = ws;
+        } else {
+            if (heap_slices.empty()) {
+                heap_slices.assign(inline_slices, inline_slices + num_slices);
+            }
+            heap_slices.push_back(ws);
+        }
+    }
+    const word_slice* slices = heap_slices.empty() ? inline_slices : heap_slices.data();
+    if (!heap_slices.empty()) {
+        num_slices = heap_slices.size();
+    }
+
+    // Phase 1: Check RAW/WAW/WAR conflicts on every exact touched byte lane
+    // against cur->vc before any acquire edge from this access updates cur->vc.
+    for (size_t si = 0; si < num_slices; ++si) {
+        eg_det_shadow_word& sw = *slices[si].word;
+        for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
+            const eg_det_shadow_byte& sb = sw.lanes[lane];
+
+            // 1. Check conflict against prior write (RAW / WAW).
+            if (sb.has_write && sb.last_write.fiber != cur->id) {
+                const eg_det_access& pw = sb.last_write;
+                const bool ordered = pw.tick <= eg_det_vc_get(cur->vc, pw.fiber);
+                const uint32_t ckind = is_write ? EG_DET_CONFLICT_WAW : EG_DET_CONFLICT_RAW;
+                bump_l2_once(pw, ckind, ordered);
                 const bool strong = eg_det_morally_strong(
-                    pr.is_atomic, pr.scope, pr.block, pr.fiber,
+                    pw.is_atomic, pw.scope, pw.block, pw.fiber,
                     is_atomic, scope, cur->linear_block, cur->id);
                 if (!ordered && !strong) {
                     char buf[192];
-                    if (is_atomic && pr.is_atomic) {
+                    if (is_atomic && pw.is_atomic) {
                         std::snprintf(buf, sizeof(buf),
-                                      "WAR scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
-                                      eg_det_scope_name(pr.scope), eg_det_scope_name(scope),
-                                      pr.block, pr.fiber, cur->linear_block, cur->id);
+                                      "%s scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
+                                      is_write ? "WAW" : "RAW", eg_det_scope_name(pw.scope),
+                                      eg_det_scope_name(scope), pw.block, pw.fiber,
+                                      cur->linear_block, cur->id);
                     } else {
-                        std::snprintf(buf, sizeof(buf), "WAR race: block %d fiber %d vs block %d fiber %d",
-                                      pr.block, pr.fiber, cur->linear_block, cur->id);
+                        std::snprintf(buf, sizeof(buf), "%s race: block %d fiber %d vs block %d fiber %d",
+                                      is_write ? "WAW" : "RAW", pw.block, pw.fiber,
+                                      cur->linear_block, cur->id);
                     }
                     eg_det_record_hazard(rt, race_kind,
-                                         static_cast<uint32_t>(pr.block), static_cast<uint32_t>(pr.fiber),
+                                         static_cast<uint32_t>(pw.block), static_cast<uint32_t>(pw.fiber),
                                          static_cast<uint32_t>(cur->linear_block), static_cast<uint32_t>(cur->id),
-                                         pr.site, site, EG_DET_CONFLICT_WAR, buf);
+                                         pw.site, site, ckind, buf);
+                }
+            }
+
+            // 2. If this is a write, check conflict against prior reads (WAR).
+            if (is_write) {
+                for (const eg_det_access& pr : sb.reads) {
+                    if (pr.fiber == cur->id) continue;
+                    const bool ordered = pr.tick <= eg_det_vc_get(cur->vc, pr.fiber);
+                    bump_l2_once(pr, EG_DET_CONFLICT_WAR, ordered);
+                    const bool strong = eg_det_morally_strong(
+                        pr.is_atomic, pr.scope, pr.block, pr.fiber,
+                        is_atomic, scope, cur->linear_block, cur->id);
+                    if (!ordered && !strong) {
+                        char buf[192];
+                        if (is_atomic && pr.is_atomic) {
+                            std::snprintf(buf, sizeof(buf),
+                                          "WAR scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
+                                          eg_det_scope_name(pr.scope), eg_det_scope_name(scope),
+                                          pr.block, pr.fiber, cur->linear_block, cur->id);
+                        } else {
+                            std::snprintf(buf, sizeof(buf), "WAR race: block %d fiber %d vs block %d fiber %d",
+                                          pr.block, pr.fiber, cur->linear_block, cur->id);
+                        }
+                        eg_det_record_hazard(rt, race_kind,
+                                             static_cast<uint32_t>(pr.block), static_cast<uint32_t>(pr.fiber),
+                                             static_cast<uint32_t>(cur->linear_block), static_cast<uint32_t>(cur->id),
+                                             pr.site, site, EG_DET_CONFLICT_WAR, buf);
+                    }
                 }
             }
         }
+    }
 
-        // 3. Scope-aware atomic happens-before edges.
-        if (is_atomic) {
-            // 3a. Acquire / relaxed-read side (loads and RMWs only; pure stores do not acquire).
-            if (is_read && scope_cta) {
-                auto cta_it = sw.rel_vc_cta.find(cur->linear_block);
-                const bool has_cta = (cta_it != sw.rel_vc_cta.end() && !cta_it->second.empty());
-                const bool has_gpu = (scope_gpu && !sw.rel_vc_gpu.empty());
-                if (eg_det_is_acquire(mem_order)) {
+    // Phase 2: Scope-aware atomic acquire / relaxed-read clocks across touched byte lanes.
+    bool bump_vc = false;
+    if (is_atomic && is_read && scope_cta) {
+        const bool is_acq = eg_det_is_acquire(mem_order);
+        for (size_t si = 0; si < num_slices; ++si) {
+            eg_det_shadow_word& sw = *slices[si].word;
+            for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
+                const eg_det_shadow_byte& sb = sw.lanes[lane];
+                const std::vector<uint32_t>* cta_vc = sb.find_rel_cta(cur->linear_block);
+                const bool has_cta = (cta_vc != nullptr && !cta_vc->empty());
+                const bool has_gpu = (scope_gpu && !sb.rel_vc_gpu.empty());
+                if (is_acq) {
                     if (has_cta) {
-                        eg_det_vc_join(cur->vc, cta_it->second);
+                        eg_det_vc_join(cur->vc, *cta_vc);
                         bump_vc = true;
                     }
                     if (has_gpu) {
-                        eg_det_vc_join(cur->vc, sw.rel_vc_gpu);
+                        eg_det_vc_join(cur->vc, sb.rel_vc_gpu);
                         bump_vc = true;
                     }
                 } else {
                     if (has_cta) {
-                        eg_det_vc_join(cur->pending_acq_vc_cta, cta_it->second);
+                        eg_det_vc_join(cur->pending_acq_vc_cta, *cta_vc);
                         cur->has_pending_acq_cta = true;
                     }
                     if (has_gpu) {
-                        eg_det_vc_join(cur->pending_acq_vc_gpu, sw.rel_vc_gpu);
+                        eg_det_vc_join(cur->pending_acq_vc_gpu, sb.rel_vc_gpu);
                         cur->has_pending_acq_gpu = true;
                     }
                 }
             }
+        }
+    }
 
-            // 3b. Release / fenced-write side (stores and RMWs only; pure loads do not release).
-            if (is_write) {
+    // Phase 3: Atomic release clocks and shadow state update per touched byte lane.
+    const eg_det_access acc{cur->id, cur->linear_block, site,
+                            cur->vc[static_cast<size_t>(cur->id)], is_atomic, scope};
+    for (size_t si = 0; si < num_slices; ++si) {
+        eg_det_shadow_word& sw = *slices[si].word;
+        for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
+            eg_det_shadow_byte& sb = sw.lanes[lane];
+
+            if (is_atomic && is_write) {
                 // A pure store starts a fresh release sequence; RMWs extend the existing one.
                 if (!is_read) {
-                    sw.rel_vc_gpu.clear();
-                    sw.rel_vc_cta.clear();
+                    sb.rel_vc_gpu.clear();
+                    sb.rel_vc_cta.clear();
                 }
                 if (scope_cta) {
                     if (eg_det_is_release(mem_order)) {
-                        eg_det_vc_join(sw.rel_vc_cta[cur->linear_block], cur->vc);
+                        eg_det_vc_join(sb.rel_cta_for(cur->linear_block), cur->vc);
                         if (scope_gpu) {
-                            eg_det_vc_join(sw.rel_vc_gpu, cur->vc);
+                            eg_det_vc_join(sb.rel_vc_gpu, cur->vc);
                         }
                         bump_vc = true;
                     } else {
                         if (cur->has_pending_rel_cta) {
-                            eg_det_vc_join(sw.rel_vc_cta[cur->linear_block], cur->pending_rel_vc_cta);
+                            eg_det_vc_join(sb.rel_cta_for(cur->linear_block), cur->pending_rel_vc_cta);
                         }
                         if (scope_gpu && cur->has_pending_rel_gpu) {
-                            eg_det_vc_join(sw.rel_vc_gpu, cur->pending_rel_vc_gpu);
+                            eg_det_vc_join(sb.rel_vc_gpu, cur->pending_rel_vc_gpu);
                         }
                     }
                 }
+            } else if (!is_atomic && is_write) {
+                // Plain write overwrites any prior atomic release clock on this byte.
+                sb.rel_vc_gpu.clear();
+                sb.rel_vc_cta.clear();
             }
-        } else if (is_write) {
-            // Plain write overwrites any prior atomic release clock on this word.
-            sw.rel_vc_gpu.clear();
-            sw.rel_vc_cta.clear();
-        }
 
-        // 4. Update shadow state for this word.
-        eg_det_access acc{cur->id, cur->linear_block, site,
-                          cur->vc[static_cast<size_t>(cur->id)], is_atomic, scope};
-        if (is_write) {
-            sw.has_write = true;
-            sw.last_write = acc;
-            sw.reads.erase(
-                std::remove_if(sw.reads.begin(), sw.reads.end(), [&](const eg_det_access& r) {
-                    return r.fiber == cur->id || r.tick <= eg_det_vc_get(cur->vc, r.fiber);
-                }),
-                sw.reads.end());
-        } else {
-            bool updated = false;
-            for (auto& r : sw.reads) {
-                if (r.fiber == cur->id) {
-                    r = acc;
-                    updated = true;
-                    break;
+            if (is_write) {
+                sb.has_write = true;
+                sb.last_write = acc;
+                sb.reads.erase(
+                    std::remove_if(sb.reads.begin(), sb.reads.end(), [&](const eg_det_access& r) {
+                        return r.fiber == cur->id || r.tick <= eg_det_vc_get(cur->vc, r.fiber);
+                    }),
+                    sb.reads.end());
+            } else {
+                bool updated = false;
+                for (auto& r : sb.reads) {
+                    if (r.fiber == cur->id) {
+                        r = acc;
+                        updated = true;
+                        break;
+                    }
                 }
+                if (!updated) sb.reads.push_back(acc);
             }
-            if (!updated) sw.reads.push_back(acc);
         }
     }
 
@@ -1989,13 +2080,13 @@ inline void eg_det_retire_block(eg_det_runtime& rt, int slot) {
         const uintptr_t s_end = s_beg + bs.smem.size();
         for (auto it = rt.shadow.begin(); it != rt.shadow.end();) {
             const uintptr_t a = it->first;
-            bool drop = (s_beg != s_end && a >= s_beg && a < s_end);
+            bool drop = (s_beg != s_end && a + 4u > s_beg && a < s_end);
             if (!drop) {
                 for (const auto& [k, v] : bs.keyed_smem) {
                     (void)k;
                     if (!v.empty()) {
                         const uintptr_t kb = reinterpret_cast<uintptr_t>(v.data());
-                        if (a >= kb && a < kb + v.size()) {
+                        if (a + 4u > kb && a < kb + v.size()) {
                             drop = true;
                             break;
                         }

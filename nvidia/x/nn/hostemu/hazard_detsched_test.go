@@ -153,10 +153,7 @@ func TestHazardMatchesDetsched(t *testing.T) {
 		{c: 10},
 		{c: 11, grid: 2},
 		{c: 12, want: []string{"write-after-read"}, pair: [2]int{0, 32}},
-		{
-			c: 13, want: []string{"write-after-write"}, pair: [2]int{0, 32},
-			diverge: "detsched tracks shared memory in 4-byte words, so writes to two bytes of a word race; hazard.h tracks bytes",
-		},
+		{c: 13},
 		{
 			c: 14, want: []string{"write-after-write"}, pair: [2]int{0, 32},
 			diverge: "hazard.h does not track atomics, so it misses an atomic racing a plain access",

@@ -1609,3 +1609,332 @@ __global__ void asan_spin_probe(unsigned* flag, unsigned* out, int mode) {
 		}
 	})
 }
+
+// TestDetSchedByteGranularShadowing verifies that detsched.h tracks shared and
+// global memory races and L2 conflicts at exact byte granularity rather than
+// 4-byte word granularity:
+//   - Adjacent-byte (uint8_t / FP8) and adjacent-halfword (uint16_t / BF16/FP16)
+//     stores within the same 4-byte word produce 0 hazards and 0 L2 conflicts.
+//   - Same-byte, overlapping-subword (u32 vs u8 in either order, u32 vs u16),
+//     and cross-word unaligned overlapping subword stores catch exact races.
+func TestDetSchedByteGranularShadowing(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void subword_probe(uint8_t* gbuf, uint8_t* out, int mode) {
+    CUDAHOSTEMU_SHARED(uint8_t, sbuf, [16]);
+    const int is_global = (mode >= 100);
+    const int sub = is_global ? (mode - 100) : mode;
+    uint8_t* base = is_global ? gbuf : sbuf;
+    const bool is_a = is_global
+        ? ((gridDim.x > 1) ? (blockIdx.x == 0 && threadIdx.x == 0) : (threadIdx.x == 0))
+        : (threadIdx.x == 0);
+    const bool is_b = is_global
+        ? ((gridDim.x > 1) ? (blockIdx.x == 1 && threadIdx.x == 0) : (threadIdx.x == 1))
+        : (threadIdx.x == 1);
+    if (!is_a && !is_b) return;
+
+    switch (sub) {
+        case 0:
+            // Negative control: adjacent uint8_t (FP8) stores in the same 4-byte word.
+            if (is_a) eg_det_store(&base[0], static_cast<uint8_t>(0x11u));
+            if (is_b) eg_det_store(&base[1], static_cast<uint8_t>(0x22u));
+            break;
+        case 1: {
+            // Negative control: adjacent uint16_t (BF16/FP16) stores in the same 4-byte word.
+            auto* b16 = reinterpret_cast<uint16_t*>(base);
+            if (is_a) eg_det_store(&b16[0], static_cast<uint16_t>(0x1234u));
+            if (is_b) eg_det_store(&b16[1], static_cast<uint16_t>(0x5678u));
+            break;
+        }
+        case 2:
+            // Negative control: unaligned 2-byte store at bytes [3,4] vs adjacent bytes 2 and 5.
+            if (is_a) {
+                eg_det_store(&base[2], static_cast<uint8_t>(0x2au));
+                eg_det_store(&base[5], static_cast<uint8_t>(0x5au));
+            }
+            if (is_b) {
+                uint16_t v = 0x3443u;
+                eg_det_sched_point_impl(eg_det_site_id(__FILE__, __LINE__));
+                eg_det_track_access_impl(&base[3], 2, false, true, false, 0,
+                                         static_cast<int>(cuda::thread_scope_thread),
+                                         eg_det_site_id(__FILE__, __LINE__));
+                std::memcpy(&base[3], &v, 2);
+            }
+            break;
+        case 3:
+            // Positive control: same-byte uint8_t WAW race on base[1].
+            if (is_a) eg_det_store(&base[1], static_cast<uint8_t>(0xaau));
+            if (is_b) eg_det_store(&base[1], static_cast<uint8_t>(0xbbu));
+            break;
+        case 4: {
+            // Positive control: overlapping subword WAW (u32[0] vs u8[1]).
+            auto* b32 = reinterpret_cast<uint32_t*>(base);
+            if (is_a) eg_det_store(&b32[0], 0xdeadbeefu);
+            if (is_b) eg_det_store(&base[1], static_cast<uint8_t>(0x77u));
+            break;
+        }
+        case 5: {
+            // Positive control: reverse overlapping subword WAW (u8[1] vs u32[0]).
+            auto* b32 = reinterpret_cast<uint32_t*>(base);
+            if (is_a) eg_det_store(&base[1], static_cast<uint8_t>(0x77u));
+            if (is_b) eg_det_store(&b32[0], 0xfeedfaceu);
+            break;
+        }
+        case 6: {
+            // Positive control: overlapping subword WAW/RAW (u32[0] write vs u16[1] read).
+            auto* b32 = reinterpret_cast<uint32_t*>(base);
+            auto* b16 = reinterpret_cast<uint16_t*>(base);
+            if (is_a) eg_det_store(&b32[0], 0x11223344u);
+            if (is_b) {
+                uint16_t v = eg_det_load(&b16[1]);
+                out[8] = static_cast<uint8_t>(v & 0xffu);
+            }
+            break;
+        }
+        case 7:
+            // Positive control: unaligned 2-byte store at [3,4] overlapping byte 4.
+            if (is_a) eg_det_store(&base[4], static_cast<uint8_t>(0x44u));
+            if (is_b) {
+                uint16_t v = 0x3443u;
+                eg_det_sched_point_impl(eg_det_site_id(__FILE__, __LINE__));
+                eg_det_track_access_impl(&base[3], 2, false, true, false, 0,
+                                         static_cast<int>(cuda::thread_scope_thread),
+                                         eg_det_site_id(__FILE__, __LINE__));
+                std::memcpy(&base[3], &v, 2);
+            }
+            break;
+    }
+
+    if (!is_global) {
+        __syncthreads();
+        if (is_a) {
+            for (int i = 0; i < 8; ++i) out[i] = sbuf[i];
+        }
+    } else if (is_a && (sub == 0 || sub == 1 || sub == 2)) {
+        // Global buffers are read back directly by host after launch.
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "subword_probe",
+		Buffers: []DetBufferSpec{
+			{Name: "gbuf", CType: "uint8_t"},
+			{Name: "out", CType: "uint8_t"},
+		},
+		Scalars:    []DetScalarSpec{{Name: "mode", CType: "int"}},
+		L2Counters: 1024,
+	})
+
+	ctx := context.Background()
+	sameCTA := struct{ grid, block Dim3 }{Dim3{X: 1, Y: 1, Z: 1}, Dim3{X: 2, Y: 1, Z: 1}}
+	crossCTA := struct{ grid, block Dim3 }{Dim3{X: 2, Y: 1, Z: 1}, Dim3{X: 1, Y: 1, Z: 1}}
+
+	cases := []struct {
+		name         string
+		dims         struct{ grid, block Dim3 }
+		mode         uint64
+		wantKind     HazardKind // empty means expect 0 hazards and 0 L2 conflicts
+		wantConflict DetConflictKind
+		checkBytes   func(t *testing.T, gbuf, out []byte)
+	}{
+		// Negative controls: shared memory (same-CTA).
+		{
+			name: "shared_adjacent_u8_fp8_no_race",
+			dims: sameCTA,
+			mode: 0,
+			checkBytes: func(t *testing.T, _, out []byte) {
+				if out[0] != 0x11 || out[1] != 0x22 {
+					t.Fatalf("shared u8 = [%#x %#x], want [0x11 0x22]", out[0], out[1])
+				}
+			},
+		},
+		{
+			name: "shared_adjacent_u16_bf16_no_race",
+			dims: sameCTA,
+			mode: 1,
+			checkBytes: func(t *testing.T, _, out []byte) {
+				got0 := binary.LittleEndian.Uint16(out[0:2])
+				got1 := binary.LittleEndian.Uint16(out[2:4])
+				if got0 != 0x1234 || got1 != 0x5678 {
+					t.Fatalf("shared u16 = [%#x %#x], want [0x1234 0x5678]", got0, got1)
+				}
+			},
+		},
+		{
+			name: "shared_unaligned_crossword_adjacent_no_race",
+			dims: sameCTA,
+			mode: 2,
+			checkBytes: func(t *testing.T, _, out []byte) {
+				got34 := binary.LittleEndian.Uint16(out[3:5])
+				if out[2] != 0x2a || got34 != 0x3443 || out[5] != 0x5a {
+					t.Fatalf("shared cross-word = [2]=%#x [3..4]=%#x [5]=%#x, want 0x2a 0x3443 0x5a", out[2], got34, out[5])
+				}
+			},
+		},
+
+		// Negative controls: global memory (cross-CTA and same-CTA).
+		{
+			name: "global_cross_cta_adjacent_u8_fp8_no_race",
+			dims: crossCTA,
+			mode: 100,
+			checkBytes: func(t *testing.T, gbuf, _ []byte) {
+				if gbuf[0] != 0x11 || gbuf[1] != 0x22 {
+					t.Fatalf("global u8 = [%#x %#x], want [0x11 0x22]", gbuf[0], gbuf[1])
+				}
+			},
+		},
+		{
+			name: "global_same_cta_adjacent_u8_fp8_no_race",
+			dims: sameCTA,
+			mode: 100,
+			checkBytes: func(t *testing.T, gbuf, _ []byte) {
+				if gbuf[0] != 0x11 || gbuf[1] != 0x22 {
+					t.Fatalf("global u8 = [%#x %#x], want [0x11 0x22]", gbuf[0], gbuf[1])
+				}
+			},
+		},
+		{
+			name: "global_cross_cta_adjacent_u16_bf16_no_race",
+			dims: crossCTA,
+			mode: 101,
+			checkBytes: func(t *testing.T, gbuf, _ []byte) {
+				got0 := binary.LittleEndian.Uint16(gbuf[0:2])
+				got1 := binary.LittleEndian.Uint16(gbuf[2:4])
+				if got0 != 0x1234 || got1 != 0x5678 {
+					t.Fatalf("global u16 = [%#x %#x], want [0x1234 0x5678]", got0, got1)
+				}
+			},
+		},
+		{
+			name: "global_cross_cta_unaligned_crossword_adjacent_no_race",
+			dims: crossCTA,
+			mode: 102,
+			checkBytes: func(t *testing.T, gbuf, _ []byte) {
+				got34 := binary.LittleEndian.Uint16(gbuf[3:5])
+				if gbuf[2] != 0x2a || got34 != 0x3443 || gbuf[5] != 0x5a {
+					t.Fatalf("global cross-word = [2]=%#x [3..4]=%#x [5]=%#x, want 0x2a 0x3443 0x5a", gbuf[2], got34, gbuf[5])
+				}
+			},
+		},
+
+		// Positive controls: shared memory.
+		{
+			name:         "shared_same_byte_u8_waw_race",
+			dims:         sameCTA,
+			mode:         3,
+			wantKind:     HazardSharedRace,
+			wantConflict: DetConflictWAW,
+		},
+		{
+			name:         "shared_overlap_u32_vs_u8_waw_race",
+			dims:         sameCTA,
+			mode:         4,
+			wantKind:     HazardSharedRace,
+			wantConflict: DetConflictWAW,
+		},
+		{
+			name:         "shared_overlap_u8_vs_u32_waw_race",
+			dims:         sameCTA,
+			mode:         5,
+			wantKind:     HazardSharedRace,
+			wantConflict: DetConflictWAW,
+		},
+		{
+			name:     "shared_overlap_u32_vs_u16_rw_race",
+			dims:     sameCTA,
+			mode:     6,
+			wantKind: HazardSharedRace,
+		},
+		{
+			name:         "shared_unaligned_crossword_overlap_waw_race",
+			dims:         sameCTA,
+			mode:         7,
+			wantKind:     HazardSharedRace,
+			wantConflict: DetConflictWAW,
+		},
+
+		// Positive controls: global memory.
+		{
+			name:         "global_same_byte_u8_waw_race",
+			dims:         crossCTA,
+			mode:         103,
+			wantKind:     HazardGlobalRace,
+			wantConflict: DetConflictWAW,
+		},
+		{
+			name:         "global_overlap_u32_vs_u8_waw_race",
+			dims:         crossCTA,
+			mode:         104,
+			wantKind:     HazardGlobalRace,
+			wantConflict: DetConflictWAW,
+		},
+		{
+			name:         "global_overlap_u8_vs_u32_waw_race",
+			dims:         crossCTA,
+			mode:         105,
+			wantKind:     HazardGlobalRace,
+			wantConflict: DetConflictWAW,
+		},
+		{
+			name:     "global_overlap_u32_vs_u16_rw_race",
+			dims:     crossCTA,
+			mode:     106,
+			wantKind: HazardGlobalRace,
+		},
+		{
+			name:         "global_unaligned_crossword_overlap_waw_race",
+			dims:         crossCTA,
+			mode:         107,
+			wantKind:     HazardGlobalRace,
+			wantConflict: DetConflictWAW,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := w.Run(ctx, DetLaunch{
+				Grid:    tc.dims.grid,
+				Block:   tc.dims.block,
+				SMCount: 48,
+				Scalars: []uint64{tc.mode},
+				Buffers: [][]byte{make([]byte, 16), make([]byte, 16)},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if r.Status != DetOK {
+				t.Fatalf("status = %v, want %v (hazards=%+v)", r.Status, DetOK, r.Hazards)
+			}
+			if tc.wantKind == "" {
+				if len(r.Hazards) != 0 {
+					t.Fatalf("expected 0 hazards on non-overlapping subword stores, got %+v", r.Hazards)
+				}
+				if nz := countNonZero(r.L2); nz != 0 {
+					t.Fatalf("expected 0 L2 conflicts on non-overlapping subword stores, got %d non-zero buckets", nz)
+				}
+				if tc.checkBytes != nil {
+					tc.checkBytes(t, r.Buffers[0], r.Buffers[1])
+				}
+				return
+			}
+			matched := false
+			for _, h := range r.Hazards {
+				if h.Kind != tc.wantKind {
+					continue
+				}
+				if tc.wantConflict != 0 && h.ConflictKind != tc.wantConflict {
+					continue
+				}
+				matched = true
+				break
+			}
+			if !matched {
+				t.Fatalf("expected hazard kind=%v conflict=%v, got %+v", tc.wantKind, tc.wantConflict, r.Hazards)
+			}
+			if nz := countNonZero(r.L2); nz == 0 {
+				t.Fatalf("expected non-zero L2 conflict bucket for race %s", tc.name)
+			}
+		})
+	}
+}
