@@ -1003,7 +1003,9 @@ inline void eg_emu_hazard_mbar_arrive_expect_tx_cluster(uint64_t* bar, uint32_t 
 inline void eg_emu_hazard_mbar_arrive_drop_cluster(uint64_t* bar, uint32_t count = 1) {
     eg_emu_hb_arrive_at(bar, count, 0, true, false, true, "eg_emu_mbar_arrive_drop_cluster", EG_EMU_SCOPE_CLUSTER);
 }
-inline void eg_emu_hazard_mbar_arrive_multicast(uint64_t* bar, uint32_t count, uint32_t cta_mask) {
+// eg_emu_hazard_mbar_arrive_multicast_sem arrives on the mbarrier at bar's
+// offset in each CTA of cta_mask, a release at sem's scope in each.
+inline void eg_emu_hazard_mbar_arrive_multicast_sem(uint64_t* bar, uint32_t count, uint32_t cta_mask, unsigned sem) {
     const char* op = "eg_emu_mbar_arrive_multicast";
     eg_emu_cta_mask(cta_mask, op);
     eg_emu_vc* c = eg_emu_cur_vc();
@@ -1012,10 +1014,17 @@ inline void eg_emu_hazard_mbar_arrive_multicast(uint64_t* bar, uint32_t count, u
             uint64_t* p = (uint64_t*)eg_emu_shared_at(bar, r, op);
             eg_emu_block* b = eg_emu_cur_cluster->blocks[r];
             std::lock_guard<std::mutex> lock(b->bar_mu);
-            if (c) eg_emu_hb_mbar_release(b, p, eg_emu_mbar_get(b, p, op).phase, *c, EG_EMU_SCOPE_CLUSTER);
+            if (c) eg_emu_hb_mbar_release(b, p, eg_emu_mbar_get(b, p, op).phase, *c, sem);
             eg_emu_mbar_arrive_on(b, p, count, 0, false, false, op);
         }
     eg_emu_hb_tick();
+}
+
+// eg_emu_hazard_mbar_arrive_multicast is
+// mbarrier.arrive.release.cta.shared::cluster.multicast::cluster, as
+// MBarrierForms records it: at .cta scope it orders no other CTA's wait.
+inline void eg_emu_hazard_mbar_arrive_multicast(uint64_t* bar, uint32_t count, uint32_t cta_mask) {
+    eg_emu_hazard_mbar_arrive_multicast_sem(bar, count, cta_mask, 0);
 }
 
 inline uint64_t eg_emu_hazard_mbar_arrive_sem(uint64_t* bar, uint32_t count, unsigned sem) {
@@ -1696,6 +1705,7 @@ inline void eg_emu_syncthreads() { eg_emu_hazard_syncthreads(); }
 #define eg_emu_mbar_arrive_sem eg_emu_hazard_mbar_arrive_sem
 #define eg_emu_mbar_arrive_expect_tx_sem eg_emu_hazard_mbar_arrive_expect_tx_sem
 #define eg_emu_mbar_arrive_cluster_sem eg_emu_hazard_mbar_arrive_cluster_sem
+#define eg_emu_mbar_arrive_multicast_sem eg_emu_hazard_mbar_arrive_multicast_sem
 #define eg_emu_mbar_wait_sem eg_emu_hazard_mbar_wait_sem
 #define eg_emu_mbar_try_wait_sem eg_emu_hazard_mbar_try_wait_sem
 #define eg_emu_mbar_test_wait_sem eg_emu_hazard_mbar_test_wait_sem

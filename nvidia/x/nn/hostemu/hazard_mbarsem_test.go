@@ -35,7 +35,8 @@ __global__ void k(float* out) {
 // clusterSemSrc has thread 0 of CTA rank 1 write CTA rank 0's shared
 // memory and arrive on rank 0's mbarrier, with qualifiers ARRIVE, and
 // thread 0 of rank 0 wait, with WAIT, and read it. ARRIVE_FENCE and
-// WAIT_FENCE add a fence.acq_rel.cluster on either side.
+// WAIT_FENCE add a fence.acq_rel.cluster on either side; MCAST makes the
+// arrive a multicast to rank 0.
 const clusterSemSrc = `
 __global__ void k(int* out) {
     __shared__ int data[32];
@@ -49,7 +50,11 @@ __global__ void k(int* out) {
 #if ARRIVE_FENCE
         eg_emu_fence_acq_rel(EG_EMU_SCOPE_CLUSTER);
 #endif
+#if MCAST
+        eg_emu_mbar_arrive_multicast_sem(&bar[0], 1, 1u, ARRIVE);
+#else
         eg_emu_mbar_arrive_cluster_sem(eg_emu_map_shared_rank(&bar[0], 0), 1, ARRIVE);
+#endif
     }
     if (rank == 0 && threadIdx.x == 0) {
         eg_emu_mbar_wait_sem(&bar[0], 0, WAIT);
@@ -92,6 +97,8 @@ func TestHazardMBarrierOrdering(t *testing.T) {
 		{name: "cluster fence then relaxed cluster arrive", cluster: true, flags: sem("EG_EMU_RELAXED|EG_EMU_SCOPE_CLUSTER", "EG_EMU_SCOPE_CLUSTER", "-DARRIVE_FENCE=1"), wantRace: false},
 		{name: "cluster fence then relaxed cta arrive", cluster: true, flags: sem("EG_EMU_RELAXED", "EG_EMU_SCOPE_CLUSTER", "-DARRIVE_FENCE=1"), wantRace: true, wantWhy: "is .cta-scoped and does not reach"},
 		{name: "relaxed cluster wait then cluster fence", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "EG_EMU_RELAXED|EG_EMU_SCOPE_CLUSTER", "-DWAIT_FENCE=1"), wantRace: false},
+		{name: "multicast cluster arrive", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "EG_EMU_SCOPE_CLUSTER", "-DMCAST=1"), wantRace: false},
+		{name: "multicast cta arrive", cluster: true, flags: sem("0", "EG_EMU_SCOPE_CLUSTER", "-DMCAST=1"), wantRace: true, wantWhy: "is .cta-scoped and does not reach"},
 		{name: "relaxed cta wait then cluster fence", cluster: true, flags: sem("EG_EMU_SCOPE_CLUSTER", "EG_EMU_RELAXED", "-DWAIT_FENCE=1"), wantRace: true, wantWhy: "wait is .cta-scoped"},
 	}
 	for _, tt := range tests {

@@ -193,9 +193,11 @@
 // [HazardReport.Races] gives the races as [Race] values, for tools that
 // gate on them.
 //
-// Ordering qualifiers. The plain mbarrier functions are the PTX defaults,
-// .release.cta arrives and .acquire.cta waits (.release.cluster for the
-// shared::cluster arrives). The _sem forms (eg_emu_mbar_arrive_sem,
+// Ordering qualifiers. The plain mbarrier functions stand for the forms
+// [MBarrierForms] lists: .release.cta arrives and .acquire.cta waits, the
+// PTX defaults, except that the shared::cluster arrives to one peer CTA
+// are .release.cluster; the multicast arrive is .release.cta and orders
+// no other CTA's wait. The _sem forms (eg_emu_mbar_arrive_sem,
 // eg_emu_mbar_wait_sem and others in mbarsem.h) take EG_EMU_RELAXED and
 // EG_EMU_SCOPE_CLUSTER. Run ignores them, as a host thread sees every
 // write after any wait; CheckHazards gives a .relaxed arrive or wait no
