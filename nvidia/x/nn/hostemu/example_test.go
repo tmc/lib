@@ -60,3 +60,29 @@ func ExampleWGMMADesc() {
 	fmt.Printf("desc=%#x swz=%d\n", desc, swz)
 	// Output: desc=0x4000004000010040 swz=128
 }
+
+// A cp.async copy is ordered before its issuer only by
+// cp.async.wait_group. Reading the copied word without the wait is a
+// race between the copy and the read.
+func ExampleHazardReport_Races() {
+	const src = `
+__global__ void k(const uint32_t* in, uint32_t* out) {
+    uint32_t* s = (uint32_t*)eg_emu_dynamic_smem();
+    eg_emu_cp_async(s + 4 * threadIdx.x, in + 4 * threadIdx.x, 16);
+    eg_emu_cp_async_commit();
+    out[threadIdx.x] = s[4 * threadIdx.x];  // missing eg_emu_cp_async_wait(0)
+}`
+	rep, err := hostemu.CheckHazards(context.Background(), src, hostemu.Launch{
+		Grid: hostemu.Dim3{X: 1}, Block: hostemu.Dim3{X: 1}, SharedBytes: 64,
+	}, hostemu.ZeroBufferArg("in", "uint32_t", 16), hostemu.ZeroBufferArg("out", "uint32_t", 4))
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, r := range rep.Races() {
+		fmt.Printf("%s at byte %d, copy %v\n", r.Conflict, r.Offset, r.Copy)
+	}
+	fmt.Println("copy bytes tracked:", rep.Coverage.CopyWriteBytes)
+	// Output:
+	// read-after-write at byte 0, copy true
+	// copy bytes tracked: 16
+}

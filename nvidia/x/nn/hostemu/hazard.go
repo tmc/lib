@@ -81,6 +81,44 @@ func (r *HazardReport) Count(kind HazardKind) int {
 	return n
 }
 
+// A Race is a pair of shared memory accesses, one a write, that no
+// happens-before edge orders: a [HazardSharedRace] in structured form.
+type Race struct {
+	Conflict string // "read-after-write", "write-after-read" or "write-after-write"
+	CTA      int    // linear index of the CTA whose shared memory both touch
+	Offset   int    // byte offset in that CTA's shared memory
+	Thread   int    // thread of the later access, or the issuer of its copy
+	Peer     int    // thread of the earlier access, or the issuer of its copy
+	Copy     bool   // either access is a cp.async or bulk copy's write
+	Detail   string // the checker's account, naming any ordering edge an mbarrier qualifier dropped
+}
+
+// Races returns the shared memory races in r, in the order found. A
+// report with no races is evidence only about the accesses and
+// synchronizations that r.Coverage counts.
+func (r *HazardReport) Races() []Race {
+	if r == nil {
+		return nil
+	}
+	var out []Race
+	for _, h := range r.Hazards {
+		if h.Kind != HazardSharedRace {
+			continue
+		}
+		conflict, _, _ := strings.Cut(h.Detail, " ")
+		out = append(out, Race{
+			Conflict: conflict,
+			CTA:      h.CTA,
+			Offset:   h.Offset,
+			Thread:   h.Thread,
+			Peer:     h.PeerTID,
+			Copy:     strings.Contains(h.Detail, "copy issued by"),
+			Detail:   h.Detail,
+		})
+	}
+	return out
+}
+
 // Dim3 is a three-dimensional grid or block extent. Zero components default to 1.
 type Dim3 struct {
 	X, Y, Z int

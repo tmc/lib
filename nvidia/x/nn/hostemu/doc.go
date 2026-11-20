@@ -190,6 +190,8 @@
 // one warp. Only shared arrays the checker can instrument, and the copies
 // it wraps, are tracked; global memory, atomics and fences other than
 // eg_emu_fence_acq_rel are not. [HazardReport.Coverage] counts what was.
+// [HazardReport.Races] gives the races as [Race] values, for tools that
+// gate on them.
 //
 // Ordering qualifiers. The plain mbarrier functions are the PTX defaults,
 // .release.cta arrives and .acquire.cta waits (.release.cluster for the
