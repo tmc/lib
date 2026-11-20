@@ -137,8 +137,8 @@ func TestArtifactIdentity(t *testing.T) {
 
 func TestExistingArtifacts(t *testing.T) {
 	for _, name := range []string{
-		"../isa/sass/testdata/mnemonics/sm_121a.sass",
-		"../isa/sass/testdata/align/align.cubin.hex",
+		"../../isa/sass/testdata/mnemonics/sm_121a.sass",
+		"../../isa/sass/testdata/align/align.cubin.hex",
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, err := ReadFile(name)

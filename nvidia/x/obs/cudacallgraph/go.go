@@ -7,7 +7,7 @@ import (
 	"go/types"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacallgraph/launchgo"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph/launchgo"
 )
 
 // ReadGo builds a call graph from the type-checked files of one Go package.

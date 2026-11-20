@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
-	"github.com/tmc/lib/nvidia/x/cudacallgraph"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 	"github.com/tmc/lib/nvidia/x/host/otlp"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )

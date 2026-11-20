@@ -82,6 +82,8 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [nn/spec](nn/spec/) | Package spec provides speculative decoding verification, draft-tree mask construction, multi-token prediction (MTP) paged attention, EAGLE-3/MCTS reasoning trees, early-exit confidence probes, and adaptive flight buckets. |
 | [nn/train](nn/train/) | Package train provides reverse-mode autograd, optimizer state update kernels (AdamW, Muon/Newton-Schulz, RL policy updates), block/multi-GPU reductions, sparse-teacher distillation, DualPipe bidirectional schedules, activation rematerialization, and float64 finite-difference gradient checking. |
 | [obs/bpf](obs/bpf/) | Package bpf provides host eBPF policy budgets, device-side BPF launch records, and host-GPU trace collection. |
+| [obs/cudacallgraph](obs/cudacallgraph/) | Package cudacallgraph links host launches, GPU source, and recorded artifacts. |
+| [obs/cudacallgraph/launchgo](obs/cudacallgraph/launchgo/) | Package launchgo resolves typed Go CUDA launch sites to their available kernel identities. |
 | [obs/cudapmpred](obs/cudapmpred/) | Package cudapmpred provides SASS pm_pred per-instruction event counting and PTX %pm0..%pm7 baseline counter auditing for NVIDIA sm_121a (GB10). |
 | [obs/cudapmreg](obs/cudapmreg/) | Package cudapmreg reads the SM performance-monitor special registers SR_PM0..SR_PM7 (and their high halves) on sm_121a, with and without a profiling session, and retargets the reads to the SR_SNAP_PM snapshot bank. |
 | [obs/cudaprof](obs/cudaprof/) | Package cudaprof captures, correlates, analyzes, and exports CUDA profiles, traces, OTLP spans, and profile history. |

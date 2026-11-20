@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacallgraph"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 

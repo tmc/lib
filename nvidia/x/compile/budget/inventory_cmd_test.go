@@ -134,7 +134,7 @@ func kernelrankdeviceUnits(noHeaders func() (map[string]string, error)) []unit {
 // cmdSites are the kernel files of commands under nvidia/internal/cmd. The
 // sites of the commands in nvidia/x/cmd are in miscSites.
 var cmdSites = map[string]site{
-	"nvidia/x/cudacallgraph/cuda.go": {n: 2, skip: "not a kernel: CUDA declaration recognition"},
+	"nvidia/x/obs/cudacallgraph/cuda.go": {n: 2, skip: "not a kernel: CUDA declaration recognition"},
 	"nvidia/internal/cmd/kernelrankdevice/kernels.cu": {n: 4, units: []string{
 		"kernelrankdevice/unroll1", "kernelrankdevice/unroll2", "kernelrankdevice/unroll4", "kernelrankdevice/unroll8"}},
 }

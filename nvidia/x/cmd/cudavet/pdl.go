@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacallgraph/launchgo"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph/launchgo"
 	"golang.org/x/tools/go/analysis"
 )
 

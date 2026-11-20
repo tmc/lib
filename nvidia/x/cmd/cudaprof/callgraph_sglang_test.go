@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ianlancetaylor/demangle"
-	"github.com/tmc/lib/nvidia/x/cudacallgraph"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 )
 
 func TestCallgraphSGLangCapture(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 	"go/types"
 	"os"
 
-	"github.com/tmc/lib/nvidia/x/cudacallgraph/launchgo"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph/launchgo"
 	"github.com/tmc/lib/nvidia/x/host/elf"
-	"github.com/tmc/lib/nvidia/x/internal/launchabi"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/launchabi"
 
 	"golang.org/x/tools/go/analysis"
 )

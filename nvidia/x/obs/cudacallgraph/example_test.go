@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudacallgraph"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 )
 
 func Example() {

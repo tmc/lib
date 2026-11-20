@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/tmc/lib/nvidia/x/cudacallgraph"
+	"github.com/tmc/lib/nvidia/x/obs/cudacallgraph"
 	"golang.org/x/tools/go/packages"
 )
 
