@@ -50,16 +50,20 @@ const (
 // Link resolves global symbols across the objects, merges their
 // .nv.constant3 banks, .nv.global data and call graphs, applies the
 // relocations into constant banks and shared memory, and keeps the
-// relocations the driver applies at load time. It recomputes each kernel's register
-// count and minimum stack size over the call graph, as nvJitLink does.
-// The .nv.merc and .nv.capmerc sections, which the driver does not need
-// to load SASS for the objects' own architecture, are dropped.
+// relocations the driver applies at load time. A function defined weak
+// in several objects, such as a template instance, keeps its first
+// definition. It recomputes
+// each kernel's register count and minimum stack size over the call
+// graph, as nvJitLink does. The .nv.merc and .nv.capmerc sections,
+// which the driver does not need to load SASS for the objects' own
+// architecture, are dropped.
 //
 // Link handles only the sections, relocations and attributes whose
 // meaning has been checked against nvJitLink; for anything else, such
-// as jump tables, it returns an [*UnsupportedError]. Shared memory is
-// laid out differently from nvJitLink: each kernel's variables get
-// offsets of Link's choosing, which nvJitLink's may not equal.
+// as jump tables, or a function's global definition after a weak one,
+// it returns an [*UnsupportedError]. Shared memory is laid out
+// differently from nvJitLink: each kernel's variables get offsets of
+// Link's choosing, which nvJitLink's may not equal.
 func Link(objs ...*File) (*File, error) {
 	if len(objs) == 0 {
 		return nil, errors.New("cubin: link: no objects")
@@ -99,7 +103,8 @@ type linker struct {
 	syms   [][]int         // input symbol → output symbol, or -1
 	edges  [][2]int        // call graph, in output symbols
 
-	funcs map[string]fnRef // global function definitions
+	funcs map[string]fnRef // global and weak function definitions chosen
+	lost  map[fnRef]bool   // weak function definitions passed over
 
 	// Shared memory; see shared.
 	sharedOff    map[fnRef]map[fnRef]uint64 // window offset of each shared variable, by kernel
@@ -530,7 +535,7 @@ func (l *linker) symbols() error {
 					return l.unsupported(o, "symbol %s in section %s", s.Name, f.Sections[s.Shndx].Name)
 				}
 				if !local {
-					if s.Bind() != elf.STB_GLOBAL {
+					if s.Bind() != elf.STB_GLOBAL && (s.Bind() != elf.STB_WEAK || s.Type() != elf.STT_FUNC) {
 						return l.unsupported(o, "%v definition of %s", s.Bind(), s.Name)
 					}
 					if _, dup := defs[s.Name]; dup {
@@ -551,6 +556,12 @@ func (l *linker) symbols() error {
 	for o, f := range l.objs {
 		for i, s := range f.Symbols[1:] {
 			i++
+			if l.lost[fnRef{o, i}] {
+				if j, ok := defs[s.Name]; ok {
+					l.syms[o][i] = j
+				}
+				continue
+			}
 			if s.Shndx != elf.SHN_UNDEF {
 				continue
 			}
@@ -1157,7 +1168,32 @@ func (l *linker) removeSections(drop []int) error {
 // function is reached by a call graph edge or a relocation in the code
 // of a reached function.
 func (l *linker) prune() error {
+	// The definition of each global or weak function: a global one
+	// over weak ones, and otherwise the first. The weak definitions
+	// passed over are left out, and references to them go to the one
+	// chosen, as nvJitLink does. Two global definitions are refused
+	// later. A global definition after a weak one is refused:
+	// nvJitLink rewrites the weak one's .debug_frame record in a way
+	// not yet understood.
 	l.funcs = map[string]fnRef{}
+	l.lost = map[fnRef]bool{}
+	for o, f := range l.objs {
+		for i, s := range f.Symbols {
+			if s.Type() != elf.STT_FUNC || s.Shndx == elf.SHN_UNDEF || int(s.Shndx) >= len(f.Sections) || s.Bind() == elf.STB_LOCAL {
+				continue
+			}
+			fn := fnRef{o, i}
+			d, ok := l.funcs[s.Name]
+			switch {
+			case !ok:
+				l.funcs[s.Name] = fn
+			case s.Bind() == elf.STB_WEAK:
+				l.lost[fn] = true
+			case l.objs[d.o].Symbols[d.sym].Bind() == elf.STB_WEAK:
+				return l.unsupported(o, "global definition of %s after a weak one", s.Name)
+			}
+		}
+	}
 	var work []fnRef
 	l.dead = make([]map[int]bool, len(l.objs))
 	for o, f := range l.objs {
@@ -1166,10 +1202,7 @@ func (l *linker) prune() error {
 			if s.Type() != elf.STT_FUNC || s.Shndx == elf.SHN_UNDEF || int(s.Shndx) >= len(f.Sections) {
 				continue
 			}
-			if s.Bind() != elf.STB_LOCAL {
-				l.funcs[s.Name] = fnRef{o, i}
-			}
-			if s.Other&stoCUDAEntry != 0 {
+			if s.Other&stoCUDAEntry != 0 && !l.lost[fnRef{o, i}] {
 				work = append(work, fnRef{o, i})
 			} else {
 				l.dead[o][i] = true
@@ -1197,6 +1230,9 @@ func (l *linker) prune() error {
 		}
 		for i := range l.dead[o] {
 			sec := int(f.Symbols[i].Shndx)
+			if live[sec] && l.lost[fnRef{o, i}] {
+				return l.unsupported(o, "weak definition of %s in the section of a function kept", f.Symbols[i].Name)
+			}
 			if live[sec] {
 				delete(l.dead[o], i)
 				continue

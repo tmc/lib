@@ -201,6 +201,37 @@ __device__ __noinline__ float mix(int i, float v) {
 			}},
 		},
 	},
+	{
+		name: "weak",
+		// Template instances defined weak in both units, with bodies
+		// that differ, so references that reach the copy passed over
+		// give wrong results. Both linkers keep the first unit's.
+		sources: []string{`
+template <int N> __device__ __noinline__ float twice(float v) { return v * N + 1; }
+template <int N> __global__ void scale(float *x) { x[threadIdx.x] = twice<N>(x[threadIdx.x]); }
+template __global__ void scale<3>(float *);
+extern "C" __global__ void wa(float *x) { x[threadIdx.x] = twice<2>(x[threadIdx.x]); }`, `
+template <int N> __device__ __noinline__ float twice(float v) { return v * N + 7; }
+template <int N> __global__ void scale(float *x) { x[threadIdx.x] = twice<N>(x[threadIdx.x]) + 100; }
+template __global__ void scale<3>(float *);
+extern "C" __global__ void wb(float *x) { x[threadIdx.x] = twice<2>(x[threadIdx.x]) + 5; }`},
+		runs: []linkRun{
+			{kernel: "wa", want: affine(2, 1)},
+			{kernel: "wb", want: affine(2, 6)},
+			{kernel: "_Z5scaleILi3EEvPf", want: affine(3, 1)},
+		},
+	},
+}
+
+// affine returns the function setting each element x to a*x + b.
+func affine(a, b float32) func([]float32) []float32 {
+	return func(in []float32) []float32 {
+		out := make([]float32, len(in))
+		for i, x := range in {
+			out[i] = a*x + b
+		}
+		return out
+	}
 }
 
 // TestNativeLink links programs of several units with Link and with

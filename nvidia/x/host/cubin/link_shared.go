@@ -74,6 +74,9 @@ func (l *linker) callees(fn fnRef) []fnRef {
 			if d, ok := l.funcs[s.Name]; ok {
 				out = append(out, d)
 			}
+		case s.Type() == elf.STT_FUNC && s.Bind() != elf.STB_LOCAL:
+			// A weak definition passed over goes to the one chosen.
+			out = append(out, l.funcs[s.Name])
 		case s.Type() == elf.STT_FUNC:
 			out = append(out, fnRef{fn.o, int(i)})
 		}

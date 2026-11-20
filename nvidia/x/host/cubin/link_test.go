@@ -231,6 +231,7 @@ func checkLinked(t *testing.T, objs []*File, want *File) string {
 	// written.
 	onlyGot, onlyWant := diffFacts(linkFacts(t, got, objs), linkFacts(t, want, objs))
 	checkConstRelocs(t, got, objs)
+	checkDefs(t, got, objs)
 	checkShared(t, "Link", got, objs)
 	for _, s := range got.Symbols {
 		if j := want.SymbolIndex(s.Name); s.Type() == elf.STT_FUNC && j >= 0 && want.Symbols[j].Size != s.Size {
@@ -266,6 +267,36 @@ func checkLinked(t *testing.T, objs []*File, want *File) string {
 // the linked code holds the symbol's address plus the addend.
 func isSharedSection(name string) bool {
 	return strings.HasPrefix(name, ".nv.shared.") || name == ".nv_debug.shared"
+}
+
+// checkDefs checks that each global or weak function of f is defined
+// once, by the definition of objs a linker must choose: the global one,
+// or else the first weak one.
+func checkDefs(t *testing.T, f *File, objs []*File) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, s := range f.Symbols {
+		if s.Type() != elf.STT_FUNC || s.Bind() == elf.STB_LOCAL || s.Shndx == elf.SHN_UNDEF {
+			continue
+		}
+		if seen[s.Name] {
+			t.Errorf("%s defined more than once", s.Name)
+		}
+		seen[s.Name] = true
+		var def *Symbol
+		for _, o := range objs {
+			d := o.Symbol(s.Name)
+			if d == nil || d.Shndx == elf.SHN_UNDEF {
+				continue
+			}
+			if def == nil || def.Bind() == elf.STB_WEAK && d.Bind() == elf.STB_GLOBAL {
+				def = d
+			}
+		}
+		if def == nil || def.Bind() != s.Bind() || def.Size != s.Size || def.Other != s.Other {
+			t.Errorf("%s: %v, want the definition %v", s.Name, s, def)
+		}
+	}
 }
 
 func checkConstRelocs(t *testing.T, f *File, objs []*File) {
@@ -340,6 +371,47 @@ func TestLinkFixture(t *testing.T) {
 		if got := binary.LittleEndian.Uint32(c3.Data[s.Value:]); got != math.Float32bits(v.want) {
 			t.Errorf("%s = %#x, want %v", v.name, got, v.want)
 		}
+	}
+}
+
+// TestLinkWeak links testdata/link/w0.cu and w1.cu, which define the
+// same template instances weak with different bodies: the first
+// object's are kept and the second's references go to them.
+func TestLinkWeak(t *testing.T) {
+	objs := linkFixture(t, "w0.cubin.hex", "w1.cubin.hex")
+	want := linkFixture(t, "w.nvjitlink.cubin.hex")[0]
+	if v := checkLinked(t, objs, want); v != linkMatches {
+		t.Errorf("link %s", v)
+	}
+	f, err := Link(objs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"_Z5twiceILi2EEff", "_Z5twiceILi3EEff", "_Z5scaleILi3EEvPf"} {
+		s := f.Symbol(name)
+		if s == nil || s.Bind() != elf.STB_WEAK {
+			t.Fatalf("%s: %v, want one weak definition", name, s)
+		}
+		text := f.Sections[s.Shndx].Data
+		if !bytes.Equal(text, objs[0].Sections[objs[0].Symbol(name).Shndx].Data) {
+			t.Errorf("%s: code is not the first object's", name)
+		}
+	}
+
+	// A global definition after a weak one is refused; before it,
+	// the global one is kept.
+	global := linkFixture(t, "w1.cubin.hex")[0]
+	global.Symbol("_Z5twiceILi2EEff").Info = elf.ST_INFO(elf.STB_GLOBAL, elf.STT_FUNC)
+	var u *UnsupportedError
+	if _, err := Link(objs[0], global); !errors.As(err, &u) {
+		t.Errorf("Link(weak, global) = %v, want UnsupportedError", err)
+	}
+	f, err = Link(global, objs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := f.Symbol("_Z5twiceILi2EEff"); s == nil || s.Bind() != elf.STB_GLOBAL {
+		t.Errorf("Link(global, weak): %v, want the global definition", s)
 	}
 }
 
