@@ -62,10 +62,12 @@ type Options struct {
 	// Log, if set, receives one line per run.
 	Log io.Writer
 
+	// Command, if set, is the interpreter command line, run in place of
+	// Python; the driver's arguments follow it.
+	Command []string
+
 	// driver overrides the driver path, for tests.
 	driver string
-	// command overrides the interpreter command line, for tests.
-	command []string
 }
 
 // A Runner runs subjects and oracles. Close removes the private files
@@ -152,7 +154,7 @@ func (r *Runner) RunSubject(ctx context.Context, s Subject, c Case) (map[int][]T
 	if err != nil {
 		return nil, nil, err
 	}
-	env := maps(s.Env, r.opts.EnvOverride)
+	env := mergeEnv(s.Env, r.opts.EnvOverride)
 	args := []string{"subject", "--entry", s.Entry, "--init", string(s.Init),
 		"--calls", strconv.Itoa(s.Calls), "--device", "cuda:0"}
 	info, outs, err := r.run(ctx, "subject", s.ID, s.Hint, src, env, args, c, s.Outputs, s.Calls, s.Runtime, true)
@@ -300,7 +302,7 @@ func (r *Runner) environ(pinned map[string]string) ([]string, error) {
 func (r *Runner) exec(ctx context.Context, argv, env []string, logPath string) error {
 	ctx, cancel := context.WithTimeout(ctx, r.opts.RunTimeout)
 	defer cancel()
-	cmdline := r.opts.command
+	cmdline := r.opts.Command
 	if cmdline == nil {
 		python := r.opts.Python
 		if python == "" {
@@ -469,8 +471,8 @@ func readOutputs(caseDir string, info *Info, outputs []Output, calls int) (map[i
 	return res, nil
 }
 
-// maps returns a copy of base with over applied.
-func maps(base, over map[string]string) map[string]string {
+// mergeEnv returns a copy of base with over applied.
+func mergeEnv(base, over map[string]string) map[string]string {
 	m := make(map[string]string, len(base)+len(over))
 	for k, v := range base {
 		m[k] = v

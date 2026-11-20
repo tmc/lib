@@ -4,117 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/paritydriver"
+	"github.com/tmc/lib/nvidia/x/cmd/cudabin/internal/paritydriver/paritydrivertest"
 )
 
 // TestHelperDriver stands in for "python -I driver.py ..." when the test
-// binary is re-executed with "--". The driver path's base name selects a
-// behavior.
+// binary is re-executed with "--".
 func TestHelperDriver(t *testing.T) {
-	i := slices.Index(os.Args, "--")
-	if i < 0 {
-		return
+	if i := slices.Index(os.Args, "--"); i >= 0 {
+		os.Exit(paritydrivertest.Main(os.Args[i+1:]))
 	}
-	os.Exit(fakeDriver(os.Args[i+1:]))
-}
-
-func fakeDriver(args []string) int {
-	// args: -I DRIVER MODE flags...
-	behavior := filepath.Base(args[1])
-	mode := args[2]
-	fs := flag.NewFlagSet("fake", flag.ContinueOnError)
-	file := fs.String("file", "", "")
-	fs.String("entry", "", "")
-	fs.String("init", "", "")
-	caseDir := fs.String("case", "", "")
-	calls := fs.Int("calls", 1, "")
-	fs.String("device", "", "")
-	if err := fs.Parse(args[3:]); err != nil {
-		return 2
-	}
-	if _, err := os.Stat(*file); err != nil {
-		return 4
-	}
-	var cf caseFile
-	data, _ := os.ReadFile(filepath.Join(*caseDir, "case.json"))
-	if err := json.Unmarshal(data, &cf); err != nil {
-		return 5
-	}
-	keys := make([]string, 0)
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	info := map[string]any{
-		"driver_version": paritydriver.Version, "mode": mode, "status": "ok",
-		"device_name": "Fake GPU", "python": "3.12.3", "torch": "2.14.0+cu130",
-		"cuda_toolkit": "13.5.0", "calls": *calls, "env_keys": keys,
-	}
-	switch behavior {
-	case "crash":
-		return 1
-	case "sleep":
-		time.Sleep(time.Minute)
-	case "error":
-		info["status"] = "error"
-		info["error"] = "RuntimeError: boom"
-		writeJSON(filepath.Join(*caseDir, "run.json"), info)
-		return 3
-	case "badruntime":
-		info["torch"] = "2.13.0"
-	case "extraenv":
-		info["env_keys"] = append(keys, "TORCH_CUDA_ARCH_LIST")
-	case "badcalls":
-		info["calls"] = *calls + 1
-	case "badversion":
-		info["driver_version"] = "paritydriver/0"
-	case "norunjson":
-		return 0
-	}
-	in, _ := os.ReadFile(filepath.Join(*caseDir, "in", cf.Inputs[0].Name+".bin"))
-	outs := map[string]any{}
-	for call := 1; call <= *calls; call++ {
-		d := filepath.Join(*caseDir, "out", strconv.Itoa(call))
-		os.MkdirAll(d, 0o755)
-		var recs []map[string]any
-		for _, o := range cf.Outputs {
-			b := in
-			if behavior == "short" {
-				b = in[:len(in)-1]
-			}
-			if behavior == "missing" && call == *calls {
-				continue
-			}
-			os.WriteFile(filepath.Join(d, o.Name+".bin"), b, 0o644)
-			digest := Digest(b)
-			if behavior == "baddigest" {
-				digest = Digest(nil)
-			}
-			recs = append(recs, map[string]any{"name": o.Name, "dtype": cf.Inputs[0].DType,
-				"shape": cf.Inputs[0].Shape, "sha256": digest})
-		}
-		outs[strconv.Itoa(call)] = recs
-	}
-	info["outputs"] = outs
-	writeJSON(filepath.Join(*caseDir, "run.json"), info)
-	return 0
-}
-
-func writeJSON(path string, v any) {
-	data, _ := json.Marshal(v)
-	os.WriteFile(path, data, 0o644)
 }
 
 type memFiles map[string][]byte
@@ -134,7 +41,7 @@ func newTestRunner(t *testing.T, behavior string, files Files) *Runner {
 		Files:      files,
 		CheckLock:  func() error { return nil },
 		driver:     filepath.Join(t.TempDir(), behavior),
-		command:    []string{os.Args[0], "-test.run=^TestHelperDriver$", "--"},
+		Command:    []string{os.Args[0], "-test.run=^TestHelperDriver$", "--"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -309,5 +216,55 @@ func TestVersionMatches(t *testing.T) {
 		if got := versionMatches(tt.pin, tt.got); got != tt.want {
 			t.Errorf("versionMatches(%q, %q) = %v, want %v", tt.pin, tt.got, got, tt.want)
 		}
+	}
+}
+
+func TestRunPlan(t *testing.T) {
+	ported := []byte("import torch\nARCH = \"sm_121a\"\n")
+	good := testSubject()
+	good.ID, good.SHA256, good.Original = "ported", Digest(ported), Digest(program)
+	good.Edits = []Edit{{Line: 2, Old: `ARCH = "sm_120a"`, New: `ARCH = "sm_121a"`}}
+	bad := good
+	bad.ID = "badport"
+	bad.Edits = []Edit{{Line: 2, Old: `ARCH = "sm_120a"`, New: `ARCH = "sm_100a"`}}
+	plain := testSubject()
+	plan := Plan{
+		Subjects: []Subject{plain, good, bad},
+		Oracles: []Oracle{
+			{ID: "fp64", SHA256: Digest(program), Entry: "f", Device: "gpu", Outputs: []Output{{Name: "o"}}},
+			{ID: "author", SHA256: Digest(program), Entry: "Model", Device: "cpu", Outputs: []Output{{Name: "o"}}},
+		},
+		Cases:       []Case{testCase(), {ID: "s1/nominal", Inputs: testCase().Inputs}},
+		CPUParallel: 2,
+	}
+	r := newTestRunner(t, "ok", memFiles{Digest(program): program})
+	res, err := r.RunPlan(context.Background(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.DeviceName != "Fake GPU" {
+		t.Errorf("device = %q", res.DeviceName)
+	}
+	if !maps.Equal(res.Ports, map[string]bool{"ported": true, "badport": false}) {
+		t.Errorf("ports = %v", res.Ports)
+	}
+	if _, ok := res.Subjects["badport"]; ok {
+		t.Errorf("subject with a failed port ran")
+	}
+	for _, id := range []string{"candidate", "ported"} {
+		if n := len(res.Subjects[id]); n != 2 {
+			t.Errorf("subject %s ran on %d cases, want 2", id, n)
+		}
+	}
+	for _, id := range []string{"fp64", "author"} {
+		if n := len(res.Oracles[id]); n != 2 {
+			t.Errorf("oracle %s ran on %d cases, want 2", id, n)
+		}
+	}
+
+	// A crash anywhere is the plan's error.
+	r = newTestRunner(t, "crash", memFiles{Digest(program): program})
+	if _, err := r.RunPlan(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "driver failed") {
+		t.Fatalf("crash: err = %v", err)
 	}
 }
