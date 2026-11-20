@@ -110,6 +110,25 @@ def Correctness.ok (c : Correctness) : Bool :=
   verdictValid c.verdict && !hasHostPath c.detail &&
   (c.verdict == (if c.wantPass then pass else fail))
 
+/-- `Timing.L2Mode`: an empty mode means warm. -/
+def l2Mode (s : String) : String := if s == "" then "warm" else s
+
+/-- `Timing.validateL2`: a warm section records no scrub; a flushed one
+records the L2 size, a scrub of at least twice that, and the persistence
+reset; any other mode is invalid. -/
+def l2Ok (mode : String) (l2Bytes scrub : Int) (reset : Bool) : Bool :=
+  0 ≤ l2Bytes &&
+  (if mode == "warm" then scrub == 0
+   else if mode == "flushed" then 0 < l2Bytes && 2 * l2Bytes ≤ scrub && reset
+   else false)
+
+/-- `(*PostParity).validate`: between 1 and `rounds` timed candidate launches
+were checked, and all passed. -/
+def postOk (p : Option PostParity) (rounds : Int) : Bool :=
+  match p with
+  | some q => 0 < q.checked && q.checked ≤ rounds && q.passed == q.checked
+  | none => false
+
 /-- `Timing.validate`: the statistic-consistency predicate. -/
 def Timing.ok (t : Timing) : Bool :=
   0 < t.n && 0 ≤ t.warmup && 10 ≤ t.rounds &&
@@ -122,7 +141,9 @@ def Timing.ok (t : Timing) : Bool :=
   !hasHostPath t.deviceName && !hasHostPath t.driverVersion &&
   !hasHostPath t.detail &&
   verdictValid t.verdict &&
-  (t.verdict == (if F64.le t.threshold t.ci0 then pass else fail))
+  (t.verdict == (if F64.le t.threshold t.ci0 then pass else fail)) &&
+  l2Ok (l2Mode t.l2) t.l2Bytes t.l2ScrubBytes t.persistenceReset &&
+  t.persistenceReset && postOk t.postParity t.rounds
 
 def EndToEnd.ok (e : EndToEnd) : Bool :=
   !blank e.workload &&

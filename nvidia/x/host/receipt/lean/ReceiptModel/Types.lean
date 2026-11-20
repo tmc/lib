@@ -99,6 +99,12 @@ structure Correctness where
   detail : String
   deriving Repr, Inhabited
 
+/-- `PostParity`: parity checks of timed candidate launches. -/
+structure PostParity where
+  checked : Int
+  passed : Int
+  deriving Repr, Inhabited
+
 structure Timing where
   n : Int
   warmup : Int
@@ -113,6 +119,12 @@ structure Timing where
   threshold : F64
   deviceName : String
   driverVersion : String
+  /-- `l2`; empty means warm. -/
+  l2 : String
+  l2Bytes : Int
+  l2ScrubBytes : Int
+  persistenceReset : Bool
+  postParity : Option PostParity
   verdict : String
   detail : String
   deriving Repr, Inhabited
@@ -211,6 +223,11 @@ structure CorrObs where
 
 structure TimObs where
   ci0 : F64
+  l2 : String
+  l2Bytes : Int
+  l2ScrubBytes : Int
+  persistenceReset : Bool
+  postParity : Option PostParity
   deriving Repr, Inhabited
 
 structure Inputs where

@@ -39,6 +39,8 @@ func Example() {
 		Threshold:          1.02,
 		DeviceName:         "NVIDIA GB10",
 		DriverVersion:      "580.173.02",
+		PersistenceReset:   true,
+		PostParity:         &receipt.PostParity{Checked: 25, Passed: 25},
 		Verdict:            receipt.Pass,
 	}
 	r := &receipt.Receipt{
@@ -101,14 +103,14 @@ func Example() {
 	}
 	fmt.Println(parsed.Format, parsed.Verdict, parsed.StatusNote())
 	// Output:
-	// kernelreceipt/v0 PASS faster in isolation, not verified end to end
+	// kernelreceipt/v0 PASS faster in isolation (warm L2), not verified end to end
 }
 
 func ExampleReceipt_StatusNote() {
 	r := &receipt.Receipt{Verdict: receipt.Pass}
 	fmt.Println(r.StatusNote())
 	// Output:
-	// faster in isolation, not verified end to end
+	// faster in isolation (warm L2), not verified end to end
 }
 
 func ExampleGridRule_GridDims() {

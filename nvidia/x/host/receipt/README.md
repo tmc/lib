@@ -19,8 +19,10 @@ When `verdict` is `"PASS"` and `end_to_end` is absent (`scope` is
 `"isolated_kernel"`), `Receipt.StatusNote()` reports:
 
 ```text
-faster in isolation, not verified end to end
+faster in isolation (warm L2), not verified end to end
 ```
+
+naming the timing section's L2 mode (`warm` or `flushed`).
 
 What `cudabin verify` asserts, including when it may repeat that statement
 (only after re-timing), is specified in [VERIFY.md](VERIFY.md). The Lean
@@ -123,6 +125,8 @@ anywhere in string fields.
     "threshold": 1.02,
     "device_name": "NVIDIA GB10",
     "driver_version": "580.173.02",
+    "persistence_reset": true,
+    "post_parity": {"checked": 25, "passed": 25},
     "verdict": "PASS"
   },
   "extensions": {
@@ -173,6 +177,16 @@ anywhere in string fields.
     `"FAIL"` receipt (for example, rejected at `static-contract` or
     `device-parity`) omits downstream unexecuted sections (`correctness` and/or
     `timing`).
+- **`timing`:** `l2` is optional: `"warm"` (the default when absent) or
+  `"flushed"`. `l2_bytes`, `l2_scrub_bytes` and `persistence_reset` are set
+  by the timer. A flushed section MUST have `l2_bytes > 0`,
+  `l2_scrub_bytes >= 2 * l2_bytes` and `persistence_reset: true`; a warm
+  section MUST have no `l2_scrub_bytes`. See
+  [VERIFY.md](VERIFY.md#l2-mode). Every timing section MUST record
+  `persistence_reset: true` and `post_parity: {"checked": c, "passed": p}`
+  with `1 <= c <= rounds` and `p == c`: `c` randomly chosen timed candidate
+  launches were parity-checked after timing began. See
+  [VERIFY.md](VERIFY.md#post-timing-parity-and-scratch).
   - `checks`: a `timing` section MUST be backed by a `paired-timing` check,
     a `correctness` section by a `device-parity` check, and a `quality`
     section by a `paired-quality` check, and vice versa.
@@ -239,7 +253,11 @@ only when the map is empty). Standard gate parameter maps:
 3. **`paired-timing`**: `bootstrap_resamples`, `clock="cuda_events"`,
    `min_speedup` (`%g` shortest decimal), `n`, `order_randomization`,
    `pcg_stream="0x9e3779b97f4a7c15"`, `rounds`,
-   `statistic="median_speedup_ci95_lower"`, `warmup`.
+   `statistic="median_speedup_ci95_lower"`, `warmup`, and (gate version 2)
+   `gate_version="2"`, `persistence_reset="before_each_timed_launch"`,
+   `post_parity="random_timed_candidate_launches"`. A flushed timing section
+   adds `l2="flushed"` and
+   `l2_scrub="before_each_timed_launch_at_least_2x_l2"`.
 4. **`paired-quality`**: `bootstrap_resamples`, `eval_digest`, `k` (only for
    `recall_at_k`), `max_drop` (`%g` shortest decimal), `max_item_drop`
    (`%g`, only when set), `metric`, `min_base_mean` (`%g`, only when set),
@@ -304,6 +322,14 @@ bound's looseness. A certified element passes iff
      `[1, 1, 1, 1, 1, 0, 1, 0, 1, 1]`.
    - Each launch is bracketed by device stream events (`cuEventRecord` +
      `cuEventElapsedTime`), never host wall-clock timers.
+   - Before each timed launch, outside the events, the timer zeroes that
+     side's own scratch buffer, resets L2 persistence
+     (`cuCtxResetPersistingL2Cache`, then the persisting limit held at 0)
+     and, in flushed mode, writes `4 * l2_bytes` bytes.
+   - `max(4, rounds/8)` timed candidate launches, chosen at random from a
+     `crypto/rand` seed, have `out` NaN-filled before the launch and
+     compared bit for bit with the reference after it (`post_parity`). Any
+     mismatch makes the receipt FAIL at `device-parity`.
    - Per-round speedup ratio is `ratio[r] = base_time[r] / cand_time[r]`.
 2. **Bootstrap 95% interval:** Continuing on the same `rng` state after the
    `rounds` coin flips, draw `B = 2000` bootstrap resamples of length `rounds`
@@ -318,7 +344,8 @@ bound's looseness. A certified element passes iff
      contract facts) MUST match byte-for-byte / value-for-value.
    - Re-measured paired timing MUST **reproduce the verdict**
      (`observed.ci95[0] >= recorded.threshold` agrees with `recorded.verdict`),
-     not identical raw microsecond medians.
+     not identical raw microsecond medians, re-timed in the recorded L2 mode
+     with persistence reset.
    - A verify that did not re-time (`-static`) asserts nothing about timing:
      it reports `timing unverified (static)`, never a speedup. No digest
      covers the timing numbers, so a consistently forged timing section
@@ -496,6 +523,7 @@ gpu-lock cudabin receipt \
   -base baseline/tutorial.cubin.hex -base-launch baseline/tutorial.launch \
   -cand candidates/b128_w4_a16.cubin.hex -cand-launch candidates/b128_w4_a16.launch \
   -out triton-vecadd-b128_w4_a16.receipt.json
+#    Add -l2 flushed to scrub L2 before every timed launch (default: warm).
 
 # 2. Re-verify all static, numerical parity, and paired-timing gates on a GPU host:
 gpu-lock cudabin verify triton-vecadd-b128_w4_a16.receipt.json

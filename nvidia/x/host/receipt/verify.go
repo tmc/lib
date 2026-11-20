@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 )
 
 // ErrSkipCheck is returned by a [Runner] method when running in a partial
@@ -57,10 +58,10 @@ const (
 
 // VerifyReport summarizes field-by-field verification of a [Receipt].
 //
-// StatusNote states a speedup ("faster in isolation, not verified end to
-// end") only when Agree is true, Timing is [ClaimReproduced], Quality is
-// [ClaimReproduced] or the receipt has no quality section, and the receipt
-// verdict is [Pass]. With timing reproduced and quality not, it is
+// StatusNote states a speedup ("faster in isolation (warm L2), not verified
+// end to end") only when Agree is true, Timing is [ClaimReproduced], Quality
+// is [ClaimReproduced] or the receipt has no quality section, and the
+// receipt verdict is [Pass]. With timing reproduced and quality not, it is
 // "quality unverified". A static verify of a PASS receipt reports
 // "timing unverified (static)". See VERIFY.md.
 type VerifyReport struct {
@@ -246,6 +247,26 @@ func Verify(ctx context.Context, r *Receipt, baseCubin, candCubin []byte, runner
 					detail = fmt.Sprintf("device=%s driver=%s", obs.DeviceName, obs.DriverVersion)
 				}
 				rep.add("timing.verdict", obsVerdict == r.Timing.Verdict, recSummary, obsSummary, detail)
+				// The re-timing must run in the recorded L2 mode, with the
+				// evidence that mode requires, and with persistence reset.
+				obsMode := obs.L2Mode()
+				l2Detail := ""
+				if err := obs.validateL2(); err != nil {
+					l2Detail = err.Error()
+				}
+				rep.add("timing.l2", obsMode == r.Timing.L2Mode() && l2Detail == "",
+					r.Timing.L2Mode(), obsMode, l2Detail)
+				rep.add("timing.persistence_reset", obs.PersistenceReset,
+					"", strconv.FormatBool(obs.PersistenceReset), "")
+				// Timed candidate launches must have been parity-checked
+				// during this re-timing, and all must have passed.
+				pp := obs.PostParity
+				ppOK := pp != nil && pp.Checked >= 1 && pp.Passed == pp.Checked
+				ppObs := "absent"
+				if pp != nil {
+					ppObs = fmt.Sprintf("%d/%d passed", pp.Passed, pp.Checked)
+				}
+				rep.add("timing.post_parity", ppOK, "", ppObs, "")
 			}
 
 		case CheckPairedQuality:

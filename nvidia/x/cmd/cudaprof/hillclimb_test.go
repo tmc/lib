@@ -186,6 +186,7 @@ func hillclimbFixture(t *testing.T, launch receipt.LaunchContract) hillclimbEvid
 		Tolerance: receipt.Tolerance{Mode: receipt.ToleranceBitExact}, Verdict: receipt.Pass,
 	}
 	paired := &receipt.Timing{
+		PersistenceReset: true, PostParity: &receipt.PostParity{Checked: 20, Passed: 20},
 		N: 1024, Rounds: 20, OrderRandomization: receipt.OrderInterleavedPCG64, BootstrapResamples: receipt.DefaultBootstrapResamples,
 		BaselineMedianUs: 2, CandidateMedianUs: 1, MedianSpeedup: 2, CI95: [2]float64{1.8, 2.1}, Threshold: 1.1,
 		DeviceName: "test GPU", DriverVersion: "test driver", Verdict: receipt.Pass,

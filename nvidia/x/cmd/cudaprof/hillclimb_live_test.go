@@ -547,6 +547,7 @@ func makeLiveHillclimbEvidence(t *testing.T, cohort, kernel, baseDigest, candDig
 		Tolerance: receipt.Tolerance{Mode: receipt.ToleranceBitExact}, Verdict: receipt.Pass,
 	}
 	paired := &receipt.Timing{
+		PersistenceReset: true, PostParity: &receipt.PostParity{Checked: 20, Passed: 20},
 		N: 1024, Warmup: 10, Rounds: 20, Seed: 1, OrderRandomization: receipt.OrderInterleavedPCG64,
 		BootstrapResamples: receipt.DefaultBootstrapResamples, BaselineMedianUs: 20, CandidateMedianUs: 12,
 		MedianSpeedup: 1.66, CI95: [2]float64{1.60, 1.72}, Threshold: 1.05,

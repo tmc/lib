@@ -52,3 +52,13 @@ B1-bound-counts-unchecked	x/host/receipt/validate.go	if b.Certified+b.Uncertifie
 B2-bound-mismatches-unbounded	x/host/receipt/validate.go	if c.Mismatches > b.Certified {	if false {
 B3-bound-always-passes	x/host/receipt/validate.go	case ToleranceAbsRel, ToleranceBound:\n\t\twantPass = c.Mismatches == 0	case ToleranceAbsRel:\n\t\twantPass = c.Mismatches == 0\n\tcase ToleranceBound:\n\t\twantPass = true
 B4-uncertified-negative	x/host/receipt/validate.go	if b.Uncertified < 0 {	if false {
+G11-verify-ignores-l2-mode	x/host/receipt/verify.go	rep.add("timing.l2", obsMode == r.Timing.L2Mode() && l2Detail == "",	rep.add("timing.l2", l2Detail == "",
+G12-flushed-scrub-unchecked	x/host/receipt/validate.go	\t\tif t.L2ScrubBytes < 2*t.L2Bytes {	\t\tif t.L2ScrubBytes < 0 {
+G13-flushed-digest-drops-l2	x/host/receipt/receipt.go	\t\tparams["l2"] = L2Flushed\n\t\tparams["l2_scrub"]	\t\tparams["l2_scrub"]
+G14-reset-not-required	x/host/receipt/verify.go	rep.add("timing.persistence_reset", obs.PersistenceReset,	rep.add("timing.persistence_reset", true,
+G15-note-drops-l2-mode	x/host/receipt/receipt.go	return fmt.Sprintf("faster in isolation (%s L2), not verified end to end", r.Timing.L2Mode())	return "faster in isolation, not verified end to end"
+G16-post-parity-not-required	x/host/receipt/validate.go	\tcase p == nil:\n\t\treturn errors.New("timing.post_parity is missing")	\tcase false:\n\t\treturn errors.New("timing.post_parity is missing")
+G17-failed-post-parity-accepted	x/host/receipt/validate.go	\tcase p.Passed != p.Checked:	\tcase false:
+G18-retiming-post-parity-ignored	x/host/receipt/verify.go	ppOK := pp != nil && pp.Checked >= 1 && pp.Passed == pp.Checked	ppOK := true
+G19-digest-drops-post-parity	x/host/receipt/receipt.go	\t\t"post_parity":         "random_timed_candidate_launches",\n\t}	\t}
+G20-reset-not-required	x/host/receipt/validate.go	\tif !t.PersistenceReset {\n\t\treturn errors.New("timing.persistence_reset is not set")	\tif false {\n\t\treturn errors.New("timing.persistence_reset is not set")

@@ -337,6 +337,15 @@ func (t *Timing) validate() error {
 	if m, bad := containsHostPath(t.Detail); bad {
 		return fmt.Errorf("timing.detail contains host path %q", m)
 	}
+	if err := t.validateL2(); err != nil {
+		return err
+	}
+	if !t.PersistenceReset {
+		return errors.New("timing.persistence_reset is not set")
+	}
+	if err := t.PostParity.validate(t.Rounds); err != nil {
+		return err
+	}
 	if !t.Verdict.Valid() {
 		return fmt.Errorf("timing.verdict: invalid verdict %q", t.Verdict)
 	}
@@ -347,6 +356,49 @@ func (t *Timing) validate() error {
 	if t.Verdict != wantVerdict {
 		return fmt.Errorf("timing.verdict=%s contradicts ci95[0]=%v vs threshold=%v",
 			t.Verdict, t.CI95[0], t.Threshold)
+	}
+	return nil
+}
+
+// validateL2 checks the L2 mode and its evidence. A flushed section must
+// record the device's L2 size, a scrub of at least twice that size, and the
+// persistence reset; a warm section must record no scrub.
+func (t *Timing) validateL2() error {
+	if t.L2Bytes < 0 {
+		return fmt.Errorf("timing.l2_bytes=%d must be non-negative", t.L2Bytes)
+	}
+	switch t.L2Mode() {
+	case L2Warm:
+		if t.L2ScrubBytes != 0 {
+			return fmt.Errorf("timing.l2=%s with l2_scrub_bytes=%d, want 0", L2Warm, t.L2ScrubBytes)
+		}
+	case L2Flushed:
+		if t.L2Bytes == 0 {
+			return fmt.Errorf("timing.l2=%s without l2_bytes", L2Flushed)
+		}
+		if t.L2ScrubBytes < 2*t.L2Bytes {
+			return fmt.Errorf("timing.l2=%s with l2_scrub_bytes=%d, want >= 2*l2_bytes=%d",
+				L2Flushed, t.L2ScrubBytes, 2*t.L2Bytes)
+		}
+		if !t.PersistenceReset {
+			return fmt.Errorf("timing.l2=%s without persistence_reset", L2Flushed)
+		}
+	default:
+		return fmt.Errorf("timing.l2=%q, want %q or %q", t.L2, L2Warm, L2Flushed)
+	}
+	return nil
+}
+
+// validate checks that at least one and at most rounds timed candidate
+// launches were parity-checked, and that all of them passed.
+func (p *PostParity) validate(rounds int) error {
+	switch {
+	case p == nil:
+		return errors.New("timing.post_parity is missing")
+	case p.Checked < 1 || p.Checked > rounds:
+		return fmt.Errorf("timing.post_parity.checked=%d, want 1..rounds=%d", p.Checked, rounds)
+	case p.Passed != p.Checked:
+		return fmt.Errorf("timing.post_parity: %d of %d checked launches passed", p.Passed, p.Checked)
 	}
 	return nil
 }

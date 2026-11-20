@@ -97,6 +97,8 @@ func sampleValidReceipt() (*receipt.Receipt, []byte, []byte) {
 		Threshold:          1.02,
 		DeviceName:         "NVIDIA GB10",
 		DriverVersion:      "580.173.02",
+		PersistenceReset:   true,
+		PostParity:         &receipt.PostParity{Checked: 25, Passed: 25},
 		Verdict:            receipt.Pass,
 	}
 	r := &receipt.Receipt{
@@ -195,6 +197,79 @@ func sampleValidReceipt() (*receipt.Receipt, []byte, []byte) {
 		},
 	}
 	return r, baseCubin, candCubin
+}
+
+// flushed makes t an honest flushed-L2 timing section for a 24 MiB L2.
+func flushed(t *receipt.Timing) {
+	t.L2, t.L2Bytes, t.L2ScrubBytes, t.PersistenceReset = receipt.L2Flushed, 24<<20, 96<<20, true
+}
+
+// TestPairedTimingGateDigestPinned pins the paired-timing gate (version 2)
+// with literal JSON oracles, warm and flushed.
+func TestPairedTimingGateDigestPinned(t *testing.T) {
+	const head = `{"name":"paired-timing","params":{"bootstrap_resamples":"2000","clock":"cuda_events","gate_version":"2",`
+	const tail = `"min_speedup":"1.02","n":"67108864","order_randomization":"interleaved_bernoulli_pcg64","pcg_stream":"0x9e3779b97f4a7c15",` +
+		`"persistence_reset":"before_each_timed_launch","post_parity":"random_timed_candidate_launches",` +
+		`"rounds":"200","statistic":"median_speedup_ci95_lower","warmup":"20"}}`
+	const warmJSON = head + tail
+	const flushedJSON = head + `"l2":"flushed","l2_scrub":"before_each_timed_launch_at_least_2x_l2",` + tail
+	// The version 1 digest of the same parameters, which receipts written
+	// before gate version 2 carry.
+	const v1Digest = "sha256:a29ad3c975f97445509c7a628f201b38a76447d99825af07a9a0f39df0e4f414"
+	digest := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+	r, _, _ := sampleValidReceipt()
+	warm := *r.Timing
+	if got, want := receipt.PairedTimingGateDigest(warm), digest(warmJSON); got != want {
+		t.Errorf("warm PairedTimingGateDigest = %s, want %s", got, want)
+	}
+	if receipt.PairedTimingGateDigest(warm) == v1Digest {
+		t.Error("warm PairedTimingGateDigest is still the version 1 digest")
+	}
+	warm.L2 = receipt.L2Warm
+	if got, want := receipt.PairedTimingGateDigest(warm), digest(warmJSON); got != want {
+		t.Errorf("explicit warm PairedTimingGateDigest = %s, want %s", got, want)
+	}
+	fl := *r.Timing
+	flushed(&fl)
+	if got, want := receipt.PairedTimingGateDigest(fl), digest(flushedJSON); got != want {
+		t.Errorf("flushed PairedTimingGateDigest = %s, want %s", got, want)
+	}
+}
+
+// TestWarmReceiptOmitsL2 checks that a warm timing section serializes
+// without the L2 keys and reads as warm.
+func TestWarmReceiptOmitsL2(t *testing.T) {
+	r, _, _ := sampleValidReceipt()
+	raw, err := r.MarshalIndent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"l2"`, `"l2_bytes"`, `"l2_scrub_bytes"`} {
+		if strings.Contains(string(raw), k) {
+			t.Errorf("warm receipt JSON contains %s", k)
+		}
+	}
+	if r.Timing.L2Mode() != receipt.L2Warm {
+		t.Errorf("L2Mode() = %q, want warm", r.Timing.L2Mode())
+	}
+}
+
+// TestV0TimingReceiptRejected checks that a timing section written before
+// gate version 2, with no persistence reset and no post-timing parity, no
+// longer validates.
+func TestV0TimingReceiptRejected(t *testing.T) {
+	r, _, _ := sampleValidReceipt()
+	r.Timing.PersistenceReset, r.Timing.PostParity = false, nil
+	if err := r.Validate(); err == nil {
+		t.Fatal("v0 timing section validated")
+	}
+	r.Timing.PersistenceReset = true
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "post_parity is missing") {
+		t.Fatalf("timing section without post_parity: err = %v", err)
+	}
 }
 
 func TestReceiptRoundTripAndGoldenGateDigest(t *testing.T) {
@@ -325,7 +400,7 @@ func TestToleranceModes(t *testing.T) {
 
 func TestStatusNote(t *testing.T) {
 	r, _, _ := sampleValidReceipt()
-	if got := r.StatusNote(); got != "faster in isolation, not verified end to end" {
+	if got := r.StatusNote(); got != "faster in isolation (warm L2), not verified end to end" {
 		t.Fatalf("isolated PASS StatusNote() = %q", got)
 	}
 	r.Scope = receipt.ScopeEndToEnd
@@ -486,6 +561,69 @@ func TestValidateRejectsInvalidReceipts(t *testing.T) {
 			want: "unknown param",
 		},
 		{
+			name:   "UnknownL2Mode",
+			mutate: func(r *receipt.Receipt) { r.Timing.L2 = "cold" },
+			want:   `timing.l2="cold"`,
+		},
+		{
+			name:   "WarmWithScrub",
+			mutate: func(r *receipt.Receipt) { r.Timing.L2ScrubBytes = 1 << 20 },
+			want:   "l2_scrub_bytes=1048576, want 0",
+		},
+		{
+			name:   "NegativeL2Bytes",
+			mutate: func(r *receipt.Receipt) { r.Timing.L2Bytes = -1 },
+			want:   "l2_bytes=-1",
+		},
+		{
+			name: "FlushedWithoutEvidence",
+			mutate: func(r *receipt.Receipt) {
+				r.Timing.L2 = receipt.L2Flushed
+			},
+			want: "timing.l2=flushed without l2_bytes",
+		},
+		{
+			name: "FlushedScrubSmallerThanTwiceL2",
+			mutate: func(r *receipt.Receipt) {
+				flushed(r.Timing)
+				r.Timing.L2ScrubBytes = 2*r.Timing.L2Bytes - 1
+			},
+			want: "want >= 2*l2_bytes",
+		},
+		{
+			name: "FlushedWithoutPersistenceReset",
+			mutate: func(r *receipt.Receipt) {
+				flushed(r.Timing)
+				r.Timing.PersistenceReset = false
+			},
+			want: "timing.l2=flushed without persistence_reset",
+		},
+		{
+			name:   "NoPersistenceReset",
+			mutate: func(r *receipt.Receipt) { r.Timing.PersistenceReset = false },
+			want:   "timing.persistence_reset is not set",
+		},
+		{
+			name:   "NoPostParity",
+			mutate: func(r *receipt.Receipt) { r.Timing.PostParity = nil },
+			want:   "timing.post_parity is missing",
+		},
+		{
+			name:   "PostParityNoneChecked",
+			mutate: func(r *receipt.Receipt) { r.Timing.PostParity = &receipt.PostParity{} },
+			want:   "post_parity.checked=0",
+		},
+		{
+			name:   "PostParityMoreThanRounds",
+			mutate: func(r *receipt.Receipt) { r.Timing.PostParity = &receipt.PostParity{Checked: 201, Passed: 201} },
+			want:   "post_parity.checked=201",
+		},
+		{
+			name:   "PostParityFailed",
+			mutate: func(r *receipt.Receipt) { r.Timing.PostParity = &receipt.PostParity{Checked: 25, Passed: 24} },
+			want:   "24 of 25 checked launches passed",
+		},
+		{
 			name: "ZeroAssumptionMultiple",
 			mutate: func(r *receipt.Receipt) {
 				r.Candidate.Launch.Assumes = []receipt.ShapeAssumption{{Param: "n", MultipleOf: 0}}
@@ -602,6 +740,7 @@ func matchingRunner(r *receipt.Receipt, staticOnly bool) fakeRunner {
 	timCopy.CandidateMedianUs = 3284.10
 	timCopy.MedianSpeedup = 1.0392
 	timCopy.CI95 = [2]float64{1.0381, 1.0401}
+	timCopy.PersistenceReset = true
 	return fakeRunner{
 		staticOnly: staticOnly,
 		staticObs:  &receipt.StaticObservation{Verdict: receipt.Pass, NVIDIA: &nvCopy},
@@ -630,7 +769,7 @@ func TestVerifyTamperMatrix(t *testing.T) {
 	}
 	if !rep.Agree || rep.Mode != "full" || len(rep.Skipped) != 0 ||
 		rep.Timing != receipt.ClaimReproduced || rep.Correctness != receipt.ClaimReproduced ||
-		rep.StatusNote != "faster in isolation, not verified end to end" {
+		rep.StatusNote != "faster in isolation (warm L2), not verified end to end" {
 		t.Fatalf("clean full Verify report = %+v", rep)
 	}
 
@@ -657,6 +796,105 @@ func TestVerifyTamperMatrix(t *testing.T) {
 		}
 		if rep.Agree || rep.Timing == receipt.ClaimReproduced || rep.StatusNote != "" {
 			t.Fatalf("receipt with an unlisted timing claim agreed or claimed a speedup: %+v", rep)
+		}
+	})
+
+	// A flushed receipt re-timed flushed agrees, and the note names the mode.
+	t.Run("FlushedReproduced", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		flushed(r.Timing)
+		r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*r.Timing)
+		rep, err := receipt.Verify(ctx, r, base, cand, matchingRunner(r, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.Agree || rep.StatusNote != "faster in isolation (flushed L2), not verified end to end" {
+			t.Fatalf("flushed verify = agree %v, note %q", rep.Agree, rep.StatusNote)
+		}
+	})
+
+	// The producer claims flushed, but the timer ran warm.
+	t.Run("FlushedClaimRetimedWarm", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		flushed(r.Timing)
+		r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*r.Timing)
+		run := matchingRunner(r, false)
+		run.timObs.L2, run.timObs.L2Bytes, run.timObs.L2ScrubBytes = "", 0, 0
+		rep, err := receipt.Verify(ctx, r, base, cand, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "timing.l2") || rep.StatusNote != "" {
+			t.Fatalf("flushed claim re-timed warm: agree %v, note %q", rep.Agree, rep.StatusNote)
+		}
+	})
+
+	// The timer said flushed but recorded too small a scrub.
+	t.Run("FlushedRetimedWithoutScrubEvidence", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		flushed(r.Timing)
+		r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*r.Timing)
+		run := matchingRunner(r, false)
+		run.timObs.L2ScrubBytes = run.timObs.L2Bytes
+		rep, err := receipt.Verify(ctx, r, base, cand, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "timing.l2") {
+			t.Fatalf("flushed re-timing without scrub evidence agreed: %+v", rep.Fields)
+		}
+	})
+
+	// A flushed claim forged onto a warm receipt fails its gate digest.
+	t.Run("FlushedClaimWarmDigest", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		flushed(r.Timing)
+		rep, err := receipt.Verify(ctx, r, base, cand, matchingRunner(r, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "checks[2].definition_digest") {
+			t.Fatalf("flushed claim with warm digest agreed: %+v", rep.Fields)
+		}
+	})
+
+	// The re-timing caught a timed candidate launch with wrong output.
+	t.Run("RetimedPostParityFailed", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		run := matchingRunner(r, false)
+		run.timObs.PostParity = &receipt.PostParity{Checked: 25, Passed: 24}
+		rep, err := receipt.Verify(ctx, r, base, cand, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "timing.post_parity") || rep.StatusNote != "" {
+			t.Fatalf("re-timing with a failed post-timing parity check agreed: %+v", rep.Fields)
+		}
+	})
+
+	t.Run("RetimedWithoutPostParity", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		run := matchingRunner(r, false)
+		run.timObs.PostParity = nil
+		rep, err := receipt.Verify(ctx, r, base, cand, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "timing.post_parity") {
+			t.Fatalf("re-timing without post-timing parity agreed: %+v", rep.Fields)
+		}
+	})
+
+	t.Run("RetimedWithoutPersistenceReset", func(t *testing.T) {
+		r, base, cand := sampleValidReceipt()
+		run := matchingRunner(r, false)
+		run.timObs.PersistenceReset = false
+		rep, err := receipt.Verify(ctx, r, base, cand, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Agree || !hasFailedField(rep, "timing.persistence_reset") {
+			t.Fatalf("re-timing without persistence reset agreed: %+v", rep.Fields)
 		}
 	})
 

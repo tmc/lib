@@ -106,12 +106,42 @@ open ReceiptModel
 #guard_msgs in #print axioms ReceiptModel.skip_never_reproduced
 
 /-- info: @speedup_note_needs_reproduced : ∀ {i : Inputs},
-  note i.r (verify i) = "faster in isolation, not verified end to end" ∨ note i.r (verify i) = "verified end to end" →
+  (∃ m, note i.r (verify i) = Note.faster m) ∨ note i.r (verify i) = Note.endToEnd →
     ∃ fs cs, verify i = Outcome.agree fs Status.reproduced cs -/
 #guard_msgs in #check @ReceiptModel.speedup_note_needs_reproduced
 
 /-- info: 'ReceiptModel.speedup_note_needs_reproduced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ReceiptModel.speedup_note_needs_reproduced
+
+/-- info: @agree_flushed_evidence : ∀ {i : Inputs} {fs : Fields} {ts cs : Status},
+  verify i = Outcome.agree fs ts cs →
+    ∀ {t : Timing},
+      i.r.timing = some t →
+        l2Mode t.l2 = "flushed" → 0 < t.l2Bytes ∧ 2 * t.l2Bytes ≤ t.l2ScrubBytes ∧ t.persistenceReset = true -/
+#guard_msgs in #check @ReceiptModel.agree_flushed_evidence
+
+/-- info: 'ReceiptModel.agree_flushed_evidence' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ReceiptModel.agree_flushed_evidence
+
+/-- info: @retimed_in_recorded_mode : ∀ {i : Inputs} {fs : Fields} {cs : Status},
+  verify i = Outcome.agree fs Status.reproduced cs →
+    ∃ o t,
+      i.timing = Run.obs o ∧
+        i.r.timing = some t ∧
+          l2Mode o.l2 = l2Mode t.l2 ∧
+            l2Ok (l2Mode o.l2) o.l2Bytes o.l2ScrubBytes o.persistenceReset = true ∧ o.persistenceReset = true -/
+#guard_msgs in #check @ReceiptModel.retimed_in_recorded_mode
+
+/-- info: 'ReceiptModel.retimed_in_recorded_mode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ReceiptModel.retimed_in_recorded_mode
+
+/-- info: @faster_note_names_retimed_mode : ∀ {i : Inputs} {m : String},
+  note i.r (verify i) = Note.faster m →
+    ∃ o t, i.timing = Run.obs o ∧ i.r.timing = some t ∧ l2Mode t.l2 = m ∧ l2Mode o.l2 = m -/
+#guard_msgs in #check @ReceiptModel.faster_note_names_retimed_mode
+
+/-- info: 'ReceiptModel.faster_note_names_retimed_mode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ReceiptModel.faster_note_names_retimed_mode
 
 /-- info: @static_blind_to_consistent_timing : ∀ {i : Inputs} {t t' : Timing},
   i.timing = Run.skip →
@@ -135,3 +165,22 @@ open ReceiptModel
 
 /-- info: 'ReceiptModel.static_blind_to_consistent_timing' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms ReceiptModel.static_blind_to_consistent_timing
+
+/-- info: @agree_post_parity : ∀ {i : Inputs} {fs : Fields} {ts cs : Status},
+  verify i = Outcome.agree fs ts cs →
+    ∀ {t : Timing},
+      i.r.timing = some t →
+        t.persistenceReset = true ∧
+          ∃ q, t.postParity = some q ∧ 0 < q.checked ∧ q.checked ≤ t.rounds ∧ q.passed = q.checked -/
+#guard_msgs in #check @ReceiptModel.agree_post_parity
+
+/-- info: 'ReceiptModel.agree_post_parity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ReceiptModel.agree_post_parity
+
+/-- info: @retimed_post_parity : ∀ {i : Inputs} {fs : Fields} {cs : Status},
+  verify i = Outcome.agree fs Status.reproduced cs →
+    ∃ o q, i.timing = Run.obs o ∧ o.postParity = some q ∧ 0 < q.checked ∧ q.passed = q.checked -/
+#guard_msgs in #check @ReceiptModel.retimed_post_parity
+
+/-- info: 'ReceiptModel.retimed_post_parity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms ReceiptModel.retimed_post_parity

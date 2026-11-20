@@ -16,7 +16,8 @@ what neither covers.
   an observation, `ErrSkipCheck` (the check was not run), or an error.
   `cudabin verify -static` uses a runner that runs `static-contract` and
   skips `device-parity` and `paired-timing`. `cudabin verify` (re-timing
-  mode, GPU and gpu-lock required) runs all three. `paired-quality` runs
+  mode, GPU and gpu-lock required) runs all three, and re-times in the
+  receipt's recorded L2 mode (see "L2 mode"). `paired-quality` runs
   only when the runner also implements `QualityRunner` (`cudabin verify
   -base-scores F -cand-scores G`, in either mode); otherwise it is skipped.
 
@@ -40,8 +41,13 @@ a tampered binary is never launched.
    (README §2). Custom names are not compared here.
 4. For each check in `r.checks`, in order: the runner's observation reproduces
    the recorded verdict (and, for `device-parity`, the recorded correctness
-   metrics). A skipped check adds no field. A check name outside the three
-   standard names is `ERROR`.
+   metrics). For `paired-timing`, three more fields: `timing.l2`, the
+   re-timing ran in the recorded L2 mode with the evidence that mode
+   requires; `timing.persistence_reset`, the timer reset L2 persistence
+   before every timed launch; and `timing.post_parity`, the re-timing
+   parity-checked at least one timed candidate launch and every checked
+   launch passed. A skipped check adds no field. A check name
+   outside the three standard names is `ERROR`.
 
 An AGREE report carries a status for timing and for correctness
 (`VerifyReport.Timing`, `VerifyReport.Correctness`, and `timing`,
@@ -50,13 +56,14 @@ was reproduced:
 
 | Status | `reproduced` | `unverified` | `not_claimed` |
 |---|---|---|---|
-| timing | `paired-timing` was re-run in this verify and its observed `ci95[0] >= threshold` agreed with the recorded verdict | the receipt has a timing section, but this verify did not re-time it | the receipt has no timing section |
+| timing | `paired-timing` was re-run in this verify, in the recorded L2 mode with persistence reset and passing post-timing parity, and its observed `ci95[0] >= threshold` agreed with the recorded verdict | the receipt has a timing section, but this verify did not re-time it | the receipt has no timing section |
 | correctness | `device-parity` was re-run and agreed | the receipt has a correctness section, but it was not re-run | no correctness section |
 | quality | `paired-quality` was re-run and its verdict, decided with the recorded `min_n` and `max_drop`, and its `n` agreed | the receipt has a quality section, but it was not re-run | no quality section (the status is then omitted) |
 
 ## The v1 rule
 
-A speedup statement ("faster in isolation, not verified end to end", or
+A speedup statement ("faster in isolation (warm L2), not verified end to
+end", "faster in isolation (flushed L2), not verified end to end", or
 "verified end to end") is printed, and put in `VerifyReport.StatusNote`,
 only when the outcome is AGREE, the timing status is `reproduced` and the
 receipt verdict is `PASS`. Otherwise a PASS receipt's AGREE note is
@@ -84,6 +91,94 @@ median adjusted) passes steps 1–3 and the static contract, so a static verify
 cannot tell it from a genuine one (DECISIONS.md, 2026-11-19 FINDING). The
 same holds for a re-timing verify of a receipt that lists no `paired-timing`
 check: `Validate` did not require one, so nothing was re-timed.
+
+## Post-timing parity and scratch
+
+A parity check before timing does not show that the timed launches computed
+anything. `kernelcheck` before gate version 2 checked parity once, before
+timing, and passed one 64-byte scratch buffer, kept across every launch, to
+both kernels. A candidate could latch a flag in scratch on its parity launch
+and return at once on every later launch; the interleaved baseline rewrote
+`out` each round, so even a check of `out` after timing saw correct bytes.
+On a GB10 at that commit (128f7972f9), `vecadd_once`
+(`../../obs/diag/kernelcheck/testdata/falsewin`) got a PASS receipt with
+median speedup 1.1441, 95% CI [1.1045, 1.1942], against plain vector add at
+`n = 2^20`, warm.
+
+The timer now:
+
+- gives each side its own scratch buffer and zeroes it before every timed
+  launch, outside the timed interval;
+- parity-checks `max(4, rounds/8)` timed candidate launches, chosen
+  uniformly at random from a `crypto/rand` seed (not from the receipt's
+  `seed`, which the candidate's author knows): `out` is NaN-filled before
+  the launch, outside the timed interval, and compared bit for bit with the
+  reference after it;
+- records `timing.post_parity: {checked, passed}`. If any checked launch
+  fails, the candidate is wrong: the receipt is FAIL at `device-parity`,
+  with the failed launch's metrics, and has no timing section.
+
+`Validate` requires every timing section to record `persistence_reset` and
+a `post_parity` with `1 <= checked <= rounds` and `passed == checked`. A
+re-timing verify requires the same of its own observation. A latch that
+survives scratch zeroing (in a module global, as `vecadd_once_global`) is
+caught on each checked launch it skips; a kernel that skips only some
+launches escapes with probability `(1 - f)^checked` for a skip fraction
+`f` over the checked launches.
+
+## L2 mode
+
+`timing.l2` says how the timer treated the L2 cache. Both sides of every
+pair are treated alike, and the order stays randomly interleaved.
+
+| Mode | What the timer does before each timed launch | Recorded |
+|---|---|---|
+| `warm` (default; no `l2` field means warm) | resets L2 persistence | `persistence_reset: true` |
+| `flushed` | resets L2 persistence, then writes a buffer of 4 × the L2 size, outside the timed interval | `l2: "flushed"`, `l2_bytes`, `l2_scrub_bytes`, `persistence_reset: true` |
+
+The persistence reset is `cuCtxResetPersistingL2Cache` followed by holding
+the persisting L2 limit at 0. The order matters: on a GB10, lowering the
+limit alone left persisting lines resident across a write of 10 × the L2
+size, and only the reset followed by a write evicted them. The timer's
+stream has no access-policy window and its launches carry no launch
+attributes, so a candidate cubin can mark lines persisting only with
+in-kernel cache policy (`createpolicy ... L2::evict_last`), and with the
+limit at 0 those lines did not survive the write.
+
+`l2_bytes`, `l2_scrub_bytes` and `persistence_reset` are set by the timer,
+never by `cudabin receipt` or another producer. `Validate` requires a
+flushed section to record `l2_bytes > 0`, `l2_scrub_bytes >= 2 × l2_bytes`
+and `persistence_reset`, and a warm section to record no scrub. A flushed
+claim without that evidence is `DISAGREE`. A re-timing verify re-times in the
+recorded mode; an observation in another mode, or without the evidence or
+the reset, is `DISAGREE`. The `paired-timing` definition digest is gate
+version 2 (`gate_version`, `persistence_reset` and `post_parity` parameters);
+a flushed section's digest adds its L2 parameters, so a flushed claim on a
+warm receipt fails step 3.
+
+What warm timing supports: the relative speed of the two kernels when their
+inputs are already in L2, which is the steady state of a kernel called in a
+loop on the same buffers. It does not support a claim about a kernel whose
+inputs come from DRAM. When `12n` bytes fit in L2 the gap is large. Vector
+add on a GB10 (24 MiB L2), plain against plain, `gpu-lock`, 60 rounds:
+
+| `n` | bytes moved | warm median | flushed median | flushed / warm |
+|---|---|---|---|---|
+| 2^20 | 12 MiB | 12.16 µs | 86.75 µs | 7.13 |
+| 2^25 | 384 MiB | 1748.21 µs | 1777.44 µs | 1.02 |
+
+The flushed median includes writing back the dirty lines the scrub left in
+L2, so it is a cold-cache time, not a DRAM-bandwidth figure.
+
+Warm mode, and flushed mode under a persisting pool without the reset, do
+not isolate the sides from L2 state the other leaves behind. Both sides read
+the same buffers, so lines one side marks persisting speed up the other side
+as well: on a GB10, an `evict_last` candidate under an 18 MiB persisting pool
+and with the reset removed lowered both medians by 12% (to 76.1 µs from
+87.7 µs, flushed, `n = 2^20`), while the speedup interval stayed within the
+interval measured with the reset ([0.9923, 1.0354] against
+[0.9996, 1.0118]). The reset is what keeps flushed mode cold
+(`TestPairedTimingL2Native`).
 
 ## Shape assumptions
 
@@ -160,7 +255,12 @@ because the statistics are recomputed from them. Without them the claim is
 - `ci95[0] <= median_speedup <= ci95[1]`;
 - `verdict == PASS` iff `ci95[0] >= threshold`;
 - `device_name`, `driver_version` not blank, and no host path in them or in
-  `detail`.
+  `detail`;
+- `l2` is empty, `warm` or `flushed`, and `l2_bytes >= 0`; a warm section
+  has `l2_scrub_bytes == 0`; a flushed section has `l2_bytes > 0`,
+  `l2_scrub_bytes >= 2 × l2_bytes` and `persistence_reset`;
+- `persistence_reset` is set, and `post_parity` is present with
+  `1 <= checked <= rounds` and `passed == checked`.
 
 It does **not** relate `median_speedup` to `baseline_median_us /
 candidate_median_us` (the median of ratios is not the ratio of medians), and
@@ -198,6 +298,18 @@ For the Lean model of the decision:
    numbers in any way that keeps them consistent and keeps the
    `paired-timing` definition digest leaves the static outcome unchanged.
 8. The decision is a total, deterministic function of its inputs.
+9. AGREE and a flushed timing section ⇒ it records `l2_bytes > 0`,
+   `l2_scrub_bytes >= 2 × l2_bytes` and `persistence_reset`.
+10. timing `reproduced` ⇒ the re-timing ran in the recorded L2 mode, carried
+    that mode's evidence, and reset L2 persistence.
+11. A speedup note names an L2 mode only if the timing was re-run in this
+    verify in that mode: "faster in isolation (flushed L2)" ⇒ re-timed
+    flushed.
+12. AGREE and a timing section ⇒ it records the persistence reset and
+    between 1 and `rounds` parity-checked timed candidate launches, all
+    passed.
+13. timing `reproduced` ⇒ this verify's re-timing parity-checked at least
+    one timed candidate launch and every checked launch passed.
 
 ## Not covered
 
@@ -207,6 +319,24 @@ For the Lean model of the decision:
   ELF and SASS facts, not a semantic check.
 - Producer honesty or identity: there is no signature in v0.
 - Shape assumptions a kernel relies on but its contract does not state.
+- In warm mode, in-kernel L2 policy (`evict_last`, `evict_first`,
+  `L2::cache_hint` loads and stores, `prefetch.L2`, `applypriority`,
+  `discard.L2`): its effect on L2-resident timing is part of what warm mode
+  measures, and it can help or hurt the other side, which reads the same
+  buffers.
+- A candidate that computes wrongly only on timed launches the checks do
+  not pick, beyond the `(1 - f)^checked` escape probability above; and side
+  effects outside `out` and scratch (a candidate that writes the input
+  buffers or other memory).
+- That a timer recording `flushed` really scrubbed, or recording
+  `post_parity` really checked: the evidence fields are the timer's word. Re-timing checks the verdict in flushed mode on the
+  verifying machine; static mode checks only that the evidence is present.
+- Caches and state other than L2: L1, TLBs, instruction caches and clocks
+  are not reset between launches.
+- Persistence set by host code outside kernelcheck, such as a leaderboard
+  harness's `cudaLimitPersistingL2CacheSize` pool or stream access-policy
+  windows: kernelcheck runs cubins, not the harness, so receipts say nothing
+  about timings taken under such a harness.
 - SHA-256, the canonical gate-digest encoding, and RFC 3339 parsing are inputs
   to the model, not modelled.
 
@@ -218,9 +348,11 @@ For the Lean model of the decision:
 
 ## v0 → v1 behaviour changes
 
-Receipts keep `format: "kernelreceipt/v0"`; a receipt without `assumes`
-serializes byte for byte as before. What `cudabin verify` and
-`receipt.Verify` users see changes as follows.
+Receipts keep `format: "kernelreceipt/v0"`; a receipt without `assumes`,
+`l2` or `post_parity` serializes byte for byte as before. A receipt with a
+timing section written before gate version 2 (item 11) no longer
+verifies. What `cudabin verify` and `receipt.Verify` users see changes as
+follows.
 
 1. `verify -static` of a PASS receipt prints
    `verify: AGREE (receipt=PASS, timing unverified (static))` instead of
@@ -248,3 +380,29 @@ serializes byte for byte as before. What `cudabin verify` and
    (`-base-scores`/`-cand-scores`); otherwise the note is
    `quality unverified`. A `kl_mean` section is a proxy: its speedup note
    ends `; quality proxy only (kl_mean)`.
+9. Timing sections gain `l2`, `l2_bytes`, `l2_scrub_bytes` and
+   `persistence_reset` (all omitted when zero, so older receipts parse and
+   serialize as before and read as warm). `cudabin receipt -l2 flushed`
+   times with a flushed L2; the default is `warm`. The timer now resets L2
+   persistence before every timed launch in both modes, and new receipts
+   record `persistence_reset: true`.
+10. The speedup note names the mode: `faster in isolation (warm L2), not
+    verified end to end` or `faster in isolation (flushed L2), not verified
+    end to end`, in `cudabin receipt`'s summary line, `Receipt.StatusNote`
+    and `verify`'s AGREE line. Never just "faster".
+11. A re-timing `verify` reports `timing.l2` and `timing.persistence_reset`
+    fields and re-times in the recorded mode; a re-timing in another mode,
+    or without the reset, is `DISAGREE`.
+12. Every timing section must record `persistence_reset: true` and
+    `post_parity` with `1 <= checked <= rounds` and `passed == checked`.
+    Receipts written before this change have neither, so any receipt with a
+    timing section, PASS or FAIL, is now `DISAGREE` (`receipt.validate`),
+    exit 1, statically and when re-timed; reissue it with `cudabin
+    receipt`. Receipts with no timing section (rejected before timing) are
+    unaffected. The `paired-timing` definition digest changed with them
+    (gate version 2).
+13. `cudabin receipt` gives each kernel its own scratch, zeroed before every
+    timed launch, and parity-checks randomly chosen timed candidate
+    launches; a candidate that fails one gets a FAIL receipt at
+    `device-parity` with no timing section. A re-timing `verify` reports a
+    `timing.post_parity` field.

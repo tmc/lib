@@ -55,6 +55,8 @@ func buildValidTritonReceipt(t *testing.T, basePath, candPath string) *receipt.R
 		Threshold:          1.02,
 		DeviceName:         "NVIDIA GB10",
 		DriverVersion:      "580.173.02",
+		PersistenceReset:   true,
+		PostParity:         &receipt.PostParity{Checked: 25, Passed: 25},
 		Verdict:            receipt.Pass,
 	}
 	r := &receipt.Receipt{
@@ -277,6 +279,15 @@ func TestVerifyCLITamperAndExitCodes(t *testing.T) {
 			mutate: func(r *receipt.Receipt) {
 				r.Verdict = receipt.Fail
 			},
+		},
+		{
+			// Written before gate version 2: no post-timing parity.
+			name:   "TimingWithoutPostParity",
+			mutate: func(r *receipt.Receipt) { r.Timing.PostParity = nil },
+		},
+		{
+			name:   "FailedPostParity",
+			mutate: func(r *receipt.Receipt) { r.Timing.PostParity = &receipt.PostParity{Checked: 25, Passed: 24} },
 		},
 		{
 			name: "WidenedCI95",

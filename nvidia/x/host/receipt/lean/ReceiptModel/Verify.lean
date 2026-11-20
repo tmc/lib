@@ -85,11 +85,22 @@ def obsTimingVerdict (i : Inputs) (o : TimObs) : String :=
   | some t => if F64.le t.threshold o.ci0 then pass else fail
   | none => fail
 
+/-- The re-timing parity-checked at least one timed candidate launch, and
+all checked launches passed. -/
+def postObsOk : Option PostParity → Bool
+  | some q => 0 < q.checked && q.passed == q.checked
+  | none => false
+
 def timFields (i : Inputs) (c : Check) (o : TimObs) : Fields :=
   [("checks.paired-timing.verdict", obsTimingVerdict i o == c.verdict)] ++
   match i.r.timing with
   | none => []
-  | some t => [("timing.verdict", obsTimingVerdict i o == t.verdict)]
+  | some t =>
+    [("timing.verdict", obsTimingVerdict i o == t.verdict),
+     ("timing.l2", l2Mode o.l2 == l2Mode t.l2 &&
+        l2Ok (l2Mode o.l2) o.l2Bytes o.l2ScrubBytes o.persistenceReset),
+     ("timing.persistence_reset", o.persistenceReset),
+     ("timing.post_parity", postObsOk o.postParity)]
 
 /-- Re-execute one check. `none` is an ERROR. -/
 def step (i : Inputs) (s : St) (c : Check) : Option St :=
@@ -142,18 +153,44 @@ def verify (i : Inputs) : Outcome :=
       let cs := status i.r.correctness.isSome (listed i.r "device-parity") s.corrRan
       if allAgree s.fs then .agree s.fs ts cs else .disagree s.fs ts cs
 
-/-- The speedup statement `cudabin verify` prints after AGREE
-(`VerifyReport.StatusNote`). Only a reproduced timing claim on a PASS
-receipt yields a speedup statement. -/
-def note (r : Receipt) : Outcome → String
+/-- The qualification `cudabin verify` prints after AGREE
+(`VerifyReport.StatusNote`). -/
+inductive Note where
+  | none
+  | rejected
+  /-- "faster in isolation (<mode> L2), not verified end to end" -/
+  | faster (mode : String)
+  | endToEnd
+  | unverifiedStatic
+  | unverified
+  deriving Repr, DecidableEq, Inhabited
+
+def Note.str : Note → String
+  | .none => ""
+  | .rejected => "rejected"
+  | .faster m => s!"faster in isolation ({m} L2), not verified end to end"
+  | .endToEnd => "verified end to end"
+  | .unverifiedStatic => "timing unverified (static)"
+  | .unverified => "timing unverified"
+
+/-- The timing section's L2 mode; warm when there is no section, as
+`(*Timing).L2Mode` does for a nil section. -/
+def timingMode (r : Receipt) : String :=
+  match r.timing with
+  | some t => l2Mode t.l2
+  | none => "warm"
+
+/-- Only a reproduced timing claim on a PASS receipt yields a speedup
+statement, and it names the recorded L2 mode. -/
+def note (r : Receipt) : Outcome → Note
   | .agree _ .reproduced _ =>
-    if r.verdict != pass then "rejected"
-    else if r.endToEnd.isNone then "faster in isolation, not verified end to end"
-    else "verified end to end"
+    if r.verdict != pass then .rejected
+    else if r.endToEnd.isNone then .faster (timingMode r)
+    else .endToEnd
   | .agree _ .skipped _ =>
-    if r.verdict != pass then "rejected" else "timing unverified (static)"
+    if r.verdict != pass then .rejected else .unverifiedStatic
   | .agree _ _ _ =>
-    if r.verdict != pass then "rejected" else "timing unverified"
-  | _ => ""
+    if r.verdict != pass then .rejected else .unverified
+  | _ => .none
 
 end ReceiptModel

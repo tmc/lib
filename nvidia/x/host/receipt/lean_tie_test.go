@@ -67,6 +67,11 @@ type tieRun struct {
 
 	corr receipt.Correctness
 	ci0  float64
+	// The re-timing's L2 mode and evidence.
+	l2               string
+	l2Bytes, scrub   int64
+	persistenceReset bool
+	postParity       *receipt.PostParity
 }
 
 type tieRunner struct{ c *tieCase }
@@ -123,7 +128,11 @@ func (tr tieRunner) RunTiming(_ context.Context, _ *receipt.Receipt, _, _ []byte
 		}
 		return nil, errTie
 	}
-	return &receipt.Timing{CI95: [2]float64{run.ci0, run.ci0 + 0.01}}, nil
+	return &receipt.Timing{
+		CI95: [2]float64{run.ci0, run.ci0 + 0.01},
+		L2:   run.l2, L2Bytes: run.l2Bytes, L2ScrubBytes: run.scrub, PersistenceReset: run.persistenceReset,
+		PostParity: run.postParity,
+	}, nil
 }
 
 // goDecision renders Verify's decision in the model's output format.
@@ -295,8 +304,25 @@ type pTiming struct {
 	Threshold          uint64 `json:"threshold"`
 	DeviceName         string `json:"device_name"`
 	DriverVersion      string `json:"driver_version"`
+	L2                 string `json:"l2"`
+	L2Bytes            int64  `json:"l2_bytes"`
+	L2ScrubBytes       int64  `json:"l2_scrub_bytes"`
+	PersistenceReset   bool   `json:"persistence_reset"`
+	PostParity         *pPost `json:"post_parity"`
 	Verdict            string `json:"verdict"`
 	Detail             string `json:"detail"`
+}
+
+type pPost struct {
+	Checked int `json:"checked"`
+	Passed  int `json:"passed"`
+}
+
+func projectPost(p *receipt.PostParity) *pPost {
+	if p == nil {
+		return nil
+	}
+	return &pPost{Checked: p.Checked, Passed: p.Passed}
 }
 
 type pEndToEnd struct {
@@ -358,6 +384,11 @@ type pRun struct {
 	MaxULP     uint64 `json:"max_ulp"`
 	MaxAbsDiff uint64 `json:"max_abs_diff"`
 	CI0        uint64 `json:"ci0"`
+	L2         string `json:"l2"`
+	L2Bytes    int64  `json:"l2_bytes"`
+	L2Scrub    int64  `json:"l2_scrub_bytes"`
+	Reset      bool   `json:"persistence_reset"`
+	PostParity *pPost `json:"post_parity"`
 }
 
 type pGate struct {
@@ -448,6 +479,8 @@ func projectRun(run tieRun) pRun {
 	p.MaxULP = run.corr.MaxULP
 	p.MaxAbsDiff = bits(run.corr.MaxAbsDiff)
 	p.CI0 = bits(run.ci0)
+	p.L2, p.L2Bytes, p.L2Scrub, p.Reset = run.l2, run.l2Bytes, run.scrub, run.persistenceReset
+	p.PostParity = projectPost(run.postParity)
 	return p
 }
 
@@ -504,7 +537,9 @@ func project(c *tieCase) pCase {
 			BaselineMedianUs:   bits(t.BaselineMedianUs), CandidateMedianUs: bits(t.CandidateMedianUs),
 			MedianSpeedup: bits(t.MedianSpeedup), CI0: bits(t.CI95[0]), CI1: bits(t.CI95[1]),
 			Threshold: bits(t.Threshold), DeviceName: t.DeviceName, DriverVersion: t.DriverVersion,
-			Verdict: string(t.Verdict), Detail: t.Detail,
+			L2: t.L2, L2Bytes: t.L2Bytes, L2ScrubBytes: t.L2ScrubBytes, PersistenceReset: t.PersistenceReset,
+			PostParity: projectPost(t.PostParity),
+			Verdict:    string(t.Verdict), Detail: t.Detail,
 		}
 	}
 	if e := r.EndToEnd; e != nil {
@@ -737,6 +772,45 @@ var tieMutations = []func(*rand.Rand, *tieCase){
 			t.Detail = "/Users/x"
 		}
 	},
+	// L2 mode and its evidence.
+	func(rng *rand.Rand, c *tieCase) {
+		t := c.r.Timing
+		if t == nil {
+			return
+		}
+		switch rng.IntN(5) {
+		case 0:
+			t.L2 = pick(rng, "", receipt.L2Warm, receipt.L2Flushed, "cold", " ")
+		case 1:
+			t.L2Bytes = pick[int64](rng, 0, -1, tieL2Bytes, tieL2Bytes+1)
+		case 2:
+			t.L2ScrubBytes = pick[int64](rng, 0, 2*tieL2Bytes-1, 2*tieL2Bytes, 1)
+		case 3:
+			t.PersistenceReset = !t.PersistenceReset
+		case 4:
+			// Claim flushed without any evidence.
+			t.L2, t.L2Bytes, t.L2ScrubBytes, t.PersistenceReset = receipt.L2Flushed, 0, 0, false
+		}
+	},
+	// Post-timing parity.
+	func(rng *rand.Rand, c *tieCase) {
+		t := c.r.Timing
+		if t == nil {
+			return
+		}
+		switch rng.IntN(5) {
+		case 0:
+			t.PostParity = nil
+		case 1:
+			t.PostParity = &receipt.PostParity{}
+		case 2:
+			t.PostParity = &receipt.PostParity{Checked: 25, Passed: 24}
+		case 3:
+			t.PostParity = &receipt.PostParity{Checked: t.Rounds + pick(rng, 0, 1), Passed: t.Rounds + pick(rng, 0, 1)}
+		case 4:
+			t.PostParity = &receipt.PostParity{Checked: 1, Passed: pick(rng, 1, 2)}
+		}
+	},
 	// Consistent forgery: different numbers, same verdict, same gate digest.
 	func(rng *rand.Rand, c *tieCase) {
 		if t := c.r.Timing; t != nil {
@@ -790,6 +864,14 @@ func pickArt(rng *rand.Rand, c *tieCase) *receipt.KernelArtifact {
 	return &c.r.Candidate
 }
 
+// tieL2Bytes is the L2 size the tie's flushed receipts record (the GB10's).
+const tieL2Bytes = 24 << 20
+
+// flushTiming makes t an honest flushed-L2 timing section.
+func flushTiming(t *receipt.Timing) {
+	t.L2, t.L2Bytes, t.L2ScrubBytes, t.PersistenceReset = receipt.L2Flushed, tieL2Bytes, 4*tieL2Bytes, true
+}
+
 func pickFloat(rng *rand.Rand, t *receipt.Timing) *float64 {
 	return pick(rng, &t.BaselineMedianUs, &t.CandidateMedianUs, &t.MedianSpeedup, &t.CI95[0], &t.CI95[1], &t.Threshold)
 }
@@ -819,6 +901,11 @@ func genCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte) *tieCas
 		c.r.Timing.MedianSpeedup = 1.005
 		c.r.Timing.Verdict = receipt.Fail
 		c.r.Checks[2].Verdict = receipt.Fail
+		c.r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*c.r.Timing)
+	}
+	if rng.IntN(3) == 0 {
+		// An honest flushed-L2 receipt.
+		flushTiming(c.r.Timing)
 		c.r.Checks[2].DefinitionDigest = receipt.PairedTimingGateDigest(*c.r.Timing)
 	}
 	for range rng.IntN(4) {
@@ -860,7 +947,30 @@ func genCase(rng *rand.Rand, sample *receipt.Receipt, base, cand []byte) *tieCas
 	if rng.IntN(5) == 0 {
 		ci0 = pickF(rng, 0.9, math.NaN(), math.Inf(1), 1.02, math.Nextafter(1.02, 0))
 	}
-	c.timing = tieRun{kind: "obs", ci0: ci0}
+	// The timer re-times in the recorded mode with honest evidence, unless
+	// perturbed: the wrong mode, too small a scrub, or no persistence reset.
+	c.timing = tieRun{kind: "obs", ci0: ci0, persistenceReset: true,
+		postParity: &receipt.PostParity{Checked: 25, Passed: 25}}
+	if c.r.Timing != nil && c.r.Timing.L2Mode() == receipt.L2Flushed {
+		c.timing.l2, c.timing.l2Bytes, c.timing.scrub = receipt.L2Flushed, tieL2Bytes, 4*tieL2Bytes
+	}
+	switch rng.IntN(12) {
+	case 0:
+		// Another mode, with that mode's own evidence.
+		c.timing.l2, c.timing.l2Bytes, c.timing.scrub = pick(rng, "", receipt.L2Warm, "cold"), 0, 0
+		if rng.IntN(2) == 0 {
+			c.timing.l2, c.timing.l2Bytes, c.timing.scrub = receipt.L2Flushed, tieL2Bytes, 4*tieL2Bytes
+		}
+	case 1:
+		c.timing.scrub = pick[int64](rng, 0, 2*tieL2Bytes-1, 2*tieL2Bytes)
+	case 2:
+		c.timing.l2Bytes = pick[int64](rng, 0, -1)
+	case 3:
+		c.timing.persistenceReset = false
+	case 4:
+		c.timing.postParity = pick(rng, nil, &receipt.PostParity{}, &receipt.PostParity{Checked: 25, Passed: 24},
+			&receipt.PostParity{Checked: 1, Passed: 1})
+	}
 	if staticOnly {
 		c.parity.kind, c.timing.kind = "skip", "skip"
 	}
@@ -1120,7 +1230,8 @@ func FuzzVerify(f *testing.F) {
 		c := &tieCase{r: r, base: base, cand: cand,
 			static: tieRun{kind: kinds[mode%3], staticVerdict: receipt.Pass, factsAgree: mode&8 != 0},
 			parity: tieRun{kind: kinds[mode/3%3]},
-			timing: tieRun{kind: kinds[mode/9%3], ci0: 1.03},
+			timing: tieRun{kind: kinds[mode/9%3], ci0: 1.03, persistenceReset: true,
+				postParity: &receipt.PostParity{Checked: 25, Passed: 25}},
 		}
 		goDecision(c)
 	})

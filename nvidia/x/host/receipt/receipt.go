@@ -22,6 +22,13 @@ const (
 	PCGStream                 uint64 = 0x9e3779b97f4a7c15
 	DefaultBootstrapResamples        = 2000
 
+	// L2Warm and L2Flushed are the [Timing.L2] modes. In warm mode the
+	// timed launches run back to back on L2-resident buffers. In flushed
+	// mode the timer resets persisting L2 lines and writes a buffer at least
+	// twice the L2 size before every timed launch.
+	L2Warm    = "warm"
+	L2Flushed = "flushed"
+
 	CheckStaticContract = "static-contract"
 	CheckDeviceParity   = "device-parity"
 	CheckPairedTiming   = "paired-timing"
@@ -104,13 +111,14 @@ type Receipt struct {
 
 // StatusNote returns a concise qualification of the receipt's verdict scope.
 // When Verdict is [Pass] and EndToEnd is nil, it returns
-// "faster in isolation, not verified end to end".
+// "faster in isolation (warm L2), not verified end to end", naming the
+// timing section's L2 mode.
 func (r *Receipt) StatusNote() string {
 	if r == nil || r.Verdict != Pass {
 		return "rejected"
 	}
 	if r.EndToEnd == nil {
-		return "faster in isolation, not verified end to end"
+		return fmt.Sprintf("faster in isolation (%s L2), not verified end to end", r.Timing.L2Mode())
 	}
 	return "verified end to end"
 }
@@ -344,22 +352,52 @@ type BoundPrecision struct {
 
 // Timing records paired interleaved timing evidence comparing baseline and
 // candidate launches on a target device.
+//
+// L2 is the cache mode the timer ran in, [L2Warm] or [L2Flushed]; empty
+// means warm, as in receipts written before the field existed. L2Bytes,
+// L2ScrubBytes, PersistenceReset and PostParity are set by the timer, never
+// by the receipt producer: the device's L2 size, the bytes written before
+// each timed launch in flushed mode, whether persisting L2 lines were reset
+// and the persisting limit held at 0 before every timed launch, and the
+// parity checks of timed candidate launches.
 type Timing struct {
-	N                  int64      `json:"n"`
-	Warmup             int        `json:"warmup"`
-	Rounds             int        `json:"rounds"`
-	Seed               uint64     `json:"seed"`
-	OrderRandomization string     `json:"order_randomization"`
-	BootstrapResamples int        `json:"bootstrap_resamples"`
-	BaselineMedianUs   float64    `json:"baseline_median_us"`
-	CandidateMedianUs  float64    `json:"candidate_median_us"`
-	MedianSpeedup      float64    `json:"median_speedup"`
-	CI95               [2]float64 `json:"ci95"`
-	Threshold          float64    `json:"threshold"`
-	DeviceName         string     `json:"device_name"`
-	DriverVersion      string     `json:"driver_version"`
-	Verdict            Verdict    `json:"verdict"`
-	Detail             string     `json:"detail,omitempty"`
+	N                  int64       `json:"n"`
+	Warmup             int         `json:"warmup"`
+	Rounds             int         `json:"rounds"`
+	Seed               uint64      `json:"seed"`
+	OrderRandomization string      `json:"order_randomization"`
+	BootstrapResamples int         `json:"bootstrap_resamples"`
+	BaselineMedianUs   float64     `json:"baseline_median_us"`
+	CandidateMedianUs  float64     `json:"candidate_median_us"`
+	MedianSpeedup      float64     `json:"median_speedup"`
+	CI95               [2]float64  `json:"ci95"`
+	Threshold          float64     `json:"threshold"`
+	DeviceName         string      `json:"device_name"`
+	DriverVersion      string      `json:"driver_version"`
+	L2                 string      `json:"l2,omitempty"`
+	L2Bytes            int64       `json:"l2_bytes,omitempty"`
+	L2ScrubBytes       int64       `json:"l2_scrub_bytes,omitempty"`
+	PersistenceReset   bool        `json:"persistence_reset,omitempty"`
+	PostParity         *PostParity `json:"post_parity,omitempty"`
+	Verdict            Verdict     `json:"verdict"`
+	Detail             string      `json:"detail,omitempty"`
+}
+
+// PostParity records the parity checks of timed candidate launches: Checked
+// randomly chosen timed launches of the candidate had their output NaN-filled
+// before the launch and compared with the reference after it, and Passed of
+// them matched bit for bit.
+type PostParity struct {
+	Checked int `json:"checked"`
+	Passed  int `json:"passed"`
+}
+
+// L2Mode returns t's L2 mode, [L2Warm] when t.L2 is empty or t is nil.
+func (t *Timing) L2Mode() string {
+	if t == nil || t.L2 == "" {
+		return L2Warm
+	}
+	return t.L2
 }
 
 // EndToEnd records optional end-to-end workload or serving goodput evidence.
@@ -500,8 +538,12 @@ func DeviceParityGateDigest(c Correctness) string {
 
 // PairedTimingGateDigest returns the canonical definition digest for the
 // standard [CheckPairedTiming] gate parameterized by t.
+//
+// This is gate version 2: every timed launch is preceded by a persistence
+// reset, and randomly chosen timed candidate launches are parity-checked. A
+// flushed section adds its L2 parameters.
 func PairedTimingGateDigest(t Timing) string {
-	return GateDefinitionDigest(CheckPairedTiming, map[string]string{
+	params := map[string]string{
 		"bootstrap_resamples": strconv.Itoa(t.BootstrapResamples),
 		"clock":               "cuda_events",
 		"min_speedup":         strconv.FormatFloat(t.Threshold, 'g', -1, 64),
@@ -511,7 +553,15 @@ func PairedTimingGateDigest(t Timing) string {
 		"rounds":              strconv.Itoa(t.Rounds),
 		"statistic":           "median_speedup_ci95_lower",
 		"warmup":              strconv.Itoa(t.Warmup),
-	})
+		"gate_version":        "2",
+		"persistence_reset":   "before_each_timed_launch",
+		"post_parity":         "random_timed_candidate_launches",
+	}
+	if t.L2Mode() == L2Flushed {
+		params["l2"] = L2Flushed
+		params["l2_scrub"] = "before_each_timed_launch_at_least_2x_l2"
+	}
+	return GateDefinitionDigest(CheckPairedTiming, params)
 }
 
 // ExpectedCheckDigest returns the expected definition digest for a standard

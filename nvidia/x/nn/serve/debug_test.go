@@ -251,6 +251,7 @@ func makeDebugReceipt(t *testing.T, base, candidate string, speedup float64, v r
 		Tolerance: receipt.Tolerance{Mode: receipt.ToleranceBitExact}, Verdict: receipt.Pass,
 	}
 	timing := &receipt.Timing{
+		PersistenceReset: true, PostParity: &receipt.PostParity{Checked: 20, Passed: 20},
 		N: 1024, Warmup: 10, Rounds: 20, Seed: 1, OrderRandomization: receipt.OrderInterleavedPCG64,
 		BootstrapResamples: receipt.DefaultBootstrapResamples, BaselineMedianUs: 10, CandidateMedianUs: 10 / speedup,
 		MedianSpeedup: speedup, CI95: [2]float64{speedup - .001, speedup + .001}, Threshold: 1.02,

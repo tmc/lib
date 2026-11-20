@@ -127,6 +127,9 @@ structure TimingSpec (t : Timing) : Prop where
   no_host_paths : hasHostPath t.deviceName = false ∧ hasHostPath t.driverVersion = false ∧
     hasHostPath t.detail = false
   verdict_rule : t.verdict = (if F64.le t.threshold t.ci0 then pass else fail)
+  l2_rule : l2Ok (l2Mode t.l2) t.l2Bytes t.l2ScrubBytes t.persistenceReset = true
+  reset_rule : t.persistenceReset = true
+  post_rule : postOk t.postParity t.rounds = true
 
 /-- The correctness consistency predicate: field rules, and the verdict is
 the one the metrics imply. -/
@@ -140,7 +143,7 @@ theorem timing_ok_spec {t : Timing} (h : t.ok = true) : TimingSpec t := by
   simp only [Timing.ok, Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff,
     decide_eq_true_eq, and_assoc] at h
   obtain ⟨hn, hw, hr, ho, hb, hbase, hcand, hmed, hc0, hc1, hlt0, hlt1, hthr,
-    hdev, hdrv, hp1, hp2, hp3, _, hv⟩ := h
+    hdev, hdrv, hp1, hp2, hp3, _, hv, hl, hrs, hpp⟩ := h
   exact {
     n_pos := hn, warmup_nonneg := hw, rounds_ge := hr, order_set := ho, resamples_ge := hb,
     base_pos := hbase, cand_pos := hcand, median_pos := hmed, ci0_pos := hc0, ci1_pos := hc1,
@@ -148,7 +151,7 @@ theorem timing_ok_spec {t : Timing} (h : t.ok = true) : TimingSpec t := by
     median_le_ci1 := F64.le_of_not_lt hc1 hmed hlt1,
     threshold_pos := hthr, device_set := hdev, driver_set := hdrv,
     no_host_paths := ⟨hp1, hp2, hp3⟩,
-    verdict_rule := by simpa using hv }
+    verdict_rule := by simpa using hv, l2_rule := hl, reset_rule := hrs, post_rule := hpp }
 
 theorem correctness_ok_spec {c : Correctness} (h : c.ok = true) : CorrectnessSpec c := by
   have h' := h
@@ -345,16 +348,102 @@ theorem skip_never_reproduced {i : Inputs} (hs : i.timing = .skip) :
 /-- The only outcomes whose note is a speedup statement are AGREE with a
 reproduced timing status. -/
 theorem speedup_note_needs_reproduced {i : Inputs}
-    (h : note i.r (verify i) = "faster in isolation, not verified end to end" ∨
-         note i.r (verify i) = "verified end to end") :
+    (h : (∃ m, note i.r (verify i) = .faster m) ∨ note i.r (verify i) = .endToEnd) :
     ∃ fs cs, verify i = .agree fs .reproduced cs := by
   generalize verify i = o at *
   cases o with
   | agree fs ts cs =>
-    cases ts <;> simp [note] at h
+    cases ts
     · exact ⟨fs, cs, rfl⟩
-    all_goals (split at h <;> simp at h)
+    all_goals (simp only [note] at h; split at h <;> simp at h)
   | _ => simp [note] at h
+
+theorem l2Ok_flushed {b s : Int} {r : Bool} (h : l2Ok "flushed" b s r = true) :
+    0 < b ∧ 2 * b ≤ s ∧ r = true := by
+  simp only [l2Ok] at h
+  simp at h
+  obtain ⟨_, ⟨h1, h2⟩, h3⟩ := h
+  exact ⟨h1, h2, h3⟩
+
+/-- AGREE ⇒ a timing section that claims flushed L2 records the device's
+L2 size, a scrub of at least twice that size, and the persistence reset. -/
+theorem agree_flushed_evidence {i : Inputs} {fs ts cs} (h : verify i = .agree fs ts cs)
+    {t : Timing} (ht : i.r.timing = some t) (hm : l2Mode t.l2 = "flushed") :
+    0 < t.l2Bytes ∧ 2 * t.l2Bytes ≤ t.l2ScrubBytes ∧ t.persistenceReset = true := by
+  have := (agree_timing_consistent h ht).l2_rule
+  rw [hm] at this
+  exact l2Ok_flushed this
+
+/-- A reproduced timing status means the re-timing ran in the recorded L2
+mode, with the evidence that mode requires, and reset L2 persistence. -/
+theorem retimed_in_recorded_mode {i : Inputs} {fs cs} (h : verify i = .agree fs .reproduced cs) :
+    ∃ o t, i.timing = .obs o ∧ i.r.timing = some t ∧ l2Mode o.l2 = l2Mode t.l2 ∧
+      l2Ok (l2Mode o.l2) o.l2Bytes o.l2ScrubBytes o.persistenceReset = true ∧
+      o.persistenceReset = true := by
+  obtain ⟨_, s, hs, ha, -, hts, -⟩ := verify_agree_pre h
+  obtain ⟨hp, hr⟩ := status_reproduced hts.symm
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hp
+  obtain ⟨-, htr, -⟩ := run_inv hs
+  rcases htr hr with h0 | ⟨c, -, -, o, ho, hf⟩
+  · simp at h0
+  · have hl := allAgree_mem ha (hf ("timing.l2", l2Mode o.l2 == l2Mode t.l2 &&
+        l2Ok (l2Mode o.l2) o.l2Bytes o.l2ScrubBytes o.persistenceReset) (by simp [timFields, ht]))
+    have hr' := allAgree_mem ha (hf ("timing.persistence_reset", o.persistenceReset)
+      (by simp [timFields, ht]))
+    simp only [Bool.and_eq_true, beq_iff_eq] at hl
+    exact ⟨o, t, ho, ht, hl.1, hl.2, hr'⟩
+
+theorem postOk_spec {p : Option PostParity} {rounds : Int} (h : postOk p rounds = true) :
+    ∃ q, p = some q ∧ 0 < q.checked ∧ q.checked ≤ rounds ∧ q.passed = q.checked := by
+  cases p with
+  | none => simp [postOk] at h
+  | some q =>
+    simp only [postOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+    exact ⟨q, rfl, h.1.1, h.1.2, h.2⟩
+
+/-- AGREE ⇒ the timing section, if any, records that between 1 and `rounds`
+timed candidate launches were parity-checked after timing began, that all
+of them passed, and that L2 persistence was reset. -/
+theorem agree_post_parity {i : Inputs} {fs ts cs} (h : verify i = .agree fs ts cs)
+    {t : Timing} (ht : i.r.timing = some t) :
+    t.persistenceReset = true ∧
+      ∃ q, t.postParity = some q ∧ 0 < q.checked ∧ q.checked ≤ t.rounds ∧ q.passed = q.checked :=
+  have hs := agree_timing_consistent h ht
+  ⟨hs.reset_rule, postOk_spec hs.post_rule⟩
+
+/-- A reproduced timing status means this verify's re-timing parity-checked
+at least one timed candidate launch, and every checked launch passed. -/
+theorem retimed_post_parity {i : Inputs} {fs cs} (h : verify i = .agree fs .reproduced cs) :
+    ∃ o q, i.timing = .obs o ∧ o.postParity = some q ∧ 0 < q.checked ∧ q.passed = q.checked := by
+  obtain ⟨_, s, hs, ha, -, hts, -⟩ := verify_agree_pre h
+  obtain ⟨hp, hr⟩ := status_reproduced hts.symm
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hp
+  obtain ⟨-, htr, -⟩ := run_inv hs
+  rcases htr hr with h0 | ⟨c, -, -, o, ho, hf⟩
+  · simp at h0
+  · have hq := allAgree_mem ha (hf ("timing.post_parity", postObsOk o.postParity)
+      (by simp [timFields, ht]))
+    cases hpo : o.postParity with
+    | none => simp [hpo, postObsOk] at hq
+    | some q =>
+      simp only [hpo, postObsOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hq
+      exact ⟨o, q, ho, hpo, hq.1, hq.2⟩
+
+/-- A speedup note names the L2 mode the timing was re-run in: "faster in
+isolation (flushed L2)" only if this verify re-timed with a flushed L2. -/
+theorem faster_note_names_retimed_mode {i : Inputs} {m : String}
+    (h : note i.r (verify i) = .faster m) :
+    ∃ o t, i.timing = .obs o ∧ i.r.timing = some t ∧ l2Mode t.l2 = m ∧ l2Mode o.l2 = m := by
+  obtain ⟨fs, cs, hv⟩ := speedup_note_needs_reproduced (Or.inl ⟨m, h⟩)
+  obtain ⟨o, t, ho, ht, hm, -, -⟩ := retimed_in_recorded_mode hv
+  rw [hv] at h
+  simp only [note] at h
+  split at h
+  · simp at h
+  · split at h
+    · simp only [Note.faster.injEq, timingMode, ht] at h
+      exact ⟨o, t, ho, ht, h, hm.trans h⟩
+    · simp at h
 
 theorem timing_pass_iff {t : Timing} (h : t.ok = true) :
     (t.verdict == pass && F64.le t.threshold t.ci0) = (t.verdict == pass) := by

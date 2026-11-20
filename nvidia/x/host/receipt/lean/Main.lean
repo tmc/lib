@@ -82,6 +82,9 @@ def correctness (j : Json) : P Correctness :=
            mismatches := ← jint j "mismatches", verdict := ← jstr j "verdict",
            detail := ← jstr j "detail" }
 
+def postParity (j : Json) : P PostParity :=
+  return { checked := ← jint j "checked", passed := ← jint j "passed" }
+
 def timing (j : Json) : P Timing :=
   return { n := ← jint j "n", warmup := ← jint j "warmup", rounds := ← jint j "rounds",
            orderRandomization := ← jstr j "order_randomization",
@@ -90,7 +93,10 @@ def timing (j : Json) : P Timing :=
            candidateMedianUs := ← jf64 j "candidate_median_us",
            medianSpeedup := ← jf64 j "median_speedup", ci0 := ← jf64 j "ci0", ci1 := ← jf64 j "ci1",
            threshold := ← jf64 j "threshold", deviceName := ← jstr j "device_name",
-           driverVersion := ← jstr j "driver_version", verdict := ← jstr j "verdict",
+           driverVersion := ← jstr j "driver_version", l2 := ← jstr j "l2",
+           l2Bytes := ← jint j "l2_bytes", l2ScrubBytes := ← jint j "l2_scrub_bytes",
+           persistenceReset := ← jbool j "persistence_reset",
+           postParity := ← jopt j "post_parity" postParity, verdict := ← jstr j "verdict",
            detail := ← jstr j "detail" }
 
 def endToEnd (j : Json) : P EndToEnd :=
@@ -147,7 +153,10 @@ def inputs (j : Json) : P Inputs := do
              return { verdict := ← jstr o "verdict", mismatches := ← jint o "mismatches",
                       maxULP := ← jint o "max_ulp", maxAbsDiff := ← jf64 o "max_abs_diff" },
            timing := ← run (← j.getObjVal? "timing") fun o =>
-             return { ci0 := ← jf64 o "ci0" } }
+             return { ci0 := ← jf64 o "ci0", l2 := ← jstr o "l2", l2Bytes := ← jint o "l2_bytes",
+                      l2ScrubBytes := ← jint o "l2_scrub_bytes",
+                      persistenceReset := ← jbool o "persistence_reset",
+                      postParity := ← jopt o "post_parity" postParity } }
 
 def ReceiptModel.Status.str : Status → String
   | .reproduced => "reproduced"
@@ -171,8 +180,8 @@ def render (i : Inputs) : String :=
   let o := verify i
   match o with
   | .error => row ["error", "", "", "", "", ""]
-  | .disagree fs _ _ => row ["disagree", "", "", fieldsStr fs, note i.r o, assumptions i.r]
-  | .agree fs ts cs => row ["agree", ts.str, cs.str, fieldsStr fs, note i.r o, assumptions i.r]
+  | .disagree fs _ _ => row ["disagree", "", "", fieldsStr fs, (note i.r o).str, assumptions i.r]
+  | .agree fs ts cs => row ["agree", ts.str, cs.str, fieldsStr fs, (note i.r o).str, assumptions i.r]
 
 partial def loop (h : IO.FS.Stream) (out : IO.FS.Stream) : IO UInt32 := do
   let line ← h.getLine
