@@ -822,18 +822,31 @@ struct eg_det_access {
     uint32_t tick = 0;
     bool is_atomic = false;
     int scope = cuda::thread_scope_thread;
+    uintptr_t base = 0;
+    size_t size = 0;
 };
 
 struct eg_det_shadow_byte {
     bool has_write = false;
     eg_det_access last_write;
     std::vector<eg_det_access> reads;
-    // Scope-separated release clocks:
+    // Scope-separated release clocks bound to the exact atomic (rel_base, rel_size)
+    // that established the current release sequence on this byte. Under PTX,
+    // acquire/release synchronization requires complete overlap (same base and size).
     // - rel_vc_gpu: releases at .gpu/.sys scope (visible to .gpu/.sys acquires in any block).
     // - rel_vc_cta: per-CTA release clocks keyed by origin linear_block (visible only to
     //   acquires executing in the same block; populated by both .cta and .gpu/.sys releases).
+    uintptr_t rel_base = 0;
+    size_t rel_size = 0;
     std::vector<uint32_t> rel_vc_gpu;
     std::vector<std::pair<int, std::vector<uint32_t>>> rel_vc_cta;
+
+    void clear_rel() {
+        rel_base = 0;
+        rel_size = 0;
+        rel_vc_gpu.clear();
+        rel_vc_cta.clear();
+    }
 
     const std::vector<uint32_t>* find_rel_cta(int blk) const {
         for (const auto& kv : rel_vc_cta) {
@@ -1115,8 +1128,11 @@ inline bool eg_det_scope_covers(int scope, int origin_block, int origin_fiber,
 }
 
 inline bool eg_det_morally_strong(bool atomic_a, int scope_a, int block_a, int fiber_a,
-                                  bool atomic_b, int scope_b, int block_b, int fiber_b) {
+                                  uintptr_t base_a, size_t size_a,
+                                  bool atomic_b, int scope_b, int block_b, int fiber_b,
+                                  uintptr_t base_b, size_t size_b) {
     if (!atomic_a || !atomic_b) return false;
+    if (base_a != base_b || size_a != size_b) return false;
     return eg_det_scope_covers(scope_a, block_a, fiber_a, block_b, fiber_b) &&
            eg_det_scope_covers(scope_b, block_b, fiber_b, block_a, fiber_a);
 }
@@ -1781,16 +1797,23 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
                 const uint32_t ckind = is_write ? EG_DET_CONFLICT_WAW : EG_DET_CONFLICT_RAW;
                 bump_l2_once(pw, ckind, ordered);
                 const bool strong = eg_det_morally_strong(
-                    pw.is_atomic, pw.scope, pw.block, pw.fiber,
-                    is_atomic, scope, cur->linear_block, cur->id);
+                    pw.is_atomic, pw.scope, pw.block, pw.fiber, pw.base, pw.size,
+                    is_atomic, scope, cur->linear_block, cur->id, raw_beg, bytes);
                 if (!ordered && !strong) {
-                    char buf[192];
+                    char buf[224];
                     if (is_atomic && pw.is_atomic) {
-                        std::snprintf(buf, sizeof(buf),
-                                      "%s scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
-                                      is_write ? "WAW" : "RAW", eg_det_scope_name(pw.scope),
-                                      eg_det_scope_name(scope), pw.block, pw.fiber,
-                                      cur->linear_block, cur->id);
+                        if (pw.base != raw_beg || pw.size != bytes) {
+                            std::snprintf(buf, sizeof(buf),
+                                          "%s mixed-size atomic race (%zuB vs %zuB): block %d fiber %d vs block %d fiber %d",
+                                          is_write ? "WAW" : "RAW", pw.size, bytes,
+                                          pw.block, pw.fiber, cur->linear_block, cur->id);
+                        } else {
+                            std::snprintf(buf, sizeof(buf),
+                                          "%s scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
+                                          is_write ? "WAW" : "RAW", eg_det_scope_name(pw.scope),
+                                          eg_det_scope_name(scope), pw.block, pw.fiber,
+                                          cur->linear_block, cur->id);
+                        }
                     } else {
                         std::snprintf(buf, sizeof(buf), "%s race: block %d fiber %d vs block %d fiber %d",
                                       is_write ? "WAW" : "RAW", pw.block, pw.fiber,
@@ -1810,15 +1833,22 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
                     const bool ordered = pr.tick <= eg_det_vc_get(cur->vc, pr.fiber);
                     bump_l2_once(pr, EG_DET_CONFLICT_WAR, ordered);
                     const bool strong = eg_det_morally_strong(
-                        pr.is_atomic, pr.scope, pr.block, pr.fiber,
-                        is_atomic, scope, cur->linear_block, cur->id);
+                        pr.is_atomic, pr.scope, pr.block, pr.fiber, pr.base, pr.size,
+                        is_atomic, scope, cur->linear_block, cur->id, raw_beg, bytes);
                     if (!ordered && !strong) {
-                        char buf[192];
+                        char buf[224];
                         if (is_atomic && pr.is_atomic) {
-                            std::snprintf(buf, sizeof(buf),
-                                          "WAR scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
-                                          eg_det_scope_name(pr.scope), eg_det_scope_name(scope),
-                                          pr.block, pr.fiber, cur->linear_block, cur->id);
+                            if (pr.base != raw_beg || pr.size != bytes) {
+                                std::snprintf(buf, sizeof(buf),
+                                              "WAR mixed-size atomic race (%zuB vs %zuB): block %d fiber %d vs block %d fiber %d",
+                                              pr.size, bytes,
+                                              pr.block, pr.fiber, cur->linear_block, cur->id);
+                            } else {
+                                std::snprintf(buf, sizeof(buf),
+                                              "WAR scope race (%s vs %s): block %d fiber %d vs block %d fiber %d",
+                                              eg_det_scope_name(pr.scope), eg_det_scope_name(scope),
+                                              pr.block, pr.fiber, cur->linear_block, cur->id);
+                            }
                         } else {
                             std::snprintf(buf, sizeof(buf), "WAR race: block %d fiber %d vs block %d fiber %d",
                                           pr.block, pr.fiber, cur->linear_block, cur->id);
@@ -1834,33 +1864,48 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
     }
 
     // Phase 2: Scope-aware atomic acquire / relaxed-read clocks across touched byte lanes.
+    // Under PTX, release/acquire synchronization requires complete overlap (every
+    // touched byte must belong to a release sequence with the exact same base and size).
     bool bump_vc = false;
     if (is_atomic && is_read && scope_cta) {
-        const bool is_acq = eg_det_is_acquire(mem_order);
-        for (size_t si = 0; si < num_slices; ++si) {
-            eg_det_shadow_word& sw = *slices[si].word;
+        bool all_lanes_match_rel = true;
+        for (size_t si = 0; si < num_slices && all_lanes_match_rel; ++si) {
+            const eg_det_shadow_word& sw = *slices[si].word;
             for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
                 const eg_det_shadow_byte& sb = sw.lanes[lane];
-                const std::vector<uint32_t>* cta_vc = sb.find_rel_cta(cur->linear_block);
-                const bool has_cta = (cta_vc != nullptr && !cta_vc->empty());
-                const bool has_gpu = (scope_gpu && !sb.rel_vc_gpu.empty());
-                if (is_acq) {
-                    if (has_cta) {
-                        eg_det_vc_join(cur->vc, *cta_vc);
-                        bump_vc = true;
-                    }
-                    if (has_gpu) {
-                        eg_det_vc_join(cur->vc, sb.rel_vc_gpu);
-                        bump_vc = true;
-                    }
-                } else {
-                    if (has_cta) {
-                        eg_det_vc_join(cur->pending_acq_vc_cta, *cta_vc);
-                        cur->has_pending_acq_cta = true;
-                    }
-                    if (has_gpu) {
-                        eg_det_vc_join(cur->pending_acq_vc_gpu, sb.rel_vc_gpu);
-                        cur->has_pending_acq_gpu = true;
+                if (sb.rel_base != raw_beg || sb.rel_size != bytes) {
+                    all_lanes_match_rel = false;
+                    break;
+                }
+            }
+        }
+        if (all_lanes_match_rel) {
+            const bool is_acq = eg_det_is_acquire(mem_order);
+            for (size_t si = 0; si < num_slices; ++si) {
+                const eg_det_shadow_word& sw = *slices[si].word;
+                for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
+                    const eg_det_shadow_byte& sb = sw.lanes[lane];
+                    const std::vector<uint32_t>* cta_vc = sb.find_rel_cta(cur->linear_block);
+                    const bool has_cta = (cta_vc != nullptr && !cta_vc->empty());
+                    const bool has_gpu = (scope_gpu && !sb.rel_vc_gpu.empty());
+                    if (is_acq) {
+                        if (has_cta) {
+                            eg_det_vc_join(cur->vc, *cta_vc);
+                            bump_vc = true;
+                        }
+                        if (has_gpu) {
+                            eg_det_vc_join(cur->vc, sb.rel_vc_gpu);
+                            bump_vc = true;
+                        }
+                    } else {
+                        if (has_cta) {
+                            eg_det_vc_join(cur->pending_acq_vc_cta, *cta_vc);
+                            cur->has_pending_acq_cta = true;
+                        }
+                        if (has_gpu) {
+                            eg_det_vc_join(cur->pending_acq_vc_gpu, sb.rel_vc_gpu);
+                            cur->has_pending_acq_gpu = true;
+                        }
                     }
                 }
             }
@@ -1869,20 +1914,24 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
 
     // Phase 3: Atomic release clocks and shadow state update per touched byte lane.
     const eg_det_access acc{cur->id, cur->linear_block, site,
-                            cur->vc[static_cast<size_t>(cur->id)], is_atomic, scope};
+                            cur->vc[static_cast<size_t>(cur->id)], is_atomic, scope,
+                            raw_beg, bytes};
     for (size_t si = 0; si < num_slices; ++si) {
         eg_det_shadow_word& sw = *slices[si].word;
         for (size_t lane = slices[si].lane_beg; lane < slices[si].lane_end; ++lane) {
             eg_det_shadow_byte& sb = sw.lanes[lane];
 
             if (is_atomic && is_write) {
-                // A pure store starts a fresh release sequence; RMWs extend the existing one.
-                if (!is_read) {
-                    sb.rel_vc_gpu.clear();
-                    sb.rel_vc_cta.clear();
+                // A pure store or a mismatched-location/size RMW starts a fresh release
+                // sequence; only a same-base, same-size RMW extends an existing one.
+                const bool same_rel_loc = (sb.rel_base == raw_beg && sb.rel_size == bytes);
+                if (!is_read || !same_rel_loc) {
+                    sb.clear_rel();
                 }
                 if (scope_cta) {
                     if (eg_det_is_release(mem_order)) {
+                        sb.rel_base = raw_beg;
+                        sb.rel_size = bytes;
                         eg_det_vc_join(sb.rel_cta_for(cur->linear_block), cur->vc);
                         if (scope_gpu) {
                             eg_det_vc_join(sb.rel_vc_gpu, cur->vc);
@@ -1890,17 +1939,20 @@ void eg_det_track_access_impl(const void* ptr, size_t bytes, bool is_read, bool 
                         bump_vc = true;
                     } else {
                         if (cur->has_pending_rel_cta) {
+                            sb.rel_base = raw_beg;
+                            sb.rel_size = bytes;
                             eg_det_vc_join(sb.rel_cta_for(cur->linear_block), cur->pending_rel_vc_cta);
                         }
                         if (scope_gpu && cur->has_pending_rel_gpu) {
+                            sb.rel_base = raw_beg;
+                            sb.rel_size = bytes;
                             eg_det_vc_join(sb.rel_vc_gpu, cur->pending_rel_vc_gpu);
                         }
                     }
                 }
             } else if (!is_atomic && is_write) {
                 // Plain write overwrites any prior atomic release clock on this byte.
-                sb.rel_vc_gpu.clear();
-                sb.rel_vc_cta.clear();
+                sb.clear_rel();
             }
 
             if (is_write) {

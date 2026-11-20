@@ -1938,3 +1938,317 @@ __global__ void subword_probe(uint8_t* gbuf, uint8_t* out, int mode) {
 		})
 	}
 }
+
+// TestDetSchedMixedSizeAtomicRace verifies PTX morally-strong complete-overlap
+// enforcement (same base address and same byte size) for both atomic race
+// detection and release/acquire happens-before synchronization:
+//   - Mixed-size or partially-overlapping atomics (u64 at p vs u32 at p,
+//     u64 at p vs u32 at p+4) report HazardSharedRace / HazardGlobalRace.
+//   - Mixed-size atomic release/acquire (u64 release vs u32 acquire at p or
+//     p+4) does NOT establish happens-before on payload data (both the mixed-size
+//     atomic race and the plain payload RAW data race are caught).
+//   - Same-base same-size atomics (u32 vs u32, u64 vs u64, u64 rel->u64 acq)
+//     and adjacent non-overlapping atomics (u32 at p vs u32 at p+4) report 0
+//     hazards (DetOK).
+func TestDetSchedMixedSizeAtomicRace(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void mixed_atomic_probe(uint64_t* gflag, uint32_t* gdata, uint32_t* gout, int mode) {
+    CUDAHOSTEMU_SHARED(uint64_t, sflag, [2]);
+    CUDAHOSTEMU_SHARED(uint32_t, sdata, [2]);
+    const bool is_global = (mode >= 100);
+    const int sub = is_global ? (mode - 100) : mode;
+
+    // Initialize shared slots before concurrent section in shared-memory modes.
+    if (!is_global) {
+        if (threadIdx.x == 0) {
+            sflag[0] = 0ull;
+            sflag[1] = 0ull;
+            sdata[0] = 0u;
+            sdata[1] = 0u;
+        }
+        __syncthreads();
+    }
+
+    uint64_t* p64 = is_global ? gflag : sflag;
+    uint32_t* p32 = reinterpret_cast<uint32_t*>(p64);
+    uint32_t* data = is_global ? gdata : sdata;
+
+    const bool is_a = is_global
+        ? (blockIdx.x == 0 && threadIdx.x == 0)
+        : (threadIdx.x == 0);
+    const bool is_b = is_global
+        ? (blockIdx.x == 1 && threadIdx.x == 0)
+        : (threadIdx.x == 1);
+    if (!is_a && !is_b) return;
+
+    switch (sub) {
+        case 0:
+            // Positive control: u64 atomic at p vs u32 atomic at p (same base, diff size).
+            if (is_a) atomicAdd(&p64[0], 1ull);
+            if (is_b) atomicAdd(&p32[0], 1u);
+            break;
+        case 1:
+            // Positive control: u64 atomic at p vs u32 atomic at p+4 (overlapping high half).
+            if (is_a) atomicAdd(&p64[0], 1ull);
+            if (is_b) atomicAdd(&p32[1], 1u);
+            break;
+        case 2: {
+            // Positive control: u64 release at p vs u32 acquire at p (low half) MUST NOT sync data.
+            cuda::atomic_ref<uint64_t, cuda::thread_scope_device> rel64(p64[0]);
+            cuda::atomic_ref<uint32_t, cuda::thread_scope_device> acq32(p32[0]);
+            if (is_a) {
+                eg_det_store(&data[0], 0x12345678u);
+                rel64.store(1ull, cuda::memory_order_release);
+            } else {
+                while (acq32.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                gout[0] = eg_det_load(&data[0]);
+            }
+            break;
+        }
+        case 3: {
+            // Positive control: u64 release at p vs u32 acquire at p+4 (high half) MUST NOT sync data.
+            cuda::atomic_ref<uint64_t, cuda::thread_scope_device> rel64(p64[0]);
+            cuda::atomic_ref<uint32_t, cuda::thread_scope_device> acq32(p32[1]);
+            if (is_a) {
+                eg_det_store(&data[0], 0x87654321u);
+                rel64.store(1ull << 32, cuda::memory_order_release);
+            } else {
+                while (acq32.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                gout[0] = eg_det_load(&data[0]);
+            }
+            break;
+        }
+        case 4:
+            // Negative control: same-base, same-size u32 atomics at p.
+            if (is_a) atomicAdd(&p32[0], 1u);
+            if (is_b) atomicAdd(&p32[0], 2u);
+            break;
+        case 5:
+            // Negative control: same-base, same-size u64 atomics at p.
+            if (is_a) atomicAdd(&p64[0], 1ull);
+            if (is_b) atomicAdd(&p64[0], 2ull);
+            break;
+        case 6:
+            // Negative control: adjacent non-overlapping u32 atomics at p and p+4.
+            if (is_a) atomicAdd(&p32[0], 1u);
+            if (is_b) atomicAdd(&p32[1], 2u);
+            break;
+        case 7: {
+            // Negative control: same-base, same-size u64 release -> u64 acquire syncs data.
+            cuda::atomic_ref<uint64_t, cuda::thread_scope_device> f64(p64[0]);
+            if (is_a) {
+                eg_det_store(&data[0], 0xabcdef01u);
+                f64.store(1ull, cuda::memory_order_release);
+            } else {
+                while (f64.load(cuda::memory_order_acquire) == 0u) __nanosleep(1);
+                gout[0] = eg_det_load(&data[0]);
+            }
+            break;
+        }
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "mixed_atomic_probe",
+		Buffers: []DetBufferSpec{
+			{Name: "gflag", CType: "uint64_t"},
+			{Name: "gdata", CType: "uint32_t"},
+			{Name: "gout", CType: "uint32_t"},
+		},
+		Scalars:    []DetScalarSpec{{Name: "mode", CType: "int"}},
+		L2Counters: 1024,
+	})
+
+	ctx := context.Background()
+	sameCTA := struct{ grid, block Dim3 }{Dim3{X: 1, Y: 1, Z: 1}, Dim3{X: 2, Y: 1, Z: 1}}
+	crossCTA := struct{ grid, block Dim3 }{Dim3{X: 2, Y: 1, Z: 1}, Dim3{X: 1, Y: 1, Z: 1}}
+
+	cases := []struct {
+		name          string
+		dims          struct{ grid, block Dim3 }
+		mode          uint64
+		wantKind      HazardKind // empty means expect 0 hazards
+		wantMixedAtom bool       // require a "mixed-size atomic race" hazard
+		wantPlainData bool       // require a plain "RAW race:" hazard (proves no false HB sync)
+		wantZeroL2    bool       // require 0 L2 conflicts (for non-overlapping adjacent atomics)
+		wantOut0      uint32
+		checkOut0     bool
+	}{
+		// Positive controls: shared memory.
+		{
+			name:          "shared_u64_vs_u32_same_base_race",
+			dims:          sameCTA,
+			mode:          0,
+			wantKind:      HazardSharedRace,
+			wantMixedAtom: true,
+		},
+		{
+			name:          "shared_u64_vs_u32_high_half_race",
+			dims:          sameCTA,
+			mode:          1,
+			wantKind:      HazardSharedRace,
+			wantMixedAtom: true,
+		},
+		{
+			name:          "shared_u64_rel_vs_u32_acq_low_no_sync",
+			dims:          sameCTA,
+			mode:          2,
+			wantKind:      HazardSharedRace,
+			wantMixedAtom: true,
+			wantPlainData: true,
+			wantOut0:      0x12345678,
+			checkOut0:     true,
+		},
+		{
+			name:          "shared_u64_rel_vs_u32_acq_high_no_sync",
+			dims:          sameCTA,
+			mode:          3,
+			wantKind:      HazardSharedRace,
+			wantMixedAtom: true,
+			wantPlainData: true,
+			wantOut0:      0x87654321,
+			checkOut0:     true,
+		},
+
+		// Positive controls: global memory (cross-CTA).
+		{
+			name:          "global_u64_vs_u32_same_base_race",
+			dims:          crossCTA,
+			mode:          100,
+			wantKind:      HazardGlobalRace,
+			wantMixedAtom: true,
+		},
+		{
+			name:          "global_u64_vs_u32_high_half_race",
+			dims:          crossCTA,
+			mode:          101,
+			wantKind:      HazardGlobalRace,
+			wantMixedAtom: true,
+		},
+		{
+			name:          "global_u64_rel_vs_u32_acq_low_no_sync",
+			dims:          crossCTA,
+			mode:          102,
+			wantKind:      HazardGlobalRace,
+			wantMixedAtom: true,
+			wantPlainData: true,
+			wantOut0:      0x12345678,
+			checkOut0:     true,
+		},
+		{
+			name:          "global_u64_rel_vs_u32_acq_high_no_sync",
+			dims:          crossCTA,
+			mode:          103,
+			wantKind:      HazardGlobalRace,
+			wantMixedAtom: true,
+			wantPlainData: true,
+			wantOut0:      0x87654321,
+			checkOut0:     true,
+		},
+
+		// Negative controls: shared memory.
+		{
+			name: "shared_u32_vs_u32_same_base_ok",
+			dims: sameCTA,
+			mode: 4,
+		},
+		{
+			name: "shared_u64_vs_u64_same_base_ok",
+			dims: sameCTA,
+			mode: 5,
+		},
+		{
+			name:       "shared_u32_adjacent_p_and_p4_ok",
+			dims:       sameCTA,
+			mode:       6,
+			wantZeroL2: true,
+		},
+		{
+			name:      "shared_u64_rel_vs_u64_acq_sync_ok",
+			dims:      sameCTA,
+			mode:      7,
+			wantOut0:  0xabcdef01,
+			checkOut0: true,
+		},
+
+		// Negative controls: global memory (cross-CTA).
+		{
+			name: "global_u32_vs_u32_same_base_ok",
+			dims: crossCTA,
+			mode: 104,
+		},
+		{
+			name: "global_u64_vs_u64_same_base_ok",
+			dims: crossCTA,
+			mode: 105,
+		},
+		{
+			name:       "global_u32_adjacent_p_and_p4_ok",
+			dims:       crossCTA,
+			mode:       106,
+			wantZeroL2: true,
+		},
+		{
+			name:      "global_u64_rel_vs_u64_acq_sync_ok",
+			dims:      crossCTA,
+			mode:      107,
+			wantOut0:  0xabcdef01,
+			checkOut0: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := w.Run(ctx, DetLaunch{
+				Grid:    tc.dims.grid,
+				Block:   tc.dims.block,
+				SMCount: 48,
+				Scalars: []uint64{tc.mode},
+				Buffers: [][]byte{make([]byte, 16), make([]byte, 8), make([]byte, 8)},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if r.Status != DetOK {
+				t.Fatalf("status = %v, want %v (hazards=%+v)", r.Status, DetOK, r.Hazards)
+			}
+			if tc.checkOut0 {
+				if got := bytesToU32(r.Buffers[2])[0]; got != tc.wantOut0 {
+					t.Fatalf("out[0] = %#x, want %#x", got, tc.wantOut0)
+				}
+			}
+			if tc.wantKind == "" {
+				if len(r.Hazards) != 0 {
+					t.Fatalf("expected 0 hazards, got %+v", r.Hazards)
+				}
+				if tc.wantZeroL2 {
+					if nz := countNonZero(r.L2); nz != 0 {
+						t.Fatalf("expected 0 L2 conflicts for adjacent non-overlapping atomics, got %d", nz)
+					}
+				}
+				return
+			}
+			gotMixed := false
+			gotPlain := false
+			for _, h := range r.Hazards {
+				if h.Kind != tc.wantKind {
+					continue
+				}
+				if strings.Contains(h.Detail, "mixed-size atomic race") {
+					gotMixed = true
+				}
+				if strings.HasPrefix(h.Detail, "RAW race:") && h.ConflictKind == DetConflictRAW {
+					gotPlain = true
+				}
+			}
+			if tc.wantMixedAtom && !gotMixed {
+				t.Fatalf("expected %v mixed-size atomic race hazard, got %+v", tc.wantKind, r.Hazards)
+			}
+			if tc.wantPlainData && !gotPlain {
+				t.Fatalf("expected %v plain payload RAW race (mixed-size atomic must not establish happens-before), got %+v", tc.wantKind, r.Hazards)
+			}
+		})
+	}
+}
