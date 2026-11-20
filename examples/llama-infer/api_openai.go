@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -379,8 +378,6 @@ func (s *TelemetryServer) handleV1Models(w http.ResponseWriter, r *http.Request)
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-var completionSeq atomic.Uint64
-
 func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	requestStarted := time.Now()
 	w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -498,7 +495,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 		return
 	}
 
-	reqID := fmt.Sprintf("chatcmpl-%d-%d", time.Now().UnixNano(), completionSeq.Add(1))
+	reqID := newRequestID("chatcmpl")
 	created := time.Now().Unix()
 	releaseSlot := func() {}
 	if !target.Local || s.continuous == nil {

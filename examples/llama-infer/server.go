@@ -958,7 +958,7 @@ func (s *TelemetryServer) handleMeshSync(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	jobID := fmt.Sprintf("sync-%d", time.Now().UnixNano())
+	jobID := newRequestID("sync")
 	job := &SyncJobStatus{
 		ID:           jobID,
 		ModelID:      req.ModelID,
@@ -1298,7 +1298,7 @@ func (s *TelemetryServer) handleRuntimeSpeculation(w http.ResponseWriter, r *htt
 		http.Error(w, "target_node_id must identify a remote node", http.StatusBadRequest)
 		return
 	}
-	releaseSlot, err := s.acquireRequestSlot(r.Context(), fmt.Sprintf("speculation-%d", time.Now().UnixNano()), "", "paired_speculation", false)
+	releaseSlot, err := s.acquireRequestSlot(r.Context(), newRequestID("speculation"), "", "paired_speculation", false)
 	if err != nil {
 		http.Error(w, "request canceled while waiting for inference slot", http.StatusRequestTimeout)
 		return
