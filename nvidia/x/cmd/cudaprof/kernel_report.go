@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/isa/sass"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof/limiter"
 	"github.com/tmc/lib/nvidia/x/obs/cuptix"
 	"github.com/tmc/lib/nvidia/x/obs/diag"
 	"github.com/tmc/lib/nvidia/x/obs/iket"
@@ -151,7 +152,12 @@ type KernelProfileReport struct {
 	WarpStalls        WarpStallSection         `json:"warp_stalls"`
 	SourceAttribution SourceAttributionSection `json:"source_attribution"`
 	IKETStages        IKETStageSection         `json:"iket_stages"`
-	Unavailable       []string                 `json:"unavailable,omitempty"`
+
+	// Limiter is the limiter verdict on the same counters and samples:
+	// what bounds the kernel and the changes that could move it.
+	Limiter *limiter.Verdict `json:"limiter,omitempty"`
+
+	Unavailable []string `json:"unavailable,omitempty"`
 }
 
 // Has reports whether the report determined metric, named as in
@@ -326,6 +332,10 @@ type KernelCandidateDiff struct {
 	CriticalPathSpeedupX    float64              `json:"critical_path_speedup_x"`
 	SectionDeltas           []SectionMetricDelta `json:"section_deltas"`
 	StageDeltas             []IKETStageDelta     `json:"stage_deltas,omitempty"`
+
+	// Limiter says which limiter moved. With one report per side its
+	// noise is unknown; compare repeated verdicts with limiter.Compare.
+	Limiter *limiter.Comparison `json:"limiter,omitempty"`
 }
 
 // BuildKernelReport combines cuptirange counters, cuptipcsampling warp stall
@@ -657,7 +667,13 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		val = defaultKernelValidity(in, totalPCSamples)
 	}
 
+	verdict, err := limiter.Diagnose(limiterInput(in, devName, counters))
+	if err != nil {
+		return nil, fmt.Errorf("kernel report limiter: %w", err)
+	}
+
 	return &KernelProfileReport{
+		Limiter:           verdict,
 		Validity:          val,
 		KernelName:        in.KernelName,
 		DeviceName:        devName,
@@ -671,6 +687,42 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		IKETStages:        iketSection,
 		Unavailable:       dedupe(unavailable),
 	}, nil
+}
+
+// limiterInput is the limiter's view of a kernel report input. Residency
+// stays as given: the limiter notes an unknown one rather than assuming
+// device memory.
+func limiterInput(in KernelReportInput, device string, counters map[string]float64) limiter.Input {
+	li := limiter.Input{
+		Kernel:    in.KernelName,
+		Device:    device,
+		Arch:      in.Arch,
+		Residency: in.Residency,
+		Ceiling:   in.Ceiling,
+		Metrics:   counters,
+	}
+	if c := in.OccupancyConfig; c != nil {
+		li.Launch = limiter.Launch{
+			Grid:               [3]int{c.GridSize, 1, 1},
+			Block:              [3]int{c.BlockSize, 1, 1},
+			RegistersPerThread: c.RegistersPerThread,
+			SharedBytes:        c.StaticSharedBytes + c.DynamicSharedBytes,
+		}
+	}
+	for _, sm := range in.PCSamples {
+		if li.Stalls == nil {
+			li.Stalls = map[string]uint64{}
+		}
+		li.Stalls["selected"] += sm.Selected
+		for _, st := range sm.Stalls {
+			name := st.RawName
+			if name == "" {
+				name = st.Name
+			}
+			li.Stalls[name] += st.Samples
+		}
+	}
+	return li
 }
 
 func sampleTotalFor(sm cuptix.SASSMetric) uint64 {
@@ -856,7 +908,7 @@ func buildOccupancySection(counters map[string]float64, arch string, cfg *Occupa
 	)
 
 	var blockLimitWarps, regLimitWarps, sharedLimitWarps, activeBlocks int
-	limiter := ""
+	occLimiter := ""
 	known := cfg != nil && cfg.BlockSize > 0 && lim.warps > 0
 	if known {
 		warpsPerBlock := (cfg.BlockSize + 31) / 32
@@ -902,13 +954,13 @@ func buildOccupancySection(counters map[string]float64, arch string, cfg *Occupa
 			minLimit := min(blockLimitWarps, regLimitWarps, sharedLimitWarps)
 			switch {
 			case regLimitWarps == minLimit && regLimitWarps < lim.warps:
-				limiter = "registers"
+				occLimiter = "registers"
 			case sharedLimitWarps == minLimit && sharedLimitWarps < lim.warps:
-				limiter = "shared_memory"
+				occLimiter = "shared_memory"
 			case blockLimitWarps == minLimit && blockLimitWarps < lim.warps:
-				limiter = "block_size"
+				occLimiter = "block_size"
 			default:
-				limiter = "warps_per_sm"
+				occLimiter = "warps_per_sm"
 			}
 		}
 	} else {
@@ -956,7 +1008,7 @@ func buildOccupancySection(counters map[string]float64, arch string, cfg *Occupa
 		BlockLimitWarps:         blockLimitWarps,
 		RegisterLimitWarps:      regLimitWarps,
 		SharedMemLimitWarps:     sharedLimitWarps,
-		Limiter:                 limiter,
+		Limiter:                 occLimiter,
 		LimitsSource:            source,
 	}, unavailable
 }
@@ -1570,7 +1622,15 @@ func DiffKernelReports(base, cand *KernelProfileReport, _ *iket.DAG) (*KernelCan
 		}
 	}
 
+	var lim *limiter.Comparison
+	if base.Limiter != nil && cand.Limiter != nil {
+		var err error
+		if lim, err = limiter.Compare([]*limiter.Verdict{base.Limiter}, []*limiter.Verdict{cand.Limiter}); err != nil {
+			return nil, err
+		}
+	}
 	return &KernelCandidateDiff{
+		Limiter:                 lim,
 		Validity:                mergeValidities(base.Validity, cand.Validity),
 		BaseKernel:              base.KernelName,
 		CandidateKernel:         cand.KernelName,
@@ -1606,6 +1666,24 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 			return "unavailable"
 		}
 		return fmt.Sprintf(format, v)
+	}
+
+	if v := r.Limiter; v != nil {
+		fmt.Fprintf(tw, "== Limiter ==\n")
+		fmt.Fprintf(tw, "Limiter:\t%s (confidence %.2f)\n", v.Limiter, v.Confidence)
+		for _, e := range v.Evidence {
+			if e.Fraction == 0 || strings.HasPrefix(e.Name, "stall.") && e.Fraction < 0.05 {
+				continue
+			}
+			fmt.Fprintf(tw, "  %s:\t%.2f %s (%.0f%% %s)\n", e.Name, e.Value, e.Unit, 100*e.Fraction, e.Basis)
+		}
+		for i, a := range v.Actions {
+			fmt.Fprintf(tw, "Action %d:\t%s: %s\n", i+1, a.ID, a.Text)
+		}
+		for _, n := range v.Notes {
+			fmt.Fprintf(tw, "Note:\t%s\n", n)
+		}
+		fmt.Fprintln(tw)
 	}
 
 	fmt.Fprintf(tw, "== 1. Speed of Light (SoL) ==\n")
@@ -1649,9 +1727,9 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 
 	occ := r.Occupancy
 	maxWarps := metric("occupancy.max_warps_per_sm", "%.0f", float64(occ.MaxWarpsPerSM))
-	limiter := occ.Limiter
+	occLimiter := occ.Limiter
 	if !r.Has("occupancy.limiter") {
-		limiter = "unavailable"
+		occLimiter = "unavailable"
 	}
 	limitsSource := occ.LimitsSource
 	if limitsSource == "" {
@@ -1665,7 +1743,7 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 		metric("occupancy.achieved_occupancy_pct", "%.2f%%", occ.AchievedOccupancyPct),
 		metric("occupancy.achieved_active_warps_per_sm", "%.1f", occ.AchievedActiveWarps), maxWarps)
 	fmt.Fprintf(tw, "Warp Limiters:\tlimiter=%s (block=%s, registers=%s, shared=%s warps/SM, active_blocks=%s)\n",
-		limiter,
+		occLimiter,
 		metric("occupancy.block_limit_warps", "%.0f", float64(occ.BlockLimitWarps)),
 		metric("occupancy.register_limit_warps", "%.0f", float64(occ.RegisterLimitWarps)),
 		metric("occupancy.shared_mem_limit_warps", "%.0f", float64(occ.SharedMemLimitWarps)),
