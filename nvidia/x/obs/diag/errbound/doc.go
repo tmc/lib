@@ -31,5 +31,11 @@
 // established at all, [Bounds.Certify] abstains rather than accepting. A
 // bound on one input says nothing about the next, and a kernel that ignores
 // part of its input can be within bound on inputs where that part does not
-// matter.
+// matter. [Check] therefore certifies several inputs and adds probes: for
+// each group of input elements (each half of every axis, the last index of
+// every axis, one random element) it shifts the group and certifies the
+// shifted input, which catches kernels that skip or estimate part of a
+// reduction, and it requires outputs that do not depend on the group, by
+// the graph's structure, to stay unchanged, which catches kernels that read
+// inputs they must not, such as future tokens.
 package errbound

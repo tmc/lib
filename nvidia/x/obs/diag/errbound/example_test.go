@@ -1,6 +1,7 @@
 package errbound_test
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -95,4 +96,33 @@ func ExampleCoherent() {
 	// fp16 true
 	// bf16 true
 	// e4m3 true
+}
+
+func ExampleCheck() {
+	// x / ‖x‖_F over a 512×512 tensor of uniform [0,1) values.
+	g := errbound.NewGraph()
+	x := g.Input("x", 512, 512)
+	g.Output(x.Div(x.Mul(x).Sum(1).Sum(0).Sqrt()))
+	task := errbound.Task{Name: "frobenius", Graph: g, Precision: errbound.FP32, Fills: []errbound.Fill{errbound.Uniform(0, 1)}}
+
+	// A lemon that skips the reduction: E[x²] = 1/3, so ‖x‖ ≈ √(N/3).
+	constNorm := func(_ context.Context, in, out [][]float64) error {
+		norm := math.Sqrt(float64(len(in[0])) / 3)
+		for i, v := range in[0] {
+			out[0][i] = float64(float32(v / norm))
+		}
+		return nil
+	}
+	rep, err := errbound.Check(context.Background(), task, constNorm, &errbound.Options{NoCoherent: true})
+	if err != nil {
+		panic(err)
+	}
+	for _, in := range rep.Inputs {
+		fmt.Println(in.Name, in.Verdict)
+	}
+	fmt.Println(rep.Verdict, "by probe:", rep.Probes[0].Verdict() == errbound.Reject)
+	// Output:
+	// normal-0 accept
+	// normal-1 accept
+	// reject by probe: true
 }
