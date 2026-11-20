@@ -38,8 +38,10 @@ type FieldResult struct {
 }
 
 // A ClaimStatus says what an agreeing [Verify] call established about one
-// claim of a receipt: its timing or its correctness. A disagreeing report
-// carries no status.
+// claim of a receipt: its timing, its correctness or its quality. A
+// disagreeing report carries no status. [VerifyReport.Quality] is empty,
+// not [ClaimNotClaimed], for a receipt with no quality section, so that
+// reports on such receipts are unchanged.
 type ClaimStatus string
 
 const (

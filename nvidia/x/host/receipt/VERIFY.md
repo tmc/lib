@@ -129,7 +129,7 @@ worse than the baseline with the observed noise; Verify recomputes it from
 the score files.
 
 `min_n` must meet the floor: `min_n >= 100`, and `min_n * max_drop >= 3`
-(exactly) for a bounded metric. Rules:
+(exactly, on `max_drop`'s shortest decimal) for a bounded metric. Rules:
 
 - Step 2: `Validate` checks the section's consistency (README §5) and that a
   `paired-quality` check is listed iff the section is present. The check's

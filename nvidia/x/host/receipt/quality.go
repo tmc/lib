@@ -3,6 +3,7 @@ package receipt
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -231,7 +232,9 @@ func PairedQualityGateDigest(q Quality) string {
 
 // QualityFloor reports whether n items are enough for a [Quality] section
 // under metric to PASS with largest accepted drop maxDrop: n >= [MinQualityN]
-// and, for a bounded metric, n * maxDrop >= 3, computed exactly.
+// and, for a bounded metric, n * maxDrop >= 3, computed exactly on the
+// shortest decimal that names maxDrop (its JSON text), so 100 items meet
+// the floor at 0.03.
 //
 // The second condition is the rule of three. When no item changes, the
 // bootstrap interval collapses to [0, 0], yet zero changes in n items still
@@ -248,9 +251,19 @@ func QualityFloor(metric QualityMetric, n int64, maxDrop float64) bool {
 	if math.IsNaN(maxDrop) || math.IsInf(maxDrop, 0) || maxDrop <= 0 {
 		return false
 	}
-	x := new(big.Rat).SetFloat64(maxDrop)
+	x := decimalRat(maxDrop)
 	x.Mul(x, new(big.Rat).SetInt64(n))
 	return x.Cmp(big.NewRat(3, 1)) >= 0
+}
+
+// decimalRat returns the exact value of the shortest decimal that names
+// the finite x.
+func decimalRat(x float64) *big.Rat {
+	r, ok := new(big.Rat).SetString(strconv.FormatFloat(x, 'g', -1, 64))
+	if !ok {
+		panic("receipt: unparsable float " + strconv.FormatFloat(x, 'g', -1, 64))
+	}
+	return r
 }
 
 // DecideQuality returns the verdict for n items with interval ci95 of the
@@ -449,8 +462,13 @@ func SummarizePairedQuality(items []string, base, cand []float64, q *Quality) er
 		order[i] = i
 		w[i] = worsening(q.Metric, base[i], cand[i])
 	}
-	// Worst first; ties by item, which is the input order.
-	slices.SortStableFunc(order, func(i, j int) int { return cmpFloat(w[j], w[i]) })
+	// Worst first; ties by item ID.
+	slices.SortFunc(order, func(i, j int) int {
+		if c := cmp.Compare(w[j], w[i]); c != 0 {
+			return c
+		}
+		return strings.Compare(items[i], items[j])
+	})
 	sorted := slices.Clone(w)
 	slices.Sort(sorted)
 	n := len(sorted)
@@ -469,12 +487,15 @@ func SummarizePairedQuality(items []string, base, cand []float64, q *Quality) er
 	return nil
 }
 
-// ReadScores parses a score file: one JSON object per line,
+// readScores parses a score file: one JSON object per line,
 // {"item": ID, "score": X}, for one scored attempt at one item. ID is a
-// string or a number; blank lines are skipped. An item may appear more than
-// once (several runs); ReadScores returns each item's scores in file order.
-func ReadScores(data []byte) (map[string][]float64, error) {
+// string or a number, named by the number's JSON text; a file may not
+// use both the string "7" and the number 7. Blank lines are skipped. An
+// item may appear more than once (several runs); readScores returns each
+// item's scores in file order.
+func readScores(data []byte) (map[string][]float64, error) {
 	scores := make(map[string][]float64)
+	numeric := make(map[string]bool)
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 1<<20), 1<<24)
 	line := 0
@@ -495,10 +516,14 @@ func ReadScores(data []byte) (map[string][]float64, error) {
 		if x.Score == nil || math.IsNaN(*x.Score) || math.IsInf(*x.Score, 0) {
 			return nil, fmt.Errorf("scores line %d: need a finite score", line)
 		}
-		id, err := itemID(x.Item)
+		id, isNum, err := itemID(x.Item)
 		if err != nil {
 			return nil, fmt.Errorf("scores line %d: %w", line, err)
 		}
+		if was, ok := numeric[id]; ok && was != isNum {
+			return nil, fmt.Errorf("scores line %d: item %s is both a string and a number", line, id)
+		}
+		numeric[id] = isNum
 		scores[id] = append(scores[id], *x.Score)
 	}
 	if err := sc.Err(); err != nil {
@@ -510,36 +535,35 @@ func ReadScores(data []byte) (map[string][]float64, error) {
 	return scores, nil
 }
 
-func itemID(raw json.RawMessage) (string, error) {
+// itemID returns the ID that raw names and whether raw is a number.
+func itemID(raw json.RawMessage) (string, bool, error) {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		return "s:" + s, nil
+		return s, false, nil
 	}
 	var n json.Number
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&n); err == nil {
-		return "n:" + n.String(), nil
+		return n.String(), true, nil
 	}
-	return "", errors.New("item must be a string or a number")
+	return "", false, errors.New("item must be a string or a number")
 }
 
-// PairScores averages each item's runs and returns the items, ordered, and
+// pairScores averages each item's runs and returns the items, sorted, and
 // their baseline and candidate scores. Both maps must hold the same items.
-func PairScores(base, cand map[string][]float64) (items []string, b, c []float64, err error) {
+func pairScores(base, cand map[string][]float64) (items []string, b, c []float64, err error) {
 	if len(base) != len(cand) {
 		return nil, nil, nil, fmt.Errorf("pair scores: baseline scores %d items, candidate %d", len(base), len(cand))
 	}
-	keys := make([]string, 0, len(base))
 	for id := range base {
 		if _, ok := cand[id]; !ok {
-			return nil, nil, nil, fmt.Errorf("pair scores: item %s scored for the baseline only", id[2:])
+			return nil, nil, nil, fmt.Errorf("pair scores: item %q scored for the baseline only", id)
 		}
-		keys = append(keys, id)
+		items = append(items, id)
 	}
-	slices.Sort(keys)
-	for _, id := range keys {
-		items = append(items, id[2:])
+	slices.Sort(items)
+	for _, id := range items {
 		b = append(b, mean(base[id]))
 		c = append(c, mean(cand[id]))
 	}
@@ -575,15 +599,15 @@ func (s ScoreFiles) RunQuality(_ context.Context, r *Receipt) (*Quality, error) 
 	if d := DigestBytes(s.Cand); d != q.CandScoresSHA256 {
 		return nil, fmt.Errorf("run quality: candidate scores digest %s, receipt says %s", d, q.CandScoresSHA256)
 	}
-	bs, err := ReadScores(s.Base)
+	bs, err := readScores(s.Base)
 	if err != nil {
 		return nil, fmt.Errorf("run quality: baseline %w", err)
 	}
-	cs, err := ReadScores(s.Cand)
+	cs, err := readScores(s.Cand)
 	if err != nil {
 		return nil, fmt.Errorf("run quality: candidate %w", err)
 	}
-	items, b, c, err := PairScores(bs, cs)
+	items, b, c, err := pairScores(bs, cs)
 	if err != nil {
 		return nil, fmt.Errorf("run quality: %w", err)
 	}
@@ -638,8 +662,11 @@ func (q *Quality) validate() error {
 	if q.MaxItemDrop != 0 && q.Metric.Bounded() {
 		return fmt.Errorf("quality.max_item_drop is set for bounded metric %s, where one changed item is a whole unit", q.Metric)
 	}
-	if q.MinBaseMean != 0 && !(q.Metric.Bounded() && q.Metric.HigherIsBetter() && q.MinBaseMean > 0 && q.MinBaseMean <= 1) {
-		return fmt.Errorf("quality.min_base_mean=%v: want 0, or a floor in (0, 1] for a bounded higher-is-better metric, not %s", q.MinBaseMean, q.Metric)
+	if q.MinBaseMean != 0 && !(q.Metric.Bounded() && q.Metric.HigherIsBetter()) {
+		return fmt.Errorf("quality.min_base_mean is set for metric %s; it applies only to a bounded higher-is-better metric", q.Metric)
+	}
+	if q.MinBaseMean != 0 && !(q.MinBaseMean > 0 && q.MinBaseMean <= 1) {
+		return fmt.Errorf("quality.min_base_mean=%v must lie in (0, 1]", q.MinBaseMean)
 	}
 	if q.N <= 0 {
 		return fmt.Errorf("quality.n=%d must be positive", q.N)
@@ -693,8 +720,8 @@ func (q *Quality) validate() error {
 	}
 	want, detail := q.Decide()
 	if q.Verdict != want {
-		return fmt.Errorf("quality.verdict=%s contradicts n=%d, min_n=%d, ci95=[%v, %v], max_drop=%v, tail.max=%v, planted_verdict=%s (want %s)",
-			q.Verdict, q.N, q.MinN, q.CI95[0], q.CI95[1], q.MaxDrop, q.Tail.Max, q.Power.PlantedVerdict, want)
+		return fmt.Errorf("quality.verdict=%s contradicts n=%d, min_n=%d, ci95=[%v, %v], max_drop=%v, tail.max=%v, base_mean=%v, min_base_mean=%v, planted_verdict=%s (want %s)",
+			q.Verdict, q.N, q.MinN, q.CI95[0], q.CI95[1], q.MaxDrop, q.Tail.Max, q.BaseMean, q.MinBaseMean, q.Power.PlantedVerdict, want)
 	}
 	if q.Detail != detail {
 		return fmt.Errorf("quality.detail=%q, want %q", q.Detail, detail)
@@ -732,29 +759,19 @@ func (q *Quality) validateEvidence() error {
 	if want := min(int64(QualityWorstItems), q.N); int64(len(q.Worst)) != want {
 		return fmt.Errorf("quality.worst holds %d items, want %d", len(q.Worst), want)
 	}
-	prev := math.Inf(1)
+	prev, prevItem := math.Inf(1), ""
 	for i, it := range q.Worst {
 		w := worsening(q.Metric, it.Base, it.Cand)
-		if !isFinite(w) || w > prev {
+		if !isFinite(w) || w > prev || i > 0 && w == prev && it.Item <= prevItem {
 			return fmt.Errorf("quality.worst[%d] is out of order", i)
 		}
+		prev, prevItem = w, it.Item
 		if i == 0 && w != t.Max {
 			return fmt.Errorf("quality.worst[0] worsens by %v, want tail.max=%v", w, t.Max)
 		}
 		if m, bad := containsHostPath(it.Item); bad {
 			return fmt.Errorf("quality.worst[%d].item contains host path %q", i, m)
 		}
-		prev = w
 	}
 	return nil
-}
-
-func cmpFloat(a, b float64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }

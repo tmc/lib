@@ -241,8 +241,10 @@ only when the map is empty). Standard gate parameter maps:
    `pcg_stream="0x9e3779b97f4a7c15"`, `rounds`,
    `statistic="median_speedup_ci95_lower"`, `warmup`.
 4. **`paired-quality`**: `bootstrap_resamples`, `eval_digest`, `k` (only for
-   `recall_at_k`), `max_drop` (`%g` shortest decimal), `metric`, `min_n`,
-   `n`, `pcg_stream="0x9e3779b97f4a7c15"`, `seed`,
+   `recall_at_k`), `max_drop` (`%g` shortest decimal), `max_item_drop`
+   (`%g`, only when set), `metric`, `min_base_mean` (`%g`, only when set),
+   `min_n`, `n`, `pcg_stream="0x9e3779b97f4a7c15"`,
+   `power="planted_shift_2x_max_drop"`, `seed`,
    `statistic="mean_paired_delta_ci95_percentile"`.
 
 `quality.eval_digest` uses the same encoding with name `"quality-eval"` and
@@ -388,7 +390,8 @@ statistic is the mean over items of the change, candidate minus baseline.
    `[means[int(0.025*B)], means[int(0.975*B)-1]]`. Means are computed the
    same way, by summing in order.
 4. **Floor.** `min_n` MUST satisfy `min_n >= 100` and, for a bounded metric,
-   `min_n * max_drop >= 3`, computed exactly. The second condition is the
+   `min_n * max_drop >= 3`, computed exactly on `max_drop`'s shortest
+   decimal (its JSON text), so `100 * 0.03` meets it. The second condition is the
    rule of three. When no item changes, the interval collapses to `[0, 0]`,
    yet zero changes in `n` items still allow a rate of change up to about
    `3/n` at 95% confidence. With `max_drop = 0` a bounded metric can never
@@ -408,8 +411,8 @@ statistic is the mean over items of the change, candidate minus baseline.
      `ceil(0.99 n) - 1` of `w` sorted ascending), `max`, and `over`, the
      count of items with `w[i] > max_drop`. A mean hides one bad item; the
      tail does not. Maxima compare only at equal `n`.
-   - `worst`: the `min(5, n)` items with the largest `w`, ties by item
-     order, each with its averaged `base` and `cand` scores.
+   - `worst`: the `min(5, n)` items with the largest `w`, ties by item ID
+     (byte order), each with its averaged `base` and `cand` scores.
    - `max_item_drop` (optional, continuous metrics only): a single-item
      floor.
    - `min_base_mean` (optional, `exact_match` and `recall_at_k` only, in

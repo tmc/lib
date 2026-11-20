@@ -38,3 +38,6 @@ Q27-reference-floor-flipped	x/host/receipt/quality.go	q.BaseMean < q.MinBaseMean
 Q28-floor-off-digest	x/host/receipt/quality.go	p["min_base_mean"] = strconv.FormatFloat(q.MinBaseMean, 'g', -1, 64)	_ = q.MinBaseMean
 Q29-floor-unvalidated	x/host/receipt/quality.go	if q.MinBaseMean != 0 && !(q.Metric.Bounded()	if false && !(q.Metric.Bounded()
 Q30-verify-floor-from-runner	x/host/receipt/verify.go	o.MinBaseMean = q.Metric, q.MinN, q.MaxDrop, q.MaxItemDrop, q.MinBaseMean	o.MinBaseMean = q.Metric, q.MinN, q.MaxDrop, q.MaxItemDrop, 0
+Q31-item-kind-unchecked	x/host/receipt/quality.go	if was, ok := numeric[id]; ok && was != isNum {	if false {
+Q32-worst-ties-unordered	x/host/receipt/quality.go	return strings.Compare(items[i], items[j])\n\t})	return 0\n\t})
+Q33-worst-tie-order-unchecked	x/host/receipt/quality.go	w == prev && it.Item <= prevItem {	w == prev && it.Item < prevItem && false {

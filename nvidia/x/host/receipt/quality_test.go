@@ -37,12 +37,13 @@ func TestQualityFloor(t *testing.T) {
 		{"NaN", receipt.MetricExactMatch, 1000, math.NaN(), false},
 		{"Inf", receipt.MetricExactMatch, 1000, math.Inf(1), false},
 		{"negative", receipt.MetricExactMatch, 1000, -1, false},
-		// 0.1 is slightly above 1/10 in binary64, so 30 * 0.1 >= 3 exactly.
 		{"0.1 at 30 fails MinQualityN", receipt.MetricExactMatch, 30, 0.1, false},
 		{"0.1 at 100", receipt.MetricExactMatch, 100, 0.1, true},
-		// 0.03 is slightly below 3/100, so 100 * 0.03 < 3: exact, not rounded.
-		{"0.03 at 100 is below", receipt.MetricExactMatch, 100, 0.03, false},
-		{"0.03 at 101", receipt.MetricExactMatch, 101, 0.03, true},
+		// The floor reads max_drop as its shortest decimal: binary64 0.03
+		// is slightly below 3/100, but 100 * 0.03 meets the floor.
+		{"0.03 at 100", receipt.MetricExactMatch, 100, 0.03, true},
+		{"0.0075 at 399 is below", receipt.MetricExactMatch, 399, 0.0075, false},
+		{"0.0075 at 400", receipt.MetricExactMatch, 400, 0.0075, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -283,6 +284,11 @@ func TestQualityValidateRejects(t *testing.T) {
 		{"tail over", func(r *receipt.Receipt) { r.Quality.Tail.Over = 3 }, "quality.tail"},
 		{"worst count", func(r *receipt.Receipt) { r.Quality.Worst = r.Quality.Worst[:2] }, "quality.worst holds"},
 		{"tail max off the worst item", func(r *receipt.Receipt) { r.Quality.Tail.Max = r.Quality.MaxDrop / 2 }, "quality.worst[0]"},
+		{"worst ties out of ID order", func(r *receipt.Receipt) {
+			w := slices.Clone(r.Quality.Worst)
+			w[0], w[1] = w[1], w[0]
+			r.Quality.Worst = w
+		}, "quality.worst[1] is out of order"},
 		{"max_item_drop bounded", func(r *receipt.Receipt) { r.Quality.MaxItemDrop = 0.5 }, "max_item_drop"},
 		{"min_base_mean above 1", func(r *receipt.Receipt) { r.Quality.MinBaseMean = 1.5 }, "min_base_mean"},
 		{"min_base_mean negative", func(r *receipt.Receipt) { r.Quality.MinBaseMean = -0.1 }, "min_base_mean"},
@@ -413,6 +419,41 @@ func TestVerifyQualityBaseFloor(t *testing.T) {
 				t.Fatalf("agree=%v quality=%s fields=%+v", rep.Agree, rep.Quality, rep.Fields)
 			}
 		})
+	}
+}
+
+// TestScoreFileItems checks that items keep the IDs their score files
+// give them, whatever their length or prefix, and that one ID may not be
+// both a string and a number.
+func TestScoreFileItems(t *testing.T) {
+	ctx := context.Background()
+	lines := func(items ...string) []byte {
+		var b bytes.Buffer
+		for i, it := range items {
+			fmt.Fprintf(&b, `{"item":%s,"score":%d}`+"\n", it, i%2)
+		}
+		return b.Bytes()
+	}
+	// The odd lines ("s:x", "n:7", "b") worsen by 1, the rest by 0; ties
+	// come out in ID order.
+	base := lines(`"a"`, `"s:x"`, `7`, `"n:7"`, `"q0001"`, `"b"`)
+	cand := []byte(strings.ReplaceAll(string(base), `"score":1`, `"score":0`))
+	q := newQuality(receipt.MetricExactMatch, 0, 100, 0.03, base, cand)
+	got, err := (receipt.ScoreFiles{Base: base, Cand: cand}).RunQuality(ctx, &receipt.Receipt{Quality: q})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []string
+	for _, it := range got.Worst {
+		items = append(items, it.Item)
+	}
+	if want := []string{"b", "n:7", "s:x", "7", "a"}; !slices.Equal(items, want) {
+		t.Errorf("worst items %q, want %q", items, want)
+	}
+	mixed := lines(`"7"`, `7`)
+	q = newQuality(receipt.MetricExactMatch, 0, 100, 0.03, mixed, mixed)
+	if _, err := (receipt.ScoreFiles{Base: mixed, Cand: mixed}).RunQuality(ctx, &receipt.Receipt{Quality: q}); err == nil || !strings.Contains(err.Error(), "both a string and a number") {
+		t.Fatalf("RunQuality = %v, want a string-and-number error", err)
 	}
 }
 
