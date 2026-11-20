@@ -121,6 +121,7 @@ func mkUnits() []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; no options add to it
 	native := func(fn string) string { return mkLaunch("native_exec.go", fn) }
 	serve := func(fn string) string { return mkLaunch("serve_step.go", fn) }
+	f32 := func(fn string) string { return mkLaunch("serve_step_f32.go", fn) }
 
 	// kernels.cu leaves MK_CTA_THREADS at its default (kernels.cu:70-72);
 	// no compile of it passes a define.
@@ -138,16 +139,18 @@ func mkUnits() []unit {
 		attnTile := mkServeAttentionTile(arch, 8, 128, mkInt("defaultServeMaxSeqLen"), attnThreads)
 		attnSmem := mkServeAttentionSmem(8, 128, attnTile, attnThreads)
 		return unit{
-			// NewCheckpointServeStep (serve_step.go:443), reached from mk
+			// NewCheckpointServeStep (serve_step.go:429), reached from mk
 			// serve (serve.go:870) and mk infer (infer.go:1405), compiles
-			// serve_step.cu with nvrtcx.WithDeviceArch and no options.
+			// serve_step.cu with serve_step_f32.cu appended, with
+			// nvrtcx.WithDeviceArch and no options, for either compute
+			// dtype; the float32 step binds the second file's kernels too.
 			// BatchEngine.LoadCandidate (serve_step.go:1882) loads a
 			// caller's image of the same kernels; that one is the
 			// caller's.
 			name:   "mk/serve-step",
 			archs:  []string{arch},
 			flags:  std17,
-			source: mkFile("serve_step.cu"),
+			source: concat(mkFile("serve_step.cu"), mkFile("serve_step_f32.cu")),
 			kernels: []kernel{
 				{entry: "ServeEmbed", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeRMSNorm", block: 256, launcher: serve("launchGraphBody")},
@@ -159,6 +162,14 @@ func mkUnits() []unit {
 				{entry: "ServeSwiGLU", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeL2Prefetch", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeArgmax", block: 1024, launcher: serve("launchGraphBody")},
+				{entry: "ServeRMSNormF32", block: 256, launcher: f32("launchGraphBodyF32")},
+				{entry: "ServeRoPEStoreF32", block: 256, launcher: f32("launchGraphBodyF32")},
+				// launchGraphBodyF32 requests attnShared, as launchGraphBody
+				// does: ServeAttentionF32 declares the same shared memory.
+				{entry: "ServeAttentionF32", block: attnThreads, declared: attnSmem, launcher: f32("launchGraphBodyF32"),
+					smem: mkPackage.request("serve_step_f32.go", "CheckpointServeStep.launchGraphBodyF32", "s.kf.Attention", "attnShared", attnSmem)},
+				{entry: "ServeSwiGLUF32", block: 256, launcher: f32("launchGraphBodyF32")},
+				{entry: "ServeMatmulW16", block: mkInt("serveMatmulWarps") * 32, launcher: f32("matmulF32")},
 			},
 		}
 	}
@@ -271,15 +282,13 @@ func mkUncompiled(file, v, accessor, tests string) string {
 }
 
 var mkSites = map[string]site{
-	mk + "/arch_ops.cu":   {n: 4, skip: mkUncompiled("arch_ops.cu", "archOpsCUSource", "ArchOpsCUSource", "arch_ops_test.go and arch_ops_rope_test.go (ropecheck.Check, a regexp check)")},
-	mk + "/kernels.cu":    {n: 23, units: []string{"mk/kernels"}},
-	mk + "/moe_ops.cu":    {n: 35, skip: mkTestOnly("moe_ops.cu", "embeddedMoEOpsKernelsCU", "MoEOpsKernelsCUSource", "moe_ops_native_test.go")},
-	mk + "/paged_kv.cu":   {n: 3, skip: mkUncompiled("paged_kv.cu", "pagedKVCUSource", "PagedKVCUSource", "paged_kv_test.go")},
-	mk + "/sampling.cu":   {n: 3, skip: mkUncompiled("sampling.cu", "samplingCUSource", "SamplingCUSource", "infer_test.go")},
-	mk + "/serve_step.cu": {n: 7, units: []string{"mk/serve-step"}},
-	mk + "/serve_step_f32.cu": {n: 5, gap: "built at run time by NewCheckpointServeStep (serve_step.go) for the float32-compute step: " +
-		"NVRTC compiles serve_step.cu with serve_step_f32.cu appended, and launchGraphBodyF32 and matmulF32 (serve_step_f32.go) launch its kernels; " +
-		"needs a unit over that combined source and a census re-record"},
+	mk + "/arch_ops.cu":       {n: 4, skip: mkUncompiled("arch_ops.cu", "archOpsCUSource", "ArchOpsCUSource", "arch_ops_test.go and arch_ops_rope_test.go (ropecheck.Check, a regexp check)")},
+	mk + "/kernels.cu":        {n: 23, units: []string{"mk/kernels"}},
+	mk + "/moe_ops.cu":        {n: 35, skip: mkTestOnly("moe_ops.cu", "embeddedMoEOpsKernelsCU", "MoEOpsKernelsCUSource", "moe_ops_native_test.go")},
+	mk + "/paged_kv.cu":       {n: 3, skip: mkUncompiled("paged_kv.cu", "pagedKVCUSource", "PagedKVCUSource", "paged_kv_test.go")},
+	mk + "/sampling.cu":       {n: 3, skip: mkUncompiled("sampling.cu", "samplingCUSource", "SamplingCUSource", "infer_test.go")},
+	mk + "/serve_step.cu":     {n: 7, units: []string{"mk/serve-step"}},
+	mk + "/serve_step_f32.cu": {n: 5, units: []string{"mk/serve-step"}},
 	mk + "/ssm_ops.cu":        {n: 3, skip: mkUncompiled("ssm_ops.cu", "ssmOpsCUSource", "SSMOpsCUSource", "ssm_ops_test.go")},
 	mk + "/verify_kernels.cu": {n: 9, skip: mkTestOnly("verify_kernels.cu", "verifyKernelsCUSource", "VerifyKernelsCUSource", "native_test.go")},
 }
