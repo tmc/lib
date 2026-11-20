@@ -10,6 +10,7 @@ package parityrun
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -37,14 +38,11 @@ type Case struct {
 	Inputs []Tensor
 }
 
-// Runtime pins the versions a run must observe. An empty field is not
-// checked; a version matches if it is equal to the pin or extends it by
-// further dot-separated components ("13.5" matches "13.5.0").
-type Runtime struct {
-	Python      string `json:"python,omitempty"`
-	Torch       string `json:"torch,omitempty"`
-	CUDAToolkit string `json:"cuda_toolkit,omitempty"`
-}
+// Runtime pins the runtime versions a run must observe, by run.json key:
+// "python", "torch", "torch_cuda" and "cuda_toolkit". Every pinned key
+// must equal the observed value exactly. A nil Runtime pins nothing, as
+// for a producer's first run.
+type Runtime map[string]string
 
 // An Edit replaces line Line (1-based) of a program, which must equal Old,
 // with New.
@@ -95,18 +93,17 @@ type Oracle struct {
 
 // Info is what a run observed, from the driver's run.json.
 type Info struct {
+	Exit          int                 `json:"exit"`
+	ErrorType     string              `json:"error_type,omitempty"`
 	DriverVersion string              `json:"driver_version"`
+	DriverSHA256  string              `json:"driver_sha256"`
 	Mode          string              `json:"mode"`
-	Status        string              `json:"status"`
-	Error         string              `json:"error"`
-	Traceback     string              `json:"traceback"`
 	DeviceName    string              `json:"device_name"`
-	GPUDriver     string              `json:"gpu_driver"`
+	GPUDriver     string              `json:"gpu_driver_version,omitempty"`
 	Python        string              `json:"python"`
 	Torch         string              `json:"torch"`
 	TorchCUDA     string              `json:"torch_cuda"`
 	CUDAToolkit   string              `json:"cuda_toolkit"`
-	NumPy         string              `json:"numpy"`
 	Threads       int                 `json:"threads"`
 	Calls         int                 `json:"calls"`
 	EnvKeys       []string            `json:"env_keys"`
@@ -115,24 +112,22 @@ type Info struct {
 
 // Runtime returns the versions the run observed.
 func (i *Info) Runtime() Runtime {
-	return Runtime{Python: i.Python, Torch: i.Torch, CUDAToolkit: i.CUDAToolkit}
-}
-
-// versionMatches reports whether got equals pin or extends it by
-// dot-separated components.
-func versionMatches(pin, got string) bool {
-	return pin == "" || got == pin || strings.HasPrefix(got, pin+".")
+	return Runtime{"python": i.Python, "torch": i.Torch, "torch_cuda": i.TorchCUDA, "cuda_toolkit": i.CUDAToolkit}
 }
 
 func checkRuntime(pin Runtime, got Runtime) error {
 	var bad []string
-	for _, f := range []struct{ name, pin, got string }{
-		{"python", pin.Python, got.Python},
-		{"torch", pin.Torch, got.Torch},
-		{"cuda_toolkit", pin.CUDAToolkit, got.CUDAToolkit},
-	} {
-		if !versionMatches(f.pin, f.got) {
-			bad = append(bad, fmt.Sprintf("%s %q, receipt pins %q", f.name, f.got, f.pin))
+	keys := make([]string, 0, len(pin))
+	for k := range pin {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		g, ok := got[k]
+		if !ok {
+			bad = append(bad, fmt.Sprintf("%s is pinned but is not a runtime key", k))
+		} else if g != pin[k] {
+			bad = append(bad, fmt.Sprintf("%s %q, receipt pins %q", k, g, pin[k]))
 		}
 	}
 	if len(bad) > 0 {

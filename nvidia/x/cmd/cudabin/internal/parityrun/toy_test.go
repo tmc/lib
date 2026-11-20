@@ -77,7 +77,7 @@ func bf16(f float32) uint16 {
 
 func toySubject(t *testing.T, file string) Subject {
 	return Subject{ID: "candidate", SHA256: toyFile(t, file), Hint: file, Entry: "Model",
-		Init: json.RawMessage(`["$N"]`), Env: map[string]string{}, Calls: 2,
+		Init: json.RawMessage(`[{"dim": "N"}]`), Env: map[string]string{}, Calls: 2,
 		Outputs: []Output{{Name: "o", DType: "bf16", Shape: []int64{toyN}}}}
 }
 
@@ -166,7 +166,7 @@ func TestToyErrors(t *testing.T) {
 		}, "no output topk_margin"},
 		{"runtime mismatch", func() error {
 			s := toySubject(t, "add.py")
-			s.Runtime.Torch = "0.0"
+			s.Runtime = Runtime{"torch": "0.0"}
 			_, _, err := r.RunSubject(ctx, s, toyCase())
 			return err
 		}, "runtime mismatch"},

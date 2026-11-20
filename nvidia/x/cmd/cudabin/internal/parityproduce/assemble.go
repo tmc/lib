@@ -3,6 +3,7 @@ package parityproduce
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,7 +48,7 @@ func (p *Producer) evidence() (*evidenceSet, error) {
 
 type evidenceSet struct {
 	runs    map[string]map[string]*Evidence // job id -> case id -> evidence
-	runtime *parityrun.Runtime
+	runtime parityrun.Runtime
 	device  string
 	gpuDrv  string
 	driver  string
@@ -56,9 +57,9 @@ type evidenceSet struct {
 func (es *evidenceSet) note(ev *Evidence, gpu bool) error {
 	rt := ev.Info.Runtime()
 	if es.runtime == nil {
-		es.runtime = &rt
-	} else if *es.runtime != rt {
-		return fmt.Errorf("%s %s on %s ran under runtime %+v, others under %+v", ev.Kind, ev.ID, ev.Case, rt, *es.runtime)
+		es.runtime = rt
+	} else if !maps.Equal(es.runtime, rt) {
+		return fmt.Errorf("%s %s on %s ran under runtime %v, others under %v", ev.Kind, ev.ID, ev.Case, rt, es.runtime)
 	}
 	if !gpu {
 		return nil
@@ -104,7 +105,7 @@ func (p *Producer) Skeleton() (map[string]any, error) {
 	subj := func(j *job, s *SubjectSpec) map[string]any {
 		m := map[string]any{
 			"kind": "program", "sha256": j.subject.SHA256, "source_hint": s.SourceHint,
-			"runtime":       map[string]string{"python": rt.Python, "torch": rt.Torch, "cuda_toolkit": rt.CUDAToolkit},
+			"runtime":       rt,
 			"driver_sha256": es.driver, "entry": s.Entry, "init": s.Init, "env": s.Env,
 			"process": map[string]any{"mode": "fresh_per_case", "calls": s.Calls, "recorded_call": s.RecordedCall},
 			"replay":  "run",

@@ -7,8 +7,8 @@ digests to be equal.
 
 Usage:
 
-    driver.py subject --file F --entry CLASS --init JSON --case DIR --calls N [--device D]
-    driver.py oracle  --file F --entry NAME  --case DIR [--init JSON] [--device D]
+    driver.py subject --file F --entry CLASS --init JSON --case DIR --calls N
+    driver.py oracle  --file F --entry CLASS|FUNC [--init JSON] --device cpu|cuda:0 --case DIR
 
 DIR/case.json holds the case:
 
@@ -21,29 +21,32 @@ row-major. Inputs are loaded on the CPU and then moved to the device, in
 the order check.py uses. They are passed to the entry positionally, in
 the order of "inputs".
 
-Subject mode instantiates CLASS(*init).to(device).eval() and, for each
-call 1..N, runs forward under torch.no_grad() and writes
+Subject mode runs on cuda:0. It instantiates CLASS(*init).to(device).eval()
+and, for each call 1..N, runs forward under torch.no_grad() and writes
 DIR/out/<call>/<name>.bin.
 
-Oracle mode does the same for one call. If NAME is a class, it is
-instantiated with --init (default []); if it is a function, it is called
-with the inputs and --init must be absent. The entry may return a tensor,
-a tuple or list of tensors (matched to "outputs" by position), or a dict
-of tensors (matched by name). Every declared output must be present.
+Oracle mode runs one call on --device. A class entry is instantiated
+with --init and called under torch.no_grad(); its single tensor is
+written as the first output name. A function entry is called with the
+inputs (--init must be absent) and returns a dict of name to tensor.
+Every declared output must be present.
 
---init is a JSON list. A string element "$X" is replaced by dims["X"];
-every other element is passed as is. --device defaults to cuda:0. On a
-CPU device the driver sets torch.set_num_threads(1), so a CPU oracle is
-bitwise reproducible.
+--init is a JSON list. An element {"dim": "X"} is replaced by dims["X"];
+every other element is passed as is. On a CPU device the driver sets
+torch.set_num_threads(1), so a CPU oracle re-run is bitwise.
 
-On success the driver writes DIR/run.json with status "ok", the driver
-version, the device name, the GPU driver version (on a CUDA device), the
-Python, torch, torch CUDA, CUDA toolkit ($CUDA_HOME/version.json) and
-numpy versions, the torch thread count, the call count, a record (name, dtype, shape,
-sha256) for every output of every call, and the sorted names of the
-environment variables it saw. On failure it writes run.json with status
-"error" and exits 3. The caller treats any non-zero exit, a missing
-run.json or a missing output as an error, never as a failed case.
+The driver writes DIR/run.json with these keys: exit (0, or 3 on
+failure), calls, threads, device_name, gpu_driver_version (on a CUDA
+device), driver_sha256 (the digest of this file), python, torch,
+torch_cuda (torch.version.cuda), cuda_toolkit (from
+$CUDA_HOME/version.json, the toolkit load_inline compiles with), plus
+mode, driver_version, env_keys (the sorted names of the environment
+variables it saw) and outputs (name, dtype, shape and sha256 of every
+output of every call). On failure run.json holds exit and error_type
+only, and the traceback goes to stderr, so run.json carries no
+free-form strings such as paths. The caller treats a non-zero exit, a
+missing run.json or a missing output as an error, never as a failed
+case.
 
 Environment. The caller starts the driver with python -I and an
 environment built from empty: the subject's pinned env, plus exactly
@@ -52,8 +55,8 @@ these runtime variables when set:
     PATH, HOME, CUDA_HOME, TORCH_EXTENSIONS_DIR, CUDA_VISIBLE_DEVICES
 
 Nothing else is inherited. In particular TORCH_CUDA_ARCH_LIST, MAX_JOBS
-and NSA_* reach the program only through its pinned env. run.json's
-env_keys lets the caller check this.
+and NSA_* reach the program only through its pinned env. env_keys lets
+the caller check this.
 
 The driver imports only the standard library, torch and numpy.
 """
@@ -113,10 +116,10 @@ def resolve_init(init, dims):
         raise DriverError("--init must be a JSON list")
     out = []
     for v in init:
-        if isinstance(v, str) and v.startswith("$"):
-            if v[1:] not in dims:
-                raise DriverError("--init %r names an unknown dim" % v)
-            v = dims[v[1:]]
+        if isinstance(v, dict) and list(v) == ["dim"]:
+            if v["dim"] not in dims:
+                raise DriverError("--init names unknown dim %r" % v["dim"])
+            v = dims[v["dim"]]
         out.append(v)
     return out
 
@@ -154,19 +157,17 @@ def import_file(path, modname):
     return mod
 
 
-def match_outputs(torch, ret, names):
-    if isinstance(ret, torch.Tensor):
-        ret = [ret]
-    if isinstance(ret, dict):
-        missing = [n for n in names if n not in ret]
-        if missing:
-            raise DriverError("entry returned no output %s" % ", ".join(missing))
-        return [(n, ret[n]) for n in names]
-    if isinstance(ret, (list, tuple)):
-        if len(ret) != len(names):
-            raise DriverError("entry returned %d outputs, want %d" % (len(ret), len(names)))
-        return list(zip(names, ret))
-    raise DriverError("entry returned %s, want a tensor, sequence or dict" % type(ret).__name__)
+def match_outputs(torch, ret, names, is_class):
+    if is_class:
+        if not isinstance(ret, torch.Tensor):
+            raise DriverError("class entry returned %s, want a tensor" % type(ret).__name__)
+        return [(names[0], ret)]
+    if not isinstance(ret, dict):
+        raise DriverError("function entry returned %s, want a dict" % type(ret).__name__)
+    missing = [n for n in names if n not in ret]
+    if missing:
+        raise DriverError("entry returned no output %s" % ", ".join(missing))
+    return [(n, ret[n]) for n in names]
 
 
 def write_outputs(torch, case_dir, call, pairs):
@@ -213,12 +214,10 @@ def gpu_driver_version():
 
 
 def run(args, info):
-    import numpy
     import torch
 
     info["torch"] = torch.__version__
     info["torch_cuda"] = torch.version.cuda or ""
-    info["numpy"] = numpy.__version__
     info["cuda_toolkit"] = cuda_toolkit_version()
 
     device = torch.device(args.device)
@@ -227,7 +226,7 @@ def run(args, info):
         info["device_name"] = "cpu"
     else:
         info["device_name"] = torch.cuda.get_device_name(device)
-        info["gpu_driver"] = gpu_driver_version()
+        info["gpu_driver_version"] = gpu_driver_version()
     info["threads"] = torch.get_num_threads()
 
     case, inputs, names = load_case(torch, args.case, device)
@@ -245,9 +244,11 @@ def run(args, info):
     if entry is None:
         raise DriverError("%s has no entry %s" % (args.file, args.entry))
 
-    if inspect.isclass(entry):
-        model = entry(*(init or [])).to(device).eval()
-        fn = model
+    is_class = inspect.isclass(entry)
+    if is_class:
+        if init is None:
+            raise DriverError("class entry %s needs --init" % args.entry)
+        fn = entry(*init).to(device).eval()
     elif args.mode == "subject":
         raise DriverError("subject entry %s is not a class" % args.entry)
     elif init is not None:
@@ -261,7 +262,7 @@ def run(args, info):
             ret = fn(*inputs)
         if device.type == "cuda":
             torch.cuda.synchronize(device)
-        outputs[str(call)] = write_outputs(torch, args.case, call, match_outputs(torch, ret, names))
+        outputs[str(call)] = write_outputs(torch, args.case, call, match_outputs(torch, ret, names, is_class))
     info["calls"] = calls
     info["outputs"] = outputs
 
@@ -274,34 +275,34 @@ def main(argv):
     p.add_argument("--init")
     p.add_argument("--case", required=True)
     p.add_argument("--calls", type=int, default=1)
-    p.add_argument("--device", default="cuda:0")
+    p.add_argument("--device", choices=["cpu", "cuda:0"], default="cuda:0")
     args = p.parse_args(argv)
-    if args.mode == "subject" and args.init is None:
-        p.error("subject mode requires --init")
+    if args.mode == "subject" and (args.init is None or args.device != "cuda:0"):
+        p.error("subject mode requires --init and runs on cuda:0")
     if args.mode == "oracle" and args.calls != 1:
         p.error("oracle mode runs one call")
 
+    with open(__file__, "rb") as f:
+        own = "sha256:" + hashlib.sha256(f.read()).hexdigest()
     info = {
         "driver_version": DRIVER_VERSION,
+        "driver_sha256": own,
         "mode": args.mode,
         "python": platform.python_version(),
         "env_keys": sorted(os.environ),
     }
-    status = 0
     try:
         if sys.byteorder != "little":
             raise DriverError("big-endian host")
         run(args, info)
-        info["status"] = "ok"
+        info["exit"] = 0
     except BaseException as e:  # record every failure, including SystemExit from the program
-        info["status"] = "error"
-        info["error"] = ("%s: %s" % (type(e).__name__, e))[:2000]
-        info["traceback"] = traceback.format_exc()[-4000:]
-        status = 3
+        traceback.print_exc()
+        info = {"exit": 3, "error_type": type(e).__name__}
     with open(os.path.join(args.case, "run.json"), "w") as f:
         json.dump(info, f, indent=1, sort_keys=True)
         f.write("\n")
-    return status
+    return info["exit"]
 
 
 if __name__ == "__main__":

@@ -67,8 +67,8 @@ func Main(args []string) int {
 	}
 	sort.Strings(keys)
 	info := map[string]any{
-		"driver_version": paritydriver.Version, "mode": mode, "status": "ok",
-		"device_name": "Fake GPU", "python": "3.12.3", "torch": "2.14.0+cu130",
+		"driver_version": paritydriver.Version, "driver_sha256": driverDigest(args[1]), "mode": mode, "exit": 0,
+		"device_name": "Fake GPU", "gpu_driver_version": "580.0", "python": "3.12.3", "torch": "2.14.0+cu130", "torch_cuda": "13.0",
 		"cuda_toolkit": "13.5.0", "calls": *calls, "env_keys": keys,
 	}
 	switch behavior {
@@ -77,9 +77,7 @@ func Main(args []string) int {
 	case "sleep":
 		time.Sleep(time.Minute)
 	case "error":
-		info["status"] = "error"
-		info["error"] = "RuntimeError: boom"
-		writeJSON(filepath.Join(*caseDir, "run.json"), info)
+		writeJSON(filepath.Join(*caseDir, "run.json"), map[string]any{"exit": 3, "error_type": "RuntimeError"})
 		return 3
 	case "badruntime":
 		info["torch"] = "2.13.0"
@@ -87,6 +85,8 @@ func Main(args []string) int {
 		info["env_keys"] = append(keys, "TORCH_CUDA_ARCH_LIST")
 	case "badcalls":
 		info["calls"] = *calls + 1
+	case "baddriver":
+		info["driver_sha256"] = digest(nil)
 	case "badversion":
 		info["driver_version"] = "paritydriver/0"
 	case "norunjson":
@@ -127,6 +127,15 @@ func Main(args []string) int {
 	info["outputs"] = outs
 	writeJSON(filepath.Join(*caseDir, "run.json"), info)
 	return 0
+}
+
+// driverDigest returns the digest of the driver file at path.
+func driverDigest(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return digest(data)
 }
 
 func writeJSON(path string, v any) {

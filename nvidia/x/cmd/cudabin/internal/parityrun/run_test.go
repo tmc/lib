@@ -24,6 +24,16 @@ func TestHelperDriver(t *testing.T) {
 	}
 }
 
+// fakeDriverFile writes a stand-in driver file whose base name selects
+// the fake driver's behavior.
+func fakeDriverFile(t *testing.T, behavior string) string {
+	p := filepath.Join(t.TempDir(), behavior)
+	if err := os.WriteFile(p, []byte("fake driver: "+behavior), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 type memFiles map[string][]byte
 
 func (m memFiles) Open(d string) ([]byte, error) {
@@ -40,7 +50,7 @@ func newTestRunner(t *testing.T, behavior string, files Files) *Runner {
 		RunTimeout: 2 * time.Second,
 		Files:      files,
 		CheckLock:  func() error { return nil },
-		driver:     filepath.Join(t.TempDir(), behavior),
+		driver:     fakeDriverFile(t, behavior),
 		Command:    []string{os.Args[0], "-test.run=^TestHelperDriver$", "--"},
 	})
 	if err != nil {
@@ -60,8 +70,8 @@ var program = []byte("import torch\nARCH = \"sm_120a\"\n")
 
 func testSubject() Subject {
 	return Subject{ID: "candidate", SHA256: Digest(program), Hint: "toy.py", Entry: "Model",
-		Init: json.RawMessage(`["$N"]`), Env: map[string]string{"NSA_CHUNK_Q": "0"}, Calls: 2,
-		Runtime: Runtime{Python: "3.12.3", Torch: "2.14.0+cu130", CUDAToolkit: "13.5"},
+		Init: json.RawMessage(`[{"dim": "N"}]`), Env: map[string]string{"NSA_CHUNK_Q": "0"}, Calls: 2,
+		Runtime: Runtime{"python": "3.12.3", "torch": "2.14.0+cu130", "torch_cuda": "13.0", "cuda_toolkit": "13.5.0"},
 		Outputs: []Output{{Name: "o", DType: "bf16", Shape: []int64{4}}}}
 }
 
@@ -95,7 +105,8 @@ func TestRunSubjectErrors(t *testing.T) {
 		want     string
 	}{
 		{"crash", "driver failed"},
-		{"error", "RuntimeError: boom"},
+		{"error", "exit status 3: RuntimeError"},
+		{"baddriver", "driver_sha256"},
 		{"sleep", "timeout"},
 		{"norunjson", "no run.json"},
 		{"missing", "missing output o"},
@@ -199,22 +210,22 @@ func TestApplyPort(t *testing.T) {
 	}
 }
 
-func TestVersionMatches(t *testing.T) {
+func TestCheckRuntime(t *testing.T) {
+	got := Runtime{"python": "3.12.3", "torch": "2.14.0+cu130", "torch_cuda": "13.0", "cuda_toolkit": "13.5.0"}
 	tests := []struct {
-		pin, got string
-		want     bool
+		pin  Runtime
+		want string
 	}{
-		{"", "anything", true},
-		{"13.5", "13.5", true},
-		{"13.5", "13.5.0", true},
-		{"13.5", "13.50", false},
-		{"13.5", "13.4.1", false},
-		{"2.14.0+cu130", "2.14.0+cu130", true},
-		{"2.14.0+cu130", "2.14.0+cu129", false},
+		{nil, ""},
+		{got, ""},
+		{Runtime{"cuda_toolkit": "13.5"}, `cuda_toolkit "13.5.0", receipt pins "13.5"`},
+		{Runtime{"torch": "2.14.0+cu129"}, `torch "2.14.0+cu130"`},
+		{Runtime{"numpy": "2.5.5"}, "numpy is pinned but is not a runtime key"},
 	}
 	for _, tt := range tests {
-		if got := versionMatches(tt.pin, tt.got); got != tt.want {
-			t.Errorf("versionMatches(%q, %q) = %v, want %v", tt.pin, tt.got, got, tt.want)
+		err := checkRuntime(tt.pin, got)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("checkRuntime(%v) = %v, want %q", tt.pin, err, tt.want)
 		}
 	}
 }

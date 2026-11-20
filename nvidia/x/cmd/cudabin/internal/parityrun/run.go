@@ -242,15 +242,15 @@ func (r *Runner) run(ctx context.Context, mode, id, hint string, src []byte, env
 	info, infoErr := readInfo(filepath.Join(caseDir, "run.json"))
 	if runErr != nil {
 		msg := runErr.Error()
-		if infoErr == nil && info.Error != "" {
-			msg += ": " + info.Error
+		if infoErr == nil && info.ErrorType != "" {
+			msg += ": " + info.ErrorType
 		}
 		return nil, nil, fmt.Errorf("%s: %s (log %s)%s", what, msg, logPath, logTail(logPath))
 	}
 	if infoErr != nil {
 		return nil, nil, fmt.Errorf("%s: %w (log %s)", what, infoErr, logPath)
 	}
-	if err := checkInfo(info, mode, calls, cmdEnv); err != nil {
+	if err := checkInfo(info, mode, calls, cmdEnv, r.DriverDigest()); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", what, err)
 	}
 	if err := checkRuntime(pin, info.Runtime()); err != nil {
@@ -406,12 +406,15 @@ func readInfo(path string) (*Info, error) {
 	return &info, nil
 }
 
-func checkInfo(info *Info, mode string, calls int, env []string) error {
-	if info.Status != "ok" {
-		return fmt.Errorf("run.json status %q: %s", info.Status, info.Error)
+func checkInfo(info *Info, mode string, calls int, env []string, driver string) error {
+	if info.Exit != 0 {
+		return fmt.Errorf("run.json exit %d: %s", info.Exit, info.ErrorType)
 	}
 	if info.DriverVersion != paritydriver.Version {
 		return fmt.Errorf("run.json driver_version %q, want %q", info.DriverVersion, paritydriver.Version)
+	}
+	if info.DriverSHA256 != driver {
+		return fmt.Errorf("run.json driver_sha256 %s, want %s", info.DriverSHA256, driver)
 	}
 	if info.Mode != mode {
 		return fmt.Errorf("run.json mode %q, want %q", info.Mode, mode)

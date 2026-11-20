@@ -32,17 +32,17 @@ const testSpec = `{
   {"id": "s0/big", "role": "adversarial", "dims": {"N": 4}, "dir": "cases/big", "derived_from": "s0/nominal",
    "transform": {"ops": [{"op": "scale", "tensor": "x", "k": 2, "compute": "f32"}]}}
  ],
- "candidate": {"file": "cand.py", "source_hint": "cand.py", "entry": "Model", "init": ["$N"],
+ "candidate": {"file": "cand.py", "source_hint": "cand.py", "entry": "Model", "init": [{"dim": "N"}],
   "port": {"reason": "arch", "edits": [{"line": 1, "old": "A = 120", "new": "A = 121"}]},
   "env": {"K": "16"}, "calls": 2, "recorded_call": 1},
  "controls": [{"id": "ctl", "must_pass": true,
-  "subject": {"file": "ctl.py", "source_hint": "ctl.py", "entry": "Model", "init": ["$N"], "env": {}, "calls": 2, "recorded_call": 1}}],
+  "subject": {"file": "ctl.py", "source_hint": "ctl.py", "entry": "Model", "init": [{"dim": "N"}], "env": {}, "calls": 2, "recorded_call": 1}}],
  "oracles": [
   {"id": "fp64", "role": "primary", "origin": "checker", "precision": "f64", "file": "oracle.py", "hint": "oracle.py",
    "source": "bundle", "entry": "f", "device": "gpu", "outputs": [{"name": "o", "dtype": "bf16", "dims": ["N"]}],
    "rerun_bound": {"o": {"max_abs": 1e-9}}},
   {"id": "author", "role": "cross_check", "origin": "author", "precision": "f32", "file": "ref.py", "hint": "ref.py",
-   "source": "environment", "entry": "Model", "init": ["$N"], "device": "cpu", "outputs": [{"name": "o", "dtype": "bf16", "dims": ["N"]}]}
+   "source": "environment", "entry": "Model", "init": [{"dim": "N"}], "device": "cpu", "outputs": [{"name": "o", "dtype": "bf16", "dims": ["N"]}]}
  ],
  "receipt": {"oracle_agreement": "all_verdicts", "parity": {"compare": {"formula": "allclose_rtol_cand_v1"}}}
 }`
@@ -54,7 +54,7 @@ func writeTestSpec(t *testing.T) string {
 		"cand.py":             "A = 120\nclass Model: pass\n",
 		"ctl.py":              "class Model: pass\n",
 		"oracle.py":           "def f(x): return {'o': x}\n",
-		"ref.py":              "class Model: pass\n",
+		"ref.py":              "class Model: pass  # author\n",
 		"cases/nominal/x.bin": "\x01\x00\x02\x00\x03\x00\x04\x00",
 		"cases/big/x.bin":     "\x02\x00\x04\x00\x06\x00\x08\x00",
 	}
