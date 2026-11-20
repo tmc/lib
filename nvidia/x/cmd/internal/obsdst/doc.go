@@ -7,6 +7,12 @@
 //
 //   - FuzzFlightRingMachine decodes iket flight rings that a simulated
 //     writer appends to, wraps, tears and scribbles over.
+//   - FuzzDurableDeliveryMachine enqueues to a telemetry DurableDelivery
+//     through endpoint faults, restarts and crashes, and requires every
+//     acknowledged batch to reach the endpoint, in order, or be refused.
+//
+// The nvtelemetry agent's machine, FuzzAgentMachine, lives in its own
+// package, since it drives unexported state.
 //
 // Each machine also runs as an ordinary test with a bounded number of
 // pseudo-random inputs, so go test exercises it without -fuzz.
