@@ -378,7 +378,7 @@ func FuzzK4SMCount(f *testing.F) {
 	})
 }
 
-// FuzzS1TimeoutFallback fuzzes S1 (k5_timeout_fallback) under Route E using the
+// FuzzS1TimeoutFallback fuzzes S1 (s1_timeout_fallback) under Route E using the
 // same compiled binary for both fake-clock and frozen-clock control arms.
 // Env controls:
 //   - KERNELFUZZ_FIXED=0|1 (default 0: buggy)

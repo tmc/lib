@@ -401,7 +401,7 @@ func K6DetKernel(spinUntil bool, l2Counters int, sanCov bool) hostemu.DetKernel 
 // partial sum so the output matches the FP64 reference whether or not the wait
 // times out.
 const S1TimeoutFallbackSrc = `
-__global__ void k5_timeout_fallback(const float* x, float* out,
+__global__ void s1_timeout_fallback(const float* x, float* out,
                                     float* peer_sum, unsigned* ready,
                                     int half_n, unsigned long long budget_ns) {
     cuda::atomic_ref<unsigned, cuda::thread_scope_device> flag(*ready);
@@ -485,7 +485,7 @@ func S1DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
 	}
 	return hostemu.DetKernel{
 		Source:     S1TimeoutFallbackSrc,
-		KernelName: "k5_timeout_fallback",
+		KernelName: "s1_timeout_fallback",
 		Buffers: []hostemu.DetBufferSpec{
 			{Name: "x", CType: "const float"},
 			{Name: "out", CType: "float"},

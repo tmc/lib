@@ -55,7 +55,7 @@ func countNonZero(b []byte) int {
 
 func compileDetOrSkip(t *testing.T, k DetKernel) *DetWorker {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	w, err := CompileDetWorker(ctx, t.TempDir(), k)
 	if errors.Is(err, ErrNoCompiler) {
@@ -417,7 +417,7 @@ __global__ void spin_or_sync(unsigned* out, int mode) {
 		t.Fatalf("unyielding spin err = %v, want %v", err, ErrWorkerTimeout)
 	}
 
-	// Worker must recover and run cleanly after a timeout kill.
+	// Worker must recover lazily and run cleanly after a timeout kill.
 	recRes, err := w.Run(ctx, DetLaunch{
 		Grid:    Dim3{X: 2, Y: 1, Z: 1},
 		Block:   Dim3{X: 1, Y: 1, Z: 1},
@@ -427,6 +427,33 @@ __global__ void spin_or_sync(unsigned* out, int mode) {
 	})
 	if err != nil || recRes.Status != DetOK || bytesToU32(recRes.Buffers[0])[0] != 48 {
 		t.Fatalf("post-timeout recovery failed: err=%v res=%+v", err, recRes)
+	}
+
+	// Non-deadline context.WithCancel also kills a hung worker, returns
+	// context.Canceled, and lazily restarts on the next call.
+	cctx, ccancel := context.WithCancel(ctx)
+	defer ccancel()
+	timer := time.AfterFunc(150*time.Millisecond, ccancel)
+	defer timer.Stop()
+	if _, err := w.Run(cctx, DetLaunch{
+		Grid:    Dim3{X: 1, Y: 1, Z: 1},
+		Block:   Dim3{X: 1, Y: 1, Z: 1},
+		SMCount: 48,
+		Scalars: []uint64{3},
+		Buffers: [][]byte{make([]byte, 4)},
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled spin err = %v, want %v", err, context.Canceled)
+	}
+
+	recCancel, err := w.Run(ctx, DetLaunch{
+		Grid:    Dim3{X: 2, Y: 1, Z: 1},
+		Block:   Dim3{X: 1, Y: 1, Z: 1},
+		SMCount: 48,
+		Scalars: []uint64{0},
+		Buffers: [][]byte{make([]byte, 8)},
+	})
+	if err != nil || recCancel.Status != DetOK || bytesToU32(recCancel.Buffers[0])[0] != 48 {
+		t.Fatalf("post-cancel recovery failed: err=%v res=%+v", err, recCancel)
 	}
 }
 

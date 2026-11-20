@@ -5,11 +5,11 @@
 #   ./build.sh [OUT_DIR] [TARGET] [KERNEL_FIXED] [OUT_BIN]
 #
 # Arguments / environment overrides:
-#   OUT_DIR       Build output directory (default: ~/tmp/lib/20261120-kernelfuzz/route-c)
+#   OUT_DIR       Build output directory (default: mktemp -d under ${TMPDIR:-/tmp})
 #   KF_TARGET     k3 | k1 | KF_TARGET_K3 | KF_TARGET_K1 (default: k3)
 #   KERNEL_FIXED  0 | 1 (default: 0)
 #   OUT_BIN       Output executable path (default: $OUT_DIR/fuzz-kernel)
-#   GOWORK        Go workspace file (default: ~/tmp/lib/20261120-kernelfuzz/go.work)
+#   GOWORK        Optional Go workspace file (left unset unless supplied by caller)
 #   CLANGXX       LLVM clang++ with libFuzzer runtime (default: $(brew --prefix llvm)/bin/clang++)
 
 set -euo pipefail
@@ -17,11 +17,13 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 HOSTEMU_DIR=$(cd "$SCRIPT_DIR/../../../../nn/hostemu" && pwd)
 
-OUT_DIR="${1:-${OUT_DIR:-$HOME/tmp/lib/20261120-kernelfuzz/route-c}}"
+OUT_DIR="${1:-${OUT_DIR:-}}"
+if [[ -z "$OUT_DIR" ]]; then
+    OUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kernelfuzz-route-c.XXXXXX")
+fi
 RAW_TARGET="${2:-${KF_TARGET:-k3}}"
 KERNEL_FIXED="${3:-${KERNEL_FIXED:-0}}"
 OUT_BIN="${4:-${OUT_BIN:-$OUT_DIR/fuzz-kernel}}"
-GOWORK="${GOWORK:-$HOME/tmp/lib/20261120-kernelfuzz/go.work}"
 
 case "$RAW_TARGET" in
     k3|K3|KF_TARGET_K3)
@@ -52,8 +54,13 @@ if [[ -z "${CLANGXX:-}" ]]; then
         fi
     fi
 fi
-if [[ -z "${CLANGXX:-}" && -x "/Users/tmc/.local/homebrew/opt/llvm/bin/clang++" ]]; then
-    CLANGXX="/Users/tmc/.local/homebrew/opt/llvm/bin/clang++"
+if [[ -z "${CLANGXX:-}" ]]; then
+    for candidate in "$HOME/.local/homebrew/opt/llvm/bin/clang++" "/opt/homebrew/opt/llvm/bin/clang++"; do
+        if [[ -x "$candidate" ]]; then
+            CLANGXX="$candidate"
+            break
+        fi
+    done
 fi
 if [[ -z "${CLANGXX:-}" || ! -x "$CLANGXX" ]]; then
     echo "build.sh: LLVM clang++ with libFuzzer runtime not found (Apple Xcode clang lacks libclang_rt.fuzzer_osx.a); set CLANGXX" >&2
@@ -63,9 +70,10 @@ fi
 mkdir -p "$OUT_DIR"
 
 # Step 1: Go c-archive with libFuzzer inline 8-bit counters and comparison hooks.
+# GOWORK is inherited from the caller's environment if set, and left unset otherwise.
 (
     cd "$SCRIPT_DIR"
-    GOWORK="$GOWORK" CGO_ENABLED=1 go build \
+    CGO_ENABLED=1 go build \
         -tags=libfuzzer \
         -gcflags=all=-d=libfuzzer \
         -buildmode=c-archive \

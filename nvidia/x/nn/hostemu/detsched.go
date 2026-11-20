@@ -21,16 +21,10 @@ import (
 	"time"
 )
 
-// DetSchedHeader is the filename of the deterministic fiber scheduler header.
-const DetSchedHeader = "detsched.h"
+const detSchedHeader = "detsched.h"
 
 //go:embed detsched.h
 var detSchedHeaderBytes []byte
-
-// DetSchedSource returns a copy of the embedded detsched.h source.
-func DetSchedSource() []byte {
-	return bytes.Clone(detSchedHeaderBytes)
-}
 
 // HazardGlobalRace and HazardDeadlock extend [HazardKind] for detsched reports.
 const (
@@ -239,7 +233,7 @@ func CompileDetWorker(ctx context.Context, dir string, k DetKernel) (*DetWorker,
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("detsched: mkdir %s: %w", dir, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, DetSchedHeader), detSchedHeaderBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, detSchedHeader), detSchedHeaderBytes, 0o644); err != nil {
 		return nil, fmt.Errorf("detsched: write header: %w", err)
 	}
 
@@ -470,9 +464,6 @@ func (w *DetWorker) Layout() DetLayout {
 	return w.layout
 }
 
-// BinaryPath returns the path to the compiled persistent worker binary.
-func (w *DetWorker) BinaryPath() string { return w.binPath }
-
 // Close stops the persistent worker process.
 func (w *DetWorker) Close() error {
 	w.mu.Lock()
@@ -496,13 +487,20 @@ func (w *DetWorker) Close() error {
 }
 
 // Run executes one deterministic launch on the persistent worker.
-// If ctx expires while waiting on the worker, the worker is killed and restarted
-// and [ErrWorkerTimeout] is returned.
+// If ctx expires or is canceled while waiting on the worker, the worker is
+// killed (and restarted lazily on the next call), returning [ErrWorkerTimeout]
+// on deadline expiry or [context.Canceled] on cancellation.
 func (w *DetWorker) Run(ctx context.Context, l DetLaunch) (*DetResult, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
 		return nil, errors.New("detsched: worker closed")
+	}
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", ErrWorkerTimeout, err)
+		}
+		return nil, err
 	}
 	if w.cmd == nil {
 		if err := w.startLocked(); err != nil {
@@ -513,16 +511,16 @@ func (w *DetWorker) Run(ctx context.Context, l DetLaunch) (*DetResult, error) {
 		return nil, fmt.Errorf("detsched: got %d buffers, worker expects %d", len(l.Buffers), w.numBuffers)
 	}
 
-	// Arm wall-clock watchdog tied to ctx so an unyielding kernel loop cannot hang.
-	var timedOut atomic.Bool
+	// Arm watchdog tied to ctx so deadline expiry or cancellation kills a hung worker.
+	var ctxKilled atomic.Bool
 	var stopWatch func() bool
 	var watchDone chan struct{}
-	if _, ok := ctx.Deadline(); ok {
+	if ctx.Done() != nil {
 		proc := w.cmd.Process
 		watchDone = make(chan struct{})
 		stopWatch = context.AfterFunc(ctx, func() {
 			defer close(watchDone)
-			timedOut.Store(true)
+			ctxKilled.Store(true)
 			if proc != nil {
 				_ = proc.Kill()
 			}
@@ -534,18 +532,22 @@ func (w *DetWorker) Run(ctx context.Context, l DetLaunch) (*DetResult, error) {
 		<-watchDone
 	}
 	if err != nil {
-		isTimeout := timedOut.Load() || errors.Is(ctx.Err(), context.DeadlineExceeded)
-		stderrOut := w.killLocked(isTimeout)
-		if isTimeout {
-			_ = w.startLocked()
+		cerr := ctx.Err()
+		killedByCtx := ctxKilled.Load() || cerr != nil
+		stderrOut := w.killLocked(killedByCtx)
+		if errors.Is(cerr, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%w: %v", ErrWorkerTimeout, err)
 		}
-		// Restart worker cleanly for subsequent calls after a crash/trap.
-		_ = w.startLocked()
+		if errors.Is(cerr, context.Canceled) {
+			return nil, fmt.Errorf("%w: %v", context.Canceled, err)
+		}
 		if stderrOut != "" {
 			return nil, fmt.Errorf("%w (stderr: %s)", err, stderrOut)
 		}
 		return nil, err
+	}
+	if ctxKilled.Load() {
+		_ = w.killLocked(true)
 	}
 	return res, nil
 }

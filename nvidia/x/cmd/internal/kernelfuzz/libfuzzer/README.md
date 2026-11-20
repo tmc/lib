@@ -20,24 +20,26 @@ cross-GOOS `go vet`, and `./all.bash` stay green without LLVM libFuzzer.
 ## Prerequisites
 
 - Homebrew LLVM `clang++` (Apple Xcode clang does not ship `libclang_rt.fuzzer_osx.a`):
-  `$(brew --prefix llvm)/bin/clang++`.
-- A scratch workspace `go.work` (default `~/tmp/lib/20261120-kernelfuzz/go.work`).
+  `$(brew --prefix llvm)/bin/clang++` (or set `CLANGXX`).
+- Optional `GOWORK` pointing at a workspace `go.work` when building against an
+  unreleased sibling `github.com/tmc/lib/nvidia` checkout (left unset unless
+  supplied by the caller).
 
 ## Building in Scratch
 
-Keep all build outputs, corpora, and `crash-*` artifacts outside the git worktree
-(default `OUT_DIR=~/tmp/lib/20261120-kernelfuzz/route-c`):
+Keep all build outputs, corpora, and `crash-*` artifacts outside the git worktree.
+If `OUT_DIR` is omitted, `build.sh` creates a temporary directory via `mktemp -d`:
 
 ```bash
-OUT=~/tmp/lib/20261120-kernelfuzz/route-c
+OUT=/path/to/scratch/route-c
 
 # K3 ragged-tile scale (buggy / fixed)
-./build.sh "$OUT" k3 0 "$OUT/fuzz-k3-buggy"
-./build.sh "$OUT" k3 1 "$OUT/fuzz-k3-fixed"
+GOWORK=/path/to/go.work ./build.sh "$OUT" k3 0 "$OUT/fuzz-k3-buggy"
+GOWORK=/path/to/go.work ./build.sh "$OUT" k3 1 "$OUT/fuzz-k3-fixed"
 
 # K1 grid-reset race on detsched fibers + ASan + UBSan + L2 (buggy / fixed)
-./build.sh "$OUT" k1 0 "$OUT/fuzz-k1-buggy"
-./build.sh "$OUT" k1 1 "$OUT/fuzz-k1-fixed"
+GOWORK=/path/to/go.work ./build.sh "$OUT" k1 0 "$OUT/fuzz-k1-buggy"
+GOWORK=/path/to/go.work ./build.sh "$OUT" k1 1 "$OUT/fuzz-k1-fixed"
 ```
 
 ## Running and Replaying
@@ -71,8 +73,8 @@ Cross-engine replay of saved Route C crash artifacts in Go (`100/100` exact
 for K3):
 
 ```bash
-cd ~/tmp/lib/wt-kernelfuzz/nvidia/x/cmd
-GOWORK=~/tmp/lib/20261120-kernelfuzz/go.work \
+cd nvidia/x/cmd
+GOWORK=/path/to/go.work \
   KERNELFUZZ_K3_CRASH="$OUT/k3-crash-<hash>" \
   KERNELFUZZ_K1_CRASH="$OUT/k1-crash-<hash>" \
   go test -count=1 -v ./internal/kernelfuzz/libfuzzer
