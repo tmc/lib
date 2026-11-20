@@ -40,6 +40,12 @@ var envAllowV1 = map[string]*regexp.Regexp{
 	"CUDA_DEVICE_MAX_CONNECTIONS":    regexp.MustCompile(`^[0-9]+$`),
 	"PYTORCH_CUDA_ALLOC_CONF":        regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9.]+(,[a-z_]+:[A-Za-z0-9.]+)*$`),
 	"TORCH_CUDA_ARCH_LIST":           regexp.MustCompile(`^[0-9.a+; ]+$`),
+	"LLAMA_INFER_FP8_KV":             regexp.MustCompile(`^[01]?$`),
+	"LLAMA_INFER_PAGED_KV":           regexp.MustCompile(`^[01]?$`),
+	"LLAMA_INFER_LONG_CONTEXT":       regexp.MustCompile(`^[01]?$`),
+	"LLAMA_INFER_PAGED_KV_SEQS":      regexp.MustCompile(`^[0-9]+$`),
+	"LLAMA_SERVE_GREEN_DECODE_SMS":   regexp.MustCompile(`^[0-9]+$`),
+	"LLAMA_SERVE_DTYPE":              regexp.MustCompile(`^(bf16|f16|fp8)$`),
 }
 
 // EnvAllowed reports whether key is on the env_allow_v1 allowlist and value

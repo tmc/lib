@@ -152,3 +152,27 @@ func TestResidualCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvAllowed(t *testing.T) {
+	tests := []struct {
+		key, value string
+		want       bool
+	}{
+		{"LLAMA_INFER_FP8_KV", "", true},
+		{"LLAMA_INFER_PAGED_KV", "1", true},
+		{"LLAMA_INFER_LONG_CONTEXT", "2", false},
+		{"LLAMA_INFER_PAGED_KV_SEQS", "64", true},
+		{"LLAMA_INFER_PAGED_KV_SEQS", "", false},
+		{"LLAMA_SERVE_GREEN_DECODE_SMS", "8x", false},
+		{"LLAMA_SERVE_DTYPE", "fp8", true},
+		{"LLAMA_SERVE_DTYPE", "fp32", false},
+		{"LLAMA_SERVE_DTYPE_X", "bf16", false}, // exact keys, not prefixes
+		{"CUDA_VISIBLE_DEVICES", "0,1", true},
+		{"CUDA_HOME", "/usr/local/cuda", false},
+	}
+	for _, tt := range tests {
+		if got := EnvAllowed(tt.key, tt.value); got != tt.want {
+			t.Errorf("EnvAllowed(%q, %q) = %v, want %v", tt.key, tt.value, got, tt.want)
+		}
+	}
+}
