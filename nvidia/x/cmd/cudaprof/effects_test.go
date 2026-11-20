@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
@@ -157,6 +158,9 @@ func TestEffectsAndCertifyToolkitFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := cudasass.DecodeCUBIN(cubin); errors.Is(err, cudasass.ErrNoISATables) {
+		if cmdwork.ISATablesTracked(t) {
+			t.Fatalf("ISA tables are tracked in this checkout but not linked: %v", err)
+		}
 		t.Skipf("skipping toolkit-free native CUBIN decode check: %v", err)
 	}
 	cap := &cudaprof.Capture{

@@ -150,7 +150,7 @@ func TestDecodeCUBINFunction(t *testing.T) {
 	cubin := readCubinHexFile(t, "testdata/kernels.cubin.hex")
 	whole, err := sass.DecodeCUBIN(cubin)
 	if errors.Is(err, sass.ErrNoISATables) {
-		t.Skipf("native tables: %v", err)
+		sass.SkipWithoutISATables(t, err)
 	}
 	if err != nil {
 		t.Fatal(err)

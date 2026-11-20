@@ -6,6 +6,7 @@ package cmdwork
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,6 +110,35 @@ func workspaceFileFromWD(t testing.TB, wd string) string {
 		t.Fatalf("cmdwork: write go.work: %v", err)
 	}
 	return workFile
+}
+
+// startWD and gitPath are resolved when the test binary starts, before any
+// test changes directory or clears PATH. Under go test, startWD is the
+// package directory.
+var (
+	startWD, _ = os.Getwd()
+	gitPath, _ = exec.LookPath("git")
+)
+
+// ISATablesTracked reports whether the enclosing repository checkout tracks
+// the generated SASS decoder tables (nvidia/x/isa/sass/isa_sm*.gen.go). The
+// private trunk does, so a test there must fail, not skip, when native
+// decoding reports sass.ErrNoISATables. Outside a checkout, as in a release
+// module archive, it reports false.
+func ISATablesTracked(t testing.TB) bool {
+	t.Helper()
+	if startWD == "" {
+		t.Fatal("cmdwork: working directory unknown at package init")
+	}
+	root, err := findRepoRoot(startWD)
+	if err != nil {
+		return false
+	}
+	if gitPath == "" {
+		return false
+	}
+	out, err := exec.Command(gitPath, "-C", root, "ls-files", "--", "nvidia/x/isa/sass/isa_sm*.gen.go").Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 
 func findRepoRoot(start string) (string, error) {

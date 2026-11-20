@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
 
@@ -298,6 +299,9 @@ func TestSASSCubinSidecarAndNvdisasmFallback(t *testing.T) {
 	}
 
 	if _, decErr := cudasass.DecodeCUBIN(rawCubin); errors.Is(decErr, cudasass.ErrNoISATables) {
+		if cmdwork.ISATablesTracked(t) {
+			t.Fatalf("ISA tables are tracked in this checkout but not linked: %v", decErr)
+		}
 		parsed, pErr := cudasass.ParseString(string(sassBytes))
 		if pErr != nil {
 			t.Fatal(pErr)

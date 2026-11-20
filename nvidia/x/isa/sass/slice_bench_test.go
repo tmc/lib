@@ -28,7 +28,7 @@ func v41Contract(tb testing.TB) (*sass.CubinImage, *sass.Function) {
 	}
 	d, err := sass.DecodeCUBINFunction(raw, "ds4_v41_quantize")
 	if errors.Is(err, sass.ErrNoISATables) {
-		tb.Skip(err)
+		sass.SkipWithoutISATables(tb, err)
 	}
 	if err != nil {
 		tb.Fatal(err)

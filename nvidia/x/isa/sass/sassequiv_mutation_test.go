@@ -65,6 +65,9 @@ func TestSingleOperandMutationSweep(t *testing.T) {
 	}
 
 	minFloor := 500
+	if isaTablesTracked() && !hasNativeISATables() {
+		t.Fatal("ISA tables are tracked in this checkout but not all linked")
+	}
 	if hasAnyNativeISATable() {
 		cubinFixtures := []string{
 			filepath.Join("testdata", "roundtrip", "sm121a-roundtrip.cubin.hex"),
@@ -79,6 +82,7 @@ func TestSingleOperandMutationSweep(t *testing.T) {
 			raw := mustReadCubinHex(t, path)
 			d1, err := DecodeCUBIN(raw)
 			if errors.Is(err, ErrNoISATables) {
+				allowMissingISATables(t, err)
 				continue
 			}
 			if err != nil {

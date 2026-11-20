@@ -234,6 +234,7 @@ func TestSM121aLatenciesOnFixtures(t *testing.T) {
 		}
 		dis, err := sass.DecodeCUBIN(cb)
 		if errors.Is(err, sass.ErrNoISATables) {
+			sass.AllowMissingISATables(t, err)
 			continue
 		}
 		if err != nil {

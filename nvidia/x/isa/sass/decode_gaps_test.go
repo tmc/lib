@@ -36,7 +36,7 @@ func TestDecodeGaps(t *testing.T) {
 		binary.LittleEndian.PutUint64(w[8:], hi)
 		inst, err := sass.Decode("sm_121a", w)
 		if errors.Is(err, sass.ErrNoISATables) {
-			t.Skip(err)
+			sass.SkipWithoutISATables(t, err)
 		}
 		if err != nil {
 			t.Errorf("%s (%s): %v", g.word, g.kernel, err)

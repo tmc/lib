@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cmd/internal/cmdwork"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
 	"github.com/tmc/lib/nvidia/x/isa/sass"
@@ -47,7 +48,10 @@ func TestRunNativeCubinToolkitFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := sass.DecodeCUBIN(rawCubin); errors.Is(err, sass.ErrNoISATables) {
-		// When local ISA tables are not generated, copy sidecar .sass beside raw
+		if cmdwork.ISATablesTracked(t) {
+			t.Fatalf("ISA tables are tracked in this checkout but not linked: %v", err)
+		}
+		// Without ISA tables (a release archive), copy sidecar .sass beside raw
 		// .cubin to verify sidecar-backed CUBIN equivalence still works toolkit-free.
 		sassCopy, sErr := os.ReadFile(rtSassPath)
 		if sErr != nil {

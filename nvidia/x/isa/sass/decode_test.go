@@ -61,7 +61,7 @@ func normalizeListingTargets(ops string, fn *sass.Function) string {
 func TestDecodeAgreementFixtures(t *testing.T) {
 	for _, reqSM := range []string{"sm_90a", "sm_100a", "sm_121a"} {
 		if _, err := sass.Decode(reqSM, [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
-			t.Skipf("skipping native Decode fixture agreement (%s): %v", reqSM, err)
+			sass.SkipWithoutISATables(t, err)
 		}
 	}
 	cubinPairs := []struct {
@@ -303,8 +303,11 @@ func TestDecodeUnsupportedAndMalformed(t *testing.T) {
 	var zeroWord [16]byte
 	if _, err := sass.Decode("sm_121a", zeroWord); err == nil {
 		t.Error("Decode accepted all-zero 128-bit word")
-	} else if !errors.Is(err, sass.ErrNoISATables) && !strings.Contains(err.Error(), "zero") {
-		t.Errorf("Decode(zeroWord) err = %v, want zero instruction word error", err)
+	} else {
+		sass.AllowMissingISATables(t, err)
+		if !errors.Is(err, sass.ErrNoISATables) && !strings.Contains(err.Error(), "zero") {
+			t.Errorf("Decode(zeroWord) err = %v, want zero instruction word error", err)
+		}
 	}
 
 	stubFn := &sass.Function{
@@ -328,7 +331,7 @@ func TestDecodeUnsupportedAndMalformed(t *testing.T) {
 
 func TestDecodeEdgeCasesAndRegressions(t *testing.T) {
 	if _, err := sass.Decode("sm_121a", [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
-		t.Skipf("skipping native Decode edge cases: %v", err)
+		sass.SkipWithoutISATables(t, err)
 	}
 	// 1. 64-bit ATOMG must decode .64 (not .U64) so ExtractEffects and AlignedAccesses
 	// see an 8-byte global atomic rather than a 4-byte one.
@@ -539,7 +542,7 @@ func TestNoDescriptorTextCommitted(t *testing.T) {
 // 13.5.
 func TestDecodePrimaryInvalidBeatsAlternate(t *testing.T) {
 	if _, err := sass.Decode("sm_121a", [16]byte{}); errors.Is(err, sass.ErrNoISATables) {
-		t.Skipf("skipping without local ISA tables: %v", err)
+		sass.SkipWithoutISATables(t, err)
 	}
 	for _, tc := range []struct {
 		name       string
