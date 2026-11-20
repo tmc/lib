@@ -242,6 +242,7 @@ type FootprintReport struct {
 	KVCacheSlidingBytes int64   `json:"kv_cache_sliding_bytes"`
 	KVCacheFullBytes    int64   `json:"kv_cache_full_bytes"`
 	KVCacheBytes        int64   `json:"kv_cache_bytes"`
+	KVDType             DType   `json:"kv_dtype"`
 	KVCacheDenseEqBytes int64   `json:"kv_cache_dense_eq_bytes"`
 	TotalBytesPerRank   int64   `json:"total_bytes_per_rank"`
 	HBMBudgetBytes      int64   `json:"hbm_budget_bytes"`
@@ -1117,9 +1118,10 @@ func (t *Topology) EstimateFootprint(dtype DType, epDegree, batchSize, seqLen in
 
 	weightBytesPerRank := replicatedBytes + routedBytesPerRank + scaleBytesPerRank
 
-	// Hybrid KV cache: 2 tensors (K and V) * batchSize * tokens * NumKeyValueHeads * HeadDim * 2 bytes (BF16 KV).
-	const kvElemBytes = int64(2)
-	kvPerTokenPerLayer := 2 * int64(batchSize) * kvDim * kvElemBytes
+	// Hybrid KV cache: 2 tensors (K and V) * batchSize * tokens * NumKeyValueHeads * HeadDim
+	// elements of the effective KV dtype.
+	kvDType := t.EffectiveKVDType()
+	kvPerTokenPerLayer := kvCacheBytes(2*int64(batchSize)*kvDim, kvDType)
 
 	var kvSlidingBytes, kvFullBytes int64
 	for _, layer := range t.Layers {
@@ -1163,6 +1165,7 @@ func (t *Topology) EstimateFootprint(dtype DType, epDegree, batchSize, seqLen in
 		KVCacheSlidingBytes: kvSlidingBytes,
 		KVCacheFullBytes:    kvFullBytes,
 		KVCacheBytes:        kvTotalBytes,
+		KVDType:             kvDType,
 		KVCacheDenseEqBytes: kvDenseEqBytes,
 		TotalBytesPerRank:   totalBytesPerRank,
 		HBMBudgetBytes:      hbmBudgetBytes,
@@ -1395,4 +1398,27 @@ func (t *Topology) validateQuant() error {
 		return fmt.Errorf("unsupported quant.method %q", q.Method)
 	}
 	return nil
+}
+
+// EffectiveKVDType returns the dtype the KV cache is held in: the compute
+// dtype, bf16 unless compute_dtype is f32.
+func (t *Topology) EffectiveKVDType() DType {
+	if t.ComputeDType == DTypeF32 {
+		return DTypeF32
+	}
+	return DTypeBF16
+}
+
+// kvCacheBytes returns the bytes that elems KV cache elements of dtype dt
+// occupy. fp8_e4m3 (and mxfp8) KV holds one byte per element and a ue8m0
+// scale byte per 32-element block.
+func kvCacheBytes(elems int64, dt DType) int64 {
+	switch dt {
+	case DTypeF32:
+		return 4 * elems
+	case DTypeFP8E4M3, DTypeMXFP8:
+		return elems + (elems+31)/32
+	default:
+		return 2 * elems
+	}
 }

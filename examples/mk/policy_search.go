@@ -383,13 +383,6 @@ func EstimatePolicyKVCacheBytes(
 		}
 	}
 
-	bytesPerElem := int64(2)
-	if kvDType == DTypeFP8E4M3 || kvDType == DTypeMXFP8 {
-		bytesPerElem = 1
-	} else if kvDType == DTypeF32 {
-		bytesPerElem = 4
-	}
-
 	pagesPerSeq := (maxSeqLen + kvPageTokens - 1) / kvPageTokens
 	alignedSeqTokens := pagesPerSeq * kvPageTokens
 	workingTokens := maxBatchTokens * kvPageTokens
@@ -412,7 +405,7 @@ func EstimatePolicyKVCacheBytes(
 	}
 
 	// K + V vectors per token slot.
-	kvBytes := totalLayerTokens * 2 * int64(kvDim) * bytesPerElem
+	kvBytes := kvCacheBytes(totalLayerTokens*2*int64(kvDim), kvDType)
 	if enablePrefixCoW {
 		kvBytes = (kvBytes * 95) / 100
 	}
