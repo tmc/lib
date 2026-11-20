@@ -6,11 +6,20 @@
 // the argmax wrote. scratch holds SAMPLE_ROW_WORDS zeroed words per row;
 // the last pass leaves them zeroed again, so the launches can be captured
 // in a CUDA graph and replayed without a memset.
+//
+// stats, when not null, receives SAMPLE_STAT_WORDS words per sampled row:
+// the key of the largest value, the key threshold of the top-k and top-p
+// filters (0 when neither is on), the number of tokens the draw considered
+// (those at or above the threshold that pass min_p), and flags (bit 0: the
+// row kept its argmax token; bit 1: written). The count is a sum of
+// integers, so it does not depend on the order blocks run in. Greedy rows
+// are not written.
 
 #define SAMPLE_THREADS 256
 #define SAMPLE_TILE 4096
 #define SAMPLE_PASSES 6
 #define SAMPLE_ROW_WORDS 1088
+#define SAMPLE_STAT_WORDS 4
 
 // Row scratch, in 32-bit words.
 #define SR_PMASS 0      // 256 u64: fixed-point mass per digit, top-p search
@@ -132,12 +141,14 @@ __global__ void __launch_bounds__(SAMPLE_THREADS) SampleRows(
     unsigned int* __restrict__ scratch,
     int* __restrict__ tokens,
     int vocab,
-    int pass) {
+    int pass,
+    unsigned int* __restrict__ stats) {
     __shared__ unsigned long long s_pmass[256];
     __shared__ unsigned int s_pcount[256];
     __shared__ unsigned int s_kcount[256];
     __shared__ unsigned long long s_red[SAMPLE_THREADS / 32];
     __shared__ int s_last;
+    __shared__ unsigned int s_kept;
 
     const int r = blockIdx.y, tid = threadIdx.x;
     const SampleRowParams P = params[r];
@@ -159,6 +170,7 @@ __global__ void __launch_bounds__(SAMPLE_THREADS) SampleRows(
     const float vmax = pass > 0 ? sample_value(st[SR_VMAX]) : 0.0f;
 
     if (pass == 0) {
+        if (stats && blockIdx.x == 0 && tid == 0) stats[r * SAMPLE_STAT_WORDS + 2] = 0;
         unsigned long long best = 0;
         for (int i = begin + tid; i < end; i += SAMPLE_THREADS) {
             float v;
@@ -202,6 +214,8 @@ __global__ void __launch_bounds__(SAMPLE_THREADS) SampleRows(
         }
     } else {
         unsigned long long best = 0;
+        if (tid == 0) s_kept = 0;
+        __syncthreads();
         if (!degenerate) {
             const unsigned int kt = k_on ? st[SR_KPREFIX] : 0u, pt = p_on ? st[SR_PPREFIX] : 0u;
             const unsigned int thr = kt > pt ? kt : pt;
@@ -216,6 +230,7 @@ __global__ void __launch_bounds__(SAMPLE_THREADS) SampleRows(
                     if (sample_key(v) < thr) continue;
                     float x = (v - vmax) / T;
                     if (m_on && expf(x) < P.min_p) continue;
+                    if (stats) atomicAdd(&s_kept, 1u);
                     float u = ((float)(w[lane] >> 9) + 0.5f) * (1.0f / 8388608.0f);
 #ifdef SAMPLE_TEST_NO_NOISE
                     // Test hook: no noise, so equal logits tie exactly and
@@ -232,6 +247,7 @@ __global__ void __launch_bounds__(SAMPLE_THREADS) SampleRows(
         }
         best = sample_block_max(best, s_red);
         if (tid == 0 && best) atomicMax((unsigned long long*)(st + SR_BEST), best);
+        if (stats && tid == 0 && s_kept) atomicAdd(stats + r * SAMPLE_STAT_WORDS + 2, s_kept);
     }
 
     // The last block of the row to finish the pass reduces it.
@@ -284,6 +300,13 @@ __global__ void __launch_bounds__(SAMPLE_THREADS) SampleRows(
     if (tid == 0) {
         unsigned long long packed = *(volatile unsigned long long*)(st + SR_BEST);
         if (!degenerate && packed) tokens[r] = (int)(0xffffffffu - (unsigned int)packed);
+        if (stats) {
+            unsigned int* o = stats + r * SAMPLE_STAT_WORDS;
+            const unsigned int kt = k_on ? vst[SR_KPREFIX] : 0u, pt = p_on ? vst[SR_PPREFIX] : 0u;
+            o[0] = vst[SR_VMAX];
+            o[1] = kt > pt ? kt : pt;
+            o[3] = 2u | (degenerate ? 1u : 0u);
+        }
     }
     __syncthreads();
     for (int w = SR_STATE + tid; w < SR_STATE + SR_STATE_WORDS; w += SAMPLE_THREADS) st[w] = 0;

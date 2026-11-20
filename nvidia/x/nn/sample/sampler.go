@@ -3,6 +3,7 @@ package sample
 import (
 	_ "embed"
 	"fmt"
+	"math"
 
 	"github.com/tmc/lib/nvidia/x/compile/nvrtc"
 )
@@ -23,7 +24,48 @@ const (
 	SamplePasses = 6
 	// SampleScratchWords is the number of 32-bit scratch words per row.
 	SampleScratchWords = 1088
+	// SampleStatWords is the number of 32-bit words SampleRows writes
+	// per sampled row to its optional stats buffer.
+	SampleStatWords = 4
 )
+
+// SampleStats is what SampleRows reports about one sampled row in its
+// stats buffer: the support it drew from. It is the device's side of
+// [RowLogProbs], whose Threshold and Kept it should equal.
+type SampleStats struct {
+	// Written reports whether the kernel wrote the row; it does not
+	// write greedy rows.
+	Written bool
+	// KeptArgmax reports a degenerate row (no finite value, or +Inf),
+	// whose token is the argmax.
+	KeptArgmax bool
+	VMax       float32
+	// Threshold is the smallest value the top-k and top-p filters keep,
+	// -Inf when neither is on.
+	Threshold float32
+	// Kept is the number of tokens at or above Threshold that pass
+	// min_p: the support of the draw.
+	Kept int
+}
+
+// DecodeSampleStats decodes the SampleStatWords words of one row.
+func DecodeSampleStats(w []uint32) SampleStats {
+	s := SampleStats{Written: w[3]&2 != 0, KeptArgmax: w[3]&1 != 0, VMax: keyValue(w[0]), Kept: int(w[2])}
+	s.Threshold = float32(math.Inf(-1))
+	if w[1] != 0 {
+		s.Threshold = keyValue(w[1])
+	}
+	return s
+}
+
+// keyValue inverts sampler.cu's sample_key, the order-preserving map of
+// a float32 to a uint32.
+func keyValue(k uint32) float32 {
+	if k&0x80000000 != 0 {
+		return math.Float32frombits(k & 0x7fffffff)
+	}
+	return math.Float32frombits(^k)
+}
 
 // SampleRowParams is the device layout of one row's sampling parameters,
 // the struct SampleRowParams of SamplerKernelSource. A Temperature that is

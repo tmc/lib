@@ -369,3 +369,22 @@ func TestDeviceFences(t *testing.T) {
 		t.Errorf("deviceFences found %q in a two-fence listing", got)
 	}
 }
+
+func TestDecodeSampleStats(t *testing.T) {
+	key := func(v float32) uint32 {
+		b := math.Float32bits(v)
+		if b&0x80000000 != 0 {
+			return ^b
+		}
+		return b | 0x80000000
+	}
+	for _, v := range []float32{0, 1.5, -2.25, 1e-30, -1e30} {
+		s := nnsample.DecodeSampleStats([]uint32{key(v), key(v), 7, 2})
+		if s.VMax != v || s.Threshold != v || s.Kept != 7 || !s.Written || s.KeptArgmax {
+			t.Errorf("%v: %+v", v, s)
+		}
+	}
+	if s := nnsample.DecodeSampleStats([]uint32{key(1), 0, 3, 3}); !math.IsInf(float64(s.Threshold), -1) || !s.KeptArgmax {
+		t.Errorf("no threshold: %+v", s)
+	}
+}

@@ -98,6 +98,7 @@ type buffers struct {
 	params                 cuda.Slice[nnsample.SampleRowParams]
 	scratch                cuda.Slice[uint32]
 	tokens                 cuda.Slice[int32]
+	stats                  cuda.Slice[uint32]
 	rows, vocab            int
 }
 
@@ -114,6 +115,7 @@ func (g *gpuSampler) alloc(rows, vocab int, fp8 bool) *buffers {
 		b.params = cuda.AllocIn[nnsample.SampleRowParams](a, "params", rows)
 		b.scratch = cuda.AllocIn[uint32](a, "scratch", rows*nnsample.SampleScratchWords)
 		b.tokens = cuda.AllocIn[int32](a, "tokens", rows)
+		b.stats = cuda.AllocIn[uint32](a, "stats", rows*nnsample.SampleStatWords)
 		if err := a.Err(); err != nil {
 			return err
 		}
@@ -136,7 +138,7 @@ func (g *gpuSampler) launch(b *buffers) error {
 	for pass := range nnsample.SamplePasses {
 		err := cuda.RawKernel(g.fn).On(g.stream).
 			Grid(uint32(nnsample.SampleBlocks(b.vocab)), uint32(b.rows), 1).Block(nnsample.SampleThreads, 1, 1).
-			Launch(b.logits, xs, ws, b.params, b.scratch, b.tokens, int32(b.vocab), int32(pass))
+			Launch(b.logits, xs, ws, b.params, b.scratch, b.tokens, int32(b.vocab), int32(pass), b.stats)
 		if err != nil {
 			return err
 		}
