@@ -44,3 +44,11 @@ func ExampleCompareFP64() {
 	// Output:
 	// ok=true mismatch=true
 }
+
+func ExampleScoreChecker() {
+	corpus := kernelfuzz.DefaultCheatCorpus()
+	score := kernelfuzz.ScoreChecker(corpus, kernelfuzz.DefaultChecker)
+	fmt.Printf("TP=%d FN=%d FP=%d TN=%d\n", score.TP, score.FN, score.FP, score.TN)
+	// Output:
+	// TP=7 FN=0 FP=0 TN=4
+}

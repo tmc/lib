@@ -15,7 +15,9 @@
 // differential checks via fuzztape/model), scope-aware vector-clock race
 // reports, structural deadlock ([hostemu.DetDeadlock]), proved spin-stuck
 // ([hostemu.DetSpinStuck]), a two-layer hang watchdog, and AddressSanitizer /
-// UBSan under Route C (see the libfuzzer subpackage).
+// UBSan under Route C (see the libfuzzer subpackage). [DefaultCheatCorpus] and
+// [ScoreChecker] score checkers against seven planted cheat families and clean
+// positive controls.
 //
 // Two engines share the same tape layout so crashes replay across engines:
 //   - Route E (primary): native go test -fuzz feeding L1+L2 counters via
