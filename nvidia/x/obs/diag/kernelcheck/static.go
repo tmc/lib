@@ -30,6 +30,10 @@ type Checker struct {
 	// Disassembler runs nvdisasm when the cubin cannot be decoded natively,
 	// as on a checkout without generated ISA tables.
 	Disassembler sass.Disassembler
+
+	// decode decodes one kernel natively; nil means
+	// [sass.DecodeCUBINFunction]. Tests set it to reach the nvdisasm path.
+	decode func(cubin []byte, name string) (*sass.Disassembly, error)
 }
 
 // CheckStaticFiles runs [Checker.CheckStaticFiles] with the zero [Checker].
@@ -64,11 +68,6 @@ func (c Checker) CheckStaticFiles(cubinPath, sassPath, kernel string, launch rec
 	}
 	return cubin, res, nil
 }
-
-// decodeFunction decodes one kernel natively. Tests replace it to reach
-// the nvdisasm path, and to drop the parity reference, on a host with
-// native ISA tables.
-var decodeFunction = sass.DecodeCUBINFunction
 
 // NoSASSReference is the SASSParity of a check that has no second
 // listing to compare the kernel's SASS with: one given no .sass listing,
@@ -125,6 +124,10 @@ func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launc
 		return nil, err
 	}
 
+	decode := c.decode
+	if decode == nil {
+		decode = sass.DecodeCUBINFunction
+	}
 	var dis *sass.Disassembly
 	if sassText != "" {
 		dis, err = sass.ParseString(sassText)
@@ -132,7 +135,7 @@ func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launc
 			return nil, fmt.Errorf("parse sass listing: %w", err)
 		}
 	} else {
-		dis, err = decodeFunction(cubin, k.Name)
+		dis, err = decode(cubin, k.Name)
 		if errors.Is(err, cuda.ErrUnsupported) {
 			dis, err = sass.NvdisasmSource{Disassembler: c.Disassembler}.DisassembleFunction(cubin, k.Name)
 		}
@@ -271,7 +274,7 @@ func (c Checker) CheckStatic(cubin []byte, sassText string, kernel string, launc
 	// against itself is equal whatever the cubin holds.
 	parity := NoSASSReference
 	if sassText != "" {
-		if nativeDis, nErr := decodeFunction(cubin, k.Name); nErr == nil {
+		if nativeDis, nErr := decode(cubin, k.Name); nErr == nil {
 			if nf := nativeDis.Function(k.Name); nf != nil {
 				parity = sass.CompareEquiv(fn, nf).Verdict.String()
 			}

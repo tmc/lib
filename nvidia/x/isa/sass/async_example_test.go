@@ -2,6 +2,7 @@ package sass_test
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -38,12 +39,20 @@ func ExampleUnprovedWaitError() {
 		if err != nil {
 			panic(err)
 		}
-		ok, why := c.Derived(sass.ClauseAsync)
-		why, _, _ = strings.Cut(why, ":")
-		fmt.Printf("%s: async=%v %q complete=%v\n", k, ok, why, c.Complete())
+		var mw *sass.MissingWaitError
+		var uw *sass.UnprovedWaitError
+		finding := "none"
+		switch {
+		case errors.As(c.Err, &mw):
+			finding = "missing wait"
+		case errors.As(c.Err, &uw):
+			finding = "unproved wait"
+		}
+		ok, _ := c.Derived(sass.ClauseAsync)
+		fmt.Printf("%s: async=%v %s complete=%v\n", k, ok, finding, c.Complete())
 	}
 	// Output:
-	// double_buffer: async=true "" complete=true
-	// double_buffer_same: async=false "missing wait" complete=false
-	// indirect_buffer: async=false "async wait unproved" complete=false
+	// double_buffer: async=true none complete=true
+	// double_buffer_same: async=false missing wait complete=false
+	// indirect_buffer: async=false unproved wait complete=false
 }

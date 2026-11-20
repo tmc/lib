@@ -43,10 +43,11 @@ func TestCheckStaticParityNeedsReference(t *testing.T) {
 			if tt.native && nativeErr != nil {
 				t.Skipf("no native decode of %s: %v", kernel, nativeErr)
 			}
+			checker := kernelcheck.Checker{}
 			if !tt.native {
-				kernelcheck.WithoutNativeDecode(t)
+				checker = kernelcheck.WithoutNativeDecode(checker)
 			}
-			res, err := kernelcheck.CheckStatic(cubin, tt.listing, kernel, lc)
+			res, err := checker.CheckStatic(cubin, tt.listing, kernel, lc)
 			if err != nil {
 				t.Fatal(err)
 			}

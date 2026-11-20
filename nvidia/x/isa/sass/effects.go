@@ -65,20 +65,6 @@ func (p ParamAccess) Required() int {
 	return p.Align
 }
 
-// A MissingWaitError reports a shared memory read that an asynchronous copy
-// reaches on some path with no wait for it in between, where the read
-// touches bytes the copy writes. Extraction fails: the kernel has a race,
-// not a contract.
-type MissingWaitError struct {
-	Function string
-	Copy     uint64 // address of the copy
-	Use      uint64 // address of the shared read
-}
-
-func (e *MissingWaitError) Error() string {
-	return fmt.Sprintf("%s: shared read at %#x can run before the asynchronous copy at %#x completes", e.Function, e.Use, e.Copy)
-}
-
 // ParamBase returns the bank offset of the parameter block for target, for
 // a listing whose cubin is not at hand. [CubinImage.ParamLayout] reads it
 // from the cubin.

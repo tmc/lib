@@ -82,8 +82,7 @@ func TestCheckStaticOutputBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kernelcheck.WithoutNativeDecode(t)
-	c := kernelcheck.Checker{Disassembler: sass.Disassembler{MaxOutputBytes: 1}}
+	c := kernelcheck.WithoutNativeDecode(kernelcheck.Checker{Disassembler: sass.Disassembler{MaxOutputBytes: 1}})
 	_, err = c.CheckStatic(cubin, "", "scale4", kernelcheck.DefaultLaunchParams().LaunchContract())
 	if !errors.Is(err, sass.ErrOutputLimit) || !strings.Contains(err.Error(), "output budget") {
 		t.Fatalf("CheckStatic with a 1-byte budget: error %v, want ErrOutputLimit naming the budget", err)

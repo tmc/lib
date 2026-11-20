@@ -1133,6 +1133,20 @@ func sameTid(r, q sym) bool {
 	return tidCoef(r) == tidCoef(q)
 }
 
+// A MissingWaitError reports a shared memory read that an asynchronous copy
+// reaches on some path with no wait for it in between, where the read
+// touches bytes the copy writes. Extraction fails: the kernel has a race,
+// not a contract.
+type MissingWaitError struct {
+	Function string
+	Copy     uint64 // address of the copy
+	Use      uint64 // address of the shared read
+}
+
+func (e *MissingWaitError) Error() string {
+	return fmt.Sprintf("%s: shared read at %#x can run before the asynchronous copy at %#x completes", e.Function, e.Use, e.Copy)
+}
+
 // An UnprovedWaitError reports a shared memory read that an asynchronous
 // copy reaches on some path with no wait for it in between, where the
 // analysis can show neither that they touch different bytes nor that they
