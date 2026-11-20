@@ -33,4 +33,13 @@
 // (R/P) ones. Instructions with unmodeled memory, barrier, surface, texture,
 // tensor-memory, or control side effects abstain with [Unknown] rather than
 // [Equal].
+//
+// # Kernel Checks
+//
+// [CheckSharedBounds] follows each shared memory address as a value of
+// threadIdx.x and reports accesses proved out of the CTA's window, or
+// proved inside it; [CheckBarriers] reports CTA barriers some threads of a
+// block reach and others skip, and barriers that wait for more threads
+// than a block has. Both report only what they prove and say unknown
+// otherwise.
 package sass

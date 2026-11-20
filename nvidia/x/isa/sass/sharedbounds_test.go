@@ -1,0 +1,244 @@
+package sass_test
+
+import (
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+)
+
+// sharedIndexed stores s[threadIdx.x] into a float array in the window of
+// the CTA's cluster rank, as ptxas writes it for sm_90 and later.
+const sharedIndexed = `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   S2UR UR4, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR5, 0x400 ;
+        /*0030*/                   ULEA UR5, UR4, UR5, 0x18 ;
+        /*0040*/                   LEA R2, R0, UR5, 0x2 ;
+        /*0050*/                   STS [R2], R3 ;
+        /*0060*/                   LDS R4, [R2+0x10] ;
+        /*0070*/                   LDS.128 R8, [UR5+0xf90] ;
+        /*0080*/                   EXIT ;
+`
+
+func TestCheckSharedBounds(t *testing.T) {
+	// float s[1000] after the 1 KB reserved: .nv.shared.k is 0x13a0.
+	const size = 0x400 + 4000
+	tests := []struct {
+		name string
+		body string
+		lim  sass.SharedLimit
+		want []sass.SharedVerdict
+	}{
+		{
+			name: "block 1024",
+			body: sharedIndexed,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedOutOfBounds, sass.SharedOutOfBounds, sass.SharedInBounds},
+		},
+		{
+			name: "block 1000",
+			body: sharedIndexed,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1000},
+			// s[tid+4] still runs past for tid 996..999.
+			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedOutOfBounds, sass.SharedInBounds},
+		},
+		{
+			name: "block 996",
+			body: sharedIndexed,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 996},
+			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedInBounds, sass.SharedInBounds},
+		},
+		{
+			// Without a known block only threadIdx.x = 0 surely exists.
+			name: "block unknown",
+			body: sharedIndexed,
+			lim:  sass.SharedLimit{Bytes: size},
+			want: []sass.SharedVerdict{sass.SharedUnknown, sass.SharedUnknown, sass.SharedInBounds},
+		},
+		{
+			name: "max block bounds it",
+			body: sharedIndexed,
+			lim:  sass.SharedLimit{Bytes: size, MaxBlockX: 996},
+			want: []sass.SharedVerdict{sass.SharedInBounds, sass.SharedInBounds, sass.SharedInBounds},
+		},
+		{
+			// A constant address past the end is out of bounds for thread 0.
+			name: "constant past end",
+			body: sharedIndexed,
+			lim:  sass.SharedLimit{Bytes: 0x400 + 0xf90 + 8},
+			want: []sass.SharedVerdict{sass.SharedUnknown, sass.SharedUnknown, sass.SharedOutOfBounds},
+		},
+		{
+			name: "guarded",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GE.U32.AND P0, PT, R0, 0x3e8, PT ;
+        /*0020*/                   SHF.L.U32 R2, R0, 0x2, RZ ;
+        /*0030*/              @!P0 STS [R2+0x400], R3 ;
+        /*0040*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedInBounds},
+		},
+		{
+			// The guard keeps threadIdx.x below 1001: thread 1000 runs past.
+			name: "guarded off by one",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GT.U32.AND P0, PT, R0, 0x3e8, PT ;
+        /*0020*/                   SHF.L.U32 R2, R0, 0x2, RZ ;
+        /*0030*/              @!P0 STS [R2+0x400], R3 ;
+        /*0040*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedOutOfBounds},
+		},
+		{
+			// Inside a short if, the address comes from the if too.
+			name: "if-converted",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0020*/                   UMOV UR4, 0x400 ;
+        /*0030*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0040*/                   ISETP.GT.U32.AND P0, PT, R0, 0x3e8, PT ;
+        /*0050*/              @!P0 LEA R2, R0, UR4, 0x2 ;
+        /*0060*/              @!P0 STS [R2], R3 ;
+        /*0070*/              @!P1 STS [R2], R3 ;
+        /*0080*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedOutOfBounds, sass.SharedUnknown},
+		},
+		{
+			// The guard comes from a loaded value: no thread is known to run it.
+			name: "guard of a loaded value",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   LDG.E R5, desc[UR4][R6.64] ;
+        /*0020*/                   ISETP.GE.AND P2, PT, R5, 0x1, PT ;
+        /*0030*/                   SHF.L.U32 R2, R0, 0x2, RZ ;
+        /*0040*/               @P2 STS [R2+0x400], R3 ;
+        /*0050*/                   PLOP3.LUT P3, PT, P2, PT, PT, 0x80, 0x0 ;
+        /*0060*/               @P3 STS [R2+0x400], R3 ;
+        /*0070*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedUnknown, sass.SharedUnknown},
+		},
+		{
+			// A cluster rank times 256 moves the address inside the window.
+			name: "rank in the offset",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   S2R R1, SR_CgaCtaId ;
+        /*0020*/                   IMAD R2, R1, 0x100, R0 ;
+        /*0030*/                   STS [R2+0x1390], R3 ;
+        /*0040*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
+			name: "branch around",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GE.U32.AND P0, PT, R0, 0x3e8, PT ;
+        /*0020*/                   SHF.L.U32 R2, R0, 0x2, RZ ;
+        /*0030*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0040*/                   STS [R2+0x400], R3 ;
+.L_x_0:
+        /*0050*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
+			name: "early exit",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   ISETP.GE.U32.AND P0, PT, R0, 0x3e8, PT ;
+        /*0020*/               @P0 EXIT ;
+        /*0030*/                   SHF.L.U32 R2, R0, 0x2, RZ ;
+        /*0040*/                   STS [R2+0x400], R3 ;
+        /*0050*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
+			name: "parameter index",
+			body: `
+        /*0000*/                   LDC R0, c[0x0][0x380] ;
+        /*0010*/                   STS [R0+0x400], R3 ;
+        /*0020*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
+			// A loop index is a phi: unknown, never a guess.
+			name: "loop",
+			body: `
+        /*0000*/                   MOV R0, RZ ;
+.L_x_0:
+        /*0010*/                   STS [R0+0x400], R3 ;
+        /*0020*/                   IADD3 R0, PT, PT, R0, 0x4, RZ ;
+        /*0030*/                   ISETP.NE.AND P0, PT, R0, 0x100000, PT ;
+        /*0040*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0050*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: size, BlockX: 1024},
+			want: []sass.SharedVerdict{sass.SharedUnknown},
+		},
+		{
+			// LDSM of one matrix uses the addresses of threads 0-7 only.
+			name: "ldsm x1",
+			body: `
+        /*0000*/                   S2R R0, SR_TID.X ;
+        /*0010*/                   SHF.L.U32 R2, R0, 0x4, RZ ;
+        /*0020*/                   LDSM.16.M88 R4, [R2+0x400] ;
+        /*0030*/                   LDSM.16.M88.4 R8, [R2+0x400] ;
+        /*0040*/                   EXIT ;
+`,
+			lim:  sass.SharedLimit{Bytes: 0x400 + 0x800, BlockX: 256},
+			want: []sass.SharedVerdict{sass.SharedUnknown, sass.SharedOutOfBounds},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fn := parseListing(t, "k", tt.body)
+			acc, err := sass.CheckSharedBounds(fn, tt.lim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []sass.SharedVerdict
+			for _, a := range acc {
+				got = append(got, a.Verdict)
+				if (a.Verdict == sass.SharedUnknown) != (a.Reason != "") {
+					t.Errorf("%v: reason %q", a, a.Reason)
+				}
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("verdicts %v, want %v\n%v", got, tt.want, acc)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("access %d: %v, want %v", i, acc[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestCheckSharedBoundsThread(t *testing.T) {
+	fn := parseListing(t, "k", sharedIndexed)
+	acc, err := sass.CheckSharedBounds(fn, sass.SharedLimit{Bytes: 0x400 + 4000, BlockX: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := acc[0]
+	if a.Thread != 1023 || a.Offset != 0x400+4*1023 || a.Width != 4 || a.Address != 0x50 {
+		t.Errorf("got %+v, want thread 1023 at %#x", a, 0x400+4*1023)
+	}
+}
