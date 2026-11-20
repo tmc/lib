@@ -1384,7 +1384,13 @@ __device__ __forceinline__ void issue_fused_iq2_raw_prefetch(
     }
 }
 
-template <bool FullTile, int TileN,
+/* Single-instantiation fused mainloop: global prefetches are bounds-predicated
+ * (zero-filling out-of-range shared slots via cp.async), while the inner MMA
+ * and fold stay unguarded because every shared read is in-bounds and the
+ * epilogue predicates stores on (cta_row0 + row < M && col < col_count).
+ * Keeping one instantiation halves .text (~149 KiB -> ~75 KiB) so the kernel
+ * stays below GB10's 128 KiB I-cache cliff. */
+template <int TileN,
           typename TileA, typename TileB, typename TileC>
 __device__ __forceinline__ void iq2_gateup_fused_mainloop(
         float (&gate_acc)[TileN / 8][TileC::ne],
@@ -1394,10 +1400,10 @@ __device__ __forceinline__ void iq2_gateup_fused_mainloop(
     const int k128_iters = s.inv[0].k128_iters;
     const int k256_iters = s.inv[0].nb;
 
-    issue_fused_q8_prefetch<FullTile>(s.q8, s.inv[0], y_off, 0, 0);
-    issue_fused_q8_prefetch<FullTile>(s.q8, s.inv[0], y_off, 1, 1);
-    issue_fused_iq2_raw_prefetch<FullTile>(s.raw[0], s.inv[0], 0, 0);
-    issue_fused_iq2_raw_prefetch<FullTile>(s.raw[1], s.inv[1], 0, 0);
+    issue_fused_q8_prefetch<false>(s.q8, s.inv[0], y_off, 0, 0);
+    issue_fused_q8_prefetch<false>(s.q8, s.inv[0], y_off, 1, 1);
+    issue_fused_iq2_raw_prefetch<false>(s.raw[0], s.inv[0], 0, 0);
+    issue_fused_iq2_raw_prefetch<false>(s.raw[1], s.inv[1], 0, 0);
     cp_async_wait_keep(0);
     __syncthreads();
 
@@ -1405,35 +1411,35 @@ __device__ __forceinline__ void iq2_gateup_fused_mainloop(
         const int next_k256 = k256_iter + 1;
         if (next_k256 < k256_iters) {
             const int next_stage = d2r_raw_stage(next_k256);
-            issue_fused_iq2_raw_prefetch<FullTile>(
+            issue_fused_iq2_raw_prefetch<false>(
                 s.raw[0], s.inv[0], next_stage, next_k256);
-            issue_fused_iq2_raw_prefetch<FullTile>(
+            issue_fused_iq2_raw_prefetch<false>(
                 s.raw[1], s.inv[1], next_stage, next_k256);
         }
 
         const int even_k128 = 2 * k256_iter;
-        mma_fold_iq2_k128<FullTile, TileA, TileB, TileC>(
+        mma_fold_iq2_k128<true, TileA, TileB, TileC>(
             gate_acc, s.raw[0], s.grid, s.q8, even_k128, s.inv[0]);
-        mma_fold_iq2_k128<FullTile, TileA, TileB, TileC>(
+        mma_fold_iq2_k128<true, TileA, TileB, TileC>(
             up_acc, s.raw[1], s.grid, s.q8, even_k128, s.inv[1]);
 
         __syncthreads();
         const int next_even_k128 = even_k128 + 2;
         if (next_even_k128 < k128_iters) {
-            issue_fused_q8_prefetch<FullTile>(
+            issue_fused_q8_prefetch<false>(
                 s.q8, s.inv[0], y_off, d2r_q8_stage(next_even_k128), next_even_k128);
         }
 
         const int odd_k128 = even_k128 + 1;
-        mma_fold_iq2_k128<FullTile, TileA, TileB, TileC>(
+        mma_fold_iq2_k128<true, TileA, TileB, TileC>(
             gate_acc, s.raw[0], s.grid, s.q8, odd_k128, s.inv[0]);
-        mma_fold_iq2_k128<FullTile, TileA, TileB, TileC>(
+        mma_fold_iq2_k128<true, TileA, TileB, TileC>(
             up_acc, s.raw[1], s.grid, s.q8, odd_k128, s.inv[1]);
 
         __syncthreads();
         const int next_odd_k128 = odd_k128 + 2;
         if (next_odd_k128 < k128_iters) {
-            issue_fused_q8_prefetch<FullTile>(
+            issue_fused_q8_prefetch<false>(
                 s.q8, s.inv[0], y_off, d2r_q8_stage(next_odd_k128), next_odd_k128);
         }
 
@@ -2582,8 +2588,6 @@ void gateup_iq2_swiglu_q8_d2r_kernel(
     const int warp_row0 = cta_row0 + d2r_warp() * 16;
     const int nb = K >> 8;
     const int col_count = col_tile_hi - col_lo;
-    const bool full_tile =
-        cta_row0 + kMTile <= M && col_lo + TileN <= col_hi_full;
 
     for (int i = tid; i < 256; i += kThreads) {
         s.grid[i] = reinterpret_cast<const uint2 *>(iq2xxs_grid)[i];
@@ -2647,13 +2651,8 @@ void gateup_iq2_swiglu_q8_d2r_kernel(
 
     float gate_acc[NFrag][tile_C::ne] = {};
     float up_acc[NFrag][tile_C::ne] = {};
-    if (full_tile) {
-        iq2_gateup_fused_mainloop<true, TileN, tile_A, tile_B, tile_C>(
-            gate_acc, up_acc, s, y_off);
-    } else {
-        iq2_gateup_fused_mainloop<false, TileN, tile_A, tile_B, tile_C>(
-            gate_acc, up_acc, s, y_off);
-    }
+    iq2_gateup_fused_mainloop<TileN, tile_A, tile_B, tile_C>(
+        gate_acc, up_acc, s, y_off);
 
     /* The MMA rings are dead now. Reuse the same shared allocation as a
      * column-major float tile so the quantization reduction matches the

@@ -1111,7 +1111,7 @@ func newCUDABatchResources(r *cudaRuntime, width int) (_ *cudaBatchResources, er
 		expertGate:        alloc("batch-expert-gate", width*6*2048),
 		expertUp:          alloc("batch-expert-up", width*6*2048),
 		expertDown:        alloc("batch-expert-down", width*6*cudaWidth),
-		q81MMQ:            cuda.AllocIn[byte](b.denseArena, "batch-dense-q81-mmq", (cudaWidth/128)*width*144),
+		q81MMQ:            cuda.AllocIn[byte](b.denseArena, "batch-dense-q81-mmq", ((cudaWidth/128)*width+128)*144),
 		downQ8:            cuda.AllocIn[byte](b.denseArena, "batch-dense-down-q8", (2048/128)*width*6*144),
 		d2rWork:           cuda.AllocIn[int32](b.denseArena, "batch-dense-d2r-work", (width*6+31)/32+256),
 		d2rNItems:         cuda.AllocIn[int32](b.denseArena, "batch-dense-d2r-nitems", 1),
@@ -1541,8 +1541,14 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 	} else {
 		nCompHost := make([]uint32, n)
 		maxTotal := 0
-		if err := r.encodeFillU32(d.allowed.Slice(0, n*maxComp), n*maxComp, 1); err != nil {
-			return err
+		nEnd := state.attn.n
+		if state.attn.cap > 0 && state.attn.ratio > 0 {
+			nEnd += (position%state.attn.ratio + n) / state.attn.ratio
+		}
+		if !(tokentile && nEnd <= 512) {
+			if err := r.encodeFillU32(d.allowed.Slice(0, n*maxComp), n*maxComp, 1); err != nil {
+				return err
+			}
 		}
 		n0, grouped := state.attn.n, r.compressGroupEligible(state, position, n)
 		if grouped {
@@ -1579,8 +1585,12 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 		// layer; the C path carries this value as launch metadata. The async
 		// copy preserves the existing device-buffer ABI while allowing the
 		// following attention launches to remain queued on the same stream.
-		if err := d.tokenNComp.Slice(0, n).CopyFromHostAsync(nCompHost, r.stream()); err != nil {
-			return fmt.Errorf("copy token n_comp: %w", err)
+		// Tokentile with <= 512 compressed rows uses dense build metadata and
+		// never reads d.allowed or d.tokenNComp.
+		if !(tokentile && state.attn.n <= 512) {
+			if err := d.tokenNComp.Slice(0, n).CopyFromHostAsync(nCompHost, r.stream()); err != nil {
+				return fmt.Errorf("copy token n_comp: %w", err)
+			}
 		}
 
 		qHeadsAll := d.qHeads.Slice(0, n*64*cudaKVWidth)
@@ -1785,7 +1795,16 @@ func (r *cudaRuntime) evalLayerBatch(base []*cudaTokenState, hc []*cudaHC, index
 		// projection reads only its own activation row, so the group streams each
 		// weight matrix once instead of n times. This is the same amortization the
 		// dense front end above already gets for attnQA, attnQB and attnKV.
-		if err := chunkRows(n, cudaPrefillQ81Chunk, func(lo, hi int) error {
+		// When MoE D2R already quantized all n rows of ffnNorm into d.q81MMQ,
+		// reuse it directly for sharedGate and sharedUp instead of re-quantizing.
+		if gather && r.moeD2R(d, index) && r.denseD2REnabled() && d.denseGate.Len() > 0 {
+			if err := r.encodeDenseQ8D2R(d.denseGate, d.q81MMQ, d.sharedGate.Slice(0, n*cudaSharedFFNWidth), 2048, n, 4096, 2048); err != nil {
+				return fmt.Errorf("batch shared gate d2r: %w", err)
+			}
+			if err := r.encodeDenseQ8D2R(d.denseUp, d.q81MMQ, d.sharedUp.Slice(0, n*cudaSharedFFNWidth), 2048, n, 4096, 2048); err != nil {
+				return fmt.Errorf("batch shared up d2r: %w", err)
+			}
+		} else if err := chunkRows(n, cudaPrefillQ81Chunk, func(lo, hi int) error {
 			m := hi - lo
 			if r.denseD2REnabled() && d.denseGate.Len() > 0 {
 				ffnNorm := d.ffnPre.Slice(lo*2*cudaWidth+cudaWidth, hi*2*cudaWidth)
