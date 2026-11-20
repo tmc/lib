@@ -53,8 +53,8 @@ type DecodedInst struct {
 	Predicate  string // guard predicate ("@P0", "@!UP0", or "" when unguarded)
 	Operands   []DecodedOperand
 	Fields     []DecodedField
-	Control    ControlCode
-	HasControl bool
+	Control    ControlCode // populated when HasControl is true (calibrated on sm_121/sm_121a only)
+	HasControl bool        // true only on sm_121/sm_121a; SM90, SM100, and SM120 were not swept
 	Fixed      int
 	Unnamed    int
 	Candidates int
@@ -197,13 +197,18 @@ func hasAnyNativeISATable() bool {
 }
 
 func tableForSM(sm string) (*isaArchTable, error) {
+	tbl, _, err := tableForTarget(sm)
+	return tbl, err
+}
+
+func tableForTarget(sm string) (*isaArchTable, Target, error) {
 	s := strings.ToLower(strings.TrimSpace(sm))
 	if strings.HasPrefix(s, "sm") && !strings.HasPrefix(s, "sm_") {
 		s = "sm_" + s[2:]
 	}
 	t, err := ParseTarget(s)
 	if err != nil {
-		return nil, fmt.Errorf("decode %q: %w", sm, cuda.ErrUnsupported)
+		return nil, Target{}, fmt.Errorf("decode %q: %w", sm, cuda.ErrUnsupported)
 	}
 	var tbl *isaArchTable
 	switch t.SM {
@@ -214,12 +219,12 @@ func tableForSM(sm string) (*isaArchTable, error) {
 	case 120, 121:
 		tbl = &isaTableSM120
 	default:
-		return nil, fmt.Errorf("decode %s: %w", sm, cuda.ErrUnsupported)
+		return nil, Target{}, fmt.Errorf("decode %s: %w", sm, cuda.ErrUnsupported)
 	}
 	if len(tbl.dispatch) == 0 {
-		return nil, fmt.Errorf("decode %s: %w", sm, ErrNoISATables)
+		return nil, Target{}, fmt.Errorf("decode %s: %w", sm, ErrNoISATables)
 	}
-	return tbl, nil
+	return tbl, t, nil
 }
 
 func extractWordField(lo, hi uint64, ranges []isaBitRange) uint64 {
@@ -256,28 +261,12 @@ type matchedCand struct {
 	unnamed  int
 }
 
-// Decode decodes a 16-byte little-endian SASS instruction word (Lo in word[0:8],
-// Hi in word[8:16]) for target sm ("sm_90", "sm_90a", "sm_100a", "sm_120",
-// "sm_121", "sm_121a", ...). Unsupported targets wrap [cuda.ErrUnsupported];
-// builds without locally generated ISA tables wrap [ErrNoISATables].
-func Decode(sm string, word [16]byte) (DecodedInst, error) {
-	tab, err := tableForSM(sm)
-	if err != nil {
-		return DecodedInst{}, err
-	}
-	lo := binary.LittleEndian.Uint64(word[0:8])
-	hi := binary.LittleEndian.Uint64(word[8:16])
-	if lo == 0 && hi == 0 {
-		return DecodedInst{}, fmt.Errorf("decode %s: zero instruction word", sm)
-	}
-
-	op13 := uint16(((hi>>27)&1)<<12 | (lo & 0xfff))
+func matchTableCands(tab *isaArchTable, lo, hi uint64) (op13 uint16, cands []matchedCand) {
+	op13 = uint16(((hi>>27)&1)<<12 | (lo & 0xfff))
 	disp := tab.dispatch[tab.bucketOff[op13]:tab.bucketOff[op13+1]]
 	if len(disp) == 0 {
-		return DecodedInst{}, fmt.Errorf("decode %s: no class matches opcode %#x in %016x%016x", sm, op13, hi, lo)
+		return op13, nil
 	}
-
-	var cands []matchedCand
 	for _, dc := range disp {
 		cls := tab.classes[dc.classIdx]
 		flds := tab.fields[cls.fieldOff : cls.fieldOff+uint32(cls.fieldLen)]
@@ -335,22 +324,46 @@ func Decode(sm string, word [16]byte) (DecodedInst, error) {
 			})
 		}
 	}
+	if len(cands) > 1 {
+		sort.SliceStable(cands, func(i, j int) bool {
+			a, b := cands[i], cands[j]
+			if a.unnamed != b.unnamed {
+				return a.unnamed < b.unnamed
+			}
+			ca := tab.classes[a.classIdx].flags&isaClsAlternate != 0
+			cb := tab.classes[b.classIdx].flags&isaClsAlternate != 0
+			if ca != cb {
+				return !ca
+			}
+			return a.fixed > b.fixed
+		})
+	}
+	return op13, cands
+}
+
+// Decode decodes a 16-byte little-endian SASS instruction word (Lo in word[0:8],
+// Hi in word[8:16]) for target sm ("sm_90", "sm_90a", "sm_100a", "sm_120",
+// "sm_121", "sm_121a", ...). Unsupported targets wrap [cuda.ErrUnsupported];
+// builds without locally generated ISA tables wrap [ErrNoISATables].
+func Decode(sm string, word [16]byte) (DecodedInst, error) {
+	tab, tgt, err := tableForTarget(sm)
+	if err != nil {
+		return DecodedInst{}, err
+	}
+	lo := binary.LittleEndian.Uint64(word[0:8])
+	hi := binary.LittleEndian.Uint64(word[8:16])
+	if lo == 0 && hi == 0 {
+		return DecodedInst{}, fmt.Errorf("decode %s: zero instruction word", sm)
+	}
+
+	op13 := uint16(((hi>>27)&1)<<12 | (lo & 0xfff))
+	if tab.bucketOff[op13] == tab.bucketOff[op13+1] {
+		return DecodedInst{}, fmt.Errorf("decode %s: no class matches opcode %#x in %016x%016x", sm, op13, hi, lo)
+	}
+	_, cands := matchTableCands(tab, lo, hi)
 	if len(cands) == 0 {
 		return DecodedInst{}, fmt.Errorf("decode %s: no class matches word %016x%016x", sm, hi, lo)
 	}
-
-	sort.SliceStable(cands, func(i, j int) bool {
-		a, b := cands[i], cands[j]
-		if a.unnamed != b.unnamed {
-			return a.unnamed < b.unnamed
-		}
-		ca := tab.classes[a.classIdx].flags&isaClsAlternate != 0
-		cb := tab.classes[b.classIdx].flags&isaClsAlternate != 0
-		if ca != cb {
-			return !ca
-		}
-		return a.fixed > b.fixed
-	})
 
 	best := cands[0]
 	cls := tab.classes[best.classIdx]
@@ -676,13 +689,24 @@ func Decode(sm string, word [16]byte) (DecodedInst, error) {
 
 	refineOperandWidths(mnem, fullOpcode, decodedOps)
 
-	ctrl := ControlCode{
-		Stall:        uint8(hi >> ctrlShift & (1<<stallWidth - 1)),
-		Yield:        hi>>yieldShift&1 != 0,
-		WriteBarrier: uint8(hi >> wrtBarShift & (1<<barWidth - 1)),
-		ReadBarrier:  uint8(hi >> readBarShift & (1<<barWidth - 1)),
-		WaitMask:     uint8(hi >> waitShift & (1<<waitWidth - 1)),
-		Reuse:        uint8(hi >> reuseShift & (1<<reuseWidth - 1)),
+	var ctrl ControlCode
+	hasCtrl := tgt.SM == 121
+	if hasCtrl {
+		raw122 := uint8(hi >> reuseShift & (1<<reuseWidth - 1))
+		yield := hi>>yieldShift&1 != 0
+		ctrl = ControlCode{
+			Stall:         uint8(hi >> ctrlShift & (1<<stallWidth - 1)),
+			Yield:         yield,
+			WriteBarrier:  uint8(hi >> wrtBarShift & (1<<barWidth - 1)),
+			ReadBarrier:   uint8(hi >> readBarShift & (1<<barWidth - 1)),
+			WaitMask:      uint8(hi >> waitShift & (1<<waitWidth - 1)),
+			IgnoredBit125: hi>>ignoredBit125Shift&1 != 0,
+		}
+		if yield && cls.flags&isaClsHasReuse != 0 {
+			ctrl.Reuse = raw122
+		} else {
+			ctrl.Batch = raw122
+		}
 	}
 
 	return DecodedInst{
@@ -695,7 +719,7 @@ func Decode(sm string, word [16]byte) (DecodedInst, error) {
 		Operands:   decodedOps,
 		Fields:     decodedFields,
 		Control:    ctrl,
-		HasControl: true,
+		HasControl: hasCtrl,
 		Fixed:      best.fixed,
 		Unnamed:    best.unnamed,
 		Candidates: len(cands),

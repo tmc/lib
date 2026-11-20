@@ -9,13 +9,15 @@ import (
 // EncodeControl on every encoding and architecture spelling: a decode is
 // reported exactly for a captured sm_121a encoding, a refused decode returns a
 // typed error and zero ControlCode, a reported one is Valid and re-encodes to
-// the encoding it came from, and an encode touches only the control field.
+// the encoding with ignored bit 125 cleared, and an encode touches only bits
+// 105-125.
 func FuzzSASSDecodeControlIsTotalOverEncodingDomain(f *testing.F) {
-	f.Add(uint64(0x0000df00ff017b82), uint64(0x000fe20000000800), string(SM121a), uint8(0), false, uint8(0), uint8(0), uint8(0), uint8(0))
-	f.Add(uint64(0x000000000000094d), uint64(0x000fea0003800000), string(SM121a), uint8(15), true, uint8(7), uint8(0), uint8(0x3f), uint8(0xf))
-	f.Add(uint64(0), uint64(0), string(SM121a), uint8(1), true, uint8(2), uint8(3), uint8(4), uint8(5))
-	f.Add(uint64(1), uint64(^uint64(0)), "sm_90", uint8(16), false, uint8(8), uint8(8), uint8(0x40), uint8(0x10))
-	f.Fuzz(func(t *testing.T, lo, hi uint64, arch string, stall uint8, yield bool, wr, rd, wait, reuse uint8) {
+	f.Add(uint64(0x0000df00ff017b82), uint64(0x000fe20000000800), string(SM121a), uint8(0), false, uint8(0), uint8(0), uint8(0), uint8(0), uint8(0))
+	f.Add(uint64(0x0000000607007c35), uint64(0x041fe2000f8e0000), string(SM121a), uint8(15), true, uint8(7), uint8(0), uint8(0x3f), uint8(0x7), uint8(0))
+	f.Add(uint64(0x000000000000094d), uint64(0x000fea0003800000), string(SM121a), uint8(15), true, uint8(7), uint8(0), uint8(0x3f), uint8(0), uint8(0x5))
+	f.Add(uint64(0), uint64(0), string(SM121a), uint8(1), true, uint8(2), uint8(3), uint8(4), uint8(5), uint8(0))
+	f.Add(uint64(1), uint64(^uint64(0)), "sm_90", uint8(16), false, uint8(8), uint8(8), uint8(0x40), uint8(0x8), uint8(0x8))
+	f.Fuzz(func(t *testing.T, lo, hi uint64, arch string, stall uint8, yield bool, wr, rd, wait, reuse, batch uint8) {
 		e := Encoding{Lo: lo, Hi: hi}
 		a := Arch(arch)
 		c, decodeErr := DecodeControl(e, a)
@@ -34,26 +36,41 @@ func FuzzSASSDecodeControlIsTotalOverEncodingDomain(f *testing.F) {
 			if err := c.Valid(); err != nil {
 				t.Fatalf("DecodeControl(%v) = %v: %v", e, c, err)
 			}
-			if got, err := EncodeControl(e, c, a); err != nil || got != e {
-				t.Fatalf("EncodeControl(%v, DecodeControl) = %v, %v; want the encoding back", e, got, err)
+			wantBack := Encoding{Lo: e.Lo, Hi: e.Hi &^ (1 << ignoredBit125Shift)}
+			gotBack, err := EncodeControl(e, c, a)
+			if err != nil || gotBack != wantBack {
+				t.Fatalf("EncodeControl(%v, DecodeControl) = %v, %v; want %v", e, gotBack, err, wantBack)
 			}
 		}
 
-		want := ControlCode{Stall: stall, Yield: yield, WriteBarrier: wr, ReadBarrier: rd, WaitMask: wait, Reuse: reuse}
+		want := ControlCode{
+			Stall:        stall,
+			Yield:        yield,
+			WriteBarrier: wr,
+			ReadBarrier:  rd,
+			WaitMask:     wait,
+			Reuse:        reuse,
+			Batch:        batch,
+		}
 		got, err := EncodeControl(e, want, a)
+		hasReuse := sm121aHasReuse(e)
+		classInvalid := (want.Reuse != 0 && !hasReuse) || (want.Batch != 0 && want.Yield && hasReuse)
 		switch {
-		case a != SM121a || want.Valid() != nil:
+		case a != SM121a || want.Valid() != nil || classInvalid:
 			if err == nil || got != (Encoding{}) {
 				t.Fatalf("EncodeControl(%v, %v, %q) = %v, %v; want absence and an error", e, want, a, got, err)
 			}
 		case err != nil:
 			t.Fatalf("EncodeControl(%v, %v) = %v", e, want, err)
 		default:
-			// The observed control field runs from the stall bits through
-			// the reuse bits; the bits above it are preserved.
-			const observed = (1<<(reuseShift+reuseWidth) - 1) &^ (1<<ctrlShift - 1)
-			if got.Lo != e.Lo || got.Hi&^observed != e.Hi&^observed {
-				t.Fatalf("EncodeControl(%v, %v) = %v: changed bits outside the observed control field", e, want, got)
+			// EncodeControl writes bits 105-124 and clears bit 125; bits 0-104
+			// and 126-127 are preserved.
+			const controlMask = (uint64(1)<<(ignoredBit125Shift+1) - 1) &^ (uint64(1)<<ctrlShift - 1)
+			if got.Lo != e.Lo || got.Hi&^controlMask != e.Hi&^controlMask {
+				t.Fatalf("EncodeControl(%v, %v) = %v: changed bits outside bits 105-125", e, want, got)
+			}
+			if got.Hi&(1<<ignoredBit125Shift) != 0 {
+				t.Fatalf("EncodeControl(%v, %v) = %v: left bit 125 set", e, want, got)
 			}
 			back, err := DecodeControl(got, a)
 			if !got.Present() {
@@ -69,14 +86,13 @@ func FuzzSASSDecodeControlIsTotalOverEncodingDomain(f *testing.F) {
 	})
 }
 
-// TestDecodeControlExhaustiveControlField decodes every value of the observed
-// control bits and checks that decode is a bijection from them onto the field
-// tuples, and that each value re-encodes to itself. The unobserved bits above
-// the field take every value along the way, so a decoder that reads them, or
-// an encoder that clears them, fails too.
+// TestDecodeControlExhaustiveControlField decodes every value of the 20
+// control bits 105-124 on both reuse-capable and non-reuse opcodes, checking
+// that decode is a bijection onto the valid field tuples and that each value
+// re-encodes to itself while preserving bits 126-127 and clearing bit 125.
 func TestDecodeControlExhaustiveControlField(t *testing.T) {
 	const (
-		observedBits = reuseShift + reuseWidth - ctrlShift
+		observedBits = reuseShift + reuseWidth - ctrlShift // 20 bits: 105-124
 		tupleBits    = stallWidth + 1 + 2*barWidth + waitWidth + reuseWidth
 		otherHi      = uint64(0x123456789ab) & (1<<ctrlShift - 1)
 		failureLimit = 10
@@ -84,37 +100,48 @@ func TestDecodeControlExhaustiveControlField(t *testing.T) {
 	if observedBits != tupleBits {
 		t.Fatalf("%d observed control bits hold %d bits of fields", observedBits, tupleBits)
 	}
-	counts := make([]uint8, 1<<tupleBits)
-	failures := 0
-	for v := uint64(0); v < 1<<observedBits; v++ {
-		above := v % (1 << (64 - ctrlShift - observedBits))
-		e := Encoding{Lo: 1, Hi: above<<(ctrlShift+observedBits) | v<<ctrlShift | otherHi}
-		c, err := DecodeControl(e, SM121a)
-		if err != nil {
-			t.Fatalf("DecodeControl(%v) refused a present encoding: %v", e, err)
-		}
-		if err := c.Valid(); err != nil {
-			t.Fatalf("DecodeControl(%v) = %v: %v", e, c, err)
-		}
-		if got, err := EncodeControl(e, c, SM121a); (err != nil || got != e) && failures < failureLimit {
-			failures++
-			t.Errorf("EncodeControl(%v, %v) = %v, %v; want the encoding back", e, c, got, err)
-		}
-		// The key packs the decoded fields, each within its Valid width, and
-		// does not depend on where decode found them.
-		key := uint64(c.Stall)
-		key = key<<1 | b2u(c.Yield)
-		key = key<<barWidth | uint64(c.WriteBarrier)
-		key = key<<barWidth | uint64(c.ReadBarrier)
-		key = key<<waitWidth | uint64(c.WaitMask)
-		key = key<<reuseWidth | uint64(c.Reuse)
-		counts[key]++
-	}
-	for key, n := range counts {
-		if n != 1 && failures < failureLimit {
-			failures++
-			t.Errorf("field tuple %#x decoded from %d values, want 1", key, n)
-		}
+	for _, tc := range []struct {
+		name string
+		lo   uint64
+	}{
+		{"reuse_capable", 0x0000000607007c35}, // IADD
+		{"non_reuse", 0x0000000502007986},     // STG
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			counts := make([]uint8, 1<<tupleBits)
+			failures := 0
+			for v := uint64(0); v < 1<<observedBits; v++ {
+				top2 := v & 0x3 // bits 126-127 above bit 125
+				e := Encoding{Lo: tc.lo, Hi: top2<<(ignoredBit125Shift+1) | v<<ctrlShift | otherHi}
+				c, err := DecodeControl(e, SM121a)
+				if err != nil {
+					t.Fatalf("DecodeControl(%v) refused a present encoding: %v", e, err)
+				}
+				if c.IgnoredBit125 {
+					t.Fatalf("DecodeControl(%v) reported IgnoredBit125 on clear bit 125", e)
+				}
+				if err := c.Valid(); err != nil {
+					t.Fatalf("DecodeControl(%v) = %v: %v", e, c, err)
+				}
+				if got, err := EncodeControl(e, c, SM121a); (err != nil || got != e) && failures < failureLimit {
+					failures++
+					t.Errorf("EncodeControl(%v, %v) = %v, %v; want the encoding back", e, c, got, err)
+				}
+				key := uint64(c.Stall)
+				key = key<<1 | b2u(c.Yield)
+				key = key<<barWidth | uint64(c.WriteBarrier)
+				key = key<<barWidth | uint64(c.ReadBarrier)
+				key = key<<waitWidth | uint64(c.WaitMask)
+				key = key<<reuseWidth | uint64(c.Reuse|c.Batch)
+				counts[key]++
+			}
+			for key, n := range counts {
+				if n != 1 && failures < failureLimit {
+					failures++
+					t.Errorf("field tuple %#x decoded from %d values, want 1", key, n)
+				}
+			}
+		})
 	}
 }
 

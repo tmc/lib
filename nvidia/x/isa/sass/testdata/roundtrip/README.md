@@ -123,11 +123,12 @@ Word bits 0-63 are `Lo`, 64-127 are `Hi`.
 | Lo 32-39 | second source register | uniform numbering in the uniform forms |
 | Hi 8-15 | special-register selector (`S2R`) | sweeping 0x00-0x4f prints `SR_LANEID`, `SR_CLOCK`, `SR_TID.X` and the rest |
 | 105-108 | stall count | see below |
-| 109 | yield | clearing it suppresses the `.reuse` suffix, so reuse is only meaningful while it is set |
+| 109 | yield | clearing it suppresses the `.reuse` suffix and switches `bits[124:122]` to the 3-bit `batch_t` hint |
 | 110-112 | write barrier index, 7 meaning none | |
 | 113-115 | read barrier index, 7 meaning none | |
 | 116-121 | wait mask, one bit per barrier | |
-| 122-125 | reuse flags, one per source slot | flipping 122 removes `.reuse`; 123 and 124 are rejected on a form with fewer reusable slots |
+| 122-124 | 3-bit reuse flags (`reuse_src_a`, `reuse_src_b`, `reuse_src_c`) or `batch_t` | flipping 122 removes `.reuse`; 123 and 124 are rejected on a form with fewer reusable slots; when the class has no reuse slots or `!Yield`, `bits[124:122]` encode `batch_t` (confirmed by a 16-way `(yield, bits[124:122])` sweep with `nvdisasm 13.5 -b SM121a -json` across 4,301 distinct `sm_121`/`sm_121a` corpus words; `SM90`, `SM100`, and `SM120` were not swept) |
+| 125 | ignored by oracle | `nvdisasm 13.5` ignores it (same-PC flip gives byte-identical output, 4,301/4,301 across `sm_121`/`sm_121a` corpus words); 0 in all 4,301 compiler words and cleared to 0 by `EncodeControl` |
 | 126-127 | no observed effect on any instruction probed | |
 
 ### The stall field is not a four-bit range, and the range is per-instruction

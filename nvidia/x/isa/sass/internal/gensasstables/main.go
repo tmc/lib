@@ -479,6 +479,7 @@ const (
 	clsImadRRR   uint8 = 1 << 1
 	clsImadRRsI  uint8 = 1 << 2
 	clsImadRsIR  uint8 = 1 << 3
+	clsHasReuse  uint8 = 1 << 4
 )
 
 const (
@@ -830,6 +831,7 @@ func generateArchGo(sm, toolkit, shaHex string, rf *rawFile) ([]byte, error) {
 
 		// Verify Opcode field sits at bits [91:91, 11:0]
 		hasOpcodeField := false
+		hasReuse := false
 		var cFields []genField
 		for _, fld := range rc.fields {
 			if fld.val == "Opcode" {
@@ -838,6 +840,9 @@ func generateArchGo(sm, toolkit, shaHex string, rf *rawFile) ([]byte, error) {
 				}
 				hasOpcodeField = true
 				continue
+			}
+			if strings.Contains(fld.val, "reuse_src") {
+				hasReuse = true
 			}
 			gf, keep := compileField(fld, types, sp, slp, enumIDByName, enumValByName, internRanges, compileTableCall, &convCases, &convFloats)
 			if keep {
@@ -854,6 +859,9 @@ func generateArchGo(sm, toolkit, shaHex string, rf *rawFile) ([]byte, error) {
 		var cflags uint8
 		if rc.alternate {
 			cflags |= clsAlternate
+		}
+		if hasReuse {
+			cflags |= clsHasReuse
 		}
 		if !rc.alternate {
 			switch {

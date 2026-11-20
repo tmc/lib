@@ -29,3 +29,15 @@ func ExampleControlDecodeError() {
 	// Output:
 	// sm_90 false
 }
+
+func ExampleDecodeControl_reuseAndBatch() {
+	iadd := sass.Encoding{Lo: 0x0000000607007c35, Hi: 0x041fe2000f8e0000}
+	c1, _ := sass.DecodeControl(iadd, sass.SM121a)
+	stg := sass.Encoding{Lo: 0x0000000502007986, Hi: 0x004fe2000c101904 | (uint64(5) << 58)}
+	c2, _ := sass.DecodeControl(stg, sass.SM121a)
+	fmt.Println(c1)
+	fmt.Println(c2)
+	// Output:
+	// stall=1 yield wait=0x01 reuse=0x1
+	// stall=1 yield wait=0x04 batch=0x5
+}

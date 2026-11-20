@@ -15,7 +15,7 @@ import (
 
 // This file implements the SASS dependency and control-code model for one
 // named architecture, sm_121a. Every encoding fact below was observed on that
-// target with nvdisasm 13.4 and is recorded as observed, not as documented:
+// target with nvdisasm 13.4/13.5 and is recorded as observed, not as documented:
 // NVIDIA publishes no SASS encoding reference. See testdata/roundtrip/README.md
 // for the probe that produced them and for the exact commands.
 //
@@ -31,34 +31,44 @@ type Arch string
 const SM121a Arch = "sm_121a"
 
 // Control-code field positions within the 128-bit instruction word, observed on
-// sm_121a. The instruction is stored as two little-endian 64-bit words, Lo then
-// Hi, so word bit 105 is Hi bit 41.
+// sm_121a across a corpus of 4,301 distinct sm_121 and sm_121a words (12 .sass
+// listings and 16 .cubin.hex files; SM90, SM100, and SM120 were not swept and
+// are not claimed here). The instruction is stored as two little-endian 64-bit
+// words, Lo then Hi, so word bit 105 is Hi bit 41.
 //
-// Observed by flipping each of the 128 bits of a known-good encoding and
-// disassembling the result with nvdisasm --binary SM121a:
+// Observed by flipping each of the 128 bits and running a 16-way sweep of
+// (yield, bits[124:122]) across all 4,301 words with nvdisasm 13.5 -b SM121a -json:
 //
 //	bit 105-108  stall count   flipping bit 105 alone is rejected on every
-//	                           instruction probed; see [MaxStall]
+//	                           instruction probed; see [ObservedStallRange]
 //	bit 109      yield         clearing it suppresses the .reuse suffix that
-//	                           nvdisasm prints, so reuse is only meaningful
-//	                           while this bit is set
+//	                           nvdisasm prints and switches bits[124:122] to
+//	                           batch_t
 //	bit 110-112  write barrier index, 7 meaning none
 //	bit 113-115  read barrier index, 7 meaning none
 //	bit 116-121  wait mask, one bit per barrier
-//	bit 122-125  reuse flags, one per source slot; a flag for a slot the
-//	                           instruction does not have is rejected
+//	bit 122-124  3-bit reuse flags (reuse_src_a, reuse_src_b, reuse_src_c) when
+//	                           Yield is set and the class has reuse slots; when
+//	                           the class has no reuse slots or !Yield, bits[124:122]
+//	                           encode batch_t (confirmed by 16-way sweep on all
+//	                           4,301 sm_121/sm_121a corpus words)
+//	bit 125      ignored       nvdisasm 13.5 ignores it (same-PC flip gives
+//	                           byte-identical output, 4,301/4,301); 0 in all
+//	                           4,301 compiler words and cleared to 0 by [EncodeControl]
 //	bit 126-127  no observed effect on any instruction probed
 const (
-	ctrlShift    = 41 // within Hi: word bit 105
-	stallWidth   = 4
-	yieldShift   = 45
-	wrtBarShift  = 46
-	readBarShift = 49
-	waitShift    = 52
-	reuseShift   = 58
-	barWidth     = 3
-	waitWidth    = 6
-	reuseWidth   = 4
+	ctrlShift          = 41 // within Hi: word bit 105
+	stallWidth         = 4
+	yieldShift         = 45
+	wrtBarShift        = 46
+	readBarShift       = 49
+	waitShift          = 52
+	reuseShift         = 58
+	ignoredBit125Shift = 61 // within Hi: word bit 125
+	barWidth           = 3
+	waitWidth          = 6
+	reuseWidth         = 3
+	batchWidth         = 3
 )
 
 // NoBarrier is the write- or read-barrier index meaning the instruction sets
@@ -97,12 +107,14 @@ func ObservedStallRange(form string) (StallRange, bool) {
 // preserves data dependencies but drops a barrier index, a wait mask or the
 // yield flag is wrong, and the hardware does not check it.
 type ControlCode struct {
-	Stall        uint8 // cycles to stall before issuing the next instruction
-	Yield        bool  // clearing this yields the warp; reuse is invalid when clear
-	WriteBarrier uint8 // scoreboard barrier this instruction sets on write, or NoBarrier
-	ReadBarrier  uint8 // scoreboard barrier this instruction sets on read, or NoBarrier
-	WaitMask     uint8 // barriers this instruction waits on, one bit each
-	Reuse        uint8 // operand-reuse cache flags, one bit per source slot
+	Stall         uint8 // cycles to stall before issuing the next instruction
+	Yield         bool  // clearing this yields the warp; reuse is invalid when clear
+	WriteBarrier  uint8 // scoreboard barrier this instruction sets on write, or NoBarrier
+	ReadBarrier   uint8 // scoreboard barrier this instruction sets on read, or NoBarrier
+	WaitMask      uint8 // barriers this instruction waits on, one bit each
+	Reuse         uint8 // 3-bit operand-reuse cache flags (bits[124:122] when Yield and class has reuse slots)
+	Batch         uint8 // 3-bit batch_t hint (bits[124:122] when class has no reuse slots or !Yield)
+	IgnoredBit125 bool  // bit 125; nvdisasm 13.5 ignores it (same-PC flip gives byte-identical output, 4,301/4,301); cleared to 0 by EncodeControl
 }
 
 // Waits reports whether the instruction waits on barrier i.
@@ -127,6 +139,15 @@ func (c ControlCode) Valid() error {
 	if c.Reuse >= 1<<reuseWidth {
 		return fmt.Errorf("reuse flags %#x wider than %d bits", c.Reuse, reuseWidth)
 	}
+	if c.Batch >= 1<<batchWidth {
+		return fmt.Errorf("batch hint %#x wider than %d bits", c.Batch, batchWidth)
+	}
+	if c.Reuse != 0 && c.Batch != 0 {
+		return fmt.Errorf("reuse flags %#x and batch hint %#x share bits 122-124", c.Reuse, c.Batch)
+	}
+	if c.Reuse != 0 && !c.Yield {
+		return fmt.Errorf("reuse flags %#x require yield set", c.Reuse)
+	}
 	return nil
 }
 
@@ -148,7 +169,92 @@ func (c ControlCode) String() string {
 	if c.Reuse != 0 {
 		fmt.Fprintf(b, " reuse=%#x", c.Reuse)
 	}
+	if c.Batch != 0 {
+		fmt.Fprintf(b, " batch=%#x", c.Batch)
+	}
+	if c.IgnoredBit125 {
+		b.WriteString(" bit125(ignored-by-oracle)")
+	}
 	return b.String()
+}
+
+// sm121aNoReuseOpcodes marks the 429 13-bit opcodes (bit 91 || bits 11:0)
+// whose instruction classes on sm_121a have no reuse slots; bits[124:122] on
+// these opcodes encode batch_t regardless of Yield (confirmed on sm_121/sm_121a
+// corpus words via 16-way (yield, bits[124:122]) sweep with nvdisasm 13.5).
+var sm121aNoReuseOpcodes = [128]uint64{
+	8:   0x84001f0000000000,
+	12:  0x80000056f00f03f7,
+	13:  0x0001040224e84119,
+	14:  0x0000078f00523fe2,
+	15:  0x00000000002f0053,
+	16:  0x00000e0000000004,
+	20:  0x0000000020000000,
+	21:  0x0000000000100000,
+	22:  0x0000080000002200,
+	32:  0x0900e90010082066,
+	33:  0x0080000000001030,
+	34:  0x0000000010000044,
+	35:  0x0000000000000800,
+	36:  0x000000f92f0f03f7,
+	37:  0x000000003cd7f7fe,
+	38:  0x028a88405505c219,
+	39:  0x0000000000100008,
+	44:  0x8000000020000000,
+	46:  0x0000000000000004,
+	61:  0x0000000000600000,
+	62:  0x0000000000000200,
+	73:  0x000000007e7fe600,
+	74:  0xe4000070eec710a0,
+	78:  0x1d74300000000000,
+	79:  0x0000000000004f80,
+	81:  0x0000000002301000,
+	82:  0x0400001002020084,
+	84:  0x8000004600000000,
+	85:  0x0000000000000481,
+	86:  0x0116108000000004,
+	87:  0x0000000000000080,
+	92:  0x8000000000000000,
+	93:  0x0000000000000001,
+	94:  0x0000100000000000,
+	96:  0x0800800000000000,
+	97:  0x010000007e6fe610,
+	98:  0xf40000700ec710b8,
+	100: 0x0000004000000000,
+	101: 0xc000000003010498,
+	102: 0x020715fc000055fb,
+	103: 0x0000000000004380,
+	109: 0x0000000000000001,
+	110: 0x0000100000000000,
+	112: 0x0100190020080004,
+	113: 0x0100000000000020,
+	114: 0x100000000000009c,
+	116: 0x00000010040f03f7,
+	117: 0x0008209224d40000,
+	118: 0x6008500000038000,
+	119: 0x0000000000000080,
+	120: 0x00001e0000000000,
+	125: 0x0019b6d900100000,
+	126: 0x00084001fff81400,
+}
+
+func sm121aHasReuse(e Encoding) bool {
+	op13 := uint16(((e.Hi>>27)&1)<<12 | (e.Lo & 0xfff))
+	if sm121aNoReuseOpcodes[op13>>6]&(1<<uint(op13&63)) != 0 {
+		return false
+	}
+	// Five 13-bit opcodes (0x430, 0x803, 0x83e, 0x1c3e, 0x1e30) share reuse
+	// and non-reuse classes; consult compiled class tables when linked, falling
+	// back to reuse-capable on synthetic test encodings.
+	switch op13 {
+	case 0x430, 0x803, 0x83e, 0x1c3e, 0x1e30:
+		if len(isaTableSM120.dispatch) > 0 {
+			if _, cands := matchTableCands(&isaTableSM120, e.Lo, e.Hi); len(cands) > 0 {
+				return isaTableSM120.classes[cands[0].classIdx].flags&isaClsHasReuse != 0
+			}
+		}
+	}
+	return true
 }
 
 // A ControlDecodeError reports a refused static control-code decode. It does
@@ -183,19 +289,28 @@ func DecodeControl(e Encoding, arch Arch) (ControlCode, error) {
 	if !e.Present() {
 		return ControlCode{}, &ControlDecodeError{Arch: arch, MissingEncoding: true}
 	}
-	return ControlCode{
-		Stall:        uint8(e.Hi >> ctrlShift & (1<<stallWidth - 1)),
-		Yield:        e.Hi>>yieldShift&1 != 0,
-		WriteBarrier: uint8(e.Hi >> wrtBarShift & (1<<barWidth - 1)),
-		ReadBarrier:  uint8(e.Hi >> readBarShift & (1<<barWidth - 1)),
-		WaitMask:     uint8(e.Hi >> waitShift & (1<<waitWidth - 1)),
-		Reuse:        uint8(e.Hi >> reuseShift & (1<<reuseWidth - 1)),
-	}, nil
+	raw122 := uint8(e.Hi >> reuseShift & (1<<reuseWidth - 1))
+	yield := e.Hi>>yieldShift&1 != 0
+	c := ControlCode{
+		Stall:         uint8(e.Hi >> ctrlShift & (1<<stallWidth - 1)),
+		Yield:         yield,
+		WriteBarrier:  uint8(e.Hi >> wrtBarShift & (1<<barWidth - 1)),
+		ReadBarrier:   uint8(e.Hi >> readBarShift & (1<<barWidth - 1)),
+		WaitMask:      uint8(e.Hi >> waitShift & (1<<waitWidth - 1)),
+		IgnoredBit125: e.Hi>>ignoredBit125Shift&1 != 0,
+	}
+	if yield && sm121aHasReuse(e) {
+		c.Reuse = raw122
+	} else {
+		c.Batch = raw122
+	}
+	return c, nil
 }
 
-// EncodeControl returns e with its control field replaced by c. It reports an
-// error if c holds a value not observed to be legal on arch, rather than
-// truncating it into the field.
+// EncodeControl returns e with its control field replaced by c, clearing bit
+// 125 (which nvdisasm 13.5 ignores) to 0. It reports an error if c holds a
+// value not observed to be legal on arch or on e's instruction class, rather
+// than truncating it into the field.
 func EncodeControl(e Encoding, c ControlCode, arch Arch) (Encoding, error) {
 	if arch != SM121a {
 		return Encoding{}, fmt.Errorf("%w: control codes are calibrated for %s only, not %s", cuda.ErrUnsupported, SM121a, arch)
@@ -203,8 +318,23 @@ func EncodeControl(e Encoding, c ControlCode, arch Arch) (Encoding, error) {
 	if err := c.Valid(); err != nil {
 		return Encoding{}, err
 	}
+	hasReuse := sm121aHasReuse(e)
+	if c.Reuse != 0 && !hasReuse {
+		return Encoding{}, fmt.Errorf("reuse flags %#x not valid on class with no reuse slots", c.Reuse)
+	}
+	if c.Batch != 0 && c.Yield && hasReuse {
+		return Encoding{}, fmt.Errorf("batch hint %#x not valid when yield is set on class with reuse slots", c.Batch)
+	}
 	var mask uint64
-	for _, f := range [][2]int{{ctrlShift, stallWidth}, {yieldShift, 1}, {wrtBarShift, barWidth}, {readBarShift, barWidth}, {waitShift, waitWidth}, {reuseShift, reuseWidth}} {
+	for _, f := range [][2]int{
+		{ctrlShift, stallWidth},
+		{yieldShift, 1},
+		{wrtBarShift, barWidth},
+		{readBarShift, barWidth},
+		{waitShift, waitWidth},
+		{reuseShift, reuseWidth},
+		{ignoredBit125Shift, 1},
+	} {
 		mask |= uint64(1<<uint(f[1])-1) << uint(f[0])
 	}
 	hi := e.Hi &^ mask
@@ -215,7 +345,7 @@ func EncodeControl(e Encoding, c ControlCode, arch Arch) (Encoding, error) {
 	hi |= uint64(c.WriteBarrier) << wrtBarShift
 	hi |= uint64(c.ReadBarrier) << readBarShift
 	hi |= uint64(c.WaitMask) << waitShift
-	hi |= uint64(c.Reuse) << reuseShift
+	hi |= uint64(c.Reuse|c.Batch) << reuseShift
 	return Encoding{Lo: e.Lo, Hi: hi}, nil
 }
 

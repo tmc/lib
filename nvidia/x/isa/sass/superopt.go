@@ -552,7 +552,7 @@ func OptimizeBasicBlockControl(block []Bundle, lat Latencies) ([]Bundle, Control
 
 	for i := 0; i < len(cur); {
 		j := i
-		for j < len(cur) && cur[j].Tensor && (j == i || cur[j].Ctrl.WaitMask == 0) {
+		for j < len(cur) && cur[j].Tensor && cur[j].Ctrl.Batch == 0 && (j == i || cur[j].Ctrl.WaitMask == 0) {
 			j++
 		}
 		if j-i >= 2 {

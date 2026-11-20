@@ -92,6 +92,7 @@ const (
 	isaClsImadRRR   uint8 = 1 << 1
 	isaClsImadRRsI  uint8 = 1 << 2
 	isaClsImadRsIR  uint8 = 1 << 3
+	isaClsHasReuse  uint8 = 1 << 4
 )
 
 type isaEnumEntry struct {
