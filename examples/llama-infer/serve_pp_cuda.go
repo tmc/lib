@@ -187,14 +187,18 @@ func (h *servePPHandoff) close() error {
 // hand-offs. When distinct GPUs are provided, adjacent stages use
 // CopyFromPeerAsync (UNTESTED on single-GPU GB10).
 type servePPStep struct {
-	mu         sync.Mutex
-	cfg        ModelConfig
-	slots      int
-	snapshot   *servesettings.Snapshot
-	stages     []*serveStep
-	handoffs   []*servePPHandoff
-	ownedDevs  []*cuda.Device
-	stageDelay []*serveFlightDelay
+	mu             sync.Mutex
+	cfg            ModelConfig
+	slots          int
+	snapshot       *servesettings.Snapshot
+	stages         []*serveStep
+	handoffs       []*servePPHandoff
+	ownedDevs      []*cuda.Device
+	stageDelay     []*serveFlightDelay
+	wavepp         *servePPWavePP        // guarded by mu
+	waveppPools    []*servePPStageKVPool // guarded by mu
+	waveppAdmitErr error                 // guarded by mu
+	lastStepErr    error                 // guarded by mu
 }
 
 var _ stepDevice = (*servePPStep)(nil)
@@ -344,6 +348,12 @@ func (pp *servePPStep) close() error {
 			pp.handoffs[i] = nil
 		}
 	}
+	for i, p := range pp.waveppPools {
+		if p != nil {
+			err = errors.Join(err, p.close())
+			pp.waveppPools[i] = nil
+		}
+	}
 	for i, st := range pp.stages {
 		if st != nil {
 			err = errors.Join(err, st.close())
@@ -367,10 +377,21 @@ func (pp *servePPStep) begin(_ context.Context, _ int) *servesettings.Snapshot {
 
 func (pp *servePPStep) label(stepLabel)                             {}
 func (pp *servePPStep) promptRows(limit int) int                    { return limit }
-func (pp *servePPStep) prefixCache() bool                           { return false }
-func (pp *servePPStep) preparePromptLocked(*servePrompt, bool)      {}
-func (pp *servePPStep) queuePrefixStores(*servePrompt, bool)        {}
-func (pp *servePPStep) endPrompt(*servePrompt)                      {}
+func (pp *servePPStep) prefixCache() bool {
+	pp.mu.Lock()
+	w := pp.wavepp
+	pp.mu.Unlock()
+	return w != nil && pp.snapshot != nil && pp.snapshot.Prefill.PrefixCache
+}
+func (pp *servePPStep) preparePromptLocked(p *servePrompt, enabled bool) {
+	pp.waveppPreparePromptLocked(p, enabled)
+}
+func (pp *servePPStep) queuePrefixStores(p *servePrompt, enabled bool) {
+	pp.waveppQueueStores(p, enabled)
+}
+func (pp *servePPStep) endPrompt(p *servePrompt) {
+	pp.waveppEndPrompt(p)
+}
 func (pp *servePPStep) timed() bool                                 { return false }
 func (pp *servePPStep) exec() (*serveStepExecStats, serveGraphWarmStats) {
 	return nil, serveGraphWarmStats{}
@@ -391,8 +412,23 @@ func (pp *servePPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 	}
 	pp.mu.Lock()
 	defer pp.mu.Unlock()
+	pp.lastStepErr = nil
+
+	if pp.waveppAdmitErr != nil {
+		err := pp.waveppAdmitErr
+		pp.waveppAdmitErr = nil
+		pp.lastStepErr = err
+		for _, pool := range pp.waveppPools {
+			pool.abortPending()
+		}
+		return nil, err
+	}
 
 	if err := ctx.Err(); err != nil {
+		pp.lastStepErr = err
+		for _, pool := range pp.waveppPools {
+			pool.abortPending()
+		}
 		return nil, err
 	}
 
@@ -463,14 +499,33 @@ func (pp *servePPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 					return err
 				}
 			}
-			if exec != nil {
-				return exec.Launch(st.stream)
+			if i < len(pp.waveppPools) && pp.waveppPools[i] != nil {
+				if err := pp.waveppPools[i].flushRestoresAsync(st); err != nil {
+					return err
+				}
 			}
-			st.runningStep = true
-			err := st.launch(sh)
-			st.runningStep = false
-			return err
+			var launchErr error
+			if exec != nil {
+				launchErr = exec.Launch(st.stream)
+			} else {
+				st.runningStep = true
+				launchErr = st.launch(sh)
+				st.runningStep = false
+			}
+			if launchErr != nil {
+				return launchErr
+			}
+			if i < len(pp.waveppPools) && pp.waveppPools[i] != nil {
+				if err := pp.waveppPools[i].flushStoresAsync(st); err != nil {
+					return err
+				}
+			}
+			return nil
 		}); err != nil {
+			pp.lastStepErr = err
+			for _, pool := range pp.waveppPools {
+				pool.abortPending()
+			}
 			return nil, fmt.Errorf("serve pp: stage %d launch: %w", i, err)
 		}
 	}
@@ -492,7 +547,12 @@ func (pp *servePPStep) run(ctx context.Context, rows []serveRow, outputs []int, 
 		out = append([]int32(nil), last.out[:len(outputs)]...)
 		return nil
 	}); err != nil {
+		pp.lastStepErr = err
 		return nil, fmt.Errorf("serve pp: stage %d sync: %w", numStages-1, err)
+	}
+	if err := pp.waveppNoteStepCompleted(rows); err != nil {
+		pp.lastStepErr = err
+		return nil, err
 	}
 	return out, nil
 }
