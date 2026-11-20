@@ -29,6 +29,14 @@
 // (see [File.StripCapmerc]), or removing a symbol that something refers
 // to.
 //
+// [Link] links relocatable cubins, as nvcc -rdc writes them, into an
+// executable cubin, as nvJitLink does for the cases it handles: calls,
+// device globals and constant-bank variables across objects. It returns
+// an [*UnsupportedError] for the rest, such as shared memory variables,
+// so that a caller can fall back to nvJitLink. Its output keeps the code
+// the objects hold, where nvJitLink sometimes rewrites it, and leaves out
+// the .nv.merc and .nv.capmerc sections.
+//
 // The layout facts the package relies on, such as which section types
 // hold no file bytes and which attributes hold symbol indices or code
 // offsets, come from observing cubins that nvcc, ptxas and

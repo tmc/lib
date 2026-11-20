@@ -208,3 +208,38 @@ func ExampleFile_StripCapmerc() {
 	// Output:
 	// [.nv.capmerc.text.capped .nv.capmerc.text.bounded]
 }
+
+// This example links two objects that nvcc -rdc built: a.cu's kernel k
+// calls helper and counts into hits, which b.cu defines.
+func ExampleLink() {
+	var objs []*cubin.File
+	for _, name := range []string{"a", "b"} {
+		raw, err := os.ReadFile("testdata/link/" + name + ".cubin.hex")
+		if err != nil {
+			log.Fatal(err)
+		}
+		data, err := hex.DecodeString(strings.Join(strings.Fields(string(raw)), ""))
+		if err != nil {
+			log.Fatal(err)
+		}
+		f, err := cubin.Parse(data)
+		if err != nil {
+			log.Fatal(err)
+		}
+		objs = append(objs, f)
+	}
+	f, err := cubin.Link(objs...)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, name := range []string{"k", "_Z6helperf", "hits", "bias", "scale"} {
+		s := f.Symbols[f.Symbol(name)]
+		fmt.Println(name, f.Sections[s.Shndx].Name, s.Value)
+	}
+	// Output:
+	// k .text.k 0
+	// _Z6helperf .text._Z6helperf 0
+	// hits .nv.global 0
+	// bias .nv.constant3 0
+	// scale .nv.constant3 4
+}
