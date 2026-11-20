@@ -110,6 +110,14 @@ var ops = map[string]func(s *Strategy, arg string) error{
 		s.GreenDecodeSMs = arg
 		return nil
 	},
+	"invariant": func(s *Strategy, arg string) error {
+		switch arg {
+		case "off", "on":
+			s.BatchInvariant = arg == "on"
+			return nil
+		}
+		return fmt.Errorf("invariant(%s)", arg)
+	},
 	"attn": func(s *Strategy, arg string) error {
 		switch arg {
 		case "tiled", "untiled":
@@ -220,9 +228,9 @@ func (t *Term) String() string {
 // BaselineTerm returns the term of Baseline with every operator except
 // approx and wavepp explicit at its baseline argument, outermost first:
 //
-//	precision(bf16, kv(dense, tp(1, pd(off, layers(1, green(off,
-//	attn(tiled, prefix(none, chunk(rows=512,prompt=512,
-//	batch(slots=8,wait=0,coalesce=0, serve(baseline)))))))))))
+//	invariant(off, precision(bf16, kv(dense, tp(1, pd(off, layers(1,
+//	green(off, attn(tiled, prefix(none, chunk(rows=512,prompt=512,
+//	batch(slots=8,wait=0,coalesce=0, serve(baseline))))))))))))
 //
 // Rules rewrite an operator's argument in place, so every dimension
 // the search may change appears once.
@@ -239,6 +247,7 @@ func BaselineTerm() *Term {
 		{"tp", "1"},
 		{"kv", "dense"},
 		{"precision", "bf16"},
+		{"invariant", "off"},
 	} {
 		t = &Term{Op: w[0], Arg: w[1], Kid: t}
 	}

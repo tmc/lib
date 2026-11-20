@@ -46,11 +46,19 @@ const (
 	// not fit the device's capacity.
 	ReasonMemory Reason = "memory-plan-overflow"
 
-	// ReasonGenericGreen: the generic backend never opens a green
-	// context (openServeGreen is called only from the bfloat16 backend,
-	// serve_backend_cuda.go:86) and checkGenericServing does not refuse
-	// serve.green_decode_sms, so the split would be silently ignored.
+	// ReasonGenericGreen: the green split is asked for but no kernel
+	// the strategy calls runs on a green context (Kernels): the generic
+	// backend never opens one (openServeGreen is called only from the
+	// bfloat16 backend, serve_backend_cuda.go:86) and
+	// checkGenericServing does not refuse serve.green_decode_sms, so
+	// the split would be silently ignored.
 	ReasonGenericGreen Reason = "generic-backend-green-ignored"
+
+	// ReasonBatchInvariant: the strategy asks for batch-invariant
+	// execution and a kernel it calls is not batch-invariant (Kernels).
+	// No llama-infer kernel is, so this refuses every such strategy
+	// until one lands.
+	ReasonBatchInvariant Reason = "batch-invariant-kernels-missing"
 	// ReasonFP8KV: the fp8 KV cache is uncalibrated: TestFP8KVEngineTracksDense
 	// fails on GB10 at main (7.3%/10.2% logit drift, DECISIONS 2026-11-19).
 	ReasonFP8KV Reason = "fp8-kv-uncalibrated"
@@ -145,25 +153,25 @@ var checks = []legality{
 		return ""
 	}},
 	{ReasonGenericPrefix, func(s Strategy, _ Hardware) string {
-		if !s.servingBackend() && s.Prefix == "block" {
+		if Kernels(s).Engine != ServeStep && s.Prefix == "block" {
 			return "serve.prefix_cache requires bfloat16 serving weights, not " + s.Precision
 		}
 		return ""
 	}},
 	{ReasonBF16PagedPrefix, func(s Strategy, _ Hardware) string {
-		if s.servingBackend() && s.Prefix == "paged" {
+		if Kernels(s).Engine == ServeStep && s.Prefix == "paged" {
 			return "LLAMA_INFER_PAGED_PREFIX=1 is unsupported with bfloat16 weights"
 		}
 		return ""
 	}},
 	{ReasonPagedPrefixKV, func(s Strategy, _ Hardware) string {
-		if !s.servingBackend() && s.Prefix == "paged" && s.KV != "paged" {
+		if Kernels(s).Engine != ServeStep && s.Prefix == "paged" && s.KV != "paged" {
 			return "LLAMA_INFER_PAGED_PREFIX=1 needs an engine compiled with LLAMA_INFER_PAGED_KV=1"
 		}
 		return ""
 	}},
 	{ReasonGenericTP, func(s Strategy, _ Hardware) string {
-		if !s.servingBackend() && s.TensorParallel > 1 {
+		if Kernels(s).Engine != ServeStep && s.TensorParallel > 1 {
 			return fmt.Sprintf("serve.tensor_parallel=%d requires bfloat16 serving weights", s.TensorParallel)
 		}
 		return ""
@@ -187,8 +195,15 @@ var checks = []legality{
 		return ""
 	}},
 	{ReasonGenericGreen, func(s Strategy, _ Hardware) string {
-		if !s.servingBackend() && s.GreenDecodeSMs != "" {
-			return "serve.green_decode_sms with -precision " + s.Precision + ": the generic backend opens no green context"
+		p := Kernels(s)
+		if s.GreenDecodeSMs != "" && !strings.HasPrefix(p.Kernel("decode", "context").Impl, "green") {
+			return fmt.Sprintf("serve.green_decode_sms=%s: no kernel runs on a green context (%s)", s.GreenDecodeSMs, p)
+		}
+		return ""
+	}},
+	{ReasonBatchInvariant, func(s Strategy, _ Hardware) string {
+		if v := Kernels(s).variant(); s.BatchInvariant && len(v) > 0 {
+			return "batch-invariant execution, but these kernels are not: " + strings.Join(v, " ")
 		}
 		return ""
 	}},
@@ -235,7 +250,7 @@ var checks = []legality{
 		return ""
 	}},
 	{ReasonMemory, func(s Strategy, hw Hardware) string {
-		if !s.servingBackend() {
+		if Kernels(s).Engine != ServeStep {
 			return "" // memplan models the bfloat16 backend only
 		}
 		if err := checkMemory(s, hw); err != nil {

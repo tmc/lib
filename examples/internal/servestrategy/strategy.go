@@ -51,6 +51,12 @@ type Strategy struct {
 
 	PDRoles        string // serve.pd_roles; "off" is colocated
 	TensorParallel int    // serve.tensor_parallel
+
+	// BatchInvariant asks for batch-invariant execution: every kernel
+	// fixes its tiling and reduction order per output row, whatever
+	// else shares the step. llama-infer has no such kernels and no flag
+	// for it; see Kernels and ReasonBatchInvariant.
+	BatchInvariant bool
 }
 
 // Baseline returns the GB10 llama-serve baseline of github.com/tmc/ais
@@ -66,12 +72,6 @@ func Baseline() Strategy {
 		Stages: 1, PDRoles: "off", TensorParallel: 1,
 	}
 }
-
-// servingBackend reports whether s serves on the bfloat16 serving
-// backend: -precision bf16, or -precision fp8, which loads fp8 weights
-// into it (examples/llama-infer/engine_other.go:664-710). f32 and f16
-// serve on the generic CUDA backend.
-func (s Strategy) servingBackend() bool { return s.Precision == "bf16" || s.Precision == "fp8" }
 
 // Settings returns the servesettings keys s sets, with their values.
 // Settings that are environment variables (kv.paged_enabled,
@@ -122,6 +122,9 @@ func (s Strategy) Snapshot() (*servesettings.Snapshot, error) {
 func (s Strategy) Flags() (string, error) {
 	if s.Stages > 1 || s.Waves > 0 {
 		return "", fmt.Errorf("strategy %s: pipeline stages have no serving flag", s)
+	}
+	if s.BatchInvariant {
+		return "", fmt.Errorf("strategy %s: batch-invariant execution has no serving flag", s)
 	}
 	specs := map[string]servesettings.Spec{}
 	for _, sp := range servesettings.Specs() {
@@ -220,6 +223,7 @@ func (s Strategy) fields() [][2]string {
 		{"green_decode_sms", s.GreenDecodeSMs}, {"untiled_attention", f(s.UntiledAttention)},
 		{"stages", f(s.Stages)}, {"waves", f(s.Waves)}, {"microbatches", f(s.Microbatches)},
 		{"pd_roles", s.PDRoles}, {"tensor_parallel", f(s.TensorParallel)},
+		{"batch_invariant", f(s.BatchInvariant)},
 	}
 }
 

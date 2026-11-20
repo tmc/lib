@@ -24,14 +24,22 @@ func shortWorkload(t testing.TB, n int) Workload {
 	return w
 }
 
+// An alt is one argument rules can put at a position, with the join
+// of the rule tolerances on the path that reached it.
+type alt struct {
+	Rewrite
+	tol Tol
+}
+
 // alternatives returns, without the e-graph, every (op, arg) rules can
 // put at the position of BaselineTerm's operator op: the closure of the
 // baseline argument under the rules' rewrites, with replacements by
 // another operator (layers to wavepp) included and not rewritten
-// further, and approx replacements unwrapped.
-func alternatives(rules []Rule, op, arg string) []Rewrite {
-	out := []Rewrite{{Op: op, Arg: arg}}
-	seen := map[Rewrite]bool{out[0]: true}
+// further, and approx replacements unwrapped. Each carries the least
+// (by Rank, first found on ties) tolerance of a path to it.
+func alternatives(rules []Rule, op, arg string) []alt {
+	out := []alt{{Rewrite: Rewrite{Op: op, Arg: arg}}}
+	index := map[Rewrite]int{out[0].Rewrite: 0}
 	for i := 0; i < len(out); i++ {
 		if out[i].Op != op {
 			continue
@@ -41,10 +49,14 @@ func alternatives(rules []Rule, op, arg string) []Rewrite {
 				continue
 			}
 			for _, rw := range r.Rewrite(out[i].Arg) {
-				alt := Rewrite{Op: rw.Op, Arg: rw.Arg}
-				if !seen[alt] {
-					seen[alt] = true
-					out = append(out, alt)
+				next := alt{Rewrite{Op: rw.Op, Arg: rw.Arg}, out[i].tol.Join(r.Tol)}
+				j, ok := index[next.Rewrite]
+				switch {
+				case !ok:
+					index[next.Rewrite] = len(out)
+					out = append(out, next)
+				case next.tol.Rank() < out[j].tol.Rank():
+					out[j].tol = next.tol
 				}
 			}
 		}
@@ -52,14 +64,21 @@ func alternatives(rules []Rule, op, arg string) []Rewrite {
 	return out
 }
 
+// A bruteStrategy is a strategy reached by the product enumeration,
+// with the join of its positions' tolerances.
+type bruteStrategy struct {
+	s   Strategy
+	tol Tol
+}
+
 // bruteForce returns every strategy the rules reach from BaselineTerm,
 // enumerated as the product of each position's alternatives, keyed by
 // strategy, with alternatives Options.Prune would exclude left out.
-func bruteForce(t testing.TB, rules []Rule, hw Hardware) map[string]Strategy {
+func bruteForce(t testing.TB, rules []Rule, hw Hardware) map[string]bruteStrategy {
 	t.Helper()
-	var positions [][]Rewrite
+	var positions [][]alt
 	for u := BaselineTerm(); u.Op != "serve"; u = u.Kid {
-		var alts []Rewrite
+		var alts []alt
 		for _, a := range alternatives(rules, u.Op, u.Arg) {
 			if !staticIllegal(a.Op, a.Arg, hw) {
 				alts = append(alts, a)
@@ -67,22 +86,25 @@ func bruteForce(t testing.TB, rules []Rule, hw Hardware) map[string]Strategy {
 		}
 		positions = append(positions, alts)
 	}
-	out := map[string]Strategy{}
-	var walk func(i int, s Strategy)
-	walk = func(i int, s Strategy) {
+	out := map[string]bruteStrategy{}
+	var walk func(i int, b bruteStrategy)
+	walk = func(i int, b bruteStrategy) {
 		if i == len(positions) {
-			out[s.Key()] = s
+			if old, ok := out[b.s.Key()]; !ok || b.tol.Rank() < old.tol.Rank() {
+				out[b.s.Key()] = b
+			}
 			return
 		}
 		for _, a := range positions[i] {
-			next := s
-			if err := ops[a.Op](&next, a.Arg); err != nil {
+			next := b
+			if err := ops[a.Op](&next.s, a.Arg); err != nil {
 				t.Fatal(err)
 			}
+			next.tol = b.tol.Join(a.tol)
 			walk(i+1, next)
 		}
 	}
-	walk(0, Baseline())
+	walk(0, bruteStrategy{s: Baseline()})
 	return out
 }
 
@@ -145,8 +167,9 @@ func (r *ruleSet) rules() []Rule {
 // TestGraphMatchesBruteForce is a fuzztape/model differential test: for
 // random subsets of the standard rules, the strategies the e-graph
 // derives, each with its least propagated tolerance, equal those a plain
-// product enumeration reaches, each with the tolerance the numerics
-// table requires of it.
+// product enumeration reaches, each with the join of its positions'
+// rule tolerances; and every such tolerance covers what the numerics
+// table and the kernel plan require (Required).
 func TestGraphMatchesBruteForce(t *testing.T) {
 	hw := GB10()
 	n := len(Rules())
@@ -175,8 +198,11 @@ func TestGraphMatchesBruteForce(t *testing.T) {
 			func(s *ruleSet) []string {
 				want := map[string]Tol{}
 				base := Baseline()
-				for k, st := range bruteForce(t, s.rules(), hw) {
-					want[k] = Required(base, st)
+				for k, b := range bruteForce(t, s.rules(), hw) {
+					if need := Required(base, b.s); !b.tol.Covers(need) {
+						return []string{fmt.Sprintf("%s: claimed %s does not cover required %s", b.s, b.tol, need)}
+					}
+					want[k] = b.tol
 				}
 				return candidateList(want)
 			},
@@ -229,9 +255,10 @@ func TestSearchMatchesBruteForce(t *testing.T) {
 	}
 	var want []Choice
 	base := Baseline()
-	for _, s := range bruteForce(t, Rules(), hw) {
-		tol := Required(base, s)
-		if len(tol.Lossy) > MaxLossy || len(Check(s, hw)) > 0 {
+	for _, b := range bruteForce(t, Rules(), hw) {
+		s := b.s
+		tol := b.tol.Resolve(base.BatchInvariant && s.BatchInvariant)
+		if tol.Approx() > MaxApprox || len(Check(s, hw)) > 0 {
 			continue
 		}
 		c, err := Price(s, w, hw)

@@ -1,6 +1,7 @@
 package servestrategy
 
 import (
+	"fmt"
 	"hash/fnv"
 	"math"
 	"strings"
@@ -17,7 +18,14 @@ import (
 //   - a prompt is reduced in chunks: cached prefix tokens in 16-token
 //     blocks, summed apart and joined last, the rest in prefill chunks;
 //     each chunk's sum is split K-wise into partitions whose count
-//     depends on every batch-shaping setting; all in float32.
+//     depends on every batch-shaping setting, except, on a
+//     batch-invariant strategy, slots and the gather timers; all in
+//     float32.
+//
+// The toy has no form changes: tiled and single-row attention both
+// accumulate in float32, so in the toy they differ only by reduction
+// order, which the batch-variant bound already covers. A form claim is
+// checked by the kernel plan (formTol) alone.
 //
 // It is a model (MODELED), not llama-infer: what it shows is that the
 // classes are distinguishable, not their sizes on GB10.
@@ -88,8 +96,14 @@ func toySplit(s Strategy) int {
 		s.Key(),
 	}, "")
 	// Drop the numerics fields: they change values, not reduction order.
-	for _, f := range []string{"precision=" + s.Precision, "weight_dtype=" + s.WeightDType, "kv=" + s.KV} {
-		key = strings.Replace(key, f, "", 1)
+	drop := []string{"precision=" + s.Precision, "weight_dtype=" + s.WeightDType, "kv=" + s.KV}
+	if s.BatchInvariant {
+		// A batch-invariant kernel's order does not depend on what
+		// shares the step.
+		drop = append(drop, fmt.Sprint("slots=", s.Slots), fmt.Sprint("batch_wait_ms=", s.BatchWaitMS), fmt.Sprint("burst_coalesce_ms=", s.BurstCoalesceMS))
+	}
+	for _, f := range drop {
+		key = strings.Replace(key, f+" ", "", 1)
 	}
 	h := fnv.New32a()
 	h.Write([]byte(key))
@@ -160,8 +174,8 @@ func toyLogits(s Strategy) (logits [][toyV]float32, mass []float64) {
 // and b: exact if they are bit-identical, batch-variant if every logit
 // differs by at most twice the float32 summation bound gamma_n times its
 // terms' absolute mass (any two orders of one sum of n float32 terms
-// lie within that of each other), lossy otherwise. The lossy field
-// named is "numerics": the toy does not know which field caused it.
+// lie within that of each other), lossy otherwise. The field named is
+// "toy": the toy does not know which setting caused it.
 func toyClass(a, b Strategy) Tol {
 	la, ma := toyLogits(a)
 	lb, mb := toyLogits(b)
@@ -172,11 +186,12 @@ func toyClass(a, b Strategy) Tol {
 		gamma := n * u / (1 - n*u)
 		bound := 2 * gamma * max(ma[i], mb[i])
 		for v := range toyV {
-			if la[i][v] != lb[i][v] {
+			diff := math.Abs(float64(la[i][v]) - float64(lb[i][v]))
+			if diff != 0 {
 				exact = false
 			}
-			if math.Abs(float64(la[i][v])-float64(lb[i][v])) > bound {
-				return Tol{Batch: true, Lossy: []string{"numerics"}}
+			if diff > bound {
+				return Lossy("toy")
 			}
 		}
 	}
@@ -186,10 +201,12 @@ func toyClass(a, b Strategy) Tol {
 	return BatchVariant
 }
 
-// toyCovers reports whether claimed covers the toy's observed class.
-// The toy cannot name the lossy field, so any lossy claim covers a
-// lossy observation.
-func toyCovers(claimed, observed Tol) bool {
+// toyCovers reports whether claimed, for a change from a to b, covers
+// the toy's observed class. A batch-shape claim is resolved for a and
+// b. The toy cannot name the field, so any lossy claim covers a lossy
+// observation.
+func toyCovers(claimed Tol, a, b Strategy, observed Tol) bool {
+	claimed = claimed.Resolve(a.BatchInvariant && b.BatchInvariant)
 	if len(observed.Lossy) > 0 {
 		return len(claimed.Lossy) > 0
 	}

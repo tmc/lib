@@ -15,7 +15,11 @@ func ruleContexts() []Strategy {
 	small.Slots, small.ChunkRows, small.PromptRowsPerStep = 4, 256, 256
 	f32 := b
 	f32.Precision = "f32"
-	return []Strategy{b, cached, small, f32}
+	inv := b
+	inv.BatchInvariant = true
+	invCached := cached
+	invCached.BatchInvariant = true
+	return []Strategy{b, cached, small, f32, inv, invCached}
 }
 
 // rewrites returns each (before, after) pair r makes of the matching
@@ -82,7 +86,7 @@ func TestRulesCoverNumerics(t *testing.T) {
 		}
 		for _, ctx := range ruleContexts() {
 			for _, p := range rewrites(t, r, ctx) {
-				if got := toyClass(p[0], p[1]); !toyCovers(r.Tol, got) {
+				if got := toyClass(p[0], p[1]); !toyCovers(r.Tol, p[0], p[1], got) {
 					t.Errorf("toy: rule %s claims %s, toy observes %s for %s -> %s", r.Name, r.Tol, got, p[0], p[1])
 				}
 			}
@@ -108,6 +112,18 @@ func TestToyDistinguishesClasses(t *testing.T) {
 	if got := toyClass(b, fp8); len(got.Lossy) == 0 {
 		t.Errorf("fp8 weights: %s, want lossy", got)
 	}
+	inv := b
+	inv.BatchInvariant = true
+	inv4 := inv
+	inv4.Slots = 4
+	if got := toyClass(inv, inv4); got.Rank() != 0 {
+		t.Errorf("slots 8 -> 4, batch-invariant: %s, want exact", got)
+	}
+	b4 := b
+	b4.Slots = 4
+	if got := toyClass(b, b4); got.Rank() != 1 {
+		t.Errorf("slots 8 -> 4: %s, want batch-variant", got)
+	}
 }
 
 // The planted rule mutants: each understates a standard rule's
@@ -115,6 +131,9 @@ func TestToyDistinguishesClasses(t *testing.T) {
 var ruleMutants = []struct {
 	name string
 	rule Rule
+	// toyBlind is set for a mutant the toy cannot see: it says why,
+	// and only the kernel plan and the numerics table check it.
+	toyBlind string
 }{
 	{"fp8-weights-claimed-batch", Rule{
 		Name: "weights-fp8", Op: "precision", Tol: BatchVariant,
@@ -124,7 +143,7 @@ var ruleMutants = []struct {
 			}
 			return []Rewrite{{Op: "precision", Arg: "bf16+fp8w"}}
 		},
-	}},
+	}, ""},
 	{"chunk-claimed-exact", Rule{
 		Name: "chunk-resize", Op: "chunk", Tol: Exact,
 		Rewrite: func(arg string) []Rewrite {
@@ -133,7 +152,7 @@ var ruleMutants = []struct {
 			}
 			return []Rewrite{{Op: "chunk", Arg: chunkArg(256, 256)}}
 		},
-	}},
+	}, ""},
 	{"fp8-kv-claimed-batch", Rule{
 		Name: "kv-fp8", Op: "kv", Tol: BatchVariant,
 		Rewrite: func(arg string) []Rewrite {
@@ -142,7 +161,7 @@ var ruleMutants = []struct {
 			}
 			return []Rewrite{{Op: "kv", Arg: "fp8"}}
 		},
-	}},
+	}, ""},
 	{"prefix-claimed-exact", Rule{
 		Name: "prefix-block", Op: "prefix", Tol: Exact,
 		Rewrite: func(arg string) []Rewrite {
@@ -151,7 +170,34 @@ var ruleMutants = []struct {
 			}
 			return []Rewrite{{Op: "prefix", Arg: "block/lru"}}
 		},
-	}},
+	}, ""},
+	{"untiled-claimed-batch", Rule{
+		Name: "attn-untiled", Op: "attn", Tol: BatchVariant,
+		Rewrite: func(arg string) []Rewrite {
+			if arg != "tiled" {
+				return nil
+			}
+			return []Rewrite{{Op: "attn", Arg: "untiled"}}
+		},
+	}, "the toy's tiled and single-row attention differ only by reduction order"},
+	{"chunk-claimed-batch-shape", Rule{
+		Name: "chunk-resize", Op: "chunk", Tol: BatchShape,
+		Rewrite: func(arg string) []Rewrite {
+			if arg == chunkArg(256, 256) {
+				return nil
+			}
+			return []Rewrite{{Op: "chunk", Arg: chunkArg(256, 256)}}
+		},
+	}, ""},
+	{"slots-claimed-exact", Rule{
+		Name: "batch-shape", Op: "batch", Tol: Exact,
+		Rewrite: func(arg string) []Rewrite {
+			if arg != "slots=8,wait=0,coalesce=0" {
+				return nil
+			}
+			return []Rewrite{{Op: "batch", Arg: "slots=4,wait=0,coalesce=0"}}
+		},
+	}, ""},
 }
 
 // TestRuleMutantsKilled is the rule kill table: each planted mutant is
@@ -167,16 +213,21 @@ func TestRuleMutantsKilled(t *testing.T) {
 			err = g.Saturate([]Rule{m.rule}, 2)
 			table := errors.Is(err, ErrRuleTolerance)
 			toy := false
-			for _, p := range rewrites(t, m.rule, Baseline()) {
-				if !toyCovers(m.rule.Tol, toyClass(p[0], p[1])) {
-					toy = true
+			for _, ctx := range ruleContexts() {
+				for _, p := range rewrites(t, m.rule, ctx) {
+					if !toyCovers(m.rule.Tol, p[0], p[1], toyClass(p[0], p[1])) {
+						toy = true
+					}
 				}
 			}
 			t.Logf("mutant %s: table killed=%v toy killed=%v", m.name, table, toy)
 			if !table {
 				t.Errorf("numerics table did not kill %s (Saturate: %v)", m.name, err)
 			}
-			if !toy {
+			switch {
+			case m.toyBlind != "" && toy:
+				t.Errorf("toy killed %s, which it is marked blind to", m.name)
+			case m.toyBlind == "" && !toy:
 				t.Errorf("toy model did not kill %s", m.name)
 			}
 		})

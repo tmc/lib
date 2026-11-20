@@ -32,6 +32,9 @@ func illegalCases() []struct {
 		{"pd-fp8-weights", with(func(s *Strategy) { s.PDRoles, s.WeightDType = "split", "fp8" }), ReasonPD},
 		{"pd-one-gpu", with(func(s *Strategy) { s.PDRoles = "split" }), ReasonPDGPUs},
 		{"f32-green", with(func(s *Strategy) { s.Precision, s.GreenDecodeSMs = "f32", "24" }), ReasonGenericGreen},
+		{"f16-green", with(func(s *Strategy) { s.Precision, s.GreenDecodeSMs = "f16", "24" }), ReasonGenericGreen},
+		{"batch-invariant", with(func(s *Strategy) { s.BatchInvariant = true }), ReasonBatchInvariant},
+		{"batch-invariant-f32", with(func(s *Strategy) { s.Precision, s.BatchInvariant = "f32", true }), ReasonBatchInvariant},
 		{"fp8-kv", with(func(s *Strategy) { s.KV = "fp8" }), ReasonFP8KV},
 		{"pp", with(func(s *Strategy) { s.Stages = 2 }), ReasonPPFlag},
 		{"pp-block-prefix", with(func(s *Strategy) { s.Stages, s.Prefix = 2, "block" }), ReasonPPPrefix},
@@ -93,7 +96,7 @@ func TestCheckMutantsKilled(t *testing.T) {
 func TestStaticPruneSound(t *testing.T) {
 	hw := GB10()
 	for _, n := range []struct{ op, arg string }{
-		{"tp", "2"}, {"pd", "split"}, {"pd", "mixed2"}, {"layers", "2"}, {"wavepp", "stages=2,waves=2,micro=4"}, {"kv", "fp8"},
+		{"tp", "2"}, {"pd", "split"}, {"pd", "mixed2"}, {"layers", "2"}, {"wavepp", "stages=2,waves=2,micro=4"}, {"kv", "fp8"}, {"invariant", "on"},
 		{"tp", "1"}, {"pd", "off"}, {"layers", "1"}, {"kv", "dense"}, {"chunk", "rows=256,prompt=256"},
 	} {
 		for _, ctx := range ruleContexts() {
@@ -119,5 +122,48 @@ func TestPagedPrefixCandidateIsLossy(t *testing.T) {
 	got := Required(Baseline(), s)
 	if !slices.Equal(got.Lossy, []string{"precision"}) {
 		t.Errorf("paged prefix candidate tolerance %s, want lossy(precision)", got)
+	}
+}
+
+// TestKernelPlan pins the kernel plan legality and form tolerances are
+// decided on.
+func TestKernelPlan(t *testing.T) {
+	b := Baseline()
+	untiled := b
+	untiled.UntiledAttention = true
+	f32 := b
+	f32.Precision = "f32"
+	f32untiled := f32
+	f32untiled.UntiledAttention = true
+	green := b
+	green.GreenDecodeSMs = "24"
+	for _, tt := range []struct {
+		name         string
+		s            Strategy
+		engine       Engine
+		prefill, ctx string
+	}{
+		{"baseline", b, ServeStep, "tiled", "device"},
+		{"untiled", untiled, ServeStep, "single-row", "device"},
+		{"f32", f32, GenericForward, "generic", "device"},
+		{"f32-untiled", f32untiled, GenericForward, "generic", "device"},
+		{"green", green, ServeStep, "tiled", "green-decode"},
+	} {
+		p := Kernels(tt.s)
+		if p.Engine != tt.engine || p.Kernel("prefill", "attention").Impl != tt.prefill || p.Kernel("decode", "context").Impl != tt.ctx {
+			t.Errorf("%s: %s", tt.name, p)
+		}
+		if d := p.Kernel("decode", "attention").Impl; tt.engine == ServeStep && d != "single-row" {
+			t.Errorf("%s: decode attention %s", tt.name, d)
+		}
+	}
+	// Moving prefill rows onto the decode kernel is a form change, never
+	// exact or batch-variant alone; on the generic engine the setting
+	// changes no kernel.
+	if got := Required(b, untiled); !slices.Equal(got.Forms, []string{"prefill-attention"}) {
+		t.Errorf("tiled -> untiled requires %s, want form(prefill-attention)", got)
+	}
+	if got := Required(f32, f32untiled); len(got.Forms) != 0 || !got.Batch {
+		t.Errorf("f32 tiled -> untiled requires %s, want batch-variant", got)
 	}
 }

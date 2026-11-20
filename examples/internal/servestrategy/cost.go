@@ -177,6 +177,30 @@ func LongSessionGB10() (Workload, error) {
 // interleaving is a model of the server's; the cache logic is the
 // server's own or a restatement of it.
 func CachedTokens(s Strategy, w Workload) ([]int, error) {
+	return cachedTokens(s, w, true, servePrefixPoolBlocks)
+}
+
+// PoolCachedTokens is CachedTokens with the slot tier off and an L2 pool
+// of blocks 16-token blocks: the real kv.PrefixBlockCache replayed over
+// w in trace order, with no interleaving model.
+func PoolCachedTokens(s Strategy, w Workload, blocks int) ([]int, error) {
+	return cachedTokens(s, w, false, blocks)
+}
+
+// HitRate returns the prompt-token fraction hits serves of w.
+func HitRate(w Workload, hits []int) float64 {
+	var prompt, cached int
+	for i, r := range w.Requests {
+		prompt += len(r.Prompt)
+		cached += hits[i]
+	}
+	if prompt == 0 {
+		return 0
+	}
+	return float64(cached) / float64(prompt)
+}
+
+func cachedTokens(s Strategy, w Workload, slotTier bool, poolBlocks int) ([]int, error) {
 	hits := make([]int, len(w.Requests))
 	switch s.Prefix {
 	case "none":
@@ -185,7 +209,7 @@ func CachedTokens(s Strategy, w Workload) ([]int, error) {
 	default:
 		return nil, &UnpricedError{"prefix", s.Prefix + " prefix cache has no host model"}
 	}
-	l2, err := cudakv.NewPrefixBlockCache(prefixBlockTokens, servePrefixPoolBlocks)
+	l2, err := cudakv.NewPrefixBlockCache(prefixBlockTokens, poolBlocks)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +250,9 @@ func CachedTokens(s Strategy, w Workload) ([]int, error) {
 			}
 		}
 		cached := bestMatch
+		if !slotTier {
+			cached = 0
+		}
 		if m := l2.MatchPrompt(r.Prompt); m.CachedTokens > cached && len(m.Blocks) > 0 {
 			cached = m.CachedTokens
 		}
@@ -314,11 +341,18 @@ func Price(s Strategy, w Workload, hw Hardware) (Cost, error) {
 		return Cost{}, &UnpricedError{"pd_roles", "node P/D transfer costs are L4 PCIe constants"}
 	case s.TensorParallel > 1:
 		return Cost{}, &UnpricedError{"tensor_parallel", errOwed.Error()}
+	case s.BatchInvariant:
+		return Cost{}, &UnpricedError{"batch_invariant", "no batch-invariant kernels exist to measure; the cost (expected mostly at small batch) is owed, and would be [model] until measured"}
 	}
 	hits, err := CachedTokens(s, w)
 	if err != nil {
 		return Cost{}, err
 	}
+	pool, err := PoolCachedTokens(s, w, servePrefixPoolBlocks)
+	if err != nil {
+		return Cost{}, err
+	}
+	poolHit := HitRate(w, pool)
 	model := pdsim.DefaultL4Llama1BCostModel()
 	model.MaxStepRows = s.ChunkRows
 	cfg := pdsim.DefaultSimConfig(model, pdsim.LevelGPU, 1)
@@ -360,6 +394,7 @@ func Price(s Strategy, w Workload, hw Hardware) (Cost, error) {
 		{"itl_p99", m.ITLP99MS, "ms", timeBasis, src},
 		{"prefix_hit", hitRate, "fraction", Model, "host replay of the slot ledger and the real kv.PrefixBlockCache; interleaving modelled"},
 		{"prefix_hit_ideal", w.IdealHit, "fraction", Derived, "agenttrace.Ceiling over the trace (h*)"},
+		{"prefix_hit_pool", poolHit, "fraction", Derived, fmt.Sprintf("the real kv.PrefixBlockCache alone (%d blocks of %d tokens), replayed over the trace in order", servePrefixPoolBlocks, prefixBlockTokens)},
 	}
 	if bound, err := memoryBound(s, hw); err == nil {
 		c.Terms = append(c.Terms, CostTerm{"device_bytes", float64(bound), "B", Derived, "memplan.Llama; graph and library bytes 0 until measured"})

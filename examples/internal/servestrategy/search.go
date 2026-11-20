@@ -40,7 +40,7 @@ type Result struct {
 	Ranked []Choice
 	Best   *Choice
 	// Illegal, OverTolerance and Unpriced hold the strategies that are
-	// refused, that carry more than MaxLossy lossy changes, and that
+	// refused, that carry more than MaxApprox form and lossy changes, and that
 	// change a setting the cost model cannot price.
 	Illegal, OverTolerance, Unpriced []Rejected
 	// Derivations is the number of root-class terms enumerated, and
@@ -111,9 +111,13 @@ func Search(t *Term, rules []Rule, hw Hardware, w Workload, opt Options) (*Resul
 		if err := checkCovers("derivation "+d.Term.String(), d.Tol, base, s); err != nil {
 			return nil, fmt.Errorf("servestrategy: tolerance propagation: %w", err)
 		}
+		// The derivation's tolerance is what its rules claim; resolved,
+		// a batch-shape change is exact only between batch-invariant
+		// strategies.
+		tol := d.Tol.Resolve(base.BatchInvariant && s.BatchInvariant)
 		switch v := Check(s, hw); {
-		case len(d.Tol.Lossy) > MaxLossy:
-			res.OverTolerance = append(res.OverTolerance, Rejected{Strategy: s, Term: d.Term, Why: "lossy changes " + d.Tol.String() + ": no joint bound"})
+		case tol.Approx() > MaxApprox:
+			res.OverTolerance = append(res.OverTolerance, Rejected{Strategy: s, Term: d.Term, Why: "form and lossy changes " + tol.String() + ": no joint bound"})
 		case len(v) > 0:
 			res.Illegal = append(res.Illegal, Rejected{Strategy: s, Term: d.Term, Why: violationsString(v), Reasons: Reasons(v)})
 		default:
@@ -129,7 +133,7 @@ func Search(t *Term, rules []Rule, hw Hardware, w Workload, opt Options) (*Resul
 			if err != nil {
 				return nil, err
 			}
-			res.Ranked = append(res.Ranked, Choice{Strategy: s, Term: d.Term, Tol: d.Tol, Gates: d.Tol.Gates(), Flags: flags, Cost: c, diff: Diff(base, s)})
+			res.Ranked = append(res.Ranked, Choice{Strategy: s, Term: d.Term, Tol: tol, Gates: tol.Gates(), Flags: flags, Cost: c, diff: Diff(base, s)})
 		}
 	}
 	res.Strategies = len(seen)
@@ -177,6 +181,8 @@ func staticIllegal(op, arg string, hw Hardware) bool {
 		return hw.Strict
 	case "kv":
 		return arg == "fp8"
+	case "invariant":
+		return arg == "on" && hw.Strict
 	}
 	return false
 }

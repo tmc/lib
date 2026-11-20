@@ -60,12 +60,13 @@ var (
 	greenGrid = []string{"off", "24"}
 )
 
-// Rules returns the standard rules. Every rule but the commutation is
-// batch-variant or lossy; see Tol for why none claims bit identity.
+// Rules returns the standard rules. Only the commutation is exact and
+// only batch-shape may become exact (between batch-invariant
+// strategies); see Tol for why no other rule claims bit identity.
 func Rules() []Rule {
 	return []Rule{
 		{
-			Name: "batch-shape", Op: "batch", Tol: BatchVariant,
+			Name: "batch-shape", Op: "batch", Tol: BatchShape,
 			Why: "slots and gather timers change which requests share a step and its padded width (pdsim.ServeRows)",
 			Rewrite: func(arg string) []Rewrite {
 				kv, err := args(arg, "slots", "wait", "coalesce")
@@ -112,8 +113,8 @@ func Rules() []Rule {
 			Rewrite: set("green", greenGrid...),
 		},
 		{
-			Name: "attn-untiled", Op: "attn", Tol: BatchVariant,
-			Why:     "a different prefill attention kernel reduces in a different order",
+			Name: "attn-untiled", Op: "attn", Tol: Form("prefill-attention"),
+			Why:     "prompt rows move from the tiled prefill attention kernel to the decode rows' single-row kernel: the same function in another form",
 			Rewrite: set("attn", "tiled", "untiled"),
 		},
 		{
@@ -159,6 +160,16 @@ func Rules() []Rule {
 					return nil
 				}
 				return []Rewrite{{Op: "precision", Arg: "f32", Approx: "precision"}}
+			},
+		},
+		{
+			Name: "batch-invariant", Op: "invariant", Tol: BatchVariant,
+			Why: "batch-invariant kernels fix a reduction order per row, which is not the baseline's order",
+			Rewrite: func(arg string) []Rewrite {
+				if arg != "off" {
+					return nil
+				}
+				return []Rewrite{{Op: "invariant", Arg: "on"}}
 			},
 		},
 		{

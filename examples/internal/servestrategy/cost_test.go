@@ -29,7 +29,8 @@ func (c *convWorkload) fresh(n int) []int32 {
 // TestCachedTokensWithinIdeal is a differential test of the prefix-cache
 // replay against agenttrace's ideal cache (one infinite registry): no
 // request may be served more cached tokens than an infinite cache that
-// saw every earlier prompt could serve, every hit is 16-token aligned
+// saw every earlier prompt could serve, the real block pool made
+// unbounded serves exactly that, every hit is 16-token aligned
 // and leaves a suffix token, and with the cache off nothing is a hit.
 func TestCachedTokensWithinIdeal(t *testing.T) {
 	m := fuzztape.Machine[*convWorkload]{
@@ -76,6 +77,23 @@ func TestCachedTokensWithinIdeal(t *testing.T) {
 			if err != nil {
 				ft.Fatalf("cache on: %v", err)
 			}
+			blocks := 1
+			for _, r := range c.w.Requests {
+				blocks += len(r.Prompt)/prefixBlockTokens + 1
+			}
+			pool, err := PoolCachedTokens(s, c.w, blocks)
+			if err != nil {
+				ft.Fatalf("pool: %v", err)
+			}
+			tiny, err := PoolCachedTokens(s, c.w, 2)
+			if err != nil {
+				ft.Fatalf("tiny pool: %v", err)
+			}
+			for i, h := range tiny {
+				if h > 2*prefixBlockTokens {
+					ft.Fatalf("request %d: a 2-block pool served %d tokens", i, h)
+				}
+			}
 			reg, err := agenttrace.NewRegistry(prefixBlockTokens)
 			if err != nil {
 				ft.Fatalf("%v", err)
@@ -90,6 +108,10 @@ func TestCachedTokensWithinIdeal(t *testing.T) {
 				switch h := hits[i]; {
 				case off[i] != 0:
 					ft.Fatalf("request %d: %d cached tokens with the cache off", i, off[i])
+				case pool[i] != ideal:
+					// An unbounded pool replayed in trace order is the
+					// ideal cache.
+					ft.Fatalf("request %d: unbounded pool %d cached, ideal cache %d", i, pool[i], ideal)
 				case h > ideal:
 					ft.Fatalf("request %d (conversation %d, %d tokens): %d cached, ideal cache %d", i, r.Conversation, len(r.Prompt), h, ideal)
 				case h%prefixBlockTokens != 0 || (h > 0 && h >= len(r.Prompt)):
