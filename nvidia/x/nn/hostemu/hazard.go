@@ -39,7 +39,19 @@ type Hazard struct {
 
 // HazardReport summarizes hazards observed during an emulated kernel launch.
 type HazardReport struct {
-	Hazards []Hazard
+	Hazards  []Hazard
+	Coverage HazardCoverage
+}
+
+// HazardCoverage counts what a CheckHazards run tracked. A report with no
+// hazards is evidence only about these accesses and synchronizations: a
+// kernel whose shared memory the checker could not instrument shows zero
+// tracked bytes, not an absence of races.
+type HazardCoverage struct {
+	SharedReadBytes  int64            // bytes of shared memory read by threads
+	SharedWriteBytes int64            // bytes of shared memory written by threads
+	CopyWriteBytes   int64            // bytes of shared memory written by cp.async and bulk copies
+	Syncs            map[string]int64 // synchronization events by kind, such as "__syncthreads" or "mbarrier.wait"
 }
 
 // Has reports whether r contains at least one hazard of the given kind.
@@ -86,6 +98,10 @@ type Launch struct {
 	SharedBytes int      // dynamic shared memory bytes per block
 	Flags       []string // extra C++ compiler flags
 	Mock        bool     // also include sgl_mock.h
+
+	// StrictScopes makes a .release.cluster mbarrier arrive from another
+	// CTA, observed by a .cta-scoped wait, not synchronize.
+	StrictScopes bool
 }
 
 // Arg describes a kernel argument passed to CheckHazards.
@@ -121,7 +137,9 @@ func IntArg(v int) Arg {
 
 // CheckHazards compiles and runs src on the host CPU with EG_EMU_HAZARD_CHECK
 // enabled and returns all concurrency, barrier, DSMEM, and WGMMA uniformity
-// hazards observed during the launch.
+// hazards observed during the launch. If the emulator fails the run after
+// recording hazards, as it does for a deadlock or a protocol error,
+// CheckHazards returns those hazards together with the error.
 func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (*HazardReport, error) {
 	dir, err := os.MkdirTemp("", "cudahostemu-hazard-*")
 	if err != nil {
@@ -134,6 +152,7 @@ func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (
 	}
 
 	hazardFile := filepath.Join(dir, "hazards.tsv")
+	coverageFile := filepath.Join(dir, "coverage.tsv")
 	launchStmt, bufs, err := buildHazardLaunch(src, launch, args)
 	if err != nil {
 		return nil, err
@@ -143,39 +162,95 @@ func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (
 	var fullSrc strings.Builder
 	fullSrc.WriteString("#define EG_EMU_HAZARD_CHECK 1\n")
 	fmt.Fprintf(&fullSrc, "#define EG_EMU_HAZARD_FILE %q\n", hazardFile)
+	fmt.Fprintf(&fullSrc, "#define EG_EMU_COVERAGE_FILE %q\n", coverageFile)
 	fullSrc.WriteString("#include \"" + HazardHeader + "\"\n")
 	fullSrc.WriteString("#line 1 \"source\"\n")
 	fullSrc.WriteString(instrumented)
 
 	flags := append([]string{"-DEG_EMU_HAZARD_CHECK"}, launch.Flags...)
-	if _, err := Run(ctx, dir, Program{
+	if launch.StrictScopes {
+		flags = append(flags, "-DEG_EMU_STRICT_SCOPES")
+	}
+	_, runErr := Run(ctx, dir, Program{
 		Source:  fullSrc.String(),
 		Launch:  launchStmt,
 		Buffers: bufs,
 		Flags:   flags,
 		Mock:    launch.Mock,
-	}); err != nil {
-		return nil, err
-	}
-
+	})
 	hazards, err := readHazardFile(hazardFile)
 	if err != nil {
 		return nil, err
 	}
-	return &HazardReport{Hazards: hazards}, nil
+	if runErr != nil {
+		if len(hazards) == 0 {
+			return nil, runErr
+		}
+		return &HazardReport{Hazards: hazards}, runErr
+	}
+	cov, err := readCoverageFile(coverageFile)
+	if err != nil {
+		return nil, err
+	}
+	return &HazardReport{Hazards: hazards, Coverage: cov}, nil
+}
+
+func readCoverageFile(path string) (HazardCoverage, error) {
+	cov := HazardCoverage{Syncs: make(map[string]int64)}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return cov, nil
+	}
+	if err != nil {
+		return cov, fmt.Errorf("read hazard coverage: %w", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		name, val, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(val, 10, 64)
+		if err != nil {
+			return cov, fmt.Errorf("read hazard coverage: %q: %w", line, err)
+		}
+		switch name {
+		case "shared_read_bytes":
+			cov.SharedReadBytes = n
+		case "shared_write_bytes":
+			cov.SharedWriteBytes = n
+		case "copy_write_bytes":
+			cov.CopyWriteBytes = n
+		default:
+			cov.Syncs[name] = n
+		}
+	}
+	return cov, nil
 }
 
 var (
 	reGlobalKernel = regexp.MustCompile(`__global__\s+void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)`)
 	reExternShared = regexp.MustCompile(`extern\s+__shared__\s+(?:__align__\s*\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_:<>]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*\]\s*;`)
-	reStaticShared = regexp.MustCompile(`__shared__\s+(?:__align__\s*\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_:<>]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^\];]+\])\s*;`)
-	reDynSmemCast  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_:<>]*)\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\(\s*[A-Za-z_][A-Za-z0-9_:<>]*\s*\*\s*\)|reinterpret_cast<\s*[A-Za-z_][A-Za-z0-9_:<>]*\s*\*\s*>)\s*\(\s*eg_emu_dynamic_smem\s*\(\s*\)\s*\)\s*;`)
+	reStaticShared = regexp.MustCompile(`__shared__\s+(?:__align__\s*\([^)]*\)\s*)?((?:(?:unsigned|signed|long|short|const|volatile)\s+)*[A-Za-z_][A-Za-z0-9_:<>]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*((?:\[[^\];]+\]\s*)+);`)
+	reDynSmemCast  = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_:<>]*)\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:\(\s*[A-Za-z_][A-Za-z0-9_:<>]*\s*\*\s*\)|(?:reinterpret|static)_cast<\s*[A-Za-z_][A-Za-z0-9_:<>]*\s*\*\s*>)\s*(?:\(\s*eg_emu_dynamic_smem\s*\(\s*\)\s*\)|eg_emu_dynamic_smem\s*\(\s*\))\s*;`)
 )
 
 func instrumentSharedMemory(src string) string {
+	var names []string
+	for _, re := range []*regexp.Regexp{reExternShared, reStaticShared, reDynSmemCast} {
+		for _, m := range re.FindAllStringSubmatch(src, -1) {
+			names = append(names, m[2])
+		}
+	}
 	s := reExternShared.ReplaceAllString(src, `eg_emu_smem_ptr<$1> $2(reinterpret_cast<$1*>(eg_emu_dynamic_smem()));`)
 	s = reStaticShared.ReplaceAllString(s, `EG_EMU_SHARED($1, $2, $3);`)
 	s = reDynSmemCast.ReplaceAllString(s, `eg_emu_smem_ptr<$1> $2(reinterpret_cast<$1*>(eg_emu_dynamic_smem()));`)
+	// A tracked array is a class, which reinterpret_cast cannot take; the
+	// cast goes through void* instead, and the pointer it makes is not
+	// tracked.
+	for _, name := range names {
+		re := regexp.MustCompile(`reinterpret_cast<([^<>;]*)>\(\s*` + regexp.QuoteMeta(name) + `\s*\)`)
+		s = re.ReplaceAllString(s, `reinterpret_cast<$1>((void*)`+name+`)`)
+	}
 	return s
 }
 

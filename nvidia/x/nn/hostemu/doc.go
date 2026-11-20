@@ -112,7 +112,8 @@
 //	named barriers (bar.sync id, count)            modeled       TestNamedBarriers
 //	barrier that cannot complete                   rejected      TestNamedBarriers, TestMBarrierErrors
 //	data race between barriers                     not modeled   untested
-//	shared-memory race report (CheckHazards)       approximated  TestHazardSharedRace
+//	shared-memory race report (CheckHazards)       approximated  TestHazardSharedRace, TestHazardHappensBefore
+//	async copy race report (CheckHazards)          approximated  TestHazardAsyncCopies
 //	schedule perturbation (Schedule.Points)        approximated  TestSchedulePointsReplay
 //	timing                                         not modeled   untested
 //	__shfl_sync, _up_, _down_, _xor_               modeled       TestWarpCollectives, TestSubWarpMaskShuffles
@@ -160,7 +161,7 @@
 //	mbarrier inval, reinit, count ranges           rejected      TestMBarrierMisuse
 //	mbarrier of another CTA (shared::cluster)      modeled       TestMBarrierRemoteArrive
 //	multicast arrive, bulk copy and 2D TMA         modeled       TestMBarrierMulticast
-//	mbarrier .relaxed, .release, .acquire, scope   not modeled   untested
+//	mbarrier .relaxed, .release, .acquire, scope   approximated  TestHazardMBarrierOrdering, TestMBarrierSemForms
 //	layout::v1 mbarrier, cp.async.mbarrier.arrive  not modeled   untested
 //	cudaMalloc, cudaMemcpy, streams                approximated  TestRuntime
 //	launch configuration                           approximated  TestRuntime, TestRunErrors
@@ -173,9 +174,35 @@
 // nothing explores interleavings: a racy kernel usually produces the same
 // answer on every run, and the answer may be the one the author expected.
 // [Schedule.Points] perturbs threads only at __syncthreads, spin waits and
-// atomics (not atomicOr or atomicAnd). [CheckHazards] reports a read of a
-// shared-memory byte that a thread of another warp wrote in the same
-// barrier interval, for shared arrays it can instrument.
+// atomics (not atomicOr or atomicAnd).
+//
+// Races. [CheckHazards] orders shared-memory accesses by happens-before,
+// with the same vector-clock rules as the deterministic scheduler's
+// detector: each thread has a clock, and __syncthreads, cluster barriers,
+// named barriers (their participants only), __syncwarp (the lanes of its
+// mask) and mbarrier arrive/wait pairs join clocks. A satisfied mbarrier
+// wait orders only the waiting thread after the phase's arrivals. Writes
+// by cp.async and bulk copies belong to a copy agent: cp.async.wait_group
+// orders it before its issuer only, and a bulk copy's agent is ordered
+// before threads that observe the completion of the phase the copy
+// completes. Two accesses to a byte, at least one a write, race unless the
+// later thread's clock covers the earlier access, including two lanes of
+// one warp. Only shared arrays the checker can instrument, and the copies
+// it wraps, are tracked; global memory, atomics and fences other than
+// eg_emu_fence_acq_rel are not. [HazardReport.Coverage] counts what was.
+//
+// Ordering qualifiers. The plain mbarrier functions are the PTX defaults,
+// .release.cta arrives and .acquire.cta waits (.release.cluster for the
+// shared::cluster arrives). The _sem forms (eg_emu_mbar_arrive_sem,
+// eg_emu_mbar_wait_sem and others in mbarsem.h) take EG_EMU_RELAXED and
+// EG_EMU_SCOPE_CLUSTER. Run ignores them, as a host thread sees every
+// write after any wait; CheckHazards gives a .relaxed arrive or wait no
+// edge unless eg_emu_fence_acq_rel promotes it, and an arrive from another
+// CTA an edge only at .cluster scope. ptxas emits the same SASS on sm_121a
+// for .relaxed and .release CTA arrives, so a GPU run cannot show the
+// difference. A .release.cluster arrive from another CTA observed by a .cta
+// wait synchronizes unless [Launch.StrictScopes] is set: the letter of the
+// PTX memory model says it does not, but cluster pipelines rely on it.
 //
 // Under [Schedule.Fibers] on arm64 the lanes of a warp are fibers on one
 // host thread and switch only at warp and block synchronization, spin

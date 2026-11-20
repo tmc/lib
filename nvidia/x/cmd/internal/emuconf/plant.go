@@ -599,15 +599,15 @@ var PlantCatalog = []PlantSpec{
 		RowIDs:  []string{"L24"},
 		Runtime: RuntimeHostemuHazard,
 		Header:  "hazard.h",
-		Desc:    "drop shared-memory epoch advancement at __syncthreads() in hazard.h",
+		Desc:    "drop the happens-before join at __syncthreads() in hazard.h",
 		Patches: []HeaderPatch{{
 			Target: "        if (hb) {\n" +
 				"            hb->check_wgmma_uniformity(\"__syncthreads\");\n" +
-				"            hb->advance_epoch();\n" +
+				"            eg_emu_hb_join_all(eg_emu_cur_hc, hb->sync_parts);\n" +
 				"        }",
 			Replacement: "        if (hb) {\n" +
 				"            hb->check_wgmma_uniformity(\"__syncthreads\");\n" +
-				"            // planted: dropped epoch advance\n" +
+				"            hb->sync_parts.clear(); // planted: dropped join\n" +
 				"        }",
 		}},
 	},

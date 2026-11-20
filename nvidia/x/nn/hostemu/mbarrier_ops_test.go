@@ -492,3 +492,40 @@ func TestMBarrierForms(t *testing.T) {
 		}
 	}
 }
+
+// TestMBarrierSemForms checks that under Run the _sem forms of mbarsem.h
+// behave as the plain forms: a host thread sees every write after any
+// wait, so the qualifiers change nothing there (CheckHazards models them).
+func TestMBarrierSemForms(t *testing.T) {
+	if _, err := Compiler(); err != nil {
+		t.Skip(err)
+	}
+	const src = `
+__global__ void k(unsigned* out) {
+    __shared__ uint64_t bar;
+    __shared__ unsigned v;
+    if (threadIdx.x == 0) eg_emu_mbar_init(&bar, 1);
+    __syncthreads();
+    if (threadIdx.x == 32) {
+        v = 7;
+        eg_emu_fence_acq_rel(EG_EMU_SCOPE_CLUSTER);
+        eg_emu_mbar_arrive_sem(&bar, 1, EG_EMU_RELAXED);
+    }
+    if (threadIdx.x == 0) {
+        while (!eg_emu_mbar_try_wait_sem(&bar, 0, EG_EMU_RELAXED)) {}
+        eg_emu_fence_acq_rel(0);
+        out[0] = v;
+    }
+}`
+	res, err := Run(testdeadline.Context(t), t.TempDir(), Program{
+		Source:  src,
+		Launch:  "eg_emu_launch(dim3(1), dim3(64), 0, k, out)",
+		Buffers: []Buffer{{"out", "unsigned", Poison(4)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := binary.LittleEndian.Uint32(res["out"]); got != 7 {
+		t.Fatalf("out = %d, want 7", got)
+	}
+}
