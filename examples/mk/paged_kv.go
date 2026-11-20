@@ -80,6 +80,24 @@ type PagedKVPool struct {
 
 // NewPagedKVPool allocates a physical page pool for FP8 (E4M3 + E8M0) KV caching.
 func NewPagedKVPool(numPages, pageSize, numKVHeads, headDim int) (*PagedKVPool, error) {
+	p, err := NewPagedKVTablePool(numPages, pageSize, numKVHeads, headDim)
+	if err != nil {
+		return nil, err
+	}
+	dataElems := numPages * p.PageSize * numKVHeads * headDim
+	scaleElems := numPages * p.PageSize * numKVHeads * p.ScaleBlocksPerHead
+	p.KPages = make([]uint8, dataElems)
+	p.KScales = make([]uint8, scaleElems)
+	p.VPages = make([]uint8, dataElems)
+	p.VScales = make([]uint8, scaleElems)
+	return p, nil
+}
+
+// NewPagedKVTablePool allocates a pool that keeps page tables, reference
+// counts and copy-on-write accounting but holds no KV data, for a KV
+// cache held elsewhere in another dtype (the device step's). Appends
+// allocate pages and store nothing; reading KV from it is an error.
+func NewPagedKVTablePool(numPages, pageSize, numKVHeads, headDim int) (*PagedKVPool, error) {
 	if numPages <= 0 {
 		return nil, fmt.Errorf("paged kv pool: numPages (%d) must be > 0", numPages)
 	}
@@ -94,8 +112,6 @@ func NewPagedKVPool(numPages, pageSize, numKVHeads, headDim int) (*PagedKVPool, 
 	}
 
 	scaleBlocks := headDim / PagedKVFP8BlockSize
-	dataElems := numPages * pageSize * numKVHeads * headDim
-	scaleElems := numPages * pageSize * numKVHeads * scaleBlocks
 
 	freeList := make([]int32, numPages)
 	for i := 0; i < numPages; i++ {
@@ -109,10 +125,6 @@ func NewPagedKVPool(numPages, pageSize, numKVHeads, headDim int) (*PagedKVPool, 
 		NumKVHeads:         numKVHeads,
 		HeadDim:            headDim,
 		ScaleBlocksPerHead: scaleBlocks,
-		KPages:             make([]uint8, dataElems),
-		KScales:            make([]uint8, scaleElems),
-		VPages:             make([]uint8, dataElems),
-		VScales:            make([]uint8, scaleElems),
 		refCount:           make([]int32, numPages),
 		freeList:           freeList,
 	}, nil
@@ -211,15 +223,25 @@ func (p *PagedKVPool) TokenBF16Bytes() int64 {
 	return int64(2 * p.NumKVHeads * p.HeadDim * 2)
 }
 
-// PageBytes returns the physical byte footprint of one full FP8 page (K + V data and E8M0 scales).
+// TablesOnly reports whether p holds page tables but no KV data.
+func (p *PagedKVPool) TablesOnly() bool { return p.KPages == nil }
+
+// errTablesOnly is the error for reading KV from a table-only pool.
+var errTablesOnly = errors.New("paged kv pool: holds page tables only; its KV dtype is not fp8_e4m3")
+
+// PageBytes returns the physical byte footprint of one full FP8 page (K + V data and E8M0 scales),
+// or 0 for a table-only pool.
 func (p *PagedKVPool) PageBytes() int64 {
-	if p == nil {
+	if p == nil || p.TablesOnly() {
 		return 0
 	}
 	return int64(p.PageSize) * p.TokenFP8Bytes()
 }
 
 func (p *PagedKVPool) clearPhysicalPage(pageID int32) {
+	if p.TablesOnly() {
+		return
+	}
 	dataStride := p.PageSize * p.NumKVHeads * p.HeadDim
 	scaleStride := p.PageSize * p.NumKVHeads * p.ScaleBlocksPerHead
 	dStart := int(pageID) * dataStride
@@ -239,7 +261,7 @@ func (p *PagedKVPool) clearPageTokenRange(pageID int32, startOffset, endOffset i
 	if endOffset > p.PageSize {
 		endOffset = p.PageSize
 	}
-	if startOffset >= endOffset {
+	if startOffset >= endOffset || p.TablesOnly() {
 		return
 	}
 	tokDataStride := p.NumKVHeads * p.HeadDim
@@ -257,7 +279,7 @@ func (p *PagedKVPool) clearPageTokenRange(pageID int32, startOffset, endOffset i
 }
 
 func (p *PagedKVPool) copyPagePrefixTokens(dstPage, srcPage int32, numTokens int) int64 {
-	if numTokens <= 0 {
+	if numTokens <= 0 || p.TablesOnly() {
 		return 0
 	}
 	if numTokens > p.PageSize {
@@ -283,6 +305,9 @@ func (p *PagedKVPool) copyPagePrefixTokens(dstPage, srcPage int32, numTokens int
 }
 
 func (p *PagedKVPool) writeQuantizedToken(pageID int32, pageOffset int, kTok, vTok []float32) {
+	if p.TablesOnly() {
+		return
+	}
 	slotBase := (int(pageID)*p.PageSize + pageOffset) * p.NumKVHeads
 	for h := 0; h < p.NumKVHeads; h++ {
 		headOffset := h * p.HeadDim
@@ -325,6 +350,9 @@ func (p *PagedKVPool) writeQuantizedToken(pageID int32, pageOffset int, kTok, vT
 func (p *PagedKVPool) ReadDequantizedToken(pageID int32, pageOffset int) (kOut, vOut []float32, err error) {
 	if p == nil {
 		return nil, nil, errors.New("paged kv pool: nil receiver")
+	}
+	if p.TablesOnly() {
+		return nil, nil, errTablesOnly
 	}
 	if pageID < 0 || int(pageID) >= p.NumPages {
 		return nil, nil, fmt.Errorf("paged kv pool: pageID %d out of range [0, %d)", pageID, p.NumPages)
@@ -724,6 +752,9 @@ func (s *SequencePageTable) AttendPagedFlashDecodeFP8(q []float32, scale float32
 	if s == nil || s.Pool == nil {
 		return nil, errors.New("sequence page table: nil receiver or pool")
 	}
+	if s.Pool.TablesOnly() {
+		return nil, errTablesOnly
+	}
 	if s.SeqLen <= 0 {
 		return nil, errors.New("sequence page table: cannot attend over empty sequence (SeqLen=0)")
 	}
@@ -853,6 +884,9 @@ func (s *SequencePageTable) AttendPagedFlashDecodeFP8(q []float32, scale float32
 func (s *SequencePageTable) AttendPagedVerifyMQAFP8(q []float32, basePos, numVerify int, treeMask []uint16, scale float32) ([]float32, error) {
 	if s == nil || s.Pool == nil {
 		return nil, errors.New("sequence page table: nil receiver or pool")
+	}
+	if s.Pool.TablesOnly() {
+		return nil, errTablesOnly
 	}
 	p := s.Pool
 	if basePos < 0 || numVerify <= 0 || basePos+numVerify > s.SeqLen {

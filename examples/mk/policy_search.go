@@ -489,7 +489,12 @@ func SearchBatchAndCachePolicies(
 	}
 
 	pageTokenOptions := []int{16, 32}
-	kvDTypeOptions := []DType{DTypeBF16, DTypeFP8E4M3}
+	// A topology that names kv_dtype pins it; otherwise the search may
+	// trade the compute dtype for fp8 KV where allowed.
+	kvDTypeOptions := []DType{topo.EffectiveKVDType()}
+	if topo.KVDType == "" && kvDTypeOptions[0] != DTypeFP8E4M3 {
+		kvDTypeOptions = append(kvDTypeOptions, DTypeFP8E4M3)
+	}
 	batchTokenOptions := []int{1, 4, 8, 16}
 
 	var validPolicies []BatchCachePolicy
@@ -633,7 +638,18 @@ type PagedKVSequenceSnapshot struct {
 }
 
 // NewPagedKVCache initializes a PagedKVCache for topo and policy parameters.
+// Its pool holds fp8_e4m3 KV data only for kvDType fp8_e4m3; for bf16 or
+// f32, held by the device step, it keeps page tables only. Any other
+// kvDType is an error.
 func NewPagedKVCache(topo *Topology, pageTokens int, kvDType DType, maxPages int) (*PagedKVCache, error) {
+	newPool := NewPagedKVPool
+	switch kvDType {
+	case DTypeFP8E4M3:
+	case DTypeBF16, DTypeF32:
+		newPool = NewPagedKVTablePool
+	default:
+		return nil, fmt.Errorf("new paged kv cache: kv dtype %q: want bf16, f32 or fp8_e4m3", kvDType)
+	}
 	if pageTokens <= 0 {
 		pageTokens = DefaultPagedKVPageSize
 	}
@@ -653,7 +669,7 @@ func NewPagedKVCache(topo *Topology, pageTokens int, kvDType DType, maxPages int
 	if headDim%PagedKVFP8BlockSize != 0 {
 		headDim = ((headDim + PagedKVFP8BlockSize - 1) / PagedKVFP8BlockSize) * PagedKVFP8BlockSize
 	}
-	pool, err := NewPagedKVPool(maxPages, pageTokens, numKVHeads, headDim)
+	pool, err := newPool(maxPages, pageTokens, numKVHeads, headDim)
 	if err != nil {
 		return nil, fmt.Errorf("new paged kv cache: %w", err)
 	}
@@ -1533,6 +1549,9 @@ func NewLivePolicyRuntime(policy *SelectedExecutionPolicy, topo *Topology) (*Liv
 
 	sandbox := newLiveRuntimeSandbox(hiddenDim, kvDim)
 
+	if topo.KVDType != "" && policy.Policy.KVDType != topo.KVDType {
+		return nil, fmt.Errorf("new live policy runtime: policy kv_dtype %q contradicts the topology's kv_dtype %q", policy.Policy.KVDType, topo.KVDType)
+	}
 	pageTokens := policy.Policy.KVPageTokens
 	if pageTokens <= 0 {
 		pageTokens = DefaultPagedKVPageSize
