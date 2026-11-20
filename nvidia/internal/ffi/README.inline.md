@@ -26,8 +26,9 @@ make the loader call a data address. FreeBSD and NetBSD remain build-only target
 
 By default inline mode requires CGO_ENABLED=1. It vendors the syscall trampoline and
 dlfcn loader but not purego's fakecgo, so under CGO_ENABLED=0 there is no
-runtime.cgocall bootstrap; the emitted vendor_cgo0_stub.go panics at init in that
-configuration with a pointer to the fix.
+runtime.cgocall bootstrap; the emitted vendor_cgo0_stub.go probes runtime.iscgo so
+Open, Sym, Close, and RegisterFunc return ErrCgoDisabled instead of panicking at
+package init.
 
 -with-fakecgo lifts that restriction by vendoring purego's internal/fakecgo into
 internal/fakecgo, which replaces the stub. Unlike the trampoline, that copy is not

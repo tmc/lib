@@ -8,6 +8,7 @@
 package ffi_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +49,9 @@ func buildSym(tb testing.TB, code, sym string) uintptr {
 		tb.Fatalf("cc: %v\n%s", err, out)
 	}
 	h, err := ffi.Open(lib)
+	if errors.Is(err, ffi.ErrCgoDisabled) {
+		tb.Skip(err)
+	}
 	if err != nil {
 		tb.Fatal(err)
 	}

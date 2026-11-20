@@ -19,6 +19,9 @@ var nvidiaffi_dlclose uint8
 var dlcloseABI0 = uintptr(unsafe.Pointer(&nvidiaffi_dlclose))
 
 func Open(path string) (uintptr, error) {
+	if !cgoReady() {
+		return 0, ErrCgoDisabled
+	}
 	b := append([]byte(path), 0)
 	var args [MaxArgs]uintptr
 	args[0] = uintptr(unsafe.Pointer(&b[0]))
@@ -32,6 +35,9 @@ func Open(path string) (uintptr, error) {
 }
 
 func Sym(handle uintptr, name string) (uintptr, error) {
+	if !cgoReady() {
+		return 0, ErrCgoDisabled
+	}
 	b := append([]byte(name), 0)
 	var args [MaxArgs]uintptr
 	args[0] = handle
@@ -45,6 +51,9 @@ func Sym(handle uintptr, name string) (uintptr, error) {
 }
 
 func Close(handle uintptr) error {
+	if !cgoReady() {
+		return ErrCgoDisabled
+	}
 	var args [MaxArgs]uintptr
 	args[0] = handle
 	Call(dlcloseABI0, 1, &args, 0)

@@ -14,6 +14,9 @@ var syscallXErrnoABI0 uintptr
 var errnoLocation uintptr
 
 func init() {
+	if !cgoReady() {
+		return
+	}
 	// Handle 0 is RTLD_DEFAULT: search every object already loaded, which
 	// includes the libc this binary runs against.
 	fn, err := Sym(0, "__errno_location")

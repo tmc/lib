@@ -165,6 +165,9 @@ func TestRegisterFuncFollowingPointer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("pointer probe: %v\n%s", err, out)
 		}
+		if strings.Contains(string(out), ffi.ErrCgoDisabled.Error()) && strings.Contains(string(out), "--- SKIP: TestRegisterFuncFollowingPointer") {
+			t.Skip(ffi.ErrCgoDisabled)
+		}
 		if !strings.Contains(string(out), "pointer probe passed") {
 			t.Fatalf("missing child receipt: %s", out)
 		}

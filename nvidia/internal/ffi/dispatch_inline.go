@@ -44,6 +44,9 @@ var syscallArgsPool = sync.Pool{New: func() any { return new(syscallArgs) }}
 // syscallXErrnoABI0 for CallErrno on linux), copies the result registers,
 // and only then returns the block to the pool.
 func dispatch(tramp, fn uintptr, ints *[MaxArgs]uintptr, floats *[8]uintptr) (r1, r2, r3, rf1 uintptr) {
+	if !cgoReady() {
+		panic(ErrCgoDisabled)
+	}
 	s := syscallArgsPool.Get().(*syscallArgs)
 	*s = syscallArgs{
 		fn: fn,
