@@ -49,15 +49,17 @@ const (
 //
 // Link resolves global symbols across the objects, merges their
 // .nv.constant3 banks, .nv.global data and call graphs, applies the
-// relocations into constant banks, and keeps the relocations the
-// driver applies at load time. It recomputes each kernel's register
+// relocations into constant banks and shared memory, and keeps the
+// relocations the driver applies at load time. It recomputes each kernel's register
 // count and minimum stack size over the call graph, as nvJitLink does.
 // The .nv.merc and .nv.capmerc sections, which the driver does not need
 // to load SASS for the objects' own architecture, are dropped.
 //
 // Link handles only the sections, relocations and attributes whose
 // meaning has been checked against nvJitLink; for anything else, such
-// as shared memory or jump tables, it returns an [*UnsupportedError].
+// as jump tables, it returns an [*UnsupportedError]. Shared memory is
+// laid out differently from nvJitLink: each kernel's variables get
+// offsets of Link's choosing, which nvJitLink's may not equal.
 func Link(objs ...*File) (*File, error) {
 	if len(objs) == 0 {
 		return nil, errors.New("cubin: link: no objects")
@@ -67,6 +69,9 @@ func Link(objs ...*File) (*File, error) {
 		return nil, err
 	}
 	if err := l.prune(); err != nil {
+		return nil, err
+	}
+	if err := l.shared(); err != nil {
 		return nil, err
 	}
 	l.sections()
@@ -94,10 +99,22 @@ type linker struct {
 	syms   [][]int         // input symbol → output symbol, or -1
 	edges  [][2]int        // call graph, in output symbols
 
-	texts, infos, const0s, relaTexts []int // output sections, parallel
-	symtab, debugFrame, relaFrame    int
-	const3, global, ginit, callgraph int
-	proto, modinfo                   int
+	funcs map[string]fnRef // global function definitions
+
+	// Shared memory; see shared.
+	sharedOff    map[fnRef]map[fnRef]uint64 // window offset of each shared variable, by kernel
+	reachedBy    map[fnRef][]fnRef          // the kernels reaching each function
+	sharedDefs   map[string]fnRef           // global shared variable definitions
+	windows      map[fnRef]*window
+	reserve      uint64
+	hasDynShared bool
+	windowOf     []*window    // parallel to shareds
+	keepRela     map[int]bool // output relocation sections kept though empty
+
+	texts, infos, const0s, relaTexts, shareds []int // output sections, parallel
+	symtab, debugFrame, relaFrame             int
+	const3, global, ginit, callgraph          int
+	proto, modinfo, debugShared               int
 }
 
 // A place is where an input section's bytes land in the output.
@@ -125,6 +142,8 @@ const (
 	kModInfo
 	kCallgraph
 	kPrototype
+	kShared      // a kernel's .nv.shared
+	kDebugShared // .nv_debug.shared
 )
 
 func (l *linker) unsupported(obj int, format string, args ...any) error {
@@ -210,6 +229,10 @@ func (l *linker) kind(o, i int, s *Section) (secKind, error) {
 		return kCallgraph, nil
 	case s.Type == shtPrototype && name == ".nv.prototype":
 		return kPrototype, nil
+	case s.Type == shtRelShared && strings.HasPrefix(name, ".nv.shared.") && s.Flags&elf.SHF_INFO_LINK != 0:
+		return kShared, nil
+	case s.Type == shtRelShared && name == ".nv_debug.shared":
+		return kDebugShared, nil
 	}
 	return 0, l.unsupported(o, "section %s (type %#x)", name, uint32(s.Type))
 }
@@ -247,7 +270,7 @@ func (l *linker) sections() {
 		l.place[o] = map[int]place{}
 	}
 	none := -1
-	l.debugFrame, l.relaFrame, l.const3, l.global, l.ginit, l.callgraph, l.proto = none, none, none, none, none, none, none
+	l.debugFrame, l.relaFrame, l.const3, l.global, l.ginit, l.callgraph, l.proto, l.debugShared = none, none, none, none, none, none, none, none
 
 	l.add(&Section{})
 	l.add(&Section{Name: ".shstrtab", Type: elf.SHT_STRTAB, Align: 1, Data: []byte{0}})
@@ -388,6 +411,30 @@ func (l *linker) sections() {
 	}
 	l.ginit = merge(kGlobalInit, Section{Name: ".nv.global.init", Type: elf.SHT_PROGBITS})
 	l.global = merge(kGlobal, Section{Name: ".nv.global", Type: elf.SHT_NOBITS})
+	l.shareds = make([]int, len(fns))
+	l.windowOf = make([]*window, len(fns))
+	for n, fn := range fns {
+		l.shareds[n] = none
+		f := l.objs[fn.o]
+		w, ok := l.windows[fnRef{fn.o, int(f.Sections[fn.text].Info & codeInfoSym)}]
+		if !ok {
+			continue
+		}
+		s := &Section{Name: sharedName(f.Sections[fn.text].Name), Type: elf.SHT_NOBITS,
+			Flags: elf.SHF_ALLOC | elf.SHF_WRITE | elf.SHF_INFO_LINK, Align: w.align, Size: w.size, Info: uint32(l.texts[n])}
+		if w.sec >= 0 {
+			s.Name, s.Flags = f.Sections[w.sec].Name, f.Sections[w.sec].Flags
+		}
+		l.shareds[n] = l.add(s)
+		l.windowOf[n] = w
+		if w.sec >= 0 {
+			l.place[fn.o][w.sec] = place{l.shareds[n], 0}
+		}
+	}
+	if l.hasDynShared {
+		// nvJitLink writes .nv_debug.shared with the reserve's size.
+		l.debugShared = l.add(&Section{Name: ".nv_debug.shared", Type: elf.SHT_NOBITS, Flags: elf.SHF_ALLOC | elf.SHF_WRITE, Align: 16, Size: l.reserve})
+	}
 	for n, fn := range fns {
 		l.const0s[n] = none
 		if j := related(fn.o, kConst0, fn.text); j >= 0 {
@@ -410,11 +457,18 @@ func (l *linker) symbols() error {
 	needs := map[int]bool{}
 	for o, f := range l.objs {
 		for _, s := range f.Symbols {
-			if s.Type() == elf.STT_SECTION {
+			if s.Type() == elf.STT_SECTION && int(s.Shndx) < len(f.Sections) && l.kinds[o][s.Shndx] != kDebugShared {
 				if p, ok := l.place[o][int(s.Shndx)]; ok {
 					needs[p.sec] = true
 				}
 			}
+		}
+	}
+	// A kernel's shared section holding variables from outside the
+	// kernel has a section symbol, whether or not its input had one.
+	for n, i := range l.shareds {
+		if i >= 0 && l.windowOf[n].debug {
+			needs[i] = true
 		}
 	}
 	for i, s := range out.Sections {
@@ -457,7 +511,9 @@ func (l *linker) symbols() error {
 			}
 			for i, s := range f.Symbols[1:] {
 				i++
-				if (s.Bind() == elf.STB_LOCAL) != local || s.Shndx == elf.SHN_UNDEF {
+				if (s.Bind() == elf.STB_LOCAL) != local || s.Shndx == elf.SHN_UNDEF || l.isSharedVar(o, i) {
+					// Shared variables are not written; the code
+					// refers to them by offset.
 					continue
 				}
 				if s.Type() == elf.STT_SECTION {
@@ -503,10 +559,7 @@ func (l *linker) symbols() error {
 				continue
 			}
 			switch {
-			case s.Type() == elf.STT_LOPROC && s.Other&stoShared != 0:
-				// Dynamic shared memory, which the linker lays out
-				// per kernel.
-				return l.unsupported(o, "shared memory symbol %s", s.Name)
+			case l.isSharedVar(o, i):
 			case s.Bind() == elf.STB_WEAK && strings.HasPrefix(s.Name, ".nv.reservedSmem."):
 				defs[s.Name] = len(out.Symbols)
 				l.syms[o][i] = len(out.Symbols)
@@ -568,6 +621,8 @@ func (l *linker) contents() error {
 				t.Info = s.Info&^codeInfoSym | uint32(fsym)
 				t.Link = uint32(l.symtab)
 				t.Data = bytes.Clone(s.Data)
+			case kShared:
+				t.Info = uint32(l.place[o][int(s.Info)].sec)
 			case kInfo, kConst0, kRelaText:
 				q, ok := l.place[o][int(s.Info)]
 				if !ok {
@@ -624,10 +679,11 @@ func (l *linker) contents() error {
 		}
 	}
 	l.writeCallgraph()
-	// nvJitLink writes no relocation section that ends up empty.
+	// nvJitLink writes no relocation section that ends up empty, unless
+	// it held a shared memory relocation.
 	var drop []int
 	for _, i := range append(slices.Clone(l.relaTexts), l.relaFrame) {
-		if i >= 0 && len(out.Sections[i].Relocs) == 0 {
+		if i >= 0 && len(out.Sections[i].Relocs) == 0 && !l.keepRela[i] {
 			drop = append(drop, i)
 		}
 	}
@@ -638,7 +694,19 @@ func (l *linker) relocText(o int, rs *Section) error {
 	f, out := l.objs[o], l.out
 	ts := out.Sections[l.place[o][int(rs.Info)].sec]
 	dst := out.Sections[l.place[o][slices.Index(f.Sections, rs)].sec]
+	fn := fnRef{o, int(f.Sections[rs.Info].Info & codeInfoSym)}
 	for _, r := range rs.Relocs {
+		if r.Type == relShared {
+			l.keepRela[l.place[o][slices.Index(f.Sections, rs)].sec] = true
+			v, err := l.sharedValue(fn, r)
+			if err != nil {
+				return err
+			}
+			if err := patchField(ts.Data, r.Offset, r.Type, v); err != nil {
+				return l.unsupported(o, "relocation %#x at %s+%#x: %v", r.Type, ts.Name, r.Offset, err)
+			}
+			continue
+		}
 		t, err := l.sym(o, r.Sym)
 		if err != nil {
 			return err
@@ -668,7 +736,7 @@ func (l *linker) relocText(o int, rs *Section) error {
 func patchField(code []byte, off uint64, typ uint32, v int64) error {
 	var shift, width uint
 	switch typ {
-	case relImm32:
+	case relImm32, relShared:
 		shift, width = 32, 32
 	case relConstLDC:
 		shift, width = 38, 16
@@ -980,7 +1048,7 @@ func (l *linker) segments() {
 	for _, i := range l.texts {
 		code = append(code, out.Sections[i])
 	}
-	for _, i := range []int{l.ginit, l.global} {
+	for _, i := range append(append([]int{l.ginit, l.global}, l.shareds...), l.debugShared) {
 		if i >= 0 {
 			data = append(data, out.Sections[i])
 		}
@@ -1041,7 +1109,7 @@ func (l *linker) removeSections(drop []int) error {
 		}
 		switch {
 		case s.Type == elf.SHT_RELA, s.Type == SHT_CUDA_INFO && s.Name != ".nv.info",
-			strings.HasPrefix(s.Name, ".nv.constant0."):
+			strings.HasPrefix(s.Name, ".nv.constant0."), strings.HasPrefix(s.Name, ".nv.shared."):
 			if s.Info != 0 {
 				s.Info = uint32(newIdx[s.Info])
 			}
@@ -1061,10 +1129,10 @@ func (l *linker) removeSections(drop []int) error {
 			*p = newIdx[*p]
 		}
 	}
-	for _, p := range []*int{&l.symtab, &l.debugFrame, &l.relaFrame, &l.const3, &l.global, &l.ginit, &l.callgraph, &l.proto, &l.modinfo} {
+	for _, p := range []*int{&l.symtab, &l.debugFrame, &l.relaFrame, &l.const3, &l.global, &l.ginit, &l.callgraph, &l.proto, &l.modinfo, &l.debugShared} {
 		remap(p)
 	}
-	for _, xs := range [][]int{l.texts, l.infos, l.const0s, l.relaTexts} {
+	for _, xs := range [][]int{l.texts, l.infos, l.const0s, l.relaTexts, l.shareds} {
 		for i := range xs {
 			remap(&xs[i])
 		}
@@ -1089,9 +1157,8 @@ func (l *linker) removeSections(drop []int) error {
 // function is reached by a call graph edge or a relocation in the code
 // of a reached function.
 func (l *linker) prune() error {
-	type fn struct{ o, sym int }
-	byName := map[string]fn{}
-	var work []fn
+	l.funcs = map[string]fnRef{}
+	var work []fnRef
 	l.dead = make([]map[int]bool, len(l.objs))
 	for o, f := range l.objs {
 		l.dead[o] = map[int]bool{}
@@ -1099,54 +1166,23 @@ func (l *linker) prune() error {
 			if s.Type() != elf.STT_FUNC || s.Shndx == elf.SHN_UNDEF || int(s.Shndx) >= len(f.Sections) {
 				continue
 			}
-			l.dead[o][i] = true
 			if s.Bind() != elf.STB_LOCAL {
-				byName[s.Name] = fn{o, i}
+				l.funcs[s.Name] = fnRef{o, i}
 			}
 			if s.Other&stoCUDAEntry != 0 {
-				work = append(work, fn{o, i})
+				work = append(work, fnRef{o, i})
+			} else {
+				l.dead[o][i] = true
 			}
 		}
 	}
-	// reach marks symbol i of object o reached, resolving an undefined
-	// reference by name.
-	reach := func(o int, i uint32) {
-		f := l.objs[o]
-		if int(i) >= len(f.Symbols) {
-			return
-		}
-		s := f.Symbols[i]
-		if s.Shndx == elf.SHN_UNDEF {
-			if d, ok := byName[s.Name]; ok {
-				o, i = d.o, uint32(d.sym)
-			}
-		}
-		if l.dead[o][int(i)] {
-			delete(l.dead[o], int(i))
-			work = append(work, fn{o, int(i)})
-		}
-	}
-	for _, k := range work {
-		delete(l.dead[k.o], k.sym)
-	}
-	le := binary.LittleEndian
 	for len(work) > 0 {
-		k := work[len(work)-1]
+		fn := work[len(work)-1]
 		work = work[:len(work)-1]
-		f := l.objs[k.o]
-		text := int(f.Symbols[k.sym].Shndx)
-		for i, s := range f.Sections {
-			switch {
-			case l.kinds[k.o][i] == kRelaText && int(s.Info) == text:
-				for _, r := range s.Relocs {
-					reach(k.o, r.Sym)
-				}
-			case l.kinds[k.o][i] == kCallgraph:
-				for j := 8; j+8 <= len(s.Data); j += 8 {
-					if int(le.Uint32(s.Data[j:])) == k.sym && le.Uint32(s.Data[j+4:]) < 0xffff0000 {
-						reach(k.o, le.Uint32(s.Data[j+4:]))
-					}
-				}
+		for _, c := range l.callees(fn) {
+			if l.dead[c.o][c.sym] {
+				delete(l.dead[c.o], c.sym)
+				work = append(work, c)
 			}
 		}
 	}
@@ -1168,7 +1204,7 @@ func (l *linker) prune() error {
 			l.kinds[o][sec] = kDrop
 			for j, s := range f.Sections {
 				switch l.kinds[o][j] {
-				case kInfo, kRelaText, kConst0:
+				case kInfo, kRelaText, kConst0, kShared:
 					if int(s.Info) == sec {
 						l.kinds[o][j] = kDrop
 					}

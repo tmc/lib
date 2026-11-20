@@ -19,15 +19,22 @@ import (
 	"github.com/tmc/lib/nvidia/x/host/cubin"
 )
 
-// linkPrograms are programs of several translation units, each with a
-// kernel run over 64 threads with a float buffer and the result it must
-// leave there.
+// A linkRun is a launch of kernel over 64 threads with a float buffer,
+// with shared bytes of dynamic shared memory, and the result it must
+// leave in the buffer.
+type linkRun struct {
+	kernel string
+	shared uint32
+	want   func(in []float32) []float32
+}
+
+// linkPrograms are programs of several translation units and the
+// kernels to run in each.
 var linkPrograms = []struct {
 	name    string
 	sources []string
-	kernel  string
 	setup   map[string]func(i int) float32 // constant arrays to fill before the launch
-	want    func(in []float32) []float32
+	runs    []linkRun
 }{
 	{
 		name: "call-and-global",
@@ -46,14 +53,13 @@ __device__ int hits;
 __constant__ float scale = 3.0f;
 __device__ __noinline__ float helper(float v) { return v * scale + 1.0f; }
 extern "C" __global__ void count(float *x) { x[threadIdx.x] = hits; }`},
-		kernel: "k",
-		want: func(in []float32) []float32 {
+		runs: []linkRun{{kernel: "k", want: func(in []float32) []float32 {
 			out := make([]float32, len(in))
 			for i, x := range in {
 				out[i] = 3*x + 1.5
 			}
 			return out
-		},
+		}}},
 	},
 	{
 		name: "stack",
@@ -78,14 +84,13 @@ __device__ __noinline__ float mid(float v, int i) {
 	for (int j = 0; j < 40; j++) c[j] = v * j;
 	return leaf(c[i % 40], i);
 }`},
-		kernel: "ks",
-		want: func(in []float32) []float32 {
+		runs: []linkRun{{kernel: "ks", want: func(in []float32) []float32 {
 			out := make([]float32, len(in))
 			for i, x := range in {
 				out[i] = (x+float32(i%8))*float32(i%40) + 2*float32(i%24) + 1
 			}
 			return out
-		},
+		}}},
 	},
 	{
 		name: "constant-banks",
@@ -108,9 +113,8 @@ extern "C" __global__ void kc(float *x) {
 }`, `
 __constant__ float pad[16000];
 __constant__ int ival = 42;`},
-		kernel: "kc",
-		setup:  map[string]func(int) float32{"pad": func(i int) float32 { return float32(i) }},
-		want: func(in []float32) []float32 {
+		setup: map[string]func(int) float32{"pad": func(i int) float32 { return float32(i) }},
+		runs: []linkRun{{kernel: "kc", want: func(in []float32) []float32 {
 			out := make([]float32, len(in))
 			extra := []float32{0, 1, 100, 3000, 15999, 42}
 			for i := range out {
@@ -120,6 +124,81 @@ __constant__ int ival = 42;`},
 				}
 			}
 			return out
+		}}},
+	},
+	{
+		name: "shared",
+		// Shared variables of mixed alignment in each kernel, a
+		// function of the other unit using that unit's file-scope
+		// shared variables from two kernels, and dynamic shared memory.
+		// Every element is written with its own value before it is
+		// read, so variables laid out over each other give wrong
+		// results.
+		sources: []string{`
+extern __device__ float mix(int i, float v);
+extern "C" __global__ void sa(float *x) {
+	__shared__ double d[3];
+	__shared__ char c[5];
+	__shared__ float f[64];
+	int i = threadIdx.x;
+	if (i < 3) d[i] = 1000.0 * (i + 1);
+	if (i < 5) c[i] = 10 + i;
+	f[i] = 0.5f * i;
+	__syncthreads();
+	x[i] = mix(i, x[i]) + f[63 - i] + c[i % 5] + (float)d[i % 3];
+}
+extern "C" __global__ void sb(float *x) {
+	__shared__ short s[7];
+	__shared__ int n[64];
+	int i = threadIdx.x;
+	if (i < 7) s[i] = 100 + i;
+	n[i] = 3 * i;
+	__syncthreads();
+	x[i] = mix(i, x[i]) + n[63 - i] + s[i % 7];
+}
+extern "C" __global__ void sd(float *x) {
+	extern __shared__ float dyn[];
+	__shared__ int k[3];
+	int i = threadIdx.x;
+	dyn[i] = 2 * x[i];
+	if (i < 3) k[i] = 7 * (i + 1);
+	__syncthreads();
+	x[i] = dyn[63 - i] + k[i % 3];
+}`, `
+__shared__ float tbl[64];
+__shared__ int cnt;
+__device__ __noinline__ float mix(int i, float v) {
+	tbl[i] = v + i;
+	if (i == 0) cnt = 0;
+	__syncthreads();
+	atomicAdd(&cnt, 1);
+	__syncthreads();
+	return tbl[63 - i] + cnt;
+}`},
+		runs: []linkRun{
+			{kernel: "sa", want: func(in []float32) []float32 {
+				out := make([]float32, len(in))
+				for i := range out {
+					j := 63 - i
+					out[i] = in[j] + float32(j) + 64 + 0.5*float32(j) + float32(10+i%5) + float32(1000*(i%3+1))
+				}
+				return out
+			}},
+			{kernel: "sb", want: func(in []float32) []float32 {
+				out := make([]float32, len(in))
+				for i := range out {
+					j := 63 - i
+					out[i] = in[j] + float32(j) + 64 + float32(3*j) + float32(100+i%7)
+				}
+				return out
+			}},
+			{kernel: "sd", shared: 64 * 4, want: func(in []float32) []float32 {
+				out := make([]float32, len(in))
+				for i := range out {
+					out[i] = 2*in[63-i] + float32(7*(i%3+1))
+				}
+				return out
+			}},
 		},
 	},
 }
@@ -192,28 +271,30 @@ func TestNativeLink(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := p.want(input)
 			for _, img := range []struct {
 				linker string
 				data   []byte
 			}{{"cubin.Link", ours}, {"nvJitLink", r.CUBIN}} {
 				vetLinked(t, img.linker, img.data)
-				got := runLinked(t, dev, buf, img.data, p.kernel, input, p.setup)
-				for i := range want {
-					if got[i] != want[i] {
-						t.Fatalf("%s: x[%d] = %v, want %v", img.linker, i, got[i], want[i])
+				for _, run := range p.runs {
+					want := run.want(input)
+					got := runLinked(t, dev, buf, img.data, run, input, p.setup)
+					for i := range want {
+						if got[i] != want[i] {
+							t.Fatalf("%s: %s: x[%d] = %v, want %v", img.linker, run.kernel, i, got[i], want[i])
+						}
 					}
+					t.Logf("%s: %s: %d threads correct", img.linker, run.kernel, n)
 				}
-				t.Logf("%s: %d threads correct", img.linker, n)
 			}
 		})
 	}
 }
 
-// runLinked loads image, fills its constant arrays, runs kernel over in
+// runLinked loads image, fills its constant arrays, makes run over in
 // and returns the buffer. For the call-and-global program it also
 // checks the global counter.
-func runLinked(t *testing.T, dev *cuda.Device, buf cuda.Slice[float32], image []byte, kernel string, in []float32, setup map[string]func(int) float32) []float32 {
+func runLinked(t *testing.T, dev *cuda.Device, buf cuda.Slice[float32], image []byte, run linkRun, in []float32, setup map[string]func(int) float32) []float32 {
 	t.Helper()
 	if err := buf.CopyFromHost(in); err != nil {
 		t.Fatal(err)
@@ -237,12 +318,12 @@ func runLinked(t *testing.T, dev *cuda.Device, buf cuda.Slice[float32], image []
 				return err
 			}
 		}
-		fn, err := mod.Function(kernel)
+		fn, err := mod.Function(run.kernel)
 		if err != nil {
 			return err
 		}
 		p := buf.Ptr()
-		if err := fn.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(uint32(len(in)), 1, 1), 0, 0, []unsafe.Pointer{unsafe.Pointer(&p)}); err != nil {
+		if err := fn.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(uint32(len(in)), 1, 1), run.shared, 0, []unsafe.Pointer{unsafe.Pointer(&p)}); err != nil {
 			return err
 		}
 		if err := driver.CtxSynchronize(); err != nil {

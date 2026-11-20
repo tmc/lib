@@ -23,7 +23,10 @@ import (
 // drops, and .note.nv.tkinfo, which records the tools that wrote the
 // image. Symbols in .nv.constant3, .nv.global and .nv.global.init are
 // compared by size and contents instead of by value, and the code
-// fields relocated against them are masked.
+// fields relocated against them are masked. The shared memory layout,
+// which Link chooses differently from nvJitLink, is described by facts
+// beginning "shared": the sizes and alignments of the shared sections
+// and the code fields relocated against shared variables.
 func linkFacts(t *testing.T, f *File, objs []*File) []string {
 	t.Helper()
 	var facts []string
@@ -53,6 +56,7 @@ func linkFacts(t *testing.T, f *File, objs []*File) []string {
 	}
 	// masks holds, for each code section name, the relocated fields.
 	masks := map[string][][2]uint64{}
+	shared := map[string][]uint64{} // the code fields of shared variables
 	for _, o := range objs {
 		for _, s := range o.Sections {
 			if !strings.HasPrefix(s.Name, ".rela.text.") {
@@ -61,7 +65,7 @@ func linkFacts(t *testing.T, f *File, objs []*File) []string {
 			for _, r := range s.Relocs {
 				var m uint64
 				switch r.Type {
-				case relImm32:
+				case relImm32, relShared:
 					m = 0xffffffff << 32
 				case relConstLDC:
 					m = 0xffff << 38
@@ -72,6 +76,9 @@ func linkFacts(t *testing.T, f *File, objs []*File) []string {
 				}
 				name := strings.TrimPrefix(s.Name, ".rela")
 				masks[name] = append(masks[name], [2]uint64{r.Offset, m})
+				if r.Type == relShared {
+					shared[name] = append(shared[name], r.Offset)
+				}
 			}
 		}
 	}
@@ -79,6 +86,11 @@ func linkFacts(t *testing.T, f *File, objs []*File) []string {
 	add("header %v %#x", f.Header.Type, f.Header.Flags)
 	for _, s := range f.Sections[1:] {
 		if skip(s.Name) {
+			continue
+		}
+		if isSharedSection(s.Name) {
+			add("section %s type=%#x flags=%#x entsize=%d", s.Name, uint32(s.Type), uint64(s.Flags), s.Entsize)
+			add("shared %s size=%d align=%d", s.Name, s.Size, s.Align)
 			continue
 		}
 		add("section %s type=%#x flags=%#x align=%d entsize=%d", s.Name, uint32(s.Type), uint64(s.Flags), s.Align, s.Entsize)
@@ -114,6 +126,11 @@ func linkFacts(t *testing.T, f *File, objs []*File) []string {
 		case !hasFileBytes(s.Type):
 			add("size %s %d", s.Name, s.Size)
 		default:
+			for _, off := range shared[s.Name] {
+				if off+8 <= uint64(len(s.Data)) {
+					add("shared %s+%#x %#x", s.Name, off, le.Uint64(s.Data[off:])>>32)
+				}
+			}
 			d := bytes.Clone(s.Data)
 			for _, m := range masks[s.Name] {
 				if m[0]+8 <= uint64(len(d)) {
@@ -182,8 +199,9 @@ func diffFacts(a, b []string) (onlyA, onlyB []string) {
 // How a link compares with nvJitLink's.
 const (
 	linkMatches   = "matches"
-	linkControl   = "matches except control bits" // nvJitLink rewrote scheduling control bits
-	linkRewritten = "code rewritten"              // nvJitLink changed the size of a function's code
+	linkControl   = "matches except control bits"  // nvJitLink rewrote scheduling control bits
+	linkRewritten = "code rewritten"               // nvJitLink changed the size of a function's code
+	linkShared    = "matches except shared layout" // and perhaps control bits; Link's layout is checked instead
 )
 
 // checkLinked links objs, writes and re-parses the result, and compares
@@ -213,6 +231,7 @@ func checkLinked(t *testing.T, objs []*File, want *File) string {
 	// written.
 	onlyGot, onlyWant := diffFacts(linkFacts(t, got, objs), linkFacts(t, want, objs))
 	checkConstRelocs(t, got, objs)
+	checkShared(t, "Link", got, objs)
 	for _, s := range got.Symbols {
 		if j := want.Symbol(s.Name); s.Type() == elf.STT_FUNC && j >= 0 && want.Symbols[j].Size != s.Size {
 			t.Logf("nvJitLink rewrote %s: %d bytes of code, Link keeps %d", s.Name, want.Symbols[j].Size, s.Size)
@@ -221,14 +240,22 @@ func checkLinked(t *testing.T, objs []*File, want *File) string {
 	}
 	verdict := linkMatches
 	for _, x := range onlyGot {
-		if strings.HasPrefix(x, "control ") {
-			verdict = linkControl
-			continue
+		switch {
+		case strings.HasPrefix(x, "shared "):
+			verdict = linkShared
+		case strings.HasPrefix(x, "control "):
+			if verdict == linkMatches {
+				verdict = linkControl
+			}
+		default:
+			t.Errorf("Link only: %s", x)
 		}
-		t.Errorf("Link only: %s", x)
 	}
 	for _, x := range onlyWant {
-		if !strings.HasPrefix(x, "control ") {
+		switch {
+		case strings.HasPrefix(x, "shared "):
+			verdict = linkShared
+		case !strings.HasPrefix(x, "control "):
 			t.Errorf("nvJitLink only: %s", x)
 		}
 	}
@@ -237,6 +264,10 @@ func checkLinked(t *testing.T, objs []*File, want *File) string {
 
 // checkConstRelocs checks that every relocated constant-bank field in
 // the linked code holds the symbol's address plus the addend.
+func isSharedSection(name string) bool {
+	return strings.HasPrefix(name, ".nv.shared.") || name == ".nv_debug.shared"
+}
+
 func checkConstRelocs(t *testing.T, f *File, objs []*File) {
 	t.Helper()
 	le := binary.LittleEndian
@@ -354,6 +385,7 @@ func TestLinkCorpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused, verdicts := map[string]int{}, map[string]int{}
+	larger := 0 // kernels whose shared window Link makes larger
 	for _, w := range links {
 		d := filepath.Dir(w)
 		ins, _ := filepath.Glob(filepath.Join(d, "*.o"))
@@ -378,13 +410,31 @@ func TestLinkCorpus(t *testing.T) {
 			continue
 		}
 		verdict := "differs"
-		if t.Run(filepath.Base(d), func(t *testing.T) { verdict = checkLinked(t, objs, want) }) {
+		if t.Run(filepath.Base(d), func(t *testing.T) {
+			verdict = checkLinked(t, objs, want)
+			if verdict == linkRewritten {
+				return // the code fields no longer sit where the inputs say
+			}
+			// The checker must pass nvJitLink's layout too.
+			theirs := checkShared(t, "nvJitLink", want, objs)
+			if verdict != linkShared {
+				return
+			}
+			got, _ := Link(objs...)
+			for k, n := range checkShared(t, "Link", got, objs) {
+				if n > theirs[k] {
+					t.Logf("%s: Link's shared window is %d bytes, nvJitLink's %d", k, n, theirs[k])
+					larger++
+				}
+			}
+		}) {
 			verdicts[verdict]++
 		} else {
 			verdicts["differs"]++
 		}
 	}
 	t.Logf("%d links: %v; refused: %v", len(links), verdicts, refused)
+	t.Logf("%d kernels with a larger shared window than nvJitLink's", larger)
 }
 
 // refusalKey groups refusals by kind, dropping the names of kernels and
