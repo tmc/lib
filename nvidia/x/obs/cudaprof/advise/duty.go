@@ -535,10 +535,24 @@ func idleArms(a cudaprof.Attribution) []idleArm {
 // capture without them, or whose journals are truncated, yields nothing here
 // rather than an attribution computed from a surviving prefix.
 func captureIdleAttribution(cap *obsprofcore.Capture) (idleAttribution, bool) {
-	report, err := cudaprof.AnalyzeGaps(cap, cudaprof.GapOptions{MaxRecords: timeline.MaxRecords, JournalBytes: obsprofcore.MaxCaptureInputBytes})
+	return captureIdleAttributionFor(cap, nil)
+}
+
+func captureIdleAttributionFor(cap *obsprofcore.Capture, advice *Report) (idleAttribution, bool) {
+	report, err := cudaprof.AnalyzeGaps(cap, cudaprof.GapOptions{APIDomain: "auto", MaxRecords: timeline.MaxRecords, JournalBytes: obsprofcore.MaxCaptureInputBytes})
 	if err != nil {
 		return idleAttribution{}, false
 	}
+	if advice != nil && report.APISelection != nil && report.APISelection.Activities > 0 {
+		cov := report.APISelection
+		finding := fmt.Sprintf("Host API timing context uses %s: %d/%d activity records associated.", report.APIDomain,
+			cov.DriverMatched, cov.Activities)
+		if cov.RuntimeTried {
+			finding = fmt.Sprintf("Host API timing context uses %s: driver associated %d/%d activity records, below 5%%, and runtime associated %d/%d.", report.APIDomain, cov.DriverMatched, cov.Activities, cov.RuntimeMatched, cov.Activities)
+		}
+		advice.APITimingCoverage = finding
+	}
+
 	var best idleAttribution
 	var found bool
 	for _, dev := range report.Devices {
@@ -697,7 +711,7 @@ func reportDominantIdleGap(attr idleAttribution, report *Report) bool {
 // above deviceIdleCriticalPct. A busy capture can still lose a quarter of its
 // span to one stall.
 func auditDominantIdleGap(cap *obsprofcore.Capture, report *Report) bool {
-	attr, ok := captureIdleAttribution(cap)
+	attr, ok := captureIdleAttributionFor(cap, report)
 	if !ok {
 		return false
 	}
@@ -715,7 +729,7 @@ func auditDominantIdleGap(cap *obsprofcore.Capture, report *Report) bool {
 // time it accounts for, so a device idling in the hardware queue outranks the
 // kernel holding the largest share of a much smaller busy total.
 func auditIdleAttribution(cap *obsprofcore.Capture, report *Report) bool {
-	attr, ok := captureIdleAttribution(cap)
+	attr, ok := captureIdleAttributionFor(cap, report)
 	if !ok {
 		return false
 	}

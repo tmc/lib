@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,9 @@ func runAdviseCommand(rawArgs []string) error {
 	opts, err := parseAdviseArgs(args)
 	if err != nil {
 		return err
+	}
+	if opts.codeSizeBytes > 0 && (isCodeFile(opts.capture) || len(opts.ranks) > 0 || opts.selectsWindow() || opts.iterationMarker != "" || opts.base != "") {
+		return errors.New("-code-size-bytes requires a single capture without windowing or comparison")
 	}
 	inputs := append([]string{opts.capture}, opts.ranks...)
 	if isCodeFile(opts.capture) {
@@ -48,7 +52,15 @@ func runAdviseCommand(rawArgs []string) error {
 		return fmt.Errorf("read capture: %w", err)
 	}
 
-	report, err := advise.Analyze(cap)
+	if opts.selectsWindow() {
+		report, err := analyzeAdviseWindow(cap, opts)
+		if err != nil {
+			return fmt.Errorf("advise: %w", err)
+		}
+		return printAdvice(report, opts)
+	}
+
+	report, err := advise.AnalyzeWithCodeSize(cap, opts.codeSizeBytes)
 	if err != nil {
 		return fmt.Errorf("analyze capture: %w", err)
 	}
@@ -161,12 +173,13 @@ func printAdvice(report *advise.Report, opts adviseOptions) error {
 	return nil
 }
 
-const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
+const adviseUsage = "usage: cudaprof advise [-e] [-limit N] [--format=json|markdown] [-code-size-bytes N] [-target sm_103a|gb300] [-base|-baseline base.pprof [-ops ops.txt] [-phase i]] [-iteration-marker RE [-nvtx] [-skip-iterations N] [-expect-markers N]] [-window NAME [-name-windows a,b] [-window-file FILE] | -warmup-until RE | -warmup-ms N] capture.pprof\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] [-align collective|clock] rank0.pprof rank1.pprof...\n       cudaprof advise [-e] [-limit N] [--format=json|markdown] kernels.sass|.cubin|.ptx [kernels.ptxas.txt]"
 
 type adviseOptions struct {
-	format  string
-	limit   int
-	capture string
+	codeSizeBytes uint64
+	format        string
+	limit         int
+	capture       string
 
 	// ranks are the captures after the first, which select a multi-rank
 	// analysis aligned by align.
@@ -178,9 +191,11 @@ type adviseOptions struct {
 
 	// base, ops and phase select a comparison against a base capture, as
 	// compare's arguments of the same names do.
-	base  string
-	ops   string
-	phase int
+	base   string
+	ops    string
+	phase  int
+	window windowFlags
+	warmup *gapOptions
 
 	// iterationMarker, when set, adds the findings of cudaprof iterations
 	// run with the same flags.
@@ -190,10 +205,15 @@ type adviseOptions struct {
 	expectMarkers   int
 }
 
+func (opts adviseOptions) selectsWindow() bool {
+	return opts.window.spec != "" || opts.warmup != nil || (opts.phase >= 0 && opts.base == "")
+}
+
 // parseAdviseArgs parses advise's flags, each spelled with one dash or two
 // and taking its value as -flag=v or -flag v.
 func parseAdviseArgs(args []string) (adviseOptions, error) {
 	opts := adviseOptions{limit: advise.DefaultLimit, phase: -1, skipIterations: 1, align: advise.AlignCollective}
+	var warmupMS, warmupUntil bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") {
@@ -242,6 +262,50 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 			opts.ops, err = value()
 		case name == "phase":
 			opts.phase, err = intValue()
+			if err == nil && opts.phase < 0 {
+				err = fmt.Errorf("invalid -phase %d", opts.phase)
+			}
+		case name == "code-size-bytes":
+			var v string
+			v, err = value()
+			if err == nil {
+				opts.codeSizeBytes, err = strconv.ParseUint(v, 10, 64)
+				if err != nil {
+					err = fmt.Errorf("invalid -code-size-bytes value %q", v)
+				}
+			}
+		case name == "window":
+			opts.window.spec, err = value()
+			if err == nil && opts.window.spec == "" {
+				err = errors.New("empty -window name")
+			}
+		case name == "name-windows":
+			opts.window.names, err = value()
+		case name == "window-file":
+			opts.window.file, err = value()
+		case name == "warmup-ms":
+			warmupMS = true
+			v, e := value()
+			err = e
+			if err == nil {
+				n, e := strconv.ParseFloat(v, 64)
+				if e != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n >= float64(math.MaxInt64)/1e6 {
+					err = fmt.Errorf("invalid -warmup-ms %q", v)
+				} else {
+					opts.warmup = &gapOptions{warmupMS: n}
+				}
+			}
+		case name == "warmup-until":
+			warmupUntil = true
+			v, e := value()
+			err = e
+			if err == nil {
+				_, err = regexp.Compile(v)
+				if v == "" {
+					err = errors.New("empty -warmup-until pattern")
+				}
+				opts.warmup = &gapOptions{warmupUntil: v}
+			}
 		case name == "iteration-marker":
 			opts.iterationMarker, err = value()
 		case !hasVal && name == "nvtx":
@@ -278,8 +342,17 @@ func parseAdviseArgs(args []string) (adviseOptions, error) {
 	if opts.align != advise.AlignCollective && opts.align != advise.AlignClock {
 		return opts, fmt.Errorf("invalid -align %q: want collective or clock", opts.align)
 	}
-	if opts.base == "" && (opts.ops != "" || opts.phase >= 0) {
-		return opts, errors.New("-ops and -phase select a comparison and need -base")
+	if warmupMS && warmupUntil || opts.window.spec != "" && (opts.warmup != nil || opts.phase >= 0) {
+		return opts, errors.New("-window is exclusive with -phase and warmup flags; -warmup-ms and -warmup-until are exclusive")
+	}
+	if opts.window.spec == "" && (opts.window.names != "" || opts.window.file != "") {
+		return opts, errors.New("-name-windows and -window-file require -window")
+	}
+	if opts.selectsWindow() && (len(opts.ranks) > 0 || isCodeFile(opts.capture) || opts.base != "" || opts.iterationMarker != "" || opts.target != "") {
+		return opts, errors.New("window and warmup selection require one capture without -base, -iteration-marker or -target")
+	}
+	if opts.base == "" && opts.ops != "" {
+		return opts, errors.New("-ops selects a comparison and needs -base")
 	}
 	return opts, nil
 }

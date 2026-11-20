@@ -321,6 +321,7 @@ func commands() []command {
 		{name: "cfg", usage: cfgUsage, run: runCFGCommand},
 		{name: "bbcfg", usage: bbcfgUsage, run: runCFGCommand},
 		{name: "view", aliases: []string{"web"}, run: runViewCommand},
+		{name: "coverage", usage: coverageUsage, run: func(args []string) error { return runCoverageCommand(args[1:], os.Stdout) }},
 		{name: "advise", usage: adviseUsage, run: func(args []string) error { return runAdviseCommand(args[1:]) }},
 		{name: "advise-counters", usage: adviseCountersUsage, run: func(args []string) error { return runAdviseCountersCommand(args[1:], os.Stdin, os.Stdout) }},
 		{name: "gaps", run: func(args []string) error { return runGapsCommand(args[1:]) }},

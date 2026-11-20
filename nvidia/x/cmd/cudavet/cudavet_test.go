@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
+	"github.com/tmc/lib/nvidia/x/compile/budget"
 	"github.com/tmc/lib/nvidia/x/cuda/kernel"
 	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
 )
@@ -25,6 +26,17 @@ import (
 func TestAnalyzers(t *testing.T) {
 	for _, a := range analyzers {
 		t.Run(a.Name, func(t *testing.T) {
+			if a == launchSmemAnalyzer {
+				old := kernelInventory
+				t.Cleanup(func() { kernelInventory = old })
+				kernelInventory = func() ([]budget.KernelFact, error) {
+					yes := true
+					return []budget.KernelFact{
+						{Unit: "fixture", Entry: "k", Launcher: "launchsmem/launchsmem.go wrong", DeclaredSharedMem: 32, ExternShared: &yes},
+						{Unit: "fixture", Entry: "k", Launcher: "launchsmem/launchsmem.go right", DeclaredSharedMem: 32, ExternShared: &yes},
+					}, nil
+				}
+			}
 			analysistest.Run(t, analysistest.TestData(), a, a.Name)
 		})
 	}

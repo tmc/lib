@@ -54,6 +54,10 @@ func analyze(cap *obsprofcore.Capture, source *obsevidence.EvidenceSource) (*Rep
 
 // analyzeWithPTX uses one completed parse, including a failed or absent parse.
 func analyzeWithPTX(cap *obsprofcore.Capture, source *obsevidence.EvidenceSource, ptx parsedPTX) (*Report, error) {
+	return analyzeWithCodeSize(cap, source, ptx, 0)
+}
+
+func analyzeWithCodeSize(cap *obsprofcore.Capture, source *obsevidence.EvidenceSource, ptx parsedPTX, maxTextBytes uint64) (*Report, error) {
 	if cap == nil {
 		return nil, errors.New("nil capture")
 	}
@@ -474,11 +478,15 @@ func analyzeWithPTX(cap *obsprofcore.Capture, source *obsevidence.EvidenceSource
 	// that an idle-dominated capture says so above every kernel-time finding.
 	auditDeviceDutyCycle(cap, report)
 	auditCommunication(cap, report)
+	auditRetainedDependencies(cap, report)
 
 	// 8. Kernel Family Dominance Audit (Macro Architectural Bottlenecks)
 	kernelTimes, totalTime := computeProfileTimes(cap)
 	chargeModules(kernelTimes, images)
 	hasTiming := hasDeviceTiming(cap)
+	if hasTiming {
+		auditCodeSize(report, images, kernelTimes, unread, maxTextBytes)
+	}
 	auditKernelFamilyDominance(cap, report, kernelTimes, totalTime, hasTiming)
 	auditMissingModuleCode(cap, report, kernelTimes, totalTime, hasTiming)
 	if err := analyzeIKET(cap, report); err != nil {

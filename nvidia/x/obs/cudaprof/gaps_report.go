@@ -4,6 +4,14 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
+// GapAPISelection records the observed coverage used to choose a timing domain.
+type GapAPISelection struct {
+	Activities     int  `json:"activities"`
+	DriverMatched  int  `json:"driver_matched"`
+	RuntimeTried   bool `json:"runtime_tried"`
+	RuntimeMatched int  `json:"runtime_matched"`
+}
+
 // A Report is the gap analysis of one capture.
 type GapReport struct {
 	// Capture names the capture analyzed. Analyze leaves it empty for the
@@ -17,10 +25,11 @@ type GapReport struct {
 	Correlated float64 `json:"correlation_match_pct"`
 	// TimingAssociated counts unique domain-scoped calls for timing context.
 	// Graph IDs are allowed but do not establish replay provenance.
-	TimingAssociated   float64 `json:"api_timing_association_pct"`
-	APIDomain          string  `json:"api_domain"`
-	CorrelationMeaning string  `json:"api_timing_association_meaning"`
-	WarmupMS           float64 `json:"warmup_ms"`
+	TimingAssociated   float64          `json:"api_timing_association_pct"`
+	APISelection       *GapAPISelection `json:"api_selection,omitempty"`
+	APIDomain          string           `json:"api_domain"`
+	CorrelationMeaning string           `json:"api_timing_association_meaning"`
+	WarmupMS           float64          `json:"warmup_ms"`
 	// WarmupUntil, when set, replaces WarmupMS: the steady-state window
 	// begins at the first kernel whose name matches it.
 	WarmupUntil string   `json:"warmup_until,omitempty"`

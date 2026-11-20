@@ -13,6 +13,7 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 BUILD=$(mktemp -d "${TMPDIR:-/tmp}/cudavet-plant.XXXXXX")
 trap 'rm -rf "$BUILD"' EXIT HUP INT TERM
 
+# plant.cu also contains the three publication ordering controls.
 "$BIN/nvcc" -cubin -arch=sm_121a -O3 "$SRC/plant.cu" -o "$BUILD/plant.cubin"
 od -An -v -tx1 "$BUILD/plant.cubin" | tr -d ' \n' | fold -w 128 > "$SRC/plant.sm_121a.cubin.hex"
 echo >> "$SRC/plant.sm_121a.cubin.hex"

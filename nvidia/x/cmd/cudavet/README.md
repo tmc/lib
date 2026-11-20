@@ -136,3 +136,43 @@ In standalone mode, `cudavet cubin -pdl` wires `cudasass.CFG.LoadsBeforeWait`
 to verify on real SASS CFGs that every global memory read is dominated by the
 architecture's `griddepcontrol.wait` instruction (`ACQBULK`), catching
 branch-reordered reads before the wait.
+
+## Legacy-stream writes (legacywrite)
+
+`legacywrite` reports a synchronous driver `DevicePtr` memset or host-to-device
+copy (including `cuda.Slice.CopyFromHost`) followed by a launch using that
+buffer on a visibly non-blocking stream. It follows `cuda.Launcher.On` chains,
+raw `LaunchKernel`/`LaunchKernelEx` calls, `cuda.Kernel.LaunchEx`, and library
+handles with a single visible `SetStream` binding.
+A context or legacy-stream synchronization must separate the write from the
+launch on every control-flow path; deferred calls do not count. Use the
+asynchronous write on the launch stream, or synchronize the legacy stream
+before launching.
+
+The check is intraprocedural: stream creation must be visible in the function.
+It does not follow fields, cross-function buffer aliases, event dependencies,
+or indirect argument packing. Default-flag streams are left alone.
+
+`cudavet -checks kernellink ./...` prints a count for each package with
+launcher declarations linked to a successful census row. Each unit and
+entry is counted once across targets. The count measures inventory
+coverage at the function level.
+
+`launchsmem` checks constant requests at inline launches with one
+unambiguous inventoried kernel and a recorded dynamic shared memory
+declaration. `launchargs` counts inline launcher chains without
+`WithSignature` or `WithCheck`. Its denominator excludes indirect chains
+and variadic forwarding.
+
+The package checks also report elapsed-time queries on timing-disabled
+events (`eventtiming`), discarded graph update results
+(`graphexecupdate`), and deferred CUPTI finalization bypassed by a
+process exit (`cuptifinalize`). `nvrtcoutput` checks cubin retrieval
+after compilation for a virtual architecture. `blocklimit` checks
+constant zero dimensions and the block Z limit.
+
+`graphctx` checks direct graph construction and launch chains for
+primary-context nodes launched on a green stream. `inflight` checks
+adjacent launches and updates of the same graph executable.
+`clusterdim` compares a constant launch cluster shape to the PTX
+entry named by a function's `//cuda:ptx <file> <entry>` directive.

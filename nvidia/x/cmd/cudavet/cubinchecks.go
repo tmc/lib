@@ -30,6 +30,7 @@ var cubinChecks = []*cubinCheck{
 	{name: "asyncwait", doc: "a shared read that can run before the asynchronous copy it reads completes", sass: true, run: checkAsyncWait},
 	{name: "smembounds", doc: "a shared memory access past the kernel's static and -dyn-smem shared memory", sass: true, run: checkSharedBounds},
 	{name: "barrier", doc: "a CTA barrier some threads of the block reach and others skip, or one that waits for more threads than the block has", sass: true, run: checkBarriers},
+	{name: "publish", doc: "a potential single-thread publication missing a CTA barrier before its fence", sass: true, run: checkPublish},
 	{name: "equiv", doc: "bounded SASS equivalence against the -base listing or cubin"},
 }
 

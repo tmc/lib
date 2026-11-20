@@ -23,6 +23,11 @@ func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report
 	arch := archFromParsedPTX(cap, ptx)
 	dev, deviceErr := sass.LookupDevice(arch)
 
+	dynamic := dynamicSharedByKernel(cap.Profile)
+	counts := make(map[string]int)
+	for _, k := range infos {
+		counts[k.Name]++
+	}
 	for _, k := range infos {
 		threadsPerBlock := 128
 		assumed := ""
@@ -83,9 +88,11 @@ func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report
 			// records one; a cluster set at launch is not in the code.
 			CTAPair: tm.pair && tm.cluster > 0,
 		}
-		// This is a conditional static-resource model, not a complete launch:
-		// the capture does not provide dynamic shared bytes here.
-		rep := kRes.CalculateDevice(dev, threadsPerBlock, 0)
+		dyn, known := dynamic[k.Name]
+		if counts[k.Name] != 1 {
+			dyn, known = 0, false
+		}
+		rep := kRes.CalculateDevice(dev, threadsPerBlock, dyn)
 		if rep.Occupancy < 1.0 {
 			warpsPerBlock := (threadsPerBlock + dev.WarpSize - 1) / dev.WarpSize
 			if warpsPerBlock <= 0 {
@@ -100,7 +107,13 @@ func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report
 				finding += fmt.Sprintf(", %d from %d TMEM columns", rep.TMEMLimit, tm.columns)
 			}
 			finding += assumed
-			finding += fmt.Sprintf(" Conditional static-resource model: %d threads/block (%s); dynamic shared memory is unknown and excluded. This is not achieved or complete launch residency.", threadsPerBlock, blockBasis)
+			model, inputs := "static-resource model", "same known static inputs"
+			if known {
+				model, inputs = "launch resource model", "same recorded dynamic shared allocation"
+				finding += fmt.Sprintf(" Conditional launch model: %d threads/block (%s); recorded dynamic shared memory is %d bytes/block. This is theoretical residency.", threadsPerBlock, blockBasis, dyn)
+			} else {
+				finding += fmt.Sprintf(" Conditional static-resource model: %d threads/block (%s); dynamic shared memory is unknown and excluded. This is not achieved or complete launch residency.", threadsPerBlock, blockBasis)
+			}
 
 			var rec string
 			switch rep.LimitingFactor {
@@ -112,17 +125,21 @@ func auditCUBINResourceOccupancyWithPTX(cap *obsprofcore.Capture, report *Report
 				maxRegsTarget := regsPerWarpTarget / dev.WarpSize
 				candidate := kRes
 				candidate.Registers = maxRegsTarget
-				next := candidate.CalculateDevice(dev, threadsPerBlock, 0)
-				rec = fmt.Sprintf("Register file capacity (%d regs/SM) limits residency to %d blocks/SM in this static-resource model. ", dev.MaxRegistersPerSM, rep.ActiveBlocks)
+				next := candidate.CalculateDevice(dev, threadsPerBlock, dyn)
+				rec = fmt.Sprintf("Register file capacity (%d regs/SM) limits residency to %d blocks/SM in this %s. ", dev.MaxRegistersPerSM, rep.ActiveBlocks, model)
 				if next.ActiveBlocks < targetBlocks {
 					rec += fmt.Sprintf("Reducing registers from %d to <=%d GPRs still models %d blocks/SM: other known resource limits prevent %d blocks/SM (registers %d, smem %d, block count %d, block size %d). Register reduction alone is insufficient in this model.",
 						k.Registers, maxRegsTarget, next.ActiveBlocks, targetBlocks, next.RegLimit, next.SmemLimit, next.BlockLimit, next.WarpLimit)
 				} else {
-					rec += fmt.Sprintf("Reducing registers from %d to <=%d GPRs could model %d blocks/SM (%d warps, %.1f%% occupancy) with the same known static inputs. Test with __launch_bounds__ or -maxrregcount=%d.",
-						k.Registers, maxRegsTarget, next.ActiveBlocks, next.TheoreticalWarps, next.Occupancy*100, maxRegsTarget)
+					rec += fmt.Sprintf("Reducing registers from %d to <=%d GPRs could model %d blocks/SM (%d warps, %.1f%% occupancy) with the %s. Test with __launch_bounds__ or -maxrregcount=%d.",
+						k.Registers, maxRegsTarget, next.ActiveBlocks, next.TheoreticalWarps, next.Occupancy*100, inputs, maxRegsTarget)
 				}
 				rec += " Verify actual block geometry, dynamic shared bytes and sufficient grid work before using this residency target." + occupancyCaveat
 			case sass.LimitSharedMemory:
+				if known {
+					rec = fmt.Sprintf("Shared memory (%d static and %d dynamic bytes/block) limits modeled residency to %d blocks/SM. Reduce the total allocation and measure the effect.", k.SharedMemBytes, dyn, rep.ActiveBlocks) + occupancyCaveat
+					break
+				}
 				rec = fmt.Sprintf("Static shared memory (%d bytes/block) limits residency to %d blocks/SM on %s (%d bytes/SM). A higher-residency target also depends on registers, block geometry and unknown dynamic shared memory; moving static allocation to dynamic does not itself free SM capacity.",
 					k.SharedMemBytes, rep.ActiveBlocks, dev.Architecture, dev.MaxSharedMemoryPerSM) + occupancyCaveat
 			case sass.LimitBlocks:

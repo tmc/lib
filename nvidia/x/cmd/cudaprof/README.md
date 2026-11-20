@@ -1440,3 +1440,37 @@ loss withhold the second finding. Ambiguous JSON keys withhold both counts.
 These counts do not establish total workload
 launches, clock synchronization, or a causal diagnosis. Without `-findings`,
 export retains its raw trace behavior.
+
+### Worker and step coverage
+
+Run `cudaprof coverage -expect-process 123 -expect-process 124 run.pprof` to
+check which processes contributed kernel samples. When the capture includes
+process completeness receipts, the report includes each generation's recorded
+selection and finalization disposition. CUDA Graph nodes count as kernel
+samples. Replay envelopes do not contribute to the count.
+
+Use `-scopes scopes.json` to count kernel samples by process and exact NVTX
+range name. A scope file is a JSON array with entries such as
+`{"process":"123","range":"decode/7"}`. Choose unique NVTX names for
+individual steps. Repeated names identify all occurrences of the same scope.
+A count of zero means there were no matching samples in this capture.
+
+For an SGLang span export, add `-sglang-spans steps.jsonl`. Include the
+span's `trace_id` and `step_id` in each scope entry to explicitly map the
+step to a capture range. The report counts observed steps, mapped steps,
+and steps with matching kernel samples separately from token-to-step
+coverage. It rejects a scope shared by two different steps.
+
+Run coverage alongside advice on the same capture.
+
+```bash
+cudaprof advise run.pprof
+cudaprof coverage -scopes scopes.json -sglang-spans steps.jsonl run.pprof
+```
+
+Advice reports performance findings. Coverage reports the evidence available
+for attribution. Coverage counts profile samples across the capture, so an
+advice window or warmup filter does not restrict those counts. To inspect
+specific steps, list their exact NVTX scopes in the coverage input. Keep the
+whole-capture worker report when investigating whether a missing worker
+explains a gap in the selected steps.

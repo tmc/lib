@@ -2,6 +2,7 @@ package advise
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"runtime"
 	"sort"
@@ -244,7 +245,9 @@ func adviseDisassembly(cap *obsprofcore.Capture, images []kernelImage) (*sass.Di
 	}
 	// Each image is two nvdisasm runs, and a process capture holds one
 	// image per loaded module, so disassemble them concurrently.
+	times, _ := computeProfileTimes(cap)
 	disasms := make([]*sass.Disassembly, len(images))
+	errs := make([][]string, len(images))
 	sem := make(chan struct{}, runtime.GOMAXPROCS(0))
 	var wg sync.WaitGroup
 	for i, img := range images {
@@ -256,9 +259,36 @@ func adviseDisassembly(cap *obsprofcore.Capture, images []kernelImage) (*sass.Di
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if d, err := sass.DisassembleWithPressure(img.cubin); err == nil {
-				disasms[i] = d
+			if len(times) == 0 {
+				d, err := sass.DisassembleWithPressure(img.cubin)
+				if err == nil {
+					disasms[i] = d
+				} else {
+					errs[i] = append(errs[i], fmt.Sprintf("%s: %v", img.file, err))
+				}
+				return
 			}
+			infos, _ := sass.ReadKernelInfoBytes(img.cubin)
+			result := new(sass.Disassembly)
+			for _, k := range infos {
+				if !img.answers(k.Name) || times[k.Name] <= 0 {
+					continue
+				}
+				d, err := (sass.Disassembler{}).DisassembleFunctionWithPressure(context.Background(), img.cubin, k.Name)
+				if err != nil {
+					errs[i] = append(errs[i], fmt.Sprintf("%s: %s: %v", img.file, k.Name, err))
+					continue
+				}
+				if d.PressureErr != nil {
+					errs[i] = append(errs[i], fmt.Sprintf("%s: %s: %v", img.file, k.Name, d.PressureErr))
+				}
+				if fn := d.Function(k.Name); fn != nil {
+					result.Functions = append(result.Functions, fn)
+				} else {
+					errs[i] = append(errs[i], fmt.Sprintf("%s: disassembly did not return %s", img.file, k.Name))
+				}
+			}
+			disasms[i] = result
 		}()
 	}
 	wg.Wait()
@@ -266,6 +296,7 @@ func adviseDisassembly(cap *obsprofcore.Capture, images []kernelImage) (*sass.Di
 	var unreadPressure []string
 	modules := make(map[*sass.Function]string)
 	for i, d := range disasms {
+		unreadPressure = append(unreadPressure, errs[i]...)
 		if d == nil {
 			continue
 		}
@@ -286,10 +317,10 @@ func adviseDisassembly(cap *obsprofcore.Capture, images []kernelImage) (*sass.Di
 	}
 	if data, ok := capturefiles.SASS(cap); ok && len(data) > 0 {
 		if d, err := sass.Parse(bytes.NewReader(data)); err == nil {
-			return d, nil, nil
+			return d, nil, unreadPressure
 		}
 	}
-	return nil, nil, nil
+	return nil, nil, unreadPressure
 }
 
 // formatPCs lists the first few addresses of insts and counts the rest.

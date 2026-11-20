@@ -2,6 +2,19 @@
 //
 // Checks:
 //
+//	nvrtcoutput        cubin output requested from a virtual architecture
+//	clusterdim         constant launch cluster dimensions against annotated PTX
+//	graphctx           primary-context graph nodes used with a green stream
+//	inflight           a graph executable update while a launch may be pending
+//	cuptifinalize      deferred CUPTI activity finalization bypassed by process exit
+//	eventtiming        elapsed time read from events created without timing
+//	graphexecupdate    discarded graph executable update results
+//	launchargs         count inline launches without visible argument validation
+//	launchsmem         constant launch shared memory against recorded kernel declarations
+//	kernellink         functions linked to recorded kernel census entries
+//
+//	legacywrite        legacy-stream writes used by a non-blocking launch before synchronization
+//
 //	cargalign          kernel parameter layouts that disagree with cudakernel.Schema
 //	cubinabi           a //cuda:cubin directive's launch facts that disagree with .nv.info
 //	cubinalign         a launch pointer offset that a kernel's SASS cannot load aligned
@@ -101,6 +114,18 @@ import (
 )
 
 var analyzers = []*analysis.Analyzer{
+	legacyWriteAnalyzer,
+	kernelLinkAnalyzer,
+	launchSmemAnalyzer,
+	launchArgsAnalyzer,
+	eventTimingAnalyzer,
+	graphExecUpdateAnalyzer,
+	cuptiFinalizeAnalyzer,
+	inflightAnalyzer,
+	graphCtxAnalyzer,
+	clusterDimAnalyzer,
+	nvrtcOutputAnalyzer,
+
 	cargalignAnalyzer,
 	cubinABIAnalyzer,
 	cubinAlignAnalyzer,

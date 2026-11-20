@@ -278,13 +278,17 @@ var blockLimitAnalyzer = &analysis.Analyzer{
 A block holds at most 1024 threads, and a kernel gets at most 48 KiB of
 dynamic shared memory unless FuncAttributeMaxDynamicSharedSizeBytes is raised
 first. blocklimit reports a constant block larger than 1024 threads, and a
-constant dynamic shared memory size over 48 KiB in a function that sets no
+constant zero grid or block dimension, block Z over 64, and a constant
+dynamic shared memory size over 48 KiB in a function that sets no
 function attribute.`,
 	Run: runBlockLimit,
 }
 
 const (
-	maxBlockThreads     = 1024
+	maxBlockThreads = 1024
+	// CUDA Programming Guide, Features and Technical Specifications.
+	// https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html
+	maxBlockZ           = 64
 	defaultDynamicShmem = 48 << 10
 )
 
@@ -297,8 +301,24 @@ func runBlockLimit(pass *analysis.Pass) (any, error) {
 				setsAttr = true
 			}
 		}
-		checkBlock := func(e ast.Expr) {
-			if n, ok := dimProduct(info, e); ok && n > maxBlockThreads {
+		checkDims := func(e ast.Expr, kind string) {
+			dims, ok := launchDims(info, e)
+			if !ok {
+				return
+			}
+			for i, dim := range dims {
+				v, ok := intConst(info, dim)
+				if dim == nil || ok && v == 0 {
+					pass.Reportf(e.Pos(), "%s dimension %c is zero", kind, 'X'+i)
+				}
+			}
+			if kind != "block" {
+				return
+			}
+			if z, ok := intConst(info, dims[2]); ok && z > maxBlockZ {
+				pass.Reportf(e.Pos(), "block dimension Z of %d exceeds the limit of %d", z, maxBlockZ)
+			}
+			if n, ok := dimProduct(info, dims); ok && n > maxBlockThreads {
 				pass.Reportf(e.Pos(), "block of %d threads exceeds the limit of %d", n, maxBlockThreads)
 			}
 		}
@@ -320,8 +340,10 @@ func runBlockLimit(pass *analysis.Pass) (any, error) {
 						break
 					}
 					switch sig.Params().At(i).Name() {
+					case "gridDim":
+						checkDims(a, "grid")
 					case "blockDim":
-						checkBlock(a)
+						checkDims(a, "block")
 					case "sharedMemBytes":
 						checkShmem(a)
 					}
@@ -336,8 +358,10 @@ func runBlockLimit(pass *analysis.Pass) (any, error) {
 						continue
 					}
 					switch kv.Key.(*ast.Ident).Name {
+					case "GridDim":
+						checkDims(kv.Value, "grid")
 					case "BlockDim":
-						checkBlock(kv.Value)
+						checkDims(kv.Value, "block")
 					case "SharedMemBytes":
 						checkShmem(kv.Value)
 					}
@@ -349,36 +373,43 @@ func runBlockLimit(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// dimProduct returns the thread count of a constant block shape given as
-// driver.Dims or a Dim3 literal.
-func dimProduct(info *types.Info, e ast.Expr) (int64, bool) {
-	var dims []ast.Expr
+// launchDims returns the coordinates of a driver.Dims call or Dim3 literal.
+// A nil coordinate in a valid keyed literal is an implicit zero.
+func launchDims(info *types.Info, e ast.Expr) (dims [3]ast.Expr, ok bool) {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
-		if calleeIn(info, e, "driver") != "Dims" {
-			return 0, false
+		if calleeIn(info, e, "driver") != "Dims" || len(e.Args) != len(dims) {
+			return dims, false
 		}
-		dims = e.Args
+		copy(dims[:], e.Args)
 	case *ast.CompositeLit:
 		if !isNamed(info.TypeOf(e), "driver", "Dim3") {
-			return 0, false
+			return dims, false
 		}
-		for _, elt := range e.Elts {
+		for i, elt := range e.Elts {
 			if kv, ok := elt.(*ast.KeyValueExpr); ok {
+				i = int(kv.Key.(*ast.Ident).Name[0] - 'X')
 				elt = kv.Value
 			}
-			dims = append(dims, elt)
+			dims[i] = elt
 		}
 	default:
-		return 0, false
+		return dims, false
 	}
+	return dims, true
+}
+
+func dimProduct(info *types.Info, dims [3]ast.Expr) (int64, bool) {
 	n := int64(1)
 	for _, d := range dims {
 		v, ok := intConst(info, d)
-		if !ok {
+		if !ok || v == 0 {
+			return 0, false
+		}
+		if n > (1<<63-1)/v {
 			return 0, false
 		}
 		n *= v
 	}
-	return n, len(dims) > 0
+	return n, true
 }

@@ -11,7 +11,8 @@ import (
 
 // Options control an analysis.
 type GapOptions struct {
-	// APIDomain selects driver or runtime calls for timing context. Empty means driver.
+	// APIDomain selects driver or runtime calls for timing context. Empty means driver. Auto tries runtime only when fewer than 5%
+	// of activities have unique driver timing context.
 	APIDomain string
 
 	// WarmupMS excludes from the steady state the activities starting within
@@ -87,19 +88,13 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 		}
 		return a.End < b.End
 	})
-	domain := opts.APIDomain
-	if domain == "" {
-		domain = "driver"
+	domain, apis, coverage, err := selectGapAPIs(records, opts.APIDomain)
+	if err != nil {
+		return nil, err
 	}
-	if domain != "driver" && domain != "runtime" {
-		return nil, fmt.Errorf("unknown API domain %q", domain)
-	}
-	apis := timingAPIs(records, domain)
-	matched := 0
-	for _, a := range records.Activities {
-		if _, ok := apis(a); ok {
-			matched++
-		}
+	matched := coverage.DriverMatched
+	if domain == "runtime" {
+		matched = coverage.RuntimeMatched
 	}
 	strict := 0
 	for _, c := range timeline.Correlations(records, domain) {
@@ -118,6 +113,9 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 		OpaqueGraphReplays:  graphsAreOpaque,
 		UnresolvedSyncs:     records.UnresolvedSyncs,
 		UnresolvedSyncNanos: records.UnresolvedNanos,
+	}
+	if opts.APIDomain == "auto" {
+		report.APISelection = &coverage
 	}
 	if len(records.Activities) != 0 {
 		report.Correlated = float64(strict) / float64(len(records.Activities)) * 100
@@ -493,4 +491,47 @@ func timingAPIs(records timeline.Records, domain string) func(timeline.Activity)
 		c := calls[k]
 		return c, counts[k] == 1 && c.End >= c.Start
 	}
+}
+
+// minDriverTimingCoveragePct is a near-empty join threshold. Driver context
+// stays preferred unless fewer than one in twenty activities associate.
+const minDriverTimingCoveragePct = 5
+
+func selectGapAPIs(records timeline.Records, requested string) (string, func(timeline.Activity) (timeline.Span, bool), GapAPISelection, error) {
+	selection := GapAPISelection{Activities: len(records.Activities)}
+	domain := requested
+	if domain == "" || domain == "auto" {
+		domain = "driver"
+	}
+	match := func(api func(timeline.Activity) (timeline.Span, bool)) int {
+		n := 0
+		for _, a := range records.Activities {
+			if _, ok := api(a); ok {
+				n++
+			}
+		}
+		return n
+	}
+	switch domain {
+	case "driver", "runtime":
+	default:
+		return "", nil, selection, fmt.Errorf("unknown API domain %q", requested)
+	}
+	apis := timingAPIs(records, domain)
+	if domain == "runtime" {
+		selection.RuntimeTried = true
+		selection.RuntimeMatched = match(apis)
+		return domain, apis, selection, nil
+	}
+	selection.DriverMatched = match(apis)
+	if requested != "auto" || selection.Activities == 0 || float64(selection.DriverMatched)*100 >= minDriverTimingCoveragePct*float64(selection.Activities) {
+		return domain, apis, selection, nil
+	}
+	rt := timingAPIs(records, "runtime")
+	selection.RuntimeTried = true
+	selection.RuntimeMatched = match(rt)
+	if selection.RuntimeMatched > selection.DriverMatched {
+		return "runtime", rt, selection, nil
+	}
+	return domain, apis, selection, nil
 }

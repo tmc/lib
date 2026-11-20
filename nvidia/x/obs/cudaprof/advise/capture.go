@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -125,7 +126,7 @@ func archFromParsedPTX(cap *obsprofcore.Capture, ptx parsedPTX) string {
 		return ""
 	}
 	if cap.SystemInfo != nil && cap.SystemInfo.SMArch != "" {
-		return cap.SystemInfo.SMArch
+		return captureArchName(cap.SystemInfo.SMArch)
 	}
 	if ptx.module != nil && ptx.module.Target != "" {
 		return ptx.module.Target
@@ -134,7 +135,7 @@ func archFromParsedPTX(cap *obsprofcore.Capture, ptx parsedPTX) string {
 		var m map[string]any
 		if json.Unmarshal(cap.Metadata, &m) == nil {
 			if arch := findArchInMap(m); arch != "" {
-				return arch
+				return captureArchName(arch)
 			}
 		}
 	}
@@ -143,7 +144,7 @@ func archFromParsedPTX(cap *obsprofcore.Capture, ptx parsedPTX) string {
 			var m map[string]any
 			if json.Unmarshal(data, &m) == nil {
 				if arch := findArchInMap(m); arch != "" {
-					return arch
+					return captureArchName(arch)
 				}
 			}
 		}
@@ -176,11 +177,23 @@ func archFromParsedPTX(cap *obsprofcore.Capture, ptx parsedPTX) string {
 		}
 	}
 	if dev := captureDeviceName(cap); dev != "" {
+		if arch := captureArchName(dev); arch != dev {
+			return arch
+		}
 		if p, ok := productProfile(dev); ok && p.Target != "" {
 			return p.Target
 		}
 	}
 	return ptxasArch(capturePTXASReport(cap))
+}
+
+// GB20B is the chip name used for GB10 in the kernel-report and NCU
+// capture paths. Its architecture alone does not supply product bandwidth.
+func captureArchName(name string) string {
+	if strings.EqualFold(strings.TrimSpace(name), "GB20B") {
+		return "sm_121"
+	}
+	return name
 }
 
 func findArchInMap(m map[string]any) string {
@@ -610,4 +623,38 @@ func computeProfileTimes(cap *obsprofcore.Capture) (map[string]int64, int64) {
 		}
 	}
 	return kernelTimes, totalTime
+}
+
+// dynamicSharedByKernel returns only uniform recorded launch amounts.
+// A missing or inconsistent amount prevents a symbol-wide estimate.
+func dynamicSharedByKernel(p *profile.Profile) map[string]int {
+	out := make(map[string]int)
+	unknown := make(map[string]bool)
+	if p == nil {
+		return out
+	}
+	for _, s := range p.Sample {
+		if s == nil || !slices.Contains(s.Label["subtype"], "kernel") {
+			continue
+		}
+		name := extractKernelNameFromSample(s)
+		if name == "" {
+			continue
+		}
+		vals := s.Label["smem"]
+		var n int
+		ok := false
+		if len(vals) == 1 {
+			v, err := strconv.ParseUint(vals[0], 10, 31)
+			n, ok = int(v), err == nil
+		}
+		if prior, seen := out[name]; !ok || seen && prior != n {
+			unknown[name] = true
+		}
+		out[name] = n
+	}
+	for name := range unknown {
+		delete(out, name)
+	}
+	return out
 }

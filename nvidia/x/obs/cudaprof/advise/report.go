@@ -214,6 +214,9 @@ type Item struct {
 
 // Report contains all recommendations resulting from analyzing a capture.
 type Report struct {
+	// APITimingCoverage states the timing join used for idle attribution.
+	APITimingCoverage string `json:"api_timing_coverage,omitempty"`
+
 	Items            []Item `json:"items"`
 	EvidenceGuidance string `json:"evidence_guidance,omitempty"`
 
@@ -424,6 +427,10 @@ func (r *Report) MarkdownWithLimit(limit int) string {
 		omitted := len(r.Items) - limit
 		sb.WriteString(fmt.Sprintf("*... %d additional findings omitted (use --format=json for all, -e, or -limit=N).*\n", omitted))
 	}
+	if r.APITimingCoverage != "" {
+		fmt.Fprintf(&sb, "**API timing coverage:** %s\n", r.APITimingCoverage)
+	}
+
 	if r.EvidenceGuidance != "" {
 		fmt.Fprintf(&sb, "**Evidence note:** %s\n", r.EvidenceGuidance)
 	}

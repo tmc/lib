@@ -478,3 +478,34 @@ func TestLifeRangeCountReadsHeader(t *testing.T) {
 		t.Error("a header naming an unknown column parsed without error")
 	}
 }
+
+func TestScopedDisassemblyPressureKeepsFunctionInBothPasses(t *testing.T) {
+	const fakeScript = `scope=false
+pressure=false
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --cuda-function-index) shift; [ "$1" = "7" ] && scope=true ;;
+        --print-life-ranges) pressure=true ;;
+    esac
+    shift
+done
+[ "$scope" = "true" ] || exit 2
+printf '.section .text.k,"ax",@progbits\nk:\n'
+if [ "$pressure" = "true" ]; then
+    printf '/*0000*/ EXIT ; // | 1 | | |\n'
+else
+    printf '/*0000*/ EXIT ;\n'
+fi
+`
+	d := Disassembler{Path: fakeTool(t, fakeScript), TempDir: t.TempDir()}
+	dis, err := d.disassembleWithPressure(context.Background(), testCUBIN(), []int{7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dis.PressureErr != nil {
+		t.Fatal(dis.PressureErr)
+	}
+	if fn := dis.Function("k"); fn == nil || len(fn.Instructions) != 1 || fn.Instructions[0].LiveGPR != 1 {
+		t.Fatalf("unexpected scoped disassembly: %+v", fn)
+	}
+}

@@ -25,3 +25,15 @@ func raised(f driver.Function, s driver.Stream) error {
 	}
 	return f.LaunchKernel(driver.Dims(4, 1, 1), driver.Dims(1024, 1, 1), 64<<10, s, nil)
 }
+
+func zero(f driver.Function, s driver.Stream, x uint32) error {
+	return f.LaunchKernel(driver.Dims(x, 0, 1), driver.Dim3{X: 32, Z: 1}, 0, s, nil) // want "grid dimension Y is zero" "block dimension Y is zero"
+}
+
+func tall(f driver.Function, s driver.Stream) error {
+	return f.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(1, 1, 65), 0, s, nil) // want "block dimension Z of 65 exceeds the limit of 64"
+}
+
+func maximumZ(f driver.Function, s driver.Stream) error {
+	return f.LaunchKernel(driver.Dims(1, 1, 1), driver.Dims(1, 1, 64), 0, s, nil)
+}

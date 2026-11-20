@@ -49,3 +49,36 @@ extern "C" __global__ void __launch_bounds__(T) bar_count(float *out) {
     asm volatile("bar.sync 1, 512;" ::: "memory");
     out[threadIdx.x] = s[T - 1 - threadIdx.x];
 }
+
+// The atomic models a leader publishing the entire CTA's output. Keep the
+// volatile writes separate from the signal to retain the publish sequence.
+extern "C" __global__ void __launch_bounds__(T) pub_no_bar(
+    volatile unsigned *out, unsigned *signal) {
+    out[threadIdx.x] = threadIdx.x;
+    if (threadIdx.x == 0) {
+        __threadfence();
+        atomicAdd(signal, 1);
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(T) pub_ok(
+    volatile unsigned *out, unsigned *signal) {
+    out[threadIdx.x] = threadIdx.x;
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        __threadfence();
+        atomicAdd(signal, 1);
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(T) pub_fence_before_bar(
+    volatile unsigned *out, unsigned *signal) {
+    out[threadIdx.x] = threadIdx.x;
+    if (threadIdx.x == 0) {
+        __threadfence();
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        atomicAdd(signal, 1);
+    }
+}

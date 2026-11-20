@@ -1,0 +1,12 @@
+// Synthetic parser control. The paired NVIDIA-emitted tcgen05 fixture
+// under x/isa/sass/testdata uses the same required-cluster directives.
+.version 9.4
+.target sm_100a
+.address_size 64
+
+.visible .entry kernel()
+.explicitcluster
+.reqnctapercluster 2, 1, 1
+{
+ ret;
+}

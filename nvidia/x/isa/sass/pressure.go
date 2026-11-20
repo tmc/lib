@@ -253,8 +253,27 @@ func JoinPressure(disasm *Disassembly, pressureMap map[string]map[uint64]Registe
 // driver-JIT cubins, DisassembleWithPressure returns the pass 1 disassembly
 // with no live-register counts and records why in [Disassembly.PressureErr].
 func (d Disassembler) DisassembleWithPressure(ctx context.Context, cubin []byte) (*Disassembly, error) {
+	return d.disassembleWithPressure(ctx, cubin, nil)
+}
+
+// DisassembleFunctionWithPressure collects line information and live register
+// counts for a single CUBIN function symbol.
+func (d Disassembler) DisassembleFunctionWithPressure(ctx context.Context, cubin []byte, name string) (*Disassembly, error) {
+	im, err := OpenCubin(cubin)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := im.FunctionIndex(name)
+	if err != nil {
+		return nil, err
+	}
+	return d.disassembleWithPressure(ctx, cubin, []int{idx})
+}
+
+func (d Disassembler) disassembleWithPressure(ctx context.Context, cubin []byte, functions []int) (*Disassembly, error) {
 	// Pass 1: Line and instruction structure (-c -gi -gp)
 	p1Out, err := d.Disassemble(ctx, cubin, Options{
+		Functions:   functions,
 		Mode:        Text,
 		PrintCode:   true,
 		SourceLines: true,
@@ -272,6 +291,7 @@ func (d Disassembler) DisassembleWithPressure(ctx context.Context, cubin []byte)
 
 	// Pass 2: Register life-range counts (-c -plr -lrm count)
 	p2Out, err := d.Disassemble(ctx, cubin, Options{
+		Functions:     functions,
 		Mode:          RegisterLife,
 		LifeRangeMode: "count",
 		PrintCode:     true,
