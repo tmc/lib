@@ -77,27 +77,38 @@ func (pv *parityVerify) miss(d string) {
 }
 
 // file returns the bytes of the file with digest d from source, recording
-// it as missing when absent. A present file that fails its digest is an
+// it as missing when absent. Source "" means the bundle, then the
+// environment: an unported subject is an author's file and may be in
+// either (SLICE1 §10 step 1). A present file that fails its digest is an
 // error.
 func (pv *parityVerify) file(d, source string) ([]byte, bool, error) {
-	var data []byte
-	var err error
-	if source == SourceEnvironment {
-		data, err = pv.store.EnvironmentFile(d)
-		if err == nil && DigestBytes(data) != d {
-			err = fmt.Errorf("environment file %s: content digest is %s", d, DigestBytes(data))
+	sources := []string{source}
+	if source == "" {
+		sources = []string{SourceBundle, SourceEnvironment}
+	}
+	for _, src := range sources {
+		data, err := pv.open(d, src)
+		if missing := (*MissingBlobError)(nil); errors.As(err, &missing) {
+			continue
 		}
-	} else {
-		data, err = pv.b.Open(d)
+		if err != nil {
+			return nil, false, err
+		}
+		return data, true, nil
 	}
-	if missing := (*MissingBlobError)(nil); errors.As(err, &missing) {
-		pv.miss(d)
-		return nil, false, nil
+	pv.miss(d)
+	return nil, false, nil
+}
+
+func (pv *parityVerify) open(d, source string) ([]byte, error) {
+	if source != SourceEnvironment {
+		return pv.b.Open(d)
 	}
-	if err != nil {
-		return nil, false, err
+	data, err := pv.store.EnvironmentFile(d)
+	if err == nil && DigestBytes(data) != d {
+		err = fmt.Errorf("environment file %s: content digest is %s", d, DigestBytes(data))
 	}
-	return data, true, nil
+	return data, err
 }
 
 // subjects returns the candidate and controls with their ids.
@@ -125,7 +136,7 @@ func (pv *parityVerify) checkFiles(rep *VerifyReport) error {
 			rep.add("subjects."+s.ID+".driver", driver == a.DriverSHA256, a.DriverSHA256, driver, "verifier's embedded driver")
 		}
 		if a.Original == nil {
-			if _, ok, err := pv.file(a.SHA256, SourceBundle); err != nil {
+			if _, ok, err := pv.file(a.SHA256, ""); err != nil {
 				return fmt.Errorf("subjects.%s: %w", s.ID, err)
 			} else if ok {
 				rep.add("subjects."+s.ID+".sha256", true, a.SHA256, a.SHA256, "")

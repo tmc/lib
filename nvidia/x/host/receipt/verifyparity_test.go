@@ -80,6 +80,35 @@ func failedFields(rep *VerifyReport) []string {
 	return out
 }
 
+// TestVerifyParityUnportedInEnvironment checks that an unported subject's
+// program is found in the environment when the bundle lacks it (SLICE1 §10
+// step 1: "against the bundle or the environment").
+func TestVerifyParityUnportedInEnvironment(t *testing.T) {
+	f := newFixture(t)
+	s := f.store()
+	carbon := []byte("carbon.py")
+	p, err := f.b.Path(DigestBytes(carbon))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	rep := verifyParity(t, f.receipt(), s)
+	if rep.Correctness != ClaimUnverified || !slices.Contains(rep.Missing, DigestBytes(carbon)) {
+		t.Fatalf("carbon.py nowhere: status %q, missing %v", rep.Correctness, rep.Missing)
+	}
+	s.env[DigestBytes(carbon)] = carbon
+	rep = verifyParity(t, f.receipt(), s)
+	if !rep.Agree || rep.Correctness != ClaimRecomputed || rep.Missing != nil {
+		t.Fatalf("carbon.py in the environment: agree %v, status %q, missing %v: %v", rep.Agree, rep.Correctness, rep.Missing, failedFields(rep))
+	}
+	s.env[DigestBytes(carbon)] = []byte("tampered")
+	if _, err := Verify(context.Background(), f.receipt(), nil, nil, s); err == nil {
+		t.Error("tampered environment file: no error")
+	}
+}
+
 func TestVerifyParityStatic(t *testing.T) {
 	f := newFixture(t)
 	rep := verifyParity(t, f.receipt(), f.store())
