@@ -91,6 +91,8 @@ const luminalJSON = `{
   "model": "Llama3",
   "source": {"repo": "example/model", "revision": "abc123"},
   "dtype": "F32",
+  "parameter_dtype": "Bf16",
+  "compute_dtype": "F32",
   "input_tokens": 3,
   "output_tokens": 3,
   "prefill_chunk": 8,
@@ -121,7 +123,7 @@ func TestParseLuminal(t *testing.T) {
 	if got, want := p.TPOT(), 240*time.Millisecond; got != want {
 		t.Errorf("TPOT() = %v, want %v", got, want)
 	}
-	if cfg.DType != "F32" || cfg.Revision != "abc123" || cfg.PrefillChunk != 8 || cfg.CompileSeconds != 51.9 {
+	if cfg.DType != "F32" || cfg.ParameterDType != "Bf16" || cfg.ComputeDType != "F32" || cfg.Revision != "abc123" || cfg.PrefillChunk != 8 || cfg.CompileSeconds != 51.9 {
 		t.Errorf("config = %+v", cfg)
 	}
 }

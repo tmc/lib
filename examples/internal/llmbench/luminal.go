@@ -15,7 +15,9 @@ type LuminalConfig struct {
 	Model             string `json:"model"`
 	Repo              string `json:"repo"`
 	Revision          string `json:"revision"`
-	DType             string `json:"dtype"`
+	DType             string `json:"dtype"`           // reports before parameter_dtype
+	ParameterDType    string `json:"parameter_dtype"` // weight storage
+	ComputeDType      string `json:"compute_dtype"`
 	InputTokens       int    `json:"input_tokens"`
 	OutputTokens      int    `json:"output_tokens"`
 	PrefillChunk      int    `json:"prefill_chunk"`
@@ -34,6 +36,8 @@ type luminalReport struct {
 		Revision string `json:"revision"`
 	} `json:"source"`
 	DType             string  `json:"dtype"`
+	ParameterDType    string  `json:"parameter_dtype"`
+	ComputeDType      string  `json:"compute_dtype"`
 	InputTokens       int     `json:"input_tokens"`
 	OutputTokens      int     `json:"output_tokens"`
 	PrefillChunk      int     `json:"prefill_chunk"`
@@ -87,6 +91,8 @@ func ParseLuminal(r io.Reader) (*Process, *LuminalConfig, error) {
 		Repo:              rep.Source.Repo,
 		Revision:          rep.Source.Revision,
 		DType:             rep.DType,
+		ParameterDType:    rep.ParameterDType,
+		ComputeDType:      rep.ComputeDType,
 		InputTokens:       rep.InputTokens,
 		OutputTokens:      rep.OutputTokens,
 		PrefillChunk:      rep.PrefillChunk,
