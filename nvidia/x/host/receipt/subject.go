@@ -1,6 +1,11 @@
 package receipt
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 // SubjectProgram is the run-subject kind for a program that a verifier-owned
 // driver imports and calls. A [KernelArtifact] with no kind is a v0 cubin.
@@ -113,4 +118,57 @@ type Claim struct {
 	DeviceClass string  `json:"device_class"`
 	Statement   string  `json:"statement"`
 	Relation    string  `json:"relation"`
+}
+
+// ApplyPort applies the port's line replacements to original and returns
+// the ported bytes. Lines are separated by "\n"; line l (1-based) must equal
+// edit.Old exactly, and edit.New may not contain a newline, so the line
+// count is unchanged. Edits must be in strictly increasing line order.
+func ApplyPort(original []byte, p *Port) ([]byte, error) {
+	if p == nil {
+		return original, nil
+	}
+	lines := bytes.Split(original, []byte("\n"))
+	prev := 0
+	for i, e := range p.Edits {
+		if e.Line <= prev {
+			return nil, fmt.Errorf("port edit %d: line %d not after line %d", i, e.Line, prev)
+		}
+		prev = e.Line
+		if e.Line > len(lines) {
+			return nil, fmt.Errorf("port edit %d: line %d beyond end of file (%d lines)", i, e.Line, len(lines))
+		}
+		if strings.ContainsAny(e.New, "\n") {
+			return nil, fmt.Errorf("port edit %d: new text contains a newline", i)
+		}
+		if got := string(lines[e.Line-1]); got != e.Old {
+			return nil, fmt.Errorf("port edit %d: line %d is %q, want %q", i, e.Line, got, e.Old)
+		}
+		lines[e.Line-1] = []byte(e.New)
+	}
+	return bytes.Join(lines, []byte("\n")), nil
+}
+
+// CheckPort re-applies the port of the run subject with digest sha256 and
+// run fields a to the original file's bytes (verify step 3b) and reports, as
+// field subjects.<id>.port, whether the result hashes to sha256. It also
+// checks the original's digest. A subject with no original yields nothing.
+func CheckPort(id, sha256 string, a RunFields, original []byte) []FieldResult {
+	field := "subjects." + id + ".port"
+	if a.Original == nil {
+		return nil
+	}
+	if got := DigestBytes(original); got != a.Original.SHA256 {
+		return []FieldResult{{Field: "subjects." + id + ".original", Agree: false, Recorded: a.Original.SHA256, Observed: got}}
+	}
+	ported, err := ApplyPort(original, a.Port)
+	if err != nil {
+		return []FieldResult{{Field: field, Agree: false, Recorded: sha256, Observed: "ERROR", Detail: err.Error()}}
+	}
+	got := DigestBytes(ported)
+	detail := ""
+	if a.Port != nil {
+		detail = fmt.Sprintf("%d edit(s): %s", len(a.Port.Edits), a.Port.Reason)
+	}
+	return []FieldResult{{Field: field, Agree: got == sha256, Recorded: sha256, Observed: got, Detail: detail}}
 }

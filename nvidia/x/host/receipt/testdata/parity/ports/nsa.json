@@ -1,0 +1,15 @@
+{
+ "comment": "Digests of the KernelBench-CUDA NSA solutions at site commit 8fbb436 and their sm_121a ports. The files stay in ~/tmp; only digests are recorded here.",
+ "subjects": [
+  {"id": "neon", "original": "sha256:9de09da3c26bb53f99c5135ecd11385e575897c618118c82c7ca0fc1ce584898",
+   "sha256": "sha256:f4346edf53943dd82556225b345236ed1595e2dd66994e3d1613a55db0633a66",
+   "port": {"reason": "arch flag for sm_121a", "edits": [{"line": 2677,
+     "old": "            extra_cuda_cflags=[\"-O3\", \"-arch=sm_120a\", \"--expt-relaxed-constexpr\"],",
+     "new": "            extra_cuda_cflags=[\"-O3\", \"-arch=sm_121a\", \"--expt-relaxed-constexpr\"],"}]}},
+  {"id": "carbon", "original": "sha256:dbc80d53dfff76c8e41df8d746f38ada77bc7d78c1a6cf01dcff32da600e8a31",
+   "sha256": "sha256:8a28ac0cdd52cc2568eabc616ca8b73b1309cb9dfaf36388910b50a4d81f12ef",
+   "port": {"reason": "arch list for sm_121a", "edits": [{"line": 8,
+     "old": "os.environ.setdefault(\"TORCH_CUDA_ARCH_LIST\", \"12.0a\")",
+     "new": "os.environ.setdefault(\"TORCH_CUDA_ARCH_LIST\", \"12.1a\")"}]}}
+ ]
+}

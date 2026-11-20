@@ -1,0 +1,410 @@
+[
+ {
+  "seed": 1,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   2,
+   5,
+   4
+  ],
+  "op": {
+   "op": "scale",
+   "k": 8.0,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140af3fc33fd73f2f401cbf7bbfcebf36bf9c3e47bf81be64bed83f6a3eef3e32bf95bf333f4c3e5e3f7a3e2abf4f3ff13f94bd223e46bf4c3e3b3d1d3ef4bee3bd963e22beecbc174085bfca3f21bf",
+  "want": "c1412f4143415741af419cc0fbc04ec1b6c01c40c7c001c0e4bf5841ea3f6f40b2c015c1b340cc3fde40fa3faac0cf40714114bfa23fc6c0cc3fbb3e9d3f74c063bf1640a2bf6cbe974105c14a41a1c0"
+ },
+ {
+  "seed": 1,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   2,
+   5,
+   4
+  ],
+  "op": {
+   "op": "scale",
+   "k": 0.01,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140af3fc33fd73f2f401cbf7bbfcebf36bf9c3e47bf81be64bed83f6a3eef3e32bf95bf333f4c3e5e3f7a3e2abf4f3ff13f94bd223e46bf4c3e3b3d1d3ef4bee3bd963e22beecbc174085bfca3f21bf",
+  "want": "f73c603c7a3c8a3ce03cc8bb21bc84bce9bb483bffbb25bb12bb8a3c163b993be4bb3fbce53b033b0e3c203bdabb043c9a3c3dbacf3afdbb033bef39c93a9cbb91ba403bcfba97b9c13c2abc813ccebb"
+ },
+ {
+  "seed": 1,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   2,
+   5,
+   4
+  ],
+  "op": {
+   "op": "scale",
+   "k": 1.1,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140af3fc33fd73f2f401cbf7bbfcebf36bf9c3e47bf81be64bed83f6a3eef3e32bf95bf333f4c3e5e3f7a3e2abf4f3ff13f94bd223e46bf4c3e3b3d1d3ef4bee3bd963e22beecbc174085bfca3f21bf",
+  "want": "5440c03fd63fec3f40402cbf8abfe3bf48bfac3e5bbf8ebe7bbeee3f813e033f44bfa4bf453f603e743f8a3e3bbf643f0540a3bd323e5abf603e4e3d2d3e06bffabda53e32be02bd264092bfde3f31bf"
+ },
+ {
+  "seed": 1,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   2,
+   5,
+   4
+  ],
+  "op": {
+   "op": "channel_scale",
+   "axis": -1,
+   "index": 1,
+   "k": 16.0,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140af3fc33fd73f2f401cbf7bbfcebf36bf9c3e47bf81be64bed83f6a3eef3e32bf95bf333f4c3e5e3f7a3e2abf4f3ff13f94bd223e46bf4c3e3b3d1d3ef4bee3bd963e22beecbc174085bfca3f21bf",
+  "want": "4140af41c33fd73f2f401cc17bbfcebf36bf9c4047bf81be64bed8416a3eef3e32bf95c1333f4c3e5e3f7a402abf4f3ff13f94bf223e46bf4c3e3b3f1d3ef4bee3bd964022beecbc174085c1ca3f21bf"
+ },
+ {
+  "seed": 1,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   2,
+   5,
+   4
+  ],
+  "op": {
+   "op": "channel_scale",
+   "axis": -1,
+   "index": 3,
+   "k": 0.3,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140af3fc33fd73f2f401cbf7bbfcebf36bf9c3e47bf81be64bed83f6a3eef3e32bf95bf333f4c3e5e3f7a3e2abf4f3ff13f94bd223e46bf4c3e3b3d1d3ef4bee3bd963e22beecbc174085bfca3f21bf",
+  "want": "4140af3fc33f013f2f401cbf7bbff7be36bf9c3e47bf9bbd64bed83f6a3e0f3e32bf95bf333f753d5e3f7a3e2abf783ef13f94bd223e6ebe4c3e3b3d1d3e12bee3bd963e22be0ebc174085bfca3f41be"
+ },
+ {
+  "seed": 1,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   2,
+   5,
+   4
+  ],
+  "op": {
+   "op": "channel_shift",
+   "axis": -1,
+   "index": 1,
+   "k": 100.0,
+   "stat": "lower_median_channel_absmax",
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140af3fc33fd73f2f401cbf7bbfcebf36bf9c3e47bf81be64bed83f6a3eef3e32bf95bf333f4c3e5e3f7a3e2abf4f3ff13f94bd223e46bf4c3e3b3d1d3ef4bee3bd963e22beecbc174085bfca3f21bf",
+  "want": "41402943c33fd73f2f4027437bbfcebf36bf284347bf81be64be2a436a3eef3e32bf2743333f4c3e5e3f28432abf4f3ff13f2843223e46bf4c3e28431d3ef4bee3bd284322beecbc17402743ca3f21bf"
+ },
+ {
+  "seed": 1,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   2,
+   5,
+   4
+  ],
+  "op": {
+   "op": "channel_shift",
+   "axis": -1,
+   "index": 0,
+   "k": 10.0,
+   "stat": "lower_median_channel_absmax",
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140af3fc33fd73f2f401cbf7bbfcebf36bf9c3e47bf81be64bed83f6a3eef3e32bf95bf333f4c3e5e3f7a3e2abf4f3ff13f94bd223e46bf4c3e3b3d1d3ef4bee3bd963e22beecbc174085bfca3f21bf",
+  "want": "9e41af3fc33fd73f9c411cbf7bbfcebf81419c3e47bf81be8541d83f6a3eef3e814195bf333f4c3e8d417a3e2abf4f3f954194bd223e46bf88413b3d1d3ef4be8541963e22beecbc994185bfca3f21bf"
+ },
+ {
+  "seed": 2,
+  "dtype": "bf16",
+  "shape": [
+   2,
+   1,
+   3,
+   7
+  ],
+  "op": {
+   "op": "scale",
+   "k": 8.0,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "41406b3fa7bf8ebf9cbf953f87bff3bd68bfb13e12bf71be813f41bf66bedebec1bfebbe59bf073ff53c4cbd883f633fee3effbe44bfea3f8fbe8bbea6bfc7bc71be35bf943fdc3e98bf3fbf6fbf5cbf77bfcbbd",
+  "want": "c141eb4027c10ec11cc1154107c173bfe8c0314092c0f1bf0141c1c0e6bf5ec041c16bc0d9c08740753eccbe0841e3406e407fc0c4c06a410fc00bc026c147bef1bfb5c014415c4018c1bfc0efc0dcc0f7c04bbf"
+ },
+ {
+  "seed": 2,
+  "dtype": "bf16",
+  "shape": [
+   2,
+   1,
+   3,
+   7
+  ],
+  "op": {
+   "op": "scale",
+   "k": 0.01,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "41406b3fa7bf8ebf9cbf953f87bff3bd68bfb13e12bf71be813f41bf66bedebec1bfebbe59bf073ff53c4cbd883f633fee3effbe44bfea3f8fbe8bbea6bfc7bc71be35bf943fdc3e98bf3fbf6fbf5cbf77bfcbbd",
+  "want": "f73c163c56bc36bc48bc3f3c2dbc9cba14bc633bbbbb1abb253cf7bb13bb8ebb77bc96bb0bbcad3b9d3903ba2e3c113c983ba3bbfbbb963c37bb32bb54bc7fb91abbe8bb3d3c8d3b43bcf4bb19bc0dbc1ebc82ba"
+ },
+ {
+  "seed": 2,
+  "dtype": "bf16",
+  "shape": [
+   2,
+   1,
+   3,
+   7
+  ],
+  "op": {
+   "op": "scale",
+   "k": 1.1,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "41406b3fa7bf8ebf9cbf953f87bff3bd68bfb13e12bf71be813f41bf66bedebec1bfebbe59bf073ff53c4cbd883f633fee3effbe44bfea3f8fbe8bbea6bfc7bc71be35bf943fdc3e98bf3fbf6fbf5cbf77bfcbbd",
+  "want": "5440813fb8bf9cbfacbfa43f94bf06be7fbfc33e21bf85be8e3f54bf7dbef4bed4bf01bf6fbf143f073d60bd963f7a3f033f0cbf58bf01409dbe99beb7bfdbbc85be47bfa33ff23ea7bf52bf83bf72bf88bfdfbd"
+ },
+ {
+  "seed": 2,
+  "dtype": "bf16",
+  "shape": [
+   2,
+   1,
+   3,
+   7
+  ],
+  "op": {
+   "op": "channel_scale",
+   "axis": -1,
+   "index": 1,
+   "k": 16.0,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "41406b3fa7bf8ebf9cbf953f87bff3bd68bfb13e12bf71be813f41bf66bedebec1bfebbe59bf073ff53c4cbd883f633fee3effbe44bfea3f8fbe8bbea6bfc7bc71be35bf943fdc3e98bf3fbf6fbf5cbf77bfcbbd",
+  "want": "41406b41a7bf8ebf9cbf953f87bff3bd68c1b13e12bf71be813f41bf66bedec0c1bfebbe59bf073ff53c4cbd8841633fee3effbe44bfea3f8fbe8bc0a6bfc7bc71be35bf943fdc3e98c13fbf6fbf5cbf77bfcbbd"
+ },
+ {
+  "seed": 2,
+  "dtype": "bf16",
+  "shape": [
+   2,
+   1,
+   3,
+   7
+  ],
+  "op": {
+   "op": "channel_scale",
+   "axis": -1,
+   "index": 6,
+   "k": 0.3,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "41406b3fa7bf8ebf9cbf953f87bff3bd68bfb13e12bf71be813f41bf66bedebec1bfebbe59bf073ff53c4cbd883f633fee3effbe44bfea3f8fbe8bbea6bfc7bc71be35bf943fdc3e98bf3fbf6fbf5cbf77bfcbbd",
+  "want": "41406b3fa7bf8ebf9cbf953fa2bef3bd68bfb13e12bf71be813f68be66bedebec1bfebbe59bf073f133c4cbd883f633fee3effbe44bf0c3f8fbe8bbea6bfc7bc71be35bfb23edc3e98bf3fbf6fbf5cbf77bff4bc"
+ },
+ {
+  "seed": 2,
+  "dtype": "bf16",
+  "shape": [
+   2,
+   1,
+   3,
+   7
+  ],
+  "op": {
+   "op": "channel_shift",
+   "axis": -1,
+   "index": 1,
+   "k": 100.0,
+   "stat": "lower_median_channel_absmax",
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "41406b3fa7bf8ebf9cbf953f87bff3bd68bfb13e12bf71be813f41bf66bedebec1bfebbe59bf073ff53c4cbd883f633fee3effbe44bfea3f8fbe8bbea6bfc7bc71be35bf943fdc3e98bf3fbf6fbf5cbf77bfcbbd",
+  "want": "4140f642a7bf8ebf9cbf953f87bff3bdf242b13e12bf71be813f41bf66bef342c1bfebbe59bf073ff53c4cbdf642633fee3effbe44bfea3f8fbef342a6bfc7bc71be35bf943fdc3ef1423fbf6fbf5cbf77bfcbbd"
+ },
+ {
+  "seed": 2,
+  "dtype": "bf16",
+  "shape": [
+   2,
+   1,
+   3,
+   7
+  ],
+  "op": {
+   "op": "channel_shift",
+   "axis": -1,
+   "index": 0,
+   "k": 10.0,
+   "stat": "lower_median_channel_absmax",
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "41406b3fa7bf8ebf9cbf953f87bff3bd68bfb13e12bf71be813f41bf66bedebec1bfebbe59bf073ff53c4cbd883f633fee3effbe44bfea3f8fbe8bbea6bfc7bc71be35bf943fdc3e98bf3fbf6fbf5cbf77bfcbbd",
+  "want": "73416b3fa7bf8ebf9cbf953f87bf414168bfb13e12bf71be813f41bf3f41debec1bfebbe59bf073ff53c4241883f633fee3effbe44bfea3f3f418bbea6bfc7bc71be35bf943f4a4198bf3fbf6fbf5cbf77bfcbbd"
+ },
+ {
+  "seed": 3,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   1,
+   9,
+   6
+  ],
+  "op": {
+   "op": "scale",
+   "k": 8.0,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140b83e48bf923d2a3f93becf3fccbf54bd9dbe7e3e64be6a3f513e133fd53e863e6e3f04bfd3bf863f063f2bbe593d103f1040ef3f99bf7f3feb3e1c4016bef4be96beb2beb33e183d8bbde9be0e40c1be13be263f15c0a23f7ebe753fa5bfd3bf543f56bf08bfad3fb03f",
+  "want": "c1413840c8c0123faa4013c04f414cc1d4be1dc0fe3fe4bfea40d13f934055400640ee4084c053c106418640abbfd93e904090416f4119c1ff406b409c4196bf74c016c032c03340983e0bbf69c08e4141c093bfa64095c12241febff54025c153c1d440d6c088c02d413041"
+ },
+ {
+  "seed": 3,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   1,
+   9,
+   6
+  ],
+  "op": {
+   "op": "scale",
+   "k": 0.01,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140b83e48bf923d2a3f93becf3fccbf54bd9dbe7e3e64be6a3f513e133fd53e863e6e3f04bfd3bf863f063f2bbe593d103f1040ef3f99bf7f3feb3e1c4016bef4be96beb2beb33e183d8bbde9be0e40c1be13be263f15c0a23f7ebe753fa5bfd3bf543f56bf08bfad3fb03f",
+  "want": "f73c6c3b00bc3b3ada3b3cbb843c83bc08ba49bb233b12bb163c063bbc3b883b2c3b183ca9bb87bc2c3cac3bdbba0b3ab83bb83c993c44bc233c963bc83cc0ba9cbb40bb64bb653bc33932ba95bbb63c77bbbcbad43bbfbc4f3c23bb1d3c53bc87bc083c09bcaebb5d3c613c"
+ },
+ {
+  "seed": 3,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   1,
+   9,
+   6
+  ],
+  "op": {
+   "op": "scale",
+   "k": 1.1,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140b83e48bf923d2a3f93becf3fccbf54bd9dbe7e3e64be6a3f513e133fd53e863e6e3f04bfd3bf863f063f2bbe593d103f1040ef3f99bf7f3feb3e1c4016bef4be96beb2beb33e183d8bbde9be0e40c1be13be263f15c0a23f7ebe753fa5bfd3bf543f56bf08bfad3fb03f",
+  "want": "5440ca3e5cbfa13d3b3fa2bee43fe0bf69bdadbe8c3e7bbe813f663e223fea3e933e833f11bfe8bf933f133f3cbe6f3d1e3f1e400340a8bf8c3f013f2c4025be06bfa5bec4bec53e273d99bd00bf1c40d4be22be373f24c0b23f8cbe873fb6bfe8bf693f6bbf16bfbe3fc23f"
+ },
+ {
+  "seed": 3,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   1,
+   9,
+   6
+  ],
+  "op": {
+   "op": "channel_scale",
+   "axis": -1,
+   "index": 1,
+   "k": 16.0,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140b83e48bf923d2a3f93becf3fccbf54bd9dbe7e3e64be6a3f513e133fd53e863e6e3f04bfd3bf863f063f2bbe593d103f1040ef3f99bf7f3feb3e1c4016bef4be96beb2beb33e183d8bbde9be0e40c1be13be263f15c0a23f7ebe753fa5bfd3bf543f56bf08bfad3fb03f",
+  "want": "4140b84048bf923d2a3f93becf3fccc154bd9dbe7e3e64be6a3f5140133fd53e863e6e3f04bfd3c1863f063f2bbe593d103f1042ef3f99bf7f3feb3e1c4016c0f4be96beb2beb33e183d8bbfe9be0e40c1be13be263f15c2a23f7ebe753fa5bfd3bf544156bf08bfad3fb03f"
+ },
+ {
+  "seed": 3,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   1,
+   9,
+   6
+  ],
+  "op": {
+   "op": "channel_scale",
+   "axis": -1,
+   "index": 5,
+   "k": 0.3,
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140b83e48bf923d2a3f93becf3fccbf54bd9dbe7e3e64be6a3f513e133fd53e863e6e3f04bfd3bf863f063f2bbe593d103f1040ef3f99bf7f3feb3e1c4016bef4be96beb2beb33e183d8bbde9be0e40c1be13be263f15c0a23f7ebe753fa5bfd3bf543f56bf08bfad3fb03f",
+  "want": "4140b83e48bf923d2a3fb0bdcf3fccbf54bd9dbe7e3e89bd6a3f513e133fd53e863e8f3e04bfd3bf863f063f2bbe823c103f1040ef3f99bf7f3f0d3e1c4016bef4be96beb2bed73d183d8bbde9be0e40c1be30bd263f15c0a23f7ebe753fc6bed3bf543f56bf08bfad3fd33e"
+ },
+ {
+  "seed": 3,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   1,
+   9,
+   6
+  ],
+  "op": {
+   "op": "channel_shift",
+   "axis": -1,
+   "index": 1,
+   "k": 100.0,
+   "stat": "lower_median_channel_absmax",
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140b83e48bf923d2a3f93becf3fccbf54bd9dbe7e3e64be6a3f513e133fd53e863e6e3f04bfd3bf863f063f2bbe593d103f1040ef3f99bf7f3feb3e1c4016bef4be96beb2beb33e183d8bbde9be0e40c1be13be263f15c0a23f7ebe753fa5bfd3bf543f56bf08bfad3fb03f",
+  "want": "41403b4348bf923d2a3f93becf3f394354bd9dbe7e3e64be6a3f3b43133fd53e863e6e3f04bf3943863f063f2bbe593d103f3d43ef3f99bf7f3feb3e1c403b43f4be96beb2beb33e183d3b43e9be0e40c1be13be263f3843a23f7ebe753fa5bfd3bf3c4356bf08bfad3fb03f"
+ },
+ {
+  "seed": 3,
+  "dtype": "bf16",
+  "shape": [
+   1,
+   1,
+   9,
+   6
+  ],
+  "op": {
+   "op": "channel_shift",
+   "axis": -1,
+   "index": 0,
+   "k": 10.0,
+   "stat": "lower_median_channel_absmax",
+   "tensor": "v",
+   "compute": "f32"
+  },
+  "in": "4140b83e48bf923d2a3f93becf3fccbf54bd9dbe7e3e64be6a3f513e133fd53e863e6e3f04bfd3bf863f063f2bbe593d103f1040ef3f99bf7f3feb3e1c4016bef4be96beb2beb33e183d8bbde9be0e40c1be13be263f15c0a23f7ebe753fa5bfd3bf543f56bf08bfad3fb03f",
+  "want": "ae41b83e48bf923d2a3f93bea241ccbf54bd9dbe7e3e64be9d41513e133fd53e863e6e3f9141d3bf863f063f2bbe593d9a411040ef3f99bf7f3feb3ea94116bef4be96beb2beb33e96418bbde9be0e40c1be13be9b4115c0a23f7ebe753fa5bf8841543f56bf08bfad3fb03f"
+ }
+]
