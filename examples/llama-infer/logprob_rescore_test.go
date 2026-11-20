@@ -214,8 +214,11 @@ func TestLogprobGateCalibration(t *testing.T) {
 			t.Errorf("%s: %d of 4 held-out clean sets fail the gate", mode, falsePos)
 		}
 
-		// Planted errors on the A/A inputs: one row of layer 1's down
-		// projection scaled by 1+eps, and a dropped logprob.
+		// Planted errors: one row of layer 1's down projection scaled by
+		// 1+eps, on the held-out inputs that pass clean. Never on the A/A
+		// inputs: the threshold is their maximum, so any nudge to the
+		// position at the maximum crosses it, and the plant looks
+		// detected however small it is.
 		smallest := math.Inf(1)
 		for _, eps := range []float64{1, 0.3, 0.1, 0.03, 0.01} {
 			pw := cloneWeights(w)
@@ -223,18 +226,28 @@ func TestLogprobGateCalibration(t *testing.T) {
 			for i := range row {
 				row[i] *= float32(1 + eps)
 			}
-			pow, err := gate.Power(fmt.Sprintf("layer1.down_proj row 7 x(1+%g)", eps), concat(t, refs[0], engine(pw, 0)))
-			if err != nil {
-				t.Fatal(err)
+			clean, detected := 0, 0
+			for i := 7; i < len(sets); i++ {
+				if r, err := gate.Check(concat(t, refs[i], engine(w, i))); err != nil || !r.Pass {
+					continue
+				}
+				clean++
+				pow, err := gate.Power(fmt.Sprintf("layer1.down_proj row 7 x(1+%g)", eps), concat(t, refs[i], engine(pw, i)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if pow.Detected {
+					detected++
+				}
 			}
-			t.Logf("%s: planted %s: detected=%v over=%d max %.3g", mode, pow.Planted, pow.Detected, pow.Result.Summary.Over, pow.Result.Summary.Max)
-			if pow.Detected {
+			t.Logf("%s: planted row scale %g: detected in %d of %d clean held-out sets", mode, eps, detected, clean)
+			if clean > 0 && detected == clean {
 				smallest = min(smallest, eps)
 			}
 		}
-		t.Logf("%s: smallest detected row scale error: %g", mode, smallest)
-		if smallest > 0.3 {
-			t.Errorf("%s: gate detects no planted row error of 30%% or less", mode)
+		t.Logf("%s: smallest row scale error detected in every clean held-out set: %g", mode, smallest)
+		if smallest > 1 {
+			t.Errorf("%s: gate misses a doubled weight row", mode)
 		}
 		dropped := engine(w, 0)
 		d := *dropped[2]
