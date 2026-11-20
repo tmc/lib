@@ -66,14 +66,6 @@ func setFlag(p *bool) func() func() {
 
 var dstMutants = []dstMutant{
 	{
-		// The transition accepting the setting is TESTED (see
-		// TestServeDSTGenericTransition); that the generic backend then
-		// ignores it is ARGUED from de0304c692 and modeled by the device.
-		name: "generic-live-prefix-cache", label: "MODELED", knownBugs: true,
-		plant: func() func() { return func() {} },
-		want:  "prefix cache the generic backend does not have",
-	},
-	{
 		name: "separate-prefill-collateral", label: "TESTED", knownBugs: true,
 		plant: func() func() { return func() {} },
 		want:  "ran in no failed step",
@@ -236,12 +228,10 @@ func dstFailureClass(msg string) string {
 	return strings.Join(words, " ")
 }
 
-// TestServeDSTGenericTransition checks what the generic-live-prefix-cache
-// row relies on: the settings transition the server installs for the
-// generic backend must refuse a live serve.prefix_cache that
-// checkGenericServing refuses when the backend is built with f32
-// weights. It accepts it today, so the test skips until the refusal
-// serve-trace owns lands; then the skip goes, with the row's knownBugs.
+// TestServeDSTGenericTransition checks that the settings transition the
+// server installs for the generic backend refuses a live
+// serve.prefix_cache, which checkGenericServing refuses when the backend
+// is built with f32 weights, without activating it.
 func TestServeDSTGenericTransition(t *testing.T) {
 	prev := *defaultServeSettingsSnapshot()
 	next := prev
@@ -252,10 +242,6 @@ func TestServeDSTGenericTransition(t *testing.T) {
 	}
 	activated := false
 	err := hostSettingsTransition(t.Context(), &prev, &next, func() { activated = true })
-	if err == nil && activated {
-		t.Skip("known bug: hostSettingsTransition accepts a live serve.prefix_cache the f32 generic backend does not serve; " +
-			"skipped until serve-trace's refusal lands (DECISIONS.md 2026-11-20 serve-dst)")
-	}
 	if err == nil {
 		t.Fatalf("hostSettingsTransition accepted serve.prefix_cache false->true without activating it")
 	}

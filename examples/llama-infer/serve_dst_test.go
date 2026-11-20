@@ -72,9 +72,6 @@ import (
 // The machine dstMachine builds with knownBugs set adds draws that reach known,
 // unfixed bugs, so that the default machine passes until they are fixed:
 //
-//   - a live serve.prefix_cache change on the generic backend, which
-//     hostSettingsTransition accepts and the generic backend does not
-//     serve;
 //   - a decoding sequence failed by a step it had no rows in: when a step
 //     policy runs prompt rows as a separate prefill step and that step
 //     fails, runRowsLocked returns its error for the decode rows, whose
@@ -1244,11 +1241,6 @@ func dstMachine(name string, knownBugs bool) fuzztape.Machine[*dstSystem] {
 		}},
 		{Name: "settings", When: func(s *dstSystem) bool { return s.refused == nil }, Apply: func(t *fuzztape.T, s *dstSystem) {
 			c := dstSettings{prefix: pick(t, 3) != 0, stepLog: pick(t, 2) == 0, promptRows: []int{512, 3, 17, 1}[pick(t, 4)]}
-			if s.generic && !knownBugs {
-				// The host transition accepts a live serve.prefix_cache
-				// the generic backend does not serve; see dstMachine.
-				c.prefix = false
-			}
 			s.setSettings(c)
 		}},
 		{Name: "policy", When: func(s *dstSystem) bool { return s.refused == nil }, Apply: func(t *fuzztape.T, s *dstSystem) {

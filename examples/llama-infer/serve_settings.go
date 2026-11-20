@@ -157,8 +157,11 @@ func hostSettingsTransition(ctx context.Context, prev, next *servesettings.Snaps
 		return err
 	}
 	p, n := prev.Prefill, next.Prefill
+	if n.PrefixCache != p.PrefixCache {
+		// checkGenericServing refuses it at construction too.
+		return errors.New("serve.prefix_cache requires the bfloat16 serving backend")
+	}
 	p.Version, n.Version = "", ""
-	p.PrefixCache = n.PrefixCache
 	if p != n {
 		return errors.New("prefill settings require a configurable CUDA backend")
 	}
