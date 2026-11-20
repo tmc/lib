@@ -272,10 +272,10 @@ func (c *PrefixBlockCache) matchPrompt(tokens []int32, pin bool) PrefixBlockMatc
 			break
 		}
 		entry := &c.slots[slotIdx]
-		if !entry.valid || entry.hash != h || entry.parentHash != parent || !equalTokens(entry.tokens, blockTokens) {
+		if !entry.valid || entry.hash != h {
 			break
 		}
-		if !c.validParentLineage(entry, prevSlot) {
+		if !prefixHashOnlyMutant && (entry.parentHash != parent || !equalTokens(entry.tokens, blockTokens) || !c.validParentLineage(entry, prevSlot)) {
 			break
 		}
 		c.touchLocked(entry)
