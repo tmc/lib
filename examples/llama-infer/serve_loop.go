@@ -578,6 +578,12 @@ func (l *serveLoop) planPrompts(snapshot *servesettings.Snapshot, decode []serve
 		limit, reason = applyPrefillChunkLimit(limit, "policy_error", chunk, len(decode))
 		return limit, reason, false
 	}
+	if len(decode) == 0 && plan.PromptRows < 1 {
+		// With nothing decoding, a step without prompt rows runs no row
+		// at all, and drain would repeat it forever holding stepMu. A
+		// policy cannot stall an idle engine: the settings' rule decides.
+		return limit, name + ":idle", false
+	}
 	limit = plan.PromptRows
 	if len(decode) > 0 && !plan.Separate {
 		limit = min(limit, serveMixedRows-len(decode))

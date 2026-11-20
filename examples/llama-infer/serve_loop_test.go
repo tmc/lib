@@ -393,6 +393,21 @@ func TestServeLoopScheduler(t *testing.T) {
 	}
 }
 
+// TestServeLoopIdlePolicy checks that a policy giving no prompt rows
+// while nothing decodes does not stall a pending prompt: drain used to
+// repeat the empty step forever, holding stepMu.
+func TestServeLoopIdlePolicy(t *testing.T) {
+	dev := newFakeStepDevice()
+	l := newFakeServeLoop(t, 3, dev)
+	l.policy.Set("hold", promptRowsPolicy{rows: 0})
+	done := make(chan continuousbatch.Result, 1)
+	l.StartPrefill([]continuousbatch.PrefillRequest{{Context: context.Background(), State: &continuousbatch.State{ID: "p", PromptTokenIDs: promptOf(40, 3)}}},
+		func(_ int, r continuousbatch.Result) { done <- r })
+	if r := waitResult(t, done, "p"); r.Err != nil {
+		t.Errorf("prompt result: %v", r.Err)
+	}
+}
+
 // TestServeLoopPolicy checks that a step policy chooses each step's prompt
 // rows, that a separate plan runs the prompt rows as their own prefill step
 // before the decode step, and that the switch counts the steps of each

@@ -66,11 +66,6 @@ func setFlag(p *bool) func() func() {
 
 var dstMutants = []dstMutant{
 	{
-		name: "drain-spin", label: "TESTED", knownBugs: true,
-		plant: func() func() { return func() {} },
-		want:  "drain spun",
-	},
-	{
 		// The transition accepting the setting is TESTED (see
 		// TestServeDSTGenericTransition); that the generic backend then
 		// ignores it is ARGUED from de0304c692 and modeled by the device.

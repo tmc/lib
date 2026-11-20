@@ -72,9 +72,6 @@ import (
 // The machine dstMachine builds with knownBugs set adds draws that reach known,
 // unfixed bugs, so that the default machine passes until they are fixed:
 //
-//   - a StepPlanner with fallback 0 whose cost model predicts no
-//     prefill-only step: it plans no prompt rows for one, and drain
-//     spins (serve_loop.go drain with promptLimit 0);
 //   - a live serve.prefix_cache change on the generic backend, which
 //     hostSettingsTransition accepts and the generic backend does not
 //     serve;
@@ -634,8 +631,9 @@ const (
 	dstPolicyRows5
 	dstPolicySeparate16
 	dstPolicyPlanner
-	// dstPolicyPlannerHold plans no prompt rows for a prefill-only step,
-	// a known bug; see dstMachine.
+	// dstPolicyPlannerHold plans no prompt rows for a prefill-only step;
+	// serveLoop must still run an idle engine's prompts (drain spun on it
+	// before 19f6568ba3).
 	dstPolicyPlannerHold
 )
 
@@ -1208,13 +1206,10 @@ func dstClassify(err error, tokens, limit int, preempted bool) string {
 	}
 }
 
-// dstMachine returns the serving machine. With knownBugs, its policies
+// dstMachine returns the serving machine. With knownBugs, its draws
 // include those that reach known, unfixed bugs.
 func dstMachine(name string, knownBugs bool) fuzztape.Machine[*dstSystem] {
-	policies := []dstPolicy{dstPolicyNone, dstPolicyRows1, dstPolicyRows5, dstPolicySeparate16, dstPolicyPlanner}
-	if knownBugs {
-		policies = append(policies, dstPolicyPlannerHold)
-	}
+	policies := []dstPolicy{dstPolicyNone, dstPolicyRows1, dstPolicyRows5, dstPolicySeparate16, dstPolicyPlanner, dstPolicyPlannerHold}
 	ops := []fuzztape.Op[*dstSystem]{
 		{Name: "submit", Weight: 4, When: (*dstSystem).quiet, Apply: func(t *fuzztape.T, s *dstSystem) {
 			subs := []dstSubmit{drawSubmit(t, s.maxSeq)}
