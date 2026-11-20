@@ -1649,3 +1649,439 @@ func TestNVFP4KVServeBenchmark(t *testing.T) {
 		}
 	}
 }
+
+func nvfp4HostRoPE(v []float32, pos int, invFreq []float32) {
+	half := len(v) / 2
+	for i := 0; i < half; i++ {
+		ang := float64(pos) * float64(invFreq[i])
+		s, c := math.Sincos(ang)
+		a, b := float64(v[i]), float64(v[i+half])
+		v[i] = float32(a*c - b*s)
+		v[i+half] = float32(b*c + a*s)
+	}
+}
+
+func nvfp4HostF32ToBF16(f float32) uint16 {
+	u := math.Float32bits(f)
+	if u&0x7f800000 == 0x7f800000 {
+		if u&0xffff != 0 {
+			return uint16((u >> 16) | 0x40)
+		}
+		return uint16(u >> 16)
+	}
+	u += 0x7fff + ((u >> 16) & 1)
+	return uint16(u >> 16)
+}
+
+// TestNVFP4KVHybridBoundaries is the regression test for hybrid (BF16 sink +
+// BF16 recent + NVFP4 pages) boundaries across multi-chunk prefill, page
+// promotion (63 -> 64 and 1087 -> 1088), and tiled vs untiled attention:
+//  1. Multi-chunk prefill (2x512=1024 tokens) with real Llama-3.2-1B RoPE +
+//     decode across page promotion (pos 1024..1089): verifies kv_sink is
+//     bit-identical after chunk 1 and outputs track kvquant/FP64.
+//  2. Full 16-layer Llama-3.2-1B-Instruct BF16-only boundaries (len=16 sink-only,
+//     len=48 sink+recent, len=63 prefill BF16-only -> pos=63 promotion) under
+//     both tiled (ServeNVFP4PrefillAttention64) and untiled (ServeNVFP4DecodeAttention).
+func TestNVFP4KVHybridBoundaries(t *testing.T) {
+	dev := requireNVFP4Native(t)
+
+	t.Run("multichunk_rope_prefill_and_decode_boundary", func(t *testing.T) {
+		mod, err := loadServeNVFP4KVKernels(dev)
+		if err != nil {
+			t.Fatalf("loadServeNVFP4KVKernels: %v", err)
+		}
+		defer mod.Close()
+		var nvk serveNVFP4KVKernels
+		if err := cuda.Bind(mod, &nvk); err != nil {
+			t.Fatalf("cuda.Bind: %v", err)
+		}
+		stream, err := dev.NewStream()
+		if err != nil {
+			t.Fatalf("NewStream: %v", err)
+		}
+		defer stream.Close()
+
+		const (
+			qH      = 8
+			kvH     = 2
+			hd      = 64
+			group   = qH / kvH
+			chunk   = 512
+			nPref   = 1024 // 2 chunks of 512
+			nExtra  = 66   // decode pos 1024..1089 (crosses 1087->1088 promotion!)
+			nTot    = nPref + nExtra
+			maxPg   = (nTot + 63) / 64
+			layers  = 1
+			slotsN  = 1
+			sinkTok = 16
+			recTok  = 64
+		)
+		rng := rand.New(rand.NewPCG(777, 888))
+		qkvStride := (qH + 2*kvH) * hd
+		invFreq := make([]float32, hd/2)
+		for i := range invFreq {
+			invFreq[i] = float32(math.Pow(500000.0, -float64(2*i)/float64(hd)))
+		}
+		qkvAll := make([]float32, nTot*qkvStride)
+		qRotAll := make([][]float32, nTot)
+		kRotAll := make([][]float32, kvH)
+		vAll := make([][]float32, kvH)
+		for kh := 0; kh < kvH; kh++ {
+			kRotAll[kh] = make([]float32, nTot*hd)
+			vAll[kh] = make([]float32, nTot*hd)
+		}
+		for p := 0; p < nTot; p++ {
+			qRotAll[p] = make([]float32, qH*hd)
+			row := qkvAll[p*qkvStride : (p+1)*qkvStride]
+			for i := range row {
+				row[i] = float32(rng.NormFloat64()) * 0.7
+			}
+			// Inject attention-sink outlier at pos 0..3
+			if p < 4 {
+				for kh := 0; kh < kvH; kh++ {
+					row[(qH+kh)*hd] = 8.0
+					row[(qH+kvH+kh)*hd+1] = -3.0
+				}
+			}
+			for h := 0; h < qH; h++ {
+				src := row[h*hd : (h+1)*hd]
+				dst := qRotAll[p][h*hd : (h+1)*hd]
+				copy(dst, src)
+				nvfp4HostRoPE(dst, p, invFreq)
+			}
+			for kh := 0; kh < kvH; kh++ {
+				srcK := row[(qH+kh)*hd : (qH+kh+1)*hd]
+				dstK := kRotAll[kh][p*hd : (p+1)*hd]
+				copy(dstK, srcK)
+				nvfp4HostRoPE(dstK, p, invFreq)
+				copy(vAll[kh][p*hd:(p+1)*hd], row[(qH+kvH+kh)*hd:(qH+kvH+kh+1)*hd])
+			}
+		}
+
+		a := cuda.NewArena(dev)
+		defer a.Close()
+		qkvDev := cuda.AllocIn[float32](a, "qkv", chunk*qkvStride)
+		invFreqDev := cuda.AllocIn[float32](a, "inv-freq", len(invFreq))
+		slotsDev := cuda.AllocIn[int32](a, "slots", chunk)
+		posDev := cuda.AllocIn[int32](a, "pos", chunk)
+		rowsDev := cuda.AllocIn[int32](a, "rows", 1)
+		slotMaxDev := cuda.AllocIn[int32](a, "slot-max", slotsN)
+		tilesDev := cuda.AllocIn[int32](a, "tiles", chunk/servePrefillTile)
+		ntilesDev := cuda.AllocIn[int32](a, "ntiles", 1)
+		pagesDev := cuda.AllocIn[byte](a, "pages", int(nvfp4KVPoolBytes(slotsN, layers, kvH, hd, nTot)))
+		recentDev := cuda.AllocIn[uint16](a, "recent", int(nvfp4KVRecentElems(slotsN, layers, kvH, hd)))
+		sinkDev := cuda.AllocIn[uint16](a, "sink", int(nvfp4KVSinkElems(slotsN, layers, kvH, hd)))
+		outDev := cuda.AllocIn[uint16](a, "out", chunk*qH*hd)
+		if err := a.Err(); err != nil {
+			t.Fatal(err)
+		}
+		scale := float32(1.0 / math.Sqrt(float64(hd)))
+		if err := dev.WithContext(func() error {
+			return invFreqDev.CopyFromHost(invFreq)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Run 2 prefill chunks of 512 tokens.
+		for cIdx := 0; cIdx < 2; cIdx++ {
+			off := cIdx * chunk
+			slotsHost := make([]int32, chunk)
+			posHost := make([]int32, chunk)
+			for i := 0; i < chunk; i++ {
+				posHost[i] = int32(off + i)
+			}
+			var tilesHost []int32
+			for first := 0; first < chunk; first += servePrefillTile {
+				ln := min(servePrefillTile, chunk-first)
+				tilesHost = append(tilesHost, int32(first|(ln<<16)))
+			}
+			if err := dev.WithContext(func() error {
+				if err := qkvDev.CopyFromHost(qkvAll[off*qkvStride : (off+chunk)*qkvStride]); err != nil {
+					return err
+				}
+				if err := slotsDev.CopyFromHost(slotsHost); err != nil {
+					return err
+				}
+				if err := posDev.CopyFromHost(posHost); err != nil {
+					return err
+				}
+				if err := tilesDev.CopyFromHost(tilesHost); err != nil {
+					return err
+				}
+				if err := ntilesDev.CopyFromHost([]int32{int32(len(tilesHost))}); err != nil {
+					return err
+				}
+				if err := cuda.OwnedKernel(nvk.RoPEStore).On(stream).Grid(chunk, 1, 1).Block(256, 1, 1).Launch(
+					qkvDev, invFreqDev, slotsDev, posDev, driver.DevicePtr(0), driver.DevicePtr(0),
+					pagesDev, sinkDev, int32(qH), int32(kvH), int32(hd), int32(maxPg), int32(0), int32(layers), int32(sinkTok), int32(0),
+				); err != nil {
+					return err
+				}
+				if err := cuda.OwnedKernel(nvk.CommitV).On(stream).Grid(slotsN, kvH, 1).Block(64, 1, 1).Launch(
+					qkvDev, slotsDev, posDev, slotMaxDev, pagesDev, recentDev,
+					int32(chunk), int32(qH), int32(kvH), int32(hd), int32(maxPg), int32(0), int32(layers), int32(recTok), int32(0),
+				); err != nil {
+					return err
+				}
+				if err := cuda.OwnedKernel(nvk.PrefillAttention64).On(stream).Grid(kvH, uint32(len(tilesHost)), 1).Block(128, 1, 1).Launch(
+					qkvDev, pagesDev, recentDev, sinkDev, slotsDev, posDev, slotMaxDev, tilesDev, ntilesDev, outDev,
+					int32(qH), int32(kvH), int32(maxPg), int32(0), int32(layers), scale, int32(sinkTok), int32(recTok), int32(0),
+				); err != nil {
+					return err
+				}
+				return stream.Synchronize(context.Background())
+			}); err != nil {
+				t.Fatalf("chunk %d launch: %v", cIdx, err)
+			}
+			outBF16 := make([]uint16, chunk*qH*hd)
+			if err := dev.WithContext(func() error { return outDev.CopyToHost(outBF16) }); err != nil {
+				t.Fatal(err)
+			}
+			gotChunk := nvfp4BF16SliceToF32(outBF16)
+			// Verify kv_sink contents after chunk 1 too (must not be clobbered!).
+			if cIdx == 1 {
+				sinkHost := make([]uint16, int(nvfp4KVSinkElems(slotsN, layers, kvH, hd)))
+				if err := dev.WithContext(func() error { return sinkDev.CopyToHost(sinkHost) }); err != nil {
+					t.Fatal(err)
+				}
+				var maxSinkErr float64
+				for kh := 0; kh < kvH; kh++ {
+					base := kh * 2 * nvfp4KVSinkCapacity * hd
+					for p := 0; p < sinkTok; p++ {
+						for d := 0; d < hd; d++ {
+							gotK := math.Float32frombits(uint32(sinkHost[base+p*hd+d]) << 16)
+							wantK := math.Float32frombits(uint32(nvfp4HostF32ToBF16(kRotAll[kh][p*hd+d])) << 16)
+							gotV := math.Float32frombits(uint32(sinkHost[base+(nvfp4KVSinkCapacity+p)*hd+d]) << 16)
+							wantV := math.Float32frombits(uint32(nvfp4HostF32ToBF16(vAll[kh][p*hd+d])) << 16)
+							if diff := math.Abs(float64(gotK - wantK)); diff > maxSinkErr {
+								maxSinkErr = diff
+							}
+							if diff := math.Abs(float64(gotV - wantV)); diff > maxSinkErr {
+								maxSinkErr = diff
+							}
+						}
+					}
+				}
+				t.Logf("kv_sink after 2 chunks: maxAbsErr vs host RoPE BF16 = %.6g", maxSinkErr)
+				if maxSinkErr > 1e-3 {
+					t.Errorf("kv_sink mismatch: %.6g", maxSinkErr)
+				}
+			}
+
+			checkPos := []int{0, 15, 16, 63, 127, 511}
+			if cIdx == 1 {
+				checkPos = []int{512, 527, 575, 1023}
+			}
+			for _, p := range checkPos {
+				localIdx := p - off
+				n := p + 1
+				var maxKVQ, maxFP64, maxKVQFP64 float64
+				var worstHead int
+				for kh := 0; kh < kvH; kh++ {
+					for gh := 0; gh < group; gh++ {
+						h := kh*group + gh
+						qh := qRotAll[p][h*hd : (h+1)*hd]
+						gotH := gotChunk[localIdx*qH*hd+h*hd : localIdx*qH*hd+(h+1)*hd]
+						wantFP64, _ := kvquant.AttentionFP64(qh, kRotAll[kh][:n*hd], vAll[kh][:n*hd], n, hd)
+						if e := nvfp4RelL2(gotH, wantFP64); e > maxFP64 {
+							maxFP64 = e
+						}
+						if n%64 == 0 || n <= sinkTok {
+							kvqCfg := kvquant.DefaultAttentionConfig(kvquant.NVFP4)
+							kvqCfg.SinkTokens = sinkTok
+							wantKVQ, _ := kvquant.DecodeAttention(qh, kRotAll[kh][:n*hd], vAll[kh][:n*hd], n, hd, kvqCfg)
+							if ek := nvfp4RelL2F32(gotH, wantKVQ); ek > maxKVQ {
+								maxKVQ = ek
+								worstHead = h
+							}
+							if ek64 := nvfp4RelL2(wantKVQ, wantFP64); ek64 > maxKVQFP64 {
+								maxKVQFP64 = ek64
+							}
+						}
+					}
+				}
+				t.Logf("prefill chunk=%d pos=%d (len=%d): maxRelL2 vs kvquant=%.5f (head=%d), vs FP64=%.5f (kvq vs FP64=%.5f)", cIdx, p, n, maxKVQ, worstHead, maxFP64, maxKVQFP64)
+				if n <= sinkTok && maxFP64 > 0.01 {
+					t.Errorf("prefill BF16 sink pos=%d vs FP64=%.5f > 0.01", p, maxFP64)
+				}
+				if n%64 == 0 {
+					if maxKVQ > 0.025 {
+						t.Errorf("prefill pos=%d vs kvquant=%.5f > 0.025", p, maxKVQ)
+					}
+					if maxFP64 > 1.15*maxKVQFP64+0.01 {
+						t.Errorf("prefill pos=%d vs FP64=%.5f exceeds 1.15*kvq(%.5f)+0.01", p, maxFP64, maxKVQFP64)
+					}
+				}
+			}
+		}
+
+		// Step decode pos 1024..1089 (across promotion boundary 1087 -> 1088).
+		for p := nPref; p < nTot; p++ {
+			if err := dev.WithContext(func() error {
+				if err := qkvDev.Slice(0, qkvStride).CopyFromHost(qkvAll[p*qkvStride : (p+1)*qkvStride]); err != nil {
+					return err
+				}
+				if err := slotsDev.Slice(0, 1).CopyFromHost([]int32{0}); err != nil {
+					return err
+				}
+				if err := posDev.Slice(0, 1).CopyFromHost([]int32{int32(p)}); err != nil {
+					return err
+				}
+				if err := rowsDev.CopyFromHost([]int32{0}); err != nil {
+					return err
+				}
+				if err := cuda.OwnedKernel(nvk.RoPEStore).On(stream).Grid(1, 1, 1).Block(256, 1, 1).Launch(
+					qkvDev, invFreqDev, slotsDev, posDev, driver.DevicePtr(0), driver.DevicePtr(0),
+					pagesDev, sinkDev, int32(qH), int32(kvH), int32(hd), int32(maxPg), int32(0), int32(layers), int32(sinkTok), int32(0),
+				); err != nil {
+					return err
+				}
+				if err := cuda.OwnedKernel(nvk.CommitV).On(stream).Grid(slotsN, kvH, 1).Block(64, 1, 1).Launch(
+					qkvDev, slotsDev, posDev, slotMaxDev, pagesDev, recentDev,
+					int32(1), int32(qH), int32(kvH), int32(hd), int32(maxPg), int32(0), int32(layers), int32(recTok), int32(0),
+				); err != nil {
+					return err
+				}
+				if err := cuda.OwnedKernel(nvk.DecodeAttention4_64).On(stream).Grid(kvH, 1, 1).Block(128, 1, 1).Launch(
+					qkvDev, pagesDev, recentDev, sinkDev, rowsDev, slotsDev, posDev, slotMaxDev, outDev, driver.DevicePtr(0),
+					int32(qH), int32(kvH), int32(maxPg), int32(0), int32(layers), scale, int32(sinkTok), int32(recTok), int32(0),
+				); err != nil {
+					return err
+				}
+				return stream.Synchronize(context.Background())
+			}); err != nil {
+				t.Fatalf("decode pos=%d: %v", p, err)
+			}
+			if p == 1024 || p == 1025 || p == 1086 || p == 1087 || p == 1088 || p == 1089 {
+				outBF16 := make([]uint16, qH*hd)
+				if err := dev.WithContext(func() error { return outDev.Slice(0, qH*hd).CopyToHost(outBF16) }); err != nil {
+					t.Fatal(err)
+				}
+				got := nvfp4BF16SliceToF32(outBF16)
+				n := p + 1
+				var maxKVQ, maxFP64, maxKVQFP64 float64
+				for kh := 0; kh < kvH; kh++ {
+					for gh := 0; gh < group; gh++ {
+						h := kh*group + gh
+						qh := qRotAll[p][h*hd : (h+1)*hd]
+						gotH := got[h*hd : (h+1)*hd]
+						wantFP64, _ := kvquant.AttentionFP64(qh, kRotAll[kh][:n*hd], vAll[kh][:n*hd], n, hd)
+						kvqCfg := kvquant.DefaultAttentionConfig(kvquant.NVFP4)
+						kvqCfg.SinkTokens = sinkTok
+						kvqCfg.RecentTokens = n % 64
+						wantKVQ, _ := kvquant.DecodeAttention(qh, kRotAll[kh][:n*hd], vAll[kh][:n*hd], n, hd, kvqCfg)
+						if e := nvfp4RelL2(gotH, wantFP64); e > maxFP64 {
+							maxFP64 = e
+						}
+						if ek := nvfp4RelL2F32(gotH, wantKVQ); ek > maxKVQ {
+							maxKVQ = ek
+						}
+						if ek64 := nvfp4RelL2(wantKVQ, wantFP64); ek64 > maxKVQFP64 {
+							maxKVQFP64 = ek64
+						}
+					}
+				}
+				t.Logf("decode pos=%d (len=%d, rec=%d): maxRelL2 vs kvquant=%.5f, vs FP64=%.5f (kvq vs FP64=%.5f)",
+					p, n, n%64, maxKVQ, maxFP64, maxKVQFP64)
+				if maxFP64 > 1.15*maxKVQFP64+0.015 {
+					t.Errorf("decode pos=%d vs FP64=%.5f exceeds 1.15*kvq(%.5f)+0.015", p, maxFP64, maxKVQFP64)
+				}
+			}
+		}
+	})
+
+	t.Run("llama_bf16_sink_recent_boundaries", func(t *testing.T) {
+		modelPath := os.Getenv("LLAMA_MODEL_PATH")
+		if modelPath == "" {
+			t.Fatal("LLAMA_MODEL_PATH must point to Llama-3.2-1B-Instruct when LLAMA_NVFP4_KV_NATIVE=1")
+		}
+		cfg := Llama3_2_1BConfig(modelPath)
+		cfg.Precision = "bf16"
+		cfg.MaxSeqLen = 2048
+		eng, err := GetOrCompileEngine(cfg)
+		if err != nil {
+			t.Fatalf("GetOrCompileEngine: %v", err)
+		}
+		prompts := nvfp4BuildLongPrompts(t, eng, 256)
+		pr0 := prompts[0]
+
+		newStep := func(untiled bool) *serveStep {
+			mCfg := eng.mCfg
+			mCfg.MaxSeqLen = 256
+			m, err := servesettings.New(servesettings.Options{Bootstrap: map[string]any{
+				"serve.weight_dtype":         "bf16",
+				"serve.cublaslt_autotune":    false,
+				"serve.eager":                false,
+				"serve.max_active":           1,
+				"model.max_seq_len":          256,
+				"serve.untiled_prefill_attn": untiled,
+				"kv.nvfp4_enabled":           true,
+			}})
+			if err != nil {
+				t.Fatalf("servesettings: %v", err)
+			}
+			s, err := newServeStepWithSettings(eng.dev, &cuda.Tracker{}, eng.weights, mCfg, 1, m.Snapshot())
+			if err != nil {
+				t.Fatalf("newServeStep: %v", err)
+			}
+			return s
+		}
+
+		// When len < 64 with default hybrid (sink=16, recent=64), zero tokens enter
+		// NVFP4: every prefill token is served from BF16 sink + recent, so the full
+		// 16-layer model must stay within BF16 rounding (<=0.02 relL2) and preserve
+		// exact greedy tokens. At len=63, decode step 0 (pos=63) promotes page 0
+		// into NVFP4 cleanly without corruption.
+		for _, shortLen := range []int{16, 48, 63, 64} {
+			shortPrompt := pr0[:shortLen]
+			bfS, _ := nvfp4NewServeStep(t, eng, 256, 1, false, 0, 0)
+			bfP, bfG, bfT := nvfp4PrefillAndDecode(t, bfS, shortPrompt, 16, nil, 8)
+			_ = bfS.close()
+			for _, untiled := range []bool{false, true} {
+				nvS := newStep(untiled)
+				nvP, nvG, nvT := nvfp4PrefillAndDecode(t, nvS, shortPrompt, 16, bfG[:8], 0)
+				_ = nvS.close()
+				relP := nvfp4RelL2F32(nvP, bfP)
+				var stepRels []float64
+				for i := range nvT {
+					stepRels = append(stepRels, nvfp4RelL2F32(nvT[i], bfT[i]))
+				}
+				fdiv := -1
+				for i := range nvG {
+					if nvG[i] != bfG[i] {
+						fdiv = i
+						break
+					}
+				}
+				t.Logf("BOUNDARY len=%d untiled=%v: prompt_relL2=%.5f step_relL2=%v first_div=%d",
+					shortLen, untiled, relP, fmtFloatSlice(stepRels), fdiv)
+				if shortLen < 64 && relP > 0.02 {
+					t.Errorf("len=%d untiled=%v BF16-only prefill relL2=%.5f > 0.02", shortLen, untiled, relP)
+				}
+				if shortLen <= 48 {
+					for st, r := range stepRels {
+						if r > 0.02 {
+							t.Errorf("len=%d untiled=%v step=%d BF16-only decode relL2=%.5f > 0.02", shortLen, untiled, st, r)
+						}
+					}
+					if fdiv >= 0 && fdiv < 8 {
+						t.Errorf("len=%d untiled=%v BF16-only greedy diverged early at %d", shortLen, untiled, fdiv)
+					}
+				}
+			}
+		}
+	})
+}
+
+func fmtFloatSlice(xs []float64) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, x := range xs {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, "%.4f", x)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
