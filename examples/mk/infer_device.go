@@ -219,11 +219,6 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 	if err != nil {
 		return err
 	}
-	if f.logitsOut != "" {
-		if err := writeDeviceLogits(context.Background(), step, step.Topology(), prompt, f.maxTokens, f.ignoreEOS, p, f.logitsOut); err != nil {
-			return err
-		}
-	}
 	if f.out != "" {
 		if err := os.MkdirAll(f.out, 0o755); err != nil {
 			return fmt.Errorf("infer -device: %w", err)
@@ -238,6 +233,14 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 		}
 		if err := w.Close(); err != nil {
 			return fmt.Errorf("infer -device: %w", err)
+		}
+	}
+	if f.logitsOut != "" {
+		if err := os.MkdirAll(filepath.Dir(f.logitsOut), 0o755); err != nil {
+			return fmt.Errorf("infer -device: %w", err)
+		}
+		if err := writeDeviceLogits(context.Background(), step, step.Topology(), prompt, f.maxTokens, f.ignoreEOS, p, f.logitsOut); err != nil {
+			return err
 		}
 	}
 	_, err = fmt.Fprintf(stdout, "mk infer -device: %d prompt tokens, %d runs of %d tokens: TTFT %.3f ms, TPOT %.3f ms (medians)\n",
