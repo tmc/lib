@@ -36,9 +36,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	candScores := fs.String("cand-scores", "", "candidate per-item score `file` (JSONL) named by the receipt's quality section")
 	toolOutputBytes := fs.Int64("tool-output-bytes", 0, "most `bytes` nvdisasm may write in one static check (0: 256 MiB)")
 	toolTimeout := fs.Duration("tool-timeout", 0, "longest one nvdisasm run may take (0: 1m)")
+	blobsDir := fs.String("blobs", "", "parity bundle blobs `dir` (default: blobs next to the receipt)")
+	var envDirs dirList
+	fs.Var(&envDirs, "env", "`dir` of environment-supplied files (authors' originals and oracles), found by digest; repeatable")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-json] [-base-scores file -cand-scores file] <receipt.json>")
+		fmt.Fprintln(stderr, "usage: cudabin verify [-base path] [-cand path] [-static] [-json] [-base-scores file -cand-scores file] [-blobs dir] [-env dir] <receipt.json>")
 		fs.PrintDefaults()
 	}
 
@@ -70,15 +73,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	receiptDir := filepath.Dir(receiptPath)
-	basePath, baseCubin, err := resolveCubin(*baseFlag, receiptDir, r.Baseline, "baseline")
-	if err != nil {
-		fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
-		return 2
+	// A receipt may have no baseline, and a program candidate is not a
+	// cubin: its digest is checked against its port or the bundle.
+	var basePath, candPath string
+	var baseCubin, candCubin []byte
+	if r.Baseline.SHA256 != "" || *baseFlag != "" {
+		basePath, baseCubin, err = resolveCubin(*baseFlag, receiptDir, r.Baseline, "baseline")
+		if err != nil {
+			fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+			return 2
+		}
 	}
-	candPath, candCubin, err := resolveCubin(*candFlag, receiptDir, r.Candidate, "candidate")
-	if err != nil {
-		fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
-		return 2
+	if r.Candidate.Kind == "" {
+		candPath, candCubin, err = resolveCubin(*candFlag, receiptDir, r.Candidate, "candidate")
+		if err != nil {
+			fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+			return 2
+		}
 	}
 
 	var runner receipt.Runner = kernelcheck.VerifierRunner{
@@ -104,6 +115,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		runner = qualityRunner{runner, sf}
+	}
+
+	if r.Parity != nil {
+		if !*staticOnly {
+			// The re-run needs the parity runner and its embedded driver.
+			fmt.Fprintln(stderr, "cudabin verify: plain verify of a parity receipt needs the parity runner, which this cudabin does not have; use -static")
+			return 2
+		}
+		dir := *blobsDir
+		if dir == "" {
+			dir = receipt.DefaultBlobsDir(receiptPath)
+		}
+		env, err := indexDirs(envDirs)
+		if err != nil {
+			fmt.Fprintf(stderr, "cudabin verify: %v\n", err)
+			return 2
+		}
+		runner = parityStore{Runner: runner, b: &receipt.Bundle{Dir: dir}, env: env, driver: driverDigest}
 	}
 
 	rep, err := receipt.Verify(context.Background(), r, baseCubin, candCubin, runner)
@@ -138,6 +167,60 @@ func run(args []string, stdout, stderr io.Writer) int {
 type qualityRunner struct {
 	receipt.Runner
 	receipt.ScoreFiles
+}
+
+// driverDigest is the digest of the parity driver this cudabin embeds, or
+// "" while it embeds none. With none, verify cannot check a run subject's
+// driver_sha256, so a parity claim stays unverified.
+var driverDigest = ""
+
+// parityStore adds a [receipt.ParityStore] to a runner: the bundle, the
+// environment files by digest, and the embedded driver's digest.
+type parityStore struct {
+	receipt.Runner
+	b      *receipt.Bundle
+	env    map[string]string // digest -> path
+	driver string
+}
+
+func (s parityStore) ParityBundle() *receipt.Bundle { return s.b }
+func (s parityStore) DriverSHA256() string          { return s.driver }
+
+func (s parityStore) EnvironmentFile(digest string) ([]byte, error) {
+	p, ok := s.env[digest]
+	if !ok {
+		return nil, &receipt.MissingBlobError{Digest: digest}
+	}
+	return os.ReadFile(p)
+}
+
+// dirList is a repeatable directory flag.
+type dirList []string
+
+func (d *dirList) String() string     { return strings.Join(*d, ",") }
+func (d *dirList) Set(s string) error { *d = append(*d, s); return nil }
+
+// indexDirs returns the regular files directly inside dirs by digest.
+func indexDirs(dirs []string) (map[string]string, error) {
+	idx := make(map[string]string)
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, fmt.Errorf("environment: %w", err)
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() {
+				continue
+			}
+			p := filepath.Join(dir, e.Name())
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return nil, fmt.Errorf("environment: %w", err)
+			}
+			idx[receipt.DigestBytes(data)] = p
+		}
+	}
+	return idx, nil
 }
 
 func resolveCubin(explicitPath, dir string, ka receipt.KernelArtifact, role string) (string, []byte, error) {
@@ -226,13 +309,29 @@ func printText(w io.Writer, rep *receipt.VerifyReport) {
 		if len(rep.Assumptions) > 0 {
 			note += ", valid for " + strings.Join(rep.Assumptions, " and ")
 		}
-		fmt.Fprintf(w, "verify: AGREE (receipt=%s, %s)\n", rep.Verdict, note)
+		fmt.Fprintf(w, "verify: AGREE (receipt=%s, %s)", rep.Verdict, note)
+		if rep.ClaimScope != "" {
+			fmt.Fprintf(w, " scope: %s", rep.ClaimScope)
+		}
+		fmt.Fprintln(w)
 		fmt.Fprintf(w, "claims: timing=%s correctness=%s", rep.Timing, rep.Correctness)
 		if rep.Quality != "" {
 			fmt.Fprintf(w, " quality=%s", rep.Quality)
 		}
 		fmt.Fprintln(w)
+		if rep.ClaimAssessment != "" {
+			fmt.Fprintf(w, "claim: %s\n", rep.ClaimAssessment)
+		}
 	} else {
 		fmt.Fprintf(w, "verify: DISAGREE\n")
+	}
+	for _, d := range rep.Detection {
+		fmt.Fprintf(w, "detection: %s\n", d)
+	}
+	if len(rep.Missing) > 0 {
+		fmt.Fprintf(w, "missing: %d blobs: %s\n", len(rep.Missing), strings.Join(rep.Missing, ", "))
+	}
+	if len(rep.NotRerun) > 0 {
+		fmt.Fprintf(w, "not re-run (outside parity.refutes): %s\n", strings.Join(rep.NotRerun, ", "))
 	}
 }
