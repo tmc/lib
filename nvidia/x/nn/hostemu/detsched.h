@@ -185,6 +185,7 @@ void* eg_det_dynamic_smem_impl();
 void* eg_det_keyed_smem_impl(const char* key, size_t bytes);
 unsigned eg_det_sm_count_impl();
 unsigned eg_det_smid_impl();
+uint64_t eg_det_globaltimer_impl(uint32_t site);
 
 // --- CUDA-like memory-order constants, scopes & atomics --------------------
 
@@ -348,6 +349,16 @@ inline void __nanosleep(unsigned ns, const char* file = __builtin_FILE(), unsign
 
 inline void eg_det_yield(const char* file = __builtin_FILE(), unsigned line = __builtin_LINE()) {
     eg_det_sched_point_impl(eg_det_site_id(file, line));
+}
+
+inline uint64_t eg_det_globaltimer(const char* file = __builtin_FILE(),
+                                   unsigned line = __builtin_LINE()) {
+    return eg_det_globaltimer_impl(eg_det_site_id(file, line));
+}
+
+inline unsigned long long clock64(const char* file = __builtin_FILE(),
+                                  unsigned line = __builtin_LINE()) {
+    return static_cast<unsigned long long>(eg_det_globaltimer_impl(eg_det_site_id(file, line)));
 }
 
 inline unsigned eg_det_sm_count() { return eg_det_sm_count_impl(); }
@@ -786,6 +797,8 @@ struct eg_det_runtime {
     size_t shared_bytes = 0;
     uint64_t max_steps = 200000;
     bool record_l2 = true;
+    uint64_t now_ns = 0;
+    bool frozen_clock = false;
 
     eg_det_tape tape;
     eg_det_status status = EG_DET_STATUS_OK;
@@ -1429,6 +1442,22 @@ unsigned eg_det_smid_impl() {
     return static_cast<unsigned>(eg_det_rt->fibers[static_cast<size_t>(eg_det_rt->cur_fiber)]->linear_block) % sm;
 }
 
+uint64_t eg_det_globaltimer_impl(uint32_t site) {
+    eg_det_runtime* rt = eg_det_rt;
+    if (!rt || rt->cur_fiber < 0) return 0;
+    eg_det_sched_point_impl(site);
+    if (rt->abort_wave) return rt->now_ns;
+    if (rt->frozen_clock) {
+        return rt->now_ns;
+    }
+    const uint8_t b = rt->tape.next_byte();
+    const uint64_t delta = (b == 0) ? 1ull : (1ull << (b & 31u));
+    rt->now_ns += delta;
+    rt->schedule_hash = eg_det_mix64(rt->schedule_hash,
+                                     rt->now_ns ^ (static_cast<uint64_t>(b) << 56));
+    return rt->now_ns;
+}
+
 // --- Deterministic single-OS-thread launch runner --------------------------
 
 template <typename F>
@@ -1448,6 +1477,7 @@ inline eg_det_status eg_det_run_launch(eg_det_runtime& rt, dim3 grid, dim3 block
     blockDim = block;
     rt.status = EG_DET_STATUS_OK;
     rt.steps = 0;
+    rt.now_ns = 0;
     rt.schedule_hash = 0xcbf29ce484222325ull;
     rt.shadow.clear();
     rt.hazards.clear();
@@ -1691,6 +1721,7 @@ inline int eg_det_worker_main(uint32_t num_buffers, DispatchFn dispatch) {
         rt.shared_bytes = shared_bytes;
         rt.max_steps = max_steps ? max_steps : 200000u;
         rt.record_l2 = (flags & 2u) != 0;
+        rt.frozen_clock = (flags & 4u) != 0;
         if (mode == 1) {
             rt.tape.reset_seed(seed);
         } else {

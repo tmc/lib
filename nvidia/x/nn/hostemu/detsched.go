@@ -175,6 +175,10 @@ type DetLaunch struct {
 	// DisableL2 skips L2 conflict-pair counter updates when true.
 	DisableL2 bool
 
+	// FrozenClock keeps eg_det_globaltimer() / clock64() frozen at 0ns when
+	// true (control arm), instead of advancing deterministically from the tape.
+	FrozenClock bool
+
 	Scalars []uint64
 	Buffers [][]byte
 }
@@ -568,6 +572,9 @@ func (w *DetWorker) roundTripLocked(l DetLaunch) (*DetResult, error) {
 	var flags uint32 = 1 // reset counters per input
 	if !l.DisableL2 {
 		flags |= 2
+	}
+	if l.FrozenClock {
+		flags |= 4
 	}
 
 	var hdr [64]byte

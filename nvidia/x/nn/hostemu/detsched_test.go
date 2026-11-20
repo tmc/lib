@@ -749,3 +749,165 @@ __global__ void asan_probe(uint8_t* buf, int n, int mode) {
 		t.Fatalf("post-ASan recovery run failed: err=%v res=%+v", err, rRec)
 	}
 }
+
+func bytesToU64(b []byte) []uint64 {
+	xs := make([]uint64, len(b)/8)
+	for i := range xs {
+		xs[i] = binary.LittleEndian.Uint64(b[8*i:])
+	}
+	return xs
+}
+
+// TestDetSchedFakeClock verifies the S1 deterministic fake clock:
+//   - FrozenClock=true keeps eg_det_globaltimer() and clock64() frozen at 0ns,
+//   - FrozenClock=false advances deterministically by +1ns when b==0 and
+//     +(1<<(b&31))ns when b>0, resets to 0 per launch, and replays 100/100 identically,
+//   - clock64() matches eg_det_globaltimer(),
+//   - spinning on eg_det_globaltimer() yields so peer fibers run under both modes.
+func TestDetSchedFakeClock(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void fake_clock_probe(uint64_t* out, unsigned* flag, int n, int mode) {
+    if (mode == 0 || mode == 1) {
+        if (blockIdx.x == 0 && threadIdx.x == 0) {
+            for (int i = 0; i < n; ++i) {
+                out[i] = (mode == 1) ? static_cast<uint64_t>(clock64()) : eg_det_globaltimer();
+            }
+        }
+        return;
+    }
+    // mode == 2: block 0 polls ready flag while reading eg_det_globaltimer(); block 1 sets flag.
+    cuda::atomic_ref<unsigned, cuda::thread_scope_device> ready(*flag);
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+        uint64_t t0 = eg_det_globaltimer();
+        uint64_t last = t0;
+        while (ready.load(cuda::memory_order_acquire) == 0u) {
+            last = eg_det_globaltimer();
+        }
+        out[0] = t0;
+        out[1] = last;
+    } else if (blockIdx.x == 1 && threadIdx.x == 0) {
+        ready.store(1u, cuda::memory_order_release);
+    }
+}
+`
+	w := compileDetOrSkip(t, DetKernel{
+		Source:     src,
+		KernelName: "fake_clock_probe",
+		Buffers: []DetBufferSpec{
+			{Name: "out", CType: "uint64_t"},
+			{Name: "flag", CType: "unsigned"},
+		},
+		Scalars: []DetScalarSpec{
+			{Name: "n", CType: "int"},
+			{Name: "mode", CType: "int"},
+		},
+	})
+
+	ctx := context.Background()
+	tape := []byte{0, 1, 5, 30, 31, 32, 33}
+	const nReads = 8 // 8th read exercises tape overrun -> b=0 -> +1ns.
+	wantTimes := []uint64{
+		1,          // b=0  -> +1
+		3,          // b=1  -> +(1<<1)=2
+		35,         // b=5  -> +(1<<5)=32
+		1073741859, // b=30 -> +(1<<30)=1073741824
+		3221225507, // b=31 -> +(1<<31)=2147483648
+		3221225508, // b=32 -> +(1<<(32&31))=1
+		3221225510, // b=33 -> +(1<<(33&31))=2
+		3221225511, // overrun -> b=0 -> +1
+	}
+
+	runSingle := func(tBytes []byte, mode uint64, frozen bool) *DetResult {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:        Dim3{X: 1, Y: 1, Z: 1},
+			Block:       Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:     48,
+			Tape:        tBytes,
+			FrozenClock: frozen,
+			Scalars:     []uint64{nReads, mode},
+			Buffers:     [][]byte{make([]byte, 8*nReads), make([]byte, 4)},
+		})
+		if err != nil {
+			t.Fatalf("Run(mode=%d, frozen=%v): %v", mode, frozen, err)
+		}
+		if r.Status != DetOK {
+			t.Fatalf("Run(mode=%d, frozen=%v) status=%v, want ok", mode, frozen, r.Status)
+		}
+		return r
+	}
+
+	// (a) Frozen clock stays at 0 across all reads for both eg_det_globaltimer() and clock64().
+	for _, mode := range []uint64{0, 1} {
+		r := runSingle(tape, mode, true)
+		got := bytesToU64(r.Buffers[0])
+		for i, v := range got {
+			if v != 0 {
+				t.Fatalf("frozen mode=%d out[%d] = %d, want 0", mode, i, v)
+			}
+		}
+		if r.TapeUsed != 0 || r.TapeOverrun {
+			t.Fatalf("frozen mode=%d consumed tape: used=%d overrun=%v", mode, r.TapeUsed, r.TapeOverrun)
+		}
+	}
+
+	// (b) Fake clock advances deterministically and replays 100/100 identically.
+	first := runSingle(tape, 0, false)
+	gotFirst := bytesToU64(first.Buffers[0])
+	for i, want := range wantTimes {
+		if gotFirst[i] != want {
+			t.Fatalf("fake clock out[%d] = %d, want %d (full=%v)", i, gotFirst[i], want, gotFirst)
+		}
+	}
+	if first.TapeUsed != len(tape) || !first.TapeOverrun {
+		t.Fatalf("fake clock tape stats: used=%d (want %d) overrun=%v (want true)",
+			first.TapeUsed, len(tape), first.TapeOverrun)
+	}
+	for i := range 100 {
+		got := runSingle(tape, 0, false)
+		if got.ScheduleHash != first.ScheduleHash || !bytes.Equal(got.Buffers[0], first.Buffers[0]) {
+			t.Fatalf("fake clock replay %d diverged: hash %#x vs %#x", i, got.ScheduleHash, first.ScheduleHash)
+		}
+	}
+
+	// Flipping one tape byte changes the timestamp and ScheduleHash.
+	tapeMut := bytes.Clone(tape)
+	tapeMut[2] = 6 // +(1<<6)=64 instead of 32
+	mut := runSingle(tapeMut, 0, false)
+	if mut.ScheduleHash == first.ScheduleHash {
+		t.Fatalf("mutating tape[2] kept identical ScheduleHash %#x", first.ScheduleHash)
+	}
+	if got := bytesToU64(mut.Buffers[0])[2]; got != 3+64 {
+		t.Fatalf("mutated out[2] = %d, want %d", got, 3+64)
+	}
+
+	// (c) clock64() alias matches eg_det_globaltimer() exactly.
+	clk64 := runSingle(tape, 1, false)
+	if !bytes.Equal(clk64.Buffers[0], first.Buffers[0]) || clk64.TapeUsed != first.TapeUsed {
+		t.Fatalf("clock64() diverged from eg_det_globaltimer(): got=%v want=%v",
+			bytesToU64(clk64.Buffers[0]), gotFirst)
+	}
+
+	// (d) Multi-fiber poll yields cleanly under both frozen and fake clocks.
+	for _, frozen := range []bool{true, false} {
+		r, err := w.Run(ctx, DetLaunch{
+			Grid:        Dim3{X: 2, Y: 1, Z: 1},
+			Block:       Dim3{X: 1, Y: 1, Z: 1},
+			SMCount:     48,
+			Tape:        []byte{1, 30, 1, 30, 0, 0, 0, 0},
+			FrozenClock: frozen,
+			Scalars:     []uint64{2, 2},
+			Buffers:     [][]byte{make([]byte, 16), make([]byte, 4)},
+		})
+		if err != nil || r.Status != DetOK {
+			t.Fatalf("multi-fiber poll frozen=%v: err=%v res=%+v", frozen, err, r)
+		}
+		ts := bytesToU64(r.Buffers[0])
+		if frozen && (ts[0] != 0 || ts[1] != 0) {
+			t.Fatalf("multi-fiber frozen clock advanced: %v", ts)
+		}
+		if !frozen && ts[0] == 0 {
+			t.Fatalf("multi-fiber fake clock did not advance: %v", ts)
+		}
+	}
+}
