@@ -209,6 +209,10 @@ func Parse(data []byte) (*File, error) {
 	if f.ehsize != ehdrSize {
 		return nil, fmt.Errorf("%w: e_ehsize %d", ErrFormat, f.ehsize)
 	}
+	if shnum > int(elf.SHN_LORESERVE) {
+		// The writer cannot number more; see File.Bytes.
+		return nil, fmt.Errorf("%w: %d sections", ErrFormat, shnum)
+	}
 	if shnum > 0 && shentsize != shdrSize || phnum > 0 && f.phentsize != phdrSize {
 		return nil, fmt.Errorf("%w: header entry sizes %d and %d", ErrFormat, shentsize, f.phentsize)
 	}

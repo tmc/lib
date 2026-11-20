@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
@@ -146,6 +147,16 @@ func TestParseErrors(t *testing.T) {
 				t.Errorf("Parse = %v, want ErrFormat", err)
 			}
 		})
+	}
+}
+
+// TestParseTooManySections checks that Parse refuses more sections than
+// the writer can number, before looking for their headers.
+func TestParseTooManySections(t *testing.T) {
+	b := readHex(t, kernelsSM121a)
+	binary.LittleEndian.PutUint16(b[60:], uint16(elf.SHN_LORESERVE)+1)
+	if _, err := Parse(b); !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), "65281 sections") {
+		t.Errorf("Parse = %v, want ErrFormat for 65281 sections", err)
 	}
 }
 
