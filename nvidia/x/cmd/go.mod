@@ -7,6 +7,7 @@ require (
 	github.com/ebitengine/purego v0.11.0
 	github.com/google/pprof v0.0.0-20260906184651-6331bc6350fe
 	github.com/ianlancetaylor/demangle v0.0.0-20250417193237-f615e6bd150b
+	github.com/tmc/fuzztape v0.3.0
 	github.com/tmc/lib/nvidia v0.1.0
 	golang.org/x/mod v0.41.0
 	golang.org/x/perf v0.0.0-20260908200009-22c9c6c9d4da

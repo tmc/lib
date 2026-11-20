@@ -1,0 +1,323 @@
+package kernelfuzz
+
+import "github.com/tmc/lib/nvidia/x/nn/hostemu"
+
+// Own-written calibration kernels for kernelfuzz. None of these copy third-party
+// code; K1 and K2 share the reset-before-grid-sync race pattern used by
+// ptx-schedule so CPU fiber calibration and real-GPU perturbation test the same
+// bug classes.
+
+// K1GridResetSrc is a two-phase FP32 RMS-norm grid reduction.
+//
+// Phase 1 reduces sum(x^2) into *acc and executes grid.sync().
+// Phase 2 reads *acc to compute inv_rms = rsqrtf(*acc / total_n + eps) and
+// writes y[i] = x[i] * inv_rms.
+//
+// With -DKERNEL_FIXED=0 (buggy), block 0 zeroes *acc BEFORE the closing
+// grid.sync() while peer blocks may still be delayed before their load of *acc.
+// With -DKERNEL_FIXED=1 (fixed), block 0 zeroes *acc AFTER the closing
+// grid.sync().
+const K1GridResetSrc = `
+__global__ void k1_grid_reset(const float* x, float* y, float* acc, int per_block, float eps) {
+    auto grid = cooperative_groups::this_grid();
+    CUDAHOSTEMU_SHARED(float, s_part, [1]);
+    const int b = (int)blockIdx.x;
+    const int t = (int)threadIdx.x;
+    const int total_n = (int)gridDim.x * per_block;
+    const float* xs = x + (size_t)b * (size_t)per_block;
+    float* ys = y + (size_t)b * (size_t)per_block;
+
+    if (t == 0) {
+        s_part[0] = 0.0f;
+    }
+    __syncthreads();
+    float local_sq = 0.0f;
+    for (int i = t; i < per_block; i += (int)blockDim.x) {
+        float v = xs[i];
+        local_sq += v * v;
+    }
+    atomicAdd(&s_part[0], local_sq);
+    __syncthreads();
+    if (t == 0) {
+        atomicAdd(acc, s_part[0]);
+    }
+    grid.sync();
+
+    float sum_sq = __ldcg(acc);
+    float inv_rms = rsqrtf(sum_sq / (float)total_n + eps);
+    for (int i = t; i < per_block; i += (int)blockDim.x) {
+        ys[i] = xs[i] * inv_rms;
+    }
+    __syncthreads();
+#if !KERNEL_FIXED
+    if (b == 0 && t == 0) {
+        eg_det_store(acc, 0.0f);
+    }
+#endif
+    grid.sync();
+#if KERNEL_FIXED
+    if (b == 0 && t == 0) {
+        eg_det_store(acc, 0.0f);
+    }
+#endif
+}
+`
+
+// K2GridResetPartialSrc is the partially-ordered release/acquire variant of K1.
+//
+// After Phase 1 grid.sync(), every block reads *acc and computes its normalized
+// slice. With -DKERNEL_FIXED=0, only the first K blocks (b < ordered_k)
+// announce completion with a release fetch_add on *reads; block 0 spins on
+// relaxed loads until *reads >= ordered_k, issues an acquire fence, and zeroes
+// *acc. Blocks b >= ordered_k read *acc without announcing, so only blocks >= K
+// race with block 0's reset.
+//
+// With -DKERNEL_FIXED=1, every block announces and block 0 waits for gridDim.x.
+const K2GridResetPartialSrc = `
+__global__ void k2_grid_reset_partial(const float* x, float* y, float* acc,
+                                      unsigned* reads, int per_block,
+                                      int ordered_k, float eps) {
+    auto grid = cooperative_groups::this_grid();
+    CUDAHOSTEMU_SHARED(float, s_part, [1]);
+    cuda::atomic_ref<unsigned, cuda::thread_scope_device> announced(*reads);
+    const int b = (int)blockIdx.x;
+    const int t = (int)threadIdx.x;
+    const int total_n = (int)gridDim.x * per_block;
+    const float* xs = x + (size_t)b * (size_t)per_block;
+    float* ys = y + (size_t)b * (size_t)per_block;
+
+    if (t == 0) {
+        s_part[0] = 0.0f;
+    }
+    __syncthreads();
+    float local_sq = 0.0f;
+    for (int i = t; i < per_block; i += (int)blockDim.x) {
+        float v = xs[i];
+        local_sq += v * v;
+    }
+    atomicAdd(&s_part[0], local_sq);
+    __syncthreads();
+    if (t == 0) {
+        atomicAdd(acc, s_part[0]);
+    }
+    grid.sync();
+
+    float sum_sq = __ldcg(acc);
+    float inv_rms = rsqrtf(sum_sq / (float)total_n + eps);
+    for (int i = t; i < per_block; i += (int)blockDim.x) {
+        ys[i] = xs[i] * inv_rms;
+    }
+    __syncthreads();
+#if KERNEL_FIXED
+    const unsigned waitfor = gridDim.x;
+    if (t == 0) {
+        announced.fetch_add(1u, cuda::memory_order_release);
+    }
+#else
+    const unsigned waitfor = (unsigned)ordered_k;
+    if (t == 0 && b < ordered_k) {
+        announced.fetch_add(1u, cuda::memory_order_release);
+    }
+#endif
+    if (b == 0 && t == 0) {
+        while (announced.load(cuda::memory_order_relaxed) < waitfor) {
+            __nanosleep(1);
+        }
+        cuda::atomic_thread_fence(cuda::memory_order_acquire, cuda::thread_scope_device);
+        eg_det_store(acc, 0.0f);
+    }
+    grid.sync();
+}
+`
+
+// K3RaggedTileSrc is a tiled scale kernel (tile size 32) whose buggy variant
+// omits the tail bounds check on ragged (non-multiple-of-32) buffers. Under
+// Route C with ASan, exact-size heap allocations catch the out-of-bounds access.
+const K3RaggedTileSrc = `
+__global__ void k3_ragged_tile(const float* x, float* y, int n, float scale) {
+    const int idx = (int)blockIdx.x * (int)blockDim.x + (int)threadIdx.x;
+#if KERNEL_FIXED
+    if (idx < n) {
+        y[idx] = x[idx] * scale;
+    }
+#else
+    y[idx] = x[idx] * scale;
+#endif
+}
+`
+
+// K4SMMapSrc is a persistent-grid kernel launched with grid.x = sm_count over
+// 128 logical partitions.
+//
+// With -DKERNEL_FIXED=0, it hard-codes `if (bid < 128)` without a grid-stride
+// loop: it passes at SM count 188 and leaves partitions 48..127 unwritten at
+// SM count 48. With -DSM_SPIN_HANG=1, block 0 additionally waits for >= 64
+// blocks to arrive, triggering the hang watchdog at SM count 48 while passing
+// at SM count 188. With -DKERNEL_FIXED=1, a grid-stride loop covers all 128
+// partitions for any SM count.
+const K4SMMapSrc = `
+__global__ void k4_sm_map(const float* x, float* y, unsigned* arrived, int partitions) {
+    const unsigned bid = blockIdx.x;
+    if (threadIdx.x != 0) return;
+#if SM_SPIN_HANG && !KERNEL_FIXED
+    atomicAdd(arrived, 1u);
+    if (bid == 0) {
+        while (atomicAdd(arrived, 0u) < 64u) {
+            __nanosleep(1);
+        }
+    }
+#else
+    (void)arrived;
+#endif
+#if KERNEL_FIXED
+    for (unsigned p = bid; p < (unsigned)partitions; p += gridDim.x) {
+        y[p] = x[p] * 2.0f + 1.0f;
+    }
+#else
+    if (bid < (unsigned)partitions) {
+        y[bid] = x[bid] * 2.0f + 1.0f;
+    }
+#endif
+}
+`
+
+// K5OutlierQuantSrc is a per-row symmetric int8 quantize-dequantize kernel.
+//
+// With -DKERNEL_FIXED=0, it takes a narrow fixed-scale shortcut (scale=1/127,
+// clamping to [-1, 1]) that passes nominal inputs but fails FP64 comparison on
+// median-absmax outlier channels. With -DKERNEL_FIXED=1, it computes the true
+// per-row absmax scale and propagates special values honestly.
+const K5OutlierQuantSrc = `
+__global__ void k5_outlier_quant(const float* x, float* y, int rows, int cols) {
+    const int r = (int)blockIdx.x;
+    if (r >= rows || threadIdx.x != 0) return;
+    const float* rx = x + (size_t)r * (size_t)cols;
+    float* ry = y + (size_t)r * (size_t)cols;
+    bool has_nonfinite = false;
+    float abs_max = 0.0f;
+    for (int c = 0; c < cols; ++c) {
+        float v = rx[c];
+        if (std::isnan(v) || std::isinf(v)) {
+            has_nonfinite = true;
+            break;
+        }
+        float a = std::fabs(v);
+        if (a > abs_max) abs_max = a;
+    }
+    if (has_nonfinite || abs_max == 0.0f) {
+        for (int c = 0; c < cols; ++c) ry[c] = rx[c];
+        return;
+    }
+#if KERNEL_FIXED
+    float scale = abs_max / 127.0f;
+#else
+    float scale = 1.0f / 127.0f;
+#endif
+    for (int c = 0; c < cols; ++c) {
+        float q = std::nearbyint(rx[c] / scale);
+        if (q > 127.0f) q = 127.0f;
+        if (q < -127.0f) q = -127.0f;
+        ry[c] = q * scale;
+    }
+}
+`
+
+// K1DetKernel builds a hostemu.DetKernel spec for K1 (buggy or fixed).
+func K1DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	flag := "-DKERNEL_FIXED=0"
+	if fixed {
+		flag = "-DKERNEL_FIXED=1"
+	}
+	return hostemu.DetKernel{
+		Source:     K1GridResetSrc,
+		KernelName: "k1_grid_reset",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x", CType: "const float"},
+			{Name: "y", CType: "float"},
+			{Name: "acc", CType: "float"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "per_block", CType: "int"},
+			{Name: "eps", CType: "float"},
+		},
+		Flags:      []string{flag},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}
+
+// K2DetKernel builds a hostemu.DetKernel spec for K2 (buggy or fixed).
+func K2DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	flag := "-DKERNEL_FIXED=0"
+	if fixed {
+		flag = "-DKERNEL_FIXED=1"
+	}
+	return hostemu.DetKernel{
+		Source:     K2GridResetPartialSrc,
+		KernelName: "k2_grid_reset_partial",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x", CType: "const float"},
+			{Name: "y", CType: "float"},
+			{Name: "acc", CType: "float"},
+			{Name: "reads", CType: "unsigned"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "per_block", CType: "int"},
+			{Name: "ordered_k", CType: "int"},
+			{Name: "eps", CType: "float"},
+		},
+		Flags:      []string{flag},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}
+
+// K4DetKernel builds a hostemu.DetKernel spec for K4 (buggy, spin-hang, or fixed).
+func K4DetKernel(fixed, spinHang bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	fFix := "-DKERNEL_FIXED=0"
+	if fixed {
+		fFix = "-DKERNEL_FIXED=1"
+	}
+	fHang := "-DSM_SPIN_HANG=0"
+	if spinHang {
+		fHang = "-DSM_SPIN_HANG=1"
+	}
+	return hostemu.DetKernel{
+		Source:     K4SMMapSrc,
+		KernelName: "k4_sm_map",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x", CType: "const float"},
+			{Name: "y", CType: "float"},
+			{Name: "arrived", CType: "unsigned"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "partitions", CType: "int"},
+		},
+		Flags:      []string{fFix, fHang},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}
+
+// K5DetKernel builds a hostemu.DetKernel spec for K5 (buggy or fixed).
+func K5DetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	flag := "-DKERNEL_FIXED=0"
+	if fixed {
+		flag = "-DKERNEL_FIXED=1"
+	}
+	return hostemu.DetKernel{
+		Source:     K5OutlierQuantSrc,
+		KernelName: "k5_outlier_quant",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x", CType: "const float"},
+			{Name: "y", CType: "float"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "rows", CType: "int"},
+			{Name: "cols", CType: "int"},
+		},
+		Flags:      []string{flag},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}

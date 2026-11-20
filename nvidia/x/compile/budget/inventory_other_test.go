@@ -954,10 +954,11 @@ var miscSites = map[string]site{
 	"nvidia/x/obs/diag/syncprobe/source.go": {n: 2, skip: "not built by any non-test code path: P4Source and P5Source are compiled " +
 		"only by syncprobe/device_test.go"},
 
-	"nvidia/x/nn/hostemu/cudahostemu.h":      {n: 1, skip: "not a kernel: the header #defines __global__ away for host emulation"},
-	"nvidia/x/nn/hostemu/detsched.h":         {n: 2, skip: "not a kernel: the header #ifndef/#define's __global__ away for host fiber emulation"},
-	"nvidia/x/nn/hostemu/detsched.go":        {n: 1, skip: "not a kernel: doc comment on DetKernel.KernelName, not compiled"},
-	"examples/nvidia/kernelharness/tasks.go": {n: 4, units: []string{"kernelharness/axpby", "kernelharness/relu_axpby", "kernelharness/rsqrt_scale"}}, // the fourth, KernelABI, is a signature printed for users, never compiled
+	"nvidia/x/nn/hostemu/cudahostemu.h":           {n: 1, skip: "not a kernel: the header #defines __global__ away for host emulation"},
+	"nvidia/x/nn/hostemu/detsched.h":              {n: 2, skip: "not a kernel: the header #ifndef/#define's __global__ away for host fiber emulation"},
+	"nvidia/x/nn/hostemu/detsched.go":             {n: 1, skip: "not a kernel: doc comment on DetKernel.KernelName, not compiled"},
+	"nvidia/x/cmd/internal/kernelfuzz/kernels.go": {n: 5, skip: "host-only: emulator: calibration kernels compiled only by hostemu/detsched on CPU, never for a device"},
+	"examples/nvidia/kernelharness/tasks.go":      {n: 4, units: []string{"kernelharness/axpby", "kernelharness/relu_axpby", "kernelharness/rsqrt_scale"}}, // the fourth, KernelABI, is a signature printed for users, never compiled
 
 	"nvidia/x/cmd/cudabind/doc.go":                         {n: 3, skip: "not a kernel: in doc comments, not compiled"},
 	"nvidia/x/cmd/cudabind/gen.go":                         {n: 1, skip: "test-only: the cudabind_layout kernel is emitted into generated *_test.go files (vec.cu.gen_test.go) and compiled only by them"},

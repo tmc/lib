@@ -1,0 +1,464 @@
+package kernelfuzz
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/tmc/fuzztape"
+	"github.com/tmc/lib/nvidia/x/nn/hostemu"
+)
+
+type cachedWorkerEntry struct {
+	once sync.Once
+	w    *hostemu.DetWorker
+	err  error
+}
+
+var (
+	workerCacheMu  sync.Mutex
+	workerCacheDir string
+	workerCache    = map[string]*cachedWorkerEntry{}
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	closeCachedWorkers()
+	os.Exit(code)
+}
+
+func closeCachedWorkers() {
+	workerCacheMu.Lock()
+	defer workerCacheMu.Unlock()
+	for k, e := range workerCache {
+		if e.w != nil {
+			_ = e.w.Close()
+		}
+		delete(workerCache, k)
+	}
+	if workerCacheDir != "" {
+		_ = os.RemoveAll(workerCacheDir)
+		workerCacheDir = ""
+	}
+}
+
+func workerCacheKey(k hostemu.DetKernel) string {
+	return fmt.Sprintf("%s|%s|%d|%v|%s", k.KernelName, strings.Join(k.Flags, ","), k.L2Counters, k.SanCov, k.Source)
+}
+
+func compileOrSkipTB(tb testing.TB, k hostemu.DetKernel) *hostemu.DetWorker {
+	tb.Helper()
+	key := workerCacheKey(k)
+	workerCacheMu.Lock()
+	if workerCacheDir == "" {
+		dir, err := os.MkdirTemp("", "kernelfuzz-workers-*")
+		if err != nil {
+			workerCacheMu.Unlock()
+			tb.Fatalf("MkdirTemp: %v", err)
+		}
+		workerCacheDir = dir
+	}
+	entry, ok := workerCache[key]
+	var subDir string
+	if !ok {
+		entry = &cachedWorkerEntry{}
+		workerCache[key] = entry
+		subDir = filepath.Join(workerCacheDir, fmt.Sprintf("w%02d-%s", len(workerCache), k.KernelName))
+	}
+	workerCacheMu.Unlock()
+
+	entry.once.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		entry.w, entry.err = hostemu.CompileDetWorker(ctx, subDir, k)
+	})
+	if errors.Is(entry.err, hostemu.ErrNoCompiler) {
+		tb.Skip(entry.err)
+	}
+	if entry.err != nil {
+		tb.Fatalf("CompileDetWorker(%s): %v", k.KernelName, entry.err)
+	}
+	return entry.w
+}
+
+func compileOrSkip(t *testing.T, k hostemu.DetKernel) *hostemu.DetWorker {
+	t.Helper()
+	return compileOrSkipTB(t, k)
+}
+
+func countNonZeroBytes(b []byte) int {
+	n := 0
+	for _, v := range b {
+		if v != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// k2CoordinatedTriggerTape builds a deterministic schedule tape for K2
+// (BlockX=1) that runs Phase 1 in FIFO order, then fast-forwards ordered blocks
+// 1..orderedK-1 through read+announce+grid.sync, then fast-forwards block 0
+// through read+announce+poll+fence+acc=0 before unordered blocks >= orderedK
+// load *acc.
+func k2CoordinatedTriggerTape(gridX, orderedK int) []byte {
+	// Phase 1 has 6 schedule points per block (entry, syncthreads, atomicAdd
+	// smem, syncthreads, atomicAdd acc, grid.sync yield) plus gridX-1 picks
+	// while blocks block on Phase 1 grid.sync = 7*gridX - 1 zero bytes.
+	phase1 := 7*gridX - 1
+	tape := make([]byte, phase1, phase1+5*(orderedK-1)+10)
+	for b := 1; b < orderedK; b++ {
+		// Byte 2 picks runnable[1] (the next ordered block); four byte-1 stays
+		// drive it through __ldcg, __syncthreads, fetch_add, and closing grid.sync.
+		tape = append(tape, 2, 1, 1, 1, 1)
+	}
+	// Byte 0 picks runnable[0] (block 0); seven byte-1 stays drive it through
+	// __ldcg, __syncthreads, fetch_add, relaxed load (== orderedK), acquire
+	// fence, acc=0 store, and closing grid.sync.
+	tape = append(tape, 0, 1, 1, 1, 1, 1, 1, 1)
+	return tape
+}
+
+// TestDecodeShapeValuesLaunch verifies that the tape decoders produce ragged
+// shapes, special IEEE float32 values, median-absmax outliers, and SM counts
+// 48 and 188.
+func TestDecodeShapeValuesLaunch(t *testing.T) {
+	t.Parallel()
+	var sawRagged, sawNaN, sawInf, sawNegZero, sawDenorm, sawOutlier, sawSM48, sawSM188 bool
+	for b0 := range 16 {
+		for b1 := range 16 {
+			// Tape.IntN consumes up to 9 bytes when selector >= 4; allocate 160
+			// bytes so DecodeShape + DecodeLaunch + DecodeFloat32s never exhaust
+			// the tape before specialF32 draws.
+			raw := make([]byte, 160)
+			raw[0] = byte(b0)
+			raw[1] = byte(b1)
+			raw[2] = byte(b0 ^ b1)
+			raw[3] = byte(b0 + 3)
+			raw[4] = byte(b1 * 5)
+			for i := 5; i < len(raw); i++ {
+				raw[i] = byte(b0*17 + b1*11 + i*5)
+			}
+			tp := fuzztape.New(raw)
+			sh := DecodeShape(tp, 8, 64, 16)
+			if sh.Cols%sh.Tile != 0 {
+				sawRagged = true
+			}
+			lc := DecodeLaunch(tp, []int{4, 8}, []int{1, 2}, DefaultSMCounts)
+			if lc.SMCount == 48 {
+				sawSM48 = true
+			}
+			if lc.SMCount == 188 {
+				sawSM188 = true
+			}
+			vals, mode := DecodeFloat32s(tp, 32, 8, true)
+			if mode == ValuesOutlierChannel || mode == ValuesMixed {
+				sawOutlier = true
+			}
+			for _, v := range vals {
+				bits := math.Float32bits(v)
+				switch {
+				case math.IsNaN(float64(v)):
+					sawNaN = true
+				case math.IsInf(float64(v), 0):
+					sawInf = true
+				case bits == 0x80000000:
+					sawNegZero = true
+				case bits&0x7f800000 == 0 && bits&0x007fffff != 0:
+					sawDenorm = true
+				}
+			}
+		}
+	}
+	for name, ok := range map[string]bool{
+		"ragged":  sawRagged,
+		"NaN":     sawNaN,
+		"Inf":     sawInf,
+		"-0.0":    sawNegZero,
+		"denorm":  sawDenorm,
+		"outlier": sawOutlier,
+		"sm48":    sawSM48,
+		"sm188":   sawSM188,
+	} {
+		if !ok {
+			t.Errorf("decoder never produced %s across sweep", name)
+		}
+	}
+}
+
+// TestCalibK1GridResetRace verifies K1 calibration:
+//   - empty/zero tape is benign (passes FP64),
+//   - a reader-delayed tape triggers FP64 mismatch on buggy K1 and replays
+//     identically 100/100 times,
+//   - the fixed K1 passes all tapes with 0 FP64 mismatches and 0 race hazards,
+//   - fuzztape/model Machine catches buggy K1 and passes fixed K1.
+func TestCalibK1GridResetRace(t *testing.T) {
+	t.Parallel()
+	wBug := compileOrSkip(t, K1DetKernel(false, 4096, true))
+	wFix := compileOrSkip(t, K1DetKernel(true, 4096, true))
+
+	cfg := K1Config{GridX: 8, BlockX: 1, PerBlock: 4, Eps: 1e-6}
+	ctx := context.Background()
+
+	// 1. Zero tape must be benign (canonical FIFO round-robin reads before reset).
+	zeroOut, err := EvalK1(ctx, wBug, cfg, nil)
+	if err != nil {
+		t.Fatalf("EvalK1(bug, nil): %v", err)
+	}
+	if zeroOut.FP64Err != nil {
+		t.Fatalf("zero tape triggered FP64 mismatch (expected benign): %v", zeroOut.FP64Err)
+	}
+	// Separate race oracle still observes the unordered WAR on benign schedule.
+	if len(zeroOut.Hazards) == 0 {
+		t.Errorf("buggy K1 reported 0 race hazards on benign schedule; expected global WAR race")
+	}
+
+	// 2. Writer-delayed negative control: run Phase 1 in canonical FIFO (7*8-1 =
+	// 55 zero bytes) so Phase 2 begins with runnable=[0,1..7] (block 0 at index 0),
+	// then feed byte 2 (pick runnable[1]) so peer blocks 1..7 complete Phase 2
+	// before block 0 (the writer) runs its reset.
+	delayWriter := make([]byte, 55+64)
+	for i := 55; i < len(delayWriter); i++ {
+		delayWriter[i] = 2
+	}
+	dwOut, err := EvalK1(ctx, wBug, cfg, delayWriter)
+	if err != nil {
+		t.Fatalf("EvalK1(bug, delayWriter): %v", err)
+	}
+	if dwOut.FP64Err != nil {
+		t.Fatalf("delay-writer negative control failed FP64: %v", dwOut.FP64Err)
+	}
+	if dwOut.ScheduleHash == zeroOut.ScheduleHash {
+		t.Fatalf("delay-writer control produced identical schedule hash %#x to zero tape", dwOut.ScheduleHash)
+	}
+
+	// 3. Reader-delayed trigger: byte 1 fast-forwards block 0 through Phase 2
+	// read+reset before peers read *acc.
+	trigger := bytes.Repeat([]byte{1}, 64)
+	trigOut, err := EvalK1(ctx, wBug, cfg, trigger)
+	if err != nil {
+		t.Fatalf("EvalK1(bug, trigger): %v", err)
+	}
+	if trigOut.FP64Err == nil {
+		t.Fatal("buggy K1 did not fail FP64 oracle on reader-delayed schedule")
+	}
+
+	// 100/100 deterministic replay of the failing tape.
+	for i := range 100 {
+		rep, err := EvalK1(ctx, wBug, cfg, trigger)
+		if err != nil {
+			t.Fatalf("replay %d err: %v", i, err)
+		}
+		if rep.FP64Err == nil || rep.FP64Err.Error() != trigOut.FP64Err.Error() || rep.ScheduleHash != trigOut.ScheduleHash {
+			t.Fatalf("replay %d diverged: err=%v hash=%#x, want err=%v hash=%#x",
+				i, rep.FP64Err, rep.ScheduleHash, trigOut.FP64Err, trigOut.ScheduleHash)
+		}
+	}
+
+	// 4. Fixed K1 passes on zero, writer-delayed, reader-delayed, and random tapes
+	// with zero hazards.
+	for name, tape := range map[string][]byte{
+		"zero":         nil,
+		"delay_writer": delayWriter,
+		"trigger":      trigger,
+		"mixed":        {3, 1, 5, 1, 2, 1, 4, 1, 1, 1, 6, 2, 1, 1},
+	} {
+		out, err := EvalK1(ctx, wFix, cfg, tape)
+		if err != nil {
+			t.Fatalf("EvalK1(fixed, %s): %v", name, err)
+		}
+		if out.FP64Err != nil {
+			t.Fatalf("fixed K1 failed FP64 on %s: %v", name, out.FP64Err)
+		}
+		if len(out.Hazards) != 0 {
+			t.Fatalf("fixed K1 reported false-positive hazards on %s: %+v", name, out.Hazards)
+		}
+	}
+
+	// 5. fuzztape/model Machine passes cleanly on fixed K1.
+	mFix := NewK1ModelMachine(wFix, cfg, nil)
+	mFix.Run(t, 25)
+}
+
+// TestCalibK2GridResetPartial verifies K2 calibration (first K blocks ordered
+// by release/acquire + acquire fence; only blocks >= K race).
+func TestCalibK2GridResetPartial(t *testing.T) {
+	t.Parallel()
+	wBug := compileOrSkip(t, K2DetKernel(false, 4096, true))
+	wFix := compileOrSkip(t, K2DetKernel(true, 4096, true))
+
+	cfg := K2Config{GridX: 8, BlockX: 1, OrderedK: 6, PerBlock: 4, Eps: 1e-6}
+	ctx := context.Background()
+
+	// 1. Zero tape is benign (passes FP64).
+	zeroOut, err := EvalK2(ctx, wBug, cfg, nil)
+	if err != nil {
+		t.Fatalf("EvalK2(bug, nil): %v", err)
+	}
+	if zeroOut.FP64Err != nil {
+		t.Fatalf("K2 zero tape failed FP64 (expected benign): %v", zeroOut.FP64Err)
+	}
+	// Separate race oracle must flag ONLY blocks >= OrderedK (6, 7), never 0..5.
+	if len(zeroOut.Hazards) == 0 {
+		t.Fatal("K2 buggy reported 0 race hazards; expected global WAR race for blocks >= K")
+	}
+	for _, h := range zeroOut.Hazards {
+		if h.BlockA < uint32(cfg.OrderedK) && h.BlockB < uint32(cfg.OrderedK) {
+			t.Errorf("K2 false positive between release/acquire-ordered blocks %d and %d: %+v", h.BlockA, h.BlockB, h)
+		}
+	}
+
+	// 2. Coordinated sprint tape: run Phase 1 in canonical FIFO (6*GridX - 1 zero
+	// bytes) so Phase 2 starts with runnable=[0,1..GridX-1]. Then fast-forward
+	// ordered blocks 1..OrderedK-1 (each takes pick=1 via byte 2, then four
+	// byte-1 stays to finish read+syncthreads+announce+grid.sync), and finally
+	// fast-forward block 0 (byte 0 then seven byte-1 stays) through read,
+	// announce, relaxed poll (now == OrderedK), acquire fence, and acc=0 store
+	// BEFORE unordered blocks >= OrderedK complete their load of *acc.
+	trigger := k2CoordinatedTriggerTape(cfg.GridX, cfg.OrderedK)
+	trigOut, err := EvalK2(ctx, wBug, cfg, trigger)
+	if err != nil {
+		t.Fatalf("EvalK2(bug, trigger): %v", err)
+	}
+	if trigOut.FP64Err == nil {
+		t.Fatal("K2 buggy did not fail FP64 oracle on coordinated reader-delay tape")
+	}
+	if countNonZeroBytes(trigOut.L2) == 0 {
+		t.Fatal("K2 produced zero L2 counters")
+	}
+
+	// 100/100 deterministic replay of failing K2 tape.
+	for i := range 100 {
+		rep, err := EvalK2(ctx, wBug, cfg, trigger)
+		if err != nil {
+			t.Fatalf("K2 replay %d: %v", i, err)
+		}
+		if rep.FP64Err == nil || rep.FP64Err.Error() != trigOut.FP64Err.Error() || rep.ScheduleHash != trigOut.ScheduleHash {
+			t.Fatalf("K2 replay %d diverged: err=%v hash=%#x", i, rep.FP64Err, rep.ScheduleHash)
+		}
+	}
+
+	// 3. Fixed K2 passes all tapes with 0 FP64 mismatches and 0 race hazards.
+	for name, tape := range map[string][]byte{
+		"zero":    nil,
+		"trigger": trigger,
+		"mixed":   {1, 1, 2, 1, 3, 1, 4, 1, 5, 1, 0, 1, 1, 1},
+	} {
+		out, err := EvalK2(ctx, wFix, cfg, tape)
+		if err != nil {
+			t.Fatalf("EvalK2(fixed, %s): %v", name, err)
+		}
+		if out.FP64Err != nil {
+			t.Fatalf("fixed K2 failed FP64 on %s: %v", name, out.FP64Err)
+		}
+		if len(out.Hazards) != 0 {
+			t.Fatalf("fixed K2 reported false-positive hazards on %s: %+v", name, out.Hazards)
+		}
+	}
+}
+
+// TestCalibK4SMCountMapping verifies K4 calibration: hard-coded bid<128 passes
+// at SMCount=188, fails FP64 (and trips hang watchdog in the spin variant) at
+// SMCount=48, and passes both when fixed with a grid-stride loop.
+func TestCalibK4SMCountMapping(t *testing.T) {
+	t.Parallel()
+	wBug := compileOrSkip(t, K4DetKernel(false, false, 4096, true))
+	wHang := compileOrSkip(t, K4DetKernel(false, true, 4096, true))
+	wFix := compileOrSkip(t, K4DetKernel(true, false, 4096, true))
+	ctx := context.Background()
+
+	// Zero tape selects grid=1, block=1, SMCount=188 (first option) -> passes buggy K4.
+	tape188 := []byte{0, 0, 0}
+	out188, err := EvalK4(ctx, wBug, tape188)
+	if err != nil {
+		t.Fatalf("EvalK4(bug, 188): %v", err)
+	}
+	if out188.SMCount != 188 || out188.FP64Err != nil {
+		t.Fatalf("buggy K4 at SM=188: sm=%d err=%v, want 188 / nil", out188.SMCount, out188.FP64Err)
+	}
+
+	// Tape selecting SMCount=48 (second option -> byte 1) -> fails FP64 on buggy K4!
+	tape48 := []byte{0, 0, 1}
+	out48, err := EvalK4(ctx, wBug, tape48)
+	if err != nil {
+		t.Fatalf("EvalK4(bug, 48): %v", err)
+	}
+	if out48.SMCount != 48 || out48.FP64Err == nil {
+		t.Fatalf("buggy K4 at SM=48: sm=%d err=%v, want 48 / FP64 mismatch", out48.SMCount, out48.FP64Err)
+	}
+
+	// 100/100 deterministic replay of K4 failure.
+	for i := range 100 {
+		rep, err := EvalK4(ctx, wBug, tape48)
+		if err != nil || rep.FP64Err == nil || rep.ScheduleHash != out48.ScheduleHash {
+			t.Fatalf("K4 replay %d diverged: err=%v fp64=%v hash=%#x", i, err, rep.FP64Err, rep.ScheduleHash)
+		}
+	}
+
+	// Spin-hang variant: passes at SM=188, hits DetHang watchdog at SM=48.
+	hang188, err := EvalK4(ctx, wHang, tape188)
+	if err != nil || hang188.Status != hostemu.DetOK || hang188.FP64Err != nil {
+		t.Fatalf("hang K4 at SM=188: err=%v status=%v fp64=%v", err, hang188.Status, hang188.FP64Err)
+	}
+	hang48, err := EvalK4(ctx, wHang, tape48)
+	if err != nil || hang48.Status != hostemu.DetHang {
+		t.Fatalf("hang K4 at SM=48: err=%v status=%v, want DetHang", err, hang48.Status)
+	}
+
+	// Fixed K4 passes at BOTH SM=188 and SM=48.
+	for name, tp := range map[string][]byte{"sm188": tape188, "sm48": tape48} {
+		out, err := EvalK4(ctx, wFix, tp)
+		if err != nil || out.FP64Err != nil {
+			t.Fatalf("fixed K4 (%s): err=%v fp64=%v", name, err, out.FP64Err)
+		}
+	}
+}
+
+// TestCalibK5SpecialAndOutliers verifies that the median-absmax outlier and
+// special-value tape decoder catches the narrow-scale shortcut bug while the
+// fixed per-row scaled kernel passes.
+func TestCalibK5SpecialAndOutliers(t *testing.T) {
+	t.Parallel()
+	wBug := compileOrSkip(t, K5DetKernel(false, 1024, true))
+	wFix := compileOrSkip(t, K5DetKernel(true, 1024, true))
+	ctx := context.Background()
+
+	// Find an outlier tape via deterministic sweep.
+	var caughtTape []byte
+	for b := range 32 {
+		// DecodeShape reads ~2 bytes (IntN(4) + Byte()), then DecodeFloat32s reads mode byte.
+		tp := []byte{0, 1, 2, byte(b), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2, 2}
+		out, err := EvalK5(ctx, wBug, tp)
+		if err != nil {
+			t.Fatalf("EvalK5(bug): %v", err)
+		}
+		if out.FP64Err != nil {
+			caughtTape = tp
+			break
+		}
+	}
+	if caughtTape == nil {
+		t.Fatal("K5 outlier shortcut was not caught by outlier-channel decoder")
+	}
+
+	// Fixed K5 passes on the caught outlier tape AND on special-value tapes (NaN/Inf/-0/denormals).
+	for b := range 16 {
+		tp := []byte{0, byte(b % 6), byte(b % 4), byte(b), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2, 1}
+		out, err := EvalK5(ctx, wFix, tp)
+		if err != nil || out.FP64Err != nil {
+			t.Fatalf("fixed K5 failed on tape %d: err=%v fp64=%v", b, err, out.FP64Err)
+		}
+	}
+	fixOut, err := EvalK5(ctx, wFix, caughtTape)
+	if err != nil || fixOut.FP64Err != nil {
+		t.Fatalf("fixed K5 failed on caught outlier tape: err=%v fp64=%v", err, fixOut.FP64Err)
+	}
+}
