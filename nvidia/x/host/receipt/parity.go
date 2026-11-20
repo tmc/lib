@@ -469,6 +469,12 @@ func gradeSubject(g *caseGrader, src outputSource, id, caseID, output string, re
 // gradeParity recomputes every per-case result, the §5.7 verdict, the
 // counts and detection from the outputs src supplies.
 func gradeParity(ev *parityEvidence, src outputSource) (*gradedParity, error) {
+	return gradeCases(ev, src, nil)
+}
+
+// gradeCases is gradeParity restricted to the listed cases, or to every
+// parity case when only is nil. Detection runs only on the full set.
+func gradeCases(ev *parityEvidence, src outputSource, only []string) (*gradedParity, error) {
 	p := ev.parity
 	prim := ev.primary()
 	if prim == nil {
@@ -478,7 +484,7 @@ func gradeParity(ev *parityEvidence, src outputSource) (*gradedParity, error) {
 	gp := &gradedParity{}
 	for i := range ev.inputs.Cases {
 		c := &ev.inputs.Cases[i]
-		if p.caseByID(c.ID) == nil {
+		if p.caseByID(c.ID) == nil || (only != nil && !slices.Contains(only, c.ID)) {
 			continue
 		}
 		dims, shape, _, err := ev.outputShape(c)
@@ -568,7 +574,7 @@ func gradeParity(ev *parityEvidence, src outputSource) (*gradedParity, error) {
 			gp.counts.PassTolerance++
 		}
 	}
-	if p.Detection != nil {
+	if p.Detection != nil && only == nil {
 		e, err := detect(ev, src, gp)
 		if err != nil {
 			return nil, err
@@ -1467,4 +1473,312 @@ func (ev *parityEvidence) validateClaim(c *Claim) error {
 		return errors.New("claim.value is not finite")
 	}
 	return nil
+}
+
+// A runSource supplies the fresh outputs of a [ParityRun].
+type runSource struct {
+	ev  *parityEvidence
+	run *ParityRun
+}
+
+func decodeTensors(ts []Tensor) (map[string]decoded, error) {
+	out := make(map[string]decoded, len(ts))
+	for _, t := range ts {
+		d, err := decodeTensor(t)
+		if err != nil {
+			return nil, err
+		}
+		out[t.Name] = d
+	}
+	return out, nil
+}
+
+func (s *runSource) oracle(id, caseID string) (map[string]decoded, error) {
+	ts, ok := s.run.Oracles[id][caseID]
+	if !ok {
+		return nil, fmt.Errorf("re-run: no outputs for oracle %s case %s", id, caseID)
+	}
+	return decodeTensors(ts)
+}
+
+func (s *runSource) subject(id, caseID string, call int) (map[string]decoded, error) {
+	ts, ok := s.run.Subjects[id][caseID][call]
+	if !ok {
+		return nil, fmt.Errorf("re-run: no outputs for subject %s case %s call %d", id, caseID, call)
+	}
+	return decodeTensors(ts)
+}
+
+func (s *runSource) subjectFields(id string) runSubject {
+	if id == SubjectCandidate {
+		return s.ev.candidate
+	}
+	for _, c := range s.ev.controls {
+		if c.ID == id {
+			return c.Subject
+		}
+	}
+	return runSubject{}
+}
+
+func (s *runSource) calls(id, caseID string) []int {
+	n := 1
+	if p := s.subjectFields(id).Process; p != nil {
+		n = p.Calls
+	}
+	calls := make([]int, n)
+	for i := range calls {
+		calls[i] = i + 1
+	}
+	return calls
+}
+
+// checkRerun grades the fresh outputs of run on the cases in refutes and
+// checks every condition of the refuted status (SLICE1 §7 and §4): the
+// driver and ports, each re-run oracle output within its rerun_bound of the
+// pinned one and the fresh masks within rerun_mask_rows, every refuted case
+// failing in some call under every oracle, every control passing it in
+// every call, the comparative statement, and the fresh tie fractions. A
+// missing re-run output is an error. Pinned oracle outputs that the bundle
+// lacks (a minimal bundle) are not compared; the fresh outputs decide.
+func checkRerun(ev *parityEvidence, b *Bundle, run *ParityRun) ([]FieldResult, error) {
+	var res []FieldResult
+	add := func(field string, agree bool, rec, obs, detail string) {
+		res = append(res, FieldResult{Field: field, Agree: agree, Recorded: rec, Observed: obs, Detail: detail})
+	}
+	p := ev.parity
+	subjects := []struct {
+		id string
+		s  runSubject
+	}{{SubjectCandidate, ev.candidate}}
+	for _, c := range ev.controls {
+		subjects = append(subjects, struct {
+			id string
+			s  runSubject
+		}{c.ID, c.Subject})
+	}
+	for _, s := range subjects {
+		add("subjects."+s.id+".driver", run.Driver == s.s.DriverSHA256, s.s.DriverSHA256, run.Driver, "")
+		if s.s.Port != nil {
+			add("subjects."+s.id+".port", run.Ports[s.id], "re-applied", fmt.Sprint(run.Ports[s.id]), "")
+		}
+	}
+	prim := ev.primary()
+	for _, o := range ev.oracles {
+		for _, id := range p.Refutes {
+			fresh, ok := run.Oracles[o.ID][id]
+			if !ok {
+				return nil, fmt.Errorf("re-run: no outputs for oracle %s case %s", o.ID, id)
+			}
+			for _, rec := range o.Outputs[id] {
+				i := slices.IndexFunc(fresh, func(t Tensor) bool { return t.Name == rec.Name })
+				if i < 0 {
+					return nil, fmt.Errorf("re-run: oracle %s case %s: no output %q", o.ID, id, rec.Name)
+				}
+				if !b.Has(rec.SHA256) {
+					continue
+				}
+				pinned, err := b.OpenTensor(rec)
+				if err != nil {
+					return nil, err
+				}
+				field := fmt.Sprintf("oracles.%s.%s.%s", o.ID, id, rec.Name)
+				agree, obs, err := withinBound(pinned, fresh[i], o.RerunBound, o.Device)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", field, err)
+				}
+				add(field, agree, rec.SHA256, obs, "rerun_bound")
+				if o.ID != prim.ID {
+					continue
+				}
+				for _, m := range p.Masks {
+					if m.From != rec.Name {
+						continue
+					}
+					n, err := maskDiff(pinned, fresh[i], m.Threshold)
+					if err != nil {
+						return nil, fmt.Errorf("%s: %w", field, err)
+					}
+					add(fmt.Sprintf("parity.masks.%s.%s", m.Name, id), n <= o.RerunMaskRows,
+						fmt.Sprintf("<= %d rows", o.RerunMaskRows), fmt.Sprintf("%d rows differ", n), "rerun_mask_rows")
+				}
+			}
+		}
+	}
+	gp, err := gradeCases(ev, &runSource{ev: ev, run: run}, p.Refutes)
+	if err != nil {
+		return nil, err
+	}
+	for _, gc := range gp.cases {
+		failsAll := gc.verdict == Fail
+		for _, v := range gc.oracles {
+			failsAll = failsAll && v == Fail
+		}
+		add("parity.refutes."+gc.id, failsAll, string(Fail), verdictsString(gc.verdict, gc.oracles), "candidate, every call, every oracle")
+		for _, ctl := range ev.controls {
+			v, obs := gc.controls[ctl.ID], "primary "+string(gc.controls[ctl.ID])
+			if o := otherOracle(gc.disagree, ctl.ID); o != "" {
+				obs += ", FAIL under " + o
+			}
+			add("parity.controls."+ctl.ID+"."+gc.id, v == Pass && otherOracle(gc.disagree, ctl.ID) == "", string(Pass), obs, "every call, every oracle")
+		}
+		if cmp := p.Comparative; cmp != nil && matchCase(cmp.Cases, gc.id) {
+			obs := "absent"
+			if gc.comparative != nil {
+				obs = fmt.Sprintf("%v vs %v", gc.comparative.Candidate, gc.comparative.WorstControl)
+			}
+			add("parity.comparative."+gc.id, comparativeHolds(cmp, gc.comparative), fmt.Sprintf(">= %v x worst control", cmp.MinFactor), obs, "")
+		}
+		for _, rg := range p.Regions {
+			if rg.Excluded && rg.MaxFraction != nil {
+				fr := gc.excluded[rg.Name]
+				add("parity.cases."+gc.id+".excluded."+rg.Name, fr <= *rg.MaxFraction,
+					fmt.Sprintf("<= %v", *rg.MaxFraction), strconv.FormatFloat(fr, 'g', -1, 64), "fresh exclusion bound")
+			}
+		}
+	}
+	return res, nil
+}
+
+// otherOracle returns the oracle named in a "<subject> under <oracle>"
+// disagreement for subject id, or "".
+func otherOracle(disagree []string, id string) string {
+	for _, d := range disagree {
+		if o, ok := strings.CutPrefix(d, id+" under "); ok {
+			return o
+		}
+	}
+	return ""
+}
+
+func verdictsString(primary Verdict, oracles map[string]Verdict) string {
+	s := "primary " + string(primary)
+	for _, k := range sortedKeys(oracles) {
+		s += ", " + k + " " + string(oracles[k])
+	}
+	return s
+}
+
+// withinBound reports whether a re-run output is within the oracle's
+// rerun_bound of the pinned one: elementwise |fresh - pinned| <= max_abs
+// for a bounded output, and bitwise equal bytes for an unbounded one (the
+// default for CPU oracles).
+func withinBound(pinned, fresh Tensor, bounds map[string]RerunBound, device string) (bool, string, error) {
+	if pinned.DType != fresh.DType || !slices.Equal(pinned.Shape, fresh.Shape) {
+		return false, fmt.Sprintf("%s%v", fresh.DType, fresh.Shape), nil
+	}
+	b, ok := bounds[pinned.Name]
+	if !ok {
+		if device == "gpu" {
+			return false, "", errors.New("gpu oracle output has no rerun_bound")
+		}
+		d := DigestBytes(fresh.Data)
+		return d == DigestBytes(pinned.Data), d, nil
+	}
+	pd, err := decodeTensor(pinned)
+	if err != nil {
+		return false, "", err
+	}
+	fd, err := decodeTensor(fresh)
+	if err != nil {
+		return false, "", err
+	}
+	worst := 0.0
+	for i := range pd.v {
+		a, c := pd.v[i], fd.v[i]
+		if math.IsNaN(a) || math.IsNaN(c) || math.IsInf(a, 0) || math.IsInf(c, 0) {
+			if math.Float64bits(a) != math.Float64bits(c) && !(math.IsNaN(a) && math.IsNaN(c)) {
+				return false, fmt.Sprintf("non-finite mismatch at element %d", i), nil
+			}
+			continue
+		}
+		worst = max(worst, math.Abs(a-c))
+	}
+	return worst <= b.MaxAbs, fmt.Sprintf("max |diff| %g (bound %g)", worst, b.MaxAbs), nil
+}
+
+// maskDiff counts the elements whose mask membership (value < threshold)
+// differs between the pinned and fresh margins.
+func maskDiff(pinned, fresh Tensor, threshold float64) (int64, error) {
+	pd, err := decodeTensor(pinned)
+	if err != nil {
+		return 0, err
+	}
+	fd, err := decodeTensor(fresh)
+	if err != nil {
+		return 0, err
+	}
+	if len(pd.v) != len(fd.v) {
+		return 0, errors.New("margin shapes differ")
+	}
+	var n int64
+	for i := range pd.v {
+		if math.IsNaN(pd.v[i]) || math.IsNaN(fd.v[i]) {
+			return 0, fmt.Errorf("NaN margin at element %d", i)
+		}
+		if (pd.v[i] < threshold) != (fd.v[i] < threshold) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// GateVersionParity is the device-parity gate version of a parity section.
+const GateVersionParity = "2"
+
+// paritySpecDigest is the part of a parity section that decides verdicts:
+// everything but the recorded results and detection.e_min.
+type paritySpecDigest struct {
+	Compare        Compare      `json:"compare"`
+	PerCase        []PerCase    `json:"per_case,omitempty"`
+	Regions        []Region     `json:"regions"`
+	Masks          []Mask       `json:"masks,omitempty"`
+	Discrimination string       `json:"discrimination,omitempty"`
+	Comparative    *Comparative `json:"comparative,omitempty"`
+	Detection      *struct {
+		Plant  string   `json:"plant"`
+		On     string   `json:"on"`
+		Cases  []string `json:"cases"`
+		Search string   `json:"search"`
+		MaxE   float64  `json:"max_e"`
+	} `json:"detection,omitempty"`
+}
+
+// parityGateParams returns the device-parity gate v2 parameters (SLICE1
+// §8): JCS digests of the inputs, the oracles and agreement rule, the
+// verdict-deciding spec, the subjects (candidate and controls, which carry
+// env, process, ports and the driver digest) and the claim scope.
+func parityGateParams(inputs *Inputs, oracles []Oracle, agreement string, p *Parity, candidate, controls any, scope *ClaimScope) (map[string]string, error) {
+	spec := paritySpecDigest{Compare: p.Compare, PerCase: p.PerCase, Regions: p.Regions, Masks: p.Masks,
+		Discrimination: p.Discrimination, Comparative: p.Comparative}
+	if d := p.Detection; d != nil {
+		spec.Detection = &struct {
+			Plant  string   `json:"plant"`
+			On     string   `json:"on"`
+			Cases  []string `json:"cases"`
+			Search string   `json:"search"`
+			MaxE   float64  `json:"max_e"`
+		}{d.Plant, d.On, d.Cases, d.Search, d.MaxE}
+	}
+	params := map[string]string{"gate_version": GateVersionParity, "grading": GradingF64Unfused}
+	for name, v := range map[string]any{
+		"inputs": inputs,
+		"oracles": struct {
+			Oracles   []Oracle `json:"oracles"`
+			Agreement string   `json:"oracle_agreement"`
+		}{oracles, agreement},
+		"spec": spec,
+		"subjects": struct {
+			Candidate any `json:"candidate"`
+			Controls  any `json:"controls"`
+		}{candidate, controls},
+		"claim_scope": scope,
+	} {
+		d, err := DigestJCS(v)
+		if err != nil {
+			return nil, fmt.Errorf("device-parity gate %s: %w", name, err)
+		}
+		params[name] = d
+	}
+	return params, nil
 }

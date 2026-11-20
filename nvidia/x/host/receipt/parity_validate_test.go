@@ -182,3 +182,59 @@ func TestParityValidateClaim(t *testing.T) {
 		t.Errorf("author_contract with checker tolerance: %v", err)
 	}
 }
+
+// TestParityGateDigestCoverage checks that every verdict-deciding input
+// moves the device-parity v2 digest and that recorded results do not.
+func TestParityGateDigestCoverage(t *testing.T) {
+	f := newFixture(t)
+	digest := func() string {
+		params, err := parityGateParams(f.ev.inputs, f.ev.oracles, f.ev.agreement, f.ev.parity, f.ev.candidate.RunFields, f.ev.controls, fxScope())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return GateDefinitionDigest(CheckDeviceParity, params)
+	}
+	base := digest()
+	if base != digest() {
+		t.Fatal("digest is not deterministic")
+	}
+	moves := []struct {
+		name string
+		edit func()
+	}{
+		{"atol", func() { f.ev.parity.Compare.ATol = f64p(0.2) }},
+		{"rtol", func() { f.ev.parity.Compare.RTol = f64p(0.2) }},
+		{"formula", func() { f.ev.parity.Compare.Formula = FormulaAllcloseRtolRef }},
+		{"compare-source", func() { f.ev.parity.Compare.Source = OriginChecker }},
+		{"per-case", func() { f.ev.parity.PerCase[0].ATol = f64p(0.06) }},
+		{"threshold", func() { f.ev.parity.Masks[0].Threshold = 2e-4 }},
+		{"max-fraction", func() { *f.ev.parity.Regions[1].MaxFraction = 0.2 }},
+		{"region", func() { f.ev.parity.Regions[4].Select.ExcludeIndex = []int64{2} }},
+		{"comparative", func() { f.ev.parity.Comparative.MinFactor = 5 }},
+		{"detection", func() { f.ev.parity.Detection.MaxE = 2 }},
+		{"case-bytes", func() { f.ev.inputs.Cases[0].Values[0].SHA256 = DigestBytes([]byte("x")) }},
+		{"oracle-output", func() { f.ev.oracles[1].Outputs["s0/nominal"][0].SHA256 = DigestBytes([]byte("x")) }},
+		{"rerun-bound", func() { f.ev.oracles[0].RerunBound["o"] = RerunBound{MaxAbs: 1e-6} }},
+		{"rerun-mask-rows", func() { f.ev.oracles[0].RerunMaskRows = 3 }},
+		{"agreement", func() { f.ev.agreement = "" }},
+		{"env", func() { f.ev.candidate.Env = Env{"NSA_DIRECT_MAX_BLOCKS": "64"} }},
+		{"process", func() { f.ev.candidate.Process = &Process{Mode: ProcessFreshPerCase, Calls: 1, RecordedCall: 1} }},
+		{"port", func() { f.ev.candidate.Port = &Port{Reason: "arch", Edits: []PortEdit{{Line: 9, Old: "a", New: "b"}}} }},
+		{"driver", func() { f.ev.candidate.DriverSHA256 = DigestBytes([]byte("other driver")) }},
+		{"control", func() { no := false; f.ev.controls[0].MustPass = &no }},
+	}
+	for _, m := range moves {
+		f = newFixture(t)
+		m.edit()
+		if digest() == base {
+			t.Errorf("%s: digest unchanged", m.name)
+		}
+	}
+	f = newFixture(t)
+	f.ev.parity.Detection.EMin["s0/nominal"] = nil
+	f.ev.parity.Cases[0].Metrics["graded"] = RegionMetrics{}
+	f.ev.parity.Verdict = ParityPass
+	if digest() != base {
+		t.Error("recorded results moved the gate digest")
+	}
+}
