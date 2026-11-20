@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
+	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 )
 
@@ -114,12 +115,14 @@ func (c *logprobCollector) choice(text func(continuousbatch.Token) string, compl
 	return out
 }
 
-// record returns the evidence record of the completion of prompt.
-func (c *logprobCollector) record(id, model string, prompt []int32, sampler any) *logprob.Record {
+// record returns the evidence record of the completion of prompt, served
+// under settings. A token produced under another settings generation is
+// marked with a "settings" event at its position.
+func (c *logprobCollector) record(id, model string, prompt []int32, sampler any, settings *servesettings.Snapshot) *logprob.Record {
 	rec := &logprob.Record{
 		Schema:   logprob.Schema,
 		Engine:   logprob.Engine{Name: "llama-infer", Path: "cuda-serve"},
-		Model:    logprob.Model{ID: model},
+		Model:    logprob.Model{ID: model, Weights: serveLogprobWeights},
 		Sequence: logprob.Sequence{ID: id, TokenIDs: append([]int32(nil), prompt...), PromptLen: len(prompt)},
 		Mode:     logprob.Mode(*serveLogprobMode),
 		DType:    logprob.DType{Logits: "float32", LogSumExp: "float64"},
@@ -128,7 +131,16 @@ func (c *logprobCollector) record(id, model string, prompt []int32, sampler any)
 	if c, ok := sampler.(SamplerConfig); ok && !c.Greedy() {
 		rec.Sampling = logprob.Sampling{Method: "sample", Temperature: c.Temperature, TopK: c.TopK, TopP: c.TopP, MinP: c.MinP, Seed: c.Seed}
 	}
+	gen := uint64(0)
+	if settings != nil {
+		rec.Config = logprob.Config{PrefixCache: settings.Prefill.PrefixCache, PrefillChunk: settings.Prefill.ChunkRows, SettingsGeneration: settings.Generation}
+		gen = settings.Generation
+	}
 	for _, tok := range c.tokens {
+		if tok.SettingsGeneration != gen {
+			rec.Events = append(rec.Events, logprob.Event{Pos: tok.LogProb.Pos, Kind: "settings", StepID: tok.StepID})
+			gen = tok.SettingsGeneration
+		}
 		rec.Sequence.TokenIDs = append(rec.Sequence.TokenIDs, tok.ID)
 		rec.Pos = append(rec.Pos, *tok.LogProb)
 	}

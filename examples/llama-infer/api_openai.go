@@ -674,7 +674,7 @@ func (s *TelemetryServer) handleV1ChatCompletions(w http.ResponseWriter, r *http
 	var logprobs *ChoiceLogprobs
 	if lpc != nil {
 		logprobs = lpc.choice(s.tokenText, completions)
-		if err := writeLogprobRecord(lpc.record(reqID, s.cfg.Name, promptTokenIDs, sampler)); err != nil {
+		if err := writeLogprobRecord(lpc.record(reqID, s.cfg.Name, promptTokenIDs, sampler, traceSnapshot)); err != nil {
 			writeGenerationError(w, err)
 			return
 		}

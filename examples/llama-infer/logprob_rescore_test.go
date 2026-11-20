@@ -326,6 +326,16 @@ func TestRescoreFromPromptBoundary(t *testing.T) {
 	if len(a.Pairs) != 4 || len(a.Missing) != 0 || !logprob.ZeroDiff(a).Pass {
 		t.Fatalf("completion record: %d pairs, missing %v, zerodiff %v; want 4, none, pass", len(a.Pairs), a.Missing, logprob.ZeroDiff(a).Pass)
 	}
+	// A record scoring from inside the prompt (a prefill, or a split3
+	// input) gets the whole sequence back.
+	pre := &logprob.Record{Schema: logprob.Schema, Sequence: all.Sequence, Mode: "raw", Pos: ref.Pos[3:]}
+	ref3, err := rescoreRef64(w, cfg, pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ref3.Pos) != len(toks)-1 {
+		t.Fatalf("prompt-region record: %d scored, want %d", len(ref3.Pos), len(toks)-1)
+	}
 	got.Pos = got.Pos[1:]
 	a, err = logprob.Align(ref2, got)
 	if err != nil {

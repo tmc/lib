@@ -358,6 +358,9 @@ func main() {
 	mmapPack := flag.String("mmap-pack", "", "rewrite the -path checkpoint into this directory with its tensors aligned for -mmap-weights, then exit")
 	registerServingSettingsFlags(flag.CommandLine)
 	flag.Parse()
+	if err := initServeLogprobs(*modelPath); err != nil {
+		log.Fatalf("-serve-logprobs: %v", err)
+	}
 	if *logprobRescoreIn != "" {
 		if err := runLogprobRescore(*modelPath); err != nil {
 			log.Fatalf("llama-infer: %v", err)

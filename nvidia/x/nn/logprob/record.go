@@ -82,6 +82,9 @@ type Config struct {
 	PrefillChunk int    `json:"prefill_chunk,omitempty"`
 	KVDType      string `json:"kv_dtype,omitempty"`
 	WeightDType  string `json:"weight_dtype,omitempty"`
+	// SettingsGeneration is the serving settings' generation when the
+	// request started; Events mark tokens produced under another.
+	SettingsGeneration uint64 `json:"settings_generation,omitempty"`
 }
 
 // Kernels lists the kernels that ran in each phase.

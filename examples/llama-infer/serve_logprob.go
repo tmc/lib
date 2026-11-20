@@ -4,6 +4,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 )
@@ -46,4 +47,22 @@ func logprobAt(lps []*logprob.Position, i int) *logprob.Position {
 		return nil
 	}
 	return lps[i]
+}
+
+// serveLogprobWeights is the digest of the served checkpoint's logical
+// tensors, root only, set by initServeLogprobs; evidence records carry it.
+var serveLogprobWeights *logprob.WeightsDigest
+
+// initServeLogprobs digests the checkpoint in dir if -serve-logprobs is
+// set, so every record names the weights that produced it.
+func initServeLogprobs(dir string) error {
+	if *serveLogprobMode == "" {
+		return nil
+	}
+	d, err := checkpointDigest(dir)
+	if err != nil {
+		return fmt.Errorf("weights digest: %w", err)
+	}
+	serveLogprobWeights = &logprob.WeightsDigest{Algo: d.Algo, Root: d.Root}
+	return nil
 }

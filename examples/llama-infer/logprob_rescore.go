@@ -103,13 +103,13 @@ func rescoreRef64(w *ModelWeights, cfg *ModelConfig, rec *logprob.Record) (*logp
 		}
 		rows[p] = row
 	}
-	// A record of a completion claims the generated tokens, from the
-	// prompt boundary on; score exactly those, so a dropped value shows as
-	// missing and the prompt does not. A record without positions asks for
-	// the whole sequence.
+	// A completion's record claims the generated tokens, from the prompt
+	// boundary on; score exactly those, so a dropped value shows as
+	// missing and the prompt does not. A record that scores any prompt
+	// position, or none, gets the whole sequence.
 	from := 1
-	if len(rec.Pos) > 0 && rec.Sequence.PromptLen > 0 {
-		from = rec.Sequence.PromptLen
+	if pl := rec.Sequence.PromptLen; len(rec.Pos) > 0 && pl > 0 && rec.Pos[0].Pos >= pl {
+		from = pl
 	}
 	sc := logprob.Scorer{Vocab: cfg.VocabSize, Mode: rec.Mode, Sampling: rec.Sampling}
 	pos, err := sc.TeacherForce(rows, toks, from)
