@@ -109,14 +109,16 @@ type servePrefixGPU struct {
 func (s *serveStep) initPrefixCache(tracker *cuda.Tracker, eviction string) error {
 	hd := s.cfg.HeadDim()
 	kvDim := s.cfg.NumKeyValueHeads * hd
-	bytesPerBlock := int64(2) * int64(s.cfg.NumHiddenLayers) * int64(servePrefixBlockTokens) * int64(kvDim) * 2
+	// A pipeline stage's KV cache holds only its layers.
+	layers := s.kvLayout.Layers
+	bytesPerBlock := int64(2) * int64(layers) * int64(servePrefixBlockTokens) * int64(kvDim) * 2
 	maxBlocksPerSeq := max(1, (s.cfg.MaxSeqLen+servePrefixBlockTokens-1)/servePrefixBlockTokens)
 	maxPairsPerHalf := max(servePrefixPoolBlocks, s.slots*maxBlocksPerSeq)
 	s.prefixGPU = &servePrefixGPU{
 		state:           newServePrefixCacheState(servePrefixPoolBlocks, bytesPerBlock),
 		tracker:         tracker,
 		poolBlocks:      servePrefixPoolBlocks,
-		layers:          s.cfg.NumHiddenLayers,
+		layers:          layers,
 		maxSeq:          s.cfg.MaxSeqLen,
 		kvDim:           kvDim,
 		maxPairsPerHalf: maxPairsPerHalf,
