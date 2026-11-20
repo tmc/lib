@@ -58,6 +58,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [isa/devicetable](isa/devicetable/) | Package cudadevicetable holds GPU device facts that were read from a real device, separated from the ones that were not. |
 | [isa/lineinfo](isa/lineinfo/) | Package lineinfo attributes PTX and SASS instructions back to host and CUDA source lines, wraps cuobjdump/nvdisasm extraction, and inspects compiled kernel resource provenance. |
 | [isa/ptx](isa/ptx/) | Package ptx parses and audits NVIDIA PTX modules, parses ptxas -v resource diagnostics, and verifies PTX barrier/fence schedules and recorded-run campaign verdicts. |
+| [isa/ptx/ptxast](isa/ptx/ptxast/) | Package ptxast is a typed syntax tree for PTX, with a parser and a printer. |
 | [isa/ptx/ptxequiv](isa/ptx/ptxequiv/) | Package ptxequiv gives PTX kernels a bit-precise semantics for package equiv: Kernel.Effect translates a kernel into the guarded loads and stores of one symbolic thread, and Kernel.Run executes one thread on concrete values to replay counterexamples. |
 | [isa/sass](isa/sass/) | Package sass parses and analyzes NVIDIA SASS disassemblies, models SM occupancy and memory-hierarchy residency, extracts kernel parameter memory effects, wait bounds, and cubin contracts, audits PTX/LLVM-to-SASS lowering, and checks trace-free bounded SASS equivalence. |
 | [isa/tileir](isa/tileir/) | Package tileir builds, parses, validates, assembles, and disassembles CUDA Tile IR modules and bytecode. |
