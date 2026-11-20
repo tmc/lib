@@ -6,7 +6,6 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
-	"time"
 )
 
 var errBadToken = errors.New("bad token")
@@ -39,9 +38,10 @@ func (b *releaseBackend) DecodeBatch(_ context.Context, states []*State) []Resul
 	if call == 2 {
 		close(b.entered)
 		<-b.failed
-		// Let the detokenization goroutine go on, as a step on the
-		// device takes time.
-		time.Sleep(time.Millisecond)
+		// Hold the step until the detokenization goroutine has done
+		// what it does after the failure, as a step on the device
+		// would still be running.
+		synctest.Wait()
 	}
 	results := make([]Result, len(states))
 	for i, st := range states {

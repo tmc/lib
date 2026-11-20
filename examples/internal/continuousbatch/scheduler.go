@@ -885,7 +885,7 @@ func (s *Scheduler) decodeStep(active []*sequence, step schedulerSettings) []*se
 
 func (s *Scheduler) emit(seq *sequence, tok Token) bool {
 	if s.detok != nil {
-		if err := seq.ctx.Err(); err != nil {
+		if err := seq.endErr(); err != nil {
 			s.finish(seq, err)
 			return false
 		}

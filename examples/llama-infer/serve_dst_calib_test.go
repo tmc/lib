@@ -241,22 +241,30 @@ func dstFailureClass(msg string) string {
 	return strings.Join(words, " ")
 }
 
-// TestServeDSTGenericTransition records what the generic-live-prefix-cache
+// TestServeDSTGenericTransition checks what the generic-live-prefix-cache
 // row relies on: the settings transition the server installs for the
-// generic backend accepts a live serve.prefix_cache that
-// checkGenericServing refuses when the backend is built. It logs which
-// holds; it does not fail, so that a fix does not break it.
+// generic backend must refuse a live serve.prefix_cache that
+// checkGenericServing refuses when the backend is built with f32
+// weights. It accepts it today, so the test skips until the refusal
+// serve-trace owns lands; then the skip goes, with the row's knownBugs.
 func TestServeDSTGenericTransition(t *testing.T) {
 	prev := *defaultServeSettingsSnapshot()
 	next := prev
 	next.Prefill.PrefixCache = true
 	next.Generation++
-	refused := checkGenericServing(WeightF32, &next)
+	if err := checkGenericServing(WeightF32, &next); err == nil {
+		t.Fatalf("checkGenericServing accepts serve.prefix_cache with f32 weights; the generic backend has no prefix cache")
+	}
 	activated := false
 	err := hostSettingsTransition(t.Context(), &prev, &next, func() { activated = true })
-	t.Logf("checkGenericServing(f32, prefix_cache=true) = %v", refused)
-	t.Logf("hostSettingsTransition(prefix_cache false->true) = %v, activated %v", err, activated)
-	if refused != nil && err == nil && activated {
-		t.Logf("the generic backend's live settings path accepts what its construction refuses")
+	if err == nil && activated {
+		t.Skip("known bug: hostSettingsTransition accepts a live serve.prefix_cache the f32 generic backend does not serve; " +
+			"skipped until serve-trace's refusal lands (DECISIONS.md 2026-11-20 serve-dst)")
+	}
+	if err == nil {
+		t.Fatalf("hostSettingsTransition accepted serve.prefix_cache false->true without activating it")
+	}
+	if activated {
+		t.Fatalf("hostSettingsTransition refused serve.prefix_cache (%v) but activated it", err)
 	}
 }
