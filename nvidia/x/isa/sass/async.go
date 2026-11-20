@@ -19,6 +19,7 @@ import (
 //	c[b][o]		a constant bank word, the same in every thread
 //	sr:NAME		a special register the same in every thread (SR_CTAID.X)
 //	phi@B:R		register R on entry to block B, where paths disagree
+//	phi@B:L[A]	the local memory word at A on entry to block B
 //	in:R		register R on entry to the function
 //	and(X,M)	the bits of value X under the constant mask M
 //
@@ -26,6 +27,12 @@ import (
 // in this form. AND, OR and XOR with a constant become and(X,M) terms, by
 // x&^m = x - x&m, x^m = x + m - 2(x&m) and x|m = x + m - x&m. Anything else
 // gives an unknown value.
+//
+// A word of local memory written by STL at an address of this form, such as
+// a spill slot [R1+0x10], keeps the value stored until a store that may
+// touch it. Local memory is private to the thread, so only the thread's own
+// stores count: STL, and the generic stores, atomics and calls, which may
+// reach it through a generic pointer and so forget every word.
 //
 // A phi atom names a different value each time its block runs, so a copy
 // still outstanding when control reaches the block again forgets an
@@ -240,6 +247,7 @@ type flight struct {
 type asyncState struct {
 	regs    map[Register]sym // absent: in:R, or unknown once clobbered
 	flights map[uint64]flight
+	local   map[slot]sym // absent: unknown
 
 	// uniform holds the predicates known to have one value across the
 	// CTA. An absent predicate may differ between threads.
@@ -250,8 +258,17 @@ type asyncState struct {
 	clobbered bool
 }
 
+// A slot is the 4-byte word of local memory at base+off, where base is
+// the String of an address with no constant part.
+type slot struct {
+	base string
+	off  int64
+}
+
+func (k slot) String() string { return fmt.Sprintf("L[%s%+#x]", k.base, k.off) }
+
 func (s asyncState) clone() asyncState {
-	out := asyncState{regs: make(map[Register]sym, len(s.regs)), flights: make(map[uint64]flight, len(s.flights)), uniform: make(map[Register]bool, len(s.uniform)), clobbered: s.clobbered}
+	out := asyncState{regs: make(map[Register]sym, len(s.regs)), flights: make(map[uint64]flight, len(s.flights)), local: maps.Clone(s.local), uniform: make(map[Register]bool, len(s.uniform)), clobbered: s.clobbered}
 	for r := range s.uniform {
 		out.uniform[r] = true
 	}
@@ -283,17 +300,25 @@ func (s asyncState) set(r Register, v sym) {
 	}
 }
 
+// A phis records the registers and local words that are phis on entry to
+// a block.
+type phis struct {
+	regs  map[Register]bool
+	local map[slot]bool
+}
+
 // merge returns the state on entry to block b, given the states at the
 // end of its predecessors. A register on which they disagree becomes
-// phi@b:R, and stays one in sticky, so the fixpoint ends. The phi is
+// phi@b:R, and stays one in sticky, so the fixpoint ends; so does a local
+// word, as phi@b:L[A], if every predecessor knows it. The phi is
 // CTA-uniform only if every incoming value is and b is not reached by a
 // branch that threads can take different ways (div): there, threads may
 // arrive along different predecessors.
-func merge(outs []asyncState, b int, sticky map[Register]bool, div bool) asyncState {
+func merge(outs []asyncState, b int, sticky phis, div bool) asyncState {
 	phi := fmt.Sprintf("phi@%d:", b)
 	res := newAsyncState()
 	keys := make(map[Register]bool)
-	for r := range sticky {
+	for r := range sticky.regs {
 		keys[r] = true
 	}
 	for _, o := range outs {
@@ -314,11 +339,28 @@ func merge(outs []asyncState, b int, sticky map[Register]bool, div bool) asyncSt
 		switch {
 		case !known:
 			res.regs[r] = symUnknown
-		case same && !sticky[r]:
+		case same && !sticky.regs[r]:
 			res.regs[r] = first
 		default:
-			sticky[r] = true
+			sticky.regs[r] = true
 			res.regs[r] = symAtom(phi+r.String(), uniform)
+		}
+	}
+	for k, first := range outs[0].local {
+		same, known, uniform := true, true, !div
+		for _, o := range outs {
+			v, ok := o.local[k]
+			same = same && v.equal(first) && !v.mentions(phi)
+			known = known && ok && !v.unknown
+			uniform = uniform && v.uniform()
+		}
+		switch {
+		case !known:
+		case same && !sticky.local[k]:
+			res.local[k] = first
+		default:
+			sticky.local[k] = true
+			res.local[k] = symAtom(phi+k.String(), uniform)
 		}
 	}
 	if !div {
@@ -354,12 +396,17 @@ func merge(outs []asyncState, b int, sticky map[Register]bool, div bool) asyncSt
 }
 
 func newAsyncState() asyncState {
-	return asyncState{regs: map[Register]sym{}, flights: map[uint64]flight{}, uniform: map[Register]bool{}}
+	return asyncState{regs: map[Register]sym{}, flights: map[uint64]flight{}, local: map[slot]sym{}, uniform: map[Register]bool{}}
 }
 
 func (s asyncState) equal(t asyncState) bool {
-	if s.clobbered != t.clobbered || len(s.regs) != len(t.regs) || len(s.flights) != len(t.flights) || len(s.uniform) != len(t.uniform) {
+	if s.clobbered != t.clobbered || len(s.regs) != len(t.regs) || len(s.flights) != len(t.flights) || len(s.local) != len(t.local) || len(s.uniform) != len(t.uniform) {
 		return false
+	}
+	for k, v := range s.local {
+		if w, ok := t.local[k]; !ok || !v.equal(w) {
+			return false
+		}
 	}
 	for r := range s.uniform {
 		if !t.uniform[r] {
@@ -574,8 +621,9 @@ func swapAB(lut uint8) uint8 {
 func (s *asyncState) step(inst Instruction) {
 	base, _, _ := strings.Cut(inst.Opcode, ".")
 	if base == "CALL" {
-		// The callee may write any register.
+		// The callee may write any register, and local memory.
 		clear(s.regs)
+		clear(s.local)
 		clear(s.uniform)
 		s.clobbered = true
 		return
@@ -583,6 +631,7 @@ func (s *asyncState) step(inst Instruction) {
 	defs, uses, ok := DefsUses(inst)
 	if !ok {
 		clear(s.uniform)
+		clear(s.local)
 		// An opcode the operand tables do not know writes its first
 		// operand, if that is a register, as the other analyses here
 		// assume; the registers of a wide result go with it.
@@ -600,6 +649,13 @@ func (s *asyncState) step(inst Instruction) {
 		return
 	}
 	always, _ := guard(inst.Predicate)
+	switch base {
+	case "STL":
+		s.store(inst, always)
+	case "ST", "ATOM", "RED":
+		// A generic address may point into local memory.
+		clear(s.local)
+	}
 	// A predicate is CTA-uniform if every register it is computed from
 	// is, under a guard that is.
 	uniform := always || s.uniformGuard(inst.Predicate)
@@ -627,6 +683,10 @@ func (s *asyncState) step(inst Instruction) {
 	if len(out) == 0 {
 		return
 	}
+	if base == "LDL" {
+		s.load(inst, out, always)
+		return
+	}
 	v, modelled := s.value(inst)
 	for i, r := range out {
 		if always && modelled && (i == 0 || base == "CS2R") {
@@ -634,6 +694,70 @@ func (s *asyncState) step(inst Instruction) {
 		} else {
 			s.regs[r] = symUnknown
 		}
+	}
+}
+
+// localAddress returns the slot of a local memory operand such as
+// [R1+0x10], if its address is known.
+func (s asyncState) localAddress(tok string) (slot, bool) {
+	a := s.sharedAddress(tok)
+	if a.unknown {
+		return slot{}, false
+	}
+	off := a.c
+	a.c = 0
+	return slot{a.String(), off}, true
+}
+
+// store records the words an STL writes. It forgets every word the store
+// may touch: all of them if its address is unknown, and otherwise the words
+// at other bases, which may alias, and those it overlaps at its own.
+func (s asyncState) store(inst Instruction, always bool) {
+	_, mods, _ := strings.Cut(inst.Opcode, ".")
+	ops := splitOperands(inst.Operands)
+	k, ok := slot{}, false
+	if len(ops) == 2 {
+		k, ok = s.localAddress(ops[0])
+	}
+	if !ok {
+		clear(s.local)
+		return
+	}
+	w := int64(accessWidth("STL", mods))
+	for j := range s.local {
+		if j.base != k.base || j.off < k.off+w && k.off < j.off+4 {
+			delete(s.local, j)
+		}
+	}
+	r, isReg := parseRegister(ops[1])
+	if !always || w%4 != 0 || !isReg || r.Class != GPR || strings.Contains(ops[1], ".") {
+		return
+	}
+	for i := range w / 4 {
+		v := symConst(0)
+		if !r.Sink() {
+			v = s.get(Register{GPR, r.Num + int(i)})
+		}
+		if !v.unknown {
+			s.local[slot{k.base, k.off + 4*i}] = v
+		}
+	}
+}
+
+// load sets the registers out of an LDL from the words it reads.
+func (s asyncState) load(inst Instruction, out []Register, always bool) {
+	_, mods, _ := strings.Cut(inst.Opcode, ".")
+	ops := splitOperands(inst.Operands)
+	k, ok := slot{}, false
+	if len(ops) == 2 && always && accessWidth("LDL", mods)%4 == 0 {
+		k, ok = s.localAddress(ops[1])
+	}
+	for i, r := range out {
+		v, known := s.local[slot{k.base, k.off + 4*int64(i)}]
+		if !ok || !known {
+			v = symUnknown
+		}
+		s.regs[r] = v
 	}
 }
 
@@ -990,7 +1114,7 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 	work = &blockQueue{pos: pos, queued: make([]bool, len(g.Blocks))}
 	outs := make([]asyncState, len(g.Blocks))
 	done := make([]bool, len(g.Blocks)) // outs[b] is set
-	sticky := make([]map[Register]bool, len(g.Blocks))
+	sticky := make([]phis, len(g.Blocks))
 	work.add(0)
 	for steps := 0; work.Len() > 0; steps++ {
 		if steps > 64*len(g.Blocks)+1024 {
@@ -1006,8 +1130,8 @@ func checkAsync(g *CFG, e *Effects, threads int) error {
 				from = append(from, outs[p])
 			}
 		}
-		if sticky[b] == nil {
-			sticky[b] = make(map[Register]bool)
+		if sticky[b].regs == nil {
+			sticky[b] = phis{make(map[Register]bool), make(map[slot]bool)}
 		}
 		in[b], seen[b] = merge(from, b, sticky[b], div[b]), true
 		out := run(b, false)

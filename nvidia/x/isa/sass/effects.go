@@ -134,7 +134,11 @@ func smNumber(target string) (int, error) {
 // read is compared with it by address, followed symbolically from
 // threadIdx.x, constant bank words and loop-carried uniform registers:
 // a read whose bytes provably differ from the copy's in every pair of
-// threads needs no wait. A read that provably touches the bytes its own
+// threads needs no wait. An address spilled to local memory (STL) and
+// loaded back (LDL) keeps its value, unless a store that may touch the
+// word comes between: an STL that overlaps it or whose address is not a
+// known offset from the same base, a generic store or atomic (ST, ATOM,
+// RED), or a CALL. A read that provably touches the bytes its own
 // thread's copy writes is a [*MissingWaitError]; one the analysis can
 // decide neither way is an [*UnprovedWaitError].
 //

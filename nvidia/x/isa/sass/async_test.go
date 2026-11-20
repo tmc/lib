@@ -193,6 +193,42 @@ func TestAsyncAddresses(t *testing.T) {
 .L_x_1:
         /*00e0*/                   EXIT ;
 `, "missing"},
+		// The tile goes through a spill slot written on one side of a
+		// branch. The reload is a phi, CTA-uniform only if the branch is.
+		{"uniform branch picks the spilled tile", head + `
+        /*0060*/                   LDC R1, c[0x0][0x37c] ;
+        /*0070*/                   ULDC UR7, c[0x0][0x218] ;
+        /*0080*/                   UISETP.GE.AND UP0, UPT, UR7, 0x1, UPT ;
+        /*0090*/                   STL [R1+0x10], RZ ;
+        /*00a0*/                   BRA.U UP0, ` + "`" + `(.L_x_0) ;
+        /*00b0*/                   MOV R7, 0x4000 ;
+        /*00c0*/                   STL [R1+0x10], R7 ;
+.L_x_0:
+        /*00d0*/                   LDL R6, [R1+0x10] ;
+        /*00e0*/                   IADD3 R4, R5, R6, RZ ;
+        /*00f0*/                   LDGSTS.E.BYPASS.128 [R4], desc[UR6][R2.64] ;
+        /*0100*/                   LDGDEPBAR ;
+        /*0110*/                   LOP3.LUT R7, R6, 0x4000, RZ, 0x3c, !PT ;
+        /*0120*/                   LDS.128 R8, [R5+R7] ;
+        /*0130*/                   EXIT ;
+`, ""},
+		{"divergent branch picks the spilled tile", head + `
+        /*0060*/                   LDC R1, c[0x0][0x37c] ;
+        /*0070*/                   ISETP.GE.AND P0, PT, R0, 0x40, PT ;
+        /*0080*/                   NOP ;
+        /*0090*/                   STL [R1+0x10], RZ ;
+        /*00a0*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*00b0*/                   MOV R7, 0x4000 ;
+        /*00c0*/                   STL [R1+0x10], R7 ;
+.L_x_0:
+        /*00d0*/                   LDL R6, [R1+0x10] ;
+        /*00e0*/                   IADD3 R4, R5, R6, RZ ;
+        /*00f0*/                   LDGSTS.E.BYPASS.128 [R4], desc[UR6][R2.64] ;
+        /*0100*/                   LDGDEPBAR ;
+        /*0110*/                   LOP3.LUT R7, R6, 0x4000, RZ, 0x3c, !PT ;
+        /*0120*/                   LDS.128 R8, [R5+R7] ;
+        /*0130*/                   EXIT ;
+`, "unproved"},
 		// A per-thread value from memory picks the tile.
 		{"loaded tile", head + `
         /*0060*/                   LDG.E R7, desc[UR6][R2.64] ;
@@ -225,6 +261,147 @@ func TestAsyncAddresses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := sass.ExtractEffects(parseListing(t, "k", tt.body), l)
+			var mw *sass.MissingWaitError
+			var uw *sass.UnprovedWaitError
+			switch tt.want {
+			case "":
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "missing":
+				if !errors.As(err, &mw) {
+					t.Fatalf("err = %v, want a missing wait", err)
+				}
+			case "unproved":
+				if !errors.As(err, &uw) {
+					t.Fatalf("err = %v, want an unproved wait", err)
+				}
+			}
+		})
+	}
+}
+
+// TestAsyncSpills checks shared addresses that pass through local memory,
+// as spill slots do. The copy fills the tile at R5+0x4000; the read takes
+// R5 back from the slot at R1+0x10 and reads that tile, a race, unless a
+// store in between may have changed the slot.
+func TestAsyncSpills(t *testing.T) {
+	l := sass.ParamLayout{Base: 0x210, Size: 8, Params: ptrs(1)}
+	const head = `
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*0020*/                   S2R R0, SR_TID.X ;
+        /*0030*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0040*/                   UMOV UR4, 0x400 ;
+        /*0050*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0060*/                   IADD R1, R1, -0x40 ;
+        /*0070*/                   LEA R5, R0, UR4, 0x4 ;
+        /*0080*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0090*/                   STL [R1+0x10], R5 ;
+        /*00a0*/                   LDGSTS.E.BYPASS.128 [R5+0x4000], desc[UR6][R2.64] ;
+        /*00b0*/                   LDGDEPBAR ;
+`
+	const tail = `
+        /*0100*/                   LDL R6, [R1+0x10] ;
+        /*0110*/                   LDS.128 R8, [R6+0x4000] ;
+        /*0120*/                   EXIT ;
+`
+	tests := []struct {
+		name, body string
+		want       string
+	}{
+		{"reloaded", ``, "missing"},
+		{"other tile", `
+        /*00c0*/                   LDL R6, [R1+0x10] ;
+        /*00d0*/                   LDS.128 R8, [R6] ;
+        /*00e0*/                   EXIT ;
+`, ""},
+		{"store to another word", `
+        /*00c0*/                   STL [R1+0x14], R7 ;
+        /*00d0*/                   STL.64 [R1+0x8], R6 ;
+`, "missing"},
+		{"overwritten", `
+        /*00c0*/                   STL [R1+0x10], R7 ;
+`, "unproved"},
+		{"partly overwritten", `
+        /*00c0*/                   STL.64 [R1+0xc], R6 ;
+`, "unproved"},
+		{"byte overwritten", `
+        /*00c0*/                   STL.U8 [R1+0x13], R7 ;
+`, "unproved"},
+		{"guarded store", `
+        /*00c0*/                   ISETP.GE.AND P0, PT, R0, 0x20, PT ;
+        /*00d0*/               @P0 STL [R1+0x10], R5 ;
+`, "unproved"},
+		{"store at an unknown address", `
+        /*00c0*/                   LEA R4, R7, R1, 0x2 ;
+        /*00d0*/                   STL [R4], R7 ;
+`, "unproved"},
+		// [R1+tid*4] may be [R1+0x10].
+		{"store at an indexed address", `
+        /*00c0*/                   LEA R4, R0, R1, 0x2 ;
+        /*00d0*/                   STL [R4], R7 ;
+`, "unproved"},
+		{"generic store", `
+        /*00c0*/                   ST.E desc[UR6][R2.64], R7 ;
+`, "unproved"},
+		{"atomic", `
+        /*00c0*/                   ATOM.E.ADD.STRONG.GPU PT, R9, desc[UR6][R2.64], R7 ;
+`, "unproved"},
+		{"call", `
+        /*00c0*/                   CALL.REL.NOINC ` + "`" + `(.L_x_9) ;
+`, "unproved"},
+		// A thread that skips the reload keeps its old R6.
+		{"guarded reload", `
+        /*00c0*/                   ISETP.GE.AND P0, PT, R0, 0x20, PT ;
+        /*00d0*/               @P0 LDL R6, [R1+0x10] ;
+        /*00e0*/                   LDS.128 R8, [R6+0x4000] ;
+        /*00f0*/                   EXIT ;
+`, "unproved"},
+		// A callee may write the frame; R1 set again does not bring
+		// the slot back.
+		{"call with the frame set again", `
+        /*00c0*/                   CALL.REL.NOINC ` + "`" + `(.L_x_9) ;
+        /*00d0*/                   LDC R1, c[0x0][0x37c] ;
+        /*00e0*/                   IADD R1, R1, -0x40 ;
+`, "unproved"},
+		{"wide spill", `
+        /*00c0*/                   MOV R13, R5 ;
+        /*00d0*/                   STL.128 [R1+0x20], R12 ;
+        /*00e0*/                   LDL.64 R14, [R1+0x20] ;
+        /*00f0*/                   LDS.128 R8, [R15+0x4000] ;
+        /*0100*/                   EXIT ;
+`, "missing"},
+		// The slot is written before a uniform loop and kept around it.
+		{"kept around a loop", `
+        /*00c0*/                   ULDC UR8, c[0x0][0x218] ;
+.L_x_0:
+        /*00d0*/                   UIADD3 UR8, UPT, UPT, UR8, -0x1, URZ ;
+        /*00e0*/                   UISETP.NE.AND UP0, UPT, UR8, URZ, UPT ;
+        /*00f0*/                   BRA.U UP0, ` + "`" + `(.L_x_0) ;
+`, "missing"},
+		// The slot is rewritten in a loop with a different value each
+		// time round: the reload is a phi, R5 only the first time.
+		{"rewritten in a loop", `
+        /*00c0*/                   ULDC UR8, c[0x0][0x218] ;
+.L_x_0:
+        /*00d0*/                   LDL R6, [R1+0x10] ;
+        /*00e0*/                   LDS.128 R8, [R6+0x4000] ;
+        /*00f0*/                   IADD R6, R6, 0x10 ;
+        /*0100*/                   STL [R1+0x10], R6 ;
+        /*0110*/                   UIADD3 UR8, UPT, UPT, UR8, -0x1, URZ ;
+        /*0120*/                   UISETP.NE.AND UP0, UPT, UR8, URZ, UPT ;
+        /*0130*/                   BRA.U UP0, ` + "`" + `(.L_x_0) ;
+        /*0140*/                   EXIT ;
+`, "unproved"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := head + tt.body
+			if !strings.Contains(tt.body, "EXIT") {
+				body += tail
+			}
+			_, err := sass.ExtractEffects(parseListing(t, "k", body), l)
 			var mw *sass.MissingWaitError
 			var uw *sass.UnprovedWaitError
 			switch tt.want {

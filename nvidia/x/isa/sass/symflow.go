@@ -62,7 +62,7 @@ func newSymFlow(g *CFG) (*symFlow, error) {
 	work := &blockQueue{pos: reversePostorder(inner), queued: make([]bool, n)}
 	outs := make([]asyncState, n)
 	done := make([]bool, n)
-	sticky := make([]map[Register]bool, n)
+	sticky := make([]phis, n)
 	work.add(0)
 	for steps := 0; work.Len() > 0; steps++ {
 		if steps > 64*n+1024 {
@@ -78,8 +78,8 @@ func newSymFlow(g *CFG) (*symFlow, error) {
 				from = append(from, outs[p])
 			}
 		}
-		if sticky[b] == nil {
-			sticky[b] = make(map[Register]bool)
+		if sticky[b].regs == nil {
+			sticky[b] = phis{make(map[Register]bool), make(map[slot]bool)}
 		}
 		f.in[b], f.seen[b] = merge(from, b, sticky[b], true), true
 		st := f.in[b].clone()
