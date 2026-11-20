@@ -345,3 +345,26 @@ func TestRescoreFromPromptBoundary(t *testing.T) {
 		t.Fatalf("dropped first value: missing %v, want [8]", a.Missing)
 	}
 }
+
+func TestPlantRowScale(t *testing.T) {
+	w, cfg := logprobTestModel(1)
+	n := cfg.IntermediateSize
+	before := slices.Clone(w.Layers[1].WDown[7*n : 8*n])
+	other := slices.Clone(w.Layers[1].WDown[6*n : 7*n])
+	if _, err := plantRowScale(w, cfg, "row_scale:1:7:0.5"); err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range w.Layers[1].WDown[7*n : 8*n] {
+		if v != before[i]*1.5 {
+			t.Fatalf("row 7 element %d: %v, want %v", i, v, before[i]*1.5)
+		}
+	}
+	if !slices.Equal(other, w.Layers[1].WDown[6*n:7*n]) {
+		t.Fatal("plant changed row 6")
+	}
+	for _, bad := range []string{"row_scale:1:7", "row_scale:99:0:0.1", "row_scale:0:-1:0.1", "scale:1:7:0.1"} {
+		if _, err := plantRowScale(w, cfg, bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

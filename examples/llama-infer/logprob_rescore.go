@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/host/safetensors"
@@ -15,7 +16,30 @@ var (
 	logprobRescoreIn      = flag.String("logprob-rescore", "", "teacher-force the token sequences of the logprob records in this JSONL file through the float64 reference forward pass (-path checkpoint), write reference records to -logprob-out, then exit")
 	logprobRescoreOut     = flag.String("logprob-out", "", "with -logprob-rescore, the JSONL file to write reference records to")
 	logprobRescoreWorkers = flag.Int("logprob-rescore-workers", 1, "with -logprob-rescore, the number of records to score at once")
+	logprobPlant          = flag.String("logprob-plant", "", "with -logprob-rescore, plant a known error in the reference to measure a gate's detection power: row_scale:LAYER:ROW:E multiplies row ROW of layer LAYER's down projection by 1+E")
 )
+
+// plantRowScale applies a -logprob-plant spec to w and returns its
+// description.
+func plantRowScale(w *ModelWeights, cfg *ModelConfig, spec string) (string, error) {
+	var layer, row int
+	var e float64
+	if _, err := fmt.Sscanf(spec, "row_scale:%d:%d:%g", &layer, &row, &e); err != nil {
+		return "", fmt.Errorf("-logprob-plant %q: want row_scale:LAYER:ROW:E", spec)
+	}
+	if layer < 0 || layer >= len(w.Layers) || row < 0 || row >= cfg.HiddenSize {
+		return "", fmt.Errorf("-logprob-plant %q: layer or row out of range", spec)
+	}
+	n := cfg.IntermediateSize
+	d := w.Layers[layer].WDown[row*n : (row+1)*n]
+	if len(d) != n {
+		return "", fmt.Errorf("-logprob-plant %q: down projection is not %d x %d", spec, cfg.HiddenSize, n)
+	}
+	for i := range d {
+		d[i] *= float32(1 + e)
+	}
+	return fmt.Sprintf("row_scale layer %d down_proj row %d x(1+%g)", layer, row, e), nil
+}
 
 // runLogprobRescore is the -logprob-rescore mode.
 func runLogprobRescore(modelPath string) error {
@@ -45,6 +69,14 @@ func runLogprobRescore(modelPath string) error {
 	if err != nil {
 		return err
 	}
+	planted := ""
+	if *logprobPlant != "" {
+		if planted, err = plantRowScale(w, cfg, *logprobPlant); err != nil {
+			return err
+		}
+		// The planted weights are not the checkpoint's: claim no digest.
+		digest = nil
+	}
 	out, err := os.Create(*logprobRescoreOut)
 	if err != nil {
 		return err
@@ -68,7 +100,10 @@ func runLogprobRescore(modelPath string) error {
 			out.Close()
 			return fmt.Errorf("record %d: %w", i, errs[i])
 		}
-		ref.Model = logprob.Model{ID: modelPath, Weights: digest}
+		ref.Model = logprob.Model{ID: filepath.Base(filepath.Clean(modelPath)), Weights: digest}
+		if planted != "" {
+			ref.Engine.Path += "+plant(" + planted + ")"
+		}
 		if err := logprob.WriteRecord(out, ref); err != nil {
 			out.Close()
 			return err
