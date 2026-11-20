@@ -8,8 +8,8 @@
 // [Decode], [DecodeFunction], [DecodeCUBIN], [DecodeCUBINWithPressure], and
 // [Native] decode 128-bit SM90, SM100/SM103, and SM120/SM121 SASS instruction words
 // in pure Go when the numeric ISA tables (isa_sm90.gen.go, isa_sm100.gen.go,
-// isa_sm120.gen.go) have been generated locally. Those generated files are
-// gitignored and omitted from the repository; until generated, native decode
+// isa_sm120.gen.go) are present. Public trees and release module archives
+// omit those generated files; without them, native decode
 // entry points wrap [ErrNoISATables] (which itself wraps
 // [github.com/tmc/lib/nvidia/x/cuda.ErrUnsupported]) and callers fall back to
 // [Parse] over .sass sidecar listings or [DisassembleCUBIN] using an installed

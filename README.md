@@ -77,10 +77,10 @@ cd nvidia && go build ./... && go test ./...
 ```
 
 Native binary SASS decoder tables (`nvidia/x/isa/sass/isa_sm*.gen.go`) are not
-checked into git; everything builds and tests cleanly without them (`sass.Decode`
-returns `sass.ErrNoISATables` and CLI tools fall back to `.sass` sidecars or
-`nvdisasm`). To generate them locally from an `nvdisasm`-extracted cache, run
-`go generate -run gensasstables ./x/isa/sass` inside `nvidia` (see
+part of public trees or release module archives; everything builds without them
+(`sass.Decode` returns `sass.ErrNoISATables` and CLI tools fall back to `.sass`
+sidecars or `nvdisasm`). To generate them locally from an `nvdisasm`-extracted
+cache, run `go generate -run gensasstables ./x/isa/sass` inside `nvidia` (see
 `nvidia/x/isa/sass/README.md`).
 
 `nvidia`, `nvidia/x/cmd`, and `nvidia/x/cmd/cudahotswapmcp` carry no committed

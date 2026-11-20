@@ -54,12 +54,13 @@ pass.
 `Decode`, `DecodeFunction`, `DecodeCUBIN`, and `Native` (`NativeSource`) decode
 128-bit SM90 (`sm_90`/`sm_90a`), SM100 (`sm_100`/`sm_100a`), and SM120
 (`sm_120`/`sm_121`/`sm_121a`) SASS instruction words directly in pure Go using
-locally generated numeric tables (`isa_sm90.gen.go`, `isa_sm100.gen.go`,
+generated numeric tables (`isa_sm90.gen.go`, `isa_sm100.gen.go`,
 `isa_sm120.gen.go`), with `NvdisasmSource` providing the `nvdisasm -hex`
 differential oracle.
 
-The `isa_sm*.gen.go` files are gitignored and not checked into the repository.
-When they are absent, `Decode` and `DecodeCUBIN` return `ErrNoISATables`
+The `isa_sm*.gen.go` files are not part of public trees or release module
+archives; `TestReleaseExcludesISATables` and `TestReleaseReadinessAndProxyConsumer`
+check that. When they are absent, `Decode` and `DecodeCUBIN` return `ErrNoISATables`
 (wrapping `cuda.ErrUnsupported`), and CLI tools (`cudavet`, `cudabin`,
 `cudaprof`) automatically fall back to `.sass` sidecars or `DisassembleCUBIN`
 (`nvdisasm`). To generate the tables locally from a `sassgen` descriptor cache
