@@ -6,6 +6,7 @@ require (
 	github.com/ebitengine/purego v0.11.1
 	github.com/google/pprof v0.0.0-20260906184651-6331bc6350fe
 	github.com/tmc/apple v0.6.18
+	github.com/tmc/fuzztape v0.3.0
 	github.com/tmc/go-iroh v0.2.0
 	github.com/tmc/lib/apple v0.0.0
 	github.com/tmc/lib/gguf v0.1.0
