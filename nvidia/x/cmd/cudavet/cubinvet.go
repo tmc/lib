@@ -386,8 +386,10 @@ func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) 
 // decodeKernel decodes one kernel of cubin natively, or else with
 // nvdisasm.
 func decodeKernel(cubin []byte, name string) (*cudasass.Function, error) {
+	// The native decoder fails on targets it has no tables for and on
+	// words its tables do not cover; nvdisasm may know either.
 	d, err := cudasass.DecodeCUBINFunction(cubin, name)
-	if errors.Is(err, cuda.ErrUnsupported) {
+	if err != nil {
 		var nerr error
 		if d, nerr = (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, name); nerr != nil {
 			return nil, fmt.Errorf("decode %s: %v; %v", name, err, nerr)
