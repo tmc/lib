@@ -54,6 +54,11 @@ type HazardCoverage struct {
 	SharedWriteBytes int64            // bytes of shared memory written by threads
 	CopyWriteBytes   int64            // bytes of shared memory written by cp.async and bulk copies
 	Syncs            map[string]int64 // synchronization events by kind, such as "__syncthreads" or "mbarrier.wait"
+
+	// RawPointers reports whether the run checked the kernel source's
+	// accesses through raw pointers (see Launch.NoRawPointers). Without
+	// it, only the arrays the checker rewrites were checked.
+	RawPointers bool
 }
 
 // Has reports whether r contains at least one hazard of the given kind.
@@ -146,17 +151,22 @@ type Launch struct {
 	// it all the same.
 	PermissiveScopes bool
 
-	// TrackRawPointers checks every shared memory access the kernel
-	// source makes, through raw pointers too, not only the accesses to
-	// the arrays the checker can rewrite. It compiles src with clang's
-	// address sanitizer instrumentation, which calls the checker on each
-	// load and store, and leaves out every function defined in the
-	// emulator's headers or in an include directory (the C++ library's),
-	// so the emulator's own bookkeeping is not checked. Device functions
-	// src includes from its own headers are checked, unless they live
-	// under a directory named include. The emulator's headers must be
-	// included as files, not pasted into src. It needs clang.
-	TrackRawPointers bool
+	// NoRawPointers checks only the shared memory accesses to the arrays
+	// the checker can rewrite (declared __shared__ arrays and pointers
+	// cast from eg_emu_dynamic_smem), as a compiler other than clang
+	// always does.
+	//
+	// Otherwise, under clang, CheckHazards checks every shared memory
+	// access the kernel source makes, through raw pointers too. It
+	// compiles src with clang's address sanitizer instrumentation, which
+	// calls the checker on each load and store, and leaves out every
+	// function defined in the emulator's headers or in an include
+	// directory (the C++ library's), so the emulator's own bookkeeping is
+	// not checked. Device functions src includes from its own headers are
+	// checked, unless they live under a directory named include. The
+	// emulator's headers must be included as files, not pasted into src.
+	// HazardCoverage.RawPointers reports which a run did.
+	NoRawPointers bool
 }
 
 // rawPointerFlags instrument every load, store and memory intrinsic with
@@ -249,16 +259,19 @@ func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (
 	if launch.PermissiveScopes {
 		flags = append(flags, "-DEG_EMU_PERMISSIVE_SCOPES")
 	}
-	if launch.TrackRawPointers {
+	raw := false
+	if !launch.NoRawPointers {
 		cxx, err := Compiler()
 		if err != nil {
 			return nil, err
 		}
-		if fam, err := CompilerFamily(cxx); err != nil {
+		fam, err := CompilerFamily(cxx)
+		if err != nil {
 			return nil, err
-		} else if fam != "clang" {
-			return nil, fmt.Errorf("check hazards: TrackRawPointers needs clang; %s is not clang (set CXX)", cxx)
 		}
+		raw = fam == "clang"
+	}
+	if raw {
 		ignore := filepath.Join(dir, "rawignore.txt")
 		if err := os.WriteFile(ignore, []byte(rawPointerIgnore(dir)), 0o644); err != nil {
 			return nil, fmt.Errorf("write raw pointer ignore list: %w", err)
@@ -287,6 +300,7 @@ func CheckHazards(ctx context.Context, src string, launch Launch, args ...Arg) (
 	if err != nil {
 		return nil, err
 	}
+	cov.RawPointers = raw
 	return &HazardReport{Hazards: hazards, Coverage: cov}, nil
 }
 

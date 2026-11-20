@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
-// requireClang skips a test of TrackRawPointers when the compiler is not
-// clang.
+// requireClang skips a test of raw-pointer checking when the compiler is
+// not clang.
 func requireClang(t *testing.T) {
 	t.Helper()
 	cxx, err := Compiler()
@@ -20,13 +19,13 @@ func requireClang(t *testing.T) {
 		t.Skip(err)
 	}
 	if fam, _ := CompilerFamily(cxx); fam != "clang" {
-		t.Skipf("TrackRawPointers needs clang; %s is not", cxx)
+		t.Skipf("raw-pointer checking needs clang; %s is not", cxx)
 	}
 }
 
 // TestHazardRawPointers plants races that reach shared memory only
 // through raw pointers, which the source rewriting cannot see, each next
-// to a race-free twin. Each racy case is missed without TrackRawPointers
+// to a race-free twin. Each racy case is missed with NoRawPointers
 // and caught with it. An untracked host atomic (flag) orders the two
 // accesses in real time but is no GPU synchronization.
 func TestHazardRawPointers(t *testing.T) {
@@ -134,12 +133,15 @@ __global__ void k(float* out) {
 			t.Run(fmt.Sprintf("%s/raw=%v", tt.name, raw), func(t *testing.T) {
 				t.Parallel()
 				rep := checkHazards(t, tt.src, Launch{
-					Grid:             Dim3{X: 1},
-					Block:            Dim3{X: 64},
-					SharedBytes:      1024,
-					Flags:            []string{"-I", inc},
-					TrackRawPointers: raw,
+					Grid:          Dim3{X: 1},
+					Block:         Dim3{X: 64},
+					SharedBytes:   1024,
+					Flags:         []string{"-I", inc},
+					NoRawPointers: !raw,
 				}, ZeroBufferArg("out", "float", 256))
+				if rep.Coverage.RawPointers != raw {
+					t.Fatalf("Coverage.RawPointers = %v, want %v", rep.Coverage.RawPointers, raw)
+				}
 				want := tt.wantRace && raw
 				if got := rep.Has(HazardSharedRace); got != want {
 					t.Fatalf("Has(%q) = %v, want %v (hazards: %+v)", HazardSharedRace, got, want, rep.Hazards)
@@ -156,7 +158,7 @@ __global__ void k(float* out) {
 }
 
 // TestHazardRawPointersEmulatorExcluded checks that the emulator's own
-// accesses to shared memory, which TrackRawPointers would otherwise see
+// accesses to shared memory, which raw-pointer checking would otherwise see
 // as the kernel's, are not checked. The mbarriers here live in dynamic
 // shared memory that the kernel reaches through a raw pointer, and the
 // emulator writes the barrier words on every arrive and reads them on
@@ -192,10 +194,9 @@ __global__ void k(const uint32_t* in, uint32_t* out) {
     }
 }`
 	rep := checkHazards(t, src, Launch{
-		Grid:             Dim3{X: 1},
-		Block:            Dim3{X: 64},
-		SharedBytes:      4096,
-		TrackRawPointers: true,
+		Grid:        Dim3{X: 1},
+		Block:       Dim3{X: 64},
+		SharedBytes: 4096,
 	}, BufferArg("in", "uint32_t", make([]byte, 4*4*64)), ZeroBufferArg("out", "uint32_t", 4*128))
 	if len(rep.Hazards) != 0 {
 		t.Fatalf("got hazards: %+v", rep.Hazards)
@@ -206,7 +207,7 @@ __global__ void k(const uint32_t* in, uint32_t* out) {
 	}
 }
 
-// TestHazardRawPointersVerdicts checks that TrackRawPointers keeps the
+// TestHazardRawPointersVerdicts checks that raw-pointer checking keeps the
 // verdict of every asynchronous copy case, whose shared memory the kernels
 // reach through raw pointers from eg_emu_dynamic_smem: the cases that race
 // without it still race, and the rest stay clean.
@@ -231,12 +232,11 @@ func TestHazardRawPointersVerdicts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			rep, err := CheckHazards(testdeadline.Context(t), tt.src, Launch{
-				Kernel:           "k",
-				Grid:             Dim3{X: 1},
-				Block:            Dim3{X: 64},
-				SharedBytes:      2048,
-				Flags:            []string{fmt.Sprintf("-DMUT=%d", tt.mut)},
-				TrackRawPointers: true,
+				Kernel:      "k",
+				Grid:        Dim3{X: 1},
+				Block:       Dim3{X: 64},
+				SharedBytes: 2048,
+				Flags:       []string{fmt.Sprintf("-DMUT=%d", tt.mut)},
 			}, BufferArg("in", "uint32_t", make([]byte, 4*4*2*64)), ZeroBufferArg("out", "uint32_t", 4*64))
 			if errors.Is(err, ErrNoCompiler) {
 				t.Skip(err)
@@ -256,18 +256,23 @@ func TestHazardRawPointersVerdicts(t *testing.T) {
 	}
 }
 
-// TestHazardRawPointersNeedsClang checks that TrackRawPointers refuses a
-// compiler it cannot instrument rather than checking less than it says.
-func TestHazardRawPointersNeedsClang(t *testing.T) {
+// TestHazardRawPointersMode checks that a report says which mode ran:
+// raw-pointer checking under clang unless NoRawPointers is set, and the
+// rewritten arrays alone otherwise, so a clean report from another
+// compiler is not read as checking more than it did.
+func TestHazardRawPointersMode(t *testing.T) {
 	cxx, err := Compiler()
 	if err != nil {
 		t.Skip(err)
 	}
-	if fam, _ := CompilerFamily(cxx); fam == "clang" {
-		t.Skip("the compiler is clang")
+	fam, err := CompilerFamily(cxx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = CheckHazards(testdeadline.Context(t), "__global__ void k() {}", Launch{TrackRawPointers: true})
-	if err == nil || !strings.Contains(err.Error(), "needs clang") {
-		t.Fatalf("err = %v, want one saying TrackRawPointers needs clang", err)
+	for _, no := range []bool{false, true} {
+		rep := checkHazards(t, "__global__ void k() {}", Launch{NoRawPointers: no})
+		if want := fam == "clang" && !no; rep.Coverage.RawPointers != want {
+			t.Errorf("%s, NoRawPointers %v: Coverage.RawPointers = %v, want %v", fam, no, rep.Coverage.RawPointers, want)
+		}
 	}
 }

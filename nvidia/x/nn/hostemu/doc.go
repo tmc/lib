@@ -187,9 +187,13 @@
 // before threads that observe the completion of the phase the copy
 // completes. Two accesses to a byte, at least one a write, race unless the
 // later thread's clock covers the earlier access, including two lanes of
-// one warp. Only shared arrays the checker can instrument, and the copies
-// it wraps, are tracked; global memory, atomics and fences other than
-// eg_emu_fence_acq_rel are not. [HazardReport.Coverage] counts what was.
+// one warp. Under clang every shared memory access the kernel source
+// makes is tracked, through raw pointers too; with another compiler, or
+// [Launch.NoRawPointers], only the shared arrays the checker can rewrite.
+// The copies it wraps are tracked either way; global memory, atomics and
+// fences other than eg_emu_fence_acq_rel are not, nor are tensor-core
+// operand reads. [HazardReport.Coverage] counts what was and says which
+// mode ran.
 // [HazardReport.Races] gives the races as [Race] values, for tools that
 // gate on them.
 //
