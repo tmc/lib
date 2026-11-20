@@ -25,6 +25,10 @@ type Oracle struct {
 	Device     string                    `json:"device"`
 	Outputs    map[string][]TensorRecord `json:"outputs"`
 	RerunBound map[string]RerunBound     `json:"rerun_bound,omitempty"`
+	// RerunMaskRows is how many elements of a mask built from this
+	// oracle's re-run outputs may differ from the mask built from its
+	// pinned outputs. The default is 0.
+	RerunMaskRows int64 `json:"rerun_mask_rows,omitempty"`
 }
 
 // A Program identifies a program file by digest. Source "bundle" means the

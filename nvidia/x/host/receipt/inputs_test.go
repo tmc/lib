@@ -194,3 +194,5 @@ func TestNSAInputsBitForBit(t *testing.T) {
 		}
 	}
 }
+
+func removeFile(p string) error { return os.Remove(p) }
