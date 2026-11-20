@@ -305,17 +305,7 @@ type rawConfigUnion struct {
 	RoutedScalingFact float32 `json:"routed_scaling_factor"`
 
 	// Generic quantization_config object
-	QuantizationConfig *struct {
-		QuantMethod string `json:"quant_method"`
-		Method      string `json:"method"`
-		BlockSize   int    `json:"block_size"`
-		GroupSize   int    `json:"group_size"`
-		DataFormat  string `json:"data_format"`
-		WeightsDT   string `json:"weights_dtype"`
-		Fmt         string `json:"fmt"`
-		ScaleFormat string `json:"scale_format"`
-		ScaleDT     string `json:"scale_dtype"`
-	} `json:"quantization_config"`
+	QuantizationConfig json.RawMessage `json:"quantization_config"`
 
 	// Optional nested text_config for composite configs
 	TextConfig *json.RawMessage `json:"text_config"`
@@ -407,42 +397,12 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 		t.DType = DTypeBF16
 	}
 
-	// Infer QuantSpec if quantization_config is present in generic config.json.
-	if t.Quant == nil && raw.QuantizationConfig != nil {
-		qc := raw.QuantizationConfig
-		method := strings.ToLower(firstNonEmpty(qc.QuantMethod, qc.Method))
-		blockSize := firstPositive(qc.BlockSize, qc.GroupSize)
-		dataFmt := strings.ToLower(firstNonEmpty(qc.DataFormat, qc.WeightsDT, qc.Fmt))
-		scaleFmt := strings.ToLower(firstNonEmpty(qc.ScaleFormat, qc.ScaleDT))
-		if strings.Contains(method, "mxfp8") || blockSize == 32 && (strings.Contains(dataFmt, "e4m3") || strings.Contains(scaleFmt, "e8m0")) {
-			if method == "" {
-				method = "mxfp8"
-			}
-			if blockSize == 0 {
-				blockSize = 32
-			}
-			if dataFmt == "" {
-				dataFmt = "e4m3"
-			}
-			if scaleFmt == "" {
-				scaleFmt = "ue8m0"
-			}
-			t.DType = DTypeMXFP8
+	if t.Quant == nil && len(raw.QuantizationConfig) > 0 {
+		q, dt, err := parseQuantizationConfig(raw.QuantizationConfig)
+		if err != nil {
+			return nil, fmt.Errorf("quantization_config: %w", err)
 		}
-		switch method {
-		case "mxfp8":
-		case "fp8":
-			// Stored as float8 e4m3, however the scales are laid out.
-			t.DType = DTypeFP8E4M3
-		default:
-			return nil, fmt.Errorf("quantization_config: unsupported quant_method %q", method)
-		}
-		t.Quant = &QuantSpec{
-			Method:      method,
-			BlockSize:   blockSize,
-			DataFormat:  dataFmt,
-			ScaleFormat: scaleFmt,
-		}
+		t.Quant, t.DType = q, dt
 	}
 	if t.DType == DTypeMXFP8 && t.Quant == nil {
 		t.Quant = &QuantSpec{
@@ -531,6 +491,86 @@ func ParseTopologyJSON(r io.Reader) (*Topology, error) {
 	}
 
 	return t, nil
+}
+
+// quantizationConfig is the subset of a config.json quantization_config
+// that mk reads.
+type quantizationConfig struct {
+	QuantMethod       string          `json:"quant_method"`
+	Method            string          `json:"method"`
+	Mode              string          `json:"mode"`
+	Bits              int             `json:"bits"`
+	GroupSize         int             `json:"group_size"`
+	BlockSize         int             `json:"block_size"`
+	Fmt               string          `json:"fmt"`
+	DataFormat        string          `json:"data_format"`
+	ScaleFormat       string          `json:"scale_format"`
+	ActivationScheme  string          `json:"activation_scheme"`
+	WeightBlockSize   json.RawMessage `json:"weight_block_size"`
+	WeightPerTensor   *bool           `json:"weight_per_tensor"`
+	ActPerTensor      *bool           `json:"act_per_tensor"`
+	ModulesNotConvert []string        `json:"modules_to_not_convert"`
+}
+
+// parseQuantizationConfig maps a config.json quantization_config to the
+// QuantSpec and weight dtype mk executes, refusing any configuration mk
+// cannot execute exactly: an unknown method or key, block- or
+// channel-scaled fp8, fp8 activation quantization, and modules left
+// unconverted. The method is quant_method, method or mode.
+func parseQuantizationConfig(data json.RawMessage) (*QuantSpec, DType, error) {
+	var qc quantizationConfig
+	if err := json.Unmarshal(data, &qc); err != nil {
+		return nil, "", err
+	}
+	method := strings.ToLower(firstNonEmpty(qc.QuantMethod, qc.Method, qc.Mode))
+	switch method {
+	case "mxfp8", "fp8":
+	case "":
+		return nil, "", fmt.Errorf("no quant_method, method or mode (bits %d, group_size %d); mk executes mxfp8 and per-tensor fp8", qc.Bits, qc.GroupSize)
+	default:
+		return nil, "", fmt.Errorf("unsupported method %q; mk executes mxfp8 and per-tensor fp8", method)
+	}
+	// A key mk does not know may change what the weights mean.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(new(quantizationConfig)); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", method, err)
+	}
+	dataFmt := strings.ToLower(firstNonEmpty(qc.Fmt, qc.DataFormat))
+	switch {
+	case qc.Bits != 0 && qc.Bits != 8:
+		return nil, "", fmt.Errorf("%s with bits %d: want 8", method, qc.Bits)
+	case dataFmt != "" && dataFmt != "e4m3" && dataFmt != "float8_e4m3fn":
+		return nil, "", fmt.Errorf("%s with data format %q: mk stores e4m3", method, dataFmt)
+	case qc.ActivationScheme != "" || qc.ActPerTensor != nil:
+		return nil, "", fmt.Errorf("%s with activation quantization (activation_scheme %q): mk does not quantize activations", method, qc.ActivationScheme)
+	case len(qc.ModulesNotConvert) > 0:
+		return nil, "", fmt.Errorf("%s with modules_to_not_convert: mk quantizes the tensors its topology names, not per-module exceptions", method)
+	case len(qc.WeightBlockSize) > 0 && string(qc.WeightBlockSize) != "null":
+		return nil, "", fmt.Errorf("%s with weight_block_size %s: block-scaled weights other than mxfp8 are not executed", method, qc.WeightBlockSize)
+	}
+	if method == "mxfp8" {
+		block := firstPositive(qc.GroupSize, qc.BlockSize, 32)
+		if block != 32 {
+			return nil, "", fmt.Errorf("mxfp8 with group size %d: want 32", block)
+		}
+		if f := strings.ToLower(qc.ScaleFormat); f != "" && f != "ue8m0" && f != "e8m0" {
+			return nil, "", fmt.Errorf("mxfp8 with scale format %q: want ue8m0", qc.ScaleFormat)
+		}
+		if qc.WeightPerTensor != nil {
+			return nil, "", errors.New("mxfp8 with weight_per_tensor: mxfp8 scales are per 32-element block")
+		}
+		return &QuantSpec{Method: "mxfp8", BlockSize: 32, DataFormat: "e4m3", ScaleFormat: "ue8m0"}, DTypeMXFP8, nil
+	}
+	switch {
+	case qc.WeightPerTensor != nil && !*qc.WeightPerTensor:
+		return nil, "", errors.New("fp8 with per-channel weight scales (weight_per_tensor false): mk executes per-tensor fp8 scales only")
+	case qc.GroupSize != 0 || qc.BlockSize != 0:
+		return nil, "", fmt.Errorf("fp8 with group size %d: mk executes per-tensor fp8 scales only", firstPositive(qc.GroupSize, qc.BlockSize))
+	case qc.ScaleFormat != "":
+		return nil, "", fmt.Errorf("fp8 with scale format %q: no mk loader reads fp8 scale formats", qc.ScaleFormat)
+	}
+	return &QuantSpec{Method: "fp8", DataFormat: "e4m3"}, DTypeFP8E4M3, nil
 }
 
 // parseActivation maps an mk or transformers activation name to an ActKind.
@@ -1324,6 +1364,12 @@ func (t *Topology) validateQuant() error {
 		}
 		if f := strings.ToLower(q.DataFormat); f != "" && f != "e4m3" && f != "float8_e4m3fn" {
 			return fmt.Errorf("quant.data_format %q: fp8 stores e4m3", q.DataFormat)
+		}
+		if q.ScaleFormat != "" {
+			return fmt.Errorf("quant.scale_format %q: no mk loader reads fp8 scale formats", q.ScaleFormat)
+		}
+		if q.BlockSize != 0 {
+			return fmt.Errorf("quant.block_size %d: mk executes per-tensor fp8 scales only", q.BlockSize)
 		}
 	default:
 		return fmt.Errorf("unsupported quant.method %q", q.Method)

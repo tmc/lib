@@ -32,7 +32,19 @@ func TestParseTopologyStrict(t *testing.T) {
 		{"mxfp8 wrong data format", `{` + nativeHead + `,"dtype":"mxfp8","quant":{"method":"mxfp8","block_size":32,"data_format":"e5m2"}}`, `quant.data_format "e5m2"`, nil},
 		{"mxfp8 wrong scale format", `{` + nativeHead + `,"dtype":"mxfp8","quant":{"method":"mxfp8","block_size":32,"scale_format":"fp32"}}`, `quant.scale_format "fp32"`, nil},
 		{"config fp8", `{` + configHead + `,"torch_dtype":"bfloat16","quantization_config":{"quant_method":"fp8"}}`, "", func(t *Topology) bool { return t.DType == DTypeFP8E4M3 && t.Quant.Method == "fp8" }},
-		{"config awq", `{` + configHead + `,"quantization_config":{"quant_method":"awq"}}`, `unsupported quant_method "awq"`, nil},
+		{"config awq", `{` + configHead + `,"quantization_config":{"bits":4,"group_size":128,"quant_method":"awq","version":"gemm","zero_point":true}}`, `unsupported method "awq"`, nil},
+		{"config mxfp8 mode", `{` + configHead + `,"torch_dtype":"bfloat16","quantization_config":{"group_size":32,"bits":8,"mode":"mxfp8"}}`, "", func(t *Topology) bool {
+			return t.DType == DTypeMXFP8 && t.Quant.Method == "mxfp8" && t.Quant.BlockSize == 32 && t.Quant.ScaleFormat == "ue8m0"
+		}},
+		{"config mxfp8 group 64", `{` + configHead + `,"quantization_config":{"group_size":64,"bits":8,"mode":"mxfp8"}}`, "group size 64", nil},
+		{"config 4-bit no method", `{` + configHead + `,"quantization_config":{"group_size":64,"bits":4}}`, "no quant_method, method or mode", nil},
+		{"config fp8 per-channel", `{` + configHead + `,"quantization_config":{"quant_method":"fp8","weight_per_tensor":false}}`, "per-channel", nil},
+		{"config fp8 block", `{` + configHead + `,"quantization_config":{"quant_method":"fp8","fmt":"e4m3","weight_block_size":[128,128]}}`, "weight_block_size [128,128]", nil},
+		{"config fp8 dynamic activations", `{` + configHead + `,"quantization_config":{"quant_method":"fp8","activation_scheme":"dynamic"}}`, "activation", nil},
+		{"config fp8 unknown key", `{` + configHead + `,"quantization_config":{"quant_method":"fp8","strategy":"channel"}}`, `unknown field "strategy"`, nil},
+		{"config fp8 skips modules", `{` + configHead + `,"quantization_config":{"quant_method":"fp8","modules_to_not_convert":["lm_head"]}}`, "modules_to_not_convert", nil},
+		{"native fp8 scale format", `{` + nativeHead + `,"dtype":"fp8_e4m3","quant":{"method":"fp8","scale_format":"f32"}}`, "no mk loader reads fp8 scale formats", nil},
+		{"native fp8 block", `{` + nativeHead + `,"dtype":"fp8_e4m3","quant":{"method":"fp8","block_size":128}}`, "per-tensor fp8 scales only", nil},
 		{"native fp8 without quant", `{` + nativeHead + `,"dtype":"fp8_e4m3"}`, "needs quant.method fp8", nil},
 		{"native unknown quant", `{` + nativeHead + `,"quant":{"method":"int4"}}`, `unsupported quant.method "int4"`, nil},
 	}
