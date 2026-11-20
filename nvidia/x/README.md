@@ -20,6 +20,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [compile/nvjitlink](compile/nvjitlink/) | Package nvjitlink links device PTX, CUBIN, fatbin, and LTO-IR inputs via libnvJitLink. |
 | [compile/nvrtc](compile/nvrtc/) | Package nvrtc compiles CUDA C++ sources via libnvrtc and provides a content-addressed on-disk artifact cache for compiled PTX, CUBIN, and LTO-IR outputs. |
 | [compile/nvvm](compile/nvvm/) | Package nvvm lowers NVVM IR modules and compiles them to PTX via libnvvm, including address-space def-use specialization passes. |
+| [compile/ptxcubin](compile/ptxcubin/) | Package ptxcubin compiles PTX to a CUBIN for one physical target. |
 | [cuda](cuda/) | Package cuda provides Idiomatic Go device, context, stream, event, module, memory, kernel launch, data-type, and capability-sentinel primitives over the NVIDIA CUDA Driver API. |
 | [cuda/cublaslt](cuda/cublaslt/) | Package cublaslt provides an owning cuBLASLt matrix multiplication engine. |
 | [cuda/cudatest](cuda/cudatest/) | Package cudatest provides owned CUDA device fixtures, toolchain provenance helpers, liveness controls, event-timed benchmarks, write-domain coverage contracts, PTX memory-model litmus tests, and device struct layout checks. |
