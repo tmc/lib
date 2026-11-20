@@ -122,7 +122,7 @@ func TestThirdPartyCubinNative(t *testing.T) {
 	// 1. Optional CuTeDSL vectorized cubin (aligned), if locally regenerated via gen.sh.
 	const cuteVecPath = "../testdata/thirdparty/cutedsl_add_vec4.cubin.hex"
 	if _, err := os.Stat(cuteVecPath); err == nil {
-		rep, err := vetCubinFile(cuteVecPath, "", "", HostLaunchSpec{}, "")
+		rep, err := vetCubinFile(cuteVecPath, cubinOptions{DynSmem: -1})
 		if err != nil {
 			t.Fatal(err)
 		}

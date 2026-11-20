@@ -70,7 +70,7 @@ func TestThirdPartyFixturesProvenance(t *testing.T) {
 			}
 		}
 
-		rep, err := vetCubinFile(cubinHexPath, sassPath, "", HostLaunchSpec{}, "")
+		rep, err := vetCubinFile(cubinHexPath, cubinOptions{SASSPath: sassPath, DynSmem: -1})
 		if err != nil {
 			t.Fatalf("%s: vetCubinFile: %v", stem, err)
 		}
@@ -111,7 +111,7 @@ func TestThirdPartyFixturesProvenance(t *testing.T) {
 	if err := os.WriteFile(mutCubin, mutated, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := vetCubinFile(mutCubin, filepath.Join(dir, "triton_add_vec4.sass"), "", HostLaunchSpec{}, ""); err == nil || !strings.Contains(err.Error(), "disagrees with .text.") {
+	if _, err := vetCubinFile(mutCubin, cubinOptions{SASSPath: filepath.Join(dir, "triton_add_vec4.sass"), DynSmem: -1}); err == nil || !strings.Contains(err.Error(), "disagrees with .text.") {
 		t.Fatalf("corrupted .text byte got err=%v, want encoding disagreement", err)
 	}
 
@@ -135,7 +135,7 @@ func TestThirdPartyFixturesProvenance(t *testing.T) {
 	if err := os.WriteFile(strippedSASS, []byte(strings.Join(stripped, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := vetCubinFile(filepath.Join(dir, "triton_add_vec4.cubin.hex"), strippedSASS, "", HostLaunchSpec{}, "4,0,0"); err == nil || !strings.Contains(err.Error(), "lists 39 instructions, .text.add_kernel has 40") {
+	if _, err := vetCubinFile(filepath.Join(dir, "triton_add_vec4.cubin.hex"), cubinOptions{SASSPath: strippedSASS, Offsets: "4,0,0", DynSmem: -1}); err == nil || !strings.Contains(err.Error(), "lists 39 instructions, .text.add_kernel has 40") {
 		t.Fatalf("stripped .sass got err=%v, want instruction count mismatch", err)
 	}
 }

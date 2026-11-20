@@ -3,7 +3,9 @@
 // Checks:
 //
 //	cargalign          kernel parameter layouts that disagree with cudakernel.Schema
+//	cubinabi           a //cuda:cubin directive's launch facts that disagree with .nv.info
 //	cubinalign         a launch pointer offset that a kernel's SASS cannot load aligned
+//	cubinkernel        a kernel-side defect in a cubin a //cuda:cubin directive names
 //	unpinned           Go memory handed to asynchronous DMA without a runtime.Pinner
 //	leak               handles created and never released
 //
@@ -57,17 +59,28 @@
 //
 // Usage:
 //
-//	cudavet [flags] package...
-//	cudavet cubin [flags] file.cubin
+//	cudavet [-checks list] [flags] package...
+//	cudavet cubin [-checks list] [flags] file.cubin
 //
 // The package checks take the flags of golang.org/x/tools/go/analysis/multichecker,
-// so a single check runs as, for example,
+// including -json and -fix. -checks names the checks to run, comma-separated:
 //
-//	cudavet -cargalign ./...
+//	cudavet -checks cargalign,leak ./...
 //
 // The cubin subcommand checks a compiled .cubin, .cubin.hex, or .fatbin image
-// directly against launch parameter sizes, register/shared-memory budgets,
-// block shape, and pointer byte offsets without Go source files.
+// without Go source files: launch parameter sizes, register and
+// shared-memory budgets, block shape, pointer byte offsets, the target, the
+// hardware limits, and the kernel's SASS (asynchronous copies read before
+// they complete, registers past EIATTR_REGCOUNT), and, with -base, bounded
+// SASS equivalence with another compilation. Each finding has a position
+// (file:kernel+0xPC), a check name, a severity and a message; -json writes
+// them as the "findings" array. A finding is an error only when the check
+// proves the defect. One it cannot decide is reported as unknown and does
+// not fail the run. Run "cudavet cubin -h" for the list of checks.
+//
+// cubinkernel runs the cubin checks that need no launch facts (headroom,
+// resources, asyncwait) on each cubin a //cuda:cubin directive names, so
+// "cudavet ./..." reaches them too; -checks with those names selects them.
 //
 // cargalign computes no offsets of its own. Every offset it reports comes
 // from [cudakernel.NewSchema], so that kernel parameter alignment has one
@@ -75,7 +88,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/multichecker"
@@ -85,6 +101,7 @@ var analyzers = []*analysis.Analyzer{
 	cargalignAnalyzer,
 	cubinABIAnalyzer,
 	cubinAlignAnalyzer,
+	cubinKernelAnalyzer,
 	unpinnedAnalyzer,
 	leakAnalyzer,
 
@@ -141,5 +158,77 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "cubin" {
 		os.Exit(runCubinVet(os.Args[2:], os.Stdout, os.Stderr))
 	}
-	multichecker.Main(analyzers...)
+	as, args, err := selectChecks(analyzers, os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cudavet: %v\n", err)
+		os.Exit(2)
+	}
+	os.Args = append(os.Args[:1], args...)
+	multichecker.Main(as...)
+}
+
+// selectChecks removes a -checks flag from args and returns the analyzers
+// it names. A cubin check name in the list selects cubinkernel, running
+// only the named cubin checks. Without -checks, every analyzer runs.
+func selectChecks(all []*analysis.Analyzer, args []string) ([]*analysis.Analyzer, []string, error) {
+	var list string
+	found := false
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !strings.HasPrefix(a, "-") || name != "checks" {
+			rest = append(rest, a)
+			continue
+		}
+		if !hasVal {
+			if i+1 == len(args) {
+				return nil, nil, fmt.Errorf("-checks needs a value")
+			}
+			i++
+			val = args[i]
+		}
+		list, found = val, true
+	}
+	if !found {
+		return all, rest, nil
+	}
+	var known []string
+	for _, a := range all {
+		known = append(known, a.Name)
+	}
+	known = append(known, kernelSide...)
+	set, err := parseChecks(list, known)
+	if err != nil {
+		return nil, nil, fmt.Errorf("-checks: %v", err)
+	}
+	if set == nil {
+		return all, rest, nil
+	}
+	var out []*analysis.Analyzer
+	for _, a := range all {
+		if set[a.Name] {
+			out = append(out, a)
+		}
+	}
+	var kc checkSet
+	for _, name := range kernelSide {
+		if set[name] {
+			if kc == nil {
+				kc = make(checkSet)
+			}
+			kc[name] = true
+		}
+	}
+	if kc != nil {
+		kernelChecks = kc
+		if !slices.Contains(out, cubinKernelAnalyzer) {
+			out = append(out, cubinKernelAnalyzer)
+		}
+	}
+	return out, rest, nil
 }

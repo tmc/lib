@@ -35,7 +35,7 @@ func thirdPartyHardwareVerdict(target string, getenv func(string) string) error 
 	return nil
 }
 
-const cubinVetUsage = "usage: cudavet cubin [-json] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-regs N] [-block X[,Y,Z]] <file.cubin|file.fatbin>"
+const cubinVetUsage = "usage: cudavet cubin [-json] [-checks LIST] [-arch ARCH] [-kernel NAME] [-sass FILE] [-params SIZES] [-offsets OFFSETS] [-param-bytes N] [-smem N] [-dyn-smem N] [-regs N] [-block X[,Y,Z]] [-device CC] [-base FILE] <file.cubin|file.fatbin>"
 
 // CubinVetReport is the JSON output of "cudavet cubin -json".
 type CubinVetReport struct {
@@ -46,9 +46,14 @@ type CubinVetReport struct {
 	EncodingsVerified bool             `json:"encodings_verified,omitempty"`
 	OK                bool             `json:"ok"`
 	Kernels           []CubinVetKernel `json:"kernels"`
+
+	// Findings lists every finding of every check, errors and unknowns,
+	// in kernel order.
+	Findings []Finding `json:"findings"`
 }
 
 // CubinVetKernel summarizes launch-site checks for one kernel in a cubin.
+// Diagnostics holds the messages of the kernel's error findings.
 type CubinVetKernel struct {
 	Name        string          `json:"name"`
 	Registers   int             `json:"registers"`
@@ -72,10 +77,23 @@ type CubinVetParam struct {
 	FaultOpcode   string `json:"fault_opcode,omitempty"`
 }
 
+// cubinOptions are the flags of "cudavet cubin".
+type cubinOptions struct {
+	SASSPath string // nvdisasm listing, or "" for a sidecar or native decoding
+	Arch     string // target to select from a fatbin
+	Offsets  string // -offsets
+	Spec     HostLaunchSpec
+	Checks   checkSet
+	Device   string // compute capability the cubin must run on, or ""
+	DynSmem  int64  // dynamic shared memory bytes, or -1 when unknown
+	Base     string // listing or cubin to compare with, or ""
+}
+
 func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("cubin", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "write JSON report to standard output")
+	checksFlag := fs.String("checks", "", "comma-separated checks to run (default all): "+strings.Join(cubinCheckNames(), ","))
 	archFlag := fs.String("arch", "", "select target architecture from a multi-arch .fatbin (e.g. sm_121a)")
 	kernelName := fs.String("kernel", "", "check only the named kernel")
 	sassFile := fs.String("sass", "", "nvdisasm listing for the cubin")
@@ -83,11 +101,18 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	offsetsFlag := fs.String("offsets", "", "pointer byte offsets into allocations, positional (4,0,0) or ordinal=bytes (0=4)")
 	paramBytes := fs.Int("param-bytes", 0, "expected total parameter buffer bytes")
 	smemLimit := fs.Int("smem", 0, "host shared-memory budget in bytes")
+	dynSmem := fs.Int64("dyn-smem", -1, "dynamic shared memory bytes the launch passes (default unknown)")
 	maxRegs := fs.Int("regs", 0, "host register limit per thread")
 	blockFlag := fs.String("block", "", "expected block dimensions X or X,Y,Z")
+	device := fs.String("device", "", "compute capability the cubin must run on (e.g. 12.1)")
+	base := fs.String("base", "", "listing or cubin to check SASS equivalence against")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, cubinVetUsage)
 		fs.PrintDefaults()
+		fmt.Fprintln(stderr, "\nChecks:")
+		for _, c := range cubinChecks {
+			fmt.Fprintf(stderr, "  %-10s %s\n", c.name, c.doc)
+		}
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -99,7 +124,7 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, cubinVetUsage)
 		return 2
 	}
-	if *paramBytes < 0 || *smemLimit < 0 || *maxRegs < 0 {
+	if *paramBytes < 0 || *smemLimit < 0 || *maxRegs < 0 || *dynSmem < -1 {
 		fmt.Fprintln(stderr, "cudavet cubin: negative budget flag")
 		return 2
 	}
@@ -108,19 +133,37 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	fs.Visit(func(f *flag.Flag) {
 		visited[f.Name] = true
 	})
-	for _, nonEmpty := range []string{"params", "offsets", "block", "sass", "arch", "kernel"} {
+	for _, nonEmpty := range []string{"params", "offsets", "block", "sass", "arch", "kernel", "device", "base", "checks"} {
 		if visited[nonEmpty] && strings.TrimSpace(fs.Lookup(nonEmpty).Value.String()) == "" {
 			fmt.Fprintf(stderr, "cudavet cubin: -%s cannot be empty\n", nonEmpty)
 			return 2
 		}
 	}
 
-	var spec HostLaunchSpec
+	opts := cubinOptions{
+		SASSPath: *sassFile,
+		Arch:     *archFlag,
+		Offsets:  *offsetsFlag,
+		Device:   *device,
+		DynSmem:  *dynSmem,
+		Base:     *base,
+	}
+	var err error
+	if opts.Checks, err = parseChecks(*checksFlag, cubinCheckNames()); err != nil {
+		fmt.Fprintf(stderr, "cudavet cubin: -checks: %v\n", err)
+		return 2
+	}
+	if opts.Device != "" {
+		if _, _, err := parseDevice(opts.Device); err != nil {
+			fmt.Fprintf(stderr, "cudavet cubin: -device: %v\n", err)
+			return 2
+		}
+	}
+	spec := &opts.Spec
 	spec.KernelName = *kernelName
 	spec.ParamBytes = *paramBytes
 	spec.SharedMemLimit = *smemLimit
 	spec.MaxRegs = *maxRegs
-
 	if *paramsFlag != "" {
 		sizes, err := parsePositiveInts(*paramsFlag)
 		if err != nil {
@@ -138,8 +181,7 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 		spec.BlockDim = dim
 	}
 
-	cubinPath := fs.Arg(0)
-	rep, err := vetCubinFile(cubinPath, *sassFile, *archFlag, spec, *offsetsFlag)
+	rep, err := vetCubinFile(fs.Arg(0), opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "cudavet cubin: %v\n", err)
 		return 2
@@ -161,95 +203,93 @@ func runCubinVet(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func vetCubinFile(cubinPath, sassPath, archFilter string, spec HostLaunchSpec, offsetsSpec string) (*CubinVetReport, error) {
+// vetCubinFile runs the selected checks on every kernel of the cubin at
+// cubinPath, or on the one -kernel names.
+func vetCubinFile(cubinPath string, opts cubinOptions) (*CubinVetReport, error) {
+	base := filepath.Base(cubinPath)
 	raw, err := readCubinBytes(cubinPath)
 	if err != nil {
 		return nil, err
 	}
-	data, err := selectCubinFromImage(raw, archFilter, filepath.Base(cubinPath))
+	data, err := selectCubinFromImage(raw, opts.Arch, base)
 	if err != nil {
 		return nil, err
 	}
 	sm, err := elfinspect.Arch(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", filepath.Base(cubinPath), err)
+		return nil, fmt.Errorf("open %s: %w", base, err)
 	}
 	ef, err := elfinspect.OpenCubin(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", filepath.Base(cubinPath), err)
+		return nil, fmt.Errorf("open %s: %w", base, err)
 	}
 	defer ef.Close()
 
 	ks, err := elfinspect.Kernels(ef)
 	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", filepath.Base(cubinPath), err)
+		return nil, fmt.Errorf("decode %s: %w", base, err)
 	}
 	if len(ks) == 0 {
-		return nil, fmt.Errorf("%s has no kernels", filepath.Base(cubinPath))
+		return nil, fmt.Errorf("%s has no kernels", base)
 	}
 
 	var selected []elfinspect.Kernel
 	for _, k := range ks {
-		if spec.KernelName == "" || k.Name == spec.KernelName {
+		if opts.Spec.KernelName == "" || k.Name == opts.Spec.KernelName {
 			selected = append(selected, k)
 		}
 	}
 	if len(selected) == 0 {
-		return nil, fmt.Errorf("kernel %q not found in %s", spec.KernelName, filepath.Base(cubinPath))
+		return nil, fmt.Errorf("kernel %q not found in %s", opts.Spec.KernelName, base)
 	}
 
 	im, err := cudasass.OpenCubin(data)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", filepath.Base(cubinPath), err)
+		return nil, fmt.Errorf("open %s: %w", base, err)
 	}
 
-	var (
-		dis         *cudasass.Disassembly
-		encVerified bool
-		sidecarPath = cubinListingPath(cubinPath)
-		haveSidecar = false
-		needDisasm  = offsetsSpec != "" || sassPath != ""
-	)
-	if sassPath == "" {
-		if _, err := os.Stat(sidecarPath); err == nil {
-			haveSidecar = true
+	// A listing given with -sass or found beside the cubin is used, and
+	// checked against the code. Without one, a kernel is decoded only if a
+	// selected check needs its SASS. -offsets and -sass need it: their
+	// failure to decode is an error, where for the other checks it is an
+	// unknown.
+	var listing *cudasass.Disassembly
+	listingPath := opts.SASSPath
+	if listingPath == "" {
+		if p := cubinListingPath(cubinPath); fileExists(p) {
+			listingPath = p
 		}
 	}
-	if sassPath != "" || haveSidecar {
-		p := sassPath
-		if p == "" {
-			p = sidecarPath
-		}
-		text, err := os.ReadFile(p)
+	if listingPath != "" {
+		text, err := os.ReadFile(listingPath)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", filepath.Base(p), err)
+			return nil, fmt.Errorf("read %s: %w", filepath.Base(listingPath), err)
 		}
-		dis, err = cudasass.ParseString(string(text))
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", filepath.Base(p), err)
-		}
-	} else if needDisasm {
-		dis, err = cudasass.DecodeCUBIN(data)
-		if errors.Is(err, cuda.ErrUnsupported) {
-			dis, err = (cudasass.NvdisasmSource{}).DisassembleCUBIN(data)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("disassemble %s: %w (or supply -sass)", filepath.Base(cubinPath), err)
+		if listing, err = cudasass.ParseString(string(text)); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", filepath.Base(listingPath), err)
 		}
 	}
+	needSASS := opts.Offsets != "" && opts.Checks.has("align") || opts.Checks.has("equiv") && opts.Base != ""
+	for _, c := range cubinChecks {
+		needSASS = needSASS || c.sass && opts.Checks.has(c.name) && c.name != "align"
+	}
+	mustSASS := opts.Offsets != "" || opts.SASSPath != ""
 
 	sum := sha256.Sum256(data)
 	rep := &CubinVetReport{
-		File:   filepath.Base(cubinPath),
-		SHA256: hex.EncodeToString(sum[:]),
-		SM:     sm,
-		OK:     true,
+		File:     base,
+		SHA256:   hex.EncodeToString(sum[:]),
+		SM:       sm,
+		OK:       true,
+		Findings: []Finding{},
 	}
-	if t, err := cudasass.ReadTarget(bytes.NewReader(data)); err == nil && t.SM != 0 {
-		rep.Target = t.String()
+	target, _ := cudasass.ReadTarget(bytes.NewReader(data))
+	if target.SM != 0 {
+		rep.Target = target.String()
 	}
 
-	allEncVerified := dis != nil
+	encVerified := true
+	var after cudasass.Disassembly
 	for _, k := range selected {
 		kr := CubinVetKernel{
 			Name:        k.Name,
@@ -261,79 +301,183 @@ func vetCubinFile(cubinPath, sassPath, archFilter string, spec HostLaunchSpec, o
 			OK:          true,
 		}
 		for _, p := range k.Params {
-			kr.Params = append(kr.Params, CubinVetParam{
-				Ordinal: p.Ordinal,
-				Offset:  p.Offset,
-				Size:    p.Size,
-			})
+			kr.Params = append(kr.Params, CubinVetParam{Ordinal: p.Ordinal, Offset: p.Offset, Size: p.Size})
 		}
-
-		var offsets map[int]int64
-		if offsetsSpec != "" {
-			offsets, err = parseLaunchOffsets(offsetsSpec, len(k.Params))
-			if err != nil {
+		u := &kernelUnit{file: base, image: im, k: k, sm: sm, target: target, opts: &opts, kr: &kr, first: len(rep.Kernels) == 0}
+		if opts.Offsets != "" {
+			if u.offsets, err = parseLaunchOffsets(opts.Offsets, len(k.Params)); err != nil {
 				return nil, fmt.Errorf("-offsets: %w", err)
 			}
 		}
 
-		kr.Diagnostics = append(kr.Diagnostics, CheckLaunchABI(spec, k)...)
-		if len(spec.ParamSizes) > 0 && len(k.Params) == 0 {
-			kr.Diagnostics = append(kr.Diagnostics, fmt.Sprintf("kernel %s: host passes %d params, cubin .nv.info has 0",
-				k.Name, len(spec.ParamSizes)))
-		}
-		if spec.BlockDim != [3]int{} {
-			threads := int64(spec.BlockDim[0]) * int64(spec.BlockDim[1]) * int64(spec.BlockDim[2])
-			if threads > 1024 {
-				kr.Diagnostics = append(kr.Diagnostics, fmt.Sprintf("kernel %s: host block %v (%d threads) exceeds 1024-thread CTA limit",
-					k.Name, spec.BlockDim, threads))
-			}
-			if k.MaxNTID != [3]int{} {
-				maxThreads := int64(k.MaxNTID[0]) * int64(k.MaxNTID[1]) * int64(k.MaxNTID[2])
-				if threads > maxThreads {
-					kr.Diagnostics = append(kr.Diagnostics, fmt.Sprintf("kernel %s: host block %v (%d threads) exceeds cubin EIATTR_MAX_THREADS %v (%d threads)",
-						k.Name, spec.BlockDim, threads, k.MaxNTID, maxThreads))
-				}
-			}
-		}
-
-		if dis != nil {
-			fn := dis.Function(k.Name)
-			if fn == nil {
+		switch {
+		case listing != nil:
+			u.fn = listing.Function(k.Name)
+			if u.fn == nil {
 				return nil, fmt.Errorf("SASS listing has no function %s", k.Name)
 			}
-			verified, err := verifySectionEncodings(ef.Section(".text."+k.Name), fn, sm)
-			if err != nil {
-				return nil, fmt.Errorf("SASS listing does not match %s: %w", filepath.Base(cubinPath), err)
+		case needSASS || mustSASS:
+			u.fn, u.sassErr = decodeKernel(data, k.Name)
+			if u.sassErr != nil && mustSASS {
+				return nil, fmt.Errorf("disassemble %s: %w (or supply -sass)", base, u.sassErr)
 			}
-			allEncVerified = allEncVerified && verified
-
-			diags, err := populateAndCheckAlign(im, fn, k, &kr, offsets, filepath.Base(cubinPath))
+		}
+		if u.fn != nil {
+			verified, err := verifySectionEncodings(ef.Section(".text."+k.Name), u.fn, sm)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("SASS listing does not match %s: %w", base, err)
 			}
-			kr.Diagnostics = append(kr.Diagnostics, diags...)
+			encVerified = encVerified && verified
+			after.Functions = append(after.Functions, u.fn)
+		} else {
+			encVerified = false
 		}
 
+		var noSASS []string
+		for _, c := range cubinChecks {
+			if c.run == nil || !opts.Checks.has(c.name) {
+				continue
+			}
+			if c.sass && u.fn == nil {
+				if c.name != "align" || u.offsets != nil {
+					noSASS = append(noSASS, c.name)
+				}
+				continue
+			}
+			c.run(u)
+		}
+		if len(noSASS) > 0 && u.sassErr != nil {
+			u.unknownf("sass", -1, "%s not run: %v", strings.Join(noSASS, ", "), u.sassErr)
+		}
+		for _, f := range u.findings {
+			if f.Severity == SeverityError {
+				if f.Kernel == "" {
+					rep.OK = false
+					continue
+				}
+				kr.Diagnostics = append(kr.Diagnostics, f.Message)
+			}
+		}
 		if len(kr.Diagnostics) > 0 {
 			kr.OK = false
 			rep.OK = false
 		}
 		rep.Kernels = append(rep.Kernels, kr)
+		rep.Findings = append(rep.Findings, u.findings...)
 	}
-	if dis != nil {
-		encVerified = allEncVerified
+	rep.EncodingsVerified = encVerified && len(after.Functions) > 0
+
+	if opts.Base != "" && opts.Checks.has("equiv") {
+		after.Target = rep.Target
+		fs, err := checkEquiv(base, opts.Base, &after, selected)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range fs {
+			if f.Severity == SeverityError {
+				rep.OK = false
+			}
+		}
+		rep.Findings = append(rep.Findings, fs...)
 	}
-	rep.EncodingsVerified = encVerified
 	return rep, nil
 }
 
-func populateAndCheckAlign(im *cudasass.CubinImage, fn *cudasass.Function, k elfinspect.Kernel, kr *CubinVetKernel, offsets map[int]int64, baseName string) ([]string, error) {
-	acc, err := cudasass.AlignedAccesses(fn, k)
-	if err != nil && k.ParamBank != 0 {
+// decodeKernel decodes one kernel of cubin natively, or else with
+// nvdisasm.
+func decodeKernel(cubin []byte, name string) (*cudasass.Function, error) {
+	d, err := cudasass.DecodeCUBINFunction(cubin, name)
+	if errors.Is(err, cuda.ErrUnsupported) {
+		var nerr error
+		if d, nerr = (cudasass.NvdisasmSource{}).DisassembleFunction(cubin, name); nerr != nil {
+			return nil, fmt.Errorf("decode %s: %v; %v", name, err, nerr)
+		}
+		err = nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	contract, err := im.Contract(fn, k.Name)
+	fn := d.Function(name)
+	if fn == nil {
+		return nil, fmt.Errorf("disassembly has no function %s", name)
+	}
+	return fn, nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// checkEquiv compares the kernels of after with those of the listing or
+// cubin at basePath. A function proved different is an error; one the
+// model cannot decide is an unknown.
+func checkEquiv(file, basePath string, after *cudasass.Disassembly, kernels []elfinspect.Kernel) ([]Finding, error) {
+	before, err := readDisassembly(basePath)
 	if err != nil {
+		return nil, fmt.Errorf("-base: %w", err)
+	}
+	want := make(map[string]bool)
+	for _, k := range kernels {
+		want[k.Name] = true
+	}
+	var fns []*cudasass.Function
+	for _, fn := range before.Functions {
+		if want[fn.Name] {
+			fns = append(fns, fn)
+		}
+	}
+	before.Functions = fns
+	var out []Finding
+	for _, r := range cudasass.CompareAll(before, after) {
+		f := Finding{Posn: file + ":" + r.Function, Check: "equiv", Kernel: r.Function}
+		switch r.Verdict {
+		case cudasass.Equal:
+			continue
+		case cudasass.Different:
+			f.Severity = SeverityError
+			if r.After != 0 || r.Before != 0 {
+				f.PC = fmt.Sprintf("%#x", r.After)
+				f.Posn += "+" + f.PC
+			}
+		default:
+			f.Severity = SeverityUnknown
+		}
+		f.Message = strings.TrimPrefix(r.String(), r.Function+": ")
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// readDisassembly reads a listing, or decodes a cubin.
+func readDisassembly(path string) (*cudasass.Disassembly, error) {
+	raw, err := readCubinBytes(path)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(raw, []byte("\x7fELF")) {
+		d, err := cudasass.ParseString(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", filepath.Base(path), err)
+		}
+		return d, nil
+	}
+	if p := cubinListingPath(path); fileExists(p) {
+		return readDisassembly(p)
+	}
+	d, err := cudasass.DecodeCUBIN(raw)
+	if errors.Is(err, cuda.ErrUnsupported) {
+		d, err = (cudasass.NvdisasmSource{}).DisassembleCUBIN(raw)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("disassemble %s: %w", filepath.Base(path), err)
+	}
+	return d, nil
+}
+
+func populateAndCheckAlign(contract *cudasass.Contract, fn *cudasass.Function, k elfinspect.Kernel, kr *CubinVetKernel, offsets map[int]int64, baseName string) ([]string, error) {
+	acc, err := cudasass.AlignedAccesses(fn, k)
+	if err != nil && k.ParamBank != 0 {
 		return nil, err
 	}
 
@@ -387,10 +531,6 @@ func populateAndCheckAlign(im *cudasass.CubinImage, fn *cudasass.Function, k elf
 	}
 
 	var diags []string
-	var mw *cudasass.MissingWaitError
-	if errors.As(contract.Err, &mw) {
-		diags = append(diags, mw.Error())
-	}
 
 	reported := make(map[int]bool)
 	for _, a := range acc {
@@ -755,8 +895,23 @@ func printCubinVetText(w io.Writer, rep *CubinVetReport) {
 			status = "FAIL"
 			details = strings.Join(k.Diagnostics, "; ")
 		}
+		unknown := 0
+		for _, f := range rep.Findings {
+			if f.Kernel == k.Name && f.Severity == SeverityUnknown {
+				unknown++
+			}
+		}
+		if unknown > 0 {
+			details += fmt.Sprintf(" (%d unknown)", unknown)
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%dB (%d)\t%v\t%s\t%s\n",
 			k.Name, target, k.Registers, k.SharedBytes, k.ParamBytes, len(k.Params), k.ReqNTID, status, details)
 	}
 	tw.Flush()
+	if len(rep.Findings) > 0 {
+		fmt.Fprintln(w)
+	}
+	for _, f := range rep.Findings {
+		fmt.Fprintln(w, f)
+	}
 }

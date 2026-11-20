@@ -1,0 +1,198 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
+	cudasass "github.com/tmc/lib/nvidia/x/isa/sass"
+)
+
+const asyncbufHex = "../../isa/sass/testdata/asyncbuf.sm121a.cubin.hex"
+
+// TestCubinChecks runs "cudavet cubin" with each check that has a planted
+// defect, and with the same check on a kernel without one.
+func TestCubinChecks(t *testing.T) {
+	vec4 := "../testdata/thirdparty/triton_add_vec4.cubin.hex"
+	scalar := "../testdata/thirdparty/triton_add_scalar.cubin.hex"
+	tests := []struct {
+		name     string
+		args     []string
+		wantCode int
+		want     []string // findings, as check@posn:severity
+	}{
+		{
+			name:     "asyncwait",
+			args:     []string{"-checks", "asyncwait", asyncbufHex},
+			wantCode: 1,
+			want: []string{
+				"asyncwait@asyncbuf.sm121a.cubin.hex:no_barrier+0x2c0:unknown",
+				"asyncwait@asyncbuf.sm121a.cubin.hex:warp_stage+0x320:unknown",
+				"asyncwait@asyncbuf.sm121a.cubin.hex:indirect_buffer+0x2d0:unknown",
+				"asyncwait@asyncbuf.sm121a.cubin.hex:triple_buffer_late+0x2b0:error",
+				"asyncwait@asyncbuf.sm121a.cubin.hex:double_buffer_same+0x270:error",
+			},
+		},
+		{
+			name:     "asyncwait-clean",
+			args:     []string{"-checks", "asyncwait", "-kernel", "double_buffer", asyncbufHex},
+			wantCode: 0,
+		},
+		{
+			name:     "target",
+			args:     []string{"-checks", "target", "-device", "9.0", vec4},
+			wantCode: 1,
+			want:     []string{"target@triton_add_vec4.cubin.hex:error"},
+		},
+		{
+			name:     "target-runs",
+			args:     []string{"-checks", "target", "-device", "sm_121", vec4},
+			wantCode: 0,
+		},
+		{
+			name:     "headroom-dynamic",
+			args:     []string{"-checks", "headroom", "-dyn-smem", "101377", vec4},
+			wantCode: 1,
+			want:     []string{"headroom@triton_add_vec4.cubin.hex:add_kernel:error"},
+		},
+		{
+			name:     "headroom-fits",
+			args:     []string{"-checks", "headroom", "-dyn-smem", "101376", vec4},
+			wantCode: 0,
+		},
+		{
+			name:     "equiv-self",
+			args:     []string{"-checks", "equiv", "-base", vec4, vec4},
+			wantCode: 0,
+		},
+		{
+			name:     "equiv-other",
+			args:     []string{"-checks", "equiv", "-base", scalar, vec4},
+			wantCode: 0,
+			want:     []string{"equiv@triton_add_vec4.cubin.hex:add_kernel:unknown"},
+		},
+		{
+			name:     "unknown-check",
+			args:     []string{"-checks", "nosuch", vec4},
+			wantCode: 2,
+		},
+		{
+			name:     "bad-device",
+			args:     []string{"-device", "twelve", vec4},
+			wantCode: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := runCubinVet(append([]string{"-json"}, tt.args...), &stdout, &stderr)
+			if code != tt.wantCode {
+				t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tt.wantCode, stdout.String(), stderr.String())
+			}
+			if code == 2 {
+				return
+			}
+			var rep CubinVetReport
+			if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, f := range rep.Findings {
+				got = append(got, f.Check+"@"+f.Posn+":"+f.Severity)
+				if f.Message == "" {
+					t.Errorf("finding %v has no message", f)
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("findings:\n\t%s\nwant:\n\t%s", strings.Join(got, "\n\t"), strings.Join(tt.want, "\n\t"))
+			}
+		})
+	}
+}
+
+// TestCubinTextFindings checks the text form: one line per finding,
+// position first.
+func TestCubinTextFindings(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := runCubinVet([]string{"-checks", "asyncwait", "-kernel", "double_buffer_same", asyncbufHex}, &stdout, &stderr); code != 1 {
+		t.Fatalf("exit %d, want 1; stderr:\n%s", code, stderr.String())
+	}
+	want := "asyncbuf.sm121a.cubin.hex:double_buffer_same+0x270: asyncwait: double_buffer_same: shared read at 0x270 can run before the asynchronous copy at 0x250 completes\n"
+	if !strings.HasSuffix(stdout.String(), want) {
+		t.Errorf("output:\n%s\nwant suffix:\n%s", stdout.String(), want)
+	}
+}
+
+func TestCheckHeadroomRegisters(t *testing.T) {
+	tests := []struct {
+		name  string
+		k     elfinspect.Kernel
+		block [3]int
+		want  int // findings
+	}{
+		{"reqntid over", elfinspect.Kernel{Name: "k", Registers: 128, ReqNTID: [3]int{1024, 1, 1}}, [3]int{}, 1},
+		{"block over", elfinspect.Kernel{Name: "k", Registers: 65}, [3]int{1024, 1, 1}, 1},
+		{"block fits", elfinspect.Kernel{Name: "k", Registers: 64}, [3]int{1024, 1, 1}, 0},
+		{"block unknown", elfinspect.Kernel{Name: "k", Registers: 255}, [3]int{}, 0},
+		{"static over", elfinspect.Kernel{Name: "k", SharedBytes: 101376 + 1024 + 1}, [3]int{}, 1},
+		{"static fits", elfinspect.Kernel{Name: "k", SharedBytes: 101376 + 1024}, [3]int{}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := &kernelUnit{file: "k.cubin", k: tt.k, sm: 121, target: cudasass.Target{SM: 121, Suffix: "a"},
+				opts: &cubinOptions{DynSmem: -1, Spec: HostLaunchSpec{BlockDim: tt.block}}}
+			checkHeadroom(u)
+			if len(u.findings) != tt.want {
+				t.Errorf("findings %v, want %d", u.findings, tt.want)
+			}
+		})
+	}
+}
+
+func TestSelectChecks(t *testing.T) {
+	tests := []struct {
+		args     []string
+		want     []string // analyzer names
+		wantRest []string
+		kernel   []string // kernelChecks, nil for all
+	}{
+		{args: []string{"./..."}, wantRest: []string{"./..."}},
+		{args: []string{"-checks", "leak,cargalign", "-json", "./..."}, want: []string{"cargalign", "leak"}, wantRest: []string{"-json", "./..."}},
+		{args: []string{"-json", "-checks=asyncwait", "./..."}, want: []string{"cubinkernel"}, wantRest: []string{"-json", "./..."}, kernel: []string{"asyncwait"}},
+		{args: []string{"./...", "--checks=cubinkernel"}, want: []string{"cubinkernel"}, wantRest: []string{"./..."}},
+	}
+	for _, tt := range tests {
+		kernelChecks = nil
+		as, rest, err := selectChecks(analyzers, tt.args)
+		if err != nil {
+			t.Fatalf("selectChecks(%q): %v", tt.args, err)
+		}
+		var got []string
+		if tt.want != nil {
+			for _, a := range as {
+				got = append(got, a.Name)
+			}
+		} else if len(as) != len(analyzers) {
+			t.Errorf("selectChecks(%q) = %d analyzers, want all %d", tt.args, len(as), len(analyzers))
+		}
+		if !slices.Equal(got, tt.want) || !slices.Equal(rest, tt.wantRest) {
+			t.Errorf("selectChecks(%q) = %q, %q; want %q, %q", tt.args, got, rest, tt.want, tt.wantRest)
+		}
+		var kc []string
+		for _, name := range kernelSide {
+			if kernelChecks != nil && kernelChecks[name] {
+				kc = append(kc, name)
+			}
+		}
+		if !slices.Equal(kc, tt.kernel) {
+			t.Errorf("selectChecks(%q) kernel checks = %q, want %q", tt.args, kc, tt.kernel)
+		}
+	}
+	kernelChecks = nil
+	if _, _, err := selectChecks(analyzers, []string{"-checks", "nosuch"}); err == nil {
+		t.Error("selectChecks accepted an unknown check")
+	}
+}

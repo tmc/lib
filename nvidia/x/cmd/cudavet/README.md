@@ -1,5 +1,52 @@
 # cudavet
 
+cudavet checks CUDA code from both ends: go/analysis passes over the Go host
+code that launches kernels, and checks of compiled cubins against their
+launch facts and their own SASS.
+
+	cudavet ./...                          # every package check
+	cudavet -checks cargalign,leak ./...   # only these
+	cudavet cubin k.cubin                  # every cubin check
+	cudavet cubin -checks asyncwait -json k.cubin
+
+## Checks and findings
+
+`cudavet cubin -h` lists the cubin checks:
+
+| check | reports |
+|---|---|
+| abi | `-params`, `-param-bytes`, `-smem`, `-regs` and `-block` against `.nv.info` |
+| align | a `-offsets` pointer offset the kernel's SASS cannot load aligned |
+| target | a cubin that cannot run on the `-device` compute capability |
+| headroom | static plus `-dyn-smem` shared memory over the target's opt-in limit, or registers per block over the register file |
+| resources | instructions that name a register past `EIATTR_REGCOUNT` |
+| asyncwait | a shared read that can run before the asynchronous copy (`cp.async`) it reads completes |
+| equiv | a kernel that bounded SASS equivalence proves different from the `-base` listing or cubin |
+
+Each finding has a position (`file:kernel+0xPC`, `file:kernel` or
+`file`), a check name, a severity and a message. In text form it reads
+
+	asyncbuf.sm121a.cubin.hex:double_buffer_same+0x270: asyncwait: double_buffer_same: shared read at 0x270 can run before the asynchronous copy at 0x250 completes
+
+and `-json` writes the same fields in the report's `findings` array. A
+finding is an `error` only when the check proves the defect, and then the
+exit status is 1. A question the check cannot decide is reported as
+`unknown`, such as an asynchronous copy and a read whose addresses it can
+show neither apart nor overlapping, or a kernel whose SASS cannot be
+decoded (no generated ISA tables and no nvdisasm); unknowns do not change
+the exit status.
+
+`headroom` is the static form of `cuda.CheckSharedPlan`: it needs no GPU,
+so it compares against the target's datasheet or probed limits
+(`sass.LookupDevice`) rather than a loaded function's attributes, and it
+counts the dynamic shared memory only when `-dyn-smem` gives it.
+
+In package mode the `cubinkernel` pass runs the checks that need no launch
+facts (`headroom`, `resources`, `asyncwait`) on every cubin a
+`//cuda:cubin` directive names, and reports each error at the directive,
+with the check name as the diagnostic category. `-checks` accepts those
+names too: `cudavet -checks asyncwait ./...` runs only that.
+
 ## Host-Only Cubin ABI Check (D03)
 
 `cubinabi` (`CheckLaunchABI` and the `cubinABIAnalyzer` `go/analysis` pass) decodes real ELF64 cubin `.nv.info` / `.nv.info.<kernel>` records (`EIATTR_KPARAM_INFO`, `EIATTR_CBANK_PARAM_SIZE`, `EIATTR_REGCOUNT`, `EIATTR_REQNTID`) and `.nv.shared.<kernel>` section sizes via `elfinspect.Kernels` and flags mismatches against host-declared parameter sizes, shared-memory budgets, and register limits. The analyzer relies on explicit `//cuda:cubin ...` directives (or `HostLaunchSpec` inputs) rather than whole-program runtime control-flow reconstruction, and does not execute kernels on a GPU.
