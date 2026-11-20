@@ -79,6 +79,11 @@ func lex(src string) ([]token, error) {
 			}
 			i = j + 1
 			toks = append(toks, token{tString, src[start:i], startLine, start, i})
+		case c == '.' && i+1 < len(src) && isDigit(src[i+1]):
+			// A float without a leading digit, .5.
+			start := i
+			i = scanNumber(src, i)
+			toks = append(toks, token{tNum, src[start:i], line, start, i})
 		case identStart(c):
 			start := i
 			i++

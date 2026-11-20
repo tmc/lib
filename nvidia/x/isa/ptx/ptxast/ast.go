@@ -195,30 +195,46 @@ type Imm struct {
 	Text string
 }
 
-// Int returns the value of an integer literal.
+// Int returns the value of an integer literal as a signed integer. A
+// literal above the int64 range, such as 0xffffffffffffffff, wraps; use
+// Uint for those.
 func (x *Imm) Int() (int64, bool) {
-	t := strings.TrimSuffix(strings.TrimSuffix(x.Text, "U"), "u")
-	neg := strings.HasPrefix(t, "-")
-	t = strings.TrimPrefix(t, "-")
-	var u uint64
-	var err error
-	switch {
-	case len(t) > 2 && (t[1] == 'x' || t[1] == 'X') && t[0] == '0':
-		u, err = strconv.ParseUint(t[2:], 16, 64)
-	case len(t) > 2 && (t[1] == 'b' || t[1] == 'B') && t[0] == '0':
-		u, err = strconv.ParseUint(t[2:], 2, 64)
-	case len(t) > 1 && t[0] == '0':
-		u, err = strconv.ParseUint(t[1:], 8, 64)
-	default:
-		u, err = strconv.ParseUint(t, 10, 64)
-	}
-	if err != nil {
+	neg := strings.HasPrefix(x.Text, "-")
+	u, ok := parseUint(strings.TrimPrefix(x.Text, "-"))
+	if !ok {
 		return 0, false
 	}
 	if neg {
 		return -int64(u), true
 	}
 	return int64(u), true
+}
+
+// Uint returns the value of a non-negative integer literal.
+func (x *Imm) Uint() (uint64, bool) {
+	if strings.HasPrefix(x.Text, "-") {
+		return 0, false
+	}
+	return parseUint(x.Text)
+}
+
+// parseUint parses a PTX integer literal without its sign: decimal, 0x
+// hexadecimal, 0b binary or 0 octal, with an optional U suffix.
+func parseUint(t string) (uint64, bool) {
+	t = strings.TrimSuffix(strings.TrimSuffix(t, "U"), "u")
+	var u uint64
+	var err error
+	switch {
+	case len(t) > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X'):
+		u, err = strconv.ParseUint(t[2:], 16, 64)
+	case len(t) > 2 && t[0] == '0' && (t[1] == 'b' || t[1] == 'B'):
+		u, err = strconv.ParseUint(t[2:], 2, 64)
+	case len(t) > 1 && t[0] == '0':
+		u, err = strconv.ParseUint(t[1:], 8, 64)
+	default:
+		u, err = strconv.ParseUint(t, 10, 64)
+	}
+	return u, err == nil
 }
 
 // Sym is a symbol: a label, variable, parameter or function name, with

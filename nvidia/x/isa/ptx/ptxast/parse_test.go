@@ -1,6 +1,7 @@
 package ptxast
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -214,4 +215,58 @@ func TestIntermediateSource(t *testing.T) {
 		t.Fatalf("section not kept verbatim: %#v", m.Decls[3])
 	}
 	checkRoundTrip(t, src)
+}
+
+func TestImm(t *testing.T) {
+	tests := []struct {
+		text string
+		i    int64
+		iok  bool
+		u    uint64
+		uok  bool
+	}{
+		{"42", 42, true, 42, true},
+		{"-7", -7, true, 0, false},
+		{"0x10", 16, true, 16, true},
+		{"0b101", 5, true, 5, true},
+		{"017", 15, true, 15, true},
+		{"4U", 4, true, 4, true},
+		{"0xffffffffffffffff", -1, true, 1<<64 - 1, true},
+		{"0f3F800000", 0, false, 0, false},
+		{".5", 0, false, 0, false},
+	}
+	for _, tt := range tests {
+		x := &Imm{Text: tt.text}
+		if i, ok := x.Int(); i != tt.i || ok != tt.iok {
+			t.Errorf("Imm(%s).Int() = %d, %v; want %d, %v", tt.text, i, ok, tt.i, tt.iok)
+		}
+		if u, ok := x.Uint(); u != tt.u || ok != tt.uok {
+			t.Errorf("Imm(%s).Uint() = %d, %v; want %d, %v", tt.text, u, ok, tt.u, tt.uok)
+		}
+	}
+}
+
+func TestDotFloat(t *testing.T) {
+	m, err := ParseString(".entry k() { mov.f32 %f1, .5; }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := Instrs(m.Func("k").Body)[0]
+	if x, ok := in.Args[1].(*Imm); !ok || x.Text != ".5" {
+		t.Fatalf("operand %#v, want Imm .5", in.Args[1])
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestPrintError(t *testing.T) {
+	m, err := ParseString(".version 9.5\n.target sm_121a\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Print(failWriter{}, m); err == nil || err.Error() != "disk full" {
+		t.Fatalf("Print error %v, want disk full", err)
+	}
 }

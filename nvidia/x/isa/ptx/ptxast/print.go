@@ -1,7 +1,7 @@
 package ptxast
 
 import (
-	"bytes"
+	"bufio"
 	"io"
 	"strconv"
 	"strings"
@@ -10,8 +10,8 @@ import (
 // Print writes m as PTX source. Parsing the output yields a Module equal
 // to m, apart from line numbers.
 func Print(w io.Writer, m *Module) error {
-	var b bytes.Buffer
-	pr := &printer{b: &b}
+	b := bufio.NewWriter(w)
+	pr := &printer{b: b}
 	for i, d := range m.Decls {
 		if i > 0 {
 			if _, ok := d.(*Func); ok {
@@ -20,8 +20,7 @@ func Print(w io.Writer, m *Module) error {
 		}
 		pr.decl(d)
 	}
-	_, err := w.Write(b.Bytes())
-	return err
+	return b.Flush()
 }
 
 // String returns m as PTX source.
@@ -33,20 +32,26 @@ func (m *Module) String() string {
 
 // String returns the instruction as PTX source, without indentation.
 func (in *Instr) String() string {
-	var b bytes.Buffer
-	(&printer{b: &b}).instr(in)
-	return b.String()
+	var s strings.Builder
+	b := bufio.NewWriter(&s)
+	(&printer{b: b}).instr(in)
+	b.Flush()
+	return s.String()
 }
 
 // FormatOperand returns x as PTX source.
 func FormatOperand(x Operand) string {
-	var b bytes.Buffer
-	(&printer{b: &b}).operand(x)
-	return b.String()
+	var s strings.Builder
+	b := bufio.NewWriter(&s)
+	(&printer{b: b}).operand(x)
+	b.Flush()
+	return s.String()
 }
 
+// A printer writes through a bufio.Writer, which keeps the first write
+// error and reports it from Flush.
 type printer struct {
-	b      *bytes.Buffer
+	b      *bufio.Writer
 	indent int
 }
 
