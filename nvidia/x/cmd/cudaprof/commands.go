@@ -37,6 +37,9 @@ To capture a framework that kills its worker processes, and see how each ended:
   cudaprof finalize PATH        (before the framework shuts down)
   cudaprof processes profile.pprof
 
+To report expected worker, CUDA Graph node, and step coverage:
+  cudaprof coverage [-expect-process pid] [-scopes file.json] [-sglang-spans file.jsonl] capture.pprof
+
 To stream live observations to a separate local sink:
   cudaprof sink --socket PATH [--journal-dir DIR]
   cudaprof stream --socket PATH --inject AGENT -- command [args...]

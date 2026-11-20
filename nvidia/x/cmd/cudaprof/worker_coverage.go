@@ -14,7 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
-const coverageUsage = "coverage [--capture-file-bytes=N] [--capture-total-bytes=N] [-expect-process pid] [-scopes file.json] [-sglang-spans file.jsonl] capture"
+const coverageUsage = "Usage: cudaprof coverage [--capture-file-bytes=N] [--capture-total-bytes=N] [-expect-process pid] [-scopes file.json] [-sglang-spans file.jsonl] capture"
 
 type stepScope struct {
 	cudacallgraph.Scope
