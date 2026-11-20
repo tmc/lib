@@ -31,14 +31,45 @@
 // The zero value of [Coordinator] is not usable; create one with
 // [NewCoordinator].
 //
+// # RadixTree Granularity
+//
+// In examples/llama-infer, the active bf16 CUDA serving prefix cache
+// (serve_prefix_cache.go) uses [kv.PrefixBlockCache] (16-token single-block
+// hash table), not [kv.RadixTree]. The paged prefix cache
+// (prefix_cache_paged.go, behind LLAMA_INFER_PAGED_PREFIX=1) uses
+// [kv.RadixTree] with multi-block segments inserted in one call and split on
+// divergence.
+//
+// By default [Coordinator] inserts one block per [kv.RadixTree] node so tree
+// eviction and the Lean differential model operate at single-block granularity.
+// Setting [Config.MultiBlockNodes] switches insertion to production
+// prefix_cache_paged.go multi-block granularity. All lease, capacity-escrow,
+// victim-substitution, reconciliation, and leak-free drain invariants carry
+// over: a partial-segment [kv.RadixTree.Acquire] conservatively over-pins the
+// tail of its containing [kv.RadixNode] until release (never under-pinning),
+// [kv.RadixTree.Insert] splits preserve parent refcounts, and
+// [Coordinator.EvictTree] converts every escrowed victim block in an evicted
+// multi-block leaf atomically to free escrow.
+//
+// # Claim Scope
+//
+// Host tests and Lean proofs verify admission safety and termination. Single-GPU
+// P=2 runs on GB10 validate end-to-end serving correctness (greedy parity
+// judged against P=1 A/A spread, prefix reuse, mid-wave cancellation, and
+// zero-leak drain) alongside pdsim-modelled multi-stage cost. A single GB10
+// cannot demonstrate WavePP's multi-GPU throughput, so this package makes no
+// speedup claim.
+//
 // # Verification Scope
 //
 //   - PROVED (Lean 4 model in lean/): monotone reconciliation termination in
 //     <= B_max + 1 rounds and e* <= every e_s; preservation of the
 //     escrow-covers-admitted invariant across every model operation.
 //   - MODELED + TESTED: differential tie and AST source pins between this Go
-//     package and the Lean 4 model in lean/.
-//   - TESTED: table-driven deterministic interleaving tests, seeded and
-//     go-fuzz randomized schedules across P in {2, 3, 4} with unequal stage
-//     layer counts, and 6 planted source mutants.
+//     package and the Lean 4 model in lean/, plus live TLA+ trace checking via
+//     fuzztape/tlaplus against testdata/WavePPEscrow.tla.
+//   - TESTED: table-driven deterministic interleaving tests, fuzztape Machine +
+//     synctest Bubble/sched/budget/stats suites (including 100/100 deterministic
+//     replay and multi-block RadixTree granularity) across P in {2, 3, 4} with
+//     unequal stage layer counts, and 6 planted source mutants.
 package wavepp

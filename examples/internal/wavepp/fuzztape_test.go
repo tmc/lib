@@ -171,17 +171,22 @@ func hasCachedBlocks(c *wavepp.Coordinator) bool {
 // evict, finish, and wave-advance (plus stage materialization) with
 // budget.Ledger tracking leases, escrows, and pins.
 func waveppMachine() fuzztape.Machine[*machineState] {
+	return waveppMachineWithMode("FuzzWavePPMachine", false)
+}
+
+func waveppMachineWithMode(name string, multiBlock bool) fuzztape.Machine[*machineState] {
 	return fuzztape.Machine[*machineState]{
-		Name:   "FuzzWavePPMachine",
+		Name:   name,
 		MaxOps: 96,
 		Init: func(t *fuzztape.T) *machineState {
 			blockSize, stages := drawStagesConfig(t.Tape)
 			ledger := new(budget.Ledger)
 			c, err := wavepp.NewCoordinator(wavepp.Config{
-				BlockSize: blockSize,
-				Stages:    stages,
-				MaxNodes:  128,
-				Ledger:    ledger,
+				BlockSize:       blockSize,
+				Stages:          stages,
+				MaxNodes:        128,
+				Ledger:          ledger,
+				MultiBlockNodes: multiBlock,
 			})
 			if err != nil {
 				t.Fatalf("NewCoordinator: %v", err)
@@ -344,6 +349,21 @@ func TestWavePPMachine(t *testing.T) {
 	rep.Log(t)
 	if missing := rep.Missing(); len(missing) > 0 {
 		t.Fatalf("fuzztape machine never applied ops: %v", missing)
+	}
+}
+
+// TestWavePPMachineMultiBlock runs the full fuzztape Machine with
+// Config.MultiBlockNodes enabled (matching llama-infer/prefix_cache_paged.go
+// multi-block RadixTree segment granularity), verifying all WavePP invariants
+// and zero resource leaks across node splits and multi-block leaf evictions.
+func TestWavePPMachineMultiBlock(t *testing.T) {
+	m := waveppMachineWithMode("", true)
+	wrapped, rep := stats.Wrap(m.Ops)
+	m.Ops = wrapped
+	m.Run(t, 200)
+	rep.Log(t)
+	if missing := rep.Missing(); len(missing) > 0 {
+		t.Fatalf("multi-block fuzztape machine never applied ops: %v", missing)
 	}
 }
 

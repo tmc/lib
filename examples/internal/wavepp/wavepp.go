@@ -87,6 +87,11 @@ type Config struct {
 	// (e.g. fuzztape/budget.Ledger) can assert zero leaked leases, escrows,
 	// or pins at drain.
 	Ledger Ledger
+	// MultiBlockNodes inserts each finished sequence's unshared whole blocks
+	// into the shared RadixTree in a single multi-block call (matching
+	// examples/llama-infer/prefix_cache_paged.go granularity) rather than one
+	// node per block.
+	MultiBlockNodes bool
 }
 
 // Admission describes a committed request admission across all P stages.
@@ -207,6 +212,7 @@ type Coordinator struct {
 	subOrderViolated bool
 	observer         func(SubstitutionEvent)
 	ledger           Ledger
+	multiBlockNodes  bool
 }
 
 func (c *Coordinator) ledgerAcquire(name string) {
@@ -312,6 +318,7 @@ func NewCoordinator(cfg Config) (*Coordinator, error) {
 		treePins:            make(map[int]int),
 		reqs:                make(map[int64]*requestState),
 		ledger:              cfg.Ledger,
+		multiBlockNodes:     cfg.MultiBlockNodes,
 	}, nil
 }
 
@@ -1102,9 +1109,11 @@ func (c *Coordinator) Finish(reqID int64) error {
 }
 
 // cacheFinishedBlocksLocked inserts req's nBlocks whole blocks into the shared
-// RadixTree one block at a time and retains each stage's physical blocks in
-// its local cache map.
+// RadixTree and retains each stage's physical blocks in its local cache map.
 func (c *Coordinator) cacheFinishedBlocksLocked(req *requestState, nBlocks int) error {
+	if c.multiBlockNodes {
+		return c.cacheFinishedMultiBlockLocked(req, nBlocks)
+	}
 	B := c.blockSize
 	lids := make([]int, 0, nBlocks)
 	parentID := 0
@@ -1136,33 +1145,77 @@ func (c *Coordinator) cacheFinishedBlocksLocked(req *requestState, nBlocks int) 
 			}
 		}
 		lids = append(lids, lid)
-
-		for s, st := range c.stages {
-			if _, exists := st.cached[lid]; exists {
-				st.clock++
-				st.cached[lid].lastUsed = st.clock
-				continue
-			}
-			phys := req.matTables[s][i]
-			if _, physUsed := st.physToLogical[phys]; physUsed {
-				// Physical block already cached under an earlier ID; skip duplicate.
-				continue
-			}
-			if err := st.alloc.Retain([]int{phys}); err != nil {
-				return fmt.Errorf("wavepp: stage %d retain cached block %d: %w", s, phys, err)
-			}
-			c.ledgerAcquire("cache-pin")
-			st.clock++
-			st.cached[lid] = &cachedBlock{
-				logicalID: lid,
-				phys:      phys,
-				parentID:  parentID,
-				depth:     i,
-				lastUsed:  st.clock,
-			}
-			st.physToLogical[phys] = lid
+		if err := c.retainCachedBlockOnStagesLocked(req, i, lid, parentID); err != nil {
+			return err
 		}
 		parentID = lid
+	}
+	return nil
+}
+
+// cacheFinishedMultiBlockLocked inserts all nBlocks whole blocks of req in a
+// single RadixTree.Insert call (matching prefix_cache_paged.go granularity).
+func (c *Coordinator) cacheFinishedMultiBlockLocked(req *requestState, nBlocks int) error {
+	B := c.blockSize
+	fullToks := req.tokens[:nBlocks*B]
+	_, existing, _ := c.tree.MatchPrefix(fullToks)
+
+	lids := make([]int, nBlocks)
+	copy(lids, existing)
+	for i := len(existing); i < nBlocks; i++ {
+		lids[i] = c.nextLogicalID
+		c.nextLogicalID++
+	}
+	if len(existing) < nBlocks {
+		_, evicted, err := c.tree.Insert(fullToks, lids)
+		if err != nil {
+			return fmt.Errorf("wavepp: multi-block insert (%d blocks): %w", nBlocks, err)
+		}
+		if len(evicted) > 0 {
+			if err := c.onTreeEvictedLocked(evicted); err != nil {
+				return err
+			}
+		}
+		if _, actual, _ := c.tree.MatchPrefix(fullToks); len(actual) == nBlocks {
+			copy(lids, actual)
+		}
+	}
+
+	parentID := 0
+	for i, lid := range lids {
+		if err := c.retainCachedBlockOnStagesLocked(req, i, lid, parentID); err != nil {
+			return err
+		}
+		parentID = lid
+	}
+	return nil
+}
+
+func (c *Coordinator) retainCachedBlockOnStagesLocked(req *requestState, depth, lid, parentID int) error {
+	for s, st := range c.stages {
+		if _, exists := st.cached[lid]; exists {
+			st.clock++
+			st.cached[lid].lastUsed = st.clock
+			continue
+		}
+		phys := req.matTables[s][depth]
+		if _, physUsed := st.physToLogical[phys]; physUsed {
+			// Physical block already cached under an earlier ID; skip duplicate.
+			continue
+		}
+		if err := st.alloc.Retain([]int{phys}); err != nil {
+			return fmt.Errorf("wavepp: stage %d retain cached block %d: %w", s, phys, err)
+		}
+		c.ledgerAcquire("cache-pin")
+		st.clock++
+		st.cached[lid] = &cachedBlock{
+			logicalID: lid,
+			phys:      phys,
+			parentID:  parentID,
+			depth:     depth,
+			lastUsed:  st.clock,
+		}
+		st.physToLogical[phys] = lid
 	}
 	return nil
 }

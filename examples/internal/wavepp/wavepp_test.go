@@ -631,3 +631,136 @@ func TestStageBlocksFromMemoryAndEvictionOrder(t *testing.T) {
 	}
 	drainAndVerifyNoLeaks(t, c)
 }
+
+// TestMultiBlockRadixGranularity verifies that all WavePP invariants carry over
+// when the shared RadixTree stores multi-block segments (matching production
+// examples/llama-infer/prefix_cache_paged.go granularity):
+//  1. A 4-block sequence inserts as a single RadixNode (Tree().Len() == 1).
+//  2. A partial-node Acquire + concurrent diverging Finish splits the pinned
+//     node without leaking refs or allowing eviction of the pinned prefix.
+//  3. Stage eviction divergence triggers monotone reconciliation and narrows
+//     a pinned multi-block node cleanly (zero unpinned gap, zero leaked refs).
+//  4. EvictTree of a multi-block leaf atomically converts every escrowed victim
+//     block inside that leaf into free escrow.
+func TestMultiBlockRadixGranularity(t *testing.T) {
+	c, err := wavepp.NewCoordinator(wavepp.Config{
+		BlockSize:       4,
+		MultiBlockNodes: true,
+		Stages: []wavepp.StageConfig{
+			{Layers: 6, TotalBlocks: 12, CapacityFloor: 1},
+			{Layers: 10, TotalBlocks: 8, CapacityFloor: 1},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Insert 4 whole blocks (17 tokens -> 4 full blocks + 1 tail token) as ONE RadixNode.
+	baseToks := makeTokens(1, 17)
+	if _, err := c.Admit(1, baseToks); err != nil {
+		t.Fatalf("Admit(1): %v", err)
+	}
+	for s := range 2 {
+		if _, err := c.MaterializeStage(1, s); err != nil {
+			t.Fatalf("MaterializeStage(1,%d): %v", s, err)
+		}
+	}
+	if err := c.Finish(1); err != nil {
+		t.Fatalf("Finish(1): %v", err)
+	}
+	if got := c.Tree().Len(); got != 1 {
+		t.Fatalf("after 4-block multi-block Finish, Tree().Len() = %d, want 1", got)
+	}
+	mustCheck(t, c, "after multi-block Finish(1)")
+
+	// 2. Req 2 partially matches 2 of the 4 blocks in the single RadixNode.
+	branchA := append(append([]int32(nil), baseToks[:8]...), 201, 202, 203, 204, 205)
+	adm2, err := c.Admit(2, branchA)
+	if err != nil {
+		t.Fatalf("Admit(2): %v", err)
+	}
+	if adm2.Endpoint != 2 {
+		t.Fatalf("Admit(2).Endpoint = %d, want 2", adm2.Endpoint)
+	}
+	// While req 2 holds the pinned multi-block node, EvictTree must NOT evict it.
+	if ev, err := c.EvictTree(4); err != nil || ev != 0 {
+		t.Fatalf("EvictTree while pinned = (%d, %v), want (0, nil)", ev, err)
+	}
+
+	// 3. Req 3 shares the same 2-block prefix and finishes while req 2 is STILL
+	// unmaterialized, forcing RadixTree.split on req 2's pinned multi-block node.
+	branchB := append(append([]int32(nil), baseToks[:8]...), 301, 302, 303, 304, 305)
+	adm3, err := c.Admit(3, branchB)
+	if err != nil {
+		t.Fatalf("Admit(3): %v", err)
+	}
+	if adm3.Endpoint != 2 {
+		t.Fatalf("Admit(3).Endpoint = %d, want 2", adm3.Endpoint)
+	}
+	for s := range 2 {
+		if _, err := c.MaterializeStage(3, s); err != nil {
+			t.Fatalf("MaterializeStage(3,%d): %v", s, err)
+		}
+	}
+	if err := c.Finish(3); err != nil {
+		t.Fatalf("Finish(3): %v", err)
+	}
+	// Tree now has prefix [B0,B1], original suffix [B2,B3], and branchB leaf [B301].
+	if got := c.Tree().Len(); got != 3 {
+		t.Fatalf("after split Finish(3), Tree().Len() = %d, want 3", got)
+	}
+	mustCheck(t, c, "after split Finish(3)")
+
+	// Cancel req 2 mid-admission/admitted; its pin on the split suffix node must unpin cleanly.
+	if err := c.Cancel(2); err != nil {
+		t.Fatalf("Cancel(2): %v", err)
+	}
+	mustCheck(t, c, "after Cancel(2)")
+
+	// 4. Evict 2 blocks on stage 1 only so stage 0 has 4 cached blocks of baseToks
+	// while stage 1 has fewer, then verify monotone reconciliation trims across
+	// multi-block nodes and re-caches cleanly on Finish.
+	if ev, err := c.EvictStage(1, 2); err != nil || ev != 2 {
+		t.Fatalf("EvictStage(1, 2) = (%d, %v), want (2, nil)", ev, err)
+	}
+	adm4, err := c.Admit(4, baseToks)
+	if err != nil {
+		t.Fatalf("Admit(4) after stage-1 eviction: %v", err)
+	}
+	if adm4.Endpoint >= 4 {
+		t.Fatalf("Admit(4).Endpoint = %d, want < 4 after stage-1 eviction", adm4.Endpoint)
+	}
+	for s := range 2 {
+		if _, err := c.MaterializeStage(4, s); err != nil {
+			t.Fatalf("MaterializeStage(4,%d): %v", s, err)
+		}
+	}
+	if err := c.Finish(4); err != nil {
+		t.Fatalf("Finish(4): %v", err)
+	}
+	mustCheck(t, c, "after reconciled Finish(4)")
+
+	// 5. Fill stage 1 so a new request must escrow cached victims from a multi-block
+	// leaf, then EvictTree that multi-block leaf and verify atomic victim->free conversion.
+	other := makeTokens(9, 25) // 6 whole blocks + 1 tail -> needs 7 blocks on stage 1 (total 8, floor 1)
+	if _, err := c.Admit(5, other); err != nil {
+		t.Fatalf("Admit(5) requiring victim escrow: %v", err)
+	}
+	if snap1 := c.Snapshot()[1]; snap1.VictimEscrows == 0 {
+		t.Fatalf("expected stage 1 VictimEscrows > 0, got %+v", snap1)
+	}
+	if _, err := c.EvictTree(4); err != nil {
+		t.Fatalf("EvictTree with multi-block escrowed victims: %v", err)
+	}
+	mustCheck(t, c, "after multi-block EvictTree with escrowed victims")
+	for s := range 2 {
+		if _, err := c.MaterializeStage(5, s); err != nil {
+			t.Fatalf("MaterializeStage(5,%d) after multi-block EvictTree: %v", s, err)
+		}
+	}
+	if err := c.Finish(5); err != nil {
+		t.Fatalf("Finish(5): %v", err)
+	}
+
+	drainAndVerifyNoLeaks(t, c)
+}
