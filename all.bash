@@ -55,6 +55,25 @@ sibling_requires() {
 	' "$dir/go.mod" | sort
 }
 
+# gpu_package_timeout prints the per-package test timeout budget for GPU
+# hardware sweeps. Package budgets belong here rather than in per-test timeouts.
+gpu_package_timeout() {
+	case "$1" in
+	nvidia/x/nn/hostemu|./x/nn/hostemu)
+		echo "6m"
+		;;
+	nvidia/x/obs/diag/icacheprobe|./x/obs/diag/icacheprobe)
+		echo "4m"
+		;;
+	nvidia/x/tile/mega|./x/tile/mega)
+		echo "6m"
+		;;
+	*)
+		echo "2m"
+		;;
+	esac
+}
+
 ALL_BASH_WORKDIR=""
 cleanup_all_bash() {
 	[ -n "$ALL_BASH_WORKDIR" ] && rm -rf "$ALL_BASH_WORKDIR"
