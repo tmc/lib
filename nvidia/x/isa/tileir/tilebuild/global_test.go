@@ -227,8 +227,8 @@ func TestGlobalPadded(t *testing.T) {
 }
 
 // TestGlobalFloat8 checks that Global writes one byte per 8-bit float
-// element with alignment 1, and does not fall back to 8 bytes on a
-// 4-bit type with no byte-sized constant encoding.
+// element with alignment 1, and that an unsupported 4-bit global is
+// rejected by bytecode encoding.
 func TestGlobalFloat8(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -244,8 +244,11 @@ func TestGlobalFloat8(t *testing.T) {
 			t.Errorf("Global(%s) = %s (align %d, const %v)", tc.name, g, g.Alignment, g.Constant)
 		}
 	}
-	if g := tilebuild.Global("f4", tileir.Float4E2M1, []uint64{0x07, 0x0f}); g.Alignment != 0 || g.Value != `dense<"0x">` {
-		t.Errorf("Global(f4E2M1FN) = %s (align %d), want 0-byte unsupported encoding", g, g.Alignment)
+	m := &tileir.Module{
+		Globals: []*tileir.Global{tilebuild.Global("f4", tileir.Float4E2M1, []uint64{0x07, 0x0f})},
+	}
+	if _, err := m.EncodeBytecodeVersion(v134); err == nil {
+		t.Error("EncodeBytecodeVersion accepted global of f4E2M1FN, want error")
 	}
 }
 

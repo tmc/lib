@@ -197,7 +197,11 @@ func (b *Builder) ModF(lhs, rhs string, ty *tileir.TileType) string {
 	elem, shape := ty.ElementType, ty.Shape
 	rem := b.RemF(lhs, rhs, ty)
 	zero := b.Const("zero", elem, 0, shape)
-	negZero := b.Const("negzero", elem, 1<<(8*elemBytes(elem)-1), shape)
+	var negZeroBits uint64
+	if n := elemBytes(elem); n > 0 {
+		negZeroBits = 1 << (8*n - 1)
+	}
+	negZero := b.Const("negzero", elem, negZeroBits, shape)
 	remNeg := b.CmpF("less_than", rem, zero, shape)
 	rhsNeg := b.CmpF("less_than", rhs, zero, shape)
 	differ := b.BitI("xori", remNeg, rhsNeg, tileir.NewTile(shape, tileir.Int1))

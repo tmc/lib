@@ -410,8 +410,9 @@ func (v *tileValue) pad(i int, padding string) error {
 			return nil
 		}
 		if v.kind() == tileir.KindFloat8E8M0 {
-			// On NVIDIA GB10 (sm_121, driver 580.173.02 / 13050, CUDA 13.5),
-			// padding_value = zero on f8E8M0FNU fills raw byte 0x00, which
+			// On NVIDIA GB10 (sm_121, driver 580.173.02 / 13050, tileiras
+			// V13.4.59 and V13.5.37), partition and strided views with
+			// padding_value = zero on f8E8M0FNU fill raw byte 0x00, which
 			// decodes to 2^-127 rather than 0.
 			v.setBits(i, 0x00)
 			return nil
