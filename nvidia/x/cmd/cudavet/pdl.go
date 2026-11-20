@@ -90,19 +90,27 @@ func runPDL(pass *analysis.Pass) (any, error) {
 
 	// Inspect each function for PDL-enabled launches.
 	info := pass.TypesInfo
-	reportedPos := make(map[token.Pos]bool)
-	reportMissingWait := func(pos token.Pos, name string) {
-		if reportedPos[pos] {
+	type launchSite struct {
+		pos    token.Pos
+		kernel string
+	}
+	reported := make(map[launchSite]bool)
+	reportMissingWait := func(pos token.Pos, name string, dependencyDestination bool) {
+		site := launchSite{pos, name}
+		if reported[site] {
 			return
 		}
 		k, ok := kernels[name]
 		if !ok {
 			return
 		}
-		if k.hasWait || k.hasLaunchDeps {
+		// A trigger-only kernel can be the first launch on a stream. A
+		// resolved graph destination has an incoming dependency even if
+		// it also triggers its own successors.
+		if k.hasWait || k.hasLaunchDeps && !dependencyDestination {
 			return
 		}
-		reportedPos[pos] = true
+		reported[site] = true
 		pass.Reportf(pos, "kernel %s is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize", name)
 	}
 
@@ -127,7 +135,7 @@ func runPDL(pass *analysis.Pass) (any, error) {
 				// or Launcher.WithAttrs(ProgrammaticStreamSerializationAttr(true))
 				if isPDLEnableCall(info, n, fn, pdlAttrVars) {
 					if name := resolveChainKernel(info, n, localNames, fieldNames, launcherKernels); name != "" {
-						reportMissingWait(n.Pos(), name)
+						reportMissingWait(n.Pos(), name, false)
 					}
 					return true
 				}
@@ -137,7 +145,7 @@ func runPDL(pass *analysis.Pass) (any, error) {
 					if configHasPDL(info, body, n.Args[0], pdlAttrVars) {
 						if recv := receiverExpr(n); recv != nil {
 							if name := resolveKernelExpr(info, recv, localNames, fieldNames); name != "" {
-								reportMissingWait(n.Pos(), name)
+								reportMissingWait(n.Pos(), name, false)
 							}
 						}
 					}
@@ -149,14 +157,14 @@ func runPDL(pass *analysis.Pass) (any, error) {
 				//   g.AddDependencies(from, to, graph.ProgrammaticEdgeData())
 				if methodOf(fn, "x/cuda/graph", "Graph", "AddProgrammaticDependency") && len(n.Args) >= 2 {
 					if name := resolveGraphNodeKernel(info, n.Args[1], nodeKernels); name != "" {
-						reportMissingWait(n.Pos(), name)
+						reportMissingWait(n.Pos(), name, true)
 					}
 					return true
 				}
 				if methodOf(fn, "x/cuda/graph", "Graph", "AddDependencies") && len(n.Args) >= 3 {
 					if hasProgrammaticEdgeArg(info, n.Args[2:]) {
 						for _, name := range resolveGraphNodeSliceKernels(info, n.Args[1], nodeKernels) {
-							reportMissingWait(n.Pos(), name)
+							reportMissingWait(n.Pos(), name, true)
 						}
 					}
 					return true

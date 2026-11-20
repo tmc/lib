@@ -78,7 +78,7 @@ func ds4BugRepro(k ds4Funcs, in, out cuda.Slice[float32], s *cuda.Stream) error 
 	}
 	// Dependent kernel without wait: must be reported!
 	if err := cuda.RawKernel(k.QuantBad).Grid(1, 1, 1).Block(256, 1, 1). // want `kernel ds4_quant_q8_1 is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize`
-		WithProgrammaticStreamSerialization(true).On(s).Launch(out, in); err != nil {
+										WithProgrammaticStreamSerialization(true).On(s).Launch(out, in); err != nil {
 		return err
 	}
 	// Dependent kernel with griddepcontrol.wait: clean.
@@ -160,6 +160,19 @@ func graphProgrammaticEdge(g *graph.Graph, k ds4Funcs, in, out cuda.Slice[float3
 		return err
 	}
 	return g.AddProgrammaticDependency(prod, goodCons)
+}
+
+func graphProgrammaticChain(g *graph.Graph, k ds4Funcs, in, out cuda.Slice[float32]) error {
+	a, _ := g.AddLauncher(cuda.RawKernel(k.RMS), []any{in, out})
+	b, _ := g.AddLauncher(cuda.RawKernel(k.RMS), []any{out, in})
+	c, _ := g.AddLauncher(cuda.RawKernel(k.QuantFixed), []any{in, out})
+	if err := g.AddProgrammaticDependency(a, b); err != nil { // want `kernel ds4_rms is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize`
+		return err
+	}
+	if err := g.AddDependencies([]*graph.Node{a}, []*graph.Node{b}, graph.ProgrammaticEdgeData()); err != nil { // want `kernel ds4_rms is launched with programmatic stream serialization but lacks griddepcontrol.wait or cudaGridDependencySynchronize`
+		return err
+	}
+	return g.AddProgrammaticDependency(b, c)
 }
 
 type ownerKernelDesc struct {
