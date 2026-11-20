@@ -54,6 +54,7 @@ func TestContractDerived(t *testing.T) {
 		return &sass.Contract{Target: sass.Target{SM: 121}, Registers: 32, MaxGPR: 30, Effects: &sass.Effects{}}
 	}
 	missing := &sass.MissingWaitError{Function: "k", Copy: 0x10, Use: 0x40}
+	unproved := &sass.UnprovedWaitError{Function: "k", Copy: 0x10, Use: 0x40}
 	for _, tt := range []struct {
 		name  string
 		edit  func(*sass.Contract)
@@ -66,6 +67,9 @@ func TestContractDerived(t *testing.T) {
 		{"unresolved access", func(c *sass.Contract) { c.Effects.Unresolved = []uint64{0x80} },
 			[]sass.Clause{sass.ClauseAlignment, sass.ClauseAccess}},
 		{"missing wait", func(c *sass.Contract) { c.Effects, c.Err = nil, missing },
+			[]sass.Clause{sass.ClauseAlignment, sass.ClauseAccess, sass.ClauseAsync}},
+		// An unproved wait is not a race, but the contract is not derived.
+		{"unproved wait", func(c *sass.Contract) { c.Effects, c.Err = nil, unproved },
 			[]sass.Clause{sass.ClauseAlignment, sass.ClauseAccess, sass.ClauseAsync}},
 		{"indirect branch", func(c *sass.Contract) { c.Effects, c.Err = nil, errors.New("indirect branch") },
 			[]sass.Clause{sass.ClauseAlignment, sass.ClauseAccess, sass.ClauseAsync}},
@@ -98,8 +102,12 @@ func TestContractDerived(t *testing.T) {
 			if c.Complete() != (len(tt.unmet) == 0) {
 				t.Errorf("Complete() = %v with %d clauses not derived", c.Complete(), len(tt.unmet))
 			}
-			if ok, why := c.Derived(sass.ClauseAsync); tt.name == "missing wait" && (ok || !strings.HasPrefix(why, "missing wait")) {
+			ok, why := c.Derived(sass.ClauseAsync)
+			if tt.name == "missing wait" && (ok || !strings.HasPrefix(why, "missing wait")) {
 				t.Errorf("async = %v, %q; want a missing wait", ok, why)
+			}
+			if tt.name == "unproved wait" && (ok || !strings.HasPrefix(why, "async wait unproved: ") || strings.Contains(why, "missing")) {
+				t.Errorf("async = %v, %q; want an unproved wait, not a missing one", ok, why)
 			}
 		})
 	}

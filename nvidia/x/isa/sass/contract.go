@@ -59,7 +59,7 @@ type Contract struct {
 	// Effects are the kernel's global memory effects through its
 	// parameters, or nil if extraction failed; then Err says why.
 	// A *MissingWaitError is a race in the kernel, not a gap in the
-	// analysis.
+	// analysis; an *UnprovedWaitError is a gap in the analysis.
 	Effects *Effects
 	Err     error
 
@@ -92,9 +92,11 @@ func (im *CubinImage) Contract(fn *Function, kernel string) (*Contract, error) {
 	if err != nil {
 		return nil, fmt.Errorf("contract %s: %w", kernel, err)
 	}
+	threads := 0
 	for _, k := range ks {
 		if k.Name == kernel {
 			c.Registers, c.SharedBytes = k.Registers, k.SharedBytes
+			threads = maxThreadsX(k)
 		}
 	}
 	for _, inst := range fn.Instructions {
@@ -104,7 +106,7 @@ func (im *CubinImage) Contract(fn *Function, kernel string) (*Contract, error) {
 		}
 		c.MaxGPR = max(c.MaxGPR, maxGPR(inst))
 	}
-	c.Effects, c.Err = ExtractEffects(fn, c.Layout)
+	c.Effects, c.Err = extractEffects(fn, c.Layout, threads)
 	if g, err := NewCFG(fn); err != nil {
 		c.Waits = []Wait{{Function: fn.Name, Class: WaitUnclassified, Reason: err.Error()}}
 	} else {
@@ -115,6 +117,19 @@ func (im *CubinImage) Contract(fn *Function, kernel string) (*Contract, error) {
 		}
 	}
 	return c, nil
+}
+
+// maxThreadsX returns the bound the cubin puts on threadIdx.x, or 0.
+func maxThreadsX(k host_elf.Kernel) int {
+	if k.ReqNTID[0] > 0 {
+		return k.ReqNTID[0]
+	}
+	if k.MaxNTID[0] > 0 {
+		// blockDim.y and blockDim.z are at least 1, so blockDim.x is at
+		// most the product.
+		return k.MaxNTID[0] * max(k.MaxNTID[1], 1) * max(k.MaxNTID[2], 1)
+	}
+	return 0
 }
 
 // maxGPR returns the highest general register inst names, counting the
@@ -143,7 +158,10 @@ func maxGPR(inst Instruction) int {
 // and, if not, why. Alignment and access are derived only when every
 // global access resolves to a parameter or a module global: one access
 // through a pointer loaded from memory leaves the parameter it came from
-// unknown. Async is derived when extraction found every copy waited for.
+// unknown. Async is derived when extraction found every copy waited for
+// before each shared read it may touch: a read proved apart from a copy in
+// flight needs no wait, and one neither proved apart nor proved to overlap
+// leaves the clause underived as unproved, not as a race.
 // Waits is derived when no wait is unbounded or unclassified: an unbounded
 // wait, like a missing copy wait, is a defect in the kernel, and the
 // contract does not hold for it.
@@ -175,9 +193,12 @@ func (c *Contract) Derived(cl Clause) (bool, string) {
 		return true, ""
 	case ClauseAsync:
 		var mw *MissingWaitError
+		var uw *UnprovedWaitError
 		switch {
 		case errors.As(c.Err, &mw):
 			return false, "missing wait: " + c.Err.Error()
+		case errors.As(c.Err, &uw):
+			return false, "async wait unproved: " + c.Err.Error()
 		case c.Err != nil:
 			return false, c.Err.Error()
 		}

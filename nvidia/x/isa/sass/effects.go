@@ -66,8 +66,9 @@ func (p ParamAccess) Required() int {
 }
 
 // A MissingWaitError reports a shared memory read that an asynchronous copy
-// reaches on some path with no wait for it in between. Extraction fails:
-// the kernel has a race, not a contract.
+// reaches on some path with no wait for it in between, where the read
+// touches bytes the copy writes. Extraction fails: the kernel has a race,
+// not a contract.
 type MissingWaitError struct {
 	Function string
 	Copy     uint64 // address of the copy
@@ -127,12 +128,47 @@ func smNumber(target string) (int, error) {
 // other CALL clears every register.
 //
 // Every asynchronous copy must be committed (LDGDEPBAR) and waited for
-// (DEPBAR) before any shared memory read (LDS, LDSM) on every path, or be
-// waited for through an mbarrier. A DEPBAR is taken to wait for every
-// committed group: whether its count leaves the copy in flight depends on
-// which shared bytes the read touches, which the SASS does not show.
-// A violation is a [*MissingWaitError].
+// (DEPBAR) before any shared memory read (LDS, LDSM) on every path that
+// touches its bytes, or be waited for through an mbarrier. A DEPBAR is
+// taken to wait for every committed group. A copy still in flight at a
+// read is compared with it by address, followed symbolically from
+// threadIdx.x, constant bank words and loop-carried uniform registers:
+// a read whose bytes provably differ from the copy's in every pair of
+// threads needs no wait. A read that provably touches the bytes its own
+// thread's copy writes is a [*MissingWaitError]; one the analysis can
+// decide neither way is an [*UnprovedWaitError].
+//
+// A proof across threads needs facts the analysis checks rather than
+// assumes:
+//
+//   - A value is the same in every thread only if it is built from
+//     constant bank words, CTA-wide special registers and such values,
+//     and where two paths define it differently, only if no branch that
+//     threads may take different ways reaches the join before its
+//     post-dominator. A branch is uniform when its predicate is computed
+//     from uniform values alone.
+//   - A DEPBAR completes only the waiting thread's copies. Another
+//     thread's copies count as complete only after a block-wide barrier
+//     (BAR.SYNC with no thread count) follows the wait; until then a read
+//     must be apart from every other thread's copy. This also keeps a
+//     thread from comparing its read against copies another thread
+//     issued in a different iteration of a loop.
+//   - A read on one side of a divergent branch, before its
+//     post-dominator, while another side issues a copy, is unproved: the
+//     reading thread's path does not hold the other thread's copy.
+//
+// What remains assumed is what the rest of this analysis assumes: every
+// path in the control flow graph can run. The clause covers reads of
+// copied bytes; a copy that overwrites bytes another thread is still
+// reading is not checked. Without the cubin, threadIdx.x is bounded by
+// the hardware limit of 1024.
 func ExtractEffects(fn *Function, l ParamLayout) (*Effects, error) {
+	return extractEffects(fn, l, 0)
+}
+
+// extractEffects is [ExtractEffects] for a kernel launched with at most
+// threads threads in x, or any number if threads is 0.
+func extractEffects(fn *Function, l ParamLayout, threads int) (*Effects, error) {
 	g, err := NewCFG(fn)
 	if err != nil {
 		return nil, fmt.Errorf("extract effects: %w", err)
@@ -141,7 +177,7 @@ func ExtractEffects(fn *Function, l ParamLayout) (*Effects, error) {
 		return nil, fmt.Errorf("extract effects: %s has an indirect branch", fn.Name)
 	}
 	e := &Effects{Function: fn.Name}
-	if err := checkAsync(g, e); err != nil {
+	if err := checkAsync(g, e, threads); err != nil {
 		return nil, err
 	}
 	calls := callClobbers(g, l)
@@ -762,88 +798,6 @@ const (
 	committed               // in a committed group not yet waited for
 	barriered               // tracked by an mbarrier not yet waited for
 )
-
-// checkAsync counts e's copies and waits, and fails if a shared read is
-// reached with a copy outstanding.
-func checkAsync(g *CFG, e *Effects) error {
-	type state struct {
-		bits int
-		copy uint64 // a copy outstanding, for the error
-	}
-	in := make([]state, len(g.Blocks))
-	seen := make([]bool, len(g.Blocks))
-	run := func(b int, st state, count bool) (state, error) {
-		for _, inst := range g.Blocks[b].Instructions {
-			if guardNever(inst.Predicate) {
-				continue
-			}
-			op, mods, _ := strings.Cut(inst.Opcode, ".")
-			switch {
-			case op == "LDGSTS":
-				st.bits |= uncommitted
-				st.copy = inst.Address
-				if count {
-					e.AsyncCopies++
-				}
-			case op == "UBLKCP" || op == "UTMALDG":
-				st.bits |= barriered
-				st.copy = inst.Address
-				if count {
-					e.AsyncCopies++
-				}
-			case op == "LDGDEPBAR":
-				if st.bits&uncommitted != 0 {
-					st.bits = st.bits&^uncommitted | committed
-				}
-			case op == "ARRIVES" && strings.Contains(mods, "LDGSTSBAR"):
-				if st.bits&uncommitted != 0 {
-					st.bits = st.bits&^uncommitted | barriered
-				}
-			case op == "DEPBAR":
-				st.bits &^= committed
-				if count {
-					e.Waits++
-				}
-			case op == "SYNCS" && (strings.Contains(mods, "PHASECHK") || strings.Contains(mods, "TRYWAIT")):
-				st.bits &^= barriered
-				if count {
-					e.Waits++
-				}
-			case op == "LDS" || op == "LDSM":
-				if st.bits != 0 {
-					return st, &MissingWaitError{Function: g.Function, Copy: st.copy, Use: inst.Address}
-				}
-			}
-		}
-		return st, nil
-	}
-	work := []int{0}
-	seen[0] = true
-	for len(work) > 0 {
-		b := work[0]
-		work = work[1:]
-		out, err := run(b, in[b], false)
-		if err != nil {
-			return err
-		}
-		for _, s := range g.Successors(b) {
-			if !seen[s] || in[s].bits|out.bits != in[s].bits {
-				if in[s].bits|out.bits != in[s].bits {
-					in[s].copy = out.copy
-				}
-				in[s].bits |= out.bits
-				seen[s] = true
-				work = append(work, s)
-			}
-		}
-	}
-	for b := range g.Blocks {
-		if _, err := run(b, in[b], true); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 // alignChecks finds the run-time alignment tests in fn: a LOP3 that ANDs
 // a register with a low mask (0x3, 0x7, 0xf, ...) into a predicate. It

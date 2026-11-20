@@ -1,0 +1,229 @@
+package sass_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/isa/sass"
+)
+
+// TestAsyncBuffers checks the address comparison on the cp.async pipelines
+// in asyncbuf.cu, as ptxas compiled them. A copy into the tile not being
+// read needs no wait; a copy into the tile being read is a race; a tile
+// chosen by a value from global memory cannot be decided.
+func TestAsyncBuffers(t *testing.T) {
+	im := readCubin(t, "testdata/asyncbuf.sm121a.cubin.hex")
+	d := readListing(t, "testdata/asyncbuf.sm121a.sass")
+	tests := []struct {
+		kernel string
+		want   string // "", "missing" or "unproved"
+	}{
+		{"double_buffer", ""},
+		{"double_buffer_same", "missing"},
+		{"triple_buffer", ""},
+		{"triple_buffer_late", "missing"},
+		{"indirect_buffer", "unproved"},
+		{"neighbor_buffer", ""},
+		{"warp_stage", "unproved"},
+		{"no_barrier", "unproved"},
+		{"own_column", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kernel, func(t *testing.T) {
+			fn := d.Function(tt.kernel)
+			if fn == nil {
+				t.Fatalf("no function %s in the listing", tt.kernel)
+			}
+			c, err := im.Contract(fn, tt.kernel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Effects == nil && c.Err == nil {
+				t.Fatal("no effects and no error")
+			}
+			if c.Effects != nil && c.Effects.AsyncCopies == 0 {
+				t.Fatal("no asynchronous copies found")
+			}
+			ok, why := c.Derived(sass.ClauseAsync)
+			var mw *sass.MissingWaitError
+			var uw *sass.UnprovedWaitError
+			switch tt.want {
+			case "":
+				if !ok || !c.Complete() {
+					t.Errorf("async = %v, %q; complete = %v; want derived and complete", ok, why, c.Complete())
+				}
+			case "missing":
+				if ok || !errors.As(c.Err, &mw) || !strings.HasPrefix(why, "missing wait: ") {
+					t.Errorf("async = %v, %q; want a missing wait", ok, why)
+				}
+			case "unproved":
+				if ok || !errors.As(c.Err, &uw) || errors.As(c.Err, &mw) || !strings.HasPrefix(why, "async wait unproved: ") {
+					t.Errorf("async = %v, %q; want an unproved wait", ok, why)
+				}
+				if strings.Contains(why, "missing wait") || strings.Contains(why, "race") {
+					t.Errorf("unproved wait %q reads as a race", why)
+				}
+				if c.Complete() {
+					t.Error("contract complete with an unproved wait")
+				}
+			}
+		})
+	}
+}
+
+// TestAsyncAddresses checks the comparison on hand-written listings: the
+// shapes of address arithmetic ptxas emits for a pipelined loop.
+func TestAsyncAddresses(t *testing.T) {
+	l := sass.ParamLayout{Base: 0x210, Size: 8, Params: ptrs(1)}
+	const head = `
+        /*0000*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*0010*/                   S2R R0, SR_TID.X ;
+        /*0020*/                   S2UR UR5, SR_CgaCtaId ;
+        /*0030*/                   UMOV UR4, 0x400 ;
+        /*0040*/                   ULEA UR4, UR5, UR4, 0x18 ;
+        /*0050*/                   LEA R5, R0, UR4, 0x4 ;
+`
+	tests := []struct {
+		name, body string
+		want       string
+	}{
+		// threadIdx.x is unbounded without the cubin, so 16-byte rows
+		// of 1024 threads span 0x4000 bytes: tiles 0x4000 apart are
+		// disjoint, tiles 0x3ff0 apart are not shown to be.
+		{"constant tiles", head + `
+        /*0060*/                   LDGSTS.E.BYPASS.128 [R5+0x4000], desc[UR6][R2.64] ;
+        /*0070*/                   LDGDEPBAR ;
+        /*0080*/                   LDS.128 R8, [R5] ;
+        /*0090*/                   EXIT ;
+`, ""},
+		{"constant tiles too close", head + `
+        /*0060*/                   LDGSTS.E.BYPASS.128 [R5+0x3ff0], desc[UR6][R2.64] ;
+        /*0070*/                   LDGDEPBAR ;
+        /*0080*/                   LDS.128 R8, [R5] ;
+        /*0090*/                   EXIT ;
+`, "unproved"},
+		{"same tile", head + `
+        /*0060*/                   LDGSTS.E.BYPASS.128 [R5+0x4000], desc[UR6][R2.64] ;
+        /*0070*/                   LDGDEPBAR ;
+        /*0080*/                   LDS.128 R8, [R5+0x4000] ;
+        /*0090*/                   EXIT ;
+`, "missing"},
+		// The tile written is bit 14 of a uniform counter flipped by XOR.
+		{"xor tiles", head + `
+        /*0060*/                   ULDC UR7, c[0x0][0x218] ;
+        /*0070*/                   USHF.L.U32 UR8, UR7, 0xe, URZ ;
+        /*0080*/                   ULOP3.LUT UR9, UR8, 0x4000, URZ, 0xc0, !UPT ;
+        /*0090*/                   ULOP3.LUT UR10, UR9, 0x4000, URZ, 0x3c, !UPT ;
+        /*00a0*/                   IADD3 R6, R5, UR10, RZ ;
+        /*00b0*/                   LDGSTS.E.BYPASS.128 [R6], desc[UR6][R2.64] ;
+        /*00c0*/                   LDGDEPBAR ;
+        /*00d0*/                   LDS.128 R8, [R5+UR9] ;
+        /*00e0*/                   EXIT ;
+`, ""},
+		{"xor removed", head + `
+        /*0060*/                   ULDC UR7, c[0x0][0x218] ;
+        /*0070*/                   USHF.L.U32 UR8, UR7, 0xe, URZ ;
+        /*0080*/                   ULOP3.LUT UR9, UR8, 0x4000, URZ, 0xc0, !UPT ;
+        /*00a0*/                   IADD3 R6, R5, UR9, RZ ;
+        /*00b0*/                   LDGSTS.E.BYPASS.128 [R6], desc[UR6][R2.64] ;
+        /*00c0*/                   LDGDEPBAR ;
+        /*00d0*/                   LDS.128 R8, [R5+UR9] ;
+        /*00e0*/                   EXIT ;
+`, "missing"},
+		// The tile comes from a uniform register set on one side of a
+		// branch. When the branch is uniform every thread picks the same
+		// tile, and the read of the other tile is apart from every copy.
+		{"uniform branch picks the tile", head + `
+        /*0060*/                   ULDC UR7, c[0x0][0x218] ;
+        /*0070*/                   UISETP.GE.AND UP0, UPT, UR7, 0x1, UPT ;
+        /*0080*/                   UMOV UR9, URZ ;
+        /*0090*/                   BRA.U UP0, ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   UMOV UR9, 0x4000 ;
+.L_x_0:
+        /*00b0*/                   IADD3 R6, R5, UR9, RZ ;
+        /*00c0*/                   LDGSTS.E.BYPASS.128 [R6], desc[UR6][R2.64] ;
+        /*00d0*/                   LDGDEPBAR ;
+        /*00e0*/                   ULOP3.LUT UR10, UR9, 0x4000, URZ, 0x3c, !UPT ;
+        /*00f0*/                   LDS.128 R8, [R5+UR10] ;
+        /*0100*/                   EXIT ;
+`, ""},
+		// The same with a branch on threadIdx.x: warps disagree on the
+		// tile, so one warp may read the tile another is filling.
+		{"divergent branch picks the tile", head + `
+        /*0060*/                   ISETP.GE.AND P0, PT, R0, 0x40, PT ;
+        /*0080*/                   UMOV UR9, URZ ;
+        /*0090*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*00a0*/                   UMOV UR9, 0x4000 ;
+.L_x_0:
+        /*00b0*/                   IADD3 R6, R5, UR9, RZ ;
+        /*00c0*/                   LDGSTS.E.BYPASS.128 [R6], desc[UR6][R2.64] ;
+        /*00d0*/                   LDGDEPBAR ;
+        /*00e0*/                   ULOP3.LUT UR10, UR9, 0x4000, URZ, 0x3c, !UPT ;
+        /*00f0*/                   LDS.128 R8, [R5+UR10] ;
+        /*0100*/                   EXIT ;
+`, "unproved"},
+		// A copy on one side of a divergent branch, a read on the other:
+		// the reading thread never sees the copy in its own path.
+		{"copy on the other side", head + `
+        /*0060*/                   ISETP.GE.AND P0, PT, R0, 0x40, PT ;
+        /*0070*/               @P0 BRA ` + "`" + `(.L_x_0) ;
+        /*0080*/                   LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0090*/                   LDGDEPBAR ;
+        /*00a0*/                   BRA ` + "`" + `(.L_x_1) ;
+.L_x_0:
+        /*00b0*/                   LDS.128 R8, [R5+0x4000] ;
+.L_x_1:
+        /*00c0*/                   EXIT ;
+`, "unproved"},
+		// A per-thread value from memory picks the tile.
+		{"loaded tile", head + `
+        /*0060*/                   LDG.E R7, desc[UR6][R2.64] ;
+        /*0070*/                   LOP3.LUT R7, R7, 0x4000, RZ, 0xc0, !PT ;
+        /*0080*/                   IADD3 R6, R5, R7, RZ ;
+        /*0090*/                   LDGSTS.E.BYPASS.128 [R6], desc[UR6][R2.64] ;
+        /*00a0*/                   LDGDEPBAR ;
+        /*00b0*/                   LDS.128 R8, [R5+0x4000] ;
+        /*00c0*/                   EXIT ;
+`, "unproved"},
+		// A predicated copy may not run in the thread that reads.
+		{"guarded same tile", head + `
+        /*0060*/                   ISETP.GE.AND P0, PT, R0, 0x20, PT ;
+        /*0070*/               @P0 LDGSTS.E.BYPASS.128 [R5], desc[UR6][R2.64] ;
+        /*0080*/                   LDGDEPBAR ;
+        /*0090*/                   LDS.128 R8, [R5] ;
+        /*00a0*/                   EXIT ;
+`, "unproved"},
+		// The address register is rewritten after the copy: the read
+		// uses the new value, the copy the old one.
+		{"redefined base", head + `
+        /*0060*/                   LDG.E R6, desc[UR6][R2.64] ;
+        /*0070*/                   LDGSTS.E.BYPASS.128 [R6], desc[UR6][R2.64] ;
+        /*0080*/                   LDGDEPBAR ;
+        /*0090*/                   LDG.E R6, desc[UR6][R2.64+0x4] ;
+        /*00a0*/                   LDS.128 R8, [R6] ;
+        /*00b0*/                   EXIT ;
+`, "unproved"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := sass.ExtractEffects(parseListing(t, "k", tt.body), l)
+			var mw *sass.MissingWaitError
+			var uw *sass.UnprovedWaitError
+			switch tt.want {
+			case "":
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "missing":
+				if !errors.As(err, &mw) {
+					t.Fatalf("err = %v, want a missing wait", err)
+				}
+			case "unproved":
+				if !errors.As(err, &uw) {
+					t.Fatalf("err = %v, want an unproved wait", err)
+				}
+			}
+		})
+	}
+}
