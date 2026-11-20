@@ -269,13 +269,26 @@ func TestPeriodicRuntimeNativeWiring(t *testing.T) {
 				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "finishPeriodicWorker" {
 					finished = i
 				}
-				if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Join" {
-					for _, arg := range call.Args {
+				// The join may be wrapped, as in testdeadline.Err(ctx, errors.Join(...)).
+				ast.Inspect(call, func(n ast.Node) bool {
+					join, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					selector, ok := join.Fun.(*ast.SelectorExpr)
+					if !ok || selector.Sel.Name != "Join" {
+						return true
+					}
+					if pkg, ok := selector.X.(*ast.Ident); !ok || pkg.Name != "errors" {
+						return true
+					}
+					for _, arg := range join.Args {
 						if id, ok := arg.(*ast.Ident); ok && id.Name == "runtimeErr" {
 							joined = i
 						}
 					}
-				}
+					return true
+				})
 			}
 		}
 	}
