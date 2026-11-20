@@ -24,14 +24,21 @@ type Map struct {
 	Schema string `json:"schema"`
 	Kernel string `json:"kernel"`
 
+	// Device, Arch (such as "sm_121a"), Launches and GPUTimeNs describe
+	// the capture when the caller knows them; Build leaves them zero.
+	Device    string  `json:"device,omitempty"`
+	Arch      string  `json:"arch,omitempty"`
+	Launches  int     `json:"launches,omitempty"`
+	GPUTimeNs float64 `json:"gpu_time_ns,omitempty"`
+
 	// CubinSHA256 identifies the code the offsets index, when Build was
 	// given the cubin.
 	CubinSHA256 string `json:"cubin_sha256,omitempty"`
 
 	TotalSamples uint64 `json:"total_samples"`
 
-	// UnlocatedSamples fell on instructions with no source line.
-	// UnknownSamples fell on offsets the disassembly does not hold, which
+	// UnlocatedSamples fell on PCs with no source line. UnknownSamples,
+	// a part of them, fell on offsets the disassembly does not hold, which
 	// means the samples and the code are not from the same build.
 	UnlocatedSamples uint64 `json:"unlocated_samples"`
 	UnknownSamples   uint64 `json:"unknown_samples"`
@@ -43,7 +50,7 @@ type Map struct {
 	PCs []PC `json:"pcs"`
 
 	// Lines totals the instructions of each source line, most samples
-	// first.
+	// first. A PC with no source line is in no Line.
 	Lines []Line `json:"lines"`
 }
 
@@ -53,24 +60,29 @@ type Reason struct {
 	Samples uint64 `json:"samples"`
 }
 
-// A PC is one SASS instruction and the samples at it. Reasons use the
-// short names of limiter.ReasonName; issued samples are "selected".
+// A PC is one SASS instruction and the samples at it. Stalls are keyed by
+// the short names of limiter.ReasonName, issued samples under "selected",
+// so Samples is the sum of Stalls. A PC sampled at an offset the
+// disassembly lacks has no Opcode.
 type PC struct {
-	Offset   uint64            `json:"offset"`
-	Opcode   string            `json:"opcode"`
-	Operands string            `json:"operands,omitempty"`
-	File     string            `json:"file,omitempty"`
-	Line     int               `json:"line,omitempty"`
-	Samples  uint64            `json:"samples,omitempty"`
-	Stalls   map[string]uint64 `json:"stalls,omitempty"`
-	Top      string            `json:"top,omitempty"`
+	Offset    uint64            `json:"offset"`
+	Predicate string            `json:"predicate,omitempty"`
+	Opcode    string            `json:"opcode"`
+	Operands  string            `json:"operands,omitempty"`
+	File      string            `json:"file,omitempty"`
+	Line      int               `json:"line,omitempty"`
+	Samples   uint64            `json:"samples,omitempty"`
+	Stalls    map[string]uint64 `json:"stalls,omitempty"`
+	Top       string            `json:"top,omitempty"`
 }
 
 // A Line is the samples of every instruction compiled from one source line.
-// File is a base name: the map never carries a directory.
+// File is a base name: the map never carries a directory. Text is the
+// line's source, trimmed, once [Map.AddSource] has been given the file.
 type Line struct {
 	File    string            `json:"file"`
 	Line    int               `json:"line"`
+	Text    string            `json:"text,omitempty"`
 	Samples uint64            `json:"samples"`
 	Stalls  map[string]uint64 `json:"stalls"`
 	Top     string            `json:"top"`
@@ -101,12 +113,9 @@ func Build(kernel string, samples []limiter.PCSample, fn *sass.Function, cubin [
 			continue
 		}
 		index[off] = len(m.PCs)
-		pc := PC{Offset: off, Opcode: in.Opcode, Operands: in.Operands, Line: in.SourceLine}
+		pc := PC{Offset: off, Predicate: in.Predicate, Opcode: in.Opcode, Operands: in.Operands, Line: in.SourceLine}
 		if in.SourceFile != "" {
 			pc.File = filepath.Base(in.SourceFile)
-		}
-		if in.Predicate != "" {
-			pc.Opcode = in.Predicate + " " + in.Opcode
 		}
 		m.PCs = append(m.PCs, pc)
 	}
@@ -137,7 +146,10 @@ func Build(kernel string, samples []limiter.PCSample, fn *sass.Function, cubin [
 		i, ok := index[s.Offset]
 		if !ok {
 			m.UnknownSamples += n
-			continue
+			m.UnlocatedSamples += n
+			i = len(m.PCs)
+			index[s.Offset] = i
+			m.PCs = append(m.PCs, PC{Offset: s.Offset})
 		}
 		pc := &m.PCs[i]
 		if pc.Stalls == nil {
@@ -149,10 +161,11 @@ func Build(kernel string, samples []limiter.PCSample, fn *sass.Function, cubin [
 		}
 		pc.Samples += n
 		pc.Top = top(pc.Stalls)
-		if pc.File == "" || pc.Line <= 0 {
+		if ok && (pc.File == "" || pc.Line <= 0) {
 			m.UnlocatedSamples += n
 		}
 	}
+	slices.SortFunc(m.PCs, func(a, b PC) int { return cmp.Compare(a.Offset, b.Offset) })
 	m.Reasons = sorted(reasons)
 
 	type key struct {
@@ -184,6 +197,19 @@ func Build(kernel string, samples []limiter.PCSample, fn *sass.Function, cubin [
 		return cmp.Or(cmp.Compare(b.Samples, a.Samples), strings.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line))
 	})
 	return m, nil
+}
+
+// AddSource sets the Text of every line of file, matched by base name, from
+// src, the file's contents.
+func (m *Map) AddSource(file string, src []byte) {
+	name := filepath.Base(file)
+	text := strings.Split(string(src), "\n")
+	for i := range m.Lines {
+		l := &m.Lines[i]
+		if l.File == name && l.Line >= 1 && l.Line <= len(text) {
+			l.Text = strings.TrimSpace(text[l.Line-1])
+		}
+	}
 }
 
 // Hot returns the n lines with the most samples.

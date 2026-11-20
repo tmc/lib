@@ -13,5 +13,10 @@
 //		fmt.Println(l.File, l.Line, l.Samples, l.Top)
 //	}
 //
-// File names are base names; a map never carries a directory.
+// A Map describes one kernel; a capture of several kernels is written as
+// JSON lines, one Map per line. File names are base names; a map never
+// carries a directory. Stall reasons are CUPTI's names with the
+// "smsp__pcsamp_warps_issue_stalled_" prefix dropped; the "_not_issued"
+// companion counts are dropped too, since each repeats part of another
+// reason, so a PC's samples are the sum of its stalls.
 package stallmap

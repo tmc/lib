@@ -34,11 +34,27 @@ func TestBuild(t *testing.T) {
 	if m.Schema != Schema || m.CubinSHA256 == "" {
 		t.Errorf("schema %q sha %q", m.Schema, m.CubinSHA256)
 	}
-	if m.TotalSamples != 22 || m.UnknownSamples != 5 || m.UnlocatedSamples != 2 {
-		t.Errorf("total %d unknown %d unlocated %d, want 22 5 2", m.TotalSamples, m.UnknownSamples, m.UnlocatedSamples)
+	if m.TotalSamples != 22 || m.UnknownSamples != 5 || m.UnlocatedSamples != 7 {
+		t.Errorf("total %d unknown %d unlocated %d, want 22 5 7", m.TotalSamples, m.UnknownSamples, m.UnlocatedSamples)
 	}
-	if len(m.PCs) != 5 {
-		t.Fatalf("pcs = %d, want every instruction (5)", len(m.PCs))
+	if len(m.PCs) != 6 {
+		t.Fatalf("pcs = %d, want every instruction and the unknown offset (6)", len(m.PCs))
+	}
+	if pc := m.PCs[5]; pc.Offset != 0x99 || pc.Opcode != "" || pc.Samples != 5 {
+		t.Errorf("unknown pc = %+v", pc)
+	}
+	for _, pc := range m.PCs {
+		var sum uint64
+		for _, n := range pc.Stalls {
+			sum += n
+		}
+		if sum != pc.Samples {
+			t.Errorf("pc %#x: samples %d, sum of stalls %d", pc.Offset, pc.Samples, sum)
+		}
+	}
+	m.AddSource("/elsewhere/k.cu", []byte("a\nb\nc\n  x = y[i] + 1;  \nsync\n"))
+	if m.Lines[0].Text != "x = y[i] + 1;" {
+		t.Errorf("line text = %q", m.Lines[0].Text)
 	}
 	if pc := m.PCs[1]; pc.Samples != 8 || pc.Top != "long_scoreboard" || pc.File != "k.cu" {
 		t.Errorf("pc 0x10 = %+v", pc)
@@ -50,7 +66,7 @@ func TestBuild(t *testing.T) {
 	if hot[1].Line != 5 || hot[1].Top != "barrier" {
 		t.Errorf("second hot line = %+v", hot[1])
 	}
-	want := []Reason{{"long_scoreboard", 10}, {"barrier", 4}, {"selected", 3}}
+	want := []Reason{{"long_scoreboard", 10}, {"selected", 8}, {"barrier", 4}}
 	if !slices.Equal(m.Reasons, want) {
 		t.Errorf("reasons = %v, want %v", m.Reasons, want)
 	}
