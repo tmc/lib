@@ -33,6 +33,11 @@
 // Every distribution is reported as a [Summary]: N, mean, p99, max and
 // the count over a threshold. Maxima are compared only at matched N.
 // A [Gate]'s threshold comes from an A/A baseline of the same
-// configuration, and its detection power is measured with a planted
-// error: a gate that passes the planted error has no power.
+// configuration and its allowed over-count from R null replicates, so it
+// fails a fresh clean comparison with probability at most 1/(R+1). Its
+// detection power is measured with planted errors on inputs not used to
+// calibrate it, and [Gate.Reading] states what a PASS rules out.
+//
+// Records name no host paths, users or hosts: [Record.Validate] and
+// [Record.CheckIdentity] run before a record is written.
 package logprob
