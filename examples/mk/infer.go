@@ -2048,6 +2048,7 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 	ignoreEOS := fs.Bool("ignore-eos", false, "with -device, generate -max-tokens tokens even past EOS")
 	outDir := fs.String("out", "", "with -device, directory to write llmbench.json into")
 	computeDType := fs.String("compute-dtype", "", "with -device, override the topology's compute_dtype: bf16, or f32 over the bf16 weights")
+	parityRef := fs.String("parity-ref", "", "with -device, an ids_reference.py output directory for this checkpoint: decode its prompt and report NATIVE_VERIFIED only if every run passes Gate 1's margin rule against it")
 	logitsOut := fs.String("logits-out", "", "with -device, file to write each generated token's float32 logits row to, from one extra untimed request")
 
 	if err := fs.Parse(args); err != nil {
@@ -2061,6 +2062,7 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 			promptIDs:    *promptIDs,
 			out:          *outDir,
 			logitsOut:    *logitsOut,
+			parityRef:    *parityRef,
 			computeDType: *computeDType,
 			maxTokens:    *maxTokens,
 			warmup:       *warmup,
@@ -2068,7 +2070,7 @@ func runInferCmd(args []string, stdout, stderr io.Writer) error {
 			ignoreEOS:    *ignoreEOS,
 		}, stdout)
 	}
-	for _, name := range []string{"prompt-ids", "warmup", "runs", "ignore-eos", "out", "logits-out", "compute-dtype"} {
+	for _, name := range []string{"prompt-ids", "warmup", "runs", "ignore-eos", "out", "logits-out", "compute-dtype", "parity-ref"} {
 		if hasFlag(args, "-"+name) || hasFlag(args, "--"+name) {
 			return fmt.Errorf("infer: -%s requires -device", name)
 		}

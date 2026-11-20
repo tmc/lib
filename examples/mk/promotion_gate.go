@@ -93,6 +93,14 @@ type ParityReferenceFile struct {
 	Model     string                  `json:"model"`
 	NewTokens int                     `json:"new_tokens"`
 	Prompts   []ParityPromptReference `json:"prompts"`
+
+	// CheckpointDigests and CheckpointDigestSources identify the
+	// checkpoint the reference was made from, by file name, as
+	// ids_reference.py records them: a SHA-256 of the file's content
+	// ("sha256_content") or a Hugging Face cache blob name
+	// ("hf_cache_blob_name"). They are empty for a parity JSON file.
+	CheckpointDigests       map[string]string `json:"checkpoint_digests,omitempty"`
+	CheckpointDigestSources map[string]string `json:"checkpoint_digest_sources,omitempty"`
 }
 
 // LoadParityReferenceFile reads a Gate 1 parity reference: a parity JSON
@@ -131,9 +139,11 @@ func loadIDsReference(dir string) (*ParityReferenceFile, error) {
 		Generated []int32 `json:"generated"`
 	}
 	var meta struct {
-		CheckpointRevision string `json:"checkpoint_revision"`
-		Vocab              int    `json:"vocab"`
-		Rows               int    `json:"rows"`
+		CheckpointRevision      string            `json:"checkpoint_revision"`
+		CheckpointDigests       map[string]string `json:"checkpoint_digests"`
+		CheckpointDigestSources map[string]string `json:"checkpoint_digest_sources"`
+		Vocab                   int               `json:"vocab"`
+		Rows                    int               `json:"rows"`
 	}
 	for name, v := range map[string]any{"tokens.json": &tokens, "meta.json": &meta} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -169,9 +179,11 @@ func loadIDsReference(dir string) (*ParityReferenceFile, error) {
 		p.Float32Margin = append(p.Float32Margin, margin)
 	}
 	return &ParityReferenceFile{
-		Model:     meta.CheckpointRevision,
-		NewTokens: len(tokens.Generated),
-		Prompts:   []ParityPromptReference{p},
+		Model:                   meta.CheckpointRevision,
+		NewTokens:               len(tokens.Generated),
+		Prompts:                 []ParityPromptReference{p},
+		CheckpointDigests:       meta.CheckpointDigests,
+		CheckpointDigestSources: meta.CheckpointDigestSources,
 	}, nil
 }
 
@@ -340,25 +352,14 @@ func RunGate1GreedyParity(ctx context.Context, engine *BatchEngine, cfg Promotio
 			report.FailureReason = fmt.Sprintf("prompt %d generated %d tokens, want %d", i, len(got), tokLimit)
 			return report, nil
 		}
-		divIdx := -1
-		for t := 0; t < tokLimit && t < len(p.Float32); t++ {
-			if got[t] != p.Float32[t] {
-				divIdx = t
-				break
-			}
-		}
+		divIdx, reason := checkGreedyParity(p, got, tokLimit, marginLimit)
 		if divIdx >= 0 {
 			report.MaxDivergenceAt = divIdx
-			margin := 1.0
-			if divIdx < len(p.Float32Margin) {
-				margin = p.Float32Margin[divIdx]
-			}
-			if margin >= marginLimit {
-				report.Passed = false
-				report.FailureReason = fmt.Sprintf("prompt %d diverged at token %d (got %d, want fp32 %d) where top-2 logit margin %.4f >= %.2f",
-					i, divIdx, got[divIdx], p.Float32[divIdx], margin, marginLimit)
-				return report, nil
-			}
+		}
+		if reason != "" {
+			report.Passed = false
+			report.FailureReason = fmt.Sprintf("prompt %d %s", i, reason)
+			return report, nil
 		}
 	}
 	return report, nil

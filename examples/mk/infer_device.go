@@ -154,6 +154,7 @@ func readPromptIDs(path string) ([]int32, error) {
 // deviceInferFlags are the mk infer flags that -device reads.
 type deviceInferFlags struct {
 	model, config, prompt, promptIDs, out, logitsOut string
+	parityRef                                        string
 	maxTokens, warmup, runs                          int
 	ignoreEOS                                        bool
 	computeDType                                     string
@@ -193,6 +194,14 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 	if f.promptIDs != "" {
 		if prompt, err = readPromptIDs(f.promptIDs); err != nil {
 			return err
+		}
+	}
+	var ref *ParityReferenceFile
+	if f.parityRef != "" {
+		promptSet := false
+		fs.Visit(func(fl *flag.Flag) { promptSet = promptSet || fl.Name == "prompt" })
+		if ref, prompt, err = loadDeviceParityReference(f, prompt, promptSet); err != nil {
+			return fmt.Errorf("infer -device: %w", err)
 		}
 	}
 	maxSeq := max(len(prompt), len(f.prompt)) + f.maxTokens + 1
@@ -242,10 +251,93 @@ func runDeviceInfer(fs *flag.FlagSet, f deviceInferFlags, stdout io.Writer) erro
 			return err
 		}
 	}
-	_, err = fmt.Fprintf(stdout, "mk infer -device: %d prompt tokens, %d runs of %d tokens: TTFT %.3f ms, TPOT %.3f ms (medians)\n",
+	parity := checkDeviceParity(ref, p, f.maxTokens)
+	if f.out != "" {
+		b, err := json.MarshalIndent(parity, "", "  ")
+		if err != nil {
+			return fmt.Errorf("infer -device: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(f.out, "parity.json"), append(b, '\n'), 0o644); err != nil {
+			return fmt.Errorf("infer -device: %w", err)
+		}
+	}
+	if _, err := fmt.Fprintf(stdout, "mk infer -device: %d prompt tokens, %d runs of %d tokens: TTFT %.3f ms, TPOT %.3f ms (medians), %s\n",
 		len(prompt), len(p.Warm), len(p.Warm[0].Tokens),
-		float64(p.TTFT())/1e6, float64(p.TPOT())/1e6)
-	return err
+		float64(p.TTFT())/1e6, float64(p.TPOT())/1e6, parity.Qualification); err != nil {
+		return err
+	}
+	if ref != nil && !parity.Passed {
+		return fmt.Errorf("infer -device: parity against %s failed: %s", f.parityRef, parity.FailureReason)
+	}
+	return nil
+}
+
+// deviceParity is the outcome of mk infer -device -parity-ref, written to
+// parity.json beside llmbench.json.
+type deviceParity struct {
+	// Qualification is QualNativeVerified only when a reference was given
+	// and every measured run passed Gate 1's margin rule against it;
+	// otherwise it is QualSyntheticKernel.
+	Qualification string `json:"qualification"`
+	Reference     string `json:"reference_revision,omitempty"`
+	Runs          int    `json:"runs_checked"`
+	Tokens        int    `json:"tokens_per_run"`
+	Passed        bool   `json:"passed"`
+	DivergenceAt  []int  `json:"divergence_at,omitempty"` // per run; -1 for none
+	FailureReason string `json:"failure_reason,omitempty"`
+}
+
+// loadDeviceParityReference reads f.parityRef, refuses it unless it was
+// made from the checkpoint f.model and covers the request, and returns
+// it with the prompt to decode: the reference's.
+func loadDeviceParityReference(f deviceInferFlags, prompt []int32, promptSet bool) (*ParityReferenceFile, []int32, error) {
+	ref, err := LoadParityReferenceFile(f.parityRef)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkReferenceDigests(f.model, ref); err != nil {
+		return nil, nil, err
+	}
+	if len(ref.Prompts) != 1 {
+		return nil, nil, fmt.Errorf("parity reference has %d prompts, want 1", len(ref.Prompts))
+	}
+	rp := ref.Prompts[0].IDs
+	switch {
+	case prompt != nil && !slices.Equal(prompt, rp):
+		return nil, nil, errors.New("-prompt-ids differ from the parity reference's prompt")
+	case promptSet:
+		return nil, nil, errors.New("-prompt cannot be used with -parity-ref; the reference's prompt is decoded")
+	case !f.ignoreEOS:
+		return nil, nil, errors.New("-parity-ref needs -ignore-eos, as the reference generated past EOS")
+	case f.maxTokens > ref.NewTokens:
+		return nil, nil, fmt.Errorf("-max-tokens %d exceeds the reference's %d tokens", f.maxTokens, ref.NewTokens)
+	}
+	return ref, slices.Clone(rp), nil
+}
+
+// checkDeviceParity applies Gate 1's margin rule to every measured run
+// of p against ref's single prompt, for n tokens.
+func checkDeviceParity(ref *ParityReferenceFile, p *llmbench.Process, n int) deviceParity {
+	d := deviceParity{Qualification: QualSyntheticKernel}
+	if ref == nil {
+		return d
+	}
+	d.Reference, d.Runs, d.Tokens, d.Passed = ref.Model, len(p.Warm), n, true
+	for i, r := range p.Warm {
+		got := make([]int32, len(r.Tokens))
+		for j, t := range r.Tokens {
+			got[j] = int32(t)
+		}
+		div, reason := checkGreedyParity(ref.Prompts[0], got, n, DefaultTop2LogitTieMargin)
+		d.DivergenceAt = append(d.DivergenceAt, div)
+		if reason != "" && d.Passed {
+			d.Passed, d.FailureReason = false, fmt.Sprintf("run %d %s", i, reason)
+		}
+	}
+	if d.Passed {
+		d.Qualification = QualNativeVerified
+	}
+	return d
 }
 
 // writeDeviceLogits runs one more, untimed request that captures every

@@ -57,4 +57,17 @@
 // -config replaces the checkpoint's config.json with a topology produced
 // elsewhere. The device step refuses, naming the field, any topology its
 // fixed decoder body cannot run.
+//
+// A run is unverified (SYNTHETIC_KERNEL) unless -parity-ref names the
+// output of the token-ID float32 reference script for this checkpoint:
+//
+//	mk infer -device -model /path/to/checkpoint -parity-ref ref \
+//		-max-tokens 128 -ignore-eos -runs 3 -out run1
+//
+// The reference's checkpoint digests must match the served directory,
+// its prompt is decoded, and the run is NATIVE_VERIFIED only if every
+// measured run passes Gate 1's margin rule against its float32 tokens: equal up
+// to a first divergence where the float32 top-2 logit margin is below
+// 0.1. The verdict is written to parity.json beside llmbench.json, and a
+// failed check fails the command.
 package main
