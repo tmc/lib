@@ -197,3 +197,30 @@ func TestBoundErrors(t *testing.T) {
 		t.Error("NaN input accepted")
 	}
 }
+
+func TestOnlineSoftmaxWorstOrder(t *testing.T) {
+	// An increasing row makes an online softmax rescale at every element.
+	g := NewGraph()
+	x := g.Input("x", 1, 2048)
+	g.Output(x.Softmax(-1))
+	in := make([]float64, 2048)
+	for i := range in {
+		in[i] = Binary32.Round(float64(i) / 256)
+	}
+	b, err := g.Bound(FP32, [][]float64{in})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rand.New(rand.NewPCG(1, 1))
+	for _, ulps := range []int{0, 3} {
+		h := honest{p: FP32, order: "sorted", online: true, ulps: ulps, exp2: true, rng: r}
+		c, err := b.Certify(h.run(g, [][]float64{in}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Verdict != Accept {
+			t.Fatalf("ulps %d: %v", ulps, c)
+		}
+		t.Logf("ulps %d: worst ratio %.3g", ulps, c.Worst.Ratio())
+	}
+}

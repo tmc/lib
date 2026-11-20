@@ -3,6 +3,8 @@ package errbound
 import (
 	"fmt"
 	"math"
+	"slices"
+	"sort"
 )
 
 // A tensor holds one node's FP64 reference values and, per element, two
@@ -546,36 +548,36 @@ func matmul(p Precision, n *Value, ts []*tensor, out *tensor) {
 // softmax bounds y = e^x / Σ e^x along n.axis. Log-sum-exp is 1-Lipschitz
 // in the max norm, so input errors e_j move log y_i by at most
 // e_i + max_j e_j. Rounding the shifted arguments adds to that, and every
-// multiplicative rounding (exp, online rescales, the sum, the division)
-// adds its relative error in log space.
+// multiplicative rounding adds its relative error in log space: the
+// numerator's exp, the weighted average of the denominator terms' exps,
+// the sum of positive terms, the division, and the rescales of an online
+// softmax. A rescale when the running maximum reaches v multiplies only the
+// mass of elements at most v, so the rescales add at most
+// (MathUnits+1)·u·Σ_j y_j·rank_j, where rank_j counts the elements that
+// can be larger than x_j, and their arguments telescope to 2u·max|x|.
 func softmax(p Precision, n *Value, a, out *tensor) {
 	outer, m, inner := axisSplit(n.shape, n.axis)
 	uc, etac := p.Compute.Unit(), p.Compute.Eta(p.FTZ)
 	u64 := Binary64.Unit()
-	// Honest: m exps and up to m online rescales in numerator and
-	// denominator, one division, and a sum of positive terms.
-	mult := float64(2*m+2)*(p.MathUnits+1)*uc + gamma(m-1, p.Accumulate.Unit())
-	multR := float64(2*m+2)*(reference.MathUnits+1)*u64 + gamma(m-1, u64)
-	if mult < 0.5 {
-		mult *= 1.01
-	} else {
-		mult = math.Inf(1)
-	}
-	multR *= 1.01
+	base := 3*p.MathUnits*uc + gamma(m-1, p.Accumulate.Unit())
+	multR := (3*reference.MathUnits*u64 + gamma(m-1, u64)) * 1.01
 	idx := make([]int, m)
 	xs := make([]float64, m)
+	sorted := make([]float64, m)
 	for o := range outer {
 		for in := range inner {
 			for k := range m {
 				idx[k] = (o*m+k)*inner + in
 			}
 			vmax := math.Inf(-1)
-			cmax, cmaxR := 0.0, 0.0
-			for _, j := range idx {
+			cmax, rad := 0.0, 0.0
+			for k, j := range idx {
 				vmax = max(vmax, a.v[j])
-				cmaxR = max(cmaxR, math.Abs(a.v[j])+a.er[j])
 				cmax = max(cmax, math.Abs(a.v[j])+a.er[j]+a.eh[j])
+				rad = max(rad, a.er[j]+a.eh[j])
+				sorted[k] = a.v[j]
 			}
+			slices.Sort(sorted)
 			// d_j: rounding of x_j - c and exp's argument reduction.
 			dh := func(j int) float64 { return a.eh[j] + 2*(uc*(math.Abs(a.v[j])+a.er[j]+a.eh[j]+cmax)+etac) }
 			dr := func(j int) float64 { return a.er[j] + 2*u64*(math.Abs(a.v[j]-vmax)) }
@@ -586,6 +588,22 @@ func softmax(p Precision, n *Value, a, out *tensor) {
 				maxR = max(maxR, dr(j))
 			}
 			s := sum(xs)
+			var rankSum float64
+			for k, j := range idx {
+				// Elements that may exceed x_j once errors are counted.
+				above := m - sort.SearchFloat64s(sorted, a.v[j]-2*rad)
+				for above > 0 && sorted[m-above] <= a.v[j]-2*rad {
+					above--
+				}
+				rankSum += xs[k] / s * float64(above)
+			}
+			// The factor 2 covers the honest weights' deviation from y.
+			mult := base + 2*(p.MathUnits+1)*uc*rankSum
+			if mult < 0.5 {
+				mult *= 1.01
+			} else {
+				mult = math.Inf(1)
+			}
 			for k, j := range idx {
 				y := xs[k] / s
 				out.v[j] = y

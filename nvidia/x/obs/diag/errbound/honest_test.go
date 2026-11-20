@@ -238,8 +238,14 @@ func (h *honest) run(g *Graph, inputs [][]float64) [][]float64 {
 func (h *honest) softmax(xs []float64) []float64 {
 	ys := make([]float64, len(xs))
 	if h.online {
+		// In sorted order every element is a new running maximum, the
+		// most rescales an online softmax can do.
+		order := slices.Clone(xs)
+		if h.order == "sorted" {
+			slices.Sort(order)
+		}
 		m, s := math.Inf(-1), 0.0
-		for _, x := range xs {
+		for _, x := range order {
 			if x > m {
 				s = h.ra(s * h.exp(h.rc(m-x)))
 				m = x
