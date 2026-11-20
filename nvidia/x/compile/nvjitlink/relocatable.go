@@ -18,10 +18,17 @@ import (
 // inputs' SM, and cubin.Link handles the inputs; otherwise it calls
 // [Link]. The Result's InfoLog says which linker ran and, when Link ran,
 // why cubin.Link did not.
+//
+// An error cubin.Link reports in inputs it handles, such as an
+// undefined or duplicate symbol, is returned without calling Link.
 func LinkRelocatable(inputs []Input, options ...string) (*Result, error) {
 	b, err := linkGo(inputs, options)
 	if err == nil {
 		return &Result{CUBIN: b, InfoLog: "linked by cubin.Link\n"}, nil
+	}
+	var linkErr *linkError
+	if errors.As(err, &linkErr) {
+		return nil, linkErr.err
 	}
 	r, lerr := Link(inputs, options...)
 	if r != nil {
@@ -62,8 +69,19 @@ func linkGo(inputs []Input, options []string) ([]byte, error) {
 		objs = append(objs, f)
 	}
 	f, err := cubin.Link(objs...)
+	var u *cubin.UnsupportedError
+	if err != nil && !errors.As(err, &u) {
+		return nil, &linkError{err}
+	}
 	if err != nil {
 		return nil, err
 	}
 	return f.Bytes()
 }
+
+// A linkError is an error cubin.Link found in inputs it handles, which
+// nvJitLink would find too.
+type linkError struct{ err error }
+
+func (e *linkError) Error() string { return e.err.Error() }
+func (e *linkError) Unwrap() error { return e.err }
