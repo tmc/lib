@@ -39,6 +39,9 @@ const (
 
 // A File is a cubin. Sections[i] and Symbols[i] are ELF section i and
 // symbol i, including the null entries at index 0.
+//
+// Make a File with [Parse]. The zero File has no ELF header, and its
+// Bytes method returns an error.
 type File struct {
 	Header   Header
 	Sections []*Section
@@ -90,6 +93,11 @@ type Section struct {
 
 	// Data is the section's file bytes. It is nil for a section without
 	// file bytes, such as SHT_NOBITS, and for a decoded section.
+	//
+	// A section of a decoded kind (SHT_REL, SHT_RELA, SHT_CUDA_INFO or
+	// SHT_SYMTAB) with nil Data is written from Relocs, Attrs or the
+	// file's Symbols; with Data, from Data, and Relocs and Attrs must
+	// then be empty.
 	Data []byte
 
 	// Size is the size of a section without file bytes, such as
@@ -102,13 +110,22 @@ type Section struct {
 	// Attrs are the records of a decoded SHT_CUDA_INFO section.
 	Attrs []elfinspect.NVInfoRecord
 
-	decoded bool     // Relocs, Attrs or the symbol table hold the contents
 	nameOff uint32   // sh_name as read; reused while it still names Name
 	off     uint64   // sh_offset as read
 	alias   *Section // section whose bytes this one shares, or nil
 	aliasAt uint64   // offset of the shared bytes in alias
 	pad     gap      // bytes before the section beyond its alignment
-	rank    int      // place in the file's layout order
+	rank    int      // place in the file's layout order, from 1; 0 places it last
+}
+
+// decoded reports whether s is written from its decoded form: Relocs,
+// Attrs or the file's Symbols.
+func (s *Section) decoded() bool {
+	switch s.Type {
+	case elf.SHT_REL, elf.SHT_RELA, SHT_CUDA_INFO, elf.SHT_SYMTAB:
+		return s.Data == nil
+	}
+	return false
 }
 
 // A Symbol is one entry of the symbol table.
@@ -215,6 +232,9 @@ func Parse(data []byte) (*File, error) {
 			Info:    le.Uint32(h[44:]),
 			Align:   le.Uint64(h[48:]),
 			Entsize: le.Uint64(h[56:]),
+		}
+		if s.Align > maxAlign {
+			return nil, fmt.Errorf("%w: section %d alignment %#x exceeds %#x", ErrFormat, i, s.Align, uint64(maxAlign))
 		}
 		if hasFileBytes(s.Type) {
 			if !inside(data, s.off, s.Size) {
@@ -348,20 +368,20 @@ func (f *File) findPadding(data []byte, shoff, phnum uint64) error {
 		var err error
 		switch it.i {
 		case shTable:
-			f.shrank = rank
+			f.shrank = rank + 1
 			if f.shpad, err = lead(shoff, 1, "section header table"); err != nil {
 				return err
 			}
 			pos = shoff + uint64(len(f.Sections))*shdrSize
 		case phTable:
-			f.phrank = rank
+			f.phrank = rank + 1
 			if f.phpad, err = lead(f.phoff, 1, "program header table"); err != nil {
 				return err
 			}
 			pos = f.phoff + phnum*phdrSize
 		default:
 			s := f.Sections[it.i]
-			s.rank = rank
+			s.rank = rank + 1
 			if s.Data == nil {
 				if s.Type != elf.SHT_NULL {
 					pos = alignUp(pos, s.Align)
@@ -378,6 +398,8 @@ func (f *File) findPadding(data []byte, shoff, phnum uint64) error {
 		}
 		end = pos
 	}
+	// A section without file bytes may align pos past the end.
+	end = min(end, uint64(len(data)))
 	if !allZero(data[end:]) {
 		f.trail = bytes.Clone(data[end:])
 	}
@@ -473,7 +495,6 @@ func (f *File) decodeSymbols() error {
 	}
 	f.Symbols = syms
 	s.Data = nil
-	s.decoded = true
 	return nil
 }
 
@@ -500,7 +521,7 @@ func (f *File) decodeSection(s *Section) {
 			}
 			rs = append(rs, r)
 		}
-		s.Relocs, s.Data, s.decoded = rs, nil, true
+		s.Relocs, s.Data = rs, nil
 	case SHT_CUDA_INFO:
 		recs, err := elfinspect.NVInfoRecords(s.Data)
 		if err != nil {
@@ -512,7 +533,7 @@ func (f *File) decodeSection(s *Section) {
 		if recs == nil {
 			recs = []elfinspect.NVInfoRecord{}
 		}
-		s.Attrs, s.Data, s.decoded = recs, nil, true
+		s.Attrs, s.Data = recs, nil
 	}
 }
 

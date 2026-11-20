@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"debug/elf"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	elfinspect "github.com/tmc/lib/nvidia/x/host/elf"
@@ -52,6 +54,14 @@ func (f *File) check() error {
 	}
 	if len(f.Progs) > 0xffff {
 		return fmt.Errorf("cubin: %d program headers", len(f.Progs))
+	}
+	if string(f.Header.Ident[:4]) != elf.ELFMAG {
+		return errors.New("cubin: file has no ELF header")
+	}
+	for i, s := range f.Sections {
+		if s.Data != nil && (len(s.Relocs) > 0 || len(s.Attrs) > 0) {
+			return fmt.Errorf("cubin: section %d %s has both Data and decoded contents", i, s.Name)
+		}
 	}
 	if len(f.Sections) > 0 && int(f.Header.Shstrndx) >= len(f.Sections) {
 		return fmt.Errorf("cubin: e_shstrndx %d of %d sections", f.Header.Shstrndx, len(f.Sections))
@@ -149,7 +159,7 @@ func (w *writer) content(i int, s *Section) ([]byte, error) {
 		return w.shstrtab, nil
 	case s.Type == elf.SHT_STRTAB && w.symOffs != nil && i == int(f.Sections[f.symtab()].Link):
 		return w.strtab, nil
-	case s.Type == elf.SHT_SYMTAB && s.decoded:
+	case s.Type == elf.SHT_SYMTAB && s.decoded():
 		b := make([]byte, len(f.Symbols)*symSize)
 		for j, sym := range f.Symbols {
 			e := b[j*symSize:]
@@ -160,7 +170,7 @@ func (w *writer) content(i int, s *Section) ([]byte, error) {
 			le.PutUint64(e[16:], sym.Size)
 		}
 		return b, nil
-	case (s.Type == elf.SHT_REL || s.Type == elf.SHT_RELA) && s.decoded:
+	case (s.Type == elf.SHT_REL || s.Type == elf.SHT_RELA) && s.decoded():
 		n := relSize
 		if s.Type == elf.SHT_RELA {
 			n = relaSize
@@ -177,7 +187,7 @@ func (w *writer) content(i int, s *Section) ([]byte, error) {
 			}
 		}
 		return b, nil
-	case s.Type == SHT_CUDA_INFO && s.decoded:
+	case s.Type == SHT_CUDA_INFO && s.decoded():
 		return encodeAttrs(s.Attrs)
 	}
 	return s.Data, nil
@@ -245,7 +255,10 @@ func (w *writer) layout() error {
 		case phTable:
 			return f.phrank
 		}
-		return f.Sections[i].rank
+		if r := f.Sections[i].rank; r > 0 {
+			return r
+		}
+		return math.MaxInt // a section the caller appended
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(rank(a), rank(b)) })
 
@@ -350,7 +363,7 @@ func (w *writer) segment(p *Prog) (off, filesz, memsz uint64) {
 func (w *writer) emit() []byte {
 	f := w.f
 	le := binary.LittleEndian
-	size := w.phoff + uint64(len(f.Progs))*phdrSize
+	size := max(uint64(ehdrSize), w.phoff+uint64(len(f.Progs))*phdrSize)
 	size = max(size, w.shoff+uint64(len(f.Sections))*shdrSize)
 	for i, b := range w.contents {
 		size = max(size, w.offs[i]+uint64(len(b)))
