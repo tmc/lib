@@ -37,10 +37,12 @@ func TestRunPoint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &fakeSGLang{perChunk: tt.perChunk, itl: 2 * time.Millisecond}
+			// The barrier makes the effective concurrency exact; with
+			// a warmup it would gate the warmup instead, so there is none.
+			f := &fakeSGLang{perChunk: tt.perChunk, barrier: tt.eff}
 			srv := f.serve(t)
 			c := &Client{URL: srv.URL, TopLogprobs: 2}
-			wp := WorkloadPoint{Concurrency: tt.conc, Warmup: prompts(2, 4), Measured: prompts(tt.measured, 5)}
+			wp := WorkloadPoint{Concurrency: tt.conc, Measured: prompts(tt.measured, 5)}
 			p, info, err := c.RunPoint(context.Background(), wp)
 			if err != nil {
 				t.Fatal(err)

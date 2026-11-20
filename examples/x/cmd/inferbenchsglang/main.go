@@ -37,8 +37,9 @@
 // prompt tokens, finish reason, top logprobs).
 //
 // Neither file names a host, user, address, path or environment value.
-// A flag that is an absolute path, or has one as its --flag=value, is
-// recorded as the SHA-256 of the path, "sha256:HEX". The server's own log,
+// A flag that is a path (absolute, ~, or containing a separator, such as
+// models/x), or has one as its --flag=value, is recorded as the SHA-256 of
+// the path, "sha256:HEX". The server's own log,
 // DIR/sglang.log, is not redacted and is not part of the record.
 //
 // Run one process per invocation. An A/A noise floor needs at least two
@@ -242,10 +243,14 @@ func redact(flags []string) []string {
 	for i, f := range flags {
 		name, val, ok := strings.Cut(f, "=")
 		switch {
+		case ok && strings.HasPrefix(name, "-") && !isPath(name):
+			if isPath(val) {
+				out[i] = name + "=" + hashString(val)
+			} else {
+				out[i] = f
+			}
 		case isPath(f):
 			out[i] = hashString(f)
-		case ok && strings.HasPrefix(name, "-") && isPath(val):
-			out[i] = name + "=" + hashString(val)
 		default:
 			out[i] = f
 		}
@@ -253,8 +258,12 @@ func redact(flags []string) []string {
 	return out
 }
 
+// isPath reports whether s may name a file: it is absolute, starts with
+// ~, or contains a path separator anywhere, as in "models/x". A value
+// such as a repository ID "org/name" counts too; hashing it loses
+// nothing that a recorded version or revision does not keep.
 func isPath(s string) bool {
-	return filepath.IsAbs(s) || strings.HasPrefix(s, "~") || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../")
+	return filepath.IsAbs(s) || strings.HasPrefix(s, "~") || strings.ContainsRune(s, '/') || strings.ContainsRune(s, filepath.Separator)
 }
 
 func hashString(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }

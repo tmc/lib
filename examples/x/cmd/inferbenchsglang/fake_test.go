@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,8 +21,17 @@ type fakeSGLang struct {
 	// short stops the stream that many tokens early; trimPrompt reports
 	// that many fewer prompt tokens than were sent.
 	short, trimPrompt int
-	inflight          atomic.Int64
-	peak              atomic.Int64
+	// barrier, if positive, holds every response until that many
+	// requests have arrived, then lets all through: a client with that
+	// many in flight reaches it deterministically, with no sleep. It
+	// opens once, so a test using it must send no request before the
+	// ones it gates, and never fewer than barrier of them.
+	barrier  int
+	mu       sync.Mutex
+	arrived  int
+	open     chan struct{}
+	inflight atomic.Int64
+	peak     atomic.Int64
 }
 
 func (f *fakeSGLang) serve(t *testing.T) *httptest.Server {
@@ -51,6 +61,23 @@ func (f *fakeSGLang) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p := f.peak.Load()
 		if n <= p || f.peak.CompareAndSwap(p, n) {
 			break
+		}
+	}
+	if f.barrier > 0 {
+		f.mu.Lock()
+		if f.open == nil {
+			f.open = make(chan struct{})
+		}
+		f.arrived++
+		if f.arrived == f.barrier {
+			close(f.open)
+		}
+		open := f.open
+		f.mu.Unlock()
+		select {
+		case <-open:
+		case <-r.Context().Done():
+			return
 		}
 	}
 	time.Sleep(f.headDelay)

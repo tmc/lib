@@ -64,12 +64,14 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func writeWorkload(t *testing.T, dir string) string {
+var testPoints = []WorkloadPoint{
+	{Concurrency: 1, Source: "test point 0", Warmup: prompts(1, 4), Measured: prompts(2, 4)},
+	{Concurrency: 4, Measured: prompts(6, 4)},
+}
+
+func writeWorkload(t *testing.T, dir string, points []WorkloadPoint) string {
 	t.Helper()
-	w := Workload{Name: "test", Points: []WorkloadPoint{
-		{Concurrency: 1, Source: "test point 0", Warmup: prompts(1, 4), Measured: prompts(2, 4)},
-		{Concurrency: 4, Measured: prompts(6, 4)},
-	}}
+	w := Workload{Name: "test", Points: points}
 	b, err := json.Marshal(w)
 	if err != nil {
 		t.Fatal(err)
@@ -95,9 +97,10 @@ func TestRunStartsAndStops(t *testing.T) {
 	model := filepath.Join(dir, "hub", "models--Org--Model-8B", "snapshots", "abc123")
 	out := filepath.Join(dir, "out")
 	cfg := config{
-		python: exe, model: model, workload: writeWorkload(t, dir), out: out,
+		python: exe, model: model, workload: writeWorkload(t, dir, testPoints), out: out,
 		port: freePort(t), ready: time.Minute,
-		flags: []string{"--quantization", "fp8", "--download-dir", dir, "--log-dir=" + dir},
+		flags: []string{"--quantization", "fp8", "--download-dir", dir, "--log-dir=" + dir,
+			"--chat-template=templates/chat.jinja", "--tokenizer-path", "models/x"},
 	}
 	rec, err := run(context.Background(), cfg)
 	if err != nil {
@@ -119,7 +122,8 @@ func TestRunStartsAndStops(t *testing.T) {
 	if rec.SGLangVersion != "0.5.18" || rec.Model != "Org/Model-8B" || rec.Revision != "abc123" || len(rec.Points) != 2 {
 		t.Errorf("record %+v", rec)
 	}
-	wantFlags := []string{"--quantization", "fp8", "--download-dir", hashString(dir), "--log-dir=" + hashString(dir)}
+	wantFlags := []string{"--quantization", "fp8", "--download-dir", hashString(dir), "--log-dir=" + hashString(dir),
+		"--chat-template=" + hashString("templates/chat.jinja"), "--tokenizer-path", hashString("models/x")}
 	if !slices.Equal(rec.Flags, wantFlags) {
 		t.Errorf("flags %q, want %q", rec.Flags, wantFlags)
 	}
@@ -145,6 +149,12 @@ func checkPrivate(t *testing.T, out, dir string) {
 	if u := os.Getenv("USER"); len(u) > 2 {
 		bad = append(bad, u)
 	}
+	// The record's model is a repository ID, org/name, which is allowed
+	// to contain a slash; every other string must not.
+	var rec Record
+	if b, err := os.ReadFile(filepath.Join(out, recordName)); err != nil || json.Unmarshal(b, &rec) != nil {
+		t.Fatalf("read %s: %v", recordName, err)
+	}
 	for _, name := range []string{recordName, llmbench.PointsFile} {
 		b, err := os.ReadFile(filepath.Join(out, name))
 		if err != nil {
@@ -155,6 +165,9 @@ func checkPrivate(t *testing.T, out, dir string) {
 			t.Fatal(err)
 		}
 		for _, s := range jsonStrings(v) {
+			if s == rec.Model {
+				continue
+			}
 			if isPath(s) {
 				t.Errorf("%s holds the path %q", name, s)
 			}
@@ -198,6 +211,10 @@ func TestRedact(t *testing.T) {
 		{"--log-dir=/var/log/x", "--log-dir=" + hashString("/var/log/x")},
 		{"--chat-template=./t.jinja", "--chat-template=" + hashString("./t.jinja")},
 		{"--context-length=2048", "--context-length=2048"},
+		{"models/x", hashString("models/x")},
+		{"a/b.json", hashString("a/b.json")},
+		{"--chat-template=templates/chat.jinja", "--chat-template=" + hashString("templates/chat.jinja")},
+		{"Meta-Llama-3-8B-Instruct", "Meta-Llama-3-8B-Instruct"},
 	}
 	for _, tt := range tests {
 		if got := redact([]string{tt.in}); got[0] != tt.want {
@@ -216,13 +233,20 @@ func TestRunRefusesReservedFlags(t *testing.T) {
 
 func TestRunURL(t *testing.T) {
 	dir := t.TempDir()
-	srv := (&fakeSGLang{perChunk: 2}).serve(t)
-	cfg := config{url: srv.URL, workload: writeWorkload(t, dir), out: dir, modelID: "Org/M", revision: "r1", topLogprobs: -1}
+	// The fake holds responses until 4 requests are in flight, so the
+	// c=4 point reaches 4 however the scheduler runs; it comes first, with
+	// no warmup, because the barrier opens only once.
+	srv := (&fakeSGLang{perChunk: 2, barrier: 4}).serve(t)
+	points := []WorkloadPoint{
+		{Concurrency: 4, Source: "test point 0", Measured: prompts(6, 4)},
+		{Concurrency: 1, Warmup: prompts(1, 4), Measured: prompts(2, 4)},
+	}
+	cfg := config{url: srv.URL, workload: writeWorkload(t, dir, points), out: dir, modelID: "Org/M", revision: "r1", topLogprobs: -1}
 	rec, err := run(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Points[1].Effective != 4 || rec.Points[0].Source != "test point 0" {
+	if rec.Points[0].Effective != 4 || rec.Points[1].Effective != 1 || rec.Points[0].Source != "test point 0" {
 		t.Errorf("record points %+v", rec.Points)
 	}
 	f, err := os.Open(filepath.Join(dir, llmbench.PointsFile))
@@ -234,7 +258,7 @@ func TestRunURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ps) != 2 || ps[1].Effective != 4 || ps[0].Requests[0].Logprobs != nil || len(ps[1].Requests) != 6 {
+	if len(ps) != 2 || ps[0].Effective != 4 || ps[0].Requests[0].Logprobs != nil || len(ps[0].Requests) != 6 {
 		t.Errorf("points %+v", ps)
 	}
 	checkPrivate(t, dir, dir)
