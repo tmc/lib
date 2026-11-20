@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,7 @@ func TestM1ContinualSearchLoop(t *testing.T) {
 	}
 
 	gateCfg := DefaultPromotionGateConfig()
+	gateCfg.ParityReferencePath = filepath.Join("testdata", "serve_parity_ref_1b.json")
 	gateCfg.ParityPromptLimit = 3
 	gateCfg.ParityTokenLimit = 16
 	gateCfg.Gate2Tokens = 10

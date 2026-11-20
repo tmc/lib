@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+
+	"github.com/tmc/lib/examples/internal/llmbench"
 )
 
 // PromotionGateID identifies one gate in the C6 continual-serving promotion pipeline.
@@ -30,6 +32,10 @@ const DefaultM0AANoiseFloor = 0.0029
 
 // PromotionGateConfig configures Gates 1, 2, 5, and 6 in the C6 promotion pipeline.
 type PromotionGateConfig struct {
+	// ParityReferencePath is Gate 1's reference for the served
+	// checkpoint: a parity JSON file, or a directory written by the
+	// token-ID float32 reference script, ids_reference.py. It has no
+	// default; without it Gate 1 fails and the run stays unverified.
 	ParityReferencePath      string
 	Top2LogitTieMargin       float64
 	ParityPromptLimit        int
@@ -53,7 +59,6 @@ type PromotionGateConfig struct {
 // DefaultPromotionGateConfig returns standard production settings for Gates 1, 2, 5, and 6.
 func DefaultPromotionGateConfig() PromotionGateConfig {
 	return PromotionGateConfig{
-		ParityReferencePath:      defaultParityReferencePath(),
 		Top2LogitTieMargin:       DefaultTop2LogitTieMargin,
 		ParityPromptLimit:        0,
 		ParityTokenLimit:         16,
@@ -74,14 +79,6 @@ func DefaultPromotionGateConfig() PromotionGateConfig {
 	}
 }
 
-func defaultParityReferencePath() string {
-	primary := filepath.Join("testdata", "serve_parity_"+"lla"+"ma32_1b.json")
-	if _, err := os.Stat(primary); err == nil {
-		return primary
-	}
-	return filepath.Join("testdata", "serve_parity_ref_1b.json")
-}
-
 // ParityPromptReference holds one reference prompt and its fp32/bf16 greedy tokens and top-2 logit margins.
 type ParityPromptReference struct {
 	Prompt        string    `json:"prompt"`
@@ -98,23 +95,23 @@ type ParityReferenceFile struct {
 	Prompts   []ParityPromptReference `json:"prompts"`
 }
 
-// LoadParityReferenceFile reads and parses the parity reference JSON file.
+// LoadParityReferenceFile reads a Gate 1 parity reference: a parity JSON
+// file, or an ids_reference.py output directory, whose single prompt's
+// float32 top-2 margins are computed from its logits rows.
 func LoadParityReferenceFile(path string) (*ParityReferenceFile, error) {
 	if path == "" {
-		path = defaultParityReferencePath()
+		return nil, errors.New("no parity reference for the served checkpoint")
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read parity reference: %w", err)
+	}
+	if fi.IsDir() {
+		return loadIDsReference(path)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		fallback := filepath.Join("testdata", "serve_parity_ref_1b.json")
-		if path != fallback {
-			if rawFallback, fbErr := os.ReadFile(fallback); fbErr == nil {
-				raw = rawFallback
-				err = nil
-			}
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read parity reference %s: %w", path, err)
-		}
+		return nil, fmt.Errorf("read parity reference: %w", err)
 	}
 	var ref ParityReferenceFile
 	if err := json.Unmarshal(raw, &ref); err != nil {
@@ -124,6 +121,73 @@ func LoadParityReferenceFile(path string) (*ParityReferenceFile, error) {
 		return nil, fmt.Errorf("empty parity reference in %s", path)
 	}
 	return &ref, nil
+}
+
+// loadIDsReference reads the tokens.json, meta.json and logits.f32 that
+// ids_reference.py writes into dir.
+func loadIDsReference(dir string) (*ParityReferenceFile, error) {
+	var tokens struct {
+		Prompt    []int32 `json:"prompt"`
+		Generated []int32 `json:"generated"`
+	}
+	var meta struct {
+		CheckpointRevision string `json:"checkpoint_revision"`
+		Vocab              int    `json:"vocab"`
+		Rows               int    `json:"rows"`
+	}
+	for name, v := range map[string]any{"tokens.json": &tokens, "meta.json": &meta} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, fmt.Errorf("read parity reference: %w", err)
+		}
+		if err := json.Unmarshal(b, v); err != nil {
+			return nil, fmt.Errorf("parity reference %s: %w", name, err)
+		}
+	}
+	if len(tokens.Prompt) == 0 || len(tokens.Generated) == 0 || meta.Vocab <= 0 || meta.Rows != len(tokens.Generated) {
+		return nil, fmt.Errorf("parity reference %s: %d prompt tokens, %d generated, %d rows of %d logits",
+			dir, len(tokens.Prompt), len(tokens.Generated), meta.Rows, meta.Vocab)
+	}
+	f, err := os.Open(filepath.Join(dir, "logits.f32"))
+	if err != nil {
+		return nil, fmt.Errorf("read parity reference: %w", err)
+	}
+	defer f.Close()
+	rows, err := llmbench.ReadLogits(f, meta.Vocab)
+	if err != nil {
+		return nil, fmt.Errorf("parity reference logits: %w", err)
+	}
+	if len(rows) != len(tokens.Generated) {
+		return nil, fmt.Errorf("parity reference %s: %d logits rows for %d tokens", dir, len(rows), len(tokens.Generated))
+	}
+	p := ParityPromptReference{IDs: tokens.Prompt, Float32: tokens.Generated}
+	for i, row := range rows {
+		best, margin := top2Margin(row)
+		if int32(best) != tokens.Generated[i] {
+			return nil, fmt.Errorf("parity reference %s: row %d argmax %d, generated %d", dir, i, best, tokens.Generated[i])
+		}
+		p.Float32Margin = append(p.Float32Margin, margin)
+	}
+	return &ParityReferenceFile{
+		Model:     meta.CheckpointRevision,
+		NewTokens: len(tokens.Generated),
+		Prompts:   []ParityPromptReference{p},
+	}, nil
+}
+
+// top2Margin returns the index of row's largest value and its lead over
+// the second largest.
+func top2Margin(row []float32) (best int, margin float64) {
+	first, second := math.Inf(-1), math.Inf(-1)
+	for i, v := range row {
+		switch x := float64(v); {
+		case x > first:
+			second, first, best = first, x, i
+		case x > second:
+			second = x
+		}
+	}
+	return best, first - second
 }
 
 // Gate1Report summarizes Gate 1 (greedy parity against transformers fp32 reference with <0.1 top-2 margin rule).
@@ -229,9 +293,13 @@ func RunGate1GreedyParity(ctx context.Context, engine *BatchEngine, cfg Promotio
 		if !hasTable {
 			tbl := make(map[string][]int32, len(ref.Prompts))
 			for _, p := range ref.Prompts {
-				tbl[GreedyTokenDigest(p.IDs)] = p.BFloat16
+				if len(p.BFloat16) > 0 {
+					tbl[GreedyTokenDigest(p.IDs)] = p.BFloat16
+				}
 			}
-			engine.BindHostParityReference(tbl)
+			if len(tbl) > 0 {
+				engine.BindHostParityReference(tbl)
+			}
 		}
 	}
 

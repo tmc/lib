@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -52,6 +53,7 @@ func TestPromotionGatesAndMutants(t *testing.T) {
 	driver := NewEngineCandidateDriver(engine)
 
 	gateCfg := DefaultPromotionGateConfig()
+	gateCfg.ParityReferencePath = filepath.Join("testdata", "serve_parity_ref_1b.json")
 	gateCfg.ParityPromptLimit = 3
 	gateCfg.ParityTokenLimit = 16
 	gateCfg.Gate2Tokens = 10
