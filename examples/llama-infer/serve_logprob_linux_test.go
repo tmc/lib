@@ -144,3 +144,20 @@ func TestServeLogprobsRefuseFP8(t *testing.T) {
 		t.Error("fp8 step has a logprob recorder")
 	}
 }
+
+// TestServeGraphLayoutLogprobs checks that logprobs off leaves a step's
+// capture key what it was before logprobs existed, and that logprobs on
+// selects a different graph set.
+func TestServeGraphLayoutLogprobs(t *testing.T) {
+	l := testServeLayout()
+	s := &serveStep{serveShared: serveShared{kvLayout: l.kv}}
+	sh := serveShapeForCounts(3, 3, 3, true)
+	off := s.captureKey(sh)
+	if want := (serveLayout{kv: l.kv, weights: serveWeightsBF16}).captureKey(sh); off != want {
+		t.Fatalf("logprobs off: key %+v, want %+v", off, want)
+	}
+	s.logprobs = &serveLogprobs{}
+	if on := s.captureKey(sh); on == off {
+		t.Fatalf("logprobs on shares the off key %+v", off)
+	}
+}

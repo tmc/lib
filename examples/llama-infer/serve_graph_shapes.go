@@ -26,6 +26,10 @@ const (
 type serveLayout struct {
 	kv      kv.Layout
 	weights serveWeightFormat
+	// logprobs is whether the sampler writes its support stats
+	// (-serve-logprobs), an argument captured into the graph. It is false,
+	// and the key unchanged, when logprobs are off.
+	logprobs bool
 }
 
 // A serveCaptureKey names one captured graph: its layout's set and its
@@ -47,6 +51,7 @@ func (s *serveStep) graphLayout() serveLayout {
 	if s.fp8 {
 		l.weights = serveWeightsFP8
 	}
+	l.logprobs = s.logprobsOn()
 	return l
 }
 

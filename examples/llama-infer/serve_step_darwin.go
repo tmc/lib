@@ -92,3 +92,6 @@ func (s *serveStep) attentionSplits(m int) int {
 func loadCUDAProgram(dev *cuda.Device, compiled *nvrtc.CompiledModule) (*cuda.Module, error) {
 	return nil, errors.New("CUDA unavailable on darwin")
 }
+
+// logprobsOn reports false: the Metal serve step records no logprobs.
+func (s *serveStep) logprobsOn() bool { return false }

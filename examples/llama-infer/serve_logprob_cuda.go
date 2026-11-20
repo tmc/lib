@@ -129,6 +129,9 @@ func writeServeLogprobs(rows []serveRowLogprob) error {
 }
 
 // statsPtr is the stats argument of SampleRows: lp's buffer, or null.
+// logprobsOn reports whether the step records logprobs.
+func (s *serveStep) logprobsOn() bool { return s.logprobs != nil }
+
 func (lp *serveLogprobs) statsPtr() driver.DevicePtr {
 	if lp == nil {
 		return 0

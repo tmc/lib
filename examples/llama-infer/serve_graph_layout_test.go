@@ -31,6 +31,7 @@ func TestServeCaptureKeyLayout(t *testing.T) {
 		{"fp8 kv", func(l *serveLayout) { l.kv.Codec, l.kv.Scale = kv.FP8E4M3, kv.ScalePerTokenHead }},
 		{"kv tokens", func(l *serveLayout) { l.kv.Tokens = 4096 }},
 		{"kv slots", func(l *serveLayout) { l.kv.Slots = 32 }},
+		{"logprobs", func(l *serveLayout) { l.logprobs = true }},
 	}
 	for _, tt := range layouts {
 		t.Run("layout/"+tt.name, func(t *testing.T) {
