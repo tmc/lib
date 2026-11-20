@@ -38,7 +38,6 @@ const (
 
 // ringKnownBugs lists invariants the decoder does not yet satisfy.
 var ringKnownBugs = map[string]bool{
-	invPlacement:    true,
 	invConservation: true,
 }
 

@@ -431,7 +431,10 @@ func DecodeFlightRing(data []byte) (*FlightRing, error) {
 
 // OrderedRecords returns the valid, non-overwritten [FlightRecord] entries in
 // ascending [FlightRecord.Seq] order. Records whose Seq is outside the active
-// window [minSeq, WriteIdx) or whose Flags are zero are ignored.
+// window [minSeq, WriteIdx), whose Flags are zero, or that do not sit at slot
+// Seq % Capacity are ignored. A writer stores each record at that slot, so a
+// record anywhere else is a torn or corrupted slot, and dropping it keeps
+// each Seq unique.
 func (r *FlightRing) OrderedRecords() []FlightRecord {
 	if r == nil || r.Header.WriteIdx == 0 || r.Header.Capacity == 0 {
 		return nil
@@ -441,11 +444,14 @@ func (r *FlightRing) OrderedRecords() []FlightRecord {
 		minSeq = r.Header.WriteIdx - uint64(r.Header.Capacity)
 	}
 	out := make([]FlightRecord, 0, min(r.Header.WriteIdx, uint64(r.Header.Capacity)))
-	for _, slot := range r.Slots {
+	for i, slot := range r.Slots {
 		if slot.Flags == 0 {
 			continue
 		}
 		if slot.Seq < minSeq || slot.Seq >= r.Header.WriteIdx {
+			continue
+		}
+		if slot.Seq%uint64(r.Header.Capacity) != uint64(i) {
 			continue
 		}
 		out = append(out, slot)

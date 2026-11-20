@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -260,5 +261,43 @@ func TestFlightRingEncodeDecodeAndWrap(t *testing.T) {
 	// Truncated ring buffer must fail with ErrFlightRingShortBuffer.
 	if _, err := DecodeFlightRing(enc1[:len(enc1)-1]); !errors.Is(err, ErrFlightRingShortBuffer) {
 		t.Fatalf("truncated DecodeFlightRing = %v, want %v", err, ErrFlightRingShortBuffer)
+	}
+}
+
+// A torn snapshot or a crashing kernel can leave a slot holding a record
+// that belongs elsewhere. OrderedRecords must return each Seq once, from the
+// slot its writer stored it in.
+func TestFlightRingOrderedRecordsTornSlots(t *testing.T) {
+	rec := func(seq uint64) FlightRecord {
+		return FlightRecord{Clock: 100 + seq, KernelID: 1, Flags: FlightFlagEntry, Seq: seq}
+	}
+	tests := []struct {
+		name  string
+		slots []FlightRecord // capacity 4
+		write uint64
+		want  []uint64
+	}{
+		{"intact", []FlightRecord{rec(0), rec(1), rec(2), {}}, 3, []uint64{0, 1, 2}},
+		{"wrapped", []FlightRecord{rec(4), rec(5), rec(2), rec(3)}, 6, []uint64{2, 3, 4, 5}},
+		{"copied slot", []FlightRecord{rec(0), rec(1), rec(1), {}}, 3, []uint64{0, 1}},
+		{"misplaced seq", []FlightRecord{rec(0), rec(2), {}, {}}, 3, []uint64{0}},
+		{"scribbled seq", []FlightRecord{rec(0), rec(1), rec(6), rec(3)}, 4, []uint64{0, 1, 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ring, err := NewFlightRing(4, FlightConfig{Mode: FlightModeEntryExit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			copy(ring.Slots, tt.slots)
+			ring.Header.WriteIdx = tt.write
+			var got []uint64
+			for _, r := range ring.OrderedRecords() {
+				got = append(got, r.Seq)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("OrderedRecords seqs = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
