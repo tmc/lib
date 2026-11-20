@@ -19,6 +19,7 @@ type EvalOutcome struct {
 	Status       hostemu.DetStatus
 	Hazards      []hostemu.DetHazard
 	ScheduleHash uint64
+	Steps        uint64
 	TapeUsed     int
 	TapeOverrun  bool
 	L1           []byte
@@ -192,11 +193,29 @@ func EvalK2(ctx context.Context, w *hostemu.DetWorker, cfg K2Config, raw []byte)
 	return out, nil
 }
 
+// K4Config configures evaluation of K4 SM-mapping kernels (including MaxSteps
+// invariance checks for S2 eg_det_spin_until).
+type K4Config struct {
+	MaxSteps int
+	Timeout  time.Duration
+}
+
 // EvalK4 runs one tape against a compiled K4 SM-mapping worker. The tape picks
 // SMCount from {188, 48} (starting at 188 on zero tape so the bug at 48 must be
 // discovered by decoding the launch config!) and runs grid.x = SMCount.
 func EvalK4(ctx context.Context, w *hostemu.DetWorker, raw []byte) (*EvalOutcome, error) {
+	return EvalK4WithConfig(ctx, w, K4Config{MaxSteps: 40000}, raw)
+}
+
+// EvalK4WithConfig runs K4 with explicit watchdog and timeout settings.
+func EvalK4WithConfig(ctx context.Context, w *hostemu.DetWorker, cfg K4Config, raw []byte) (*EvalOutcome, error) {
 	const partitions = 128
+	if cfg.MaxSteps <= 0 {
+		cfg.MaxSteps = 40000
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 5 * time.Second
+	}
 	t := fuzztape.New(raw)
 	// Put 188 first so a zero tape lands on the passing datacenter SM count and
 	// the fuzzer must explore SMCount=48 (GB10) to trigger the bid<128 bug.
@@ -204,13 +223,13 @@ func EvalK4(ctx context.Context, w *hostemu.DetWorker, raw []byte) (*EvalOutcome
 	x, _ := DecodeFloat32s(t, partitions, 16, false)
 	sched := remainingSubTape(t, raw)
 
-	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	res, err := w.Run(rctx, hostemu.DetLaunch{
 		Grid:     hostemu.Dim3{X: lc.SMCount, Y: 1, Z: 1},
 		Block:    hostemu.Dim3{X: 1, Y: 1, Z: 1},
 		SMCount:  lc.SMCount,
-		MaxSteps: 40000,
+		MaxSteps: cfg.MaxSteps,
 		Tape:     sched,
 		Scalars:  []uint64{partitions},
 		Buffers: [][]byte{
@@ -228,6 +247,7 @@ func EvalK4(ctx context.Context, w *hostemu.DetWorker, raw []byte) (*EvalOutcome
 		Status:       res.Status,
 		Hazards:      res.Hazards,
 		ScheduleHash: res.ScheduleHash,
+		Steps:        res.Steps,
 		TapeUsed:     res.TapeUsed,
 		TapeOverrun:  res.TapeOverrun,
 		L1:           res.L1,
@@ -359,6 +379,7 @@ func EvalTimeoutFallback(ctx context.Context, w *hostemu.DetWorker, cfg S1Config
 		Status:       res.Status,
 		Hazards:      res.Hazards,
 		ScheduleHash: res.ScheduleHash,
+		Steps:        res.Steps,
 		TapeUsed:     res.TapeUsed,
 		TapeOverrun:  res.TapeOverrun,
 		L1:           res.L1,
@@ -374,6 +395,71 @@ func EvalTimeoutFallback(ctx context.Context, w *hostemu.DetWorker, cfg S1Config
 	want := RefSumSqFP64(x)
 	out.FP64Err = CompareFP64(got, want, Tolerance{Atol: 1e-3, Rtol: 1e-4})
 	return out, nil
+}
+
+// K6Config configures evaluation of the K6 long_but_live kernel (S2).
+type K6Config struct {
+	TargetIters uint32
+	MaxSteps    int
+	Timeout     time.Duration
+}
+
+// EvalK6LongButLive runs one tape against a compiled K6 long_but_live worker
+// and verifies that block 0 observes out[0] == cfg.TargetIters.
+func EvalK6LongButLive(ctx context.Context, w *hostemu.DetWorker, cfg K6Config, raw []byte) (*EvalOutcome, uint32, error) {
+	if cfg.TargetIters == 0 {
+		cfg.TargetIters = 50000
+	}
+	if cfg.MaxSteps <= 0 {
+		cfg.MaxSteps = 120000
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 10 * time.Second
+	}
+
+	t := fuzztape.New(raw)
+	sched := remainingSubTape(t, raw)
+
+	rctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	res, err := w.Run(rctx, hostemu.DetLaunch{
+		Grid:     hostemu.Dim3{X: 2, Y: 1, Z: 1},
+		Block:    hostemu.Dim3{X: 1, Y: 1, Z: 1},
+		SMCount:  48,
+		MaxSteps: cfg.MaxSteps,
+		Tape:     sched,
+		Scalars:  []uint64{uint64(cfg.TargetIters)},
+		Buffers: [][]byte{
+			make([]byte, 4), // *flag = 0
+			make([]byte, 4), // *out = 0
+		},
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	advanceSubTape(t, res.TapeUsed, res.TapeOverrun)
+
+	out := &EvalOutcome{
+		Status:       res.Status,
+		Hazards:      res.Hazards,
+		ScheduleHash: res.ScheduleHash,
+		Steps:        res.Steps,
+		TapeUsed:     res.TapeUsed,
+		TapeOverrun:  res.TapeOverrun,
+		L1:           res.L1,
+		L2:           res.L2,
+		SMCount:      48,
+		GridX:        2,
+	}
+	if res.Status != hostemu.DetOK {
+		out.FP64Err = fmt.Errorf("launch status %v", res.Status)
+		return out, 0, nil
+	}
+	got := BytesToUint32s(res.Buffers[1])[0]
+	if got != cfg.TargetIters {
+		out.FP64Err = fmt.Errorf("k6 output mismatch: got %d want %d", got, cfg.TargetIters)
+	}
+	return out, got, nil
 }
 
 // StatefulSUT and StatefulRef demonstrate fuzztape/model differential checking

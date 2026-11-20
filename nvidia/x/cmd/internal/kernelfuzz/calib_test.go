@@ -413,11 +413,11 @@ func TestCalibK4SMCountMapping(t *testing.T) {
 		t.Fatalf("hang K4 at SM=48: err=%v status=%v, want DetHang", err, hang48.Status)
 	}
 
-	// Fixed K4 passes at BOTH SM=188 and SM=48.
+	// Fixed K4 passes at BOTH SM=188 and SM=48 with 0 hazards.
 	for name, tp := range map[string][]byte{"sm188": tape188, "sm48": tape48} {
 		out, err := EvalK4(ctx, wFix, tp)
-		if err != nil || out.FP64Err != nil {
-			t.Fatalf("fixed K4 (%s): err=%v fp64=%v", name, err, out.FP64Err)
+		if err != nil || out.FP64Err != nil || len(out.Hazards) != 0 {
+			t.Fatalf("fixed K4 (%s): err=%v fp64=%v hazards=%d", name, err, out.FP64Err, len(out.Hazards))
 		}
 	}
 }
@@ -449,17 +449,17 @@ func TestCalibK5SpecialAndOutliers(t *testing.T) {
 		t.Fatal("K5 outlier shortcut was not caught by outlier-channel decoder")
 	}
 
-	// Fixed K5 passes on the caught outlier tape AND on special-value tapes (NaN/Inf/-0/denormals).
+	// Fixed K5 passes on the caught outlier tape AND on special-value tapes (NaN/Inf/-0/denormals) with 0 hazards.
 	for b := range 16 {
 		tp := []byte{0, byte(b % 6), byte(b % 4), byte(b), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 2, 1}
 		out, err := EvalK5(ctx, wFix, tp)
-		if err != nil || out.FP64Err != nil {
-			t.Fatalf("fixed K5 failed on tape %d: err=%v fp64=%v", b, err, out.FP64Err)
+		if err != nil || out.FP64Err != nil || len(out.Hazards) != 0 {
+			t.Fatalf("fixed K5 failed on tape %d: err=%v fp64=%v hazards=%d", b, err, out.FP64Err, len(out.Hazards))
 		}
 	}
 	fixOut, err := EvalK5(ctx, wFix, caughtTape)
-	if err != nil || fixOut.FP64Err != nil {
-		t.Fatalf("fixed K5 failed on caught outlier tape: err=%v fp64=%v", err, fixOut.FP64Err)
+	if err != nil || fixOut.FP64Err != nil || len(fixOut.Hazards) != 0 {
+		t.Fatalf("fixed K5 failed on caught outlier tape: err=%v fp64=%v hazards=%d", err, fixOut.FP64Err, len(fixOut.Hazards))
 	}
 }
 
@@ -521,6 +521,114 @@ func TestCalibS1TimeoutFallback(t *testing.T) {
 			if err != nil || out.FP64Err != nil || len(out.Hazards) != 0 {
 				t.Fatalf("fixed S1 (%s, %s): err=%v fp64=%v hazards=%d", name, tname, err, out.FP64Err, len(out.Hazards))
 			}
+		}
+	}
+}
+
+// TestCalibS2SpinUntilAndK6 verifies S2 calibration:
+//   - K4-spin annotated with eg_det_spin_until (SM_SPIN_UNTIL=1) returns
+//     DetDeadlock at SMCount=48 with identical Steps and ScheduleHash at
+//     MaxSteps=200_000 and MaxSteps=10_000_000, replays 100/100 identically,
+//     and passes DetOK + FP64 at SMCount=188 (and fixed passes both).
+//   - K6 long_but_live (50,000 producer increments) hits DetHang at
+//     MaxSteps=120_000 when unannotated, passes DetOK with exact out[0]==50000
+//     and 0 races when annotated with eg_det_spin_until, and replays 100/100.
+func TestCalibS2SpinUntilAndK6(t *testing.T) {
+	t.Parallel()
+	wK4Spin := compileOrSkip(t, K4SpinUntilDetKernel(false, 4096, true))
+	wK4Fix := compileOrSkip(t, K4SpinUntilDetKernel(true, 4096, true))
+	wK6Unann := compileOrSkip(t, K6DetKernel(false, 4096, true))
+	wK6Ann := compileOrSkip(t, K6DetKernel(true, 4096, true))
+	ctx := context.Background()
+
+	// 1. K4-spin-until: passes at SM=188, exact DetDeadlock at SM=48 invariant to MaxSteps.
+	tape188 := []byte{0, 0, 0}
+	tape48 := []byte{0, 0, 1}
+
+	k4Pass188, err := EvalK4WithConfig(ctx, wK4Spin, K4Config{MaxSteps: 200000}, tape188)
+	if err != nil || k4Pass188.Status != hostemu.DetOK || k4Pass188.FP64Err != nil || len(k4Pass188.Hazards) != 0 {
+		t.Fatalf("K4-spin-until at SM=188: err=%v status=%v fp64=%v hazards=%d",
+			err, k4Pass188.Status, k4Pass188.FP64Err, len(k4Pass188.Hazards))
+	}
+
+	k4Dead200k, err := EvalK4WithConfig(ctx, wK4Spin, K4Config{MaxSteps: 200000}, tape48)
+	if err != nil {
+		t.Fatalf("K4-spin-until(SM=48, MaxSteps=200k): %v", err)
+	}
+	if k4Dead200k.Status != hostemu.DetDeadlock {
+		t.Fatalf("K4-spin-until(SM=48, MaxSteps=200k): status=%v, want deadlock", k4Dead200k.Status)
+	}
+	k4Dead10m, err := EvalK4WithConfig(ctx, wK4Spin, K4Config{MaxSteps: 10000000}, tape48)
+	if err != nil {
+		t.Fatalf("K4-spin-until(SM=48, MaxSteps=10M): %v", err)
+	}
+	if k4Dead10m.Status != hostemu.DetDeadlock {
+		t.Fatalf("K4-spin-until(SM=48, MaxSteps=10M): status=%v, want deadlock", k4Dead10m.Status)
+	}
+	if k4Dead200k.Steps != k4Dead10m.Steps || k4Dead200k.ScheduleHash != k4Dead10m.ScheduleHash {
+		t.Fatalf("K4-spin-until Steps/Hash varied with MaxSteps: 200k=(steps=%d hash=%#x) vs 10M=(steps=%d hash=%#x)",
+			k4Dead200k.Steps, k4Dead200k.ScheduleHash, k4Dead10m.Steps, k4Dead10m.ScheduleHash)
+	}
+	var hasDeadlockHazard bool
+	for _, h := range k4Dead200k.Hazards {
+		if h.Kind == hostemu.HazardDeadlock {
+			hasDeadlockHazard = true
+		}
+	}
+	if !hasDeadlockHazard {
+		t.Fatalf("K4-spin-until at SM=48 reported no HazardDeadlock: %+v", k4Dead200k.Hazards)
+	}
+	t.Logf("S2_K4_SPIN_UNTIL sm188_status=%v sm48_status=%v steps_200k=%d steps_10m=%d hash=%#x hazards=%d detail=%q",
+		k4Pass188.Status, k4Dead200k.Status, k4Dead200k.Steps, k4Dead10m.Steps, k4Dead200k.ScheduleHash,
+		len(k4Dead200k.Hazards), k4Dead200k.Hazards[0].Detail)
+
+	// 100/100 deterministic replay of K4-spin-until at SM=48.
+	for i := range 100 {
+		rep, err := EvalK4WithConfig(ctx, wK4Spin, K4Config{MaxSteps: 200000}, tape48)
+		if err != nil || rep.Status != hostemu.DetDeadlock || rep.Steps != k4Dead200k.Steps || rep.ScheduleHash != k4Dead200k.ScheduleHash {
+			t.Fatalf("K4-spin-until replay %d diverged: err=%v status=%v steps=%d hash=%#x",
+				i, err, rep.Status, rep.Steps, rep.ScheduleHash)
+		}
+	}
+
+	// Fixed K4 passes at both SM=188 and SM=48 with 0 hazards.
+	for name, tp := range map[string][]byte{"sm188": tape188, "sm48": tape48} {
+		out, err := EvalK4WithConfig(ctx, wK4Fix, K4Config{MaxSteps: 200000}, tp)
+		if err != nil || out.Status != hostemu.DetOK || out.FP64Err != nil || len(out.Hazards) != 0 {
+			t.Fatalf("fixed K4-spin-until (%s): err=%v status=%v fp64=%v hazards=%d",
+				name, err, out.Status, out.FP64Err, len(out.Hazards))
+		}
+	}
+
+	// 2. K6 long_but_live: unannotated hits DetHang at MaxSteps=120_000;
+	// eg_det_spin_until annotated passes DetOK with exact out[0]==50000 and 0 races.
+	k6Cfg := K6Config{TargetIters: 50000, MaxSteps: 120000, Timeout: 15 * time.Second}
+
+	k6Hang, _, err := EvalK6LongButLive(ctx, wK6Unann, k6Cfg, nil)
+	if err != nil {
+		t.Fatalf("EvalK6LongButLive(unannotated): %v", err)
+	}
+	if k6Hang.Status != hostemu.DetHang {
+		t.Fatalf("K6 unannotated at MaxSteps=120000: status=%v (steps=%d), want hang", k6Hang.Status, k6Hang.Steps)
+	}
+
+	k6OK, gotVal, err := EvalK6LongButLive(ctx, wK6Ann, k6Cfg, nil)
+	if err != nil {
+		t.Fatalf("EvalK6LongButLive(annotated): %v", err)
+	}
+	if k6OK.Status != hostemu.DetOK || k6OK.FP64Err != nil || gotVal != k6Cfg.TargetIters || len(k6OK.Hazards) != 0 {
+		t.Fatalf("K6 annotated at MaxSteps=120000: status=%v out=%d err=%v hazards=%d steps=%d",
+			k6OK.Status, gotVal, k6OK.FP64Err, len(k6OK.Hazards), k6OK.Steps)
+	}
+	t.Logf("S2_K6_LONG_LIVE unann_status=%v unann_steps=%d ann_status=%v ann_steps=%d out=%d hazards=%d hash=%#x",
+		k6Hang.Status, k6Hang.Steps, k6OK.Status, k6OK.Steps, gotVal, len(k6OK.Hazards), k6OK.ScheduleHash)
+
+	// 100/100 deterministic replay of K6 annotated (exact ScheduleHash, Steps, out=50000).
+	for i := range 100 {
+		rep, v, err := EvalK6LongButLive(ctx, wK6Ann, k6Cfg, nil)
+		if err != nil || rep.Status != hostemu.DetOK || v != k6Cfg.TargetIters || rep.Steps != k6OK.Steps || rep.ScheduleHash != k6OK.ScheduleHash || len(rep.Hazards) != 0 {
+			t.Fatalf("K6 annotated replay %d diverged: err=%v status=%v out=%d steps=%d hash=%#x hazards=%d",
+				i, err, rep.Status, v, rep.Steps, rep.ScheduleHash, len(rep.Hazards))
 		}
 	}
 }

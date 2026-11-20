@@ -166,6 +166,11 @@ __global__ void k4_sm_map(const float* x, float* y, unsigned* arrived, int parti
             __nanosleep(1);
         }
     }
+#elif SM_SPIN_UNTIL && !KERNEL_FIXED
+    atomicAdd(arrived, 1u);
+    if (bid == 0) {
+        eg_det_spin_until([&] { return atomicAdd(arrived, 0u) >= 64u; });
+    }
 #else
     (void)arrived;
 #endif
@@ -293,7 +298,94 @@ func K4DetKernel(fixed, spinHang bool, l2Counters int, sanCov bool) hostemu.DetK
 		Scalars: []hostemu.DetScalarSpec{
 			{Name: "partitions", CType: "int"},
 		},
-		Flags:      []string{fFix, fHang},
+		Flags:      []string{fFix, fHang, "-DSM_SPIN_UNTIL=0"},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}
+
+// K4SpinUntilDetKernel builds the tier-1 eg_det_spin_until annotated variant
+// of K4-spin (SM_SPIN_UNTIL=1), which declares exact DetDeadlock at SMCount=48
+// with step counts invariant to MaxSteps while passing at SMCount=188.
+func K4SpinUntilDetKernel(fixed bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	fFix := "-DKERNEL_FIXED=0"
+	if fixed {
+		fFix = "-DKERNEL_FIXED=1"
+	}
+	return hostemu.DetKernel{
+		Source:     K4SMMapSrc,
+		KernelName: "k4_sm_map",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "x", CType: "const float"},
+			{Name: "y", CType: "float"},
+			{Name: "arrived", CType: "unsigned"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "partitions", CType: "int"},
+		},
+		Flags:      []string{fFix, "-DSM_SPIN_HANG=0", "-DSM_SPIN_UNTIL=1"},
+		L2Counters: l2Counters,
+		SanCov:     sanCov,
+	}
+}
+
+// K6LongButLiveSrc models a long-running but live producer/consumer spin (S2
+// calibration). Block 1 performs target_iters yielding atomic increments on
+// *flag (~2 yields/iter = ~100,000 producer steps for 50,000 iters); block 0
+// waits for *flag >= target_iters and writes out[0] = *flag.
+//
+// With -DKERNEL_SPIN_UNTIL=0 (unannotated), block 0 burns scheduler steps in
+// 1:1 alternation (~200,000 total steps) and trips DetHang at MaxSteps=120,000.
+// With -DKERNEL_SPIN_UNTIL=1 (eg_det_spin_until), block 0 parks without burning
+// steps during predicate re-checks and completes DetOK (~100,000 steps < 120,000)
+// with out[0] == target_iters and 0 data races.
+const K6LongButLiveSrc = `
+__global__ void k6_long_but_live(unsigned* flag, unsigned* out, unsigned target_iters) {
+    cuda::atomic_ref<unsigned, cuda::thread_scope_device> counter(*flag);
+    const int b = (int)blockIdx.x;
+    const int t = (int)threadIdx.x;
+    if (t != 0) return;
+
+    if (b == 1) {
+        for (unsigned i = 0; i < target_iters; ++i) {
+            counter.fetch_add(1u, cuda::memory_order_release);
+            __nanosleep(1);
+        }
+        return;
+    }
+
+    if (b == 0) {
+#if KERNEL_SPIN_UNTIL
+        eg_det_spin_until([&] { return counter.load(cuda::memory_order_acquire) >= target_iters; });
+        out[0] = counter.load(cuda::memory_order_acquire);
+#else
+        while (counter.load(cuda::memory_order_acquire) < target_iters) {
+            __nanosleep(1);
+        }
+        out[0] = counter.load(cuda::memory_order_acquire);
+#endif
+    }
+}
+`
+
+// K6DetKernel builds a hostemu.DetKernel spec for K6 long_but_live
+// (unannotated spin vs eg_det_spin_until annotated spin).
+func K6DetKernel(spinUntil bool, l2Counters int, sanCov bool) hostemu.DetKernel {
+	flag := "-DKERNEL_SPIN_UNTIL=0"
+	if spinUntil {
+		flag = "-DKERNEL_SPIN_UNTIL=1"
+	}
+	return hostemu.DetKernel{
+		Source:     K6LongButLiveSrc,
+		KernelName: "k6_long_but_live",
+		Buffers: []hostemu.DetBufferSpec{
+			{Name: "flag", CType: "unsigned"},
+			{Name: "out", CType: "unsigned"},
+		},
+		Scalars: []hostemu.DetScalarSpec{
+			{Name: "target_iters", CType: "unsigned"},
+		},
+		Flags:      []string{flag},
 		L2Counters: l2Counters,
 		SanCov:     sanCov,
 	}
