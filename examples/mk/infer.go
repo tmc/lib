@@ -1427,7 +1427,9 @@ func (m *CheckpointModel) Infer(req InferRequest) (*InferResult, error) {
 						GraphLaunches:   0,
 					})
 				}
-				qual := QualNativeVerified
+				// No parity check runs on this path, so it never stamps
+				// QualNativeVerified; see RunGate1GreedyParity.
+				qual := QualSyntheticKernel
 				if m.weightsCorrupted {
 					qual = QualSimulated
 				}

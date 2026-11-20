@@ -833,8 +833,8 @@ func TestNativeServeGreedyParity(t *testing.T) {
 		if inferErr != nil {
 			t.Fatalf("ckpt.Infer: %v", inferErr)
 		}
-		if inferRes.Qualification != QualNativeVerified {
-			t.Errorf("ckpt.Infer qualification = %q, want %q", inferRes.Qualification, QualNativeVerified)
+		if inferRes.Qualification == QualNativeVerified {
+			t.Errorf("ckpt.Infer stamps %s without a parity check", QualNativeVerified)
 		}
 		dInfer := commonTokenPrefix(inferRes.GeneratedTokens, p0.Float32[:inferTokens])
 		t.Logf("mk infer prompt 0: agrees with float32 for %d/%d, bfloat16 for %d/%d (qualification=%s)",
