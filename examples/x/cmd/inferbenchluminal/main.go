@@ -10,8 +10,11 @@
 // benchmark binary, built separately from a pinned Luminal checkout) as a
 // subprocess, with LUMINAL_FLAGS passed through and --report and
 // --plan-report pointing into DIR. It then writes DIR/process.json: the
-// binary's SHA-256, the exact arguments and pinned environment, the
+// binary's SHA-256, the arguments, the pinned CUDA version, the
 // configuration Luminal reports, and the warm runs' median TTFT and TPOT.
+// process.json names no local paths: a path argument is recorded as
+// <path:BASE>, its last element, and the pinned libraries by their
+// toolkit's version.
 // It also writes DIR/llmbench.json, the warm runs as an llmbench.Process
 // for comparison with other engines. Luminal's own report stays in DIR.
 //
@@ -75,8 +78,8 @@ func main() {
 type Record struct {
 	Arm          string                  `json:"arm"`
 	BinarySHA256 string                  `json:"binary_sha256"`
-	Args         []string                `json:"args"`
-	Env          []string                `json:"env"` // variables the adapter set
+	Args         []string                `json:"args"`                   // path arguments redacted; see redactArgs
+	CUDAVersion  string                  `json:"cuda_version,omitempty"` // the toolkit -cuda pinned, from its version file
 	Config       *llmbench.LuminalConfig `json:"config"`
 	PromptTokens int                     `json:"prompt_tokens"`
 	OutputTokens int                     `json:"output_tokens"`
@@ -111,7 +114,7 @@ func run(bin, out, cuda string, luminalArgs []string) (*Record, error) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return nil, err
 	}
-	env, err := cudaEnv(cuda)
+	env, cudaVer, err := cudaEnv(cuda)
 	if err != nil {
 		return nil, err
 	}
@@ -151,8 +154,8 @@ func run(bin, out, cuda string, luminalArgs []string) (*Record, error) {
 		return nil, err
 	}
 	rec.BinarySHA256 = sum
-	rec.Args = args
-	rec.Env = env
+	rec.Args = redactArgs(args)
+	rec.CUDAVersion = cudaVer
 	rec.Report, rec.PlanReport = reportName, planName
 	if err := inferbench.WriteJSONAtomic(filepath.Join(out, recordName), rec); err != nil {
 		return nil, err
@@ -192,16 +195,40 @@ func summarizeFile(name string) (string, error) {
 
 var cudaVersion = regexp.MustCompile(`^CUDA Version (\d+)\.(\d+)`)
 
+// redactArgs returns args with every path replaced by <path:BASE>, BASE
+// being its last element, so a record names no local directories, users
+// or hosts. A path is an argument, or the value of a --flag=value
+// argument, that contains a path separator or starts with ~.
+func redactArgs(args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		prefix, v := "", a
+		if strings.HasPrefix(a, "-") {
+			if k, val, ok := strings.Cut(a, "="); ok {
+				prefix, v = k+"=", val
+			} else {
+				out[i] = a
+				continue
+			}
+		}
+		if strings.ContainsRune(v, filepath.Separator) || strings.ContainsRune(v, '/') || strings.HasPrefix(v, "~") {
+			v = "<path:" + filepath.Base(v) + ">"
+		}
+		out[i] = prefix + v
+	}
+	return out
+}
+
 // cudaEnv returns the environment that pins the subprocess to the CUDA
-// libraries under root. The version comes from root's version.json or
-// version.txt, never from the directory name.
-func cudaEnv(root string) ([]string, error) {
+// libraries under root, and the toolkit's version. The version comes from
+// root's version.json or version.txt, never from the directory name.
+func cudaEnv(root string) (env []string, version string, err error) {
 	if root == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	major, minor, err := readCUDAVersion(root)
 	if err != nil {
-		return nil, fmt.Errorf("cuda root %s: %w", root, err)
+		return nil, "", fmt.Errorf("cuda root %s: %w", root, err)
 	}
 	libs := []string{filepath.Join(root, "lib64")}
 	if t, err := filepath.Glob(filepath.Join(root, "targets", "*", "lib")); err == nil {
@@ -210,7 +237,7 @@ func cudaEnv(root string) ([]string, error) {
 	return []string{
 		"LD_LIBRARY_PATH=" + strings.Join(libs, string(os.PathListSeparator)),
 		"CUDARC_CUDA_VERSION=" + strconv.Itoa(major*1000+minor*10),
-	}, nil
+	}, fmt.Sprintf("%d.%d", major, minor), nil
 }
 
 func readCUDAVersion(root string) (major, minor int, err error) {
