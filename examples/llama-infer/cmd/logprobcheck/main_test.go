@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
@@ -83,7 +84,21 @@ func TestRun(t *testing.T) {
 					t.Error("zero-difference passes a shifted record; it must be reported apart from the tolerance")
 				}
 			}},
-		{name: "rescore-gated-jump", args: []string{"rescore", "-gate", gate, ref, jumped}},
+		{name: "rescore-gated-jump", args: []string{"rescore", "-gate", gate, ref, jumped},
+			check: func(t *testing.T, out []byte) { wantReading(t, out, "detection power not measured") }},
+		{name: "power", args: []string{"power", "-gate", gate, "-plant", "row_scale", "-o", gate, "1", ref, jumped, "0.001", ref, shifted}, pass: true,
+			check: func(t *testing.T, out []byte) {
+				var v struct{ Detection logprob.Detection }
+				if err := json.Unmarshal(out, &v); err != nil {
+					t.Fatal(err)
+				}
+				d := v.Detection
+				if d.Floor == nil || *d.Floor != 1 || d.N != 5 || !slices.Equal(d.Missed, []float64{0.001}) {
+					t.Errorf("detection %+v, want floor 1 at N=5, 0.001 missed", d)
+				}
+			}},
+		{name: "rescore-powered", args: []string{"rescore", "-gate", gate, ref, shifted}, pass: true,
+			check: func(t *testing.T, out []byte) { wantReading(t, out, "rules out row_scale errors of e >= 1 at N=5") }},
 		{name: "firstdiv-shift", args: []string{"firstdiv", ref, shifted},
 			check: func(t *testing.T, out []byte) { wantPattern(t, out, "from-start", 1) }},
 		{name: "firstdiv-jump", args: []string{"firstdiv", "-threshold", "1e-2", ref, jumped},
@@ -119,5 +134,16 @@ func wantPattern(t *testing.T, out []byte, pattern string, pos int) {
 	}
 	if math.IsNaN(v[0].Delta) {
 		t.Error("NaN delta")
+	}
+}
+
+func wantReading(t *testing.T, out []byte, want string) {
+	t.Helper()
+	var v struct{ Reading string }
+	if err := json.Unmarshal(out, &v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(v.Reading, want) {
+		t.Errorf("reading %q, want %q", v.Reading, want)
 	}
 }

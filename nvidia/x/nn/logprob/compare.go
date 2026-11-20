@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 )
 
 // A Pair is one position scored in two records.
@@ -143,6 +144,67 @@ type Gate struct {
 	N     int       `json:"n"`
 	AA    Summary   `json:"aa"`
 	Nulls []Summary `json:"nulls,omitempty"`
+	// Detection is the gate's measured power; nil if never measured.
+	Detection *Detection `json:"detection,omitempty"`
+}
+
+// A Detection is a gate's power against one kind of planted error at its
+// N: the error sizes it rejected and the ones it passed. A gate's PASS
+// says nothing about errors below Floor.
+type Detection struct {
+	// Plant names the planted error, such as "row_scale" (one weight
+	// row of the model multiplied by 1+e).
+	Plant    string    `json:"plant"`
+	N        int       `json:"n"`
+	Detected []float64 `json:"detected"`
+	Missed   []float64 `json:"missed"`
+	// Floor is the smallest e detected such that every larger e tried
+	// was detected too; nil if none was.
+	Floor *float64 `json:"floor"`
+}
+
+// Measure checks g against comparisons with planted errors of sizes
+// sizes[i] and returns its detection power.
+func (g Gate) Measure(plant string, sizes []float64, planted []*Aligned) (*Detection, error) {
+	if len(sizes) != len(planted) {
+		return nil, fmt.Errorf("%d sizes for %d comparisons", len(sizes), len(planted))
+	}
+	d := &Detection{Plant: plant, N: g.N, Detected: []float64{}, Missed: []float64{}}
+	idx := make([]int, len(sizes))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.Slice(idx, func(a, b int) bool { return sizes[idx[a]] > sizes[idx[b]] })
+	floorOK := true
+	for _, i := range idx {
+		p, err := g.Power(fmt.Sprintf("%s e=%g", plant, sizes[i]), planted[i])
+		if err != nil {
+			return nil, fmt.Errorf("e=%g: %w", sizes[i], err)
+		}
+		if !p.Detected {
+			d.Missed = append(d.Missed, sizes[i])
+			floorOK = false
+			continue
+		}
+		d.Detected = append(d.Detected, sizes[i])
+		if floorOK {
+			e := sizes[i]
+			d.Floor = &e
+		}
+	}
+	return d, nil
+}
+
+// Reading states what a PASS of g means given its detection power.
+func (g Gate) Reading() string {
+	d := g.Detection
+	switch {
+	case d == nil:
+		return "detection power not measured: a PASS bounds nothing"
+	case d.Floor == nil:
+		return fmt.Sprintf("no detection power against %s at N=%d: a PASS bounds nothing", d.Plant, d.N)
+	}
+	return fmt.Sprintf("a PASS rules out %s errors of e >= %g at N=%d; smaller errors are not ruled out", d.Plant, *d.Floor, d.N)
 }
 
 // Calibrate returns the gate of the A/A comparison aa and the null

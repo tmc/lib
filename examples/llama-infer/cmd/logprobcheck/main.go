@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 
 	"github.com/tmc/lib/nvidia/x/nn/logprob"
 )
@@ -50,7 +51,7 @@ func main() {
 	}
 }
 
-var errUsage = errors.New("usage: logprobcheck rescore|zerodiff|firstdiv|split3|calibrate|localize [flags] files...")
+var errUsage = errors.New("usage: logprobcheck rescore|zerodiff|firstdiv|split3|calibrate|power|localize [flags] files...")
 
 func run(args []string, stdout io.Writer) (bool, error) {
 	if len(args) == 0 {
@@ -64,7 +65,8 @@ func run(args []string, stdout io.Writer) (bool, error) {
 		preThr    = fs.Float64("prefill-threshold", 0, "split3: |prefill - ref| threshold")
 		decThr    = fs.Float64("decode-threshold", 0, "split3: |decode - prefill| threshold")
 		tol       = fs.Float64("tol", 0, "localize: activation tolerance")
-		out       = fs.String("o", "", "calibrate: gate JSON to write")
+		out       = fs.String("o", "", "calibrate, power: gate JSON to write")
+		plant     = fs.String("plant", "", "power: the planted error's name, such as row_scale")
 	)
 	if err := fs.Parse(args[1:]); err != nil {
 		return false, err
@@ -101,7 +103,9 @@ func run(args []string, stdout io.Writer) (bool, error) {
 			Gate      logprob.Gate       `json:"gate"`
 			// WeightsUnverified counts record pairs without both digests.
 			WeightsUnverified int `json:"weights_unverified"`
-		}{res, z, gate, a.Unverified}, res.Pass)
+			// Reading is what a PASS means at the gate's detection power.
+			Reading string `json:"reading"`
+		}{res, z, gate, a.Unverified, gate.Reading()}, res.Pass)
 	case "zerodiff":
 		if len(files) != 2 {
 			return false, errUsage
@@ -186,6 +190,42 @@ func run(args []string, stdout io.Writer) (bool, error) {
 			return false, err
 		}
 		return report(g, true)
+	case "power":
+		// power -gate gate.json -plant row_scale -o gate.json e1 ref1 got1 e2 ref2 got2 ...
+		if *gatePath == "" || *out == "" || *plant == "" || len(files) == 0 || len(files)%3 != 0 {
+			return false, errUsage
+		}
+		gate, err := readGate(*gatePath)
+		if err != nil {
+			return false, err
+		}
+		var sizes []float64
+		var planted []*logprob.Aligned
+		for i := 0; i < len(files); i += 3 {
+			e, err := strconv.ParseFloat(files[i], 64)
+			if err != nil {
+				return false, fmt.Errorf("planted size %q: %w", files[i], err)
+			}
+			a, err := alignFiles(files[i+1], files[i+2])
+			if err != nil {
+				return false, err
+			}
+			sizes, planted = append(sizes, e), append(planted, a)
+		}
+		if gate.Detection, err = gate.Measure(*plant, sizes, planted); err != nil {
+			return false, err
+		}
+		b, err := json.MarshalIndent(gate, "", "  ")
+		if err != nil {
+			return false, err
+		}
+		if err := os.WriteFile(*out, append(b, '\n'), 0o644); err != nil {
+			return false, err
+		}
+		return report(struct {
+			Detection *logprob.Detection `json:"detection"`
+			Reading   string             `json:"reading"`
+		}{gate.Detection, gate.Reading()}, true)
 	case "localize":
 		if len(files) != 2 {
 			return false, errUsage

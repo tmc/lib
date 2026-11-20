@@ -429,3 +429,37 @@ func TestAlignWeights(t *testing.T) {
 		}
 	}
 }
+
+// TestGateMeasureFloor checks that the detection floor is the smallest
+// size below which nothing larger was missed.
+func TestGateMeasureFloor(t *testing.T) {
+	aligned := func(d float64) *Aligned {
+		var a Aligned
+		for i := range 4 {
+			var r, g Position
+			r.SetLogProb(-1)
+			g.SetLogProb(-1 + d)
+			a.Pairs = append(a.Pairs, Pair{Pos: i, Ref: r, Got: g})
+		}
+		return &a
+	}
+	g := Gate{Threshold: 0.01, N: 4}
+	// 0.3 is missed although 0.1 is detected: the floor stays at 1.
+	d, err := g.Measure("row_scale", []float64{0.1, 1, 0.3}, []*Aligned{aligned(0.5), aligned(0.5), aligned(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Floor == nil || *d.Floor != 1 || len(d.Detected) != 2 || len(d.Missed) != 1 {
+		t.Fatalf("detection %+v, want floor 1, 2 detected, 1 missed", d)
+	}
+	if g.Detection = d; !strings.Contains(g.Reading(), "e >= 1 at N=4") {
+		t.Errorf("reading %q", g.Reading())
+	}
+	none, err := g.Measure("row_scale", []float64{1}, []*Aligned{aligned(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Detection = none; none.Floor != nil || !strings.Contains(g.Reading(), "no detection power") {
+		t.Errorf("no power: %+v, reading %q", none, g.Reading())
+	}
+}
