@@ -127,7 +127,6 @@ func (c *logprobCollector) record(id, model string, prompt []int32, sampler any,
 		Mode:     logprob.Mode(*serveLogprobMode),
 		DType:    logprob.DType{Logits: "f32", LogSumExp: "f64"},
 		Sampling: logprob.Sampling{Method: "argmax"},
-		Env:      logprobEnv(),
 		Runtime:  logprobRuntime(),
 	}
 	if c, ok := sampler.(SamplerConfig); ok && !c.Greedy() {
@@ -158,7 +157,7 @@ var serveLogprobRecords struct {
 // -serve-logprob-record file, if any. A record that fails validation
 // (a position whose token is not the sequence's there) is an error.
 func writeLogprobRecord(rec *logprob.Record) error {
-	if err := rec.Validate(); err != nil {
+	if err := checkLogprobRecord(rec); err != nil {
 		return fmt.Errorf("logprob record %s: %w", rec.Sequence.ID, err)
 	}
 	if *serveLogprobRecord == "" {

@@ -14,7 +14,7 @@ import (
 )
 
 func record(tokens []int32, lps []float64) *logprob.Record {
-	r := &logprob.Record{Schema: logprob.Schema, Mode: "raw", Sequence: logprob.Sequence{TokenIDs: tokens, PromptLen: 2}}
+	r := &logprob.Record{Schema: logprob.Schema, Mode: "raw", Sequence: logprob.Sequence{ID: "s", TokenIDs: tokens, PromptLen: 2}}
 	for i, lp := range lps {
 		p := logprob.Position{Pos: i + 1, Token: tokens[i+1]}
 		p.SetLogProb(lp)
@@ -92,7 +92,7 @@ func TestRun(t *testing.T) {
 			}},
 		{name: "rescore-gated-jump", args: []string{"rescore", "-gate", gate, ref, jumped},
 			check: func(t *testing.T, out []byte) { wantReading(t, out, "detection power not measured") }},
-		{name: "power", args: []string{"power", "-gate", gate, "-plant", "row_scale", "-o", gate, "1", ref, jumped, "0.001", ref, shifted}, pass: true,
+		{name: "power", args: []string{"power", "-gate", gate, "-plant", "weight_row_scale", "-o", gate, "1", ref, jumped, "0.001", ref, shifted}, pass: true,
 			check: func(t *testing.T, out []byte) {
 				var v struct{ Detection logprob.Detection }
 				if err := json.Unmarshal(out, &v); err != nil {
@@ -104,7 +104,9 @@ func TestRun(t *testing.T) {
 				}
 			}},
 		{name: "rescore-powered", args: []string{"rescore", "-gate", gate, ref, shifted}, pass: true,
-			check: func(t *testing.T, out []byte) { wantReading(t, out, "rules out row_scale errors of e >= 1 at N=5") }},
+			check: func(t *testing.T, out []byte) {
+				wantReading(t, out, "rules out weight_row_scale errors of e >= 1 at N=5")
+			}},
 		{name: "firstdiv-shift", args: []string{"firstdiv", ref, shifted},
 			check: func(t *testing.T, out []byte) { wantPattern(t, out, "from-start", 1) }},
 		{name: "firstdiv-jump", args: []string{"firstdiv", "-threshold", "1e-2", ref, jumped},
@@ -151,5 +153,32 @@ func wantReading(t *testing.T, out []byte, want string) {
 	}
 	if !strings.Contains(v.Reading, want) {
 		t.Errorf("reading %q, want %q", v.Reading, want)
+	}
+}
+
+func TestPairByID(t *testing.T) {
+	toks := []int32{1, 2, 3}
+	a, b := record(toks, []float64{-1, -2}), record(toks, []float64{-1, -2.5})
+	a.Sequence.ID, b.Sequence.ID = "a", "b"
+	a2, b2 := *a, *b
+	b2.Pos = append([]logprob.Position(nil), a.Pos...)
+	ref := write(t, "ref.jsonl", a, b)
+	// The same sequences in the other order: a matches, b differs.
+	got := write(t, "got.jsonl", &b2, &a2)
+	var out bytes.Buffer
+	pass, err := run([]string{"zerodiff", ref, got}, &out)
+	if err != nil || pass {
+		t.Fatalf("zerodiff pass=%v err=%v, want a failure on sequence b", pass, err)
+	}
+	var z logprob.ZeroResult
+	if err := json.Unmarshal(out.Bytes(), &z); err != nil {
+		t.Fatal(err)
+	}
+	if z.Unequal != 1 || z.N != 4 {
+		t.Errorf("zerodiff %+v, want 1 of 4 unequal", z)
+	}
+	dup := write(t, "dup.jsonl", a, a)
+	if _, err := run([]string{"zerodiff", ref, dup}, &out); err == nil {
+		t.Error("duplicate sequence id accepted")
 	}
 }

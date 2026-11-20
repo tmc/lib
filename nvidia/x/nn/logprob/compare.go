@@ -161,7 +161,7 @@ type Gate struct {
 // N: the error sizes it rejected and the ones it passed. A gate's PASS
 // says nothing about errors below Floor.
 type Detection struct {
-	// Plant names the planted error, such as "row_scale" (one weight
+	// Plant names the planted error, such as "weight_row_scale" (one weight
 	// row of the model multiplied by 1+e).
 	Plant    string    `json:"plant"`
 	N        int       `json:"n"`

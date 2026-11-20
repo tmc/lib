@@ -104,7 +104,7 @@ func toyRecord(t *testing.T, path string, tokens []int32, rows [][]float32, voca
 	return &Record{
 		Schema:   Schema,
 		Engine:   Engine{Name: "toy", Path: path},
-		Sequence: Sequence{TokenIDs: tokens, PromptLen: 4},
+		Sequence: Sequence{ID: "s", TokenIDs: tokens, PromptLen: 4},
 		Sampling: s,
 		Mode:     mode,
 		DType:    DType{Logits: "f32", LogSumExp: "f64"},
@@ -115,7 +115,7 @@ func toyRecord(t *testing.T, path string, tokens []int32, rows [][]float32, voca
 // oracleRecord scores tokens with oracleLogProb, reading logical columns
 // only and row p-1 for position p.
 func oracleRecord(tokens []int32, rows [][]float32, vocab int, mode Mode, s Sampling) *Record {
-	r := &Record{Schema: Schema, Sequence: Sequence{TokenIDs: tokens, PromptLen: 4}, Sampling: s, Mode: mode}
+	r := &Record{Schema: Schema, Sequence: Sequence{ID: "s", TokenIDs: tokens, PromptLen: 4}, Sampling: s, Mode: mode}
 	for p := 1; p < len(tokens); p++ {
 		pos := Position{Pos: p, Token: tokens[p]}
 		pos.SetLogProb(oracleLogProb(rows[p-1][:vocab], tokens[p], mode, s))
@@ -411,7 +411,7 @@ func TestDigestTensors(t *testing.T) {
 func TestAlignWeights(t *testing.T) {
 	d := func(root string) *WeightsDigest { return &WeightsDigest{Algo: "sha256-logical-v0", Root: root} }
 	rec := func(w *WeightsDigest) *Record {
-		r := &Record{Schema: Schema, Model: Model{Weights: w}, Sequence: Sequence{TokenIDs: []int32{1, 2}}, Mode: "raw"}
+		r := &Record{Schema: Schema, Model: Model{Weights: w}, Sequence: Sequence{ID: "s", TokenIDs: []int32{1, 2}}, Mode: "raw"}
 		p := Position{Pos: 1, Token: 2}
 		p.SetLogProb(-1)
 		r.Pos = []Position{p}
@@ -455,7 +455,7 @@ func TestGateMeasureFloor(t *testing.T) {
 	}
 	g := Gate{Threshold: 0.01, N: 4}
 	// 0.3 is missed although 0.1 is detected: the floor stays at 1.
-	d, err := g.Measure("row_scale", []float64{0.1, 1, 0.3}, []*Aligned{aligned(0.5), aligned(0.5), aligned(0)})
+	d, err := g.Measure("weight_row_scale", []float64{0.1, 1, 0.3}, []*Aligned{aligned(0.5), aligned(0.5), aligned(0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +465,7 @@ func TestGateMeasureFloor(t *testing.T) {
 	if g.Detection = d; !strings.Contains(g.Reading(), "e >= 1 at N=4") {
 		t.Errorf("reading %q", g.Reading())
 	}
-	none, err := g.Measure("row_scale", []float64{1}, []*Aligned{aligned(0)})
+	none, err := g.Measure("weight_row_scale", []float64{1}, []*Aligned{aligned(0)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +491,7 @@ func TestRecordSharedCore(t *testing.T) {
 			t.Errorf("NormalizeDType(%q) = %q, want %q", in, got, want)
 		}
 	}
-	r := &Record{Schema: Schema, Mode: "raw", Sequence: Sequence{TokenIDs: []int32{1, 2}}, Sampling: Sampling{Seed: 1<<64 - 1}}
+	r := &Record{Schema: Schema, Mode: "raw", Sequence: Sequence{ID: "s", TokenIDs: []int32{1, 2}}, Sampling: Sampling{Seed: 1<<64 - 1}}
 	p := Position{Pos: 1, Token: 2, StepID: 1 << 60}
 	p.SetLogProb(-1)
 	r.Pos = []Position{p}
@@ -500,7 +500,7 @@ func TestRecordSharedCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := buf.String()
-	for _, want := range []string{`"seed":"18446744073709551615"`, `"env":{}`, `"step_id":"1152921504606846976"`} {
+	for _, want := range []string{`"seed":"18446744073709551615"`, `"step_id":"1152921504606846976"`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("record lacks %s:\n%s", want, s)
 		}
@@ -511,7 +511,8 @@ func TestRecordSharedCore(t *testing.T) {
 	}
 	for _, bad := range []func(*Record){
 		func(r *Record) { r.Model.ID = "/home/u/models/x" },
-		func(r *Record) { r.Env = Env{"LLAMA_MODEL_PATH": "~/models"} },
+		func(r *Record) { r.Env = &Env{Values: map[string]string{"LLAMA_X": "~/models"}} },
+		func(r *Record) { r.Sequence.ID = "" },
 		func(r *Record) { r.Events = []Event{{Pos: 1, Kind: "plant"}} },
 	} {
 		c := *r

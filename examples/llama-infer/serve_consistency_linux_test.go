@@ -51,7 +51,7 @@ func TestServeSelfConsistency(t *testing.T) {
 		return pos
 	}
 	rec := func(pos []logprob.Position) *logprob.Record {
-		return &logprob.Record{Schema: logprob.Schema, Mode: "raw", Sequence: logprob.Sequence{TokenIDs: toks}, Pos: pos}
+		return &logprob.Record{Schema: logprob.Schema, Mode: "raw", Sequence: logprob.Sequence{ID: "s", TokenIDs: toks}, Pos: pos}
 	}
 	// shift moves positions of a suffix scored from offset into toks'.
 	shift := func(pos []logprob.Position, offset int) []logprob.Position {

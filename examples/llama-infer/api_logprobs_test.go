@@ -143,3 +143,61 @@ func TestCompletionLogprobs(t *testing.T) {
 		})
 	}
 }
+
+// TestLogprobRecordRedaction runs the shared redaction vector (SLICE1
+// §20.5) through a served completion: the written record must name
+// neither the user, the host nor the IP in the environment, and a
+// free-form string naming the user must stop the write.
+func TestLogprobRecordRedaction(t *testing.T) {
+	for k, v := range map[string]string{
+		"HOME": "/home/someone", "USER": "someone",
+		"LLAMA_MODEL":           "/home/someone/models/x.gguf",
+		"CUDA_HOME":             "/home/someone/cuda-13.5",
+		"GPU_LOCK_LABEL":        "someone@dgx-someone",
+		"LLAMA_URL":             "http://someone:pw@10.1.2.3:8080/v1",
+		"NSA_DIRECT_MAX_BLOCKS": "16",
+	} {
+		t.Setenv(k, v)
+	}
+	oldID := writeIdentity
+	defer func() { writeIdentity = oldID }()
+	writeIdentity = func() (string, string) { return "someone", "dgx-someone.example" }
+	oldMode, oldRec := *serveLogprobMode, *serveLogprobRecord
+	defer func() { *serveLogprobMode, *serveLogprobRecord = oldMode, oldRec }()
+	*serveLogprobMode = "raw"
+
+	serve := func(name string) (int, []byte) {
+		recPath := filepath.Join(t.TempDir(), "records.jsonl")
+		*serveLogprobRecord = recPath
+		serveLogprobRecords.mu.Lock()
+		if serveLogprobRecords.file != nil {
+			serveLogprobRecords.file.Close()
+			serveLogprobRecords.file = nil
+		}
+		serveLogprobRecords.mu.Unlock()
+		backend := &logprobBackend{scriptBackend: scriptBackend{text: "abc"}}
+		srv := NewTelemetryServer(&ModelEngine{tokenizer: NewByteTokenizer()}, Config{Name: name})
+		sched, err := continuousbatch.New(backend, continuousbatch.Config{MaxActive: 1, MaxQueue: 1, MaxBatch: 1, TokenBuffer: 16})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sched.Close()
+		srv.continuous, srv.continuousEngine = sched, backend
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(`{"prompt":"hi","max_tokens":3,"logprobs":1}`)))
+		b, _ := os.ReadFile(recPath)
+		return w.Code, b
+	}
+	code, b := serve("LLaMA-3.2-1B-Instruct")
+	if code != 200 || len(b) == 0 {
+		t.Fatalf("status %d, record %q", code, b)
+	}
+	for _, bad := range []string{"someone", "10.1.2.3"} {
+		if bytes.Contains(b, []byte(bad)) {
+			t.Errorf("record contains %q:\n%s", bad, b)
+		}
+	}
+	if code, b := serve("x-someone-x"); code != 500 || len(b) != 0 {
+		t.Errorf("model id naming the user: status %d, record %q; want 500 and no record", code, b)
+	}
+}

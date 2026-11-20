@@ -85,7 +85,7 @@ func bf16Record(t *testing.T, w *ModelWeights, cfg *ModelConfig, tokens []int32,
 		t.Fatal(err)
 	}
 	return &logprob.Record{Schema: logprob.Schema, Engine: logprob.Engine{Path: "cpu-bf16"},
-		Sequence: logprob.Sequence{TokenIDs: tokens, PromptLen: 8}, Sampling: s, Mode: mode, Pos: pos}
+		Sequence: logprob.Sequence{ID: "s", TokenIDs: tokens, PromptLen: 8}, Sampling: s, Mode: mode, Pos: pos}
 }
 
 func logprobTestSequences(n, length, vocab int) [][]int32 {
@@ -172,7 +172,7 @@ func TestLogprobGateCalibration(t *testing.T) {
 		}
 		for i, set := range sets {
 			for _, toks := range set {
-				rec := &logprob.Record{Schema: logprob.Schema, Sequence: logprob.Sequence{TokenIDs: toks, PromptLen: 8}, Sampling: s, Mode: mode}
+				rec := &logprob.Record{Schema: logprob.Schema, Sequence: logprob.Sequence{ID: "s", TokenIDs: toks, PromptLen: 8}, Sampling: s, Mode: mode}
 				ref, err := rescoreRef64(w, cfg, rec)
 				if err != nil {
 					t.Fatal(err)
@@ -319,7 +319,7 @@ func TestLocalizeRef64(t *testing.T) {
 func TestRescoreFromPromptBoundary(t *testing.T) {
 	w, cfg := logprobTestModel(1)
 	toks := logprobTestSequences(1, 12, cfg.VocabSize)[0]
-	all := &logprob.Record{Schema: logprob.Schema, Sequence: logprob.Sequence{TokenIDs: toks, PromptLen: 8}, Mode: "raw"}
+	all := &logprob.Record{Schema: logprob.Schema, Sequence: logprob.Sequence{ID: "s", TokenIDs: toks, PromptLen: 8}, Mode: "raw"}
 	ref, err := rescoreRef64(w, cfg, all)
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +364,7 @@ func TestPlantRowScale(t *testing.T) {
 	n := cfg.IntermediateSize
 	before := slices.Clone(w.Layers[1].WDown[7*n : 8*n])
 	other := slices.Clone(w.Layers[1].WDown[6*n : 7*n])
-	if _, err := plantRowScale(w, cfg, "row_scale:1:7:0.5"); err != nil {
+	if _, err := plantRowScale(w, cfg, "weight_row_scale:1:7:0.5"); err != nil {
 		t.Fatal(err)
 	}
 	for i, v := range w.Layers[1].WDown[7*n : 8*n] {
@@ -375,7 +375,7 @@ func TestPlantRowScale(t *testing.T) {
 	if !slices.Equal(other, w.Layers[1].WDown[6*n:7*n]) {
 		t.Fatal("plant changed row 6")
 	}
-	for _, bad := range []string{"row_scale:1:7", "row_scale:99:0:0.1", "row_scale:0:-1:0.1", "scale:1:7:0.1"} {
+	for _, bad := range []string{"weight_row_scale:1:7", "weight_row_scale:99:0:0.1", "weight_row_scale:0:-1:0.1", "row_scale:1:7:0.1"} {
 		if _, err := plantRowScale(w, cfg, bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

@@ -5,9 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	osuser "os/user"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/host/safetensors"
@@ -18,31 +18,34 @@ var (
 	logprobRescoreIn      = flag.String("logprob-rescore", "", "teacher-force the token sequences of the logprob records in this JSONL file through the float64 reference forward pass (-path checkpoint), write reference records to -logprob-out, then exit")
 	logprobRescoreOut     = flag.String("logprob-out", "", "with -logprob-rescore, the JSONL file to write reference records to")
 	logprobRescoreWorkers = flag.Int("logprob-rescore-workers", 1, "with -logprob-rescore, the number of records to score at once")
-	logprobPlant          = flag.String("logprob-plant", "", "with -logprob-rescore, plant a known error in the reference to measure a gate's detection power: row_scale:LAYER:ROW:E multiplies row ROW of layer LAYER's down projection by 1+E")
+	logprobPlant          = flag.String("logprob-plant", "", "with -logprob-rescore, plant a known error in the reference to measure a gate's detection power: weight_row_scale:LAYER:ROW:E multiplies row ROW of layer LAYER's down projection by 1+E")
 )
-
-// logprobEnv returns the environment variables llama-infer reads that
-// are set (LLAMA_*, CUDA_*, NVRTC_*, GPU_LOCK_*), with any value that is
-// a host path replaced by "<host path>".
-func logprobEnv() logprob.Env {
-	env := logprob.Env{}
-	for _, kv := range os.Environ() {
-		k, v, _ := strings.Cut(kv, "=")
-		for _, p := range []string{"LLAMA_", "CUDA_", "NVRTC_", "GPU_LOCK_"} {
-			if strings.HasPrefix(k, p) {
-				if logprob.IsHostPath(v) {
-					v = "<host path>"
-				}
-				env[k] = v
-			}
-		}
-	}
-	return env
-}
 
 // logprobRuntime returns the runtime versions a record names.
 func logprobRuntime() map[string]string {
 	return map[string]string{"go": runtime.Version()}
+}
+
+// writeIdentity returns the user and host names the residual check
+// looks for: $USER (or the current user) and the hostname. Tests replace
+// it to inject an identity.
+var writeIdentity = func() (user, host string) {
+	user = os.Getenv("USER")
+	if u, err := osuser.Current(); err == nil && user == "" {
+		user = u.Username
+	}
+	host, _ = os.Hostname()
+	return user, host
+}
+
+// checkLogprobRecord validates rec and runs the residual identity check
+// a writer must pass: no free-form string names this user or host.
+func checkLogprobRecord(rec *logprob.Record) error {
+	if err := rec.Validate(); err != nil {
+		return err
+	}
+	user, host := writeIdentity()
+	return rec.CheckIdentity(user, host)
 }
 
 // plantRowScale applies a -logprob-plant spec to w and returns its
@@ -50,8 +53,8 @@ func logprobRuntime() map[string]string {
 func plantRowScale(w *ModelWeights, cfg *ModelConfig, spec string) (string, error) {
 	var layer, row int
 	var e float64
-	if _, err := fmt.Sscanf(spec, "row_scale:%d:%d:%g", &layer, &row, &e); err != nil {
-		return "", fmt.Errorf("-logprob-plant %q: want row_scale:LAYER:ROW:E", spec)
+	if _, err := fmt.Sscanf(spec, "weight_row_scale:%d:%d:%g", &layer, &row, &e); err != nil {
+		return "", fmt.Errorf("-logprob-plant %q: want weight_row_scale:LAYER:ROW:E", spec)
 	}
 	if layer < 0 || layer >= len(w.Layers) || row < 0 || row >= cfg.HiddenSize {
 		return "", fmt.Errorf("-logprob-plant %q: layer or row out of range", spec)
@@ -64,7 +67,7 @@ func plantRowScale(w *ModelWeights, cfg *ModelConfig, spec string) (string, erro
 	for i := range d {
 		d[i] *= float32(1 + e)
 	}
-	return fmt.Sprintf("row_scale layer %d down_proj row %d x(1+%g)", layer, row, e), nil
+	return fmt.Sprintf("weight_row_scale tensor model.layers.%d.mlp.down_proj.weight row %d e %g", layer, row, e), nil
 }
 
 // runLogprobRescore is the -logprob-rescore mode.
@@ -127,7 +130,11 @@ func runLogprobRescore(modelPath string) error {
 			return fmt.Errorf("record %d: %w", i, errs[i])
 		}
 		ref.Model = logprob.Model{ID: filepath.Base(filepath.Clean(modelPath)), Weights: digest}
-		ref.Env, ref.Runtime = logprobEnv(), logprobRuntime()
+		ref.Runtime = logprobRuntime()
+		if err := checkLogprobRecord(ref); err != nil {
+			out.Close()
+			return fmt.Errorf("record %d: %w", i, err)
+		}
 		if planted != "" {
 			ref.Engine.Path += "+plant(" + planted + ")"
 		}

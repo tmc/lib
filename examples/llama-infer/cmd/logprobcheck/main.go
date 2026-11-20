@@ -66,7 +66,7 @@ func run(args []string, stdout io.Writer) (bool, error) {
 		decThr    = fs.Float64("decode-threshold", 0, "split3: |decode - prefill| threshold")
 		tol       = fs.Float64("tol", 0, "localize: activation tolerance")
 		out       = fs.String("o", "", "calibrate, power: gate JSON to write")
-		plant     = fs.String("plant", "", "power: the planted error's name, such as row_scale")
+		plant     = fs.String("plant", "", "power: the planted error's name, such as weight_row_scale")
 	)
 	if err := fs.Parse(args[1:]); err != nil {
 		return false, err
@@ -192,7 +192,7 @@ func run(args []string, stdout io.Writer) (bool, error) {
 		}
 		return report(g, true)
 	case "power":
-		// power -gate gate.json -plant row_scale -o gate.json e1 ref1 got1 e2 ref2 got2 ...
+		// power -gate gate.json -plant weight_row_scale -o gate.json e1 ref1 got1 e2 ref2 got2 ...
 		if *gatePath == "" || *out == "" || *plant == "" || len(files) == 0 || len(files)%3 != 0 {
 			return false, errUsage
 		}
@@ -312,7 +312,27 @@ func readPair(refName, gotName string) (refs, gots []*logprob.Record, err error)
 	if len(refs) != len(gots) {
 		return nil, nil, fmt.Errorf("%s has %d records, %s has %d", refName, len(refs), gotName, len(gots))
 	}
-	return refs, gots, nil
+	// Pair by sequence.id, in ref's order: two record sets need not list
+	// their sequences in the same order.
+	byID := make(map[string]*logprob.Record, len(gots))
+	for _, g := range gots {
+		if byID[g.Sequence.ID] != nil {
+			return nil, nil, fmt.Errorf("%s: sequence %q appears twice", gotName, g.Sequence.ID)
+		}
+		byID[g.Sequence.ID] = g
+	}
+	paired := make([]*logprob.Record, len(refs))
+	seen := make(map[string]bool, len(refs))
+	for i, r := range refs {
+		if seen[r.Sequence.ID] {
+			return nil, nil, fmt.Errorf("%s: sequence %q appears twice", refName, r.Sequence.ID)
+		}
+		seen[r.Sequence.ID] = true
+		if paired[i] = byID[r.Sequence.ID]; paired[i] == nil {
+			return nil, nil, fmt.Errorf("sequence %q is in %s, not %s", r.Sequence.ID, refName, gotName)
+		}
+	}
+	return refs, paired, nil
 }
 
 func readGate(name string) (logprob.Gate, error) {

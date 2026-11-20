@@ -26,26 +26,26 @@ type Record struct {
 	Mode     Mode     `json:"mode"`
 	DType    DType    `json:"dtype"`
 	Config   Config   `json:"config"`
-	// Env is every environment variable the producer reads, name to
-	// value; it is written as {} when empty, never omitted.
-	Env Env `json:"env"`
+	// Env is the observed environment, redacted as receipts redact it;
+	// nil until a producer can apply the shared normalizer.
+	Env *Env `json:"env,omitempty"`
 	// Runtime holds the versions of the runtime pieces, such as "go",
-	// "cuda_driver" and "cuda_toolkit".
+	// "cuda_toolkit" and "gpu_driver_version".
 	Runtime map[string]string `json:"runtime,omitempty"`
 	Kernels Kernels           `json:"kernels,omitempty"`
 	Events  []Event           `json:"events,omitempty"`
 	Pos     []Position        `json:"positions"`
 }
 
-// Env is a record's environment, name to value.
-type Env map[string]string
-
-// MarshalJSON encodes a nil Env as {}.
-func (e Env) MarshalJSON() ([]byte, error) {
-	if e == nil {
-		return []byte("{}"), nil
-	}
-	return json.Marshal(map[string]string(e))
+// Env is the environment a producer observed, in the shared redacted
+// form: every variable matching one of Prefixes appears in Values (an
+// allowlisted key whose value matches its pattern) or in Hashed (the
+// "sha256:" digest of its value normalized by Norm), never both.
+type Env struct {
+	Prefixes []string          `json:"prefixes"`
+	Norm     string            `json:"norm"`
+	Values   map[string]string `json:"values"`
+	Hashed   map[string]string `json:"hashed"`
 }
 
 // Engine names what produced a record.
@@ -225,9 +225,14 @@ func (r *Record) Validate() error {
 	if r.Sequence.PromptLen < 0 || r.Sequence.PromptLen > n {
 		return fmt.Errorf("prompt_len %d out of [0, %d]", r.Sequence.PromptLen, n)
 	}
+	if r.Sequence.ID == "" {
+		return errors.New("sequence.id is empty: records pair by it")
+	}
 	strs := []string{r.Engine.Name, r.Engine.Commit, r.Engine.Path, r.Model.ID, r.Sequence.ID}
-	for _, v := range r.Env {
-		strs = append(strs, v)
+	if r.Env != nil {
+		for _, v := range r.Env.Values {
+			strs = append(strs, v)
+		}
 	}
 	for _, v := range r.Runtime {
 		strs = append(strs, v)
@@ -258,6 +263,61 @@ func (r *Record) Validate() error {
 		}
 		if math.Float64bits(p.LogProb) != uint64(p.Bits) {
 			return fmt.Errorf("position %d: logprob %v disagrees with bits %#x", p.Pos, p.LogProb, uint64(p.Bits))
+		}
+	}
+	return nil
+}
+
+// Strings returns every free-form string of r, the ones a writer must
+// check for host identifiers: everything but digests and logprob bits.
+func (r *Record) Strings() []string {
+	s := []string{r.Schema, r.Engine.Name, r.Engine.Commit, r.Engine.Path, r.Model.ID,
+		r.Sequence.ID, r.Sampling.Method, string(r.Mode), r.DType.Logits, r.DType.LogSumExp, r.Config.KVDType, r.Config.WeightDType}
+	if r.Env != nil {
+		s = append(s, r.Env.Prefixes...)
+		s = append(s, r.Env.Norm)
+		for k, v := range r.Env.Values {
+			s = append(s, k, v)
+		}
+		for k := range r.Env.Hashed {
+			s = append(s, k)
+		}
+	}
+	for k, v := range r.Runtime {
+		s = append(s, k, v)
+	}
+	for phase, ks := range r.Kernels {
+		s = append(s, phase)
+		for _, k := range ks {
+			s = append(s, k.Name)
+		}
+	}
+	for _, e := range r.Events {
+		s = append(s, e.Kind)
+	}
+	for _, p := range r.Pos {
+		s = append(s, p.Phase)
+		s = append(s, p.Flags...)
+	}
+	return s
+}
+
+// CheckIdentity reports an error if any free-form string of r contains
+// user or host (case-insensitive; names shorter than 3 bytes are not
+// checked). It is the residual check a writer runs before writing.
+func (r *Record) CheckIdentity(user, host string) error {
+	var names []string
+	for _, n := range []string{user, host, strings.SplitN(host, ".", 2)[0]} {
+		if len(n) >= 3 {
+			names = append(names, strings.ToLower(n))
+		}
+	}
+	for _, s := range r.Strings() {
+		l := strings.ToLower(s)
+		for _, n := range names {
+			if strings.Contains(l, n) {
+				return fmt.Errorf("record string %q names the user or host", s)
+			}
 		}
 	}
 	return nil
