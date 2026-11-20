@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudacallgraph"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 )
 
 func main() {
@@ -24,6 +26,9 @@ func run(args []string, out, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	format := fs.String("format", "text", "output format: text, json, dot, or digraph")
 	profile := fs.String("profile", "", "read a cudaprof capture")
+	var profileLimits cudaprof.Limits
+	fs.Func("capture-file-bytes", "maximum embedded file size in bytes", captureLimit(&profileLimits.FileBytes))
+	fs.Func("capture-total-bytes", "maximum embedded total size in bytes", captureLimit(&profileLimits.TotalBytes))
 	scopes := fs.String("scopes", "", "report kernel counts for process/range pairs in a JSON file")
 	coverage := fs.Bool("coverage", false, "report kernel sample coverage by process")
 	expected := fs.String("expected-processes", "", "comma-separated process IDs expected in coverage")
@@ -53,7 +58,10 @@ func run(args []string, out, stderr io.Writer) error {
 			return err
 		}
 		defer f.Close()
-		child, err := cudacallgraph.ReadProfile(*profile, f, *collapse)
+		if profileLimits.TotalBytes > cudaprof.MaxCaptureInputBytes {
+			profileLimits.InputBytes = profileLimits.TotalBytes
+		}
+		child, err := cudacallgraph.ReadProfileLimits(*profile, f, *collapse, profileLimits)
 		if err != nil {
 			return err
 		}
@@ -125,4 +133,15 @@ func run(args []string, out, stderr io.Writer) error {
 		return fmt.Errorf("unknown format %q", *format)
 	}
 	return nil
+}
+
+func captureLimit(dst *int64) func(string) error {
+	return func(value string) error {
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("invalid capture limit %q", value)
+		}
+		*dst = n
+		return nil
+	}
 }

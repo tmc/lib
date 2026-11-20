@@ -2,6 +2,8 @@ package cudacallgraph
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -16,15 +18,18 @@ import (
 // caller to callee. When collapse is set, CUDA launch and cgo transition
 // frames are omitted from the displayed stack.
 func ReadProfile(name string, r io.Reader, collapse bool) (*Graph, error) {
-	data, err := io.ReadAll(io.LimitReader(r, cudaprof.MaxCaptureInputBytes+1))
+	return ReadProfileLimits(name, r, collapse, cudaprof.Limits{})
+}
+
+// ReadProfileLimits is [ReadProfile] with explicit capture read limits.
+// The zero value of limits uses cudaprof's default bounds.
+func ReadProfileLimits(name string, r io.Reader, collapse bool, limits cudaprof.Limits) (*Graph, error) {
+	hash := sha256.New()
+	c, err := cudaprof.ReadLimits(io.TeeReader(r, hash), limits)
 	if err != nil {
 		return nil, err
 	}
-	c, err := cudaprof.Read(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	in := Input{File: name, Format: "pprof", SHA256: digest(data)}
+	in := Input{File: name, Format: "pprof", SHA256: hex.EncodeToString(hash.Sum(nil))}
 	g := &Graph{Inputs: []Input{in}}
 	artifacts := make(map[string]map[string]*Kernel)
 	for _, m := range c.Modules {

@@ -13,6 +13,9 @@ Report kernel sample coverage by process in a cudaprof capture.
 
     cudacallgraph -profile=run.pprof -coverage -expected-processes=123,124
 
+For larger captures, set `-capture-file-bytes` or `-capture-total-bytes`
+to an explicit bound. Unset limits use the capture reader's defaults.
+
 Counts describe profile samples. A capture can aggregate multiple launches
 into one sample. CUDA Graph node counts come from recorded node IDs.
 

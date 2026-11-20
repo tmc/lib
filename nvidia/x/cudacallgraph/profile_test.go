@@ -2,6 +2,7 @@ package cudacallgraph
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	"github.com/google/pprof/profile"
@@ -17,9 +18,17 @@ func TestProfileAttribution(t *testing.T) {
 	if err := cudaprof.Write(&b, &cudaprof.Capture{Profile: p, CodeUnavailable: map[string]string{"source": "unavailable", "ptx": "unavailable", "cubin": "unavailable", "sass": "unavailable"}, Files: map[string][]byte{"fixture.txt": []byte("fixture")}}); err != nil {
 		t.Fatal(err)
 	}
-	g, err := ReadProfile("capture.pprof", &b, true)
+	data := b.Bytes()
+	var limitErr *cudaprof.LimitError
+	if _, err := ReadProfileLimits("capture.pprof", bytes.NewReader(data), true, cudaprof.Limits{FileBytes: 1}); !errors.As(err, &limitErr) {
+		t.Fatalf("tightened limit: got %v, want capture limit error", err)
+	}
+	g, err := ReadProfileLimits("capture.pprof", bytes.NewReader(data), true, cudaprof.Limits{FileBytes: 7})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, want := g.Inputs[0].SHA256, digest(data); got != want {
+		t.Fatalf("capture digest = %s, want %s", got, want)
 	}
 	if len(g.Launches) != 2 {
 		t.Fatalf("launches = %d", len(g.Launches))
