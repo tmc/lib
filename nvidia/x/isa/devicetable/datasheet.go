@@ -317,6 +317,8 @@ var datasheet = []Profile{
 // form factor; the PCIe and NVL parts name theirs.
 var deviceNames = map[string]string{
 	"nvidia h100 80gb hbm3": "H100 SXM",
+	"gb20b":                 "GB10",
+	"nvidia gb20b":          "GB10",
 }
 
 func product(target, name string, base Profile, set func(*Profile)) Profile {

@@ -376,6 +376,11 @@ func LookupProbedDevice(arch string) (DeviceProperties, error) {
 func LookupDevice(arch string) (DeviceProperties, error) {
 	base, ok := canonicalArch(arch)
 	if !ok {
+		if product, err := devicetable.LookupDeviceName(arch); err == nil {
+			base, ok = canonicalArch(product.Target)
+		}
+	}
+	if !ok {
 		return DeviceProperties{}, fmt.Errorf("cudaoccupancy: unknown architecture %q", arch)
 	}
 	known, hasKnown := knownArchitectures[base]

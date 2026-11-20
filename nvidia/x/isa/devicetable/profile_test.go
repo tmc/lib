@@ -236,6 +236,8 @@ func TestLookupDeviceName(t *testing.T) {
 		{"Tesla T4", "T4", 40},
 		{"NVIDIA GB10", "GB10", 48},
 		{"GB10", "GB10", 48},
+		{"GB20B", "GB10", 48},
+		{"NVIDIA GB20B", "GB10", 48},
 		{"sm_90a", "", 0}, // a target, not a product
 		{"", "", 0},
 	}

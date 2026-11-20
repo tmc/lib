@@ -588,6 +588,7 @@ func TestAdvice_SkippedGeometryAuditsAreDisclosed(t *testing.T) {
 		{"arch unsupported", `{"arch":"sm_61"}`, [][]string{{archUnknown, occupancy}, {smAbsent, starvation}}, nil},
 		{"arch unsupported with sm_count", `{"arch":"sm_61","sm_count":28}`, [][]string{{archUnknown, occupancy}}, []string{starvation}},
 		{"both supported", `{"arch":"sm_121a","sm_count":48}`, nil, []string{occupancy, starvation}},
+		{"gb20b names its product", `{"arch":"GB20B"}`, nil, []string{occupancy, starvation}},
 		{"gb10 names its product", `{"arch":"gb10"}`, nil, []string{occupancy, starvation}},
 		{"gb10 in table with sm_count", `{"arch":"gb10","sm_count":48}`, nil, []string{occupancy, starvation}},
 		{"gb200 names its product", `{"arch":"gb200"}`, nil, []string{occupancy, starvation}},
